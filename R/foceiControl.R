@@ -443,6 +443,13 @@
 #'     \code{outerOpt="trust"} the curvature comes from the damped-BFGS update
 #'     (\code{outerTrustHessian="auto"}); the exact outer Hessian is
 #'     \code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.
+#'
+#'     The default, \code{"auto"}, chooses by model: a closed-form model (no
+#'     ODEs and no \code{linCmt()}) fit by \code{focei}, \code{foce} or
+#'     \code{focep} (or their mu-referenced variants) that is in the analytic
+#'     scope above uses \code{fast=TRUE} with \code{outerOpt="nlminb"} (unless
+#'     another gradient-based \code{outerOpt} is given); every other fit uses
+#'     \code{fast=FALSE}.
 #' @param dropZeroSens When \code{TRUE}, the inner and outer
 #'   sensitivity models leave out structurally zero sensitivity states (zero
 #'   initial value, no direct parameter term and depending only on other zero
@@ -1728,10 +1735,10 @@ foceiControl <- function(
   covImpCrossLegs = 2L,
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
-  covGrad = fast, #
+  covGrad = isTRUE(fast), #
   corWarn = 0.95,
   covFull = TRUE, #
-  fast = FALSE, #
+  fast = "auto", #
   dropZeroSens = .foceiDropZeroSensOption(),
   sensPrune = NULL,
   outerShare = TRUE,
@@ -2325,7 +2332,11 @@ foceiControl <- function(
   checkmate::assertFlag(covGrad)
   .corWarnCheck(corWarn)
   checkmate::assertFlag(covFull)
-  checkmate::assertFlag(fast)
+  if (is.character(fast)) {
+    fast <- match.arg(fast, "auto")
+  } else {
+    checkmate::assertFlag(fast)
+  }
   priorMethod <- match.arg(priorMethod)
   .xtra <- list(...)
   .bad <- names(.xtra)
