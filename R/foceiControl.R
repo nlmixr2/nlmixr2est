@@ -424,11 +424,19 @@
 #'     \code{outerOpt="trust"} the curvature comes from the damped-BFGS update
 #'     (\code{outerTrustHessian="auto"}); the exact outer Hessian is
 #'     \code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.
+#'
+#'     The default, \code{"auto"}, chooses by model: a closed-form model (no
+#'     ODEs and no \code{linCmt()}) fit by \code{focei}, \code{foce} or
+#'     \code{focep} (or their mu-referenced variants) that is in the analytic
+#'     scope above uses \code{fast=TRUE} with \code{outerOpt="nlminb"} (unless
+#'     another gradient-based \code{outerOpt} is given); every other fit uses
+#'     \code{fast=FALSE}.
 #' @param sensPrune When \code{TRUE}, the inner and outer
 #'   sensitivity models leave out structurally zero sensitivity states (zero
 #'   initial value, no direct parameter term and depending only on other zero
 #'   states), for example the depot's sensitivity to clearance.  The default is
-#'   \code{getOption("nlmixr2est.sensPrune", fast)}, so the fast gradient prunes.  It needs an rxode2 whose
+#'   \code{getOption("nlmixr2est.sensPrune", fast)} (once \code{fast="auto"}
+#'   resolves), so the fast gradient prunes.  It needs an rxode2 whose
 #'   \code{.rxSens()} has \code{prune=}; otherwise it has no effect.
 #'   \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
 #'   data with replace/multiply events or a compartment turned off, and fits with a
@@ -1703,11 +1711,11 @@ foceiControl <- function(
   covImpCrossLegs = 2L,
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
-  covGrad = fast, #
+  covGrad = isTRUE(fast), #
   corWarn = 0.95,
   covFull = TRUE, #
-  fast = FALSE, #
-  sensPrune = getOption("nlmixr2est.sensPrune", fast),
+  fast = "auto", #
+  sensPrune = getOption("nlmixr2est.sensPrune", isTRUE(fast)),
   outerShare = TRUE,
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"), #
   fdOutlierZ = 3.5, #
@@ -2286,7 +2294,11 @@ foceiControl <- function(
   checkmate::assertFlag(covGrad)
   .corWarnCheck(corWarn)
   checkmate::assertFlag(covFull)
-  checkmate::assertFlag(fast)
+  if (is.character(fast)) {
+    fast <- match.arg(fast, "auto")
+  } else {
+    checkmate::assertFlag(fast)
+  }
   priorMethod <- match.arg(priorMethod)
   .xtra <- list(...)
   .bad <- names(.xtra)
