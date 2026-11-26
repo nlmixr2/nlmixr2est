@@ -2817,10 +2817,7 @@ public:
       setIndIdx(ind, j);
       int kk = getIndIx(ind, getIndIdx(ind));
       double curT = getTime(kk, ind);
-      if (isDose(getIndEvid(ind, kk))) {
-        lhsWalkRecord(ind, j, lhsWalk);
-        saem_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
-      } else if (getIndEvid(ind, kk) == 0) {
+      if (getIndEvid(ind, kk) == 0) {
         lhsWalkRecord(ind, j, lhsWalk);
         saem_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
         double ll = saemGenLikCens(lhs, hasRxCens(_rx) ? getIndCens(ind, kk) : 0.0,
@@ -8295,11 +8292,10 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, getIndIdx(ind));
       int evid = getIndEvid(ind, kk);
-      // dosing rows are calculated for advan sensitivities; evid=2 is skipped
-      if (!isDose(evid) && evid != 0) continue;
+      // Only observations are read; dose rows feed nothing downstream.
+      if (evid != 0) continue;
       lhsWalkRecord(ind, j, lhsWalk);
       saem_lhs((int)id, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
-      if (evid != 0) continue;
       for (uword c = 0; c < _saemPhi0SensIx.n_elem && (uword)elt < _saemPhi0SensG.n_rows; ++c) {
         int ix = _saemPhi0SensIx(c);
         _saemPhi0SensG(elt, c) = (ix >= 0) ? lhs[ix] : 0.0;
