@@ -46,7 +46,7 @@ foceiControl(
   covGrad = FALSE,
   corWarn = 0.95,
   covFull = TRUE,
-  fast = FALSE,
+  fast = "auto",
   sensPrune = getOption("nlmixr2est.sensPrune", FALSE),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"),
   fdOutlierZ = 3.5,
@@ -481,6 +481,7 @@ model, a generalized log-likelihood, \code{gillKcov = 0} or
 \code{covDerivMethod = "forward"}.}
 
 \item{fast}{When \code{TRUE}, compute the outer (population) gradient
+<<<<<<< HEAD
 analytically from Almquist (2015) sensitivity equations instead of by
 finite differences, and use the Eq-48 random-effect extrapolation for the
 next inner-problem starting values.  Requires an analytic-scope model.
@@ -500,7 +501,14 @@ the outer optimizer defaults to \code{"trust"} for FOCEi and
 \code{"nlminb"} for the other methods (vs \code{"bobyqa"} for
 \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
-\code{foceif}) default this to \code{TRUE}.}
+\code{foceif}) default this to \code{TRUE}.
+
+The default, \code{"auto"}, chooses by model: a closed-form model (no
+ODEs and no \code{linCmt()}) fit by \code{focei}, \code{foce} or
+\code{focep} (or their mu-referenced variants) that is in the analytic
+scope above uses \code{fast=TRUE} with \code{outerOpt="nlminb"} (unless
+another gradient-based \code{outerOpt} is given); every other fit uses
+\code{fast=FALSE}.}
 
 \item{sensPrune}{When \code{TRUE}, the inner and outer
 sensitivity models leave out structurally zero sensitivity states (zero
