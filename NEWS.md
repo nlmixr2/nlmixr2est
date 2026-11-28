@@ -391,9 +391,10 @@
   Hessian the step headed for a saddle; the subject then fell back to the
   per-subject finite difference, which is slow (minutes per gradient on an
   8-subject warfarin model) and inaccurate there.  Steps are now also accepted
-  on an Armijo decrease of the frozen-variance objective, a non-descent step
-  uses the absolute-eigenvalue Hessian (capped), and a converged step no longer
-  re-solves at the ODE noise floor.
+  on an Armijo decrease of the frozen-variance objective, an indefinite
+  Hessian takes an exact-Hessian trust-region step (along negative curvature
+  to the region boundary), and a converged step no longer re-solves at the ODE
+  noise floor.
 
 - A FOCEi outer optimizer, or an `nlmixr2GradFun()` gradient, that asks for
   the gradient before the objective no longer stops R: the gradient's history

@@ -40,4 +40,6 @@ test_that("FOCE nonmem Newton reaches the frozen-variance mode in a non-convex v
   f <- suppressMessages(suppressWarnings(nlmixr2(m, d, "focei", ctl)))
   expect_equal(f$env$nOuterFdInd, 0L)
   expect_equal(f$env$nNewtonFail[["maxit"]], 0L)
+  # the indefinite Hessian points took exact-Hessian trust-region steps
+  expect_gt(f$env$nNewtonTr, 0L)
 })
