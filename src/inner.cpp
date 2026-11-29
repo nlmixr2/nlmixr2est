@@ -15289,7 +15289,7 @@ void foceiFinalizeTables(Environment e){
         // Subjects the Newton accepted at the solve's noise floor rather than declining
         // the gradient over an unreachable score tolerance -- see foceEbeNewton.
         e["nNewtonStall"] = IntegerVector::create(op_focei.nNewtonStall);
-        if (op_focei.nNewtonTr > 0) e["nNewtonTr"] = IntegerVector::create(op_focei.nNewtonTr);
+        e["nNewtonTr"] = IntegerVector::create(op_focei.nNewtonTr);
         e["newtonStallS"] = NumericVector::create(op_focei.newtonStallS);
         e["nFdOutlier"] = IntegerVector::create(
           _["params"] = op_focei.nFdOutlierParam,
@@ -19805,7 +19805,7 @@ static double foceFrozenObj(const VaeOuterE &E, const arma::vec &R0v, const arma
     const double res = yt[k] - E.f[k], rn = 0.5 * res * res / R0v[k];
     const double lim = censAny ? limt[k] : NA_REAL;
     if (censAny && !(cens[k] == 0 && (ISNA(lim) || !R_FINITE(lim))))
-      o -= doCensNormal1((double)cens[k], yt[k], lim, -rn - 0.5 * log(R0v[k]), E.f[k], R0v[k], 0);
+      o -= doCensNormal1((double)cens[k], yt[k], lim, -rn - 0.5 * log(R0v[k]), E.f[k], R0v[k]);
     else
       o += rn;
   }
