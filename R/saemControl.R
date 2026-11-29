@@ -5,6 +5,18 @@
 #'
 #' @param nBurn Number of iterations in the first phase, ie the  MCMC/Stochastic Approximation
 #'     steps. This is equivalent to Monolix's \code{K_0} or \code{K_b}.
+#'     \code{"auto"} ends the burn-in once no parameter still trends (see
+#'     \code{nBurnMin}).
+#'
+#' @param nBurnMin,nBurnMax With \code{nBurn = "auto"}, the shortest and
+#'     longest burn-in.  From \code{nBurnMin} on, the burn-in ends at the first
+#'     iteration where no theta, log omega variance, omega correlation or log
+#'     residual scale trends over the last 100 iterations (a slope t-test on 5
+#'     batch means, two-sided 5\%).  A burn-in that reaches \code{nBurnMax}
+#'     names the parameters still trending in \code{$runInfo}; the burn-in
+#'     length used is noted there too.  The phases set as a fraction of the
+#'     burn-in (\code{perSa}, \code{perNoCor}, \code{perFixOmega},
+#'     \code{perFixResid}) are fractions of \code{nBurnMin}.
 #'
 #' @param nEm Number of iterations in the Expectation-Maximization
 #'     (EM) Step. This is equivalent to Monolix's \code{K_1}.
@@ -507,6 +519,8 @@ saemControl <- function(
   seed = 99,
   nBurn = 200,
   nEm = 300,
+  nBurnMin = 150L,
+  nBurnMax = 500L,
   autoStop = FALSE,
   stopWindow = 50L,
   stopConsecutive = 4L,
@@ -518,6 +532,7 @@ saemControl <- function(
   plateauTol = 1e-3,
   plateauMinFrac = 0.5,
   stopFile = NULL,
+  maxTime = NULL,
   nmc = 3,
   nu = c(2, 2, 2),
   nu1B = 0L,
@@ -569,6 +584,7 @@ saemControl <- function(
   iovXform = c("sd", "var", "logsd", "logvar"),
   iovMethod = c("twoLevel", "collapsed", "theta"),
   boundedTransform = TRUE,
+  atolCheck = TRUE,
   eventSens = c("jump", "fd"),
   mixProbMethod = c("regress", "regularized", "annealed"),
   mixProbStepExp = 1,
@@ -615,6 +631,12 @@ saemControl <- function(
     checkmate::assertIntegerish(.xtra$mcmc$niter, len = 2, lower = 0, any.missing = FALSE, .var.name = "mcmc$niter")
     nBurn <- .xtra$mcmc$niter[1]
     nEm <- .xtra$mcmc$niter[2]
+    if (isTRUE(.xtra$mcmc$nBurnAuto)) {
+      # the schedule's burn-in is nBurnMax
+      nBurnMax <- nBurn
+      nBurnMin <- .xtra$mcmc$nBurnMin
+      nBurn <- "auto"
+    }
     checkmate::assertIntegerish(.xtra$mcmc$nmc, len = 1, lower = 1, any.missing = FALSE, .var.name = "mcmc$nmc")
     nmc <- .xtra$mcmc$nmc
     checkmate::assertIntegerish(.xtra$mcmc$nu, len = 3, lower = 1, any.missing = FALSE, .var.name = "mcmc$nu")
@@ -631,6 +653,12 @@ saemControl <- function(
     }
     rwProposal <- c(.xtra$mcmc$proposal, rwProposal)[1] # a NULL proposal keeps the argument
   }
+  .nBurnAuto <- identical(nBurn, "auto")
+  if (.nBurnAuto) {
+    checkmate::assertIntegerish(nBurnMax, any.missing = FALSE, len = 1, lower = 100)
+    checkmate::assertIntegerish(nBurnMin, any.missing = FALSE, len = 1, lower = 0, upper = nBurnMax)
+    nBurn <- nBurnMax
+  }
   checkmate::assertIntegerish(nBurn, any.missing = FALSE, len = 1, lower = 0)
   checkmate::assertIntegerish(nEm, any.missing = FALSE, len = 1, lower = 0)
   checkmate::assertLogical(plateauStop, len = 1, any.missing = FALSE)
@@ -638,6 +666,7 @@ saemControl <- function(
   checkmate::assertNumber(plateauTol, lower = 0, finite = TRUE)
   checkmate::assertNumber(plateauMinFrac, lower = 0, upper = 1)
   checkmate::assertString(stopFile, min.chars = 1, null.ok = TRUE)
+  checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
   checkmate::assertIntegerish(nmc, any.missing = FALSE, len = 1, lower = 1)
   checkmate::assertIntegerish(nu, any.missing = FALSE, len = 3, lower = 1)
   checkmate::assertIntegerish(nu1B, any.missing = FALSE, len = 1, lower = 0)
@@ -695,6 +724,7 @@ saemControl <- function(
   checkmate::assertLogical(handleUninformativeEtas, any.missing = FALSE, len = 1)
   checkmate::assertLogical(revisitUninformativeEtas, any.missing = FALSE, len = 1)
   checkmate::assertLogical(boundedTransform, any.missing = FALSE, len = 1)
+  checkmate::assertLogical(atolCheck, any.missing = FALSE, len = 1)
   eventSens <- match.arg(eventSens)
   mixProbMethod <- match.arg(mixProbMethod)
   checkmate::assertNumeric(mixProbStepExp, any.missing = FALSE, len = 1, lower = 0, finite = TRUE)
@@ -800,12 +830,16 @@ saemControl <- function(
   .thetaBoundWarnCheck(thetaBoundWarn)
   .condWarnCheck(condWarn)
   .ret <- list(
-    mcmc = list(niter = c(nBurn, nEm), nmc = nmc, nu = nu, nuAuto = .nuAuto, rmcmc = rmcmc, proposal = rwProposal),
+    mcmc = c(
+      list(niter = c(nBurn, nEm), nmc = nmc, nu = nu, nuAuto = .nuAuto, rmcmc = rmcmc, proposal = rwProposal),
+      if (.nBurnAuto) list(nBurnAuto = TRUE, nBurnMin = as.integer(nBurnMin))
+    ),
     plateauStop = plateauStop,
     plateauWindow = as.integer(plateauWindow),
     plateauTol = plateauTol,
     plateauMinFrac = plateauMinFrac,
     stopFile = stopFile,
+    maxTime = maxTime,
     rxControl = rxControl,
     seed = seed,
     autoStop = autoStop,
@@ -861,6 +895,7 @@ saemControl <- function(
     iovXform = iovXform,
     iovMethod = iovMethod,
     boundedTransform = boundedTransform,
+    atolCheck = atolCheck,
     eventSens = eventSens,
     mixProbMethod = mixProbMethod,
     mixProbStepExp = mixProbStepExp,
@@ -937,7 +972,18 @@ saemControl <- function(
   }
   if (name == "mcmc") {
     .ret <- character(0)
-    if (!identical(default$mcmc$niter, value$niter)) {
+    if (isTRUE(value$nBurnAuto)) {
+      .ret <- c(.ret, 'nBurn="auto"')
+      if (value$nBurnMin != formals(saemControl)$nBurnMin) {
+        .ret <- c(.ret, paste0("nBurnMin=", deparse1(value$nBurnMin)))
+      }
+      if (value$niter[1] != formals(saemControl)$nBurnMax) {
+        .ret <- c(.ret, paste0("nBurnMax=", deparse1(value$niter[1])))
+      }
+      if (default$mcmc$niter[2] != value$niter[2]) {
+        .ret <- c(.ret, paste0("nEm=", deparse1(value$niter[2])))
+      }
+    } else if (!identical(default$mcmc$niter, value$niter)) {
       # both are written when integer, since c(nBurn, nEm) is integer only then
       .both <- !identical(storage.mode(default$mcmc$niter), storage.mode(value$niter)) ||
         !is.null(names(value$niter))
