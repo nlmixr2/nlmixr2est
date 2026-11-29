@@ -108,6 +108,17 @@
   subject's EBE and eta Hessian at those estimates and held fixed.  The first stage's
   objective and estimates are kept in `fit$stieltjesStage1` (#1139).
 
+- `addNpde()` and `tableControl(npde = TRUE)` now also return `EWRES`, the
+  Monte Carlo weighted residual from `EPRED` (as NONMEM's `EWRES`; Monolix
+  calls it `PWRES`): `Sigma^(-1/2) (y - EPRED)` from the same simulations'
+  mean and covariance, with no extra simulation.  Unlike NPDE it keeps the
+  residual's magnitude; it uses only the first two moments, so a skewed
+  marginal can show bias even under the true model.  Subjects with a
+  censored observation or no more simulations than observations get `NA`.
+  `tableControl(ewresMethod = "cholesky")` decorrelates it by the Cholesky
+  factor instead of the default symmetric inverse square root, and
+  `fit$PWRES` is an alias for the column (#1390).
+
 - `addCondDist(fit)` samples each subject's conditional distribution of the
   etas at the final estimates of a fit from any estimation method and stores
   its mean and SD as `fit$condDist` (`keepSamples = TRUE` keeps the draws).
@@ -151,6 +162,12 @@
   file is created: FOCEi and the nlm family continue from the lowest objective
   evaluated so far and SAEM ends at the current iteration; the file is removed
   and "stopped early by user request" is noted in `$runInfo` (#1507).
+
+- `maxTime = 600` in `foceiControl()`, `saemControl()` and the nlm-family
+  controls sets a wall-clock limit in seconds: once it is reached the
+  optimization or the SAEM iterations end as for `stopFile`, the fit is
+  finalized from its current state and "stopped at the time limit" is noted in
+  `$runInfo` (#1514).
 
 - `foceiControl(trustPolish = TRUE)` (and `steihaugPolish`) now polishes each
   converged trust ETA solve by re-entering it at the squared
@@ -197,7 +214,11 @@
   subject term).  `nlmixr2LikPenaltySpec()`/`nlmixr2LikPenaltyAdd()` attach a
   penalty to a model or pass it to `nlmixr2(..., likPenalty =)`; `inObjf=` sets
   whether it is counted in the reported objective, and `fit$likPenalty` reports
-  its value.  See `vignette("likelihood-penalties")`.
+  its value.  See `vignette("likelihood-penalties")`.  A population term
+  that depends on omega (the built-in `"omegaL2"`) reaches the FOCEi
+  analytic outer gradient through a finite-difference omega gradient, and
+  moves the omega M-steps of SAEM, imp/impmap/qrpem, emvi/fbvi and vae and
+  SAEM's reported objective, which used to see no omega (#1481).
 
 - `nlmixr2LikPenaltyUdf()` lets an rxode2 model function (an `rxUdfUi`
   method) register a likelihood penalty while it expands against the data,
@@ -221,9 +242,16 @@
   notes in `$runInfo` an objective that moves by more than `odeSettleTol`
   (default 0.1) or is not finite, e.g. `OFV moves 0.28 at 10x tighter ODE
   tolerance`; the tighter objective is kept as `fit$odeSettleObjf` (#1393).
+- `saemControl(nBurn = "auto")` ends SAEM's burn-in once no theta, log omega
+  variance, omega correlation or log residual scale still trends (a slope
+  t-test on 5 batch means of the last 100 iterations), between `nBurnMin`
+  (150) and `nBurnMax` (500).  `$runInfo` notes the burn-in length used and,
+  at `nBurnMax`, the parameters still trending.  An integer `nBurn` is
+  unchanged (#1401).
 - Estimation of an ODE model now warns (in `$runInfo`) when an uncensored
   observation is within `1e3 * atol` of zero, where the ODE integration error
   can be comparable to the data.  Disable with
+  `foceiControl(atolCheck = FALSE)`, `saemControl(atolCheck = FALSE)` or
   `options(nlmixr2est.atolCheck = FALSE)` (#1392).
 - FOCEi model builds no longer optimize the `innerOeta` model, which only
   `nlmixr2extra::linearize()` reads; `ui$foceiInnerOeta` optimizes it on
@@ -289,6 +317,10 @@
   objective is flat in a vanishing variance while a larger omega fits better.
   `foceiControl(omegaCollapseWarn=)` sets the fraction; `NA` turns it off
   (#1394).
+
+- `foceiControl(collapseProbe=TRUE)` re-fits a FOCEi-family model from a
+  collapsed omega raised back to its initial estimate, keeping whichever fit
+  has the lower objective and noting the change in `$runInfo` (#1394).
 
 - A fit of any method now notes in `$runInfo` an estimated theta that ended
   at a finite `lower`/`upper` bound (`estimate at its bound: "tka"`), with or
@@ -383,6 +415,12 @@
   saying what is unsupported, instead of the old misleading one (#1464).
 
 ## Bug fixes
+
+- A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
+  stops with an error at the start.  The estimation routines solve through
+  `rxSolve_()`, which does not convert an ODE model to `matExp()` form, so
+  every solve failed and the fit returned the failed-solve penalty as its
+  objective (2400 for the theophylline data).
 
 - A FOCEi outer optimizer, or an `nlmixr2GradFun()` gradient, that asks for
   the gradient before the objective no longer stops R: the gradient's history
