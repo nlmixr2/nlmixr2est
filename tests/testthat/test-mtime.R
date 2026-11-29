@@ -62,6 +62,26 @@ nmTest({
     expect_equal(.rxMtimeToAssign("mtime(t5)~5;\nmtime(tx)=2*THETA[1];"), "t5~5;\ntx~2*THETA[1];")
   })
 
+  test_that(".rxMtimeCmpRefuse() refuses only an expression of an estimated mtime()", {
+    .env <- function(cmp) {
+      .e <- new.env()
+      .e$..mtimeOrd <- c("tc", "te")
+      .e$..mtimeCmpExpr <- cmp
+      assign("rx__mtimeRhs_tc__", symengine::S("5 + BETA"), envir = .e)
+      assign("rx__mtimeRhs_te__", symengine::S("exp(THETA_4_ + ETA_1_)"), envir = .e)
+      .e
+    }
+    expect_null(.rxMtimeCmpRefuse(.env(character(0))))
+    # a constant mtime() (BETA is a covariate, not a theta/eta) is not refused,
+    # even next to an estimated one compared with time directly
+    expect_null(.rxMtimeCmpRefuse(.env("t >= tc + 1")))
+    expect_error(
+      .rxMtimeCmpRefuse(.env(c("t >= tc + 1", "t >= te + 1"))),
+      "'t >= te + 1' compares time with an expression of the estimated mtime(te)",
+      fixed = TRUE
+    )
+  })
+
   test_that("a switch at a modeled time that moves with a parameter is an event", {
     # `t < tsw5` with mtime(tsw5) <- exp(tsw + eta.sw) switches at the modeled
     # time.  The comparison keeps the mtime() variable (no smoothed derivative of

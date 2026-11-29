@@ -2123,19 +2123,24 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
   if (length(.cmp) == 0L) {
     return(invisible(NULL))
   }
-  for (.v in env$..mtimeOrd) {
-    .e <- get(paste0("rx__mtimeRhs_", .v, "__"), envir = env)
-    if (grepl("(THETA|ETA)", paste(.e))) {
-      stop(
-        "'",
-        .cmp[1L],
-        "' compares time with an expression of the estimated mtime(",
-        .v,
-        "); compare time with the variable itself (as `t >= ",
-        .v,
-        "`)",
-        call. = FALSE
-      )
+  # only the mtime() variables each comparison reads, and only a THETA_#_/ETA_#_
+  # symbol (not a name like BETA) makes it estimated
+  for (.c in .cmp) {
+    for (.v in intersect(all.vars(str2lang(.c)), env$..mtimeOrd)) {
+      .e <- get(paste0("rx__mtimeRhs_", .v, "__"), envir = env)
+      .syms <- vapply(as.list(symengine::free_symbols(.e)), as.character, character(1))
+      if (any(grepl("^(THETA|ETA)_[0-9]+_$", .syms))) {
+        stop(
+          "'",
+          .c,
+          "' compares time with an expression of the estimated mtime(",
+          .v,
+          "); compare time with the variable itself (as `t >= ",
+          .v,
+          "`)",
+          call. = FALSE
+        )
+      }
     }
   }
   invisible(NULL)
