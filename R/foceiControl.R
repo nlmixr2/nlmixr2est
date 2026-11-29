@@ -338,6 +338,15 @@
 #'     \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 #'     \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 #'     \code{foceif}) default this to \code{TRUE}.
+#' @param sensPrune When \code{TRUE}, the inner and outer
+#'   sensitivity models leave out structurally zero sensitivity states (zero
+#'   initial value, no direct parameter term and depending only on other zero
+#'   states), for example the depot's sensitivity to clearance.  The default is
+#'   \code{getOption("nlmixr2est.sensPrune", FALSE)}.  It needs an rxode2 whose
+#'   \code{.rxSens()} has \code{prune=}; otherwise it has no effect.
+#'   \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
+#'   data with replace/multiply events or a compartment turned off, and fits with a
+#'   registered estimation interceptor, stay unpruned.
 #' @param priorMethod Which of the shared prior kernel's three omega
 #'     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
 #'     \code{prior()} under -- \code{"general"} (textbook Bayesian),
@@ -1449,6 +1458,7 @@ foceiControl <- function(
   corWarn = 0.95,
   covFull = TRUE, #
   fast = FALSE, #
+  sensPrune = getOption("nlmixr2est.sensPrune", FALSE),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"), #
   fdOutlierZ = 3.5, #
   fdOutlierScale = TRUE, #
@@ -1665,6 +1675,7 @@ foceiControl <- function(
   ## sensMethod: forward (variational) ODE parameter sensitivities.
   sensMethod <- match.arg(sensMethod)
   linCmtSensCarry <- match.arg(linCmtSensCarry)
+  checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
   .relTolDefault <- is.null(rel.tol) || isTRUE(list(...)$relTolDefault)
   if (.relTolDefault) {
@@ -2407,6 +2418,7 @@ foceiControl <- function(
     corWarn = corWarn,
     covFull = covFull,
     fast = fast,
+    sensPrune = sensPrune,
     priorMethod = priorMethod,
     fdOutlierZ = as.double(fdOutlierZ),
     # Kept as the CHARACTER name, and read as a string in C++.  Storing the integer code

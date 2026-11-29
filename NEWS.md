@@ -47,6 +47,15 @@
 
 ## New features
 
+- `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
+  FALSE)`) leaves structurally zero sensitivity states, such as the depot's
+  sensitivity to clearance, out of the inner and outer sensitivity models of a
+  FOCEi-family fit.  The objective and gradients are unchanged to solver
+  tolerance.  It needs an rxode2 whose `.rxSens()` has `prune=` and has no
+  effect otherwise; `matExp()`/`indLin()`, `linCmt()` and lag-variable models,
+  data with replace/multiply events or a compartment turned off, and fits with
+  an estimation interceptor stay unpruned.
+
 - `est = "its"` (`itsControl()`) adds the iterative two-stage method: each
   iteration takes every subject's MAP etas and conditional covariance from
   the FOCEi inner problem, then updates the mu-referenced thetas and Omega in
