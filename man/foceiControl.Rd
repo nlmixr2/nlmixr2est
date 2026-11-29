@@ -167,9 +167,11 @@ foceiControl(
   finalEtaTol = 1,
   aboveStartTol = 0.01,
   stopFile = NULL,
+  maxTime = NULL,
   shrinkEtaWarn = 30,
   odeSettleCheck = FALSE,
   odeSettleTol = 0.1,
+  collapseProbe = FALSE,
   ebeCheck = FALSE,
   ebeCheckStep = 0.1,
   ebeCheckTol = 0.01,
@@ -215,7 +217,8 @@ foceiControl(
   omegaCollapseWarn = 0.001,
   thetaBoundWarn = 1e-04,
   sigmaSkip = TRUE,
-  muRefExt = TRUE
+  muRefExt = TRUE,
+  atolCheck = TRUE
 )
 }
 \arguments{
@@ -1222,6 +1225,11 @@ gracefully: the run ends at its current state (for FOCEi, the lowest
 objective evaluated so far), removes the file, notes the stop in
 `$runInfo` and returns the fit.  `NULL` (default) does not poll.}
 
+\item{maxTime}{Wall-clock limit in seconds, counted from the start of the
+estimation.  Once it is reached the optimization ends as for `stopFile`
+and the fit is finalized from its current state; the covariance step and
+tables are not limited.  `NULL` (default) sets no limit.}
+
 \item{shrinkEtaWarn}{Warn (in `$runInfo`) when an eta's SD shrinkage is
 at or above this percentage.  Use `NA` or `Inf` to disable.}
 
@@ -1233,6 +1241,10 @@ Skipped for models without ODEs (e.g. `linCmt()`), fits with
 `maxOuterIterations = 0` and a non-finite fit objective.}
 
 \item{odeSettleTol}{The objective change that `odeSettleCheck` reports.}
+
+\item{collapseProbe}{When `TRUE`, an omega flagged by `omegaCollapseWarn`
+is raised back to its initial estimate and the problem re-fit from there;
+the fit with the lower objective is kept.}
 
 \item{ebeCheck}{When `TRUE`, each subject's final EBE is probed at
 `+/- ebeCheckStep` Omega standard deviations along every eta, and
@@ -1487,6 +1499,9 @@ residual-error parameters; `FALSE` builds them anyway.}
 gradient and covariance reuse the eta sensitivities for structural
 thetas acting only through an eta-carrying parameter (extended
 mu-referencing); `FALSE` integrates their own sensitivity equations.}
+
+\item{atolCheck}{When `TRUE` (default), warn before estimating an ODE
+model when an uncensored observation is within `1e3 * atol` of zero.}
 }
 \value{
 The control object that changes the options for the FOCEi
