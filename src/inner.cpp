@@ -20048,6 +20048,12 @@ static void etaPolishRho(const VaeOuterE &E, const arma::vec &yt, const arma::iv
   }
 }
 
+// The FOCEI solve carries the R sensitivities and the eta x eta second-order blocks
+static bool etaPolishShapeOk(const VaeOuterE &E, int neta) {
+  if ((int)E.R.n_elem != E.nobs || (int)E.aR.n_cols < neta) return false;
+  return (int)E.A.n_slices >= neta && (int)E.AR.n_slices >= neta;
+}
+
 // Inner score and exact eta Hessian of subject i at its solve E
 static bool etaPolishScore(const FoceiGradPooledSetup &G, const arma::mat &Oi, int i,
                            const VaeOuterE &E, const arma::vec &eta, int neta, bool isLL,
@@ -20057,8 +20063,7 @@ static bool etaPolishScore(const FoceiGradPooledSetup &G, const arma::mat &Oi, i
   S = Oi * eta;
   H = Oi;
   if (isLL) return etaPolishScoreLL(E, neta, S, H);
-  if ((int)E.R.n_elem != nobs || (int)E.aR.n_cols < neta) return false;
-  if ((int)E.A.n_slices < neta || (int)E.AR.n_slices < neta) return false;
+  if (!etaPolishShapeOk(E, neta)) return false;
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(i));
   arma::vec yt, limt; arma::ivec cens;
   obsFromInd(ind, E, G.hasT, hasCens, hasLimit, yt, cens, limt);
@@ -20200,16 +20205,21 @@ static bool innerPolishMatches(const std::vector<double> &thVals, const arma::ma
 // objective and the analytic gradient are then both taken at the same eta-hat, which is the
 // mode to ebeTol or to the solve's noise floor -- no gradient-side polish remains.  Only for
 // fits whose analytic gradient can use it; other routes keep the inner's etas.
-// The solving options when the in-inner polish applies to this fit and point, else NULL
-static rx_solving_options *innerEtaPolishGate(const FoceiGradPooledSetup &G, bool isFoce) {
-  if (_etaPolish == 0 || op_focei.fast == 0 || !op_foceiFitEnvSet || !gradInnerScore) return NULL;
+// Fit-level conditions for the in-inner polish (no solve needed to decide)
+static bool innerEtaPolishFitOk(const FoceiGradPooledSetup &G, bool isFoce) {
+  if (_etaPolish == 0 || op_focei.fast == 0 || !op_foceiFitEnvSet || !gradInnerScore) return false;
   // an external likelihood contribution or subject penalty moves the inner score in a way
   // the augmented model does not see (#1051): the analytic gradient declines, and so does this
-  if (nlmixrContribBreaksAnalyticGrad()) return NULL;
-  if (!G.ok || inds_focei == NULL) return NULL;
-  if (op_focei.neta <= 0 || G.neta != op_focei.neta || op_focei.fo || op_focei.mixIdxN != 0 ||
-      op_focei.maxInnerIterations <= 0 || op_focei.freezeOde) return NULL;
-  if (isFoce && G.foceType == 1) return NULL;   // foce+: the inner's own exact refinement
+  if (nlmixrContribBreaksAnalyticGrad()) return false;
+  if (!G.ok || inds_focei == NULL) return false;
+  if (op_focei.neta <= 0 || G.neta != op_focei.neta || op_focei.fo) return false;
+  if (op_focei.mixIdxN != 0 || op_focei.maxInnerIterations <= 0 || op_focei.freezeOde) return false;
+  return !(isFoce && G.foceType == 1);   // foce+: the inner's own exact refinement
+}
+
+// The solving options when the in-inner polish applies to this fit and point, else NULL
+static rx_solving_options *innerEtaPolishGate(const FoceiGradPooledSetup &G, bool isFoce) {
+  if (!innerEtaPolishFitOk(G, isFoce)) return NULL;
   if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return NULL;
   if (op_focei.vaeOuterNlhs <= 0 || rxVaeOuter.calc_lhs == NULL) return NULL;
   rx = getRxSolve_();
