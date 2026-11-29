@@ -22,8 +22,31 @@ nmTest({
       ce ~ add(add.sd)
     })
   }
-  .ctl <- function(method) {
+  effMix <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tcl2 <- 1.5
+      p1 <- 0.5
+      tv <- 3.45
+      tke0 <- fix(7.6)
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka)
+      cl <- mix(exp(tcl + eta.cl), p1, exp(tcl2 + eta.cl))
+      v <- exp(tv)
+      ke0 <- exp(tke0)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      d / dt(ce) <- ke0 * (center / v - ce)
+      ce ~ add(add.sd)
+    })
+  }
+  .ctl <- function(method, ...) {
     foceiControl(
+      ...,
       maxOuterIterations = 2,
       print = 0,
       covMethod = "",
@@ -35,6 +58,20 @@ nmTest({
   test_that("focei errors when every subject's solve fails at the initial estimates", {
     expect_error(
       suppressMessages(suppressWarnings(nlmixr(eff, nlmixr2data::theo_sd, "focei", .ctl("rk4")))),
+      "failed for every subject"
+    )
+  })
+
+  test_that("the check also covers mixtures and maxInnerIterations = 0", {
+    expect_error(
+      suppressMessages(suppressWarnings(nlmixr(effMix, nlmixr2data::theo_sd, "focei", .ctl("rk4")))),
+      "failed for every subject"
+    )
+    # this path left a failed subject's likelihood unset (objective 0)
+    expect_error(
+      suppressMessages(suppressWarnings(
+        nlmixr(eff, nlmixr2data::theo_sd, "focei", .ctl("rk4", maxInnerIterations = 0))
+      )),
       "failed for every subject"
     )
   })

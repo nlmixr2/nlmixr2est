@@ -6810,9 +6810,13 @@ void innerOpt() {
       indF->doChol = 1;
       if (!innerEval(id)) {
         indF->doChol = 0; // Use generalized cholesky decomposition
-        innerEval(id);
-        // Not thread safe
-        warning(_("non-positive definite individual Hessian at solution(ID=%d); FOCEi objective functions may not be comparable"),id);
+        if (innerEval(id)) {
+          // Not thread safe
+          warning(_("non-positive definite individual Hessian at solution(ID=%d); FOCEi objective functions may not be comparable"),id);
+        } else {
+          // failed solve: lik[0] was not written, so take the bad-solve penalty
+          indF->lik[0] = NA_REAL;
+        }
         indF->doChol = 1; // Cholesky again.
       }
     }
@@ -6920,8 +6924,9 @@ void innerOpt() {
 // sum over its components, with the per-component posterior probabilities and their
 // gradients left on the individual for the M-step.  Split out so the plain path stays
 // readable next to it.
-static double foceiLik0Mix() {
+static double foceiLik0Mix(int &nBad) {
   double lik = 0.0, cur;
+  nBad = 0;
   focei_ind *fInd;
   for (int id=getRxNsub(rx); id--;){
     double tot = 0;
@@ -6958,6 +6963,7 @@ static double foceiLik0Mix() {
     }
     if (allZero) {
       cur = -op_focei.badSolveObjfAdj;
+      nBad++;
     } else {
       cur = log(tot);
     }
@@ -6998,8 +7004,8 @@ static double foceiMixObjSlot(int gid, int slot) {
   return R_FINITE(lse) ? -2.0*lse : NA_REAL;
 }
 
-// subjects whose likelihood failed in the last foceiLik0() (-1: not counted)
-static int foceiLik0NBad = -1;
+// subjects whose likelihood failed (took the penalty) in the last foceiLik0()
+static int foceiLik0NBad = 0;
 
 static inline double foceiLik0(double *theta) {
   updateTheta(theta);
@@ -7007,9 +7013,8 @@ static inline double foceiLik0(double *theta) {
   double lik = 0.0;
   double cur;
 
-  foceiLik0NBad = -1;
+  foceiLik0NBad = 0;
   if (op_focei.mixIdxN == 0) {
-    foceiLik0NBad = 0;
     for (int id=getRxNsub(rx); id--;){
       focei_ind *fInd = &(inds_focei[id]);
       cur = fInd->lik[0];
@@ -7020,7 +7025,7 @@ static inline double foceiLik0(double *theta) {
       lik += cur;
     }
   } else {
-    lik += foceiLik0Mix();
+    lik += foceiLik0Mix(foceiLik0NBad);
   }
   // Now reset the saved ETAs
   if (op_focei.neta !=0) {
@@ -7714,8 +7719,12 @@ static inline double foceiOfv0(double *theta){
     // every subject at the penalty: the objective carries no information
     int _nsub0 = (int)getRxNsub(rx);
     if (_nsub0 > 0 && foceiLik0NBad == _nsub0) {
-      stop(_("the ODE solve failed for every subject at the initial estimates; "
-             "try another solving method (rxControl(method=)) or other initial estimates"));
+      if (getOpNeq(_op0) > 0) {
+        stop(_("the ODE solve failed for every subject at the initial estimates; "
+               "try another solving method (rxControl(method=)) or other initial estimates"));
+      }
+      stop(_("the likelihood failed for every subject at the initial estimates; "
+             "try other initial estimates"));
     }
     if (op_focei.scaleObjective == 1) op_focei.scaleObjective=2;
   } else {

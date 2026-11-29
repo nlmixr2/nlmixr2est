@@ -422,7 +422,9 @@
   for every subject at the initial estimates (for example a fixed-step
   explicit method on a stiff model).  The fit returned the failed-solve
   penalty as its objective (`badSolveObjfAdj` per subject) and stopped
-  with no warning.
+  with no warning.  The check also covers mixture models, and a fit with
+  `maxInnerIterations = 0` now gives a subject whose solve failed the
+  penalty instead of an objective of 0.
 
 - A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
   stops with an error at the start.  The estimation routines solve through
