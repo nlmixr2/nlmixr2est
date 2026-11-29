@@ -422,6 +422,8 @@
   the eta-stationarity term `2 s' dEta/dX` for the theta and omega rows.  The
   inner `n1qn1` solve stops at `epsilon` (1e-3), so `s` is not exactly zero and
   the gradient used to carry that tolerance (about 2e-3 on mu-referenced thetas).
+  The term is left out for the `est = "vae"` gradient, whose encoder etas are
+  not inner modes.
 
 - A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
   stops with an error at the start.  The estimation routines solve through
