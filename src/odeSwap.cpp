@@ -398,11 +398,16 @@ extern "C" SEXP _nlmixr2est_lcHessThreadInit(SEXP on) {
   return R_NilValue;
 }
 
+// Does this loaded slot's own model read linCmt()'s second-order values?
+bool odeSwapSlotNdiffHess(int slot) {
+  return odeSwapLoaded(slot) && _odeReg[slot].ndiffSet && (_odeReg[slot].ndiff & 128) != 0;
+}
+
 // The linCmt() second-order bit (rxode2lincmt's diffHess) if any loaded slot
 // declares it, else 0 (see odeSwapSolveInd).
 int odeSwapNdiffHess() {
   for (int s = 0; s < odeSlotN; ++s) {
-    if (_odeReg[s].loaded && _odeReg[s].ndiffSet && (_odeReg[s].ndiff & 128) != 0) return 128;
+    if (odeSwapSlotNdiffHess(s)) return 128;
   }
   return 0;
 }
@@ -640,6 +645,13 @@ void odeSwapSolveInd(int slot, int rxId) {
   // nothing never participates.  A genuine mix of two DIFFERENT nonzero-
   // ndiff peers running concurrently is not covered by this alone -- see
   // odeSwapAnyNdiffSet()'s KNOWN GAP note.
+  // every pooled solve says whether it reads the second-order steps, a slot
+  // that never writes ndiff (the pred model) included
+  int hessBit = odeSwapNdiffHess();
+  bool hessThreadSet = hessBit != 0 && _lcSetHessThread != NULL;
+  if (hessThreadSet) {
+    _lcSetHessThread(odeSwapSlotNdiffHess(slot) ? 1 : 0);
+  }
   if (odeSwapLoaded(slot) && _odeReg[slot].ndiffSet && _odeReg[slot].ndiff != 0) {
     // linCmt()'s second-order bit (rxode2lincmt's diffHess, 128) is shared:
     // the exact inner Hessian's model (hess2) is solved for one subject while
@@ -648,14 +660,13 @@ void odeSwapSolveInd(int slot, int rxId) {
     // its Hessian history then skips records and reads wrong.  Every writer
     // carries the bit while any loaded slot needs it, so concurrent writers
     // agree on it; the direction bits stay per slot.
-    int hessBit = odeSwapNdiffHess();
     rxl->ndiff = _odeReg[slot].ndiff | hessBit;
-    if (hessBit != 0 && _lcSetHessThread != NULL) {
-      _lcSetHessThread((_odeReg[slot].ndiff & 128) != 0 ? 1 : 0);
-    }
   }
   ind_solve(rxl, rxId, f->dydt_liblsoda, f->dydt_lsoda_dum,
             f->jdum_lsoda, f->dydt, f->update_inis, f->global_jt);
+  // the switch is thread_local: back to -1 (follow ndiff alone) so a later
+  // solve on this thread outside the pool is not left with the steps off
+  if (hessThreadSet) _lcSetHessThread(-1);
 }
 
 

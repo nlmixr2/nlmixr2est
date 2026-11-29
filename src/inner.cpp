@@ -579,6 +579,9 @@ struct focei_options {
   // #1498): its advance must see every record, doses included, so the lhs
   // pass also visits the non-observation rows (their rows add nothing to H)
   bool hess2AllRows = false;
+  // rxHess2 reads linCmt()'s second-order values, which are NA where the
+  // kernel cannot follow a dose: only then may a non-finite H fall back to FD
+  bool hess2LinCmt = false;
   bool conditionalHessianRequested = false;
   bool conditionalDetRequested = false;   // detHessian="conditional": full curvature in log|H|
   double outerThirdStep = 1e-3;           // relative eta step of its 3rd-order probes
@@ -4051,7 +4054,7 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
     if (evaluation) *evaluation = std::move(result);
     return 1;
   }
-  if (conditional || !op_focei.needOptimHess) return -1;
+  if (conditional || !op_focei.needOptimHess || !op_focei.hess2LinCmt) return -1;
   // The exact Hessian is not finite for this subject (a linCmt() second-order
   // read the kernel cannot follow reads NA): the finite difference, as
   // without the exact Hessian.
@@ -16799,6 +16802,7 @@ Environment foceiFitCpp_(Environment e){
       op_focei.conditionalHess2Offset = -1;
       op_focei.varianceHess2Offset = -1;
       op_focei.hess2AllRows = false;
+      op_focei.hess2LinCmt = false;
       op_focei.hess2Neq = 0;
       op_focei.hess2Nlhs = 0;
       if (model.containsElementNamed("innerHess2")) {
@@ -16809,6 +16813,7 @@ Environment foceiFitCpp_(Environment e){
           op_focei.predHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2pred_1_1__");
           op_focei.varianceHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2r_1_1__");
           op_focei.hess2AllRows = odeSwapLhsIndex(odeSlotHess2, "rx_ecAdv_") >= 0;
+          op_focei.hess2LinCmt = odeSwapSlotNdiffHess(odeSlotHess2);
           if (op_focei.varianceHess2Offset >= 0) {
             op_focei.conditionalHess2Offset = op_focei.predHess2Offset;
             op_focei.predHess2Offset = -1;
@@ -17367,6 +17372,7 @@ RObject vaeInnerSetup_(Environment e) {
   op_focei.conditionalHess2Offset = -1;
   op_focei.varianceHess2Offset = -1;
   op_focei.hess2AllRows = false;
+  op_focei.hess2LinCmt = false;
   op_focei.hess2Neq = 0;
   op_focei.hess2Nlhs = 0;
   setupAq0_(e);

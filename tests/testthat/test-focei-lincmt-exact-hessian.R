@@ -166,7 +166,7 @@ nmTest({
         )
       })
     )
-    for (interp in c("locf", "nocb")) {
+    for (interp in c("locf", "nocb", "midpoint")) {
       # the ODE twin needs tight tolerances across the covariate step to be
       # a reference at this precision
       .ctl <- function(cores) {
@@ -188,6 +188,8 @@ nmTest({
       # one core: a multi-threaded fit after the ODE fits above would hit #1502
       fL <- suppressMessages(suppressWarnings(nlmixr2(.tvLin, d, "focei", .ctl(1L))))
       fO <- suppressMessages(suppressWarnings(nlmixr2(.tvOde, d, "focei", .ctl(1L))))
+      # midpoint: the carry's advance cannot step it, so no exact Hessian is
+      # built (rather than one that reads NA for every subject)
       expect_false(any(grepl("exact eta Hessian not finite", fL$runInfo, fixed = TRUE)))
       expect_equal(fL$objf, fO$objf, tolerance = 1e-6)
     }
@@ -223,5 +225,53 @@ nmTest({
     fO <- suppressMessages(suppressWarnings(nlmixr2(.kaOde, d, "focei", .ctl(1L))))
     expect_false(any(grepl("exact eta Hessian not finite", fL$runInfo, fixed = TRUE)))
     expect_equal(fL$objf, fO$objf, tolerance = 1e-6)
+  })
+
+  test_that("linCmt() with a modeled f(): no exact Hessian or fast gradient (#1498)", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder())
+    # f() is not a linCmtB() argument: its second derivatives would read a
+    # finite 0 (objective -14.15 against the ODE twin's -0.89)
+    .fLin <- function() {
+      ini({
+        tka <- log(1.2); tcl <- log(2); tv <- log(20); tf <- log(0.8)
+        eta.cl ~ 0.09; eta.f ~ 0.04
+        lsd <- log(0.15)
+      })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv); sd <- exp(lsd)
+        f(depot) <- exp(tf + eta.f)
+        cp <- linCmt()
+        ll(err) ~ -0.5 * log(2 * pi) - log(sd * cp) - 0.5 * ((DV - cp) / (sd * cp))^2
+      })
+    }
+    .fOde <- function() {
+      ini({
+        tka <- log(1.2); tcl <- log(2); tv <- log(20); tf <- log(0.8)
+        eta.cl ~ 0.09; eta.f ~ 0.04
+        lsd <- log(0.15)
+      })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv); sd <- exp(lsd)
+        d/dt(depot) <- -ka * depot
+        f(depot) <- exp(tf + eta.f)
+        d/dt(central) <- ka * depot - cl / v * central
+        cp <- central / v
+        ll(err) ~ -0.5 * log(2 * pi) - log(sd * cp) - 0.5 * ((DV - cp) / (sd * cp))^2
+      })
+    }
+    expect_true(.foceiLinCmtNoSecondOrder(rxode2::rxode2(.fLin)))
+    d <- .exactHessData()
+    .ctl <- foceiControl(
+      fast = TRUE,
+      print = 0L,
+      covMethod = "",
+      maxOuterIterations = 0L,
+      rxControl = rxode2::rxControl(cores = 1L)
+    )
+    fL <- suppressMessages(suppressWarnings(nlmixr2(.fLin, d, "focei", .ctl)))
+    fO <- suppressMessages(suppressWarnings(nlmixr2(.fOde, d, "focei", .ctl)))
+    expect_false(fL$control$fast)
+    expect_lt(abs(fL$objf - fO$objf), 0.01)
   })
 })

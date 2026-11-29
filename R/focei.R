@@ -3063,11 +3063,15 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 }
 
 #' A `linCmt()` model the installed rxode2 cannot differentiate twice
+#'
+#' A modeled bioavailability counts too: `f()` is not a `linCmtB()` argument,
+#' so its second derivatives would read a finite 0 instead of falling back.
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
 .foceiLinCmtNoSecondOrder <- function(ui) {
-  .foceiUsesLinCmt(ui) && !.foceiLinCmtHasSecondOrder()
+  .foceiUsesLinCmt(ui) &&
+    (!.foceiLinCmtHasSecondOrder() || .foceiLinCmtDoseModeled(ui, "f"))
 }
 
 #' Can the installed rxode2lincmt switch its second-order steps per thread?
@@ -3092,11 +3096,21 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return logical
 #' @noRd
 .foceiLinCmtModeledDoseTiming <- function(ui) {
+  .foceiLinCmtDoseModeled(ui, c("alag", "lag", "rate", "dur"))
+}
+
+#' Does a `linCmt()` model assign one of these dosing modifiers?
+#' @param ui rxode2 ui
+#' @param fns modifier names as the normalized model writes them (`F()` is `f()`)
+#' @return logical
+#' @noRd
+.foceiLinCmtDoseModeled <- function(ui, fns) {
   if (!.foceiUsesLinCmt(ui)) {
     return(FALSE)
   }
   .txt <- tryCatch(rxode2::rxModelVars(ui)$model[["normModel"]], error = function(e) "")
-  any(grepl("^(alag|lag|rate|dur)[(]", strsplit(.txt, "\n", fixed = TRUE)[[1]]))
+  .re <- paste0("^(", paste(fns, collapse = "|"), ")[(]")
+  any(grepl(.re, strsplit(.txt, "\n", fixed = TRUE)[[1]]))
 }
 
 #' Does the model have an `ar()` residual?
@@ -3153,8 +3167,11 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   }
   .pairs <- .s$..linCmtCarryPairs
   .jump <- any(!is.na(.pairs$fD)) || any(!is.na(.pairs$lagD))
+  # the -32 advance steps covariates locf/nocb only; midpoint reads NA
+  .interp <- .rxFoceiLinCmtCarryInterp(ui, ui$allCovs)
   if (
     .jump ||
+      !all(.interp %in% c("locf", "nocb")) ||
       !.foceiLinCmtHasSecondOrder() ||
       !isTRUE(as.logical(rxode2::rxGetControl(ui, "fast", FALSE))) ||
       !.foceiLLGradInScope(ui)
@@ -4376,6 +4393,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     all(is.na(.iniDf$neta1)),
     .combSens,
     .linCmtCarry,
+    # rxode2lincmt is versioned apart from rxode2 and gates the 2nd-order build
+    .foceiLinCmtHasSecondOrder(),
     .pkgVersion,
     # Compiled bundles must not collide across rxode2 runtimes sharing a cache.
     rxode2::rxVersion(),
