@@ -117,6 +117,19 @@ nmTest({
     })
   }
 
+  # FOCE+ refines its own inner mode and is not polished: the gradient must not take a
+  # Newton step the objective never evaluated
+  test_that("etaPolish leaves FOCE+ unchanged", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    non <- nlmixr2ObjGrad(.ebePolishFit("foce", "none", foce = "foce+"))
+    for (.m in c("newton1", "newton")) {
+      pol <- nlmixr2ObjGrad(.ebePolishFit("foce", .m, foce = "foce+"))
+      expect_identical(pol$objective, non$objective)
+      expect_identical(pol$gradient, non$gradient)
+    }
+  })
+
   test_that("etaPolish: the analytic gradient is the derivative of the reported objective", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")

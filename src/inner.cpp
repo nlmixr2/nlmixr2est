@@ -7003,6 +7003,7 @@ static double foceiMixObjSlot(int gid, int slot) {
 static int _etaPolish = 0;
 static int _etaPolishRevert = 0;   // newton1 steps rejected by the objective check (per fit)
 static void innerEtaPolish();   // the eta-mode polish, defined with the gradient
+static void etaPolishReset();   // clears the polish mode and its cached state
 static inline double foceiLik0(double *theta) {
   updateTheta(theta);
   innerOpt();
@@ -16578,6 +16579,9 @@ Environment foceiFitCpp_(Environment e){
   }
   // no analytic-gradient setup (and so no in-inner eta polish) carried over from another fit
   if (_etaPolish != 0) _gradPooled.clear();
+  struct EtaPolishScope {
+    ~EtaPolishScope() { etaPolishReset(); }
+  } _etaPolishScope;
   // The registry is a global that outlives a fit, so start every fit from empty:
   // otherwise a fit with no theta-sensitivity model of its own would size its
   // pool from the PREVIOUS fit's, which is exactly what resetting _impPoolModel
@@ -19843,9 +19847,10 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
   const int maxBack = 8;        // halvings per step, i.e. down to alpha = 1/256
   const double skipTol = G.ebeSkipTol, convTol = G.ebeTol;
   // etaPolish "none": the first iteration's looser test, no noise-floor stop
-  const bool pol = _etaPolish != 0;
+  // FOCE+ is not polished in the inner (innerEtaPolishGate), so keep its historic tests
+  const bool pol = _etaPolish != 0 && G.foceType != 1;
   const double tol0 = pol ? convTol : skipTol;
-  const bool one = _etaPolish == 2;   // newton1: one capped step, no confirming solve
+  const bool one = pol && _etaPolish == 2;   // newton1: one capped step, no confirming solve
   const bool fp = (G.foceType == 1) || (E0all == NULL);
   const bool hasCens = hasRxCens(rx), hasLimit = hasRxLimit(rx);
   etaOut = ebes;
@@ -20078,7 +20083,7 @@ static bool etaPolishScore(const FoceiGradPooledSetup &G, const arma::mat &Oi, i
 // step still expects to gain -- small.  Anything else is an eta the inner optimizer did not
 // leave near this mode (a kink of a lag time, another basin): the subject keeps its best eta.
 static bool etaPolishStep(const arma::vec &S, const arma::mat &H, bool one, double polishLam2,
-                          arma::mat &etaOut, arma::mat &bestEta, int i) {
+                          arma::mat &etaOut, arma::mat &bestEta, int i, double &lam2Out) {
   arma::mat Hs = 0.5 * (H + H.t()), Lc;
   arma::vec step;
   if (!arma::chol(Lc, Hs) || !arma::solve(step, Hs, S) || !step.is_finite()) return false;
@@ -20090,6 +20095,7 @@ static bool etaPolishStep(const arma::vec &S, const arma::mat &H, bool one, doub
   }
   const double lam2 = arma::dot(S, step);
   if (!(lam2 >= 0.0 && lam2 <= polishLam2)) return false;
+  lam2Out = lam2;
   etaOut.row(i) -= step.t();
   return true;
 }
@@ -20118,6 +20124,7 @@ static void etaModePolish(const FoceiGradPooledSetup &G, const std::vector<doubl
   const bool hasCens = hasRxCens(rx), hasLimit = hasRxLimit(rx);
   std::vector<char> active((size_t)nsub, 1);
   std::vector<double> bestS((size_t)nsub, R_PosInf);
+  std::vector<double> lastLam2((size_t)nsub, R_PosInf);   // decrement of the step just taken
   arma::mat bestEta = ebes;
   std::vector<VaeOuterE> Es((size_t)nsub);
   const int maxit = 6;
@@ -20138,9 +20145,11 @@ static void etaModePolish(const FoceiGradPooledSetup &G, const std::vector<doubl
       if (!(sMax < bestS[(size_t)i])) {          // failed or not improved: keep the best
         etaOut.row(i) = bestEta.row(i); active[(size_t)i] = 0; continue;
       }
-      // a step that contracts |S| less than Newton (4x) has reached the solve's noise
-      // floor: further steps only cost solves
-      const bool atFloor = it > 0 && sMax > 0.25 * bestS[(size_t)i];
+      // a step that contracts |S| less than Newton (4x) from inside the mode's convTol
+      // decrement band has reached the solve's noise floor: further steps only cost solves.
+      // Outside that band a slow contraction is still converging (as in foceEbeNewton).
+      const bool atFloor = it > 0 && sMax > 0.25 * bestS[(size_t)i] &&
+        lastLam2[(size_t)i] <= convTol;
       bestS[(size_t)i] = sMax; bestEta.row(i) = etaOut.row(i);
       if (sMax < convTol || it == maxit || atFloor) { active[(size_t)i] = 0; continue; }
       Sv[(size_t)i] = S; Hv[(size_t)i] = H; any = true;
@@ -20148,7 +20157,8 @@ static void etaModePolish(const FoceiGradPooledSetup &G, const std::vector<doubl
     if (!any) break;
     for (int i = 0; i < nsub; ++i) {
       if (!active[(size_t)i]) continue;
-      if (!etaPolishStep(Sv[(size_t)i], Hv[(size_t)i], one, polishLam2, etaOut, bestEta, i))
+      if (!etaPolishStep(Sv[(size_t)i], Hv[(size_t)i], one, polishLam2, etaOut, bestEta, i,
+                         lastLam2[(size_t)i]))
         active[(size_t)i] = 0;
     }
     if (one) break;
@@ -20168,6 +20178,13 @@ struct InnerPolishState {
   std::vector<VaeOuterE> E0s;
 };
 static InnerPolishState _innerPolish;
+// Process globals: a later caller that is not a polish fit (est="vae"'s
+// foceiGradPooledDirect_) must not inherit the last fit's mode or cache.
+static void etaPolishReset() {
+  _etaPolish = 0;
+  _innerPolish = InnerPolishState();
+  _gradEtaHat.reset();
+}
 static bool innerPolishMatches(const std::vector<double> &thVals, const arma::mat &Oi,
                                const arma::mat &ebes) {
   const InnerPolishState &P = _innerPolish;
@@ -21082,8 +21099,8 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // FOCEI / AGQ: the inner mode, polished inside the inner (innerEtaPolish)
   const arma::mat &ebesUse = isFoce ? foceEta : ebes;
   // the kernels take the polished etas; "none" keeps the incoming ones, as before
-  const arma::mat &ebesKer = _etaPolish != 0 ? ebesUse : ebes;
-  _gradEtaHat = ebesUse;
+  const arma::mat &ebesKer = (_etaPolish != 0 && !(isFoce && G.foceType == 1)) ? ebesUse : ebes;
+  _gradEtaHat = ebesKer;
 
   std::vector<VaeOuterE> Es((size_t)nsub);
   outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebesUse, G, cores, op, nsub, neta, Es);
