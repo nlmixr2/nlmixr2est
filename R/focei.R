@@ -2073,7 +2073,7 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.loadSymengine <- function(newmod, promoteLinSens = TRUE, fullModel = FALSE) {
+.loadSymengine <- function(newmod, promoteLinSens = TRUE, fullModel = FALSE, timeSwitch = promoteLinSens) {
   if (.getRxPredLlikOption()) {
     if (fullModel) {
       .malert("loading full llik model into {.pkg symengine} environment...")
@@ -2093,18 +2093,31 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
   # ordinary assignment there (see .rxMtimeToAssign).  Either way the
   # declaration itself is restored by .rxMtimeAssign() below.
   .mod <- if (.rxSLoadsMtime()) newmod else .rxMtimeToAssign(newmod)
-  .ret <- if (.rxSHasPkTime()) {
-    rxode2::rxS(.mod, TRUE, promoteLinSens = promoteLinSens, pkTime = TRUE)
-  } else {
-    rxode2::rxS(.mod, TRUE, promoteLinSens = promoteLinSens)
+  # A sensitivity load (timeSwitch) has rxS() write `t >= g`, g an expression
+  # of the parameters, as a comparison with an internal variable that the
+  # generated models declare mtime() (.rxTimeSwitchAssign()), so the switch
+  # gets the exact moving-time jump instead of a smoothed step derivative.
+  .tsw <- isTRUE(timeSwitch) && .rxSHasTimeSwitch()
+  .args <- list(.mod, TRUE, promoteLinSens = promoteLinSens)
+  if (.rxSHasPkTime()) {
+    .args$pkTime <- TRUE
   }
+  if (.tsw) {
+    .args$timeSwitch <- TRUE
+  }
+  .ret <- do.call(rxode2::rxS, .args)
   if (inherits(.ret$rx_r_, "numeric")) {
     assign("rx_r_", symengine::S(as.character(.ret$rx_r_)), envir = .ret)
   }
-  .rxMtimeCmpRefuse(.ret)
+  if (!.rxSHasTimeSwitch()) {
+    .rxMtimeCmpRefuse(.ret)
+  }
   # rxS() drops mtime() entirely (issue #919); keep it so the generated models
   # still stop the solver at the modeled times and still define the variable.
   .rxMtimeAssign(newmod, .ret)
+  if (.tsw) {
+    .rxTimeSwitchAssign(.ret)
+  }
   .rxPkTimeToPrologue(.ret)
   .ret
 }
@@ -2139,6 +2152,36 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
     }
   }
   invisible(NULL)
+}
+
+#' Declare the time switches of a sensitivity load
+#'
+#' `rxS(timeSwitch = TRUE)` writes `t >= g` (g an expression of the parameters)
+#' as `t >= rx_tsw_<k>_`.  A switch that moves with a THETA or ETA is declared
+#' `mtime()` in every model generated from this environment, so the exact
+#' moving-time jump applies; one that does not is a plain assignment.  A
+#' switch rxode2 has no exact jump for (time in another shape than `t >= g`,
+#' a state-dependent switch time) is refused.
+#'
+#' @param env symengine environment from `rxode2::rxS()`
+#' @return `NULL` invisibly; adds the lines to `env$..mtime`
+#' @noRd
+.rxTimeSwitchAssign <- function(env) {
+  .p <- grep("^(THETA|ETA)_[0-9]+_$", ls(env, all.names = TRUE), value = TRUE)
+  rxode2::.rxTimeSwitchCheck(env, .p)
+  .l <- rxode2::.rxTimeSwitchLines(env, .p)
+  if (length(.l) > 0L) {
+    assign("..mtime", c(env$..mtime, .l), envir = env)
+  }
+  invisible(NULL)
+}
+
+#' Does the installed rxode2's `rxS()` take `timeSwitch=`?
+#'
+#' @return `TRUE` when it does
+#' @noRd
+.rxSHasTimeSwitch <- function() {
+  "timeSwitch" %in% names(formals(rxode2::rxS))
 }
 
 #' Does the installed rxode2's `rxS()` load `mtime()` declarations?

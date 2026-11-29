@@ -97,6 +97,69 @@ nmTest({
     expect_match(.mtimeLinesStr(.s), "mtime(tsw5)~exp(", fixed = TRUE)
   })
 
+  test_that("a switch at a moving time written without mtime() is an event too", {
+    # `t < exp(tsw + eta.sw)` is loaded as a comparison with an internal
+    # variable that the sensitivity models declare mtime(), so it gets the
+    # same exact jump as the mtime() spelling
+    skip_if_not(.rxSHasTimeSwitch())
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- -3.2
+        tv <- -1
+        tsw <- 1.386
+        eta.sw ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl)
+        v <- exp(tv)
+        kmult <- ifelse(t < exp(tsw + eta.sw), 1.0, 2.0)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - kmult * cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2::rxUiDecompress(.mod())
+    .s <- .ui$loadPruneSens
+    .mt <- get("rx__d_dt_center__", .s)
+    expect_match(paste(.mt), "rxLt\\((t|rx_time_pk), rx_tsw_1_\\)")
+    expect_equal(paste(symengine::D(.mt, symengine::S("ETA_1_"))), "0")
+    expect_match(.mtimeLinesStr(.s), "mtime(rx_tsw_1_)~exp(", fixed = TRUE)
+    # focei's models come from its sensitivity load
+    expect_equal(rxode2::rxModelVars(.ui$focei$inner)$nMtime, 1L)
+    expect_equal(rxode2::rxModelVars(.ui$focei$predOnly)$nMtime, 1L)
+    # saem has no sensitivities and keeps the comparison as written
+    expect_equal(rxode2::rxModelVars(.ui$saemModel)$nMtime, 0L)
+  })
+
+  test_that("a switch at a moving time with no exact jump is refused", {
+    skip_if_not(.rxSHasTimeSwitch())
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- -3.2
+        tv <- -1
+        tsw <- 1.386
+        eta.sw ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl)
+        v <- exp(tv)
+        kmult <- ifelse(t - exp(tsw + eta.sw) < 0, 1.0, 2.0)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - kmult * cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    expect_error(rxode2::rxUiDecompress(.mod())$loadPruneSens, "reads time and depends on")
+  })
+
   test_that(".rxMtimeDeps() walks back through the preceding assignments", {
     .lines <- c("a=1;", "b=a+2;", "mtime(tx)=b;", "c=3;")
     .lhs <- .rxLineLhs(.lines)

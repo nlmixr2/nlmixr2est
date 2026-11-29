@@ -410,6 +410,12 @@ nmTest({
       # exact at every time but the switch itself (exp(tsw) = 4)
       .w <- .mt$time != 4
       expect_equal(.mt$analytic[.w], .mt$fd[.w], tolerance = 1e-6)
+      if (.rxSHasTimeSwitch()) {
+        # the in-place switch is declared mtime() by the sensitivity model
+        .ref <- .sens(FALSE)
+        expect_equal(.ref$analytic[.w], .ref$fd[.w], tolerance = 1e-6)
+        expect_equal(.mt$analytic, .ref$analytic, tolerance = 1e-8)
+      }
     } else {
       .ref <- .sens(FALSE)
       # ...and is the same term the in-place switch gets
@@ -461,8 +467,8 @@ nmTest({
     # sensitivity leaves every one of these at 0
     expect_gt(max(abs(.fit$eta$eta.sw)), 0.05)
     # with the exact jump the mtime() form no longer equals the in-place
-    # switch's smoothed derivative
-    skip_if(.rxSLoadsMtime())
+    # switch's smoothed derivative, unless that switch gets the jump too
+    skip_if(.rxSLoadsMtime() && !.rxSHasTimeSwitch())
     .ref <- nlmixr2(.mkSw(FALSE), .theo, est = "focei", control = .ctl)
     # Compare the EBEs on the eta's OWN scale rather than elementwise-relative.
     # These sit near -0.12 while omega(eta.sw) is 0.2 (an SD of 0.45), so a
