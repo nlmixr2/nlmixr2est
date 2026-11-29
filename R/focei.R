@@ -2127,8 +2127,13 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
     .e <- get(paste0("rx__mtimeRhs_", .v, "__"), envir = env)
     if (grepl("(THETA|ETA)", paste(.e))) {
       stop(
-        "'", .cmp[1L], "' compares time with an expression of the estimated mtime(", .v,
-        "); compare time with the variable itself (as `t >= ", .v, "`)",
+        "'",
+        .cmp[1L],
+        "' compares time with an expression of the estimated mtime(",
+        .v,
+        "); compare time with the variable itself (as `t >= ",
+        .v,
+        "`)",
         call. = FALSE
       )
     }
