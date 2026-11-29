@@ -54,7 +54,39 @@ nmTest({
     expect_identical(laplaceControl(etaPolish = "newton1")$etaPolish, "newton1")
     expect_error(foceiControl(etaPolish = "chord"))
     withr::with_options(list(nlmixr2est.etaPolish = "newton1"), expect_identical(foceiControl()$etaPolish, "newton1"))
+    for (.f in c("foceiControl", "agqControl", "laplaceControl")) {
+      .ctl <- do.call(.f, list(etaPolish = "newton"))
+      expect_identical(eval(rxUiDeparse(.ctl, "ctl")[[3]])$etaPolish, "newton")
+    }
   })
+
+  # AGQ (the FOCEI inner mode) and forward ll() (flaplace, the Laplace mode) polish too
+  for (.est in c("agq", "flaplace")) {
+    test_that(paste("etaPolish", .est, ": newton1 and newton polish the eta mode"), {
+      skip_on_cran()
+      skip_if_not_installed("nlmixr2data")
+      ref <- nlmixr2ObjGrad(.ebePolishFit(.est, "newton", TRUE))
+      non <- .ebePolishFit(.est, "none")
+      nw1 <- .ebePolishFit(.est, "newton1")
+      nw <- .ebePolishFit(.est, "newton")
+      for (f in list(non, nw1, nw)) {
+        expect_gt(f$env$nAnalyticGradDirect, 0L)
+      }
+      expect_true(is.integer(nw1$env$nEtaPolishRevert))
+      dObj <- function(f) abs(nlmixr2ObjGrad(f)$objective - ref$objective)
+      dGr <- function(f) {
+        g <- nlmixr2ObjGrad(f)$gradient
+        max(abs(g - ref$gradient) / pmax(abs(ref$gradient), 1))
+      }
+      # measured (objective / gradient vs tight inner): none agq 3e-5 / 2e-4, flaplace
+      # 7e-8 / 3e-7; newton1 <= 4e-9 / 1e-8; newton <= 7e-12 / 3e-11
+      expect_gt(dObj(non), 1e-8)
+      expect_lt(dObj(nw1), 1e-7)
+      expect_lt(dGr(nw1), 1e-6)
+      expect_lt(dObj(nw), 1e-9)
+      expect_lt(dGr(nw), 1e-8)
+    })
+  }
 
   .cases <- list(list(est = "focei", args = list()), list(est = "foce", args = list(foce = "nonmem")))
   for (.case in .cases) {
