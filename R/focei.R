@@ -2068,6 +2068,9 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
 #'   sensitivity-based solved system
 #' @param fullModel when `TRUE`, change the printed message to indicate the
 #'   full model is being loaded
+#' @param timeSwitch when `TRUE` (a sensitivity load), a comparison of time
+#'   with an expression of the parameters is declared a moving `mtime()` in
+#'   the generated models (needs an rxode2 whose `rxS()` takes `timeSwitch`)
 #' @return symengine environment from `rxode2::rxS()` with `rx_r_` coerced to
 #'   a symengine object when needed
 #' @author Matthew L. Fidler
@@ -2168,8 +2171,9 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
 #' @noRd
 .rxTimeSwitchAssign <- function(env) {
   .p <- grep("^(THETA|ETA)_[0-9]+_$", ls(env, all.names = TRUE), value = TRUE)
-  rxode2::.rxTimeSwitchCheck(env, .p)
-  .l <- rxode2::.rxTimeSwitchLines(env, .p)
+  # looked up: an older rxode2 does not export them
+  getExportedValue("rxode2", ".rxTimeSwitchCheck")(env, .p)
+  .l <- getExportedValue("rxode2", ".rxTimeSwitchLines")(env, .p)
   if (length(.l) > 0L) {
     assign("..mtime", c(env$..mtime, .l), envir = env)
   }
