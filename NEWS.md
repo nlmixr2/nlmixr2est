@@ -424,6 +424,11 @@
   refuses the adjoint methods on the inner model (forward sensitivities
   without the adjoint expansion), so these fits failed.
 
+- A FOCEi-family fit of a `delay()` model with an explicit forward method
+  other than the default (`rxControl(method = "dop853")`, `"ros43"`, ...)
+  now solves with dense `dop853` like the default; it solved without the
+  dense delay history and returned a wrong objective.
+
 - A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
   stops with an error at the start.  The estimation routines solve through
   `rxSolve_()`, which does not convert an ODE model to `matExp()` form, so

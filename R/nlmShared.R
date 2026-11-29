@@ -106,14 +106,22 @@
   ## jump-sensitivity states).  nlm.cpp calls rxSolve_ directly, bypassing
   ## rxSolve()'s hasDelay enforcement, so replicate it here: dense dop853 (which
   ## needs no analytic Jacobian) unless an in-engine sensitivity method (>=200)
-  ## is already selected -- those record their own dense history.
-  .env$rxControl <- .rxControlAdjointForward(.env$rxControl)
+  ## is already selected -- those record their own dense history.  The
+  ## thetaGrad model (forward sensitivities) refuses an adjoint method, so it
+  ## solves with the forward method instead.
+  .adjFrom <- .env$rxControl$method
+  if (!is.null(.env$thetaGrad)) {
+    .env$rxControl <- .rxControlAdjointForward(.env$rxControl)
+  }
   if (isTRUE(rxode2::rxModelVars(nlmixr2global$nlmEnv$model)$flags[["hasDelay"]] == 1L)) {
     .env$rxControl$dense <- TRUE
     if (is.null(.env$rxControl$method) || .env$rxControl$method < 200L) {
       .env$rxControl$method <- 0L
       .env$rxControl$stiff2 <- 0L
     }
+  }
+  if (!is.null(.env$thetaGrad)) {
+    .rxControlAdjointNote(.adjFrom, .env$rxControl$method)
   }
   # matExp-native sensitivities (#860): same reasoning as the hasDelay guard
   # above -- nlm.cpp calls rxSolve_() directly, bypassing rxSolve.default()'s
