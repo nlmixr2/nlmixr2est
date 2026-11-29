@@ -174,7 +174,7 @@ static int tablePoolWalkInd(TablePoolOut &o, rxSolveF *fns, rx_solving_options *
     if (!bad) {
       lhsWalkNewind(ind, j);
       solve = getOpIndSolve(op, ind, j);
-      fns->calc_lhs(i, curT, solve, lhs);
+      odeLhs(*fns, i, curT, solve, lhs);
     }
     if (!out) continue;
     o.pid[r] = i + 1;
@@ -298,7 +298,7 @@ static void tablePoolRxWalkInd(const TablePoolRxCtx &c, TablePoolRxSub &sub, rx_
     if (!bad) {
       if (nmSetIndNewind != NULL) nmSetIndNewind(ind, newind);
       solve = getOpIndSolve(c.op, ind, j);
-      c.fns->calc_lhs(i, wo[RXDF_OUT_LHS_TIME], solve, lhs);
+      odeLhs(*c.fns, i, wo[RXDF_OUT_LHS_TIME], solve, lhs);
     }
     if (wo[RXDF_OUT_NEWIND] == 1.0) newind = 2;
     if (wr == RXDF_ROW) tablePoolRxRow(c, sub, ind, i, j, wo, lhs, solve, bad, fid, keepBuf.data());

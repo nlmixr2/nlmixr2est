@@ -617,8 +617,9 @@ rxSolveF *odeSwapFns(int slot) {
   return odeSwapLoaded(slot) ? _odeReg[slot].fns : NULL;
 }
 
-// Point the individual at this slot's own block of subject-level values for
-// the solve; the solve's iniSubject() clears it.  The first solve of a slot in
+// Point the individual at this slot's own block of subject-level values; a
+// subject initialization or rxSubjConstClear() invalidates every model's block
+// for the individual (its epoch).  The first solve of a slot in
 // an rxode2 solve enables the model for it and sizes the blocks (under a lock:
 // these solves run in parallel regions).  Returns whether a block was set.
 static bool odeSwapScAttach(int slot, rx_solve *rx, rx_solving_options_ind *ind) {
@@ -684,18 +685,32 @@ void odeSwapSolveInd(int slot, int rxId) {
   if (odeSwapLoaded(slot) && _odeReg[slot].ndiffSet && _odeReg[slot].ndiff != 0) {
     rxl->ndiff = _odeReg[slot].ndiff;
   }
-  // this model's own subject-level block for the solve; detached after, so a
-  // later call of any model on the individual (another pool model, or reads
-  // that do not re-initialize it) computes per call until the next solve
-  rx_solving_options_ind *_scInd = getSolvingOptionsInd(rxl, rxId);
-  bool _sc = odeSwapScAttach(slot, rxl, _scInd);
+  // the individual uses this model's own cache of subject-level values
+  odeSwapUseCache(slot, getSolvingOptionsInd(rxl, rxId));
   ind_solve(rxl, rxId, f->dydt_liblsoda, f->dydt_lsoda_dum,
             f->jdum_lsoda, f->dydt, f->update_inis, f->global_jt);
+}
+
+// The individual uses the given model's own cache of subject-level values: set
+// whenever the pool runs a model on it.  A model outside the registry gets none
+// and computes every line per call.
+void odeSwapUseCache(int slot, rx_solving_options_ind *ind) {
+  if (ind == NULL) return;
+  if (odeSlotOk(slot) && odeSwapScAttach(slot, getRxSolve_(), ind)) return;
 #ifdef RXODE2_SUBJCONST_API
-  if (_sc) rxSetIndCache(_scInd, NULL, 0, NULL);
-#else
-  (void)_sc;
+  if (rxSetIndCache != NULL) rxSetIndCache(ind, NULL, 0, NULL);
 #endif
+}
+
+void odeSwapUseCacheFns(rxSolveF *fns, rx_solving_options_ind *ind) {
+  int slot = -1;
+  for (int s = 0; s < odeSlotN; ++s) {
+    if (_odeReg[s].fns == fns) {
+      slot = s;
+      break;
+    }
+  }
+  odeSwapUseCache(slot, ind);
 }
 
 
@@ -887,7 +902,7 @@ bool odeSwapCheckLhsWidth(int slot, rxSolveF *fns, rx_solve *rx, rx_solving_opti
   std::vector<double> probe((size_t)std::max(getOpNlhs(op), want), _sent);
   // Probe at this subject's own first time, not t=0: an lhs sitting inside a
   // time-dependent branch would go unassigned at an arbitrary time and look missing.
-  fns->calc_lhs(0, getTime(getIndIx(ind, 0), ind), st, probe.data());
+  odeLhs(*fns, 0, getTime(getIndIx(ind, 0), ind), st, probe.data());
   if (!odeSwapProbeAllWritten(probe, want, _sent)) {
     // A model whose lhs are all inside conditional branches could in principle
     // report missing here and lose the pooled route.  That is the safe direction:

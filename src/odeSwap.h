@@ -213,6 +213,14 @@ rxSolveF *odeSwapFns(int slot);
 // Integrate ONE individual with `slot`'s entry points, in the shared pool.
 // Generalizes the per-model `#define <x>Ode(id) ind_solve(...)` macros.
 void odeSwapSolveInd(int slot, int rxId);
+// The individual uses this pool model's own cache of subject-level values
+// (rxode2#1726); odeLhs() runs a model's calc_lhs with it.
+void odeSwapUseCache(int slot, rx_solving_options_ind *ind);
+void odeSwapUseCacheFns(rxSolveF *fns, rx_solving_options_ind *ind);
+static inline void odeLhs(rxSolveF &f, int id, double t, double *st, double *lhs) {
+  odeSwapUseCacheFns(&f, getSolvingOptionsInd(getRxSolve_(), id));
+  f.calc_lhs(id, t, st, lhs);
+}
 
 
 // ---- the pool decision --------------------------------------------------
