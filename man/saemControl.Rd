@@ -8,6 +8,8 @@ saemControl(
   seed = 99,
   nBurn = 200,
   nEm = 300,
+  nBurnMin = 150L,
+  nBurnMax = 500L,
   autoStop = FALSE,
   stopWindow = 50L,
   stopConsecutive = 4L,
@@ -19,6 +21,7 @@ saemControl(
   plateauTol = 0.001,
   plateauMinFrac = 0.5,
   stopFile = NULL,
+  maxTime = NULL,
   nmc = 3,
   nu = c(2, 2, 2),
   nu1B = 0L,
@@ -71,6 +74,7 @@ saemControl(
   iovXform = c("sd", "var", "logsd", "logvar"),
   iovMethod = c("twoLevel", "collapsed", "theta"),
   boundedTransform = TRUE,
+  atolCheck = TRUE,
   eventSens = c("jump", "fd"),
   mixProbMethod = c("regress", "regularized", "annealed"),
   mixProbStepExp = 1,
@@ -113,10 +117,22 @@ saemControl(
 reproducibility.)  By default this is 99.}
 
 \item{nBurn}{Number of iterations in the first phase, ie the  MCMC/Stochastic Approximation
-steps. This is equivalent to Monolix's \code{K_0} or \code{K_b}.}
+steps. This is equivalent to Monolix's \code{K_0} or \code{K_b}.
+\code{"auto"} ends the burn-in once no parameter still trends (see
+\code{nBurnMin}).}
 
 \item{nEm}{Number of iterations in the Expectation-Maximization
 (EM) Step. This is equivalent to Monolix's \code{K_1}.}
+
+\item{nBurnMin, nBurnMax}{With \code{nBurn = "auto"}, the shortest and
+longest burn-in.  From \code{nBurnMin} on, the burn-in ends at the first
+iteration where no theta, log omega variance, omega correlation or log
+residual scale trends over the last 100 iterations (a slope t-test on 5
+batch means, two-sided 5\%).  A burn-in that reaches \code{nBurnMax}
+names the parameters still trending in \code{$runInfo}; the burn-in
+length used is noted there too.  The phases set as a fraction of the
+burn-in (\code{perSa}, \code{perNoCor}, \code{perFixOmega},
+\code{perFixResid}) are fractions of \code{nBurnMin}.}
 
 \item{autoStop}{Boolean (default `FALSE`); stop the EM phase early once the
 parameter trajectory is stationary.  The window only sees EM iterations
@@ -159,6 +175,11 @@ before a plateau can stop the EM phase.}
 gracefully: the run ends at its current state (for FOCEi, the lowest
 objective evaluated so far), removes the file, notes the stop in
 `$runInfo` and returns the fit.  `NULL` (default) does not poll.}
+
+\item{maxTime}{Wall-clock limit in seconds, counted from the start of the
+estimation.  Once it is reached the optimization ends as for `stopFile`
+and the fit is finalized from its current state; the covariance step and
+tables are not limited.  `NULL` (default) sets no limit.}
 
 \item{nmc}{Number of Markov Chains. By default this is 3.  When
 you increase the number of chains the numerical integration by
@@ -532,6 +553,9 @@ transformed for unbounded optimization methods and back-transformed
 for final estimates. `FALSE` optimizes on the original scale with
 bounds passed to the optimizer. `NA` transforms for optimization but
 skips the final back-transform.}
+
+\item{atolCheck}{When `TRUE` (default), warn before estimating an ODE
+model when an uncensored observation is within `1e3 * atol` of zero.}
 
 \item{eventSens}{Controls how dosing/event-parameter (`alag`, `F`,
 `rate`, `dur`) sensitivities are computed for THETA/ETA gradients:
