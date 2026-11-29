@@ -418,6 +418,13 @@
 
 ## Bug fixes
 
+- A switch at a modeled time that moves with an estimated parameter
+  (`mtime(tsw) <- exp(ltsw + eta.sw)` with `t >= tsw`) has an exact gradient:
+  with an rxode2 that loads `mtime()` itself, the generated models keep the
+  comparison at the modeled time and rxode2's event sensitivities add the jump
+  there, instead of a smoothed derivative of the step (1-2% off with a
+  theta, far off with an eta in the modeled time).
+
 - A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
   stops with an error at the start.  The estimation routines solve through
   `rxSolve_()`, which does not convert an ODE model to `matExp()` form, so

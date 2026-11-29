@@ -403,15 +403,22 @@ nmTest({
       )
     }
     .mt <- .sens(TRUE)
-    .ref <- .sens(FALSE)
     # the boundary term is there at all
     expect_gt(max(abs(.mt$analytic)), 1)
-    # ...and is the same term the in-place switch gets
-    expect_equal(.mt$analytic, .ref$analytic, tolerance = 1e-8)
-    # ...and it is the right term: agrees with central differences away from the
-    # smoothing window symengine puts around the branch
-    .w <- .mt$time >= 4 + 0.25 # the switch is at exp(tsw) = 4
-    expect_equal(.mt$analytic[.w], .mt$fd[.w], tolerance = 0.01)
+    if (.rxSLoadsMtime()) {
+      # the switch is an event at the modeled time whose jump rxode2 adds:
+      # exact at every time but the switch itself (exp(tsw) = 4)
+      .w <- .mt$time != 4
+      expect_equal(.mt$analytic[.w], .mt$fd[.w], tolerance = 1e-6)
+    } else {
+      .ref <- .sens(FALSE)
+      # ...and is the same term the in-place switch gets
+      expect_equal(.mt$analytic, .ref$analytic, tolerance = 1e-8)
+      # ...and it is the right term: agrees with central differences away from
+      # the smoothing window symengine puts around the branch
+      .w <- .mt$time >= 4 + 0.25
+      expect_equal(.mt$analytic[.w], .mt$fd[.w], tolerance = 0.01)
+    }
   })
 
   test_that("a moving boundary: the EBEs match the in-place switch", {
@@ -450,10 +457,13 @@ nmTest({
       maxInnerIterations = 300L
     )
     .fit <- nlmixr2(.mkSw(TRUE), .theo, est = "focei", control = .ctl)
-    .ref <- nlmixr2(.mkSw(FALSE), .theo, est = "focei", control = .ctl)
     # the inner problem can move the eta the boundary depends on: a zero
     # sensitivity leaves every one of these at 0
     expect_gt(max(abs(.fit$eta$eta.sw)), 0.05)
+    # with the exact jump the mtime() form no longer equals the in-place
+    # switch's smoothed derivative
+    skip_if(.rxSLoadsMtime())
+    .ref <- nlmixr2(.mkSw(FALSE), .theo, est = "focei", control = .ctl)
     # Compare the EBEs on the eta's OWN scale rather than elementwise-relative.
     # These sit near -0.12 while omega(eta.sw) is 0.2 (an SD of 0.45), so a
     # relative tolerance on them measures where the inner solver happened to

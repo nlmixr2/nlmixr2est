@@ -2087,22 +2087,61 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
       .malert("loading into {.pkg symengine} environment...")
     }
   }
-  # mtime() is loaded as an ordinary assignment so derivatives can reach a
-  # modeled time that moves with an estimated parameter (see .rxMtimeToAssign);
-  # the declaration itself is restored by .rxMtimeAssign() below.
+  # An rxode2 whose rxS() loads mtime() itself binds the variable to its value
+  # and keeps `t >= tsw` a switch at the modeled time, whose moving-time jump
+  # its event sensitivities add; an older one drops it, so it is loaded as an
+  # ordinary assignment there (see .rxMtimeToAssign).  Either way the
+  # declaration itself is restored by .rxMtimeAssign() below.
+  .mod <- if (.rxSLoadsMtime()) newmod else .rxMtimeToAssign(newmod)
   .ret <- if (.rxSHasPkTime()) {
-    rxode2::rxS(.rxMtimeToAssign(newmod), TRUE, promoteLinSens = promoteLinSens, pkTime = TRUE)
+    rxode2::rxS(.mod, TRUE, promoteLinSens = promoteLinSens, pkTime = TRUE)
   } else {
-    rxode2::rxS(.rxMtimeToAssign(newmod), TRUE, promoteLinSens = promoteLinSens)
+    rxode2::rxS(.mod, TRUE, promoteLinSens = promoteLinSens)
   }
   if (inherits(.ret$rx_r_, "numeric")) {
     assign("rx_r_", symengine::S(as.character(.ret$rx_r_)), envir = .ret)
   }
+  .rxMtimeCmpRefuse(.ret)
   # rxS() drops mtime() entirely (issue #919); keep it so the generated models
   # still stop the solver at the modeled times and still define the variable.
   .rxMtimeAssign(newmod, .ret)
   .rxPkTimeToPrologue(.ret)
   .ret
+}
+
+#' Refuse a time comparison with an expression of an estimated mtime()
+#'
+#' `t >= tsw + 1` switches at a time the solver does not stop at, so no exact
+#' sensitivity jump is added there (rxode2 records such comparisons in
+#' `..mtimeCmpExpr`).
+#'
+#' @param env symengine environment from `rxode2::rxS()`
+#' @return `NULL` invisibly; an error when the mtime() depends on a theta or eta
+#' @noRd
+.rxMtimeCmpRefuse <- function(env) {
+  .cmp <- env$..mtimeCmpExpr
+  if (length(.cmp) == 0L) {
+    return(invisible(NULL))
+  }
+  for (.v in env$..mtimeOrd) {
+    .e <- get(paste0("rx__mtimeRhs_", .v, "__"), envir = env)
+    if (grepl("(THETA|ETA)", paste(.e))) {
+      stop(
+        "'", .cmp[1L], "' compares time with an expression of the estimated mtime(", .v,
+        "); compare time with the variable itself (as `t >= ", .v, "`)",
+        call. = FALSE
+      )
+    }
+  }
+  invisible(NULL)
+}
+
+#' Does the installed rxode2's `rxS()` load `mtime()` declarations?
+#'
+#' @return `TRUE` when rxode2 has the moving-mtime() event sensitivities
+#' @noRd
+.rxSLoadsMtime <- function() {
+  exists(".rxEventSensMtime", envir = asNamespace("rxode2"), inherits = FALSE)
 }
 
 #' Does the installed rxode2's `rxS()` support `pkTime=`?
