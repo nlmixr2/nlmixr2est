@@ -19835,7 +19835,7 @@ static void trSubSolve(const arma::vec &lam, const arma::vec &a, double D, arma:
     }
     double nz = arma::norm(z);
     if (w <= 1e-24 * an * an && nz < D) {
-      z[imin] += std::sqrt(D * D - nz * nz);
+      z[imin] -= std::copysign(std::sqrt(D * D - nz * nz), a[imin]);
       return;
     }
   }
@@ -20014,7 +20014,9 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
         // the inner's eta and the mode) heads for a saddle, not the minimum.  Take the exact
         // Hf's trust-region step instead (trStep).  A positive definite Hf (every subject near
         // its mode) keeps the exact Newton step.
-        if (!fp && !(haveSolve && arma::dot(S, step) > 0.0)) {
+        // S' Hf^-1 S > 0 does not make an indefinite Hf safe, so test definiteness itself.
+        arma::mat Lc;
+        if (!fp && !(haveSolve && arma::chol(Lc, arma::mat(0.5 * (Hf + Hf.t()))))) {
           arma::mat Hy = 0.5 * (Hf + Hf.t());
           Hy.each_col() %= trS;
           Hy.each_row() %= trS.t();
@@ -20026,10 +20028,10 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
             modified = true;
           }
         }
-        if (haveSolve && sMax < bestS[(size_t)i]) {
+        // a trust-region point (not a minimum) never displaces a stall candidate
+        if (haveSolve && !modified && sMax < bestS[(size_t)i]) {
           bestS[(size_t)i] = sMax;
-          // not a minimum: never accepted by the stall rule below
-          bestLam2[(size_t)i] = modified ? R_PosInf : arma::dot(S, step);
+          bestLam2[(size_t)i] = arma::dot(S, step);
           bestEta.row(i) = etaOut.row(i);
         }
       }
@@ -20079,7 +20081,9 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
         continue;                                  // re-solve and re-judge the same step
       }
       if (!haveSolve) { op_focei.nNewtonSingular++; skipSub(i); continue; }
-      prevS[(size_t)i] = sMax;                     // reference for judging this new step
+      // reference for judging this new step; an Armijo-only acceptance must not raise it,
+      // or the next step could pass the |S| test while increasing the objective
+      prevS[(size_t)i] = std::min(prevS[(size_t)i], sMax);
       prevO[(size_t)i] = oNow;
       prevLam2[(size_t)i] = modified ? prd : arma::dot(S, step);
       lastStep[(size_t)i] = step;
@@ -20093,7 +20097,8 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
       // below convTol (quadratic convergence), so its confirming solve is skipped: it could
       // only find the solve's noise floor (forward liblsoda: |S| 1e-7..5e-6 at a fixed eta)
       // and spend the halvings and maxit on it.
-      if (!fp && !modified && prevLam2[(size_t)i] > 0.0 && prevLam2[(size_t)i] <= 1e-5 * convTol) {
+      if (!fp && !modified && sMax < skipTol && prevLam2[(size_t)i] > 0.0 &&
+          prevLam2[(size_t)i] <= 1e-5 * convTol) {
         active[(size_t)i] = 0;
         continue;
       }
