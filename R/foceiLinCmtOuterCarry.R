@@ -11,11 +11,12 @@
 #' @param ui rxode2 ui
 #' @param s pruned symengine env of the augmented build
 #' @param dirs model directions (integrated, not covariate-scaled)
+#' @param order 1 for a first-order build (no second-order carry reads)
 #' @return NULL when out of scope (no time-varying slot), a decline reason (character),
 #'   or list(lines, call, conc, c1, c2) with `c1[dir]` the first-order symbol name and
 #'   `c2(p, q)` the second-order one
 #' @noRd
-.foceiOuterLinCmtCarry <- function(ui, s, dirs) {
+.foceiOuterLinCmtCarry <- function(ui, s, dirs, order = 2L) {
   if (!.foceiUsesLinCmt(ui) || !.foceiLinCmtHasSecondOrder()) {
     return(NULL)
   }
@@ -45,13 +46,13 @@
   if (length(dirs) > .E) {
     return("more than 16 directions for the linCmt() carry")
   }
-  .g <- .foceiEcGradLines(.a, .txt, dirs, .E)
+  .g <- .foceiEcGradLines(.a, .txt, dirs, .E, order)
   if (length(.g) == 0L) {
     return(NULL)
   }
   .n <- length(dirs)
   .c1 <- setNames(sprintf("rx_ecC%d_", seq_len(.n)), dirs)
-  .lines <- .foceiEcCarryLines(.g, .txt, .n, .E)
+  .lines <- .foceiEcCarryLines(.g, .txt, .n, .E, order)
   .pc <- .rxFoceiCarryPredCall(s)
   list(
     lines = .lines,

@@ -2254,7 +2254,7 @@
       .rvar <- tryCatch(get("rx_r_", .s), error = function(e) NULL)
       # a time-varying linCmt() slot: the concentration and its direction derivatives
       # come from rxode2lincmt's direction carry, so f and R see it as a symbol
-      .lcc <- .foceiOuterLinCmtCarry(ui, .s, .mfDirs)
+      .lcc <- .foceiOuterLinCmtCarry(ui, .s, .mfDirs, order)
       if (is.character(.lcc)) {
         return(.foceiAnalyticNote(.lcc))
       }

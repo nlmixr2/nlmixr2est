@@ -98,7 +98,14 @@ nmTest({
     # the same slot without its eta is carried
     .ui <- rxode2::rxUiDecompress(.tvModel(TRUE))
     rxode2::rxAssignControlValue(.ui, "foceiConstCovs", character(0))
-    expect_true(is.list(.foceiOuterLinCmtCarry(.ui, .ui$loadPruneSens, c("ETA_1_", "ETA_2_", "THETA_4_"))))
+    .dirs <- c("ETA_1_", "ETA_2_", "THETA_4_")
+    .c2 <- .foceiOuterLinCmtCarry(.ui, .ui$loadPruneSens, .dirs)
+    expect_true(is.list(.c2))
+    # a first-order build (the AGQ node model) carries no second-order reads
+    .c1 <- .foceiOuterLinCmtCarry(.ui, .ui$loadPruneSens, .dirs, order = 1L)
+    expect_true(any(grepl(",-34,", .c2$lines, fixed = TRUE)))
+    expect_false(any(grepl(",-3[14],", .c1$lines)))
+    expect_true(any(grepl(",-33,", .c1$lines, fixed = TRUE)))
     d <- .tvData()
     fl <- suppressMessages(suppressWarnings(nlmixr2(.tvModel(TRUE, kaLine = .ka), d, "focei", .tvCtl())))
     fo <- suppressMessages(suppressWarnings(nlmixr2(
