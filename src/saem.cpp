@@ -26,6 +26,7 @@
 #include "saemAutoStop.h"
 #include "likPenalty.h"
 #include "stopFile.h"
+#include "likPenaltyOmega.h"
 
 #define _(String) (String)
 
@@ -881,7 +882,9 @@ public:
         if (t >= 0) th[(size_t)t] = p[c];
       }
     }
-    double pen = nlmixrPenPopAll((int)th.size(), th.data(), 0, NULL, N, NULL, NULL);
+    std::vector<double> om;
+    int ne = penOmega(om);
+    double pen = nlmixrPenPopAll((int)th.size(), th.data(), ne, penOmPtr(om, ne), N, NULL, NULL);
     return 0.5 * (double)nmc * pen;
   }
 
@@ -1794,7 +1797,9 @@ public:
         if (t >= 0) th[(size_t)t] = p[c];
       }
     }
-    return (double)nmc * nlmixrPenPopAll((int)th.size(), th.data(), 0, NULL, N, NULL, NULL);
+    std::vector<double> om;
+    int ne = penOmega(om);
+    return (double)nmc * nlmixrPenPopAll((int)th.size(), th.data(), ne, penOmPtr(om, ne), N, NULL, NULL);
   }
 
   // Phase 4: bobyqa-driven refinement of phi1's mu (mirrors refinePhi0Lik's
@@ -2331,6 +2336,12 @@ public:
 
   mat get_par_hist() {
     return par_hist;
+  }
+
+  List get_burnInfo() {
+    LogicalVector trending(burnTrending.begin(), burnTrending.end());
+    return List::create(_["nBurn"] = nBurnUsed, _["nBurnPlan"] = nPhase1,
+                        _["trending"] = trending);
   }
 
   List get_saCovStop() {
@@ -2939,6 +2950,18 @@ public:
     // Phase-1 (SA/burn) iteration count for the print's SA/EM row tag; -1
     // (missing, e.g. a saved cfg from an older version) disables the tag.
     nPhase1 = x.containsElementNamed("nPhase1") ? as<int>(x["nPhase1"]) : -1;
+    // nBurn="auto" (#1401): the burn-in may end before nPhase1 once no tracked
+    // parameter still trends; the schedule then jumps to the EM phase
+    nBurnAuto = x.containsElementNamed("nBurnAuto") ? as<int>(x["nBurnAuto"]) : 0;
+    if (nBurnAuto != 0 && nPhase1 > 0) {
+      nBurnMin = as<int>(x["nBurnMin"]);
+      burnWindow = as<int>(x["nBurnWindow"]);
+      burnBatch = as<int>(x["nBurnBatch"]);
+      burnTcrit = R::qt(0.975, (double)(burnBatch - 2), 1, 0);
+    } else {
+      nBurnAuto = 0;
+    }
+    nBurnUsed = nPhase1;
     // uninformative-eta revisit (absent in a cfg saved by an older version -> off)
     ueRevisitIter = x.containsElementNamed("ueRevisitIter") ? as<int>(x["ueRevisitIter"]) : -1;
     if (x.containsElementNamed("ueRevisitCols")) ueRevisitCols = as<uvec>(x["ueRevisitCols"]);
@@ -2976,7 +2999,7 @@ public:
     plateauTol = x.containsElementNamed("plateauTol") ? as<double>(x["plateauTol"]) : 1e-3;
     plateauMinFrac = x.containsElementNamed("plateauMinFrac") ? as<double>(x["plateauMinFrac"]) : 0.5;
     plateauIter = -1;
-    // poll saemControl(stopFile=) once per iteration (#1507)
+    // poll saemControl(stopFile=, maxTime=) once per iteration (#1507, #1514)
     stopFilePoll = x.containsElementNamed("stopFile") ? as<int>(x["stopFile"]) : 0;
     stopIter = -1;
     minv = as<vec>(x["minv"]);
@@ -3180,6 +3203,14 @@ public:
     }
     nres = res_offset.max();
     vcsig2.set_size(nres);
+    // the leading additive/proportional entries of each endpoint are scales,
+    // tested on the log scale by the nBurn="auto" trend test
+    resLogScale = zeros<uvec>(nres);
+    for (int b = 0; b < nendpnt; ++b) {
+      int m = (int)res_mod(b);
+      int nLog = (m == rmAddProp || m == rmAddPow || m == rmAddPropLam || m == rmAddPowLam) ? 2 : 1;
+      for (int k = 0; k < nLog && res_offset(b) + k < (unsigned int)nres; ++k) resLogScale(res_offset(b) + k) = 1;
+    }
     hasResW = x.containsElementNamed("resW");
     if (hasResW) {
       resW = as<vec>(x["resW"]);
@@ -4553,7 +4584,7 @@ public:
         // Split-ETA columns: separation can still be developing after pas(kiter) decays
         // (same freeze-before-signal issue as mixProb), so give these columns their own
         // extended-flat schedule; non-split columns and "parallel" fits are unaffected.
-        double pasMsaemSplit = (kiter < (unsigned int)(0.8 * niter)) ? 1.0 : pas(kiter);
+        double pasMsaemSplit = (kiter - burnShift < (unsigned int)(0.8 * (niter - burnShift))) ? 1.0 : pas(kiter);
         for (unsigned int c = 0; c < (unsigned int)nphi1; c++) {
           double pasUse = (omegaShareSubpop(c) >= 1) ? pasMsaemSplit : pas(kiter);
           statphi11.col(c) = statphi11.col(c) + pasUse * (Statphi11.col(c) / nmc - statphi11.col(c));
@@ -4823,6 +4854,7 @@ public:
       // deviation over the subject-occasions that exist, so this stays a
       // closed-form M-step, not a projection.
       poolOmegaGroups(G1, true);
+      penOmegaMstep(G1, kiter);
 
       if (kiter<=(unsigned int)(nb_sa)) {
         Gamma2_phi1=max(Gamma2_phi1*coef_sa, diagmat(G1));
@@ -5555,9 +5587,9 @@ public:
           }
         }
       }
-      L=L+pash(kiter)*(D1/nmc-L);
-      Ha=Ha+pash(kiter)*(DDa- Ha);
-      Hb=Hb+pash(kiter)*(DDb- Hb);
+      L=L+pash(kiter - burnShift)*(D1/nmc-L);
+      Ha=Ha+pash(kiter - burnShift)*(DDa- Ha);
+      Hb=Hb+pash(kiter - burnShift)*(DDb- Hb);
       // SA covariance phase (covMethod="sa"): theta is frozen (pas==pash==0 above), so the
       // now-corrected DDa is a Monte-Carlo draw of the observed information at theta_hat.
       // Monte-Carlo average it (after a short burn-in) into HaSa; the covariance is
@@ -5577,8 +5609,8 @@ public:
       cube phi2 = phi%phi;
       mat sphi1 = sum(phi ,2);
       mat sphi2 = sum(phi2,2);
-      mpost_phi=mpost_phi+pash(kiter)*(sphi1/nmc-mpost_phi);
-      cpost_phi=cpost_phi+pash(kiter)*(sphi2/nmc-cpost_phi);
+      mpost_phi=mpost_phi+pash(kiter - burnShift)*(sphi1/nmc-mpost_phi);
+      cpost_phi=cpost_phi+pash(kiter - burnShift)*(sphi2/nmc-cpost_phi);
       mpost_phi.cols(i0)=mprior_phi0;
       // each component's own posterior mean: a component-owned eta is reported
       // conditional on its component, not blended with chains that never apply it
@@ -5586,7 +5618,7 @@ public:
         for (int j = 0; j < nMix; j++) {
           mat sj = zeros<mat>(N, nphi);
           for (int k = 0; k < nmc; k++) sj += phiM_mix(j).rows(k * N, (k + 1) * N - 1);
-          mpost_phi_mix(j) = mpost_phi_mix(j) + pash(kiter) * (sj / nmc - mpost_phi_mix(j));
+          mpost_phi_mix(j) = mpost_phi_mix(j) + pash(kiter - burnShift) * (sj / nmc - mpost_phi_mix(j));
         }
       }
 
@@ -5656,13 +5688,13 @@ public:
           vec mean_aji_reg = (mean_aji * N + mixProbPriorN * mixProbInit) / (N + mixProbPriorN);
           // "msaem" separation develops more slowly than "parallel", so stay at full-replacement
           // step for 80% of the fit to give mixProb time to track the slower signal.
-          double pasMsaem = (mixSampleMethod == 1 && kiter < (unsigned int)(0.8 * niter)) ? 1.0 : pas(kiter);
+          double pasMsaem = (mixSampleMethod == 1 && kiter - burnShift < (unsigned int)(0.8 * (niter - burnShift))) ? 1.0 : pas(kiter);
           mixProb = mixProb + pasMsaem * (mean_aji_reg - mixProb);
         } else {
           // Annealed step-size: mixProb gets its own decaying schedule instead of the shared
           // burn-in pas(kiter)==1, which would let one noisy iteration fully replace it (a
           // runaway feedback loop, since a smaller mixProb(k) shrinks its own responsibility further).
-          mixProb = mixProb + pasMix(kiter) * (mean_aji - mixProb);
+          mixProb = mixProb + pasMix(kiter - burnShift) * (mean_aji - mixProb);
         }
       }
       vec pl = Plambda.elem(parHistThetaKeep);
@@ -5695,6 +5727,9 @@ public:
         // One summary line per printed iteration for any ODE-solve warnings
         // accumulated since the last flush (see inner.cpp foceiOfvOptim).
         nmFlushRxSolveWarn(5);
+        if (nBurnAuto && kiter < (unsigned int)nPhase1) {
+          burnAutoStep(kiter, pl);
+        }
         if (autoStopOn && (int)kiter >= autoStopStart && (int)kiter + 1 < niter &&
             _autoStop.push(pl)) {
           autoStopIter = (int)kiter + 1;
@@ -5761,6 +5796,14 @@ private:
   cube massS;          // each subject's (jittered) covariance, for masked rows
   uvec massOk;         // subject has a usable factor
   int niter;
+  // nBurn="auto" burn-in stop (#1401)
+  int nBurnAuto = 0, nBurnMin = 0, burnWindow = 100, burnBatch = 5, nBurnUsed = -1;
+  // burn-in iterations skipped: kiter is the schedule index, kiter - burnShift
+  // the iteration count the running-average gains (pash, pasMix) follow
+  unsigned int burnShift = 0;
+  double burnTcrit = 0.0;
+  mat burnTrace;
+  uvec burnTrending, resLogScale;
   int saemSeed = 99;
   saemSeedLayout _seedLayout;
   int nPhase1;
@@ -6041,6 +6084,34 @@ private:
   int DEBUG;
   // every estimation iteration's phiM, laid out as an N x nmc x niter x nphi array
   NumericVector phiMHist;
+
+  // Record burn-in iteration kiter on the trend test's scale (theta, log omega
+  // variance, omega correlation, log residual scale) and, from nBurnMin on, end
+  // the burn-in once no column trends: kiter then jumps to the EM phase.
+  void burnAutoStep(unsigned int &kiter, const vec &pl) {
+    if (burnTrace.n_rows != (uword)nPhase1 || burnTrace.n_cols != pl.n_elem) {
+      burnTrace.set_size(nPhase1, pl.n_elem);
+    }
+    vec bt = pl;
+    uword j = parHistThetaKeep.n_elem;
+    for (uword k = 0; k < parHistOmegaKeep.n_elem; ++k, ++j) bt(j) = std::log(bt(j));
+    for (uword p = 0; p < parHistOmegaOffPairs.n_rows; ++p, ++j) {
+      double d = Gamma2_phi1(parHistOmegaOffPairs(p, 0), parHistOmegaOffPairs(p, 0)) *
+        Gamma2_phi1(parHistOmegaOffPairs(p, 1), parHistOmegaOffPairs(p, 1));
+      bt(j) = d > 0.0 ? bt(j) / std::sqrt(d) : 0.0;
+    }
+    for (uword k = 0; k < resKeep.n_elem; ++k, ++j) {
+      if (resLogScale(resKeep(k))) bt(j) = std::log(std::fabs(bt(j)));
+    }
+    burnTrace.row(kiter) = bt.t();
+    const unsigned int done = kiter + 1;
+    if (done < (unsigned int)std::max(nBurnMin, burnWindow)) return;
+    burnTrending = saemBurnTrend(burnTrace.rows(done - burnWindow, done - 1), burnBatch, burnTcrit);
+    if (burnTrending.n_elem > 0 && any(burnTrending) && done < (unsigned int)nPhase1) return;
+    nBurnUsed = (int)done;
+    burnShift = (unsigned int)nPhase1 - done;
+    kiter = (unsigned int)nPhase1 - 1;
+  }
 
   bool autoStopOn = false;
   int autoStopWindow = 50, autoStopConsec = 4, autoStopIter = -1;
@@ -6337,14 +6408,15 @@ private:
       }
     }
     if (!any) return;
-    std::vector<double> th(_penTheta);
+    std::vector<double> th(_penTheta), om;
     const int nt = (int)th.size();
+    const int ne = penOmega(om);
     for (arma::uword ii = 0; ii < U.n_elem; ++ii) {
       for (int c = 0; c < nphi0; ++c) {
         int t = tOf[(size_t)c];
         if (t >= 0 && t < nt) th[(size_t)t] = phiMc(ii, i0((arma::uword)c));
       }
-      U(ii) += 0.5 * nlmixrPenPopAll(nt, th.data(), 0, NULL, N, NULL, NULL) / (double)N;
+      U(ii) += 0.5 * nlmixrPenPopAll(nt, th.data(), ne, penOmPtr(om, ne), N, NULL, NULL) / (double)N;
     }
   }
 
@@ -6357,9 +6429,11 @@ private:
       if (t >= 0) th[(size_t)t] = b(j);
     }
     const int nt = (int)th.size();
-    std::vector<double> gt((size_t)nt, 0.0);
+    std::vector<double> gt((size_t)nt, 0.0), om;
+    const int ne = penOmega(om);
     int ok = 1;
-    double v = nlmixrPenPopAll(nt, th.data(), 0, NULL, N, g == NULL ? NULL : gt.data(), &ok);
+    double v = nlmixrPenPopAll(nt, th.data(), ne, penOmPtr(om, ne), N,
+                               g == NULL ? NULL : gt.data(), &ok);
     if (g != NULL) {
       g->zeros(b.n_elem);
       for (arma::uword j = 0; j < b.n_elem; ++j) {
@@ -6376,6 +6450,63 @@ private:
       }
     }
     return v;
+  }
+
+  // Omega (phi1 order) as the ABI sees it: ini() eta order, neta x neta.
+  // Returns neta (0 without etas).
+  int penOmegaFrom(const mat &G, std::vector<double> &om) {
+    const bool reord = !_penEtaOrd.empty();
+    const int ne = reord ? (int)_penEtaOrd.size() : (int)G.n_rows;
+    om.assign((size_t)ne * (size_t)ne, 0.0);
+    for (int k = 0; k < ne; ++k) {
+      int q = reord ? _penEtaOrd[(size_t)k] : k;
+      if (q < 0 || q >= (int)G.n_rows) continue;
+      for (int l = 0; l < ne; ++l) {
+        int r = reord ? _penEtaOrd[(size_t)l] : l;
+        if (r >= 0 && r < (int)G.n_cols) om[(size_t)k + (size_t)l * ne] = G(q, r);
+      }
+    }
+    return ne;
+  }
+  int penOmega(std::vector<double> &om) { return penOmegaFrom(Gamma2_phi1, om); }
+  static const double *penOmPtr(const std::vector<double> &om, int ne) {
+    return ne > 0 ? om.data() : NULL;
+  }
+
+  // population penalty (-2LL) at omega G (phi1 order), thetas at _penTheta
+  double penPopAtOmega(const mat &G) {
+    std::vector<double> om;
+    int ne = penOmegaFrom(G, om);
+    const int nt = (int)_penTheta.size();
+    return nlmixrPenPopAll(nt, nt > 0 ? _penTheta.data() : NULL, ne, penOmPtr(om, ne), N,
+                           NULL, NULL);
+  }
+
+  // Penalized omega M-step (likPenaltyOmega.h) on the estimated, non-fixed
+  // entries of the closed-form update G1.
+  void penOmegaMstep(mat &G1, unsigned int kiter) {
+    if (nlmixrPenNPop() == 0 || G1.n_elem == 0) return;
+    const unsigned int n = G1.n_rows;
+    std::vector<arma::uword> fr, fc;
+    for (unsigned int j = 0; j < n; ++j) {
+      for (unsigned int i = j; i < n; ++i) {
+        if (i != j && (kiter <= (unsigned int)nb_correl || covstruct1(i, j) == 0)) continue;
+        // a mixture-split eta's moments come from its component, not all N subjects
+        if (nMix > 1 && omegaShareSubpop.n_elem == n &&
+            (omegaShareSubpop(i) >= 1 || omegaShareSubpop(j) >= 1)) continue;
+        // pooled (IOV) copies are tied; poolOmegaGroups() owns them
+        if (omegaPool.n_elem == n && (omegaPool(i) >= 1 || omegaPool(j) >= 1)) continue;
+        if (Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
+                                      any(Gamma2_phi1fixedIx == j + i * n))) continue;
+        fr.push_back(i); fc.push_back(j);
+      }
+    }
+    // candidates hold the structure and fixed values the update applies later
+    mat G0 = G1 % covstruct1;
+    if (kiter <= (unsigned int)nb_correl) G0 = diagmat(G0);
+    if (Gamma2_phi1fixed == 1) G0.elem(Gamma2_phi1fixedIx) = Gamma2_phi1fixedValues(Gamma2_phi1fixedIx);
+    if (penOmegaMstepCore(G0, G1, fr, fc, (double)N,
+                          [this](const mat &G) { return penPopAtOmega(G); })) G1 = G0;
   }
 
   // Penalized M-step for one block: the update b0 (closed form, plus any
@@ -7761,6 +7892,7 @@ SEXP saem_fit(SEXP xSEXP) {
     Named("etaUe") = saem.get_etaUe(),
     Named("etaMix") = saem.get_etaMix(),
     Named("par_hist") = saem.get_par_hist(),
+    Named("burnInfo") = saem.get_burnInfo(),
     Named("autoStop") = saem.get_autoStop(),
     Named("saCovStop") = saem.get_saCovStop(),
     // MCMC mixing diagnostics; see the members they come from
