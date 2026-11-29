@@ -334,7 +334,7 @@ qrpemControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x567f289a1480>
+#> <bytecode: 0x609d7fc1e030>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg

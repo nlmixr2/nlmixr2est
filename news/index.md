@@ -775,6 +775,22 @@
   FOCEi’s; they used to depend on where the step-size sequence stalled
   ([\#1462](https://github.com/nlmixr2/nlmixr2est/issues/1462)).
 
+- M3/M4-censored rows no longer carry a `log(2*pi)` constant in the
+  objective, matching NONMEM. The reported objective of a censored fit
+  moved by `ncens*log(2*pi)` (up for
+  `+ dnorm()`/[`t()`](https://rdrr.io/r/base/t.html) endpoints, down
+  otherwise), and
+  [`logLik()`](https://rdrr.io/r/stats/logLik.html)/AIC/BIC now add
+  `log(2*pi)` only for the uncensored rows
+  ([\#1478](https://github.com/nlmixr2/nlmixr2est/issues/1478)).
+
+- A population-only (no-eta) fit with a log-density endpoint (`ll()`,
+  `+ dnorm()`, [`t()`](https://rdrr.io/r/base/t.html), …) added
+  `log(2*pi)` per row to the objective instead of dropping it, so it was
+  `2*n*log(2*pi)` above the same Gaussian model; the constant is now
+  dropped as it is with etas
+  ([\#1478](https://github.com/nlmixr2/nlmixr2est/issues/1478)).
+
 - `est="saem"`: when an endpoint’s residual error cannot be matched to
   [`ini()`](https://nlmixr2.github.io/rxode2/reference/ini.html)
   parameters, the error now names the endpoint and the error argument(s)
