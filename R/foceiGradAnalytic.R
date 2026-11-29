@@ -77,7 +77,7 @@
         error = function(.) NULL
       )
       if (is.null(am) || !identical(am$dirs, st$dir$dirs)) {
-        am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs)
+        am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs, third = .isLL)
       }
       if (is.null(am)) {
         return(NULL)
@@ -890,13 +890,14 @@ rxUiGet.foceiOuter <- function(x, ...) {
   # direction builder declines (ErrFull is norm-only), but rx_pred_ is the
   # log-density and the same augmented model supplies its 1st/2nd-order eta/theta
   # derivatives -- build over the ll() direction set instead.
+  .dirLL <- NULL
   if (is.null(.dir) && .foceiLLGradInScope(.ui, .caller)) {
-    .dir <- .foceiOuterDirsLL(.ui)
+    .dir <- .dirLL <- .foceiOuterDirsLL(.ui)
   }
   if (is.null(.dir)) {
     return(NULL)
   }
-  .foceiAnalyticAugModelDirs(.ui, .dir$dirs)
+  .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL))
 }
 attr(rxUiGet.foceiOuter, "rstudio") <- emptyenv()
 

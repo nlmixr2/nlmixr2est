@@ -429,6 +429,14 @@
   inner `n1qn1` solve stops at `epsilon` (1e-3), so `s` is not exactly zero and
   the gradient used to carry that tolerance (about 2e-3 on mu-referenced thetas).
 
+- The forward-sensitivity `fast = TRUE` gradient of `ll()` endpoints takes `dH/dX`,
+  the derivative of the inner Hessian, exactly from third-order eta sensitivities of
+  the outer model instead of a central difference of the second-order block.  The
+  difference was visible on covariate coefficients (about 1% on a test model).  A model
+  with an eta in a dosing modifier (`f()`, `alag()`, `rate()`, `dur()`), an `alag()`
+  that depends on a theta, or an initial condition that depends on a parameter keeps
+  the central difference.
+
 - A FOCEi outer optimizer, or an `nlmixr2GradFun()` gradient, that asks for
   the gradient before the objective no longer stops R: the gradient's history
   row read the last objective iteration, which did not exist yet.  FOCEi now
