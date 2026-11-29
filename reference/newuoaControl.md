@@ -45,6 +45,7 @@ newuoaControl(
   eventSens = c("jump", "fd"),
   ...,
   corWarn = 0.95,
+  thetaBoundWarn = 1e-04,
   condWarn = 1000
 )
 ```
@@ -304,6 +305,14 @@ newuoaControl(
   warn when two estimates' correlation is at least this in absolute
   value after the covariance step; `NA` or `Inf` turns the warning off.
 
+- thetaBoundWarn:
+
+  Warn (in \`\$runInfo\`) when an estimated theta ends within this
+  tolerance of a finite \`lower\`/\`upper\` bound, relative to the bound
+  range (or, for a one-sided bound, to the larger of the bound's size
+  and the initial estimate's distance from it). Use \`NA\` or \`0\` to
+  disable.
+
 - condWarn:
 
   warn when the condition number of the covariance's correlation matrix
@@ -376,10 +385,10 @@ print(fit2)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>            setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.148896 0.1313551 1.5739e-05      0.073       0.009 0.024    0.001
+#>              setup   optimize covariance preprocess postprocess table compress
+#> elapsed 0.09528351 0.08666042 1.3731e-05      0.049       0.006 0.017        0
 #>              other
-#> elapsed 0.08273319
+#> elapsed 0.05504233
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

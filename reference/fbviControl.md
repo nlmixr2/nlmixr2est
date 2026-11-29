@@ -172,6 +172,9 @@ fbviControl()
 #> $corWarn
 #> [1] 0.95
 #> 
+#> $thetaBoundWarn
+#> [1] 1e-04
+#> 
 #> $condWarn
 #> [1] 1000
 #> 

@@ -66,6 +66,7 @@ trustControl(
   boundedTransform = TRUE,
   ...,
   corWarn = 0.95,
+  thetaBoundWarn = 1e-04,
   condWarn = 1000
 )
 ```
@@ -408,6 +409,14 @@ trustControl(
   warn when two estimates' correlation is at least this in absolute
   value after the covariance step; `NA` or `Inf` turns the warning off.
 
+- thetaBoundWarn:
+
+  Warn (in \`\$runInfo\`) when an estimated theta ends within this
+  tolerance of a finite \`lower\`/\`upper\` bound, relative to the bound
+  range (or, for a one-sided bound, to the larger of the bound's size
+  and the initial estimate's distance from it). Use \`NA\` or \`0\` to
+  disable.
+
 - condWarn:
 
   warn when the condition number of the covariance's correlation matrix
@@ -483,10 +492,10 @@ print(fit)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>             setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.1550707 0.2467359 1.7665e-05      0.083       0.009 0.027    0.002
-#>             other
-#> elapsed 0.1021757
+#>             setup optimize covariance preprocess postprocess table compress
+#> elapsed 0.1075297 0.174983 1.8878e-05      0.045       0.006 0.018        0
+#>              other
+#> elapsed 0.06346835
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

@@ -55,6 +55,7 @@ emviControl(
   rxControl = NULL,
   ...,
   corWarn = 0.95,
+  thetaBoundWarn = 1e-04,
   condWarn = 1000
 )
 ```
@@ -491,6 +492,14 @@ emviControl(
 
   warn when two estimates' correlation is at least this in absolute
   value after the covariance step; `NA` or `Inf` turns the warning off.
+
+- thetaBoundWarn:
+
+  Warn (in \`\$runInfo\`) when an estimated theta ends within this
+  tolerance of a finite \`lower\`/\`upper\` bound, relative to the bound
+  range (or, for a one-sided bound, to the larger of the bound's size
+  and the initial estimate's distance from it). Use \`NA\` or \`0\` to
+  disable.
 
 - condWarn:
 

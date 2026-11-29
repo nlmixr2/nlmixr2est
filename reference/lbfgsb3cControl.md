@@ -46,6 +46,7 @@ lbfgsb3cControl(
   ci = 0.95,
   sigdig = 3,
   sigdigTable = NULL,
+  thetaBoundWarn = 1e-04,
   ...,
   condWarn = 1000
 )
@@ -308,6 +309,14 @@ lbfgsb3cControl(
   Significant digits in the final output table. If not specified
   (\`NULL\`), it defaults to \`sigdig\`.
 
+- thetaBoundWarn:
+
+  Warn (in \`\$runInfo\`) when an estimated theta ends within this
+  tolerance of a finite \`lower\`/\`upper\` bound, relative to the bound
+  range (or, for a one-sided bound, to the larger of the bound's size
+  and the initial estimate's distance from it). Use \`NA\` or \`0\` to
+  disable.
+
 - ...:
 
   Ignored parameters
@@ -387,10 +396,10 @@ print(fit2)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>             setup optimize covariance preprocess postprocess table compress
-#> elapsed 0.1592299 1.480194 1.8581e-05       0.06       0.011 0.027    0.001
-#>             other
-#> elapsed 0.1405575
+#>            setup optimize covariance preprocess postprocess table compress
+#> elapsed 0.121593 1.065853 1.8048e-05      0.038       0.006 0.019    0.001
+#>              other
+#> elapsed 0.06353599
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

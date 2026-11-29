@@ -61,6 +61,7 @@ nlminbControl(
   sigdigTable = NULL,
   ...,
   corWarn = 0.95,
+  thetaBoundWarn = 1e-04,
   condWarn = 1000
 )
 ```
@@ -403,6 +404,14 @@ nlminbControl(
   warn when two estimates' correlation is at least this in absolute
   value after the covariance step; `NA` or `Inf` turns the warning off.
 
+- thetaBoundWarn:
+
+  Warn (in \`\$runInfo\`) when an estimated theta ends within this
+  tolerance of a finite \`lower\`/\`upper\` bound, relative to the bound
+  range (or, for a one-sided bound, to the larger of the bound's size
+  and the initial estimate's distance from it). Use \`NA\` or \`0\` to
+  disable.
+
 - condWarn:
 
   warn when the condition number of the covariance's correlation matrix
@@ -475,10 +484,10 @@ print(fit2)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>             setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.1338953 0.2397281 1.5722e-05       0.06       0.009 0.024    0.021
+#>              setup  optimize covariance preprocess postprocess table compress
+#> elapsed 0.08033656 0.1516019 1.2659e-05       0.04       0.006 0.016    0.009
 #>              other
-#> elapsed 0.08936092
+#> elapsed 0.05304886
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

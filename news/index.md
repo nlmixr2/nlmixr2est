@@ -439,8 +439,16 @@
 - A fit of any method now notes in `$runInfo` an estimated theta that
   ended at a finite `lower`/`upper` bound
   (`estimate at its bound: "tka"`), with or without a covariance step.
-  `foceiControl(thetaBoundWarn=)` sets the relative tolerance (default
-  `1e-4`); `NA` turns it off
+  `thetaBoundWarn=` in
+  [`foceiControl()`](https://nlmixr2.github.io/nlmixr2est/reference/foceiControl.md),
+  [`saemControl()`](https://nlmixr2.github.io/nlmixr2est/reference/saemControl.md),
+  [`nlmeControl()`](https://nlmixr2.github.io/nlmixr2est/reference/nlmixr2NlmeControl.md),
+  [`vaeControl()`](https://nlmixr2.github.io/nlmixr2est/reference/vaeControl.md),
+  [`emviControl()`](https://nlmixr2.github.io/nlmixr2est/reference/emviControl.md)
+  and the nlm-family controls
+  ([`nlminbControl()`](https://nlmixr2.github.io/nlmixr2est/reference/nlminbControl.md),
+  [`lbfgsb3cControl()`](https://nlmixr2.github.io/nlmixr2est/reference/lbfgsb3cControl.md),
+  …) sets the relative tolerance (default `1e-4`); `NA` turns it off
   ([\#1505](https://github.com/nlmixr2/nlmixr2est/issues/1505)).
 
 - After the covariance step, a fit warns (in `$runInfo`) about pairs of

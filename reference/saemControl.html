@@ -141,6 +141,7 @@
 <span>  etaMat <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  <span class="va">...</span>,</span>
 <span>  corWarn <span class="op">=</span> <span class="fl">0.95</span>,</span>
+<span>  thetaBoundWarn <span class="op">=</span> <span class="fl">1e-04</span>,</span>
 <span>  condWarn <span class="op">=</span> <span class="fl">1000</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
@@ -946,6 +947,13 @@ starts the chains from random draws around the population mean.</p></dd>
 <dd><p>warn when two estimates' correlation is at least this in
 absolute value after the covariance step; <code>NA</code> or <code>Inf</code> turns
 the warning off.</p></dd>
+
+
+<dt id="arg-thetaboundwarn">thetaBoundWarn<a class="anchor" aria-label="anchor" href="#arg-thetaboundwarn"></a></dt>
+<dd><p>Warn (in `$runInfo`) when an estimated theta ends
+within this tolerance of a finite `lower`/`upper` bound, relative to the
+bound range (or, for a one-sided bound, to the larger of the bound's size
+and the initial estimate's distance from it).  Use `NA` or `0` to disable.</p></dd>
 
 
 <dt id="arg-condwarn">condWarn<a class="anchor" aria-label="anchor" href="#arg-condwarn"></a></dt>

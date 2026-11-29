@@ -65,6 +65,7 @@ optimControl(
   boundedTransform = TRUE,
   ...,
   corWarn = 0.95,
+  thetaBoundWarn = 1e-04,
   condWarn = 1000
 )
 ```
@@ -440,6 +441,14 @@ optimControl(
   warn when two estimates' correlation is at least this in absolute
   value after the covariance step; `NA` or `Inf` turns the warning off.
 
+- thetaBoundWarn:
+
+  Warn (in \`\$runInfo\`) when an estimated theta ends within this
+  tolerance of a finite \`lower\`/\`upper\` bound, relative to the bound
+  range (or, for a one-sided bound, to the larger of the bound's size
+  and the initial estimate's distance from it). Use \`NA\` or \`0\` to
+  disable.
+
 - condWarn:
 
   warn when the condition number of the covariance's correlation matrix
@@ -514,9 +523,9 @@ fit2
 #> ── Time (sec value$time): ──
 #> 
 #>             setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.1489872 0.2273357 1.6528e-05      0.063       0.009 0.037    0.001
-#>              other
-#> elapsed 0.09766054
+#> elapsed 0.1003426 0.1496552 1.6314e-05      0.051       0.005 0.018        0
+#>             other
+#> elapsed 0.0689859
 #> 
 #> ── (value$parFixed or value$parFixedDf): ──
 #> 

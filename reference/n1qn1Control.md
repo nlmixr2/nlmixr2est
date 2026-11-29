@@ -45,6 +45,7 @@ n1qn1Control(
   sigdig = 3,
   sigdigTable = NULL,
   boundedTransform = TRUE,
+  thetaBoundWarn = 1e-04,
   ...,
   condWarn = 1000
 )
@@ -303,6 +304,14 @@ n1qn1Control(
   passed to the optimizer. \`NA\` transforms for optimization but skips
   the final back-transform.
 
+- thetaBoundWarn:
+
+  Warn (in \`\$runInfo\`) when an estimated theta ends within this
+  tolerance of a finite \`lower\`/\`upper\` bound, relative to the bound
+  range (or, for a one-sided bound, to the larger of the bound's size
+  and the initial estimate's distance from it). Use \`NA\` or \`0\` to
+  disable.
+
 - ...:
 
   Ignored parameters
@@ -383,9 +392,9 @@ print(fit2)
 #> ── Time (sec $time): ──
 #> 
 #>             setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.1319413 0.2172817 1.5506e-05      0.061       0.009 0.026    0.001
+#> elapsed 0.0802994 0.1376186  1.358e-05      0.039       0.005 0.018    0.001
 #>              other
-#> elapsed 0.08276144
+#> elapsed 0.05606844
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

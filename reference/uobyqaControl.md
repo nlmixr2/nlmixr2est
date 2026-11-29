@@ -45,6 +45,7 @@ uobyqaControl(
   eventSens = c("jump", "fd"),
   ...,
   corWarn = 0.95,
+  thetaBoundWarn = 1e-04,
   condWarn = 1000
 )
 ```
@@ -304,6 +305,14 @@ uobyqaControl(
   warn when two estimates' correlation is at least this in absolute
   value after the covariance step; `NA` or `Inf` turns the warning off.
 
+- thetaBoundWarn:
+
+  Warn (in \`\$runInfo\`) when an estimated theta ends within this
+  tolerance of a finite \`lower\`/\`upper\` bound, relative to the bound
+  range (or, for a one-sided bound, to the larger of the bound's size
+  and the initial estimate's distance from it). Use \`NA\` or \`0\` to
+  disable.
+
 - condWarn:
 
   warn when the condition number of the covariance's correlation matrix
@@ -379,10 +388,10 @@ print(fit2)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>             setup optimize covariance preprocess postprocess table compress
-#> elapsed 0.1524603 0.135353 2.0044e-05      0.078        0.01 0.028    0.001
-#>             other
-#> elapsed 0.0981667
+#>             setup   optimize covariance preprocess postprocess table compress
+#> elapsed 0.1023677 0.09970781 1.4332e-05      0.059       0.006 0.017    0.001
+#>              other
+#> elapsed 0.07191021
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 
