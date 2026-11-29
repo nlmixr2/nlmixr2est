@@ -45,11 +45,7 @@ nmTest({
         skip_on_cran()
         skip_if_not_installed("nlmixr2data")
         .m1 <- .m(.errs[[.n]])
-        # fast = TRUE uses the exact inner Hessian at a tightly converged eta-hat.  The
-        # fast = FALSE eta-hat stops at sigdig = 3 (objective low by ~2e-3 for t and ~7e-3
-        # for cauchy, an eta-hat convergence gap, not a Hessian one), so compare at
-        # sigdig = 8, where the two agree to ~1e-6; the same value comes from an
-        # independent Laplace computation (FD Hessian, optim-converged eta).
+        # sigdig = 8: the default fast = FALSE eta-hat stops early enough to move the objective
         .a <- .fit(.m1, .est, FALSE, maxOuterIterations = 0L, sigdig = 8)
         .b <- .fit(.m1, .est, TRUE, maxOuterIterations = 0L, sigdig = 8)
         expect_equal(.b$objf, .a$objf, tolerance = 1e-6)
@@ -79,7 +75,7 @@ nmTest({
   test_that("t endpoint: analytic gradient (incl. sigma) matches central differences", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
-    .gradCheck(.errs$t)
+    .gradCheck(.errs$t, sigdig = 8)
   })
   # a fixed transform: the closed form carries it, so the outer model must not announce
   # one (rx_predf_ is a log-density); sigdig = 8 keeps the central-difference noise down
