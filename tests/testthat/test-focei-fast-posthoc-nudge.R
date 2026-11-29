@@ -35,10 +35,65 @@ nmTest({
     }
     .plain <- .fit()
     .fast <- .fit(fast = TRUE)
+    # the diagnostic analytic gradient pass (the one that spent the nudge) actually ran
+    expect_gt(.fast$env$nAnalyticGradDirect, 0)
     # the global mode (slow absorption); the spurious one is eta.ka ~ -0.8, -2LL ~ 51.59
     expect_lt(.plain$etaObf$eta.ka, -2)
     expect_lt(.fast$etaObf$eta.ka, -2)
     expect_equal(.fast$objf, .plain$objf, tolerance = 1e-6)
     expect_equal(.fast$etaObf$eta.ka, .plain$etaObf$eta.ka, tolerance = 1e-6)
+  })
+
+  test_that("posthoc fast fit with 2 threads keeps the eta reset statistics", {
+    skip_if_not_installed("nlmixr2data")
+    # a parallel inner pass rebuilds eta1SD from its etas; the diagnostic gradient pass
+    # left it behind, so the final pass's eta reset check differed from fast = FALSE
+    .m <- function() {
+      ini({
+        tka <- 0.4; tcl <- -2.0; tv <- 2.0; tq <- -1.5; tvp <- 2.5
+        eta.ka ~ 0.3; eta.cl ~ 0.1; eta.v ~ 0.05; add.sd <- 0.3; prop.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl) * (WT / 70)^0.75
+        v <- exp(tv + eta.v) * (WT / 70); q <- exp(tq) * (WT / 70)^0.75
+        vp <- exp(tvp) * (WT / 70)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center - q / v * center + q / vp * periph
+        d/dt(periph) <- q / v * center - q / vp * periph
+        cp <- center / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    d <- nlmixr2data::warfarin
+    d <- d[d$dvid == "cp", c("id", "time", "amt", "dv", "evid", "wt")]
+    names(d) <- c("ID", "TIME", "AMT", "DV", "EVID", "WT")
+    .etaMat <- matrix(0.6 * sin(seq_len(3 * 32)), 32, 3)
+    .threads <- rxode2::getRxThreads()
+    rxode2::setRxThreads(2L)
+    on.exit(rxode2::setRxThreads(.threads), add = TRUE)
+    .fit <- function(...) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        .m,
+        d,
+        "focei",
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          maxOuterIterations = 0L,
+          etaMat = .etaMat,
+          ...
+        )
+      )))
+    }
+    .plain <- .fit()
+    .fast <- .fit(fast = TRUE)
+    expect_gt(.fast$env$nAnalyticGradDirect, 0)
+    expect_equal(.fast$objf, .plain$objf, tolerance = 1e-8)
+    expect_equal(
+      as.matrix(.fast$etaObf[, c("eta.ka", "eta.cl", "eta.v")]),
+      as.matrix(.plain$etaObf[, c("eta.ka", "eta.cl", "eta.v")]),
+      tolerance = 1e-8
+    )
   })
 })

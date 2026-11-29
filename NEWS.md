@@ -422,6 +422,8 @@
   spends the per-subject eta nudge in its diagnostic gradient pass, so its
   objective and etas match `fast = FALSE` when a subject's first inner solve
   stops in a spurious basin.
+  It also no longer leaves that pass's eta reset statistics behind with more
+  than one thread, which moved a multi-subject fit's etas.
 
 - A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
   stops with an error at the start.  The estimation routines solve through
