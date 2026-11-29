@@ -7436,6 +7436,38 @@ void impPriorOmegaCorrect(arma::mat &Omega, int nsub) {
   }
 }
 
+// Which etas impPenOmegaCorrect() holds fixed.
+static std::vector<bool> impPenFixedEta(arma::uword n, const std::vector<int> &omFixedEta) {
+  std::vector<bool> fixd(n, false);
+  for (size_t k = 0; k < omFixedEta.size(); ++k)
+    if (omFixedEta[k] >= 0 && omFixedEta[k] < (int)n) fixd[(size_t)omFixedEta[k]] = true;
+  return fixd;
+}
+
+// The lower-triangle Omega entries impPenOmegaCorrect() estimates.
+static void impPenFreeEntries(const std::vector<bool> &fixd, const arma::mat &omMask,
+                              std::vector<arma::uword> &fr, std::vector<arma::uword> &fc) {
+  const arma::uword n = (arma::uword)fixd.size();
+  for (arma::uword j = 0; j < n; ++j)
+    for (arma::uword i = j; i < n; ++i) {
+      if (fixd[i] || fixd[j] || omMask(i, j) == 0.0) continue;
+      fr.push_back(i); fc.push_back(j);
+    }
+}
+
+// Penalized objective of impPenOmegaCorrect() at Omega G, plus any omega prior.
+static double impPenOmegaObj(const arma::mat &G, int nsub, bool withPrior,
+                             std::vector<double> &gTh, std::vector<double> &gOm) {
+  const int ntheta = (int)op_focei.ntheta;
+  double v = nlmixrPenPopAll(ntheta, op_focei.fullTheta, (int)G.n_rows, G.memptr(), nsub,
+                             NULL, NULL);
+  if (withPrior) {
+    v -= 2.0 * rxPriorLogDensityEval(op_focei.priorSpec, op_focei.fullTheta, ntheta,
+                                     G.memptr(), (int)G.n_rows, gTh.data(), gOm.data());
+  }
+  return v;
+}
+
 // Population likelihood penalty in imp/impmap/qrpem's omega M-step: Omega
 // (the moment average) moves to the penalized complete-data optimum over the
 // entries omMask estimates, holding fix()ed etas.
@@ -7445,15 +7477,9 @@ bool impPenOmegaCorrect(arma::mat &Omega, int nsub, const arma::mat &omMask,
                         const std::vector<int> &omFixedEta, const arma::mat &Om0) {
   if (nlmixrPenNPop() == 0 || nsub <= 0 || Omega.n_elem == 0) return false;
   const arma::uword n = Omega.n_rows;
-  std::vector<bool> fixd(n, false);
-  for (size_t k = 0; k < omFixedEta.size(); ++k)
-    if (omFixedEta[k] >= 0 && omFixedEta[k] < (int)n) fixd[(size_t)omFixedEta[k]] = true;
+  std::vector<bool> fixd = impPenFixedEta(n, omFixedEta);
   std::vector<arma::uword> fr, fc;
-  for (arma::uword j = 0; j < n; ++j)
-    for (arma::uword i = j; i < n; ++i) {
-      if (fixd[i] || fixd[j] || omMask(i, j) == 0.0) continue;
-      fr.push_back(i); fc.push_back(j);
-    }
+  impPenFreeEntries(fixd, omMask, fr, fc);
   const int ntheta = (int)op_focei.ntheta;
   arma::mat G0 = Omega % omMask;
   for (arma::uword k = 0; k < n; ++k) {
@@ -7463,13 +7489,7 @@ bool impPenOmegaCorrect(arma::mat &Omega, int nsub, const arma::mat &omMask,
   const bool withPrior = op_focei.priorSpec != NULL && op_focei.priorSpecOmegaTerm;
   std::vector<double> gTh((size_t)ntheta, 0.0), gOm(n * n, 0.0);
   if (!penOmegaMstepCore(G0, Omega, fr, fc, (double)nsub, [&](const arma::mat &G) {
-        double v = nlmixrPenPopAll(ntheta, op_focei.fullTheta, (int)G.n_rows, G.memptr(), nsub,
-                                   NULL, NULL);
-        if (withPrior) {
-          v -= 2.0 * rxPriorLogDensityEval(op_focei.priorSpec, op_focei.fullTheta, ntheta,
-                                           G.memptr(), (int)G.n_rows, gTh.data(), gOm.data());
-        }
-        return v;
+        return impPenOmegaObj(G, nsub, withPrior, gTh, gOm);
       })) return false;
   Omega = G0;
   return true;
@@ -11688,6 +11708,73 @@ static double foceiEbeCompass(int id, double *eta, const arma::mat &om) {
   return f;
 }
 
+// Compass-search every flagged subject from its best probe into etaC; returns how
+// many moved.
+static int foceiEbeCompassAll(const std::vector<double> &bestEta, const std::vector<double> &f0,
+                              const LogicalVector &flag, const arma::mat &om,
+                              std::vector<double> &etaC, LogicalVector &restarted,
+                              NumericVector &dObjfRestart) {
+  const int nsub = (int)getRxNsub(rx), neta = op_focei.neta;
+  std::vector<double> et(neta);
+  int nMoved = 0;
+  OdeSwapEsBatch esBatch(odeSlotInner);
+  for (int i = 0; i < nsub; ++i) {
+    if (!flag[i] || !R_FINITE(f0[i])) continue;
+    std::copy(&bestEta[(size_t)i * neta], &bestEta[(size_t)(i + 1) * neta], et.begin());
+    const double fNew = foceiEbeCompass(i, &et[0], om);
+    if (R_FINITE(fNew) && fNew < f0[i]) {
+      std::copy(et.begin(), et.end(), &etaC[(size_t)i * neta]);
+      restarted[i] = true;
+      dObjfRestart[i] = 2.0 * (f0[i] - fNew);
+      nMoved++;
+    }
+    inds_focei[i].setup = 0;
+    if (!covFitSolveLost_) {
+      rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(i));
+      if (ind != NULL) setIndSolve(ind, -1);
+    }
+  }
+  return nMoved;
+}
+
+// Puts back the EBE of each restarted subject the scoring could not take at its moved
+// ETAs (LikInner2() leaves those reporting the old ones); returns whether any was.
+static bool foceiEbeRestartUndo(const FinalEtaState &W, std::vector<double> &etaC,
+                                LogicalVector &restarted, NumericVector &dObjfRestart) {
+  const int nsub = (int)getRxNsub(rx), neta = op_focei.neta;
+  bool redo = false;
+  for (int i = 0; i < nsub; ++i) {
+    if (!restarted[i]) continue;
+    if (std::equal(&etaC[(size_t)i * neta], &etaC[(size_t)(i + 1) * neta],
+                   inds_focei[i].saveEta)) continue;
+    std::copy(&W.eta[(size_t)i * neta], &W.eta[(size_t)(i + 1) * neta],
+              &etaC[(size_t)i * neta]);
+    restarted[i] = false;
+    dObjfRestart[i] = 0.0;
+    redo = true;
+  }
+  return redo;
+}
+
+// Scores the objective at etaC without re-optimizing (maxInnerIterations = 0).
+static double foceiEbeRestartScore(double *x, const FinalEtaState &W, std::vector<double> &etaC,
+                                   LogicalVector &restarted, NumericVector &dObjfRestart) {
+  const int nsub = (int)getRxNsub(rx), neta = op_focei.neta;
+  double ret = NA_REAL;
+  // a second pass rescores after foceiEbeRestartUndo()
+  for (int pass = 0; pass < 2; ++pass) {
+    finalEtaSet(&etaC[0], nsub, neta);
+    // the eta step and quasi-Newton caches belong to the old EBEs (as in settle())
+    std::fill_n(op_focei.getahh, op_focei.gEtaGTransN, 0.0);
+    std::fill_n(op_focei.getahf, op_focei.gEtaGTransN, 0.0);
+    std::fill_n(op_focei.getahr, op_focei.gEtaGTransN, 0.0);
+    for (int i = 0; i < nsub; ++i) inds_focei[i].etaHasPrevQN = 0;
+    ret = foceiOfv0(x);
+    if (!foceiEbeRestartUndo(W, etaC, restarted, dObjfRestart)) break;
+  }
+  return ret;
+}
+
 // Move each flagged subject's EBE to the compass-search minimum from its best probe and
 // score the objective at the resulting ETAs without re-optimizing them: the inner
 // optimizer is what stopped at the kink, and restarted there it can fall back over the
@@ -11700,57 +11787,14 @@ static double foceiEbeRestart(double *x, double fmin, const std::vector<double> 
   W.read();
   arma::mat om;
   if (!arma::inv_sympd(om, curOmegaInv())) om = arma::pinv(curOmegaInv());
-  std::vector<double> etaC = W.eta, et(neta);
-  int nMoved = 0;
-  {
-    OdeSwapEsBatch esBatch(odeSlotInner);
-    for (int i = 0; i < nsub; ++i) {
-      if (!flag[i] || !R_FINITE(f0[i])) continue;
-      std::copy(&bestEta[(size_t)i * neta], &bestEta[(size_t)(i + 1) * neta], et.begin());
-      const double fNew = foceiEbeCompass(i, &et[0], om);
-      if (R_FINITE(fNew) && fNew < f0[i]) {
-        std::copy(et.begin(), et.end(), &etaC[(size_t)i * neta]);
-        restarted[i] = true;
-        dObjfRestart[i] = 2.0 * (f0[i] - fNew);
-        nMoved++;
-      }
-      inds_focei[i].setup = 0;
-      if (!covFitSolveLost_) {
-        rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(i));
-        if (ind != NULL) setIndSolve(ind, -1);
-      }
-    }
-  }
-  if (nMoved == 0) return fmin;
+  std::vector<double> etaC = W.eta;
+  if (foceiEbeCompassAll(bestEta, f0, flag, om, etaC, restarted, dObjfRestart) == 0) return fmin;
   const int maxInner = op_focei.maxInnerIterations;
   op_focei.maxInnerIterations = 0; // score at these ETAs
   _finalObfCalc = true;
   double ret = NA_REAL;
   try {
-    // a second pass puts back the EBE of any subject the scoring could not take at
-    // its moved ETAs, which LikInner2() leaves reporting the old ones
-    for (int pass = 0; pass < 2; ++pass) {
-      finalEtaSet(&etaC[0], nsub, neta);
-      // the eta step and quasi-Newton caches belong to the old EBEs (as in settle())
-      std::fill_n(op_focei.getahh, op_focei.gEtaGTransN, 0.0);
-      std::fill_n(op_focei.getahf, op_focei.gEtaGTransN, 0.0);
-      std::fill_n(op_focei.getahr, op_focei.gEtaGTransN, 0.0);
-      for (int i = 0; i < nsub; ++i) inds_focei[i].etaHasPrevQN = 0;
-      ret = foceiOfv0(x);
-      bool redo = false;
-      for (int i = 0; i < nsub; ++i) {
-        if (!restarted[i]) continue;
-        if (!std::equal(&etaC[(size_t)i * neta], &etaC[(size_t)(i + 1) * neta],
-                        inds_focei[i].saveEta)) {
-          std::copy(&W.eta[(size_t)i * neta], &W.eta[(size_t)(i + 1) * neta],
-                    &etaC[(size_t)i * neta]);
-          restarted[i] = false;
-          dObjfRestart[i] = 0.0;
-          redo = true;
-        }
-      }
-      if (!redo) break;
-    }
+    ret = foceiEbeRestartScore(x, W, etaC, restarted, dObjfRestart);
   } catch (...) {
     op_focei.maxInnerIterations = maxInner;
     _finalObfCalc = false;
@@ -21250,6 +21294,181 @@ static bool analyticOuterGradDirect(double *theta, double *g) {
   return true;
 }
 
+// foceiGradPooledDirect_'s inputs and the loaded setup must describe the LIVE inner
+// problem: everything indexes inds_focei, the solve pool and op_focei's transforms
+// using dimensions taken from `G`, and a setup built from a DIFFERENT ui (easy, since
+// foceiGradPooledSetupLoad_ and the inner setup are separate calls) SEGFAULTs instead
+// of declining.  analyticOuterGradDirect has always checked these (declineHere 103/104).
+static bool gpdInputsLive(const FoceiGradPooledSetup &G, const NumericVector &thVals,
+                          const NumericMatrix &ebes, const NumericMatrix &Oi,
+                          const List &dOiEst, const NumericVector &tr28) {
+  const int neta = G.neta, nom = G.nom;
+  if (ebes.ncol() != neta) return false;
+  if (Oi.nrow() != neta || Oi.ncol() != neta) return false;
+  if ((int)dOiEst.size() != nom || (int)tr28.size() != nom) return false;
+  if (inds_focei == NULL) return false;
+  rx = getRxSolve_();
+  if (rx == NULL) return false;
+  if (neta != op_focei.neta) return false;
+  if ((int)G.gMap.size() != (int)op_focei.npars) return false;
+  const int nsubLive = (int)getRxNsub(rx);
+  if (nsubLive <= 0 || (int)ebes.nrow() != nsubLive) return false;
+  // thVals is installed as the point the difference is taken at; a short vector would
+  // silently fall back to op_focei.fullTheta, i.e. difference at the wrong theta.
+  return (int)thVals.size() == (int)op_focei.ntheta;
+}
+
+// d(Omega^-1)/d(omega_k) slices and their trace terms; false on a mis-sized slice.
+static bool gpdLoadDOi(const List &dOiEst, const NumericVector &tr28, int neta, int nom,
+                       arma::cube &dOi, arma::vec &tr) {
+  dOi.zeros(neta, neta, nom > 0 ? nom : 1);
+  tr.set_size(nom > 0 ? nom : 0);
+  for (int k = 0; k < nom; ++k) {
+    arma::mat dk = as<arma::mat>(dOiEst[k]);
+    if ((int)dk.n_rows != neta || (int)dk.n_cols != neta) return false;
+    dOi.slice(k) = dk;
+    tr[k] = tr28[k];
+  }
+  return true;
+}
+
+// The finite-difference point for the flagged subjects, at THIS caller's theta, etas
+// and Omega^-1; false when it cannot be built.
+static bool gpdFdPoint(const std::vector<double> &thv, const arma::mat &eb, const arma::mat &oi,
+                       int neta, int nsubLive, IntegerVector &fids, FdIndPoint &pt) {
+  const int nFd = (int)op_focei.outerFdIds.size();
+  pt.theta = thv;
+  pt.doOmega = false;
+  pt.refEta.resize((size_t)nFd);
+  for (int k = 0; k < nFd; ++k) {
+    const int id = op_focei.outerFdIds[(size_t)k];
+    fids[(R_xlen_t)k] = id;
+    if (id < 0 || id >= nsubLive || id >= (int)eb.n_rows) return false;
+    pt.refEta[(size_t)k].assign((size_t)neta, 0.0);
+    for (int j = 0; j < neta; ++j) pt.refEta[(size_t)k][(size_t)j] = eb(id, j);
+  }
+  // 0.5*log|Omega^-1|, the same quantity op_focei.logDetOmegaInv5 holds, so the perturbed
+  // likelihood is on the caller's omega throughout.
+  double _ld = 0.0, _sgn = 0.0;
+  if (!arma::log_det(_ld, _sgn, oi) || !(_sgn > 0) || !R_finite(_ld)) return false;
+  pt.omegaLogDet5 = 0.5 * _ld;
+  pt.omegaInv = &oi;
+  return true;
+}
+
+// Adds the flagged subjects' finite-difference columns into gv (omega slots NA).
+static bool gpdAddFdColumns(const FoceiGradPooledSetup &G, const NumericMatrix &fdg, int np,
+                            int npAll, arma::vec &gv) {
+  const int nFd = fdg.nrow();
+  for (int i = 0; i < (int)op_focei.npars; ++i) {
+    const int ks = G.gMap[(size_t)i], jf = op_focei.fixedTrans[i];
+    if (ks < 0 || ks >= np || jf < 0 || jf >= npAll) return false;
+    if (jf >= (int)op_focei.ntheta) { gv[ks] = NA_REAL; continue; }   // omega: not covered
+    double acc = 0.0;
+    for (int k = 0; k < nFd; ++k) {
+      const double v = fdg(k, jf);
+      if (!R_finite(v)) return false;
+      acc += v;
+    }
+    gv[ks] += acc;
+  }
+  return true;
+}
+
+// Substitutes the finite-differenced subjects, at THIS caller's point.
+//
+// A flagged subject leaves a ZERO column in the kernel (the stacking skips it), and
+// gradPooledCore no longer substitutes -- that moved to analyticOuterGradDirect.  Returning
+// gv as-is handed back a sum silently missing a whole subject, and zeros are finite so the
+// final finite check passed it through.
+//
+// The difference has to be taken at the point THIS entry was called with, not at the inner
+// problem's: est="vae" with nonMuTheta="grad" evaluates at the encoder's etas and an omega
+// that moves every M-step.  foceiOuterFdIndCore takes that point explicitly, so the same
+// implementation serves both entries instead of one of them declining.
+//
+// OMEGA is NOT differenced here (pt.doOmega = false).  A perturbed Omega^-1 has to be built
+// through setOmegaTheta(), which needs the estimation-scale omega vector; this entry is
+// handed Oi as a matrix and cannot rebuild it.  Those kernel slots are set NA rather than
+// left at the analytic sum's incomplete value, so a consumer that uses them fails visibly.
+// The VAE M-step regresses over THETAS and drops the omega names before its own finite
+// check, so it is unaffected.
+static bool gpdFdSubjects(const FoceiGradPooledSetup &G, const std::vector<double> &thv,
+                          const arma::mat &eb, const arma::mat &oi, int nsubLive, int np,
+                          arma::vec &gv) {
+  const int nFd = (int)op_focei.outerFdIds.size();
+  const int npAll = (int)foceiOuterFdN();
+  if (npAll <= 0 || (int)G.gMap.size() != (int)op_focei.npars) return false;
+  IntegerVector fids((R_xlen_t)nFd);
+  FdIndPoint pt;
+  if (!gpdFdPoint(thv, eb, oi, G.neta, nsubLive, fids, pt)) return false;
+  NumericMatrix aref(0, 0);
+  NumericMatrix fdg = foceiOuterFdIndCore(fids, aref, pt);
+  if (fdg.nrow() != nFd || fdg.ncol() != npAll) return false;
+  if (!gpdAddFdColumns(G, fdg, np, npAll, gv)) return false;
+  op_focei.curAnalyticFd = 1;
+  op_focei.nOuterFdInd += nFd;
+  return true;
+}
+
+// Population likelihood penalty at this caller's theta (-2LL scale).
+static bool gpdAddPopPen(const FoceiGradPooledSetup &G, const std::vector<double> &thv,
+                         const arma::mat &oi, int nsubLive, int np, arma::vec &gv) {
+  const int nth = (int)op_focei.ntheta;
+  std::vector<double> gpen((size_t)nth, 0.0);
+  int penOk = 1;
+  arma::mat omPen;
+  if (!arma::inv_sympd(omPen, oi)) omPen.reset();
+  const int nePen = (int)omPen.n_rows;
+  nlmixrPenPopAll(nth, thv.data(), nePen, nePen > 0 ? omPen.memptr() : NULL, nsubLive,
+                  gpen.data(), &penOk);
+  if (!penOk) return false;
+  for (int i = 0; i < (int)op_focei.npars; ++i) {
+    const int ks = G.gMap[(size_t)i], jf = op_focei.fixedTrans[i];
+    if (ks >= 0 && ks < np && jf >= 0 && jf < nth) gv[ks] += gpen[(size_t)jf];
+  }
+  return true;
+}
+
+// The kernel's gradient at the caller's point; false when it declined.
+static bool gpdCore(const FoceiGradPooledSetup &G, const std::vector<double> &thv,
+                    const arma::mat &eb, const arma::mat &oi, const arma::cube &dOi,
+                    const arma::vec &tr, int cores, arma::vec &gv, double &jacSum) {
+  arma::cube etaP;
+  bool ok = false;
+  // The VAE's encoder etas are not inner modes: the finite-tolerance score
+  // correction would extrapolate far from them, so take the plain gradient.
+  struct InnerScoreOff {
+    InnerScoreOff() { gradInnerScore = false; }
+    ~InnerScoreOff() { gradInnerScore = true; }
+  };
+  try {
+    InnerScoreOff _noScore;
+    ok = gradPooledCore(G, thv, eb, oi, dOi, tr, cores, gv, etaP, jacSum);
+  } catch (...) { return false; }
+  return ok && (int)gv.n_elem == G.nth + G.nsg + G.nom;
+}
+
+// transform Jacobian, on the lambda directions
+static void gpdLamJac(const FoceiGradPooledSetup &G, double jacSum, int np, arma::vec &gv) {
+  if (G.nLam <= 0) return;
+  for (size_t q = 0; q < G.lamDir.size(); ++q) {
+    int d = G.lamDir[q] - 1;
+    if (d >= 0 && d < np) gv[d] -= 2.0 * jacSum;
+  }
+}
+
+// NOT gv.is_finite(): the omega slots are deliberately NA when a subject was
+// finite-differenced (gpdFdSubjects).  Every other slot must still be finite.
+static bool gpdFiniteOk(const arma::vec &gv) {
+  for (int i = 0; i < (int)gv.n_elem; ++i) {
+    if (R_finite(gv[i])) continue;
+    if (!op_focei.outerFdIds.empty() && ISNA(gv[i])) continue;   // the flagged omega slots
+    return false;
+  }
+  return true;
+}
+
 //' Analytic outer gradient at a caller-supplied theta / eta / omega
 //'
 //' The same C++ core the fit's own gradient uses (`gradPooledCore`), but with the point
@@ -21277,141 +21496,24 @@ RObject foceiGradPooledDirect_(NumericVector thVals, NumericMatrix ebes,
   // likelihood contribution's theta dependence.  The R caller (vaeGrad) treats NULL
   // as "declined" and falls back, so this costs speed and not the fit.
   if (nlmixrContribBreaksAnalyticGrad()) return R_NilValue;
+  if (!gpdInputsLive(G, thVals, ebes, Oi, dOiEst, tr28)) return R_NilValue;
   const int neta = G.neta, nom = G.nom;
   const int np = G.nth + G.nsg + nom;
-  if (ebes.ncol() != neta) return R_NilValue;
-  if (Oi.nrow() != neta || Oi.ncol() != neta) return R_NilValue;
-  if ((int)dOiEst.size() != nom || (int)tr28.size() != nom) return R_NilValue;
-  // ---- the setup must describe the LIVE inner problem ---------------------------------
-  //
-  // Everything below indexes inds_focei, the solve pool and op_focei's transforms using
-  // dimensions taken from `G`.  If the loaded setup was built from a DIFFERENT ui than the
-  // one the pool and inds_focei were built for -- easy to do, since foceiGradPooledSetupLoad_
-  // and the inner setup are separate calls -- those reads run off the end and SEGFAULT rather
-  // than declining.  analyticOuterGradDirect has always checked these (declineHere 103/104);
-  // this entry is the one an external caller reaches and did not.
-  if (inds_focei == NULL) return R_NilValue;
-  rx = getRxSolve_();
-  if (rx == NULL) return R_NilValue;
-  if (neta != op_focei.neta) return R_NilValue;
-  if ((int)G.gMap.size() != (int)op_focei.npars) return R_NilValue;
   const int nsubLive = (int)getRxNsub(rx);
-  if (nsubLive <= 0 || (int)ebes.nrow() != nsubLive) return R_NilValue;
-  // thVals is installed as the point the difference is taken at; a short vector would
-  // silently fall back to op_focei.fullTheta, i.e. difference at the wrong theta.
-  if ((int)thVals.size() != (int)op_focei.ntheta) return R_NilValue;
   std::vector<double> thv(thVals.begin(), thVals.end());
   arma::mat eb = as<arma::mat>(ebes);
   arma::mat oi = as<arma::mat>(Oi);
-  arma::cube dOi(neta, neta, nom > 0 ? nom : 1, arma::fill::zeros);
-  arma::vec tr(nom > 0 ? nom : 0);
-  for (int k = 0; k < nom; ++k) {
-    arma::mat dk = as<arma::mat>(dOiEst[k]);
-    if ((int)dk.n_rows != neta || (int)dk.n_cols != neta) return R_NilValue;
-    dOi.slice(k) = dk;
-    tr[k] = tr28[k];
-  }
-  arma::vec gv; arma::cube etaP; double jacSum = 0.0;
-  bool ok = false;
-  // The VAE's encoder etas are not inner modes: the finite-tolerance score
-  // correction would extrapolate far from them, so take the plain gradient.
-  struct InnerScoreOff {
-    InnerScoreOff() { gradInnerScore = false; }
-    ~InnerScoreOff() { gradInnerScore = true; }
-  };
-  try {
-    InnerScoreOff _noScore;
-    ok = gradPooledCore(G, thv, eb, oi, dOi, tr, cores, gv, etaP, jacSum);
-  } catch (...) { return R_NilValue; }
-  if (!ok || (int)gv.n_elem != np) return R_NilValue;
-  // ---- substitute the finite-differenced subjects, at THIS caller's point ---------------
-  //
-  // A flagged subject leaves a ZERO column in the kernel (the stacking skips it), and
-  // gradPooledCore no longer substitutes -- that moved to analyticOuterGradDirect.  Returning
-  // gv as-is handed back a sum silently missing a whole subject, and zeros are finite so the
-  // is_finite() check below passed it through.
-  //
-  // The difference has to be taken at the point THIS entry was called with, not at the inner
-  // problem's: est="vae" with nonMuTheta="grad" evaluates at the encoder's etas and an omega
-  // that moves every M-step.  foceiOuterFdIndCore takes that point explicitly, so the same
-  // implementation serves both entries instead of one of them declining.
-  //
-  // OMEGA is NOT differenced here (pt.doOmega = false).  A perturbed Omega^-1 has to be built
-  // through setOmegaTheta(), which needs the estimation-scale omega vector; this entry is
-  // handed Oi as a matrix and cannot rebuild it.  Those kernel slots are set NA rather than
-  // left at the analytic sum's incomplete value, so a consumer that uses them fails visibly.
-  // The VAE M-step regresses over THETAS and drops the omega names before its own finite
-  // check, so it is unaffected.
-  if (!op_focei.outerFdIds.empty()) {
-    const int nFd = (int)op_focei.outerFdIds.size();
-    const int npAll = (int)foceiOuterFdN();
-    const int nsubG = nsubLive;
-    if (npAll <= 0 || (int)G.gMap.size() != (int)op_focei.npars) return R_NilValue;
-    IntegerVector fids((R_xlen_t)nFd);
-    FdIndPoint pt;
-    pt.theta = thv;
-    pt.doOmega = false;
-    pt.refEta.resize((size_t)nFd);
-    for (int k = 0; k < nFd; ++k) {
-      const int id = op_focei.outerFdIds[(size_t)k];
-      fids[(R_xlen_t)k] = id;
-      if (id < 0 || id >= nsubG || id >= (int)eb.n_rows) return R_NilValue;
-      pt.refEta[(size_t)k].assign((size_t)neta, 0.0);
-      for (int j = 0; j < neta; ++j) pt.refEta[(size_t)k][(size_t)j] = eb(id, j);
-    }
-    // 0.5*log|Omega^-1|, the same quantity op_focei.logDetOmegaInv5 holds, so the perturbed
-    // likelihood is on the caller's omega throughout.
-    double _ld = 0.0, _sgn = 0.0;
-    if (!arma::log_det(_ld, _sgn, oi) || !(_sgn > 0) || !R_finite(_ld)) return R_NilValue;
-    pt.omegaLogDet5 = 0.5 * _ld;
-    pt.omegaInv = &oi;
-    NumericMatrix aref(0, 0);
-    NumericMatrix fdg = foceiOuterFdIndCore(fids, aref, pt);
-    if (fdg.nrow() != nFd || fdg.ncol() != npAll) return R_NilValue;
-    for (int i = 0; i < (int)op_focei.npars; ++i) {
-      const int ks = G.gMap[(size_t)i], jf = op_focei.fixedTrans[i];
-      if (ks < 0 || ks >= np || jf < 0 || jf >= npAll) return R_NilValue;
-      if (jf >= (int)op_focei.ntheta) { gv[ks] = NA_REAL; continue; }   // omega: not covered
-      double acc = 0.0;
-      for (int k = 0; k < nFd; ++k) {
-        const double v = fdg(k, jf);
-        if (!R_finite(v)) return R_NilValue;
-        acc += v;
-      }
-      gv[ks] += acc;
-    }
-    op_focei.curAnalyticFd = 1;
-    op_focei.nOuterFdInd += nFd;
-  }
-  if (G.nLam > 0) {                     // transform Jacobian, on the lambda directions
-    for (size_t q = 0; q < G.lamDir.size(); ++q) {
-      int d = G.lamDir[q] - 1;
-      if (d >= 0 && d < np) gv[d] -= 2.0 * jacSum;
-    }
-  }
-  // population likelihood penalty at this caller's theta (-2LL scale)
-  if (nlmixrPenNPop() > 0) {
-    const int nth = (int)op_focei.ntheta;
-    std::vector<double> gpen((size_t)nth, 0.0);
-    int penOk = 1;
-    arma::mat omPen;
-    if (!arma::inv_sympd(omPen, oi)) omPen.reset();
-    const int nePen = (int)omPen.n_rows;
-    nlmixrPenPopAll(nth, thv.data(), nePen, nePen > 0 ? omPen.memptr() : NULL, nsubLive,
-                    gpen.data(), &penOk);
-    if (!penOk) return R_NilValue;
-    for (int i = 0; i < (int)op_focei.npars; ++i) {
-      const int ks = G.gMap[(size_t)i], jf = op_focei.fixedTrans[i];
-      if (ks >= 0 && ks < np && jf >= 0 && jf < nth) gv[ks] += gpen[(size_t)jf];
-    }
-  }
-  // NOT gv.is_finite(): the omega slots are deliberately NA when a subject was
-  // finite-differenced (see above).  Every other slot must still be finite.
-  for (int i = 0; i < (int)gv.n_elem; ++i) {
-    if (R_finite(gv[i])) continue;
-    if (!op_focei.outerFdIds.empty() && ISNA(gv[i])) continue;   // the flagged omega slots
+  arma::cube dOi;
+  arma::vec tr;
+  if (!gpdLoadDOi(dOiEst, tr28, neta, nom, dOi, tr)) return R_NilValue;
+  arma::vec gv;
+  double jacSum = 0.0;
+  if (!gpdCore(G, thv, eb, oi, dOi, tr, cores, gv, jacSum)) return R_NilValue;
+  if (!op_focei.outerFdIds.empty() && !gpdFdSubjects(G, thv, eb, oi, nsubLive, np, gv))
     return R_NilValue;
-  }
+  gpdLamJac(G, jacSum, np, gv);
+  if (nlmixrPenNPop() > 0 && !gpdAddPopPen(G, thv, oi, nsubLive, np, gv)) return R_NilValue;
+  if (!gpdFiniteOk(gv)) return R_NilValue;
   return wrap(NumericVector(gv.begin(), gv.end()));
 }
 
@@ -23395,6 +23497,237 @@ List adviElboGradFR_(NumericMatrix mu, NumericMatrix Lpack, NumericVector theta,
                       _["gTheta"] = gTheta, _["gPopLogOmega"] = gPopLogOmega);
 }
 
+// RMSProp-style ascent step the advi loops take on every SGA block.
+static inline void adviRmsStep(double *x, double *s, const double *g, int n, int gi,
+                               double alpha, double lr, double tau) {
+  for (int j = 0; j < n; ++j) {
+    const double gj = g[j];
+    s[j] = (gi == 0) ? gj * gj : alpha * gj * gj + (1.0 - alpha) * s[j];
+    x[j] += lr / (tau + std::sqrt(s[j])) * gj;
+  }
+}
+
+// prior tempering warm-up (no-op when off).  adaptEta candidate runs
+// (divergeStop != 0) are scored on the UNTEMPERED objective: the step size
+// they pick is used for the whole run, most of which is untempered, and a
+// tempered score is not comparable across candidates.
+static inline void adviIterTemper(int divergeStop, int gi) {
+  if (divergeStop == 0) adviTemperSet(gi); else adviResetTemper();
+}
+
+// Population M-step gain of iteration gi.
+static inline double adviPopGain(int gi) {
+  return _advi.gn ? adviGnRate(gi) : 1.0 / (10.0 + static_cast<double>(gi));
+}
+
+static void adviIpStart(const NumericVector &theta, const NumericVector &logPopOmega,
+                        CharacterVector parNames, RObject iterPrintControl, RObject xform,
+                        int it0) {
+  const int ntheta = theta.size(), neta = logPopOmega.size();
+  NumericVector row0(ntheta + neta);
+  for (int p = 0; p < ntheta; ++p) row0[p] = theta[p];
+  for (int k = 0; k < neta; ++k) row0[ntheta + k] = std::exp(logPopOmega[k]);
+  adviIterPrintStart(row0, parNames, as<List>(iterPrintControl), xform, it0);
+}
+
+// Records iteration it, prints it, and says whether the loop stops there.
+static bool adviIterEnd(NumericMatrix &parHist, const NumericVector &elboTrace,
+                        const NumericVector &thetaRec, const NumericVector &lpoRec, int it,
+                        double elboAcc, bool doIp, const std::string &ipPhase, int divergeStop,
+                        int iters, int &itRun) {
+  const int ntheta = thetaRec.size(), neta = lpoRec.size();
+  for (int p = 0; p < ntheta; ++p) parHist(it, p) = thetaRec[p];
+  for (int k = 0; k < neta; ++k) parHist(it, ntheta + k) = std::exp(lpoRec[k]);
+  if (doIp) adviIterPrintRow(parHist, it, ntheta + neta, elboAcc, ipPhase);
+  if (divergeStop != 0 && adviDiverged(elboAcc, parHist, it, ntheta + neta)) {
+    itRun = it + 1; return true;
+  }
+  // adviControl(tol=): stop once the ELBO stops improving materially
+  if (adviElboConverged(elboTrace, it, divergeStop, iters)) {
+    itRun = it + 1; _advi.tolStopped = true; return true;
+  }
+  return false;
+}
+
+static inline void adviDrawEps(NumericMatrix &eps) {
+  for (int i = 0; i < eps.nrow(); ++i)
+    for (int k = 0; k < eps.ncol(); ++k) eps(i, k) = rxNormEng(0.0, 1.0);
+}
+
+// (L_i) of subject i from its packed lower triangle.
+static arma::mat adviLowerL(const NumericMatrix &Lpack, int i, int neta) {
+  arma::mat L(neta, neta, arma::fill::zeros);
+  for (int r = 0; r < neta; ++r)
+    for (int c = 0; c <= r; ++c) L(r, c) = Lpack(i, r * (r + 1) / 2 + c);
+  return L;
+}
+
+// Gradient buffers and Monte-Carlo accumulators of adviLoopFR_.
+struct AdviGradFR {
+  NumericMatrix gMu, gL, gMuAcc, gLAcc, eps;
+  NumericVector gTheta, gPopLogOmega, gThAcc, gLpoAcc;
+  arma::mat infoAcc;
+  arma::cube hessAcc;
+  arma::vec hessN;
+  AdviGradFR(int N, int neta, int nL, int ntheta)
+    : gMu(N, neta), gL(N, nL), gMuAcc(N, neta), gLAcc(N, nL), eps(N, neta),
+      gTheta(ntheta), gPopLogOmega(neta), gThAcc(ntheta), gLpoAcc(neta) {}
+  void reset(int N, int neta) {
+    std::fill(gMuAcc.begin(), gMuAcc.end(), 0.0);
+    std::fill(gLAcc.begin(), gLAcc.end(), 0.0);
+    std::fill(gThAcc.begin(), gThAcc.end(), 0.0);
+    std::fill(gLpoAcc.begin(), gLpoAcc.end(), 0.0);
+    infoAcc.reset();
+    hessAcc.reset();
+    hessN.reset();
+    if (_advi.gn) {
+      hessAcc.zeros(neta, neta, N);
+      hessN.zeros(N);
+    }
+  }
+  // adds draw m's gradients (left in the g* buffers) to the accumulators
+  void add(int m) {
+    for (R_xlen_t j = 0; j < gMu.size(); ++j) gMuAcc[j] += gMu[j];
+    for (R_xlen_t j = 0; j < gL.size(); ++j) gLAcc[j] += gL[j];
+    if (_advi.gn) adviHessAdd(hessAcc, hessN, _advi.etaHess);
+    for (R_xlen_t p = 0; p < gTheta.size(); ++p) gThAcc[p] += gTheta[p];
+    if (_advi.gn)
+      infoAcc = (m == 0) ? _advi.thetaInfo
+                         : arma::mat(infoAcc + _advi.thetaInfo);
+    for (R_xlen_t k = 0; k < gPopLogOmega.size(); ++k) gLpoAcc[k] += gPopLogOmega[k];
+  }
+  void scale(double invM) {
+    for (R_xlen_t j = 0; j < gMuAcc.size(); ++j) gMuAcc[j] *= invM;
+    for (R_xlen_t j = 0; j < gLAcc.size(); ++j) gLAcc[j] *= invM;
+    for (R_xlen_t p = 0; p < gThAcc.size(); ++p) gThAcc[p] *= invM;
+  }
+};
+
+// Monte-Carlo ELBO and gradients of one adviLoopFR_ iteration.
+static double adviMcFR(AdviGradFR &b, NumericMatrix &mu, NumericMatrix &Lpack,
+                       NumericVector &theta, NumericVector &logPopOmega,
+                       IntegerVector &muRefThetaIdx, int gi, int nMc, double seed, int cores) {
+  const int N = mu.nrow(), neta = mu.ncol(), ntheta = theta.size();
+  const double invM = 1.0 / nMc;
+  b.reset(N, neta);
+  double elboAcc = 0.0;
+  for (int m = 0; m < nMc; ++m) {
+    setSeedEng1((uint32_t)seed + (uint32_t)((gi * nMc + m) & 0x7fffffff));
+    adviDrawEps(b.eps);
+    elboAcc += adviElboGradCoreFR(mu, Lpack, theta, logPopOmega, b.eps, muRefThetaIdx,
+                                  b.gMu, b.gL, b.gTheta, b.gPopLogOmega, cores);
+    b.add(m);
+  }
+  elboAcc *= invM;
+  b.scale(invM);
+  adviPenThetaGrad(theta, ntheta, logPopOmega, b.gThAcc, N);
+  for (int k = 0; k < neta; ++k) b.gLpoAcc[k] *= invM;
+  return elboAcc;
+}
+
+// Recenters the mu-referenced intercepts (same as mean-field).
+static void adviMuRecenterFR(NumericVector &theta, NumericMatrix &mu,
+                             const IntegerVector &thetaMuRefEta, const LogicalVector &thetaFix) {
+  const int N = mu.nrow();
+  for (int p = 0; p < theta.size(); ++p) {
+    int k = thetaMuRefEta[p];
+    if (k < 0 || thetaFix[p]) continue;
+    double mbar = 0.0;
+    for (int i = 0; i < N; ++i) mbar += mu(i, k);
+    mbar /= N;
+    theta[p] += mbar;
+    for (int i = 0; i < N; ++i) mu(i, k) -= mbar;
+  }
+}
+
+// Theta step of adviLoopFR_: Gauss-Newton where it applies, else SGA, then recentering.
+static void adviThetaUpdateFR(AdviGradFR &b, NumericVector &theta, NumericVector &sTheta,
+                              NumericMatrix &mu, const NumericVector &logPopOmega,
+                              const LogicalVector &thetaFix, const IntegerVector &thetaMuRefEta,
+                              double gam, int gi, int nMc, double alpha, double lr, double tau) {
+  const int ntheta = theta.size();
+  const double invM = 1.0 / nMc;
+  const bool gnTheta =
+    adviGnThetaStep(theta, b.gThAcc, b.infoAcc * invM, thetaFix, gam);
+  for (int p = 0; p < ntheta; ++p) {
+    if (thetaFix[p] || thetaMuRefEta[p] >= 0) continue;
+    if (gnTheta && _advi.gnMask[p]) continue;
+    adviRmsStep(&theta[p], &sTheta[p], &b.gThAcc[p], 1, gi, alpha, lr, tau);
+  }
+  adviMuRecenterFR(theta, mu, thetaMuRefEta, thetaFix);
+  adviPenRecenter(theta, ntheta, thetaMuRefEta, thetaFix, logPopOmega, mu, mu.nrow());
+}
+
+// Population variance target, var_ik = (L_i L_i^T)_kk = sum_{j<=k} L(k,j)^2.
+static std::vector<double> adviVarTargetFR(const NumericMatrix &mu, const NumericMatrix &Lpack) {
+  const int N = mu.nrow(), neta = mu.ncol();
+  std::vector<double> wT((size_t)neta, 0.0);
+  for (int k = 0; k < neta; ++k) {
+    double sAcc = 0.0;
+    for (int i = 0; i < N; ++i) {
+      double var = 0.0;
+      for (int j = 0; j <= k; ++j) { double l = Lpack(i, k * (k + 1) / 2 + j); var += l * l; }
+      sAcc += mu(i, k) * mu(i, k) + var;
+    }
+    wT[(size_t)k] = sAcc / N;
+  }
+  return wT;
+}
+
+// mean_i L_i L_i', the posterior cross-covariance the penalized target needs.
+static arma::mat adviCrossLFR(const NumericMatrix &Lpack, int N, int neta) {
+  arma::mat crossL;
+  if (!_advi.omOff || nlmixrPenNPop() == 0) return crossL;
+  crossL.zeros(neta, neta);
+  for (int i = 0; i < N; ++i) {
+    arma::mat L = adviLowerL(Lpack, i, neta);
+    crossL += L * L.t();
+  }
+  crossL /= (double)N;
+  return crossL;
+}
+
+// modeled off-diagonals: the full-rank posterior HAS cross-covariance, so
+// the target carries (L_i L_i')_kj alongside mu_ik mu_ij
+static void adviOmOffFR(const NumericMatrix &mu, const NumericMatrix &Lpack,
+                        NumericVector &logPopOmega, int gi) {
+  if (!_advi.omOff) return;
+  const int N = mu.nrow(), neta = mu.ncol();
+  arma::mat target(neta, neta, arma::fill::zeros);
+  for (int i = 0; i < N; ++i) {
+    arma::mat L = adviLowerL(Lpack, i, neta);
+    arma::vec m(neta);
+    for (int k = 0; k < neta; ++k) m[k] = mu(i, k);
+    target += m * m.t() + L * L.t();
+  }
+  target /= (double)N;
+  // Off-diagonal gain RESTARTS at release.  saem's nb_correl sits inside the
+  // burn-in, where the gain is still 1, so correlations are freed while the
+  // M-step can still move them; advi's gain decays as 1/(10+gi) over the
+  // whole run, so releasing at 0.75*iters would unfreeze them exactly when
+  // the step has become too small to travel (measured: rho 0.16 vs a true
+  // 0.75).  Restarting the counter gives them the same 1/10 opening gain
+  // the variances had.
+  double gamOff = 1.0 / (10.0 + (double)std::max(0, gi - _advi.nbCorrel));
+  adviOmOffStep(target, logPopOmega, gamOff, gi < _advi.nbCorrel);
+}
+
+// Damped population variance M-step of adviLoopFR_.
+static void adviOmegaMstepFR(const NumericMatrix &mu, const NumericMatrix &Lpack,
+                             NumericVector &logPopOmega, const LogicalVector &omegaFix,
+                             const NumericVector &theta, double gam, int gi) {
+  const int N = mu.nrow(), neta = mu.ncol();
+  std::vector<double> wT = adviVarTargetFR(mu, Lpack);
+  arma::mat crossL = adviCrossLFR(Lpack, N, neta);
+  adviPenOmegaTarget(wT, omegaFix, theta, theta.size(), logPopOmega, mu, crossL, N);
+  for (int k = 0; k < neta; ++k) {
+    if (omegaFix[k]) continue;
+    double wCur = std::exp(logPopOmega[k]);
+    logPopOmega[k] = std::log((1.0 - gam) * wCur + gam * wT[(size_t)k]);
+  }
+  adviOmOffFR(mu, Lpack, logPopOmega, gi);
+}
+
 List adviLoopFR_(NumericMatrix mu0, NumericMatrix Lpack0, NumericVector theta0,
                  NumericVector logPopOmega0, IntegerVector muRefThetaIdx,
                  IntegerVector thetaMuRefEta,
@@ -23411,163 +23744,33 @@ List adviLoopFR_(NumericMatrix mu0, NumericMatrix Lpack0, NumericVector theta0,
   NumericVector theta = clone(theta0), logPopOmega = clone(logPopOmega0);
   NumericMatrix sMu = clone(sMu0), sL = clone(sL0);
   NumericVector sTheta = clone(sTheta0), sLpo = clone(sLpo0);
-  NumericMatrix gMu(N, neta), gL(N, nL);
-  NumericVector gTheta(ntheta), gPopLogOmega(neta);
-  NumericMatrix gMuAcc(N, neta), gLAcc(N, nL);
-  NumericVector gThAcc(ntheta), gLpoAcc(neta);
-  NumericMatrix eps(N, neta);
+  AdviGradFR b(N, neta, nL, ntheta);
   NumericVector elboTrace(iters);
   NumericMatrix parHist(iters, ntheta + neta);
-  const double eeps = 1e-16, invM = 1.0 / nMc;
+  const double eeps = 1e-16;
   int itRun = iters;
   const bool doIp = !Rf_isNull(iterPrintControl);
-  if (doIp && ipStart) {
-    NumericVector row0(ntheta + neta);
-    for (int p = 0; p < ntheta; ++p) row0[p] = theta[p];
-    for (int k = 0; k < neta; ++k) row0[ntheta + k] = std::exp(logPopOmega[k]);
-    adviIterPrintStart(row0, parNames, as<List>(iterPrintControl), xform, it0);
-  }
+  if (doIp && ipStart) adviIpStart(theta, logPopOmega, parNames, iterPrintControl, xform, it0);
 
   for (int it = 0; it < iters; ++it) {
     int gi = it0 + it;
-    // prior tempering warm-up (no-op when off).  adaptEta candidate runs
-    // (divergeStop != 0) are scored on the UNTEMPERED objective: the step size
-    // they pick is used for the whole run, most of which is untempered, and a
-    // tempered score is not comparable across candidates.
-    if (divergeStop == 0) adviTemperSet(gi); else adviResetTemper();
-    std::fill(gMuAcc.begin(), gMuAcc.end(), 0.0);
-    std::fill(gLAcc.begin(), gLAcc.end(), 0.0);
-    std::fill(gThAcc.begin(), gThAcc.end(), 0.0);
-    std::fill(gLpoAcc.begin(), gLpoAcc.end(), 0.0);
-    double elboAcc = 0.0;
-    arma::mat infoAcc;
-    arma::cube hessAcc;
-    arma::vec hessN;
-    if (_advi.gn) {
-      hessAcc.zeros(neta, neta, N);
-      hessN.zeros(N);
-    }
-    for (int m = 0; m < nMc; ++m) {
-      setSeedEng1((uint32_t)seed + (uint32_t)((gi * nMc + m) & 0x7fffffff));
-      for (int i = 0; i < N; ++i)
-        for (int k = 0; k < neta; ++k) eps(i, k) = rxNormEng(0.0, 1.0);
-      elboAcc += adviElboGradCoreFR(mu, Lpack, theta, logPopOmega, eps, muRefThetaIdx,
-                                    gMu, gL, gTheta, gPopLogOmega, cores);
-      for (int j = 0; j < N * neta; ++j) gMuAcc[j] += gMu[j];
-      for (int j = 0; j < N * nL; ++j) gLAcc[j] += gL[j];
-      if (_advi.gn) adviHessAdd(hessAcc, hessN, _advi.etaHess);
-      for (int p = 0; p < ntheta; ++p) gThAcc[p] += gTheta[p];
-      if (_advi.gn)
-        infoAcc = (m == 0) ? _advi.thetaInfo
-                           : arma::mat(infoAcc + _advi.thetaInfo);
-      for (int k = 0; k < neta; ++k) gLpoAcc[k] += gPopLogOmega[k];
-    }
-    elboAcc *= invM;
-    for (int j = 0; j < N * neta; ++j) gMuAcc[j] *= invM;
-    for (int j = 0; j < N * nL; ++j) gLAcc[j] *= invM;
-    for (int p = 0; p < ntheta; ++p) gThAcc[p] *= invM;
-    adviPenThetaGrad(theta, ntheta, logPopOmega, gThAcc, N);
-    for (int k = 0; k < neta; ++k) gLpoAcc[k] *= invM;
+    adviIterTemper(divergeStop, gi);
+    const double elboAcc = adviMcFR(b, mu, Lpack, theta, logPopOmega, muRefThetaIdx,
+                                    gi, nMc, seed, cores);
     elboTrace[it] = elboAcc + adviPenElbo(theta, ntheta, logPopOmega, N);
-
-    double idecay = std::pow((double)(gi + 1), -0.5 + eeps);
+    const double lr = etaScale * std::pow((double)(gi + 1), -0.5 + eeps);
     if (_advi.gn) {
-      adviGnStepFR(mu, Lpack, gMuAcc, adviHessMean(hessAcc, hessN), gi);
+      adviGnStepFR(mu, Lpack, b.gMuAcc, adviHessMean(b.hessAcc, b.hessN), gi);
     } else {
-      for (int j = 0; j < N * neta; ++j) {
-        double g = gMuAcc[j];
-        sMu[j] = (gi == 0) ? g * g : alpha * g * g + (1.0 - alpha) * sMu[j];
-        mu[j] += etaScale * idecay / (tau + std::sqrt(sMu[j])) * g;
-      }
-      for (int j = 0; j < N * nL; ++j) {
-        double g = gLAcc[j];
-        sL[j] = (gi == 0) ? g * g : alpha * g * g + (1.0 - alpha) * sL[j];
-        Lpack[j] += etaScale * idecay / (tau + std::sqrt(sL[j])) * g;
-      }
+      adviRmsStep(mu.begin(), sMu.begin(), b.gMuAcc.begin(), N * neta, gi, alpha, lr, tau);
+      adviRmsStep(Lpack.begin(), sL.begin(), b.gLAcc.begin(), N * nL, gi, alpha, lr, tau);
     }
-    const double gam = _advi.gn ? adviGnRate(gi)
-                                : 1.0 / (10.0 + static_cast<double>(gi));
-    const bool gnTheta =
-      adviGnThetaStep(theta, gThAcc, infoAcc * invM, thetaFix, gam);
-    for (int p = 0; p < ntheta; ++p) {
-      if (thetaFix[p] || thetaMuRefEta[p] >= 0) continue;
-      if (gnTheta && _advi.gnMask[p]) continue;
-      double g = gThAcc[p];
-      sTheta[p] = (gi == 0) ? g * g : alpha * g * g + (1.0 - alpha) * sTheta[p];
-      theta[p] += etaScale * idecay / (tau + std::sqrt(sTheta[p])) * g;
-    }
-    // recenter mu-referenced intercepts (same as mean-field)
-    for (int p = 0; p < ntheta; ++p) {
-      int k = thetaMuRefEta[p];
-      if (k < 0 || thetaFix[p]) continue;
-      double mbar = 0.0;
-      for (int i = 0; i < N; ++i) mbar += mu(i, k);
-      mbar /= N;
-      theta[p] += mbar;
-      for (int i = 0; i < N; ++i) mu(i, k) -= mbar;
-    }
-    adviPenRecenter(theta, ntheta, thetaMuRefEta, thetaFix, logPopOmega, mu, N);
-    // damped population variance M-step; var_ik = (L_i L_i^T)_kk = sum_{j<=k} L(k,j)^2
-    std::vector<double> wT((size_t)neta, 0.0);
-    for (int k = 0; k < neta; ++k) {
-      double sAcc = 0.0;
-      for (int i = 0; i < N; ++i) {
-        double var = 0.0;
-        for (int j = 0; j <= k; ++j) { double l = Lpack(i, k * (k + 1) / 2 + j); var += l * l; }
-        sAcc += mu(i, k) * mu(i, k) + var;
-      }
-      wT[(size_t)k] = sAcc / N;
-    }
-    arma::mat crossL;
-    if (_advi.omOff && nlmixrPenNPop() > 0) {
-      crossL.zeros(neta, neta);
-      for (int i = 0; i < N; ++i) {
-        arma::mat L(neta, neta, arma::fill::zeros);
-        for (int r = 0; r < neta; ++r)
-          for (int c = 0; c <= r; ++c) L(r, c) = Lpack(i, r * (r + 1) / 2 + c);
-        crossL += L * L.t();
-      }
-      crossL /= (double)N;
-    }
-    adviPenOmegaTarget(wT, omegaFix, theta, ntheta, logPopOmega, mu, crossL, N);
-    for (int k = 0; k < neta; ++k) {
-      if (omegaFix[k]) continue;
-      double wCur = std::exp(logPopOmega[k]);
-      logPopOmega[k] = std::log((1.0 - gam) * wCur + gam * wT[(size_t)k]);
-    }
-    // modeled off-diagonals: the full-rank posterior HAS cross-covariance, so
-    // the target carries (L_i L_i')_kj alongside mu_ik mu_ij
-    if (_advi.omOff) {
-      arma::mat target(neta, neta, arma::fill::zeros);
-      for (int i = 0; i < N; ++i) {
-        arma::mat L(neta, neta, arma::fill::zeros);
-        for (int r = 0; r < neta; ++r)
-          for (int c = 0; c <= r; ++c) L(r, c) = Lpack(i, r * (r + 1) / 2 + c);
-        arma::vec m(neta);
-        for (int k = 0; k < neta; ++k) m[k] = mu(i, k);
-        target += m * m.t() + L * L.t();
-      }
-      target /= (double)N;
-      // Off-diagonal gain RESTARTS at release.  saem's nb_correl sits inside the
-      // burn-in, where the gain is still 1, so correlations are freed while the
-      // M-step can still move them; advi's gain decays as 1/(10+gi) over the
-      // whole run, so releasing at 0.75*iters would unfreeze them exactly when
-      // the step has become too small to travel (measured: rho 0.16 vs a true
-      // 0.75).  Restarting the counter gives them the same 1/10 opening gain
-      // the variances had.
-      double gamOff = 1.0 / (10.0 + (double)std::max(0, gi - _advi.nbCorrel));
-      adviOmOffStep(target, logPopOmega, gamOff, gi < _advi.nbCorrel);
-    }
-    for (int p = 0; p < ntheta; ++p) parHist(it, p) = theta[p];
-    for (int k = 0; k < neta; ++k) parHist(it, ntheta + k) = std::exp(logPopOmega[k]);
-    if (doIp) adviIterPrintRow(parHist, it, ntheta + neta, elboAcc, ipPhase);
-    if (divergeStop != 0 && adviDiverged(elboAcc, parHist, it, ntheta + neta)) {
-      itRun = it + 1; break;
-    }
-    // adviControl(tol=): stop once the ELBO stops improving materially
-    if (adviElboConverged(elboTrace, it, divergeStop, iters)) {
-      itRun = it + 1; _advi.tolStopped = true; break;
-    }
+    const double gam = adviPopGain(gi);
+    adviThetaUpdateFR(b, theta, sTheta, mu, logPopOmega, thetaFix, thetaMuRefEta, gam, gi,
+                      nMc, alpha, lr, tau);
+    adviOmegaMstepFR(mu, Lpack, logPopOmega, omegaFix, theta, gam, gi);
+    if (adviIterEnd(parHist, elboTrace, theta, logPopOmega, it, elboAcc, doIp, ipPhase,
+                    divergeStop, iters, itRun)) break;
   }
   RObject parHistData = (doIp && ipEnd) ? vaeIterPrintGet_(_vaeScale.every != 0) : RObject(R_NilValue);
   return List::create(_["mu"] = mu, _["Lpack"] = Lpack, _["theta"] = theta,
@@ -23698,6 +23901,169 @@ static bool adviGnPopStep(NumericVector &mPop, NumericVector &Lpop, const Numeri
 // (the other is -1); phiMuRef[j] is the 0-based eta a mu-ref-theta phi recenters.
 // ===========================================================================
 
+// Puts the population vector v (phi or its mean mPop) into theta / logPopOmega.
+static void adviPhiApply(const NumericVector &v, const IntegerVector &phiThetaIdx,
+                         const IntegerVector &phiOmIdx, NumericVector &theta,
+                         NumericVector &logPopOmega) {
+  for (int j = 0; j < v.size(); ++j) {
+    if (phiThetaIdx[j] >= 0) theta[phiThetaIdx[j]] = v[j];
+    else if (phiOmIdx[j] >= 0) logPopOmega[phiOmIdx[j]] = v[j];
+  }
+}
+
+// the population Gauss-Newton step needs information on every free theta;
+// a mu-referenced covariate theta has none, so such a fit keeps SGA there
+static bool adviPopGnOk(const IntegerVector &phiThetaIdx, const IntegerVector &muRefThetaIdx) {
+  bool popGn = _advi.gn;
+  for (int j = 0; popGn && j < phiThetaIdx.size(); ++j) {
+    int t = phiThetaIdx[j];
+    if (t < 0 || adviPhiMuRefEta(t, muRefThetaIdx) >= 0) continue;
+    if (t >= (int)_advi.gnMask.size() || !_advi.gnMask[t]) popGn = false;
+  }
+  return popGn;
+}
+
+// Gradient buffers and Monte-Carlo accumulators of adviLoopFB_.
+struct AdviGradFB {
+  NumericMatrix gMu, gScale, gMuAcc, gScaleAcc, eps;
+  NumericVector gTheta, gPopLogOmega, gmPopAcc, gLpopAcc, epsPop;
+  arma::cube hessAcc;
+  arma::vec hessN;
+  arma::mat hPopAcc;
+  AdviGradFB(int N, int neta, int nScale, int ntheta, int npop, int nLpop)
+    : gMu(N, neta), gScale(N, nScale), gMuAcc(N, neta), gScaleAcc(N, nScale), eps(N, neta),
+      gTheta(ntheta), gPopLogOmega(neta), gmPopAcc(npop), gLpopAcc(nLpop), epsPop(npop) {}
+  void reset(int N, int neta, int npop) {
+    std::fill(gMuAcc.begin(), gMuAcc.end(), 0.0);
+    std::fill(gScaleAcc.begin(), gScaleAcc.end(), 0.0);
+    std::fill(gmPopAcc.begin(), gmPopAcc.end(), 0.0);
+    std::fill(gLpopAcc.begin(), gLpopAcc.end(), 0.0);
+    hessAcc.reset();
+    hessN.reset();
+    hPopAcc.reset();
+    if (_advi.gn) {
+      hessAcc.zeros(neta, neta, N);
+      hessN.zeros(N);
+      hPopAcc.zeros(npop, npop);
+    }
+  }
+  void scale(double invM, const NumericVector &Lpop) {
+    for (R_xlen_t j = 0; j < gMuAcc.size(); ++j) gMuAcc[j] *= invM;
+    for (R_xlen_t j = 0; j < gScaleAcc.size(); ++j) gScaleAcc[j] *= invM;
+    for (R_xlen_t j = 0; j < gmPopAcc.size(); ++j) gmPopAcc[j] *= invM;
+    for (R_xlen_t j = 0; j < gLpopAcc.size(); ++j) gLpopAcc[j] *= invM;
+    // population entropy gradient: +1/Lpop_kk on the diagonal
+    for (int k = 0; k < gmPopAcc.size(); ++k)
+      gLpopAcc[k * (k + 1) / 2 + k] += 1.0 / Lpop[k * (k + 1) / 2 + k];
+  }
+};
+
+// phi = mPop + Lpop eps_pop
+static NumericVector adviPhiDraw(const NumericVector &mPop, const NumericVector &Lpop,
+                                 const NumericVector &epsPop) {
+  const int npop = mPop.size();
+  NumericVector phi(npop);
+  for (int i = 0; i < npop; ++i) {
+    double v = mPop[i];
+    for (int j = 0; j <= i; ++j) v += Lpop[i * (i + 1) / 2 + j] * epsPop[j];
+    phi[i] = v;
+  }
+  return phi;
+}
+
+// Population-block terms of one full-Bayes draw: entropy, transform Jacobian and the
+// population penalty as a prior on the drawn phi.
+// Adds them to e in the order the terms were always summed.
+static double adviFbPopElbo(double e, const NumericVector &Lpop, int npop, NumericVector &theta,
+                            NumericVector &logPopOmega, AdviGradFB &b, int N) {
+  const int ntheta = theta.size();
+  // population entropy: sum log|Lpop_kk|
+  for (int k = 0; k < npop; ++k) e += std::log(std::fabs(Lpop[k * (k + 1) / 2 + k]));
+  // constraining-transform Jacobian: makes the flat prior flat on the
+  // NATURAL parameter rather than on the unconstrained one (full Bayes
+  // only -- this loop is the pointEstimate=FALSE path)
+  e += adviJacLogDet(theta, &b.gTheta);
+  if (nlmixrPenNPop() > 0) {
+    e += adviPenElbo(theta, ntheta, logPopOmega, N);
+    adviPenThetaGrad(theta, ntheta, logPopOmega, b.gTheta, N);
+    adviPenLpoGrad(theta, ntheta, logPopOmega, b.gPopLogOmega, N);
+  }
+  return e;
+}
+
+// Adds one draw's gradients to the adviLoopFB_ accumulators.
+static void adviFbAdd(AdviGradFB &b, const IntegerVector &phiThetaIdx,
+                      const IntegerVector &phiOmIdx, const IntegerVector &muRefThetaIdx, int N) {
+  const int npop = phiThetaIdx.size();
+  for (R_xlen_t j = 0; j < b.gMu.size(); ++j) b.gMuAcc[j] += b.gMu[j];
+  for (R_xlen_t j = 0; j < b.gScale.size(); ++j) b.gScaleAcc[j] += b.gScale[j];
+  if (_advi.gn) {
+    adviHessAdd(b.hessAcc, b.hessN, _advi.etaHess);
+    b.hPopAcc += adviGnPopInfo(phiThetaIdx, phiOmIdx, muRefThetaIdx, N);
+  }
+  // grad_phi (component j) = gTheta[.] or gPopLogOmega[.]
+  NumericVector gPhi(npop);
+  for (int j = 0; j < npop; ++j)
+    gPhi[j] = (phiThetaIdx[j] >= 0) ? b.gTheta[phiThetaIdx[j]] : b.gPopLogOmega[phiOmIdx[j]];
+  for (int j = 0; j < npop; ++j) b.gmPopAcc[j] += gPhi[j];
+  for (int i = 0; i < npop; ++i)
+    for (int j = 0; j <= i; ++j) b.gLpopAcc[i * (i + 1) / 2 + j] += gPhi[i] * b.epsPop[j];
+}
+
+// Monte-Carlo ELBO and gradients of one adviLoopFB_ iteration.
+static double adviMcFB(AdviGradFB &b, NumericMatrix &mu, NumericMatrix &scale,
+                       NumericVector &theta, NumericVector &logPopOmega,
+                       const NumericVector &mPop, const NumericVector &Lpop,
+                       const IntegerVector &phiThetaIdx, const IntegerVector &phiOmIdx,
+                       IntegerVector &muRefThetaIdx, int fr, int gi, int nMc, double seed,
+                       int cores) {
+  const int N = mu.nrow(), neta = mu.ncol(), npop = mPop.size();
+  b.reset(N, neta, npop);
+  double elboAcc = 0.0;
+  for (int m = 0; m < nMc; ++m) {
+    setSeedEng1((uint32_t)seed + (uint32_t)((gi * nMc + m) & 0x7fffffff));
+    // population draw first, then the per-subject eta noise (one stream)
+    for (int j = 0; j < npop; ++j) b.epsPop[j] = rxNormEng(0.0, 1.0);
+    adviDrawEps(b.eps);
+    adviPhiApply(adviPhiDraw(mPop, Lpop, b.epsPop), phiThetaIdx, phiOmIdx, theta, logPopOmega);
+    double e = fr
+      ? adviElboGradCoreFR(mu, scale, theta, logPopOmega, b.eps, muRefThetaIdx, b.gMu, b.gScale, b.gTheta, b.gPopLogOmega, cores)
+      : adviElboGradCore  (mu, scale, theta, logPopOmega, b.eps, muRefThetaIdx, b.gMu, b.gScale, b.gTheta, b.gPopLogOmega, cores);
+    elboAcc += adviFbPopElbo(e, Lpop, npop, theta, logPopOmega, b, N);
+    adviFbAdd(b, phiThetaIdx, phiOmIdx, muRefThetaIdx, N);
+  }
+  const double invM = 1.0 / nMc;
+  elboAcc *= invM;
+  b.scale(invM, Lpop);
+  return elboAcc;
+}
+
+// recenter mu-referenced etas into their phi (theta) posterior means
+static void adviMuRecenterFB(NumericVector &mPop, NumericMatrix &mu, const IntegerVector &phiMuRef) {
+  const int N = mu.nrow();
+  for (int j = 0; j < mPop.size(); ++j) {
+    int k = phiMuRef[j];
+    if (k < 0) continue;
+    double mbar = 0.0;
+    for (int i = 0; i < N; ++i) mbar += mu(i, k);
+    mbar /= N;
+    mPop[j] += mbar;
+    for (int i = 0; i < N; ++i) mu(i, k) -= mbar;
+  }
+}
+
+// Gauss-Newton variational covariance of the population block, or NULL.
+static RObject adviFbViCovGn(NumericVector &logPopOmega, const NumericVector &Lpop,
+                             const arma::cube &hessLast, const IntegerVector &phiThetaIdx,
+                             const IntegerVector &muRefThetaIdx) {
+  if (!_advi.gn || hessLast.n_slices == 0) return R_NilValue;
+  // omegaInv at the population mean, where the marginal information is read
+  adviSetPopOmega(logPopOmega);
+  arma::mat vc = adviGnViCov(Lpop, hessLast, phiThetaIdx, muRefThetaIdx);
+  if (vc.n_rows > 0) return wrap(vc);
+  return R_NilValue;
+}
+
 List adviLoopFB_(NumericMatrix mu0, NumericMatrix scale0, NumericVector theta0,
                  NumericVector logPopOmega0, NumericVector mPop0, NumericVector LpopPack0,
                  IntegerVector phiThetaIdx, IntegerVector phiOmIdx, IntegerVector phiMuRef,
@@ -23716,184 +24082,52 @@ List adviLoopFB_(NumericMatrix mu0, NumericMatrix scale0, NumericVector theta0,
   NumericVector theta = clone(theta0), logPopOmega = clone(logPopOmega0);
   NumericMatrix sMu = clone(sMu0), sScale = clone(sScale0);
   NumericVector smPop = clone(smPop0), sLpop = clone(sLpop0);
-  // buffers from the per-subject core
-  NumericMatrix gMu(N, neta), gScale(N, nScale);
-  NumericVector gTheta(ntheta), gPopLogOmega(neta);
-  // accumulators
-  NumericMatrix gMuAcc(N, neta), gScaleAcc(N, nScale);
-  NumericVector gmPopAcc(npop), gLpopAcc(nLpop), epsPop(npop);
-  NumericMatrix eps(N, neta);
   // The mu-referenced theta data score (sum_i Omega^-1 eta - lp) IS needed here:
   // it provides the curvature that pins the population posterior VARIANCE of the
   // mu-referenced thetas (the recentering below only fixes their posterior mean).
   // So pass the real muRefThetaIdx to the core, not an all-NA vector.
+  AdviGradFB b(N, neta, nScale, ntheta, npop, nLpop);
   NumericVector elboTrace(iters);
   NumericMatrix parHist(iters, ntheta + neta);
   const double eeps = 1e-16, invM = 1.0 / nMc;
   int itRun = iters;
   const bool doIp = !Rf_isNull(iterPrintControl);
-  if (doIp && ipStart) {
-    NumericVector row0(ntheta + neta);
-    for (int p = 0; p < ntheta; ++p) row0[p] = theta[p];
-    for (int k = 0; k < neta; ++k) row0[ntheta + k] = std::exp(logPopOmega[k]);
-    adviIterPrintStart(row0, parNames, as<List>(iterPrintControl), xform, it0);
-  }
+  if (doIp && ipStart) adviIpStart(theta, logPopOmega, parNames, iterPrintControl, xform, it0);
 
   arma::cube hessLast;                           // last iteration's mean eta Hessians
-  // the population Gauss-Newton step needs information on every free theta;
-  // a mu-referenced covariate theta has none, so such a fit keeps SGA there
-  bool popGn = _advi.gn;
-  for (int j = 0; popGn && j < npop; ++j) {
-    int t = phiThetaIdx[j];
-    if (t < 0 || adviPhiMuRefEta(t, muRefThetaIdx) >= 0) continue;
-    if (t >= (int)_advi.gnMask.size() || !_advi.gnMask[t]) popGn = false;
-  }
+  const bool popGn = adviPopGnOk(phiThetaIdx, muRefThetaIdx);
   for (int it = 0; it < iters; ++it) {
     int gi = it0 + it;
-    // prior tempering warm-up (no-op when off).  adaptEta candidate runs
-    // (divergeStop != 0) are scored on the UNTEMPERED objective: the step size
-    // they pick is used for the whole run, most of which is untempered, and a
-    // tempered score is not comparable across candidates.
-    if (divergeStop == 0) adviTemperSet(gi); else adviResetTemper();
-    std::fill(gMuAcc.begin(), gMuAcc.end(), 0.0);
-    std::fill(gScaleAcc.begin(), gScaleAcc.end(), 0.0);
-    std::fill(gmPopAcc.begin(), gmPopAcc.end(), 0.0);
-    std::fill(gLpopAcc.begin(), gLpopAcc.end(), 0.0);
-    double elboAcc = 0.0;
-    arma::cube hessAcc;
-    arma::vec hessN;
-    arma::mat hPopAcc;
-    if (_advi.gn) {
-      hessAcc.zeros(neta, neta, N);
-      hessN.zeros(N);
-      hPopAcc.zeros(npop, npop);
-    }
-    for (int m = 0; m < nMc; ++m) {
-      setSeedEng1((uint32_t)seed + (uint32_t)((gi * nMc + m) & 0x7fffffff));
-      // population draw first, then the per-subject eta noise (one stream)
-      for (int j = 0; j < npop; ++j) epsPop[j] = rxNormEng(0.0, 1.0);
-      for (int i = 0; i < N; ++i)
-        for (int k = 0; k < neta; ++k) eps(i, k) = rxNormEng(0.0, 1.0);
-      // phi = mPop + Lpop eps_pop  -> map into theta / logPopOmega
-      NumericVector phi(npop);
-      for (int i = 0; i < npop; ++i) {
-        double v = mPop[i];
-        for (int j = 0; j <= i; ++j) v += Lpop[i * (i + 1) / 2 + j] * epsPop[j];
-        phi[i] = v;
-      }
-      for (int j = 0; j < npop; ++j) {
-        if (phiThetaIdx[j] >= 0) theta[phiThetaIdx[j]] = phi[j];
-        else if (phiOmIdx[j] >= 0) logPopOmega[phiOmIdx[j]] = phi[j];
-      }
-      double e = fr
-        ? adviElboGradCoreFR(mu, scale, theta, logPopOmega, eps, muRefThetaIdx, gMu, gScale, gTheta, gPopLogOmega, cores)
-        : adviElboGradCore  (mu, scale, theta, logPopOmega, eps, muRefThetaIdx, gMu, gScale, gTheta, gPopLogOmega, cores);
-      // population entropy: sum log|Lpop_kk|
-      for (int k = 0; k < npop; ++k) e += std::log(std::fabs(Lpop[k * (k + 1) / 2 + k]));
-      // constraining-transform Jacobian: makes the flat prior flat on the
-      // NATURAL parameter rather than on the unconstrained one (full Bayes
-      // only -- this loop is the pointEstimate=FALSE path)
-      e += adviJacLogDet(theta, &gTheta);
-      // population likelihood penalty as a prior on the drawn phi
-      if (nlmixrPenNPop() > 0) {
-        e += adviPenElbo(theta, ntheta, logPopOmega, N);
-        adviPenThetaGrad(theta, ntheta, logPopOmega, gTheta, N);
-        adviPenLpoGrad(theta, ntheta, logPopOmega, gPopLogOmega, N);
-      }
-      elboAcc += e;
-      for (int j = 0; j < N * neta; ++j) gMuAcc[j] += gMu[j];
-      for (int j = 0; j < N * nScale; ++j) gScaleAcc[j] += gScale[j];
-      if (_advi.gn) {
-        adviHessAdd(hessAcc, hessN, _advi.etaHess);
-        hPopAcc += adviGnPopInfo(phiThetaIdx, phiOmIdx, muRefThetaIdx, N);
-      }
-      // grad_phi (component j) = gTheta[.] or gPopLogOmega[.]
-      NumericVector gPhi(npop);
-      for (int j = 0; j < npop; ++j)
-        gPhi[j] = (phiThetaIdx[j] >= 0) ? gTheta[phiThetaIdx[j]] : gPopLogOmega[phiOmIdx[j]];
-      for (int j = 0; j < npop; ++j) gmPopAcc[j] += gPhi[j];
-      for (int i = 0; i < npop; ++i)
-        for (int j = 0; j <= i; ++j) gLpopAcc[i * (i + 1) / 2 + j] += gPhi[i] * epsPop[j];
-    }
-    elboAcc *= invM;
-    for (int j = 0; j < N * neta; ++j) gMuAcc[j] *= invM;
-    for (int j = 0; j < N * nScale; ++j) gScaleAcc[j] *= invM;
-    for (int j = 0; j < npop; ++j) gmPopAcc[j] *= invM;
-    for (int j = 0; j < nLpop; ++j) gLpopAcc[j] *= invM;
-    // population entropy gradient: +1/Lpop_kk on the diagonal
-    for (int k = 0; k < npop; ++k) gLpopAcc[k * (k + 1) / 2 + k] += 1.0 / Lpop[k * (k + 1) / 2 + k];
+    adviIterTemper(divergeStop, gi);
+    const double elboAcc = adviMcFB(b, mu, scale, theta, logPopOmega, mPop, Lpop, phiThetaIdx,
+                                    phiOmIdx, muRefThetaIdx, fr, gi, nMc, seed, cores);
     elboTrace[it] = elboAcc;
-
-    double idecay = std::pow((double)(gi + 1), -0.5 + eeps);
+    const double lr = etaScale * std::pow((double)(gi + 1), -0.5 + eeps);
     if (_advi.gn) {
-      hessLast = adviHessMean(hessAcc, hessN);
-      if (fr) adviGnStepFR(mu, scale, gMuAcc, hessLast, gi);
-      else adviGnStepMF(mu, scale, gMuAcc, hessLast, gi);
+      hessLast = adviHessMean(b.hessAcc, b.hessN);
+      if (fr) adviGnStepFR(mu, scale, b.gMuAcc, hessLast, gi);
+      else adviGnStepMF(mu, scale, b.gMuAcc, hessLast, gi);
     } else {
-      for (int j = 0; j < N * neta; ++j) {
-        double g = gMuAcc[j];
-        sMu[j] = (gi == 0) ? g * g : alpha * g * g + (1.0 - alpha) * sMu[j];
-        mu[j] += etaScale * idecay / (tau + std::sqrt(sMu[j])) * g;
-      }
-      for (int j = 0; j < N * nScale; ++j) {
-        double g = gScaleAcc[j];
-        sScale[j] = (gi == 0) ? g * g : alpha * g * g + (1.0 - alpha) * sScale[j];
-        scale[j] += etaScale * idecay / (tau + std::sqrt(sScale[j])) * g;
-      }
+      adviRmsStep(mu.begin(), sMu.begin(), b.gMuAcc.begin(), N * neta, gi, alpha, lr, tau);
+      adviRmsStep(scale.begin(), sScale.begin(), b.gScaleAcc.begin(), N * nScale, gi, alpha,
+                  lr, tau);
     }
-    if (!popGn || !adviGnPopStep(mPop, Lpop, gmPopAcc, hPopAcc * invM, phiThetaIdx, gi)) {
-      for (int j = 0; j < npop; ++j) {
-        double g = gmPopAcc[j];
-        smPop[j] = (gi == 0) ? g * g : alpha * g * g + (1.0 - alpha) * smPop[j];
-        mPop[j] += etaScale * idecay / (tau + std::sqrt(smPop[j])) * g;
-      }
-      for (int j = 0; j < nLpop; ++j) {
-        double g = gLpopAcc[j];
-        sLpop[j] = (gi == 0) ? g * g : alpha * g * g + (1.0 - alpha) * sLpop[j];
-        Lpop[j] += etaScale * idecay / (tau + std::sqrt(sLpop[j])) * g;
-      }
+    if (!popGn || !adviGnPopStep(mPop, Lpop, b.gmPopAcc, b.hPopAcc * invM, phiThetaIdx, gi)) {
+      adviRmsStep(mPop.begin(), smPop.begin(), b.gmPopAcc.begin(), npop, gi, alpha, lr, tau);
+      adviRmsStep(Lpop.begin(), sLpop.begin(), b.gLpopAcc.begin(), nLpop, gi, alpha, lr, tau);
     }
-    // recenter mu-referenced etas into their phi (theta) posterior means
-    for (int j = 0; j < npop; ++j) {
-      int k = phiMuRef[j];
-      if (k < 0) continue;
-      double mbar = 0.0;
-      for (int i = 0; i < N; ++i) mbar += mu(i, k);
-      mbar /= N;
-      mPop[j] += mbar;
-      for (int i = 0; i < N; ++i) mu(i, k) -= mbar;
-    }
+    adviMuRecenterFB(mPop, mu, phiMuRef);
     adviPenRecenterFB(mPop, phiThetaIdx, phiOmIdx, phiMuRef, theta, logPopOmega, mu, N);
     // record theta / popOmega at the population posterior mean mPop
     NumericVector thetaBar = clone(theta), lpoBar = clone(logPopOmega);
-    for (int j = 0; j < npop; ++j) {
-      if (phiThetaIdx[j] >= 0) thetaBar[phiThetaIdx[j]] = mPop[j];
-      else if (phiOmIdx[j] >= 0) lpoBar[phiOmIdx[j]] = mPop[j];
-    }
-    for (int p = 0; p < ntheta; ++p) parHist(it, p) = thetaBar[p];
-    for (int k = 0; k < neta; ++k) parHist(it, ntheta + k) = std::exp(lpoBar[k]);
-    if (doIp) adviIterPrintRow(parHist, it, ntheta + neta, elboAcc, ipPhase);
-    if (divergeStop != 0 && adviDiverged(elboAcc, parHist, it, ntheta + neta)) {
-      itRun = it + 1; break;
-    }
-    // adviControl(tol=): stop once the ELBO stops improving materially
-    if (adviElboConverged(elboTrace, it, divergeStop, iters)) {
-      itRun = it + 1; _advi.tolStopped = true; break;
-    }
+    adviPhiApply(mPop, phiThetaIdx, phiOmIdx, thetaBar, lpoBar);
+    if (adviIterEnd(parHist, elboTrace, thetaBar, lpoBar, it, elboAcc, doIp, ipPhase,
+                    divergeStop, iters, itRun)) break;
   }
   // final theta / logPopOmega at the population posterior mean
-  for (int j = 0; j < npop; ++j) {
-    if (phiThetaIdx[j] >= 0) theta[phiThetaIdx[j]] = mPop[j];
-    else if (phiOmIdx[j] >= 0) logPopOmega[phiOmIdx[j]] = mPop[j];
-  }
+  adviPhiApply(mPop, phiThetaIdx, phiOmIdx, theta, logPopOmega);
   RObject parHistData = (doIp && ipEnd) ? vaeIterPrintGet_(_vaeScale.every != 0) : RObject(R_NilValue);
-  RObject viCovGn = R_NilValue;
-  if (_advi.gn && hessLast.n_slices > 0) {
-    // omegaInv at the population mean, where the marginal information is read
-    adviSetPopOmega(logPopOmega);
-    arma::mat vc = adviGnViCov(Lpop, hessLast, phiThetaIdx, muRefThetaIdx);
-    if (vc.n_rows > 0) viCovGn = wrap(vc);
-  }
+  RObject viCovGn = adviFbViCovGn(logPopOmega, Lpop, hessLast, phiThetaIdx, muRefThetaIdx);
   return List::create(_["viCovGn"] = viCovGn, _["mu"] = mu, _["scale"] = scale, _["theta"] = theta,
                       _["logPopOmega"] = logPopOmega, _["mPop"] = mPop, _["Lpop"] = Lpop,
                       _["elbo"] = elboTrace, _["parHist"] = parHist, _["it0"] = it0 + itRun,
