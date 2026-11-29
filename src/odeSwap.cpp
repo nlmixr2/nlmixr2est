@@ -9,6 +9,9 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#ifdef RXODE2_SUBJCONST_API
+#include <rxMemoryCalc.h> // RX_SC_IHEAD
+#endif
 
 #define _(String) (String)
 
@@ -61,9 +64,25 @@ struct OdeModelReg {
   // with no jump sensitivities, e.g. rxPred
   int esActive = 0;   // does this model carry event ("jump") sensitivities?
   bool loaded = false;
+  // Subject-level values (rxode2#1726): rxModelVars(obj)$flags["subjConst"],
+  // the doubles this model keeps per thread (0 = none, or an older rxode2),
+  // its enable function, and its own per-thread blocks.  The pool's models
+  // differ in what they cache, so each has its own block; odeSwapSolveInd()
+  // points the individual at it for the solve.
+  int scN = 0;
+#ifdef RXODE2_SUBJCONST_API
+  rxSubjConstEnableFn_t scEnable = NULL;
+#endif
+  int scGen = -1;       // the rxode2 solve it was enabled and sized for
+  int scCores = 0;
+  std::vector<double> scD;
+  std::vector<int> scI;
 };
 
 static OdeModelReg _odeReg[odeSlotN];
+// the solve each slot is enabled for, read without the lock on every solve
+static std::atomic<int> _odeScGen[odeSlotN];
+static std::mutex _odeScMutex;
 static OdePoolPlan _odePlan;
 static bool _odePlanStale = true;
 
@@ -127,10 +146,12 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
     CharacterVector _fn = _flags.names();
     if (!_fn.isNULL()) {
       for (int i = 0; i < _fn.size(); ++i) {
-        if (as<std::string>(_fn[i]) == "ndiff") {
+        std::string _f = as<std::string>(_fn[i]);
+        if (_f == "ndiff") {
           m.ndiff = _flags[i];
           m.ndiffSet = true;
-          break;
+        } else if (_f == "subjConst") {
+          m.scN = _flags[i];
         }
       }
     }
@@ -193,6 +214,13 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   List mv = rxode2::rxModelVars_(RObject(obj));
   rxUpdateFuns(as<SEXP>(mv["trans"]), fns);
   _odeReg[slot].fns = fns;
+  // the enable function is looked up through R, so here (serial); later
+  // solves enable the model from plain C in odeSwapScAttach()
+#ifdef RXODE2_SUBJCONST_API
+  if (_odeReg[slot].scN > 0 && rxSubjConstEnable != NULL) {
+    _odeReg[slot].scEnable = rxSubjConstEnable(as<SEXP>(mv["trans"]));
+  }
+#endif
   return true;
 }
 
@@ -358,6 +386,12 @@ void odeSwapClear(int slot) {
   m.fns = NULL; m.name = NULL; m.neq = 0; m.nlhs = 0; m.loaded = false;
   m.nSens = 0; m.npars = 0; m.ndiff = 0; m.ndiffSet = false;
   m.esDims = false; m.esNState = m.esNParam = m.esNParam2 = m.esNParam3 = m.esUseCalcJac = 0;
+  m.scN = 0; m.scGen = -1; m.scCores = 0;
+#ifdef RXODE2_SUBJCONST_API
+  m.scEnable = NULL;
+#endif
+  m.scD.clear(); m.scI.clear();
+  _odeScGen[slot].store(-1);
   m.lhsNames.clear();
   m.parNames.clear();
   if (_odeModels != R_NilValue) SET_VECTOR_ELT(_odeModels, slot, R_NilValue);
@@ -583,6 +617,38 @@ rxSolveF *odeSwapFns(int slot) {
   return odeSwapLoaded(slot) ? _odeReg[slot].fns : NULL;
 }
 
+// Point the individual at this slot's own block of subject-level values for
+// the solve; the solve's iniSubject() clears it.  The first solve of a slot in
+// an rxode2 solve enables the model for it and sizes the blocks (under a lock:
+// these solves run in parallel regions).  Returns whether a block was set.
+static bool odeSwapScAttach(int slot, rx_solve *rx, rx_solving_options_ind *ind) {
+#ifndef RXODE2_SUBJCONST_API
+  (void)slot; (void)rx; (void)ind;
+  return false;
+#else
+  OdeModelReg &m = _odeReg[slot];
+  if (m.scN <= 0 || m.scEnable == NULL || rxSetIndCache == NULL || ind == NULL) return false;
+  int gen = rx->subjConstGen;
+  if (_odeScGen[slot].load(std::memory_order_acquire) != gen) {
+    std::lock_guard<std::mutex> _lk(_odeScMutex);
+    if (m.scGen != gen) {
+      int cores = rx->op->cores > 0 ? rx->op->cores : 1;
+      m.scEnable(gen);
+      m.scD.assign((size_t)m.scN * cores, 0.0);
+      m.scI.assign((size_t)RX_SC_IHEAD * cores, 0);
+      m.scCores = cores;
+      m.scGen = gen;
+      _odeScGen[slot].store(gen, std::memory_order_release);
+    }
+  }
+  int th = getRxThreadId();
+  if (th < 0 || th >= m.scCores) return false;
+  rxSetIndCache(ind, m.scD.data() + (size_t)m.scN * th, m.scN,
+                m.scI.data() + (size_t)RX_SC_IHEAD * th);
+  return true;
+#endif
+}
+
 void odeSwapSolveInd(int slot, int rxId) {
   rxSolveF *f = odeSwapFns(slot);
   if (f == NULL || f->dydt == NULL) return;
@@ -618,8 +684,18 @@ void odeSwapSolveInd(int slot, int rxId) {
   if (odeSwapLoaded(slot) && _odeReg[slot].ndiffSet && _odeReg[slot].ndiff != 0) {
     rxl->ndiff = _odeReg[slot].ndiff;
   }
+  // this model's own subject-level block for the solve; detached after, so a
+  // later call of any model on the individual (another pool model, or reads
+  // that do not re-initialize it) computes per call until the next solve
+  rx_solving_options_ind *_scInd = getSolvingOptionsInd(rxl, rxId);
+  bool _sc = odeSwapScAttach(slot, rxl, _scInd);
   ind_solve(rxl, rxId, f->dydt_liblsoda, f->dydt_lsoda_dum,
             f->jdum_lsoda, f->dydt, f->update_inis, f->global_jt);
+#ifdef RXODE2_SUBJCONST_API
+  if (_sc) rxSetIndCache(_scInd, NULL, 0, NULL);
+#else
+  (void)_sc;
+#endif
 }
 
 
