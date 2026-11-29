@@ -44,13 +44,13 @@ nmTest({
     )
   }
   # the linCmt() fit and its ODE twin: same objective and the same gradient, omegas included
-  .tvCompare <- function(d, ...) {
-    fl <- suppressMessages(suppressWarnings(nlmixr2(.tvModel(TRUE, ...), d, "focei", .tvCtl())))
+  .tvCompare <- function(d, ..., est = "focei", ctl = .tvCtl) {
+    fl <- suppressMessages(suppressWarnings(nlmixr2(.tvModel(TRUE, ...), d, est, ctl())))
     fo <- suppressMessages(suppressWarnings(nlmixr2(
       .tvModel(FALSE, ...),
       d,
-      "focei",
-      .tvCtl(rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10))
+      est,
+      ctl(rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10))
     )))
     expect_equal(fl$objf, fo$objf, tolerance = 1e-6)
     gl <- .foceiGradDirect(fl)
@@ -79,6 +79,27 @@ nmTest({
     skip_if_not(.foceiLinCmtHasSecondOrder())
     d <- .tvData(nlmixr2data::theo_md)
     r <- .tvCompare(d, err = "prop(prop.sd)", errIni = "prop.sd <- 0.2")
+    expect_gt(r$fl$env$nAnalyticGradDirect, 0)
+    expect_equal(r$fl$env$nOuterFdInd, 0L)
+  })
+
+  test_that("carried outer gradient through the first-order AGQ node model", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.foceiLinCmtHasSecondOrder())
+    .agqCtl <- function(...) {
+      agqControl(
+        nAGQ = 3,
+        print = 0L,
+        covMethod = "",
+        sigdig = 4,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 300L,
+        fast = TRUE,
+        ...
+      )
+    }
+    r <- .tvCompare(.tvData(), est = "agq", ctl = .agqCtl)
     expect_gt(r$fl$env$nAnalyticGradDirect, 0)
     expect_equal(r$fl$env$nOuterFdInd, 0L)
   })
