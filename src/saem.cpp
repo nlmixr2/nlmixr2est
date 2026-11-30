@@ -989,6 +989,7 @@ public:
   bool _phi1Shifted = false;
   long _muNonCenteredN = 0, _omegaNonCenteredN = 0;
   long get_muNonCenteredN() { return _muNonCenteredN; }
+  long get_burnTolRefreshN() { return _burnTolRefreshN; }
   long get_omegaNonCenteredN() { return _omegaNonCenteredN; }
 
   void muNonCenteredStep(double gain) {
@@ -3708,8 +3709,22 @@ public:
       ~_BurnTolGuard() { saemSetBaseTolFactor(1.0); }
     } _burnTolGuard;
     for (unsigned int kiter=0; kiter<(unsigned int)(niter + nSaCov); kiter++) {
-      // burn-in solves at a looser ODE tolerance; EM and SA-cov at the full one (#1608)
-      saemSetBaseTolFactor((kiter < (unsigned int)std::max(nPhase1, 0)) ? burnTolFactor : 1.0);
+      // burn-in solves at a looser ODE tolerance; EM and SA-cov at the full one (#1608).
+      // niter, not just nPhase1: a stop inside the burn-in shortens niter.
+      const double _baseTol =
+        ((int)kiter < std::min(nPhase1, niter)) ? burnTolFactor : 1.0;
+      if (_baseTol != current_saem_state->_saemBaseTolFactor) {
+        saemSetBaseTolFactor(_baseTol);
+        // the E-step scores the current state from fsave: re-solve it at the new
+        // tolerance (mixture chains re-solve theirs every iteration)
+        if (nMix <= 1) {
+          mat fr = user_fn(phiM, evt, optM);
+          fsave = fr.col(0);
+          cens = fr.col(1);
+          limit = fr.col(2);
+          _burnTolRefreshN++;
+        }
+      }
       // entering the SA covariance phase: snapshot the converged estimate so it can be
       // restored afterward (the cov-phase iterations fluctuate the parameters).
       if (nSaCov > 0 && kiter == (unsigned int)niter) {
@@ -5815,6 +5830,7 @@ private:
   int nBurnAuto = 0, nBurnMin = 0, burnWindow = 100, burnBatch = 5, nBurnUsed = -1;
   // tolFactor applied to every subject's solve during the burn-in (#1608)
   double burnTolFactor = 1.0;
+  long _burnTolRefreshN = 0;
   // burn-in iterations skipped: kiter is the schedule index, kiter - burnShift
   // the iteration count the running-average gains (pash, pasMix) follow
   unsigned int burnShift = 0;
@@ -7908,6 +7924,7 @@ SEXP saem_fit(SEXP xSEXP) {
     Named("resMat") = saem.get_resMat(),
     Named("muNonCenteredN") = (double)saem.get_muNonCenteredN(),
     Named("burnTolSolveN") = (double)current_saem_state->_saemBurnTolSolveN,
+    Named("burnTolRefreshN") = (double)saem.get_burnTolRefreshN(),
     Named("omegaNonCenteredN") = (double)saem.get_omegaNonCenteredN(),
     Named("arCor") = saem.get_arCor(),
     Named("transMat") = saem.get_trans(),

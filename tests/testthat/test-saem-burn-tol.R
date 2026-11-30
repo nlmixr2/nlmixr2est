@@ -36,7 +36,7 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .fit <- function(nEm, ...) {
+    .fit <- function(nEm, covMethod = "", ...) {
       suppressMessages(suppressWarnings(nlmixr2(
         one.cmt,
         theo_sd,
@@ -46,7 +46,7 @@ nmTest({
           nEm = nEm,
           seed = 7,
           print = 0,
-          covMethod = "",
+          covMethod = covMethod,
           calcTables = FALSE,
           ...
         )
@@ -59,8 +59,16 @@ nmTest({
     expect_equal(f20$saem$burnTolSolveN, f10$saem$burnTolSolveN)
     # every subject is back at the full tolerance once the burn-in ends
     expect_true(all(f10$saem$tolFactor == 1))
+    # the current state is re-solved entering and leaving the burn-in
+    expect_equal(f10$saem$burnTolRefreshN, 2)
+    # a stop inside the burn-in runs the SA covariance phase at full tolerance
+    fStop <- .fit(10, maxTime = 0, covMethod = "sa", nSaCov = 5L)
+    fStopNoCov <- .fit(10, maxTime = 0)
+    expect_gt(fStop$saem$burnTolSolveN, 0)
+    expect_equal(fStop$saem$burnTolSolveN, fStopNoCov$saem$burnTolSolveN)
     fOff <- .fit(10, burnRtol = NULL)
     expect_equal(fOff$saem$burnTolSolveN, 0)
+    expect_equal(fOff$saem$burnTolRefreshN, 0)
     fLoose <- .fit(10, rxControl = rxode2::rxControl(rtol = 1e-3, atol = 1e-4))
     expect_equal(fLoose$saem$burnTolSolveN, 0)
     expect_true(all(is.finite(fixef(f10))))
