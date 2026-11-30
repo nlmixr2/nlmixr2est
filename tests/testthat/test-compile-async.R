@@ -23,7 +23,8 @@ test_that("an error inside the scope still closes it", {
 
 nmTest({
   .hasAsync <- function() !is.null(.nlmixr2estCompileAsyncFun(".rxCompileAsyncBegin"))
-  # a model text no cache holds yet, so each fit below really compiles
+  # a state name no cache holds yet, so each fit below really compiles (a numeric
+  # nonce would be simplified away)
   .nonce <- function() sprintf("%.0f%04d", as.numeric(Sys.time()) * 1000, sample.int(9999L, 1L))
   .mod <- function(n) {
     eval(str2lang(sprintf(
@@ -35,14 +36,16 @@ nmTest({
         })
         model({
           ka <- exp(tka + eta.ka)
-          cl <- exp(tcl + eta.cl + 0 * %s)
+          cl <- exp(tcl + eta.cl)
           v <- exp(tv)
-          d/dt(depot) <- -ka * depot
-          d/dt(center) <- ka * depot - cl / v * center
+          d/dt(depot%s) <- -ka * depot%s
+          d/dt(center) <- ka * depot%s - cl / v * center
           cp <- center / v
           cp ~ add(add.sd)
         })
       }",
+      n,
+      n,
       n
     )))
   }
@@ -52,10 +55,13 @@ nmTest({
 
   test_that("a fit compiles its models in the background and matches a synchronous fit", {
     skip_if_not(.hasAsync(), "rxode2 without background compiles")
+    .pend <- function() get(".rxCompileAsyncEnv", asNamespace("rxode2"))$pend
     .open <- logical(0)
+    .nPend <- integer(0)
     .end <- .nlmixr2estCompileAsyncEnd
     local_mocked_bindings(.nlmixr2estCompileAsyncEnd = function(tok) {
       .open <<- c(.open, isTRUE(tok$open))
+      .nPend <<- c(.nPend, length(.pend()))
       .end(tok)
     })
     .async <- withr::with_options(
@@ -63,13 +69,17 @@ nmTest({
       suppressMessages(nlmixr2(.mod(.nonce()), nlmixr2data::theo_sd, "focei", .ctl()))
     )
     expect_true(any(.open))
-    expect_length(get(".rxCompileAsyncEnv", asNamespace("rxode2"))$pend, 0L)
+    # builds were still running in the background when the scope closed
+    expect_gt(max(.nPend), 0L)
+    expect_length(.pend(), 0L)
     .open <- logical(0)
+    .nPend <- integer(0)
     .sync <- withr::with_options(
       list(rxode2.compile.async = FALSE),
       suppressMessages(nlmixr2(.mod(.nonce()), nlmixr2data::theo_sd, "focei", .ctl()))
     )
     expect_false(any(.open))
+    expect_identical(max(.nPend), 0L)
     expect_equal(.async$objf, .sync$objf, tolerance = 1e-8)
     expect_equal(.async$eta, .sync$eta, tolerance = 1e-8)
   })
