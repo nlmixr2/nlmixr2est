@@ -443,6 +443,10 @@
 
 ### Covariance
 
+- `est = "saem"` with `covMethod = "sa"` now reports its covariance phase under
+  `fit$time$covariance`; it was counted as `saem` time, leaving `covariance`
+  near 0 s (#1606).
+
 - `covType = "analytic"` now declines to the finite-difference covariance
   when a likelihood penalty is active, so the covariance includes the
   penalty's curvature instead of describing the unpenalised likelihood
