@@ -636,7 +636,12 @@ static bool odeSwapScAttach(int slot, rx_solve *rx, rx_solving_options_ind *ind)
   if (_odeScGen[slot].load(std::memory_order_acquire) != gen) {
     std::lock_guard<std::mutex> _lk(_odeScMutex);
     if (m.scGen != gen) {
+      // the solve's threads, or more if nlmixr2est runs more on this solve
+      // (impSetSolveCores, outerSolveFill)
       int cores = rx->op->cores > 0 ? rx->op->cores : 1;
+#ifdef _OPENMP
+      if (omp_get_max_threads() > cores) cores = omp_get_max_threads();
+#endif
       m.scEnable(gen);
       m.scD.assign((size_t)m.scN * cores, 0.0);
       m.scI.assign((size_t)RX_SC_IHEAD * cores, 0);
@@ -708,7 +713,10 @@ void odeSwapUseCache(int slot, rx_solving_options_ind *ind) {
   if (ind == NULL) return;
   if (odeSlotOk(slot) && odeSwapScAttach(slot, getRxSolve_(), ind)) return;
 #ifdef RXODE2_SUBJCONST_API
-  if (rxSetIndCache != NULL) rxSetIndCache(ind, NULL, 0, NULL);
+  // a pool model's cache is attached: not this model's, so let go of it.  A
+  // model outside the pool otherwise keeps rxode2's own cache (the solved
+  // model's thread slice).
+  if (rxSetIndCache != NULL && ind->subjConstUser != NULL) rxSetIndCache(ind, NULL, 0, NULL);
 #endif
 }
 
