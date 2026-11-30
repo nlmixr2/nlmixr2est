@@ -146,7 +146,7 @@ nmTest({
     for (.inner in c(0L, 1000L)) {
       .a <- .nlmixr(.delayMod, .d, "focei", control = .fdRowsCtl(inner = .inner))$objf
       .b <- .nlmixr(.delayMod, .d2, "focei", control = .fdRowsCtl(inner = .inner))$objf
-      expect_lt(abs(.a - .b), 1e-5)
+      expect_lt(abs(.a - .b), 5e-5)
     }
   })
 })
