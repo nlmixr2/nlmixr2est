@@ -3780,27 +3780,31 @@ double likInner0(double *eta, int id) {
         // counted in nevid2, but the loop above fills only the first k, one per
         // observation.  The rows of mtime() records and of rxode2's hidden evid 9
         // start record stay zero, and a zero row makes Ci singular, so the FO
-        // likelihood takes the observed rows only.
+        // likelihood takes the observed rows only.  A subject with no
+        // observations (it reaches here only when no subject has one) adds
+        // nothing, as under FOCEi; cholSE__() needs at least one row.
         const arma::uword nObsFo = (arma::uword)k;
-        mat aObs = a.head_rows(nObsFo);
-        mat BObs = B.head_rows(nObsFo);
-        mat Ci = aObs * op_focei.omega * trans(aObs) +
-          Vid.submat(0, 0, arma::size(nObsFo, nObsFo));
-        mat cholCi = cholSE__(Ci, op_focei.cholSEtol);
-        mat CiInv;
-        bool success  = inv(CiInv, trimatu(cholCi));
-        if (!success){
-          CiInv = pinv(trimatu(cholCi));
-        }
-        CiInv = CiInv * CiInv.t();
         double lik = 0;
-        // 2*sum(log(diag(chol(Ci))))
-        for (unsigned int j = cholCi.n_rows; j--;){
-          lik += 2*_safe_log(cholCi(j,j));
+        if (nObsFo > 0) {
+          mat aObs = a.head_rows(nObsFo);
+          mat BObs = B.head_rows(nObsFo);
+          mat Ci = aObs * op_focei.omega * trans(aObs) +
+            Vid.submat(0, 0, arma::size(nObsFo, nObsFo));
+          mat cholCi = cholSE__(Ci, op_focei.cholSEtol);
+          mat CiInv;
+          bool success  = inv(CiInv, trimatu(cholCi));
+          if (!success){
+            CiInv = pinv(trimatu(cholCi));
+          }
+          CiInv = CiInv * CiInv.t();
+          // 2*sum(log(diag(chol(Ci))))
+          for (unsigned int j = cholCi.n_rows; j--;){
+            lik += 2*_safe_log(cholCi(j,j));
+          }
+          // + t(.$Ri) %*% solve(Ci) %*% .$Ri
+          mat rest = trans(BObs) * CiInv * BObs;
+          lik += rest(0,0);
         }
-        // + t(.$Ri) %*% solve(Ci) %*% .$Ri
-        mat rest = trans(BObs) * CiInv * BObs;
-        lik += rest(0,0);
         // lik = -2*ll.  This REBUILDS llik from the FO matrix form rather than
         // finalizing the per-observation accumulation, so add the contributors'
         // extra LL back explicitly -- otherwise est="fo"/"foi" silently drops it

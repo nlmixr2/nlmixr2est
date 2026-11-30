@@ -116,4 +116,31 @@ nmTest({
     .m <- .foRowsMod()
     expect_lt(abs(.foRowsOfv(.m, .d2, "FO") - .foRowsOfv(.m, .d, "FO")), 1e-7)
   })
+
+  test_that("a subject with no observations adds nothing to the FO objective", {
+    skip_on_cran()
+    .d <- nlmixr2data::theo_sd
+    .m <- .foRowsMod()
+    # among subjects with observations, the FOCEi data step drops it, hidden
+    # start record and all
+    .dose <- .d[.d$ID == 1 & .d$EVID != 0, ][1, ]
+    .dose$ID <- 13L
+    .dose$TIME <- 1
+    .mdv <- .d[.d$ID == 1 & .d$EVID == 0, ][1:2, ]
+    .mdv$ID <- 13L
+    .mdv$TIME <- c(2, 4)
+    .mdv$DV <- NA_real_
+    .mdv$EVID <- 2L
+    expect_lt(abs(.foRowsOfv(.m, rbind(.d, .dose, .mdv), "FO") - .foRowsOfv(.m, .d, "FO")), 1e-7)
+    # when no subject has one, every subject reaches FO without observations,
+    # with or without hidden start or mtime() records; FOCEi gives 0 there too
+    .none <- .d
+    .none$DV[.none$EVID == 0] <- NA_real_
+    .late <- .none
+    .late$TIME <- .late$TIME + 1
+    expect_equal(.foRowsOfv(.m, .none, "FO"), 0)
+    expect_equal(.foRowsOfv(.m, .late, "FO"), 0)
+    expect_equal(.foRowsOfv(.foRowsMod(TRUE), .none, "FO"), 0)
+    expect_equal(.foRowsOfv(.m, .none, "FOCEi"), 0)
+  })
 })
