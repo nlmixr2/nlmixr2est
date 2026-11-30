@@ -418,6 +418,13 @@
 
 ## Bug fixes
 
+- `foceiControl(fast=TRUE)` / `laplaceControl(fast=TRUE)` with a `+ dt()` or
+  `+ dcauchy()` endpoint reported a wrong objective: the analytic-gradient outer
+  model and `innerHess2` were built from the prediction instead of the
+  log-density.  They now use the closed-form log-density, so the objective
+  equals a `fast=FALSE` fit run with tight inner tolerances; an estimated
+  `boxCox`/`yeoJohnson` lambda or `t` df uses the finite-difference path.
+
 - A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
   stops with an error at the start.  The estimation routines solve through
   `rxSolve_()`, which does not convert an ODE model to `matExp()` form, so

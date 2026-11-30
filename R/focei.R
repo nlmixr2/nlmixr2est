@@ -1818,7 +1818,9 @@ rxUiGet.foceiModel0 <- function(x, ...) {
   rxode2::rxCombineErrorLines(
     .f,
     errLines = rxGetDistributionFoceiLines(.f),
-    prefixLines = .uiGetThetaEta(.f),
+    # closed-form log-density: pruning the endpoint if/else leaves another endpoint's
+    # rx_rll_ at 0 on this row, and 0 * log(0) is NaN; start it at 1 instead
+    prefixLines = c(.uiGetThetaEta(.f), if (isTRUE(nlmixr2global$rxLlikExplicit)) list(quote(rx_rll_ ~ 1))),
     paramsLine = NA, # .uiGetThetaEtaParams(.f),
     modelVars = TRUE,
     cmtLines = FALSE,
