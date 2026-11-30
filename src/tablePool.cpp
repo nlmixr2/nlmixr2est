@@ -451,6 +451,29 @@ static void tablePoolCheckArgs(int slot, int nsub, NumericMatrix &parMat,
   tablePoolCheckIdx(sensIdx, odeSwapNlhs(slot), "lhs");
 }
 
+static void tablePoolOutCols(TablePoolOut &o, int nsub, IntegerVector &lhsIdx,
+                             IntegerVector &sensIdx, IntegerVector &stateIdx,
+                             IntegerVector &covIdx, bool tbs) {
+  o.nl = lhsIdx.size();
+  o.ns = stateIdx.size();
+  o.nc = covIdx.size();
+  o.nsens = sensIdx.size();
+  o.tbs = tbs;
+  o.ncol = o.nl + o.ns + o.nc + (tbs ? 4 : 0);
+  o.lhsIdx = INTEGER(lhsIdx);
+  o.stateIdx = INTEGER(stateIdx);
+  o.covIdx = INTEGER(covIdx);
+  o.sensIdx = INTEGER(sensIdx);
+  o.sensR.resize((size_t)nsub);
+  o.sensK.resize((size_t)nsub);
+  o.sensV.resize((size_t)nsub);
+}
+
+static bool tablePoolRowsOk(const std::vector<int> &rowBad) {
+  for (size_t i = 0; i < rowBad.size(); ++i) if (rowBad[i]) return false;
+  return true;
+}
+
 //[[Rcpp::export]]
 List tablePoolSolve_(int which, NumericMatrix parMat, IntegerVector parIdx,
                      IntegerVector lhsIdx, IntegerVector sensIdx,
@@ -475,25 +498,13 @@ List tablePoolSolve_(int which, NumericMatrix parMat, IntegerVector parIdx,
   NumericVector time(nr);
   TablePoolOut o;
   o.nr = nr;
-  o.nl = lhsIdx.size();
-  o.ns = stateIdx.size();
-  o.nc = covIdx.size();
-  o.nsens = sensIdx.size();
-  o.tbs = tbs;
-  o.ncol = o.nl + o.ns + o.nc + (tbs ? 4 : 0);
+  tablePoolOutCols(o, nsub, lhsIdx, sensIdx, stateIdx, covIdx, tbs);
   NumericMatrix vals(nr, o.ncol);
   o.pv = REAL(vals);
   o.pid = INTEGER(id);
   o.prec = INTEGER(rec);
   o.pevid = INTEGER(evid);
   o.ptime = REAL(time);
-  o.lhsIdx = INTEGER(lhsIdx);
-  o.stateIdx = INTEGER(stateIdx);
-  o.covIdx = INTEGER(covIdx);
-  o.sensIdx = INTEGER(sensIdx);
-  o.sensR.resize((size_t)nsub);
-  o.sensK.resize((size_t)nsub);
-  o.sensV.resize((size_t)nsub);
   const double *ppar = REAL(parMat);
   int npr = parMat.nrow(), npc = parMat.ncol();
   const int *pparIdx = INTEGER(parIdx);
@@ -518,8 +529,7 @@ List tablePoolSolve_(int which, NumericMatrix parMat, IntegerVector parIdx,
     if (r != rEnd) rowBad[(size_t)i] = 1;
   });
   _tablePoolSolveN++;
-  bool rowsOk = true;
-  for (int i = 0; i < nsub; ++i) if (rowBad[(size_t)i]) rowsOk = false;
+  bool rowsOk = tablePoolRowsOk(rowBad);
   List ret = List::create(_["rowsOk"] = rowsOk, _["id"] = id, _["rec"] = rec, _["evid"] = evid,
                           _["time"] = time, _["vals"] = vals, _["sens"] = tablePoolSensList(o, nsub));
   ret["refused"] = tablePoolRefused(rx);
