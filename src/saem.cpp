@@ -3703,6 +3703,10 @@ public:
       _autoStop.init(autoStopWindow, autoStopConsec, autoStopRtol, autoStopAtol,
                      (int)par_hist.n_cols);
     }
+    // an interrupt inside the burn-in must not leave the subjects loosened
+    struct _BurnTolGuard {
+      ~_BurnTolGuard() { saemSetBaseTolFactor(1.0); }
+    } _burnTolGuard;
     for (unsigned int kiter=0; kiter<(unsigned int)(niter + nSaCov); kiter++) {
       // burn-in solves at a looser ODE tolerance; EM and SA-cov at the full one (#1608)
       saemSetBaseTolFactor((kiter < (unsigned int)std::max(nPhase1, 0)) ? burnTolFactor : 1.0);
