@@ -156,6 +156,27 @@
   g
 }
 
+#' Derivative of the residual variance in one residual parameter
+#'
+#' `V = g^2`; combined1 has `g = w*(a + b*fac)`, combined2
+#' `g = w*sqrt(a^2 + b^2*fac^2)`, with `fac` the prediction factor `.saemResidSd()`
+#' uses.
+#'
+#' @param type 1 for the additive SD `a`, 2 for the proportional SD `b`
+#' @param g residual SD from `.saemResidSd()`
+#' @param fac prediction factor (`|f|^cres`, as `.saemPropFactor()` gives it)
+#' @param ares,bres,w,addProp per-observation residual parameters and weights
+#' @return `dV/da` or `dV/db` per observation
+#' @noRd
+.saemResidVarDeriv <- function(type, g, fac, ares, bres, w, addProp) {
+  .c2 <- rep_len(addProp, length(g)) == 2
+  if (type == 1L) {
+    ifelse(.c2, 2 * ares * w^2, 2 * g * w)
+  } else {
+    ifelse(.c2, 2 * bres * fac^2 * w^2, 2 * g * fac * w)
+  }
+}
+
 ##' Log-likelihood using Gaussian Quadrature
 ##'
 ##' Estimate the log-likelihood using Gaussian Quadrature (multidimensional
@@ -1094,6 +1115,9 @@ calc.COV <- function(fit0) {
   ix_endpnt <- saem.cfg$ix_endpnt[1:ntotal] + 1
   ares <- ares[ix_endpnt]
   bres <- bres[ix_endpnt]
+  cres <- fit$resMat[ix_endpnt, 3]
+  addProp <- if (is.null(saem.cfg$addProp)) 1 else saem.cfg$addProp[ix_endpnt]
+  propT <- if (is.null(saem.cfg$propT)) 0L else saem.cfg$propT[ix_endpnt]
   lambda <- lambda[ix_endpnt]
   yj <- yj[ix_endpnt]
   low <- low[ix_endpnt]
@@ -1133,7 +1157,7 @@ calc.COV <- function(fit0) {
   f0 <- .Call(`_nlmixr2est_powerD`, f0, lambda, as.integer(yj), as.double(low), as.double(hi))
   DF <- (f1 - f0) / dphi[id, ]
   .propZero <- .saemPropZero(saem.cfg)
-  g <- .saemResidSd(f0s, ares, bres, saem.cfg$resW, propZero = .propZero)
+  g <- .saemResidSd(f0s, ares, bres, saem.cfg$resW, f0, cres, addProp, propT, .propZero)
   # An ll() endpoint has no mean to linearize and no residual variance -- dopred()
   # returns the log-density itself -- so those rows contribute the observed
   # information of their own log-likelihood instead (#871).
@@ -1205,10 +1229,11 @@ calc.COV <- function(fit0) {
   if (.anyLL && length(.resNames) > 0L) {
     .doVar <- FALSE
   }
-  .absF0 <- .saemPropFactor(f0s, .propZero)
+  .fac0 <- .saemPropFactor(ifelse(rep_len(propT, length(f0s)) == 1, f0, f0s), .propZero)^cres
   .gZero <- attr(g, "zero")
   # a known residual weight multiplies both residual SD components
   .resW <- if (is.null(saem.cfg$resW)) rep(1, length(f0s)) else saem.cfg$resW
+  .addProp <- rep_len(addProp, length(f0s))
 
   # spectral decom for invVi, idea from saemix; also accumulates the variance FIM (blocB)
   .parts <- lapply(1:N, function(i) {
@@ -1256,17 +1281,13 @@ calc.COV <- function(fit0) {
     .b <- NULL
     if (.doVar) {
       invVi <- crossprod(invVi.5) # Vi^{-1}
-      .gix <- g[ix]
-      .wix <- .resW[ix]
-      .fix <- .absF0[ix] * .wix
       .eix <- ix_endpnt[ix]
       # A_k = Vi^{-1} dVi/d(param_k) for each variance parameter
       .A <- vector("list", .nvar)
       .k <- 0L
       for (r in seq_along(.resNames)) {
         .k <- .k + 1L
-        # dVi/da = 2 diag(g w); dVi/db = 2 diag(g|f|w)
-        .dv <- if (.resType[r] == 1L) 2 * .gix * .wix else 2 * .gix * .fix
+        .dv <- .saemResidVarDeriv(.resType[r], g[ix], .fac0[ix], ares[ix], bres[ix], .resW[ix], .addProp[ix])
         .dv[.eix != .resEndpnt[r] | .gZero[ix]] <- 0 # owning endpoint only (#904); a replaced SD is constant
         .A[[.k]] <- sweep(invVi, 2L, .dv, "*") # Vi^{-1} diag(.dv)
       }

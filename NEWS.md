@@ -891,6 +891,9 @@
   components in quadrature, `pow()` uses its exponent and `propT()` the
   transformed prediction.  It used `add.sd + prop.sd*|f|` for all of them, so
   the objective, AIC and BIC of those fits were wrong (#1625).
+- `est = "saem"`'s linearized covariance (`covMethod = "linFim"` and the
+  residual/omega block added to `"sa"`) now uses the same residual SD form, and
+  differentiates the combined2 residual variance as combined2 (#1625).
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of
