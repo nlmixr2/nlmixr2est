@@ -47,6 +47,12 @@
 
 ## New features
 
+- With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles,
+  nlmixr2/rxode2#1926), the FOCEi and nlm-family fit setups compile their
+  prediction, inner and sensitivity models in the background, up to
+  `options(rxode2.compile.jobs=)` at once; a failed build errors as a synchronous
+  one does (#1618).
+
 - `est = "its"` (`itsControl()`) adds the iterative two-stage method: each
   iteration takes every subject's MAP etas and conditional covariance from
   the FOCEi inner problem, then updates the mu-referenced thetas and Omega in
