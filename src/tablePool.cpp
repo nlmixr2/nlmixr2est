@@ -439,6 +439,18 @@ bool tablePoolHasRxWalk_() {
 //            rxSolve()'s addDosing code, and the rows, dose columns and (with
 //            `keep`) keep columns come from rxode2's own walk; that needs
 //            tablePoolHasRxWalk_().
+static void tablePoolCheckArgs(int slot, int nsub, NumericMatrix &parMat,
+                               IntegerVector &parIdx, IntegerVector &lhsIdx,
+                               IntegerVector &sensIdx, IntegerVector &stateIdx) {
+  if (parMat.nrow() != 1 && parMat.nrow() != nsub) {
+    stop("table pool parameters have %d rows for %d subjects", parMat.nrow(), nsub);
+  }
+  if (parMat.ncol() != parIdx.size()) stop("table pool parameter names do not match");
+  tablePoolCheckIdx(stateIdx, odeSwapNeq(slot), "state");
+  tablePoolCheckIdx(lhsIdx, odeSwapNlhs(slot), "lhs");
+  tablePoolCheckIdx(sensIdx, odeSwapNlhs(slot), "lhs");
+}
+
 //[[Rcpp::export]]
 List tablePoolSolve_(int which, NumericMatrix parMat, IntegerVector parIdx,
                      IntegerVector lhsIdx, IntegerVector sensIdx,
@@ -454,13 +466,7 @@ List tablePoolSolve_(int which, NumericMatrix parMat, IntegerVector parIdx,
   // each solve is judged on its own failures, as each rxSolve() is
   resetOpBadSolve(op);
   int nsub = (int)getRxNsub(rx);
-  if (parMat.nrow() != 1 && parMat.nrow() != nsub) {
-    stop("table pool parameters have %d rows for %d subjects", parMat.nrow(), nsub);
-  }
-  if (parMat.ncol() != parIdx.size()) stop("table pool parameter names do not match");
-  tablePoolCheckIdx(stateIdx, odeSwapNeq(slot), "state");
-  tablePoolCheckIdx(lhsIdx, odeSwapNlhs(slot), "lhs");
-  tablePoolCheckIdx(sensIdx, odeSwapNlhs(slot), "lhs");
+  tablePoolCheckArgs(slot, nsub, parMat, parIdx, lhsIdx, sensIdx, stateIdx);
   bool rxWalk = doDose != NA_INTEGER;
   if (rxWalk && !tablePoolHasRxWalk_()) stop("this rxode2 has no output-record walk");
   std::vector<int> start = rxWalk ? std::vector<int>((size_t)nsub + 1, 0) : tablePoolRowStarts(rx, nsub);
