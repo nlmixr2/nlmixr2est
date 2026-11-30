@@ -51,7 +51,7 @@ struct OdeModelReg {
   bool ndiffSet = false;  // false if $flags carries no "ndiff" element (older rxode2)
   // rxModelVars(obj)$flags "linCmtFlg" (numLinSens*100 + numLin*10 + depot, as
   // rxode2's getLinInfo() decodes it) and "linCmtCarry" (the number of linCmt()
-  // carry states); 0 when the flag is absent.  See odeSwapCheckLinCmtLayout().
+  // carry states); 0 when the flag is absent.  See odeSwapLinCmtLayoutMsg().
   int linCmtFlg = 0;
   int linCmtCarry = 0;
   // The event ("jump") sensitivity SHAPE dims, read back with
@@ -191,11 +191,16 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   return true;
 }
 
-static void odeSwapCheckLinCmtLayout(const OdePoolPlan &p);
+static std::string odeSwapLinCmtLayoutRefusal(const OdePoolPlan &p);
 bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   if (fns == NULL) return false;
   if (!odeSwapDeclare(slot, name, obj)) return false;
-  odeSwapCheckLinCmtLayout(odeSwapPlan());
+  std::string _refusal = odeSwapLinCmtLayoutRefusal(odeSwapPlan());
+  if (!_refusal.empty()) {
+    // leave no half-registered slot behind
+    odeSwapClear(slot);
+    Rcpp::stop(_refusal);
+  }
   // Deliberately NO rxDynLoad here.  The code this replaced called only
   // rxUpdateFuns for each peer model, and adding a load broke the modeled-dosing
   // (f/lag) analytic gradient: rxDynLoad rebinds rxode2's event-sensitivity
@@ -692,13 +697,15 @@ const OdePoolPlan &odeSwapPlan() {
 }
 
 // rxode2 takes the linCmt() state layout (op->numLin, numLinSens, numLinCarry)
-// from the model the pool is built from.  Under ind->neqOverride it counts a
-// narrower peer's ODE states as the override minus that layout, so a peer whose
-// own layout differs gets a wrong ODE count -- negative when the pool has carry
-// states the peer lacks, which liblsoda refuses from inside the parallel solve.
-// Returns the refusal for the first narrower peer whose layout is not the
-// pool's, or "" when there is none.  linCmtFlg is decoded as rxode2's
-// getLinInfo() does: numLinSens*100 + numLin*10 + depot.
+// from the model the pool is built from and solves every peer with it.  Under
+// ind->neqOverride it counts a narrower peer's ODE states as the override minus
+// that layout, so a peer with a different layout gets a wrong ODE count --
+// negative when the pool has carry states the peer lacks, which liblsoda
+// refuses from inside the parallel solve.  A peer as wide as the pool is no
+// safer: its states are split into ODE and linCmt() ones by the pool's layout
+// too.  Returns the refusal for the first peer whose layout is not the pool's,
+// or "" when there is none.  linCmtFlg is decoded as rxode2's getLinInfo()
+// does: numLinSens*100 + numLin*10 + depot.
 static std::string odeSwapLinCmtLayoutMsg(const std::vector<std::string> &name,
                                           const std::vector<int> &neq,
                                           const std::vector<int> &loaded,
@@ -708,25 +715,27 @@ static std::string odeSwapLinCmtLayoutMsg(const std::vector<std::string> &name,
   if (poolSlot < 0 || poolSlot >= (int)neq.size()) return "";
   size_t p = (size_t)poolSlot;
   for (size_t s = 0; s < neq.size(); ++s) {
-    // a peer as wide as the pool is solved without an override
-    if (!loaded[s] || s == p || neq[s] >= neq[p]) continue;
+    if (!loaded[s] || s == p) continue;
     if (flg[s] == flg[p] && carry[s] == carry[p]) continue;
-    char buf[512];
+    char buf[640];
     snprintf(buf, sizeof(buf),
              "the '%s' model cannot be solved in the pool built from the '%s' model: "
              "their linCmt() layouts differ (numLin/numLinSens/numLinCarry "
-             "%d/%d/%d against %d/%d/%d)",
+             "%d/%d/%d against %d/%d/%d)%s",
              name[s].c_str(), name[p].c_str(),
              (flg[s] % 100) / 10, flg[s] / 100, carry[s],
-             (flg[p] % 100) / 10, flg[p] / 100, carry[p]);
+             (flg[p] % 100) / 10, flg[p] / 100, carry[p],
+             // only the carry differs: the control option that turns it off
+             flg[s] == flg[p] ? "; linCmtSensCarry = \"none\" fits without the carry" : "");
     return std::string(buf);
   }
   return "";
 }
 
-// Refuse a pool odeSwapLinCmtLayoutMsg() rejects, on the main thread (setup and
-// registration), before anything is solved in it.
-static void odeSwapCheckLinCmtLayout(const OdePoolPlan &p) {
+// odeSwapLinCmtLayoutMsg() on the live registry, for the main-thread callers
+// (registration and pool handout) that refuse the pool before anything is
+// solved in it.
+static std::string odeSwapLinCmtLayoutRefusal(const OdePoolPlan &p) {
   std::vector<std::string> name((size_t)odeSlotN);
   std::vector<int> neq((size_t)odeSlotN), loaded((size_t)odeSlotN),
     flg((size_t)odeSlotN), carry((size_t)odeSlotN);
@@ -738,13 +747,13 @@ static void odeSwapCheckLinCmtLayout(const OdePoolPlan &p) {
     flg[(size_t)s] = m.linCmtFlg;
     carry[(size_t)s] = m.linCmtCarry;
   }
-  std::string msg = odeSwapLinCmtLayoutMsg(name, neq, loaded, flg, carry, p.poolSlot);
-  if (!msg.empty()) Rcpp::stop(msg);
+  return odeSwapLinCmtLayoutMsg(name, neq, loaded, flg, carry, p.poolSlot);
 }
 
 SEXP odeSwapPoolModelSEXP() {
   const OdePoolPlan &p = odeSwapPlan();
-  odeSwapCheckLinCmtLayout(p);
+  std::string _refusal = odeSwapLinCmtLayoutRefusal(p);
+  if (!_refusal.empty()) Rcpp::stop(_refusal);
   return (p.poolSlot < 0) ? R_NilValue : odeSwapModelSEXP(p.poolSlot);
 }
 

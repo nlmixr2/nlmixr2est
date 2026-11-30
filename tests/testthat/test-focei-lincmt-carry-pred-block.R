@@ -22,6 +22,37 @@
   })
 }
 
+# the covariate term through an intermediate variable
+.carryPredWtcMod <- function() {
+  ini({
+    tcl <- log(2)
+    tv <- log(20)
+    add.sd <- 0.5
+  })
+  model({
+    wtc <- (wt / 70)^0.75
+    cl <- exp(tcl) * wtc
+    v <- exp(tv)
+    cp <- linCmt()
+    cp ~ add(add.sd)
+  })
+}
+
+# covariates on two linCmt() parameters, one mu-referenced
+.carryPredTwoCovMod <- function() {
+  ini({
+    tcl <- log(2)
+    tv <- log(20)
+    add.sd <- 0.5
+  })
+  model({
+    cl <- exp(tcl + 0.75 * log(wt / 70))
+    v <- exp(tv) * (wt / 70)
+    cp <- linCmt()
+    cp ~ add(add.sd)
+  })
+}
+
 .carryPredLagMod <- function() {
   ini({
     tka <- log(1)
@@ -102,6 +133,26 @@
   )
 }
 
+# rxode2's linCmt() layout flags of a compiled model
+.carryPredLayout <- function(model) {
+  rxode2::rxModelVars(model)$flags[c("linCmtFlg", "linCmtCarry")]
+}
+
+.carryPredNlsCtl <- function(carry) {
+  nlsControl(
+    print = 0,
+    linCmtSensCarry = carry,
+    rxControl = rxode2::rxControl(cores = 1L, covsInterpolation = "nocb", atol = 1e-10, rtol = 1e-10)
+  )
+}
+
+# a ui with the carry on, as a fit sets it
+.carryPredUi <- function(model) {
+  .ui <- rxode2::rxUiDecompress(rxode2::rxode2(model))
+  rxode2::rxAssignControlValue(.ui, "linCmtSensCarry", "auto")
+  .ui
+}
+
 # the package this run tests, for a child process: a namespace that
 # devtools::load_all() made carries .__DEVTOOLS__
 .carryPredChildPkg <- function() {
@@ -135,6 +186,57 @@
   )
 }
 
+test_that(".rxCarryBlockLines() keeps each carry emission's block", {
+  expect_identical(
+    .rxCarryBlockLines(c("a~1\nb~2\nd1=a+b", "d2=3", "c~1\nd3=c"), c(TRUE, FALSE, TRUE)),
+    c("a~1", "b~2", "c~1")
+  )
+  expect_identical(.rxCarryBlockLines("d1=1", FALSE), character(0))
+  expect_identical(.rxCarryBlockLines(character(0), logical(0)), character(0))
+})
+
+test_that(".rxCarryAddPredBlock() splices after the last assignment", {
+  # nothing carried: the text is returned as it was
+  expect_identical(.rxCarryAddPredBlock("a=1\ncmt(cp)", "c=wt", character(0)), "a=1\ncmt(cp)")
+  # trailing cmt(), dvid() and blank lines stay last; the copies go first
+  expect_identical(
+    .rxCarryAddPredBlock("a=1\ncmt(cp)\n\ndvid(1)", c("c=wt", "e=ht"), c("x~f(c)", "y~g(x)")),
+    "a=1\nc=wt\ne=ht\nx~f(c)\ny~g(x)\ncmt(cp)\n\ndvid(1)"
+  )
+  # a closing brace is a statement, not a tail line
+  expect_identical(
+    .rxCarryAddPredBlock("if (t > 1) {\n  a=1\n} else {\n  a=2\n}\ncmt(cp)", "c=wt", "x~f(c)"),
+    "if (t > 1) {\n  a=1\n} else {\n  a=2\n}\nc=wt\nx~f(c)\ncmt(cp)"
+  )
+  # no tail lines: appended
+  expect_identical(.rxCarryAddPredBlock(c("a=1", "b=2"), NULL, "x~f(a)"), "a=1\nb=2\nx~f(a)")
+  # only tail lines: the block goes first and nothing is dropped
+  expect_identical(
+    .rxCarryAddPredBlock("cmt(cp)\ndvid(1)", "c=wt", "x~f(c)"),
+    "c=wt\nx~f(c)\ncmt(cp)\ndvid(1)"
+  )
+})
+
+test_that("the pred-only models have the linCmt() layout of the model they are pooled with", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  # one linCmt() compartment, two linCmt() sensitivities and two carry states
+  # per covariate-driven parameter
+  .want <- list(
+    list(model = .carryPredMod, layout = c(linCmtFlg = 210L, linCmtCarry = 2L)),
+    list(model = .carryPredWtcMod, layout = c(linCmtFlg = 210L, linCmtCarry = 2L)),
+    list(model = .carryPredTwoCovMod, layout = c(linCmtFlg = 210L, linCmtCarry = 4L))
+  )
+  for (.w in .want) {
+    .sm <- .carryPredUi(.w$model)$nlmSensModel
+    expect_identical(.carryPredLayout(.sm$thetaGrad), .w$layout)
+    expect_identical(.carryPredLayout(.sm$predOnly), .w$layout)
+  }
+  .fm <- .carryPredUi(.carryPredLagMod)$foceiModel
+  expect_identical(.carryPredLayout(.fm$inner), c(linCmtFlg = 421L, linCmtCarry = 10L))
+  expect_identical(.carryPredLayout(.fm$predNoLhs), c(linCmtFlg = 421L, linCmtCarry = 10L))
+})
+
 test_that("est = 'nlm' fits a linCmt() model with a covariate under the theta carry", {
   skip_on_cran()
   skip_if_not(.rxFoceiLinCmtCarryCapable())
@@ -155,6 +257,30 @@ test_that("est = 'nlm' fits a linCmt() model with a covariate under the theta ca
     expect_lt(abs(.c2$objf - .c$objf), 1e-10)
     expect_lt(max(abs(.c2$theta - .c$theta)), 1e-10)
   }
+})
+
+test_that("est = 'nlm' carries through an intermediate variable and two covariate slots", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  skip_if_not_installed("callr")
+  .d <- .carryPredDat(TRUE)
+  for (.mod in list(.carryPredWtcMod, .carryPredTwoCovMod)) {
+    .c <- .carryPredInChild(.mod, .d, "nlm", .carryPredNlmCtl("auto"))
+    .o <- .nlmixr(rxode2::linToOde(rxode2::rxode2(.mod)), .d, est = "nlm", control = .carryPredNlmCtl("none"))
+    expect_lt(abs(.c$objf - .o$objf), 1e-6)
+    expect_lt(max(abs(.c$theta - .o$theta)), 1e-6)
+  }
+})
+
+test_that("est = 'nls' fits a linCmt() model with a covariate under the theta carry", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  skip_if_not_installed("callr")
+  .d <- .carryPredDat(TRUE)
+  .c <- .carryPredInChild(.carryPredMod, .d, "nls", .carryPredNlsCtl("auto"))
+  .o <- .nlmixr(rxode2::linToOde(rxode2::rxode2(.carryPredMod)), .d, est = "nls", control = .carryPredNlsCtl("none"))
+  expect_lt(abs(.c$objf - .o$objf), 1e-6)
+  expect_lt(max(abs(.c$theta - .o$theta)), 1e-6)
 })
 
 test_that("focei's finite-difference model carries the eta carry's linCmt() states", {

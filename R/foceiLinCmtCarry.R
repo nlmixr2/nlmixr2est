@@ -258,5 +258,5 @@
   while (.i > 0L && .tail[.i]) {
     .i <- .i - 1L
   }
-  paste(c(.lines[seq_len(.i)], copies, block, .lines[-seq_len(.i)]), collapse = "\n")
+  paste(c(.lines[seq_len(.i)], copies, block, .lines[seq_along(.lines) > .i]), collapse = "\n")
 }
