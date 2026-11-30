@@ -79,8 +79,8 @@
 #'     The third value represents the number of bootstrap/reshuffling or
 #'     uni-dimensional random samples are taken.
 #'
-#' @param nuFirst Multiplier of every kernel's transitions (`nu`, and
-#'     `nu1B`) in the first iteration only; default `20`.  Lowering it
+#' @param nuFirst Multiplier of every kernel's transitions (`nu`) in the
+#'     first iteration only, between 1 and 1000; default `20`.  Lowering it
 #'     shortens the first iteration, which costs about `nuFirst` ordinary ones.
 #'
 #' @param nu1B Sweeps per iteration of NONMEM's proposal kernel mode 1B
@@ -674,7 +674,7 @@ saemControl <- function(
   checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
   checkmate::assertIntegerish(nmc, any.missing = FALSE, len = 1, lower = 1)
   checkmate::assertIntegerish(nu, any.missing = FALSE, len = 3, lower = 1)
-  checkmate::assertIntegerish(nuFirst, any.missing = FALSE, len = 1, lower = 1)
+  checkmate::assertIntegerish(nuFirst, any.missing = FALSE, len = 1, lower = 1, upper = 1000)
   checkmate::assertIntegerish(nu1B, any.missing = FALSE, len = 1, lower = 0)
   checkmate::assertIntegerish(nb1B, any.missing = FALSE, len = 1, lower = 2)
   checkmate::assertNumber(kappa1B, lower = 0.5, upper = 1)

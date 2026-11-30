@@ -2922,7 +2922,7 @@ public:
     nmc = as<int>(x["nmc"]);
     nu = as<uvec>(x["nu"]);
     nuMass = x.containsElementNamed("nu1B") ? as<int>(x["nu1B"]) : 0;
-    nuFirst = x.containsElementNamed("nuFirst") ? as<int>(x["nuFirst"]) : 20;
+    nuFirst = x.containsElementNamed("nuFirst") ? std::max(1, as<int>(x["nuFirst"])) : 20;
     massStart = x.containsElementNamed("nb1B") ? as<int>(x["nb1B"]) : 10;
     massKappa = x.containsElementNamed("kappa1B") ? as<double>(x["kappa1B"]) : 1.0;
     niter = as<int>(x["niter"]);
