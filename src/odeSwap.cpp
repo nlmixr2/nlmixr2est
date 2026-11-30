@@ -9,6 +9,9 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #ifdef RXODE2_SUBJCONST_API
 #include <rxMemoryCalc.h> // RX_SC_IHEAD
 #endif
@@ -642,7 +645,14 @@ static bool odeSwapScAttach(int slot, rx_solve *rx, rx_solving_options_ind *ind)
       _odeScGen[slot].store(gen, std::memory_order_release);
     }
   }
+  // rxode2's thread slot: set by nlmixr2est's own parallel regions
+  // (nmParallel.h); outside them, the OpenMP thread
   int th = getRxThreadId();
+#ifdef _OPENMP
+  if (th < 0) th = omp_get_thread_num();
+#else
+  if (th < 0) th = 0;
+#endif
   if (th < 0 || th >= m.scCores) return false;
   rxSetIndCache(ind, m.scD.data() + (size_t)m.scN * th, m.scN,
                 m.scI.data() + (size_t)RX_SC_IHEAD * th);
