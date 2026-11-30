@@ -3583,6 +3583,22 @@ public:
     }
   }
 
+  // Burn-in solves at a looser ODE tolerance; EM and SA-cov at the full one
+  // (#1608).  niter, not just nPhase1: a stop inside the burn-in shortens niter.
+  void burnTolSwitch(unsigned int kiter) {
+    const double base = ((int)kiter < std::min(nPhase1, niter)) ? burnTolFactor : 1.0;
+    if (base == current_saem_state->_saemBaseTolFactor) return;
+    saemSetBaseTolFactor(base);
+    // the E-step scores the current state from fsave: re-solve it at the new
+    // tolerance (mixture chains re-solve theirs every iteration)
+    if (nMix > 1) return;
+    mat fr = user_fn(phiM, evt, optM);
+    fsave = fr.col(0);
+    cens = fr.col(1);
+    limit = fr.col(2);
+    _burnTolRefreshN++;
+  }
+
   void saem_fit() {
     _seedLayout.nu[0] = (uint64_t)nu(0);
     _seedLayout.nu[1] = (uint64_t)nu(1);
@@ -3709,22 +3725,7 @@ public:
       ~_BurnTolGuard() { saemSetBaseTolFactor(1.0); }
     } _burnTolGuard;
     for (unsigned int kiter=0; kiter<(unsigned int)(niter + nSaCov); kiter++) {
-      // burn-in solves at a looser ODE tolerance; EM and SA-cov at the full one (#1608).
-      // niter, not just nPhase1: a stop inside the burn-in shortens niter.
-      const double _baseTol =
-        ((int)kiter < std::min(nPhase1, niter)) ? burnTolFactor : 1.0;
-      if (_baseTol != current_saem_state->_saemBaseTolFactor) {
-        saemSetBaseTolFactor(_baseTol);
-        // the E-step scores the current state from fsave: re-solve it at the new
-        // tolerance (mixture chains re-solve theirs every iteration)
-        if (nMix <= 1) {
-          mat fr = user_fn(phiM, evt, optM);
-          fsave = fr.col(0);
-          cens = fr.col(1);
-          limit = fr.col(2);
-          _burnTolRefreshN++;
-        }
-      }
+      burnTolSwitch(kiter);
       // entering the SA covariance phase: snapshot the converged estimate so it can be
       // restored afterward (the cov-phase iterations fluctuate the parameters).
       if (nSaCov > 0 && kiter == (unsigned int)niter) {
