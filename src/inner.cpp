@@ -3776,7 +3776,16 @@ double likInner0(double *eta, int id) {
       } else if (op_focei.fo == 1) {
         if (anyCens) stop("FO censoring not supported.");
         if (anyNonNormal) stop("Generalized llik for FO is not supported");
-        mat Ci = a * op_focei.omega * trans(a) + Vid;
+        // a, B and Vid have a row for every record that is neither a dose nor
+        // counted in nevid2, but the loop above fills only the first k, one per
+        // observation.  The rows of mtime() records and of rxode2's hidden evid 9
+        // start record stay zero, and a zero row makes Ci singular, so the FO
+        // likelihood takes the observed rows only.
+        const arma::uword nObsFo = (arma::uword)k;
+        mat aObs = a.head_rows(nObsFo);
+        mat BObs = B.head_rows(nObsFo);
+        mat Ci = aObs * op_focei.omega * trans(aObs) +
+          Vid.submat(0, 0, arma::size(nObsFo, nObsFo));
         mat cholCi = cholSE__(Ci, op_focei.cholSEtol);
         mat CiInv;
         bool success  = inv(CiInv, trimatu(cholCi));
@@ -3790,7 +3799,7 @@ double likInner0(double *eta, int id) {
           lik += 2*_safe_log(cholCi(j,j));
         }
         // + t(.$Ri) %*% solve(Ci) %*% .$Ri
-        mat rest =trans(B) * CiInv * B;
+        mat rest = trans(BObs) * CiInv * BObs;
         lik += rest(0,0);
         // lik = -2*ll.  This REBUILDS llik from the FO matrix form rather than
         // finalizing the per-observation accumulation, so add the contributors'

@@ -418,6 +418,17 @@
 
 ## Bug fixes
 
+- `est = "fo"` and `est = "foi"` now give the right objective, estimates and
+  covariance when a subject has records that are neither doses, observations
+  nor `evid = 2` rows: the hidden record rxode2 adds at time 0 for every
+  subject whose data start after time 0, and `mtime()` records.  Each such
+  record left a zero row in the FO residual covariance, which made it
+  singular, so the objective depended on how the singular matrix was
+  regularized.  For `theo_sd` with every time shifted by 1 h, the FO
+  objective at the same parameters was 333.6 instead of 155.6, and the fit
+  ended elsewhere.  FOCE and FOCEi were not affected.  nlmixr2est 7.2.1 has
+  the same code.
+
 - A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
   stops with an error at the start.  The estimation routines solve through
   `rxSolve_()`, which does not convert an ODE model to `matExp()` form, so
