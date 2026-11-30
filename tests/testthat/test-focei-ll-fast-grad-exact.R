@@ -50,10 +50,20 @@ nmTest({
     fT <- .fit(1e-12)
     th <- fL$theta * 1.02
     om <- fL$omega * 1.1
-    gL <- nlmixr2ObjGrad(fL, theta = th, omega = om)
-    gT <- nlmixr2ObjGrad(fT, theta = th, omega = om)
+    gL <- nlmixr2ObjGrad(fL, theta = th, omega = om, individual = TRUE)
+    gT <- nlmixr2ObjGrad(fT, theta = th, omega = om, individual = TRUE)
     expect_gt(attr(gL, "nAnalyticGradDirect"), 0L)
-    expect_equal(gL$gradient, gT$gradient, tolerance = 2e-5)
+    # row by row: a pooled tolerance is dominated by the largest rows
+    for (.n in names(gT$gradient)) {
+      expect_equal(gL$gradient[[.n]], gT$gradient[[.n]], tolerance = 2e-5, label = .n)
+    }
+    # the per-subject split carries the term too
+    .n <- names(gT$gradient)
+    expect_equal(
+      as.matrix(gL$individual[, .n]),
+      as.matrix(gT$individual[, .n]),
+      tolerance = 1e-4
+    )
   })
   # dH/dX of the exact Laplace objective comes from the 3rd-order block d3 ll/(deta deta ddir)
   # of the outer model, including the covariate-reuse direction (wcl), a theta without an

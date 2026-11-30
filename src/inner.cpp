@@ -20062,9 +20062,11 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
 //                + sum_i tr(Hi_i (dOi_k + dH_i/domega_k))
 //                + sum_i 2 s_i' dEta_i/dX        (s_i = Omega^-1 eta_i - sum_obs dll/deta)
 //
-// with H_i = Omega^-1 - sum_obs A[eta,eta].  The last term is the Lagrangian's
+// and both add sum_i 2 s_i' dEta_i/dX (s_i = Omega^-1 eta_i - sum_obs dll/deta), with
+// H_i = Omega^-1 - sum_obs A[eta,eta].  The added term is the Lagrangian's
 // eta-stationarity term: the inner mode is solved to a tolerance, so s_i is small but not
-// zero, and without it the gradient carries the inner tolerance.  dH/dX along the analytic
+// zero.  It removes the inner tolerance from the 2*Phi part only: log det H is not
+// stationary in eta, so that part still carries an O(s) error.  dH/dX along the analytic
 // EBE sensitivity (Eq 46) comes from the outer model's 3rd-order block d3 ll/(deta deta
 // ddir) (rx_f3_ columns) when it has one -- exact.  A parameter it does not cover (a model
 // without that block: an eta in a dosing modifier, an eta-dependent initial condition)
@@ -20078,6 +20080,28 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
 // Per-subject kernel-space columns (nKer x nsub) of the last pooled gradient, DV-transform
 // Jacobian included; read by analyticOuterGradDirect for the per-subject split.
 static arma::mat _gradIndKer;
+
+// FALSE while foceiGradPooledDirect_ evaluates at caller etas that are not inner modes
+static bool gradInnerScore = true;
+
+// Subject i's inverse inner Hessian and (unless gradInnerScore is off, when the caller
+// etas are not modes) its inner score s_i into Sres.col(i).  FALSE declines the gradient.
+static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma::mat &ebes,
+                             int i, int neta, arma::mat &hi, arma::mat &Sres) {
+  if (!E.ok) return false;                      // no per-subject FD for ll(): decline whole
+  arma::mat H = Oi;
+  for (int l = 0; l < neta; ++l)
+    for (int m = 0; m < neta; ++m) H(l, m) -= arma::accu(E.A.slice(m).col(l));
+  arma::vec ev;
+  if (!H.is_finite() || !arma::eig_sym(ev, arma::symmatu(H)) || ev.min() <= 0.0)
+    return false;                               // not PD: the inner mode is not a maximum
+  if (!arma::inv_sympd(hi, arma::symmatu(H))) return false;
+  if (!gradInnerScore) return true;
+  arma::vec sr = Oi * ebes.row(i).t();
+  for (int l = 0; l < neta; ++l) sr[l] -= arma::accu(E.a.col(l));
+  Sres.col(i) = sr;
+  return true;
+}
 
 static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
                              const std::vector<double> &thVals, const arma::mat &ebes,
@@ -20152,21 +20176,10 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
     OdeSwapEsBatch _esBatch(odeSlotOuter);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es);
     for (int i = 0; i < nsub; ++i) {
-      const VaeOuterE &E = Es[(size_t)i];
-      if (!E.ok) return false;                  // no per-subject FD for ll(): decline whole
-      arma::mat H = Oi;
-      for (int l = 0; l < neta; ++l)
-        for (int m = 0; m < neta; ++m) H(l, m) -= arma::accu(E.A.slice(m).col(l));
-      arma::vec ev;
-      if (!H.is_finite() || !arma::eig_sym(ev, arma::symmatu(H)) || ev.min() <= 0.0)
-        return false;                           // not PD: the inner mode is not a maximum
-      arma::mat hi;
-      if (!arma::inv_sympd(hi, arma::symmatu(H))) return false;
-      Hi[(size_t)i] = hi;
-      arma::vec sr = Oi * ebes.row(i).t();
-      for (int l = 0; l < neta; ++l) sr[l] -= arma::accu(E.a.col(l));
-      Sres.col(i) = sr;
-      if (eta3) eta3 = (int)E.A3.n_cols == G.nd * G.nd * G.nd && E.A3.is_finite();
+      if (!llSubjectHiScore(Es[(size_t)i], Oi, ebes, i, neta, Hi[(size_t)i], Sres))
+        return false;
+      if (eta3) eta3 = (int)Es[(size_t)i].A3.n_cols == G.nd * G.nd * G.nd &&
+             Es[(size_t)i].A3.is_finite();
     }
     for (int p = 0; p < nth; ++p) {
       const int s = G.dirTh[(size_t)p] - 1;     // 1-based direction index
@@ -20699,9 +20712,6 @@ static arma::ivec foceiHessianDirs(const FoceiGradPooledSetup &g) {
   for (int k = 0; k < g.nsg; ++k) dirs[g.nth+k] = g.nd+k+1;
   return dirs;
 }
-
-// FALSE while foceiGradPooledDirect_ evaluates at caller etas that are not inner modes
-static bool gradInnerScore = true;
 
 static bool gradPooledCore(const FoceiGradPooledSetup &G,
                            const std::vector<double> &thVals, const arma::mat &ebes,
