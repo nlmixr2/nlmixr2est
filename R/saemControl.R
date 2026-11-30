@@ -472,6 +472,12 @@
 #'   `sqrt(rtol)` of the SAEM ODE solve (`rxControl`), the precision that solve
 #'   can resolve a minimum to.
 #'
+#' @param burnRtol Relative ODE tolerance of the burn-in (`nBurn`) solves;
+#'   the absolute tolerance is loosened by the same factor.  The EM phase,
+#'   the covariance and everything after run at the `rxControl()` tolerance.
+#'   `NULL` or a value at or below the `rxControl()` `rtol` keeps the burn-in
+#'   at the full tolerance.
+#'
 #' @param residWarmStart Boolean (default `TRUE`); warm-start the residual-error
 #'   parameters from the observed per-endpoint moments at the initial predictions
 #'   (additive SD from `sqrt(mean(err^2))`, proportional SD from
@@ -607,6 +613,7 @@ saemControl <- function(
   ebe = c("mode", "saem"),
   ebeMaxEval = 200L,
   ebeTol = NULL,
+  burnRtol = 1e-4,
   etaMat = NULL,
   ...,
   corWarn = 0.95,
@@ -799,6 +806,7 @@ saemControl <- function(
     ebeTol <- sqrt(max(rxControl$rtol))
   }
   checkmate::assertNumeric(ebeTol, any.missing = FALSE, len = 1, lower = .Machine$double.eps, finite = TRUE)
+  checkmate::assertNumber(burnRtol, lower = .Machine$double.eps, upper = 0.1, null.ok = TRUE)
 
   # "imp" is foreign to the SAEM kernel; skip the native cov and recompute the
   # importance-sampling covariance post-fit at the converged estimates.  The
@@ -919,7 +927,8 @@ saemControl <- function(
     kappa1B = kappa1B,
     ebe = ebe,
     ebeMaxEval = as.integer(ebeMaxEval),
-    ebeTol = ebeTol
+    ebeTol = ebeTol,
+    burnRtol = burnRtol
   )
   etaMat <- .saemEtaMatArg(etaMat)
   if (!is.null(etaMat)) {
