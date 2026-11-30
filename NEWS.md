@@ -418,6 +418,17 @@
 
 ## Bug fixes
 
+- focei's finite-difference sensitivities, used for a parameter in a dosing
+  expression with `foceiControl(eventSens = "fd")` and for a `delay()`
+  duration in every mode, now stay aligned with the observations when the
+  data hold records that are neither doses nor observations: `evid = 2` rows,
+  `mtime()` records, or the hidden stop rxode2 adds at a lagged dose's record
+  time (`alag()` with NONMEM-style `EVID = 1`).  Each such record took an
+  observation's place, so every later observation used the sensitivity of the
+  record before it, and the objective at the same parameters changed with
+  these records (by 6.3 for `theo_sd` with an `alag()` eta, by 29 for a
+  `delay()` model with two `evid = 2` rows per subject).
+
 - A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
   stops with an error at the start.  The estimation routines solve through
   `rxSolve_()`, which does not convert an ODE model to `matExp()` form, so
