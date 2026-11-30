@@ -79,6 +79,46 @@ nmTest({
     expect_true(.odeSwapParLayoutFor("THETAX_1_", "THETAX_1_"))
   })
 
+  test_that("a peer narrower than the pool has to share its linCmt() layout", {
+    # rxode2 takes the linCmt() layout from the pool's model, and under
+    # neqOverride counts a narrower peer's ODE states against it
+    expect_identical(
+      .odeSwapLinCmtLayoutFor(c("pred", "thetaGrad"), c(3L, 5L), c(210L, 210L), c(0L, 2L), 1L),
+      paste0(
+        "the 'pred' model cannot be solved in the pool built from the 'thetaGrad' model: ",
+        "their linCmt() layouts differ (numLin/numLinSens/numLinCarry 1/2/0 against 1/2/2)"
+      )
+    )
+    # an ODE-only peer of a linCmt() pool
+    expect_identical(
+      .odeSwapLinCmtLayoutFor(c("inner", "pred"), c(6L, 2L), c(321L, 0L), c(0L, 0L), 0L),
+      paste0(
+        "the 'pred' model cannot be solved in the pool built from the 'inner' model: ",
+        "their linCmt() layouts differ (numLin/numLinSens/numLinCarry 0/0/0 against 2/3/0)"
+      )
+    )
+    # the same layout with fewer ODE states is what neqOverride is for
+    expect_identical(
+      .odeSwapLinCmtLayoutFor(c("inner", "pred"), c(10L, 7L), c(421L, 421L), c(0L, 0L), 0L),
+      NA_character_
+    )
+    # a peer as wide as the pool runs without an override, whatever its layout
+    expect_identical(
+      .odeSwapLinCmtLayoutFor(c("inner", "pred"), c(5L, 5L), c(210L, 0L), c(2L, 0L), 0L),
+      NA_character_
+    )
+    # no pool, nothing to share
+    expect_identical(
+      .odeSwapLinCmtLayoutFor(c("inner", "pred"), c(5L, 3L), c(210L, 210L), c(2L, 0L), -1L),
+      NA_character_
+    )
+    expect_error(
+      .odeSwapLinCmtLayoutFor(c("inner", "pred"), c(5L, 3L), 210L, c(2L, 0L), 0L),
+      "name, neq, linCmtFlg and linCmtCarry must have the same length",
+      fixed = TRUE
+    )
+  })
+
   test_that("a loaded model with zero ODE states still counts", {
     # A solved-form (linCmt) or purely algebraic model has neq == 0 but real lhs
     # outputs.  Treating neq == 0 as "not loaded" would drop it from maxNlhs and

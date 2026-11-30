@@ -31,6 +31,29 @@
   odeSwapPlanFor_(as.integer(neq), as.integer(nlhs))
 }
 
+#' Would a pool refuse a peer for its linCmt() layout?
+#'
+#' Pure form of the registration check: a peer narrower than the pool model is
+#' solved under rxode2's neqOverride, which takes the linCmt() layout from the
+#' pool model, so the peer has to share it.
+#'
+#' @param name model names
+#' @param neq state counts, same length as `name`
+#' @param linCmtFlg `rxModelVars()$flags["linCmtFlg"]` of each model
+#' @param linCmtCarry `rxModelVars()$flags["linCmtCarry"]` of each model
+#' @param poolSlot 0-based index of the pool model
+#' @return the refusal for the first mismatched peer, `NA` when there is none
+#' @noRd
+.odeSwapLinCmtLayoutFor <- function(name, neq, linCmtFlg, linCmtCarry, poolSlot) {
+  odeSwapLinCmtLayoutFor_(
+    as.character(name),
+    as.integer(neq),
+    as.integer(linCmtFlg),
+    as.integer(linCmtCarry),
+    as.integer(poolSlot)
+  )
+}
+
 #' May a peer's parameter layout be read in a pool built for another model?
 #'
 #' Pure form of the lhs probe's parameter check.  `calc_lhs` reads `par_ptr` BY

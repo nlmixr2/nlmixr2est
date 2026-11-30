@@ -1552,6 +1552,21 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// odeSwapLinCmtLayoutFor_
+String odeSwapLinCmtLayoutFor_(CharacterVector name, IntegerVector neq, IntegerVector linCmtFlg, IntegerVector linCmtCarry, int poolSlot);
+RcppExport SEXP _nlmixr2est_odeSwapLinCmtLayoutFor_(SEXP nameSEXP, SEXP neqSEXP, SEXP linCmtFlgSEXP, SEXP linCmtCarrySEXP, SEXP poolSlotSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< CharacterVector >::type name(nameSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type neq(neqSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type linCmtFlg(linCmtFlgSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type linCmtCarry(linCmtCarrySEXP);
+    Rcpp::traits::input_parameter< int >::type poolSlot(poolSlotSEXP);
+    rcpp_result_gen = Rcpp::wrap(odeSwapLinCmtLayoutFor_(name, neq, linCmtFlg, linCmtCarry, poolSlot));
+    return rcpp_result_gen;
+END_RCPP
+}
 // odeSwapInfo_
 List odeSwapInfo_();
 RcppExport SEXP _nlmixr2est_odeSwapInfo_() {

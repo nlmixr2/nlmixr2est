@@ -678,6 +678,10 @@ odeSwapEsNoteInstalled_ <- function(slot) {
     .Call(`_nlmixr2est_odeSwapEsNoteInstalled_`, slot)
 }
 
+odeSwapLinCmtLayoutFor_ <- function(name, neq, linCmtFlg, linCmtCarry, poolSlot) {
+    .Call(`_nlmixr2est_odeSwapLinCmtLayoutFor_`, name, neq, linCmtFlg, linCmtCarry, poolSlot)
+}
+
 odeSwapInfo_ <- function() {
     .Call(`_nlmixr2est_odeSwapInfo_`)
 }

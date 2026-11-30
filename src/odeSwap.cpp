@@ -49,6 +49,11 @@ struct OdeModelReg {
   // near-zero, iteration-old d(pred)/d(eta) from a sibling peer's cache).
   int ndiff = 0;
   bool ndiffSet = false;  // false if $flags carries no "ndiff" element (older rxode2)
+  // rxModelVars(obj)$flags "linCmtFlg" (numLinSens*100 + numLin*10 + depot, as
+  // rxode2's getLinInfo() decodes it) and "linCmtCarry" (the number of linCmt()
+  // carry states); 0 when the flag is absent.  See odeSwapCheckLinCmtLayout().
+  int linCmtFlg = 0;
+  int linCmtCarry = 0;
   // The event ("jump") sensitivity SHAPE dims, read back with
   // rxode2EventSensGetDims() after the slot's FIRST install through R, so every
   // later swap can install them from C++ (rxode2EventSensLoadFull on the model's
@@ -122,15 +127,21 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   // untouched for this slot rather than stomping it to 0.
   m.ndiff = 0;
   m.ndiffSet = false;
+  m.linCmtFlg = 0;
+  m.linCmtCarry = 0;
   if (mv.containsElementNamed("flags")) {
     IntegerVector _flags = as<IntegerVector>(mv["flags"]);
     CharacterVector _fn = _flags.names();
     if (!_fn.isNULL()) {
       for (int i = 0; i < _fn.size(); ++i) {
-        if (as<std::string>(_fn[i]) == "ndiff") {
+        std::string _f = as<std::string>(_fn[i]);
+        if (_f == "ndiff") {
           m.ndiff = _flags[i];
           m.ndiffSet = true;
-          break;
+        } else if (_f == "linCmtFlg") {
+          m.linCmtFlg = _flags[i];
+        } else if (_f == "linCmtCarry") {
+          m.linCmtCarry = _flags[i];
         }
       }
     }
@@ -180,9 +191,11 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   return true;
 }
 
+static void odeSwapCheckLinCmtLayout(const OdePoolPlan &p);
 bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   if (fns == NULL) return false;
   if (!odeSwapDeclare(slot, name, obj)) return false;
+  odeSwapCheckLinCmtLayout(odeSwapPlan());
   // Deliberately NO rxDynLoad here.  The code this replaced called only
   // rxUpdateFuns for each peer model, and adding a load broke the modeled-dosing
   // (f/lag) analytic gradient: rxDynLoad rebinds rxode2's event-sensitivity
@@ -678,8 +691,60 @@ const OdePoolPlan &odeSwapPlan() {
   return _odePlan;
 }
 
+// rxode2 takes the linCmt() state layout (op->numLin, numLinSens, numLinCarry)
+// from the model the pool is built from.  Under ind->neqOverride it counts a
+// narrower peer's ODE states as the override minus that layout, so a peer whose
+// own layout differs gets a wrong ODE count -- negative when the pool has carry
+// states the peer lacks, which liblsoda refuses from inside the parallel solve.
+// Returns the refusal for the first narrower peer whose layout is not the
+// pool's, or "" when there is none.  linCmtFlg is decoded as rxode2's
+// getLinInfo() does: numLinSens*100 + numLin*10 + depot.
+static std::string odeSwapLinCmtLayoutMsg(const std::vector<std::string> &name,
+                                          const std::vector<int> &neq,
+                                          const std::vector<int> &loaded,
+                                          const std::vector<int> &flg,
+                                          const std::vector<int> &carry,
+                                          int poolSlot) {
+  if (poolSlot < 0 || poolSlot >= (int)neq.size()) return "";
+  size_t p = (size_t)poolSlot;
+  for (size_t s = 0; s < neq.size(); ++s) {
+    // a peer as wide as the pool is solved without an override
+    if (!loaded[s] || s == p || neq[s] >= neq[p]) continue;
+    if (flg[s] == flg[p] && carry[s] == carry[p]) continue;
+    char buf[512];
+    snprintf(buf, sizeof(buf),
+             "the '%s' model cannot be solved in the pool built from the '%s' model: "
+             "their linCmt() layouts differ (numLin/numLinSens/numLinCarry "
+             "%d/%d/%d against %d/%d/%d)",
+             name[s].c_str(), name[p].c_str(),
+             (flg[s] % 100) / 10, flg[s] / 100, carry[s],
+             (flg[p] % 100) / 10, flg[p] / 100, carry[p]);
+    return std::string(buf);
+  }
+  return "";
+}
+
+// Refuse a pool odeSwapLinCmtLayoutMsg() rejects, on the main thread (setup and
+// registration), before anything is solved in it.
+static void odeSwapCheckLinCmtLayout(const OdePoolPlan &p) {
+  std::vector<std::string> name((size_t)odeSlotN);
+  std::vector<int> neq((size_t)odeSlotN), loaded((size_t)odeSlotN),
+    flg((size_t)odeSlotN), carry((size_t)odeSlotN);
+  for (int s = 0; s < odeSlotN; ++s) {
+    const OdeModelReg &m = _odeReg[s];
+    name[(size_t)s] = m.name == NULL ? "?" : m.name;
+    neq[(size_t)s] = m.neq;
+    loaded[(size_t)s] = m.loaded ? 1 : 0;
+    flg[(size_t)s] = m.linCmtFlg;
+    carry[(size_t)s] = m.linCmtCarry;
+  }
+  std::string msg = odeSwapLinCmtLayoutMsg(name, neq, loaded, flg, carry, p.poolSlot);
+  if (!msg.empty()) Rcpp::stop(msg);
+}
+
 SEXP odeSwapPoolModelSEXP() {
   const OdePoolPlan &p = odeSwapPlan();
+  odeSwapCheckLinCmtLayout(p);
   return (p.poolSlot < 0) ? R_NilValue : odeSwapModelSEXP(p.poolSlot);
 }
 
@@ -1148,12 +1213,36 @@ RObject odeSwapEsNoteInstalled_(int slot) {
   return R_NilValue;
 }
 
+// odeSwapLinCmtLayoutMsg() on a hand-built registry, so a test can drive the
+// refusal without compiling a mismatched pair; NA when the pool is accepted.
+//[[Rcpp::export]]
+String odeSwapLinCmtLayoutFor_(CharacterVector name, IntegerVector neq,
+                               IntegerVector linCmtFlg, IntegerVector linCmtCarry,
+                               int poolSlot) {
+  size_t n = (size_t)neq.size();
+  if ((size_t)name.size() != n || (size_t)linCmtFlg.size() != n ||
+      (size_t)linCmtCarry.size() != n) {
+    Rcpp::stop("name, neq, linCmtFlg and linCmtCarry must have the same length");
+  }
+  std::vector<std::string> nm(n);
+  std::vector<int> nq(n), ld(n), fl(n), ca(n);
+  for (size_t i = 0; i < n; ++i) {
+    nm[i] = as<std::string>(name[(R_xlen_t)i]);
+    nq[i] = neq[(R_xlen_t)i];
+    ld[i] = 1;
+    fl[i] = linCmtFlg[(R_xlen_t)i];
+    ca[i] = linCmtCarry[(R_xlen_t)i];
+  }
+  std::string msg = odeSwapLinCmtLayoutMsg(nm, nq, ld, fl, ca, poolSlot);
+  return msg.empty() ? String(NA_STRING) : String(msg);
+}
+
 //[[Rcpp::export]]
 List odeSwapInfo_() {
   const OdePoolPlan &p = odeSwapPlan();
   CharacterVector nm(odeSlotN);
   IntegerVector neq(odeSlotN), nlhs(odeSlotN), npars(odeSlotN), deny(odeSlotN),
-    esActive(odeSlotN), ndiff(odeSlotN);
+    esActive(odeSlotN), ndiff(odeSlotN), linCmtFlg(odeSlotN), linCmtCarry(odeSlotN);
   LogicalVector loaded(odeSlotN), sizesPool(odeSlotN), parLayoutOk(odeSlotN),
     ndiffSet(odeSlotN);
   rx_solve *_rxl = getRxSolve_();
@@ -1169,13 +1258,16 @@ List odeSwapInfo_() {
     esActive[s] = _odeReg[s].esActive;
     ndiff[s] = _odeReg[s].ndiff;
     ndiffSet[s] = _odeReg[s].ndiffSet;
+    linCmtFlg[s] = _odeReg[s].linCmtFlg;
+    linCmtCarry[s] = _odeReg[s].linCmtCarry;
   }
   List models = List::create(_["slot"] = seq_len(odeSlotN) - 1, _["name"] = nm,
                              _["neq"] = neq, _["nlhs"] = nlhs, _["npars"] = npars,
                              _["loaded"] = loaded, _["sizesPool"] = sizesPool,
                              _["parLayoutOk"] = parLayoutOk,
                              _["deny"] = deny, _["esActive"] = esActive,
-                             _["ndiff"] = ndiff, _["ndiffSet"] = ndiffSet);
+                             _["ndiff"] = ndiff, _["ndiffSet"] = ndiffSet,
+                             _["linCmtFlg"] = linCmtFlg, _["linCmtCarry"] = linCmtCarry);
   models.attr("class") = "data.frame";
   models.attr("row.names") = IntegerVector::create(NA_INTEGER, -odeSlotN);
   // op->neq / op->nlhs are only meaningful once a solve pool exists.
