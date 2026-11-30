@@ -93,6 +93,39 @@
   max(1, min(nnodes, floor(maxNodes^(1 / nphi1))))
 }
 
+#' Prediction factor the saem kernel scales a proportional error by
+#'
+#' `handleF()` in `src/saem.cpp` takes a zero prediction as 1, so a
+#' proportional-only error keeps SD `bres` there instead of 0 (#1625).
+#'
+#' @param f predictions
+#' @return `abs(f)`, with exact zeros replaced by 1
+#' @noRd
+.saemPropFactor <- function(f) {
+  .fa <- abs(f)
+  .fa[.fa == 0] <- 1
+  .fa
+}
+
+#' Per-observation residual SD, as the saem kernel computes it
+#'
+#' An SD that is still exactly 0 (no residual error at all) is taken as 1, as
+#' `modeObsSd()` does.
+#'
+#' @param fsave untransformed predictions
+#' @param ares,bres per-observation residual parameters
+#' @param resW per-observation residual weights, or NULL
+#' @return residual SD, clamped to `[1e-200, 1e300]`
+#' @noRd
+.saemResidSd <- function(fsave, ares, bres, resW = NULL) {
+  g <- ares + bres * .saemPropFactor(fsave)
+  if (!is.null(resW)) {
+    g <- g * resW
+  }
+  g[g == 0] <- 1
+  pmin(pmax(g, 1.0e-200), 1.0e300)
+}
+
 ##' Log-likelihood using Gaussian Quadrature
 ##'
 ##' Estimate the log-likelihood using Gaussian Quadrature (multidimensional
@@ -220,14 +253,7 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
       }
       fsave <- as.vector(dopred(phi, saem.cfg$evt, .opt))
       f <- .Call(`_nlmixr2est_powerD`, fsave, lambda, as.integer(yj), as.double(low), as.double(hi))
-      g <- ares + bres * abs(fsave)
-      if (!is.null(saem.cfg$resW)) {
-        g <- g * saem.cfg$resW
-      }
-      # an exact-zero SD (proportional error at a zero prediction) is taken as 1,
-      # as the kernel (phi0NormalSSR) and FOCEi do; a floor would make it -Inf (#1625)
-      g[g == 0] <- 1
-      g[g < 1.0e-200] <- 1.0e-200
+      g <- .saemResidSd(fsave, ares, bres, saem.cfg$resW)
       .dyf <- -0.5 * ((yobs - f) / g)^2 - log(g)
       # user_function() writes 1e99 where the solve returned NaN.  On a normal row
       # that is a huge residual, but on an ll() row the prediction IS the
@@ -1070,10 +1096,7 @@ calc.COV <- function(fit0) {
   f0 <- f0s <- as.vector(dopred(hat.phi, saem.cfg$evt, saem.cfg$opt))
   f0 <- .Call(`_nlmixr2est_powerD`, f0, lambda, as.integer(yj), as.double(low), as.double(hi))
   DF <- (f1 - f0) / dphi[id, ]
-  g <- ares + bres * abs(f0s)
-  if (!is.null(saem.cfg$resW)) {
-    g <- g * saem.cfg$resW
-  }
+  g <- .saemResidSd(f0s, ares, bres, saem.cfg$resW)
   # An ll() endpoint has no mean to linearize and no residual variance -- dopred()
   # returns the log-density itself -- so those rows contribute the observed
   # information of their own log-likelihood instead (#871).
@@ -1145,7 +1168,7 @@ calc.COV <- function(fit0) {
   if (.anyLL && length(.resNames) > 0L) {
     .doVar <- FALSE
   }
-  .absF0 <- abs(f0s)
+  .absF0 <- .saemPropFactor(f0s)
   # a known residual weight multiplies both residual SD components
   .resW <- if (is.null(saem.cfg$resW)) rep(1, length(f0s)) else saem.cfg$resW
 

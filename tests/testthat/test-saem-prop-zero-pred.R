@@ -1,5 +1,5 @@
 nmTest({
-  test_that("saem quadrature -2LL is finite for prop() error at a zero prediction (#1625)", {
+  test_that("saem -2LL and FIM are finite for prop() error at a zero prediction (#1625)", {
     # a pre-dose observation has a prediction of exactly 0 at every eta, so a
     # proportional-only residual SD is 0 there
     .mod <- function() {
@@ -37,9 +37,11 @@ nmTest({
     .got <- suppressMessages(calc.2LL(.f$saem, nnodes.gq = 3, nsd.gq = 1.6, .f$phiM))
     expect_true(is.finite(.got))
     expect_true(is.finite(.f$objf))
+    # the linearized FIM's residual block was NaN at the zero-SD rows
+    expect_true(is.finite(.f$parFixedDf["prop.sd", "SE"]))
 
-    # the zero-prediction rows are scored with SD 1, whatever the eta: zeroing
-    # their DV removes exactly sum(DV^2) from the -2LL
+    # as in the kernel (handleF()), a zero prediction is taken as 1, so those rows
+    # have SD prop.sd whatever the eta: zeroing their DV removes sum((DV/sd)^2)
     .s <- .f$saem
     .cfg <- attr(.s, "saem.cfg")
     .evt <- .cfg$evt
@@ -50,6 +52,6 @@ nmTest({
     .cfg$y[.pre] <- 0
     attr(.s, "saem.cfg") <- .cfg
     .got0 <- suppressMessages(calc.2LL(.s, nnodes.gq = 3, nsd.gq = 1.6, .f$phiM))
-    expect_equal(.got - .got0, sum(.y0^2), tolerance = 1e-8)
+    expect_equal(.got - .got0, sum((.y0 / .s$resMat[1, 2])^2), tolerance = 1e-8)
   })
 })
