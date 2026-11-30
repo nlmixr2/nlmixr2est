@@ -224,6 +224,9 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
       if (!is.null(saem.cfg$resW)) {
         g <- g * saem.cfg$resW
       }
+      # an exact-zero SD (proportional error at a zero prediction) is taken as 1,
+      # as the kernel (phi0NormalSSR) and FOCEi do; a floor would make it -Inf (#1625)
+      g[g == 0] <- 1
       g[g < 1.0e-200] <- 1.0e-200
       .dyf <- -0.5 * ((yobs - f) / g)^2 - log(g)
       # user_function() writes 1e99 where the solve returned NaN.  On a normal row
