@@ -5754,11 +5754,11 @@ public:
       // above; nothing is recorded to par_hist and no printing happens.
       if (saCovStopIter > 0) break;
     }//kiter
-    if (autoStopIter > 0) autoStopTrim();
-    if (saCovStopIter > 0) saCovStopTrim();
     if (nSaCov > 0) {
       saCovTime = std::chrono::duration<double>(std::chrono::steady_clock::now() - saCovT0).count();
     }
+    if (autoStopIter > 0) autoStopTrim();
+    if (saCovStopIter > 0) saCovStopTrim();
     // restore the converged estimate after the SA covariance phase (the reported fit
     // must be the converged value, not a cov-phase iterate)
     if (nSaCov > 0) {

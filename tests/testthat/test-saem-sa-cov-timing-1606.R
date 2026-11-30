@@ -1,21 +1,44 @@
 nmTest({
-  test_that(".nlmixrSplitTiming books time under its own stage, out of the enclosing one", {
+  .newTimingEnv <- function() {
     .e <- new.env(parent = emptyenv())
     assign("time", data.frame(setup = 0, row.names = "elapsed"), envir = .e)
-    nlmixrWithTiming("outer", .nlmixrSplitTiming("inner", 5), envir = .e)
-    expect_equal(.e$time$inner, 5)
+    .e
+  }
+
+  test_that(".nlmixrSplitTiming books time under its own stage, out of the enclosing one", {
+    .e <- .newTimingEnv()
+    nlmixrWithTiming("outer", .nlmixrSplitTiming("inner", 5, envir = .e), envir = .e)
+    expect_equal(.e$time$inner, 5, tolerance = 0.01)
     # the outer stage ran for far less than 5 s, so it nets out negative
     expect_lt(.e$time$outer, 0)
-    nlmixrWithTiming("outer2", .nlmixrSplitTiming("inner2", NA_real_), envir = .e)
+    nlmixrWithTiming("outer2", .nlmixrSplitTiming("inner2", NA_real_, envir = .e), envir = .e)
     expect_false("inner2" %in% names(.e$time))
+  })
+
+  test_that("a stage nested two deep is excluded from its parent only, not its grandparent", {
+    .e <- .newTimingEnv()
+    nlmixrWithTiming(
+      "a",
+      nlmixrWithTiming("b", .nlmixrSplitTiming("c", 5, envir = .e), envir = .e),
+      envir = .e
+    )
+    expect_equal(.e$time$c, 5, tolerance = 0.01)
+    expect_lt(.e$time$b, 0)
+    # "a" excludes b's elapsed time (which already holds c), not c a second time
+    expect_gt(.e$time$a, -1)
   })
 
   test_that("saem covMethod='sa' reports its covariance phase as covariance (#1606)", {
     skip_on_cran()
     one.cmt <- function() {
       ini({
-        tka <- 0.45; tcl <- 1; tv <- 3.45; add.sd <- 0.7
-        eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
       })
       model({
         ka <- exp(tka + eta.ka)
@@ -24,22 +47,30 @@ nmTest({
         linCmt() ~ add(add.sd)
       })
     }
-    ctl <- function(cov) {
-      saemControl(
-        nBurn = 20,
-        nEm = 20,
-        print = 0,
-        seed = 1L,
-        covMethod = cov,
-        nSaCov = 200,
-        saCovAutoStop = FALSE,
-        calcTables = FALSE
+    .fit <- function(cov, saCovAutoStop = FALSE) {
+      .nlmixr(
+        one.cmt,
+        theo_sd,
+        est = "saem",
+        control = saemControl(
+          nBurn = 20,
+          nEm = 20,
+          print = 0,
+          seed = 1L,
+          covMethod = cov,
+          nSaCov = 200,
+          saCovAutoStop = saCovAutoStop,
+          calcTables = FALSE
+        )
       )
     }
-    .sa <- .nlmixr(one.cmt, theo_sd, est = "saem", control = ctl("sa"))
-    expect_equal(.sa$covMethod, "sa")
-    expect_true(all(c("saem", "covariance") %in% names(.sa$time)))
-    expect_gt(.sa$time$covariance, 0)
-    expect_gt(.sa$time$saem, 0)
+    for (.sa in list(.fit("sa"), .fit("sa", saCovAutoStop = TRUE))) {
+      expect_equal(.sa$covMethod, "sa")
+      # the kernel timed its covariance phase and it was booked as covariance
+      expect_gt(.sa$saem$saCovTime, 0)
+      expect_gte(.sa$time$covariance, .sa$saem$saCovTime)
+      expect_gt(.sa$time$saem, 0)
+    }
+    expect_equal(.fit("")$saem$saCovTime, 0)
   })
 })
