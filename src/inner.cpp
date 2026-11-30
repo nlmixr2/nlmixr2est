@@ -20105,6 +20105,19 @@ static bool etaPolishStep(const arma::vec &S, const arma::mat &H, bool one, doub
   return true;
 }
 
+// Judge subject i's polish iterate: TRUE when it improved |S| and still needs a step.
+static bool etaPolishJudge(double sMax, int it, int maxit, double convTol, double &bestS,
+                           double lastLam2, const arma::mat &etaOut, arma::mat &bestEta,
+                           int i) {
+  if (!(sMax < bestS)) return false;   // failed or not improved: keep the best
+  // a step that contracts |S| less than Newton (4x) from inside the mode's convTol
+  // decrement band has reached the solve's noise floor: further steps only cost solves.
+  // Outside that band a slow contraction is still converging (as in foceEbeNewton).
+  const bool atFloor = it > 0 && sMax > 0.25 * bestS && lastLam2 <= convTol;
+  bestS = sMax; bestEta.row(i) = etaOut.row(i);
+  return !(sMax < convTol || it == maxit || atFloor);
+}
+
 // Eta-mode polish (#1496): FOCEI and AGQ (the FOCEI inner mode) and ll() (the Laplace mode).
 // The inner optimizer stops at its own tolerance, so its EBEs are only near the root of the
 // inner score S.  Exact Newton on S puts them at the mode to convTol (G.ebeTol) or to the
@@ -20147,16 +20160,10 @@ static void etaModePolish(const FoceiGradPooledSetup &G, const std::vector<doubl
       if (etaPolishScore(G, Oi, i, Es[(size_t)i], etaOut.row(i).t(), neta, isLL, hasCens,
                          hasLimit, S, H))
         sMax = arma::abs(S).max();
-      if (!(sMax < bestS[(size_t)i])) {          // failed or not improved: keep the best
+      if (!etaPolishJudge(sMax, it, maxit, convTol, bestS[(size_t)i], lastLam2[(size_t)i],
+                          etaOut, bestEta, i)) {
         etaOut.row(i) = bestEta.row(i); active[(size_t)i] = 0; continue;
       }
-      // a step that contracts |S| less than Newton (4x) from inside the mode's convTol
-      // decrement band has reached the solve's noise floor: further steps only cost solves.
-      // Outside that band a slow contraction is still converging (as in foceEbeNewton).
-      const bool atFloor = it > 0 && sMax > 0.25 * bestS[(size_t)i] &&
-        lastLam2[(size_t)i] <= convTol;
-      bestS[(size_t)i] = sMax; bestEta.row(i) = etaOut.row(i);
-      if (sMax < convTol || it == maxit || atFloor) { active[(size_t)i] = 0; continue; }
       Sv[(size_t)i] = S; Hv[(size_t)i] = H; any = true;
     }
     if (!any) break;
