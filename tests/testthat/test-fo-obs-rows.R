@@ -39,21 +39,24 @@ nmTest({
     ))
   }
   # the objective of one type at the initial estimates, set up as
-  # setOfv(fit, type) sets it up: no outer steps, and for FO no inner ones
+  # setOfv(fit, type) sets it up: no outer steps, and for FO no inner ones.
+  # FOI is FO with interaction; its objective row is also "FO".
   .foRowsOfv <- function(model, data, type) {
+    .fo <- type %in% c("FO", "FOI")
+    .row <- if (.fo) "FO" else type
     .ctl <- foceiControl(
       print = 0L,
       maxOuterIterations = 0L,
-      maxInnerIterations = if (type == "FO") 0L else 1000L,
-      fo = type == "FO",
-      interaction = type == "FOCEi",
+      maxInnerIterations = if (.fo) 0L else 1000L,
+      fo = .fo,
+      interaction = type %in% c("FOCEi", "FOI"),
       covMethod = "",
       calcTables = FALSE,
       rxControl = .foRowsRx()
     )
     .fit <- .nlmixr(model, data, "focei", control = .ctl)
-    expect_equal(rownames(.fit$objDf)[1], type)
-    .fit$objDf[type, "OBJF"]
+    expect_equal(rownames(.fit$objDf)[1], .row)
+    .fit$objDf[.row, "OBJF"]
   }
   # sigdig = 6 so that two fits of the same problem end within the optimizer's
   # tolerance of each other (at the default 3 they differ by about 1e-3 in the
@@ -69,7 +72,7 @@ nmTest({
     expect_lt(max(abs(.a$cov - .b$cov)) / max(abs(.b$cov)), 1e-2)
   }
 
-  test_that("rxode2's hidden evid 9 start record leaves FO, FOCE and FOCEi unchanged", {
+  test_that("rxode2's hidden evid 9 start record leaves FO, FOI, FOCE and FOCEi unchanged", {
     skip_on_cran()
     .d <- nlmixr2data::theo_sd
     .late <- .d
@@ -81,18 +84,18 @@ nmTest({
     expect_equal(sum(rxode2::etTrans(.d, rxode2::rxode2(.m)$foceiModel$inner)$EVID == 9L), 0L)
     # FOCE and FOCEi only sum over these rows, where a zero row adds nothing;
     # they are compared too so that stays true
-    for (.type in c("FO", "FOCE", "FOCEi")) {
+    for (.type in c("FO", "FOI", "FOCE", "FOCEi")) {
       expect_lt(abs(.foRowsOfv(.m, .late, .type) - .foRowsOfv(.m, .d, .type)), 1e-7)
     }
     .foRowsExpectSameFit(.foRowsFit(.m, .late), .foRowsFit(.m, .d))
   })
 
-  test_that("an mtime() record leaves FO, FOCE and FOCEi unchanged", {
+  test_that("an mtime() record leaves FO, FOI, FOCE and FOCEi unchanged", {
     skip_on_cran()
     .d <- nlmixr2data::theo_sd
     .mt <- .foRowsMod(TRUE)
     .lit <- .foRowsMod(FALSE)
-    for (.type in c("FO", "FOCE", "FOCEi")) {
+    for (.type in c("FO", "FOI", "FOCE", "FOCEi")) {
       expect_lt(abs(.foRowsOfv(.mt, .d, .type) - .foRowsOfv(.lit, .d, .type)), 1e-7)
     }
     .foRowsExpectSameFit(.foRowsFit(.mt, .d), .foRowsFit(.lit, .d))
