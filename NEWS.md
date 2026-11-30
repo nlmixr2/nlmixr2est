@@ -418,6 +418,19 @@
 
 ## Bug fixes
 
+- `est = "nlm"` with a covariate on a `linCmt()` parameter, under the default
+  theta sensitivity carry (`linCmtSensCarry = "auto"`), crashed R ("stack
+  smashing detected", then a segfault) on more than one core, and stopped
+  with "not enough memory for lsoda context" on one.  Its pred-only model
+  lacked the carry states of the gradient model whose solve pool it shares,
+  so rxode2 counted a negative number of ODE states for it.  The pred-only
+  model now runs the carry too, which leaves its predictions the same to
+  rounding.  focei's finite-difference model had the same gap, reached with
+  `foceiControl(eventSens = "fd")` and an eta in a dosing expression such as
+  `alag()`, and is fixed the same way.  A shared solve pool now refuses, with
+  an error naming both models, a model whose `linCmt()` layout differs from
+  the pool's.  nlmixr2est 7.2.1 has the same code.
+
 - A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
   stops with an error at the start.  The estimation routines solve through
   `rxSolve_()`, which does not convert an ODE model to `matExp()` form, so

@@ -214,3 +214,49 @@
   }
   paste(c(.l, .rxFoceiLinCmtCarryFinal(.cx, pairs, w, dfe)), collapse = "\n")
 }
+
+#' The carry block of emitted sensitivity lines
+#'
+#' A carry emission (`.rxFoceiLinCmtCarryEmit()`, `.rxCarryThetaEmit()`) is
+#' the carry block followed by the one `dfe=` line it feeds; any other entry is
+#' that line alone.
+#'
+#' @param lines emitted lines, one entry per sensitivity
+#' @param carried logical, `TRUE` for the entries emitted by the carry
+#' @return the carry block lines, `character(0)` when nothing is carried
+#' @noRd
+.rxCarryBlockLines <- function(lines, carried) {
+  .l <- strsplit(lines[carried], "\n", fixed = TRUE)
+  as.character(unlist(lapply(.l, utils::head, n = -1L)))
+}
+
+#' A pred-only model with the linCmt() carry states of its sensitivity model
+#'
+#' rxode2 takes the linCmt() state layout from the model a shared solve pool
+#' is built from, so a pred-only model solved in the sensitivity model's pool
+#' has to carry the same carry states (`odeSwapCheckLinCmtLayout()` in
+#' odeSwap.cpp refuses a pool where it does not).  The block goes after the
+#' model's last assignment, so the lhs already there keep their positions, and
+#' ahead of the trailing endpoint `cmt()`/`dvid()` declarations.  It is spliced
+#' into the optimized text, as `rxOptExpr()` would drop it: nothing in a
+#' pred-only model reads it.
+#'
+#' @param txt pred-only model text
+#' @param copies the carry's covariate copy lines
+#'   (`attr(pairs, "carryCovInterval")$copies`)
+#' @param block carry block from `.rxCarryBlockLines()`
+#' @return `txt` with the copies and the block spliced in, unchanged when the
+#'   block is empty
+#' @noRd
+.rxCarryAddPredBlock <- function(txt, copies, block) {
+  if (length(block) == 0L) {
+    return(txt)
+  }
+  .lines <- unlist(strsplit(paste(txt, collapse = "\n"), "\n", fixed = TRUE))
+  .tail <- !nzchar(trimws(.lines)) | grepl("^[ \t]*(cmt|dvid)[ \t]*\\(", .lines)
+  .i <- length(.lines)
+  while (.i > 0L && .tail[.i]) {
+    .i <- .i - 1L
+  }
+  paste(c(.lines[seq_len(.i)], copies, block, .lines[-seq_len(.i)]), collapse = "\n")
+}

@@ -877,6 +877,11 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
   if (.zero$all) {
     stop("none of the predictions depend on 'THETA'", call. = FALSE)
   }
+  # the pred-only model runs the carry block too (.rxCarryAddPredBlock())
+  .s$..linCmtCarryBlock <- .rxCarryBlockLines(
+    .ret,
+    sub("^.*_BY_(THETA_[0-9]+)___$", "\\1_", .grd[, "dfe"]) %in% .carry$pairs$eta
+  )
   if (.zero$any) {
     warning("some of the predictions do not depend on 'THETA'", call. = FALSE)
   }
@@ -1046,6 +1051,11 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
   # mtime() lines go in AFTER the optimization, which cannot parse them (#919)
   assign(paste0("..", type, "S"), .addMtimeLines(.grad, .s), envir = .s)
   .s$..pred.nolhs <- .addMtimeLines(.s$..pred.nolhs, .s)
+  .s$..pred.nolhs <- .rxCarryAddPredBlock(
+    .s$..pred.nolhs,
+    attr(.s$..linCmtCarryThetaPairs, "carryCovInterval")$copies,
+    .s$..linCmtCarryBlock
+  )
 }
 
 #' @export

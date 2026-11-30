@@ -2746,6 +2746,11 @@ rxUiGet.foceiHdEta <- function(x, ...) {
   if (.zero$any) {
     warning("some of the predictions do not depend on 'ETA'", call. = FALSE)
   }
+  # the finite-difference model runs the carry block too (.rxCarryAddPredBlock())
+  .s$..linCmtCarryBlock <- .rxCarryBlockLines(
+    .ret,
+    sub("^.*_BY_(ETA_[0-9]+)___$", "\\1_", .grd[, "dfe"]) %in% .carryPairs$eta
+  )
   if (!is.null(.arCorr)) {
     # .arCorr is a plain vector computed before the apply; appending it needs no
     # poisoned $/[[ read.
@@ -3771,6 +3776,11 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
         s$..pred.nolhs
       ),
       collapse = "\n"
+    )
+    s$..pred.nolhs <- .rxCarryAddPredBlock(
+      s$..pred.nolhs,
+      attr(s$..linCmtCarryPairs, "carryCovInterval")$copies,
+      s$..linCmtCarryBlock
     )
     pred.opt <- s$..pred.nolhs
   }
