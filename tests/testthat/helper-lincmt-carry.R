@@ -301,3 +301,31 @@
   .s <- suppressWarnings(rxode2::rxSolve(.m, .ev, returnType = "data.frame"))
   isTRUE(all.equal(.s$r0[.s$time == 3], .s$r0[.s$time == 1]))
 }
+
+# What is missing from the theta carry's emission in a generated model's text,
+# as a character vector that is empty when nothing is: its advance call, which
+# changes the kernel's state so rxOptExpr() never shares it, and the
+# concentration the carry composes with, a linCmtB() call assigned directly or
+# through the alias rxOptExpr() gives a shared read-only call.
+.carryThetaEmissionProblems <- function(txt) {
+  l <- strsplit(txt, "\n", fixed = TRUE)[[1]]
+  ret <- character(0)
+  if (!any(grepl("^rx_lcCarryAdv_~linCmtB\\(", l))) {
+    ret <- c(ret, "no rx_lcCarryAdv_~linCmtB() line")
+  }
+  conc <- sub("^rx_lcConc_~", "", grep("^rx_lcConc_~", l, value = TRUE))
+  if (length(conc) != 1L) {
+    return(c(ret, sprintf("%d rx_lcConc_ lines", length(conc))))
+  }
+  if (!grepl("^linCmtB\\(", conc)) {
+    alias <- conc
+    conc <- sub(paste0("^", alias, "~"), "", grep(paste0("^", alias, "~"), l, value = TRUE))
+    if (length(conc) != 1L) {
+      return(c(ret, sprintf("%d definitions of rx_lcConc_'s alias %s", length(conc), alias)))
+    }
+  }
+  if (!grepl("^linCmtB\\(", conc)) {
+    ret <- c(ret, paste0("rx_lcConc_ is not a linCmtB() call: ", conc))
+  }
+  ret
+}
