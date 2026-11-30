@@ -47,6 +47,8 @@
 
 ## New features
 
+- `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
+  in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `est = "its"` (`itsControl()`) adds the iterative two-stage method: each
   iteration takes every subject's MAP etas and conditional covariance from
   the FOCEi inner problem, then updates the mu-referenced thetas and Omega in

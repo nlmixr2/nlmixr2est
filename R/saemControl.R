@@ -67,7 +67,7 @@
 #'     numbers of transitions of the three different kernels used in
 #'     the Hasting-Metropolis algorithm.  The default value is \code{c(2,2,2)},
 #'     representing 40 for each transition initially (each value is
-#'     multiplied by 20).  When unset, a residual error model that depends on
+#'     multiplied by `nuFirst`).  When unset, a residual error model that depends on
 #'     an eta uses \code{c(4,4,4)}, since its chains mix more slowly.
 #'
 #'     The first value represents the initial number of multi-variate
@@ -78,6 +78,10 @@
 #'
 #'     The third value represents the number of bootstrap/reshuffling or
 #'     uni-dimensional random samples are taken.
+#'
+#' @param nuFirst Multiplier of every kernel's transitions (`nu`, and
+#'     `nu1B`) in the first iteration only; default `20`.  Lowering it
+#'     shortens the first iteration, which costs about `nuFirst` ordinary ones.
 #'
 #' @param nu1B Sweeps per iteration of NONMEM's proposal kernel mode 1B
 #'     (`ISAMPLE_M1B`), run after the first kernel: independence proposals
@@ -535,6 +539,7 @@ saemControl <- function(
   maxTime = NULL,
   nmc = 3,
   nu = c(2, 2, 2),
+  nuFirst = 20L,
   nu1B = 0L,
   nb1B = 10L,
   kappa1B = 1,
@@ -669,6 +674,7 @@ saemControl <- function(
   checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
   checkmate::assertIntegerish(nmc, any.missing = FALSE, len = 1, lower = 1)
   checkmate::assertIntegerish(nu, any.missing = FALSE, len = 3, lower = 1)
+  checkmate::assertIntegerish(nuFirst, any.missing = FALSE, len = 1, lower = 1)
   checkmate::assertIntegerish(nu1B, any.missing = FALSE, len = 1, lower = 0)
   checkmate::assertIntegerish(nb1B, any.missing = FALSE, len = 1, lower = 2)
   checkmate::assertNumber(kappa1B, lower = 0.5, upper = 1)
@@ -914,6 +920,7 @@ saemControl <- function(
     phi1ThetaEvery = as.integer(phi1ThetaEvery),
     phi1Hessian = isTRUE(phi1Hessian),
     residWarmStart = residWarmStart,
+    nuFirst = as.integer(nuFirst),
     nu1B = as.integer(nu1B),
     nb1B = as.integer(nb1B),
     kappa1B = kappa1B,
