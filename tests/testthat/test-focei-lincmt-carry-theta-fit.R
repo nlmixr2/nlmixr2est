@@ -104,7 +104,19 @@ test_that("theta-side carry through a real est='nlm' fit (#1003)", {
     envir = u
   )
   e <- suppressMessages(u$nlmEnv)
-  expect_true(any(grepl("rx_lcConc_~linCmtB", strsplit(e$..nlmS, "\n")[[1]])))
+  l <- strsplit(e$..nlmS, "\n")[[1]]
+  # the carry's advance call changes the kernel's state, so rxOptExpr() never
+  # shares it
+  expect_true(any(grepl("^rx_lcCarryAdv_~linCmtB\\(", l)))
+  # the concentration the carry composes with is a linCmtB() call, assigned
+  # directly or through the alias rxOptExpr() gives a shared read-only call
+  conc <- sub("^rx_lcConc_~", "", grep("^rx_lcConc_~", l, value = TRUE))
+  expect_length(conc, 1L)
+  if (!grepl("^linCmtB\\(", conc)) {
+    conc <- sub(paste0("^", conc, "~"), "", grep(paste0("^", conc, "~"), l, value = TRUE))
+    expect_length(conc, 1L)
+  }
+  expect_true(grepl("^linCmtB\\(", conc))
 
   # score exactness at the initial estimates, where the score is far from 0
   # (at the optimum it is 0 and a relative error means nothing): the carried
