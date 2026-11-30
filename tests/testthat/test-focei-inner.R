@@ -290,21 +290,24 @@ nmTest({
       Cp <- center / 8
     })
     .obs <- c(0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24)
-    .d <- do.call(rbind, lapply(1:6, function(i) {
-      .ev <- rxode2::et(amt = 100, cmt = "depot") |>
-        rxode2::et(amt = 50, cmt = "GB") |>
-        rxode2::et(.obs)
-      .p <- c(eKa = 0.2 * sin(i), emt = 0.25 * cos(1.7 * i))
-      .s <- rxode2::rxSolve(.sim, .p, .ev, returnType = "data.frame")
-      data.frame(
-        ID = i,
-        TIME = c(0, 0, .obs),
-        EVID = c(1, 1, rep(0, length(.obs))),
-        AMT = c(100, 50, rep(0, length(.obs))),
-        CMT = c("depot", "GB", rep("center", length(.obs))),
-        DV = c(NA, NA, .s$Cp * (1 + 0.1 * sin(seq_along(.obs) * i)))
-      )
-    }))
+    .d <- do.call(
+      rbind,
+      lapply(1:6, function(i) {
+        .ev <- rxode2::et(amt = 100, cmt = "depot") |>
+          rxode2::et(amt = 50, cmt = "GB") |>
+          rxode2::et(.obs)
+        .p <- c(eKa = 0.2 * sin(i), emt = 0.25 * cos(1.7 * i))
+        .s <- rxode2::rxSolve(.sim, .p, .ev, returnType = "data.frame")
+        data.frame(
+          ID = i,
+          TIME = c(0, 0, .obs),
+          EVID = c(1, 1, rep(0, length(.obs))),
+          AMT = c(100, 50, rep(0, length(.obs))),
+          CMT = c("depot", "GB", rep("center", length(.obs))),
+          DV = c(NA, NA, .s$Cp * (1 + 0.1 * sin(seq_along(.obs) * i)))
+        )
+      })
+    )
     .f <- .nlmixr(ehc, .d, est = "focei", control = list(print = 0))
     expect_true(is.finite(.f$objf))
     if (.rxSHasTimeSwitch()) {
