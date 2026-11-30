@@ -7300,9 +7300,12 @@ static void seedLayoutPush(uint64_t first, uint64_t n, std::vector<double> &out)
 static void seedLayoutPushBlock(const saemSeedLayout &L, int kiter, int comp, int block,
                                 std::vector<double> &out) {
   const uint64_t f = kiter == 0 ? L.nuFirst : 1u;
-  for (int m = 1; m <= 3; ++m) {
+  // the mass kernel (method 4) runs after kernel 1, phi1 block only
+  const int order[4] = {1, 4, 2, 3};
+  for (int m : order) {
     const int nk1 = m == 3 ? (int)L.nphi[block] : 1;
-    for (uint64_t u = 0; u < f * L.nu[m - 1]; ++u) {
+    const uint64_t nu = m == 4 ? (block == 0 ? L.nuMass : 0u) : L.nu[m - 1];
+    for (uint64_t u = 0; u < f * nu; ++u) {
       for (int k1 = 0; k1 < nk1; ++k1) {
         seedLayoutPush(L.step(kiter, comp, block, m, (int)u, k1), L.nM, out);
       }
@@ -7323,10 +7326,11 @@ static void seedLayoutPushCens(const saemSeedLayout &L, int kiter, std::vector<d
 //[[Rcpp::export]]
 Rcpp::NumericVector saemSeedLayoutTest_(Rcpp::IntegerVector nu, int nphi1, int nphi0,
                                         int nMix, int nM, int nmc, int ntotal,
-                                        int niter, int nuFirst) {
+                                        int niter, int nuFirst, int nuMass) {
   saemSeedLayout L;
   for (int j = 0; j < 3; ++j) L.nu[j] = (uint64_t)nu[j];
   L.nuFirst = (uint64_t)nuFirst;
+  L.nuMass = (uint64_t)nuMass;
   L.nphi[0] = (uint64_t)nphi1;
   L.nphi[1] = (uint64_t)nphi0;
   L.nComp = (uint64_t)std::max(nMix, 1);

@@ -54,5 +54,10 @@ nmTest({
     .b <- .one(c(5L, 5L, 5L), 1L)
     expect_equal(fixef(.a), fixef(.b))
     expect_false(isTRUE(all.equal(fixef(.a), fixef(.one(c(1L, 1L, 1L), 4L)))))
+    # a second iteration takes nu steps, unscaled, so the two then part
+    .two <- function(nu, nuFirst) {
+      .fit(nBurn = 2, nEm = 0, nu = nu, nuFirst = nuFirst)
+    }
+    expect_false(isTRUE(all.equal(fixef(.two(c(1L, 1L, 1L), 5L)), fixef(.two(c(5L, 5L, 5L), 1L)))))
   })
 })

@@ -143,24 +143,26 @@ nmTest({
     # (nphi1, nphi0, nMix, nM, nmc, ntotal): no mixture, and a 3-component
     # mixture with no phi0 block
     for (.a in list(c(3L, 2L, 1L, 4L, 2L, 5L), c(2L, 0L, 3L, 6L, 3L, 4L))) {
-      for (.nuFirst in c(20L, 1L, 5L)) {
-        .s <- saemSeedLayoutTest_(c(2L, 2L, 2L), .a[1], .a[2], .a[3], .a[4], .a[5], .a[6], 4L, .nuFirst)
-        # in draw order every seed is the next one: distinct, dense, in order
-        expect_equal(.s, seq(0, length(.s) - 1))
-        # an iteration's seeds do not depend on how many iterations run
-        .s2 <- saemSeedLayoutTest_(c(2L, 2L, 2L), .a[1], .a[2], .a[3], .a[4], .a[5], .a[6], 2L, .nuFirst)
-        expect_equal(.s[seq_along(.s2)], .s2)
+      .lay <- function(niter, nuFirst, nuMass = 0L) {
+        saemSeedLayoutTest_(c(2L, 2L, 2L), .a[1], .a[2], .a[3], .a[4], .a[5], .a[6], niter, nuFirst, nuMass)
       }
-      # nuFirst scales only the first iteration's MCMC steps
-      .n1 <- length(saemSeedLayoutTest_(c(2L, 2L, 2L), .a[1], .a[2], .a[3], .a[4], .a[5], .a[6], 1L, 1L))
-      .n2 <- length(saemSeedLayoutTest_(c(2L, 2L, 2L), .a[1], .a[2], .a[3], .a[4], .a[5], .a[6], 2L, 1L))
-      .cens <- .a[3] * .a[5] * .a[6]
-      .step <- .n1 - .cens
-      expect_equal(.n2, 2 * .n1)
-      expect_equal(
-        length(saemSeedLayoutTest_(c(2L, 2L, 2L), .a[1], .a[2], .a[3], .a[4], .a[5], .a[6], 2L, 7L)),
-        8 * .step + 2 * .cens
-      )
+      # the mass kernel runs only without a mixture
+      for (.nuMass in if (.a[3] == 1L) c(0L, 2L) else 0L) {
+        for (.nuFirst in c(20L, 1L, 5L)) {
+          .s <- .lay(4L, .nuFirst, .nuMass)
+          # in draw order every seed is the next one: distinct, dense, in order
+          expect_equal(.s, seq(0, length(.s) - 1))
+          # an iteration's seeds do not depend on how many iterations run
+          .s2 <- .lay(2L, .nuFirst, .nuMass)
+          expect_equal(.s[seq_along(.s2)], .s2)
+        }
+        # nuFirst scales only the first iteration's MCMC steps
+        .n1 <- length(.lay(1L, 1L, .nuMass))
+        .cens <- .a[3] * .a[5] * .a[6]
+        .step <- .n1 - .cens
+        expect_equal(length(.lay(2L, 1L, .nuMass)), 2 * .n1)
+        expect_equal(length(.lay(2L, 7L, .nuMass)), 8 * .step + 2 * .cens)
+      }
     }
   })
 })
