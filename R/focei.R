@@ -7400,7 +7400,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       # observation from a normally-distributed one; omegaShareSubpop tells
       # calc.2LL() which etas a mixture component owns; evt is the event matrix
       # the kernel solved with, which the fit's own model cannot rebuild for an
-      # IOV fit (the occasion column is a covariate of the rewritten model only)
+      # IOV fit (the occasion column is a covariate of the rewritten model only);
+      # addProp/propT give calc.2LL() the kernel's residual SD form
       for (.v in c(
         "i1",
         "i0",
@@ -7424,7 +7425,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
         "saemMstep",
         "residLogW",
         "resW",
-        "propZero"
+        "propZero",
+        "addProp",
+        "propT"
       )) {
         .saemCfg2[[.v]] <- .saemCfg[[.v]]
       }

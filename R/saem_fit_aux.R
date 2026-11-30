@@ -120,18 +120,29 @@
 
 #' Per-observation residual SD, as the saem kernel computes it
 #'
-#' A zero SD is taken as 1; with `propZero = 0` a tiny one is also floored at
+#' Mirrors `modeObsSd()`/`saemFormG()`: `propT()` scales by the transformed
+#' prediction, `pow()` raises it to `cres`, combined2 adds in quadrature, and a
+#' zero SD is taken as 1; with `propZero = 0` a tiny one is also floored at
 #' `sqrt(.foceiRFloor)`, as FOCEi floors the variance (#1625).
 #'
 #' @param fsave untransformed predictions
 #' @param ares,bres per-observation residual parameters
 #' @param resW per-observation residual weights, or NULL
+#' @param f transformed predictions (used where `propT` is 1)
+#' @param cres per-observation `pow()` exponents
+#' @param addProp per-observation combined form, 1 (`a+b*f`) or 2 (in quadrature)
+#' @param propT per-observation 1 when the error scales the transformed prediction
 #' @param propZero the kernel's zero-prediction rule, see `.saemPropZero()`
 #' @return residual SD, clamped to `[1e-200, 1e300]`; attribute `"zero"` marks
 #'   the rows whose SD was replaced, so their variance has no parameter in it
 #' @noRd
-.saemResidSd <- function(fsave, ares, bres, resW = NULL, propZero = 0L) {
-  g <- ares + bres * .saemPropFactor(fsave, propZero)
+.saemResidSd <- function(fsave, ares, bres, resW = NULL, f = fsave, cres = 1, addProp = 1, propT = 0L,
+                         propZero = 0L) {
+  # ifelse() returns the length of its test, so recycle the scalars first
+  .n <- length(fsave)
+  .fa <- .saemPropFactor(ifelse(rep_len(propT, .n) == 1, f, fsave), propZero)
+  .fac <- .fa^cres
+  g <- ifelse(rep_len(addProp, .n) == 1, ares + bres * .fac, sqrt(ares^2 + bres^2 * .fac^2))
   if (!is.null(resW)) {
     g <- g * resW
   }
@@ -176,6 +187,7 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
   transMat <- fit$transMat
   ares <- resMat[, 1]
   bres <- resMat[, 2]
+  cres <- resMat[, 3]
   lambda <- transMat[, 1]
   yj <- transMat[, 2]
   low <- transMat[, 3]
@@ -189,6 +201,10 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
   ix_endpnt <- saem.cfg$ix_endpnt[1:ntotal] + 1
   ares <- ares[ix_endpnt]
   bres <- bres[ix_endpnt]
+  cres <- cres[ix_endpnt]
+  # a fit saved before addProp/propT were kept is scored as before: combined1
+  addProp <- if (is.null(saem.cfg$addProp)) 1 else saem.cfg$addProp[ix_endpnt]
+  propT <- if (is.null(saem.cfg$propT)) 0L else saem.cfg$propT[ix_endpnt]
   lambda <- lambda[ix_endpnt]
   yj <- yj[ix_endpnt]
   low <- low[ix_endpnt]
@@ -274,7 +290,7 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
       }
       fsave <- as.vector(dopred(phi, saem.cfg$evt, .opt))
       f <- .Call(`_nlmixr2est_powerD`, fsave, lambda, as.integer(yj), as.double(low), as.double(hi))
-      g <- .saemResidSd(fsave, ares, bres, saem.cfg$resW, .propZero)
+      g <- .saemResidSd(fsave, ares, bres, saem.cfg$resW, f, cres, addProp, propT, .propZero)
       .dyf <- -0.5 * ((yobs - f) / g)^2 - log(g)
       # user_function() writes 1e99 where the solve returned NaN.  On a normal row
       # that is a huge residual, but on an ll() row the prediction IS the
@@ -1118,7 +1134,7 @@ calc.COV <- function(fit0) {
   f0 <- .Call(`_nlmixr2est_powerD`, f0, lambda, as.integer(yj), as.double(low), as.double(hi))
   DF <- (f1 - f0) / dphi[id, ]
   .propZero <- .saemPropZero(saem.cfg)
-  g <- .saemResidSd(f0s, ares, bres, saem.cfg$resW, .propZero)
+  g <- .saemResidSd(f0s, ares, bres, saem.cfg$resW, propZero = .propZero)
   # An ll() endpoint has no mean to linearize and no residual variance -- dopred()
   # returns the log-density itself -- so those rows contribute the observed
   # information of their own log-likelihood instead (#871).
