@@ -426,8 +426,10 @@
   singular, so the objective depended on how the singular matrix was
   regularized.  For `theo_sd` with every time shifted by 1 h, the FO
   objective at the same parameters was 333.6 instead of 155.6, and the fit
-  ended elsewhere.  FOCE and FOCEi were not affected.  nlmixr2est 7.2.1 has
-  the same code.
+  ended elsewhere.  FOCE and FOCEi were not affected.  With no observations
+  in the data at all, FO stopped with "index out of bounds", or returned a
+  wrong value when a hidden start record or an `mtime()` record was present;
+  it now gives 0, as FOCEi does.  nlmixr2est 7.2.1 has the same code.
 
 - A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
   stops with an error at the start.  The estimation routines solve through
