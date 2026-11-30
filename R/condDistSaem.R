@@ -86,7 +86,7 @@
   } else {
     saemControl(seed = seed, addProp = .lik$addProp, rxControl = .lik$rxControl)
   }
-  .nmc <- if (.isSaem) fit$saemNmc else .saemNmc(.ctl$mcmc$nmc, nrow(fit$eta))
+  .nmc <- if (.isSaem) fit$saemNmc else .saemNmc(.ctl$mcmc$nmc, as.vector(table(fit$ID)))
   .ctl$mcmc$nmc <- .nmc
   .nit <- as.integer(ceiling(nsamp / .nmc))
   .take <- function(draws) draws[,, seq_len(nsamp), drop = FALSE]

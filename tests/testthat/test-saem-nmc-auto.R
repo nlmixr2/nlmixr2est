@@ -1,12 +1,13 @@
-test_that("nmc = \"auto\" simulates at least 50 subjects, with 1 to 3 chains", {
+test_that("nmc = \"auto\" drops chains only for many richly sampled subjects", {
   expect_identical(saemControl()$mcmc$nmc, "auto")
-  expect_identical(.saemNmc("auto", 5), 3L)
-  expect_identical(.saemNmc("auto", 25), 2L)
-  expect_identical(.saemNmc("auto", 26), 2L)
-  expect_identical(.saemNmc("auto", 49), 2L)
-  expect_identical(.saemNmc("auto", 50), 1L)
-  expect_identical(.saemNmc("auto", 120), 1L)
-  expect_identical(.saemNmc(4, 120), 4L)
+  expect_identical(.saemNmc("auto", rep(20, 25)), 3L)
+  expect_identical(.saemNmc("auto", rep(20, 26)), 2L)
+  expect_identical(.saemNmc("auto", rep(20, 49)), 2L)
+  expect_identical(.saemNmc("auto", rep(6, 50)), 1L)
+  expect_identical(.saemNmc("auto", rep(20, 120)), 1L)
+  expect_identical(.saemNmc("auto", rep(3, 120)), 2L)
+  expect_identical(.saemNmc("auto", c(rep(3, 61), rep(20, 59))), 2L)
+  expect_identical(.saemNmc(4, rep(20, 120)), 4L)
   expect_error(saemControl(nmc = "fast"))
   expect_error(saemControl(nmc = 0))
   .r <- do.call(saemControl, unclass(saemControl()))
@@ -31,10 +32,11 @@ test_that("nmc = \"auto\" simulates at least 50 subjects, with 1 to 3 chains", {
 }
 
 nmTest({
-  test_that("saem resolves nmc = \"auto\" from the number of subjects", {
+  test_that("saem resolves nmc = \"auto\" from the subjects and their sampling", {
     .ctl <- saemControl(nBurn = 2, nEm = 2, print = 0, covMethod = "", calcTables = FALSE)
-    .fit <- function(.ids) {
-      .d <- nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID %in% 1:12, ]
+    .fit <- function(.ids, .nObs = 11L) {
+      .d <- nlmixr2data::theo_sd
+      .d <- .d[.d$EVID != 0 | stats::ave(.d$TIME, .d$ID, .d$EVID, FUN = seq_along) <= .nObs, ]
       .d <- do.call(rbind, lapply(seq_len(.ids), function(.i) {
         .s <- .d[.d$ID == (.i - 1L) %% 12L + 1L, ]
         .s$ID <- .i
@@ -47,6 +49,7 @@ nmTest({
     expect_identical(.f12$saemControl$mcmc$nmc, "auto")
     .f60 <- .fit(60)
     expect_identical(.f60$saemNmc, 1L)
+    expect_identical(.fit(60, 3L)$saemNmc, 2L)
     # the kept chain history is N x nmc x niter x nphi
     expect_equal(dim(.f12$phiM)[1:2], c(12, 3))
     expect_equal(dim(.f60$phiM)[1:2], c(60, 1))

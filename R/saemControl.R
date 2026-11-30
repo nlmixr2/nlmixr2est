@@ -58,11 +58,11 @@
 #' @param plateauMinFrac Fraction of the \code{nEm} iterations that always run
 #'   before a plateau can stop the EM phase.
 #'
-#' @param nmc Number of Markov Chains.  The default \code{"auto"} uses
-#'     \code{ceiling(50/N)} chains for \code{N} subjects, between 1 and 3,
-#'     so every iteration simulates at least 50 subjects.  More chains make
-#'     the MC integration more accurate at the cost of more computation.  In
-#'     Monolix this is equivalent to \code{L}.
+#' @param nmc Number of Markov Chains.  The default \code{"auto"} uses 3
+#'     chains for 25 subjects or fewer, 1 for 50 subjects or more whose
+#'     median number of observations is 6 or more, and 2 otherwise.  More
+#'     chains make the MC integration more accurate at the cost of more
+#'     computation.  In Monolix this is equivalent to \code{L}.
 #'
 #' @param nu This is a vector of 3 integers. They represent the
 #'     numbers of transitions of the three different kernels used in
@@ -1023,15 +1023,23 @@ rxUiDeparse.saemControl <- function(object, var) {
   .ret
 }
 
-#' Number of SAEM chains for N subjects
+#' Number of SAEM chains for a data set
 #'
 #' @param nmc `saemControl(nmc=)`: a count, or `"auto"`
-#' @param N number of subjects
-#' @return integer number of chains; `"auto"` gives `ceiling(50/N)`, from 1 to 3
+#' @param nObs observations of each subject
+#' @return integer number of chains; `"auto"` gives 3 for 25 subjects or fewer,
+#'   1 for 50 or more subjects with a median of 6 observations or more, else 2
 #' @noRd
-.saemNmc <- function(nmc, N) {
-  if (identical(nmc, "auto")) {
-    return(min(3L, max(1L, as.integer(ceiling(50 / N)))))
+.saemNmc <- function(nmc, nObs) {
+  if (!identical(nmc, "auto")) {
+    return(as.integer(nmc))
   }
-  as.integer(nmc)
+  .n <- length(nObs)
+  if (.n <= 25L) {
+    return(3L)
+  }
+  if (.n >= 50L && stats::median(nObs) >= 6) {
+    return(1L)
+  }
+  2L
 }
