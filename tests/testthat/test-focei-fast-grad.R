@@ -284,6 +284,47 @@ nmTest({
     expect_equal(unname(g[names(base)]), unname(fd), tolerance = 0.01)
   })
 
+  test_that("a covariate coefficient also used in another line keeps its own direction", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # wtcl is mu-referenced in cl and also moves q, so d(objf)/d(wtcl) is not the
+    # WT-scaled eta.cl direction: the coefficient must be integrated, not reused
+    shared <- function() {
+      ini({
+        tka <- 0.3; tcl <- 1.1; tv <- 3.3; wtcl <- 0.5
+        eta.cl ~ 0.3; eta.v ~ 0.1
+        add.sd <- 0.8
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + wtcl * log(WT / 70))
+        v <- exp(tv + eta.v)
+        q <- 2 * exp(wtcl * log(WT / 70))
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center - q / v * center + q / 20 * peri
+        d/dt(peri) <- q / v * center - q / 20 * peri
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    u <- nlmixr2(shared)
+    expect_false("THETA_4_" %in% names(.foceiAnalyticCovDirMap(u, c("ETA_1_", "ETA_2_", "THETA_4_"))))
+    ctl <- function(...) {
+      foceiControl(print = 0L, covMethod = "", sigdig = 4, maxOuterIterations = 0L, maxInnerIterations = 1000L,
+                   rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10), ...)
+    }
+    f <- suppressMessages(suppressWarnings(nlmixr2(u, nlmixr2data::theo_sd, "focei", ctl(fast = TRUE))))
+    g <- .foceiGradDirect(f)
+    expect_false(is.null(g))
+    ofvAt <- function(w) {
+      suppressMessages(suppressWarnings(nlmixr2(suppressMessages(rxode2::ini(u, wtcl = w)), nlmixr2data::theo_sd,
+                                                "focei", ctl())))$objf
+    }
+    h <- 1e-3
+    fd <- (ofvAt(0.5 + h) - ofvAt(0.5 - h)) / (2 * h)
+    expect_equal(unname(g[["wtcl"]]), fd, tolerance = 1e-3)
+  })
+
   test_that("analytic outer gradient matches FD for a multiple-endpoint model", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
