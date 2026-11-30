@@ -2164,7 +2164,7 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
 #' `mtime()` in every model generated from this environment, so the exact
 #' moving-time jump applies; one that does not is a plain assignment.  A
 #' switch rxode2 has no exact jump for (time in another shape than `t >= g`,
-#' a state-dependent switch time) is refused.
+#' a state-dependent switch time) keeps the smoothed step; rxode2 warns once.
 #'
 #' @param env symengine environment from `rxode2::rxS()`
 #' @return `NULL` invisibly; adds the lines to `env$..mtime`

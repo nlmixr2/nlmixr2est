@@ -429,8 +429,9 @@
   `if (t > tlag2)` with `tlag2` depending on a theta or eta): with an rxode2
   whose `rxS()` takes `timeSwitch`, the sensitivity models declare the switch
   time `mtime()`, and a switch rxode2 has no exact jump for (`t - tb >= 0`,
-  `tad() >= tlag`, a state-dependent time) stops with an error naming it.  It
-  used to get a smoothed derivative of the step, silently.  Models built
+  `tad() >= tlag`, `sin(time - tsw) > 0`, a state-dependent time) keeps the
+  smoothed derivative of the step, with one warning naming it.  It used to get
+  that smoothed derivative silently.  Models built
   without sensitivities (saem, nlme) keep the comparison as written.
 
 - A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
