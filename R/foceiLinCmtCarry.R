@@ -234,7 +234,7 @@
 #'
 #' rxode2 takes the linCmt() state layout from the model a shared solve pool
 #' is built from, so a pred-only model solved in the sensitivity model's pool
-#' has to carry the same carry states (`odeSwapCheckLinCmtLayout()` in
+#' has to carry the same carry states (`odeSwapLinCmtLayoutMsg()` in
 #' odeSwap.cpp refuses a pool where it does not).  The block goes after the
 #' model's last assignment, so the lhs already there keep their positions, and
 #' ahead of the trailing endpoint `cmt()`/`dvid()` declarations.  It is spliced

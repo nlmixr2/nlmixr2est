@@ -87,7 +87,7 @@ nmTest({
       paste0(
         "the 'pred' model cannot be solved in the pool built from the 'thetaGrad' model: ",
         "their linCmt() layouts differ (numLin/numLinSens/numLinCarry 1/2/0 against 1/2/2); ",
-        "linCmtSensCarry = \"none\" fits without the carry"
+        "linCmtSensCarry = \"none\" in foceiControl(), nlmControl() or nlsControl() fits without the carry"
       )
     )
     # an ODE-only peer of a linCmt() pool: more than the carry differs
@@ -104,7 +104,7 @@ nmTest({
       paste0(
         "the 'pred' model cannot be solved in the pool built from the 'thetaGrad' model: ",
         "their linCmt() layouts differ (numLin/numLinSens/numLinCarry 1/2/0 against 1/2/2); ",
-        "linCmtSensCarry = \"none\" fits without the carry"
+        "linCmtSensCarry = \"none\" in foceiControl(), nlmControl() or nlsControl() fits without the carry"
       )
     )
     # the same layout with fewer ODE states is what neqOverride is for

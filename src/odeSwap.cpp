@@ -726,7 +726,9 @@ static std::string odeSwapLinCmtLayoutMsg(const std::vector<std::string> &name,
              (flg[s] % 100) / 10, flg[s] / 100, carry[s],
              (flg[p] % 100) / 10, flg[p] / 100, carry[p],
              // only the carry differs: the control option that turns it off
-             flg[s] == flg[p] ? "; linCmtSensCarry = \"none\" fits without the carry" : "");
+             flg[s] == flg[p] ?
+               "; linCmtSensCarry = \"none\" in foceiControl(), nlmControl() or "
+               "nlsControl() fits without the carry" : "");
     return std::string(buf);
   }
   return "";

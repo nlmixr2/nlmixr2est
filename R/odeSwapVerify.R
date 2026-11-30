@@ -33,9 +33,9 @@
 
 #' Would a pool refuse a peer for its linCmt() layout?
 #'
-#' Pure form of the registration check: a peer narrower than the pool model is
-#' solved under rxode2's neqOverride, which takes the linCmt() layout from the
-#' pool model, so the peer has to share it.
+#' Pure form of the registration check: rxode2 splits every peer's states by the
+#' pool model's linCmt() layout, under its neqOverride or not, so any peer whose
+#' layout differs from the pool model's is refused, narrower or the same width.
 #'
 #' @param name model names
 #' @param neq state counts, same length as `name`
