@@ -308,17 +308,29 @@ nmTest({
       })
     }
     u <- nlmixr2(shared)
-    expect_false("THETA_4_" %in% names(.foceiAnalyticCovDirMap(u, c("ETA_1_", "ETA_2_", "THETA_4_"))))
+    dirs <- c("ETA_1_", "ETA_2_", "THETA_4_")
+    expect_false("THETA_4_" %in% names(.foceiAnalyticCovDirMap(u, dirs)))
     ctl <- function(...) {
-      foceiControl(print = 0L, covMethod = "", sigdig = 4, maxOuterIterations = 0L, maxInnerIterations = 1000L,
-                   rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10), ...)
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        sigdig = 4,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 1000L,
+        rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10),
+        ...
+      )
     }
-    f <- suppressMessages(suppressWarnings(nlmixr2(u, nlmixr2data::theo_sd, "focei", ctl(fast = TRUE))))
+    f <- suppressMessages(suppressWarnings(
+      nlmixr2(u, nlmixr2data::theo_sd, "focei", ctl(fast = TRUE))
+    ))
     g <- .foceiGradDirect(f)
     expect_false(is.null(g))
     ofvAt <- function(w) {
-      suppressMessages(suppressWarnings(nlmixr2(suppressMessages(rxode2::ini(u, wtcl = w)), nlmixr2data::theo_sd,
-                                                "focei", ctl())))$objf
+      uw <- suppressMessages(rxode2::ini(u, wtcl = w))
+      suppressMessages(suppressWarnings(
+        nlmixr2(uw, nlmixr2data::theo_sd, "focei", ctl())
+      ))$objf
     }
     h <- 1e-3
     fd <- (ofvAt(0.5 + h) - ofvAt(0.5 - h)) / (2 * h)

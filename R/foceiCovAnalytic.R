@@ -330,7 +330,13 @@
           sum(vapply(
             .lst,
             function(.ex) {
-              if (.isAssign(.ex)) .count(.ex[[3]], .n) else if (all) .count(.ex, .n) else 0L
+              if (.isAssign(.ex)) {
+                .count(.ex[[3]], .n)
+              } else if (all) {
+                .count(.ex, .n)
+              } else {
+                0L
+              }
             },
             integer(1)
           ))
@@ -2129,7 +2135,10 @@
     if (length(.nt) != 1L || is.na(.nt)) {
       next
     }
-    if (!identical(.co[[.cov$coef[.r]]], 1L)) next # coefficient used elsewhere -> scaling not exact
+    # coefficient used elsewhere -> scaling not exact
+    if (!identical(.co[[.cov$coef[.r]]], 1L)) {
+      next
+    }
     .cd <- paste0("THETA_", .nt, "_")
     if (!(.cd %in% fDirs) || .cd %in% .dup) {
       next
