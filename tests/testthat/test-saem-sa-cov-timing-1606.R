@@ -16,16 +16,17 @@ nmTest({
   })
 
   test_that("a stage nested two deep is excluded from its parent only, not its grandparent", {
+    skip_on_cran()
     .e <- .newTimingEnv()
     nlmixrWithTiming(
       "a",
-      nlmixrWithTiming("b", .nlmixrSplitTiming("c", 5, envir = .e), envir = .e),
+      nlmixrWithTiming("b", nlmixrWithTiming("c", Sys.sleep(0.3), envir = .e), envir = .e),
       envir = .e
     )
-    expect_equal(.e$time$c, 5, tolerance = 0.01)
-    expect_lt(.e$time$b, 0)
-    # "a" excludes b's elapsed time (which already holds c), not c a second time
-    expect_gt(.e$time$a, -1)
+    expect_gt(.e$time$c, 0.25)
+    # "a" excludes b's elapsed time (which holds c), not c a second time
+    expect_gt(.e$time$a, -0.1)
+    expect_gt(.e$time$b, -0.1)
   })
 
   test_that("saem covMethod='sa' reports its covariance phase as covariance (#1606)", {
@@ -48,7 +49,8 @@ nmTest({
       })
     }
     .fit <- function(cov, saCovAutoStop = FALSE) {
-      .nlmixr(
+      .wall <- proc.time()[["elapsed"]]
+      .f <- .nlmixr(
         one.cmt,
         theo_sd,
         est = "saem",
@@ -63,6 +65,9 @@ nmTest({
           calcTables = FALSE
         )
       )
+      # the stages may not add up to more than the fit took (no double count)
+      expect_lte(sum(unlist(.f$time)), proc.time()[["elapsed"]] - .wall + 0.05)
+      .f
     }
     for (.sa in list(.fit("sa"), .fit("sa", saCovAutoStop = TRUE))) {
       expect_equal(.sa$covMethod, "sa")

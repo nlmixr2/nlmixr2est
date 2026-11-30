@@ -56,7 +56,7 @@
 
 .nlmixrPopTimingStack <- function(preTiming) {
   .lastTime <- setNames(nlmixr2global$timingStack[length(nlmixr2global$timingStack)], NULL)
-  if (length(nlmixr2global$timingStack) == 1L) {
+  if (length(nlmixr2global$timingStack) <= 1L) {
     nlmixr2global$timingStack <- NULL
     .time <- setNames((proc.time() - preTiming)["elapsed"], NULL)
   } else {
