@@ -20302,6 +20302,17 @@ static void innerEtaPolishReeval(const std::vector<int> &moved, int neta, bool i
   }
 }
 
+// The inner optimizer's etas (saveEta) of every subject; FALSE if any is not allocated
+static bool innerSavedEtas(int nsub, int neta, arma::mat &ebes) {
+  ebes.set_size((unsigned int)nsub, (unsigned int)neta);
+  for (int i = 0; i < nsub; ++i) {
+    focei_ind *fInd = &(inds_focei[i]);
+    if (fInd->saveEta == NULL || fInd->eta == NULL) return false;
+    for (int j = 0; j < neta; ++j) ebes(i, j) = fInd->saveEta[j];
+  }
+  return true;
+}
+
 static void innerEtaPolish() {
   _innerPolish.valid = false;
   const FoceiGradPooledSetup &G = _gradPooled;
@@ -20310,15 +20321,10 @@ static void innerEtaPolish() {
   if (op == NULL) return;
   const int nsub = (int)getRxNsub(rx), neta = G.neta;
   const int cores = getOpCores(op);
-  std::vector<double> thVals((size_t)op_focei.ntheta);
-  for (int t = 0; t < (int)op_focei.ntheta; ++t) thVals[(size_t)t] = op_focei.fullTheta[t];
+  std::vector<double> thVals(op_focei.fullTheta, op_focei.fullTheta + op_focei.ntheta);
   const arma::mat Oi = curOmegaInv();
-  arma::mat ebes((unsigned int)nsub, (unsigned int)neta);
-  for (int i = 0; i < nsub; ++i) {
-    focei_ind *fInd = &(inds_focei[i]);
-    if (fInd->saveEta == NULL || fInd->eta == NULL) return;
-    for (int j = 0; j < neta; ++j) ebes(i, j) = fInd->saveEta[j];
-  }
+  arma::mat ebes;
+  if (!innerSavedEtas(nsub, neta, ebes)) return;
   InnerPolishState P;
   P.foce = isFoce;
   arma::mat etaHat = ebes;
@@ -20327,10 +20333,7 @@ static void innerEtaPolish() {
   for (int i = 0; i < nsub; ++i)
     if (arma::any(etaHat.row(i) != ebes.row(i))) moved.push_back(i);
   if (!moved.empty()) innerEtaPolishReeval(moved, neta, isFoce, cores, op, ebes, etaHat, P);
-  for (int i = 0; i < nsub; ++i) {
-    focei_ind *fInd = &(inds_focei[i]);
-    for (int j = 0; j < neta; ++j) etaHat(i, j) = fInd->saveEta[j];
-  }
+  innerSavedEtas(nsub, neta, etaHat);
   P.th = thVals; P.Oi = Oi; P.eta = etaHat; P.valid = true;
   _innerPolish = std::move(P);
 }
