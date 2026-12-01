@@ -76,9 +76,11 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
     for (arma::uword a = 0; a < nf; ++a) {
       arma::vec xp = xx, xm = xx;
       xp(a) += hx(a); xm(a) -= hx(a);
-      // one-sided at a bound
+      // one-sided (second order) at a bound
       if (lb(a) && xm(a) < 0.0) {
-        g(a) = (pen(build(xp)) - pen(build(xx))) / hx(a);
+        arma::vec xp2 = xx;
+        xp2(a) += 2.0 * hx(a);
+        g(a) = (-3.0 * pen(build(xx)) + 4.0 * pen(build(xp)) - pen(build(xp2))) / (2.0 * hx(a));
       } else {
         g(a) = (pen(build(xp)) - pen(build(xm))) / (2.0 * hx(a));
       }
@@ -101,11 +103,7 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
     arma::vec gs0 = penGrad(xs);
     if (gs0.is_finite()) g0 = gs0;
   }
-  if (!g0.is_finite() || arma::all(g0 == 0.0)) {
-    if (!projected || !R_FINITE(obj(x))) return false;
-    G0 = build(x);
-    return true;
-  }
+  if (!g0.is_finite() || arma::all(g0 == 0.0)) return false;
   auto grad = [&](const arma::vec &xx) {
     arma::mat G = build(xx);
     arma::mat Gi = arma::inv_sympd(G);
@@ -171,13 +169,13 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
           proj(xn);
           clipped = arma::any(xn != xu);
           fn = obj(xn);
-          if (R_FINITE(fn) && fn <= fcur) break;
+          if (R_FINITE(fn) && fn < fcur) break;
           t *= 0.5;
         }
-        if ((R_FINITE(fn) && fn <= fcur) || arma::all(step == sd)) break;
+        if ((R_FINITE(fn) && fn < fcur) || arma::all(step == sd)) break;
         step = sd;
       }
-      if (!(R_FINITE(fn) && fn <= fcur)) break;
+      if (!(R_FINITE(fn) && fn < fcur)) break;
       double dx = arma::norm(xn - xd);
       xd = xn; fcur = fn; mv = true;
       // a step cut short by a bound re-solves on the bound before stopping
