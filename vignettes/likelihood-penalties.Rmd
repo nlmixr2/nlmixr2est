@@ -99,9 +99,8 @@ estimator-specific scaling and parameter maps are handled for you.
 * `omega` is the current between-subject covariance in `ini()` eta order.
   Every method with random effects passes it, and its omega update (the EM and
   variational M-steps included) minimizes the penalized objective; emvi, fbvi
-  and vae penalize only the variances, not the covariances, and saem's
-  collapsed IOV form (`iovMethod = "collapsed"`) does not yet present its
-  occasion etas in `ini()` order.  The
+  and vae penalize only the variances, not the covariances.  An occasion
+  eta (`iov.x ~ v | occ`) is one entry, after the subject-level etas.  The
   population-only methods (the nlm family) pass `neta = 0`.  A subject term that writes a non-zero value switches the
   FOCEi analytic outer gradient (`fast = TRUE`) to finite differences, because
   it moves the conditional mode.

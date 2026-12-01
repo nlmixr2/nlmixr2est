@@ -511,10 +511,11 @@ nlmixr2LikPenaltyUdf <- function(spec) {
 #' @param thetaNames ui theta names (theta order)
 #' @param thetaEst ui theta estimates (theta order)
 #' @param omegaTrans saem phi1 slot (1-based) of each ini() eta, NA for none
-#' @return the configuration, with `penMap`/`penTheta0`/`penEtaOrd` when
-#'   penalties are on
+#' @param omegaMap `.saemLikPenaltyOmegaMap()` of an IOV rewrite, or `NULL`
+#' @return the configuration, with `penMap`/`penTheta0`/`penEtaOrd` (and
+#'   `penOmOrd`/`penOmOff`/`penOmKind` for an IOV rewrite) when penalties are on
 #' @noRd
-.saemLikPenaltyCfg <- function(a, estNames, thetaNames, thetaEst, omegaTrans = NULL) {
+.saemLikPenaltyCfg <- function(a, estNames, thetaNames, thetaEst, omegaTrans = NULL, omegaMap = NULL) {
   if (.likPenaltyInfo()[["n"]] == 0L) {
     return(a)
   }
@@ -531,5 +532,77 @@ nlmixr2LikPenaltyUdf <- function(spec) {
     .o[is.na(.o)] <- -1L
     a$penEtaOrd <- .o
   }
+  if (!is.null(omegaMap)) {
+    a$penOmOrd <- omegaMap$ord
+    a$penOmOff <- omegaMap$off
+    a$penOmKind <- omegaMap$kind
+  }
   a
+}
+
+#' Diagonal eta names of an iniDf in neta1 order
+#' @param iniDf ui iniDf
+#' @return character vector
+#' @noRd
+.likPenaltyEtaNames <- function(iniDf) {
+  .d <- iniDf[!is.na(iniDf$neta1) & iniDf$neta1 == iniDf$neta2, , drop = FALSE]
+  .d$name[order(.d$neta1)]
+}
+
+#' Map the user's ini() etas onto a saem IOV rewrite's omega
+#'
+#' The two-level rewrite carries an occasion eta as one pooled column per
+#' level; the collapsed one carries `b_i + c_ik` per level, `Omega + Psi` on
+#' the diagonal and `Omega` off it.  For each user eta this gives the phi1
+#' slot (`ord`), a second slot of its collapsed group (`off`), and how the
+#' variance is read: 0 `G[ord, ord]`, 1 (between-subject) `G[ord, off]`, 2
+#' (occasion) `G[ord, ord] - G[ord, off]`.
+#' @param ui the rewritten ui saem estimates
+#' @return list of `ord`, `off`, `kind` (0-based slots, -1 for none), or
+#'   `NULL` without an IOV rewrite
+#' @noRd
+.saemLikPenaltyOmegaMap <- function(ui) {
+  .two <- .uiIovEnv$iovTwoLevel
+  .col <- .uiIovEnv$iovCollapsed
+  if (is.null(.two) && is.null(.col)) {
+    return(NULL)
+  }
+  .exp <- .likPenaltyEtaNames(ui$iniDf)
+  .tr <- as.integer(ui$saemOmegaTrans) - 1L
+  if (length(.tr) != length(.exp)) {
+    return(NULL)
+  }
+  names(.tr) <- .exp
+  .slot <- function(nm) {
+    if (length(nm) == 1L && nm %in% .exp && !is.na(.tr[[nm]])) .tr[[nm]] else -1L
+  }
+  if (!is.null(.col)) {
+    .orig <- .likPenaltyEtaNames(.col$origIniDf)
+  } else {
+    .orig <- .likPenaltyEtaNames(.uiIovEnv$ui$iniDf)
+  }
+  .ord <- .off <- rep(-1L, length(.orig))
+  .kind <- integer(length(.orig))
+  for (.k in seq_along(.orig)) {
+    .e <- .orig[.k]
+    if (!is.null(.two) && .e %in% names(.two)) {
+      .ord[.k] <- .slot(.two[[.e]][1])
+      next
+    }
+    if (!is.null(.col)) {
+      .w <- which(.col$pars$eta == .e | .col$pars$iov == .e)
+      if (length(.w) == 1L) {
+        .s <- vapply(paste0("rx.", .col$pars$eta[.w], ".", .col$levels), .slot, integer(1))
+        .s <- .s[.s >= 0L]
+        if (length(.s) >= 2L) {
+          .ord[.k] <- .s[1]
+          .off[.k] <- .s[2]
+          .kind[.k] <- if (.col$pars$eta[.w] == .e) 1L else 2L
+        }
+        next
+      }
+    }
+    .ord[.k] <- .slot(.e)
+  }
+  list(ord = .ord, off = .off, kind = .kind)
 }
