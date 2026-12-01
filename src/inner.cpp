@@ -14454,6 +14454,43 @@ static bool gradDirectKernel(const FoceiGradPooledSetup &G, const std::vector<do
                              const arma::mat &ebes, const arma::mat &Oi,
                              const arma::cube &dOiEst, const arma::vec &tr28,
                              int cores, int nKer, arma::vec &gv, arma::cube &etaP);
+// Adds Omega element (a, b)'s pattern to dOi slice q and tr28[q]
+static inline void foceiFdFullAddPat(const arma::mat &Oi, arma::cube &dOi, arma::vec &tr28,
+                                     int q, int a, int b) {
+  if (a == b) {
+    dOi.slice(q) -= Oi.col(a) * Oi.row(a);
+    tr28[q] -= 0.5 * Oi(a, a);
+  } else {
+    dOi.slice(q) -= Oi.col(a) * Oi.row(b) + Oi.col(b) * Oi.row(a);
+    tr28[q] -= Oi(a, b);
+  }
+}
+// dOmega^-1/dx_q = -Omega^-1 D_q Omega^-1 with D_q the element's symmetric pattern
+// (same() copies included), as rank-2 updates; tr28_q = 1/2 tr(dOi_q Omega) = -1/2 sum(D_q % Oi)
+static void foceiFdFullDOmegaInv(const FdFullCtx &c, const arma::mat &Oi, int neta,
+                                 arma::cube &dOi, arma::vec &tr28) {
+  dOi.zeros(neta, neta, c.nom > 0 ? c.nom : 1);
+  tr28.zeros(c.nom);
+  for (int q = 0; q < c.nom; ++q) {
+    foceiFdFullAddPat(Oi, dOi, tr28, q, c.omA[q] - 1, c.omB[q] - 1);
+    for (int k = 0; k < c.cpA.size(); ++k) {
+      if (c.cpOf[k] == q) foceiFdFullAddPat(Oi, dOi, tr28, q, c.cpA[k] - 1, c.cpB[k] - 1);
+    }
+  }
+}
+// Kernel gradient k -> the full stage's x parameterization
+static bool foceiFdFullKerToX(const FdFullCtx &c, const std::vector<int> &row, int nKer,
+                              const arma::vec &k, arma::vec &out) {
+  const FoceiGradPooledSetup &G = _gradPooled;
+  out.set_size(c.nth + c.nom);
+  for (int i = 0; i < c.nth; ++i) {
+    int r = row[(size_t)c.thPos[i]];
+    if (r < 0 || r >= nKer) return false;
+    out[i] = k[r];
+  }
+  for (int q = 0; q < c.nom; ++q) out[c.nth + q] = k[G.nth + G.nsg + q];
+  return out.is_finite();
+}
 static bool foceiFdFullGradAt(const FdFullCtx &c, const std::vector<int> &row,
                               const std::vector<double> &x, arma::vec &g, arma::mat *sub) {
   const FoceiGradPooledSetup &G = _gradPooled;
@@ -14463,24 +14500,10 @@ static bool foceiFdFullGradAt(const FdFullCtx &c, const std::vector<int> &row,
   std::vector<double> thv(op_focei.fullTheta, op_focei.fullTheta + op_focei.ntheta);
   arma::mat ebes;
   if (!gradDirectEbes(nsub, neta, ebes)) return false;
-  // dOmega^-1/dx_q = -Omega^-1 D_q Omega^-1 with D_q the element's symmetric pattern
-  // (same() copies included), as rank-2 updates; tr28_q = 1/2 tr(dOi_q Omega) = -1/2 sum(D_q % Oi)
   const arma::mat &Oi = op_focei.omegaInv;
-  arma::cube dOi(neta, neta, c.nom > 0 ? c.nom : 1, arma::fill::zeros);
-  arma::vec tr28(c.nom, arma::fill::zeros);
-  auto addPat = [&](int q, int a, int b) {
-    if (a == b) {
-      dOi.slice(q) -= Oi.col(a) * Oi.row(a);
-      tr28[q] -= 0.5 * Oi(a, a);
-    } else {
-      dOi.slice(q) -= Oi.col(a) * Oi.row(b) + Oi.col(b) * Oi.row(a);
-      tr28[q] -= Oi(a, b);
-    }
-  };
-  for (int q = 0; q < c.nom; ++q) {
-    addPat(q, c.omA[q] - 1, c.omB[q] - 1);
-    for (int k = 0; k < c.cpA.size(); ++k) if (c.cpOf[k] == q) addPat(q, c.cpA[k] - 1, c.cpB[k] - 1);
-  }
+  arma::cube dOi;
+  arma::vec tr28;
+  foceiFdFullDOmegaInv(c, Oi, neta, dOi, tr28);
   arma::vec gv; arma::cube etaP;
   bool ok;
   {
@@ -14492,24 +14515,13 @@ static bool foceiFdFullGradAt(const FdFullCtx &c, const std::vector<int> &row,
   }
   // a subject on the finite-difference fallback has no kernel column
   if (!ok || !op_focei.outerFdIds.empty()) return false;
-  const int np = c.nth + c.nom;
-  auto toX = [&](const arma::vec &k, arma::vec &out) {
-    out.set_size(np);
-    for (int i = 0; i < c.nth; ++i) {
-      int r = row[(size_t)c.thPos[i]];
-      if (r < 0 || r >= nKer) return false;
-      out[i] = k[r];
-    }
-    for (int q = 0; q < c.nom; ++q) out[c.nth + q] = k[G.nth + G.nsg + q];
-    return out.is_finite();
-  };
-  if (!toX(gv, g)) return false;
+  if (!foceiFdFullKerToX(c, row, nKer, gv, g)) return false;
   if (sub != NULL) {
     if ((int)gradIndKerRef().n_rows != nKer || (int)gradIndKerRef().n_cols != nsub) return false;
-    sub->set_size(nsub, np);
+    sub->set_size(nsub, c.nth + c.nom);
     arma::vec gi;
     for (int i = 0; i < nsub; ++i) {
-      if (!toX(gradIndKerRef().col(i), gi)) return false;
+      if (!foceiFdFullKerToX(c, row, nKer, gradIndKerRef().col(i), gi)) return false;
       sub->row(i) = gi.t();
     }
   }
@@ -14538,15 +14550,19 @@ static bool foceiFdFullS(const FdFullCtx &c, const std::vector<int> &row,
 // R = 1/2 the Hessian of the objective by central differences of the exact gradient at
 // the stage's steps h (2 np gradients instead of the objective's np^2 stencil), S from
 // the exact per-subject scores at x0.
+// FOCEI, the exact Laplace (ll()) and AGQ kernels give the exact gradient and the
+// per-subject columns; FOCE's frozen-variance gradient does not
+static bool foceiFdFullGradOk(const FdFullCtx &c) {
+  const FoceiGradPooledSetup &G = _gradPooled;
+  if (!G.isLL && G.interaction != 1) return false;
+  if (G.nom != c.nom || G.nLam > 0 || op_focei.mixIdxN != 0) return false;
+  return op_focei.priorSpec == NULL && nlmixrPenNSubject() == 0 && nlmixrPenNPop() == 0;
+}
 static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
                               std::vector<double> &h, bool needS, arma::mat &R, arma::mat &S) {
-  const FoceiGradPooledSetup &G = _gradPooled;
-  // FOCEI, the exact Laplace (ll()) and AGQ kernels give the exact gradient and the
-  // per-subject columns; FOCE's frozen-variance gradient does not
   std::vector<int> row;
-  if ((!G.isLL && G.interaction != 1) || G.nom != c.nom || G.nLam > 0 || op_focei.mixIdxN != 0 ||
-      op_focei.priorSpec != NULL || nlmixrPenNSubject() != 0 || nlmixrPenNPop() != 0 ||
-      !foceiFdFullRows(row) || (needS && !foceiFdFullS(c, row, x0, S))) return false;
+  if (!foceiFdFullGradOk(c) || !foceiFdFullRows(row) ||
+      (needS && !foceiFdFullS(c, row, x0, S))) return false;
   const int np = c.nth + c.nom;
   arma::mat H(np, np);
   std::vector<double> x = x0;
