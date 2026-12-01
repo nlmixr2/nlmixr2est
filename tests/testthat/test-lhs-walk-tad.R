@@ -52,22 +52,8 @@
   .d
 }
 
-# a dose, an EVID 3 reset and a second dose; the columns hold what rxSolve()
-# gives tad(), tlast() and dosenum()
-.tadResetData <- function() {
-  set.seed(1626)
-  .d <- do.call(
-    rbind,
-    lapply(1:10, function(id) {
-      data.frame(
-        id = id,
-        time = c(0, 1, 4, 10, 10, 11, 14),
-        evid = c(1, 0, 0, 3, 1, 0, 0),
-        amt = c(320, 0, 0, 0, 320, 0, 0),
-        dv = c(NA, 5, 6, NA, NA, 5, 6) + stats::rnorm(7) / 3
-      )
-    })
-  )
+# the columns hold what rxSolve() gives tad(), tlast() and dosenum()
+.tadRefCols <- function(d) {
   .r <- rxode2::rxSolve(
     rxode2::rxode2({
       d / dt(depot) <- -depot
@@ -75,14 +61,47 @@
       b <- dosenum()
       c <- tlast()
     }),
-    .d,
-    addDosing = NA,
+    d,
     returnType = "data.frame"
   )
-  .d$tadc <- .r$a
-  .d$dnum <- .r$b
-  .d$tlastc <- .r$c
-  .d
+  .obs <- d$evid == 0
+  d$tadc <- d$dnum <- d$tlastc <- 0
+  d$tadc[.obs] <- .r$a
+  d$dnum[.obs] <- .r$b
+  d$tlastc[.obs] <- .r$c
+  d
+}
+
+# a dose, an EVID 3 reset that restarts time, and a second dose
+.tadResetData <- function() {
+  set.seed(1626)
+  .tadRefCols(do.call(
+    rbind,
+    lapply(1:10, function(id) {
+      data.frame(
+        id = id,
+        time = c(0, 1, 4, 0, 0, 1, 4),
+        evid = c(1, 0, 0, 3, 1, 0, 0),
+        amt = c(320, 0, 0, 0, 320, 0, 0),
+        dv = c(NA, 5, 6, NA, NA, 5, 6) + stats::rnorm(7) / 3
+      )
+    })
+  ))
+}
+
+# two 2-hour infusions, the second at 24
+.tadInfData <- function() {
+  set.seed(1626)
+  .tadRefCols(do.call(
+    rbind,
+    lapply(1:10, function(id) {
+      .obs <- c(1, 4, 12, 25, 28, 36)
+      rbind(
+        data.frame(id = id, time = c(0, 24), amt = 320, rate = 160, evid = 1L, dv = NA_real_),
+        data.frame(id = id, time = .obs, amt = 0, rate = 0, evid = 0L, dv = 5 + stats::rnorm(length(.obs)))
+      )
+    })
+  ))
 }
 
 .tadFit <- function(data, est, control, eta = TRUE, d = .tadData()) {
@@ -116,19 +135,28 @@ nmTest({
     .fn <- .tadFit(FALSE, "nlm", list(print = 0, covMethod = ""), eta = FALSE)
     expect_equal(.fn$objf, .col$objf, tolerance = 1e-8)
     expect_equal(.fn$theta, .col$theta, tolerance = 1e-8)
+    # bobyqa's objective walks the pred model's records (nlmSolveFid); its
+    # search is compared at the initial estimates, where it stays
+    .ctl <- bobyqaControl(print = 0, covMethod = "", maxfun = 20, rhobeg = 1e-9, rhoend = 1e-10)
+    .col <- .tadFit(TRUE, "bobyqa", .ctl, eta = FALSE)
+    .fn <- .tadFit(FALSE, "bobyqa", .ctl, eta = FALSE)
+    expect_equal(.fn$objf, .col$objf, tolerance = 1e-6)
   })
 
-  test_that("tad()/tlast()/dosenum() after an EVID 3 reset match rxSolve()", {
-    .d <- .tadResetData()
-    .ests <- list(
-      list("focei", foceiControl(print = 0, covMethod = "", maxOuterIterations = 2L)),
-      list("saem", saemControl(print = 0, nBurn = 5, nEm = 5, nmc = 1, seed = 42, covMethod = ""))
+  test_that("tad()/tlast()/dosenum() after a reset or with infusions match rxSolve()", {
+    .focei <- foceiControl(print = 0, covMethod = "", maxOuterIterations = 2L)
+    .saem <- saemControl(print = 0, nBurn = 5, nEm = 5, nmc = 1, seed = 42, covMethod = "")
+    # saem moves each reset episode to later times itself (.saemMonotonicResetTime)
+    .cases <- list(
+      list(.tadResetData(), "focei", .focei),
+      list(.tadInfData(), "focei", .focei),
+      list(.tadInfData(), "saem", .saem)
     )
-    for (.e in .ests) {
-      .col <- .tadFit(TRUE, .e[[1]], .e[[2]], d = .d)
-      .fn <- .tadFit(FALSE, .e[[1]], .e[[2]], d = .d)
-      expect_equal(.fn$objf, .col$objf, tolerance = 1e-8, label = .e[[1]])
-      expect_equal(.fn$IPRED, .col$IPRED, tolerance = 1e-8, label = .e[[1]])
+    for (.c in .cases) {
+      .col <- .tadFit(TRUE, .c[[2]], .c[[3]], d = .c[[1]])
+      .fn <- .tadFit(FALSE, .c[[2]], .c[[3]], d = .c[[1]])
+      expect_equal(.fn$objf, .col$objf, tolerance = 1e-8, label = .c[[2]])
+      expect_equal(.fn$IPRED, .col$IPRED, tolerance = 1e-8, label = .c[[2]])
     }
   })
 })

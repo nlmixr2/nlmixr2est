@@ -50,29 +50,34 @@ extern "C" {
   extern nmHandleTlast_t nmHandleTlast;
 }
 
-// One subject's post-solve calc_lhs walk: `next` is the first record whose
-// dose has not been replayed yet.  Declare one per walk.
+// One subject's post-solve calc_lhs walk: `next` is the first record not yet
+// replayed and `evidPrev` the EVID of the record before it.  Declare one per
+// walk, after the subject's iniSubjectE().
 struct LhsWalk {
   int next = 0;
+  int evidPrev = 0;
 };
 
 // Every lhs walk here calls this before a record's calc_lhs, with the
 // record's index j, so the record sees what rxode2's own output walk
-// (rxode2_df.cpp) would show it:
+// (rxode2_df.cpp's rxDfWalkStep()) would show it:
 //
 // - newind: 1 at a subject's first record and 2 after it, left at 1 until a
 //   record other than an EVID 9 one has passed.  An rxode2 without
 //   setIndNewind() leaves it as it was (the NULL check goes with
 //   test-dependency-workarounds.R's slot-104 block).
-// - tlast/dosenum: iniSubjectE() clears them, so every dose up to j is replayed
-//   through handleTlast(), even in a walk that skips dose records; otherwise
-//   tad(), tlast() and dosenum() read NA (#1626).
+// - tlast/dosenum and the time shift: iniSubjectE() clears them, so every
+//   record up to j is replayed, even in a walk that skips some: the record
+//   after an EVID 3 shifts time back by maxShift, and a dose goes through
+//   handleTlast().  Otherwise tad(), tlast() and dosenum() read NA (#1626).
 static inline void lhsWalkRecord(rx_solving_options_ind *ind, int j, LhsWalk &w) {
   if (nmHandleTlast != NULL && w.next <= j) {
     for (int i = w.next; i <= j; ++i) {
+      if (w.evidPrev == 3) ind->curShift -= getRxSolve_()->maxShift;
       int kk = getIndIx(ind, i);
       int evid = getIndEvid(ind, kk);
-      if (!isDose(evid)) continue;
+      w.evidPrev = evid;
+      if (evid == 8 || !isDose(evid)) continue;
       setIndIdx(ind, i);
       getWh(evid, &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
       double t = getTime(kk, ind);

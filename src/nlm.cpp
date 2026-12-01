@@ -553,6 +553,9 @@ void nlmSolveFid(double *retD, int nobs, arma::vec &theta, int id) {
   OdeSwapScope neqGuard(odeSlotPred, ind, op);
   iniSubjectE(id, 1, ind, op, rx, rxPred.update_inis);
   nlmSolvePred(id);
+  // the walk replays the doses and time shifts from a reset subject, as
+  // nlmSolveGradId()'s does
+  iniSubjectE(id, 1, ind, op, rx, rxPred.update_inis);
   int kk, k=0;
   double curT;
   // external likelihood-contribution capture for the population (eta-free) nlm
