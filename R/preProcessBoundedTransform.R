@@ -443,20 +443,26 @@
 #' @param parHist data.frame with one row per iteration, columns for parameters.
 #'   Transformed columns use the internal name (e.g., \code{rxBoundedTr.td1}).
 #' @param transforms list of transform specifications
-#' @return modified data.frame with back-transformed values and original names
+#' @return modified data.frame with back-transformed values and original names;
+#'   only the parameter-value rows are transformed, so gradient and scaled rows
+#'   stay on the internal scale
 #' @author Hajar Besbassi
 #' @noRd
 .backTransformParHist <- function(parHist, transforms) {
   if (is.null(parHist) || length(transforms) == 0) {
     return(parHist)
   }
+  .rows <- if ("type" %in% names(parHist)) {
+    as.character(parHist$type) %in% c("Unscaled", "Back-Transformed")
+  } else {
+    rep(TRUE, nrow(parHist))
+  }
   for (.tr in transforms) {
     .col <- .tr$internalName
     if (!.col %in% names(parHist)) {
       next
     }
-    .vals <- parHist[[.col]]
-    parHist[[.col]] <- .boundedTransformBack(.tr, .vals)
+    parHist[[.col]][.rows] <- .boundedTransformBack(.tr, parHist[[.col]][.rows])
     # Rename the column to the original parameter name
     names(parHist)[names(parHist) == .col] <- .tr$name
   }

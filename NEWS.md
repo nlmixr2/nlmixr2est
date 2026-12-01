@@ -335,6 +335,10 @@
   never reach it.  `zeroGradWarn = FALSE` in `foceiControl()` or a
   gradient-based nlm-family control turns it off (#1505).
 
+- `$parHistData` of a fit with bounded-transformed thetas no longer
+  back-transforms the gradient and scaled rows; only the parameter-value
+  rows are on the original scale (#1505).
+
 - After the covariance step, a fit warns (in `$runInfo`) about pairs of
   estimates correlated at `|r| >= 0.95`, e.g. `highly correlated estimates:
   tcl/tv (0.98)`.  `corWarn=` in every method's control (e.g.

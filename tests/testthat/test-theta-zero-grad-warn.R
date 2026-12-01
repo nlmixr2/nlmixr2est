@@ -16,6 +16,18 @@ test_that("thetas with an exactly zero last gradient are named", {
   expect_identical(.thetaZeroGrad(NULL, "ta"), character(0))
 })
 
+test_that("a bounded transform leaves gradient rows of parHistData alone", {
+  .ph <- data.frame(
+    iter = 1L,
+    type = c("Forward Sensitivity", "Scaled", "Unscaled", "Back-Transformed"),
+    rxBoundedTr.twt = c(0, 0.5, 0, 0)
+  )
+  .tr <- list(list(name = "twt", internalName = "rxBoundedTr.twt", type = "logit", lower = 0, upper = 10))
+  .bt <- .backTransformParHist(.ph, .tr)
+  expect_identical(.bt$twt, c(0, 0.5, 5, 5))
+  expect_identical(.thetaZeroGrad(.bt, "twt"), "twt")
+})
+
 test_that("zeroGradWarn turns the check off", {
   expect_true(.thetaZeroGradWarnOn(list(control = list())))
   expect_false(.thetaZeroGradWarnOn(list(control = list(zeroGradWarn = FALSE))))
@@ -59,6 +71,11 @@ test_that("a theta the data never reaches is reported in runInfo (#1505)", {
     nlmixr2(.mod, theo_sd, "nlminb", nlminbControl(print = 0, covMethod = "", zeroGradWarn = FALSE))
   )
   expect_false(any(grepl("^zero final gradient", .fit$runInfo)))
+  # a bounded theta (transformed for nlm) keeps its zero gradient
+  .fit <- suppressMessages(
+    nlmixr2(.mod |> ini(twt = c(0, 0.1, 10)), theo_sd, "nlm", nlmControl(print = 0, covMethod = ""))
+  )
+  expect_true(any(.fit$runInfo == "zero final gradient: \"twt\""))
   # a theta the pre-fit check already reported is not named again
   .unused <- .mod |> model(junk <- twt, append = TRUE) |> model(cl <- exp(tcl))
   .fit <- suppressMessages(nlmixr2(.unused, theo_sd, "nlminb", nlminbControl(print = 0, covMethod = "")))
