@@ -56,6 +56,18 @@
   the expected position), so the merge order of the rxode2 changes does not
   matter and an rxode2 without them is unaffected.
 
+- `foceiControl(adjointGrad = TRUE, adjointOrder = 2L)` takes the exact gradient of the
+  structural thetas that are not mu-referenced from one seeded discrete-adjoint sweep per
+  subject (rxode2's `"s"` methods) instead of their own sensitivity equations, for FOCEI.
+  The whole fit solves with the reversible variant of its method (`"dop853"` with
+  `"dop853s"`; `"liblsoda"` and `"lsoda"` with `"dop853s"`, said once) and its step control
+  covers the model states and their eta sensitivities, so the gradient is the gradient of the
+  objective computed.  It implies `fast = TRUE` and defaults `outerOpt` to `"nlminb"`.
+  The first-order route (`adjointOrder = 1L`, the default), FOCE, AGQ, `ll()` endpoints,
+  steady-state doses, replace / multiply / compartment-off records, an eta in a dosing
+  modifier and `linCmt()` models decline with one message and keep the gradient
+  `adjointGrad = FALSE` takes.
+
 - `est = "its"` (`itsControl()`) adds the iterative two-stage method: each
   iteration takes every subject's MAP etas and conditional covariance from
   the FOCEi inner problem, then updates the mu-referenced thetas and Omega in

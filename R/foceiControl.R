@@ -101,6 +101,8 @@
   # for the analytic covariate-coefficient reuse; internal so
   # a built control round-trips (e.g. posthoc re-validation).
   "foceiConstCovs",
+  # the event/covariate facts of the data the adjoint build declines on (#1496)
+  "adjointDataFacts",
   # TRUE when the outer optimizer was defaulted (not user
   # specified); lets *f wrappers re-default under fast=TRUE
   "outerOptDefault",
@@ -340,16 +342,21 @@
 #'     \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 #'     \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 #'     \code{foceif}) default this to \code{TRUE}.
-#' @param adjointGrad When \code{TRUE}, ask for the exact seeded discrete-adjoint
-#'   gradient of the ODE solve for the structural thetas, on a method with a
-#'   reversible (\code{"s"}) variant (\code{"dop853"} runs as \code{"dop853s"},
-#'   \code{"rk4"} as \code{"rk4s"}, ...).  This build carries the option and the
-#'   route selection only: with \code{TRUE} the fit says once why no adjoint route runs
-#'   (an rxode2 without the seeded adjoint, a method without an \code{"s"} variant,
-#'   or no route in this build) and keeps the gradient it would use with
-#'   \code{FALSE}, on the method given.  Default \code{FALSE}.
+#' @param adjointGrad When \code{TRUE}, the structural thetas that are not mu-referenced
+#'   are differentiated by a seeded discrete adjoint of the ODE solve instead of by their own
+#'   sensitivity equations, on a method with a reversible (\code{"s"}) variant
+#'   (\code{"dop853"} runs as \code{"dop853s"}, \code{"rk4"} as \code{"rk4s"}, ...;
+#'   \code{"liblsoda"} and \code{"lsoda"} as \code{"dop853s"}).  The route this build has is
+#'   the second-order one (\code{adjointOrder = 2L}) for FOCEI; with it \code{adjointGrad = TRUE}
+#'   implies \code{fast = TRUE} and an \code{outerOpt} default of \code{"nlminb"}.  Any other
+#'   request (an rxode2 without the seeded adjoint, a method without an \code{"s"} variant,
+#'   \code{adjointOrder = 1L}, FOCE, AGQ, an \code{ll()} endpoint, steady-state doses, an eta in a
+#'   dosing modifier, ...) says once why and keeps the gradient \code{adjointGrad = FALSE} takes, on the
+#'   method given.  Default \code{FALSE}.
 #' @param adjointOrder Route of the \code{adjointGrad} gradient: \code{1L}
-#'   (default) the first-order route, \code{2L} the second-order route.
+#'   (default) the first-order route, which this build does not have yet (it declines),
+#'   \code{2L} the second-order route, which integrates the second-order eta
+#'   sensitivities forward and runs one seeded backward sweep.
 #'   Ignored while \code{adjointGrad = FALSE}.
 #' @param priorMethod Which of the shared prior kernel's three omega
 #'     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
@@ -1680,6 +1687,17 @@ foceiControl <- function(
   ## sensMethod: forward (variational) ODE parameter sensitivities.
   sensMethod <- match.arg(sensMethod)
   linCmtSensCarry <- match.arg(linCmtSensCarry)
+  checkmate::assertLogical(adjointGrad, any.missing = FALSE, len = 1)
+  checkmate::assertIntegerish(adjointOrder, lower = 1, upper = 2, any.missing = FALSE, len = 1)
+  adjointOrder <- as.integer(adjointOrder)
+  # The order-2 adjoint route needs the analytic gradient (fast = TRUE) and takes nlminb as
+  # the default outer optimizer (no adjoint outer Hessian yet).  Only for the fits the route
+  # covers (FOCEI on an rxode2 that has the seeded adjoint): any other adjointGrad request
+  # declines and leaves the control as adjointGrad = FALSE would.  Set before anything
+  # below reads fast (rel.tol, outerOpt).
+  .adjRoute <- isTRUE(adjointGrad) && adjointOrder == 2L && isTRUE(as.logical(interaction)) &&
+    isTRUE(nAGQ == 0) && .foceiAdjointRxOk()
+  if (.adjRoute) fast <- TRUE
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
   .relTolDefault <- is.null(rel.tol) || isTRUE(list(...)$relTolDefault)
   if (.relTolDefault) {
@@ -1994,9 +2012,6 @@ foceiControl <- function(
   .corWarnCheck(corWarn)
   checkmate::assertFlag(covFull)
   checkmate::assertFlag(fast)
-  checkmate::assertLogical(adjointGrad, any.missing = FALSE, len = 1)
-  checkmate::assertIntegerish(adjointOrder, lower = 1, upper = 2, any.missing = FALSE, len = 1)
-  adjointOrder <- as.integer(adjointOrder)
   priorMethod <- match.arg(priorMethod)
   .xtra <- list(...)
   .bad <- names(.xtra)
@@ -2029,7 +2044,9 @@ foceiControl <- function(
     # re-default a round-tripped control under fast=TRUE, and a fit downgraded
     # to fast=FALSE (.foceiDowngradeFast) goes back to bobyqa.
     if (missing(outerOpt)) {
-      outerOpt <- if (!isTRUE(fast)) {
+      outerOpt <- if (.adjRoute) {
+        "nlminb" # gradient only: no adjoint outer Hessian yet
+      } else if (!isTRUE(fast)) {
         "bobyqa"
       } else if (isTRUE(as.logical(interaction)) && isTRUE(nAGQ == 0)) {
         "trust"

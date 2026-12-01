@@ -17,6 +17,32 @@ nmTest({
     expect_equal(.a, .c)
   })
 
+  test_that("the order-2 route implies fast = TRUE and the nlminb default; any other request leaves the control as FALSE would", {
+    .rxOk <- utils::getFromNamespace(".foceiAdjointRxOk", "nlmixr2est")()
+    .a <- foceiControl(adjointGrad = TRUE, adjointOrder = 2L)
+    if (.rxOk) {
+      expect_true(.a$fast)
+      expect_identical(.a$outerOptTxt, "nlminb")
+      # a chosen optimizer stays
+      expect_identical(foceiControl(adjointGrad = TRUE, adjointOrder = 2L, outerOpt = "trust")$outerOptTxt, "trust")
+    } else {
+      .a$adjointGrad <- FALSE
+      .a$adjointOrder <- 1L
+      expect_equal(.a, foceiControl())
+    }
+    .ctl <- list(focei = foceiControl, foce = foceControl, laplace = laplaceControl, agq = agqControl)
+    for (.n in names(.ctl)) {
+      for (.o in 1:2) {
+        if (.rxOk && .o == 2L && .n == "focei") next   # the route
+        .x <- .ctl[[.n]](adjointGrad = TRUE, adjointOrder = .o)
+        .x$adjointGrad <- FALSE
+        .x$adjointOrder <- 1L
+        .y <- .ctl[[.n]]()
+        expect_equal(.x, .y, info = paste(.n, .o))
+      }
+    }
+  })
+
   test_that("the rxode2 pointer slots 114-128 load by name only", {
     .o <- .optSlots()
     .adj <- c("adjSeedSet", "adjLayout", "adjLayoutSwap", "adjVjpSet", "adjLhsSet", "adjSeedKSet",
@@ -80,11 +106,12 @@ nmTest({
     })
   }
 
-  test_that("without an adjoint route every adjointGrad request declines once and changes nothing", {
+  test_that("every adjointGrad request that runs no route declines once and changes nothing", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
-    # an rxode2 that has the adjoint slots would run a route in a later change: this checks the decline
-    skip_if(isTRUE(.optSlots()[["adjSeedSet"]]))
+    # an rxode2 with the seeded adjoint runs the order-2 route for FOCEI (test-focei-adjoint-grad.R);
+    # every other request, and every request on an rxode2 without it, declines
+    .rxOk <- utils::getFromNamespace(".foceiAdjointRxOk", "nlmixr2est")()
     .fit <- function(est, ...) {
       ctl <- switch(est,
         focei = foceiControl(...), foce = foceControl(...), laplace = laplaceControl(...), agq = agqControl(...))
@@ -95,11 +122,21 @@ nmTest({
       .ref <- do.call(.fit, c(list(est), .opt))
       expect_false(any(grepl("adjointGrad:", .ref$msg, fixed = TRUE)), info = est)
       for (ord in 1:2) {
+        if (.rxOk && est == "focei" && ord == 2L) next
         .r <- do.call(.fit, c(list(est), .opt, list(adjointGrad = TRUE, adjointOrder = ord)))
         info <- paste(est, "adjointOrder", ord)
-        expect_length(grep("adjointGrad:", .r$msg, fixed = TRUE), 1L)
-        expect_true(grepl("this rxode2 has no seeded discrete adjoint", .r$msg[grepl("adjointGrad:", .r$msg, fixed = TRUE)],
-                          fixed = TRUE), info = info)
+        .m <- .r$msg[grepl("adjointGrad:", .r$msg, fixed = TRUE)]
+        expect_length(.m, 1L)
+        .why <- if (!.rxOk) {
+          "this rxode2 has no seeded discrete adjoint"
+        } else if (ord == 1L) {
+          "this nlmixr2est has no first-order adjoint route (adjointOrder = 1L)"
+        } else if (est == "laplace") {
+          "the analytic 'fast' gradient does not apply"   # (a log-likelihood endpoint: fast is dropped)
+        } else {
+          "this nlmixr2est's adjoint route does not cover"
+        }
+        expect_true(grepl(.why, .m, fixed = TRUE), info = info)
         expect_identical(.r$f$objective, .ref$f$objective, info = info)
         # the optimizer's path: parameters, objective and gradient of every iteration
         expect_identical(.r$f$parHistData, .ref$f$parHistData, info = info)

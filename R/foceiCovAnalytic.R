@@ -171,6 +171,18 @@
 # that called it gave up.  Each entry point clears them with .foceiAnalyticWhyReset().
 .foceiAnalyticWhy <- new.env(parent = emptyenv())
 
+#' Note that a model build hit an error that can be transient (#1496)
+#'
+#' A compile failure, a full temp directory or an interrupted step: what was built
+#' around it (a declined route, the forward fallback) is not remembered, neither in the
+#' session cache nor in the disk-cached focei model bundle (`rxUiGet.foceiModel()`).
+#' @return invisible NULL
+#' @noRd
+.foceiBuildErrNote <- function() {
+  nlmixr2global$foceiBuildErr <- TRUE
+  invisible()
+}
+
 .foceiAnalyticWhyReset <- function() {
   .foceiAnalyticWhy$reason <- NULL
   .foceiAnalyticWhy$short <- NULL
@@ -1187,6 +1199,11 @@
       if (!.hasRxSens()) {
         return(.foceiAnalyticFallback("an rxode2 without symbolic sensitivities"))
       }
+      # its pooled solve integrates the registered outer model, which is the adjoint model of
+      # an adjoint fit (#1496) with a different column layout
+      if (!is.null(tryCatch(e$model$outerMeta$adj, error = function(err) NULL))) {
+        return(.foceiAnalyticFallback("the adjoint gradient"))
+      }
       # bounded thetas are estimated on a transformed scale and the pre-final Jacobian
       # hook corrects env$cov to the natural scale; an analytic install would overwrite
       # that with the internal-scale cov -> bow out to the (Jacobian-correct) FD path.
@@ -2172,13 +2189,15 @@
   }
   .res
 }
+#' @param adjTheta structural `THETA_n_` directions to differentiate by a seeded discrete
+#'   adjoint instead of state sensitivities (#1496); `dirs` must then be the eta directions.
 #' @param order sensitivity tier: 2 (default) emits the 1st and 2nd-order chains; 1 emits
 #'   the 1st-order chain only, for a consumer needing just a/aR (the AGQ quadrature nodes
 #'   never read A/AR/RsigDir).  With `order = 1` the reader zero-fills A/AR naturally:
 #'   `P2`/`P2r` are empty, so `cols$f2`/`cols$rvar2` are `character(0)` and the A/AR fill
 #'   loops never execute.
 #' @noRd
-.foceiAnalyticAugModelDirs <- function(ui, dirs, order = 2L) {
+.foceiAnalyticAugModelDirs <- function(ui, dirs, order = 2L, adjTheta = character(0)) {
   order <- as.integer(order)
   .key <- tryCatch(
     paste0(
@@ -2191,7 +2210,9 @@
       Sys.getenv("FOCEI_NO_SIGMA_SKIP"), # skip flag -> distinct cached model
       # subject-constant covariate set -> which covariate directions get eta-scaling reuse
       "|cc",
-      paste(sort(tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)), collapse = ",")
+      paste(sort(tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)), collapse = ","),
+      "|adj",
+      paste(adjTheta, collapse = ",")
     ),
     error = function(e) NULL
   )
@@ -2549,18 +2570,12 @@
         ),
         collapse = "\n"
       )
-      .modTxt <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", .modTxt)
-      .modTxt <- gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .modTxt)
-      # Optimize common subexpressions exactly once: the augmented text is built from
-      # symengine (no rx_expr_ temporaries), and re-optimizing optimized text can
+      .modTxt <- .foceiUnbracket(.modTxt)
+      # Optimize common subexpressions exactly once (in .compile() below): the augmented text
+      # is built from symengine (no rx_expr_ temporaries), and re-optimizing optimized text can
       # make old and new temporaries collide.  rxOptExpr() chunks large models.
       .cores <- .optExprCores(ui)
-      if (isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE))) {
-        .modTxt <- tryCatch(
-          rxode2::rxOptExpr(.modTxt, "FOCEi outer gradient model", parallel = .cores),
-          error = function(e) .modTxt
-        )
-      }
+      .optOn <- isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE))
       # Declare the theta/eta inputs AND the model covariates up front (param()) so the
       # solve parameter order is fixed and positional.  Reuse .uiGetThetaEtaParams -- the
       # SAME theta/eta/covariate ordering the inner sensitivity model uses -- so the
@@ -2591,9 +2606,30 @@
       # mtime() lines ride with the prologue (#919), so they are not in the text
       # rxOptExpr() sees -- it cannot parse them and would decline to optimize the
       # whole augmented model.  Renamed to match this model's THETA_#_/ETA_#_ form.
-      .mtime <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .mtimeLinesStr(.s)))
+      .mtime <- .foceiUnbracket(.mtimeLinesStr(.s))
       .cmtPre <- .addPreModelLines(.cmtPre, ui$interpLinesStr, .mtime)
-      .modTxt <- paste(c(.param, .cmtPre, .modTxt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n")
+      .compile <- function(.mt) {
+        if (.optOn) {
+          .mt <- tryCatch(rxode2::rxOptExpr(.mt, "FOCEi outer gradient model", parallel = .cores),
+            error = function(e) .mt)
+        }
+        .nlmixr2estRxode2(paste(c(.param, .cmtPre, .mt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n"),
+          "rxOuter", eventSens = "jump", ui = ui)
+      }
+      .adj <- NULL
+      if (length(adjTheta)) {
+        # a model event time (mtime()) moving with an adjoint theta or an eta is not reversed;
+        # its moving-time jump is exact in the forward sensitivities
+        .thRe <- paste0("(^|[^A-Za-z0-9_.])(", paste(c(adjTheta, dirs), collapse = "|"), ")($|[^A-Za-z0-9_.])")
+        if (any(grepl(.thRe, .mtime))) {
+          return(.foceiAnalyticNote("an mtime() depending on an adjoint theta or an eta (exact on the forward route)"))
+        }
+        .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, adjTheta, .dose, .pastLines,
+          facts = rxode2::rxGetControl(ui, "adjointDataFacts", NULL),
+          pkTimeRec = isTRUE(rxode2::rxGetControl(ui, "rxControl", NULL)$nonmem))
+        if (is.character(.adj)) return(.foceiAnalyticNote(.adj))
+      }
+      .augMod <- .compile(if (is.null(.adj)) .modTxt else .adj$text)
       # no splitBolus() in the augmented model -- it translates the already-split
       # dataSav, so declaring it would split the doses twice (.foceiPreProcessData)
       # eventSens="jump" attaches rxode2's analytic event/dosing-parameter sensitivities
@@ -2601,7 +2637,7 @@
       # precomputes solve-output column names/index maps; `cores` carries the fit's rxControl thread
       # count so the batched solves run parallel; `key` seeds the per-fit event-table reuse cache.
       list(
-        augMod = .nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui),
+        augMod = .augMod,
         dirs = dirs,
         ndir = length(dirs),
         fDirs = .fDirs,
@@ -2613,10 +2649,16 @@
         hasTrans = .hasTrans,
         cols = .foceiAnalyticCols(dirs, .fDirs, .P2, .P2r, .sigTh),
         cores = .cores,
-        key = .key
+        key = .key,
+        adj = if (is.null(.adj)) NULL else .adj[setdiff(names(.adj), "text")]
       )
     },
-    error = function(e) .foceiAnalyticNote(conditionMessage(e))
+    error = function(e) {
+      # an adjoint build's error (a compile failure, a full temp directory, an interrupted
+      # step) can be transient: the forward bundle it falls back to is not stored on disk
+      if (length(adjTheta)) .foceiBuildErrNote()
+      .foceiAnalyticNote(conditionMessage(e))
+    }
   )
   if (!is.null(.key) && !is.null(.res)) {
     if (length(ls(.foceiAnalyticAugCache, all.names = TRUE)) >= 64L) {

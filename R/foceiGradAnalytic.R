@@ -76,8 +76,30 @@
         },
         error = function(.) NULL
       )
-      if (is.null(am) || !identical(am$dirs, st$dir$dirs)) {
-        am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs)
+      .adjSplit <- .foceiAdjointSplit(ui, st$dir)
+      if (is.environment(e)) e$.foceiAdjWhy <- .foceiAdjointWhy$split
+      # in a fit the bundle's route is the decision (.foceiOptEnvAssignTol switched the
+      # method from it): a forward bundle keeps the forward gradient; an adjoint bundle this
+      # fit's split does not reproduce declines, so Unswitch restores the method
+      if (is.environment(e) && !is.null(e$model) && !is.null(am) && !is.null(.adjSplit) && is.null(am$adj)) {
+        e$.foceiAdjWhy <- if (is.null(am$adjWhy)) "the model bundle has no adjoint" else am$adjWhy
+        .adjSplit <- NULL
+      } else if (is.environment(e) && !is.null(e$model) && !is.null(am$adj) && is.null(.adjSplit)) {
+        e$.foceiAdjWhy <- "the model bundle's adjoint route differs from this fit's"
+        return(NULL)
+      }
+      .wantDirs <- if (is.null(.adjSplit)) st$dir$dirs else .adjSplit$dirs
+      if (is.null(am) || !identical(am$dirs, .wantDirs) || is.null(.adjSplit) != is.null(am$adj)) {
+        am <- .foceiAdjointAugModel(ui, st$dir, .adjSplit)
+        # an adjoint build that declines falls back to the forward model, as foceiOuter does;
+        # its reason is kept for the one message (the forward build resets the note)
+        if (is.null(am) && !is.null(.adjSplit)) {
+          .adjNote <- .foceiAnalyticWhy$detail
+          if (is.environment(e) && is.null(e$.foceiAdjWhy)) {
+            e$.foceiAdjWhy <- if (is.null(.adjNote)) "the adjoint model build declined" else .adjNote
+          }
+          am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs)
+        }
       }
       if (is.null(am)) {
         return(NULL)
@@ -157,14 +179,42 @@
       .thPos <- tryCatch(as.integer(ui$iniDf$ntheta[match(st$dir$thStruct, ui$iniDf$name)]), error = function(.) {
         integer(0)
       })
-      list(
+      ## seeded discrete adjoint (#1496): the adjoint thetas keep a placeholder direction
+      ## (their kernel rows are replaced in C++) and carry their covector columns
+      .dirTh <- as.integer(st$dir$dirTh)
+      .adjList <- list(adjSlot = NULL)
+      if (!is.null(am$adj)) {
+        .lhs <- rxode2::rxModelVars(am$augMod)$lhs
+        .slot <- vapply(am$adj$adjTheta, function(.t) {
+          .p <- which(st$dir$dirs[.dirTh] == .t)
+          if (length(.p) != 1L) NA_integer_ else .p
+        }, integer(1))
+        .cvy <- match(am$adj$cvy, .lhs)
+        .cvp <- match(am$adj$cvp, .lhs)
+        if (anyNA(.slot) || anyNA(.cvy) || anyNA(.cvp)) {
+          return(NULL)
+        }
+        # the adjoint model's direction list is a subset (eta, then eta-scaled covariate
+        # directions): point every theta into it; the adjoint thetas take a placeholder
+        .pos <- !is.na(.dirTh) & .dirTh > 0L
+        .dirTh[.pos] <- match(st$dir$dirs[.dirTh][.pos], am$dirs)
+        .dirTh[.slot] <- 1L
+        if (anyNA(.dirTh)) {
+          return(NULL)
+        }
+        .adjList <- list(
+          adjSlot = as.integer(.slot - 1L), adjCvy = as.integer(.cvy - 1L), adjCvp = as.integer(.cvp - 1L),
+          adjNbase = as.integer(am$adj$nBase), adjNout = as.integer(am$adj$nOut)
+        )
+      }
+      c(list(
         cols = .cols,
         colsNode = .colsNode,
         neta = as.integer(st$neta),
         nth = as.integer(st$dir$nth),
         nsg = as.integer(length(st$ef$sgName)),
         nom = as.integer(length(st$dOiEst)),
-        dirTh = as.integer(st$dir$dirTh),
+        dirTh = .dirTh,
         sigCol = as.integer(.sigCol),
         lamDir = as.integer(st$dir$lamDir),
         nLam = as.integer(length(st$dir$lamNames)),
@@ -189,7 +239,7 @@
         gMap = .gMap,
         ## the gradient's names, in optimizer order, read off the ui the fit ran on
         parNames = .kernelNames[.gMap + 1L]
-      )
+      ), .adjList)
     },
     error = function(e) NULL
   )
@@ -896,7 +946,18 @@ rxUiGet.foceiOuter <- function(x, ...) {
   if (is.null(.dir)) {
     return(NULL)
   }
-  .foceiAnalyticAugModelDirs(.ui, .dir$dirs)
+  .adjSplit <- .foceiAdjointSplit(.ui, .dir)
+  .why <- NULL
+  if (!is.null(.adjSplit)) {
+    .am <- .foceiAdjointAugModel(.ui, .dir, .adjSplit)
+    if (!is.null(.am)) return(.am)
+    .why <- .foceiAnalyticWhy$detail
+    if (is.null(.why)) .why <- "the adjoint model build declined"
+  }
+  .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs)
+  # the bundle keeps why its adjoint build declined (the one message, .foceiAdjointUnswitch)
+  if (!is.null(.am) && !is.null(.why)) .am$adjWhy <- .why
+  .am
 }
 attr(rxUiGet.foceiOuter, "rstudio") <- emptyenv()
 

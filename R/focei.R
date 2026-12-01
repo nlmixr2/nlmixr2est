@@ -2849,6 +2849,13 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @noRd
 .foceiDowngradeFast <- function(control) {
   control$fast <- FALSE
+  # adjointGrad needs fast: said once, and off (it implies fast when the control is rebuilt)
+  if (isTRUE(control$adjointGrad)) {
+    .d <- .foceiAdjointDecline(control$rxControl, control$adjointOrder)
+    .minfo(sprintf("adjointGrad: %s; keeping the gradient adjointGrad = FALSE takes, on '%s'",
+      if (is.null(.d$why)) "the analytic 'fast' gradient does not apply to this fit" else .d$why, .d$method))
+    control$adjointGrad <- FALSE
+  }
   if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
     control$rel.tol <- 10^(-control$sigdig)
   }
@@ -4040,6 +4047,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## control the build reads.
   .sensMethod <- rxode2::rxGetControl(.ui, "sensMethod", "default")
   .rxMethod <- rxode2::rxGetControl(.ui, "rxControl", rxode2::rxControl())$method
+  ## an adjoint fit switches to its reversible method after the build
+  ## (adjBaseMethod holds the base one): keep the digest of the bundle it built
+  .adjBase <- rxode2::rxGetControl(.ui, "adjBaseMethod", NULL)
+  if (!is.null(.adjBase)) .rxMethod <- .adjBase
   ## fast=TRUE adds the augmented outer-gradient model (foceiModelList$outer), so it
   ## must key the cache -- else a non-fast build (outer=NULL) would be reused for a
   ## fast fit (foceType too, since foce+ has no outer model).
@@ -4049,6 +4060,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## there are nodes, not how many -- so nAGQ=2 and nAGQ=3 share one build.
   .agqNodes <- as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) > 1L
   .fast <- isTRUE(rxode2::rxGetControl(.ui, "fast", FALSE))
+  .adjointGrad <- isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))
   .foceType <- rxode2::rxGetControl(.ui, "foceType", 0L)
   ## The augmented outer model (foceiModelList$outer) also depends on which covariates
   ## are subject-constant (analytic covariate-coefficient reuse scales those out of the
@@ -4094,7 +4106,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## optimized in a single rxOptExpr() pass (unreleased dev bundles used 4-8).
   ## Version 10: innerOeta is stored unoptimized (#1321).
   ## Version 11: delay() duration parameters are finite-differenced (#1300).
-  .cacheFormat <- 11L
+  ## Version 12: an adjoint fit's outer model carries its adjoint layout (#1496).
+  .cacheFormat <- 12L
   .conditional <- rxode2::rxGetControl(.ui, "innerHessian", "focei") == "conditional" ||
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(
@@ -4116,6 +4129,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .sensMethod,
     .rxMethod,
     .fast,
+    .adjointGrad,
+    # the data facts and the routing inputs the adjoint build decides on
+    if (.adjointGrad) paste(unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)), collapse = ","),
+    if (.adjointGrad) .foceiAdjointKey(.ui),
     .foceType,
     .agqNodes,
     .constCovs,
@@ -4220,6 +4237,11 @@ rxUiGet.foceiModel <- function(x, ...) {
   }
   nlmixr2global$carryCapWarnings <- NULL
   on.exit(nlmixr2global$carryCapWarnings <- NULL, add = TRUE)
+  # a build error that can be transient (.foceiBuildErrNote()) keeps this bundle off the
+  # disk: the next fit of the model builds again rather than reading a declined route
+  .errOld <- nlmixr2global$foceiBuildErr
+  nlmixr2global$foceiBuildErr <- FALSE
+  on.exit(nlmixr2global$foceiBuildErr <- isTRUE(.errOld) || isTRUE(nlmixr2global$foceiBuildErr), add = TRUE)
   .ui <- x[[1]]
   .iniDf <- get("iniDf", .ui)
   .ret <- if (all(is.na(.iniDf$neta1))) {
@@ -4230,9 +4252,11 @@ rxUiGet.foceiModel <- function(x, ...) {
     rxUiGet.foce(x, ...)
   }
   attr(.ret, "carryCapWarnings") <- nlmixr2global$carryCapWarnings
-  .store <- .ret
-  .store[] <- lapply(.store, .foceiModelCacheDeflate)
-  saveRDS(.store, .cacheFile)
+  if (!isTRUE(nlmixr2global$foceiBuildErr)) {
+    .store <- .ret
+    .store[] <- lapply(.store, .foceiModelCacheDeflate)
+    saveRDS(.store, .cacheFile)
+  }
   .ret
 }
 # attr(rxUiGet.foceiModel, "desc") <- "Get focei model object"
@@ -4387,6 +4411,24 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
       .rxControl <- rxode2::rxControlUpdateSens(.rxControl, .len2, .len0)
       rxode2::rxAssignControlValue(ui, "rxControl", .rxControl)
     }
+  }
+  ## seeded discrete adjoint (#1496): the whole fit solves with the reversible s-method
+  ## of the base method, so the gradient is exact for the computed objective;
+  ## .foceiAdjointRestore() puts the base method back before the table/residual solves
+  ## (the method note waits for .foceiAdjointUnswitch(): said once when the adjoint runs,
+  ## not at all when the setup declines and the method is restored)
+  nlmixr2global$.foceiAdjMethodNote <- NULL
+  if (!is.null(env$model$outerMeta$adj)) {
+    .rxControl <- rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())
+    .sm <- .foceiAdjointFitMethod(.rxControl$method, env$model$outerMeta$adj, ui)
+    nlmixr2global$.foceiAdjMethodNote <- .foceiAdjointMethodNote(.rxControl$method, .sm)
+    if (!identical(.sm, as.integer(.rxControl$method))) {
+      # the method as given (names kept): the model digest and the restore use it as is
+      rxode2::rxAssignControlValue(ui, "adjBaseMethod", .rxControl$method)
+      .rxControl$method <- .sm
+      rxode2::rxAssignControlValue(ui, "rxControl", .rxControl)
+    }
+    .adjFrom <- NULL # (an s method the user gave is the adjoint method, not a substitution)
   }
   if (
     !is.null(env$model$inner) &&
@@ -5708,6 +5750,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .gpSetup <- tryCatch(.foceiGradPooledSetup(.ret$ui, .ret), error = function(e) NULL)
     if (!is.null(.gpSetup)) assign(".foceiGradPooledSetup", .gpSetup, envir = .ret)
   }
+  # a fit whose setup is not adjoint runs the forward gradient on the user's method (#1496)
+  .foceiAdjointUnswitch(.ret)
   if (getOption("nlmixr2.retryFocei", TRUE)) {
     while (this.env$err %in% c("theta reset", "theta freeze")) {
       nResets <- nResets + 1L
@@ -6379,8 +6423,12 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       }
     }
   })
-  # adjointGrad = TRUE: no adjoint route is built yet, so say why once and keep the plain gradient
-  .foceiAdjointDeclineNote(ui)
+  # adjointGrad = TRUE: what the control and the data say about the adjoint route, before the
+  # model is built; the reasons known from the control alone are said now, once
+  if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
+    rxode2::rxAssignControlValue(ui, "adjointDataFacts", .foceiAdjointFacts(ui, env$data))
+    .foceiAdjointDeclineNote(ui)
+  }
   # linCmt() sensitivity carry (3b): the carry recurrence steps once per
   # dose/observation row and does not model the steady-state fixed-point
   # reset, and likInner0's lhs walk skips evid=2 rows (unlike the solve),
@@ -6506,6 +6554,14 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # following fit or estimation method.
   .foceiSeed <- rxode2::rxGetControl(ui, "seed", 42L)
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
+  # adjoint fits: step-size control on the states the inner and outer models share, so
+  # they take identical steps and the gradient is exact for the objective;
+  # set here, after its reset is registered, so nothing outside the fit keeps it
+  on.exit(.foceiAdjointErrNeq(0L), add = TRUE)
+  if (is.environment(.env) && !is.null(.env$model$outerMeta$adj)) {
+    .nx <- as.integer(rxode2::rxGetControl(ui, "predNeq", 0L))
+    .foceiAdjointErrNeq(.foceiAdjointErrStates(.env$model$inner, .env$model$outerMeta$adj, .nx))
+  }
   .ret0 <- rxode2::rxWithSeed(.foceiSeed, rxseed = .foceiSeed, {
     .fit0 <- if (getOption("nlmixr2.retryFocei", TRUE)) {
       try(.foceiFitInternal(.env))
@@ -6518,6 +6574,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (inherits(.ret0, "try-error")) {
     stop("Could not fit data\n  ", attr(.ret0, "condition")$message, call. = FALSE)
   }
+  .control <- .foceiAdjointRestore(.control, .env, .ret0, ui)
   # the probe's re-fit fills its own environment; finish that one
   .env <- .ret0
   .ret <- nlmixrWithTiming("postprocess", {
