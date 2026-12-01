@@ -298,7 +298,9 @@ nmTest({
     }
     # (what rxode2's continuous adjoint covers is not declined; the covered cases are in test-focei-adjoint-events.R)
     .cov <- .foceiAdjointCovers()
-    if (!"events" %in% .cov) same(mf, d, "an eta in a dosing modifier")
+    if (!"events" %in% .cov) {
+      same(mf, d, "an eta in a dosing modifier")
+    }
     # an eta in an initial condition (dx0/deta has no pair term yet)
     mi <- function() {
       ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; wtcl <- 0.5; add.sd <- 0.7
@@ -309,7 +311,9 @@ nmTest({
         center(0) <- 0.1 * exp(eta.c0)
         cp <- center / v; cp ~ add(add.sd) })
     }
-    if (!"events" %in% .cov) same(mi, d, "an eta in an initial condition")
+    if (!"events" %in% .cov) {
+      same(mi, d, "an eta in an initial condition")
+    }
     # steady-state doses
     dss <- d
     dss$SS <- ifelse(dss$EVID == 101 | (dss$EVID == 1 & dss$TIME == 0), 1L, 0L)
