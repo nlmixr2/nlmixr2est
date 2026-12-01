@@ -285,8 +285,6 @@ extern "C" {
   nmAdjPairSet_t nmAdjPairSet = NULL;
   nmAdjVjpLeanSet_t nmAdjVjpLeanSet = NULL;
   nmAdjVjpPairXSet_t nmAdjVjpPairXSet = NULL;
-  nmAdjTlsBegin_t nmAdjTlsBegin = NULL;
-  nmAdjTlsEnd_t nmAdjTlsEnd = NULL;
   // reuse (#1496): what 0 off, 1 keep plain solves of `model` (n subjects), 2/3 replay on/off,
   // 4 extra keep model n, 5/6 thread/global keep class n, 7 keep seeded solves, 8 stats site
   typedef void (*nmAdjKeep_t)(int what, nmAdjDydt_t model, int n);
@@ -328,8 +326,6 @@ extern "C" {
     {"adjPairSet", 121, "rxode2AdjPairSet", (DL_FUNC *) &nmAdjPairSet},
     {"adjVjpLeanSet", 122, "rxode2AdjVjpLeanSet", (DL_FUNC *) &nmAdjVjpLeanSet},
     {"adjVjpPairXSet", 123, "rxode2AdjVjpPairXSet", (DL_FUNC *) &nmAdjVjpPairXSet},
-    {"adjTlsBegin", 125, "rxode2AdjTlsBegin", (DL_FUNC *) &nmAdjTlsBegin},
-    {"adjTlsEnd", 126, "rxode2AdjTlsEnd", (DL_FUNC *) &nmAdjTlsEnd},
     {"adjKeep", 127, "rxode2AdjKeep", (DL_FUNC *) &nmAdjKeep},
     {"solveTol", 128, "rxode2SolveTol", (DL_FUNC *) &nmSolveTol},
   };

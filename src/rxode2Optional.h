@@ -81,11 +81,6 @@ extern "C" {
   extern nmAdjVjpLeanSet_t nmAdjVjpLeanSet;
   typedef void (*nmAdjVjpPairXSet_t)(nmAdjDydt_t fn, int nComp, int hb);
   extern nmAdjVjpPairXSet_t nmAdjVjpPairXSet;
-  // rxode2AdjTlsBegin/End(): this thread's own adjoint state (setters and rk4s solves on it)
-  typedef void (*nmAdjTlsBegin_t)(int inherit);
-  extern nmAdjTlsBegin_t nmAdjTlsBegin;
-  typedef void (*nmAdjTlsEnd_t)(void);
-  extern nmAdjTlsEnd_t nmAdjTlsEnd;
 
 // rxode2.h's RXDF_* codes, for an rxode2 whose headers predate them (the
 // slots above are then NULL and never called)

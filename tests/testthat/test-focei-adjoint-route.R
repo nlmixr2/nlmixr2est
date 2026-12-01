@@ -38,12 +38,12 @@ nmTest({
       "adjPairSet",
       "adjVjpLeanSet",
       "adjVjpPairXSet",
-      "adjTlsBegin",
-      "adjTlsEnd",
       "adjKeep",
       "solveTol"
     )
     expect_true(all(.adj %in% names(.o)))
+    # the per-thread begin/end entries were never called: not loaded
+    expect_false(any(c("adjTlsBegin", "adjTlsEnd") %in% names(.o)))
     # a table without those names (or an older, shorter one) leaves them NULL, whatever else it holds
     .p <- utils::getFromNamespace(".rxode2ptrs", "rxode2")()
     .before <- .o
@@ -74,8 +74,6 @@ nmTest({
         "AdjPairSet",
         "AdjVjpLeanSet",
         "AdjVjpPairXSet",
-        "AdjTlsBegin",
-        "AdjTlsEnd",
         "AdjKeep",
         "SolveTol"
       )
@@ -90,8 +88,6 @@ nmTest({
       "adjPairSet",
       "adjVjpLeanSet",
       "adjVjpPairXSet",
-      "adjTlsBegin",
-      "adjTlsEnd",
       "adjKeep",
       "solveTol"
     )
