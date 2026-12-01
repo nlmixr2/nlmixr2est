@@ -97,12 +97,15 @@ test_that("saem's two-level IOV M-step penalizes the pooled occasion variance", 
   .d <- nlmixr2data::theo_md
   .d$occ <- 1
   .d$occ[.d$TIME >= 144] <- 2
-  .ctl <- saemControl(print = 0L, seed = 42L, calcTables = FALSE, covMethod = "", iovMethod = "twoLevel")
   # iov.cl is ini() eta 4
   .pen <- list(nlmixr2LikPenaltySpec("omegaL2", par = c(1000, 0.3, 4)))
-  .s0 <- suppressWarnings(nlmixr2(.likPenIovMod, .d, est = "saem", control = .ctl))
-  .s1 <- suppressWarnings(nlmixr2(.likPenIovMod, .d, est = "saem", control = .ctl, likPenalty = .pen))
-  expect_lt(.s0$omega$occ[1, 1], 0.05)
-  expect_gt(.s1$omega$occ[1, 1], 0.2)
-  expect_equal(.s1$likPenalty$population, 1000 * (.s1$omega$occ[1, 1] - 0.3)^2, tolerance = 1e-6)
+  # "theta" pools the occasion etas the same way (#1319)
+  for (.m in c("twoLevel", "theta")) {
+    .ctl <- saemControl(print = 0L, seed = 42L, calcTables = FALSE, covMethod = "", iovMethod = .m)
+    .s0 <- suppressWarnings(nlmixr2(.likPenIovMod, .d, est = "saem", control = .ctl))
+    .s1 <- suppressWarnings(nlmixr2(.likPenIovMod, .d, est = "saem", control = .ctl, likPenalty = .pen))
+    expect_lt(.s0$omega$occ[1, 1], 0.05, label = .m)
+    expect_gt(.s1$omega$occ[1, 1], 0.2, label = .m)
+    expect_equal(.s1$likPenalty$population, 1000 * (.s1$omega$occ[1, 1] - 0.3)^2, tolerance = 1e-6, label = .m)
+  }
 })

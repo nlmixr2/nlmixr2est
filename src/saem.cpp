@@ -6491,8 +6491,12 @@ private:
   // Is omega entry (i, j) of an n x n block free for the penalized M-step?
   bool penOmegaEntryFree(unsigned int i, unsigned int j, unsigned int n, unsigned int kiter) {
     if (i != j && (kiter <= (unsigned int)nb_correl || covstruct1(i, j) == 0)) return false;
-    // a pooled (IOV) column's entries are tied in penOmegaMstep, or left to poolOmegaGroups()
-    if (omegaPool.n_elem == n && (omegaPool(i) >= 1 || omegaPool(j) >= 1)) return false;
+    // a pooled (IOV) column's entries are tied in penOmegaMstep, or left to
+    // poolOmegaGroups(); a pooled group of one is an ordinary column
+    auto inPool = [&](unsigned int c) {
+      return omegaPool.n_elem == n && omegaPool(c) >= 1 && accu(omegaPool == omegaPool(c)) >= 2;
+    };
+    if (inPool(i) || inPool(j)) return false;
     return !(Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
                                        any(Gamma2_phi1fixedIx == j + i * n)));
   }
@@ -6511,10 +6515,15 @@ private:
       return Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
                                        any(Gamma2_phi1fixedIx == j + i * n));
     };
+    // candidates hold the structure and fixed values the update applies later
+    mat G0 = G1 % covstruct1;
+    if (!corr) G0 = diagmat(G0);
+    if (Gamma2_phi1fixed == 1) G0.elem(Gamma2_phi1fixedIx) = Gamma2_phi1fixedValues(Gamma2_phi1fixedIx);
+    // no off-diagonal that is free or held non-zero
     auto diagOnly = [&](unsigned int c) {
-      if (!corr) return true;
       for (unsigned int cc = 0; cc < n; ++cc) {
-        if (cc != c && covstruct1(c, cc) != 0) return false;
+        if (cc == c) continue;
+        if ((corr && covstruct1(c, cc) != 0) || G0(c, cc) != 0.0) return false;
       }
       return true;
     };
@@ -6547,19 +6556,15 @@ private:
             off.emplace_back(ix(b), ix(a));
           }
         }
+        if (offOk) cells.push_back(off);
         if (fixedG) continue;
         cells.push_back(dg);
-        if (offOk) cells.push_back(off);
         // the pooled moment is a mean over the subject-occasions present
         if (dOnly) {
           for (unsigned int a = 0; a < ix.n_elem; ++a) wDiag(ix(a)) = poolPresentCount(ix(a), ix(a));
         }
       }
     }
-    // candidates hold the structure and fixed values the update applies later
-    mat G0 = G1 % covstruct1;
-    if (!corr) G0 = diagmat(G0);
-    if (Gamma2_phi1fixed == 1) G0.elem(Gamma2_phi1fixedIx) = Gamma2_phi1fixedValues(Gamma2_phi1fixedIx);
     if (penOmegaMstepCore(G0, G1, cells, (double)N,
                           [this](const mat &G) { return penPopAtOmega(G); }, wDiag,
                           &Gamma2_phi1)) G1 = G0;
