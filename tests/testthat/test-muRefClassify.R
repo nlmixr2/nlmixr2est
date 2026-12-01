@@ -321,4 +321,43 @@ nmTest({
     expect_equal(.m2[, 2], .m2[, 1])
     expect_equal(.m2[, 3], c(60, 80))
   })
+
+  test_that(".muRefClassify keeps a group used in another line out of the regression", {
+    mk <- function(qLine) {
+      f <- function() {
+        ini({
+          tcl <- 1; tv <- 3.45; wtcl <- 0.75
+          eta.cl ~ 0.3; eta.v ~ 0.1
+          add.sd <- 0.7
+        })
+        model({
+          cl <- exp(tcl + eta.cl + wtcl * WT)
+          v <- exp(tv + eta.v)
+          q <- 2
+          QLINE
+          d/dt(center) <- -cl / v * center - q / v * center
+          cp <- center / v
+          cp ~ add(add.sd)
+        })
+      }
+      body(f) <- do.call(substitute, list(body(f), list(QLINE = qLine)))
+      .muRefClassify(suppressMessages(f()))
+    }
+    .ok <- mk(quote(q <- 3))
+    expect_true("tcl" %in% .ok$muCovThetas)
+    expect_true("tv" %in% .ok$muPlainThetas)
+    for (.q in list(
+      quote(q <- 2 * exp(wtcl * WT)),
+      quote(if (WT > 70) q <- 2 * exp(eta.cl)),
+      quote(q <- 2 * exp(tcl))
+    )) {
+      .cls <- mk(.q)
+      expect_false("tcl" %in% .cls$muCovThetas)
+      expect_false("tcl" %in% .cls$muPlainThetas)
+      expect_false("eta.cl" %in% .cls$muCovEtas)
+      expect_true(all(c("tcl", "wtcl") %in% .cls$standardThetas))
+      expect_true("tv" %in% .cls$muPlainThetas)
+    }
+    expect_false("tv" %in% mk(quote(q <- exp(tv)))$muPlainThetas)
+  })
 })

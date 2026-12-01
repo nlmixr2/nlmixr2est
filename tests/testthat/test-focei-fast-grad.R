@@ -337,6 +337,57 @@ nmTest({
     expect_equal(unname(g[["wtcl"]]), fd, tolerance = 1e-3)
   })
 
+  test_that("a mu-referenced theta also used in another line keeps its own direction", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # tcl also moves q, so d(objf)/d(tcl) is not the eta.cl direction
+    shared <- function() {
+      ini({
+        tka <- 0.3; tcl <- 1.1; tv <- 3.3
+        eta.cl ~ 0.3; eta.v ~ 0.1
+        add.sd <- 0.8
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        q <- 2 * exp(tcl)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center - q / v * center + q / 20 * peri
+        d/dt(peri) <- q / v * center - q / 20 * peri
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    u <- nlmixr2(shared)
+    expect_equal(.foceiSharedThetas(u), "tcl")
+    ctl <- function(...) {
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        sigdig = 4,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 1000L,
+        rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10),
+        ...
+      )
+    }
+    f <- suppressMessages(suppressWarnings(
+      nlmixr2(u, nlmixr2data::theo_sd, "focei", ctl(fast = TRUE))
+    ))
+    g <- .foceiGradDirect(f)
+    expect_false(is.null(g))
+    ofvAt <- function(w) {
+      uw <- suppressMessages(rxode2::ini(u, tcl = w))
+      suppressMessages(suppressWarnings(
+        nlmixr2(uw, nlmixr2data::theo_sd, "focei", ctl())
+      ))$objf
+    }
+    h <- 1e-3
+    fd <- (ofvAt(1.1 + h) - ofvAt(1.1 - h)) / (2 * h)
+    expect_equal(unname(g[["tcl"]]), fd, tolerance = 1e-3)
+  })
+
   test_that("a use inside an if() block blocks the covariate direction reuse", {
     # q is built from `qLine`; THETA_4_ is wtcl in every variant
     mk <- function(
