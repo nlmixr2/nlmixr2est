@@ -72,16 +72,6 @@ void foceiLeanSeedsFR_(const arma::mat& a, const arma::mat& aR,
                        arma::vec& rf, arma::vec& rR,
                        arma::vec& ca, arma::vec& caR, arma::mat& cA, arma::mat& cAR,
                        arma::vec* vOut = nullptr);
-// Seeds of foceiGradSubjectFR_ for a structural-theta direction (#1496), for the seeded
-// discrete adjoint: g_d = sum_o [ca a + caR aR + sum_l (cA A + cAR AR)](o, ., d).
-void foceiSeedsFR_(const arma::mat& a, const arma::cube& A,
-                   const arma::mat& aR, const arma::cube& AR,
-                   const arma::ivec& censv, const arma::vec& limv, int censOpt,
-                   const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
-                   const arma::vec& ehat, const arma::mat& Oi, int neta, bool innerScore_,
-                   arma::vec& ca, arma::vec& caR, arma::mat& cA, arma::mat& cAR,
-                   arma::vec* vOut = nullptr);
-
 // Per-subject FOCEI kernel for detHessian="conditional": the Laplace determinant is
 // the FULL conditional Hessian (the same H that drives etaP), so its parameter chain
 // needs the 3rd-order sensitivities Ath/AthR (foceiRSubjectFR_'s layout:

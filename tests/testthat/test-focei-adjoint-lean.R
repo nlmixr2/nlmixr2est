@@ -145,14 +145,12 @@ nmTest({
     f <- suppressMessages(suppressWarnings(nlmixr2(mod, nlmixr2data::theo_sd, "focei",
       ctlF(adjointGrad = TRUE, rxControl = dop))))
     adj <- rec$seen$adj
-    expect_true(adj$lean)
     # the model has first-order eta sensitivities only; the thetas that are not mu-referenced
     # (tka, wtcl) and the etas are the sweep's quadrature parameters
     expect_setequal(adj$adjTheta, c("THETA_1_", "THETA_4_"))
     expect_length(adj$outPar, length(adj$adjTheta) + 2L)
     expect_false(any(grepl("rx__sens_.*_BY_.*_BY_", rxode2::rxModelVars(rec$seen$out)$state)))
     gp <- rec$seen$gp
-    expect_true(gp$adjLean)
     expect_gt(gp$adjVjpN, 0L)
     expect_identical(gp$adjNp, length(adj$outPar))
     # the plain (hoisted) kernels the sweeps read; the output kernel's layout is the companion's

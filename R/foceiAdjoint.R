@@ -78,7 +78,7 @@
 
 #' Why an `adjointGrad = TRUE` fit runs no adjoint route, from the control and the model type
 #'
-#' [.foceiAdjointDecline()]'s reasons, then the fit shapes the order-2 route does not cover:
+#' [.foceiAdjointDecline()]'s reasons, then the fit shapes the route does not cover:
 #' a gradient that is not the analytic one (`fast = FALSE`), AGQ, an exact Laplace
 #' (`ll()` endpoint) and the conditional determinant.  Known before any model is built.
 #' @param ui model UI holding the fit's control
@@ -200,10 +200,9 @@
 
 #' Adjoint-mode body of the augmented outer-gradient model (#1496)
 #'
-#' Renames the eta-sensitivity states (`rx__sens_<x>_BY_<eta>__`, and the second-order
-#' `..._BY_<eta>_BY_<eta>__`) to adjoint base states `rx_as_<x>_<eta>[<eta>]`, expands the
-#' model with rxode2's discrete adjoint over `adjTheta` (no output slots) and appends the
-#' covector lhs: the partials of the kernel outputs (f, R, df/deta, dR/deta) wrt each base
+#' Renames the eta-sensitivity states (`rx__sens_<x>_BY_<eta>__`) to adjoint base states
+#' `rx_as_<x>_<eta>`, expands the model with rxode2's adjoint over `adjTheta` and the eta
+#' directions (no output slots) and appends the covector lhs: the partials of the kernel outputs (f, R, df/deta, dR/deta) wrt each base
 #' state (`rx_cvy_<o>_<j>_`) and wrt each `adjTheta` (`rx_cvp_<o>_<p>_`).
 #' @param modTxt augmented-model body (ODEs, dosing, sensitivities, ICs, outputs)
 #' @param st base ODE states
@@ -214,15 +213,10 @@
 #' @param facts data facts (`.foceiAdjointFacts()`)
 #' @param pkTimeRec the fit solves with `rxControl(nonmem = TRUE)`, where `rx_time_pk` is the
 #'   record time, not `t`
-#' @param jac emit the dense F_X/F_p lhs; `FALSE` leaves them to the VJP companion (the
-#'   first-order route)
-#' @param lean first-order route: the model carries only the first-order eta sensitivities,
-#'   the eta directions are also quadrature parameters, and the companion carries the eta
-#'   Hessian pieces of the pair sweep
 #' @return list(text, base, outs, nBase, adjTheta, cvy, cvp, nOut), or a decline reason
 #' @noRd
 .foceiAdjointBody <- function(modTxt, st, mfDirs, adjTheta, dose, pastLines, facts = NULL,
-                              pkTimeRec = FALSE, jac = TRUE, lean = FALSE) {
+                              pkTimeRec = FALSE) {
   if (length(pastLines)) return("delay() with the adjoint gradient")
   # rxS(pkTime = TRUE) loads `t` in a statement that reads no state as rx_time_pk, defined
   # (rx_time_pk~t) only in the generated model's prologue (.rxPkTimeToPrologue): every text
@@ -248,7 +242,7 @@
   .etaDose <- grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", dose) # (not THETA[n])
   if (any(.etaDose)) return("an eta in a dosing modifier with the adjoint gradient")
   # an eta in an initial condition moves dx0/deta, which the pair sweep has no term for
-  if (isTRUE(lean) && any(grepl(paste0("^\\s*[A-Za-z0-9_.]+\\(0\\)\\s*=.*(^|[^A-Za-z0-9_.])(",
+  if (any(grepl(paste0("^\\s*[A-Za-z0-9_.]+\\(0\\)\\s*=.*(^|[^A-Za-z0-9_.])(",
     paste(mfDirs, collapse = "|"), ")($|[^A-Za-z0-9_.])"), strsplit(modTxt, "\n", fixed = TRUE)[[1]]))) {
     return("an eta in an initial condition with the adjoint gradient")
   }
@@ -273,21 +267,13 @@
   for (.x in st) {
     for (.p in mfDirs) {
       .ren[.sens(.x, .p)] <- paste0("rx_as_", .x, "_", .p)
-      if (isTRUE(lean)) next
-      for (.q in mfDirs) .ren[.sens(.x, .p, .q)] <- paste0("rx_as_", .x, "_", .p, .q)
     }
   }
-  # longest first: a first-order name is a prefix of no other, but keep it safe
-  for (.o in names(.ren)[order(-nchar(names(.ren)))]) modTxt <- gsub(.o, .ren[[.o]], modTxt, fixed = TRUE)
+  for (.o in names(.ren)) modTxt <- gsub(.o, .ren[[.o]], modTxt, fixed = TRUE)
   if (grepl("rx__sens_", modTxt, fixed = TRUE)) return("unrecognized sensitivity states for the adjoint gradient")
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
-  # the base: the model states, their eta sensitivities and the second-order ones (their
-  # covectors are zero: no seed reads the second-order outputs; they only follow the solve)
-  .dt <- sub("^\\s*d/dt\\(([^)]+)\\).*$", "\\1", grep("^\\s*d/dt\\(", .lines, value = TRUE))
-  .b2 <- unlist(lapply(st, function(.x) {
-    as.vector(outer(mfDirs, mfDirs, function(.p, .q) paste0("rx_as_", .x, "_", .p, .q)))
-  }))
-  .base <- c(st, paste0("rx_as_", rep(st, each = length(mfDirs)), "_", mfDirs), if (!isTRUE(lean)) .b2[.b2 %in% .dt])
+  # the base: the model states and their eta sensitivities
+  .base <- c(st, paste0("rx_as_", rep(st, each = length(mfDirs)), "_", mfDirs))
   .isOde <- grepl("^\\s*d/dt\\(", .lines)
   .isDose <- grepl("^\\s*(f|alag|lag|rate|dur)\\(", .lines)
   .isIc <- grepl("^\\s*[A-Za-z0-9_.]+\\(0\\)\\s*=", .lines)
@@ -297,9 +283,8 @@
   .icState <- sub("^\\s*([A-Za-z0-9_.]+)\\(0\\).*$", "\\1", .lines)
   .isIcBase <- .isIc & .icState %in% .base
   .rev <- c(.lines[.isOde], .lines[.isDose], .lines[.isIcBase])
-  # the sweep's quadrature parameters: the adjoint thetas, and on the first-order route the
-  # eta directions as well
-  .cs <- c(adjTheta, if (isTRUE(lean)) mfDirs)
+  # the sweep's quadrature parameters: the adjoint thetas and the eta directions
+  .cs <- c(adjTheta, mfDirs)
   # a quadrature parameter only in the outputs (a residual parameter) has no reverse term,
   # only its explicit one: declare it so the expansion takes it
   .thIn <- vapply(.cs, function(.t) {
@@ -312,35 +297,26 @@
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
   }
   .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
-  # first-order route: the companion also carries the kernel outputs' Hessian-vector block
-  # over the eta directions (nu_c's output pair terms) and the scalar Hessian of the states
-  .hvp <- if (isTRUE(lean)) mfDirs else character(0)
+  # the companion also carries the kernel outputs' Hessian-vector block over the eta
+  # directions (nu_c's output pair terms) and the scalar Hessian of the states
   .outE <- intersect(c("rx_predf_", "rx_rvarf_"), .outs)
-  if (isTRUE(lean) && length(.outE) != 2L) return("no first-order adjoint route (no residual variance output)")
-  .x <- if (isTRUE(lean)) {
-    do.call(rxode2::.rxAdjointExpand, list(rxode2::rxModelVars(paste(.rev, collapse = "\n")), .cs,
-      slots = FALSE, vjp = TRUE, jac = !identical(jac, FALSE), hvp = .hvp,
-      outputs = setNames(vapply(.outE, .outRhs, character(1)), .outE), hess = length(st)))
-  } else {
-    rxode2::.rxAdjointExpand(rxode2::rxModelVars(paste(.rev, collapse = "\n")), adjTheta, slots = FALSE)
-  }
+  if (length(.outE) != 2L) return("no first-order adjoint route (no residual variance output)")
+  .x <- do.call(rxode2::.rxAdjointExpand, list(rxode2::rxModelVars(paste(.rev, collapse = "\n")), .cs,
+    slots = FALSE, vjp = TRUE, jac = FALSE, hvp = mfDirs,
+    outputs = setNames(vapply(.outE, .outRhs, character(1)), .outE), hess = length(st)))
   if (!setequal(.x$st, .base)) return("adjoint base-state layout mismatch")
-  # first-order route: nu_c's tangents along eta_l are the S_eta base states (x rows only,
-  # which lead the base), and the VJP-only and x-only pair companions
-  .pairTan <- NULL
-  .vjpLean <- NULL
-  if (isTRUE(lean)) {
-    if (!identical(.x$st[seq_along(st)], st) || is.null(.x$pairXText)) {
-      return("no first-order adjoint route (layout)")
-    }
-    .pairTan <- unlist(lapply(mfDirs, function(.l) {
-      .n <- paste0("rx_as_", st, "_", .l)
-      c(match(.n, .x$st) - 1L, rep(-1L, length(.x$st) - length(st)))
-    }))
-    if (anyNA(.pairTan)) return("no first-order adjoint route (pair tangents)")
-    .h <- grep("rx__hvpW", .x$vjpText, fixed = TRUE)
-    if (length(.h)) .vjpLean <- .x$vjpText[seq_len(min(.h) - 1L)]
+  # nu_c's tangents along eta_l are the S_eta base states (x rows only, which lead the
+  # base), and the VJP-only and x-only pair companions
+  if (!identical(.x$st[seq_along(st)], st) || is.null(.x$pairXText)) {
+    return("no first-order adjoint route (layout)")
   }
+  .pairTan <- unlist(lapply(mfDirs, function(.l) {
+    .n <- paste0("rx_as_", st, "_", .l)
+    c(match(.n, .x$st) - 1L, rep(-1L, length(.x$st) - length(st)))
+  }))
+  if (anyNA(.pairTan)) return("no first-order adjoint route (pair tangents)")
+  .h <- grep("rx__hvpW", .x$vjpText, fixed = TRUE)
+  .vjpLean <- if (length(.h)) .x$vjpText[seq_len(min(.h) - 1L)]
   .nm <- function(.k, .n) sprintf("rx_%s_%d_%d_", .k, rep(seq_along(.outs) - 1L, each = .n), rep(seq_len(.n) - 1L, length(.outs)))
   .cvy <- .nm("cvy", length(.x$st))
   .cvp <- .nm("cvp", length(.cs))
@@ -362,42 +338,30 @@
     paste0(.cvy, "=", as.vector(.k[seq_len(.ns), , drop = FALSE])),
     if (length(.cs)) paste0(.cvp, "=", as.vector(.k[.ns + seq_along(.cs), , drop = FALSE]))
   )
-  .ret <- list(
+  list(
     text = .foceiUnbracket(paste(c(.x$text, .lines[.isIc & !.isIcBase], .lines[.isOut], .cov), collapse = "\n")),
     base = .x$st, outs = .outs, nBase = .ns, adjTheta = adjTheta, cvy = .cvy, cvp = .cvp,
-    nOut = length(.outs), order = if (isTRUE(lean)) 1L else 2L, lean = isTRUE(lean),
-    jac = !(isTRUE(lean) && identical(.x$jac, FALSE))
-  )
-  if (isTRUE(lean)) {
-    .ret <- c(.ret, list(
-      vjpText = if (is.null(.x$vjpText)) NULL else .foceiUnbracket(.x$vjpText),
-      hvp = .hvp, outPar = .cs, nX = length(st),
-      pairTan = .pairTan, pairNout = length(.outE),
-      vjpLeanText = if (length(.vjpLean)) .foceiUnbracket(.vjpLean),
-      pairXText = .foceiUnbracket(.x$pairXText),
-      # the companion's layout with only its output block (the "out" kernel of nu_c's
-      # output pair terms); the full vjpText is not kept with the fit
-      vjpOutText = if (!is.null(.x$vjpText)) .foceiUnbracket(.foceiOutOnly(.x$vjpText))))
-  }
-  .ret
+    nOut = length(.outs),
+    vjpText = if (is.null(.x$vjpText)) NULL else .foceiUnbracket(.x$vjpText),
+    hvp = mfDirs, outPar = .cs, nX = length(st),
+    pairTan = .pairTan, pairNout = length(.outE),
+    vjpLeanText = if (length(.vjpLean)) .foceiUnbracket(.vjpLean),
+    pairXText = .foceiUnbracket(.x$pairXText),
+    # the companion's layout with only its output block (the "out" kernel of nu_c's
+    # output pair terms); the full vjpText is not kept with the fit
+    vjpOutText = if (!is.null(.x$vjpText)) .foceiUnbracket(.foceiOutOnly(.x$vjpText)))
 }
 
-#' Split a FOCEI direction set for the seeded discrete adjoint (#1496)
+#' Split a FOCEI direction set for the seeded adjoint (#1496)
 #'
-#' With `foceiControl(adjointGrad = TRUE)` the non-mu structural thetas lose their
-#' sensitivity directions and are differentiated by the adjoint instead.
-#' - First-order route (`adjointOrder = 1L`): every structural theta that is not mu-referenced
-#'   is swept, covariate coefficients included; only the eta directions keep first-order
-#'   sensitivities (the second-order terms come from backward pair quadratures), so the
-#'   model has no second-order states.
-#' - Order-2 route (`adjointOrder = 2L`): a mu-referenced covariate coefficient the builder
-#'   rebuilds from its eta's columns (`.foceiAnalyticCovDirMapConst()`, subject-constant
-#'   covariates) keeps its direction: it costs no ODE states.
+#' With `foceiControl(adjointGrad = TRUE)` every structural theta that is not mu-referenced
+#' (covariate coefficients included) loses its sensitivity direction and is swept by the
+#' adjoint; only the eta directions keep first-order sensitivities (the second-order terms
+#' come from backward pair quadratures), so the model has no second-order states.
 #' @param ui model UI
 #' @param dir direction set from `.foceiOuterDirs()`
-#' @return list(dirs = eta (then eta-scaled covariate) directions, adjTheta = adjoint
-#'   `THETA_n_` names, lean = first-order route), or NULL when the adjoint does not apply (the
-#'   reason is in `.foceiAdjointWhy$split`)
+#' @return list(dirs = eta directions, adjTheta = adjoint `THETA_n_` names), or NULL when the
+#'   adjoint does not apply (the reason is in `.foceiAdjointWhy$split`)
 #' @noRd
 .foceiAdjointSplit <- function(ui, dir) {
   .foceiAdjointWhy$split <- NULL
@@ -413,25 +377,8 @@
   .eta <- grep("^ETA_[0-9]+_$", dir$dirs, value = TRUE)
   .th <- setdiff(dir$dirs, .eta)
   if (!all(grepl("^THETA_[0-9]+_$", .th))) return(.what("a non-theta direction"))
-  if (.foceiAdjointOrder(ui) == 1L) {
-    # the first-order route needs no swept theta: every structural theta may be a mu-row
-    return(list(dirs = dir$dirs[dir$dirs %in% .eta], adjTheta = .th, lean = TRUE))
-  }
-  # the same subject-constant covariate directions the builder rebuilds from an eta
-  .cov <- tryCatch(.foceiAnalyticCovDirMapConst(ui, dir$dirs), error = function(e) list())
-  .covEta <- names(.cov)[vapply(.cov, function(.m) grepl("^ETA_", .m$etaDir), logical(1))]
-  .adj <- setdiff(.th, .covEta)
-  if (length(.adj) == 0L) return(.what("a model with no structural theta outside the eta-scaled covariate directions"))
-  list(dirs = dir$dirs[dir$dirs %in% c(.eta, .covEta)], adjTheta = .adj, lean = FALSE)
-}
-
-#' The adjoint gradient's route order (#1496): `foceiControl(adjointOrder =)`
-#' @param ui model UI
-#' @return 1L or 2L
-#' @noRd
-.foceiAdjointOrder <- function(ui) {
-  .o <- tryCatch(as.integer(rxode2::rxGetControl(ui, "adjointOrder", 1L)), error = function(e) 1L)
-  if (length(.o) == 1L && !is.na(.o) && .o == 2L) 2L else 1L
+  # no swept theta is needed: every structural theta may be a mu-row
+  list(dirs = dir$dirs[dir$dirs %in% .eta], adjTheta = .th)
 }
 
 #' Every input of the adjoint routing the model digest does not key otherwise (#1496):
@@ -441,8 +388,8 @@
 #' @noRd
 .foceiAdjointKey <- function(ui) {
   .rc <- rxode2::rxGetControl(ui, "rxControl", NULL)
-  paste(c(paste0("stiff2=", paste(format(.rc$stiff2), collapse = ",")), paste0("nonmem=", isTRUE(.rc$nonmem)),
-    paste0("ao=", .foceiAdjointOrder(ui))), collapse = ";")
+  paste(c(paste0("stiff2=", paste(format(.rc$stiff2), collapse = ",")), paste0("nonmem=", isTRUE(.rc$nonmem))),
+    collapse = ";")
 }
 
 #' The adjoint gradient's outer model (#1496)
@@ -453,11 +400,8 @@
 #' @noRd
 .foceiAdjointAugModel <- function(ui, dir, split) {
   if (is.null(split)) return(.foceiAnalyticAugModelDirs(ui, dir$dirs))
-  if (isTRUE(split$lean)) {
-    # first-order eta sensitivities only: the second-order terms come from the pair sweep
-    return(.foceiAnalyticAugModelDirs(ui, split$dirs, order = 1L, adjTheta = split$adjTheta, lean = TRUE))
-  }
-  .foceiAnalyticAugModelDirs(ui, split$dirs, adjTheta = split$adjTheta)
+  # first-order eta sensitivities only: the second-order terms come from the pair sweep
+  .foceiAnalyticAugModelDirs(ui, split$dirs, order = 1L, adjTheta = split$adjTheta, lean = TRUE)
 }
 
 #' Undo an adjoint fit's build-time choices when its gradient setup is not adjoint (#1496)
@@ -546,7 +490,7 @@
 .foceiAdjointKernelsBuild <- function(am) {
   .out <- am$augMod
   .adj <- am$adj
-  if (!isTRUE(.adj$lean) || !inherits(.out, "rxode2")) return(NULL)
+  if (is.null(.adj) || !inherits(.out, "rxode2")) return(NULL)
   # the VJP-only sets read every quadrature (the adjoint thetas, then the etas); nu_c's
   # x-only pair sets read none
   .sp <- list()
@@ -614,17 +558,6 @@
   .f <- get0(".rxCompileAsyncJoinModel", envir = asNamespace("rxode2"), inherits = FALSE)
   if (is.function(.f)) .f(m)
   invisible(m)
-}
-
-#' Does an adjoint outer model reverse through its VJP companion? (#1496)
-#'
-#' The first-order (lean) models always; an order-2 one only when it was built without
-#' its dense Jacobian (`jac = FALSE`).
-#' @param adj the model's adjoint layout (`outerMeta$adj`)
-#' @return logical
-#' @noRd
-.foceiAdjNeedsVjp <- function(adj) {
-  !is.null(adj) && (isTRUE(adj$lean) || identical(adj$jac, FALSE))
 }
 
 #' A companion, built and loaded, or an error (its build's, as a synchronous build gives)

@@ -2631,26 +2631,20 @@
           })
       }
       .adj <- NULL
-      if (length(adjTheta) || isTRUE(lean)) {
+      if (isTRUE(lean)) {
         # a model event time (mtime()) moving with an adjoint theta or an eta is not reversed;
         # its moving-time jump is exact in the forward sensitivities
         .thRe <- paste0("(^|[^A-Za-z0-9_.])(", paste(c(adjTheta, dirs), collapse = "|"), ")($|[^A-Za-z0-9_.])")
         if (any(grepl(.thRe, .mtime))) {
           return(.foceiAnalyticNote("an mtime() depending on an adjoint theta or an eta (exact on the forward route)"))
         }
-        # without the dense F_X/F_p lhs first (the first-order route); they come back only if
-        # the companion fails
-        .body <- function(.jac) {
-          .foceiAdjointBody(.modTxt, .st, .mfDirs, adjTheta, .dose, .pastLines,
-            facts = rxode2::rxGetControl(ui, "adjointDataFacts", NULL),
-            pkTimeRec = isTRUE(rxode2::rxGetControl(ui, "rxControl", NULL)$nonmem),
-            jac = .jac, lean = lean)
-        }
-        .adj <- .body(!isTRUE(lean))
+        .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, adjTheta, .dose, .pastLines,
+          facts = rxode2::rxGetControl(ui, "adjointDataFacts", NULL),
+          pkTimeRec = isTRUE(rxode2::rxGetControl(ui, "rxControl", NULL)$nonmem))
         if (is.character(.adj)) return(.foceiAnalyticNote(.adj))
       }
       .augMod <- .compile(if (is.null(.adj)) .modTxt else .adj$text)
-      if (isTRUE(lean) && !is.null(.adj)) {
+      if (!is.null(.adj)) {
         # the first-order route reverses through its VJP companion: without it, no route
         .adj$vjpMod <- .vjpModel(.adj, .augMod)
         if (is.null(.adj$vjpMod)) return(.foceiAnalyticNote("no first-order adjoint companion"))
@@ -2681,7 +2675,7 @@
     error = function(e) {
       # an adjoint build's error (a compile failure, a full temp directory, an interrupted
       # step) can be transient: the forward bundle it falls back to is not stored on disk
-      if (length(adjTheta) || isTRUE(lean)) .foceiBuildErrNote()
+      if (isTRUE(lean)) .foceiBuildErrNote()
       .foceiAnalyticNote(conditionMessage(e))
     }
   )

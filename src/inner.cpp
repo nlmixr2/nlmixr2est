@@ -8527,7 +8527,6 @@ struct FoceiGradPooledSetup : OuterCols {
   // the VJP companion, its VJP-only form and the x-only pair form (resolved by name at
   // load; 0 / nullptr = not available)
   int adjNp = 0;
-  bool adjLean = false;
   std::vector<int> adjPairTan;
   int adjPairNh = 0, adjPairNout = 0;
   nmAdjDydt_t adjVjpFn = nullptr, adjVjpLeanFn = nullptr, adjVjpPxFn = nullptr;
@@ -8658,7 +8657,6 @@ static void loadGradPooledSetupList(List st) {
     G.adjNbase = as<int>(st["adjNbase"]);
     G.adjNout = as<int>(st["adjNout"]);
     G.adjNp = st.containsElementNamed("adjNp") ? as<int>(st["adjNp"]) : (int)G.adjSlot.size();
-    G.adjLean = st.containsElementNamed("adjLean") && as<bool>(st["adjLean"]);
     // resolve a companion's dydt by name once and bind it to the solve (its assignFuns),
     // so each gradient registers a plain pointer without touching R
     auto vjpFn = [&](const char *trN, const char *nN, nmAdjDydt_t &fnOut, int &nOut) {
@@ -8675,17 +8673,15 @@ static void loadGradPooledSetupList(List st) {
       nOut = as<int>(st[nN]);
     };
     vjpFn("adjVjpTrans", "adjVjpN", G.adjVjpFn, G.adjVjpN);
-    if (G.adjLean) {
-      vjpFn("adjVjpLeanTrans", "adjVjpLeanN", G.adjVjpLeanFn, G.adjVjpLeanN);
-      vjpFn("adjVjpPxTrans", "adjVjpPxN", G.adjVjpPxFn, G.adjVjpPxN);
-      G.adjVjpPxHb = st.containsElementNamed("adjVjpPxHb") ? as<int>(st["adjVjpPxHb"]) : 0;
-      G.adjPairTan = _ivFrom(st["adjPairTan"]);
-      G.adjPairNh = as<int>(st["adjPairNh"]);
-      G.adjPairNout = as<int>(st["adjPairNout"]);
-    }
-    // the first-order route also runs with no swept theta (every structural theta a mu-row):
+    vjpFn("adjVjpLeanTrans", "adjVjpLeanN", G.adjVjpLeanFn, G.adjVjpLeanN);
+    vjpFn("adjVjpPxTrans", "adjVjpPxN", G.adjVjpPxFn, G.adjVjpPxN);
+    G.adjVjpPxHb = st.containsElementNamed("adjVjpPxHb") ? as<int>(st["adjVjpPxHb"]) : 0;
+    G.adjPairTan = _ivFrom(st["adjPairTan"]);
+    G.adjPairNh = as<int>(st["adjPairNh"]);
+    G.adjPairNout = as<int>(st["adjPairNout"]);
+    // the route also runs with no swept theta (every structural theta a mu-row):
     // C and up give the mu-rows, no sweep B
-    G.adjOn = !G.adjSlot.empty() || G.adjLean;
+    G.adjOn = true;
   }
   // The (f,R) kernels contract a variance model; an ll() endpoint has none, because its
   // rx_pred_ IS the per-observation log density.  So hasR is required for every shape
@@ -20807,8 +20803,8 @@ static arma::ivec foceiHessianDirs(const FoceiGradPooledSetup &g) {
 // FALSE while foceiGradPooledDirect_ evaluates at caller etas that are not inner modes
 static bool gradInnerScore = true;
 
-// ---- seeded discrete adjoint (#1496) -------------------------------------------------
-// rxode2's s-method engine calls adjSeedCb after each subject's forward solve; it reads the
+// ---- seeded adjoint (#1496) -----------------------------------------------------------
+// rxode2's K-set driver calls adjLeanCb after each subject's forward solve; it reads the
 // subject's observations exactly as outerSolveFill does, forms the kernel seeds and
 // returns the covector over the adjoint base states.  The explicit d(out)/d(theta) part
 // goes to expl.  Per subject only, so it is safe inside the parallel solve.
@@ -20926,55 +20922,13 @@ static inline void adjContract(const double *sd, const arma::mat &cvy, const arm
     ex[p - p0] += v;
   }
 }
-static int adjSeedCb0(int cSub, int nobs, double *cover, int nBase, const AdjSeedCtx &X) {
-  const FoceiGradPooledSetup &G = *X.G;
-  const int neta = G.neta, nAdj = (int)G.adjSlot.size();
-  const OuterCols &C = G;
-  const int nOut = G.adjNout;
-  // the seeds read only the eta directions, which lead every direction list (eta-spanned
-  // thetas follow them with algebraic columns): outputs (f, R, df/deta_k, dR/deta_k)
-  if (nBase != G.adjNbase || nOut != 2 + 2 * neta || G.nd < neta) return 1;
-  VaeOuterE &E = (*X.Es)[(size_t)cSub];
-  arma::mat cvy, cvp;
-  arma::vec rawR;
-  if (!adjReadBack(cSub, nobs, nBase, X, nOut, cvy, cvp, rawR)) return 1;
-  const int nP = (int)cvp.n_cols / nOut;
-  // this subject's explicit-term row, zeroed
-  double *ex = &(*X.expl)[(size_t)cSub * nAdj];
-  for (int q = 0; q < nAdj; ++q) ex[q] = 0.0;
-  GradPooledBlocks B;
-  if (!adjStackDv(G, E, cSub, nobs, B)) return 1;
-  arma::vec ca, caR; arma::mat cA, cAR;
-  foceiSeedsFR_(E.a, E.A, E.aR, E.AR, B.cens, B.lim, G.censOpt, E.f, B.y, E.R,
-                X.ebes->row(cSub).t(), *X.Oi, neta, gradInnerScore, ca, caR, cA, cAR);
-  // seeds per output (f, R, df/deta_k, dR/deta_k)
-  std::vector<double> sdv((size_t)nOut);
-  double *sd = sdv.data();
-  for (int o = 0; o < nobs; ++o) {
-    // a floored R is constant (outerReadE zeroes its derivatives): no seed through R
-    const bool fl = C.hasR && rawR[o] < foceiRFloor;
-    sd[0] = ca[o]; sd[1] = fl ? 0.0 : caR[o];
-    for (int k = 0; k < neta; ++k) { sd[2 + k] = cA(o, k); sd[2 + neta + k] = fl ? 0.0 : cAR(o, k); }
-    adjContract(sd, cvy, cvp, o, nOut, nBase, nP, 0, nAdj, cover + (size_t)o * nBase, ex);
-  }
-  return 0;
-}
-static int adjSeedCb(int cSub, int nObs, const double *, const double *,
-                     int neq, double *cover, int nBase, void *ctx) {
-  const AdjSeedCtx &X = *(const AdjSeedCtx *)ctx;
-  (*X.ok)[(size_t)cSub] = 0;   // a retried solve never keeps an earlier attempt's seeds
-  return adjGuarded(cSub, neq, [&]() { return adjSeedCb0(cSub, nObs, cover, nBase, X); },
-                    []() { return 1; });
-}
-
 // A seeded solve's registrations in rxode2 (the seed callback or the K-set one, the pair
 // setup, the companions and the model whose lhs the reverse sweep evaluates), each cleared at
 // scope exit when its flag is set
 struct AdjReg {
-  bool seed = false, kset = false, pair = false, vjp = false, lean = false, px = false, lhs = false;
+  bool kset = false, pair = false, vjp = false, lean = false, px = false, lhs = false;
   std::vector<int> par, kind;   // the eta x eta pair directions (alive for the solve)
   ~AdjReg() {
-    if (seed) nmAdjSeedSet(NULL, NULL, NULL, NULL);
     if (kset) nmAdjSeedKSet(NULL, NULL, 0);
     if (pair) nmAdjPairSet(NULL, NULL, NULL, 0, 0, 0, 0, 0, 0);
     if (vjp) nmAdjVjpSet(NULL, 0);
@@ -21020,43 +20974,6 @@ static int adjSeededCount(const std::vector<int> &ok, std::vector<VaeOuterE> &Es
     else Es[i].ok = false;
   }
   return n;
-}
-
-// The seeded discrete-adjoint solve of the outer model: each subject's forward solve, its
-// seeds (adjSeedCb, which also reads Es back once) and one reverse sweep.  The adjoint
-// thetas' per-subject -2LL gradient is adjOut (reverse) + adjExpl (explicit); a subject the
-// engine refused is marked !ok for the per-subject fallback.  0, or the decline site.
-static int adjSeededSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
-                          const arma::mat &ebes, const arma::mat &Oi, int cores,
-                          rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
-                          std::vector<double> &adjOut, std::vector<double> &adjExpl,
-                          std::vector<int> &adjOk) {
-  if (nmAdjSeedSet == NULL) return 32;
-  // rxode2's seeded-adjoint state (the callback, the layout, the sweep's buffers) is one
-  // global without the per-thread entries (rxode2AdjTlsBegin/End): subjects then run one
-  // after the other, which also keeps the gradient the same for any number of threads
-  if (nmAdjTlsBegin == NULL || nmAdjTlsEnd == NULL) cores = 1;
-  const int nAdj = (int)G.adjSlot.size();
-  adjOut.assign((size_t)nsub * nAdj, 0.0);
-  adjExpl.assign((size_t)nsub * nAdj, 0.0);
-  adjOk.assign((size_t)nsub, 0);
-  std::vector<char> adjPre((size_t)nsub, 0);
-  AdjSeedCtx adjCtx{&G, &ebes, &Oi, op, odeSlotOuter, &rxVaeOuter, &adjExpl, &Es, &adjPre, &adjOk};
-  {
-    // the seed callback is registered for this solve only
-    AdjReg reg;
-    nmAdjSeedSet(adjSeedCb, &adjCtx, adjOut.data(), adjOk.data());
-    reg.seed = true;
-    // the reverse fill evaluates this model's lhs (F_X/F_p, dose terms): the pooled solve
-    // runs the outer model's entry points, which an rxode2 with the entry is told of
-    reg.lhsSet(rxVaeOuter.calc_lhs);
-    OdeSwapAdjScope _adjLay(odeSlotOuter, op);
-    if (!_adjLay.on()) return 34;   // no adjoint layout for the slot
-    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &adjPre);
-  }
-  if (adjSeededCount(adjOk, Es) == 0) return 33;    // the solver is not a discrete-adjoint method
-  op_focei.nAdjSeeded++;
-  return 0;
 }
 
 // The symmetric n x n block of K-set pair rows (upper triangle, row-major) plus the
@@ -21346,7 +21263,7 @@ static int adjLeanCb(int cSub, int pass, int nPrev, const double *grad, const do
                       pairSet, L);
   });
 }
-// The lean seeded solve: adjOut / adjExpl (nsub x nAdj) as adjSeededSolve's, plus per
+// The lean seeded solve: adjOut / adjExpl (nsub x nAdj), plus per
 // subject C and up for the kernel.  0, or the decline site.
 static int adjSeededSolveLean(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
                               const arma::mat &ebes, const arma::mat &Oi, int cores,
@@ -21428,8 +21345,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   const bool isFoce = (G.interaction == 0);
   const bool isAgq = (G.nAGQ > 1);
   // the seeded adjoint covers FOCEI and (first-order route) FOCE with the (f, R) kernel only
-  if (G.adjOn && ((isFoce && !G.adjLean) || isAgq || G.nLam > 0 || op_focei.conditionalDetRequested))
-    return declineHere(31);
+  if (G.adjOn && (isAgq || G.nLam > 0 || op_focei.conditionalDetRequested)) return declineHere(31);
   // detHessian="conditional" is FOCEI-only here (the FOCE/AGQ kernels build their own
   // Gauss-Newton Ht) and the DV-transform chain has no 3rd-order sensitivity.
   const bool fullDet = op_focei.conditionalDetRequested;
@@ -21466,7 +21382,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   std::vector<char> foceSkip((size_t)nsub, 0);
   const bool needE0 = isFoce && (G.foceType == 0) && G.dependsF0;
   // first-order FOCE: mode 0 Newton Hf, mode 1 eta-hat sweeps and (nonmem) the pop sweep on the lean model
-  const bool foceLean = isFoce && G.adjOn && G.adjLean;
+  const bool foceLean = isFoce && G.adjOn;
   const bool foceFp = G.foceType == 1 || !needE0;
   const arma::mat zeroEta((unsigned int)nsub, (unsigned int)neta, arma::fill::zeros);
   if (needE0) {
@@ -21491,7 +21407,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   std::vector<int> adjOk;
   std::vector<AdjLeanSub> leanS;   // first-order route: per subject C and up for the kernel
   std::vector<double> popOut, popExpl;   // lean FOCE nonmem: the pop sweep's theta rows
-  if (G.adjOn && G.adjLean) {
+  if (G.adjOn) {
     std::vector<arma::vec> foceW((size_t)nsub);
     FoceLeanCtx fF{1, foceFp, needE0 ? &E0s : nullptr, 0.0, nullptr, nullptr, &foceW};
     int rc = adjSeededSolveLean(G, thVals, ebesUse, Oi, cores, op, nsub, neta, Es, adjOut, adjExpl,
@@ -21503,9 +21419,6 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       if (rc != 0) return declineHere(rc);
       for (int i = 0; i < nsub; ++i) if (!okp[(size_t)i]) Es[(size_t)i].ok = false;
     }
-  } else if (G.adjOn) {
-    int rc = adjSeededSolve(G, thVals, ebesUse, Oi, cores, op, nsub, neta, Es, adjOut, adjExpl, adjOk);
-    if (rc != 0) return declineHere(rc);
   } else {
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebesUse, G, cores, op, nsub, neta, Es);
   }
@@ -21634,7 +21547,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                                 censi, limi, B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
                                 ebes.row(i).t(), Oi, dOiEst, tr28,
                                 neta, nd + nsg, nth + nsg, nom, dirP, gi, etaPi, gradInnerScore);
-      } else if (G.adjLean) {
+      } else if (G.adjOn) {
         const AdjLeanSub &Ls = leanS[(size_t)i];
         foceiGradSubjectLeanFR_(ai, aRi, Rsigi, RsigDiri, censi, limi, G.censOpt,
                                 B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
@@ -21653,10 +21566,8 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
     }
   });
   // adjoint thetas: the seeded sweep plus the explicit term replace the kernel's
-  // placeholder column.  Their eta-hat response is not formed, so the Eq-48 warm start
-  // (which would leave their effect out of the extrapolated eta) is off for the order-2
-  // route: no etaP.  The first-order route keeps the mu-rows' etaP and zeroes the swept
-  // thetas' columns.
+  // placeholder column.  Their eta-hat response is not formed, so the swept thetas'
+  // columns of etaP are zeroed (the mu-rows keep theirs).
   if (G.adjOn) {
     for (int i = 0; i < nsub; ++i) {
       if (!Es[(size_t)i].ok) continue;
@@ -21664,10 +21575,9 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
         const int ks = G.adjSlot[(size_t)q];
         gmat(ks, i) = adjOut[(size_t)i * nAdj + q] + adjExpl[(size_t)i * nAdj + q];
         if (!popOut.empty()) gmat(ks, i) += popOut[(size_t)i * nAdj + q] + popExpl[(size_t)i * nAdj + q];
-        if (G.adjLean) etaPOut.slice(i).col(ks).zeros();
+        etaPOut.slice(i).col(ks).zeros();
       }
     }
-    if (!G.adjLean) etaPOut.reset();
   }
   // A flagged subject's column stays ZERO here; the whole column is supplied in
   // analyticOuterGradDirect from foceiOuterFdInd_, which covers the omega block too.

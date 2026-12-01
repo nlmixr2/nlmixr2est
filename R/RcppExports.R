@@ -31,10 +31,6 @@ rxode2hasLlik <- function() {
     .Call(`_nlmixr2est_rxode2hasLlik`)
 }
 
-foceiSeedsCheck_ <- function(a, A, aR, AR, fv, yv, Rv, ehat, Oi, neta, censv, limv, censOpt) {
-    .Call(`_nlmixr2est_foceiSeedsCheck_`, a, A, aR, AR, fv, yv, Rv, ehat, Oi, neta, censv, limv, censOpt)
-}
-
 foceiSubjectRFR_ <- function(a, A, Ath, aR, AR, AthR, dvSens, dvSens2, censv, limv, fv, yv, Rv, ehat, Oi, dOi, d2Oi, d2LD, neta, ndir, ndirP, nom, dirP) {
     .Call(`_nlmixr2est_foceiSubjectRFR_`, a, A, Ath, aR, AR, AthR, dvSens, dvSens2, censv, limv, fv, yv, Rv, ehat, Oi, dOi, d2Oi, d2LD, neta, ndir, ndirP, nom, dirP)
 }
