@@ -6375,6 +6375,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       }
     }
   })
+  # adjointGrad = TRUE: no adjoint route is built yet, so say why once and keep the plain gradient
+  .foceiAdjointDeclineNote(ui)
   # linCmt() sensitivity carry (3b): the carry recurrence steps once per
   # dose/observation row and does not model the steady-state fixed-point
   # reset, and likInner0's lhs walk skips evid=2 rows (unlike the solve),

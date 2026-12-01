@@ -276,6 +276,24 @@ extern "C" {
   nmDfKeepCols_t nmDfKeepCols = NULL;
   nmDfLevels_t nmDfLevels = NULL;
   nmDfSolveRefused_t nmDfSolveRefused = NULL;
+  nmAdjSeedSet_t nmAdjSeedSet = NULL;
+  nmAdjLayout_t nmAdjLayout = NULL;
+  nmAdjLayoutSwap_t nmAdjLayoutSwap = NULL;
+  nmAdjVjpSet_t nmAdjVjpSet = NULL;
+  nmAdjLhsSet_t nmAdjLhsSet = NULL;
+  nmAdjSeedKSet_t nmAdjSeedKSet = NULL;
+  nmAdjPairSet_t nmAdjPairSet = NULL;
+  nmAdjVjpLeanSet_t nmAdjVjpLeanSet = NULL;
+  nmAdjVjpPairXSet_t nmAdjVjpPairXSet = NULL;
+  nmAdjTlsBegin_t nmAdjTlsBegin = NULL;
+  nmAdjTlsEnd_t nmAdjTlsEnd = NULL;
+  // reuse (#1496): what 0 off, 1 keep plain solves of `model` (n subjects), 2/3 replay on/off,
+  // 4 extra keep model n, 5/6 thread/global keep class n, 7 keep seeded solves, 8 stats site
+  typedef void (*nmAdjKeep_t)(int what, nmAdjDydt_t model, int n);
+  nmAdjKeep_t nmAdjKeep = NULL;
+  // whole live tolerance state: what 0 size, 1 save, 2 restore, 3 restore keeping tolFactor
+  typedef int (*nmSolveTol_t)(int what, double *buf, int n);
+  nmSolveTol_t nmSolveTol = NULL;
 
   // The entry points of rxode2Optional.h: the label .rxode2Optional() reports
   // it by, its slot in rxode2's pointer table and that slot's name there
@@ -301,6 +319,19 @@ extern "C" {
     {"dfLevels", 112, "rxode2getDfLevels", (DL_FUNC *) &nmDfLevels},
     // remove with test-dependency-workarounds.R's slot-113 block
     {"dfSolveRefused", 113, "rxode2rxDfSolveRefused", (DL_FUNC *) &nmDfSolveRefused},
+    {"adjSeedSet", 114, "rxode2AdjSeedSet", (DL_FUNC *) &nmAdjSeedSet},
+    {"adjLayout", 115, "rxode2AdjLayout", (DL_FUNC *) &nmAdjLayout},
+    {"adjLayoutSwap", 116, "rxode2AdjLayoutSwap", (DL_FUNC *) &nmAdjLayoutSwap},
+    {"adjVjpSet", 118, "rxode2AdjVjpSet", (DL_FUNC *) &nmAdjVjpSet},
+    {"adjLhsSet", 119, "rxode2AdjLhsSet", (DL_FUNC *) &nmAdjLhsSet},
+    {"adjSeedKSet", 120, "rxode2AdjSeedKSet", (DL_FUNC *) &nmAdjSeedKSet},
+    {"adjPairSet", 121, "rxode2AdjPairSet", (DL_FUNC *) &nmAdjPairSet},
+    {"adjVjpLeanSet", 122, "rxode2AdjVjpLeanSet", (DL_FUNC *) &nmAdjVjpLeanSet},
+    {"adjVjpPairXSet", 123, "rxode2AdjVjpPairXSet", (DL_FUNC *) &nmAdjVjpPairXSet},
+    {"adjTlsBegin", 125, "rxode2AdjTlsBegin", (DL_FUNC *) &nmAdjTlsBegin},
+    {"adjTlsEnd", 126, "rxode2AdjTlsEnd", (DL_FUNC *) &nmAdjTlsEnd},
+    {"adjKeep", 127, "rxode2AdjKeep", (DL_FUNC *) &nmAdjKeep},
+    {"solveTol", 128, "rxode2SolveTol", (DL_FUNC *) &nmSolveTol},
   };
   static const int rxode2OptionalN =
     (int)(sizeof(rxode2OptionalSlots) / sizeof(rxode2OptionalSlots[0]));

@@ -43,6 +43,49 @@ extern "C" {
   // slot-113 block.
   typedef int (*nmDfSolveRefused_t)(rx_solve *rx);
   extern nmDfSolveRefused_t nmDfSolveRefused;
+  // rxode2AdjSeedSet() (slot 114): the seeded scalar discrete adjoint (#1496)
+  typedef int (*nmAdjSeedFn_t)(int cSub, int nObs, const double *tObs, const double *zObs,
+                               int neq, double *cover, int nBase, void *ctx);
+  typedef void (*nmAdjSeedSet_t)(nmAdjSeedFn_t fn, void *ctx, double *out, int *ok);
+  extern nmAdjSeedSet_t nmAdjSeedSet;
+  // rxode2AdjLayout()/rxode2AdjLayoutSwap() (slots 115/116): a model's discrete-adjoint
+  // layout and its swap into a solve's options (method in lay[NM_ADJ_LAY_METHOD]; an
+  // rxode2 before the d(IC)/dp offset writes only the first 15)
+#define NM_ADJ_LAY_N 16
+#define NM_ADJ_LAY_METHOD 14
+  typedef int (*nmAdjLayout_t)(SEXP mv, int method, int *lay);
+  extern nmAdjLayout_t nmAdjLayout;
+  typedef void (*nmAdjLayoutSwap_t)(rx_solving_options *op, int *lay);
+  extern nmAdjLayoutSwap_t nmAdjLayoutSwap;
+  // rxode2AdjVjpSet() (slot 118): the companion's dydt already resolved; NULL unsets
+  typedef void (*nmAdjDydt_t)(int *neq, double t, double *y, double *dy);
+  typedef void (*nmAdjVjpSet_t)(nmAdjDydt_t fn, int nComp);
+  extern nmAdjVjpSet_t nmAdjVjpSet;
+  // rxode2AdjLhsSet() (slot 119): the calc_lhs of the model a pooled adjoint solve runs
+  // (rk4s reads its F_X/F_p and dose lhs through it); NULL unsets
+  typedef void (*nmAdjLhsSet_t)(void (*fn)(int cSub, double t, double *y, double *lhs));
+  extern nmAdjLhsSet_t nmAdjLhsSet;
+  // the K-set seeded adjoint (looked up by name): one forward pass, then backward passes
+  // over its stored steps, each with up to kMax cover sets; the pair-quadrature setup;
+  // the VJP-only and the x-only pair companions
+  typedef int (*nmAdjSeedKFn_t)(int cSub, int pass, int nPrev, const double *grad, const double *pair,
+                                const double *pairOut, int nObs, const double *tObs, const double *zObs,
+                                int neq, int nBase, int np, double *cover, double *outSeed,
+                                int *pairSet, void *ctx);
+  typedef void (*nmAdjSeedKSet_t)(nmAdjSeedKFn_t fn, void *ctx, int kMax);
+  extern nmAdjSeedKSet_t nmAdjSeedKSet;
+  typedef void (*nmAdjPairSet_t)(const int *tan, const int *par, const int *kind, int nDir, int nBase,
+                                 int nRec, int nh, int nOut, int hess);
+  extern nmAdjPairSet_t nmAdjPairSet;
+  typedef void (*nmAdjVjpLeanSet_t)(nmAdjDydt_t fn, int nComp);
+  extern nmAdjVjpLeanSet_t nmAdjVjpLeanSet;
+  typedef void (*nmAdjVjpPairXSet_t)(nmAdjDydt_t fn, int nComp, int hb);
+  extern nmAdjVjpPairXSet_t nmAdjVjpPairXSet;
+  // rxode2AdjTlsBegin/End(): this thread's own adjoint state (setters and rk4s solves on it)
+  typedef void (*nmAdjTlsBegin_t)(int inherit);
+  extern nmAdjTlsBegin_t nmAdjTlsBegin;
+  typedef void (*nmAdjTlsEnd_t)(void);
+  extern nmAdjTlsEnd_t nmAdjTlsEnd;
 
 // rxode2.h's RXDF_* codes, for an rxode2 whose headers predate them (the
 // slots above are then NULL and never called)
