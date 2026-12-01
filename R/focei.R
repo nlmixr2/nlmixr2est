@@ -2137,7 +2137,78 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
 
 #' @export
 rxUiGet.loadPruneSens <- function(x, ...) {
-  .loadSymengine(.foceiPrune(x), promoteLinSens = TRUE)
+  .s <- .loadSymengine(.foceiPrune(x), promoteLinSens = TRUE)
+  # one pruning decision per fit: every inner/outer build starts from this env
+  .s$..nmSensPrune <- .foceiSensPrune(x[[1]])
+  .s
+}
+
+#' Prune structurally zero sensitivity states in this fit's builds?
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiSensPrune <- function(ui) {
+  if (
+    !isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE)) ||
+      !("prune" %in% names(formals(rxode2::.rxSens)))
+  ) {
+    return(FALSE)
+  }
+  .mv <- tryCatch(rxode2::rxModelVars(ui), error = function(e) NULL)
+  # gated: matExp/indLin (native sens), linCmt, lag-var models and an nlmixr2nn
+  # interceptor (its hook reads states by position)
+  !is.null(.mv) &&
+    !(is.list(.mv$indLin) && length(.mv$indLin) == 4L) &&
+    !.foceiUsesLinCmt(ui) &&
+    !.foceiUsesLagVar(ui) &&
+    length(ls(.nlmixr2EstInterceptors)) == 0L
+}
+
+#' Can this data be fit pruned?  Replace/multiply events and compartment
+#' turn-offs need rxode2's event jumps, whose runtime assumes the full grid.
+#' @param data fit data
+#' @return logical
+#' @noRd
+.foceiSensPruneData <- function(data) {
+  .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  if (is.null(.rd)) {
+    return(TRUE)
+  }
+  names(.rd) <- toupper(names(.rd))
+  .ev <- suppressWarnings(as.numeric(.rd[["EVID"]]))
+  .ev <- .ev[!is.na(.ev)]
+  .cmt <- .rd[["CMT"]]
+  if (is.factor(.cmt)) {
+    .cmt <- as.character(.cmt)
+  }
+  # classic rxode2 codes: infusion digit 4/5 is replace/multiply, last two digits 30 is off
+  .cl <- .ev >= 100
+  !(any(!.cl & !(.ev %in% 0:4)) ||
+    any((.ev[.cl] %/% 10000) %% 10 %in% 4:5) ||
+    any(.ev[.cl] %% 100 == 30) ||
+    (is.numeric(.cmt) && any(.cmt < 0, na.rm = TRUE)) ||
+    (is.character(.cmt) && any(startsWith(.cmt, "-"), na.rm = TRUE)))
+}
+
+#' `rxode2::.rxSens()` with this fit's pruning decision passed explicitly
+#' @param s symengine env from `rxUiGet.loadPruneSens()`
+#' @param ... passed to `rxode2::.rxSens()`
+#' @param prune pruning (default: the env's decision)
+#' @noRd
+.nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune)) {
+  if ("prune" %in% names(formals(rxode2::.rxSens))) {
+    rxode2::.rxSens(s, ..., prune = prune)
+  } else {
+    rxode2::.rxSens(s, ...)
+  }
+}
+
+#' Symbol of a sensitivity state, `S(0)` when pruned
+#' @param s symengine env
+#' @param name sensitivity state name
+#' @noRd
+.nmSensSym <- function(s, name) {
+  if (name %in% s$..sensZero) symengine::S(0) else symengine::S(name)
 }
 # attr(rxUiGet.loadPruneSens, "desc") <- "load sensitivity with linCmt() promoted"
 attr(rxUiGet.loadPruneSens, "rstudio") <- emptyenv()
@@ -2431,7 +2502,7 @@ attr(rxUiGet.loadPrune, "rstudio") <- emptyenv()
     return(.sensMatExpNative(s, rxui, .etaVars, .stateVars))
   }
   rxode2::.rxJacobian(s, c(.stateVars, .etaVars))
-  rxode2::.rxSens(s, .etaVars)
+  .nmRxSens(s, .etaVars)
   s
 }
 
@@ -2794,10 +2865,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .neta <- .s$..maxEta
   .etaVars <- paste0("ETA_", seq_len(.neta), "_")
   .st <- rxode2::rxStateOde(.s)
-  .s2 <- rxode2::.rxSens(.s, .etaVars, .etaVars) # 2nd-order state-sensitivity ODEs (rx__sens_<st>_BY_ETA_i__BY_ETA_j__)
+  .s2 <- .nmRxSens(.s, .etaVars, .etaVars) # 2nd-order state-sensitivity ODEs (rx__sens_<st>_BY_ETA_i__BY_ETA_j__)
   .pred <- get("rx_pred_", .s)
   .Dn <- function(.e, .v) symengine::D(.e, symengine::S(.v))
-  .sn1 <- function(.j, ...) symengine::S(paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))
+  .sn1 <- function(.j, ...) .nmSensSym(.s, paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))
   .toRx <- function(.l) rxode2::rxFromSE(.l)
   # eta directions are always model directions, so the aug-model .g1/.g2 direction guards
   # are unconditionally true here.
@@ -4423,6 +4494,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .sensMethod,
     .rxMethod,
     .fast,
+    if (.foceiSensPrune(.ui)) "sensPrune",
     .foceType,
     .agqNodes,
     .constCovs,
@@ -6626,6 +6698,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       }
     }
   })
+  # data whose events need rxode2's full-grid event jumps stays unpruned
+  if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE)) && !.foceiSensPruneData(env$data)) {
+    rxode2::rxAssignControlValue(ui, "sensPrune", FALSE)
+  }
   # linCmt() sensitivity carry (3b): the carry recurrence steps once per
   # dose/observation row and does not model the steady-state fixed-point
   # reset, and likInner0's lhs walk skips evid=2 rows (unlike the solve),
