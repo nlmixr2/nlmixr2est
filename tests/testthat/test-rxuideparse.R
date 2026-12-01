@@ -402,3 +402,23 @@ test_that("every focei-family control deparses as a call that names its settings
   expect_equal(rxUiDeparse(rsControl(), "ctl"), quote(ctl <- rsControl()))
   expect_equal(rxUiDeparse(impmapControl(), "ctl"), quote(ctl <- impmapControl()))
 })
+
+nmTest({
+  test_that("saemControl numeric settings deparse to the same values", {
+    .rt <- function(x) eval(rxode2::rxUiDeparse(x, "ctl")[[3]])
+    # each needs more than 15 significant digits to read back
+    .x <- saemControl(rmcmc = 1 / 3, nu = c(3 + 1e-9 / 3, 3, 3))
+    expect_identical(.rt(.x)$mcmc$rmcmc, 1 / 3)
+    expect_identical(.rt(.x), .x)
+    expect_identical(.rt(saemControl(trace = 49 * (1 / 49))), saemControl(trace = 49 * (1 / 49)))
+    .x <- saemControl(nBurn = 200 + 1e-9 / 3, nEm = 300 + 1e-9 / 3, nmc = 4 + 1e-9 / 3)
+    expect_identical(.rt(.x), .x)
+    # nBurn = "auto" keeps an integer or named nEm at its default value
+    .x <- saemControl(nBurn = "auto", nEm = 300L)
+    expect_identical(.rt(.x), .x)
+    .x <- saemControl(nBurn = "auto", nEm = c(em = 300))
+    expect_identical(.rt(.x), .x)
+    .x <- saemControl(nBurn = "auto", nBurnMax = 500 + 1e-9 / 3)
+    expect_identical(.rt(.x), .x)
+  })
+})
