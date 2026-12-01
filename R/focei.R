@@ -5668,7 +5668,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 .foceiAdjointKernelsOn <- function(.ret) {
   .out <- tryCatch(.ret$model$outer, error = function(e) NULL)
   .adj <- tryCatch(.ret$model$outerMeta$adj, error = function(e) NULL)
-  if (!isTRUE(.adj$lean)) return(NULL)
+  if (is.null(.adj)) return(NULL)
   # the ones the pooled setup built (its companions may read through them)
   .k <- if (exists(".foceiAdjKernels", envir = .ret, inherits = FALSE)) {
     get(".foceiAdjKernels", envir = .ret)

@@ -40,7 +40,6 @@ focei-inner
 focei-lag
 focei-warm
 focei-theta-reset
-focei-adjoint-seeds
 focei-final-best-eta
 focei-zero-theta
 preProcessUnusedParams
