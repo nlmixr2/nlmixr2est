@@ -448,10 +448,6 @@
   refuses the adjoint methods on the inner model (forward sensitivities
   without the adjoint expansion), so these fits failed.
 
-- A FOCEi-family fit of a `delay()` model with an explicit forward method
-  other than the default (`rxControl(method = "dop853")`, `"ros43"`, ...)
-  now solves with dense `dop853` like the default; it solved without the
-  dense delay history and returned a wrong objective.
 - `rxUiDeparse()` of a `saemControl()` writes `rmcmc`, `nu`, `trace`, `nBurn`, `nEm`
   and `nmc` with enough digits to read back the same value (a non-terminating `rmcmc`
   such as `1/3` was cut at 15 digits), and with `nBurn = "auto"` keeps an integer or
