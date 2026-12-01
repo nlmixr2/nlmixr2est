@@ -527,34 +527,34 @@ warning off.</p></dd>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">✔</span> done</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> → Calculating residuals/tables</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">✔</span> done</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> → compress origData in nlmixr2 object, save 8352</span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> → compress parHistData in nlmixr2 object, save 4040</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> → compress origData in nlmixr2 object, save 8336</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> → compress parHistData in nlmixr2 object, save 4056</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">fit2</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">── </span><span style="color: #0000BB; font-weight: bold;">nlmix</span><span style="color: #BB0000; font-weight: bold;">r²</span><span style="font-weight: bold;"> log-likelihood </span><span style="color: #BBBB00; font-weight: bold;">nlminb</span><span style="font-weight: bold;"> ──</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>           OBJF      AIC      BIC Log-likelihood Condition#(Cov) Condition#(Cor)</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> lPop -738.7626 1105.114 1119.838      -549.5572        292.7182        56.93062</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> lPop -705.7597 1138.117 1152.841      -566.0587        292.8522        60.68298</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">── Time (sec </span><span style="color: #0000BB; font-weight: bold;">$time</span><span style="font-weight: bold;">): ──</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             setup  optimize covariance preprocess postprocess table compress</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.1285207 0.1756885 2.5819e-05      0.059       0.006 0.021     0.01</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>              other</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.07276504</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.1358384 0.2222259 1.8731e-05       0.07       0.009 0.024    0.012</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>            other</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.102917</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">── (</span><span style="color: #0000BB; font-weight: bold;">$parFixed</span><span style="font-weight: bold;"> or </span><span style="color: #0000BB; font-weight: bold;">$parFixedDf</span><span style="font-weight: bold;">): ──</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>       <span style="font-weight: bold;">Est.</span>    <span style="font-weight: bold;">SE</span>  <span style="font-weight: bold;">%RSE</span> <span style="font-weight: bold;">Back-transformed(95%CI)</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">E0</span>  -0.920 0.131  14.2  -0.920 (-1.18, -0.664)</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">Em</span>    5.72  1.01  17.7       5.72 (3.74, 7.70)</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">E50</span>   2.44 0.446  18.3       2.44 (1.57, 3.31)</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">E0</span>  -0.878 0.130  14.8  -0.878 (-1.13, -0.623)</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">Em</span>    5.31 0.993  18.7       5.31 (3.37, 7.26)</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">E50</span>   2.54 0.508  20.0       2.54 (1.54, 3.54)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">g</span>     2.00 <span style="color: #00BB00; font-weight: bold;">FIXED</span> <span style="color: #00BB00; font-weight: bold;">FIXED</span>                    2.00</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>  </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   Covariance Type (<span style="color: #0000BB; font-weight: bold;">$covMethod</span>): <span style="font-weight: bold;">r (nlminb)</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   Some strong fixed parameter correlations exist (<span style="color: #0000BB; font-weight: bold;">$cor</span>) :</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>      cor:Em,E0 cor:E50,E0 cor:E50,Em </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>     <span style="color: #00BB00; font-weight: bold;">0.311 </span>     <span style="color: #00BB00; font-weight: bold;">0.625 </span>     <span style="color: #BB0000; font-weight: bold;">0.892 </span> </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>     <span style="color: #00BB00; font-weight: bold;">0.350 </span>     <span style="color: #00BB00; font-weight: bold;">0.647 </span>     <span style="color: #BB0000; font-weight: bold;">0.899 </span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>  </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   Censoring (<span style="color: #0000BB; font-weight: bold;">$censInformation</span>): No censoring</span>
@@ -565,9 +565,9 @@ warning off.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 1,000 × 5</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   ID      TIME    DV  IPRED      v</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;fct&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> 1     0.017<span style="text-decoration: underline;">5</span>     0 -<span style="color: #BB0000;">0.335</span> -<span style="color: #BB0000;">0.920</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> 1     0.048<span style="text-decoration: underline;">0</span>     0 -<span style="color: #BB0000;">0.336</span> -<span style="color: #BB0000;">0.918</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span> 1     0.052<span style="text-decoration: underline;">9</span>     0 -<span style="color: #BB0000;">0.336</span> -<span style="color: #BB0000;">0.918</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> 1     0.017<span style="text-decoration: underline;">5</span>     0 -<span style="color: #BB0000;">0.348</span> -<span style="color: #BB0000;">0.878</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> 1     0.048<span style="text-decoration: underline;">0</span>     0 -<span style="color: #BB0000;">0.348</span> -<span style="color: #BB0000;">0.876</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span> 1     0.052<span style="text-decoration: underline;">9</span>     0 -<span style="color: #BB0000;">0.348</span> -<span style="color: #BB0000;">0.876</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># ℹ 997 more rows</span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># you can also get the nlm output with fit2$nlminb</span></span></span>
@@ -575,10 +575,10 @@ warning off.</p></dd>
 <span class="r-in"><span><span class="va">fit2</span><span class="op">$</span><span class="va">nlminb</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $par</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         E0         Em        E50 </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> -0.9203624  5.7214131  2.4398251 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> -0.8780628  5.3130776  2.5407076 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $objective</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 549.5572</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 566.0587</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $convergence</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 0</span>
@@ -594,29 +594,29 @@ warning off.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "relative convergence (4)"</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $hessian</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>            E0        Em       E50</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> E0  752.55898 118.19707 -94.24304</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Em  118.19707  37.81954 -24.53329</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> E50 -94.24304 -24.53329  17.97792</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>           E0        Em       E50</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> E0  778.6413 123.17546 -86.34750</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Em  123.1755  40.59291 -22.92208</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> E50 -86.3475 -22.92208  14.60713</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $scaleC</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 2.0 2.0 0.5</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $par.scaled</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>        E0        Em       E50 </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> -1.710181  1.610707  1.879650 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> -1.689031  1.406539  2.081415 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $cov.scaled</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>              E0         Em        E50</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> E0  0.004281648 0.01026894 0.03645841</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Em  0.010268937 0.25501349 0.40183159</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> E50 0.036458406 0.40183159 0.79509766</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> E0  0.004248886 0.01132775 0.04289249</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Em  0.011327753 0.24652408 0.45381710</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> E50 0.042892487 0.45381710 1.03415836</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $r</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>            E0        Em       E50</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> E0  752.55898 118.19707 -94.24304</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Em  118.19707  37.81954 -24.53329</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> E50 -94.24304 -24.53329  17.97792</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>           E0        Em       E50</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> E0  778.6413 123.17546 -86.34750</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Em  123.1755  40.59291 -22.92208</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> E50 -86.3475 -22.92208  14.60713</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 </code></pre></div>

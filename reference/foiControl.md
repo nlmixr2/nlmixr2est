@@ -337,7 +337,7 @@ foiControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x6055801a1620>
+#> <bytecode: 0x59b33eb886c8>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1158,6 +1158,15 @@ foiControl()
 #> $.simNames[[2]]
 #> NULL
 #> 
+#> 
+#> $ssCmt
+#> NULL
+#> 
+#> $checkModeledRateDur
+#> [1] TRUE
+#> 
+#> $addlDropPastObs
+#> [1] TRUE
 #> 
 #> attr(,"class")
 #> [1] "rxControl"

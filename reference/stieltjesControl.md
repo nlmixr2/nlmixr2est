@@ -383,7 +383,7 @@ stieltjesControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x6055801a1620>
+#> <bytecode: 0x59b33eb886c8>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1204,6 +1204,15 @@ stieltjesControl()
 #> $.simNames[[2]]
 #> NULL
 #> 
+#> 
+#> $ssCmt
+#> NULL
+#> 
+#> $checkModeledRateDur
+#> [1] TRUE
+#> 
+#> $addlDropPastObs
+#> [1] TRUE
 #> 
 #> attr(,"class")
 #> [1] "rxControl"
@@ -1595,7 +1604,7 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x6055801a1620>
+#> <bytecode: 0x59b33eb886c8>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -2416,6 +2425,15 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #> $.simNames[[2]]
 #> NULL
 #> 
+#> 
+#> $ssCmt
+#> NULL
+#> 
+#> $checkModeledRateDur
+#> [1] TRUE
+#> 
+#> $addlDropPastObs
+#> [1] TRUE
 #> 
 #> attr(,"class")
 #> [1] "rxControl"

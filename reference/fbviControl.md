@@ -713,6 +713,15 @@ fbviControl()
 #> NULL
 #> 
 #> 
+#> $ssCmt
+#> NULL
+#> 
+#> $checkModeledRateDur
+#> [1] TRUE
+#> 
+#> $addlDropPastObs
+#> [1] TRUE
+#> 
 #> attr(,"class")
 #> [1] "rxControl"
 #> 

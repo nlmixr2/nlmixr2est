@@ -998,6 +998,15 @@ nlmeControl()
 #> NULL
 #> 
 #> 
+#> $ssCmt
+#> NULL
+#> 
+#> $checkModeledRateDur
+#> [1] TRUE
+#> 
+#> $addlDropPastObs
+#> [1] TRUE
+#> 
 #> attr(,"class")
 #> [1] "rxControl"
 #> 
@@ -1615,6 +1624,15 @@ nlmixr2NlmeControl()
 #> $.simNames[[2]]
 #> NULL
 #> 
+#> 
+#> $ssCmt
+#> NULL
+#> 
+#> $checkModeledRateDur
+#> [1] TRUE
+#> 
+#> $addlDropPastObs
+#> [1] TRUE
 #> 
 #> attr(,"class")
 #> [1] "rxControl"

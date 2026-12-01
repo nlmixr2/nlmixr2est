@@ -140,8 +140,8 @@ fit <- nlmixr2(one.cmt, theo_sd, est = "focei",
 #> → Calculating residuals/tables
 #> ✔ done
 BIC(fit)
-#> [1] 460.6031
+#> [1] 460.6026
 BIC(fit, type = "mixed")
-#> [1] 455.8073
+#> [1] 455.8068
 # }
 ```

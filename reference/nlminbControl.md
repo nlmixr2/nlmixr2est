@@ -473,34 +473,34 @@ fit2 <- nlmixr(mod, dsn, est="nlminb")
 #> ✔ done
 #> → Calculating residuals/tables
 #> ✔ done
-#> → compress origData in nlmixr2 object, save 8352
-#> → compress parHistData in nlmixr2 object, save 4040
+#> → compress origData in nlmixr2 object, save 8336
+#> → compress parHistData in nlmixr2 object, save 4056
 
 print(fit2)
 #> ── nlmixr² log-likelihood nlminb ──
 #> 
 #>           OBJF      AIC      BIC Log-likelihood Condition#(Cov) Condition#(Cor)
-#> lPop -738.7626 1105.114 1119.838      -549.5572        292.7182        56.93062
+#> lPop -705.7597 1138.117 1152.841      -566.0587        292.8522        60.68298
 #> 
 #> ── Time (sec $time): ──
 #> 
 #>             setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.1285207 0.1756885 2.5819e-05      0.059       0.006 0.021     0.01
-#>              other
-#> elapsed 0.07276504
+#> elapsed 0.1358384 0.2222259 1.8731e-05       0.07       0.009 0.024    0.012
+#>            other
+#> elapsed 0.102917
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 
 #>       Est.    SE  %RSE Back-transformed(95%CI)
-#> E0  -0.920 0.131  14.2  -0.920 (-1.18, -0.664)
-#> Em    5.72  1.01  17.7       5.72 (3.74, 7.70)
-#> E50   2.44 0.446  18.3       2.44 (1.57, 3.31)
+#> E0  -0.878 0.130  14.8  -0.878 (-1.13, -0.623)
+#> Em    5.31 0.993  18.7       5.31 (3.37, 7.26)
+#> E50   2.54 0.508  20.0       2.54 (1.54, 3.54)
 #> g     2.00 FIXED FIXED                    2.00
 #>  
 #>   Covariance Type ($covMethod): r (nlminb)
 #>   Some strong fixed parameter correlations exist ($cor) :
 #>      cor:Em,E0 cor:E50,E0 cor:E50,Em 
-#>     0.311      0.625      0.892  
+#>     0.350      0.647      0.899  
 #>  
 #> 
 #>   Censoring ($censInformation): No censoring
@@ -511,9 +511,9 @@ print(fit2)
 #> # A tibble: 1,000 × 5
 #>   ID      TIME    DV  IPRED      v
 #>   <fct>  <dbl> <dbl>  <dbl>  <dbl>
-#> 1 1     0.0175     0 -0.335 -0.920
-#> 2 1     0.0480     0 -0.336 -0.918
-#> 3 1     0.0529     0 -0.336 -0.918
+#> 1 1     0.0175     0 -0.348 -0.878
+#> 2 1     0.0480     0 -0.348 -0.876
+#> 3 1     0.0529     0 -0.348 -0.876
 #> # ℹ 997 more rows
 
 # you can also get the nlm output with fit2$nlminb
@@ -521,10 +521,10 @@ print(fit2)
 fit2$nlminb
 #> $par
 #>         E0         Em        E50 
-#> -0.9203624  5.7214131  2.4398251 
+#> -0.8780628  5.3130776  2.5407076 
 #> 
 #> $objective
-#> [1] 549.5572
+#> [1] 566.0587
 #> 
 #> $convergence
 #> [1] 0
@@ -540,29 +540,29 @@ fit2$nlminb
 #> [1] "relative convergence (4)"
 #> 
 #> $hessian
-#>            E0        Em       E50
-#> E0  752.55898 118.19707 -94.24304
-#> Em  118.19707  37.81954 -24.53329
-#> E50 -94.24304 -24.53329  17.97792
+#>           E0        Em       E50
+#> E0  778.6413 123.17546 -86.34750
+#> Em  123.1755  40.59291 -22.92208
+#> E50 -86.3475 -22.92208  14.60713
 #> 
 #> $scaleC
 #> [1] 2.0 2.0 0.5
 #> 
 #> $par.scaled
 #>        E0        Em       E50 
-#> -1.710181  1.610707  1.879650 
+#> -1.689031  1.406539  2.081415 
 #> 
 #> $cov.scaled
 #>              E0         Em        E50
-#> E0  0.004281648 0.01026894 0.03645841
-#> Em  0.010268937 0.25501349 0.40183159
-#> E50 0.036458406 0.40183159 0.79509766
+#> E0  0.004248886 0.01132775 0.04289249
+#> Em  0.011327753 0.24652408 0.45381710
+#> E50 0.042892487 0.45381710 1.03415836
 #> 
 #> $r
-#>            E0        Em       E50
-#> E0  752.55898 118.19707 -94.24304
-#> Em  118.19707  37.81954 -24.53329
-#> E50 -94.24304 -24.53329  17.97792
+#>           E0        Em       E50
+#> E0  778.6413 123.17546 -86.34750
+#> Em  123.1755  40.59291 -22.92208
+#> E50 -86.3475 -22.92208  14.60713
 #> 
 # }
 ```

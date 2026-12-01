@@ -371,48 +371,46 @@ fit2 <- nlmixr(mod, dsn, est="bobyqa")
 print(fit2)
 #> ── nlmixr² log-likelihood bobyqa ──
 #> 
-#>           OBJF      AIC      BIC Log-likelihood Condition#(Cov) Condition#(Cor)
-#> lPop -730.9891 1112.888 1127.611       -553.444        1005.964        101.0248
+#>           OBJF      AIC    BIC Log-likelihood Condition#(Cov) Condition#(Cor)
+#> lPop -704.4999 1139.377 1154.1      -566.6886        578.6858         80.8685
 #> 
 #> ── Time (sec $time): ──
 #> 
 #>             setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.7530537 0.7854609 2.1643e-05      0.059       0.017 0.031    0.002
-#>              other
-#> elapsed 0.09746374
+#> elapsed 0.8724404 0.7885794 1.7319e-05      0.066        0.01 0.029    0.001
+#>             other
+#> elapsed 0.1059629
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 
 #>       Est.    SE  %RSE Back-transformed(95%CI)
-#> E0  -0.798 0.118  14.8  -0.798 (-1.03, -0.567)
-#> Em    7.21  2.02  28.0       7.21 (3.26, 11.2)
-#> E50   3.30 0.776  23.5       3.30 (1.78, 4.82)
+#> E0  -0.797 0.121  15.2  -0.797 (-1.03, -0.560)
+#> Em    6.05  1.46  24.2       6.05 (3.18, 8.92)
+#> E50   3.07 0.697  22.7       3.07 (1.70, 4.44)
 #> g     2.00 FIXED FIXED                    2.00
 #>  
 #>   Covariance Type ($covMethod): r
 #>   Some strong fixed parameter correlations exist ($cor) :
 #>      cor:Em,E0 cor:E50,E0 cor:E50,Em 
-#>     0.389      0.580      0.952  
+#>     0.394      0.616      0.936  
 #>  
 #> 
-#>   Information about run found ($runInfo):
-#>    • highly correlated estimates: Em/E50 (0.95) 
 #>   Censoring ($censInformation): No censoring
 #> 
 #> ── Fit Data (object is a modified tibble): ──
 #> # A tibble: 1,000 × 5
 #>   ID      TIME    DV  IPRED      v
 #>   <fct>  <dbl> <dbl>  <dbl>  <dbl>
-#> 1 1     0.0529     0 -0.372 -0.796
-#> 2 1     0.0603     1 -1.17  -0.796
-#> 3 1     0.0632     1 -1.17  -0.795
+#> 1 1     0.0529     0 -0.373 -0.795
+#> 2 1     0.0603     0 -0.373 -0.795
+#> 3 1     0.0632     0 -0.373 -0.794
 #> # ℹ 997 more rows
 
 # you can also get the bobyqa output with
 
 fit2$bobyqa
-#> parameter estimates: -0.798071907055888, 7.21073628918906, 3.29914541842335 
-#> objective: 553.443982781204 
-#> number of function evaluations: 214 
+#> parameter estimates: -0.796969569277572, 6.04969581239012, 3.06925646605341 
+#> objective: 566.688564138329 
+#> number of function evaluations: 138 
 # }
 ```
