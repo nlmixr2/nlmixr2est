@@ -530,6 +530,10 @@
 
 ### Estimation
 
+- `est = "saem"` now lets rxode2 handle an `evid = 3`/`4` reset that restarts
+  time, instead of moving the episode to later times.  After such a reset the
+  model's `t`, `tlast()` and `dosenum()` now match `rxSolve()`, so a model whose
+  ODE depends on `t` is no longer fitted to shifted times (#1638).
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of
