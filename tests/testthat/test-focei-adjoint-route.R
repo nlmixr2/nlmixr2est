@@ -41,7 +41,9 @@ nmTest({
     .ctl <- list(focei = foceiControl, foce = foceControl, laplace = laplaceControl, agq = agqControl)
     for (.n in names(.ctl)) {
       for (.o in 1:2) {
-        if (.n == "focei" && .o == 1L && .leanOk) next   # the routes
+        if (.n == "focei" && .o == 1L && .leanOk) {
+          next
+        } # the routes
         .x <- .ctl[[.n]](adjointGrad = TRUE, adjointOrder = .o)
         .x$adjointGrad <- FALSE
         .x$adjointOrder <- 1L
@@ -180,7 +182,9 @@ nmTest({
       .ref <- do.call(.fit, c(list(est), .opt))
       expect_false(any(grepl("adjointGrad:", .ref$msg, fixed = TRUE)), info = est)
       for (ord in 1:2) {
-        if (est == "focei" && ord == 1L && .leanOk) next
+        if (est == "focei" && ord == 1L && .leanOk) {
+          next
+        }
         .r <- do.call(.fit, c(list(est), .opt, list(adjointGrad = TRUE, adjointOrder = ord)))
         info <- paste(est, "adjointOrder", ord)
         .m <- .r$msg[grepl("adjointGrad:", .r$msg, fixed = TRUE)]
@@ -192,7 +196,7 @@ nmTest({
         } else if (est == "focei") {
           "this rxode2 has no first-order adjoint route"
         } else if (est == "laplace") {
-          "the analytic 'fast' gradient does not apply"   # (a log-likelihood endpoint: fast is dropped)
+          "the analytic 'fast' gradient does not apply" # (a log-likelihood endpoint: fast is dropped)
         } else {
           "this nlmixr2est's adjoint route does not cover"
         }

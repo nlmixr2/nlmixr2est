@@ -36,6 +36,7 @@ foceiControl(
   corWarn = 0.95,
   covFull = TRUE,
   fast = FALSE,
+  sensPrune = getOption("nlmixr2est.sensPrune", FALSE),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"),
   fdOutlierZ = 3.5,
   fdOutlierScale = TRUE,
@@ -48,6 +49,7 @@ foceiControl(
   fdIndividualStep = TRUE,
   fdChartrand = TRUE,
   foceEbeTol = NULL,
+  etaPolish = getOption("nlmixr2est.etaPolish", "none"),
   hessEps = (.Machine$double.eps)^(1/3),
   hessEpsLlik = (.Machine$double.eps)^(1/3),
   optimHessType = c("central", "forward"),
@@ -201,6 +203,7 @@ foceiControl(
   freezeFlatTheta = FALSE,
   mceta = -2L,
   mcetaOpt = FALSE,
+  mcetaTrace = FALSE,
   warm = c("calc", "save", "none"),
   nAGQ = 0,
   agqLow = -Inf,
@@ -216,6 +219,8 @@ foceiControl(
   boundedTransform = TRUE,
   omegaCollapseWarn = 0.001,
   thetaBoundWarn = 1e-04,
+  sigmaSkip = TRUE,
+  muRefExt = TRUE,
   atolCheck = TRUE,
   adjointGrad = FALSE,
   adjointOrder = 1L,
@@ -471,6 +476,15 @@ recorded wherever rxode2 has a plug-in for the method (explicit Runge-Kutta), an
 walks the stored history generically elsewhere; \code{"generic"} always walks
 the history.  The choice is fixed by this option and the method; nothing is
 decided while solving.  Ignored while \code{adjointGrad = FALSE}.}
+\item{sensPrune}{When \code{TRUE}, the inner and outer
+sensitivity models leave out structurally zero sensitivity states (zero
+initial value, no direct parameter term and depending only on other zero
+states), for example the depot's sensitivity to clearance.  The default is
+\code{getOption("nlmixr2est.sensPrune", FALSE)}.  It needs an rxode2 whose
+\code{.rxSens()} has \code{prune=}; otherwise it has no effect.
+\code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
+data with replace/multiply events or a compartment turned off, and fits with a
+registered estimation interceptor, stay unpruned.}
 
 \item{priorMethod}{Which of the shared prior kernel's three omega
     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
@@ -591,6 +605,23 @@ rather than a precision request.  It also bounds the Newton decrement at
 which a stalled subject is accepted at the ODE solve's noise floor rather
 than finite-differenced on its own.  Set it explicitly to test whether a fit's
 finite-difference fallbacks are tolerance-driven.}
+
+\item{etaPolish}{How the etas are finished for the analytic outer gradient
+(\code{fast=TRUE}).  The inner optimizer stops at its own tolerance, but the
+analytic gradient is the exact derivative of the objective only at the eta
+mode, so by default the reported objective and its gradient carry an error of
+the order of that tolerance.  \code{"none"} (default, from
+\code{getOption("nlmixr2est.etaPolish", "none")}) keeps the etas where the inner
+optimizer stopped: nothing changes.  \code{"newton1"} takes one exact-Hessian
+Newton step per subject after the inner optimizer (step capped at 1, Hessian
+must be positive definite; for FOCEI and AGQ a subject whose objective would
+rise keeps its eta) and evaluates the objective and the gradient at
+the new eta.  \code{"newton"} takes exact-Hessian Newton steps to round-off
+(to \code{foceEbeTol} or the ODE solve's noise floor), so the objective and the
+gradient are taken at the same eta mode.  The Hessian is the exact second-order
+one (no Gauss-Newton, no finite differences), so the modes apply to the
+forward-sensitivity route of \code{fast=TRUE}; other fits are not changed.
+Passed on by \code{agqControl()} and \code{laplaceControl()}.}
 
 \item{hessEps}{is a double value representing the epsilon for the
 Hessian calculation. This is used for the R matrix calculation.}
@@ -1426,6 +1457,12 @@ the objective never ends above that of `mceta = 0`.  It costs one inner
 optimization per start instead of one per subject, so it is off by
 default; `FALSE` optimizes only the best starting point.}
 
+\item{mcetaTrace}{When `TRUE` and `mceta >= 1`, each printed outer
+iteration is followed by a line summarizing the `mceta` multistart since
+the last print (starts at eta=0 and at draws, draws that won, marginal
+re-rankings) and its cumulative inner-solve time.  The same counts are
+always kept in `fit$mcetaInfo`.}
+
 \item{warm}{Seeding of the n1qn1 inner-optimization Hessian:
 `"calc"` (default) warm-starts each inner problem with the eta
 Hessian calculated at the starting eta and the current theta;
@@ -1518,6 +1555,15 @@ ends below this fraction of its initial estimate, or at its
 within this tolerance of a finite `lower`/`upper` bound, relative to the
 bound range (or, for a one-sided bound, to the larger of the bound's size
 and the initial estimate's distance from it).  Use `NA` or `0` to disable.}
+
+\item{sigmaSkip}{When `TRUE` (default), the analytic (`fast = TRUE`)
+gradient and covariance skip the zero prediction sensitivities of the
+residual-error parameters; `FALSE` builds them anyway.}
+
+\item{muRefExt}{When `TRUE` (default), the analytic (`fast = TRUE`)
+gradient and covariance reuse the eta sensitivities for structural
+thetas acting only through an eta-carrying parameter (extended
+mu-referencing); `FALSE` integrates their own sensitivity equations.}
 
 \item{atolCheck}{When `TRUE` (default), warn before estimating an ODE
 model when an uncensored observation is within `1e3 * atol` of zero.}
