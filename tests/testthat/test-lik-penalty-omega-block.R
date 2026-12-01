@@ -79,3 +79,19 @@ test_that("a penalty on an unmodeled covariance leaves it at zero", {
     expect_equal(.f1$omega["eta.v", "eta.ka"], 0, label = .nm)
   }
 })
+
+test_that("a moderate covariance penalty trades off against the likelihood", {
+  skip_on_cran()
+  .pen <- list(nlmixr2LikPenaltySpec(.likPenOffPtr(), par = c(100, -0.1, 2, 1), name = "omegaOff"))
+  .cf <- .likPenOffFit(list(est = "focei", control = foceiControl(print = 0L)), likPenalty = .pen)
+  .cf <- .cf$omega["eta.cl", "eta.ka"]
+  for (.nm in names(.likPenOffCfg)) {
+    .cfg <- .likPenOffCfg[[.nm]]
+    .c0 <- .likPenOffFit(.cfg)$omega["eta.cl", "eta.ka"]
+    .c1 <- .likPenOffFit(.cfg, likPenalty = .pen)$omega["eta.cl", "eta.ka"]
+    # pulled toward the target but held short of it by the likelihood
+    expect_lt(.c1, .c0 - 0.01, label = .nm)
+    expect_gt(.c1, -0.06, label = .nm)
+    if (.cfg$est == "emvi") expect_lt(abs(.c1 - .cf), 0.01, label = .nm)
+  }
+})
