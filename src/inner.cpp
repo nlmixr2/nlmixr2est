@@ -579,6 +579,9 @@ struct focei_options {
   // #1498): its advance must see every record, doses included, so the lhs
   // pass also visits the non-observation rows (their rows add nothing to H)
   bool hess2AllRows = false;
+  // rxHess2 reads linCmt()'s second-order values, which are NA where the
+  // kernel cannot follow a dose: only then may a non-finite H fall back to FD
+  bool hess2LinCmt = false;
   bool conditionalHessianRequested = false;
   bool conditionalDetRequested = false;   // detHessian="conditional": full curvature in log|H|
   double outerThirdStep = 1e-3;           // relative eta step of its 3rd-order probes
@@ -768,6 +771,7 @@ struct focei_options {
   double newtonWorstS = 0;  // largest |S| left on the table by a maxit failure
   int nNewtonBacktrack = 0; // damped (halved) Newton steps taken
   int nNewtonStall = 0;     // subjects accepted at the solve's noise floor (#843)
+  int nNewtonTr = 0;        // foceEbeNewton trust-region steps (Hf not PD, "nonmem")
   double newtonStallS = 0;  // largest |S| accepted that way
   int nFdOutlierParam = 0;  // parameters whose FD slopes had a modified-z outlier
   int nFdChartrand = 0;     // subject-parameter slopes replaced by the TV derivative
@@ -4090,7 +4094,7 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
     if (evaluation) *evaluation = std::move(result);
     return 1;
   }
-  if (conditional || !op_focei.needOptimHess) return -1;
+  if (conditional || !op_focei.needOptimHess || !op_focei.hess2LinCmt) return -1;
   // The exact Hessian is not finite for this subject (a linCmt() second-order
   // read the kernel cannot follow reads NA): the finite difference, as
   // without the exact Hessian.
@@ -7097,9 +7101,16 @@ static double foceiMixObjSlot(int gid, int slot) {
   return R_FINITE(lse) ? -2.0*lse : NA_REAL;
 }
 
+// foceiControl(etaPolish=): 0 "none" (the inner optimizer's etas as they are), 1 "newton"
+// (exact-Hessian Newton to the mode after the inner), 2 "newton1" (one capped exact step).
+static int _etaPolish = 0;
+static int _etaPolishRevert = 0;   // newton1 steps rejected by the objective check (per fit)
+static void innerEtaPolish();   // the eta-mode polish, defined with the gradient
+static void etaPolishReset();   // clears the polish mode and its cached state
 static inline double foceiLik0(double *theta) {
   updateTheta(theta);
   innerOpt();
+  innerEtaPolish();
   double lik = 0.0;
   double cur;
 
@@ -8579,7 +8590,9 @@ struct FoceiGradPooledSetup : OuterCols {
   // frozen here: a constant would describe a precision the user did not ask for.  At the
   // default sigdig = 3 these are the historic 1e-9 / 1e-3.
   double ebeTol = 1e-9;       // score convergence (fixed; foceiControl(foceEbeTol=) overrides)
-  double ebeSkipTol = 1e-3;   // looser first-iteration test: already stationary?
+  // Looser first-iteration test (already stationary?) and the band a stalled Newton must be
+  // inside to be accepted.  With etaPolish != "none" the first iteration tests ebeTol too.
+  double ebeSkipTol = 1e-3;
   bool canVanish = false; // f can pass through zero -- guard the solve before using it
 
   // ll() perturbs a non-mu theta by hFD, which needs that theta's ntheta position
@@ -12563,6 +12576,7 @@ Environment foceiOuter(Environment e){
   op_focei.newtonWorstS=0;
   op_focei.nNewtonBacktrack=0;
   op_focei.nNewtonStall=0;
+  op_focei.nNewtonTr=0;
   op_focei.newtonStallS=0;
   op_focei.nFdOutlierParam=0;
   op_focei.nFdChartrand=0;
@@ -12575,6 +12589,14 @@ Environment foceiOuter(Environment e){
   op_focei.warnedAnalyticFallback=0;
   op_focei.warnedResetNoProgress=0;
   op_focei.warnedContribFallback=0;
+  // The analytic-gradient setup from the start: the in-inner eta polish (innerEtaPolish)
+  // then acts on every objective of this fit -- the start, the optimizer's, the final one --
+  // not only on the evaluations inside gradient callbacks.
+  if (_etaPolish != 0) {
+    op_foceiFitEnv = e;
+    op_foceiFitEnvSet = true;
+    loadGradPooledSetup(e);
+  }
   if (op_focei.maxOuterIterations > 0){
     // before the bounds are put on the optimizer's scale; a theta-reset restart
     // keeps the first attempt's start
@@ -15441,6 +15463,8 @@ void foceiFinalizeTables(Environment e){
         // Subjects the Newton accepted at the solve's noise floor rather than declining
         // the gradient over an unreachable score tolerance -- see foceEbeNewton.
         e["nNewtonStall"] = IntegerVector::create(op_focei.nNewtonStall);
+        if (_etaPolish == 2) e["nEtaPolishRevert"] = IntegerVector::create(_etaPolishRevert);
+        e["nNewtonTr"] = IntegerVector::create(op_focei.nNewtonTr);
         e["newtonStallS"] = NumericVector::create(op_focei.newtonStallS);
         e["nFdOutlier"] = IntegerVector::create(
           _["params"] = op_focei.nFdOutlierParam,
@@ -16704,6 +16728,20 @@ static void foceiFitSetupScale(const CharacterVector &thetaNames,
 Environment foceiFitCpp_(Environment e){
   focei_wall_clock::time_point wallT0 = focei_wall_clock::now();
   _foceiProgInPlace = nmProgressInPlace();
+  _etaPolish = 0;
+  _etaPolishRevert = 0;
+  if (e.exists("control")) {
+    List ctl = as<List>(e["control"]);
+    if (ctl.containsElementNamed("etaPolish")) {
+      const std::string m = as<std::string>(ctl["etaPolish"]);
+      _etaPolish = m == "newton" ? 1 : m == "newton1" ? 2 : 0;
+    }
+  }
+  // no analytic-gradient setup (and so no in-inner eta polish) carried over from another fit
+  if (_etaPolish != 0) _gradPooled.clear();
+  struct EtaPolishScope {
+    ~EtaPolishScope() { etaPolishReset(); }
+  } _etaPolishScope;
   // The registry is a global that outlives a fit, so start every fit from empty:
   // otherwise a fit with no theta-sensitivity model of its own would size its
   // pool from the PREVIOUS fit's, which is exactly what resetting _impPoolModel
@@ -16919,6 +16957,7 @@ Environment foceiFitCpp_(Environment e){
       op_focei.conditionalHess2Offset = -1;
       op_focei.varianceHess2Offset = -1;
       op_focei.hess2AllRows = false;
+      op_focei.hess2LinCmt = false;
       op_focei.hess2Neq = 0;
       op_focei.hess2Nlhs = 0;
       if (model.containsElementNamed("innerHess2")) {
@@ -16929,6 +16968,7 @@ Environment foceiFitCpp_(Environment e){
           op_focei.predHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2pred_1_1__");
           op_focei.varianceHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2r_1_1__");
           op_focei.hess2AllRows = odeSwapLhsIndex(odeSlotHess2, "rx_ecAdv_") >= 0;
+          op_focei.hess2LinCmt = odeSwapSlotNdiffHess(odeSlotHess2);
           if (op_focei.varianceHess2Offset >= 0) {
             op_focei.conditionalHess2Offset = op_focei.predHess2Offset;
             op_focei.predHess2Offset = -1;
@@ -17487,6 +17527,7 @@ RObject vaeInnerSetup_(Environment e) {
   op_focei.conditionalHess2Offset = -1;
   op_focei.varianceHess2Offset = -1;
   op_focei.hess2AllRows = false;
+  op_focei.hess2LinCmt = false;
   op_focei.hess2Neq = 0;
   op_focei.hess2Nlhs = 0;
   setupAq0_(e);
@@ -19945,13 +19986,79 @@ static void obsFromInd(rx_solving_options_ind *ind, const VaeOuterE &E,
 // One pooled solve per iteration over ALL subjects, as in R.  Iteration 1 tests
 // stationarity at the incoming eta with a LOOSE tolerance (skipTol) so an eta that is
 // already stationary -- the FOCEI/additive case -- returns untouched; later iterations
-// use convTol.  These are the FIXED values the routine shipped with (1e-3 / 1e-9), not
+// use convTol.  With etaPolish != "none" the first iteration tests convTol too (the eta
+// is then polished to the mode), and "newton1" stops after one capped step.  These are the
+// FIXED values the routine shipped with (1e-3 / 1e-9), not
 // sigdig-derived: a score convergence target on an inner Newton is not a solve precision,
 // and tying it to sigdig made the analytic FOCE gradient available or not depending on
 // the requested digits.  foceiControl(foceEbeTol=) overrides convTol.  A subject whose
 // solve fails or whose mode is not reached is marked in `skip` (which may arrive with
 // subjects already marked) and left at its incoming eta; the caller finite-differences
 // it as FOCEI does a flagged subject.  Returns false only when every subject is skipped.
+// The frozen-variance objective S is the gradient of ("nonmem": R0 fixed), up to a constant:
+// 0.5 eta' Oi eta + sum rho_o(f), rho = (y - f)^2 / (2 R0) on normal rows and the censored
+// -logLik on censored ones (rho_f = q0).  NaN when not finite.
+static double foceFrozenObj(const VaeOuterE &E, const arma::vec &R0v, const arma::vec &yt,
+                            const arma::ivec &cens, const arma::vec &limt, bool censAny,
+                            const arma::vec &eta, const arma::mat &Oi) {
+  double o = 0.5 * arma::dot(eta, Oi * eta);
+  for (int k = 0; k < E.nobs; ++k) {
+    const double res = yt[k] - E.f[k], rn = 0.5 * res * res / R0v[k];
+    const double lim = censAny ? limt[k] : NA_REAL;
+    if (censAny && !(cens[k] == 0 && (ISNA(lim) || !R_FINITE(lim))))
+      o -= doCensNormal1((double)cens[k], yt[k], lim, -rn - 0.5 * log(R0v[k]), E.f[k], R0v[k]);
+    else
+      o += rn;
+  }
+  return R_FINITE(o) ? o : NA_REAL;
+}
+// Trust-region subproblem in an exact Hessian's eigenbasis (More-Sorensen, hard case
+// included): min a'z + z' diag(lam) z / 2 subject to ||z|| <= D.  newton: the interior Newton
+// step.  An indefinite lam gives a step to the boundary along negative curvature.
+static void trSubSolve(const arma::vec &lam, const arma::vec &a, double D, arma::vec &z,
+                       bool &newton) {
+  const int n = (int)lam.n_elem;
+  const double lmin = lam.min(), an = arma::norm(a);
+  newton = false;
+  if (lmin > 0) {
+    z = -a / lam;
+    if (arma::norm(z) <= D) { newton = true; return; }
+  }
+  // hard case: no gradient weight on the lmin eigenspace and z(-lmin) inside the region
+  const double lmax = std::max(std::fabs(lam.max()), std::fabs(lmin));
+  if (lmin <= 0) {
+    double w = 0;
+    int imin = 0;
+    z.zeros(n);
+    for (int i = 0; i < n; ++i) {
+      if (lam[i] - lmin <= 1e-12 * lmax) { w += a[i] * a[i]; if (lam[i] < lam[imin]) imin = i; }
+      else z[i] = -a[i] / (lam[i] - lmin);
+    }
+    double nz = arma::norm(z);
+    if (w <= 1e-24 * an * an && nz < D) {
+      z[imin] -= std::copysign(std::sqrt(D * D - nz * nz), a[imin]);
+      return;
+    }
+  }
+  // secular equation 1/||z(mu)|| = 1/D, ||z(mu)|| decreasing on (lo, hi]: safeguarded Newton
+  double lo = std::max(0.0, -lmin), hi = lo + an / D, mu = hi;
+  for (int k = 0; k < 200; ++k) {
+    arma::vec d = lam + mu;
+    z = -a / d;
+    double nz = arma::norm(z);
+    if (std::fabs(nz - D) <= 1e-12 * D || hi - lo <= 1e-15 * hi) break;
+    if (nz > D) lo = mu; else hi = mu;
+    double dphi = arma::accu(arma::square(a) / arma::pow(d, 3)) / (nz * nz * nz);
+    double mun = mu - (1.0 / nz - 1.0 / D) / dphi;
+    mu = (mun > lo && mun < hi) ? mun : 0.5 * (lo + hi);
+  }
+}
+// Standard radius update after an accepted step of length zn (rho = ared / pred).
+static inline double trRadiusNext(double D, double rho, double zn) {
+  if (rho > 0.75 && zn >= 0.99 * D) return std::min(2.0 * D, 1e3);
+  if (rho < 0.25) return 0.25 * zn;
+  return D;
+}
 static bool foceEbeNewton(const FoceiGradPooledSetup &G,
                           const std::vector<double> &thVals, const arma::mat &ebes,
                           const arma::mat &Oi, const std::vector<VaeOuterE> *E0all,
@@ -19973,6 +20080,11 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
   const int maxit = 100;        // total iterations; backtracks consume them too
   const int maxBack = 8;        // halvings per step, i.e. down to alpha = 1/256
   const double skipTol = G.ebeSkipTol, convTol = G.ebeTol;
+  // etaPolish "none": the first iteration's looser test, no noise-floor stop
+  // FOCE+ is not polished in the inner (innerEtaPolishGate), so keep its historic tests
+  const bool pol = _etaPolish != 0 && G.foceType != 1;
+  const double tol0 = pol ? convTol : skipTol;
+  const bool one = pol && _etaPolish == 2;   // newton1: one capped step, no confirming solve
   const bool fp = (G.foceType == 1) || (E0all == NULL);
   const bool hasCens = hasRxCens(rx), hasLimit = hasRxLimit(rx);
   etaOut = ebes;
@@ -19993,6 +20105,37 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
   std::vector<double> alpha((size_t)nsub, 1.0);
   std::vector<int> nback((size_t)nsub, 0);
   std::vector<char> haveStep((size_t)nsub, 0);
+  // "nonmem" (frozen R0): S is the gradient of foceFrozenObj, so a step that misses the |S|
+  // test is still kept when it gives the Armijo decrease of that objective along the Newton
+  // direction (prevO, prevLam2 at the reference point).  |S| alone is not a merit function
+  // for a minimum: in a flat, curving valley (warfarin eta.ka, Hf eigenvalue 0.06) the
+  // Newton step lowers the objective while |S| first rises, and halving never gets back
+  // below the reference -- the subject was then finite-differenced.
+  std::vector<double> prevO((size_t)nsub, NA_REAL), prevLam2((size_t)nsub, NA_REAL);
+  auto armijo = [&](int i) {
+    return (!fp && haveStep[(size_t)i] && R_FINITE(prevO[(size_t)i]) && prevLam2[(size_t)i] > 0.0)
+      ? prevO[(size_t)i] - 1e-4 * alpha[(size_t)i] * prevLam2[(size_t)i] : R_NegInf;
+  };
+  // "nonmem", Hf indefinite or singular at the reference point: exact-Hessian trust-region
+  // step (trSubSolve; y = eta / s, s_i = Oi_ii^-1/2, D0 = 1).  Accepted only on
+  // ared >= 1e-4 pred (armijo with alpha = 1, prevLam2 = pred); a rejection re-solves the
+  // reference's subproblem at D = 0.25 |z| (no new solve of the reference).
+  std::vector<char> trOn((size_t)nsub, 0);
+  std::vector<double> trD((size_t)nsub, 1.0), trZn((size_t)nsub, 0.0);
+  std::vector<arma::vec> trLam((size_t)nsub), trA((size_t)nsub);
+  std::vector<arma::mat> trQ((size_t)nsub);
+  arma::mat trEta = ebes;
+  arma::vec trS(neta);
+  for (int l = 0; l < neta; ++l) trS[l] = 1.0 / std::sqrt(Oi(l, l));
+  // the trust-region step (eta -= step) and its predicted decrease
+  auto trStep = [&](int i, arma::vec &step) {
+    arma::vec z;
+    bool newton;
+    trSubSolve(trLam[(size_t)i], trA[(size_t)i], trD[(size_t)i], z, newton);
+    trZn[(size_t)i] = arma::norm(z);
+    step = -(trS % (trQ[(size_t)i] * z));
+    return -(arma::dot(trA[(size_t)i], z) + 0.5 * arma::dot(trLam[(size_t)i], arma::square(z)));
+  };
   // Best (lowest |S|) iterate seen, with its Newton decrement.  A stalled subject returns
   // this rather than wherever the exhausted line search happened to stop -- that point is
   // by construction WORSE than the reference it failed to beat.
@@ -20044,7 +20187,7 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
       }
       if (!S.is_finite() || !Hf.is_finite()) { op_focei.nNewtonSingular++; skipSub(i); continue; }
       double sMax = arma::abs(S).max();
-      if (sMax < (it == 0 ? skipTol : convTol)) { active[(size_t)i] = 0; continue; }
+      if (sMax < (it == 0 ? tol0 : convTol)) { active[(size_t)i] = 0; continue; }
       // The Newton decrement lam2 = S' Hf^-1 S is how much of the objective this point
       // still has left to give -- the frozen-variance objective is on the -LL scale, so
       // lam2 is the remaining -2LL decrease.  Unlike |S| it is invariant to how eta and
@@ -20056,12 +20199,43 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
       // improved on it), so such a point never wins the comparison below -- solving there
       // would be work thrown away, and arma::solve warns to stderr on a singular system,
       // which is exactly the region an overshot step lands in.
-      const bool backtracking = haveStep[(size_t)i] && sMax >= prevS[(size_t)i];
+      const double oNow = fp ? NA_REAL
+        : foceFrozenObj(E, R0v, yt, cens, limt, hasCens || hasLimit, etaOut.row(i).t(), Oi);
+      // a trust-region step is judged by the objective only
+      const bool backtracking = haveStep[(size_t)i] &&
+        (trOn[(size_t)i] || sMax >= prevS[(size_t)i]) && !(R_FINITE(oNow) && oNow < armijo(i));
+      if (trOn[(size_t)i] && !backtracking) {   // accepted: radius update
+        trD[(size_t)i] = trRadiusNext(trD[(size_t)i], (prevO[(size_t)i] - oNow) / prevLam2[(size_t)i],
+                                      trZn[(size_t)i]);
+        trOn[(size_t)i] = 0;
+      }
       arma::vec step;
       bool haveSolve = false;
+      bool modified = false;   // a trust-region step (Hf not PD)
+      double prd = 0.0;
       if (!backtracking) {
         haveSolve = arma::solve(step, Hf, S);
-        if (haveSolve && sMax < bestS[(size_t)i]) {
+        // "nonmem": a Newton step that is not a descent direction of the frozen objective
+        // (Hf indefinite: the same warfarin valley has an eigenvalue -0.005..-0.08 between
+        // the inner's eta and the mode) heads for a saddle, not the minimum.  Take the exact
+        // Hf's trust-region step instead (trStep).  A positive definite Hf (every subject near
+        // its mode) keeps the exact Newton step.
+        // S' Hf^-1 S > 0 does not make an indefinite Hf safe, so test definiteness itself.
+        arma::mat Lc;
+        if (!fp && !(haveSolve && arma::chol(Lc, arma::mat(0.5 * (Hf + Hf.t()))))) {
+          arma::mat Hy = 0.5 * (Hf + Hf.t());
+          Hy.each_col() %= trS;
+          Hy.each_row() %= trS.t();
+          haveSolve = false;
+          if (arma::eig_sym(trLam[(size_t)i], trQ[(size_t)i], Hy) && trLam[(size_t)i].is_finite()) {
+            trA[(size_t)i] = trQ[(size_t)i].t() * (S % trS);
+            prd = trStep(i, step);
+            haveSolve = step.is_finite() && prd > 0.0;
+            modified = true;
+          }
+        }
+        // a trust-region point (not a minimum) never displaces a stall candidate
+        if (haveSolve && !modified && sMax < bestS[(size_t)i]) {
           bestS[(size_t)i] = sMax;
           bestLam2[(size_t)i] = arma::dot(S, step);
           bestEta.row(i) = etaOut.row(i);
@@ -20076,7 +20250,15 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
       // the loose stationarity band the first iteration already trusts, and decline only
       // when the mode genuinely was not reached.  The gradient error an off-mode eta
       // causes is S'(deta/dtheta), which sqrt(lam2) bounds in the Hf metric.
-      const bool stalled = (it == maxit) || (backtracking && nback[(size_t)i] >= maxBack);
+      // Polish modes: Newton converges quadratically near the mode, so once the best
+      // iterate's decrement is below convTol a full step that cuts |S| by less than 4x has
+      // hit the solve's noise floor: halving it cannot help, and each halving costs a
+      // population solve.  Judge it as a stall now (the acceptance below then holds).
+      const bool noiseFloor = pol && haveStep[(size_t)i] && nback[(size_t)i] == 0 &&
+        sMax > 0.25 * prevS[(size_t)i] && bestS[(size_t)i] < skipTol &&
+        bestLam2[(size_t)i] >= 0 && bestLam2[(size_t)i] <= convTol;
+      const bool stalled = (it == maxit) || (backtracking && nback[(size_t)i] >= maxBack) ||
+        noiseFloor;
       if (stalled) {
         if (bestS[(size_t)i] < skipTol && bestLam2[(size_t)i] >= 0 &&
             bestLam2[(size_t)i] <= convTol) {
@@ -20093,6 +20275,16 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
       }
       // Did the last step actually reduce |S|?  If not, undo it and retry at half the
       // length; the Newton DIRECTION is kept, only its magnitude is cut.
+      if (backtracking && trOn[(size_t)i]) {   // shrink the region, re-solve at the reference
+        trD[(size_t)i] = 0.25 * trZn[(size_t)i];
+        arma::vec st;
+        prevLam2[(size_t)i] = trStep(i, st);
+        etaOut.row(i) = trEta.row(i) - st.t();
+        nback[(size_t)i]++;
+        op_focei.nNewtonBacktrack++;
+        any = true;
+        continue;
+      }
       if (backtracking) {
         etaOut.row(i) += alpha[(size_t)i] * lastStep[(size_t)i].t();   // undo
         alpha[(size_t)i] *= 0.5;
@@ -20103,12 +20295,35 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
         continue;                                  // re-solve and re-judge the same step
       }
       if (!haveSolve) { op_focei.nNewtonSingular++; skipSub(i); continue; }
-      prevS[(size_t)i] = sMax;                     // reference for judging this new step
+      if (one) {   // newton1: one step of a PD Hf, capped at |step|_inf <= 1; the subject is done
+        arma::mat Lc;
+        const double sm = arma::abs(step).max();
+        if (sm > 0.0 && arma::chol(Lc, arma::mat(0.5 * (Hf + Hf.t()))))
+          etaOut.row(i) -= (sm > 1.0 ? step / sm : step).t();
+        active[(size_t)i] = 0;
+        continue;
+      }
+      // reference for judging this new step; an Armijo-only acceptance must not raise it,
+      // or the next step could pass the |S| test while increasing the objective
+      prevS[(size_t)i] = std::min(prevS[(size_t)i], sMax);
+      prevO[(size_t)i] = oNow;
+      prevLam2[(size_t)i] = modified ? prd : arma::dot(S, step);
       lastStep[(size_t)i] = step;
       alpha[(size_t)i] = 1.0;
       nback[(size_t)i] = 0;
       haveStep[(size_t)i] = 1;
+      trOn[(size_t)i] = modified;
+      if (modified) { trEta.row(i) = etaOut.row(i); op_focei.nNewtonTr++; }
       etaOut.row(i) -= step.t();
+      // "nonmem": a descent Newton step whose decrement is 1e-5 x convTol lands |S| far
+      // below convTol (quadratic convergence), so its confirming solve is skipped: it could
+      // only find the solve's noise floor (forward liblsoda: |S| 1e-7..5e-6 at a fixed eta)
+      // and spend the halvings and maxit on it.
+      if (!fp && !modified && sMax < skipTol && prevLam2[(size_t)i] > 0.0 &&
+          prevLam2[(size_t)i] <= 1e-5 * convTol) {
+        active[(size_t)i] = 0;
+        continue;
+      }
       any = true;
     }
     if (!any) break;
@@ -20117,6 +20332,340 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
   for (int i = 0; i < nsub; ++i) if (!skip[(size_t)i]) return true;
   return false;
 }
+
+// FALSE while foceiGradPooledDirect_ evaluates at caller etas that are not inner modes
+static bool gradInnerScore = true;
+// The etas the last gradPooledCore/gradPooledCoreLL kernel ran at: the polished mode
+// (or the incoming EBEs where a subject could not be polished).  The Eq-48 warm start
+// extrapolates from these, not from the inner optimizer's stopping point.
+static arma::mat _gradEtaHat;
+
+// ll() inner score / exact eta Hessian contribution: S -= sum a, H -= sum A
+static bool etaPolishScoreLL(const VaeOuterE &E, int neta, arma::vec &S, arma::mat &H) {
+  for (int l = 0; l < neta; ++l) {
+    S[l] -= arma::accu(E.a.col(l));
+    for (int m = 0; m < neta; ++m) H(l, m) -= arma::accu(E.A.slice(m).col(l));
+  }
+  return S.is_finite() && H.is_finite();
+}
+
+// Per-observation rho partials (rf, rR, rff, rfR, rRR), exact censored ones on censored rows
+static void etaPolishRho(const VaeOuterE &E, const arma::vec &yt, const arma::ivec &cens,
+                         const arma::vec &limt, bool censAny, arma::vec &rf, arma::vec &rR,
+                         arma::vec &rff, arma::vec &rfR, arma::vec &rRR) {
+  arma::vec res = yt - E.f;
+  rf = -res / E.R;
+  rR = 0.5 * (1.0 / E.R - arma::square(res) / arma::square(E.R));
+  rff = 1.0 / E.R;
+  rfR = res / arma::square(E.R);
+  rRR = 0.5 * (-1.0 / arma::square(E.R) + 2.0 * arma::square(res) / arma::pow(E.R, 3));
+  if (!censAny) return;
+  for (int o = 0; o < E.nobs; ++o) {
+    double lim = limt[o];
+    if (cens[o] == 0 && (ISNA(lim) || !R_FINITE(lim))) continue;
+    double cp[9];
+    censNormalPartials((double)cens[o], yt[o], lim, E.f[o], E.R[o], 2, cp);
+    rf[o] = cp[0]; rR[o] = cp[1]; rff[o] = cp[2]; rfR[o] = cp[3]; rRR[o] = cp[4];
+  }
+}
+
+// The FOCEI solve carries the R sensitivities and the eta x eta second-order blocks
+static bool etaPolishShapeOk(const VaeOuterE &E, int neta) {
+  if ((int)E.R.n_elem != E.nobs || (int)E.aR.n_cols < neta) return false;
+  return (int)E.A.n_slices >= neta && (int)E.AR.n_slices >= neta;
+}
+
+// Inner score and exact eta Hessian of subject i at its solve E
+static bool etaPolishScore(const FoceiGradPooledSetup &G, const arma::mat &Oi, int i,
+                           const VaeOuterE &E, const arma::vec &eta, int neta, bool isLL,
+                           bool hasCens, bool hasLimit, arma::vec &S, arma::mat &H) {
+  if (!E.ok || E.nobs <= 0 || (int)E.a.n_cols < neta) return false;
+  const int nobs = E.nobs;
+  S = Oi * eta;
+  H = Oi;
+  if (isLL) return etaPolishScoreLL(E, neta, S, H);
+  if (!etaPolishShapeOk(E, neta)) return false;
+  rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(i));
+  arma::vec yt, limt; arma::ivec cens;
+  obsFromInd(ind, E, G.hasT, hasCens, hasLimit, yt, cens, limt);
+  arma::vec rf, rR, rff, rfR, rRR;
+  etaPolishRho(E, yt, cens, limt, hasCens || hasLimit, rf, rR, rff, rfR, rRR);
+  for (int l = 0; l < neta; ++l) {
+    for (int o = 0; o < nobs; ++o) S[l] += rf[o] * E.a(o, l) + rR[o] * E.aR(o, l);
+    for (int m = 0; m < neta; ++m) {
+      double h = 0.0;
+      for (int o = 0; o < nobs; ++o)
+        h += rff[o] * E.a(o, l) * E.a(o, m) + rfR[o] * (E.a(o, l) * E.aR(o, m) + E.aR(o, l) * E.a(o, m)) +
+          rRR[o] * E.aR(o, l) * E.aR(o, m) +
+          rf[o] * E.A(o, l, m) + rR[o] * E.AR(o, l, m);
+      H(l, m) += h;
+    }
+  }
+  return S.is_finite() && H.is_finite();
+}
+
+// One polish step for subject i; FALSE when the subject is done.  A polish, not a search: H
+// must be positive definite (a minimum) and the Newton decrement S' H^-1 S -- the -2LL the
+// step still expects to gain -- small.  Anything else is an eta the inner optimizer did not
+// leave near this mode (a kink of a lag time, another basin): the subject keeps its best eta.
+static bool etaPolishStep(const arma::vec &S, const arma::mat &H, bool one, double polishLam2,
+                          arma::mat &etaOut, arma::mat &bestEta, int i, double &lam2Out) {
+  arma::mat Hs = 0.5 * (H + H.t()), Lc;
+  arma::vec step;
+  if (!arma::chol(Lc, Hs) || !arma::solve(step, Hs, S) || !step.is_finite()) return false;
+  if (one) {   // newton1: one step of the PD H, capped at |step|_inf <= 1; no confirming solve
+    const double sm = arma::abs(step).max();
+    if (sm > 0.0) etaOut.row(i) -= (sm > 1.0 ? step / sm : step).t();
+    bestEta.row(i) = etaOut.row(i);
+    return true;
+  }
+  const double lam2 = arma::dot(S, step);
+  if (!(lam2 >= 0.0 && lam2 <= polishLam2)) return false;
+  lam2Out = lam2;
+  etaOut.row(i) -= step.t();
+  return true;
+}
+
+// Judge subject i's polish iterate: TRUE when it improved |S| and still needs a step.
+static bool etaPolishJudge(double sMax, int it, int maxit, double convTol, double &bestS,
+                           double lastLam2, const arma::mat &etaOut, arma::mat &bestEta,
+                           int i) {
+  if (!(sMax < bestS)) return false;   // failed or not improved: keep the best
+  // a step that contracts |S| less than Newton (4x) from inside the mode's convTol
+  // decrement band has reached the solve's noise floor: further steps only cost solves.
+  // Outside that band a slow contraction is still converging (as in foceEbeNewton).
+  const bool atFloor = it > 0 && sMax > 0.25 * bestS && lastLam2 <= convTol;
+  bestS = sMax; bestEta.row(i) = etaOut.row(i);
+  return !(sMax < convTol || it == maxit || atFloor);
+}
+
+// Eta-mode polish (#1496): FOCEI and AGQ (the FOCEI inner mode) and ll() (the Laplace mode).
+// The inner optimizer stops at its own tolerance, so its EBEs are only near the root of the
+// inner score S.  Exact Newton on S puts them at the mode to convTol (G.ebeTol) or to the
+// solve's noise floor:
+//   FOCEI: S = Oi eta + sum (rho_f a + rho_R aR),
+//          H = Oi + sum (rho_ff a a' + rho_fR (a aR' + aR a') + rho_RR aR aR' + rho_f A + rho_R AR)
+//   ll():  S = Oi eta - sum a,  H = Oi - sum A   (a, A: log-density eta derivatives)
+// with the exact censored partials on censored rows; H is the exact eta Hessian (A, AR).
+// Run INSIDE the inner (innerEtaPolish), so the objective and the gradient are both taken at
+// the polished eta.  Only a step from a positive definite H with a small Newton decrement
+// that then lowers |S| is kept; a subject whose solve fails or that cannot be improved keeps
+// its best eta (at worst the incoming one).
+static void etaModePolish(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
+                          const arma::mat &ebes, const arma::mat &Oi, int cores,
+                          rx_solving_options *op, int nsub, int neta, bool isLL,
+                          arma::mat &etaOut) {
+  etaOut = ebes;
+  const double convTol = G.ebeTol;
+  // exact H only: the model must carry the eta x eta second-order block (f2, and rvar2 when
+  // R has eta derivatives)
+  if (G.f2.empty() || (!G.rvar1.empty() && G.rvar2.empty())) return;
+  const bool hasCens = hasRxCens(rx), hasLimit = hasRxLimit(rx);
+  std::vector<char> active((size_t)nsub, 1);
+  std::vector<double> bestS((size_t)nsub, R_PosInf);
+  std::vector<double> lastLam2((size_t)nsub, R_PosInf);   // decrement of the step just taken
+  arma::mat bestEta = ebes;
+  std::vector<VaeOuterE> Es((size_t)nsub);
+  const int maxit = 6;
+  const bool one = _etaPolish == 2;
+  const double polishLam2 = 1e-2;
+  for (int it = 0; it <= maxit; ++it) {
+    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, etaOut, G, cores, op, nsub, neta, Es);
+    std::vector<arma::vec> Sv((size_t)nsub);
+    std::vector<arma::mat> Hv((size_t)nsub);
+    bool any = false;
+    for (int i = 0; i < nsub; ++i) {
+      if (!active[(size_t)i]) continue;
+      arma::vec S; arma::mat H;
+      double sMax = R_PosInf;
+      if (etaPolishScore(G, Oi, i, Es[(size_t)i], etaOut.row(i).t(), neta, isLL, hasCens,
+                         hasLimit, S, H))
+        sMax = arma::abs(S).max();
+      if (!etaPolishJudge(sMax, it, maxit, convTol, bestS[(size_t)i], lastLam2[(size_t)i],
+                          etaOut, bestEta, i)) {
+        etaOut.row(i) = bestEta.row(i); active[(size_t)i] = 0; continue;
+      }
+      Sv[(size_t)i] = S; Hv[(size_t)i] = H; any = true;
+    }
+    if (!any) break;
+    for (int i = 0; i < nsub; ++i) {
+      if (!active[(size_t)i]) continue;
+      if (!etaPolishStep(Sv[(size_t)i], Hv[(size_t)i], one, polishLam2, etaOut, bestEta, i,
+                         lastLam2[(size_t)i]))
+        active[(size_t)i] = 0;
+    }
+    if (one) break;
+  }
+  for (int i = 0; i < nsub; ++i) etaOut.row(i) = bestEta.row(i);
+}
+
+// What the in-inner polish left for the gradient at the same point: the polished etas (what
+// the inner then evaluated the objective at), and for FOCE "nonmem" the eta = 0 solve and
+// the subjects whose frozen-variance mode was not found.  The gradient takes these as they
+// are -- no second Newton -- whenever thetas, Omega^-1 and the etas match bitwise.
+struct InnerPolishState {
+  bool valid = false, foce = false;
+  std::vector<double> th;
+  arma::mat Oi, eta;
+  std::vector<char> foceSkip;
+  std::vector<VaeOuterE> E0s;
+};
+static InnerPolishState _innerPolish;
+// Process globals: a later caller that is not a polish fit (est="vae"'s
+// foceiGradPooledDirect_) must not inherit the last fit's mode or cache.
+static void etaPolishReset() {
+  _etaPolish = 0;
+  _innerPolish = InnerPolishState();
+  _gradEtaHat.reset();
+}
+static bool innerPolishMatches(const std::vector<double> &thVals, const arma::mat &Oi,
+                               const arma::mat &ebes) {
+  const InnerPolishState &P = _innerPolish;
+  return P.valid && P.th == thVals && P.Oi.n_rows == Oi.n_rows && P.Oi.n_cols == Oi.n_cols &&
+    arma::all(arma::vectorise(P.Oi == Oi)) && P.eta.n_rows == ebes.n_rows &&
+    P.eta.n_cols == ebes.n_cols && arma::all(arma::vectorise(P.eta == ebes));
+}
+
+// The eta-mode polish INSIDE the inner (#1496), once per objective evaluation, after the
+// per-subject inner optimizations: exact Newton on the inner score (FOCEI / AGQ / forward
+// ll(): etaModePolish; FOCE "nonmem": the frozen-variance Newton foceEbeNewton), then each
+// moved subject's objective is re-evaluated at its polished eta (innerEval).  The reported
+// objective and the analytic gradient are then both taken at the same eta-hat, which is the
+// mode to ebeTol or to the solve's noise floor -- no gradient-side polish remains.  Only for
+// fits whose analytic gradient can use it; other routes keep the inner's etas.
+// Fit-level conditions for the in-inner polish (no solve needed to decide)
+static bool innerEtaPolishFitOk(const FoceiGradPooledSetup &G, bool isFoce) {
+  if (_etaPolish == 0 || op_focei.fast == 0 || !op_foceiFitEnvSet || !gradInnerScore) return false;
+  // an external likelihood contribution or subject penalty moves the inner score in a way
+  // the augmented model does not see (#1051): the analytic gradient declines, and so does this
+  if (nlmixrContribBreaksAnalyticGrad()) return false;
+  if (!G.ok || inds_focei == NULL) return false;
+  if (op_focei.neta <= 0 || G.neta != op_focei.neta || op_focei.fo) return false;
+  if (op_focei.mixIdxN != 0 || op_focei.maxInnerIterations <= 0 || op_focei.freezeOde) return false;
+  return !(isFoce && G.foceType == 1);   // foce+: the inner's own exact refinement
+}
+
+// The solving options when the in-inner polish applies to this fit and point, else NULL
+static rx_solving_options *innerEtaPolishGate(const FoceiGradPooledSetup &G, bool isFoce) {
+  if (!innerEtaPolishFitOk(G, isFoce)) return NULL;
+  if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return NULL;
+  if (op_focei.vaeOuterNlhs <= 0 || rxVaeOuter.calc_lhs == NULL) return NULL;
+  rx = getRxSolve_();
+  if (rx == NULL) return NULL;
+  rx_solving_options *op = getSolvingOptions(rx);
+  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op)) return NULL;
+  if (!outerColsWithin(G, odeSwapNlhs(odeSlotOuter))) return NULL;
+  if (G.isLL && (hasRxCens(rx) || hasRxLimit(rx))) return NULL;
+  return op;
+}
+
+// The polished etas: frozen-variance Newton for FOCE "nonmem", exact inner Newton otherwise
+static void innerEtaPolishSolve(const FoceiGradPooledSetup &G, bool isFoce,
+                                const std::vector<double> &thVals, const arma::mat &ebes,
+                                const arma::mat &Oi, int cores, rx_solving_options *op,
+                                int nsub, int neta, InnerPolishState &P, arma::mat &etaHat) {
+  std::unique_ptr<OdeSwapEsBatch> _pb(new OdeSwapEsBatch(odeSlotOuter));
+  OdeFitTolGuard _pt;
+  if (!isFoce) {
+    etaModePolish(G, thVals, ebes, Oi, cores, op, nsub, neta, G.isLL, etaHat);
+    return;
+  }
+  const bool needE0 = G.dependsF0;
+  P.foceSkip.assign((size_t)nsub, 0);
+  if (needE0) {
+    const arma::mat zeroEta((unsigned int)nsub, (unsigned int)neta, arma::fill::zeros);
+    P.E0s.resize((size_t)nsub);
+    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, zeroEta, G, cores, op, nsub, neta, P.E0s);
+    for (int i = 0; i < nsub; ++i)
+      if (!P.E0s[(size_t)i].ok) { op_focei.nDeclineE0++; P.foceSkip[(size_t)i] = 1; }
+  }
+  foceEbeNewton(G, thVals, ebes, Oi, needE0 ? &P.E0s : NULL, cores, op, nsub, neta, etaHat,
+                P.foceSkip);
+}
+
+// Re-evaluate one moved subject's objective at its polished eta: 0 ok, 1 failed, 2 newton1
+// step rejected.  newton1 takes a single step with no confirming iteration, so keep it only
+// if the joint objective did not rise.  Not for FOCE "nonmem": its step goes to the
+// frozen-variance mode, which is not the inner objective's minimum.
+static char innerEtaPolishEvalOne(int id, int neta, bool isFoce, const arma::mat &ebes,
+                                  const arma::mat &etaHat) {
+  focei_ind *fInd = &(inds_focei[id]);
+  const bool guard = _etaPolish == 2 && !isFoce;
+  double l0 = 0.0;
+  if (guard) {
+    for (int j = 0; j < neta; ++j) fInd->eta[j] = ebes(id, j);
+    l0 = likInner0(fInd->eta, id);
+  }
+  for (int j = 0; j < neta; ++j) fInd->eta[j] = etaHat(id, j);
+  if (guard) {
+    const double l1 = likInner0(fInd->eta, id);
+    if (!(l1 <= l0 + 1e-7 * (1.0 + std::fabs(l0)))) return 2;
+  }
+  return innerEval(id) ? 0 : 1;
+}
+
+// The objective at the polished etas: re-evaluate the subjects that moved; a subject whose
+// objective does not evaluate there goes back to its own eta
+static void innerEtaPolishReeval(const std::vector<int> &moved, int neta, bool isFoce, int cores,
+                                 rx_solving_options *op, const arma::mat &ebes,
+                                 arma::mat &etaHat, InnerPolishState &P) {
+  OdeSwapEsBatch esBatch(odeSlotInner);
+  const bool doParallel = (cores > 1) && solveMethodThreadSafe(op) && moved.size() > 1;
+  std::vector<char> bad(moved.size(), 0);
+  if (doParallel) { sortIds(rx, 2); _innerParallel.store(1, std::memory_order_release); }
+  nmForEachSubject(rx, (int)moved.size(), cores, doParallel, [&](int k) {
+    bad[(size_t)k] = innerEtaPolishEvalOne(moved[(size_t)k], neta, isFoce, ebes, etaHat);
+  });
+  _innerParallel.store(0, std::memory_order_release);
+  if (doParallel) sortIds(rx, 0);
+  for (size_t k = 0; k < moved.size(); ++k) {
+    if (!bad[k]) continue;
+    if (bad[k] == 2) _etaPolishRevert++;
+    const int id = moved[k];
+    focei_ind *fInd = &(inds_focei[id]);
+    for (int j = 0; j < neta; ++j) fInd->eta[j] = ebes(id, j);
+    innerEval(id);
+    etaHat.row(id) = ebes.row(id);
+    if (isFoce) P.foceSkip[(size_t)id] = 1;
+  }
+}
+
+// The inner optimizer's etas (saveEta) of every subject; FALSE if any is not allocated
+static bool innerSavedEtas(int nsub, int neta, arma::mat &ebes) {
+  ebes.set_size((unsigned int)nsub, (unsigned int)neta);
+  for (int i = 0; i < nsub; ++i) {
+    focei_ind *fInd = &(inds_focei[i]);
+    if (fInd->saveEta == NULL || fInd->eta == NULL) return false;
+    for (int j = 0; j < neta; ++j) ebes(i, j) = fInd->saveEta[j];
+  }
+  return true;
+}
+
+static void innerEtaPolish() {
+  _innerPolish.valid = false;
+  const FoceiGradPooledSetup &G = _gradPooled;
+  const bool isFoce = !G.isLL && G.interaction == 0;
+  rx_solving_options *op = innerEtaPolishGate(G, isFoce);
+  if (op == NULL) return;
+  const int nsub = (int)getRxNsub(rx), neta = G.neta;
+  const int cores = getOpCores(op);
+  std::vector<double> thVals(op_focei.fullTheta, op_focei.fullTheta + op_focei.ntheta);
+  const arma::mat Oi = curOmegaInv();
+  arma::mat ebes;
+  if (!innerSavedEtas(nsub, neta, ebes)) return;
+  InnerPolishState P;
+  P.foce = isFoce;
+  arma::mat etaHat = ebes;
+  innerEtaPolishSolve(G, isFoce, thVals, ebes, Oi, cores, op, nsub, neta, P, etaHat);
+  std::vector<int> moved;
+  for (int i = 0; i < nsub; ++i)
+    if (arma::any(etaHat.row(i) != ebes.row(i))) moved.push_back(i);
+  if (!moved.empty()) innerEtaPolishReeval(moved, neta, isFoce, cores, op, ebes, etaHat, P);
+  innerSavedEtas(nsub, neta, etaHat);
+  P.th = thVals; P.Oi = Oi; P.eta = etaHat; P.valid = true;
+  _innerPolish = std::move(P);
+}
+
 
 // ---- ll() / generalized likelihood -------------------------------------------------
 //
@@ -20246,7 +20795,7 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
 }
 
 static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
-                             const std::vector<double> &thVals, const arma::mat &ebes,
+                             const std::vector<double> &thVals, const arma::mat &ebesIn,
                              const arma::mat &Oi, const arma::cube &dOiEst,
                              const arma::vec &tr28, int cores,
                              arma::vec &gOut, arma::cube &etaPOut) {
@@ -20263,10 +20812,14 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   // ... and the installed column map must name columns that model actually has
   if (!outerColsWithin(G, odeSwapNlhs(odeSlotOuter))) return false;
   const int nsub = (int)getRxNsub(rx);
-  if ((int)ebes.n_rows != nsub || (int)ebes.n_cols != neta) return false;
+  if ((int)ebesIn.n_rows != nsub || (int)ebesIn.n_cols != neta) return false;
   // Censored (M2/M3/M4) observations enter an ll() objective as -logPhi, a contribution
   // the log-density augmented model does not carry.  Mirror the R gate.
   if (hasRxCens(rx) || hasRxLimit(rx)) return false;
+  // the Laplace mode: polished inside the inner (innerEtaPolish), so the objective was
+  // evaluated at these same etas
+  const arma::mat &ebes = ebesIn;
+  _gradEtaHat = ebes;
   const double hFD = 1e-4;
   _gradIndKer.reset();
 
@@ -20863,19 +21416,37 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // finite-differenced below like a subject whose augmented solve failed
   std::vector<char> foceSkip((size_t)nsub, 0);
   const bool needE0 = isFoce && (G.foceType == 0) && G.dependsF0;
-  if (needE0) {
-    E0s.resize((size_t)nsub);
-    arma::mat zeroEta((unsigned int)nsub, (unsigned int)neta, arma::fill::zeros);
-    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, zeroEta, G, cores, op, nsub, neta, E0s);
-    for (int i = 0; i < nsub; ++i)
-      if (!E0s[(size_t)i].ok) { op_focei.nDeclineE0++; foceSkip[(size_t)i] = 1; }
+  // The inner already polished these etas at this point (innerEtaPolish: FOCE "nonmem"'s
+  // frozen-variance Newton, the eta = 0 solve and the subjects it could not solve), and the
+  // objective was evaluated there: take them as they are.
+  const bool foceDone = _etaPolish != 0 && isFoce && G.foceType == 0 && _innerPolish.foce &&
+    innerPolishMatches(thVals, Oi, ebes);
+  if (foceDone) {
+    foceEta = ebes;
+    foceSkip = _innerPolish.foceSkip;
+    if (needE0) E0s = _innerPolish.E0s;
+    bool anyOk = false;
+    for (int i = 0; i < nsub; ++i) if (!foceSkip[(size_t)i]) anyOk = true;
+    if (!anyOk) { op_focei.nDeclineNewton++; return declineHere(10); }
+  } else {
+    if (needE0) {
+      E0s.resize((size_t)nsub);
+      arma::mat zeroEta((unsigned int)nsub, (unsigned int)neta, arma::fill::zeros);
+      outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, zeroEta, G, cores, op, nsub, neta, E0s);
+      for (int i = 0; i < nsub; ++i)
+        if (!E0s[(size_t)i].ok) { op_focei.nDeclineE0++; foceSkip[(size_t)i] = 1; }
+    }
+    if (isFoce && !foceEbeNewton(G, thVals, ebes, Oi, needE0 ? &E0s : NULL,
+                                 cores, op, nsub, neta, foceEta, foceSkip)) {
+      op_focei.nDeclineNewton++;
+      return declineHere(10);
+    }
   }
-  if (isFoce && !foceEbeNewton(G, thVals, ebes, Oi, needE0 ? &E0s : NULL,
-                               cores, op, nsub, neta, foceEta, foceSkip)) {
-    op_focei.nDeclineNewton++;
-    return declineHere(10);
-  }
+  // FOCEI / AGQ: the inner mode, polished inside the inner (innerEtaPolish)
   const arma::mat &ebesUse = isFoce ? foceEta : ebes;
+  // the kernels take the polished etas; "none" keeps the incoming ones, as before
+  const arma::mat &ebesKer = (_etaPolish != 0 && !(isFoce && G.foceType == 1)) ? ebesUse : ebes;
+  _gradEtaHat = ebesKer;
 
   std::vector<VaeOuterE> Es((size_t)nsub);
   outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebesUse, G, cores, op, nsub, neta, Es);
@@ -20924,7 +21495,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
     FoceiHessianProbes probes;
     FoceiHessianModel model{probes, G, thVals, false, cores};
     auto solve = [&](const arma::mat &eta, std::vector<VaeOuterE> &e) { return model.solve(eta, e); };
-    if (!foceiHessianThird(op_focei.outerThirdStep, ebes, G, Es, false, solve, Ath, AthR, 2)) {
+    if (!foceiHessianThird(op_focei.outerThirdStep, ebesKer, G, Es, false, solve, Ath, AthR, 2)) {
       op_focei.nDeclineThird++;
       return declineHere(29);
     }
@@ -20995,12 +21566,12 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
         const VaeOuterE &E = Es[(size_t)i];
         foceiGradSubjectFullFR_(E.a, E.A, Ath[(size_t)i], E.aR, E.AR, AthR[(size_t)i],
                                 censi, limi, B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
-                                ebes.row(i).t(), Oi, dOiEst, tr28,
+                                ebesKer.row(i).t(), Oi, dOiEst, tr28,
                                 neta, nd + nsg, nth + nsg, nom, dirP, gi, etaPi, gradInnerScore);
       } else {
         foceiGradSubjectFR_(ai, Ai, aRi, ARi, Rsigi, RsigDiri, dvi, censi, limi, G.censOpt,
                             B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
-                            ebes.row(i).t(), Oi, dOiEst, tr28,
+                            ebesKer.row(i).t(), Oi, dOiEst, tr28,
                             neta, nth, nsg, nom, dirThV, sigColV, gi, etaPi, gradInnerScore);
       }
       gmat.col(i) = gi; etaPOut.slice(i) = etaPi;
@@ -21373,6 +21944,13 @@ static arma::mat gradDirectGatherInd(const FoceiGradPooledSetup &G, int nKer, in
   return gInd;
 }
 
+// The warm start extrapolates from the etas the kernel ran at (the polished mode)
+static const arma::mat &gradWarmStartEtas(const arma::mat &ebes) {
+  const bool haveHat = _etaPolish != 0 && _gradEtaHat.n_rows == ebes.n_rows &&
+    _gradEtaHat.n_cols == ebes.n_cols;
+  return haveHat ? _gradEtaHat : ebes;
+}
+
 static bool analyticOuterGradDirect(double *theta, double *g) {
   const FoceiGradPooledSetup &G = _gradPooled;
   if (!G.ok) return declineHere(101);
@@ -21402,13 +21980,14 @@ static bool analyticOuterGradDirect(double *theta, double *g) {
   const int nKer = G.nth + G.nsg + G.nom;
   const int cores = getOpCores(getSolvingOptions(rx));
   arma::vec gv; arma::cube etaP;
+  _gradEtaHat.reset();
   if (!gradDirectKernel(G, thv, ebes, Oi, dOiEst, tr28, cores, nKer, gv, etaP)) return false;
   arma::vec gp;
   if (!gradDirectGather(G, gv, nKer, npars, gp)) return false;
   arma::mat gInd = gradDirectGatherInd(G, nKer, npars, nsub);
   if (!gradDirectFinalize(npars, gp, Oi, dOiEst, gInd)) return false;
   for (int i = 0; i < npars; ++i) g[i] = gp[i] * scaleAdjustGradScale(&op_focei, 1.0, i);
-  gradDirectStoreEtaP(G, etaP, ebes, theta, nsub, neta, npars, nKer);
+  gradDirectStoreEtaP(G, etaP, gradWarmStartEtas(ebes), theta, nsub, neta, npars, nKer);
   return true;
 }
 
