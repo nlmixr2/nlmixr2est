@@ -36,9 +36,6 @@ foceiControl(
   corWarn = 0.95,
   covFull = TRUE,
   fast = FALSE,
-  adjointGrad = FALSE,
-  adjointOrder = 1L,
-  adjointBackward = c("retrace", "generic"),
   sensPrune = getOption("nlmixr2est.sensPrune", FALSE),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"),
   fdOutlierZ = 3.5,
@@ -224,7 +221,10 @@ foceiControl(
   thetaBoundWarn = 1e-04,
   sigmaSkip = TRUE,
   muRefExt = TRUE,
-  atolCheck = TRUE
+  atolCheck = TRUE,
+  adjointGrad = FALSE,
+  adjointOrder = 1L,
+  adjointBackward = c("retrace", "generic")
 )
 }
 \arguments{

@@ -53,6 +53,11 @@ nmTest({
     }
   })
 
+  test_that("the adjoint options are the last formals: no positional argument shifts", {
+    .f <- setdiff(names(formals(foceiControl)), "...")
+    expect_identical(utils::tail(.f, 3L), c("adjointGrad", "adjointOrder", "adjointBackward"))
+  })
+
   test_that("the rxode2 pointer slots 114-128 load by name only", {
     .o <- .optSlots()
     .adj <- c(
@@ -65,12 +70,12 @@ nmTest({
       "adjPairSet",
       "adjVjpLeanSet",
       "adjVjpPairXSet",
-      "adjTlsBegin",
-      "adjTlsEnd",
       "adjKeep",
       "solveTol"
     )
     expect_true(all(.adj %in% names(.o)))
+    # the per-thread begin/end entries were never called: not loaded
+    expect_false(any(c("adjTlsBegin", "adjTlsEnd") %in% names(.o)))
     # a table without those names (or an older, shorter one) leaves them NULL, whatever else it holds
     .p <- utils::getFromNamespace(".rxode2ptrs", "rxode2")()
     .before <- .o
@@ -101,8 +106,6 @@ nmTest({
         "AdjPairSet",
         "AdjVjpLeanSet",
         "AdjVjpPairXSet",
-        "AdjTlsBegin",
-        "AdjTlsEnd",
         "AdjKeep",
         "SolveTol"
       )
@@ -117,8 +120,6 @@ nmTest({
       "adjPairSet",
       "adjVjpLeanSet",
       "adjVjpPairXSet",
-      "adjTlsBegin",
-      "adjTlsEnd",
       "adjKeep",
       "solveTol"
     )
