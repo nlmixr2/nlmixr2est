@@ -4,9 +4,9 @@ nmTest({
   # each subject in the ODE solver's internal time-sorted order, which relocated
   # the reset record ahead of the first episode's observations and collapsed the
   # two episodes into one merged trajectory -- SAEM then reported an essentially
-  # constant PRED and a grossly inflated residual.  .saemMonotonicResetTime()
-  # offsets each reset episode as a block so the solve times increase within a
-  # subject and the kernel's time-sort matches input order (predictions unchanged).
+  # constant PRED and a grossly inflated residual.  The kernel now hands rxode2 a
+  # data.frame, which keeps the episodes apart with its own time shift (#1638);
+  # .saemMonotonicResetTime() only keeps the ar() time gaps positive.
 
   .nm <- loadNamespace("nlmixr2est")
 
@@ -108,13 +108,50 @@ nmTest({
     # PRED is no longer collapsed to a single value
     expect_true(stats::sd(fit$PRED) > 0.3)
 
-    # The low-level saemDopred* diagnostics rebuild the event table from the saved
-    # data; they must apply the same reset offset as the fit, otherwise they solve a
-    # merged trajectory.  With the offset the individual predictions track the
-    # observations (cor ~0.97); a merged solve collapses this to ~0.5.
+    # The saemDopred* diagnostics must keep the episodes apart as the fit does;
+    # a merged solve collapses this correlation to ~0.5.
     .ip <- fit$saemDopredIpred
     .dvObs <- dat$DV[!is.na(dat$DV)]
     expect_equal(length(.ip), length(.dvObs))
     expect_true(stats::cor(.dvObs, .ip) > 0.85)
+  })
+  test_that("SAEM sees the original time after a time-restarting reset (#1638)", {
+    # The ODE depends on t, and both episodes of a subject have the same design,
+    # so the kernel must predict them identically.  Shifting the second episode
+    # to later times (the old behavior) changed its predictions by ~3.
+    mod <- function() {
+      ini({
+        tk <- log(0.3)
+        tv <- log(10)
+        eta.k ~ 0.1
+        add.sd <- 0.1
+      })
+      model({
+        k <- exp(tk + eta.k)
+        v <- exp(tv)
+        d / dt(central) <- -k * exp(-0.1 * t) * central
+        cp <- central / v
+        cp ~ add(add.sd)
+      })
+    }
+    obsT <- c(1, 2, 4, 8)
+    mkId <- function(i) {
+      ep <- data.frame(id = i, time = c(0, obsT), evid = c(1, rep(0, 4)), amt = c(100, rep(0, 4)))
+      rbind(ep, data.frame(id = i, time = 0, evid = 3, amt = 0), ep)
+    }
+    dat <- do.call(rbind, lapply(1:6, mkId))
+    dat$cmt <- "central"
+    .testSeed(42)
+    sim <- rxode2::rxSolve(mod, dat, addDosing = TRUE)
+    dat$dv <- NA_real_
+    dat$dv[dat$evid == 0] <- sim$sim[sim$evid == 0]
+    fit <- nlmixr2(
+      mod,
+      dat,
+      "saem",
+      control = saemControl(print = 0, nBurn = 10, nEm = 10, seed = 1, covMethod = "")
+    )
+    .ip <- matrix(fit$saemDopredIpred, ncol = length(obsT), byrow = TRUE)
+    expect_equal(.ip[c(TRUE, FALSE), ], .ip[c(FALSE, TRUE), ], tolerance = 1e-4)
   })
 })
