@@ -63,13 +63,15 @@
   the method the fit was given, and the second-order terms of the inner Hessian and the
   log-determinant come from backward pair quadratures of the same forward solve (rxode2's
   VJP companion, K-set passes and hoisted kernels).  The gradient is that of the true
-  objective to the solve's tolerance.  It implies `fast = TRUE` and defaults `outerOpt` to
-  `"nlminb"`.  An rxode2 without the continuous adjoint or its companions, AGQ, `ll()`
-  endpoints and the models the adjoint declines (steady state, an eta
-  in a dosing modifier or an initial condition, `delay()`, `mtime()`, `linCmt()`) decline
-  with one message and keep the gradient `adjointGrad = FALSE` takes.  The inner eta
-  statistics are formed after each inner search, so the objective no longer depends on the
-  thread count.
+  objective to the solve's tolerance.  It takes `fast = TRUE` (unless `fast = FALSE` is given,
+  which keeps the fit as `adjointGrad = FALSE`) and defaults `outerOpt` to `"nlminb"`.  An
+  rxode2 without the continuous adjoint or its companions, AGQ, `ll()` endpoints
+  and the models and data the adjoint declines (several endpoints, steady state, replace /
+  multiply / compartment-off or `EVID = 2` records, an eta in a dosing modifier or an initial
+  condition, a dosing modifier reading a structural theta, `delay()`, `linCmt()`) decline with
+  one message, before anything is built where that is known, and the fit is then exactly the
+  one `adjointGrad = FALSE` runs (`fast`, `rel.tol` and the optimizer included); an rxode2 that
+  refuses every subject at run time (e.g. `mtime()`) is run again that way.
 
 - `foceiControl(adjointGrad = TRUE, interaction = FALSE)` (FOCE, both `foce = "nonmem"` and
   `"foce+"`) runs the first-order route too: the exact Hessian of the frozen-variance mode
@@ -502,16 +504,18 @@
 
 ## Bug fixes
 
+- The eta statistics behind the standardized-eta reset bound of the inner problem are formed
+  once after each inner search, in id order, whatever the thread count.  A one-thread fit also
+  took the setup's seed (an eta of 0) and every inner solve made outside the search (the eta
+  polish, the gradient's re-solves) into them, so its reset bound differed from a multi-thread
+  fit's; fits at one thread that tried an eta reset can change.
+
 - A fit with an adjoint solving method (`rxControl(method = "dop853s")`,
   `"rk4s"`, `"ros43s"`, `"radauiia5s"`, ...) solves with the forward method
   of the same scheme (`"dop853"`, `"rk4"`, `"ros43"`, ...) and says so; rxode2
   refuses the adjoint methods on the inner model (forward sensitivities
   without the adjoint expansion), so these fits failed.
 
-- A FOCEi-family fit of a `delay()` model with an explicit forward method
-  other than the default (`rxControl(method = "dop853")`, `"ros43"`, ...)
-  now solves with dense `dop853` like the default; it solved without the
-  dense delay history and returned a wrong objective.
 - The analytic FOCE (`interaction = FALSE`, `foce = "nonmem"`) gradient finds
   each subject's frozen-variance mode in a flat, non-convex eta valley.  Its
   Newton judged steps by the score norm only, so a step that lowered the

@@ -285,8 +285,6 @@ extern "C" {
   nmAdjPairSet_t nmAdjPairSet = NULL;
   nmAdjVjpLeanSet_t nmAdjVjpLeanSet = NULL;
   nmAdjVjpPairXSet_t nmAdjVjpPairXSet = NULL;
-  nmAdjTlsBegin_t nmAdjTlsBegin = NULL;
-  nmAdjTlsEnd_t nmAdjTlsEnd = NULL;
   // reuse (#1496): what 0 off, 1 keep plain solves of `model` (n subjects), 2/3 replay on/off,
   // 4 extra keep model n, 5/6 thread/global keep class n, 7 keep seeded solves, 8 stats site
   typedef void (*nmAdjKeep_t)(int what, nmAdjDydt_t model, int n);
@@ -328,8 +326,6 @@ extern "C" {
     {"adjPairSet", 121, "rxode2AdjPairSet", (DL_FUNC *) &nmAdjPairSet},
     {"adjVjpLeanSet", 122, "rxode2AdjVjpLeanSet", (DL_FUNC *) &nmAdjVjpLeanSet},
     {"adjVjpPairXSet", 123, "rxode2AdjVjpPairXSet", (DL_FUNC *) &nmAdjVjpPairXSet},
-    {"adjTlsBegin", 125, "rxode2AdjTlsBegin", (DL_FUNC *) &nmAdjTlsBegin},
-    {"adjTlsEnd", 126, "rxode2AdjTlsEnd", (DL_FUNC *) &nmAdjTlsEnd},
     {"adjKeep", 127, "rxode2AdjKeep", (DL_FUNC *) &nmAdjKeep},
     {"solveTol", 128, "rxode2SolveTol", (DL_FUNC *) &nmSolveTol},
   };
@@ -8911,6 +8907,13 @@ static bool analyticOuterGrad(double *theta, double *g) {
   // had to be kept in step by hand, and it forced etaObf/omega/.gradTheta to be rebuilt
   // as R objects on EVERY gradient evaluation).  A decline now goes straight to the
   // ordinary finite-difference gradient, which is correct -- just slower.
+  // rxode2 refused every subject of the adjoint solve at the very first gradient (or its entry
+  // points are missing): the same would happen at every iteration, so the fit stops here and R
+  // runs it again as adjointGrad = FALSE (.foceiAdjointAllDeclined) instead of differencing
+  if (_gradPooled.ok && _gradPooled.adjOn && op_focei.nAdjSeeded == 0 &&
+      (op_focei.lastDeclineSite == 33 || op_focei.lastDeclineSite == 34 || op_focei.lastDeclineSite == 128 ||
+       op_focei.lastDeclineSite == 129))
+    stop("adjointGrad: rxode2 declined every subject at run time (site #%d)", op_focei.lastDeclineSite);
   if (!op_focei.warnedAnalyticFallback) {
     op_focei.warnedAnalyticFallback = 1;
     if (_gradPooled.ok && _gradPooled.adjOn)   // an adjoint fit names where it declined
@@ -22072,9 +22075,6 @@ static int adjSeededSolveLean(const FoceiGradPooledSetup &G, const std::vector<d
                               const FoceLeanCtx *foce = nullptr) {
   if (nmAdjSeedKSet == NULL || nmAdjPairSet == NULL || G.adjVjpFn == nullptr || nmAdjVjpSet == NULL)
     return 128;
-  // rxode2's seeded-adjoint state is one global without the per-thread entries
-  // (rxode2AdjTlsBegin/End): subjects then run one after the other
-  if (nmAdjTlsBegin == NULL || nmAdjTlsEnd == NULL) cores = 1;
   const int nAdj = (int)G.adjSlot.size(), nBase = G.adjNbase;
   if ((int)G.adjPairTan.size() != neta * nBase) return 129;
   adjOut.assign((size_t)nsub * nAdj, 0.0);
@@ -22589,6 +22589,7 @@ static bool gradDirectKernel(const FoceiGradPooledSetup &G, const std::vector<do
                              int cores, int nKer, arma::vec &gv, arma::cube &etaP) {
   double jacSum = 0.0;
   bool okc = false;
+  op_focei.lastDeclineSite = 0;
   try {
     okc = gradPooledCore(G, thv, ebes, Oi, dOiEst, tr28, cores, gv, etaP, jacSum);
   } catch (const std::exception &e_) {
@@ -22596,7 +22597,9 @@ static bool gradDirectKernel(const FoceiGradPooledSetup &G, const std::vector<do
       REprintf("[gradDecline] gradPooledCore threw: %s\n", e_.what());
     return declineHere(109);
   } catch (...) { return declineHere(113); }
-  if (!okc || (int)gv.n_elem != nKer) return declineHere(110);
+  // keep the callee's site: 110 only when it refused without recording one or returned a wrong-sized gradient
+  if (!okc) return op_focei.lastDeclineSite != 0 ? false : declineHere(110);
+  if ((int)gv.n_elem != nKer) return declineHere(110);
   if (G.nLam > 0) {
     for (size_t q = 0; q < G.lamDir.size(); ++q) {
       int d = G.lamDir[q] - 1;

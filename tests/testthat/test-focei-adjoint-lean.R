@@ -280,7 +280,8 @@ nmTest({
     .note <- function(r) grep("adjointGrad:", r$msg, fixed = TRUE, value = TRUE)
     same <- function(m, d2, why) {
       ra <- fit1(m, d2, adjointGrad = TRUE, rxControl = dop)
-      rf <- fit1(m, d2, fast = TRUE, rxControl = dop)
+      # the fit a declined request is: adjointGrad = FALSE (the defaults, fast included)
+      rf <- fit1(m, d2, rxControl = dop)
       expect_length(.note(ra), 1L)
       expect_match(.note(ra), why, fixed = TRUE)
       expect_match(.note(ra), "using the adjointGrad = FALSE gradient on 'dop853'", fixed = TRUE)
