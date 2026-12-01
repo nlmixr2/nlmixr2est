@@ -4072,10 +4072,47 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
 
 static bool calcEtaHessianGN(focei_ind *fInd, rx_solving_options_ind *ind, mat &H);
 
+// Floor the Shi (2021) step search relative to each eta's own scale.
+// shi21's `ef` should be the noise floor of what it differences, but
+// hessEpsInner supplies only atolSens -- the gradient comes out of a solve
+// rtolSens governs too.  Understating ef inflates shiRC()'s ratio past `ru`,
+// so the search keeps shrinking h until the difference is inside the noise,
+// with only the absolute shi21hMin to stop it.  n1qn1 mostly absorbs that
+// (this Hessian is just its warmZm seed, corrected by its own quasi-Newton
+// updates); innerOpt="trust" re-derives it as the model Hessian every trial
+// point and adds its log-determinant to the objective, so nothing corrects
+// it.  See NEWS.md for the measured effect.
+//
+// Scale from curOmegaInv(), not op_focei.omega: it is the matrix lpInner()
+// itself uses, so it is current at every call here and honors an OmegaScope
+// override, whereas innerOpt() refreshes op_focei.omega only on the trust
+// branch.  1/sqrt(omegaInv_kk) is eta_k's conditional sd given the other
+// etas -- the right scale for a coordinate-wise perturbation, and exactly
+// sqrt(Omega_kk) when Omega is diagonal.  The dimension check guards an
+// Armadillo bounds throw, which is uncatchable across this OpenMP loop.
+static arma::vec etaHessStepFloor() {
+  const arma::mat &omegaInvCur = curOmegaInv();
+  bool haveOmegaDiag =
+    (omegaInvCur.n_rows == (arma::uword)op_focei.neta &&
+     omegaInvCur.n_cols == (arma::uword)op_focei.neta);
+  arma::vec hMin(op_focei.neta);
+  for (int k = op_focei.neta; k--;) {
+    hMin[k] = op_focei.shi21hMin;
+    if (haveOmegaDiag) {
+      double v = omegaInvCur(k, k);
+      if (R_finite(v) && v > 0.0) {
+        double f = op_focei.hessEtaStepMin / std::sqrt(v);
+        if (f > hMin[k]) hMin[k] = f;
+      }
+    }
+    if (hMin[k] > op_focei.shi21hMax) hMin[k] = op_focei.shi21hMax;
+  }
+  return hMin;
+}
+
 // The finite-difference (or hessianMethod= quasi-Newton) eta Hessian into H.
 static void calcEtaHessianFd(double *eta, int id, focei_ind *fInd,
                              rx_solving_options_ind *ind, mat &H) {
-  int k;
   arma::vec gr0(op_focei.neta, fill::zeros);
   std::copy(&fInd->lp[0], &fInd->lp[0] + op_focei.neta, &gr0[0]);
 
@@ -4113,40 +4150,7 @@ static void calcEtaHessianFd(double *eta, int id, focei_ind *fInd,
   // op_focei.omegaInv(k, l) shouldn't be added.
   H = trustHessian(hessianQNEligible ? op_focei.hessianMethod : trustHessFd,
                    fInd->etaHasPrevQN, Hqn, etaPrev, gradPrev, x, gr0, [&]() {
-    // Floor the Shi (2021) step search relative to each eta's own scale.
-    // shi21's `ef` should be the noise floor of what it differences, but
-    // hessEpsInner supplies only atolSens -- the gradient comes out of a solve
-    // rtolSens governs too.  Understating ef inflates shiRC()'s ratio past `ru`,
-    // so the search keeps shrinking h until the difference is inside the noise,
-    // with only the absolute shi21hMin to stop it.  n1qn1 mostly absorbs that
-    // (this Hessian is just its warmZm seed, corrected by its own quasi-Newton
-    // updates); innerOpt="trust" re-derives it as the model Hessian every trial
-    // point and adds its log-determinant to the objective, so nothing corrects
-    // it.  See NEWS.md for the measured effect.
-    //
-    // Scale from curOmegaInv(), not op_focei.omega: it is the matrix lpInner()
-    // itself uses, so it is current at every call here and honors an OmegaScope
-    // override, whereas innerOpt() refreshes op_focei.omega only on the trust
-    // branch.  1/sqrt(omegaInv_kk) is eta_k's conditional sd given the other
-    // etas -- the right scale for a coordinate-wise perturbation, and exactly
-    // sqrt(Omega_kk) when Omega is diagonal.  The dimension check guards an
-    // Armadillo bounds throw, which is uncatchable across this OpenMP loop.
-    const arma::mat &omegaInvCur = curOmegaInv();
-    bool haveOmegaDiag =
-      (omegaInvCur.n_rows == (arma::uword)op_focei.neta &&
-       omegaInvCur.n_cols == (arma::uword)op_focei.neta);
-    arma::vec hMin(op_focei.neta);
-    for (k = op_focei.neta; k--;) {
-      hMin[k] = op_focei.shi21hMin;
-      if (haveOmegaDiag) {
-        double v = omegaInvCur(k, k);
-        if (R_finite(v) && v > 0.0) {
-          double f = op_focei.hessEtaStepMin / std::sqrt(v);
-          if (f > hMin[k]) hMin[k] = f;
-        }
-      }
-      if (hMin[k] > op_focei.shi21hMax) hMin[k] = op_focei.shi21hMax;
-    }
+    arma::vec hMin = etaHessStepFloor();
     // Every leg re-solves the subject; put back what the caller's evaluation at
     // eta left.
     LikInner0OutputGuard _outputs(fInd, ind);
