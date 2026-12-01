@@ -21522,9 +21522,6 @@ static arma::ivec foceiHessianDirs(const FoceiGradPooledSetup &g) {
   return dirs;
 }
 
-// FALSE while foceiGradPooledDirect_ evaluates at caller etas that are not inner modes
-static bool gradInnerScore = true;
-
 // ---- seeded adjoint (#1496) -----------------------------------------------------------
 // rxode2's seeded-adjoint driver calls adjSeedCb (second-order route) or adjLeanCb (first-order)
 // after each subject's forward solve; it reads the subject's observations exactly as
