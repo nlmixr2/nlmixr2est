@@ -8,8 +8,14 @@ nmTest({
   mod <- .adjModTh
   tight <- function(method) rxode2::rxControl(method = method, atol = 1e-10, rtol = 1e-10)
   ctlF <- function(sigdig = 8L, maxOuterIterations = 0L, ...) {
-    foceiControl(print = 0L, covMethod = "", sigdig = sigdig, maxOuterIterations = maxOuterIterations,
-      maxInnerIterations = 300L, ...)
+    foceiControl(
+      print = 0L,
+      covMethod = "",
+      sigdig = sigdig,
+      maxOuterIterations = maxOuterIterations,
+      maxInnerIterations = 300L,
+      ...
+    )
   }
   rel <- function(a, b) max(abs(a - b)) / max(abs(b))
   nSeeded <- function(f) {
@@ -47,8 +53,9 @@ nmTest({
   at <- function(m, p) if (length(p)) do.call(rxode2::ini, c(list(rxode2::rxode2(m)), as.list(p))) else m
   # the gradient at the initial estimates of the second-order route and the forward analytic gradient
   gradPair <- function(m, d, method, ...) {
-    fit <- function(...) suppressMessages(suppressWarnings(nlmixr2(m, d, "focei",
-      ctlF(rxControl = tight(method), ...))))
+    fit <- function(...) {
+      suppressMessages(suppressWarnings(nlmixr2(m, d, "focei", ctlF(rxControl = tight(method), ...))))
+    }
     fl <- fit(adjointGrad = TRUE, adjointOrder = 2L, ...)
     ff <- fit(fast = TRUE, ...)
     list(fit = fl, nl = nSeeded(fl), gl = .foceiGradDirect(fl), gf = .foceiGradDirect(ff))
@@ -63,11 +70,19 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     expect_identical(foceiControl(adjointGrad = TRUE)$adjointOrder, 1L)
-    f1 <- suppressMessages(suppressWarnings(nlmixr2(mod, nlmixr2data::theo_sd, "focei",
-      ctlF(adjointGrad = TRUE, rxControl = tight("dop853")))))
+    f1 <- suppressMessages(suppressWarnings(nlmixr2(
+      mod,
+      nlmixr2data::theo_sd,
+      "focei",
+      ctlF(adjointGrad = TRUE, rxControl = tight("dop853"))
+    )))
     expect_false(isTRUE(f1$env$.foceiGradPooledSetup$adjLean == FALSE))
-    f2 <- suppressMessages(suppressWarnings(nlmixr2(mod, nlmixr2data::theo_sd, "focei",
-      ctlF(adjointGrad = TRUE, adjointOrder = 2L, rxControl = tight("dop853")))))
+    f2 <- suppressMessages(suppressWarnings(nlmixr2(
+      mod,
+      nlmixr2data::theo_sd,
+      "focei",
+      ctlF(adjointGrad = TRUE, adjointOrder = 2L, rxControl = tight("dop853"))
+    )))
     expect_gt(nSeeded(f2), 0)
     expect_false(isTRUE(f2$env$.foceiGradPooledSetup$adjLean))
   })
@@ -87,17 +102,24 @@ nmTest({
       }
     })
 
-    test_that(paste("warfarin (prop error, covariate coefficients),", method, ": the second-order gradient is the forward and the FD one"), {
-      skip_on_cran()
-      skip_if_not_installed("nlmixr2data")
-      d <- warfD()
-      for (p in list(c(), c(tka = 0.2, tcl = -1.8, wtcl = 0.5, wtv = 0.9))) {
-        r <- gradPair(at(modWarf, p), d, method)
-        expect_gt(r$nl, 0)
-        expect_lt(rel(r$gl[names(r$gf)], r$gf), 1e-5)
-        if (!length(p)) checkFd(r, d, method, 1e-4)
+    test_that(
+      paste(
+        "warfarin (prop error, covariate coefficients),",
+        method,
+        ": the second-order gradient is the forward and the FD one"
+      ),
+      {
+        skip_on_cran()
+        skip_if_not_installed("nlmixr2data")
+        d <- warfD()
+        for (p in list(c(), c(tka = 0.2, tcl = -1.8, wtcl = 0.5, wtv = 0.9))) {
+          r <- gradPair(at(modWarf, p), d, method)
+          expect_gt(r$nl, 0)
+          expect_lt(rel(r$gl[names(r$gf)], r$gf), 1e-5)
+          if (!length(p)) checkFd(r, d, method, 1e-4)
+        }
       }
-    })
+    )
   }
 
   test_that("a stiff model on liblsoda: the second-order gradient is the forward one", {
@@ -113,8 +135,17 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     d <- nlmixr2data::theo_sd
     for (method in c("dop853", "liblsoda")) {
-      ctl <- function(...) foceiControl(print = 0L, covMethod = "", sigdig = 4, maxInnerIterations = 300L,
-        outerOpt = "nlminb", rxControl = rxode2::rxControl(method = method), ...)
+      ctl <- function(...) {
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          sigdig = 4,
+          maxInnerIterations = 300L,
+          outerOpt = "nlminb",
+          rxControl = rxode2::rxControl(method = method),
+          ...
+        )
+      }
       fa <- suppressMessages(suppressWarnings(nlmixr2(mod, d, "focei", ctl(adjointGrad = TRUE, adjointOrder = 2L))))
       ff <- suppressMessages(suppressWarnings(nlmixr2(mod, d, "focei", ctl(fast = TRUE))))
       expect_gt(nSeeded(fa), 0)
@@ -131,10 +162,22 @@ nmTest({
     d <- nlmixr2data::theo_sd
     for (method in c("dop853", "liblsoda")) {
       one <- function(cores, iter, m = mod, dd = d) {
-        suppressMessages(suppressWarnings(nlmixr2(m, dd, "focei",
-          foceiControl(print = 0L, covMethod = "", sigdig = 4, maxInnerIterations = 300L, outerOpt = "nlminb",
-            maxOuterIterations = iter, adjointGrad = TRUE, adjointOrder = 2L,
-            rxControl = rxode2::rxControl(method = method, cores = cores)))))
+        suppressMessages(suppressWarnings(nlmixr2(
+          m,
+          dd,
+          "focei",
+          foceiControl(
+            print = 0L,
+            covMethod = "",
+            sigdig = 4,
+            maxInnerIterations = 300L,
+            outerOpt = "nlminb",
+            maxOuterIterations = iter,
+            adjointGrad = TRUE,
+            adjointOrder = 2L,
+            rxControl = rxode2::rxControl(method = method, cores = cores)
+          )
+        )))
       }
       g1 <- one(1L, 0L)
       g4 <- one(4L, 0L)
@@ -158,8 +201,12 @@ nmTest({
     dop <- rxode2::rxControl(method = "dop853")
     fit1 <- function(est, m, ...) {
       ctl <- if (est == "foce") foceControl else foceiControl
-      .withMsgs(suppressWarnings(nlmixr2(m, d, est, ctl(print = 0L, covMethod = "", sigdig = 4,
-        maxOuterIterations = 2L, rxControl = dop, ...))))
+      .withMsgs(suppressWarnings(nlmixr2(
+        m,
+        d,
+        est,
+        ctl(print = 0L, covMethod = "", sigdig = 4, maxOuterIterations = 2L, rxControl = dop, ...)
+      )))
     }
     note <- function(r) grep("adjointGrad:", r$msg, fixed = TRUE, value = TRUE)
     # FOCE: first-order route only

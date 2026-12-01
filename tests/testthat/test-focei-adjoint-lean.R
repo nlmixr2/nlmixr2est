@@ -12,7 +12,14 @@ nmTest({
   # tolerance, so the checks below see that tolerance and the inner EBE search only
   tight <- rxode2::rxControl(method = "dop853", atol = 1e-10, rtol = 1e-10)
   ctlF <- function(sigdig = 4, maxOuterIterations = 0L, ...) {
-    foceiControl(print = 0L, covMethod = "", sigdig = sigdig, maxOuterIterations = maxOuterIterations, maxInnerIterations = 300L, ...)
+    foceiControl(
+      print = 0L,
+      covMethod = "",
+      sigdig = sigdig,
+      maxOuterIterations = maxOuterIterations,
+      maxInnerIterations = 300L,
+      ...
+    )
   }
   rel <- function(a, b) max(abs(a - b)) / max(abs(b))
   nSeeded <- function(f) {
@@ -48,7 +55,8 @@ nmTest({
     et <- c("cl", "v", "ka", "q", "vp", "wtcl", "agev", "sexcl")[seq_len(q)]
     etaIni <- paste0("eta.", et, " ~ 0.", c(1, 5, 3, 1, 1, 2, 1, 1)[seq_len(q)], collapse = "; ")
     e <- function(n) if (n %in% et) paste0(" + eta.", n) else ""
-    txt <- sprintf("function() {
+    txt <- sprintf(
+      "function() {
       ini({ tka <- 0.4; tcl <- -2; tv <- 2; tq <- -1.5; tvp <- 2.5; wtcl <- 0.75; wtv <- 1
         agecl <- -0.05; agev <- 0.05; sexcl <- 0.1
         %s
@@ -64,7 +72,17 @@ nmTest({
         cp <- center / v
         cp ~ add(add.sd) + prop(prop.sd)
       })
-    }", etaIni, e("ka"), e("cl"), e("wtcl"), e("sexcl"), e("v"), e("agev"), e("q"), e("vp"))
+    }",
+      etaIni,
+      e("ka"),
+      e("cl"),
+      e("wtcl"),
+      e("sexcl"),
+      e("v"),
+      e("agev"),
+      e("q"),
+      e("vp")
+    )
     eval(parse(text = txt))
   }
   at <- function(m, p) if (length(p)) do.call(rxode2::ini, c(list(rxode2::rxode2(m)), as.list(p))) else m
@@ -94,7 +112,7 @@ nmTest({
       checkPair(r, label = paste(names(p), collapse = ","))
       expect_identical(r$fit$env$nOuterFdInd, 0L)
       nm <- names(r$gf)
-      nf <- intersect(nm, names(fixef(r$fit)))   # (the omega gradient has no fixed-effect FD)
+      nf <- intersect(nm, names(fixef(r$fit))) # (the omega gradient has no fixed-effect FD)
       fdv <- .ofvFd(r$fit, d, "focei", ctl(rxControl = tight, fast = TRUE), nf, richardson = TRUE)
       expect_lt(rel(unname(r$gl[nf]), unname(fdv)), 1e-5, label = paste(names(p), collapse = ","))
     }
@@ -138,12 +156,28 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     # the fit's environment is slimmed after the fit: read the route's pieces when its setup is done
     rec <- new.env()
-    trace(".foceiAdjointUnswitch", exit = bquote(assign("seen", list(adj = env$model$outerMeta$adj,
-      out = env$model$outer, gp = env$.foceiGradPooledSetup, k = env$.foceiAdjKernels), envir = .(rec))),
-      where = asNamespace("nlmixr2est"), print = FALSE)
+    trace(
+      ".foceiAdjointUnswitch",
+      exit = bquote(assign(
+        "seen",
+        list(
+          adj = env$model$outerMeta$adj,
+          out = env$model$outer,
+          gp = env$.foceiGradPooledSetup,
+          k = env$.foceiAdjKernels
+        ),
+        envir = .(rec)
+      )),
+      where = asNamespace("nlmixr2est"),
+      print = FALSE
+    )
     on.exit(untrace(".foceiAdjointUnswitch", where = asNamespace("nlmixr2est")), add = TRUE)
-    f <- suppressMessages(suppressWarnings(nlmixr2(mod, nlmixr2data::theo_sd, "focei",
-      ctlF(adjointGrad = TRUE, rxControl = dop))))
+    f <- suppressMessages(suppressWarnings(nlmixr2(
+      mod,
+      nlmixr2data::theo_sd,
+      "focei",
+      ctlF(adjointGrad = TRUE, rxControl = dop)
+    )))
     adj <- rec$seen$adj
     expect_true(adj$lean)
     # the model has first-order eta sensitivities only; the thetas that are not mu-referenced
@@ -174,8 +208,17 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     d <- nlmixr2data::theo_sd
-    ctl <- function(...) foceiControl(print = 0L, covMethod = "", sigdig = 4, maxInnerIterations = 300L,
-      outerOpt = "nlminb", rxControl = dop, ...)
+    ctl <- function(...) {
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        sigdig = 4,
+        maxInnerIterations = 300L,
+        outerOpt = "nlminb",
+        rxControl = dop,
+        ...
+      )
+    }
     fa <- suppressMessages(suppressWarnings(nlmixr2(mod, d, "focei", ctl(adjointGrad = TRUE))))
     ff <- suppressMessages(suppressWarnings(nlmixr2(mod, d, "focei", ctl(fast = TRUE))))
     expect_gt(fa$env$nAdjSeeded, 0)
@@ -190,10 +233,22 @@ nmTest({
     skip_if(rxode2::getRxThreads() < 4L && parallel::detectCores() < 4L, "needs 4 threads")
     d <- nlmixr2data::theo_sd
     one <- function(cores, iter, m = mod, dd = d, ...) {
-      suppressMessages(suppressWarnings(nlmixr2(m, dd, "focei",
-        foceiControl(print = 0L, covMethod = "", sigdig = 4, maxInnerIterations = 300L, outerOpt = "nlminb",
-          maxOuterIterations = iter, adjointGrad = TRUE,
-          rxControl = rxode2::rxControl(method = "dop853", cores = cores), ...))))
+      suppressMessages(suppressWarnings(nlmixr2(
+        m,
+        dd,
+        "focei",
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          sigdig = 4,
+          maxInnerIterations = 300L,
+          outerOpt = "nlminb",
+          maxOuterIterations = iter,
+          adjointGrad = TRUE,
+          rxControl = rxode2::rxControl(method = "dop853", cores = cores),
+          ...
+        )
+      )))
     }
     g1 <- one(1L, 0L)
     g4 <- one(4L, 0L)

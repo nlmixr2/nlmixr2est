@@ -1705,9 +1705,13 @@ foceiControl <- function(
   # covers (FOCEI or FOCE on an rxode2 that has what the route needs): any other adjointGrad
   # request declines and leaves the control as adjointGrad = FALSE would.  Set before
   # anything below reads fast (rel.tol, outerOpt).
-  .adjRoute <- isTRUE(adjointGrad) && isTRUE(nAGQ == 0) && .foceiAdjointRxOk() &&
+  .adjRoute <- isTRUE(adjointGrad) &&
+    isTRUE(nAGQ == 0) &&
+    .foceiAdjointRxOk() &&
     (if (adjointOrder == 1L) .foceiLeanRxOk() else isTRUE(as.logical(interaction)))
-  if (.adjRoute) fast <- TRUE
+  if (.adjRoute) {
+    fast <- TRUE
+  }
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
   .relTolDefault <- is.null(rel.tol) || isTRUE(list(...)$relTolDefault)
   if (.relTolDefault) {

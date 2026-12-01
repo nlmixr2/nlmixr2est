@@ -37,8 +37,12 @@
   .expand <- .nmRxFun(".rxAdjointExpand")
   .o <- tryCatch(.rxode2Optional(), error = function(e) NULL)
   .need <- c("adjSeedKSet", "adjPairSet", "adjVjpSet")
-  !is.null(.expand) && "hess" %in% names(formals(.expand)) && !is.null(.nmRxFun(".rxAdjointVjpModel")) &&
-    !is.null(.o) && all(.need %in% names(.o)) && all(.o[.need])
+  !is.null(.expand) &&
+    "hess" %in% names(formals(.expand)) &&
+    !is.null(.nmRxFun(".rxAdjointVjpModel")) &&
+    !is.null(.o) &&
+    all(.need %in% names(.o)) &&
+    all(.o[.need])
 }
 
 #' The method's name as `odeMethodToInt()` lists it (messages)
@@ -47,7 +51,9 @@
 #' @noRd
 .foceiMethodName <- function(method) {
   .m <- suppressWarnings(as.integer(method))
-  if (length(method) == 1L && !is.null(names(method)) && nzchar(names(method))) return(names(method))
+  if (length(method) == 1L && !is.null(names(method)) && nzchar(names(method))) {
+    return(names(method))
+  }
   .tab <- tryCatch(rxode2::odeMethodToInt(NULL), error = function(e) integer(0))
   .n <- names(.tab)[match(.m, .tab)]
   if (length(.n) != 1L || is.na(.n)) as.character(.m) else .n
@@ -63,7 +69,9 @@
 #' @noRd
 .foceiAdjointDecline <- function(rxControl, order = 2L) {
   .m <- rxControl$method
-  if (is.null(.m)) .m <- 2L
+  if (is.null(.m)) {
+    .m <- 2L
+  }
   .nm <- .foceiMethodName(.m)
   .why <- NULL
   if (!.foceiAdjointRxOk()) {
@@ -83,13 +91,19 @@
 #' @return list(why, method), or NULL when `adjointGrad` is off or nothing rules the route out here
 #' @noRd
 .foceiAdjointUiWhy <- function(ui) {
-  if (!isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) return(NULL)
-  .d <- .foceiAdjointDecline(rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl()),
-    rxode2::rxGetControl(ui, "adjointOrder", 1L))
+  if (!isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
+    return(NULL)
+  }
+  .d <- .foceiAdjointDecline(
+    rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl()),
+    rxode2::rxGetControl(ui, "adjointOrder", 1L)
+  )
   if (is.null(.d$why)) {
     .what <- function(.w) paste0("this nlmixr2est's adjoint route does not cover ", .w)
-    if (identical(as.integer(rxode2::rxGetControl(ui, "adjointOrder", 1L)), 2L) &&
-      as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) != 1L) {
+    if (
+      identical(as.integer(rxode2::rxGetControl(ui, "adjointOrder", 1L)), 2L) &&
+        as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) != 1L
+    ) {
       .d$why <- .what("FOCE with adjointOrder = 2L")
     } else if (!isTRUE(rxode2::rxGetControl(ui, "fast", FALSE))) {
       .d$why <- "the adjoint gradient needs fast = TRUE"
@@ -114,7 +128,9 @@
 #' @noRd
 .foceiAdjointDeclineNote <- function(ui) {
   .d <- .foceiAdjointUiWhy(ui)
-  if (is.null(.d)) return(invisible(NULL))
+  if (is.null(.d)) {
+    return(invisible(NULL))
+  }
   .m <- sprintf("adjointGrad: %s; using the adjointGrad = FALSE gradient on '%s'", .d$why, .d$method)
   .minfo(.m)
   invisible(.m)
@@ -127,7 +143,9 @@
 #' @noRd
 .nmRxCall <- function(name, ...) {
   .f <- .nmRxFun(name)
-  if (is.null(.f)) stop("this rxode2 has no '", name, "'", call. = FALSE)
+  if (is.null(.f)) {
+    stop("this rxode2 has no '", name, "'", call. = FALSE)
+  }
   .f(...)
 }
 
@@ -140,7 +158,9 @@
 #' @noRd
 .foceiAdjointEngine <- function(backward) {
   .a <- list(1L)
-  if ("backward" %in% names(formals(.nmRxFun(".rxContAdj")))) .a$backward <- backward
+  if ("backward" %in% names(formals(.nmRxFun(".rxContAdj")))) {
+    .a$backward <- backward
+  }
   invisible(do.call(.nmRxCall, c(list(".rxContAdj"), .a)))
 }
 
@@ -174,7 +194,9 @@
 #' @noRd
 .foceiAdjointFacts <- function(ui, data) {
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
-  if (is.null(.rd)) return(NULL)
+  if (is.null(.rd)) {
+    return(NULL)
+  }
   .rc <- .rd
   names(.rd) <- toupper(names(.rd))
   .evid <- if ("EVID" %in% names(.rd)) suppressWarnings(as.numeric(.rd[["EVID"]])) else numeric(0)
@@ -185,18 +207,31 @@
   .whI <- (.evid[.cls] %/% 10000) %% 10
   .ss <- ("SS" %in% names(.rd) && any(.rd[["SS"]] > 0, na.rm = TRUE)) || any(.wh0 %in% c(9, 10, 19, 20, 40))
   .cmt <- if ("CMT" %in% names(.rd)) .rd[["CMT"]] else NULL
-  .cmtOff <- any(.wh0 == 30) || !is.null(.cmt) && (if (is.numeric(.cmt)) any(.cmt < 0, na.rm = TRUE) else
-    any(grepl("^\\s*-", as.character(.cmt))))
+  .cmtOff <- any(.wh0 == 30) ||
+    !is.null(.cmt) &&
+      (if (is.numeric(.cmt)) {
+        any(.cmt < 0, na.rm = TRUE)
+      } else {
+        any(grepl("^\\s*-", as.character(.cmt)))
+      })
   names(.rc) <- .nmUpcaseNonCov(names(.rc), ui$covariates)
   .cv <- tryCatch(ui$allCovs, error = function(e) character(0))
   .cv <- .cv[.cv %in% names(.rc)]
   .id <- if ("ID" %in% names(.rc)) .rc$ID else rep(1L, nrow(.rc))
-  .tv <- .cv[vapply(.cv, function(.c) {
-    any(tapply(.rc[[.c]], .id, function(.v) length(unique(.v[!is.na(.v)])) > 1L))
-  }, logical(1))]
+  .tv <- .cv[vapply(
+    .cv,
+    function(.c) {
+      any(tapply(.rc[[.c]], .id, function(.v) length(unique(.v[!is.na(.v)])) > 1L))
+    },
+    logical(1)
+  )]
   .interp <- rxode2::rxGetControl(ui, "rxControl", NULL)$covsInterpolation
-  list(evBad = any(.evid %in% c(5, 6, 7)) || any(.whI %in% c(4, 5)) || .cmtOff, tv = sort(.tv),
-    lin = identical(as.integer(.interp), 0L) || identical(.interp, "linear"), ss = .ss)
+  list(
+    evBad = any(.evid %in% c(5, 6, 7)) || any(.whI %in% c(4, 5)) || .cmtOff,
+    tv = sort(.tv),
+    lin = identical(as.integer(.interp), 0L) || identical(.interp, "linear"),
+    ss = .ss
+  )
 }
 
 #' Adjoint-mode body of the augmented outer-gradient model (#1496)
@@ -220,9 +255,20 @@
 #'   Hessian pieces of the pair sweep
 #' @return list(text, base, outs, nBase, adjTheta, cvy, cvp, nOut), or a decline reason
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, adjTheta, dose, pastLines, facts = NULL,
-                              pkTimeRec = FALSE, lean = FALSE) {
-  if (length(pastLines)) return("delay() with the adjoint gradient")
+.foceiAdjointBody <- function(
+  modTxt,
+  st,
+  mfDirs,
+  adjTheta,
+  dose,
+  pastLines,
+  facts = NULL,
+  pkTimeRec = FALSE,
+  lean = FALSE
+) {
+  if (length(pastLines)) {
+    return("delay() with the adjoint gradient")
+  }
   # rxS(pkTime = TRUE) loads `t` in a statement that reads no state as rx_time_pk, defined
   # (rx_time_pk~t) only in the generated model's prologue (.rxPkTimeToPrologue): every text
   # built from this body would read it as an undefined parameter, 0.  It is `t` unless the
@@ -245,17 +291,43 @@
   # an eta in a dosing modifier moves the eta tangents at the dose (an S-jump the renamed
   # states do not get)
   .etaDose <- grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", dose) # (not THETA[n])
-  if (any(.etaDose)) return("an eta in a dosing modifier with the adjoint gradient")
+  if (any(.etaDose)) {
+    return("an eta in a dosing modifier with the adjoint gradient")
+  }
   # an eta in an initial condition moves dx0/deta, which the pair sweep has no term for
-  if (isTRUE(lean) && any(grepl(paste0("^\\s*[A-Za-z0-9_.]+\\(0\\)\\s*=.*(^|[^A-Za-z0-9_.])(",
-    paste(mfDirs, collapse = "|"), ")($|[^A-Za-z0-9_.])"), strsplit(modTxt, "\n", fixed = TRUE)[[1]]))) {
+  if (
+    isTRUE(lean) &&
+      any(grepl(
+        paste0(
+          "^\\s*[A-Za-z0-9_.]+\\(0\\)\\s*=.*(^|[^A-Za-z0-9_.])(",
+          paste(mfDirs, collapse = "|"),
+          ")($|[^A-Za-z0-9_.])"
+        ),
+        strsplit(modTxt, "\n", fixed = TRUE)[[1]]
+      ))
+  ) {
     return("an eta in an initial condition with the adjoint gradient")
   }
   # the jumps read the dosing modifiers' parameter derivatives once per subject and take the
   # right-hand side's explicit time dependence at a moving dose time as zero
   .re <- function(.v) paste0("(^|[^A-Za-z0-9_.])(", paste(.v, collapse = "|"), ")($|[^A-Za-z0-9_.])")
-  .tFun <- c("t", "time", "rx_time_pk", "tad", "tafd", "tlast", "tfirst", "dose", "podo", "tad0", "tafd0", "tlast0",
-    "tfirst0", "dose0", "podo0")
+  .tFun <- c(
+    "t",
+    "time",
+    "rx_time_pk",
+    "tad",
+    "tafd",
+    "tlast",
+    "tfirst",
+    "dose",
+    "podo",
+    "tad0",
+    "tafd0",
+    "tlast0",
+    "tfirst0",
+    "dose0",
+    "podo0"
+  )
   .doseTxt <- sub("^[^=]*=", "", dose)
   if (any(grepl(.re(c(.tFun, facts$tv)), .doseTxt))) {
     return("a dosing modifier reading time or a time-varying covariate with the adjoint gradient")
@@ -272,13 +344,21 @@
   for (.x in st) {
     for (.p in mfDirs) {
       .ren[.sens(.x, .p)] <- paste0("rx_as_", .x, "_", .p)
-      if (isTRUE(lean)) next
-      for (.q in mfDirs) .ren[.sens(.x, .p, .q)] <- paste0("rx_as_", .x, "_", .p, .q)
+      if (isTRUE(lean)) {
+        next
+      }
+      for (.q in mfDirs) {
+        .ren[.sens(.x, .p, .q)] <- paste0("rx_as_", .x, "_", .p, .q)
+      }
     }
   }
   # longest first: a first-order name is a prefix of no other, but keep it safe
-  for (.o in names(.ren)[order(-nchar(names(.ren)))]) modTxt <- gsub(.o, .ren[[.o]], modTxt, fixed = TRUE)
-  if (grepl("rx__sens_", modTxt, fixed = TRUE)) return("unrecognized sensitivity states for the adjoint gradient")
+  for (.o in names(.ren)[order(-nchar(names(.ren)))]) {
+    modTxt <- gsub(.o, .ren[[.o]], modTxt, fixed = TRUE)
+  }
+  if (grepl("rx__sens_", modTxt, fixed = TRUE)) {
+    return("unrecognized sensitivity states for the adjoint gradient")
+  }
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
   # the base: the model states, their eta sensitivities and the second-order ones (their
   # covectors are zero: no seed reads the second-order outputs; they only follow the solve)
@@ -301,10 +381,16 @@
   .cs <- c(adjTheta, if (isTRUE(lean)) mfDirs)
   # a quadrature parameter only in the outputs (a residual parameter) has no reverse term,
   # only its explicit one: declare it so the expansion takes it
-  .thIn <- vapply(.cs, function(.t) {
-    any(grepl(paste0("(^|[^A-Za-z0-9_.])", .t, "($|[^A-Za-z0-9_.])"), .rev))
-  }, logical(1))
-  if (any(!.thIn)) .rev <- c(sprintf("param(%s)", paste(.cs[!.thIn], collapse = ", ")), .rev)
+  .thIn <- vapply(
+    .cs,
+    function(.t) {
+      any(grepl(paste0("(^|[^A-Za-z0-9_.])", .t, "($|[^A-Za-z0-9_.])"), .rev))
+    },
+    logical(1)
+  )
+  if (any(!.thIn)) {
+    .rev <- c(sprintf("param(%s)", paste(.cs[!.thIn], collapse = ", ")), .rev)
+  }
   # kernel outputs: f, R, then df/deta_k and dR/deta_k
   .outRhs <- function(.nm) {
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines[.isOut], value = TRUE)
@@ -315,14 +401,23 @@
   # over the eta directions (nu_c's output pair terms) and the scalar Hessian of the states
   .hvp <- if (isTRUE(lean)) mfDirs else character(0)
   .outE <- intersect(c("rx_predf_", "rx_rvarf_"), .outs)
-  if (isTRUE(lean) && length(.outE) != 2L) return("no first-order adjoint route (no residual variance output)")
+  if (isTRUE(lean) && length(.outE) != 2L) {
+    return("no first-order adjoint route (no residual variance output)")
+  }
   # both routes reverse through the VJP companion (no dense F_X/F_p lhs); the first-order
   # route adds the Hessian-vector blocks of its pair sweep
-  .x <- do.call(rxode2::.rxAdjointExpand, c(list(rxode2::rxModelVars(paste(.rev, collapse = "\n")), .cs,
-    slots = FALSE, vjp = TRUE, jac = FALSE),
-    if (isTRUE(lean)) list(hvp = .hvp, outputs = setNames(vapply(.outE, .outRhs, character(1)), .outE),
-      hess = length(st))))
-  if (!setequal(.x$st, .base)) return("adjoint base-state layout mismatch")
+  .x <- do.call(
+    rxode2::.rxAdjointExpand,
+    c(
+      list(rxode2::rxModelVars(paste(.rev, collapse = "\n")), .cs, slots = FALSE, vjp = TRUE, jac = FALSE),
+      if (isTRUE(lean)) {
+        list(hvp = .hvp, outputs = setNames(vapply(.outE, .outRhs, character(1)), .outE), hess = length(st))
+      }
+    )
+  )
+  if (!setequal(.x$st, .base)) {
+    return("adjoint base-state layout mismatch")
+  }
   # first-order route: nu_c's tangents along eta_l are the S_eta base states (x rows only,
   # which lead the base), and the VJP-only and x-only pair companions
   .pairTan <- NULL
@@ -335,11 +430,15 @@
       .n <- paste0("rx_as_", st, "_", .l)
       c(match(.n, .x$st) - 1L, rep(-1L, length(.x$st) - length(st)))
     }))
-    if (anyNA(.pairTan)) return("no first-order adjoint route (pair tangents)")
+    if (anyNA(.pairTan)) {
+      return("no first-order adjoint route (pair tangents)")
+    }
     .h <- grep("rx__hvpW", .x$vjpText, fixed = TRUE)
     if (length(.h)) .vjpLean <- .x$vjpText[seq_len(min(.h) - 1L)]
   }
-  .nm <- function(.k, .n) sprintf("rx_%s_%d_%d_", .k, rep(seq_along(.outs) - 1L, each = .n), rep(seq_len(.n) - 1L, length(.outs)))
+  .nm <- function(.k, .n) {
+    sprintf("rx_%s_%d_%d_", .k, rep(seq_along(.outs) - 1L, each = .n), rep(seq_len(.n) - 1L, length(.outs)))
+  }
   .cvy <- .nm("cvy", length(.x$st))
   .cvp <- .nm("cvp", length(.cs))
   .cov <- character(0)
@@ -362,19 +461,33 @@
   )
   .ret <- list(
     text = .foceiUnbracket(paste(c(.x$text, .lines[.isIc & !.isIcBase], .lines[.isOut], .cov), collapse = "\n")),
-    base = .x$st, outs = .outs, nBase = .ns, adjTheta = adjTheta, cvy = .cvy, cvp = .cvp,
-    nOut = length(.outs), order = if (isTRUE(lean)) 1L else 2L, lean = isTRUE(lean),
-    vjpText = if (is.null(.x$vjpText)) NULL else .foceiUnbracket(.x$vjpText), outPar = .cs
+    base = .x$st,
+    outs = .outs,
+    nBase = .ns,
+    adjTheta = adjTheta,
+    cvy = .cvy,
+    cvp = .cvp,
+    nOut = length(.outs),
+    order = if (isTRUE(lean)) 1L else 2L,
+    lean = isTRUE(lean),
+    vjpText = if (is.null(.x$vjpText)) NULL else .foceiUnbracket(.x$vjpText),
+    outPar = .cs
   )
   if (isTRUE(lean)) {
-    .ret <- c(.ret, list(
-      hvp = .hvp, nX = length(st),
-      pairTan = .pairTan, pairNout = length(.outE),
-      vjpLeanText = if (length(.vjpLean)) .foceiUnbracket(.vjpLean),
-      pairXText = .foceiUnbracket(.x$pairXText),
-      # the companion's layout with only its output block (the "out" kernel of nu_c's
-      # output pair terms); the full vjpText is not kept with the fit
-      vjpOutText = if (!is.null(.x$vjpText)) .foceiUnbracket(.foceiOutOnly(.x$vjpText))))
+    .ret <- c(
+      .ret,
+      list(
+        hvp = .hvp,
+        nX = length(st),
+        pairTan = .pairTan,
+        pairNout = length(.outE),
+        vjpLeanText = if (length(.vjpLean)) .foceiUnbracket(.vjpLean),
+        pairXText = .foceiUnbracket(.x$pairXText),
+        # the companion's layout with only its output block (the "out" kernel of nu_c's
+        # output pair terms); the full vjpText is not kept with the fit
+        vjpOutText = if (!is.null(.x$vjpText)) .foceiUnbracket(.foceiOutOnly(.x$vjpText))
+      )
+    )
   }
   .ret
 }
@@ -398,18 +511,30 @@
 #' @noRd
 .foceiAdjointSplit <- function(ui, dir) {
   .foceiAdjointWhy$split <- NULL
-  if (!isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) return(NULL)
+  if (!isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
+    return(NULL)
+  }
   .d <- .foceiAdjointUiWhy(ui)
-  if (!is.null(.d)) return(.foceiAdjointNo(.d$why))
+  if (!is.null(.d)) {
+    return(.foceiAdjointNo(.d$why))
+  }
   .what <- function(.w) .foceiAdjointNo(paste0("this nlmixr2est's adjoint route does not cover ", .w))
-  if (length(dir$lamNames)) return(.what("an estimated boxCox/yeoJohnson lambda"))
+  if (length(dir$lamNames)) {
+    return(.what("an estimated boxCox/yeoJohnson lambda"))
+  }
   # linCmt() is solved in closed form, not by a reversible ODE step
-  if (.foceiUsesLinCmt(ui)) return(.what("a linCmt() model"))
+  if (.foceiUsesLinCmt(ui)) {
+    return(.what("a linCmt() model"))
+  }
   .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
-  if (isTRUE(.facts$ss)) return(.what("steady-state doses"))
+  if (isTRUE(.facts$ss)) {
+    return(.what("steady-state doses"))
+  }
   .eta <- grep("^ETA_[0-9]+_$", dir$dirs, value = TRUE)
   .th <- setdiff(dir$dirs, .eta)
-  if (!all(grepl("^THETA_[0-9]+_$", .th))) return(.what("a non-theta direction"))
+  if (!all(grepl("^THETA_[0-9]+_$", .th))) {
+    return(.what("a non-theta direction"))
+  }
   if (.foceiAdjointOrder(ui) == 1L) {
     # the first-order route needs no swept theta: every structural theta may be a mu-row
     return(list(dirs = dir$dirs[dir$dirs %in% .eta], adjTheta = .th, lean = TRUE))
@@ -418,7 +543,9 @@
   .cov <- tryCatch(.foceiAnalyticCovDirMapConst(ui, dir$dirs), error = function(e) list())
   .covEta <- names(.cov)[vapply(.cov, function(.m) grepl("^ETA_", .m$etaDir), logical(1))]
   .adj <- setdiff(.th, .covEta)
-  if (length(.adj) == 0L) return(.what("a model with no structural theta outside the eta-scaled covariate directions"))
+  if (length(.adj) == 0L) {
+    return(.what("a model with no structural theta outside the eta-scaled covariate directions"))
+  }
   list(dirs = dir$dirs[dir$dirs %in% c(.eta, .covEta)], adjTheta = .adj, lean = FALSE)
 }
 
@@ -438,8 +565,14 @@
 #' @noRd
 .foceiAdjointKey <- function(ui) {
   .rc <- rxode2::rxGetControl(ui, "rxControl", NULL)
-  paste(c(paste0("stiff2=", paste(format(.rc$stiff2), collapse = ",")), paste0("nonmem=", isTRUE(.rc$nonmem)),
-    paste0("ao=", .foceiAdjointOrder(ui))), collapse = ";")
+  paste(
+    c(
+      paste0("stiff2=", paste(format(.rc$stiff2), collapse = ",")),
+      paste0("nonmem=", isTRUE(.rc$nonmem)),
+      paste0("ao=", .foceiAdjointOrder(ui))
+    ),
+    collapse = ";"
+  )
 }
 
 #' The adjoint gradient's outer model (#1496)
@@ -449,7 +582,9 @@
 #' @return `.foceiAnalyticAugModelDirs()` result, or NULL
 #' @noRd
 .foceiAdjointAugModel <- function(ui, dir, split) {
-  if (is.null(split)) return(.foceiAnalyticAugModelDirs(ui, dir$dirs))
+  if (is.null(split)) {
+    return(.foceiAnalyticAugModelDirs(ui, dir$dirs))
+  }
   if (isTRUE(split$lean)) {
     # first-order eta sensitivities only: the second-order terms come from the pair sweep
     return(.foceiAnalyticAugModelDirs(ui, split$dirs, order = 1L, adjTheta = split$adjTheta, lean = TRUE))
@@ -470,25 +605,36 @@
 #' @return invisibly TRUE when the setup is not adjoint
 #' @noRd
 .foceiAdjointUnswitch <- function(env) {
-  if (!isTRUE(env$control$adjointGrad)) return(invisible(FALSE))
+  if (!isTRUE(env$control$adjointGrad)) {
+    return(invisible(FALSE))
+  }
   if (!is.null(env$.foceiGradPooledSetup$adjSlot)) {
     # a first-order companion that did not build: the sweeps read the full VJP companion
     if (length(env$.foceiAdjCompNote)) {
-      .minfo(sprintf("adjointGrad: the %s companion did not build; the sweeps read the full VJP companion (the same gradient, slower)",
-        paste(env$.foceiAdjCompNote, collapse = " and ")))
+      .minfo(sprintf(
+        "adjointGrad: the %s companion did not build; the sweeps read the full VJP companion (the same gradient, slower)",
+        paste(env$.foceiAdjCompNote, collapse = " and ")
+      ))
     }
     return(invisible(FALSE))
   }
   # one message: the control's own reason was already said
   if (is.null(.foceiAdjointUiWhy(env$ui))) {
     .why <- env$.foceiAdjWhy
-    .minfo(sprintf("adjointGrad: %s; using the adjointGrad = FALSE gradient on '%s'",
+    .minfo(sprintf(
+      "adjointGrad: %s; using the adjointGrad = FALSE gradient on '%s'",
       if (length(.why)) .why else "the adjoint gradient setup declined",
-      .foceiMethodName(if (is.null(env$control$rxControl$method)) 2L else env$control$rxControl$method)))
+      .foceiMethodName(if (is.null(env$control$rxControl$method)) 2L else env$control$rxControl$method)
+    ))
   }
   .c <- env$control
-  if (isTRUE(.c$outerOptDefault) && identical(.c$outerOptTxt, "nlminb") &&
-    isTRUE(as.logical(.c$interaction)) && isTRUE(.c$nAGQ == 0) && requireNamespace("RcppTrust", quietly = TRUE)) {
+  if (
+    isTRUE(.c$outerOptDefault) &&
+      identical(.c$outerOptTxt, "nlminb") &&
+      isTRUE(as.logical(.c$interaction)) &&
+      isTRUE(.c$nAGQ == 0) &&
+      requireNamespace("RcppTrust", quietly = TRUE)
+  ) {
     .c$outerOpt <- -1L
     .c$outerOptFun <- .trustOuter
     .c$outerOptTxt <- "trust"
@@ -525,11 +671,17 @@
   .zero <- .dd & grepl("^\\s*0\\s*;?\\s*$", .rhs)
   .out <- .dd & grepl("^rx__o(jv|hv)[OP]_", .st)
   .live <- !.dd | .out | !.zero
-  .v <- tryCatch(unique(unlist(lapply(.rhs[.live & nzchar(trimws(.rhs))], function(.r) all.vars(str2lang(.r))))),
-    error = function(e) NULL)
-  if (is.null(.v)) return(NULL)
+  .v <- tryCatch(
+    unique(unlist(lapply(.rhs[.live & nzchar(trimws(.rhs))], function(.r) all.vars(str2lang(.r))))),
+    error = function(e) NULL
+  )
+  if (is.null(.v)) {
+    return(NULL)
+  }
   .keep <- .live | (.dd & .st %in% .v)
-  if (!any(.out)) return(NULL)
+  if (!any(.out)) {
+    return(NULL)
+  }
   list(text = paste(.ln[.keep], collapse = "\n"), st = unique(.st[.keep & .dd]))
 }
 
@@ -543,11 +695,15 @@
 .foceiAdjointKernelsBuild <- function(am) {
   .out <- am$augMod
   .adj <- am$adj
-  if (!isTRUE(.adj$lean) || !inherits(.out, "rxode2")) return(NULL)
+  if (!isTRUE(.adj$lean) || !inherits(.out, "rxode2")) {
+    return(NULL)
+  }
   # the VJP-only sets read every quadrature (the adjoint thetas, then the etas); nu_c's
   # x-only pair sets read none
   .sp <- list()
-  if (length(.adj$vjpLeanText)) .sp$lean <- list(text = paste(.adj$vjpLeanText, collapse = "\n"))
+  if (length(.adj$vjpLeanText)) {
+    .sp$lean <- list(text = paste(.adj$vjpLeanText, collapse = "\n"))
+  }
   if (length(.adj$pairXText)) {
     .sp$pairX <- list(text = paste(.adj$pairXText, collapse = "\n"), quad = integer(0))
   }
@@ -563,16 +719,22 @@
       .sp$out <- list(text = .cm$text, quad = integer(0), full = .full)
     }
   }
-  if (!length(.sp)) return(NULL)
+  if (!length(.sp)) {
+    return(NULL)
+  }
   # per session: a warm fit re-parsed and re-optimized the kernel texts (~0.5 s on theo)
   # only to load the same cached library (.foceiAdjKernelCache, R/focei.R)
   .key <- digest::digest(list(rxode2::rxModelVars(.out)$md5, .sp, rxode2::rxTempDir()))
   .k <- .foceiAdjKernelCache[[.key]]
-  if (!is.null(.k) && !all(.k$dll %in% names(getLoadedDLLs()))) .k <- NULL
+  if (!is.null(.k) && !all(.k$dll %in% names(getLoadedDLLs()))) {
+    .k <- NULL
+  }
   if (is.null(.k)) {
     .k <- tryCatch(get(".rxAdjointKernels", asNamespace("rxode2"))(.out, .sp), error = function(e) NULL)
     .k <- .k[!vapply(.k, is.null, logical(1))]
-    if (!length(.k)) return(NULL)
+    if (!length(.k)) {
+      return(NULL)
+    }
     .dll <- grep("^rxk_", names(getLoadedDLLs()), value = TRUE)
     .k <- list(k = .k, dll = .dll)
     if (length(.dll)) assign(.key, .k, envir = .foceiAdjKernelCache)
@@ -588,14 +750,19 @@
 #' @noRd
 .foceiDynLoadOk <- function(m) {
   .ld <- function() isTRUE(tryCatch(rxode2::rxDynLoad(m), error = function(e) FALSE))
-  if (.ld()) return(TRUE)
+  if (.ld()) {
+    return(TRUE)
+  }
   # a library removed since the model was built (eg its cache directory emptied) is
   # rebuilt by rxDynLoad(); inside a fit's background-compile scope that build is still
   # pending: join it (its failure raises here) and load again
-  isTRUE(tryCatch({
-    .foceiCompileJoin(m)
-    .ld()
-  }, error = function(e) FALSE))
+  isTRUE(tryCatch(
+    {
+      .foceiCompileJoin(m)
+      .ld()
+    },
+    error = function(e) FALSE
+  ))
 }
 
 #' Join a model's background build now (rxode2's `.rxCompileAsyncJoinModel()`)
@@ -609,7 +776,9 @@
 #' @noRd
 .foceiCompileJoin <- function(m) {
   .f <- get0(".rxCompileAsyncJoinModel", envir = asNamespace("rxode2"), inherits = FALSE)
-  if (is.function(.f)) .f(m)
+  if (is.function(.f)) {
+    .f(m)
+  }
   invisible(m)
 }
 
@@ -619,7 +788,9 @@
 #' @noRd
 .foceiCompanionLoaded <- function(m) {
   .foceiCompileJoin(m)
-  if (!isTRUE(rxode2::rxDynLoad(m))) stop("the companion's library could not be loaded", call. = FALSE)
+  if (!isTRUE(rxode2::rxDynLoad(m))) {
+    stop("the companion's library could not be loaded", call. = FALSE)
+  }
   m
 }
 
@@ -645,8 +816,10 @@
     .m <- get0(.key, envir = .foceiAdjointCompCache, inherits = FALSE)
     if (is.null(.m)) {
       # joined here (a background build too): only a companion that built is kept
-      .m <- tryCatch(.foceiCompanionLoaded(.nmRxCall(".rxAdjointVjpModel", am$augMod, .tx, optExpression = isTRUE(opt))),
-        error = function(e) NULL)
+      .m <- tryCatch(
+        .foceiCompanionLoaded(.nmRxCall(".rxAdjointVjpModel", am$augMod, .tx, optExpression = isTRUE(opt))),
+        error = function(e) NULL
+      )
       if (!is.null(.m)) {
         if (length(ls(.foceiAdjointCompCache, all.names = TRUE)) >= 64L) {
           rm(list = ls(.foceiAdjointCompCache, all.names = TRUE), envir = .foceiAdjointCompCache)
@@ -663,4 +836,3 @@
   .mv <- rxode2::rxModelVars(.m)
   list(trans = .mv$trans, n = length(.mv$state), kern = FALSE)
 }
-

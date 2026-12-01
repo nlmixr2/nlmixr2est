@@ -77,7 +77,9 @@
         error = function(.) NULL
       )
       .adjSplit <- .foceiAdjointSplit(ui, st$dir)
-      if (is.environment(e)) e$.foceiAdjWhy <- .foceiAdjointWhy$split
+      if (is.environment(e)) {
+        e$.foceiAdjWhy <- .foceiAdjointWhy$split
+      }
       # in a fit the bundle's route is the decision (.foceiOptEnvAssignTol switched the
       # method from it): a forward bundle keeps the forward gradient; an adjoint bundle this
       # fit's split does not reproduce declines, so Unswitch restores the method
@@ -89,8 +91,12 @@
         return(NULL)
       }
       .wantDirs <- if (is.null(.adjSplit)) st$dir$dirs else .adjSplit$dirs
-      if (is.null(am) || !identical(am$dirs, .wantDirs) || is.null(.adjSplit) != is.null(am$adj) ||
-        !identical(isTRUE(am$adj$lean), isTRUE(.adjSplit$lean))) {
+      if (
+        is.null(am) ||
+          !identical(am$dirs, .wantDirs) ||
+          is.null(.adjSplit) != is.null(am$adj) ||
+          !identical(isTRUE(am$adj$lean), isTRUE(.adjSplit$lean))
+      ) {
         am <- .foceiAdjointAugModel(ui, st$dir, .adjSplit)
         # an adjoint build that declines falls back to the forward model, as foceiOuter does;
         # its reason is kept for the one message (the forward build resets the note)
@@ -186,10 +192,14 @@
       .adjList <- list(adjSlot = NULL)
       if (!is.null(am$adj)) {
         .lhs <- rxode2::rxModelVars(am$augMod)$lhs
-        .slot <- vapply(am$adj$adjTheta, function(.t) {
-          .p <- which(st$dir$dirs[.dirTh] == .t)
-          if (length(.p) != 1L) NA_integer_ else .p
-        }, integer(1))
+        .slot <- vapply(
+          am$adj$adjTheta,
+          function(.t) {
+            .p <- which(st$dir$dirs[.dirTh] == .t)
+            if (length(.p) != 1L) NA_integer_ else .p
+          },
+          integer(1)
+        )
         .cvy <- match(am$adj$cvy, .lhs)
         .cvp <- match(am$adj$cvp, .lhs)
         if (anyNA(.slot) || anyNA(.cvy) || anyNA(.cvp)) {
@@ -206,68 +216,91 @@
         # the engine resolves the companion's dydt by name, so its library must be loaded.
         # Both routes reverse through it: without it, declined (said once by Unswitch)
         .vjp <- am$adj$vjpMod
-        if (!is.null(.vjp) && !.foceiDynLoadOk(.vjp)) .vjp <- NULL
+        if (!is.null(.vjp) && !.foceiDynLoadOk(.vjp)) {
+          .vjp <- NULL
+        }
         if (is.null(.vjp)) {
-          if (is.environment(e)) e$.foceiAdjWhy <- "the adjoint VJP companion could not be loaded"
+          if (is.environment(e)) {
+            e$.foceiAdjWhy <- "the adjoint VJP companion could not be loaded"
+          }
           return(NULL)
         }
         .mvV <- if (is.null(.vjp)) NULL else rxode2::rxModelVars(.vjp)
-        .adjList <- c(list(
-          adjSlot = as.integer(.slot - 1L), adjCvy = as.integer(.cvy - 1L), adjCvp = as.integer(.cvp - 1L),
-          adjNbase = as.integer(am$adj$nBase), adjNout = as.integer(am$adj$nOut),
-          adjVjpTrans = .mvV$trans, adjVjpN = length(.mvV$state),
-          adjNp = length(am$adj$outPar), adjLean = isTRUE(am$adj$lean)
-        ), if (isTRUE(am$adj$lean)) {
-          # a fit whose plain kernels cover a companion reads it through them (they are
-          # registered for its solves, .foceiAdjointKernelsOn()); otherwise it is compiled
-          .kern <- if (isTRUE(kernels)) .foceiAdjointKernelsBuild(am) else NULL
-          if (is.environment(e)) assign(".foceiAdjKernels", .kern, envir = e)
-          .opt <- isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE))
-          .L <- .foceiAdjointCompTrans(am, "lean", .kern, .opt)
-          .P <- .foceiAdjointCompTrans(am, "pairX", .kern, .opt)
-          if (is.environment(e)) {
-            e$.foceiAdjCompNote <- c(if (isTRUE(.L$failed)) "VJP-only", if (isTRUE(.P$failed)) "x-only pair")
+        .adjList <- c(
+          list(
+            adjSlot = as.integer(.slot - 1L),
+            adjCvy = as.integer(.cvy - 1L),
+            adjCvp = as.integer(.cvp - 1L),
+            adjNbase = as.integer(am$adj$nBase),
+            adjNout = as.integer(am$adj$nOut),
+            adjVjpTrans = .mvV$trans,
+            adjVjpN = length(.mvV$state),
+            adjNp = length(am$adj$outPar),
+            adjLean = isTRUE(am$adj$lean)
+          ),
+          if (isTRUE(am$adj$lean)) {
+            # a fit whose plain kernels cover a companion reads it through them (they are
+            # registered for its solves, .foceiAdjointKernelsOn()); otherwise it is compiled
+            .kern <- if (isTRUE(kernels)) .foceiAdjointKernelsBuild(am) else NULL
+            if (is.environment(e)) {
+              assign(".foceiAdjKernels", .kern, envir = e)
+            }
+            .opt <- isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE))
+            .L <- .foceiAdjointCompTrans(am, "lean", .kern, .opt)
+            .P <- .foceiAdjointCompTrans(am, "pairX", .kern, .opt)
+            if (is.environment(e)) {
+              e$.foceiAdjCompNote <- c(if (isTRUE(.L$failed)) "VJP-only", if (isTRUE(.P$failed)) "x-only pair")
+            }
+            list(
+              adjPairTan = as.integer(am$adj$pairTan),
+              adjPairNh = length(am$adj$hvp),
+              adjPairNout = as.integer(am$adj$pairNout),
+              adjVjpLeanTrans = .L$trans,
+              adjVjpLeanN = .L$n,
+              adjVjpPxTrans = .P$trans,
+              adjVjpPxN = .P$n,
+              adjVjpPxHb = as.integer(am$adj$nX),
+              adjKernTrans = .L$kern || .P$kern
+            )
           }
-          list(adjPairTan = as.integer(am$adj$pairTan), adjPairNh = length(am$adj$hvp),
-            adjPairNout = as.integer(am$adj$pairNout),
-            adjVjpLeanTrans = .L$trans, adjVjpLeanN = .L$n,
-            adjVjpPxTrans = .P$trans, adjVjpPxN = .P$n,
-            adjVjpPxHb = as.integer(am$adj$nX), adjKernTrans = .L$kern || .P$kern)
-        })
+        )
       }
-      c(list(
-        cols = .cols,
-        colsNode = .colsNode,
-        neta = as.integer(st$neta),
-        nth = as.integer(st$dir$nth),
-        nsg = as.integer(length(st$ef$sgName)),
-        nom = as.integer(length(st$dOiEst)),
-        dirTh = .dirTh,
-        sigCol = as.integer(.sigCol),
-        lamDir = as.integer(st$dir$lamDir),
-        nLam = as.integer(length(st$dir$lamNames)),
-        censOpt = as.integer(rxode2::rxGetControl(ui, "censOption", 0L)),
-        isLL = .isLL,
-        interaction = .interaction,
-        foceType = as.integer(st$foceType),
-        nAGQ = .nAGQ,
-        ebeTol = {
-          ## FOCE frozen-R0 Newton score tolerance -- a fixed 1e-9, NOT derived from
-          ## sigdig.  foceiControl(foceEbeTol=) overrides it.
-          .t <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "foceEbeTol", NA_real_)))
-          if (!is.finite(.t) || .t <= 0) {
-            .t <- 1e-9
-          }
-          .t
-        },
-        ebeSkipTol = 1e-3, ## looser first-iteration "already stationary?" test
-        dependsF0 = isTRUE(st$ef$dependsF0),
-        canVanish = isTRUE(st$ef$canVanish),
-        thPos = .thPos,
-        gMap = .gMap,
-        ## the gradient's names, in optimizer order, read off the ui the fit ran on
-        parNames = .kernelNames[.gMap + 1L]
-      ), .adjList)
+      c(
+        list(
+          cols = .cols,
+          colsNode = .colsNode,
+          neta = as.integer(st$neta),
+          nth = as.integer(st$dir$nth),
+          nsg = as.integer(length(st$ef$sgName)),
+          nom = as.integer(length(st$dOiEst)),
+          dirTh = .dirTh,
+          sigCol = as.integer(.sigCol),
+          lamDir = as.integer(st$dir$lamDir),
+          nLam = as.integer(length(st$dir$lamNames)),
+          censOpt = as.integer(rxode2::rxGetControl(ui, "censOption", 0L)),
+          isLL = .isLL,
+          interaction = .interaction,
+          foceType = as.integer(st$foceType),
+          nAGQ = .nAGQ,
+          ebeTol = {
+            ## FOCE frozen-R0 Newton score tolerance -- a fixed 1e-9, NOT derived from
+            ## sigdig.  foceiControl(foceEbeTol=) overrides it.
+            .t <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "foceEbeTol", NA_real_)))
+            if (!is.finite(.t) || .t <= 0) {
+              .t <- 1e-9
+            }
+            .t
+          },
+          ebeSkipTol = 1e-3, ## looser first-iteration "already stationary?" test
+          dependsF0 = isTRUE(st$ef$dependsF0),
+          canVanish = isTRUE(st$ef$canVanish),
+          thPos = .thPos,
+          gMap = .gMap,
+          ## the gradient's names, in optimizer order, read off the ui the fit ran on
+          parNames = .kernelNames[.gMap + 1L]
+        ),
+        .adjList
+      )
     },
     error = function(e) NULL
   )
@@ -978,13 +1011,17 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .why <- NULL
   if (!is.null(.adjSplit)) {
     .am <- .foceiAdjointAugModel(.ui, .dir, .adjSplit)
-    if (!is.null(.am)) return(.am)
+    if (!is.null(.am)) {
+      return(.am)
+    }
     .why <- .foceiAnalyticWhy$detail
     if (is.null(.why)) .why <- "the adjoint model build declined"
   }
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs)
   # the bundle keeps why its adjoint build declined (the one message, .foceiAdjointUnswitch)
-  if (!is.null(.am) && !is.null(.why)) .am$adjWhy <- .why
+  if (!is.null(.am) && !is.null(.why)) {
+    .am$adjWhy <- .why
+  }
   .am
 }
 attr(rxUiGet.foceiOuter, "rstudio") <- emptyenv()
