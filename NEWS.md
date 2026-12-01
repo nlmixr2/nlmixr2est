@@ -425,6 +425,11 @@
   equals a `fast=FALSE` fit run with tight inner tolerances; an estimated
   `boxCox`/`yeoJohnson` lambda or `t` df uses the finite-difference path.
 
+- `fast=FALSE` FOCEi/FOCE/Laplace fits with a `+ dt()`, `+ dcauchy()` or
+  `+ dnorm()` endpoint now evaluate the same closed-form log-density instead of
+  the `llik*()` C calls.  The fits run several times faster, and a `dcauchy()`
+  fit could reach a lower objective.
+
 - A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
   stops with an error at the start.  The estimation routines solve through
   `rxSolve_()`, which does not convert an ODE model to `matExp()` form, so
