@@ -228,7 +228,7 @@ nmTest({
       rf <- fit1(m, d2, fast = TRUE, rxControl = dop)
       expect_length(.note(ra), 1L)
       expect_match(.note(ra), why, fixed = TRUE)
-      expect_match(.note(ra), "keeping the gradient adjointGrad = FALSE takes, on 'dop853'", fixed = TRUE)
+      expect_match(.note(ra), "using the adjointGrad = FALSE gradient on 'dop853'", fixed = TRUE)
       expect_length(.note(rf), 0L)
       expect_equal(nSeeded(ra$f), 0)
       expect_identical(ra$f$objf, rf$f$objf)

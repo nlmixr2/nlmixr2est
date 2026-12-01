@@ -2852,7 +2852,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   # adjointGrad needs fast: said once, and off (it implies fast when the control is rebuilt)
   if (isTRUE(control$adjointGrad)) {
     .d <- .foceiAdjointDecline(control$rxControl, control$adjointOrder)
-    .minfo(sprintf("adjointGrad: %s; keeping the gradient adjointGrad = FALSE takes, on '%s'",
+    .minfo(sprintf("adjointGrad: %s; using the adjointGrad = FALSE gradient on '%s'",
       if (is.null(.d$why)) "the analytic 'fast' gradient does not apply to this fit" else .d$why, .d$method))
     control$adjointGrad <- FALSE
   }

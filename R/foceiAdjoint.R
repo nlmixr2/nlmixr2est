@@ -67,7 +67,7 @@
   .nm <- .foceiMethodName(.m)
   .why <- NULL
   if (!.foceiAdjointRxOk()) {
-    .why <- "this rxode2 has no seeded adjoint"
+    .why <- "this rxode2 has no continuous adjoint"
   } else if (identical(as.integer(order), 2L)) {
     .why <- "this nlmixr2est has no second-order adjoint route (adjointOrder = 2L)"
   } else if (!.foceiLeanRxOk()) {
@@ -116,7 +116,7 @@
 .foceiAdjointDeclineNote <- function(ui) {
   .d <- .foceiAdjointUiWhy(ui)
   if (is.null(.d)) return(invisible(NULL))
-  .m <- sprintf("adjointGrad: %s; keeping the gradient adjointGrad = FALSE takes, on '%s'", .d$why, .d$method)
+  .m <- sprintf("adjointGrad: %s; using the adjointGrad = FALSE gradient on '%s'", .d$why, .d$method)
   .minfo(.m)
   invisible(.m)
 }
@@ -487,7 +487,7 @@
   # one message: the control's own reason was already said
   if (is.null(.foceiAdjointUiWhy(env$ui))) {
     .why <- env$.foceiAdjWhy
-    .minfo(sprintf("adjointGrad: %s; keeping the gradient adjointGrad = FALSE takes, on '%s'",
+    .minfo(sprintf("adjointGrad: %s; using the adjointGrad = FALSE gradient on '%s'",
       if (length(.why)) .why else "the adjoint gradient setup declined",
       .foceiMethodName(if (is.null(env$control$rxControl$method)) 2L else env$control$rxControl$method)))
   }

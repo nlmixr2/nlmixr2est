@@ -184,7 +184,7 @@ nmTest({
         .m <- .r$msg[grepl("adjointGrad:", .r$msg, fixed = TRUE)]
         expect_length(.m, 1L)
         .why <- if (!.rxOk) {
-          "this rxode2 has no seeded adjoint"
+          "this rxode2 has no continuous adjoint"
         } else if (ord == 2L) {
           "this nlmixr2est has no second-order adjoint route"
         } else if (est == "focei") {
