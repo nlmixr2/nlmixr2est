@@ -575,6 +575,10 @@ struct focei_options {
   // inner model (rxInner) drives the Newton (neqOverride = innerNeq).
   int predHess2Offset = -1;
   int conditionalHess2Offset = -1;
+  // rxHess2 carries linCmt()'s eta-space second-order carry (lhs rx_ecAdv_,
+  // #1498): its advance must see every record, doses included, so the lhs
+  // pass also visits the non-observation rows (their rows add nothing to H)
+  bool hess2AllRows = false;
   bool conditionalHessianRequested = false;
   bool conditionalDetRequested = false;   // detHessian="conditional": full curvature in log|H|
   double outerThirdStep = 1e-3;           // relative eta step of its 3rd-order probes
@@ -1007,6 +1011,10 @@ struct focei_options {
   // eta gradient and Hessian finite-difference columns that solved on neither side
   // (taken as 0); counted over the whole fit, so reset only in foceiSetup_()
   std::atomic<int> nEtaFdNoSlope{0};
+  // subjects whose exact (model) eta Hessian was not finite -- e.g. linCmt()
+  // second-order reads that a lag, modeled rate/duration or replace/multiply
+  // record leaves NA -- and so use the finite difference
+  std::atomic<int> nEtaHessFallback{0};
   // Inner solves where a failed attempt's candidate was dropped from the
   // selection because a succeeded one was available.  This is the count that
   // shows the rule is doing something, rather than that it merely exists.
@@ -1623,6 +1631,10 @@ struct focei_ind {
   double *etaGradPrevQN; // [neta]
   double *etaPrevQN;     // [neta]
   int etaHasPrevQN;      // 0/1: reset once per trust_solve_c() attempt
+  // 1 once this subject's exact (model) eta Hessian was not finite: which
+  // records a linCmt() second-order read cannot follow is fixed by the data
+  // and the model, so later calls go straight to the finite difference
+  int hess2Fail;
   double *thetaGrad; // Theta gradient; Calculated on the individual level for S matrix calculation
   double thVal[2]; // thVal[0] = lower; thVal[2] = upper
   //
@@ -3929,6 +3941,35 @@ static void conditionalInnerScore(FoceiInnerResult &result, double value,
   }
 }
 
+// One observation's terms of the exact eta Hessian H, from the second-order
+// model's lhs at that row (and, for the conditional model, its score in
+// result).  False when the conditional partials are not finite.
+static inline bool hess2ObsAdd(rx_solving_options_ind *ind, int kk2, int ne, double *lhs,
+                               mat &H, bool conditional, FoceiInnerResult &result) {
+  double cp[9] = {};
+  if (conditional) {
+    double value;
+    if (!conditionalInnerPartials(ind, kk2, ne, lhs, cp, value)) return false;
+    conditionalInnerScore(result, value, lhs, cp, ne);
+  }
+  int r = 0;                                            // rx__d2pred_ order: j-outer, i-inner (i<=j)
+  for (int jc = 0; jc < ne; ++jc)
+    for (int ic = 0; ic <= jc; ++ic) {
+      if (conditional) {
+        int p = op_focei.predOffset;
+        double fi = lhs[p+ic+1], fj = lhs[p+jc+1];
+        double ri = lhs[p+ne+ic+2], rj = lhs[p+ne+jc+2];
+        H(ic, jc) += cp[2]*fi*fj+cp[3]*(fi*rj+ri*fj)+cp[4]*ri*rj+
+          cp[0]*lhs[op_focei.conditionalHess2Offset+r]+
+          cp[1]*lhs[op_focei.varianceHess2Offset+r];
+      } else {
+        H(ic, jc) += -lhs[op_focei.predHess2Offset + r];
+      }
+      ++r;
+    }
+  return true;
+}
+
 // One second-order solve supplies the conditional value, gradient and Hessian.
 static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
                                 rx_solving_options_ind *ind, mat &H, bool conditional,
@@ -3966,31 +4007,13 @@ static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
   for (int jj = 0; jj < getIndNallTimes(ind); ++jj) {
     setIndIdx(ind, jj);
     int kk2 = getIndIx(ind, jj);
-    if (getIndEvid(ind, kk2) != 0) continue;              // observations only
+    bool obs2 = getIndEvid(ind, kk2) == 0;
+    if (!obs2 && !op_focei.hess2AllRows) continue;        // observations only
     double curT2 = getTime(kk2, ind);
     lhsWalkNewind(ind, jj);
     rxHess2.calc_lhs(_rxId, curT2, getOpIndSolve(op, ind, jj), lhs);
-    double cp[9] = {};
-    if (conditional) {
-      double value;
-      if (!conditionalInnerPartials(ind,kk2,ne,lhs,cp,value)) return false;
-      conditionalInnerScore(result,value,lhs,cp,ne);
-    }
-    int r = 0;                                            // rx__d2pred_ order: j-outer, i-inner (i<=j)
-    for (int jc = 0; jc < ne; ++jc)
-      for (int ic = 0; ic <= jc; ++ic) {
-        if (conditional) {
-          int p = op_focei.predOffset;
-          double fi = lhs[p+ic+1], fj = lhs[p+jc+1];
-          double ri = lhs[p+ne+ic+2], rj = lhs[p+ne+jc+2];
-          H(ic,jc) += cp[2]*fi*fj+cp[3]*(fi*rj+ri*fj)+cp[4]*ri*rj+
-            cp[0]*lhs[op_focei.conditionalHess2Offset+r]+
-            cp[1]*lhs[op_focei.varianceHess2Offset+r];
-        } else {
-          H(ic, jc) += -lhs[op_focei.predHess2Offset + r];
-        }
-        ++r;
-      }
+    // a dose row: the eta-space carry advanced through the record
+    if (obs2 && !hess2ObsAdd(ind, kk2, ne, lhs, H, conditional, result)) return false;
   }
   for (int jc = 0; jc < ne; ++jc)
     for (int ic = 0; ic <= jc; ++ic) {
@@ -4048,13 +4071,140 @@ static void penEtaHessAdd(arma::mat &H, int id, double *eta, focei_ind *fInd) {
   H = 0.5 * (H + H.t());
 }
 
+// The exact (second-order model) eta Hessian into H: 1 when H is it, 0 when
+// the finite difference is to be used instead (no second-order model, or its
+// Hessian is not finite for this subject and the fit can fall back), -1 when
+// the Hessian fails.
+static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
+                               rx_solving_options_ind *ind, mat &H, bool conditional,
+                               FoceiInnerResult *evaluation) {
+  // known not finite for this subject: the finite difference
+  if (!conditional && fInd->hess2Fail && op_focei.needOptimHess) return 0;
+  if (op_focei.predHess2Offset < 0 && !conditional) return 0;
+  FoceiInnerResult result;
+  if (calcModelEtaHessian(eta,id,fInd,ind,H,conditional,result)) {
+    if (evaluation) *evaluation = std::move(result);
+    return 1;
+  }
+  if (conditional || !op_focei.needOptimHess) return -1;
+  // The exact Hessian is not finite for this subject (a linCmt() second-order
+  // read the kernel cannot follow reads NA): the finite difference, as
+  // without the exact Hessian.
+  op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
+  fInd->hess2Fail = 1;
+  H.zeros();
+  return 0;
+}
+
+static bool calcEtaHessianGN(focei_ind *fInd, rx_solving_options_ind *ind, mat &H);
+
+// Floor the Shi (2021) step search relative to each eta's own scale.
+// shi21's `ef` should be the noise floor of what it differences, but
+// hessEpsInner supplies only atolSens -- the gradient comes out of a solve
+// rtolSens governs too.  Understating ef inflates shiRC()'s ratio past `ru`,
+// so the search keeps shrinking h until the difference is inside the noise,
+// with only the absolute shi21hMin to stop it.  n1qn1 mostly absorbs that
+// (this Hessian is just its warmZm seed, corrected by its own quasi-Newton
+// updates); innerOpt="trust" re-derives it as the model Hessian every trial
+// point and adds its log-determinant to the objective, so nothing corrects
+// it.  See NEWS.md for the measured effect.
+//
+// Scale from curOmegaInv(), not op_focei.omega: it is the matrix lpInner()
+// itself uses, so it is current at every call here and honors an OmegaScope
+// override, whereas innerOpt() refreshes op_focei.omega only on the trust
+// branch.  1/sqrt(omegaInv_kk) is eta_k's conditional sd given the other
+// etas -- the right scale for a coordinate-wise perturbation, and exactly
+// sqrt(Omega_kk) when Omega is diagonal.  The dimension check guards an
+// Armadillo bounds throw, which is uncatchable across this OpenMP loop.
+static arma::vec etaHessStepFloor() {
+  const arma::mat &omegaInvCur = curOmegaInv();
+  bool haveOmegaDiag =
+    (omegaInvCur.n_rows == (arma::uword)op_focei.neta &&
+     omegaInvCur.n_cols == (arma::uword)op_focei.neta);
+  arma::vec hMin(op_focei.neta);
+  for (int k = op_focei.neta; k--;) {
+    hMin[k] = op_focei.shi21hMin;
+    if (haveOmegaDiag) {
+      double v = omegaInvCur(k, k);
+      if (R_finite(v) && v > 0.0) {
+        double f = op_focei.hessEtaStepMin / std::sqrt(v);
+        if (f > hMin[k]) hMin[k] = f;
+      }
+    }
+    if (hMin[k] > op_focei.shi21hMax) hMin[k] = op_focei.shi21hMax;
+  }
+  return hMin;
+}
+
+// The finite-difference (or hessianMethod= quasi-Newton) eta Hessian into H.
+static void calcEtaHessianFd(double *eta, int id, focei_ind *fInd,
+                             rx_solving_options_ind *ind, mat &H) {
+  arma::vec gr0(op_focei.neta, fill::zeros);
+  std::copy(&fInd->lp[0], &fInd->lp[0] + op_focei.neta, &gr0[0]);
+
+  // hessianMethod= (default "sr1", trustHessianUpdate.h): a non-fd method
+  // builds this inner Hessian from consecutive Newton-step (eta, gradient)
+  // pairs instead of a fresh finite difference every call. The FIRST call
+  // for this subject still seeds from one FD pass below; every later call
+  // updates the running fInd->etaHessQN instead.
+  //
+  // Gated on innerOpt=="trust" (3) in addition to hessianMethod!=fd:
+  // calcEtaHessian() is also called from warmZm() (n1qn1's own Hessian
+  // warm-start seed, at n1qn1's STARTING eta) and from LikInner2()/the
+  // importance-sampling joint-lik path (the final-objective recompute, at
+  // whatever eta that OTHER inner optimizer converged to) -- neither of
+  // those is the repeated, same-attempt per-Newton-step loop
+  // fInd->etaHasPrevQN's reset (innerOpt1()'s trustSolveAt lambda) assumes.
+  // Without this gate, a non-trust fit's warmZm seed call would leave
+  // etaHasPrevQN=1 with a stale (eta, gradient) pair, and a LATER call at a
+  // very different (converged) eta would then feed a bogus, non-Newton-step
+  // secant pair into the quasi-Newton update -- corrupting exactly the
+  // Hessian this option was meant to make MORE accurate. Confined to trust,
+  // where every calcEtaHessian() call for a subject happens inside that
+  // same reset-per-attempt loop, this is a non-issue.
+  bool hessianQNEligible = (op_focei.hessianMethod != trustHessFd) &&
+    (op_focei.innerOpt == 3 || op_focei.innerOpt == 6);
+  if (hessianQNEligible && fInd->etaHasPrevQN) {
+    op_focei.nHessianQN.fetch_add(1, std::memory_order_relaxed);
+  }
+  arma::mat Hqn(fInd->etaHessQN, op_focei.neta, op_focei.neta, false, true);
+  arma::vec etaPrev(fInd->etaPrevQN, op_focei.neta, false, true);
+  arma::vec gradPrev(fInd->etaGradPrevQN, op_focei.neta, false, true);
+  // x is eta itself, not a copy: the finite differences perturb it in place.
+  arma::vec x(eta, op_focei.neta, false, true);
+  // Note that since the gradient includes omegaInv*etam,
+  // op_focei.omegaInv(k, l) shouldn't be added.
+  H = trustHessian(hessianQNEligible ? op_focei.hessianMethod : trustHessFd,
+                   fInd->etaHasPrevQN, Hqn, etaPrev, gradPrev, x, gr0, [&]() {
+    arma::vec hMin = etaHessStepFloor();
+    // Every leg re-solves the subject; put back what the caller's evaluation at
+    // eta left.
+    LikInner0OutputGuard _outputs(fInd, ind);
+    // optimHessType: 3 = forward, 1 = central.
+    arma::mat Hfd = shi21Hessian(getGradForOptimHess, x, gr0, id,
+                                 op_focei.optimHessType == 3 ? shi21HessForward :
+                                 (op_focei.optimHessType == 1 ? shi21HessCentral : 0),
+                                 fInd->etahh, op_focei.hessEpsInner,
+                                 op_focei.shi21maxInner, op_focei.shi21hMax,
+                                 hMin.memptr());
+    // A column whose differences solved on neither side is NA (and so is its
+    // row, once symmetrized).  It is taken as 0 and counted, as the eta
+    // gradient's is: failing here would fail the subject at an eta it cannot
+    // leave.  Here, not after trustHessian(), so a quasi-Newton seed is finite.
+    if (!Hfd.is_finite()) {
+      Hfd.elem(arma::find_nonfinite(Hfd)).zeros();
+      op_focei.nEtaFdNoSlope.fetch_add(1, std::memory_order_relaxed);
+    }
+    return Hfd;
+  });
+}
+
 bool calcEtaHessian(double *eta, int likId, int id,
                     focei_ind *fInd,
                     rx_solving_options_ind *ind,
                     mat &H, mat &H0, bool forOptimization = false,
                     FoceiInnerResult *evaluation = nullptr) {
   H.zeros();
-  int k, l;
   // This is actually -H
   // The conditional model serves two consumers that can be switched on
   // independently: the inner optimizer (innerHessian) and the objective's
@@ -4063,103 +4213,47 @@ bool calcEtaHessian(double *eta, int likId, int id,
     ((forOptimization && op_focei.conditionalHessianRequested) ||
      (!forOptimization && op_focei.conditionalDetRequested));
   if (conditional) ++op_focei.nConditionalInnerHessian;
-  if (op_focei.predHess2Offset >= 0 || conditional) {
-    FoceiInnerResult result;
-    if (!calcModelEtaHessian(eta,id,fInd,ind,H,conditional,result)) return false;
-    if (evaluation) *evaluation = std::move(result);
-  } else if (op_focei.needOptimHess) {
-    arma::vec gr0(op_focei.neta, fill::zeros);
-    std::copy(&fInd->lp[0], &fInd->lp[0] + op_focei.neta, &gr0[0]);
-
-    // hessianMethod= (default "sr1", trustHessianUpdate.h): a non-fd method
-    // builds this inner Hessian from consecutive Newton-step (eta, gradient)
-    // pairs instead of a fresh finite difference every call. The FIRST call
-    // for this subject still seeds from one FD pass below; every later call
-    // updates the running fInd->etaHessQN instead.
-    //
-    // Gated on innerOpt=="trust" (3) in addition to hessianMethod!=fd:
-    // calcEtaHessian() is also called from warmZm() (n1qn1's own Hessian
-    // warm-start seed, at n1qn1's STARTING eta) and from LikInner2()/the
-    // importance-sampling joint-lik path (the final-objective recompute, at
-    // whatever eta that OTHER inner optimizer converged to) -- neither of
-    // those is the repeated, same-attempt per-Newton-step loop
-    // fInd->etaHasPrevQN's reset (innerOpt1()'s trustSolveAt lambda) assumes.
-    // Without this gate, a non-trust fit's warmZm seed call would leave
-    // etaHasPrevQN=1 with a stale (eta, gradient) pair, and a LATER call at a
-    // very different (converged) eta would then feed a bogus, non-Newton-step
-    // secant pair into the quasi-Newton update -- corrupting exactly the
-    // Hessian this option was meant to make MORE accurate. Confined to trust,
-    // where every calcEtaHessian() call for a subject happens inside that
-    // same reset-per-attempt loop, this is a non-issue.
-    bool hessianQNEligible = (op_focei.hessianMethod != trustHessFd) &&
-      (op_focei.innerOpt == 3 || op_focei.innerOpt == 6);
-    if (hessianQNEligible && fInd->etaHasPrevQN) {
-      op_focei.nHessianQN.fetch_add(1, std::memory_order_relaxed);
+  int modelHess = calcEtaHessianModel(eta, id, fInd, ind, H, conditional, evaluation);
+  if (modelHess < 0) return false;
+  // modelHess > 0: H is already the exact model Hessian, and none of the branches
+  // below may run -- the Gauss-Newton ones ASSIGN H and would replace it.
+  if (modelHess == 0 && op_focei.needOptimHess) {
+    calcEtaHessianFd(eta, id, fInd, ind, H);
+  } else if (modelHess == 0 && !calcEtaHessianGN(fInd, ind, H)) {
+    return false;
+  }
+  // the Gauss-Newton and model Hessians cover the observations only; a FD
+  // (needOptimHess) Hessian already differentiates the penalized gradient
+  if (!op_focei.needOptimHess) penEtaHessAdd(H, id, eta, fInd);
+  if (conditional && forOptimization && innerOptTrustFamily(op_focei.innerOpt)) return H.is_finite();
+  if (!H.is_sympd()) {
+    arma::mat H2;
+    int how = nmNearPDKeepDiag(H2, H);
+    if (how > 0) {
+      H=H2;
+      // reported after the fit; this can run on any thread
+      if (how == 2) op_focei.nNearPdDiag.fetch_add(1, std::memory_order_relaxed);
     }
-    arma::mat Hqn(fInd->etaHessQN, op_focei.neta, op_focei.neta, false, true);
-    arma::vec etaPrev(fInd->etaPrevQN, op_focei.neta, false, true);
-    arma::vec gradPrev(fInd->etaGradPrevQN, op_focei.neta, false, true);
-    // x is eta itself, not a copy: the finite differences perturb it in place.
-    arma::vec x(eta, op_focei.neta, false, true);
-    // Note that since the gradient includes omegaInv*etam,
-    // op_focei.omegaInv(k, l) shouldn't be added.
-    H = trustHessian(hessianQNEligible ? op_focei.hessianMethod : trustHessFd,
-                     fInd->etaHasPrevQN, Hqn, etaPrev, gradPrev, x, gr0, [&]() {
-      // Floor the Shi (2021) step search relative to each eta's own scale.
-      // shi21's `ef` should be the noise floor of what it differences, but
-      // hessEpsInner supplies only atolSens -- the gradient comes out of a solve
-      // rtolSens governs too.  Understating ef inflates shiRC()'s ratio past `ru`,
-      // so the search keeps shrinking h until the difference is inside the noise,
-      // with only the absolute shi21hMin to stop it.  n1qn1 mostly absorbs that
-      // (this Hessian is just its warmZm seed, corrected by its own quasi-Newton
-      // updates); innerOpt="trust" re-derives it as the model Hessian every trial
-      // point and adds its log-determinant to the objective, so nothing corrects
-      // it.  See NEWS.md for the measured effect.
-      //
-      // Scale from curOmegaInv(), not op_focei.omega: it is the matrix lpInner()
-      // itself uses, so it is current at every call here and honors an OmegaScope
-      // override, whereas innerOpt() refreshes op_focei.omega only on the trust
-      // branch.  1/sqrt(omegaInv_kk) is eta_k's conditional sd given the other
-      // etas -- the right scale for a coordinate-wise perturbation, and exactly
-      // sqrt(Omega_kk) when Omega is diagonal.  The dimension check guards an
-      // Armadillo bounds throw, which is uncatchable across this OpenMP loop.
-      const arma::mat &omegaInvCur = curOmegaInv();
-      bool haveOmegaDiag =
-        (omegaInvCur.n_rows == (arma::uword)op_focei.neta &&
-         omegaInvCur.n_cols == (arma::uword)op_focei.neta);
-      arma::vec hMin(op_focei.neta);
-      for (k = op_focei.neta; k--;) {
-        hMin[k] = op_focei.shi21hMin;
-        if (haveOmegaDiag) {
-          double v = omegaInvCur(k, k);
-          if (R_finite(v) && v > 0.0) {
-            double f = op_focei.hessEtaStepMin / std::sqrt(v);
-            if (f > hMin[k]) hMin[k] = f;
-          }
-        }
-        if (hMin[k] > op_focei.shi21hMax) hMin[k] = op_focei.shi21hMax;
-      }
-      // Every leg re-solves the subject; put back what the caller's evaluation at
-      // eta left.
-      LikInner0OutputGuard _outputs(fInd, ind);
-      // optimHessType: 3 = forward, 1 = central.
-      arma::mat Hfd = shi21Hessian(getGradForOptimHess, x, gr0, id,
-                                   op_focei.optimHessType == 3 ? shi21HessForward :
-                                   (op_focei.optimHessType == 1 ? shi21HessCentral : 0),
-                                   fInd->etahh, op_focei.hessEpsInner,
-                                   op_focei.shi21maxInner, op_focei.shi21hMax,
-                                   hMin.memptr());
-      // A column whose differences solved on neither side is NA (and so is its
-      // row, once symmetrized).  It is taken as 0 and counted, as the eta
-      // gradient's is: failing here would fail the subject at an eta it cannot
-      // leave.  Here, not after trustHessian(), so a quasi-Newton seed is finite.
-      if (!Hfd.is_finite()) {
-        Hfd.elem(arma::find_nonfinite(Hfd)).zeros();
-        op_focei.nEtaFdNoSlope.fetch_add(1, std::memory_order_relaxed);
-      }
-      return Hfd;
-    });
-  } else if (op_focei.interaction) {
+  }
+  if (fInd->doChol) {
+    arma::mat Hout, Hin = H;
+    bool success = chol_sym(Hout, Hin);
+    if (!success) {
+      return false;
+    }
+    H0 = Hout;
+  } else {
+    H0=cholSE__(H, op_focei.cholSEtol);
+  }
+  H = H0.t() * H0;
+  return true;
+}
+
+// The Gauss-Newton eta Hessian into H (FOCEI with interaction, else FOCE);
+// false when it is not finite.
+static bool calcEtaHessianGN(focei_ind *fInd, rx_solving_options_ind *ind, mat &H) {
+  int k, l;
+  if (op_focei.interaction) {
     int nO = getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind);
     arma::mat a(fInd->a, nO, op_focei.neta, false, true);
     arma::mat B(fInd->B, nO, 1, false, true);
@@ -4209,31 +4303,6 @@ bool calcEtaHessian(double *eta, int likId, int id,
       }
     }
   }
-  // the Gauss-Newton and model Hessians cover the observations only; a FD
-  // (needOptimHess) Hessian already differentiates the penalized gradient
-  if (!op_focei.needOptimHess) penEtaHessAdd(H, id, eta, fInd);
-  k=0;
-  if (conditional && forOptimization && innerOptTrustFamily(op_focei.innerOpt)) return H.is_finite();
-  if (!H.is_sympd()) {
-    arma::mat H2;
-    int how = nmNearPDKeepDiag(H2, H);
-    if (how > 0) {
-      H=H2;
-      // reported after the fit; this can run on any thread
-      if (how == 2) op_focei.nNearPdDiag.fetch_add(1, std::memory_order_relaxed);
-    }
-  }
-  if (fInd->doChol) {
-    arma::mat Hout, Hin = H;
-    bool success = chol_sym(Hout, Hin);
-    if (!success) {
-      return false;
-    }
-    H0 = Hout;
-  } else {
-    H0=cholSE__(H, op_focei.cholSEtol);
-  }
-  H = H0.t() * H0;
   return true;
 }
 
@@ -10430,6 +10499,7 @@ NumericVector foceiSetup_(const RObject &obj,
   op_focei.nInnerNoGood.store(0, std::memory_order_relaxed);
   op_focei.nNearPdDiag.store(0, std::memory_order_relaxed);
   op_focei.nEtaFdNoSlope.store(0, std::memory_order_relaxed);
+  op_focei.nEtaHessFallback.store(0, std::memory_order_relaxed);
   op_focei.nInnerDropped.store(0, std::memory_order_relaxed);
   // Fallback 2 ("none") for a control list that predates/omits warm=: 0 ("save")
   // used to BE self-init because updateZm() was a no-op (#1043), so "none" is what
@@ -16837,6 +16907,7 @@ Environment foceiFitCpp_(Environment e){
       op_focei.predHess2Offset = -1;
       op_focei.conditionalHess2Offset = -1;
       op_focei.varianceHess2Offset = -1;
+      op_focei.hess2AllRows = false;
       op_focei.hess2Neq = 0;
       op_focei.hess2Nlhs = 0;
       if (model.containsElementNamed("innerHess2")) {
@@ -16846,6 +16917,7 @@ Environment foceiFitCpp_(Environment e){
           op_focei.hess2Nlhs = odeSwapNlhs(odeSlotHess2);
           op_focei.predHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2pred_1_1__");
           op_focei.varianceHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2r_1_1__");
+          op_focei.hess2AllRows = odeSwapLhsIndex(odeSlotHess2, "rx_ecAdv_") >= 0;
           if (op_focei.varianceHess2Offset >= 0) {
             op_focei.conditionalHess2Offset = op_focei.predHess2Offset;
             op_focei.predHess2Offset = -1;
@@ -17248,6 +17320,10 @@ Environment foceiFitCpp_(Environment e){
     warning(_("eta finite differences solved on neither side %d times; slope 0"),
             op_focei.nEtaFdNoSlope.load(std::memory_order_relaxed));
   }
+  if (op_focei.nEtaHessFallback.load(std::memory_order_relaxed) > 0) {
+    warning(_("exact eta Hessian not finite for %d subjects; used the finite difference"),
+            op_focei.nEtaHessFallback.load(std::memory_order_relaxed));
+  }
   // The covariance step's searches, listed by parameter: foceiCalcCov() keeps
   // them by the index of its own parameter set (the thetas, by default), which
   // fixedTrans maps once it has run
@@ -17399,6 +17475,7 @@ RObject vaeInnerSetup_(Environment e) {
   op_focei.predHess2Offset = -1;
   op_focei.conditionalHess2Offset = -1;
   op_focei.varianceHess2Offset = -1;
+  op_focei.hess2AllRows = false;
   op_focei.hess2Neq = 0;
   op_focei.hess2Nlhs = 0;
   setupAq0_(e);
