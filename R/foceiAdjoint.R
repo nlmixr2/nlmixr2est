@@ -32,7 +32,9 @@
 #' @noRd
 .foceiMethodName <- function(method) {
   .m <- suppressWarnings(as.integer(method))
-  if (length(method) == 1L && !is.null(names(method)) && nzchar(names(method))) return(names(method))
+  if (length(method) == 1L && !is.null(names(method)) && nzchar(names(method))) {
+    return(names(method))
+  }
   .tab <- tryCatch(rxode2::odeMethodToInt(NULL), error = function(e) integer(0))
   .n <- names(.tab)[match(.m, .tab)]
   if (length(.n) != 1L || is.na(.n)) as.character(.m) else .n
@@ -47,7 +49,9 @@
 #' @noRd
 .foceiAdjointDecline <- function(rxControl) {
   .m <- rxControl$method
-  if (is.null(.m)) .m <- 2L
+  if (is.null(.m)) {
+    .m <- 2L
+  }
   .nm <- .foceiMethodName(.m)
   .why <- if (!.foceiAdjointRxOk()) {
     "this rxode2 has no continuous adjoint"
@@ -64,7 +68,9 @@
 #' @return invisibly the message, or NULL when `adjointGrad` is off
 #' @noRd
 .foceiAdjointDeclineNote <- function(ui) {
-  if (!isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) return(invisible(NULL))
+  if (!isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
+    return(invisible(NULL))
+  }
   .d <- .foceiAdjointDecline(rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl()))
   .m <- sprintf("adjointGrad: %s; using the adjointGrad = FALSE gradient on '%s'", .d$why, .d$method)
   .minfo(.m)
