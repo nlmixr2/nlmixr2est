@@ -65,7 +65,7 @@
   VJP companion, K-set passes and hoisted kernels).  The gradient is that of the true
   objective to the solve's tolerance.  It takes `fast = TRUE` (unless `fast = FALSE` is given,
   which keeps the fit as `adjointGrad = FALSE`) and defaults `outerOpt` to `"nlminb"`.  An
-  rxode2 without the continuous adjoint or its companions, FOCE, AGQ, `ll()` endpoints,
+  rxode2 without the continuous adjoint or its companions, AGQ, `ll()` endpoints,
   `adjointOrder = 2L` and the models and data the adjoint declines (several endpoints, steady state, replace /
   multiply / compartment-off or `EVID = 2` records, an eta in a dosing modifier or an initial
   condition, a dosing modifier reading a structural theta, `delay()`, `linCmt()`) decline with
