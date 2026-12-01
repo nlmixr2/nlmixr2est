@@ -437,6 +437,11 @@
 
 ## Bug fixes
 
+- `rxUiDeparse()` of a `saemControl()` writes `rmcmc`, `nu`, `trace`, `nBurn`, `nEm`
+  and `nmc` with enough digits to read back the same value (a non-terminating `rmcmc`
+  such as `1/3` was cut at 15 digits), and with `nBurn = "auto"` keeps an integer or
+  named `nEm`.
+
 - A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
   stops with an error at the start.  The estimation routines solve through
   `rxSolve_()`, which does not convert an ODE model to `matExp()` form, so
