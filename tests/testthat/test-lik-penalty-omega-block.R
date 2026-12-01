@@ -67,10 +67,10 @@ test_that("a covariance-only penalty moves the emvi and vae omega covariance", {
     .c1 <- .f1$omega["eta.cl", "eta.ka"]
     expect_lt(abs(.c1 + 0.1), abs(.c0 + 0.1) - 0.05, label = .nm)
     expect_lt(abs(.c1 + 0.1), 0.03, label = .nm)
+    # the fit keeps the model's eta order, so the reported penalty reads the
+    # covariance the fit penalized
     expect_equal(colnames(.f1$omega), c("eta.ka", "eta.cl", "eta.v"), label = .nm)
-    if (.cfg$est == "emvi") {
-      expect_equal(.f1$likPenalty$population, 1e4 * (.c1 + 0.1)^2, tolerance = 1e-4, label = .nm)
-    }
+    expect_equal(.f1$likPenalty$population, 1e4 * (.c1 + 0.1)^2, tolerance = 1e-4, label = .nm)
   }
 })
 
