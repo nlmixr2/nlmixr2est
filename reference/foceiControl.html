@@ -242,6 +242,7 @@
 <span>  freezeFlatTheta <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  mceta <span class="op">=</span> <span class="op">-</span><span class="fl">2L</span>,</span>
 <span>  mcetaOpt <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  mcetaTrace <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  warm <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"calc"</span>, <span class="st">"save"</span>, <span class="st">"none"</span><span class="op">)</span>,</span>
 <span>  nAGQ <span class="op">=</span> <span class="fl">0</span>,</span>
 <span>  agqLow <span class="op">=</span> <span class="op">-</span><span class="cn">Inf</span>,</span>
@@ -1796,6 +1797,14 @@ optimum is kept (compared on the marginal objective the fit reports), so
 the objective never ends above that of `mceta = 0`.  It costs one inner
 optimization per start instead of one per subject, so it is off by
 default; `FALSE` optimizes only the best starting point.</p></dd>
+
+
+<dt id="arg-mcetatrace">mcetaTrace<a class="anchor" aria-label="anchor" href="#arg-mcetatrace"></a></dt>
+<dd><p>When `TRUE` and `mceta &gt;= 1`, each printed outer
+iteration is followed by a line summarizing the `mceta` multistart since
+the last print (starts at eta=0 and at draws, draws that won, marginal
+re-rankings) and its cumulative inner-solve time.  The same counts are
+always kept in `fit$mcetaInfo`.</p></dd>
 
 
 <dt id="arg-warm">warm<a class="anchor" aria-label="anchor" href="#arg-warm"></a></dt>

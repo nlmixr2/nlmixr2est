@@ -360,7 +360,7 @@ magqControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x59b33eb886c8>
+#> <bytecode: 0x5dc6146df730>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1246,6 +1246,9 @@ magqControl()
 #> [1] -2
 #> 
 #> $mcetaOpt
+#> [1] FALSE
+#> 
+#> $mcetaTrace
 #> [1] FALSE
 #> 
 #> $warm
