@@ -6569,29 +6569,30 @@ private:
 
   // A pooled group's diagonal (and, in the collapsed form, its off-diagonal)
   // as one tied parameter; its moment counts the subject-occasions present
-  void penOmPoolCells(const mat &G0, bool corr, penOmegaCells &cells, vec &wDiag) {
+  void penOmPoolGroup(const mat &G0, bool corr, const uvec &ix, penOmegaCells &cells, vec &wDiag) {
     const unsigned int n = G0.n_rows;
-    if (omegaPool.n_elem != n || n == 0) return;
+    std::vector<std::pair<arma::uword, arma::uword> > dg, off;
+    bool fixedG = false, offOk = corr, dOnly = true;
+    for (unsigned int a = 0; a < ix.n_elem; ++a) {
+      fixedG = fixedG || penOmFixed(ix(a), ix(a), n);
+      dOnly = dOnly && penOmDiagOnly(G0, ix(a), corr);
+      dg.emplace_back(ix(a), ix(a));
+      for (unsigned int b = a + 1; b < ix.n_elem; ++b) {
+        offOk = offOk && covstruct1(ix(b), ix(a)) != 0 && !penOmFixed(ix(b), ix(a), n);
+        off.emplace_back(ix(b), ix(a));
+      }
+    }
+    if (offOk) cells.push_back(off);
+    if (fixedG) return;
+    cells.push_back(dg);
+    if (!dOnly) return;
+    for (unsigned int a = 0; a < ix.n_elem; ++a) wDiag(ix(a)) = poolPresentCount(ix(a), ix(a));
+  }
+  void penOmPoolCells(const mat &G0, bool corr, penOmegaCells &cells, vec &wDiag) {
+    if (omegaPool.n_elem != G0.n_rows || G0.n_rows == 0) return;
     for (unsigned int g = 1; g <= omegaPool.max(); ++g) {
       uvec ix = find(omegaPool == g);
-      if (ix.n_elem < 2) continue;
-      std::vector<std::pair<arma::uword, arma::uword> > dg, off;
-      bool fixedG = false, offOk = corr, dOnly = true;
-      for (unsigned int a = 0; a < ix.n_elem; ++a) {
-        fixedG = fixedG || penOmFixed(ix(a), ix(a), n);
-        dOnly = dOnly && penOmDiagOnly(G0, ix(a), corr);
-        dg.emplace_back(ix(a), ix(a));
-        for (unsigned int b = a + 1; b < ix.n_elem; ++b) {
-          offOk = offOk && covstruct1(ix(b), ix(a)) != 0 && !penOmFixed(ix(b), ix(a), n);
-          off.emplace_back(ix(b), ix(a));
-        }
-      }
-      if (offOk) cells.push_back(off);
-      if (fixedG) continue;
-      cells.push_back(dg);
-      if (dOnly) {
-        for (unsigned int a = 0; a < ix.n_elem; ++a) wDiag(ix(a)) = poolPresentCount(ix(a), ix(a));
-      }
+      if (ix.n_elem >= 2) penOmPoolGroup(G0, corr, ix, cells, wDiag);
     }
   }
 
