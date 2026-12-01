@@ -531,8 +531,7 @@
   line (e.g. `q <- 2*exp(wtcl*log(WT/70))` or `q <- 2*exp(tcl)` next to
   `cl <- exp(tcl + eta.cl + wtcl*log(WT/70))`), including a use inside an
   `if()` block; that parameter's gradient was wrong and it now gets its own
-  sensitivity direction.  The mu-referenced regression (`muModel`) likewise
-  leaves such a parameter to the outer optimizer.
+  sensitivity direction.
 
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)

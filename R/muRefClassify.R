@@ -44,26 +44,6 @@
     )
   }
 
-  # the regression moves theta/eta/coefficient only through this mu: one used in
-  # another line too (`q <- 2*exp(wtcl*WT)`) leaves its whole group to the outer optimizer
-  .etaOcc <- .foceiEtaOccurrence(ui)
-  .sharedTh <- .foceiSharedThetas(ui)
-  .covEta <- stats::setNames(as.character(.muRefDf$eta), as.character(.muRefDf$theta))
-  .covBad <- unique(as.character(.muRefCovDf$theta[
-    .muRefCovDf$theta %in%
-      .sharedTh |
-      .muRefCovDf$covariateParameter %in% .sharedTh |
-      vapply(
-        as.character(.muRefCovDf$theta),
-        function(.th) {
-          .et <- if (.th %in% names(.covEta)) .covEta[[.th]] else NA_character_
-          !is.na(.et) && .et %in% names(.etaOcc) && .etaOcc[[.et]] != 1L
-        },
-        logical(1)
-      )
-  ]))
-  .muRefCovDf <- .muRefCovDf[!(.muRefCovDf$theta %in% .covBad), , drop = FALSE]
-
   .muCovThetas <- unique(as.character(.muRefCovDf$theta))
   .muCovCovariateParams <- unique(as.character(.muRefCovDf$covariateParameter))
 
@@ -101,12 +81,13 @@
   }
   .thetaCount <- table(as.character(.muRefDf$theta))
   .etaCount <- table(as.character(.muRefDf$eta))
+  .etaOcc <- .foceiEtaOccurrence(ui)
   .muPlainThetas <- character(0)
   .muPlainEtas <- character(0)
   for (.k in seq_len(nrow(.idRows))) {
     .th <- as.character(.idRows$theta[.k])
     .et <- as.character(.idRows$eta[.k])
-    if (.th %in% .muCovThetas || .th %in% .muCovCovariateParams || .th %in% .covBad || .th %in% .sharedTh) {
+    if (.th %in% .muCovThetas || .th %in% .muCovCovariateParams) {
       next
     }
     if (!(.th %in% .allThetas)) {
