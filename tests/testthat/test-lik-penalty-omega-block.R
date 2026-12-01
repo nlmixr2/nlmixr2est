@@ -47,15 +47,35 @@ SEXP penOffPtr() {
   .api$penOffPtr()
 }
 
-test_that("a covariance-only penalty moves the emvi omega covariance", {
+.likPenOffFit <- function(cfg, ...) {
+  suppressWarnings(nlmixr2(.likPenOmegaBlock, nlmixr2data::theo_sd, est = cfg$est, control = cfg$control, ...))
+}
+
+.likPenOffCfg <- list(
+  emvi = list(est = "emvi", control = emviControl(print = 0L)),
+  emviMeanField = list(est = "emvi", control = emviControl(print = 0L, viFamily = "meanField"))
+)
+
+test_that("a covariance-only penalty moves the omega covariance", {
   skip_on_cran()
   .pen <- list(nlmixr2LikPenaltySpec(.likPenOffPtr(), par = c(1e4, -0.1, 2, 1), name = "omegaOff"))
-  .fit <- function(...) {
-    suppressWarnings(nlmixr2(.likPenOmegaBlock, nlmixr2data::theo_sd, est = "emvi", control = list(print = 0L), ...))
+  for (.nm in names(.likPenOffCfg)) {
+    .cfg <- .likPenOffCfg[[.nm]]
+    .c0 <- .likPenOffFit(.cfg)$omega["eta.cl", "eta.ka"]
+    .f1 <- .likPenOffFit(.cfg, likPenalty = .pen)
+    .c1 <- .f1$omega["eta.cl", "eta.ka"]
+    expect_lt(abs(.c1 + 0.1), abs(.c0 + 0.1) - 0.05, label = .nm)
+    expect_lt(abs(.c1 + 0.1), 0.03, label = .nm)
+    expect_equal(colnames(.f1$omega), c("eta.ka", "eta.cl", "eta.v"), label = .nm)
+    expect_equal(.f1$likPenalty$population, 1e4 * (.c1 + 0.1)^2, tolerance = 1e-4, label = .nm)
   }
-  .f0 <- .fit()
-  .f1 <- .fit(likPenalty = .pen)
-  expect_lt(abs(.f1$omega[2, 1] + 0.1), abs(.f0$omega[2, 1] + 0.1) - 0.05)
-  expect_lt(abs(.f1$omega[2, 1] + 0.1), 0.03)
-  expect_equal(.f1$likPenalty$population, 1e4 * (.f1$omega[2, 1] + 0.1)^2, tolerance = 1e-4)
+})
+
+test_that("a penalty on an unmodeled covariance leaves it at zero", {
+  skip_on_cran()
+  .pen <- list(nlmixr2LikPenaltySpec(.likPenOffPtr(), par = c(1e4, -0.1, 3, 1), name = "omegaOff"))
+  for (.nm in names(.likPenOffCfg)) {
+    .f1 <- .likPenOffFit(.likPenOffCfg[[.nm]], likPenalty = .pen)
+    expect_equal(.f1$omega["eta.v", "eta.ka"], 0, label = .nm)
+  }
 })
