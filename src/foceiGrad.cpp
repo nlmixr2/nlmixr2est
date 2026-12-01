@@ -83,6 +83,89 @@ static inline void censScoreCoefs(const arma::ivec& censv, const arma::vec& limv
   });
 }
 
+// The eta block shared by the FOCEI kernel and its adjoint seeds: the per-observation
+// rho(f,R,y) partials (normal; censored obs overridden), the determinant coefficients
+// dff/dfr/drr and their (f,R) partials, the exact inner Hessian H, the determinant
+// Hessian Ht (eta x eta) and the inner score (zero when not requested).
+struct FoceiEtaBlock {
+  vec rf, rR, rff, rfR, rRR, dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf;
+  mat H, Ht;
+  vec innerScore;
+};
+static void foceiEtaBlock(const arma::mat& a, const arma::cube& A,
+                          const arma::mat& aR, const arma::cube& AR,
+                          const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                          const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                          const arma::vec& ehat, const arma::mat& Oi, int neta, bool innerScore_,
+                          FoceiEtaBlock &b) {
+  const int nobs = (int)a.n_rows;
+  // per-observation rho(f,R,y) partials (normal); censored obs override rf..rRR below
+  vec res = yv - fv;
+  b.rf = -res / Rv; b.rR = 0.5 * (1.0 / Rv - square(res) / square(Rv));
+  b.rff = 1.0 / Rv; b.rfR = res / square(Rv);
+  b.rRR = 0.5 * (-1.0 / square(Rv) + 2.0 * square(res) / pow(Rv, 3));
+  // determinant coefficients dff/dfr/drr (+ 3rd-order coeff partials pfff/pffR/pfRR/pRRR);
+  // normal = Gauss-Newton expected info, censored+laplace = exact censored 2nd derivative.
+  censGradCoefs(censv, limv, fv, yv, Rv, censOpt, nobs,
+                b.rf, b.rR, b.rff, b.rfR, b.rRR, b.dff, b.dfr, b.drr, b.pfff, b.pffR, b.pfRR, b.pRRR, b.pfrf);
+  const vec &rf = b.rf, &rR = b.rR, &rff = b.rff, &rfR = b.rfR, &rRR = b.rRR;
+  const vec &dff = b.dff, &dfr = b.dfr, &drr = b.drr;
+  // exact inner Hessian H (eta x eta) and determinant Ht
+  b.H = Oi; b.Ht = Oi;
+  for (int l = 0; l < neta; l++)
+    for (int m = 0; m < neta; m++) {
+      double sh = 0.0, sht = 0.0;
+      for (int o = 0; o < nobs; o++) {
+        sh += rff[o] * a(o, l) * a(o, m) + rfR[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
+          rRR[o] * aR(o, l) * aR(o, m) + rf[o] * A(o, l, m) + rR[o] * AR(o, l, m);
+        sht += dff[o] * a(o, l) * a(o, m) + dfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
+          drr[o] * aR(o, l) * aR(o, m);
+      }
+      b.H(l, m) += sh; b.Ht(l, m) += sht;
+    }
+  // Finite inner tolerances leave a nonzero score: carry the ETA response
+  // through the likelihood as well as the determinant. At the mode this vanishes.
+  // Off by request for an eta that is not an inner mode (the VAE encoder's).
+  b.innerScore.zeros(neta);
+  if (innerScore_) {
+    b.innerScore = Oi * ehat;
+    for (int l = 0; l < neta; l++)
+      for (int o = 0; o < nobs; o++)
+        b.innerScore[l] += rf[o] * a(o, l) + rR[o] * aR(o, l);
+  }
+}
+
+// dHt/d(direction s) (moving mode s=eta and explicit theta columns)
+// d(dff)/ddir_s = pfff*a(s) + pffR*aR(s); d(dfr)/ddir_s = pfrf*a(s) + pfRR*aR(s);
+// d(drr)/ddir_s = pfRR*a(s) + pRRR*aR(s)  (coeff (f,R) partials chained through dir s).
+// The f-partial of dfr is pfrf, not pffR -- they differ for the Gauss-Newton
+// determinant, where dfr is identically zero (see censGradCoefs).
+// These are indexed (o, s) only, so compute them once per s instead of inside the l/m
+// loops, which recomputed them neta^2 times per (s, o).
+static mat foceiDHt(const FoceiEtaBlock &b, const arma::mat& a, const arma::cube& A,
+                    const arma::mat& aR, const arma::cube& AR, int neta, int s) {
+  const int nobs = (int)a.n_rows;
+  vec ddff(nobs), ddfr(nobs), ddrr(nobs);
+  for (int o = 0; o < nobs; o++) {
+    ddff[o] = b.pfff[o] * a(o, s) + b.pffR[o] * aR(o, s);
+    ddfr[o] = b.pfrf[o] * a(o, s) + b.pfRR[o] * aR(o, s);
+    ddrr[o] = b.pfRR[o] * a(o, s) + b.pRRR[o] * aR(o, s);
+  }
+  mat D(neta, neta, fill::zeros);
+  for (int l = 0; l < neta; l++)
+    for (int m = 0; m < neta; m++) {
+      double v = 0.0;
+      for (int o = 0; o < nobs; o++) {
+        v += ddff[o] * a(o, l) * a(o, m) + b.dff[o] * (A(o, l, s) * a(o, m) + a(o, l) * A(o, m, s)) +
+          ddfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
+          b.dfr[o] * (A(o, l, s) * aR(o, m) + a(o, l) * AR(o, m, s) + AR(o, l, s) * a(o, m) + aR(o, l) * A(o, m, s)) +
+          ddrr[o] * aR(o, l) * aR(o, m) + b.drr[o] * (AR(o, l, s) * aR(o, m) + aR(o, l) * AR(o, m, s));
+      }
+      D(l, m) = v;
+    }
+  return D;
+}
+
 // (f,R) FOCEI per-subject outer gradient.
 // The prediction f and the variance R are independent solved quantities: a/A are the
 // prediction sensitivities, aR/AR the variance sensitivities, and a residual sigma is a
@@ -107,28 +190,15 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   // moves the DV (y'=tbs(DV,lambda)), so the residual pred sensitivity is a-dvSens
   // (dvSens=dy'/dlambda, nonzero only in the lambda column; the determinant keeps pred a).
   const bool hasDv = (dvSens.n_cols == (unsigned) ndir && dvSens.n_rows == (unsigned) nobs);
-  // per-observation rho(f,R,y) partials (normal); censored obs override rf..rRR below
-  vec res = yv - fv;
-  vec rf = -res / Rv, rR = 0.5 * (1.0 / Rv - square(res) / square(Rv));
-  vec rff = 1.0 / Rv, rfR = res / square(Rv), rRR = 0.5 * (-1.0 / square(Rv) + 2.0 * square(res) / pow(Rv, 3));
-  // determinant coefficients dff/dfr/drr (+ 3rd-order coeff partials pfff/pffR/pfRR/pRRR);
-  // normal = Gauss-Newton expected info, censored+laplace = exact censored 2nd derivative.
-  vec dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf;
-  censGradCoefs(censv, limv, fv, yv, Rv, censOpt, nobs,
-                rf, rR, rff, rfR, rRR, dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf);
-  // exact inner Hessian H (eta x eta), N (eta x dir), determinant Ht
-  mat H = Oi, Ht = Oi, N(neta, ndir, fill::zeros);
+  // rho partials, determinant coefficients, exact inner Hessian H and determinant Ht
+  FoceiEtaBlock b;
+  foceiEtaBlock(a, A, aR, AR, censv, limv, censOpt, fv, yv, Rv, ehat, Oi, neta, innerScore_, b);
+  const vec &rf = b.rf, &rR = b.rR, &rff = b.rff, &rfR = b.rfR, &rRR = b.rRR;
+  const vec &dfr = b.dfr, &drr = b.drr, &pffR = b.pffR, &pfRR = b.pfRR, &pRRR = b.pRRR;
+  const mat &H = b.H, &Ht = b.Ht;
+  // N (eta x dir)
+  mat N(neta, ndir, fill::zeros);
   for (int l = 0; l < neta; l++) {
-    for (int m = 0; m < neta; m++) {
-      double sh = 0.0, sht = 0.0;
-      for (int o = 0; o < nobs; o++) {
-        sh += rff[o] * a(o, l) * a(o, m) + rfR[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-          rRR[o] * aR(o, l) * aR(o, m) + rf[o] * A(o, l, m) + rR[o] * AR(o, l, m);
-        sht += dff[o] * a(o, l) * a(o, m) + dfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-          drr[o] * aR(o, l) * aR(o, m);
-      }
-      H(l, m) += sh; Ht(l, m) += sht;
-    }
     for (int d = 0; d < ndir; d++) {
       double s = 0.0;
       for (int o = 0; o < nobs; o++) {
@@ -149,36 +219,9 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
         s += rfR[o] * a(o, l) * Rsig(o, c) + rRR[o] * aR(o, l) * Rsig(o, c) + rR[o] * RsigDir(o, l, c);
       Nsg(l, k) = s;
     }
-  // dHt/d(direction s) (moving mode s=eta and explicit theta columns)
-  // d(dff)/ddir_s = pfff*a(s) + pffR*aR(s); d(dfr)/ddir_s = pfrf*a(s) + pfRR*aR(s);
-  // d(drr)/ddir_s = pfRR*a(s) + pRRR*aR(s)  (coeff (f,R) partials chained through dir s).
-  // The f-partial of dfr is pfrf, not pffR -- they differ for the Gauss-Newton
-  // determinant, where dfr is identically zero (see censGradCoefs).
-  // These are indexed (o, s) only, so compute them once per s instead of inside the l/m
-  // loops, which recomputed them neta^2 times per (s, o).  The sum over o is untouched, so
-  // the result is bit-identical.
+  // dHt/d(direction s) for every direction
   std::vector<mat> dHtD(ndir);
-  vec ddff(nobs), ddfr(nobs), ddrr(nobs);
-  for (int s = 0; s < ndir; s++) {
-    for (int o = 0; o < nobs; o++) {
-      ddff[o] = pfff[o] * a(o, s) + pffR[o] * aR(o, s);
-      ddfr[o] = pfrf[o] * a(o, s) + pfRR[o] * aR(o, s);
-      ddrr[o] = pfRR[o] * a(o, s) + pRRR[o] * aR(o, s);
-    }
-    mat D(neta, neta, fill::zeros);
-    for (int l = 0; l < neta; l++)
-      for (int m = 0; m < neta; m++) {
-        double v = 0.0;
-        for (int o = 0; o < nobs; o++) {
-          v += ddff[o] * a(o, l) * a(o, m) + dff[o] * (A(o, l, s) * a(o, m) + a(o, l) * A(o, m, s)) +
-            ddfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-            dfr[o] * (A(o, l, s) * aR(o, m) + a(o, l) * AR(o, m, s) + AR(o, l, s) * a(o, m) + aR(o, l) * A(o, m, s)) +
-            ddrr[o] * aR(o, l) * aR(o, m) + drr[o] * (AR(o, l, s) * aR(o, m) + aR(o, l) * AR(o, m, s));
-        }
-        D(l, m) = v;
-      }
-    dHtD[s] = D;
-  }
+  for (int s = 0; s < ndir; s++) dHtD[s] = foceiDHt(b, a, A, aR, AR, neta, s);
   // dHt/dsigma_k (df/dsigma=0)
   // sigma moves R only: d(dff)/dsig = pffR*Rsig, d(dfr)/dsig = pfRR*Rsig,
   // d(drr)/dsig = pRRR*Rsig; aR moves via RsigDir, a is fixed.  As in dHtD these are
@@ -212,16 +255,7 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   };
   mat etaP(neta, np, fill::zeros);
   for (int pp = 0; pp < np; pp++) etaP.col(pp) = -HiM * Mcol(pp);
-  // Finite inner tolerances leave a nonzero score: carry the ETA response
-  // through the likelihood as well as the determinant. At the mode this vanishes.
-  // Off by request for an eta that is not an inner mode (the VAE encoder's).
-  vec innerScore(neta, fill::zeros);
-  if (innerScore_) {
-    innerScore = Oi * ehat;
-    for (int l = 0; l < neta; l++)
-      for (int o = 0; o < nobs; o++)
-        innerScore[l] += rf[o] * a(o, l) + rR[o] * aR(o, l);
-  }
+  const vec &innerScore = b.innerScore;
   vec g(np, fill::zeros);
   for (int pp = 0; pp < np; pp++) {
     mat dHtStar; double dPhi;
@@ -242,6 +276,79 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
     g[pp] = 2.0 * (dPhi + dot(innerScore, etaP.col(pp))) + trace(Hti * dHtStar);
   }
   g_out = g; etaP_out = etaP;
+}
+
+// Seeds of a structural-theta direction d from the eta block, for the seeded adjoint
+// (#1496): with the determinant weight W = Ht^-1 and the multiplier v,
+//   g_d = sum_o [ca a + caR aR + sum_l (cA A(.,l,.) + cAR AR(.,l,.))](o, d)
+// is d(2 Phi)/dd - v' N_d + sum W % dHt_d, the eta-hat response included, so an adjoint
+// sweep seeded on (f, R, df/deta, dR/deta) gives g_d.  Reads only the eta block (the first
+// neta columns); no DV transform.
+void foceiSeedsFR_(const arma::mat& a, const arma::cube& A,
+                   const arma::mat& aR, const arma::cube& AR,
+                   const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                   const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                   const arma::vec& ehat, const arma::mat& Oi, int neta, bool innerScore_,
+                   arma::vec& ca, arma::vec& caR, arma::mat& cA, arma::mat& cAR,
+                   arma::vec* vOut) {
+  const int nobs = (int)a.n_rows;
+  FoceiEtaBlock b;
+  foceiEtaBlock(a, A, aR, AR, censv, limv, censOpt, fv, yv, Rv, ehat, Oi, neta, innerScore_, b);
+  mat HiM = inv(b.H), W = inv(b.Ht);
+  // u_l = 2 innerScore_l + tr(Ht^-1 dHtD[l]) over the eta directions (as in the kernel)
+  vec u = 2.0 * b.innerScore;
+  for (int s = 0; s < neta; s++) u[s] += arma::accu(W % foceiDHt(b, a, A, aR, AR, neta, s));
+  vec v = HiM * u;   // the Lagrange multiplier w (in -2LL units)
+  if (vOut != nullptr) *vOut = v;
+  const vec &rf = b.rf, &rR = b.rR, &rff = b.rff, &rfR = b.rfR, &rRR = b.rRR;
+  const vec &dff = b.dff, &dfr = b.dfr, &drr = b.drr;
+  const vec &pfff = b.pfff, &pffR = b.pffR, &pfRR = b.pfRR, &pRRR = b.pRRR, &pfrf = b.pfrf;
+  ca.zeros(nobs); caR.zeros(nobs); cA.zeros(nobs, neta); cAR.zeros(nobs, neta);
+  for (int o = 0; o < nobs; o++) {
+    vec ao(neta), aRo(neta);
+    for (int l = 0; l < neta; l++) { ao[l] = a(o, l); aRo[l] = aR(o, l); }
+    vec Ta = W * ao, TaR = W * aRo;
+    double qaa = dot(ao, Ta), qaR = 2.0 * dot(ao, TaR), qRR = dot(aRo, TaR);
+    double va = 0.0, vaR = 0.0;
+    for (int l = 0; l < neta; l++) {
+      va += v[l] * (rff[o] * ao[l] + rfR[o] * aRo[l]);
+      vaR += v[l] * (rfR[o] * ao[l] + rRR[o] * aRo[l]);
+      cA(o, l) = -v[l] * rf[o] + 2.0 * dff[o] * Ta[l] + 2.0 * dfr[o] * TaR[l];
+      cAR(o, l) = -v[l] * rR[o] + 2.0 * dfr[o] * Ta[l] + 2.0 * drr[o] * TaR[l];
+    }
+    ca[o] = 2.0 * rf[o] - va + pfff[o] * qaa + pfrf[o] * qaR + pfRR[o] * qRR;
+    caR[o] = 2.0 * rR[o] - vaR + pffR[o] * qaa + pfRR[o] * qaR + pRRR[o] * qRR;
+  }
+}
+
+// Test wrapper: the kernel's gradient for one structural-theta direction (the last
+// column of a/aR/A/AR, index neta) against the same gradient assembled from
+// foceiSeedsFR_'s seeds, censored observations included (censv/limv, censOpt).
+// Returns c(kernel, seeded, v), v the Lagrange multiplier.
+// [[Rcpp::export]]
+arma::vec foceiSeedsCheck_(const arma::mat& a, const arma::cube& A,
+                           const arma::mat& aR, const arma::cube& AR,
+                           const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                           const arma::vec& ehat, const arma::mat& Oi, int neta,
+                           const arma::ivec& censv, const arma::vec& limv, int censOpt) {
+  const int nobs = (int)a.n_rows;
+  arma::mat Rsig(nobs, 0), dvSens;
+  arma::cube RsigDir(nobs, a.n_cols, 0), dOiEst(neta, neta, 0);
+  arma::vec tr28, g; arma::mat etaP;
+  arma::ivec dirTh(1); dirTh[0] = neta + 1;
+  arma::ivec sigCol;
+  foceiGradSubjectFR_(a, A, aR, AR, Rsig, RsigDir, dvSens, censv, limv, censOpt, fv, yv, Rv, ehat, Oi,
+                      dOiEst, tr28, neta, 1, 0, 0, dirTh, sigCol, g, etaP, true);
+  arma::vec ca, caR, v; arma::mat cA, cAR;
+  foceiSeedsFR_(a, A, aR, AR, censv, limv, censOpt, fv, yv, Rv, ehat, Oi, neta, true, ca, caR, cA, cAR, &v);
+  double gs = 0.0;   // the sweep's quadrature for direction neta
+  for (int o = 0; o < nobs; o++) {
+    gs += ca[o] * a(o, neta) + caR[o] * aR(o, neta);
+    for (int l = 0; l < neta; l++) gs += cA(o, l) * A(o, l, neta) + cAR(o, l) * AR(o, l, neta);
+  }
+  arma::vec out(2 + neta); out[0] = g[0]; out[1] = gs;
+  for (int l = 0; l < neta; l++) out[2 + l] = v[l];
+  return out;
 }
 
 // (f,R) FOCE per-subject outer gradient.  The

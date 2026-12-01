@@ -60,6 +60,9 @@ struct OdeModelReg {
   // event-sensitivity shape (see OdeSwapEsBatch); esActive == 0 for a model
   // with no jump sensitivities, e.g. rxPred
   int esActive = 0;   // does this model carry event ("jump") sensitivities?
+  // discrete-adjoint layout (rxode2AdjLayout) of an adjoint-expanded model (#1496)
+  bool hasAdj = false;
+  int adjLay[NM_ADJ_LAY_N];
   bool loaded = false;
 };
 
@@ -193,7 +196,20 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   List mv = rxode2::rxModelVars_(RObject(obj));
   rxUpdateFuns(as<SEXP>(mv["trans"]), fns);
   _odeReg[slot].fns = fns;
+  for (int i = 0; i < NM_ADJ_LAY_N; ++i) _odeReg[slot].adjLay[i] = -1;
+  _odeReg[slot].hasAdj = nmAdjLayout != NULL && nmAdjLayout(mv, 0, _odeReg[slot].adjLay) == 0;
   return true;
+}
+
+OdeSwapAdjScope::OdeSwapAdjScope(int slot, rx_solving_options *op) : op_(op), on_(false) {
+  if (!odeSlotOk(slot) || !_odeReg[slot].hasAdj || nmAdjLayoutSwap == NULL || op == NULL) return;
+  for (int i = 0; i < NM_ADJ_LAY_N; ++i) lay_[i] = _odeReg[slot].adjLay[i];
+  lay_[NM_ADJ_LAY_METHOD] = op->stiff;   // keep the fit's (adjoint) method
+  nmAdjLayoutSwap(op, lay_);
+  on_ = true;
+}
+OdeSwapAdjScope::~OdeSwapAdjScope() {
+  if (on_) nmAdjLayoutSwap(op_, lay_);
 }
 
 bool odeSwapHasEs(int slot) {

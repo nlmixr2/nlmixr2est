@@ -168,3 +168,83 @@
   .minfo(.m)
   invisible(.m)
 }
+
+#' Put the base ODE method back after a seeded-adjoint fit (#1496)
+#'
+#' The table, residual and prediction solves use models without the adjoint expansion and
+#' the base method the user gave; the fit swapped it for its reversible variant
+#' (`adjBaseMethod` holds it) after the models were built.
+#' @param control the fit's control
+#' @param env fit environment
+#' @param ret fit result environment
+#' @param ui the fit's ui, whose own control is restored as well
+#' @return the control with the base method restored
+#' @noRd
+.foceiAdjointRestore <- function(control, env, ret, ui = NULL) {
+  .foceiAdjointErrNeq(0L)
+  .base <- NULL
+  .uiCtl <- if (is.null(ui)) NULL else tryCatch(ui$control, error = function(e) NULL)
+  for (.c in list(control, if (is.environment(env)) env$control, if (is.environment(ret)) ret$control, .uiCtl)) {
+    if (!is.null(.c$adjBaseMethod)) .base <- .c$adjBaseMethod
+  }
+  if (is.null(.base)) return(control)
+  # the ui's own control too: later solves and refits from fit$ui use the base method
+  if (!is.null(ui)) {
+    try({
+      .rc <- rxode2::rxGetControl(ui, "rxControl", NULL)
+      if (!is.null(.rc)) {
+        .rc$method <- .base
+        rxode2::rxAssignControlValue(ui, "rxControl", .rc)
+      }
+      rxode2::rxAssignControlValue(ui, "adjBaseMethod", NULL)
+    }, silent = TRUE)
+  }
+  .fix <- function(.c) {
+    if (!is.null(.c) && !is.null(.c$rxControl)) {
+      .c$rxControl$method <- .base
+      .c$adjBaseMethod <- NULL
+    }
+    .c
+  }
+  .fixIn <- function(.e, .n) if (is.environment(.e) && !is.null(.e[[.n]])) assign(.n, .fix(.e[[.n]]), envir = .e)
+  .fixIn(env, "control")
+  .fixIn(env, "foceiControl0")
+  .fixIn(ret, "control")
+  .fix(control)
+}
+
+#' States the adaptive step control covers in an adjoint fit (#1496)
+#'
+#' The longest block of states the inner model and the adjoint base both lead with (x,
+#' then S_eta in the same order), so S_eta's truncation error is controlled too; at least
+#' the model states.
+#' @param inner inner model
+#' @param adj the outer model's adjoint layout (`base`, `nBase`)
+#' @param nx number of model ODE states
+#' @return integer
+#' @noRd
+.foceiAdjointErrStates <- function(inner, adj, nx) {
+  .st <- tryCatch(rxode2::rxModelVars(inner)$state, error = function(e) character(0))
+  .st <- sub("^rx__sens_(.+)_BY_(ETA_[0-9]+_)__$", "rx_as_\\1_\\2", .st)
+  .b <- as.character(adj$base)
+  .n <- min(length(.st), length(.b))
+  .k <- if (.n == 0L) 0L else {
+    .eq <- .st[seq_len(.n)] == .b[seq_len(.n)]
+    if (all(.eq)) .n else which(!.eq)[1] - 1L
+  }
+  # the longest block both lead with; at least the model states
+  as.integer(max(.k, nx))
+}
+
+#' Explicit-RK step-size control on the leading states only (#1496)
+#'
+#' Sets the states rxode2's adaptive `s` methods use for step-size control in the next
+#' solve setup; `0` restores all states.  A no-op for an rxode2 without it.
+#' @param n number of leading states the error norm covers
+#' @return invisibly `NULL`
+#' @noRd
+.foceiAdjointErrNeq <- function(n) {
+  .f <- .nmRxFun(".rxSetErrNeq")
+  if (!is.null(.f)) .f(as.integer(n))
+  invisible(NULL)
+}
