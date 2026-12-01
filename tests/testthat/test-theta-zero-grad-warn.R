@@ -35,6 +35,40 @@ test_that("a bounded transform leaves gradient rows of parHistData alone", {
   expect_identical(.backTransformParHist(.ph[1:2, ], .tr)$twt, c(0, 10 * plogis(0.5)))
 })
 
+test_that("Back-Transformed parHist rows get the model's own back-transform", {
+  .ph <- data.frame(iter = 1L, type = c("Unscaled", "Back-Transformed"), tcl = c(1, 1), tf = c(0.5, 0.5), tz = 2)
+  .tr <- list(
+    list(name = "tcl", internalName = "rxBoundedTr.tcl"),
+    list(name = "tf", internalName = "rxBoundedTr.tf"),
+    list(name = "tz", internalName = "rxBoundedTr.tz")
+  )
+  .ui <- list(iniDf = data.frame(name = c("tcl", "tf", "tz"), ntheta = 1:3))
+  .xf <- list(
+    logNthetas = 1L,
+    logitNthetas = 2L,
+    logitNthetasLow = 0,
+    logitNthetasHi = 2,
+    probitNthetas = integer(0),
+    probitNthetasLow = numeric(0),
+    probitNthetasHi = numeric(0)
+  )
+  .ret <- .backTransformParHistModel(.ph, .tr, .ui, .xf)
+  expect_equal(.ret$tcl, c(1, exp(1)))
+  expect_equal(.ret$tf, c(0.5, 2 * plogis(0.5)))
+  expect_equal(.ret$tz, c(2, 2))
+})
+
+test_that("a theta runInfo already reports as unused is not named again", {
+  .fit <- list(
+    control = list(),
+    ui = list(iniDf = data.frame(name = c("ta", "tb"), ntheta = 1:2, fix = FALSE)),
+    parHistData = data.frame(iter = 1L, type = "Forward Sensitivity", ta = 0, tb = 0),
+    runInfo = "'ta' does not affect the objective function"
+  )
+  expect_warning(.z <- .thetaZeroGradWarn(.fit), "^zero final gradient: \"tb\"$")
+  expect_identical(.z, "tb")
+})
+
 test_that("zeroGradWarn turns the check off", {
   expect_true(.thetaZeroGradWarnOn(list(control = list())))
   expect_false(.thetaZeroGradWarnOn(list(control = list(zeroGradWarn = FALSE))))

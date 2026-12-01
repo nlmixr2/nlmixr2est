@@ -36,8 +36,8 @@
 #'
 #' The objective is then flat in that theta at the estimate, so the optimizer
 #' did not determine it (#1505).  Only fits whose outer optimizer recorded a
-#' gradient are checked.  Thetas the pre-fit check already reported as not
-#' reaching the objective are left out.
+#' gradient are checked.  Thetas `$runInfo` already reports as not reaching
+#' the objective are left out.
 #' @param fit the finalized fit
 #' @return the names of the thetas with a zero gradient, invisibly
 #' @noRd
@@ -52,11 +52,8 @@
   .thetas <- .iniDf$name[!is.na(.iniDf$ntheta) & !.iniDf$fix]
   .zero <- .thetaZeroGrad(tryCatch(fit$parHistData, error = function(e) NULL), .thetas)
   if (length(.zero) > 0L) {
-    .unused <- tryCatch(
-      .unusedEstimatedParams(rxode2::rxUiDecompress(fit$ui), fit$control),
-      error = function(e) character(0)
-    )
-    .zero <- setdiff(.zero, .unused)
+    .runInfo <- tryCatch(fit$runInfo, error = function(e) character(0))
+    .zero <- .zero[!(paste0("'", .zero, "' does not affect the objective function") %in% .runInfo)]
   }
   if (length(.zero) > 0L) {
     warning(.runInfoNameMsg("zero final gradient: ", paste0("\"", .zero, "\"")), call. = FALSE)
