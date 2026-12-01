@@ -97,15 +97,17 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
   const arma::vec xRaw = x;
   proj(x);
   const bool projected = arma::any(x != xRaw);
-  // nothing to do when the penalty does not depend on the free parameters
-  // checked off the bound too: a penalty can be flat exactly at it
-  arma::vec g0 = penGrad(xRaw);
-  if (!g0.is_finite() || arma::all(g0 == 0.0)) g0 = penGrad(x);
-  if (hasStart && (!g0.is_finite() || arma::all(g0 == 0.0))) {
-    arma::vec gs0 = penGrad(xs);
-    if (gs0.is_finite()) g0 = gs0;
+  // nothing to do when the penalty does not depend on the free parameters;
+  // probed off the bound too, since a penalty can be flat exactly at it
+  auto flat = [&](const arma::vec &g) { return !g.is_finite() || arma::all(g == 0.0); };
+  arma::vec g0 = penGrad(x);
+  if (flat(g0)) {
+    arma::vec xi = x, hi = steps(x);
+    for (arma::uword a = 0; a < nf; ++a) if (lb(a)) xi(a) = std::max(xi(a), 10.0 * hi(a));
+    g0 = penGrad(xi);
   }
-  if (!g0.is_finite() || arma::all(g0 == 0.0)) return false;
+  if (hasStart && flat(g0)) g0 = penGrad(xs);
+  if (flat(g0)) return false;
   auto grad = [&](const arma::vec &xx) {
     arma::mat G = build(xx);
     arma::mat Gi = arma::inv_sympd(G);
@@ -128,9 +130,20 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
     for (int it = 0; it < 50; ++it) {
       arma::vec g = grad(xd);
       if (!g.is_finite()) break;
+      arma::vec hx = steps(xd);
+      // within a step of the bound and pushed toward it: move onto it
+      for (arma::uword a = 0; a < nf; ++a) {
+        if (!(lb(a) && xd(a) > 0.0 && xd(a) <= 10.0 * hx(a) && g(a) > 0.0)) continue;
+        arma::vec xt = xd;
+        xt(a) = 0.0;
+        const double ft = obj(xt);
+        if (R_FINITE(ft) && ft <= fcur) { xd = xt; fcur = ft; mv = true; }
+      }
+      g = grad(xd);
+      if (!g.is_finite()) break;
+      hx = steps(xd);
       arma::mat H(nf, nf);
       bool hOk = true;
-      const arma::vec hx = steps(xd);
       for (arma::uword a = 0; a < nf; ++a) {
         double h = 10.0 * hx(a);
         arma::vec xp = xd, xm = xd;
@@ -143,11 +156,10 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
           H.col(a) = (grad(xp) - grad(xm)) / (2.0 * h);
         }
       }
-      // a parameter held at (or within a step of) its bound by the gradient
-      // stays out of the step
+      // a parameter held at its bound by the gradient stays out of the step
       arma::vec gs = g;
       for (arma::uword a = 0; a < nf; ++a) {
-        if (lb(a) && xd(a) <= 10.0 * hx(a) && g(a) > 0.0) {
+        if (lb(a) && xd(a) <= 0.0 && g(a) > 0.0) {
           gs(a) = 0.0;
           if (hOk) { H.row(a).zeros(); H.col(a).zeros(); H(a, a) = 1.0; }
         }
