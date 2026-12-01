@@ -562,17 +562,18 @@ void nlmSolveFid(double *retD, int nobs, arma::vec &theta, int id) {
   // effects).  Guarded so nlm is bit-identical when nothing is registered.
   const int _hasContrib = nlmixrHasLikContrib();
   if (_hasContrib) nlmixrLikContribBeginSubj(id, 0, nobs, NULL);
+  LhsWalk lhsWalk;
   for (int j = 0; j < getIndNallTimes(ind); ++j) {
     setIndIdx(ind, j);
     kk = getIndIx(ind, j);
     curT = getTime(kk, ind);
     double *lhs = getIndLhs(ind);
     if (isDose(getIndEvid(ind, kk))) {
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       rxPred.calc_lhs(id, curT, getOpIndSolve(op, ind, j), lhs);
       continue;
     } else if (getIndEvid(ind, kk) == 0) {
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       rxPred.calc_lhs(id, curT, getOpIndSolve(op, ind, j), lhs);
       int po = nlmOp.predOffset; // rx_pred_ index (intermediates may precede it)
       if (ISNA(lhs[po])) {
@@ -717,17 +718,18 @@ arma::mat nlmSolveGradId(arma::vec &theta, int id) {
   // starts from a reset subject, as rxode2's own output pass and getPopR() do,
   // so the carry advances once per record from its start.
   iniSubjectE(id, 1, ind, op, rx, rxInner.update_inis);
+  LhsWalk lhsWalk;
   for (int j = 0; j < getIndNallTimes(ind); ++j) {
     setIndIdx(ind, j);
     kk = getIndIx(ind, j);
     curT = getTime(kk, ind);
     double *lhs = getIndLhs(ind);
     if (isDose(getIndEvid(ind, kk))) {
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       rxInner.calc_lhs(id, curT, getOpIndSolve(op, ind, j), lhs);
       continue;
     } else if (getIndEvid(ind, kk) == 0) {
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       rxInner.calc_lhs(id, curT, getOpIndSolve(op, ind, j), lhs);
       // read before the loop below shadows kk
       NlmCensObs censObs = nlmCensObs(ind, kk, nlmOp.gradNuOffset);

@@ -42,16 +42,45 @@ long tablePoolSolveN();
 extern rx_solve *rx;
 
 #include "rxode2Optional.h"
+#include <rxode2EventTranslate.h>
 
-// A model reads `newind` as 1 at a subject's first record and 2 after it.
-// rxode2's own walk over the records for the fit's table (rxode2_df.cpp,
-// addDosing = FALSE) leaves it at 1 until it has passed a record other than an
-// EVID 9 one.  Every lhs walk here calls this
-// before a record's calc_lhs, with the record's index j, so a walk that skips
-// some records gives each the value rxode2's output would.  An rxode2 without
-// setIndNewind() leaves the walks' newind as it was (the NULL check goes with
-// test-dependency-workarounds.R's slot-104 block).
-static inline void lhsWalkNewind(rx_solving_options_ind *ind, int j) {
+// rxode2's handleTlast(), bound at load (iniRxode2Optional() in inner.cpp)
+extern "C" {
+  typedef void (*nmHandleTlast_t)(double *time, rx_solving_options_ind *ind);
+  extern nmHandleTlast_t nmHandleTlast;
+}
+
+// One subject's post-solve calc_lhs walk: `next` is the first record whose
+// dose has not been replayed yet.  Declare one per walk.
+struct LhsWalk {
+  int next = 0;
+};
+
+// Every lhs walk here calls this before a record's calc_lhs, with the
+// record's index j, so the record sees what rxode2's own output walk
+// (rxode2_df.cpp) would show it:
+//
+// - newind: 1 at a subject's first record and 2 after it, left at 1 until a
+//   record other than an EVID 9 one has passed.  An rxode2 without
+//   setIndNewind() leaves it as it was (the NULL check goes with
+//   test-dependency-workarounds.R's slot-104 block).
+// - tlast/dosenum: iniSubjectE() clears them, so every dose up to j is replayed
+//   through handleTlast(), even in a walk that skips dose records; otherwise
+//   tad(), tlast() and dosenum() read NA (#1626).
+static inline void lhsWalkRecord(rx_solving_options_ind *ind, int j, LhsWalk &w) {
+  if (nmHandleTlast != NULL && w.next <= j) {
+    for (int i = w.next; i <= j; ++i) {
+      int kk = getIndIx(ind, i);
+      int evid = getIndEvid(ind, kk);
+      if (!isDose(evid)) continue;
+      setIndIdx(ind, i);
+      getWh(evid, &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
+      double t = getTime(kk, ind);
+      nmHandleTlast(&t, ind);
+    }
+    setIndIdx(ind, j);
+    w.next = j + 1;
+  }
   if (nmSetIndNewind == NULL) return;
   int newind = 1;
   for (int i = 0; i < j; ++i) {

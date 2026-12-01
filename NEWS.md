@@ -525,6 +525,11 @@
 
 ### Estimation
 
+- `tad()`, `tlast()` and `dosenum()` no longer read `NA` at every
+  observation during estimation: the estimators' walk over a subject's
+  records now replays its doses as `rxSolve()` does, so FOCEi no longer
+  returns the penalty objective for such a model (#1626).
+
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of
