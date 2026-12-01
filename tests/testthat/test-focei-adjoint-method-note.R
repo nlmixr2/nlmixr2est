@@ -1,4 +1,4 @@
-# adjointGrad = TRUE names the solve method it cannot run an adjoint on, once (#1496, R4 #4)
+# adjointGrad = TRUE names the solve method the fit keeps, once (#1496)
 nmTest({
   .mod <- function() {
     ini({
@@ -13,17 +13,10 @@ nmTest({
     })
   }
 
-  test_that("the s-method mapping: base methods take their s variant, s methods themselves", {
-    .s <- function(m) utils::getFromNamespace(".foceiAdjointSMethod", "nlmixr2est")(rxode2::odeMethodToInt(m))
+  test_that("the method's name is read from odeMethodToInt()", {
     .code <- function(m) as.integer(rxode2::odeMethodToInt(m))
-    expect_equal(.s("dop853"), .code("dop853s"))
-    expect_equal(.s("dop853s"), .code("dop853s"))
-    expect_equal(.s("rk4"), .code("rk4s"))
-    expect_equal(.s("liblsoda"), .code("dop853s"))
-    expect_equal(.s("lsoda"), .code("dop853s"))
-    expect_true(is.na(.s("cvode")))
-    expect_true(is.na(utils::getFromNamespace(".foceiAdjointSMethod", "nlmixr2est")(NA)))
     expect_equal(utils::getFromNamespace(".foceiMethodName", "nlmixr2est")(.code("dop853s")), "dop853s")
+    expect_equal(utils::getFromNamespace(".foceiMethodName", "nlmixr2est")(.code("liblsoda")), "liblsoda")
   })
 
   test_that("adjointGrad on method = 'lsoda' declines with one message that names the method", {
@@ -44,12 +37,6 @@ nmTest({
     m <- grep("adjointGrad:", r$msg, fixed = TRUE, value = TRUE)
     expect_length(m, 1L)
     expect_true(grepl("on 'lsoda'", m, fixed = TRUE))
-    # a method without an s variant says so (needs an rxode2 that has the seeded adjoint)
-    if (utils::getFromNamespace(".foceiAdjointRxOk", "nlmixr2est")()) {
-      m <- grep("adjointGrad:", .fit("cvode")$msg, fixed = TRUE, value = TRUE)
-      expect_length(m, 1L)
-      expect_true(grepl("method 'cvode' has no seeded discrete adjoint", m, fixed = TRUE))
-    }
   })
 
   test_that("adjointOrder = 2 on FOCE: still one message, on the method given", {

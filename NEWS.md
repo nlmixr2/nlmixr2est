@@ -47,15 +47,15 @@
 
 ## New features
 
-- `foceiControl(adjointGrad = , adjointOrder = )`: options to ask for an exact
-  seeded discrete-adjoint gradient (first- or second-order route).  Default
-  `FALSE` / `1L`.  `adjointGrad = TRUE` says once why no adjoint route runs (an
-  rxode2 without the seeded adjoint, a method without an `"s"` variant, or no
-  route in this build) and keeps the gradient `FALSE` takes.  The pointer
-  slots 114-128 of rxode2's table are matched by name (the slot number is only
-  the expected position), so the merge order of the rxode2 changes does not
-  matter and an rxode2 without them is unaffected.
-
+- `foceiControl(adjointGrad = , adjointOrder = , adjointBackward = )`: options to
+  ask for the adjoint gradient of the ODE solve (first- or second-order route;
+  rxode2's continuous adjoint reverses the method the fit solves with, either by
+  `"retrace"` (default) or the `"generic"` walk).  Default `FALSE` / `1L` /
+  `"retrace"`.  `adjointGrad = TRUE` says once why no adjoint route runs (an
+  rxode2 without the seeded adjoint, or no route in this build) and keeps the
+  gradient `FALSE` takes.  The pointer slots of rxode2's table are matched by
+  name (the slot number is only the expected position), so the merge order of
+  the rxode2 changes does not matter and an rxode2 without them is unaffected.
 - `est = "its"` (`itsControl()`) adds the iterative two-stage method: each
   iteration takes every subject's MAP etas and conditional covariance from
   the FOCEi inner problem, then updates the mu-referenced thetas and Omega in
