@@ -6585,8 +6585,8 @@ private:
     if (fixedG) return;
     vec cnt(ix.n_elem);
     for (unsigned int a = 0; a < ix.n_elem; ++a) cnt(a) = poolPresentCount(ix(a), ix(a));
-    // no occasion present anywhere, or no moment: nothing to estimate
-    if ((dOnly && accu(cnt) <= 0.0) || all(_penMoment(ix) <= 0.0)) return;
+    // no occasion present anywhere: nothing to estimate
+    if (dOnly && accu(cnt) <= 0.0) return;
     cells.push_back(dg);
     nonneg.push_back(0);
     if (!dOnly) return;
