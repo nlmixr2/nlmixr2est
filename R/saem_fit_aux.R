@@ -156,24 +156,47 @@
   g
 }
 
+#' Role of each residual parameter in the saem kernel's error model
+#'
+#' Classified by error type, as `.saemGetIniDf[ABC]ResName()` assign them to
+#' `ares`/`bres`/`cres` (#1632).
+#'
+#' @param err `iniDf$err` of the residual parameters
+#' @return 1 for the additive SD `a`, 2 for the proportional/power SD `b`, 3 for
+#'   the `pow()` exponent, `NA` for anything else (transform parameters such as a
+#'   `boxCox()`/`yeoJohnson()` lambda, `ar()` correlations)
+#' @noRd
+.saemResParType <- function(err) {
+  .t <- rep(NA_integer_, length(err))
+  .t[err %in% c("add", "norm", "dnorm", "lnorm", "dlnorm", "logn", "dlogn", "probitNorm", "logitNorm")] <- 1L
+  .t[err %in% c("prop", "propT", "propF", "pow", "powT", "powF")] <- 2L
+  .t[err %in% c("pow2", "powF2", "powT2")] <- 3L
+  .t
+}
+
 #' Derivative of the residual variance in one residual parameter
 #'
 #' `V = g^2`; combined1 has `g = w*(a + b*fac)`, combined2
-#' `g = w*sqrt(a^2 + b^2*fac^2)`, with `fac` the prediction factor `.saemResidSd()`
-#' uses.
+#' `g = w*sqrt(a^2 + b^2*fac^2)`, with `fac = base^c` the prediction factor
+#' `.saemResidSd()` uses.
 #'
-#' @param type 1 for the additive SD `a`, 2 for the proportional SD `b`
+#' @param type 1 for the additive SD `a`, 2 for the proportional SD `b`, 3 for
+#'   the `pow()` exponent `c`
 #' @param g residual SD from `.saemResidSd()`
 #' @param fac prediction factor (`|f|^cres`, as `.saemPropFactor()` gives it)
 #' @param ares,bres,w,addProp per-observation residual parameters and weights
-#' @return `dV/da` or `dV/db` per observation
+#' @param logBase `log()` of the prediction factor's base (`log|f|`), used by type 3
+#' @return `dV/da`, `dV/db` or `dV/dc` per observation
 #' @noRd
-.saemResidVarDeriv <- function(type, g, fac, ares, bres, w, addProp) {
+.saemResidVarDeriv <- function(type, g, fac, ares, bres, w, addProp, logBase = 0) {
   .c2 <- rep_len(addProp, length(g)) == 2
   if (type == 1L) {
     ifelse(.c2, 2 * ares * w^2, 2 * g * w)
-  } else {
+  } else if (type == 2L) {
     ifelse(.c2, 2 * bres * fac^2 * w^2, 2 * g * fac * w)
+  } else {
+    # d(fac)/dc = fac * log(base)
+    ifelse(.c2, 2 * bres^2 * fac^2 * logBase * w^2, 2 * g * bres * fac * logBase * w)
   }
 }
 
@@ -1198,9 +1221,12 @@ calc.COV <- function(fit0) {
       .saemOmegaRowsWarn()
     }
     .ri <- .idf[!is.na(.idf$err) & !.idf$fix, , drop = FALSE]
+    # a transform parameter (boxCox()/yeoJohnson() lambda) or ar() correlation is
+    # not a residual SD; leave it out rather than give it a variance derivative
+    .ri <- .ri[!is.na(.saemResParType(.ri$err)), , drop = FALSE]
     if (nrow(.ri) > 0L) {
       .resNames <- .ri$name
-      .resType <- ifelse(grepl("prop|pow", .ri$err), 2L, 1L) # 1 = additive (a), 2 = proportional (b)
+      .resType <- .saemResParType(.ri$err)
       # dVi/d(residual param) is only nonzero on its OWN endpoint's rows (#904).
       # Fail rather than guess a wrong endpoint (#856).
       .resEndpnt <- .saemResEndpointIdx(.ri$condition, .ui$predDf$cond)
@@ -1229,7 +1255,9 @@ calc.COV <- function(fit0) {
   if (.anyLL && length(.resNames) > 0L) {
     .doVar <- FALSE
   }
-  .fac0 <- .saemPropFactor(ifelse(rep_len(propT, length(f0s)) == 1, f0, f0s), .propZero)^cres
+  .base0 <- .saemPropFactor(ifelse(rep_len(propT, length(f0s)) == 1, f0, f0s), .propZero)
+  .fac0 <- .base0^cres
+  .logBase0 <- ifelse(.base0 > 0, log(.base0), 0) # base^c*log(base) -> 0 at a zero prediction
   .gZero <- attr(g, "zero")
   # a known residual weight multiplies both residual SD components
   .resW <- if (is.null(saem.cfg$resW)) rep(1, length(f0s)) else saem.cfg$resW
@@ -1287,7 +1315,16 @@ calc.COV <- function(fit0) {
       .k <- 0L
       for (r in seq_along(.resNames)) {
         .k <- .k + 1L
-        .dv <- .saemResidVarDeriv(.resType[r], g[ix], .fac0[ix], ares[ix], bres[ix], .resW[ix], .addProp[ix])
+        .dv <- .saemResidVarDeriv(
+          .resType[r],
+          g[ix],
+          .fac0[ix],
+          ares[ix],
+          bres[ix],
+          .resW[ix],
+          .addProp[ix],
+          .logBase0[ix]
+        )
         .dv[.eix != .resEndpnt[r] | .gZero[ix]] <- 0 # owning endpoint only (#904); a replaced SD is constant
         .A[[.k]] <- sweep(invVi, 2L, .dv, "*") # Vi^{-1} diag(.dv)
       }
