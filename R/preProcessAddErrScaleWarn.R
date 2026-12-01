@@ -10,6 +10,22 @@
 #' @noRd
 NULL
 
+#' The simulation model's variables, without compiling it
+#'
+#' etTrans() reads only the parsed model; the compiled simulation model is used when
+#' this ui already holds it (rxUiGet.simulationModel's cache), else the model is parsed
+#' alone -- its C compile is no part of a fit's setup.
+#' @param ui rxode2 ui
+#' @return rxModelVars list
+#' @noRd
+.addErrScaleSimMv <- function(ui) {
+  .sim <- tryCatch(get0(".simModelBase", envir = ui$meta, inherits = FALSE), error = function(e) NULL)
+  if (!is.null(.sim)) return(rxode2::rxModelVars(.sim))
+  .call <- rxode2::getBaseSimModel(ui)
+  .call[[1]] <- quote(rxode2::rxModelVars)
+  eval(.call)
+}
+
 #' Observation rows' DV for each endpoint of `predDf`
 #'
 #' Rows are assigned to endpoints by rxode2's own `etTrans()` (DVID/CMT ->
@@ -26,7 +42,7 @@ NULL
   .et <- tryCatch(
     suppressWarnings(suppressMessages(as.data.frame(rxode2::etTrans(
       data,
-      rxode2::rxModelVars(ui$simulationModel),
+      .addErrScaleSimMv(ui),
       addCmt = TRUE,
       dropUnits = TRUE,
       allTimeVar = TRUE

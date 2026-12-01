@@ -47,6 +47,10 @@
 
 ## New features
 
+- With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles) a FOCEi-family fit's setup starts the
+  models' C compiles in the background and joins them before the fit; the fit is unchanged and the default
+  (`FALSE`) compiles as before.  The add-error-scale check (#1383) parses the simulation model instead of
+  compiling it.
 - `est = "its"` (`itsControl()`) adds the iterative two-stage method: each
   iteration takes every subject's MAP etas and conditional covariance from
   the FOCEi inner problem, then updates the mu-referenced thetas and Omega in
