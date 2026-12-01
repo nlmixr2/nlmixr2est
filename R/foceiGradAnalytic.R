@@ -91,7 +91,8 @@
         return(NULL)
       }
       .wantDirs <- if (is.null(.adjSplit)) st$dir$dirs else .adjSplit$dirs
-      if (is.null(am) || !identical(am$dirs, .wantDirs) || is.null(.adjSplit) != is.null(am$adj)) {
+      if (is.null(am) || !identical(am$dirs, .wantDirs) || is.null(.adjSplit) != is.null(am$adj) ||
+        !identical(isTRUE(am$adj$lap), isTRUE(.adjSplit$lap))) {
         am <- .foceiAdjointAugModel(ui, st$dir, .adjSplit)
         # an adjoint build that declines falls back to the forward model, as foceiOuter does;
         # its reason is kept for the one message (the forward build resets the note)
@@ -233,6 +234,14 @@
             adjVjpN = length(.mvV$state),
             adjNp = length(am$adj$outPar)
           ),
+          if (isTRUE(am$adj$lap)) {
+            # first-order Laplace: W = H^-1 goes into these par_ptr positions per subject
+            .wPos <- match(.foceiLapWNames(as.integer(st$neta)), rxode2::rxModelVars(am$augMod)$params)
+            if (anyNA(.wPos)) {
+              return(NULL)
+            }
+            list(adjLap = TRUE, adjWpos = as.integer(.wPos - 1L))
+          },
           {
             # a fit whose plain kernels cover a companion reads it through them (they are
             # registered for its solves, .foceiAdjointKernelsOn()); otherwise it is compiled

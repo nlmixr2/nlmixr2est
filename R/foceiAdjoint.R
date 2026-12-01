@@ -87,8 +87,8 @@
 #' Why an `adjointGrad = TRUE` fit runs no adjoint route, from the control and the model type
 #'
 #' [.foceiAdjointDecline()]'s reasons, then the fit shapes the route does not cover:
-#' a gradient that is not the analytic one (`fast = FALSE`), the Laplace (`nAGQ = 1`), an exact Laplace
-#' (`ll()` endpoint) and the conditional determinant.  Known before any model is built.
+#' a gradient that is not the analytic one (`fast = FALSE`), AGQ with an `ll()` endpoint and the
+#' conditional determinant.  Known before any model is built.
 #' @param ui model UI holding the fit's control
 #' @return list(why, method), or NULL when `adjointGrad` is off or nothing rules the route out here
 #' @noRd
@@ -104,10 +104,9 @@
     .what <- function(.w) paste0("this nlmixr2est's adjoint route does not cover ", .w)
     if (!isTRUE(rxode2::rxGetControl(ui, "fast", FALSE))) {
       .d$why <- "the adjoint gradient needs fast = TRUE"
-    } else if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 0L)) == 1L) {
-      .d$why <- .what("the Laplace (nAGQ = 1)")
-    } else if (isTRUE(tryCatch(.foceiLLGradInScope(ui), error = function(e) FALSE))) {
-      .d$why <- .what("an ll() endpoint (the exact Laplace)")
+    } else if (.foceiAdjointLL(ui)) {
+      # an ll() endpoint is the exact Laplace route (AGQ nodes on it are not covered)
+      if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 0L)) > 1L) .d$why <- .what("AGQ with an ll() endpoint")
     } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
       .d$why <- .what("detHessian = \"conditional\"")
     }
@@ -246,9 +245,12 @@
 #' @param facts data facts (`.foceiAdjointFacts()`)
 #' @param pkTimeRec the fit solves with `rxControl(nonmem = TRUE)`, where `rx_time_pk` is the
 #'   record time, not `t`
+#' @param lap first-order exact Laplace (`ll()` endpoint): also the states sigma = sum W_kl S_kl
+#'   (W = H^-1 per subject) and the outputs (ll, dll/deta, tau = tr(W d2ll/deta2))
 #' @return list(text, base, outs, nBase, adjTheta, cvy, cvp, nOut), or a decline reason
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, adjTheta, dose, pastLines, facts = NULL, pkTimeRec = FALSE) {
+.foceiAdjointBody <- function(modTxt, st, mfDirs, adjTheta, dose, pastLines, facts = NULL, pkTimeRec = FALSE,
+                              lap = FALSE) {
   if (length(pastLines)) {
     return("delay() with the adjoint gradient")
   }
@@ -337,6 +339,8 @@
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
   # the base: the model states and their eta sensitivities
   .base <- c(st, paste0("rx_as_", rep(st, each = length(mfDirs)), "_", mfDirs))
+  # first-order Laplace: sigma = sum W_kl S_kl reverses with (x, S_eta)
+  if (isTRUE(lap)) .base <- c(.base, paste0("rx__sig_", st, "__"))
   .isOde <- grepl("^\\s*d/dt\\(", .lines)
   .isDose <- grepl("^\\s*(f|alag|lag|rate|dur)\\(", .lines)
   .isIc <- grepl("^\\s*[A-Za-z0-9_.]+\\(0\\)\\s*=", .lines)
@@ -365,11 +369,16 @@
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines[.isOut], value = TRUE)
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
   }
-  .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
+  .outs <- if (isTRUE(lap)) {
+    c("rx_predf_", paste0("rx_f1_", mfDirs), "rx_tau_")
+  } else {
+    c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
+  }
   # the companion also carries the kernel outputs' Hessian-vector block over the eta
-  # directions (nu_c's output pair terms) and the scalar Hessian of the states
-  .outE <- intersect(c("rx_predf_", "rx_rvarf_"), .outs)
-  if (length(.outE) != 2L) {
+  # directions (nu_c's output pair terms) and the scalar Hessian of the states; the pair
+  # outputs are (f, R) for FOCEI and the log-likelihood alone for the Laplace nu_c
+  .outE <- if (isTRUE(lap)) "rx_predf_" else intersect(c("rx_predf_", "rx_rvarf_"), .outs)
+  if (length(.outE) != (if (isTRUE(lap)) 1L else 2L)) {
     return("no first-order adjoint route (no residual variance output)")
   }
   .x <- do.call(
@@ -434,6 +443,7 @@
     cvy = .cvy,
     cvp = .cvp,
     nOut = length(.outs),
+    lap = isTRUE(lap),
     vjpText = if (is.null(.x$vjpText)) NULL else .foceiUnbracket(.x$vjpText),
     hvp = mfDirs,
     outPar = .cs,
@@ -485,8 +495,9 @@
   if (!all(grepl("^THETA_[0-9]+_$", .th))) {
     return(.what("a non-theta direction"))
   }
-  # no swept theta is needed: every structural theta may be a mu-row
-  list(dirs = dir$dirs[dir$dirs %in% .eta], adjTheta = .th)
+  # no swept theta is needed: every structural theta may be a mu-row; an ll() endpoint (the
+  # exact Laplace) takes the Laplace form of the route
+  list(dirs = dir$dirs[dir$dirs %in% .eta], adjTheta = .th, lap = .foceiAdjointLL(ui))
 }
 
 #' Every input of the adjoint routing the model digest does not key otherwise (#1496):
@@ -513,7 +524,8 @@
     return(.foceiAnalyticAugModelDirs(ui, dir$dirs))
   }
   # first-order eta sensitivities only: the second-order terms come from the pair sweep
-  .foceiAnalyticAugModelDirs(ui, split$dirs, order = 1L, adjTheta = split$adjTheta, lean = TRUE)
+  .foceiAnalyticAugModelDirs(ui, split$dirs, order = 1L, adjTheta = split$adjTheta, lean = TRUE,
+    lap = isTRUE(split$lap))
 }
 
 #' Undo an adjoint fit's build-time choices when its gradient setup is not adjoint (#1496)
@@ -565,6 +577,77 @@
     env$control <- .c
   }
   invisible(TRUE)
+}
+
+#' Is the fit an exact Laplace one: an `ll()` endpoint (#1496)?
+#' @param ui model UI
+#' @return logical
+#' @noRd
+.foceiAdjointLL <- function(ui) {
+  isTRUE(tryCatch(.foceiLLGradInScope(ui), error = function(e) FALSE))
+}
+
+#' Names of the first-order Laplace W = H^-1 parameters (#1496): the upper triangle,
+#' column-major (`rx__W_<k>_<l>__`, k <= l, 1-based eta indices)
+#' @param neta number of etas
+#' @return character vector of length neta (neta + 1) / 2
+#' @noRd
+.foceiLapWNames <- function(neta) {
+  if (neta < 1L) return(character(0))
+  .l <- rep(seq_len(neta), seq_len(neta))
+  .k <- unlist(lapply(seq_len(neta), seq_len))
+  sprintf("rx__W_%d_%d__", .k, .l)
+}
+
+#' Does this fit take the first-order Laplace adjoint route? (#1496)
+#'
+#' Decides whether the shared parameter list carries the W parameters, so every pooled
+#' model has the same positional layout.
+#' @param ui model UI
+#' @return logical
+#' @noRd
+.foceiLapLeanOn <- function(ui) {
+  isTRUE(tryCatch(rxode2::rxGetControl(ui, "adjointGrad", FALSE), error = function(e) FALSE)) &&
+    .foceiAdjointLL(ui) && as.integer(tryCatch(rxode2::rxGetControl(ui, "nAGQ", 0L), error = function(e) 0L)) <= 1L
+}
+
+#' Does this fit's inner take the exact Laplace H by Lemma A on the outer model? (#1496)
+#'
+#' TRUE when the first-order Laplace outer model is built (`$adj$lap`): the inner H comes
+#' from it, so no 2nd-order inner model (innerHess2) is built.  Decided at build time; a
+#' model the first-order route does not cover keeps innerHess2.
+#' @param ui model UI
+#' @return logical
+#' @noRd
+.foceiLapInnerH <- function(ui) {
+  .foceiLapLeanOn(ui) && isTRUE(tryCatch(rxUiGet.foceiOuter(list(ui))$adj$lap, error = function(e) FALSE))
+}
+
+#' Zero the first-order Laplace adjoint's W parameters for a table solve
+#'
+#' The pooled models declare `rx__W_k_l__` (W = H^-1, read only by the outer model's sigma
+#' source); the table solves of the inner and prediction models do not read them, but rxode2
+#' requires every declared parameter.
+#' @param par parameters: a data frame or matrix (one row per subject) or a named vector
+#' @param models the models the parameters are solved with
+#' @return `par` with any missing W parameter set to 0
+#' @noRd
+.foceiLapWZero <- function(par, models) {
+  .p <- unlist(lapply(models, function(.m) {
+    if (is.null(.m)) return(NULL)
+    tryCatch(rxode2::rxModelVars(.m)$params, error = function(e) NULL)
+  }))
+  .have <- if (is.matrix(par)) colnames(par) else names(par)
+  .w <- setdiff(unique(grep("^rx__W_[0-9]+_[0-9]+__$", .p, value = TRUE)), .have)
+  if (length(.w) == 0L) return(par)
+  if (is.data.frame(par)) {
+    for (.n in .w) par[[.n]] <- 0
+  } else if (is.matrix(par)) {
+    par <- cbind(par, matrix(0, nrow(par), length(.w), dimnames = list(NULL, .w)))
+  } else if (is.numeric(par)) {
+    par <- c(par, stats::setNames(rep(0, length(.w)), .w))
+  }
+  par
 }
 
 #' A companion text with every d/dt() line but its output block (rx__ojvO_, rx__ohvO_,

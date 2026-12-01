@@ -1486,7 +1486,10 @@ is.latex <- function() {
       USE.NAMES = FALSE
     )
   }
-  .str <- paste(c(.thetas, .etas, rxui$covariates), collapse = ", ")
+  # the first-order Laplace adjoint's W = H^-1 parameters go last in every pooled model,
+  # so all peers share one positional layout (#1496)
+  .wPar <- if (isTRUE(tryCatch(.foceiLapLeanOn(rxui), error = function(e) FALSE))) .foceiLapWNames(length(.etas))
+  .str <- paste(c(.thetas, .etas, rxui$covariates, .wPar), collapse = ", ")
   if (str) {
     paste0("params(", .str, ")")
   } else {
@@ -3314,7 +3317,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   }
   if (
     isTRUE(as.logical(rxode2::rxGetControl(x[[1]], "fast", FALSE))) &&
-      .foceiLLGradInScope(x[[1]])
+      .foceiLLGradInScope(x[[1]]) &&
+      # first-order Laplace adjoint: the inner H by Lemma A on the outer model (#1496)
+      !.foceiLapInnerH(x[[1]])
   ) {
     .malert("calculate d2(f)/d(eta) for the analytic log-likelihood inner Hessian")
     # A model whose 2nd-order symengine expansion is unsupported (e.g. some linCmt() /

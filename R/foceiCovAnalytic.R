@@ -2200,13 +2200,17 @@
 #'   adjoint instead of state sensitivities (#1496); `dirs` must then be the eta directions.
 #' @param lean first-order adjoint route (#1496): the etas are quadrature directions of the
 #'   sweep too and the model carries the companions of its pair passes (use with `order = 1`)
+#' @param lap first-order exact Laplace (an `ll()` endpoint; use with `lean`): the states
+#'   sigma = sum W_kl S_kl and the outputs tau = tr(W d2ll/deta2), W = H^-1 per subject (parameters
+#'   `rx__W_k_l__`)
 #' @param order sensitivity tier: 2 (default) emits the 1st and 2nd-order chains; 1 emits
 #'   the 1st-order chain only, for a consumer needing just a/aR (the AGQ quadrature nodes
 #'   never read A/AR/RsigDir).  With `order = 1` the reader zero-fills A/AR naturally:
 #'   `P2`/`P2r` are empty, so `cols$f2`/`cols$rvar2` are `character(0)` and the A/AR fill
 #'   loops never execute.
 #' @noRd
-.foceiAnalyticAugModelDirs <- function(ui, dirs, order = 2L, adjTheta = character(0), lean = FALSE) {
+.foceiAnalyticAugModelDirs <- function(ui, dirs, order = 2L, adjTheta = character(0), lean = FALSE,
+                                       lap = FALSE) {
   order <- as.integer(order)
   .key <- tryCatch(
     paste0(
@@ -2224,7 +2228,8 @@
       paste(adjTheta, collapse = ","),
       if (isTRUE(lean)) "|lean",
       "|muext",
-      .foceiMuRefExt(ui)
+      .foceiMuRefExt(ui),
+      if (isTRUE(lap)) "|lap"
     ),
     error = function(e) NULL
   )
@@ -2428,6 +2433,48 @@
         ),
         vapply(which(!.p2mod), function(.r) .emitPair("rx_f2_", .P2$i[.r], .P2$j[.r], NULL, .fDirs), character(1))
       )
+      # first-order exact Laplace (#1496): sigma = sum_kl W_kl S_kl, W = H^-1 per subject
+      # (parameters rx__W_k_l__), integrated with source sum W_kl D2f[T_k,T_l] (the 2nd-order
+      # sensitivity RHS without its S_kl terms); tau = tr(W d2ll/deta2)
+      .wsumF <- NULL
+      .lapL <- character(0)
+      if (isTRUE(lap)) {
+        .eL <- .mfDirs[startsWith(.mfDirs, "ETA_")]
+        if (!identical(.eL, .mfDirs) || !length(.st)) {
+          return(.foceiAnalyticNote("no first-order Laplace route (non-eta directions or no states)"))
+        }
+        .wN <- .foceiLapWNames(length(.eL))
+        .g2n <- function(.ex, .p, .q) {
+          .gq <- .g1(.ex, .q)
+          .e2 <- .Dn(.gq, .p)
+          for (.k in .st) .e2 <- .e2 + .Dn(.gq, .k) * .sn1(.k, .p)
+          .e2
+        }
+        .sgN <- paste0("rx__sig_", .st, "__")
+        # sum_{k <= l} c_kl W_kl .fn(eta_k, eta_l), c = 1 on the diagonal, 2 off it
+        .wsumF <- function(.fn) {
+          .t <- symengine::S(0)
+          .r <- 0L
+          for (.l in seq_along(.eL)) for (.k in seq_len(.l)) {
+            .r <- .r + 1L
+            .t <- .t + (if (.k == .l) 1 else 2) * symengine::S(.wN[.r]) * .fn(.eL[.k], .eL[.l])
+          }
+          .t
+        }
+        .wsum <- function(.ex) .wsumF(function(.p, .q) .g2n(.ex, .p, .q))
+        .lin <- function(.ex) {
+          .t <- symengine::S(0)
+          for (.j in seq_along(.st)) .t <- .t + .Dn(.ex, .st[.j]) * symengine::S(.sgN[.j])
+          .t
+        }
+        .lapL <- c(
+          vapply(seq_along(.st), function(.i) {
+            .f <- get(paste0("rx__d_dt_", .st[.i], "__"), .s)
+            paste0("d/dt(", .sgN[.i], ")=", .toRx(.lin(.f) + .wsum(.f)))
+          }, character(1)),
+          paste0("rx_tau_=", .toRx(.lin(.pred) + .wsum(.pred)))
+        )
+      }
       # Variance rx_r_ and its 1st/2nd direction sensitivities.  The `rx_..._` naming
       # matters: rxode2 keeps a constant assignment to an `rx_<name>_` variable as a
       # real lhs output column (like the inner model's rx__sens_*), whereas a plainly
@@ -2577,6 +2624,10 @@
             )
           )
         }
+        # first-order Laplace: sigma(0) = sum W_kl d2x0/deta_k deta_l
+        if (isTRUE(lap)) {
+          .icL <- c(.icL, .emitIc(paste0("rx__sig_", .x, "__"), .wsumF(function(.p, .q) .Dn(.Dn(.ic, .p), .q))))
+        }
       }
       # Dosing modifiers (bioavailability f(), lag()/alag(), rate(), dur()) live in the
       # pruned env as rx_<mod>_<state>_ and are NOT part of rx__d_dt_*.  Emit them so the
@@ -2618,7 +2669,8 @@
           .fL2,
           .rvarL,
           .sigL,
-          .tvarL
+          .tvarL,
+          .lapL
         ),
         collapse = "\n"
       )
@@ -2704,7 +2756,8 @@
           .dose,
           .pastLines,
           facts = rxode2::rxGetControl(ui, "adjointDataFacts", NULL),
-          pkTimeRec = isTRUE(rxode2::rxGetControl(ui, "rxControl", NULL)$nonmem)
+          pkTimeRec = isTRUE(rxode2::rxGetControl(ui, "rxControl", NULL)$nonmem),
+          lap = lap
         )
         if (is.character(.adj)) return(.foceiAnalyticNote(.adj))
       }

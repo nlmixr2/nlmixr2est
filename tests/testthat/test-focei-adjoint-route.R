@@ -41,7 +41,7 @@ nmTest({
     .ctl <- list(focei = foceiControl, foce = foceControl, laplace = laplaceControl, agq = agqControl)
     for (.n in names(.ctl)) {
       for (.o in 1:2) {
-        if (.n %in% c("focei", "foce", "agq") && .o == 1L && .leanOk) {
+        if (.n %in% c("focei", "foce", "agq", "laplace") && .o == 1L && .leanOk) {
           next
         } # the routes
         .x <- .ctl[[.n]](adjointGrad = TRUE, adjointOrder = .o)

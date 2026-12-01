@@ -1749,7 +1749,7 @@ foceiControl <- function(
   # covers (FOCEI or FOCE on an rxode2 that has what the route needs): any other adjointGrad
   # request declines and leaves the control as adjointGrad = FALSE would.  Set before
   # anything below reads fast (rel.tol, outerOpt).
-  .adjRoute <- isTRUE(adjointGrad) && !isTRUE(nAGQ == 1) && .foceiAdjointRxOk() && adjointOrder == 1L && .foceiLeanRxOk()
+  .adjRoute <- isTRUE(adjointGrad) && .foceiAdjointRxOk() && adjointOrder == 1L && .foceiLeanRxOk()
   if (.adjRoute) {
     fast <- TRUE
   }
