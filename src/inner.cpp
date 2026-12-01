@@ -20606,7 +20606,7 @@ static bool gradPooledAgqNodes(const FoceiGradPooledSetup &G,
   // address which was not malloc()-ed", handle_evid -> odeSwapSolveInd).  Constructed
   // here, outside outerSolveFill's OpenMP region, because the shape is a process
   // global; the destructor restores the outer slot for the assembly below.
-  const bool lean = nodeOut != nullptr && G.adjLean;   // the lean model's own nodes, under the caller's batch
+  const bool lean = nodeOut != nullptr;   // adjoint: the lean model's own nodes, under the caller's batch
   std::unique_ptr<OdeSwapEsBatch> _nodeBatch;
   if (!lean) {
     if (!odeSwapCheckLhsWidth(odeSlotOuterNode, &rxOuterNode, rx, op)) return declineHere(21);
@@ -21633,7 +21633,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
         arma::mat aN, aRN, RsigN; arma::vec fN, RN;
         agqNodes(i, no, aN, aRN, RsigN, fN, RN);
         bool okI = false;
-        if (G.adjLean) {
+        if (G.adjOn) {
           const AdjLeanSub &Ls = leanS[(size_t)i];
           foceiGradSubjectAgqLeanFR_(ai, aRi, Rsigi, RsigDiri, censi, limi, G.censOpt,
                                      B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
