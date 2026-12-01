@@ -579,6 +579,9 @@ struct focei_options {
   // #1498): its advance must see every record, doses included, so the lhs
   // pass also visits the non-observation rows (their rows add nothing to H)
   bool hess2AllRows = false;
+  // rxHess2 reads linCmt()'s second-order values, which are NA where the
+  // kernel cannot follow a dose: only then may a non-finite H fall back to FD
+  bool hess2LinCmt = false;
   bool conditionalHessianRequested = false;
   bool conditionalDetRequested = false;   // detHessian="conditional": full curvature in log|H|
   double outerThirdStep = 1e-3;           // relative eta step of its 3rd-order probes
@@ -768,6 +771,7 @@ struct focei_options {
   double newtonWorstS = 0;  // largest |S| left on the table by a maxit failure
   int nNewtonBacktrack = 0; // damped (halved) Newton steps taken
   int nNewtonStall = 0;     // subjects accepted at the solve's noise floor (#843)
+  int nNewtonTr = 0;        // foceEbeNewton trust-region steps (Hf not PD, "nonmem")
   double newtonStallS = 0;  // largest |S| accepted that way
   int nFdOutlierParam = 0;  // parameters whose FD slopes had a modified-z outlier
   int nFdChartrand = 0;     // subject-parameter slopes replaced by the TV derivative
@@ -4090,7 +4094,7 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
     if (evaluation) *evaluation = std::move(result);
     return 1;
   }
-  if (conditional || !op_focei.needOptimHess) return -1;
+  if (conditional || !op_focei.needOptimHess || !op_focei.hess2LinCmt) return -1;
   // The exact Hessian is not finite for this subject (a linCmt() second-order
   // read the kernel cannot follow reads NA): the finite difference, as
   // without the exact Hessian.
@@ -12563,6 +12567,7 @@ Environment foceiOuter(Environment e){
   op_focei.newtonWorstS=0;
   op_focei.nNewtonBacktrack=0;
   op_focei.nNewtonStall=0;
+  op_focei.nNewtonTr=0;
   op_focei.newtonStallS=0;
   op_focei.nFdOutlierParam=0;
   op_focei.nFdChartrand=0;
@@ -15441,6 +15446,7 @@ void foceiFinalizeTables(Environment e){
         // Subjects the Newton accepted at the solve's noise floor rather than declining
         // the gradient over an unreachable score tolerance -- see foceEbeNewton.
         e["nNewtonStall"] = IntegerVector::create(op_focei.nNewtonStall);
+        e["nNewtonTr"] = IntegerVector::create(op_focei.nNewtonTr);
         e["newtonStallS"] = NumericVector::create(op_focei.newtonStallS);
         e["nFdOutlier"] = IntegerVector::create(
           _["params"] = op_focei.nFdOutlierParam,
@@ -16919,6 +16925,7 @@ Environment foceiFitCpp_(Environment e){
       op_focei.conditionalHess2Offset = -1;
       op_focei.varianceHess2Offset = -1;
       op_focei.hess2AllRows = false;
+      op_focei.hess2LinCmt = false;
       op_focei.hess2Neq = 0;
       op_focei.hess2Nlhs = 0;
       if (model.containsElementNamed("innerHess2")) {
@@ -16929,6 +16936,7 @@ Environment foceiFitCpp_(Environment e){
           op_focei.predHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2pred_1_1__");
           op_focei.varianceHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2r_1_1__");
           op_focei.hess2AllRows = odeSwapLhsIndex(odeSlotHess2, "rx_ecAdv_") >= 0;
+          op_focei.hess2LinCmt = odeSwapSlotNdiffHess(odeSlotHess2);
           if (op_focei.varianceHess2Offset >= 0) {
             op_focei.conditionalHess2Offset = op_focei.predHess2Offset;
             op_focei.predHess2Offset = -1;
@@ -17487,6 +17495,7 @@ RObject vaeInnerSetup_(Environment e) {
   op_focei.conditionalHess2Offset = -1;
   op_focei.varianceHess2Offset = -1;
   op_focei.hess2AllRows = false;
+  op_focei.hess2LinCmt = false;
   op_focei.hess2Neq = 0;
   op_focei.hess2Nlhs = 0;
   setupAq0_(e);
@@ -19952,6 +19961,70 @@ static void obsFromInd(rx_solving_options_ind *ind, const VaeOuterE &E,
 // solve fails or whose mode is not reached is marked in `skip` (which may arrive with
 // subjects already marked) and left at its incoming eta; the caller finite-differences
 // it as FOCEI does a flagged subject.  Returns false only when every subject is skipped.
+// The frozen-variance objective S is the gradient of ("nonmem": R0 fixed), up to a constant:
+// 0.5 eta' Oi eta + sum rho_o(f), rho = (y - f)^2 / (2 R0) on normal rows and the censored
+// -logLik on censored ones (rho_f = q0).  NaN when not finite.
+static double foceFrozenObj(const VaeOuterE &E, const arma::vec &R0v, const arma::vec &yt,
+                            const arma::ivec &cens, const arma::vec &limt, bool censAny,
+                            const arma::vec &eta, const arma::mat &Oi) {
+  double o = 0.5 * arma::dot(eta, Oi * eta);
+  for (int k = 0; k < E.nobs; ++k) {
+    const double res = yt[k] - E.f[k], rn = 0.5 * res * res / R0v[k];
+    const double lim = censAny ? limt[k] : NA_REAL;
+    if (censAny && !(cens[k] == 0 && (ISNA(lim) || !R_FINITE(lim))))
+      o -= doCensNormal1((double)cens[k], yt[k], lim, -rn - 0.5 * log(R0v[k]), E.f[k], R0v[k]);
+    else
+      o += rn;
+  }
+  return R_FINITE(o) ? o : NA_REAL;
+}
+// Trust-region subproblem in an exact Hessian's eigenbasis (More-Sorensen, hard case
+// included): min a'z + z' diag(lam) z / 2 subject to ||z|| <= D.  newton: the interior Newton
+// step.  An indefinite lam gives a step to the boundary along negative curvature.
+static void trSubSolve(const arma::vec &lam, const arma::vec &a, double D, arma::vec &z,
+                       bool &newton) {
+  const int n = (int)lam.n_elem;
+  const double lmin = lam.min(), an = arma::norm(a);
+  newton = false;
+  if (lmin > 0) {
+    z = -a / lam;
+    if (arma::norm(z) <= D) { newton = true; return; }
+  }
+  // hard case: no gradient weight on the lmin eigenspace and z(-lmin) inside the region
+  const double lmax = std::max(std::fabs(lam.max()), std::fabs(lmin));
+  if (lmin <= 0) {
+    double w = 0;
+    int imin = 0;
+    z.zeros(n);
+    for (int i = 0; i < n; ++i) {
+      if (lam[i] - lmin <= 1e-12 * lmax) { w += a[i] * a[i]; if (lam[i] < lam[imin]) imin = i; }
+      else z[i] = -a[i] / (lam[i] - lmin);
+    }
+    double nz = arma::norm(z);
+    if (w <= 1e-24 * an * an && nz < D) {
+      z[imin] -= std::copysign(std::sqrt(D * D - nz * nz), a[imin]);
+      return;
+    }
+  }
+  // secular equation 1/||z(mu)|| = 1/D, ||z(mu)|| decreasing on (lo, hi]: safeguarded Newton
+  double lo = std::max(0.0, -lmin), hi = lo + an / D, mu = hi;
+  for (int k = 0; k < 200; ++k) {
+    arma::vec d = lam + mu;
+    z = -a / d;
+    double nz = arma::norm(z);
+    if (std::fabs(nz - D) <= 1e-12 * D || hi - lo <= 1e-15 * hi) break;
+    if (nz > D) lo = mu; else hi = mu;
+    double dphi = arma::accu(arma::square(a) / arma::pow(d, 3)) / (nz * nz * nz);
+    double mun = mu - (1.0 / nz - 1.0 / D) / dphi;
+    mu = (mun > lo && mun < hi) ? mun : 0.5 * (lo + hi);
+  }
+}
+// Standard radius update after an accepted step of length zn (rho = ared / pred).
+static inline double trRadiusNext(double D, double rho, double zn) {
+  if (rho > 0.75 && zn >= 0.99 * D) return std::min(2.0 * D, 1e3);
+  if (rho < 0.25) return 0.25 * zn;
+  return D;
+}
 static bool foceEbeNewton(const FoceiGradPooledSetup &G,
                           const std::vector<double> &thVals, const arma::mat &ebes,
                           const arma::mat &Oi, const std::vector<VaeOuterE> *E0all,
@@ -19993,6 +20066,37 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
   std::vector<double> alpha((size_t)nsub, 1.0);
   std::vector<int> nback((size_t)nsub, 0);
   std::vector<char> haveStep((size_t)nsub, 0);
+  // "nonmem" (frozen R0): S is the gradient of foceFrozenObj, so a step that misses the |S|
+  // test is still kept when it gives the Armijo decrease of that objective along the Newton
+  // direction (prevO, prevLam2 at the reference point).  |S| alone is not a merit function
+  // for a minimum: in a flat, curving valley (warfarin eta.ka, Hf eigenvalue 0.06) the
+  // Newton step lowers the objective while |S| first rises, and halving never gets back
+  // below the reference -- the subject was then finite-differenced.
+  std::vector<double> prevO((size_t)nsub, NA_REAL), prevLam2((size_t)nsub, NA_REAL);
+  auto armijo = [&](int i) {
+    return (!fp && haveStep[(size_t)i] && R_FINITE(prevO[(size_t)i]) && prevLam2[(size_t)i] > 0.0)
+      ? prevO[(size_t)i] - 1e-4 * alpha[(size_t)i] * prevLam2[(size_t)i] : R_NegInf;
+  };
+  // "nonmem", Hf indefinite or singular at the reference point: exact-Hessian trust-region
+  // step (trSubSolve; y = eta / s, s_i = Oi_ii^-1/2, D0 = 1).  Accepted only on
+  // ared >= 1e-4 pred (armijo with alpha = 1, prevLam2 = pred); a rejection re-solves the
+  // reference's subproblem at D = 0.25 |z| (no new solve of the reference).
+  std::vector<char> trOn((size_t)nsub, 0);
+  std::vector<double> trD((size_t)nsub, 1.0), trZn((size_t)nsub, 0.0);
+  std::vector<arma::vec> trLam((size_t)nsub), trA((size_t)nsub);
+  std::vector<arma::mat> trQ((size_t)nsub);
+  arma::mat trEta = ebes;
+  arma::vec trS(neta);
+  for (int l = 0; l < neta; ++l) trS[l] = 1.0 / std::sqrt(Oi(l, l));
+  // the trust-region step (eta -= step) and its predicted decrease
+  auto trStep = [&](int i, arma::vec &step) {
+    arma::vec z;
+    bool newton;
+    trSubSolve(trLam[(size_t)i], trA[(size_t)i], trD[(size_t)i], z, newton);
+    trZn[(size_t)i] = arma::norm(z);
+    step = -(trS % (trQ[(size_t)i] * z));
+    return -(arma::dot(trA[(size_t)i], z) + 0.5 * arma::dot(trLam[(size_t)i], arma::square(z)));
+  };
   // Best (lowest |S|) iterate seen, with its Newton decrement.  A stalled subject returns
   // this rather than wherever the exhausted line search happened to stop -- that point is
   // by construction WORSE than the reference it failed to beat.
@@ -20056,12 +20160,43 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
       // improved on it), so such a point never wins the comparison below -- solving there
       // would be work thrown away, and arma::solve warns to stderr on a singular system,
       // which is exactly the region an overshot step lands in.
-      const bool backtracking = haveStep[(size_t)i] && sMax >= prevS[(size_t)i];
+      const double oNow = fp ? NA_REAL
+        : foceFrozenObj(E, R0v, yt, cens, limt, hasCens || hasLimit, etaOut.row(i).t(), Oi);
+      // a trust-region step is judged by the objective only
+      const bool backtracking = haveStep[(size_t)i] &&
+        (trOn[(size_t)i] || sMax >= prevS[(size_t)i]) && !(R_FINITE(oNow) && oNow < armijo(i));
+      if (trOn[(size_t)i] && !backtracking) {   // accepted: radius update
+        trD[(size_t)i] = trRadiusNext(trD[(size_t)i], (prevO[(size_t)i] - oNow) / prevLam2[(size_t)i],
+                                      trZn[(size_t)i]);
+        trOn[(size_t)i] = 0;
+      }
       arma::vec step;
       bool haveSolve = false;
+      bool modified = false;   // a trust-region step (Hf not PD)
+      double prd = 0.0;
       if (!backtracking) {
         haveSolve = arma::solve(step, Hf, S);
-        if (haveSolve && sMax < bestS[(size_t)i]) {
+        // "nonmem": a Newton step that is not a descent direction of the frozen objective
+        // (Hf indefinite: the same warfarin valley has an eigenvalue -0.005..-0.08 between
+        // the inner's eta and the mode) heads for a saddle, not the minimum.  Take the exact
+        // Hf's trust-region step instead (trStep).  A positive definite Hf (every subject near
+        // its mode) keeps the exact Newton step.
+        // S' Hf^-1 S > 0 does not make an indefinite Hf safe, so test definiteness itself.
+        arma::mat Lc;
+        if (!fp && !(haveSolve && arma::chol(Lc, arma::mat(0.5 * (Hf + Hf.t()))))) {
+          arma::mat Hy = 0.5 * (Hf + Hf.t());
+          Hy.each_col() %= trS;
+          Hy.each_row() %= trS.t();
+          haveSolve = false;
+          if (arma::eig_sym(trLam[(size_t)i], trQ[(size_t)i], Hy) && trLam[(size_t)i].is_finite()) {
+            trA[(size_t)i] = trQ[(size_t)i].t() * (S % trS);
+            prd = trStep(i, step);
+            haveSolve = step.is_finite() && prd > 0.0;
+            modified = true;
+          }
+        }
+        // a trust-region point (not a minimum) never displaces a stall candidate
+        if (haveSolve && !modified && sMax < bestS[(size_t)i]) {
           bestS[(size_t)i] = sMax;
           bestLam2[(size_t)i] = arma::dot(S, step);
           bestEta.row(i) = etaOut.row(i);
@@ -20093,6 +20228,16 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
       }
       // Did the last step actually reduce |S|?  If not, undo it and retry at half the
       // length; the Newton DIRECTION is kept, only its magnitude is cut.
+      if (backtracking && trOn[(size_t)i]) {   // shrink the region, re-solve at the reference
+        trD[(size_t)i] = 0.25 * trZn[(size_t)i];
+        arma::vec st;
+        prevLam2[(size_t)i] = trStep(i, st);
+        etaOut.row(i) = trEta.row(i) - st.t();
+        nback[(size_t)i]++;
+        op_focei.nNewtonBacktrack++;
+        any = true;
+        continue;
+      }
       if (backtracking) {
         etaOut.row(i) += alpha[(size_t)i] * lastStep[(size_t)i].t();   // undo
         alpha[(size_t)i] *= 0.5;
@@ -20103,12 +20248,27 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
         continue;                                  // re-solve and re-judge the same step
       }
       if (!haveSolve) { op_focei.nNewtonSingular++; skipSub(i); continue; }
-      prevS[(size_t)i] = sMax;                     // reference for judging this new step
+      // reference for judging this new step; an Armijo-only acceptance must not raise it,
+      // or the next step could pass the |S| test while increasing the objective
+      prevS[(size_t)i] = std::min(prevS[(size_t)i], sMax);
+      prevO[(size_t)i] = oNow;
+      prevLam2[(size_t)i] = modified ? prd : arma::dot(S, step);
       lastStep[(size_t)i] = step;
       alpha[(size_t)i] = 1.0;
       nback[(size_t)i] = 0;
       haveStep[(size_t)i] = 1;
+      trOn[(size_t)i] = modified;
+      if (modified) { trEta.row(i) = etaOut.row(i); op_focei.nNewtonTr++; }
       etaOut.row(i) -= step.t();
+      // "nonmem": a descent Newton step whose decrement is 1e-5 x convTol lands |S| far
+      // below convTol (quadratic convergence), so its confirming solve is skipped: it could
+      // only find the solve's noise floor (forward liblsoda: |S| 1e-7..5e-6 at a fixed eta)
+      // and spend the halvings and maxit on it.
+      if (!fp && !modified && sMax < skipTol && prevLam2[(size_t)i] > 0.0 &&
+          prevLam2[(size_t)i] <= 1e-5 * convTol) {
+        active[(size_t)i] = 0;
+        continue;
+      }
       any = true;
     }
     if (!any) break;

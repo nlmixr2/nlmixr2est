@@ -214,6 +214,7 @@ rxSolveF *odeSwapFns(int slot);
 // Generalizes the per-model `#define <x>Ode(id) ind_solve(...)` macros.
 void odeSwapSolveInd(int slot, int rxId);
 int odeSwapNdiffHess();
+bool odeSwapSlotNdiffHess(int slot);
 
 
 // ---- the pool decision --------------------------------------------------
