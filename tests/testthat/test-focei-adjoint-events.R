@@ -321,7 +321,7 @@ nmTest({
     x$AMT <- 0
     d7 <- rbind(d, x)
     d7 <- d7[order(d7$ID, d7$TIME, -d7$EVID), ]
-    declined(mk("f(depot) <- exp(tf + eta.f)"), d7, "replace, multiply, transit or compartment-off records")
+    declined(mk("", "", ""), d7, "replace, multiply, transit or compartment-off records")
   })
 
   test_that("an rxode2 that covers neither keeps the replace / multiply decline (the others: test-focei-adjoint-lean.R)", {
