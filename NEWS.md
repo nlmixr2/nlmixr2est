@@ -47,6 +47,15 @@
 
 ## New features
 
+- `foceiControl(covGrad = TRUE)` (opt-in, default `FALSE`): on a `fast = TRUE`
+  FOCEI fit, the full covariance takes `S` from the exact per-subject scores of
+  the analytic gradient and `R` from central differences of the exact gradient
+  (`2 * npar` gradients instead of the objective's `npar^2` stencil;
+  `fit$env$covRGrad` marks it).  A fit it does not cover says so in one
+  message and takes the finite-difference covariance.  Defaults are unchanged:
+  with `covGrad = FALSE` the covariance of every fit, `fast = TRUE` included,
+  is what it was.
+
 - `est = "its"` (`itsControl()`) adds the iterative two-stage method: each
   iteration takes every subject's MAP etas and conditional covariance from
   the FOCEi inner problem, then updates the mu-referenced thetas and Omega in

@@ -6519,6 +6519,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # native theta-only covariance it discards.  Left alone the fit reports SEs
     # that are not sqrt(diag(fit$cov)), and a setCov() round trip then silently
     # changes them (nlmixr2extra#125).
+    .foceiCovGradNote(.ret, .control)
     .fdFullInstalled <- .foceiInstallFdFullCov(.ret)
     .foceiWarnConditionalCov(.ret, .control)
     # both installers replace $cov with a matrix on the mlogit estimation scale;

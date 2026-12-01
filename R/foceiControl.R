@@ -226,6 +226,20 @@
 #'     says "accepted"); otherwise they are measured as usual ("fell back").
 #'     \code{FALSE} (default) always measures them.
 #'
+#' @param covGrad opt-in (default \code{FALSE}: the covariance of every fit,
+#'     \code{fast = TRUE} included, is unchanged).  When \code{TRUE} on a
+#'     \code{fast = TRUE} FOCEI fit, the full covariance (\code{covFull = TRUE})
+#'     takes \code{S} from the exact per-subject scores of the analytic gradient
+#'     and \code{R} (half the Hessian of the objective) from central differences
+#'     of the exact analytic gradient, at \code{2 * npar} gradients instead of the
+#'     objective's step search and \code{npar^2} stencil.  It changes how \code{R}
+#'     and \code{S} are computed, not which of them \code{covMethod} installs.
+#'     \code{fit$env$covRGrad} is \code{TRUE} when it served.  A fit it does not
+#'     cover (\code{fast = FALSE}, \code{covFull = FALSE}, FOCE, a mixture, a
+#'     prior or a penalty, a subject on the finite-difference gradient, or an
+#'     asymmetric differenced Hessian) says so in one message and takes the
+#'     usual finite-difference covariance.
+#'
 #' @param covFull shape of \code{fit$cov}.  \code{TRUE} (default) installs the
 #'     full theta + residual sigma + Omega covariance (assembled analytically for
 #'     \code{covMethod="analytic"}, or by central finite differences over the same
@@ -1446,6 +1460,7 @@ foceiControl <- function(
   covFallback = list("r,s" = c("r", "s"), r = "s", s = character(0), analytic = c("r,s", "r", "s")),
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
+  covGrad = FALSE, #
   corWarn = 0.95,
   covFull = TRUE, #
   fast = FALSE, #
@@ -1976,6 +1991,7 @@ foceiControl <- function(
   covFallback <- .covFallbackCheck(covFallback, targets = c(.covFallbackTargets, "sa", "imp"))
   covPrecursor <- .covPrecursorCheck(covPrecursor)
   checkmate::assertFlag(covShortcut)
+  checkmate::assertFlag(covGrad)
   .corWarnCheck(corWarn)
   checkmate::assertFlag(covFull)
   checkmate::assertFlag(fast)
@@ -2404,6 +2420,7 @@ foceiControl <- function(
     covFallback = covFallback,
     covPrecursor = covPrecursor,
     covShortcut = covShortcut,
+    covGrad = covGrad,
     corWarn = corWarn,
     covFull = covFull,
     fast = fast,
