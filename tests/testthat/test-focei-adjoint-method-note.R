@@ -19,7 +19,7 @@ nmTest({
     expect_equal(utils::getFromNamespace(".foceiMethodName", "nlmixr2est")(.code("liblsoda")), "liblsoda")
   })
 
-  test_that("adjointGrad on method = 'lsoda' declines with one message that names the method", {
+  test_that("a declined adjointGrad request on method = 'lsoda' gives one message that names the method", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .fit <- function(meth) {
@@ -29,6 +29,7 @@ nmTest({
         calcTables = FALSE,
         maxOuterIterations = 0L,
         adjointGrad = TRUE,
+        adjointOrder = 2L, # declines on every rxode2 (lsoda itself is covered by the continuous engine)
         rxControl = rxode2::rxControl(method = meth)
       )
       .withMsgs(suppressWarnings(nlmixr2(.mod, nlmixr2data::theo_sd, "focei", ctl)))
