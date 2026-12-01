@@ -6568,7 +6568,8 @@ private:
       return true;
     };
     penOmegaCells cells;
-    vec wDiag = zeros<vec>(n);
+    vec wDiag(n);
+    wDiag.fill(-1.0);
     if (g1Count.n_elem == n) {
       for (unsigned int c = 0; c < n; ++c) {
         if (g1Count(c) > 0.0 && diagOnly(c)) wDiag(c) = g1Count(c);

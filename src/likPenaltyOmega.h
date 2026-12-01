@@ -14,8 +14,8 @@ typedef std::vector<std::vector<std::pair<arma::uword, arma::uword> > > penOmega
 // (-2LL scale) G0 becomes the minimizer of that plus pen(G) over the free
 // parameters cells[a], each a set of lower-triangle entries held equal (tied),
 // starting from G0's values; every other entry stays at its (constrained:
-// masked or fixed) G0 value.  wDiag(c) > 0 gives a diagonal-only column c its
-// own moment count in place of nsub; Gstart, when given, is a second start
+// masked or fixed) G0 value.  wDiag(c) >= 0 gives a diagonal-only column c its
+// own moment count in place of nsub (< 0 keeps nsub); Gstart, when given, is a second start
 // (the better end point wins).  Damped Newton with an FD Hessian, G kept
 // positive definite.  Returns false (G0 untouched) when the penalty does not
 // depend on the free parameters or no step was taken.
@@ -41,20 +41,28 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
     double v = 2.0 * nsub * arma::accu(arma::log(L.diag())) + nsub * arma::accu(Gi % S) + pen(G);
     if (useW) {
       for (arma::uword c = 0; c < G.n_rows; ++c) {
-        if (wDiag(c) > 0.0) v += (wDiag(c) - nsub) * (std::log(G(c, c)) + S(c, c) / G(c, c));
+        if (wDiag(c) >= 0.0) v += (wDiag(c) - nsub) * (std::log(G(c, c)) + S(c, c) / G(c, c));
       }
     }
     return R_FINITE(v) ? v : R_PosInf;
   };
-  arma::vec x(nf), hx(nf);
+  arma::vec x(nf);
   for (arma::uword a = 0; a < nf; ++a) {
     if (cells[a].empty()) return false;
-    const arma::uword r = cells[a][0].first, c = cells[a][0].second;
-    x(a) = Gc(r, c);
-    hx(a) = 1e-5 * std::max(std::sqrt(std::fabs(Gc(r, r) * Gc(c, c))), 1e-8);
+    x(a) = Gc(cells[a][0].first, cells[a][0].second);
   }
+  // FD steps scaled to the variances at xx, not at G0 (a second start can be far off)
+  auto steps = [&](const arma::vec &xx) {
+    arma::mat G = build(xx);
+    arma::vec h(nf);
+    for (arma::uword a = 0; a < nf; ++a) {
+      const arma::uword r = cells[a][0].first, c = cells[a][0].second;
+      h(a) = 1e-5 * std::max(std::sqrt(std::fabs(G(r, r) * G(c, c))), 1e-8);
+    }
+    return h;
+  };
   auto penGrad = [&](const arma::vec &xx) {
-    arma::vec g(nf);
+    arma::vec g(nf), hx = steps(xx);
     for (arma::uword a = 0; a < nf; ++a) {
       arma::vec xp = xx, xm = xx;
       xp(a) += hx(a); xm(a) -= hx(a);
@@ -62,7 +70,14 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
     }
     return g;
   };
+  const bool hasStart = Gstart != NULL && Gstart->n_rows == Gc.n_rows && Gstart->n_cols == Gc.n_cols;
+  arma::vec xs(nf);
+  if (hasStart) {
+    for (arma::uword a = 0; a < nf; ++a) xs(a) = (*Gstart)(cells[a][0].first, cells[a][0].second);
+  }
+  // nothing to do when the penalty does not depend on the free parameters
   arma::vec g0 = penGrad(x);
+  if (!g0.is_finite() && hasStart) g0 = penGrad(xs);
   if (!g0.is_finite() || arma::all(g0 == 0.0)) return false;
   auto grad = [&](const arma::vec &xx) {
     arma::mat G = build(xx);
@@ -70,7 +85,7 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
     arma::mat D = nsub * (Gi - Gi * S * Gi);
     if (useW) {
       for (arma::uword c = 0; c < G.n_rows; ++c) {
-        if (wDiag(c) > 0.0) D(c, c) += (wDiag(c) - nsub) * (1.0 / G(c, c) - S(c, c) / (G(c, c) * G(c, c)));
+        if (wDiag(c) >= 0.0) D(c, c) += (wDiag(c) - nsub) * (1.0 / G(c, c) - S(c, c) / (G(c, c) * G(c, c)));
       }
     }
     arma::vec g = penGrad(xx);
@@ -88,6 +103,7 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
       if (!g.is_finite()) break;
       arma::mat H(nf, nf);
       bool hOk = true;
+      const arma::vec hx = steps(xd);
       for (arma::uword a = 0; a < nf; ++a) {
         double h = 10.0 * hx(a);
         arma::vec xp = xd, xm = xd;
@@ -119,9 +135,7 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
   bool moved = false;
   double fx = descend(x, moved);
   // the penalized objective can have a second minimum away from the moments
-  if (Gstart != NULL && Gstart->n_rows == Gc.n_rows && Gstart->n_cols == Gc.n_cols) {
-    arma::vec xs(nf);
-    for (arma::uword a = 0; a < nf; ++a) xs(a) = (*Gstart)(cells[a][0].first, cells[a][0].second);
+  if (hasStart) {
     bool movedS = false;
     double fs = descend(xs, movedS);
     if (R_FINITE(fs) && (!R_FINITE(fx) || fs < fx)) { x = xs; fx = fs; moved = true; }
