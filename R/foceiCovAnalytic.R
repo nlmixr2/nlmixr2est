@@ -2189,6 +2189,13 @@
   }
   .res
 }
+#' Dosing-modifier variables (`rx_<f|lag|alag|rate|dur>_<state>_`) of a pruned sensitivity env.
+#' @param .s pruned sensitivity environment
+#' @return character vector of variable names
+#' @noRd
+.foceiAnalyticDoseVars <- function(.s) {
+  grep("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = .s, all.names = TRUE), value = TRUE)
+}
 #' @param adjTheta structural `THETA_n_` directions to differentiate by a seeded discrete
 #'   adjoint instead of state sensitivities (#1496); `dirs` must then be the eta directions.
 #' @param order sensitivity tier: 2 (default) emits the 1st and 2nd-order chains; 1 emits
@@ -2207,12 +2214,14 @@
       "|o",
       order, # sensitivity tier -> distinct cached model
       "|sk",
-      Sys.getenv("FOCEI_NO_SIGMA_SKIP"), # skip flag -> distinct cached model
+      .foceiSigmaSkip(ui), # skip flag -> distinct cached model
       # subject-constant covariate set -> which covariate directions get eta-scaling reuse
       "|cc",
       paste(sort(tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)), collapse = ","),
       "|adj",
-      paste(adjTheta, collapse = ",")
+      paste(adjTheta, collapse = ","),
+      "|muext",
+      .foceiMuRefExt(ui)
     ),
     error = function(e) NULL
   )
@@ -2240,7 +2249,7 @@
       if (is.list(.mvS$indLin) && length(.mvS$indLin) == 4L) {
         .st <- .rxMatExpStateOrder(.st, ls(envir = .s, all.names = TRUE))
       }
-      # Sigma-skip (default ON; set FOCEI_NO_SIGMA_SKIP=1 to opt out): the residual-error (sigma) directions have
+      # Sigma-skip (default ON; foceiControl(sigmaSkip = FALSE) opts out): the residual-error (sigma) directions have
       # df/dsigma=0, so their f-sensitivity columns (f1/f2) and state-sensitivities are all
       # ZERO -- pure wasted compile (each sigma direction costs a full structural parameter's
       # worth of gcc + states).  Build the prediction chain f1/f2 + state sensitivities over
@@ -2248,7 +2257,7 @@
       # direction (sigma R-derivatives are algebraic, no state chain).  The reader zero-fills
       # the sigma a/A slots (the assembly already treats a=A=Ath=0 for a sigma direction).
       .erN <- ui$iniDf$ntheta[!is.na(ui$iniDf$err) & !(ui$iniDf$err %in% c("boxCox", "yeoJohnson"))]
-      .sigDirs <- if (!nzchar(Sys.getenv("FOCEI_NO_SIGMA_SKIP"))) {
+      .sigDirs <- if (.foceiSigmaSkip(ui)) {
         intersect(dirs, paste0("THETA_", .erN, "_"))
       } else {
         character(0)
@@ -2261,6 +2270,15 @@
       # full direction set (.fDirs/dirs/.P2/.P2r/am$cols) so the assembly and FD3 are unchanged -- they
       # read the algebraically-emitted covariate columns like any other.
       .covMap <- .foceiAnalyticCovDirMapConst(ui, .fDirs)
+      .constCovs <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
+      # extended mu-referencing: thetas whose sensitivities are c(theta, constant covariates) x an eta's
+      .covMap <- c(
+        .covMap,
+        tryCatch(
+          .foceiAnalyticMuRefExtDirMap(ui, .s, .st, .fDirs, .covMap, .constCovs),
+          error = function(e) list()
+        )
+      )
       .covDirs <- names(.covMap)
       .mfDirs <- .fDirs[!(.fDirs %in% .covDirs)] # directions that get integrated state sensitivities
       rxode2::.rxJacobian(.s, c(.st, .mfDirs))
@@ -2271,19 +2289,29 @@
       # .g1/.g2 below reduce to plain symbolic derivatives when .st is empty, which is exactly
       # right.  Bailing on the empty expansion made every such model fall back to finite
       # differences.
-      .s1 <- rxode2::.rxSens(.s, .mfDirs)
+      .s1 <- .nmRxSens(.s, .mfDirs)
       if (length(.st) > 0L && length(.s1) == 0L) {
         return(.foceiAnalyticNote("no state sensitivities"))
       }
       # 2nd order (model f-directions only): the expensive expansion.  order = 1 skips it
       # entirely -- no 2nd-order state-sensitivity compartments, no f2/rvar2 chains.
-      .s2 <- if (order >= 2L) rxode2::.rxSens(.s, .mfDirs, .mfDirs) else character(0)
+      .s2 <- if (order >= 2L) .nmRxSens(.s, .mfDirs, .mfDirs) else character(0)
       .pred <- get("rx_pred_", .s)
       # residual variance rx_r_ (any structure) with its own 1st/2nd sensitivity chains,
       # exactly like the prediction -- so R and dR/ddir, d2R/ddir2 come from the SOLVE
       # (matching the inner ODE model's d(R)/d(eta)); the assembly then treats the
       # transformed prediction f and the variance R as independent solved quantities.
       .rvar <- tryCatch(get("rx_r_", .s), error = function(e) NULL)
+      # a time-varying linCmt() slot: the concentration and its direction derivatives
+      # come from rxode2lincmt's direction carry, so f and R see it as a symbol
+      .lcc <- .foceiOuterLinCmtCarry(ui, .s, .mfDirs, order)
+      if (is.character(.lcc)) {
+        return(.foceiAnalyticNote(.lcc))
+      }
+      if (!is.null(.lcc)) {
+        .pred <- symengine::subs(symengine::S(.pred), .lcc$call, symengine::S(.lcc$conc))
+        if (!is.null(.rvar)) .rvar <- symengine::subs(symengine::S(.rvar), .lcc$call, symengine::S(.lcc$conc))
+      }
       # `symengine::S()` on the differentiand, not just the variable: a state
       # whose initial condition is a plain constant (`center(0) <- 0.03`) comes
       # back from the pruned env as an R numeric, and `D()` refuses one.  That
@@ -2291,7 +2319,7 @@
       # literal symbol `.l` into the model text (#1115).  `S()` is idempotent on
       # a Basic, so this is a no-op for every expression that already worked.
       .Dn <- function(.e, .v) symengine::D(symengine::S(.e), symengine::S(.v))
-      .sn1 <- function(.j, ...) symengine::S(paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))
+      .sn1 <- function(.j, ...) .nmSensSym(.s, paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))
       # `rxFromSE()` is non-standard-evaluating: handed an argument whose promise
       # errors, it deparses the symbol instead of raising, which silently writes
       # `.l` into the model.  Force it here so a failure upstream is loud.
@@ -2308,6 +2336,7 @@
           for (.j in .st) {
             .e <- .e + .Dn(.ex, .j) * .sn1(.j, .p)
           }
+          if (!is.null(.lcc)) .e <- .e + .Dn(.ex, .lcc$conc) * symengine::S(.lcc$c1[[.p]])
         }
         .e
       }
@@ -2318,11 +2347,13 @@
           for (.k in .st) {
             .e <- .e + .Dn(.gq, .k) * .sn1(.k, .p)
           }
+          if (!is.null(.lcc)) .e <- .e + .Dn(.gq, .lcc$conc) * symengine::S(.lcc$c1[[.p]])
         }
         if (.p %in% .mfDirs && .q %in% .mfDirs) {
           for (.j in .st) {
             .e <- .e + .Dn(.ex, .j) * .sn1(.j, .p, .q)
           }
+          if (!is.null(.lcc)) .e <- .e + .Dn(.ex, .lcc$conc) * symengine::S(.lcc$c2(.p, .q))
         }
         .e
       }
@@ -2351,7 +2382,21 @@
           .a <- .b
           .b <- .t
         }
-        paste0(.pre, .i, "_", .j, "=", paste(sprintf("(%s)", c(.si$s, .sj$s)), collapse = "*"), "*", .pre, .a, "_", .b)
+        paste0(
+          .pre,
+          .i,
+          "_",
+          .j,
+          "=",
+          paste(sprintf("(%s)", c(.si$s, .sj$s)), collapse = "*"),
+          "*",
+          .pre,
+          .a,
+          "_",
+          .b,
+          # a theta-dependent scale adds (dc_i/dtheta_j) * f1
+          .foceiMuRefExtCurvTerm(.covMap, .i, .j, sub("2_$", "1_", .pre))
+        )
       }
       # f2_i_j == f2_j_i, so only the i<=j triangle is differentiated/compiled (~2x off
       # the dominant model-build cost); the reader mirrors A[,i,j]=A[,j,i].
@@ -2495,6 +2540,9 @@
         grep("\\(0\\)=", unlist(strsplit(as.character(c(.s1, .s2)), "\n")), value = TRUE)
       ))
       .emitIc <- function(.cmt, .expr) {
+        if (.cmt %in% .s$..sensZero && !identical(.toRx(.expr), "0")) {
+          stop("pruned sensitivity with a nonzero initial value", call. = FALSE)
+        }
         if (identical(.toRx(.expr), "0") || .cmt %in% .icDone) {
           character(0)
         } else {
@@ -2532,7 +2580,7 @@
       # augmented model doses correctly AND so eventSens="jump" (below) fills the analytic
       # dose-parameter ("jump") sensitivities for the rx__sens_* compartments -- otherwise
       # a modeled dosing parameter's sensitivity is silently zero.
-      .dosVars <- grep("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = .s, all.names = TRUE), value = TRUE)
+      .dosVars <- .foceiAnalyticDoseVars(.s)
       .dose <- vapply(
         .dosVars,
         function(.v) {
@@ -2561,6 +2609,7 @@
           .s2,
           .icL,
           .pastLines,
+          .lcc$lines,
           paste0("rx_predf_=", .toRx(.pred)),
           .fL1,
           .fL2,
