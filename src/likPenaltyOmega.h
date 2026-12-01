@@ -98,7 +98,9 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
   proj(x);
   const bool projected = arma::any(x != xRaw);
   // nothing to do when the penalty does not depend on the free parameters
-  arma::vec g0 = penGrad(x);
+  // checked off the bound too: a penalty can be flat exactly at it
+  arma::vec g0 = penGrad(xRaw);
+  if (!g0.is_finite() || arma::all(g0 == 0.0)) g0 = penGrad(x);
   if (hasStart && (!g0.is_finite() || arma::all(g0 == 0.0))) {
     arma::vec gs0 = penGrad(xs);
     if (gs0.is_finite()) g0 = gs0;
@@ -141,10 +143,11 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
           H.col(a) = (grad(xp) - grad(xm)) / (2.0 * h);
         }
       }
-      // a parameter held at its bound by the gradient stays out of the step
+      // a parameter held at (or within a step of) its bound by the gradient
+      // stays out of the step
       arma::vec gs = g;
       for (arma::uword a = 0; a < nf; ++a) {
-        if (lb(a) && xd(a) <= 0.0 && g(a) > 0.0) {
+        if (lb(a) && xd(a) <= 10.0 * hx(a) && g(a) > 0.0) {
           gs(a) = 0.0;
           if (hOk) { H.row(a).zeros(); H.col(a).zeros(); H(a, a) = 1.0; }
         }
