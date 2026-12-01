@@ -27853,42 +27853,35 @@ static arma::mat vaePenOmegaWith(const arma::vec &omegaV) {
 // Penalize the vae omega M-step update omegaCur (fixed dims held).
 // dev: N x zDim posterior means minus their centers (cross moments off the diagonal)
 // omegaRaw: the posterior second moments before fixed variances were restored
-// offT: when non-NULL, the closed-form off-diagonal update; its entries free in
-// offFree are penalized too (in place).  Returns true when offT was changed.
+// offT: when non-NULL, the closed-form moments (the off-diagonal update); its
+// entries free in offFree are penalized too (in place) unless holdOff.  Returns
+// true when offT was changed.
 static bool vaePenOmegaCur(arma::vec &omegaCur, const arma::vec &omegaRaw,
                            const LogicalVector &omegaFix, const arma::vec &th,
                            const arma::mat &dev, int N, arma::mat *offT = NULL,
-                           const arma::umat *offFree = NULL) {
+                           const arma::umat *offFree = NULL, bool holdOff = false) {
   if (nlmixrPenNPop() == 0) return false;
   arma::mat S = vaePenOmegaWith(omegaCur);
   std::vector<arma::uword> fr, fc;
   for (arma::uword k = 0; k < omegaCur.n_elem; ++k)
     if (!omegaFix[k] && omegaCur[k] > 0) { fr.push_back(k); fc.push_back(k); }
-  const int nt = (int)th.n_elem;
-  arma::mat Sm = S;
-  if (dev.n_cols == S.n_rows && dev.n_rows > 0) Sm = dev.t() * dev / (double)N;
   const bool off = offT != NULL && offFree != NULL && offT->n_rows == S.n_rows &&
     offFree->n_rows == S.n_rows;
-  if (off) {
-    for (arma::uword j = 0; j < S.n_rows; ++j)
-      for (arma::uword i = j + 1; i < S.n_rows; ++i) {
-        if (!(*offFree)(i, j)) continue;
-        Sm(i, j) = Sm(j, i) = (*offT)(i, j);
-        S(i, j) = S(j, i) = (*offT)(i, j);   // closed-form start
-        fr.push_back(i); fc.push_back(j);
-      }
-  }
+  arma::mat Sm = off ? *offT : S;
+  if (!off && dev.n_cols == S.n_rows && dev.n_rows > 0) Sm = dev.t() * dev / (double)N;
   Sm.diag() = omegaRaw.is_finite() && omegaRaw.n_elem == S.n_rows ? omegaRaw : omegaCur;
-  if (!penOmegaPdStart(S, fr, fc)) return false;
-  if (!penOmegaMstepCore(S, Sm, fr, fc, (double)N, [&](const arma::mat &G) {
+  if (off && !holdOff) {
+    penOmegaAddFreeOff(S, Sm, [&](arma::uword i, arma::uword j) {
+      return (*offFree)(i, j) != 0;
+    }, fr, fc);
+  }
+  const int nt = (int)th.n_elem;
+  if (!penOmegaPdStart(S, fr, fc) ||
+      !penOmegaMstepCore(S, Sm, fr, fc, (double)N, [&](const arma::mat &G) {
         return nlmixrPenPopAll(nt, th.memptr(), (int)G.n_rows, G.memptr(), N, NULL, NULL);
       })) return false;
-  bool offMoved = false;
-  for (size_t a = 0; a < fr.size(); ++a) {
-    if (fr[a] == fc[a]) omegaCur[fr[a]] = S(fr[a], fr[a]);
-    else { (*offT)(fr[a], fc[a]) = (*offT)(fc[a], fr[a]) = S(fr[a], fc[a]); offMoved = true; }
-  }
-  return offMoved;
+  omegaCur = S.diag();
+  return off && !holdOff && penOmegaPutOff(S, fr, fc, *offT);
 }
 
 static double gVaeFreezeObj(const double *p) {
@@ -28514,12 +28507,19 @@ List vaeTrainCpp_(List params, List prep, List control, int nMix, NumericVector 
         omegaCur[k] = v / N;
       }
       arma::vec aCur = vaeUpdateErr(st.preds, yList, errTypeCode, a, errLower, errUpper, errCombined1);
+      // moments for the penalized step (correlations held), at the variances' centers
+      arma::mat offT;
+      if (omOff && nlmixrPenNPop() > 0) {
+        arma::mat C(N, zDim); C.each_row() = zPopCur.t();
+        offT = omOffMoments(st.mu, st.L, C, false);
+      }
       arma::vec omegaRaw = omegaCur;
       for (int k = 0; k < zDim; ++k) { if (isFreeR[k]) zPopCur[k] = 0; if (zPopFixR[k]) zPopCur[k] = zPop[k]; if (omegaFixR[k]) omegaCur[k] = omega[k]; }
       if (!zPopCur.is_finite()) zPopCur = zPop;
       if (!omegaCur.is_finite()) omegaCur = omega;
       vaePenOmegaCur(omegaCur, omegaRaw, omegaFixR, vaeBuildTh(th, zPopThetaIdx0, zPop, errThetaIdx0, a),
-                     st.mu.each_row() - zPopCur.t(), N);
+                     st.mu.each_row() - zPopCur.t(), N, offT.n_elem ? &offT : NULL, &omFreeOff,
+                     true);
       vaePenZPop(zPopCur, omegaCur, N, vaeBuildTh(th, zPopThetaIdx0, zPop, errThetaIdx0, a), zPopThetaIdx0, isFreeR, zPopFixR);
       zPopCur = vaeClampVec(zPopCur, zPopLower, zPopUpper);
       zPop = zPopCur; omega = omegaCur; a = aCur;  // gamma = 1
@@ -29143,7 +29143,7 @@ List vaeTrainCpp_(List params, List prep, List control, int nMix, NumericVector 
       }
       arma::vec omegaCur(zDim);
       // penalized off-diagonal update (only with an omega population penalty)
-      const bool penOff = omOff && nlmixrPenNPop() > 0 && it > nbCorrel;
+      const bool penMom = omOff && nlmixrPenNPop() > 0;
       arma::mat offT;
       bool offPen = false;
       auto omegaAtCenters = [&]() {
@@ -29165,11 +29165,11 @@ List vaeTrainCpp_(List params, List prep, List control, int nMix, NumericVector 
         arma::vec omegaRaw = omegaCur;
         for (int k = 0; k < zDim; ++k) if (omegaFixR[k]) omegaCur[k] = omega[k];
         if (!omegaCur.is_finite()) omegaCur = omega;
-        if (penOff) offT = omOffMoments(last.mu, last.L, zPopMat, omegaSuffStat);
+        if (penMom) offT = omOffMoments(last.mu, last.L, zPopMat, omegaSuffStat);
         offPen = vaePenOmegaCur(omegaCur, omegaRaw, omegaFixR,
                                 vaeBuildTh(th, zPopThetaIdx0, zPop, errThetaIdx0, a),
-                                arma::mat(last.mu - zPopMat), N, penOff ? &offT : NULL,
-                                &omFreeOff);
+                                arma::mat(last.mu - zPopMat), N, penMom ? &offT : NULL,
+                                &omFreeOff, it <= nbCorrel);
       };
       omegaAtCenters();
       arma::vec aCur = vaeUpdateErr(last.preds, yList, errTypeCode, a, errLower, errUpper, errCombined1);
@@ -29206,9 +29206,9 @@ List vaeTrainCpp_(List params, List prep, List control, int nMix, NumericVector 
       }
       arma::vec aCur = vaeUpdateErr(last.preds, yList, errTypeCode, a, errLower, errUpper, errCombined1);
       // the penalized step's moments share the variances' (mean) centers
-      const bool penOff = omOff && nlmixrPenNPop() > 0 && it > nbCorrel;
+      const bool penMom = omOff && nlmixrPenNPop() > 0;
       arma::mat offT;
-      if (penOff) {
+      if (penMom) {
         arma::mat C(N, zDim); C.each_row() = zPopCur.t();
         offT = omOffMoments(last.mu, last.L, C, false);
       }
@@ -29218,7 +29218,8 @@ List vaeTrainCpp_(List params, List prep, List control, int nMix, NumericVector 
       if (!omegaCur.is_finite()) omegaCur = omega;
       const bool offPen =
         vaePenOmegaCur(omegaCur, omegaRaw, omegaFixR, vaeBuildTh(th, zPopThetaIdx0, zPop, errThetaIdx0, a),
-                       last.mu.each_row() - zPopCur.t(), N, penOff ? &offT : NULL, &omFreeOff);
+                       last.mu.each_row() - zPopCur.t(), N, penMom ? &offT : NULL, &omFreeOff,
+                       it <= nbCorrel);
       vaePenZPop(zPopCur, omegaCur, N, vaeBuildTh(th, zPopThetaIdx0, zPop, errThetaIdx0, a), zPopThetaIdx0, isFreeR, zPopFixR);
       zPopCur = vaeClampVec(zPopCur, zPopLower, zPopUpper);
       zPop = zPop + gamma * (zPopCur - zPop);
