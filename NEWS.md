@@ -448,6 +448,12 @@
 
 ## Bug fixes
 
+- A posthoc (`maxOuterIterations = 0`) `foceiControl(fast = TRUE)` fit no longer
+  spends the per-subject eta nudge in its diagnostic gradient pass, so its
+  objective and etas match `fast = FALSE` when a subject's first inner solve
+  stops in a spurious basin.
+  It also no longer leaves that pass's eta reset statistics behind with more
+  than one thread, which moved a multi-subject fit's etas.
 - The analytic `fast` outer gradient of a `linCmt()` model with a time-varying
   covariate on a `linCmt()` parameter without an eta now comes from rxode2lincmt's
   direction carry (`linCmtB()` `which1 = -30` to `-34`, driven over the outer directions).

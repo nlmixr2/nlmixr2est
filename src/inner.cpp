@@ -2475,7 +2475,7 @@ struct FdInnerStateGuard {
 // regardless of _innerParallel and are reported to the user.
 struct FdPhaseStateGuard {
   double n;
-  arma::mat etaM, etaS;
+  arma::mat etaM, etaS, eta1SD, eta1SDmean;
   int didEtaReset, didHessianReset, didEtaNudge;
   int innerPar;
   bool sorted;
@@ -2486,6 +2486,9 @@ struct FdPhaseStateGuard {
   // every other parallel site in this file.  RAII also puts it back on a throw.
   explicit FdPhaseStateGuard(bool par = false) : sorted(par) {
     n = op_focei.n; etaM = op_focei.etaM; etaS = op_focei.etaS;
+    // innerOpt() rederives these from etaS at its end, and a parallel pass rebuilds etaS
+    // from the phase's etas, so they would carry its etas into the next reset check
+    eta1SD = op_focei.eta1SD; eta1SDmean = op_focei.eta1SDmean;
     didEtaReset = op_focei.didEtaReset.load(std::memory_order_relaxed);
     didHessianReset = op_focei.didHessianReset.load(std::memory_order_relaxed);
     didEtaNudge = op_focei.didEtaNudge.load(std::memory_order_relaxed);
@@ -2497,6 +2500,7 @@ struct FdPhaseStateGuard {
     _innerParallel.store(innerPar, std::memory_order_release);
     if (sorted) sortIds(rx, 0);
     op_focei.n = n; op_focei.etaM = etaM; op_focei.etaS = etaS;
+    op_focei.eta1SD = eta1SD; op_focei.eta1SDmean = eta1SDmean;
     op_focei.didEtaReset.store(didEtaReset, std::memory_order_relaxed);
     op_focei.didHessianReset.store(didHessianReset, std::memory_order_relaxed);
     op_focei.didEtaNudge.store(didEtaNudge, std::memory_order_relaxed);
@@ -12657,8 +12661,15 @@ Environment foceiOuter(Environment e){
         for (int _i = 0; _i < _nsGuarded; ++_i) {
           _inGuards.push_back(std::unique_ptr<FdInnerStateGuard>(new FdInnerStateGuard(_i)));
         }
+        // and the per-subject restart state FdInnerStateGuard does not keep: the pass spends
+        // each subject's one eta nudge cascade (doEtaNudge), so foceiOuterFinal's solve of a
+        // subject whose first trust/n1qn1 run stops in a spurious basin could no longer
+        // escape it and the posthoc objective differed from fast=FALSE (warfarin q=3, -2LL +2.1)
+        std::vector<CovInnerExtra> _inExtra((size_t)_nsGuarded);
+        for (int _i = 0; _i < _nsGuarded; ++_i) _inExtra[(size_t)_i].save(&inds_focei[_i], op_focei.neta);
         rx_solve *_rxSave = rx;
         analyticOuterGrad(x.begin(), _g.data());   // stashes firstDirectGrad on success
+        for (int _i = 0; _i < _nsGuarded; ++_i) _inExtra[(size_t)_i].restore(&inds_focei[_i]);
         // analyticOuterGradDirect() assigns the GLOBAL rx, and declines (declineHere(102))
         // if getRxSolve_() hands back nothing -- which would leave every later
         // getRxId(cid) (cid % getRxNsub(rx)) dereferencing NULL, ~FdInnerStateGuard's
