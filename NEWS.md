@@ -418,15 +418,6 @@
 
 ## Bug fixes
 
-- The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
-  covariance builder no longer reuse an eta's sensitivity direction for a
-  mu-referenced covariate coefficient that also appears in another model
-  line (e.g. `cl <- exp(tcl + eta.cl + wtcl*log(WT/70))` together with
-  `q <- 2*exp(wtcl*log(WT/70))`).  The scaled direction misses the other
-  line's path, so the coefficient's gradient was wrong (-1.57 instead of
-  -9.16 in the regression test); such a coefficient now gets its own
-  sensitivity direction.
-
 - A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
   stops with an error at the start.  The estimation routines solve through
   `rxSolve_()`, which does not convert an ODE model to `matExp()` form, so
@@ -533,6 +524,15 @@
   the first `$runInfo` line; `$cov` had partially matched `covMethod = "failed"`.
 
 ### Estimation
+
+- The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
+  covariance builder no longer reuse an eta's sensitivity direction for a
+  mu-referenced theta or covariate coefficient that also moves another model
+  line (e.g. `q <- 2*exp(wtcl*log(WT/70))` or `q <- 2*exp(tcl)` next to
+  `cl <- exp(tcl + eta.cl + wtcl*log(WT/70))`), including a use inside an
+  `if()` block; that parameter's gradient was wrong and it now gets its own
+  sensitivity direction.  The mu-referenced regression (`muModel`) likewise
+  leaves such a parameter to the outer optimizer.
 
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
