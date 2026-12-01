@@ -145,7 +145,7 @@ nmTest({
     # saem's own (sensitivity-free) model may still solve with the adjoint method
     expect_equal(.saem("dop853s")$objf, .saem("dop853")$objf, tolerance = 1e-5)
   })
-  test_that("a delay focei fit solves dense dop853 whatever the method", {
+  test_that("a delay focei fit keeps the default fit's solver: only the default method becomes dense dop853", {
     skip_on_cran()
     dde <- function() {
       ini({
@@ -171,8 +171,9 @@ nmTest({
         data.frame(id = id, time = .s$time, dv = .s$y * (1 + 0.02 * id))
       })
     )
-    .objf <- function(method) {
-      .f <- suppressMessages(nlmixr(
+    # the control the fit solves with; nothing but the default method (liblsoda) is switched
+    .ctl <- function(method) {
+      suppressMessages(nlmixr(
         dde,
         .dat,
         "focei",
@@ -183,14 +184,13 @@ nmTest({
           calcTables = FALSE,
           rxControl = rxode2::rxControl(method = method)
         )
-      ))
-      expect_true(isTRUE(.f$foceiControl$rxControl$dense), label = method)
-      expect_equal(unname(.f$foceiControl$rxControl$method), 0L, label = method)
-      .f$objf
+      ))$foceiControl$rxControl
     }
-    .ref <- .objf("liblsoda")
-    for (.m in c("dop853", "ros43", "dop853s")) {
-      expect_equal(.objf(.m), .ref, label = .m)
-    }
+    .l <- .ctl("liblsoda")
+    expect_equal(unname(.l$method), 0L)
+    expect_true(isTRUE(.l$dense))
+    .r <- .ctl("ros43")
+    expect_identical(unname(.r$method), unname(rxode2::rxControl(method = "ros43")$method))
+    expect_false(isTRUE(.r$dense))
   })
 })
