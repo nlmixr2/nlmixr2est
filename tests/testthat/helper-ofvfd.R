@@ -7,12 +7,16 @@
     ui2 <- do.call(rxode2::ini, c(list(fit$finalUi), setNames(list(val), k)))
     suppressMessages(suppressWarnings(nlmixr2(ui2, d, est, ctl)))$objf
   }
-  vapply(nm, function(k) {
-    f <- function(x) ofvAt(k, base[k] + x)
-    if (richardson) {
-      (8 * (f(h) - f(-h)) - (f(2 * h) - f(-2 * h))) / (12 * h)
-    } else {
-      (f(h) - f(-h)) / (2 * h)
-    }
-  }, numeric(1))
+  vapply(
+    nm,
+    function(k) {
+      f <- function(x) ofvAt(k, base[k] + x)
+      if (richardson) {
+        (8 * (f(h) - f(-h)) - (f(2 * h) - f(-2 * h))) / (12 * h)
+      } else {
+        (f(h) - f(-h)) / (2 * h)
+      }
+    },
+    numeric(1)
+  )
 }

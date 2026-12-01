@@ -9,8 +9,15 @@ nmTest({
   have <- all(covers %in% .foceiAdjointCovers())
   tight <- function(m) rxode2::rxControl(method = m, atol = 1e-10, rtol = 1e-10)
   ctlF <- function(interaction = TRUE, ...) {
-    foceiControl(print = 0L, covMethod = "", sigdig = 8L, maxOuterIterations = 0L, maxInnerIterations = 300L,
-      interaction = interaction, ...)
+    foceiControl(
+      print = 0L,
+      covMethod = "",
+      sigdig = 8L,
+      maxOuterIterations = 0L,
+      maxInnerIterations = 300L,
+      interaction = interaction,
+      ...
+    )
   }
   rel <- function(a, b) max(abs(a - b)) / max(abs(b))
   nSeeded <- function(f) if (is.null(f$env$nAdjSeeded)) 0L else f$env$nAdjSeeded
@@ -24,7 +31,9 @@ nmTest({
   doseRows <- function(d) d$EVID > 0
   mk <- function(dosing, etas = "eta.f ~ 0.1", ini = "tf <- 0.1", ic = "") {
     pre <- function(x) if (nzchar(x)) paste0(x, "; ") else ""
-    eval(parse(text = sprintf("function() {
+    eval(parse(
+      text = sprintf(
+        "function() {
       ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; %sadd.sd <- 0.7
         eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1%s })
       model({ ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
@@ -33,7 +42,13 @@ nmTest({
         %s
         %s
         cp <- center / v; cp ~ add(add.sd) })
-    }", pre(ini), if (nzchar(etas)) paste0("; ", etas) else "", paste(dosing, collapse = "\n"), ic)))
+    }",
+        pre(ini),
+        if (nzchar(etas)) paste0("; ", etas) else "",
+        paste(dosing, collapse = "\n"),
+        ic
+      )
+    ))
   }
   # (name, model, data, how many etas of dosing / ic it carries is in the model)
   cases <- function() {
@@ -64,10 +79,19 @@ nmTest({
     list(
       etaF = list(mk("f(depot) <- exp(tf + eta.f)"), d),
       etaLag = list(mk("alag(depot) <- exp(tl + eta.l)", "eta.l ~ 0.05", "tl <- -1.2"), d),
-      etaFLag = list(mk(c("f(depot) <- exp(tf + eta.f)", "alag(depot) <- exp(tl + eta.l)"), "eta.f ~ 0.1; eta.l ~ 0.05",
-        "tf <- 0.1; tl <- -1.2"), d),
+      etaFLag = list(
+        mk(
+          c("f(depot) <- exp(tf + eta.f)", "alag(depot) <- exp(tl + eta.l)"),
+          "eta.f ~ 0.1; eta.l ~ 0.05",
+          "tf <- 0.1; tl <- -1.2"
+        ),
+        d
+      ),
       etaRate = list(mk("rate(depot) <- exp(tr + eta.r)", "eta.r ~ 0.1", "tr <- 4.5"), dd),
-      etaDur = list(mk("dur(depot) <- exp(td + eta.d)", "eta.d ~ 0.1", "td <- 1.5"), transform(dd, RATE = ifelse(doseRows(dd), -2, 0))),
+      etaDur = list(
+        mk("dur(depot) <- exp(td + eta.d)", "eta.d ~ 0.1", "td <- 1.5"),
+        transform(dd, RATE = ifelse(doseRows(dd), -2, 0))
+      ),
       dataRateEtaF = list(mk("f(depot) <- exp(tf + eta.f)"), dr),
       overlapRate = list(mk("rate(depot) <- exp(tr + eta.r)", "eta.r ~ 0.1", "tr <- 4.3"), ov(-1, 3)),
       overlapDur = list(mk("dur(depot) <- exp(td + eta.d)", "eta.d ~ 0.1", "td <- 1.4"), ov(-2)),
@@ -79,8 +103,14 @@ nmTest({
   }
   # the gradient at the initial estimates: the continuous adjoint and the forward analytic one
   gradPair <- function(m, d, meth, interaction = TRUE, fd = FALSE, ...) {
-    fit <- function(...) suppressMessages(suppressWarnings(nlmixr2(m, d, if (interaction) "focei" else "foce",
-      ctlF(interaction = interaction, rxControl = tight(meth), foceEbeTol = 1e-11, ...))))
+    fit <- function(...) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        m,
+        d,
+        if (interaction) "focei" else "foce",
+        ctlF(interaction = interaction, rxControl = tight(meth), foceEbeTol = 1e-11, ...)
+      )))
+    }
     fa <- fit(adjointGrad = TRUE, ...)
     ff <- fit(fast = TRUE, ...)
     ga <- .foceiGradDirect(fa)
@@ -88,8 +118,14 @@ nmTest({
     r <- list(nl = nSeeded(fa), nd = sum(fa$env$nGradDecline), ga = ga, gf = gf, rf = rel(ga[names(gf)], gf))
     if (fd) {
       nf <- intersect(names(gf), names(fixef(fa)))
-      v <- .ofvFd(fa, d, if (interaction) "focei" else "foce", ctlF(interaction = interaction, rxControl = tight(meth),
-        fast = TRUE, foceEbeTol = 1e-11), nf, richardson = TRUE)
+      v <- .ofvFd(
+        fa,
+        d,
+        if (interaction) "focei" else "foce",
+        ctlF(interaction = interaction, rxControl = tight(meth), fast = TRUE, foceEbeTol = 1e-11),
+        nf,
+        richardson = TRUE
+      )
       r$fd <- rel(unname(ga[nf]), unname(v))
     }
     r
@@ -98,8 +134,14 @@ nmTest({
   # adjoint is on the finite differences to 1e-5): those cases are checked against finite differences only
   fwdOff <- c("etaRate", "dataRateEtaF", "overlapRate")
   logErr <- function(what, meth, r) {
-    cat(sprintf("EVENTS %-14s %-9s |g|1 %.6f  vs forward %.2e  vs FD %s\n", what, meth, sum(abs(r$ga)), r$rf,
-      if (is.null(r$fd)) "      -" else sprintf("%.2e", r$fd)))
+    cat(sprintf(
+      "EVENTS %-14s %-9s |g|1 %.6f  vs forward %.2e  vs FD %s\n",
+      what,
+      meth,
+      sum(abs(r$ga)),
+      r$rf,
+      if (is.null(r$fd)) "      -" else sprintf("%.2e", r$fd)
+    ))
   }
 
   test_that("FOCEI gradient on event models: forward gradient and finite differences, dop853 and liblsoda", {
@@ -113,7 +155,9 @@ nmTest({
         logErr(nm, meth, r)
         expect_gt(r$nl, 0)
         expect_equal(r$nd, 0, label = paste(nm, meth, "declines"))
-        if (!nm %in% fwdOff) expect_lt(r$rf, 1e-6, label = paste(nm, meth, "vs forward"))
+        if (!nm %in% fwdOff) {
+          expect_lt(r$rf, 1e-6, label = paste(nm, meth, "vs forward"))
+        }
         expect_lt(r$fd, 5e-4, label = paste(nm, meth, "vs FD"))
       }
     }
@@ -151,14 +195,16 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     skip_if_not(have, "this rxode2's continuous adjoint does not cover events and steady state")
     cs <- list(ss1 = ssData(1L), ss2 = ssData(2L), ss1inf = ssData(1L, 24, 60), ss2inf = ssData(2L, 24, 60))
-    for (nm in names(cs)) for (meth in c("dop853", "liblsoda")) {
-      r <- gradPair(ssModel, cs[[nm]], meth, fd = TRUE)
-      logErr(nm, meth, r)
-      expect_gt(r$nl, 0)
-      expect_equal(r$nd, 0, label = paste(nm, meth, "declines"))
-      # (the gradient carries the tolerance of the steady-state solve: ssAtol / ssRtol)
-      expect_lt(r$rf, 1e-5, label = paste(nm, meth, "vs forward"))
-      expect_lt(r$fd, 5e-3, label = paste(nm, meth, "vs FD"))
+    for (nm in names(cs)) {
+      for (meth in c("dop853", "liblsoda")) {
+        r <- gradPair(ssModel, cs[[nm]], meth, fd = TRUE)
+        logErr(nm, meth, r)
+        expect_gt(r$nl, 0)
+        expect_equal(r$nd, 0, label = paste(nm, meth, "declines"))
+        # (the gradient carries the tolerance of the steady-state solve: ssAtol / ssRtol)
+        expect_lt(r$rf, 1e-5, label = paste(nm, meth, "vs forward"))
+        expect_lt(r$fd, 5e-3, label = paste(nm, meth, "vs FD"))
+      }
     }
   })
 
@@ -167,12 +213,25 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     skip_if_not(have, "this rxode2's continuous adjoint does not cover events and steady state")
     d <- ssData(1L)
-    ctl <- function(...) foceiControl(print = 0L, covMethod = "", sigdig = 4, maxInnerIterations = 300L,
-      outerOpt = "nlminb", rxControl = rxode2::rxControl(method = "dop853"), ...)
+    ctl <- function(...) {
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        sigdig = 4,
+        maxInnerIterations = 300L,
+        outerOpt = "nlminb",
+        rxControl = rxode2::rxControl(method = "dop853"),
+        ...
+      )
+    }
     fa <- suppressMessages(suppressWarnings(nlmixr2(ssModel, d, "focei", ctl(adjointGrad = TRUE))))
     ff <- suppressMessages(suppressWarnings(nlmixr2(ssModel, d, "focei", ctl(fast = TRUE))))
-    cat(sprintf("EVENTS theo-ss fit objf adjoint %.8f forward %.8f  max |dfixef| %.2e\n", fa$objf, ff$objf,
-      max(abs(fixef(fa) - fixef(ff)))))
+    cat(sprintf(
+      "EVENTS theo-ss fit objf adjoint %.8f forward %.8f  max |dfixef| %.2e\n",
+      fa$objf,
+      ff$objf,
+      max(abs(fixef(fa) - fixef(ff)))
+    ))
     expect_gt(nSeeded(fa), 0)
     expect_equal(fa$objf, ff$objf, tolerance = 1e-5)
     expect_equal(fixef(fa), fixef(ff), tolerance = 1e-3)
@@ -185,13 +244,28 @@ nmTest({
     skip_if(rxode2::getRxThreads() < 4L && parallel::detectCores() < 4L, "needs 4 threads")
     cs <- cases()
     one <- function(m, d, cores, meth = "dop853") {
-      f <- suppressMessages(suppressWarnings(nlmixr2(m, d, "focei", foceiControl(print = 0L, covMethod = "",
-        sigdig = 4, maxInnerIterations = 300L, maxOuterIterations = 0L, adjointGrad = TRUE,
-        rxControl = rxode2::rxControl(method = meth, cores = cores)))))
+      f <- suppressMessages(suppressWarnings(nlmixr2(
+        m,
+        d,
+        "focei",
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          sigdig = 4,
+          maxInnerIterations = 300L,
+          maxOuterIterations = 0L,
+          adjointGrad = TRUE,
+          rxControl = rxode2::rxControl(method = meth, cores = cores)
+        )
+      )))
       list(g = .foceiGradDirect(f), o = f$objf, n = nSeeded(f))
     }
-    for (x in list(list(cs$etaFLag, "dop853"), list(cs$overlapRate, "liblsoda"), list(cs$replaceEtaF, "dop853"),
-                   list(list(ssModel, ssData(2L, 24, 60)), "liblsoda"))) {
+    for (x in list(
+      list(cs$etaFLag, "dop853"),
+      list(cs$overlapRate, "liblsoda"),
+      list(cs$replaceEtaF, "dop853"),
+      list(list(ssModel, ssData(2L, 24, 60)), "liblsoda")
+    )) {
       a <- one(x[[1]][[1]], x[[1]][[2]], 1L, x[[2]])
       b <- one(x[[1]][[1]], x[[1]][[2]], 4L, x[[2]])
       expect_gt(a$n, 0)
@@ -205,9 +279,18 @@ nmTest({
     note <- function(r) grep("adjointGrad:", r$msg, fixed = TRUE, value = TRUE)
     run <- function(...) {
       msgs <- character()
-      f <- withCallingHandlers(suppressWarnings(nlmixr2(m, d, "focei", ctlF(maxOuterIterations = 2L,
-        rxControl = rxode2::rxControl(method = meth), ...))),
-        message = function(c) { msgs <<- c(msgs, conditionMessage(c)); invokeRestart("muffleMessage") })
+      f <- withCallingHandlers(
+        suppressWarnings(nlmixr2(
+          m,
+          d,
+          "focei",
+          ctlF(maxOuterIterations = 2L, rxControl = rxode2::rxControl(method = meth), ...)
+        )),
+        message = function(c) {
+          msgs <<- c(msgs, conditionMessage(c))
+          invokeRestart("muffleMessage")
+        }
+      )
       list(f = f, msg = msgs)
     }
     ra <- run(adjointGrad = TRUE)
@@ -223,8 +306,11 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # a dosing modifier reading time; compartment-off records; EVID 7 are declined on the estimation side
-    declined(mk("f(depot) <- exp(tf) / (1 + 0.01 * t)", "", "tf <- 0"), theo(),
-      "a dosing modifier reading time or a time-varying covariate")
+    declined(
+      mk("f(depot) <- exp(tf) / (1 + 0.01 * t)", "", "tf <- 0"),
+      theo(),
+      "a dosing modifier reading time or a time-varying covariate"
+    )
     d <- theo()
     x <- d[doseRows(d), ]
     x$TIME <- 6
