@@ -221,6 +221,8 @@ static inline void odeLhs(rxSolveF &f, int id, double t, double *st, double *lhs
   odeSwapUseCacheFns(&f, getSolvingOptionsInd(getRxSolve_(), id));
   f.calc_lhs(id, t, st, lhs);
 }
+int odeSwapNdiffHess();
+bool odeSwapSlotNdiffHess(int slot);
 
 
 // ---- the pool decision --------------------------------------------------
