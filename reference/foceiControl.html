@@ -258,6 +258,8 @@
 <span>  boundedTransform <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  omegaCollapseWarn <span class="op">=</span> <span class="fl">0.001</span>,</span>
 <span>  thetaBoundWarn <span class="op">=</span> <span class="fl">1e-04</span>,</span>
+<span>  sigmaSkip <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  muRefExt <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  atolCheck <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
@@ -1928,6 +1930,19 @@ ends below this fraction of its initial estimate, or at its
 within this tolerance of a finite `lower`/`upper` bound, relative to the
 bound range (or, for a one-sided bound, to the larger of the bound's size
 and the initial estimate's distance from it).  Use `NA` or `0` to disable.</p></dd>
+
+
+<dt id="arg-sigmaskip">sigmaSkip<a class="anchor" aria-label="anchor" href="#arg-sigmaskip"></a></dt>
+<dd><p>When `TRUE` (default), the analytic (`fast = TRUE`)
+gradient and covariance skip the zero prediction sensitivities of the
+residual-error parameters; `FALSE` builds them anyway.</p></dd>
+
+
+<dt id="arg-murefext">muRefExt<a class="anchor" aria-label="anchor" href="#arg-murefext"></a></dt>
+<dd><p>When `TRUE` (default), the analytic (`fast = TRUE`)
+gradient and covariance reuse the eta sensitivities for structural
+thetas acting only through an eta-carrying parameter (extended
+mu-referencing); `FALSE` integrates their own sensitivity equations.</p></dd>
 
 
 <dt id="arg-atolcheck">atolCheck<a class="anchor" aria-label="anchor" href="#arg-atolcheck"></a></dt>

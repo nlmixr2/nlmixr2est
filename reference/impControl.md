@@ -313,7 +313,7 @@ impControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5dc6146df730>
+#> <bytecode: 0x63aa88215b80>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1236,6 +1236,12 @@ impControl()
 #> [1] "auto"
 #> 
 #> $boundedTransform
+#> [1] TRUE
+#> 
+#> $sigmaSkip
+#> [1] TRUE
+#> 
+#> $muRefExt
 #> [1] TRUE
 #> 
 #> $atolCheck

@@ -218,6 +218,8 @@ foceiControl(
   boundedTransform = TRUE,
   omegaCollapseWarn = 0.001,
   thetaBoundWarn = 1e-04,
+  sigmaSkip = TRUE,
+  muRefExt = TRUE,
   atolCheck = TRUE
 )
 ```
@@ -1877,6 +1879,19 @@ foceiControl(
   range (or, for a one-sided bound, to the larger of the bound's size
   and the initial estimate's distance from it). Use \`NA\` or \`0\` to
   disable.
+
+- sigmaSkip:
+
+  When \`TRUE\` (default), the analytic (\`fast = TRUE\`) gradient and
+  covariance skip the zero prediction sensitivities of the
+  residual-error parameters; \`FALSE\` builds them anyway.
+
+- muRefExt:
+
+  When \`TRUE\` (default), the analytic (\`fast = TRUE\`) gradient and
+  covariance reuse the eta sensitivities for structural thetas acting
+  only through an eta-carrying parameter (extended mu-referencing);
+  \`FALSE\` integrates their own sensitivity equations.
 
 - atolCheck:
 
