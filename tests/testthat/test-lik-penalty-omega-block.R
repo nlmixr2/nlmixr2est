@@ -62,7 +62,9 @@ test_that("a covariance-only penalty moves the emvi and vae omega covariance", {
   .pen <- list(nlmixr2LikPenaltySpec(.likPenOffPtr(), par = c(1e4, -0.1, 2, 1), name = "omegaOff"))
   for (.nm in names(.likPenOffCfg)) {
     .cfg <- .likPenOffCfg[[.nm]]
-    .c0 <- .likPenOffFit(.cfg)$omega["eta.cl", "eta.ka"]
+    .f0 <- .likPenOffFit(.cfg)
+    expect_equal(colnames(.f0$omega), c("eta.ka", "eta.cl", "eta.v"), label = .nm)
+    .c0 <- .f0$omega["eta.cl", "eta.ka"]
     .f1 <- .likPenOffFit(.cfg, likPenalty = .pen)
     .c1 <- .f1$omega["eta.cl", "eta.ka"]
     expect_lt(abs(.c1 + 0.1), abs(.c0 + 0.1) - 0.05, label = .nm)
