@@ -22364,8 +22364,8 @@ static int adjSeededSolveLapH(const FoceiGradPooledSetup &G, const std::vector<d
 // The Laplace inner eta-Hessian by Lemma A on the first-order outer model (#1496), in place
 // of the 2nd-order inner model: one forward (x, S_eta) solve of the subject at eta, then one
 // x-only backward pass seeded 1 on ll; its eta x eta H^ pairs plus ll's own second
-// derivatives give C = sum d2ll/deta2, and H = Omega^-1 - C exactly.  On this thread's own
-// adjoint state (rxode2AdjTlsBegin/End), so it runs inside the parallel inner loop.
+// derivatives give C = sum d2ll/deta2, and H = Omega^-1 - C exactly.  It registers rxode2's
+// one adjoint state per call, so the inner search's subjects run one after the other (nmForceSerial).
 struct LapInnerHCtx {
   const FoceiGradPooledSetup *G;
   rx_solving_options *op;
