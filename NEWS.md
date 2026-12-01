@@ -71,6 +71,11 @@
   statistics are formed after each inner search, so the objective no longer depends on the
   thread count.
 
+- `foceiControl(adjointGrad = TRUE, interaction = FALSE)` (FOCE, both `foce = "nonmem"` and
+  `"foce+"`) runs the first-order route too: the exact Hessian of the frozen-variance mode
+  comes from one nu_c pair solve per Newton iteration, the gradient from the eta-hat
+  three-pass sweep and, under `"nonmem"`, the population-prediction x-adjoint at eta = 0.
+
 - `est = "its"` (`itsControl()`) adds the iterative two-stage method: each
   iteration takes every subject's MAP etas and conditional covariance from
   the FOCEi inner problem, then updates the mu-referenced thetas and Omega in
