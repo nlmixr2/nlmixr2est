@@ -7,6 +7,7 @@ test_that("nmc = \"auto\" drops chains only for many richly sampled subjects", {
   expect_identical(.saemNmc("auto", rep(20, 120)), 1L)
   expect_identical(.saemNmc("auto", rep(3, 120)), 2L)
   expect_identical(.saemNmc("auto", c(rep(3, 61), rep(20, 59))), 2L)
+  expect_identical(.saemNmc("auto", rep(20, 120), residMcmc = TRUE), 3L)
   expect_identical(.saemNmc(4, rep(20, 120)), 4L)
   expect_error(saemControl(nmc = "fast"))
   expect_error(saemControl(nmc = 0))

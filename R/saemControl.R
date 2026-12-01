@@ -59,7 +59,8 @@
 #'   before a plateau can stop the EM phase.
 #'
 #' @param nmc Number of Markov Chains.  The default \code{"auto"} uses 3
-#'     chains for 25 subjects or fewer, 1 for 50 subjects or more whose
+#'     chains for 25 subjects or fewer (or when residual parameters are
+#'     sampled through temporary etas), 1 for 50 subjects or more whose
 #'     median number of observations is 6 or more, and 2 otherwise.  More
 #'     chains make the MC integration more accurate at the cost of more
 #'     computation.  In Monolix this is equivalent to \code{L}.
@@ -1027,15 +1028,18 @@ rxUiDeparse.saemControl <- function(object, var) {
 #'
 #' @param nmc `saemControl(nmc=)`: a count, or `"auto"`
 #' @param nObs observations of each subject
-#' @return integer number of chains; `"auto"` gives 3 for 25 subjects or fewer,
-#'   1 for 50 or more subjects with a median of 6 observations or more, else 2
+#' @param residMcmc `TRUE` when the chains also sample residual parameters
+#'   (saem's temporary etas)
+#' @return integer number of chains; `"auto"` gives 3 for 25 subjects or fewer
+#'   or with `residMcmc`, 1 for 50 or more subjects with a median of 6
+#'   observations or more, else 2
 #' @noRd
-.saemNmc <- function(nmc, nObs) {
+.saemNmc <- function(nmc, nObs, residMcmc = FALSE) {
   if (!identical(nmc, "auto")) {
     return(as.integer(nmc))
   }
   .n <- length(nObs)
-  if (.n <= 25L) {
+  if (.n <= 25L || residMcmc) {
     return(3L)
   }
   if (.n >= 50L && stats::median(nObs) >= 6) {

@@ -119,6 +119,8 @@ nmTest({
     mFit <- do.call(rxode2::ini, c(list(mTrue), .starts, list(add.sd = 0.5, lam = 1)))
     .f <- .nlmixr(mFit, .d, est = "saem", control = saemControl(seed = 42L, print = 0L, covMethod = ""))
     .noTemporaryEta(.f)
+    # chains that sample residual parameters keep nmc = "auto" at 3 (#1607)
+    expect_identical(.f$saemNmc, 3L)
     expect_equal(unname(fixef(.f)[c("add.sd", "lam")]), c(0.3, 0.5), tolerance = 0.3)
     # the temporary etas' own mean update: their variance shrinks, and the reported
     # theta is the kernel's (refining their mu split the two and gave lam ~ 1)
