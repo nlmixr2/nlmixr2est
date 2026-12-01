@@ -6584,9 +6584,13 @@ private:
     }
     if (offOk) cells.push_back(off);
     if (fixedG) return;
+    vec cnt(ix.n_elem);
+    for (unsigned int a = 0; a < ix.n_elem; ++a) cnt(a) = poolPresentCount(ix(a), ix(a));
+    // no occasion present anywhere: nothing to estimate
+    if (dOnly && accu(cnt) <= 0.0) return;
     cells.push_back(dg);
     if (!dOnly) return;
-    for (unsigned int a = 0; a < ix.n_elem; ++a) wDiag(ix(a)) = poolPresentCount(ix(a), ix(a));
+    for (unsigned int a = 0; a < ix.n_elem; ++a) wDiag(ix(a)) = cnt(a);
   }
   void penOmPoolCells(const mat &G0, bool corr, penOmegaCells &cells, vec &wDiag) {
     if (omegaPool.n_elem != G0.n_rows || G0.n_rows == 0) return;
