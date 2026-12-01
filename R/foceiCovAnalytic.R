@@ -303,10 +303,10 @@
 #' parameter appearing in more than one mu-expression breaks the eta-less covariate
 #' reuse -- `df/dtheta` would then gain a path `df/db` lacks).  Returns a named integer
 #' vector; `2L` (i.e. ">1", conservative -> no reuse) when `lstExpr` is unavailable.
-#' With `all = TRUE` every model line counts, not only assignment right-hand sides
-#' (an `if()` block, an error line), as the covariate-coefficient guard needs.
+#' Every model line counts, not only assignment right-hand sides: a use inside an
+#' `if()` block (or an error line) moves the model just the same.
 #' @noRd
-.foceiNameOccurrence <- function(ui, .names, all = FALSE) {
+.foceiNameOccurrence <- function(ui, .names) {
   .lst <- tryCatch(ui$lstExpr, error = function(e) NULL)
   .count <- function(.e, .nm) {
     if (is.name(.e)) {
@@ -330,13 +330,7 @@
           sum(vapply(
             .lst,
             function(.ex) {
-              if (.isAssign(.ex)) {
-                .count(.ex[[3]], .n)
-              } else if (all) {
-                .count(.ex, .n)
-              } else {
-                0L
-              }
+              if (.isAssign(.ex)) .count(.ex[[3]], .n) else .count(.ex, .n)
             },
             integer(1)
           ))
@@ -2107,7 +2101,7 @@
   .to <- .foceiNameOccurrence(ui, unique(.cov$theta))
   # the coefficient itself must also occur once: a coefficient used in another line too
   # (`q <- 2*exp(b*log(WT/70))`) moves that line as well, so df/db != cov*df/deta there
-  .co <- .foceiNameOccurrence(ui, unique(.cov$coef), all = TRUE)
+  .co <- .foceiNameOccurrence(ui, unique(.cov$coef))
   .res <- list()
   .dup <- character(0)
   for (.r in seq_len(nrow(.cov))) {

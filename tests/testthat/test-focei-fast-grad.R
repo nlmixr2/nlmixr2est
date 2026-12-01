@@ -337,6 +337,52 @@ nmTest({
     expect_equal(unname(g[["wtcl"]]), fd, tolerance = 1e-3)
   })
 
+  test_that("a use inside an if() block blocks the covariate direction reuse", {
+    # q is built from `qLine`; THETA_4_ is wtcl in every variant
+    mk <- function(
+      qLine,
+      clLine = quote(cl <- exp(tcl + eta.cl + wtcl * log(WT / 70))),
+      kaLine = quote(ka <- exp(tka))
+    ) {
+      f <- function() {
+        ini({
+          tka <- 0.3; tcl <- 1.1; tv <- 3.3; wtcl <- 0.5
+          eta.cl ~ 0.3; eta.v ~ 0.1
+          add.sd <- 0.8
+        })
+        model({
+          KALINE
+          CLLINE
+          v <- exp(tv + eta.v)
+          q <- 2
+          QLINE
+          d/dt(depot) <- -ka * depot
+          d/dt(center) <- ka * depot - cl / v * center - q / v * center + q / 20 * peri
+          d/dt(peri) <- q / v * center - q / 20 * peri
+          cp <- center / v
+          cp ~ add(add.sd)
+        })
+      }
+      b <- do.call(substitute, list(body(f), list(KALINE = kaLine, CLLINE = clLine, QLINE = qLine)))
+      body(f) <- b
+      suppressMessages(f())
+    }
+    dirs <- c("ETA_1_", "ETA_2_", "THETA_2_", "THETA_4_")
+    reused <- function(u) "THETA_4_" %in% names(.foceiAnalyticCovDirMap(u, dirs))
+    # control: q does not depend on wtcl, eta.cl or tcl -> reuse
+    expect_true(reused(mk(quote(if (WT > 70) q <- 3))))
+    # the coefficient inside the if()
+    expect_false(reused(mk(quote(if (WT > 70) q <- 2 * exp(wtcl * log(WT / 70))))))
+    # the linked eta inside the if()
+    expect_false(reused(mk(quote(if (WT > 70) q <- 2 * exp(eta.cl)))))
+    # eta-less parameter: the structural theta inside the if()
+    expect_false(reused(mk(
+      quote(if (WT > 70) q <- 2 * exp(tcl)),
+      quote(cl <- exp(tcl + wtcl * log(WT / 70))),
+      quote(ka <- exp(tka + eta.cl))
+    )))
+  })
+
   test_that("analytic outer gradient matches FD for a multiple-endpoint model", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
