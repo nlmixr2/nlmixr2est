@@ -47,6 +47,15 @@
 
 ## New features
 
+- The analytic FOCEi outer gradient and covariance (`fast = TRUE`) now reuse the
+  eta sensitivities for structural thetas that act only through a parameter
+  carrying an eta, whatever the covariate model (maturation, Emax,
+  natural-scale shifts and typical values, power exponents outside `exp()`),
+  so these no longer integrate their own sensitivity equations ("extended
+  mu-referencing"; `foceiControl(muRefExt = FALSE)` disables it).
+- `foceiControl(sigmaSkip = FALSE)` replaced the `FOCEI_NO_SIGMA_SKIP`
+  environment variable for building the residual-error parameters' zero
+  prediction sensitivities in the analytic gradient and covariance.
 - `linCmt()` models get the exact inner Hessian and the analytic `fast`
   outer gradient when the installed rxode2 and rxode2lincmt differentiate
   `linCmt()` twice (nlmixr2/rxode2lincmt#17): an `ll()` + `linCmt()` FOCEi
