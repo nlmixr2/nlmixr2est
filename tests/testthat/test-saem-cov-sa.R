@@ -363,7 +363,12 @@ nmTest({
       # have SEs closer to each other than the estimators are.
       .thn <- c("tka", "tcl", "tv")
       .perms <- list(
-        c(1, 2, 3), c(1, 3, 2), c(2, 1, 3), c(2, 3, 1), c(3, 1, 2), c(3, 2, 1)
+        c(1, 2, 3),
+        c(1, 3, 2),
+        c(2, 1, 3),
+        c(2, 3, 1),
+        c(3, 1, 2),
+        c(3, 2, 1)
       )
       .cost <- vapply(
         .perms,
