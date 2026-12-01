@@ -338,6 +338,15 @@
 #'     \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 #'     \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 #'     \code{foceif}) default this to \code{TRUE}.
+#' @param sensPrune When \code{TRUE}, the inner and outer
+#'   sensitivity models leave out structurally zero sensitivity states (zero
+#'   initial value, no direct parameter term and depending only on other zero
+#'   states), for example the depot's sensitivity to clearance.  The default is
+#'   \code{getOption("nlmixr2est.sensPrune", FALSE)}.  It needs an rxode2 whose
+#'   \code{.rxSens()} has \code{prune=}; otherwise it has no effect.
+#'   \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
+#'   data with replace/multiply events or a compartment turned off, and fits with a
+#'   registered estimation interceptor, stay unpruned.
 #' @param priorMethod Which of the shared prior kernel's three omega
 #'     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
 #'     \code{prior()} under -- \code{"general"} (textbook Bayesian),
@@ -1307,6 +1316,12 @@
 #'   optimization per start instead of one per subject, so it is off by
 #'   default; `FALSE` optimizes only the best starting point.
 #'
+#' @param mcetaTrace When `TRUE` and `mceta >= 1`, each printed outer
+#'   iteration is followed by a line summarizing the `mceta` multistart since
+#'   the last print (starts at eta=0 and at draws, draws that won, marginal
+#'   re-rankings) and its cumulative inner-solve time.  The same counts are
+#'   always kept in `fit$mcetaInfo`.
+#'
 #' @param seed Integer seed (default `42`) used to make a FOCEi fit
 #'   reproducible and self-contained.  The fit (including the `mceta`
 #'   Monte-Carlo initial-ETA draws, which pull from rxode2's threefry engine)
@@ -1412,6 +1427,15 @@
 #'   needing more carry columns than rxode2 has is solved as ODEs.  `"none"`
 #'   always keeps the standard gradient.
 #'
+#' @param sigmaSkip When `TRUE` (default), the analytic (`fast = TRUE`)
+#'   gradient and covariance skip the zero prediction sensitivities of the
+#'   residual-error parameters; `FALSE` builds them anyway.
+#'
+#' @param muRefExt When `TRUE` (default), the analytic (`fast = TRUE`)
+#'   gradient and covariance reuse the eta sensitivities for structural
+#'   thetas acting only through an eta-carrying parameter (extended
+#'   mu-referencing); `FALSE` integrates their own sensitivity equations.
+#'
 #' @inheritParams rxode2::rxSolve
 #'
 #' @details
@@ -1474,6 +1498,7 @@ foceiControl <- function(
   corWarn = 0.95,
   covFull = TRUE, #
   fast = FALSE, #
+  sensPrune = getOption("nlmixr2est.sensPrune", FALSE),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"), #
   fdOutlierZ = 3.5, #
   fdOutlierScale = TRUE, #
@@ -1670,6 +1695,7 @@ foceiControl <- function(
   freezeFlatTheta = FALSE,
   mceta = -2L,
   mcetaOpt = FALSE,
+  mcetaTrace = FALSE,
   warm = c("calc", "save", "none"),
   nAGQ = 0,
   agqLow = -Inf,
@@ -1685,12 +1711,15 @@ foceiControl <- function(
   boundedTransform = TRUE,
   omegaCollapseWarn = 1e-3,
   thetaBoundWarn = 1e-4,
+  sigmaSkip = TRUE,
+  muRefExt = TRUE,
   atolCheck = TRUE
 ) {
   #
   ## sensMethod: forward (variational) ODE parameter sensitivities.
   sensMethod <- match.arg(sensMethod)
   linCmtSensCarry <- match.arg(linCmtSensCarry)
+  checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
   .relTolDefault <- is.null(rel.tol) || isTRUE(list(...)$relTolDefault)
   if (.relTolDefault) {
@@ -2382,6 +2411,7 @@ foceiControl <- function(
   }
   checkmate::assertIntegerish(mceta, lower = -2, len = 1, any.missing = FALSE)
   checkmate::assertLogical(mcetaOpt, len = 1, any.missing = FALSE)
+  checkmate::assertLogical(mcetaTrace, len = 1, any.missing = FALSE)
 
   checkmate::assertNumeric(smatPer, any.missing = FALSE, lower = 0, upper = 1, len = 1)
   checkmate::assertIntegerish(nAGQ, lower = 0, len = 1, any.missing = FALSE)
@@ -2410,6 +2440,8 @@ foceiControl <- function(
     stop("agqRule=\"", agqRule, "\" needs nAGQ > 1", call. = FALSE)
   }
   checkmate::assertLogical(boundedTransform, len = 1, any.missing = FALSE)
+  checkmate::assertLogical(sigmaSkip, len = 1, any.missing = FALSE)
+  checkmate::assertLogical(muRefExt, len = 1, any.missing = FALSE)
   checkmate::assertLogical(atolCheck, len = 1, any.missing = FALSE)
   .ret <- list(
     maxOuterIterations = as.integer(maxOuterIterations),
@@ -2434,6 +2466,7 @@ foceiControl <- function(
     corWarn = corWarn,
     covFull = covFull,
     fast = fast,
+    sensPrune = sensPrune,
     priorMethod = priorMethod,
     fdOutlierZ = as.double(fdOutlierZ),
     # Kept as the CHARACTER name, and read as a string in C++.  Storing the integer code
@@ -2625,6 +2658,7 @@ foceiControl <- function(
     freezeFlatTheta = freezeFlatTheta,
     mceta = as.integer(mceta),
     mcetaOpt = mcetaOpt,
+    mcetaTrace = mcetaTrace,
     warm = warm,
     nAGQ = as.integer(nAGQ),
     agqHi = as.double(agqHi),
@@ -2636,6 +2670,8 @@ foceiControl <- function(
     sensMethod = sensMethod,
     linCmtSensCarry = linCmtSensCarry,
     boundedTransform = boundedTransform,
+    sigmaSkip = sigmaSkip,
+    muRefExt = muRefExt,
     atolCheck = atolCheck,
     zeroTheta = zeroTheta,
     zeroThetaStep = as.double(zeroThetaStep)
