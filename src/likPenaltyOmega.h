@@ -93,4 +93,21 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const std::vect
   return true;
 }
 
+// Make G0 a usable start for penOmegaMstepCore(): halve its free off-diagonal
+// entries (fr[a] != fc[a]) toward zero, then zero them.  False when G0 stays
+// non positive definite (its held entries alone are infeasible).
+static bool penOmegaPdStart(arma::mat &G0, const std::vector<arma::uword> &fr,
+                            const std::vector<arma::uword> &fc) {
+  arma::mat L;
+  for (int t = 0; t <= 9; ++t) {
+    if (G0.is_finite() && arma::chol(L, G0)) return true;
+    for (size_t a = 0; a < fr.size(); ++a) {
+      if (fr[a] == fc[a]) continue;
+      double v = t == 8 ? 0.0 : 0.5 * G0(fr[a], fc[a]);
+      G0(fr[a], fc[a]) = v; G0(fc[a], fr[a]) = v;
+    }
+  }
+  return false;
+}
+
 #endif
