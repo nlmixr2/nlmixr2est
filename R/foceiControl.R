@@ -349,14 +349,16 @@
 #'   first-order one (\code{adjointOrder = 1L}) for FOCEI and FOCE; \code{adjointGrad = TRUE}
 #'   implies \code{fast = TRUE} and an \code{outerOpt} default of \code{"nlminb"}.  Any
 #'   other request (an rxode2 without the continuous adjoint or its companions,
-#'   \code{adjointOrder = 2L}, AGQ, an \code{ll()} endpoint, a model the adjoint
+#'   FOCE with \code{adjointOrder = 2L}, AGQ, an \code{ll()} endpoint, a model the adjoint
 #'   declines such as \code{delay()}, \code{mtime()}, \code{linCmt()}, steady-state doses,
 #'   an eta in a dosing modifier or an initial condition, ...) says once why and keeps the
 #'   gradient \code{adjointGrad = FALSE} takes, on the method given.  Default \code{FALSE}.
 #' @param adjointOrder Route of the \code{adjointGrad} gradient: \code{1L}
 #'   (default) the first-order route, which integrates only the first-order eta sensitivities
 #'   and gets their second-order terms from backward pair quadratures of one forward solve.
-#'   \code{2L} (the second-order route) is accepted and declines in this build.
+#'   \code{2L} (opt-in) the second-order route, which integrates the second-order eta
+#'   sensitivities forward as well and runs one seeded backward sweep; FOCEI only.  Both are
+#'   exact; which is faster depends on the model.
 #'   Ignored while \code{adjointGrad = FALSE}.
 #' @param adjointBackward How the continuous adjoint reverses the solve:
 #'   \code{"retrace"} (default) transposes the forward's own scheme on the stages it
@@ -1703,7 +1705,8 @@ foceiControl <- function(
   # covers (FOCEI or FOCE on an rxode2 that has what the route needs): any other adjointGrad
   # request declines and leaves the control as adjointGrad = FALSE would.  Set before
   # anything below reads fast (rel.tol, outerOpt).
-  .adjRoute <- isTRUE(adjointGrad) && isTRUE(nAGQ == 0) && .foceiAdjointRxOk() && adjointOrder == 1L && .foceiLeanRxOk()
+  .adjRoute <- isTRUE(adjointGrad) && isTRUE(nAGQ == 0) && .foceiAdjointRxOk() &&
+    (if (adjointOrder == 1L) .foceiLeanRxOk() else isTRUE(as.logical(interaction)))
   if (.adjRoute) fast <- TRUE
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
   .relTolDefault <- is.null(rel.tol) || isTRUE(list(...)$relTolDefault)

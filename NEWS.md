@@ -64,8 +64,8 @@
   log-determinant come from backward pair quadratures of the same forward solve (rxode2's
   VJP companion, K-set passes and hoisted kernels).  The gradient is that of the true
   objective to the solve's tolerance.  It implies `fast = TRUE` and defaults `outerOpt` to
-  `"nlminb"`.  An rxode2 without the continuous adjoint or its companions, FOCE, AGQ, `ll()`
-  endpoints, `adjointOrder = 2L` and the models the adjoint declines (steady state, an eta
+  `"nlminb"`.  An rxode2 without the continuous adjoint or its companions, AGQ, `ll()`
+  endpoints and the models the adjoint declines (steady state, an eta
   in a dosing modifier or an initial condition, `delay()`, `mtime()`, `linCmt()`) decline
   with one message and keep the gradient `adjointGrad = FALSE` takes.  The inner eta
   statistics are formed after each inner search, so the objective no longer depends on the
@@ -75,6 +75,12 @@
   `"foce+"`) runs the first-order route too: the exact Hessian of the frozen-variance mode
   comes from one nu_c pair solve per Newton iteration, the gradient from the eta-hat
   three-pass sweep and, under `"nonmem"`, the population-prediction x-adjoint at eta = 0.
+
+- `foceiControl(adjointGrad = TRUE, adjointOrder = 2L)` (opt-in; the default stays `1L`)
+  runs the second-order route for FOCEI: the second-order eta sensitivities are integrated
+  forward with the states and one seeded continuous backward sweep over (x, S_eta) gives the
+  gradient of the structural thetas without a direction.  FOCE, AGQ and `ll()` endpoints
+  decline with one message, as on the first-order route.
 
 - `est = "its"` (`itsControl()`) adds the iterative two-stage method: each
   iteration takes every subject's MAP etas and conditional covariance from

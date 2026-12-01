@@ -15,21 +15,25 @@ nmTest({
     expect_error(foceiControl(adjointOrder = 3L))
     expect_error(foceiControl(adjointOrder = 0L))
     # the option does not change the rest of the control
-    # (a route that runs implies fast = TRUE: compare on the order-2 request, which declines)
-    .a <- foceiControl(adjointGrad = TRUE, adjointOrder = 2L)
+    # (a route that runs implies fast = TRUE: compare on the FOCE order-2 request, which declines)
+    .a <- foceiControl(adjointGrad = TRUE, adjointOrder = 2L, interaction = FALSE)
     .a$adjointGrad <- FALSE
     .a$adjointOrder <- 1L
-    expect_equal(.a, .c)
+    expect_equal(.a, foceiControl(interaction = FALSE))
   })
 
   test_that("the adjoint routes imply fast = TRUE and the nlminb default; any other request leaves the control as FALSE would", {
     .rxOk <- utils::getFromNamespace(".foceiAdjointRxOk", "nlmixr2est")()
     .leanOk <- .rxOk && utils::getFromNamespace(".foceiLeanRxOk", "nlmixr2est")()
-    # no second-order route here: it declines on every rxode2 and leaves the control as FALSE would
-    .a <- foceiControl(adjointGrad = TRUE, adjointOrder = 2L)
+    # the second-order route (opt-in) needs the continuous adjoint and the VJP companion only
+    .s <- foceiControl(adjointGrad = TRUE, adjointOrder = 2L)
+    expect_identical(isTRUE(.s$fast), .rxOk)
+    if (.rxOk) expect_identical(.s$outerOptTxt, "nlminb")
+    # it covers FOCEI only: FOCE keeps the control as FALSE would
+    .a <- foceControl(adjointGrad = TRUE, adjointOrder = 2L)
     .a$adjointGrad <- FALSE
     .a$adjointOrder <- 1L
-    expect_equal(.a, foceiControl())
+    expect_equal(.a, foceControl())
     # the first-order route (the default order) needs the companions of rxode2
     .l <- foceiControl(adjointGrad = TRUE)
     expect_identical(isTRUE(.l$fast), .leanOk)
@@ -41,7 +45,8 @@ nmTest({
     .ctl <- list(focei = foceiControl, foce = foceControl, laplace = laplaceControl, agq = agqControl)
     for (.n in names(.ctl)) {
       for (.o in 1:2) {
-        if (.n %in% c("focei", "foce") && .o == 1L && .leanOk) next   # the routes
+        if (.n %in% c("focei", "foce") && .o == 1L && .leanOk) next   # the first-order routes
+        if (.n == "focei" && .o == 2L && .rxOk) next                   # the second-order route
         .x <- .ctl[[.n]](adjointGrad = TRUE, adjointOrder = .o)
         .x$adjointGrad <- FALSE
         .x$adjointOrder <- 1L
@@ -179,15 +184,16 @@ nmTest({
       expect_false(any(grepl("adjointGrad:", .ref$msg, fixed = TRUE)), info = est)
       for (ord in 1:2) {
         if (est %in% c("focei", "foce") && ord == 1L && .leanOk) next
+        if (est == "focei" && ord == 2L && .rxOk) next   # the second-order route (test-focei-adjoint-order2.R)
         .r <- do.call(.fit, c(list(est), .opt, list(adjointGrad = TRUE, adjointOrder = ord)))
         info <- paste(est, "adjointOrder", ord)
         .m <- .r$msg[grepl("adjointGrad:", .r$msg, fixed = TRUE)]
         expect_length(.m, 1L)
         .why <- if (!.rxOk) {
           "this rxode2 has no continuous adjoint"
-        } else if (ord == 2L) {
-          "this nlmixr2est has no second-order adjoint route"
-        } else if (est %in% c("focei", "foce")) {
+        } else if (est == "foce" && ord == 2L) {
+          "FOCE with adjointOrder = 2L"
+        } else if (est %in% c("focei", "foce") && ord == 1L) {
           "this rxode2 has no first-order adjoint route"
         } else if (est == "laplace") {
           "the analytic 'fast' gradient does not apply"   # (a log-likelihood endpoint: fast is dropped)

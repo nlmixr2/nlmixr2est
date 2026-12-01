@@ -2631,7 +2631,7 @@
           })
       }
       .adj <- NULL
-      if (isTRUE(lean)) {
+      if (length(adjTheta) || isTRUE(lean)) {
         # a model event time (mtime()) moving with an adjoint theta or an eta is not reversed;
         # its moving-time jump is exact in the forward sensitivities
         .thRe <- paste0("(^|[^A-Za-z0-9_.])(", paste(c(adjTheta, dirs), collapse = "|"), ")($|[^A-Za-z0-9_.])")
@@ -2640,14 +2640,14 @@
         }
         .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, adjTheta, .dose, .pastLines,
           facts = rxode2::rxGetControl(ui, "adjointDataFacts", NULL),
-          pkTimeRec = isTRUE(rxode2::rxGetControl(ui, "rxControl", NULL)$nonmem))
+          pkTimeRec = isTRUE(rxode2::rxGetControl(ui, "rxControl", NULL)$nonmem), lean = lean)
         if (is.character(.adj)) return(.foceiAnalyticNote(.adj))
       }
       .augMod <- .compile(if (is.null(.adj)) .modTxt else .adj$text)
       if (!is.null(.adj)) {
-        # the first-order route reverses through its VJP companion: without it, no route
+        # the routes reverse through the VJP companion: without it, no route
         .adj$vjpMod <- .vjpModel(.adj, .augMod)
-        if (is.null(.adj$vjpMod)) return(.foceiAnalyticNote("no first-order adjoint companion"))
+        if (is.null(.adj$vjpMod)) return(.foceiAnalyticNote("no adjoint companion"))
       }
       # no splitBolus() in the augmented model -- it translates the already-split
       # dataSav, so declaring it would split the doses twice (.foceiPreProcessData)
@@ -2675,7 +2675,7 @@
     error = function(e) {
       # an adjoint build's error (a compile failure, a full temp directory, an interrupted
       # step) can be transient: the forward bundle it falls back to is not stored on disk
-      if (isTRUE(lean)) .foceiBuildErrNote()
+      if (length(adjTheta) || isTRUE(lean)) .foceiBuildErrNote()
       .foceiAnalyticNote(conditionMessage(e))
     }
   )

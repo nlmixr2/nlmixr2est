@@ -89,7 +89,8 @@
         return(NULL)
       }
       .wantDirs <- if (is.null(.adjSplit)) st$dir$dirs else .adjSplit$dirs
-      if (is.null(am) || !identical(am$dirs, .wantDirs) || is.null(.adjSplit) != is.null(am$adj)) {
+      if (is.null(am) || !identical(am$dirs, .wantDirs) || is.null(.adjSplit) != is.null(am$adj) ||
+        !identical(isTRUE(am$adj$lean), isTRUE(.adjSplit$lean))) {
         am <- .foceiAdjointAugModel(ui, st$dir, .adjSplit)
         # an adjoint build that declines falls back to the forward model, as foceiOuter does;
         # its reason is kept for the one message (the forward build resets the note)
@@ -203,7 +204,7 @@
           return(NULL)
         }
         # the engine resolves the companion's dydt by name, so its library must be loaded.
-        # The route reverses through it: without it, declined (said once by Unswitch)
+        # Both routes reverse through it: without it, declined (said once by Unswitch)
         .vjp <- am$adj$vjpMod
         if (!is.null(.vjp) && !.foceiDynLoadOk(.vjp)) .vjp <- NULL
         if (is.null(.vjp)) {
@@ -215,8 +216,8 @@
           adjSlot = as.integer(.slot - 1L), adjCvy = as.integer(.cvy - 1L), adjCvp = as.integer(.cvp - 1L),
           adjNbase = as.integer(am$adj$nBase), adjNout = as.integer(am$adj$nOut),
           adjVjpTrans = .mvV$trans, adjVjpN = length(.mvV$state),
-          adjNp = length(am$adj$outPar)
-        ), {
+          adjNp = length(am$adj$outPar), adjLean = isTRUE(am$adj$lean)
+        ), if (isTRUE(am$adj$lean)) {
           # a fit whose plain kernels cover a companion reads it through them (they are
           # registered for its solves, .foceiAdjointKernelsOn()); otherwise it is compiled
           .kern <- if (isTRUE(kernels)) .foceiAdjointKernelsBuild(am) else NULL
