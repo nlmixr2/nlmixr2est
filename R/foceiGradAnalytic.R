@@ -77,7 +77,9 @@
         error = function(.) NULL
       )
       .adjSplit <- .foceiAdjointSplit(ui, st$dir)
-      if (is.environment(e)) e$.foceiAdjWhy <- .foceiAdjointWhy$split
+      if (is.environment(e)) {
+        e$.foceiAdjWhy <- .foceiAdjointWhy$split
+      }
       # in a fit the bundle's route is the decision: a forward bundle keeps the forward
       # gradient; an adjoint bundle this fit's split does not reproduce declines
       if (is.environment(e) && !is.null(e$model) && !is.null(am) && !is.null(.adjSplit) && is.null(am$adj)) {

@@ -145,7 +145,7 @@ nmTest({
     ex$TIME <- ex$TIME + 0.01
     d2 <- rbind(d2, ex)
     d2 <- d2[order(d2$ID, d2$TIME), ]
-    sameAsFalse(.adjModTh, d2, "EVID = 2 records")
+    sameAsFalse(.adjModTh, d2, "EVID = 2 or missing-DV records")
   })
 
   test_that("a declined fit says why for AGQ before it says fast", {
@@ -209,7 +209,7 @@ nmTest({
     expect_lt(rel(ga[names(gf)], gf), 1e-6)
   })
 
-  test_that("a missing DV (an EVID 0 row with DV = NA) gives the forward gradient", {
+  test_that("a missing DV (an EVID 0 row with DV = NA) declines once: rxode2 refuses those subjects, the fit is the adjointGrad = FALSE one", {
     skip_on_cran()
     iv <- d
     iv$EVID[iv$EVID == 101] <- 1L
@@ -232,12 +232,7 @@ nmTest({
     }
     na <- iv
     na$DV[na$EVID == 0 & na$TIME == 7.03] <- NA
-    na$DV[na$EVID == 0 & na$ID == 3 & na$TIME == 0.25] <- NA
-    fa <- fit1(ivm, na, adjointGrad = TRUE, rxControl = tight)$f
-    ff <- fit1(ivm, na, fast = TRUE, rxControl = tight)$f
-    ga <- .foceiGradDirect(fa)
-    gf <- .foceiGradDirect(ff)
-    expect_lt(rel(ga[names(gf)], gf), 1e-9)
+    sameAsFalse(ivm, na, "EVID = 2 or missing-DV records")
   })
 
   test_that("rxode2 refusing every subject at run time reruns the fit as adjointGrad = FALSE, once, naming the site", {
