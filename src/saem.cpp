@@ -6537,17 +6537,62 @@ private:
                            NULL, NULL);
   }
 
-  // Is omega entry (i, j) of an n x n block free for the penalized M-step?
-  bool penOmegaEntryFree(unsigned int i, unsigned int j, unsigned int n, unsigned int kiter) {
-    if (i != j && (kiter <= (unsigned int)nb_correl || covstruct1(i, j) == 0)) return false;
-    // a pooled (IOV) column's entries are tied in penOmegaMstep, or left to
-    // poolOmegaGroups(); a pooled group of one is an ordinary column
-    auto inPool = [&](unsigned int c) {
-      return omegaPool.n_elem == n && omegaPool(c) >= 1 && accu(omegaPool == omegaPool(c)) >= 2;
-    };
-    if (inPool(i) || inPool(j)) return false;
-    return !(Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
-                                       any(Gamma2_phi1fixedIx == j + i * n)));
+  bool penOmFixed(unsigned int i, unsigned int j, unsigned int n) {
+    return Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
+                                     any(Gamma2_phi1fixedIx == j + i * n));
+  }
+  // column c has no off-diagonal that is free or held non-zero in G0
+  bool penOmDiagOnly(const mat &G0, unsigned int c, bool corr) {
+    for (unsigned int cc = 0; cc < G0.n_rows; ++cc) {
+      if (cc == c) continue;
+      if ((corr && covstruct1(c, cc) != 0) || G0(c, cc) != 0.0) return false;
+    }
+    return true;
+  }
+  // column c is in a pooled (IOV) group; a group of one is an ordinary column
+  bool penOmInPool(unsigned int c) {
+    return omegaPool.n_elem == (unsigned int)nphi1 && omegaPool(c) >= 1 &&
+      accu(omegaPool == omegaPool(c)) >= 2;
+  }
+
+  // Free entries outside the pooled groups, one parameter each
+  void penOmOwnCells(unsigned int n, bool corr, penOmegaCells &cells) {
+    for (unsigned int j = 0; j < n; ++j) {
+      for (unsigned int i = j; i < n; ++i) {
+        if (i != j && (!corr || covstruct1(i, j) == 0)) continue;
+        // a pooled column's entries are tied in penOmPoolCells(), or left to poolOmegaGroups()
+        if (penOmInPool(i) || penOmInPool(j) || penOmFixed(i, j, n)) continue;
+        cells.push_back({std::make_pair((arma::uword)i, (arma::uword)j)});
+      }
+    }
+  }
+
+  // A pooled group's diagonal (and, in the collapsed form, its off-diagonal)
+  // as one tied parameter; its moment counts the subject-occasions present
+  void penOmPoolCells(const mat &G0, bool corr, penOmegaCells &cells, vec &wDiag) {
+    const unsigned int n = G0.n_rows;
+    if (omegaPool.n_elem != n || n == 0) return;
+    for (unsigned int g = 1; g <= omegaPool.max(); ++g) {
+      uvec ix = find(omegaPool == g);
+      if (ix.n_elem < 2) continue;
+      std::vector<std::pair<arma::uword, arma::uword> > dg, off;
+      bool fixedG = false, offOk = corr, dOnly = true;
+      for (unsigned int a = 0; a < ix.n_elem; ++a) {
+        fixedG = fixedG || penOmFixed(ix(a), ix(a), n);
+        dOnly = dOnly && penOmDiagOnly(G0, ix(a), corr);
+        dg.emplace_back(ix(a), ix(a));
+        for (unsigned int b = a + 1; b < ix.n_elem; ++b) {
+          offOk = offOk && covstruct1(ix(b), ix(a)) != 0 && !penOmFixed(ix(b), ix(a), n);
+          off.emplace_back(ix(b), ix(a));
+        }
+      }
+      if (offOk) cells.push_back(off);
+      if (fixedG) continue;
+      cells.push_back(dg);
+      if (dOnly) {
+        for (unsigned int a = 0; a < ix.n_elem; ++a) wDiag(ix(a)) = poolPresentCount(ix(a), ix(a));
+      }
+    }
   }
 
   // Penalized omega M-step (likPenaltyOmega.h) on the estimated, non-fixed
@@ -6559,61 +6604,20 @@ private:
     if (nlmixrPenNPop() == 0 || G1.n_elem == 0) return;
     const unsigned int n = G1.n_rows;
     const bool corr = kiter > (unsigned int)nb_correl;
-    const bool pooled = omegaPool.n_elem == n;
-    auto isFixed = [&](unsigned int i, unsigned int j) {
-      return Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
-                                       any(Gamma2_phi1fixedIx == j + i * n));
-    };
     // candidates hold the structure and fixed values the update applies later
     mat G0 = G1 % covstruct1;
     if (!corr) G0 = diagmat(G0);
     if (Gamma2_phi1fixed == 1) G0.elem(Gamma2_phi1fixedIx) = Gamma2_phi1fixedValues(Gamma2_phi1fixedIx);
-    // no off-diagonal that is free or held non-zero
-    auto diagOnly = [&](unsigned int c) {
-      for (unsigned int cc = 0; cc < n; ++cc) {
-        if (cc == c) continue;
-        if ((corr && covstruct1(c, cc) != 0) || G0(c, cc) != 0.0) return false;
-      }
-      return true;
-    };
-    penOmegaCells cells;
     vec wDiag(n);
     wDiag.fill(-1.0);
     if (g1Count.n_elem == n) {
       for (unsigned int c = 0; c < n; ++c) {
-        if (g1Count(c) > 0.0 && diagOnly(c)) wDiag(c) = g1Count(c);
+        if (g1Count(c) > 0.0 && penOmDiagOnly(G0, c, corr)) wDiag(c) = g1Count(c);
       }
     }
-    for (unsigned int j = 0; j < n; ++j) {
-      for (unsigned int i = j; i < n; ++i) {
-        if (!penOmegaEntryFree(i, j, n, kiter)) continue;
-        cells.push_back({std::make_pair((arma::uword)i, (arma::uword)j)});
-      }
-    }
-    if (pooled && n > 0) {
-      for (unsigned int g = 1; g <= omegaPool.max(); ++g) {
-        uvec ix = find(omegaPool == g);
-        if (ix.n_elem < 2) continue;
-        std::vector<std::pair<arma::uword, arma::uword> > dg, off;
-        bool fixedG = false, offOk = corr, dOnly = true;
-        for (unsigned int a = 0; a < ix.n_elem; ++a) {
-          fixedG = fixedG || isFixed(ix(a), ix(a));
-          dOnly = dOnly && diagOnly(ix(a));
-          dg.emplace_back(ix(a), ix(a));
-          for (unsigned int b = a + 1; b < ix.n_elem; ++b) {
-            offOk = offOk && covstruct1(ix(b), ix(a)) != 0 && !isFixed(ix(b), ix(a));
-            off.emplace_back(ix(b), ix(a));
-          }
-        }
-        if (offOk) cells.push_back(off);
-        if (fixedG) continue;
-        cells.push_back(dg);
-        // the pooled moment is a mean over the subject-occasions present
-        if (dOnly) {
-          for (unsigned int a = 0; a < ix.n_elem; ++a) wDiag(ix(a)) = poolPresentCount(ix(a), ix(a));
-        }
-      }
-    }
+    penOmegaCells cells;
+    penOmOwnCells(n, corr, cells);
+    penOmPoolCells(G0, corr, cells, wDiag);
     if (penOmegaMstepCore(G0, G1, cells, (double)N,
                           [this](const mat &G) { return penPopAtOmega(G); }, wDiag,
                           &Gamma2_phi1)) G1 = G0;
