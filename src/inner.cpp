@@ -21068,6 +21068,7 @@ static bool gradDirectKernel(const FoceiGradPooledSetup &G, const std::vector<do
                              int cores, int nKer, arma::vec &gv, arma::cube &etaP) {
   double jacSum = 0.0;
   bool okc = false;
+  op_focei.lastDeclineSite = 0;
   try {
     okc = gradPooledCore(G, thv, ebes, Oi, dOiEst, tr28, cores, gv, etaP, jacSum);
   } catch (const std::exception &e_) {
@@ -21075,7 +21076,9 @@ static bool gradDirectKernel(const FoceiGradPooledSetup &G, const std::vector<do
       REprintf("[gradDecline] gradPooledCore threw: %s\n", e_.what());
     return declineHere(109);
   } catch (...) { return declineHere(113); }
-  if (!okc || (int)gv.n_elem != nKer) return declineHere(110);
+  // keep the callee's site: 110 only when it refused without recording one or returned a wrong-sized gradient
+  if (!okc) return op_focei.lastDeclineSite != 0 ? false : declineHere(110);
+  if ((int)gv.n_elem != nKer) return declineHere(110);
   if (G.nLam > 0) {
     for (size_t q = 0; q < G.lamDir.size(); ++q) {
       int d = G.lamDir[q] - 1;
