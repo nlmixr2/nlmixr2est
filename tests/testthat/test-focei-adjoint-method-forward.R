@@ -1,4 +1,5 @@
 nmTest({
+  skip_if_not_installed("nlmixr2data")
   # an adjoint (s) method refuses the inner model (forward sensitivities without
   # the adjoint expansion), so a fit asking for one failed; it now solves with
   # the forward method of the same code (code - 200)
@@ -60,10 +61,10 @@ nmTest({
 
   test_that("the mapping keeps forward methods and maps every adjoint code to its forward code", {
     .ctl <- rxode2::rxControl(method = "liblsoda")
-    expect_identical(.rxControlAdjointForward(.ctl), .ctl)
+    expect_identical(nlmixr2est:::.rxControlAdjointForward(.ctl), .ctl)
     .idx <- rxode2::odeMethodToInt(NULL)
     for (.m in c("rk4s", "ros4s", "cvodesadj", "backwardEulers", "liblsodaadj")) {
-      .f <- .rxControlAdjointForward(rxode2::rxControl(method = .m))$method
+      .f <- nlmixr2est:::.rxControlAdjointForward(rxode2::rxControl(method = .m))$method
       expect_identical(unname(.f), as.integer(.idx[[.m]] - 200L), label = .m)
       expect_identical(.f, rxode2::rxControl(method = names(.f))$method, label = .m)
     }
