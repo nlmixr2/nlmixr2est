@@ -93,6 +93,7 @@ nmTest({
     test_that(paste("etaPolish", .case$est, ": default is none; newton1 and newton polish the eta mode"), {
       skip_on_cran()
       skip_if_not_installed("nlmixr2data")
+      withr::local_options(nlmixr2est.etaPolish = "none")
       fit <- function(mode, tight = FALSE) do.call(.ebePolishFit, c(list(.case$est, mode, tight), .case$args))
       def <- nlmixr2ObjGrad(fit(NULL))
       non <- nlmixr2ObjGrad(fit("none"))
