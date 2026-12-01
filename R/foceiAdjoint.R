@@ -17,20 +17,73 @@
 #' @noRd
 .foceiAdjointRxOk <- function() {
   .expand <- .nmRxFun(".rxAdjointExpand")
-  !is.null(.nmRxFun(".rxAdjointSeeded")) && !is.null(.nmRxFun(".rxSetErrNeq")) &&
+  !is.null(.nmRxFun(".rxAdjointSeeded")) &&
+    !is.null(.nmRxFun(".rxSetErrNeq")) &&
     !is.null(.expand) &&
     all(c("vjp", "hvp", "outputs") %in% names(formals(.expand)))
 }
 
 # rxode2 methods with an exact seeded adjoint on every route (the explicit rk4s fill),
 # then those whose adjoint is exact on some routes only (autos, the implicit-RK fills)
-.foceiAdjointSNames <- c("dop853s", "dop5s", "rk4s", "eulers", "midpoints", "heuns", "rk3s", "rk43s",
-  "ck54s", "bs32s", "vern65s", "vern76s", "dop87s", "dop54s", "vern98s", "f78s", "f45s", "t54s", "pp54s",
-  "pp54bs", "bs54s", "ss54s", "dp65s", "c65s", "tp64s", "v65rs", "dverk65s", "tf65s", "tp75s", "v76rs",
-  "ss76s", "v78s", "dverk78s", "dp85s", "tp86s", "v87es", "v87rs", "ev87s", "k87s", "v89s", "t98as",
-  "v98rs", "s98s", "c108s", "b109s", "s1110as", "o129s")
-.foceiAdjointSNamesAuto <- c("autos", "radauiia5s", "sdirk43s", "gauss6s", "iiic6s", "geng5s", "backwardEulers",
-  "ros4s")
+.foceiAdjointSNames <- c(
+  "dop853s",
+  "dop5s",
+  "rk4s",
+  "eulers",
+  "midpoints",
+  "heuns",
+  "rk3s",
+  "rk43s",
+  "ck54s",
+  "bs32s",
+  "vern65s",
+  "vern76s",
+  "dop87s",
+  "dop54s",
+  "vern98s",
+  "f78s",
+  "f45s",
+  "t54s",
+  "pp54s",
+  "pp54bs",
+  "bs54s",
+  "ss54s",
+  "dp65s",
+  "c65s",
+  "tp64s",
+  "v65rs",
+  "dverk65s",
+  "tf65s",
+  "tp75s",
+  "v76rs",
+  "ss76s",
+  "v78s",
+  "dverk78s",
+  "dp85s",
+  "tp86s",
+  "v87es",
+  "v87rs",
+  "ev87s",
+  "k87s",
+  "v89s",
+  "t98as",
+  "v98rs",
+  "s98s",
+  "c108s",
+  "b109s",
+  "s1110as",
+  "o129s"
+)
+.foceiAdjointSNamesAuto <- c(
+  "autos",
+  "radauiia5s",
+  "sdirk43s",
+  "gauss6s",
+  "iiic6s",
+  "geng5s",
+  "backwardEulers",
+  "ros4s"
+)
 .foceiAdjointSCodes <- new.env(parent = emptyenv())
 
 #' The seeded-adjoint (`s`) method an adjoint fit solves a base ODE method with
@@ -44,9 +97,13 @@
 .foceiAdjointSMethod <- function(method) {
   .codes <- .foceiAdjointSCodes$codes
   if (is.null(.codes)) {
-    .codes <- vapply(c(.foceiAdjointSNames, .foceiAdjointSNamesAuto), function(.m) {
-      tryCatch(as.integer(rxode2::odeMethodToInt(.m)), error = function(e) NA_integer_)
-    }, integer(1))
+    .codes <- vapply(
+      c(.foceiAdjointSNames, .foceiAdjointSNamesAuto),
+      function(.m) {
+        tryCatch(as.integer(rxode2::odeMethodToInt(.m)), error = function(e) NA_integer_)
+      },
+      integer(1)
+    )
     .codes <- .codes[!is.na(.codes)]
     .foceiAdjointSCodes$codes <- .codes
   }

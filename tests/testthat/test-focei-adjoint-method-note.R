@@ -30,8 +30,14 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .fit <- function(meth) {
-      ctl <- foceiControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L,
-                          adjointGrad = TRUE, rxControl = rxode2::rxControl(method = meth))
+      ctl <- foceiControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        maxOuterIterations = 0L,
+        adjointGrad = TRUE,
+        rxControl = rxode2::rxControl(method = meth)
+      )
       .withMsgs(suppressWarnings(nlmixr2(.mod, nlmixr2data::theo_sd, "focei", ctl)))
     }
     r <- .fit("lsoda")
@@ -49,8 +55,15 @@ nmTest({
   test_that("adjointOrder = 2 on FOCE: still one message, on the method given", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
-    ctl <- foceiControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L,
-                        adjointGrad = TRUE, adjointOrder = 2L, rxControl = rxode2::rxControl(method = "lsoda"))
+    ctl <- foceiControl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      maxOuterIterations = 0L,
+      adjointGrad = TRUE,
+      adjointOrder = 2L,
+      rxControl = rxode2::rxControl(method = "lsoda")
+    )
     r <- .withMsgs(suppressWarnings(nlmixr2(.mod, nlmixr2data::theo_sd, "foce", ctl)))
     expect_length(grep("adjointGrad:", r$msg, fixed = TRUE), 1L)
     expect_false(any(grepl("adjointOrder = 2 runs", r$msg, fixed = TRUE)))

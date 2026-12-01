@@ -19,8 +19,21 @@ nmTest({
 
   test_that("the rxode2 pointer slots 114-128 load by name only", {
     .o <- .optSlots()
-    .adj <- c("adjSeedSet", "adjLayout", "adjLayoutSwap", "adjVjpSet", "adjLhsSet", "adjSeedKSet",
-              "adjPairSet", "adjVjpLeanSet", "adjVjpPairXSet", "adjTlsBegin", "adjTlsEnd", "adjKeep", "solveTol")
+    .adj <- c(
+      "adjSeedSet",
+      "adjLayout",
+      "adjLayoutSwap",
+      "adjVjpSet",
+      "adjLhsSet",
+      "adjSeedKSet",
+      "adjPairSet",
+      "adjVjpLeanSet",
+      "adjVjpPairXSet",
+      "adjTlsBegin",
+      "adjTlsEnd",
+      "adjKeep",
+      "solveTol"
+    )
     expect_true(all(.adj %in% names(.o)))
     # a table without those names (or an older, shorter one) leaves them NULL, whatever else it holds
     .p <- utils::getFromNamespace(".rxode2ptrs", "rxode2")()
@@ -40,11 +53,39 @@ nmTest({
       .Call(`_nlmixr2est_iniRxode2Optional`, x, PACKAGE = "nlmixr2est")
       .optSlots()
     }
-    .nm <- paste0("rxode2", c("AdjSeedSet", "AdjLayout", "AdjLayoutSwap", "AdjVjpSet", "AdjLhsSet", "AdjSeedKSet",
-                              "AdjPairSet", "AdjVjpLeanSet", "AdjVjpPairXSet", "AdjTlsBegin", "AdjTlsEnd",
-                              "AdjKeep", "SolveTol"))
-    .adj <- c("adjSeedSet", "adjLayout", "adjLayoutSwap", "adjVjpSet", "adjLhsSet", "adjSeedKSet",
-              "adjPairSet", "adjVjpLeanSet", "adjVjpPairXSet", "adjTlsBegin", "adjTlsEnd", "adjKeep", "solveTol")
+    .nm <- paste0(
+      "rxode2",
+      c(
+        "AdjSeedSet",
+        "AdjLayout",
+        "AdjLayoutSwap",
+        "AdjVjpSet",
+        "AdjLhsSet",
+        "AdjSeedKSet",
+        "AdjPairSet",
+        "AdjVjpLeanSet",
+        "AdjVjpPairXSet",
+        "AdjTlsBegin",
+        "AdjTlsEnd",
+        "AdjKeep",
+        "SolveTol"
+      )
+    )
+    .adj <- c(
+      "adjSeedSet",
+      "adjLayout",
+      "adjLayoutSwap",
+      "adjVjpSet",
+      "adjLhsSet",
+      "adjSeedKSet",
+      "adjPairSet",
+      "adjVjpLeanSet",
+      "adjVjpPairXSet",
+      "adjTlsBegin",
+      "adjTlsEnd",
+      "adjKeep",
+      "solveTol"
+    )
     # the real table, permuted and shifted by dummy entries in front
     expect_equal(.load(rev(.p)), .o0)
     .dum <- setNames(rep(list(NULL), 20L), paste0("dummy", 1:20))
@@ -86,8 +127,13 @@ nmTest({
     # an rxode2 that has the adjoint slots would run a route in a later change: this checks the decline
     skip_if(isTRUE(.optSlots()[["adjSeedSet"]]))
     .fit <- function(est, ...) {
-      ctl <- switch(est,
-        focei = foceiControl(...), foce = foceControl(...), laplace = laplaceControl(...), agq = agqControl(...))
+      ctl <- switch(
+        est,
+        focei = foceiControl(...),
+        foce = foceControl(...),
+        laplace = laplaceControl(...),
+        agq = agqControl(...)
+      )
       .withMsgs(suppressWarnings(nlmixr2(.mod, nlmixr2data::theo_sd, est, ctl)))
     }
     .opt <- list(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 2L, fast = TRUE)
@@ -98,8 +144,14 @@ nmTest({
         .r <- do.call(.fit, c(list(est), .opt, list(adjointGrad = TRUE, adjointOrder = ord)))
         info <- paste(est, "adjointOrder", ord)
         expect_length(grep("adjointGrad:", .r$msg, fixed = TRUE), 1L)
-        expect_true(grepl("this rxode2 has no seeded discrete adjoint", .r$msg[grepl("adjointGrad:", .r$msg, fixed = TRUE)],
-                          fixed = TRUE), info = info)
+        expect_true(
+          grepl(
+            "this rxode2 has no seeded discrete adjoint",
+            .r$msg[grepl("adjointGrad:", .r$msg, fixed = TRUE)],
+            fixed = TRUE
+          ),
+          info = info
+        )
         expect_identical(.r$f$objective, .ref$f$objective, info = info)
         # the optimizer's path: parameters, objective and gradient of every iteration
         expect_identical(.r$f$parHistData, .ref$f$parHistData, info = info)
