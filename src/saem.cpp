@@ -8108,7 +8108,17 @@ mat user_function(const mat &_phi, const mat &_evt, const List &_opt) {
 // Chains 1..nmc-1 automatically share chain 0's event data pointers
 // (all_times, evid, dose, ii, idose, cov_ptr) while each subject retains
 // its own solve/ix/tolFactor buffers, reducing event-table memory by ~nmc times.
-void setupRx(List &opt, SEXP evt, int nmc, int N) {
+// rxode2 only keeps time-restarting reset episodes apart (and its model t,
+// tlast() and dosenum() equal rxSolve()'s) for a data.frame event table; a
+// matrix is time-sorted, merging the episodes (#455, #1638).
+static RObject saemEvtDataFrame(SEXP evt) {
+  if (!Rf_isMatrix(evt)) return RObject(evt);
+  Function asDataFrame("as.data.frame", R_BaseEnv);
+  return asDataFrame(evt);
+}
+
+void setupRx(List &opt, SEXP evtIn, int nmc, int N) {
+  RObject evt = saemEvtDataFrame(evtIn);
   RObject obj = opt[".rx"];
   List mv = _rxode2_rxModelVars_(obj);
   parNames = mv[RxMv_params];

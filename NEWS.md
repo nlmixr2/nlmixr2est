@@ -90,6 +90,52 @@
   `lastTheta`, the inner `THETA` the last fast step was built with (the counts
   show the kernel fired; only `lastTheta` shows what it was fired at).
 
+- `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
+  FALSE)`) leaves structurally zero sensitivity states, such as the depot's
+  sensitivity to clearance, out of the inner and outer sensitivity models of a
+  FOCEi-family fit.  The objective and gradients are unchanged to solver
+  tolerance.  It needs an rxode2 whose `.rxSens()` has `prune=` and has no
+  effect otherwise; `matExp()`/`indLin()`, `linCmt()` and lag-variable models,
+  data with replace/multiply events or a compartment turned off, and fits with
+  an estimation interceptor stay unpruned.
+
+- New `foceiControl(etaPolish = getOption("nlmixr2est.etaPolish", "none"))`
+  for `fast = TRUE` fits.  The analytic outer gradient is exact only at the eta
+  mode, but the inner optimizer stops at its own tolerance, so the reported
+  objective and the gradient carried an error of about that tolerance (FOCE
+  `"nonmem"` up to 1e-4 relative).  `"newton1"` takes one exact-Hessian Newton
+  step per subject after the inner optimizer (FOCEI and AGQ: kept only if the
+  subject's objective does not rise); `"newton"` iterates to round-off.
+  Objective and gradient are then evaluated at the same eta.  The default
+  `"none"` leaves every fit unchanged.
+- The analytic FOCEi outer gradient and covariance (`fast = TRUE`) now reuse the
+  eta sensitivities for structural thetas that act only through a parameter
+  carrying an eta, whatever the covariate model (maturation, Emax,
+  natural-scale shifts and typical values, power exponents outside `exp()`),
+  so these no longer integrate their own sensitivity equations ("extended
+  mu-referencing"; `foceiControl(muRefExt = FALSE)` disables it).
+- `foceiControl(sigmaSkip = FALSE)` replaced the `FOCEI_NO_SIGMA_SKIP`
+  environment variable for building the residual-error parameters' zero
+  prediction sensitivities in the analytic gradient and covariance.
+- `linCmt()` models get the exact inner Hessian and the analytic `fast`
+  outer gradient when the installed rxode2 and rxode2lincmt differentiate
+  `linCmt()` twice (nlmixr2/rxode2lincmt#17): an `ll()` + `linCmt()` FOCEi
+  fit no longer uses the Shi21 finite-difference inner Hessian, and
+  `innerHessian = "conditional"` (`est = "flaplace"`) works for `linCmt()`.
+  Both match the same model written as ODEs.  With an older rxode2 /
+  rxode2lincmt the previous behavior (finite differences, `fast = FALSE`)
+  is kept, and so is a `linCmt()` model with a modeled bioavailability
+  (`f()`), whose second derivatives the reads do not cover.  Models with the `linCmt()` sensitivity carry (time-varying
+  covariates) get the exact `ll()` inner Hessian through rxode2lincmt's
+  eta-space carry, under `locf` and `nocb`, except with a modeled
+  bioavailability or lag on the doses (the finite difference stays).  A subject
+  whose exact inner Hessian is not finite (the second-order `linCmt()` reads
+  do not yet follow a modeled lag, rate or duration, or a replace/multiply
+  record) uses the finite difference instead, with a `$runInfo` note; the
+  full conditional Hessian, which has no such fallback, refuses `linCmt()`
+  with a modeled lag, rate or duration.  With an rxode2lincmt that can switch
+  its second-order steps per thread, only the models that read them (the
+  exact inner Hessian and the outer gradient models) take them (#1498).
 - `est = "its"` (`itsControl()`) adds the iterative two-stage method: each
   iteration takes every subject's MAP etas and conditional covariance from
   the FOCEi inner problem, then updates the mu-referenced thetas and Omega in
@@ -280,6 +326,9 @@
   candidates, and the inner-solve time spent in the search; the totals also
   count the covariance step (#1456).
 
+- `foceiControl(mcetaTrace = TRUE)` prints those multistart counts after each
+  printed outer iteration when `mceta >= 1` (#1456).
+
 - `foceiControl(odeSettleCheck = TRUE)` re-solves an ODE model's ETAs and
   objective at the final estimates with every ODE tolerance 10x tighter and
   notes in `$runInfo` an objective that moves by more than `odeSettleTol`
@@ -461,6 +510,36 @@
 
 ## Bug fixes
 
+- The analytic FOCE (`interaction = FALSE`, `foce = "nonmem"`) gradient finds
+  each subject's frozen-variance mode in a flat, non-convex eta valley.  Its
+  Newton judged steps by the score norm only, so a step that lowered the
+  objective but first raised the score was halved away, and on an indefinite
+  Hessian the step headed for a saddle; the subject then fell back to the
+  per-subject finite difference, which is slow (minutes per gradient on an
+  8-subject warfarin model) and inaccurate there.  Steps are now also accepted
+  on an Armijo decrease of the frozen-variance objective, an indefinite
+  Hessian takes an exact-Hessian trust-region step (along negative curvature
+  to the region boundary), and a converged step no longer re-solves at the ODE
+  noise floor.
+- The forward-sensitivity `fast = TRUE` gradient of `ll()` endpoints now includes
+  the eta-stationarity term `2 s' dEta/dX` for the theta and omega rows.  The
+  inner `n1qn1` solve stops at `epsilon` (1e-3), so `s` is not exactly zero and
+  the gradient used to carry that tolerance (about 2e-3 on mu-referenced thetas).
+  The term is left out for the `est = "vae"` gradient, whose encoder etas are
+  not inner modes.
+- A posthoc (`maxOuterIterations = 0`) `foceiControl(fast = TRUE)` fit no longer
+  spends the per-subject eta nudge in its diagnostic gradient pass, so its
+  objective and etas match `fast = FALSE` when a subject's first inner solve
+  stops in a spurious basin.
+  It also no longer leaves that pass's eta reset statistics behind with more
+  than one thread, which moved a multi-subject fit's etas.
+- The analytic `fast` outer gradient of a `linCmt()` model with a time-varying
+  covariate on a `linCmt()` parameter without an eta now comes from rxode2lincmt's
+  direction carry (`linCmtB()` `which1 = -30` to `-34`, driven over the outer directions).
+  Before, the parameter-space second-order reads were `NA` there and every subject fell
+  back to the per-subject finite difference.  It matches the model written as ODEs.  A
+  parameter with an eta still uses the finite difference (#1583).
+
 - `rxUiDeparse()` of a `saemControl()` writes `rmcmc`, `nu`, `trace`, `nBurn`, `nEm`
   and `nmc` with enough digits to read back the same value (a non-terminating `rmcmc`
   such as `1/3` was cut at 15 digits), and with `nBurn = "auto"` keeps an integer or
@@ -640,6 +719,10 @@
   is gated on `fast`, which the inner's control reports as `FALSE`, so the FOCEi
   inner state was left standing after every fast fit instead of being freed.
 
+- `est = "saem"` now lets rxode2 handle an `evid = 3`/`4` reset that restarts
+  time, instead of moving the episode to later times.  After such a reset the
+  model's `t`, `tlast()` and `dosenum()` now match `rxSolve()`, so a model whose
+  ODE depends on `t` is no longer fitted to shifted times (#1638).
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of

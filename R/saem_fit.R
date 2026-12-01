@@ -17,28 +17,14 @@
 ## You should have received a copy of the GNU General Public License
 ## along with nlmixr2.  If not, see <http://www.gnu.org/licenses/>.
 
-#' Make within-subject solve times strictly increasing across reset episodes
+#' Lay a subject's time-restarting reset episodes end to end
 #'
-#' The SAEM kernel integrates each subject's records in the ODE solver's internal
-#' time-sorted order.  A subject encoded with overlapping-time reset episodes -- for
-#' example a crossover where an IV arm and a depot arm share the same clock times and
-#' are separated by an `evid=4` reset -- then has its reset record relocated ahead of
-#' the first episode's observations by the time-sort, collapsing the two episodes into
-#' a single merged trajectory (nlmixr2/nlmixr2est#455).  rxode2's `rxSolve()` keeps the
-#' episodes separate because it processes records in input order.
-#'
-#' Offset each reset episode as a block so the solve times become strictly increasing
-#' within a subject; the kernel's time-sort then matches the input order.  Predictions
-#' are unchanged: a reset zeroes the system, so only time-since-reset matters and that
-#' is preserved when an episode's dose and observations are shifted together.  For data
-#' that is already monotonic within subject (including monotonic-time resets) this is a
-#' no-op.
-#'
-#' `dat` is the post-`etTrans` event table (columns ID, TIME, EVID, ...); `evid==3`
-#' marks the reset that starts a new episode.  Columns are resolved by name
-#' (case-insensitive) so this works both on the kernel event table built in
-#' `.configsaem` and on the `dataSav`-derived table used by the `saemDopred*`
-#' diagnostics; positions 1/2/3 are the fallback.
+#' Offsets each overlapping-time reset episode (started by `evid==3`) as a block
+#' so the times increase within a subject.  SAEM's kernel no longer needs this:
+#' rxode2 keeps the episodes apart itself, so the model's `t`, `tlast()` and
+#' `dosenum()` match `rxSolve()` (#455, #1638).  It is only used to keep the
+#' ar() time gaps across a reset positive.  Columns are resolved by name
+#' (case-insensitive), with positions 1/2/3 as the fallback.
 #' @param dat post-etTrans event data.frame with ID, TIME and EVID columns
 #' @return `dat` with its TIME column offset so each subject's times increase monotonically
 #' @noRd
@@ -503,9 +489,6 @@
   )
   .nobs <- attr(class(dat), ".rxode2.lst")$nobs
   dat <- as.data.frame(dat) # convert back evid=3 oddness...
-  # Keep overlapping-time reset episodes (e.g. combined IV + depot crossover with
-  # evid=4) from being collapsed by the kernel's time-sorted solve (issue #455).
-  dat <- .saemMonotonicResetTime(dat)
   ## if(length(dat) !=7) stop("SAEM doesn't support time varying covariates yet.");
   .rx <- attr(model$saem_mod, "rx")
   .pars <- .rx$params
@@ -934,7 +917,9 @@
   # time gap to it, so the whitened conditional likelihood can carry the previous
   # residual.  arActive/arCor default off; the model sets them when it has ar()
   # (currently gated off by the saem opt-out assert).
-  .arTime <- cfg$evt[cfg$evt[, "EVID"] == 0, "TIME"]
+  # gaps across a time-restarting reset stay positive (episodes laid end to end)
+  .arEvt <- .saemMonotonicResetTime(as.data.frame(cfg$evt))
+  .arTime <- .arEvt$TIME[.arEvt$EVID == 0]
   .arGrp <- paste0(.s_id, "_", cfg$ix_endpnt)
   # prev 1-based orig idx
   .arPos <- stats::ave(seq_along(.arGrp), .arGrp, FUN = function(.v) c(NA_integer_, utils::head(.v, -1L)))

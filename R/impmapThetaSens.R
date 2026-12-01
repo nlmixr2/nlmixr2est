@@ -100,7 +100,7 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
   .foceiLagIntoOde(.s)
   if (length(.thetaVars) > 0L) {
     rxode2::.rxJacobian(.s, c(.stateVars, .thetaVars))
-    rxode2::.rxSens(.s, .thetaVars)
+    .nmRxSens(.s, .thetaVars, prune = FALSE)
   }
   .lagLines <- character(0)
   if (.foceiUsesLagVar(.ui)) {
