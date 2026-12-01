@@ -44,10 +44,13 @@ extern rx_solve *rx;
 #include "rxode2Optional.h"
 #include <rxode2EventTranslate.h>
 
-// rxode2's handleTlast(), bound at load (iniRxode2Optional() in inner.cpp)
+// rxode2's handleTlast() and its rx_solve, bound at load (iniRxode2Optional()
+// in inner.cpp) so the walks never call getRxSolve_(), which writes the
+// struct, from a thread
 extern "C" {
   typedef void (*nmHandleTlast_t)(double *time, rx_solving_options_ind *ind);
   extern nmHandleTlast_t nmHandleTlast;
+  extern rx_solve *nmRxGlobal;
 }
 
 // One subject's post-solve calc_lhs walk: `next` is the first record not yet
@@ -73,7 +76,7 @@ struct LhsWalk {
 static inline void lhsWalkRecord(rx_solving_options_ind *ind, int j, LhsWalk &w) {
   if (nmHandleTlast != NULL && w.next <= j) {
     for (int i = w.next; i <= j; ++i) {
-      if (w.evidPrev == 3) ind->curShift -= getRxSolve_()->maxShift;
+      if (w.evidPrev == 3) ind->curShift -= nmRxGlobal->maxShift;
       int kk = getIndIx(ind, i);
       int evid = getIndEvid(ind, kk);
       w.evidPrev = evid;

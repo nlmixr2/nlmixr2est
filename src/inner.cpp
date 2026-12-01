@@ -277,6 +277,7 @@ extern "C" {
   nmDfLevels_t nmDfLevels = NULL;
   nmDfSolveRefused_t nmDfSolveRefused = NULL;
   nmHandleTlast_t nmHandleTlast = NULL;
+  rx_solve *nmRxGlobal = NULL;
 
   // The entry points of rxode2Optional.h: the label .rxode2Optional() reports
   // it by, its slot in rxode2's pointer table and that slot's name there
@@ -310,6 +311,7 @@ extern "C" {
   // end of an older rxode2's table, or holding another name, leaves it NULL
   SEXP _nlmixr2est_iniRxode2Optional(SEXP p) {
     nmHandleTlast = (nmHandleTlast_t) R_GetCCallable("rxode2", "handleTlast");
+    nmRxGlobal = getRxSolve_();
     SEXP nm = Rf_getAttrib(p, R_NamesSymbol);
     R_xlen_t n = TYPEOF(p) == VECSXP ? Rf_xlength(p) : 0;
     for (int i = 0; i < rxode2OptionalN; ++i) {

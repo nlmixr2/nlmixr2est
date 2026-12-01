@@ -72,7 +72,7 @@
   d
 }
 
-# a dose, an EVID 3 reset that restarts time, and a second dose
+# a dose, an EVID 3 reset that restarts time, an observation and a second dose
 .tadResetData <- function() {
   set.seed(1626)
   .tadRefCols(do.call(
@@ -80,10 +80,10 @@
     lapply(1:10, function(id) {
       data.frame(
         id = id,
-        time = c(0, 1, 4, 0, 0, 1, 4),
-        evid = c(1, 0, 0, 3, 1, 0, 0),
-        amt = c(320, 0, 0, 0, 320, 0, 0),
-        dv = c(NA, 5, 6, NA, NA, 5, 6) + stats::rnorm(7) / 3
+        time = c(0, 1, 4, 0, 0.25, 0.5, 1, 4),
+        evid = c(1, 0, 0, 3, 0, 1, 0, 0),
+        amt = c(320, 0, 0, 0, 0, 320, 0, 0),
+        dv = c(NA, 5, 6, NA, 0.5, NA, 5, 6) + stats::rnorm(8) / 3
       )
     })
   ))
@@ -155,6 +155,7 @@ nmTest({
     for (.c in .cases) {
       .col <- .tadFit(TRUE, .c[[2]], .c[[3]], d = .c[[1]])
       .fn <- .tadFit(FALSE, .c[[2]], .c[[3]], d = .c[[1]])
+      expect_true(is.finite(.fn$objf), label = .c[[2]])
       expect_equal(.fn$objf, .col$objf, tolerance = 1e-8, label = .c[[2]])
       expect_equal(.fn$IPRED, .col$IPRED, tolerance = 1e-8, label = .c[[2]])
     }
