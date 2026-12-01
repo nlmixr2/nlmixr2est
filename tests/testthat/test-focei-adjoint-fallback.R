@@ -208,7 +208,14 @@ nmTest({
     gf <- .foceiGradDirect(ff)
     expect_lt(rel(ga[names(gf)], gf), 1e-6)
     # FOCE declines the adjoint (one message) and is the pooled forward fit: also several endpoints
-    foce <- function(...) suppressWarnings(nlmixr2(m2, dd, "foce", foceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, rxControl = tight, ...)))
+    foce <- function(...) {
+      suppressWarnings(nlmixr2(
+        m2,
+        dd,
+        "foce",
+        foceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, rxControl = tight, ...)
+      ))
+    }
     expect_equal(foce(adjointGrad = TRUE)$objf, foce(fast = TRUE)$objf, tolerance = 1e-8)
     expect_equal(foce(fast = TRUE)$objf, foce()$objf, tolerance = 1e-6)
   })
