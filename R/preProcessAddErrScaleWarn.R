@@ -20,7 +20,9 @@ NULL
 #' @noRd
 .addErrScaleSimMv <- function(ui) {
   .sim <- tryCatch(get0(".simModelBase", envir = ui$meta, inherits = FALSE), error = function(e) NULL)
-  if (!is.null(.sim)) return(rxode2::rxModelVars(.sim))
+  if (!is.null(.sim)) {
+    return(rxode2::rxModelVars(.sim))
+  }
   .call <- rxode2::getBaseSimModel(ui)
   .call[[1]] <- quote(rxode2::rxModelVars)
   eval(.call)

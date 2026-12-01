@@ -19,8 +19,8 @@ nmTest({
   .fit <- function(async) {
     .op <- options(rxode2.compile.async = async, rxode2.compile.jobs = 2L)
     on.exit(options(.op), add = TRUE)
-    suppressWarnings(suppressMessages(nlmixr2(.mod, nlmixr2data::theo_sd, "focei",
-      foceiControl(print = 0L, covMethod = "", maxOuterIterations = 3L, calcTables = FALSE))))
+    .ctl <- foceiControl(print = 0L, covMethod = "", maxOuterIterations = 3L, calcTables = FALSE)
+    suppressWarnings(suppressMessages(nlmixr2(.mod, nlmixr2data::theo_sd, "focei", .ctl)))
   }
 
   test_that("the background-compile scope is closed after a fit and a nested begin is a no-op", {

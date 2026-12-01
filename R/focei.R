@@ -5576,7 +5576,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' @noRd
 .foceiCompileAsyncBegin <- function() {
   .f <- get0(".rxCompileAsyncBegin", envir = asNamespace("rxode2"), inherits = FALSE)
-  if (!is.function(.f) || !is.null(nlmixr2global$compileAsync)) return(invisible())
+  if (!is.function(.f) || !is.null(nlmixr2global$compileAsync)) {
+    return(invisible())
+  }
   nlmixr2global$compileAsync <- .f()
   invisible()
 }
