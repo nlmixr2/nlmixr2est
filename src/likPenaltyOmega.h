@@ -138,7 +138,7 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
   if (hasStart) {
     bool movedS = false;
     double fs = descend(xs, movedS);
-    if (R_FINITE(fs) && (!R_FINITE(fx) || fs < fx)) { x = xs; fx = fs; moved = true; }
+    if (movedS && R_FINITE(fs) && (!R_FINITE(fx) || fs < fx)) { x = xs; fx = fs; moved = true; }
   }
   if (!R_FINITE(fx)) return false;
   if (!moved) return false;
