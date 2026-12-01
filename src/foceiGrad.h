@@ -63,7 +63,8 @@ void foceiGradSubjectLeanFR_(const arma::mat& a, const arma::mat& aR,
                              const arma::ivec& dirTh, const arma::ivec& sigCol,
                              arma::vec& g_out, arma::mat& etaP_out, bool innerScore_);
 // Seeds of the lean three-pass sweep (#1496): pass 0 (C, up NULL) nu_c and sweep A,
-// pass 1 sweep B with v from C and up.
+// pass 1 sweep B with v from C and up.  W (default Ht^-1), rhs0 (default 2 s) and direct
+// (default 1) select AGQ (W_agq, 2 gbar, 0).
 void foceiLeanSeedsFR_(const arma::mat& a, const arma::mat& aR,
                        const arma::ivec& censv, const arma::vec& limv, int censOpt,
                        const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
@@ -71,7 +72,8 @@ void foceiLeanSeedsFR_(const arma::mat& a, const arma::mat& aR,
                        const arma::mat* C, const arma::vec* up,
                        arma::vec& rf, arma::vec& rR,
                        arma::vec& ca, arma::vec& caR, arma::mat& cA, arma::mat& cAR,
-                       arma::vec* vOut = nullptr);
+                       arma::vec* vOut, const arma::mat* W = nullptr, const arma::vec* rhs0 = nullptr,
+                       double direct = 1.0);
 // Seeds of foceiGradSubjectFR_ for a structural-theta direction (#1496), for the seeded
 // discrete adjoint: g_d = sum_o [ca a + caR aR + sum_l (cA A + cAR AR)](o, ., d).
 void foceiSeedsFR_(const arma::mat& a, const arma::cube& A,
@@ -81,6 +83,29 @@ void foceiSeedsFR_(const arma::mat& a, const arma::cube& A,
                    const arma::vec& ehat, const arma::mat& Oi, int neta, bool innerScore_,
                    arma::vec& ca, arma::vec& caR, arma::mat& cA, arma::mat& cAR,
                    arma::vec* vOut = nullptr);
+
+// AGQ node score and the lean AGQ node block / kernel (#1496), see foceiGrad.cpp.
+void foceiAgqNodeScore(int cens, double y, double lim, double f, double R, double &rf, double &rR);
+bool foceiAgqLeanPre_(const arma::mat& a, const arma::mat& aR,
+                      const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                      const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                      const arma::mat& aN, const arma::mat& aRN, const arma::vec& fN, const arma::vec& RN,
+                      const arma::mat& qx, const arma::mat& qw,
+                      const arma::vec& ehat, const arma::mat& Oi, int neta,
+                      arma::mat& W, arma::vec& pk, arma::vec& gbar, arma::mat& etaN);
+void foceiGradSubjectAgqLeanFR_(const arma::mat& a, const arma::mat& aR,
+                                const arma::mat& Rsig, const arma::cube& RsigDir,
+                                const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                                const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                                const arma::mat& aN, const arma::mat& aRN, const arma::mat& RsigN,
+                                const arma::vec& fN, const arma::vec& RN,
+                                const arma::mat& qx, const arma::mat& qw,
+                                const arma::vec& ehat, const arma::mat& Oi,
+                                const arma::cube& dOiEst, const arma::vec& tr28,
+                                const arma::mat& C, const arma::vec& w,
+                                int neta, int nth, int nsg, int nom,
+                                const arma::ivec& dirTh, const arma::ivec& sigCol,
+                                arma::vec& g_out, arma::mat& etaP_out, bool& ok_out);
 
 // Per-subject FOCEI kernel for detHessian="conditional": the Laplace determinant is
 // the FULL conditional Hessian (the same H that drives etaP), so its parameter chain

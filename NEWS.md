@@ -71,6 +71,11 @@
   statistics are formed after each inner search, so the objective no longer depends on the
   thread count.
 
+- `agqControl(adjointGrad = TRUE)` takes the same first-order route for adaptive Gaussian
+  quadrature (`nAGQ > 1`, FOCEI): each node solves the first-order model itself and sweeps its
+  likelihood seeds back x-only, and the eta-hat sweeps carry the node weight matrix.  No
+  second-order sensitivities and no node model are built.
+
 - `est = "its"` (`itsControl()`) adds the iterative two-stage method: each
   iteration takes every subject's MAP etas and conditional covariance from
   the FOCEi inner problem, then updates the mu-referenced thetas and Omega in

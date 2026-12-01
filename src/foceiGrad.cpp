@@ -405,8 +405,9 @@ void foceiGradSubjectLeanFR_(const arma::mat& a, const arma::mat& aR,
 // Seeds of the lean three-pass sweep (#1496), from the first-order block.  Without C/up
 // (pass 0): nu_c's output seeds (rf, rR), whose eta x eta pairs give C, and sweep A's
 // seeds foceiSeedsCore(T, v = 0, direct = 0), whose eta quadratures give up.  With them
-// (pass 1): v = (H1 + C)^-1 (2 s + up) and sweep B's seeds foceiSeedsCore(T, v, 1), whose
-// theta quadratures are the adjoint thetas' gradient.  T = Ht^-1.
+// (pass 1): v = (H1 + C)^-1 (rhs0 + up) and sweep B's seeds foceiSeedsCore(T, v, direct),
+// whose theta quadratures are the adjoint thetas' gradient.  FOCEI: T = Ht^-1,
+// rhs0 = 2 s, direct = 1; AGQ: T = W_agq, rhs0 = 2 gbar, direct = 0 (node seeds instead).
 void foceiLeanSeedsFR_(const arma::mat& a, const arma::mat& aR,
                        const arma::ivec& censv, const arma::vec& limv, int censOpt,
                        const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
@@ -414,17 +415,17 @@ void foceiLeanSeedsFR_(const arma::mat& a, const arma::mat& aR,
                        const arma::mat* C, const arma::vec* up,
                        arma::vec& rf, arma::vec& rR,
                        arma::vec& ca, arma::vec& caR, arma::mat& cA, arma::mat& cAR,
-                       arma::vec* vOut) {
+                       arma::vec* vOut, const arma::mat* W, const arma::vec* rhs0, double direct) {
   const int nobs = (int)a.n_rows;
   FoceiEtaBlock b;
   foceiEtaBlock(a, nullptr, aR, nullptr, censv, limv, censOpt, fv, yv, Rv, ehat, Oi, neta, innerScore_, b);
-  mat T = inv(b.Ht);
+  mat T = W != nullptr ? *W : mat(inv(b.Ht));
   rf = b.rf; rR = b.rR;
   vec v(neta, fill::zeros);
   if (C != nullptr && up != nullptr)
-    v = solve(b.H + *C, vec(2.0 * b.innerScore) + *up);
+    v = solve(b.H + *C, (rhs0 != nullptr ? *rhs0 : vec(2.0 * b.innerScore)) + *up);
   if (vOut != nullptr) *vOut = v;
-  foceiSeedsCore(b, a, aR, T, v, C != nullptr ? 1.0 : 0.0, neta, ca, caR, cA, cAR);
+  foceiSeedsCore(b, a, aR, T, v, C != nullptr ? direct : 0.0, neta, ca, caR, cA, cAR);
 }
 
 // Seeds of foceiGradSubjectFR_ for a structural-theta direction d (#1496): its gradient is
@@ -447,6 +448,151 @@ void foceiSeedsFR_(const arma::mat& a, const arma::cube& A,
   vec v = HiM * u;   // the Lagrange multiplier w (in -2LL units)
   if (vOut != nullptr) *vOut = v;
   foceiSeedsCore(b, a, aR, T, v, 1.0, neta, ca, caR, cA, cAR);
+}
+
+// The AGQ node score: d l/df and d l/dR of one observation at a node, censored included
+// (the partials foceiGradSubjectAgqFR_'s node loop uses).
+void foceiAgqNodeScore(int cens, double y, double lim, double f, double R, double &rf, double &rR) {
+  double r = y - f;
+  rf = -r / R;
+  rR = 0.5 * (1.0 / R - r * r / (R * R));
+  if (cens != 0 || R_FINITE(lim)) {
+    double cp[9] = {};
+    censNormalPartials(cens, y, lim, f, R, 2, cp);
+    rf = cp[0]; rR = cp[1];
+  }
+}
+// foceiAgqNodeScore of observation o at node k (node-major fN/RN; censv/limv shorter than
+// nobs: uncensored)
+static inline void agqNodeScoreAt(const ivec& censv, const vec& limv, const vec& yv, const vec& fN,
+                                  const vec& RN, int nobs, int k, int o, double& rf, double& rR) {
+  foceiAgqNodeScore((int)censv.n_elem == nobs ? censv[o] : 0, yv[o], limv.n_elem == (unsigned)nobs ? limv[o] : R_NegInf,
+                    fN[k * nobs + o], RN[k * nobs + o], rf, rR);
+}
+
+// The AGQ node block shared by the seeds and the lean kernel (#1496), from the first-order
+// eta-hat block: Ginv = chol(Ht)^-1, node etas etaN(., k) = ehat + sqrt2 Ginv x_k, weights
+// pi_k, gbar = sum_k pi_k Phi_eta(eta_k) and, with C = sum_k pi_k sqrt2 x_k Phi_eta(eta_k)',
+// the determinant weight W = Ht^-1 - 2 Ginv U Ginv' (U_ij = (C Ginv)_ji above the diagonal,
+// half on it; symmetrised) that folds the node motion through dGinv.  The node loop mirrors
+// foceiGradSubjectAgqFR_'s; false where that kernel would decline.
+bool foceiAgqLeanPre_(const arma::mat& a, const arma::mat& aR,
+                      const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                      const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                      const arma::mat& aN, const arma::mat& aRN, const arma::vec& fN, const arma::vec& RN,
+                      const arma::mat& qx, const arma::mat& qw,
+                      const arma::vec& ehat, const arma::mat& Oi, int neta,
+                      arma::mat& W, arma::vec& pk, arma::vec& gbar, arma::mat& etaN) {
+  const int nobs = (int)a.n_rows, nn = (int)qx.n_rows;
+  FoceiEtaBlock b;
+  foceiEtaBlock(a, nullptr, aR, nullptr, censv, limv, censOpt, fv, yv, Rv, ehat, Oi, neta, false, b);
+  const mat &Ht = b.Ht;
+  mat Hti, H0, Ginv;
+  if (!inv(Hti, Ht) || !chol(H0, Ht) || !inv(Ginv, trimatu(H0))) return false;
+  const bool hasCens = (int)censv.n_elem == nobs;
+  // l(eta) at (f, R) = (fs, Rs)[off..] (the kernel's node loop), node score into g when given
+  auto ll = [&](const arma::vec &fs, const arma::vec &Rs, int off, const arma::vec &eta, vec *g) {
+    double sl = 0.0;
+    for (int o = 0; o < nobs; o++) {
+      double Rk = Rs[off + o], rk = yv[o] - fs[off + o], lo = -0.5 * (std::log(Rk) + rk * rk / Rk);
+      double limit = limv.n_elem == (unsigned)nobs ? limv[o] : R_NegInf;
+      sl += hasCens ? doCensNormal1(censv[o], yv[o], limit, lo, fs[off + o], Rk) : lo;
+      if (g == nullptr) continue;
+      double rfk, rRk;
+      foceiAgqNodeScore(hasCens ? censv[o] : 0, yv[o], limit, fs[off + o], Rk, rfk, rRk);
+      for (int l = 0; l < neta; l++) (*g)[l] += rfk * aN(off + o, l) + rRk * aRN(off + o, l);
+    }
+    return sl - 0.5 * as_scalar(eta.t() * Oi * eta);
+  };
+  double l0 = ll(fv, Rv, 0, ehat, nullptr);
+  vec lognode(nn);
+  mat gPhi(neta, nn);
+  etaN.set_size(neta, nn);
+  for (int k = 0; k < nn; k++) {
+    vec x = qx.row(k).t();
+    vec etaCur = ehat + M_SQRT2 * Ginv * x;
+    vec g = Oi * etaCur;
+    double lk = ll(fN, RN, k * nobs, etaCur, &g);
+    double lw = 0.0, xx = 0.0;
+    for (int j = 0; j < neta; j++) { lw += std::log(qw(k, j)); xx += qx(k, j) * qx(k, j); }
+    lognode[k] = lw + xx + (lk - l0);
+    gPhi.col(k) = g;
+    etaN.col(k) = etaCur;
+  }
+  if (!lognode.is_finite()) return false;
+  pk = exp(lognode - lognode.max());
+  double sp = accu(pk);
+  if (!(sp > 0.0) || !std::isfinite(sp)) return false;
+  pk /= sp;
+  gbar = gPhi * pk;
+  mat C(neta, neta, fill::zeros);
+  for (int k = 0; k < nn; k++) C += pk[k] * M_SQRT2 * qx.row(k).t() * gPhi.col(k).t();
+  mat K = C * Ginv, U(neta, neta, fill::zeros);
+  for (int i = 0; i < neta; i++) {
+    U(i, i) = 0.5 * K(i, i);
+    for (int j = i + 1; j < neta; j++) U(i, j) = K(j, i);
+  }
+  W = Hti - 2.0 * Ginv * U * Ginv.t();
+  W = 0.5 * (W + W.t());
+  return W.is_finite() && gbar.is_finite();
+}
+
+// First-order (lean) AGQ per-subject gradient (#1496): foceiGradSubjectAgqFR_ without
+// A/AR.  From the sweep: C = sum_o (rf A + rR AR) (nu_c pairs) and w_l = tr(W dHt/deta_l)
+// (sweep A with W_agq).  H = Oi + H1 + C, v = H^-1 (2 gbar + w); every row is the
+// Lagrangian 2 sum_k pi_k dPhi_p(eta_k) - v'M_p + tr(W dHt_p):
+//   mu theta d:  [Oi (v - 2 etabar)]_d, etabar = sum_k pi_k eta_k (stationarity in eta);
+//   sigma:       dPhi from the node Rsig, M = Nsg, dHt = dHt/dsigma at eta-hat;
+//   Omega:       dPhi = sum_k pi_k eta_k' dOi eta_k / 2 - tr28, M = dOi ehat, dHt = dOi.
+// An adjoint theta's row is left to the caller (sweep B + node sweeps).
+void foceiGradSubjectAgqLeanFR_(const arma::mat& a, const arma::mat& aR,
+                                const arma::mat& Rsig, const arma::cube& RsigDir,
+                                const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                                const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                                const arma::mat& aN, const arma::mat& aRN, const arma::mat& RsigN,
+                                const arma::vec& fN, const arma::vec& RN,
+                                const arma::mat& qx, const arma::mat& qw,
+                                const arma::vec& ehat, const arma::mat& Oi,
+                                const arma::cube& dOiEst, const arma::vec& tr28,
+                                const arma::mat& C, const arma::vec& w,
+                                int neta, int nth, int nsg, int nom,
+                                const arma::ivec& dirTh, const arma::ivec& sigCol,
+                                arma::vec& g_out, arma::mat& etaP_out, bool& ok_out) {
+  ok_out = false;
+  const int nobs = (int)a.n_rows, nn = (int)qx.n_rows, np = nth + nsg + nom;
+  FoceiEtaBlock b;
+  foceiEtaBlock(a, nullptr, aR, nullptr, censv, limv, censOpt, fv, yv, Rv, ehat, Oi, neta, false, b);
+  mat W, etaN;
+  vec pk, gbar;
+  if (!foceiAgqLeanPre_(a, aR, censv, limv, censOpt, fv, yv, Rv, aN, aRN, fN, RN, qx, qw, ehat, Oi,
+                        neta, W, pk, gbar, etaN)) return;
+  LeanEta e;
+  leanEtaSolve(b.H + C, 2.0 * gbar + w, Oi, etaN * pk, e);   // eOi = Oi (v - 2 etabar)
+  mat Nsg; std::vector<mat> dHtSg;
+  foceiSigBlock(b, a, aR, Rsig, RsigDir, sigCol, neta, nsg, Nsg, dHtSg);
+  vec g(np, fill::zeros);
+  mat etaP(neta, np, fill::zeros);
+  for (int pp = 0; pp < nth; pp++) {
+    int d = dirTh[pp] - 1;
+    if (d >= 0 && d < neta) leanMuRow(e, Oi, pp, d, g, etaP);
+  }
+  for (int k = 0; k < nsg; k++) {
+    int c = sigCol[k] - 1;
+    double dPhi = 0.0;
+    for (int j = 0; j < nn; j++)
+      for (int o = 0; o < nobs; o++) {
+        double rf, rR;
+        agqNodeScoreAt(censv, limv, yv, fN, RN, nobs, j, o, rf, rR);
+        dPhi += pk[j] * rR * RsigN(j * nobs + o, c);
+      }
+    leanRow(e, nth + k, dPhi, Nsg.col(k), trace(W * dHtSg[k]), g, etaP);
+  }
+  mat E2 = etaN * diagmat(pk) * etaN.t();   // sum_k pi_k eta_k eta_k'
+  for (int k = 0; k < nom; k++) {
+    const mat &dOi = dOiEst.slice(k);
+    leanRow(e, nth + nsg + k, 0.5 * accu(E2 % dOi) - tr28[k], dOi * ehat, trace(W * dOi), g, etaP);
+  }
+  g_out = g; etaP_out = etaP; ok_out = g.is_finite();
 }
 
 // Test wrapper: the kernel's gradient for one structural-theta direction (the last

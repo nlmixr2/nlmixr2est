@@ -120,7 +120,8 @@
       ## model setup; fall back to building it, and then to the order-2 model, which is
       ## what the nodes used before that optimization existed.
       .colsNode <- NULL
-      if (.nAGQ > 1L) {
+      # (an adjoint fit's nodes solve the first-order model itself: no node model)
+      if (.nAGQ > 1L && is.null(am$adj)) {
         .amN <- tryCatch(
           {
             .fmN <- ui$foceiModel
@@ -135,8 +136,8 @@
         if (!is.null(.amN) && identical(.amN$ndir, am$ndir)) {
           .colsNode <- tryCatch(.vaeOuterCols(.amN), error = function(.) NULL)
         }
-        if (is.null(.colsNode)) .colsNode <- .cols
       }
+      if (.nAGQ > 1L && is.null(.colsNode)) .colsNode <- .cols
       ## Map each OUTER-OPTIMIZER parameter to its slot in the kernel's output vector.
       ##
       ## The kernel emits nth theta directions, then nsg sigma, then nom omega.  That is NOT
@@ -1015,6 +1016,11 @@ rxUiGet.foceiOuterNode <- function(x, ...) {
   }
   .dir <- .foceiOuterDirs(.ui)
   if (is.null(.dir)) {
+    return(NULL)
+  }
+  # an adjoint fit's nodes solve the first-order outer model itself (#1496): no node model
+  # (its width would also size the solve pool below the adjoint model's lhs)
+  if (!is.null(.foceiAdjointSplit(.ui, .dir)) && !is.null(rxUiGet.foceiOuter(list(.ui))$adj)) {
     return(NULL)
   }
   .foceiAnalyticAugModelDirs(.ui, .dir$dirs, order = 1L)
