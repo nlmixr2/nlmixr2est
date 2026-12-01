@@ -85,7 +85,6 @@ extern SEXP _nlmixr2est_adviOptimize_(SEXP);
 
 SEXP _nlmixr2est_foceiInnerLp(SEXP, SEXP);
 SEXP _nlmixr2est_foceiSubjectRFR_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-SEXP _nlmixr2est_foceiSeedsCheck_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_foceiRAllFR_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_foceiRAllFoceFR_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_likInner(SEXP, SEXP);
@@ -176,6 +175,7 @@ SEXP _nlmixr2est_nlmFree(void);
 SEXP _nlmixr2est_nlmTrustFit(SEXP, SEXP);
 SEXP _nlmixr2est_nlmLbfgsb3cFit(SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_nlmUnwindProtectTest(SEXP);
+SEXP _nlmixr2est_foceLeanTest_(SEXP);
 SEXP _nlmixr2est_nlmLbfgsThrowTest(SEXP);
 SEXP _nlmixr2est_nTrustOuterGet(void);
 SEXP _nlmixr2est_nlmerSolveGrad(SEXP, SEXP);
@@ -359,6 +359,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_nlmerSolveGrad", (DL_FUNC) &_nlmixr2est_nlmerSolveGrad, 2},
   {"_nlmixr2est_nlmTrustFit", (DL_FUNC) &_nlmixr2est_nlmTrustFit, 2},
   {"_nlmixr2est_nlmLbfgsb3cFit", (DL_FUNC) &_nlmixr2est_nlmLbfgsb3cFit, 4},
+  {"_nlmixr2est_foceLeanTest_", (DL_FUNC) &_nlmixr2est_foceLeanTest_, 1},
   {"_nlmixr2est_nlmUnwindProtectTest", (DL_FUNC) &_nlmixr2est_nlmUnwindProtectTest, 1},
   {"_nlmixr2est_nlmLbfgsThrowTest", (DL_FUNC) &_nlmixr2est_nlmLbfgsThrowTest, 1},
   {"_nlmixr2est_nTrustOuterGet", (DL_FUNC) &_nlmixr2est_nTrustOuterGet, 0},
@@ -373,7 +374,6 @@ static const R_CallMethodDef CallEntries[] = {
   // FOCEi
   {"_nlmixr2est_foceiInnerLp", (DL_FUNC) &_nlmixr2est_foceiInnerLp, 2},
   {"_nlmixr2est_foceiSubjectRFR_", (DL_FUNC) &_nlmixr2est_foceiSubjectRFR_, 23},
-  {"_nlmixr2est_foceiSeedsCheck_", (DL_FUNC) &_nlmixr2est_foceiSeedsCheck_, 13},
   {"_nlmixr2est_foceiRAllFR_", (DL_FUNC) &_nlmixr2est_foceiRAllFR_, 25},
   {"_nlmixr2est_foceiRAllFoceFR_", (DL_FUNC) &_nlmixr2est_foceiRAllFoceFR_, 26},
   {"_nlmixr2est_cholSE_", (DL_FUNC) &_nlmixr2est_cholSE_, 2},

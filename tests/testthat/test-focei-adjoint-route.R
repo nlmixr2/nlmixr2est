@@ -41,7 +41,7 @@ nmTest({
     .ctl <- list(focei = foceiControl, foce = foceControl, laplace = laplaceControl, agq = agqControl)
     for (.n in names(.ctl)) {
       for (.o in 1:2) {
-        if (.n == "focei" && .o == 1L && .leanOk) next   # the routes
+        if (.n %in% c("focei", "foce") && .o == 1L && .leanOk) next   # the routes
         .x <- .ctl[[.n]](adjointGrad = TRUE, adjointOrder = .o)
         .x$adjointGrad <- FALSE
         .x$adjointOrder <- 1L
@@ -159,7 +159,7 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # an rxode2 with the continuous adjoint and the first-order companions runs the first-order
-    # route for FOCEI (test-focei-adjoint-lean.R);
+    # route for FOCEI and FOCE (test-focei-adjoint-lean.R, test-focei-adjoint-foce.R);
     # every other request, and every request on an rxode2 without it, declines
     .rxOk <- utils::getFromNamespace(".foceiAdjointRxOk", "nlmixr2est")()
     .leanOk <- .rxOk && utils::getFromNamespace(".foceiLeanRxOk", "nlmixr2est")()
@@ -178,7 +178,7 @@ nmTest({
       .ref <- do.call(.fit, c(list(est), .opt))
       expect_false(any(grepl("adjointGrad:", .ref$msg, fixed = TRUE)), info = est)
       for (ord in 1:2) {
-        if (est == "focei" && ord == 1L && .leanOk) next
+        if (est %in% c("focei", "foce") && ord == 1L && .leanOk) next
         .r <- do.call(.fit, c(list(est), .opt, list(adjointGrad = TRUE, adjointOrder = ord)))
         info <- paste(est, "adjointOrder", ord)
         .m <- .r$msg[grepl("adjointGrad:", .r$msg, fixed = TRUE)]
@@ -187,7 +187,7 @@ nmTest({
           "this rxode2 has no continuous adjoint"
         } else if (ord == 2L) {
           "this nlmixr2est has no second-order adjoint route"
-        } else if (est == "focei") {
+        } else if (est %in% c("focei", "foce")) {
           "this rxode2 has no first-order adjoint route"
         } else if (est == "laplace") {
           "the analytic 'fast' gradient does not apply"   # (a log-likelihood endpoint: fast is dropped)

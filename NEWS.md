@@ -71,6 +71,11 @@
   statistics are formed after each inner search, so the objective no longer depends on the
   thread count.
 
+- `foceiControl(adjointGrad = TRUE, interaction = FALSE)` (FOCE, both `foce = "nonmem"` and
+  `"foce+"`) runs the first-order route too: the exact Hessian of the frozen-variance mode
+  comes from one nu_c pair solve per Newton iteration, the gradient from the eta-hat
+  three-pass sweep and, under `"nonmem"`, the population-prediction x-adjoint at eta = 0.
+
 - `agqControl(adjointGrad = TRUE)` takes the same first-order route for adaptive Gaussian
   quadrature (`nAGQ > 1`, FOCEI): each node solves the first-order model itself and sweeps its
   likelihood seeds back x-only, and the eta-hat sweeps carry the node weight matrix.  No

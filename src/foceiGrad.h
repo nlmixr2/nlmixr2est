@@ -74,16 +74,6 @@ void foceiLeanSeedsFR_(const arma::mat& a, const arma::mat& aR,
                        arma::vec& ca, arma::vec& caR, arma::mat& cA, arma::mat& cAR,
                        arma::vec* vOut, const arma::mat* W = nullptr, const arma::vec* rhs0 = nullptr,
                        double direct = 1.0);
-// Seeds of foceiGradSubjectFR_ for a structural-theta direction (#1496), for the seeded
-// discrete adjoint: g_d = sum_o [ca a + caR aR + sum_l (cA A + cAR AR)](o, ., d).
-void foceiSeedsFR_(const arma::mat& a, const arma::cube& A,
-                   const arma::mat& aR, const arma::cube& AR,
-                   const arma::ivec& censv, const arma::vec& limv, int censOpt,
-                   const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
-                   const arma::vec& ehat, const arma::mat& Oi, int neta, bool innerScore_,
-                   arma::vec& ca, arma::vec& caR, arma::mat& cA, arma::mat& cAR,
-                   arma::vec* vOut = nullptr);
-
 // AGQ node score and the lean AGQ node block / kernel (#1496), see foceiGrad.cpp.
 void foceiAgqNodeScore(int cens, double y, double lim, double f, double R, double &rf, double &rR);
 bool foceiAgqLeanPre_(const arma::mat& a, const arma::mat& aR,
@@ -133,6 +123,24 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
                              int neta, int nth, int nsg, int nom,
                              const arma::ivec& dirTh, const arma::ivec& sigCol, int fp,
                              arma::vec& g_out, arma::mat& etaP_out, int censOpt = 0);
+
+// First-order (lean) FOCE kernel and seeds (#1496); see foceiGrad.cpp.
+void foceLeanSeedsFR_(const arma::mat& a, const arma::mat& aRe,
+                      const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                      const arma::vec& fv, const arma::vec& yv, const arma::vec& R0v,
+                      const arma::vec& ehat, const arma::mat& Oi, int neta, int fp,
+                      const arma::mat* Cf, const arma::vec* up,
+                      arma::vec& q0, arma::vec& ca, arma::vec& caR, arma::mat& cA,
+                      arma::vec& w, arma::vec* vOut);
+void foceiGradSubjectFoceLeanFR_(const arma::mat& a, const arma::mat& aRe, const arma::mat& aRc,
+                                 const arma::mat& R0sig, const arma::ivec& censv,
+                                 const arma::vec& limv, const arma::vec& fv, const arma::vec& yv,
+                                 const arma::vec& R0v, const arma::vec& ehat, const arma::mat& Oi,
+                                 const arma::cube& dOiEst, const arma::vec& tr28,
+                                 const arma::mat& Cf, const arma::vec& up,
+                                 int neta, int nth, int nsg, int nom,
+                                 const arma::ivec& dirTh, const arma::ivec& sigCol, int fp,
+                                 arma::vec& g_out, arma::mat& etaP_out, int censOpt);
 
 // Per-subject AGQ kernel.  The node arrays are node-major: node k occupies rows
 // k*nobs .. k*nobs+nobs-1, and y is node-invariant.  Reports failure through ok_out

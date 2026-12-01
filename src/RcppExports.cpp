@@ -110,29 +110,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// foceiSeedsCheck_
-arma::vec foceiSeedsCheck_(const arma::mat& a, const arma::cube& A, const arma::mat& aR, const arma::cube& AR, const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv, const arma::vec& ehat, const arma::mat& Oi, int neta, const arma::ivec& censv, const arma::vec& limv, int censOpt);
-RcppExport SEXP _nlmixr2est_foceiSeedsCheck_(SEXP aSEXP, SEXP ASEXP, SEXP aRSEXP, SEXP ARSEXP, SEXP fvSEXP, SEXP yvSEXP, SEXP RvSEXP, SEXP ehatSEXP, SEXP OiSEXP, SEXP netaSEXP, SEXP censvSEXP, SEXP limvSEXP, SEXP censOptSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::mat& >::type a(aSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type A(ASEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type aR(aRSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type AR(ARSEXP);
-    Rcpp::traits::input_parameter< const arma::vec& >::type fv(fvSEXP);
-    Rcpp::traits::input_parameter< const arma::vec& >::type yv(yvSEXP);
-    Rcpp::traits::input_parameter< const arma::vec& >::type Rv(RvSEXP);
-    Rcpp::traits::input_parameter< const arma::vec& >::type ehat(ehatSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type Oi(OiSEXP);
-    Rcpp::traits::input_parameter< int >::type neta(netaSEXP);
-    Rcpp::traits::input_parameter< const arma::ivec& >::type censv(censvSEXP);
-    Rcpp::traits::input_parameter< const arma::vec& >::type limv(limvSEXP);
-    Rcpp::traits::input_parameter< int >::type censOpt(censOptSEXP);
-    rcpp_result_gen = Rcpp::wrap(foceiSeedsCheck_(a, A, aR, AR, fv, yv, Rv, ehat, Oi, neta, censv, limv, censOpt));
-    return rcpp_result_gen;
-END_RCPP
-}
 // foceiSubjectRFR_
 arma::mat foceiSubjectRFR_(const arma::mat& a, const arma::cube& A, const arma::cube& Ath, const arma::mat& aR, const arma::cube& AR, const arma::cube& AthR, const arma::mat& dvSens, const arma::mat& dvSens2, const arma::ivec& censv, const arma::vec& limv, const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv, const arma::vec& ehat, const arma::mat& Oi, const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD, int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP);
 RcppExport SEXP _nlmixr2est_foceiSubjectRFR_(SEXP aSEXP, SEXP ASEXP, SEXP AthSEXP, SEXP aRSEXP, SEXP ARSEXP, SEXP AthRSEXP, SEXP dvSensSEXP, SEXP dvSens2SEXP, SEXP censvSEXP, SEXP limvSEXP, SEXP fvSEXP, SEXP yvSEXP, SEXP RvSEXP, SEXP ehatSEXP, SEXP OiSEXP, SEXP dOiSEXP, SEXP d2OiSEXP, SEXP d2LDSEXP, SEXP netaSEXP, SEXP ndirSEXP, SEXP ndirPSEXP, SEXP nomSEXP, SEXP dirPSEXP) {
