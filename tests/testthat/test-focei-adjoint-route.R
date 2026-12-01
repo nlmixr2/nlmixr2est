@@ -20,6 +20,12 @@ nmTest({
     expect_equal(.a, .c)
   })
 
+  test_that("the adjoint options are the last formals: no positional argument shifts", {
+    .f <- setdiff(names(formals(foceiControl)), "...")
+    expect_identical(utils::tail(.f, 3L), c("adjointGrad", "adjointOrder", "adjointBackward"))
+    expect_identical(which(.f == "fast") + 1L, which(.f == "priorMethod"))
+  })
+
   test_that("the rxode2 pointer slots 114-128 load by name only", {
     .o <- .optSlots()
     .adj <- c(

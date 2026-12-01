@@ -1467,9 +1467,6 @@ foceiControl <- function(
   corWarn = 0.95,
   covFull = TRUE, #
   fast = FALSE, #
-  adjointGrad = FALSE, #
-  adjointOrder = 1L, #
-  adjointBackward = c("retrace", "generic"), #
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"), #
   fdOutlierZ = 3.5, #
   fdOutlierScale = TRUE, #
@@ -1680,7 +1677,10 @@ foceiControl <- function(
   boundedTransform = TRUE,
   omegaCollapseWarn = 1e-3,
   thetaBoundWarn = 1e-4,
-  atolCheck = TRUE
+  atolCheck = TRUE,
+  adjointGrad = FALSE,
+  adjointOrder = 1L,
+  adjointBackward = c("retrace", "generic")
 ) {
   #
   ## sensMethod: forward (variational) ODE parameter sensitivities.
