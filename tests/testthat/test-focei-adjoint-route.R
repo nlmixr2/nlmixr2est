@@ -149,7 +149,7 @@ nmTest({
         expect_length(grep("adjointGrad:", .r$msg, fixed = TRUE), 1L)
         expect_true(
           grepl(
-            "this rxode2 has no seeded adjoint",
+            "this rxode2 has no continuous adjoint",
             .r$msg[grepl("adjointGrad:", .r$msg, fixed = TRUE)],
             fixed = TRUE
           ),

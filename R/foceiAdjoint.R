@@ -50,7 +50,7 @@
   if (is.null(.m)) .m <- 2L
   .nm <- .foceiMethodName(.m)
   .why <- if (!.foceiAdjointRxOk()) {
-    "this rxode2 has no seeded adjoint"
+    "this rxode2 has no continuous adjoint"
   } else {
     "this nlmixr2est has no adjoint route"
   }
@@ -66,7 +66,7 @@
 .foceiAdjointDeclineNote <- function(ui) {
   if (!isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) return(invisible(NULL))
   .d <- .foceiAdjointDecline(rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl()))
-  .m <- sprintf("adjointGrad: %s; keeping the gradient adjointGrad = FALSE takes, on '%s'", .d$why, .d$method)
+  .m <- sprintf("adjointGrad: %s; using the adjointGrad = FALSE gradient on '%s'", .d$why, .d$method)
   .minfo(.m)
   invisible(.m)
 }
