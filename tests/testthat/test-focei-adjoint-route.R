@@ -24,11 +24,9 @@ nmTest({
     expect_true(all(.adj %in% names(.o)))
     # a table without those names (or an older, shorter one) leaves them NULL, whatever else it holds
     .p <- rxode2:::.rxode2ptrs()
-    .n <- names(.p)
-    expect_true(all(.n[.n %in% c("rxode2AdjSeedSet", "rxode2AdjKeep")] %in% c("rxode2AdjSeedSet", "rxode2AdjKeep")))
     .before <- .o
     on.exit(.Call(`_nlmixr2est_iniRxode2Optional`, .p, PACKAGE = "nlmixr2est"), add = TRUE)
-    .Call(`_nlmixr2est_iniRxode2Optional`, .p[seq_len(100)], PACKAGE = "nlmixr2est")
+    .Call(`_nlmixr2est_iniRxode2Optional`, head(.p, 100), PACKAGE = "nlmixr2est")
     expect_false(any(.optSlots()[.adj]))
     .Call(`_nlmixr2est_iniRxode2Optional`, .p, PACKAGE = "nlmixr2est")
     expect_equal(.optSlots(), .before)

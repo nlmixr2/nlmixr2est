@@ -16,9 +16,10 @@
 #' @return logical
 #' @noRd
 .foceiAdjointRxOk <- function() {
+  .expand <- .nmRxFun(".rxAdjointExpand")
   !is.null(.nmRxFun(".rxAdjointSeeded")) && !is.null(.nmRxFun(".rxSetErrNeq")) &&
-    !is.null(.nmRxFun(".rxAdjointExpand")) &&
-    all(c("vjp", "hvp", "outputs") %in% names(formals(rxode2::.rxAdjointExpand)))
+    !is.null(.expand) &&
+    all(c("vjp", "hvp", "outputs") %in% names(formals(.expand)))
 }
 
 # rxode2 methods with an exact seeded adjoint on every route (the explicit rk4s fill),
