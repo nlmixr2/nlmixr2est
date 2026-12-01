@@ -20666,6 +20666,34 @@ static void etaPolishStepAll(int nsub, const std::vector<arma::vec> &Sv,
   }
 }
 
+// Score and judge every subject still polishing; TRUE when any still needs a step (Sv/Hv set)
+static bool etaPolishScoreAll(const FoceiGradPooledSetup &G, const arma::mat &Oi,
+                              const std::vector<VaeOuterE> &Es, int nsub, int neta, bool isLL,
+                              bool hasCens, bool hasLimit, int it, int maxit, double convTol,
+                              std::vector<double> &bestS, const std::vector<double> &lastLam2,
+                              arma::mat &etaOut, arma::mat &bestEta, std::vector<char> &active,
+                              std::vector<char> *conv, std::vector<arma::vec> &Sv,
+                              std::vector<arma::mat> &Hv) {
+  bool any = false;
+  for (int i = 0; i < nsub; ++i) {
+    if (!active[(size_t)i]) continue;
+    arma::vec S; arma::mat H;
+    double sMax = R_PosInf;
+    if (etaPolishScore(G, Oi, i, Es[(size_t)i], etaOut.row(i).t(), neta, isLL, hasCens,
+                       hasLimit, S, H))
+      sMax = arma::abs(S).max();
+    bool atMode;
+    if (!etaPolishJudge(sMax, it, maxit, convTol, bestS[(size_t)i], lastLam2[(size_t)i],
+                        etaOut, bestEta, i, atMode)) {
+      etaOut.row(i) = bestEta.row(i); active[(size_t)i] = 0;
+      if (atMode && conv != nullptr) (*conv)[(size_t)i] = 1;
+      continue;
+    }
+    Sv[(size_t)i] = S; Hv[(size_t)i] = H; any = true;
+  }
+  return any;
+}
+
 // Eta-mode polish (#1496): FOCEI and AGQ (the FOCEI inner mode) and ll() (the Laplace mode).
 // The inner optimizer stops at its own tolerance, so its EBEs are only near the root of the
 // inner score S.  Exact Newton on S puts them at the mode to convTol (G.ebeTol) or to the
@@ -20708,24 +20736,8 @@ static void etaModePolish(const FoceiGradPooledSetup &G, const std::vector<doubl
                    &active);
     std::vector<arma::vec> Sv((size_t)nsub);
     std::vector<arma::mat> Hv((size_t)nsub);
-    bool any = false;
-    for (int i = 0; i < nsub; ++i) {
-      if (!active[(size_t)i]) continue;
-      arma::vec S; arma::mat H;
-      double sMax = R_PosInf;
-      if (etaPolishScore(G, Oi, i, Es[(size_t)i], etaOut.row(i).t(), neta, isLL, hasCens,
-                         hasLimit, S, H))
-        sMax = arma::abs(S).max();
-      bool atMode;
-      if (!etaPolishJudge(sMax, it, maxit, convTol, bestS[(size_t)i], lastLam2[(size_t)i],
-                          etaOut, bestEta, i, atMode)) {
-        etaOut.row(i) = bestEta.row(i); active[(size_t)i] = 0;
-        if (atMode && warm) (*conv)[(size_t)i] = 1;
-        continue;
-      }
-      Sv[(size_t)i] = S; Hv[(size_t)i] = H; any = true;
-    }
-    if (!any) break;
+    if (!etaPolishScoreAll(G, Oi, Es, nsub, neta, isLL, hasCens, hasLimit, it, maxit, convTol,
+                           bestS, lastLam2, etaOut, bestEta, active, conv, Sv, Hv)) break;
     etaPolishStepAll(nsub, Sv, Hv, one, polishLam2, convTol, etaOut, bestEta, lastLam2, active, conv);
     if (one) break;
   }
