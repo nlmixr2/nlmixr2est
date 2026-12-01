@@ -2852,8 +2852,11 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   # adjointGrad needs fast: said once, and off (it implies fast when the control is rebuilt)
   if (isTRUE(control$adjointGrad)) {
     .d <- .foceiAdjointDecline(control$rxControl, control$adjointOrder)
-    .minfo(sprintf("adjointGrad: %s; using the adjointGrad = FALSE gradient on '%s'",
-      if (is.null(.d$why)) "the analytic 'fast' gradient does not apply to this fit" else .d$why, .d$method))
+    .minfo(sprintf(
+      "adjointGrad: %s; using the adjointGrad = FALSE gradient on '%s'",
+      if (is.null(.d$why)) "the analytic 'fast' gradient does not apply to this fit" else .d$why,
+      .d$method
+    ))
     control$adjointGrad <- FALSE
   }
   if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
@@ -5668,14 +5671,18 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 .foceiAdjointKernelsOn <- function(.ret) {
   .out <- tryCatch(.ret$model$outer, error = function(e) NULL)
   .adj <- tryCatch(.ret$model$outerMeta$adj, error = function(e) NULL)
-  if (is.null(.adj)) return(NULL)
+  if (is.null(.adj)) {
+    return(NULL)
+  }
   # the ones the pooled setup built (its companions may read through them)
   .k <- if (exists(".foceiAdjKernels", envir = .ret, inherits = FALSE)) {
     get(".foceiAdjKernels", envir = .ret)
   } else {
     .foceiAdjointKernelsBuild(list(augMod = .out, adj = .adj))
   }
-  if (!length(.k)) return(NULL)
+  if (!length(.k)) {
+    return(NULL)
+  }
   tryCatch(get(".rxAdjointRegister", asNamespace("rxode2"))(kernels = .k), error = function(e) NULL)
 }
 
@@ -5760,7 +5767,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   } else if (isTRUE(.ret$.foceiGradPooledSetup$adjKernTrans)) {
     # the setup reads companions through kernels that did not register: compile them
     .gpSetup <- tryCatch(.foceiGradPooledSetup(.ret$ui, .ret, kernels = FALSE), error = function(e) NULL)
-    if (is.null(.gpSetup)) rm(".foceiGradPooledSetup", envir = .ret) else assign(".foceiGradPooledSetup", .gpSetup, envir = .ret)
+    if (is.null(.gpSetup)) {
+      rm(".foceiGradPooledSetup", envir = .ret)
+    } else {
+      assign(".foceiGradPooledSetup", .gpSetup, envir = .ret)
+    }
   }
   # a fit whose setup is not adjoint runs the forward gradient on the user's method (#1496)
   .foceiAdjointUnswitch(.ret)
