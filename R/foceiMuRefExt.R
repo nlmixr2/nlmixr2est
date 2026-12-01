@@ -130,6 +130,10 @@
         if (is.null(.fs) || .isZero(.cw) || !all(.fs %in% .okSyms)) {
           next
         }
+        # a pole of the scale inside the parameter domain turns the reused column into Inf * 0
+        if (!.foceiMuRefExtPoleFree(.cw, constCovs)) {
+          next
+        }
         # the same candidate from another expression would repeat the same proof
         .key <- as.character(.cw)
         if (.key %in% .tried) {
@@ -163,6 +167,55 @@
     }
   }
   .res
+}
+
+#' Is a reuse scale free of poles in the parameter domain?
+#'
+#' Every divisor must be manifestly nonzero: a number, exp(), a subject-constant covariate, a
+#' lone estimated theta (the typical value itself), or sums, products and powers of those.  A
+#' sum with an estimated theta outside exp() (as in `1 + crcl * (WT - 70)`) can reach zero, where the integrated column is finite but the
+#' reused one is not.
+#' @param x symengine scale
+#' @param constCovs subject-constant covariates
+#' @return logical scalar
+#' @noRd
+.foceiMuRefExtPoleFree <- function(x, constCovs) {
+  .pos <- function(.x, .add = FALSE) {
+    .t <- symengine::get_type(.x)
+    if (.t == "RealDouble" || .t == "Integer" || .t == "Rational") {
+      return(as.double(symengine::evalf(.x)) > 0)
+    }
+    if (.t == "Symbol") {
+      # a lone estimated theta as divisor is the typical value itself; in a sum it can cancel
+      return(as.character(.x) %in% constCovs || !.add)
+    }
+    .a <- symengine::get_args(.x)
+    if (.t == "Pow") {
+      return(.pos(.a[[1]], .add))
+    }
+    if (.t == "Add" || .t == "Mul") {
+      .add <- .add || .t == "Add"
+      return(all(vapply(seq_along(.a), function(.i) .pos(.a[[.i]], .add), logical(1))))
+    }
+    .t == "Constant"
+  }
+  .ok <- function(.x) {
+    .t <- symengine::get_type(.x)
+    if (.t %in% c("Symbol", "RealDouble", "Integer", "Rational", "Constant")) {
+      return(TRUE)
+    }
+    .a <- symengine::get_args(.x)
+    if (.t == "Pow") {
+      .e <- .a[[2]]
+      .et <- symengine::get_type(.e)
+      .ePos <- .et %in% c("RealDouble", "Integer", "Rational") && as.double(symengine::evalf(.e)) >= 0
+      if (!.ePos && !.pos(.a[[1]])) {
+        return(FALSE)
+      }
+    }
+    all(vapply(seq_along(.a), function(.i) .ok(.a[[.i]]), logical(1)))
+  }
+  isTRUE(tryCatch(.ok(x), error = function(e) FALSE))
 }
 
 #' Curvature term (dc_i/dtheta_j) * f1[e_i] of a 2nd-order pair column with a theta-dependent scale.

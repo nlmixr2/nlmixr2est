@@ -61,11 +61,12 @@ nmTest({
     .m <- .extMap(.extUi(.extMod(.mat, .matIni)))
     expect_setequal(names(.m), c("THETA_4_", "THETA_5_"))
     expect_true(all(vapply(.m, function(x) x$etaDir, "") == "ETA_2_"))
-    .m <- .extMap(.extUi(.extMod("cl <- exp(tcl + eta.cl) * (1 + emax * WT / (ec50 + WT))", "emax <- 0.5; ec50 <- 60")))
+    .m <- .extMap(.extUi(.extMod(
+      "cl <- exp(tcl + eta.cl) * (1 + exp(lemax) * WT / (exp(lec50) + WT))",
+      "lemax <- -0.7; lec50 <- 4.1"
+    )))
     expect_setequal(names(.m), c("THETA_4_", "THETA_5_"))
     .m <- .extMap(.extUi(.extMod("cl <- exp(tcl + eta.cl) * (WT / 70)^wt.cl", "wt.cl <- 0.75")))
-    expect_named(.m, "THETA_4_")
-    .m <- .extMap(.extUi(.extMod("cl <- exp(tcl + eta.cl) * (1 + crcl.cl * (WT - 70))", "crcl.cl <- 0.01")))
     expect_named(.m, "THETA_4_")
     .m <- .extMap(.extUi(.extMod("cl <- tcl * exp(eta.cl)", tcl = 2.7)))
     expect_named(.m, "THETA_2_")
@@ -94,6 +95,22 @@ nmTest({
       vLine = "v <- exp(tv + eta.v) * (WT / 70)^wt"
     )))
     expect_length(.m, 0L)
+  })
+
+  test_that("reuse is refused when the scale can have a pole in the parameter domain", {
+    # scale (WT - 70) / (1 + crcl.cl * (WT - 70)): at 1 + crcl.cl * (WT - 70) == 0 the reused column
+    # is Inf * 0 = NaN where the integrated one is finite
+    expect_length(
+      .extMap(.extUi(.extMod("cl <- exp(tcl + eta.cl) * (1 + crcl.cl * (WT - 70))", "crcl.cl <- 0.01"))),
+      0L
+    )
+    expect_length(
+      .extMap(.extUi(.extMod("cl <- exp(tcl + eta.cl) * (1 + emax * WT / (ec50 + WT))", "emax <- 0.5; ec50 <- 60"))),
+      0L
+    )
+    # a divisor that stays positive keeps the reuse
+    .m <- .extMap(.extUi(.extMod("cl <- exp(tcl + eta.cl) * (1 + exp(lemax) * WT)", "lemax <- -0.7")))
+    expect_named(.m, "THETA_4_")
   })
 
   # solve the augmented model with and without the reuse at the same parameters
@@ -164,13 +181,13 @@ nmTest({
     .d$WT <- 70 + 10 * sin(.d$ID)
     .f <- function() {
       ini({
-        tka <- 0.45; tcl <- 1; tv <- 3.45; tlag <- -1; wt.lag <- 0.5
+        tka <- 0.45; tcl <- 1; tv <- 3.45; tlag <- -1; wt.lag <- -0.7
         eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1; eta.lag ~ 0.1
         add.sd <- 0.7
       })
       model({
         ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
-        lagD <- exp(tlag + eta.lag) * (1 + wt.lag * (WT - 70) / 70)
+        lagD <- exp(tlag + eta.lag) * (1 + exp(wt.lag) * WT / 70)
         d/dt(depot) <- -ka * depot
         alag(depot) <- lagD
         d/dt(center) <- ka * depot - cl / v * center
