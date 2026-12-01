@@ -48,7 +48,7 @@ nmTest({
     expect_true(foceiControl(covGrad = TRUE)$covGrad)
     expect_error(foceiControl(covGrad = NA))
     expect_error(foceiControl(covGrad = "yes"))
-    expect_true("covGrad" %in% nlmixr2est:::.covStoreKeyFields)
+    expect_true("covGrad" %in% utils::getFromNamespace(".covStoreKeyFields", "nlmixr2est"))
   })
 
   test_that("covGrad = TRUE on fast fits agrees with the finite-difference covariance", {
