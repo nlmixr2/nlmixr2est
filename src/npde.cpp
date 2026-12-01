@@ -706,7 +706,7 @@ extern "C" SEXP _nlmixr2est_npdeDecorrelate(SEXP vIn, SEXP eigenIn) {
   } else {
     W = decorrelateNpdeMat(V, warn, id, tolChol);
   }
-  return List::create(_["W"] = wrap(W), _["warn"] = (int)warn);
+  return List::create(_["W"] = W, _["warn"] = (int)warn);
   END_RCPP
 }
 
