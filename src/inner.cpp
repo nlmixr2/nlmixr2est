@@ -21750,10 +21750,6 @@ static int adjSeededSolve(const FoceiGradPooledSetup &G, const std::vector<doubl
                           std::vector<double> &adjOut, std::vector<double> &adjExpl,
                           std::vector<int> &adjOk) {
   if (nmAdjSeedSet == NULL || G.adjVjpFn == nullptr || nmAdjVjpSet == NULL) return 32;
-  // rxode2's seeded-adjoint state (the callback, the layout, the sweep's buffers) is one
-  // global without the per-thread entries (rxode2AdjTlsBegin/End): subjects then run one
-  // after the other, which also keeps the gradient the same for any number of threads
-  if (nmAdjTlsBegin == NULL || nmAdjTlsEnd == NULL) cores = 1;
   const int nAdj = (int)G.adjSlot.size();
   adjOut.assign((size_t)nsub * nAdj, 0.0);
   adjExpl.assign((size_t)nsub * nAdj, 0.0);
