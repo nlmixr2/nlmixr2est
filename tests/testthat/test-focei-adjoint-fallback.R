@@ -33,7 +33,7 @@ nmTest({
     rf <- if (is.null(fastUser)) {
       fit1(m, d, rxControl = dop, maxOuterIterations = 3L, ...)
     } else {
-      fit1(m, d, fast = fastUser, rxControl = dop, maxOuterIterations = 3L, ...)
+      fit1(m, d, rxControl = dop, maxOuterIterations = 3L, ...)
     }
     expect_length(.note(ra), 1L)
     expect_match(.note(ra), why, fixed = TRUE)
