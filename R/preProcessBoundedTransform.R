@@ -444,16 +444,18 @@
 #'   Transformed columns use the internal name (e.g., \code{rxBoundedTr.td1}).
 #' @param transforms list of transform specifications
 #' @return modified data.frame with back-transformed values and original names;
-#'   only the parameter-value rows are transformed, so gradient and scaled rows
-#'   stay on the internal scale
+#'   only the rows holding internal values are transformed
 #' @author Hajar Besbassi
 #' @noRd
 .backTransformParHist <- function(parHist, transforms) {
   if (is.null(parHist) || length(transforms) == 0) {
     return(parHist)
   }
+  # the internal values sit in the Unscaled rows (Scaled when none were kept);
+  # Back-Transformed rows are already back-transformed and gradients stay internal
   .rows <- if ("type" %in% names(parHist)) {
-    as.character(parHist$type) %in% c("Unscaled", "Back-Transformed")
+    .type <- as.character(parHist$type)
+    .type == if (any(.type == "Unscaled")) "Unscaled" else "Scaled"
   } else {
     rep(TRUE, nrow(parHist))
   }

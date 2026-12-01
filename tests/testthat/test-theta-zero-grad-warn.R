@@ -24,7 +24,10 @@ test_that("a bounded transform leaves gradient rows of parHistData alone", {
   )
   .tr <- list(list(name = "twt", internalName = "rxBoundedTr.twt", type = "logit", lower = 0, upper = 10))
   .bt <- .backTransformParHist(.ph, .tr)
-  expect_identical(.bt$twt, c(0, 0.5, 5, 5))
+  # Back-Transformed rows already are; only the Unscaled ones change
+  expect_identical(.bt$twt, c(0, 0.5, 5, 0))
+  # without Unscaled rows, the Scaled rows hold the internal values
+  expect_identical(.backTransformParHist(.ph[-3, ], .tr)$twt, c(0, 10 * plogis(0.5), 0))
   expect_identical(.thetaZeroGrad(.bt, "twt"), "twt")
 })
 
@@ -76,6 +79,8 @@ test_that("a theta the data never reaches is reported in runInfo (#1505)", {
     nlmixr2(.mod |> ini(twt = c(0, 0.1, 10)), theo_sd, "nlm", nlmControl(print = 0, covMethod = ""))
   )
   expect_true(any(.fit$runInfo == "zero final gradient: \"twt\""))
+  .last <- .fit$parHistData[.fit$parHistData$iter == max(.fit$parHistData$iter), ]
+  expect_equal(.last$twt[.last$type %in% c("Unscaled", "Back-Transformed")], rep(.fit$theta[["twt"]], 2))
   # a theta the pre-fit check already reported is not named again
   .unused <- .mod |> model(junk <- twt, append = TRUE) |> model(cl <- exp(tcl))
   .fit <- suppressMessages(nlmixr2(.unused, theo_sd, "nlminb", nlminbControl(print = 0, covMethod = "")))
