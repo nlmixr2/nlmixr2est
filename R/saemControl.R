@@ -975,43 +975,43 @@ saemControl <- function(
 
 .saemDeparseExtra <- function(default, name, value) {
   if (name == "DEBUG") {
-    return(paste0("trace=", deparse1(value)))
+    return(paste0("trace=", .deparseValue(value)))
   }
   if (name == "mcmc") {
     .ret <- character(0)
+    # both are written when integer or named, since c(nBurn, nEm) is integer only then
+    .both <- !identical(storage.mode(default$mcmc$niter), storage.mode(value$niter)) ||
+      !is.null(names(value$niter))
     if (isTRUE(value$nBurnAuto)) {
       .ret <- c(.ret, 'nBurn="auto"')
       if (value$nBurnMin != formals(saemControl)$nBurnMin) {
-        .ret <- c(.ret, paste0("nBurnMin=", deparse1(value$nBurnMin)))
+        .ret <- c(.ret, paste0("nBurnMin=", .deparseValue(value$nBurnMin)))
       }
-      if (value$niter[1] != formals(saemControl)$nBurnMax) {
-        .ret <- c(.ret, paste0("nBurnMax=", deparse1(value$niter[1])))
-      }
-      if (default$mcmc$niter[2] != value$niter[2]) {
-        .ret <- c(.ret, paste0("nEm=", deparse1(value$niter[2])))
-      }
-    } else if (!identical(default$mcmc$niter, value$niter)) {
-      # both are written when integer, since c(nBurn, nEm) is integer only then
-      .both <- !identical(storage.mode(default$mcmc$niter), storage.mode(value$niter)) ||
-        !is.null(names(value$niter))
-      if (.both || default$mcmc$niter[1] != value$niter[1]) {
-        .ret <- c(.ret, paste0("nBurn=", deparse1(value$niter[1])))
+      if (.both || value$niter[1] != formals(saemControl)$nBurnMax) {
+        .ret <- c(.ret, paste0("nBurnMax=", .deparseValue(value$niter[1])))
       }
       if (.both || default$mcmc$niter[2] != value$niter[2]) {
-        .ret <- c(.ret, paste0("nEm=", deparse1(value$niter[2])))
+        .ret <- c(.ret, paste0("nEm=", .deparseValue(value$niter[2])))
+      }
+    } else if (!identical(default$mcmc$niter, value$niter)) {
+      if (.both || default$mcmc$niter[1] != value$niter[1]) {
+        .ret <- c(.ret, paste0("nBurn=", .deparseValue(value$niter[1])))
+      }
+      if (.both || default$mcmc$niter[2] != value$niter[2]) {
+        .ret <- c(.ret, paste0("nEm=", .deparseValue(value$niter[2])))
       }
     }
     if (!identical(default$mcmc$nmc, value$nmc)) {
-      .ret <- c(.ret, paste0("nmc=", deparse1(value$nmc)))
+      .ret <- c(.ret, paste0("nmc=", .deparseValue(value$nmc)))
     }
     if (!is.null(value$rmcmc) && !identical(default$mcmc$rmcmc, value$rmcmc)) {
-      .ret <- c(.ret, paste0("rmcmc=", deparse1(value$rmcmc)))
+      .ret <- c(.ret, paste0("rmcmc=", .deparseValue(value$rmcmc)))
     }
     .ret <- c(.ret, .saemDeparseProposal(value$proposal))
     # nu is written only when supplied (nuAuto FALSE), even at its default; an
     # automatic nu may have been raised by the fit (.saemAutoNu) and is redone
     if (!isTRUE(value$nuAuto) && (!identical(default$mcmc$nu, value$nu) || isTRUE(default$mcmc$nuAuto))) {
-      .ret <- c(.ret, paste0("nu=", deparse1(value$nu)))
+      .ret <- c(.ret, paste0("nu=", .deparseValue(value$nu)))
     }
     return(paste0(.ret, collapse = ","))
   }
