@@ -14,7 +14,7 @@ nmTest({
   }
 
   test_that("the s-method mapping: base methods take their s variant, s methods themselves", {
-    .s <- function(m) nlmixr2est:::.foceiAdjointSMethod(rxode2::odeMethodToInt(m))
+    .s <- function(m) utils::getFromNamespace(".foceiAdjointSMethod", "nlmixr2est")(rxode2::odeMethodToInt(m))
     .code <- function(m) as.integer(rxode2::odeMethodToInt(m))
     expect_equal(.s("dop853"), .code("dop853s"))
     expect_equal(.s("dop853s"), .code("dop853s"))
@@ -22,8 +22,8 @@ nmTest({
     expect_equal(.s("liblsoda"), .code("dop853s"))
     expect_equal(.s("lsoda"), .code("dop853s"))
     expect_true(is.na(.s("cvode")))
-    expect_true(is.na(nlmixr2est:::.foceiAdjointSMethod(NA)))
-    expect_equal(nlmixr2est:::.foceiMethodName(.code("dop853s")), "dop853s")
+    expect_true(is.na(utils::getFromNamespace(".foceiAdjointSMethod", "nlmixr2est")(NA)))
+    expect_equal(utils::getFromNamespace(".foceiMethodName", "nlmixr2est")(.code("dop853s")), "dop853s")
   })
 
   test_that("adjointGrad on method = 'lsoda' declines with one message that names the method", {
@@ -39,7 +39,7 @@ nmTest({
     expect_length(m, 1L)
     expect_true(grepl("on 'lsoda'", m, fixed = TRUE))
     # a method without an s variant says so (needs an rxode2 that has the seeded adjoint)
-    if (nlmixr2est:::.foceiAdjointRxOk()) {
+    if (utils::getFromNamespace(".foceiAdjointRxOk", "nlmixr2est")()) {
       m <- grep("adjointGrad:", .fit("cvode")$msg, fixed = TRUE, value = TRUE)
       expect_length(m, 1L)
       expect_true(grepl("method 'cvode' has no seeded discrete adjoint", m, fixed = TRUE))

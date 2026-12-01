@@ -23,7 +23,7 @@ nmTest({
               "adjPairSet", "adjVjpLeanSet", "adjVjpPairXSet", "adjTlsBegin", "adjTlsEnd", "adjKeep", "solveTol")
     expect_true(all(.adj %in% names(.o)))
     # a table without those names (or an older, shorter one) leaves them NULL, whatever else it holds
-    .p <- rxode2:::.rxode2ptrs()
+    .p <- utils::getFromNamespace(".rxode2ptrs", "rxode2")()
     .before <- .o
     on.exit(.Call(`_nlmixr2est_iniRxode2Optional`, .p, PACKAGE = "nlmixr2est"), add = TRUE)
     .Call(`_nlmixr2est_iniRxode2Optional`, head(.p, 100), PACKAGE = "nlmixr2est")
@@ -33,7 +33,7 @@ nmTest({
   })
 
   test_that("entries are found by name wherever they sit in the table", {
-    .p <- rxode2:::.rxode2ptrs()
+    .p <- utils::getFromNamespace(".rxode2ptrs", "rxode2")()
     .o0 <- .optSlots()
     on.exit(.Call(`_nlmixr2est_iniRxode2Optional`, .p, PACKAGE = "nlmixr2est"), add = TRUE)
     .load <- function(x) {
