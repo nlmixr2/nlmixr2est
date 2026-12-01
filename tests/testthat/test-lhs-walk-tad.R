@@ -52,8 +52,41 @@
   .d
 }
 
-.tadFit <- function(data, est, control, eta = TRUE) {
-  suppressWarnings(suppressMessages(nlmixr2(.tadMod(data, eta), .tadData(), est, control = control)))
+# a dose, an EVID 3 reset and a second dose; the columns hold what rxSolve()
+# gives tad(), tlast() and dosenum()
+.tadResetData <- function() {
+  set.seed(1626)
+  .d <- do.call(
+    rbind,
+    lapply(1:10, function(id) {
+      data.frame(
+        id = id,
+        time = c(0, 1, 4, 10, 10, 11, 14),
+        evid = c(1, 0, 0, 3, 1, 0, 0),
+        amt = c(320, 0, 0, 0, 320, 0, 0),
+        dv = c(NA, 5, 6, NA, NA, 5, 6) + stats::rnorm(7) / 3
+      )
+    })
+  )
+  .r <- rxode2::rxSolve(
+    rxode2::rxode2({
+      d / dt(depot) <- -depot
+      a <- tad()
+      b <- dosenum()
+      c <- tlast()
+    }),
+    .d,
+    addDosing = NA,
+    returnType = "data.frame"
+  )
+  .d$tadc <- .r$a
+  .d$dnum <- .r$b
+  .d$tlastc <- .r$c
+  .d
+}
+
+.tadFit <- function(data, est, control, eta = TRUE, d = .tadData()) {
+  suppressWarnings(suppressMessages(nlmixr2(.tadMod(data, eta), d, est, control = control)))
 }
 
 nmTest({
@@ -83,5 +116,19 @@ nmTest({
     .fn <- .tadFit(FALSE, "nlm", list(print = 0, covMethod = ""), eta = FALSE)
     expect_equal(.fn$objf, .col$objf, tolerance = 1e-8)
     expect_equal(.fn$theta, .col$theta, tolerance = 1e-8)
+  })
+
+  test_that("tad()/tlast()/dosenum() after an EVID 3 reset match rxSolve()", {
+    .d <- .tadResetData()
+    .ests <- list(
+      list("focei", foceiControl(print = 0, covMethod = "", maxOuterIterations = 2L)),
+      list("saem", saemControl(print = 0, nBurn = 5, nEm = 5, nmc = 1, seed = 42, covMethod = ""))
+    )
+    for (.e in .ests) {
+      .col <- .tadFit(TRUE, .e[[1]], .e[[2]], d = .d)
+      .fn <- .tadFit(FALSE, .e[[1]], .e[[2]], d = .d)
+      expect_equal(.fn$objf, .col$objf, tolerance = 1e-8, label = .e[[1]])
+      expect_equal(.fn$IPRED, .col$IPRED, tolerance = 1e-8, label = .e[[1]])
+    }
   })
 })
