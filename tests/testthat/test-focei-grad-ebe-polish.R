@@ -155,19 +155,31 @@ nmTest({
     test_that(paste("etaPolish newton:", .case$est, "warm exact Newton ends at the inner mode"), {
       skip_on_cran()
       skip_if_not_installed("nlmixr2data")
-      ctl <- list(print = 0L, calcTables = FALSE, covMethod = "", fast = TRUE,
-        maxOuterIterations = 3L, etaPolish = "newton",
-        rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11))
-      f0 <- suppressMessages(suppressWarnings(nlmixr2(.ebePolishModel, nlmixr2data::theo_sd,
-        .case$est, do.call(foceiControl, c(ctl, .case$args)))))
+      dat <- nlmixr2data::theo_sd
+      ctl <- list(
+        print = 0L,
+        calcTables = FALSE,
+        covMethod = "",
+        fast = TRUE,
+        maxOuterIterations = 3L,
+        etaPolish = "newton",
+        rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11)
+      )
+      ctl0 <- do.call(foceiControl, c(ctl, .case$args))
+      f0 <- suppressMessages(suppressWarnings(nlmixr2(.ebePolishModel, dat, .case$est, ctl0)))
       # subjects whose n1qn1 the warm Newton replaced
       expect_gt(f0$env$nNewtonWarm[2], 0)
       expect_equal(length(f0$env$nNewtonWarm), 3L)
-      ctl <- c(ctl[names(ctl) != "maxOuterIterations"], list(maxOuterIterations = 0L,
-        innerOpt = "trust", trustPolish = TRUE, trustFterm = 1e-15, trustMterm = 1e-15,
-        maxInnerIterations = 2000L))
-      f1 <- suppressMessages(suppressWarnings(nlmixr2(f0, nlmixr2data::theo_sd, .case$est,
-        do.call(foceiControl, c(ctl, .case$args)))))
+      tight <- list(
+        maxOuterIterations = 0L,
+        innerOpt = "trust",
+        trustPolish = TRUE,
+        trustFterm = 1e-15,
+        trustMterm = 1e-15,
+        maxInnerIterations = 2000L
+      )
+      ctl1 <- do.call(foceiControl, c(ctl[names(ctl) != "maxOuterIterations"], tight, .case$args))
+      f1 <- suppressMessages(suppressWarnings(nlmixr2(f0, dat, .case$est, ctl1)))
       expect_equal(f1$theta, f0$theta)
       expect_lt(abs(f0$objective - f1$objective), 1e-7)
     })
@@ -180,9 +192,18 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     one <- function(est, ctl, mode, curv, ...) {
       withr::with_options(list(nlmixr2est.etaPolishCurvature = curv), {
-        f <- suppressMessages(suppressWarnings(nlmixr2(.ebePolishModel, nlmixr2data::theo_sd, est,
-          ctl(print = 0L, calcTables = FALSE, covMethod = "", fast = TRUE, sigdig = 4,
-            maxOuterIterations = 3L, maxInnerIterations = 300L, etaPolish = mode, ...))))
+        c0 <- ctl(
+          print = 0L,
+          calcTables = FALSE,
+          covMethod = "",
+          fast = TRUE,
+          sigdig = 4,
+          maxOuterIterations = 3L,
+          maxInnerIterations = 300L,
+          etaPolish = mode,
+          ...
+        )
+        f <- suppressMessages(suppressWarnings(nlmixr2(.ebePolishModel, nlmixr2data::theo_sd, est, c0)))
         list(f = f, cv = f$env$nEtaPolishCurv, dn = f$env$nAgqNodesDeferred)
       })
     }
@@ -195,7 +216,9 @@ nmTest({
         lab <- paste(nm, mode)
         # (D set, model Hessians corrected): on, and only with the option
         # ("newton" replaces the search by exact Newton from the warm start: no model Hessian to correct)
-        if (mode == "newton1") expect_true(all(a$cv > 0), label = lab)
+        if (mode == "newton1") {
+          expect_true(all(a$cv > 0), label = lab)
+        }
         expect_equal(b$cv, c(0, 0), label = lab)
         # the model Hessian steers the search, not where it stops: the same fit to the inner tolerance
         expect_equal(a$f$objf, b$f$objf, tolerance = 1e-6, label = lab)
@@ -218,9 +241,17 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     fit <- function(est, ctl, cores, ...) {
-      suppressMessages(suppressWarnings(nlmixr2(.ebePolishModel, nlmixr2data::theo_sd, est,
-        ctl(print = 0L, calcTables = FALSE, covMethod = "", fast = TRUE, maxOuterIterations = 3L,
-          etaPolish = "newton", rxControl = rxode2::rxControl(cores = cores), ...))))
+      c0 <- ctl(
+        print = 0L,
+        calcTables = FALSE,
+        covMethod = "",
+        fast = TRUE,
+        maxOuterIterations = 3L,
+        etaPolish = "newton",
+        rxControl = rxode2::rxControl(cores = cores),
+        ...
+      )
+      suppressMessages(suppressWarnings(nlmixr2(.ebePolishModel, nlmixr2data::theo_sd, est, c0)))
     }
     for (cs in list(list("focei", foceiControl), list("agq", agqControl, nAGQ = 3))) {
       a <- do.call(fit, c(cs[1:2], list(cores = 1L), cs[-(1:2)]))
