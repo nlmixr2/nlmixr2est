@@ -216,6 +216,7 @@ foceiControl(
   boundedTransform = TRUE,
   omegaCollapseWarn = 0.001,
   thetaBoundWarn = 1e-04,
+  zeroGradWarn = TRUE,
   atolCheck = TRUE
 )
 }
@@ -1488,6 +1489,11 @@ ends below this fraction of its initial estimate, or at its
 within this tolerance of a finite `lower`/`upper` bound, relative to the
 bound range (or, for a one-sided bound, to the larger of the bound's size
 and the initial estimate's distance from it).  Use `NA` or `0` to disable.}
+
+\item{zeroGradWarn}{When `TRUE` (default), warn (in `$runInfo`) when an
+estimated theta's last recorded outer gradient is exactly zero.  Only
+gradient-based outer optimizers record a gradient; FOCEi's
+finite-difference gradient resets a zero instead of ending on it.}
 
 \item{atolCheck}{When `TRUE` (default), warn before estimating an ODE
 model when an uncensored observation is within `1e3 * atol` of zero.}
