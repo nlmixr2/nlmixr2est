@@ -95,7 +95,10 @@
       .why <- paste0("method '", .nm, "' has no seeded discrete adjoint")
     }
   } else if (!identical(as.integer(order), 2L)) {
-    .why <- "this nlmixr2est has no first-order adjoint route (adjointOrder = 1L); adjointOrder = 2L runs the order-2 one"
+    .why <- paste0(
+      "this nlmixr2est has no first-order adjoint route (adjointOrder = 1L); ",
+      "adjointOrder = 2L runs the order-2 one"
+    )
   }
   list(why = .why, method = .nm)
 }
@@ -204,9 +207,10 @@
   .st <- sub("^rx__sens_(.+)_BY_(ETA_[0-9]+_)__$", "rx_as_\\1_\\2", .st)
   .b <- as.character(adj$base)
   .n <- min(length(.st), length(.b))
-  .k <- if (.n == 0L) 0L else {
+  .k <- 0L
+  if (.n > 0L) {
     .eq <- .st[seq_len(.n)] == .b[seq_len(.n)]
-    if (all(.eq)) .n else which(!.eq)[1] - 1L
+    .k <- if (all(.eq)) .n else which(!.eq)[1] - 1L
   }
   # the longest block both lead with; at least the model states
   as.integer(max(.k, nx))
@@ -394,7 +398,9 @@
   .x <- rxode2::.rxAdjointExpand(rxode2::rxModelVars(paste(.rev, collapse = "\n")), adjTheta,
     slots = FALSE)
   if (!setequal(.x$st, .base)) return("adjoint base-state layout mismatch")
-  .nm <- function(.k, .n) sprintf("rx_%s_%d_%d_", .k, rep(seq_along(.outs) - 1L, each = .n), rep(seq_len(.n) - 1L, length(.outs)))
+  .nm <- function(.k, .n) {
+    sprintf("rx_%s_%d_%d_", .k, rep(seq_along(.outs) - 1L, each = .n), rep(seq_len(.n) - 1L, length(.outs)))
+  }
   .cvy <- .nm("cvy", length(.x$st))
   .cvp <- .nm("cvp", length(adjTheta))
   .cov <- character(0)

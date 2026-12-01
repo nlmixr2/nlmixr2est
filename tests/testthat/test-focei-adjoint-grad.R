@@ -68,7 +68,7 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     d <- nlmixr2data::theo_sd
-    pts <- list(c(), c(tka = 0.1, tcl = 0.9), c(tka = 0.6, tv = 3.1, wtcl = 0.2), c(tcl = 1.3, tv = 3.6, add.sd = 1.1))
+    pts <- list(numeric(0), c(tka = 0.1, tcl = 0.9), c(tka = 0.6, tv = 3.1, wtcl = 0.2), c(tcl = 1.3, tv = 3.6, add.sd = 1.1))
     for (p in pts) {
       m <- if (length(p)) do.call(rxode2::ini, c(list(rxode2::rxode2(mod)), as.list(p))) else mod
       ctl <- function(...) ctlF(..., sigdig = 8L)
@@ -85,7 +85,7 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     d <- warfD()
-    for (p in list(c(), c(tka = 0.2, tcl = -1.8, wtcl = 0.5, wtv = 0.9))) {
+    for (p in list(numeric(0), c(tka = 0.2, tcl = -1.8, wtcl = 0.5, wtv = 0.9))) {
       m <- if (length(p)) do.call(rxode2::ini, c(list(rxode2::rxode2(modWarf)), as.list(p))) else modWarf
       ctl <- function(...) ctlF(..., sigdig = 8L)
       r <- gradPair(m, d, ctl = ctl)
