@@ -4802,6 +4802,8 @@ public:
       }
 
       mat G1=(statphi12+mprior_phi1.t()*mprior_phi1- statphi11.t()*mprior_phi1 - mprior_phi1.t()*statphi11)/N;
+      // moment count behind each G1 diagonal (0: all N subjects)
+      g1Count.zeros(nphi1);
 
       // "msaem" only: G1 above divides by all N uniformly, diluting a split-ETA column's
       // BSV with subjects who rarely belong to that column's component. Override with a
@@ -4822,6 +4824,7 @@ public:
           if (sumW <= 0.0) continue;
           vec dev = statphi11.col(c) - mprior_phi1.col(c);
           G1(c, c) = arma::sum(w % (dev % dev)) / sumW;
+          g1Count(c) = sumW;
         }
       }
 
@@ -4846,6 +4849,7 @@ public:
           vec m1 = statphi11_mix(subpop - 1).col(c);
           vec m2 = statphi12d_mix(subpop - 1).col(c);
           G1(c, c) = arma::sum(w % (m2 - 2.0 * m1 % mu + mu % mu)) / sumW;
+          g1Count(c) = sumW;
         }
       }
 
@@ -5858,6 +5862,7 @@ private:
   uvec pc1;
   mat COV1, COV0, LCOV1, LCOV0, COV21, COV20, MCOV1, MCOV0;
   mat Gamma2_phi1, Gamma2_phi0, mprior_phi1, mprior_phi0;
+  vec g1Count; // per-column moment count behind the M-step's G1 diagonal, 0 for N
   mat Gamma2_phi1Report; // the reported omega: Gamma2_phi1 before the minv floor, with fix()ed cells restored
   // ---- MCMC mixing diagnostics -------------------------------------------
   // saem computed its acceptance rate and threw it away, so a chain that had
@@ -6486,33 +6491,77 @@ private:
   // Is omega entry (i, j) of an n x n block free for the penalized M-step?
   bool penOmegaEntryFree(unsigned int i, unsigned int j, unsigned int n, unsigned int kiter) {
     if (i != j && (kiter <= (unsigned int)nb_correl || covstruct1(i, j) == 0)) return false;
-    // a mixture-split eta's moments come from its component, not all N subjects
-    if (nMix > 1 && omegaShareSubpop.n_elem == n &&
-        (omegaShareSubpop(i) >= 1 || omegaShareSubpop(j) >= 1)) return false;
-    // pooled (IOV) copies are tied; poolOmegaGroups() owns them
+    // a pooled (IOV) column's entries are tied in penOmegaMstep, or left to poolOmegaGroups()
     if (omegaPool.n_elem == n && (omegaPool(i) >= 1 || omegaPool(j) >= 1)) return false;
     return !(Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
                                        any(Gamma2_phi1fixedIx == j + i * n)));
   }
 
   // Penalized omega M-step (likPenaltyOmega.h) on the estimated, non-fixed
-  // entries of the closed-form update G1.
+  // entries of the closed-form update G1.  A pooled (IOV) group's tied entries
+  // move as one parameter, and a diagonal-only column whose moment comes from
+  // fewer than N subjects (a mixture component, the present occasions) keeps
+  // that count in the likelihood.
   void penOmegaMstep(mat &G1, unsigned int kiter) {
     if (nlmixrPenNPop() == 0 || G1.n_elem == 0) return;
     const unsigned int n = G1.n_rows;
-    std::vector<arma::uword> fr, fc;
+    const bool corr = kiter > (unsigned int)nb_correl;
+    const bool pooled = omegaPool.n_elem == n;
+    auto isFixed = [&](unsigned int i, unsigned int j) {
+      return Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
+                                       any(Gamma2_phi1fixedIx == j + i * n));
+    };
+    auto diagOnly = [&](unsigned int c) {
+      if (!corr) return true;
+      for (unsigned int cc = 0; cc < n; ++cc) {
+        if (cc != c && covstruct1(c, cc) != 0) return false;
+      }
+      return true;
+    };
+    penOmegaCells cells;
+    vec wDiag = zeros<vec>(n);
+    if (g1Count.n_elem == n) {
+      for (unsigned int c = 0; c < n; ++c) {
+        if (g1Count(c) > 0.0 && diagOnly(c)) wDiag(c) = g1Count(c);
+      }
+    }
     for (unsigned int j = 0; j < n; ++j) {
       for (unsigned int i = j; i < n; ++i) {
         if (!penOmegaEntryFree(i, j, n, kiter)) continue;
-        fr.push_back(i); fc.push_back(j);
+        cells.push_back({std::make_pair((arma::uword)i, (arma::uword)j)});
+      }
+    }
+    if (pooled && n > 0) {
+      for (unsigned int g = 1; g <= omegaPool.max(); ++g) {
+        uvec ix = find(omegaPool == g);
+        if (ix.n_elem < 2) continue;
+        std::vector<std::pair<arma::uword, arma::uword> > dg, off;
+        bool fixedG = false, offOk = corr, dOnly = true;
+        for (unsigned int a = 0; a < ix.n_elem; ++a) {
+          fixedG = fixedG || isFixed(ix(a), ix(a));
+          dOnly = dOnly && diagOnly(ix(a));
+          dg.emplace_back(ix(a), ix(a));
+          for (unsigned int b = a + 1; b < ix.n_elem; ++b) {
+            offOk = offOk && covstruct1(ix(b), ix(a)) != 0 && !isFixed(ix(b), ix(a));
+            off.emplace_back(ix(b), ix(a));
+          }
+        }
+        if (fixedG) continue;
+        cells.push_back(dg);
+        if (offOk) cells.push_back(off);
+        // the pooled moment is a mean over the subject-occasions present
+        if (dOnly) {
+          for (unsigned int a = 0; a < ix.n_elem; ++a) wDiag(ix(a)) = poolPresentCount(ix(a), ix(a));
+        }
       }
     }
     // candidates hold the structure and fixed values the update applies later
     mat G0 = G1 % covstruct1;
-    if (kiter <= (unsigned int)nb_correl) G0 = diagmat(G0);
+    if (!corr) G0 = diagmat(G0);
     if (Gamma2_phi1fixed == 1) G0.elem(Gamma2_phi1fixedIx) = Gamma2_phi1fixedValues(Gamma2_phi1fixedIx);
-    if (penOmegaMstepCore(G0, G1, fr, fc, (double)N,
-                          [this](const mat &G) { return penPopAtOmega(G); })) G1 = G0;
+    if (penOmegaMstepCore(G0, G1, cells, (double)N,
+                          [this](const mat &G) { return penPopAtOmega(G); }, wDiag,
+                          &Gamma2_phi1)) G1 = G0;
   }
 
   // Penalized M-step for one block: the update b0 (closed form, plus any

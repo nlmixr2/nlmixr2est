@@ -5,23 +5,33 @@
 #include <vector>
 #include <cmath>
 #include <algorithm>
+#include <utility>
+
+typedef std::vector<std::vector<std::pair<arma::uword, arma::uword> > > penOmegaCells;
 
 // S holds the complete-data moments: the closed-form update minimizes
 // nsub*(log|G| + tr(G^-1 S)).  With an omega-dependent population penalty pen(G)
-// (-2LL scale) G0 becomes the minimizer of that plus pen(G) over its
-// lower-triangle entries (fr[a], fc[a]), starting from G0's values; every other
-// entry stays at its (constrained: masked or fixed) G0 value.  Damped Newton
-// with an FD Hessian, G kept positive definite.  Returns false (G0 untouched)
-// when the penalty does not depend on the free entries or no step was taken.
+// (-2LL scale) G0 becomes the minimizer of that plus pen(G) over the free
+// parameters cells[a], each a set of lower-triangle entries held equal (tied),
+// starting from G0's values; every other entry stays at its (constrained:
+// masked or fixed) G0 value.  wDiag(c) > 0 gives a diagonal-only column c its
+// own moment count in place of nsub; Gstart, when given, is a second start
+// (the better end point wins).  Damped Newton with an FD Hessian, G kept
+// positive definite.  Returns false (G0 untouched) when the penalty does not
+// depend on the free parameters or no step was taken.
 template <class Pen>
-static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const std::vector<arma::uword> &fr,
-                              const std::vector<arma::uword> &fc, double nsub, Pen pen) {
-  const arma::uword nf = fr.size();
+static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaCells &cells,
+                              double nsub, Pen pen, const arma::vec &wDiag = arma::vec(),
+                              const arma::mat *Gstart = NULL) {
+  const arma::uword nf = cells.size();
   if (nf == 0 || G0.n_elem == 0 || S.n_rows != G0.n_rows) return false;
+  const bool useW = wDiag.n_elem == G0.n_rows;
   const arma::mat Gc = G0;
   auto build = [&](const arma::vec &x) {
     arma::mat G = Gc;
-    for (arma::uword a = 0; a < nf; ++a) { G(fr[a], fc[a]) = x(a); G(fc[a], fr[a]) = x(a); }
+    for (arma::uword a = 0; a < nf; ++a) {
+      for (const auto &rc : cells[a]) { G(rc.first, rc.second) = x(a); G(rc.second, rc.first) = x(a); }
+    }
     return G;
   };
   auto obj = [&](const arma::vec &x) {
@@ -29,12 +39,19 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const std::vect
     if (!arma::chol(L, G)) return R_PosInf;
     arma::mat Gi = arma::inv_sympd(G);
     double v = 2.0 * nsub * arma::accu(arma::log(L.diag())) + nsub * arma::accu(Gi % S) + pen(G);
+    if (useW) {
+      for (arma::uword c = 0; c < G.n_rows; ++c) {
+        if (wDiag(c) > 0.0) v += (wDiag(c) - nsub) * (std::log(G(c, c)) + S(c, c) / G(c, c));
+      }
+    }
     return R_FINITE(v) ? v : R_PosInf;
   };
   arma::vec x(nf), hx(nf);
   for (arma::uword a = 0; a < nf; ++a) {
-    x(a) = Gc(fr[a], fc[a]);
-    hx(a) = 1e-5 * std::max(std::sqrt(std::fabs(Gc(fr[a], fr[a]) * Gc(fc[a], fc[a]))), 1e-8);
+    if (cells[a].empty()) return false;
+    const arma::uword r = cells[a][0].first, c = cells[a][0].second;
+    x(a) = Gc(r, c);
+    hx(a) = 1e-5 * std::max(std::sqrt(std::fabs(Gc(r, r) * Gc(c, c))), 1e-8);
   }
   auto penGrad = [&](const arma::vec &xx) {
     arma::vec g(nf);
@@ -48,49 +65,80 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const std::vect
   arma::vec g0 = penGrad(x);
   if (!g0.is_finite() || arma::all(g0 == 0.0)) return false;
   auto grad = [&](const arma::vec &xx) {
-    arma::mat Gi = arma::inv_sympd(build(xx));
+    arma::mat G = build(xx);
+    arma::mat Gi = arma::inv_sympd(G);
     arma::mat D = nsub * (Gi - Gi * S * Gi);
+    if (useW) {
+      for (arma::uword c = 0; c < G.n_rows; ++c) {
+        if (wDiag(c) > 0.0) D(c, c) += (wDiag(c) - nsub) * (1.0 / G(c, c) - S(c, c) / (G(c, c) * G(c, c)));
+      }
+    }
     arma::vec g = penGrad(xx);
-    for (arma::uword a = 0; a < nf; ++a) g(a) += (fr[a] == fc[a] ? 1.0 : 2.0) * D(fr[a], fc[a]);
+    for (arma::uword a = 0; a < nf; ++a) {
+      for (const auto &rc : cells[a]) g(a) += (rc.first == rc.second ? 1.0 : 2.0) * D(rc.first, rc.second);
+    }
     return g;
   };
-  double fcur = obj(x);
-  if (!R_FINITE(fcur)) return false;
+  // damped Newton from xd (updated in place); returns the objective reached
+  auto descend = [&](arma::vec &xd, bool &mv) {
+    double fcur = obj(xd);
+    if (!R_FINITE(fcur)) return R_PosInf;
+    for (int it = 0; it < 50; ++it) {
+      arma::vec g = grad(xd);
+      if (!g.is_finite()) break;
+      arma::mat H(nf, nf);
+      bool hOk = true;
+      for (arma::uword a = 0; a < nf; ++a) {
+        double h = 10.0 * hx(a);
+        arma::vec xp = xd, xm = xd;
+        xp(a) += h; xm(a) -= h;
+        if (!R_FINITE(obj(xp)) || !R_FINITE(obj(xm))) { hOk = false; break; }
+        H.col(a) = (grad(xp) - grad(xm)) / (2.0 * h);
+      }
+      arma::vec step, ev;
+      if (hOk) H = 0.5 * (H + H.t());
+      if (!hOk || !arma::eig_sym(ev, H) || ev.min() <= 0.0 || !arma::solve(step, H, g) ||
+          !step.is_finite()) {
+        step = g * (std::max(1e-3, 0.1 * arma::norm(xd)) / std::max(1e-300, arma::norm(g)));
+      }
+      double t = 1.0, fn = R_PosInf;
+      arma::vec xn;
+      for (int ls = 0; ls < 30; ++ls) {
+        xn = xd - t * step;
+        fn = obj(xn);
+        if (R_FINITE(fn) && fn <= fcur) break;
+        t *= 0.5;
+      }
+      if (!(R_FINITE(fn) && fn <= fcur)) break;
+      double dx = arma::norm(xn - xd);
+      xd = xn; fcur = fn; mv = true;
+      if (dx < 1e-10 * (1.0 + arma::norm(xd))) break;
+    }
+    return fcur;
+  };
   bool moved = false;
-  for (int it = 0; it < 50; ++it) {
-    arma::vec g = grad(x);
-    if (!g.is_finite()) break;
-    arma::mat H(nf, nf);
-    bool hOk = true;
-    for (arma::uword a = 0; a < nf; ++a) {
-      double h = 10.0 * hx(a);
-      arma::vec xp = x, xm = x;
-      xp(a) += h; xm(a) -= h;
-      if (!R_FINITE(obj(xp)) || !R_FINITE(obj(xm))) { hOk = false; break; }
-      H.col(a) = (grad(xp) - grad(xm)) / (2.0 * h);
-    }
-    arma::vec step, ev;
-    if (hOk) H = 0.5 * (H + H.t());
-    if (!hOk || !arma::eig_sym(ev, H) || ev.min() <= 0.0 || !arma::solve(step, H, g) ||
-        !step.is_finite()) {
-      step = g * (std::max(1e-3, 0.1 * arma::norm(x)) / std::max(1e-300, arma::norm(g)));
-    }
-    double t = 1.0, fn = R_PosInf;
-    arma::vec xn;
-    for (int ls = 0; ls < 30; ++ls) {
-      xn = x - t * step;
-      fn = obj(xn);
-      if (R_FINITE(fn) && fn <= fcur) break;
-      t *= 0.5;
-    }
-    if (!(R_FINITE(fn) && fn <= fcur)) break;
-    double dx = arma::norm(xn - x);
-    x = xn; fcur = fn; moved = true;
-    if (dx < 1e-10 * (1.0 + arma::norm(x))) break;
+  double fx = descend(x, moved);
+  // the penalized objective can have a second minimum away from the moments
+  if (Gstart != NULL && Gstart->n_rows == Gc.n_rows && Gstart->n_cols == Gc.n_cols) {
+    arma::vec xs(nf);
+    for (arma::uword a = 0; a < nf; ++a) xs(a) = (*Gstart)(cells[a][0].first, cells[a][0].second);
+    bool movedS = false;
+    double fs = descend(xs, movedS);
+    if (R_FINITE(fs) && (!R_FINITE(fx) || fs < fx)) { x = xs; fx = fs; moved = true; }
   }
+  if (!R_FINITE(fx)) return false;
   if (!moved) return false;
   G0 = build(x);
   return true;
+}
+
+// one free parameter per lower-triangle entry (fr[a], fc[a])
+template <class Pen>
+static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const std::vector<arma::uword> &fr,
+                              const std::vector<arma::uword> &fc, double nsub, Pen pen) {
+  penOmegaCells cells(fr.size());
+  for (size_t a = 0; a < fr.size(); ++a) cells[a].emplace_back(fr[a], fc[a]);
+  return penOmegaMstepCore(G0, S, cells, nsub, pen);
 }
 
 #endif
