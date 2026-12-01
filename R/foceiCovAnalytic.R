@@ -2256,13 +2256,13 @@
       # .g1/.g2 below reduce to plain symbolic derivatives when .st is empty, which is exactly
       # right.  Bailing on the empty expansion made every such model fall back to finite
       # differences.
-      .s1 <- rxode2::.rxSens(.s, .mfDirs)
+      .s1 <- .nmRxSens(.s, .mfDirs)
       if (length(.st) > 0L && length(.s1) == 0L) {
         return(.foceiAnalyticNote("no state sensitivities"))
       }
       # 2nd order (model f-directions only): the expensive expansion.  order = 1 skips it
       # entirely -- no 2nd-order state-sensitivity compartments, no f2/rvar2 chains.
-      .s2 <- if (order >= 2L) rxode2::.rxSens(.s, .mfDirs, .mfDirs) else character(0)
+      .s2 <- if (order >= 2L) .nmRxSens(.s, .mfDirs, .mfDirs) else character(0)
       .pred <- get("rx_pred_", .s)
       # residual variance rx_r_ (any structure) with its own 1st/2nd sensitivity chains,
       # exactly like the prediction -- so R and dR/ddir, d2R/ddir2 come from the SOLVE
@@ -2286,7 +2286,7 @@
       # literal symbol `.l` into the model text (#1115).  `S()` is idempotent on
       # a Basic, so this is a no-op for every expression that already worked.
       .Dn <- function(.e, .v) symengine::D(symengine::S(.e), symengine::S(.v))
-      .sn1 <- function(.j, ...) symengine::S(paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))
+      .sn1 <- function(.j, ...) .nmSensSym(.s, paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))
       # `rxFromSE()` is non-standard-evaluating: handed an argument whose promise
       # errors, it deparses the symbol instead of raising, which silently writes
       # `.l` into the model.  Force it here so a failure upstream is loud.
@@ -2507,6 +2507,9 @@
         grep("\\(0\\)=", unlist(strsplit(as.character(c(.s1, .s2)), "\n")), value = TRUE)
       ))
       .emitIc <- function(.cmt, .expr) {
+        if (.cmt %in% .s$..sensZero && !identical(.toRx(.expr), "0")) {
+          stop("pruned sensitivity with a nonzero initial value", call. = FALSE)
+        }
         if (identical(.toRx(.expr), "0") || .cmt %in% .icDone) {
           character(0)
         } else {
