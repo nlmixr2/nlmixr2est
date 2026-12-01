@@ -2613,22 +2613,31 @@
       .cmtPre <- .addPreModelLines(.cmtPre, ui$interpLinesStr, .mtime)
       .compile <- function(.mt) {
         if (.optOn) {
-          .mt <- tryCatch(rxode2::rxOptExpr(.mt, "FOCEi outer gradient model", parallel = .cores),
-            error = function(e) .mt)
+          .mt <- tryCatch(rxode2::rxOptExpr(.mt, "FOCEi outer gradient model", parallel = .cores), error = function(e) {
+            .mt
+          })
         }
-        .nlmixr2estRxode2(paste(c(.param, .cmtPre, .mt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n"),
-          "rxOuter", eventSens = "jump", ui = ui)
+        .nlmixr2estRxode2(
+          paste(c(.param, .cmtPre, .mt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n"),
+          "rxOuter",
+          eventSens = "jump",
+          ui = ui
+        )
       }
       # matrix-free reverse stages for the explicit adjoint methods (#1496): the VJP
       # companion, with the main model's parameter order
       .vjpModel <- function(.adj, .augMod) {
-        if (is.null(.adj$vjpText)) return(NULL)
+        if (is.null(.adj$vjpText)) {
+          return(NULL)
+        }
         # a compile failure can be transient: not remembered as a decline
-        tryCatch(.foceiCompanionLoaded(.nmRxCall(".rxAdjointVjpModel", .augMod, .adj$vjpText, optExpression = .optOn)),
+        tryCatch(
+          .foceiCompanionLoaded(.nmRxCall(".rxAdjointVjpModel", .augMod, .adj$vjpText, optExpression = .optOn)),
           error = function(e) {
             .foceiBuildErrNote()
             NULL
-          })
+          }
+        )
       }
       .adj <- NULL
       if (isTRUE(lean)) {
@@ -2638,9 +2647,16 @@
         if (any(grepl(.thRe, .mtime))) {
           return(.foceiAnalyticNote("an mtime() depending on an adjoint theta or an eta (exact on the forward route)"))
         }
-        .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, adjTheta, .dose, .pastLines,
+        .adj <- .foceiAdjointBody(
+          .modTxt,
+          .st,
+          .mfDirs,
+          adjTheta,
+          .dose,
+          .pastLines,
           facts = rxode2::rxGetControl(ui, "adjointDataFacts", NULL),
-          pkTimeRec = isTRUE(rxode2::rxGetControl(ui, "rxControl", NULL)$nonmem))
+          pkTimeRec = isTRUE(rxode2::rxGetControl(ui, "rxControl", NULL)$nonmem)
+        )
         if (is.character(.adj)) return(.foceiAnalyticNote(.adj))
       }
       .augMod <- .compile(if (is.null(.adj)) .modTxt else .adj$text)
@@ -2675,7 +2691,9 @@
     error = function(e) {
       # an adjoint build's error (a compile failure, a full temp directory, an interrupted
       # step) can be transient: the forward bundle it falls back to is not stored on disk
-      if (isTRUE(lean)) .foceiBuildErrNote()
+      if (isTRUE(lean)) {
+        .foceiBuildErrNote()
+      }
       .foceiAnalyticNote(conditionMessage(e))
     }
   )
