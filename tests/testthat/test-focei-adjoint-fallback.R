@@ -160,7 +160,7 @@ nmTest({
     expect_match(.note(r), "AGQ or Laplace", fixed = TRUE)
   })
 
-  test_that("a multi-endpoint model declines once and is the adjointGrad = FALSE fit (it used to fit every eta as 0)", {
+  test_that("a multi-endpoint model fits as the forward fit: objective and etas, not all zero", {
     skip_on_cran()
     dd <- do.call(
       rbind,
@@ -198,7 +198,19 @@ nmTest({
         eff ~ add(add.pd) | pd
       })
     }
-    sameAsFalse(m2, dd, "a model with several endpoints")
+    fa <- fit1(m2, dd, adjointGrad = TRUE, rxControl = tight)$f
+    ff <- fit1(m2, dd, fast = TRUE, rxControl = tight)$f
+    expect_gt(nSeeded(fa), 0)
+    expect_false(all(as.matrix(fa$eta[, -1]) == 0))
+    expect_equal(fa$objf, ff$objf, tolerance = 1e-8)
+    expect_equal(as.matrix(fa$eta[, -1]), as.matrix(ff$eta[, -1]), tolerance = 1e-6)
+    ga <- .foceiGradDirect(fa)
+    gf <- .foceiGradDirect(ff)
+    expect_lt(rel(ga[names(gf)], gf), 1e-6)
+    # FOCE declines the adjoint (one message) and is the pooled forward fit: also several endpoints
+    foce <- function(...) suppressWarnings(nlmixr2(m2, dd, "foce", foceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, rxControl = tight, ...)))
+    expect_equal(foce(adjointGrad = TRUE)$objf, foce(fast = TRUE)$objf, tolerance = 1e-8)
+    expect_equal(foce(fast = TRUE)$objf, foce()$objf, tolerance = 1e-6)
   })
 
   test_that("a missing DV (an EVID 0 row with DV = NA) declines once: rxode2 refuses those subjects, the fit is the adjointGrad = FALSE one", {

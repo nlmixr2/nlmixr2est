@@ -130,10 +130,6 @@
       .d$why <- .what("FOCE")
     } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
       .d$why <- .what("detHessian = \"conditional\"")
-    } else if (isTRUE(tryCatch(nrow(ui$predDf) > 1L, error = function(e) FALSE))) {
-      # the pooled CMT re-base (src/odeSwap.cpp) does not cover the adjoint model, whose
-      # renamed eta tangents leave its endpoint numbering unshifted: every eta fitted as 0
-      .d$why <- .what("a model with several endpoints")
     } else if (.foceiUsesLinCmt(ui)) {
       # linCmt() is solved in closed form, not by a reversible ODE step
       .d$why <- .what("a linCmt() model")

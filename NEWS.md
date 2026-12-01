@@ -66,7 +66,7 @@
   objective to the solve's tolerance.  It takes `fast = TRUE` (unless `fast = FALSE` is given,
   which keeps the fit as `adjointGrad = FALSE`) and defaults `outerOpt` to `"nlminb"`.  An
   rxode2 without the continuous adjoint or its companions, FOCE, AGQ, `ll()` endpoints,
-  `adjointOrder = 2L` and the models and data the adjoint declines (several endpoints, steady state, replace /
+  `adjointOrder = 2L` and the models and data the adjoint declines (steady state, replace /
   multiply / compartment-off or `EVID = 2` records, an eta in a dosing modifier or an initial
   condition, a dosing modifier reading a structural theta, `delay()`, `linCmt()`) decline with
   one message, before anything is built where that is known, and the fit is then exactly the
