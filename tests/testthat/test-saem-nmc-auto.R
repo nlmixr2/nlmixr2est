@@ -38,11 +38,14 @@ nmTest({
     .fit <- function(.ids, .nObs = 11L) {
       .d <- nlmixr2data::theo_sd
       .d <- .d[.d$EVID != 0 | stats::ave(.d$TIME, .d$ID, .d$EVID, FUN = seq_along) <= .nObs, ]
-      .d <- do.call(rbind, lapply(seq_len(.ids), function(.i) {
-        .s <- .d[.d$ID == (.i - 1L) %% 12L + 1L, ]
-        .s$ID <- .i
-        .s
-      }))
+      .d <- do.call(
+        rbind,
+        lapply(seq_len(.ids), function(.i) {
+          .s <- .d[.d$ID == (.i - 1L) %% 12L + 1L, ]
+          .s$ID <- .i
+          .s
+        })
+      )
       .nlmixr(.saemNmcModel, .d, est = "saem", control = .ctl)
     }
     .f12 <- .fit(12)
