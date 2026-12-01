@@ -84,12 +84,12 @@ test_that(".rxode2Optional() reports each entry from rxode2's pointer table", {
     solveTol = list(128L, "rxode2SolveTol")
   )
   .in <- function(p) {
-    vapply(.slots, function(s) length(p) > s[[1]] && names(p)[s[[1]] + 1L] == s[[2]], logical(1))
+    vapply(.slots, function(s) s[[2]] %in% names(p), logical(1))
   }
   .p <- rxode2::.rxode2ptrs()
   expect_identical(.rxode2Optional(), .in(.p))
   on.exit(.Call(`_nlmixr2est_iniRxode2Optional`, .p, PACKAGE = "nlmixr2est"), add = TRUE)
-  # a table that ends before them, or names another entry in a slot, loads none
+  # a table that ends before them, or lacks an entry's name, loads none
   .Call(`_nlmixr2est_iniRxode2Optional`, .p[1:99], PACKAGE = "nlmixr2est")
   expect_false(any(.rxode2Optional()))
   .has <- .in(.p)

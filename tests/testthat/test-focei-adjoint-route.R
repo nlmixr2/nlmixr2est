@@ -34,6 +34,41 @@ nmTest({
     expect_equal(.optSlots(), .before)
   })
 
+  test_that("entries are found by name wherever they sit in the table", {
+    .p <- rxode2:::.rxode2ptrs()
+    .o0 <- .optSlots()
+    on.exit(.Call(`_nlmixr2est_iniRxode2Optional`, .p, PACKAGE = "nlmixr2est"), add = TRUE)
+    .load <- function(x) {
+      .Call(`_nlmixr2est_iniRxode2Optional`, x, PACKAGE = "nlmixr2est")
+      .optSlots()
+    }
+    .nm <- paste0("rxode2", c("AdjSeedSet", "AdjLayout", "AdjLayoutSwap", "AdjVjpSet", "AdjLhsSet", "AdjSeedKSet",
+                              "AdjPairSet", "AdjVjpLeanSet", "AdjVjpPairXSet", "AdjTlsBegin", "AdjTlsEnd",
+                              "AdjKeep", "SolveTol"))
+    .adj <- c("adjSeedSet", "adjLayout", "adjLayoutSwap", "adjVjpSet", "adjLhsSet", "adjSeedKSet",
+              "adjPairSet", "adjVjpLeanSet", "adjVjpPairXSet", "adjTlsBegin", "adjTlsEnd", "adjKeep", "solveTol")
+    # the real table, permuted and shifted by dummy entries in front
+    expect_equal(.load(rev(.p)), .o0)
+    .dum <- setNames(rep(list(NULL), 20L), paste0("dummy", 1:20))
+    expect_equal(.load(c(.dum, .p)), .o0)
+    # a table with the adjoint names at other positions (shifted, then permuted)
+    .e <- .p[[1L]]
+    .s <- c(.dum, setNames(rep(list(.e), length(.nm)), .nm))
+    .got <- .load(.s)
+    expect_true(all(.got[.adj]))
+    set.seed(1)
+    expect_true(all(.load(.s[sample(length(.s))])[.adj]))
+    # a missing name leaves only that entry NULL
+    .got <- .load(.s[names(.s) != "rxode2AdjKeep"])
+    expect_false(.got[["adjKeep"]])
+    expect_true(all(.got[setdiff(.adj, "adjKeep")]))
+    # a non-pointer under a name is not loaded
+    .s2 <- .s
+    .s2[["rxode2AdjLayout"]] <- NULL
+    .s2 <- c(.s2, list(rxode2AdjLayout = 1))
+    expect_false(.load(.s2)[["adjLayout"]])
+  })
+
   .mod <- function() {
     ini({
       tka <- 0.45; tcl <- 1.0; tv <- 3.45
