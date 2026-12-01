@@ -231,7 +231,8 @@
 #'     \code{fast = TRUE} FOCEI fit, the full covariance (\code{covFull = TRUE})
 #'     takes \code{S} from the exact per-subject scores of the analytic gradient
 #'     and \code{R} (half the Hessian of the objective) from central differences
-#'     of the exact analytic gradient, at \code{2 * npar} gradients instead of the
+#'     of the exact analytic gradient, at \code{2 * npar + 1} gradients (one more
+#'     at the estimate for the scores) instead of the
 #'     objective's step search and \code{npar^2} stencil.  It changes how \code{R}
 #'     and \code{S} are computed, not which of them \code{covMethod} installs.
 #'     \code{fit$env$covRGrad} is \code{TRUE} when it served.  A fit it does not
