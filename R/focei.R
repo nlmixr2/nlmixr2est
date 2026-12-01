@@ -4338,10 +4338,14 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
     return(invisible())
   }
   .idx <- rxode2::odeMethodToInt(NULL)
+  .nm <- function(x) {
+    .n <- names(.idx)[match(x, .idx)]
+    if (length(.n) != 1L || is.na(.n)) as.character(x) else .n
+  }
   .minfo(sprintf(
     "method='%s' is an adjoint method; this fit solves with method='%s'",
-    names(.idx)[match(from, .idx)],
-    names(.idx)[match(to, .idx)]
+    .nm(from),
+    .nm(to)
   ))
   invisible()
 }
