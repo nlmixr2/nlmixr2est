@@ -61,10 +61,10 @@ nmTest({
 
   test_that("the mapping keeps forward methods and maps every adjoint code to its forward code", {
     .ctl <- rxode2::rxControl(method = "liblsoda")
-    expect_identical(utils::getFromNamespace(".rxControlAdjointForward", "nlmixr2est")(.ctl), .ctl)
+    expect_identical(.rxControlAdjointForward(.ctl), .ctl)
     .idx <- rxode2::odeMethodToInt(NULL)
     for (.m in c("rk4s", "ros4s", "cvodesadj", "backwardEulers", "liblsodaadj")) {
-      .f <- utils::getFromNamespace(".rxControlAdjointForward", "nlmixr2est")(rxode2::rxControl(method = .m))$method
+      .f <- .rxControlAdjointForward(rxode2::rxControl(method = .m))$method
       expect_identical(unname(.f), as.integer(.idx[[.m]] - 200L), label = .m)
       expect_identical(.f, rxode2::rxControl(method = names(.f))$method, label = .m)
     }
