@@ -1299,6 +1299,12 @@
 #'   optimization per start instead of one per subject, so it is off by
 #'   default; `FALSE` optimizes only the best starting point.
 #'
+#' @param mcetaTrace When `TRUE` and `mceta >= 1`, each printed outer
+#'   iteration is followed by a line summarizing the `mceta` multistart since
+#'   the last print (starts at eta=0 and at draws, draws that won, marginal
+#'   re-rankings) and its cumulative inner-solve time.  The same counts are
+#'   always kept in `fit$mcetaInfo`.
+#'
 #' @param seed Integer seed (default `42`) used to make a FOCEi fit
 #'   reproducible and self-contained.  The fit (including the `mceta`
 #'   Monte-Carlo initial-ETA draws, which pull from rxode2's threefry engine)
@@ -1403,6 +1409,15 @@
 #'   sentinels; silently keeps the standard gradient otherwise).  A model
 #'   needing more carry columns than rxode2 has is solved as ODEs.  `"none"`
 #'   always keeps the standard gradient.
+#'
+#' @param sigmaSkip When `TRUE` (default), the analytic (`fast = TRUE`)
+#'   gradient and covariance skip the zero prediction sensitivities of the
+#'   residual-error parameters; `FALSE` builds them anyway.
+#'
+#' @param muRefExt When `TRUE` (default), the analytic (`fast = TRUE`)
+#'   gradient and covariance reuse the eta sensitivities for structural
+#'   thetas acting only through an eta-carrying parameter (extended
+#'   mu-referencing); `FALSE` integrates their own sensitivity equations.
 #'
 #' @inheritParams rxode2::rxSolve
 #'
@@ -1662,6 +1677,7 @@ foceiControl <- function(
   freezeFlatTheta = FALSE,
   mceta = -2L,
   mcetaOpt = FALSE,
+  mcetaTrace = FALSE,
   warm = c("calc", "save", "none"),
   nAGQ = 0,
   agqLow = -Inf,
@@ -1677,6 +1693,8 @@ foceiControl <- function(
   boundedTransform = TRUE,
   omegaCollapseWarn = 1e-3,
   thetaBoundWarn = 1e-4,
+  sigmaSkip = TRUE,
+  muRefExt = TRUE,
   atolCheck = TRUE
 ) {
   #
@@ -2374,6 +2392,7 @@ foceiControl <- function(
   }
   checkmate::assertIntegerish(mceta, lower = -2, len = 1, any.missing = FALSE)
   checkmate::assertLogical(mcetaOpt, len = 1, any.missing = FALSE)
+  checkmate::assertLogical(mcetaTrace, len = 1, any.missing = FALSE)
 
   checkmate::assertNumeric(smatPer, any.missing = FALSE, lower = 0, upper = 1, len = 1)
   checkmate::assertIntegerish(nAGQ, lower = 0, len = 1, any.missing = FALSE)
@@ -2402,6 +2421,8 @@ foceiControl <- function(
     stop("agqRule=\"", agqRule, "\" needs nAGQ > 1", call. = FALSE)
   }
   checkmate::assertLogical(boundedTransform, len = 1, any.missing = FALSE)
+  checkmate::assertLogical(sigmaSkip, len = 1, any.missing = FALSE)
+  checkmate::assertLogical(muRefExt, len = 1, any.missing = FALSE)
   checkmate::assertLogical(atolCheck, len = 1, any.missing = FALSE)
   .ret <- list(
     maxOuterIterations = as.integer(maxOuterIterations),
@@ -2617,6 +2638,7 @@ foceiControl <- function(
     freezeFlatTheta = freezeFlatTheta,
     mceta = as.integer(mceta),
     mcetaOpt = mcetaOpt,
+    mcetaTrace = mcetaTrace,
     warm = warm,
     nAGQ = as.integer(nAGQ),
     agqHi = as.double(agqHi),
@@ -2628,6 +2650,8 @@ foceiControl <- function(
     sensMethod = sensMethod,
     linCmtSensCarry = linCmtSensCarry,
     boundedTransform = boundedTransform,
+    sigmaSkip = sigmaSkip,
+    muRefExt = muRefExt,
     atolCheck = atolCheck,
     zeroTheta = zeroTheta,
     zeroThetaStep = as.double(zeroThetaStep)

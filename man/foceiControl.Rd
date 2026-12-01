@@ -202,6 +202,7 @@ foceiControl(
   freezeFlatTheta = FALSE,
   mceta = -2L,
   mcetaOpt = FALSE,
+  mcetaTrace = FALSE,
   warm = c("calc", "save", "none"),
   nAGQ = 0,
   agqLow = -Inf,
@@ -217,6 +218,8 @@ foceiControl(
   boundedTransform = TRUE,
   omegaCollapseWarn = 0.001,
   thetaBoundWarn = 1e-04,
+  sigmaSkip = TRUE,
+  muRefExt = TRUE,
   atolCheck = TRUE
 )
 }
@@ -1414,6 +1417,12 @@ the objective never ends above that of `mceta = 0`.  It costs one inner
 optimization per start instead of one per subject, so it is off by
 default; `FALSE` optimizes only the best starting point.}
 
+\item{mcetaTrace}{When `TRUE` and `mceta >= 1`, each printed outer
+iteration is followed by a line summarizing the `mceta` multistart since
+the last print (starts at eta=0 and at draws, draws that won, marginal
+re-rankings) and its cumulative inner-solve time.  The same counts are
+always kept in `fit$mcetaInfo`.}
+
 \item{warm}{Seeding of the n1qn1 inner-optimization Hessian:
 `"calc"` (default) warm-starts each inner problem with the eta
 Hessian calculated at the starting eta and the current theta;
@@ -1506,6 +1515,15 @@ ends below this fraction of its initial estimate, or at its
 within this tolerance of a finite `lower`/`upper` bound, relative to the
 bound range (or, for a one-sided bound, to the larger of the bound's size
 and the initial estimate's distance from it).  Use `NA` or `0` to disable.}
+
+\item{sigmaSkip}{When `TRUE` (default), the analytic (`fast = TRUE`)
+gradient and covariance skip the zero prediction sensitivities of the
+residual-error parameters; `FALSE` builds them anyway.}
+
+\item{muRefExt}{When `TRUE` (default), the analytic (`fast = TRUE`)
+gradient and covariance reuse the eta sensitivities for structural
+thetas acting only through an eta-carrying parameter (extended
+mu-referencing); `FALSE` integrates their own sensitivity equations.}
 
 \item{atolCheck}{When `TRUE` (default), warn before estimating an ODE
 model when an uncensored observation is within `1e3 * atol` of zero.}
