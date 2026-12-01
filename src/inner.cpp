@@ -19566,7 +19566,8 @@ static void outerSolveFill(int slot, rxSolveF *fns,
                            const OuterCols &C,
                            int cores, rx_solving_options *op, int nsub, int neta,
                            std::vector<VaeOuterE> &Es, int subject = -1,
-                           const std::vector<char> *pre = nullptr) {
+                           const std::vector<char> *pre = nullptr,
+                           const std::vector<char> *idle = nullptr) {
   // The column map comes from the per-fit POD, so no SEXP is touched here -- that is
   // what lets the outer gradient run without any R interaction per iteration.
   if (fns == NULL || fns->calc_lhs == NULL) return;   // Es stay ok=false
@@ -19602,6 +19603,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
 #endif
   for (int i = 0; i < (subject < 0 ? nsub : 1); ++i) {
     int id = subject >= 0 ? subject : (nmOrdId(rx, i, nsub) - 1);
+    if (idle != nullptr && (*idle)[(size_t)id]) continue;   // its result is not read: no solve, no recording
     OuterSolveThreadId _tid(doParallel);
     int _rxId = getRxId(id);
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, _rxId);
@@ -21282,7 +21284,10 @@ static int adjSeededSolveLean(const FoceiGradPooledSetup &G, const std::vector<d
   adjExpl.assign((size_t)nsub * nAdj, 0.0);
   adjOk.assign((size_t)nsub, 0);
   S.assign((size_t)nsub, AdjLeanSub());
-  std::vector<char> adjPre((size_t)nsub, 0);
+  std::vector<char> adjPre((size_t)nsub, 0), idle((size_t)nsub, 0);
+  // the Newton's nu_c solve: a subject that has stopped iterating is not read, so it is not solved (seeded solves record)
+  if (foce != nullptr && foce->mode == 0 && foce->active != nullptr)
+    for (int i = 0; i < nsub; ++i) if (!(*foce->active)[(size_t)i]) { idle[(size_t)i] = 1; adjOk[(size_t)i] = 1; }
   AdjLeanCtx L{AdjSeedCtx{&G, &ebes, &Oi, op, odeSlotOuter, &rxVaeOuter, &adjExpl, &Es, &adjPre,
                           &adjOk}, &S, &adjOut, foce};
   {
@@ -21294,7 +21299,7 @@ static int adjSeededSolveLean(const FoceiGradPooledSetup &G, const std::vector<d
     OdeSwapAdjScope _adjLay(odeSlotOuter, op);
     if (!_adjLay.on()) return 34;
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, (const OuterCols &)G, cores, op,
-                   nsub, neta, Es, -1, &adjPre);
+                   nsub, neta, Es, -1, &adjPre, &idle);
   }
   if (adjSeededCount(adjOk, Es) == 0) return 33;
   if (foce == nullptr || foce->mode == 1) op_focei.nAdjSeeded++;
