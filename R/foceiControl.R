@@ -83,8 +83,6 @@
   # derived from covMethod ("analytic" vs the finite-difference
   # formulas); kept internal so a built control round-trips.
   "covType",
-  # the base ODE method an adjointGrad fit swapped for its reversible variant (#1496)
-  "adjBaseMethod",
   # foreign covariance ("sa"/"imp") deferred to a post-fit
   # recompute; internal so a built control round-trips.
   "covMethodDeferred",
