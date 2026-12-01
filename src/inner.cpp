@@ -29205,16 +29205,17 @@ List vaeTrainCpp_(List params, List prep, List control, int nMix, NumericVector 
         omegaCur[k] = v / N;
       }
       arma::vec aCur = vaeUpdateErr(last.preds, yList, errTypeCode, a, errLower, errUpper, errCombined1);
-      arma::vec omegaRaw = omegaCur;
-      for (int k = 0; k < zDim; ++k) { if (isFreeR[k]) zPopCur[k] = 0; if (zPopFixR[k]) zPopCur[k] = zPop[k]; if (omegaFixR[k]) omegaCur[k] = omega[k]; }
-      if (!zPopCur.is_finite()) zPopCur = zPop;
-      if (!omegaCur.is_finite()) omegaCur = omega;
+      // the penalized step's moments share the variances' (mean) centers
       const bool penOff = omOff && nlmixrPenNPop() > 0 && it > nbCorrel;
       arma::mat offT;
       if (penOff) {
         arma::mat C(N, zDim); C.each_row() = zPopCur.t();
         offT = omOffMoments(last.mu, last.L, C, false);
       }
+      arma::vec omegaRaw = omegaCur;
+      for (int k = 0; k < zDim; ++k) { if (isFreeR[k]) zPopCur[k] = 0; if (zPopFixR[k]) zPopCur[k] = zPop[k]; if (omegaFixR[k]) omegaCur[k] = omega[k]; }
+      if (!zPopCur.is_finite()) zPopCur = zPop;
+      if (!omegaCur.is_finite()) omegaCur = omega;
       const bool offPen =
         vaePenOmegaCur(omegaCur, omegaRaw, omegaFixR, vaeBuildTh(th, zPopThetaIdx0, zPop, errThetaIdx0, a),
                        last.mu.each_row() - zPopCur.t(), N, penOff ? &offT : NULL, &omFreeOff);
