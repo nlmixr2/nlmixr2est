@@ -63,7 +63,8 @@
   `innerHessian = "conditional"` (`est = "flaplace"`) works for `linCmt()`.
   Both match the same model written as ODEs.  With an older rxode2 /
   rxode2lincmt the previous behavior (finite differences, `fast = FALSE`)
-  is kept.  Models with the `linCmt()` sensitivity carry (time-varying
+  is kept, and so is a `linCmt()` model with a modeled bioavailability
+  (`f()`), whose second derivatives the reads do not cover.  Models with the `linCmt()` sensitivity carry (time-varying
   covariates) get the exact `ll()` inner Hessian through rxode2lincmt's
   eta-space carry, under `locf` and `nocb`, except with a modeled
   bioavailability or lag on the doses (the finite difference stays).  A subject
@@ -448,6 +449,29 @@
 
 ## Bug fixes
 
+- The analytic FOCE (`interaction = FALSE`, `foce = "nonmem"`) gradient finds
+  each subject's frozen-variance mode in a flat, non-convex eta valley.  Its
+  Newton judged steps by the score norm only, so a step that lowered the
+  objective but first raised the score was halved away, and on an indefinite
+  Hessian the step headed for a saddle; the subject then fell back to the
+  per-subject finite difference, which is slow (minutes per gradient on an
+  8-subject warfarin model) and inaccurate there.  Steps are now also accepted
+  on an Armijo decrease of the frozen-variance objective, an indefinite
+  Hessian takes an exact-Hessian trust-region step (along negative curvature
+  to the region boundary), and a converged step no longer re-solves at the ODE
+  noise floor.
+- The forward-sensitivity `fast = TRUE` gradient of `ll()` endpoints now includes
+  the eta-stationarity term `2 s' dEta/dX` for the theta and omega rows.  The
+  inner `n1qn1` solve stops at `epsilon` (1e-3), so `s` is not exactly zero and
+  the gradient used to carry that tolerance (about 2e-3 on mu-referenced thetas).
+  The term is left out for the `est = "vae"` gradient, whose encoder etas are
+  not inner modes.
+- A posthoc (`maxOuterIterations = 0`) `foceiControl(fast = TRUE)` fit no longer
+  spends the per-subject eta nudge in its diagnostic gradient pass, so its
+  objective and etas match `fast = FALSE` when a subject's first inner solve
+  stops in a spurious basin.
+  It also no longer leaves that pass's eta reset statistics behind with more
+  than one thread, which moved a multi-subject fit's etas.
 - The analytic `fast` outer gradient of a `linCmt()` model with a time-varying
   covariate on a `linCmt()` parameter without an eta now comes from rxode2lincmt's
   direction carry (`linCmtB()` `which1 = -30` to `-34`, driven over the outer directions).
