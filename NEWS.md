@@ -57,6 +57,24 @@
 
 ## New features
 
+- `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
+  FALSE)`) leaves structurally zero sensitivity states, such as the depot's
+  sensitivity to clearance, out of the inner and outer sensitivity models of a
+  FOCEi-family fit.  The objective and gradients are unchanged to solver
+  tolerance.  It needs an rxode2 whose `.rxSens()` has `prune=` and has no
+  effect otherwise; `matExp()`/`indLin()`, `linCmt()` and lag-variable models,
+  data with replace/multiply events or a compartment turned off, and fits with
+  an estimation interceptor stay unpruned.
+
+- New `foceiControl(etaPolish = getOption("nlmixr2est.etaPolish", "none"))`
+  for `fast = TRUE` fits.  The analytic outer gradient is exact only at the eta
+  mode, but the inner optimizer stops at its own tolerance, so the reported
+  objective and the gradient carried an error of about that tolerance (FOCE
+  `"nonmem"` up to 1e-4 relative).  `"newton1"` takes one exact-Hessian Newton
+  step per subject after the inner optimizer (FOCEI and AGQ: kept only if the
+  subject's objective does not rise); `"newton"` iterates to round-off.
+  Objective and gradient are then evaluated at the same eta.  The default
+  `"none"` leaves every fit unchanged.
 - The analytic FOCEi outer gradient and covariance (`fast = TRUE`) now reuse the
   eta sensitivities for structural thetas that act only through a parameter
   carrying an eta, whatever the covariate model (maturation, Emax,
@@ -601,6 +619,10 @@
 
 ### Estimation
 
+- `est = "saem"` now lets rxode2 handle an `evid = 3`/`4` reset that restarts
+  time, instead of moving the episode to later times.  After such a reset the
+  model's `t`, `tlast()` and `dosenum()` now match `rxSolve()`, so a model whose
+  ODE depends on `t` is no longer fitted to shifted times (#1638).
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of

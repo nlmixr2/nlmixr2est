@@ -338,6 +338,15 @@
 #'     \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 #'     \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 #'     \code{foceif}) default this to \code{TRUE}.
+#' @param sensPrune When \code{TRUE}, the inner and outer
+#'   sensitivity models leave out structurally zero sensitivity states (zero
+#'   initial value, no direct parameter term and depending only on other zero
+#'   states), for example the depot's sensitivity to clearance.  The default is
+#'   \code{getOption("nlmixr2est.sensPrune", FALSE)}.  It needs an rxode2 whose
+#'   \code{.rxSens()} has \code{prune=}; otherwise it has no effect.
+#'   \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
+#'   data with replace/multiply events or a compartment turned off, and fits with a
+#'   registered estimation interceptor, stay unpruned.
 #' @param priorMethod Which of the shared prior kernel's three omega
 #'     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
 #'     \code{prior()} under -- \code{"general"} (textbook Bayesian),
@@ -380,6 +389,23 @@
 #'     which a stalled subject is accepted at the ODE solve's noise floor rather
 #'     than finite-differenced on its own.  Set it explicitly to test whether a fit's
 #'     finite-difference fallbacks are tolerance-driven.
+#'
+#' @param etaPolish How the etas are finished for the analytic outer gradient
+#'     (\code{fast=TRUE}).  The inner optimizer stops at its own tolerance, but the
+#'     analytic gradient is the exact derivative of the objective only at the eta
+#'     mode, so by default the reported objective and its gradient carry an error of
+#'     the order of that tolerance.  \code{"none"} (default, from
+#'     \code{getOption("nlmixr2est.etaPolish", "none")}) keeps the etas where the inner
+#'     optimizer stopped: nothing changes.  \code{"newton1"} takes one exact-Hessian
+#'     Newton step per subject after the inner optimizer (step capped at 1, Hessian
+#'     must be positive definite; for FOCEI and AGQ a subject whose objective would
+#'     rise keeps its eta) and evaluates the objective and the gradient at
+#'     the new eta.  \code{"newton"} takes exact-Hessian Newton steps to round-off
+#'     (to \code{foceEbeTol} or the ODE solve's noise floor), so the objective and the
+#'     gradient are taken at the same eta mode.  The Hessian is the exact second-order
+#'     one (no Gauss-Newton, no finite differences), so the modes apply to the
+#'     forward-sensitivity route of \code{fast=TRUE}; other fits are not changed.
+#'     Passed on by \code{agqControl()} and \code{laplaceControl()}.
 #'
 #' @param hessEps is a double value representing the epsilon for the
 #'   Hessian calculation. This is used for the R matrix calculation.
@@ -1464,6 +1490,7 @@ foceiControl <- function(
   corWarn = 0.95,
   covFull = TRUE, #
   fast = FALSE, #
+  sensPrune = getOption("nlmixr2est.sensPrune", FALSE),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"), #
   fdOutlierZ = 3.5, #
   fdOutlierScale = TRUE, #
@@ -1478,6 +1505,7 @@ foceiControl <- function(
   # norm of weights = 1/0.225
   # hessEps = (1/0.225*.Machine$double.eps)^(1 / 4), #
   foceEbeTol = NULL, #
+  etaPolish = getOption("nlmixr2est.etaPolish", "none"),
   hessEps = (.Machine$double.eps)^(1 / 3),
   # hessEpsLlik =(1/0.225*.Machine$double.eps)^(1/4),
   hessEpsLlik = (.Machine$double.eps)^(1 / 3),
@@ -1683,6 +1711,7 @@ foceiControl <- function(
   ## sensMethod: forward (variational) ODE parameter sensitivities.
   sensMethod <- match.arg(sensMethod)
   linCmtSensCarry <- match.arg(linCmtSensCarry)
+  checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
   .relTolDefault <- is.null(rel.tol) || isTRUE(list(...)$relTolDefault)
   if (.relTolDefault) {
@@ -1880,6 +1909,7 @@ foceiControl <- function(
     foceEbeTol <- 1e-9
   }
   checkmate::assertNumeric(foceEbeTol, lower = 0, finite = TRUE, any.missing = FALSE, len = 1)
+  etaPolish <- match.arg(etaPolish, c("none", "newton1", "newton"))
   .assertPositiveEps(hessEpsLlik)
   checkmate::assertNumeric(centralDerivEps, lower = 0, any.missing = FALSE, len = 2)
 
@@ -2428,6 +2458,7 @@ foceiControl <- function(
     corWarn = corWarn,
     covFull = covFull,
     fast = fast,
+    sensPrune = sensPrune,
     priorMethod = priorMethod,
     fdOutlierZ = as.double(fdOutlierZ),
     # Kept as the CHARACTER name, and read as a string in C++.  Storing the integer code
@@ -2467,6 +2498,7 @@ foceiControl <- function(
     foceType = foceType,
     cholSEtol = as.double(cholSEtol),
     foceEbeTol = as.double(foceEbeTol),
+    etaPolish = etaPolish,
     hessEps = as.double(hessEps),
     hessEpsLlik = as.double(hessEpsLlik),
     optimHessType = optimHessType,
