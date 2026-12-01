@@ -24,11 +24,15 @@ test_that("a bounded transform leaves gradient rows of parHistData alone", {
   )
   .tr <- list(list(name = "twt", internalName = "rxBoundedTr.twt", type = "logit", lower = 0, upper = 10))
   .bt <- .backTransformParHist(.ph, .tr)
-  # Back-Transformed rows already are; only the Unscaled ones change
-  expect_identical(.bt$twt, c(0, 0.5, 5, 0))
-  # without Unscaled rows, the Scaled rows hold the internal values
-  expect_identical(.backTransformParHist(.ph[-3, ], .tr)$twt, c(0, 10 * plogis(0.5), 0))
+  expect_identical(.bt$twt, c(0, 0.5, 5, 5))
   expect_identical(.thetaZeroGrad(.bt, "twt"), "twt")
+  # Back-Transformed rows come from the Unscaled value whatever the print did
+  .ph$rxBoundedTr.twt[4] <- 5
+  expect_identical(.backTransformParHist(.ph, .tr)$twt, c(0, 0.5, 5, 5))
+  .tr1 <- list(list(name = "twt", internalName = "rxBoundedTr.twt", type = "upper_exp", lower = -Inf, upper = 10))
+  expect_identical(.backTransformParHist(.ph, .tr1)$twt, c(0, 0.5, 9, 9))
+  # without Unscaled rows (saem), the Scaled rows hold the internal values
+  expect_identical(.backTransformParHist(.ph[1:2, ], .tr)$twt, c(0, 10 * plogis(0.5)))
 })
 
 test_that("zeroGradWarn turns the check off", {
@@ -77,6 +81,13 @@ test_that("a theta the data never reaches is reported in runInfo (#1505)", {
   # a bounded theta (transformed for nlm) keeps its zero gradient
   .fit <- suppressMessages(
     nlmixr2(.mod |> ini(twt = c(0, 0.1, 10)), theo_sd, "nlm", nlmControl(print = 0, covMethod = ""))
+  )
+  expect_true(any(.fit$runInfo == "zero final gradient: \"twt\""))
+  .last <- .fit$parHistData[.fit$parHistData$iter == max(.fit$parHistData$iter), ]
+  expect_equal(.last$twt[.last$type %in% c("Unscaled", "Back-Transformed")], rep(.fit$theta[["twt"]], 2))
+  # a one-sided bound, which the iteration print does not back-transform
+  .fit <- suppressMessages(
+    nlmixr2(.mod |> ini(twt = c(-Inf, 0.1, 10)), theo_sd, "nlm", nlmControl(print = 0, covMethod = ""))
   )
   expect_true(any(.fit$runInfo == "zero final gradient: \"twt\""))
   .last <- .fit$parHistData[.fit$parHistData$iter == max(.fit$parHistData$iter), ]

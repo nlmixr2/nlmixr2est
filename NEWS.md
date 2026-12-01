@@ -336,8 +336,9 @@
   gradient-based nlm-family control turns it off (#1505).
 
 - `$parHistData` of a fit with bounded-transformed thetas no longer
-  back-transforms its gradient rows or back-transforms its `Back-Transformed`
-  rows a second time (#1505).
+  back-transforms its gradient rows, and its `Back-Transformed` rows now
+  hold the natural-scale value for every bound type (two-sided bounds were
+  back-transformed twice, one-sided ones not at all) (#1505).
 
 - After the covariance step, a fit warns (in `$runInfo`) about pairs of
   estimates correlated at `|r| >= 0.95`, e.g. `highly correlated estimates:

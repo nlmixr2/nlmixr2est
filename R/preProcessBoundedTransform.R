@@ -444,7 +444,7 @@
 #'   Transformed columns use the internal name (e.g., \code{rxBoundedTr.td1}).
 #' @param transforms list of transform specifications
 #' @return modified data.frame with back-transformed values and original names;
-#'   only the rows holding internal values are transformed
+#'   gradient and scaled rows stay internal
 #' @author Hajar Besbassi
 #' @noRd
 .backTransformParHist <- function(parHist, transforms) {
@@ -452,19 +452,27 @@
     return(parHist)
   }
   # the internal values sit in the Unscaled rows (Scaled when none were kept);
-  # Back-Transformed rows are already back-transformed and gradients stay internal
-  .rows <- if ("type" %in% names(parHist)) {
+  # Back-Transformed rows take the same iteration's value, since the C++ print
+  # back-transform covers only some bound types
+  .rows <- rep(TRUE, nrow(parHist))
+  .back <- integer(0)
+  .src <- integer(0)
+  if ("type" %in% names(parHist)) {
     .type <- as.character(parHist$type)
-    .type == if (any(.type == "Unscaled")) "Unscaled" else "Scaled"
-  } else {
-    rep(TRUE, nrow(parHist))
+    .rows <- .type == if (any(.type == "Unscaled")) "Unscaled" else "Scaled"
+    .back <- which(.type == "Back-Transformed")
+    .src <- match(parHist$iter[.back], parHist$iter[.rows])
+    .back <- .back[!is.na(.src)]
+    .src <- which(.rows)[.src[!is.na(.src)]]
   }
   for (.tr in transforms) {
     .col <- .tr$internalName
     if (!.col %in% names(parHist)) {
       next
     }
-    parHist[[.col]][.rows] <- .boundedTransformBack(.tr, parHist[[.col]][.rows])
+    .nat <- .boundedTransformBack(.tr, parHist[[.col]])
+    parHist[[.col]][.back] <- .nat[.src]
+    parHist[[.col]][.rows] <- .nat[.rows]
     # Rename the column to the original parameter name
     names(parHist)[names(parHist) == .col] <- .tr$name
   }
