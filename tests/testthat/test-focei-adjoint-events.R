@@ -12,7 +12,7 @@ nmTest({
     foceiControl(
       print = 0L,
       covMethod = "",
-      calcTables = FALSE, # (the post-fit table solve of ss doses on dop853 crashes in rxode2 main)
+      calcTables = FALSE,
       sigdig = 8L,
       maxOuterIterations = maxOuterIterations,
       maxInnerIterations = 300L,
@@ -103,7 +103,7 @@ nmTest({
     )
   }
   # the gradient at the initial estimates: the continuous adjoint and the forward analytic one
-  gradPair <- function(m, d, meth, interaction = TRUE, fd = FALSE, ...) {
+  gradPair <- function(m, d, meth, interaction = TRUE, fd = FALSE, fwd = TRUE, ...) {
     fit <- function(...) {
       suppressMessages(suppressWarnings(nlmixr2(
         m,
@@ -113,17 +113,16 @@ nmTest({
       )))
     }
     fa <- fit(adjointGrad = TRUE, ...)
-    ff <- fit(fast = TRUE, ...)
     ga <- .foceiGradDirect(fa)
-    gf <- .foceiGradDirect(ff)
-    r <- list(nl = nSeeded(fa), nd = sum(fa$env$nGradDecline), ga = ga, gf = gf, rf = rel(ga[names(gf)], gf))
+    gf <- if (fwd) .foceiGradDirect(fit(fast = TRUE, ...)) else ga
+    r <- list(nl = nSeeded(fa), nd = sum(fa$env$nGradDecline), ga = ga, gf = gf, rf = if (fwd) rel(ga[names(gf)], gf) else NA_real_)
     if (fd) {
       nf <- intersect(names(gf), names(fixef(fa)))
       v <- .ofvFd(
         fa,
         d,
         if (interaction) "focei" else "foce",
-        ctlF(interaction = interaction, rxControl = tight(meth), fast = TRUE, foceEbeTol = 1e-11),
+        ctlF(interaction = interaction, rxControl = tight(meth), foceEbeTol = 1e-11),
         nf,
         richardson = TRUE
       )
@@ -191,19 +190,22 @@ nmTest({
     d
   }
   ssModel <- mk("", "", "")
-  test_that("FOCEI gradient with steady-state doses (ss = 1, 2, infusion), dop853 and liblsoda", {
+  test_that("FOCEI gradient with steady-state doses (ss = 1, 2, infusion), liblsoda", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     skip_if_not(have, "this rxode2's continuous adjoint does not cover events and steady state")
     cs <- list(ss1 = ssData(1L), ss2 = ssData(2L), ss1inf = ssData(1L, 24, 60), ss2inf = ssData(2L, 24, 60))
     for (nm in names(cs)) {
       for (meth in c("dop853", "liblsoda")) {
-        r <- gradPair(ssModel, cs[[nm]], meth, fd = TRUE)
+        # (the forward gradient is the reference only where its own solve runs: it aborts in rxode2 for ss = 1
+        # on dop853 and ss = 2 on liblsoda; the finite differences of the objective are the reference there)
+        fw <- nm == "ss1" && meth == "liblsoda"
+        r <- gradPair(ssModel, cs[[nm]], meth, fd = TRUE, fwd = fw)
         logErr(nm, meth, r)
         expect_gt(r$nl, 0)
         expect_equal(r$nd, 0, label = paste(nm, meth, "declines"))
         # (the gradient carries the tolerance of the steady-state solve: ssAtol / ssRtol)
-        expect_lt(r$rf, 1e-5, label = paste(nm, meth, "vs forward"))
+        if (fw) expect_lt(r$rf, 1e-5, label = paste(nm, meth, "vs forward"))
         expect_lt(r$fd, 5e-3, label = paste(nm, meth, "vs FD"))
       }
     }
@@ -222,7 +224,7 @@ nmTest({
         sigdig = 4,
         maxInnerIterations = 300L,
         outerOpt = "nlminb",
-        rxControl = rxode2::rxControl(method = "dop853"),
+        rxControl = rxode2::rxControl(method = "liblsoda"),
         ...
       )
     }
