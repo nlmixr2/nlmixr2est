@@ -419,6 +419,19 @@ bool tablePoolHasRxWalk_() {
     nmDfKeepCols != NULL && nmDfLevels != NULL && nmSetIndNewind != NULL;
 }
 
+static void tablePoolCheckArgs(int slot, int nsub, NumericMatrix &parMat, IntegerVector &parIdx,
+                               IntegerVector &lhsIdx, IntegerVector &sensIdx,
+                               IntegerVector &stateIdx, bool rxWalk) {
+  if (parMat.nrow() != 1 && parMat.nrow() != nsub) {
+    stop("table pool parameters have %d rows for %d subjects", parMat.nrow(), nsub);
+  }
+  if (parMat.ncol() != parIdx.size()) stop("table pool parameter names do not match");
+  tablePoolCheckIdx(stateIdx, odeSwapNeq(slot), "state");
+  tablePoolCheckIdx(lhsIdx, odeSwapNlhs(slot), "lhs");
+  tablePoolCheckIdx(sensIdx, odeSwapNlhs(slot), "lhs");
+  if (rxWalk && !tablePoolHasRxWalk_()) stop("this rxode2 has no output-record walk");
+}
+
 // Solve every subject as table model `which` (0 inner, 1 predOnly) and read
 // the requested columns.
 //
@@ -448,15 +461,8 @@ List tablePoolSolve_(int which, NumericMatrix parMat, IntegerVector parIdx,
   // each solve is judged on its own failures, as each rxSolve() is
   resetOpBadSolve(op);
   int nsub = (int)getRxNsub(rx);
-  if (parMat.nrow() != 1 && parMat.nrow() != nsub) {
-    stop("table pool parameters have %d rows for %d subjects", parMat.nrow(), nsub);
-  }
-  if (parMat.ncol() != parIdx.size()) stop("table pool parameter names do not match");
-  tablePoolCheckIdx(stateIdx, odeSwapNeq(slot), "state");
-  tablePoolCheckIdx(lhsIdx, odeSwapNlhs(slot), "lhs");
-  tablePoolCheckIdx(sensIdx, odeSwapNlhs(slot), "lhs");
   bool rxWalk = doDose != NA_INTEGER;
-  if (rxWalk && !tablePoolHasRxWalk_()) stop("this rxode2 has no output-record walk");
+  tablePoolCheckArgs(slot, nsub, parMat, parIdx, lhsIdx, sensIdx, stateIdx, rxWalk);
   std::vector<int> start = rxWalk ? std::vector<int>((size_t)nsub + 1, 0) : tablePoolRowStarts(rx, nsub);
   int nr = start[(size_t)nsub];
   IntegerVector id(nr), rec(nr), evid(nr);
