@@ -100,3 +100,26 @@ test_that("a moderate covariance penalty trades off against the likelihood", {
     if (.cfg$est == "emvi") expect_lt(abs(.c1 - .cf), 0.01, label = .nm)
   }
 })
+
+test_that("a covariance penalty leaves held and fixed covariances alone", {
+  skip_on_cran()
+  .pen <- list(nlmixr2LikPenaltySpec(.likPenOffPtr(), par = c(1e4, -0.1, 2, 1), name = "omegaOff"))
+  .fixed <- .likPenOmegaBlock |> ini(eta.ka + eta.cl ~ fix(0.6, 0.1, 0.3))
+  for (.nm in names(.likPenOffCfg)) {
+    .cfg <- .likPenOffCfg[[.nm]]
+    # correlations held at zero for the whole run (an absolute iteration count)
+    .held <- .cfg
+    .held$control$perNoCor <- 1e6
+    .f1 <- .likPenOffFit(.held, likPenalty = .pen)
+    expect_equal(.f1$omega["eta.cl", "eta.ka"], 0, label = .nm)
+    expect_equal(colnames(.f1$omega), c("eta.ka", "eta.cl", "eta.v"), label = .nm)
+    .f2 <- suppressWarnings(nlmixr2(
+      .fixed,
+      nlmixr2data::theo_sd,
+      est = .cfg$est,
+      control = .cfg$control,
+      likPenalty = .pen
+    ))
+    expect_equal(.f2$omega["eta.cl", "eta.ka"], 0.1, label = .nm)
+  }
+})
