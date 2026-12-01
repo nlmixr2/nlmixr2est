@@ -3139,6 +3139,17 @@ public:
       IntegerVector eo = as<IntegerVector>(x["penEtaOrd"]);
       _penEtaOrd.assign(eo.begin(), eo.end());
     }
+    _penOmOrd.clear(); _penOmOff.clear(); _penOmKind.clear();
+    if (x.containsElementNamed("penOmOrd") && x.containsElementNamed("penOmOff") &&
+        x.containsElementNamed("penOmKind")) {
+      IntegerVector oo = as<IntegerVector>(x["penOmOrd"]), of = as<IntegerVector>(x["penOmOff"]),
+        ok = as<IntegerVector>(x["penOmKind"]);
+      if (oo.size() == of.size() && oo.size() == ok.size()) {
+        _penOmOrd.assign(oo.begin(), oo.end());
+        _penOmOff.assign(of.begin(), of.end());
+        _penOmKind.assign(ok.begin(), ok.end());
+      }
+    }
     if (x.containsElementNamed("penMap") && x.containsElementNamed("penTheta0")) {
       IntegerVector pm = as<IntegerVector>(x["penMap"]);
       NumericVector pt = as<NumericVector>(x["penTheta0"]);
@@ -5943,6 +5954,10 @@ private:
   // natural ui thetas the callbacks see, and the active phi1 MCMC block
   std::vector<int> _penMap;
   std::vector<int> _penEtaOrd;
+  // omega penalty map of an IOV rewrite (.saemLikPenaltyOmegaMap()): per ini()
+  // eta, its phi1 slot, a second slot of its collapsed group, and the kind
+  // (0 G[o,o]; 1 between-subject G[o,f]; 2 occasion G[o,o] - G[o,f])
+  std::vector<int> _penOmOrd, _penOmOff, _penOmKind;
   std::vector<double> _penTheta;
   const mcmcphi *_penMphi1 = NULL;
 
@@ -6511,6 +6526,7 @@ private:
   // Omega (phi1 order) as the ABI sees it: ini() eta order, neta x neta.
   // Returns neta (0 without etas).
   int penOmegaFrom(const mat &G, std::vector<double> &om) {
+    if (!_penOmKind.empty()) return penOmegaFromMap(G, om);
     const bool reord = !_penEtaOrd.empty();
     const int ne = reord ? (int)_penEtaOrd.size() : (int)G.n_rows;
     om.assign((size_t)ne * (size_t)ne, 0.0);
@@ -6520,6 +6536,30 @@ private:
       for (int l = 0; l < ne; ++l) {
         int r = reord ? _penEtaOrd[(size_t)l] : l;
         if (r >= 0 && r < (int)G.n_cols) om[(size_t)k + (size_t)l * ne] = G(q, r);
+      }
+    }
+    return ne;
+  }
+  int penOmegaFromMap(const mat &G, std::vector<double> &om) {
+    const int ne = (int)_penOmKind.size();
+    const int ng = (int)G.n_rows;
+    om.assign((size_t)ne * (size_t)ne, 0.0);
+    auto ok = [&](int q) { return q >= 0 && q < ng; };
+    for (int k = 0; k < ne; ++k) {
+      const int a = _penOmOrd[(size_t)k], kk = _penOmKind[(size_t)k];
+      if (!ok(a)) continue;
+      for (int l = 0; l < ne; ++l) {
+        const int b = _penOmOrd[(size_t)l];
+        if (!ok(b)) continue;
+        double v = 0.0;
+        if (k == l) {
+          const int f = _penOmOff[(size_t)k];
+          if (kk == 0) v = G(a, a);
+          else if (ok(f)) v = kk == 1 ? G(a, f) : G(a, a) - G(a, f);
+        } else if (kk != 2 && _penOmKind[(size_t)l] != 2) {
+          v = G(a, b);
+        }
+        om[(size_t)k + (size_t)l * ne] = v;
       }
     }
     return ne;
@@ -6557,7 +6597,7 @@ private:
   }
 
   // Free entries outside the pooled groups, one parameter each
-  void penOmOwnCells(unsigned int n, bool corr, penOmegaCells &cells) {
+  void penOmOwnCells(unsigned int n, bool corr, penOmegaCells &cells, std::vector<char> &nonneg) {
     for (unsigned int j = 0; j < n; ++j) {
       for (unsigned int i = j; i < n; ++i) {
         if (i != j && (!corr || covstruct1(i, j) == 0)) continue;
@@ -6566,13 +6606,15 @@ private:
         // a zero moment carries no information: log(v) alone has no minimum
         if (_penMoment(i) <= 0.0 || _penMoment(j) <= 0.0) continue;
         cells.push_back({std::make_pair((arma::uword)i, (arma::uword)j)});
+        nonneg.push_back(0);
       }
     }
   }
 
   // A pooled group's diagonal (and, in the collapsed form, its off-diagonal)
   // as one tied parameter; its moment counts the subject-occasions present
-  void penOmPoolGroup(const mat &G0, bool corr, const uvec &ix, penOmegaCells &cells, vec &wDiag) {
+  void penOmPoolGroup(const mat &G0, bool corr, const uvec &ix, penOmegaCells &cells,
+                      std::vector<char> &nonneg, vec &wDiag) {
     const unsigned int n = G0.n_rows;
     std::vector<std::pair<arma::uword, arma::uword> > dg, off;
     bool fixedG = false, offOk = corr, dOnly = true;
@@ -6587,21 +6629,24 @@ private:
     }
     // no moment: nothing to estimate
     if (all(_penMoment(ix) <= 0.0)) return;
-    if (offOk) cells.push_back(off);
+    // collapsed form: the off-diagonal is the between-subject variance
+    if (offOk) { cells.push_back(off); nonneg.push_back(1); }
     if (fixedG) return;
     vec cnt(ix.n_elem);
     for (unsigned int a = 0; a < ix.n_elem; ++a) cnt(a) = poolPresentCount(ix(a), ix(a));
     // no occasion present anywhere: nothing to estimate
     if (dOnly && accu(cnt) <= 0.0) return;
     cells.push_back(dg);
+    nonneg.push_back(0);
     if (!dOnly) return;
     for (unsigned int a = 0; a < ix.n_elem; ++a) wDiag(ix(a)) = cnt(a);
   }
-  void penOmPoolCells(const mat &G0, bool corr, penOmegaCells &cells, vec &wDiag) {
+  void penOmPoolCells(const mat &G0, bool corr, penOmegaCells &cells, std::vector<char> &nonneg,
+                      vec &wDiag) {
     if (omegaPool.n_elem != G0.n_rows || G0.n_rows == 0) return;
     for (unsigned int g = 1; g <= omegaPool.max(); ++g) {
       uvec ix = find(omegaPool == g);
-      if (ix.n_elem >= 2) penOmPoolGroup(G0, corr, ix, cells, wDiag);
+      if (ix.n_elem >= 2) penOmPoolGroup(G0, corr, ix, cells, nonneg, wDiag);
     }
   }
 
@@ -6632,11 +6677,12 @@ private:
       }
     }
     penOmegaCells cells;
-    penOmOwnCells(n, corr, cells);
-    penOmPoolCells(G0, corr, cells, wDiag);
+    std::vector<char> nonneg;
+    penOmOwnCells(n, corr, cells, nonneg);
+    penOmPoolCells(G0, corr, cells, nonneg, wDiag);
     if (penOmegaMstepCore(G0, G1, cells, (double)N,
                           [this](const mat &G) { return penPopAtOmega(G); }, wDiag,
-                          &Gamma2_phi1)) G1 = G0;
+                          &Gamma2_phi1, nonneg)) G1 = G0;
   }
 
   // Penalized M-step for one block: the update b0 (closed form, plus any

@@ -16,13 +16,14 @@ typedef std::vector<std::vector<std::pair<arma::uword, arma::uword> > > penOmega
 // starting from G0's values; every other entry stays at its (constrained:
 // masked or fixed) G0 value.  wDiag(c) >= 0 gives a diagonal-only column c its
 // own moment count in place of nsub (< 0 keeps nsub); Gstart, when given, is a second start
-// (the better end point wins).  Damped Newton with an FD Hessian, G kept
-// positive definite.  Returns false (G0 untouched) when the penalty does not
-// depend on the free parameters or no step was taken.
+// (the better end point wins); nonneg[a] keeps parameter a >= 0.  Damped Newton
+// with an FD Hessian, G kept positive definite.  Returns false (G0 untouched)
+// when the penalty does not depend on the free parameters or no step was taken.
 template <class Pen>
 static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaCells &cells,
                               double nsub, Pen pen, const arma::vec &wDiag = arma::vec(),
-                              const arma::mat *Gstart = NULL) {
+                              const arma::mat *Gstart = NULL,
+                              const std::vector<char> &nonneg = std::vector<char>()) {
   const arma::uword nf = cells.size();
   if (nf == 0 || G0.n_elem == 0 || S.n_rows != G0.n_rows) return false;
   const bool useW = wDiag.n_elem == G0.n_rows;
@@ -35,6 +36,9 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
     return G;
   };
   auto obj = [&](const arma::vec &x) {
+    for (arma::uword a = 0; a < nonneg.size() && a < nf; ++a) {
+      if (nonneg[a] && x(a) < 0.0) return R_PosInf;
+    }
     arma::mat G = build(x), L;
     if (!arma::chol(L, G)) return R_PosInf;
     arma::mat Gi = arma::inv_sympd(G);
