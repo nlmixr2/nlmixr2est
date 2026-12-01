@@ -454,6 +454,18 @@
 
 ## Bug fixes
 
+- The forward-sensitivity `fast = TRUE` gradient of `ll()` endpoints now includes
+  the eta-stationarity term `2 s' dEta/dX` for the theta and omega rows.  The
+  inner `n1qn1` solve stops at `epsilon` (1e-3), so `s` is not exactly zero and
+  the gradient used to carry that tolerance (about 2e-3 on mu-referenced thetas).
+  The term is left out for the `est = "vae"` gradient, whose encoder etas are
+  not inner modes.
+- A posthoc (`maxOuterIterations = 0`) `foceiControl(fast = TRUE)` fit no longer
+  spends the per-subject eta nudge in its diagnostic gradient pass, so its
+  objective and etas match `fast = FALSE` when a subject's first inner solve
+  stops in a spurious basin.
+  It also no longer leaves that pass's eta reset statistics behind with more
+  than one thread, which moved a multi-subject fit's etas.
 - The analytic `fast` outer gradient of a `linCmt()` model with a time-varying
   covariate on a `linCmt()` parameter without an eta now comes from rxode2lincmt's
   direction carry (`linCmtB()` `which1 = -30` to `-34`, driven over the outer directions).
