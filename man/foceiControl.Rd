@@ -445,18 +445,24 @@ the outer optimizer defaults to \code{"trust"} for FOCEi and
 \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 \code{foceif}) default this to \code{TRUE}.}
 
-\item{adjointGrad}{When \code{TRUE}, ask for the adjoint gradient of the ODE
-solve for the structural thetas.  The fit solves with the method it was given
-(\code{rxControl(method=)}, unchanged, no reversible variant is substituted) and
-rxode2's continuous adjoint reverses that solve, so the gradient is that of the
-true objective to the solve's tolerance, as with forward sensitivities.  This
-build carries the options and the route selection only: with \code{TRUE} the fit
-says once why no adjoint route runs (an rxode2 without the seeded adjoint, or no
-route in this build) and keeps the gradient it would use with \code{FALSE}, on
-the method given.  Default \code{FALSE}.}
+\item{adjointGrad}{When \code{TRUE}, the structural thetas that are not mu-referenced
+are differentiated by the continuous adjoint of the ODE solve instead of by their own
+sensitivity equations.  The fit solves with the method it was given
+(\code{rxControl(method=)}, unchanged; no reversible variant is substituted) and
+rxode2 reverses that solve, so the gradient is that of the true objective to the
+solve's tolerance, as with forward sensitivities.  The route this build has is the
+first-order one (\code{adjointOrder = 1L}) for FOCEI; \code{adjointGrad = TRUE}
+implies \code{fast = TRUE} and an \code{outerOpt} default of \code{"nlminb"}.  Any
+other request (an rxode2 without the continuous adjoint or its companions,
+\code{adjointOrder = 2L}, FOCE, AGQ, an \code{ll()} endpoint, a model the adjoint
+declines such as \code{delay()}, \code{mtime()}, \code{linCmt()}, steady-state doses,
+an eta in a dosing modifier or an initial condition, ...) says once why and keeps the
+gradient \code{adjointGrad = FALSE} takes, on the method given.  Default \code{FALSE}.}
 
 \item{adjointOrder}{Route of the \code{adjointGrad} gradient: \code{1L}
-(default) the first-order route, \code{2L} the second-order route.
+(default) the first-order route, which integrates only the first-order eta sensitivities
+and gets their second-order terms from backward pair quadratures of one forward solve.
+\code{2L} (the second-order route) is accepted and declines in this build.
 Ignored while \code{adjointGrad = FALSE}.}
 
 \item{adjointBackward}{How the continuous adjoint reverses the solve:

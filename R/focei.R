@@ -2849,6 +2849,13 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @noRd
 .foceiDowngradeFast <- function(control) {
   control$fast <- FALSE
+  # adjointGrad needs fast: said once, and off (it implies fast when the control is rebuilt)
+  if (isTRUE(control$adjointGrad)) {
+    .d <- .foceiAdjointDecline(control$rxControl, control$adjointOrder)
+    .minfo(sprintf("adjointGrad: %s; keeping the gradient adjointGrad = FALSE takes, on '%s'",
+      if (is.null(.d$why)) "the analytic 'fast' gradient does not apply to this fit" else .d$why, .d$method))
+    control$adjointGrad <- FALSE
+  }
   if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
     control$rel.tol <- 10^(-control$sigdig)
   }
@@ -4049,6 +4056,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## there are nodes, not how many -- so nAGQ=2 and nAGQ=3 share one build.
   .agqNodes <- as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) > 1L
   .fast <- isTRUE(rxode2::rxGetControl(.ui, "fast", FALSE))
+  .adjointGrad <- isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))
   .foceType <- rxode2::rxGetControl(.ui, "foceType", 0L)
   ## The augmented outer model (foceiModelList$outer) also depends on which covariates
   ## are subject-constant (analytic covariate-coefficient reuse scales those out of the
@@ -4094,7 +4102,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## optimized in a single rxOptExpr() pass (unreleased dev bundles used 4-8).
   ## Version 10: innerOeta is stored unoptimized (#1321).
   ## Version 11: delay() duration parameters are finite-differenced (#1300).
-  .cacheFormat <- 11L
+  ## Version 12: an adjoint fit's outer model carries its adjoint layout (#1496).
+  .cacheFormat <- 12L
   .conditional <- rxode2::rxGetControl(.ui, "innerHessian", "focei") == "conditional" ||
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(
@@ -4116,6 +4125,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .sensMethod,
     .rxMethod,
     .fast,
+    .adjointGrad,
+    # the data facts and the routing inputs the adjoint build decides on
+    if (.adjointGrad) paste(unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)), collapse = ","),
+    if (.adjointGrad) .foceiAdjointKey(.ui),
     .foceType,
     .agqNodes,
     .constCovs,
@@ -4220,6 +4233,11 @@ rxUiGet.foceiModel <- function(x, ...) {
   }
   nlmixr2global$carryCapWarnings <- NULL
   on.exit(nlmixr2global$carryCapWarnings <- NULL, add = TRUE)
+  # a build error that can be transient (.foceiBuildErrNote()) keeps this bundle off the
+  # disk: the next fit of the model builds again rather than reading a declined route
+  .errOld <- nlmixr2global$foceiBuildErr
+  nlmixr2global$foceiBuildErr <- FALSE
+  on.exit(nlmixr2global$foceiBuildErr <- isTRUE(.errOld) || isTRUE(nlmixr2global$foceiBuildErr), add = TRUE)
   .ui <- x[[1]]
   .iniDf <- get("iniDf", .ui)
   .ret <- if (all(is.na(.iniDf$neta1))) {
@@ -4230,9 +4248,11 @@ rxUiGet.foceiModel <- function(x, ...) {
     rxUiGet.foce(x, ...)
   }
   attr(.ret, "carryCapWarnings") <- nlmixr2global$carryCapWarnings
-  .store <- .ret
-  .store[] <- lapply(.store, .foceiModelCacheDeflate)
-  saveRDS(.store, .cacheFile)
+  if (!isTRUE(nlmixr2global$foceiBuildErr)) {
+    .store <- .ret
+    .store[] <- lapply(.store, .foceiModelCacheDeflate)
+    saveRDS(.store, .cacheFile)
+  }
   .ret
 }
 # attr(rxUiGet.foceiModel, "desc") <- "Get focei model object"
@@ -5634,6 +5654,31 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   invisible(TRUE)
 }
 
+# adjoint kernels already built this session (.foceiAdjointKernelsOn)
+.foceiAdjKernelCache <- new.env(parent = emptyenv())
+
+#' Register an adjoint fit's plain (hoisted) kernels (#1496)
+#'
+#' The first-order route's companions as plain kernels, which rxode2's rk4s uses instead of
+#' their compiled dydt: the VJP-only one, the x-only pair one and the output block of the
+#' full companion.
+#' @param .ret fit environment
+#' @return a function that unregisters them, or NULL
+#' @noRd
+.foceiAdjointKernelsOn <- function(.ret) {
+  .out <- tryCatch(.ret$model$outer, error = function(e) NULL)
+  .adj <- tryCatch(.ret$model$outerMeta$adj, error = function(e) NULL)
+  if (!isTRUE(.adj$lean)) return(NULL)
+  # the ones the pooled setup built (its companions may read through them)
+  .k <- if (exists(".foceiAdjKernels", envir = .ret, inherits = FALSE)) {
+    get(".foceiAdjKernels", envir = .ret)
+  } else {
+    .foceiAdjointKernelsBuild(list(augMod = .out, adj = .adj))
+  }
+  if (!length(.k)) return(NULL)
+  tryCatch(get(".rxAdjointRegister", asNamespace("rxode2"))(kernels = .k), error = function(e) NULL)
+}
+
 #' Internal focei fit function in R
 #'
 #' @param .ret Internal focei environment
@@ -5708,6 +5753,17 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .gpSetup <- tryCatch(.foceiGradPooledSetup(.ret$ui, .ret), error = function(e) NULL)
     if (!is.null(.gpSetup)) assign(".foceiGradPooledSetup", .gpSetup, envir = .ret)
   }
+  # a first-order adjoint fit (#1496): its companions as plain kernels
+  .kOff <- .foceiAdjointKernelsOn(.ret)
+  if (!is.null(.kOff)) {
+    on.exit(.kOff(), add = TRUE)
+  } else if (isTRUE(.ret$.foceiGradPooledSetup$adjKernTrans)) {
+    # the setup reads companions through kernels that did not register: compile them
+    .gpSetup <- tryCatch(.foceiGradPooledSetup(.ret$ui, .ret, kernels = FALSE), error = function(e) NULL)
+    if (is.null(.gpSetup)) rm(".foceiGradPooledSetup", envir = .ret) else assign(".foceiGradPooledSetup", .gpSetup, envir = .ret)
+  }
+  # a fit whose setup is not adjoint runs the forward gradient on the user's method (#1496)
+  .foceiAdjointUnswitch(.ret)
   if (getOption("nlmixr2.retryFocei", TRUE)) {
     while (this.env$err %in% c("theta reset", "theta freeze")) {
       nResets <- nResets + 1L
@@ -6379,8 +6435,12 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       }
     }
   })
-  # adjointGrad = TRUE: no adjoint route is built yet, so say why once and keep the plain gradient
-  .foceiAdjointDeclineNote(ui)
+  # adjointGrad = TRUE: what the control and the data say about the adjoint route, before the
+  # model is built; the reasons known from the control alone are said now, once
+  if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
+    rxode2::rxAssignControlValue(ui, "adjointDataFacts", .foceiAdjointFacts(ui, env$data))
+    .foceiAdjointDeclineNote(ui)
+  }
   # linCmt() sensitivity carry (3b): the carry recurrence steps once per
   # dose/observation row and does not model the steady-state fixed-point
   # reset, and likInner0's lhs walk skips evid=2 rows (unlike the solve),
@@ -6506,6 +6566,12 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # following fit or estimation method.
   .foceiSeed <- rxode2::rxGetControl(ui, "seed", 42L)
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
+  # adjoint fits: rxode2's continuous adjoint reverses the user's own method (no reversible
+  # variant is substituted); the switch is local to this fit
+  if (is.environment(.env) && !is.null(.env$model$outerMeta$adj)) {
+    .foceiAdjointEngine(.control$adjointBackward)
+    on.exit(.nmRxCall(".rxContAdj", 0L), add = TRUE)
+  }
   .ret0 <- rxode2::rxWithSeed(.foceiSeed, rxseed = .foceiSeed, {
     .fit0 <- if (getOption("nlmixr2.retryFocei", TRUE)) {
       try(.foceiFitInternal(.env))

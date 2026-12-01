@@ -56,6 +56,21 @@
   gradient `FALSE` takes.  The pointer slots of rxode2's table are matched by
   name (the slot number is only the expected position), so the merge order of
   the rxode2 changes does not matter and an rxode2 without them is unaffected.
+
+- `foceiControl(adjointGrad = TRUE)` runs the first-order route for FOCEI: only the
+  first-order eta sensitivities are integrated, every structural theta that is not
+  mu-referenced (covariate coefficients included) is swept by rxode2's continuous adjoint on
+  the method the fit was given, and the second-order terms of the inner Hessian and the
+  log-determinant come from backward pair quadratures of the same forward solve (rxode2's
+  VJP companion, K-set passes and hoisted kernels).  The gradient is that of the true
+  objective to the solve's tolerance.  It implies `fast = TRUE` and defaults `outerOpt` to
+  `"nlminb"`.  An rxode2 without the continuous adjoint or its companions, FOCE, AGQ, `ll()`
+  endpoints, `adjointOrder = 2L` and the models the adjoint declines (steady state, an eta
+  in a dosing modifier or an initial condition, `delay()`, `mtime()`, `linCmt()`) decline
+  with one message and keep the gradient `adjointGrad = FALSE` takes.  The inner eta
+  statistics are formed after each inner search, so the objective no longer depends on the
+  thread count.
+
 - `est = "its"` (`itsControl()`) adds the iterative two-stage method: each
   iteration takes every subject's MAP etas and conditional covariance from
   the FOCEi inner problem, then updates the mu-referenced thetas and Omega in

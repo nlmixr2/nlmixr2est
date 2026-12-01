@@ -92,8 +92,10 @@ struct FoceiEtaBlock {
   mat H, Ht;
   vec innerScore;
 };
-static void foceiEtaBlock(const arma::mat& a, const arma::cube& A,
-                          const arma::mat& aR, const arma::cube& AR,
+// A / AR NULL: the first-order block (no second-order output terms: the first-order
+// route's H = Oi + H1 + C and the exact Ht), with no nobs x neta x neta zero cubes
+static void foceiEtaBlock(const arma::mat& a, const arma::cube* A,
+                          const arma::mat& aR, const arma::cube* AR,
                           const arma::ivec& censv, const arma::vec& limv, int censOpt,
                           const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
                           const arma::vec& ehat, const arma::mat& Oi, int neta, bool innerScore_,
@@ -112,16 +114,25 @@ static void foceiEtaBlock(const arma::mat& a, const arma::cube& A,
   const vec &dff = b.dff, &dfr = b.dfr, &drr = b.drr;
   // exact inner Hessian H (eta x eta) and determinant Ht
   b.H = Oi; b.Ht = Oi;
+  // first-order block: the second-order terms are exact zeros (adding them changes no bit);
+  // symmetric, so the upper triangle is mirrored
+  const bool sym = A == nullptr || AR == nullptr;
   for (int l = 0; l < neta; l++)
-    for (int m = 0; m < neta; m++) {
+    for (int m = sym ? l : 0; m < neta; m++) {
       double sh = 0.0, sht = 0.0;
       for (int o = 0; o < nobs; o++) {
-        sh += rff[o] * a(o, l) * a(o, m) + rfR[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-          rRR[o] * aR(o, l) * aR(o, m) + rf[o] * A(o, l, m) + rR[o] * AR(o, l, m);
+        if (sym) {
+          sh += rff[o] * a(o, l) * a(o, m) + rfR[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
+            rRR[o] * aR(o, l) * aR(o, m);
+        } else {
+          sh += rff[o] * a(o, l) * a(o, m) + rfR[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
+            rRR[o] * aR(o, l) * aR(o, m) + rf[o] * (*A)(o, l, m) + rR[o] * (*AR)(o, l, m);
+        }
         sht += dff[o] * a(o, l) * a(o, m) + dfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
           drr[o] * aR(o, l) * aR(o, m);
       }
       b.H(l, m) += sh; b.Ht(l, m) += sht;
+      if (sym && m != l) { b.H(m, l) += sh; b.Ht(m, l) += sht; }
     }
   // Finite inner tolerances leave a nonzero score: carry the ETA response
   // through the likelihood as well as the determinant. At the mode this vanishes.
@@ -166,6 +177,45 @@ static mat foceiDHt(const FoceiEtaBlock &b, const arma::mat& a, const arma::cube
   return D;
 }
 
+// The residual sigma pieces (df/dsigma=0): the eta x sigma block Nsg and dHt/dsigma_k.
+// sigma moves R only: d(dff)/dsig = pffR*Rsig, d(dfr)/dsig = pfRR*Rsig, d(drr)/dsig =
+// pRRR*Rsig; aR moves via RsigDir, a is fixed.
+static void foceiSigBlock(const FoceiEtaBlock &b, const arma::mat& a, const arma::mat& aR,
+                          const arma::mat& Rsig, const arma::cube& RsigDir, const arma::ivec& sigCol,
+                          int neta, int nsg, arma::mat& Nsg, std::vector<arma::mat>& dHtSg) {
+  const int nobs = (int)a.n_rows;
+  const vec &rR = b.rR, &rfR = b.rfR, &rRR = b.rRR, &dfr = b.dfr, &drr = b.drr;
+  const vec &pffR = b.pffR, &pfRR = b.pfRR, &pRRR = b.pRRR;
+  Nsg.zeros(neta, nsg);
+  for (int l = 0; l < neta; l++)
+    for (int k = 0; k < nsg; k++) {
+      int c = sigCol[k] - 1; double s = 0.0;
+      for (int o = 0; o < nobs; o++)
+        s += rfR[o] * a(o, l) * Rsig(o, c) + rRR[o] * aR(o, l) * Rsig(o, c) + rR[o] * RsigDir(o, l, c);
+      Nsg(l, k) = s;
+    }
+  dHtSg.assign(nsg, mat());
+  vec sdff(nobs), sdfr(nobs), sdrr(nobs);
+  for (int k = 0; k < nsg; k++) {
+    int c = sigCol[k] - 1; mat D(neta, neta, fill::zeros);
+    for (int o = 0; o < nobs; o++) {
+      sdff[o] = pffR[o] * Rsig(o, c); sdfr[o] = pfRR[o] * Rsig(o, c); sdrr[o] = pRRR[o] * Rsig(o, c);
+    }
+    for (int l = 0; l < neta; l++)
+      for (int m = 0; m < neta; m++) {
+        double v = 0.0;
+        for (int o = 0; o < nobs; o++) {
+          v += sdff[o] * a(o, l) * a(o, m) +
+            sdfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
+            dfr[o] * (a(o, l) * RsigDir(o, m, c) + RsigDir(o, l, c) * a(o, m)) +
+            sdrr[o] * aR(o, l) * aR(o, m) + drr[o] * (RsigDir(o, l, c) * aR(o, m) + aR(o, l) * RsigDir(o, m, c));
+        }
+        D(l, m) = v;
+      }
+    dHtSg[k] = D;
+  }
+}
+
 // (f,R) FOCEI per-subject outer gradient.
 // The prediction f and the variance R are independent solved quantities: a/A are the
 // prediction sensitivities, aR/AR the variance sensitivities, and a residual sigma is a
@@ -192,9 +242,8 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   const bool hasDv = (dvSens.n_cols == (unsigned) ndir && dvSens.n_rows == (unsigned) nobs);
   // rho partials, determinant coefficients, exact inner Hessian H and determinant Ht
   FoceiEtaBlock b;
-  foceiEtaBlock(a, A, aR, AR, censv, limv, censOpt, fv, yv, Rv, ehat, Oi, neta, innerScore_, b);
+  foceiEtaBlock(a, &A, aR, &AR, censv, limv, censOpt, fv, yv, Rv, ehat, Oi, neta, innerScore_, b);
   const vec &rf = b.rf, &rR = b.rR, &rff = b.rff, &rfR = b.rfR, &rRR = b.rRR;
-  const vec &dfr = b.dfr, &drr = b.drr, &pffR = b.pffR, &pfRR = b.pfRR, &pRRR = b.pRRR;
   const mat &H = b.H, &Ht = b.Ht;
   // N (eta x dir)
   mat N(neta, ndir, fill::zeros);
@@ -210,42 +259,11 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
     }
   }
   mat HiM = inv(H), Hti = inv(Ht);
-  // eta x sigma block (df/dsigma=0)
-  mat Nsg(neta, nsg, fill::zeros);
-  for (int l = 0; l < neta; l++)
-    for (int k = 0; k < nsg; k++) {
-      int c = sigCol[k] - 1; double s = 0.0;
-      for (int o = 0; o < nobs; o++)
-        s += rfR[o] * a(o, l) * Rsig(o, c) + rRR[o] * aR(o, l) * Rsig(o, c) + rR[o] * RsigDir(o, l, c);
-      Nsg(l, k) = s;
-    }
+  mat Nsg; std::vector<mat> dHtSg;
+  foceiSigBlock(b, a, aR, Rsig, RsigDir, sigCol, neta, nsg, Nsg, dHtSg);
   // dHt/d(direction s) for every direction
   std::vector<mat> dHtD(ndir);
   for (int s = 0; s < ndir; s++) dHtD[s] = foceiDHt(b, a, A, aR, AR, neta, s);
-  // dHt/dsigma_k (df/dsigma=0)
-  // sigma moves R only: d(dff)/dsig = pffR*Rsig, d(dfr)/dsig = pfRR*Rsig,
-  // d(drr)/dsig = pRRR*Rsig; aR moves via RsigDir, a is fixed.  As in dHtD these are
-  // indexed (o, k) only, so compute them once per k -- bit-identical, the o sum is untouched.
-  std::vector<mat> dHtSg(nsg);
-  vec sdff(nobs), sdfr(nobs), sdrr(nobs);
-  for (int k = 0; k < nsg; k++) {
-    int c = sigCol[k] - 1; mat D(neta, neta, fill::zeros);
-    for (int o = 0; o < nobs; o++) {
-      sdff[o] = pffR[o] * Rsig(o, c); sdfr[o] = pfRR[o] * Rsig(o, c); sdrr[o] = pRRR[o] * Rsig(o, c);
-    }
-    for (int l = 0; l < neta; l++)
-      for (int m = 0; m < neta; m++) {
-        double v = 0.0;
-        for (int o = 0; o < nobs; o++) {
-          v += sdff[o] * a(o, l) * a(o, m) +
-            sdfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-            dfr[o] * (a(o, l) * RsigDir(o, m, c) + RsigDir(o, l, c) * a(o, m)) +
-            sdrr[o] * aR(o, l) * aR(o, m) + drr[o] * (RsigDir(o, l, c) * aR(o, m) + aR(o, l) * RsigDir(o, m, c));
-        }
-        D(l, m) = v;
-      }
-    dHtSg[k] = D;
-  }
   auto Mcol = [&](int pp) {
     vec r(neta, fill::zeros);
     if (pp < nth) r = N.col(dirTh[pp] - 1);
@@ -279,27 +297,13 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
 }
 
 // Seeds of a structural-theta direction d from the eta block, for the seeded adjoint
-// (#1496): with the determinant weight W = Ht^-1 and the multiplier v,
+// (#1496): with the determinant weight W (symmetric) and the multiplier v,
 //   g_d = sum_o [ca a + caR aR + sum_l (cA A(.,l,.) + cAR AR(.,l,.))](o, d)
-// is d(2 Phi)/dd - v' N_d + sum W % dHt_d, the eta-hat response included, so an adjoint
-// sweep seeded on (f, R, df/deta, dR/deta) gives g_d.  Reads only the eta block (the first
-// neta columns); no DV transform.
-void foceiSeedsFR_(const arma::mat& a, const arma::cube& A,
-                   const arma::mat& aR, const arma::cube& AR,
-                   const arma::ivec& censv, const arma::vec& limv, int censOpt,
-                   const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
-                   const arma::vec& ehat, const arma::mat& Oi, int neta, bool innerScore_,
-                   arma::vec& ca, arma::vec& caR, arma::mat& cA, arma::mat& cAR,
-                   arma::vec* vOut) {
+// is direct*d(2 Phi)/dd - v' N_d + sum W % dHt_d.
+static void foceiSeedsCore(const FoceiEtaBlock &b, const arma::mat& a, const arma::mat& aR,
+                           const arma::mat& W, const arma::vec& v, double direct, int neta,
+                           arma::vec& ca, arma::vec& caR, arma::mat& cA, arma::mat& cAR) {
   const int nobs = (int)a.n_rows;
-  FoceiEtaBlock b;
-  foceiEtaBlock(a, A, aR, AR, censv, limv, censOpt, fv, yv, Rv, ehat, Oi, neta, innerScore_, b);
-  mat HiM = inv(b.H), W = inv(b.Ht);
-  // u_l = 2 innerScore_l + tr(Ht^-1 dHtD[l]) over the eta directions (as in the kernel)
-  vec u = 2.0 * b.innerScore;
-  for (int s = 0; s < neta; s++) u[s] += arma::accu(W % foceiDHt(b, a, A, aR, AR, neta, s));
-  vec v = HiM * u;   // the Lagrange multiplier w (in -2LL units)
-  if (vOut != nullptr) *vOut = v;
   const vec &rf = b.rf, &rR = b.rR, &rff = b.rff, &rfR = b.rfR, &rRR = b.rRR;
   const vec &dff = b.dff, &dfr = b.dfr, &drr = b.drr;
   const vec &pfff = b.pfff, &pffR = b.pffR, &pfRR = b.pfRR, &pRRR = b.pRRR, &pfrf = b.pfrf;
@@ -316,9 +320,133 @@ void foceiSeedsFR_(const arma::mat& a, const arma::cube& A,
       cA(o, l) = -v[l] * rf[o] + 2.0 * dff[o] * Ta[l] + 2.0 * dfr[o] * TaR[l];
       cAR(o, l) = -v[l] * rR[o] + 2.0 * dfr[o] * Ta[l] + 2.0 * drr[o] * TaR[l];
     }
-    ca[o] = 2.0 * rf[o] - va + pfff[o] * qaa + pfrf[o] * qaR + pfRR[o] * qRR;
-    caR[o] = 2.0 * rR[o] - vaR + pffR[o] * qaa + pfRR[o] * qaR + pRRR[o] * qRR;
+    ca[o] = 2.0 * direct * rf[o] - va + pfff[o] * qaa + pfrf[o] * qaR + pfRR[o] * qRR;
+    caR[o] = 2.0 * direct * rR[o] - vaR + pffR[o] * qaa + pfRR[o] * qaR + pRRR[o] * qRR;
   }
+}
+
+// Shared by the first-order (lean) kernels (FOCEI here): the eta-hat solve and the Lagrangian rows
+//   g_p = 2 dPhi_p - v'M_p + ld_p,   etaP_p = -H^-1 M_p,
+// with H the exact inner Hessian, v = H^-1 rhs and ld_p the family's log-det term.
+struct LeanEta {
+  mat H, HiM;
+  vec v, eOi;   // eOi = Oi (v - 2 eta): a mu-referenced theta's row
+};
+static void leanEtaSolve(const mat& H, const vec& rhs, const mat& Oi, const vec& ehat, LeanEta& e) {
+  e.H = H; e.HiM = inv(H); e.v = e.HiM * rhs; e.eOi = Oi * (e.v - 2.0 * ehat);
+}
+static inline void leanRow(const LeanEta& e, int pp, double dPhi, const vec& M, double ld,
+                           vec& g, mat& etaP) {
+  g[pp] = 2.0 * dPhi - dot(e.v, M) + ld;
+  etaP.col(pp) = -e.HiM * M;
+}
+// a mu-referenced theta (moves eta_d): by stationarity in eta, g = [Oi (v - 2 eta)]_d
+static inline void leanMuRow(const LeanEta& e, const mat& Oi, int pp, int d, vec& g, mat& etaP) {
+  g[pp] = e.eOi[d];
+  etaP.col(pp) = -e.HiM * (e.H.col(d) - Oi.col(d));
+}
+// an Omega (Cholesky) parameter; Tld is the family's log-det weight
+static inline void leanOmegaRow(const LeanEta& e, const mat& Tld, const vec& ehat, const mat& dOi,
+                                double tr28k, int pp, vec& g, mat& etaP) {
+  vec M = dOi * ehat;
+  leanRow(e, pp, 0.5 * as_scalar(ehat.t() * M) - tr28k, M, trace(Tld * dOi), g, etaP);
+}
+
+// First-order (lean) FOCEI per-subject gradient (#1496, no S_etaeta): the second-order
+// quantities come from the seeded sweep, already contracted --
+//   C        = sum_o (rf A + rR AR) over eta x eta (nu_c pairs),
+//   up[l]    = tr(T dHt/deta_l) (sweep A, eta quadratures),
+//   Mx(., d) = sum_o (rf dA/dd + rR dAR/dd) and trT[d] = tr(T dHt/dd) for a structural
+//              direction d (a non-eta column of a/aR: forward S_theta outputs; two-pass).
+// H = Oi + H1 + C, v = H^-1 (2 s + up); the log-det weight is T = Ht^-1.  No DV transform.
+void foceiGradSubjectLeanFR_(const arma::mat& a, const arma::mat& aR,
+                             const arma::mat& Rsig, const arma::cube& RsigDir,
+                             const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                             const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                             const arma::vec& ehat, const arma::mat& Oi,
+                             const arma::cube& dOiEst, const arma::vec& tr28,
+                             const arma::mat& C, const arma::vec& up, const arma::mat& Mx,
+                             const arma::vec& trT, int neta, int nth, int nsg, int nom,
+                             const arma::ivec& dirTh, const arma::ivec& sigCol,
+                             arma::vec& g_out, arma::mat& etaP_out, bool innerScore_) {
+  const int nobs = (int)a.n_rows, np = nth + nsg + nom;
+  FoceiEtaBlock b;
+  foceiEtaBlock(a, nullptr, aR, nullptr, censv, limv, censOpt, fv, yv, Rv, ehat, Oi, neta, innerScore_, b);
+  LeanEta e;
+  leanEtaSolve(b.H + C, 2.0 * b.innerScore + up, Oi, ehat, e);
+  mat T = inv(b.Ht);
+  mat Nsg; std::vector<mat> dHtSg;
+  foceiSigBlock(b, a, aR, Rsig, RsigDir, sigCol, neta, nsg, Nsg, dHtSg);
+  vec g(np, fill::zeros);
+  mat etaP(neta, np, fill::zeros);
+  for (int pp = 0; pp < nth; pp++) {
+    int d = dirTh[pp] - 1;
+    if (d >= 0 && d < neta) { leanMuRow(e, Oi, pp, d, g, etaP); continue; }
+    if (d < 0 || d >= (int)Mx.n_cols) continue;   // an adjoint theta: the caller's sweep row
+    double dPhi = 0.0;
+    vec M = Mx.col(d);
+    for (int o = 0; o < nobs; o++) {
+      dPhi += b.rf[o] * a(o, d) + b.rR[o] * aR(o, d);
+      for (int l = 0; l < neta; l++)
+        M[l] += b.rff[o] * a(o, l) * a(o, d) + b.rfR[o] * (a(o, l) * aR(o, d) + aR(o, l) * a(o, d)) +
+          b.rRR[o] * aR(o, l) * aR(o, d);
+    }
+    leanRow(e, pp, dPhi, M, trT[d], g, etaP);
+  }
+  for (int k = 0; k < nsg; k++) {
+    int c = sigCol[k] - 1;
+    double dPhi = 0.0; for (int o = 0; o < nobs; o++) dPhi += b.rR[o] * Rsig(o, c);
+    leanRow(e, nth + k, dPhi, Nsg.col(k), trace(T * dHtSg[k]), g, etaP);
+  }
+  for (int k = 0; k < nom; k++) leanOmegaRow(e, T, ehat, dOiEst.slice(k), tr28[k], nth + nsg + k, g, etaP);
+  g_out = g; etaP_out = etaP;
+}
+
+// Seeds of the lean three-pass sweep (#1496), from the first-order block.  Without C/up
+// (pass 0): nu_c's output seeds (rf, rR), whose eta x eta pairs give C, and sweep A's
+// seeds foceiSeedsCore(T, v = 0, direct = 0), whose eta quadratures give up.  With them
+// (pass 1): v = (H1 + C)^-1 (2 s + up) and sweep B's seeds foceiSeedsCore(T, v, 1), whose
+// theta quadratures are the adjoint thetas' gradient.  T = Ht^-1.
+void foceiLeanSeedsFR_(const arma::mat& a, const arma::mat& aR,
+                       const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                       const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                       const arma::vec& ehat, const arma::mat& Oi, int neta, bool innerScore_,
+                       const arma::mat* C, const arma::vec* up,
+                       arma::vec& rf, arma::vec& rR,
+                       arma::vec& ca, arma::vec& caR, arma::mat& cA, arma::mat& cAR,
+                       arma::vec* vOut) {
+  const int nobs = (int)a.n_rows;
+  FoceiEtaBlock b;
+  foceiEtaBlock(a, nullptr, aR, nullptr, censv, limv, censOpt, fv, yv, Rv, ehat, Oi, neta, innerScore_, b);
+  mat T = inv(b.Ht);
+  rf = b.rf; rR = b.rR;
+  vec v(neta, fill::zeros);
+  if (C != nullptr && up != nullptr)
+    v = solve(b.H + *C, vec(2.0 * b.innerScore) + *up);
+  if (vOut != nullptr) *vOut = v;
+  foceiSeedsCore(b, a, aR, T, v, C != nullptr ? 1.0 : 0.0, neta, ca, caR, cA, cAR);
+}
+
+// Seeds of foceiGradSubjectFR_ for a structural-theta direction d (#1496): its gradient is
+//   g_d = sum_o [ca(o) a(o,d) + caR(o) aR(o,d) + sum_l cA(o,l) A(o,l,d) + cAR(o,l) AR(o,l,d)],
+// eta-hat response included, so an adjoint sweep seeded on (f, R, df/deta, dR/deta) gives g_d.
+// Reads only the eta block (first neta columns); no DV transform.
+void foceiSeedsFR_(const arma::mat& a, const arma::cube& A,
+                   const arma::mat& aR, const arma::cube& AR,
+                   const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                   const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                   const arma::vec& ehat, const arma::mat& Oi, int neta, bool innerScore_,
+                   arma::vec& ca, arma::vec& caR, arma::mat& cA, arma::mat& cAR,
+                   arma::vec* vOut) {
+  FoceiEtaBlock b;
+  foceiEtaBlock(a, &A, aR, &AR, censv, limv, censOpt, fv, yv, Rv, ehat, Oi, neta, innerScore_, b);
+  mat HiM = inv(b.H), T = inv(b.Ht);
+  // u_l = 2 innerScore_l + tr(Ht^-1 dHtD[l]) over the eta directions (as in the kernel)
+  vec u = 2.0 * b.innerScore;
+  for (int s = 0; s < neta; s++) u[s] += arma::accu(T % foceiDHt(b, a, A, aR, AR, neta, s));
+  vec v = HiM * u;   // the Lagrange multiplier w (in -2LL units)
+  if (vOut != nullptr) *vOut = v;
+  foceiSeedsCore(b, a, aR, T, v, 1.0, neta, ca, caR, cA, cAR);
 }
 
 // Test wrapper: the kernel's gradient for one structural-theta direction (the last

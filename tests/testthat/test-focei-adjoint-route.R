@@ -15,9 +15,40 @@ nmTest({
     expect_error(foceiControl(adjointOrder = 3L))
     expect_error(foceiControl(adjointOrder = 0L))
     # the option does not change the rest of the control
-    .a <- foceiControl(adjointGrad = TRUE)
+    # (a route that runs implies fast = TRUE: compare on the order-2 request, which declines)
+    .a <- foceiControl(adjointGrad = TRUE, adjointOrder = 2L)
     .a$adjointGrad <- FALSE
+    .a$adjointOrder <- 1L
     expect_equal(.a, .c)
+  })
+
+  test_that("the adjoint routes imply fast = TRUE and the nlminb default; any other request leaves the control as FALSE would", {
+    .rxOk <- utils::getFromNamespace(".foceiAdjointRxOk", "nlmixr2est")()
+    .leanOk <- .rxOk && utils::getFromNamespace(".foceiLeanRxOk", "nlmixr2est")()
+    # no second-order route here: it declines on every rxode2 and leaves the control as FALSE would
+    .a <- foceiControl(adjointGrad = TRUE, adjointOrder = 2L)
+    .a$adjointGrad <- FALSE
+    .a$adjointOrder <- 1L
+    expect_equal(.a, foceiControl())
+    # the first-order route (the default order) needs the companions of rxode2
+    .l <- foceiControl(adjointGrad = TRUE)
+    expect_identical(isTRUE(.l$fast), .leanOk)
+    if (.leanOk) {
+      expect_identical(.l$outerOptTxt, "nlminb")
+      # a chosen optimizer stays
+      expect_identical(foceiControl(adjointGrad = TRUE, outerOpt = "trust")$outerOptTxt, "trust")
+    }
+    .ctl <- list(focei = foceiControl, foce = foceControl, laplace = laplaceControl, agq = agqControl)
+    for (.n in names(.ctl)) {
+      for (.o in 1:2) {
+        if (.n == "focei" && .o == 1L && .leanOk) next   # the routes
+        .x <- .ctl[[.n]](adjointGrad = TRUE, adjointOrder = .o)
+        .x$adjointGrad <- FALSE
+        .x$adjointOrder <- 1L
+        .y <- .ctl[[.n]]()
+        expect_equal(.x, .y, info = paste(.n, .o))
+      }
+    }
   })
 
   test_that("the rxode2 pointer slots 114-128 load by name only", {
@@ -124,11 +155,14 @@ nmTest({
     })
   }
 
-  test_that("without an adjoint route every adjointGrad request declines once and changes nothing", {
+  test_that("every adjointGrad request that runs no route declines once and changes nothing", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
-    # an rxode2 that has the adjoint slots would run a route in a later change: this checks the decline
-    skip_if(utils::getFromNamespace(".foceiAdjointRxOk", "nlmixr2est")())
+    # an rxode2 with the continuous adjoint and the first-order companions runs the first-order
+    # route for FOCEI (test-focei-adjoint-lean.R);
+    # every other request, and every request on an rxode2 without it, declines
+    .rxOk <- utils::getFromNamespace(".foceiAdjointRxOk", "nlmixr2est")()
+    .leanOk <- .rxOk && utils::getFromNamespace(".foceiLeanRxOk", "nlmixr2est")()
     .fit <- function(est, ...) {
       ctl <- switch(
         est,
@@ -144,17 +178,23 @@ nmTest({
       .ref <- do.call(.fit, c(list(est), .opt))
       expect_false(any(grepl("adjointGrad:", .ref$msg, fixed = TRUE)), info = est)
       for (ord in 1:2) {
+        if (est == "focei" && ord == 1L && .leanOk) next
         .r <- do.call(.fit, c(list(est), .opt, list(adjointGrad = TRUE, adjointOrder = ord)))
         info <- paste(est, "adjointOrder", ord)
-        expect_length(grep("adjointGrad:", .r$msg, fixed = TRUE), 1L)
-        expect_true(
-          grepl(
-            "this rxode2 has no seeded adjoint",
-            .r$msg[grepl("adjointGrad:", .r$msg, fixed = TRUE)],
-            fixed = TRUE
-          ),
-          info = info
-        )
+        .m <- .r$msg[grepl("adjointGrad:", .r$msg, fixed = TRUE)]
+        expect_length(.m, 1L)
+        .why <- if (!.rxOk) {
+          "this rxode2 has no seeded adjoint"
+        } else if (ord == 2L) {
+          "this nlmixr2est has no second-order adjoint route"
+        } else if (est == "focei") {
+          "this rxode2 has no first-order adjoint route"
+        } else if (est == "laplace") {
+          "the analytic 'fast' gradient does not apply"   # (a log-likelihood endpoint: fast is dropped)
+        } else {
+          "this nlmixr2est's adjoint route does not cover"
+        }
+        expect_true(grepl(.why, .m, fixed = TRUE), info = info)
         expect_identical(.r$f$objective, .ref$f$objective, info = info)
         # the optimizer's path: parameters, objective and gradient of every iteration
         expect_identical(.r$f$parHistData, .ref$f$parHistData, info = info)
