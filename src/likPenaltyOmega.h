@@ -37,9 +37,9 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
     return G;
   };
   auto lb = [&](arma::uword a) { return a < nonneg.size() && nonneg[a]; };
-  // a centered difference would leave the feasible set: a bound, or a variance at 0
+  // a centered difference would reach a bound or a zero variance
   auto oneSided = [&](arma::uword a, double xm) {
-    return (lb(a) && xm < 0.0) || (cells[a][0].first == cells[a][0].second && xm <= 0.0);
+    return (lb(a) || cells[a][0].first == cells[a][0].second) && xm <= 0.0;
   };
   // project onto the bounds
   auto proj = [&](arma::vec &v) {
@@ -147,9 +147,13 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
       g = grad(xd);
       if (!g.is_finite()) break;
       hx = steps(xd);
-      arma::mat H(nf, nf);
+      // a parameter held at its bound by the gradient stays out of the step
+      std::vector<char> held(nf, 0);
+      for (arma::uword a = 0; a < nf; ++a) held[a] = lb(a) && xd(a) <= 0.0 && g(a) > 0.0;
+      arma::mat H(nf, nf, arma::fill::zeros);
       bool hOk = true;
       for (arma::uword a = 0; a < nf; ++a) {
+        if (held[a]) continue;
         double h = 10.0 * hx(a);
         arma::vec xp = xd, xm = xd;
         xp(a) += h; xm(a) -= h;
@@ -161,13 +165,11 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
           H.col(a) = (grad(xp) - grad(xm)) / (2.0 * h);
         }
       }
-      // a parameter held at its bound by the gradient stays out of the step
       arma::vec gs = g;
       for (arma::uword a = 0; a < nf; ++a) {
-        if (lb(a) && xd(a) <= 0.0 && g(a) > 0.0) {
-          gs(a) = 0.0;
-          if (hOk) { H.row(a).zeros(); H.col(a).zeros(); H(a, a) = 1.0; }
-        }
+        if (!held[a]) continue;
+        gs(a) = 0.0;
+        if (hOk) { H.row(a).zeros(); H.col(a).zeros(); H(a, a) = 1.0; }
       }
       if (arma::all(gs == 0.0)) break;
       arma::vec step, ev;
