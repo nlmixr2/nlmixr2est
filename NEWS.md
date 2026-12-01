@@ -63,13 +63,15 @@
   the method the fit was given, and the second-order terms of the inner Hessian and the
   log-determinant come from backward pair quadratures of the same forward solve (rxode2's
   VJP companion, K-set passes and hoisted kernels).  The gradient is that of the true
-  objective to the solve's tolerance.  It implies `fast = TRUE` and defaults `outerOpt` to
-  `"nlminb"`.  An rxode2 without the continuous adjoint or its companions, FOCE, AGQ, `ll()`
-  endpoints, `adjointOrder = 2L` and the models the adjoint declines (steady state, an eta
-  in a dosing modifier or an initial condition, `delay()`, `mtime()`, `linCmt()`) decline
-  with one message and keep the gradient `adjointGrad = FALSE` takes.  The inner eta
-  statistics are formed after each inner search, so the objective no longer depends on the
-  thread count.
+  objective to the solve's tolerance.  It takes `fast = TRUE` (unless `fast = FALSE` is given,
+  which keeps the fit as `adjointGrad = FALSE`) and defaults `outerOpt` to `"nlminb"`.  An
+  rxode2 without the continuous adjoint or its companions, FOCE, AGQ, `ll()` endpoints,
+  `adjointOrder = 2L` and the models and data the adjoint declines (steady state, replace /
+  multiply / compartment-off or `EVID = 2` records, an eta in a dosing modifier or an initial
+  condition, a dosing modifier reading a structural theta, `delay()`, `linCmt()`) decline with
+  one message, before anything is built where that is known, and the fit is then exactly the
+  one `adjointGrad = FALSE` runs (`fast`, `rel.tol` and the optimizer included); an rxode2 that
+  refuses every subject at run time (e.g. `mtime()`) is run again that way.
 
 
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
@@ -491,6 +493,12 @@
   saying what is unsupported, instead of the old misleading one (#1464).
 
 ## Bug fixes
+
+- The eta statistics behind the standardized-eta reset bound of the inner problem are formed
+  once after each inner search, in id order, whatever the thread count.  A one-thread fit also
+  took the setup's seed (an eta of 0) and every inner solve made outside the search (the eta
+  polish, the gradient's re-solves) into them, so its reset bound differed from a multi-thread
+  fit's; fits at one thread that tried an eta reset can change.
 
 - A fit with an adjoint solving method (`rxControl(method = "dop853s")`,
   `"rk4s"`, `"ros43s"`, `"radauiia5s"`, ...) solves with the forward method

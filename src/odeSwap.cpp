@@ -119,6 +119,13 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   // CMT rebasing inputs (see the struct comment and odeSwapCmtRebase)
   m.nSens = mv.containsElementNamed("sens") ?
     as<CharacterVector>(mv["sens"]).size() : 0;
+  // An adjoint model renames its eta sensitivities (rx_as_*), so `$sens` is empty although its
+  // endpoint cmt() is numbered after every state: count what the inner model's physical
+  // compartments leave over (the inner slot is declared first)
+  if (m.nSens == 0 && slot != odeSlotInner && _odeReg[odeSlotInner].neq > 0) {
+    int nPhys = _odeReg[odeSlotInner].neq - _odeReg[odeSlotInner].nSens;
+    if (m.neq > nPhys) m.nSens = m.neq - nPhys;
+  }
   // linCmtB() Jacobian-cache flag (see the struct comment).  named lookup
   // ("ndiff", not a positional RxMvFlag_ndiff index) so this tracks whatever
   // rxode2 calls the element; absent entirely on an older rxode2 or a model

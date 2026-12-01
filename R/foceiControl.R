@@ -101,6 +101,9 @@
   "foceiConstCovs",
   # the event/covariate facts of the data the adjoint build declines on (#1496)
   "adjointDataFacts",
+  # TRUE when adjointGrad = TRUE took fast = TRUE from its default (not the user's own
+  # choice): a declined adjoint fit gives it back (.foceiAdjointOff)
+  "adjointFastForced",
   # TRUE when the outer optimizer was defaulted (not user
   # specified); lets *f wrappers re-default under fast=TRUE
   "outerOptDefault",
@@ -1747,16 +1750,24 @@ foceiControl <- function(
   # The adjoint routes need the analytic gradient (fast = TRUE) and take nlminb as the
   # default outer optimizer (no adjoint outer Hessian yet).  Only for the fits a route
   # covers (FOCEI on an rxode2 that has what the route needs): any other adjointGrad
-  # request declines and leaves the control as adjointGrad = FALSE would.  Set before
-  # anything below reads fast (rel.tol, outerOpt).
+  # request declines and leaves the control as adjointGrad = FALSE would; so does an explicit
+  # fast = FALSE.  A fast taken from its default is remembered (adjointFastForced), so a fit
+  # the route then declines gets back the fit adjointGrad = FALSE is.  Set before anything
+  # below reads fast (rel.tol, outerOpt).
+  .adjFastForced <- isTRUE(list(...)$adjointFastForced) && isTRUE(adjointGrad)
   .adjRoute <- isTRUE(adjointGrad) &&
     isTRUE(as.logical(interaction)) &&
+    (missing(fast) || isTRUE(fast)) &&
     isTRUE(nAGQ == 0) &&
     .foceiAdjointRxOk() &&
     adjointOrder == 1L &&
-    .foceiLeanRxOk()
-  if (.adjRoute) {
+    .foceiLeanRxOk() &&
+    identical(innerHessian[1L], "focei") &&
+    identical(detHessian[1L], "focei") &&
+    !identical(outerTrustHessian[1L], "analytic")
+  if (.adjRoute && !isTRUE(fast)) {
     fast <- TRUE
+    .adjFastForced <- TRUE
   }
   checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
@@ -2511,6 +2522,7 @@ foceiControl <- function(
     adjointOrder = adjointOrder,
     adjointBackward = adjointBackward,
     sensPrune = sensPrune,
+    adjointFastForced = .adjFastForced,
     priorMethod = priorMethod,
     fdOutlierZ = as.double(fdOutlierZ),
     # Kept as the CHARACTER name, and read as a string in C++.  Storing the integer code
