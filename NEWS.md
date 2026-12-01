@@ -56,6 +56,13 @@
   subject's objective does not rise); `"newton"` iterates to round-off.
   Objective and gradient are then evaluated at the same eta.  The default
   `"none"` leaves every fit unchanged.
+- With `etaPolish != "none"`, `"newton"` ends the inner problem with exact
+  Newton from the warm start (the inner optimizer's own search is skipped for a
+  subject that converges); the trust-region inner search carries the exact
+  curvature the polish formed at the previous evaluation
+  (`options(nlmixr2est.etaPolishCurvature = FALSE)` turns it off); and
+  `nAGQ > 1` evaluates the quadrature nodes once, at the polished eta.  Fits
+  with `etaPolish = "none"` are unchanged.
 - `est = "its"` (`itsControl()`) adds the iterative two-stage method: each
   iteration takes every subject's MAP etas and conditional covariance from
   the FOCEi inner problem, then updates the mu-referenced thetas and Omega in
