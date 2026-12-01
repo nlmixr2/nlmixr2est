@@ -6564,6 +6564,11 @@ private:
     mat G0 = G1 % covstruct1;
     if (!corr) G0 = diagmat(G0);
     if (Gamma2_phi1fixed == 1) G0.elem(Gamma2_phi1fixedIx) = Gamma2_phi1fixedValues(Gamma2_phi1fixedIx);
+    // the variance floor the update applies afterwards; a zero moment is not PD
+    if (minv.n_elem == (unsigned int)nphi && i1.n_elem == n) {
+      vec gmin = minv(i1);
+      for (unsigned int c = 0; c < n; ++c) G0(c, c) = std::max(G0(c, c), gmin(c));
+    }
     vec wDiag(n);
     wDiag.fill(-1.0);
     if (g1Count.n_elem == n) {
