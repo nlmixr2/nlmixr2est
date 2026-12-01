@@ -19365,6 +19365,128 @@ struct OuterSolveThreadId {
   }
 };
 
+// Read a solved subject's observation rows into E (sized by outerAllocE) and judge the
+// values read; `extra`, when given, also sees each observation's lhs row.  Shared by
+// outerSolveFill and the seeded-adjoint callback (#1496).
+static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
+                       int _rxId, rxSolveF *fns, const OuterCols &C, int nobs, double *lhs,
+                       VaeOuterE &E, const std::function<void(int, const double *)> *extra = NULL) {
+  const int predf = C.predf, rvarf = C.rvarf, nsig = C.nsig;
+  const bool hasR = C.hasR, hasT = C.hasT;
+  // pooled table -> THIS model's CMT basis (no-op when it is itself the pool)
+  OdeSwapCmtScope _cmtScope(slot, op, ind);
+  iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
+  int ko = 0;
+  for (int q = 0; q < getIndNallTimes(ind) && ko < nobs; ++q) {
+    setIndIdx(ind, q);
+    int kk = getIndIx(ind, q);
+    double curT = getTime(kk, ind);
+    lhsWalkNewind(ind, q);
+    fns->calc_lhs(_rxId, curT, getOpIndSolve(op, ind, q), lhs);
+    if (getIndEvid(ind, kk) != 0) continue;   // dose rows: solve advanced, no output
+    E.f[ko] = lhs[predf];
+    for (int d = 0; d < C.f1.size(); ++d) E.a(ko, C.fDirIdx[d]) = lhs[C.f1[d]];
+    for (int r = 0; r < C.f2.size(); ++r) {
+      double v = lhs[C.f2[r]];
+      E.A(ko, C.iiF[r], C.jjF[r]) = v; E.A(ko, C.jjF[r], C.iiF[r]) = v;
+    }
+    if (hasR) {
+      E.R[ko] = lhs[rvarf];
+      for (int d = 0; d < C.rvar1.size(); ++d) E.aR(ko, d) = lhs[C.rvar1[d]];
+      for (int r = 0; r < C.rvar2.size(); ++r) {
+        double v = lhs[C.rvar2[r]];
+        E.AR(ko, C.ii[r], C.jj[r]) = v; E.AR(ko, C.jj[r], C.ii[r]) = v;
+      }
+      for (int s = 0; s < nsig; ++s) {
+        E.Rsig(ko, s) = lhs[C.rsig[s]];
+        const std::vector<int> &r1 = C.rsig1[(size_t)s];
+        for (int d = 0; d < r1.size(); ++d) E.RsigDir(ko, d, s) = lhs[r1[d]];
+      }
+      for (int r = 0; r < C.rsig2.size(); ++r) {
+        double v = lhs[C.rsig2[r]];
+        E.Rsig2(ko, C.sigA[r], C.sigB[r]) = v; E.Rsig2(ko, C.sigB[r], C.sigA[r]) = v;
+      }
+      // Mirror likInner0's floor: a floored (or zero -> 1) R is constant in every
+      // direction, so its derivatives must be zero too (#1132).
+      if (E.R[ko] < foceiRFloor) {
+        E.R[ko] = (E.R[ko] <= 0.0) ? 1.0 : foceiRFloor;
+        E.aR.row(ko).zeros();
+        for (arma::uword i = 0; i < E.AR.n_cols; ++i)
+          for (arma::uword j = 0; j < E.AR.n_slices; ++j) E.AR(ko, i, j) = 0.0;
+        if (nsig > 0) {
+          E.Rsig.row(ko).zeros();
+          for (arma::uword i = 0; i < E.RsigDir.n_cols; ++i)
+            for (arma::uword j = 0; j < E.RsigDir.n_slices; ++j) E.RsigDir(ko, i, j) = 0.0;
+          for (arma::uword i = 0; i < E.Rsig2.n_cols; ++i)
+            for (arma::uword j = 0; j < E.Rsig2.n_slices; ++j) E.Rsig2(ko, i, j) = 0.0;
+        }
+      }
+    }
+    if (hasT) for (int c = 0; c < 4; ++c) E.trans(ko, c) = lhs[C.tr[c]];
+    if (extra) (*extra)(ko, lhs);
+    ko++;
+  }
+  // `ko == nobs` on its own can never be false: nobs counts the evid==0 rows over
+  // getIndNallTimes(ind) and this loop walks the same range with the same predicate.
+  // So the only flag left was ISNA(solve[0]) -- and ISNA is R's NA specifically, not a
+  // general NaN.  A solve that gave up and left NaN/Inf therefore came back "ok", its
+  // NaNs flowed through the kernel, and the failure surfaced only at gradPooledCore's
+  // closing gOut.is_finite() -- as a whole-gradient decline, never as a flag.  Judge
+  // the values that were actually read.  Unfilled corners of A/AR/Rsig2 are zeros, so
+  // a non-finite here always came from calc_lhs.
+  //
+  // Gated on `ko == nobs` rather than &&-ed with it: E.f and E.R are set_size (NOT
+  // zeroed), so short of that invariant the is_finite() scan below reads uninitialized
+  // memory.  The result would still be correct -- ok is false either way -- but the read
+  // itself is undefined, and it is exactly what a sanitizer build is for.
+  bool fin = (ko == nobs);
+  if (fin) {
+    fin = E.f.is_finite() && E.a.is_finite() && E.A.is_finite();
+    if (fin && hasR) {
+      fin = E.R.is_finite() && E.aR.is_finite() && E.AR.is_finite();
+      if (fin && nsig > 0)
+        fin = E.Rsig.is_finite() && E.RsigDir.is_finite() && E.Rsig2.is_finite();
+    }
+    if (fin && hasT) fin = E.trans.is_finite();
+  }
+  if (fin && hasT) {
+    // A log/boxCox transform floors a non-positive UNtransformed prediction at
+    // _eps (rxode2's TBS lowering: rxode2_model_shared.h::_safe_log_ /
+    // rxode2.h::_powerD case 0/3), so a clamped row's E.f is finite but the
+    // objective is LOCALLY CONSTANT there while this augmented model keeps
+    // differentiating the unclamped expression -- the analytic gradient is then
+    // not the gradient of the objective being minimized (nlmixr2/nlmixr2est#867).
+    // Detect it by round-tripping the inverse transform: a floored value lands
+    // back at <= _eps.  Treat the whole subject as unsolved so it takes the same
+    // per-subject finite-difference fallback a failed augmented solve already
+    // uses -- that differences the ACTUAL (clamped) objective, so it stays
+    // consistent with it at exactly the rows where the analytic assembly cannot.
+    for (int ko = 0; ko < nobs && fin; ++ko) {
+      int _tYj0 = (int)E.trans(ko, 0), _tDist = 0, _tTrans = 0;
+      _splitYj(&_tYj0, &_tDist, &_tTrans);
+      if (_tTrans != 0 && _tTrans != 3) continue;   // not boxCox(0) or log/lnorm(3)
+      double _rawF = _powerDi(E.f[ko], E.trans(ko, 1), (int)E.trans(ko, 0),
+                              E.trans(ko, 2), E.trans(ko, 3));
+      if (!R_finite(_rawF) || _rawF <= _eps) fin = false;
+    }
+  }
+  return fin;
+}
+
+// Size E's buffers for nobs observations of the model described by C.
+static void outerAllocE(VaeOuterE &E, const OuterCols &C, int nobs) {
+  const int nd = C.nd;
+  E.f.set_size(nobs); E.a.zeros(nobs, nd); E.A.zeros(nobs, nd, nd);
+  if (C.hasR) {
+    E.R.set_size(nobs); E.aR.zeros(nobs, nd); E.AR.zeros(nobs, nd, nd);
+    if (C.nsig > 0) {
+      E.Rsig.zeros(nobs, C.nsig); E.RsigDir.zeros(nobs, nd, C.nsig);
+      E.Rsig2.zeros(nobs, C.nsig, C.nsig);
+    }
+  }
+  if (C.hasT) E.trans.zeros(nobs, 4);
+}
+
 // Unpack the augmented model's lhs column map and solve every subject in the shared
 // pool, filling Es.  Split out of vaeOuterSolve_ so the gradient assembly can consume
 // these structures in C++ without a round trip through R (Phase 8E) -- the ndir^2
@@ -19382,11 +19504,10 @@ static void outerSolveFill(int slot, rxSolveF *fns,
                            const std::vector<double> &thVals, const arma::mat &ebes,
                            const OuterCols &C,
                            int cores, rx_solving_options *op, int nsub, int neta,
-                           std::vector<VaeOuterE> &Es, int subject = -1) {
+                           std::vector<VaeOuterE> &Es, int subject = -1,
+                           const std::vector<char> *pre = nullptr) {
   // The column map comes from the per-fit POD, so no SEXP is touched here -- that is
   // what lets the outer gradient run without any R interaction per iteration.
-  const int nd = C.nd, predf = C.predf, rvarf = C.rvarf, nsig = C.nsig;
-  const bool hasR = C.hasR, hasT = C.hasT;
   if (fns == NULL || fns->calc_lhs == NULL) return;   // Es stay ok=false
   cores = min2(cores, getOpCores(op));
   const bool doParallel = subject < 0 && (cores > 1) && solveMethodThreadSafe(op);
@@ -19470,21 +19591,15 @@ static void outerSolveFill(int slot, rxSolveF *fns,
       if (getIndEvid(ind, getIndIx(ind, q)) == 0) nobs++;
     E.nobs = nobs;
     if (getOpNeq(op) > 0 && ISNA(solve0[0])) { E.ok = false; continue; }
+    // the adjoint seed callback already read this subject's solve back (#1496)
+    const bool prefilled = pre != nullptr && (*pre)[(size_t)id];
     // Allocated unconditionally, including for an order-1 model whose map carries no
     // f2 / rvar2 / rsig2 columns.  vaeOuterSolve_ wraps A / AR / Rsig2 for R without
     // checking, and .foceiAnalyticSolveAll builds a FAILED subject's zero-fill from
     // dim() of a solved one -- an empty cube there is a 0-dim array, not an
     // (nobs, nd, nd) of zeros.  Skipping the allocation only becomes safe once no R
     // caller reads these (8F.6); the AGQ node solve is the one that would benefit.
-    E.f.set_size(nobs); E.a.zeros(nobs, nd); E.A.zeros(nobs, nd, nd);
-    if (hasR) {
-      E.R.set_size(nobs); E.aR.zeros(nobs, nd); E.AR.zeros(nobs, nd, nd);
-      if (nsig > 0) {
-        E.Rsig.zeros(nobs, nsig); E.RsigDir.zeros(nobs, nd, nsig);
-        E.Rsig2.zeros(nobs, nsig, nsig);
-      }
-    }
-    if (hasT) E.trans.zeros(nobs, 4);
+    if (!prefilled) outerAllocE(E, C, nobs);
     // OUR lhs buffer, this model's width -- never rxode2's inner-sized slice
     double *lhs = neqGuard.lhs();   // private buffer, this model's width
     // Read the solve table back into E and judge what was read.  A lambda because the
@@ -19492,105 +19607,9 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // unchanged from when it was straight-line code, and the FIRST call below sits exactly
     // where that code did.
     auto fillFromSolve = [&]() -> bool {
-    // pooled table -> THIS model's CMT basis (no-op when it is itself the pool)
-    OdeSwapCmtScope _cmtScope(slot, op, ind);
-    iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
-    int ko = 0;
-    for (int q = 0; q < getIndNallTimes(ind) && ko < nobs; ++q) {
-      setIndIdx(ind, q);
-      int kk = getIndIx(ind, q);
-      double curT = getTime(kk, ind);
-      lhsWalkNewind(ind, q);
-      fns->calc_lhs(_rxId, curT, getOpIndSolve(op, ind, q), lhs);
-      if (getIndEvid(ind, kk) != 0) continue;   // dose rows: solve advanced, no output
-      E.f[ko] = lhs[predf];
-      for (int d = 0; d < C.f1.size(); ++d) E.a(ko, C.fDirIdx[d]) = lhs[C.f1[d]];
-      for (int r = 0; r < C.f2.size(); ++r) {
-        double v = lhs[C.f2[r]];
-        E.A(ko, C.iiF[r], C.jjF[r]) = v; E.A(ko, C.jjF[r], C.iiF[r]) = v;
-      }
-      if (hasR) {
-        E.R[ko] = lhs[rvarf];
-        for (int d = 0; d < C.rvar1.size(); ++d) E.aR(ko, d) = lhs[C.rvar1[d]];
-        for (int r = 0; r < C.rvar2.size(); ++r) {
-          double v = lhs[C.rvar2[r]];
-          E.AR(ko, C.ii[r], C.jj[r]) = v; E.AR(ko, C.jj[r], C.ii[r]) = v;
-        }
-        for (int s = 0; s < nsig; ++s) {
-          E.Rsig(ko, s) = lhs[C.rsig[s]];
-          const std::vector<int> &r1 = C.rsig1[(size_t)s];
-          for (int d = 0; d < r1.size(); ++d) E.RsigDir(ko, d, s) = lhs[r1[d]];
-        }
-        for (int r = 0; r < C.rsig2.size(); ++r) {
-          double v = lhs[C.rsig2[r]];
-          E.Rsig2(ko, C.sigA[r], C.sigB[r]) = v; E.Rsig2(ko, C.sigB[r], C.sigA[r]) = v;
-        }
-        // Mirror likInner0's floor: a floored (or zero -> 1) R is constant in every
-        // direction, so its derivatives must be zero too (#1132).
-        if (E.R[ko] < foceiRFloor) {
-          E.R[ko] = (E.R[ko] <= 0.0) ? 1.0 : foceiRFloor;
-          E.aR.row(ko).zeros();
-          for (arma::uword i = 0; i < E.AR.n_cols; ++i)
-            for (arma::uword j = 0; j < E.AR.n_slices; ++j) E.AR(ko, i, j) = 0.0;
-          if (nsig > 0) {
-            E.Rsig.row(ko).zeros();
-            for (arma::uword i = 0; i < E.RsigDir.n_cols; ++i)
-              for (arma::uword j = 0; j < E.RsigDir.n_slices; ++j) E.RsigDir(ko, i, j) = 0.0;
-            for (arma::uword i = 0; i < E.Rsig2.n_cols; ++i)
-              for (arma::uword j = 0; j < E.Rsig2.n_slices; ++j) E.Rsig2(ko, i, j) = 0.0;
-          }
-        }
-      }
-      if (hasT) for (int c = 0; c < 4; ++c) E.trans(ko, c) = lhs[C.tr[c]];
-      ko++;
-    }
-    // `ko == nobs` on its own can never be false: nobs counts the evid==0 rows over
-    // getIndNallTimes(ind) and this loop walks the same range with the same predicate.
-    // So the only flag left was ISNA(solve[0]) -- and ISNA is R's NA specifically, not a
-    // general NaN.  A solve that gave up and left NaN/Inf therefore came back "ok", its
-    // NaNs flowed through the kernel, and the failure surfaced only at gradPooledCore's
-    // closing gOut.is_finite() -- as a whole-gradient decline, never as a flag.  Judge
-    // the values that were actually read.  Unfilled corners of A/AR/Rsig2 are zeros, so
-    // a non-finite here always came from calc_lhs.
-    //
-    // Gated on `ko == nobs` rather than &&-ed with it: E.f and E.R are set_size (NOT
-    // zeroed), so short of that invariant the is_finite() scan below reads uninitialized
-    // memory.  The result would still be correct -- ok is false either way -- but the read
-    // itself is undefined, and it is exactly what a sanitizer build is for.
-    bool fin = (ko == nobs);
-    if (fin) {
-      fin = E.f.is_finite() && E.a.is_finite() && E.A.is_finite();
-      if (fin && hasR) {
-        fin = E.R.is_finite() && E.aR.is_finite() && E.AR.is_finite();
-        if (fin && nsig > 0)
-          fin = E.Rsig.is_finite() && E.RsigDir.is_finite() && E.Rsig2.is_finite();
-      }
-      if (fin && hasT) fin = E.trans.is_finite();
-    }
-    if (fin && hasT) {
-      // A log/boxCox transform floors a non-positive UNtransformed prediction at
-      // _eps (rxode2's TBS lowering: rxode2_model_shared.h::_safe_log_ /
-      // rxode2.h::_powerD case 0/3), so a clamped row's E.f is finite but the
-      // objective is LOCALLY CONSTANT there while this augmented model keeps
-      // differentiating the unclamped expression -- the analytic gradient is then
-      // not the gradient of the objective being minimized (nlmixr2/nlmixr2est#867).
-      // Detect it by round-tripping the inverse transform: a floored value lands
-      // back at <= _eps.  Treat the whole subject as unsolved so it takes the same
-      // per-subject finite-difference fallback a failed augmented solve already
-      // uses -- that differences the ACTUAL (clamped) objective, so it stays
-      // consistent with it at exactly the rows where the analytic assembly cannot.
-      for (int ko = 0; ko < nobs && fin; ++ko) {
-        int _tYj0 = (int)E.trans(ko, 0), _tDist = 0, _tTrans = 0;
-        _splitYj(&_tYj0, &_tDist, &_tTrans);
-        if (_tTrans != 0 && _tTrans != 3) continue;   // not boxCox(0) or log/lnorm(3)
-        double _rawF = _powerDi(E.f[ko], E.trans(ko, 1), (int)E.trans(ko, 0),
-                                E.trans(ko, 2), E.trans(ko, 3));
-        if (!R_finite(_rawF) || _rawF <= _eps) fin = false;
-      }
-    }
-    return fin;
+      return outerReadE(slot, rx, op, ind, _rxId, fns, C, nobs, lhs, E);
     };
-    bool fin = fillFromSolve();
+    bool fin = prefilled || fillFromSolve();
     // ---- rung 2b: a NON-FINITE read earns the same relaxation a failed solve gets -------
     //
     // rxode2's bad-solve test asks whether the INTEGRATION failed.  A solve can pass it and

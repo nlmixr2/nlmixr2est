@@ -2019,6 +2019,33 @@
   }
   .et
 }
+#' The covariate-coefficient directions the builder reuses: [.foceiAnalyticCovDirMap()]
+#' restricted to subject-constant covariates.
+#'
+#' The eta-scaling identity holds only for covariates that are constant within each subject
+#' (a time-varying covariate makes d(state)/db != cov*d(state)/deta).  The constant-covariate
+#' set is computed from the data and stashed on the control by the fit setup; with no set
+#' (standalone use) nothing is reused -- the full build is always correct.
+#' @param ui model UI
+#' @param fDirs candidate directions
+#' @return named list as [.foceiAnalyticCovDirMap()]
+#' @noRd
+.foceiAnalyticCovDirMapConst <- function(ui, fDirs) {
+  .covMap <- .foceiAnalyticCovDirMap(ui, fDirs)
+  if (length(.covMap) == 0L) {
+    return(.covMap)
+  }
+  .constCovs <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
+  .covMap[vapply(
+    .covMap,
+    function(.m) {
+      .v <- all.vars(parse(text = .m$scale)[[1]])
+      length(.v) > 0L && all(.v %in% .constCovs)
+    },
+    logical(1)
+  )]
+}
+
 #' Covariate-coefficient directions that can be reconstructed by eta-scaling.
 #'
 #' A mu-referenced covariate coefficient `b` enters linearly through an eta's parameter
@@ -2212,23 +2239,7 @@
       # ODEs) and emit the covariate columns algebraically below.  The covariate directions stay in the
       # full direction set (.fDirs/dirs/.P2/.P2r/am$cols) so the assembly and FD3 are unchanged -- they
       # read the algebraically-emitted covariate columns like any other.
-      .covMap <- .foceiAnalyticCovDirMap(ui, .fDirs)
-      # Subject-constant gate: the eta-scaling identity holds only for covariates that are constant
-      # within each subject (a time-varying covariate makes d(state)/db != cov*d(state)/deta).  The
-      # constant-covariate set is computed from the data and stashed on the control by the fit setup;
-      # reuse only a covariate whose scale expression uses exclusively constant covariates (and drop
-      # all reuse when the set is unavailable, e.g. standalone use -- the full build is always correct).
-      if (length(.covMap)) {
-        .constCovs <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
-        .covMap <- .covMap[vapply(
-          .covMap,
-          function(.m) {
-            .v <- all.vars(parse(text = .m$scale)[[1]])
-            length(.v) > 0L && all(.v %in% .constCovs)
-          },
-          logical(1)
-        )]
-      }
+      .covMap <- .foceiAnalyticCovDirMapConst(ui, .fDirs)
       .covDirs <- names(.covMap)
       .mfDirs <- .fDirs[!(.fDirs %in% .covDirs)] # directions that get integrated state sensitivities
       rxode2::.rxJacobian(.s, c(.st, .mfDirs))
