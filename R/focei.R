@@ -2881,25 +2881,38 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (length(.g) == 0L) {
     return(NULL)
   }
+  .lines <- .foceiEcCarryLines(.g, .txt, .neta, .E)
+  .s$..HdEta2 <- c(.lines, .foceiEcD2PredLines(.pc$predSym, .eta))
+  .s
+}
+
+#' Advance the eta/direction carry and read the concentration and its derivatives
+#' @param g slot derivative lines from [.foceiEcGradLines()]
+#' @param txt rxode2 text of the structural call's arguments
+#' @param n number of directions
+#' @param E rxode2lincmt's RX_LINCMT_ETA_MAX
+#' @param order 1 leaves out the second-order reads
+#' @return character lines: `rx_ecAdv_`, `rx_lcConc_`, `rx_ecC<i>_`, `rx_ecC<i>_<j>_`
+#' @noRd
+.foceiEcCarryLines <- function(g, txt, n, E, order = 2L) {
   .lines <- c(
-    .g,
-    paste0("rx_ecAdv_=", .foceiEcCall(.txt, "-32", 0L)),
-    paste0("rx_lcConc_~", .foceiEcCall(.txt, "-1", -1L)),
+    g,
+    paste0("rx_ecAdv_=", .foceiEcCall(txt, "-32", 0L)),
+    paste0("rx_lcConc_~", .foceiEcCall(txt, "-1", -1L)),
     vapply(
-      seq_len(.neta),
+      seq_len(n),
       function(.i) {
-        sprintf("rx_ecC%d_~%s", .i, .foceiEcCall(.txt, "-33", .i - 1L))
+        sprintf("rx_ecC%d_~%s", .i, .foceiEcCall(txt, "-33", .i - 1L))
       },
       character(1)
     )
   )
-  for (.j in seq_len(.neta)) {
+  for (.j in seq_len(if (order >= 2L) n else 0L)) {
     for (.i in seq_len(.j)) {
-      .lines <- c(.lines, sprintf("rx_ecC%d_%d_~%s", .i, .j, .foceiEcCall(.txt, "-34", (.i - 1L) * .E + (.j - 1L))))
+      .lines <- c(.lines, sprintf("rx_ecC%d_%d_~%s", .i, .j, .foceiEcCall(txt, "-34", (.i - 1L) * E + (.j - 1L))))
     }
   }
-  .s$..HdEta2 <- c(.lines, .foceiEcD2PredLines(.pc$predSym, .eta))
-  .s
+  .lines
 }
 
 #' rxode2 text of a symengine expression
@@ -2932,9 +2945,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @param txt their rxode2 text
 #' @param eta eta symbol names
 #' @param E rxode2lincmt's RX_LINCMT_ETA_MAX
+#' @param order 1 leaves out the second-order slot derivatives
 #' @return character lines (`~` assignments)
 #' @noRd
-.foceiEcGradLines <- function(a, txt, eta, E) {
+.foceiEcGradLines <- function(a, txt, eta, E, order = 2L) {
   .neta <- length(eta)
   .g <- character(0)
   # the kernel's slot order is (p1, v1, p2, p3, p4, p5) with ka at 2 * ncmt
@@ -2950,7 +2964,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         .g,
         sprintf("rx_ecG%d_%d_~%s", .k, .i, .foceiEcCall(txt, "-30", .kcol * E + (.i - 1L), .foceiEcSe(.d)))
       )
-      .g <- c(.g, .foceiEcGrad2Lines(.d, txt, eta, E, .k, .i, .kcol))
+      if (order >= 2L) .g <- c(.g, .foceiEcGrad2Lines(.d, txt, eta, E, .k, .i, .kcol))
     }
   }
   .g
@@ -4384,7 +4398,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## optimized in a single rxOptExpr() pass (unreleased dev bundles used 4-8).
   ## Version 10: innerOeta is stored unoptimized (#1321).
   ## Version 11: delay() duration parameters are finite-differenced (#1300).
-  .cacheFormat <- 11L
+  ## Version 12: extended mu-referencing changes the augmented outer model.
+  .cacheFormat <- 12L
   .conditional <- rxode2::rxGetControl(.ui, "innerHessian", "focei") == "conditional" ||
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(
@@ -4411,7 +4426,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .foceType,
     .agqNodes,
     .constCovs,
-    Sys.getenv("FOCEI_NO_SIGMA_SKIP"),
+    .foceiSigmaSkip(.ui),
+    # extended mu-referencing: the toggle and which thetas are fixed decide the reuse
+    .foceiMuRefExt(.ui),
+    .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
     .ui$lstExpr
   ))

@@ -47,6 +47,15 @@
 
 ## New features
 
+- The analytic FOCEi outer gradient and covariance (`fast = TRUE`) now reuse the
+  eta sensitivities for structural thetas that act only through a parameter
+  carrying an eta, whatever the covariate model (maturation, Emax,
+  natural-scale shifts and typical values, power exponents outside `exp()`),
+  so these no longer integrate their own sensitivity equations ("extended
+  mu-referencing"; `foceiControl(muRefExt = FALSE)` disables it).
+- `foceiControl(sigmaSkip = FALSE)` replaced the `FOCEI_NO_SIGMA_SKIP`
+  environment variable for building the residual-error parameters' zero
+  prediction sensitivities in the analytic gradient and covariance.
 - `linCmt()` models get the exact inner Hessian and the analytic `fast`
   outer gradient when the installed rxode2 and rxode2lincmt differentiate
   `linCmt()` twice (nlmixr2/rxode2lincmt#17): an `ll()` + `linCmt()` FOCEi
@@ -256,6 +265,9 @@
   candidates, and the inner-solve time spent in the search; the totals also
   count the covariance step (#1456).
 
+- `foceiControl(mcetaTrace = TRUE)` prints those multistart counts after each
+  printed outer iteration when `mceta >= 1` (#1456).
+
 - `foceiControl(odeSettleCheck = TRUE)` re-solves an ODE model's ETAs and
   objective at the final estimates with every ODE tolerance 10x tighter and
   notes in `$runInfo` an objective that moves by more than `odeSettleTol`
@@ -436,6 +448,13 @@
   saying what is unsupported, instead of the old misleading one (#1464).
 
 ## Bug fixes
+
+- The analytic `fast` outer gradient of a `linCmt()` model with a time-varying
+  covariate on a `linCmt()` parameter without an eta now comes from rxode2lincmt's
+  direction carry (`linCmtB()` `which1 = -30` to `-34`, driven over the outer directions).
+  Before, the parameter-space second-order reads were `NA` there and every subject fell
+  back to the per-subject finite difference.  It matches the model written as ODEs.  A
+  parameter with an eta still uses the finite difference (#1583).
 
 - `rxUiDeparse()` of a `saemControl()` writes `rmcmc`, `nu`, `trace`, `nBurn`, `nEm`
   and `nmc` with enough digits to read back the same value (a non-terminating `rmcmc`
