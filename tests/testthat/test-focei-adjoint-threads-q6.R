@@ -49,9 +49,15 @@ nmTest({
       list(x = par, convergence = 0L, message = "hook")
     }
     rxode2::setRxThreads(cores)
-    args <- list(print = 0L, covMethod = "", calcTables = FALSE, outerOpt = hook,
-                 adjointGrad = TRUE, adjointOrder = 1L,
-                 rxControl = rxode2::rxControl(method = meth, cores = cores))
+    args <- list(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      outerOpt = hook,
+      adjointGrad = TRUE,
+      adjointOrder = 1L,
+      rxControl = rxode2::rxControl(method = meth, cores = cores)
+    )
     args <- modifyList(args, extra)
     ctl <- do.call(foceiControl, args)
     suppressMessages(suppressWarnings(nlmixr2(mod, d, est, ctl)))
@@ -69,8 +75,7 @@ nmTest({
     for (cs in cases) {
       r1 <- .thrHook(.thrQ6, d, cs[1], cs[2], 1L)
       expect_true(length(r1) > 3L && all(is.finite(r1)), label = paste(cs, collapse = " "))
-      expect_identical(.thrHook(.thrQ6, d, cs[1], cs[2], 4L), r1,
-                       label = paste(paste(cs, collapse = " "), "4 threads"))
+      expect_identical(.thrHook(.thrQ6, d, cs[1], cs[2], 4L), r1, label = paste(paste(cs, collapse = " "), "4 threads"))
     }
   })
 })

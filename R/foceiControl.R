@@ -364,6 +364,15 @@
 #'   walks the stored history generically elsewhere; \code{"generic"} always walks
 #'   the history.  The choice is fixed by this option and the method; nothing is
 #'   decided while solving.  Ignored while \code{adjointGrad = FALSE}.
+#' @param sensPrune When \code{TRUE}, the inner and outer
+#'   sensitivity models leave out structurally zero sensitivity states (zero
+#'   initial value, no direct parameter term and depending only on other zero
+#'   states), for example the depot's sensitivity to clearance.  The default is
+#'   \code{getOption("nlmixr2est.sensPrune", FALSE)}.  It needs an rxode2 whose
+#'   \code{.rxSens()} has \code{prune=}; otherwise it has no effect.
+#'   \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
+#'   data with replace/multiply events or a compartment turned off, and fits with a
+#'   registered estimation interceptor, stay unpruned.
 #' @param priorMethod Which of the shared prior kernel's three omega
 #'     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
 #'     \code{prior()} under -- \code{"general"} (textbook Bayesian),
@@ -406,6 +415,23 @@
 #'     which a stalled subject is accepted at the ODE solve's noise floor rather
 #'     than finite-differenced on its own.  Set it explicitly to test whether a fit's
 #'     finite-difference fallbacks are tolerance-driven.
+#'
+#' @param etaPolish How the etas are finished for the analytic outer gradient
+#'     (\code{fast=TRUE}).  The inner optimizer stops at its own tolerance, but the
+#'     analytic gradient is the exact derivative of the objective only at the eta
+#'     mode, so by default the reported objective and its gradient carry an error of
+#'     the order of that tolerance.  \code{"none"} (default, from
+#'     \code{getOption("nlmixr2est.etaPolish", "none")}) keeps the etas where the inner
+#'     optimizer stopped: nothing changes.  \code{"newton1"} takes one exact-Hessian
+#'     Newton step per subject after the inner optimizer (step capped at 1, Hessian
+#'     must be positive definite; for FOCEI and AGQ a subject whose objective would
+#'     rise keeps its eta) and evaluates the objective and the gradient at
+#'     the new eta.  \code{"newton"} takes exact-Hessian Newton steps to round-off
+#'     (to \code{foceEbeTol} or the ODE solve's noise floor), so the objective and the
+#'     gradient are taken at the same eta mode.  The Hessian is the exact second-order
+#'     one (no Gauss-Newton, no finite differences), so the modes apply to the
+#'     forward-sensitivity route of \code{fast=TRUE}; other fits are not changed.
+#'     Passed on by \code{agqControl()} and \code{laplaceControl()}.
 #'
 #' @param hessEps is a double value representing the epsilon for the
 #'   Hessian calculation. This is used for the R matrix calculation.
@@ -1308,6 +1334,12 @@
 #'   optimization per start instead of one per subject, so it is off by
 #'   default; `FALSE` optimizes only the best starting point.
 #'
+#' @param mcetaTrace When `TRUE` and `mceta >= 1`, each printed outer
+#'   iteration is followed by a line summarizing the `mceta` multistart since
+#'   the last print (starts at eta=0 and at draws, draws that won, marginal
+#'   re-rankings) and its cumulative inner-solve time.  The same counts are
+#'   always kept in `fit$mcetaInfo`.
+#'
 #' @param seed Integer seed (default `42`) used to make a FOCEi fit
 #'   reproducible and self-contained.  The fit (including the `mceta`
 #'   Monte-Carlo initial-ETA draws, which pull from rxode2's threefry engine)
@@ -1413,6 +1445,15 @@
 #'   needing more carry columns than rxode2 has is solved as ODEs.  `"none"`
 #'   always keeps the standard gradient.
 #'
+#' @param sigmaSkip When `TRUE` (default), the analytic (`fast = TRUE`)
+#'   gradient and covariance skip the zero prediction sensitivities of the
+#'   residual-error parameters; `FALSE` builds them anyway.
+#'
+#' @param muRefExt When `TRUE` (default), the analytic (`fast = TRUE`)
+#'   gradient and covariance reuse the eta sensitivities for structural
+#'   thetas acting only through an eta-carrying parameter (extended
+#'   mu-referencing); `FALSE` integrates their own sensitivity equations.
+#'
 #' @inheritParams rxode2::rxSolve
 #'
 #' @details
@@ -1478,6 +1519,7 @@ foceiControl <- function(
   adjointGrad = FALSE, #
   adjointOrder = 1L, #
   adjointBackward = c("retrace", "generic"), #
+  sensPrune = getOption("nlmixr2est.sensPrune", FALSE),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"), #
   fdOutlierZ = 3.5, #
   fdOutlierScale = TRUE, #
@@ -1492,6 +1534,7 @@ foceiControl <- function(
   # norm of weights = 1/0.225
   # hessEps = (1/0.225*.Machine$double.eps)^(1 / 4), #
   foceEbeTol = NULL, #
+  etaPolish = getOption("nlmixr2est.etaPolish", "none"),
   hessEps = (.Machine$double.eps)^(1 / 3),
   # hessEpsLlik =(1/0.225*.Machine$double.eps)^(1/4),
   hessEpsLlik = (.Machine$double.eps)^(1 / 3),
@@ -1673,6 +1716,7 @@ foceiControl <- function(
   freezeFlatTheta = FALSE,
   mceta = -2L,
   mcetaOpt = FALSE,
+  mcetaTrace = FALSE,
   warm = c("calc", "save", "none"),
   nAGQ = 0,
   agqLow = -Inf,
@@ -1688,6 +1732,8 @@ foceiControl <- function(
   boundedTransform = TRUE,
   omegaCollapseWarn = 1e-3,
   thetaBoundWarn = 1e-4,
+  sigmaSkip = TRUE,
+  muRefExt = TRUE,
   atolCheck = TRUE
 ) {
   #
@@ -1704,7 +1750,10 @@ foceiControl <- function(
   # request declines and leaves the control as adjointGrad = FALSE would.  Set before
   # anything below reads fast (rel.tol, outerOpt).
   .adjRoute <- isTRUE(adjointGrad) && !isTRUE(nAGQ == 1) && .foceiAdjointRxOk() && adjointOrder == 1L && .foceiLeanRxOk()
-  if (.adjRoute) fast <- TRUE
+  if (.adjRoute) {
+    fast <- TRUE
+  }
+  checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
   .relTolDefault <- is.null(rel.tol) || isTRUE(list(...)$relTolDefault)
   if (.relTolDefault) {
@@ -1902,6 +1951,7 @@ foceiControl <- function(
     foceEbeTol <- 1e-9
   }
   checkmate::assertNumeric(foceEbeTol, lower = 0, finite = TRUE, any.missing = FALSE, len = 1)
+  etaPolish <- match.arg(etaPolish, c("none", "newton1", "newton"))
   .assertPositiveEps(hessEpsLlik)
   checkmate::assertNumeric(centralDerivEps, lower = 0, any.missing = FALSE, len = 2)
 
@@ -2397,6 +2447,7 @@ foceiControl <- function(
   }
   checkmate::assertIntegerish(mceta, lower = -2, len = 1, any.missing = FALSE)
   checkmate::assertLogical(mcetaOpt, len = 1, any.missing = FALSE)
+  checkmate::assertLogical(mcetaTrace, len = 1, any.missing = FALSE)
 
   checkmate::assertNumeric(smatPer, any.missing = FALSE, lower = 0, upper = 1, len = 1)
   checkmate::assertIntegerish(nAGQ, lower = 0, len = 1, any.missing = FALSE)
@@ -2425,6 +2476,8 @@ foceiControl <- function(
     stop("agqRule=\"", agqRule, "\" needs nAGQ > 1", call. = FALSE)
   }
   checkmate::assertLogical(boundedTransform, len = 1, any.missing = FALSE)
+  checkmate::assertLogical(sigmaSkip, len = 1, any.missing = FALSE)
+  checkmate::assertLogical(muRefExt, len = 1, any.missing = FALSE)
   checkmate::assertLogical(atolCheck, len = 1, any.missing = FALSE)
   .ret <- list(
     maxOuterIterations = as.integer(maxOuterIterations),
@@ -2452,6 +2505,7 @@ foceiControl <- function(
     adjointGrad = adjointGrad,
     adjointOrder = adjointOrder,
     adjointBackward = adjointBackward,
+    sensPrune = sensPrune,
     priorMethod = priorMethod,
     fdOutlierZ = as.double(fdOutlierZ),
     # Kept as the CHARACTER name, and read as a string in C++.  Storing the integer code
@@ -2491,6 +2545,7 @@ foceiControl <- function(
     foceType = foceType,
     cholSEtol = as.double(cholSEtol),
     foceEbeTol = as.double(foceEbeTol),
+    etaPolish = etaPolish,
     hessEps = as.double(hessEps),
     hessEpsLlik = as.double(hessEpsLlik),
     optimHessType = optimHessType,
@@ -2642,6 +2697,7 @@ foceiControl <- function(
     freezeFlatTheta = freezeFlatTheta,
     mceta = as.integer(mceta),
     mcetaOpt = mcetaOpt,
+    mcetaTrace = mcetaTrace,
     warm = warm,
     nAGQ = as.integer(nAGQ),
     agqHi = as.double(agqHi),
@@ -2653,6 +2709,8 @@ foceiControl <- function(
     sensMethod = sensMethod,
     linCmtSensCarry = linCmtSensCarry,
     boundedTransform = boundedTransform,
+    sigmaSkip = sigmaSkip,
+    muRefExt = muRefExt,
     atolCheck = atolCheck,
     zeroTheta = zeroTheta,
     zeroThetaStep = as.double(zeroThetaStep)
