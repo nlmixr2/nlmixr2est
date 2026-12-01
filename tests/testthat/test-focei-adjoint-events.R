@@ -299,7 +299,8 @@ nmTest({
       list(f = f, msg = msgs)
     }
     ra <- run(adjointGrad = TRUE)
-    rf <- run(fast = TRUE)
+    # the fit a declined request is: adjointGrad = FALSE (the defaults)
+    rf <- run()
     expect_length(note(ra), 1L)
     expect_match(note(ra), why, fixed = TRUE)
     expect_length(note(rf), 0L)
@@ -323,7 +324,7 @@ nmTest({
     x$AMT <- 0
     d7 <- rbind(d, x)
     d7 <- d7[order(d7$ID, d7$TIME, -d7$EVID), ]
-    declined(mk("", "", ""), d7, "replace, multiply, transit or compartment-off records")
+    declined(mk("", "", ""), d7, "compartment-off, EVID = 2 or missing-DV records")
   })
 
   test_that("an rxode2 that covers neither keeps the replace / multiply decline (the others: test-focei-adjoint-lean.R)", {
@@ -331,6 +332,6 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     testthat::local_mocked_bindings(.foceiAdjointCovers = function() character(0), .package = "nlmixr2est")
     cs <- cases()
-    declined(cs$replace[[1]], cs$replace[[2]], "replace, multiply, transit or compartment-off records")
+    declined(cs$replace[[1]], cs$replace[[2]], "compartment-off, EVID = 2 or missing-DV records")
   })
 })
