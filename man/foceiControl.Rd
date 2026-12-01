@@ -455,9 +455,13 @@ first-order one (\code{adjointOrder = 1L}) for FOCEI and FOCE; \code{adjointGrad
 implies \code{fast = TRUE} and an \code{outerOpt} default of \code{"nlminb"}.  Any
 other request (an rxode2 without the continuous adjoint or its companions,
 \code{adjointOrder = 2L}, AGQ, an \code{ll()} endpoint, a model the adjoint
-declines such as \code{delay()}, \code{mtime()}, \code{linCmt()}, steady-state doses,
-an eta in a dosing modifier or an initial condition, ...) says once why and keeps the
-gradient \code{adjointGrad = FALSE} takes, on the method given.  Default \code{FALSE}.}
+declines such as \code{delay()}, \code{mtime()}, \code{linCmt()}, compartment on / off
+records, a dosing modifier reading time, ...) says once why and keeps the
+gradient \code{adjointGrad = FALSE} takes, on the method given.  Events (bolus F / lag,
+modeled and data rate / dur, replace / multiply, resets, an eta in a dosing modifier or
+an initial condition) and steady-state doses (\code{ss = 1} / \code{2}) are covered
+when rxode2's continuous adjoint covers them (\code{rxode2:::.rxContAdjCovers()}); a
+subject it still cannot reverse takes the forward gradient.  Default \code{FALSE}.}
 
 \item{adjointOrder}{Route of the \code{adjointGrad} gradient: \code{1L}
 (default) the first-order route, which integrates only the first-order eta sensitivities

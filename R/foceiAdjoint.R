@@ -41,6 +41,18 @@
     !is.null(.o) && all(.need %in% names(.o)) && all(.o[.need])
 }
 
+#' What the installed rxode2's continuous adjoint covers of the data (`.rxContAdjCovers()`)
+#'
+#' `"events"`: bolus F / lag, modeled and data rate / dur, replace / multiply, resets and an
+#' eta in a dosing modifier or initial value; `"ss"`: steady-state doses.  Empty for an
+#' rxode2 without the query, which declines both.
+#' @return character
+#' @noRd
+.foceiAdjointCovers <- function() {
+  .f <- .nmRxFun(".rxContAdjCovers")
+  if (is.null(.f)) character(0) else as.character(.f())
+}
+
 #' The method's name as `odeMethodToInt()` lists it (messages)
 #' @param method integer method
 #' @return character
@@ -163,13 +175,14 @@
 #' What the data say the adjoint build routes on (#1496)
 #'
 #' Replace / multiply / transit or compartment-off records act on a compartment's state but
-#' not on its renamed eta tangents (`rx_as_*`, `rx__fwd_*`); steady-state doses are not
-#' covered; the covariates that vary within a subject and whether they are interpolated
-#' linearly decide what a dosing modifier may read.  Stored on the control before the model
-#' is built, so the model bundle is keyed on them.
+#' not on its renamed eta tangents (`rx_as_*`, `rx__fwd_*`) unless rxode2's continuous adjoint
+#' jumps them (`.foceiAdjointCovers()`, kept in `cov`); steady-state doses likewise; the
+#' covariates that vary within a subject and whether they are interpolated linearly decide
+#' what a dosing modifier may read.  Stored on the control before the model is built, so the
+#' model bundle is keyed on them.
 #' @param ui model UI
 #' @param data the fit's data
-#' @return list(evBad, tv, lin, ss), or NULL when the data cannot be read
+#' @return list(evBad, tv, lin, ss, cov), or NULL when the data cannot be read
 #' @noRd
 .foceiAdjointFacts <- function(ui, data) {
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
@@ -194,8 +207,10 @@
     any(tapply(.rc[[.c]], .id, function(.v) length(unique(.v[!is.na(.v)])) > 1L))
   }, logical(1))]
   .interp <- rxode2::rxGetControl(ui, "rxControl", NULL)$covsInterpolation
-  list(evBad = any(.evid %in% c(5, 6, 7)) || any(.whI %in% c(4, 5)) || .cmtOff, tv = sort(.tv),
-    lin = identical(as.integer(.interp), 0L) || identical(.interp, "linear"), ss = .ss)
+  .cov <- .foceiAdjointCovers()
+  .rm <- any(.evid %in% c(5, 6)) || any(.whI %in% c(4, 5))
+  list(evBad = any(.evid %in% 7) || (.rm && !"events" %in% .cov) || .cmtOff, tv = sort(.tv),
+    lin = identical(as.integer(.interp), 0L) || identical(.interp, "linear"), ss = .ss, cov = .cov)
 }
 
 #' Adjoint-mode body of the augmented outer-gradient model (#1496)
@@ -238,11 +253,11 @@
     return("a state name ending in _ETA_<n> or _THETA_<n> with the adjoint gradient")
   }
   # an eta in a dosing modifier moves the eta tangents at the dose (an S-jump the renamed
-  # states do not get)
+  # states do not get), as does one in an initial condition (dx0/deta): rxode2's events cover both
+  .evCov <- "events" %in% facts$cov
   .etaDose <- grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", dose) # (not THETA[n])
-  if (any(.etaDose)) return("an eta in a dosing modifier with the adjoint gradient")
-  # an eta in an initial condition moves dx0/deta, which the pair sweep has no term for
-  if (any(grepl(paste0("^\\s*[A-Za-z0-9_.]+\\(0\\)\\s*=.*(^|[^A-Za-z0-9_.])(",
+  if (!.evCov && any(.etaDose)) return("an eta in a dosing modifier with the adjoint gradient")
+  if (!.evCov && any(grepl(paste0("^\\s*[A-Za-z0-9_.]+\\(0\\)\\s*=.*(^|[^A-Za-z0-9_.])(",
     paste(mfDirs, collapse = "|"), ")($|[^A-Za-z0-9_.])"), strsplit(modTxt, "\n", fixed = TRUE)[[1]]))) {
     return("an eta in an initial condition with the adjoint gradient")
   }
@@ -373,7 +388,7 @@
   # linCmt() is solved in closed form, not by a reversible ODE step
   if (.foceiUsesLinCmt(ui)) return(.what("a linCmt() model"))
   .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
-  if (isTRUE(.facts$ss)) return(.what("steady-state doses"))
+  if (isTRUE(.facts$ss) && !"ss" %in% .facts$cov) return(.what("steady-state doses"))
   .eta <- grep("^ETA_[0-9]+_$", dir$dirs, value = TRUE)
   .th <- setdiff(dir$dirs, .eta)
   if (!all(grepl("^THETA_[0-9]+_$", .th))) return(.what("a non-theta direction"))

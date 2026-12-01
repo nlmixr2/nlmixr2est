@@ -216,6 +216,8 @@ nmTest({
   test_that("shapes the first-order route does not cover decline once and keep the forward gradient", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
+    # an rxode2 whose continuous adjoint covers events and steady state takes these (test-focei-adjoint-events.R)
+    testthat::local_mocked_bindings(.foceiAdjointCovers = function() character(0), .package = "nlmixr2est")
     d <- nlmixr2data::theo_sd
     fit1 <- function(m, d2, ...) {
       .withMsgs(suppressWarnings(nlmixr2(m, d2, "focei", ctlF(maxOuterIterations = 2L, ...))))

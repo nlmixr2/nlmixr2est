@@ -76,6 +76,13 @@
   comes from one nu_c pair solve per Newton iteration, the gradient from the eta-hat
   three-pass sweep and, under `"nonmem"`, the population-prediction x-adjoint at eta = 0.
 
+- `foceiControl(adjointGrad = TRUE)`: events and steady state take the adjoint route when
+  rxode2's continuous adjoint covers them (`rxode2:::.rxContAdjCovers()`): bolus F / lag,
+  modeled and data rate / dur (overlapping infusions too), replace / multiply (EVID 5 / 6), resets,
+  an eta in a dosing modifier or an initial condition, and `ss = 1` / `2` doses, for FOCEI
+  and FOCE.  Compartment on / off records, EVID 7 and a dosing modifier reading time still
+  decline with one message; so does any of these with an older rxode2.
+
 - `est = "its"` (`itsControl()`) adds the iterative two-stage method: each
   iteration takes every subject's MAP etas and conditional covariance from
   the FOCEi inner problem, then updates the mu-referenced thetas and Omega in
