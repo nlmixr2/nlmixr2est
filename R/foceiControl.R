@@ -346,10 +346,10 @@
 #'   (\code{rxControl(method=)}, unchanged; no reversible variant is substituted) and
 #'   rxode2 reverses that solve, so the gradient is that of the true objective to the
 #'   solve's tolerance, as with forward sensitivities.  The route this build has is the
-#'   first-order one (\code{adjointOrder = 1L}) for FOCEI and FOCE; \code{adjointGrad = TRUE}
-#'   implies \code{fast = TRUE} and an \code{outerOpt} default of \code{"nlminb"}.  Any
-#'   other request (an rxode2 without the continuous adjoint or its companions,
-#'   \code{adjointOrder = 2L}, AGQ, an \code{ll()} endpoint, a model the adjoint
+#'   first-order one (\code{adjointOrder = 1L}) for FOCEI, FOCE and AGQ (\code{nAGQ > 1});
+#'   \code{adjointGrad = TRUE} implies \code{fast = TRUE} and an \code{outerOpt} default of
+#'   \code{"nlminb"}.  Any other request (an rxode2 without the continuous adjoint or its
+#'   companions, \code{adjointOrder = 2L}, an \code{ll()} endpoint, a model the adjoint
 #'   declines such as \code{delay()}, \code{mtime()}, \code{linCmt()}, steady-state doses,
 #'   an eta in a dosing modifier or an initial condition, ...) says once why and keeps the
 #'   gradient \code{adjointGrad = FALSE} takes, on the method given.  Default \code{FALSE}.
