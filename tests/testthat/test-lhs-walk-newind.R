@@ -78,8 +78,6 @@ test_that(".rxode2Optional() reports each entry from rxode2's pointer table", {
     adjPairSet = list(121L, "rxode2AdjPairSet"),
     adjVjpLeanSet = list(122L, "rxode2AdjVjpLeanSet"),
     adjVjpPairXSet = list(123L, "rxode2AdjVjpPairXSet"),
-    adjTlsBegin = list(125L, "rxode2AdjTlsBegin"),
-    adjTlsEnd = list(126L, "rxode2AdjTlsEnd"),
     adjKeep = list(127L, "rxode2AdjKeep"),
     solveTol = list(128L, "rxode2SolveTol")
   )

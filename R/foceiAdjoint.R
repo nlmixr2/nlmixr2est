@@ -45,6 +45,23 @@
     all(.o[.need])
 }
 
+#' What the installed rxode2's continuous adjoint covers of the data and model (`.rxContAdjCovers()`)
+#'
+#' `"events"`: modeled F / lag / rate / duration, replace / multiply, resets and an eta in a
+#' dosing modifier or initial value; `"ss"`: steady-state doses.  Empty for an rxode2
+#' without the query, which declines all of them.  The build-time declines
+#' (`.foceiAdjointFacts()`, `.foceiAdjointBody()`) read only this.
+#' @return character
+#' @noRd
+.foceiAdjointCovers <- function() {
+  .f <- .nmRxFun(".rxContAdjCovers")
+  if (is.null(.f)) {
+    character(0)
+  } else {
+    as.character(.f())
+  }
+}
+
 #' The method's name as `odeMethodToInt()` lists it (messages)
 #' @param method integer method
 #' @return character
@@ -102,34 +119,28 @@
   )
   if (is.null(.d$why)) {
     .what <- function(.w) paste0("this nlmixr2est's adjoint route does not cover ", .w)
+    .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
     if (!isTRUE(rxode2::rxGetControl(ui, "fast", FALSE))) {
       .d$why <- "the adjoint gradient needs fast = TRUE"
-    } else if (.foceiAdjointLL(ui)) {
-      # an ll() endpoint is the exact Laplace route (AGQ nodes on it are not covered)
-      if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 0L)) > 1L) .d$why <- .what("AGQ with an ll() endpoint")
+    } else if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 0L)) > 1L && .foceiAdjointLL(ui)) {
+      # an ll() endpoint is the exact Laplace route; AGQ nodes on it are not covered
+      .d$why <- .what("AGQ with an ll() endpoint")
     } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
       .d$why <- .what("detHessian = \"conditional\"")
+    } else if (isTRUE(tryCatch(nrow(ui$predDf) > 1L, error = function(e) FALSE))) {
+      # the pooled CMT re-base (src/odeSwap.cpp) does not cover the adjoint model, whose
+      # renamed eta tangents leave its endpoint numbering unshifted: every eta fitted as 0
+      .d$why <- .what("a model with several endpoints")
+    } else if (.foceiUsesLinCmt(ui)) {
+      # linCmt() is solved in closed form, not by a reversible ODE step
+      .d$why <- .what("a linCmt() model")
+    } else if (isTRUE(.facts$ss) && !"ss" %in% .facts$cov) {
+      .d$why <- .what("steady-state doses")
+    } else if (isTRUE(.facts$evBad)) {
+      .d$why <- .what("replace, multiply, transit, compartment-off, EVID = 2 or missing-DV records")
     }
   }
   if (is.null(.d$why)) NULL else .d
-}
-
-#' Say once that an `adjointGrad = TRUE` fit runs no adjoint route
-#'
-#' The fit keeps the gradient `adjointGrad = FALSE` would use, on the method given.  Only
-#' the reasons known from the control and the model type (`.foceiAdjointUiWhy()`); the model
-#' and data shapes are said once the gradient setup is known (`.foceiAdjointUnswitch()`).
-#' @param ui model UI holding the fit's control
-#' @return invisibly the message, or NULL
-#' @noRd
-.foceiAdjointDeclineNote <- function(ui) {
-  .d <- .foceiAdjointUiWhy(ui)
-  if (is.null(.d)) {
-    return(invisible(NULL))
-  }
-  .m <- sprintf("adjointGrad: %s; using the adjointGrad = FALSE gradient on '%s'", .d$why, .d$method)
-  .minfo(.m)
-  invisible(.m)
 }
 
 #' Call an rxode2 function by name; an error when this rxode2 lacks it
@@ -179,14 +190,15 @@
 
 #' What the data say the adjoint build routes on (#1496)
 #'
-#' Replace / multiply / transit or compartment-off records act on a compartment's state but
-#' not on its renamed eta tangents (`rx_as_*`, `rx__fwd_*`); steady-state doses are not
-#' covered; the covariates that vary within a subject and whether they are interpolated
-#' linearly decide what a dosing modifier may read.  Stored on the control before the model
-#' is built, so the model bundle is keyed on them.
+#' Replace / multiply / transit, compartment-off and compartment-on (EVID = 2) records act on a
+#' compartment's state but not on its renamed eta tangents (`rx_as_*`, `rx__fwd_*`), and
+#' steady-state doses are not covered, unless rxode2's continuous adjoint says it does
+#' (`.foceiAdjointCovers()`, kept in `cov`); the covariates that vary within a subject decide
+#' what a dosing modifier may read.  Stored on the control before the model is built, so the
+#' model bundle is keyed on them.
 #' @param ui model UI
 #' @param data the fit's data
-#' @return list(evBad, tv, lin, ss), or NULL when the data cannot be read
+#' @return list(evBad, tv, ss, cov), or NULL when the data cannot be read
 #' @noRd
 .foceiAdjointFacts <- function(ui, data) {
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
@@ -221,12 +233,17 @@
     },
     logical(1)
   )]
-  .interp <- rxode2::rxGetControl(ui, "rxControl", NULL)$covsInterpolation
+  # a missing DV (an EVID 0 row, DV = NA) is solved as an EVID 2 record, which rxode2's adjoint refuses
+  # for the subject (its gradient is then differenced: 1e-5 off the forward one)
+  .dv <- if ("DV" %in% names(.rd)) suppressWarnings(as.numeric(.rd[["DV"]])) else numeric(0)
+  .noDv <- length(.dv) == length(.evid) && any(is.na(.dv) & (is.na(.evid) | .evid == 0))
+  .cov <- .foceiAdjointCovers()
+  .rm <- any(.evid %in% c(5, 6)) || any(.whI %in% c(4, 5))
   list(
-    evBad = any(.evid %in% c(5, 6, 7)) || any(.whI %in% c(4, 5)) || .cmtOff,
+    evBad = any(.evid %in% c(2, 7)) || .noDv || (.rm && !"events" %in% .cov) || .cmtOff,
     tv = sort(.tv),
-    lin = identical(as.integer(.interp), 0L) || identical(.interp, "linear"),
-    ss = .ss
+    ss = .ss,
+    cov = .cov
   )
 }
 
@@ -316,12 +333,33 @@
   if (any(grepl(.re(c(.tFun, facts$tv)), .doseTxt))) {
     return("a dosing modifier reading time or a time-varying covariate with the adjoint gradient")
   }
+  # a modeled F, lag, rate or duration whose value moves with a swept theta is a nonzero
+  # parameter block of the jumps; rxode2 refuses every subject with it unless its adjoint
+  # covers the events (a variable defined from the theta counts)
+  if (length(adjTheta) && !"events" %in% facts$cov) {
+    .ln <- .foceiUnbracket(strsplit(modTxt, "\n", fixed = TRUE)[[1]])
+    .ln <- .ln[!grepl("^\\s*d/dt\\(", .ln)]
+    .def <- sub("^\\s*([A-Za-z0-9_.]+)\\s*(=|~|<-).*$", "\\1", .ln)
+    .def[.def == .ln] <- NA_character_
+    .rhs <- sub("^[^=~]*(=|~)", "", .ln)
+    .rd <- adjTheta
+    repeat {
+      .new <- setdiff(.def[!is.na(.def) & grepl(.re(.rd), .rhs)], .rd)
+      if (!length(.new)) {
+        break
+      }
+      .rd <- c(.rd, .new)
+    }
+    if (any(grepl(.re(.rd), .foceiUnbracket(.doseTxt)))) {
+      return("a dosing modifier (F, lag, rate or duration) reading a structural theta with the adjoint gradient")
+    }
+  }
   .odeL <- grep("^\\s*d/dt\\(", strsplit(modTxt, "\n", fixed = TRUE)[[1]], value = TRUE)
   if (any(grepl("^\\s*(alag|lag)\\(", dose)) && any(grepl(.re(.tFun[-(1:3)]), .odeL))) {
     return("a dose-time function (tad(), tlast(), ...) with a modeled lag time and the adjoint gradient")
   }
   if (isTRUE(facts$evBad)) {
-    return("replace, multiply, transit or compartment-off records with the adjoint gradient")
+    return("replace, multiply, transit, compartment-off, EVID = 2 or missing-DV records with the adjoint gradient")
   }
   .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
   .ren <- character(0)
@@ -482,14 +520,6 @@
   if (length(dir$lamNames)) {
     return(.what("an estimated boxCox/yeoJohnson lambda"))
   }
-  # linCmt() is solved in closed form, not by a reversible ODE step
-  if (.foceiUsesLinCmt(ui)) {
-    return(.what("a linCmt() model"))
-  }
-  .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
-  if (isTRUE(.facts$ss)) {
-    return(.what("steady-state doses"))
-  }
   .eta <- grep("^ETA_[0-9]+_$", dir$dirs, value = TRUE)
   .th <- setdiff(dir$dirs, .eta)
   if (!all(grepl("^THETA_[0-9]+_$", .th))) {
@@ -528,15 +558,121 @@
     lap = isTRUE(split$lap))
 }
 
-#' Undo an adjoint fit's build-time choices when its gradient setup is not adjoint (#1496)
+#' Give an adjoint fit's control back to what `adjointGrad = FALSE` would run (#1496)
 #'
-#' `.foceiOptEnvAssignTol()` switches the method when the outer model is an adjoint one; a
-#' pooled setup that declines (or none) keeps the forward gradient, which then runs on the
-#' user's method with the optimizer `fast = TRUE` would take when `outerOpt` was defaulted.
-#' Says why, once, unless the control alone already did (`.foceiAdjointDeclineNote()`); with
-#' the adjoint running it says which method the fit solves on.  A gradient that declines at
-#' run time on every call (a sweep that refuses each subject) is not covered: its finite
-#' differences keep the switched method.
+#' The fit declined: `adjointGrad` goes off; a `fast = TRUE` taken from its default goes back
+#' (`adjointFastForced`, with the tolerance and optimizer defaults that follow it); a user's own
+#' `fast = TRUE` stays, with the optimizer it takes when `outerOpt` was defaulted.
+#' @param control focei control list
+#' @return control
+#' @noRd
+.foceiAdjointOff <- function(control) {
+  .forced <- isTRUE(control$adjointFastForced)
+  control$adjointGrad <- FALSE
+  control$adjointFastForced <- FALSE
+  if (.forced) {
+    return(.foceiDowngradeFast(control))
+  }
+  if (
+    isTRUE(control$outerOptDefault) &&
+      identical(control$outerOptTxt, "nlminb") &&
+      isTRUE(as.logical(control$interaction)) &&
+      isTRUE(control$nAGQ == 0) &&
+      requireNamespace("RcppTrust", quietly = TRUE)
+  ) {
+    control$outerOpt <- -1L
+    control$outerOptFun <- .trustOuter
+    control$outerOptTxt <- "trust"
+  }
+  control
+}
+
+#' Say once that an adjoint fit runs on the `adjointGrad = FALSE` gradient
+#' @param why the reason
+#' @param method the fit's solving method (`rxControl$method`, NULL: the default)
+#' @return invisibly the message
+#' @noRd
+.foceiAdjointSay <- function(why, method) {
+  .m <- sprintf(
+    "adjointGrad: %s; using the adjointGrad = FALSE gradient on '%s'",
+    why,
+    .foceiMethodName(if (is.null(method)) 2L else method)
+  )
+  .minfo(.m)
+  invisible(.m)
+}
+
+#' Turn an `adjointGrad = TRUE` request off in the UI's control, saying why once (#1496)
+#'
+#' Used when the request is known to decline before anything is built (the control, the data
+#' facts, a `linCmt()` model) and when the model bundle came back without its adjoint: the fit
+#' is then the one `adjointGrad = FALSE` is, built the same way.
+#' @param ui model UI
+#' @param why the reason
+#' @return invisibly the message
+#' @noRd
+.foceiAdjointOffUi <- function(ui, why) {
+  .m <- .foceiAdjointSay(why, rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())$method)
+  ui$control <- .foceiAdjointOff(ui$control)
+  invisible(.m)
+}
+
+#' Say, once and before anything is built, that an `adjointGrad = TRUE` fit runs no adjoint route
+#'
+#' The reasons known from the control, the data facts and the model type
+#' (`.foceiAdjointUiWhy()`); the fit becomes the `adjointGrad = FALSE` one.
+#' @param ui model UI holding the fit's control
+#' @return invisibly the message, or NULL
+#' @noRd
+.foceiAdjointDeclineNote <- function(ui) {
+  .d <- .foceiAdjointUiWhy(ui)
+  if (is.null(.d)) {
+    return(invisible(NULL))
+  }
+  .foceiAdjointOffUi(ui, .d$why)
+}
+
+#' Rebuild an adjoint fit's model bundle as the `adjointGrad = FALSE` one when the adjoint did not build (#1496)
+#'
+#' A bundle built for an adjoint fit that took `fast = TRUE` from its default has no outer
+#' model when the adjoint build declined (model text the adjoint does not cover: `delay()`, an
+#' eta in a dosing modifier or an initial value, a dosing modifier reading a structural
+#' theta, ...) and carries the reason (`adjWhy`).  The fit says it once and builds the bundle
+#' `adjointGrad = FALSE` builds, so it is that fit.
+#' @param ui model UI holding the fit's control
+#' @param env the optimization environment built from `ui`
+#' @param control the control the build started from
+#' @return TRUE when `ui` was turned off and `env` has to be built again
+#' @noRd
+.foceiAdjointRebuild <- function(ui, env, control) {
+  if (!isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) || !is.null(env$model$outerMeta$adj)) {
+    return(FALSE)
+  }
+  .w <- env$model$adjWhy
+  if (is.null(.w) || !isTRUE(rxode2::rxGetControl(ui, "adjointFastForced", FALSE))) {
+    return(FALSE)
+  }
+  ui$control <- control
+  .foceiAdjointOffUi(ui, .w)
+  TRUE
+}
+
+#' Did rxode2 refuse every subject of the adjoint solve at the fit's first gradient?
+#' @param x result of `try(.foceiFitInternal())`
+#' @return logical
+#' @noRd
+.foceiAdjointAllDeclined <- function(x) {
+  inherits(x, "try-error") &&
+    grepl("^adjointGrad: rxode2 declined every subject", conditionMessage(attr(x, "condition")))
+}
+
+#' Undo an adjoint fit's choices when its gradient setup is not adjoint (#1496)
+#'
+#' A pooled setup that declines keeps the forward gradient (a user's own `fast = TRUE`; a
+#' defaulted one was rebuilt by `.foceiAdjointRebuild()`), on the optimizer `fast = TRUE` takes
+#' when `outerOpt` was defaulted.  Says why, once; with the adjoint running it says only when a
+#' companion did not build.  A gradient that declines for every subject at run time is
+#' stopped in C++ and rebuilt by `.foceiFamilyReturn()` (`.foceiAdjointAllDeclined()`).
 #' @param env fit environment (`control`, `ui`, `.foceiGradPooledSetup`)
 #' @return invisibly TRUE when the setup is not adjoint
 #' @noRd
@@ -554,28 +690,9 @@
     }
     return(invisible(FALSE))
   }
-  # one message: the control's own reason was already said
-  if (is.null(.foceiAdjointUiWhy(env$ui))) {
-    .why <- env$.foceiAdjWhy
-    .minfo(sprintf(
-      "adjointGrad: %s; using the adjointGrad = FALSE gradient on '%s'",
-      if (length(.why)) .why else "the adjoint gradient setup declined",
-      .foceiMethodName(if (is.null(env$control$rxControl$method)) 2L else env$control$rxControl$method)
-    ))
-  }
-  .c <- env$control
-  if (
-    isTRUE(.c$outerOptDefault) &&
-      identical(.c$outerOptTxt, "nlminb") &&
-      isTRUE(as.logical(.c$interaction)) &&
-      isTRUE(.c$nAGQ == 0) &&
-      requireNamespace("RcppTrust", quietly = TRUE)
-  ) {
-    .c$outerOpt <- -1L
-    .c$outerOptFun <- .trustOuter
-    .c$outerOptTxt <- "trust"
-    env$control <- .c
-  }
+  .why <- env$.foceiAdjWhy
+  .foceiAdjointSay(if (length(.why)) .why else "the adjoint gradient setup declined", env$control$rxControl$method)
+  env$control <- .foceiAdjointOff(env$control)
   invisible(TRUE)
 }
 

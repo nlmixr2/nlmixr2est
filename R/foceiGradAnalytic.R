@@ -80,9 +80,8 @@
       if (is.environment(e)) {
         e$.foceiAdjWhy <- .foceiAdjointWhy$split
       }
-      # in a fit the bundle's route is the decision (.foceiOptEnvAssignTol switched the
-      # method from it): a forward bundle keeps the forward gradient; an adjoint bundle this
-      # fit's split does not reproduce declines, so Unswitch restores the method
+      # in a fit the bundle's route is the decision: a forward bundle keeps the forward
+      # gradient; an adjoint bundle this fit's split does not reproduce declines
       if (is.environment(e) && !is.null(e$model) && !is.null(am) && !is.null(.adjSplit) && is.null(am$adj)) {
         e$.foceiAdjWhy <- if (is.null(am$adjWhy)) "the model bundle has no adjoint" else am$adjWhy
         .adjSplit <- NULL
@@ -990,6 +989,7 @@
 #' @export
 rxUiGet.foceiOuter <- function(x, ...) {
   .ui <- x[[1]]
+  .foceiAdjointWhy$build <- NULL
   .caller <- .analyticGradCaller(.ui)
   if (is.na(.caller)) {
     return(NULL)
@@ -1012,7 +1012,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
     return(NULL)
   }
   .adjSplit <- .foceiAdjointSplit(.ui, .dir)
-  .why <- NULL
+  .why <- .foceiAdjointWhy$split
   if (!is.null(.adjSplit)) {
     .am <- .foceiAdjointAugModel(.ui, .dir, .adjSplit)
     if (!is.null(.am)) {
@@ -1020,6 +1020,12 @@ rxUiGet.foceiOuter <- function(x, ...) {
     }
     .why <- .foceiAnalyticWhy$detail
     if (is.null(.why)) .why <- "the adjoint model build declined"
+  }
+  # an adjoint request that took fast = TRUE from its default has no forward model to fall
+  # back on: the bundle says why and the fit is built as adjointGrad = FALSE (.foceiAdjointRebuild)
+  if (!is.null(.why) && isTRUE(rxode2::rxGetControl(.ui, "adjointFastForced", FALSE))) {
+    .foceiAdjointWhy$build <- .why
+    return(NULL)
   }
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs)
   # the bundle keeps why its adjoint build declined (the one message, .foceiAdjointUnswitch)
