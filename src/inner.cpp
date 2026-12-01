@@ -23862,22 +23862,18 @@ static void adviPenOmegaTarget(std::vector<double> &wT, const LogicalVector &ome
   arma::mat Sm = off ? *target : S;
   Sm.diag() = arma::vec(wT);
   if (off && !holdOff) {
-    for (arma::uword j = 0; j < S.n_rows; ++j)
-      for (arma::uword i = j + 1; i < S.n_rows; ++i) {
-        if (!_advi.omMaskOff(i, j) || _advi.omFixM(i, j)) continue;
-        S(i, j) = S(j, i) = Sm(i, j);   // closed-form start
-        fr.push_back(i); fc.push_back(j);
-      }
+    penOmegaAddFreeOff(S, Sm, [](arma::uword i, arma::uword j) {
+      return _advi.omMaskOff(i, j) && !_advi.omFixM(i, j);
+    }, fr, fc);
   }
-  if (!penOmegaPdStart(S, fr, fc)) return;
   std::vector<double> th(theta.begin(), theta.end());
-  if (!penOmegaMstepCore(S, Sm, fr, fc, (double)N, [&](const arma::mat &G) {
+  if (!penOmegaPdStart(S, fr, fc) ||
+      !penOmegaMstepCore(S, Sm, fr, fc, (double)N, [&](const arma::mat &G) {
         return nlmixrPenPopAll(ntheta, th.data(), (int)G.n_rows, G.memptr(), N, NULL, NULL);
       })) return;
-  for (size_t a = 0; a < fr.size(); ++a) {
+  for (size_t a = 0; a < fr.size(); ++a)
     if (fr[a] == fc[a]) wT[fr[a]] = S(fr[a], fr[a]);
-    else (*target)(fr[a], fc[a]) = (*target)(fc[a], fr[a]) = S(fr[a], fc[a]);
-  }
+  if (off) penOmegaPutOff(S, fr, fc, *target);
 }
 
 //[[Rcpp::export]]
