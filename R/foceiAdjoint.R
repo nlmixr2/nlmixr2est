@@ -79,7 +79,7 @@
 #' Why an `adjointGrad = TRUE` fit runs no adjoint route, from the control and the model type
 #'
 #' [.foceiAdjointDecline()]'s reasons, then the fit shapes the order-2 route does not cover:
-#' a gradient that is not the analytic one (`fast = FALSE`), FOCE, AGQ, an exact Laplace
+#' a gradient that is not the analytic one (`fast = FALSE`), AGQ, an exact Laplace
 #' (`ll()` endpoint) and the conditional determinant.  Known before any model is built.
 #' @param ui model UI holding the fit's control
 #' @return list(why, method), or NULL when `adjointGrad` is off or nothing rules the route out here
@@ -96,8 +96,6 @@
       .d$why <- .what("AGQ or Laplace (nAGQ > 0)")
     } else if (isTRUE(tryCatch(.foceiLLGradInScope(ui), error = function(e) FALSE))) {
       .d$why <- .what("an ll() endpoint (the exact Laplace)")
-    } else if (as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) != 1L) {
-      .d$why <- .what("FOCE")
     } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
       .d$why <- .what("detHessian = \"conditional\"")
     }

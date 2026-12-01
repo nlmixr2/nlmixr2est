@@ -109,6 +109,24 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
                              const arma::ivec& dirTh, const arma::ivec& sigCol, int fp,
                              arma::vec& g_out, arma::mat& etaP_out, int censOpt = 0);
 
+// First-order (lean) FOCE kernel and seeds (#1496); see foceiGrad.cpp.
+void foceLeanSeedsFR_(const arma::mat& a, const arma::mat& aRe,
+                      const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                      const arma::vec& fv, const arma::vec& yv, const arma::vec& R0v,
+                      const arma::vec& ehat, const arma::mat& Oi, int neta, int fp,
+                      const arma::mat* Cf, const arma::vec* up,
+                      arma::vec& q0, arma::vec& ca, arma::vec& caR, arma::mat& cA,
+                      arma::vec& w, arma::vec* vOut);
+void foceiGradSubjectFoceLeanFR_(const arma::mat& a, const arma::mat& aRe, const arma::mat& aRc,
+                                 const arma::mat& R0sig, const arma::ivec& censv,
+                                 const arma::vec& limv, const arma::vec& fv, const arma::vec& yv,
+                                 const arma::vec& R0v, const arma::vec& ehat, const arma::mat& Oi,
+                                 const arma::cube& dOiEst, const arma::vec& tr28,
+                                 const arma::mat& Cf, const arma::vec& up,
+                                 int neta, int nth, int nsg, int nom,
+                                 const arma::ivec& dirTh, const arma::ivec& sigCol, int fp,
+                                 arma::vec& g_out, arma::mat& etaP_out, int censOpt);
+
 // Per-subject AGQ kernel.  The node arrays are node-major: node k occupies rows
 // k*nobs .. k*nobs+nobs-1, and y is node-invariant.  Reports failure through ok_out
 // (non-throwing chol/inv) rather than throwing, unlike the two kernels above.
