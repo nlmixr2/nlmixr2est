@@ -449,6 +449,17 @@
 
 ## Bug fixes
 
+- The analytic FOCE (`interaction = FALSE`, `foce = "nonmem"`) gradient finds
+  each subject's frozen-variance mode in a flat, non-convex eta valley.  Its
+  Newton judged steps by the score norm only, so a step that lowered the
+  objective but first raised the score was halved away, and on an indefinite
+  Hessian the step headed for a saddle; the subject then fell back to the
+  per-subject finite difference, which is slow (minutes per gradient on an
+  8-subject warfarin model) and inaccurate there.  Steps are now also accepted
+  on an Armijo decrease of the frozen-variance objective, an indefinite
+  Hessian takes an exact-Hessian trust-region step (along negative curvature
+  to the region boundary), and a converged step no longer re-solves at the ODE
+  noise floor.
 - The forward-sensitivity `fast = TRUE` gradient of `ll()` endpoints now includes
   the eta-stationarity term `2 s' dEta/dX` for the theta and omega rows.  The
   inner `n1qn1` solve stops at `epsilon` (1e-3), so `s` is not exactly zero and
