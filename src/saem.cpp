@@ -5909,6 +5909,7 @@ private:
   mat COV1, COV0, LCOV1, LCOV0, COV21, COV20, MCOV1, MCOV0;
   mat Gamma2_phi1, Gamma2_phi0, mprior_phi1, mprior_phi0;
   vec g1Count; // per-column moment count behind the M-step's G1 diagonal, 0 for N
+  vec _penMoment; // G1's diagonal during penOmegaMstep()
   mat Gamma2_phi1Report; // the reported omega: Gamma2_phi1 before the minv floor, with fix()ed cells restored
   // ---- MCMC mixing diagnostics -------------------------------------------
   // saem computed its acceptance rate and threw it away, so a chain that had
@@ -6562,6 +6563,8 @@ private:
         if (i != j && (!corr || covstruct1(i, j) == 0)) continue;
         // a pooled column's entries are tied in penOmPoolCells(), or left to poolOmegaGroups()
         if (penOmInPool(i) || penOmInPool(j) || penOmFixed(i, j, n)) continue;
+        // a zero moment carries no information: log(v) alone has no minimum
+        if (_penMoment(i) <= 0.0 || _penMoment(j) <= 0.0) continue;
         cells.push_back({std::make_pair((arma::uword)i, (arma::uword)j)});
       }
     }
@@ -6586,8 +6589,8 @@ private:
     if (fixedG) return;
     vec cnt(ix.n_elem);
     for (unsigned int a = 0; a < ix.n_elem; ++a) cnt(a) = poolPresentCount(ix(a), ix(a));
-    // no occasion present anywhere: nothing to estimate
-    if (dOnly && accu(cnt) <= 0.0) return;
+    // no occasion present anywhere, or no moment: nothing to estimate
+    if ((dOnly && accu(cnt) <= 0.0) || all(_penMoment(ix) <= 0.0)) return;
     cells.push_back(dg);
     if (!dOnly) return;
     for (unsigned int a = 0; a < ix.n_elem; ++a) wDiag(ix(a)) = cnt(a);
@@ -6618,6 +6621,7 @@ private:
       vec gmin = minv(i1);
       for (unsigned int c = 0; c < n; ++c) G0(c, c) = std::max(G0(c, c), gmin(c));
     }
+    _penMoment = G1.diag();
     vec wDiag(n);
     wDiag.fill(-1.0);
     if (g1Count.n_elem == n) {
