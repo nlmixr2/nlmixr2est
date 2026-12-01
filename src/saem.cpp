@@ -6581,7 +6581,7 @@ private:
     // no moment: nothing to estimate
     if (all(_penMoment(ix) <= 0.0)) return;
     // collapsed form: the off-diagonal is the between-subject variance
-    if (offOk) { cells.push_back(off); nonneg.push_back(1); }
+    if (offOk) { cells.push_back(off); nonneg.push_back(omegaPoolMean ? 1 : 0); }
     if (fixedG) return;
     vec cnt(ix.n_elem);
     for (unsigned int a = 0; a < ix.n_elem; ++a) cnt(a) = poolPresentCount(ix(a), ix(a));

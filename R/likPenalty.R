@@ -573,6 +573,14 @@ nlmixr2LikPenaltyUdf <- function(spec) {
     return(NULL)
   }
   names(.tr) <- .exp
+  # the IOV state is process-global; use it only for the ui it rewrote
+  .rw <- c(
+    unlist(.two, use.names = FALSE),
+    if (!is.null(.col)) paste0("rx.", .col$pars$eta, ".", rep(.col$levels, each = length(.col$pars$eta)))
+  )
+  if (!all(.rw %in% .exp)) {
+    return(NULL)
+  }
   .slot <- function(nm) {
     if (length(nm) == 1L && nm %in% .exp && !is.na(.tr[[nm]])) .tr[[nm]] else -1L
   }

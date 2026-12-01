@@ -341,7 +341,11 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
         if (.k == .l) {
           .a <- .ord[.k] + 1L
           .b <- .off[.k] + 1L
-          .ret[.k, .k] <- switch(.kind[.k] + 1L, omega[.a, .a], omega[.a, .b], omega[.a, .a] - omega[.a, .b])
+          if (.kind[.k] == 0L) {
+            .ret[.k, .k] <- omega[.a, .a]
+          } else if (.b >= 1L && .b <= ncol(omega)) {
+            .ret[.k, .k] <- if (.kind[.k] == 1L) omega[.a, .b] else omega[.a, .a] - omega[.a, .b]
+          }
         } else if (.kind[.k] != 2L && .kind[.l] != 2L) {
           .ret[.k, .l] <- omega[.ord[.k] + 1L, .ord[.l] + 1L]
         }
