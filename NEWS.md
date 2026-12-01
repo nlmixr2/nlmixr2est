@@ -418,19 +418,6 @@
 
 ## Bug fixes
 
-- `est = "fo"` and `est = "foi"` now give the right objective, estimates and
-  covariance when a subject has records that are neither doses, observations
-  nor `evid = 2` rows: the hidden record rxode2 adds at time 0 for every
-  subject whose data start after time 0, and `mtime()` records.  Each such
-  record left a zero row in the FO residual covariance, which made it
-  singular, so the objective depended on how the singular matrix was
-  regularized.  For `theo_sd` with every time shifted by 1 h, the FO
-  objective at the same parameters was 333.6 instead of 155.6, and the fit
-  ended elsewhere.  FOCE and FOCEi were not affected.  With no observations
-  in the data at all, FO stopped with "index out of bounds", or returned a
-  wrong value when a hidden start record or an `mtime()` record was present;
-  it now gives 0, as FOCEi does.  nlmixr2est 7.2.1 has the same code.
-
 - A fit with `rxControl(method = "indLin")` on an ordinary ODE model now
   stops with an error at the start.  The estimation routines solve through
   `rxSolve_()`, which does not convert an ODE model to `matExp()` form, so
@@ -537,6 +524,13 @@
   the first `$runInfo` line; `$cov` had partially matched `covMethod = "failed"`.
 
 ### Estimation
+
+- `est = "fo"` and `est = "foi"` now build the residual covariance from the
+  observed rows only, so an `mtime()` record or the hidden start record
+  rxode2 adds for a subject whose data start after time 0 no longer changes
+  the objective, estimates or covariance.  With no observations at all, FO
+  now gives an objective of 0, as FOCEi does, instead of an error or a wrong
+  value.
 
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)

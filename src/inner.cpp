@@ -3776,13 +3776,8 @@ double likInner0(double *eta, int id) {
       } else if (op_focei.fo == 1) {
         if (anyCens) stop("FO censoring not supported.");
         if (anyNonNormal) stop("Generalized llik for FO is not supported");
-        // a, B and Vid have a row for every record that is neither a dose nor
-        // counted in nevid2, but the loop above fills only the first k, one per
-        // observation.  The rows of mtime() records and of rxode2's hidden evid 9
-        // start record stay zero, and a zero row makes Ci singular, so the FO
-        // likelihood takes the observed rows only.  A subject with no
-        // observations (it reaches here only when no subject has one) adds
-        // nothing, as under FOCEi; cholSE__() needs at least one row.
+        // Only the first k rows are observations; rows for mtime()/evid 9 records
+        // stay zero and would make Ci singular.  No observations adds nothing.
         const arma::uword nObsFo = (arma::uword)k;
         double lik = 0;
         if (nObsFo > 0) {
