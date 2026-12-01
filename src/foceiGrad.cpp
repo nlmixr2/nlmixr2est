@@ -573,36 +573,6 @@ void foceiGradSubjectAgqLeanFR_(const arma::mat& a, const arma::mat& aR,
   g_out = g; etaP_out = etaP; ok_out = g.is_finite();
 }
 
-// Test wrapper: the kernel's gradient for one structural-theta direction (the last
-// column of a/aR/A/AR, index neta) against the same gradient assembled from
-// foceiSeedsFR_'s seeds, censored observations included (censv/limv, censOpt).
-// Returns c(kernel, seeded, v), v the Lagrange multiplier.
-// [[Rcpp::export]]
-arma::vec foceiSeedsCheck_(const arma::mat& a, const arma::cube& A,
-                           const arma::mat& aR, const arma::cube& AR,
-                           const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
-                           const arma::vec& ehat, const arma::mat& Oi, int neta,
-                           const arma::ivec& censv, const arma::vec& limv, int censOpt) {
-  const int nobs = (int)a.n_rows;
-  arma::mat Rsig(nobs, 0), dvSens;
-  arma::cube RsigDir(nobs, a.n_cols, 0), dOiEst(neta, neta, 0);
-  arma::vec tr28, g; arma::mat etaP;
-  arma::ivec dirTh(1); dirTh[0] = neta + 1;
-  arma::ivec sigCol;
-  foceiGradSubjectFR_(a, A, aR, AR, Rsig, RsigDir, dvSens, censv, limv, censOpt, fv, yv, Rv, ehat, Oi,
-                      dOiEst, tr28, neta, 1, 0, 0, dirTh, sigCol, g, etaP, true);
-  arma::vec ca, caR, v; arma::mat cA, cAR;
-  foceiSeedsFR_(a, A, aR, AR, censv, limv, censOpt, fv, yv, Rv, ehat, Oi, neta, true, ca, caR, cA, cAR, &v);
-  double gs = 0.0;   // the sweep's quadrature for direction neta
-  for (int o = 0; o < nobs; o++) {
-    gs += ca[o] * a(o, neta) + caR[o] * aR(o, neta);
-    for (int l = 0; l < neta; l++) gs += cA(o, l) * A(o, l, neta) + cAR(o, l) * AR(o, l, neta);
-  }
-  arma::vec out(2 + neta); out[0] = g[0]; out[1] = gs;
-  for (int l = 0; l < neta; l++) out[2 + l] = v[l];
-  return out;
-}
-
 // (f,R) FOCE per-subject outer gradient.  The
 // inner problem is interaction-free (q0=-(y-f)/R0, q1=1/R0) with a frozen variance R0: the
 // eta-block (gPhi/Hf/Ht/dHtD) uses aRe (0 for nonmem, live E$aR for foce+) and the parameter
