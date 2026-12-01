@@ -27,6 +27,7 @@ nmTest({
     skip_if_not(is.function(get0(".rxCompileAsyncBegin", envir = asNamespace("rxode2"), inherits = FALSE)))
     .op <- options(rxode2.compile.async = TRUE)
     on.exit(options(.op))
+    on.exit(.foceiCompileAsyncEnd(), add = TRUE)
     .foceiCompileAsyncBegin()
     .t <- nlmixr2global$compileAsync
     expect_true(is.environment(.t))
