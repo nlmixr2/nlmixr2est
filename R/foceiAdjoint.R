@@ -9,112 +9,21 @@
   get0(name, envir = asNamespace("rxode2"), mode = "function", inherits = FALSE)
 }
 
-#' Does the installed rxode2 carry the seeded discrete adjoint the routes need?
+#' Does the installed rxode2 carry the seeded adjoint and its continuous engine?
 #'
-#' The seeded sweep (`.rxAdjointSeeded()`) and the companion expansion
-#' (`.rxAdjointExpand(vjp =)`); an older rxode2 keeps every fit on its own gradient.
+#' The seeded sweep (`.rxAdjointSeeded()`), the companion expansion
+#' (`.rxAdjointExpand(vjp =)`) and the engine switch `.rxContAdj()`; an older rxode2
+#' keeps every fit on its own gradient.  The engine runs the method the fit chose, so
+#' no method is excluded here: a subject the engine cannot reverse (delay, `mtime()`,
+#' ...) is declined by rxode2.
 #' @return logical
 #' @noRd
 .foceiAdjointRxOk <- function() {
   .expand <- .nmRxFun(".rxAdjointExpand")
   !is.null(.nmRxFun(".rxAdjointSeeded")) &&
-    !is.null(.nmRxFun(".rxSetErrNeq")) &&
+    !is.null(.nmRxFun(".rxContAdj")) &&
     !is.null(.expand) &&
     all(c("vjp", "hvp", "outputs") %in% names(formals(.expand)))
-}
-
-# rxode2 methods with an exact seeded adjoint on every route (the explicit rk4s fill),
-# then those whose adjoint is exact on some routes only (autos, the implicit-RK fills)
-.foceiAdjointSNames <- c(
-  "dop853s",
-  "dop5s",
-  "rk4s",
-  "eulers",
-  "midpoints",
-  "heuns",
-  "rk3s",
-  "rk43s",
-  "ck54s",
-  "bs32s",
-  "vern65s",
-  "vern76s",
-  "dop87s",
-  "dop54s",
-  "vern98s",
-  "f78s",
-  "f45s",
-  "t54s",
-  "pp54s",
-  "pp54bs",
-  "bs54s",
-  "ss54s",
-  "dp65s",
-  "c65s",
-  "tp64s",
-  "v65rs",
-  "dverk65s",
-  "tf65s",
-  "tp75s",
-  "v76rs",
-  "ss76s",
-  "v78s",
-  "dverk78s",
-  "dp85s",
-  "tp86s",
-  "v87es",
-  "v87rs",
-  "ev87s",
-  "k87s",
-  "v89s",
-  "t98as",
-  "v98rs",
-  "s98s",
-  "c108s",
-  "b109s",
-  "s1110as",
-  "o129s"
-)
-.foceiAdjointSNamesAuto <- c(
-  "autos",
-  "radauiia5s",
-  "sdirk43s",
-  "gauss6s",
-  "iiic6s",
-  "geng5s",
-  "backwardEulers",
-  "ros4s"
-)
-.foceiAdjointSCodes <- new.env(parent = emptyenv())
-
-#' The seeded-adjoint (`s`) method an adjoint fit solves a base ODE method with
-#'
-#' The method itself when it is one of `.foceiAdjointSNames`, else its `s` variant
-#' (base + 200) when that is one.  liblsoda and lsoda take `dop853s`.  Any other method
-#' has none: NA.  Names the installed rxode2 does not know are left out.
-#' @param method integer method (`rxControl()$method`)
-#' @return integer s-method, or NA_integer_
-#' @noRd
-.foceiAdjointSMethod <- function(method) {
-  .codes <- .foceiAdjointSCodes$codes
-  if (is.null(.codes)) {
-    .codes <- vapply(
-      c(.foceiAdjointSNames, .foceiAdjointSNamesAuto),
-      function(.m) {
-        tryCatch(as.integer(rxode2::odeMethodToInt(.m)), error = function(e) NA_integer_)
-      },
-      integer(1)
-    )
-    .codes <- .codes[!is.na(.codes)]
-    .foceiAdjointSCodes$codes <- .codes
-  }
-  method <- suppressWarnings(as.integer(method))
-  if (length(method) != 1L || is.na(method)) return(NA_integer_)
-  if (method %in% c(1L, 2L, 202L)) {
-    return(if ("dop853s" %in% names(.codes)) .codes[["dop853s"]] else NA_integer_)
-  }
-  if (method %in% .codes) return(method)
-  if (method < 200L && (method + 200L) %in% .codes) return(method + 200L)
-  NA_integer_
 }
 
 #' The method's name as `odeMethodToInt()` lists it (messages)
@@ -131,8 +40,8 @@
 
 #' Why `adjointGrad = TRUE` runs no adjoint route in this fit
 #'
-#' No adjoint route is built yet, so every request declines; the reason names the first
-#' thing that rules it out: the installed rxode2, then the solve method, else the build.
+#' No route is built yet, so every request declines; the reason names the first thing
+#' that rules it out: the installed rxode2, else the build.
 #' @param rxControl the fit's `rxControl()`
 #' @return list(why, method) with the reason and the method name the fit keeps
 #' @noRd
@@ -140,17 +49,10 @@
   .m <- rxControl$method
   if (is.null(.m)) .m <- 2L
   .nm <- .foceiMethodName(.m)
-  if (!.foceiAdjointRxOk()) {
-    .why <- "this rxode2 has no seeded discrete adjoint"
-  } else if (is.na(.foceiAdjointSMethod(.m)) || isTRUE(rxControl$stiff2 > 0)) {
-    if (isTRUE(rxControl$stiff2 > 0)) {
-      .nm <- paste0(.nm, "+", .foceiMethodName(rxControl$stiff2))
-      .why <- paste0("the AutoSwitch '", .nm, "' has no seeded discrete adjoint")
-    } else {
-      .why <- paste0("method '", .nm, "' has no seeded discrete adjoint")
-    }
+  .why <- if (!.foceiAdjointRxOk()) {
+    "this rxode2 has no seeded adjoint"
   } else {
-    .why <- "this nlmixr2est has no adjoint route"
+    "this nlmixr2est has no adjoint route"
   }
   list(why = .why, method = .nm)
 }

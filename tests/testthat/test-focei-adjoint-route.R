@@ -6,6 +6,9 @@ nmTest({
     .c <- foceiControl()
     expect_false(.c$adjointGrad)
     expect_identical(.c$adjointOrder, 1L)
+    expect_identical(.c$adjointBackward, "retrace")
+    expect_identical(foceiControl(adjointBackward = "generic")$adjointBackward, "generic")
+    expect_error(foceiControl(adjointBackward = "discrete"))
     expect_identical(foceiControl(adjointOrder = 2)$adjointOrder, 2L)
     expect_error(foceiControl(adjointGrad = NA))
     expect_error(foceiControl(adjointGrad = "yes"))
@@ -125,7 +128,7 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # an rxode2 that has the adjoint slots would run a route in a later change: this checks the decline
-    skip_if(isTRUE(.optSlots()[["adjSeedSet"]]))
+    skip_if(utils::getFromNamespace(".foceiAdjointRxOk", "nlmixr2est")())
     .fit <- function(est, ...) {
       ctl <- switch(
         est,
@@ -146,7 +149,7 @@ nmTest({
         expect_length(grep("adjointGrad:", .r$msg, fixed = TRUE), 1L)
         expect_true(
           grepl(
-            "this rxode2 has no seeded discrete adjoint",
+            "this rxode2 has no seeded adjoint",
             .r$msg[grepl("adjointGrad:", .r$msg, fixed = TRUE)],
             fixed = TRUE
           ),

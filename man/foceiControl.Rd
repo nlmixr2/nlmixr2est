@@ -38,6 +38,7 @@ foceiControl(
   fast = FALSE,
   adjointGrad = FALSE,
   adjointOrder = 1L,
+  adjointBackward = c("retrace", "generic"),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"),
   fdOutlierZ = 3.5,
   fdOutlierScale = TRUE,
@@ -444,18 +445,26 @@ the outer optimizer defaults to \code{"trust"} for FOCEi and
 \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 \code{foceif}) default this to \code{TRUE}.}
 
-\item{adjointGrad}{When \code{TRUE}, ask for the exact seeded discrete-adjoint
-gradient of the ODE solve for the structural thetas, on a method with a
-reversible (\code{"s"}) variant (\code{"dop853"} runs as \code{"dop853s"},
-\code{"rk4"} as \code{"rk4s"}, ...).  This build carries the option and the
-route selection only: with \code{TRUE} the fit says once why no adjoint route runs
-(an rxode2 without the seeded adjoint, a method without an \code{"s"} variant,
-or no route in this build) and keeps the gradient it would use with
-\code{FALSE}, on the method given.  Default \code{FALSE}.}
+\item{adjointGrad}{When \code{TRUE}, ask for the adjoint gradient of the ODE
+solve for the structural thetas.  The fit solves with the method it was given
+(\code{rxControl(method=)}, unchanged, no reversible variant is substituted) and
+rxode2's continuous adjoint reverses that solve, so the gradient is that of the
+true objective to the solve's tolerance, as with forward sensitivities.  This
+build carries the options and the route selection only: with \code{TRUE} the fit
+says once why no adjoint route runs (an rxode2 without the seeded adjoint, or no
+route in this build) and keeps the gradient it would use with \code{FALSE}, on
+the method given.  Default \code{FALSE}.}
 
 \item{adjointOrder}{Route of the \code{adjointGrad} gradient: \code{1L}
 (default) the first-order route, \code{2L} the second-order route.
 Ignored while \code{adjointGrad = FALSE}.}
+
+\item{adjointBackward}{How the continuous adjoint reverses the solve:
+\code{"retrace"} (default) transposes the forward's own scheme on the stages it
+recorded wherever rxode2 has a plug-in for the method (explicit Runge-Kutta), and
+walks the stored history generically elsewhere; \code{"generic"} always walks
+the history.  The choice is fixed by this option and the method; nothing is
+decided while solving.  Ignored while \code{adjointGrad = FALSE}.}
 
 \item{priorMethod}{Which of the shared prior kernel's three omega
     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
