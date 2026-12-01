@@ -87,6 +87,23 @@ nmTest({
     }
   })
 
+  test_that("mtime() records leave the finite-difference eta sensitivity in place", {
+    skip_on_cran()
+    # an mtime() record is neither a dose, an observation nor an evid 2 row
+    .mtimeMod <- .fdRowsLag()
+    .mtimeMod <- rxode2::model(.mtimeMod, mtime(t1) <- 3.3, append = alag(depot))
+    .d <- .fdRowsTheo()
+    for (.inner in c(0L, 1000L)) {
+      .fit <- function(eventSens) {
+        .nlmixr(.mtimeMod, .d, "focei", control = .fdRowsCtl(eventSens, inner = .inner))$objf
+      }
+      .fd <- .fit("fd")
+      .jump <- .fit("jump")
+      expect_true(is.finite(.fd))
+      expect_lt(abs(.fd - .jump), if (.inner == 0L) 1e-4 else 2e-4)
+    }
+  })
+
   test_that("a delay() duration's finite-difference sensitivity ignores evid 2 records", {
     skip_on_cran()
     # a delay() duration's eta and theta are finite-differenced in every

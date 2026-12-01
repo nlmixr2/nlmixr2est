@@ -3244,12 +3244,17 @@ double likInner0(double *eta, int id) {
         }
         if (finiteDiffNeeded) break;
       }
-      arma::mat etaGradF(fInd->a, getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind),
-                         op_focei.neta, false, true);
-      etaGradF.zeros();
-      arma::mat etaGradR(fInd->c, getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind),
-                         op_focei.neta, false, true);
-      etaGradR.zeros();
+      arma::mat etaGradFall(fInd->a, getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind),
+                            op_focei.neta, false, true);
+      etaGradFall.zeros();
+      arma::mat etaGradRall(fInd->c, getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind),
+                            op_focei.neta, false, true);
+      etaGradRall.zeros();
+      // The FD vectors hold only the evid 0 rows; mtime() and evid 9 records
+      // still count in the capacity above, so write into its leading rows.
+      const arma::uword nObsFd = (arma::uword)foceiIndNobs(ind);
+      auto etaGradF = etaGradFall.head_rows(nObsFd);
+      auto etaGradR = etaGradRall.head_rows(nObsFd);
       if (finiteDiffNeeded) {
         // need to optimize finite difference
         // First get the f0 for F and R based on current solve
