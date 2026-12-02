@@ -98,15 +98,18 @@
     .parts <- c(.parts, list(c("closed form+penalty: ", .pen)))
   }
   if (length(.reg) > 0L) {
+    .type <- as.integer(cfg$nonMuThetaOptType)
     .opt <- if (identical(as.integer(cfg$distribution), 4L)) {
       "bobyqa"
     } else {
-      # a single free coordinate always takes the 1-d search
+      # newuoa needs two free coordinates; one takes the 1-d search
       .nFree <- attr(tbl, "nFree0")
       if (is.null(.nFree)) {
         .nFree <- length(.reg)
       }
-      .type <- if (.nFree <= 1L) 0L else as.integer(cfg$nonMuThetaOptType)
+      if (.nFree <= 1L && identical(.type, 2L)) {
+        .type <- 0L
+      }
       c("optimize", "nelderMead", "newuoa")[.type + 1L]
     }
     .parts <- c(.parts, list(c(paste0("numerical (", .opt, "): "), .reg)))
