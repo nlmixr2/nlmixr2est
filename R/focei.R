@@ -4819,6 +4819,55 @@ rxUiGet.foceiEtaNames <- function(x, ...) {
 # attr(rxUiGet.foceiEtaNames, "desc") <- "focei eta names"
 attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
 
+#' Solve an adjoint (`s`) method with its forward method
+#'
+#' The adjoint methods (`rk4s`, `dop853s`, `ros43s`, ..., code = forward code
+#' + 200) refuse a model with forward sensitivities and no adjoint expansion,
+#' such as a fit's inner model.
+#'
+#' @param rxControl rxControl list
+#' @return rxControl, with the (named) forward method when `method` was an
+#'   adjoint one
+#' @noRd
+.rxControlAdjointForward <- function(rxControl) {
+  .m <- unname(rxControl$method)
+  if (length(.m) != 1L || !is.numeric(.m) || is.na(.m) || .m < 200L) {
+    return(rxControl)
+  }
+  .idx <- rxode2::odeMethodToInt(NULL)
+  .w <- match(c(.m, .m - 200L), .idx)
+  if (anyNA(.w)) {
+    return(rxControl)
+  }
+  rxControl$method <- .idx[.w[2]]
+  rxControl
+}
+
+#' Say which method replaced an adjoint method
+#'
+#' @param from method code requested
+#' @param to method code solved with
+#' @return nothing, called for the message
+#' @noRd
+.rxControlAdjointNote <- function(from, to) {
+  from <- unname(from)
+  to <- unname(to)
+  if (length(from) != 1L || length(to) != 1L || !isTRUE(from >= 200L) || isTRUE(from == to)) {
+    return(invisible())
+  }
+  .idx <- rxode2::odeMethodToInt(NULL)
+  .nm <- function(x) {
+    .n <- names(.idx)[match(x, .idx)]
+    if (length(.n) != 1L || is.na(.n)) as.character(x) else .n
+  }
+  .minfo(sprintf(
+    "method='%s' is an adjoint method; this fit solves with method='%s'",
+    .nm(from),
+    .nm(to)
+  ))
+  invisible()
+}
+
 #' This assigns the tolerances based on a different tolerance for the
 #' sensitivity equations
 #'
@@ -4832,6 +4881,16 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
 #' @author Matthew L. Fidler
 #' @noRd
 .foceiOptEnvAssignTol <- function(ui, env) {
+  # only the inner (sensitivity) model refuses an adjoint method
+  .adjFrom <- NULL
+  if (!is.null(env$model$inner)) {
+    .rxControl0 <- rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())
+    .rxControl1 <- .rxControlAdjointForward(.rxControl0)
+    if (!identical(.rxControl1$method, .rxControl0$method)) {
+      .adjFrom <- .rxControl0$method
+      rxode2::rxAssignControlValue(ui, "rxControl", .rxControl1)
+    }
+  }
   .len <- length(env$model$predNoLhs$state)
   rxode2::rxAssignControlValue(ui, "predNeq", .len)
   if (!is.null(env$model$inner)) {
@@ -4852,9 +4911,13 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
       isTRUE(rxode2::rxModelVars(env$model$inner)$flags[["hasDelay"]] == 1L)
   ) {
     .rxControl2 <- rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())
-    if (isTRUE(unname(.rxControl2$method) == 2L)) {
-      .rxControl2$method <- 0L
-      .rxControl2$stiff2 <- 13L
+    # foceiFitCpp_ bypasses rxSolve()'s hasDelay enforcement; only dense dop853
+    # records the delay history
+    if (!isTRUE(unname(.rxControl2$method) == 0L) || !isTRUE(.rxControl2$dense)) {
+      if (!isTRUE(unname(.rxControl2$method) == 0L)) {
+        .rxControl2$method <- 0L
+        .rxControl2$stiff2 <- 13L
+      }
       .rxControl2$dense <- TRUE
       rxode2::rxAssignControlValue(ui, "rxControl", .rxControl2)
     }
@@ -4863,6 +4926,9 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
       .rxControl2 <- .rxControlDelayLagTol(.rxControl2, rxode2::rxGetControl(ui, "sigdig", NULL))
       rxode2::rxAssignControlValue(ui, "rxControl", .rxControl2)
     }
+  }
+  if (!is.null(.adjFrom)) {
+    .rxControlAdjointNote(.adjFrom, rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())$method)
   }
   # matExp-native sensitivities (#860): foceiFitCpp_ solves through
   # rxode2::rxSolve_() directly, which -- unlike rxSolve.default()'s S3
@@ -6901,6 +6967,12 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # happen -- the bulk of setup cost.  It is timed as "setup" (matching the
   # historical setupTime, which was measured around rxSymPySetupPred) so it is
   # not silently absorbed into the "other" bucket.
+  if (!identical(rxode2::rxGetControl(ui, "muModel", "none"), "none")) {
+    # the mu-referenced regression uses baseline covariates, so time-varying
+    # ones stay with the outer optimizer
+    .nlmixrSetMuRefTimeVarying(ui, .muRefTimeVarying(env$data, ui))
+    on.exit(.nlmixrRmMuRefTimeVarying(ui), add = TRUE)
+  }
   .env <- nlmixrWithTiming("setup", {
     ui$foceiOptEnv
   })
