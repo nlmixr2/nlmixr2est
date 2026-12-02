@@ -471,8 +471,11 @@
   analytic covariance were wrong for a mu-referenced theta that also enters the
   residual variance directly (e.g. `sdr <- add.sd + 0.3*exp(tcl)` with
   `cl <- exp(tcl + eta.cl)`) under FOCEi and FOCE: the theta reused its eta's
-  sensitivity direction and lost the `dR/dtheta` term.  Such a theta now gets
-  its own direction.
+  sensitivity direction and lost the `dR/dtheta` term.  The gradient now adds
+  that explicit variance term to the theta's closed-form row (no extra
+  sensitivity direction); the analytic covariance, and a theta that also moves
+  the prediction or the ODEs outside its mu-reference, give the theta its own
+  direction.
 
 - `foceiControl(fast=TRUE)` / `laplaceControl(fast=TRUE)` with a `+ dt()` or
   `+ dcauchy()` endpoint reported a wrong objective: the analytic-gradient outer

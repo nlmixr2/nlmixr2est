@@ -29,36 +29,11 @@
   if (length(.etaDirs) == 0L || length(.thDirs) == 0L) {
     return(list())
   }
-  .vars <- ls(envir = .s, all.names = TRUE)
-  .odeNames <- paste0("rx__d_dt_", .st, "__")
-  # matExp()/indLin() ODEs are only materialized later (.rxJacobian); delay() histories carry
-  # their own per-direction sensitivities; mtime() right-hand sides are not part of the proof
-  if (!all(.odeNames %in% .vars) || any(startsWith(.vars, "rx__pastRhs_")) || nzchar(.mtimeLinesStr(.s))) {
+  .E <- .foceiMuRefExprs(.s, .st)
+  if (is.null(.E)) {
     return(list())
   }
   .S <- symengine::S
-  .get <- function(.v) tryCatch(.S(get(.v, envir = .s)), error = function(e) NULL)
-  .exprNames <- c(
-    .odeNames,
-    paste0("rx_", .st, "_ini_0__"),
-    .foceiAnalyticDoseVars(.s),
-    "rx_pred_",
-    "rx_r_",
-    "rx_yj_",
-    "rx_lambda_",
-    "rx_low_",
-    "rx_hi_"
-  )
-  .exprNames <- intersect(.exprNames, .vars)
-  .E <- lapply(stats::setNames(.exprNames, .exprNames), .get)
-  # an expression symengine cannot represent must not silently drop out of the proof
-  if (
-    length(.E) == 0L ||
-      any(vapply(.E, is.null, logical(1))) ||
-      any(vapply(.E, function(.x) grepl("delay(", rxode2::rxFromSE(.x), fixed = TRUE), logical(1)))
-  ) {
-    return(list())
-  }
   .isZero <- .rxFoceiCarryIsZero
   .allEta <- unique(unlist(lapply(.E, function(.x) grep("^ETA_[0-9]+_$", .rxFoceiCarryFreeSyms(.x), value = TRUE))))
   # c is free of etas and states when the identity holds, so these substitutions only simplify it
@@ -167,6 +142,96 @@
     }
   }
   .res
+}
+
+#' The model expressions a direction-reuse proof covers
+#'
+#' @param .s pruned sensitivity environment (`ui$loadPruneSens`)
+#' @param .st ODE state names
+#' @return named list of symengine expressions, or `NULL` when one is out of reach of the proof
+#' @noRd
+.foceiMuRefExprs <- function(.s, .st) {
+  .vars <- ls(envir = .s, all.names = TRUE)
+  .odeNames <- paste0("rx__d_dt_", .st, "__")
+  # matExp()/indLin() ODEs are only materialized later (.rxJacobian); delay() histories carry
+  # their own per-direction sensitivities; mtime() right-hand sides are not part of the proof
+  if (!all(.odeNames %in% .vars) || any(startsWith(.vars, "rx__pastRhs_")) || nzchar(.mtimeLinesStr(.s))) {
+    return(NULL)
+  }
+  .exprNames <- c(
+    .odeNames,
+    paste0("rx_", .st, "_ini_0__"),
+    .foceiAnalyticDoseVars(.s),
+    "rx_pred_",
+    "rx_r_",
+    "rx_yj_",
+    "rx_lambda_",
+    "rx_low_",
+    "rx_hi_"
+  )
+  .exprNames <- intersect(.exprNames, .vars)
+  .E <- lapply(
+    stats::setNames(.exprNames, .exprNames),
+    function(.v) tryCatch(symengine::S(get(.v, envir = .s)), error = function(e) NULL)
+  )
+  # an expression symengine cannot represent must not silently drop out of the proof
+  if (
+    length(.E) == 0L ||
+      any(vapply(.E, is.null, logical(1))) ||
+      any(vapply(.E, function(.x) grepl("delay(", rxode2::rxFromSE(.x), fixed = TRUE), logical(1)))
+  ) {
+    return(NULL)
+  }
+  .E
+}
+
+#' Mu-referenced thetas that also enter the residual variance explicitly
+#'
+#' Such a theta moves every model expression but `rx_r_` exactly as its eta does, so it keeps
+#' the eta's direction; the rest, `D(rx_r_, theta) - D(rx_r_, eta)` at fixed states, is an
+#' explicit variance term with no state chain.  The augmented model emits it as a residual
+#' (sigma-like) slot that the gradient adds to the theta's row.
+#' @param ui rxode2 ui
+#' @param .s pruned sensitivity environment; loaded only when a candidate exists
+#' @return named character `THETA_n_ -> ETA_k_` (empty when none is proven)
+#' @noRd
+.foceiMuRefROnly <- function(ui, .s = NULL) {
+  .mr <- tryCatch(ui$muRefDataFrame, error = function(e) NULL)
+  if (is.null(.mr) || nrow(.mr) == 0L || .uiHasIov(ui)) {
+    return(character(0))
+  }
+  .mr <- .mr[!duplicated(.mr$theta) & !duplicated(.mr$theta, fromLast = TRUE), , drop = FALSE]
+  .mr <- .mr[.foceiNameOccurrence(ui, .mr$theta) > 1L, , drop = FALSE]
+  if (nrow(.mr) == 0L) {
+    return(character(0))
+  }
+  .ini <- ui$iniDf
+  .th <- paste0("THETA_", .ini$ntheta[match(.mr$theta, .ini$name)], "_")
+  .et <- paste0("ETA_", .ini$neta1[match(.mr$eta, .ini$name)], "_")
+  if (is.null(.s)) {
+    .s <- ui$loadPruneSens
+  }
+  .E <- .foceiMuRefExprs(.s, rxode2::rxStateOde(.s))
+  if (is.null(.E) || is.null(.E$rx_r_)) {
+    return(character(0))
+  }
+  .E$rx_r_ <- NULL
+  .zero <- function(.x) {
+    .x <- tryCatch(symengine::expand(.x), error = function(e) NULL)
+    !is.null(.x) && .rxFoceiCarryIsZero(.x)
+  }
+  .ok <- vapply(
+    seq_along(.th),
+    function(.i) {
+      all(vapply(
+        .E,
+        function(.x) .zero(symengine::D(.x, symengine::S(.th[.i])) - symengine::D(.x, symengine::S(.et[.i]))),
+        logical(1)
+      ))
+    },
+    logical(1)
+  )
+  stats::setNames(.et[.ok], .th[.ok])
 }
 
 #' Is a reuse scale free of poles in the parameter domain?

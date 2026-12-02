@@ -128,7 +128,10 @@
       ## is positional and cannot, so carry the map explicitly.  Getting this wrong is
       ## silent -- the arity guard in analyticOuterGradDirect() just declines to finite
       ## differences -- which is how both cases went unnoticed.
-      .kernelNames <- c(st$dir$thStruct, st$ef$sgName, st$omNames)
+      ## a theta in dir$rOnly also takes a residual slot after the sigmas (its explicit
+      ## variance term), which C++ adds to its row (gFold)
+      .sgK <- c(st$ef$sgName, st$dir$rOnly)
+      .kernelNames <- c(st$dir$thStruct, .sgK, st$omNames)
       .thAll <- ui$iniDf$name[!is.na(ui$iniDf$ntheta)]
       .thRows <- ui$iniDf[!is.na(ui$iniDf$ntheta), , drop = FALSE]
       .thRows <- .thRows[order(.thRows$ntheta), , drop = FALSE]
@@ -148,7 +151,7 @@
       ## The augmented model emits its rx_rsig_ columns in sorted theta-number order
       ## (am$sigTh, i.e. ini() order); the kernel's sigma slots follow ef$sgName (additive
       ## first).  sigCol is the rsig column of each kernel sigma slot.
-      .sigCol <- match(ui$iniDf$ntheta[match(st$ef$sgName, ui$iniDf$name)], am$sigTh)
+      .sigCol <- match(ui$iniDf$ntheta[match(.sgK, ui$iniDf$name)], am$sigTh)
       if (anyNA(.sigCol)) {
         return(NULL)
       }
@@ -162,7 +165,11 @@
         colsNode = .colsNode,
         neta = as.integer(st$neta),
         nth = as.integer(st$dir$nth),
-        nsg = as.integer(length(st$ef$sgName)),
+        nsg = as.integer(length(.sgK)),
+        gFold = as.integer(rbind(
+          length(st$dir$thStruct) + length(st$ef$sgName) + seq_along(st$dir$rOnly) - 1L,
+          match(st$dir$rOnly, st$dir$thStruct) - 1L
+        )),
         nom = as.integer(length(st$dOiEst)),
         dirTh = as.integer(st$dir$dirTh),
         sigCol = as.integer(.sigCol),
@@ -579,7 +586,9 @@
   keep <- !.iniIsFixed(ini, ef$sgName)
   ef$sgVar <- ef$sgVar[keep]
   ef$sgName <- ef$sgName[keep]
-  .dir <- .foceiAnalyticDirections(ini, thetaForEta, ef$sgName, neta, sharedEta = unname(.foceiEtaOccurrence(ui) > 1L))
+  .dir <- .foceiAnalyticDirections(ini, thetaForEta, ef$sgName, neta,
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L), rOnly = names(.foceiMuRefROnly(ui))
+  )
   if (is.null(.dir)) {
     return(NULL)
   }
@@ -663,7 +672,7 @@
       }
       # Kernel names can be longer than the gradient (an estimated boxCox lambda is both
       # a theta direction and a sigma slot), so gather through gMap, as the C++ does.
-      .nmKer <- c(.st$dir$thStruct, .st$ef$sgName, .st$omNames)
+      .nmKer <- c(.st$dir$thStruct, .st$ef$sgName, .st$dir$rOnly, .st$omNames)
       .gp <- tryCatch(.foceiGradPooledSetup(ui), error = function(e) NULL)
       .map <- if (is.null(.gp)) NULL else .gp$gMap
       if (is.null(.map) || length(.map) != length(.g) || any(.map < 0L) || any(.map >= length(.nmKer))) {
@@ -778,7 +787,8 @@
     .map$thetaForEta,
     ef$sgName,
     neta,
-    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L)
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    rOnly = names(.foceiMuRefROnly(ui))
   )
 }
 
