@@ -48,7 +48,7 @@ nmTest({
   .ebePolishNm <- c("tcl", "tv", "add.sd")
 
   test_that("etaPolish control: default, validation, option", {
-    expect_identical(foceiControl()$etaPolish, "none")
+    withr::with_options(list(nlmixr2est.etaPolish = NULL), expect_identical(foceiControl()$etaPolish, "none"))
     expect_identical(foceiControl(etaPolish = "newton1")$etaPolish, "newton1")
     expect_identical(agqControl(etaPolish = "newton")$etaPolish, "newton")
     expect_identical(laplaceControl(etaPolish = "newton1")$etaPolish, "newton1")
