@@ -261,6 +261,14 @@
   }
   .inits <- ui$saemInit
   .rxControl <- rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())
+  if (!is.null(.model$saemPhi1Hess2)) {
+    # innerHess2 has forward sensitivities and refuses an adjoint method
+    .adjFrom <- .rxControl$method
+    .rxControl <- .rxControlAdjointForward(.rxControl)
+    .rxControlAdjointNote(.adjFrom, .rxControl$method)
+    # the post-fit focei pass then solves the same way without a second note
+    rxode2::rxAssignControlValue(ui, "rxControl", .rxControl)
+  }
   ## Delay differential equation models need a dense-output solver so delay()
   ## history is RECORDED (dense=TRUE) and interpolated; the SAEM default
   ## (liblsoda/lsoda) does neither, which mis-evaluates delay() throughout the fit
