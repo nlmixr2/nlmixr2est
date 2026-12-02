@@ -1666,12 +1666,14 @@ rxGetDistributionFoceiLines <- function(line) {
 }
 
 # closed-form log-densities matching rxode2ll's llik*(); x is the observation and
-# a, b, c the remaining arguments in order
+# a, b, c the remaining arguments in order.  log(pi) is a literal: rxode2 makes
+# `pi` a model parameter, and where it lands in the parameter order depends on
+# how rxOptExpr() arranges the lines, so peers in the ODE pool disagreed on it.
 .foceiLlikForms <- list(
-  llikNorm = quote(-0.5 * log(2 * pi) - log(b) - 0.5 * ((x - a) / b)^2),
-  llikT = quote(lgamma((a + 1) / 2) - lgamma(a / 2) - 0.5 * log(a * pi) - log(c) -
+  llikNorm = quote(-0.918938533204673 - log(b) - 0.5 * ((x - a) / b)^2),
+  llikT = quote(lgamma((a + 1) / 2) - lgamma(a / 2) - 0.5 * log(a) - 0.5723649429247 - log(c) -
     (a + 1) / 2 * log(1 + ((x - b) / c)^2 / a)),
-  llikCauchy = quote(-log(pi) - log(b) - log(1 + ((x - a) / b)^2)),
+  llikCauchy = quote(-1.1447298858494 - log(b) - log(1 + ((x - a) / b)^2)),
   llikPois = quote(x * log(a) - a - lgamma(x + 1)),
   llikBinom = quote(lgamma(a + 1) - lgamma(x + 1) - lgamma(a - x + 1) + x * log(b) + (a - x) * log(1 - b)),
   llikNbinom = quote(lgamma(x + a) - lgamma(a) - lgamma(x + 1) + a * log(b) + x * log(1 - b)),
@@ -4627,7 +4629,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .sensMethod,
     .rxMethod,
     .fast,
-    "llikClosedForm2",
+    "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
     .foceType,
     .agqNodes,

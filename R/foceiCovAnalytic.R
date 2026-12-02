@@ -2610,6 +2610,16 @@
       # exactly (thetas in ntheta order, etas in neta order, then covariates).
       .param <- .uiGetThetaEtaParams(ui, TRUE) # params(THETA[1], .., ETA[1], .., covs)
       .param <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .param))
+      if (isTRUE(llik)) {
+        # DV in the same place as the inner model's param() (.innerInternal):
+        # undeclared, its position follows the optimized line order, and the
+        # inner model reads the pool's par_ptr by index
+        .param <- if (grepl("\\(\\s*\\)$", .param)) {
+          sub("\\(\\s*\\)$", "(DV)", .param)
+        } else {
+          sub("\\)$", ", DV)", .param)
+        }
+      }
       # Same compartment/endpoint prologue and epilogue the inner, predOnly and predNoLhs
       # models get from .toRx (which pastes toRxParam + body + toRxDvidCmt).  This model
       # builds its own text and calls .nlmixr2estRxode2 directly, so without this it was

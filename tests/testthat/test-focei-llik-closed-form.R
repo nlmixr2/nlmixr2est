@@ -22,6 +22,8 @@ nmTest({
       .c <- .cases[[.n]]
       .ref <- do.call(getExportedValue("rxode2", .n), unname(.c))$fx
       expect_equal(eval(.foceiLlikForms[[.n]], .c), .ref, tolerance = 1e-12, info = .n)
+      # `pi` would become a model parameter whose position the pooled models disagree on
+      expect_false("pi" %in% all.vars(.foceiLlikForms[[.n]]), info = .n)
     }
   })
 })
