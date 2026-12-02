@@ -33,6 +33,7 @@
   ## rxode2 >= 5.1.6 (DESCRIPTION).
   .strCmp <- if (is.null(ui)) list() else .nlmixr2estStrCmp(ui)
   model <- .nlmixr2estStrCmpSeed(model, .strCmp)
+  model <- .nlmixr2estParamDv(model)
   .ret <- rxode2::rxode2(model, ...)
   .bad <- .nlmixr2estStrCmpBad(rxode2::rxModelVars(.ret), .strCmp)
   if (length(.strCmp) > 0L && length(.bad) > 0L) {
@@ -51,6 +52,31 @@
     attr(.ret, "nlmixr2estEventSens") <- .es
   }
   .ret
+}
+
+# Whether generated model text reads DV
+.nlmixr2estReadsDv <- function(x) {
+  any(grepl("(^|[^[:alnum:]_.])DV([^[:alnum:]_.]|$)", x))
+}
+
+# A generated model that reads DV declares it in its first params() statement
+# (rxode2 honors only the first, nlmixr2/rxode2#1279).  Undeclared, DV's position
+# follows the line order, and pooled models read par_ptr by index.
+.nlmixr2estParamDv <- function(model) {
+  if (!is.character(model) || !.nlmixr2estReadsDv(model)) {
+    return(model)
+  }
+  .l <- strsplit(paste(model, collapse = "\n"), "\n")[[1]]
+  .i <- grep("^\\s*params?\\(", .l)[1]
+  if (is.na(.i) || grepl("(\\(|,)\\s*DV\\s*(,|\\))", .l[.i])) {
+    return(model)
+  }
+  .l[.i] <- if (grepl("\\(\\s*\\)\\s*;?\\s*$", .l[.i])) {
+    sub("\\(\\s*\\)\\s*;?\\s*$", "(DV)", .l[.i])
+  } else {
+    sub("\\)\\s*;?\\s*$", ", DV)", .l[.i])
+  }
+  paste(.l, collapse = "\n")
 }
 
 #' String-literal table the estimation data is coded against
