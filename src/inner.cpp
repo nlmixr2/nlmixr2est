@@ -8864,6 +8864,27 @@ static inline bool contribDeclineAnalyticGrad(void) {
   return declineHere(119);
 }
 
+// rxode2 refused every subject of the adjoint solve at the very first gradient (or its entry
+// points are missing): the same would happen at every iteration, so the fit stops here and R
+// runs it again as adjointGrad = FALSE (.foceiAdjointAllDeclined) instead of differencing
+static bool adjointAllDeclinedSite(int site) {
+  return site == 33 || site == 34 || site == 128 || site == 129;
+}
+static bool analyticOuterGradDeclined() {
+  const bool adj = _gradPooled.ok && _gradPooled.adjOn;
+  if (adj && op_focei.nAdjSeeded == 0 && adjointAllDeclinedSite(op_focei.lastDeclineSite))
+    stop("adjointGrad: rxode2 declined every subject at run time (site #%d)", op_focei.lastDeclineSite);
+  if (!op_focei.warnedAnalyticFallback) {
+    op_focei.warnedAnalyticFallback = 1;
+    if (adj)   // an adjoint fit names where it declined
+      Rf_warning("adjointGrad: the adjoint gradient declined at run time (site #%d); used finite differences",
+                 op_focei.lastDeclineSite);
+    else
+      Rf_warning("analytic outer gradient declined; used finite differences");
+  }
+  return false;
+}
+
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
   op_focei.calcGrad = 1;
@@ -8903,22 +8924,7 @@ static bool analyticOuterGrad(double *theta, double *g) {
   // had to be kept in step by hand, and it forced etaObf/omega/.gradTheta to be rebuilt
   // as R objects on EVERY gradient evaluation).  A decline now goes straight to the
   // ordinary finite-difference gradient, which is correct -- just slower.
-  // rxode2 refused every subject of the adjoint solve at the very first gradient (or its entry
-  // points are missing): the same would happen at every iteration, so the fit stops here and R
-  // runs it again as adjointGrad = FALSE (.foceiAdjointAllDeclined) instead of differencing
-  if (_gradPooled.ok && _gradPooled.adjOn && op_focei.nAdjSeeded == 0 &&
-      (op_focei.lastDeclineSite == 33 || op_focei.lastDeclineSite == 34 || op_focei.lastDeclineSite == 128 ||
-       op_focei.lastDeclineSite == 129))
-    stop("adjointGrad: rxode2 declined every subject at run time (site #%d)", op_focei.lastDeclineSite);
-  if (!op_focei.warnedAnalyticFallback) {
-    op_focei.warnedAnalyticFallback = 1;
-    if (_gradPooled.ok && _gradPooled.adjOn)   // an adjoint fit names where it declined
-      Rf_warning("adjointGrad: the adjoint gradient declined at run time (site #%d); used finite differences",
-                 op_focei.lastDeclineSite);
-    else
-      Rf_warning("analytic outer gradient declined; used finite differences");
-  }
-  return false;
+  return analyticOuterGradDeclined();
 }
 
 // The progress-bar style, read once per fit so the gradient (an optimizer
@@ -21906,6 +21912,17 @@ static int adjFoceLeanCb0(int cSub, int pass, int nPrev, const double *grad, con
   }
   return adjTakeGrad(*L.out, X, cSub, nPrev, grad);
 }
+// Set 0 of the lean callback: the cover and output seeds of the (f, R) x-adjoint
+static void adjLeanSet0Seeds(const AdjLeanSub &S, const arma::vec &rf, const arma::vec &rR, int nobs,
+                             int nBase, int nPo, double *cover, double *outSeed) {
+  for (int o = 0; o < nobs; ++o) {
+    const double sf = rf[o], sR = S.rawR[o] < foceiRFloor ? 0.0 : rR[o];
+    for (int j = 0; j < nBase; ++j)
+      cover[(size_t)o * nBase + j] = sf * S.cvy(o, j) + sR * S.cvy(o, (size_t)nBase + j);
+    outSeed[(size_t)o * nPo] = sf;
+    if (nPo > 1) outSeed[(size_t)o * nPo + 1] = sR;
+  }
+}
 static int adjLeanCb0(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                       const double *pairOut, int nobs, int nBase, int np, double *cover,
                       double *outSeed, int *pairSet, const AdjLeanCtx &L) {
@@ -21940,13 +21957,7 @@ static int adjLeanCb0(int cSub, int pass, int nPrev, const double *grad, const d
     foceiLeanSeedsFR_(E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, E.R, ehat, *X.Oi, neta,
                       gradInnerScore, nullptr, nullptr, rf, rR, ca, caR, cA, cAR);
     // set 0, nu_c: an x-adjoint through (f, R) (their partials wrt S_eta vanish)
-    for (int o = 0; o < nobs; ++o) {
-      const double sf = rf[o], sR = S.rawR[o] < foceiRFloor ? 0.0 : rR[o];
-      for (int j = 0; j < nBase; ++j)
-        cover[(size_t)o * nBase + j] = sf * S.cvy(o, j) + sR * S.cvy(o, (size_t)nBase + j);
-      outSeed[(size_t)o * nPo] = sf;
-      if (nPo > 1) outSeed[(size_t)o * nPo + 1] = sR;
-    }
+    adjLeanSet0Seeds(S, rf, rR, nobs, nBase, nPo, cover, outSeed);
     // set 1, sweep A: up = its eta quadratures + explicit term
     S.up.zeros(neta);
     fill(cover + (size_t)nobs * nBase, S.up.memptr(), nAdj, nAdj + neta);

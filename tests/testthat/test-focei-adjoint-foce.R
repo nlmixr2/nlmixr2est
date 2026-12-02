@@ -49,7 +49,7 @@
   b$y[4] <- b$f[4] - 0.2
   b
 }
-.foceLeanRun <- function(b) .Call(nlmixr2est:::`_nlmixr2est_foceLeanTest_`, b)
+.foceLeanRun <- function(b) .Call(`_nlmixr2est_foceLeanTest_`, b)
 
 test_that("the lean FOCE kernel and seeds reproduce the FOCE kernel (#1496)", {
   set.seed(1500)
