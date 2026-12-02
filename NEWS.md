@@ -511,11 +511,24 @@
   polish, the gradient's re-solves) into them, so its reset bound differed from a multi-thread
   fit's; fits at one thread that tried an eta reset can change.
 
+- `focei` and related methods stop with an error when the ODE solve fails
+  for every subject at the initial estimates (for example a fixed-step
+  explicit method on a stiff model).  The fit returned the failed-solve
+  penalty as its objective (`badSolveObjfAdj` per subject) and stopped
+  with no warning.  The check also covers mixture models, and a fit with
+  `maxInnerIterations = 0` now gives a subject whose solve failed the
+  penalty instead of an objective of 0.
+
 - A fit with an adjoint solving method (`rxControl(method = "dop853s")`,
   `"rk4s"`, `"ros43s"`, `"radauiia5s"`, ...) solves with the forward method
   of the same scheme (`"dop853"`, `"rk4"`, `"ros43"`, ...) and says so; rxode2
   refuses the adjoint methods on the inner model (forward sensitivities
   without the adjoint expansion), so these fits failed.
+
+- A FOCEi-family fit of a `delay()` model with an explicit forward method
+  other than the default (`rxControl(method = "dop853")`, `"ros43"`, ...)
+  now solves with dense `dop853` like the default; it solved without the
+  dense delay history and returned a wrong objective.
 
 - `foceiControl(fast=TRUE)` / `laplaceControl(fast=TRUE)` with a `+ dt()` or
   `+ dcauchy()` endpoint reported a wrong objective: the analytic-gradient outer
@@ -749,6 +762,11 @@
   `+ dnorm()`, `t()`, ...) added `log(2*pi)` per row to the objective instead
   of dropping it, so it was `2*n*log(2*pi)` above the same Gaussian model;
   the constant is now dropped as it is with etas (#1478).
+- The mu-referenced FOCEi family (`mfocei`, ...) and `imp`/`impmap`/`qrpem`
+  no longer regress a time-varying mu-referenced covariate on its baseline
+  value; its coefficient is estimated by the outer optimizer / M-step (it was
+  left at its initial value, or at 0 when the baseline was 0 for everyone)
+  (#1461).
 - `est="saem"`: when an endpoint's residual error cannot be matched to
   `ini()` parameters, the error now names the endpoint and the error
   argument(s) that are not `ini()` parameters (#1516).
