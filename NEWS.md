@@ -8,6 +8,18 @@
   the EM phase, the covariance and everything after.  This cut the burn-in
   time of a 120-subject ODE model by about a third; `burnRtol = NULL`
   restores the previous behavior (#1608).
+
+- `est = "saem"` now refines its non-mu-referenced thetas (`nonMuTheta =
+  "regress"`) from the first iteration, in every phase, with a Nelder-Mead
+  search of at most 20 evaluations stopped at an absolute objective change of
+  `1e-4`, as Monolix does (`saemControl(nonMuThetaOpt = "nelderMead",
+  nonMuThetaMaxEval = 20, nonMuThetaTol = 1e-4, nonMuThetaStart = "all")`).
+  Previously the refinement started at half of `nBurn + nEm`, so extending
+  either phase moved its start, and used a 25-evaluation newuoa search.  Fits
+  with a non-mu theta change; `nonMuThetaStart = "half"`,
+  `nonMuThetaOpt = "newuoa"`, `nonMuThetaMaxEval = 25` and
+  `nonMuThetaTol = .Machine$double.eps^0.25` reproduce the previous fits.
+
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
   approximation NONMEM uses for `METHOD=COND LAPLACE INTERACTION` (Wang 2007,
   J Pharmacokinet Pharmacodyn 34:575, Eq. 15): the inner Hessian and the

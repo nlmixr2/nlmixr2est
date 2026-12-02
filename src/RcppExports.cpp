@@ -1692,6 +1692,18 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// saemNelderTest
+SEXP saemNelderTest(SEXP inTol, SEXP inAbs);
+RcppExport SEXP _nlmixr2est_saemNelderTest(SEXP inTolSEXP, SEXP inAbsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type inTol(inTolSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type inAbs(inAbsSEXP);
+    rcpp_result_gen = Rcpp::wrap(saemNelderTest(inTol, inAbs));
+    return rcpp_result_gen;
+END_RCPP
+}
 // saemGainsTest
 SEXP saemGainsTest(SEXP inKiter, SEXP inNBurn, SEXP inNiter, SEXP inBurnShift, SEXP inMixExp, SEXP inEmExp);
 RcppExport SEXP _nlmixr2est_saemGainsTest(SEXP inKiterSEXP, SEXP inNBurnSEXP, SEXP inNiterSEXP, SEXP inBurnShiftSEXP, SEXP inMixExpSEXP, SEXP inEmExpSEXP) {

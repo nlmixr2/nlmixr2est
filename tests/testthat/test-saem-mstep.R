@@ -39,6 +39,9 @@ test_that("saem M-step table classifies each theta", {
   # a covariate coefficient is no extra free coordinate
   attr(tbl2, "nFree0") <- 1L
   expect_equal(.saemMstepNote(tbl2, cfg), "numerical (optimize): ta, tb")
+  # nelder-mead (the default) also takes a single free coordinate
+  cfg$nonMuThetaOptType <- 1L
+  expect_equal(.saemMstepNote(tbl2, cfg), "numerical (nelderMead): ta, tb")
   cfg$nonMuTheta <- "eta"
   tbl <- .saemMstepTable(ui, cfg)
   expect_equal(tbl$update[tbl$theta == "tv"], "stochastic")
@@ -100,7 +103,7 @@ test_that("saem fit reports its M-step split", {
   }
   ctl <- saemControl(print = 0, nBurn = 10, nEm = 10, calcTables = FALSE, covMethod = "")
   fit <- suppressWarnings(nlmixr2(one, theo_sd, "saem", ctl))
-  expect_true("closed form: tka, tcl; numerical (optimize): tv" %in% fit$runInfo)
+  expect_true("closed form: tka, tcl; numerical (nelderMead): tv" %in% fit$runInfo)
   expect_equal(
     setNames(fit$saemMstep$update, fit$saemMstep$theta)[c("tka", "tcl", "tv")],
     c(tka = "closed-form", tcl = "closed-form", tv = "regress")

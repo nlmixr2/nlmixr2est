@@ -52,6 +52,10 @@ extern "C" void nelder_fn(fn_ptr func, int n, double *start, double *step,
 			  int itmax, double ftol_rel, double rcoef, double ecoef, double ccoef,
 			  int *iconv, int *it, int *nfcall, double *ynewlo, double *xmin,
 			  int *iprint);
+extern "C" void nelder_fn_abs(fn_ptr func, int n, double *start, double *step,
+                              int itmax, double ftol_abs, double rcoef, double ecoef,
+                              double ccoef, int *iconv, int *it, int *nfcall,
+                              double *ynewlo, double *xmin, int *iprint);
 
 double *_saemYptr;
 double *_saemFptr;
@@ -1478,7 +1482,7 @@ public:
       gPhi0Work.set_size(nphi0);
       for (int c = 0; c < nphi0; c++) gPhi0Work[c] = par0[c];
       int nFree = (int)gPhi0FreeIx.size();
-      if (nonMuThetaOptType > 0 && nFree > 1) {
+      if (nonMuThetaOptType == 1 || (nonMuThetaOptType == 2 && nFree > 1)) {
         gPhi0Lo.set_size(nphi0);
         gPhi0Hi.set_size(nphi0);
         for (int c = 0; c < nphi0; c++) { gPhi0Lo(c) = lo[c]; gPhi0Hi(c) = hi[c]; }
@@ -1498,8 +1502,8 @@ public:
           int iconv, it, nfcall, iprint = 0;
           double ynewlo;
           // itmax is deliberately generous; gPhi0RefObj owns the real budget
-          nelder_fn(gPhi0NmFn, nFree, st.data(), stp.data(), 100*nFree,
-                    nonMuThetaTol, 1.0, 2.0, 0.5,
+          nelder_fn_abs(gPhi0NmFn, nFree, st.data(), stp.data(), 100*nFree,
+                        nonMuThetaTol, 1.0, 2.0, 0.5,
                     &iconv, &it, &nfcall, &ynewlo, xm.data(), &iprint);
         } else {
           // newuoa needs npt = 2n+1 interpolation points before it can move, so
@@ -3350,6 +3354,9 @@ public:
     ebeTol = x.containsElementNamed("ebeTol") ? as<double>(x["ebeTol"]) : 1e-6;
     nonMuThetaSweeps = x.containsElementNamed("nonMuThetaSweeps") ?
       as<int>(x["nonMuThetaSweeps"]) : 2;
+    // nonMuThetaStart="half" waits for niter_phi0; "all" refines from the start
+    phi0RefineStart = (x.containsElementNamed("nonMuThetaStart") &&
+                       as<int>(x["nonMuThetaStart"]) == 1) ? niter_phi0 : 0;
     nonMuThetaEvery = x.containsElementNamed("nonMuThetaEvery") ?
       as<int>(x["nonMuThetaEvery"]) : 1;
     if (nonMuThetaEvery < 1) nonMuThetaEvery = 1;
@@ -4748,7 +4755,7 @@ public:
       // sampled-mean update -- that fights the optimizer and lets phi0 drift.
       // The optimizer result from the previous iteration persists as the seed.
       bool skipStochPhi0 = nonMuThetaRegress && (distribution != 4) &&
-        (kiter >= (unsigned int)niter_phi0);
+        (kiter >= (unsigned int)phi0RefineStart);
       if (!skipStochPhi0) {
         mprior_phi0=COV0*MCOV0;
       }
@@ -4776,8 +4783,8 @@ public:
       // last refined value in between (the SA step gainSa moves it a fraction
       // of one optimizer step anyway, so refining every iteration buys little).
       if ((distribution == 4 || nonMuThetaRegress) &&
-          nphi0 > 0 && kiter >= (unsigned int)niter_phi0 &&
-          (kiter - (unsigned int)niter_phi0) % (unsigned int)nonMuThetaEvery == 0) {
+          nphi0 > 0 && kiter >= (unsigned int)phi0RefineStart &&
+          (kiter - (unsigned int)phi0RefineStart) % (unsigned int)nonMuThetaEvery == 0) {
         refinePhi0Lik();
       }
       {
@@ -4800,7 +4807,7 @@ public:
       // once the refinement owns phi0 the model runs at mprior_phi0, so report
       // that rather than the pre-refinement regression estimate
       if ((distribution == 4 || nonMuThetaRegress) &&
-          nphi0 > 0 && kiter >= (unsigned int)niter_phi0) {
+          nphi0 > 0 && kiter >= (unsigned int)phi0RefineStart) {
         vec mcov0Fixed;
         if (fixedIx0.n_elem > 0) mcov0Fixed = vec(MCOV0(jcov0(fixedIx0)));
         phi0BackSolveMCOV(mcov0Fixed);
@@ -6019,6 +6026,7 @@ private:
   // nonMuThetaTol the inner convergence tolerance and nonMuThetaEvery how often
   // (in iterations) the refinement runs at all.
   int nonMuThetaOptType;
+  int phi0RefineStart = 0;
   int nonMuThetaMaxEval;
   int nonMuThetaSweeps;
   int nonMuThetaEvery;
@@ -8061,6 +8069,27 @@ SEXP saemFormGTest(SEXP inA, SEXP inB, SEXP inFt, SEXP inC, SEXP inAddProp) {
   vec g(a.n_elem);
   saemFormG(g, a, b, ft, c, addPropVec);
   return wrap(g);
+}
+
+static void nelderTestFn(double *p, double *fx) {
+  *fx = 1000.0 + (p[0] - 1.0) * (p[0] - 1.0) + 10.0 * (p[1] + 2.0) * (p[1] + 2.0);
+}
+
+// Test-only: nelder-mead on 1000 + (x - 1)^2 + 10 (y + 2)^2 from (0, 0) with a
+// relative (absTol = FALSE) or absolute objective tolerance; c(f, evaluations).
+//[[Rcpp::export]]
+SEXP saemNelderTest(SEXP inTol, SEXP inAbs) {
+  double start[2] = {0.0, 0.0}, step[2] = {0.5, 0.5}, xmin[2], ynewlo;
+  int iconv, it, nfcall, iprint = 0;
+  const double tol = as<double>(inTol);
+  if (as<bool>(inAbs)) {
+    nelder_fn_abs(nelderTestFn, 2, start, step, 10000, tol, 1.0, 2.0, 0.5, &iconv, &it,
+                  &nfcall, &ynewlo, xmin, &iprint);
+  } else {
+    nelder_fn(nelderTestFn, 2, start, step, 10000, tol, 1.0, 2.0, 0.5, &iconv, &it,
+              &nfcall, &ynewlo, xmin, &iprint);
+  }
+  return NumericVector::create(_["f"] = ynewlo, _["nfcall"] = (double)nfcall);
 }
 
 // Test-only wrapper for the SA gains (saemGains.h): one row per kiter, columns

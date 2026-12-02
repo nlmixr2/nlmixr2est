@@ -370,15 +370,16 @@
       # non-mu thetas are structural
       .cfg$nonMuThetaOptType <- as.integer(
         match(
-          rxode2::rxGetControl(ui, "nonMuThetaOpt", "newuoa"),
+          rxode2::rxGetControl(ui, "nonMuThetaOpt", "nelderMead"),
           c("optimize", "nelderMead", "newuoa"),
           nomatch = 1L
         ) -
           1L
       )
       .cfg$nonMuThetaSweeps <- as.integer(rxode2::rxGetControl(ui, "nonMuThetaSweeps", 2L))
-      .cfg$nonMuThetaMaxEval <- as.integer(rxode2::rxGetControl(ui, "nonMuThetaMaxEval", 25L))
-      .cfg$nonMuThetaTol <- as.numeric(rxode2::rxGetControl(ui, "nonMuThetaTol", .Machine$double.eps^0.25))
+      .cfg$nonMuThetaMaxEval <- as.integer(rxode2::rxGetControl(ui, "nonMuThetaMaxEval", 20L))
+      .cfg$nonMuThetaTol <- as.numeric(rxode2::rxGetControl(ui, "nonMuThetaTol", 1e-4))
+      .cfg$nonMuThetaStart <- as.integer(identical(rxode2::rxGetControl(ui, "nonMuThetaStart", "all"), "half"))
       .cfg$nonMuThetaEvery <- as.integer(rxode2::rxGetControl(ui, "nonMuThetaEvery", 1L))
       # windowed early stop of the EM phase (src/saemAutoStop.h)
       .cfg$autoStop <- as.integer(isTRUE(rxode2::rxGetControl(ui, "autoStop", FALSE)))
