@@ -25,7 +25,7 @@ nmTest({
       .gs <- .f$env$.foceiGradPooledSetup
       expect_equal(length(.gs$cols$f1), 3L, info = .est) # eta directions only
       expect_length(.gs$gScale, 2L)
-      .gAll <- nlmixr2est:::.foceiGradDirect(.f)
+      .gAll <- .foceiGradDirect(.f)
       .h <- 1e-3
       .ofv <- function(x) .fit(rxode2::ini(.f$finalUi, wtcl = x), .est)$objf
       .fd <- (.ofv(0.75 + .h) - .ofv(0.75 - .h)) / (2 * .h)
