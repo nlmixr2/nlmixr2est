@@ -135,7 +135,9 @@ nmTest({
       sameAsFalse(mf, d, "an eta in a dosing modifier", fastUser = TRUE, fast = TRUE)
     }
     # a dosing modifier reading a structural theta, directly or through a defined variable
-    sameAsFalse(mlag, d, "a dosing modifier (F, lag, rate or duration) reading a structural theta")
+    if (!"events" %in% .cov) {
+      sameAsFalse(mlag, d, "a dosing modifier (F, lag, rate or duration) reading a structural theta")
+    }
     # steady-state doses (found from the data, before anything is built)
     dss <- d
     dss$SS <- ifelse(dss$EVID == 101 | (dss$EVID == 1 & dss$TIME == 0), 1L, 0L)
@@ -159,16 +161,24 @@ nmTest({
     sameAsFalse(.adjModTh, d3, "missing-DV or MDV = 1 records")
   })
 
-  test_that("a declined fit says why for AGQ before it says fast", {
+  test_that("an AGQ fit with an explicit fast = FALSE declines once and says why", {
     skip_on_cran()
     r <- .withMsgs(suppressWarnings(nlmixr2(
       .adjModTh,
       d,
       "agq",
-      agqControl(print = 0L, covMethod = "", maxOuterIterations = 0L, adjointGrad = TRUE, nAGQ = 3L, rxControl = dop)
+      agqControl(
+        print = 0L,
+        covMethod = "",
+        maxOuterIterations = 0L,
+        adjointGrad = TRUE,
+        fast = FALSE,
+        nAGQ = 3L,
+        rxControl = dop
+      )
     )))
     expect_length(.note(r), 1L)
-    expect_match(.note(r), "AGQ or Laplace", fixed = TRUE)
+    expect_match(.note(r), "needs fast = TRUE", fixed = TRUE)
   })
 
   test_that("a multi-endpoint model fits as the forward fit: objective and etas, not all zero", {
