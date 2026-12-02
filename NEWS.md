@@ -47,6 +47,11 @@
 
 ## New features
 
+- Fast analytic outer gradients of FOCE (`interaction = FALSE`), `ll()` Laplace and AGQ fits take the
+  objective point's converged inner problem as their own, as FOCEi's already did, instead of solving it
+  again at the start of the gradient call.  Same gradient; the Laplace gradient call is about 2.5 times
+  faster and FOCE's about 20 % faster.
+
 - `foceiControl(adjointGrad = , adjointOrder = , adjointBackward = )`: options to
   ask for the adjoint gradient of the ODE solve (first- or second-order route;
   rxode2's continuous adjoint reverses the method the fit solves with, either by
