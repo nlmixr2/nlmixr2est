@@ -140,7 +140,7 @@
     } else if (isTRUE(.facts$ss) && !"ss" %in% .facts$cov) {
       .d$why <- .what("steady-state doses")
     } else if (isTRUE(.facts$evBad)) {
-      .d$why <- .what("replace, multiply, transit, compartment-off, EVID = 2 or missing-DV records")
+      .d$why <- .what("replace, multiply, transit, compartment-off, EVID = 2, missing-DV or MDV = 1 records")
     }
   }
   if (is.null(.d$why)) NULL else .d
@@ -240,6 +240,9 @@
   # for the subject (its gradient is then differenced: 1e-5 off the forward one)
   .dv <- if ("DV" %in% names(.rd)) suppressWarnings(as.numeric(.rd[["DV"]])) else numeric(0)
   .noDv <- length(.dv) == length(.evid) && any(is.na(.dv) & (is.na(.evid) | .evid == 0))
+  # an MDV = 1 observation row is not an observation either: same refusal, same 1e-5 difference
+  .mdv <- if ("MDV" %in% names(.rd)) suppressWarnings(as.numeric(.rd[["MDV"]])) else numeric(0)
+  .noDv <- .noDv || (length(.mdv) == length(.evid) && any(!is.na(.mdv) & .mdv != 0 & (is.na(.evid) | .evid == 0)))
   .cov <- .foceiAdjointCovers()
   .rm <- any(.evid %in% c(5, 6)) || any(.whI %in% c(4, 5))
   list(
@@ -359,7 +362,9 @@
     return("a dose-time function (tad(), tlast(), ...) with a modeled lag time and the adjoint gradient")
   }
   if (isTRUE(facts$evBad)) {
-    return("replace, multiply, transit, compartment-off, EVID = 2 or missing-DV records with the adjoint gradient")
+    return(
+      "replace, multiply, transit, compartment-off, EVID = 2, missing-DV or MDV = 1 records with the adjoint gradient"
+    )
   }
   .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
   .ren <- character(0)
