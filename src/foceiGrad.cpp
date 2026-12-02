@@ -454,7 +454,20 @@ static inline void agqNodeScoreAt(const ivec& censv, const vec& limv, const vec&
 // the determinant weight W = Ht^-1 - 2 Ginv U Ginv' (U_ij = (C Ginv)_ji above the diagonal,
 // half on it; symmetrised) that folds the node motion through dGinv.  The node loop mirrors
 // foceiGradSubjectAgqFR_'s; false where that kernel would decline.
-bool foceiAgqLeanPre_(const arma::mat& a, const arma::mat& aR,
+static void foceiAgqLeanW(const arma::mat& qx, const arma::vec& pk, const arma::mat& gPhi,
+                          const arma::mat& Hti, const arma::mat& Ginv, int neta, arma::mat& W) {
+  mat C(neta, neta, fill::zeros);
+  for (int k = 0; k < (int)qx.n_rows; k++) C += pk[k] * M_SQRT2 * qx.row(k).t() * gPhi.col(k).t();
+  mat K = C * Ginv, U(neta, neta, fill::zeros);
+  for (int i = 0; i < neta; i++) {
+    U(i, i) = 0.5 * K(i, i);
+    for (int j = i + 1; j < neta; j++) U(i, j) = K(j, i);
+  }
+  W = Hti - 2.0 * Ginv * U * Ginv.t();
+  W = 0.5 * (W + W.t());
+}
+
+bool foceiAgqLeanPre_(const arma::mat& a,const arma::mat& aR,
                       const arma::ivec& censv, const arma::vec& limv, int censOpt,
                       const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
                       const arma::mat& aN, const arma::mat& aRN, const arma::vec& fN, const arma::vec& RN,
@@ -503,15 +516,7 @@ bool foceiAgqLeanPre_(const arma::mat& a, const arma::mat& aR,
   if (!(sp > 0.0) || !std::isfinite(sp)) return false;
   pk /= sp;
   gbar = gPhi * pk;
-  mat C(neta, neta, fill::zeros);
-  for (int k = 0; k < nn; k++) C += pk[k] * M_SQRT2 * qx.row(k).t() * gPhi.col(k).t();
-  mat K = C * Ginv, U(neta, neta, fill::zeros);
-  for (int i = 0; i < neta; i++) {
-    U(i, i) = 0.5 * K(i, i);
-    for (int j = i + 1; j < neta; j++) U(i, j) = K(j, i);
-  }
-  W = Hti - 2.0 * Ginv * U * Ginv.t();
-  W = 0.5 * (W + W.t());
+  foceiAgqLeanW(qx, pk, gPhi, Hti, Ginv, neta, W);
   return W.is_finite() && gbar.is_finite();
 }
 
