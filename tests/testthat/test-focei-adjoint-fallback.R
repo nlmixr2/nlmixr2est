@@ -159,6 +159,34 @@ nmTest({
     sameAsFalse(.adjModTh, d3, "missing-DV or MDV = 1 records")
   })
 
+  test_that("the order-2 route declines the same shapes whatever rxode2 covers, as the adjointGrad = FALSE fit", {
+    skip_on_cran()
+    # an eta in a dosing modifier (found building the model)
+    # (rxode2's events / ss capability is never taken: order 2 has forward second-order states)
+    sameAsFalse(mf, d, "an eta in a dosing modifier", adjointOrder = 2L)
+    # a dosing modifier reading a structural theta, directly or through a defined variable
+    sameAsFalse(mlag, d, "a dosing modifier (F, lag, rate or duration) reading a structural theta", adjointOrder = 2L)
+    # steady-state doses (found from the data, before anything is built)
+    dss <- d
+    dss$SS <- ifelse(dss$EVID == 101 | (dss$EVID == 1 & dss$TIME == 0), 1L, 0L)
+    dss$II <- ifelse(dss$SS == 1, 24, 0)
+    sameAsFalse(.adjModTh, dss, "steady-state doses", adjointOrder = 2L)
+    # EVID = 2 records
+    d2 <- d
+    ex <- d2[d2$EVID == 0 & d2$TIME > 2 & d2$TIME < 5, ]
+    ex$EVID <- 2L
+    ex$DV <- NA_real_
+    ex$TIME <- ex$TIME + 0.01
+    d2 <- rbind(d2, ex)
+    d2 <- d2[order(d2$ID, d2$TIME), ]
+    sameAsFalse(.adjModTh, d2, "missing-DV or MDV = 1 records", adjointOrder = 2L)
+    # MDV = 1 observation rows
+    d3 <- d
+    d3$MDV <- as.integer(d3$EVID != 0)
+    d3$MDV[d3$EVID == 0 & d3$TIME > 2 & d3$TIME < 5] <- 1L
+    sameAsFalse(.adjModTh, d3, "missing-DV or MDV = 1 records", adjointOrder = 2L)
+  })
+
   test_that("a declined fit says why for AGQ before it says fast", {
     skip_on_cran()
     r <- .withMsgs(suppressWarnings(nlmixr2(
