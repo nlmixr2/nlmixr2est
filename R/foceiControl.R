@@ -354,7 +354,8 @@
 #'   other request (an rxode2 without the continuous adjoint or its companions,
 #'   FOCE with \code{adjointOrder = 2L}, AGQ, an \code{ll()} endpoint, a model the adjoint
 #'   declines such as \code{delay()}, \code{mtime()}, \code{linCmt()}, steady-state doses,
-#'   an eta in a dosing modifier or an initial condition, ...) says once why and keeps the
+#'   an eta in a dosing modifier, ...; an eta in an initial condition too, except on
+#'   \code{adjointOrder = 2L}, which takes it) says once why and keeps the
 #'   gradient \code{adjointGrad = FALSE} takes, on the method given.  Default \code{FALSE}.
 #' @param adjointOrder Route of the \code{adjointGrad} gradient: \code{1L}
 #'   (default) the first-order route, which integrates only the first-order eta sensitivities

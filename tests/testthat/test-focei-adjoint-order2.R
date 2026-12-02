@@ -223,13 +223,65 @@ nmTest({
         d/dt(center) <- ka * depot - cl / v * center
         cp <- center / v; cp ~ add(add.sd) })
     }
-    # (declined only where rxode2's continuous adjoint does not cover an eta in a dosing modifier)
-    skip_if("events" %in% .foceiAdjointCovers(), "this rxode2 covers an eta in a dosing modifier")
+    # (a declined fit is the adjointGrad = FALSE fit; the first-order route's rxode2 events / ss
+    # capability does not lift these for order 2: its second-order states are forward states)
     rb <- fit1("focei", mf, adjointGrad = TRUE, adjointOrder = 2L)
     expect_length(note(rb), 1L)
     expect_match(note(rb), "an eta in a dosing modifier", fixed = TRUE)
     expect_equal(nSeeded(rb$f), 0)
-    rf <- fit1("focei", mf, fast = TRUE)
+    rf <- fit1("focei", mf)
     expect_identical(rb$f$objf, rf$f$objf)
+    # a replace record with a modeled F theta (rxode2's forward dF/dp ignores it)
+    m5 <- function() {
+      ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; tf <- 0.9; add.sd <- 0.7
+        eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1 })
+      model({ ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot; f(depot) <- tf
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v; cp ~ add(add.sd) })
+    }
+    d5 <- d[d$EVID != 0 & d$TIME == 0, ]
+    d5$EVID <- 5L
+    d5$AMT <- 50
+    d5$TIME <- 6.123
+    d5 <- rbind(d, d5)
+    d5 <- d5[order(d5$ID, d5$TIME), ]
+    r5 <- .withMsgs(suppressWarnings(nlmixr2(
+      m5,
+      d5,
+      "focei",
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        sigdig = 4,
+        maxOuterIterations = 2L,
+        rxControl = dop,
+        adjointGrad = TRUE,
+        adjointOrder = 2L
+      )
+    )))
+    expect_length(note(r5), 1L)
+    expect_equal(nSeeded(r5$f), 0)
+    # steady-state doses (rxode2's forward second-order states abort under ss)
+    dss <- d
+    dss$SS <- ifelse(dss$EVID == 101 | (dss$EVID == 1 & dss$TIME == 0), 1L, 0L)
+    dss$II <- ifelse(dss$SS == 1, 24, 0)
+    rs <- .withMsgs(suppressWarnings(nlmixr2(
+      mod,
+      dss,
+      "focei",
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        sigdig = 4,
+        maxOuterIterations = 2L,
+        rxControl = dop,
+        adjointGrad = TRUE,
+        adjointOrder = 2L
+      )
+    )))
+    expect_length(note(rs), 1L)
+    expect_match(note(rs), "steady-state doses", fixed = TRUE)
+    expect_equal(nSeeded(rs$f), 0)
   })
 })

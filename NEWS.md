@@ -82,7 +82,7 @@
   runs the second-order route for FOCEI: the second-order eta sensitivities are integrated
   forward with the states and one seeded continuous backward sweep over (x, S_eta) gives the
   gradient of the structural thetas without a direction.  FOCE, AGQ and `ll()` endpoints
-  decline with one message, as on the first-order route.
+  decline with one message, as on the first-order route.  Steady-state doses, replace / multiply records and an eta in a dosing modifier decline on this route even with an rxode2 whose continuous adjoint covers them (its second-order states are forward states); an eta in an initial condition is taken.
 
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's

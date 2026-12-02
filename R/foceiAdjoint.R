@@ -240,7 +240,10 @@
   # an MDV = 1 observation row is not an observation either: same refusal, same 1e-5 difference
   .mdv <- if ("MDV" %in% names(.rd)) suppressWarnings(as.numeric(.rd[["MDV"]])) else numeric(0)
   .noDv <- .noDv || (length(.mdv) == length(.evid) && any(!is.na(.mdv) & .mdv != 0 & (is.na(.evid) | .evid == 0)))
-  .cov <- .foceiAdjointCovers()
+  # what rxode2's adjoint covers is its first-order reverse; the order-2 route's second-order
+  # states are forward states, which carry rxode2's forward dF/dp error with replace / multiply
+  # and abort with steady state: it lifts nothing
+  .cov <- if (identical(.foceiAdjointOrder(ui), 2L)) character(0) else .foceiAdjointCovers()
   .rm <- any(.evid %in% c(5, 6)) || any(.whI %in% c(4, 5))
   list(
     evBad = any(.evid %in% c(2, 7)) || .noDv || (.rm && !"events" %in% .cov) || .cmtOff,
