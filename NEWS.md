@@ -478,6 +478,12 @@
   `+ dnorm()` endpoint now evaluate the same closed-form log-density instead of
   the `llik*()` C calls.  The fits run several times faster, and a `dcauchy()`
   fit could reach a lower objective.
+
+- FOCEi/FOCE/Laplace fits (`fast=TRUE` or `FALSE`) with a `dpois()`, `dbinom()`,
+  `dnbinom()`, `dnbinomMu()`, `dgeom()`, `dbeta()`, `dchisq()`, `dexp()`,
+  `df()`, `dgamma()` or `dweibull()` endpoint now use a closed-form
+  log-density too, running 1.1-2x faster with the same objective.  `dunif()`
+  keeps its C call.
 - The analytic FOCE (`interaction = FALSE`, `foce = "nonmem"`) gradient finds
   each subject's frozen-variance mode in a flat, non-convex eta valley.  Its
   Newton judged steps by the score norm only, so a step that lowered the
