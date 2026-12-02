@@ -487,6 +487,8 @@
     pairNout = length(.outE),
     vjpLeanText = if (length(.vjpLean)) .foceiUnbracket(.vjpLean),
     pairXText = .foceiUnbracket(.x$pairXText),
+    # the lean system's dense Jacobian (kernel role jac)
+    jacText = if (length(.x$jacText)) .foceiUnbracket(.x$jacText),
     # the companion's layout with only its output block (the "out" kernel of nu_c's
     # output pair terms); the full vjpText is not kept with the fit
     vjpOutText = if (!is.null(.x$vjpText)) .foceiUnbracket(.foceiOutOnly(.x$vjpText))
@@ -757,6 +759,16 @@
   }
   if (length(.adj$pairXText)) {
     .sp$pairX <- list(text = paste(.adj$pairXText, collapse = "\n"), quad = integer(0))
+  }
+  if (length(.adj$jacText)) {
+    # (role jac) the costate system's matrix in one call: kernel state k's entry is named by its place in the (nBase + nQuad) x nBase
+    # matrix (rxode2:::.rxAdjointJacNames); the kernel keeps its nonzero entries and maps them there
+    .nb <- length(.adj$base)
+    .sp$jac <- list(
+      text = paste(.adj$jacText, collapse = "\n"),
+      full = c(.adj$base, get(".rxAdjointJacNames", asNamespace("rxode2"))(.nb, length(.adj$outPar))),
+      ld = .nb + length(.adj$outPar)
+    )
   }
   if (length(.adj$vjpOutText)) {
     # (role out) the full companion's output block alone: nu_c's output pair terms read

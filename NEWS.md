@@ -47,6 +47,10 @@
 
 ## New features
 
+- The adjoint routes register the lean costate system's dense Jacobian as a compiled kernel (role `jac`)
+  with rxode2, so the continuous backward's implicit march builds it in one call.  Used only with an
+  rxode2 that knows the role; gradients are unchanged.
+
 - `foceiControl(adjointGrad = , adjointOrder = , adjointBackward = )`: options to
   ask for the adjoint gradient of the ODE solve (first- or second-order route;
   rxode2's continuous adjoint reverses the method the fit solves with, either by
