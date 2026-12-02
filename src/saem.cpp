@@ -1613,7 +1613,7 @@ public:
       if (getIndEvid(ind, kk) != 0) continue;
       double curT = getTime(kk, ind);
       lhsWalkNewind(ind, j);
-      rxPred.calc_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
+      odeLhs(rxPred, i, curT, getOpIndSolve(op, ind, j), lhs);
       pred += lhs[_saemPhi1PredOffset];
     }
     return pred;
@@ -1640,7 +1640,7 @@ public:
       if (getIndEvid(ind, kk) != 0) continue;
       double curT = getTime(kk, ind);
       lhsWalkNewind(ind, j);
-      rxHess2.calc_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
+      odeLhs(rxHess2, i, curT, getOpIndSolve(op, ind, j), lhs);
       rowPred += lhs[_saemPhi1H2PredOffset];
       int r = 0;
       for (int jc = 0; jc < nphi1; ++jc)
@@ -2472,7 +2472,7 @@ public:
       int kk = getIndIx(ind, j);
       if (getIndEvid(ind, kk) != 0) continue;
       lhsWalkNewind(ind, j);
-      rxPred.calc_lhs(i, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
+      odeLhs(rxPred, i, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
       // FOCEi's log-density leaves out the transform's log-Jacobian, as in
       // saemReadRowsPooled()
       double cur = lhs[_saemPhi1PredOffset] +
@@ -2498,6 +2498,7 @@ public:
     bool bad = false;
     for (int r = 0; ; ++r) {
       setIndSolve(ind, -1);
+      odeSwapUseCacheFns(&rxInner, ind);
       ind_solve(_rx, (unsigned int)i, rxInner.dydt_liblsoda, rxInner.dydt_lsoda_dum,
                 rxInner.jdum_lsoda, rxInner.dydt, rxInner.update_inis,
                 rxInner.global_jt);
@@ -7536,7 +7537,7 @@ static void saemReadRowsPooled(mat &g, int &elt, bool &hasNan, int nInd) {
       if (getIndEvid(ind, kk) != 0) continue;
       double curT = getTime(kk, ind);
       lhsWalkNewind(ind, j);
-      rxPred.calc_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
+      odeLhs(rxPred, i, curT, getOpIndSolve(op, ind, j), lhs);
       double cur = lhs[_saemPhi1PredOffset];
       // The pooled pred model is FOCEi's, whose log-density leaves the transform's
       // log-Jacobian to tbsLik; saem scores this row directly, so add it here.
