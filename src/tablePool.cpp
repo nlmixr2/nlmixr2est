@@ -174,7 +174,7 @@ static int tablePoolWalkInd(TablePoolOut &o, rxSolveF *fns, rx_solving_options *
     if (!bad) {
       lhsWalkNewind(ind, j);
       solve = getOpIndSolve(op, ind, j);
-      fns->calc_lhs(i, curT, solve, lhs);
+      odeLhs(*fns, i, curT, solve, lhs);
     }
     if (!out) continue;
     o.pid[r] = i + 1;
@@ -298,7 +298,7 @@ static void tablePoolRxWalkInd(const TablePoolRxCtx &c, TablePoolRxSub &sub, rx_
     if (!bad) {
       if (nmSetIndNewind != NULL) nmSetIndNewind(ind, newind);
       solve = getOpIndSolve(c.op, ind, j);
-      c.fns->calc_lhs(i, wo[RXDF_OUT_LHS_TIME], solve, lhs);
+      odeLhs(*c.fns, i, wo[RXDF_OUT_LHS_TIME], solve, lhs);
     }
     if (wo[RXDF_OUT_NEWIND] == 1.0) newind = 2;
     if (wr == RXDF_ROW) tablePoolRxRow(c, sub, ind, i, j, wo, lhs, solve, bad, fid, keepBuf.data());
@@ -439,6 +439,41 @@ bool tablePoolHasRxWalk_() {
 //            rxSolve()'s addDosing code, and the rows, dose columns and (with
 //            `keep`) keep columns come from rxode2's own walk; that needs
 //            tablePoolHasRxWalk_().
+static void tablePoolCheckArgs(int slot, int nsub, NumericMatrix &parMat,
+                               IntegerVector &parIdx, IntegerVector &lhsIdx,
+                               IntegerVector &sensIdx, IntegerVector &stateIdx) {
+  if (parMat.nrow() != 1 && parMat.nrow() != nsub) {
+    stop("table pool parameters have %d rows for %d subjects", parMat.nrow(), nsub);
+  }
+  if (parMat.ncol() != parIdx.size()) stop("table pool parameter names do not match");
+  tablePoolCheckIdx(stateIdx, odeSwapNeq(slot), "state");
+  tablePoolCheckIdx(lhsIdx, odeSwapNlhs(slot), "lhs");
+  tablePoolCheckIdx(sensIdx, odeSwapNlhs(slot), "lhs");
+}
+
+static void tablePoolOutCols(TablePoolOut &o, int nsub, IntegerVector &lhsIdx,
+                             IntegerVector &sensIdx, IntegerVector &stateIdx,
+                             IntegerVector &covIdx, bool tbs) {
+  o.nl = lhsIdx.size();
+  o.ns = stateIdx.size();
+  o.nc = covIdx.size();
+  o.nsens = sensIdx.size();
+  o.tbs = tbs;
+  o.ncol = o.nl + o.ns + o.nc + (tbs ? 4 : 0);
+  o.lhsIdx = INTEGER(lhsIdx);
+  o.stateIdx = INTEGER(stateIdx);
+  o.covIdx = INTEGER(covIdx);
+  o.sensIdx = INTEGER(sensIdx);
+  o.sensR.resize((size_t)nsub);
+  o.sensK.resize((size_t)nsub);
+  o.sensV.resize((size_t)nsub);
+}
+
+static bool tablePoolRowsOk(const std::vector<int> &rowBad) {
+  for (size_t i = 0; i < rowBad.size(); ++i) if (rowBad[i]) return false;
+  return true;
+}
+
 //[[Rcpp::export]]
 List tablePoolSolve_(int which, NumericMatrix parMat, IntegerVector parIdx,
                      IntegerVector lhsIdx, IntegerVector sensIdx,
@@ -454,13 +489,7 @@ List tablePoolSolve_(int which, NumericMatrix parMat, IntegerVector parIdx,
   // each solve is judged on its own failures, as each rxSolve() is
   resetOpBadSolve(op);
   int nsub = (int)getRxNsub(rx);
-  if (parMat.nrow() != 1 && parMat.nrow() != nsub) {
-    stop("table pool parameters have %d rows for %d subjects", parMat.nrow(), nsub);
-  }
-  if (parMat.ncol() != parIdx.size()) stop("table pool parameter names do not match");
-  tablePoolCheckIdx(stateIdx, odeSwapNeq(slot), "state");
-  tablePoolCheckIdx(lhsIdx, odeSwapNlhs(slot), "lhs");
-  tablePoolCheckIdx(sensIdx, odeSwapNlhs(slot), "lhs");
+  tablePoolCheckArgs(slot, nsub, parMat, parIdx, lhsIdx, sensIdx, stateIdx);
   bool rxWalk = doDose != NA_INTEGER;
   if (rxWalk && !tablePoolHasRxWalk_()) stop("this rxode2 has no output-record walk");
   std::vector<int> start = rxWalk ? std::vector<int>((size_t)nsub + 1, 0) : tablePoolRowStarts(rx, nsub);
@@ -469,25 +498,13 @@ List tablePoolSolve_(int which, NumericMatrix parMat, IntegerVector parIdx,
   NumericVector time(nr);
   TablePoolOut o;
   o.nr = nr;
-  o.nl = lhsIdx.size();
-  o.ns = stateIdx.size();
-  o.nc = covIdx.size();
-  o.nsens = sensIdx.size();
-  o.tbs = tbs;
-  o.ncol = o.nl + o.ns + o.nc + (tbs ? 4 : 0);
+  tablePoolOutCols(o, nsub, lhsIdx, sensIdx, stateIdx, covIdx, tbs);
   NumericMatrix vals(nr, o.ncol);
   o.pv = REAL(vals);
   o.pid = INTEGER(id);
   o.prec = INTEGER(rec);
   o.pevid = INTEGER(evid);
   o.ptime = REAL(time);
-  o.lhsIdx = INTEGER(lhsIdx);
-  o.stateIdx = INTEGER(stateIdx);
-  o.covIdx = INTEGER(covIdx);
-  o.sensIdx = INTEGER(sensIdx);
-  o.sensR.resize((size_t)nsub);
-  o.sensK.resize((size_t)nsub);
-  o.sensV.resize((size_t)nsub);
   const double *ppar = REAL(parMat);
   int npr = parMat.nrow(), npc = parMat.ncol();
   const int *pparIdx = INTEGER(parIdx);
@@ -512,8 +529,7 @@ List tablePoolSolve_(int which, NumericMatrix parMat, IntegerVector parIdx,
     if (r != rEnd) rowBad[(size_t)i] = 1;
   });
   _tablePoolSolveN++;
-  bool rowsOk = true;
-  for (int i = 0; i < nsub; ++i) if (rowBad[(size_t)i]) rowsOk = false;
+  bool rowsOk = tablePoolRowsOk(rowBad);
   List ret = List::create(_["rowsOk"] = rowsOk, _["id"] = id, _["rec"] = rec, _["evid"] = evid,
                           _["time"] = time, _["vals"] = vals, _["sens"] = tablePoolSensList(o, nsub));
   ret["refused"] = tablePoolRefused(rx);

@@ -473,6 +473,24 @@
   comparison at the modeled time and rxode2's event sensitivities add the jump
   there, instead of a smoothed derivative of the step (1-2% off with a
   theta, far off with an eta in the modeled time).
+
+- `foceiControl(fast=TRUE)` / `laplaceControl(fast=TRUE)` with a `+ dt()` or
+  `+ dcauchy()` endpoint reported a wrong objective: the analytic-gradient outer
+  model and `innerHess2` were built from the prediction instead of the
+  log-density.  They now use the closed-form log-density, so the objective
+  equals a `fast=FALSE` fit run with tight inner tolerances; an estimated
+  `boxCox`/`yeoJohnson` lambda or `t` df uses the finite-difference path.
+
+- `fast=FALSE` FOCEi/FOCE/Laplace fits with a `+ dt()`, `+ dcauchy()` or
+  `+ dnorm()` endpoint now evaluate the same closed-form log-density instead of
+  the `llik*()` C calls.  The fits run several times faster, and a `dcauchy()`
+  fit could reach a lower objective.
+
+- FOCEi/FOCE/Laplace fits (`fast=TRUE` or `FALSE`) with a `dpois()`, `dbinom()`,
+  `dnbinom()`, `dnbinomMu()`, `dgeom()`, `dbeta()`, `dchisq()`, `dexp()`,
+  `df()`, `dgamma()` or `dweibull()` endpoint now use a closed-form
+  log-density too, running 1.1-2x faster with the same objective.  `dunif()`
+  keeps its C call.
 - The analytic FOCE (`interaction = FALSE`, `foce = "nonmem"`) gradient finds
   each subject's frozen-variance mode in a flat, non-convex eta valley.  Its
   Newton judged steps by the score norm only, so a step that lowered the
@@ -619,6 +637,9 @@
   time, instead of moving the episode to later times.  After such a reset the
   model's `t`, `tlast()` and `dosenum()` now match `rxSolve()`, so a model whose
   ODE depends on `t` is no longer fitted to shifted times (#1638).
+- SAEM fits of censored data (`CENS`/`LIMIT`) use the censoring again; the
+  change for time-restarting resets (#1638) had passed rxode2 an event table
+  without `DV`, which drops the censoring columns.
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of
