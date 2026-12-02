@@ -47,6 +47,14 @@
 
 ## New features
 
+- `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV or AGQ
+  assembles the observed information in the C++ (f, R) kernel instead of the
+  per-subject R code, and the third-order eta terms take one central difference
+  at the covariance solve tolerance instead of a Richardson pair at `1e-12`
+  (`1 + 2 neta` augmented solves instead of `1 + 4 neta`).  Standard errors move
+  by less than `1e-7` relative; the step takes 4 to 9 times less time on models
+  with several etas.
+
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
