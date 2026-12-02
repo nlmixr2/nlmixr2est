@@ -540,14 +540,25 @@ void OdeSwapCmtScope::unshift() {
   _saved.clear();
 }
 
+// Physical compartments: the states that are not sensitivities, identical for every peer (they
+// share one user model).  The smallest neq - nSens over the loaded slots, because an adjoint pool
+// model renames its eta tangents (rx_as_*), so its `$sens` is empty and its own count is too big.
+static int odeSwapNPhys() {
+  int n = -1;
+  for (int s = 0; s < odeSlotN; ++s) {
+    if (!odeSwapLoaded(s)) continue;
+    int k = _odeReg[s].neq - _odeReg[s].nSens;
+    if (n < 0 || k < n) n = k;
+  }
+  return n;
+}
+
 OdeSwapCmtScope::OdeSwapCmtScope(int slot, rx_solving_options *op,
                                  rx_solving_options_ind *ind) {
   int d = odeSwapCmtDelta(slot);
   if (d == 0 || op == NULL || ind == NULL) return;   // no cmtCov -> accessors no-op
   const OdePoolPlan &p = odeSwapPlan();
-  // physical compartments = states that are not sensitivities; identical for every
-  // peer (they share one user model), so the pool's own counts define it
-  int nPhys = odeSwapNeq(p.poolSlot) - odeSwapNSens(p.poolSlot);
+  int nPhys = odeSwapNPhys();
   // >= 1, not >= 0: shift() relies on compartment 1 being physical so that an NA
   // CMT (which getIndCmt reports as 1) is skipped rather than shifted.
   if (nPhys < 1) return;
