@@ -333,9 +333,10 @@
     return("a dosing modifier reading time or a time-varying covariate with the adjoint gradient")
   }
   # a modeled F, lag, rate or duration whose value moves with a swept theta is a nonzero
-  # parameter block of the jumps; rxode2 refuses every subject with it unless its adjoint
-  # covers the events (a variable defined from the theta counts)
-  if (length(adjTheta) && !"events" %in% facts$cov) {
+  # parameter block of the jumps: the reverse sweep's theta gradient through it is not the forward
+  # one even where rxode2's adjoint covers events (those cover etas), so it is always declined
+  # (a variable defined from the theta counts)
+  if (length(adjTheta)) {
     .ln <- .foceiUnbracket(strsplit(modTxt, "\n", fixed = TRUE)[[1]])
     .ln <- .ln[!grepl("^\\s*d/dt\\(", .ln)]
     .def <- sub("^\\s*([A-Za-z0-9_.]+)\\s*(=|~|<-).*$", "\\1", .ln)
