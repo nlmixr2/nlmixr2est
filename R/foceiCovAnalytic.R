@@ -2292,7 +2292,7 @@
       # .g1/.g2 below reduce to plain symbolic derivatives when .st is empty, which is exactly
       # right.  Bailing on the empty expansion made every such model fall back to finite
       # differences.
-      .s1 <- .nmRxSens(.s, .mfDirs)
+      .s1 <- .nmRxSens(.s, .mfDirs, prune = !isTRUE(lean) && isTRUE(.s$..nmSensPrune))
       if (length(.st) > 0L && length(.s1) == 0L) {
         return(.foceiAnalyticNote("no state sensitivities"))
       }

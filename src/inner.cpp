@@ -20406,6 +20406,11 @@ static bool foceLeanHf(const FoceiGradPooledSetup &G, const std::vector<double> 
                        const std::vector<VaeOuterE> *E0, bool fp, int cores,
                        rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
                        const std::vector<char> &active, double tol, std::vector<arma::mat> &Cf);
+// lean FOCEI: per subject the exact curvature term C = sum (rf A + rR AR) at `eta` from one nu_c-only seeded solve (Es: a, aR, f, R)
+static bool leanEtaHessC(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
+                         const arma::mat &eta, const arma::mat &Oi, int cores,
+                         rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
+                         std::vector<arma::mat> &C, const std::vector<char> *only = nullptr);
 static bool foceEbeNewton(const FoceiGradPooledSetup &G,
                           const std::vector<double> &thVals, const arma::mat &ebes,
                           const arma::mat &Oi, const std::vector<VaeOuterE> *E0all,
@@ -20729,21 +20734,23 @@ static void etaPolishRho(const VaeOuterE &E, const arma::vec &yt, const arma::iv
 }
 
 // The FOCEI solve carries the R sensitivities and the eta x eta second-order blocks
-static bool etaPolishShapeOk(const VaeOuterE &E, int neta) {
+static bool etaPolishShapeOk(const VaeOuterE &E, int neta, bool lean) {
   if ((int)E.R.n_elem != E.nobs || (int)E.aR.n_cols < neta) return false;
-  return (int)E.A.n_slices >= neta && (int)E.AR.n_slices >= neta;
+  return lean || ((int)E.A.n_slices >= neta && (int)E.AR.n_slices >= neta);
 }
 
 // Inner score and exact eta Hessian of subject i at its solve E
+// (lean: no A / AR blocks, the nu_c term C = sum (rf A + rR AR) comes instead)
 static bool etaPolishScore(const FoceiGradPooledSetup &G, const arma::mat &Oi, int i,
                            const VaeOuterE &E, const arma::vec &eta, int neta, bool isLL,
-                           bool hasCens, bool hasLimit, arma::vec &S, arma::mat &H) {
+                           bool hasCens, bool hasLimit, arma::vec &S, arma::mat &H,
+                           const arma::mat *C = nullptr) {
   if (!E.ok || E.nobs <= 0 || (int)E.a.n_cols < neta) return false;
   const int nobs = E.nobs;
   S = Oi * eta;
   H = Oi;
   if (isLL) return etaPolishScoreLL(E, neta, S, H);
-  if (!etaPolishShapeOk(E, neta)) return false;
+  if (!etaPolishShapeOk(E, neta, C != nullptr) || (C != nullptr && (int)C->n_rows != neta)) return false;
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(i));
   arma::vec yt, limt; arma::ivec cens;
   obsFromInd(ind, E, G.hasT, hasCens, hasLimit, yt, cens, limt);
@@ -20756,10 +20763,11 @@ static bool etaPolishScore(const FoceiGradPooledSetup &G, const arma::mat &Oi, i
       for (int o = 0; o < nobs; ++o)
         h += rff[o] * E.a(o, l) * E.a(o, m) + rfR[o] * (E.a(o, l) * E.aR(o, m) + E.aR(o, l) * E.a(o, m)) +
           rRR[o] * E.aR(o, l) * E.aR(o, m) +
-          rf[o] * E.A(o, l, m) + rR[o] * E.AR(o, l, m);
+          (C != nullptr ? 0.0 : rf[o] * E.A(o, l, m) + rR[o] * E.AR(o, l, m));
       H(l, m) += h;
     }
   }
+  if (C != nullptr) H += *C;
   return S.is_finite() && H.is_finite();
 }
 
@@ -20829,8 +20837,8 @@ static void etaPolishStepAll(int nsub, const std::vector<arma::vec> &Sv,
 
 // Score and judge every subject still polishing; TRUE when any still needs a step (Sv/Hv set)
 static bool etaPolishScoreAll(const FoceiGradPooledSetup &G, const arma::mat &Oi,
-                              const std::vector<VaeOuterE> &Es, int nsub, int neta, bool isLL,
-                              bool hasCens, bool hasLimit, int it, int maxit, double convTol,
+                              const std::vector<VaeOuterE> &Es, const std::vector<arma::mat> *Cs,
+                              int nsub, int neta, bool isLL, bool hasCens, bool hasLimit, int it, int maxit, double convTol,
                               std::vector<double> &bestS, const std::vector<double> &lastLam2,
                               arma::mat &etaOut, arma::mat &bestEta, std::vector<char> &active,
                               std::vector<char> *conv, std::vector<arma::vec> &Sv,
@@ -20841,7 +20849,7 @@ static bool etaPolishScoreAll(const FoceiGradPooledSetup &G, const arma::mat &Oi
     arma::vec S; arma::mat H;
     double sMax = R_PosInf;
     if (etaPolishScore(G, Oi, i, Es[(size_t)i], etaOut.row(i).t(), neta, isLL, hasCens,
-                       hasLimit, S, H))
+                       hasLimit, S, H, Cs ? &(*Cs)[(size_t)i] : nullptr))
       sMax = arma::abs(S).max();
     bool atMode;
     if (!etaPolishJudge(sMax, it, maxit, convTol, bestS[(size_t)i], lastLam2[(size_t)i],
@@ -20881,7 +20889,8 @@ static void etaModePolish(const FoceiGradPooledSetup &G, const std::vector<doubl
   const double convTol = G.ebeTol;
   // exact H only: the model must carry the eta x eta second-order block (f2, and rvar2 when
   // R has eta derivatives)
-  if (G.f2.empty() || (!G.rvar1.empty() && G.rvar2.empty())) return;
+  // (the lean adjoint model has none: its curvature term comes from the nu_c pass)
+  if (!G.adjOn && (G.f2.empty() || (!G.rvar1.empty() && G.rvar2.empty()))) return;
   const bool hasCens = hasRxCens(rx), hasLimit = hasRxLimit(rx);
   std::vector<char> active = only ? *only : std::vector<char>((size_t)nsub, 1);
   std::vector<double> bestS((size_t)nsub, R_PosInf);
@@ -20893,12 +20902,17 @@ static void etaModePolish(const FoceiGradPooledSetup &G, const std::vector<doubl
   const double polishLam2 = 1e-2;
   for (int it = 0; it <= maxit; ++it) {
     op_focei.nNewtonIter++;              // population solves, as foceEbeNewton counts them
-    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, etaOut, G, cores, op, nsub, neta, Es, -1,
-                   &active);
+    std::vector<arma::mat> Cs;
+    if (G.adjOn) {
+      if (!leanEtaHessC(G, thVals, etaOut, Oi, cores, op, nsub, neta, Es, Cs, &active)) break;
+    } else {
+      outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, etaOut, G, cores, op, nsub, neta, Es, -1,
+                     &active);
+    }
     std::vector<arma::vec> Sv((size_t)nsub);
     std::vector<arma::mat> Hv((size_t)nsub);
-    if (!etaPolishScoreAll(G, Oi, Es, nsub, neta, isLL, hasCens, hasLimit, it, maxit, convTol,
-                           bestS, lastLam2, etaOut, bestEta, active, conv, Sv, Hv)) break;
+    if (!etaPolishScoreAll(G, Oi, Es, G.adjOn ? &Cs : nullptr, nsub, neta, isLL, hasCens, hasLimit, it,
+                           maxit, convTol, bestS, lastLam2, etaOut, bestEta, active, conv, Sv, Hv)) break;
     etaPolishStepAll(nsub, Sv, Hv, one, polishLam2, convTol, etaOut, bestEta, lastLam2, active, conv);
     if (one) break;
   }
@@ -20992,7 +21006,8 @@ static void innerEtaPolishFoce(const FoceiGradPooledSetup &G, const std::vector<
   if (nRest <= 0) return;
   std::vector<char> sk = P.foceSkip;   // the warm-converged subjects are not polished again
   for (int i = 0; i < nsub; ++i) if (!rest[(size_t)i]) sk[(size_t)i] = 1;
-  foceEbeNewton(G, thVals, ebes, Oi, needE0 ? &P.E0s : NULL, cores, op, nsub, neta, etaHat, sk);
+  foceEbeNewton(G, thVals, ebes, Oi, needE0 ? &P.E0s : NULL, cores, op, nsub, neta, etaHat, sk,
+                G.adjOn);
   for (int i = 0; i < nsub; ++i) if (rest[(size_t)i]) P.foceSkip[(size_t)i] = sk[(size_t)i];
 }
 
@@ -21110,7 +21125,7 @@ static void innerEtaNewtonFoce(const FoceiGradPooledSetup &G, const std::vector<
   for (int i = 0; i < nsub; ++i)
     if (!_nwDone[(size_t)i] || (G.dependsF0 && !_nwE0s[(size_t)i].ok)) skip[(size_t)i] = 1;
   foceEbeNewton(G, thVals, eta0, Oi, G.dependsF0 ? &_nwE0s : NULL, cores, op, nsub, neta, etaHat,
-                skip, false, true);
+                skip, G.adjOn, true);
   for (int i = 0; i < nsub; ++i) conv[(size_t)i] = _nwDone[(size_t)i] && !skip[(size_t)i];
 }
 
@@ -22157,6 +22172,7 @@ struct AdjLeanCtx {
   std::vector<AdjLeanSub> *S;
   std::vector<double> *out;      // nsub x nAdj: sweep B's theta quadratures
   const FoceLeanCtx *foce = nullptr;
+  bool nuOnly = false;           // FOCEI: nu_c only (C at this eta, no sweeps): the eta polish's exact Hessian
 };
 // Pass 0 of a lean K-set callback: the layout checks (pairs: nu_c's output pair seeds), the
 // read-back and the DV stack (B, copied to S); false declines the subject
@@ -22318,11 +22334,17 @@ static int adjLeanCb0(int cSub, int pass, int nPrev, const double *grad, const d
       outSeed[(size_t)o * nPo] = sf;
       if (nPo > 1) outSeed[(size_t)o * nPo + 1] = sR;
     }
+    *pairSet = 0;
+    if (L.nuOnly) return 1;
     // set 1, sweep A: up = its eta quadratures + explicit term
     S.up.zeros(neta);
     fill(cover + (size_t)nobs * nBase, S.up.memptr(), nAdj, nAdj + neta);
-    *pairSet = 0;
     return 2;
+  }
+  if (L.nuOnly) {
+    if (nPrev != 1 || pair == nullptr || !adjPairSym(pair, pairOut, neta, S.C)) return 0;
+    (*X.ok)[(size_t)cSub] = 1;
+    return 0;
   }
   if (pass == 1) {
     if (nPrev != 2 || grad == nullptr || pair == nullptr) return 0;
@@ -22359,7 +22381,8 @@ static int adjSeededSolveLean(const FoceiGradPooledSetup &G, const std::vector<d
                               rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
                               std::vector<double> &adjOut, std::vector<double> &adjExpl,
                               std::vector<int> &adjOk, std::vector<AdjLeanSub> &S,
-                              const FoceLeanCtx *foce = nullptr) {
+                              const FoceLeanCtx *foce = nullptr, bool nuOnly = false,
+                              const std::vector<char> *only = nullptr) {
   if (nmAdjSeedKSet == NULL || nmAdjPairSet == NULL || G.adjVjpFn == nullptr || nmAdjVjpSet == NULL)
     return 128;
   const int nAdj = (int)G.adjSlot.size(), nBase = G.adjNbase;
@@ -22369,11 +22392,11 @@ static int adjSeededSolveLean(const FoceiGradPooledSetup &G, const std::vector<d
   adjOk.assign((size_t)nsub, 0);
   S.assign((size_t)nsub, AdjLeanSub());
   std::vector<char> adjPre((size_t)nsub, 0);
-  // the Newton's nu_c solve: a subject that has stopped iterating is not read, so it is not solved (seeded solves record)
-  const std::vector<char> *only = foce != nullptr && foce->mode == 0 ? foce->active : nullptr;
+  // the Newtons' nu_c solves: a subject that has stopped iterating is not read, so it is not solved (seeded solves record)
+  if (foce != nullptr && foce->mode == 0) only = foce->active;
   if (only != nullptr) for (int i = 0; i < nsub; ++i) if (!(*only)[(size_t)i]) adjOk[(size_t)i] = 1;
   AdjLeanCtx L{AdjSeedCtx{&G, &ebes, &Oi, op, odeSlotOuter, &rxVaeOuter, &adjExpl, &Es, &adjPre,
-                          &adjOk}, &S, &adjOut, foce};
+                          &adjOk}, &S, &adjOut, foce, nuOnly};
   {
     AdjReg reg;
     reg.ksetSet(adjLeanCb, &L, 2);
@@ -22386,7 +22409,7 @@ static int adjSeededSolveLean(const FoceiGradPooledSetup &G, const std::vector<d
                    nsub, neta, Es, -1, only, &adjPre);
   }
   if (adjSeededCount(adjOk, Es) == 0) return 33;
-  if (foce == nullptr || foce->mode == 1) op_focei.nAdjSeeded++;
+  if (!nuOnly && (foce == nullptr || foce->mode == 1)) op_focei.nAdjSeeded++;
   return 0;
 }
 // Lean FOCE nonmem: the population-prediction x-adjoint at eta = 0 with seeds w on R
@@ -22413,6 +22436,22 @@ static bool foceLeanHf(const FoceiGradPooledSetup &G, const std::vector<double> 
     return false;
   Cf.assign((size_t)nsub, arma::mat());
   for (int i = 0; i < nsub; ++i) Cf[(size_t)i] = S[(size_t)i].C;
+  return true;
+}
+static bool leanEtaHessC(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
+                         const arma::mat &eta, const arma::mat &Oi, int cores,
+                         rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
+                         std::vector<arma::mat> &C, const std::vector<char> *only) {
+  std::vector<double> out, expl;
+  std::vector<int> ok;
+  std::vector<AdjLeanSub> S;
+  if (adjSeededSolveLean(G, thVals, eta, Oi, cores, op, nsub, neta, Es, out, expl, ok, S, nullptr, true, only) != 0)
+    return false;
+  C.assign((size_t)nsub, arma::mat());
+  for (int i = 0; i < nsub; ++i) {
+    if (ok[(size_t)i]) C[(size_t)i] = S[(size_t)i].C;
+    else Es[(size_t)i].ok = false;
+  }
   return true;
 }
 

@@ -103,6 +103,9 @@
   (`options(nlmixr2est.etaPolishCurvature = FALSE)` turns it off); and
   `nAGQ > 1` evaluates the quadrature nodes once, at the polished eta.  Fits
   with `etaPolish = "none"` are unchanged.
+- `etaPolish` also works on the continuous adjoint route (`adjointGrad = TRUE`):
+  the exact eta Hessian takes its curvature term from a nu_c-only seeded solve,
+  so the polish and the warm exact Newton no longer leave those fits inert.
 - The analytic FOCEi outer gradient and covariance (`fast = TRUE`) now reuse the
   eta sensitivities for structural thetas that act only through a parameter
   carrying an eta, whatever the covariate model (maturation, Emax,

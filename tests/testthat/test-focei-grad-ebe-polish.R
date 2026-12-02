@@ -152,8 +152,10 @@ nmTest({
   # After the first evaluation the inner's end game is exact Newton from the warm start
   # (n1qn1 only where that Newton does not converge): same mode, so the final objective of a
   # short fit equals a tight inner's at the same estimates.
-  for (.case in .cases) {
-    test_that(paste("etaPolish newton:", .case$est, "warm exact Newton ends at the inner mode"), {
+  # the same on the continuous adjoint (lean) route, whose exact H takes the nu_c curvature term
+  .adjCases <- lapply(.cases, function(cs) { cs$args$adjointGrad <- TRUE; cs })
+  for (.case in c(.cases, .adjCases)) {
+    test_that(paste("etaPolish newton:", .case$est, if (isTRUE(.case$args$adjointGrad)) "adjoint", "warm exact Newton ends at the inner mode"), {
       skip_on_cran()
       skip_if_not_installed("nlmixr2data")
       dat <- nlmixr2data::theo_sd
