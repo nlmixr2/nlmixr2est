@@ -752,7 +752,10 @@
     # a first-order companion that did not build: the sweeps read the full VJP companion
     if (length(env$.foceiAdjCompNote)) {
       .minfo(sprintf(
-        "adjointGrad: the %s companion did not build; the sweeps read the full VJP companion (the same gradient, slower)",
+        paste0(
+          "adjointGrad: the %s companion did not build; ",
+          "the sweeps read the full VJP companion (the same gradient, slower)"
+        ),
         paste(env$.foceiAdjCompNote, collapse = " and ")
       ))
     }
