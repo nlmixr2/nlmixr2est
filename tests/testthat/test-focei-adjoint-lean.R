@@ -151,6 +151,36 @@ nmTest({
     }
   })
 
+  test_that("sensPrune = TRUE leaves the structurally zero eta tangents out of the route: same gradient, identical across threads", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not("prune" %in% names(formals(rxode2::.rxSens)), "this rxode2 has no sensitivity pruning")
+    d <- data3()
+    for (p in list(NULL, c(tka = 0.3, tcl = -1.9, wtcl = 0.6))) {
+      r0 <- gradPair(at(mod3(5), p), d, ctl = function(...) ctlF(..., sigdig = 8L, sensPrune = FALSE))
+      r1 <- gradPair(at(mod3(5), p), d, ctl = function(...) ctlF(..., sigdig = 8L, sensPrune = TRUE))
+      expect_lt(rel(r1$gl, r0$gl), 1e-7)
+      expect_lt(rel(r1$gl[names(r1$gf)], r1$gf), 1e-7)
+      expect_gt(r1$nl, 0)
+    }
+    g <- function(cores) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        mod3(5),
+        d,
+        "focei",
+        ctlF(
+          sigdig = 4,
+          sensPrune = TRUE,
+          adjointGrad = TRUE,
+          outerOpt = "nlminb",
+          rxControl = rxode2::rxControl(method = "dop853", cores = cores)
+        )
+      )))
+    }
+    skip_if(parallel::detectCores() < 4L, "needs 4 threads")
+    expect_identical(.foceiGradDirect(g(1L)), .foceiGradDirect(g(4L)))
+  })
+
   test_that("the route's pieces: VJP companion, hoisted kernels, pair setup, per-eta covariate coefficients swept", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
