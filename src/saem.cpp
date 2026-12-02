@@ -1699,7 +1699,7 @@ public:
       if (getIndEvid(ind, kk) != 0) continue;
       double curT = getTime(kk, ind);
       lhsWalkNewind(ind, j);
-      rxPred.calc_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
+      odeLhs(rxPred, i, curT, getOpIndSolve(op, ind, j), lhs);
       pred += lhs[_saemPhi1PredOffset];
     }
     return pred;
@@ -1726,7 +1726,7 @@ public:
       if (getIndEvid(ind, kk) != 0) continue;
       double curT = getTime(kk, ind);
       lhsWalkNewind(ind, j);
-      rxHess2.calc_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
+      odeLhs(rxHess2, i, curT, getOpIndSolve(op, ind, j), lhs);
       rowPred += lhs[_saemPhi1H2PredOffset];
       int r = 0;
       for (int jc = 0; jc < nphi1; ++jc)
@@ -2560,7 +2560,7 @@ public:
       int kk = getIndIx(ind, j);
       if (getIndEvid(ind, kk) != 0) continue;
       lhsWalkNewind(ind, j);
-      rxPred.calc_lhs(i, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
+      odeLhs(rxPred, i, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
       // FOCEi's log-density leaves out the transform's log-Jacobian, as in
       // saemReadRowsPooled()
       double cur = lhs[_saemPhi1PredOffset] +
@@ -2586,6 +2586,7 @@ public:
     bool bad = false;
     for (int r = 0; ; ++r) {
       setIndSolve(ind, -1);
+      odeSwapUseCacheFns(&rxInner, ind);
       ind_solve(_rx, (unsigned int)i, rxInner.dydt_liblsoda, rxInner.dydt_lsoda_dum,
                 rxInner.jdum_lsoda, rxInner.dydt, rxInner.update_inis,
                 rxInner.global_jt);
@@ -6858,6 +6859,18 @@ private:
                            NULL, NULL);
   }
 
+  // Is omega entry (i, j) of an n x n block free for the penalized M-step?
+  bool penOmegaEntryFree(unsigned int i, unsigned int j, unsigned int n, unsigned int kiter) {
+    if (i != j && (kiter <= (unsigned int)nb_correl || covstruct1(i, j) == 0)) return false;
+    // a mixture-split eta's moments come from its component, not all N subjects
+    if (nMix > 1 && omegaShareSubpop.n_elem == n &&
+        (omegaShareSubpop(i) >= 1 || omegaShareSubpop(j) >= 1)) return false;
+    // pooled (IOV) copies are tied; poolOmegaGroups() owns them
+    if (omegaPool.n_elem == n && (omegaPool(i) >= 1 || omegaPool(j) >= 1)) return false;
+    return !(Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
+                                       any(Gamma2_phi1fixedIx == j + i * n)));
+  }
+
   // Penalized omega M-step (likPenaltyOmega.h) on the estimated, non-fixed
   // entries of the closed-form update G1.
   void penOmegaMstep(mat &G1, unsigned int kiter) {
@@ -6866,14 +6879,7 @@ private:
     std::vector<arma::uword> fr, fc;
     for (unsigned int j = 0; j < n; ++j) {
       for (unsigned int i = j; i < n; ++i) {
-        if (i != j && (kiter <= (unsigned int)nb_correl || covstruct1(i, j) == 0)) continue;
-        // a mixture-split eta's moments come from its component, not all N subjects
-        if (nMix > 1 && omegaShareSubpop.n_elem == n &&
-            (omegaShareSubpop(i) >= 1 || omegaShareSubpop(j) >= 1)) continue;
-        // pooled (IOV) copies are tied; poolOmegaGroups() owns them
-        if (omegaPool.n_elem == n && (omegaPool(i) >= 1 || omegaPool(j) >= 1)) continue;
-        if (Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
-                                      any(Gamma2_phi1fixedIx == j + i * n))) continue;
+        if (!penOmegaEntryFree(i, j, n, kiter)) continue;
         fr.push_back(i); fc.push_back(j);
       }
     }
@@ -7923,7 +7929,7 @@ static void saemReadRowsPooled(mat &g, int &elt, bool &hasNan, int nInd) {
       if (getIndEvid(ind, kk) != 0) continue;
       double curT = getTime(kk, ind);
       lhsWalkNewind(ind, j);
-      rxPred.calc_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
+      odeLhs(rxPred, i, curT, getOpIndSolve(op, ind, j), lhs);
       double cur = lhs[_saemPhi1PredOffset];
       // The pooled pred model is FOCEi's, whose log-density leaves the transform's
       // log-Jacobian to tbsLik; saem scores this row directly, so add it here.
@@ -8111,10 +8117,46 @@ mat user_function(const mat &_phi, const mat &_evt, const List &_opt) {
 // rxode2 only keeps time-restarting reset episodes apart (and its model t,
 // tlast() and dosenum() equal rxSolve()'s) for a data.frame event table; a
 // matrix is time-sorted, merging the episodes (#455, #1638).
+// rxode2 also drops CENS/LIMIT from a data.frame without DV; the kernel scores
+// its own y, so a DV of 0 (what the matrix read as) only keeps the censoring.
+static void saemEvtScanCols(const CharacterVector &nm, bool &hasDv,
+                            bool &hasCens) {
+  hasDv = false;
+  hasCens = false;
+  for (int i = 0; i < nm.size(); ++i) {
+    std::string n = as<std::string>(nm[i]);
+    std::transform(n.begin(), n.end(), n.begin(), ::toupper);
+    if (n == "DV") hasDv = true;
+    if (n == "CENS" || n == "LIMIT") hasCens = true;
+  }
+}
+
+static List saemEvtAddDv(const List &df, const CharacterVector &nm,
+                         int nrow) {
+  int n = df.size();
+  List out(n + 1);
+  CharacterVector nm2(n + 1);
+  for (int i = 0; i < n; ++i) {
+    out[i] = df[i];
+    nm2[i] = nm[i];
+  }
+  out[n] = NumericVector(nrow, 0.0);
+  nm2[n] = "DV";
+  out.attr("names") = nm2;
+  out.attr("row.names") = df.attr("row.names");
+  out.attr("class") = "data.frame";
+  return out;
+}
+
 static RObject saemEvtDataFrame(SEXP evt) {
   if (!Rf_isMatrix(evt)) return RObject(evt);
   Function asDataFrame("as.data.frame", R_BaseEnv);
-  return asDataFrame(evt);
+  List df = asDataFrame(evt);
+  CharacterVector nm = df.names();
+  bool hasDv, hasCens;
+  saemEvtScanCols(nm, hasDv, hasCens);
+  if (hasDv || !hasCens) return df;
+  return saemEvtAddDv(df, nm, Rf_nrows(evt));
 }
 
 void setupRx(List &opt, SEXP evtIn, int nmc, int N) {
