@@ -105,7 +105,7 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     d <- nlmixr2data::theo_sd
-    pts <- list(c(), c(tka = 0.1, tcl = 0.9), c(tka = 0.6, tv = 3.1, wtcl = 0.2), c(tcl = 1.3, tv = 3.6, add.sd = 1.1))
+    pts <- list(NULL, c(tka = 0.1, tcl = 0.9), c(tka = 0.6, tv = 3.1, wtcl = 0.2), c(tcl = 1.3, tv = 3.6, add.sd = 1.1))
     for (p in pts) {
       ctl <- function(...) ctlF(..., sigdig = 8L)
       r <- gradPair(at(mod, p), d, ctl = ctl)
@@ -122,7 +122,7 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     d <- warfD()
-    for (p in list(c(), c(tka = 0.2, tcl = -1.8, wtcl = 0.5, wtv = 0.9))) {
+    for (p in list(NULL, c(tka = 0.2, tcl = -1.8, wtcl = 0.5, wtv = 0.9))) {
       ctl <- function(...) ctlF(..., sigdig = 8L)
       r <- gradPair(at(modWarf, p), d, ctl = ctl)
       checkPair(r)
@@ -137,7 +137,7 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     d <- data3()
     for (q in 4:6) {
-      for (p in list(c(), c(tka = 0.3, tcl = -1.9, wtcl = 0.6))) {
+      for (p in list(NULL, c(tka = 0.3, tcl = -1.9, wtcl = 0.6))) {
         ctl <- function(...) ctlF(..., sigdig = 8L)
         r <- gradPair(at(mod3(q), p), d, ctl = ctl)
         # (the forward gradient's own inner search differs from the reversible solver's at 1e-9)
