@@ -137,7 +137,9 @@
           .colsNode <- tryCatch(.vaeOuterCols(.amN), error = function(.) NULL)
         }
       }
-      if (.nAGQ > 1L && is.null(.colsNode)) .colsNode <- .cols
+      if (.nAGQ > 1L && is.null(.colsNode)) {
+        .colsNode <- .cols
+      }
       ## Map each OUTER-OPTIMIZER parameter to its slot in the kernel's output vector.
       ##
       ## The kernel emits nth theta directions, then nsg sigma, then nom omega.  That is NOT
