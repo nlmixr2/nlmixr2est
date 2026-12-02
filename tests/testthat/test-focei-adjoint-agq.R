@@ -8,8 +8,17 @@ nmTest({
   mod <- .adjModTh
   tight <- function(m) rxode2::rxControl(method = m, atol = 1e-10, rtol = 1e-10)
   ctlA <- function(rc, sigdig = 8L, maxOuterIterations = 0L, ...) {
-    agqControl(nAGQ = 3, print = 0L, covMethod = "", calcTables = FALSE, sigdig = sigdig,
-      maxOuterIterations = maxOuterIterations, maxInnerIterations = 300L, rxControl = rc, ...)
+    agqControl(
+      nAGQ = 3,
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      sigdig = sigdig,
+      maxOuterIterations = maxOuterIterations,
+      maxInnerIterations = 300L,
+      rxControl = rc,
+      ...
+    )
   }
   rel <- function(a, b) max(abs(a - b)) / max(abs(b))
   nSeeded <- function(f) {
@@ -77,8 +86,10 @@ nmTest({
   test_that("AGQ gradient equals Richardson differences of the objective", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
-    for (case in list(list(m = mod, d = nlmixr2data::theo_sd, tol = 1e-5, lab = "theo"),
-      list(m = modWarf, d = warfD(), tol = 1e-4, lab = "warfarin"))) {
+    for (case in list(
+      list(m = mod, d = nlmixr2data::theo_sd, tol = 1e-5, lab = "theo"),
+      list(m = modWarf, d = warfD(), tol = 1e-4, lab = "warfarin")
+    )) {
       for (m in c("dop853", "liblsoda")) {
         r <- gradPair(case$m, case$d, tight(m))
         nf <- intersect(names(r$gf), names(fixef(r$fit)))
@@ -95,10 +106,18 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     d <- nlmixr2data::theo_sd
     rc <- rxode2::rxControl(method = "dop853")
-    fa <- suppressMessages(suppressWarnings(nlmixr2(mod, d, "agq", ctlA(rc, sigdig = 4L, maxOuterIterations = 500L,
-      adjointGrad = TRUE))))
-    ff <- suppressMessages(suppressWarnings(nlmixr2(mod, d, "agq", ctlA(rc, sigdig = 4L, maxOuterIterations = 500L,
-      fast = TRUE))))
+    fa <- suppressMessages(suppressWarnings(nlmixr2(
+      mod,
+      d,
+      "agq",
+      ctlA(rc, sigdig = 4L, maxOuterIterations = 500L, adjointGrad = TRUE)
+    )))
+    ff <- suppressMessages(suppressWarnings(nlmixr2(
+      mod,
+      d,
+      "agq",
+      ctlA(rc, sigdig = 4L, maxOuterIterations = 500L, fast = TRUE)
+    )))
     expect_gt(nSeeded(fa), 0)
     expect_equal(fa$objf, ff$objf, tolerance = 1e-5)
     expect_equal(fixef(fa), fixef(ff), tolerance = 1e-3)
@@ -114,9 +133,17 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     skip_if(rxode2::getRxThreads() < 4L && parallel::detectCores() < 4L, "needs 4 threads")
     one <- function(cores, m, d, iter = 0L) {
-      suppressMessages(suppressWarnings(nlmixr2(m, d, "agq",
-        ctlA(rxode2::rxControl(method = "dop853", cores = cores), sigdig = 4L, maxOuterIterations = iter,
-          adjointGrad = TRUE))))
+      suppressMessages(suppressWarnings(nlmixr2(
+        m,
+        d,
+        "agq",
+        ctlA(
+          rxode2::rxControl(method = "dop853", cores = cores),
+          sigdig = 4L,
+          maxOuterIterations = iter,
+          adjointGrad = TRUE
+        )
+      )))
     }
     for (case in list(list(m = mod, d = nlmixr2data::theo_sd), list(m = modWarf, d = warfD()))) {
       g1 <- one(1L, case$m, case$d)
@@ -134,8 +161,12 @@ nmTest({
     d <- nlmixr2data::theo_sd
     rc <- rxode2::rxControl(method = "dop853")
     .note <- function(r) grep("adjointGrad:", r$msg, fixed = TRUE, value = TRUE)
-    r1 <- .withMsgs(suppressWarnings(nlmixr2(mod, d, "laplace", laplaceControl(print = 0L, covMethod = "",
-      maxOuterIterations = 2L, rxControl = rc, adjointGrad = TRUE))))
+    r1 <- .withMsgs(suppressWarnings(nlmixr2(
+      mod,
+      d,
+      "laplace",
+      laplaceControl(print = 0L, covMethod = "", maxOuterIterations = 2L, rxControl = rc, adjointGrad = TRUE)
+    )))
     expect_length(.note(r1), 1L)
     expect_match(.note(r1), "using the adjointGrad = FALSE gradient on 'dop853'", fixed = TRUE)
     expect_equal(nSeeded(r1$f), 0)
@@ -155,9 +186,22 @@ nmTest({
         cp ~ lnorm(lnorm.sd) })
     }
     .note <- function(r) grep("adjointGrad:", r$msg, fixed = TRUE, value = TRUE)
-    go <- function(ad) .withMsgs(suppressWarnings(nlmixr2(modLn, d, "agq", agqControl(nAGQ = 3, print = 0L,
-      covMethod = "", calcTables = FALSE, maxOuterIterations = 3L,
-      rxControl = rxode2::rxControl(method = "dop853"), adjointGrad = ad))))
+    go <- function(ad) {
+      .withMsgs(suppressWarnings(nlmixr2(
+        modLn,
+        d,
+        "agq",
+        agqControl(
+          nAGQ = 3,
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          maxOuterIterations = 3L,
+          rxControl = rxode2::rxControl(method = "dop853"),
+          adjointGrad = ad
+        )
+      )))
+    }
     r1 <- go(TRUE)
     r0 <- go(FALSE)
     expect_length(.note(r1), 1L)
