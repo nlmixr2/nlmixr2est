@@ -467,6 +467,11 @@
 
 ## Bug fixes
 
+- The persisted FOCEi model cache (`rxCreateCache()`) is now also keyed on the
+  analytic outer gradient's sensitivity direction map, so a model compiled
+  for another map (after a change in which thetas reuse an eta's direction)
+  is rebuilt instead of serving wrong gradient columns.
+
 - `foceiControl(fast=TRUE)` / `laplaceControl(fast=TRUE)` with a `+ dt()` or
   `+ dcauchy()` endpoint reported a wrong objective: the analytic-gradient outer
   model and `innerHess2` were built from the prediction instead of the
