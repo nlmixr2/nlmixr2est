@@ -744,7 +744,7 @@
     return(character(0))
   }
   .l <- rep(seq_len(neta), seq_len(neta))
-  .k <- unlist(lapply(seq_len(neta), seq_len))
+  .k <- sequence(seq_len(neta))
   sprintf("rx__W_%d_%d__", .k, .l)
 }
 
