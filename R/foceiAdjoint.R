@@ -761,8 +761,9 @@
     .sp$pairX <- list(text = paste(.adj$pairXText, collapse = "\n"), quad = integer(0))
   }
   if (length(.adj$jacText)) {
-    # (role jac) the costate system's matrix in one call: kernel state k's entry is named by its place in the (nBase + nQuad) x nBase
-    # matrix (rxode2:::.rxAdjointJacNames); the kernel keeps its nonzero entries and maps them there
+    # (role jac) the costate system's matrix in one call: kernel state k's entry is named by
+    # its place in the (nBase + nQuad) x nBase matrix (rxode2:::.rxAdjointJacNames); the
+    # kernel keeps its nonzero entries and maps them there
     .nb <- length(.adj$base)
     .sp$jac <- list(
       text = paste(.adj$jacText, collapse = "\n"),
