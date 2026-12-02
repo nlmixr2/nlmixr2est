@@ -137,8 +137,10 @@ nmTest({
     r
   }
   # the forward gradient of a modeled / data rate with an eta is not exact (it is off by 1e-2 here, the
-  # adjoint is on the finite differences to 1e-5): those cases are checked against finite differences only
-  fwdOff <- c("etaRate", "dataRateEtaF", "overlapRate")
+  # adjoint is on the finite differences to 1e-5), nor is it for overlapping modeled-duration infusions on
+  # an rxode2 with the forward-sensitivity changes of main (2.8e-2): those cases are checked against
+  # finite differences, and loosely against the forward gradient
+  fwdOff <- c("etaRate", "dataRateEtaF", "overlapRate", "overlapDur")
   # the objective of the modeled-rate model is noisy at the 1e-3 steps (an infusion end crosses an observation
   # in some subject): no FD check for it (the modeled-duration, data-rate and overlap cases carry it)
   fdOff <- "etaRate"
@@ -184,7 +186,7 @@ nmTest({
         r <- gradPair(cs[[1]], cs[[2]], "dop853", interaction = FALSE, foce = foce)
         logErr(paste0(nm, "/", foce), "dop853", r)
         expect_gt(r$nl, 0)
-        expect_lt(r$rf, 1e-6, label = paste(nm, foce, "vs forward"))
+        expect_lt(r$rf, if (nm %in% fwdOff) 0.2 else 1e-6, label = paste(nm, foce, "vs forward"))
       }
     }
   })
@@ -337,7 +339,7 @@ nmTest({
     x$AMT <- 0
     d7 <- rbind(d, x)
     d7 <- d7[order(d7$ID, d7$TIME, -d7$EVID), ]
-    declined(mk("", "", ""), d7, "compartment-off, EVID = 2 or missing-DV records")
+    declined(mk("", "", ""), d7, "compartment-off, EVID = 2, missing-DV or MDV = 1 records")
   })
 
   test_that("an rxode2 that covers neither keeps the replace / multiply decline (the others: test-focei-adjoint-lean.R)", {
@@ -345,6 +347,6 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     testthat::local_mocked_bindings(.foceiAdjointCovers = function() character(0), .package = "nlmixr2est")
     cs <- cases()
-    declined(cs$replace[[1]], cs$replace[[2]], "compartment-off, EVID = 2 or missing-DV records")
+    declined(cs$replace[[1]], cs$replace[[2]], "compartment-off, EVID = 2, missing-DV or MDV = 1 records")
   })
 })
