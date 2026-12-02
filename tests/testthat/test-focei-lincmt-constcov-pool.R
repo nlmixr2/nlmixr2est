@@ -9,9 +9,15 @@ nmTest({
     skip_if_not(.foceiLinCmtHasSecondOrder())
     .lin <- function() {
       ini({
-        tka <- 0.45; tcl <- 1.0; tv <- 3.45; wcov <- 0.5
-        eta.ka ~ 0.2; eta.cl ~ 0.15; eta.v ~ 0.08
-        add.sd <- 0.7; prop.sd <- 0.05
+        tka <- 0.45
+        tcl <- 1.0
+        tv <- 3.45
+        wcov <- 0.5
+        eta.ka ~ 0.2
+        eta.cl ~ 0.15
+        eta.v ~ 0.08
+        add.sd <- 0.7
+        prop.sd <- 0.05
       })
       model({
         ka <- exp(tka + eta.ka)
@@ -23,7 +29,10 @@ nmTest({
     }
     d <- as.data.frame(nlmixr2data::theo_sd)
     ctl <- foceiControl(
-      fast = TRUE, print = 0L, covMethod = "", calcTables = FALSE,
+      fast = TRUE,
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
       maxOuterIterations = 3L,
       rxControl = rxode2::rxControl(cores = 1L)
     )

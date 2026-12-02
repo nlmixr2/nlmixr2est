@@ -152,8 +152,8 @@
 #' @return `pairs` without the constant ones
 #' @noRd
 .rxFoceiLinCmtCarryDropConst <- function(pairs, constCovs) {
-  .drop <- .rxFoceiLinCmtCarryConstPairs(pairs, constCovs) &
-    nzchar(pairs$covs) & is.na(pairs$lagD)
+  .drop <- .rxFoceiLinCmtCarryConstPairs(pairs, constCovs)
+  .drop <- .drop & nzchar(pairs$covs) & is.na(pairs$lagD)
   pairs[!.drop, , drop = FALSE]
 }
 
