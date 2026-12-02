@@ -6491,26 +6491,25 @@ private:
     }
     return ne;
   }
+  // ini() eta k's variance under the IOV map
+  double penOmMapVar(const mat &G, int k) {
+    const int a = _penOmOrd[(size_t)k], f = _penOmOff[(size_t)k], kk = _penOmKind[(size_t)k];
+    if (kk == 0) return G(a, a);
+    if (f < 0 || f >= (int)G.n_rows) return 0.0;
+    return kk == 1 ? G(a, f) : G(a, a) - G(a, f);
+  }
   int penOmegaFromMap(const mat &G, std::vector<double> &om) {
     const int ne = (int)_penOmKind.size();
-    const int ng = (int)G.n_rows;
     om.assign((size_t)ne * (size_t)ne, 0.0);
-    auto ok = [&](int q) { return q >= 0 && q < ng; };
+    auto ok = [&](int k) { return _penOmOrd[(size_t)k] >= 0 && _penOmOrd[(size_t)k] < (int)G.n_rows; };
     for (int k = 0; k < ne; ++k) {
-      const int a = _penOmOrd[(size_t)k], kk = _penOmKind[(size_t)k];
-      if (!ok(a)) continue;
+      if (!ok(k)) continue;
+      om[(size_t)k * (ne + 1)] = penOmMapVar(G, k);
+      // an occasion variance is independent of every other eta
+      if (_penOmKind[(size_t)k] == 2) continue;
       for (int l = 0; l < ne; ++l) {
-        const int b = _penOmOrd[(size_t)l];
-        if (!ok(b)) continue;
-        double v = 0.0;
-        if (k == l) {
-          const int f = _penOmOff[(size_t)k];
-          if (kk == 0) v = G(a, a);
-          else if (ok(f)) v = kk == 1 ? G(a, f) : G(a, a) - G(a, f);
-        } else if (kk != 2 && _penOmKind[(size_t)l] != 2) {
-          v = G(a, b);
-        }
-        om[(size_t)k + (size_t)l * ne] = v;
+        if (l == k || !ok(l) || _penOmKind[(size_t)l] == 2) continue;
+        om[(size_t)k + (size_t)l * ne] = G(_penOmOrd[(size_t)k], _penOmOrd[(size_t)l]);
       }
     }
     return ne;
