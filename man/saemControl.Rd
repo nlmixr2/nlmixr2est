@@ -8,6 +8,7 @@ saemControl(
   seed = 99,
   nBurn = 200,
   nEm = 300,
+  emStepExp = 1,
   nBurnMin = 150L,
   nBurnMax = 500L,
   autoStop = FALSE,
@@ -115,6 +116,13 @@ steps. This is equivalent to Monolix's \code{K_0} or \code{K_b}.
 
 \item{nEm}{Number of iterations in the Expectation-Maximization
 (EM) Step. This is equivalent to Monolix's \code{K_1}.}
+
+\item{emStepExp}{Step-size exponent of the EM phase: the k-th EM iteration
+moves the parameters by \code{1/(k + 1)^emStepExp} of the way to their
+new estimate (\code{1/k^emStepExp} when \code{nBurn = 0}); the burn-in
+always takes the full step.  Default 1; Monolix uses 0.7, which decays
+more slowly.  Must be in (0.5, 1] for the stochastic approximation to
+converge.}
 
 \item{nBurnMin, nBurnMax}{With \code{nBurn = "auto"}, the shortest and
 longest burn-in.  From \code{nBurnMin} on, the burn-in ends at the first
