@@ -223,6 +223,8 @@ nmTest({
         d/dt(center) <- ka * depot - cl / v * center
         cp <- center / v; cp ~ add(add.sd) })
     }
+    # (declined only where rxode2's continuous adjoint does not cover an eta in a dosing modifier)
+    skip_if("events" %in% .foceiAdjointCovers(), "this rxode2 covers an eta in a dosing modifier")
     rb <- fit1("focei", mf, adjointGrad = TRUE, adjointOrder = 2L)
     expect_length(note(rb), 1L)
     expect_match(note(rb), "an eta in a dosing modifier", fixed = TRUE)
