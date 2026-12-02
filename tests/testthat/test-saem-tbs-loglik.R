@@ -137,8 +137,10 @@ nmTest({
     .obs <- .d[.d$EVID == 0, ]
     .f <- .fitBolus(.d, nBurn = 60, nEm = 60)
     .ref <- as.numeric(.refM2ll(.obs, .f$theta[["tcl"]], .f$omega[1, 1], .f$theta[["lnorm.sd"]]))
-    .got <- suppressMessages(calc.2LL(.f$saem, nnodes.gq = 25, nsd.gq = 5, .f$phiM))
-    # quadrature error is the only difference left (measured ~2e-3)
+    .got <- suppressMessages(calc.2LL(.f$saem, nnodes.gq = 25, nsd.gq = 8, .f$phiM))
+    # quadrature error is the only difference left.  The box is nsd chain SDs
+    # wide; a converged chain's SD is the posterior's, so 5 SDs truncates about
+    # 1e-4 of -2LL, which only a burn-in that widened the chains used to hide
     expect_equal(.got, .ref, tolerance = 1e-4)
 
     # The defect was a SIGN: subtracting the transform's log-Jacobian instead of
@@ -191,7 +193,7 @@ nmTest({
       tr = identity,
       ljac = .noJac
     ))
-    .got <- suppressMessages(calc.2LL(.f$saem, nnodes.gq = 25, nsd.gq = 5, .f$phiM))
+    .got <- suppressMessages(calc.2LL(.f$saem, nnodes.gq = 25, nsd.gq = 8, .f$phiM))
     expect_equal(.got, .ref, tolerance = 1e-5)
     # the transform is recorded as "no transform" (yj == 2), which is what makes
     # powerL return 0
@@ -224,8 +226,9 @@ nmTest({
     # the quadrature converges on the analytic reference exactly as it should --
     # 9 nodes 3.3e-4, 15 nodes 2.3e-5, 25 nodes 5.2e-7 -- so a 1e-4 tolerance at
     # 9 nodes passes on a thin margin that any small change to the fit can
-    # cross.  Assert accuracy where the grid supports it.
-    .gotAcc <- suppressMessages(calc.2LL(.f$saem, nnodes.gq = 25, nsd.gq = 3, .f$phiM))
+    # cross.  Assert accuracy where the grid supports it, on a box (8 SDs) that
+    # holds the whole posterior.
+    .gotAcc <- suppressMessages(calc.2LL(.f$saem, nnodes.gq = 25, nsd.gq = 8, .f$phiM))
     expect_equal(.gotAcc, as.numeric(.ref), tolerance = 1e-4)
   })
 
