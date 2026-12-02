@@ -402,13 +402,16 @@
     return("unrecognized sensitivity states for the adjoint gradient")
   }
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
-  # the base: the model states, their eta sensitivities and the second-order ones (their
-  # covectors are zero: no seed reads the second-order outputs; they only follow the solve)
+  # the base: the model states, their eta sensitivities (a structurally zero tangent a pruned
+  # sensitivity model leaves out is no state) and the second-order ones (their covectors are
+  # zero: no seed reads the second-order outputs; they only follow the solve)
   .dt <- sub("^\\s*d/dt\\(([^)]+)\\).*$", "\\1", grep("^\\s*d/dt\\(", .lines, value = TRUE))
   .b2 <- unlist(lapply(st, function(.x) {
     as.vector(outer(mfDirs, mfDirs, function(.p, .q) paste0("rx_as_", .x, "_", .p, .q)))
   }))
-  .base <- c(st, paste0("rx_as_", rep(st, each = length(mfDirs)), "_", mfDirs), if (!isTRUE(lean)) .b2[.b2 %in% .dt])
+  .tan <- paste0("rx_as_", rep(st, each = length(mfDirs)), "_", mfDirs)
+  .tan <- .tan[.tan %in% .dt]
+  .base <- c(st, .tan, if (!isTRUE(lean)) .b2[.b2 %in% .dt])
   .isOde <- grepl("^\\s*d/dt\\(", .lines)
   .isDose <- grepl("^\\s*(f|alag|lag|rate|dur)\\(", .lines)
   .isIc <- grepl("^\\s*[A-Za-z0-9_.]+\\(0\\)\\s*=", .lines)
@@ -470,7 +473,8 @@
     }
     .pairTan <- unlist(lapply(mfDirs, function(.l) {
       .n <- paste0("rx_as_", st, "_", .l)
-      c(match(.n, .x$st) - 1L, rep(-1L, length(.x$st) - length(st)))
+      # a pruned (absent) tangent is -1, like the companion rows
+      c(ifelse(.n %in% .tan, match(.n, .x$st) - 1L, -1L), rep(-1L, length(.x$st) - length(st)))
     }))
     if (anyNA(.pairTan)) {
       return("no first-order adjoint route (pair tangents)")
