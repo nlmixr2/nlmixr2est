@@ -27,10 +27,19 @@ nmTest({
       op <- options(rxode2.subjConst = on)
       on.exit(options(op))
       suppressWarnings(suppressMessages(
-        nlmixr2(m, nlmixr2data::theo_sd, "focei",
-                foceiControl(print = 0L, covMethod = "", calcTables = FALSE,
-                             maxOuterIterations = 30L,
-                             rxControl = rxode2::rxControl(cores = 1L)))))
+        nlmixr2(
+          m,
+          nlmixr2data::theo_sd,
+          "focei",
+          foceiControl(
+            print = 0L,
+            covMethod = "",
+            calcTables = FALSE,
+            maxOuterIterations = 30L,
+            rxControl = rxode2::rxControl(cores = 1L)
+          )
+        )
+      ))
     }
     fOn <- fitWith(TRUE)
     fOff <- fitWith(FALSE)
