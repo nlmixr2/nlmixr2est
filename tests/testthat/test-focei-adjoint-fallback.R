@@ -128,15 +128,21 @@ nmTest({
   test_that("a model the adjoint declines at build time is the adjointGrad = FALSE fit, fast defaulted or given", {
     skip_on_cran()
     # an eta in a dosing modifier (found building the model)
-    sameAsFalse(mf, d, "an eta in a dosing modifier")
-    sameAsFalse(mf, d, "an eta in a dosing modifier", fastUser = TRUE, fast = TRUE)
+    # (declined only where rxode2's continuous adjoint does not cover events / ss)
+    .cov <- .foceiAdjointCovers()
+    if (!"events" %in% .cov) {
+      sameAsFalse(mf, d, "an eta in a dosing modifier")
+      sameAsFalse(mf, d, "an eta in a dosing modifier", fastUser = TRUE, fast = TRUE)
+    }
     # a dosing modifier reading a structural theta, directly or through a defined variable
     sameAsFalse(mlag, d, "a dosing modifier (F, lag, rate or duration) reading a structural theta")
     # steady-state doses (found from the data, before anything is built)
     dss <- d
     dss$SS <- ifelse(dss$EVID == 101 | (dss$EVID == 1 & dss$TIME == 0), 1L, 0L)
     dss$II <- ifelse(dss$SS == 1, 24, 0)
-    sameAsFalse(.adjModTh, dss, "steady-state doses")
+    if (!"ss" %in% .cov) {
+      sameAsFalse(.adjModTh, dss, "steady-state doses")
+    }
     # EVID = 2 records
     d2 <- d
     ex <- d2[d2$EVID == 0 & d2$TIME > 2 & d2$TIME < 5, ]
