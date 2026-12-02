@@ -20940,9 +20940,6 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
 static arma::mat _gradIndKer;
 static const arma::mat &gradIndKerRef() { return _gradIndKer; }
 
-// FALSE while foceiGradPooledDirect_ evaluates at caller etas that are not inner modes
-static bool gradInnerScore = true;
-
 // Subject i's inverse inner Hessian and (unless gradInnerScore is off, when the caller
 // etas are not modes) its inner score s_i into Sres.col(i).  FALSE declines the gradient.
 static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma::mat &ebes,
