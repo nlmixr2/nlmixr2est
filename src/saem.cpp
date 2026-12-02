@@ -7727,19 +7727,20 @@ mat user_function(const mat &_phi, const mat &_evt, const List &_opt) {
 // matrix is time-sorted, merging the episodes (#455, #1638).
 // rxode2 also drops CENS/LIMIT from a data.frame without DV; the kernel scores
 // its own y, so a DV of 0 (what the matrix read as) only keeps the censoring.
-static RObject saemEvtDataFrame(SEXP evt) {
-  if (!Rf_isMatrix(evt)) return RObject(evt);
-  Function asDataFrame("as.data.frame", R_BaseEnv);
-  List df = asDataFrame(evt);
-  CharacterVector nm = df.names();
-  bool hasDv = false, hasCens = false;
+static void saemEvtScanCols(const CharacterVector &nm, bool &hasDv,
+                            bool &hasCens) {
+  hasDv = false;
+  hasCens = false;
   for (int i = 0; i < nm.size(); ++i) {
     std::string n = as<std::string>(nm[i]);
     std::transform(n.begin(), n.end(), n.begin(), ::toupper);
     if (n == "DV") hasDv = true;
     if (n == "CENS" || n == "LIMIT") hasCens = true;
   }
-  if (hasDv || !hasCens) return df;
+}
+
+static List saemEvtAddDv(const List &df, const CharacterVector &nm,
+                         int nrow) {
   int n = df.size();
   List out(n + 1);
   CharacterVector nm2(n + 1);
@@ -7747,12 +7748,23 @@ static RObject saemEvtDataFrame(SEXP evt) {
     out[i] = df[i];
     nm2[i] = nm[i];
   }
-  out[n] = NumericVector(Rf_nrows(evt), 0.0);
+  out[n] = NumericVector(nrow, 0.0);
   nm2[n] = "DV";
   out.attr("names") = nm2;
   out.attr("row.names") = df.attr("row.names");
   out.attr("class") = "data.frame";
   return out;
+}
+
+static RObject saemEvtDataFrame(SEXP evt) {
+  if (!Rf_isMatrix(evt)) return RObject(evt);
+  Function asDataFrame("as.data.frame", R_BaseEnv);
+  List df = asDataFrame(evt);
+  CharacterVector nm = df.names();
+  bool hasDv, hasCens;
+  saemEvtScanCols(nm, hasDv, hasCens);
+  if (hasDv || !hasCens) return df;
+  return saemEvtAddDv(df, nm, Rf_nrows(evt));
 }
 
 void setupRx(List &opt, SEXP evtIn, int nmc, int N) {
