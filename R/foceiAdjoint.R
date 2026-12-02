@@ -378,7 +378,10 @@
   }
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
   # the base: the model states and their eta sensitivities
-  .base <- c(st, paste0("rx_as_", rep(st, each = length(mfDirs)), "_", mfDirs))
+  # (a structurally zero tangent a pruned sensitivity model leaves out is no state)
+  .tan <- paste0("rx_as_", rep(st, each = length(mfDirs)), "_", mfDirs)
+  .tan <- .tan[.tan %in% sub("^\\s*d/dt\\(([A-Za-z0-9_.]+)\\).*$", "\\1", .lines)]
+  .base <- c(st, .tan)
   .isOde <- grepl("^\\s*d/dt\\(", .lines)
   .isDose <- grepl("^\\s*(f|alag|lag|rate|dur)\\(", .lines)
   .isIc <- grepl("^\\s*[A-Za-z0-9_.]+\\(0\\)\\s*=", .lines)
@@ -437,7 +440,8 @@
   }
   .pairTan <- unlist(lapply(mfDirs, function(.l) {
     .n <- paste0("rx_as_", st, "_", .l)
-    c(match(.n, .x$st) - 1L, rep(-1L, length(.x$st) - length(st)))
+    # a pruned (absent) tangent is -1, like the companion rows
+    c(ifelse(.n %in% .tan, match(.n, .x$st) - 1L, -1L), rep(-1L, length(.x$st) - length(st)))
   }))
   if (anyNA(.pairTan)) {
     return("no first-order adjoint route (pair tangents)")
