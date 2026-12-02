@@ -20900,11 +20900,17 @@ static void etaModePolish(const FoceiGradPooledSetup &G, const std::vector<doubl
   const int maxit = 6;
   const bool one = !warm && _etaPolish == 2;
   const double polishLam2 = 1e-2;
+  // lean: the curvature term C from the first point's nu_c pass; later points solve forward
+  // only (S stays exact, so the mode does not move; only how fast Newton gets there)
+  std::vector<arma::mat> Cs;
   for (int it = 0; it <= maxit; ++it) {
     op_focei.nNewtonIter++;              // population solves, as foceEbeNewton counts them
-    std::vector<arma::mat> Cs;
-    if (G.adjOn) {
+    if (G.adjOn && it == 0) {
       if (!leanEtaHessC(G, thVals, etaOut, Oi, cores, op, nsub, neta, Es, Cs, &active)) break;
+    } else if (G.adjOn) {
+      OdeSwapAdjScope _lay(odeSlotOuter, op);
+      outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, etaOut, G, cores, op, nsub, neta, Es, -1,
+                     &active);
     } else {
       outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, etaOut, G, cores, op, nsub, neta, Es, -1,
                      &active);
