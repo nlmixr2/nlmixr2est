@@ -8868,6 +8868,7 @@ static inline bool contribDeclineAnalyticGrad(void) {
   return declineHere(119);
 }
 
+static bool analyticOuterGradDeclined();
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
   op_focei.calcGrad = 1;
@@ -8907,6 +8908,10 @@ static bool analyticOuterGrad(double *theta, double *g) {
   // had to be kept in step by hand, and it forced etaObf/omega/.gradTheta to be rebuilt
   // as R objects on EVERY gradient evaluation).  A decline now goes straight to the
   // ordinary finite-difference gradient, which is correct -- just slower.
+  return analyticOuterGradDeclined();
+}
+
+static bool analyticOuterGradDeclined() {
   // rxode2 refused every subject of the adjoint solve at the very first gradient (or its entry
   // points are missing): the same would happen at every iteration, so the fit stops here and R
   // runs it again as adjointGrad = FALSE (.foceiAdjointAllDeclined) instead of differencing
@@ -21262,6 +21267,37 @@ static bool gradPooledStack(const FoceiGradPooledSetup &G,
   return true;
 }
 
+// Inverse upper Cholesky factor of subject i's Ht, which places its AGQ nodes.
+static bool gradPooledAgqGinv(const FoceiGradPooledSetup &G, const VaeOuterE &E,
+                              const arma::mat &Oi, const GradPooledBlocks &observations,
+                              int i, int neta, arma::mat &gi) {
+  arma::mat Ht = Oi;
+  arma::vec eff = 1.0 / E.R, eRR = 0.5 / arma::square(E.R);
+  arma::vec efr(E.nobs,arma::fill::zeros);
+  if (G.censOpt == 1 && observations.hasCens) for (int o = 0; o < E.nobs; ++o) {
+    int row = observations.off[i]+o;
+    if (observations.cens[row] != 0 || R_FINITE(observations.lim[row])) {
+      double cp[9] = {};
+      censNormalPartials(observations.cens[row],observations.y[row],observations.lim[row],E.f[o],E.R[o],2,cp);
+      eff[o] = cp[2]; efr[o] = cp[3]; eRR[o] = cp[4];
+    }
+  }
+  for (int l = 0; l < neta; ++l)
+    for (int m = 0; m < neta; ++m)
+      Ht(l, m) += arma::accu(eff % E.a.col(l) % E.a.col(m) +
+                             efr % E.a.col(l) % E.aR.col(m) + efr % E.aR.col(l) % E.a.col(m) +
+                             eRR % E.aR.col(l) % E.aR.col(m));
+  // A non-PD Ht means the OBJECTIVE took its nmNearPD/cholSE branch -- a different,
+  // non-smooth function -- so differentiating a Cholesky here would be answering the
+  // wrong question.  arma's is_sympd() and a plain chol() disagree near the boundary,
+  // hence the explicit rcond margin rather than trusting chol() alone.
+  arma::mat ch;
+  if (!arma::chol(ch, Ht)) return declineHere(18);
+  if (!R_finite(arma::rcond(Ht)) || arma::rcond(Ht) < 1e-10) return declineHere(19);
+  if (!arma::inv(gi, arma::trimatu(ch))) return declineHere(20);
+  return true;
+}
+
 // AGQ quadrature nodes: Ht per subject, its Cholesky factor, then one order-1 solve
 // per node.  The grid is already in C++ (op_focei.aqx/aqw, filled by setupAq1_ for the
 // objective itself), so nothing here comes from R.  Fills qx/qw and Ek[node][subject].
@@ -21281,32 +21317,7 @@ static bool gradPooledAgqNodes(const FoceiGradPooledSetup &G,
   for (int i = 0; i < nsub; ++i) {
     const VaeOuterE &E = Es[(size_t)i];
     if (!E.ok) return declineHere(17);                       // a flagged subject has no Ht
-    arma::mat Ht = Oi;
-    arma::vec eff = 1.0 / E.R, eRR = 0.5 / arma::square(E.R);
-    arma::vec efr(E.nobs,arma::fill::zeros);
-    if (G.censOpt == 1 && observations.hasCens) for (int o = 0; o < E.nobs; ++o) {
-      int row = observations.off[i]+o;
-      if (observations.cens[row] != 0 || R_FINITE(observations.lim[row])) {
-        double cp[9] = {};
-        censNormalPartials(observations.cens[row],observations.y[row],observations.lim[row],E.f[o],E.R[o],2,cp);
-        eff[o] = cp[2]; efr[o] = cp[3]; eRR[o] = cp[4];
-      }
-    }
-    for (int l = 0; l < neta; ++l)
-      for (int m = 0; m < neta; ++m)
-        Ht(l, m) += arma::accu(eff % E.a.col(l) % E.a.col(m) +
-                               efr % E.a.col(l) % E.aR.col(m) + efr % E.aR.col(l) % E.a.col(m) +
-                               eRR % E.aR.col(l) % E.aR.col(m));
-    // A non-PD Ht means the OBJECTIVE took its nmNearPD/cholSE branch -- a different,
-    // non-smooth function -- so differentiating a Cholesky here would be answering the
-    // wrong question.  arma's is_sympd() and a plain chol() disagree near the boundary,
-    // hence the explicit rcond margin rather than trusting chol() alone.
-    arma::mat ch;
-    if (!arma::chol(ch, Ht)) return declineHere(18);
-    if (!R_finite(arma::rcond(Ht)) || arma::rcond(Ht) < 1e-10) return declineHere(19);
-    arma::mat gi;
-    if (!arma::inv(gi, arma::trimatu(ch))) return declineHere(20);
-    GinvL[(size_t)i] = gi;
+    if (!gradPooledAgqGinv(G, E, Oi, observations, i, neta, GinvL[(size_t)i])) return false;
   }
   // One batched solve per node.  The R route replicated the event data into
   // nsub*nn pseudo-subjects to get this from a single rxSolve; the pool solves one

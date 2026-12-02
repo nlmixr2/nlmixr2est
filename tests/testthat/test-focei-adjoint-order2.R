@@ -92,7 +92,7 @@ nmTest({
       skip_on_cran()
       skip_if_not_installed("nlmixr2data")
       d <- nlmixr2data::theo_sd
-      for (p in list(c(), c(tka = 0.1, tcl = 0.9), c(tka = 0.6, tv = 3.1, wtcl = 0.2))) {
+      for (p in list(NULL, c(tka = 0.1, tcl = 0.9), c(tka = 0.6, tv = 3.1, wtcl = 0.2))) {
         r <- gradPair(at(mod, p), d, method)
         expect_gt(r$nl, 0)
         expect_equal(names(r$gl), names(r$gf))
@@ -112,7 +112,7 @@ nmTest({
         skip_on_cran()
         skip_if_not_installed("nlmixr2data")
         d <- warfD()
-        for (p in list(c(), c(tka = 0.2, tcl = -1.8, wtcl = 0.5, wtv = 0.9))) {
+        for (p in list(NULL, c(tka = 0.2, tcl = -1.8, wtcl = 0.5, wtv = 0.9))) {
           r <- gradPair(at(modWarf, p), d, method)
           expect_gt(r$nl, 0)
           expect_lt(rel(r$gl[names(r$gf)], r$gf), 1e-5)
