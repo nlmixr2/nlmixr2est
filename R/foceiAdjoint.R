@@ -274,8 +274,17 @@
 #'   (W = H^-1 per subject) and the outputs (ll, dll/deta, tau = tr(W d2ll/deta2))
 #' @return list(text, base, outs, nBase, adjTheta, cvy, cvp, nOut), or a decline reason
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, adjTheta, dose, pastLines, facts = NULL, pkTimeRec = FALSE,
-                              lap = FALSE) {
+.foceiAdjointBody <- function(
+  modTxt,
+  st,
+  mfDirs,
+  adjTheta,
+  dose,
+  pastLines,
+  facts = NULL,
+  pkTimeRec = FALSE,
+  lap = FALSE
+) {
   if (length(pastLines)) {
     return("delay() with the adjoint gradient")
   }
@@ -386,7 +395,9 @@
   # the base: the model states and their eta sensitivities
   .base <- c(st, paste0("rx_as_", rep(st, each = length(mfDirs)), "_", mfDirs))
   # first-order Laplace: sigma = sum W_kl S_kl reverses with (x, S_eta)
-  if (isTRUE(lap)) .base <- c(.base, paste0("rx__sig_", st, "__"))
+  if (isTRUE(lap)) {
+    .base <- c(.base, paste0("rx__sig_", st, "__"))
+  }
   .isOde <- grepl("^\\s*d/dt\\(", .lines)
   .isDose <- grepl("^\\s*(f|alag|lag|rate|dur)\\(", .lines)
   .isIc <- grepl("^\\s*[A-Za-z0-9_.]+\\(0\\)\\s*=", .lines)
@@ -562,8 +573,14 @@
     return(.foceiAnalyticAugModelDirs(ui, dir$dirs))
   }
   # first-order eta sensitivities only: the second-order terms come from the pair sweep
-  .foceiAnalyticAugModelDirs(ui, split$dirs, order = 1L, adjTheta = split$adjTheta, lean = TRUE,
-    lap = isTRUE(split$lap))
+  .foceiAnalyticAugModelDirs(
+    ui,
+    split$dirs,
+    order = 1L,
+    adjTheta = split$adjTheta,
+    lean = TRUE,
+    lap = isTRUE(split$lap)
+  )
 }
 
 #' Give an adjoint fit's control back to what `adjointGrad = FALSE` would run (#1496)
@@ -718,7 +735,9 @@
 #' @return character vector of length neta (neta + 1) / 2
 #' @noRd
 .foceiLapWNames <- function(neta) {
-  if (neta < 1L) return(character(0))
+  if (neta < 1L) {
+    return(character(0))
+  }
   .l <- rep(seq_len(neta), seq_len(neta))
   .k <- unlist(lapply(seq_len(neta), seq_len))
   sprintf("rx__W_%d_%d__", .k, .l)
@@ -733,7 +752,8 @@
 #' @noRd
 .foceiLapLeanOn <- function(ui) {
   isTRUE(tryCatch(rxode2::rxGetControl(ui, "adjointGrad", FALSE), error = function(e) FALSE)) &&
-    .foceiAdjointLL(ui) && as.integer(tryCatch(rxode2::rxGetControl(ui, "nAGQ", 0L), error = function(e) 0L)) <= 1L
+    .foceiAdjointLL(ui) &&
+    as.integer(tryCatch(rxode2::rxGetControl(ui, "nAGQ", 0L), error = function(e) 0L)) <= 1L
 }
 
 #' Does this fit's inner take the exact Laplace H by Lemma A on the outer model? (#1496)
@@ -759,14 +779,20 @@
 #' @noRd
 .foceiLapWZero <- function(par, models) {
   .p <- unlist(lapply(models, function(.m) {
-    if (is.null(.m)) return(NULL)
+    if (is.null(.m)) {
+      return(NULL)
+    }
     tryCatch(rxode2::rxModelVars(.m)$params, error = function(e) NULL)
   }))
   .have <- if (is.matrix(par)) colnames(par) else names(par)
   .w <- setdiff(unique(grep("^rx__W_[0-9]+_[0-9]+__$", .p, value = TRUE)), .have)
-  if (length(.w) == 0L) return(par)
+  if (length(.w) == 0L) {
+    return(par)
+  }
   if (is.data.frame(par)) {
-    for (.n in .w) par[[.n]] <- 0
+    for (.n in .w) {
+      par[[.n]] <- 0
+    }
   } else if (is.matrix(par)) {
     par <- cbind(par, matrix(0, nrow(par), length(.w), dimnames = list(NULL, .w)))
   } else if (is.numeric(par)) {

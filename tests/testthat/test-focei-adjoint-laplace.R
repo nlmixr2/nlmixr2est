@@ -10,8 +10,16 @@ nmTest({
   tight <- function(m) rxode2::rxControl(method = m, atol = 1e-10, rtol = 1e-10)
   ctlF <- function(rc, est = "focei", sigdig = 8L, maxOuterIterations = 0L, ...) {
     f <- if (identical(est, "laplace")) laplaceControl else foceiControl
-    f(print = 0L, covMethod = "", calcTables = FALSE, sigdig = sigdig, maxOuterIterations = maxOuterIterations,
-      maxInnerIterations = 300L, rxControl = rc, ...)
+    f(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      sigdig = sigdig,
+      maxOuterIterations = maxOuterIterations,
+      maxInnerIterations = 300L,
+      rxControl = rc,
+      ...
+    )
   }
   rel <- function(a, b) max(abs(a - b)) / max(abs(b))
   nSeeded <- function(f) {
@@ -60,7 +68,7 @@ nmTest({
         expect_equal(names(r$ga), nm)
         e <- rel(r$ga[nm], r$gf[nm])
         logRel(paste("theo ll()", m, paste(names(p), collapse = ",")), e)
-        expect_lt(e, 1e-5)   # the forward ll() gradient differences dH itself
+        expect_lt(e, 1e-5) # the forward ll() gradient differences dH itself
         nf <- intersect(nm, names(fixef(r$fit)))
         fdv <- .ofvFd(r$fit, d, "focei", ctlF(tight("dop853"), fast = TRUE), nf, richardson = TRUE)
         e2 <- rel(unname(r$ga[nf]), unname(fdv))
@@ -107,10 +115,18 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     d <- nlmixr2data::theo_sd
     rc <- rxode2::rxControl(method = "dop853")
-    fa <- suppressMessages(suppressWarnings(nlmixr2(modTheoL, d, "focei", ctlF(rc, sigdig = 4L, maxOuterIterations = 500L,
-      adjointGrad = TRUE))))
-    ff <- suppressMessages(suppressWarnings(nlmixr2(modTheoL, d, "focei", ctlF(rc, sigdig = 4L, maxOuterIterations = 500L,
-      fast = TRUE))))
+    fa <- suppressMessages(suppressWarnings(nlmixr2(
+      modTheoL,
+      d,
+      "focei",
+      ctlF(rc, sigdig = 4L, maxOuterIterations = 500L, adjointGrad = TRUE)
+    )))
+    ff <- suppressMessages(suppressWarnings(nlmixr2(
+      modTheoL,
+      d,
+      "focei",
+      ctlF(rc, sigdig = 4L, maxOuterIterations = 500L, fast = TRUE)
+    )))
     expect_gt(nSeeded(fa), 0)
     expect_equal(fa$objf, ff$objf, tolerance = 1e-4)
     f0 <- suppressMessages(suppressWarnings(nlmixr2(ff$finalUi, d, "focei", ctlF(rc, adjointGrad = TRUE))))
@@ -123,9 +139,17 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     skip_if(rxode2::getRxThreads() < 4L && parallel::detectCores() < 4L, "needs 4 threads")
     one <- function(cores, m, d, iter = 0L) {
-      suppressMessages(suppressWarnings(nlmixr2(m, d, "focei",
-        ctlF(rxode2::rxControl(method = "dop853", cores = cores), sigdig = 4L, maxOuterIterations = iter,
-          adjointGrad = TRUE))))
+      suppressMessages(suppressWarnings(nlmixr2(
+        m,
+        d,
+        "focei",
+        ctlF(
+          rxode2::rxControl(method = "dop853", cores = cores),
+          sigdig = 4L,
+          maxOuterIterations = iter,
+          adjointGrad = TRUE
+        )
+      )))
     }
     for (case in list(list(m = modTheoL, d = nlmixr2data::theo_sd), list(m = modWarfL, d = warfD()))) {
       g1 <- one(1L, case$m, case$d)
@@ -141,10 +165,69 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .note <- function(r) grep("adjointGrad:", r$msg, fixed = TRUE, value = TRUE)
-    r1 <- .withMsgs(suppressWarnings(nlmixr2(modTheoL, nlmixr2data::theo_sd, "agq",
-      agqControl(nAGQ = 3, print = 0L, covMethod = "", maxOuterIterations = 2L,
-        rxControl = rxode2::rxControl(method = "dop853"), adjointGrad = TRUE))))
+    r1 <- .withMsgs(suppressWarnings(nlmixr2(
+      modTheoL,
+      nlmixr2data::theo_sd,
+      "agq",
+      agqControl(
+        nAGQ = 3,
+        print = 0L,
+        covMethod = "",
+        maxOuterIterations = 2L,
+        rxControl = rxode2::rxControl(method = "dop853"),
+        adjointGrad = TRUE
+      )
+    )))
     expect_length(.note(r1), 1L)
+    expect_match(.note(r1), "AGQ with an ll() endpoint", fixed = TRUE)
     expect_equal(nSeeded(r1$f), 0)
+  })
+
+  test_that("steady-state doses decline the Laplace route once and the fit equals adjointGrad = FALSE", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    d <- nlmixr2data::theo_sd
+    d$SS <- ifelse(d$EVID == 101 | (d$EVID == 1 & d$TIME == 0), 1L, 0L)
+    d$II <- ifelse(d$SS == 1, 24, 0)
+    .note <- function(r) grep("adjointGrad:", r$msg, fixed = TRUE, value = TRUE)
+    go <- function(ad) {
+      .withMsgs(suppressWarnings(nlmixr2(
+        modTheoL,
+        d,
+        "focei",
+        ctlF(rxode2::rxControl(method = "dop853"), maxOuterIterations = 2L, adjointGrad = ad)
+      )))
+    }
+    r1 <- go(TRUE)
+    expect_length(.note(r1), 1L)
+    expect_match(.note(r1), "steady-state doses", fixed = TRUE)
+    expect_equal(nSeeded(r1$f), 0)
+    expect_identical(r1$f$objf, go(FALSE)$f$objf)
+  })
+
+  test_that("a Laplace adjoint fit has tables with the table pool on and off", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    d <- nlmixr2data::theo_sd
+    old <- options(nlmixr2.tablePool = TRUE)
+    on.exit(options(old), add = TRUE)
+    for (pool in c(TRUE, FALSE)) {
+      options(nlmixr2.tablePool = pool)
+      f <- suppressMessages(suppressWarnings(nlmixr2(
+        modTheoL,
+        d,
+        "focei",
+        foceiControl(
+          print = 0L,
+          covMethod = "r",
+          calcTables = TRUE,
+          maxOuterIterations = 2L,
+          rxControl = rxode2::rxControl(method = "dop853"),
+          adjointGrad = TRUE
+        )
+      )))
+      expect_gt(nSeeded(f), 0)
+      expect_true(all(c("IPRED", "PRED") %in% names(f)), info = paste("tablePool", pool))
+    }
   })
 })

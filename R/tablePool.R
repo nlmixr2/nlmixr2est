@@ -375,9 +375,9 @@
     add = TRUE
   )
   .data <- fit$dataSav
-  # (a first-order Laplace fit's models also declare the W parameters, zero here)
-  .ipar <- .foceiLapWZero(thetaEtaParameters$ipred, list(inner, po))
-  .ppar <- .foceiLapWZero(thetaEtaParameters$pred, list(inner, po))
+  # (the W parameters of a first-order Laplace fit are zeroed by .foceiPredIpredList())
+  .ipar <- thetaEtaParameters$ipred
+  .ppar <- thetaEtaParameters$pred
   # rxode2's own walk lays out the rows (and their keep columns) when this
   # rxode2 has it; otherwise only observation rows, walked here
   .rxWalk <- .tablePoolRxWalk()
