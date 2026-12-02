@@ -238,8 +238,8 @@
 #'
 #' Every divisor must be manifestly nonzero: a number, exp(), a subject-constant covariate, a
 #' lone estimated theta (the typical value itself), or sums, products and powers of those.  A
-#' sum with an estimated theta outside exp() (as in `1 + crcl * (WT - 70)`) can reach zero, where the integrated column is finite but the
-#' reused one is not.
+#' sum with an estimated theta outside exp() (as in `1 + crcl * (WT - 70)`) can reach zero,
+#' where the integrated column is finite but the reused one is not.
 #' @param x symengine scale
 #' @param constCovs subject-constant covariates
 #' @return logical scalar

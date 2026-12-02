@@ -590,8 +590,13 @@
   keep <- !.iniIsFixed(ini, ef$sgName)
   ef$sgVar <- ef$sgVar[keep]
   ef$sgName <- ef$sgName[keep]
-  .dir <- .foceiAnalyticDirections(ini, thetaForEta, ef$sgName, neta,
-    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L), rOnly = names(.foceiMuRefROnly(ui)),
+  .dir <- .foceiAnalyticDirections(
+    ini,
+    thetaForEta,
+    ef$sgName,
+    neta,
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    rOnly = names(.foceiMuRefROnly(ui)),
     covScale = .foceiMuRefCovScale(ui)
   )
   if (is.null(.dir)) {

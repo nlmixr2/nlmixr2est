@@ -378,8 +378,16 @@
 #' coefficients that point at their eta's direction (listed in `covScaled`), the gradient
 #' scaling that row per subject.  `NULL` if none remain.
 #' @noRd
-.foceiAnalyticDirections <- function(ini, thetaForEta, sgName, neta, iovVars = character(0), sharedEta = logical(0),
-                                     rOnly = character(0), covScale = list()) {
+.foceiAnalyticDirections <- function(
+  ini,
+  thetaForEta,
+  sgName,
+  neta,
+  iovVars = character(0),
+  sharedEta = logical(0),
+  rOnly = character(0),
+  covScale = list()
+) {
   thRows <- ini[!is.na(ini$ntheta), , drop = FALSE]
   thRows <- thRows[order(thRows$ntheta), , drop = FALSE]
   thStructRows <- thRows[
