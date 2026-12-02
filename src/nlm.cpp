@@ -573,11 +573,11 @@ void nlmSolveFid(double *retD, int nobs, arma::vec &theta, int id) {
     double *lhs = getIndLhs(ind);
     if (isDose(getIndEvid(ind, kk))) {
       lhsWalkRecord(ind, j, lhsWalk);
-      rxPred.calc_lhs(id, curT, getOpIndSolve(op, ind, j), lhs);
+      odeLhs(rxPred, id, curT, getOpIndSolve(op, ind, j), lhs);
       continue;
     } else if (getIndEvid(ind, kk) == 0) {
       lhsWalkRecord(ind, j, lhsWalk);
-      rxPred.calc_lhs(id, curT, getOpIndSolve(op, ind, j), lhs);
+      odeLhs(rxPred, id, curT, getOpIndSolve(op, ind, j), lhs);
       int po = nlmOp.predOffset; // rx_pred_ index (intermediates may precede it)
       if (ISNA(lhs[po])) {
         nlmOp.naZero.store(1, std::memory_order_relaxed);
@@ -729,11 +729,11 @@ arma::mat nlmSolveGradId(arma::vec &theta, int id) {
     double *lhs = getIndLhs(ind);
     if (isDose(getIndEvid(ind, kk))) {
       lhsWalkRecord(ind, j, lhsWalk);
-      rxInner.calc_lhs(id, curT, getOpIndSolve(op, ind, j), lhs);
+      odeLhs(rxInner, id, curT, getOpIndSolve(op, ind, j), lhs);
       continue;
     } else if (getIndEvid(ind, kk) == 0) {
       lhsWalkRecord(ind, j, lhsWalk);
-      rxInner.calc_lhs(id, curT, getOpIndSolve(op, ind, j), lhs);
+      odeLhs(rxInner, id, curT, getOpIndSolve(op, ind, j), lhs);
       // read before the loop below shadows kk
       NlmCensObs censObs = nlmCensObs(ind, kk, nlmOp.gradNuOffset);
       // rx_pred_ is at lhs[gradOffset]; the ntheta sensitivity columns follow
