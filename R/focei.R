@@ -1665,10 +1665,47 @@ rxGetDistributionFoceiLines <- function(line) {
   .out
 }
 
-#' Closed-form log-density for a llik-forced dnorm/t/cauchy endpoint (#1496)
+# closed-form log-densities matching rxode2ll's llik*(); x is the observation and
+# a, b, c the remaining arguments in order
+.foceiLlikForms <- list(
+  llikNorm = quote(-0.5 * log(2 * pi) - log(b) - 0.5 * ((x - a) / b)^2),
+  llikT = quote(lgamma((a + 1) / 2) - lgamma(a / 2) - 0.5 * log(a * pi) - log(c) -
+    (a + 1) / 2 * log(1 + ((x - b) / c)^2 / a)),
+  llikCauchy = quote(-log(pi) - log(b) - log(1 + ((x - a) / b)^2)),
+  llikPois = quote(x * log(a) - a - lgamma(x + 1)),
+  llikBinom = quote(lgamma(a + 1) - lgamma(x + 1) - lgamma(a - x + 1) + x * log(b) + (a - x) * log(1 - b)),
+  llikNbinom = quote(lgamma(x + a) - lgamma(a) - lgamma(x + 1) + a * log(b) + x * log(1 - b)),
+  llikNbinomMu = quote(lgamma(x + a) - lgamma(a) - lgamma(x + 1) + a * log(a / (a + b)) + x * log(b / (a + b))),
+  llikGeom = quote(log(a) + x * log(1 - a)),
+  llikBeta = quote((a - 1) * log(x) + (b - 1) * log(1 - x) + lgamma(a + b) - lgamma(a) - lgamma(b)),
+  llikChisq = quote((a / 2 - 1) * log(x) - x / 2 - a / 2 * log(2) - lgamma(a / 2)),
+  llikExp = quote(log(a) - a * x),
+  llikF = quote(lgamma((a + b) / 2) - lgamma(a / 2) - lgamma(b / 2) + a / 2 * log(a / b) +
+    (a / 2 - 1) * log(x) - (a + b) / 2 * log(1 + a * x / b)),
+  llikGamma = quote(a * log(b) - lgamma(a) + (a - 1) * log(x) - b * x),
+  llikWeibull = quote(log(a / b) + (a - 1) * log(x / b) - (x / b)^a)
+)
+
+# ll() endpoint distributions whose llik*() call has a closed form above (dunif has none:
+# its -Inf outside the support cannot be written in closed form)
+.foceiLlikClosedDists <- c(
+  "pois",
+  "binom",
+  "nbinom",
+  "nbinomMu",
+  "geom",
+  "beta",
+  "chisq",
+  "dexp",
+  "f",
+  "dgamma",
+  "weibull"
+)
+
+#' Closed-form log-density for an llik*() endpoint (#1496)
 #'
-#' Active only under `.foceiWithLlik()`: `rx_pred_ ~ llikNorm(y, m, s)` (also llikT,
-#' llikCauchy and the llikX* forms) becomes its closed form, which symengine
+#' Active in the llik builds (and under `.foceiWithLlik()`): `rx_pred_ ~ llikT(...)`
+#' (also llikNorm, llikCauchy and the llikX* forms) becomes its closed form, which symengine
 #' differentiates to any order (llikNormDmean et al. have no derivative rules).
 #' @param lines one endpoint's quoted lines
 #' @return the lines, rewritten
@@ -1682,31 +1719,16 @@ rxGetDistributionFoceiLines <- function(line) {
       return(.l)
     }
     .fn <- sub("^llikX", "llik", as.character(.l[[3]][[1]]))
-    .a <- as.list(.l[[3]])[-1]
-    if (!(.fn %in% c("llikNorm", "llikT", "llikCauchy"))) {
+    .form <- .foceiLlikForms[[.fn]]
+    if (is.null(.form)) {
       return(.l)
     }
+    .a <- as.list(.l[[3]])[-1]
     if (.fn != as.character(.l[[3]][[1]])) {
       .a <- .a[-1] # llikX*(i, ...)
     }
-    if (.fn == "llikT") {
-      .nu <- .a[[2]]
-      .a <- .a[-2]
-    }
-    .z2 <- bquote(((.(.a[[1]]) - .(.a[[2]])) / .(.a[[3]]))^2)
-    .r <- switch(
-      .fn,
-      llikNorm = bquote(-0.5 * log(2 * pi) - log(.(.a[[3]])) - 0.5 * .(.z2)),
-      llikT = bquote(
-        lgamma((.(.nu) + 1) / 2) -
-          lgamma(.(.nu) / 2) -
-          0.5 * log(.(.nu) * pi) -
-          log(.(.a[[3]])) -
-          (.(.nu) + 1) / 2 * log(1 + .(.z2) / .(.nu))
-      ),
-      llikCauchy = bquote(-log(pi) - log(.(.a[[3]])) - log(1 + .(.z2)))
-    )
-    bquote(rx_pred_ ~ .(.r))
+    names(.a) <- c("x", "a", "b", "c")[seq_along(.a)]
+    bquote(rx_pred_ ~ .(do.call(substitute, list(.form, .a))))
   })
 }
 
@@ -1730,14 +1752,15 @@ rxGetDistributionFoceiLines <- function(line) {
 #' Does the ll() analytic route need the closed-form log-density? (#1496)
 #'
 #' A dnorm (est = "laplace", mixed models), t or cauchy endpoint gets `rx_pred_ = f` in
-#' the plain build (its density is evaluated in C), so the outer model and innerHess2
-#' are built under `.foceiWithLlik()`.
+#' the plain build (its density is evaluated in C), and the other ll() endpoints in
+#' `.foceiLlikClosedDists` carry an llik*() call, so the outer model and innerHess2 are
+#' built under `.foceiWithLlik()`.
 #' @param ui model UI
 #' @return logical
 #' @noRd
 .foceiOuterLlik <- function(ui) {
   isTRUE(tryCatch(
-    any(as.character(ui$predDfFocei$distribution) %in% c("dnorm", "t", "cauchy")) &&
+    any(as.character(ui$predDfFocei$distribution) %in% c("dnorm", "t", "cauchy", .foceiLlikClosedDists)) &&
       .foceiLLGradInScope(ui),
     error = function(e) FALSE
   ))
@@ -4378,11 +4401,18 @@ rxUiGet.focei <- function(x, ...) {
     nlmixr2global$rxArNorm <- FALSE
     nlmixr2global$rxCensNuFix <- FALSE
   })
+  .predDf <- .ui$predDfFocei
+  if (any(.predDf$distribution %in% .foceiLlikClosedDists)) {
+    nlmixr2global$rxLlikExplicit <- TRUE
+    on.exit(nlmixr2global$rxLlikExplicit <- FALSE, add = TRUE)
+  }
   .s <- rxUiGet.foceiEnv(x, ...)
   .ret <- .innerInternal(.ui, .s)
-  .predDf <- .ui$predDfFocei
   if (any(.predDf$distribution %in% c("t", "cauchy", "dnorm"))) {
     nlmixr2global$rxPredLlik <- TRUE
+    # closed-form log-density, as fast = TRUE uses; cheaper than the llik*() C calls
+    nlmixr2global$rxLlikExplicit <- TRUE
+    on.exit(nlmixr2global$rxLlikExplicit <- FALSE, add = TRUE)
     nlmixr2global$rxArNorm <- FALSE
     # expose the censoring inputs (a real rx_r_, plus rx_nu_) that the
     # llik-forced endpoint otherwise hides inside its scalar log-density
@@ -4418,11 +4448,18 @@ rxUiGet.foce <- function(x, ...) {
     nlmixr2global$rxArNorm <- FALSE
     nlmixr2global$rxCensNuFix <- FALSE
   })
+  .predDf <- .ui$predDfFocei
+  if (any(.predDf$distribution %in% .foceiLlikClosedDists)) {
+    nlmixr2global$rxLlikExplicit <- TRUE
+    on.exit(nlmixr2global$rxLlikExplicit <- FALSE, add = TRUE)
+  }
   .s <- rxUiGet.foceEnv(x, ...)
   .ret <- .innerInternal(.ui, .s)
-  .predDf <- .ui$predDfFocei
   if (any(.predDf$distribution %in% c("t", "cauchy", "dnorm"))) {
     nlmixr2global$rxPredLlik <- TRUE
+    # closed-form log-density, as fast = TRUE uses; cheaper than the llik*() C calls
+    nlmixr2global$rxLlikExplicit <- TRUE
+    on.exit(nlmixr2global$rxLlikExplicit <- FALSE, add = TRUE)
     nlmixr2global$rxArNorm <- FALSE
     # expose the censoring inputs (a real rx_r_, plus rx_nu_) that the
     # llik-forced endpoint otherwise hides inside its scalar log-density
@@ -4458,11 +4495,18 @@ rxUiGet.ebe <- function(x, ...) {
     nlmixr2global$rxArNorm <- FALSE
     nlmixr2global$rxCensNuFix <- FALSE
   })
+  .predDf <- .ui$predDfFocei
+  if (any(.predDf$distribution %in% .foceiLlikClosedDists)) {
+    nlmixr2global$rxLlikExplicit <- TRUE
+    on.exit(nlmixr2global$rxLlikExplicit <- FALSE, add = TRUE)
+  }
   .s <- rxUiGet.getEBEEnv(x, ...)
   .ret <- .innerInternal(.ui, .s)
-  .predDf <- .ui$predDfFocei
   if (any(.predDf$distribution %in% c("t", "cauchy", "dnorm"))) {
     nlmixr2global$rxPredLlik <- TRUE
+    # closed-form log-density, as fast = TRUE uses; cheaper than the llik*() C calls
+    nlmixr2global$rxLlikExplicit <- TRUE
+    on.exit(nlmixr2global$rxLlikExplicit <- FALSE, add = TRUE)
     nlmixr2global$rxArNorm <- FALSE
     # expose the censoring inputs (a real rx_r_, plus rx_nu_) that the
     # llik-forced endpoint otherwise hides inside its scalar log-density
@@ -4583,6 +4627,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .sensMethod,
     .rxMethod,
     .fast,
+    "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
     .foceType,
     .agqNodes,
