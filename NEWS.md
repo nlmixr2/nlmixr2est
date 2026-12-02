@@ -467,6 +467,13 @@
 
 ## Bug fixes
 
+- The analytic outer gradient (`fast = TRUE`, also the adjoint route) and the
+  analytic covariance were wrong for a mu-referenced theta that also enters the
+  residual variance directly (e.g. `sdr <- add.sd + 0.3*exp(tcl)` with
+  `cl <- exp(tcl + eta.cl)`) under FOCEi and FOCE: the theta reused its eta's
+  sensitivity direction and lost the `dR/dtheta` term.  Such a theta now gets
+  its own direction.
+
 - `foceiControl(fast=TRUE)` / `laplaceControl(fast=TRUE)` with a `+ dt()` or
   `+ dcauchy()` endpoint reported a wrong objective: the analytic-gradient outer
   model and `innerHess2` were built from the prediction instead of the
