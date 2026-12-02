@@ -813,8 +813,11 @@ int odeSwapLhsIndex(int slot, const char *nm) {
 }
 
 // Pure: pick the pool model and decide whether a private lhs buffer is needed.
-// Tie-break is max neq, then max nlhs (minimizing the scratch), then lowest slot
-// -- deterministic, unlike the source-order "last writer wins" it replaces.
+// Tie-break is max neq, then lowest slot -- deterministic, unlike the source-order
+// "last writer wins" it replaces.  The lowest slot is the inner model, the one solved
+// most: rxode2 runs the POOL model's calc_lhs on every record of every pooled solve
+// (updateSolve, the evid_() firing point), so a wide augmented pool model made each
+// inner solve pay for it.  A wider peer is read through the private lhs buffer.
 //
 // A slot counts as loaded iff neq > 0 OR nlhs > 0.  neq alone is not enough: a
 // solved-form (linCmt) or purely algebraic model has zero ODE states but real
@@ -826,8 +829,7 @@ OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &
   for (size_t i = 0; i < n; ++i) {
     if (neq[i] <= 0 && nlhs[i] <= 0) continue;
     p.nLoaded++;
-    if (p.poolSlot < 0 || neq[i] > p.poolNeq ||
-        (neq[i] == p.poolNeq && nlhs[i] > p.poolNlhs)) {
+    if (p.poolSlot < 0 || neq[i] > p.poolNeq) {
       p.poolSlot = (int)i; p.poolNeq = neq[i]; p.poolNlhs = nlhs[i];
     }
     if (p.maxNlhsSlot < 0 || nlhs[i] > p.maxNlhs) {
@@ -865,6 +867,12 @@ SEXP odeSwapPoolModelSEXP() {
   return (p.poolSlot < 0) ? R_NilValue : odeSwapModelSEXP(p.poolSlot);
 }
 
+// A model's lhs fits rxode2's slice, or the private buffer the plan sized for the
+// pool (every pooled read goes through OdeSwapScope::lhs())
+static bool odeSwapLhsFits(rx_solving_options *op, int nlhs) {
+  return getOpNlhs(op) >= nlhs || odeSwapPlan().scratchNlhs >= nlhs;
+}
+
 int odeSwapCanPool(int slot) {
   if (!odeSwapLoaded(slot) || _odeReg[slot].fns == NULL ||
       _odeReg[slot].fns->calc_lhs == NULL) return odeDenyNotLoaded;
@@ -884,7 +892,7 @@ int odeSwapCanPool(int slot) {
   rx_solving_options *_op = getSolvingOptions(_rx);
   if (_op == NULL ||
       getOpNeq(_op) < _odeReg[slot].neq ||
-      getOpNlhs(_op) < _odeReg[slot].nlhs) return odeDenyPoolNotSized;
+      !odeSwapLhsFits(_op, _odeReg[slot].nlhs)) return odeDenyPoolNotSized;
   return odeDenyNone;
 }
 
@@ -934,7 +942,7 @@ static inline bool probeDeny() {
 // falls back to the rxode2::rxSolve reference path, which is correct, just slower.
 static bool odeSwapProbeFits(int slot, rx_solve *rx, rx_solving_options *op,
                              int wantLhs, bool allowScratch) {
-  if (wantLhs <= 0 || (!allowScratch && getOpNlhs(op) < wantLhs)) return false;
+  if (wantLhs <= 0 || (!allowScratch && !odeSwapLhsFits(op, wantLhs))) return false;
   // neq == 0 is legitimate, not a failure: an ODE-free model (a pure `ll()` regression)
   // has real lhs outputs and symbolic sensitivities, and pools like any other -- see
   // test-focei-ll-fast-grad-fit.R.  It simply reads no state.

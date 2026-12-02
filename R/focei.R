@@ -4217,6 +4217,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   ## Build the inner (sensitivity) model with the requested event-sensitivity
   ## method.  "jump" enables rxode2's analytic dosing-parameter sensitivities.
   inner <- .toRx(s$..inner, "compiling inner model...", eventSens = .compileEventSens, role = "rxInner", ui = ui)
+  .foceiNoteLinCmtCarryN(ui, inner)
   # fast=TRUE ll(): the separate 2nd-order inner model (exact-Hessian re-solve at eta*).
   innerHess2 <- if (!is.null(s$..innerHess2)) {
     .toRx(s$..innerHess2, "compiling inner Hessian model...", eventSens = .compileEventSens, role = "rxHess2", ui = ui)
@@ -4603,7 +4604,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 10: innerOeta is stored unoptimized (#1321).
   ## Version 11: delay() duration parameters are finite-differenced (#1300).
   ## Version 12: extended mu-referencing changes the augmented outer model.
-  .cacheFormat <- 12L
+  ## Version 13: the augmented models declare the inner linCmt() carry states (#1583).
+  .cacheFormat <- 13L
   .conditional <- rxode2::rxGetControl(.ui, "innerHessian", "focei") == "conditional" ||
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(
@@ -4728,6 +4730,7 @@ rxUiGet.foceiModel <- function(x, ...) {
   if (file.exists(.cacheFile)) {
     .ret <- readRDS(.cacheFile)
     .ret[] <- lapply(.ret, .foceiModelCacheInflate)
+    .foceiNoteLinCmtCarryN(x[[1]], .ret$inner)
     # the build's carry-cap warnings, which a cached bundle skips
     for (.w in attr(.ret, "carryCapWarnings")) {
       warning(.w, call. = FALSE)
