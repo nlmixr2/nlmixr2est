@@ -4945,9 +4945,13 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
       isTRUE(rxode2::rxModelVars(env$model$inner)$flags[["hasDelay"]] == 1L)
   ) {
     .rxControl2 <- rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())
-    if (isTRUE(unname(.rxControl2$method) == 2L)) {
-      .rxControl2$method <- 0L
-      .rxControl2$stiff2 <- 13L
+    # foceiFitCpp_ bypasses rxSolve()'s hasDelay enforcement; only dense dop853
+    # records the delay history
+    if (!isTRUE(unname(.rxControl2$method) == 0L) || !isTRUE(.rxControl2$dense)) {
+      if (!isTRUE(unname(.rxControl2$method) == 0L)) {
+        .rxControl2$method <- 0L
+        .rxControl2$stiff2 <- 13L
+      }
       .rxControl2$dense <- TRUE
       rxode2::rxAssignControlValue(ui, "rxControl", .rxControl2)
     }
@@ -7051,6 +7055,12 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # historical setupTime, which was measured around rxSymPySetupPred) so it is
   # not silently absorbed into the "other" bucket.
   .ctlBuild <- ui$control
+  if (!identical(rxode2::rxGetControl(ui, "muModel", "none"), "none")) {
+    # the mu-referenced regression uses baseline covariates, so time-varying
+    # ones stay with the outer optimizer
+    .nlmixrSetMuRefTimeVarying(ui, .muRefTimeVarying(env$data, ui))
+    on.exit(.nlmixrRmMuRefTimeVarying(ui), add = TRUE)
+  }
   .env <- nlmixrWithTiming("setup", {
     ui$foceiOptEnv
   })
