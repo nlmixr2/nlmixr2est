@@ -698,6 +698,11 @@
   `+ dnorm()`, `t()`, ...) added `log(2*pi)` per row to the objective instead
   of dropping it, so it was `2*n*log(2*pi)` above the same Gaussian model;
   the constant is now dropped as it is with etas (#1478).
+- The mu-referenced FOCEi family (`mfocei`, ...) and `imp`/`impmap`/`qrpem`
+  no longer regress a time-varying mu-referenced covariate on its baseline
+  value; its coefficient is estimated by the outer optimizer / M-step (it was
+  left at its initial value, or at 0 when the baseline was 0 for everyone)
+  (#1461).
 - `est="saem"`: when an endpoint's residual error cannot be matched to
   `ini()` parameters, the error now names the endpoint and the error
   argument(s) that are not `ini()` parameters (#1516).
