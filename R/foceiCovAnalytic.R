@@ -376,8 +376,15 @@
 #' mu-ref thetas that keep the reuse although they also enter the residual variance; the
 #' result lists them (by name) in `rOnly`.  `NULL` if none remain.
 #' @noRd
-.foceiAnalyticDirections <- function(ini, thetaForEta, sgName, neta, iovVars = character(0), sharedEta = logical(0),
-                                     rOnly = character(0)) {
+.foceiAnalyticDirections <- function(
+  ini,
+  thetaForEta,
+  sgName,
+  neta,
+  iovVars = character(0),
+  sharedEta = logical(0),
+  rOnly = character(0)
+) {
   thRows <- ini[!is.na(ini$ntheta), , drop = FALSE]
   thRows <- thRows[order(thRows$ntheta), , drop = FALSE]
   thStructRows <- thRows[
