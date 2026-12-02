@@ -153,9 +153,13 @@ nmTest({
   # (n1qn1 only where that Newton does not converge): same mode, so the final objective of a
   # short fit equals a tight inner's at the same estimates.
   # the same on the continuous adjoint (lean) route, whose exact H takes the nu_c curvature term
-  .adjCases <- lapply(.cases, function(cs) { cs$args$adjointGrad <- TRUE; cs })
+  .adjCases <- lapply(.cases, function(cs) {
+    cs$args$adjointGrad <- TRUE
+    cs
+  })
   for (.case in c(.cases, .adjCases)) {
-    test_that(paste("etaPolish newton:", .case$est, if (isTRUE(.case$args$adjointGrad)) "adjoint", "warm exact Newton ends at the inner mode"), {
+    .lab <- paste("etaPolish newton:", .case$est, if (isTRUE(.case$args$adjointGrad)) "adjoint")
+    test_that(paste(.lab, "warm exact Newton ends at the inner mode"), {
       skip_on_cran()
       skip_if_not_installed("nlmixr2data")
       dat <- nlmixr2data::theo_sd
@@ -292,13 +296,20 @@ nmTest({
       })
     }
     ctl <- foceiControl(
-      print = 0L, calcTables = FALSE, covMethod = "", fast = TRUE, adjointGrad = TRUE,
-      sigdig = 10L, etaPolish = "newton", maxOuterIterations = 3L,
+      print = 0L,
+      calcTables = FALSE,
+      covMethod = "",
+      fast = TRUE,
+      adjointGrad = TRUE,
+      sigdig = 10L,
+      etaPolish = "newton",
+      maxOuterIterations = 3L,
       rxControl = rxode2::rxControl(method = "liblsoda")
     )
     f <- suppressMessages(suppressWarnings(nlmixr2(tmdd, nlmixr2data::theo_sd, "focei", ctl)))
     p <- f$parHistData
-    g <- as.matrix(p[p$type == "Analytic Gradient", intersect(c("tka", "tcl", "tv", "wtcl", "add.sd", "prop.sd"), names(p))])
+    gNames <- intersect(c("tka", "tcl", "tv", "wtcl", "add.sd", "prop.sd"), names(p))
+    g <- as.matrix(p[p$type == "Analytic Gradient", gNames])
     expect_gte(nrow(g), 3L)
     # measured: every gradient within 1.2x of the first's size (the stale stop: 300x)
     expect_lt(max(abs(g)), 10 * max(abs(g[1, ])))
