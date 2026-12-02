@@ -56,7 +56,7 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     d <- nlmixr2data::theo_sd
     for (m in c("dop853", "liblsoda")) {
-      for (p in list(c(), c(tka = 0.1, tcl = 0.9), c(tka = 0.6, tv = 3.1, wtcl = 0.2))) {
+      for (p in list(NULL, c(tka = 0.1, tcl = 0.9), c(tka = 0.6, tv = 3.1, wtcl = 0.2))) {
         r <- gradPair(at(mod, p), d, tight(m))
         expect_gt(r$nl, 0)
         nm <- names(r$gf)

@@ -8864,6 +8864,25 @@ static inline bool contribDeclineAnalyticGrad(void) {
   return declineHere(119);
 }
 
+// rxode2 refused every subject of the adjoint solve at the very first gradient (or its entry
+// points are missing): the same would happen at every iteration, so the fit stops here and R
+// runs it again as adjointGrad = FALSE (.foceiAdjointAllDeclined) instead of differencing
+static bool analyticOuterGradDeclined() {
+  const int site = op_focei.lastDeclineSite;
+  const bool adj = _gradPooled.ok && _gradPooled.adjOn;
+  if (adj && op_focei.nAdjSeeded == 0 && (site == 33 || site == 34 || site == 128 || site == 129))
+    stop("adjointGrad: rxode2 declined every subject at run time (site #%d)", site);
+  if (!op_focei.warnedAnalyticFallback) {
+    op_focei.warnedAnalyticFallback = 1;
+    if (adj)   // an adjoint fit names where it declined
+      Rf_warning("adjointGrad: the adjoint gradient declined at run time (site #%d); used finite differences",
+                 site);
+    else
+      Rf_warning("analytic outer gradient declined; used finite differences");
+  }
+  return false;
+}
+
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
   op_focei.calcGrad = 1;
@@ -8903,22 +8922,7 @@ static bool analyticOuterGrad(double *theta, double *g) {
   // had to be kept in step by hand, and it forced etaObf/omega/.gradTheta to be rebuilt
   // as R objects on EVERY gradient evaluation).  A decline now goes straight to the
   // ordinary finite-difference gradient, which is correct -- just slower.
-  // rxode2 refused every subject of the adjoint solve at the very first gradient (or its entry
-  // points are missing): the same would happen at every iteration, so the fit stops here and R
-  // runs it again as adjointGrad = FALSE (.foceiAdjointAllDeclined) instead of differencing
-  if (_gradPooled.ok && _gradPooled.adjOn && op_focei.nAdjSeeded == 0 &&
-      (op_focei.lastDeclineSite == 33 || op_focei.lastDeclineSite == 34 || op_focei.lastDeclineSite == 128 ||
-       op_focei.lastDeclineSite == 129))
-    stop("adjointGrad: rxode2 declined every subject at run time (site #%d)", op_focei.lastDeclineSite);
-  if (!op_focei.warnedAnalyticFallback) {
-    op_focei.warnedAnalyticFallback = 1;
-    if (_gradPooled.ok && _gradPooled.adjOn)   // an adjoint fit names where it declined
-      Rf_warning("adjointGrad: the adjoint gradient declined at run time (site #%d); used finite differences",
-                 op_focei.lastDeclineSite);
-    else
-      Rf_warning("analytic outer gradient declined; used finite differences");
-  }
-  return false;
+  return analyticOuterGradDeclined();
 }
 
 // The progress-bar style, read once per fit so the gradient (an optimizer
