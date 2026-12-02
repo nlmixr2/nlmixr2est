@@ -135,7 +135,9 @@ nmTest({
       sameAsFalse(mf, d, "an eta in a dosing modifier", fastUser = TRUE, fast = TRUE)
     }
     # a dosing modifier reading a structural theta, directly or through a defined variable
-    sameAsFalse(mlag, d, "a dosing modifier (F, lag, rate or duration) reading a structural theta")
+    if (!"events" %in% .cov) {
+      sameAsFalse(mlag, d, "a dosing modifier (F, lag, rate or duration) reading a structural theta")
+    }
     # steady-state doses (found from the data, before anything is built)
     dss <- d
     dss$SS <- ifelse(dss$EVID == 101 | (dss$EVID == 1 & dss$TIME == 0), 1L, 0L)

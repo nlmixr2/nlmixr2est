@@ -115,7 +115,13 @@ nmTest({
     fa <- fit(adjointGrad = TRUE, ...)
     ga <- .foceiGradDirect(fa)
     gf <- if (fwd) .foceiGradDirect(fit(fast = TRUE, ...)) else ga
-    r <- list(nl = nSeeded(fa), nd = sum(fa$env$nGradDecline), ga = ga, gf = gf, rf = if (fwd) rel(ga[names(gf)], gf) else NA_real_)
+    r <- list(
+      nl = nSeeded(fa),
+      nd = sum(fa$env$nGradDecline),
+      ga = ga,
+      gf = gf,
+      rf = if (fwd) rel(ga[names(gf)], gf) else NA_real_
+    )
     if (fd) {
       nf <- intersect(names(gf), names(fixef(fa)))
       v <- .ofvFd(
@@ -210,7 +216,9 @@ nmTest({
         expect_gt(r$nl, 0)
         expect_equal(r$nd, 0, label = paste(nm, meth, "declines"))
         # (the gradient carries the tolerance of the steady-state solve: ssAtol / ssRtol)
-        if (fw) expect_lt(r$rf, 1e-5, label = paste(nm, meth, "vs forward"))
+        if (fw) {
+          expect_lt(r$rf, 1e-5, label = paste(nm, meth, "vs forward"))
+        }
         expect_lt(r$fd, 5e-3, label = paste(nm, meth, "vs FD"))
       }
     }

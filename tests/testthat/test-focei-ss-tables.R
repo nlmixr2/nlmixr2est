@@ -25,9 +25,13 @@ nmTest({
     }
     for (.m in c("dop853", "liblsoda")) {
       .f <- suppressWarnings(suppressMessages(
-        nlmixr2(.ode, .d, "focei",
-                foceiControl(print = 0L, covMethod = "", maxOuterIterations = 3L,
-                             rxControl = rxControl(method = .m)))))
+        nlmixr2(
+          .ode,
+          .d,
+          "focei",
+          foceiControl(print = 0L, covMethod = "", maxOuterIterations = 3L, rxControl = rxControl(method = .m))
+        )
+      ))
       expect_true(is.finite(.f$objf), info = .m)
       expect_equal(nrow(as.data.frame(.f)), 132L, info = .m)
     }
