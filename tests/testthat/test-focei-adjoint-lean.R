@@ -168,8 +168,13 @@ nmTest({
         mod3(5),
         d,
         "focei",
-        ctlF(sigdig = 4, sensPrune = TRUE, adjointGrad = TRUE, outerOpt = "nlminb",
-          rxControl = rxode2::rxControl(method = "dop853", cores = cores))
+        ctlF(
+          sigdig = 4,
+          sensPrune = TRUE,
+          adjointGrad = TRUE,
+          outerOpt = "nlminb",
+          rxControl = rxode2::rxControl(method = "dop853", cores = cores)
+        )
       )))
     }
     skip_if(parallel::detectCores() < 4L, "needs 4 threads")
