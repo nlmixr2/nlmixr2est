@@ -90,8 +90,12 @@
         return(NULL)
       }
       .wantDirs <- if (is.null(.adjSplit)) st$dir$dirs else .adjSplit$dirs
-      if (is.null(am) || !identical(am$dirs, .wantDirs) || is.null(.adjSplit) != is.null(am$adj) ||
-        !identical(isTRUE(am$adj$lap), isTRUE(.adjSplit$lap))) {
+      if (
+        is.null(am) ||
+          !identical(am$dirs, .wantDirs) ||
+          is.null(.adjSplit) != is.null(am$adj) ||
+          !identical(isTRUE(am$adj$lap), isTRUE(.adjSplit$lap))
+      ) {
         am <- .foceiAdjointAugModel(ui, st$dir, .adjSplit)
         # an adjoint build that declines falls back to the forward model, as foceiOuter does;
         # its reason is kept for the one message (the forward build resets the note)

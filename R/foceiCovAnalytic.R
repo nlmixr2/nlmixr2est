@@ -2209,8 +2209,7 @@
 #'   `P2`/`P2r` are empty, so `cols$f2`/`cols$rvar2` are `character(0)` and the A/AR fill
 #'   loops never execute.
 #' @noRd
-.foceiAnalyticAugModelDirs <- function(ui, dirs, order = 2L, adjTheta = character(0), lean = FALSE,
-                                       lap = FALSE) {
+.foceiAnalyticAugModelDirs <- function(ui, dirs, order = 2L, adjTheta = character(0), lean = FALSE, lap = FALSE) {
   order <- as.integer(order)
   .key <- tryCatch(
     paste0(
@@ -2447,7 +2446,9 @@
         .g2n <- function(.ex, .p, .q) {
           .gq <- .g1(.ex, .q)
           .e2 <- .Dn(.gq, .p)
-          for (.k in .st) .e2 <- .e2 + .Dn(.gq, .k) * .sn1(.k, .p)
+          for (.k in .st) {
+            .e2 <- .e2 + .Dn(.gq, .k) * .sn1(.k, .p)
+          }
           .e2
         }
         .sgN <- paste0("rx__sig_", .st, "__")
@@ -2455,23 +2456,31 @@
         .wsumF <- function(.fn) {
           .t <- symengine::S(0)
           .r <- 0L
-          for (.l in seq_along(.eL)) for (.k in seq_len(.l)) {
-            .r <- .r + 1L
-            .t <- .t + (if (.k == .l) 1 else 2) * symengine::S(.wN[.r]) * .fn(.eL[.k], .eL[.l])
+          for (.l in seq_along(.eL)) {
+            for (.k in seq_len(.l)) {
+              .r <- .r + 1L
+              .t <- .t + (if (.k == .l) 1 else 2) * symengine::S(.wN[.r]) * .fn(.eL[.k], .eL[.l])
+            }
           }
           .t
         }
         .wsum <- function(.ex) .wsumF(function(.p, .q) .g2n(.ex, .p, .q))
         .lin <- function(.ex) {
           .t <- symengine::S(0)
-          for (.j in seq_along(.st)) .t <- .t + .Dn(.ex, .st[.j]) * symengine::S(.sgN[.j])
+          for (.j in seq_along(.st)) {
+            .t <- .t + .Dn(.ex, .st[.j]) * symengine::S(.sgN[.j])
+          }
           .t
         }
         .lapL <- c(
-          vapply(seq_along(.st), function(.i) {
-            .f <- get(paste0("rx__d_dt_", .st[.i], "__"), .s)
-            paste0("d/dt(", .sgN[.i], ")=", .toRx(.lin(.f) + .wsum(.f)))
-          }, character(1)),
+          vapply(
+            seq_along(.st),
+            function(.i) {
+              .f <- get(paste0("rx__d_dt_", .st[.i], "__"), .s)
+              paste0("d/dt(", .sgN[.i], ")=", .toRx(.lin(.f) + .wsum(.f)))
+            },
+            character(1)
+          ),
           paste0("rx_tau_=", .toRx(.lin(.pred) + .wsum(.pred)))
         )
       }
