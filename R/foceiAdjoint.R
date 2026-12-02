@@ -104,8 +104,8 @@
 #' Why an `adjointGrad = TRUE` fit runs no adjoint route, from the control and the model type
 #'
 #' [.foceiAdjointDecline()]'s reasons, then the fit shapes the route does not cover:
-#' a gradient that is not the analytic one (`fast = FALSE`), AGQ with an `ll()` endpoint and the
-#' conditional determinant.  Known before any model is built.
+#' a gradient that is not the analytic one (`fast = FALSE`), AGQ with an `ll()` endpoint or a transformed DV,
+#' steady-state doses on the exact Laplace route and the conditional determinant.  Known before any model is built.
 #' @param ui model UI holding the fit's control
 #' @return list(why, method), or NULL when `adjointGrad` is off or nothing rules the route out here
 #' @noRd
@@ -122,21 +122,33 @@
     .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
     if (!isTRUE(rxode2::rxGetControl(ui, "fast", FALSE))) {
       .d$why <- "the adjoint gradient needs fast = TRUE"
-    } else if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 0L)) > 1L && .foceiAdjointLL(ui)) {
-      # an ll() endpoint is the exact Laplace route; AGQ nodes on it are not covered
-      .d$why <- .what("AGQ with an ll() endpoint")
+    } else if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 0L)) > 1L && !is.null(.w <- .foceiAdjointAgqWhy(ui))) {
+      .d$why <- .what(.w)
     } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
       .d$why <- .what("detHessian = \"conditional\"")
     } else if (.foceiUsesLinCmt(ui)) {
       # linCmt() is solved in closed form, not by a reversible ODE step
       .d$why <- .what("a linCmt() model")
-    } else if (isTRUE(.facts$ss) && !"ss" %in% .facts$cov) {
+    } else if (isTRUE(.facts$ss) && (!"ss" %in% .facts$cov || .foceiAdjointLL(ui))) {
       .d$why <- .what("steady-state doses")
     } else if (isTRUE(.facts$evBad)) {
       .d$why <- .what("replace, multiply, transit, compartment-off, EVID = 2 or missing-DV records")
     }
   }
   if (is.null(.d$why)) NULL else .d
+}
+
+#' Why an AGQ fit's endpoints are outside the adjoint route (#1496): an `ll()` endpoint or a DV transform
+#' @param ui model UI
+#' @return the shape that is not covered, or NULL
+#' @noRd
+.foceiAdjointAgqWhy <- function(ui) {
+  .pd <- ui$predDfFocei
+  if (!all(as.character(.pd$distribution) %in% c("norm", "dnorm"))) {
+    "AGQ with an ll() endpoint"
+  } else if (!all(as.character(.pd$transform) %in% "untransformed")) {
+    "AGQ with a transformed DV (lnorm, boxCox, ...)"
+  }
 }
 
 #' Call an rxode2 function by name; an error when this rxode2 lacks it

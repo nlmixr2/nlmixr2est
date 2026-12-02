@@ -140,4 +140,29 @@ nmTest({
     expect_match(.note(r1), "using the adjointGrad = FALSE gradient on 'dop853'", fixed = TRUE)
     expect_equal(nSeeded(r1$f), 0)
   })
+
+  test_that("AGQ with a transformed DV (lnorm) declines once at build and equals adjointGrad = FALSE", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    d <- nlmixr2data::theo_sd
+    d <- d[d$EVID != 0 | d$DV > 0, ]
+    modLn <- function() {
+      ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1; lnorm.sd <- 0.5 })
+      model({ ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ lnorm(lnorm.sd) })
+    }
+    .note <- function(r) grep("adjointGrad:", r$msg, fixed = TRUE, value = TRUE)
+    go <- function(ad) .withMsgs(suppressWarnings(nlmixr2(modLn, d, "agq", agqControl(nAGQ = 3, print = 0L,
+      covMethod = "", calcTables = FALSE, maxOuterIterations = 3L,
+      rxControl = rxode2::rxControl(method = "dop853"), adjointGrad = ad))))
+    r1 <- go(TRUE)
+    r0 <- go(FALSE)
+    expect_length(.note(r1), 1L)
+    expect_match(.note(r1), "transformed DV", fixed = TRUE)
+    expect_equal(nSeeded(r1$f), 0)
+    expect_identical(r1$f$objf, r0$f$objf)
+  })
 })
