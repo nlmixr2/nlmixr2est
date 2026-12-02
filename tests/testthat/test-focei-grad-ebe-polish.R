@@ -264,4 +264,43 @@ nmTest({
       expect_identical(a$parHistData, b$parHistData, label = cs[[1]])
     }
   })
+
+  # Adjoint route, a large outer step (TMDD, liblsoda at its default tolerances, sigdig 10):
+  # the warm Newton after the step must still end at the inner mode, or the next gradient is
+  # far off (a stale curvature term once stopped it early: gradient 1.6e5 against ~500)
+  test_that("etaPolish newton, adjoint: gradients after a large outer step stay at the mode", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    withr::local_options(nlmixr2est.sensPrune = TRUE)
+    tmdd <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1.0; tv <- 3.45; wtcl <- 0.5
+        lkon <- fix(6.9); lkoff <- fix(0); lkint <- fix(-1.6); lkdeg <- fix(-2.3); lr0 <- fix(1.6)
+        eta.cl ~ 0.3; eta.v ~ 0.1
+        add.sd <- 0.7; prop.sd <- 0.05
+      })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl) * (WT / 70)^wtcl; v <- exp(tv + eta.v)
+        kon <- exp(lkon); koff <- exp(lkoff); kint <- exp(lkint); kdeg <- exp(lkdeg); r0 <- exp(lr0)
+        lc <- center / v
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center - v * (kon * lc * rec - koff * cplx)
+        d/dt(rec) <- kdeg * r0 - kdeg * rec - kon * lc * rec + koff * cplx
+        d/dt(cplx) <- kon * lc * rec - (koff + kint) * cplx
+        rec(0) <- r0
+        lc ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    ctl <- foceiControl(
+      print = 0L, calcTables = FALSE, covMethod = "", fast = TRUE, adjointGrad = TRUE,
+      sigdig = 10L, etaPolish = "newton", maxOuterIterations = 3L,
+      rxControl = rxode2::rxControl(method = "liblsoda")
+    )
+    f <- suppressMessages(suppressWarnings(nlmixr2(tmdd, nlmixr2data::theo_sd, "focei", ctl)))
+    p <- f$parHistData
+    g <- as.matrix(p[p$type == "Analytic Gradient", intersect(c("tka", "tcl", "tv", "wtcl", "add.sd", "prop.sd"), names(p))])
+    expect_gte(nrow(g), 3L)
+    # measured: every gradient within 1.2x of the first's size (the stale stop: 300x)
+    expect_lt(max(abs(g)), 10 * max(abs(g[1, ])))
+  })
 })
