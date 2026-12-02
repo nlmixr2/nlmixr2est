@@ -145,7 +145,12 @@ nmTest({
     ex$TIME <- ex$TIME + 0.01
     d2 <- rbind(d2, ex)
     d2 <- d2[order(d2$ID, d2$TIME), ]
-    sameAsFalse(.adjModTh, d2, "EVID = 2 or missing-DV records")
+    sameAsFalse(.adjModTh, d2, "missing-DV or MDV = 1 records")
+    # MDV = 1 observation rows
+    d3 <- d
+    d3$MDV <- as.integer(d3$EVID != 0)
+    d3$MDV[d3$EVID == 0 & d3$TIME > 2 & d3$TIME < 5] <- 1L
+    sameAsFalse(.adjModTh, d3, "missing-DV or MDV = 1 records")
   })
 
   test_that("a declined fit says why for AGQ before it says fast", {
@@ -243,7 +248,7 @@ nmTest({
     }
     na <- iv
     na$DV[na$EVID == 0 & na$TIME == 7.03] <- NA
-    sameAsFalse(ivm, na, "EVID = 2 or missing-DV records")
+    sameAsFalse(ivm, na, "missing-DV or MDV = 1 records")
   })
 
   test_that("rxode2 refusing every subject at run time reruns the fit as adjointGrad = FALSE, once, naming the site", {
