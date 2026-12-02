@@ -7725,10 +7725,34 @@ mat user_function(const mat &_phi, const mat &_evt, const List &_opt) {
 // rxode2 only keeps time-restarting reset episodes apart (and its model t,
 // tlast() and dosenum() equal rxSolve()'s) for a data.frame event table; a
 // matrix is time-sorted, merging the episodes (#455, #1638).
+// rxode2 also drops CENS/LIMIT from a data.frame without DV; the kernel scores
+// its own y, so a DV of 0 (what the matrix read as) only keeps the censoring.
 static RObject saemEvtDataFrame(SEXP evt) {
   if (!Rf_isMatrix(evt)) return RObject(evt);
   Function asDataFrame("as.data.frame", R_BaseEnv);
-  return asDataFrame(evt);
+  List df = asDataFrame(evt);
+  CharacterVector nm = df.names();
+  bool hasDv = false, hasCens = false;
+  for (int i = 0; i < nm.size(); ++i) {
+    std::string n = as<std::string>(nm[i]);
+    std::transform(n.begin(), n.end(), n.begin(), ::toupper);
+    if (n == "DV") hasDv = true;
+    if (n == "CENS" || n == "LIMIT") hasCens = true;
+  }
+  if (hasDv || !hasCens) return df;
+  int n = df.size();
+  List out(n + 1);
+  CharacterVector nm2(n + 1);
+  for (int i = 0; i < n; ++i) {
+    out[i] = df[i];
+    nm2[i] = nm[i];
+  }
+  out[n] = NumericVector(Rf_nrows(evt), 0.0);
+  nm2[n] = "DV";
+  out.attr("names") = nm2;
+  out.attr("row.names") = df.attr("row.names");
+  out.attr("class") = "data.frame";
+  return out;
 }
 
 void setupRx(List &opt, SEXP evtIn, int nmc, int N) {

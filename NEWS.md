@@ -630,6 +630,9 @@
   time, instead of moving the episode to later times.  After such a reset the
   model's `t`, `tlast()` and `dosenum()` now match `rxSolve()`, so a model whose
   ODE depends on `t` is no longer fitted to shifted times (#1638).
+- SAEM fits of censored data (`CENS`/`LIMIT`) use the censoring again; the
+  change for time-restarting resets (#1638) had passed rxode2 an event table
+  without `DV`, which drops the censoring columns.
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of
