@@ -23840,6 +23840,24 @@ static void adviPenLpoGrad(const NumericVector &theta, int ntheta, const Numeric
   for (int k = 0; k < (int)Om.n_rows && k < gLpo.size(); ++k) gLpo[k] -= 0.5 * G(k, k) * Om(k, k);
 }
 
+// Whether the penalized emvi M-step also moves the modeled off-diagonals.
+static bool adviPenOmegaOff(const arma::mat *target, arma::uword n) {
+  return _advi.omOff && target != NULL && target->n_rows == n &&
+    _advi.omMaskOff.n_rows == n;
+}
+
+// Seed S's free diagonal with wT and list those entries in fr/fc.
+static void adviPenOmegaFreeDiag(arma::mat &S, const std::vector<double> &wT,
+                                 const LogicalVector &omegaFix,
+                                 std::vector<arma::uword> &fr,
+                                 std::vector<arma::uword> &fc) {
+  for (arma::uword k = 0; k < S.n_rows; ++k) {
+    if (omegaFix[k]) continue;
+    S(k, k) = wT[k];
+    fr.push_back(k); fc.push_back(k);
+  }
+}
+
 // Penalize the emvi omega M-step targets: the variances wT and, with modeled
 // covariances (target: the posterior second moments), the free off-diagonals
 // of target unless holdOff.  Fixed entries are held.
@@ -23850,14 +23868,9 @@ static void adviPenOmegaTarget(std::vector<double> &wT, const LogicalVector &ome
   if (nlmixrPenNPop() == 0) return;
   arma::mat S = adviPenOmega(lpo);
   if (wT.size() != S.n_rows) return;
-  const bool off = _advi.omOff && target != NULL && target->n_rows == S.n_rows &&
-    _advi.omMaskOff.n_rows == S.n_rows;
+  const bool off = adviPenOmegaOff(target, S.n_rows);
   std::vector<arma::uword> fr, fc;
-  for (arma::uword k = 0; k < S.n_rows; ++k) {
-    if (omegaFix[k]) continue;
-    S(k, k) = wT[k];
-    fr.push_back(k); fc.push_back(k);
-  }
+  adviPenOmegaFreeDiag(S, wT, omegaFix, fr, fc);
   // second moments: wT on the diagonal, the posterior cross moments off it
   arma::mat Sm = off ? *target : S;
   Sm.diag() = arma::vec(wT);
