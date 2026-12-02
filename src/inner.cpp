@@ -4451,6 +4451,8 @@ static std::vector<char> _nwDone;
 // nlmixr2est.etaPolishCurvature = FALSE.  _innerCurvN: (D set, model H corrected).
 struct InnerCurv { arma::mat D, Happ; std::vector<double> eta; };
 static std::vector<InnerCurv> _innerCurv;
+// lean FOCEI: the last gradient's curvature term C per subject (etaModePolish's warm start)
+static std::vector<arma::mat> _leanCarryC;
 static bool _innerCurvOn = true;
 static std::atomic<long> _innerCurvN[2] = {{0}, {0}};
 // AGQ under the eta polish (foceiLik0): innerOpt1's final objective at eta_qn skips its nodes.
@@ -17006,6 +17008,7 @@ Environment foceiFitCpp_(Environment e){
     SEXP oC = Rf_GetOption1(Rf_install("nlmixr2est.etaPolishCurvature"));
     _innerCurvOn = Rf_asLogical(oC) != FALSE;
     _innerCurv.clear();
+    _leanCarryC.clear();
     _innerCurvN[0] = 0; _innerCurvN[1] = 0; _agqDeferN = 0;
   }
   // no analytic-gradient setup (and so no in-inner eta polish) carried over from another fit
@@ -20900,12 +20903,14 @@ static void etaModePolish(const FoceiGradPooledSetup &G, const std::vector<doubl
   const int maxit = 6;
   const bool one = !warm && _etaPolish == 2;
   const double polishLam2 = 1e-2;
-  // lean: the curvature term C from the first point's nu_c pass; later points solve forward
-  // only (S stays exact, so the mode does not move; only how fast Newton gets there)
+  // lean: the curvature term C from the first point's nu_c pass (the warm Newton: the last
+  // gradient's, at the previous eta-hat); later points solve forward only (S stays exact, so
+  // the mode does not move; only how fast Newton gets there)
   std::vector<arma::mat> Cs;
+  if (warm && G.adjOn && _leanCarryC.size() == (size_t)nsub) Cs = _leanCarryC;
   for (int it = 0; it <= maxit; ++it) {
     op_focei.nNewtonIter++;              // population solves, as foceEbeNewton counts them
-    if (G.adjOn && it == 0) {
+    if (G.adjOn && it == 0 && Cs.empty()) {
       if (!leanEtaHessC(G, thVals, etaOut, Oi, cores, op, nsub, neta, Es, Cs, &active)) break;
     } else if (G.adjOn) {
       OdeSwapAdjScope _lay(odeSlotOuter, op);
@@ -22564,6 +22569,10 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
     int rc = adjSeededSolveLean(G, thVals, ebesUse, Oi, cores, op, nsub, neta, Es, adjOut, adjExpl,
                                 adjOk, leanS, isFoce ? &fF : nullptr);
     if (rc != 0) return declineHere(rc);
+    if (!isFoce && _etaPolish == 1) {
+      _leanCarryC.assign((size_t)nsub, arma::mat());
+      for (int i = 0; i < nsub; ++i) _leanCarryC[(size_t)i] = leanS[(size_t)i].C;
+    }
     if (foceLean && !foceFp) {
       std::vector<int> okp;
       rc = foceLeanPopSweep(G, thVals, zeroEta, Oi, cores, op, nsub, neta, foceW, popOut, popExpl, okp);
