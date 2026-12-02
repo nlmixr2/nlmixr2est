@@ -424,6 +424,21 @@ or the inner/pred models in `R/focei.R`):
   effective) `param()` statement, not a second one appended later
   (rxode2 silently ignores a second `param()` statement in one model –
   nlmixr2/rxode2#1279).
+- **Every generated model fixes its WHOLE parameter order up front, `DV`
+  included.** Pool peers read `par_ptr` BY INDEX, so a parameter left
+  undeclared takes its position from the line order – which
+  `rxOptExpr()` changes. With `expensive = TRUE` (rxode2 \#1923) the
+  outer-gradient model’s `pi` moved ahead of `DV`, the inner llik model
+  then read `pi` as `DV`, and the `fast = TRUE` dt() objective was
+  silently wrong. `.nlmixr2estRxode2()` adds `DV` to the first `param()`
+  statement of any model text that reads it (`.nlmixr2estParamDv()`), so
+  build every generated model through it and open the text with a
+  `param()` statement. `tests/testthat/test-generated-model-params.R`
+  (fast CI tier) captures every model a FOCEi (`fast = TRUE`/`FALSE`),
+  SAEM and nlm fit compiles, under `rxode2.optExprExpensive = TRUE`, and
+  asserts the declared parameters lead in order and that `DV` is
+  declared whenever read. A new generator or estimation method must be
+  added there.
 
 ## CRAN tests: never assert on timing
 
