@@ -362,7 +362,9 @@
   if (!is.null(.mr) && nrow(.mr) > 0L) {
     .th <- as.character(.mr$theta[match(.eta, .mr$eta)])
     .has <- !is.na(.th)
-    if (any(.has)) .occ[.has] <- pmax(.occ[.has], .foceiNameOccurrence(ui, .th[.has]))
+    if (any(.has)) {
+      .occ[.has] <- pmax(.occ[.has], .foceiNameOccurrence(ui, .th[.has]))
+    }
   }
   .occ
 }
