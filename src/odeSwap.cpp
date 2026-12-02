@@ -5,6 +5,7 @@
 #include "inner.h"
 #include <set>
 #include "odeSwap.h"
+#include <rxMemoryCalc.h>
 #include <algorithm>
 #include <atomic>
 #include <R_ext/Rdynload.h>
@@ -38,6 +39,8 @@ struct OdeModelReg {
   // rebased by the difference; nSens is recorded here so that can be done
   // without going back to R.
   int nSens = 0;      // length(rxModelVars(obj)$sens)
+  int nSubjConst = 0; // rxModelVars(obj)$flags["subjConst"]: doubles per individual of the subject-level values
+  void (*scEnable)(int) = NULL;  // the model's enable function (odeScFn), looked up once per declare
   // rxModelVars(obj)$flags["ndiff"]: which linCmtB() structural-parameter
   // derivatives THIS model's calc_lhs actually calls linCmtB(which1=-2, ...)
   // for (a bitmask; 0 = none declared).  linCmtB() caches its Jacobian
@@ -123,15 +126,19 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   // untouched for this slot rather than stomping it to 0.
   m.ndiff = 0;
   m.ndiffSet = false;
+  m.nSubjConst = 0;
+  m.scEnable = NULL;
   if (mv.containsElementNamed("flags")) {
     IntegerVector _flags = as<IntegerVector>(mv["flags"]);
     CharacterVector _fn = _flags.names();
     if (!_fn.isNULL()) {
       for (int i = 0; i < _fn.size(); ++i) {
+        if (as<std::string>(_fn[i]) == "subjConst" && _flags[i] != NA_INTEGER) {
+          m.nSubjConst = _flags[i];
+        }
         if (as<std::string>(_fn[i]) == "ndiff") {
           m.ndiff = _flags[i];
           m.ndiffSet = true;
-          break;
         }
       }
     }
@@ -194,6 +201,7 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   List mv = rxode2::rxModelVars_(RObject(obj));
   rxUpdateFuns(as<SEXP>(mv["trans"]), fns);
   _odeReg[slot].fns = fns;
+  _odeReg[slot].scEnable = NULL;   // looked up again on the loaded library
   return true;
 }
 
@@ -290,6 +298,80 @@ static void odeSwapEsDeactivate() {
   rxode2EventSensDeactivate();
 }
 
+// Subject-level model values (#1726) for the pooled peers.  rxode2 enables the
+// solved (pool) model and serves it a per-thread slice; a peer model is cached
+// only while its OdeSwapEsBatch is live (constructed outside any parallel
+// region): it is enabled with its own per-individual block, and the pool model
+// is disabled, so no model reads a block laid out for another.  A model that is
+// not enabled computes every statement per call.
+#ifdef RXODE2_SUBJCONST_API
+struct OdeScBlock {
+  std::vector<double> val;   // n doubles per individual
+  std::vector<int> hdr;      // RX_SC_IHEAD ints per individual
+};
+static OdeScBlock _odeSc[odeSlotN];
+static int _odeScSlot = -1;  // the peer enabled on the individuals, -1: the solved model
+
+// The model's enable function, looked up once per declare; NULL for a model
+// without the values.  The lookup enables the model for the current solve, so
+// it is disabled again at once.
+static rxSubjConstEnableFn_t odeScFn(int slot) {
+  if (rxSubjConstEnable == NULL || !odeSlotOk(slot) || !_odeReg[slot].loaded ||
+      _odeTrans == R_NilValue || VECTOR_ELT(_odeTrans, slot) == R_NilValue) return NULL;
+  OdeModelReg &m = _odeReg[slot];
+  if (m.scEnable == NULL) {
+    m.scEnable = rxSubjConstEnable(VECTOR_ELT(_odeTrans, slot));
+    if (m.scEnable != NULL) m.scEnable(-1);
+  }
+  return m.scEnable;
+}
+
+// Enable the slot's model for `gen` (-1 never matches a solve); false when it
+// has no enable function.
+static bool odeScEnable(int slot, int gen) {
+  rxSubjConstEnableFn_t f = odeScFn(slot);
+  if (f != NULL) f(gen);
+  return f != NULL;
+}
+
+// The slot's doubles per individual (its subjConst flag), 0 when it keeps none.
+static int odeScSize(int slot) {
+  if (!odeSlotOk(slot) || !_odeReg[slot].loaded) return 0;
+  return _odeReg[slot].nSubjConst;
+}
+
+static void odeSwapScActivate(int slot) {
+  rx_solve *rx = getRxSolve_();
+  const int pool = odeSwapPlan().poolSlot;
+  if (rx == NULL || pool < 0 || rxSetIndCache == NULL) return;
+  const int nsub = (int)getRxNsub(rx);
+  if (slot == pool || odeScSize(slot) <= 0) slot = -1;
+  if (slot == _odeScSlot && slot < 0) return;
+  // leave the current peer
+  if (_odeScSlot >= 0) {
+    odeScEnable(_odeScSlot, -1);
+    for (int i = 0; i < nsub; ++i) rxSetIndCache(getSolvingOptionsInd(rx, i), NULL, 0, NULL);
+    _odeScSlot = -1;
+  }
+  if (slot < 0) {
+    odeScEnable(pool, rx->subjConstGen);   // the solved model, back on its slices
+    return;
+  }
+  odeScEnable(pool, -1);
+  if (!odeScEnable(slot, rx->subjConstGen)) { odeScEnable(pool, rx->subjConstGen); return; }
+  const int n = odeScSize(slot);
+  OdeScBlock &b = _odeSc[slot];
+  b.val.assign((size_t)nsub * n, 0.0);
+  b.hdr.assign((size_t)nsub * RX_SC_IHEAD, 0);
+  for (int i = 0; i < nsub; ++i)
+    rxSetIndCache(getSolvingOptionsInd(rx, i), b.val.data() + (size_t)i * n, n,
+                  b.hdr.data() + (size_t)i * RX_SC_IHEAD);
+  _odeScSlot = slot;
+}
+#else
+static void odeSwapScActivate(int) {}
+#endif
+
 OdeSwapEsBatch::OdeSwapEsBatch(int slot)
   : prevSlot_(_odeEsSlot), prevSlotIdx_(_odeEsSlotIdx), armed_(false) {
   // Snapshot whatever shape is live, whoever installed it.  This is what lets the
@@ -317,6 +399,7 @@ OdeSwapEsBatch::OdeSwapEsBatch(int slot)
   _odeEsSlot = want;
   _odeEsSlotIdx = slot;
   armed_ = true;
+  odeSwapScActivate(slot);
 }
 
 // Capture the live shape into prevShape_ (called before anything is installed).
@@ -350,6 +433,7 @@ OdeSwapEsBatch::~OdeSwapEsBatch() {
   }
   _odeEsSlot = prevSlot_;
   _odeEsSlotIdx = prevSlotIdx_;
+  odeSwapScActivate(prevSlotIdx_);
 }
 
 void odeSwapClear(int slot) {
@@ -357,7 +441,7 @@ void odeSwapClear(int slot) {
   OdeModelReg &m = _odeReg[slot];
   if (m.fns != NULL) rxClearFuns(m.fns);
   m.fns = NULL; m.name = NULL; m.neq = 0; m.nlhs = 0; m.loaded = false;
-  m.nSens = 0; m.npars = 0; m.ndiff = 0; m.ndiffSet = false;
+  m.nSens = 0; m.npars = 0; m.ndiff = 0; m.ndiffSet = false; m.nSubjConst = 0; m.scEnable = NULL;
   m.esDims = false; m.esNState = m.esNParam = m.esNParam2 = m.esNParam3 = m.esUseCalcJac = 0;
   m.lhsNames.clear();
   m.parNames.clear();
