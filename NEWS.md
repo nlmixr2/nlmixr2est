@@ -47,10 +47,7 @@
 
 ## New features
 
-- With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles) a FOCEi-family fit's setup starts the
-  models' C compiles in the background and joins them before the fit; the fit is unchanged and the default
-  (`FALSE`) compiles as before.  The add-error-scale check (#1383) parses the simulation model instead of
-  compiling it.
+- A FOCEi-family fit's setup starts the models' C compiles in the background (rxode2's `options(rxode2.compile.async)`, on by default with rxode2 background compiles; `options(rxode2.compile.async = FALSE)` compiles as before) and joins them before the fit; at most `min(3, MC_CORES, threads)` compiles run at once and the fit is unchanged.  The add-error-scale check (#1383) parses the simulation model instead of compiling it.
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
