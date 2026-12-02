@@ -126,8 +126,10 @@
       .d$why <- "the adjoint gradient needs fast = TRUE"
     } else if (isTRUE(tryCatch(.foceiLLGradInScope(ui), error = function(e) FALSE))) {
       .d$why <- .what("an ll() endpoint (the exact Laplace)")
-    } else if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 0L)) > 1L &&
-      !all(as.character(ui$predDfFocei$transform) %in% "untransformed")) {
+    } else if (
+      as.integer(rxode2::rxGetControl(ui, "nAGQ", 0L)) > 1L &&
+        !all(as.character(ui$predDfFocei$transform) %in% "untransformed")
+    ) {
       # the AGQ nodes of a transformed DV are not in the analytic gradient (it declines at run time)
       .d$why <- .what("AGQ with a transformed DV (lnorm, boxCox, ...)")
     } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
