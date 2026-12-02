@@ -136,7 +136,10 @@ nmTest({
     dss <- d
     dss$SS <- ifelse(dss$EVID == 101 | (dss$EVID == 1 & dss$TIME == 0), 1L, 0L)
     dss$II <- ifelse(dss$SS == 1, 24, 0)
-    sameAsFalse(.adjModTh, dss, "steady-state doses")
+    # (declined only where rxode2's continuous adjoint does not cover ss)
+    if (!"ss" %in% .foceiAdjointCovers()) {
+      sameAsFalse(.adjModTh, dss, "steady-state doses")
+    }
     # EVID = 2 records
     d2 <- d
     ex <- d2[d2$EVID == 0 & d2$TIME > 2 & d2$TIME < 5, ]
