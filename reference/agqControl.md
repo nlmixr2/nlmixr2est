@@ -206,6 +206,9 @@ agqControl()
 #> $fast
 #> [1] FALSE
 #> 
+#> $sensPrune
+#> [1] FALSE
+#> 
 #> $priorMethod
 #> [1] "auto"
 #> 
@@ -308,6 +311,9 @@ agqControl()
 #> $foceEbeTol
 #> [1] 1e-09
 #> 
+#> $etaPolish
+#> [1] "none"
+#> 
 #> $hessEps
 #> [1] 6.055454e-06
 #> 
@@ -395,7 +401,7 @@ agqControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x63aa88215b80>
+#> <bytecode: 0x5d03923a8720>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
