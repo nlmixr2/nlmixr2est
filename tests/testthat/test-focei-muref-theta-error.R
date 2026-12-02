@@ -24,7 +24,7 @@ nmTest({
         interaction = est == "focei", foce = "nonmem", fast = TRUE))))
     for (.est in c("focei", "foce")) {
       .f <- .fit(rxode2::rxode2(.m), .est)
-      .g <- nlmixr2est:::.foceiGradDirect(.f)[["tcl"]]
+      .g <- .foceiGradDirect(.f)[["tcl"]]
       .h <- 1e-3
       .ofv <- function(x) .fit(rxode2::ini(.f$finalUi, tcl = x), .est)$objf
       .fd <- (.ofv(1.0 + .h) - .ofv(1.0 - .h)) / (2 * .h)
