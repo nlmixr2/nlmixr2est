@@ -467,6 +467,17 @@
 
 ## Bug fixes
 
+- A fit with an adjoint solving method (`rxControl(method = "dop853s")`,
+  `"rk4s"`, `"ros43s"`, `"radauiia5s"`, ...) solves with the forward method
+  of the same scheme (`"dop853"`, `"rk4"`, `"ros43"`, ...) and says so; rxode2
+  refuses the adjoint methods on the inner model (forward sensitivities
+  without the adjoint expansion), so these fits failed.
+
+- A FOCEi-family fit of a `delay()` model with an explicit forward method
+  other than the default (`rxControl(method = "dop853")`, `"ros43"`, ...)
+  now solves with dense `dop853` like the default; it solved without the
+  dense delay history and returned a wrong objective.
+
 - `foceiControl(fast=TRUE)` / `laplaceControl(fast=TRUE)` with a `+ dt()` or
   `+ dcauchy()` endpoint reported a wrong objective: the analytic-gradient outer
   model and `innerHess2` were built from the prediction instead of the
@@ -484,6 +495,7 @@
   `df()`, `dgamma()` or `dweibull()` endpoint now use a closed-form
   log-density too, running 1.1-2x faster with the same objective.  `dunif()`
   keeps its C call.
+
 - The analytic FOCE (`interaction = FALSE`, `foce = "nonmem"`) gradient finds
   each subject's frozen-variance mode in a flat, non-convex eta valley.  Its
   Newton judged steps by the score norm only, so a step that lowered the
