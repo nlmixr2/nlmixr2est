@@ -6483,6 +6483,18 @@ private:
                            NULL, NULL);
   }
 
+  // Is omega entry (i, j) of an n x n block free for the penalized M-step?
+  bool penOmegaEntryFree(unsigned int i, unsigned int j, unsigned int n, unsigned int kiter) {
+    if (i != j && (kiter <= (unsigned int)nb_correl || covstruct1(i, j) == 0)) return false;
+    // a mixture-split eta's moments come from its component, not all N subjects
+    if (nMix > 1 && omegaShareSubpop.n_elem == n &&
+        (omegaShareSubpop(i) >= 1 || omegaShareSubpop(j) >= 1)) return false;
+    // pooled (IOV) copies are tied; poolOmegaGroups() owns them
+    if (omegaPool.n_elem == n && (omegaPool(i) >= 1 || omegaPool(j) >= 1)) return false;
+    return !(Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
+                                       any(Gamma2_phi1fixedIx == j + i * n)));
+  }
+
   // Penalized omega M-step (likPenaltyOmega.h) on the estimated, non-fixed
   // entries of the closed-form update G1.
   void penOmegaMstep(mat &G1, unsigned int kiter) {
@@ -6491,14 +6503,7 @@ private:
     std::vector<arma::uword> fr, fc;
     for (unsigned int j = 0; j < n; ++j) {
       for (unsigned int i = j; i < n; ++i) {
-        if (i != j && (kiter <= (unsigned int)nb_correl || covstruct1(i, j) == 0)) continue;
-        // a mixture-split eta's moments come from its component, not all N subjects
-        if (nMix > 1 && omegaShareSubpop.n_elem == n &&
-            (omegaShareSubpop(i) >= 1 || omegaShareSubpop(j) >= 1)) continue;
-        // pooled (IOV) copies are tied; poolOmegaGroups() owns them
-        if (omegaPool.n_elem == n && (omegaPool(i) >= 1 || omegaPool(j) >= 1)) continue;
-        if (Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
-                                      any(Gamma2_phi1fixedIx == j + i * n))) continue;
+        if (!penOmegaEntryFree(i, j, n, kiter)) continue;
         fr.push_back(i); fc.push_back(j);
       }
     }
