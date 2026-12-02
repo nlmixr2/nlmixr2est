@@ -467,6 +467,13 @@
 
 ## Bug fixes
 
+- `focei` and related methods stop with an error when the ODE solve fails
+  for every subject at the initial estimates (for example a fixed-step
+  explicit method on a stiff model).  The fit returned the failed-solve
+  penalty as its objective (`badSolveObjfAdj` per subject) and stopped
+  with no warning.  The check also covers mixture models, and a fit with
+  `maxInnerIterations = 0` now gives a subject whose solve failed the
+  penalty instead of an objective of 0.
 - A fit with an adjoint solving method (`rxControl(method = "dop853s")`,
   `"rk4s"`, `"ros43s"`, `"radauiia5s"`, ...) solves with the forward method
   of the same scheme (`"dop853"`, `"rk4"`, `"ros43"`, ...) and says so; rxode2
