@@ -152,7 +152,10 @@
       ## (am$sigTh, i.e. ini() order); the kernel's sigma slots follow ef$sgName (additive
       ## first).  sigCol is the rsig column of each kernel sigma slot.
       .sigCol <- match(ui$iniDf$ntheta[match(.sgK, ui$iniDf$name)], am$sigTh)
-      if (anyNA(.sigCol)) {
+      ## a covariate coefficient in closed form: its kernel row (its eta's) times the subject's
+      ## rx_cs_ column (gScale pairs: kernel slot, cs column)
+      .csCol <- match(ui$iniDf$ntheta[match(st$dir$covScaled, ui$iniDf$name)], am$csTh)
+      if (anyNA(.sigCol) || anyNA(.csCol)) {
         return(NULL)
       }
       ## ntheta position of each structural theta -- the ll() perturbation of a non-mu
@@ -170,6 +173,7 @@
           length(st$dir$thStruct) + length(st$ef$sgName) + seq_along(st$dir$rOnly) - 1L,
           match(st$dir$rOnly, st$dir$thStruct) - 1L
         )),
+        gScale = as.integer(rbind(match(st$dir$covScaled, st$dir$thStruct) - 1L, .csCol - 1L)),
         nom = as.integer(length(st$dOiEst)),
         dirTh = as.integer(st$dir$dirTh),
         sigCol = as.integer(.sigCol),
@@ -587,7 +591,8 @@
   ef$sgVar <- ef$sgVar[keep]
   ef$sgName <- ef$sgName[keep]
   .dir <- .foceiAnalyticDirections(ini, thetaForEta, ef$sgName, neta,
-    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L), rOnly = names(.foceiMuRefROnly(ui))
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L), rOnly = names(.foceiMuRefROnly(ui)),
+    covScale = .foceiMuRefCovScale(ui)
   )
   if (is.null(.dir)) {
     return(NULL)
@@ -788,7 +793,8 @@
     ef$sgName,
     neta,
     sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
-    rOnly = names(.foceiMuRefROnly(ui))
+    rOnly = names(.foceiMuRefROnly(ui)),
+    covScale = .foceiMuRefCovScale(ui)
   )
 }
 

@@ -47,6 +47,13 @@
 
 ## New features
 
+- The analytic outer gradient (`fast = TRUE`, also the adjoint route) takes a
+  mu-referenced covariate coefficient on an eta with a subject-constant
+  covariate (`cl <- exp(tcl + wtcl * log(WT / 70) + eta.cl)`) in closed form:
+  its row is the eta's times the subject's covariate value, so it no longer
+  needs a sensitivity direction (adjoint: no sweep).  Time-varying covariates
+  keep their direction.
+
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
