@@ -251,8 +251,9 @@
 #'
 #' Renames the eta-sensitivity states (`rx__sens_<x>_BY_<eta>__`) to adjoint base states
 #' `rx_as_<x>_<eta>`, expands the model with rxode2's adjoint over `adjTheta` and the eta
-#' directions (no output slots) and appends the covector lhs: the partials of the kernel outputs (f, R, df/deta, dR/deta) wrt each base
-#' state (`rx_cvy_<o>_<j>_`) and wrt each `adjTheta` (`rx_cvp_<o>_<p>_`).
+#' directions (no output slots) and appends the covector lhs: the partials of the kernel outputs
+#' (f, R, df/deta, dR/deta) wrt each base state (`rx_cvy_<o>_<j>_`) and wrt each `adjTheta`
+#' (`rx_cvp_<o>_<p>_`).
 #' @param modTxt augmented-model body (ODEs, dosing, sensitivities, ICs, outputs)
 #' @param st base ODE states
 #' @param mfDirs eta directions with integrated state sensitivities
@@ -674,7 +675,10 @@
     # a first-order companion that did not build: the sweeps read the full VJP companion
     if (length(env$.foceiAdjCompNote)) {
       .minfo(sprintf(
-        "adjointGrad: the %s companion did not build; the sweeps read the full VJP companion (the same gradient, slower)",
+        paste0(
+          "adjointGrad: the %s companion did not build; ",
+          "the sweeps read the full VJP companion (the same gradient, slower)"
+        ),
         paste(env$.foceiAdjCompNote, collapse = " and ")
       ))
     }
