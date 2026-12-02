@@ -2195,8 +2195,7 @@
 #'   `P2`/`P2r` are empty, so `cols$f2`/`cols$rvar2` are `character(0)` and the A/AR fill
 #'   loops never execute.
 #' @noRd
-.foceiAnalyticAugModelDirs <- function(ui, dirs, order = 2L, third = FALSE,
-                                       llik = .foceiOuterLlik(ui)) {
+.foceiAnalyticAugModelDirs <- function(ui, dirs, order = 2L, third = FALSE, llik = .foceiOuterLlik(ui)) {
   order <- as.integer(order)
   .key <- tryCatch(
     paste0(
