@@ -35,14 +35,32 @@ nmTest({
     expect_null(impmapControl()$combSens)
     .ui <- rxode2::rxode2(.mod)
     .idx <- as.integer(.impmapEstTheta(.ui)$all - 1L)
-    expect_false(.impmapResolveCombSens(NULL, .ui, .idx))
-    expect_true(.impmapResolveCombSens(TRUE, .ui, .idx))
-    expect_false(.impmapResolveCombSens(TRUE, .ui, integer(0)))
-    # a log-density (dnorm()) or transformed (lnorm()) endpoint keeps the fused build
+    .auto <- function(ui) .impmapResolveCombSens(NULL, ui, .idx, .impmapThetaSensDensityOk(ui))
+    expect_false(.auto(.ui))
+    expect_true(.impmapResolveCombSens(TRUE, .ui, .idx, TRUE))
+    expect_false(.impmapResolveCombSens(TRUE, .ui, integer(0), TRUE))
+    # a log-density (dnorm()), transformed (lnorm()) or ar() endpoint keeps the
+    # fused build: the separate model does not score the inner model's density
     .dn <- rxode2::rxode2(.mod) |> rxode2::model(linCmt() ~ add(add.sd) + dnorm())
-    expect_true(.impmapResolveCombSens(NULL, .dn, .idx))
+    expect_true(.auto(.dn))
     .ln <- rxode2::rxode2(.mod) |> rxode2::model(linCmt() ~ lnorm(add.sd))
-    expect_true(.impmapResolveCombSens(NULL, .ln, .idx))
+    expect_true(.auto(.ln))
+    .ar <- rxode2::rxode2(function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45
+        eta.ka ~ 0.6; eta.cl ~ 0.3
+        add.sd <- 0.7
+        phi <- 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        cp <- linCmt()
+        cp ~ add(add.sd) + ar(phi)
+      })
+    })
+    expect_false(.impmapThetaSensDensityOk(.ar))
     .n0 <- .harvestN()
     rxode2::rxSetSeed(42)
     .f <- suppressWarnings(
@@ -51,6 +69,9 @@ nmTest({
     expect_false(.f$control$combSens)
     # the E-step harvested from its own theta-sensitivity solves (#1704)
     expect_true(.harvestN() > .n0)
+    # the user's NULL is kept, so the control re-resolves on another model
+    expect_true(is.na(.f$control$combSensUser))
+    expect_false(grepl("combSens", paste(deparse(rxUiDeparse(.f$control, "ctl")), collapse = "")))
   })
 
   test_that("imp harvests theta-sensitivities from the E-step's own inner solve", {
