@@ -2061,7 +2061,16 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
     .se <- rxode2::.rxToSE(str2lang(.rhs[[.i]]))
     .val <- eval(parse(text = paste0("with(.e, ", .se, ")")))
     .txt <- paste(.val)
-    rxode2::rxFromSE(.txt)
+    .txt <- rxode2::rxFromSE(.txt)
+    # symengine keeps a comparison of constants (`4*(1-(5>1))+3*(5>1)`)
+    .lang <- tryCatch(str2lang(.txt), error = function(e) NULL)
+    if (is.call(.lang) && length(all.vars(.lang)) == 0L) {
+      .num <- tryCatch(eval(.lang, baseenv()), error = function(e) NULL)
+      if (is.numeric(.num) && length(.num) == 1L && is.finite(.num)) {
+        .txt <- as.character(.num)
+      }
+    }
+    .txt
   }
   .lines <- vapply(
     seq_along(.rhs),
