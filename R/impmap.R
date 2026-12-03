@@ -1183,7 +1183,11 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
   .muThetaIdx <- as.integer(match(.mr$theta, .thNames) - 1L)
   .muEtaIdx <- as.integer(match(.mr$eta, .etaNames) - 1L)
   .covGroupTheta <- rxode2::rxGetControl(ui, "foceiMuGroupTheta", integer(0))
-  .keep <- !is.na(.muThetaIdx) & !is.na(.muEtaIdx) & !(.muThetaIdx %in% .covGroupTheta)
+  # a theta or eta also used elsewhere is not shifted (it is Newton-estimated)
+  .keep <- !is.na(.muThetaIdx) &
+    !is.na(.muEtaIdx) &
+    !(.muThetaIdx %in% .covGroupTheta) &
+    !(.mr$theta %in% .muRefSharedMu(ui))
   .control$impMuThetaIdx <- .muThetaIdx[.keep]
   .control$impMuEtaIdx <- .muEtaIdx[.keep]
   # 0-based theta indices of the estimated non-mu thetas (structural + residual

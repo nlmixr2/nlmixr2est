@@ -321,4 +321,54 @@ nmTest({
     expect_equal(.m2[, 2], .m2[, 1])
     expect_equal(.m2[, 3], c(60, 80))
   })
+
+  test_that("a mu group used in another line has no closed-form update", {
+    mk <- function(qLine, wtcl = quote(wtcl <- 0.75)) {
+      f <- function() {
+        ini({
+          tcl <- 1
+          tv <- 3.45
+          WTCL
+          eta.cl ~ 0.3
+          eta.v ~ 0.1
+          add.sd <- 0.7
+        })
+        model({
+          cl <- exp(tcl + eta.cl + wtcl * WT)
+          v <- exp(tv + eta.v)
+          q <- 2
+          QLINE
+          d/dt(center) <- -cl / v * center - q / v * center
+          cp <- center / v
+          cp ~ add(add.sd)
+        })
+      }
+      body(f) <- do.call(substitute, list(body(f), list(QLINE = qLine, WTCL = wtcl)))
+      suppressMessages(f())
+    }
+    .ok <- mk(quote(q <- 3))
+    expect_identical(.muRefSharedMu(.ok), character(0))
+    expect_true("tcl" %in% .muRefClassify(.ok)$muCovThetas)
+    expect_true("tv" %in% .muRefClassify(.ok)$muPlainThetas)
+    # the regression moves wtcl, so a shared wtcl drops the group but keeps the intercept
+    .coef <- mk(quote(q <- 2 * exp(wtcl * WT)))
+    expect_identical(.muRefSharedMu(.coef), character(0))
+    .cls <- .muRefClassify(.coef)
+    expect_false("tcl" %in% c(.cls$muCovThetas, .cls$muPlainThetas))
+    expect_true(all(c("tcl", "wtcl") %in% .cls$standardThetas))
+    # a fixed coefficient is an offset: sharing it keeps the group
+    expect_true("tcl" %in% .muRefClassify(mk(quote(q <- 2 * exp(wtcl * WT)), quote(wtcl <- fix(0.75))))$muCovThetas)
+    # a shared theta or eta drops the intercept too, and the theta is Newton-estimated
+    for (.q in list(quote(q <- 2 * exp(tcl)), quote(if (WT > 70) q <- 2 * exp(eta.cl)))) {
+      .u <- mk(.q)
+      expect_identical(.muRefSharedMu(.u), "tcl")
+      .cls <- .muRefClassify(.u)
+      expect_false("tcl" %in% c(.cls$muCovThetas, .cls$muPlainThetas))
+      expect_false("eta.cl" %in% .cls$muCovEtas)
+      expect_true("tv" %in% .cls$muPlainThetas)
+      expect_true(1L %in% .impmapEstTheta(.u)$struct)
+    }
+    expect_false(1L %in% .impmapEstTheta(.ok)$struct)
+    expect_false("tv" %in% .muRefClassify(mk(quote(q <- exp(tv))))$muPlainThetas)
+  })
 })
