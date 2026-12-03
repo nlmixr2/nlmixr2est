@@ -21840,6 +21840,74 @@ static int adjTakeGrad(std::vector<double> &out, const AdjSeedCtx &X, int cSub, 
   (*X.ok)[(size_t)cSub] = 1;
   return 0;
 }
+// Lean seeds over the outputs (f, R, df/deta_k, dR/deta_k) -> one cover set, and their explicit
+// term over the quadrature parameters [p0, p1) into ex.  cAR == nullptr: no dR/deta seed (FOCE)
+static void adjLeanFill(AdjLeanSub &S, const arma::vec &ca, const arma::vec &caR, const arma::mat &cA,
+                        const arma::mat *cAR, int nobs, int neta, int nOut, int nBase, int np,
+                        double *cv, double *ex, int p0, int p1) {
+  std::vector<double> sd((size_t)nOut, 0.0);
+  if ((int)S.yOff.size() != nOut + 1) adjLeanPattern(S, nOut, nBase);
+  for (int o = 0; o < nobs; ++o) {
+    // a floored R is constant (outerReadE zeroes its derivatives): no seed through R
+    const bool fl = S.rawR[o] < foceiRFloor;
+    sd[0] = ca[o]; sd[1] = fl ? 0.0 : caR[o];
+    for (int k = 0; k < neta; ++k) sd[2 + k] = cA(o, k);
+    if (cAR != nullptr)
+      for (int k = 0; k < neta; ++k) sd[2 + neta + k] = fl ? 0.0 : (*cAR)(o, k);
+    adjContractP(sd.data(), S, o, nOut, nBase, np, p0, p1, cv + (size_t)o * nBase, ex);
+  }
+}
+// Lean FOCE nu_c: an x-adjoint through f with seeds q0 (pairs: Cf)
+static void adjFoceLeanNuC(const AdjLeanSub &S, const arma::vec &q0, int nobs, int nBase, int nPo,
+                           double *cover, double *outSeed, int *pairSet) {
+  for (int o = 0; o < nobs; ++o) {
+    for (int j = 0; j < nBase; ++j) cover[(size_t)o * nBase + j] = q0[o] * S.cvy(o, j);
+    outSeed[(size_t)o * nPo] = q0[o];
+    if (nPo > 1) outSeed[(size_t)o * nPo + 1] = 0.0;
+  }
+  *pairSet = 0;
+}
+// Lean FOCE mode 2 (population prediction): seeds w on R at eta = 0
+static int adjFoceLeanPop(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase,
+                          int np, double *cover, int *pairSet, const AdjLeanCtx &L) {
+  const AdjSeedCtx &X = L.X;
+  const FoceiGradPooledSetup &G = *X.G;
+  if (pass != 0) return adjTakeGrad(*L.out, X, cSub, nPrev, grad);
+  const arma::vec &w = (*L.foce->w)[(size_t)cSub];
+  if ((int)w.n_elem != nobs) return -1;
+  const int nAdj = (int)G.adjSlot.size();
+  if (nAdj == 0) { (*X.ok)[(size_t)cSub] = 1; return 0; }   // no swept theta: nothing to sweep
+  const arma::vec ca(nobs, arma::fill::zeros);
+  const arma::mat cA(nobs, G.neta, arma::fill::zeros);
+  adjLeanFill((*L.S)[(size_t)cSub], ca, w, cA, nullptr, nobs, G.neta, G.adjNout, nBase, np, cover,
+              adjExplRow(X, cSub), 0, nAdj);
+  *pairSet = -1;
+  return 1;
+}
+// Lean FOCE mode 0 (a Newton iteration): Cf at the current eta
+static int adjFoceLeanNewton(int cSub, int pass, int nPrev, const double *pair, const double *pairOut,
+                             int nobs, int nBase, const arma::vec &R0, const arma::vec &ehat,
+                             double *cover, double *outSeed, int *pairSet, const AdjLeanCtx &L) {
+  const AdjSeedCtx &X = L.X;
+  const FoceiGradPooledSetup &G = *X.G;
+  AdjLeanSub &S = (*L.S)[(size_t)cSub];
+  int &ok = (*X.ok)[(size_t)cSub];
+  if (pass != 0) {
+    if (nPrev != 1 || pair == nullptr) return 0;
+    if (adjPairSym(pair, pairOut, G.neta, S.C)) ok = 1;
+    return 0;
+  }
+  S.C.reset();
+  if (!(*L.foce->active)[(size_t)cSub]) { ok = 1; return 0; }
+  arma::vec q0, q1, qr, yt, limt;
+  arma::ivec cens;
+  arma::vec Sc = foceNewtonScore(getSolvingOptionsInd(rx, getRxId(cSub)), (*X.Es)[(size_t)cSub], R0, G,
+                                 ehat, *X.Oi, yt, cens, limt, q0, q1, qr);
+  const double sMax = Sc.is_finite() ? arma::abs(Sc).max() : R_PosInf;
+  if (sMax < L.foce->tol) { ok = 1; return 0; }
+  adjFoceLeanNuC(S, q0, nobs, nBase, G.adjPairNout, cover, outSeed, pairSet);
+  return 1;
+}
 // The lean FOCE callback (#1496): the frozen-variance mode's seeds on the same K-set protocol
 static int adjFoceLeanCb0(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                           const double *pairOut, int nobs, int nBase, int np, double *cover,
@@ -21854,81 +21922,42 @@ static int adjFoceLeanCb0(int cSub, int pass, int nPrev, const double *grad, con
   int &ok = (*X.ok)[(size_t)cSub];
   arma::vec q0, ca, caR, w;
   arma::mat cA;
-  // seeds (ca, caR, cA) on (f, R, df/deta) -> a cover set, explicit term over [p0, p1)
-  auto fill = [&](double *cv, double *ex, int p0, int p1) {
-    std::vector<double> sd((size_t)nOut, 0.0);
-    if ((int)S.yOff.size() != nOut + 1) adjLeanPattern(S, nOut, nBase);
-    for (int o = 0; o < nobs; ++o) {
-      sd[0] = ca[o]; sd[1] = S.rawR[o] < foceiRFloor ? 0.0 : caR[o];   // a floored R is constant
-      for (int k = 0; k < neta; ++k) sd[2 + k] = cA(o, k);
-      adjContractP(sd.data(), S, o, nOut, nBase, np, p0, p1, cv + (size_t)o * nBase, ex);
-    }
-  };
-  // nu_c: an x-adjoint through f with seeds q0 (pairs: Cf)
-  auto nuC = [&]() {
-    for (int o = 0; o < nobs; ++o) {
-      for (int j = 0; j < nBase; ++j) cover[(size_t)o * nBase + j] = q0[o] * S.cvy(o, j);
-      outSeed[(size_t)o * nPo] = q0[o];
-      if (nPo > 1) outSeed[(size_t)o * nPo + 1] = 0.0;
-    }
-    *pairSet = 0;
-  };
-  auto readC = [&]() { return adjPairSym(pair, pairOut, neta, S.C); };
   if (pass == 0) {
     ok = 0;
     GradPooledBlocks B;
     if (!adjLeanRead(cSub, nobs, nBase, np, L, true, B)) return -1;
   }
-  if (F.mode == 2) {   // pop: seeds w on R at eta = 0
-    if (pass == 0) {
-      if ((int)(*F.w)[(size_t)cSub].n_elem != nobs) return -1;
-      if (nAdj == 0) { ok = 1; return 0; }   // no swept theta: nothing to sweep
-      ca.zeros(nobs); caR = (*F.w)[(size_t)cSub]; cA.zeros(nobs, neta);
-      fill(cover, adjExplRow(X, cSub), 0, nAdj);
-      *pairSet = -1;
-      return 1;
-    }
-    return adjTakeGrad(*L.out, X, cSub, nPrev, grad);
-  }
+  if (F.mode == 2)
+    return adjFoceLeanPop(cSub, pass, nPrev, grad, nobs, nBase, np, cover, pairSet, L);
   const arma::vec *R0 = &E.R;
   if (!F.fp) {
     if (F.E0 == nullptr || (int)(*F.E0)[(size_t)cSub].R.n_elem != nobs) return pass == 0 ? -1 : 0;
     R0 = &(*F.E0)[(size_t)cSub].R;
   }
-  if (F.mode == 0) {   // Newton: Cf at the current eta
-    if (pass == 0) {
-      S.C.reset();
-      if (!(*F.active)[(size_t)cSub]) { ok = 1; return 0; }
-      arma::vec q1, qr, yt, limt;
-      arma::ivec cens;
-      arma::vec Sc = foceNewtonScore(getSolvingOptionsInd(rx, getRxId(cSub)), E, *R0, G, ehat, *X.Oi, yt, cens, limt, q0, q1, qr);
-      const double sMax = Sc.is_finite() ? arma::abs(Sc).max() : R_PosInf;
-      if (sMax < F.tol) { ok = 1; return 0; }
-      nuC();
-      return 1;
-    }
-    if (nPrev != 1 || pair == nullptr) return 0;
-    if (readC()) ok = 1;
-    return 0;
-  }
+  if (F.mode == 0)
+    return adjFoceLeanNewton(cSub, pass, nPrev, pair, pairOut, nobs, nBase, *R0, ehat, cover,
+                             outSeed, pairSet, L);
   const arma::mat aRe = F.fp ? E.aR : arma::mat(nobs, neta, arma::fill::zeros);
   if (pass == 0) {
     foceLeanSeedsFR_(E.a, aRe, S.cens, S.lim, G.censOpt, E.f, S.y, *R0, ehat, *X.Oi, neta, F.fp,
                      nullptr, nullptr, q0, ca, caR, cA, w, nullptr);
-    nuC();
+    adjFoceLeanNuC(S, q0, nobs, nBase, nPo, cover, outSeed, pairSet);
     S.up.zeros(neta);
-    fill(cover + (size_t)nobs * nBase, S.up.memptr(), nAdj, nAdj + neta);   // sweep A
+    adjLeanFill(S, ca, caR, cA, nullptr, nobs, neta, nOut, nBase, np, cover + (size_t)nobs * nBase,
+                S.up.memptr(), nAdj, nAdj + neta);   // sweep A
     return 2;
   }
   if (pass == 1) {
-    if (nPrev != 2 || grad == nullptr || pair == nullptr || !readC()) return 0;
+    if (nPrev != 2 || grad == nullptr || pair == nullptr || !adjPairSym(pair, pairOut, neta, S.C))
+      return 0;
     for (int l = 0; l < neta; ++l) S.up[l] += grad[(size_t)np + nAdj + l];
     if (!S.up.is_finite()) return 0;
     foceLeanSeedsFR_(E.a, aRe, S.cens, S.lim, G.censOpt, E.f, S.y, *R0, ehat, *X.Oi, neta, F.fp,
                      &S.C, &S.up, q0, ca, caR, cA, w, nullptr);
     if (F.w != nullptr) (*F.w)[(size_t)cSub] = w;
     if (nAdj == 0) { ok = 1; return 0; }   // no swept theta: no sweep B
-    fill(cover, adjExplRow(X, cSub), 0, nAdj);   // sweep B
+    adjLeanFill(S, ca, caR, cA, nullptr, nobs, neta, nOut, nBase, np, cover, adjExplRow(X, cSub), 0,
+                nAdj);   // sweep B
     *pairSet = -1;
     return 1;
   }
@@ -21959,19 +21988,6 @@ static int adjLeanCb0(int cSub, int pass, int nPrev, const double *grad, const d
   const arma::vec ehat = X.ebes->row(cSub).t();
   arma::vec rf, rR, ca, caR;
   arma::mat cA, cAR;
-  // seeds over the outputs (f, R, df/deta_k, dR/deta_k) -> one cover set, and their
-  // explicit term over the quadrature parameters [p0, p1) into ex
-  auto fill = [&](double *cv, double *ex, int p0, int p1) {
-    std::vector<double> sd((size_t)nOut);
-    if ((int)S.yOff.size() != nOut + 1) adjLeanPattern(S, nOut, nBase);
-    for (int o = 0; o < nobs; ++o) {
-      // a floored R is constant (outerReadE zeroes its derivatives): no seed through R
-      const bool fl = S.rawR[o] < foceiRFloor;
-      sd[0] = ca[o]; sd[1] = fl ? 0.0 : caR[o];
-      for (int k = 0; k < neta; ++k) { sd[2 + k] = cA(o, k); sd[2 + neta + k] = fl ? 0.0 : cAR(o, k); }
-      adjContractP(sd.data(), S, o, nOut, nBase, np, p0, p1, cv + (size_t)o * nBase, ex);
-    }
-  };
   if (pass == 0) {
     (*X.ok)[(size_t)cSub] = 0;   // a retried solve never keeps an earlier attempt's result
     GradPooledBlocks B;
@@ -21981,7 +21997,8 @@ static int adjLeanCb0(int cSub, int pass, int nPrev, const double *grad, const d
     adjLeanNuCFR(S, rf, rR, nobs, nBase, nPo, cover, outSeed);
     // set 1, sweep A: up = its eta quadratures + explicit term
     S.up.zeros(neta);
-    fill(cover + (size_t)nobs * nBase, S.up.memptr(), nAdj, nAdj + neta);
+    adjLeanFill(S, ca, caR, cA, &cAR, nobs, neta, nOut, nBase, np, cover + (size_t)nobs * nBase,
+                S.up.memptr(), nAdj, nAdj + neta);
     *pairSet = 0;
     return 2;
   }
@@ -21993,7 +22010,8 @@ static int adjLeanCb0(int cSub, int pass, int nPrev, const double *grad, const d
     if (nAdj == 0) { (*X.ok)[(size_t)cSub] = 1; return 0; }   // no swept theta: no sweep B
     foceiLeanSeedsFR_(E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, E.R, ehat, *X.Oi, neta,
                       gradInnerScore, &S.C, &S.up, rf, rR, ca, caR, cA, cAR);
-    fill(cover, adjExplRow(X, cSub), 0, nAdj);
+    adjLeanFill(S, ca, caR, cA, &cAR, nobs, neta, nOut, nBase, np, cover, adjExplRow(X, cSub), 0,
+                nAdj);
     *pairSet = -1;
     return 1;
   }
