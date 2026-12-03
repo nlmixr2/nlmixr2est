@@ -62,24 +62,40 @@ nmTest({
     expect_equal(.rxMtimeToAssign("mtime(t5)~5;\nmtime(tx)=2*THETA[1];"), "t5~5;\ntx~2*THETA[1];")
   })
 
-  test_that(".rxMtimeCmpRefuse() refuses only an expression of an estimated mtime()", {
-    .env <- function(cmp) {
-      .e <- new.env()
-      .e$..mtimeOrd <- c("tc", "te")
-      .e$..mtimeCmpExpr <- cmp
-      assign("rx__mtimeRhs_tc__", symengine::S("5 + BETA"), envir = .e)
-      assign("rx__mtimeRhs_te__", symengine::S("exp(THETA_4_ + ETA_1_)"), envir = .e)
-      .e
+  test_that("a comparison with an expression of a moving mtime() is a switch of its own", {
+    # `t < tsw5 + 1` is not refused: the sensitivity load writes it as a
+    # comparison with rx_tsw_1_, declared mtime() in the generated models
+    skip_if_not(.rxSLoadsMtime() && .rxSHasTimeSwitch())
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- -3.2
+        tv <- -1
+        tsw <- 1.386
+        eta.sw ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl)
+        v <- exp(tv)
+        mtime(tsw5) <- exp(tsw + eta.sw)
+        kmult <- ifelse(t < tsw5 + 1, 1.0, 2.0)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - kmult * cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
     }
-    expect_null(.rxMtimeCmpRefuse(.env(character(0))))
-    # a constant mtime() (BETA is a covariate, not a theta/eta) is not refused,
-    # even next to an estimated one compared with time directly
-    expect_null(.rxMtimeCmpRefuse(.env("t >= tc + 1")))
-    expect_error(
-      .rxMtimeCmpRefuse(.env(c("t >= tc + 1", "t >= te + 1"))),
-      "'t >= te + 1' compares time with an expression of the estimated mtime(te)",
-      fixed = TRUE
-    )
+    .ui <- rxode2::rxUiDecompress(.mod())
+    .s <- .ui$loadPruneSens
+    .mt <- get("rx__d_dt_center__", .s)
+    expect_match(paste(.mt), "rxLt\\((t|rx_time_pk), rx_tsw_1_\\)")
+    expect_equal(paste(symengine::D(.mt, symengine::S("ETA_1_"))), "0")
+    expect_match(.mtimeLinesStr(.s), "mtime(rx_tsw_1_)~1+exp(", fixed = TRUE)
+    expect_equal(rxode2::rxModelVars(.ui$focei$inner)$nMtime, 2L)
+    # without sensitivities (saem) the comparison is kept as written
+    expect_equal(rxode2::rxModelVars(.ui$saemModel)$nMtime, 1L)
   })
 
   test_that("a switch at a modeled time that moves with a parameter is an event", {
@@ -87,7 +103,7 @@ nmTest({
     # time.  The comparison keeps the mtime() variable (no smoothed derivative of
     # the step); rxode2's event sensitivities add the exact jump of the
     # sensitivities at the moving time.
-    skip_if_not(.rxSLoadsMtime())
+    skip_if_not(.rxSLoadsMtime() && .rxSHasTimeSwitch())
     .mod <- function() {
       ini({
         tka <- 0.45

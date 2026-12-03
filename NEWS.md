@@ -472,7 +472,9 @@
   with an rxode2 that loads `mtime()` itself, the generated models keep the
   comparison at the modeled time and rxode2's event sensitivities add the jump
   there, instead of a smoothed derivative of the step (1-2% off with a
-  theta, far off with an eta in the modeled time).
+  theta, far off with an eta in the modeled time).  A comparison of time
+  with an expression of the modeled time (`t >= tsw + 1`) is a switch of its
+  own with the same exact jump, rather than being refused.
 - `focei` and related methods stop with an error when the ODE solve fails
   for every subject at the initial estimates (for example a fixed-step
   explicit method on a stiff model).  The fit returned the failed-solve

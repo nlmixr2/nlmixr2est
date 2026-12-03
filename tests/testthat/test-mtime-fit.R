@@ -405,7 +405,7 @@ nmTest({
     .mt <- .sens(TRUE)
     # the boundary term is there at all
     expect_gt(max(abs(.mt$analytic)), 1)
-    if (.rxSLoadsMtime()) {
+    if (.rxSLoadsMtime() && .rxSHasTimeSwitch()) {
       # the switch is an event at the modeled time whose jump rxode2 adds:
       # exact at every time but the switch itself (exp(tsw) = 4)
       .w <- .mt$time != 4
@@ -419,6 +419,51 @@ nmTest({
       .w <- .mt$time >= 4 + 0.25
       expect_equal(.mt$analytic[.w], .mt$fd[.w], tolerance = 0.01)
     }
+  })
+
+  test_that("a switch at an expression of a moving mtime() has the exact gradient", {
+    skip_on_cran()
+    skip_if_not(.rxSLoadsMtime() && .rxSHasTimeSwitch())
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- -3.2
+        tv <- -1
+        tsw <- 1.386294
+        eta.sw ~ 0.2
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl)
+        v <- exp(tv)
+        mtime(tsw5) <- exp(tsw + eta.sw)
+        kmult <- ifelse(t < tsw5 + 1, 1.0, 2.0)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - kmult * cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .grid <- seq(0, 12, by = 0.25)
+    .ev <- rxode2::et(rxode2::et(amt = 4.02, cmt = "depot"), .grid)
+    .inner <- rxode2::rxUiDecompress(.mod())$focei$inner
+    .at <- function(.e) {
+      .p <- stats::setNames(c(0.45, -3.2, -1, 1.386294, 0.7, .e), c(paste0("THETA[", 1:5, "]"), "ETA[1]"))
+      .s <- suppressWarnings(
+        rxode2::rxSolve(.inner, .p, .ev, returnType = "data.frame", atol = 1e-12, rtol = 1e-12)
+      )
+      .s <- .s[.s$time %in% .grid, ]
+      .s[!duplicated(.s$time, fromLast = TRUE), ]
+    }
+    .g <- function(h) (.at(h)$rx_pred_ - .at(-h)$rx_pred_) / (2 * h)
+    .fd <- (4 * .g(5e-4) - .g(1e-3)) / 3
+    .s0 <- .at(0)
+    .an <- .s0[["rx__sens_rx_pred__BY_ETA_1___"]]
+    expect_gt(max(abs(.an)), 1)
+    # exact at every time but the switch itself (exp(tsw) + 1 = 5)
+    .w <- .s0$time != 5 & abs(.fd) > 1e-3
+    expect_equal(.an[.w], .fd[.w], tolerance = 1e-6)
   })
 
   test_that("a moving boundary: the EBEs match the in-place switch", {
@@ -462,7 +507,7 @@ nmTest({
     expect_gt(max(abs(.fit$eta$eta.sw)), 0.05)
     # with the exact jump the mtime() form no longer equals the in-place
     # switch's smoothed derivative
-    skip_if(.rxSLoadsMtime())
+    skip_if(.rxSLoadsMtime() && .rxSHasTimeSwitch())
     .ref <- nlmixr2(.mkSw(FALSE), .theo, est = "focei", control = .ctl)
     # Compare the EBEs on the eta's OWN scale rather than elementwise-relative.
     # These sit near -0.12 while omega(eta.sw) is 0.2 (an SD of 0.45), so a
