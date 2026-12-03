@@ -417,7 +417,9 @@
     # theta, only in the rare shared-eta case.
     .thN <- paste0("THETA_", thStructRows$ntheta[p], "_")
     .reuse <- !is.na(k) && (!(k <= length(sharedEta) && isTRUE(sharedEta[k])) || .thN %in% rOnly)
-    if (.reuse && .thN %in% rOnly) .rOnly <- c(.rOnly, thStruct[p])
+    if (.reuse && .thN %in% rOnly) {
+      .rOnly <- c(.rOnly, thStruct[p])
+    }
     if (.reuse) {
       dirTh[p] <- k # reuse eta k's direction (free)
     } else {
@@ -2486,7 +2488,9 @@
         for (.n in .sigTh) {
           .sg <- paste0("THETA_", .n, "_")
           .dRs <- .Dn(.rvar, .sg)
-          if (.sg %in% names(.rOnly)) .dRs <- .dRs - .Dn(.rvar, .rOnly[[.sg]])
+          if (.sg %in% names(.rOnly)) {
+            .dRs <- .dRs - .Dn(.rvar, .rOnly[[.sg]])
+          }
           .sigL <- c(
             .sigL,
             paste0("rx_rsig_", .n, "_=", .toRx(.dRs)),
