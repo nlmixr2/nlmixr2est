@@ -17292,7 +17292,7 @@ Environment foceiFitCpp_(Environment e){
   e["optimTime"] = foceiElapsedSeconds(wallT0);
   // impOuter() runs the covMethod="imp" covariance; book it as covariance (#1697)
   double impCovTime = 0.0;
-  if (op_focei.isImpmap && e.exists("impCovTime")) {
+  if (!doPredOnly && op_focei.isImpmap && e.exists("impCovTime")) {
     impCovTime = as<double>(e["impCovTime"]);
     e["optimTime"] = std::max(0.0, as<double>(e["optimTime"]) - impCovTime);
   }

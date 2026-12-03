@@ -20,12 +20,16 @@ nmTest({
     }
     .fit <- function(est, ...) {
       .ctl <- if (est == "imp") impControl else impmapControl
-      .nlmixr(
+      .wall <- proc.time()[["elapsed"]]
+      .f <- .nlmixr(
         one.cmt,
         nlmixr2data::theo_sd,
         est = est,
         control = .ctl(print = 0L, nIter = 5L, isample = 100L, calcTables = FALSE, ...)
       )
+      # the stages may not add up to more than the fit took (no double count)
+      expect_lte(sum(unlist(.f$time)), proc.time()[["elapsed"]] - .wall + 0.05)
+      .f
     }
     for (.est in c("imp", "impmap")) {
       .f <- .fit(.est)
