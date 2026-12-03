@@ -228,6 +228,8 @@
 #' @param covSmall `foceiControl(covSmall=)`
 #' @param fallback methods the request may fall back to (`foceiControl(covFallback=)`)
 #' @param nsub number of subjects, for why S is singular
+#' @param analyticR whether R is the one the analytic step computed; an R it did not make
+#'   usable is named "analytic"
 #' @return list(slot = 0 (none), 1, 2 or 3, label)
 #' @noRd
 .covSelectFocei <- function(
@@ -241,7 +243,8 @@
   sHasZero,
   covSmall,
   fallback = c("r", "s"),
-  nsub = NA_integer_
+  nsub = NA_integer_,
+  analyticR = FALSE
 ) {
   .names <- c("r,s", "r", "s")
   .acc <- new.env(parent = emptyenv())
@@ -263,16 +266,11 @@
     .s <- paste(x, .covMatState(st))
     if (nzchar(.why[[x]])) paste0(.s, ": ", .why[[x]]) else .s
   }
-  # a covType = "analytic" request whose analytic R was computed but is not usable is still the
-  # analytic request; once the analytic step declined, R is the finite-difference fallback's
-  .analyticR <- req == 2L &&
-    !exists(".analyticReason", envir = env, inherits = FALSE) &&
-    identical(tryCatch(env$control$covType, error = function(e) NULL), "analytic")
-  if (.analyticR && rState != 1L) {
-    .request <- "analytic"
-  }
   if (req %in% c(1L, 2L) && rState != 1L) {
-    .covTriedAdd(.acc, if (.analyticR) "analytic" else .names[req], .state("R", rState))
+    if (analyticR) {
+      .request <- "analytic"
+    }
+    .covTriedAdd(.acc, if (analyticR) "analytic" else .names[req], .state("R", rState))
     .cur <- if ("s" %in% fallback) 3L else 0L
   }
   if (.cur == 2L) {
@@ -305,7 +303,10 @@
   if (.cur != 0L && nzchar(.which)) {
     .cov <- get(.which, envir = env, inherits = FALSE)
     if (all(diag(.cov) < 1e-7)) {
-      .covTriedAdd(.acc, .names[.cur], "all variances < 1e-7")
+      if (analyticR && .cur == 2L) {
+        .request <- "analytic"
+      }
+      .covTriedAdd(.acc, if (analyticR && .cur == 2L) "analytic" else .names[.cur], "all variances < 1e-7")
       .cur <- 0L
       if (exists("cov", envir = env, inherits = FALSE)) rm(list = "cov", envir = env)
     } else {

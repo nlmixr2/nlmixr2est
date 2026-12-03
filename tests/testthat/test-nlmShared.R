@@ -237,6 +237,8 @@ test_that("covAccept_() takes every branch of the covariance acceptance rule", {
   expect_identical(.f$type, "|")
   expect_equal(crossprod(.f$U), .f$M)
   expect_equal(.f$M, .q %*% diag(c(1913, 370, 323, 158, 1e-5, 2.3e-7)) %*% t(.q))
+  # the flat direction itself, which the whole-matrix tolerance would not see
+  expect_equal(min(eigen(.f$M, symmetric = TRUE, only.values = TRUE)$values), 2.3e-7, tolerance = 1e-3)
   # cholAccept bounds the "+" correction; past it the matrix is "|"
   .small <- diag(c(1, -1e-6))
   expect_identical(covAccept_(.small, .tol, 1e-3)$type, "+")

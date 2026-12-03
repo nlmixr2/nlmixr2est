@@ -452,30 +452,42 @@ test_that("a declined analytic covariance heads covTried in full and is named in
   expect_true(all(nchar(.r$warnings) < 75L))
 })
 
-test_that(".covSelectFocei() names a covType = \"analytic\" request whose R is not usable, and says why", {
+test_that(".covSelectFocei() names an analytic R that is not usable \"analytic\", and says why", {
   .e <- .covSelectEnv()
-  .e$control <- list(covType = "analytic")
   .r <- .covSelectWarnings(
-    .covSelectFocei(.e, 2L, 2L, 1L, "r", "|s|", FALSE, FALSE, 1e-5, fallback = c("r,s", "r", "s"))
+    .covSelectFocei(.e, 2L, 2L, 1L, "r", "|s|", FALSE, FALSE, 1e-5, fallback = c("r,s", "r", "s"), analyticR = TRUE)
   )
   expect_identical(.r$value$label, "|s|")
   expect_identical(.e$covTried, data.frame(method = c("analytic", "s"), outcome = c("R not PD", "used")))
-  expect_true(any(grepl("\"analytic\" not usable (R not PD)", .r$warnings, fixed = TRUE)))
-  expect_true(any(grepl("installed \"|s|\"", .r$warnings, fixed = TRUE)))
-  expect_true(all(nchar(.r$warnings) < 75L))
-  # the finite-difference "r" request keeps its name
+  expect_identical(.r$warnings, "\"analytic\" not usable (R not PD); installed \"|s|\"")
+  # an analytic R in a sandwich request
   .e <- .covSelectEnv()
+  .r <- .covSelectWarnings(
+    .covSelectFocei(.e, 1L, 2L, 1L, "r", "s", FALSE, FALSE, 1e-5, fallback = c("r,s", "r", "s"), analyticR = TRUE)
+  )
+  expect_identical(.e$covTried$method, c("analytic", "s"))
+  expect_identical(.r$warnings, "\"analytic\" not usable (R not PD); installed \"s\"")
+  # an analytic R whose covariance has no variance left
+  .e <- .covSelectEnv(covR = diag(c(1e-8, 1e-9)))
+  .r <- .covSelectWarnings(.covSelectFocei(.e, 2L, 1L, 0L, "r", "s", FALSE, FALSE, 1e-5, analyticR = TRUE))
+  expect_identical(.e$covTried, data.frame(method = "analytic", outcome = "all variances < 1e-7"))
+  expect_identical(
+    .r$warnings,
+    c("\"analytic\" not usable (all variances < 1e-7); no covariance", "covariance step failed")
+  )
+  # a finite-difference R keeps its name, also under covType = "analytic"
+  .e <- .covSelectEnv()
+  .e$control <- list(covType = "analytic")
   .r <- .covSelectWarnings(
     .covSelectFocei(.e, 2L, 2L, 1L, "r", "s", FALSE, FALSE, 1e-5, fallback = c("r,s", "r", "s"))
   )
-  expect_identical(.e$covTried$method[1L], "r")
+  expect_identical(.e$covTried$method, c("r", "s"))
+  expect_identical(.r$warnings, "\"r\" not usable (R not PD); installed \"s\"")
   # an analytic step that declined to an "r" fallback whose R fails: that R is the fallback's
   .e <- .covSelectEnv()
-  .e$control <- list(covType = "analytic")
   .e$.analyticReason <- .e$.analyticReasonShort <- "an observed information that would not invert"
-  .r <- .covSelectWarnings(
-    .covSelectFocei(.e, 2L, 3L, 1L, "r", "s", FALSE, FALSE, 1e-5, fallback = c("r", "s"))
-  )
+  .r <- .covSelectWarnings(.covSelectFocei(.e, 2L, 3L, 1L, "r", "s", FALSE, FALSE, 1e-5, fallback = "s"))
   expect_identical(.e$covTried$method, c("analytic", "r", "s"))
   expect_identical(.e$covTried$outcome[2L], "R failed")
+  expect_true(all(nchar(.r$warnings) < 75L))
 })

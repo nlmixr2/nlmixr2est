@@ -13910,12 +13910,12 @@ static bool foceiThetaFromStore(Environment e, const arma::vec &theta) {
 static int foceiCovSelect(Environment e, int req, int rState, int sState,
                           const std::string &rstr, const std::string &sstr,
                           bool checkSandwich, bool sHasZero,
-                          const std::vector<std::string> &fallback) {
+                          const std::vector<std::string> &fallback, bool analyticR) {
   Environment nlmixr2 = Environment::namespace_env("nlmixr2est");
   Function sel = as<Function>(nlmixr2[".covSelectFocei"]);
   CharacterVector fb(fallback.begin(), fallback.end());
   List r = sel(e, req, rState, sState, rstr, sstr, checkSandwich, sHasZero, op_focei.covSmall, fb,
-               getRxNsub(rx));
+               getRxNsub(rx), analyticR);
   return as<int>(r["slot"]);
 }
 
@@ -14300,7 +14300,7 @@ NumericMatrix foceiCalcCov(Environment e){
         op_focei.cur=op_focei.totTick;
         op_focei.curTick = par_progress(op_focei.cur, op_focei.totTick, op_focei.curTick, 1, op_focei.t0, 0);
         int slot = foceiCovSelect(e, req, rState, sState, rstr, sstr, checkSandwich, sHasZero,
-                                  fallback);
+                                  fallback, analyticR);
         if (e.exists(".covSinv")) e.remove(".covSinv");
         if (slot == 0) {
           e["covMethod"] = CharacterVector::create("failed");
