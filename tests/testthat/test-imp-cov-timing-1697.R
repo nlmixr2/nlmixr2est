@@ -39,7 +39,7 @@ nmTest({
       expect_lt(.f$time$covariance, 1.5 * .cov)
       expect_lt(.f0$time$covariance, .cov)
       # and taken out of optimize, which matches the fit without a covariance
-      expect_gt(.f$time$optimize, 0)
+      expect_gt(.f$time$optimize, 0.25 * .f0$time$optimize)
       expect_lt(.f$time$optimize, .f0$time$optimize + 0.5 * .cov)
     }
   })
