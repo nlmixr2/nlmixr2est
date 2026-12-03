@@ -4207,6 +4207,44 @@ static void calcEtaHessianFd(double *eta, int id, focei_ind *fInd,
   });
 }
 
+// Final-objective check of the exact inner Hessian: per subject, lambda_min and
+// lambda_max of -H_i before any repair (NaN = not checked).  Each subject is
+// written by one thread only.
+static std::vector<double> _hessLamMin, _hessLamMax;
+// Relative cutoff for "near singular": sqrt(machine epsilon), below which the
+// eigenvalue is no better than the noise of an ODE-based Hessian.
+static const double kHessSingTol = 1e-8;
+
+static void hessEigNote(int id, const mat &H) {
+  if (id < 0 || id >= (int)_hessLamMin.size() || !H.is_finite()) return;
+  arma::vec ev;
+  if (!arma::eig_sym(ev, arma::symmatu(H))) return;
+  _hessLamMin[id] = ev.min();
+  _hessLamMax[id] = ev.max();
+}
+
+// Warn once, naming the subjects whose -H_i is indefinite or near singular.
+static void hessSingWarn(Environment &e) {
+  std::vector<std::string> bad;
+  for (size_t i = 0; i < _hessLamMin.size(); ++i) {
+    double lo = _hessLamMin[i], hi = _hessLamMax[i];
+    if (ISNAN(lo) || !(lo <= 0.0 || lo < kHessSingTol * hi)) continue;
+    std::string nm = std::to_string(i + 1);
+    if (e.exists("idLvl")) {
+      CharacterVector l = as<CharacterVector>(e["idLvl"]);
+      if ((int)i < l.size()) nm = as<std::string>(l[i]);
+    }
+    bad.push_back(nm + (lo <= 0.0 ? " (indefinite)" : ""));
+  }
+  _hessLamMin.clear(); _hessLamMax.clear();
+  if (bad.empty()) return;
+  std::string lst;
+  for (size_t i = 0; i < bad.size() && i < 5; ++i) lst += (i ? ", " : "") + bad[i];
+  if (bad.size() > 5) lst += ", ...";
+  warning(_("inner Hessian near singular/indefinite for %d subject(s): %s; Laplace/AGQ objective ill-posed there, try FOCEi or reparameterize"),
+          (int)bad.size(), lst.c_str());
+}
+
 bool calcEtaHessian(double *eta, int likId, int id,
                     focei_ind *fInd,
                     rx_solving_options_ind *ind,
@@ -4233,6 +4271,7 @@ bool calcEtaHessian(double *eta, int likId, int id,
   // the Gauss-Newton and model Hessians cover the observations only; a FD
   // (needOptimHess) Hessian already differentiates the penalized gradient
   if (!op_focei.needOptimHess) penEtaHessAdd(H, id, eta, fInd);
+  if (conditional && _finalObfCalc && !forOptimization) hessEigNote(id, H);
   if (conditional && forOptimization && innerOptTrustFamily(op_focei.innerOpt)) return H.is_finite();
   if (!H.is_sympd()) {
     arma::mat H2;
@@ -9510,6 +9549,7 @@ static inline void foceiSetupEta_(NumericMatrix etaMat0){
 
   if (inds_focei != NULL) R_Free(inds_focei);
   inds_focei = R_Calloc(getRxNsubAndMix(rx), focei_ind);
+  _hessLamMin.assign(getRxNsubAndMix(rx), NA_REAL); _hessLamMax = _hessLamMin;
   nIndsFocei = (int)getRxNsubAndMix(rx);
   // Size the FOCE eta=0 population-R cache alongside inds_focei (single-threaded
   // here); gen = -1 forces a compute on each subject's first inner call.
@@ -17384,6 +17424,7 @@ Environment foceiFitCpp_(Environment e){
   if (op_focei.nnOuterSkipped) {
     warning(_("outer network step skipped (mixture or numeric-difference solve)"));
   }
+  hessSingWarn(e);
   if (op_focei.nNearPdDiag.load(std::memory_order_relaxed) > 0) {
     warning(_("eta Hessian repair changed its diagonal %d times"),
             op_focei.nNearPdDiag.load(std::memory_order_relaxed));
