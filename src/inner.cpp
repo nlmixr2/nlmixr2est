@@ -21986,6 +21986,32 @@ static int adjFoceLeanCb0(int cSub, int pass, int nPrev, const double *grad, con
   }
   return adjTakeGrad(*L.out, X, cSub, nPrev, grad);
 }
+// seeds over the outputs (f, R, df/deta_k, dR/deta_k) -> one cover set, and their
+// explicit term over the quadrature parameters [p0, p1) into ex
+static void adjLeanFillFR(AdjLeanSub &S, const arma::vec &ca, const arma::vec &caR,
+                          const arma::mat &cA, const arma::mat &cAR, int nobs, int neta, int nOut,
+                          int nBase, int np, double *cv, double *ex, int p0, int p1) {
+  std::vector<double> sd((size_t)nOut);
+  if ((int)S.yOff.size() != nOut + 1) adjLeanPattern(S, nOut, nBase);
+  for (int o = 0; o < nobs; ++o) {
+    // a floored R is constant (outerReadE zeroes its derivatives): no seed through R
+    const bool fl = S.rawR[o] < foceiRFloor;
+    sd[0] = ca[o]; sd[1] = fl ? 0.0 : caR[o];
+    for (int k = 0; k < neta; ++k) { sd[2 + k] = cA(o, k); sd[2 + neta + k] = fl ? 0.0 : cAR(o, k); }
+    adjContractP(sd.data(), S, o, nOut, nBase, np, p0, p1, cv + (size_t)o * nBase, ex);
+  }
+}
+// set 0, nu_c: an x-adjoint through (f, R) (their partials wrt S_eta vanish)
+static void adjLeanNuCFR(const AdjLeanSub &S, const arma::vec &rf, const arma::vec &rR, int nobs,
+                         int nBase, int nPo, double *cover, double *outSeed) {
+  for (int o = 0; o < nobs; ++o) {
+    const double sf = rf[o], sR = S.rawR[o] < foceiRFloor ? 0.0 : rR[o];
+    for (int j = 0; j < nBase; ++j)
+      cover[(size_t)o * nBase + j] = sf * S.cvy(o, j) + sR * S.cvy(o, (size_t)nBase + j);
+    outSeed[(size_t)o * nPo] = sf;
+    if (nPo > 1) outSeed[(size_t)o * nPo + 1] = sR;
+  }
+}
 static int adjLeanCb0(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                       const double *pairOut, int nobs, int nBase, int np, double *cover,
                       double *outSeed, int *pairSet, const AdjLeanCtx &L) {
@@ -22004,18 +22030,8 @@ static int adjLeanCb0(int cSub, int pass, int nPrev, const double *grad, const d
   const arma::mat *Wa = L.W != nullptr ? &(*L.W)[(size_t)cSub] : nullptr;
   const arma::vec *r0 = L.rhs0 != nullptr ? &(*L.rhs0)[(size_t)cSub] : nullptr;
   const double direct = Wa != nullptr ? 0.0 : 1.0;
-  // seeds over the outputs (f, R, df/deta_k, dR/deta_k) -> one cover set, and their
-  // explicit term over the quadrature parameters [p0, p1) into ex
   auto fill = [&](double *cv, double *ex, int p0, int p1) {
-    std::vector<double> sd((size_t)nOut);
-    if ((int)S.yOff.size() != nOut + 1) adjLeanPattern(S, nOut, nBase);
-    for (int o = 0; o < nobs; ++o) {
-      // a floored R is constant (outerReadE zeroes its derivatives): no seed through R
-      const bool fl = S.rawR[o] < foceiRFloor;
-      sd[0] = ca[o]; sd[1] = fl ? 0.0 : caR[o];
-      for (int k = 0; k < neta; ++k) { sd[2 + k] = cA(o, k); sd[2 + neta + k] = fl ? 0.0 : cAR(o, k); }
-      adjContractP(sd.data(), S, o, nOut, nBase, np, p0, p1, cv + (size_t)o * nBase, ex);
-    }
+    adjLeanFillFR(S, ca, caR, cA, cAR, nobs, neta, nOut, nBase, np, cv, ex, p0, p1);
   };
   if (pass == 0) {
     (*X.ok)[(size_t)cSub] = 0;   // a retried solve never keeps an earlier attempt's result
@@ -22023,14 +22039,7 @@ static int adjLeanCb0(int cSub, int pass, int nPrev, const double *grad, const d
     if (!adjLeanRead(cSub, nobs, nBase, np, L, true, B)) return -1;
     foceiLeanSeedsFR_(E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, E.R, ehat, *X.Oi, neta,
                       gradInnerScore, nullptr, nullptr, rf, rR, ca, caR, cA, cAR, nullptr, Wa, r0, direct);
-    // set 0, nu_c: an x-adjoint through (f, R) (their partials wrt S_eta vanish)
-    for (int o = 0; o < nobs; ++o) {
-      const double sf = rf[o], sR = S.rawR[o] < foceiRFloor ? 0.0 : rR[o];
-      for (int j = 0; j < nBase; ++j)
-        cover[(size_t)o * nBase + j] = sf * S.cvy(o, j) + sR * S.cvy(o, (size_t)nBase + j);
-      outSeed[(size_t)o * nPo] = sf;
-      if (nPo > 1) outSeed[(size_t)o * nPo + 1] = sR;
-    }
+    adjLeanNuCFR(S, rf, rR, nobs, nBase, nPo, cover, outSeed);
     // set 1, sweep A: up = its eta quadratures + explicit term
     S.up.zeros(neta);
     fill(cover + (size_t)nobs * nBase, S.up.memptr(), nAdj, nAdj + neta);
