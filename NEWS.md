@@ -544,15 +544,6 @@
   every solve failed and the fit returned the failed-solve penalty as its
   objective (2400 for the theophylline data).
 
-- `foceiControl(fast=TRUE)` / `laplaceControl(fast=TRUE)` with a `+ dt()` or
-  `+ dcauchy()` endpoint (also mixed with Gaussian endpoints) reported a wrong
-  objective: the analytic-gradient outer model and `innerHess2` were built from
-  the prediction instead of the log-density.  They now use the closed-form
-  log-density, so the objective equals `fast=FALSE` run with tight inner tolerances
-  (the default `fast=FALSE` eta-hat stops slightly early, by ~2e-3 for `dt(5)`
-  on `theo_sd`, so `fast=TRUE` is the more accurate); an estimated
-  `boxCox`/`yeoJohnson` lambda or `t` df uses the finite-difference path.
-
 - `est = "laplace"` with `fast = TRUE` and Gaussian endpoints now takes the
   exact analytic gradient (the ll() route, built from the closed-form
   log-density) instead of falling back to finite differences; the gradient
