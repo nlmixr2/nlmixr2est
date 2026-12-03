@@ -1448,7 +1448,12 @@ struct ImpCovObj {
       int nMoved;
       arma::vec key = thetaKey(par, nMoved);
       dp = findData(key);
-      if (dp == nullptr && nMoved <= 1) {
+      // the centre always, the diagonal legs while the cache stays under 512 MiB;
+      // past that a point solves, as it did before the legs were kept
+      const double blockBytes = 8.0 * (double)nExp * (double)isample;
+      const bool fits = dataCache.empty() ||
+        (double)(dataCache.size() + 1) * blockBytes <= 512.0 * 1048576.0;
+      if (dp == nullptr && nMoved <= 1 && fits) {
         dataCache.emplace_back(key, std::vector<arma::vec>(nExp));
         dp = &dataCache.back().second;
         record = true;
