@@ -717,6 +717,8 @@ impmapControl <- function(
   # to foceiControl, which has no such argument.
   .gammaMethodUser <- .dots$gammaMethodUser
   .dots$gammaMethodUser <- NULL
+  # impThetaSensDensity is stamped the same way and recomputed per fit
+  .dots$impThetaSensDensity <- NULL
   # autoNonNormal is likewise stamped on the RUNTIME control (it records whether
   # the resolved gammaMethod came out "individual"), and is not an argument here
   # either.  Without this, do.call(impmapControl, <a fit's own control>) died
@@ -869,6 +871,7 @@ rxUiDeparse.impmapControl <- function(object, var) {
       "its",
       "autoNonNormal",
       "gammaMethodUser",
+      "impThetaSensDensity",
       "npEndpointCmt",
       .impmapIdxMapNames,
       names(.derived)
