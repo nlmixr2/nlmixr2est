@@ -939,6 +939,13 @@
   dropped as it is with etas
   ([\#1478](https://github.com/nlmixr2/nlmixr2est/issues/1478)).
 
+- The mu-referenced FOCEi family (`mfocei`, …) and
+  `imp`/`impmap`/`qrpem` no longer regress a time-varying mu-referenced
+  covariate on its baseline value; its coefficient is estimated by the
+  outer optimizer / M-step (it was left at its initial value, or at 0
+  when the baseline was 0 for everyone)
+  ([\#1461](https://github.com/nlmixr2/nlmixr2est/issues/1461)).
+
 - `est="saem"`: when an endpoint’s residual error cannot be matched to
   [`ini()`](https://nlmixr2.github.io/rxode2/reference/ini.html)
   parameters, the error now names the endpoint and the error argument(s)
