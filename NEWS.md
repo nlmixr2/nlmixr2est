@@ -563,7 +563,7 @@
 
 ### Covariance
 
-- `est = "imp"` and `est = "impmap"` with `covMethod = "imp"` now report the
+- `est = "imp"`, `"impmap"` and `"qrpem"` with `covMethod = "imp"` now report the
   covariance's time under `fit$time$covariance`; it was counted as `optimize`
   time, leaving `covariance` at 0 s (#1697).
 
