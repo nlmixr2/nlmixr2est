@@ -1070,7 +1070,7 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
 #' `FALSE` uses the separate theta-sensitivity model, which the E-step then
 #' solves for both the weight and the M-step harvest without any eta
 #' sensitivities (#1704).  `NULL` picks `FALSE` when the separate model scores
-#' the inner model's density (`.impmapThetaSensDensityOk()`) and can be built.
+#' the inner model's density (`.impmapThetaSensDensityOk()`) and compiles.
 #'
 #' @param combSens The control's value: `TRUE`, `FALSE` or `NULL`
 #' @param ui rxode2 ui object
@@ -1088,7 +1088,12 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
   if (!isTRUE(densityOk)) {
     return(TRUE)
   }
-  .ts <- tryCatch(rxUiGet.impmapThetaSens(list(ui)), error = function(e) NULL)
+  # compiled here (rxode2 caches it for the build) so a model that fails to
+  # compile keeps the fused build rather than an M-step with no sensitivities
+  .ts <- tryCatch(
+    .impmapThetaSensModel(ui, eventSens = rxode2::rxGetControl(ui, "eventSens", "jump")),
+    error = function(e) NULL
+  )
   is.null(.ts)
 }
 
