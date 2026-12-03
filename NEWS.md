@@ -586,6 +586,12 @@
   model-calculated variable, a combined error) are refused with a message
   saying what is unsupported, instead of the old misleading one (#1464).
 
+- `est = "imp"`/`"impmap"` (and `qrpem`) now solve an importance weight whose
+  solve nothing else reads -- the proposal center, a sample when the M-step
+  does not harvest from it, and the covariance step's reweighting -- with the
+  pred-only model instead of the inner model with its eta sensitivities
+  (#1704).
+
 ## Bug fixes
 
 - Closed-form `dnorm()`/`dt()`/`dcauchy()` endpoints keep the grouping of a compound argument, so `ar() + dnorm()` no longer runs to `ar1.cor = 1` (#1716).

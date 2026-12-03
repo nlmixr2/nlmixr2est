@@ -858,7 +858,7 @@ static int impEStepLogWeights(const ImpECtx& c, int id, const arma::mat& S, arma
   for (int k = 0; k < nsId; ++k) {
     arma::vec eta = S.row(k).t();
     arma::vec d = eta - c.P.modes[id];
-    double qk = -impEvalJointLik(eta, id) +
+    double qk = -impEvalJointLik(eta, id, !c.harvestSens) +
       impPropLogKernelRecip(pr, arma::as_scalar(d.t() * c.P.Hs[id] * d), c.gammaVec[id], c.neta);
     if (c.harvestSens) impHarvestSample(c.outSens[id], id, eta, qk, c.neta);
     // A proposal sample whose inner solve fails (NA/NaN, even after the
@@ -952,7 +952,7 @@ static void impEStepSubject(const ImpECtx& c, int id) {
   // cannot perturb the sampling stream, and the weight loop still leaves
   // the subject's eta at S.row(isample-1) exactly as before, preserving
   // bit-identity with the pre-xi kernel.
-  double qCenter = -impEvalJointLik(c.P.modes[id], id);
+  double qCenter = -impEvalJointLik(c.P.modes[id], id, true);
   arma::vec q(nsId);
   int nGood = impEStepLogWeights(c, id, S, q);
   // the inner solves above re-seed the engine per subject
@@ -1374,7 +1374,7 @@ struct ImpCovObj {
   double negLogJoint(int id, int k, const arma::vec& eta, std::vector<arma::vec>* dp,
                      bool reuse, bool record) {
     if (reuse) return (*dp)[id][k] + impEtaPriorHalf(eta);
-    double v = impEvalJointLik(eta, id);
+    double v = impEvalJointLik(eta, id, true);
     if (record) (*dp)[id][k] = v - impEtaPriorHalf(eta);
     return v;
   }
