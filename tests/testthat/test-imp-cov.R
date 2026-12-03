@@ -298,6 +298,28 @@ nmTest({
     # 6 theta-theta pairs, which take 2
     expect_identical(.on$env$impCovEvals, 1L + 2L * 7L + 4L * 15L + 2L * 6L)
     expect_identical(.off$env$impCovEvals, .on$env$impCovEvals)
+    # the reused data parts are written per subject in the parallel subject loop
+    .old <- rxode2::getRxThreads()
+    withr::defer(rxode2::setRxThreads(.old))
+    rxode2::setRxThreads(2L)
+    .par <- .fit(TRUE)
+    expect_equal(.par$cov, .on$cov, tolerance = 1e-10)
+  })
+
+  test_that("covCrossLegs = 4 takes every theta-theta cross term from four corners", {
+    skip_on_cran()
+    expect_identical(impmapControl()$covCrossLegs, 2L)
+    expect_identical(do.call(impmapControl, impmapControl(covCrossLegs = 4))$covCrossLegs, 4L)
+    expect_error(impmapControl(covCrossLegs = 3L), "covCrossLegs")
+    .ctl <- function(legs) {
+      impmapControl(print = 0L, nIter = 5L, isample = 100L, calcTables = FALSE, covCrossLegs = legs)
+    }
+    .two <- suppressMessages(suppressWarnings(.nlmixr(.impCovOdeModel, theo_sd, "impmap", .ctl(2L))))
+    .four <- suppressMessages(suppressWarnings(.nlmixr(.impCovOdeModel, theo_sd, "impmap", .ctl(4L))))
+    expect_identical(.four$env$impCovEvals, 1L + 2L * 7L + 4L * 21L)
+    expect_identical(.two$env$impCovEvals, 1L + 2L * 7L + 4L * 15L + 2L * 6L)
+    # the same Hessian to the stencils' O(h^2) error
+    expect_equal(.two$cov, .four$cov, tolerance = 1e-3)
   })
 
   test_that("the imp covariance runs at the covariance probe tolerances (issue 1140)", {

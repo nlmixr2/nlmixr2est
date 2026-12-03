@@ -17,6 +17,7 @@
 .impmapIsControlNames <- c(
   "isample",
   "covNewtonWarn",
+  "covCrossLegs",
   "nIter",
   "mapIter",
   "gamma",
@@ -527,6 +528,9 @@
 #'   `"analytic"`, `"r,s"`, `"r"`, `"s"` instead compute the FOCEI covariance
 #'   post-fit at the converged estimates (see [foceiControl()]); `""` skips the
 #'   covariance step.
+#' @param covCrossLegs Points the `covMethod = "imp"` finite-difference
+#'   Hessian takes for each theta-theta cross term: `2` (default; the (+,+) and
+#'   (-,-) corners with the diagonal legs) or `4` (all four corners).
 #' @param qr When `TRUE`, draw quasi-random (Sobol low-discrepancy) importance
 #'   samples instead of pseudo-random Gaussian samples (QRPEM, Leary &
 #'   Dunlavey PAGE 2012); the E-step integrals converge at O(1/N) instead of
@@ -636,6 +640,7 @@ impmapControl <- function(
   impSeed = 42L,
   covMethod = c("imp", "analytic", "r,s", "r", "s", "sa", ""),
   covNewtonWarn = 1,
+  covCrossLegs = 2L,
   qr = FALSE,
   qrShift = TRUE,
   qrRefresh = TRUE,
@@ -795,6 +800,8 @@ impmapControl <- function(
   .control$sirSample <- .sirSample
   .control$combSens <- combSens
   .control$covNewtonWarn <- .covNewtonWarnArg(covNewtonWarn)
+  checkmate::assertChoice(as.integer(covCrossLegs), c(2L, 4L), .var.name = "covCrossLegs")
+  .control$covCrossLegs <- as.integer(covCrossLegs)
   class(.control) <- "impmapControl"
   .control
 }

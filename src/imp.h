@@ -49,6 +49,7 @@ bool impAutoEnabled();    // AUTO=1 equivalent: per-subject df / isample / iacce
 bool impAutoNonNormal();  // model not transformably normal (tutorial's "categorical" trigger)
 bool impAutoNonmemSparse(); // apply the tutorial's nobs<neta df trigger unconditionally
 int  impAutoDfPatience();   // non-improving iterations tolerated before withdrawing df
+int  impCovCrossLegs();     // points per theta-theta cross term of the cov Hessian (2 or 4)
 bool impGammaIndividual();// TRUE for gammaMethod="individual" (per-subject NONMEM gamma_i)
 bool impGammaRuleTarget();// TRUE for gammaRule="target" (two-sided xi -> iaccept)
 double impIscaleMin();    // lower bound for the adapted gamma
