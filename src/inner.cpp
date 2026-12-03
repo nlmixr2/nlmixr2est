@@ -19821,6 +19821,24 @@ static int outerIndNobs(rx_solving_options_ind *ind) {
   return nobs;
 }
 
+// theta + eta into this subject's par_ptr (shared positional layout)
+static void outerInstallPars(rx_solving_options_ind *ind, const std::vector<double> &thVals,
+                             const arma::mat &ebes, int id, int neta) {
+  const int nth = min2((int)op_focei.ntheta, (int)thVals.size());
+  for (int t = 0; t < nth; ++t) setIndParPtr(ind, op_focei.thetaTrans[t], thVals[(size_t)t]);
+  for (int j = 0; j < neta; ++j) setIndParPtr(ind, op_focei.etaTrans[j], ebes(id, j));
+}
+
+// Solve subject id, loosening its tolerance and retrying on a failed solve.
+static void outerSolveRetry(int slot, rx_solving_options *op, rx_solving_options_ind *ind, int id,
+                            int _rxId) {
+  FoceiOuterRetryHooks _ohk;
+  int &_perN = (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
+    op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
+  odeSwapSolveRetry(op, ind, _perN, [&]{ odeSwapSolveInd(slot, _rxId); },
+                    foceiOuterRetryOpts(), _ohk);
+}
+
 // Loosen subject id's tolerance and re-solve until `read` gives finite values, on the
 // same ladder and per-subject counter as a failed solve (rung 2b of outerSolveFill).
 template <typename Read>
@@ -19901,11 +19919,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     int _rxId = getRxId(id);
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, _rxId);
     VaeOuterE& E = Es[subject >= 0 ? 0 : (size_t)id];
-    // theta + eta into this subject's par_ptr (shared positional layout)
-    for (int t = 0; t < (int)op_focei.ntheta && t < (int)thVals.size(); ++t)
-      setIndParPtr(ind, op_focei.thetaTrans[t], thVals[(size_t)t]);
-    for (int j = 0; j < neta; ++j)
-      setIndParPtr(ind, op_focei.etaTrans[j], ebes(id, j));
+    outerInstallPars(ind, thVals, ebes, id, neta);
     // the pool is sized for THIS model; the inner MAP's neqOverride must not apply
     OdeSwapScope neqGuard(slot, ind, op);
     // Two things have to hold before this subject is solved, and BOTH are needed:
@@ -19926,13 +19940,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // looser tolerance still yields an analytic gradient, which is expected to
     // beat an FD approximation.  Per-subject relaxation (odeRelaxInd) is what
     // makes this safe inside the parallel loop.
-    {
-      FoceiOuterRetryHooks _ohk;
-      int &_perN = (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
-        op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
-      odeSwapSolveRetry(op, ind, _perN, [&]{ odeSwapSolveInd(slot, _rxId); },
-                        foceiOuterRetryOpts(), _ohk);
-    }
+    outerSolveRetry(slot, op, ind, id, _rxId);
     double *solve0 = getIndSolve(ind);
     // Count the observations BEFORE the bad-solve exit.  A flagged subject still needs
     // its row slot: the stacking allocates rows for it, leaves them zero, skips filling
@@ -19990,8 +19998,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // Parsed once per fill, ABOVE the parallel region: a function-local static latched
     // the env var on the FIRST fill of the session, so any healthy fit earlier in the
     // script silently disarmed the hook.
-    for (size_t q = 0; q < _failIds.size(); ++q)
-      if (_failIds[q] == id) { E.ok = false; break; }
+    if (std::find(_failIds.begin(), _failIds.end(), id) != _failIds.end()) E.ok = false;
   }
   if (doParallel) { _innerParallel.store(0, std::memory_order_release); sortIds(rx, 0); }
   // Counted HERE, at the pooled solve itself, not at the R-facing wrapper.  It used to
