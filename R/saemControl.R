@@ -58,9 +58,11 @@
 #' @param plateauMinFrac Fraction of the \code{nEm} iterations that always run
 #'   before a plateau can stop the EM phase.
 #'
-#' @param nmc Number of Markov Chains. By default this is 3.  When
-#'     you increase the number of chains the numerical integration by
-#'     MC method will be more accurate at the cost of more
+#' @param nmc Number of Markov Chains.  The default \code{"auto"} uses 3
+#'     chains for 25 subjects or fewer (or when residual parameters are
+#'     sampled through temporary etas), 1 for 50 subjects or more whose
+#'     median number of observations is 6 or more, and 2 otherwise.  More
+#'     chains make the MC integration more accurate at the cost of more
 #'     computation.  In Monolix this is equivalent to \code{L}.
 #'
 #' @param nu This is a vector of 3 integers. They represent the
@@ -359,7 +361,7 @@
 #'     closed-form responsibility) instead of parallel per-component
 #'     chains, so no post-hoc blending is needed. Not compute-matched to
 #'     `"parallel"` at equal `nmc` -- set `nmc` to roughly `nMix` times
-#'     its default for a fair comparison. Uses a model-aware stratified
+#'     the `"parallel"` chain count for a fair comparison. Uses a model-aware stratified
 #'     initialization for split-ETA components that reliably achieves
 #'     full theta/fixed-effect separation. Split-ETA BSV recovery is
 #'     improved (two numerical bugs fixed: an `IGamma2_phi1` blowup that
@@ -533,7 +535,7 @@ saemControl <- function(
   plateauMinFrac = 0.5,
   stopFile = NULL,
   maxTime = NULL,
-  nmc = 3,
+  nmc = "auto",
   nu = c(2, 2, 2),
   nu1B = 0L,
   nb1B = 10L,
@@ -637,7 +639,6 @@ saemControl <- function(
       nBurnMin <- .xtra$mcmc$nBurnMin
       nBurn <- "auto"
     }
-    checkmate::assertIntegerish(.xtra$mcmc$nmc, len = 1, lower = 1, any.missing = FALSE, .var.name = "mcmc$nmc")
     nmc <- .xtra$mcmc$nmc
     checkmate::assertIntegerish(.xtra$mcmc$nu, len = 3, lower = 1, any.missing = FALSE, .var.name = "mcmc$nu")
     ## ASSIGNED, not only validated.  saem rebuilds its control from a plain
@@ -667,7 +668,9 @@ saemControl <- function(
   checkmate::assertNumber(plateauMinFrac, lower = 0, upper = 1)
   checkmate::assertString(stopFile, min.chars = 1, null.ok = TRUE)
   checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
-  checkmate::assertIntegerish(nmc, any.missing = FALSE, len = 1, lower = 1)
+  if (!identical(nmc, "auto")) {
+    checkmate::assertIntegerish(nmc, any.missing = FALSE, len = 1, lower = 1)
+  }
   checkmate::assertIntegerish(nu, any.missing = FALSE, len = 3, lower = 1)
   checkmate::assertIntegerish(nu1B, any.missing = FALSE, len = 1, lower = 0)
   checkmate::assertIntegerish(nb1B, any.missing = FALSE, len = 1, lower = 2)
@@ -1019,4 +1022,28 @@ rxUiDeparse.saemControl <- function(object, var) {
     .ret[[3]]$genRxControl <- TRUE
   }
   .ret
+}
+
+#' Number of SAEM chains for a data set
+#'
+#' @param nmc `saemControl(nmc=)`: a count, or `"auto"`
+#' @param nObs observations of each subject
+#' @param residMcmc `TRUE` when the chains also sample residual parameters
+#'   (saem's temporary etas)
+#' @return integer number of chains; `"auto"` gives 3 for 25 subjects or fewer
+#'   or with `residMcmc`, 1 for 50 or more subjects with a median of 6
+#'   observations or more, else 2
+#' @noRd
+.saemNmc <- function(nmc, nObs, residMcmc = FALSE) {
+  if (!identical(nmc, "auto")) {
+    return(as.integer(nmc))
+  }
+  .n <- length(nObs)
+  if (.n <= 25L || residMcmc) {
+    return(3L)
+  }
+  if (.n >= 50L && stats::median(nObs) >= 6) {
+    return(1L)
+  }
+  2L
 }

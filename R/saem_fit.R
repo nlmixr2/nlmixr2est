@@ -454,7 +454,7 @@
     }
   }
   nb_measures <- table(id)
-  nmc <- mcmc$nmc
+  nmc <- .saemNmc(mcmc$nmc, as.vector(nb_measures), residMcmc = length(pseudoI1) > 0L)
   mlen <- max(nb_measures)
   io <- t(sapply(nb_measures, function(x) rep(1:0, c(x, mlen - x))))
   indio <- grep(1, t(io)) - 1

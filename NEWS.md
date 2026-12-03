@@ -2,6 +2,16 @@
 
 ## Changed defaults
 
+- `saemControl(nmc = "auto")` is the new default: 3 chains for 25 subjects
+  or fewer, 1 chain for 50 subjects or more with a median of 6 or more
+  observations, and 2 otherwise.  A study of 50 or more richly sampled
+  subjects fits in about a third of the time.  Over 100 simulated
+  replicates per design, one chain matched three in bias, RMSE and SE
+  coverage with 6 or 10 observations per subject.  It biased the residual
+  and random-effect variances with 3 observations per subject, even for 120
+  subjects, where two chains matched three.  `nmc = 3` restores the old
+  default (#1607).
+
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
   approximation NONMEM uses for `METHOD=COND LAPLACE INTERACTION` (Wang 2007,
   J Pharmacokinet Pharmacodyn 34:575, Eq. 15): the inner Hessian and the
