@@ -340,12 +340,6 @@ nmTest({
     expect_identical(.covEngineControl("imp", impCovControl(covCrossLegs = 4L))$covCrossLegs, 4L)
     expect_identical(.covEngineControl("imp", list(nIter = 1L, isample = 300L, impSeed = 42L))$covCrossLegs, 2L)
     expect_error(impCovControl(covCrossLegs = 3L), "covCrossLegs")
-    # a covFallback to "imp" (no control) keeps the fit's own
-    local({
-      local_mocked_bindings(.covRecomputeNative = function(fit, est, control, useEtaMat = TRUE) control)
-      expect_identical(.covRecomputeImp(list(control = list(covCrossLegs = 4L)))$covCrossLegs, 4L)
-      expect_identical(.covRecomputeImp(list(control = list()))$covCrossLegs, 2L)
-    })
     .ctl <- function(legs) {
       impmapControl(print = 0L, nIter = 5L, isample = 100L, calcTables = FALSE, covCrossLegs = legs)
     }

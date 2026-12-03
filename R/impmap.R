@@ -540,7 +540,8 @@
 #'   covariance step.
 #' @param covCrossLegs Points the `covMethod = "imp"` finite-difference
 #'   Hessian takes for each theta-theta cross term: `2` (default; the (+,+) and
-#'   (-,-) corners with the diagonal legs) or `4` (all four corners).
+#'   (-,-) corners with the diagonal legs) or `4` (all four corners).  A
+#'   `covFallback` to `"imp"` uses the [impCovControl()] defaults instead.
 #' @param qr When `TRUE`, draw quasi-random (Sobol low-discrepancy) importance
 #'   samples instead of pseudo-random Gaussian samples (QRPEM, Leary &
 #'   Dunlavey PAGE 2012); the E-step integrals converge at O(1/N) instead of

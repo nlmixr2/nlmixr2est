@@ -220,6 +220,10 @@ nmTest({
     expect_length(.ctl, 3L)
     expect_identical(.fit$covMethod, "imp")
     expect_false("imp" %in% names(.fit$env$covList))
+    # another stencil is another key: recomputed, with the stencil asked for
+    suppressMessages(setCov(.fit, "imp", control = impCovControl(isample = 20, covCrossLegs = 4L)))
+    expect_length(.ctl, 4L)
+    expect_identical(.ctl[[4]]$covCrossLegs, 4L)
   })
 
   test_that("a method without a control ignores one and keeps its cache", {
