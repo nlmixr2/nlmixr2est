@@ -89,6 +89,8 @@
 #' SEs agree.  Both shapes are cached, so `setCov()` swaps between them without
 #' reassembling.
 #' @param .ret focei fit environment
+#' @return invisibly `TRUE` when it replaced a repaired ("r+", "|r|") native covariance,
+#'   whose parameter-table SEs then need refreshing from the installed one
 #' @noRd
 .foceiInstallAnalyticCov <- function(.ret) {
   # only covMethod="r" installs the analytic R^-1; "r,s"/"s" keep the native
@@ -113,18 +115,18 @@
   if (!.g$ok) {
     # what stays is the native step's inverse of this information's theta block, an
     # R-matrix covariance whose R came from the analytic assembly -- not an FD one
-    if (identical(.covFdType(.ret$covMethod), "r")) {
-      .ret$covMethod <- paste0(.ret$covMethod, " (analytic)")
-    }
+    .ret$covMethod <- paste0(.ret$covMethod, " (analytic)")
     .covRejectWarn(.ret, .label, .g$reason)
     return(invisible())
   }
+  # the native SEs are this matrix's unless R was repaired first
+  .repaired <- !identical(.covBaseName(.ret$covMethod), "r")
   .covInstall(.ret, if (.full) .covF else .covT, .label, stash = FALSE, refresh = "none")
   # both shapes are in hand; cache the one not installed so setCov() can swap to it
   .covCacheAdd(.ret, "analytic", .covT)
   .covCacheAdd(.ret, .covFullName("analytic"), .covF)
   .covCacheDrop(.ret, .ret$covMethod)
-  invisible()
+  invisible(.repaired)
 }
 
 .foceiAnalyticErrWarn <- function(site) {

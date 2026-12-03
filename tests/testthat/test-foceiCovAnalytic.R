@@ -47,9 +47,14 @@ test_that("a rejected analytic covariance names the theta block the native step 
   .e <- .anEnv(.anPd, "s")
   expect_no_warning(.foceiInstallAnalyticCov(.e))
   expect_identical(.e$covMethod, "s")
-  .e <- .anEnv(.anPd, "failed")
-  expect_no_warning(.foceiInstallAnalyticCov(.e))
-  expect_identical(.e$covMethod, "failed")
+  for (.m in c("failed", "|s|", "r,s")) {
+    .e <- .anEnv(.anPd, .m)
+    .cov0 <- .e$cov
+    expect_no_warning(.foceiInstallAnalyticCov(.e))
+    expect_identical(.e$covMethod, .m)
+    expect_identical(.e$cov, .cov0)
+    expect_false(exists("covList", envir = .e, inherits = FALSE))
+  }
 })
 
 test_that("a positive-definite analytic covariance installs one shape and caches the other", {
@@ -61,6 +66,14 @@ test_that("a positive-definite analytic covariance installs one shape and caches
   expect_equal(.e$covList$analytic, .anPd[1:2, 1:2])
   .ev <- eigen(.anPd, symmetric = TRUE, only.values = TRUE)$values
   expect_equal(.e$objDf[["Condition#(Cov)"]], max(.ev) / min(.ev))
+  expect_false(.foceiInstallAnalyticCov(.anEnv(.anPd)))
+  # over a repaired native R the parameter-table SEs were the repaired R's: the caller refreshes them
+  for (.m in c("r+", "|r|")) {
+    .e <- .anEnv(.anPd, .m)
+    expect_true(.foceiInstallAnalyticCov(.e), label = .m)
+    expect_identical(.e$covMethod, "analytic (full)")
+    expect_equal(.e$cov, .anPd)
+  }
   .e <- .anEnv(.anPd, covFull = FALSE)
   .foceiInstallAnalyticCov(.e)
   expect_identical(.e$covMethod, "analytic")

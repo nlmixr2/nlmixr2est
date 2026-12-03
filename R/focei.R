@@ -7106,7 +7106,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     if (is.environment(.ret) && !is.null(.control) && is.null(get0("control", envir = .ret, inherits = FALSE))) {
       assign("control", .control, envir = .ret)
     }
-    .foceiInstallAnalyticCov(.ret)
+    .anRepaired <- .foceiInstallAnalyticCov(.ret)
     # before the full shapes replace covR/covS/covRS
     .foceiCacheThetaCov(.ret, .control)
     # Installing the FD-full covariance replaces $cov with a matrix spanning
@@ -7120,7 +7120,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # rotate the mixture block before .updateParFixed() derives SEs from it
     .mixInstallProbScaleCov(.ret)
     .updateParFixed(.ret)
-    if (isTRUE(.fdFullInstalled)) {
+    # an analytic covariance that replaced a repaired R: the native SEs were the repaired R's
+    if (isTRUE(.fdFullInstalled) || isTRUE(.anRepaired)) {
       .updateParFixedRefreshSeFromCov(.ret, .ret$cov)
     }
     if (!exists("table", .ret)) {
