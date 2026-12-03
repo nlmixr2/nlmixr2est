@@ -3248,12 +3248,16 @@ double likInner0(double *eta, int id) {
     resetOpBadSolve(op);
 
     if (densityOnly) {
-      // the density alone: the pred model, with the inner solve's retry
+      // the density alone: the pred model.  The retry loosens only this subject
+      // (the global factor races in the parallel E-step), and the subject's own
+      // factor is put back so the loosening does not outlive this solve.
       neqGuard.reset(new OdeSwapScope(odeSlotPred, ind, op));
       FoceiRetryHooks _hk;
+      const double _tol0 = getIndTolFactor(ind);
       j = odeSwapSolveRetry(op, ind, fInd->stickyRecalcN2,
                             [&]{ odeSwapSolveInd(odeSlotPred, _rxId); },
-                            foceiRetryOpts(odeRelaxGlobal), _hk);
+                            foceiRetryOpts(odeRelaxInd), _hk);
+      setIndTolFactor(ind, _tol0);
       predSolve = true;
       _likDensityOnlyN.fetch_add(1, std::memory_order_relaxed);
     } else if (fInd->doFD == 0) {
@@ -3528,29 +3532,26 @@ double likInner0(double *eta, int id) {
           if (predSolve) {
             lhsWalkNewind(ind, j);
             odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
-            // Normalize the predNoLhs layout into the inner offset layout so the
-            // shared reads below use op_focei.predOffset uniformly.
-            double _pf = lhs[op_focei.predNoLhsOffset];
-            double _pr = lhs[op_focei.predNoLhsOffset + 1];
-            lhs[op_focei.predOffset] = _pf;
-            lhs[op_focei.predOffset + op_focei.neta + 1] = _pr;
           }
           else {
             lhsWalkNewind(ind, j);
             odeLhs(rxInner, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
           }
         } else if (getIndEvid(ind, kk) == 0) {
+          // f and R: the pred model's lhs is only as wide as that model (or the
+          // pool), so read them in place instead of copying them into the inner
+          // model's layout, which can lie past the end of the buffer
+          double rowF, rowR;
           if (predSolve) {
             lhsWalkNewind(ind, j);
             odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
-            // Normalize the predNoLhs layout into the inner offset layout.
-            double _pf = lhs[op_focei.predNoLhsOffset];
-            double _pr = lhs[op_focei.predNoLhsOffset + 1];
-            lhs[op_focei.predOffset] = _pf;
-            lhs[op_focei.predOffset + op_focei.neta + 1] = _pr;
+            rowF = lhs[op_focei.predNoLhsOffset];
+            rowR = lhs[op_focei.predNoLhsOffset + 1];
           } else {
             lhsWalkNewind(ind, j);
             odeLhs(rxInner, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
+            rowF = lhs[op_focei.predOffset];
+            rowR = lhs[op_focei.predOffset + op_focei.neta + 1];
           }
           // Read the endpoint's distribution/transform AFTER calc_lhs: rx_yj_ (and
           // rx_lambda_/rx_hi_/rx_low_) are model assignments, so ind->yj describes THIS
@@ -3562,7 +3563,7 @@ double likInner0(double *eta, int id) {
           _splitYj(&yj, &dist,  &yj0);
           if (dist != rxDistributionNorm) anyNonNormal = 1;
 
-          f = lhs[op_focei.predOffset]; // TBS is performed in the rxode2 rx_pred_ statement. This allows derivatives of TBS to be propagated
+          f = rowF; // TBS is performed in the rxode2 rx_pred_ statement. This allows derivatives of TBS to be propagated
           dv = tbs(dv0);
           if (ISNA(f) || std::isnan(f) || std::isinf(f)) {
             return likInner0Fail(fInd);
@@ -3621,12 +3622,12 @@ double likInner0(double *eta, int id) {
           tbsJac = tbsL(dv0);
           fInd->tbsLik+=tbsJac;
           // fInd->err(k, 0) = lhs[0] - getIndDv(ind, k); // pred-dv
-          if (ISNA(lhs[op_focei.predOffset + op_focei.neta + 1])){
+          if (ISNA(rowR)){
             return likInner0Fail(fInd);
           }
           bool rFloored = false;
           if (dist == rxDistributionNorm) {
-            r = lhs[op_focei.predOffset + op_focei.neta + 1];
+            r = rowR;
             // "nonmem" FOCE: use the eta=0 population R (FOCEI and "foce+" keep
             // the live inner rx_r_ evaluated at the current eta)
             if (op_focei.interaction == 0 && op_focei.neta > 0 && op_focei.fo == 0 &&
