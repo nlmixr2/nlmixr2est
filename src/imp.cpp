@@ -1163,6 +1163,17 @@ static void impEStep(int nsub, int neta, const arma::ivec& isampleVec,
   // theta-sensitivity model.  Without a harvest the pred-only model is enough.
   int likMode = !harvestSens ? impLikPred :
     (impCombSensEnabled() ? impLikFull : impLikThetaSens);
+  // the theta-sensitivity model's event sensitivities, outside the parallel loop
+  std::unique_ptr<OdeSwapEsBatch> tsEvents;
+  if (likMode == impLikThetaSens) {
+    tsEvents.reset(new OdeSwapEsBatch(odeSlotThetaSens));
+    if (!tsEvents->armed() && !odeSwapEsSlotLive(odeSlotThetaSens)) {
+      // its events are not bound: no harvest, and the M-step re-solves
+      tsEvents.reset();
+      likMode = impLikPred;
+      harvestSens = false;
+    }
+  }
   ImpECtx c{neta, nExp, iter, isampleVec, gammaVec, props, negHalfLogDetOmega,
             impIsIts(), harvestSens, likMode, seed0, qrPinSeed, P, qr, O, outS, outZk,
             outSens};
@@ -1172,14 +1183,10 @@ static void impEStep(int nsub, int neta, const arma::ivec& isampleVec,
   // its components concurrently would race on that solve buffer -- keeping them on
   // one thread avoids the race while preserving nsub-way parallelism.  For Nm == 1
   // this is the same nsub-iteration loop as before (bit-identical, same seeds).
-  {
-    // the theta-sensitivity model's event sensitivities, outside the parallel loop
-    std::unique_ptr<OdeSwapEsBatch> tsEvents;
-    if (likMode == impLikThetaSens) tsEvents.reset(new OdeSwapEsBatch(odeSlotThetaSens));
-    nmForEachSubject(rx, nsub, cores, doPar, [&](int i) {
-      for (int j = 0; j < Nm; ++j) impEStepSubject(c, i + j * nsub);
-    });
-  }
+  nmForEachSubject(rx, nsub, cores, doPar, [&](int i) {
+    for (int j = 0; j < Nm; ++j) impEStepSubject(c, i + j * nsub);
+  });
+  tsEvents.reset();
 
   ImpEDest D{condMean, condVar, Li, Neff, Xi, aMat};
   impEStepCombine(O, nsub, Nm, neta, outZk, D);

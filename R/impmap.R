@@ -56,7 +56,9 @@
   # combined eta+theta sensitivity build (#958): an
   # impmap-internal request for the fused inner model;
   # not a foceiControl() argument either.
-  "combSens"
+  "combSens",
+  # whether the theta-sensitivity model scores the inner density (#1704)
+  "impThetaSensDensity"
 )
 
 # Validate proposal / mixture arguments.  Every test is on the VALUE rather
@@ -1223,6 +1225,8 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
   # -- so there is no longer a reason to keep this off by default.
   .control$combSens <- isTRUE(.control$combSens) &&
     length(.control$impThetaSensIdx) > 0L
+  # whether the E-step may weight from the separate theta-sensitivity model (#1704)
+  .control$impThetaSensDensity <- .impmapThetaSensDensityOk(ui)
   # 0-based eta indices whose Omega diagonal is FIXED; the EM Omega update
   # restores their rows/columns to the starting value so fix()ed variances hold.
   .etaOrd <- .etaRows[order(.etaRows$neta1), ]

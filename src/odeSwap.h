@@ -133,6 +133,9 @@ private:
   OdeSwapEsBatch(const OdeSwapEsBatch &);
   OdeSwapEsBatch &operator=(const OdeSwapEsBatch &);
 };
+// Whether this slot's event-sensitivity shape is the live one (an OdeSwapEsBatch
+// for a slot already live does not arm, but its solves are still bound).
+bool odeSwapEsSlotLive(int slot);
 // Does this slot carry event sensitivities at all?  (false for rxPred.)
 bool odeSwapHasEs(int slot);
 

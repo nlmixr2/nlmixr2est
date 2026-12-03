@@ -1214,6 +1214,7 @@ struct focei_options {
   bool thetaSensLoad = false; // foceiLikLoad(thetaSens=TRUE) (#939): wire the
                               // theta-sensitivity model for an external caller
                               // without being an imp/advi estimation
+  bool impThetaSensDensity = false; // #1704: thetaSens scores the inner density
   bool combSens = false; // #958: the INNER model carries the theta-sensitivity
                          // columns too (appended after the FOCEi block), so the
                          // theta gradient reads the inner solve -- no separate
@@ -3213,7 +3214,9 @@ static inline bool likDensityBaseOk() {
 // Whether the E-step can take its weights and its theta-sensitivity harvest from one
 // solve of the separate theta-sensitivity model (not loaded under combSens).
 bool impThetaSensDensityOk() {
-  return likDensityBaseOk() && !op_focei.combSens &&
+  // FOCE "nonmem" solves the inner model for its eta=0 R inside the E-step
+  return likDensityBaseOk() && !op_focei.combSens && op_focei.impThetaSensDensity &&
+    !(op_focei.interaction == 0 && op_focei.foceType == 0) &&
     op_focei.impThetaSensIdx.size() > 0 && odeSwapLoaded(odeSlotThetaSens) &&
     rxThetaSens.calc_lhs != NULL && op_focei.thetaSensPredOffset >= 0 &&
     op_focei.thetaSensROffset >= 0 && op_focei.thetaSensNlhs > 0 &&
@@ -10738,6 +10741,8 @@ NumericVector foceiSetup_(const RObject &obj,
   // #958 combined build: same process-global hygiene as thetaSensLoad
   op_focei.combSens = foceiO.containsElementNamed("combSens") &&
     as<bool>(foceiO["combSens"]);
+  op_focei.impThetaSensDensity = foceiO.containsElementNamed("impThetaSensDensity") &&
+    as<bool>(foceiO["impThetaSensDensity"]);
   // fresh problem: never inherit a previous fit's omega-tail memo or its
   // fast chol(Omega^-1) map (the _rxInv env is new)
   foceiOmegaTailMemoClear();
