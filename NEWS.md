@@ -44,6 +44,13 @@
   the EM phase, the covariance and everything after.  This cut the burn-in
   time of a 120-subject ODE model by about a third; `burnRtol = NULL`
   restores the previous behavior (#1608).
+
+- `impmapControl(combSens=)` (and so `impControl()`) now defaults to `NULL`:
+  a model whose endpoints are all untransformed Gaussians uses the separate
+  theta-sensitivity model, which the E-step solves once per sample without
+  the eta sensitivities (#1704); other models keep the combined build
+  (`combSens = TRUE`, the previous default).
+
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
   approximation NONMEM uses for `METHOD=COND LAPLACE INTERACTION` (Wang 2007,
   J Pharmacokinet Pharmacodyn 34:575, Eq. 15): the inner Hessian and the
