@@ -4223,18 +4223,25 @@ static void hessEigNote(int id, const mat &H) {
   _hessLamMax[id] = ev.max();
 }
 
-// Warn once, naming the subjects whose -H_i is indefinite or near singular.
-// Mixture fits keep one slot per subject and component; slot % nsub is the subject.
-static void hessSingWarn(Environment &e) {
-  const int nsub = (int)getRxNsub(rx);
-  std::vector<int> bad; // 0 = fine, 1 = near singular, 2 = indefinite
-  if (nsub > 0) bad.assign(nsub, 0);
-  for (size_t i = 0; nsub > 0 && i < _hessLamMin.size(); ++i) {
+// Per subject: 0 = fine, 1 = near singular, 2 = indefinite.
+// Mixture fits keep one slot per subject and component; getRxId maps a slot to its subject.
+static std::vector<int> hessSingClassify(int nsub) {
+  std::vector<int> bad;
+  if (nsub <= 0) return bad;
+  bad.assign(nsub, 0);
+  for (size_t i = 0; i < _hessLamMin.size(); ++i) {
     double lo = _hessLamMin[i], hi = _hessLamMax[i];
     if (ISNAN(lo) || !(lo <= 0.0 || lo < kHessSingTol * hi)) continue;
     int &b = bad[getRxId((int)i)];
     b = std::max(b, lo <= 0.0 ? 2 : 1);
   }
+  return bad;
+}
+
+// Warn once, naming the subjects whose -H_i is indefinite or near singular.
+static void hessSingWarn(Environment &e) {
+  const int nsub = (int)getRxNsub(rx);
+  std::vector<int> bad = hessSingClassify(nsub);
   _hessLamMin.clear(); _hessLamMax.clear();
   CharacterVector lvl;
   if (e.exists("idLvl")) lvl = as<CharacterVector>(e["idLvl"]);
