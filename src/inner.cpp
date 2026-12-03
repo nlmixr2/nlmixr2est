@@ -21934,6 +21934,17 @@ static int adjFoceLeanCb0(int cSub, int pass, int nPrev, const double *grad, con
   }
   return adjTakeGrad(*L.out, X, cSub, nPrev, grad);
 }
+// set 0, nu_c: an x-adjoint through (f, R) (their partials wrt S_eta vanish)
+static void adjLeanNuSeed(const AdjLeanSub &S, const arma::vec &rf, const arma::vec &rR, int nobs,
+                          int nBase, int nPo, double *cover, double *outSeed) {
+  for (int o = 0; o < nobs; ++o) {
+    const double sf = rf[o], sR = S.rawR[o] < foceiRFloor ? 0.0 : rR[o];
+    for (int j = 0; j < nBase; ++j)
+      cover[(size_t)o * nBase + j] = sf * S.cvy(o, j) + sR * S.cvy(o, (size_t)nBase + j);
+    outSeed[(size_t)o * nPo] = sf;
+    if (nPo > 1) outSeed[(size_t)o * nPo + 1] = sR;
+  }
+}
 static int adjLeanCb0(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                       const double *pairOut, int nobs, int nBase, int np, double *cover,
                       double *outSeed, int *pairSet, const AdjLeanCtx &L) {
@@ -21967,14 +21978,7 @@ static int adjLeanCb0(int cSub, int pass, int nPrev, const double *grad, const d
     if (!adjLeanRead(cSub, nobs, nBase, np, L, true, B)) return -1;
     foceiLeanSeedsFR_(E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, E.R, ehat, *X.Oi, neta,
                       gradInnerScore, nullptr, nullptr, rf, rR, ca, caR, cA, cAR);
-    // set 0, nu_c: an x-adjoint through (f, R) (their partials wrt S_eta vanish)
-    for (int o = 0; o < nobs; ++o) {
-      const double sf = rf[o], sR = S.rawR[o] < foceiRFloor ? 0.0 : rR[o];
-      for (int j = 0; j < nBase; ++j)
-        cover[(size_t)o * nBase + j] = sf * S.cvy(o, j) + sR * S.cvy(o, (size_t)nBase + j);
-      outSeed[(size_t)o * nPo] = sf;
-      if (nPo > 1) outSeed[(size_t)o * nPo + 1] = sR;
-    }
+    adjLeanNuSeed(S, rf, rR, nobs, nBase, nPo, cover, outSeed);
     // set 1, sweep A: up = its eta quadratures + explicit term
     S.up.zeros(neta);
     fill(cover + (size_t)nobs * nBase, S.up.memptr(), nAdj, nAdj + neta);
