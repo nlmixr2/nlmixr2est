@@ -155,8 +155,14 @@ nmTest({
     }
     # tight ODE tolerances: at liblsoda's defaults the two ini() orders can take different
     # step / method-switch paths (objectives ~1e-5 apart since rxode2#2100)
-    .one <- foceiControl(print = 0L, covMethod = "", fast = TRUE, maxOuterIterations = 1L, calcTables = FALSE,
-                         rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10))
+    .one <- foceiControl(
+      print = 0L,
+      covMethod = "",
+      fast = TRUE,
+      maxOuterIterations = 1L,
+      calcTables = FALSE,
+      rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10)
+    )
     .a <- suppressMessages(suppressWarnings(nlmixr2(addFirst, d, "focei", .one)))
     .p <- suppressMessages(suppressWarnings(nlmixr2(propFirst, d, "focei", .one)))
     expect_equal(.p$theta[names(.a$theta)], .a$theta, tolerance = 1e-10)

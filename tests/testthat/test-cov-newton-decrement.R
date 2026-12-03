@@ -257,7 +257,8 @@ nmTest({
     }
     .d <- nlmixr2data::theo_sd
     # tight ODE tolerances: at liblsoda's defaults PNLS can stop on solver noise (step halving)
-    .nlme <- suppressMessages(nlmixr2(one.cmt, .d, "nlme", nlmeControl(rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10))))
+    .nlmeCtl <- nlmeControl(rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10))
+    .nlme <- suppressMessages(nlmixr2(one.cmt, .d, "nlme", .nlmeCtl))
     expect_lt(.nlme$covNewtonDecrement, 1)
     # the imp family's foceiControl carries the field into the nested FOCEi pass
     .imp <- suppressMessages(nlmixr2(one.cmt, .d, "imp", impControl(print = 0)))

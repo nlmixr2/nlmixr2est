@@ -32,8 +32,14 @@ nmTest({
         "focei",
         # dop853: the basins (and whether the first trust solve stops in the spurious one)
         # do not hinge on liblsoda's default-tolerance step / method-switch path
-        foceiControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L,
-                     rxControl = rxode2::rxControl(method = "dop853"), ...)
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          maxOuterIterations = 0L,
+          rxControl = rxode2::rxControl(method = "dop853"),
+          ...
+        )
       )))
     }
     .plain <- .fit()
