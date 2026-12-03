@@ -467,6 +467,34 @@ static void foceiAgqLeanW(const arma::mat& qx, const arma::vec& pk, const arma::
   W = 0.5 * (W + W.t());
 }
 
+// l(eta) at (f, R) = (fs, Rs)[off..] (the AGQ kernel's node loop), node score into g when given
+static double foceiAgqLeanLl(const arma::ivec& censv, const arma::vec& limv, const arma::vec& yv,
+                             const arma::mat& aN, const arma::mat& aRN, const arma::mat& Oi,
+                             int nobs, int neta, const arma::vec &fs, const arma::vec &Rs, int off,
+                             const arma::vec &eta, vec *g) {
+  const bool hasCens = (int)censv.n_elem == nobs;
+  double sl = 0.0;
+  for (int o = 0; o < nobs; o++) {
+    double Rk = Rs[off + o], rk = yv[o] - fs[off + o], lo = -0.5 * (std::log(Rk) + rk * rk / Rk);
+    double limit = limv.n_elem == (unsigned)nobs ? limv[o] : R_NegInf;
+    sl += hasCens ? doCensNormal1(censv[o], yv[o], limit, lo, fs[off + o], Rk) : lo;
+    if (g == nullptr) continue;
+    double rfk, rRk;
+    foceiAgqNodeScore(hasCens ? censv[o] : 0, yv[o], limit, fs[off + o], Rk, rfk, rRk);
+    for (int l = 0; l < neta; l++) (*g)[l] += rfk * aN(off + o, l) + rRk * aRN(off + o, l);
+  }
+  return sl - 0.5 * as_scalar(eta.t() * Oi * eta);
+}
+// Normalized node weights pk from the log node values; false when not finite
+static bool foceiAgqLeanPk(const arma::vec& lognode, arma::vec& pk) {
+  if (!lognode.is_finite()) return false;
+  pk = exp(lognode - lognode.max());
+  double sp = accu(pk);
+  if (!(sp > 0.0) || !std::isfinite(sp)) return false;
+  pk /= sp;
+  return true;
+}
+
 bool foceiAgqLeanPre_(const arma::mat& a,const arma::mat& aR,
                       const arma::ivec& censv, const arma::vec& limv, int censOpt,
                       const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
@@ -480,20 +508,8 @@ bool foceiAgqLeanPre_(const arma::mat& a,const arma::mat& aR,
   const mat &Ht = b.Ht;
   mat Hti, H0, Ginv;
   if (!inv(Hti, Ht) || !chol(H0, Ht) || !inv(Ginv, trimatu(H0))) return false;
-  const bool hasCens = (int)censv.n_elem == nobs;
-  // l(eta) at (f, R) = (fs, Rs)[off..] (the kernel's node loop), node score into g when given
   auto ll = [&](const arma::vec &fs, const arma::vec &Rs, int off, const arma::vec &eta, vec *g) {
-    double sl = 0.0;
-    for (int o = 0; o < nobs; o++) {
-      double Rk = Rs[off + o], rk = yv[o] - fs[off + o], lo = -0.5 * (std::log(Rk) + rk * rk / Rk);
-      double limit = limv.n_elem == (unsigned)nobs ? limv[o] : R_NegInf;
-      sl += hasCens ? doCensNormal1(censv[o], yv[o], limit, lo, fs[off + o], Rk) : lo;
-      if (g == nullptr) continue;
-      double rfk, rRk;
-      foceiAgqNodeScore(hasCens ? censv[o] : 0, yv[o], limit, fs[off + o], Rk, rfk, rRk);
-      for (int l = 0; l < neta; l++) (*g)[l] += rfk * aN(off + o, l) + rRk * aRN(off + o, l);
-    }
-    return sl - 0.5 * as_scalar(eta.t() * Oi * eta);
+    return foceiAgqLeanLl(censv, limv, yv, aN, aRN, Oi, nobs, neta, fs, Rs, off, eta, g);
   };
   double l0 = ll(fv, Rv, 0, ehat, nullptr);
   vec lognode(nn);
@@ -510,11 +526,7 @@ bool foceiAgqLeanPre_(const arma::mat& a,const arma::mat& aR,
     gPhi.col(k) = g;
     etaN.col(k) = etaCur;
   }
-  if (!lognode.is_finite()) return false;
-  pk = exp(lognode - lognode.max());
-  double sp = accu(pk);
-  if (!(sp > 0.0) || !std::isfinite(sp)) return false;
-  pk /= sp;
+  if (!foceiAgqLeanPk(lognode, pk)) return false;
   gbar = gPhi * pk;
   foceiAgqLeanW(qx, pk, gPhi, Hti, Ginv, neta, W);
   return W.is_finite() && gbar.is_finite();
