@@ -229,7 +229,94 @@ nmTest({
       })
     }
     f <- suppressMessages(ehc())
-    expect_error(f$foceiModel, NA)
+    # `SINE > 0` has no exact switch time: the smoothed step (as before
+    # timeSwitch) with one warning, not an error
+    .w <- character(0)
+    withCallingHandlers(
+      expect_error(f$foceiModel, NA),
+      warning = function(w) {
+        .w <<- c(.w, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      }
+    )
+    if (.rxSHasTimeSwitch()) {
+      expect_length(.w, 1L)
+      expect_match(.w, "'SINE > 0'.*approximate")
+    }
+  })
+
+  test_that("a switch with no exact switch time fits with the smoothed step", {
+    skip_on_cran()
+    skip_if(rxode2::rxFromSE("sin((a-b)/c)") == "sin()", "installed rxode2 predates the rxFromSE compound-argument fix")
+    # `SINE > 0` reads time through sin(): its eta.mtime1 sensitivity keeps the
+    # smoothed step, so the fit is the one before timeSwitch, with a warning
+    ehc <- function() {
+      ini({
+        tKa <- log(1.15)
+        tCl <- log(0.135)
+        tV <- log(8)
+        tKemp <- log(3)
+        tmtime1 <- log(2)
+        tperiod <- 6
+        add.err <- c(0, 0.01)
+        prop.err <- c(0, 0.2)
+        eta.Ka ~ 0.1
+        eta.mtime1 ~ 0.1
+      })
+      model({
+        Ka <- exp(tKa + eta.Ka)
+        Cl <- exp(tCl)
+        V <- exp(tV)
+        Kemp <- exp(tKemp)
+        mtime1 <- exp(tmtime1 + eta.mtime1)
+        period <- tperiod
+        SINE <- sin(2 * 3.14 * (time - mtime1) / period)
+        EHC <- ifelse(SINE > 0, SINE, 0)
+        d/dt(depot) = -Ka * depot + Kemp * GB * EHC
+        d/dt(center) = Ka * depot - Cl / V * center
+        d/dt(GB) = -Kemp * GB * EHC
+        Cp <- center / V
+        Cp ~ add(add.err) + prop(prop.err)
+      })
+    }
+    .sim <- rxode2::rxode2({
+      Ka <- exp(log(1.15) + eKa)
+      mtime1 <- exp(log(2) + emt)
+      SINE <- sin(2 * 3.14 * (time - mtime1) / 6)
+      EHC <- ifelse(SINE > 0, SINE, 0)
+      d/dt(depot) = -Ka * depot + 3 * GB * EHC
+      d/dt(center) = Ka * depot - 0.135 / 8 * center
+      d/dt(GB) = -3 * GB * EHC
+      Cp <- center / 8
+    })
+    .obs <- c(0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24)
+    .d <- do.call(
+      rbind,
+      lapply(1:6, function(i) {
+        .ev <- rxode2::et(amt = 100, cmt = "depot") |>
+          rxode2::et(amt = 50, cmt = "GB") |>
+          rxode2::et(.obs)
+        .p <- c(eKa = 0.2 * sin(i), emt = 0.25 * cos(1.7 * i))
+        .s <- rxode2::rxSolve(.sim, .p, .ev, returnType = "data.frame")
+        data.frame(
+          ID = i,
+          TIME = c(0, 0, .obs),
+          EVID = c(1, 1, rep(0, length(.obs))),
+          AMT = c(100, 50, rep(0, length(.obs))),
+          CMT = c("depot", "GB", rep("center", length(.obs))),
+          DV = c(NA, NA, .s$Cp * (1 + 0.1 * sin(seq_along(.obs) * i)))
+        )
+      })
+    )
+    .f <- .nlmixr(ehc, .d, est = "focei", control = list(print = 0))
+    expect_true(is.finite(.f$objf))
+    if (.rxSHasTimeSwitch()) {
+      expect_true(any(grepl("'SINE > 0'.*approximate", .f$runInfo)))
+      # the objective is the one fit without timeSwitch, on this platform
+      local_mocked_bindings(.rxSHasTimeSwitch = function() FALSE)
+      .f0 <- .nlmixr(ehc, .d, est = "focei", control = list(print = 0))
+      expect_equal(.f$objf, .f0$objf, tolerance = 1e-4)
+    }
   })
 
   test_that("a failed inner evaluation is neither a gradient nor a cached value", {
