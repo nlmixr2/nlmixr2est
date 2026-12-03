@@ -20025,6 +20025,12 @@ static bool outerRescueRead(int slot, int id, int _rxId, rxSolveF *fns, rx_solvi
   return true;
 }
 
+static void outerSolveFillSubject(int slot, rxSolveF *fns, const std::vector<double> &thVals,
+                                  const arma::mat &ebes, const OuterCols &C,
+                                  rx_solving_options *op, int neta, VaeOuterE &E, int id,
+                                  const std::vector<char> *pre,
+                                  const std::vector<int> &_failIds, bool doParallel);
+
 // Unpack the augmented model's lhs column map and solve every subject in the shared
 // pool, filling Es.  Split out of vaeOuterSolve_ so the gradient assembly can consume
 // these structures in C++ without a round trip through R (Phase 8E) -- the ndir^2
@@ -20068,10 +20074,28 @@ static void outerSolveFill(int slot, rxSolveF *fns,
   for (int i = 0; i < (subject < 0 ? nsub : 1); ++i) {
     int id = subject >= 0 ? subject : (nmOrdId(rx, i, nsub) - 1);
     if (only != nullptr && !(*only)[(size_t)id]) continue;   // not read: no solve, no recording
+    outerSolveFillSubject(slot, fns, thVals, ebes, C, op, neta,
+                          Es[subject >= 0 ? 0 : (size_t)id], id, pre, _failIds, doParallel);
+  }
+  if (doParallel) { _innerParallel.store(0, std::memory_order_release); sortIds(rx, 0); }
+  // Counted HERE, at the pooled solve itself, not at the R-facing wrapper.  It used to
+  // be incremented in vaeOuterSolve_, which meant it counted only solves that went out
+  // through R -- so once the all-C++ gradient became the normal path the counter tracked
+  // the R FALLBACK rather than the pooled route, and the tests asserting "the pooled
+  // solve really ran" were satisfied by exactly the thing they existed to rule out.
+  odeSwapNotePooledSolve(doParallel ? cores : 1);
+}
+
+// One subject of outerSolveFill: solve it in the pool and read the solve back into E
+static void outerSolveFillSubject(int slot, rxSolveF *fns, const std::vector<double> &thVals,
+                                  const arma::mat &ebes, const OuterCols &C,
+                                  rx_solving_options *op, int neta, VaeOuterE &E, int id,
+                                  const std::vector<char> *pre,
+                                  const std::vector<int> &_failIds, bool doParallel) {
+  {
     OuterSolveThreadId _tid(doParallel);
     int _rxId = getRxId(id);
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, _rxId);
-    VaeOuterE& E = Es[subject >= 0 ? 0 : (size_t)id];
     outerSetPars(ind, thVals, ebes, id, neta);
     // the pool is sized for THIS model; the inner MAP's neqOverride must not apply
     OdeSwapScope neqGuard(slot, ind, op);
@@ -20110,7 +20134,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // this statement order.
     const int nobs = outerIndNobs(ind);
     E.nobs = nobs;
-    if (getOpNeq(op) > 0 && ISNA(solve0[0])) { E.ok = false; continue; }
+    if (getOpNeq(op) > 0 && ISNA(solve0[0])) { E.ok = false; return; }
     // the adjoint seed callback already read this subject's solve back (#1496)
     const bool prefilled = pre != nullptr && (*pre)[(size_t)id];
     // Allocated unconditionally, including for an order-1 model whose map carries no
@@ -20158,13 +20182,6 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // script silently disarmed the hook.
     if (std::find(_failIds.begin(), _failIds.end(), id) != _failIds.end()) E.ok = false;
   }
-  if (doParallel) { _innerParallel.store(0, std::memory_order_release); sortIds(rx, 0); }
-  // Counted HERE, at the pooled solve itself, not at the R-facing wrapper.  It used to
-  // be incremented in vaeOuterSolve_, which meant it counted only solves that went out
-  // through R -- so once the all-C++ gradient became the normal path the counter tracked
-  // the R FALLBACK rather than the pooled route, and the tests asserting "the pooled
-  // solve really ran" were satisfied by exactly the thing they existed to rule out.
-  odeSwapNotePooledSolve(doParallel ? cores : 1);
 }
 
 //[[Rcpp::export]]
