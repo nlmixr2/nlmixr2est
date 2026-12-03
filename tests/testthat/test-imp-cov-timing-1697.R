@@ -20,16 +20,12 @@ nmTest({
     }
     .fit <- function(est, ...) {
       .ctl <- if (est == "imp") impControl else impmapControl
-      .wall <- proc.time()[["elapsed"]]
-      .f <- .nlmixr(
+      .nlmixr(
         one.cmt,
         nlmixr2data::theo_sd,
         est = est,
         control = .ctl(print = 0L, nIter = 5L, isample = 100L, calcTables = FALSE, ...)
       )
-      # the stages may not add up to more than the fit took (no double count)
-      expect_lte(sum(unlist(.f$time)), proc.time()[["elapsed"]] - .wall + 0.05)
-      .f
     }
     for (.est in c("imp", "impmap")) {
       .f <- .fit(.est)
@@ -37,9 +33,13 @@ nmTest({
       # the kernel timed its covariance, and it was booked as covariance
       expect_gt(.f$env$impCovTime, 0)
       expect_gte(.f$time$covariance, .f$env$impCovTime)
-      expect_gte(.f$time$optimize, 0)
+      # five iterations take far less than the covariance, so optimize stays
+      # below it only when the covariance was taken out of it (no double count)
+      expect_gt(.f$time$optimize, 0)
+      expect_lt(.f$time$optimize, .f$env$impCovTime)
       .f0 <- .fit(.est, covMethod = "")
       expect_false(exists("impCovTime", envir = .f0$env, inherits = FALSE))
+      expect_lt(.f0$time$covariance, .f$env$impCovTime)
     }
   })
 })
