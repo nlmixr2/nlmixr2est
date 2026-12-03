@@ -20760,6 +20760,24 @@ static bool etaPolishShapeOk(const VaeOuterE &E, int neta, bool lean) {
   return lean || ((int)E.A.n_slices >= neta && (int)E.AR.n_slices >= neta);
 }
 
+// Add the observations' terms to S and H (second: the A / AR second-order blocks)
+static void etaPolishAccum(const VaeOuterE &E, int neta, const arma::vec &rf, const arma::vec &rR,
+                           const arma::vec &rff, const arma::vec &rfR, const arma::vec &rRR,
+                           bool second, arma::vec &S, arma::mat &H) {
+  const int nobs = E.nobs;
+  for (int l = 0; l < neta; ++l) {
+    for (int o = 0; o < nobs; ++o) S[l] += rf[o] * E.a(o, l) + rR[o] * E.aR(o, l);
+    for (int m = 0; m < neta; ++m) {
+      double h = 0.0;
+      for (int o = 0; o < nobs; ++o)
+        h += rff[o] * E.a(o, l) * E.a(o, m) + rfR[o] * (E.a(o, l) * E.aR(o, m) + E.aR(o, l) * E.a(o, m)) +
+          rRR[o] * E.aR(o, l) * E.aR(o, m) +
+          (second ? rf[o] * E.A(o, l, m) + rR[o] * E.AR(o, l, m) : 0.0);
+      H(l, m) += h;
+    }
+  }
+}
+
 // Inner score and exact eta Hessian of subject i at its solve E
 // (lean: no A / AR blocks, the nu_c term C = sum (rf A + rR AR) comes instead)
 static bool etaPolishScore(const FoceiGradPooledSetup &G, const arma::mat &Oi, int i,
@@ -20767,7 +20785,6 @@ static bool etaPolishScore(const FoceiGradPooledSetup &G, const arma::mat &Oi, i
                            bool hasCens, bool hasLimit, arma::vec &S, arma::mat &H,
                            const arma::mat *C = nullptr) {
   if (!E.ok || E.nobs <= 0 || (int)E.a.n_cols < neta) return false;
-  const int nobs = E.nobs;
   S = Oi * eta;
   H = Oi;
   if (isLL) return etaPolishScoreLL(E, neta, S, H);
@@ -20777,17 +20794,7 @@ static bool etaPolishScore(const FoceiGradPooledSetup &G, const arma::mat &Oi, i
   obsFromInd(ind, E, G.hasT, hasCens, hasLimit, yt, cens, limt);
   arma::vec rf, rR, rff, rfR, rRR;
   etaPolishRho(E, yt, cens, limt, hasCens || hasLimit, rf, rR, rff, rfR, rRR);
-  for (int l = 0; l < neta; ++l) {
-    for (int o = 0; o < nobs; ++o) S[l] += rf[o] * E.a(o, l) + rR[o] * E.aR(o, l);
-    for (int m = 0; m < neta; ++m) {
-      double h = 0.0;
-      for (int o = 0; o < nobs; ++o)
-        h += rff[o] * E.a(o, l) * E.a(o, m) + rfR[o] * (E.a(o, l) * E.aR(o, m) + E.aR(o, l) * E.a(o, m)) +
-          rRR[o] * E.aR(o, l) * E.aR(o, m) +
-          (C != nullptr ? 0.0 : rf[o] * E.A(o, l, m) + rR[o] * E.AR(o, l, m));
-      H(l, m) += h;
-    }
-  }
+  etaPolishAccum(E, neta, rf, rR, rff, rfR, rRR, C == nullptr, S, H);
   if (C != nullptr) H += *C;
   return S.is_finite() && H.is_finite();
 }
@@ -22395,6 +22402,24 @@ static int adjLeanCb(int cSub, int pass, int nPrev, const double *grad, const do
                       pairSet, L);
   });
 }
+// Checks and sizes the lean seeded solve's outputs; 0, or the decline site
+static int adjLeanSolveInit(const FoceiGradPooledSetup &G, int nsub, int neta,
+                            std::vector<double> &adjOut, std::vector<double> &adjExpl,
+                            std::vector<int> &adjOk, std::vector<AdjLeanSub> &S,
+                            const FoceLeanCtx *foce, const std::vector<char> *&only) {
+  if (nmAdjSeedKSet == NULL || nmAdjPairSet == NULL || G.adjVjpFn == nullptr || nmAdjVjpSet == NULL)
+    return 128;
+  const int nAdj = (int)G.adjSlot.size(), nBase = G.adjNbase;
+  if ((int)G.adjPairTan.size() != neta * nBase) return 129;
+  adjOut.assign((size_t)nsub * nAdj, 0.0);
+  adjExpl.assign((size_t)nsub * nAdj, 0.0);
+  adjOk.assign((size_t)nsub, 0);
+  S.assign((size_t)nsub, AdjLeanSub());
+  // the Newtons' nu_c solves: a subject that has stopped iterating is not read, so it is not solved (seeded solves record)
+  if (foce != nullptr && foce->mode == 0) only = foce->active;
+  if (only != nullptr) for (int i = 0; i < nsub; ++i) if (!(*only)[(size_t)i]) adjOk[(size_t)i] = 1;
+  return 0;
+}
 // The lean seeded solve: adjOut / adjExpl (nsub x nAdj), plus per
 // subject C and up for the kernel.  0, or the decline site.
 static int adjSeededSolveLean(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
@@ -22404,18 +22429,9 @@ static int adjSeededSolveLean(const FoceiGradPooledSetup &G, const std::vector<d
                               std::vector<int> &adjOk, std::vector<AdjLeanSub> &S,
                               const FoceLeanCtx *foce = nullptr, bool nuOnly = false,
                               const std::vector<char> *only = nullptr) {
-  if (nmAdjSeedKSet == NULL || nmAdjPairSet == NULL || G.adjVjpFn == nullptr || nmAdjVjpSet == NULL)
-    return 128;
-  const int nAdj = (int)G.adjSlot.size(), nBase = G.adjNbase;
-  if ((int)G.adjPairTan.size() != neta * nBase) return 129;
-  adjOut.assign((size_t)nsub * nAdj, 0.0);
-  adjExpl.assign((size_t)nsub * nAdj, 0.0);
-  adjOk.assign((size_t)nsub, 0);
-  S.assign((size_t)nsub, AdjLeanSub());
+  const int dec = adjLeanSolveInit(G, nsub, neta, adjOut, adjExpl, adjOk, S, foce, only);
+  if (dec != 0) return dec;
   std::vector<char> adjPre((size_t)nsub, 0);
-  // the Newtons' nu_c solves: a subject that has stopped iterating is not read, so it is not solved (seeded solves record)
-  if (foce != nullptr && foce->mode == 0) only = foce->active;
-  if (only != nullptr) for (int i = 0; i < nsub; ++i) if (!(*only)[(size_t)i]) adjOk[(size_t)i] = 1;
   AdjLeanCtx L{AdjSeedCtx{&G, &ebes, &Oi, op, odeSlotOuter, &rxVaeOuter, &adjExpl, &Es, &adjPre,
                           &adjOk}, &S, &adjOut, foce, nuOnly};
   {
