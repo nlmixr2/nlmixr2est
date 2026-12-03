@@ -61,4 +61,64 @@ nmTest({
     # FOCEi (Wang Eq. 16) is a different objective under proportional error
     expect_gt(abs(fitF$objf - wang15), 0.01)
   })
+
+  test_that("est='laplace' ll() analytic gradient matches central differences per column", {
+    skip_on_cran()
+    # add + prop ll(): the residual thetas' third derivatives of the inner Hessian are
+    # large, which a 2-point difference of dH/dtheta turns into a gradient bias
+    set.seed(42)
+    tt <- c(0.5, 1, 2, 4, 8, 12)
+    d <- do.call(
+      rbind,
+      lapply(1:12, function(i) {
+        a <- 10 * exp(rnorm(1, 0, sqrt(0.1)))
+        k <- 0.3 * exp(rnorm(1, 0, sqrt(0.1)))
+        f <- a * exp(-k * tt)
+        data.frame(ID = i, TIME = tt, DV = f + sqrt(0.05^2 + (0.05 * f)^2) * rnorm(length(tt)))
+      })
+    )
+    model <- function() {
+      ini({
+        ta <- log(9)
+        tk <- log(0.25)
+        add.sd <- 0.05
+        prop.sd <- 0.05
+        eta.a ~ 0.1
+        eta.k ~ 0.1
+      })
+      model({
+        a <- exp(ta + eta.a)
+        k <- exp(tk + eta.k)
+        f <- a * exp(-k * time)
+        llsd <- sqrt(add.sd^2 + (prop.sd * f)^2)
+        ll(err) ~ -0.5 * log(2 * pi) - log(llsd) - 0.5 * ((DV - f) / llsd)^2
+      })
+    }
+    .th <- rxode2::rxCores()
+    on.exit(rxode2::setRxThreads(.th), add = TRUE)
+    rxode2::setRxThreads(1L)
+    fit <- suppressMessages(.nlmixr(model, d, "laplace", laplaceControl(
+      print = 0L, calcTables = FALSE, covMethod = "", fast = TRUE, sigdig = 10L,
+      maxOuterIterations = 0L
+    )))
+    og <- nlmixr2ObjGrad(fit)
+    expect_gt(attr(og, "nAnalyticGradDirect"), 0L)
+    th <- fit$theta
+    .obj <- function(t) nlmixr2ObjGrad(fit, theta = t)$objective
+    # Richardson-extrapolated central difference of the objective
+    fd <- vapply(names(th), function(n) {
+      .d <- function(h) {
+        tp <- th
+        tm <- th
+        tp[n] <- th[[n]] + h
+        tm[n] <- th[[n]] - h
+        (.obj(tp) - .obj(tm)) / (2 * h)
+      }
+      h <- 1e-3 * max(abs(th[[n]]), 0.1)
+      (4 * .d(h / 2) - .d(h)) / 3
+    }, numeric(1))
+    for (n in names(th)) {
+      expect_equal(og$gradient[[n]], fd[[n]], tolerance = 2e-6, label = n)
+    }
+  })
 })

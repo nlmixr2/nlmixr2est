@@ -467,6 +467,17 @@
 
 ## Bug fixes
 
+- The analytic (`fast = TRUE`) outer gradient of an `ll()` endpoint (also
+  `est = "laplace"`) took the derivative of the inner Hessian by a 2-point
+  central difference (step `1e-4`).  For a theta that moves by value and
+  scales the residual, such as `prop.sd = 0.05`, the truncation error of
+  that difference biased the theta's gradient column by about 2e-5
+  relative, above the noise of a central difference of the objective.  Such
+  thetas now take the 4-point central difference (also at `+/- 2e-4`, error
+  of order `h^4`); mu-referenced thetas and omegas keep 2 points.  A
+  gradient costs two more solves per non-mu-referenced theta (13-24% on the
+  tested models).
+
 - `focei` and related methods stop with an error when the ODE solve fails
   for every subject at the initial estimates (for example a fixed-step
   explicit method on a stiff model).  The fit returned the failed-solve
