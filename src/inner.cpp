@@ -20923,7 +20923,8 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
       // A theta that moves by value can have a large 3rd derivative of H (a residual scale
       // such as prop.sd: H ~ theta^-2), which biases its 2-point difference by O(hFD^2);
       // it takes the 4-point difference (also +/- 2 hFD, O(hFD^4)).  Eta-only directions
-      // keep 2 points.
+      // keep 2 points, as does a theta within 4 hFD of 0 (the outer node must not cross it).
+      if (kk >= 0 && std::fabs(thVals[(size_t)kk]) < 4.0 * hFD) kk = -1;
       if (kk >= 0) {
         std::vector<double> th2p = thVals, th2m = thVals;
         th2p[(size_t)kk] += 2.0 * hFD; th2m[(size_t)kk] -= 2.0 * hFD;
