@@ -19885,6 +19885,10 @@ static bool outerRescueNonFinite(int slot, rx_solving_options *op, rx_solving_op
 // FOCE eta=0 solve is the same with a zero `ebes`; the AGQ node solve is
 // (odeSlotOuterNode, &rxOuterNode, G.colsNode).  2nd-order blocks are allocated and read
 // only when the map has those columns, so an order-1 model costs neither.
+static void outerSolveFillSub(int slot, rxSolveF *fns, const std::vector<double> &thVals,
+                              const arma::mat &ebes, const OuterCols &C, rx_solving_options *op,
+                              int neta, int id, VaeOuterE &E, const std::vector<char> *pre,
+                              const std::vector<int> &failIds);
 static void outerSolveFill(int slot, rxSolveF *fns,
                            const std::vector<double> &thVals, const arma::mat &ebes,
                            const OuterCols &C,
@@ -19916,9 +19920,26 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     int id = subject >= 0 ? subject : (nmOrdId(rx, i, nsub) - 1);
     if (idle != nullptr && (*idle)[(size_t)id]) continue;   // its result is not read: no solve, no recording
     OuterSolveThreadId _tid(doParallel);
+    outerSolveFillSub(slot, fns, thVals, ebes, C, op, neta, id, Es[subject >= 0 ? 0 : (size_t)id],
+                      pre, _failIds);
+  }
+  if (doParallel) { _innerParallel.store(0, std::memory_order_release); sortIds(rx, 0); }
+  // Counted HERE, at the pooled solve itself, not at the R-facing wrapper.  It used to
+  // be incremented in vaeOuterSolve_, which meant it counted only solves that went out
+  // through R -- so once the all-C++ gradient became the normal path the counter tracked
+  // the R FALLBACK rather than the pooled route, and the tests asserting "the pooled
+  // solve really ran" were satisfied by exactly the thing they existed to rule out.
+  odeSwapNotePooledSolve(doParallel ? cores : 1);
+}
+
+// One subject of outerSolveFill: install its parameters, solve (with retries) and read into E.
+static void outerSolveFillSub(int slot, rxSolveF *fns, const std::vector<double> &thVals,
+                              const arma::mat &ebes, const OuterCols &C, rx_solving_options *op,
+                              int neta, int id, VaeOuterE &E, const std::vector<char> *pre,
+                              const std::vector<int> &failIds) {
+  {
     int _rxId = getRxId(id);
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, _rxId);
-    VaeOuterE& E = Es[subject >= 0 ? 0 : (size_t)id];
     outerInstallPars(ind, thVals, ebes, id, neta);
     // the pool is sized for THIS model; the inner MAP's neqOverride must not apply
     OdeSwapScope neqGuard(slot, ind, op);
@@ -19952,7 +19973,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // this statement order.
     const int nobs = outerIndNobs(ind);
     E.nobs = nobs;
-    if (getOpNeq(op) > 0 && ISNA(solve0[0])) { E.ok = false; continue; }
+    if (getOpNeq(op) > 0 && ISNA(solve0[0])) { E.ok = false; return; }
     // the adjoint seed callback already read this subject's solve back (#1496)
     const bool prefilled = pre != nullptr && (*pre)[(size_t)id];
     // Allocated unconditionally, including for an order-1 model whose map carries no
@@ -19998,15 +20019,8 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // Parsed once per fill, ABOVE the parallel region: a function-local static latched
     // the env var on the FIRST fill of the session, so any healthy fit earlier in the
     // script silently disarmed the hook.
-    if (std::find(_failIds.begin(), _failIds.end(), id) != _failIds.end()) E.ok = false;
+    if (std::find(failIds.begin(), failIds.end(), id) != failIds.end()) E.ok = false;
   }
-  if (doParallel) { _innerParallel.store(0, std::memory_order_release); sortIds(rx, 0); }
-  // Counted HERE, at the pooled solve itself, not at the R-facing wrapper.  It used to
-  // be incremented in vaeOuterSolve_, which meant it counted only solves that went out
-  // through R -- so once the all-C++ gradient became the normal path the counter tracked
-  // the R FALLBACK rather than the pooled route, and the tests asserting "the pooled
-  // solve really ran" were satisfied by exactly the thing they existed to rule out.
-  odeSwapNotePooledSolve(doParallel ? cores : 1);
 }
 
 //[[Rcpp::export]]
