@@ -153,15 +153,15 @@ nmTest({
               d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center
               cp <- center / v; cp ~ add(add.sd) + prop(prop.sd) })
     }
-    # tight ODE tolerances: at liblsoda's defaults the two ini() orders can take different
-    # step / method-switch paths (objectives ~1e-5 apart since rxode2#2100)
+    # tight ODE tolerances (sensitivities too): at liblsoda's defaults the two ini() orders
+    # can take different step / method-switch paths
     .one <- foceiControl(
       print = 0L,
       covMethod = "",
       fast = TRUE,
       maxOuterIterations = 1L,
       calcTables = FALSE,
-      rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10)
+      rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
     )
     .a <- suppressMessages(suppressWarnings(nlmixr2(addFirst, d, "focei", .one)))
     .p <- suppressMessages(suppressWarnings(nlmixr2(propFirst, d, "focei", .one)))
