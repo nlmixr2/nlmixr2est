@@ -17290,6 +17290,12 @@ Environment foceiFitCpp_(Environment e){
     }
   }
   e["optimTime"] = foceiElapsedSeconds(wallT0);
+  // impOuter() runs the covMethod="imp" covariance; book it as covariance (#1697)
+  double impCovTime = 0.0;
+  if (op_focei.isImpmap && e.exists("impCovTime")) {
+    impCovTime = as<double>(e["impCovTime"]);
+    e["optimTime"] = std::max(0.0, as<double>(e["optimTime"]) - impCovTime);
+  }
   // by parameter again; a parameter the optimizer does not move has none
   NumericVector scaleSave(op_focei.ntheta+op_focei.omegan, NA_REAL);
   for (unsigned int k = op_focei.npars; k--;){
@@ -17413,7 +17419,7 @@ Environment foceiFitCpp_(Environment e){
   gillRetC.attr("levels") = gillLvl;
   gillRetC.attr("class") = "factor";
   e["gillRetC"] = gillRetC;
-  e["covTime"] = foceiElapsedSeconds(wallT0);
+  e["covTime"] = foceiElapsedSeconds(wallT0) + impCovTime;
   List timeDf = List::create(_["setup"]=as<double>(e["setupTime"]),
                              _["optimize"]=as<double>(e["optimTime"]),
                              _["covariance"]=as<double>(e["covTime"]));

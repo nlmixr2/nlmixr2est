@@ -563,6 +563,10 @@
 
 ### Covariance
 
+- `est = "imp"` and `est = "impmap"` with `covMethod = "imp"` now report the
+  covariance's time under `fit$time$covariance`; it was counted as `optimize`
+  time, leaving `covariance` at 0 s (#1697).
+
 - `covType = "analytic"` now declines to the finite-difference covariance
   when a likelihood penalty is active, so the covariance includes the
   penalty's curvature instead of describing the unpenalised likelihood
