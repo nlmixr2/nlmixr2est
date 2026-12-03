@@ -276,6 +276,7 @@ struct npagCtl {
   bool residFreeze = true;    // freeze the ODE during resid opt (safe: err params only)
   std::vector<int> muExpandEtaIdx;   // 0-based eta indices of mu-expanded (injected) etas
   std::vector<int> muExpandThetaIdx; // paired 0-based theta (fullTheta) indices
+  std::vector<int> keepMeanEtaIdx;   // 0-based etas whose mean stays in the eta
 };
 
 // Support covariance installed into op_focei, masked by the model's Omega
@@ -576,6 +577,10 @@ void npagOuter(Environment e) {
     IntegerVector mt = control["npMuExpandThetaIdx"];
     ctl.muExpandThetaIdx.assign(mt.begin(), mt.end());
   }
+  if (control.containsElementNamed("npKeepMeanEtaIdx")) {
+    IntegerVector km = control["npKeepMeanEtaIdx"];
+    ctl.keepMeanEtaIdx.assign(km.begin(), km.end());
+  }
   if (control.containsElementNamed("npResidOptLower")) {
     NumericVector rl = control["npResidOptLower"];
     ctl.residOptLower.assign(rl.begin(), rl.end());
@@ -684,7 +689,8 @@ void npagOuter(Environment e) {
   arma::mat finalSupport = r.theta;   // collapsed in-place for mu-expanded etas
   arma::mat Omega = npFinalizeFit(e, finalSupport, r.lambda, postEta, r.objf, omModel,
                                   r.gamma, residScaleIdx,
-                                  ctl.muExpandEtaIdx, ctl.muExpandThetaIdx);
+                                  ctl.muExpandEtaIdx, ctl.muExpandThetaIdx,
+                                  ctl.keepMeanEtaIdx);
   impIterPrintGet(e);          // closing rule + stash e$parHistData
   e["npagDF"] = npagDF;        // global-optimality certificate
   // nonparametric outputs (support-point distribution + trace)
@@ -707,10 +713,17 @@ arma::mat npFinalizeFit(Environment e, arma::mat& support,
                         double objf, const arma::mat& omModel,
                         double gamma, const std::vector<int>& residScaleIdx,
                         const std::vector<int>& injEtaIdx,
-                        const std::vector<int>& injThetaIdx) {
+                        const std::vector<int>& injThetaIdx,
+                        const std::vector<int>& keepMeanEtaIdx) {
   int nsub = impNsub();
   int neta = impNeta();
   arma::rowvec meanEta = weights.t() * support;               // 1 x neta
+  // an eta whose theta cannot absorb its mean (the theta also moves another line)
+  // keeps its location: Omega is taken about zero and the etas are not recentered
+  for (size_t x = 0; x < keepMeanEtaIdx.size(); ++x) {
+    int j = keepMeanEtaIdx[x];
+    if (j >= 0 && j < neta) meanEta[j] = 0.0;
+  }
   // mu-expanded (injected) etas -> recover the parameter as a FIXED effect: fold
   // the injected eta's support-weighted mean into its paired theta, then collapse
   // that eta's random effect (zero its support column + per-subject eta, so it

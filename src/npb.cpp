@@ -420,9 +420,15 @@ void npbOuter(Environment e) {
   // npb does not optimize the assay-error multiplier, so there is no gamma to
   // fold into the residual thetas (gamma = 1 makes the fold a no-op).
   // npb does not mu-expand (guarded in R), so no injected etas to collapse.
+  std::vector<int> keepMeanEtaIdx;
+  if (control.containsElementNamed("npKeepMeanEtaIdx")) {
+    IntegerVector km = control["npKeepMeanEtaIdx"];
+    keepMeanEtaIdx.assign(km.begin(), km.end());
+  }
   arma::mat Omega = npFinalizeFit(e, support, weights, postEta, objf, omModel,
                                   1.0, std::vector<int>(),
-                                  std::vector<int>(), std::vector<int>());
+                                  std::vector<int>(), std::vector<int>(),
+                                  keepMeanEtaIdx);
   impIterPrintGet(e);          // closing rule + stash e$parHistData
 
   e["npbSupport"] = wrap(support);          // pooled posterior support (E[F])

@@ -100,7 +100,8 @@ arma::mat npFinalizeFit(Rcpp::Environment e, arma::mat& support,
                         double objf, const arma::mat& omModel,
                         double gamma, const std::vector<int>& residScaleIdx,
                         const std::vector<int>& injEtaIdx,
-                        const std::vector<int>& injThetaIdx);
+                        const std::vector<int>& injThetaIdx,
+                        const std::vector<int>& keepMeanEtaIdx = std::vector<int>());
 
 // Residual/regressor theta optimization at the posterior-mean etas given the mixing
 // distribution (support, weights): bounded bobyqa over the fullTheta indices in idx

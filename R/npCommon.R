@@ -274,6 +274,9 @@
     !(.mr$theta %in% .sharedMu)
   .control$impMuThetaIdx <- .muThetaIdx[.keep]
   .control$impMuEtaIdx <- .muEtaIdx[.keep]
+  # their etas keep the support mean at finalization (no theta absorbs it)
+  .keepMean <- .muEtaIdx[!is.na(.muEtaIdx) & .mr$theta %in% .sharedMu]
+  .control$npKeepMeanEtaIdx <- as.integer(unique(.keepMean))
   .control$impThetaSensIdx <- integer(0) # no sensitivity model for npag/npb
   .etaOrd <- .etaRows[order(.etaRows$neta1), ]
   .control$impOmegaFixedEta <- as.integer(which(isTRUE(.etaOrd$fix) | .etaOrd$fix) - 1L)

@@ -367,8 +367,11 @@ nmTest({
       expect_false("eta.cl" %in% .cls$muCovEtas)
       expect_true("tv" %in% .cls$muPlainThetas)
       expect_true(1L %in% .impmapEstTheta(.u)$struct)
+      # nor the FOCEi theta-reset shift (eta.cl is the first eta)
+      expect_identical(.u$foceiMuRefVector[1], -1L)
     }
     expect_false(1L %in% .impmapEstTheta(.ok)$struct)
+    expect_identical(.ok$foceiMuRefVector[1], 0L)
     expect_false("tv" %in% .muRefClassify(mk(quote(q <- exp(tv))))$muPlainThetas)
   })
 })

@@ -1068,5 +1068,11 @@ nmTest({
     .n <- .fitCtl(mk(quote(q <- 2 * exp(tcl))), "npag", npagControl(print = 0L, cycles = 1L, covMethod = ""))
     expect_false(1L %in% .n$impMuThetaIdx)
     expect_true(1L %in% .n$npRegressIdx)
+    # and eta.cl keeps its support mean at finalization
+    expect_identical(.n$npKeepMeanEtaIdx, 1L)
+    expect_length(
+      .fitCtl(mk(quote(q <- 2)), "npag", npagControl(print = 0L, cycles = 1L, covMethod = ""))$npKeepMeanEtaIdx,
+      0L
+    )
   })
 })
