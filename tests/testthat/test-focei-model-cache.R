@@ -37,6 +37,8 @@ test_that('the compiled FOCEi cache key follows the outer sensitivity direction 
   original <- rxUiGet.foceiModelDigest(fast)
   expect_false(identical(with_mocked_bindings(rxUiGet.foceiModelDigest(fast), .foceiOuterDirs = ownDir), original))
   plain <- uiOf(FALSE)
-  expect_identical(with_mocked_bindings(rxUiGet.foceiModelDigest(plain), .foceiOuterDirs = ownDir),
-    rxUiGet.foceiModelDigest(plain))
+  expect_identical(
+    with_mocked_bindings(rxUiGet.foceiModelDigest(plain), .foceiOuterDirs = ownDir),
+    rxUiGet.foceiModelDigest(plain)
+  )
 })
