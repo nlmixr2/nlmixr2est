@@ -3041,7 +3041,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     return(NULL)
   }
   .neta <- .s$..maxEta
-  if (.neta < 1L || .neta > 16L) { # rxode2lincmt's RX_LINCMT_ETA_MAX
+  # 16 is rxode2lincmt's RX_LINCMT_ETA_MAX
+  if (.neta < 1L || .neta > 16L) {
     return(NULL)
   }
   .E <- .foceiEcStride(.neta)

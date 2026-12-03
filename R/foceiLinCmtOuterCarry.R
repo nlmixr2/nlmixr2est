@@ -42,7 +42,8 @@
   if (any(grepl("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = s, all.names = TRUE)))) {
     return("a modeled dose with a time-varying linCmt() parameter")
   }
-  if (length(dirs) > 16L) { # rxode2lincmt's RX_LINCMT_ETA_MAX
+  # 16 is rxode2lincmt's RX_LINCMT_ETA_MAX
+  if (length(dirs) > 16L) {
     return("more than 16 directions for the linCmt() carry")
   }
   .E <- .foceiEcStride(length(dirs))
