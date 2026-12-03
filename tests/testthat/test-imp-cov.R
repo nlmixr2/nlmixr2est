@@ -282,9 +282,12 @@ nmTest({
     # prior: an Omega-only point reuses the estimates' solve and a theta-Omega cross
     # point reuses its theta's diagonal leg.  Reuse gives the covariance recomputing
     # does, up to the order the data and prior parts are added in
-    .fit <- function(reuse) {
+    .old <- rxode2::getRxThreads()
+    withr::defer(rxode2::setRxThreads(.old))
+    .fit <- function(reuse, threads = 1L, model = .impCovOdeModel) {
       withr::local_envvar(NLMIXR2EST_COV_NO_REUSE = if (reuse) "" else "1")
-      suppressMessages(suppressWarnings(.nlmixr(.impCovOdeModel, theo_sd, "impmap", .impCovCtl("imp"))))
+      rxode2::setRxThreads(threads)
+      suppressMessages(suppressWarnings(.nlmixr(model, theo_sd, "impmap", .impCovCtl("imp"))))
     }
     .on <- .fit(TRUE)
     .off <- .fit(FALSE)
@@ -299,11 +302,30 @@ nmTest({
     expect_identical(.on$env$impCovEvals, 1L + 2L * 7L + 4L * 15L + 2L * 6L)
     expect_identical(.off$env$impCovEvals, .on$env$impCovEvals)
     # the reused data parts are written per subject in the parallel subject loop
-    .old <- rxode2::getRxThreads()
-    withr::defer(rxode2::setRxThreads(.old))
-    rxode2::setRxThreads(2L)
-    .par <- .fit(TRUE)
+    .par <- .fit(TRUE, threads = 2L)
+    expect_identical(.par$env$impCovReused, .on$env$impCovReused)
     expect_equal(.par$cov, .on$cov, tolerance = 1e-10)
+    # a correlated Omega: the reused prior is the full quadratic form
+    .blk <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl + eta.v ~ c(0.3, 0.05, 0.1)
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    .bOn <- .fit(TRUE, model = .blk)
+    .bOff <- .fit(FALSE, model = .blk)
+    expect_gt(.bOn$env$impCovReused, 0L)
+    expect_equal(.bOn$cov, .bOff$cov, tolerance = 1e-10)
   })
 
   test_that("covCrossLegs = 4 takes every theta-theta cross term from four corners", {
@@ -317,6 +339,13 @@ nmTest({
     # takes the default
     expect_identical(.covEngineControl("imp", impCovControl(covCrossLegs = 4L))$covCrossLegs, 4L)
     expect_identical(.covEngineControl("imp", list(nIter = 1L, isample = 300L, impSeed = 42L))$covCrossLegs, 2L)
+    expect_error(impCovControl(covCrossLegs = 3L), "covCrossLegs")
+    # a covFallback to "imp" (no control) keeps the fit's own
+    local({
+      local_mocked_bindings(.covRecomputeNative = function(fit, est, control, useEtaMat = TRUE) control)
+      expect_identical(.covRecomputeImp(list(control = list(covCrossLegs = 4L)))$covCrossLegs, 4L)
+      expect_identical(.covRecomputeImp(list(control = list()))$covCrossLegs, 2L)
+    })
     .ctl <- function(legs) {
       impmapControl(print = 0L, nIter = 5L, isample = 100L, calcTables = FALSE, covCrossLegs = legs)
     }
@@ -324,8 +353,12 @@ nmTest({
     .four <- suppressMessages(suppressWarnings(.nlmixr(.impCovOdeModel, theo_sd, "impmap", .ctl(4L))))
     expect_identical(.four$env$impCovEvals, 1L + 2L * 7L + 4L * 21L)
     expect_identical(.two$env$impCovEvals, 1L + 2L * 7L + 4L * 15L + 2L * 6L)
-    # the same Hessian to the stencils' O(h^2) error
-    expect_equal(.two$cov, .four$cov, tolerance = 1e-3)
+    expect_identical(.two$covMethod, "imp")
+    expect_identical(.four$covMethod, "imp")
+    # the same Hessian to the stencils' O(h^2) error, checked on the theta block the
+    # stencils differ in
+    expect_equal(.two$cov[1:4, 1:4], .four$cov[1:4, 1:4], tolerance = 1e-4)
+    expect_false(isTRUE(all.equal(.two$cov[1:4, 1:4], .four$cov[1:4, 1:4], tolerance = 1e-12)))
   })
 
   test_that("the imp covariance runs at the covariance probe tolerances (issue 1140)", {

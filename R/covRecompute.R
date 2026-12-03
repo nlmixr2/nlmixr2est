@@ -186,6 +186,11 @@
 #' @return list(cov, covMethod, extras) or NULL
 #' @noRd
 .covRecomputeImp <- function(fit, control = NULL) {
+  if (is.null(control)) {
+    # a covFallback to "imp" keeps the stencil the fit's own control asked for
+    .legs <- tryCatch(fit$control$covCrossLegs, error = function(e) NULL)
+    control <- impCovControl(covCrossLegs = if (is.null(.legs)) 2L else .legs)
+  }
   .covRecomputeNative(fit, "imp", .covEngineControl("imp", control), useEtaMat = TRUE)
 }
 
