@@ -161,7 +161,8 @@
   cross term from two new points (the (+,+) and (-,-) corners and the diagonal
   legs) instead of four.  At the stencil's step this is as accurate as the
   four-point form; standard errors move by less than 1%.
-  `impmapControl(covCrossLegs = 4)` restores the four-point form (#1696).
+  `impmapControl(covCrossLegs = 4)` (or `impCovControl(covCrossLegs = 4)` for
+  `setCov(fit, "imp")`) restores the four-point form (#1696).
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a

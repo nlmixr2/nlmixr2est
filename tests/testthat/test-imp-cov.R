@@ -311,6 +311,12 @@ nmTest({
     expect_identical(impmapControl()$covCrossLegs, 2L)
     expect_identical(do.call(impmapControl, impmapControl(covCrossLegs = 4))$covCrossLegs, 4L)
     expect_error(impmapControl(covCrossLegs = 3L), "covCrossLegs")
+    expect_error(impmapControl(covCrossLegs = 2.5), "covCrossLegs")
+    expect_error(impmapControl(covCrossLegs = NA), "covCrossLegs")
+    # setCov(fit, "imp") takes it from impCovControl(); a control saved without it
+    # takes the default
+    expect_identical(.covEngineControl("imp", impCovControl(covCrossLegs = 4L))$covCrossLegs, 4L)
+    expect_identical(.covEngineControl("imp", list(nIter = 1L, isample = 300L, impSeed = 42L))$covCrossLegs, 2L)
     .ctl <- function(legs) {
       impmapControl(print = 0L, nIter = 5L, isample = 100L, calcTables = FALSE, covCrossLegs = legs)
     }

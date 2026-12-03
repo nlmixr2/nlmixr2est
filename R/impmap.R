@@ -12,6 +12,16 @@
 # know about them.
 .impmapIdxMapNames <- c("impMuThetaIdx", "impMuEtaIdx", "impThetaSensIdx", "impOmegaFixedEta")
 
+#' Validate a control's `covCrossLegs`: 2 or 4
+#' @param x value to check
+#' @return integer
+#' @noRd
+.covCrossLegsArg <- function(x) {
+  checkmate::assertIntegerish(x, len = 1, any.missing = FALSE, .var.name = "covCrossLegs")
+  checkmate::assertChoice(as.integer(x), c(2L, 4L), .var.name = "covCrossLegs")
+  as.integer(x)
+}
+
 # Importance-sampling / EM control names -- stripped when down-converting to a
 # plain foceiControl for the MAP inner problem / output.
 .impmapIsControlNames <- c(
@@ -800,8 +810,7 @@ impmapControl <- function(
   .control$sirSample <- .sirSample
   .control$combSens <- combSens
   .control$covNewtonWarn <- .covNewtonWarnArg(covNewtonWarn)
-  checkmate::assertChoice(as.integer(covCrossLegs), c(2L, 4L), .var.name = "covCrossLegs")
-  .control$covCrossLegs <- as.integer(covCrossLegs)
+  .control$covCrossLegs <- .covCrossLegsArg(covCrossLegs)
   class(.control) <- "impmapControl"
   .control
 }
