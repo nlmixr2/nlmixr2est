@@ -138,6 +138,15 @@ test_that("a repaired full R feeds the sandwich and relabels a native \"r+\"", {
   expect_false(.ch$pd)
   expect_equal(unname(.e$cov), solve(unname(.e$.fdFullR) + diag(as.vector(.ch$E))), tolerance = 1e-8)
   expect_equal(unname(.e$covR), unname(.e$cov))
+  # a near-singular full R is repaired by the same rule whichever sign its smallest
+  # eigenvalue has, not only when it fails the plain positive-definite check
+  .p <- .ev("r+", 1e-7)
+  .n <- .ev("r+", -1e-7)
+  expect_true(.foceiInstallFdFullCov(.p))
+  expect_true(.foceiInstallFdFullCov(.n))
+  expect_identical(.p$covMethod, "r+ (full)")
+  expect_identical(.n$covMethod, "r+ (full)")
+  expect_equal(.p$cov, .n$cov, tolerance = 1e-4)
   # a requested sandwich over a native "|r|" (theta-only S unusable) names the repair
   .e <- .ev("|r|", -0.05, .S)
   .e$ui <- new.env(parent = emptyenv())

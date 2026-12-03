@@ -252,9 +252,9 @@
   } # analytic / failed / "" / boundary -> keep native
   .S <- get0(".fdFullS", envir = .ret, inherits = FALSE)
   .full <- .foceiFdFullShapes(get(".fdFullCov", envir = .ret), .S)
-  # Where the native step repaired its R ("r+" / "|r|", covAcceptRule()), repair the full
-  # R by the same rule rather than reject it on the sign of a noise-level eigenvalue
-  .rep <- if (!.full$r$ok && grepl("^(r\\+|\\|r\\|)", .covBaseName(.env))) .foceiFdFullRepair(.ret)
+  # Where the native step repaired its R ("r+" / "|r|", covAcceptRule()), apply the same
+  # rule to the full R, so a noise-level eigenvalue's sign does not decide the result
+  .rep <- if (grepl("^(r\\+|\\|r\\|)", .covBaseName(.env))) .foceiFdFullRepair(.ret)
   if (!is.null(.rep)) {
     .full <- .foceiFdFullShapes(.rep$cov, .S)
     .env <- sub("^(r\\+|\\|r\\|)", .rep$type, .env)
