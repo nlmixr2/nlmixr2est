@@ -700,6 +700,31 @@ rxSolveF *odeSwapFns(int slot) {
 // for the individual (its epoch).  The first solve of a slot in
 // an rxode2 solve enables the model for it and sizes the blocks (under a lock:
 // these solves run in parallel regions).  Returns whether a block was set.
+#ifdef RXODE2_SUBJCONST_API
+// The first solve of a slot in generation gen: enable (or disable) the model and size its
+// per-thread blocks; called under _odeScMutex
+static void odeSwapScRefresh(OdeModelReg &m, rx_solve *rx, int gen) {
+  // otherwise disabled: computes every line per call
+  m.scOwn = odeSwapScOwn(m, rx);
+  if (m.scOwn) {
+    // the solve's threads, or more if nlmixr2est runs more on this solve
+    // (impSetSolveCores, outerSolveFill)
+    int cores = rx->op->cores > 0 ? rx->op->cores : 1;
+#ifdef _OPENMP
+    if (omp_get_max_threads() > cores) cores = omp_get_max_threads();
+#endif
+    m.scEnable(gen);
+    m.scD.assign((size_t)m.scN * cores, 0.0);
+    m.scI.assign((size_t)RX_SC_IHEAD * cores, 0);
+    m.scCores = cores;
+  } else {
+    m.scEnable(-1); // registration enabled it for the current solve
+    m.scCores = 0;
+  }
+  m.scGen = gen;
+}
+#endif
+
 static bool odeSwapScAttach(int slot, rx_solve *rx, rx_solving_options_ind *ind) {
 #ifndef RXODE2_SUBJCONST_API
   (void)slot; (void)rx; (void)ind;
@@ -711,24 +736,7 @@ static bool odeSwapScAttach(int slot, rx_solve *rx, rx_solving_options_ind *ind)
   if (_odeScGen[slot].load(std::memory_order_acquire) != gen) {
     std::lock_guard<std::mutex> _lk(_odeScMutex);
     if (m.scGen != gen) {
-      // otherwise disabled: computes every line per call
-      m.scOwn = odeSwapScOwn(m, rx);
-      if (m.scOwn) {
-        // the solve's threads, or more if nlmixr2est runs more on this solve
-        // (impSetSolveCores, outerSolveFill)
-        int cores = rx->op->cores > 0 ? rx->op->cores : 1;
-#ifdef _OPENMP
-        if (omp_get_max_threads() > cores) cores = omp_get_max_threads();
-#endif
-        m.scEnable(gen);
-        m.scD.assign((size_t)m.scN * cores, 0.0);
-        m.scI.assign((size_t)RX_SC_IHEAD * cores, 0);
-        m.scCores = cores;
-      } else {
-        m.scEnable(-1); // registration enabled it for the current solve
-        m.scCores = 0;
-      }
-      m.scGen = gen;
+      odeSwapScRefresh(m, rx, gen);
       _odeScGen[slot].store(gen, std::memory_order_release);
     }
   }
