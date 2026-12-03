@@ -1249,6 +1249,7 @@ struct focei_options {
   bool impAutoNonNormal = false; // model is not transformably normal (categorical etc.)
   bool impAutoNonmemSparse = false; // apply the tutorial's nobs<neta trigger unconditionally
   int impAutoDfPatience = 2; // non-improving iterations tolerated before withdrawing an escalation
+  int impCovCrossLegs = 2;   // points per theta-theta cross term of the imp covariance Hessian
   // "global" (one shared gamma, inflate-only on the mean Kish ESS fraction) or
   // "individual" (per-subject gamma_i, two-sided on that subject's xi -- NONMEM)
   std::string impGammaMethod = "global";
@@ -10527,6 +10528,8 @@ NumericVector foceiSetup_(const RObject &obj,
       op_focei.impAutoNonmemSparse = as<bool>(foceiO["autoNonmemSparse"]);
     if (foceiO.containsElementNamed("autoDfPatience"))
       op_focei.impAutoDfPatience = as<int>(foceiO["autoDfPatience"]);
+    if (foceiO.containsElementNamed("covCrossLegs"))
+      op_focei.impCovCrossLegs = as<int>(foceiO["covCrossLegs"]);
     if (foceiO.containsElementNamed("isample")) {
       IntegerVector isv = as<IntegerVector>(foceiO["isample"]);
       op_focei.impNsampleVec.clear();
@@ -16158,6 +16161,7 @@ bool impAutoEnabled() { return op_focei.impAuto; }
 bool impAutoNonNormal() { return op_focei.impAutoNonNormal; }
 bool impAutoNonmemSparse() { return op_focei.impAutoNonmemSparse; }
 int  impAutoDfPatience() { return op_focei.impAutoDfPatience; }
+int  impCovCrossLegs() { return op_focei.impCovCrossLegs; }
 void impNsampleVecGet(std::vector<int>& out) { out = op_focei.impNsampleVec; }
 
 // Observation count for subject id -- AUTO uses nobs/neta to decide whether a

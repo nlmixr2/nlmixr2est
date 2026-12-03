@@ -1529,6 +1529,16 @@ static void impCovPublish(Environment& e, const arma::mat& cov, const arma::mat&
   covInstall(e, covR, thIdxR, dOmCov, omR, omPar, infoR);
 }
 
+// Theta pairs take two legs (covCrossLegs = 2): theirs are the points that need a solve
+static std::vector<char> impCovTwoLeg(ImpCovObj& f) {
+  std::vector<char> twoLeg(f.np, 0);
+  if (impCovCrossLegs() != 2) return twoLeg;
+  int nTh = 0;
+  for (int j = 0; j < f.np; ++j) if (f.pl[j] < f.ntheta) { twoLeg[j] = 1; ++nTh; }
+  f.covTot -= nTh * (nTh - 1);
+  return twoLeg;
+}
+
 static void impComputeCov(Environment e, const arma::vec& gammaVec,
                           const std::vector<impProp>& props, int covIter) {
   // The proposal Hessians below and every objective evaluation re-score each
@@ -1568,12 +1578,7 @@ static void impComputeCov(Environment e, const arma::vec& gammaVec,
   bool covInPlace = f.covProg && nmProgressInPlace();
   if (f.covProg) RSprintf("calculating covariance matrix\n");
 
-  // theta pairs take two legs: theirs are the points that need a solve
-  std::vector<char> twoLeg(np, 0);
-  int nTh = 0;
-  for (int j = 0; j < np; ++j) if (pl[j] < ntheta) { twoLeg[j] = 1; ++nTh; }
-  f.covTot -= nTh * (nTh - 1);
-  arma::mat Hess = impFdHessian(f.par0, std::ref(f), twoLeg);
+  arma::mat Hess = impFdHessian(f.par0, std::ref(f), impCovTwoLeg(f));
   // objective evaluations that needed no solve
   e["impCovReused"] = f.nReused;
   e["impCovEvals"] = f.nEval;
