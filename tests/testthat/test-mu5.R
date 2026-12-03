@@ -40,7 +40,9 @@
     })
   )
   .ev$SEX <- rep(c(0, 1), length.out = n)[.ev$id]
-  .s <- rxode2::rxWithSeed(1315, {
+  # rxseed too: without it the residual draws follow whatever rxode2 seed an
+  # earlier test left (or none), so the data changed with the test order
+  .s <- rxode2::rxWithSeed(1315, rxseed = 1315, {
     rxode2::rxSolve(.sim, .ev, returnType = "data.frame", addDosing = TRUE, keep = "SEX")
   })
   data.frame(
@@ -139,9 +141,16 @@ test_that("mu5: saem recovers the sign of a multiplicative 0/1 covariate (#1315)
 
 test_that("mu5 is reported on the natural scale by the other mu methods", {
   skip_on_cran()
-  .d <- .catCovData(40)
+  # a clear effect (-0.5): on the log1p scale the estimate would be ~25% off
+  .d <- .catCovData(40, clSex = -0.5)
+  # the reference: the same model without the mu5 rewrite estimates clSex directly
+  .f0 <- suppressMessages(suppressWarnings(
+    nlmixr2(.catCovMod, .d, "mfocei", control = foceiControl(print = 0, muRefCovAlg = FALSE))
+  ))
+  .ref <- .f0$theta[["clSex"]]
+  expect_lt(.ref, -0.2)
   .chk <- function(fit) {
-    expect_equal(fit$theta[["clSex"]], -0.26, tolerance = 0.05)
+    expect_equal(fit$theta[["clSex"]], .ref, tolerance = 0.05)
     expect_false("rxBoundedTr.clSex" %in% names(fit$theta))
     expect_true(any(vapply(
       fit$ui$lstExpr,
@@ -152,9 +161,6 @@ test_that("mu5 is reported on the natural scale by the other mu methods", {
   }
   .f <- suppressMessages(nlmixr2(.catCovMod, .d, "mfocei", control = foceiControl(print = 0)))
   .chk(.f)
-  .f0 <- suppressMessages(suppressWarnings(
-    nlmixr2(.catCovMod, .d, "mfocei", control = foceiControl(print = 0, muRefCovAlg = FALSE))
-  ))
   # the same model, so the same optimum
   expect_equal(.f$objf, .f0$objf, tolerance = 1e-3)
   expect_equal(.f$parFixedDf["clSex", "SE"], .f0$parFixedDf["clSex", "SE"], tolerance = 0.1)
