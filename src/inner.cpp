@@ -21794,63 +21794,87 @@ static int adjTakeGrad(std::vector<double> &out, const AdjSeedCtx &X, int cSub, 
   (*X.ok)[(size_t)cSub] = 1;
   return 0;
 }
+// foceiLeanSeedsFR_'s output seeds for one subject
+struct AdjLeanSeeds {
+  arma::vec rf, rR, ca, caR;
+  arma::mat cA, cAR;
+};
+// Seeds over the outputs (f, R, df/deta_k, dR/deta_k) -> one cover set, and their
+// explicit term over the quadrature parameters [p0, p1) into ex
+static void adjLeanFill(AdjLeanSub &S, const AdjLeanSeeds &W, int nobs, int nBase, int np,
+                        int neta, int nOut, double *cv, double *ex, int p0, int p1) {
+  std::vector<double> sd((size_t)nOut);
+  if ((int)S.yOff.size() != nOut + 1) adjLeanPattern(S, nOut, nBase);
+  for (int o = 0; o < nobs; ++o) {
+    // a floored R is constant (outerReadE zeroes its derivatives): no seed through R
+    const bool fl = S.rawR[o] < foceiRFloor;
+    sd[0] = W.ca[o]; sd[1] = fl ? 0.0 : W.caR[o];
+    for (int k = 0; k < neta; ++k) { sd[2 + k] = W.cA(o, k); sd[2 + neta + k] = fl ? 0.0 : W.cAR(o, k); }
+    adjContractP(sd.data(), S, o, nOut, nBase, np, p0, p1, cv + (size_t)o * nBase, ex);
+  }
+}
+// foceiLeanSeedsFR_ for subject cSub; C/up are null for pass 0
+static void adjLeanSeeds(const AdjSeedCtx &X, int cSub, const AdjLeanSub &S, const arma::mat *C,
+                         const arma::vec *up, AdjLeanSeeds &W) {
+  const FoceiGradPooledSetup &G = *X.G;
+  const VaeOuterE &E = (*X.Es)[(size_t)cSub];
+  const arma::vec ehat = X.ebes->row(cSub).t();
+  foceiLeanSeedsFR_(E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, E.R, ehat, *X.Oi, G.neta,
+                    gradInnerScore, C, up, W.rf, W.rR, W.ca, W.caR, W.cA, W.cAR);
+}
+// Pass 0 of the lean callback: nu_c's cover and output seeds, then sweep A's cover
+static int adjLeanPass0(int cSub, int nobs, int nBase, int np, double *cover, double *outSeed,
+                        int *pairSet, const AdjLeanCtx &L) {
+  const AdjSeedCtx &X = L.X;
+  const FoceiGradPooledSetup &G = *X.G;
+  const int neta = G.neta, nAdj = (int)G.adjSlot.size(), nPo = G.adjPairNout;
+  AdjLeanSub &S = (*L.S)[(size_t)cSub];
+  (*X.ok)[(size_t)cSub] = 0;   // a retried solve never keeps an earlier attempt's result
+  GradPooledBlocks B;
+  if (!adjLeanRead(cSub, nobs, nBase, np, L, true, B)) return -1;
+  AdjLeanSeeds W;
+  adjLeanSeeds(X, cSub, S, nullptr, nullptr, W);
+  // set 0, nu_c: an x-adjoint through (f, R) (their partials wrt S_eta vanish)
+  for (int o = 0; o < nobs; ++o) {
+    const double sf = W.rf[o], sR = S.rawR[o] < foceiRFloor ? 0.0 : W.rR[o];
+    for (int j = 0; j < nBase; ++j)
+      cover[(size_t)o * nBase + j] = sf * S.cvy(o, j) + sR * S.cvy(o, (size_t)nBase + j);
+    outSeed[(size_t)o * nPo] = sf;
+    if (nPo > 1) outSeed[(size_t)o * nPo + 1] = sR;
+  }
+  // set 1, sweep A: up = its eta quadratures + explicit term
+  S.up.zeros(neta);
+  adjLeanFill(S, W, nobs, nBase, np, neta, G.adjNout, cover + (size_t)nobs * nBase,
+              S.up.memptr(), nAdj, nAdj + neta);
+  *pairSet = 0;
+  return 2;
+}
+// Pass 1 of the lean callback: C and up from pass 0, then sweep B's cover
+static int adjLeanPass1(int cSub, int nPrev, const double *grad, const double *pair,
+                        const double *pairOut, int nobs, int nBase, int np, double *cover,
+                        int *pairSet, const AdjLeanCtx &L) {
+  const AdjSeedCtx &X = L.X;
+  const FoceiGradPooledSetup &G = *X.G;
+  const int neta = G.neta, nAdj = (int)G.adjSlot.size();
+  AdjLeanSub &S = (*L.S)[(size_t)cSub];
+  if (nPrev != 2 || grad == nullptr || pair == nullptr) return 0;
+  const bool cOk = adjPairSym(pair, pairOut, neta, S.C);
+  for (int l = 0; l < neta; ++l) S.up[l] += grad[(size_t)np + nAdj + l];
+  if (!cOk || !S.up.is_finite()) return 0;   // a term pair mode does not cover
+  if (nAdj == 0) { (*X.ok)[(size_t)cSub] = 1; return 0; }   // no swept theta: no sweep B
+  AdjLeanSeeds W;
+  adjLeanSeeds(X, cSub, S, &S.C, &S.up, W);
+  adjLeanFill(S, W, nobs, nBase, np, neta, G.adjNout, cover, adjExplRow(X, cSub), 0, nAdj);
+  *pairSet = -1;
+  return 1;
+}
 static int adjLeanCb0(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                       const double *pairOut, int nobs, int nBase, int np, double *cover,
                       double *outSeed, int *pairSet, const AdjLeanCtx &L) {
-  const AdjSeedCtx &X = L.X;
-  const FoceiGradPooledSetup &G = *X.G;
-  const int neta = G.neta, nAdj = (int)G.adjSlot.size(), nOut = G.adjNout, nPo = G.adjPairNout;
-  AdjLeanSub &S = (*L.S)[(size_t)cSub];
-  VaeOuterE &E = (*X.Es)[(size_t)cSub];
-  const arma::vec ehat = X.ebes->row(cSub).t();
-  arma::vec rf, rR, ca, caR;
-  arma::mat cA, cAR;
-  // seeds over the outputs (f, R, df/deta_k, dR/deta_k) -> one cover set, and their
-  // explicit term over the quadrature parameters [p0, p1) into ex
-  auto fill = [&](double *cv, double *ex, int p0, int p1) {
-    std::vector<double> sd((size_t)nOut);
-    if ((int)S.yOff.size() != nOut + 1) adjLeanPattern(S, nOut, nBase);
-    for (int o = 0; o < nobs; ++o) {
-      // a floored R is constant (outerReadE zeroes its derivatives): no seed through R
-      const bool fl = S.rawR[o] < foceiRFloor;
-      sd[0] = ca[o]; sd[1] = fl ? 0.0 : caR[o];
-      for (int k = 0; k < neta; ++k) { sd[2 + k] = cA(o, k); sd[2 + neta + k] = fl ? 0.0 : cAR(o, k); }
-      adjContractP(sd.data(), S, o, nOut, nBase, np, p0, p1, cv + (size_t)o * nBase, ex);
-    }
-  };
-  if (pass == 0) {
-    (*X.ok)[(size_t)cSub] = 0;   // a retried solve never keeps an earlier attempt's result
-    GradPooledBlocks B;
-    if (!adjLeanRead(cSub, nobs, nBase, np, L, true, B)) return -1;
-    foceiLeanSeedsFR_(E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, E.R, ehat, *X.Oi, neta,
-                      gradInnerScore, nullptr, nullptr, rf, rR, ca, caR, cA, cAR);
-    // set 0, nu_c: an x-adjoint through (f, R) (their partials wrt S_eta vanish)
-    for (int o = 0; o < nobs; ++o) {
-      const double sf = rf[o], sR = S.rawR[o] < foceiRFloor ? 0.0 : rR[o];
-      for (int j = 0; j < nBase; ++j)
-        cover[(size_t)o * nBase + j] = sf * S.cvy(o, j) + sR * S.cvy(o, (size_t)nBase + j);
-      outSeed[(size_t)o * nPo] = sf;
-      if (nPo > 1) outSeed[(size_t)o * nPo + 1] = sR;
-    }
-    // set 1, sweep A: up = its eta quadratures + explicit term
-    S.up.zeros(neta);
-    fill(cover + (size_t)nobs * nBase, S.up.memptr(), nAdj, nAdj + neta);
-    *pairSet = 0;
-    return 2;
-  }
-  if (pass == 1) {
-    if (nPrev != 2 || grad == nullptr || pair == nullptr) return 0;
-    const bool cOk = adjPairSym(pair, pairOut, neta, S.C);
-    for (int l = 0; l < neta; ++l) S.up[l] += grad[(size_t)np + nAdj + l];
-    if (!cOk || !S.up.is_finite()) return 0;   // a term pair mode does not cover
-    if (nAdj == 0) { (*X.ok)[(size_t)cSub] = 1; return 0; }   // no swept theta: no sweep B
-    foceiLeanSeedsFR_(E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, E.R, ehat, *X.Oi, neta,
-                      gradInnerScore, &S.C, &S.up, rf, rR, ca, caR, cA, cAR);
-    fill(cover, adjExplRow(X, cSub), 0, nAdj);
-    *pairSet = -1;
-    return 1;
-  }
-  return adjTakeGrad(*L.out, X, cSub, nPrev, grad);
+  if (pass == 0) return adjLeanPass0(cSub, nobs, nBase, np, cover, outSeed, pairSet, L);
+  if (pass == 1)
+    return adjLeanPass1(cSub, nPrev, grad, pair, pairOut, nobs, nBase, np, cover, pairSet, L);
+  return adjTakeGrad(*L.out, L.X, cSub, nPrev, grad);
 }
 // A K-set callback's guard: a throw declines the subject (pass 0: -1, later passes: 0)
 template <class Body>
