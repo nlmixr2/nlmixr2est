@@ -3150,14 +3150,15 @@ static inline double likInner0Fail(focei_ind *fInd) {
 
 // Set (per thread, by LikInner0DensityOnly) around a likInner0() call whose caller
 // reads only the density, never its eta gradient -- the imp/impmap importance
-// weights (#1704).  The call then solves the pred-only model, without the inner
-// model's eta sensitivities.
-static thread_local bool _likInner0DensityOnly = false;
+// weights (#1704).  The call then solves, without the inner model's eta
+// sensitivities, the pred-only model (impLikPred) or the theta-sensitivity model
+// (impLikThetaSens), whose solve the E-step harvest then reads.
+static thread_local int _likInner0DensityOnly = impLikFull;
 
 struct LikInner0DensityOnly {
-  bool sav;
-  explicit LikInner0DensityOnly(bool on) : sav(_likInner0DensityOnly) {
-    _likInner0DensityOnly = on;
+  int sav;
+  explicit LikInner0DensityOnly(int mode) : sav(_likInner0DensityOnly) {
+    _likInner0DensityOnly = mode;
   }
   ~LikInner0DensityOnly() { _likInner0DensityOnly = sav; }
 };
@@ -3169,10 +3170,30 @@ struct LikInner0DensityOnly {
 static std::atomic<int> _likDensityOnlyN(0);
 int likDensityOnlyN() { return _likDensityOnlyN.load(std::memory_order_relaxed); }
 
-static inline bool likInner0DensityOnlyOk() {
-  return _likInner0DensityOnly && op_focei.canDoFD && op_focei.fo == 0 &&
-    op_focei.neta > 0 && op_focei.predFOffset < 0 && _nlmixrNContrib == 0 &&
-    !op_focei.freezeOde;
+static inline bool likDensityBaseOk() {
+  return op_focei.fo == 0 && op_focei.neta > 0 && op_focei.predFOffset < 0 &&
+    _nlmixrNContrib == 0 && !op_focei.freezeOde;
+}
+
+// Whether the E-step can take its weights and its theta-sensitivity harvest from one
+// solve of the separate theta-sensitivity model (not loaded under combSens).
+bool impThetaSensDensityOk() {
+  return likDensityBaseOk() && !op_focei.combSens &&
+    op_focei.impThetaSensIdx.size() > 0 && odeSwapLoaded(odeSlotThetaSens) &&
+    rxThetaSens.calc_lhs != NULL && op_focei.thetaSensPredOffset >= 0 &&
+    op_focei.thetaSensROffset >= 0 && op_focei.thetaSensNlhs > 0;
+}
+
+// The density-only mode this likInner0() call runs in (impLikFull: none).
+static inline int likInner0DensityMode() {
+  switch (_likInner0DensityOnly) {
+  case impLikPred:
+    return (op_focei.canDoFD && likDensityBaseOk()) ? impLikPred : impLikFull;
+  case impLikThetaSens:
+    return impThetaSensDensityOk() ? impLikThetaSens : impLikFull;
+  default:
+    return impLikFull;
+  }
 }
 
 double likInner0(double *eta, int id) {
@@ -3184,7 +3205,14 @@ double likInner0(double *eta, int id) {
   focei_ind *fInd= &(inds_focei[id]);
   op_focei.didLikCalc.store(true, std::memory_order_relaxed);
   double *solve = getIndSolve(ind);
-  const bool densityOnly = likInner0DensityOnlyOk();
+  const int densityMode = likInner0DensityMode();
+  const bool densityOnly = densityMode != impLikFull;
+  // the model a density-only call solves, and where its lhs holds f and R
+  const bool densityTs = densityMode == impLikThetaSens;
+  const int dSlot = densityTs ? odeSlotThetaSens : odeSlotPred;
+  rxSolveF &dModel = densityTs ? rxThetaSens : rxPred;
+  const int dOffF = densityTs ? op_focei.thetaSensPredOffset : op_focei.predNoLhsOffset;
+  const int dOffR = densityTs ? op_focei.thetaSensROffset : op_focei.predNoLhsOffset + 1;
   if (op_focei.neta > 0){
     if (!fInd->setup){
       recalc = true;
@@ -3204,6 +3232,8 @@ double likInner0(double *eta, int id) {
   // freezeOde: force the density recompute (with the current residual params) but
   // reuse the states already in ind->solve -- see the guarded solve below.
   if (op_focei.freezeOde) recalc = true;
+  // the harvest reads this call's theta-sensitivity solve
+  if (densityTs) recalc = true;
   arma::vec rPopVec;  // FOCE: per-obs eta=0 population R (empty for FOCEI)
   if (recalc){
     if (op_focei.mixIdxN != 0) {
@@ -3258,15 +3288,15 @@ double likInner0(double *eta, int id) {
     resetOpBadSolve(op);
 
     if (densityOnly) {
-      // the density alone: the pred model.  The retry loosens only this subject
-      // (the global factor races in the parallel E-step) and only for this solve:
-      // its own counter, and the subject's factor is put back afterwards.
-      neqGuard.reset(new OdeSwapScope(odeSlotPred, ind, op));
+      // the density alone (pred or theta-sens model).  The retry loosens only this
+      // subject (the global factor races in the parallel E-step) and only for this
+      // solve: its own counter, and the subject's factor is put back afterwards.
+      neqGuard.reset(new OdeSwapScope(dSlot, ind, op));
       DensityRetryHooks _hk;
       const double _tol0 = getIndTolFactor(ind);
       int _sticky = 0;
       j = odeSwapSolveRetry(op, ind, _sticky,
-                            [&]{ odeSwapSolveInd(odeSlotPred, _rxId); },
+                            [&]{ odeSwapSolveInd(dSlot, _rxId); },
                             foceiRetryOpts(odeRelaxInd), _hk);
       setIndTolFactor(ind, _tol0);
       predSolve = true;
@@ -3295,7 +3325,7 @@ double likInner0(double *eta, int id) {
     // the EBEs, so the same fit answered differently depending on which peer
     // sized the pool.  Strides are untouched; only the scan bound changes.
     bool isBadSolve = odeSwapIndBadSolveSlot(op, ind,
-                                             predSolve ? odeSlotPred : odeSlotInner);
+                                             predSolve ? dSlot : odeSlotInner);
 
     if (isBadSolve){
       return likInner0Fail(fInd);
@@ -3512,7 +3542,7 @@ double likInner0(double *eta, int id) {
       double tbsJac = 0.0;   // per-obs transform-both-sides Jacobian (npag/npb only)
       int cens = 0;
       if (predSolve) {
-        iniSubjectE(_rxId, 1, ind, op, rx, rxPred.update_inis);
+        iniSubjectE(_rxId, 1, ind, op, rx, dModel.update_inis);
       } else {
         iniSubjectE(_rxId, 1, ind, op, rx, rxInner.update_inis);
       }
@@ -3528,7 +3558,7 @@ double likInner0(double *eta, int id) {
       // Pooled table: re-base CMT to the basis of whichever model is about to be
       // read, so its endpoint switch (and rx_yj_) resolve as they would on that
       // model's own translated table.  Restored on every exit path below.
-      OdeSwapCmtScope _cmtScope(predSolve ? odeSlotPred : odeSlotInner, op, ind);
+      OdeSwapCmtScope _cmtScope(predSolve ? dSlot : odeSlotInner, op, ind);
       for (j = 0; j < getIndNallTimes(ind); ++j) {
         setIndIdx(ind, j);
         kk = getIndIx(ind, j);
@@ -3542,7 +3572,7 @@ double likInner0(double *eta, int id) {
           // Need to calculate for advan sensitivities
           if (predSolve) {
             lhsWalkNewind(ind, j);
-            odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
+            odeLhs(dModel, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
           }
           else {
             lhsWalkNewind(ind, j);
@@ -3555,9 +3585,9 @@ double likInner0(double *eta, int id) {
           double rowF, rowR;
           if (predSolve) {
             lhsWalkNewind(ind, j);
-            odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
-            rowF = lhs[op_focei.predNoLhsOffset];
-            rowR = lhs[op_focei.predNoLhsOffset + 1];
+            odeLhs(dModel, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
+            rowF = lhs[dOffF];
+            rowR = lhs[dOffR];
           } else {
             lhsWalkNewind(ind, j);
             odeLhs(rxInner, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
@@ -16039,7 +16069,10 @@ bool impCombSensEnabled() { return op_focei.combSens; }
 // INNER model's, so a combSens theta-sensitivity read against odeSlotInner
 // must NOT reuse it -- mirrors nnOuterUsable()'s doFD check and
 // foceiCondBatchThetaGradOne's usedFD gate (both above).
-bool impLastInnerSolveUsable(int id) { return inds_focei[id].doFD == 0; }
+bool impLastInnerSolveUsable(int id) {
+  // without combSens the E-step solved the theta-sensitivity model itself
+  return op_focei.combSens ? inds_focei[id].doFD == 0 : impThetaSensDensityOk();
+}
 
 // #958: how many impEStep per-sample theta-sensitivity reads reused the
 // E-step's own inner solve (see inner.h).  Incremented from imp.cpp's
@@ -16259,9 +16292,9 @@ bool impGetHessian(int id, arma::mat& H) {
   return calcEtaHessian(fInd->eta, 0, id, fInd, ind, H, H0);
 }
 
-double impEvalJointLik(const arma::vec& eta, int id, bool densityOnly) {
+double impEvalJointLik(const arma::vec& eta, int id, int mode) {
   std::vector<double> ev(eta.begin(), eta.end());
-  LikInner0DensityOnly _dOnly(densityOnly);
+  LikInner0DensityOnly _dOnly(mode);
   return likInner0(ev.data(), id);
 }
 

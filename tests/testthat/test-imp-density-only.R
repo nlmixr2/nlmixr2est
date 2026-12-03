@@ -1,8 +1,10 @@
 # imp/impmap importance weights read only the density at each sampled eta, so
-# a weight whose solve nothing else reads is solved with the pred-only model,
-# without the inner model's eta sensitivities (#1704).
+# they are solved without the inner model's eta sensitivities (#1704): with the
+# pred-only model when nothing else reads the solve, and with the separate
+# theta-sensitivity model when the M-step harvests its columns.
 nmTest({
   .densityN <- function() .odeSwapInfo()$likDensityOnlyN
+  .harvestN <- function() .odeSwapInfo()$impThetaSensHarvestN
 
   .mod <- function() {
     ini({
@@ -40,11 +42,14 @@ nmTest({
     )))
   }
 
-  test_that("imp weights without a harvest solve the pred-only model", {
+  test_that("imp weights skip the eta sensitivities and still harvest", {
     .n0 <- .densityN()
+    .h0 <- .harvestN()
     .sep <- .fit(FALSE)
-    # every E-step sample of every subject and iteration went density-only
+    # every E-step sample of every subject and iteration went density-only,
+    # and the M-step read its theta columns from those same solves
     expect_gte(.densityN() - .n0, 4L * 12L * 50L)
+    expect_gte(.harvestN() - .h0, 4L * 12L * 50L)
     .n1 <- .densityN()
     .fused <- .fit(TRUE)
     # the fused build harvests from each sample's inner solve; only the
