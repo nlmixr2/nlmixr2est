@@ -263,13 +263,16 @@
     .s <- paste(x, .covMatState(st))
     if (nzchar(.why[[x]])) paste0(.s, ": ", .why[[x]]) else .s
   }
-  # a covType = "analytic" request whose analytic R was computed but is not usable (not positive
-  # definite after the repairs) is still the analytic request: name it, not "r"
-  if (req == 2L && rState != 1L && identical(tryCatch(env$control$covType, error = function(e) NULL), "analytic")) {
+  # a covType = "analytic" request whose analytic R was computed but is not usable is still the
+  # analytic request; once the analytic step declined, R is the finite-difference fallback's
+  .analyticR <- req == 2L &&
+    !exists(".analyticReason", envir = env, inherits = FALSE) &&
+    identical(tryCatch(env$control$covType, error = function(e) NULL), "analytic")
+  if (.analyticR && rState != 1L) {
     .request <- "analytic"
   }
   if (req %in% c(1L, 2L) && rState != 1L) {
-    .covTriedAdd(.acc, if (.request == "analytic") "analytic" else .names[req], .state("R", rState))
+    .covTriedAdd(.acc, if (.analyticR) "analytic" else .names[req], .state("R", rState))
     .cur <- if ("s" %in% fallback) 3L else 0L
   }
   if (.cur == 2L) {

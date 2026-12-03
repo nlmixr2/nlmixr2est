@@ -443,6 +443,8 @@ test_that("a declined analytic covariance heads covTried in full and is named in
   .e$.analyticReasonShort <- .short
   .r <- .covSelectWarnings(.covSelectFocei(.e, 1L, 2L, 2L, "r", "s", FALSE, FALSE, 1e-5))
   expect_identical(.e$covTried$outcome, c(.full, "R not PD", "S not PD"))
+  # the finite-difference fallback's R is named for itself, not for the analytic step
+  expect_identical(.e$covTried$method, c("analytic", "r,s", "s"))
   expect_identical(
     .r$warnings,
     c("\"analytic\" not usable (an observed information that wou...); no covariance", "covariance step failed")
@@ -453,19 +455,27 @@ test_that("a declined analytic covariance heads covTried in full and is named in
 test_that(".covSelectFocei() names a covType = \"analytic\" request whose R is not usable, and says why", {
   .e <- .covSelectEnv()
   .e$control <- list(covType = "analytic")
-  .e$R.pd <- FALSE
   .r <- .covSelectWarnings(
     .covSelectFocei(.e, 2L, 2L, 1L, "r", "|s|", FALSE, FALSE, 1e-5, fallback = c("r,s", "r", "s"))
   )
   expect_identical(.r$value$label, "|s|")
-  expect_identical(.e$covTried$method[1L], "analytic")
-  expect_true(any(grepl("\"analytic\" not usable", .r$warnings, fixed = TRUE)))
+  expect_identical(.e$covTried, data.frame(method = c("analytic", "s"), outcome = c("R not PD", "used")))
+  expect_true(any(grepl("\"analytic\" not usable (R not PD)", .r$warnings, fixed = TRUE)))
   expect_true(any(grepl("installed \"|s|\"", .r$warnings, fixed = TRUE)))
+  expect_true(all(nchar(.r$warnings) < 75L))
   # the finite-difference "r" request keeps its name
   .e <- .covSelectEnv()
-  .e$R.pd <- FALSE
   .r <- .covSelectWarnings(
     .covSelectFocei(.e, 2L, 2L, 1L, "r", "s", FALSE, FALSE, 1e-5, fallback = c("r,s", "r", "s"))
   )
   expect_identical(.e$covTried$method[1L], "r")
+  # an analytic step that declined to an "r" fallback whose R fails: that R is the fallback's
+  .e <- .covSelectEnv()
+  .e$control <- list(covType = "analytic")
+  .e$.analyticReason <- .e$.analyticReasonShort <- "an observed information that would not invert"
+  .r <- .covSelectWarnings(
+    .covSelectFocei(.e, 2L, 3L, 1L, "r", "s", FALSE, FALSE, 1e-5, fallback = c("r", "s"))
+  )
+  expect_identical(.e$covTried$method, c("analytic", "r", "s"))
+  expect_identical(.e$covTried$outcome[2L], "R failed")
 })
