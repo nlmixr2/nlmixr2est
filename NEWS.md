@@ -590,7 +590,11 @@
   solve nothing else reads -- the proposal center, a sample when the M-step
   does not harvest from it, and the covariance step's reweighting -- with the
   pred-only model instead of the inner model with its eta sensitivities
-  (ODE models only; `linCmt()` models keep the inner model) (#1704).
+  (ODE models only; `linCmt()` models keep the inner model).
+  With `combSens = FALSE`, the E-step now solves each sample once with the
+  separate theta-sensitivity model, whose solve gives both the weight and the
+  M-step's theta sensitivities, instead of solving the inner model for the
+  weight and the theta-sensitivity model again in the M-step (#1704).
 
 ## Bug fixes
 
