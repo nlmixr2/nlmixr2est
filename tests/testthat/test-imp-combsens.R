@@ -83,10 +83,19 @@ nmTest({
     .n1 <- .harvestN()
     rxode2::rxSetSeed(42)
     .fs <- suppressWarnings(
-      nlmixr2(.mod, .d, "imp", impControl(
-        print = 0L, nIter = 30L, isample = 300L, sir = TRUE, sirSample = 300L,
-        combSens = TRUE
-      ))
+      nlmixr2(
+        .mod,
+        .d,
+        "imp",
+        impControl(
+          print = 0L,
+          nIter = 30L,
+          isample = 300L,
+          sir = TRUE,
+          sirSample = 300L,
+          combSens = TRUE
+        )
+      )
     )
     expect_true(inherits(.fs, "nlmixr2FitCore"))
     # the fallback path harvested nothing new

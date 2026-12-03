@@ -1076,7 +1076,8 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
     return(isTRUE(combSens))
   }
   .pd <- tryCatch(ui$predDf, error = function(e) NULL)
-  .plain <- is.data.frame(.pd) && nrow(.pd) > 0L &&
+  .plain <- is.data.frame(.pd) &&
+    nrow(.pd) > 0L &&
     all(as.character(.pd$distribution) %in% "norm") &&
     all(as.character(.pd$transform) %in% "untransformed")
   if (!.plain) {
