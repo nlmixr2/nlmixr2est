@@ -467,14 +467,16 @@ test_that(".covSelectFocei() names an analytic R that is not usable \"analytic\"
   )
   expect_identical(.e$covTried$method, c("analytic", "s"))
   expect_identical(.r$warnings, "\"analytic\" not usable (R not PD); installed \"s\"")
-  # an analytic R whose covariance has no variance left
+  # a usable analytic R is "r", like any R, used or left with no variance
+  .e <- .covSelectEnv()
+  .covSelectFocei(.e, 2L, 1L, 0L, "r", "s", FALSE, FALSE, 1e-5, analyticR = TRUE)
+  expect_identical(.e$covTried, data.frame(method = "r", outcome = "used"))
   .e <- .covSelectEnv(covR = diag(c(1e-8, 1e-9)))
-  .r <- .covSelectWarnings(.covSelectFocei(.e, 2L, 1L, 0L, "r", "s", FALSE, FALSE, 1e-5, analyticR = TRUE))
-  expect_identical(.e$covTried, data.frame(method = "analytic", outcome = "all variances < 1e-7"))
-  expect_identical(
-    .r$warnings,
-    c("\"analytic\" not usable (all variances < 1e-7); no covariance", "covariance step failed")
+  .r <- .covSelectWarnings(
+    .covSelectFocei(.e, 1L, 1L, 2L, "r", "s", FALSE, FALSE, 1e-5, fallback = c("r", "s"), analyticR = TRUE)
   )
+  expect_identical(.e$covTried$method, c("r,s", "r"))
+  expect_identical(.r$warnings[1L], "\"r,s\" not usable (S not PD; all variances < 1e-7); no covariance")
   # a finite-difference R keeps its name, also under covType = "analytic"
   .e <- .covSelectEnv()
   .e$control <- list(covType = "analytic")

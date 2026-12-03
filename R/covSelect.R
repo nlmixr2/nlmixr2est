@@ -228,8 +228,8 @@
 #' @param covSmall `foceiControl(covSmall=)`
 #' @param fallback methods the request may fall back to (`foceiControl(covFallback=)`)
 #' @param nsub number of subjects, for why S is singular
-#' @param analyticR whether R is the one the analytic step computed; an R it did not make
-#'   usable is named "analytic"
+#' @param analyticR whether R is the one the analytic step computed; an R that is not usable
+#'   is then named "analytic" (a used one is "r", like any R)
 #' @return list(slot = 0 (none), 1, 2 or 3, label)
 #' @noRd
 .covSelectFocei <- function(
@@ -303,10 +303,7 @@
   if (.cur != 0L && nzchar(.which)) {
     .cov <- get(.which, envir = env, inherits = FALSE)
     if (all(diag(.cov) < 1e-7)) {
-      if (analyticR && .cur == 2L) {
-        .request <- "analytic"
-      }
-      .covTriedAdd(.acc, if (analyticR && .cur == 2L) "analytic" else .names[.cur], "all variances < 1e-7")
+      .covTriedAdd(.acc, .names[.cur], "all variances < 1e-7")
       .cur <- 0L
       if (exists("cov", envir = env, inherits = FALSE)) rm(list = "cov", envir = env)
     } else {

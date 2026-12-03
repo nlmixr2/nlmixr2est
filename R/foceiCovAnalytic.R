@@ -93,9 +93,11 @@
 .foceiInstallAnalyticCov <- function(.ret) {
   # only covMethod="r" installs the analytic R^-1; "r,s"/"s" keep the native
   # sandwich / S-matrix cov (which the analytic R already fed via covR).
+  # nor when the native step did not use the analytic R (not usable, or no variance left)
   if (
     .covMethodFromSlot(rxode2::rxGetControl(.ret$ui, "covMethod", 2L)) != "r" ||
-      !exists(".analyticCov", envir = .ret, inherits = FALSE)
+      !exists(".analyticCov", envir = .ret, inherits = FALSE) ||
+      !identical(.covFdType(get0("covMethod", envir = .ret, inherits = FALSE)), "r")
   ) {
     return(invisible())
   }

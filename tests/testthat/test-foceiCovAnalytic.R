@@ -43,9 +43,13 @@ test_that("a rejected analytic covariance names the theta block the native step 
   .w <- tryCatch(.foceiInstallAnalyticCov(.e), warning = conditionMessage)
   expect_identical(.w, "\"analytic (full)\" is not PD: om.eta.cl negative; kept \"|r| (analytic)\"")
   expect_lt(cli::ansi_nchar(.w, type = "width"), 75L)
-  .e <- .anEnv(.anBad, "s")
-  expect_warning(.foceiInstallAnalyticCov(.e), "kept \"s\"", fixed = TRUE)
+  # the native step did not use the analytic R (.covSelectFocei() already said why): nothing to install
+  .e <- .anEnv(.anPd, "s")
+  expect_no_warning(.foceiInstallAnalyticCov(.e))
   expect_identical(.e$covMethod, "s")
+  .e <- .anEnv(.anPd, "failed")
+  expect_no_warning(.foceiInstallAnalyticCov(.e))
+  expect_identical(.e$covMethod, "failed")
 })
 
 test_that("a positive-definite analytic covariance installs one shape and caches the other", {
