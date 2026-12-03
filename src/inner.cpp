@@ -3138,6 +3138,33 @@ static inline double likInner0Fail(focei_ind *fInd) {
   return NA_REAL;
 }
 
+// Set (per thread, by LikInner0DensityOnly) around a likInner0() call whose caller
+// reads only the density, never its eta gradient -- the imp/impmap importance
+// weights (#1704).  The call then solves the pred-only model, without the inner
+// model's eta sensitivities.
+static thread_local bool _likInner0DensityOnly = false;
+
+struct LikInner0DensityOnly {
+  bool sav;
+  explicit LikInner0DensityOnly(bool on) : sav(_likInner0DensityOnly) {
+    _likInner0DensityOnly = on;
+  }
+  ~LikInner0DensityOnly() { _likInner0DensityOnly = sav; }
+};
+
+// Whether this likInner0() call may skip the eta sensitivities.  It may not when
+// the density itself reads them (FO, an external contributor) or reads columns
+// only the inner model has (the llik-forced censoring columns, #992).
+// Density-only likInner0() solves (odeSwapInfo_()$likDensityOnlyN).
+static std::atomic<int> _likDensityOnlyN(0);
+int likDensityOnlyN() { return _likDensityOnlyN.load(std::memory_order_relaxed); }
+
+static inline bool likInner0DensityOnlyOk() {
+  return _likInner0DensityOnly && op_focei.canDoFD && op_focei.fo == 0 &&
+    op_focei.neta > 0 && op_focei.predFOffset < 0 && _nlmixrNContrib == 0 &&
+    !op_focei.freezeOde;
+}
+
 double likInner0(double *eta, int id) {
   rx = getRxSolve_();
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
@@ -3147,6 +3174,7 @@ double likInner0(double *eta, int id) {
   focei_ind *fInd= &(inds_focei[id]);
   op_focei.didLikCalc.store(true, std::memory_order_relaxed);
   double *solve = getIndSolve(ind);
+  const bool densityOnly = likInner0DensityOnlyOk();
   if (op_focei.neta > 0){
     if (!fInd->setup){
       recalc = true;
@@ -3219,7 +3247,16 @@ double likInner0(double *eta, int id) {
     // indHasBadSolve() instead, this reset is just a courtesy for diagnostics.
     resetOpBadSolve(op);
 
-    if (fInd->doFD == 0) {
+    if (densityOnly) {
+      // the density alone: the pred model, with the inner solve's retry
+      neqGuard.reset(new OdeSwapScope(odeSlotPred, ind, op));
+      FoceiRetryHooks _hk;
+      j = odeSwapSolveRetry(op, ind, fInd->stickyRecalcN2,
+                            [&]{ odeSwapSolveInd(odeSlotPred, _rxId); },
+                            foceiRetryOpts(odeRelaxGlobal), _hk);
+      predSolve = true;
+      _likDensityOnlyN.fetch_add(1, std::memory_order_relaxed);
+    } else if (fInd->doFD == 0) {
       neqGuard.reset(new OdeSwapScope(odeSlotInner, ind, op));
       FoceiRetryHooks _hk;
       j = odeSwapSolveRetry(op, ind, fInd->stickyRecalcN2,
@@ -3262,8 +3299,8 @@ double likInner0(double *eta, int id) {
       // c.zeros(); already reset
       // Vid.zeros(); // already reset when needed
       // Check to see if finite difference step size needs to be optimized
-      bool finiteDiffNeeded = predSolve;
-      for (int ii = 0; ii < op_focei.neta; ++ii) {
+      bool finiteDiffNeeded = predSolve && !densityOnly;
+      for (int ii = 0; !densityOnly && ii < op_focei.neta; ++ii) {
         if (op_focei.etaFD[ii]==1) {
           finiteDiffNeeded = true;
         }
@@ -3856,7 +3893,12 @@ double likInner0(double *eta, int id) {
         if (fInd->nNonNormal && op_focei.adjLik) {
           fInd->llik -= (fInd->nNonNormal - fInd->nCensLl)*M_LN_SQRT_2PI;
         }
-        std::copy(&eta[0], &eta[0] + op_focei.neta, &fInd->oldEta[0]);
+        if (densityOnly) {
+          // lp/a/c hold no eta gradient: do not let a later call reuse them
+          fInd->setup = 0;
+        } else {
+          std::copy(&eta[0], &eta[0] + op_focei.neta, &fInd->oldEta[0]);
+        }
       }
     }
   }
@@ -16205,8 +16247,9 @@ bool impGetHessian(int id, arma::mat& H) {
   return calcEtaHessian(fInd->eta, 0, id, fInd, ind, H, H0);
 }
 
-double impEvalJointLik(const arma::vec& eta, int id) {
+double impEvalJointLik(const arma::vec& eta, int id, bool densityOnly) {
   std::vector<double> ev(eta.begin(), eta.end());
+  LikInner0DensityOnly _dOnly(densityOnly);
   return likInner0(ev.data(), id);
 }
 

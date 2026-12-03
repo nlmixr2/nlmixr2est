@@ -1412,5 +1412,6 @@ List odeSwapInfo_() {
     _["esInstallR"] = (double)_odeEsInstallR,
     _["pinDeny"] = (double)odeSwapPinDeny(),
     _["impThetaSensHarvestN"] = (double)impThetaSensHarvestN(),
+    _["likDensityOnlyN"] = (double)likDensityOnlyN(),
     _["tablePoolSolveN"] = (double)tablePoolSolveN());
 }
