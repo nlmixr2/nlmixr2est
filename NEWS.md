@@ -1135,6 +1135,11 @@
 
 ### NPDE
 
+- NPDE now decorrelate a subject's observations.  The Cholesky route
+  multiplied by `inv(U)` instead of `inv(U)'` and the eigen fallback used
+  `V^(1/2)` instead of `V^(-1/2)`, so NPDE within a subject stayed correlated
+  (#1592).
+
 - NPDE of censored observations now draws each censored value from the
   subject's simulated predictive distribution (a Gaussian copula of the
   simulations), conditional on its measured observations and truncated to its
