@@ -126,12 +126,18 @@ test_that("the full |r| covariance agrees with the native one and does not depen
   names(.d) <- c("ID", "TIME", "AMT", "DV", "EVID", "WT")
   .d <- .d[.d$ID %in% unique(.d$ID)[1:8], ]
   .fit <- function(prune) {
-    withr::with_options(list(nlmixr2est.sensPrune = prune), suppressMessages(suppressWarnings(
-      nlmixr2(.m, .d, "focei", foceiControl(
-        print = 0L, calcTables = FALSE, covMethod = "r", interaction = 0L, maxOuterIterations = 0L,
-        rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10)
-      ))
-    )))
+    .ctl <- foceiControl(
+      print = 0L,
+      calcTables = FALSE,
+      covMethod = "r",
+      interaction = 0L,
+      maxOuterIterations = 0L,
+      rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10)
+    )
+    withr::with_options(
+      list(nlmixr2est.sensPrune = prune),
+      suppressMessages(suppressWarnings(nlmixr2(.m, .d, "focei", .ctl)))
+    )
   }
   .f1 <- .fit(TRUE)
   .f2 <- .fit(FALSE)
