@@ -134,6 +134,17 @@ test_that("a repaired full R feeds the sandwich and relabels a native \"r+\"", {
   .e <- .ev("r+", -1e-5)
   expect_true(.foceiInstallFdFullCov(.e))
   expect_identical(.e$covMethod, "r+ (full)")
+  .ch <- cholSEpd_(.e$.fdFullR, (.Machine$double.eps)^(1 / 3))
+  expect_false(.ch$pd)
+  expect_equal(unname(.e$cov), solve(unname(.e$.fdFullR) + diag(as.vector(.ch$E))), tolerance = 1e-8)
+  expect_equal(unname(.e$covR), unname(.e$cov))
+  # a requested sandwich over a native "|r|" (theta-only S unusable) names the repair
+  .e <- .ev("|r|", -0.05, .S)
+  .e$ui <- new.env(parent = emptyenv())
+  .e$ui$control <- list(covMethod = .covMethodSlot[["r,s"]])
+  expect_true(.foceiInstallFdFullCov(.e))
+  expect_identical(.e$covMethod, "|r|,s (full)")
+  expect_equal(unname(.e$cov), .abs %*% .S %*% .abs, tolerance = 1e-6)
 })
 
 test_that("the full |r| covariance agrees with the native one and does not depend on history", {
@@ -179,7 +190,7 @@ test_that("the full |r| covariance agrees with the native one and does not depen
   .f3 <- .fit(TRUE)
   # every run installs the full shape (14 x 14), whatever the sign of the noise eigenvalue
   for (.f in list(.f1, .f2, .f3)) {
-    expect_true(grepl("(full)", .f$covMethod, fixed = TRUE))
+    expect_identical(.f$covMethod, "|r| (full)")
     expect_identical(dim(.f$cov), c(14L, 14L))
   }
   expect_equal(.f1$cov, .f3$cov)

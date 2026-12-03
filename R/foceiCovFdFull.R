@@ -252,9 +252,8 @@
   } # analytic / failed / "" / boundary -> keep native
   .S <- get0(".fdFullS", envir = .ret, inherits = FALSE)
   .full <- .foceiFdFullShapes(get(".fdFullCov", envir = .ret), .S)
-  # The native step repairs an indefinite R ("r+" / "|r|", covAcceptRule()); repair the
-  # full R by the same rule, so whether the full shape is installed does not hang on
-  # the sign of a noise-level eigenvalue
+  # Where the native step repaired its R ("r+" / "|r|", covAcceptRule()), repair the full
+  # R by the same rule rather than reject it on the sign of a noise-level eigenvalue
   .rep <- if (!.full$r$ok && grepl("^(r\\+|\\|r\\|)", .covBaseName(.env))) .foceiFdFullRepair(.ret)
   if (!is.null(.rep)) {
     .full <- .foceiFdFullShapes(.rep$cov, .S)
@@ -283,10 +282,15 @@
     # requested control can install a sandwich where the env still says "s".  Only
     # rewrite the TYPE when it differs, so the env's "r+"/"|r|" decorations survive when
     # they agree; either way the name carries the " (full)" scope suffix.
+    .nm <- if (identical(.type, .envType)) .env else .type
+    if (!is.null(.rep)) {
+      # an R-based shape built from the repaired R carries the repair in its name
+      .nm <- sub("^r(?=,|$)", .rep$type, .nm, perl = TRUE)
+    }
     .covInstall(
       .ret,
       .full[[.type]]$cov,
-      .covFullName(if (identical(.type, .envType)) .env else .type),
+      .covFullName(.nm),
       stash = FALSE,
       refresh = "none"
     )
