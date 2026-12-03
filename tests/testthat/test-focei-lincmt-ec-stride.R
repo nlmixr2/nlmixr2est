@@ -6,7 +6,23 @@ nmTest({
     )
   })
   test_that("the carry lines set the stride before the first direction input", {
-    .txt <- c("t", "1", "2", "2", "1", "-1", "0", "1", "p1", "v1", "p2", "p3", "p4", "p5", "ka")
+    .txt <- c(
+      "t",
+      "1",
+      "2",
+      "2",
+      "1",
+      "-1",
+      "0",
+      "1",
+      "p1",
+      "v1",
+      "p2",
+      "p3",
+      "p4",
+      "p5",
+      "ka"
+    )
     .l <- .foceiEcCarryLines("rx_ecG1_1_~linCmtB(x)", .txt, 2L, 4L)
     expect_match(.l[1], "^rx_ecStr_~linCmtB\\(.*,-39,4,", perl = TRUE)
     expect_equal(.l[2], "rx_ecG1_1_~linCmtB(x)")
