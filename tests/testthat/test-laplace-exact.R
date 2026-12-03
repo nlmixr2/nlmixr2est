@@ -97,26 +97,35 @@ nmTest({
     .th <- rxode2::rxCores()
     on.exit(rxode2::setRxThreads(.th), add = TRUE)
     rxode2::setRxThreads(1L)
-    fit <- suppressMessages(.nlmixr(model, d, "laplace", laplaceControl(
-      print = 0L, calcTables = FALSE, covMethod = "", fast = TRUE, sigdig = 10L,
+    ctl <- laplaceControl(
+      print = 0L,
+      calcTables = FALSE,
+      covMethod = "",
+      fast = TRUE,
+      sigdig = 10L,
       maxOuterIterations = 0L
-    )))
+    )
+    fit <- suppressMessages(.nlmixr(model, d, "laplace", ctl))
     og <- nlmixr2ObjGrad(fit)
     expect_gt(attr(og, "nAnalyticGradDirect"), 0L)
     th <- fit$theta
     .obj <- function(t) nlmixr2ObjGrad(fit, theta = t)$objective
     # Richardson-extrapolated central difference of the objective
-    fd <- vapply(names(th), function(n) {
-      .d <- function(h) {
-        tp <- th
-        tm <- th
-        tp[n] <- th[[n]] + h
-        tm[n] <- th[[n]] - h
-        (.obj(tp) - .obj(tm)) / (2 * h)
-      }
-      h <- 1e-3 * max(abs(th[[n]]), 0.1)
-      (4 * .d(h / 2) - .d(h)) / 3
-    }, numeric(1))
+    fd <- vapply(
+      names(th),
+      function(n) {
+        .d <- function(h) {
+          tp <- th
+          tm <- th
+          tp[n] <- th[[n]] + h
+          tm[n] <- th[[n]] - h
+          (.obj(tp) - .obj(tm)) / (2 * h)
+        }
+        h <- 1e-3 * max(abs(th[[n]]), 0.1)
+        (4 * .d(h / 2) - .d(h)) / 3
+      },
+      numeric(1)
+    )
     for (n in names(th)) {
       expect_equal(og$gradient[[n]], fd[[n]], tolerance = 2e-6, label = n)
     }
