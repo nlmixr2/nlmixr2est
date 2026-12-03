@@ -474,7 +474,10 @@
       warning(.mstepNote, call. = FALSE)
     }
     .saemRes <- nlmixrWithTiming("saem", {
-      .model$saem_mod(.cfg)
+      .r <- .model$saem_mod(.cfg)
+      # the kernel runs the covMethod="sa" phase; report it as covariance
+      .nlmixrSplitTiming("covariance", .r$saCovTime)
+      .r
     })
     .resCfg <- attr(.saemRes, "saem.cfg")
     if (is.list(.resCfg)) {
