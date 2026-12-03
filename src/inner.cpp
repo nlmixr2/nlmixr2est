@@ -17947,7 +17947,7 @@ struct VaeOuterE {
   arma::vec f, R;
   arma::mat a, aR, Rsig;
   arma::cube A, AR, RsigDir, Rsig2;
-  arma::mat A3;                 // [no, nd^3] 3rd-order block (i + nd*(j + nd*k)), when read
+  arma::mat A3;                 // [no, neta^2 nd] 3rd-order block, (eta l, eta m, dir k) at l + neta*(m + neta*k)
   arma::mat trans;              // [no, 4] yj/lambda/low/hi when the model has one
   int nobs = 0;
   bool ok = false;
@@ -19667,7 +19667,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // (nobs, nd, nd) of zeros.  Skipping the allocation only becomes safe once no R
     // caller reads these (8F.6); the AGQ node solve is the one that would benefit.
     E.f.set_size(nobs); E.a.zeros(nobs, nd); E.A.zeros(nobs, nd, nd);
-    if (!C.f3.empty()) E.A3.zeros(nobs, (arma::uword)nd * nd * nd);
+    if (!C.f3.empty()) E.A3.zeros(nobs, (arma::uword)neta * neta * nd);
     if (hasR) {
       E.R.set_size(nobs); E.aR.zeros(nobs, nd); E.AR.zeros(nobs, nd, nd);
       if (nsig > 0) {
@@ -19701,12 +19701,15 @@ static void outerSolveFill(int slot, rxSolveF *fns,
         E.A(ko, C.iiF[r], C.jjF[r]) = v; E.A(ko, C.jjF[r], C.iiF[r]) = v;
       }
       for (size_t r = 0; r < C.f3.size(); ++r) {
-        // symmetric in all three indices: fill every permutation
+        // symmetric in all three indices: fill every permutation whose first two are etas
         const double v = lhs[C.f3[r]];
         const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
         static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
-        for (int q = 0; q < 6; ++q)
-          E.A3(ko, t[pm[q][0]] + C.nd * (t[pm[q][1]] + C.nd * t[pm[q][2]])) = v;
+        for (int q = 0; q < 6; ++q) {
+          const int a = t[pm[q][0]], b = t[pm[q][1]], c = t[pm[q][2]];
+          if (a < neta && b < neta && c < nd)
+            E.A3(ko, a + neta * (b + neta * c)) = v;
+        }
       }
       if (hasR) {
         E.R[ko] = lhs[rvarf];
@@ -20892,14 +20895,13 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   // dH_lm = -sum_o [A3(l,m,s) + sum_r A3(l,m,r) sh_r]
   auto trDH = [&](int i, const arma::vec &sh, int s) {
     const arma::mat &A3 = Es[(size_t)i].A3;
-    const int nd = G.nd;
     double tr = 0.0;
     for (int l = 0; l < neta; ++l)
       for (int m = 0; m < neta; ++m) {
         double acc = 0.0;
         for (int r = 0; r < neta; ++r)
-          if (sh[r] != 0.0) acc += sh[r] * arma::accu(A3.col(l + nd * (m + nd * r)));
-        if (s >= 0) acc += arma::accu(A3.col(l + nd * (m + nd * s)));
+          if (sh[r] != 0.0) acc += sh[r] * arma::accu(A3.col(l + neta * (m + neta * r)));
+        if (s >= 0) acc += arma::accu(A3.col(l + neta * (m + neta * s)));
         tr -= Hi[(size_t)i](l, m) * acc;
       }
     return tr;
@@ -20910,7 +20912,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
     for (int i = 0; i < nsub; ++i) {
       if (!llSubjectHiScore(Es[(size_t)i], Oi, ebes, i, neta, Hi[(size_t)i], Sres))
         return false;
-      if (eta3) eta3 = (int)Es[(size_t)i].A3.n_cols == G.nd * G.nd * G.nd &&
+      if (eta3) eta3 = (int)Es[(size_t)i].A3.n_cols == neta * neta * G.nd &&
              Es[(size_t)i].A3.is_finite();
     }
     for (int p = 0; p < nth; ++p) {
