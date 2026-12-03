@@ -695,6 +695,44 @@ rxSolveF *odeSwapFns(int slot) {
   return odeSwapLoaded(slot) ? _odeReg[slot].fns : NULL;
 }
 
+#ifdef RXODE2_SUBJCONST_API
+// Enable (or disable) slot's subject-level cache for solve generation gen and size its
+// per-thread blocks; called under _odeScMutex.
+static void odeSwapScRefresh(int slot, OdeModelReg &m, rx_solve *rx, int gen) {
+  // otherwise disabled: computes every line per call
+  m.scOwn = odeSwapScOwn(m, rx);
+  if (m.scOwn) {
+    // the solve's threads, or more if nlmixr2est runs more on this solve
+    // (impSetSolveCores, outerSolveFill)
+    int cores = rx->op->cores > 0 ? rx->op->cores : 1;
+#ifdef _OPENMP
+    if (omp_get_max_threads() > cores) cores = omp_get_max_threads();
+#endif
+    m.scEnable(gen);
+    m.scD.assign((size_t)m.scN * cores, 0.0);
+    m.scI.assign((size_t)RX_SC_IHEAD * cores, 0);
+    m.scCores = cores;
+  } else {
+    m.scEnable(-1); // registration enabled it for the current solve
+    m.scCores = 0;
+  }
+  m.scGen = gen;
+  _odeScGen[slot].store(gen, std::memory_order_release);
+}
+
+// rxode2's thread slot: set by nlmixr2est's own parallel regions (nmParallel.h);
+// outside them, the OpenMP thread.
+static int odeSwapScThread() {
+  int th = getRxThreadId();
+#ifdef _OPENMP
+  if (th < 0) th = omp_get_thread_num();
+#else
+  if (th < 0) th = 0;
+#endif
+  return th;
+}
+#endif
+
 // Point the individual at this slot's own block of subject-level values; a
 // subject initialization or rxSubjConstClear() invalidates every model's block
 // for the individual (its epoch).  The first solve of a slot in
@@ -710,37 +748,10 @@ static bool odeSwapScAttach(int slot, rx_solve *rx, rx_solving_options_ind *ind)
   int gen = rx->subjConstGen;
   if (_odeScGen[slot].load(std::memory_order_acquire) != gen) {
     std::lock_guard<std::mutex> _lk(_odeScMutex);
-    if (m.scGen != gen) {
-      // otherwise disabled: computes every line per call
-      m.scOwn = odeSwapScOwn(m, rx);
-      if (m.scOwn) {
-        // the solve's threads, or more if nlmixr2est runs more on this solve
-        // (impSetSolveCores, outerSolveFill)
-        int cores = rx->op->cores > 0 ? rx->op->cores : 1;
-#ifdef _OPENMP
-        if (omp_get_max_threads() > cores) cores = omp_get_max_threads();
-#endif
-        m.scEnable(gen);
-        m.scD.assign((size_t)m.scN * cores, 0.0);
-        m.scI.assign((size_t)RX_SC_IHEAD * cores, 0);
-        m.scCores = cores;
-      } else {
-        m.scEnable(-1); // registration enabled it for the current solve
-        m.scCores = 0;
-      }
-      m.scGen = gen;
-      _odeScGen[slot].store(gen, std::memory_order_release);
-    }
+    if (m.scGen != gen) odeSwapScRefresh(slot, m, rx, gen);
   }
   if (!m.scOwn) return false;
-  // rxode2's thread slot: set by nlmixr2est's own parallel regions
-  // (nmParallel.h); outside them, the OpenMP thread
-  int th = getRxThreadId();
-#ifdef _OPENMP
-  if (th < 0) th = omp_get_thread_num();
-#else
-  if (th < 0) th = 0;
-#endif
+  int th = odeSwapScThread();
   if (th < 0 || th >= m.scCores) return false;
   rxSetIndCache(ind, m.scD.data() + (size_t)m.scN * th, m.scN,
                 m.scI.data() + (size_t)RX_SC_IHEAD * th);

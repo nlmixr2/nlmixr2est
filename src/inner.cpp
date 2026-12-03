@@ -19737,55 +19737,42 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
   return outerReadJudge(E, C, nobs, ko);
 }
 
-// Whether the ko rows outerReadE read are a usable solve of all nobs observations.
+// Whether every block of E that the column map C fills is finite.  Unfilled corners of
+// A/AR/Rsig2 are zeros, so a non-finite here always came from calc_lhs.
+static bool outerReadFinite(const VaeOuterE &E, const OuterCols &C) {
+  if (!(E.f.is_finite() && E.a.is_finite() && E.A.is_finite())) return false;
+  if (C.hasR) {
+    if (!(E.R.is_finite() && E.aR.is_finite() && E.AR.is_finite())) return false;
+    if (C.nsig > 0 &&
+        !(E.Rsig.is_finite() && E.RsigDir.is_finite() && E.Rsig2.is_finite())) return false;
+  }
+  return !C.hasT || E.trans.is_finite();
+}
+
+// Whether a log/boxCox transform floored some row's UNtransformed prediction at _eps
+// (rxode2's TBS lowering).  The objective is locally constant there while the augmented
+// model differentiates the unclamped expression (nlmixr2/nlmixr2est#867), so the subject
+// must take the per-subject finite-difference fallback.  A floored value round-trips to
+// <= _eps.
+static bool outerTransClamped(const VaeOuterE &E, int nobs) {
+  for (int ko = 0; ko < nobs; ++ko) {
+    int _tYj0 = (int)E.trans(ko, 0), _tDist = 0, _tTrans = 0;
+    _splitYj(&_tYj0, &_tDist, &_tTrans);
+    if (_tTrans != 0 && _tTrans != 3) continue;   // not boxCox(0) or log/lnorm(3)
+    double _rawF = _powerDi(E.f[ko], E.trans(ko, 1), (int)E.trans(ko, 0),
+                            E.trans(ko, 2), E.trans(ko, 3));
+    if (!R_finite(_rawF) || _rawF <= _eps) return true;
+  }
+  return false;
+}
+
+// Whether the ko rows outerReadE read are a usable solve of all nobs observations.  The
+// values read are judged because ISNA(solve[0]) misses a solve that left NaN/Inf.  Gated
+// on `ko == nobs` first: E.f and E.R are set_size (NOT zeroed), so a short read would
+// scan uninitialized memory.
 static bool outerReadJudge(const VaeOuterE &E, const OuterCols &C, int nobs, int ko) {
-  const int nsig = C.nsig;
-  const bool hasR = C.hasR, hasT = C.hasT;
-  // `ko == nobs` on its own can never be false: nobs counts the evid==0 rows over
-  // getIndNallTimes(ind) and this loop walks the same range with the same predicate.
-  // So the only flag left was ISNA(solve[0]) -- and ISNA is R's NA specifically, not a
-  // general NaN.  A solve that gave up and left NaN/Inf therefore came back "ok", its
-  // NaNs flowed through the kernel, and the failure surfaced only at gradPooledCore's
-  // closing gOut.is_finite() -- as a whole-gradient decline, never as a flag.  Judge
-  // the values that were actually read.  Unfilled corners of A/AR/Rsig2 are zeros, so
-  // a non-finite here always came from calc_lhs.
-  //
-  // Gated on `ko == nobs` rather than &&-ed with it: E.f and E.R are set_size (NOT
-  // zeroed), so short of that invariant the is_finite() scan below reads uninitialized
-  // memory.  The result would still be correct -- ok is false either way -- but the read
-  // itself is undefined, and it is exactly what a sanitizer build is for.
-  bool fin = (ko == nobs);
-  if (fin) {
-    fin = E.f.is_finite() && E.a.is_finite() && E.A.is_finite();
-    if (fin && hasR) {
-      fin = E.R.is_finite() && E.aR.is_finite() && E.AR.is_finite();
-      if (fin && nsig > 0)
-        fin = E.Rsig.is_finite() && E.RsigDir.is_finite() && E.Rsig2.is_finite();
-    }
-    if (fin && hasT) fin = E.trans.is_finite();
-  }
-  if (fin && hasT) {
-    // A log/boxCox transform floors a non-positive UNtransformed prediction at
-    // _eps (rxode2's TBS lowering: rxode2_model_shared.h::_safe_log_ /
-    // rxode2.h::_powerD case 0/3), so a clamped row's E.f is finite but the
-    // objective is LOCALLY CONSTANT there while this augmented model keeps
-    // differentiating the unclamped expression -- the analytic gradient is then
-    // not the gradient of the objective being minimized (nlmixr2/nlmixr2est#867).
-    // Detect it by round-tripping the inverse transform: a floored value lands
-    // back at <= _eps.  Treat the whole subject as unsolved so it takes the same
-    // per-subject finite-difference fallback a failed augmented solve already
-    // uses -- that differences the ACTUAL (clamped) objective, so it stays
-    // consistent with it at exactly the rows where the analytic assembly cannot.
-    for (int ko = 0; ko < nobs && fin; ++ko) {
-      int _tYj0 = (int)E.trans(ko, 0), _tDist = 0, _tTrans = 0;
-      _splitYj(&_tYj0, &_tDist, &_tTrans);
-      if (_tTrans != 0 && _tTrans != 3) continue;   // not boxCox(0) or log/lnorm(3)
-      double _rawF = _powerDi(E.f[ko], E.trans(ko, 1), (int)E.trans(ko, 0),
-                              E.trans(ko, 2), E.trans(ko, 3));
-      if (!R_finite(_rawF) || _rawF <= _eps) fin = false;
-    }
-  }
-  return fin;
+  if (ko != nobs || !outerReadFinite(E, C)) return false;
+  return !(C.hasT && outerTransClamped(E, nobs));
 }
 
 // Size E's buffers for nobs observations of the model described by C.
@@ -19800,6 +19787,76 @@ static void outerAllocE(VaeOuterE &E, const OuterCols &C, int nobs) {
     }
   }
   if (C.hasT) E.trans.zeros(nobs, 4);
+}
+
+// TEST HOOK ids from NLMIXR2EST_OUTER_FAIL_ID (comma-separated, 0-based); see outerSolveFill.
+static std::vector<int> outerFailIds() {
+  std::vector<int> ids;
+  const char *e_ = getenv("NLMIXR2EST_OUTER_FAIL_ID");
+  if (e_ == NULL) return ids;
+  for (const char *p = e_; *p != '\0'; ) {
+    char *endp = NULL;
+    long v = strtol(p, &endp, 10);
+    if (endp == p) { p++; continue; }
+    ids.push_back((int)v);
+    p = endp;
+    while (*p == ',' || *p == ' ') p++;
+  }
+  return ids;
+}
+
+// theta + eta into this subject's par_ptr (shared positional layout)
+static void outerSetPars(rx_solving_options_ind *ind, const std::vector<double> &thVals,
+                         const arma::mat &ebes, int id, int neta) {
+  for (int t = 0; t < (int)op_focei.ntheta && t < (int)thVals.size(); ++t)
+    setIndParPtr(ind, op_focei.thetaTrans[t], thVals[(size_t)t]);
+  for (int j = 0; j < neta; ++j)
+    setIndParPtr(ind, op_focei.etaTrans[j], ebes(id, j));
+}
+
+// Number of observation (evid == 0) rows of a subject.
+static int outerCountObs(rx_solving_options_ind *ind) {
+  int nobs = 0;
+  for (int q = 0; q < getIndNallTimes(ind); ++q)
+    if (getIndEvid(ind, getIndIx(ind, q)) == 0) nobs++;
+  return nobs;
+}
+
+// This subject's sticky outer-retry counter (a scratch slot past the tracked range).
+static int &outerRetryCounter(int id) {
+  return (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
+    op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
+}
+
+// Loosen the subject's tolerance and re-solve until fill() reads finite values, on the
+// same ladder and per-subject counter as a failed solve.  Returns whether it was rescued.
+template <typename Fill>
+static bool outerRescueNonFinite(int slot, rxSolveF *fns, rx_solving_options *op,
+                                 rx_solving_options_ind *ind, int _rxId, int id, Fill &fill) {
+  const OdeRetryOpts _o = foceiOuterRetryOpts();
+  int &_perN2 = outerRetryCounter(id);
+  const double _tol0 = getIndTolFactor(ind);
+  bool fin = false;
+  for (int _j = 0; !fin && _perN2 <= _o.stickyRecalcN && _j < _o.maxOdeRecalc; ++_j) {
+    _perN2++;
+    setIndTolFactor(ind, getIndTolFactor(ind) * _o.odeRecalcFactor);
+    setIndSolve(ind, -1);
+    if (_o.resetBadSolveEachRetry) resetOpBadSolve(op);
+    iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
+    odeSwapSolveInd(slot, _rxId);
+    double *_s0 = getIndSolve(ind);
+    if (getOpNeq(op) > 0 && ISNA(_s0[0])) continue;   // nothing usable to read back
+    fin = fill();
+  }
+  if (!fin) return false;
+  // Restore the tolerance on success, as odeSwapRetryCore does, so the loosening does not
+  // leak into this subject's later solves.
+  if (_o.restoreTolOnSuccess && _perN2 <= _o.stickyRecalcN) setIndTolFactor(ind, _tol0);
+#ifdef _OPENMP
+#pragma omp atomic
+#endif
+  op_focei.nOuterSolveRelaxed++;
+  return true;
 }
 
 // Unpack the augmented model's lhs column map and solve every subject in the shared
@@ -19836,20 +19893,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
   // tests/testthat/test-focei-outer-fd-fallback.R is the only consumer; grep "TEST HOOK" for
   // the pair of them (this and NLMIXR2EST_OUTER_FD_SKIP).  Both can go once the path has been
   // exercised another way -- the test file goes with them.
-  std::vector<int> _failIds;
-  {
-    const char *e_ = getenv("NLMIXR2EST_OUTER_FAIL_ID");
-    if (e_ != NULL && e_[0] != '\0') {
-      for (const char *p = e_; *p != '\0'; ) {
-        char *endp = NULL;
-        long v = strtol(p, &endp, 10);
-        if (endp == p) { p++; continue; }
-        _failIds.push_back((int)v);
-        p = endp;
-        while (*p == ',' || *p == ' ') p++;
-      }
-    }
-  }
+  const std::vector<int> _failIds = outerFailIds();
   if (doParallel) { sortIds(rx, 2); _innerParallel.store(1, std::memory_order_release); }
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(cores) schedule(dynamic) if(doParallel)
@@ -19860,11 +19904,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     int _rxId = getRxId(id);
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, _rxId);
     VaeOuterE& E = Es[subject >= 0 ? 0 : (size_t)id];
-    // theta + eta into this subject's par_ptr (shared positional layout)
-    for (int t = 0; t < (int)op_focei.ntheta && t < (int)thVals.size(); ++t)
-      setIndParPtr(ind, op_focei.thetaTrans[t], thVals[(size_t)t]);
-    for (int j = 0; j < neta; ++j)
-      setIndParPtr(ind, op_focei.etaTrans[j], ebes(id, j));
+    outerSetPars(ind, thVals, ebes, id, neta);
     // the pool is sized for THIS model; the inner MAP's neqOverride must not apply
     OdeSwapScope neqGuard(slot, ind, op);
     // Two things have to hold before this subject is solved, and BOTH are needed:
@@ -19887,9 +19927,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // makes this safe inside the parallel loop.
     {
       FoceiOuterRetryHooks _ohk;
-      int &_perN = (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
-        op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
-      odeSwapSolveRetry(op, ind, _perN, [&]{ odeSwapSolveInd(slot, _rxId); },
+      odeSwapSolveRetry(op, ind, outerRetryCounter(id), [&]{ odeSwapSolveInd(slot, _rxId); },
                         foceiOuterRetryOpts(), _ohk);
     }
     double *solve0 = getIndSolve(ind);
@@ -19901,9 +19939,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // `if (nobsAll[i] <= 0) return` on the next line then rejected precisely the subject
     // the fallback exists for.  The whole per-subject FD path was unreachable because of
     // this statement order.
-    int nobs = 0;
-    for (int q = 0; q < getIndNallTimes(ind); ++q)
-      if (getIndEvid(ind, getIndIx(ind, q)) == 0) nobs++;
+    const int nobs = outerCountObs(ind);
     E.nobs = nobs;
     if (getOpNeq(op) > 0 && ISNA(solve0[0])) { E.ok = false; continue; }
     // the adjoint seed callback already read this subject's solve back (#1496)
@@ -19939,32 +19975,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // iniSubjectE/calc_lhs, which perturbs which subjects are retried on solves that are
     // fine today and measurably degraded the analytic gradient.  This form cannot touch a
     // subject that already reads finite.
-    if (!fin) {
-      const OdeRetryOpts _o = foceiOuterRetryOpts();
-      int &_perN2 = (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
-        op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
-      const double _tol0 = getIndTolFactor(ind);
-      for (int _j = 0; !fin && _perN2 <= _o.stickyRecalcN && _j < _o.maxOdeRecalc; ++_j) {
-        _perN2++;
-        setIndTolFactor(ind, getIndTolFactor(ind) * _o.odeRecalcFactor);
-        setIndSolve(ind, -1);
-        if (_o.resetBadSolveEachRetry) resetOpBadSolve(op);
-        iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
-        odeSwapSolveInd(slot, _rxId);
-        double *_s0 = getIndSolve(ind);
-        if (getOpNeq(op) > 0 && ISNA(_s0[0])) continue;   // nothing usable to read back
-        fin = fillFromSolve();
-      }
-      if (fin) {
-        // Rescued.  Restore the tolerance on success, as odeSwapRetryCore does, so the
-        // loosening does not leak into this subject's later solves.
-        if (_o.restoreTolOnSuccess && _perN2 <= _o.stickyRecalcN) setIndTolFactor(ind, _tol0);
-#ifdef _OPENMP
-#pragma omp atomic
-#endif
-        op_focei.nOuterSolveRelaxed++;
-      }
-    }
+    if (!fin) fin = outerRescueNonFinite(slot, fns, op, ind, _rxId, id, fillFromSolve);
     E.ok = fin;
     // Test hook: force this subject's augmented solve to count as failed, so the
     // per-subject fallback can be exercised deterministically.  It needs a hook because
@@ -19976,8 +19987,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // Parsed once per fill, ABOVE the parallel region: a function-local static latched
     // the env var on the FIRST fill of the session, so any healthy fit earlier in the
     // script silently disarmed the hook.
-    for (size_t q = 0; q < _failIds.size(); ++q)
-      if (_failIds[q] == id) { E.ok = false; break; }
+    if (std::find(_failIds.begin(), _failIds.end(), id) != _failIds.end()) E.ok = false;
   }
   if (doParallel) { _innerParallel.store(0, std::memory_order_release); sortIds(rx, 0); }
   // Counted HERE, at the pooled solve itself, not at the R-facing wrapper.  It used to
