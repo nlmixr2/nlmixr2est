@@ -21992,6 +21992,12 @@ static int adjFoceLeanNewton(int cSub, int pass, int nPrev, const double *pair, 
   if (adjPairSym(pair, pairOut, G.neta, S.C)) ok = 1;
   return 0;
 }
+// lean FOCE frozen R: E's own (fp) or the eta = 0 solve's; nullptr when that is missing
+static const arma::vec *adjFoceLeanR0(const FoceLeanCtx &F, const VaeOuterE &E, int cSub, int nobs) {
+  if (F.fp) return &E.R;
+  if (F.E0 == nullptr || (int)(*F.E0)[(size_t)cSub].R.n_elem != nobs) return nullptr;
+  return &(*F.E0)[(size_t)cSub].R;
+}
 // The lean FOCE callback (#1496): the frozen-variance mode's seeds on the same K-set protocol
 static int adjFoceLeanCb0(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                           const double *pairOut, int nobs, int nBase, int np, double *cover,
@@ -22016,11 +22022,8 @@ static int adjFoceLeanCb0(int cSub, int pass, int nPrev, const double *grad, con
   }
   if (F.mode == 2)
     return adjFoceLeanPop(cSub, pass, nPrev, grad, nobs, nBase, np, cover, pairSet, L);
-  const arma::vec *R0 = &E.R;
-  if (!F.fp) {
-    if (F.E0 == nullptr || (int)(*F.E0)[(size_t)cSub].R.n_elem != nobs) return pass == 0 ? -1 : 0;
-    R0 = &(*F.E0)[(size_t)cSub].R;
-  }
+  const arma::vec *R0 = adjFoceLeanR0(F, E, cSub, nobs);
+  if (R0 == nullptr) return pass == 0 ? -1 : 0;
   if (F.mode == 0)
     return adjFoceLeanNewton(cSub, pass, nPrev, pair, pairOut, nobs, nBase, *R0, ehat, cover,
                              outSeed, pairSet, L);
