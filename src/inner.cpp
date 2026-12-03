@@ -2538,6 +2538,16 @@ struct FoceiRetryHooks {
   void onSticky() { op_focei.stickyTol.store(1, std::memory_order_relaxed); }
 };
 
+// A density-only likInner0() solve: its loosening ends with the solve, so it is
+// never reported as permanent.
+struct DensityRetryHooks {
+  void onRetry() {
+    op_focei.reducedTol.store(1, std::memory_order_relaxed);
+    op_focei.reducedTol2.store(1, std::memory_order_relaxed);
+  }
+  void onSticky() {}
+};
+
 // Outer counterparts of FoceiRetryHooks: separate latches so a fit that loosened
 // only the outer solve reports the outer knob.
 struct FoceiOuterRetryHooks {
@@ -3282,12 +3292,13 @@ double likInner0(double *eta, int id) {
 
     if (densityOnly) {
       // the density alone: the pred model.  The retry loosens only this subject
-      // (the global factor races in the parallel E-step), and the subject's own
-      // factor is put back so the loosening does not outlive this solve.
+      // (the global factor races in the parallel E-step) and only for this solve:
+      // its own counter, and the subject's factor is put back afterwards.
       neqGuard.reset(new OdeSwapScope(odeSlotPred, ind, op));
-      FoceiRetryHooks _hk;
+      DensityRetryHooks _hk;
       const double _tol0 = getIndTolFactor(ind);
-      j = odeSwapSolveRetry(op, ind, fInd->stickyRecalcN2,
+      int _sticky = 0;
+      j = odeSwapSolveRetry(op, ind, _sticky,
                             [&]{ odeSwapSolveInd(odeSlotPred, _rxId); },
                             foceiRetryOpts(odeRelaxInd), _hk);
       setIndTolFactor(ind, _tol0);
