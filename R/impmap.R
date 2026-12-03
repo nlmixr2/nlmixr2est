@@ -592,19 +592,13 @@
 #'   `isample` weighted samples.
 #' @param sirSample Number of SIR resampled points per subject; `NULL` uses
 #'   `max(25, ceiling(isample/10))`.  Must be at most `isample`.
-#' @param combSens When `TRUE` (the default) and there are non-mu (structural
-#'   or residual-error) thetas to estimate, carry their sensitivity columns on
-#'   the INNER model itself (the combined eta+theta sensitivity build, #958)
-#'   instead of compiling and solving a separate, dedicated model for them.
-#'   With `sir=FALSE` (the default) the E-step's own per-sample inner solve
-#'   then supplies the M-step's Newton step directly, with no second solve --
-#'   roughly halving the ODE solving the theta-sensitivity Newton step costs.
-#'   Set `FALSE` to use the older two-model path instead. (Earlier versions
-#'   shipped `FALSE` as the default: on a `linCmt()` model with a single
-#'   non-mu structural theta, `combSens=TRUE`/`FALSE` measurably disagreed --
-#'   not `combSens` moving the answer, but an unrelated pre-existing bug in
-#'   how the shared solve pool swapped between peer models, since fixed. The
-#'   two now agree on every fixture measured, so `TRUE` is the default.)
+#' @param combSens Where the sensitivity columns of the non-mu (structural or
+#'   residual-error) thetas live.  `TRUE` carries them on the inner model (the
+#'   combined eta+theta build, #958); `FALSE` uses a separate model without
+#'   eta sensitivities, which the E-step solves once per sample for both the
+#'   weight and the M-step's Newton step (#1704).  `NULL` (the default) uses
+#'   `FALSE` when every endpoint is an untransformed Gaussian, otherwise
+#'   `TRUE`.
 #' @inheritParams saemControl
 #' @return impmapControl object
 #' @export
@@ -645,9 +639,9 @@ impmapControl <- function(
   sir = FALSE,
   sirSample = NULL,
   muModel = c("lin", "none"),
-  combSens = TRUE
+  combSens = NULL
 ) {
-  checkmate::assertLogical(combSens, len = 1, any.missing = FALSE)
+  checkmate::assertLogical(combSens, len = 1, any.missing = FALSE, null.ok = TRUE)
   muModel <- match.arg(muModel)
   gammaMethod <- match.arg(gammaMethod)
   gammaRule <- match.arg(gammaRule)
@@ -1060,6 +1054,38 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
   if (all(.canon == "dnorm")) "global" else "individual"
 }
 
+#' Resolve impmapControl(combSens=)
+#'
+#' `TRUE` carries the theta-sensitivity columns on the inner model (#958);
+#' `FALSE` uses the separate theta-sensitivity model, which the E-step then
+#' solves for both the weight and the M-step harvest without any eta
+#' sensitivities (#1704).  `NULL` picks `FALSE` when every endpoint is an
+#' untransformed Gaussian and the separate model can be built: only then does
+#' its `rx_pred_` score the same density as the inner model's.
+#'
+#' @param combSens The control's value: `TRUE`, `FALSE` or `NULL`
+#' @param ui rxode2 ui object
+#' @param thetaSensIdx 0-based indices of the thetas needing sensitivities
+#' @return `TRUE` or `FALSE`
+#' @noRd
+.impmapResolveCombSens <- function(combSens, ui, thetaSensIdx) {
+  if (length(thetaSensIdx) == 0L) {
+    return(FALSE)
+  }
+  if (!is.null(combSens)) {
+    return(isTRUE(combSens))
+  }
+  .pd <- tryCatch(ui$predDf, error = function(e) NULL)
+  .plain <- is.data.frame(.pd) && nrow(.pd) > 0L &&
+    all(as.character(.pd$distribution) %in% "norm") &&
+    all(as.character(.pd$transform) %in% "untransformed")
+  if (!.plain) {
+    return(TRUE)
+  }
+  .ts <- tryCatch(rxUiGet.impmapThetaSens(list(ui)), error = function(e) NULL)
+  is.null(.ts)
+}
+
 #' Build the $runInfo note naming the efficiency statistic in force
 #'
 #' Both statistics are always computed and stashed on the fit -- NONMEM-style
@@ -1195,34 +1221,9 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
   # error) with sensitivity outputs in the sensitivity model; the M-step Newton
   # update maps its output columns back to these thetas.
   .control$impThetaSensIdx <- as.integer(.impmapEstTheta(ui)$all - 1L)
-  # Combined eta+theta sensitivity build (#958), on by default when there is
-  # anything to differentiate (impmapControl(combSens=FALSE) opts back out):
-  # carries the theta columns on the INNER model itself instead of
-  # compiling+solving a separate rxThetaSens peer.  This is what lets the
-  # E-step's own per-sample inner solve (impEvalJointLik) also harvest the
-  # M-step's d(f)/d(theta)/d(V)/d(theta) columns for free (impThetaSensCollect
-  # / impEStep's harvest path in inner.cpp), instead of the M-step re-solving
-  # every sample from scratch in a second, dedicated model -- roughly halving
-  # the ODE solving the M-step Newton step costs (sir=FALSE, the default).
-  #
-  # This was shipped opt-in at first: on a linCmt() model with a single
-  # non-mu structural theta, combSens=TRUE and combSens=FALSE measurably
-  # disagreed (a Pareto k-hat healthy under one and > 2 under the other).
-  # That was NOT combSens moving the answer -- it uncovered a pre-existing,
-  # independent bug (src/odeSwap.cpp's odeSwapSolveInd(), fixed alongside
-  # this default flip): rx->ndiff (which linCmtB() structural-parameter
-  # derivative(s) to compute, and whether to refresh its cached Jacobian at
-  # all) is one field on the shared rx_solve struct, set once from whichever
-  # model first called rxSolve_() -- odeSwap's peer-swapping never restored
-  # it per slot the way neq/nlhs/cmt-basis already are, so a linCmt() peer
-  # solved after a sibling with a DIFFERENT (or absent) ndiff need could read
-  # a stale, iteration-old d(pred)/d(eta) left by that sibling.  Once
-  # odeSwapSolveInd() restores each slot's own ndiff before every solve,
-  # combSens=TRUE and combSens=FALSE agree exactly (to floating-point noise)
-  # on every fixture measured, including the one that first exposed the gap
-  # -- so there is no longer a reason to keep this off by default.
-  .control$combSens <- isTRUE(.control$combSens) &&
-    length(.control$impThetaSensIdx) > 0L
+  # Where the theta-sensitivity columns live (#958, #1704); see
+  # .impmapResolveCombSens().
+  .control$combSens <- .impmapResolveCombSens(.control$combSens, ui, .control$impThetaSensIdx)
   # whether the E-step may weight from the separate theta-sensitivity model (#1704)
   .control$impThetaSensDensity <- .impmapThetaSensDensityOk(ui)
   # 0-based eta indices whose Omega diagonal is FIXED; the EM Omega update
