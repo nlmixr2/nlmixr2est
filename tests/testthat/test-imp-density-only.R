@@ -81,4 +81,59 @@ nmTest({
     expect_true(is.finite(as.numeric(.f$objf)))
     expect_gte(.densityN() - .n0, 3L * 12L * 50L)
   })
+
+  test_that("two endpoints weight from the theta-sensitivity model as fused", {
+    .mod2 <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45; te0 <- 1
+        eta.ka ~ 0.6; eta.cl ~ 0.3
+        add.sd <- 0.7; eff.sd <- 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        eff <- te0 + 0.2 * cp
+        cp ~ add(add.sd)
+        eff ~ add(eff.sd)
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    .dose <- .d[.d$EVID != 0, ]
+    .dose$DVID <- 1L
+    .cp <- .d[.d$EVID == 0, ]
+    .cp$DVID <- 1L
+    .eff <- .cp
+    .eff$DVID <- 2L
+    .eff$DV <- 1 + 0.2 * .cp$DV + 0.3 * sin(seq_len(nrow(.cp)))
+    .dd <- rbind(.dose, .cp, .eff)
+    .dd <- .dd[order(.dd$ID, .dd$TIME, -.dd$EVID), ]
+    .fit2 <- function(combSens) {
+      rxode2::rxSetSeed(42)
+      suppressWarnings(suppressMessages(nlmixr2(
+        .mod2,
+        .dd,
+        "imp",
+        impControl(
+          print = 0L,
+          nIter = 4L,
+          isample = 50L,
+          covMethod = "",
+          auto = FALSE,
+          sigdig = 6,
+          rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10),
+          combSens = combSens
+        )
+      )))
+    }
+    .n0 <- .densityN()
+    .sep <- .fit2(FALSE)
+    expect_gte(.densityN() - .n0, 4L * 12L * 50L)
+    .fused <- .fit2(TRUE)
+    expect_equal(as.numeric(.sep$objf), as.numeric(.fused$objf), tolerance = 1e-6)
+    expect_equal(unname(fixef(.sep)), unname(fixef(.fused)), tolerance = 1e-6)
+  })
 })
