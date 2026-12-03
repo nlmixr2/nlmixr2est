@@ -80,7 +80,7 @@ itsControl <- function(
     sirSample = 1L,
     its = TRUE
   )
-  .dots[c(names(.its), "sigdig", "gammaMethodUser")] <- NULL
+  .dots[c(names(.its), "sigdig", "gammaMethodUser", "combSensUser")] <- NULL
   do.call(impmapControl, c(list(sigdig = sigdig), .dots, .its))
 }
 
@@ -114,6 +114,7 @@ itsControl <- function(
     ctl[[.n]] <- .def[[.n]]
   }
   ctl$gammaMethodUser <- NULL
+  ctl$combSensUser <- NULL
   ctl$its <- NULL
   .minfo(paste0("`est=\"", est, "\"` restores the importance-sampling defaults of an ITS control"))
   ctl

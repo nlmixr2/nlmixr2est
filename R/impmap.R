@@ -22,6 +22,7 @@
   "gamma",
   "gammaMethod",
   "gammaMethodUser",
+  "combSensUser",
   "gammaRule",
   "df",
   "auto",
@@ -711,7 +712,9 @@ impmapControl <- function(
   # to foceiControl, which has no such argument.
   .gammaMethodUser <- .dots$gammaMethodUser
   .dots$gammaMethodUser <- NULL
-  # impThetaSensDensity is stamped the same way and recomputed per fit
+  # combSensUser and impThetaSensDensity are stamped the same way
+  .combSensUser <- .dots$combSensUser
+  .dots$combSensUser <- NULL
   .dots$impThetaSensDensity <- NULL
   # autoNonNormal is likewise stamped on the RUNTIME control (it records whether
   # the resolved gammaMethod came out "individual"), and is not an argument here
@@ -776,6 +779,9 @@ impmapControl <- function(
   if (!is.null(.gammaMethodUser)) {
     .control$gammaMethodUser <- .gammaMethodUser
   }
+  if (!is.null(.combSensUser)) {
+    .control$combSensUser <- .combSensUser
+  }
   .control$iscaleMin <- as.double(iscaleMin)
   .control$iscaleMax <- as.double(iscaleMax)
   .control$iaccept <- as.double(iaccept)
@@ -837,6 +843,9 @@ rxUiDeparse.impmapControl <- function(object, var) {
   if (!is.null(object$gammaMethodUser)) {
     object$gammaMethod <- object$gammaMethodUser
   }
+  if (!is.null(object$combSensUser)) {
+    object["combSens"] <- list(if (is.na(object$combSensUser)) NULL else object$combSensUser)
+  }
   # defaults that follow other arguments are compared with what those give
   .its <- isTRUE(object$its)
   .derived <- if (.its) {
@@ -865,6 +874,7 @@ rxUiDeparse.impmapControl <- function(object, var) {
       "its",
       "autoNonNormal",
       "gammaMethodUser",
+      "combSensUser",
       "impThetaSensDensity",
       "npEndpointCmt",
       .impmapIdxMapNames,
@@ -1059,28 +1069,23 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
 #' `TRUE` carries the theta-sensitivity columns on the inner model (#958);
 #' `FALSE` uses the separate theta-sensitivity model, which the E-step then
 #' solves for both the weight and the M-step harvest without any eta
-#' sensitivities (#1704).  `NULL` picks `FALSE` when every endpoint is an
-#' untransformed Gaussian and the separate model can be built: only then does
-#' its `rx_pred_` score the same density as the inner model's.
+#' sensitivities (#1704).  `NULL` picks `FALSE` when the separate model scores
+#' the inner model's density (`.impmapThetaSensDensityOk()`) and can be built.
 #'
 #' @param combSens The control's value: `TRUE`, `FALSE` or `NULL`
 #' @param ui rxode2 ui object
 #' @param thetaSensIdx 0-based indices of the thetas needing sensitivities
+#' @param densityOk Result of `.impmapThetaSensDensityOk(ui)`
 #' @return `TRUE` or `FALSE`
 #' @noRd
-.impmapResolveCombSens <- function(combSens, ui, thetaSensIdx) {
+.impmapResolveCombSens <- function(combSens, ui, thetaSensIdx, densityOk) {
   if (length(thetaSensIdx) == 0L) {
     return(FALSE)
   }
   if (!is.null(combSens)) {
     return(isTRUE(combSens))
   }
-  .pd <- tryCatch(ui$predDf, error = function(e) NULL)
-  .plain <- is.data.frame(.pd) &&
-    nrow(.pd) > 0L &&
-    all(as.character(.pd$distribution) %in% "norm") &&
-    all(as.character(.pd$transform) %in% "untransformed")
-  if (!.plain) {
+  if (!isTRUE(densityOk)) {
     return(TRUE)
   }
   .ts <- tryCatch(rxUiGet.impmapThetaSens(list(ui)), error = function(e) NULL)
@@ -1201,6 +1206,27 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
     }
     warning("E-step only (nIter=0): fixed parameters, ", .etaSrc, call. = FALSE)
   }
+  # 0-based theta indices of the estimated non-mu thetas (structural + residual
+  # error) with sensitivity outputs in the sensitivity model; the M-step Newton
+  # update maps its output columns back to these thetas.
+  .control$impThetaSensIdx <- as.integer(.impmapEstTheta(ui)$all - 1L)
+  # Where the theta-sensitivity columns live (#958, #1704); see
+  # .impmapResolveCombSens().  Resolved from what the user asked for, so a
+  # control taken off a fit re-resolves on another model (as gammaMethodUser).
+  .control$impThetaSensDensity <- .impmapThetaSensDensityOk(ui)
+  .csUser <- .control$combSensUser
+  if (is.null(.csUser)) {
+    .csUser <- if (is.null(.control$combSens)) NA else .control$combSens
+  }
+  .control$combSensUser <- .csUser
+  .control$combSens <- .impmapResolveCombSens(
+    if (is.na(.csUser)) NULL else .csUser,
+    ui,
+    .control$impThetaSensIdx,
+    .control$impThetaSensDensity
+  )
+  # foceiOptEnv below builds the models from the ui's control
+  rxode2::rxAssignControlValue(ui, "combSens", .control$combSens)
   # 0-based index maps for the SIMPLE mu-referenced intercepts (theta = population
   # mean of an eta, no covariates): impOuter's M-step shifts each such theta by
   # the mean conditional eta.  Covariate mu-groups are excluded here because they
@@ -1222,16 +1248,7 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
     !(.mr$theta %in% .muRefSharedMu(ui))
   .control$impMuThetaIdx <- .muThetaIdx[.keep]
   .control$impMuEtaIdx <- .muEtaIdx[.keep]
-  # 0-based theta indices of the estimated non-mu thetas (structural + residual
-  # error) with sensitivity outputs in the sensitivity model; the M-step Newton
-  # update maps its output columns back to these thetas.
-  .control$impThetaSensIdx <- as.integer(.impmapEstTheta(ui)$all - 1L)
   .impmapWarnDelayHeld(ui)
-  # Where the theta-sensitivity columns live (#958, #1704); see
-  # .impmapResolveCombSens().
-  .control$combSens <- .impmapResolveCombSens(.control$combSens, ui, .control$impThetaSensIdx)
-  # whether the E-step may weight from the separate theta-sensitivity model (#1704)
-  .control$impThetaSensDensity <- .impmapThetaSensDensityOk(ui)
   # 0-based eta indices whose Omega diagonal is FIXED; the EM Omega update
   # restores their rows/columns to the starting value so fix()ed variances hold.
   .etaOrd <- .etaRows[order(.etaRows$neta1), ]
