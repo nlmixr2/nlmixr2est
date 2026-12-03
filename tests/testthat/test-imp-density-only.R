@@ -49,8 +49,31 @@ nmTest({
     .fused <- .fit(TRUE)
     # the fused build harvests from each sample's inner solve; only the
     # proposal-center evaluations skip the eta sensitivities
+    expect_gt(.densityN() - .n1, 0)
     expect_lt(.densityN() - .n1, 4L * 12L * 50L)
     expect_equal(as.numeric(.sep$objf), as.numeric(.fused$objf), tolerance = 1e-4)
     expect_equal(unname(fixef(.sep)), unname(fixef(.fused)), tolerance = 1e-4)
+  })
+
+  test_that("sir=TRUE weights every sample with the pred-only model", {
+    .n0 <- .densityN()
+    rxode2::rxSetSeed(42)
+    .f <- suppressWarnings(suppressMessages(nlmixr2(
+      .mod,
+      nlmixr2data::theo_sd,
+      "impmap",
+      impmapControl(
+        print = 0L,
+        nIter = 3L,
+        isample = 50L,
+        sir = TRUE,
+        sirSample = 25L,
+        covMethod = "",
+        auto = FALSE,
+        combSens = TRUE
+      )
+    )))
+    expect_true(is.finite(as.numeric(.f$objf)))
+    expect_gte(.densityN() - .n0, 3L * 12L * 50L)
   })
 })
