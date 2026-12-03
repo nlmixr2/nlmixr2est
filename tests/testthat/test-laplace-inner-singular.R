@@ -15,7 +15,7 @@ nmTest({
     .ctl <- foceiControl(print = 0, covMethod = "", maxOuterIterations = 30)
     suppressWarnings(suppressMessages(nlmixr2(f, nlmixr2data::theo_sd, "flaplace", control = .ctl)))
   }
-  .has <- function(f) any(grepl("inner Hessian near singular", f$runInfo, fixed = TRUE))
+  .has <- function(f) any(grepl("singular inner Hessian", f$runInfo, fixed = TRUE))
 
   test_that("flaplace warns when an eta is not identified (near-singular inner Hessian)", {
     skip_on_cran()

@@ -4224,25 +4224,31 @@ static void hessEigNote(int id, const mat &H) {
 }
 
 // Warn once, naming the subjects whose -H_i is indefinite or near singular.
+// Mixture fits keep one slot per subject and component; slot % nsub is the subject.
 static void hessSingWarn(Environment &e) {
-  std::vector<std::string> bad;
-  for (size_t i = 0; i < _hessLamMin.size(); ++i) {
+  const int nsub = (int)getRxNsub(rx);
+  std::vector<int> bad; // 0 = fine, 1 = near singular, 2 = indefinite
+  if (nsub > 0) bad.assign(nsub, 0);
+  for (size_t i = 0; nsub > 0 && i < _hessLamMin.size(); ++i) {
     double lo = _hessLamMin[i], hi = _hessLamMax[i];
     if (ISNAN(lo) || !(lo <= 0.0 || lo < kHessSingTol * hi)) continue;
-    std::string nm = std::to_string(i + 1);
-    if (e.exists("idLvl")) {
-      CharacterVector l = as<CharacterVector>(e["idLvl"]);
-      if ((int)i < l.size()) nm = as<std::string>(l[i]);
-    }
-    bad.push_back(nm + (lo <= 0.0 ? " (indefinite)" : ""));
+    int &b = bad[getRxId((int)i)];
+    b = std::max(b, lo <= 0.0 ? 2 : 1);
   }
   _hessLamMin.clear(); _hessLamMax.clear();
-  if (bad.empty()) return;
+  CharacterVector lvl;
+  if (e.exists("idLvl")) lvl = as<CharacterVector>(e["idLvl"]);
   std::string lst;
-  for (size_t i = 0; i < bad.size() && i < 5; ++i) lst += (i ? ", " : "") + bad[i];
-  if (bad.size() > 5) lst += ", ...";
-  warning(_("inner Hessian near singular/indefinite for %d subject(s): %s; Laplace/AGQ objective ill-posed there, try FOCEi or reparameterize"),
-          (int)bad.size(), lst.c_str());
+  int n = 0;
+  for (int i = 0; i < nsub; ++i) {
+    if (bad[i] == 0) continue;
+    if (++n > 3) continue;
+    std::string nm = i < lvl.size() ? as<std::string>(lvl[i]) : std::to_string(i + 1);
+    lst += (n > 1 ? ", " : "") + nm + (bad[i] == 2 ? "*" : "");
+  }
+  if (n == 0) return;
+  if (n > 3) lst += ", ...";
+  warning(_("singular inner Hessian (*indefinite), %d ID(s): %s"), n, lst.c_str());
 }
 
 bool calcEtaHessian(double *eta, int likId, int id,
