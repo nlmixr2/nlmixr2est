@@ -263,8 +263,13 @@
     .s <- paste(x, .covMatState(st))
     if (nzchar(.why[[x]])) paste0(.s, ": ", .why[[x]]) else .s
   }
+  # a covType = "analytic" request whose analytic R was computed but is not usable (not positive
+  # definite after the repairs) is still the analytic request: name it, not "r"
+  if (req == 2L && rState != 1L && identical(tryCatch(env$control$covType, error = function(e) NULL), "analytic")) {
+    .request <- "analytic"
+  }
   if (req %in% c(1L, 2L) && rState != 1L) {
-    .covTriedAdd(.acc, .names[req], .state("R", rState))
+    .covTriedAdd(.acc, if (.request == "analytic") "analytic" else .names[req], .state("R", rState))
     .cur <- if ("s" %in% fallback) 3L else 0L
   }
   if (.cur == 2L) {

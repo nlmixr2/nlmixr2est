@@ -449,3 +449,23 @@ test_that("a declined analytic covariance heads covTried in full and is named in
   )
   expect_true(all(nchar(.r$warnings) < 75L))
 })
+
+test_that(".covSelectFocei() names a covType = \"analytic\" request whose R is not usable, and says why", {
+  .e <- .covSelectEnv()
+  .e$control <- list(covType = "analytic")
+  .e$R.pd <- FALSE
+  .r <- .covSelectWarnings(
+    .covSelectFocei(.e, 2L, 2L, 1L, "r", "|s|", FALSE, FALSE, 1e-5, fallback = c("r,s", "r", "s"))
+  )
+  expect_identical(.r$value$label, "|s|")
+  expect_identical(.e$covTried$method[1L], "analytic")
+  expect_true(any(grepl("\"analytic\" not usable", .r$warnings, fixed = TRUE)))
+  expect_true(any(grepl("installed \"|s|\"", .r$warnings, fixed = TRUE)))
+  # the finite-difference "r" request keeps its name
+  .e <- .covSelectEnv()
+  .e$R.pd <- FALSE
+  .r <- .covSelectWarnings(
+    .covSelectFocei(.e, 2L, 2L, 1L, "r", "s", FALSE, FALSE, 1e-5, fallback = c("r,s", "r", "s"))
+  )
+  expect_identical(.e$covTried$method[1L], "r")
+})
