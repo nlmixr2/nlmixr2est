@@ -52,6 +52,36 @@
   list(struct = .struct, sigma = .sigma, all = sort(unique(c(.struct, .sigma))))
 }
 
+#' Whether the theta-sensitivity model scores the inner model's density
+#'
+#' The E-step can take a weight from the separate theta-sensitivity model only
+#' when its `rx_pred_`/`rx_r_` are the inner model's: every endpoint an
+#' untransformed Gaussian, no `ar()` or lagged variable (the separate model is
+#' not whitened) and no `matExp()` (it carries no matrix-exponential states).
+#' @param ui rxode2 ui object
+#' @return logical
+#' @noRd
+.impmapThetaSensDensityOk <- function(ui) {
+  .pd <- tryCatch(ui$predDf, error = function(e) NULL)
+  if (!is.data.frame(.pd) || nrow(.pd) == 0L) {
+    return(FALSE)
+  }
+  if (
+    !all(as.character(.pd$distribution) %in% "norm") ||
+      !all(as.character(.pd$transform) %in% "untransformed")
+  ) {
+    return(FALSE)
+  }
+  if (any(ui$iniDf$err %in% "ar")) {
+    return(FALSE)
+  }
+  .mv <- tryCatch(rxode2::rxModelVars(ui), error = function(e) NULL)
+  if (is.null(.mv) || (is.list(.mv$indLin) && length(.mv$indLin) == 4L)) {
+    return(FALSE)
+  }
+  !isTRUE(.foceiUsesLagVar(ui))
+}
+
 #' @noRd
 .impmapChainRule <- function(s, target, j, stateVars, structIdx, lag = s$..lagEta) {
   if (!is.null(lag)) {
