@@ -101,6 +101,41 @@ test_that("a native \"|r|\" repairs the full R the same way, whatever its noise-
   expect_identical(dim(.r$cov), c(1L, 1L))
 })
 
+test_that("a repaired full R feeds the sandwich and relabels a native \"r+\"", {
+  .ev <- function(covMethod, lmin, S = NULL) {
+    .q <- qr.Q(qr(matrix(c(1, 2, 3, -1, 1, 0.5, 2, 0, 1), 3)))
+    .R <- .q %*% diag(c(10, 3, lmin)) %*% t(.q)
+    .R <- 0.5 * (.R + t(.R))
+    .n <- c("tka", "tcl", "om.eta.ka")
+    dimnames(.R) <- list(.n, .n)
+    .e <- new.env(parent = emptyenv())
+    .e$.fdFullR <- .R
+    .e$.fdFullCov <- solve(.R)
+    if (!is.null(S)) {
+      dimnames(S) <- list(.n, .n)
+      .e$.fdFullS <- S
+    }
+    .e$cov <- matrix(0.25, 1, 1, dimnames = list("tka", "tka"))
+    .e$covMethod <- covMethod
+    .e
+  }
+  .S <- diag(c(2, 1, 0.5))
+  .e <- .ev("|r|,s", -0.05, .S)
+  expect_true(.foceiInstallFdFullCov(.e))
+  expect_identical(.e$covMethod, "|r|,s (full)")
+  .eg <- eigen(.e$.fdFullR, symmetric = TRUE)
+  .abs <- .eg$vectors %*% diag(1 / abs(.eg$values)) %*% t(.eg$vectors)
+  expect_equal(unname(.e$cov), .abs %*% .S %*% .abs, tolerance = 1e-6)
+  expect_equal(unname(.e$covR), .abs, tolerance = 1e-6)
+  # the full R's own rule decides the label: too far from PD for "r+" -> "|r|"
+  .e <- .ev("r+", -0.05)
+  expect_true(.foceiInstallFdFullCov(.e))
+  expect_identical(.e$covMethod, "|r| (full)")
+  .e <- .ev("r+", -1e-5)
+  expect_true(.foceiInstallFdFullCov(.e))
+  expect_identical(.e$covMethod, "r+ (full)")
+})
+
 test_that("the full |r| covariance agrees with the native one and does not depend on history", {
   skip_on_cran()
   .m <- function() {
@@ -151,13 +186,12 @@ test_that("the full |r| covariance agrees with the native one and does not depen
   # where the native theta-only "|r|" covariance exists, the full one agrees with it:
   # the |R| block the native step inverted, rebuilt from the full R
   .nat <- .f1$env$covList[[.covFdType(.covBaseName(.f1$covMethod))]]
-  if (is.matrix(.nat)) {
-    .nm <- rownames(.nat)
-    .Rb <- .f1$env$.fdFullR[.nm, .nm]
-    .e <- eigen(.Rb, symmetric = TRUE)
-    .abs <- solve(.e$vectors %*% diag(abs(.e$values)) %*% t(.e$vectors))
-    expect_equal(unname(.nat), .abs, tolerance = 1e-2)
-  }
+  expect_true(is.matrix(.nat))
+  .nm <- rownames(.nat)
+  .Rb <- .f1$env$.fdFullR[.nm, .nm]
+  .e <- eigen(.Rb, symmetric = TRUE)
+  .abs <- solve(.e$vectors %*% diag(abs(.e$values)) %*% t(.e$vectors))
+  expect_equal(unname(.nat), .abs, tolerance = 1e-2)
 })
 
 test_that("the installed full covariance refreshes the condition numbers", {
