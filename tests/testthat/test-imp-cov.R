@@ -294,6 +294,10 @@ nmTest({
     # for each of the 4 x 3 theta-Omega pairs
     expect_identical(.on$env$impCovReused, 2L * 3L + 4L * 3L + 4L * 4L * 3L)
     expect_identical(.off$env$impCovReused, 0L)
+    # 7 parameters: the centre, 2 diagonal legs each, 4 legs per pair, except the
+    # 6 theta-theta pairs, which take 2
+    expect_identical(.on$env$impCovEvals, 1L + 2L * 7L + 4L * 15L + 2L * 6L)
+    expect_identical(.off$env$impCovEvals, .on$env$impCovEvals)
   })
 
   test_that("the imp covariance runs at the covariance probe tolerances (issue 1140)", {

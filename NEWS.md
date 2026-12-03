@@ -53,6 +53,11 @@
   reuses its theta's diagonal leg.  The standard errors are unchanged; on a
   7-parameter `imp` fit the whole fit took 42 s instead of 79 s (#1696).
 
+- The imp covariance's finite-difference Hessian now takes each theta-theta
+  cross term from two new points (the (+,+) and (-,-) corners and the diagonal
+  legs) instead of four.  At the stencil's step this is as accurate as the
+  four-point form; standard errors move by less than 1% (#1696).
+
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
