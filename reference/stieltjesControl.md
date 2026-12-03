@@ -389,7 +389,7 @@ stieltjesControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x57ed71e8c188>
+#> <bytecode: 0x60887256a980>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1625,7 +1625,7 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x57ed71e8c188>
+#> <bytecode: 0x60887256a980>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
