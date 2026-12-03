@@ -21944,6 +21944,21 @@ static void adjLeanSet0Seeds(const AdjLeanSub &S, const arma::vec &rf, const arm
     if (nPo > 1) outSeed[(size_t)o * nPo + 1] = sR;
   }
 }
+// Seeds over the outputs (f, R, df/deta_k, dR/deta_k) -> one cover set, and their
+// explicit term over the quadrature parameters [p0, p1) into ex
+static void adjLeanFillFR(AdjLeanSub &S, const arma::vec &ca, const arma::vec &caR,
+                          const arma::mat &cA, const arma::mat &cAR, int nobs, int neta, int nOut,
+                          int nBase, int np, double *cv, double *ex, int p0, int p1) {
+  std::vector<double> sd((size_t)nOut);
+  if ((int)S.yOff.size() != nOut + 1) adjLeanPattern(S, nOut, nBase);
+  for (int o = 0; o < nobs; ++o) {
+    // a floored R is constant (outerReadE zeroes its derivatives): no seed through R
+    const bool fl = S.rawR[o] < foceiRFloor;
+    sd[0] = ca[o]; sd[1] = fl ? 0.0 : caR[o];
+    for (int k = 0; k < neta; ++k) { sd[2 + k] = cA(o, k); sd[2 + neta + k] = fl ? 0.0 : cAR(o, k); }
+    adjContractP(sd.data(), S, o, nOut, nBase, np, p0, p1, cv + (size_t)o * nBase, ex);
+  }
+}
 static int adjLeanCb0(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                       const double *pairOut, int nobs, int nBase, int np, double *cover,
                       double *outSeed, int *pairSet, const AdjLeanCtx &L) {
@@ -21958,18 +21973,8 @@ static int adjLeanCb0(int cSub, int pass, int nPrev, const double *grad, const d
   const arma::vec ehat = X.ebes->row(cSub).t();
   arma::vec rf, rR, ca, caR;
   arma::mat cA, cAR;
-  // seeds over the outputs (f, R, df/deta_k, dR/deta_k) -> one cover set, and their
-  // explicit term over the quadrature parameters [p0, p1) into ex
   auto fill = [&](double *cv, double *ex, int p0, int p1) {
-    std::vector<double> sd((size_t)nOut);
-    if ((int)S.yOff.size() != nOut + 1) adjLeanPattern(S, nOut, nBase);
-    for (int o = 0; o < nobs; ++o) {
-      // a floored R is constant (outerReadE zeroes its derivatives): no seed through R
-      const bool fl = S.rawR[o] < foceiRFloor;
-      sd[0] = ca[o]; sd[1] = fl ? 0.0 : caR[o];
-      for (int k = 0; k < neta; ++k) { sd[2 + k] = cA(o, k); sd[2 + neta + k] = fl ? 0.0 : cAR(o, k); }
-      adjContractP(sd.data(), S, o, nOut, nBase, np, p0, p1, cv + (size_t)o * nBase, ex);
-    }
+    adjLeanFillFR(S, ca, caR, cA, cAR, nobs, neta, nOut, nBase, np, cv, ex, p0, p1);
   };
   if (pass == 0) {
     (*X.ok)[(size_t)cSub] = 0;   // a retried solve never keeps an earlier attempt's result
