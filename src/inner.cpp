@@ -21321,6 +21321,31 @@ static bool gradPooledAgqGinv(const FoceiGradPooledSetup &G, const VaeOuterE &E,
   return true;
 }
 
+// One AGQ node's order-1 solve at etahat + sqrt(2) * Ginv * xk for every subject.
+static bool gradPooledAgqNodeSolve(const FoceiGradPooledSetup &G,
+                                   const std::vector<double> &thVals,
+                                   const arma::mat &ebesUse,
+                                   const std::vector<arma::mat> &GinvL,
+                                   const std::vector<int> &nobsAll, const arma::vec &xk,
+                                   int nsub, int neta, int cores, rx_solving_options *op,
+                                   std::vector<VaeOuterE> &EkK) {
+  arma::mat etaK((unsigned int)nsub, (unsigned int)neta);
+  for (int i = 0; i < nsub; ++i) {
+    // sqrt(2) is load bearing: the node SOLVE position must match the kernel's
+    // etaCur = etahat + sqrt(2) * Ginv * x, or the node sensitivities sit at the
+    // wrong eta and the quadrature silently integrates the wrong function.
+    etaK.row(i) = ebesUse.row(i) + (std::sqrt(2.0) * (GinvL[(size_t)i] * xk)).t();
+  }
+  EkK.resize((size_t)nsub);
+  outerSolveFill(odeSlotOuterNode, &rxOuterNode, thVals, etaK, G.colsNode,
+                 cores, op, nsub, neta, EkK);
+  for (int i = 0; i < nsub; ++i) {
+    const VaeOuterE &En = EkK[(size_t)i];
+    if (!En.ok || En.nobs != nobsAll[(size_t)i]) return declineHere(22);
+  }
+  return true;
+}
+
 // AGQ quadrature nodes: Ht per subject, its Cholesky factor, then one order-1 solve
 // per node.  The grid is already in C++ (op_focei.aqx/aqw, filled by setupAq1_ for the
 // objective itself), so nothing here comes from R.  Fills qx/qw and Ek[node][subject].
@@ -21359,21 +21384,8 @@ static bool gradPooledAgqNodes(const FoceiGradPooledSetup &G,
   OdeSwapEsBatch _nodeBatch(odeSlotOuterNode);
   Ek.resize((size_t)nn);
   for (int k = 0; k < nn; ++k) {
-    arma::mat etaK((unsigned int)nsub, (unsigned int)neta);
-    arma::vec xk = qx.row(k).t();
-    for (int i = 0; i < nsub; ++i) {
-      // sqrt(2) is load bearing: the node SOLVE position must match the kernel's
-      // etaCur = etahat + sqrt(2) * Ginv * x, or the node sensitivities sit at the
-      // wrong eta and the quadrature silently integrates the wrong function.
-      etaK.row(i) = ebesUse.row(i) + (std::sqrt(2.0) * (GinvL[(size_t)i] * xk)).t();
-    }
-    Ek[(size_t)k].resize((size_t)nsub);
-    outerSolveFill(odeSlotOuterNode, &rxOuterNode, thVals, etaK, G.colsNode,
-                   cores, op, nsub, neta, Ek[(size_t)k]);
-    for (int i = 0; i < nsub; ++i) {
-      const VaeOuterE &En = Ek[(size_t)k][(size_t)i];
-      if (!En.ok || En.nobs != nobsAll[(size_t)i]) return declineHere(22);
-    }
+    if (!gradPooledAgqNodeSolve(G, thVals, ebesUse, GinvL, nobsAll, qx.row(k).t(),
+                                nsub, neta, cores, op, Ek[(size_t)k])) return false;
   }
   return true;
 }
