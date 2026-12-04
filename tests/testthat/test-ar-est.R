@@ -71,7 +71,10 @@ nmTest({
     # in a narrow valley at -1132 / 0.44 (#1196).  The bands hold both with margin,
     # whatever path the optimizer takes; test-focei-bobyqa-stationary-1196.R drives
     # the restart itself.
-    expect_equal(.ff$objf, -1222.1, tolerance = 5e-4)
+    # The simulated data moved with rxode2's simulation draws (rxode2 main of 2026-12): the
+    # same fit now reaches -1266.6 / cor 0.695 / sd 0.394 (norm form and +dnorm() agree), so
+    # the objective band sits there; the cor and sd bands hold both data sets.
+    expect_equal(.ff$objf, -1266.6, tolerance = 5e-4)
     expect_equal(.corF, 0.69, tolerance = 0.03)
     expect_equal(.sdF, 0.4, tolerance = 0.05)
   })
