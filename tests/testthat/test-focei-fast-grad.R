@@ -577,8 +577,26 @@ nmTest({
         )
       })
     )
-    d$DV <- rxode2::rxSolve(rxode2::rxode2(m), d, addDosing = TRUE)$sim
+    # Etas and residuals are drawn with R's RNG, all before rxSolve() (which can consume it):
+    # rxode2's simulation stream moves between versions and changed the data under the
+    # cached reference (#1690).
+    eta <- matrix(rnorm(40 * 3, sd = 0.3), 40, 3)
+    eps <- rnorm(nrow(d))
+    d$eta.ka <- eta[d$ID, 1]
+    d$eta.cl <- eta[d$ID, 2]
+    d$eta.v <- eta[d$ID, 3]
+    sim <- rxode2::rxode2({
+      ka <- exp(eta.ka)
+      cl <- 4 * exp(eta.cl)
+      v <- 60 * exp(eta.v)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - (cl / v) * center
+      cp <- center / v
+    })
+    cp <- rxode2::rxSolve(sim, d, addDosing = TRUE, returnType = "data.frame")$cp
+    d$DV <- cp * (1 + 0.1 * eps)
     d$DV[d$EVID != 0] <- 0
+    d$eta.ka <- d$eta.cl <- d$eta.v <- NULL
     ph <- suppressMessages(suppressWarnings(nlmixr2(
       m,
       d,
