@@ -26,7 +26,8 @@ nmTest({
     })
   }
 
-  .expectSame <- function(fits) {
+  # `moved`: a non-mu theta and its initial value, which the fit must leave
+  .expectSame <- function(fits, moved) {
     .sep <- fits$separate
     .fused <- fits$fused
     # the separate run really used the separate theta-sensitivity model
@@ -39,6 +40,7 @@ nmTest({
     expect_true(all(is.finite(fixef(.sep))))
     expect_equal(as.numeric(.sep$objf), as.numeric(.fused$objf), tolerance = 1e-6)
     expect_equal(fixef(.sep), fixef(.fused), tolerance = 1e-6)
+    expect_gt(abs(fixef(.sep)[[names(moved)]] - moved[[1]]), 1e-3)
   }
 
   test_that("lnorm(): combSens = FALSE matches the fused build", {
@@ -59,11 +61,8 @@ nmTest({
         cp ~ lnorm(lnorm.sd)
       })
     }
-    .fits <- .fitBoth(.mod, .dPos, "imp")
-    .expectSame(.fits)
-    # the non-mu thetas moved, so the comparison is not of two unmoved fits
-    expect_gt(abs(fixef(.fits$separate)[["lnorm.sd"]] - 0.3), 1e-3)
-    .expectSame(.fitBoth(.mod, .dPos, "impmap"))
+    .expectSame(.fitBoth(.mod, .dPos, "imp"), c(lnorm.sd = 0.3))
+    .expectSame(.fitBoth(.mod, .dPos, "impmap"), c(lnorm.sd = 0.3))
   })
 
   test_that("lnorm() with an untransformed second endpoint: combSens = FALSE matches", {
@@ -95,7 +94,7 @@ nmTest({
     .eff$DV <- 1 + 0.2 * .cp$DV + 0.3 * sin(seq_len(nrow(.cp)))
     .dd <- rbind(.dose, .cp, .eff)
     .dd <- .dd[order(.dd$ID, .dd$TIME, -.dd$EVID), ]
-    .expectSame(.fitBoth(.mod, .dd, "imp"))
+    .expectSame(.fitBoth(.mod, .dd, "imp"), c(te0 = 1))
   })
 
   test_that("estimated boxCox() lambda: combSens = FALSE matches the fused build", {
@@ -117,8 +116,6 @@ nmTest({
         cp ~ add(add.sd) + boxCox(lambda)
       })
     }
-    .fits <- .fitBoth(.mod, .d, "imp")
-    .expectSame(.fits)
-    expect_gt(abs(fixef(.fits$separate)[["lambda"]] - 0.8), 1e-3)
+    .expectSame(.fitBoth(.mod, .d, "imp"), c(lambda = 0.8))
   })
 })
