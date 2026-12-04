@@ -22,11 +22,28 @@ nmTest({
       })
     }
     for (est in c("foce", "laplace")) {
-      ctl <- switch(est,
-        foce = foceiControl(interaction = FALSE, fast = TRUE, print = 0L, covMethod = "",
-                            calcTables = FALSE, sigdig = 8, maxInnerIterations = 1000L, outerOpt = hook),
-        laplace = laplaceControl(fast = TRUE, print = 0L, covMethod = "", calcTables = FALSE,
-                                 sigdig = 8, maxInnerIterations = 1000L, outerOpt = hook))
+      ctl <- switch(
+        est,
+        foce = foceiControl(
+          interaction = FALSE,
+          fast = TRUE,
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          sigdig = 8,
+          maxInnerIterations = 1000L,
+          outerOpt = hook
+        ),
+        laplace = laplaceControl(
+          fast = TRUE,
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          sigdig = 8,
+          maxInnerIterations = 1000L,
+          outerOpt = hook
+        )
+      )
       suppressMessages(suppressWarnings(nlmixr2(m, nlmixr2data::theo_sd, est, ctl)))
       expect_true(all(is.finite(probe$reuse)))
       expect_equal(probe$reuse, probe$fresh, tolerance = 1e-3, label = paste(est, "reuse"), expected.label = "fresh")
