@@ -147,7 +147,9 @@ nmTest({
     .res <- .ui$saemPhi1Inner
     expect_false(is.null(.res))
     .mv <- paste(rxode2::rxModelVars(.res$inner)$model, collapse = "\n")
-    expect_true(grepl("llikT", .mv))
+    # the true t log-density is written in closed form (log1p of the scaled
+    # squared residual, with nu in it); older builds called llikT()
+    expect_true(grepl("llikT|log1p", .mv))
   })
 
   test_that("saemPhi1TargetMap resolves THETA[k]/ETA[k] -> phi column (#Phase4)", {
