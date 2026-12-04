@@ -53,10 +53,11 @@ SEXP penOffPtr() {
 
 .likPenOffCfg <- list(
   emvi = list(est = "emvi", control = emviControl(print = 0L)),
-  emviMeanField = list(est = "emvi", control = emviControl(print = 0L, viFamily = "meanField"))
+  emviMeanField = list(est = "emvi", control = emviControl(print = 0L, viFamily = "meanField")),
+  vae = list(est = "vae", control = vaeControl(print = 0L))
 )
 
-test_that("a covariance-only penalty moves the omega covariance", {
+test_that("a covariance-only penalty moves the emvi and vae omega covariance", {
   skip_on_cran()
   .pen <- list(nlmixr2LikPenaltySpec(.likPenOffPtr(), par = c(1e4, -0.1, 2, 1), name = "omegaOff"))
   for (.nm in names(.likPenOffCfg)) {
@@ -67,7 +68,9 @@ test_that("a covariance-only penalty moves the omega covariance", {
     expect_lt(abs(.c1 + 0.1), abs(.c0 + 0.1) - 0.05, label = .nm)
     expect_lt(abs(.c1 + 0.1), 0.03, label = .nm)
     expect_equal(colnames(.f1$omega), c("eta.ka", "eta.cl", "eta.v"), label = .nm)
-    expect_equal(.f1$likPenalty$population, 1e4 * (.c1 + 0.1)^2, tolerance = 1e-4, label = .nm)
+    if (.cfg$est == "emvi") {
+      expect_equal(.f1$likPenalty$population, 1e4 * (.c1 + 0.1)^2, tolerance = 1e-4, label = .nm)
+    }
   }
 })
 
