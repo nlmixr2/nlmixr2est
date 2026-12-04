@@ -67,6 +67,9 @@ struct OdeModelReg {
   // event-sensitivity shape (see OdeSwapEsBatch); esActive == 0 for a model
   // with no jump sensitivities, e.g. rxPred
   int esActive = 0;   // does this model carry event ("jump") sensitivities?
+  // discrete-adjoint layout (rxode2AdjLayout) of an adjoint-expanded model (#1496)
+  bool hasAdj = false;
+  int adjLay[NM_ADJ_LAY_N];
   bool loaded = false;
   // Subject-level values (rxode2#1726): rxModelVars(obj)$flags["subjConst"],
   // the doubles this model keeps per thread (0 = none, or an older rxode2),
@@ -231,6 +234,8 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   List mv = rxode2::rxModelVars_(RObject(obj));
   rxUpdateFuns(as<SEXP>(mv["trans"]), fns);
   _odeReg[slot].fns = fns;
+  for (int i = 0; i < NM_ADJ_LAY_N; ++i) _odeReg[slot].adjLay[i] = -1;
+  _odeReg[slot].hasAdj = nmAdjLayout != NULL && nmAdjLayout(mv, 0, _odeReg[slot].adjLay) == 0;
   // the enable function is looked up through R, so here (serial); later
   // solves enable the model from plain C in odeSwapScAttach()
 #ifdef RXODE2_SUBJCONST_API
@@ -244,6 +249,17 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   }
 #endif
   return true;
+}
+
+OdeSwapAdjScope::OdeSwapAdjScope(int slot, rx_solving_options *op) : op_(op), on_(false) {
+  if (!odeSlotOk(slot) || !_odeReg[slot].hasAdj || nmAdjLayoutSwap == NULL || op == NULL) return;
+  for (int i = 0; i < NM_ADJ_LAY_N; ++i) lay_[i] = _odeReg[slot].adjLay[i];
+  lay_[NM_ADJ_LAY_METHOD] = op->stiff;   // keep the fit's (adjoint) method
+  nmAdjLayoutSwap(op, lay_);
+  on_ = true;
+}
+OdeSwapAdjScope::~OdeSwapAdjScope() {
+  if (on_) nmAdjLayoutSwap(op_, lay_);
 }
 
 bool odeSwapHasEs(int slot) {
@@ -579,14 +595,25 @@ void OdeSwapCmtScope::unshift() {
   _saved.clear();
 }
 
+// Physical compartments: the states that are not sensitivities, identical for every peer (they
+// share one user model).  The smallest neq - nSens over the loaded slots, because an adjoint pool
+// model renames its eta tangents (rx_as_*), so its `$sens` is empty and its own count is too big.
+static int odeSwapNPhys() {
+  int n = -1;
+  for (int s = 0; s < odeSlotN; ++s) {
+    if (!odeSwapLoaded(s)) continue;
+    int k = _odeReg[s].neq - _odeReg[s].nSens;
+    if (n < 0 || k < n) n = k;
+  }
+  return n;
+}
+
 OdeSwapCmtScope::OdeSwapCmtScope(int slot, rx_solving_options *op,
                                  rx_solving_options_ind *ind) {
   int d = odeSwapCmtDelta(slot);
   if (d == 0 || op == NULL || ind == NULL) return;   // no cmtCov -> accessors no-op
   const OdePoolPlan &p = odeSwapPlan();
-  // physical compartments = states that are not sensitivities; identical for every
-  // peer (they share one user model), so the pool's own counts define it
-  int nPhys = odeSwapNeq(p.poolSlot) - odeSwapNSens(p.poolSlot);
+  int nPhys = odeSwapNPhys();
   // >= 1, not >= 0: shift() relies on compartment 1 being physical so that an NA
   // CMT (which getIndCmt reports as 1) is skipped rather than shifted.
   if (nPhys < 1) return;
@@ -668,6 +695,44 @@ rxSolveF *odeSwapFns(int slot) {
   return odeSwapLoaded(slot) ? _odeReg[slot].fns : NULL;
 }
 
+#ifdef RXODE2_SUBJCONST_API
+// Enable (or disable) slot's subject-level cache for solve generation gen and size its
+// per-thread blocks; called under _odeScMutex.
+static void odeSwapScRefresh(int slot, OdeModelReg &m, rx_solve *rx, int gen) {
+  // otherwise disabled: computes every line per call
+  m.scOwn = odeSwapScOwn(m, rx);
+  if (m.scOwn) {
+    // the solve's threads, or more if nlmixr2est runs more on this solve
+    // (impSetSolveCores, outerSolveFill)
+    int cores = rx->op->cores > 0 ? rx->op->cores : 1;
+#ifdef _OPENMP
+    if (omp_get_max_threads() > cores) cores = omp_get_max_threads();
+#endif
+    m.scEnable(gen);
+    m.scD.assign((size_t)m.scN * cores, 0.0);
+    m.scI.assign((size_t)RX_SC_IHEAD * cores, 0);
+    m.scCores = cores;
+  } else {
+    m.scEnable(-1); // registration enabled it for the current solve
+    m.scCores = 0;
+  }
+  m.scGen = gen;
+  _odeScGen[slot].store(gen, std::memory_order_release);
+}
+
+// rxode2's thread slot: set by nlmixr2est's own parallel regions (nmParallel.h);
+// outside them, the OpenMP thread.
+static int odeSwapScThread() {
+  int th = getRxThreadId();
+#ifdef _OPENMP
+  if (th < 0) th = omp_get_thread_num();
+#else
+  if (th < 0) th = 0;
+#endif
+  return th;
+}
+#endif
+
 // Point the individual at this slot's own block of subject-level values; a
 // subject initialization or rxSubjConstClear() invalidates every model's block
 // for the individual (its epoch).  The first solve of a slot in
@@ -683,37 +748,10 @@ static bool odeSwapScAttach(int slot, rx_solve *rx, rx_solving_options_ind *ind)
   int gen = rx->subjConstGen;
   if (_odeScGen[slot].load(std::memory_order_acquire) != gen) {
     std::lock_guard<std::mutex> _lk(_odeScMutex);
-    if (m.scGen != gen) {
-      // otherwise disabled: computes every line per call
-      m.scOwn = odeSwapScOwn(m, rx);
-      if (m.scOwn) {
-        // the solve's threads, or more if nlmixr2est runs more on this solve
-        // (impSetSolveCores, outerSolveFill)
-        int cores = rx->op->cores > 0 ? rx->op->cores : 1;
-#ifdef _OPENMP
-        if (omp_get_max_threads() > cores) cores = omp_get_max_threads();
-#endif
-        m.scEnable(gen);
-        m.scD.assign((size_t)m.scN * cores, 0.0);
-        m.scI.assign((size_t)RX_SC_IHEAD * cores, 0);
-        m.scCores = cores;
-      } else {
-        m.scEnable(-1); // registration enabled it for the current solve
-        m.scCores = 0;
-      }
-      m.scGen = gen;
-      _odeScGen[slot].store(gen, std::memory_order_release);
-    }
+    if (m.scGen != gen) odeSwapScRefresh(slot, m, rx, gen);
   }
   if (!m.scOwn) return false;
-  // rxode2's thread slot: set by nlmixr2est's own parallel regions
-  // (nmParallel.h); outside them, the OpenMP thread
-  int th = getRxThreadId();
-#ifdef _OPENMP
-  if (th < 0) th = omp_get_thread_num();
-#else
-  if (th < 0) th = 0;
-#endif
+  int th = odeSwapScThread();
   if (th < 0 || th >= m.scCores) return false;
   rxSetIndCache(ind, m.scD.data() + (size_t)m.scN * th, m.scN,
                 m.scI.data() + (size_t)RX_SC_IHEAD * th);

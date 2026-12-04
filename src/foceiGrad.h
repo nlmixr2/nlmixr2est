@@ -50,6 +50,28 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          const arma::ivec& dirTh, const arma::ivec& sigCol,
                          arma::vec& g_out, arma::mat& etaP_out, bool innerScore = true);
 
+// First-order (lean) FOCEI per-subject gradient from the sweep's contracted second-order
+// pieces (#1496); see foceiGrad.cpp.
+void foceiGradSubjectLeanFR_(const arma::mat& a, const arma::mat& aR,
+                             const arma::mat& Rsig, const arma::cube& RsigDir,
+                             const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                             const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                             const arma::vec& ehat, const arma::mat& Oi,
+                             const arma::cube& dOiEst, const arma::vec& tr28,
+                             const arma::mat& C, const arma::vec& up, const arma::mat& Mx,
+                             const arma::vec& trT, int neta, int nth, int nsg, int nom,
+                             const arma::ivec& dirTh, const arma::ivec& sigCol,
+                             arma::vec& g_out, arma::mat& etaP_out, bool innerScore_);
+// Seeds of the lean three-pass sweep (#1496): pass 0 (C, up NULL) nu_c and sweep A,
+// pass 1 sweep B with v from C and up.
+void foceiLeanSeedsFR_(const arma::mat& a, const arma::mat& aR,
+                       const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                       const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                       const arma::vec& ehat, const arma::mat& Oi, int neta, bool innerScore_,
+                       const arma::mat* C, const arma::vec* up,
+                       arma::vec& rf, arma::vec& rR,
+                       arma::vec& ca, arma::vec& caR, arma::mat& cA, arma::mat& cAR,
+                       arma::vec* vOut = nullptr);
 // Per-subject FOCEI kernel for detHessian="conditional": the Laplace determinant is
 // the FULL conditional Hessian (the same H that drives etaP), so its parameter chain
 // needs the 3rd-order sensitivities Ath/AthR (foceiRSubjectFR_'s layout:
