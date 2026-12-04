@@ -2145,6 +2145,43 @@
   }
   .res
 }
+# Symbols a sensitivity-model expression reads: ETA[1]/THETA[1] spelled as ETA_1_/THETA_1_
+.foceiSensVars <- function(e) {
+  .t <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", rxode2::rxFromSE(e)))
+  all.vars(str2lang(.t))
+}
+# Why the forward ll() gradient's 3rd-order (eta, eta, dir) states cannot be built, or NULL:
+# an eta in any dosing modifier (f/alag/rate/dur), or a direction theta in alag() (the moving
+# dose time).  Their dose jumps are not available there.  A theta-only f/rate/dur has zero
+# 3rd-order jumps.
+.foceiLLFwdDoseWhy <- function(s, dirs) {
+  .v <- .foceiAnalyticDoseVars(s)
+  for (.n in .v) {
+    .e <- get(.n, envir = s) # rxFromSE() is NSE: hand it a plain variable
+    .tok <- tryCatch(.foceiSensVars(.e), error = function(e) NULL)
+    if (is.null(.tok)) {
+      return("an unreadable dosing modifier")
+    }
+    if (any(grepl("^ETA_[0-9]+_$", .tok))) {
+      return("an eta in a dosing modifier (f/alag/rate/dur)")
+    }
+    if (grepl("^rx_(a?lag)_", .n) && any(.tok %in% dirs)) {
+      return("a modeled alag()")
+    }
+  }
+  NULL
+}
+# Does any state's initial value depend on one of `dirs`?
+.foceiIcDependsOn <- function(s, st, dirs) {
+  any(vapply(
+    st,
+    function(.x) {
+      .ic <- tryCatch(get(paste0("rx_", .x, "_ini_0__"), s), error = function(e) NULL)
+      !is.null(.ic) && tryCatch(any(.foceiSensVars(.ic) %in% dirs), error = function(e) TRUE)
+    },
+    logical(1)
+  ))
+}
 #' Dosing-modifier variables (`rx_<f|lag|alag|rate|dur>_<state>_`) of a pruned sensitivity env.
 #' @param .s pruned sensitivity environment
 #' @return character vector of variable names
@@ -2158,7 +2195,7 @@
 #'   `P2`/`P2r` are empty, so `cols$f2`/`cols$rvar2` are `character(0)` and the A/AR fill
 #'   loops never execute.
 #' @noRd
-.foceiAnalyticAugModelDirs <- function(ui, dirs, order = 2L, llik = .foceiOuterLlik(ui)) {
+.foceiAnalyticAugModelDirs <- function(ui, dirs, order = 2L, third = FALSE, llik = .foceiOuterLlik(ui)) {
   order <- as.integer(order)
   .key <- tryCatch(
     paste0(
@@ -2174,6 +2211,7 @@
       paste(sort(tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)), collapse = ","),
       "|muext",
       .foceiMuRefExt(ui),
+      if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(llik)) "|llk"
     ),
     error = function(e) NULL
@@ -2395,6 +2433,86 @@
         ),
         vapply(which(!.p2mod), function(.r) .emitPair("rx_f2_", .P2$i[.r], .P2$j[.r], NULL, .fDirs), character(1))
       )
+      # The forward ll() gradient's exact dH/dX: the 3rd-order block d3 ll/(deta deta ddir)
+      # through forward 3rd-order (eta, eta, dir) states.  Left out (dH/dX is then differenced)
+      # when an eta or an alag() direction sits in a dosing modifier (the dose jumps of the
+      # 3rd-order states are not available there) or when an initial condition depends on a
+      # direction.
+      .s3 <- character(0)
+      .P3 <- NULL
+      .f3L <- character(0)
+      .e3 <- .mfDirs[startsWith(.mfDirs, "ETA_")]
+      if (
+        isTRUE(third) &&
+          order >= 2L &&
+          length(.e3) &&
+          is.null(.foceiLLFwdDoseWhy(.s, .mfDirs)) &&
+          !.foceiIcDependsOn(.s, .st, .mfDirs)
+      ) {
+        .k3 <- c(.e3, setdiff(.mfDirs, .e3))
+        .s3 <- rxode2::.rxSens(.s, .e3, .e3, .k3)
+        .P3 <- expand.grid(i = .e3, j = .e3, k = .k3, stringsAsFactors = FALSE)
+        .o3 <- function(.v) match(.v, .k3)
+        .P3 <- .P3[.o3(.P3$i) <= .o3(.P3$j) & .o3(.P3$j) <= .o3(.P3$k), , drop = FALSE]
+        .sS <- function(...) paste0("rx__sens_", paste(c(...), collapse = "_BY_"), "__")
+        .g3 <- function(.ex, .p, .q, .r) {
+          .e2 <- .g2(.ex, .p, .q)
+          .e <- .Dn(.e2, .r)
+          for (.j in .st) {
+            .e <- .e + .Dn(.e2, .j) * .sn1(.j, .r)
+            for (.a in .e3) {
+              .e <- .e + .Dn(.e2, .sS(.j, .a)) * .sn1(.j, .a, .r)
+              for (.b in .e3) {
+                .e <- .e + .Dn(.e2, .sS(.j, .a, .b)) * .sn1(.j, .a, .b, .r)
+              }
+            }
+          }
+          .e
+        }
+        .f3L <- vapply(
+          seq_len(nrow(.P3)),
+          function(.r) {
+            sprintf(
+              "rx_f3_%s_%s_%s=%s",
+              .P3$i[.r],
+              .P3$j[.r],
+              .P3$k[.r],
+              .toRx(.g3(.pred, .P3$i[.r], .P3$j[.r], .P3$k[.r]))
+            )
+          },
+          character(1)
+        )
+        # a covariate-reuse direction's d3 ll/(deta deta dcov) is its eta's column times the
+        # covariate (as .emitPair at 2nd order), after the columns it reads
+        .cv3 <- .covDirs[vapply(.covDirs, function(.cd) .covMap[[.cd]]$etaDir %in% .e3, logical(1))]
+        if (length(.cv3)) {
+          .Pc <- expand.grid(i = .e3, j = .e3, k = .cv3, stringsAsFactors = FALSE)
+          .Pc <- .Pc[.o3(.Pc$i) <= .o3(.Pc$j), , drop = FALSE]
+          .f3L <- c(
+            .f3L,
+            vapply(
+              seq_len(nrow(.Pc)),
+              function(.r) {
+                .m <- .covMap[[.Pc$k[.r]]]
+                .t <- c(.Pc$i[.r], .Pc$j[.r], .m$etaDir)
+                .t <- .t[order(.o3(.t))]
+                sprintf(
+                  "rx_f3_%s_%s_%s=(%s)*rx_f3_%s_%s_%s",
+                  .Pc$i[.r],
+                  .Pc$j[.r],
+                  .Pc$k[.r],
+                  .m$scale,
+                  .t[1L],
+                  .t[2L],
+                  .t[3L]
+                )
+              },
+              character(1)
+            )
+          )
+          .P3 <- rbind(.P3, .Pc)
+        }
+      }
       # Variance rx_r_ and its 1st/2nd direction sensitivities.  The `rx_..._` naming
       # matters: rxode2 keeps a constant assignment to an `rx_<name>_` variable as a
       # real lhs output column (like the inner model's rx__sens_*), whereas a plainly
@@ -2509,7 +2627,7 @@
       .icDone <- trimws(sub(
         "\\(0\\)=.*$",
         "",
-        grep("\\(0\\)=", unlist(strsplit(as.character(c(.s1, .s2)), "\n")), value = TRUE)
+        grep("\\(0\\)=", unlist(strsplit(as.character(c(.s1, .s2, .s3)), "\n")), value = TRUE)
       ))
       .emitIc <- function(.cmt, .expr) {
         if (.cmt %in% .s$..sensZero && !identical(.toRx(.expr), "0")) {
@@ -2579,12 +2697,14 @@
           .dose,
           .s1,
           .s2,
+          .s3,
           .icL,
           .pastLines,
           .lcc$lines,
           paste0("rx_predf_=", .toRx(.pred)),
           .fL1,
           .fL2,
+          .f3L,
           .rvarL,
           .sigL,
           .tvarL
@@ -2653,7 +2773,17 @@
         hasRvar = !is.null(.rvar),
         sigTh = .sigTh,
         hasTrans = .hasTrans,
-        cols = .foceiAnalyticCols(dirs, .fDirs, .P2, .P2r, .sigTh),
+        cols = c(
+          .foceiAnalyticCols(dirs, .fDirs, .P2, .P2r, .sigTh),
+          if (!is.null(.P3)) {
+            list(
+              f3 = paste0("rx_f3_", .P3$i, "_", .P3$j, "_", .P3$k),
+              i3 = match(.P3$i, dirs),
+              j3 = match(.P3$j, dirs),
+              k3 = match(.P3$k, dirs)
+            )
+          }
+        ),
         cores = .cores,
         key = .key
       )

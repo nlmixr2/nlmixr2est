@@ -4661,7 +4661,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 10: innerOeta is stored unoptimized (#1321).
   ## Version 11: delay() duration parameters are finite-differenced (#1300).
   ## Version 12: extended mu-referencing changes the augmented outer model.
-  .cacheFormat <- 12L
+  ## Version 13: the ll() outer model carries the 3rd-order eta block (exact dH/dX).
+  .cacheFormat <- 13L
   .conditional <- rxode2::rxGetControl(.ui, "innerHessian", "focei") == "conditional" ||
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(
