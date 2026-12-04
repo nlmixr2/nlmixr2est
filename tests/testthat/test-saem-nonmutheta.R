@@ -165,3 +165,63 @@ test_that("the multivariate nonMuThetaOpt= optimizers refine the non-mu thetas",
   # nelder-mead and newuoa are distinct optimizers under the same budget
   expect_false(isTRUE(all.equal(fixef(.fitNm), fixef(.fitNu), tolerance = 1e-8)))
 })
+
+test_that("saemControl() defaults the non-mu theta regression to Monolix's nelder-mead", {
+  .c <- saemControl()
+  expect_identical(.c$nonMuThetaOpt, "nelderMead")
+  expect_identical(.c$nonMuThetaMaxEval, 20L)
+  expect_equal(.c$nonMuThetaTol, 1e-4)
+  expect_identical(.c$nonMuThetaStart, "all")
+  expect_identical(saemControl(nonMuThetaStart = "half")$nonMuThetaStart, "half")
+  expect_error(saemControl(nonMuThetaStart = "em"))
+  .e <- rxode2::rxUiDeparse(saemControl(nonMuThetaStart = "half"), "ctl")
+  expect_identical(eval(.e[[3]])$nonMuThetaStart, "half")
+})
+
+test_that("nelder-mead's absolute tolerance is absolute where the relative one is not", {
+  # the objective sits at 1000, so a relative 1e-3 accepts a simplex spread near 1
+  .rel <- saemNelderTest(1e-3, FALSE)
+  .abs <- saemNelderTest(1e-3, TRUE)
+  expect_gt(.rel[["f"]] - 1000, 0.1)
+  expect_lt(.abs[["f"]] - 1000, 1e-2)
+  expect_gt(.rel[["f"]] - 1000, .abs[["f"]] - 1000)
+  expect_gt(.abs[["nfcall"]], .rel[["nfcall"]])
+})
+
+test_that("nonMuThetaStart: 'all' refines phi0 from the first iteration, 'half' only from niter/2", {
+  skip_on_cran()
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  .tka <- function(start) {
+    .f <- suppressWarnings(nlmixr2(
+      .mod,
+      nlmixr2data::theo_sd,
+      est = "saem",
+      control = saemControl(
+        nBurn = 20,
+        nEm = 20,
+        print = 0,
+        calcTables = FALSE,
+        covMethod = "",
+        seed = 1042,
+        nonMuThetaStart = start
+      )
+    ))
+    .f$parHistData$tka
+  }
+  .all <- .tka("all")
+  .half <- .tka("half")
+  # both start from the same stochastic burn-in draws; only "all" regresses in the
+  # first half, so the trajectories part from the first iteration
+  expect_false(isTRUE(all.equal(.all[1:5], .half[1:5])))
+  expect_length(.all, 40L)
+})
