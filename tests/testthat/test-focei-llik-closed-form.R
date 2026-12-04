@@ -24,4 +24,15 @@ nmTest({
       expect_equal(eval(.foceiLlikForms[[.n]], .c), .ref, tolerance = 1e-12, info = .n)
     }
   })
+
+  test_that("a compound argument keeps its grouping in the closed form", {
+    nlmixr2global$rxLlikExplicit <- TRUE
+    on.exit(nlmixr2global$rxLlikExplicit <- FALSE)
+    .l <- .foceiLlikExplicit(list(quote(rx_pred_ ~ llikNorm(y, f + e, s1 * s2))))[[1]]
+    # explicit parentheses: the model lines are rewritten by rxode2 from the syntax tree
+    expect_identical(
+      .l[[3]],
+      quote(-0.5 * log(2 * pi) - log((s1 * s2)) - 0.5 * ((y - (f + e)) / (s1 * s2))^2)
+    )
+  })
 })
