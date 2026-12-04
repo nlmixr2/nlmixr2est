@@ -1677,6 +1677,7 @@ struct focei_ind {
   int doFD=0;
   int doEtaNudge;
   int badSolve=0;
+  bool innerFOk=false;   // this n1qn1 run has evaluated a finite objective (innerCost)
   // Per-subject tolerance-loosening retry count in likInner0's inner-retry loop;
   // replaces the old shared atomic, which raced across threads. Capped at
   // op_focei.stickyRecalcN; past that, tolFactor stays loose and stickyTol latches.
@@ -4629,13 +4630,17 @@ void innerCost(int *ind, int *n, double *x, double *f, double *g, int *ti, float
   if (fInd->badSolve==1) {
     return;
   }
+  bool trialFailed = false;
   if (*ind==2 || *ind==4) {
     // Function
     // Make sure ID remains installed
     *f = likInner0(x, *id);
     if (ISNAN(*f))  {
-      fInd->badSolve=1;
-    }
+      // A failed solve at a line-search TRIAL (e.g. an explicit RK method on a stiff trial
+      // point) is a barrier: n1qn1 backtracks.  A failed start has no point to fall back to.
+      if (fInd->innerFOk) { *f = 1e30; trialFailed = true; }
+      else fInd->badSolve=1;
+    } else fInd->innerFOk = true;
     fInd->nInnerF++;
     // if (op_focei.printInner != 0 && fInd->nInnerF % op_focei.printInner == 0){
     // RSprintf("%03d: ", *id);
@@ -4646,7 +4651,8 @@ void innerCost(int *ind, int *n, double *x, double *f, double *g, int *ti, float
   // Gradient, unless the objective at this x just failed: then n1qn1 keeps the gradient
   // it has, as it does on every later call once badSolve is set (see the top).
   if ((*ind==3 || *ind==4) && fInd->badSolve != 1) {
-    lpInner(x, g, *id);
+    if (trialFailed) std::fill_n(g, *n, 0.0);
+    else lpInner(x, g, *id);
     fInd->nInnerG++;
   }
 }
@@ -5290,7 +5296,7 @@ static inline int innerOpt1(int id, int likId) {
     nF = fInd->nInnerF;
   }
   if (n1qn1Inner) {
-    fInd->badSolve = 0;
+    fInd->badSolve = 0; fInd->innerFOk = false;
     n1qn1_(innerCost, &npar, fInd->x, &f, fInd->g,
            fInd->var, &epsilon,
            &mode, &maxInnerIterations, &nsim,
@@ -5338,7 +5344,7 @@ static inline int innerOpt1(int id, int likId) {
         if (op_focei.warm == 1) mode = 1; // only "calc" can have left mode=2 here
         std::fill_n(fInd->x, fop->neta, op_focei.etaNudge);
         //nF = fInd->nInnerF;
-        fInd->badSolve = 0;
+        fInd->badSolve = 0; fInd->innerFOk = false;
         n1qn1_(innerCost, &npar, fInd->x, &f, fInd->g,
                fInd->var, &epsilon,
                &mode, &maxInnerIterations, &nsim,
@@ -5376,7 +5382,7 @@ static inline int innerOpt1(int id, int likId) {
           if (op_focei.warm == 1) mode = 1; // only "calc" can have left mode=2 here
           std::fill_n(fInd->x, fop->neta, -op_focei.etaNudge);
           nF = fInd->nInnerF;
-          fInd->badSolve = 0;
+          fInd->badSolve = 0; fInd->innerFOk = false;
           n1qn1_(innerCost, &npar, fInd->x, &f, fInd->g,
                  fInd->var, &epsilon,
                  &mode, &maxInnerIterations, &nsim,
@@ -5409,7 +5415,7 @@ static inline int innerOpt1(int id, int likId) {
             if (op_focei.warm == 1) mode = 1; // only "calc" can have left mode=2 here
             std::fill_n(fInd->x, fop->neta, -op_focei.etaNudge2);
             nF = fInd->nInnerF;
-            fInd->badSolve = 0;
+            fInd->badSolve = 0; fInd->innerFOk = false;
             n1qn1_(innerCost, &npar, fInd->x, &f, fInd->g,
                    fInd->var, &epsilon,
                    &mode, &maxInnerIterations, &nsim,
@@ -5442,7 +5448,7 @@ static inline int innerOpt1(int id, int likId) {
               if (op_focei.warm == 1) mode = 1; // only "calc" can have left mode=2 here
               std::fill_n(fInd->x, fop->neta, +op_focei.etaNudge2);
               nF = fInd->nInnerF;
-              fInd->badSolve = 0;
+              fInd->badSolve = 0; fInd->innerFOk = false;
               n1qn1_(innerCost, &npar, fInd->x, &f, fInd->g,
                      fInd->var, &epsilon,
                      &mode, &maxInnerIterations, &nsim,
@@ -5472,7 +5478,7 @@ static inline int innerOpt1(int id, int likId) {
                 std::fill_n(fInd->x, fop->neta, 0);
                 std::fill_n(&fInd->var[0], fop->neta, 0.2);
                 nF = fInd->nInnerF;
-                fInd->badSolve = 0;
+                fInd->badSolve = 0; fInd->innerFOk = false;
                 n1qn1_(innerCost, &npar, fInd->x, &f, fInd->g,
                        fInd->var, &epsilon,
                        &mode, &maxInnerIterations, &nsim,
