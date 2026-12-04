@@ -47,6 +47,13 @@
 
 ## New features
 
+- A model that shares the solve pool with a larger one (the FOCEi inner model
+  next to the outer-gradient model) now uses rxode2's subject-level values
+  (rxode2 #1726) too: each pool model attaches its own block at every call, so
+  no model reads another's block.  Before, only the model the pool was built from cached
+  its parameter-only statements.  Fits are unchanged
+  (`options(rxode2.subjConst = FALSE)` gives identical results).
+
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
