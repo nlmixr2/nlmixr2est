@@ -667,6 +667,12 @@
 
 ### Estimation
 
+- `est = "fo"` and `est = "foi"` now build the residual covariance from the
+  observed rows only, so an `mtime()` record or the hidden start record
+  rxode2 adds for a subject whose data start after time 0 no longer changes
+  the objective, estimates or covariance.  With no observations at all, FO
+  now gives an objective of 0, as FOCEi does, instead of an error or a wrong
+  value.
 - `est = "saem"` now lets rxode2 handle an `evid = 3`/`4` reset that restarts
   time, instead of moving the episode to later times.  After such a reset the
   model's `t`, `tlast()` and `dosenum()` now match `rxSolve()`, so a model whose
