@@ -47,6 +47,11 @@
 
 ## New features
 
+- `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:
+  the k-th EM iteration takes the step `1/(k + 1)^emStepExp` (`1/k^emStepExp`
+  with `nBurn = 0`).  The default 1 keeps the previous schedule; Monolix uses
+  0.7.
+
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
@@ -666,6 +671,10 @@
   the first `$runInfo` line; `$cov` had partially matched `covMethod = "failed"`.
 
 ### Estimation
+
+- `est = "saem"` with `nBurn = "auto"` and `covMethod = "sa"` no longer keeps
+  updating its posterior-mean and information averages through the covariance
+  phase when the burn-in stopped early; every gain is now 0 there.
 
 - `est = "saem"` now lets rxode2 handle an `evid = 3`/`4` reset that restarts
   time, instead of moving the episode to later times.  After such a reset the
