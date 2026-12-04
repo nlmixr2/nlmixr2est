@@ -1,24 +1,12 @@
-# Combined eta+theta sensitivity build (#958) applied to imp/impmap's M-step.
+# Where imp/impmap's theta-sensitivity columns live (#958, #1704).
 #
 # est="imp"/"impmap" update their non-mu structural + residual-error thetas by
 # a Newton step whose score/Hessian needs d(f)/d(theta) and d(V)/d(theta) at
-# every E-step sample.  Without combSens that is a SECOND, dedicated
-# rxThetaSens model re-solving every sample the E-step had just solved through
-# the inner model to get the importance weights -- two ODE integrations per
-# sample.  impmapControl(combSens=TRUE) (the default) instead carries the
-# theta columns on the inner model itself, and impEStep (src/imp.cpp)
-# harvests them straight off its own per-sample inner solve
-# (impThetaSensCollect's reuseSolve path), so the common case (sir=FALSE)
-# needs only ONE solve per sample.
-#
-# combSens=TRUE is the default because it agrees exactly (to floating-point
-# noise) with the old two-model path -- see the ndiff-fix tests below for why
-# that is worth pinning explicitly, not assumed: a linCmt() model with a
-# SINGLE non-mu structural theta used to disagree measurably between the two
-# builds, and that turned out to be an unrelated, pre-existing bug in
-# src/odeSwap.cpp's peer-model swapping (rx->ndiff never restored per slot),
-# not something combSens introduced.  impmapControl(combSens=FALSE) still
-# works, for anyone who wants the two-model path.
+# every E-step sample.  impmapControl(combSens=TRUE) carries those columns on
+# the inner model, and impEStep (src/imp.cpp) harvests them from each sample's
+# inner solve.  combSens=FALSE solves a separate model without the eta
+# sensitivities, once per sample, for both the weight and the harvest.  The
+# default (NULL) picks FALSE for untransformed Gaussian endpoints.
 #
 # These tests assert the MECHANISM is used (the harvest counter moves), not
 # just that results look plausible -- a wrong wiring could still converge to
@@ -43,19 +31,47 @@ nmTest({
     })
   }
 
-  test_that("combSens defaults on: impThetaSensIdx alone requests the fused build", {
-    .d <- nlmixr2data::theo_sd
-    expect_true(impmapControl()$combSens)
+  test_that("combSens=NULL picks the separate model only for untransformed Gaussian endpoints", {
+    expect_null(impmapControl()$combSens)
+    .ui <- rxode2::rxode2(.mod)
+    .idx <- as.integer(.impmapEstTheta(.ui)$all - 1L)
+    .auto <- function(ui) .impmapResolveCombSens(NULL, ui, .idx, .impmapThetaSensDensityOk(ui))
+    expect_false(.auto(.ui))
+    expect_true(.impmapResolveCombSens(TRUE, .ui, .idx, TRUE))
+    expect_false(.impmapResolveCombSens(TRUE, .ui, integer(0), TRUE))
+    # a log-density (dnorm()), transformed (lnorm()) or ar() endpoint keeps the
+    # fused build: the separate model does not score the inner model's density
+    .dn <- rxode2::rxode2(.mod) |> rxode2::model(linCmt() ~ add(add.sd) + dnorm())
+    expect_true(.auto(.dn))
+    .ln <- rxode2::rxode2(.mod) |> rxode2::model(linCmt() ~ lnorm(add.sd))
+    expect_true(.auto(.ln))
+    .ar <- rxode2::rxode2(function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45
+        eta.ka ~ 0.6; eta.cl ~ 0.3
+        add.sd <- 0.7
+        phi <- 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        cp <- linCmt()
+        cp ~ add(add.sd) + ar(phi)
+      })
+    })
+    expect_false(.impmapThetaSensDensityOk(.ar))
     .n0 <- .harvestN()
     rxode2::rxSetSeed(42)
     .f <- suppressWarnings(
-      nlmixr2(.mod, .d, "imp", impControl(print = 0L, nIter = 5L, isample = 50L))
+      nlmixr2(.mod, nlmixr2data::theo_sd, "imp", impControl(print = 0L, nIter = 5L, isample = 50L))
     )
-    expect_true(inherits(.f, "nlmixr2FitCore"))
-    # fused build requested by default -> the harvest mechanism ran
+    expect_false(.f$control$combSens)
+    # the E-step harvested from its own theta-sensitivity solves (#1704)
     expect_true(.harvestN() > .n0)
-    .info <- .odeSwapInfo()
-    expect_false("thetaSens" %in% .info$models$name)
+    # the user's NULL is kept, so the control re-resolves on another model
+    expect_true(is.na(.f$control$combSensUser))
+    expect_false(grepl("combSens", paste(deparse(rxUiDeparse(.f$control, "ctl")), collapse = "")))
   })
 
   test_that("imp harvests theta-sensitivities from the E-step's own inner solve", {
@@ -64,7 +80,7 @@ nmTest({
     .n0 <- .harvestN()
     rxode2::rxSetSeed(42)
     .fh <- suppressWarnings(
-      nlmixr2(.mod, .d, "imp", impControl(print = 0L, nIter = 30L, isample = 300L))
+      nlmixr2(.mod, .d, "imp", impControl(print = 0L, nIter = 30L, isample = 300L, combSens = TRUE))
     )
     expect_true(inherits(.fh, "nlmixr2FitCore"))
     # the mechanism actually ran (not just "results look fine")
@@ -88,7 +104,19 @@ nmTest({
     .n1 <- .harvestN()
     rxode2::rxSetSeed(42)
     .fs <- suppressWarnings(
-      nlmixr2(.mod, .d, "imp", impControl(print = 0L, nIter = 30L, isample = 300L, sir = TRUE, sirSample = 300L))
+      nlmixr2(
+        .mod,
+        .d,
+        "imp",
+        impControl(
+          print = 0L,
+          nIter = 30L,
+          isample = 300L,
+          sir = TRUE,
+          sirSample = 300L,
+          combSens = TRUE
+        )
+      )
     )
     expect_true(inherits(.fs, "nlmixr2FitCore"))
     # the fallback path harvested nothing new
@@ -101,7 +129,7 @@ nmTest({
     .n0 <- .harvestN()
     rxode2::rxSetSeed(42)
     .fh <- suppressWarnings(
-      nlmixr2(.mod, .d, "impmap", impmapControl(print = 0L, nIter = 10L, isample = 50L))
+      nlmixr2(.mod, .d, "impmap", impmapControl(print = 0L, nIter = 10L, isample = 50L, combSens = TRUE))
     )
     expect_true(inherits(.fh, "nlmixr2FitCore"))
     expect_true(.harvestN() > .n0)
@@ -196,7 +224,7 @@ nmTest({
     .n0 <- .harvestN()
     rxode2::rxSetSeed(42)
     .fh <- suppressWarnings(
-      nlmixr2(mmix, .d, "impmap", impmapControl(print = 0L, nIter = 8L, isample = 40L))
+      nlmixr2(mmix, .d, "impmap", impmapControl(print = 0L, nIter = 8L, isample = 40L, combSens = TRUE))
     )
     expect_true(inherits(.fh, "nlmixr2FitCore"))
     expect_true(all(is.finite(fixef(.fh))))
