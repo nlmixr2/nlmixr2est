@@ -15,14 +15,16 @@ typedef std::vector<std::vector<std::pair<arma::uword, arma::uword> > > penOmega
 // parameters cells[a], each a set of lower-triangle entries held equal (tied),
 // starting from G0's values; every other entry stays at its (constrained:
 // masked or fixed) G0 value.  wDiag(c) >= 0 gives a diagonal-only column c its
-// own moment count in place of nsub (< 0 keeps nsub); Gstart, when given, is a second start
-// (the better end point wins).  Damped Newton with an FD Hessian, G kept
-// positive definite.  Returns false (G0 untouched) when the penalty does not
-// depend on the free parameters or no step was taken.
+// own moment count in place of nsub (< 0 keeps nsub); Gstart, when given, is a
+// second start (the better end point wins); nonneg[a] keeps parameter a >= 0.
+// Damped Newton with an FD Hessian, G kept positive definite.  Returns false
+// (G0 untouched) when the penalty does not depend on the free parameters or no
+// step was taken.
 template <class Pen>
 static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaCells &cells,
                               double nsub, Pen pen, const arma::vec &wDiag = arma::vec(),
-                              const arma::mat *Gstart = NULL) {
+                              const arma::mat *Gstart = NULL,
+                              const std::vector<char> &nonneg = std::vector<char>()) {
   const arma::uword nf = cells.size();
   if (nf == 0 || G0.n_elem == 0 || S.n_rows != G0.n_rows) return false;
   const bool useW = wDiag.n_elem == G0.n_rows;
@@ -34,7 +36,19 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
     }
     return G;
   };
+  auto lb = [&](arma::uword a) { return a < nonneg.size() && nonneg[a]; };
+  // a centered difference would reach a bound or a zero variance
+  auto oneSided = [&](arma::uword a, double xm) {
+    return (lb(a) || cells[a][0].first == cells[a][0].second) && xm <= 0.0;
+  };
+  // project onto the bounds
+  auto proj = [&](arma::vec &v) {
+    for (arma::uword a = 0; a < nf; ++a) if (lb(a) && v(a) < 0.0) v(a) = 0.0;
+  };
   auto obj = [&](const arma::vec &x) {
+    for (arma::uword a = 0; a < nf; ++a) {
+      if (lb(a) && x(a) < 0.0) return R_PosInf;
+    }
     arma::mat G = build(x), L;
     if (!arma::chol(L, G)) return R_PosInf;
     arma::mat Gi = arma::inv_sympd(G);
@@ -66,7 +80,14 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
     for (arma::uword a = 0; a < nf; ++a) {
       arma::vec xp = xx, xm = xx;
       xp(a) += hx(a); xm(a) -= hx(a);
-      g(a) = (pen(build(xp)) - pen(build(xm))) / (2.0 * hx(a));
+      // one-sided (second order) at a bound
+      if (oneSided(a, xm(a))) {
+        arma::vec xp2 = xx;
+        xp2(a) += 2.0 * hx(a);
+        g(a) = (-3.0 * pen(build(xx)) + 4.0 * pen(build(xp)) - pen(build(xp2))) / (2.0 * hx(a));
+      } else {
+        g(a) = (pen(build(xp)) - pen(build(xm))) / (2.0 * hx(a));
+      }
     }
     return g;
   };
@@ -74,11 +95,24 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
   arma::vec xs(nf);
   if (hasStart) {
     for (arma::uword a = 0; a < nf; ++a) xs(a) = (*Gstart)(cells[a][0].first, cells[a][0].second);
+    proj(xs);
   }
-  // nothing to do when the penalty does not depend on the free parameters
+  // a start moved onto a bound is a change to G0 even if no step follows
+  const arma::vec xRaw = x;
+  proj(x);
+  const bool projected = arma::any(x != xRaw);
+  // nothing to do when the penalty does not depend on the free parameters;
+  // probed off the bound too, since a penalty can be flat exactly at it
+  auto flat = [&](const arma::vec &g) { return !g.is_finite() || arma::all(g == 0.0); };
+  arma::vec xi = x;
+  {
+    const arma::vec hi = steps(x);
+    for (arma::uword a = 0; a < nf; ++a) if (lb(a)) xi(a) = std::max(xi(a), 10.0 * hi(a));
+  }
   arma::vec g0 = penGrad(x);
-  if (!g0.is_finite() && hasStart) g0 = penGrad(xs);
-  if (!g0.is_finite() || arma::all(g0 == 0.0)) return false;
+  if (flat(g0)) g0 = penGrad(xi);
+  if (hasStart && flat(g0)) g0 = penGrad(xs);
+  if (flat(g0)) return false;
   auto grad = [&](const arma::vec &xx) {
     arma::mat G = build(xx);
     arma::mat Gi = arma::inv_sympd(G);
@@ -101,44 +135,89 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
     for (int it = 0; it < 50; ++it) {
       arma::vec g = grad(xd);
       if (!g.is_finite()) break;
-      arma::mat H(nf, nf);
-      bool hOk = true;
-      const arma::vec hx = steps(xd);
+      arma::vec hx = steps(xd);
+      // within a step of the bound and pushed toward it: move onto it
       for (arma::uword a = 0; a < nf; ++a) {
+        if (!(lb(a) && xd(a) > 0.0 && xd(a) <= 10.0 * hx(a) && g(a) > 0.0)) continue;
+        arma::vec xt = xd;
+        xt(a) = 0.0;
+        const double ft = obj(xt);
+        if (R_FINITE(ft) && ft <= fcur) { xd = xt; fcur = ft; mv = true; }
+      }
+      g = grad(xd);
+      if (!g.is_finite()) break;
+      hx = steps(xd);
+      // a parameter held at its bound by the gradient stays out of the step
+      std::vector<char> held(nf, 0);
+      for (arma::uword a = 0; a < nf; ++a) held[a] = lb(a) && xd(a) <= 0.0 && g(a) > 0.0;
+      arma::mat H(nf, nf, arma::fill::zeros);
+      bool hOk = true;
+      for (arma::uword a = 0; a < nf; ++a) {
+        if (held[a]) continue;
         double h = 10.0 * hx(a);
         arma::vec xp = xd, xm = xd;
         xp(a) += h; xm(a) -= h;
-        if (!R_FINITE(obj(xp)) || !R_FINITE(obj(xm))) { hOk = false; break; }
-        H.col(a) = (grad(xp) - grad(xm)) / (2.0 * h);
+        if (!R_FINITE(obj(xp))) { hOk = false; break; }
+        if (oneSided(a, xm(a))) {
+          H.col(a) = (grad(xp) - g) / h;
+        } else {
+          if (!R_FINITE(obj(xm))) { hOk = false; break; }
+          H.col(a) = (grad(xp) - grad(xm)) / (2.0 * h);
+        }
       }
+      arma::vec gs = g;
+      for (arma::uword a = 0; a < nf; ++a) {
+        if (!held[a]) continue;
+        gs(a) = 0.0;
+        if (hOk) { H.row(a).zeros(); H.col(a).zeros(); H(a, a) = 1.0; }
+      }
+      if (arma::all(gs == 0.0)) break;
       arma::vec step, ev;
+      const arma::vec sd = gs * (std::max(1e-3, 0.1 * arma::norm(xd)) / std::max(1e-300, arma::norm(gs)));
       if (hOk) H = 0.5 * (H + H.t());
-      if (!hOk || !arma::eig_sym(ev, H) || ev.min() <= 0.0 || !arma::solve(step, H, g) ||
+      if (!hOk || !arma::eig_sym(ev, H) || ev.min() <= 0.0 || !arma::solve(step, H, gs) ||
           !step.is_finite()) {
-        step = g * (std::max(1e-3, 0.1 * arma::norm(xd)) / std::max(1e-300, arma::norm(g)));
+        step = sd;
       }
-      double t = 1.0, fn = R_PosInf;
+      double fn = R_PosInf;
       arma::vec xn;
-      for (int ls = 0; ls < 30; ++ls) {
-        xn = xd - t * step;
-        fn = obj(xn);
-        if (R_FINITE(fn) && fn <= fcur) break;
-        t *= 0.5;
+      bool clipped = false;
+      // projection can make the Newton step uphill near a bound; then descend the gradient
+      for (int k = 0; k < 2; ++k) {
+        double t = 1.0;
+        for (int ls = 0; ls < 30; ++ls) {
+          xn = xd - t * step;
+          const arma::vec xu = xn;
+          proj(xn);
+          clipped = arma::any(xn != xu);
+          fn = obj(xn);
+          if (R_FINITE(fn) && fn < fcur) break;
+          t *= 0.5;
+        }
+        if ((R_FINITE(fn) && fn < fcur) || arma::all(step == sd)) break;
+        step = sd;
       }
-      if (!(R_FINITE(fn) && fn <= fcur)) break;
+      if (!(R_FINITE(fn) && fn < fcur)) break;
       double dx = arma::norm(xn - xd);
       xd = xn; fcur = fn; mv = true;
-      if (dx < 1e-10 * (1.0 + arma::norm(xd))) break;
+      // a step cut short by a bound re-solves on the bound before stopping
+      if (!clipped && dx < 1e-10 * (1.0 + arma::norm(xd))) break;
     }
     return fcur;
   };
-  bool moved = false;
+  bool moved = projected;
   double fx = descend(x, moved);
   // the penalized objective can have a second minimum away from the moments
   if (hasStart) {
     bool movedS = false;
     double fs = descend(xs, movedS);
     if (R_FINITE(fs) && (!R_FINITE(fx) || fs < fx)) { x = xs; fx = fs; moved = true; }
+  }
+  // a penalty undefined on the bound: start just inside it
+  if (!R_FINITE(fx) && arma::any(xi != x)) {
+    bool movedI = false;
+    double fi = descend(xi, movedI);
+    if (R_FINITE(fi)) { x = xi; fx = fi; moved = true; }
   }
   if (!R_FINITE(fx)) return false;
   if (!moved) return false;
