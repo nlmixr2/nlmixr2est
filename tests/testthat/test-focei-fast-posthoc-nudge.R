@@ -30,13 +30,25 @@ nmTest({
         .m,
         d,
         "focei",
-        foceiControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, ...)
+        # dop853: the basins (and whether the first trust solve stops in the spurious one)
+        # do not hinge on liblsoda's default-tolerance step / method-switch path
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          maxOuterIterations = 0L,
+          rxControl = rxode2::rxControl(method = "dop853"),
+          ...
+        )
       )))
     }
     .plain <- .fit()
     .fast <- .fit(fast = TRUE)
     # the diagnostic analytic gradient pass (the one that spent the nudge) actually ran
     expect_gt(.fast$env$nAnalyticGradDirect, 0)
+    # the first trust solve stopped in the spurious basin, so the nudge cascade had to run
+    expect_gt(.plain$env$nTrustInner[["nudge"]], 0)
+    expect_gt(.fast$env$nTrustInner[["nudge"]], 0)
     # the global mode (slow absorption); the spurious one is eta.ka ~ -0.8, -2LL ~ 51.59
     expect_lt(.plain$etaObf$eta.ka, -2)
     expect_lt(.fast$etaObf$eta.ka, -2)
