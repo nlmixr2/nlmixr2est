@@ -577,10 +577,7 @@ void npagOuter(Environment e) {
     IntegerVector mt = control["npMuExpandThetaIdx"];
     ctl.muExpandThetaIdx.assign(mt.begin(), mt.end());
   }
-  if (control.containsElementNamed("npKeepMeanEtaIdx")) {
-    IntegerVector km = control["npKeepMeanEtaIdx"];
-    ctl.keepMeanEtaIdx.assign(km.begin(), km.end());
-  }
+  ctl.keepMeanEtaIdx = npKeepMeanEtaIdx(control);
   if (control.containsElementNamed("npResidOptLower")) {
     NumericVector rl = control["npResidOptLower"];
     ctl.residOptLower.assign(rl.begin(), rl.end());
@@ -705,6 +702,24 @@ void npagOuter(Environment e) {
   e["npagLogLik"] = r.objf;
 }
 
+std::vector<int> npKeepMeanEtaIdx(List control) {
+  std::vector<int> ret;
+  if (control.containsElementNamed("npKeepMeanEtaIdx")) {
+    IntegerVector km = control["npKeepMeanEtaIdx"];
+    ret.assign(km.begin(), km.end());
+  }
+  return ret;
+}
+
+// An eta whose theta cannot absorb its mean (the theta also moves another line)
+// keeps its location: Omega is taken about zero and the etas are not recentered.
+static void npKeepMean(arma::rowvec& meanEta, const std::vector<int>& keepMeanEtaIdx) {
+  for (size_t x = 0; x < keepMeanEtaIdx.size(); ++x) {
+    int j = keepMeanEtaIdx[x];
+    if (j >= 0 && j < (int)meanEta.n_elem) meanEta[j] = 0.0;
+  }
+}
+
 // Shared finalization (see np.h): summarize the discrete mixing distribution into
 // the population theta shift + Omega, push into the FOCEi state, build the fit
 // env, and set the nonparametric objective.  Returns the full support covariance.
@@ -731,13 +746,7 @@ arma::mat npFinalizeFit(Environment e, arma::mat& support,
     postEta.col(j).zeros();
     meanEta[j] = 0.0;
   }
-  // an eta whose theta cannot absorb its mean (the theta also moves another line)
-  // keeps its location: Omega is taken about zero and the etas are not recentered.
-  // Runs after the injected-eta fold, which has already used its own mean.
-  for (size_t x = 0; x < keepMeanEtaIdx.size(); ++x) {
-    int j = keepMeanEtaIdx[x];
-    if (j >= 0 && j < neta) meanEta[j] = 0.0;
-  }
+  npKeepMean(meanEta, keepMeanEtaIdx); // after the injected fold used its own mean
   arma::mat Omega(neta, neta, arma::fill::zeros);
   for (int k = 0; k < (int)support.n_rows; ++k) {
     arma::rowvec d = support.row(k) - meanEta;
