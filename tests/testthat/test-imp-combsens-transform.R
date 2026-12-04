@@ -33,6 +33,10 @@ nmTest({
     .models <- .sep$env$odeSwapInfo$models$name
     expect_true("thetaSens" %in% .models)
     expect_false("thetaSens" %in% .fused$env$odeSwapInfo$models$name)
+    expect_false(isTRUE(.sep$control$combSens))
+    expect_true(isTRUE(.fused$control$combSens))
+    expect_true(is.finite(as.numeric(.sep$objf)))
+    expect_true(all(is.finite(fixef(.sep))))
     expect_equal(as.numeric(.sep$objf), as.numeric(.fused$objf), tolerance = 1e-6)
     expect_equal(fixef(.sep), fixef(.fused), tolerance = 1e-6)
   }
@@ -58,7 +62,7 @@ nmTest({
     .fits <- .fitBoth(.mod, .dPos, "imp")
     .expectSame(.fits)
     # the non-mu thetas moved, so the comparison is not of two unmoved fits
-    expect_false(isTRUE(all.equal(unname(fixef(.fits$separate)["lnorm.sd"]), 0.3, tolerance = 1e-3)))
+    expect_gt(abs(fixef(.fits$separate)[["lnorm.sd"]] - 0.3), 1e-3)
     .expectSame(.fitBoth(.mod, .dPos, "impmap"))
   })
 
@@ -115,6 +119,6 @@ nmTest({
     }
     .fits <- .fitBoth(.mod, .d, "imp")
     .expectSame(.fits)
-    expect_false(isTRUE(all.equal(unname(fixef(.fits$separate)["lambda"]), 0.8, tolerance = 1e-3)))
+    expect_gt(abs(fixef(.fits$separate)[["lambda"]] - 0.8), 1e-3)
   })
 })
