@@ -1607,12 +1607,13 @@ public:
     iniSubjectE(i, 1, ind, op, _rx, rxPred.update_inis);
     double *lhs = neqGuard.lhs();
     double pred = 0.0;
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, j);
       if (getIndEvid(ind, kk) != 0) continue;
       double curT = getTime(kk, ind);
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, i, curT, getOpIndSolve(op, ind, j), lhs);
       pred += lhs[_saemPhi1PredOffset];
     }
@@ -1634,12 +1635,13 @@ public:
     if (odeSwapIndBadSolveSlot(op, ind, odeSlotHess2)) return false;
     iniSubjectE(i, 1, ind, op, _rx, rxHess2.update_inis);
     double *lhs = neqGuard.lhs();
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, j);
       if (getIndEvid(ind, kk) != 0) continue;
       double curT = getTime(kk, ind);
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxHess2, i, curT, getOpIndSolve(op, ind, j), lhs);
       rowPred += lhs[_saemPhi1H2PredOffset];
       int r = 0;
@@ -2467,11 +2469,12 @@ public:
     if (odeSwapIndBadSolveSlot(op, ind, odeSlotPred)) return false;
     iniSubjectE(i, 1, ind, op, _rx, rxPred.update_inis);
     double *lhs = neqGuard.lhs();
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, j);
       if (getIndEvid(ind, kk) != 0) continue;
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, i, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
       // FOCEi's log-density leaves out the transform's log-Jacobian, as in
       // saemReadRowsPooled()
@@ -2544,15 +2547,16 @@ public:
     if (!modeRowSolveInd(i, op, ind)) return false;
     double *lhs = getIndLhs(ind);
     iniSubjectE(i, 1, ind, op, _rx, saem_inis);
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, getIndIdx(ind));
       double curT = getTime(kk, ind);
       if (isDose(getIndEvid(ind, kk))) {
-        lhsWalkNewind(ind, j);
+        lhsWalkRecord(ind, j, lhsWalk);
         saem_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
       } else if (getIndEvid(ind, kk) == 0) {
-        lhsWalkNewind(ind, j);
+        lhsWalkRecord(ind, j, lhsWalk);
         saem_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
         double ll = saemGenLikCens(lhs, hasRxCens(_rx) ? getIndCens(ind, kk) : 0.0,
                                    hasRxLimit(_rx) ? getIndLimit(ind, kk) : R_NegInf,
@@ -7536,12 +7540,13 @@ static void saemReadRowsPooled(mat &g, int &elt, bool &hasNan, int nInd) {
     }
     iniSubjectE(i, 1, ind, op, _rx, rxPred.update_inis);
     double *lhs = neqGuard.lhs();
+    LhsWalk lhsWalk;
     for (int j = 0; j < nAll; ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, j);
       if (getIndEvid(ind, kk) != 0) continue;
       double curT = getTime(kk, ind);
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, i, curT, getOpIndSolve(op, ind, j), lhs);
       double cur = lhs[_saemPhi1PredOffset];
       // The pooled pred model is FOCEi's, whose log-density leaves the transform's
@@ -7657,13 +7662,14 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
     rx_solving_options_ind *ind = getSolvingOptionsInd(_rx, id);
     double *lhs = getIndLhs(ind);
     iniSubjectE(id, 1, ind, op, _rx, saem_inis);
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, getIndIdx(ind));
       int evid = getIndEvid(ind, kk);
       // dosing rows are calculated for advan sensitivities; evid=2 is skipped
       if (!isDose(evid) && evid != 0) continue;
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       saem_lhs((int)id, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
       if (evid != 0) continue;
       const double cens = hasCens ? getIndCens(ind, kk) : 0.0;

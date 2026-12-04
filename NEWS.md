@@ -667,6 +667,10 @@
 
 ### Estimation
 
+- `tad()`, `tlast()` and `dosenum()` no longer read `NA` at every
+  observation during estimation: the estimators' walk over a subject's
+  records now replays its doses as `rxSolve()` does, so FOCEi no longer
+  returns the penalty objective for such a model (#1626).
 - `est = "saem"` now lets rxode2 handle an `evid = 3`/`4` reset that restarts
   time, instead of moving the episode to later times.  After such a reset the
   model's `t`, `tlast()` and `dosenum()` now match `rxSolve()`, so a model whose
