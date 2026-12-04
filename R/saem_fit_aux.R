@@ -109,16 +109,25 @@
 
 #' Per-observation residual SD, as the saem kernel computes it
 #'
-#' An SD that is still exactly 0 (no residual error at all) is taken as 1, as
-#' `modeObsSd()` does.
+#' Mirrors `modeObsSd()`/`saemFormG()`: `propT()` scales by the transformed
+#' prediction, `pow()` raises it to `cres`, combined2 adds in quadrature, and an
+#' SD that is still exactly 0 (no residual error at all) is taken as 1.
 #'
 #' @param fsave untransformed predictions
 #' @param ares,bres per-observation residual parameters
 #' @param resW per-observation residual weights, or NULL
+#' @param f transformed predictions (used where `propT` is 1)
+#' @param cres per-observation `pow()` exponents
+#' @param addProp per-observation combined form, 1 (`a+b*f`) or 2 (in quadrature)
+#' @param propT per-observation 1 when the error scales the transformed prediction
 #' @return residual SD, clamped to `[1e-200, 1e300]`
 #' @noRd
-.saemResidSd <- function(fsave, ares, bres, resW = NULL) {
-  g <- ares + bres * .saemPropFactor(fsave)
+.saemResidSd <- function(fsave, ares, bres, resW = NULL, f = fsave, cres = 1, addProp = 1, propT = 0L) {
+  # ifelse() returns the length of its test, so recycle the scalars first
+  .n <- length(fsave)
+  .fa <- .saemPropFactor(ifelse(rep_len(propT, .n) == 1, f, fsave))
+  .fac <- .fa^cres
+  g <- ifelse(rep_len(addProp, .n) == 1, ares + bres * .fac, sqrt(ares^2 + bres^2 * .fac^2))
   if (!is.null(resW)) {
     g <- g * resW
   }
@@ -155,6 +164,7 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
   transMat <- fit$transMat
   ares <- resMat[, 1]
   bres <- resMat[, 2]
+  cres <- resMat[, 3]
   lambda <- transMat[, 1]
   yj <- transMat[, 2]
   low <- transMat[, 3]
@@ -168,6 +178,10 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
   ix_endpnt <- saem.cfg$ix_endpnt[1:ntotal] + 1
   ares <- ares[ix_endpnt]
   bres <- bres[ix_endpnt]
+  cres <- cres[ix_endpnt]
+  # a fit saved before addProp/propT were kept is scored as before: combined1
+  addProp <- if (is.null(saem.cfg$addProp)) 1 else saem.cfg$addProp[ix_endpnt]
+  propT <- if (is.null(saem.cfg$propT)) 0L else saem.cfg$propT[ix_endpnt]
   lambda <- lambda[ix_endpnt]
   yj <- yj[ix_endpnt]
   low <- low[ix_endpnt]
@@ -253,7 +267,7 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
       }
       fsave <- as.vector(dopred(phi, saem.cfg$evt, .opt))
       f <- .Call(`_nlmixr2est_powerD`, fsave, lambda, as.integer(yj), as.double(low), as.double(hi))
-      g <- .saemResidSd(fsave, ares, bres, saem.cfg$resW)
+      g <- .saemResidSd(fsave, ares, bres, saem.cfg$resW, f, cres, addProp, propT)
       .dyf <- -0.5 * ((yobs - f) / g)^2 - log(g)
       # user_function() writes 1e99 where the solve returned NaN.  On a normal row
       # that is a huge residual, but on an ll() row the prediction IS the
