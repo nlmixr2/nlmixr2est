@@ -4,7 +4,12 @@
 \alias{.loadSymengine}
 \title{Load a model into a symengine environment}
 \usage{
-.loadSymengine(newmod, promoteLinSens = TRUE, fullModel = FALSE)
+.loadSymengine(
+  newmod,
+  promoteLinSens = TRUE,
+  fullModel = FALSE,
+  timeSwitch = promoteLinSens
+)
 }
 \arguments{
 \item{newmod}{model text (normalized rxode2 model, e.g. from a prune)}
@@ -14,6 +19,10 @@ sensitivity-based solved system}
 
 \item{fullModel}{when `TRUE`, change the printed message to indicate the
 full model is being loaded}
+
+\item{timeSwitch}{when \code{TRUE} (a sensitivity load), a comparison of time
+with an expression of the parameters is declared a moving \code{mtime()} in
+the generated models (needs an rxode2 whose \code{rxS()} takes \code{timeSwitch})}
 }
 \value{
 symengine environment from `rxode2::rxS()` with `rx_r_` coerced to
