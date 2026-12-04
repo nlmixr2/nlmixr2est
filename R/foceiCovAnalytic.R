@@ -354,7 +354,17 @@
   .idf <- ui$iniDf
   .etaRows <- .idf[!is.na(.idf$neta1) & .idf$neta1 == .idf$neta2, , drop = FALSE]
   .etaRows <- .etaRows[order(.etaRows$neta1), , drop = FALSE]
-  .foceiNameOccurrence(ui, as.character(.etaRows$name))
+  .eta <- as.character(.etaRows$name)
+  .occ <- .foceiNameOccurrence(ui, .eta)
+  # a mu-referenced theta that also appears elsewhere (e.g. in the residual model) has
+  # df/dtheta != df/deta as well: count it with its eta, so the theta gets its own direction
+  .mr <- tryCatch(ui$muRefDataFrame, error = function(e) NULL)
+  if (!is.null(.mr) && nrow(.mr) > 0L) {
+    .th <- as.character(.mr$theta[match(.eta, .mr$eta)])
+    .has <- !is.na(.th)
+    if (any(.has)) .occ[.has] <- pmax(.occ[.has], .foceiNameOccurrence(ui, .th[.has]))
+  }
+  .occ
 }
 
 #' Scope-relevant structural thetas + sensitivity direction map: one direction per
@@ -362,9 +372,22 @@
 #' reuses its eta's direction (so a fully mu-ref model has ndir == neta).  Sigma and
 #' IOV SD thetas (`sgName`/`iovVars`) are not structural.  `sharedEta` is a logical
 #' flag per diagonal eta (in `neta1` order) marking an eta reused across parameters,
-#' for which the theta reuse is invalid.  `NULL` if none remain.
+#' for which the theta reuse is invalid.  `rOnly` (`THETA_n_` names, [.foceiMuRefROnly()]) are
+#' mu-ref thetas that keep the reuse although they also enter the residual variance; the
+#' result lists them (by name) in `rOnly`.  `covScale` ([.foceiMuRefCovScale()]) are covariate
+#' coefficients that point at their eta's direction (listed in `covScaled`), the gradient
+#' scaling that row per subject.  `NULL` if none remain.
 #' @noRd
-.foceiAnalyticDirections <- function(ini, thetaForEta, sgName, neta, iovVars = character(0), sharedEta = logical(0)) {
+.foceiAnalyticDirections <- function(
+  ini,
+  thetaForEta,
+  sgName,
+  neta,
+  iovVars = character(0),
+  sharedEta = logical(0),
+  rOnly = character(0),
+  covScale = list()
+) {
   thRows <- ini[!is.na(ini$ntheta), , drop = FALSE]
   thRows <- thRows[order(thRows$ntheta), , drop = FALSE]
   thStructRows <- thRows[
@@ -380,6 +403,8 @@
   etaDirs <- paste0("ETA_", seq_len(neta), "_")
   dirTh <- integer(nth)
   nonMuTheta <- character(0)
+  .rOnly <- character(0)
+  .cs <- character(0)
   for (p in seq_len(nth)) {
     .mt <- which(thetaForEta == thStruct[p]) # eta(s) this theta mu-references
     if (length(.mt) > 1L) {
@@ -387,6 +412,13 @@
       return(.foceiAnalyticFallback("a theta shared by two random effects"))
     }
     k <- if (length(.mt) == 1L) .mt else NA_integer_
+    .thN <- paste0("THETA_", thStructRows$ntheta[p], "_")
+    # a covariate coefficient in closed form: the eta's row, scaled per subject (covScale)
+    if (is.na(k) && .thN %in% names(covScale)) {
+      dirTh[p] <- match(covScale[[.thN]]$etaDir, etaDirs)
+      .cs <- c(.cs, thStruct[p])
+      next
+    }
     # A mu-ref theta reuses its eta's state-sensitivity direction for free (df/dtheta = df/deta,
     # since theta and eta enter the mu identically) -- but ONLY when the eta enters the model in a
     # single additive position.  A shared eta (e.g. eta.cl in both cl and v) makes df/dtheta (this
@@ -394,11 +426,14 @@
     # invalid; treat the theta as non-mu and give it its OWN true-sensitivity direction (the eta
     # keeps its own, correct, direction).  Stays analytic -- just one extra direction for that
     # theta, only in the rare shared-eta case.
-    .reuse <- !is.na(k) && !(k <= length(sharedEta) && isTRUE(sharedEta[k]))
+    .reuse <- !is.na(k) && (!(k <= length(sharedEta) && isTRUE(sharedEta[k])) || .thN %in% rOnly)
+    if (.reuse && .thN %in% rOnly) {
+      .rOnly <- c(.rOnly, thStruct[p])
+    }
     if (.reuse) {
       dirTh[p] <- k # reuse eta k's direction (free)
     } else {
-      nonMuTheta <- c(nonMuTheta, paste0("THETA_", thStructRows$ntheta[p], "_"))
+      nonMuTheta <- c(nonMuTheta, .thN)
       dirTh[p] <- neta + length(nonMuTheta) # its own true-sensitivity direction
     }
   }
@@ -454,6 +489,8 @@
     lamNames = lamNames,
     lamDir = lamDir,
     lamIdx = lamIdx,
+    rOnly = .rOnly,
+    covScaled = .cs,
     dirP = c(dirTh, dirSg)
   ) # every non-Omega param -> a direction
 }
@@ -1956,7 +1993,7 @@
 #' Precomputed once on `am$cols` at build time so the matrix-extraction readers avoid per-call
 #' paste0; recomputed on the fly for a reconstructed `am` (from foceiModel$outer) that predates it.
 #' @noRd
-.foceiAnalyticCols <- function(dirs, fDirs, P2, P2r, sigTh) {
+.foceiAnalyticCols <- function(dirs, fDirs, P2, P2r, sigTh, csTh = integer(0)) {
   sigP2 <- if (length(sigTh)) {
     do.call(
       rbind,
@@ -1985,7 +2022,8 @@
     rsig = if (length(sigTh)) paste0("rx_rsig_", sigTh, "_") else character(0),
     rsig1 = lapply(sigTh, function(.n) paste0("rx_rsig1_", .n, "_", dirs)),
     rsig2 = if (is.null(sigP2)) character(0) else paste0("rx_rsig2_", sigTh[sigP2$a], "_", sigTh[sigP2$b]),
-    sigP2 = sigP2
+    sigP2 = sigP2,
+    cs = if (length(csTh)) paste0("rx_cs_", csTh, "_") else character(0)
   )
 }
 .foceiAnalyticEtCache <- new.env(parent = emptyenv()) # per-fit translated event table (etTrans reuse)
@@ -2145,6 +2183,51 @@
   }
   .res
 }
+#' The covariate-coefficient directions the builder reuses: [.foceiAnalyticCovDirMap()]
+#' restricted to subject-constant covariates.
+#'
+#' The eta-scaling identity holds only for covariates that are constant within each subject
+#' (a time-varying covariate makes d(state)/db != cov*d(state)/deta).  The constant-covariate
+#' set is computed from the data and stashed on the control by the fit setup; with no set
+#' (standalone use) nothing is reused -- the full build is always correct.
+#' @param ui model UI
+#' @param fDirs candidate directions
+#' @return named list as [.foceiAnalyticCovDirMap()]
+#' @noRd
+.foceiAnalyticCovDirMapConst <- function(ui, fDirs) {
+  .covMap <- .foceiAnalyticCovDirMap(ui, fDirs)
+  if (length(.covMap) == 0L) {
+    return(.covMap)
+  }
+  .constCovs <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
+  .covMap[vapply(
+    .covMap,
+    function(.m) {
+      .v <- all.vars(parse(text = .m$scale)[[1]])
+      length(.v) > 0L && all(.v %in% .constCovs)
+    },
+    logical(1)
+  )]
+}
+
+#' Mu-referenced covariate coefficients on an eta (`cl = exp(tcl + b*cov + eta.cl)`, `cov`
+#' subject-constant) that the gradient takes in closed form: every first-order sensitivity of
+#' `b` is `cov` times the eta's, so its gradient row and eta-hat response are the eta's
+#' mu-row times the subject's `cov`, with no direction of its own.
+#' @param ui model UI
+#' @return named list `THETA_n_ -> list(etaDir, scale)` (empty when none)
+#' @noRd
+.foceiMuRefCovScale <- function(ui) {
+  .ini <- ui$iniDf
+  .neta <- sum(!is.na(.ini$neta1) & .ini$neta1 == .ini$neta2)
+  .cand <- c(paste0("ETA_", seq_len(.neta), "_"), paste0("THETA_", .ini$ntheta[!is.na(.ini$ntheta)], "_"))
+  .m <- tryCatch(.foceiAnalyticCovDirMapConst(ui, .cand), error = function(e) list())
+  .m <- .m[vapply(.m, function(.x) startsWith(.x$etaDir, "ETA_"), logical(1))]
+  # b must act only through that position
+  .nm <- .ini$name[match(as.integer(gsub("\\D", "", names(.m))), .ini$ntheta)]
+  .m[.foceiNameOccurrence(ui, .nm) == 1L]
+}
+
 #' Dosing-modifier variables (`rx_<f|lag|alag|rate|dur>_<state>_`) of a pruned sensitivity env.
 #' @param .s pruned sensitivity environment
 #' @return character vector of variable names
@@ -2224,23 +2307,8 @@
       # ODEs) and emit the covariate columns algebraically below.  The covariate directions stay in the
       # full direction set (.fDirs/dirs/.P2/.P2r/am$cols) so the assembly and FD3 are unchanged -- they
       # read the algebraically-emitted covariate columns like any other.
-      .covMap <- .foceiAnalyticCovDirMap(ui, .fDirs)
-      # Subject-constant gate: the eta-scaling identity holds only for covariates that are constant
-      # within each subject (a time-varying covariate makes d(state)/db != cov*d(state)/deta).  The
-      # constant-covariate set is computed from the data and stashed on the control by the fit setup;
-      # reuse only a covariate whose scale expression uses exclusively constant covariates (and drop
-      # all reuse when the set is unavailable, e.g. standalone use -- the full build is always correct).
+      .covMap <- .foceiAnalyticCovDirMapConst(ui, .fDirs)
       .constCovs <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
-      if (length(.covMap)) {
-        .covMap <- .covMap[vapply(
-          .covMap,
-          function(.m) {
-            .v <- all.vars(parse(text = .m$scale)[[1]])
-            length(.v) > 0L && all(.v %in% .constCovs)
-          },
-          logical(1)
-        )]
-      }
       # extended mu-referencing: thetas whose sensitivities are c(theta, constant covariates) x an eta's
       .covMap <- c(
         .covMap,
@@ -2250,6 +2318,10 @@
         )
       )
       .covDirs <- names(.covMap)
+      # covariate coefficients the gradient takes in closed form: only their per-subject scale
+      .csMap <- .foceiMuRefCovScale(ui)
+      .csMap <- .csMap[!(names(.csMap) %in% dirs) & vapply(.csMap, function(.m) .m$etaDir %in% dirs, logical(1))]
+      .csTh <- as.integer(gsub("\\D", "", names(.csMap)))
       .mfDirs <- .fDirs[!(.fDirs %in% .covDirs)] # directions that get integrated state sensitivities
       rxode2::.rxJacobian(.s, c(.st, .mfDirs))
       # 1st-order sensitivities are already expanded for the gradient (free); if
@@ -2454,10 +2526,17 @@
         # theta direction and the -2*jacSum Jacobian term, unchanged.
         .li <- ui$iniDf
         .lamTh <- .li$ntheta[!is.na(.li$ntheta) & !is.na(.li$err) & !.li$fix & .li$err %in% c("boxCox", "yeoJohnson")]
-        .sigTh <- sort(union(intersect(.erTh, .frTh), .lamTh))
+        # a mu-ref theta that reuses its eta's direction but also enters rx_r_: its explicit
+        # term D(R, theta) - D(R, eta) is a residual slot the gradient adds to its row
+        .rOnly <- if (isTRUE(llik)) character(0) else .foceiMuRefROnly(ui, .s)
+        .rOnly <- .rOnly[!(names(.rOnly) %in% dirs) & .rOnly %in% dirs]
+        .sigTh <- sort(union(union(intersect(.erTh, .frTh), .lamTh), as.integer(gsub("\\D", "", names(.rOnly)))))
         for (.n in .sigTh) {
           .sg <- paste0("THETA_", .n, "_")
           .dRs <- .Dn(.rvar, .sg)
+          if (.sg %in% names(.rOnly)) {
+            .dRs <- .dRs - .Dn(.rvar, .rOnly[[.sg]])
+          }
           .sigL <- c(
             .sigL,
             paste0("rx_rsig_", .n, "_=", .toRx(.dRs)),
@@ -2587,7 +2666,8 @@
           .fL2,
           .rvarL,
           .sigL,
-          .tvarL
+          .tvarL,
+          if (length(.csMap)) paste0("rx_cs_", .csTh, "_=", vapply(.csMap, function(.m) .m$scale, ""))
         ),
         collapse = "\n"
       )
@@ -2652,8 +2732,9 @@
         P2r = .P2r,
         hasRvar = !is.null(.rvar),
         sigTh = .sigTh,
+        csTh = .csTh,
         hasTrans = .hasTrans,
-        cols = .foceiAnalyticCols(dirs, .fDirs, .P2, .P2r, .sigTh),
+        cols = .foceiAnalyticCols(dirs, .fDirs, .P2, .P2r, .sigTh, .csTh),
         cores = .cores,
         key = .key
       )

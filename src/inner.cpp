@@ -8589,6 +8589,7 @@ struct OuterCols {
   std::vector<int> f1, f2, iiF, jjF, fDirIdx;
   std::vector<int> rvar1, rvar2, ii, jj, rsig, rsig2, sigA, sigB, tr;
   std::vector< std::vector<int> > rsig1;
+  std::vector<int> cs;          // rx_cs_: per-subject covariate scales (closed-form rows)
 };
 
 struct FoceiGradPooledSetup : OuterCols {
@@ -8624,6 +8625,11 @@ struct FoceiGradPooledSetup : OuterCols {
   // mu-referenced families profile structural thetas out of the outer problem.  Built in
   // .foceiGradPooledSetup(); see the note there.
   std::vector<int> gMap;
+  // (src, dst) kernel-slot pairs: a mu-ref theta's explicit residual-variance term rides in
+  // a sigma slot (src) and is added to the theta's row (dst)
+  std::vector<int> gFold;
+  // (slot, cs column) pairs: a covariate coefficient's row is its eta's times the subject's scale
+  std::vector<int> gScale;
 
   // Sibling augmented model: the order-2 gradient model is `*this`, the order-1 AGQ node
   // model is colsNode.  (ll() differences through `innerHess2`, whose rx__d2pred_ block is
@@ -8671,7 +8677,7 @@ static bool outerColsWithin(const OuterCols &C, int nlhs) {
   if (C.hasR && C.rvarf < 0) return false;
   int mx = C.predf;
   if (C.hasR && C.rvarf > mx) mx = C.rvarf;
-  const std::vector<int> *vs[] = {&C.f1, &C.f2, &C.rvar1, &C.rvar2, &C.rsig, &C.rsig2, &C.tr};
+  const std::vector<int> *vs[] = {&C.f1, &C.f2, &C.rvar1, &C.rvar2, &C.rsig, &C.rsig2, &C.tr, &C.cs};
   for (size_t v = 0; v < sizeof(vs) / sizeof(vs[0]); ++v) {
     if (!outerColsScan(*vs[v], mx)) return false;
   }
@@ -8704,6 +8710,7 @@ static void colsFromList(List cols, OuterCols &C) {
     }
   }
   if (C.hasT) C.tr = _ivFrom(cols["trans"]);
+  if (cols.containsElementNamed("cs")) C.cs = _ivFrom(cols["cs"]);
 }
 
 // Read the per-fit setup from the list .foceiGradPooledSetup() builds.  Split out of the
@@ -8739,6 +8746,8 @@ static void loadGradPooledSetupList(List st) {
   if (st.containsElementNamed("canVanish"))  G.canVanish = as<bool>(st["canVanish"]);
   if (st.containsElementNamed("thPos"))      G.thPos = _ivFrom(st["thPos"]);
   if (st.containsElementNamed("gMap"))       G.gMap  = _ivFrom(st["gMap"]);
+  if (st.containsElementNamed("gFold"))      G.gFold = _ivFrom(st["gFold"]);
+  if (st.containsElementNamed("gScale"))     G.gScale = _ivFrom(st["gScale"]);
   if (st.containsElementNamed("colsNode") && !Rf_isNull(st["colsNode"])) {
     colsFromList(as<List>(st["colsNode"]), G.colsNode);
     G.hasNode = true;
@@ -17943,6 +17952,7 @@ struct VaeOuterE {
   arma::mat a, aR, Rsig;
   arma::cube A, AR, RsigDir, Rsig2;
   arma::mat trans;              // [no, 4] yj/lambda/low/hi when the model has one
+  arma::vec cs;                 // per-subject covariate scales (rx_cs_), read at the first obs
   int nobs = 0;
   bool ok = false;
 };
@@ -19687,6 +19697,10 @@ static void outerSolveFill(int slot, rxSolveF *fns,
       lhsWalkNewind(ind, q);
       odeLhs(*fns, _rxId, curT, getOpIndSolve(op, ind, q), lhs);
       if (getIndEvid(ind, kk) != 0) continue;   // dose rows: solve advanced, no output
+      if (ko == 0) {
+        E.cs.set_size(C.cs.size());
+        for (size_t c = 0; c < C.cs.size(); ++c) E.cs[c] = lhs[C.cs[c]];
+      }
       E.f[ko] = lhs[predf];
       for (int d = 0; d < C.f1.size(); ++d) E.a(ko, C.fDirIdx[d]) = lhs[C.f1[d]];
       for (int r = 0; r < C.f2.size(); ++r) {
@@ -21591,6 +21605,15 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                             B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
                             ebesKer.row(i).t(), Oi, dOiEst, tr28,
                             neta, nth, nsg, nom, dirThV, sigColV, gi, etaPi, gradInnerScore);
+      }
+      for (size_t q = 0; q + 1 < G.gFold.size(); q += 2) {
+        gi[G.gFold[q + 1]] += gi[G.gFold[q]];
+        etaPi.col(G.gFold[q + 1]) += etaPi.col(G.gFold[q]);
+      }
+      for (size_t q = 0; q + 1 < G.gScale.size(); q += 2) {
+        const double c = Es[(size_t)i].cs[G.gScale[q + 1]];
+        gi[G.gScale[q]] *= c;
+        etaPi.col(G.gScale[q]) *= c;
       }
       gmat.col(i) = gi; etaPOut.slice(i) = etaPi;
     } catch (...) {
@@ -29688,7 +29711,7 @@ static void foceiHessianAssemble(void *ptr) {
 static bool foceiHessianSensitivitySupport(int n) {
   const auto &g = _gradPooled;
   return op_foceiUseAnalyticGrad && g.ok && !g.isLL && g.neta > 0 &&
-    g.neta == op_focei.neta && (int)g.gMap.size() == n && !g.nLam &&
+    g.neta == op_focei.neta && (int)g.gMap.size() == n && !g.nLam && g.gFold.empty() && g.gScale.empty() &&
     g.hasR && !g.f2.empty() && !g.rvar2.empty();
 }
 
