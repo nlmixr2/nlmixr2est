@@ -510,6 +510,28 @@
   polish, the gradient's re-solves) into them, so its reset bound differed from a multi-thread
   fit's; fits at one thread that tried an eta reset can change.
 
+- A switch at a modeled time that moves with an estimated parameter
+  (`mtime(tsw) <- exp(ltsw + eta.sw)` with `t >= tsw`) has an exact gradient:
+  with an rxode2 that loads `mtime()` itself, the generated models keep the
+  comparison at the modeled time and rxode2's event sensitivities add the jump
+  there, instead of a smoothed derivative of the step (1-2% off with a
+  theta, far off with an eta in the modeled time).  A comparison of time
+  with an expression of the modeled time (`t >= tsw + 1`) is a switch of its
+  own with the same exact jump, rather than being refused.
+
+- The same holds for a switch written without `mtime()` (`t >= exp(ltsw)`,
+  `if (t > tlag2)` with `tlag2` depending on a theta or eta): with an rxode2
+  whose `rxS()` takes `timeSwitch`, the sensitivity models declare the switch
+  time `mtime()`, and a switch rxode2 has no exact jump for (`t - tb >= 0`,
+  `tad() >= tlag`, `sin(time - tsw) > 0`, a state-dependent time) keeps the
+  smoothed derivative of the step, with one warning naming it.  It used to get
+  that smoothed derivative silently.  Models built
+  without sensitivities (saem, nlme) keep the comparison as written.
+
+- `saem` fits a model with `mtime()` again: the modeled-time records
+  (EVID 10-99) are no longer handed to the SAEM kernel, whose own event
+  translation refused them ("'amt' value NA for dose event").
+
 - `focei` and related methods stop with an error when the ODE solve fails
   for every subject at the initial estimates (for example a fixed-step
   explicit method on a stiff model).  The fit returned the failed-solve
