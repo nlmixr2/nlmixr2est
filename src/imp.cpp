@@ -1201,11 +1201,14 @@ static void impEStep(int nsub, int neta, const arma::ivec& isampleVec,
 // under gammaMethod="individual" where the scales are per subject.  The
 // covariance must be evaluated with the same proposal the fit converged on.
 // Central finite-difference Hessian of `f` at `par0`, with the same relative
-// step the MC covariance has always used.  Split out of impComputeCov() so the
+// step the MC covariance has always used.  A pair with both twoLeg set takes its
+// cross term from the (+,+) and (-,-) corners and the diagonal legs: two new
+// points instead of four, as accurate at this step (#1696).  Split out of impComputeCov() so the
 // FD bookkeeping is readable on its own; `f` reuses the fixed importance
 // samples (common random numbers), which is what makes this well behaved.
 static arma::mat impFdHessian(const arma::vec& par0,
-                              const std::function<double(const arma::vec&)>& f) {
+                              const std::function<double(const arma::vec&)>& f,
+                              const std::vector<char>& twoLeg) {
   const int np = (int)par0.n_elem;
   arma::vec hstep(np);
   for (int j = 0; j < np; ++j) {
@@ -1214,18 +1217,27 @@ static arma::mat impFdHessian(const arma::vec& par0,
   }
   double f0 = f(par0);
   arma::mat hess(np, np, arma::fill::zeros);
+  arma::vec fpv(np), fmv(np);
   for (int j = 0; j < np; ++j) {
     arma::vec p = par0; p[j] = par0[j] + hstep[j]; double fp = f(p);
     p = par0; p[j] = par0[j] - hstep[j]; double fm = f(p);
+    fpv[j] = fp; fmv[j] = fm;
     hess(j, j) = (fp - 2.0 * f0 + fm) / (hstep[j] * hstep[j]);
   }
   for (int a = 0; a < np; ++a) {
     for (int b = a + 1; b < np; ++b) {
+      double v;
       arma::vec p = par0; p[a] += hstep[a]; p[b] += hstep[b]; double fpp = f(p);
-      p = par0; p[a] += hstep[a]; p[b] -= hstep[b]; double fpm = f(p);
-      p = par0; p[a] -= hstep[a]; p[b] += hstep[b]; double fmp = f(p);
       p = par0; p[a] -= hstep[a]; p[b] -= hstep[b]; double fmm = f(p);
-      double v = (fpp - fpm - fmp + fmm) / (4.0 * hstep[a] * hstep[b]);
+      if (twoLeg[a] && twoLeg[b]) {
+        // the diagonal legs stand in for the (+,-) and (-,+) corners
+        v = (fpp + fmm - fpv[a] - fmv[a] - fpv[b] - fmv[b] + 2.0 * f0) /
+          (2.0 * hstep[a] * hstep[b]);
+      } else {
+        p = par0; p[a] += hstep[a]; p[b] -= hstep[b]; double fpm = f(p);
+        p = par0; p[a] -= hstep[a]; p[b] += hstep[b]; double fmp = f(p);
+        v = (fpp - fpm - fmp + fmm) / (4.0 * hstep[a] * hstep[b]);
+      }
       hess(a, b) = v; hess(b, a) = v;
     }
   }
@@ -1334,10 +1346,10 @@ struct ImpCovObj {
   // Omega-only point and every theta-Omega cross point.
   bool omReuse = false;
   std::vector<std::pair<arma::vec, std::vector<arma::vec>>> dataCache;
-  int nReused = 0;
+  int nReused = 0, nEval = 0;
   // Progress bar over the finite-difference covariance evaluations, like the
   // focei covariance step.  The objective is called f0 (1) + 2*np (diagonal) +
-  // 2*np*(np-1) (off-diagonal) = 1 + 2*np*np times; tick once per call.
+  // 4 per off-diagonal pair, 2 per theta-theta pair; tick once per call.
   bool covProg = false;
   clock_t covT0 = 0;
   int covTot = 0, covCur = 0, covTick = 0;
@@ -1461,6 +1473,7 @@ struct ImpCovObj {
     }
     const bool reuse = dp != nullptr && !record;
     if (reuse) ++nReused;
+    ++nEval;
     // Re-read after setting: an Omega perturbation changes -0.5 log|Omega|.
     double negHalfLogDetOmega = impLogDetOmegaInv5();
     std::fill(objBuf.begin(), objBuf.end(), 0.0);
@@ -1516,6 +1529,16 @@ static void impCovPublish(Environment& e, const arma::mat& cov, const arma::mat&
   covInstall(e, covR, thIdxR, dOmCov, omR, omPar, infoR);
 }
 
+// Theta pairs take two legs (covCrossLegs = 2): theirs are the points that need a solve
+static std::vector<char> impCovTwoLeg(ImpCovObj& f) {
+  std::vector<char> twoLeg(f.np, 0);
+  if (impCovCrossLegs() != 2) return twoLeg;
+  int nTh = 0;
+  for (int j = 0; j < f.np; ++j) if (f.pl[j] < f.ntheta) { twoLeg[j] = 1; ++nTh; }
+  f.covTot -= nTh * (nTh - 1);
+  return twoLeg;
+}
+
 static void impComputeCov(Environment e, const arma::vec& gammaVec,
                           const std::vector<impProp>& props, int covIter) {
   // The proposal Hessians below and every objective evaluation re-score each
@@ -1555,9 +1578,10 @@ static void impComputeCov(Environment e, const arma::vec& gammaVec,
   bool covInPlace = f.covProg && nmProgressInPlace();
   if (f.covProg) RSprintf("calculating covariance matrix\n");
 
-  arma::mat Hess = impFdHessian(f.par0, std::ref(f));
+  arma::mat Hess = impFdHessian(f.par0, std::ref(f), impCovTwoLeg(f));
   // objective evaluations that needed no solve
   e["impCovReused"] = f.nReused;
+  e["impCovEvals"] = f.nEval;
   if (f.covProg) nmProgressEnd(f.covTot, f.covTick, f.covT0, covInPlace);
   // Restore the converged estimates.
   for (int j = 0; j < np; ++j) f.setPar(j, f.par0[j]);
