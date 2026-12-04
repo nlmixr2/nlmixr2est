@@ -667,6 +667,12 @@
 
 ### Estimation
 
+- The analytic (`fast = TRUE`) outer gradient of an `ll()` endpoint (also
+  `est = "laplace"`) differenced the inner Hessian with 2 points, which
+  biased the column of a residual theta such as `prop.sd` by about 2e-5
+  relative.  Non-mu-referenced thetas now take a 4-point difference (two
+  more solves each; 13-24% slower gradient on the tested models).
+
 - `est = "saem"` now lets rxode2 handle an `evid = 3`/`4` reset that restarts
   time, instead of moving the episode to later times.  After such a reset the
   model's `t`, `tlast()` and `dosenum()` now match `rxSolve()`, so a model whose
