@@ -2531,6 +2531,16 @@ struct FoceiRetryHooks {
   void onSticky() { op_focei.stickyTol.store(1, std::memory_order_relaxed); }
 };
 
+// A density-only likInner0() solve: its loosening ends with the solve, so it is
+// never reported as permanent.
+struct DensityRetryHooks {
+  void onRetry() {
+    op_focei.reducedTol.store(1, std::memory_order_relaxed);
+    op_focei.reducedTol2.store(1, std::memory_order_relaxed);
+  }
+  void onSticky() {}
+};
+
 // Outer counterparts of FoceiRetryHooks: separate latches so a fit that loosened
 // only the outer solve reports the outer knob.
 struct FoceiOuterRetryHooks {
@@ -3138,6 +3148,33 @@ static inline double likInner0Fail(focei_ind *fInd) {
   return NA_REAL;
 }
 
+// Set (per thread, by LikInner0DensityOnly) around a likInner0() call whose caller
+// reads only the density, never its eta gradient -- the imp/impmap importance
+// weights (#1704).  The call then solves the pred-only model, without the inner
+// model's eta sensitivities.
+static thread_local bool _likInner0DensityOnly = false;
+
+struct LikInner0DensityOnly {
+  bool sav;
+  explicit LikInner0DensityOnly(bool on) : sav(_likInner0DensityOnly) {
+    _likInner0DensityOnly = on;
+  }
+  ~LikInner0DensityOnly() { _likInner0DensityOnly = sav; }
+};
+
+// Whether this likInner0() call may skip the eta sensitivities.  It may not when
+// the density itself reads them (FO, an external contributor) or reads columns
+// only the inner model has (the llik-forced censoring columns, #992).
+// Density-only likInner0() solves (odeSwapInfo_()$likDensityOnlyN).
+static std::atomic<int> _likDensityOnlyN(0);
+int likDensityOnlyN() { return _likDensityOnlyN.load(std::memory_order_relaxed); }
+
+static inline bool likInner0DensityOnlyOk() {
+  return _likInner0DensityOnly && op_focei.canDoFD && op_focei.fo == 0 &&
+    op_focei.neta > 0 && op_focei.predFOffset < 0 && _nlmixrNContrib == 0 &&
+    !op_focei.freezeOde;
+}
+
 double likInner0(double *eta, int id) {
   rx = getRxSolve_();
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
@@ -3147,6 +3184,7 @@ double likInner0(double *eta, int id) {
   focei_ind *fInd= &(inds_focei[id]);
   op_focei.didLikCalc.store(true, std::memory_order_relaxed);
   double *solve = getIndSolve(ind);
+  const bool densityOnly = likInner0DensityOnlyOk();
   if (op_focei.neta > 0){
     if (!fInd->setup){
       recalc = true;
@@ -3219,7 +3257,21 @@ double likInner0(double *eta, int id) {
     // indHasBadSolve() instead, this reset is just a courtesy for diagnostics.
     resetOpBadSolve(op);
 
-    if (fInd->doFD == 0) {
+    if (densityOnly) {
+      // the density alone: the pred model.  The retry loosens only this subject
+      // (the global factor races in the parallel E-step) and only for this solve:
+      // its own counter, and the subject's factor is put back afterwards.
+      neqGuard.reset(new OdeSwapScope(odeSlotPred, ind, op));
+      DensityRetryHooks _hk;
+      const double _tol0 = getIndTolFactor(ind);
+      int _sticky = 0;
+      j = odeSwapSolveRetry(op, ind, _sticky,
+                            [&]{ odeSwapSolveInd(odeSlotPred, _rxId); },
+                            foceiRetryOpts(odeRelaxInd), _hk);
+      setIndTolFactor(ind, _tol0);
+      predSolve = true;
+      _likDensityOnlyN.fetch_add(1, std::memory_order_relaxed);
+    } else if (fInd->doFD == 0) {
       neqGuard.reset(new OdeSwapScope(odeSlotInner, ind, op));
       FoceiRetryHooks _hk;
       j = odeSwapSolveRetry(op, ind, fInd->stickyRecalcN2,
@@ -3262,8 +3314,8 @@ double likInner0(double *eta, int id) {
       // c.zeros(); already reset
       // Vid.zeros(); // already reset when needed
       // Check to see if finite difference step size needs to be optimized
-      bool finiteDiffNeeded = predSolve;
-      for (int ii = 0; ii < op_focei.neta; ++ii) {
+      bool finiteDiffNeeded = predSolve && !densityOnly;
+      for (int ii = 0; !densityOnly && ii < op_focei.neta; ++ii) {
         if (op_focei.etaFD[ii]==1) {
           finiteDiffNeeded = true;
         }
@@ -3491,29 +3543,26 @@ double likInner0(double *eta, int id) {
           if (predSolve) {
             lhsWalkNewind(ind, j);
             odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
-            // Normalize the predNoLhs layout into the inner offset layout so the
-            // shared reads below use op_focei.predOffset uniformly.
-            double _pf = lhs[op_focei.predNoLhsOffset];
-            double _pr = lhs[op_focei.predNoLhsOffset + 1];
-            lhs[op_focei.predOffset] = _pf;
-            lhs[op_focei.predOffset + op_focei.neta + 1] = _pr;
           }
           else {
             lhsWalkNewind(ind, j);
             odeLhs(rxInner, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
           }
         } else if (getIndEvid(ind, kk) == 0) {
+          // f and R: the pred model's lhs is only as wide as that model (or the
+          // pool), so read them in place instead of copying them into the inner
+          // model's layout, which can lie past the end of the buffer
+          double rowF, rowR;
           if (predSolve) {
             lhsWalkNewind(ind, j);
             odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
-            // Normalize the predNoLhs layout into the inner offset layout.
-            double _pf = lhs[op_focei.predNoLhsOffset];
-            double _pr = lhs[op_focei.predNoLhsOffset + 1];
-            lhs[op_focei.predOffset] = _pf;
-            lhs[op_focei.predOffset + op_focei.neta + 1] = _pr;
+            rowF = lhs[op_focei.predNoLhsOffset];
+            rowR = lhs[op_focei.predNoLhsOffset + 1];
           } else {
             lhsWalkNewind(ind, j);
             odeLhs(rxInner, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
+            rowF = lhs[op_focei.predOffset];
+            rowR = lhs[op_focei.predOffset + op_focei.neta + 1];
           }
           // Read the endpoint's distribution/transform AFTER calc_lhs: rx_yj_ (and
           // rx_lambda_/rx_hi_/rx_low_) are model assignments, so ind->yj describes THIS
@@ -3525,7 +3574,7 @@ double likInner0(double *eta, int id) {
           _splitYj(&yj, &dist,  &yj0);
           if (dist != rxDistributionNorm) anyNonNormal = 1;
 
-          f = lhs[op_focei.predOffset]; // TBS is performed in the rxode2 rx_pred_ statement. This allows derivatives of TBS to be propagated
+          f = rowF; // TBS is performed in the rxode2 rx_pred_ statement. This allows derivatives of TBS to be propagated
           dv = tbs(dv0);
           if (ISNA(f) || std::isnan(f) || std::isinf(f)) {
             return likInner0Fail(fInd);
@@ -3584,12 +3633,12 @@ double likInner0(double *eta, int id) {
           tbsJac = tbsL(dv0);
           fInd->tbsLik+=tbsJac;
           // fInd->err(k, 0) = lhs[0] - getIndDv(ind, k); // pred-dv
-          if (ISNA(lhs[op_focei.predOffset + op_focei.neta + 1])){
+          if (ISNA(rowR)){
             return likInner0Fail(fInd);
           }
           bool rFloored = false;
           if (dist == rxDistributionNorm) {
-            r = lhs[op_focei.predOffset + op_focei.neta + 1];
+            r = rowR;
             // "nonmem" FOCE: use the eta=0 population R (FOCEI and "foce+" keep
             // the live inner rx_r_ evaluated at the current eta)
             if (op_focei.interaction == 0 && op_focei.neta > 0 && op_focei.fo == 0 &&
@@ -3856,7 +3905,12 @@ double likInner0(double *eta, int id) {
         if (fInd->nNonNormal && op_focei.adjLik) {
           fInd->llik -= (fInd->nNonNormal - fInd->nCensLl)*M_LN_SQRT_2PI;
         }
-        std::copy(&eta[0], &eta[0] + op_focei.neta, &fInd->oldEta[0]);
+        if (densityOnly) {
+          // lp/a/c hold no eta gradient: do not let a later call reuse them
+          fInd->setup = 0;
+        } else {
+          std::copy(&eta[0], &eta[0] + op_focei.neta, &fInd->oldEta[0]);
+        }
       }
     }
   }
@@ -16205,8 +16259,9 @@ bool impGetHessian(int id, arma::mat& H) {
   return calcEtaHessian(fInd->eta, 0, id, fInd, ind, H, H0);
 }
 
-double impEvalJointLik(const arma::vec& eta, int id) {
+double impEvalJointLik(const arma::vec& eta, int id, bool densityOnly) {
   std::vector<double> ev(eta.begin(), eta.end());
+  LikInner0DensityOnly _dOnly(densityOnly);
   return likInner0(ev.data(), id);
 }
 

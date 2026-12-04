@@ -87,7 +87,9 @@ bool impGetHessian(int id, arma::mat& H);
 
 // Joint log-density log(pi_i(eta)) = log(l(y_i|phi,theta) * h(eta|Omega)) at an
 // arbitrary eta for subject `id` (the importance-sampling weight numerator).
-double impEvalJointLik(const arma::vec& eta, int id);
+// `densityOnly` solves the pred-only model: set it unless the caller reads the
+// solve afterwards (the combSens harvest reads the inner model's columns).
+double impEvalJointLik(const arma::vec& eta, int id, bool densityOnly = false);
 
 // Accumulate subject `id`'s IS-weighted score (into `g`, length nSens) and
 // Gauss-Newton Hessian (into `H`, nSens x nSens) for the non-mu structural
