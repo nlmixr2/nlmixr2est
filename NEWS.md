@@ -687,6 +687,12 @@
 - `est = "saem"`'s linearized covariance (`covMethod = "linFim"` and the
   residual/omega block added to `"sa"`) now uses the same residual SD form, and
   differentiates the combined2 residual variance as combined2 (#1625).
+- `est = "saem"`'s linearized covariance now tells residual parameters apart
+  by their role in the error model instead of by name.  A `pow()` exponent
+  gets its own variance derivative; it used to share the power SD's, which
+  left the block singular and the SEs missing.  A `boxCox()`/`yeoJohnson()`
+  lambda or `ar()` correlation is no longer treated as an additive SD and is
+  left out of the residual block (#1632).
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of
