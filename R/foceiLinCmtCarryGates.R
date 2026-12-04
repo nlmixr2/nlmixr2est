@@ -121,10 +121,12 @@
   if (is.null(.pairs)) {
     return(NULL)
   }
-  .pairs <- .rxFoceiLinCmtCarryCapPairs(
-    .pairs,
-    rxode2::rxGetControl(x[[1]], "foceiConstCovs", NULL)
-  )
+  .const <- rxode2::rxGetControl(x[[1]], "foceiConstCovs", NULL)
+  .pairs <- .rxFoceiLinCmtCarryDropConst(.pairs, .const)
+  if (nrow(.pairs) == 0L) {
+    return(NULL)
+  }
+  .pairs <- .rxFoceiLinCmtCarryCapPairs(.pairs, .const)
   if (nrow(.pairs) == 0L) {
     return(NULL)
   }
@@ -134,6 +136,25 @@
     .rxFoceiLinCmtCarryInterp(x[[1]], x[[1]]$allCovs)
   )
   .pairs
+}
+
+#' Drop the pairs whose covariates are constant within every subject
+#'
+#' A covariate that never changes inside a subject leaves the slot constant
+#' there, so the standard gradient is exact and the carry columns are dead
+#' weight; worse, they enlarge the inner model past the outer one, which then
+#' no longer fits the shared pooled solve and the whole fit falls back to
+#' finite differences.  `foceiConstCovs` keys the model cache, so dropping
+#' them here stays coherent across datasets.  A pair with no covariate or a
+#' lag channel is kept.
+#' @param pairs the eligible pairs
+#' @param constCovs covariates constant within every subject, or `NULL`
+#' @return `pairs` without the constant ones
+#' @noRd
+.rxFoceiLinCmtCarryDropConst <- function(pairs, constCovs) {
+  .drop <- .rxFoceiLinCmtCarryConstPairs(pairs, constCovs)
+  .drop <- .drop & nzchar(pairs$covs) & is.na(pairs$lagD)
+  pairs[!.drop, , drop = FALSE]
 }
 
 #' Drop the pairs a jump channel or multCov shape needs the fast-path pin
