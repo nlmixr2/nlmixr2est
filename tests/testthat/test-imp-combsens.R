@@ -107,7 +107,7 @@ nmTest({
     expect_true(.harvestN() > .n0)
   })
 
-  test_that("combSens=FALSE still works and requests no fused build", {
+  test_that("combSens=FALSE harvests from the theta-sensitivity model's own solve", {
     .d <- nlmixr2data::theo_sd
     .n0 <- .harvestN()
     rxode2::rxSetSeed(42)
@@ -115,8 +115,9 @@ nmTest({
       nlmixr2(.mod, .d, "imp", impControl(print = 0L, nIter = 5L, isample = 50L, combSens = FALSE))
     )
     expect_true(inherits(.f, "nlmixr2FitCore"))
-    # opted out of the fused build -> nothing harvested
-    expect_equal(.harvestN(), .n0)
+    # no fused build: the E-step harvests from its own solve of the separate
+    # thetaSens model, which needs that model loaded (#1704)
+    expect_true(.harvestN() > .n0)
   })
 
   test_that("no non-mu thetas: combSens has nothing to fuse, harvest counter unmoved", {
