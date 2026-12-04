@@ -354,7 +354,19 @@
   .idf <- ui$iniDf
   .etaRows <- .idf[!is.na(.idf$neta1) & .idf$neta1 == .idf$neta2, , drop = FALSE]
   .etaRows <- .etaRows[order(.etaRows$neta1), , drop = FALSE]
-  .foceiNameOccurrence(ui, as.character(.etaRows$name))
+  .eta <- as.character(.etaRows$name)
+  .occ <- .foceiNameOccurrence(ui, .eta)
+  # a mu-referenced theta that also appears elsewhere (e.g. in the residual model) has
+  # df/dtheta != df/deta as well: count it with its eta, so the theta gets its own direction
+  .mr <- tryCatch(ui$muRefDataFrame, error = function(e) NULL)
+  if (!is.null(.mr) && nrow(.mr) > 0L) {
+    .th <- as.character(.mr$theta[match(.eta, .mr$eta)])
+    .has <- !is.na(.th)
+    if (any(.has)) {
+      .occ[.has] <- pmax(.occ[.has], .foceiNameOccurrence(ui, .th[.has]))
+    }
+  }
+  .occ
 }
 
 #' Scope-relevant structural thetas + sensitivity direction map: one direction per
