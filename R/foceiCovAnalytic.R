@@ -1490,7 +1490,10 @@
           lamDir = .dir$lamDir
         )
       }
-      .general <- length(iovVars) == 0L && (isTRUE(ef$foceiOnly) || .hasCensD)
+      # the C++ (f,R) assembler serves every variance structure; the symbolic per-subject
+      # assembly is kept for what it alone covers (IOV, AGQ nodes)
+      .general <- length(iovVars) == 0L &&
+        (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) <= 1L || isTRUE(ef$foceiOnly) || .hasCensD)
       Rfull <- if (.general) {
         .assembleRFR()
       } else {
@@ -2745,13 +2748,10 @@
   T3
 }
 
-#' Subject `i`'s Richardson-extrapolated central difference of `slot` from the
-#' batched solves at steps h (`s1`) and h/2 (`s2`)
+#' Subject `i`'s central difference of `slot` from the batched solves at step h (`s`)
 #' @noRd
-.foceiAnalyticRichardson <- function(s1, s2, i, slot) {
-  d1 <- (s1$Ep[[i]][[slot]] - s1$Em[[i]][[slot]]) / (2 * s1$h)
-  d2 <- (s2$Ep[[i]][[slot]] - s2$Em[[i]][[slot]]) / (2 * s2$h)
-  (4 * d2 - d1) / 3
+.foceiAnalyticCentral <- function(s, i, slot) {
+  (s$Ep[[i]][[slot]] - s$Em[[i]][[slot]]) / (2 * s$h)
 }
 
 #' Solve the direction-set 2nd-order model for one subject and recover the
@@ -3001,20 +3001,19 @@
   .dRsig <- withR && .rsig
   .slots <- c("A", if (withR) "AR", if (.dRsig) c("RsigDir", "Rsig2"))
   .T3 <- lapply(E0, function(E) .foceiAnalyticFD3Alloc(nrow(E$a), neta, nd, nsig, withR, .dRsig))
-  # differencing A carries the ODE solve's ~tol error floor; solve the PERTURBED models tighter
-  # than the base so the 3rd-order Ath stays as clean as the per-subject adaptive Shi.
-  .ptol <- min(tol, 1e-12)
+  # one central difference at the base's tolerance: its O(h^2) and tol/h errors stay far
+  # below the solver's on R (a Richardson pair at 1e-12 cost ~10x for no visible change)
   .cdiff <- function(li, h) {
     ep <- ebes
     ep[, li] <- ebes[, li] + h
     em <- ebes
     em[, li] <- ebes[, li] - h
     # each failure returns at once, so the next solve does not clear what it noted
-    Ep <- .foceiAnalyticSolveAll(am, thv, ep, ids, data, obsTimes, .ptol, labels)
+    Ep <- .foceiAnalyticSolveAll(am, thv, ep, ids, data, obsTimes, tol, labels)
     if (is.null(Ep) || length(Ep) != nsub) {
       return(NULL)
     }
-    Em <- .foceiAnalyticSolveAll(am, thv, em, ids, data, obsTimes, .ptol, labels)
+    Em <- .foceiAnalyticSolveAll(am, thv, em, ids, data, obsTimes, tol, labels)
     if (is.null(Em) || length(Em) != nsub) {
       return(NULL)
     }
@@ -3027,12 +3026,8 @@
     if (is.null(s1)) {
       return(NULL)
     }
-    s2 <- .cdiff(li, h / 2)
-    if (is.null(s2)) {
-      return(NULL)
-    }
     for (i in seq_len(nsub)) {
-      .d <- setNames(lapply(.slots, function(.s) .foceiAnalyticRichardson(s1, s2, i, .s)), .slots)
+      .d <- setNames(lapply(.slots, function(.s) .foceiAnalyticCentral(s1, i, .s)), .slots)
       .T3[[i]] <- .foceiAnalyticFD3Store(.T3[[i]], li, .d)
     }
   }
@@ -4404,7 +4399,8 @@
       lamDir = .dir$lamDir
     )
   }
-  .general <- isTRUE(ef$foceiOnly) || .hasCens
+  # as in .foceiCalcRanalyticAssemble(): the symbolic assembly only for AGQ nodes
+  .general <- as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) <= 1L || isTRUE(ef$foceiOnly) || .hasCens
   R <- if (.general) {
     .assembleRFR()
   } else {
