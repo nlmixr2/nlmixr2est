@@ -276,6 +276,22 @@ extern "C" {
   nmDfKeepCols_t nmDfKeepCols = NULL;
   nmDfLevels_t nmDfLevels = NULL;
   nmDfSolveRefused_t nmDfSolveRefused = NULL;
+  nmAdjSeedSet_t nmAdjSeedSet = NULL;
+  nmAdjLayout_t nmAdjLayout = NULL;
+  nmAdjLayoutSwap_t nmAdjLayoutSwap = NULL;
+  nmAdjVjpSet_t nmAdjVjpSet = NULL;
+  nmAdjLhsSet_t nmAdjLhsSet = NULL;
+  nmAdjSeedKSet_t nmAdjSeedKSet = NULL;
+  nmAdjPairSet_t nmAdjPairSet = NULL;
+  nmAdjVjpLeanSet_t nmAdjVjpLeanSet = NULL;
+  nmAdjVjpPairXSet_t nmAdjVjpPairXSet = NULL;
+  // reuse (#1496): what 0 off, 1 keep plain solves of `model` (n subjects), 2/3 replay on/off,
+  // 4 extra keep model n, 5/6 thread/global keep class n, 7 keep seeded solves, 8 stats site
+  typedef void (*nmAdjKeep_t)(int what, nmAdjDydt_t model, int n);
+  nmAdjKeep_t nmAdjKeep = NULL;
+  // whole live tolerance state: what 0 size, 1 save, 2 restore, 3 restore keeping tolFactor
+  typedef int (*nmSolveTol_t)(int what, double *buf, int n);
+  nmSolveTol_t nmSolveTol = NULL;
 
   // The entry points of rxode2Optional.h: the label .rxode2Optional() reports
   // it by, its slot in rxode2's pointer table and that slot's name there
@@ -301,21 +317,40 @@ extern "C" {
     {"dfLevels", 112, "rxode2getDfLevels", (DL_FUNC *) &nmDfLevels},
     // remove with test-dependency-workarounds.R's slot-113 block
     {"dfSolveRefused", 113, "rxode2rxDfSolveRefused", (DL_FUNC *) &nmDfSolveRefused},
+    {"adjSeedSet", 114, "rxode2AdjSeedSet", (DL_FUNC *) &nmAdjSeedSet},
+    {"adjLayout", 115, "rxode2AdjLayout", (DL_FUNC *) &nmAdjLayout},
+    {"adjLayoutSwap", 116, "rxode2AdjLayoutSwap", (DL_FUNC *) &nmAdjLayoutSwap},
+    {"adjVjpSet", 118, "rxode2AdjVjpSet", (DL_FUNC *) &nmAdjVjpSet},
+    {"adjLhsSet", 119, "rxode2AdjLhsSet", (DL_FUNC *) &nmAdjLhsSet},
+    {"adjSeedKSet", 120, "rxode2AdjSeedKSet", (DL_FUNC *) &nmAdjSeedKSet},
+    {"adjPairSet", 121, "rxode2AdjPairSet", (DL_FUNC *) &nmAdjPairSet},
+    {"adjVjpLeanSet", 122, "rxode2AdjVjpLeanSet", (DL_FUNC *) &nmAdjVjpLeanSet},
+    {"adjVjpPairXSet", 123, "rxode2AdjVjpPairXSet", (DL_FUNC *) &nmAdjVjpPairXSet},
+    {"adjKeep", 127, "rxode2AdjKeep", (DL_FUNC *) &nmAdjKeep},
+    {"solveTol", 128, "rxode2SolveTol", (DL_FUNC *) &nmSolveTol},
   };
   static const int rxode2OptionalN =
     (int)(sizeof(rxode2OptionalSlots) / sizeof(rxode2OptionalSlots[0]));
 
-  // Loads each one the table `p` (rxode2::.rxode2ptrs()) has: a slot past the
-  // end of an older rxode2's table, or holding another name, leaves it NULL
+  // Loads each one the table `p` (rxode2::.rxode2ptrs()) has.  `slot` is the
+  // expected position (fast path); if another name is there, or the slot is
+  // past the end, the entry is looked up by name, so the order rxode2's PRs
+  // merged in does not matter.  A name that is absent leaves it NULL
   SEXP _nlmixr2est_iniRxode2Optional(SEXP p) {
     SEXP nm = Rf_getAttrib(p, R_NamesSymbol);
     R_xlen_t n = TYPEOF(p) == VECSXP ? Rf_xlength(p) : 0;
+    bool ok = n > 0 && TYPEOF(nm) == STRSXP && Rf_xlength(nm) == n;
     for (int i = 0; i < rxode2OptionalN; ++i) {
       rxode2OptionalSlot *s = &rxode2OptionalSlots[i];
       *(s->fn) = NULL;
-      if (s->slot >= n || TYPEOF(nm) != STRSXP || Rf_xlength(nm) != n) continue;
-      if (strcmp(CHAR(STRING_ELT(nm, s->slot)), s->name) != 0) continue;
-      SEXP e = VECTOR_ELT(p, s->slot);
+      if (!ok) continue;
+      R_xlen_t j = s->slot;
+      if (j >= n || strcmp(CHAR(STRING_ELT(nm, j)), s->name) != 0) {
+        for (j = 0; j < n; ++j)
+          if (strcmp(CHAR(STRING_ELT(nm, j)), s->name) == 0) break;
+        if (j >= n) continue;
+      }
+      SEXP e = VECTOR_ELT(p, j);
       if (TYPEOF(e) != EXTPTRSXP) continue;
       *(s->fn) = R_ExternalPtrAddrFn(e);
     }
@@ -21782,6 +21817,7 @@ static bool gradDirectKernel(const FoceiGradPooledSetup &G, const std::vector<do
                              int cores, int nKer, arma::vec &gv, arma::cube &etaP) {
   double jacSum = 0.0;
   bool okc = false;
+  op_focei.lastDeclineSite = 0;
   try {
     okc = gradPooledCore(G, thv, ebes, Oi, dOiEst, tr28, cores, gv, etaP, jacSum);
   } catch (const std::exception &e_) {
@@ -21789,7 +21825,9 @@ static bool gradDirectKernel(const FoceiGradPooledSetup &G, const std::vector<do
       REprintf("[gradDecline] gradPooledCore threw: %s\n", e_.what());
     return declineHere(109);
   } catch (...) { return declineHere(113); }
-  if (!okc || (int)gv.n_elem != nKer) return declineHere(110);
+  // keep the callee's site: 110 only when it refused without recording one or returned a wrong-sized gradient
+  if (!okc) return op_focei.lastDeclineSite != 0 ? false : declineHere(110);
+  if ((int)gv.n_elem != nKer) return declineHere(110);
   if (G.nLam > 0) {
     for (size_t q = 0; q < G.lamDir.size(); ++q) {
       int d = G.lamDir[q] - 1;

@@ -221,7 +221,10 @@ foceiControl(
   thetaBoundWarn = 1e-04,
   sigmaSkip = TRUE,
   muRefExt = TRUE,
-  atolCheck = TRUE
+  atolCheck = TRUE,
+  adjointGrad = FALSE,
+  adjointOrder = 1L,
+  adjointBackward = c("retrace", "generic")
 )
 }
 \arguments{
@@ -447,6 +450,26 @@ the outer optimizer defaults to \code{"trust"} for FOCEi and
 \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 \code{foceif}) default this to \code{TRUE}.}
 
+\item{adjointGrad}{When \code{TRUE}, ask for the adjoint gradient of the ODE
+solve for the structural thetas.  The fit solves with the method it was given
+(\code{rxControl(method=)}, unchanged, no reversible variant is substituted) and
+rxode2's continuous adjoint reverses that solve, so the gradient is that of the
+true objective to the solve's tolerance, as with forward sensitivities.  This
+build carries the options and the route selection only: with \code{TRUE} the fit
+says once why no adjoint route runs (an rxode2 without the seeded adjoint, or no
+route in this build) and keeps the gradient it would use with \code{FALSE}, on
+the method given.  Default \code{FALSE}.}
+
+\item{adjointOrder}{Route of the \code{adjointGrad} gradient: \code{1L}
+(default) the first-order route, \code{2L} the second-order route.
+Ignored while \code{adjointGrad = FALSE}.}
+
+\item{adjointBackward}{How the continuous adjoint reverses the solve:
+\code{"retrace"} (default) transposes the forward's own scheme on the stages it
+recorded wherever rxode2 has a plug-in for the method (explicit Runge-Kutta), and
+walks the stored history generically elsewhere; \code{"generic"} always walks
+the history.  The choice is fixed by this option and the method; nothing is
+decided while solving.  Ignored while \code{adjointGrad = FALSE}.}
 \item{sensPrune}{When \code{TRUE}, the inner and outer
 sensitivity models leave out structurally zero sensitivity states (zero
 initial value, no direct parameter term and depending only on other zero

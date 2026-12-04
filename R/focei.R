@@ -4967,13 +4967,9 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
       isTRUE(rxode2::rxModelVars(env$model$inner)$flags[["hasDelay"]] == 1L)
   ) {
     .rxControl2 <- rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())
-    # foceiFitCpp_ bypasses rxSolve()'s hasDelay enforcement; only dense dop853
-    # records the delay history
-    if (!isTRUE(unname(.rxControl2$method) == 0L) || !isTRUE(.rxControl2$dense)) {
-      if (!isTRUE(unname(.rxControl2$method) == 0L)) {
-        .rxControl2$method <- 0L
-        .rxControl2$stiff2 <- 13L
-      }
+    if (isTRUE(unname(.rxControl2$method) == 2L)) {
+      .rxControl2$method <- 0L
+      .rxControl2$stiff2 <- 13L
       .rxControl2$dense <- TRUE
       rxode2::rxAssignControlValue(ui, "rxControl", .rxControl2)
     }
@@ -6956,6 +6952,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       }
     }
   })
+  # adjointGrad = TRUE: no adjoint route is built yet, so say why once and keep the plain gradient
+  .foceiAdjointDeclineNote(ui)
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE)) && !.foceiSensPruneData(env$data)) {
     rxode2::rxAssignControlValue(ui, "sensPrune", FALSE)
