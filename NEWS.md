@@ -47,6 +47,43 @@
 
 ## New features
 
+- `foceiControl(adjointGrad = , adjointOrder = , adjointBackward = )`: options to
+  ask for the adjoint gradient of the ODE solve (first- or second-order route;
+  rxode2's continuous adjoint reverses the method the fit solves with, either by
+  `"retrace"` (default) or the `"generic"` walk).  Default `FALSE` / `1L` /
+  `"retrace"`.  `adjointGrad = TRUE` says once why no adjoint route runs (an
+  rxode2 without the seeded adjoint, or no route in this build) and keeps the
+  gradient `FALSE` takes.  The pointer slots of rxode2's table are matched by
+  name (the slot number is only the expected position), so the merge order of
+  the rxode2 changes does not matter and an rxode2 without them is unaffected.
+
+- `foceiControl(adjointGrad = TRUE)` runs the first-order route for FOCEI: only the
+  first-order eta sensitivities are integrated, every structural theta that is not
+  mu-referenced (covariate coefficients included) is swept by rxode2's continuous adjoint on
+  the method the fit was given, and the second-order terms of the inner Hessian and the
+  log-determinant come from backward pair quadratures of the same forward solve (rxode2's
+  VJP companion, K-set passes and hoisted kernels).  The gradient is that of the true
+  objective to the solve's tolerance.  It takes `fast = TRUE` (unless `fast = FALSE` is given,
+  which keeps the fit as `adjointGrad = FALSE`) and defaults `outerOpt` to `"nlminb"`.  An
+  rxode2 without the continuous adjoint or its companions, AGQ, `ll()` endpoints
+  and the models and data the adjoint declines (steady state, replace /
+  multiply / compartment-off, `EVID = 2`, missing-DV or `MDV = 1` records, an eta in a dosing modifier or an initial
+  condition, a dosing modifier reading a structural theta, `delay()`, `linCmt()`) decline with
+  one message, before anything is built where that is known, and the fit is then exactly the
+  one `adjointGrad = FALSE` runs (`fast`, `rel.tol` and the optimizer included); an rxode2 that
+  refuses every subject at run time (e.g. `mtime()`) is run again that way.
+
+- `foceiControl(adjointGrad = TRUE, interaction = FALSE)` (FOCE, both `foce = "nonmem"` and
+  `"foce+"`) runs the first-order route too: the exact Hessian of the frozen-variance mode
+  comes from one nu_c pair solve per Newton iteration, the gradient from the eta-hat
+  three-pass sweep and, under `"nonmem"`, the population-prediction x-adjoint at eta = 0.
+
+- `foceiControl(adjointGrad = TRUE, adjointOrder = 2L)` (opt-in; the default stays `1L`)
+  runs the second-order route for FOCEI: the second-order eta sensitivities are integrated
+  forward with the states and one seeded continuous backward sweep over (x, S_eta) gives the
+  gradient of the structural thetas without a direction.  FOCE, AGQ and `ll()` endpoints
+  decline with one message, as on the first-order route.  Steady-state doses, replace / multiply records and an eta in a dosing modifier decline on this route even with an rxode2 whose continuous adjoint covers them (its second-order states are forward states); an eta in an initial condition is taken.
+
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
@@ -466,6 +503,12 @@
   saying what is unsupported, instead of the old misleading one (#1464).
 
 ## Bug fixes
+
+- The eta statistics behind the standardized-eta reset bound of the inner problem are formed
+  once after each inner search, in id order, whatever the thread count.  A one-thread fit also
+  took the setup's seed (an eta of 0) and every inner solve made outside the search (the eta
+  polish, the gradient's re-solves) into them, so its reset bound differed from a multi-thread
+  fit's; fits at one thread that tried an eta reset can change.
 
 - A switch at a modeled time that moves with an estimated parameter
   (`mtime(tsw) <- exp(ltsw + eta.sw)` with `t >= tsw`) has an exact gradient:

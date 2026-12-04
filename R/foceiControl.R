@@ -99,6 +99,11 @@
   # for the analytic covariate-coefficient reuse; internal so
   # a built control round-trips (e.g. posthoc re-validation).
   "foceiConstCovs",
+  # the event/covariate facts of the data the adjoint build declines on (#1496)
+  "adjointDataFacts",
+  # TRUE when adjointGrad = TRUE took fast = TRUE from its default (not the user's own
+  # choice): a declined adjoint fit gives it back (.foceiAdjointOff)
+  "adjointFastForced",
   # TRUE when the outer optimizer was defaulted (not user
   # specified); lets *f wrappers re-default under fast=TRUE
   "outerOptDefault",
@@ -338,6 +343,33 @@
 #'     \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 #'     \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 #'     \code{foceif}) default this to \code{TRUE}.
+#' @param adjointGrad When \code{TRUE}, the structural thetas that are not mu-referenced
+#'   are differentiated by the continuous adjoint of the ODE solve instead of by their own
+#'   sensitivity equations.  The fit solves with the method it was given
+#'   (\code{rxControl(method=)}, unchanged; no reversible variant is substituted) and
+#'   rxode2 reverses that solve, so the gradient is that of the true objective to the
+#'   solve's tolerance, as with forward sensitivities.  The route this build has is the
+#'   first-order one (\code{adjointOrder = 1L}) for FOCEI and FOCE; \code{adjointGrad = TRUE}
+#'   implies \code{fast = TRUE} and an \code{outerOpt} default of \code{"nlminb"}.  Any
+#'   other request (an rxode2 without the continuous adjoint or its companions,
+#'   FOCE with \code{adjointOrder = 2L}, AGQ, an \code{ll()} endpoint, a model the adjoint
+#'   declines such as \code{delay()}, \code{mtime()}, \code{linCmt()}, steady-state doses,
+#'   an eta in a dosing modifier, ...; an eta in an initial condition too, except on
+#'   \code{adjointOrder = 2L}, which takes it) says once why and keeps the
+#'   gradient \code{adjointGrad = FALSE} takes, on the method given.  Default \code{FALSE}.
+#' @param adjointOrder Route of the \code{adjointGrad} gradient: \code{1L}
+#'   (default) the first-order route, which integrates only the first-order eta sensitivities
+#'   and gets their second-order terms from backward pair quadratures of one forward solve.
+#'   \code{2L} (opt-in) the second-order route, which integrates the second-order eta
+#'   sensitivities forward as well and runs one seeded backward sweep; FOCEI only.  Both are
+#'   exact; which is faster depends on the model.
+#'   Ignored while \code{adjointGrad = FALSE}.
+#' @param adjointBackward How the continuous adjoint reverses the solve:
+#'   \code{"retrace"} (default) transposes the forward's own scheme on the stages it
+#'   recorded wherever rxode2 has a plug-in for the method (explicit Runge-Kutta), and
+#'   walks the stored history generically elsewhere; \code{"generic"} always walks
+#'   the history.  The choice is fixed by this option and the method; nothing is
+#'   decided while solving.  Ignored while \code{adjointGrad = FALSE}.
 #' @param sensPrune When \code{TRUE}, the inner and outer
 #'   sensitivity models leave out structurally zero sensitivity states (zero
 #'   initial value, no direct parameter term and depending only on other zero
@@ -1705,12 +1737,39 @@ foceiControl <- function(
   thetaBoundWarn = 1e-4,
   sigmaSkip = TRUE,
   muRefExt = TRUE,
-  atolCheck = TRUE
+  atolCheck = TRUE,
+  adjointGrad = FALSE,
+  adjointOrder = 1L,
+  adjointBackward = c("retrace", "generic")
 ) {
   #
   ## sensMethod: forward (variational) ODE parameter sensitivities.
   sensMethod <- match.arg(sensMethod)
   linCmtSensCarry <- match.arg(linCmtSensCarry)
+  checkmate::assertLogical(adjointGrad, any.missing = FALSE, len = 1)
+  checkmate::assertIntegerish(adjointOrder, lower = 1, upper = 2, any.missing = FALSE, len = 1)
+  adjointOrder <- as.integer(adjointOrder)
+  adjointBackward <- match.arg(adjointBackward)
+  # The adjoint routes need the analytic gradient (fast = TRUE) and take nlminb as the
+  # default outer optimizer (no adjoint outer Hessian yet).  Only for the fits a route
+  # covers (FOCEI or FOCE on an rxode2 that has what the route needs): any other adjointGrad
+  # request declines and leaves the control as adjointGrad = FALSE would; so does an explicit
+  # fast = FALSE.  A fast taken from its default is remembered (adjointFastForced), so a fit
+  # the route then declines gets back the fit adjointGrad = FALSE is.  Set before anything
+  # below reads fast (rel.tol, outerOpt).
+  .adjFastForced <- isTRUE(list(...)$adjointFastForced) && isTRUE(adjointGrad)
+  .adjRoute <- isTRUE(adjointGrad) &&
+    (missing(fast) || isTRUE(fast)) &&
+    isTRUE(nAGQ == 0) &&
+    .foceiAdjointRxOk() &&
+    (if (adjointOrder == 1L) .foceiLeanRxOk() else isTRUE(as.logical(interaction))) &&
+    identical(innerHessian[1L], "focei") &&
+    identical(detHessian[1L], "focei") &&
+    !identical(outerTrustHessian[1L], "analytic")
+  if (.adjRoute && !isTRUE(fast)) {
+    fast <- TRUE
+    .adjFastForced <- TRUE
+  }
   checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
   .relTolDefault <- is.null(rel.tol) || isTRUE(list(...)$relTolDefault)
@@ -2059,7 +2118,9 @@ foceiControl <- function(
     # re-default a round-tripped control under fast=TRUE, and a fit downgraded
     # to fast=FALSE (.foceiDowngradeFast) goes back to bobyqa.
     if (missing(outerOpt)) {
-      outerOpt <- if (!isTRUE(fast)) {
+      outerOpt <- if (.adjRoute) {
+        "nlminb" # gradient only: no adjoint outer Hessian yet
+      } else if (!isTRUE(fast)) {
         "bobyqa"
       } else if (isTRUE(as.logical(interaction)) && isTRUE(nAGQ == 0)) {
         "trust"
@@ -2458,7 +2519,11 @@ foceiControl <- function(
     corWarn = corWarn,
     covFull = covFull,
     fast = fast,
+    adjointGrad = adjointGrad,
+    adjointOrder = adjointOrder,
+    adjointBackward = adjointBackward,
     sensPrune = sensPrune,
+    adjointFastForced = .adjFastForced,
     priorMethod = priorMethod,
     fdOutlierZ = as.double(fdOutlierZ),
     # Kept as the CHARACTER name, and read as a string in C++.  Storing the integer code
