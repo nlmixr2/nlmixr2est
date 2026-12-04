@@ -284,3 +284,31 @@
   # refresh the parameter table.
   invisible(.installed)
 }
+
+#' Say once when `covGrad = TRUE` did not serve
+#'
+#' The exact-gradient covariance (`fit$env$covRGrad`) covers a `fast = TRUE`
+#' FOCEI fit with `covFull = TRUE`; any other fit that asked for it takes the
+#' finite-difference covariance, and this says so.
+#' @param .ret focei fit environment
+#' @param .control the fit's `foceiControl()`
+#' @return invisibly TRUE when a message was given
+#' @noRd
+.foceiCovGradNote <- function(.ret, .control) {
+  if (!isTRUE(.control$covGrad) || isTRUE(.ret$covRGrad)) {
+    return(invisible(FALSE))
+  }
+  .cm <- .control$covMethod
+  if (is.numeric(.cm) && identical(as.integer(.cm), 0L) && !identical(.control$covType, "analytic")) {
+    return(invisible(FALSE))
+  }
+  .why <- if (!isTRUE(.control$fast)) {
+    "it needs the analytic gradient (fast = TRUE)"
+  } else if (!isTRUE(.control$covFull) || identical(.control$covType, "analytic")) {
+    "it needs the finite-difference full covariance (covFull = TRUE, not covMethod = \"analytic\")"
+  } else {
+    "this fit is outside the exact gradient's scope"
+  }
+  message("covGrad: not used, ", .why, "; using the finite-difference covariance")
+  invisible(TRUE)
+}
