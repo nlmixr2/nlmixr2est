@@ -226,7 +226,7 @@ nmTest({
 
   test_that("an augmented model that will not build says so", {
     skip_on_cran()
-    local_mocked_bindings(.foceiAnalyticAugModelDirs = function(ui, dirs, order = 2L) NULL)
+    local_mocked_bindings(.foceiAnalyticAugModelDirs = function(ui, dirs, order = 2L, llik = FALSE) NULL)
     .r <- .arFit()
     .why <- "an augmented model that would not build"
     .arExpectReason(
