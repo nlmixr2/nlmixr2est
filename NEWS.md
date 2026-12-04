@@ -674,6 +674,11 @@
 - SAEM fits of censored data (`CENS`/`LIMIT`) use the censoring again; the
   change for time-restarting resets (#1638) had passed rxode2 an event table
   without `DV`, which drops the censoring columns.
+- `est = "saem"`'s Gaussian-quadrature objective was `Inf`, and the residual
+  error's linearized standard error missing, for a proportional-only error when
+  an observation's prediction was 0 (for example a concentration at the dose
+  time).  Both now take a zero prediction as 1 there, as the SAEM kernel does
+  when it estimates the parameters (#1625).
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of
