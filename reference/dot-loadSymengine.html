@@ -45,7 +45,12 @@
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">.loadSymengine</span><span class="op">(</span><span class="va">newmod</span>, promoteLinSens <span class="op">=</span> <span class="cn">TRUE</span>, fullModel <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">.loadSymengine</span><span class="op">(</span></span>
+<span>  <span class="va">newmod</span>,</span>
+<span>  promoteLinSens <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  fullModel <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  timeSwitch <span class="op">=</span> <span class="va">promoteLinSens</span></span>
+<span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -64,6 +69,12 @@ sensitivity-based solved system</p></dd>
 <dt id="arg-fullmodel">fullModel<a class="anchor" aria-label="anchor" href="#arg-fullmodel"></a></dt>
 <dd><p>when `TRUE`, change the printed message to indicate the
 full model is being loaded</p></dd>
+
+
+<dt id="arg-timeswitch">timeSwitch<a class="anchor" aria-label="anchor" href="#arg-timeswitch"></a></dt>
+<dd><p>when <code>TRUE</code> (a sensitivity load), a comparison of time
+with an expression of the parameters is declared a moving <code>mtime()</code> in
+the generated models (needs an rxode2 whose <code>rxS()</code> takes <code>timeSwitch</code>)</p></dd>
 
 </dl></div>
     <div class="section level2">

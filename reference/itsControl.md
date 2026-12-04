@@ -366,7 +366,7 @@ itsControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x60887256a980>
+#> <bytecode: 0x5778b30fc7e0>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
