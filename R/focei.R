@@ -3098,11 +3098,12 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (is.null(.pc) || .pc$bare) {
     return(NULL)
   }
-  .E <- 16L # rxode2lincmt's RX_LINCMT_ETA_MAX
   .neta <- .s$..maxEta
-  if (.neta < 1L || .neta > .E) {
+  # 16 is rxode2lincmt's RX_LINCMT_ETA_MAX
+  if (.neta < 1L || .neta > 16L) {
     return(NULL)
   }
+  .E <- .foceiEcStride(.neta)
   .eta <- paste0("ETA_", seq_len(.neta), "_")
   .a <- .pc$args
   .txt <- vapply(seq_along(.a), function(i) .foceiEcSe(.a[[i]]), character(1))
@@ -3118,16 +3119,31 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .s
 }
 
+#' Direction stride of the eta-space carry
+#'
+#' The kernel's buffers and the `which2` encoding scale with the stride; its
+#' default (16) zeroes thousands of doubles per record for the two or three
+#' directions a model usually has.  Power of two so the inner and the outer
+#' model of one fit (their direction counts differ) usually share it and do
+#' not make the kernel drop its carry between solves.
+#' @param n number of directions (at most 16)
+#' @return integer stride, `n` rounded up to a power of two (at least 2)
+#' @noRd
+.foceiEcStride <- function(n) {
+  as.integer(2^ceiling(log2(max(2L, n))))
+}
+
 #' Advance the eta/direction carry and read the concentration and its derivatives
 #' @param g slot derivative lines from [.foceiEcGradLines()]
 #' @param txt rxode2 text of the structural call's arguments
 #' @param n number of directions
-#' @param E rxode2lincmt's RX_LINCMT_ETA_MAX
+#' @param E direction stride of the carry (see [.foceiEcStride()])
 #' @param order 1 leaves out the second-order reads
 #' @return character lines: `rx_ecAdv_`, `rx_lcConc_`, `rx_ecC<i>_`, `rx_ecC<i>_<j>_`
 #' @noRd
 .foceiEcCarryLines <- function(g, txt, n, E, order = 2L) {
   .lines <- c(
+    paste0("rx_ecStr_~", .foceiEcCall(txt, "-39", E)),
     g,
     paste0("rx_ecAdv_=", .foceiEcCall(txt, "-32", 0L)),
     paste0("rx_lcConc_~", .foceiEcCall(txt, "-1", -1L)),
@@ -3176,7 +3192,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @param a structural call's symengine arguments
 #' @param txt their rxode2 text
 #' @param eta eta symbol names
-#' @param E rxode2lincmt's RX_LINCMT_ETA_MAX
+#' @param E direction stride of the carry (see [.foceiEcStride()])
 #' @param order 1 leaves out the second-order slot derivatives
 #' @return character lines (`~` assignments)
 #' @noRd

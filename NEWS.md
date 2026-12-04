@@ -1,5 +1,12 @@
 # nlmixr2est (development version)
 
+## Performance
+
+- The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
+  direction stride to the number of directions, rounded up to a power of two,
+  instead of the default 16, which zeroed several thousand doubles per record
+  for the two or three directions a model usually has.
+
 ## Changed defaults
 
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
