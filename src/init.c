@@ -176,6 +176,7 @@ SEXP _nlmixr2est_nlmFree(void);
 SEXP _nlmixr2est_nlmTrustFit(SEXP, SEXP);
 SEXP _nlmixr2est_nlmLbfgsb3cFit(SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_nlmUnwindProtectTest(SEXP);
+SEXP _nlmixr2est_foceLeanTest_(SEXP);
 SEXP _nlmixr2est_nlmLbfgsThrowTest(SEXP);
 SEXP _nlmixr2est_nTrustOuterGet(void);
 SEXP _nlmixr2est_nlmerSolveGrad(SEXP, SEXP);
@@ -359,6 +360,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_nlmerSolveGrad", (DL_FUNC) &_nlmixr2est_nlmerSolveGrad, 2},
   {"_nlmixr2est_nlmTrustFit", (DL_FUNC) &_nlmixr2est_nlmTrustFit, 2},
   {"_nlmixr2est_nlmLbfgsb3cFit", (DL_FUNC) &_nlmixr2est_nlmLbfgsb3cFit, 4},
+  {"_nlmixr2est_foceLeanTest_", (DL_FUNC) &_nlmixr2est_foceLeanTest_, 1},
   {"_nlmixr2est_nlmUnwindProtectTest", (DL_FUNC) &_nlmixr2est_nlmUnwindProtectTest, 1},
   {"_nlmixr2est_nlmLbfgsThrowTest", (DL_FUNC) &_nlmixr2est_nlmLbfgsThrowTest, 1},
   {"_nlmixr2est_nTrustOuterGet", (DL_FUNC) &_nlmixr2est_nTrustOuterGet, 0},

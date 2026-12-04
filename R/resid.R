@@ -460,6 +460,10 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
   if (is.null(.ipredModel)) {
     predOnly <- TRUE
   }
+  # (a first-order Laplace fit's models also declare the W parameters; zero them for both routes)
+  .wMods <- list(fit$innerModel, fit$predOnlyModel)
+  thetaEtaParameters$ipred <- .foceiLapWZero(thetaEtaParameters$ipred, .wMods)
+  thetaEtaParameters$pred <- .foceiLapWZero(thetaEtaParameters$pred, .wMods)
   .pooled <- .tablePoolPredIpredList(fit, thetaEtaParameters, .keep, predOnly, addDosing, subsetNonmem)
   if (!is.null(.pooled)) {
     return(.pooled)

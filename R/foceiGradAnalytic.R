@@ -24,7 +24,7 @@
 #' @param e fit environment (for the live omega/rxInv reuse)
 #' @return a plain list, or NULL when the pooled gradient is out of scope
 #' @noRd
-.foceiGradPooledSetup <- function(ui, e = NULL) {
+.foceiGradPooledSetup <- function(ui, e = NULL, kernels = !is.null(e)) {
   tryCatch(
     {
       if (.foceiAnalyticIsMixture(ui)) {
@@ -76,8 +76,36 @@
         },
         error = function(.) NULL
       )
-      if (is.null(am) || !identical(am$dirs, st$dir$dirs)) {
-        am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs)
+      .adjSplit <- .foceiAdjointSplit(ui, st$dir)
+      if (is.environment(e)) {
+        e$.foceiAdjWhy <- .foceiAdjointWhy$split
+      }
+      # in a fit the bundle's route is the decision: a forward bundle keeps the forward
+      # gradient; an adjoint bundle this fit's split does not reproduce declines
+      if (is.environment(e) && !is.null(e$model) && !is.null(am) && !is.null(.adjSplit) && is.null(am$adj)) {
+        e$.foceiAdjWhy <- if (is.null(am$adjWhy)) "the model bundle has no adjoint" else am$adjWhy
+        .adjSplit <- NULL
+      } else if (is.environment(e) && !is.null(e$model) && !is.null(am$adj) && is.null(.adjSplit)) {
+        e$.foceiAdjWhy <- "the model bundle's adjoint route differs from this fit's"
+        return(NULL)
+      }
+      .wantDirs <- if (is.null(.adjSplit)) st$dir$dirs else .adjSplit$dirs
+      if (
+        is.null(am) ||
+          !identical(am$dirs, .wantDirs) ||
+          is.null(.adjSplit) != is.null(am$adj) ||
+          !identical(isTRUE(am$adj$lap), isTRUE(.adjSplit$lap))
+      ) {
+        am <- .foceiAdjointAugModel(ui, st$dir, .adjSplit)
+        # an adjoint build that declines falls back to the forward model, as foceiOuter does;
+        # its reason is kept for the one message (the forward build resets the note)
+        if (is.null(am) && !is.null(.adjSplit)) {
+          .adjNote <- .foceiAnalyticWhy$detail
+          if (is.environment(e) && is.null(e$.foceiAdjWhy)) {
+            e$.foceiAdjWhy <- if (is.null(.adjNote)) "the adjoint model build declined" else .adjNote
+          }
+          am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs)
+        }
       }
       if (is.null(am)) {
         return(NULL)
@@ -97,7 +125,8 @@
       ## model setup; fall back to building it, and then to the order-2 model, which is
       ## what the nodes used before that optimization existed.
       .colsNode <- NULL
-      if (.nAGQ > 1L) {
+      # (an adjoint fit's nodes solve the first-order model itself: no node model)
+      if (.nAGQ > 1L && is.null(am$adj)) {
         .amN <- tryCatch(
           {
             .fmN <- ui$foceiModel
@@ -112,7 +141,9 @@
         if (!is.null(.amN) && identical(.amN$ndir, am$ndir)) {
           .colsNode <- tryCatch(.vaeOuterCols(.amN), error = function(.) NULL)
         }
-        if (is.null(.colsNode)) .colsNode <- .cols
+      }
+      if (.nAGQ > 1L && is.null(.colsNode)) {
+        .colsNode <- .cols
       }
       ## Map each OUTER-OPTIMIZER parameter to its slot in the kernel's output vector.
       ##
@@ -157,38 +188,127 @@
       .thPos <- tryCatch(as.integer(ui$iniDf$ntheta[match(st$dir$thStruct, ui$iniDf$name)]), error = function(.) {
         integer(0)
       })
-      list(
-        cols = .cols,
-        colsNode = .colsNode,
-        neta = as.integer(st$neta),
-        nth = as.integer(st$dir$nth),
-        nsg = as.integer(length(st$ef$sgName)),
-        nom = as.integer(length(st$dOiEst)),
-        dirTh = as.integer(st$dir$dirTh),
-        sigCol = as.integer(.sigCol),
-        lamDir = as.integer(st$dir$lamDir),
-        nLam = as.integer(length(st$dir$lamNames)),
-        censOpt = as.integer(rxode2::rxGetControl(ui, "censOption", 0L)),
-        isLL = .isLL,
-        interaction = .interaction,
-        foceType = as.integer(st$foceType),
-        nAGQ = .nAGQ,
-        ebeTol = {
-          ## FOCE frozen-R0 Newton score tolerance -- a fixed 1e-9, NOT derived from
-          ## sigdig.  foceiControl(foceEbeTol=) overrides it.
-          .t <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "foceEbeTol", NA_real_)))
-          if (!is.finite(.t) || .t <= 0) {
-            .t <- 1e-9
+      ## seeded discrete adjoint (#1496): the adjoint thetas keep a placeholder direction
+      ## (their kernel rows are replaced in C++) and carry their covector columns
+      .dirTh <- as.integer(st$dir$dirTh)
+      .adjList <- list(adjSlot = NULL)
+      if (!is.null(am$adj)) {
+        .lhs <- rxode2::rxModelVars(am$augMod)$lhs
+        .slot <- vapply(
+          am$adj$adjTheta,
+          function(.t) {
+            .p <- which(st$dir$dirs[.dirTh] == .t)
+            if (length(.p) != 1L) NA_integer_ else .p
+          },
+          integer(1)
+        )
+        .cvy <- match(am$adj$cvy, .lhs)
+        .cvp <- match(am$adj$cvp, .lhs)
+        if (anyNA(.slot) || anyNA(.cvy) || anyNA(.cvp)) {
+          return(NULL)
+        }
+        # the adjoint model's direction list is a subset (eta, then eta-scaled covariate
+        # directions): point every theta into it; the adjoint thetas take a placeholder
+        .pos <- !is.na(.dirTh) & .dirTh > 0L
+        .dirTh[.pos] <- match(st$dir$dirs[.dirTh][.pos], am$dirs)
+        .dirTh[.slot] <- 1L
+        if (anyNA(.dirTh)) {
+          return(NULL)
+        }
+        # the engine resolves the companion's dydt by name, so its library must be loaded.
+        # The route reverses through it: without it, declined (said once by Unswitch)
+        .vjp <- am$adj$vjpMod
+        if (!is.null(.vjp) && !.foceiDynLoadOk(.vjp)) {
+          .vjp <- NULL
+        }
+        if (is.null(.vjp)) {
+          if (is.environment(e)) {
+            e$.foceiAdjWhy <- "the adjoint VJP companion could not be loaded"
           }
-          .t
-        },
-        ebeSkipTol = 1e-3, ## looser first-iteration "already stationary?" test
-        dependsF0 = isTRUE(st$ef$dependsF0),
-        canVanish = isTRUE(st$ef$canVanish),
-        thPos = .thPos,
-        gMap = .gMap,
-        ## the gradient's names, in optimizer order, read off the ui the fit ran on
-        parNames = .kernelNames[.gMap + 1L]
+          return(NULL)
+        }
+        .mvV <- if (is.null(.vjp)) NULL else rxode2::rxModelVars(.vjp)
+        .adjList <- c(
+          list(
+            adjSlot = as.integer(.slot - 1L),
+            adjCvy = as.integer(.cvy - 1L),
+            adjCvp = as.integer(.cvp - 1L),
+            adjNbase = as.integer(am$adj$nBase),
+            adjNout = as.integer(am$adj$nOut),
+            adjVjpTrans = .mvV$trans,
+            adjVjpN = length(.mvV$state),
+            adjNp = length(am$adj$outPar)
+          ),
+          if (isTRUE(am$adj$lap)) {
+            # first-order Laplace: W = H^-1 goes into these par_ptr positions per subject
+            .wPos <- match(.foceiLapWNames(as.integer(st$neta)), rxode2::rxModelVars(am$augMod)$params)
+            if (anyNA(.wPos)) {
+              return(NULL)
+            }
+            list(adjLap = TRUE, adjWpos = as.integer(.wPos - 1L))
+          },
+          {
+            # a fit whose plain kernels cover a companion reads it through them (they are
+            # registered for its solves, .foceiAdjointKernelsOn()); otherwise it is compiled
+            .kern <- if (isTRUE(kernels)) .foceiAdjointKernelsBuild(am) else NULL
+            if (is.environment(e)) {
+              assign(".foceiAdjKernels", .kern, envir = e)
+            }
+            .opt <- isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE))
+            .L <- .foceiAdjointCompTrans(am, "lean", .kern, .opt)
+            .P <- .foceiAdjointCompTrans(am, "pairX", .kern, .opt)
+            if (is.environment(e)) {
+              e$.foceiAdjCompNote <- c(if (isTRUE(.L$failed)) "VJP-only", if (isTRUE(.P$failed)) "x-only pair")
+            }
+            list(
+              adjPairTan = as.integer(am$adj$pairTan),
+              adjPairNh = length(am$adj$hvp),
+              adjPairNout = as.integer(am$adj$pairNout),
+              adjVjpLeanTrans = .L$trans,
+              adjVjpLeanN = .L$n,
+              adjVjpPxTrans = .P$trans,
+              adjVjpPxN = .P$n,
+              adjVjpPxHb = as.integer(am$adj$nX),
+              adjKernTrans = .L$kern || .P$kern
+            )
+          }
+        )
+      }
+      c(
+        list(
+          cols = .cols,
+          colsNode = .colsNode,
+          neta = as.integer(st$neta),
+          nth = as.integer(st$dir$nth),
+          nsg = as.integer(length(st$ef$sgName)),
+          nom = as.integer(length(st$dOiEst)),
+          dirTh = .dirTh,
+          sigCol = as.integer(.sigCol),
+          lamDir = as.integer(st$dir$lamDir),
+          nLam = as.integer(length(st$dir$lamNames)),
+          censOpt = as.integer(rxode2::rxGetControl(ui, "censOption", 0L)),
+          isLL = .isLL,
+          interaction = .interaction,
+          foceType = as.integer(st$foceType),
+          nAGQ = .nAGQ,
+          ebeTol = {
+            ## FOCE frozen-R0 Newton score tolerance -- a fixed 1e-9, NOT derived from
+            ## sigdig.  foceiControl(foceEbeTol=) overrides it.
+            .t <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "foceEbeTol", NA_real_)))
+            if (!is.finite(.t) || .t <= 0) {
+              .t <- 1e-9
+            }
+            .t
+          },
+          ebeSkipTol = 1e-3, ## looser first-iteration "already stationary?" test
+          dependsF0 = isTRUE(st$ef$dependsF0),
+          canVanish = isTRUE(st$ef$canVanish),
+          thPos = .thPos,
+          gMap = .gMap,
+          ## the gradient's names, in optimizer order, read off the ui the fit ran on
+          parNames = .kernelNames[.gMap + 1L]
+        ),
+        .adjList
       )
     },
     error = function(e) NULL
@@ -884,6 +1004,7 @@
 #' @export
 rxUiGet.foceiOuter <- function(x, ...) {
   .ui <- x[[1]]
+  .foceiAdjointWhy$build <- NULL
   .caller <- .analyticGradCaller(.ui)
   if (is.na(.caller)) {
     return(NULL)
@@ -904,7 +1025,28 @@ rxUiGet.foceiOuter <- function(x, ...) {
   if (is.null(.dir)) {
     return(NULL)
   }
-  .foceiAnalyticAugModelDirs(.ui, .dir$dirs)
+  .adjSplit <- .foceiAdjointSplit(.ui, .dir)
+  .why <- .foceiAdjointWhy$split
+  if (!is.null(.adjSplit)) {
+    .am <- .foceiAdjointAugModel(.ui, .dir, .adjSplit)
+    if (!is.null(.am)) {
+      return(.am)
+    }
+    .why <- .foceiAnalyticWhy$detail
+    if (is.null(.why)) .why <- "the adjoint model build declined"
+  }
+  # an adjoint request that took fast = TRUE from its default has no forward model to fall
+  # back on: the bundle says why and the fit is built as adjointGrad = FALSE (.foceiAdjointRebuild)
+  if (!is.null(.why) && isTRUE(rxode2::rxGetControl(.ui, "adjointFastForced", FALSE))) {
+    .foceiAdjointWhy$build <- .why
+    return(NULL)
+  }
+  .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs)
+  # the bundle keeps why its adjoint build declined (the one message, .foceiAdjointUnswitch)
+  if (!is.null(.am) && !is.null(.why)) {
+    .am$adjWhy <- .why
+  }
+  .am
 }
 attr(rxUiGet.foceiOuter, "rstudio") <- emptyenv()
 
@@ -933,6 +1075,11 @@ rxUiGet.foceiOuterNode <- function(x, ...) {
   }
   .dir <- .foceiOuterDirs(.ui)
   if (is.null(.dir)) {
+    return(NULL)
+  }
+  # an adjoint fit's nodes solve the first-order outer model itself (#1496): no node model
+  # (its width would also size the solve pool below the adjoint model's lhs)
+  if (!is.null(.foceiAdjointSplit(.ui, .dir)) && !is.null(rxUiGet.foceiOuter(list(.ui))$adj)) {
     return(NULL)
   }
   .foceiAnalyticAugModelDirs(.ui, .dir$dirs, order = 1L)

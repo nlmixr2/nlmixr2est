@@ -375,6 +375,7 @@
     add = TRUE
   )
   .data <- fit$dataSav
+  # (the W parameters of a first-order Laplace fit are zeroed by .foceiPredIpredList())
   .ipar <- thetaEtaParameters$ipred
   .ppar <- thetaEtaParameters$pred
   # rxode2's own walk lays out the rows (and their keep columns) when this
