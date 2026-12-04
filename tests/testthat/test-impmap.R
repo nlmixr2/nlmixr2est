@@ -1075,4 +1075,32 @@ nmTest({
       0L
     )
   })
+
+  test_that("impmap names the thetas a delay() lag keeps it from moving", {
+    skip_on_cran()
+    .mk <- function(cpLine) {
+      f <- function() {
+        ini({
+          tcl <- 1
+          tv <- 3
+          eta.cl ~ 0.1
+          eta.v ~ 0.1
+          sd <- 0.5
+        })
+        model({
+          cl <- exp(tcl + eta.cl)
+          v <- exp(tv + eta.v)
+          d/dt(center) <- -cl / v * center
+          CPLINE
+          cp ~ add(sd)
+        })
+      }
+      body(f) <- do.call(substitute, list(body(f), list(CPLINE = cpLine)))
+      suppressMessages(rxode2::rxode2(f))
+    }
+    # tcl also sets the lag, so it has no closed-form update and no sensitivity
+    .u <- .mk(quote(cp <- (center + delay(center, exp(tcl))) / v))
+    expect_warning(.impmapWarnDelayHeld(.u), "held: tcl")
+    expect_silent(.impmapWarnDelayHeld(.mk(quote(cp <- center / v))))
+  })
 })

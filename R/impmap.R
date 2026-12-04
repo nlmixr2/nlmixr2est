@@ -1194,6 +1194,7 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
   # error) with sensitivity outputs in the sensitivity model; the M-step Newton
   # update maps its output columns back to these thetas.
   .control$impThetaSensIdx <- as.integer(.impmapEstTheta(ui)$all - 1L)
+  .impmapWarnDelayHeld(ui)
   # Combined eta+theta sensitivity build (#958), on by default when there is
   # anything to differentiate (impmapControl(combSens=FALSE) opts back out):
   # carries the theta columns on the INNER model itself instead of
@@ -1623,3 +1624,29 @@ attr(nlmixr2Est.impmap, "mu") <- function(control) {
   isTRUE(!identical(control$muModel, "none")) && isTRUE(control$muRefCovAlg)
 }
 attr(nlmixr2Est.impmap, "nlmixr2Priors") <- "general"
+
+#' Warn about thetas impmap cannot move because a delay() lag blocks their sensitivities
+#'
+#' A delay() duration depending on a parameter disables the theta-sensitivity model
+#' (#1300), so the Newton-estimated structural thetas stay at their start.
+#' @param ui rxode2 ui
+#' @return invisible names of the held thetas
+#' @noRd
+.impmapWarnDelayHeld <- function(ui) {
+  .struct <- .impmapEstTheta(ui)$struct
+  if (length(.struct) == 0L || !any(grepl("delay(", deparse(ui$lstExpr), fixed = TRUE))) {
+    return(invisible(character(0)))
+  }
+  .dl <- .foceiDelayLagParams(rxUiGet.loadPruneSens(list(ui)))
+  if (length(.dl$theta) + length(.dl$eta) == 0L) {
+    return(invisible(character(0)))
+  }
+  .idf <- ui$iniDf
+  .held <- as.character(.idf$name[!is.na(.idf$ntheta) & .idf$ntheta %in% .struct])
+  .txt <- paste(utils::head(.held, 3L), collapse = ", ")
+  if (length(.held) > 3L) {
+    .txt <- paste0(.txt, ", ...")
+  }
+  warning("delay() lag: no theta sensitivities, held: ", .txt, call. = FALSE)
+  invisible(.held)
+}
