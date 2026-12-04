@@ -6208,6 +6208,32 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   invisible(TRUE)
 }
 
+#' Background model compiles during a fit's setup (rxode2's `.rxCompileAsyncBegin()`)
+#'
+#' One scope per fit; a nested begin is a no-op.  The compiles are in the background only
+#' with `options(rxode2.compile.async = TRUE)`; an rxode2 without the functions compiles in
+#' the foreground as before.
+#' @noRd
+.foceiCompileAsyncBegin <- function() {
+  .f <- get0(".rxCompileAsyncBegin", envir = asNamespace("rxode2"), inherits = FALSE)
+  if (!is.function(.f) || !is.null(nlmixr2global$compileAsync)) {
+    return(invisible())
+  }
+  nlmixr2global$compileAsync <- .f()
+  invisible()
+}
+
+#' End the fit's background-compile scope: every pending model library is joined
+#' @noRd
+.foceiCompileAsyncEnd <- function() {
+  .t <- nlmixr2global$compileAsync
+  if (!is.null(.t)) {
+    on.exit(nlmixr2global$compileAsync <- NULL, add = TRUE)
+    get0(".rxCompileAsyncEnd", envir = asNamespace("rxode2"), inherits = FALSE)(.t)
+  }
+  invisible()
+}
+
 #' Internal focei fit function in R
 #'
 #' @param .ret Internal focei environment
@@ -6282,6 +6308,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .gpSetup <- tryCatch(.foceiGradPooledSetup(.ret$ui, .ret), error = function(e) NULL)
     if (!is.null(.gpSetup)) assign(".foceiGradPooledSetup", .gpSetup, envir = .ret)
   }
+  .foceiCompileAsyncEnd()
   if (getOption("nlmixr2.retryFocei", TRUE)) {
     while (this.env$err %in% c("theta reset", "theta freeze")) {
       nResets <- nResets + 1L
@@ -7023,6 +7050,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # happen -- the bulk of setup cost.  It is timed as "setup" (matching the
   # historical setupTime, which was measured around rxSymPySetupPred) so it is
   # not silently absorbed into the "other" bucket.
+  # With options(rxode2.compile.async = TRUE) the models' C compiles run in the
+  # background while the setup goes on; all are joined before the fit
+  # (.foceiFitInternal).
+  .foceiCompileAsyncBegin()
+  on.exit(try(.foceiCompileAsyncEnd(), silent = TRUE), add = TRUE)
   if (!identical(rxode2::rxGetControl(ui, "muModel", "none"), "none")) {
     # the mu-referenced regression uses baseline covariates, so time-varying
     # ones stay with the outer optimizer
