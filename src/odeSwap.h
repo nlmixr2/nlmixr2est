@@ -133,6 +133,19 @@ private:
   OdeSwapEsBatch(const OdeSwapEsBatch &);
   OdeSwapEsBatch &operator=(const OdeSwapEsBatch &);
 };
+// Installs a slot's discrete-adjoint layout (#1496) in op for the scope and restores
+// the previous layout on exit; a no-op for a slot without an adjoint expansion.
+struct OdeSwapAdjScope {
+  OdeSwapAdjScope(int slot, rx_solving_options *op);
+  ~OdeSwapAdjScope();
+  bool on() const { return on_; }
+private:
+  rx_solving_options *op_;
+  bool on_;
+  int lay_[NM_ADJ_LAY_N];
+  OdeSwapAdjScope(const OdeSwapAdjScope &);
+  OdeSwapAdjScope &operator=(const OdeSwapAdjScope &);
+};
 // Does this slot carry event sensitivities at all?  (false for rxPred.)
 bool odeSwapHasEs(int slot);
 
