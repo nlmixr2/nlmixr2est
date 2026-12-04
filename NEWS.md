@@ -47,6 +47,12 @@
 
 ## New features
 
+- The FOCEI-family analytic outer gradient (forward, discrete and adjoint
+  routes) no longer builds the second derivatives of the inverse Omega, which
+  it discarded: they cost O(no^2 neta^3) per gradient call (185 of 341 M
+  instructions at 16 etas).  The covariance step still computes them.  Results
+  are unchanged.
+
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
