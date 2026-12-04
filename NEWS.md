@@ -1,5 +1,14 @@
 # nlmixr2est (development version)
 
+## New features
+
+- Laplace/AGQ fits that use the exact inner Hessian now warn, once at the final
+  estimates, naming the subjects whose `-H_i` is indefinite or has
+  `lambda_min / lambda_max < 1e-8`.  There the objective is ill-posed
+  (-2LL goes to -Inf as `lambda_min -> 0`) and the EBE need not be a maximum,
+  so FOCEi or a different parameterization is a better choice.  Mixture fits
+  name each subject once.  Objective and estimates are unchanged.
+
 ## Changed defaults
 
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
