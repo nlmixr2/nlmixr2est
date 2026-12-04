@@ -4662,6 +4662,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 11: delay() duration parameters are finite-differenced (#1300).
   ## Version 12: extended mu-referencing changes the augmented outer model.
   .cacheFormat <- 12L
+  ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
+  ## direction) is decided by code, not by the model text, so it keys the bundle too: a
+  ## bundle compiled for another map would serve wrong gradient columns.
+  .dirMap <- if (.fast) tryCatch(.foceiOuterDirSet(.ui), error = function(e) NULL)
   .conditional <- rxode2::rxGetControl(.ui, "innerHessian", "focei") == "conditional" ||
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(
@@ -4695,6 +4699,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .foceiMuRefExt(.ui),
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
+    .dirMap$dirs,
+    .dirMap$dirTh,
     .ui$lstExpr
   ))
 }

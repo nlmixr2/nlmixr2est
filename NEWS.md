@@ -467,6 +467,11 @@
 
 ## Bug fixes
 
+- The persisted FOCEi model cache (`rxCreateCache()`) is now also keyed on the
+  analytic outer gradient's sensitivity direction map, so a model compiled
+  for another map (after a change in which thetas reuse an eta's direction)
+  is rebuilt instead of serving wrong gradient columns.
+
 - A switch at a modeled time that moves with an estimated parameter
   (`mtime(tsw) <- exp(ltsw + eta.sw)` with `t >= tsw`) has an exact gradient:
   with an rxode2 that loads `mtime()` itself, the generated models keep the

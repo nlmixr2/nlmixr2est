@@ -894,19 +894,33 @@ rxUiGet.foceiOuter <- function(x, ...) {
   # quadrature nodes are extra eta points on the same sensitivity solve, so the
   # direction set and the symbolic expansion are unchanged.  (The nodes themselves solve
   # a cheaper 1st-order model -- see rxUiGet.foceiOuterNode.)
-  # ll()/generalized endpoint (needOptimHess, interaction=0; est = "laplace" too):
-  # rx_pred_ is the log-density and the same augmented model supplies its 1st/2nd-order
-  # eta/theta derivatives -- build over the ll() direction set
-  .dir <- .foceiOuterDirs(.ui, .caller)
-  if (is.null(.dir) && .foceiLLGradInScope(.ui, .caller)) {
-    .dir <- .foceiOuterDirsLL(.ui)
-  }
+  .dir <- .foceiOuterDirSet(.ui, .caller)
   if (is.null(.dir)) {
     return(NULL)
   }
   .foceiAnalyticAugModelDirs(.ui, .dir$dirs)
 }
 attr(rxUiGet.foceiOuter, "rstudio") <- emptyenv()
+
+#' The direction set `foceiOuter` builds over, or `NULL` when out of analytic scope
+#'
+#' An ll()/generalized endpoint (needOptimHess, interaction=0; est = "laplace" too) takes the
+#' ll() direction set: its rx_pred_ is the log-density and the same augmented model supplies
+#' its 1st/2nd-order eta/theta derivatives.
+#' @param ui rxode2 ui
+#' @param caller `.analyticGradCaller(ui)`
+#' @return `.foceiAnalyticDirections()` list or `NULL`
+#' @noRd
+.foceiOuterDirSet <- function(ui, caller = .analyticGradCaller(ui)) {
+  if (is.na(caller)) {
+    return(NULL)
+  }
+  .dir <- .foceiOuterDirs(ui, caller)
+  if (is.null(.dir) && .foceiLLGradInScope(ui, caller)) {
+    .dir <- .foceiOuterDirsLL(ui)
+  }
+  .dir
+}
 
 #' Augmented model for the AGQ quadrature NODES: the same direction set as `foceiOuter`
 #' but 1st order only.
