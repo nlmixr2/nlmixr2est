@@ -579,7 +579,14 @@
   keep <- !.iniIsFixed(ini, ef$sgName)
   ef$sgVar <- ef$sgVar[keep]
   ef$sgName <- ef$sgName[keep]
-  .dir <- .foceiAnalyticDirections(ini, thetaForEta, ef$sgName, neta, sharedEta = unname(.foceiEtaOccurrence(ui) > 1L))
+  .dir <- .foceiAnalyticDirections(
+    ini,
+    thetaForEta,
+    ef$sgName,
+    neta,
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui)
+  )
   if (is.null(.dir)) {
     return(NULL)
   }
@@ -778,7 +785,8 @@
     .map$thetaForEta,
     ef$sgName,
     neta,
-    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L)
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui)
   )
 }
 
@@ -866,7 +874,8 @@
     .map$thetaForEta,
     character(0),
     neta,
-    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L)
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui)
   )
   if (is.null(.d) || is.null(.d$dirs)) {
     return(NULL)
