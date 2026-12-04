@@ -185,14 +185,19 @@ static bool covRankDeficient(const arma::mat &M0) {
   return ev.min() <= ev.max() * M0.n_rows * arma::datum::eps;
 }
 
-// The "|.|" rung: U = chol(sqrtm(M0 %*% M0)), and that matrix in *Mabs when given
+// The "|.|" rung: U = chol(|M0|), |M0| = V |L| V' from M0's eigendecomposition (the matrix
+// sqrtm(M0 %*% M0) without squaring its condition number: a near-singular M0 whose smallest
+// eigenvalue is -2e-7 against 2e3 had no Cholesky factor of the squared form), and that matrix
+// in *Mabs when given
 static bool covAbsRung(const arma::mat &M0, arma::mat &U, arma::mat *Mabs) {
-  arma::cx_mat H1;
-  arma::mat ch;
-  if (!arma::sqrtmat(H1, M0*M0) || arma::any(arma::any(arma::imag(H1), 0)) ||
-      !arma::chol(ch, arma::real(H1))) return false;
+  arma::vec ev;
+  arma::mat V, ch;
+  if (!arma::eig_sym(ev, V, arma::symmatu(M0))) return false;
+  arma::mat H1 = V * arma::diagmat(arma::abs(ev)) * V.t();
+  H1 = 0.5 * (H1 + H1.t());
+  if (!H1.is_finite() || !arma::chol(ch, H1)) return false;
   U = ch;
-  if (Mabs != nullptr) *Mabs = arma::real(H1);
+  if (Mabs != nullptr) *Mabs = H1;
   return true;
 }
 

@@ -228,6 +228,17 @@ test_that("covAccept_() takes every branch of the covariance acceptance rule", {
   expect_equal(crossprod(.a$U), .a$M)
   .p <- covAccept_(matrix(c(1, 1, 1, 1 - 1e-8), 2), .tol, 1e-3)
   expect_identical(.p$M, matrix(c(1, 1, 1, 1 - 1e-8), 2))
+  # an information matrix with a flat direction (eigenvalues 2e3 .. 1e-5 and -2e-7, as a FOCEI tmdd R):
+  # the "|" rung factors |A| from the eigendecomposition, which squaring A (sqrtm(A %*% A)) could not
+  set.seed(1)
+  .q <- qr.Q(qr(matrix(rnorm(36), 6)))
+  .flat <- .q %*% diag(c(1913, 370, 323, 158, 1e-5, -2.3e-7)) %*% t(.q)
+  .f <- covAccept_(.flat, .tol, 1e-12)
+  expect_identical(.f$type, "|")
+  expect_equal(crossprod(.f$U), .f$M)
+  expect_equal(.f$M, .q %*% diag(c(1913, 370, 323, 158, 1e-5, 2.3e-7)) %*% t(.q))
+  # the flat direction itself, which the whole-matrix tolerance would not see
+  expect_equal(min(eigen(.f$M, symmetric = TRUE, only.values = TRUE)$values), 2.3e-7, tolerance = 1e-3)
   # cholAccept bounds the "+" correction; past it the matrix is "|"
   .small <- diag(c(1, -1e-6))
   expect_identical(covAccept_(.small, .tol, 1e-3)$type, "+")
