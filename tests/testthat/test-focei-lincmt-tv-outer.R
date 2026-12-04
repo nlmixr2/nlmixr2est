@@ -104,18 +104,25 @@ nmTest({
     expect_equal(r$fl$env$nOuterFdInd, 0L)
   })
 
-  test_that("an eta on the time-varying slot is declined, and the gradient stays right", {
+  test_that("an eta on the time-varying slot: carried outer gradient matches the ODE twin (#1583)", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.foceiLinCmtHasSecondOrder())
     .ka <- "ka <- exp(tka + eta.ka) * (WT / 70)^wka"
+    # the inner model keeps the slot's eta sensitivity carry as its last states, and the
+    # pooled outer model declares as many (one solve layout); before, this fell back to
+    # finite differences
+    r <- .tvCompare(.tvData(), kaLine = .ka)
+    expect_gt(r$fl$env$nAnalyticGradDirect, 0)
+    expect_equal(r$fl$env$nOuterFdInd, 0L)
+    expect_true(all(abs(r$gl[c("tka", "wka")]) > 1e-3))
     .ui <- rxode2::rxUiDecompress(.tvModel(TRUE, kaLine = .ka))
     rxode2::rxAssignControlValue(.ui, "foceiConstCovs", character(0))
     .s <- .ui$loadPruneSens
-    expect_equal(
-      .foceiOuterLinCmtCarry(.ui, .s, c("ETA_1_", "ETA_2_", "ETA_3_", "THETA_4_")),
-      "an eta on a time-varying linCmt() parameter"
-    )
+    expect_true(is.list(.foceiOuterLinCmtCarry(.ui, .s, c("ETA_1_", "ETA_2_", "ETA_3_", "THETA_4_"))))
+    expect_length(.foceiLinCmtCarryPad(.ui, .s), 0L)
+    rxode2::rxAssignControlValue(.ui, "foceiLinCmtCarryN", 4L)
+    expect_match(.foceiLinCmtCarryPad(.ui, .s), ",-6,3,", fixed = TRUE)
     # the same slot without its eta is carried
     .ui <- rxode2::rxUiDecompress(.tvModel(TRUE))
     rxode2::rxAssignControlValue(.ui, "foceiConstCovs", character(0))
@@ -127,14 +134,5 @@ nmTest({
     expect_true(any(grepl(",-34,", .c2$lines, fixed = TRUE)))
     expect_false(any(grepl(",-3[14],", .c1$lines)))
     expect_true(any(grepl(",-33,", .c1$lines, fixed = TRUE)))
-    d <- .tvData()
-    fl <- suppressMessages(suppressWarnings(nlmixr2(.tvModel(TRUE, kaLine = .ka), d, "focei", .tvCtl())))
-    fo <- suppressMessages(suppressWarnings(nlmixr2(
-      .tvModel(FALSE, kaLine = .ka),
-      d,
-      "focei",
-      .tvCtl(rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10))
-    )))
-    expect_equal(fl$objf, fo$objf, tolerance = 1e-6)
   })
 })

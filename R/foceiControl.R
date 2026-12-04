@@ -99,6 +99,9 @@
   # for the analytic covariate-coefficient reuse; internal so
   # a built control round-trips (e.g. posthoc re-validation).
   "foceiConstCovs",
+  # the inner model's linCmt() carry states, declared by the
+  # augmented models too (.foceiLinCmtCarryPad())
+  "foceiLinCmtCarryN",
   # TRUE when the outer optimizer was defaulted (not user
   # specified); lets *f wrappers re-default under fast=TRUE
   "outerOptDefault",

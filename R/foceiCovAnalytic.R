@@ -2174,6 +2174,8 @@
       paste(sort(tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)), collapse = ","),
       "|muext",
       .foceiMuRefExt(ui),
+      "|lcn",
+      rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L),
       if (isTRUE(llik)) "|llk"
     ),
     error = function(e) NULL
@@ -2582,6 +2584,7 @@
           .icL,
           .pastLines,
           .lcc$lines,
+          .foceiLinCmtCarryPad(ui, .s),
           paste0("rx_predf_=", .toRx(.pred)),
           .fL1,
           .fL2,
