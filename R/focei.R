@@ -2174,12 +2174,15 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
 #'   sensitivity-based solved system
 #' @param fullModel when `TRUE`, change the printed message to indicate the
 #'   full model is being loaded
+#' @param timeSwitch when `TRUE` (a sensitivity load), a comparison of time
+#'   with an expression of the parameters is declared a moving `mtime()` in
+#'   the generated models (needs an rxode2 whose `rxS()` takes `timeSwitch`)
 #' @return symengine environment from `rxode2::rxS()` with `rx_r_` coerced to
 #'   a symengine object when needed
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.loadSymengine <- function(newmod, promoteLinSens = TRUE, fullModel = FALSE) {
+.loadSymengine <- function(newmod, promoteLinSens = TRUE, fullModel = FALSE, timeSwitch = promoteLinSens) {
   if (.getRxPredLlikOption()) {
     if (fullModel) {
       .malert("loading full llik model into {.pkg symengine} environment...")
@@ -2193,22 +2196,77 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
       .malert("loading into {.pkg symengine} environment...")
     }
   }
-  # mtime() is loaded as an ordinary assignment so derivatives can reach a
-  # modeled time that moves with an estimated parameter (see .rxMtimeToAssign);
-  # the declaration itself is restored by .rxMtimeAssign() below.
-  .ret <- if (.rxSHasPkTime()) {
-    rxode2::rxS(.rxMtimeToAssign(newmod), TRUE, promoteLinSens = promoteLinSens, pkTime = TRUE)
-  } else {
-    rxode2::rxS(.rxMtimeToAssign(newmod), TRUE, promoteLinSens = promoteLinSens)
+  # An rxode2 whose rxS() loads mtime() itself and takes timeSwitch binds the
+  # variable to its value and keeps `t >= tsw` a switch at the modeled time,
+  # whose moving-time jump its event sensitivities add; otherwise mtime() is
+  # loaded as an ordinary assignment (see .rxMtimeToAssign).  Either way the
+  # declaration itself is restored by .rxMtimeAssign() below.
+  .loadsMtime <- .rxSLoadsMtime() && .rxSHasTimeSwitch()
+  .mod <- if (.loadsMtime) newmod else .rxMtimeToAssign(newmod)
+  # A sensitivity load (timeSwitch) has rxS() write any other comparison of
+  # time with an expression of the parameters (`t >= tsw + 1`,
+  # `t >= exp(ltsw)`) as one with an internal variable that the generated
+  # models declare mtime() (.rxTimeSwitchAssign()), so it is a switch of its
+  # own with the exact moving-time jump.
+  .tsw <- .loadsMtime && isTRUE(timeSwitch)
+  .args <- list(.mod, TRUE, promoteLinSens = promoteLinSens)
+  if (.rxSHasPkTime()) {
+    .args$pkTime <- TRUE
   }
+  if (.tsw) {
+    .args$timeSwitch <- TRUE
+  }
+  .ret <- do.call(rxode2::rxS, .args)
   if (inherits(.ret$rx_r_, "numeric")) {
     assign("rx_r_", symengine::S(as.character(.ret$rx_r_)), envir = .ret)
   }
   # rxS() drops mtime() entirely (issue #919); keep it so the generated models
   # still stop the solver at the modeled times and still define the variable.
   .rxMtimeAssign(newmod, .ret)
+  if (.tsw) {
+    .rxTimeSwitchAssign(.ret)
+  }
   .rxPkTimeToPrologue(.ret)
   .ret
+}
+
+#' Declare the time switches of a sensitivity load
+#'
+#' `rxS(timeSwitch = TRUE)` writes `t >= g` (g an expression of the parameters)
+#' as `t >= rx_tsw_<k>_`.  A switch that moves with a THETA or ETA is declared
+#' `mtime()` in every model generated from this environment, so the exact
+#' moving-time jump applies; one that does not is a plain assignment.  A
+#' switch rxode2 has no exact jump for (time in another shape than `t >= g`,
+#' a state-dependent switch time) keeps the smoothed step; rxode2 warns once.
+#'
+#' @param env symengine environment from `rxode2::rxS()`
+#' @return `NULL` invisibly; adds the lines to `env$..mtime`
+#' @noRd
+.rxTimeSwitchAssign <- function(env) {
+  .p <- grep("^(THETA|ETA)_[0-9]+_$", ls(env, all.names = TRUE), value = TRUE)
+  # looked up: an older rxode2 does not export them
+  getExportedValue("rxode2", ".rxTimeSwitchCheck")(env, .p)
+  .l <- getExportedValue("rxode2", ".rxTimeSwitchLines")(env, .p)
+  if (length(.l) > 0L) {
+    assign("..mtime", c(env$..mtime, .l), envir = env)
+  }
+  invisible(NULL)
+}
+
+#' Does the installed rxode2's `rxS()` take `timeSwitch=`?
+#'
+#' @return `TRUE` when it does
+#' @noRd
+.rxSHasTimeSwitch <- function() {
+  "timeSwitch" %in% names(formals(rxode2::rxS))
+}
+
+#' Does the installed rxode2's `rxS()` load `mtime()` declarations?
+#'
+#' @return `TRUE` when rxode2 has the moving-mtime() event sensitivities
+#' @noRd
+.rxSLoadsMtime <- function() {
+  exists(".rxEventSensMtime", envir = asNamespace("rxode2"), inherits = FALSE)
 }
 
 #' Does the installed rxode2's `rxS()` support `pkTime=`?
