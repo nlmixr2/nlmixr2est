@@ -266,7 +266,8 @@
   .thOrd <- .th[order(.th$ntheta), , drop = FALSE]
   .thFixed <- which(!is.na(.thOrd$fix) & .thOrd$fix) - 1L # 0-based fixed theta idx
   # a theta or eta also used elsewhere is not shifted (it is a regressor below)
-  .sharedMu <- .muRefSharedMu(ui)
+  # an injected (muExpand) pair adds its eta at every use of the theta: still exact
+  .sharedMu <- setdiff(.muRefSharedMu(ui), nlmixr2global$npMuExpandPairs$theta)
   .keep <- !is.na(.muThetaIdx) &
     !is.na(.muEtaIdx) &
     !(.muThetaIdx %in% .covGroupTheta) &

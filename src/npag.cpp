@@ -718,12 +718,6 @@ arma::mat npFinalizeFit(Environment e, arma::mat& support,
   int nsub = impNsub();
   int neta = impNeta();
   arma::rowvec meanEta = weights.t() * support;               // 1 x neta
-  // an eta whose theta cannot absorb its mean (the theta also moves another line)
-  // keeps its location: Omega is taken about zero and the etas are not recentered
-  for (size_t x = 0; x < keepMeanEtaIdx.size(); ++x) {
-    int j = keepMeanEtaIdx[x];
-    if (j >= 0 && j < neta) meanEta[j] = 0.0;
-  }
   // mu-expanded (injected) etas -> recover the parameter as a FIXED effect: fold
   // the injected eta's support-weighted mean into its paired theta, then collapse
   // that eta's random effect (zero its support column + per-subject eta, so it
@@ -736,6 +730,13 @@ arma::mat npFinalizeFit(Environment e, arma::mat& support,
     support.col(j).zeros();
     postEta.col(j).zeros();
     meanEta[j] = 0.0;
+  }
+  // an eta whose theta cannot absorb its mean (the theta also moves another line)
+  // keeps its location: Omega is taken about zero and the etas are not recentered.
+  // Runs after the injected-eta fold, which has already used its own mean.
+  for (size_t x = 0; x < keepMeanEtaIdx.size(); ++x) {
+    int j = keepMeanEtaIdx[x];
+    if (j >= 0 && j < neta) meanEta[j] = 0.0;
   }
   arma::mat Omega(neta, neta, arma::fill::zeros);
   for (int k = 0; k < (int)support.n_rows; ++k) {
