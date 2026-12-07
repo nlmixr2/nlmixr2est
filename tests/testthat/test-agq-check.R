@@ -28,6 +28,12 @@ test_that("foceiControl()/agqControl() validate agqCheck/agqCheckTol", {
   expect_error(agqControl(agqCheckTol = -1))
 })
 
+test_that(".agqCheckNeta() counts the etas of a matrix or per-level omega", {
+  expect_identical(.agqCheckNeta(list(omega = diag(2))), 2L)
+  expect_identical(.agqCheckNeta(list(omega = list(id = diag(2), occ = diag(1)))), 3L)
+  expect_identical(.agqCheckNeta(list(etaMat = matrix(0, 4, 5), omega = diag(2))), 5L)
+})
+
 test_that("no re-evaluation when the check is off, not agq, or the grid is too big", {
   local_mocked_bindings(.agqCheckObjf = function(fit, nAGQ) stop("re-evaluated"))
   .fit <- function(ctl, est = "agq", neta = 1L) {
@@ -39,6 +45,7 @@ test_that("no re-evaluation when the check is off, not agq, or the grid is too b
   expect_null(.agqCheck(.fit(list(nAGQ = 2L))))
   expect_null(.agqCheck(.fit(list(agqCheck = TRUE, nAGQ = 2L), est = "focei")))
   expect_null(.agqCheck(.fit(list(agqCheck = TRUE, nAGQ = 0L))))
+  expect_null(.agqCheck(.fit(list(agqCheck = TRUE, nAGQ = 2L, maxOuterIterations = 0L))))
   expect_warning(
     expect_null(.agqCheck(.fit(list(agqCheck = TRUE, nAGQ = 2L, agqRule = "hermite"), neta = 7L))),
     "too large"
