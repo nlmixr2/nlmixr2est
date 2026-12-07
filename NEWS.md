@@ -53,6 +53,12 @@
 
 ## New features
 
+- `foceiControl(etaPriorWeight=)` weights the random-effect prior of the
+  individual objective for `est = "posthoc"`: a scalar, or one value per eta,
+  giving the prior `eta' W Omega^-1 W eta` with `W = diag(sqrt(w))`.  Weights
+  below 1 loosen the prior and above 1 tighten it; the default `1` is
+  unchanged.  A fit with outer iterations refuses weights other than 1
+  (#1736).
 - With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles,
   nlmixr2/rxode2#1926), the FOCEi and nlm-family fit setups compile their
   prediction, inner and sensitivity models in the background, as many at once

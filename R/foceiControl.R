@@ -1110,6 +1110,15 @@
 #'   of its magnitude (at least 0.1 objective units).  Use `NA` or `Inf` to
 #'   disable.
 #'
+#' @param etaPriorWeight Weight on the random-effect prior of the
+#'   individual (inner) objective: a positive scalar, or one value per eta
+#'   (named by eta, or in omega diagonal order).  The prior becomes
+#'   `eta' W Omega^-1 W eta` with `W = diag(sqrt(etaPriorWeight))`: a scalar
+#'   multiplies the prior term, and the precision between two etas is scaled
+#'   by `sqrt(w_i * w_j)`.  Values below 1 loosen the prior and values above 1
+#'   tighten it; `1` (default) leaves the fit unchanged.  Only for fits without outer iterations (`est = "posthoc"`);
+#'   the reported objective is then not a marginal likelihood.
+#'
 #' @param stopFile Path of a file that, once created, stops the estimation
 #'   gracefully: the run ends at its current state (for FOCEi, the lowest
 #'   objective evaluated so far), removes the file, notes the stop in
@@ -1652,6 +1661,7 @@ foceiControl <- function(
   etaRestart = 4L, #
   finalEtaTol = 1, #
   aboveStartTol = 0.01, #
+  etaPriorWeight = 1, #
   stopFile = NULL, #
   maxTime = NULL, #
   shrinkEtaWarn = 30, #
@@ -2352,6 +2362,7 @@ foceiControl <- function(
   checkmate::assertNumeric(etaNudge2, len = 1, lower = 0, any.missing = FALSE, finite = TRUE)
   checkmate::assertIntegerish(etaRestart, len = 1, lower = 0, any.missing = FALSE)
   checkmate::assertNumber(finalEtaTol, lower = 0)
+  .assertEtaPriorWeight(etaPriorWeight)
   checkmate::assertNumber(aboveStartTol, lower = 0, na.ok = TRUE)
   checkmate::assertString(stopFile, min.chars = 1, null.ok = TRUE)
   checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
@@ -2601,6 +2612,7 @@ foceiControl <- function(
     etaNudge2 = as.double(etaNudge2),
     etaRestart = as.integer(etaRestart),
     finalEtaTol = as.double(finalEtaTol),
+    etaPriorWeight = etaPriorWeight,
     aboveStartTol = as.double(aboveStartTol),
     stopFile = stopFile,
     maxTime = maxTime,
