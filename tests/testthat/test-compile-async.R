@@ -6,10 +6,39 @@ test_that("compile-async helpers are no-ops without rxode2 support", {
   expect_identical(.nlmixr2estCompileAsyncJoin("x"), "x")
 })
 
+test_that("the fit's cores reach rxode2's scope, or are dropped for an older rxode2", {
+  .got <- "unset"
+  local_mocked_bindings(.nlmixr2estCompileAsyncFun = function(name) {
+    function(cores = NULL) {
+      .got <<- cores
+      "tok"
+    }
+  })
+  expect_identical(.nlmixr2estCompileAsyncBegin(2L), "tok")
+  expect_identical(.got, 2L)
+  local_mocked_bindings(.nlmixr2estCompileAsyncFun = function(name) function() "old")
+  expect_identical(.nlmixr2estCompileAsyncBegin(2L), "old")
+})
+
+test_that("the compile cores come from rxControl(compileCores=), else cores", {
+  .ui <- function(rxc) {
+    .u <- new.env(parent = emptyenv())
+    .u$control <- list(rxControl = rxc)
+    .u
+  }
+  local_mocked_bindings(
+    rxGetControl = function(ui, arg, default) ui$control[[arg]],
+    .package = "rxode2"
+  )
+  expect_identical(.nlmixr2estCompileCores(.ui(list(cores = 4L, compileCores = 1L))), 1L)
+  expect_identical(.nlmixr2estCompileCores(.ui(list(cores = 4L))), 4L)
+  expect_identical(.nlmixr2estCompileCores(.ui(NULL)), 0L)
+})
+
 test_that("an error inside the scope still closes it", {
   .ended <- 0L
   local_mocked_bindings(
-    .nlmixr2estCompileAsyncBegin = function() "tok",
+    .nlmixr2estCompileAsyncBegin = function(cores = NULL) "tok",
     .nlmixr2estCompileAsyncEnd = function(tok) {
       .ended <<- .ended + 1L
       stop("build failed too")

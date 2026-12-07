@@ -49,9 +49,11 @@
 
 - With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles,
   nlmixr2/rxode2#1926), the FOCEi and nlm-family fit setups compile their
-  prediction, inner and sensitivity models in the background, up to
-  `options(rxode2.compile.jobs=)` at once; a failed build errors as a synchronous
-  one does (#1618).
+  prediction, inner and sensitivity models in the background, as many at once
+  as rxode2 allows for the fit's `rxControl(compileCores=)` (by default its
+  `cores`; nlmixr2/rxode2#2089) or
+  `options(rxode2.compile.jobs=)`; a failed build errors as a synchronous one
+  does (#1618).
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a

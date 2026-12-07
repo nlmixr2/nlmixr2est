@@ -4786,7 +4786,10 @@ rxUiGet.foceiModel <- function(x, ...) {
   if (file.exists(.cacheFile)) {
     .ret <- readRDS(.cacheFile)
     # models rebuilt from text compile in the background (rxode2.compile.async)
-    .ret[] <- .nlmixr2estWithCompileAsync(lapply(.ret, .foceiModelCacheInflate))
+    .ret[] <- .nlmixr2estWithCompileAsync(
+      lapply(.ret, .foceiModelCacheInflate),
+      cores = .nlmixr2estCompileCores(x[[1]])
+    )
     # the build's carry-cap warnings, which a cached bundle skips
     for (.w in attr(.ret, "carryCapWarnings")) {
       warning(.w, call. = FALSE)
@@ -4806,7 +4809,8 @@ rxUiGet.foceiModel <- function(x, ...) {
       rxUiGet.focei(x, ...)
     } else {
       rxUiGet.foce(x, ...)
-    }
+    },
+    cores = .nlmixr2estCompileCores(.ui)
   )
   attr(.ret, "carryCapWarnings") <- nlmixr2global$carryCapWarnings
   .store <- .ret
