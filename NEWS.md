@@ -188,7 +188,9 @@
   the final estimates with `nAGQ` and `nAGQ + 2` nodes, without
   re-optimizing, and notes in `$runInfo` a change above `agqCheckTol`.  The
   comparison is kept as `fit$agqCheck` and the per-subject contributions as
-  `fit$agqCheckInd` (#1745).
+  `fit$agqCheckInd` (#1745).  With `agqRefine = TRUE`, a single-eta fit is
+  re-fit from its estimates with `nAGQ + 2` until the check passes or
+  `nAGQ` would exceed `agqRefineMax`.
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:

@@ -201,7 +201,9 @@ agqControl <- function(
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
   agqCenter = c("mode", "start", "prior"),
   agqCheck = FALSE,
-  agqCheckTol = 0.1
+  agqCheckTol = 0.1,
+  agqRefine = FALSE,
+  agqRefineMax = 9L
 ) {
   # interaction forces the calculation of the hessian, which is needed
   # for the adaptive Gaussian quadrature
@@ -217,7 +219,9 @@ agqControl <- function(
     agqGrid = agqGrid,
     agqCenter = agqCenter,
     agqCheck = agqCheck,
-    agqCheckTol = agqCheckTol
+    agqCheckTol = agqCheckTol,
+    agqRefine = agqRefine,
+    agqRefineMax = agqRefineMax
   )
   class(.control) <- "agqControl"
   .control
