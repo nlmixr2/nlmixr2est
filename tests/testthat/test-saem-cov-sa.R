@@ -355,25 +355,36 @@ nmTest({
       expect_true(all(seFim[.cmn] > 1e-3))
       expect_equal(unname(seFim[[.mod$phi0]]), unname(seLin[[.mod$phi0]]), tolerance = 1e-8)
 
-      # defect 2: every structural theta's SE is closer to its OWN linearized
-      # reference than to any other theta's -- catches a silent row permutation
-      # that #906 could not (add.sd is excluded: it is never part of the reordered
-      # phi block, so cross-checking it here is unrelated to ordering)
+      # defect 2: the reported row order matches the linearized reference better
+      # than any other assignment of names to rows -- catches a silent row
+      # permutation that #906 could not (add.sd is excluded: it is never part of
+      # the reordered phi block).  A per-name nearest-neighbor check is too
+      # strict: fim and linFim are different estimators, and two thetas can
+      # have SEs closer to each other than the estimators are.
       .thn <- c("tka", "tcl", "tv")
-      for (.nm in .thn) {
-        .own <- abs(seFim[[.nm]] - seLin[[.nm]])
-        .other <- min(abs(seFim[[.nm]] - seLin[setdiff(.thn, .nm)]))
-        expect_true(
-          .own < .other,
-          info = sprintf(
-            "%s (model with phi0=%s): own diff %.4g not < nearest other %.4g",
-            .nm,
-            .mod$phi0,
-            .own,
-            .other
-          )
+      .perms <- list(
+        c(1, 2, 3),
+        c(1, 3, 2),
+        c(2, 1, 3),
+        c(2, 3, 1),
+        c(3, 1, 2),
+        c(3, 2, 1)
+      )
+      .cost <- vapply(
+        .perms,
+        function(.p) sum(abs(log(seFim[.thn] / seLin[.thn[.p]]))),
+        numeric(1)
+      )
+      expect_equal(
+        which.min(.cost),
+        1L,
+        info = sprintf(
+          "model with phi0=%s: fim %s vs linFim %s",
+          .mod$phi0,
+          paste(signif(seFim[.thn], 3), collapse = "/"),
+          paste(signif(seLin[.thn], 3), collapse = "/")
         )
-      }
+      )
     }
   })
 
