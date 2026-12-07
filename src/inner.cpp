@@ -4686,7 +4686,7 @@ void innerCost(int *ind, int *n, double *x, double *f, double *g, int *ti, float
       // point) is a barrier above every finite value seen: n1qn1 backtracks.  A failed
       // start has no point to fall back to.
       if (fInd->innerFOk) {
-        *f = 1e30 + 2.0 * fabs(fInd->innerFMax);
+        *f = fmin(DBL_MAX, 1e30 + 2.0 * fabs(fInd->innerFMax));
         trialFailed = true;
       } else fInd->badSolve=1;
     } else if (R_FINITE(*f)) {
