@@ -1682,6 +1682,7 @@ struct focei_ind {
   int doEtaNudge;
   int badSolve=0;
   bool innerFOk=false;   // this n1qn1 run has evaluated a finite objective (innerCost)
+  double innerFMax=0.0;  // largest finite objective of this run; the trial barrier sits above it
   // Per-subject tolerance-loosening retry count in likInner0's inner-retry loop;
   // replaces the old shared atomic, which raced across threads. Capped at
   // op_focei.stickyRecalcN; past that, tolFactor stays loose and stickyTol latches.
@@ -4680,12 +4681,18 @@ void innerCost(int *ind, int *n, double *x, double *f, double *g, int *ti, float
     // Function
     // Make sure ID remains installed
     *f = likInner0(x, *id);
-    if (ISNAN(*f))  {
+    if (ISNAN(*f) || (fInd->innerFOk && !R_FINITE(*f)))  {
       // A failed solve at a line-search TRIAL (e.g. an explicit RK method on a stiff trial
-      // point) is a barrier: n1qn1 backtracks.  A failed start has no point to fall back to.
-      if (fInd->innerFOk) { *f = 1e30; trialFailed = true; }
-      else fInd->badSolve=1;
-    } else fInd->innerFOk = true;
+      // point) is a barrier above every finite value seen: n1qn1 backtracks.  A failed
+      // start has no point to fall back to.
+      if (fInd->innerFOk) {
+        *f = 1e30 + 2.0 * fabs(fInd->innerFMax);
+        trialFailed = true;
+      } else fInd->badSolve=1;
+    } else if (R_FINITE(*f)) {
+      if (!fInd->innerFOk || *f > fInd->innerFMax) fInd->innerFMax = *f;
+      fInd->innerFOk = true;
+    }
     fInd->nInnerF++;
     // if (op_focei.printInner != 0 && fInd->nInnerF % op_focei.printInner == 0){
     // RSprintf("%03d: ", *id);
