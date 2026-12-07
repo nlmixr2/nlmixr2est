@@ -46,6 +46,26 @@ nmTest({
     expect_false(isTRUE(all.equal(as.numeric(f$theta[["tke"]]), log(0.30)))) # moved
   })
 
+  test_that("est='npag' mu-expansion folds the mean of a theta used twice", {
+    # tke is used twice; expansion adds eta.tke at both uses, so the fold stays exact
+    .mod2 <- function() {
+      ini({ tka <- log(1.5); tv <- log(32); tke <- log(0.30)
+        eta.ka ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+      model({ ka <- exp(tka + eta.ka); v <- exp(tv + eta.v); ke <- exp(tke); ke2 <- exp(tke) / 2
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - (ke + ke2) / 1.5 * center
+        cp <- center / v; cp ~ add(add.sd) })
+    }
+    f <- nlmixr2(.mod2, nlmixr2data::theo_sd, est = "npag", control = .ctl(TRUE))
+    expect_length(f$control$npKeepMeanEtaIdx, 0L)
+    expect_false(2L %in% f$control$npRegressIdx) # tke (0-based 2) is not a regressor
+    expect_true(
+      exp(as.numeric(f$theta[["tke"]])) > 0.05 &&
+        exp(as.numeric(f$theta[["tke"]])) < 0.15
+    )
+    expect_lt(f$omega["eta.tke", "eta.tke"], 1e-4)
+  })
+
   # fixture 2: a non-mu-referenced eta (enters non-additively, so rxode2 does not
   # pair it with a theta) needs NO mu-expansion -- the npag box covers every eta, so
   # it is already a grid dimension estimated as a pure random effect (population mean
