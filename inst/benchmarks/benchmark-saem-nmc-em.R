@@ -93,7 +93,7 @@ dir.create(.outDir, showWarnings = FALSE, recursive = TRUE)
 
 if (identical(.mode, "run")) {
   pkgload::load_all(quiet = TRUE, helpers = FALSE)
-  .design <- .args[3]
+  .design <- match.arg(.args[3], c("rich", "sparse"))
   .reps <- eval(parse(text = .args[4]))
   if (length(.args) >= 5) {
     rxode2::setRxThreads(as.integer(.args[5]))
