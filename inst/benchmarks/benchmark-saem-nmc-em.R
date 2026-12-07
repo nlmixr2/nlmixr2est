@@ -134,6 +134,8 @@ if (identical(.mode, "run")) {
       utils::read.csv
     )
   )
+  # a replicate fitted by two overlapping runs counts once (the last)
+  .d <- .d[!duplicated(.d[, c("design", "arm", "rep", "par")], fromLast = TRUE), ]
   .d$truth <- .truth[.d$par]
   .d$relErr <- (.d$est - .d$truth) / .d$truth
   .acc <- stats::aggregate(relErr ~ design + arm + par, .d, function(x) {
