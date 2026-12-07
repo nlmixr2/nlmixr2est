@@ -1144,6 +1144,12 @@
 #'   within this tolerance of a finite `lower`/`upper` bound, relative to the
 #'   bound range (or, for a one-sided bound, to the larger of the bound's size
 #'   and the initial estimate's distance from it).  Use `NA` or `0` to disable.
+#'
+#' @param zeroGradWarn When `TRUE` (default), warn (in `$runInfo`) when an
+#'   estimated theta's last recorded outer gradient is exactly zero.  Only
+#'   gradient-based outer optimizers record a gradient; FOCEi's
+#'   finite-difference gradient resets a zero instead of ending on it.
+#'
 #' @param ebeCheck When `TRUE`, each subject's final EBE is probed at
 #'   `+/- ebeCheckStep` Omega standard deviations along every eta, and
 #'   `$runInfo` notes subjects where a probe lowers the individual objective
@@ -1703,6 +1709,7 @@ foceiControl <- function(
   boundedTransform = TRUE,
   omegaCollapseWarn = 1e-3,
   thetaBoundWarn = 1e-4,
+  zeroGradWarn = TRUE,
   sigmaSkip = TRUE,
   muRefExt = TRUE,
   atolCheck = TRUE
@@ -2361,6 +2368,7 @@ foceiControl <- function(
   checkmate::assertNumber(omegaCollapseWarn, lower = 0, upper = 1, na.ok = TRUE)
   checkmate::assertFlag(collapseProbe)
   .thetaBoundWarnCheck(thetaBoundWarn)
+  checkmate::assertFlag(zeroGradWarn)
   checkmate::assertFlag(ebeCheck)
   checkmate::assertNumber(ebeCheckStep, lower = .Machine$double.xmin, finite = TRUE)
   checkmate::assertNumber(ebeCheckTol, lower = 0, finite = TRUE)
@@ -2610,6 +2618,7 @@ foceiControl <- function(
     omegaCollapseWarn = as.double(omegaCollapseWarn),
     collapseProbe = collapseProbe,
     thetaBoundWarn = as.double(thetaBoundWarn),
+    zeroGradWarn = zeroGradWarn,
     ebeCheck = ebeCheck,
     ebeCheckStep = as.double(ebeCheckStep),
     ebeCheckTol = as.double(ebeCheckTol),
