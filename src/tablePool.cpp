@@ -16,16 +16,13 @@
 // builds ONE pool with rxSolve(.setupOnly = 1L) for the larger model and both
 // are registered as slots; each solve then writes only the columns asked for.
 //
-// The read loop follows rxode2_df's: every record calls calc_lhs (a dose first
-// advances tlast, so tad/dosenum match), and only observation records (evid 0
+// The read loop follows rxode2_df's: every record calls calc_lhs (lhsWalkRecord()
+// first replays its dose, so tad/dosenum match), and only observation records (evid 0
 // and 2) are output.
 
 static rxSolveF rxTableInner;
 static rxSolveF rxTablePred;
 static long _tablePoolSolveN = 0;
-
-typedef void (*tablePoolTlast_t)(double *time, rx_solving_options_ind *ind);
-static tablePoolTlast_t tablePoolTlast = NULL;
 
 static rxSolveF *tablePoolFns(int slot) {
   if (slot == odeSlotInner) return &rxTableInner;
@@ -60,9 +57,6 @@ RObject tablePoolDeclare_(RObject inner, RObject predOnly) {
 // it can be solved and read in this pool.
 //[[Rcpp::export]]
 LogicalVector tablePoolRegister_(RObject inner, RObject predOnly) {
-  if (tablePoolTlast == NULL) {
-    tablePoolTlast = (tablePoolTlast_t) R_GetCCallable("rxode2", "handleTlast");
-  }
   rx_solve *rx = getRxSolve_();
   LogicalVector ret = LogicalVector::create(_["inner"] = false, _["predOnly"] = false);
   if (rx == NULL) return ret;
@@ -161,6 +155,7 @@ static int tablePoolWalkInd(TablePoolOut &o, rxSolveF *fns, rx_solving_options *
                             rx_solving_options_ind *ind, int i, int r, int rEnd,
                             double *lhs, bool bad) {
   int nAll = getIndNallTimes(ind);
+  LhsWalk lhsWalk;
   for (int j = 0; j < nAll; ++j) {
     setIndIdx(ind, j);
     int kk = getIndIx(ind, j);
@@ -168,11 +163,10 @@ static int tablePoolWalkInd(TablePoolOut &o, rxSolveF *fns, rx_solving_options *
     if (ev == 9) continue;
     double curT = getTime(kk, ind);
     bool out = tablePoolOutRow(ev);
-    if (!out && (ev >= 100 || ev == 3)) tablePoolTlast(&curT, ind);
     if (out && r >= rEnd) return -1;
     double *solve = NULL;
     if (!bad) {
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       solve = getOpIndSolve(op, ind, j);
       odeLhs(*fns, i, curT, solve, lhs);
     }
@@ -425,6 +419,19 @@ bool tablePoolHasRxWalk_() {
     nmDfKeepCols != NULL && nmDfLevels != NULL && nmSetIndNewind != NULL;
 }
 
+static void tablePoolCheckArgs(int slot, int nsub, NumericMatrix &parMat, IntegerVector &parIdx,
+                               IntegerVector &lhsIdx, IntegerVector &sensIdx,
+                               IntegerVector &stateIdx, bool rxWalk) {
+  if (parMat.nrow() != 1 && parMat.nrow() != nsub) {
+    stop("table pool parameters have %d rows for %d subjects", parMat.nrow(), nsub);
+  }
+  if (parMat.ncol() != parIdx.size()) stop("table pool parameter names do not match");
+  tablePoolCheckIdx(stateIdx, odeSwapNeq(slot), "state");
+  tablePoolCheckIdx(lhsIdx, odeSwapNlhs(slot), "lhs");
+  tablePoolCheckIdx(sensIdx, odeSwapNlhs(slot), "lhs");
+  if (rxWalk && !tablePoolHasRxWalk_()) stop("this rxode2 has no output-record walk");
+}
+
 // Solve every subject as table model `which` (0 inner, 1 predOnly) and read
 // the requested columns.
 //
@@ -489,9 +496,8 @@ List tablePoolSolve_(int which, NumericMatrix parMat, IntegerVector parIdx,
   // each solve is judged on its own failures, as each rxSolve() is
   resetOpBadSolve(op);
   int nsub = (int)getRxNsub(rx);
-  tablePoolCheckArgs(slot, nsub, parMat, parIdx, lhsIdx, sensIdx, stateIdx);
   bool rxWalk = doDose != NA_INTEGER;
-  if (rxWalk && !tablePoolHasRxWalk_()) stop("this rxode2 has no output-record walk");
+  tablePoolCheckArgs(slot, nsub, parMat, parIdx, lhsIdx, sensIdx, stateIdx, rxWalk);
   std::vector<int> start = rxWalk ? std::vector<int>((size_t)nsub + 1, 0) : tablePoolRowStarts(rx, nsub);
   int nr = start[(size_t)nsub];
   IntegerVector id(nr), rec(nr), evid(nr);
