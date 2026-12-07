@@ -115,6 +115,7 @@ if (identical(.mode, "run")) {
     for (.arm in names(.arms)) {
       .r <- .fitArm(.dat, .arm, .rep)
       .r$design <- .design
+      .r$threads <- rxode2::getRxThreads()
       utils::write.table(
         .r,
         .csv,
@@ -139,6 +140,13 @@ if (identical(.mode, "run")) {
   }
   # a replicate fitted by two overlapping runs counts once (the last)
   .d <- .d[!duplicated(.d[, c("design", "arm", "rep", "par")], fromLast = TRUE), ]
+  # compare the arms on the same data sets: drop replicates some arm did not finish
+  .done <- stats::aggregate(arm ~ design + rep, unique(.d[, c("design", "arm", "rep")]), length)
+  .done <- .done[.done$arm == length(.arms), c("design", "rep")]
+  .d <- merge(.d, .done)
+  if (length(unique(.d$threads)) > 1L) {
+    stop("the csv files mix thread counts; report each separately", call. = FALSE)
+  }
   .d$truth <- .truth[.d$par]
   .d$relErr <- (.d$est - .d$truth) / .d$truth
   .acc <- stats::aggregate(relErr ~ design + arm + par, .d, function(x) {
