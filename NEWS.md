@@ -273,6 +273,10 @@
 - `nlmixr2ModelAverageSim()` simulates a new scenario from a model average:
   each subject's model is drawn with its weight and returned in the `model`
   column, with that model's `pred`, `ipred` and `sim` (#1735).
+- A power-law covariate written outside `exp()`, as in
+  `exp(tcl + eta.cl) * (WT/70)^clWt`, is now fit by every mu-referenced
+  method as the equivalent `exp(tcl + eta.cl + clWt*log(WT/70))`, so `clWt`
+  is mu-referenced; the fit still reports the model as written (#1724).
 - The FOCEi and nlm-family fit setups compile their prediction, inner and
   sensitivity models in the background and join them before the fit; the fit
   is unchanged.  This is on by default with an rxode2 whose background
