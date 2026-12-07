@@ -40,8 +40,9 @@ nmObjHandleControlObject.posthocControl <- function(control, env) assign("postho
 #'
 #' Posthoc re-evaluates a fit at fixed estimates, so a fit's own control
 #' (`fit$control`) must keep its method settings, `interaction` included.
+#' `stieltjesControl` carries fields `foceiControl()` does not take.
 #' @noRd
-.posthocControlConvertible <- c("foceiControl", "foceControl", "focepControl", "laplaceControl", "agqControl")
+.posthocControlConvertible <- setdiff(.foceiFamilyControlConvertible, "stieltjesControl")
 
 #' @rdname getValidNlmixrControl
 #' @export
@@ -67,7 +68,7 @@ nlmixr2Est.posthoc <- function(env, ...) {
   .control <- env$control
   env$posthocControl <- .control
   .foceiFamilyControl(env, ..., type = "posthocControl")
-  .foceiFamilyControlToFoceiControl(env, "posthocControl", set = list(maxOuterIterations = 0L))
+  .foceiFamilyControlToFoceiControl(env, "posthocControl", set = list(maxOuterIterations = 0L, muModel = "none"))
   on.exit({
     if (exists("control", envir = .ui)) {
       rm("control", envir = .ui)

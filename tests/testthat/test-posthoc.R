@@ -148,6 +148,10 @@ test_that("posthoc keeps a focei-family control instead of resetting it (#1729)"
   # the mu-referenced regression would move the thetas posthoc evaluates at
   .ctl <- suppressMessages(getValidNlmixrControl(foceiControl(muModel = "lin"), "posthoc"))
   expect_identical(.ctl$muModel, "none")
+  .ctl <- suppressMessages(getValidNlmixrControl(mfoceiControl(sigdig = 5), "posthoc"))
+  expect_s3_class(.ctl, "posthocControl", exact = TRUE)
+  expect_equal(.ctl$sigdig, 5)
+  expect_identical(.ctl$muModel, "none")
   .ctl <- suppressMessages(getValidNlmixrControl(agqControl(nAGQ = 3), "posthoc"))
   expect_equal(.ctl$nAGQ, 3)
   .ctl <- suppressMessages(getValidNlmixrControl(laplaceControl(), "posthoc"))
