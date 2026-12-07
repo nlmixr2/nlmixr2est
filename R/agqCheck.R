@@ -200,7 +200,7 @@
   if (!is.list(.ctl) || !isTRUE(.ctl$agqRefine) || !identical(.env$est, "agq")) {
     return(fit)
   }
-  .neta <- tryCatch(ncol(fit$omega), error = function(e) NULL)
+  .neta <- .agqCheckNeta(fit)
   .next <- .agqRefineNext(.ctl, get0("agqCheck", envir = .env, inherits = FALSE), .neta)
   if (!is.null(.next$msg)) {
     .nlmixr2EstSetRunInfo(fit, c(fit$runInfo, .next$msg))
@@ -213,7 +213,14 @@
   .ctl$etaMat <- .fitEtaMat(fit)
   .minfo(sprintf("agqRefine: re-fitting with nAGQ=%d", .next$nAGQ))
   .fit2 <- tryCatch(
-    nlmixr2(fit, nlme::getData(fit), "agq", control = .ctl, table = NULL),
+    nlmixr2(
+      fit,
+      nlme::getData(fit),
+      "agq",
+      control = .ctl,
+      table = NULL,
+      likPenalty = .likPenaltyRefitSpecs(fit)
+    ),
     error = function(e) NULL
   )
   if (!inherits(.fit2, "nlmixr2FitCore")) {
