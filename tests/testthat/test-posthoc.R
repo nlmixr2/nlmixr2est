@@ -112,6 +112,16 @@ nmTest({
     expect_identical(rownames(phi$objDf)[1], "FOCEi")
     expect_equal(phi$objf, focei0$objf, tolerance = 1e-4)
 
+    # the output pass that finalizes saem forces interaction = 0 but still adds FOCEi
+    .saem <- .nlmixr(
+      ui,
+      nlmixr2data::theo_sd,
+      "saem",
+      control = saemControl(print = 0, nBurn = 10, nEm = 10),
+      table = tableControl(cwres = TRUE)
+    )
+    expect_true(is.finite(.saem$objDf["FOCEi", "OBJF"]))
+
     # fo reports its FOCE posthoc row; its FO objective is a separate row
     fo0 <- .q(ui, "fo", .zero)
     expect_equal(fo0$objDf["FOCE", "OBJF"], foce0$objf, tolerance = 1e-4)
