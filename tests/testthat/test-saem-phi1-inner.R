@@ -143,13 +143,31 @@ nmTest({
         cp ~ add(add.sd) + dt(nu)
       })
     }
-    .ui <- rxode2::rxUiDecompress(rxode2::rxode2(mT))
-    .res <- .ui$saemPhi1Inner
-    expect_false(is.null(.res))
-    .mv <- paste(rxode2::rxModelVars(.res$inner)$model, collapse = "\n")
-    # the true t log-density is written in closed form (log1p of the scaled
-    # squared residual, with nu in it); older builds called llikT()
-    expect_true(grepl("llikT|log1p", .mv))
+    mC <- mT |> model(cp ~ add(add.sd) + cauchy())
+    .ev <- rxode2::et(amt = 320, time = 0) |> rxode2::et(seq(0.5, 24, by = 4))
+    .ev$DV <- 5
+    .pars <- c(
+      "THETA[1]" = 0.45,
+      "THETA[2]" = 1,
+      "THETA[3]" = 3.45,
+      "THETA[4]" = 0.7,
+      "ETA[1]" = 0.1,
+      "ETA[2]" = -0.05,
+      "ETA[3]" = 0.02
+    )
+    # rx_pred_ must evaluate to the true log-density (closed form or llik*()),
+    # not the Gaussian approximation
+    .checkLlik <- function(mod, pars, ldens) {
+      .ui <- rxode2::rxUiDecompress(rxode2::rxode2(mod))
+      .res <- .ui$saemPhi1Inner
+      expect_false(is.null(.res))
+      .s <- suppressWarnings(rxode2::rxSolve(.res$inner, pars, .ev, returnType = "data.frame"))
+      .z <- (5 - .s$rx_pred_f_) / 0.7
+      expect_true(all(abs(.z) > 0.1))
+      expect_equal(.s$rx_pred_, ldens(.z) - log(0.7), tolerance = 1e-8)
+    }
+    .checkLlik(mT, c(.pars, "THETA[5]" = 3), function(z) stats::dt(z, df = 3, log = TRUE))
+    .checkLlik(mC, .pars, function(z) stats::dcauchy(z, log = TRUE))
   })
 
   test_that("saemPhi1TargetMap resolves THETA[k]/ETA[k] -> phi column (#Phase4)", {
