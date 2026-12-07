@@ -58,7 +58,8 @@
   covariate (`cl <- exp(tcl + wtcl * log(WT / 70) + eta.cl)`) in closed form:
   its row is the eta's times the subject's value of the covariate term
   (`log(WT / 70)`), so it no longer needs a sensitivity direction (adjoint: no
-  sweep).  Time-varying covariates keep their direction.
+  sweep).  Time-varying covariates keep their direction.  The analytic outer
+  Hessian is not offered for such a fit.
 - With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles,
   nlmixr2/rxode2#1926), the FOCEi and nlm-family fit setups compile their
   prediction, inner and sensitivity models in the background, as many at once
