@@ -21,6 +21,18 @@ test_that(".condDistSaemDraws subtracts the prior mean, masks and maps etas", {
   expect_null(.condDistSaemDraws(.saem, .phiM, 2:3, 3L, "eta.a"))
 })
 
+test_that(".condDistSaemNEm counts the nEm iterations that ran", {
+  .phiM <- array(0, c(2, 3, 70, 2))
+  expect_equal(.condDistSaemNEm(.phiM, 50L, 50L), 20L)
+  # nBurn = "auto": the burn-in used, not the configured nBurnMax
+  expect_equal(.condDistSaemNEm(.phiM, 30L, 500L), 40L)
+  expect_equal(.condDistSaemNEm(.phiM, NULL, 50L), 20L)
+  # stopped during burn-in, or no chains
+  expect_equal(.condDistSaemNEm(.phiM, 100L, 100L), 0L)
+  expect_equal(.condDistSaemNEm(NULL, 50L, 50L), 0L)
+  expect_equal(.condDistSaemNEm(.phiM, NULL, NULL), 0L)
+})
+
 test_that("addCondDist(method = 'saem') refuses chains with temporary etas", {
   .env <- new.env()
   .env$saemPseudoEtas <- "rx.eta.sd"
@@ -74,6 +86,23 @@ test_that("addCondDist(method = 'saem') agrees with importance sampling", {
   expect_equal(attr(.held, "method"), "mcmc")
   expect_equal(addCondDist(fit, nsamp = 900)$condDist, .held)
   expect_equal(fit$theta, .theta)
+  expect_equal(attr(fit$saem, "saem.cfg")$nPhase1, 50L)
+
+  # an early stop after 160 of nEm = 200 iterations (#1755): the window is the
+  # last half of the 160 that ran, never burn-in
+  .phiM <- fit$phiM
+  .env <- fit$env
+  .env$phiM <- .phiM[,, seq_len(50 + 160), , drop = FALSE]
+  expect_equal(attr(addCondDist(fit)$condDist, "method"), "mcmc")
+  .early <- addCondDist(fit, nsamp = 150, keepSamples = TRUE)$condDist
+  expect_equal(attr(.early, "method"), "saem")
+  expect_equal(
+    attr(.early, "samples"),
+    .condDistSaemDraws(fit$saem, .env$phiM, 161:210, fit$ui$saemOmegaTrans, names(fit$eta)[-1]),
+    ignore_attr = TRUE
+  )
+  .env$phiM <- .phiM
+
   .imp <- addCondDist(fit, method = "imp")$condDist
   .agree(.chain, .held)
   .agree(.held, .imp)
