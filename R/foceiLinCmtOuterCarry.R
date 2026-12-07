@@ -32,6 +32,15 @@
   if (!any(.tvSlot)) {
     return(NULL)
   }
+  # without the inner carry (linCmtSensCarry="none") the inner eta sensitivity is not
+  # the carried one, so the carried outer gradient misses the evaluated objective
+  .etaIn <- function(k) any(grepl("^ETA_[0-9]+_$", .rxFoceiCarryFreeSyms(.a[[k]])))
+  if (
+    rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L) == 0L &&
+      any(vapply((9:15)[.tvSlot], .etaIn, logical(1)))
+  ) {
+    return("an eta on a time-varying linCmt() parameter without the carry")
+  }
   if (any(grepl("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = s, all.names = TRUE)))) {
     return("a modeled dose with a time-varying linCmt() parameter")
   }
