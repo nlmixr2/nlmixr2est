@@ -479,7 +479,8 @@
 #' @param burnRtol Relative ODE tolerance of the burn-in (`nBurn`) solves;
 #'   the absolute tolerance is loosened by the same factor.  The EM phase,
 #'   the covariance and everything after run at the `rxControl()` tolerance.
-#'   `NA` (default) uses `10^(-sigdig - 1)`, or `1e-4` when `sigdig` is unset.
+#'   `NA` (default) uses `10^(-max(sigdig, 2) - 1)`, so never looser than
+#'   `1e-3`, or `1e-4` when `sigdig` is unset.
 #'   `NULL` or a value at or below the `rxControl()` `rtol` keeps the burn-in
 #'   at the full tolerance.
 #'
@@ -814,8 +815,9 @@ saemControl <- function(
   }
   checkmate::assertNumeric(ebeTol, any.missing = FALSE, len = 1, lower = .Machine$double.eps, finite = TRUE)
   if (length(burnRtol) == 1L && is.na(burnRtol)) {
-    # one digit past what the estimates need; 1e-4 at the default sigdig = 3
-    burnRtol <- if (!is.null(sigdig) && !is.na(sigdig)) 10^(-sigdig - 1) else 1e-4
+    # one digit past what the estimates need (1e-4 at the default sigdig = 3);
+    # at least 2 digits so a small sigdig cannot derail the burn-in trajectories
+    burnRtol <- if (!is.null(sigdig) && !is.na(sigdig)) 10^(-max(sigdig, 2) - 1) else 1e-4
   }
   checkmate::assertNumber(burnRtol, lower = .Machine$double.eps, upper = 0.1, null.ok = TRUE)
 
