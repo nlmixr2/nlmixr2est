@@ -454,6 +454,19 @@ nmTest({
     ## so is one that moves only one arm
     expect_equal(.ue(c(10, 11, 10)), 1L)
 
+    ## opposite effects on two observations do not cancel: 10 + eta and 10 - eta
+    .env <- new.env(parent = emptyenv())
+    .env$nid <- 1L
+    .env$neta <- 1L
+    .env$simId <- rep(1:3, each = 2L)
+    .env$id <- rep(1L, 6L)
+    .env$w <- rep(1L, 6L)
+    .env$pm <- rep(c(-1L, 0L, 1L), each = 2L)
+    .env$obs <- rep(1:2, 3L)
+    .env$val <- c(9, 11, 10, 10, 11, 9)
+    .env$tol <- 1e-7
+    expect_equal(.Call("_nlmixr2est_uninformativeEta", .env)[1, 1], 1L)
+
     ## poor initial estimates can underflow every prediction; the statistic then vanishes for a
     ## reason that has nothing to do with the eta, so it must not be frozen
     expect_equal(.ue(c(4e-11, 4e-11, 2e-11)), 1L)

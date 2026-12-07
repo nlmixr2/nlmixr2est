@@ -296,19 +296,12 @@ attr(rxUiGet.transUE, "rstudio") <- c(eta.ka = "tka")
       for (.k in seq_len(.nMix)) {
         data$mymixest <- .k
         .val <- do.call(rxode2::rxSolve, c(list(modelPruned, pRenamed, data), .rxControl))
-        .val <- as.data.frame(.val)
-        .val$id <- as.integer(.val$id)
-        .ind <- .pars$param[, c("id", "sim.id", "rxW", "rxPmz")]
-        .val <- merge(.val[, c("id", "sim.id", "rx_pred_")], .ind)
-        .m <- .uninformativeEtasMask(.val, .pars, tol)
+        .m <- .uninformativeEtasMask(.uninformativeEtasVal(.val, .pars), .pars, tol)
         .mat <- if (is.null(.mat)) .m else pmax(.mat, .m)
       }
     } else {
       .val <- do.call(rxode2::rxSolve, c(list(model, .pars$param, data), .rxControl))
-      .val$id <- as.integer(.val$id)
-      .ind <- .pars$param[, c("id", "sim.id", "rxW", "rxPmz")]
-      .val <- merge(.val[, c("id", "sim.id", "rx_pred_")], .ind)
-      .mat <- .uninformativeEtasMask(.val, .pars, tol)
+      .mat <- .uninformativeEtasMask(.uninformativeEtasVal(.val, .pars), .pars, tol)
     }
     dimnames(.mat) <- list(NULL, names(.pars$trans))
     .minfo("done")
@@ -316,10 +309,24 @@ attr(rxUiGet.transUE, "rstudio") <- c(eta.ka = "tka")
   }
 }
 
+#' Attach the probe layout to a probe solve
+#'
+#' @param val probe solve
+#' @param pars `.uninformativeEtasExpand()` result
+#' @return `val` with `rxObs`, each subject's observation number, which
+#'   pairs the eta-, eta0 and eta+ predictions of one observation
+#' @noRd
+.uninformativeEtasVal <- function(val, pars) {
+  val <- as.data.frame(val)
+  val$id <- as.integer(val$id)
+  val$rxObs <- stats::ave(seq_along(val$id), val$sim.id, val$id, FUN = seq_along)
+  merge(val[, c("id", "sim.id", "rxObs", "rx_pred_")], pars$param[, c("id", "sim.id", "rxW", "rxPmz")])
+}
+
 #' Per-subject uninformative-eta mask from one probe solve
 #'
 #' @param val probe solve merged with the probe layout (`id`, `sim.id`,
-#'   `rx_pred_`, `rxW`, `rxPmz`)
+#'   `rxObs`, `rx_pred_`, `rxW`, `rxPmz`)
 #' @param pars `.uninformativeEtasExpand()` result
 #' @param tol tolerance of the informativeness statistic
 #' @return subject by eta matrix, 1 when the eta is informative
@@ -333,6 +340,7 @@ attr(rxUiGet.transUE, "rstudio") <- c(eta.ka = "tka")
   .env$val <- val[["rx_pred_"]]
   .env$w <- val[["rxW"]]
   .env$pm <- val[["rxPmz"]]
+  .env$obs <- val[["rxObs"]]
   .env$tol <- tol
   .Call(`_nlmixr2est_uninformativeEta`, .env)
 }

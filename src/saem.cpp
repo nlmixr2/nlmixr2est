@@ -1274,32 +1274,35 @@ public:
     return ueDelta.n_elem == ueRevisitCols.n_elem;
   }
 
-  // Read one solved perturbation level back into the accumulators: chain `c` of the
-  // solve carries level `l` of column `jj`.
+  // Read one solved perturbation level back: chain `c` of the solve carries level `l`
+  // of column `jj`.  Predictions land in `lv` at the subject's chain-0 position, so
+  // the three levels of one observation share a row.
   void ueProbeAccum(const vec &g, unsigned int jj, int c, int l,
-                    cube &ret, mat &scl, umat &bad) {
+                    mat &lv, mat &scl, umat &bad) {
     for (int i = 0; i < N; ++i) {
       unsigned int row = (unsigned int)(c * N + i);
       unsigned int st = ix_idM(row, 0), en = ix_idM(row, 1);
+      unsigned int st0 = ix_idM(i, 0), en0 = ix_idM(i, 1);
       // en < st is how a subject with no observations arrives (end = start - 1,
       // which wraps); either way there is nothing to read and nothing to judge
-      if (en < st || en >= g.n_elem) { bad(i, jj) = 1; continue; }
+      if (en < st || en >= g.n_elem || en0 < st0 || en0 >= lv.n_rows ||
+          en - st != en0 - st0) { bad(i, jj) = 1; continue; }
       for (unsigned int idx = st; idx <= en; ++idx) {
         double p = g(idx);
         // user_fn substitutes 1e99 for a NaN prediction, so a failed solve
         // arrives finite and huge rather than as NaN -- catch the sentinel.
         if (!R_finite(p) || std::abs(p) >= 1.0e99) { bad(i, jj) = 1; continue; }
-        ret(i, jj, l) += p;
+        lv(st0 + (idx - st), l) = p;
         double a = std::abs(p);
         if (a > scl(i, jj)) scl(i, jj) = a;
       }
     }
   }
 
-  // Accumulate the summed predictions per perturbation level for one eta column, spreading the three
-  // perturbation levels across the MCMC chains so each solve carries up to three of them.
+  // The informativeness statistic for one eta column, spreading the three perturbation
+  // levels across the MCMC chains so each solve carries up to three of them.
   void ueProbeCol(unsigned int jj, unsigned int col, const mat &phiBase,
-                  cube &ret, mat &scl, umat &bad) {
+                  mat &ret, mat &scl, umat &bad) {
     // The probe half-width comes from the INITIAL Omega, exactly as the first test's
     // does, so the two evaluations differ only in theta -- which is the whole point.
     // Reading the CURRENT Omega instead would make the revisit fight itself: a frozen
@@ -1309,6 +1312,13 @@ public:
     if (!R_finite(delta) || delta <= 0) return;
     const int nLev = std::min(nmc, 3);      // perturbation levels carried per solve
     const double lev[3] = {-1.0, 0.0, 1.0};
+    unsigned int len0 = 0;                  // chain-0 prediction length
+    for (int i = 0; i < N; ++i) {
+      if (ix_idM(i, 1) >= ix_idM(i, 0) && ix_idM(i, 1) < (uword)ntotal) {
+        len0 = std::max(len0, (unsigned int)ix_idM(i, 1) + 1);
+      }
+    }
+    mat lv(len0, 3, fill::zeros);           // predictions at eta-, eta0, eta+
     for (int l0 = 0; l0 < 3; l0 += nLev) {
       mat phiProbe(N * nmc, nphi);
       for (int c = 0; c < nmc; ++c) {
@@ -1318,17 +1328,26 @@ public:
       }
       vec g = user_fn(phiProbe, evt, optM).col(0);
       for (int c = 0; c < nLev && l0 + c < 3; ++c) {
-        ueProbeAccum(g, jj, c, l0 + c, ret, scl, bad);
+        ueProbeAccum(g, jj, c, l0 + c, lv, scl, bad);
       }
+    }
+    // per observation, so opposite-signed effects cannot cancel across observations
+    for (int i = 0; i < N; ++i) {
+      if (bad(i, jj)) continue;
+      double st = 0.0;
+      for (unsigned int o = ix_idM(i, 0); o <= ix_idM(i, 1); ++o) {
+        st += ueInformStat(lv(o, 0), lv(o, 1), lv(o, 2));
+      }
+      ret(i, jj) = st;
     }
   }
 
   // Same verdict as _nlmixr2est_uninformativeEta: only take "uninformative" when the
   // predictions it is built from are real.
   void ueApplyMask(unsigned int jj, unsigned int col,
-                   const cube &ret, const mat &scl, const umat &bad) {
+                   const mat &ret, const mat &scl, const umat &bad) {
     for (int i = 0; i < N; ++i) {
-      double st = ueInformStat(ret(i, jj, 0), ret(i, jj, 1), ret(i, jj, 2));
+      double st = ret(i, jj);
       bool havePred = !bad(i, jj) && R_finite(st) &&
         R_finite(scl(i, jj)) && scl(i, jj) > ueTol;
       double m = ((std::abs(st) > ueTol) || !havePred) ? 1.0 : 0.0;
@@ -1351,7 +1370,7 @@ public:
     phiBase.cols(i1) = mprior_phi1;
     if (nphi0 > 0) phiBase.cols(i0) = mprior_phi0;
 
-    cube ret(N, nc, 3, fill::zeros);        // summed predictions at eta-, eta0, eta+
+    mat ret(N, nc, fill::zeros);            // the informativeness statistic
     mat scl(N, nc, fill::zeros);            // largest |pred| it is built from
     umat bad(N, nc, fill::zeros);           // a solve that failed anywhere in the cell
 

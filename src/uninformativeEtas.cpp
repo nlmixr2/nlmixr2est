@@ -16,9 +16,25 @@ extern "C" SEXP _nlmixr2est_uninformativeEta(SEXP rhoS) {
   IntegerVector pm = as<IntegerVector>(rho["pm"]);
   IntegerVector w = as<IntegerVector>(rho["w"]);
   NumericVector val = as<NumericVector>(rho["val"]);
-  // summed predictions at eta- (0), eta0 (1) and eta+ (2)
-  NumericMatrix sum[3] = {NumericMatrix(nid, neta), NumericMatrix(nid, neta),
-                          NumericMatrix(nid, neta)};
+  int n = val.size();
+  // each subject's observation number, pairing the eta-, eta0 and eta+ predictions;
+  // without it, the order of appearance within (subject, eta, level)
+  std::vector<int> obs(n);
+  if (rho.exists("obs")) {
+    IntegerVector o = as<IntegerVector>(rho["obs"]);
+    std::copy(o.begin(), o.end(), obs.begin());
+  } else {
+    std::vector<int> cnt((size_t)nid * neta * 3, 0);
+    for (int i = 0; i < n; ++i) {
+      obs[i] = ++cnt[((size_t)(id[i] - 1) * neta + (w[i] - 1)) * 3 + (pm[i] + 1)];
+    }
+  }
+  int nobs = 0;
+  for (int i = 0; i < n; ++i) if (obs[i] > nobs) nobs = obs[i];
+  // prediction per (subject, eta, observation, level) and how often each was filled
+  size_t ncell = (size_t)nid * neta * nobs * 3;
+  std::vector<double> pred(ncell, 0.0);
+  std::vector<int> seen(ncell, 0);
   // size of the predictions `ret` is built from, to tell "the eta does not move the
   // prediction" apart from "there is no prediction to move".  Largest, not a sum: a sum
   // grows with the observation count, so the same underflowing subject would change
@@ -27,17 +43,32 @@ extern "C" SEXP _nlmixr2est_uninformativeEta(SEXP rhoS) {
   NumericMatrix scale=NumericMatrix(nid, neta);
   std::fill(scale.begin(), scale.end(), 0.0);
   IntegerMatrix retL=IntegerMatrix(nid, neta);
-  for (int i = 0; i < simId.size(); i++) {
+  for (int i = 0; i < n; i++) {
     int curid = id[i] - 1;
     int curpm = pm[i];
     int cureta = w[i] - 1;
     double curAbs = std::abs(val[i]);
     if (curAbs > scale(curid, cureta)) scale(curid, cureta) = curAbs;
-    if (curpm >= -1 && curpm <= 1) sum[curpm + 1](curid, cureta) += val[i];
+    if (curpm < -1 || curpm > 1 || obs[i] < 1) continue;
+    size_t k = (((size_t)curid * neta + cureta) * nobs + (obs[i] - 1)) * 3 + (curpm + 1);
+    pred[k] = val[i];
+    seen[k]++;
   }
   for (int i = 0; i < nid; ++i) {
     for (int j = 0; j < neta; ++j) {
-      double ret = ueInformStat(sum[0](i, j), sum[1](i, j), sum[2](i, j));
+      // per observation, so opposite-signed effects cannot cancel across observations;
+      // an observation missing a level (or seen twice) is not evidence either way
+      double ret = 0.0;
+      for (int o = 0; o < nobs; ++o) {
+        size_t k = (((size_t)i * neta + j) * nobs + o) * 3;
+        int ns = seen[k] + seen[k + 1] + seen[k + 2];
+        if (ns == 0) continue;
+        if (seen[k] != 1 || seen[k + 1] != 1 || seen[k + 2] != 1) {
+          ret = NA_REAL;
+          break;
+        }
+        ret += ueInformStat(pred[k], pred[k + 1], pred[k + 2]);
+      }
       // This runs once, at the initial estimates.  If those are poor enough that the
       // prediction underflows (or fails outright) at every observed time, perturbing the
       // eta moves nothing for a reason unrelated to the eta -- do not freeze it for the

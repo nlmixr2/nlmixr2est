@@ -3,9 +3,9 @@
 
 #include <cmath>
 
-// Informativeness statistic of an eta from the summed predictions at eta-, eta0
-// and eta+.  Both first differences, not the second difference alone: the second
-// difference vanishes whenever the eta enters the prediction linearly (#1756).
+// Informativeness of an eta at one observation from its predictions at eta-,
+// eta0 and eta+, summed over a subject's observations.  Both first differences,
+// not the second difference alone: that vanishes for a linear eta effect (#1756).
 // It is never smaller than |sm + sp - 2*s0|, so no eta the second difference
 // called informative becomes uninformative.
 static inline double ueInformStat(double sm, double s0, double sp) {
