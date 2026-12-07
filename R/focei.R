@@ -3127,10 +3127,24 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' model of one fit (their direction counts differ) usually share it and do
 #' not make the kernel drop its carry between solves.
 #' @param n number of directions (at most 16)
-#' @return integer stride, `n` rounded up to a power of two (at least 2)
+#' @return integer stride, `n` rounded up to a power of two (at least 2); 16
+#'   when the kernel has no stride sentinel
 #' @noRd
 .foceiEcStride <- function(n) {
+  if (!.foceiEcStrideCapable()) {
+    return(16L)
+  }
   as.integer(2^ceiling(log2(max(2L, n))))
+}
+
+#' Does the loaded rxode2lincmt take the stride sentinel (`which1 = -39`)?
+#'
+#' Detected via `.linCmtEtaDirMax()`, added with it; an older kernel decodes
+#' every `which2` with stride 16 and does not know `-39`.
+#' @noRd
+.foceiEcStrideCapable <- function() {
+  .ns <- tryCatch(asNamespace("rxode2lincmt"), error = function(e) NULL)
+  !is.null(.ns) && exists(".linCmtEtaDirMax", envir = .ns, inherits = FALSE)
 }
 
 #' Advance the eta/direction carry and read the concentration and its derivatives
@@ -3143,7 +3157,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @noRd
 .foceiEcCarryLines <- function(g, txt, n, E, order = 2L) {
   .lines <- c(
-    paste0("rx_ecStr_~", .foceiEcCall(txt, "-39", E)),
+    if (.foceiEcStrideCapable()) paste0("rx_ecStr_~", .foceiEcCall(txt, "-39", E)),
     g,
     paste0("rx_ecAdv_=", .foceiEcCall(txt, "-32", 0L)),
     paste0("rx_lcConc_~", .foceiEcCall(txt, "-1", -1L)),
@@ -4643,7 +4657,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## linCmt() sensitivity-carry substitution (3b.3) changes the inner model
   ## text; it depends on the control, on whether the loaded rxode2 has the
   ## carry sentinels and on how many carry columns it has (the pairs past
-  ## them keep the standard gradient), so all three key the cache.
+  ## them keep the standard gradient), so all three key the cache, as does
+  ## whether rxode2lincmt takes the eta-carry stride sentinel.
   ## covsInterpolation gates the substitution ("linear" skips it), so it must
   ## key the cache too, else a locf build would be reused for a linear fit
   .linCmtCarry <- paste0(
@@ -4652,6 +4667,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .rxFoceiLinCmtCarryCapable(),
     ",",
     .rxFoceiLinCmtCarryMaxPairs(),
+    ",",
+    .foceiEcStrideCapable(),
     ",",
     paste(rxode2::rxGetControl(.ui, "rxControl", NULL)$covsInterpolation, collapse = ",")
   )
