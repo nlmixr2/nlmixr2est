@@ -460,7 +460,7 @@
     mixture = length(mixProb) > 1L,
     sampling = .saemSampling(dat, as.vector(nb_measures))
   )
-  nmcEm <- if (is.null(mcmc$nmcEm)) nmc else as.integer(min(mcmc$nmcEm, nmc))
+  nmcEm <- if (is.null(mcmc$nmcEm)) nmc else as.integer(round(min(mcmc$nmcEm, nmc)))
   if (nmcEm < nmc && length(mixProb) > 0L) {
     warning("nmcEm ignored for mixture models", call. = FALSE)
     nmcEm <- nmc

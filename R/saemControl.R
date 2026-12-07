@@ -886,7 +886,7 @@ saemControl <- function(
   .ret <- list(
     mcmc = c(
       list(niter = c(nBurn, nEm), nmc = nmc, nu = nu, nuAuto = .nuAuto, rmcmc = rmcmc, proposal = rwProposal),
-      if (!is.null(nmcEm)) list(nmcEm = as.integer(nmcEm)),
+      if (!is.null(nmcEm)) list(nmcEm = as.integer(round(nmcEm))),
       if (.nBurnAuto) list(nBurnAuto = TRUE, nBurnMin = as.integer(nBurnMin))
     ),
     plateauStop = plateauStop,
