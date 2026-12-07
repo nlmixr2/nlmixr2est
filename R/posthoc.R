@@ -18,7 +18,8 @@
 #'   Laplace fit's `fit$control`) passed to `est="posthoc"` sets it.
 #' @param agqStartGrid The quadrature grid a Stieltjes fit's `fit$control`
 #'   carries, reused with `agqCenter = "start"` so posthoc reproduces the
-#'   fit's objective; `NULL` places the grid at the estimates.
+#'   fit's objective; `NULL` places the grid at the estimates.  It is
+#'   not deparsed.
 #' @details A `stieltjesControl()` passed to `est="posthoc"` keeps its
 #'   quadrature settings; its `stage1` method does not apply to a posthoc
 #'   evaluation and is dropped.
