@@ -1004,4 +1004,103 @@ nmTest({
     expect_true(any(.f$runInfo == "omega variance floored at 1e-6: eta.ka"))
     expect_false(any(grepl("eta.ke", .f$runInfo[grepl("1e-6", .f$runInfo, fixed = TRUE)], fixed = TRUE)))
   })
+
+  test_that("a mu theta or coefficient used in another line gets no closed-form update", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    mk <- function(qLine) {
+      f <- function() {
+        ini({
+          tka <- 0.45
+          tcl <- 1
+          tv <- 3.45
+          wtcl <- 0.005
+          eta.ka ~ 0.6
+          eta.cl ~ 0.3
+          eta.v ~ 0.1
+          add.sd <- 0.7
+        })
+        model({
+          ka <- exp(tka + eta.ka)
+          cl <- exp(tcl + eta.cl + wtcl * WT)
+          v <- exp(tv + eta.v)
+          QLINE
+          d/dt(depot) <- -ka * depot
+          d/dt(center) <- ka * depot - cl / v * center - q / v * center + q / 20 * peri
+          d/dt(peri) <- q / v * center - q / 20 * peri
+          cp <- center / v
+          cp ~ add(add.sd)
+        })
+      }
+      body(f) <- do.call(substitute, list(body(f), list(QLINE = qLine)))
+      f
+    }
+    .dat <- nlmixr2data::theo_sd
+    .fitCtl <- function(m, est, ctl) {
+      suppressMessages(suppressWarnings(nlmixr2(m, .dat, est, ctl)))$control
+    }
+    # 0-based theta index: tka 0, tcl 1, tv 2, wtcl 3
+    .ok <- .fitCtl(mk(quote(q <- 2)), "impmap", impmapControl(print = 0L, nIter = 1L, covMethod = ""))
+    expect_identical(.ok$foceiMuGroupTheta, 1L)
+    # wtcl also moves q: no regression group, tcl keeps the intercept shift
+    .c <- .fitCtl(
+      mk(quote(q <- 2 * exp(wtcl * WT))),
+      "impmap",
+      impmapControl(print = 0L, nIter = 1L, covMethod = "")
+    )
+    expect_length(.c$foceiMuGroupTheta, 0L)
+    expect_true(1L %in% .c$impMuThetaIdx)
+    expect_true(3L %in% .c$impThetaSensIdx)
+    # tcl also moves q: neither a group nor a shift, a Newton-estimated theta
+    .t <- .fitCtl(mk(quote(q <- 2 * exp(tcl))), "impmap", impmapControl(print = 0L, nIter = 1L, covMethod = ""))
+    expect_length(.t$foceiMuGroupTheta, 0L)
+    expect_false(1L %in% .t$impMuThetaIdx)
+    expect_true(all(c(1L, 3L) %in% .t$impThetaSensIdx))
+    expect_true(all(c(0L, 2L) %in% .t$impMuThetaIdx))
+    # mfocei: the group goes to the outer optimizer
+    .m <- .fitCtl(
+      mk(quote(q <- 2 * exp(wtcl * WT))),
+      "mfocei",
+      mfoceiControl(print = 0L, maxOuterIterations = 0L, covMethod = "")
+    )
+    expect_false(1L %in% .m$foceiMuGroupTheta)
+    # npag: a shared tcl is a regressor, not a support-mean shift
+    .n <- .fitCtl(mk(quote(q <- 2 * exp(tcl))), "npag", npagControl(print = 0L, cycles = 1L, covMethod = ""))
+    expect_false(1L %in% .n$impMuThetaIdx)
+    expect_true(1L %in% .n$npRegressIdx)
+    # and eta.cl keeps its support mean at finalization
+    expect_identical(.n$npKeepMeanEtaIdx, 1L)
+    expect_length(
+      .fitCtl(mk(quote(q <- 2)), "npag", npagControl(print = 0L, cycles = 1L, covMethod = ""))$npKeepMeanEtaIdx,
+      0L
+    )
+  })
+
+  test_that("impmap names the thetas a delay() lag keeps it from moving", {
+    skip_on_cran()
+    .mk <- function(cpLine) {
+      f <- function() {
+        ini({
+          tcl <- 1
+          tv <- 3
+          eta.cl ~ 0.1
+          eta.v ~ 0.1
+          sd <- 0.5
+        })
+        model({
+          cl <- exp(tcl + eta.cl)
+          v <- exp(tv + eta.v)
+          d/dt(center) <- -cl / v * center
+          CPLINE
+          cp ~ add(sd)
+        })
+      }
+      body(f) <- do.call(substitute, list(body(f), list(CPLINE = cpLine)))
+      suppressMessages(rxode2::rxode2(f))
+    }
+    # tcl also sets the lag, so it has no closed-form update and no sensitivity
+    .u <- .mk(quote(cp <- (center + delay(center, exp(tcl))) / v))
+    expect_warning(.impmapWarnDelayHeld(.u), "held: tcl")
+    expect_silent(.impmapWarnDelayHeld(.mk(quote(cp <- center / v))))
+  })
 })
