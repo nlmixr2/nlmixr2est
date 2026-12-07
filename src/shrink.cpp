@@ -102,7 +102,7 @@ void calcShrinkFinalize(arma::mat &omegaMat, int &nid, List& etaLst, arma::vec &
     stat[5] = (1-stat[1])*100;
     stat[6] = (1-stat[2])*100;
     stat[7] = M1*sqrt((double)n)/stat[2];
-    stat[8] = 2*Rf_pt(stat[7],(double)n1,1,0);
+    stat[8] = 2*Rf_pt(-fabs(stat[7]),(double)n1,1,0);
     stat[9] = (1-sqrt(M2/((double)n) + M1*M1))*100;
   } else {
     NumericVector stat=etaLst[neta];
