@@ -6,6 +6,8 @@
 #' @inheritParams foceiControl
 #' @param ... Parameters used in the default `foceiConrol()`
 #' @param maxOuterIterations ignored, posthoc always sets this to 0.
+#' @param muModel ignored, posthoc always sets this to `"none"` so the
+#'   mu-referenced thetas are not regressed.
 #' @param interaction Interaction term for the model, in this case the
 #'   default is `FALSE` (FOCE), though you can set it to be `TRUE`
 #'   (FOCEi) as well.  A `foceiControl()` (such as a FOCEi fit's
@@ -17,8 +19,14 @@
 #' @examples
 #'
 #' posthocControl()
-posthocControl <- function(sigdig = 3, ..., interaction = FALSE, maxOuterIterations = NULL) {
-  .control <- foceiControl(sigdig = sigdig, ..., maxOuterIterations = 0L, interaction = interaction)
+posthocControl <- function(sigdig = 3, ..., interaction = FALSE, maxOuterIterations = NULL, muModel = NULL) {
+  .control <- foceiControl(
+    sigdig = sigdig,
+    ...,
+    maxOuterIterations = 0L,
+    interaction = interaction,
+    muModel = "none"
+  )
   class(.control) <- "posthocControl"
   .control
 }

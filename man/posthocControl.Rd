@@ -4,7 +4,13 @@
 \alias{posthocControl}
 \title{Control options for the posthoc estimation method}
 \usage{
-posthocControl(sigdig = 3, ..., interaction = FALSE, maxOuterIterations = NULL)
+posthocControl(
+  sigdig = 3,
+  ...,
+  interaction = FALSE,
+  maxOuterIterations = NULL,
+  muModel = NULL
+)
 }
 \arguments{
 \item{sigdig}{Optimization significant digits.  One value drives, with a single
@@ -28,6 +34,9 @@ default is `FALSE` (FOCE), though you can set it to be `TRUE`
 `interaction`, so it reproduces the fit's objective function.}
 
 \item{maxOuterIterations}{ignored, posthoc always sets this to 0.}
+
+\item{muModel}{ignored, posthoc always sets this to `"none"` so the
+mu-referenced thetas are not regressed.}
 }
 \value{
 posthocControl object
