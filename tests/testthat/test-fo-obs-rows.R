@@ -5,7 +5,7 @@ nmTest({
   # not reach Ci, or its zero row makes Ci singular and the objective depends
   # on how the singular matrix is regularized.  The ODE tolerances are tight so
   # that the extra stops these records add leave no visible integration noise.
-  .foRowsRx <- function() rxode2::rxControl(atol = 1e-11, rtol = 1e-11)
+  .foRowsRx <- function(...) rxode2::rxControl(atol = 1e-11, rtol = 1e-11, ...)
   # kind: NA, no time dependence; TRUE, a switch at t = 5 through mtime();
   # FALSE, the same switch at a literal t = 5
   .foRowsMod <- function(kind = NA) {
@@ -41,7 +41,7 @@ nmTest({
   # the objective of one type at the initial estimates, set up as
   # setOfv(fit, type) sets it up: no outer steps, and for FO no inner ones.
   # FOI is FO with interaction; its objective row is also "FO".
-  .foRowsOfv <- function(model, data, type) {
+  .foRowsOfv <- function(model, data, type, ...) {
     .fo <- type %in% c("FO", "FOI")
     .row <- if (.fo) "FO" else type
     .ctl <- foceiControl(
@@ -52,7 +52,7 @@ nmTest({
       interaction = type %in% c("FOCEi", "FOI"),
       covMethod = "",
       calcTables = FALSE,
-      rxControl = .foRowsRx()
+      rxControl = .foRowsRx(...)
     )
     .fit <- .nlmixr(model, data, "focei", control = .ctl)
     expect_equal(rownames(.fit$objDf)[1], .row)
@@ -142,5 +142,50 @@ nmTest({
     expect_equal(.foRowsOfv(.m, .late, "FO"), 0)
     expect_equal(.foRowsOfv(.foRowsMod(TRUE), .none, "FO"), 0)
     expect_equal(.foRowsOfv(.m, .none, "FOCEi"), 0)
+  })
+
+  test_that("a lagged dose's covariate knot (evid 8) leaves FO, FOI, FOCE and FOCEi unchanged", {
+    skip_on_cran()
+    # a second dose at t = 6, where no observation sits, so its knot adds a stop
+    .d <- nlmixr2data::theo_sd
+    .d2 <- .d[.d$EVID != 0, ]
+    .d2$TIME <- 6
+    .d <- rbind(.d, .d2)
+    .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+    .m <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tlag <- log(0.2)
+        wtcl <- 0.75
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl + wtcl * log(WT / 70))
+        v <- exp(tv)
+        alag(depot) <- exp(tlag)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .inner <- rxode2::rxode2(.m)$foceiModel$inner
+    .n8 <- sum(rxode2::etTrans(.d, .inner)$EVID == 8L)
+    skip_if(.n8 == 0L, "this rxode2 adds no lagged-dose covariate knots")
+    expect_equal(.n8, 2L * length(unique(.d$ID)))
+    expect_equal(sum(rxode2::etTrans(.d, .inner, addlKeepsCov = TRUE)$EVID == 8L), 0L)
+    # WT is constant within a subject, so the knot changes nothing but where the
+    # solver stops; addlKeepsCov = TRUE drops the knots
+    for (.type in c("FO", "FOI", "FOCE", "FOCEi")) {
+      expect_lt(
+        abs(.foRowsOfv(.m, .d, .type) - .foRowsOfv(.m, .d, .type, addlKeepsCov = TRUE)),
+        1e-7
+      )
+    }
   })
 })
