@@ -66,15 +66,11 @@ nmTest({
     .ff <- .nlmixr(.mF, .dat, est = "focei", control = foceiControl(print = 0))
     .corF <- unname(.ff$parFixedDf["ar1.cor", "Estimate"])
     .sdF <- unname(.ff$parFixedDf["add.sd", "Estimate"])
-    # Windows converges without a stationarity restart to OFV -1221.95 / cor 0.680 /
-    # sd 0.395 and Linux, after one, to -1222.26 / 0.696 / 0.404; bobyqa once stopped
-    # in a narrow valley at -1132 / 0.44 (#1196).  The bands hold both with margin,
-    # whatever path the optimizer takes; test-focei-bobyqa-stationary-1196.R drives
-    # the restart itself.
-    # The simulated data moved with rxode2's simulation draws (rxode2 main of 2026-12): the
-    # same fit now reaches -1266.6 / cor 0.695 / sd 0.394 (norm form and +dnorm() agree), so
-    # the objective band sits there; the cor and sd bands hold both data sets.
-    expect_equal(.ff$objf, -1266.6, tolerance = 5e-4)
+    # The bands hold with or without a bobyqa stationarity restart (#1196, driven by
+    # test-focei-bobyqa-stationary-1196.R).  rxode2#1937 changed the seeded draws, so
+    # the objective target follows the data actually simulated; cor/sd hold on both.
+    .objfTarget <- if (sum(.dat$DV, na.rm = TRUE) > 12340) -1222.1 else -1266.6
+    expect_equal(.ff$objf, .objfTarget, tolerance = 5e-4)
     expect_equal(.corF, 0.69, tolerance = 0.03)
     expect_equal(.sdF, 0.4, tolerance = 0.05)
   })
