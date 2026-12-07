@@ -1482,12 +1482,9 @@
       # Full natural-scale observed-information R (theta + sigma + Omega), summed over
       # subjects.  startedEnv=e flags `.analyticStarted` before the augmented solve so
       # the C++ hook skips its finite-difference fallback if the assembly then fails.
-      # FOCEI with a general (non-add/prop / multi-endpoint) variance uses the (f,R) cov
-      # (any structure, sigmas as directions); add/prop FOCEI keeps the fast symbolic
-      # assembly until the (f,R) cov is ported to C++ (the R version is correct but slow).
-      # FOCE and IOV keep the symbolic add/prop assembly.
-      # censored FOCEI must use the general (f,R) path (the fast add/prop assembler has no
-      # censored partials); it also carries any general/estimated-lambda variance.
+      # Every non-IOV fit without AGQ nodes uses the C++ (f,R) cov (sigmas as directions);
+      # censored or general-variance AGQ fits also need it (the symbolic assembler has no
+      # censored partials or general variance).
       .assembleRFR <- function() {
         .foceiAnalyticAssembleRFR(
           ui,
@@ -4537,12 +4534,10 @@
   ebes <- as.matrix(fit$eta[, etaNames, drop = FALSE])
   nsg <- length(ef$sgVar)
 
-  # FOCEI with a general (non-add/prop, multi-endpoint, or estimated-lambda) variance uses the
-  # (f,R) cov (sigmas as directions), matching the live covType="analytic" hook; add/prop keeps
-  # the fast symbolic assembly.  (IOV already bowed out above.)  An estimated boxCox/yeoJohnson
-  # lambda sits in thStruct as a theta-like direction, so name the sigma block with the
-  # lambda-excluded .dir$sgName (matching the live hook's fullNm).  Censored FOCEI also routes
-  # here (the fast add/prop assembler has no censored partials).
+  # The C++ (f,R) cov (sigmas as directions), matching the live covType="analytic" hook.
+  # (IOV already bowed out above.)  An estimated boxCox/yeoJohnson lambda sits in thStruct as
+  # a theta-like direction, so name the sigma block with the lambda-excluded .dir$sgName
+  # (matching the live hook's fullNm).
   .assembleRFR <- function() {
     .foceiAnalyticAssembleRFR(
       ui,
