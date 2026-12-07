@@ -77,7 +77,7 @@
         error = function(.) NULL
       )
       if (is.null(am) || !identical(am$dirs, st$dir$dirs)) {
-        am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs)
+        am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs, third = .isLL)
       }
       if (is.null(am)) {
         return(NULL)
@@ -579,7 +579,14 @@
   keep <- !.iniIsFixed(ini, ef$sgName)
   ef$sgVar <- ef$sgVar[keep]
   ef$sgName <- ef$sgName[keep]
-  .dir <- .foceiAnalyticDirections(ini, thetaForEta, ef$sgName, neta, sharedEta = unname(.foceiEtaOccurrence(ui) > 1L))
+  .dir <- .foceiAnalyticDirections(
+    ini,
+    thetaForEta,
+    ef$sgName,
+    neta,
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui)
+  )
   if (is.null(.dir)) {
     return(NULL)
   }
@@ -778,7 +785,8 @@
     .map$thetaForEta,
     ef$sgName,
     neta,
-    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L)
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui)
   )
 }
 
@@ -870,7 +878,8 @@
     .map$thetaForEta,
     character(0),
     neta,
-    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L)
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui)
   )
   if (is.null(.d) || is.null(.d$dirs)) {
     return(NULL)
@@ -902,7 +911,8 @@ rxUiGet.foceiOuter <- function(x, ...) {
   if (is.null(.dir)) {
     return(NULL)
   }
-  .foceiAnalyticAugModelDirs(.ui, .dir$dirs)
+  # an ll() endpoint's outer model also carries the 3rd-order eta block
+  .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .foceiLLGradInScope(.ui, .caller))
 }
 attr(rxUiGet.foceiOuter, "rstudio") <- emptyenv()
 
