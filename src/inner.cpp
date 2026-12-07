@@ -19670,6 +19670,24 @@ struct OuterSolveThreadId {
 static void outerReadRowR(const OuterCols &C, const double *lhs, int ko, VaeOuterE &E);
 static bool outerReadFinite(const OuterCols &C, const VaeOuterE &E);
 static bool outerReadTransClamped(const VaeOuterE &E, int nobs);
+// Fill observation ko's second- and third-order prediction derivatives from its lhs row
+static void outerReadRowA(const OuterCols &C, const double *lhs, int ko, int neta, VaeOuterE &E) {
+  for (int r = 0; r < C.f2.size(); ++r) {
+    double v = lhs[C.f2[r]];
+    E.A(ko, C.iiF[r], C.jjF[r]) = v; E.A(ko, C.jjF[r], C.iiF[r]) = v;
+  }
+  for (size_t r = 0; r < C.f3.size(); ++r) {
+    // symmetric in all three indices: fill every permutation whose first two are etas
+    const double v = lhs[C.f3[r]];
+    const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
+    static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
+    for (int p = 0; p < 6; ++p) {
+      const int a = t[pm[p][0]], b = t[pm[p][1]], c = t[pm[p][2]];
+      if (a < neta && b < neta && c < C.nd)
+        E.A3(ko, a + neta * (b + neta * c)) = v;
+    }
+  }
+}
 // Read a solved subject's observation rows into E (sized by outerAllocE) and judge the
 // values read; `extra`, when given, also sees each observation's lhs row.  Shared by
 // outerSolveFill and the seeded-adjoint callback (#1496).
@@ -19691,21 +19709,7 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
     if (getIndEvid(ind, kk) != 0) continue;   // dose rows: solve advanced, no output
     E.f[ko] = lhs[predf];
     for (int d = 0; d < C.f1.size(); ++d) E.a(ko, C.fDirIdx[d]) = lhs[C.f1[d]];
-    for (int r = 0; r < C.f2.size(); ++r) {
-      double v = lhs[C.f2[r]];
-      E.A(ko, C.iiF[r], C.jjF[r]) = v; E.A(ko, C.jjF[r], C.iiF[r]) = v;
-    }
-    for (size_t r = 0; r < C.f3.size(); ++r) {
-      // symmetric in all three indices: fill every permutation whose first two are etas
-      const double v = lhs[C.f3[r]];
-      const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
-      static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
-      for (int p = 0; p < 6; ++p) {
-        const int a = t[pm[p][0]], b = t[pm[p][1]], c = t[pm[p][2]];
-        if (a < neta && b < neta && c < C.nd)
-          E.A3(ko, a + neta * (b + neta * c)) = v;
-      }
-    }
+    outerReadRowA(C, lhs, ko, neta, E);
     if (hasR) outerReadRowR(C, lhs, ko, E);
     if (hasT) for (int c = 0; c < 4; ++c) E.trans(ko, c) = lhs[C.tr[c]];
     if (extra) (*extra)(ko, lhs);
