@@ -719,6 +719,10 @@
 
 ### Estimation
 
+- `tad()`, `tlast()` and `dosenum()` no longer read `NA` at every
+  observation during estimation: the estimators' walk over a subject's
+  records now replays its doses as `rxSolve()` does, so FOCEi no longer
+  returns the penalty objective for such a model (#1626).
 - `est = "fo"` and `est = "foi"` now build the residual covariance from the
   observed rows only, so an `mtime()` record or the hidden start record
   rxode2 adds for a subject whose data start after time 0 no longer changes
