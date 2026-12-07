@@ -259,7 +259,7 @@ nmTest({
     expect_gt(abs(phFocei$objf - fit$objf), 1)
   })
 
-  test_that("posthoc keeps a Stieltjes fit's quadrature (#1747)", {
+  test_that("posthoc with a Stieltjes fit's own control reproduces its objective (#1747)", {
     skip_on_cran()
     one.cmt <- function() {
       ini({
@@ -282,16 +282,33 @@ nmTest({
       one.cmt,
       nlmixr2data::theo_sd,
       "stieltjes",
-      control = list(print = 0, covMethod = "", maxOuterIterations = 5L)
+      control = list(print = 0, covMethod = "", maxOuterIterations = 10L)
     )
     ph <- suppressMessages(.nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = fit$control))
     .f <- c("nAGQ", "agqRule", "agqGrid", "agqCenter", "interaction")
     expect_equal(ph$control[.f], fit$control[.f])
-    # the grid is placed at the evaluated estimates, as agqCenter = "mode" places it
-    .mode <- fit$control
+    # the fit's frozen grid is reused, so posthoc reproduces its objective
+    .grid <- fit$control$agqStartGrid
+    expect_identical(.grid$id, as.character(unique(nlmixr2data::theo_sd$ID)))
+    expect_equal(dim(.grid$center), c(3L, 12L))
+    expect_equal(ph$objf, fit$objf, tolerance = 1e-6)
+    # without it the grid is placed at the evaluated estimates, as "mode" places it
+    .noGrid <- fit$control
+    .noGrid$agqStartGrid <- NULL
+    phStart <- suppressMessages(.nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = .noGrid))
+    .mode <- .noGrid
     .mode$agqCenter <- "mode"
     phMode <- suppressMessages(.nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = .mode))
-    expect_equal(ph$objf, phMode$objf, tolerance = 1e-6)
+    expect_equal(phStart$objf, phMode$objf, tolerance = 1e-6)
+    # a grid placed for other subjects is not reused
+    .d <- nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID != 1, ]
+    phSub <- suppressMessages(.nlmixr(fit$finalUiEnv, .d, "posthoc", control = fit$control))
+    expect_true(any(grepl("saved quadrature grid does not match", phSub$runInfo, fixed = TRUE)))
+    # only posthoc reuses the grid: a refit and setCov() place their own
+    expect_null(suppressMessages(getValidNlmixrControl(fit$control, "stieltjes"))$agqStartGrid)
+    expect_null(fit$foceiControl$agqStartGrid)
+    expect_false(any(grepl("agqStartGrid", deparse(rxUiDeparse(fit$control, "ctl")), fixed = TRUE)))
+    expect_false(any(grepl("agqStartGrid", deparse(rxUiDeparse(ph$control, "ctl")), fixed = TRUE)))
     phFocei <- suppressMessages(
       .nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = posthocControl(print = 0, interaction = TRUE))
     )

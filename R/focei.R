@@ -6645,6 +6645,29 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   .ret0
 }
+#' The saved agqCenter="start" grid a fit reuses, if it matches the data
+#'
+#' @param grid `agqStartGrid` of the control: `center`, `scale`, `logDet`
+#'   and the subject `id`s it was placed for
+#' @param qcenter the fit's grid placement (1 is "start")
+#' @param idLvl subject ids of the fit's data
+#' @param neta number of etas of the model
+#' @return the grid, or `NULL` to place a new one
+#' @noRd
+.agqStartGridFor <- function(grid, qcenter, idLvl, neta) {
+  if (is.null(grid) || qcenter != 1L) {
+    return(NULL)
+  }
+  if (
+    !identical(as.character(grid$id), as.character(idLvl)) ||
+      !identical(dim(grid$center), c(as.integer(neta), length(idLvl)))
+  ) {
+    warning("saved quadrature grid does not match the data; placed anew", call. = FALSE)
+    return(NULL)
+  }
+  grid
+}
+
 #'  Assign the control to the ui
 #'
 #' @param env Estimation/output environment
@@ -7174,6 +7197,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .env$qx <- .ag$x
     .env$qw <- .ag$w
     .env$qcenter <- match(.control$agqCenter, c("mode", "start", "prior"), 1L) - 1L
+    .env$qstart <- .agqStartGridFor(.control$agqStartGrid, .env$qcenter, .env$idLvl, length(ui$eta))
     # the cached first node is the current mode, which only a "mode" grid holds
     .env$qfirst <- .ag$first && .env$qcenter == 0L
     .env$nAGQ <- .control$nAGQ
@@ -7186,6 +7210,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .env$qw <- double(0)
     .env$qfirst <- FALSE
     .env$qcenter <- 0L
+    .env$qstart <- NULL
     .env$nAGQ <- 0L
     .env$aqLow <- -Inf
     .env$aqHi <- Inf

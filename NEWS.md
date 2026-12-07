@@ -813,7 +813,9 @@
   with a Laplace fit's `fit$control` reproduces its objective (#1747).
 - `est = "posthoc"` now also converts a `stieltjesControl()`, keeping its
   quadrature settings (`nAGQ`, `agqRule`, `agqGrid`, ...) and dropping the
-  `stage1` method, which does not apply to a posthoc evaluation (#1747).
+  `stage1` method, which does not apply to a posthoc evaluation.  A
+  Stieltjes fit's `fit$control` now carries the quadrature grid the fit froze
+  (`agqStartGrid`), so posthoc with it reproduces the fit's objective (#1747).
 - The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
   covariance builder no longer reuse an eta's sensitivity direction for a
   mu-referenced theta or covariate coefficient that also moves another model
