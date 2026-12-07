@@ -130,6 +130,7 @@ nlmControl <- function(
   ...,
   corWarn = 0.95,
   thetaBoundWarn = 1e-4,
+  zeroGradWarn = TRUE,
   condWarn = 1000
 ) {
   .assertPositiveEps(shiErr)
@@ -252,6 +253,8 @@ nlmControl <- function(
   .corWarnCheck(corWarn)
 
   .thetaBoundWarnCheck(thetaBoundWarn)
+
+  checkmate::assertFlag(zeroGradWarn)
   .condWarnCheck(condWarn)
   checkmate::assertString(stopFile, min.chars = 1, null.ok = TRUE)
   checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
@@ -301,6 +304,7 @@ nlmControl <- function(
     compress = compress,
     corWarn = corWarn,
     thetaBoundWarn = as.double(thetaBoundWarn),
+    zeroGradWarn = zeroGradWarn,
     condWarn = condWarn,
     solveType = solveType,
     linCmtSensCarry = match.arg(linCmtSensCarry),

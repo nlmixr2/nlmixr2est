@@ -115,10 +115,12 @@ lbfgsb3cControl <- function(
   sigdig = 3,
   sigdigTable = NULL,
   thetaBoundWarn = 1e-4,
+  zeroGradWarn = TRUE,
   ...,
   condWarn = 1000
 ) {
   .thetaBoundWarnCheck(thetaBoundWarn)
+  checkmate::assertFlag(zeroGradWarn)
   checkmate::assertIntegerish(trace, len = 1, any.missing = FALSE, lower = 0)
   # L-BFGS-B factr from sigdig, two orders tighter like foceiControl(lbfgsFactr=):
   # factr tests one step's objective reduction, so 10^-sigdig stopped early
@@ -223,6 +225,7 @@ lbfgsb3cControl <- function(
     rxControl = rxControl,
     returnLbfgsb3c = returnLbfgsb3c,
     thetaBoundWarn = as.double(thetaBoundWarn),
+    zeroGradWarn = zeroGradWarn,
     gradTo = gradTo,
 
     stickyRecalcN = as.integer(stickyRecalcN),

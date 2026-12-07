@@ -140,6 +140,7 @@ nlminbControl <- function(
   ...,
   corWarn = 0.95,
   thetaBoundWarn = 1e-4,
+  zeroGradWarn = TRUE,
   condWarn = 1000
 ) {
   checkmate::assertIntegerish(eval.max, len = 1, any.missing = FALSE, lower = 1)
@@ -251,6 +252,8 @@ nlminbControl <- function(
   .corWarnCheck(corWarn)
 
   .thetaBoundWarnCheck(thetaBoundWarn)
+
+  checkmate::assertFlag(zeroGradWarn)
   .condWarnCheck(condWarn)
   checkmate::assertString(stopFile, min.chars = 1, null.ok = TRUE)
   checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
@@ -309,6 +312,7 @@ nlminbControl <- function(
     compress = compress,
     corWarn = corWarn,
     thetaBoundWarn = as.double(thetaBoundWarn),
+    zeroGradWarn = zeroGradWarn,
     condWarn = condWarn,
     ci = ci,
     sigdig = sigdig,
