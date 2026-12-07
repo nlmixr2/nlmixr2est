@@ -37,6 +37,23 @@
   .draw[, etaTrans, , drop = FALSE]
 }
 
+#' Second-phase (`nEm`) iterations a SAEM run's chain history holds
+#'
+#' An early stop (autoStop, plateau, `stopFile`, `maxTime`) trims `phiM`, so
+#' the iterations are counted from its length, not the configured `nEm`.
+#' @param phiM the run's `N x nmc x niter x nphi` chain history
+#' @param nPhase1 the burn-in the run used (`nBurn = "auto"`), or `NULL`
+#' @param nBurn the configured burn-in
+#' @return integer, 0 when there is no chain history
+#' @noRd
+.condDistSaemNEm <- function(phiM, nPhase1, nBurn) {
+  .nBurn <- if (length(nPhase1) == 1L) nPhase1 else nBurn
+  if (!is.array(phiM) || length(dim(phiM)) != 4L || length(.nBurn) != 1L || !is.numeric(.nBurn)) {
+    return(0L)
+  }
+  max(0L, dim(phiM)[3] - as.integer(.nBurn))
+}
+
 #' A held SAEM control: MCMC only, at the supplied population parameters
 #'
 #' Every population parameter is held (`.saemHoldCfg()`); with a chain state
@@ -92,12 +109,13 @@
   .take <- function(draws) draws[,, seq_len(nsamp), drop = FALSE]
   if (.isSaem) {
     .phiM <- tryCatch(fit$phiM, error = function(e) NULL)
+    .saem <- tryCatch(fit$saem, error = function(e) NULL)
     # the last half of the second phase, where the step size has fallen and
     # the parameters have nearly settled
-    .nEm <- as.integer(.ctl$mcmc$niter[2])
-    if (is.array(.phiM) && .nit <= .nEm %/% 2L) {
+    .nEm <- .condDistSaemNEm(.phiM, attr(.saem, "saem.cfg")$nPhase1, .ctl$mcmc$niter[1])
+    if (.nit <= .nEm %/% 2L) {
       .last <- dim(.phiM)[3]
-      .d <- .condDistSaemDraws(fit$saem, .phiM, .last - rev(seq_len(.nit)) + 1L, fit$ui$saemOmegaTrans, .etaNames)
+      .d <- .condDistSaemDraws(.saem, .phiM, .last - rev(seq_len(.nit)) + 1L, fit$ui$saemOmegaTrans, .etaNames)
       if (!is.null(.d)) {
         return(list(draws = .take(.d), method = "saem"))
       }
