@@ -270,6 +270,11 @@
 - `fit$shrink` has a new `sd shrinkage (uncentered, %)` row, the
   root-mean-square form `(1 - sqrt(mean(eta^2)/omega)) * 100` that some other
   tools report; the existing centred rows are unchanged (#1728).
+- `agqControl(agqCheck = TRUE)` re-evaluates an `est = "agq"` objective at
+  the final estimates with `nAGQ` and `nAGQ + 2` nodes, without
+  re-optimizing, and notes in `$runInfo` a change above `agqCheckTol`.  The
+  comparison is kept as `fit$agqCheck` and the per-subject contributions as
+  `fit$agqCheckInd` (#1745).
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:
