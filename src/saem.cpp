@@ -2353,6 +2353,7 @@ public:
                         _["trending"] = trending);
   }
 
+  double get_saCovTime() { return saCovTime; }
   List get_saCovStop() {
     if (!saCovStopOn) return List::create();
     return List::create(_["iter"] = saCovStopIter > 0 ? saCovStopIter : NA_INTEGER,
@@ -3737,6 +3738,7 @@ public:
       // entering the SA covariance phase: snapshot the converged estimate so it can be
       // restored afterward (the cov-phase iterations fluctuate the parameters).
       if (nSaCov > 0 && kiter == (unsigned int)niter) {
+        saCovT0 = std::chrono::steady_clock::now();
         // an estimated sigma held at its value (.saemHoldCfg) is the Louis score's sigma2;
         // the frozen gain then keeps it for the whole phase
         for (int b = 0; b < nendpnt && b < (int)statreseCov.n_elem; ++b) {
@@ -5789,6 +5791,9 @@ public:
       // above; nothing is recorded to par_hist and no printing happens.
       if (saCovStopIter > 0) break;
     }//kiter
+    if (nSaCov > 0) {
+      saCovTime = std::chrono::duration<double>(std::chrono::steady_clock::now() - saCovT0).count();
+    }
     saemSetBaseTolFactor(1.0);
     if (autoStopIter > 0) autoStopTrim();
     if (saCovStopIter > 0) saCovStopTrim();
@@ -6160,6 +6165,9 @@ private:
   double autoStopRtol = 1e-3, autoStopAtol = 1e-4;
   saemAutoStop _autoStop;
   bool saCovStopOn = false;
+  // wall time of the SA covariance phase, reported as fit$time$covariance
+  std::chrono::steady_clock::time_point saCovT0;
+  double saCovTime = 0.0;
   int saCovStopIter = -1;       // covariance-phase iterations run when it stopped early
   saemAutoStop _saCovStop;
 
@@ -8011,6 +8019,7 @@ SEXP saem_fit(SEXP xSEXP) {
     Named("burnInfo") = saem.get_burnInfo(),
     Named("autoStop") = saem.get_autoStop(),
     Named("saCovStop") = saem.get_saCovStop(),
+    Named("saCovTime") = saem.get_saCovTime(),
     // MCMC mixing diagnostics; see the members they come from
     Named("mcmcAccept") = saem.get_mcmcAccTrace(),
     Named("accept1B") = saem.get_accept1B(),
