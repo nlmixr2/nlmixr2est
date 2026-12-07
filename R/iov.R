@@ -1340,7 +1340,10 @@ nlmixr2iovVarSd <- function(val) {
 
             .tv <- .mean * sqrt(.nid * .nv) / .sd
             # uncentred: mean(eta^2) pooled over the occasions
-            .ms <- sum(.curd["var", ] * (.nid - 1) / .nid + .curd["mean", ]^2) / .nv
+            .ms <- sum(.curd["mean", ]^2) / .nv
+            if (.nid > 1) {
+              .ms <- .ms + sum(.curd["var", ] * (.nid - 1) / .nid) / .nv
+            }
 
             .curi <- data.frame(
               v = c(
