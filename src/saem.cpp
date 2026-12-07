@@ -1634,12 +1634,13 @@ public:
     iniSubjectE(i, 1, ind, op, _rx, rxPred.update_inis);
     double *lhs = neqGuard.lhs();
     double pred = 0.0;
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, j);
       if (getIndEvid(ind, kk) != 0) continue;
       double curT = getTime(kk, ind);
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, i, curT, getOpIndSolve(op, ind, j), lhs);
       pred += lhs[_saemPhi1PredOffset];
     }
@@ -1661,12 +1662,13 @@ public:
     if (odeSwapIndBadSolveSlot(op, ind, odeSlotHess2)) return false;
     iniSubjectE(i, 1, ind, op, _rx, rxHess2.update_inis);
     double *lhs = neqGuard.lhs();
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, j);
       if (getIndEvid(ind, kk) != 0) continue;
       double curT = getTime(kk, ind);
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxHess2, i, curT, getOpIndSolve(op, ind, j), lhs);
       rowPred += lhs[_saemPhi1H2PredOffset];
       int r = 0;
@@ -2371,6 +2373,7 @@ public:
                         _["trending"] = trending);
   }
 
+  double get_saCovTime() { return saCovTime; }
   List get_saCovStop() {
     if (!saCovStopOn) return List::create();
     return List::create(_["iter"] = saCovStopIter > 0 ? saCovStopIter : NA_INTEGER,
@@ -2494,11 +2497,12 @@ public:
     if (odeSwapIndBadSolveSlot(op, ind, odeSlotPred)) return false;
     iniSubjectE(i, 1, ind, op, _rx, rxPred.update_inis);
     double *lhs = neqGuard.lhs();
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, j);
       if (getIndEvid(ind, kk) != 0) continue;
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, i, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
       // FOCEi's log-density leaves out the transform's log-Jacobian, as in
       // saemReadRowsPooled()
@@ -2571,15 +2575,16 @@ public:
     if (!modeRowSolveInd(i, op, ind)) return false;
     double *lhs = getIndLhs(ind);
     iniSubjectE(i, 1, ind, op, _rx, saem_inis);
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, getIndIdx(ind));
       double curT = getTime(kk, ind);
       if (isDose(getIndEvid(ind, kk))) {
-        lhsWalkNewind(ind, j);
+        lhsWalkRecord(ind, j, lhsWalk);
         saem_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
       } else if (getIndEvid(ind, kk) == 0) {
-        lhsWalkNewind(ind, j);
+        lhsWalkRecord(ind, j, lhsWalk);
         saem_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
         double ll = saemGenLikCens(lhs, hasRxCens(_rx) ? getIndCens(ind, kk) : 0.0,
                                    hasRxLimit(_rx) ? getIndLimit(ind, kk) : R_NegInf,
@@ -3753,6 +3758,7 @@ public:
       // entering the SA covariance phase: snapshot the converged estimate so it can be
       // restored afterward (the cov-phase iterations fluctuate the parameters).
       if (nSaCov > 0 && kiter == (unsigned int)niter) {
+        saCovT0 = std::chrono::steady_clock::now();
         // an estimated sigma held at its value (.saemHoldCfg) is the Louis score's sigma2;
         // the frozen gain then keeps it for the whole phase
         for (int b = 0; b < nendpnt && b < (int)statreseCov.n_elem; ++b) {
@@ -5805,6 +5811,9 @@ public:
       // above; nothing is recorded to par_hist and no printing happens.
       if (saCovStopIter > 0) break;
     }//kiter
+    if (nSaCov > 0) {
+      saCovTime = std::chrono::duration<double>(std::chrono::steady_clock::now() - saCovT0).count();
+    }
     saemSetBaseTolFactor(1.0);
     if (autoStopIter > 0) autoStopTrim();
     if (saCovStopIter > 0) saCovStopTrim();
@@ -6176,6 +6185,9 @@ private:
   double autoStopRtol = 1e-3, autoStopAtol = 1e-4;
   saemAutoStop _autoStop;
   bool saCovStopOn = false;
+  // wall time of the SA covariance phase, reported as fit$time$covariance
+  std::chrono::steady_clock::time_point saCovT0;
+  double saCovTime = 0.0;
   int saCovStopIter = -1;       // covariance-phase iterations run when it stopped early
   saemAutoStop _saCovStop;
 
@@ -7598,12 +7610,13 @@ static void saemReadRowsPooled(mat &g, int &elt, bool &hasNan, int nInd) {
     }
     iniSubjectE(i, 1, ind, op, _rx, rxPred.update_inis);
     double *lhs = neqGuard.lhs();
+    LhsWalk lhsWalk;
     for (int j = 0; j < nAll; ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, j);
       if (getIndEvid(ind, kk) != 0) continue;
       double curT = getTime(kk, ind);
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, i, curT, getOpIndSolve(op, ind, j), lhs);
       double cur = lhs[_saemPhi1PredOffset];
       // The pooled pred model is FOCEi's, whose log-density leaves the transform's
@@ -7733,13 +7746,14 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
     rx_solving_options_ind *ind = getSolvingOptionsInd(_rx, id);
     double *lhs = getIndLhs(ind);
     iniSubjectE(id, 1, ind, op, _rx, saem_inis);
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, getIndIdx(ind));
       int evid = getIndEvid(ind, kk);
       // dosing rows are calculated for advan sensitivities; evid=2 is skipped
       if (!isDose(evid) && evid != 0) continue;
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       saem_lhs((int)id, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
       if (evid != 0) continue;
       const double cens = hasCens ? getIndCens(ind, kk) : 0.0;
@@ -8025,6 +8039,7 @@ SEXP saem_fit(SEXP xSEXP) {
     Named("burnInfo") = saem.get_burnInfo(),
     Named("autoStop") = saem.get_autoStop(),
     Named("saCovStop") = saem.get_saCovStop(),
+    Named("saCovTime") = saem.get_saCovTime(),
     // MCMC mixing diagnostics; see the members they come from
     Named("mcmcAccept") = saem.get_mcmcAccTrace(),
     Named("accept1B") = saem.get_accept1B(),
