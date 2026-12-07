@@ -44,6 +44,11 @@ test_that("centred and uncentred sd shrinkage agree for zero-mean etas", {
   )
 })
 
+test_that("a single subject still has an uncentred sd shrinkage", {
+  .s <- .shrinkUncTab(data.frame(eta.cl = 0.2), 0.16)
+  expect_equal(.s["sd shrinkage (uncentered, %)", "eta.cl"], 50)
+})
+
 test_that("IWRES column without residuals stays NA in the new row", {
   .s <- .shrinkUncTab(data.frame(eta.cl = c(0.1, -0.2, 0.3)), 0.1)
   expect_true(is.na(.s["sd shrinkage (uncentered, %)", "IWRES"]))

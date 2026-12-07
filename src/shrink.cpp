@@ -70,7 +70,8 @@ void calcShrinkFinalize(arma::mat &omegaMat, int &nid, List& etaLst, arma::vec &
     cur[7] = cur[0]*tc/(cur[2]);
     cur[8] = 2*Rf_pt(-fabs(cur[7]),(double)(nid-1),1,0);
     // uncentred: mean(eta^2) = var*(n-1)/n + mean^2
-    double ms = cur[1]*((double)(nid-1))/((double)nid) + cur[0]*cur[0];
+    double ms = cur[0]*cur[0];
+    if (nid > 1) ms += cur[1]*((double)(nid-1))/((double)nid);
     cur[9] = (1.0-sqrt(ms/om))*100.0;
   }
   unsigned int n =0, n1 = 0;
