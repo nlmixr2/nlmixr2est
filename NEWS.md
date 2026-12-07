@@ -1686,6 +1686,10 @@
 
 ### Inter-occasion variability
 
+- The pooled occasion column of an IOV fit's `$shrink` divided the
+  unit-variance occasion etas' variance by the occasion variance, so its
+  shrinkage was wrong (strongly negative for a small variance); the
+  occasion columns' `mean`/`var`/`sd` are now on the scale of `$iov` (#1728).
 - saem's two-level IOV (`iovMethod = "twoLevel"`, `"theta"` and
   `"collapsed"`) no longer shrinks the occasion variance toward zero when
   subjects have different numbers of occasions.  The pooled variance now
