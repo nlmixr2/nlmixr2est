@@ -125,15 +125,15 @@ fit <- nlmixr2(one.cmt, theo_sd, "focei", control = foceiControl(print = 0))
 #> ✔ done
 nlmixr2ObjGrad(fit)
 #> $objective
-#> [1] 130.2909
+#> [1] 130.2906
 #> 
 #> $gradient
-#>         tka         tcl          tv      add.sd      eta.ka      eta.cl 
-#>  0.09317026  0.11469669  0.22822036  0.18756629 -0.17602287 -1.25862230 
+#>        tka        tcl         tv     add.sd     eta.ka     eta.cl 
+#>  0.1165389  0.0621450 -0.3009163 -0.6378537 -0.2154099 -0.7313546 
 #> 
 #> $par
 #>       tka       tcl        tv    add.sd    eta.ka    eta.cl 
-#> 0.4034116 1.0280965 3.4295877 0.7823108 0.3271547 0.1192014 
+#> 0.4035205 1.0279323 3.4294404 0.7811057 0.3268386 0.1199638 
 #> 
 #> $scale
 #> [1] "untransformed"
@@ -142,15 +142,15 @@ nlmixr2ObjGrad(fit)
 #> [1] 1
 nlmixr2ObjGrad(fit, theta = c(tka = 0.5))
 #> $objective
-#> [1] 130.621
+#> [1] 130.6224
 #> 
 #> $gradient
-#>         tka         tcl          tv      add.sd      eta.ka      eta.cl 
-#>   6.7356585   0.1335134 -11.0762779   0.3176872  -1.3964653  -1.2753121 
+#>          tka          tcl           tv       add.sd       eta.ka       eta.cl 
+#>   6.75879056   0.08078661 -11.60655943  -0.50799863  -1.44253922  -0.74775457 
 #> 
 #> $par
 #>       tka       tcl        tv    add.sd    eta.ka    eta.cl 
-#> 0.5000000 1.0280965 3.4295877 0.7823108 0.3271547 0.1192014 
+#> 0.5000000 1.0279323 3.4294404 0.7811057 0.3268386 0.1199638 
 #> 
 #> $scale
 #> [1] "untransformed"
