@@ -22,7 +22,10 @@ At the default \code{sigdig = 3} this is \code{atol = 1e-8},
 \item{...}{Parameters used in the default `foceiConrol()`}
 
 \item{interaction}{Interaction term for the model, in this case the
-default is `FALSE`, though you can set it to be `TRUE` as well.}
+default is `FALSE` (FOCE), though you can set it to be `TRUE`
+(FOCEi) as well.  A `foceiControl()` (such as a FOCEi fit's
+`fit$control`) passed to `est="posthoc"` keeps its own
+`interaction`, so it reproduces the fit's objective function.}
 
 \item{maxOuterIterations}{ignored, posthoc always sets this to 0.}
 }
