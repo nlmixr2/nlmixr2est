@@ -58,3 +58,58 @@ nmTest({
     expect_false(all(f2$eta.v2 == 0.0))
   })
 })
+
+test_that("posthoc keeps a focei-family control instead of resetting it (#1729)", {
+  .ctl <- suppressMessages(getValidNlmixrControl(foceiControl(sigdig = 5, maxOuterIterations = 500L), "posthoc"))
+  expect_s3_class(.ctl, "posthocControl", exact = TRUE)
+  expect_equal(.ctl$interaction, 1L)
+  expect_equal(.ctl$sigdig, 5)
+  expect_identical(.ctl$maxOuterIterations, 0L)
+  expect_message(
+    getValidNlmixrControl(foceiControl(), "posthoc"),
+    "converting foceiControl to posthocControl",
+    fixed = TRUE
+  )
+  .ctl <- suppressMessages(getValidNlmixrControl(foceiControl(interaction = FALSE), "posthoc"))
+  expect_equal(.ctl$interaction, 0L)
+  # the method settings of the source control are kept
+  .ctl <- suppressMessages(getValidNlmixrControl(agqControl(nAGQ = 3), "posthoc"))
+  expect_equal(.ctl$nAGQ, 3)
+  .ctl <- suppressMessages(getValidNlmixrControl(laplaceControl(), "posthoc"))
+  expect_equal(.ctl$nAGQ, laplaceControl()$nAGQ)
+  # unrelated controls still fall back to the default
+  expect_message(.ctl <- getValidNlmixrControl(saemControl(), "posthoc"), "invalid control")
+  expect_equal(.ctl$interaction, 0L)
+  expect_equal(suppressMessages(getValidNlmixrControl(NULL, "posthoc"))$interaction, 0L)
+})
+
+nmTest({
+  test_that("posthoc with a FOCEi fit's own control reproduces its objective (#1729)", {
+    skip_on_cran()
+    one.cmt <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.3
+        prop.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    fit <- .nlmixr(one.cmt, nlmixr2data::theo_sd, "focei", control = foceiControl(print = 0, covMethod = ""))
+    expect_equal(fit$control$interaction, 1L)
+    ph <- suppressMessages(.nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = fit$control))
+    expect_equal(ph$control$interaction, 1L)
+    expect_equal(ph$objf, fit$objf, tolerance = 1e-3)
+    phFoce <- suppressMessages(.nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = list(print = 0)))
+    expect_gt(abs(phFoce$objf - fit$objf), 1)
+  })
+})
