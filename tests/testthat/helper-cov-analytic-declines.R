@@ -32,7 +32,7 @@
   .foceiAnalyticAssembleR = "an assembler: every return() is checked by the return gate",
   .foceiAnalyticAssembleRFR = "an assembler: every return() is checked by the return gate",
   .foceiAnalyticFallback = "the decline itself",
-  .covSingularAt = "names the parameters behind a singular matrix; its NULL means nothing to name, not a decline"
+  .covSingularAt = "a diagnostic: NULL means no parameter to name, not a decline"
 )
 
 # Entry points of the chain
