@@ -58,23 +58,27 @@
 #'
 #' @param ui rxode2 ui
 #' @param control the focei-family control
+#' @param noOuter the caller runs no outer iterations whatever the control says
 #' @return the updated control
 #' @noRd
-.foceiEtaPriorWeightControl <- function(ui, control) {
+.foceiEtaPriorWeightControl <- function(ui, control, noOuter = FALSE) {
   .w <- .foceiEtaPriorWeight(ui, control$etaPriorWeight)
   if (is.null(.w)) {
+    control$etaPriorWeight <- 1
     return(control)
   }
   control$etaPriorWeight <- .w
-  if (!identical(as.integer(control$maxOuterIterations), 0L)) {
+  if (!noOuter && !identical(as.integer(control$maxOuterIterations), 0L)) {
     stop("'etaPriorWeight' other than 1 needs est=\"posthoc\" (no outer iterations)", call. = FALSE)
   }
   if (isTRUE(control$fast)) {
     control <- .foceiDowngradeFast(control)
   }
-  if (!identical(control$covMethod, 0L)) {
-    control$covMethod <- 0L
+  .deferred <- control$covMethodDeferred
+  if (length(.deferred) == 1L && !is.na(.deferred) && nzchar(.deferred)) {
+    stop("'etaPriorWeight' other than 1 has no covariance; use covMethod=\"\"", call. = FALSE)
   }
+  control$covMethod <- 0L
   warning("etaPriorWeight: objective is not a marginal likelihood", call. = FALSE)
   control
 }

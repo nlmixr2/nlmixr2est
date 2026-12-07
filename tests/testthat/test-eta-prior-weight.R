@@ -109,5 +109,36 @@ nmTest({
       nlmixr2(.etaPriorWeightMod, .etaPriorWeightData(), "focei", foceiControl(print = 0, etaPriorWeight = 0.5)),
       "posthoc"
     )
+    expect_error(
+      nlmixr2(
+        .etaPriorWeightMod,
+        .etaPriorWeightData(),
+        "posthoc",
+        posthocControl(print = 0, etaPriorWeight = 0.5, covMethod = "sa")
+      ),
+      "covariance"
+    )
+    # nothing to weight without etas
+    .ui <- rxode2::rxode2(.etaPriorWeightMod)
+    .pop <- rxode2::rxode2(function() {
+      ini({
+        ta <- 2
+        add.sd <- 0.3
+      })
+      model({
+        ipred <- ta
+        ipred ~ add(add.sd)
+      })
+    })
+    expect_null(.foceiEtaPriorWeight(.pop, 0.5))
+    .ctl <- .foceiEtaPriorWeightControl(.pop, foceiControl(etaPriorWeight = 0.5))
+    expect_equal(.ctl$etaPriorWeight, 1)
+    # the output pass runs no outer iterations whatever the control says
+    expect_warning(
+      .ctl <- .foceiEtaPriorWeightControl(.ui, foceiControl(etaPriorWeight = 0.5), noOuter = TRUE),
+      "marginal likelihood"
+    )
+    expect_equal(.ctl$etaPriorWeight, c(eta.a = 0.5, eta.b = 0.5))
+    expect_identical(.ctl$covMethod, 0L)
   })
 })

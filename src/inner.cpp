@@ -2193,7 +2193,7 @@ static inline void foceiEtaPriorWApply() {
 static void foceiEtaPriorWSetup(List &foceiO) {
   op_focei.etaPriorWOn = false;
   op_focei.etaPriorW.reset();
-  if (!foceiO.containsElementNamed("etaPriorWeight") ||
+  if (op_focei.neta == 0 || !foceiO.containsElementNamed("etaPriorWeight") ||
       Rf_isNull(foceiO["etaPriorWeight"])) return;
   arma::vec w = as<arma::vec>(foceiO["etaPriorWeight"]);
   if (w.n_elem == 1 && op_focei.neta > 1) w = arma::vec(op_focei.neta, arma::fill::value(w[0]));
