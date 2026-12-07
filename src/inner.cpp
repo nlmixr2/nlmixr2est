@@ -19718,6 +19718,28 @@ static bool outerTbsClamped(const VaeOuterE &E, int nobs) {
   }
   return false;
 }
+// One observation's prediction columns (f and its first/second/third sensitivities) into E row ko
+static void outerReadFRow(const OuterCols &C, const double *lhs, int ko, int neta, VaeOuterE &E) {
+  const int nd = C.nd;
+  E.f[ko] = lhs[C.predf];
+  for (int d = 0; d < C.f1.size(); ++d) E.a(ko, C.fDirIdx[d]) = lhs[C.f1[d]];
+  for (int r = 0; r < C.f2.size(); ++r) {
+    double v = lhs[C.f2[r]];
+    E.A(ko, C.iiF[r], C.jjF[r]) = v; E.A(ko, C.jjF[r], C.iiF[r]) = v;
+  }
+  if (E.A3.n_rows == 0) return;
+  static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
+  for (size_t r = 0; r < C.f3.size(); ++r) {
+    // symmetric in all three indices: fill every permutation whose first two are etas
+    const double v = lhs[C.f3[r]];
+    const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
+    for (int q = 0; q < 6; ++q) {
+      const int a = t[pm[q][0]], b = t[pm[q][1]], c = t[pm[q][2]];
+      if (a < neta && b < neta && c < nd)
+        E.A3(ko, a + neta * (b + neta * c)) = v;
+    }
+  }
+}
 // Read a solved subject's observation rows into E (sized by outerAllocE) and judge the
 // values read; `extra`, when given, also sees each observation's lhs row.  Shared by
 // outerSolveFill and the seeded-adjoint callback (#1496).
@@ -19725,7 +19747,7 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
                        int _rxId, rxSolveF *fns, const OuterCols &C, int nobs, double *lhs,
                        VaeOuterE &E, const std::function<void(int, const double *)> *extra = NULL,
                        int neta = 0) {
-  const int predf = C.predf, nsig = C.nsig, nd = C.nd;
+  const int nsig = C.nsig;
   const bool hasR = C.hasR, hasT = C.hasT;
   // pooled table -> THIS model's CMT basis (no-op when it is itself the pool)
   OdeSwapCmtScope _cmtScope(slot, op, ind);
@@ -19738,25 +19760,7 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
     lhsWalkNewind(ind, q);
     odeLhs(*fns, _rxId, curT, getOpIndSolve(op, ind, q), lhs);
     if (getIndEvid(ind, kk) != 0) continue;   // dose rows: solve advanced, no output
-    E.f[ko] = lhs[predf];
-    for (int d = 0; d < C.f1.size(); ++d) E.a(ko, C.fDirIdx[d]) = lhs[C.f1[d]];
-    for (int r = 0; r < C.f2.size(); ++r) {
-      double v = lhs[C.f2[r]];
-      E.A(ko, C.iiF[r], C.jjF[r]) = v; E.A(ko, C.jjF[r], C.iiF[r]) = v;
-    }
-    if (E.A3.n_rows > 0) {
-      for (size_t r = 0; r < C.f3.size(); ++r) {
-        // symmetric in all three indices: fill every permutation whose first two are etas
-        const double v = lhs[C.f3[r]];
-        const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
-        static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
-        for (int q = 0; q < 6; ++q) {
-          const int a = t[pm[q][0]], b = t[pm[q][1]], c = t[pm[q][2]];
-          if (a < neta && b < neta && c < nd)
-            E.A3(ko, a + neta * (b + neta * c)) = v;
-        }
-      }
-    }
+    outerReadFRow(C, lhs, ko, neta, E);
     if (hasR) outerReadRRow(C, lhs, ko, E);
     if (hasT) for (int c = 0; c < 4; ++c) E.trans(ko, c) = lhs[C.tr[c]];
     if (extra) (*extra)(ko, lhs);
