@@ -312,6 +312,12 @@ nmTest({
     )
     expect_identical(.agqStartGridFor(.grid, 1L, .grid$id, .grid$eta), .grid)
     expect_null(.agqStartGridFor(.grid, 0L, .grid$id, .grid$eta))
+    # the same subjects in another order take their own slices
+    .rev <- .agqStartGridFor(.grid, 1L, rev(.grid$id), .grid$eta)
+    expect_identical(.rev$id, rev(.grid$id))
+    expect_equal(.rev$center, .grid$center[, 12:1])
+    expect_equal(.rev$scale, .grid$scale[,, 12:1])
+    expect_equal(.rev$logDet, rev(.grid$logDet))
     .bad <- .grid
     .bad$scale <- aperm(.bad$scale, c(3, 1, 2))
     expect_warning(expect_null(.agqStartGridFor(.bad, 1L, .grid$id, .grid$eta)), "does not match")

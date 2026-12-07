@@ -6666,20 +6666,29 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' @param qcenter the fit's grid placement (1 is "start")
 #' @param idLvl subject ids of the fit's data
 #' @param eta eta names of the model, in order
-#' @return the grid, or `NULL` to place a new one
+#' @return the grid in the data's subject order, or `NULL` to place a new one
 #' @noRd
 .agqStartGridFor <- function(grid, qcenter, idLvl, eta) {
   if (is.null(grid) || qcenter != 1L) {
     return(NULL)
   }
+  .id <- as.character(grid$id)
+  .idLvl <- as.character(idLvl)
   if (
-    !identical(as.character(grid$id), as.character(idLvl)) ||
+    length(.id) != length(.idLvl) ||
+      anyDuplicated(.id) ||
+      !setequal(.id, .idLvl) ||
       !identical(as.character(grid$eta), as.character(eta)) ||
-      !.agqStartGridShape(grid, length(eta), length(idLvl))
+      !.agqStartGridShape(grid, length(eta), length(.idLvl))
   ) {
     warning("saved quadrature grid does not match the data; placed anew", call. = FALSE)
     return(NULL)
   }
+  .o <- match(.idLvl, .id)
+  grid$center <- grid$center[, .o, drop = FALSE]
+  grid$scale <- grid$scale[,, .o, drop = FALSE]
+  grid$logDet <- grid$logDet[.o]
+  grid$id <- grid$id[.o]
   grid
 }
 
