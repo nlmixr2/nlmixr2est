@@ -443,25 +443,82 @@
 #' @param parHist data.frame with one row per iteration, columns for parameters.
 #'   Transformed columns use the internal name (e.g., \code{rxBoundedTr.td1}).
 #' @param transforms list of transform specifications
-#' @return modified data.frame with back-transformed values and original names
+#' @return modified data.frame with back-transformed values and original names;
+#'   gradient and scaled rows stay internal
 #' @author Hajar Besbassi
 #' @noRd
 .backTransformParHist <- function(parHist, transforms) {
   if (is.null(parHist) || length(transforms) == 0) {
     return(parHist)
   }
+  # the internal values sit in the Unscaled rows (Scaled when none were kept);
+  # Back-Transformed rows take the same iteration's value, since the C++ print
+  # back-transform covers only some bound types
+  .rows <- rep(TRUE, nrow(parHist))
+  .back <- integer(0)
+  .src <- integer(0)
+  if ("type" %in% names(parHist)) {
+    .type <- as.character(parHist$type)
+    .rows <- .type == if (any(.type == "Unscaled")) "Unscaled" else "Scaled"
+    .back <- which(.type == "Back-Transformed")
+    .src <- match(parHist$iter[.back], parHist$iter[.rows])
+    .back <- .back[!is.na(.src)]
+    .src <- which(.rows)[.src[!is.na(.src)]]
+  }
   for (.tr in transforms) {
     .col <- .tr$internalName
     if (!.col %in% names(parHist)) {
       next
     }
-    .vals <- parHist[[.col]]
-    parHist[[.col]] <- .boundedTransformBack(.tr, .vals)
+    .nat <- .boundedTransformBack(.tr, parHist[[.col]])
+    parHist[[.col]][.back] <- .nat[.src]
+    parHist[[.col]][.rows] <- .nat[.rows]
     # Rename the column to the original parameter name
     names(parHist)[names(parHist) == .col] <- .tr$name
   }
   parHist
 }
+#' Apply the model's own back-transform to the Back-Transformed parHist rows
+#'
+#' Once the bounds are restored, a bounded theta's `exp()`/`expit()`/`probitInv()`
+#' back-transform (as in `$parFixed`) applies to its Back-Transformed rows too.
+#' @param parHist data.frame from `.backTransformParHist()`
+#' @param transforms list of transform specifications
+#' @param ui the restored ui
+#' @param xform `.iterPrintXParFromUi(ui)`
+#' @return modified data.frame
+#' @noRd
+.backTransformParHistModel <- function(parHist, transforms, ui, xform) {
+  if (!("type" %in% names(parHist))) {
+    return(parHist)
+  }
+  .back <- as.character(parHist$type) == "Back-Transformed"
+  if (!any(.back)) {
+    return(parHist)
+  }
+  .iniDf <- ui$iniDf
+  for (.tr in transforms) {
+    .n <- .iniDf$ntheta[match(.tr$name, .iniDf$name)]
+    if (is.na(.n) || !(.tr$name %in% names(parHist))) {
+      next
+    }
+    .v <- parHist[[.tr$name]][.back]
+    if (.n %in% xform$logNthetas) {
+      .v <- exp(.v)
+    } else if (.n %in% xform$logitNthetas) {
+      .w <- match(.n, xform$logitNthetas)
+      .v <- rxode2::expit(.v, xform$logitNthetasLow[.w], xform$logitNthetasHi[.w])
+    } else if (.n %in% xform$probitNthetas) {
+      .w <- match(.n, xform$probitNthetas)
+      .v <- rxode2::probitInv(.v, xform$probitNthetasLow[.w], xform$probitNthetasHi[.w])
+    } else {
+      next
+    }
+    parHist[[.tr$name]][.back] <- .v
+  }
+  parHist
+}
+
 #' Post estimation back transform the thetaDf (and a positional fullTheta)
 #'
 #' @param env environment to back-transform
@@ -780,6 +837,9 @@
   # the parameter table's back-transform reads xform, not the *F fields
   if (exists("xform", envir = env, inherits = FALSE)) {
     env$xform <- .xform
+  }
+  if (exists("parHistData", envir = env) && !is.null(env$parHistData)) {
+    env$parHistData <- .backTransformParHistModel(env$parHistData, .transforms, .newUi, .xform)
   }
   env$logThetasF <- .xform$logNthetas
   env$logitThetasF <- .xform$logitNthetas
