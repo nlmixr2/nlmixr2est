@@ -747,6 +747,9 @@
   objective that the table step added and evaluated at the FOCE ETAs.  It now
   reports its own FOCE objective, which matches a zero-iteration `est = "foce"`
   (`est = "focep"` for FOCE+) (#1746).  Use `setOfv(fit, "focei")` to add the FOCEi objective.
+- `est = "fo"`/`"foi"` with `posthoc = FALSE` no longer reports a FOCE/FOCEi
+  objective evaluated at eta = 0 as `$objf`; it reports the FO objective
+  (#1746).
 - The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
   covariance builder no longer reuse an eta's sensitivity direction for a
   mu-referenced theta or covariate coefficient that also moves another model
