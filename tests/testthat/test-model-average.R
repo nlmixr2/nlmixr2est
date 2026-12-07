@@ -52,8 +52,7 @@ test_that("nlmixr2ModelAverage refuses misaligned tables and bad weights", {
   d3 <- d
   d3$TIME[2] <- 4
   expect_error(nlmixr2ModelAverage(list(d, d3), c(1, 1)), "'TIME'.*row 2")
-  expect_error(nlmixr2ModelAverage(list(d, d[, -2]), c(1, 1)), "lacks the 'TIME'")
-  expect_error(nlmixr2ModelAverage(list(d[, -1], d[, -1]), c(1, 1)), "'ID' column")
+  expect_error(nlmixr2ModelAverage(list(d, d[, -2]), c(1, 1)), "lacks the 'time'")
   expect_error(nlmixr2ModelAverage(list(d), 1), "two or more")
   expect_error(nlmixr2ModelAverage(list(d, d), c(1, 1, 1)), "length 2")
   expect_error(nlmixr2ModelAverage(list(d, d), c(-1, 1)), "non-negative")
@@ -63,6 +62,32 @@ test_that("nlmixr2ModelAverage refuses misaligned tables and bad weights", {
     nlmixr2ModelAverage(list(d, d), matrix(1, 2, 2, dimnames = list(c("1", "9"), NULL))),
     "no row for ID: 2"
   )
+})
+
+test_that("nlmixr2ModelAverage key checks do not depend on table order", {
+  d <- data.frame(ID = c(1, 1, 2, 2), TIME = c(1, 2, 1, 2), IPRED = 1:4)
+  dc <- cbind(d, CMT = 1)
+  expect_error(nlmixr2ModelAverage(list(d, dc), c(1, 1)), "table 1 lacks the 'cmt'")
+  expect_error(nlmixr2ModelAverage(list(dc, d), c(1, 1)), "table 2 lacks the 'cmt'")
+  # keys spelled differently match and are not reported as dropped
+  dl <- d
+  names(dl) <- c("id", "time", "IPRED")
+  dl$IPRED <- 5:8
+  expect_silent(avg <- nlmixr2ModelAverage(list(d, dl), c(1, 1)))
+  expect_identical(names(avg), c("ID", "TIME", "IPRED"))
+  expect_equal(avg$IPRED, c(3, 4, 5, 6))
+  # numeric keys differing below print precision give a row number
+  d2 <- d
+  d2$TIME[3] <- d2$TIME[3] + 1e-15
+  expect_error(nlmixr2ModelAverage(list(d, d2), c(1, 1)), "'TIME' \\(first at row 3\\)")
+})
+
+test_that("nlmixr2ModelAverage treats tables without ID as one subject", {
+  d <- data.frame(TIME = 1:3, IPRED = 1:3)
+  d2 <- data.frame(TIME = 1:3, IPRED = 4:6)
+  avg <- nlmixr2ModelAverage(list(d, d2), c(1, 2))
+  expect_equal(avg$IPRED, (1:3 + 2 * 4:6) / 3)
+  expect_equal(dim(attr(avg, "weights")), c(1L, 2L))
 })
 
 test_that("nlmixr2ModelAverage averages rxSolve output", {

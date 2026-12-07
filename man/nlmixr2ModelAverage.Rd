@@ -31,7 +31,8 @@ kept unchanged.  A non-numeric column is kept when it is identical in
 every table and dropped (with a message) otherwise, as is a column
 missing from some tables.  The tables must have the same rows in the same
 order, with matching `ID`, `TIME`, `EVID` and `CMT` (and `sim.id`)
-columns, matched case-insensitively.
+columns, matched case-insensitively; tables without an `ID` column are
+treated as a single subject.
 }
 \examples{
 d <- data.frame(ID = c(1, 1, 2, 2), TIME = c(1, 2, 1, 2), DV = 1:4)
