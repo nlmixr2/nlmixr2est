@@ -241,21 +241,22 @@
     "lower_exp" = tr$lower + exp(val),
     "upper_exp" = tr$upper - exp(val),
     "log1p" = expm1(val),
+    "log" = exp(val),
     val
   )
 }
 
 #' Bounds to restore on a back-transformed theta
 #'
-#' The mu5 (mu-referenced) `log(1+theta)` does not enforce the user's bounds, so
-#' they are widened to hold the estimate.
+#' The mu-referenced `log(1+theta)` (mu5) and `log(theta)` do not enforce the
+#' user's bounds, so they are widened to hold the estimate.
 #'
 #' @param tr transform specification
 #' @param nat natural-scale estimate
 #' @return `c(lower, upper)`
 #' @noRd
 .boundedTransformBounds <- function(tr, nat) {
-  if (identical(tr$type, "log1p") && is.finite(nat)) {
+  if (tr$type %in% c("log1p", "log") && is.finite(nat)) {
     return(c(min(tr$lower, nat), max(tr$upper, nat)))
   }
   c(tr$lower, tr$upper)
@@ -581,6 +582,7 @@
     "lower_exp" = natVal - tr$lower,
     "upper_exp" = -(tr$upper - natVal),
     "log1p" = 1 + natVal,
+    "log" = natVal,
     1.0
   )
 }
@@ -720,7 +722,7 @@
     ui$lstExpr[[i]]
   })
 
-  # lines a transform rewrote (mu5) go back
+  # lines a transform rewrote (mu5, log typical values) go back
   for (.tr in transforms) {
     if (is.null(.tr$lineNew)) {
       next

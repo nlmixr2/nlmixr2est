@@ -177,6 +177,9 @@
   `exp(tcl + eta.cl + clWt*log(WT/70))`, so `clWt` is mu-referenced ("mu6",
   noted as `mu6 item:` in the fit).  The fit reports the model as written
   (#1724).
+- A natural-scale typical value, as in `v <- tv * exp(eta.v)`, is now fit by
+  every mu-referenced method (except with `fast = TRUE`) as the equivalent
+  `exp(log(tv) + eta.v)`, with `tv` back-transformed for the report (#1724).
 - The FOCEi and nlm-family fit setups compile their prediction, inner and
   sensitivity models in the background and join them before the fit; the fit
   is unchanged.  This is on by default with an rxode2 whose background
