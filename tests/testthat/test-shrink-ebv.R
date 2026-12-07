@@ -89,6 +89,10 @@ test_that("SAEM chain variances: an unsampled subject keeps its prior variance",
   .c$saemControl <- list(mcmc = list(niter = c(4L, 1L)))
   .c$ranef <- data.frame(ID = 1:3, eta.cl = 0)
   expect_null(.shrinkEbvSaemChains(.c))
+  # an early stop after 1 of nEm = 100: the window counts what ran, not nEm
+  .c$phiM <- array(0, c(3L, 3L, 5L, 1L))
+  .c$saemControl <- list(mcmc = list(niter = c(4L, 100L)))
+  expect_null(.shrinkEbvSaemChains(.c))
   # not SAEM: phiC
   .e$est <- "focei"
   .s <- .shrinkAddEbv(.ebvShrinkTab(data.frame(eta.cl = c(0.1, -0.3, 0.2)), 0.4), .e)

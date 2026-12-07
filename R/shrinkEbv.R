@@ -111,8 +111,8 @@
 
 #' Per-subject conditional variances from a SAEM fit's own chains
 #'
-#' The draws are the chains of the last half of the `nEm` iterations, as in
-#' `addCondDist()`.  An eta SAEM does not sample for a subject (uninformative)
+#' The draws are the chains of the last half of the `nEm` iterations that
+#' ran.  An eta SAEM does not sample for a subject (uninformative)
 #' keeps its prior variance, so it counts as fully shrunk.  The chain
 #' variances are cached in the fit as `shrinkEbvSaem` once the chains exist.
 #' @param fit fit environment
@@ -154,12 +154,20 @@
     .phiM <- .deserializeRaw(.phiM, rxode2::rxGetSerialType_(.phiM))
   }
   .saem <- get0("saem0", envir = fit, inherits = FALSE)
-  .nEm <- get0("saemControl", envir = fit, inherits = FALSE)$mcmc$niter[2]
   .ranef <- get0("ranef", envir = fit, inherits = FALSE)
-  if (!is.array(.phiM) || length(dim(.phiM)) != 4L || is.null(.saem) || length(.nEm) != 1L || !is.data.frame(.ranef)) {
+  if (!is.array(.phiM) || length(dim(.phiM)) != 4L || is.null(.saem) || !is.data.frame(.ranef)) {
     return(NULL)
   }
-  .nit <- min(as.integer(.nEm) %/% 2L, dim(.phiM)[3])
+  # the burn-in actually used (nBurn = "auto"), else the configured one
+  .nBurn <- attr(.saem, "saem.cfg")$nPhase1
+  if (length(.nBurn) != 1L) {
+    .nBurn <- get0("saemControl", envir = fit, inherits = FALSE)$mcmc$niter[1]
+  }
+  if (length(.nBurn) != 1L || !is.numeric(.nBurn)) {
+    return(NULL)
+  }
+  # an early stop trims phiM, so count the nEm iterations that ran
+  .nit <- (dim(.phiM)[3] - as.integer(.nBurn)) %/% 2L
   if (.nit < 1L) {
     return(NULL)
   }
