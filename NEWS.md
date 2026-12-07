@@ -579,6 +579,11 @@
   that depends on a theta, or an initial condition that depends on a parameter keeps
   the central difference.
 
+- `est = "laplace"` with `fast = TRUE` and Gaussian endpoints now takes the
+  exact analytic gradient (the ll() route, built from the closed-form
+  log-density) instead of falling back to finite differences; the gradient
+  equals the same model written with an explicit `ll()` endpoint.
+
 - A FOCEi outer optimizer, or an `nlmixr2GradFun()` gradient, that asks for
   the gradient before the objective no longer stops R: the gradient's history
   row read the last objective iteration, which did not exist yet.  FOCEi now
