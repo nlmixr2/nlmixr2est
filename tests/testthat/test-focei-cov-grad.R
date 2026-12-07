@@ -56,9 +56,9 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     .ms <- .covGradModels()
     for (.n in names(.ms)) {
-      # the stencil is the noisy side: the one-compartment warfarin model needs tight
-      # covariance solves to bring it within 2%, theo's stencil is worse with them
-      .tol <- if (.n == "warf") list(covSolveTol = 1e-10, covInnerTol = 1e-10) else list()
+      # the stencil is the noisy side: it needs tight covariance solves to come within
+      # 2% (theo's small eta.v variance is 37% off without them)
+      .tol <- list(covSolveTol = 1e-12, covInnerTol = 1e-12)
       .off <- do.call(.covGradFit, c(list(.ms[[.n]], fast = TRUE), .tol))
       .on <- do.call(.covGradFit, c(list(.ms[[.n]], fast = TRUE, covGrad = TRUE), .tol))
       expect_false(isTRUE(.off$env$covRGrad), info = .n)
@@ -95,5 +95,11 @@ nmTest({
     # fast = TRUE with covFull = FALSE: the theta-only stage is not covered either
     expect_message(.th <- .covGradFit(.m, fast = TRUE, covGrad = TRUE, covFull = FALSE), "covGrad: not used")
     expect_false(isTRUE(.th$env$covRGrad))
+    # covMethod = "analytic" is its own covariance, not the finite-difference one
+    expect_message(
+      .an <- .covGradFit(.m, fast = TRUE, covGrad = TRUE, covMethod = "analytic"),
+      "has its own covariance"
+    )
+    expect_false(isTRUE(.an$env$covRGrad))
   })
 })

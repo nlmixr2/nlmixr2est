@@ -302,10 +302,14 @@
   if (is.numeric(.cm) && identical(as.integer(.cm), 0L) && !identical(.control$covType, "analytic")) {
     return(invisible(FALSE))
   }
+  if (identical(.control$covType, "analytic")) {
+    message("covGrad: not used, covMethod = \"analytic\" has its own covariance")
+    return(invisible(TRUE))
+  }
   .why <- if (!isTRUE(.control$fast)) {
     "it needs the analytic gradient (fast = TRUE)"
-  } else if (!isTRUE(.control$covFull) || identical(.control$covType, "analytic")) {
-    "it needs the finite-difference full covariance (covFull = TRUE, not covMethod = \"analytic\")"
+  } else if (!isTRUE(.control$covFull)) {
+    "it needs the full covariance (covFull = TRUE)"
   } else {
     "this fit is outside the exact gradient's scope"
   }

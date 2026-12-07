@@ -14760,6 +14760,13 @@ static bool foceiFdFullGradOk(const FdFullCtx &c) {
   if (G.nom != c.nom || G.nLam > 0 || op_focei.mixIdxN != 0) return false;
   return op_focei.priorSpec == NULL && nlmixrPenNSubject() == 0 && nlmixrPenNPop() == 0;
 }
+// Scale below which a parameter's relative step stops shrinking: 0.1 for a theta, the
+// variance itself for a diagonal Omega element, sqrt(Om_aa Om_bb) for an off-diagonal one
+static double foceiFdFullStepFloor(const FdFullCtx &c, int k) {
+  if (k < c.nth) return 0.1;
+  const int q = k - c.nth, a = c.omA[q] - 1, b = c.omB[q] - 1;
+  return std::sqrt(std::fabs(c.Om0(a, a) * c.Om0(b, b)));
+}
 static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
                               std::vector<double> &h, bool needS, arma::mat &R, arma::mat &S) {
   std::vector<int> row;
@@ -14770,9 +14777,9 @@ static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
   std::vector<double> x = x0;
   arma::vec gp, gm;
   for (int k = 0; k < np; ++k) {
-    // a relative step, floored so a near-zero parameter (an off-diagonal omega, a theta
-    // at 0) does not difference the inner problem's noise, unless a step was given
-    double hk = (R_FINITE(h[k]) && h[k] > 0) ? h[k] : 1e-3 * std::max(std::fabs(x0[k]), 0.1);
+    // a relative step, unless one was given.  A theta at 0 is floored at 0.1; an Omega
+    // element at the scale of its variances, so a small variance is not stepped past 0
+    double hk = (R_FINITE(h[k]) && h[k] > 0) ? h[k] : 1e-3 * std::max(std::fabs(x0[k]), foceiFdFullStepFloor(c, k));
     h[k] = hk;   // the steps used, for the covariance store
     x[k] = x0[k] + hk;
     bool okp = foceiFdFullGradAt(c, row, x, gp, NULL);
@@ -14789,14 +14796,14 @@ static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
   return true;
 }
 
-// The full stage about the fit: a step search per coordinate (the estimation's settings,
-// or with covKnobs the covariance stage's), R = H/2 by the shared stencil (a coordinate
-// whose search fails takes the step-doubling diagonal and its step), and S from the
-// per-subject values at the stencil's own x +/- h points.  The live state is restored.
 // Whether the analytic outer gradient is live, so the exact scores and gradient exist
 static inline bool foceiFdFullFastOn() {
   return op_focei.fast && op_foceiFitEnvSet && _gradPooled.ok;
 }
+// The full stage about the fit: a step search per coordinate (the estimation's settings,
+// or with covKnobs the covariance stage's), R = H/2 by the shared stencil (a coordinate
+// whose search fails takes the step-doubling diagonal and its step), and S from the
+// per-subject values at the stencil's own x +/- h points.  The live state is restored.
 static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullResult &res) {
   if (op_focei.neta <= 0) return false;
   FdFullCtx &c = res.c;
@@ -14941,7 +14948,11 @@ static bool foceiFdFullFromStore(Environment e, bool needS, FdFullResult &res) {
   if (needS && !res.okS) {
     FdFullStateGuard _restore;
     CovStageScope _st(covStFullS);
-    res.okS = foceiFdSFull(c, res.x0, res.h, res.S);
+    // a covGrad R stored without S: the exact scores, as the compute would have taken
+    std::vector<int> row;
+    res.okS = op_focei.covGrad && foceiFdFullFastOn() && foceiFdFullGradOk(c) &&
+      foceiFdFullRows(row) && foceiFdFullS(c, row, res.x0, res.S);
+    if (!res.okS) res.okS = foceiFdSFull(c, res.x0, res.h, res.S);
   }
   return true;
 }
