@@ -356,19 +356,7 @@
   .idf <- ui$iniDf
   .etaRows <- .idf[!is.na(.idf$neta1) & .idf$neta1 == .idf$neta2, , drop = FALSE]
   .etaRows <- .etaRows[order(.etaRows$neta1), , drop = FALSE]
-  .eta <- as.character(.etaRows$name)
-  .occ <- .foceiNameOccurrence(ui, .eta)
-  # a mu-referenced theta that also appears elsewhere (e.g. in the residual model) has
-  # df/dtheta != df/deta as well: count it with its eta, so the theta gets its own direction
-  .mr <- tryCatch(ui$muRefDataFrame, error = function(e) NULL)
-  if (!is.null(.mr) && nrow(.mr) > 0L) {
-    .th <- as.character(.mr$theta[match(.eta, .mr$eta)])
-    .has <- !is.na(.th)
-    if (any(.has)) {
-      .occ[.has] <- pmax(.occ[.has], .foceiNameOccurrence(ui, .th[.has]))
-    }
-  }
-  .occ
+  .foceiNameOccurrence(ui, as.character(.etaRows$name))
 }
 #' Thetas used more than once in the model: a mu-ref theta that also moves another
 #' line has `df/dtheta != df/deta`, so it cannot reuse its eta's direction.

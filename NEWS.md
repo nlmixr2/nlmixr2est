@@ -482,12 +482,11 @@
 
 ## Bug fixes
 
-- The analytic outer gradient (`fast = TRUE`, also the adjoint route) and the
-  analytic covariance were wrong for a mu-referenced theta that also enters the
-  residual variance directly (e.g. `sdr <- add.sd + 0.3*exp(tcl)` with
-  `cl <- exp(tcl + eta.cl)`) under FOCEi and FOCE: the theta reused its eta's
-  sensitivity direction and lost the `dR/dtheta` term.  Such a theta now gets
-  its own direction.
+- The analytic outer gradient (`fast = TRUE`) and the analytic covariance
+  were wrong for a mu-referenced theta also used in another model line, such
+  as the residual variance (`sdr <- add.sd + 0.3*exp(tcl)` with
+  `cl <- exp(tcl + eta.cl)`): the theta reused its eta's sensitivity
+  direction.  Such a theta now gets its own direction.
 
 - focei's finite-difference sensitivities, used for a parameter in a dosing
   expression with `foceiControl(eventSens = "fd")` and for a `delay()`
