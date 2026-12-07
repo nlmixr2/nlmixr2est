@@ -4662,8 +4662,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 10: innerOeta is stored unoptimized (#1321).
   ## Version 11: delay() duration parameters are finite-differenced (#1300).
   ## Version 12: extended mu-referencing changes the augmented outer model.
-  ## Version 13: the augmented models declare the inner linCmt() carry states (#1583).
-  .cacheFormat <- 13L
+  ## Version 13: the ll() outer model carries the 3rd-order eta block (exact dH/dX).
+  ## Version 14: the augmented models declare the inner linCmt() carry states (#1583).
+  .cacheFormat <- 14L
   .conditional <- rxode2::rxGetControl(.ui, "innerHessian", "focei") == "conditional" ||
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(
@@ -4787,7 +4788,11 @@ rxUiGet.foceiModel <- function(x, ...) {
   .cacheFile <- rxUiGet.foceiModelCache(x, ...)
   if (file.exists(.cacheFile)) {
     .ret <- readRDS(.cacheFile)
-    .ret[] <- lapply(.ret, .foceiModelCacheInflate)
+    # models rebuilt from text compile in the background (rxode2.compile.async)
+    .ret[] <- .nlmixr2estWithCompileAsync(
+      lapply(.ret, .foceiModelCacheInflate),
+      cores = .nlmixr2estCompileCores(x[[1]])
+    )
     .foceiNoteLinCmtCarryN(x[[1]], .ret$inner)
     # the build's carry-cap warnings, which a cached bundle skips
     for (.w in attr(.ret, "carryCapWarnings")) {
@@ -4799,13 +4804,18 @@ rxUiGet.foceiModel <- function(x, ...) {
   on.exit(nlmixr2global$carryCapWarnings <- NULL, add = TRUE)
   .ui <- x[[1]]
   .iniDf <- get("iniDf", .ui)
-  .ret <- if (all(is.na(.iniDf$neta1))) {
-    rxUiGet.ebe(x, ...)
-  } else if (rxode2::rxGetControl(.ui, "interaction", 1L)) {
-    rxUiGet.focei(x, ...)
-  } else {
-    rxUiGet.foce(x, ...)
-  }
+  # the pred, inner and sensitivity models compile in the background
+  # (rxode2.compile.async); all are joined before the bundle is cached
+  .ret <- .nlmixr2estWithCompileAsync(
+    if (all(is.na(.iniDf$neta1))) {
+      rxUiGet.ebe(x, ...)
+    } else if (rxode2::rxGetControl(.ui, "interaction", 1L)) {
+      rxUiGet.focei(x, ...)
+    } else {
+      rxUiGet.foce(x, ...)
+    },
+    cores = .nlmixr2estCompileCores(.ui)
+  )
   attr(.ret, "carryCapWarnings") <- nlmixr2global$carryCapWarnings
   .store <- .ret
   .store[] <- lapply(.store, .foceiModelCacheDeflate)
@@ -5703,6 +5713,10 @@ rxUiGet.foceiMuRefVector <- function(x, ...) {
   .ui <- x[[1]]
   .iniDf <- .ui$iniDf
   .muRefDataFrame <- .ui$muRefDataFrame
+  # a theta or eta also used elsewhere cannot take the theta-reset mean shift
+  if (is.data.frame(.muRefDataFrame)) {
+    .muRefDataFrame <- .muRefDataFrame[!(.muRefDataFrame$theta %in% .muRefSharedMu(.ui)), , drop = FALSE]
+  }
   .w <- which(!is.na(.iniDf$ntheta))
   .i2 <- .iniDf[-.w, ]
   if (length(.i2$name) > 0) {
