@@ -56,12 +56,16 @@
 
 .nlmixrPopTimingStack <- function(preTiming) {
   .lastTime <- setNames(nlmixr2global$timingStack[length(nlmixr2global$timingStack)], NULL)
-  if (length(nlmixr2global$timingStack) == 1L) {
+  if (length(nlmixr2global$timingStack) <= 1L) {
     nlmixr2global$timingStack <- NULL
     .time <- setNames((proc.time() - preTiming)["elapsed"], NULL)
   } else {
     .time <- setNames((proc.time() - preTiming)["elapsed"], NULL)
-    nlmixr2global$timingStack <- nlmixr2global$timingStack[-length(nlmixr2global$timingStack)] + .time
+    # only the direct parent excludes this stage; the parent's own elapsed
+    # time already holds it when the parent is popped into its own parent
+    .n <- length(nlmixr2global$timingStack) - 1L
+    nlmixr2global$timingStack <- nlmixr2global$timingStack[-(.n + 1L)]
+    nlmixr2global$timingStack[.n] <- nlmixr2global$timingStack[.n] + .time
   }
   .time - .lastTime
 }
@@ -131,6 +135,25 @@
 #' @return Nothing called for side effects
 #' @author Matthew L. Fidler
 #' @noRd
+#' Book time measured elsewhere under its own stage
+#'
+#' Inside an active `nlmixrWithTiming()`, records `time` seconds under `name`
+#' and takes them out of the enclosing stage, as a nested stage would.
+#' @param name stage name
+#' @param time elapsed seconds
+#' @param envir as in `nlmixrWithTiming()`
+#' @return Nothing, called for side effects
+#' @noRd
+.nlmixrSplitTiming <- function(name, time, envir = NULL) {
+  if (length(time) != 1L || !is.finite(time) || time <= 0) {
+    return(invisible())
+  }
+  .pt <- proc.time()
+  .pt[["elapsed"]] <- .pt[["elapsed"]] - time
+  .nlmixrPushTimingStack(name)
+  .nlmixrFinalizeTiming(name, .pt, envir)
+  invisible()
+}
 .nlmixrFinalizeTiming <- function(name, preTiming, envir = NULL) {
   if (inherits(envir, "nlmixr2FitData")) {
     envir <- envir$env
