@@ -220,6 +220,26 @@ test_that("SAEM chain reuse follows a plateau-stopped EM phase", {
   expect_null(.etaSamplesSaem(.mock, 1L, 3L))
 })
 
+test_that("SAEM chain reuse counts nEm from the burn-in nBurn = 'auto' used (#1755)", {
+  skip_on_cran()
+  .fit <- .etaSamplesTheo("saem")
+  .niter <- .fit$env$saemControl$mcmc$niter
+  # as nBurn = "auto" leaves it: burn-in ended before the configured nBurnMax
+  .ctl <- .fit$env$saemControl
+  .ctl$mcmc$niter[1] <- .niter[1] + 400L
+  .saem <- .fit$saem
+  .cfg <- attr(.saem, "saem.cfg")
+  .cfg$nPhase1 <- .niter[1]
+  attr(.saem, "saem.cfg") <- .cfg
+  .mock <- list(phiM = .fit$phiM, saem = .saem, env = list(saemControl = .ctl), eta = .fit$eta, ui = .fit$ui)
+  .full <- .etaSamplesSaem(.fit, 150L, 3L)
+  expect_false(is.null(.full))
+  expect_equal(.etaSamplesSaem(.mock, 150L, 3L), .full)
+  # one EM iteration has no last half to draw from
+  .mock$phiM <- .fit$phiM[,, seq_len(.niter[1] + 1L), , drop = FALSE]
+  expect_null(.etaSamplesSaem(.mock, 1L, 3L))
+})
+
 test_that("SAEM chain draws follow the etas' declared order", {
   skip_on_cran()
   # nolint start: object_usage_linter.
