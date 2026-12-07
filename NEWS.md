@@ -6,8 +6,9 @@
   ODE tolerance of `1e-4` (`saemControl(burnRtol = 1e-4)`, absolute tolerance
   loosened by the same factor) and returns to the `rxControl()` tolerance for
   the EM phase, the covariance and everything after.  This cut the burn-in
-  time of a 120-subject ODE model by about a third; `burnRtol = NULL`
-  restores the previous behavior (#1608).
+  time of a 120-subject ODE model by about a third.  The burn-in tolerance
+  follows `saemControl(sigdig=)` as `10^(-sigdig - 1)` when `sigdig` is set;
+  `burnRtol = NULL` restores the previous behavior (#1608).
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
   approximation NONMEM uses for `METHOD=COND LAPLACE INTERACTION` (Wang 2007,
   J Pharmacokinet Pharmacodyn 34:575, Eq. 15): the inner Hessian and the

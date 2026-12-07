@@ -14,6 +14,18 @@ test_that("saemControl(burnRtol=) is validated and stored", {
   expect_error(saemControl(burnRtol = 1), "burnRtol")
 })
 
+test_that("saemControl(burnRtol=) follows sigdig by default", {
+  expect_equal(saemControl(sigdig = 3)$burnRtol, 1e-4)
+  expect_equal(saemControl(sigdig = 2)$burnRtol, 1e-3)
+  expect_equal(saemControl(sigdig = 5)$burnRtol, 1e-6)
+  # the burn-in stays looser than the sigdig-scaled rxControl rtol
+  .ctl <- saemControl(sigdig = 5)
+  expect_equal(.saemBurnTolFactor(.ctl$burnRtol, .ctl$rxControl), 1e4)
+  # an explicit value or NULL wins over sigdig
+  expect_equal(saemControl(sigdig = 5, burnRtol = 1e-3)$burnRtol, 1e-3)
+  expect_null(saemControl(sigdig = 5, burnRtol = NULL)$burnRtol)
+})
+
 nmTest({
   test_that("only the burn-in solves at the loosened tolerance", {
     one.cmt <- function() {
