@@ -400,6 +400,18 @@
   nlm-family controls (`nlminbControl()`, `lbfgsb3cControl()`, ...) sets
   the relative tolerance (default `1e-4`); `NA` turns it off (#1505).
 
+- A fit whose outer optimizer records a gradient (the nlm family, FOCEi's
+  analytic gradient) now notes in `$runInfo` an estimated theta whose last
+  gradient is exactly zero (`zero final gradient: "twt"`), as when the data
+  never reach it.  `zeroGradWarn = FALSE` in `foceiControl()` or a
+  gradient-based nlm-family control turns it off (#1505).
+
+- `$parHistData` of a fit with bounded-transformed thetas no longer
+  back-transforms its gradient rows, and its `Back-Transformed` rows now
+  hold the natural-scale value for every bound type (two-sided bounds were
+  back-transformed twice, one-sided ones not at all), followed by the
+  theta's own `exp()`/`expit()` back-transform as in `$parFixed` (#1505).
+
 - After the covariance step, a fit warns (in `$runInfo`) about pairs of
   estimates correlated at `|r| >= 0.95`, e.g. `highly correlated estimates:
   tcl/tv (0.98)`.  `corWarn=` in every method's control (e.g.
@@ -488,6 +500,17 @@
   saying what is unsupported, instead of the old misleading one (#1464).
 
 ## Bug fixes
+
+- focei's finite-difference sensitivities, used for a parameter in a dosing
+  expression with `foceiControl(eventSens = "fd")` and for a `delay()`
+  duration in every mode, now stay aligned with the observations when the
+  data hold records that are neither doses nor observations: `evid = 2` rows,
+  `mtime()` records, or the hidden stop rxode2 adds at a lagged dose's record
+  time (`alag()` with NONMEM-style `EVID = 1`).  Each such record took an
+  observation's place, so every later observation used the sensitivity of the
+  record before it, and the objective at the same parameters changed with
+  these records (by 6.3 for `theo_sd` with an `alag()` eta, by 29 for a
+  `delay()` model with two `evid = 2` rows per subject).
 
 - A switch at a modeled time that moves with an estimated parameter
   (`mtime(tsw) <- exp(ltsw + eta.sw)` with `t >= tsw`) has an exact gradient:
@@ -625,6 +648,14 @@
 
 ### Covariance
 
+- `est = "saem"` with `covMethod = "sa"` now reports its covariance phase under
+  `fit$time$covariance`; it was counted as `saem` time, leaving `covariance`
+  near 0 s (#1606).
+
+- `fit$time` no longer subtracts a stage nested two or more deep from every
+  enclosing stage; only its direct parent excludes it, so outer stages are not
+  under-counted and `other` is not inflated.
+
 - `covType = "analytic"` now declines to the finite-difference covariance
   when a likelihood penalty is active, so the covariance includes the
   penalty's curvature instead of describing the unpenalised likelihood
@@ -707,6 +738,16 @@
 
 ### Estimation
 
+- `tad()`, `tlast()` and `dosenum()` no longer read `NA` at every
+  observation during estimation: the estimators' walk over a subject's
+  records now replays its doses as `rxSolve()` does, so FOCEi no longer
+  returns the penalty objective for such a model (#1626).
+- `est = "fo"` and `est = "foi"` now build the residual covariance from the
+  observed rows only, so an `mtime()` record or the hidden start record
+  rxode2 adds for a subject whose data start after time 0 no longer changes
+  the objective, estimates or covariance.  With no observations at all, FO
+  now gives an objective of 0, as FOCEi does, instead of an error or a wrong
+  value.
 - The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
   covariance builder no longer reuse an eta's sensitivity direction for a
   mu-referenced theta or covariate coefficient that also moves another model
@@ -1187,6 +1228,11 @@
   is now held until those frames have returned.
 
 ### NPDE
+
+- NPDE now decorrelate a subject's observations.  The Cholesky route
+  multiplied by `inv(U)` instead of `inv(U)'` and the eigen fallback used
+  `V^(1/2)` instead of `V^(-1/2)`, so NPDE within a subject stayed correlated
+  (#1592).
 
 - NPDE of censored observations now draws each censored value from the
   subject's simulated predictive distribution (a Gaussian copula of the

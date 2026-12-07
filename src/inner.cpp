@@ -276,6 +276,8 @@ extern "C" {
   nmDfKeepCols_t nmDfKeepCols = NULL;
   nmDfLevels_t nmDfLevels = NULL;
   nmDfSolveRefused_t nmDfSolveRefused = NULL;
+  nmHandleTlast_t nmHandleTlast = NULL;
+  rx_solve *nmRxGlobal = NULL;
 
   // The entry points of rxode2Optional.h: the label .rxode2Optional() reports
   // it by, its slot in rxode2's pointer table and that slot's name there
@@ -308,6 +310,8 @@ extern "C" {
   // Loads each one the table `p` (rxode2::.rxode2ptrs()) has: a slot past the
   // end of an older rxode2's table, or holding another name, leaves it NULL
   SEXP _nlmixr2est_iniRxode2Optional(SEXP p) {
+    nmHandleTlast = (nmHandleTlast_t) R_GetCCallable("rxode2", "handleTlast");
+    nmRxGlobal = getRxSolve_();
     SEXP nm = Rf_getAttrib(p, R_NamesSymbol);
     R_xlen_t n = TYPEOF(p) == VECSXP ? Rf_xlength(p) : 0;
     for (int i = 0; i < rxode2OptionalN; ++i) {
@@ -2573,6 +2577,23 @@ arma::vec getCurEta(int cid) {
   return eta;
 }
 
+// The records likInner0() reads as observations: evid 0.  The other records
+// that are not doses -- evid 2 (no observation, as an MDV row), mtime() (10-99)
+// and rxode2's hidden stops (8, 9) -- carry none, so every per-observation
+// vector built outside likInner0() must skip them to stay in its row order.
+static inline bool foceiIsObsRecord(rx_solving_options_ind *ind, int kk) {
+  return getIndEvid(ind, kk) == 0;
+}
+
+// The number of records of a subject foceiIsObsRecord() accepts
+static inline int foceiIndNobs(rx_solving_options_ind *ind) {
+  int n = 0;
+  for (int j = 0; j < getIndNallTimes(ind); ++j) {
+    if (foceiIsObsRecord(ind, getIndIx(ind, j))) n++;
+  }
+  return n;
+}
+
 arma::mat grabRFmatFromInner(int id, bool predSolve) {
   // pooled table -> this reader's CMT basis (no-op unless a larger peer pooled)
   int _rxId = getRxId(id); // base subject index for rxode2
@@ -2580,6 +2601,7 @@ arma::mat grabRFmatFromInner(int id, bool predSolve) {
   focei_ind *fInd = &(inds_focei[id]);
   arma::vec retF(getIndNallTimes(ind));
   arma::vec retR(getIndNallTimes(ind));
+  const int nObsInd = foceiIndNobs(ind);
   // this assumes the inner problem has been solved
   fInd->nObs = 0;
   rx_solving_options *op = getSolvingOptions(rx);
@@ -2595,6 +2617,7 @@ arma::mat grabRFmatFromInner(int id, bool predSolve) {
     iniSubjectE(_rxId, 1, ind, op, rx, rxInner.update_inis);
   }
   iniSubjectE(_rxId, 1, ind, op, rx, rxPred.update_inis);
+  LhsWalk lhsWalk;
   for (int j = 0; j < getIndNallTimes(ind); ++j) {
     setIndIdx(ind, j);
     kk = getIndIx(ind, j);
@@ -2602,28 +2625,29 @@ arma::mat grabRFmatFromInner(int id, bool predSolve) {
     double *lhs = _neqScope.lhs();
     if (isDose(getIndEvid(ind, kk))) {
       if (predSolve) {
-        lhsWalkNewind(ind, j);
+        lhsWalkRecord(ind, j, lhsWalk);
         odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
       } else {
-        lhsWalkNewind(ind, j);
+        lhsWalkRecord(ind, j, lhsWalk);
         odeLhs(rxInner, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
       }
       continue;
     }
+    if (!foceiIsObsRecord(ind, kk)) continue;
     fInd->nObs++;
     if (predSolve) {
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
       retF(k) = lhs[op_focei.predNoLhsOffset];
       retR(k) = lhs[op_focei.predNoLhsOffset + 1];
     } else {
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxInner, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
       retF(k) = lhs[op_focei.predOffset];
       retR(k) = lhs[op_focei.predOffset + op_focei.neta + 1];
     }
     k++;
-    if (k >= getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind)) {
+    if (k >= nObsInd) {
       // With moving doses this may be at the very end, so drop out now if all the observations were accounted for
       break;
     }
@@ -2681,13 +2705,14 @@ static Rcpp::NumericMatrix assembleNnOuterMatrix() {
     OdeSwapScope _neqScope(odeSlotInner, ind, op);
     OdeSwapCmtScope _cmtScope(odeSlotInner, op, ind);
     iniSubjectE(_rxId, 1, ind, op, rx, rxInner.update_inis);
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, j);
       double curT = getTime(kk, ind);
       double *lhs = _neqScope.lhs();
       double *st = getOpIndSolve(op, ind, j);
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxInner, _rxId, curT, st, lhs); // advance lhs for dose + obs records
       if (getIndEvid(ind, kk) != 0) continue;
       mat(row, 0) = lhs[op_focei.predOffset];             // rx_pred_ (predicted f)
@@ -2737,10 +2762,10 @@ static inline void nnOuterStep(double ret) {
 arma::vec shi21EtaGeneral(arma::vec &eta, int id, int w) {
   EtaRestoreGuard etaGuard(id); // restores ind->par_ptr on any exit path
   updateEta(eta.memptr(), id);
-  focei_ind *fInd = &(inds_focei[id]);
-  arma::vec ret(fInd->nObs);
   int _rxId = getRxId(id); // base subject index for rxode2 (only nSub subjects)
   rx_solving_options_ind *ind =  getSolvingOptionsInd(rx, _rxId);
+  const int nObsInd = foceiIndNobs(ind);
+  arma::vec ret(nObsInd);
   rx_solving_options *op = getSolvingOptions(rx);
   OdeSwapScope neqGuard(odeSlotPred, ind, op); // switches this subject's neq to the pred model's
   OdeSwapCmtScope cmtGuard(odeSlotPred, op, ind); // ... and its CMT basis (no-op unpooled)
@@ -2749,17 +2774,19 @@ arma::vec shi21EtaGeneral(arma::vec &eta, int id, int w) {
   int kk, k = 0;
   iniSubjectE(_rxId, 1, ind, op, rx, rxPred.update_inis);
   double curT;
+  LhsWalk lhsWalk;
   for (int j = 0; j < getIndNallTimes(ind); ++j) {
     setIndIdx(ind, j);
     kk = getIndIx(ind, j);
     curT = getTime(kk, ind);
     double *lhs = neqGuard.lhs();   // scope decides the buffer, not this loop
     if (isDose(getIndEvid(ind, kk))) {
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
       continue;
     }
-    lhsWalkNewind(ind, j);
+    if (!foceiIsObsRecord(ind, kk)) continue;
+    lhsWalkRecord(ind, j, lhsWalk);
     odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
     // rx_pred_ (w=0) / rx_r_ (w=1) may be preceded by other lhs outputs in the
     // pred model (AR(1) lag defs, etc.), so index from predNoLhsOffset -- matching
@@ -2767,7 +2794,7 @@ arma::vec shi21EtaGeneral(arma::vec &eta, int id, int w) {
     // garbage FD eta-sensitivity whenever predNoLhsOffset != 0.
     ret(k) = lhs[op_focei.predNoLhsOffset + w];
     k++;
-    if (k >= getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind)) {
+    if (k >= nObsInd) {
       // With moving doses this may be at the very end, so drop out now if all the observations were accounted for
       break;
     }
@@ -2800,23 +2827,25 @@ arma::vec shi21ThetaGeneral(arma::vec &theta, int id, int w) {
   OdeSwapCmtScope cmtGuard(odeSlotPred, op, ind);  // pooled table -> pred's CMT basis
   setIndSolve(ind, -1);
   odeSwapSolveInd(odeSlotPred, _rxId);
-  int nObs = getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind);
+  int nObs = foceiIndNobs(ind);
   fInd->nObs = nObs; // keep consistent for callers
   arma::vec ret(nObs);
   iniSubjectE(_rxId, 1, ind, op, rx, rxPred.update_inis);
   int kk, k = 0;
   double curT;
+  LhsWalk lhsWalk;
   for (int j = 0; j < getIndNallTimes(ind); ++j) {
     setIndIdx(ind, j);
     kk = getIndIx(ind, j);
     curT = getTime(kk, ind);
     double *lhs = neqGuard.lhs();   // scope decides the buffer, not this loop
     if (isDose(getIndEvid(ind, kk))) {
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
       continue;
     }
-    lhsWalkNewind(ind, j);
+    if (!foceiIsObsRecord(ind, kk)) continue;
+    lhsWalkRecord(ind, j, lhsWalk);
     odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
     if (k < nObs) ret(k) = lhs[op_focei.predNoLhsOffset + w];
     k++;
@@ -2972,17 +3001,18 @@ static void getPopR(int id, arma::vec &rPop) {
   iniSubjectE(_rxId, 1, ind, op, rx, rxInner.update_inis);
   int kk, k = 0;
   double curT;
+  LhsWalk lhsWalk;
   for (int j = 0; j < getIndNallTimes(ind); ++j) {
     setIndIdx(ind, j);
     kk = getIndIx(ind, j);
     curT = getTime(kk, ind);
     double *lhs = _neqScope.lhs();
     if (isDose(getIndEvid(ind, kk))) {
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxInner, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
       continue;
-    } else if (getIndEvid(ind, kk) == 0) {
-      lhsWalkNewind(ind, j);
+    } else if (foceiIsObsRecord(ind, kk)) {
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxInner, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
       rPop(k) = lhs[op_focei.predOffset + op_focei.neta + 1]; // inner-model rx_r_ at eta=0
       k++;
@@ -3272,12 +3302,17 @@ double likInner0(double *eta, int id) {
         }
         if (finiteDiffNeeded) break;
       }
-      arma::mat etaGradF(fInd->a, getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind),
-                         op_focei.neta, false, true);
-      etaGradF.zeros();
-      arma::mat etaGradR(fInd->c, getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind),
-                         op_focei.neta, false, true);
-      etaGradR.zeros();
+      arma::mat etaGradFall(fInd->a, getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind),
+                            op_focei.neta, false, true);
+      etaGradFall.zeros();
+      arma::mat etaGradRall(fInd->c, getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind),
+                            op_focei.neta, false, true);
+      etaGradRall.zeros();
+      // The FD vectors hold only the evid 0 rows; mtime() and evid 9 records
+      // still count in the capacity above, so write into its leading rows.
+      const arma::uword nObsFd = (arma::uword)foceiIndNobs(ind);
+      auto etaGradF = etaGradFall.head_rows(nObsFd);
+      auto etaGradR = etaGradRall.head_rows(nObsFd);
       if (finiteDiffNeeded) {
         // need to optimize finite difference
         // First get the f0 for F and R based on current solve
@@ -3480,6 +3515,7 @@ double likInner0(double *eta, int id) {
       // read, so its endpoint switch (and rx_yj_) resolve as they would on that
       // model's own translated table.  Restored on every exit path below.
       OdeSwapCmtScope _cmtScope(predSolve ? odeSlotPred : odeSlotInner, op, ind);
+      LhsWalk lhsWalk;
       for (j = 0; j < getIndNallTimes(ind); ++j) {
         setIndIdx(ind, j);
         kk = getIndIx(ind, j);
@@ -3492,7 +3528,7 @@ double likInner0(double *eta, int id) {
           llikObs[kk] = NA_REAL;
           // Need to calculate for advan sensitivities
           if (predSolve) {
-            lhsWalkNewind(ind, j);
+            lhsWalkRecord(ind, j, lhsWalk);
             odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
             // Normalize the predNoLhs layout into the inner offset layout so the
             // shared reads below use op_focei.predOffset uniformly.
@@ -3502,12 +3538,12 @@ double likInner0(double *eta, int id) {
             lhs[op_focei.predOffset + op_focei.neta + 1] = _pr;
           }
           else {
-            lhsWalkNewind(ind, j);
+            lhsWalkRecord(ind, j, lhsWalk);
             odeLhs(rxInner, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
           }
-        } else if (getIndEvid(ind, kk) == 0) {
+        } else if (foceiIsObsRecord(ind, kk)) {
           if (predSolve) {
-            lhsWalkNewind(ind, j);
+            lhsWalkRecord(ind, j, lhsWalk);
             odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
             // Normalize the predNoLhs layout into the inner offset layout.
             double _pf = lhs[op_focei.predNoLhsOffset];
@@ -3515,7 +3551,7 @@ double likInner0(double *eta, int id) {
             lhs[op_focei.predOffset] = _pf;
             lhs[op_focei.predOffset + op_focei.neta + 1] = _pr;
           } else {
-            lhsWalkNewind(ind, j);
+            lhsWalkRecord(ind, j, lhsWalk);
             odeLhs(rxInner, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
           }
           // Read the endpoint's distribution/transform AFTER calc_lhs: rx_yj_ (and
@@ -3825,22 +3861,30 @@ double likInner0(double *eta, int id) {
       } else if (op_focei.fo == 1) {
         if (anyCens) stop("FO censoring not supported.");
         if (anyNonNormal) stop("Generalized llik for FO is not supported");
-        mat Ci = a * op_focei.omega * trans(a) + Vid;
-        mat cholCi = cholSE__(Ci, op_focei.cholSEtol);
-        mat CiInv;
-        bool success  = inv(CiInv, trimatu(cholCi));
-        if (!success){
-          CiInv = pinv(trimatu(cholCi));
-        }
-        CiInv = CiInv * CiInv.t();
+        // Only the first k rows are observations; rows for mtime()/evid 9 records
+        // stay zero and would make Ci singular.  No observations adds nothing.
+        const arma::uword nObsFo = (arma::uword)k;
         double lik = 0;
-        // 2*sum(log(diag(chol(Ci))))
-        for (unsigned int j = cholCi.n_rows; j--;){
-          lik += 2*_safe_log(cholCi(j,j));
+        if (nObsFo > 0) {
+          mat aObs = a.head_rows(nObsFo);
+          mat BObs = B.head_rows(nObsFo);
+          mat Ci = aObs * op_focei.omega * trans(aObs) +
+            Vid.submat(0, 0, arma::size(nObsFo, nObsFo));
+          mat cholCi = cholSE__(Ci, op_focei.cholSEtol);
+          mat CiInv;
+          bool success  = inv(CiInv, trimatu(cholCi));
+          if (!success){
+            CiInv = pinv(trimatu(cholCi));
+          }
+          CiInv = CiInv * CiInv.t();
+          // 2*sum(log(diag(chol(Ci))))
+          for (unsigned int j = cholCi.n_rows; j--;){
+            lik += 2*_safe_log(cholCi(j,j));
+          }
+          // + t(.$Ri) %*% solve(Ci) %*% .$Ri
+          mat rest = trans(BObs) * CiInv * BObs;
+          lik += rest(0,0);
         }
-        // + t(.$Ri) %*% solve(Ci) %*% .$Ri
-        mat rest =trans(B) * CiInv * B;
-        lik += rest(0,0);
         // lik = -2*ll.  This REBUILDS llik from the FO matrix form rather than
         // finalizing the per-observation accumulation, so add the contributors'
         // extra LL back explicitly -- otherwise est="fo"/"foi" silently drops it
@@ -4015,13 +4059,14 @@ static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
   iniSubjectE(_rxId, 1, ind, op, rx, rxHess2.update_inis);
   OdeSwapCmtScope _h2Cmt(odeSlotHess2, op, ind);   // pooled table -> hess2's basis
   double *lhs = _h2Guard.lhs();   // private buffer; never rxode2's inner-sized slice
+  LhsWalk lhsWalk;
   for (int jj = 0; jj < getIndNallTimes(ind); ++jj) {
     setIndIdx(ind, jj);
     int kk2 = getIndIx(ind, jj);
     bool obs2 = getIndEvid(ind, kk2) == 0;
     if (!obs2 && !op_focei.hess2AllRows) continue;        // observations only
     double curT2 = getTime(kk2, ind);
-    lhsWalkNewind(ind, jj);
+    lhsWalkRecord(ind, jj, lhsWalk);
     odeLhs(rxHess2, _rxId, curT2, getOpIndSolve(op, ind, jj), lhs);
     // a dose row: the eta-space carry advanced through the record
     if (obs2 && !hess2ObsAdd(ind, kk2, ne, lhs, H, conditional, result)) return false;
@@ -16596,14 +16641,15 @@ void impThetaSensCollect(int id, const arma::mat& S, impThetaSensData& out,
       // read f, V, d(f)/d(theta), d(V)/d(theta) from the sensitivity model lhs
       int ko = 0, kk;
       double curT;
+      LhsWalk lhsWalk;
       for (int jj = 0; jj < getIndNallTimes(ind) && ko < nobs; ++jj) {
         setIndIdx(ind, jj); kk = getIndIx(ind, jj); curT = getTime(kk, ind);
         if (isDose(getIndEvid(ind, kk))) {
-          lhsWalkNewind(ind, jj);
+          lhsWalkRecord(ind, jj, lhsWalk);
           odeLhs(tsModel, _rxId, curT, getOpIndSolve(op, ind, jj), lhs);
           continue;
         } else if (getIndEvid(ind, kk) == 0) {
-          lhsWalkNewind(ind, jj);
+          lhsWalkRecord(ind, jj, lhsWalk);
           odeLhs(tsModel, _rxId, curT, getOpIndSolve(op, ind, jj), lhs);
           // ind->yj / ind->lambda now describe THIS row -- the only point in the
           // subject where that is true, so take the per-obs DV transform and
@@ -16647,10 +16693,11 @@ void impThetaSensCollect(int id, const arma::mat& S, impThetaSensData& out,
     double *lhs = neqGuard.lhs();
     int ko = 0, kk;
     double curT;
+    LhsWalk lhsWalk;
     for (int jj = 0; jj < getIndNallTimes(ind) && ko < nobs; ++jj) {
       setIndIdx(ind, jj); kk = getIndIx(ind, jj); curT = getTime(kk, ind);
       if (!isDose(getIndEvid(ind, kk)) && getIndEvid(ind, kk) != 0) continue;
-      lhsWalkNewind(ind, jj);
+      lhsWalkRecord(ind, jj, lhsWalk);
       odeLhs(tsModel, _rxId, curT, getOpIndSolve(op, ind, jj), lhs);
       if (getIndEvid(ind, kk) == 0) {
         rowInfoAt(ko, lhs);
@@ -19863,11 +19910,12 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     OdeSwapCmtScope _cmtScope(slot, op, ind);
     iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
     int ko = 0;
+    LhsWalk lhsWalk;
     for (int q = 0; q < getIndNallTimes(ind) && ko < nobs; ++q) {
       setIndIdx(ind, q);
       int kk = getIndIx(ind, q);
       double curT = getTime(kk, ind);
-      lhsWalkNewind(ind, q);
+      lhsWalkRecord(ind, q, lhsWalk);
       odeLhs(*fns, _rxId, curT, getOpIndSolve(op, ind, q), lhs);
       if (getIndEvid(ind, kk) != 0) continue;   // dose rows: solve advanced, no output
       E.f[ko] = lhs[predf];
@@ -21153,11 +21201,12 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
     // pooled table -> hess2's own CMT basis (no-op when it is itself the pool)
     OdeSwapCmtScope _h2Cmt(odeSlotHess2, op, ind);
     iniSubjectE(_rxId, 1, ind, op, rx, rxHess2.update_inis);
+    LhsWalk lhsWalk;
     for (int q = 0; q < getIndNallTimes(ind); ++q) {
       setIndIdx(ind, q);
       int kk = getIndIx(ind, q);
       double curT = getTime(kk, ind);
-      lhsWalkNewind(ind, q);
+      lhsWalkRecord(ind, q, lhsWalk);
       odeLhs(rxHess2, _rxId, curT, getOpIndSolve(op, ind, q), lhs);
       if (getIndEvid(ind, kk) != 0) continue;            // dose rows: solve advanced only
       int r = 0;                                         // rx__d2pred_ order: j outer, i<=j
