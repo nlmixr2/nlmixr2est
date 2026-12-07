@@ -11,7 +11,12 @@
   and random-effect variances with 3 observations per subject, even for 120
   subjects, where two chains matched three.  `nmc = 3` restores the old
   default (#1607).
-
+- `est = "saem"` now solves the burn-in (`nBurn`) iterations at a relative
+  ODE tolerance of `1e-4` (`saemControl(burnRtol = 1e-4)`, absolute tolerance
+  loosened by the same factor) and returns to the `rxControl()` tolerance for
+  the EM phase, the covariance and everything after.  This cut the burn-in
+  time of a 120-subject ODE model by about a third; `burnRtol = NULL`
+  restores the previous behavior (#1608).
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
   approximation NONMEM uses for `METHOD=COND LAPLACE INTERACTION` (Wang 2007,
   J Pharmacokinet Pharmacodyn 34:575, Eq. 15): the inner Hessian and the
@@ -57,6 +62,15 @@
 
 ## New features
 
+- With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles,
+  nlmixr2/rxode2#1926), the FOCEi and nlm-family fit setups compile their
+  prediction, inner and sensitivity models in the background, as many at once
+  as rxode2 allows for the fit's `rxControl(compileCores=)` (by default its
+  `cores`; nlmixr2/rxode2#2089) or
+  `options(rxode2.compile.jobs=)`; a failed build errors as a synchronous one
+  does (#1618).
+- `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
+  in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
@@ -576,6 +590,19 @@
   every solve failed and the fit returned the failed-solve penalty as its
   objective (2400 for the theophylline data).
 
+- The forward-sensitivity `fast = TRUE` gradient of `ll()` endpoints now includes
+  the eta-stationarity term `2 s' dEta/dX` for the theta and omega rows.  The
+  inner `n1qn1` solve stops at `epsilon` (1e-3), so `s` is not exactly zero and
+  the gradient used to carry that tolerance (about 2e-3 on mu-referenced thetas).
+
+- The forward-sensitivity `fast = TRUE` gradient of `ll()` endpoints takes `dH/dX`,
+  the derivative of the inner Hessian, exactly from third-order eta sensitivities of
+  the outer model instead of a central difference of the second-order block.  The
+  difference was visible on covariate coefficients (about 1% on a test model).  A model
+  with an eta in a dosing modifier (`f()`, `alag()`, `rate()`, `dur()`), an `alag()`
+  that depends on a theta, or an initial condition that depends on a parameter keeps
+  the central difference.
+
 - `est = "laplace"` with `fast = TRUE` and Gaussian endpoints now takes the
   exact analytic gradient (the ll() route, built from the closed-form
   log-density) instead of falling back to finite differences; the gradient
@@ -682,6 +709,19 @@
 
 ### Estimation
 
+- The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
+  covariance builder no longer reuse an eta's sensitivity direction for a
+  mu-referenced theta or covariate coefficient that also moves another model
+  line (e.g. `q <- 2*exp(wtcl*log(WT/70))` or `q <- 2*exp(tcl)` next to
+  `cl <- exp(tcl + eta.cl + wtcl*log(WT/70))`), including a use inside an
+  `if()` block; that parameter's gradient was wrong and it now gets its own
+  sensitivity direction.
+- The closed-form mu-referenced updates no longer move such a parameter: the
+  `muModel` regression (`mfocei`, `ifocei`, ...) leaves its group to the outer
+  optimizer, `impmap`/`imp` estimate it by their Newton step instead of the
+  intercept shift, `npag`/`npb` treat it as a regressor and keep its eta's
+  mean, `advi` treats its eta as free, and the FOCEi theta reset skips it.
+  A fixed covariate coefficient shared between groups is still allowed.
 - `est = "saem"` now lets rxode2 handle an `evid = 3`/`4` reset that restarts
   time, instead of moving the episode to later times.  After such a reset the
   model's `t`, `tlast()` and `dosenum()` now match `rxSolve()`, so a model whose

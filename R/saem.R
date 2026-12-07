@@ -172,6 +172,20 @@
 #' @return 0 uncensored, 1 censored (`CENS != 0`), 2 a finite `LIMIT` too
 #'   (M2/M4, which also need the transformed limit)
 #' @noRd
+#' Multiplier on the ODE tolerances during the SAEM burn-in
+#'
+#' @param burnRtol burn-in relative tolerance (`NULL` for none)
+#' @param rxControl the fit's `rxControl()`
+#' @return a factor of at least 1
+#' @noRd
+.saemBurnTolFactor <- function(burnRtol, rxControl) {
+  .rtol <- suppressWarnings(max(as.numeric(rxControl$rtol)))
+  if (is.null(burnRtol) || !is.finite(.rtol) || .rtol <= 0) {
+    return(1)
+  }
+  max(1, burnRtol / .rtol)
+}
+
 .saemCensOutCode <- function(data) {
   .n <- toupper(names(data))
   .cens <- if ("CENS" %in% .n) data[[which(.n == "CENS")[1]]] else 0
@@ -382,6 +396,10 @@
       .cfg$ebeMode <- as.integer(identical(rxode2::rxGetControl(ui, "ebe", "mode"), "mode"))
       .cfg$ebeMaxEval <- as.integer(rxode2::rxGetControl(ui, "ebeMaxEval", 200L))
       .cfg$ebeTol <- as.numeric(rxode2::rxGetControl(ui, "ebeTol", 1e-3))
+      .cfg$burnTolFactor <- .saemBurnTolFactor(
+        rxode2::rxGetControl(ui, "burnRtol", NULL),
+        .rxControl
+      )
       # Phase 4 (SAEM general-likelihood theta plan): cadence/budget for the
       # phi1 (mu-referenced theta) Laplace-corrected refinement -- see
       # saemControl()'s own docs for phi1ThetaEvery/phi1ThetaMaxEval.
@@ -390,6 +408,7 @@
       .cfg$phi1Hessian <- as.integer(isTRUE(rxode2::rxGetControl(ui, "phi1Hessian", FALSE)))
       # warm-start residual params from observed per-endpoint moments (npag-style)
       .cfg$residWarmStart <- as.integer(rxode2::rxGetControl(ui, "residWarmStart", TRUE))
+      .cfg$nuFirst <- as.integer(rxode2::rxGetControl(ui, "nuFirst", 20L))
       .cfg$nu1B <- as.integer(rxode2::rxGetControl(ui, "nu1B", 0L))
       .cfg$nb1B <- as.integer(rxode2::rxGetControl(ui, "nb1B", 10L))
       .cfg$kappa1B <- as.numeric(rxode2::rxGetControl(ui, "kappa1B", 1))
