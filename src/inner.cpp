@@ -4484,7 +4484,9 @@ double LikInner2(double *eta, int likId, int id) {
         arma::mat U;
         if (!arma::chol(U, curOmegaInv())) return NA_REAL;
         S = arma::inv(arma::trimatu(U));
-        logDetS = -curLogDetOmegaInv5();
+        // a weighted prior (etaPriorWeight) is not the Omega the log-det holds
+        logDetS = op_focei.etaPriorWOn ? -arma::sum(arma::log(U.diag())) :
+          -curLogDetOmegaInv5();
       } else {
         if (id >= (int)_aqStartSet.size()) return NA_REAL;
         double *cs = &_aqStartCenter[(size_t)id*ne];

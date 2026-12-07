@@ -103,6 +103,25 @@ nmTest({
     expect_true(any(grepl("etaPriorWeight", .fa$runInfo)))
   })
 
+  test_that("etaPriorWeight prior-centered AGQ keeps the weighted Jacobian", {
+    skip_on_cran()
+    .d <- .etaPriorWeightData()
+    .o <- vapply(
+      c("mode", "prior"),
+      function(cc) {
+        suppressWarnings(nlmixr2(
+          .etaPriorWeightMod,
+          .d,
+          "posthoc",
+          posthocControl(print = 0, etaPriorWeight = 2, nAGQ = 15, agqCenter = cc)
+        ))$objf
+      },
+      double(1)
+    )
+    # without the log|W| term the two differ by 2 * nsub * log(2) = 8.3
+    expect_lt(abs(.o[["prior"]] - .o[["mode"]]), 0.5)
+  })
+
   test_that("etaPriorWeight is refused with outer iterations", {
     skip_on_cran()
     expect_error(
