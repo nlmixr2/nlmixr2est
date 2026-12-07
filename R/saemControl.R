@@ -67,7 +67,7 @@
 #'     numbers of transitions of the three different kernels used in
 #'     the Hasting-Metropolis algorithm.  The default value is \code{c(2,2,2)},
 #'     representing 40 for each transition initially (each value is
-#'     multiplied by 20).  When unset, a residual error model that depends on
+#'     multiplied by `nuFirst`).  When unset, a residual error model that depends on
 #'     an eta uses \code{c(4,4,4)}, since its chains mix more slowly.
 #'
 #'     The first value represents the initial number of multi-variate
@@ -78,6 +78,10 @@
 #'
 #'     The third value represents the number of bootstrap/reshuffling or
 #'     uni-dimensional random samples are taken.
+#'
+#' @param nuFirst Multiplier of every kernel's transitions (`nu`) in the
+#'     first iteration only, between 1 and 1000; default `20`.  Lowering it
+#'     shortens the first iteration, which costs about `nuFirst` ordinary ones.
 #'
 #' @param nu1B Sweeps per iteration of NONMEM's proposal kernel mode 1B
 #'     (`ISAMPLE_M1B`), run after the first kernel: independence proposals
@@ -472,6 +476,12 @@
 #'   `sqrt(rtol)` of the SAEM ODE solve (`rxControl`), the precision that solve
 #'   can resolve a minimum to.
 #'
+#' @param burnRtol Relative ODE tolerance of the burn-in (`nBurn`) solves;
+#'   the absolute tolerance is loosened by the same factor.  The EM phase,
+#'   the covariance and everything after run at the `rxControl()` tolerance.
+#'   `NULL` or a value at or below the `rxControl()` `rtol` keeps the burn-in
+#'   at the full tolerance.
+#'
 #' @param residWarmStart Boolean (default `TRUE`); warm-start the residual-error
 #'   parameters from the observed per-endpoint moments at the initial predictions
 #'   (additive SD from `sqrt(mean(err^2))`, proportional SD from
@@ -535,6 +545,7 @@ saemControl <- function(
   maxTime = NULL,
   nmc = 3,
   nu = c(2, 2, 2),
+  nuFirst = 20L,
   nu1B = 0L,
   nb1B = 10L,
   kappa1B = 1,
@@ -607,6 +618,7 @@ saemControl <- function(
   ebe = c("mode", "saem"),
   ebeMaxEval = 200L,
   ebeTol = NULL,
+  burnRtol = 1e-4,
   etaMat = NULL,
   ...,
   corWarn = 0.95,
@@ -669,6 +681,7 @@ saemControl <- function(
   checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
   checkmate::assertIntegerish(nmc, any.missing = FALSE, len = 1, lower = 1)
   checkmate::assertIntegerish(nu, any.missing = FALSE, len = 3, lower = 1)
+  checkmate::assertIntegerish(nuFirst, any.missing = FALSE, len = 1, lower = 1, upper = 1000)
   checkmate::assertIntegerish(nu1B, any.missing = FALSE, len = 1, lower = 0)
   checkmate::assertIntegerish(nb1B, any.missing = FALSE, len = 1, lower = 2)
   checkmate::assertNumber(kappa1B, lower = 0.5, upper = 1)
@@ -799,6 +812,7 @@ saemControl <- function(
     ebeTol <- sqrt(max(rxControl$rtol))
   }
   checkmate::assertNumeric(ebeTol, any.missing = FALSE, len = 1, lower = .Machine$double.eps, finite = TRUE)
+  checkmate::assertNumber(burnRtol, lower = .Machine$double.eps, upper = 0.1, null.ok = TRUE)
 
   # "imp" is foreign to the SAEM kernel; skip the native cov and recompute the
   # importance-sampling covariance post-fit at the converged estimates.  The
@@ -914,12 +928,14 @@ saemControl <- function(
     phi1ThetaEvery = as.integer(phi1ThetaEvery),
     phi1Hessian = isTRUE(phi1Hessian),
     residWarmStart = residWarmStart,
+    nuFirst = as.integer(nuFirst),
     nu1B = as.integer(nu1B),
     nb1B = as.integer(nb1B),
     kappa1B = kappa1B,
     ebe = ebe,
     ebeMaxEval = as.integer(ebeMaxEval),
-    ebeTol = ebeTol
+    ebeTol = ebeTol,
+    burnRtol = burnRtol
   )
   etaMat <- .saemEtaMatArg(etaMat)
   if (!is.null(etaMat)) {
