@@ -7,7 +7,10 @@
 #' @param ... Parameters used in the default `foceiConrol()`
 #' @param maxOuterIterations ignored, posthoc always sets this to 0.
 #' @param interaction Interaction term for the model, in this case the
-#'   default is `FALSE`, though you can set it to be `TRUE` as well.
+#'   default is `FALSE` (FOCE), though you can set it to be `TRUE`
+#'   (FOCEi) as well.  A `foceiControl()` (such as a FOCEi fit's
+#'   `fit$control`) passed to `est="posthoc"` keeps its own
+#'   `interaction`, so it reproduces the fit's objective function.
 #' @return posthocControl object
 #' @export
 #' @author Matthew L. Fidler
@@ -25,9 +28,18 @@ posthocControl <- function(sigdig = 3, ..., interaction = FALSE, maxOuterIterati
 #' @export
 nmObjHandleControlObject.posthocControl <- function(control, env) assign("posthocControl", control, envir = env)
 
+#' Controls `est="posthoc"` converts with every field kept
+#'
+#' Posthoc re-evaluates a fit at fixed estimates, so a fit's own control
+#' (`fit$control`) must keep its method settings, `interaction` included.
+#' @noRd
+.posthocControlConvertible <- c("foceiControl", "foceControl", "focepControl", "laplaceControl", "agqControl")
+
 #' @rdname getValidNlmixrControl
 #' @export
-getValidNlmixrCtl.posthoc <- function(control) .getValidCtl(control, "posthocControl")
+getValidNlmixrCtl.posthoc <- function(control) {
+  .getValidCtl(control, "posthocControl", convert = .posthocControlConvertible)
+}
 
 #' @rdname nmObjGetControl
 #' @export

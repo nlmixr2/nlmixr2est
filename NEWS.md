@@ -823,6 +823,11 @@
 - `est = "fo"`/`"foi"` with `posthoc = FALSE` no longer reports a FOCE/FOCEi
   objective evaluated at eta = 0 as `$objf`; it reports the FO objective
   (#1746).
+- `est = "posthoc"` now converts a `foceiControl()`, `foceControl()`,
+  `focepControl()`, `laplaceControl()` or `agqControl()` (such as a fit's own
+  `fit$control`) keeping its settings, instead of replacing it by
+  `posthocControl()` defaults.  Re-evaluating a FOCEi fit this way now gives
+  the FOCEi objective rather than FOCE (#1729).
 - The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
   covariance builder no longer reuse an eta's sensitivity direction for a
   mu-referenced theta or covariate coefficient that also moves another model
