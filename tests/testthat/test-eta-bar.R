@@ -82,6 +82,34 @@ test_that("eta-bar statistics are read from IOV shrinkage tables", {
   expect_equal(.r$p.value, c(.s$id["p-value", "eta.v"], .s$occ["p-value", "iov.cl"]))
 })
 
+test_that("a component-owned mixture eta counts only its component's subjects", {
+  .ui <- rxode2::rxode2(function() {
+    ini({
+      tcl1 <- 0
+      tcl2 <- 2
+      p1 <- 0.5
+      tv <- 3
+      eta.cl1 ~ 0.1
+      eta.v ~ 0.1
+      add.sd <- 0.1
+    })
+    model({
+      cl <- mix(exp(tcl1 + eta.cl1), p1, exp(tcl2))
+      v <- exp(tv + eta.v)
+      linCmt() ~ add(add.sd)
+    })
+  })
+  .own <- c(0.4, 0.9, 1.1)
+  .v <- stats::qnorm(stats::ppoints(12))
+  .ranef <- data.frame(ID = 1:12, eta.cl1 = c(.own, rep(0, 9)), eta.v = .v, mixnum = rep(1:2, c(3, 9)))
+  .values <- .etaNormalityValues(list(ui = .ui, ranef = .ranef))
+  .r <- .etaBarDf(.values, .etaBarShrinkTab(list(eta.cl1 = .own, eta.v = .v)))
+  expect_identical(.r$n, c(3L, 12L))
+  .t <- stats::t.test(.own)
+  expect_equal(.r$se[1], .t$stderr)
+  expect_equal(.r$p.value[1], .t$p.value)
+})
+
 nmTest({
   test_that("$etaBar on a fit matches t.test() on $eta", {
     .fit <- one.compartment.fit.focei
