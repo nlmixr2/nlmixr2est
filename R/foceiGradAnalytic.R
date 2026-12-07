@@ -91,7 +91,11 @@
       }
       .wantDirs <- if (is.null(.adjSplit)) st$dir$dirs else .adjSplit$dirs
       if (is.null(am) || !identical(am$dirs, .wantDirs) || is.null(.adjSplit) != is.null(am$adj)) {
-        am <- .foceiAdjointAugModel(ui, st$dir, .adjSplit)
+        am <- if (is.null(.adjSplit)) {
+          .foceiAnalyticAugModelDirs(ui, st$dir$dirs, third = .isLL)
+        } else {
+          .foceiAdjointAugModel(ui, st$dir, .adjSplit)
+        }
         # an adjoint build that declines falls back to the forward model, as foceiOuter does;
         # its reason is kept for the one message (the forward build resets the note)
         if (is.null(am) && !is.null(.adjSplit)) {
@@ -99,7 +103,7 @@
           if (is.environment(e) && is.null(e$.foceiAdjWhy)) {
             e$.foceiAdjWhy <- if (is.null(.adjNote)) "the adjoint model build declined" else .adjNote
           }
-          am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs)
+          am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs, third = .isLL)
         }
       }
       if (is.null(am)) {
@@ -686,7 +690,14 @@
   keep <- !.iniIsFixed(ini, ef$sgName)
   ef$sgVar <- ef$sgVar[keep]
   ef$sgName <- ef$sgName[keep]
-  .dir <- .foceiAnalyticDirections(ini, thetaForEta, ef$sgName, neta, sharedEta = unname(.foceiEtaOccurrence(ui) > 1L))
+  .dir <- .foceiAnalyticDirections(
+    ini,
+    thetaForEta,
+    ef$sgName,
+    neta,
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui)
+  )
   if (is.null(.dir)) {
     return(NULL)
   }
@@ -885,7 +896,8 @@
     .map$thetaForEta,
     ef$sgName,
     neta,
-    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L)
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui)
   )
 }
 
@@ -977,7 +989,8 @@
     .map$thetaForEta,
     character(0),
     neta,
-    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L)
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui)
   )
   if (is.null(.d) || is.null(.d$dirs)) {
     return(NULL)
@@ -1009,7 +1022,12 @@ rxUiGet.foceiOuter <- function(x, ...) {
   # ll()/generalized endpoint (needOptimHess, interaction=0; est = "laplace" too):
   # rx_pred_ is the log-density and the same augmented model supplies its 1st/2nd-order
   # eta/theta derivatives -- build over the ll() direction set
-  .dir <- if (.foceiLLGradInScope(.ui, .caller)) .foceiOuterDirsLL(.ui) else .foceiOuterDirs(.ui, .caller)
+  .dirLL <- NULL
+  if (.foceiLLGradInScope(.ui, .caller)) {
+    .dir <- .dirLL <- .foceiOuterDirsLL(.ui)
+  } else {
+    .dir <- .foceiOuterDirs(.ui, .caller)
+  }
   if (is.null(.dir)) {
     return(NULL)
   }
@@ -1029,7 +1047,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
     .foceiAdjointWhy$build <- .why
     return(NULL)
   }
-  .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs)
+  .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL))
   # the bundle keeps why its adjoint build declined (the one message, .foceiAdjointUnswitch)
   if (!is.null(.am) && !is.null(.why)) {
     .am$adjWhy <- .why

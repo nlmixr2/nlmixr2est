@@ -19,7 +19,10 @@
   .map <- .foceiEtaThetaMap(ui)
   .thRows <- ui$iniDf[!is.na(ui$iniDf$ntheta), , drop = FALSE]
   .thRows <- .thRows[order(.thRows$ntheta), , drop = FALSE]
-  .muRefThetaIdx <- match(.map$thetaForEta, .thRows$name) # 1-based ntheta, NA if free eta
+  # a mu theta also used elsewhere is a sensitivity theta, its eta a free eta
+  .thetaForEta <- .map$thetaForEta
+  .thetaForEta[.thetaForEta %in% .muRefSharedMu(ui)] <- NA_character_
+  .muRefThetaIdx <- match(.thetaForEta, .thRows$name) # 1-based ntheta, NA if free eta
   .sens <- .impmapEstTheta(ui) # $struct, $sigma, $all (1-based ntheta)
   list(
     etaNames = .map$etaNames,

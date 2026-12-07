@@ -265,9 +265,19 @@
   # their ini value instead of being moved to the support-point mean).
   .thOrd <- .th[order(.th$ntheta), , drop = FALSE]
   .thFixed <- which(!is.na(.thOrd$fix) & .thOrd$fix) - 1L # 0-based fixed theta idx
-  .keep <- !is.na(.muThetaIdx) & !is.na(.muEtaIdx) & !(.muThetaIdx %in% .covGroupTheta) & !(.muThetaIdx %in% .thFixed)
+  # a theta or eta also used elsewhere is not shifted (it is a regressor below)
+  # an injected (muExpand) pair adds its eta at every use of the theta: still exact
+  .sharedMu <- setdiff(.muRefSharedMu(ui), nlmixr2global$npMuExpandPairs$theta)
+  .keep <- !is.na(.muThetaIdx) &
+    !is.na(.muEtaIdx) &
+    !(.muThetaIdx %in% .covGroupTheta) &
+    !(.muThetaIdx %in% .thFixed) &
+    !(.mr$theta %in% .sharedMu)
   .control$impMuThetaIdx <- .muThetaIdx[.keep]
   .control$impMuEtaIdx <- .muEtaIdx[.keep]
+  # their etas keep the support mean at finalization (no theta absorbs it)
+  .keepMean <- .muEtaIdx[!is.na(.muEtaIdx) & .mr$theta %in% .sharedMu]
+  .control$npKeepMeanEtaIdx <- as.integer(unique(.keepMean))
   .control$impThetaSensIdx <- integer(0) # no sensitivity model for npag/npb
   .etaOrd <- .etaRows[order(.etaRows$neta1), ]
   .control$impOmegaFixedEta <- as.integer(which(isTRUE(.etaOrd$fix) | .etaOrd$fix) - 1L)
@@ -367,7 +377,7 @@
   # whole support (a structural shift is not identified by the residual ELS step at
   # fixed etas), re-solving the ODE per candidate.  Kept SEPARATE from the residual
   # (ELS) set -- mixing the two objectives mis-identifies both.
-  .isMuRef <- .thOrd$name %in% .mr$theta
+  .isMuRef <- .thOrd$name %in% setdiff(.mr$theta, .sharedMu)
   .isMixP <- .thOrd$name %in% .mixNames
   # A non-mu, non-fixed structural fixed-effect theta (err==NA, no eta) is optimized as
   # a "regressor".  This INCLUDES a mix() model's structural component parameters (e.g.
