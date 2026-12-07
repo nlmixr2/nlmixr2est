@@ -422,7 +422,8 @@ void npbOuter(Environment e) {
   // npb does not mu-expand (guarded in R), so no injected etas to collapse.
   arma::mat Omega = npFinalizeFit(e, support, weights, postEta, objf, omModel,
                                   1.0, std::vector<int>(),
-                                  std::vector<int>(), std::vector<int>());
+                                  std::vector<int>(), std::vector<int>(),
+                                  npKeepMeanEtaIdx(control));
   impIterPrintGet(e);          // closing rule + stash e$parHistData
 
   e["npbSupport"] = wrap(support);          // pooled posterior support (E[F])

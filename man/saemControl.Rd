@@ -24,6 +24,7 @@ saemControl(
   maxTime = NULL,
   nmc = 3,
   nu = c(2, 2, 2),
+  nuFirst = 20L,
   nu1B = 0L,
   nb1B = 10L,
   kappa1B = 1,
@@ -182,7 +183,7 @@ computation.  In Monolix this is equivalent to \code{L}.}
     numbers of transitions of the three different kernels used in
     the Hasting-Metropolis algorithm.  The default value is \code{c(2,2,2)},
     representing 40 for each transition initially (each value is
-    multiplied by 20).  When unset, a residual error model that depends on
+    multiplied by `nuFirst`).  When unset, a residual error model that depends on
     an eta uses \code{c(4,4,4)}, since its chains mix more slowly.
 
     The first value represents the initial number of multi-variate
@@ -193,6 +194,10 @@ computation.  In Monolix this is equivalent to \code{L}.}
 
     The third value represents the number of bootstrap/reshuffling or
     uni-dimensional random samples are taken.}
+
+\item{nuFirst}{Multiplier of every kernel's transitions (`nu`) in the
+first iteration only, between 1 and 1000; default `20`.  Lowering it
+shortens the first iteration, which costs about `nuFirst` ordinary ones.}
 
 \item{nu1B}{Sweeps per iteration of NONMEM's proposal kernel mode 1B
 (`ISAMPLE_M1B`), run after the first kernel: independence proposals
