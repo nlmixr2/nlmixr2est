@@ -38,6 +38,7 @@ focei-1
 agq-grid-limit
 focei-inner
 focei-lag
+focei-fd-obs-rows
 focei-warm
 focei-theta-reset
 focei-final-best-eta
