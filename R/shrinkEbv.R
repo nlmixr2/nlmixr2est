@@ -117,12 +117,16 @@
 #' variances are cached in the fit as `shrinkEbvSaem` once the chains exist.
 #' @param fit fit environment
 #' @param omega the fit's Omega (matrix)
-#' @return subjects x etas matrix, or `NULL` when the fit is not SAEM or the
-#'   chains are not available
+#' @return subjects x etas matrix, or `NULL` when the fit is not SAEM, has
+#'   temporary etas, or has no `nEm` chains to use
 #' @author Matthew L. Fidler
 #' @noRd
 .shrinkEbvSaem <- function(fit, omega) {
-  if (!identical(get0("est", envir = fit, inherits = FALSE), "saem")) {
+  # temporary etas: the chains also sampled parameters the model holds fixed
+  if (
+    !identical(get0("est", envir = fit, inherits = FALSE), "saem") ||
+      length(get0("saemPseudoEtas", envir = fit, inherits = FALSE)) > 0L
+  ) {
     return(NULL)
   }
   .v <- get0("shrinkEbvSaem", envir = fit, inherits = FALSE)
@@ -155,7 +159,10 @@
   if (!is.array(.phiM) || length(dim(.phiM)) != 4L || is.null(.saem) || length(.nEm) != 1L || !is.data.frame(.ranef)) {
     return(NULL)
   }
-  .nit <- max(1L, min(as.integer(.nEm) %/% 2L, dim(.phiM)[3]))
+  .nit <- min(as.integer(.nEm) %/% 2L, dim(.phiM)[3])
+  if (.nit < 1L) {
+    return(NULL)
+  }
   .keep <- dim(.phiM)[3] - rev(seq_len(.nit)) + 1L
   .etaNames <- setdiff(names(.ranef), "ID")
   .ui <- rxode2::rxUiDecompress(get("ui", envir = fit, inherits = FALSE))
