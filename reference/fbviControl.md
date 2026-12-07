@@ -722,6 +722,9 @@ fbviControl()
 #> $addlDropPastObs
 #> [1] TRUE
 #> 
+#> $compileCores
+#> NULL
+#> 
 #> attr(,"class")
 #> [1] "rxControl"
 #> 

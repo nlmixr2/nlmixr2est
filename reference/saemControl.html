@@ -65,6 +65,7 @@
 <span>  maxTime <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  nmc <span class="op">=</span> <span class="fl">3</span>,</span>
 <span>  nu <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">2</span>, <span class="fl">2</span>, <span class="fl">2</span><span class="op">)</span>,</span>
+<span>  nuFirst <span class="op">=</span> <span class="fl">20L</span>,</span>
 <span>  nu1B <span class="op">=</span> <span class="fl">0L</span>,</span>
 <span>  nb1B <span class="op">=</span> <span class="fl">10L</span>,</span>
 <span>  kappa1B <span class="op">=</span> <span class="fl">1</span>,</span>
@@ -138,6 +139,7 @@
 <span>  ebe <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"mode"</span>, <span class="st">"saem"</span><span class="op">)</span>,</span>
 <span>  ebeMaxEval <span class="op">=</span> <span class="fl">200L</span>,</span>
 <span>  ebeTol <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  burnRtol <span class="op">=</span> <span class="fl">1e-04</span>,</span>
 <span>  etaMat <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  <span class="va">...</span>,</span>
 <span>  corWarn <span class="op">=</span> <span class="fl">0.95</span>,</span>
@@ -260,7 +262,7 @@ computation.  In Monolix this is equivalent to <code>L</code>.</p></dd>
     numbers of transitions of the three different kernels used in
     the Hasting-Metropolis algorithm.  The default value is <code>c(2,2,2)</code>,
     representing 40 for each transition initially (each value is
-    multiplied by 20).  When unset, a residual error model that depends on
+    multiplied by `nuFirst`).  When unset, a residual error model that depends on
     an eta uses <code>c(4,4,4)</code>, since its chains mix more slowly.</p>
 <p>The first value represents the initial number of multi-variate
     Gibbs samples are taken from a normal distribution.</p>
@@ -268,6 +270,12 @@ computation.  In Monolix this is equivalent to <code>L</code>.</p></dd>
     dimensional random walk Gibbs samples are taken.</p>
 <p>The third value represents the number of bootstrap/reshuffling or
     uni-dimensional random samples are taken.</p></dd>
+
+
+<dt id="arg-nufirst">nuFirst<a class="anchor" aria-label="anchor" href="#arg-nufirst"></a></dt>
+<dd><p>Multiplier of every kernel's transitions (`nu`) in the
+first iteration only, between 1 and 1000; default `20`.  Lowering it
+shortens the first iteration, which costs about `nuFirst` ordinary ones.</p></dd>
 
 
 <dt id="arg-nu-b">nu1B<a class="anchor" aria-label="anchor" href="#arg-nu-b"></a></dt>
@@ -930,6 +938,14 @@ conditional-mode search (default 200).</p></dd>
 search, in standard-deviation units of each eta.  `NULL` (default) uses
 `sqrt(rtol)` of the SAEM ODE solve (`rxControl`), the precision that solve
 can resolve a minimum to.</p></dd>
+
+
+<dt id="arg-burnrtol">burnRtol<a class="anchor" aria-label="anchor" href="#arg-burnrtol"></a></dt>
+<dd><p>Relative ODE tolerance of the burn-in (`nBurn`) solves;
+the absolute tolerance is loosened by the same factor.  The EM phase,
+the covariance and everything after run at the `rxControl()` tolerance.
+`NULL` or a value at or below the `rxControl()` `rtol` keeps the burn-in
+at the full tolerance.</p></dd>
 
 
 <dt id="arg-etamat">etaMat<a class="anchor" aria-label="anchor" href="#arg-etamat"></a></dt>

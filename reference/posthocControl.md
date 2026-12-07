@@ -338,7 +338,7 @@ posthocControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x638d18018950>
+#> <bytecode: 0x5698118a4e10>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1168,6 +1168,9 @@ posthocControl()
 #> 
 #> $addlDropPastObs
 #> [1] TRUE
+#> 
+#> $compileCores
+#> NULL
 #> 
 #> attr(,"class")
 #> [1] "rxControl"

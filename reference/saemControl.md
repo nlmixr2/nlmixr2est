@@ -25,6 +25,7 @@ saemControl(
   maxTime = NULL,
   nmc = 3,
   nu = c(2, 2, 2),
+  nuFirst = 20L,
   nu1B = 0L,
   nb1B = 10L,
   kappa1B = 1,
@@ -98,6 +99,7 @@ saemControl(
   ebe = c("mode", "saem"),
   ebeMaxEval = 200L,
   ebeTol = NULL,
+  burnRtol = 1e-04,
   etaMat = NULL,
   ...,
   corWarn = 0.95,
@@ -217,8 +219,8 @@ saemControl(
   transitions of the three different kernels used in the
   Hasting-Metropolis algorithm. The default value is `c(2,2,2)`,
   representing 40 for each transition initially (each value is
-  multiplied by 20). When unset, a residual error model that depends on
-  an eta uses `c(4,4,4)`, since its chains mix more slowly.
+  multiplied by \`nuFirst\`). When unset, a residual error model that
+  depends on an eta uses `c(4,4,4)`, since its chains mix more slowly.
 
   The first value represents the initial number of multi-variate Gibbs
   samples are taken from a normal distribution.
@@ -228,6 +230,13 @@ saemControl(
 
   The third value represents the number of bootstrap/reshuffling or
   uni-dimensional random samples are taken.
+
+- nuFirst:
+
+  Multiplier of every kernel's transitions (\`nu\`) in the first
+  iteration only, between 1 and 1000; default \`20\`. Lowering it
+  shortens the first iteration, which costs about \`nuFirst\` ordinary
+  ones.
 
 - nu1B:
 
@@ -915,6 +924,14 @@ saemControl(
   standard-deviation units of each eta. \`NULL\` (default) uses
   \`sqrt(rtol)\` of the SAEM ODE solve (\`rxControl\`), the precision
   that solve can resolve a minimum to.
+
+- burnRtol:
+
+  Relative ODE tolerance of the burn-in (\`nBurn\`) solves; the absolute
+  tolerance is loosened by the same factor. The EM phase, the covariance
+  and everything after run at the \`rxControl()\` tolerance. \`NULL\` or
+  a value at or below the \`rxControl()\` \`rtol\` keeps the burn-in at
+  the full tolerance.
 
 - etaMat:
 
