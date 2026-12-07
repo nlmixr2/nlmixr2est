@@ -14944,13 +14944,16 @@ static bool foceiFdFullFromStore(Environment e, bool needS, FdFullResult &res) {
   if (st.containsElementNamed("precursor") && !Rf_isNull(st["precursor"])) {
     e[".fdFullPrecursor"] = st["precursor"];
   }
+  // whether the exact gradient gave the stored R (covGrad), carried to this fit
+  const bool grad = st.containsElementNamed("grad") && as<bool>(st["grad"]);
+  if (grad) e["covRGrad"] = true;
   res.okS = foceiFdFullStoreS(st, np, res.S);
   if (needS && !res.okS) {
     FdFullStateGuard _restore;
     CovStageScope _st(covStFullS);
     // a covGrad R stored without S: the exact scores, as the compute would have taken
     std::vector<int> row;
-    res.okS = op_focei.covGrad && foceiFdFullFastOn() && foceiFdFullGradOk(c) &&
+    res.okS = grad && foceiFdFullFastOn() && foceiFdFullGradOk(c) &&
       foceiFdFullRows(row) && foceiFdFullS(c, row, res.x0, res.S);
     if (!res.okS) res.okS = foceiFdSFull(c, res.x0, res.h, res.S);
   }

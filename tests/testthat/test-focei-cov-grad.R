@@ -75,6 +75,18 @@ nmTest({
     }
   })
 
+  test_that("covGrad: the covariance store records that the exact gradient gave R", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .m <- .covGradModels()$theo
+    .on <- .covGradFit(.m, fast = TRUE, covGrad = TRUE, covMethod = "r")
+    .off <- .covGradFit(.m, fast = TRUE, covMethod = "r")
+    .full <- function(fit) fit$env$covStore[[1]]$full
+    expect_true(isTRUE(.on$env$covRGrad))
+    expect_true(isTRUE(.full(.on)$grad))
+    expect_false(isTRUE(.full(.off)$grad))
+  })
+
   test_that("covGrad off leaves the covariance unchanged; fast = FALSE says so", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
