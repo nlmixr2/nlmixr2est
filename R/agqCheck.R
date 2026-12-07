@@ -1,0 +1,139 @@
+#' Why an AGQ fit cannot be checked at `nAGQ + 2`
+#'
+#' @param control the fit's `foceiControl()`
+#' @param neta number of etas
+#' @return the `$runInfo` note, or `NULL` when the check can run
+#' @noRd
+.agqCheckSkip <- function(control, neta) {
+  if (identical(control$agqRule, "stieltjes")) {
+    return("agqCheck skipped: agqRule=\"stieltjes\" has no nAGQ")
+  }
+  # the same grid-size guard the fit's own rule uses
+  .warn <- formals(.agqRuleGrid)$warnNodes
+  .n <- as.integer(control$nAGQ) + 2L
+  .nodes <- as.double(.n)^as.double(neta)
+  if (.nodes > .warn) {
+    return(sprintf(
+      "agqCheck skipped: %d^%d node grid is too large",
+      .n,
+      as.integer(neta)
+    ))
+  }
+  NULL
+}
+
+#' Objective and per-subject contributions at the final estimates with `nAGQ`
+#'
+#' @param fit nlmixr2 fit
+#' @param nAGQ quadrature nodes per eta
+#' @return list(objective, etaObf), or `NULL` when the re-entry fails
+#' @noRd
+.agqCheckObjf <- function(fit, nAGQ) {
+  .ui <- .fitUiCopy(fit)
+  if (is.null(.ui)) {
+    return(NULL)
+  }
+  .foceiObjGradRefit(
+    fit,
+    .uiPinTheta(.ui, fit),
+    update = list(nAGQ = as.integer(nAGQ), agqCheck = FALSE, print = 0L, compress = FALSE)
+  )
+}
+
+#' The `$runInfo` note for an objective that moves with `nAGQ`
+#'
+#' @param diff the objective at `nAGQ + 2` minus that at `nAGQ`
+#' @param nAGQ the fit's `nAGQ`
+#' @param tol the threshold
+#' @return the message, or `NULL` when the objective is converged
+#' @noRd
+.agqCheckMsg <- function(diff, nAGQ, tol) {
+  if (!is.finite(diff)) {
+    return(sprintf("OFV not finite with nAGQ=%d", as.integer(nAGQ) + 2L))
+  }
+  if (abs(diff) <= tol) {
+    return(NULL)
+  }
+  sprintf(
+    "OFV moves %s from nAGQ=%d to %d; consider a larger nAGQ",
+    format(signif(diff, 3)),
+    as.integer(nAGQ),
+    as.integer(nAGQ) + 2L
+  )
+}
+
+#' Tabulate the two evaluations
+#'
+#' @param nAGQ the fit's `nAGQ`
+#' @param r0 `.agqCheckObjf()` at `nAGQ`
+#' @param r2 `.agqCheckObjf()` at `nAGQ + 2`
+#' @return list(check, ind); `ind` is `NULL` without per-subject values
+#' @noRd
+.agqCheckTables <- function(nAGQ, r0, r2) {
+  .o <- c(as.double(r0$objective), as.double(r2$objective))
+  .check <- data.frame(
+    nAGQ = as.integer(nAGQ) + c(0L, 2L),
+    objf = .o,
+    difference = .o - .o[1]
+  )
+  .e0 <- r0$etaObf
+  .e2 <- r2$etaObf
+  .ind <- NULL
+  if (
+    is.data.frame(.e0) &&
+      is.data.frame(.e2) &&
+      "OBJI" %in% names(.e0) &&
+      "OBJI" %in% names(.e2) &&
+      nrow(.e0) == nrow(.e2)
+  ) {
+    .ind <- data.frame(ID = .e0$ID, objf = .e0$OBJI, objfFine = .e2$OBJI)
+    .ind$difference <- .ind$objfFine - .ind$objf
+  }
+  list(check = .check, ind = .ind)
+}
+
+#' Warn when an AGQ fit's objective is not converged with respect to `nAGQ`
+#'
+#' Opt-in with `agqControl(agqCheck = TRUE)`; only for `est="agq"` fits.
+#' @param fit the finalized fit
+#' @return the objective difference, invisibly (`NULL` when not checked)
+#' @noRd
+.agqCheck <- function(fit) {
+  .ctl <- tryCatch(fit$foceiControl, error = function(e) NULL)
+  if (!is.list(.ctl) || !isTRUE(.ctl[["agqCheck"]])) {
+    return(invisible(NULL))
+  }
+  .env <- if (is.environment(fit)) fit else fit$env
+  if (!identical(.env$est, "agq") || !isTRUE(.ctl$nAGQ >= 1L)) {
+    return(invisible(NULL))
+  }
+  .neta <- tryCatch(ncol(fit$omega), error = function(e) NULL)
+  if (!isTRUE(.neta >= 1L)) {
+    return(invisible(NULL))
+  }
+  .skip <- .agqCheckSkip(.ctl, .neta)
+  if (!is.null(.skip)) {
+    warning(.skip, call. = FALSE)
+    return(invisible(NULL))
+  }
+  # the nested fits reset the timing stack, so nlmixrWithTiming() cannot record this
+  .pt <- proc.time()
+  .r0 <- .agqCheckObjf(fit, .ctl$nAGQ)
+  .r2 <- .agqCheckObjf(fit, .ctl$nAGQ + 2L)
+  try(nlmixrAddTiming(.env, "agqCheck", (proc.time() - .pt)[["elapsed"]]), silent = TRUE)
+  if (is.null(.r0) || is.null(.r2)) {
+    warning("agqCheck failed: could not re-evaluate the objective", call. = FALSE)
+    return(invisible(NULL))
+  }
+  .t <- .agqCheckTables(.ctl$nAGQ, .r0, .r2)
+  assign("agqCheck", .t$check, envir = .env)
+  if (!is.null(.t$ind)) {
+    assign("agqCheckInd", .t$ind, envir = .env)
+  }
+  .diff <- .t$check$difference[2]
+  .msg <- .agqCheckMsg(.diff, .ctl$nAGQ, .ctl$agqCheckTol)
+  if (!is.null(.msg)) {
+    warning(.msg, call. = FALSE)
+  }
+  invisible(.diff)
+}

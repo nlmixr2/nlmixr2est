@@ -1399,6 +1399,16 @@
 #'   a fine grid when the data are informative.  Only `"mode"` has an
 #'   analytic gradient and covariance.
 #'
+#' @param agqCheck When `TRUE`, an `est="agq"` fit's objective is
+#'   re-evaluated at the final estimates with `nAGQ` and `nAGQ + 2` nodes
+#'   per eta, without re-optimizing, and `$runInfo` notes a change larger
+#'   than `agqCheckTol`.  The result is kept as `fit$agqCheck` and the
+#'   per-subject contributions as `fit$agqCheckInd`.  Skipped (with a note)
+#'   for `agqRule="stieltjes"` and when the finer grid has more than 1e4
+#'   nodes.
+#'
+#' @param agqCheckTol The objective change that `agqCheck` reports.
+#'
 #' @param agqNsd Half-width, in conditional standard deviations, of the
 #'   `agqRule="legendre"` integration box.
 #'
@@ -1731,6 +1741,8 @@ foceiControl <- function(
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
   agqCenter = c("mode", "start", "prior"),
+  agqCheck = FALSE,
+  agqCheckTol = 0.1,
   sensMethod = c("default", "forward"),
   linCmtSensCarry = c("auto", "none"),
   zeroTheta = 0.001,
@@ -2449,6 +2461,8 @@ foceiControl <- function(
   checkmate::assertNumeric(agqLow, len = 1, any.missing = FALSE)
   agqRule <- match.arg(agqRule)
   agqCenter <- match.arg(agqCenter)
+  checkmate::assertFlag(agqCheck)
+  checkmate::assertNumber(agqCheckTol, lower = 0, finite = TRUE)
   checkmate::assertNumber(agqNsd, lower = 0, finite = TRUE)
   if (agqNsd <= 0) {
     stop("'agqNsd' must be positive", call. = FALSE)
@@ -2699,6 +2713,8 @@ foceiControl <- function(
     agqNsd = as.double(agqNsd),
     agqGrid = agqGrid,
     agqCenter = agqCenter,
+    agqCheck = agqCheck,
+    agqCheckTol = as.double(agqCheckTol),
     sensMethod = sensMethod,
     linCmtSensCarry = linCmtSensCarry,
     boundedTransform = boundedTransform,
