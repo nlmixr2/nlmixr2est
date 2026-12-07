@@ -54,6 +54,16 @@ nmTest({
   test_that("hidden evid 8 stops leave the finite-difference eta sensitivity in place", {
     skip_on_cran()
     .d <- .fdRowsTheo()
+    # an rxode2 that adds no knots here would make this test pass vacuously
+    .nKnot <- sum(
+      rxode2::etTrans(
+        .d,
+        rxode2::rxode2(.fdRowsLag)$simulationModel,
+        addlKeepsCov = FALSE
+      )$EVID ==
+        8L
+    )
+    skip_if(.nKnot == 0L, "this rxode2 adds no evid 8 knots at lagged doses")
     for (.inner in c(0L, 1000L)) {
       .knots <- .fdRowsObjf(.d, eventSens = "fd", keep = FALSE, inner = .inner)
       .none <- .fdRowsObjf(.d, eventSens = "fd", keep = TRUE, inner = .inner)
