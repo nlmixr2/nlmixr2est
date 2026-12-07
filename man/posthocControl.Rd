@@ -9,6 +9,7 @@ posthocControl(
   ...,
   interaction = FALSE,
   laplace = FALSE,
+  agqStartGrid = NULL,
   maxOuterIterations = NULL,
   muModel = NULL
 )
@@ -37,6 +38,10 @@ default is `FALSE` (FOCE), though you can set it to be `TRUE`
 \item{laplace}{When `TRUE`, Gaussian endpoints are evaluated by their
 log-density, as `est="laplace"` does.  A `laplaceControl()` (such as a
 Laplace fit's `fit$control`) passed to `est="posthoc"` sets it.}
+
+\item{agqStartGrid}{The quadrature grid a Stieltjes fit's `fit$control`
+carries, reused with `agqCenter = "start"` so posthoc reproduces the
+fit's objective; `NULL` places the grid at the estimates.}
 
 \item{maxOuterIterations}{ignored, posthoc always sets this to 0.}
 

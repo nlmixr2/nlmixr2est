@@ -16,6 +16,9 @@
 #' @param laplace When `TRUE`, Gaussian endpoints are evaluated by their
 #'   log-density, as `est="laplace"` does.  A `laplaceControl()` (such as a
 #'   Laplace fit's `fit$control`) passed to `est="posthoc"` sets it.
+#' @param agqStartGrid The quadrature grid a Stieltjes fit's `fit$control`
+#'   carries, reused with `agqCenter = "start"` so posthoc reproduces the
+#'   fit's objective; `NULL` places the grid at the estimates.
 #' @details A `stieltjesControl()` passed to `est="posthoc"` keeps its
 #'   quadrature settings; its `stage1` method does not apply to a posthoc
 #'   evaluation and is dropped.
@@ -30,6 +33,7 @@ posthocControl <- function(
   ...,
   interaction = FALSE,
   laplace = FALSE,
+  agqStartGrid = NULL,
   maxOuterIterations = NULL,
   muModel = NULL
 ) {
@@ -42,6 +46,7 @@ posthocControl <- function(
     muModel = "none"
   )
   .control$laplace <- laplace
+  .control$agqStartGrid <- agqStartGrid
   class(.control) <- "posthocControl"
   .control
 }
@@ -138,4 +143,6 @@ attr(nlmixr2Est.posthoc, "unbounded") <- FALSE
 attr(nlmixr2Est.posthoc, "nlmixr2Priors") <- "all"
 
 #' @export
-rxUiDeparse.posthocControl <- function(object, var) .rxUiDeparseFoceiControl(object, var, type = "posthocControl")
+rxUiDeparse.posthocControl <- function(object, var) {
+  .rxUiDeparseFoceiControl(object, var, type = "posthocControl", internal = "agqStartGrid")
+}

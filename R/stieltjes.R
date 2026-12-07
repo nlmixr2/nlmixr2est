@@ -103,12 +103,14 @@ nmObjGetControl.stieltjes <- function(x, ...) .nmObjGetControlByClass(x, "stielt
 #' @rdname nmObjGetFoceiControl
 #' @export
 nmObjGetFoceiControl.stieltjes <- function(x, ...) {
-  .foceiFamilyControlToFoceiControl(x[[1]], "stieltjesControl", assign = FALSE)
+  .ctl <- .foceiFamilyControlToFoceiControl(x[[1]], "stieltjesControl", assign = FALSE)
+  .ctl$agqStartGrid <- NULL
+  .ctl
 }
 
 #' @export
 rxUiDeparse.stieltjesControl <- function(object, var) {
-  .rxUiDeparseFoceiControl(object, var, type = "stieltjesControl")
+  .rxUiDeparseFoceiControl(object, var, type = "stieltjesControl", internal = "agqStartGrid")
 }
 
 #' The first-stage control of a Stieltjes fit
@@ -202,6 +204,26 @@ rxUiDeparse.stieltjesControl <- function(object, var) {
   invisible(NULL)
 }
 
+#' Keep the fit's frozen quadrature grid on its control
+#'
+#' `est="posthoc"` with the fit's `fit$control` then evaluates the objective
+#' on the grid the fit used, not one placed at the final estimates.
+#' @param env the fit's environment
+#' @return nothing; `env$stieltjesControl` is updated
+#' @noRd
+.stieltjesSaveGrid <- function(env) {
+  .grid <- env$aqStartGrid
+  if (is.null(.grid) || is.null(env$stieltjesControl)) {
+    return(invisible(NULL))
+  }
+  .grid$id <- env$idLvl
+  .ctl <- env$stieltjesControl
+  .ctl$agqStartGrid <- .grid
+  env$stieltjesControl <- .ctl
+  rm("aqStartGrid", envir = env)
+  invisible(NULL)
+}
+
 #' @rdname nlmixr2Est
 #' @export
 nlmixr2Est.stieltjes <- function(env, ...) {
@@ -210,8 +232,10 @@ nlmixr2Est.stieltjes <- function(env, ...) {
   .control <- env$control
   if (!inherits(.control, "stieltjesControl")) {
     .control <- getValidNlmixrCtl.stieltjes(list(.control))
-    env$control <- .control
   }
+  # a refit places its own grid
+  .control$agqStartGrid <- NULL
+  env$control <- .control
   # stage 1 finishes a whole fit, which resets the pre-process hooks' state
   .state <- .preProcessHookState()
   .tr <- env$ui$boundedTransforms
@@ -233,6 +257,7 @@ nlmixr2Est.stieltjes <- function(env, ...) {
   .ui <- env$ui
   .ret <- .foceiFamilyReturn(env, .ui, ..., est = "stieltjes")
   if (inherits(.ret, "nlmixr2FitCore")) {
+    .stieltjesSaveGrid(.ret$env)
     assign(
       "stieltjesStage1",
       list(
