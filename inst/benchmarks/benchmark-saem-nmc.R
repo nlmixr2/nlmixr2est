@@ -8,16 +8,19 @@
 ##
 ## Usage (from any directory):
 ##   Rscript benchmark-saem-nmc.R jobs                 # write the job list
-##   Rscript benchmark-saem-nmc.R run <worker> <nWorkers>
+##   Rscript benchmark-saem-nmc.R run                  # one worker; start several
 ##   Rscript benchmark-saem-nmc.R summary               # score -> results/
 ##
 ## Environment:
 ##   NMC_BENCH_ROOT   nlme-benchmark checkout (data/, models/)
 ##   NMC_SPARSE_DIR   sparse corpus (bs_pr1_<rep>.dta)
 ##   NMC_OUT          working directory for replicates and fit parts
-##   NMC_REPS         replicates per cell (default 20)
-##   NMC_DOSING       dosing subsets (default "single,multiple,all")
 ##   NMC_N            subject counts (default "120,48,24")
+##
+## Arms (replicates per cell): linear closed form, single and multiple dosing
+## (20); Michaelis-Menten ODE, single dosing (5, each fit costs minutes);
+## sparse corpus (100).  The richest "all" subset is left out.  Jobs run in
+## replicate order, so a run stopped early still has balanced cells.
 
 .env <- function(name, default) {
   v <- Sys.getenv(name, "")
@@ -28,8 +31,6 @@
 benchRoot <- .env("NMC_BENCH_ROOT", "~/src/nlme-benchmark")
 sparseDir <- .env("NMC_SPARSE_DIR", "~/src/nlmixr2test/cpt/sparse")
 outDir <- .env("NMC_OUT", "saem-nmc-work")
-reps <- seq_len(as.integer(.env("NMC_REPS", "20")))
-dosings <- .splitEnv("NMC_DOSING", "single,multiple,all")
 nSubs <- as.integer(.splitEnv("NMC_N", "120,48,24"))
 nmcs <- 1:3
 
@@ -153,24 +154,26 @@ caseData <- function(job) {
   subsample(d, job$n, 1761L * 1000L + job$rep * 10L + job$n)
 }
 
-makeJobs <- function() {
-  j <- expand.grid(
+.grid <- function(design, dosing, reps) {
+  expand.grid(
     nmc = nmcs,
+    n = nSubs,
+    dosing = dosing,
+    design = design,
     rep = reps,
-    n = nSubs,
-    dosing = dosings,
-    design = designs,
     stringsAsFactors = FALSE
   )
-  sp <- expand.grid(
-    nmc = nmcs,
-    rep = reps + 99L,
-    n = nSubs,
-    dosing = "sparse",
-    design = "sparse",
-    stringsAsFactors = FALSE
+}
+
+makeJobs <- function() {
+  linear <- grep("-linear$", designs, value = TRUE)
+  mm <- grep("-mm$", designs, value = TRUE)
+  j <- rbind(
+    .grid(linear, c("single", "multiple"), 1:20),
+    .grid(mm, "single", 1:5),
+    .grid("sparse", "sparse", 100:199)
   )
-  j <- rbind(j, sp)
+  j <- j[order(j$rep - ifelse(j$design == "sparse", 99L, 0L)), ]
   j$id <- sprintf("%s_%s_n%d_r%03d_nmc%d", j$design, j$dosing, j$n, j$rep, j$nmc)
   j
 }
@@ -234,16 +237,18 @@ fitJob <- function(job) {
   list(run = base, par = par)
 }
 
-runWorker <- function(worker, nWorkers) {
+## Workers share one queue: a job is claimed by creating its directory (after
+## a crash, remove the claims without a part to resume).
+runWorker <- function() {
   jobs <- readRDS(file.path(outDir, "jobs.rds"))
-  ## longest first within each worker's share: MM/2-cmt/all, large N
-  mine <- jobs[seq_len(nrow(jobs)) %% nWorkers == (worker - 1L), ]
   partDir <- file.path(outDir, "parts")
+  claimDir <- file.path(outDir, "claims")
   dir.create(partDir, recursive = TRUE, showWarnings = FALSE)
-  for (i in seq_len(nrow(mine))) {
-    job <- mine[i, ]
+  dir.create(claimDir, recursive = TRUE, showWarnings = FALSE)
+  for (i in seq_len(nrow(jobs))) {
+    job <- jobs[i, ]
     f <- file.path(partDir, paste0(job$id, ".rds"))
-    if (file.exists(f)) {
+    if (file.exists(f) || !dir.create(file.path(claimDir, job$id), showWarnings = FALSE)) {
       next
     }
     res <- fitJob(job)
@@ -287,7 +292,7 @@ main <- function(args = commandArgs(trailingOnly = TRUE)) {
     message(nrow(jobs), " jobs")
   } else if (cmd == "run") {
     rxode2::setRxThreads(1L)
-    runWorker(as.integer(args[2]), as.integer(args[3]))
+    runWorker()
   } else if (cmd == "summary") {
     s <- summarizeParts()
     saveRDS(s, file.path(outDir, "summary.rds"))
