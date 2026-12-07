@@ -44,7 +44,10 @@ nmTest({
           outerOpt = hook
         )
       )
-      suppressMessages(suppressWarnings(nlmixr2(m, nlmixr2data::theo_sd, est, ctl)))
+      fit <- suppressMessages(suppressWarnings(nlmixr2(m, nlmixr2data::theo_sd, est, ctl)))
+      # Equal gradients alone cannot show the reuse happened: count it.
+      expect_gte(fit$env$nAnalyticGradDirect, 2L, label = paste(est, "analytic gradients"))
+      expect_gte(fit$env$nGradReuseInner, 1L, label = paste(est, "reused inner solves"))
       expect_true(all(is.finite(probe$reuse)))
       expect_equal(probe$reuse, probe$fresh, tolerance = 1e-3, label = paste(est, "reuse"), expected.label = "fresh")
     }
