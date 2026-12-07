@@ -102,6 +102,10 @@
   default its `cores`) or `options(rxode2.compile.jobs=)`; a failed build
   errors as a synchronous one does (#1618).  The add-error-scale check (#1383)
   parses the simulation model instead of compiling it.
+- `fit$etaBar` tests whether each ETA's mean is zero (`eta`, `mean`, `se`,
+  `statistic`, `p.value`, `n`, read from `$shrink`), leaving out fixed,
+  zero-variance and uninformative ETAs; `fit$etaBarSignificant` is `TRUE` when
+  any p-value is below 0.05 (#1733).
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:
