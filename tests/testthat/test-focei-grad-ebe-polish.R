@@ -52,6 +52,12 @@ nmTest({
     expect_identical(foceiControl(etaPolish = "newton1")$etaPolish, "newton1")
     expect_identical(agqControl(etaPolish = "newton")$etaPolish, "newton")
     expect_identical(laplaceControl(etaPolish = "newton1")$etaPolish, "newton1")
+    withr::with_options(
+      list(nlmixr2est.etaPolishCurvature = NULL),
+      expect_true(foceiControl()$etaPolishCurvature)
+    )
+    expect_false(agqControl(etaPolishCurvature = FALSE)$etaPolishCurvature)
+    expect_error(foceiControl(etaPolishCurvature = NA))
     expect_error(foceiControl(etaPolish = "chord"))
     withr::with_options(list(nlmixr2est.etaPolish = "newton1"), expect_identical(foceiControl()$etaPolish, "newton1"))
     for (.f in c("foceiControl", "agqControl", "laplaceControl")) {
@@ -192,21 +198,20 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     one <- function(est, ctl, mode, curv, ...) {
-      withr::with_options(list(nlmixr2est.etaPolishCurvature = curv), {
-        c0 <- ctl(
-          print = 0L,
-          calcTables = FALSE,
-          covMethod = "",
-          fast = TRUE,
-          sigdig = 4,
-          maxOuterIterations = 3L,
-          maxInnerIterations = 300L,
-          etaPolish = mode,
-          ...
-        )
-        f <- suppressMessages(suppressWarnings(nlmixr2(.ebePolishModel, nlmixr2data::theo_sd, est, c0)))
-        list(f = f, cv = f$env$nEtaPolishCurv, dn = f$env$nAgqNodesDeferred)
-      })
+      c0 <- ctl(
+        print = 0L,
+        calcTables = FALSE,
+        covMethod = "",
+        fast = TRUE,
+        sigdig = 4,
+        maxOuterIterations = 3L,
+        maxInnerIterations = 300L,
+        etaPolish = mode,
+        etaPolishCurvature = curv,
+        ...
+      )
+      f <- suppressMessages(suppressWarnings(nlmixr2(.ebePolishModel, nlmixr2data::theo_sd, est, c0)))
+      list(f = f, cv = f$env$nEtaPolishCurv, dn = f$env$nAgqNodesDeferred)
     }
     cases <- list(focei = list("focei", foceiControl), agq = list("agq", agqControl, nAGQ = 3))
     for (nm in names(cases)) {

@@ -84,7 +84,7 @@
   Newton from the warm start (the inner optimizer's own search is skipped for a
   subject that converges); the trust-region inner search carries the exact
   curvature the polish formed at the previous evaluation
-  (`options(nlmixr2est.etaPolishCurvature = FALSE)` turns it off); and
+  (`foceiControl(etaPolishCurvature = FALSE)` turns it off); and
   `nAGQ > 1` evaluates the quadrature nodes once, at the polished eta.  Fits
   with `etaPolish = "none"` are unchanged.
 - The analytic FOCEi outer gradient and covariance (`fast = TRUE`) now reuse the

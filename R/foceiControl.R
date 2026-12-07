@@ -411,9 +411,14 @@
 #'     With a polish, the trust-region inner search also steps on its first-order Hessian
 #'     plus the exact-minus-first-order curvature the polish formed for that subject at
 #'     the previous evaluation (fewer trial solves; the stationary point is the same;
-#'     \code{options(nlmixr2est.etaPolishCurvature = FALSE)} turns it off), and
+#'     \code{etaPolishCurvature = FALSE} turns it off), and
 #'     \code{nAGQ > 1} evaluates the quadrature nodes once, at the polished eta.
 #'     Passed on by \code{agqControl()} and \code{laplaceControl()}.
+#'
+#' @param etaPolishCurvature When \code{TRUE} (default
+#'     \code{getOption("nlmixr2est.etaPolishCurvature", TRUE)}) and \code{etaPolish}
+#'     is not \code{"none"}, the trust-region inner search adds the polish's exact
+#'     curvature correction to its model Hessian.
 #'
 #' @param hessEps is a double value representing the epsilon for the
 #'   Hessian calculation. This is used for the R matrix calculation.
@@ -1514,6 +1519,7 @@ foceiControl <- function(
   # hessEps = (1/0.225*.Machine$double.eps)^(1 / 4), #
   foceEbeTol = NULL, #
   etaPolish = getOption("nlmixr2est.etaPolish", "none"),
+  etaPolishCurvature = getOption("nlmixr2est.etaPolishCurvature", TRUE),
   hessEps = (.Machine$double.eps)^(1 / 3),
   # hessEpsLlik =(1/0.225*.Machine$double.eps)^(1/4),
   hessEpsLlik = (.Machine$double.eps)^(1 / 3),
@@ -1918,6 +1924,7 @@ foceiControl <- function(
   }
   checkmate::assertNumeric(foceEbeTol, lower = 0, finite = TRUE, any.missing = FALSE, len = 1)
   etaPolish <- match.arg(etaPolish, c("none", "newton1", "newton"))
+  checkmate::assertLogical(etaPolishCurvature, any.missing = FALSE, len = 1)
   .assertPositiveEps(hessEpsLlik)
   checkmate::assertNumeric(centralDerivEps, lower = 0, any.missing = FALSE, len = 2)
 
@@ -2507,6 +2514,7 @@ foceiControl <- function(
     cholSEtol = as.double(cholSEtol),
     foceEbeTol = as.double(foceEbeTol),
     etaPolish = etaPolish,
+    etaPolishCurvature = etaPolishCurvature,
     hessEps = as.double(hessEps),
     hessEpsLlik = as.double(hessEpsLlik),
     optimHessType = optimHessType,

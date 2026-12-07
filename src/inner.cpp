@@ -4406,6 +4406,8 @@ static int _etaPolishRevert = 0;   // newton1 steps rejected by the objective ch
 // its start eta; _nwDone[id]: that subject's eta-hat was found (innerOpt skips its n1qn1).
 static bool _nwArm = false, _nwStartOnly = false;
 static std::vector<char> _nwDone;
+// _nwE0Ok: the FOCE eta = 0 solve (_nwE0s) is filled for this evaluation
+static bool _nwE0Ok = false;
 // Inner curvature carry: the trust inner's model Hessian is the first-order one
 // calcEtaHessian forms from the trial's S_eta (Gauss-Newton weights, no second-order
 // sensitivity).  The eta polish forms the exact one at eta_qn, where the search's last model
@@ -4413,8 +4415,8 @@ static std::vector<char> _nwDone;
 // next search's model Hessian: Happ(eta) + D.  The model Hessian steers the steps only; the
 // gradient is exact, so the search's stationary point is unchanged -- only how fast the search
 // gets there.  FOCEI / AGQ: etaModePolish's H; FOCE: foceEbeNewton's Hf.  Off with etaPolish
-// "none" (no polish, no D: the old inner bitwise) and with option
-// nlmixr2est.etaPolishCurvature = FALSE.  _innerCurvN: (D set, model H corrected).
+// "none" (no polish, no D: the old inner bitwise) and with
+// foceiControl(etaPolishCurvature = FALSE).  _innerCurvN: (D set, model H corrected).
 struct InnerCurv { arma::mat D, Happ; std::vector<double> eta; };
 static std::vector<InnerCurv> _innerCurv;
 static bool _innerCurvOn = true;
@@ -7051,6 +7053,7 @@ void innerOpt() {
     int muCycles = (op_focei.muModel != 0 && op_focei.muGroupN > 0 &&
                      !op_focei.calcGrad) ? op_focei.muGroupMaxCycles : 1;
     _nwDone.clear();
+    _nwE0Ok = false;   // only this evaluation's warm Newton may fill it
     if (_nwArm && muCycles == 1 && _etaPolish == 1) innerEtaNewtonWarm();
     for (int muCyc = 0; muCyc < muCycles; muCyc++) {
     if (_doParallel) {
@@ -7257,7 +7260,12 @@ static void innerAgqRefresh() {
   });
   _innerParallel.store(0, std::memory_order_release);
   if (par) sortIds(rx, 0);
-  for (size_t k = 0; k < ids.size(); ++k) if (bad[k]) inds_focei[ids[k]].lik[0] = NA_REAL;
+  // a node failed: the full inner with its eta/Hessian resets, as without the deferral
+  for (size_t k = 0; k < ids.size(); ++k) {
+    if (!bad[k]) continue;
+    inds_focei[ids[k]].agqDefer = 0;
+    innerOptId(ids[k]);
+  }
 }
 static inline double foceiLik0(double *theta) {
   updateTheta(theta);
@@ -16914,16 +16922,18 @@ Environment foceiFitCpp_(Environment e){
   _foceiProgInPlace = nmProgressInPlace();
   _etaPolish = 0;
   _etaPolishRevert = 0;
+  _innerCurvOn = true;
+  _nwE0Ok = false;
   if (e.exists("control")) {
     List ctl = as<List>(e["control"]);
     if (ctl.containsElementNamed("etaPolish")) {
       const std::string m = as<std::string>(ctl["etaPolish"]);
       _etaPolish = m == "newton" ? 1 : m == "newton1" ? 2 : 0;
     }
+    _innerCurvOn = !ctl.containsElementNamed("etaPolishCurvature") ||
+      Rf_asLogical(ctl["etaPolishCurvature"]) != FALSE;
   }
   {
-    SEXP oC = Rf_GetOption1(Rf_install("nlmixr2est.etaPolishCurvature"));
-    _innerCurvOn = Rf_asLogical(oC) != FALSE;
     _innerCurv.clear();
     _innerCurvN[0] = 0; _innerCurvN[1] = 0; _agqDeferN = 0;
   }
@@ -20182,10 +20192,12 @@ static void obsFromInd(rx_solving_options_ind *ind, const VaeOuterE &E,
 static const double polishStepRound = 1e-13, polishStepTrust = 1e-7;
 // The warm Newton's basin test for one exact Newton step: H positive definite, decrement
 // lam2 <= 1 and |step|_inf <= 1.
-static inline bool nwStepOk(const arma::mat &H, double lam2, const arma::vec &step) {
+static inline bool symPd(const arma::mat &H) {
   arma::mat Lc;
-  return lam2 >= 0.0 && lam2 <= 1.0 && arma::abs(step).max() <= 1.0 &&
-    arma::chol(Lc, arma::mat(0.5 * (H + H.t())));
+  return arma::chol(Lc, arma::mat(0.5 * (H + H.t())));
+}
+static inline bool nwStepOk(const arma::mat &H, double lam2, const arma::vec &step) {
+  return lam2 >= 0.0 && lam2 <= 1.0 && arma::abs(step).max() <= 1.0 && symPd(H);
 }
 
 // FOCE EBE re-solve at the FROZEN residual variance R0 -- the C++ port of
@@ -20413,7 +20425,12 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
       }
       if (!S.is_finite() || !Hf.is_finite()) { op_focei.nNewtonSingular++; skipSub(i); continue; }
       double sMax = arma::abs(S).max();
-      if (sMax < (it == 0 ? tol0 : convTol)) { active[(size_t)i] = 0; continue; }
+      if (sMax < (it == 0 ? tol0 : convTol)) {
+        // warm: a stationary point is eta-hat only where Hf is PD (not a saddle)
+        if (warm && !symPd(Hf)) { skipSub(i); continue; }
+        active[(size_t)i] = 0;
+        continue;
+      }
       // The Newton decrement lam2 = S' Hf^-1 S is how much of the objective this point
       // still has left to give -- the frozen-variance objective is on the -LL scale, so
       // lam2 is the remaining -2LL decrease.  Unlike |S| it is invariant to how eta and
@@ -20722,10 +20739,12 @@ static bool etaPolishScoreAll(const FoceiGradPooledSetup &G, const arma::mat &Oi
                        hasLimit, S, H))
       sMax = arma::abs(S).max();
     bool atMode;
+    const bool improved = sMax < bestS[(size_t)i];
     if (!etaPolishJudge(sMax, it, maxit, convTol, bestS[(size_t)i], lastLam2[(size_t)i],
                         etaOut, bestEta, i, atMode)) {
       etaOut.row(i) = bestEta.row(i); active[(size_t)i] = 0;
-      if (atMode && conv != nullptr) (*conv)[(size_t)i] = 1;
+      // a new best iterate is eta-hat only where H is PD (a floor's best took a PD step)
+      if (atMode && conv != nullptr && (!improved || symPd(H))) (*conv)[(size_t)i] = 1;
       continue;
     }
     Sv[(size_t)i] = S; Hv[(size_t)i] = H; any = true;
@@ -20845,7 +20864,6 @@ static rx_solving_options *innerEtaPolishGate(const FoceiGradPooledSetup &G, boo
 
 // FOCE "nonmem": the eta = 0 solve, shared by the warm Newton and the polish at one point
 static std::vector<VaeOuterE> _nwE0s;
-static bool _nwE0Ok = false;
 static void foceE0Fill(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, int cores,
                        rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &E0s) {
   const arma::mat zeroEta((unsigned int)nsub, (unsigned int)neta, arma::fill::zeros);
