@@ -8639,6 +8639,7 @@ struct OuterCols {
   bool hasR = false, hasT = false;
   int predf = -1, rvarf = -1, nsig = 0;
   std::vector<int> f1, f2, iiF, jjF, fDirIdx;
+  std::vector<int> f3, i3, j3, k3;   // 3rd-order eta block d3 ll/(deta deta ddir), when built
   std::vector<int> rvar1, rvar2, ii, jj, rsig, rsig2, sigA, sigB, tr;
   std::vector< std::vector<int> > rsig1;
 };
@@ -8723,7 +8724,7 @@ static bool outerColsWithin(const OuterCols &C, int nlhs) {
   if (C.hasR && C.rvarf < 0) return false;
   int mx = C.predf;
   if (C.hasR && C.rvarf > mx) mx = C.rvarf;
-  const std::vector<int> *vs[] = {&C.f1, &C.f2, &C.rvar1, &C.rvar2, &C.rsig, &C.rsig2, &C.tr};
+  const std::vector<int> *vs[] = {&C.f1, &C.f2, &C.f3, &C.rvar1, &C.rvar2, &C.rsig, &C.rsig2, &C.tr};
   for (size_t v = 0; v < sizeof(vs) / sizeof(vs[0]); ++v) {
     if (!outerColsScan(*vs[v], mx)) return false;
   }
@@ -8742,6 +8743,10 @@ static void colsFromList(List cols, OuterCols &C) {
   C.f1 = _ivFrom(cols["f1"]); C.f2 = _ivFrom(cols["f2"]);
   C.iiF = _ivFrom(cols["iiF"]); C.jjF = _ivFrom(cols["jjF"]);
   C.fDirIdx = _ivFrom(cols["fDirIdx"]);
+  if (cols.containsElementNamed("f3")) {
+    C.f3 = _ivFrom(cols["f3"]);
+    C.i3 = _ivFrom(cols["i3"]); C.j3 = _ivFrom(cols["j3"]); C.k3 = _ivFrom(cols["k3"]);
+  }
   if (C.hasR) {
     C.rvarf = as<int>(cols["rvarf"]);
     C.rvar1 = _ivFrom(cols["rvar1"]); C.rvar2 = _ivFrom(cols["rvar2"]);
@@ -17996,6 +18001,7 @@ struct VaeOuterE {
   arma::vec f, R;
   arma::mat a, aR, Rsig;
   arma::cube A, AR, RsigDir, Rsig2;
+  arma::mat A3;                 // [no, neta^2 nd] 3rd-order block, (eta l, eta m, dir k) at l + neta*(m + neta*k)
   arma::mat trans;              // [no, 4] yj/lambda/low/hi when the model has one
   int nobs = 0;
   bool ok = false;
@@ -19715,6 +19721,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // (nobs, nd, nd) of zeros.  Skipping the allocation only becomes safe once no R
     // caller reads these (8F.6); the AGQ node solve is the one that would benefit.
     E.f.set_size(nobs); E.a.zeros(nobs, nd); E.A.zeros(nobs, nd, nd);
+    if (!C.f3.empty()) E.A3.zeros(nobs, (arma::uword)neta * neta * nd);
     if (hasR) {
       E.R.set_size(nobs); E.aR.zeros(nobs, nd); E.AR.zeros(nobs, nd, nd);
       if (nsig > 0) {
@@ -19746,6 +19753,17 @@ static void outerSolveFill(int slot, rxSolveF *fns,
       for (int r = 0; r < C.f2.size(); ++r) {
         double v = lhs[C.f2[r]];
         E.A(ko, C.iiF[r], C.jjF[r]) = v; E.A(ko, C.jjF[r], C.iiF[r]) = v;
+      }
+      for (size_t r = 0; r < C.f3.size(); ++r) {
+        // symmetric in all three indices: fill every permutation whose first two are etas
+        const double v = lhs[C.f3[r]];
+        const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
+        static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
+        for (int q = 0; q < 6; ++q) {
+          const int a = t[pm[q][0]], b = t[pm[q][1]], c = t[pm[q][2]];
+          if (a < neta && b < neta && c < nd)
+            E.A3(ko, a + neta * (b + neta * c)) = v;
+        }
       }
       if (hasR) {
         E.R[ko] = lhs[rvarf];
@@ -20830,16 +20848,20 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
 //   g[theta_p] = -2 sum_i sum_obs a[,s_p] + sum_i tr(Hi_i dH_i/dtheta_p)
 //   g[omega_k] = sum_i eta_i' dOi_k eta_i - 2 nsub tr28_k
 //                + sum_i tr(Hi_i (dOi_k + dH_i/domega_k))
+//                + sum_i 2 s_i' dEta_i/dX        (s_i = Omega^-1 eta_i - sum_obs dll/deta)
 //
 // and both add sum_i 2 s_i' dEta_i/dX (s_i = Omega^-1 eta_i - sum_obs dll/deta), with
 // H_i = Omega^-1 - sum_obs A[eta,eta].  The added term is the Lagrangian's
 // eta-stationarity term: the inner mode is solved to a tolerance, so s_i is small but not
 // zero.  It removes the inner tolerance from the 2*Phi part only: log det H is not
-// stationary in eta, so that part still carries an O(s) error.  dH/dp is a DIRECTIONAL
-// central difference of that analytic 2nd-order block -- there is no 3rd-order tensor --
-// and the direction is the analytic EBE sensitivity (Eq 46), not a coordinate axis.  A
-// mu-referenced theta therefore HOLDS its value and moves only the eta (perturbing an
-// ODE-entering theta goes non-finite); a non-mu theta moves th[thPos[p]].
+// stationary in eta, so that part still carries an O(s) error.  dH/dX along the analytic
+// EBE sensitivity (Eq 46) comes from the outer model's 3rd-order block d3 ll/(deta deta
+// ddir) (rx_f3_ columns) when it has one -- exact.  A parameter it does not cover (a model
+// without that block: an eta in a dosing modifier, an eta-dependent initial condition)
+// takes a DIRECTIONAL central difference of the analytic 2nd-order block along the same
+// direction, not a coordinate axis.  A mu-referenced theta therefore HOLDS its value and
+// moves only the eta (perturbing an ODE-entering theta goes non-finite); a non-mu theta
+// moves th[thPos[p]].
 //
 // `etaPOut` is left EMPTY on purpose: ll() has no Eq-48 warm start, and the caller reads
 // an empty cube as "no etaP" (etaPValid = 0), matching the R route's etaP = NULL.
@@ -20909,18 +20931,49 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   std::vector<arma::mat> ebP((size_t)(nth + nom)), ebM((size_t)(nth + nom));
   // s_i of the eta-stationarity term, one column per subject
   arma::mat Sres((unsigned int)neta, (unsigned int)nsub, arma::fill::zeros);
+  // dH/dX from the outer model's 3rd-order block d3 ll/(deta deta ddir) (rx_f3_ columns)
+  // when it has one: exact, no perturbation solve.  Every eta direction must be covered
+  // (omega and mu-theta rows move only the eta); a non-mu theta needs its own direction.
+  // A parameter it does not cover keeps the central difference below.
+  std::vector<char> dir3((size_t)G.nd, 0), exactP((size_t)(nth + nom), 0);
+  bool eta3 = !G.f3.empty();
+  if (eta3) {
+    for (size_t r = 0; r < G.k3.size(); ++r) {
+      const int t[3] = {G.i3[r], G.j3[r], G.k3[r]};
+      for (int q = 0; q < 3; ++q) if (t[q] >= 0 && t[q] < G.nd) dir3[(size_t)t[q]] = 1;
+    }
+    for (int l = 0; l < neta && eta3; ++l) eta3 = dir3[(size_t)l] != 0;
+  }
+  std::vector<VaeOuterE> Es((size_t)nsub);
+  // tr(Hi dH) along the eta shift sh plus (s >= 0) the direction s itself:
+  // dH_lm = -sum_o [A3(l,m,s) + sum_r A3(l,m,r) sh_r]
+  auto trDH = [&](int i, const arma::vec &sh, int s) {
+    const arma::mat &A3 = Es[(size_t)i].A3;
+    double tr = 0.0;
+    for (int l = 0; l < neta; ++l)
+      for (int m = 0; m < neta; ++m) {
+        double acc = 0.0;
+        for (int r = 0; r < neta; ++r)
+          if (sh[r] != 0.0) acc += sh[r] * arma::accu(A3.col(l + neta * (m + neta * r)));
+        if (s >= 0) acc += arma::accu(A3.col(l + neta * (m + neta * s)));
+        tr -= Hi[(size_t)i](l, m) * acc;
+      }
+    return tr;
+  };
   {
     OdeSwapEsBatch _esBatch(odeSlotOuter);
-    std::vector<VaeOuterE> Es((size_t)nsub);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es);
     for (int i = 0; i < nsub; ++i) {
       if (!llSubjectHiScore(Es[(size_t)i], Oi, ebes, i, neta, Hi[(size_t)i], Sres))
         return false;
+      if (eta3) eta3 = (int)Es[(size_t)i].A3.n_cols == neta * neta * G.nd &&
+             Es[(size_t)i].A3.is_finite();
     }
     for (int p = 0; p < nth; ++p) {
       const int s = G.dirTh[(size_t)p] - 1;     // 1-based direction index
       if (s < 0 || s >= G.nd) return false;
       const bool isMu = (s < neta);             // directions 1..neta ARE the etas
+      exactP[(size_t)p] = eta3 && (isMu || dir3[(size_t)s]);
       arma::mat ep = ebes, em = ebes;
       for (int i = 0; i < nsub; ++i) {
         const VaeOuterE &E = Es[(size_t)i];
@@ -20930,6 +20983,10 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
         arma::vec sh = Hi[(size_t)i] * d2;      // dEta/dX
         gInd(p, i) += 2.0 * arma::dot(Sres.col(i), sh);
         if (isMu) sh[s] += 1.0;
+        if (exactP[(size_t)p]) {
+          gInd(p, i) += trDH(i, sh, isMu ? -1 : s);
+          continue;
+        }
         ep.row(i) = ebes.row(i) + hFD * sh.t();
         em.row(i) = ebes.row(i) - hFD * sh.t();
       }
@@ -20944,10 +21001,15 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
       gInd(nth + k, i) = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * tr28[k];
       arma::vec etaP = Hi[(size_t)i] * (-(dOi * eta));   // dEta/dOmega_k
       gInd(nth + k, i) += 2.0 * arma::dot(Sres.col(i), etaP);
+      if (eta3) {
+        gInd(nth + k, i) += trDH(i, etaP, -1) + arma::accu(Hi[(size_t)i] % dOi);
+        continue;
+      }
       ep.row(i) = ebes.row(i) + hFD * etaP.t();
       em.row(i) = ebes.row(i) - hFD * etaP.t();
     }
     ebP[(size_t)(nth + k)] = ep; ebM[(size_t)(nth + k)] = em;
+    exactP[(size_t)(nth + k)] = eta3;
   }
 
   // The perturbation solves.  innerHess2 has its OWN event-sensitivity role, so it gets
@@ -20958,6 +21020,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
     OdeSwapEsBatch _cfgBatch(useHess2 ? odeSlotHess2 : odeSlotOuter);
     std::vector<arma::mat> Hp, Hm;
     for (int p = 0; p < nth + nom; ++p) {
+      if (exactP[(size_t)p]) continue;          // dH/dX came from the 3rd-order block
       // A non-mu theta moves its VALUE; a mu-referenced one (and every omega) holds the
       // theta and moves only the eta, which is why thp/thm are per-parameter.
       std::vector<double> thp = thVals, thm = thVals;
