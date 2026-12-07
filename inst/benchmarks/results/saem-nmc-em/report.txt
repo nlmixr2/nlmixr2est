@@ -56,3 +56,34 @@ Monte-Carlo SE (%) of the relative bias
  sparse     tka         6.19         5.02            5.08
    rich      tv         0.24         0.24            0.24
  sparse      tv         0.39         0.38            0.37
+
+Paired bias difference (%) from nmc3, with its Monte-Carlo SE
+ design     par     arm diffPct mcsePct
+   rich  eta.cl    nmc1  0.2159   0.219
+   rich  eta.ka    nmc1 -0.4233   0.412
+   rich   eta.v    nmc1 -0.7132   0.459
+   rich prop.sd    nmc1  0.0333   0.045
+   rich     tcl    nmc1 -0.0136   0.031
+   rich     tka    nmc1 -1.0902   0.117
+   rich      tv    nmc1 -0.0281   0.014
+   rich  eta.cl nmc3em1  0.1440   0.169
+   rich  eta.ka nmc3em1  0.2062   0.396
+   rich   eta.v nmc3em1  0.0125   0.244
+   rich prop.sd nmc3em1  0.0292   0.040
+   rich     tcl nmc3em1 -0.0165   0.029
+   rich     tka nmc3em1 -0.1955   0.187
+   rich      tv nmc3em1  0.0054   0.017
+ sparse  eta.cl    nmc1  1.3108   1.320
+ sparse  eta.ka    nmc1  4.8352   3.693
+ sparse   eta.v    nmc1  3.0580   3.780
+ sparse prop.sd    nmc1 -1.3339   1.242
+ sparse     tcl    nmc1 -0.7887   0.417
+ sparse     tka    nmc1  7.8568   2.903
+ sparse      tv    nmc1  0.1872   0.132
+ sparse  eta.cl nmc3em1  0.2742   0.849
+ sparse  eta.ka nmc3em1 -0.6771   1.287
+ sparse   eta.v nmc3em1 -1.9337   0.864
+ sparse prop.sd nmc3em1  0.3300   0.384
+ sparse     tcl nmc3em1  0.7449   0.176
+ sparse     tka nmc3em1 -6.8649   1.124
+ sparse      tv nmc3em1 -0.2569   0.079

@@ -51,15 +51,37 @@ the paired ratios do not depend on it.
 On rich data the three arms agree to within 0.5 % RMSE.  The full tables
 are in `report.txt`, and the per-fit estimates are in the csv files.
 
+## Paired bias difference from `nmc = 3`, % (Monte-Carlo SE)
+
+The arms fit the same data sets, so their errors are compared pairwise.
+
+| design | par     | nmc=1        | nmc=3, nmcEm=1 |
+|--------|---------|--------------|----------------|
+| rich   | tka     | -1.1 (0.1)   | -0.2 (0.2)     |
+| rich   | eta.v   | -0.7 (0.5)   | 0.0 (0.2)      |
+| sparse | tka     | 7.9 (2.9)    | -6.9 (1.1)     |
+| sparse | tcl     | -0.8 (0.4)   | 0.7 (0.2)      |
+| sparse | eta.ka  | 4.8 (3.7)    | -0.7 (1.3)     |
+| sparse | eta.cl  | 1.3 (1.3)    | 0.3 (0.8)      |
+| sparse | eta.v   | 3.1 (3.8)    | -1.9 (0.9)     |
+| sparse | prop.sd | -1.3 (1.2)   | 0.3 (0.4)      |
+
+Every row is in `report.txt`.
+
 ## Findings
 
 - `nmcEm = 1` cut the time of a default `nmc = 3` fit by 36-41 %.  The
   burn-in still runs 3 chains, so it costs more than `nmc = 1`.
+- On rich data the EM-phase chain count made no practical difference: no
+  parameter moved by more than 0.2 % with `nmcEm = 1`.
 - On sparse data one chain throughout (`nmc = 1`) had the largest RMSE for
-  every variance (`eta.*`, `prop.sd`).  Keeping 3 chains for the burn-in
-  brought them to within 1.5 % of the `nmc = 3` values; `tka` did not
-  improve.
-- No arm's bias differed from another's by more than about two Monte-Carlo
-  SEs, so this study cannot rank the arms by bias.  The variance bias with
-  one chain on sparse data reported in #1631 did not reproduce on this
-  model.
+  every variance (`eta.*`, `prop.sd`).  With `nmcEm = 1` the variance RMSEs
+  stayed within 1.8 points of `nmc = 3`, and no variance's bias moved by
+  more than about two Monte-Carlo SEs.
+- `nmcEm = 1` did shift the poorly identified sparse `tka`: 6.9 points
+  further from the truth than `nmc = 3` (SE 1.1), while `nmc = 1` moved it
+  7.9 points closer (SE 2.9).  The chain count changes this estimate's
+  stochastic error, so 20 data sets cannot say which arm is more accurate in
+  general.
+- The variance bias with one chain on sparse data reported in #1631 did not
+  reproduce on this model.

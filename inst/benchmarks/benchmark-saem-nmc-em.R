@@ -189,6 +189,18 @@ if (identical(.mode, "run")) {
   )
   cat("\nMonte-Carlo SE (%) of the relative bias\n")
   print(.wide, digits = 2, row.names = FALSE)
+  # the arms share their data sets, so compare their errors pairwise
+  .ref <- .d[.d$arm == names(.arms)[1], c("design", "rep", "par", "relErr")]
+  names(.ref)[4] <- "refErr"
+  .pair <- merge(.d[.d$arm != names(.arms)[1], ], .ref)
+  .pair$diff <- 100 * (.pair$relErr - .pair$refErr)
+  .pair <- stats::aggregate(diff ~ design + par + arm, .pair, function(x) {
+    c(mean = mean(x), mcse = stats::sd(x) / sqrt(length(x)))
+  })
+  .pair <- do.call(data.frame, .pair)
+  names(.pair) <- c("design", "par", "arm", "diffPct", "mcsePct")
+  cat("\nPaired bias difference (%) from ", names(.arms)[1], ", with its Monte-Carlo SE\n", sep = "")
+  print(.pair[order(.pair$design, .pair$arm, .pair$par), ], digits = 2, row.names = FALSE)
 } else {
   stop("usage: run <outDir> <design> <reps> [threads] | report <outDir>", call. = FALSE)
 }
