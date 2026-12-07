@@ -266,7 +266,7 @@ test_that("the carry-cap probe gives 8 when rxode2's count fails or is no count"
 
 .depSlot104Remove <- paste(
   "rxode2's setIndNewind() (slot 104): remove nmSetIndNewind from src/rxode2Optional.h",
-  "and its row of rxode2OptionalSlots in src/inner.cpp, the NULL check in lhsWalkNewind()",
+  "and its row of rxode2OptionalSlots in src/inner.cpp, the NULL check in lhsWalkRecord()",
   "(src/inner.h, which then calls setIndNewind()) and in tablePool.cpp's record walk,",
   "the skip in test-lhs-walk-newind.R,",
   "and this block; if no entry is left, also the rest of the rxode2Optional machinery:",
