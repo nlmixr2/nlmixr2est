@@ -97,10 +97,15 @@ struct saem_state_t {
   double _saemOdeRecalcFactor = 1.0;
   int _saemMaxOdeRecalc = 0;
   bool _saemIndTolRelax = true;
+  // tolFactor every subject returns to when a non-sticky relaxation ends
+  double _saemBaseTolFactor = 1.0;
+  // solves made under a loosened burn-in base (diagnostic)
+  long _saemBurnTolSolveN = 0;
   mat _saemUE;
   int _saemMixest = 0;
 };
 static saem_state_t* current_saem_state = nullptr;
+static void saemSetBaseTolFactor(double base);
 
 int _saemFixedIdx[4] = {0, 0, 0, 0};
 double _saemFixedValue[4] = {0.0, 0.0, 0.0, 0.0};
@@ -985,6 +990,7 @@ public:
   bool _phi1Shifted = false;
   long _muNonCenteredN = 0, _omegaNonCenteredN = 0;
   long get_muNonCenteredN() { return _muNonCenteredN; }
+  long get_burnTolRefreshN() { return _burnTolRefreshN; }
   long get_omegaNonCenteredN() { return _omegaNonCenteredN; }
 
   void muNonCenteredStep(double gain) {
@@ -2922,6 +2928,9 @@ public:
     current_saem_state->_saemMaxOdeRecalc = abs(as<int>(x["maxOdeRecalc"]));
     current_saem_state->_saemOdeRecalcFactor = fabs(as<double>(x["odeRecalcFactor"]));
     current_saem_state->_saemIndTolRelax = as<bool>(x["indTolRelax"]);
+    current_saem_state->_saemBaseTolFactor = 1.0;
+    current_saem_state->_saemBurnTolSolveN = 0;
+    burnTolFactor = x.containsElementNamed("burnTolFactor") ? as<double>(x["burnTolFactor"]) : 1.0;
     current_saem_state->_saemUE = as<mat>(x["ue"]);
 
     nmc = as<int>(x["nmc"]);
@@ -3581,6 +3590,22 @@ public:
     }
   }
 
+  // Burn-in solves at a looser ODE tolerance; EM and SA-cov at the full one
+  // (#1608).  niter, not just nPhase1: a stop inside the burn-in shortens niter.
+  void burnTolSwitch(unsigned int kiter) {
+    const double base = ((int)kiter < std::min(nPhase1, niter)) ? burnTolFactor : 1.0;
+    if (base == current_saem_state->_saemBaseTolFactor) return;
+    saemSetBaseTolFactor(base);
+    // the E-step scores the current state from fsave: re-solve it at the new
+    // tolerance (mixture chains re-solve theirs every iteration)
+    if (nMix > 1) return;
+    mat fr = user_fn(phiM, evt, optM);
+    fsave = fr.col(0);
+    cens = fr.col(1);
+    limit = fr.col(2);
+    _burnTolRefreshN++;
+  }
+
   void saem_fit() {
     _seedLayout.nu[0] = (uint64_t)nu(0);
     _seedLayout.nu[1] = (uint64_t)nu(1);
@@ -3703,7 +3728,12 @@ public:
       _autoStop.init(autoStopWindow, autoStopConsec, autoStopRtol, autoStopAtol,
                      (int)par_hist.n_cols);
     }
+    // an interrupt inside the burn-in must not leave the subjects loosened
+    struct _BurnTolGuard {
+      ~_BurnTolGuard() { saemSetBaseTolFactor(1.0); }
+    } _burnTolGuard;
     for (unsigned int kiter=0; kiter<(unsigned int)(niter + nSaCov); kiter++) {
+      burnTolSwitch(kiter);
       // entering the SA covariance phase: snapshot the converged estimate so it can be
       // restored afterward (the cov-phase iterations fluctuate the parameters).
       if (nSaCov > 0 && kiter == (unsigned int)niter) {
@@ -5759,6 +5789,7 @@ public:
       // above; nothing is recorded to par_hist and no printing happens.
       if (saCovStopIter > 0) break;
     }//kiter
+    saemSetBaseTolFactor(1.0);
     if (autoStopIter > 0) autoStopTrim();
     if (saCovStopIter > 0) saCovStopTrim();
     // restore the converged estimate after the SA covariance phase (the reported fit
@@ -5806,6 +5837,9 @@ private:
   int niter;
   // nBurn="auto" burn-in stop (#1401)
   int nBurnAuto = 0, nBurnMin = 0, burnWindow = 100, burnBatch = 5, nBurnUsed = -1;
+  // tolFactor applied to every subject's solve during the burn-in (#1608)
+  double burnTolFactor = 1.0;
+  long _burnTolRefreshN = 0;
   // burn-in iterations skipped: kiter is the schedule index, kiter - burnShift
   // the iteration count the running-average gains (pash, pasMix) follow
   unsigned int burnShift = 0;
@@ -7644,6 +7678,7 @@ static void saemLoosenTol(int _Nnlmixr2, bool selective) {
 // Solve every subject, retrying bad solves with loosened tolerances.  With
 // indTolRelax the loosened tolFactor is sticky; otherwise it is reset after.
 static void saemSolveWithRetry(int _Nnlmixr2) {
+  if (current_saem_state->_saemBaseTolFactor > 1.0) current_saem_state->_saemBurnTolSolveN++;
   resetRxBadSolve(_rx);
   saemSolveAll(_Nnlmixr2);
   const bool sticky = current_saem_state->_saemIndTolRelax != 0;
@@ -7657,9 +7692,22 @@ static void saemSolveWithRetry(int _Nnlmixr2) {
   }
   if (!sticky && j != 0) {
     for (int _i = 0; _i < _Nnlmixr2; _i++) {
-      setIndTolFactor(getSolvingOptionsInd(_rx, _i), 1.0);
+      setIndTolFactor(getSolvingOptionsInd(_rx, _i), current_saem_state->_saemBaseTolFactor);
     }
   }
+}
+
+// Rescale every subject's tolFactor to a new base (the burn-in loosening),
+// keeping any sticky relaxation already applied on top of the old base.
+static void saemSetBaseTolFactor(double base) {
+  const double old = current_saem_state->_saemBaseTolFactor;
+  if (base == old) return;
+  const int n = (int)getRxNsub(_rx) * (int)getRxNsim(_rx);
+  for (int _i = 0; _i < n; _i++) {
+    rx_solving_options_ind *ind = getSolvingOptionsInd(_rx, _i);
+    setIndTolFactor(ind, std::max(base, getIndTolFactor(ind) * base / old));
+  }
+  current_saem_state->_saemBaseTolFactor = base;
 }
 
 // Read the (log-likelihood or prediction, cens, limit) rows of the native solve.
@@ -7942,6 +7990,8 @@ SEXP saem_fit(SEXP xSEXP) {
   List out = List::create(
     Named("resMat") = saem.get_resMat(),
     Named("muNonCenteredN") = (double)saem.get_muNonCenteredN(),
+    Named("burnTolSolveN") = (double)current_saem_state->_saemBurnTolSolveN,
+    Named("burnTolRefreshN") = (double)saem.get_burnTolRefreshN(),
     Named("omegaNonCenteredN") = (double)saem.get_omegaNonCenteredN(),
     Named("arCor") = saem.get_arCor(),
     Named("transMat") = saem.get_trans(),
