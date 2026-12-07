@@ -6670,8 +6670,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # est="laplace": evaluate Gaussian endpoints by their log-density (as
   # `+ dnorm()` does) for the exact Laplace Hessian, like rxUiGet.nlmModel0
   if (
-    type %in%
-      c("laplaceControl", "mlaplaceControl", "ilaplaceControl") &&
+    (type %in% .laplaceControlClasses || isTRUE(.control$laplace)) &&
       .control$innerHessian != "conditional" &&
       .control$detHessian != "conditional"
   ) {

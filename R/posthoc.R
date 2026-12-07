@@ -13,13 +13,24 @@
 #'   (FOCEi) as well.  A `foceiControl()` (such as a FOCEi fit's
 #'   `fit$control`) passed to `est="posthoc"` keeps its own
 #'   `interaction`, so it reproduces the fit's objective function.
+#' @param laplace When `TRUE`, Gaussian endpoints are evaluated by their
+#'   log-density, as `est="laplace"` does.  A `laplaceControl()` (such as a
+#'   Laplace fit's `fit$control`) passed to `est="posthoc"` sets it.
 #' @return posthocControl object
 #' @export
 #' @author Matthew L. Fidler
 #' @examples
 #'
 #' posthocControl()
-posthocControl <- function(sigdig = 3, ..., interaction = FALSE, maxOuterIterations = NULL, muModel = NULL) {
+posthocControl <- function(
+  sigdig = 3,
+  ...,
+  interaction = FALSE,
+  laplace = FALSE,
+  maxOuterIterations = NULL,
+  muModel = NULL
+) {
+  checkmate::assertFlag(laplace)
   .control <- foceiControl(
     sigdig = sigdig,
     ...,
@@ -27,6 +38,7 @@ posthocControl <- function(sigdig = 3, ..., interaction = FALSE, maxOuterIterati
     interaction = interaction,
     muModel = "none"
   )
+  .control$laplace <- laplace
   class(.control) <- "posthocControl"
   .control
 }
@@ -40,18 +52,49 @@ nmObjHandleControlObject.posthocControl <- function(control, env) assign("postho
 #'
 #' Posthoc re-evaluates a fit at fixed estimates, so a fit's own control
 #' (`fit$control`) must keep its method settings, `interaction` included.
-#' `stieltjesControl` carries fields `foceiControl()` does not take, and the
-#' laplace controls are told apart by class, not by a field (`.foceiFamilyControl()`).
+#' `stieltjesControl` carries fields `foceiControl()` does not take.
 #' @noRd
-.posthocControlConvertible <- setdiff(
-  .foceiFamilyControlConvertible,
-  c("stieltjesControl", "laplaceControl", "mlaplaceControl", "ilaplaceControl")
-)
+.posthocControlConvertible <- setdiff(.foceiFamilyControlConvertible, "stieltjesControl")
+
+#' The laplace controls, whose Gaussian-endpoint treatment is chosen by class
+#' @noRd
+.laplaceControlClasses <- c("laplaceControl", "mlaplaceControl", "ilaplaceControl")
+
+#' Convert a focei-family control to a `posthocControl()`, keeping every field
+#'
+#' A laplace control selects its method by class, which the conversion loses,
+#' so it is kept as `laplace = TRUE`.
+#' @inheritParams .foceiFamilyControlAs
+#' @return a `posthocControl()`
+#' @noRd
+.posthocControlAs <- function(ctl, target) {
+  .l <- unclass(ctl)
+  .l$laplace <- inherits(ctl, .laplaceControlClasses)
+  do.call(target, .l)
+}
 
 #' @rdname getValidNlmixrControl
 #' @export
 getValidNlmixrCtl.posthoc <- function(control) {
-  .getValidCtl(control, "posthocControl", convert = .posthocControlConvertible)
+  .getValidCtl(control, "posthocControl", convert = .posthocControlConvertible, convertFun = .posthocControlAs)
+}
+
+#' The foceiControl that runs a posthoc control
+#'
+#' `laplace` is not a `foceiControl()` field; `.foceiFamilyControl()` has
+#' already used it.
+#' @param env fit environment, or list, holding `posthocControl`
+#' @param assign when `TRUE`, also store the result as `env$control`
+#' @param set named list of fields whose values are replaced
+#' @return the `foceiControl` object
+#' @noRd
+.posthocToFoceiControl <- function(env, assign = TRUE, set = list()) {
+  .ret <- .foceiFamilyControlToFoceiControl(env, "posthocControl", assign = FALSE, set = set)
+  .ret$laplace <- NULL
+  if (assign) {
+    env$control <- .ret
+  }
+  .ret
 }
 
 #' @rdname nmObjGetControl
@@ -61,7 +104,7 @@ nmObjGetControl.posthoc <- function(x, ...) .nmObjGetControlByClass(x, "posthocC
 #' @rdname nmObjGetFoceiControl
 #' @export
 nmObjGetFoceiControl.posthoc <- function(x, ...) {
-  .foceiFamilyControlToFoceiControl(x[[1]], "posthocControl", assign = FALSE, set = list(maxOuterIterations = 0L))
+  .posthocToFoceiControl(x[[1]], assign = FALSE, set = list(maxOuterIterations = 0L))
 }
 
 #'@rdname nlmixr2Est
@@ -72,7 +115,7 @@ nlmixr2Est.posthoc <- function(env, ...) {
   .control <- env$control
   env$posthocControl <- .control
   .foceiFamilyControl(env, ..., type = "posthocControl")
-  .foceiFamilyControlToFoceiControl(env, "posthocControl", set = list(maxOuterIterations = 0L, muModel = "none"))
+  .posthocToFoceiControl(env, set = list(maxOuterIterations = 0L, muModel = "none"))
   on.exit({
     if (exists("control", envir = .ui)) {
       rm("control", envir = .ui)

@@ -154,8 +154,22 @@ test_that("posthoc keeps a focei-family control instead of resetting it (#1729)"
   expect_identical(.ctl$muModel, "none")
   .ctl <- suppressMessages(getValidNlmixrControl(agqControl(nAGQ = 3), "posthoc"))
   expect_equal(.ctl$nAGQ, 3)
-  # laplace is selected by the control's class, which posthoc would lose
-  expect_message(getValidNlmixrControl(laplaceControl(), "posthoc"), "invalid control")
+  # laplace is selected by the control's class; posthoc keeps it as a field (#1747)
+  for (.c in c("laplaceControl", "mlaplaceControl", "ilaplaceControl")) {
+    .ctl <- suppressMessages(getValidNlmixrControl(do.call(.c, list(sigdig = 5)), "posthoc"))
+    expect_s3_class(.ctl, "posthocControl", exact = TRUE)
+    expect_true(.ctl$laplace)
+    expect_equal(.ctl$sigdig, 5)
+    expect_identical(.ctl$muModel, "none")
+  }
+  expect_false(suppressMessages(getValidNlmixrControl(foceiControl(), "posthoc"))$laplace)
+  expect_false(posthocControl()$laplace)
+  expect_true(getValidNlmixrControl(posthocControl(laplace = TRUE), "posthoc")$laplace)
+  expect_error(posthocControl(laplace = NA))
+  # the foceiControl that runs posthoc does not carry the field
+  .env <- new.env()
+  .env$posthocControl <- posthocControl(laplace = TRUE)
+  expect_null(.posthocToFoceiControl(.env, assign = FALSE)$laplace)
   # unrelated controls still fall back to the default
   expect_message(.ctl <- getValidNlmixrControl(saemControl(), "posthoc"), "invalid control")
   expect_equal(.ctl$interaction, 0L)
@@ -200,5 +214,40 @@ nmTest({
     .ph <- suppressMessages(.nlmixr(.fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = .fit$control))
     expect_equal(.ph$control$nAGQ, .fit$control$nAGQ)
     expect_equal(.ph$objf, .fit$objf, tolerance = 1e-3)
+  })
+
+  test_that("posthoc with a Laplace fit's own control reproduces its objective (#1747)", {
+    skip_on_cran()
+    one.cmt <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    fit <- .nlmixr(
+      one.cmt,
+      nlmixr2data::theo_sd,
+      "laplace",
+      control = list(print = 0, covMethod = "", maxOuterIterations = 10L)
+    )
+    ph <- suppressMessages(.nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = fit$control))
+    expect_true(ph$control$laplace)
+    expect_equal(ph$objf, fit$objf, tolerance = 1e-3)
+    # without the Laplace treatment the objective differs
+    phFocei <- suppressMessages(
+      .nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = posthocControl(print = 0, interaction = TRUE))
+    )
+    expect_gt(abs(phFocei$objf - fit$objf), 1)
   })
 })

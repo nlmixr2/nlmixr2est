@@ -828,8 +828,11 @@
   own `fit$control`) keeping its settings, instead of replacing it by
   `posthocControl()` defaults.  Re-evaluating a FOCEi fit this way now gives
   the FOCEi objective rather than FOCE.  Posthoc always turns the
-  mu-referenced regression (`muModel`) off so the thetas stay fixed.  A
-  `laplaceControl()` is still replaced by the defaults (#1729).
+  mu-referenced regression (`muModel`) off so the thetas stay fixed (#1729).
+- `est = "posthoc"` now also converts a `laplaceControl()` (and
+  `mlaplaceControl()`/`ilaplaceControl()`), keeping the Laplace treatment of
+  Gaussian endpoints in the new `posthocControl(laplace = TRUE)`, so posthoc
+  with a Laplace fit's `fit$control` reproduces its objective (#1747).
 - The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
   covariance builder no longer reuse an eta's sensitivity direction for a
   mu-referenced theta or covariate coefficient that also moves another model
