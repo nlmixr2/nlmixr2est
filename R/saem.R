@@ -408,6 +408,7 @@
       .cfg$phi1Hessian <- as.integer(isTRUE(rxode2::rxGetControl(ui, "phi1Hessian", FALSE)))
       # warm-start residual params from observed per-endpoint moments (npag-style)
       .cfg$residWarmStart <- as.integer(rxode2::rxGetControl(ui, "residWarmStart", TRUE))
+      .cfg$nuFirst <- as.integer(rxode2::rxGetControl(ui, "nuFirst", 20L))
       .cfg$nu1B <- as.integer(rxode2::rxGetControl(ui, "nu1B", 0L))
       .cfg$nb1B <- as.integer(rxode2::rxGetControl(ui, "nb1B", 10L))
       .cfg$kappa1B <- as.numeric(rxode2::rxGetControl(ui, "kappa1B", 1))

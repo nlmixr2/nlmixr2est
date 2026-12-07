@@ -4661,7 +4661,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 10: innerOeta is stored unoptimized (#1321).
   ## Version 11: delay() duration parameters are finite-differenced (#1300).
   ## Version 12: extended mu-referencing changes the augmented outer model.
-  .cacheFormat <- 12L
+  ## Version 13: the ll() outer model carries the 3rd-order eta block (exact dH/dX).
+  .cacheFormat <- 13L
   .conditional <- rxode2::rxGetControl(.ui, "innerHessian", "focei") == "conditional" ||
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(
@@ -5700,6 +5701,10 @@ rxUiGet.foceiMuRefVector <- function(x, ...) {
   .ui <- x[[1]]
   .iniDf <- .ui$iniDf
   .muRefDataFrame <- .ui$muRefDataFrame
+  # a theta or eta also used elsewhere cannot take the theta-reset mean shift
+  if (is.data.frame(.muRefDataFrame)) {
+    .muRefDataFrame <- .muRefDataFrame[!(.muRefDataFrame$theta %in% .muRefSharedMu(.ui)), , drop = FALSE]
+  }
   .w <- which(!is.na(.iniDf$ntheta))
   .i2 <- .iniDf[-.w, ]
   if (length(.i2$name) > 0) {
