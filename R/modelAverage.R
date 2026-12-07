@@ -9,7 +9,8 @@
 #' every table and dropped (with a message) otherwise, as is a column
 #' missing from some tables.  The tables must have the same rows in the same
 #' order, with matching `ID`, `TIME`, `EVID` and `CMT` (and `sim.id`)
-#' columns, matched case-insensitively.
+#' columns, matched case-insensitively; tables without an `ID` column are
+#' treated as a single subject.
 #'
 #' @param models list of two or more prediction tables (data frames,
 #'   `nlmixr2` fits or `rxSolve()` results), one per model.  Names, when
@@ -46,10 +47,11 @@ nlmixr2ModelAverage <- function(models, weights) {
   })
   .keys <- .modelAverageCheckKeys(.tabs)
   .idCol <- .keys[tolower(.keys) == "id"]
-  if (length(.idCol) == 0L) {
-    stop("the prediction tables need an 'ID' column", call. = FALSE)
+  .id <- if (length(.idCol) == 0L) {
+    rep("1", nrow(.tabs[[1]]))
+  } else {
+    as.character(.tabs[[1]][[.idCol]])
   }
-  .id <- as.character(.tabs[[1]][[.idCol]])
   .w <- .modelAverageWeightMatrix(weights, unique(.id), .names)
   .wRow <- .w[match(.id, rownames(.w)), , drop = FALSE]
   .ret <- .modelAverageColumns(.tabs, .keys, .wRow, .names)
@@ -60,13 +62,15 @@ nlmixr2ModelAverage <- function(models, weights) {
 #' Check that prediction tables share the same key rows
 #'
 #' @param tabs list of data frames
-#' @return the key column names (as spelled in the first table)
+#' @return the key column names, as spelled in the first table
 #' @noRd
 #' @author Matthew L. Fidler
 .modelAverageCheckKeys <- function(tabs) {
   .ref <- tabs[[1]]
-  .keys <- names(.ref)[tolower(names(.ref)) %in% c("sim.id", "id", "time", "evid", "cmt")]
-  for (i in seq_along(tabs)[-1]) {
+  .all <- tolower(unlist(lapply(tabs, names)))
+  .lkeys <- intersect(c("sim.id", "id", "time", "evid", "cmt"), .all)
+  .col <- function(t, k) names(t)[tolower(names(t)) == k]
+  for (i in seq_along(tabs)) {
     .t <- tabs[[i]]
     if (nrow(.t) != nrow(.ref)) {
       stop(
@@ -79,33 +83,38 @@ nlmixr2ModelAverage <- function(models, weights) {
         call. = FALSE
       )
     }
-    for (.k in .keys) {
-      .c <- names(.t)[tolower(names(.t)) == tolower(.k)]
+    for (.k in .lkeys) {
+      .c <- .col(.t, .k)
       if (length(.c) != 1L) {
         stop(sprintf("prediction table %d lacks the '%s' column", i, .k), call. = FALSE)
       }
-      .a <- .ref[[.k]]
-      .b <- .t[[.c]]
-      .same <- if (is.numeric(.a) && is.numeric(.b)) {
-        identical(as.double(.a), as.double(.b))
-      } else {
-        identical(as.character(.a), as.character(.b))
+      if (i == 1L) {
+        next
       }
-      if (!.same) {
-        .row <- which(!mapply(identical, as.character(.a), as.character(.b)))[1]
+      .a <- .ref[[.col(.ref, .k)]]
+      .b <- .t[[.c]]
+      if (is.numeric(.a) && is.numeric(.b)) {
+        .a <- as.double(.a)
+        .b <- as.double(.b)
+      } else {
+        .a <- as.character(.a)
+        .b <- as.character(.b)
+      }
+      .diff <- !mapply(identical, .a, .b, USE.NAMES = FALSE)
+      if (any(.diff)) {
         stop(
           sprintf(
             "prediction table %d does not match table 1 in '%s' (first at row %d)",
             i,
-            .k,
-            .row
+            .c,
+            which(.diff)[1]
           ),
           call. = FALSE
         )
       }
     }
   }
-  .keys
+  vapply(.lkeys, function(k) .col(.ref, k), character(1), USE.NAMES = FALSE)
 }
 
 #' Normalise model-averaging weights to a subject-by-model matrix
@@ -188,7 +197,7 @@ nlmixr2ModelAverage <- function(models, weights) {
   .ret <- .ref[, keys, drop = FALSE]
   .dropped <- character(0)
   .cols <- unique(unlist(lapply(tabs, names)))
-  for (.c in setdiff(.cols, keys)) {
+  for (.c in .cols[!(tolower(.cols) %in% tolower(keys))]) {
     if (!all(vapply(tabs, function(t) .c %in% names(t), logical(1)))) {
       .dropped <- c(.dropped, .c)
       next
