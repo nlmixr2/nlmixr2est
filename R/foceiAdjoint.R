@@ -577,11 +577,12 @@
 #' @param ui model UI
 #' @param dir direction set from `.foceiOuterDirs()`
 #' @param split `.foceiAdjointSplit(ui, dir)`
+#' @param third forward model with the 3rd-order ll() block (no split only)
 #' @return `.foceiAnalyticAugModelDirs()` result, or NULL
 #' @noRd
-.foceiAdjointAugModel <- function(ui, dir, split) {
+.foceiAdjointAugModel <- function(ui, dir, split, third = FALSE) {
   if (is.null(split)) {
-    return(.foceiAnalyticAugModelDirs(ui, dir$dirs))
+    return(.foceiAnalyticAugModelDirs(ui, dir$dirs, third = third))
   }
   # first-order eta sensitivities only: the second-order terms come from the pair sweep
   .foceiAnalyticAugModelDirs(
