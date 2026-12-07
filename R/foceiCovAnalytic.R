@@ -303,6 +303,8 @@
 #' parameter appearing in more than one mu-expression breaks the eta-less covariate
 #' reuse -- `df/dtheta` would then gain a path `df/db` lacks).  Returns a named integer
 #' vector; `2L` (i.e. ">1", conservative -> no reuse) when `lstExpr` is unavailable.
+#' Every model line counts, not only assignment right-hand sides: a use inside an
+#' `if()` block (or an error line) moves the model just the same.
 #' @noRd
 .foceiNameOccurrence <- function(ui, .names) {
   .lst <- tryCatch(ui$lstExpr, error = function(e) NULL)
@@ -328,7 +330,7 @@
           sum(vapply(
             .lst,
             function(.ex) {
-              if (.isAssign(.ex)) .count(.ex[[3]], .n) else 0L
+              if (.isAssign(.ex)) .count(.ex[[3]], .n) else .count(.ex, .n)
             },
             integer(1)
           ))
@@ -356,15 +358,32 @@
   .etaRows <- .etaRows[order(.etaRows$neta1), , drop = FALSE]
   .foceiNameOccurrence(ui, as.character(.etaRows$name))
 }
+#' Thetas used more than once in the model: a mu-ref theta that also moves another
+#' line has `df/dtheta != df/deta`, so it cannot reuse its eta's direction.
+#' @noRd
+.foceiSharedThetas <- function(ui) {
+  .idf <- ui$iniDf
+  .o <- .foceiNameOccurrence(ui, as.character(.idf$name[!is.na(.idf$ntheta)]))
+  names(.o)[.o > 1L]
+}
 
 #' Scope-relevant structural thetas + sensitivity direction map: one direction per
 #' eta (ETA_i_) plus one per non-mu-ref structural theta (THETA_j_); a mu-ref theta
 #' reuses its eta's direction (so a fully mu-ref model has ndir == neta).  Sigma and
 #' IOV SD thetas (`sgName`/`iovVars`) are not structural.  `sharedEta` is a logical
 #' flag per diagonal eta (in `neta1` order) marking an eta reused across parameters,
-#' for which the theta reuse is invalid.  `NULL` if none remain.
+#' for which the theta reuse is invalid; `sharedTheta` names thetas used more than once,
+#' likewise denied the reuse.  `NULL` if none remain.
 #' @noRd
-.foceiAnalyticDirections <- function(ini, thetaForEta, sgName, neta, iovVars = character(0), sharedEta = logical(0)) {
+.foceiAnalyticDirections <- function(
+  ini,
+  thetaForEta,
+  sgName,
+  neta,
+  iovVars = character(0),
+  sharedEta = logical(0),
+  sharedTheta = character(0)
+) {
   thRows <- ini[!is.na(ini$ntheta), , drop = FALSE]
   thRows <- thRows[order(thRows$ntheta), , drop = FALSE]
   thStructRows <- thRows[
@@ -394,7 +413,7 @@
     # invalid; treat the theta as non-mu and give it its OWN true-sensitivity direction (the eta
     # keeps its own, correct, direction).  Stays analytic -- just one extra direction for that
     # theta, only in the rare shared-eta case.
-    .reuse <- !is.na(k) && !(k <= length(sharedEta) && isTRUE(sharedEta[k]))
+    .reuse <- !is.na(k) && !(k <= length(sharedEta) && isTRUE(sharedEta[k])) && !(thStruct[p] %in% sharedTheta)
     if (.reuse) {
       dirTh[p] <- k # reuse eta k's direction (free)
     } else {
@@ -1373,7 +1392,8 @@
         ef$sgName,
         neta,
         iovVars,
-        sharedEta = unname(.foceiEtaOccurrence(ui) > 1L)
+        sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+        sharedTheta = .foceiSharedThetas(ui)
       )
       if (is.null(.dir)) {
         return(.foceiAnalyticFallback("an unresolvable direction set"))
@@ -2097,6 +2117,9 @@
   # lstExpr is unavailable, so uncertain cases fall back to the full symbolic build).
   .eo <- .foceiEtaOccurrence(ui)
   .to <- .foceiNameOccurrence(ui, unique(.cov$theta))
+  # the coefficient itself must also occur once: a coefficient used in another line too
+  # (`q <- 2*exp(b*log(WT/70))`) moves that line as well, so df/db != cov*df/deta there
+  .co <- .foceiNameOccurrence(ui, unique(.cov$coef))
   .res <- list()
   .dup <- character(0)
   for (.r in seq_len(nrow(.cov))) {
@@ -2122,6 +2145,10 @@
     }
     .nt <- .ini$ntheta[.ini$name == .cov$coef[.r]]
     if (length(.nt) != 1L || is.na(.nt)) {
+      next
+    }
+    # coefficient used elsewhere -> scaling not exact
+    if (!identical(.co[[.cov$coef[.r]]], 1L)) {
       next
     }
     .cd <- paste0("THETA_", .nt, "_")
@@ -4486,7 +4513,14 @@
   omd <- .omegaVarCovDeriv(Om, pairs)
 
   # Uniform direction assembly (shared with the production covType="analytic" hook).
-  .dir <- .foceiAnalyticDirections(ini, thetaForEta, ef$sgName, neta, sharedEta = unname(.foceiEtaOccurrence(ui) > 1L))
+  .dir <- .foceiAnalyticDirections(
+    ini,
+    thetaForEta,
+    ef$sgName,
+    neta,
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui)
+  )
   if (is.null(.dir)) {
     return(.foceiAnalyticFallback("an unresolvable direction set"))
   }

@@ -5701,6 +5701,10 @@ rxUiGet.foceiMuRefVector <- function(x, ...) {
   .ui <- x[[1]]
   .iniDf <- .ui$iniDf
   .muRefDataFrame <- .ui$muRefDataFrame
+  # a theta or eta also used elsewhere cannot take the theta-reset mean shift
+  if (is.data.frame(.muRefDataFrame)) {
+    .muRefDataFrame <- .muRefDataFrame[!(.muRefDataFrame$theta %in% .muRefSharedMu(.ui)), , drop = FALSE]
+  }
   .w <- which(!is.na(.iniDf$ntheta))
   .i2 <- .iniDf[-.w, ]
   if (length(.i2$name) > 0) {

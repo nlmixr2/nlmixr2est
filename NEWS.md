@@ -685,6 +685,19 @@
 
 ### Estimation
 
+- The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
+  covariance builder no longer reuse an eta's sensitivity direction for a
+  mu-referenced theta or covariate coefficient that also moves another model
+  line (e.g. `q <- 2*exp(wtcl*log(WT/70))` or `q <- 2*exp(tcl)` next to
+  `cl <- exp(tcl + eta.cl + wtcl*log(WT/70))`), including a use inside an
+  `if()` block; that parameter's gradient was wrong and it now gets its own
+  sensitivity direction.
+- The closed-form mu-referenced updates no longer move such a parameter: the
+  `muModel` regression (`mfocei`, `ifocei`, ...) leaves its group to the outer
+  optimizer, `impmap`/`imp` estimate it by their Newton step instead of the
+  intercept shift, `npag`/`npb` treat it as a regressor and keep its eta's
+  mean, `advi` treats its eta as free, and the FOCEi theta reset skips it.
+  A fixed covariate coefficient shared between groups is still allowed.
 - `est = "saem"` now lets rxode2 handle an `evid = 3`/`4` reset that restarts
   time, instead of moving the episode to later times.  After such a reset the
   model's `t`, `tlast()` and `dosenum()` now match `rxSolve()`, so a model whose
