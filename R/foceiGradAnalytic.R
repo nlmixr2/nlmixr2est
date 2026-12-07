@@ -816,7 +816,11 @@
       ## on the 2-endpoint warfarin ll() model, the residual being the reference's own
       ## step noise.
       .dist <- as.character(.pd$distribution)
-      if (all(.dist %in% c("norm", "dnorm"))) {
+      # est = "laplace" turns a Gaussian endpoint into dnorm: it takes the ll() route (its
+      # log-density is the exact Laplace objective) unless a conditional Hessian is asked for
+      .cond <- identical(rxode2::rxGetControl(ui, "innerHessian", "focei"), "conditional") ||
+        identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")
+      if (all(.dist == "norm") || (.cond && all(.dist %in% c("norm", "dnorm")))) {
         return(FALSE)
       } # Gaussian -> (f,R) path
       # dnorm/t/cauchy (est = "laplace" too): the outer model carries the closed-form
@@ -915,11 +919,7 @@ attr(rxUiGet.foceiOuter, "rstudio") <- emptyenv()
   if (is.na(caller)) {
     return(NULL)
   }
-  .dir <- .foceiOuterDirs(ui, caller)
-  if (is.null(.dir) && .foceiLLGradInScope(ui, caller)) {
-    .dir <- .foceiOuterDirsLL(ui)
-  }
-  .dir
+  if (.foceiLLGradInScope(ui, caller)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui, caller)
 }
 
 #' Augmented model for the AGQ quadrature NODES: the same direction set as `foceiOuter`
