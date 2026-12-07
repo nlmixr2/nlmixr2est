@@ -460,6 +460,11 @@
     mixture = length(mixProb) > 1L,
     sampling = .saemSampling(dat, as.vector(nb_measures))
   )
+  nmcEm <- if (is.null(mcmc$nmcEm)) nmc else as.integer(min(mcmc$nmcEm, nmc))
+  if (nmcEm < nmc && length(mixProb) > 0L) {
+    warning("nmcEm ignored for mixture models", call. = FALSE)
+    nmcEm <- nmc
+  }
   dat <- as.data.frame(dat) # convert back evid=3 oddness...
   # mtime() records (EVID 10-99, AMT NA): the kernel translates this data
   # again and regenerates them, and etTrans() refuses them as input
@@ -760,6 +765,7 @@
     nb_fixResid = nb_fixResid,
     niter_phi0 = niter_phi0,
     nmc = nmc,
+    nmcEm = nmcEm,
     coef_phi0 = .9638, # FIXME
     rmcmc = if (is.null(mcmc$rmcmc)) 0.5 else mcmc$rmcmc,
     rwOmega = as.integer(identical(mcmc$proposal, "omega")),

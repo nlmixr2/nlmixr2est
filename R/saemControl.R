@@ -75,6 +75,11 @@
 #'     chains make the MC integration more accurate at the cost of more
 #'     computation.  In Monolix this is equivalent to \code{L}.
 #'
+#' @param nmcEm Number of Markov chains kept from the EM phase on; the
+#'     burn-in runs `nmc` chains, then the EM phase keeps the first `nmcEm`.
+#'     `NULL` (default) keeps `nmc`.  Must not exceed `nmc`; ignored for
+#'     mixture models.
+#'
 #' @param nu This is a vector of 3 integers. They represent the
 #'     numbers of transitions of the three different kernels used in
 #'     the Hasting-Metropolis algorithm.  The default value is \code{c(2,2,2)},
@@ -563,6 +568,7 @@ saemControl <- function(
   stopFile = NULL,
   maxTime = NULL,
   nmc = "auto",
+  nmcEm = NULL,
   nu = c(2, 2, 2),
   nuFirst = 20L,
   nu1B = 0L,
@@ -670,6 +676,7 @@ saemControl <- function(
       nBurn <- "auto"
     }
     nmc <- .xtra$mcmc$nmc
+    nmcEm <- .xtra$mcmc$nmcEm
     checkmate::assertIntegerish(.xtra$mcmc$nu, len = 3, lower = 1, any.missing = FALSE, .var.name = "mcmc$nu")
     ## ASSIGNED, not only validated.  saem rebuilds its control from a plain
     ## list through do.call(saemControl, ...) (.saemFamilyControl), which lands
@@ -700,6 +707,13 @@ saemControl <- function(
   checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
   if (!(identical(nmc, "auto") || identical(nmc, "monolix"))) {
     checkmate::assertIntegerish(nmc, any.missing = FALSE, len = 1, lower = 1)
+    checkmate::assertIntegerish(nmcEm, any.missing = FALSE, len = 1, lower = 1, upper = nmc, null.ok = TRUE)
+    if (!is.null(nmcEm) && nmcEm == nmc) {
+      nmcEm <- NULL
+    }
+  } else {
+    # the fit clamps nmcEm to the resolved chain count
+    checkmate::assertIntegerish(nmcEm, any.missing = FALSE, len = 1, lower = 1, null.ok = TRUE)
   }
   checkmate::assertIntegerish(nu, any.missing = FALSE, len = 3, lower = 1)
   checkmate::assertIntegerish(nuFirst, any.missing = FALSE, len = 1, lower = 1, upper = 1000)
@@ -872,6 +886,7 @@ saemControl <- function(
   .ret <- list(
     mcmc = c(
       list(niter = c(nBurn, nEm), nmc = nmc, nu = nu, nuAuto = .nuAuto, rmcmc = rmcmc, proposal = rwProposal),
+      if (!is.null(nmcEm)) list(nmcEm = as.integer(nmcEm)),
       if (.nBurnAuto) list(nBurnAuto = TRUE, nBurnMin = as.integer(nBurnMin))
     ),
     plateauStop = plateauStop,
@@ -1040,6 +1055,9 @@ saemControl <- function(
     }
     if (!identical(default$mcmc$nmc, value$nmc)) {
       .ret <- c(.ret, paste0("nmc=", .deparseValue(value$nmc)))
+    }
+    if (!is.null(value$nmcEm)) {
+      .ret <- c(.ret, paste0("nmcEm=", .deparseValue(value$nmcEm)))
     }
     if (!is.null(value$rmcmc) && !identical(default$mcmc$rmcmc, value$rmcmc)) {
       .ret <- c(.ret, paste0("rmcmc=", .deparseValue(value$rmcmc)))

@@ -639,9 +639,18 @@
 #' @noRd
 .saemWarmCfg <- function(cfg, state) {
   .phiM <- state$phiM
-  if (is.null(.phiM) || !identical(dim(.phiM), dim(cfg$phiM)) || isTRUE(cfg$nMix > 1L)) {
+  if (
+    is.null(.phiM) ||
+      !is.matrix(.phiM) ||
+      ncol(.phiM) != ncol(cfg$phiM) ||
+      nrow(.phiM) %% cfg$N != 0L ||
+      nrow(.phiM) > nrow(cfg$phiM) ||
+      isTRUE(cfg$nMix > 1L)
+  ) {
     return(cfg)
   }
+  # a fit that kept fewer chains (nmcEm) starts the extra chains from copies
+  .phiM <- .phiM[rep_len(seq_len(nrow(.phiM)), nrow(cfg$phiM)), , drop = FALSE]
   .i1 <- cfg$i1 + 1L
   .i0 <- cfg$i0 + 1L
   .mean <- unname(rowsum(.phiM, rep(seq_len(cfg$N), cfg$nmc), reorder = TRUE)) / cfg$nmc

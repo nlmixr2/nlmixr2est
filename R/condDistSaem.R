@@ -50,6 +50,8 @@
 .condDistSaemControl <- function(control, niter, state = NULL) {
   .ctl <- control
   .ctl$mcmc$niter <- c(as.integer(niter), 0L)
+  # the held run has no EM phase: it keeps all nmc chains
+  .ctl$mcmc$nmcEm <- NULL
   .ctl$covMethod <- ""
   .ctl$covMethodDeferred <- NA_character_
   .ctl$covFallback <- list()
@@ -88,21 +90,23 @@
   }
   .nmc <- if (.isSaem) fit$saemNmc else .saemNmc(.ctl$mcmc$nmc, as.vector(table(fit$ID)))
   .ctl$mcmc$nmc <- .nmc
-  .nit <- as.integer(ceiling(nsamp / .nmc))
   .take <- function(draws) draws[,, seq_len(nsamp), drop = FALSE]
   if (.isSaem) {
     .phiM <- tryCatch(fit$phiM, error = function(e) NULL)
     # the last half of the second phase, where the step size has fallen and
     # the parameters have nearly settled
     .nEm <- as.integer(.ctl$mcmc$niter[2])
-    if (is.array(.phiM) && .nit <= .nEm %/% 2L) {
+    # the history holds the EM phase's chains (nmcEm when set)
+    .nitOwn <- if (is.array(.phiM)) as.integer(ceiling(nsamp / dim(.phiM)[2])) else NA_integer_
+    if (!is.na(.nitOwn) && .nitOwn <= .nEm %/% 2L) {
       .last <- dim(.phiM)[3]
-      .d <- .condDistSaemDraws(fit$saem, .phiM, .last - rev(seq_len(.nit)) + 1L, fit$ui$saemOmegaTrans, .etaNames)
+      .d <- .condDistSaemDraws(fit$saem, .phiM, .last - rev(seq_len(.nitOwn)) + 1L, fit$ui$saemOmegaTrans, .etaNames)
       if (!is.null(.d)) {
         return(list(draws = .take(.d), method = "saem"))
       }
     }
   }
+  .nit <- as.integer(ceiling(nsamp / as.integer(.ctl$mcmc$nmc)))
   .ctl$seed <- seed
   .state <- if (.isSaem) .saemChainState(fit)
   .ctl <- .condDistSaemControl(.ctl, burn + .nit, .state)
