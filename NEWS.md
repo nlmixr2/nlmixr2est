@@ -2,15 +2,6 @@
 
 ## Changed defaults
 
-- `saemControl(nmc = "auto")` is the new default: 3 chains for 25 subjects
-  or fewer, 1 chain for 50 subjects or more with a median of 6 or more
-  observations, and 2 otherwise.  A study of 50 or more richly sampled
-  subjects fits in about a third of the time.  Over 100 simulated
-  replicates per design, one chain matched three in bias, RMSE and SE
-  coverage with 6 or 10 observations per subject.  It biased the residual
-  and random-effect variances with 3 observations per subject, even for 120
-  subjects, where two chains matched three.  `nmc = 3` restores the old
-  default (#1607).
 - `est = "saem"` now solves the burn-in (`nBurn`) iterations at a relative
   ODE tolerance of `1e-4` (`saemControl(burnRtol = 1e-4)`, absolute tolerance
   loosened by the same factor) and returns to the `rxControl()` tolerance for
@@ -62,6 +53,11 @@
 
 ## New features
 
+- `saemControl(nmc = "auto")` picks the number of chains from the data: 3
+  for 25 subjects or fewer, 1 for 50 subjects or more with a median of 6 or
+  more observations, and 2 otherwise.  The default stays `nmc = 3` until a
+  larger benchmark settles the rule.  `fit$saemNmc` reports the number of
+  chains the fit ran (#1607).
 - With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles,
   nlmixr2/rxode2#1926), the FOCEi and nlm-family fit setups compile their
   prediction, inner and sensitivity models in the background, as many at once

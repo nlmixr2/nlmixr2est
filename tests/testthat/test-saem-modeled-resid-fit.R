@@ -117,7 +117,7 @@ nmTest({
     .d <- .simModeledResid(mTrue)
     .d <- .d[.d$EVID == 1 | .d$DV > 0, ]
     mFit <- do.call(rxode2::ini, c(list(mTrue), .starts, list(add.sd = 0.5, lam = 1)))
-    .f <- .nlmixr(mFit, .d, est = "saem", control = saemControl(seed = 42L, print = 0L, covMethod = ""))
+    .f <- .nlmixr(mFit, .d, est = "saem", control = saemControl(seed = 42L, print = 0L, covMethod = "", nmc = "auto"))
     .noTemporaryEta(.f)
     # chains that sample residual parameters keep nmc = "auto" at 3 (#1607)
     expect_identical(.f$saemNmc, 3L)

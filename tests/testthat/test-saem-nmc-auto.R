@@ -1,5 +1,6 @@
 test_that("nmc = \"auto\" drops chains only for many richly sampled subjects", {
-  expect_identical(saemControl()$mcmc$nmc, "auto")
+  expect_identical(saemControl()$mcmc$nmc, 3)
+  expect_identical(saemControl(nmc = "auto")$mcmc$nmc, "auto")
   expect_identical(.saemNmc("auto", rep(20, 25)), 3L)
   expect_identical(.saemNmc("auto", rep(20, 26)), 2L)
   expect_identical(.saemNmc("auto", rep(20, 49)), 2L)
@@ -11,7 +12,7 @@ test_that("nmc = \"auto\" drops chains only for many richly sampled subjects", {
   expect_identical(.saemNmc(4, rep(20, 120)), 4L)
   expect_error(saemControl(nmc = "fast"))
   expect_error(saemControl(nmc = 0))
-  .r <- do.call(saemControl, unclass(saemControl()))
+  .r <- do.call(saemControl, unclass(saemControl(nmc = "auto")))
   expect_identical(.r$mcmc$nmc, "auto")
 })
 
@@ -34,7 +35,7 @@ test_that("nmc = \"auto\" drops chains only for many richly sampled subjects", {
 
 nmTest({
   test_that("saem resolves nmc = \"auto\" from the subjects and their sampling", {
-    .ctl <- saemControl(nBurn = 2, nEm = 2, print = 0, covMethod = "", calcTables = FALSE)
+    .ctl <- saemControl(nBurn = 2, nEm = 2, print = 0, covMethod = "", calcTables = FALSE, nmc = "auto")
     .fit <- function(.ids, .nObs = 11L) {
       .d <- nlmixr2data::theo_sd
       .d <- .d[.d$EVID != 0 | stats::ave(.d$TIME, .d$ID, .d$EVID, FUN = seq_along) <= .nObs, ]

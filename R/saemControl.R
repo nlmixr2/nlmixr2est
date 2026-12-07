@@ -58,7 +58,7 @@
 #' @param plateauMinFrac Fraction of the \code{nEm} iterations that always run
 #'   before a plateau can stop the EM phase.
 #'
-#' @param nmc Number of Markov Chains.  The default \code{"auto"} uses 3
+#' @param nmc Number of Markov Chains (default 3).  \code{"auto"} uses 3
 #'     chains for 25 subjects or fewer (or when residual parameters are
 #'     sampled through temporary etas), 1 for 50 subjects or more whose
 #'     median number of observations is 6 or more, and 2 otherwise.  More
@@ -545,7 +545,7 @@ saemControl <- function(
   plateauMinFrac = 0.5,
   stopFile = NULL,
   maxTime = NULL,
-  nmc = "auto",
+  nmc = 3,
   nu = c(2, 2, 2),
   nuFirst = 20L,
   nu1B = 0L,

@@ -708,13 +708,11 @@ nmTest({
         pca ~ add(add2.sd)
       })
     }
-    # 2 chains (nmc = "auto" for 32 subjects) reach another, lower-objective
-    # basin (tka ~ 3) whose calc.COV drops the Omega rows asserted below
     f2 <- .nlmixr(
       pkpd2,
       warfarin,
       est = "saem",
-      control = saemControl(nBurn = 150, nEm = 200, print = 0, seed = 1L, covMethod = "sa", nSaCov = 500, nmc = 3)
+      control = saemControl(nBurn = 150, nEm = 200, print = 0, seed = 1L, covMethod = "sa", nSaCov = 500)
     )
     .Ha <- f2$saem$HaSa
     expect_equal(nrow(.Ha), 4L + 3L + 2L)
