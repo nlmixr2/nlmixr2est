@@ -312,6 +312,11 @@ nmTest({
     )
     expect_identical(.agqStartGridFor(.grid, 1L, .grid$id, .grid$eta), .grid)
     expect_null(.agqStartGridFor(.grid, 0L, .grid$id, .grid$eta))
+    .bad <- .grid
+    .bad$scale <- aperm(.bad$scale, c(3, 1, 2))
+    expect_warning(expect_null(.agqStartGridFor(.bad, 1L, .grid$id, .grid$eta)), "does not match")
+    .bad$scale <- NULL
+    expect_warning(expect_null(.agqStartGridFor(.bad, 1L, .grid$id, .grid$eta)), "does not match")
     # only posthoc reuses the grid: a refit and setCov() place their own
     expect_null(suppressMessages(getValidNlmixrControl(fit$control, "stieltjes"))$agqStartGrid)
     expect_null(fit$foceiControl$agqStartGrid)
