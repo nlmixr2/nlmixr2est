@@ -31,7 +31,8 @@
   .foceiCalcRanalyticAssemble = "an entry point: every return() is checked by the return gate",
   .foceiAnalyticAssembleR = "an assembler: every return() is checked by the return gate",
   .foceiAnalyticAssembleRFR = "an assembler: every return() is checked by the return gate",
-  .foceiAnalyticFallback = "the decline itself"
+  .foceiAnalyticFallback = "the decline itself",
+  .covSingularAt = "a diagnostic: NULL means no parameter to name, not a decline"
 )
 
 # Entry points of the chain

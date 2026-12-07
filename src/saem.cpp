@@ -702,9 +702,10 @@ struct saemSeedLayout {
   uint64_t nu[3] = {0, 0, 0}, nphi[2] = {0, 0};
   uint64_t nuMass = 0; // mass-matrix kernel steps, phi1 block only, after kernel 1
   uint64_t nComp = 1, nM = 0, nmc = 0, ntotal = 0;
-  // MCMC steps per component; nu is 20x at kiter 0
+  uint64_t nuFirst = 20; // kernel-step multiplier at kiter 0
+  // MCMC steps per component; nu is nuFirst x at kiter 0
   uint64_t steps(int kiter) const {
-    uint64_t f = kiter == 0 ? 20u : 1u;
+    uint64_t f = kiter == 0 ? nuFirst : 1u;
     return f * (2u * (nu[0] + nu[1]) + nu[2] * (nphi[0] + nphi[1]) + nuMass);
   }
   uint64_t stride(int kiter) const {
@@ -715,7 +716,7 @@ struct saemSeedLayout {
   }
   // first seed of a step; block 0 is phi1, 1 is phi0
   uint64_t step(int kiter, int comp, int block, int method, int u, int k1) const {
-    uint64_t f = kiter == 0 ? 20u : 1u;
+    uint64_t f = kiter == 0 ? nuFirst : 1u;
     uint64_t s = (uint64_t)comp * steps(kiter);
     const uint64_t mb = block == 0 ? nuMass : 0u;
     if (block == 1) s += f * (nu[0] + nu[1] + nu[2] * nphi[0] + nuMass);
@@ -2926,6 +2927,7 @@ public:
     nmc = as<int>(x["nmc"]);
     nu = as<uvec>(x["nu"]);
     nuMass = x.containsElementNamed("nu1B") ? as<int>(x["nu1B"]) : 0;
+    nuFirst = x.containsElementNamed("nuFirst") ? std::max(1, as<int>(x["nuFirst"])) : 20;
     massStart = x.containsElementNamed("nb1B") ? as<int>(x["nb1B"]) : 10;
     massKappa = x.containsElementNamed("kappa1B") ? as<double>(x["kappa1B"]) : 1.0;
     niter = as<int>(x["niter"]);
@@ -3584,6 +3586,7 @@ public:
     _seedLayout.nu[1] = (uint64_t)nu(1);
     _seedLayout.nu[2] = (uint64_t)nu(2);
     _seedLayout.nuMass = (uint64_t)(nphi1 > 0 && nMix <= 1 ? nuMass : 0);
+    _seedLayout.nuFirst = (uint64_t)nuFirst;
     _seedLayout.nphi[0] = (uint64_t)nphi1;
     _seedLayout.nphi[1] = (uint64_t)free0.n_elem;
     _seedLayout.nComp = (uint64_t)std::max(nMix, 1);
@@ -3753,12 +3756,11 @@ public:
       mphi1.block = 0;
       mphi0.block = 1;
 
-      // CHG hard coded 20
       int nu1, nu2, nu3;
       if (kiter==0) {
-        nu1=20*nu(0);
-        nu2=20*nu(1);
-        nu3=20*nu(2);
+        nu1=nuFirst*nu(0);
+        nu2=nuFirst*nu(1);
+        nu3=nuFirst*nu(2);
       } else {
         nu1=nu(0);
         nu2=nu(1);
@@ -4455,7 +4457,7 @@ public:
           mat dphi = phiM.cols(i1)-mphi1.mprior_phiM;
           U_phi    = 0.5*sum(dphi%(dphi*IGamma2_phi1),1);
           if (nuMass > 0 && massN >= massStart) {
-            do_mcmc(4, kiter == 0 ? 20 * nuMass : nuMass, mx, mphi1, DYF, phiM, U_y, U_phi,
+            do_mcmc(4, kiter == 0 ? nuFirst * nuMass : nuMass, mx, mphi1, DYF, phiM, U_y, U_phi,
                     fsave, cens, limit, (int)kiter);
           }
           do_mcmc(2, nu2, mx, mphi1, DYF, phiM, U_y, U_phi, fsave, cens, limit, (int)kiter);
@@ -5794,6 +5796,7 @@ private:
   // NONMEM's mode 1B (ISAMPLE_M1B): independence proposals from each subject's
   // running posterior mean/covariance of phi1
   int nuMass = 0, massStart = 10, massN = 0;
+  int nuFirst = 20;
   double massKappa = 1.0, massAccN = 0.0, massAccD = 0.0;
   mat massM1;          // N x nphi1 running mean
   cube massM2;         // nphi1 x nphi1 x N running second moment
@@ -7306,10 +7309,13 @@ static void seedLayoutPush(uint64_t first, uint64_t n, std::vector<double> &out)
 // One phi block's MCMC step offsets, in the kernel's order.
 static void seedLayoutPushBlock(const saemSeedLayout &L, int kiter, int comp, int block,
                                 std::vector<double> &out) {
-  const uint64_t f = kiter == 0 ? 20u : 1u;
-  for (int m = 1; m <= 3; ++m) {
+  const uint64_t f = kiter == 0 ? L.nuFirst : 1u;
+  // the mass kernel (method 4) runs after kernel 1, phi1 block only
+  const int order[4] = {1, 4, 2, 3};
+  for (int m : order) {
     const int nk1 = m == 3 ? (int)L.nphi[block] : 1;
-    for (uint64_t u = 0; u < f * L.nu[m - 1]; ++u) {
+    const uint64_t nu = m == 4 ? (block == 0 ? L.nuMass : 0u) : L.nu[m - 1];
+    for (uint64_t u = 0; u < f * nu; ++u) {
       for (int k1 = 0; k1 < nk1; ++k1) {
         seedLayoutPush(L.step(kiter, comp, block, m, (int)u, k1), L.nM, out);
       }
@@ -7330,9 +7336,11 @@ static void seedLayoutPushCens(const saemSeedLayout &L, int kiter, std::vector<d
 //[[Rcpp::export]]
 Rcpp::NumericVector saemSeedLayoutTest_(Rcpp::IntegerVector nu, int nphi1, int nphi0,
                                         int nMix, int nM, int nmc, int ntotal,
-                                        int niter) {
+                                        int niter, int nuFirst, int nuMass) {
   saemSeedLayout L;
   for (int j = 0; j < 3; ++j) L.nu[j] = (uint64_t)nu[j];
+  L.nuFirst = (uint64_t)nuFirst;
+  L.nuMass = (uint64_t)nuMass;
   L.nphi[0] = (uint64_t)nphi1;
   L.nphi[1] = (uint64_t)nphi0;
   L.nComp = (uint64_t)std::max(nMix, 1);
