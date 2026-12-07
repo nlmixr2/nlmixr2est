@@ -80,8 +80,7 @@ Every row is in `report.txt`.
   more than about two Monte-Carlo SEs.
 - `nmcEm = 1` did shift the poorly identified sparse `tka`: 6.9 points
   further from the truth than `nmc = 3` (SE 1.1), while `nmc = 1` moved it
-  7.9 points closer (SE 2.9).  The chain count changes this estimate's
-  stochastic error, so 20 data sets cannot say which arm is more accurate in
-  general.
+  7.9 points closer (SE 2.9).  Both shifts are real for this model; whether
+  they hold for other models was not tested.
 - The variance bias with one chain on sparse data reported in #1631 did not
   reproduce on this model.
