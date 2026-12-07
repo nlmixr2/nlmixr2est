@@ -77,7 +77,7 @@
         error = function(.) NULL
       )
       if (is.null(am) || !identical(am$dirs, st$dir$dirs)) {
-        am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs)
+        am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs, third = .isLL)
       }
       if (is.null(am)) {
         return(NULL)
@@ -596,6 +596,7 @@
     ef$sgName,
     neta,
     sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui),
     rOnly = names(.foceiMuRefROnly(ui)),
     covScale = .foceiMuRefCovScale(ui)
   )
@@ -798,6 +799,7 @@
     ef$sgName,
     neta,
     sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui),
     rOnly = names(.foceiMuRefROnly(ui)),
     covScale = .foceiMuRefCovScale(ui)
   )
@@ -891,7 +893,8 @@
     .map$thetaForEta,
     character(0),
     neta,
-    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L)
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui)
   )
   if (is.null(.d) || is.null(.d$dirs)) {
     return(NULL)
@@ -922,11 +925,16 @@ rxUiGet.foceiOuter <- function(x, ...) {
   # ll()/generalized endpoint (needOptimHess, interaction=0; est = "laplace" too):
   # rx_pred_ is the log-density and the same augmented model supplies its 1st/2nd-order
   # eta/theta derivatives -- build over the ll() direction set
-  .dir <- if (.foceiLLGradInScope(.ui, .caller)) .foceiOuterDirsLL(.ui) else .foceiOuterDirs(.ui, .caller)
+  .dirLL <- NULL
+  if (.foceiLLGradInScope(.ui, .caller)) {
+    .dir <- .dirLL <- .foceiOuterDirsLL(.ui)
+  } else {
+    .dir <- .foceiOuterDirs(.ui, .caller)
+  }
   if (is.null(.dir)) {
     return(NULL)
   }
-  .foceiAnalyticAugModelDirs(.ui, .dir$dirs)
+  .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL))
 }
 attr(rxUiGet.foceiOuter, "rstudio") <- emptyenv()
 

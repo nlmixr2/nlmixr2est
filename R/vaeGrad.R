@@ -60,6 +60,16 @@
     hasR = .hasR,
     hasT = .hasT
   )
+  # the 3rd-order eta block of an ll() outer model (absent: dH/dX is differenced)
+  if (!is.null(.cm$f3)) {
+    .f3 <- .ix(.cm$f3)
+    if (!is.null(.f3)) {
+      .o$f3 <- .f3
+      .o$i3 <- as.integer(.cm$i3 - 1L)
+      .o$j3 <- as.integer(.cm$j3 - 1L)
+      .o$k3 <- as.integer(.cm$k3 - 1L)
+    }
+  }
   if (.hasR) {
     .rvarf <- .ix("rx_rvarf_")
     .rvar1 <- .ix(.cm$rvar1)
