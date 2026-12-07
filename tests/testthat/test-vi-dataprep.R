@@ -61,6 +61,22 @@ test_that("fixed-effect-only thetas become non-mu structural sensitivities", {
   expect_identical(prep$N, 12L)
 })
 
+test_that("a mu-referenced theta used in another line is a sensitivity theta", {
+  ## tcl also moves q, so eta.cl is a free eta and tcl a non-mu structural theta
+  shared <- function() {
+    ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+    model({ ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); q <- exp(tcl)
+      d/dt(depot) <- -ka*depot; d/dt(center) <- ka*depot - cl/v*center - q/v*center
+      cp <- center/v; cp ~ add(add.sd) })
+  }
+  ui <- rxode2::rxode2(shared)
+  cls <- .adviClassifyPars(ui)
+  expect_identical(cls$muRefThetaIdx, c(1L, NA, 3L))
+  expect_identical(cls$struct, 2L)
+  prep <- .adviDataPrep(ui, nlmixr2data::theo_sd)
+  expect_identical(prep$isFree, c(FALSE, TRUE, FALSE))
+})
+
 test_that(".adviDataPrep drops a subject with no observations, as the FOCEi inner problem does", {
   ui <- rxode2::rxode2(.vdMod)
   .ids <- unique(nlmixr2data::theo_sd$ID)
