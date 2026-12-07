@@ -743,6 +743,12 @@
   failed-solve penalty as its objective (2400 for the theophylline
   data).
 
+- `est = "laplace"` with `fast = TRUE` and Gaussian endpoints now takes
+  the exact analytic gradient (the ll() route, built from the
+  closed-form log-density) instead of falling back to finite
+  differences; the gradient equals the same model written with an
+  explicit `ll()` endpoint.
+
 - A FOCEi outer optimizer, or an
   [`nlmixr2GradFun()`](https://nlmixr2.github.io/nlmixr2est/reference/nlmixr2GradFun.md)
   gradient, that asks for the gradient before the objective no longer
