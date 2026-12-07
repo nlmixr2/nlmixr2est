@@ -488,6 +488,16 @@
 
 ## Bug fixes
 
+- The analytic outer gradient (`fast = TRUE`, also the adjoint route) and the
+  analytic covariance were wrong for a mu-referenced theta that also enters the
+  residual variance directly (e.g. `sdr <- add.sd + 0.3*exp(tcl)` with
+  `cl <- exp(tcl + eta.cl)`) under FOCEi and FOCE: the theta reused its eta's
+  sensitivity direction and lost the `dR/dtheta` term.  The gradient now adds
+  that explicit variance term to the theta's closed-form row (no extra
+  sensitivity direction); the analytic covariance, and a theta that also moves
+  the prediction or the ODEs outside its mu-reference, give the theta its own
+  direction.
+
 - focei's finite-difference sensitivities, used for a parameter in a dosing
   expression with `foceiControl(eventSens = "fd")` and for a `delay()`
   duration in every mode, now stay aligned with the observations when the
@@ -724,16 +734,6 @@
   the first `$runInfo` line; `$cov` had partially matched `covMethod = "failed"`.
 
 ### Estimation
-
-- The analytic outer gradient (`fast = TRUE`, also the adjoint route) and the
-  analytic covariance were wrong for a mu-referenced theta that also enters the
-  residual variance directly (e.g. `sdr <- add.sd + 0.3*exp(tcl)` with
-  `cl <- exp(tcl + eta.cl)`) under FOCEi and FOCE: the theta reused its eta's
-  sensitivity direction and lost the `dR/dtheta` term.  The gradient now adds
-  that explicit variance term to the theta's closed-form row (no extra
-  sensitivity direction); the analytic covariance, and a theta that also moves
-  the prediction or the ODEs outside its mu-reference, give the theta its own
-  direction.
 
 - `tad()`, `tlast()` and `dosenum()` no longer read `NA` at every
   observation during estimation: the estimators' walk over a subject's
