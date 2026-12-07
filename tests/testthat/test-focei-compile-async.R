@@ -28,10 +28,10 @@ nmTest({
     .op <- options(rxode2.compile.async = TRUE)
     on.exit(options(.op))
     on.exit(.foceiCompileAsyncEnd(), add = TRUE)
-    .foceiCompileAsyncBegin()
+    expect_true(.foceiCompileAsyncBegin())
     .t <- nlmixr2global$compileAsync
     expect_true(is.environment(.t))
-    .foceiCompileAsyncBegin()
+    expect_false(.foceiCompileAsyncBegin())
     expect_identical(nlmixr2global$compileAsync, .t)
     .foceiCompileAsyncEnd()
     expect_null(nlmixr2global$compileAsync)
