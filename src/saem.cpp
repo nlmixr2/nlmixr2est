@@ -27,6 +27,7 @@
 #include "likPenalty.h"
 #include "stopFile.h"
 #include "likPenaltyOmega.h"
+#include "uninformativeEtas.h"
 
 #define _(String) (String)
 
@@ -1276,8 +1277,7 @@ public:
   // Read one solved perturbation level back into the accumulators: chain `c` of the
   // solve carries level `l` of column `jj`.
   void ueProbeAccum(const vec &g, unsigned int jj, int c, int l,
-                    mat &ret, mat &scl, umat &bad) {
-    const double sgn[3] = {1.0, -2.0, 1.0};  // pred(-) + pred(+) - 2*pred(0)
+                    cube &ret, mat &scl, umat &bad) {
     for (int i = 0; i < N; ++i) {
       unsigned int row = (unsigned int)(c * N + i);
       unsigned int st = ix_idM(row, 0), en = ix_idM(row, 1);
@@ -1289,17 +1289,17 @@ public:
         // user_fn substitutes 1e99 for a NaN prediction, so a failed solve
         // arrives finite and huge rather than as NaN -- catch the sentinel.
         if (!R_finite(p) || std::abs(p) >= 1.0e99) { bad(i, jj) = 1; continue; }
-        ret(i, jj) += sgn[l] * p;
+        ret(i, jj, l) += p;
         double a = std::abs(p);
         if (a > scl(i, jj)) scl(i, jj) = a;
       }
     }
   }
 
-  // Accumulate the second-difference statistic for one eta column, spreading the three
+  // Accumulate the summed predictions per perturbation level for one eta column, spreading the three
   // perturbation levels across the MCMC chains so each solve carries up to three of them.
   void ueProbeCol(unsigned int jj, unsigned int col, const mat &phiBase,
-                  mat &ret, mat &scl, umat &bad) {
+                  cube &ret, mat &scl, umat &bad) {
     // The probe half-width comes from the INITIAL Omega, exactly as the first test's
     // does, so the two evaluations differ only in theta -- which is the whole point.
     // Reading the CURRENT Omega instead would make the revisit fight itself: a frozen
@@ -1326,11 +1326,12 @@ public:
   // Same verdict as _nlmixr2est_uninformativeEta: only take "uninformative" when the
   // predictions it is built from are real.
   void ueApplyMask(unsigned int jj, unsigned int col,
-                   const mat &ret, const mat &scl, const umat &bad) {
+                   const cube &ret, const mat &scl, const umat &bad) {
     for (int i = 0; i < N; ++i) {
-      bool havePred = !bad(i, jj) && R_finite(ret(i, jj)) &&
+      double st = ueInformStat(ret(i, jj, 0), ret(i, jj, 1), ret(i, jj, 2));
+      bool havePred = !bad(i, jj) && R_finite(st) &&
         R_finite(scl(i, jj)) && scl(i, jj) > ueTol;
-      double m = ((std::abs(ret(i, jj)) > ueTol) || !havePred) ? 1.0 : 0.0;
+      double m = ((std::abs(st) > ueTol) || !havePred) ? 1.0 : 0.0;
       double was = current_saem_state->_saemUE(i, col);
       if (was == 0.0 && m == 1.0) ueRevisitUnfroze++;
       else if (was == 1.0 && m == 0.0) ueRevisitFroze++;
@@ -1350,7 +1351,7 @@ public:
     phiBase.cols(i1) = mprior_phi1;
     if (nphi0 > 0) phiBase.cols(i0) = mprior_phi0;
 
-    mat ret(N, nc, fill::zeros);            // the second-difference statistic
+    cube ret(N, nc, 3, fill::zeros);        // summed predictions at eta-, eta0, eta+
     mat scl(N, nc, fill::zeros);            // largest |pred| it is built from
     umat bad(N, nc, fill::zeros);           // a solve that failed anywhere in the cell
 

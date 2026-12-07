@@ -321,7 +321,7 @@ attr(rxUiGet.transUE, "rstudio") <- c(eta.ka = "tka")
 #' @param val probe solve merged with the probe layout (`id`, `sim.id`,
 #'   `rx_pred_`, `rxW`, `rxPmz`)
 #' @param pars `.uninformativeEtasExpand()` result
-#' @param tol tolerance of the second difference
+#' @param tol tolerance of the informativeness statistic
 #' @return subject by eta matrix, 1 when the eta is informative
 #' @noRd
 .uninformativeEtasMask <- function(val, pars, tol) {

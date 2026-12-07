@@ -429,7 +429,7 @@ nmTest({
   test_that("an eta is not called uninformative when the predictions underflow", {
     ## Call the informativeness test with the environment .uninformativeEtas() builds for it:
     ## one subject, one eta, three rows (eta-, eta+, eta0).  The statistic is
-    ## pred(-) + pred(+) - 2 * pred(0); the eta is informative when it exceeds tol.
+    ## |pred(+) - pred(0)| + |pred(-) - pred(0)|; informative when it exceeds tol.
     .ue <- function(val, tol = 1e-7) {
       .env <- new.env(parent = emptyenv())
       .env$nid <- 1L
@@ -448,6 +448,11 @@ nmTest({
 
     ## real predictions that move with the eta -- informative
     expect_equal(.ue(c(12, 8, 9)), 1L)
+
+    ## a linear eta effect has no second difference but is informative (#1756)
+    expect_equal(.ue(c(9, 11, 10)), 1L)
+    ## so is one that moves only one arm
+    expect_equal(.ue(c(10, 11, 10)), 1L)
 
     ## poor initial estimates can underflow every prediction; the statistic then vanishes for a
     ## reason that has nothing to do with the eta, so it must not be frozen
@@ -497,6 +502,35 @@ nmTest({
     ## real predictions the eta does move -- informative at every n
     for (.n in c(1L, 10L, 1000L)) {
       expect_equal(.ueN(10, 9, .n), 1L)
+    }
+  })
+})
+
+nmTest({
+  test_that("a linear eta on a dose-free model is informative (#1756)", {
+    .lin <- function() {
+      ini({
+        tv <- 1
+        eta.v ~ 0.3
+        add.sd <- 0.5
+      })
+      model({
+        v <- tv + eta.v
+        v ~ add(add.sd)
+      })
+    }
+    .d <- rxode2::rxWithSeed(1756L, {
+      .eta <- stats::rnorm(60L, 0, sqrt(0.3))
+      data.frame(
+        ID = rep(1:60, each = 4L),
+        TIME = rep(1:4, 60L),
+        DV = 1 + rep(.eta, each = 4L) + stats::rnorm(240L, 0, 0.5)
+      )
+    })
+    for (.rev in c(FALSE, TRUE)) {
+      .fit <- .nlmixr(.lin, .d, "saem", control = saemControl(print = 0, revisitUninformativeEtas = .rev))
+      expect_gt(.fit$omega["eta.v", "eta.v"], 0.15)
+      expect_false(all(.fit$etaObf$eta.v == 0))
     }
   })
 })
