@@ -49,6 +49,7 @@ struct calcNpdeInfoId {
 extern "C" {
 #endif
 
+  SEXP _nlmixr2est_npdeDecorrelate(SEXP vIn, SEXP eigenIn);
   SEXP _nlmixr2est_npdeCalc(SEXP npdeSim, SEXP dvIn, SEXP evidIn, SEXP censIn, SEXP limitIn, SEXP npdeOpt);
 
 #if defined(__cplusplus)
