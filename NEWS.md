@@ -585,7 +585,7 @@
   carry as its last states, so the augmented outer models declare the same carry states
   and every model of the shared solve has one state layout; before, the outer model was
   declined and the gradient was a finite difference.  It matches the model written as
-  ODEs (#1583).
+  ODEs (#1583).  With `linCmtSensCarry = "none"` it keeps the finite difference.
 - The shared solve of a FOCEi-family fit is now sized by the inner model when it has as
   many states as the augmented outer model (before: by the model with the most lhs).
   rxode2 runs the sizing model's `calc_lhs()` on every record of every solve, so each
