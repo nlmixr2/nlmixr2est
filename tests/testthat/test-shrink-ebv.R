@@ -19,7 +19,7 @@ test_that("EBV shrinkage is the mean conditional variance over omega", {
   .om <- diag(c(0.4, 0.2))
   dimnames(.om) <- list(.n, .n)
   .phiC <- .ebvPhiC(c(0.1, 0.2, 0.3), .n)
-  .s <- .shrinkEbv(.phiC, .om, c(.n, "IWRES"))
+  .s <- .shrinkEbv(.shrinkEbvPhiC(.phiC), .om, c(.n, "IWRES"))
   expect_identical(rownames(.s), .shrinkEbvRows)
   expect_equal(.s["ebv var shrinkage (%)", "eta.cl"], 100 * 0.2 / 0.4)
   expect_equal(.s["ebv var shrinkage (%)", "eta.v"], 100)
@@ -27,17 +27,21 @@ test_that("EBV shrinkage is the mean conditional variance over omega", {
   expect_equal(.s["ebv sd shrinkage (%)", "eta.v"], 100)
   expect_true(all(is.na(.s[, "IWRES"])))
   # a conditional variance above omega: sd shrinkage is capped at 100%
-  .s <- .shrinkEbv(.ebvPhiC(c(0.5, 0.5), .n), .om, .n)
+  .s <- .shrinkEbv(.shrinkEbvPhiC(.ebvPhiC(c(0.5, 0.5), .n)), .om, .n)
   expect_equal(.s["ebv var shrinkage (%)", "eta.cl"], 125)
   expect_equal(.s["ebv sd shrinkage (%)", "eta.cl"], 100)
   # a non-invertible subject (NA) is left out of the mean
-  .phiC <- c(.ebvPhiC(c(0.1, 0.3), .n), list(NA_real_))
-  expect_equal(.shrinkEbv(.phiC, .om, "eta.cl")[1, 1], 100 * 0.2 / 0.4)
+  .v <- .shrinkEbvPhiC(c(.ebvPhiC(c(0.1, 0.3), .n), list(NA_real_)))
+  expect_identical(dim(.v), c(3L, 2L))
+  expect_equal(.shrinkEbv(.v, .om, "eta.cl")[1, 1], 100 * 0.2 / 0.4)
+  # one eta: still a subjects x 1 matrix
+  expect_identical(dim(.shrinkEbvPhiC(.ebvPhiC(c(0.1, 0.3), "eta.cl"))), c(2L, 1L))
   # zero omega, unknown eta and no phiC give NA
   .om0 <- .om
   .om0["eta.v", "eta.v"] <- 0
-  expect_true(is.na(.shrinkEbv(.phiC, .om0, "eta.v")[1, 1]))
-  expect_true(is.na(.shrinkEbv(.phiC, .om, "eta.ka")[1, 1]))
+  expect_true(is.na(.shrinkEbv(.v, .om0, "eta.v")[1, 1]))
+  expect_true(is.na(.shrinkEbv(.v, .om, "eta.ka")[1, 1]))
+  expect_null(.shrinkEbvPhiC(NULL))
   expect_true(all(is.na(.shrinkEbv(NULL, .om, .n))))
 })
 
