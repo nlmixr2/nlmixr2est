@@ -50,6 +50,11 @@ posthocControl object
 This option is for simply getting the maximum a-prior (MAP) also
 called the posthoc estimates
 }
+\details{
+A `stieltjesControl()` passed to `est="posthoc"` keeps its
+  quadrature settings; its `stage1` method does not apply to a posthoc
+  evaluation and is dropped.
+}
 \examples{
 
 posthocControl()

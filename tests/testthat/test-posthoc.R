@@ -163,6 +163,14 @@ test_that("posthoc keeps a focei-family control instead of resetting it (#1729)"
     expect_identical(.ctl$muModel, "none")
   }
   expect_false(suppressMessages(getValidNlmixrControl(foceiControl(), "posthoc"))$laplace)
+  # a stieltjes control keeps its quadrature; its first stage does not apply (#1747)
+  .st <- stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95), sigdig = 5)
+  .ctl <- suppressMessages(getValidNlmixrControl(.st, "posthoc"))
+  expect_s3_class(.ctl, "posthocControl", exact = TRUE)
+  expect_null(.ctl$stage1)
+  .f <- c("nAGQ", "agqRule", "agqGrid", "agqCenter", "interaction", "sigdig")
+  expect_equal(.ctl[.f], .st[.f])
+  expect_false(.ctl$laplace)
   expect_false(posthocControl()$laplace)
   expect_true(getValidNlmixrControl(posthocControl(laplace = TRUE), "posthoc")$laplace)
   expect_error(posthocControl(laplace = NA))
@@ -249,5 +257,44 @@ nmTest({
       .nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = posthocControl(print = 0, interaction = TRUE))
     )
     expect_gt(abs(phFocei$objf - fit$objf), 1)
+  })
+
+  test_that("posthoc keeps a Stieltjes fit's quadrature (#1747)", {
+    skip_on_cran()
+    one.cmt <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    fit <- .nlmixr(
+      one.cmt,
+      nlmixr2data::theo_sd,
+      "stieltjes",
+      control = list(print = 0, covMethod = "", maxOuterIterations = 5L)
+    )
+    ph <- suppressMessages(.nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = fit$control))
+    .f <- c("nAGQ", "agqRule", "agqGrid", "agqCenter", "interaction")
+    expect_equal(ph$control[.f], fit$control[.f])
+    # the grid is placed at the evaluated estimates, as agqCenter = "mode" places it
+    .mode <- fit$control
+    .mode$agqCenter <- "mode"
+    phMode <- suppressMessages(.nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = .mode))
+    expect_equal(ph$objf, phMode$objf, tolerance = 1e-6)
+    phFocei <- suppressMessages(
+      .nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = posthocControl(print = 0, interaction = TRUE))
+    )
+    expect_gt(abs(ph$objf - phFocei$objf), 0.5)
   })
 })
