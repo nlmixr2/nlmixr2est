@@ -68,10 +68,25 @@ test_that("EBV rows are appended to the shrinkage table, other rows unchanged", 
   expect_true(all(is.na(.r$occ[.shrinkEbvRows, ])))
 })
 
+test_that("SAEM chain variances: an unsampled subject keeps its prior variance", {
+  .e <- new.env(parent = emptyenv())
+  .e$est <- "saem"
+  .e$omega <- matrix(0.4, 1, 1, dimnames = list("eta.cl", "eta.cl"))
+  .e$shrinkEbvSaem <- matrix(c(0.1, NA, 0.1), ncol = 1, dimnames = list(NULL, "eta.cl"))
+  # phiC is ignored when the chains are there
+  .e$phiC <- .ebvPhiC(c(0.4, 0.4, 0.4), "eta.cl")
+  .s <- .shrinkAddEbv(.ebvShrinkTab(data.frame(eta.cl = c(0.1, -0.3, 0.2)), 0.4), .e)
+  expect_equal(.s["ebv var shrinkage (%)", "eta.cl"], 100 * mean(c(0.1, 0.4, 0.1)) / 0.4)
+  # not SAEM: phiC
+  .e$est <- "focei"
+  .s <- .shrinkAddEbv(.ebvShrinkTab(data.frame(eta.cl = c(0.1, -0.3, 0.2)), 0.4), .e)
+  expect_equal(.s["ebv var shrinkage (%)", "eta.cl"], 100)
+})
+
 nmTest({
   # y = tv + eta + eps is linear-Gaussian, so the FOCEi conditional variance
   # is exact: 1 / (n / sigma^2 + 1 / omega)
-  .ebvLinFit <- function(nobs, omega, sd, nid = 60L) {
+  .ebvLinFit <- function(nobs, omega, sd, nid = 60L, est = "focei", control = list()) {
     .lin <- function() {
       ini({
         tv <- 1
@@ -92,7 +107,7 @@ nmTest({
       )
     })
     suppressMessages(suppressWarnings(
-      nlmixr2(.lin, .d, est = "focei", control = foceiControl(print = 0L, covMethod = ""))
+      nlmixr2(.lin, .d, est = est, control = c(list(print = 0L, covMethod = ""), control))
     ))
   }
 
@@ -122,5 +137,20 @@ nmTest({
     .sparse <- .ebvLinFit(2L, 0.1, 1)$shrink
     expect_gt(.sparse["ebv var shrinkage (%)", "eta.v"], 50)
     expect_gt(.sparse["var shrinkage (%)", "eta.v"], 50)
+  })
+
+  test_that("SAEM: EBV shrinkage from the fit's own chains", {
+    # the uninformative-eta probe flags every subject of this dose-free model
+    .fit <- .ebvLinFit(4L, 0.3, 0.5, est = "saem", control = list(handleUninformativeEtas = FALSE))
+    expect_null(.fit$env$phiC)
+    .s <- .fit$shrink
+    # Monte Carlo draws, so only close to the closed form
+    expect_equal(.s["ebv var shrinkage (%)", "eta.v"], .ebvClosed(.fit, 4L), tolerance = 0.05)
+    expect_true(is.matrix(.fit$env$shrinkEbvSaem))
+    # the same draws addCondDist() takes from the chains
+    .ctl <- .fit$saemControl$mcmc
+    .cd <- addCondDist(.fit, nsamp = .ctl$nmc * (.ctl$niter[2] %/% 2L))
+    expect_identical(attr(.cd$condDist, "method"), "saem")
+    expect_equal(.s["ebv var shrinkage (%)", "eta.v"], .cd$condDistShrinkage[["eta.v"]])
   })
 })
