@@ -4666,7 +4666,18 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
-  .dirMap <- if (.fast) tryCatch(.foceiOuterDirSet(.ui), error = function(e) NULL)
+  ## A failed lookup keys apart from an out-of-scope (NULL) map, never as the old digest.
+  .dirMap <- if (.fast) {
+    tryCatch(
+      {
+        .d <- .foceiOuterDirSet(.ui)
+        if (!is.null(.d)) {
+          paste0("dirs:", paste(.d$dirs, collapse = ","), ";dirTh:", paste(.d$dirTh, collapse = ","))
+        }
+      },
+      error = function(e) "dirs:error"
+    )
+  }
   .conditional <- rxode2::rxGetControl(.ui, "innerHessian", "focei") == "conditional" ||
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(
@@ -4700,8 +4711,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .foceiMuRefExt(.ui),
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
-    .dirMap$dirs,
-    .dirMap$dirTh,
+    .dirMap,
     .ui$lstExpr
   ))
 }
