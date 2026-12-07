@@ -40,4 +40,63 @@ nmTest({
     expect_gt(f$env$nAnalyticGradDirect, 0L)
     expect_equal(f$env$nFDGradFast, 0L)
   })
+
+  # The dropped carry stays exact when another slot varies within a subject:
+  # ka reads a time-varying WT, cl a subject-constant CWT.  Ground truth is the
+  # same model written as ODEs.
+  test_that("a dropped constant-covariate carry matches the ODE twin with a time-varying ka", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder())
+    d <- nlmixr2data::theo_sd
+    d$CWT <- d$WT
+    d$WT <- d$WT * exp(0.01 * d$TIME)
+    .ode <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        wka <- 0.3
+        wcl <- 0.75
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka) * (WT / 70)^wka
+        cl <- exp(tcl + eta.cl) * (CWT / 70)^wcl
+        v <- exp(tv + eta.v)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .lin <- suppressMessages(rxode2::model(.ode, -d / dt(depot), -d / dt(center), cp <- linCmt()))
+    .ctl <- function(...) {
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        sigdig = 4,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 300L,
+        fast = TRUE,
+        ...
+      )
+    }
+    fl <- suppressMessages(suppressWarnings(nlmixr2(.lin, d, "focei", .ctl())))
+    fo <- suppressMessages(suppressWarnings(nlmixr2(
+      .ode,
+      d,
+      "focei",
+      .ctl(rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10))
+    )))
+    expect_equal(fl$env$nFDGradFast, 0L)
+    expect_equal(fl$objf, fo$objf, tolerance = 1e-6)
+    gl <- .foceiGradDirect(fl)
+    go <- .foceiGradDirect(fo)
+    expect_false(is.null(gl))
+    nm <- intersect(names(gl), names(go))
+    expect_gt(length(nm), length(fixef(fl)))
+    expect_equal(unname(gl[nm]), unname(go[nm]), tolerance = 1e-6)
+  })
 })

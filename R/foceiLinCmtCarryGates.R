@@ -93,11 +93,10 @@
 #' the `linCmtSensCarry` control ("auto"/"none"), interpolation, the
 #' parameterization (rxode2's own linToOde micro-constant builder must know
 #' the trans, which is where the volume and system matrix come from), and
-#' the carry-column cap.  Detection is data-independent (candidate based)
-#' so the compiled-model cache stays coherent across datasets; a
-#' constant-in-data covariate still produces a correct (identical) gradient
-#' through the carry, just at extra cost (the 3b.4 runtime fast path is the
-#' optimization for that).
+#' the carry-column cap.  Detection is data-independent (candidate based);
+#' the pairs whose covariates are constant within every subject of the data
+#' (`foceiConstCovs`, a model cache key) are then dropped, since their
+#' standard gradient is exact.
 #'
 #' @param x list(rxUi)
 #' @param s FOCEi symengine env holding `rx_pred_`
