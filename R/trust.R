@@ -188,6 +188,7 @@ trustControl <- function(
   ...,
   corWarn = 0.95,
   thetaBoundWarn = 1e-4,
+  zeroGradWarn = TRUE,
   condWarn = 1000
 ) {
   # trust_solve_c()'s fterm/mterm from sigdig, two orders tighter than the
@@ -310,6 +311,8 @@ trustControl <- function(
   .corWarnCheck(corWarn)
 
   .thetaBoundWarnCheck(thetaBoundWarn)
+
+  checkmate::assertFlag(zeroGradWarn)
   .condWarnCheck(condWarn)
   checkmate::assertString(stopFile, min.chars = 1, null.ok = TRUE)
   checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
@@ -356,6 +359,7 @@ trustControl <- function(
     compress = compress,
     corWarn = corWarn,
     thetaBoundWarn = as.double(thetaBoundWarn),
+    zeroGradWarn = zeroGradWarn,
     condWarn = condWarn,
     ci = ci,
     sigdig = sigdig,
