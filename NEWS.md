@@ -2,6 +2,12 @@
 
 ## Changed defaults
 
+- `est = "saem"` now solves the burn-in (`nBurn`) iterations at a relative
+  ODE tolerance of `1e-4` (`saemControl(burnRtol = 1e-4)`, absolute tolerance
+  loosened by the same factor) and returns to the `rxControl()` tolerance for
+  the EM phase, the covariance and everything after.  This cut the burn-in
+  time of a 120-subject ODE model by about a third; `burnRtol = NULL`
+  restores the previous behavior (#1608).
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
   approximation NONMEM uses for `METHOD=COND LAPLACE INTERACTION` (Wang 2007,
   J Pharmacokinet Pharmacodyn 34:575, Eq. 15): the inner Hessian and the
@@ -47,6 +53,13 @@
 
 ## New features
 
+- With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles,
+  nlmixr2/rxode2#1926), the FOCEi and nlm-family fit setups compile their
+  prediction, inner and sensitivity models in the background, as many at once
+  as rxode2 allows for the fit's `rxControl(compileCores=)` (by default its
+  `cores`; nlmixr2/rxode2#2089) or
+  `options(rxode2.compile.jobs=)`; a failed build errors as a synchronous one
+  does (#1618).
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
