@@ -297,6 +297,10 @@
   `fit$agqCheckInd` (#1745).  With `agqRefine = TRUE`, a single-eta fit is
   re-fit from its estimates with `nAGQ + 2` until the check passes or
   `nAGQ` would exceed `agqRefineMax`.
+- `saemControl(nmcEm =)` sets how many of the `nmc` MCMC chains the EM phase
+  keeps: the burn-in runs all `nmc` chains, then SAEM continues with the
+  first `nmcEm` and solves only those.  The default (`NULL`) keeps `nmc`
+  (#1762).
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:
