@@ -105,7 +105,8 @@
 - `fit$etaBar` tests whether each ETA's mean is zero (`eta`, `mean`, `se`,
   `statistic`, `p.value`, `n`, read from `$shrink`), leaving out fixed,
   zero-variance and uninformative ETAs; `fit$etaBarSignificant` is `TRUE` when
-  any p-value is below 0.05 (#1733).
+  any p-value is below 0.05, and the fit notes those ETAs in `$runInfo`
+  (#1733).
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:

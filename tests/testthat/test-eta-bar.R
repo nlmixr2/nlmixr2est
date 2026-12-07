@@ -148,3 +148,44 @@ nmTest({
     expect_equal(.r$mean / .r$se, .r$statistic)
   })
 })
+
+test_that("significant etas are noted on one runInfo line", {
+  .eb <- data.frame(eta = c("eta.cl", "eta.v"), p.value = c(0.5, 0.01))
+  expect_warning(.etaBarWarn(list(etaBar = .eb)), "^eta mean differs from 0 \\(p<0\\.05\\): eta.v$")
+  .eb$p.value[2] <- 0.2
+  expect_no_warning(.etaBarWarn(list(etaBar = .eb)))
+  expect_no_warning(.etaBarWarn(list(etaBar = NULL)))
+  expect_identical(.etaBarSigEtas(data.frame(eta = "eta.cl", p.value = NA_real_)), character(0))
+})
+
+nmTest({
+  test_that("a fit with a shifted eta notes it in $runInfo", {
+    skip_on_cran()
+    one.cmt <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 2.5
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    .f <- suppressMessages(nlmixr2(
+      one.cmt,
+      nlmixr2data::theo_sd,
+      "focei",
+      foceiControl(print = 0, maxOuterIterations = 0, covMethod = "")
+    ))
+    expect_true(.f$etaBarSignificant)
+    .msg <- grep("^eta mean differs from 0", .f$runInfo, value = TRUE)
+    expect_identical(.msg, .runInfoNameMsg("eta mean differs from 0 (p<0.05): ", .etaBarSigEtas(.f$etaBar)))
+  })
+})

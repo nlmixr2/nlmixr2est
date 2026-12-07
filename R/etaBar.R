@@ -35,18 +35,42 @@
   .ret
 }
 
-#' Is any ETA's mean significantly different from zero?
+#' ETAs whose mean is significantly different from zero
 #'
 #' @param etaBar the result of `.etaBarDf()`
 #' @param alpha the significance level
+#' @return names of the tested ETAs with `p.value < alpha`
+#' @author Matthew L. Fidler
+#' @noRd
+.etaBarSigEtas <- function(etaBar, alpha = 0.05) {
+  if (!is.data.frame(etaBar)) {
+    return(character(0))
+  }
+  etaBar$eta[is.finite(etaBar$p.value) & etaBar$p.value < alpha]
+}
+
+#' Is any ETA's mean significantly different from zero?
+#'
+#' @inheritParams .etaBarSigEtas
 #' @return `TRUE` when any tested ETA has `p.value < alpha`
 #' @author Matthew L. Fidler
 #' @noRd
 .etaBarSignificant <- function(etaBar, alpha = 0.05) {
-  if (!is.data.frame(etaBar)) {
-    return(FALSE)
+  length(.etaBarSigEtas(etaBar, alpha)) > 0L
+}
+
+#' Note in `$runInfo` the ETAs whose mean differs from zero
+#'
+#' @param fit the finalized fit
+#' @return the significant ETA names, invisibly
+#' @author Matthew L. Fidler
+#' @noRd
+.etaBarWarn <- function(fit) {
+  .sig <- .etaBarSigEtas(tryCatch(fit$etaBar, error = function(e) NULL))
+  if (length(.sig) > 0L) {
+    warning(.runInfoNameMsg("eta mean differs from 0 (p<0.05): ", .sig), call. = FALSE)
   }
-  any(is.finite(etaBar$p.value) & etaBar$p.value < alpha)
+  invisible(.sig)
 }
 
 #' @details `$etaBar`'s t-test is approximate: shrunken ETAs pull the mean
