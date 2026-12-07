@@ -1106,15 +1106,18 @@ rxUiGet.nlmSensModel <- function(x, ...) {
   ## "jump" attaches rxode2's analytic event (alag/F/rate/dur) sensitivities to
   ## the thetaGrad model; under "fd" the flagged eventTheta are finite-differenced.
   .eventSens <- rxode2::rxGetControl(x[[1]], "eventSens", "jump")
-  list(
-    thetaGrad = .nlmixr2estRxode2(
-      get(paste0("..", type, "S"), envir = .s),
-      paste0("rx", .role, "Grad"),
-      eventSens = .eventSens,
-      ui = x[[1]]
+  .nlmixr2estWithCompileAsync(
+    list(
+      thetaGrad = .nlmixr2estRxode2(
+        get(paste0("..", type, "S"), envir = .s),
+        paste0("rx", .role, "Grad"),
+        eventSens = .eventSens,
+        ui = x[[1]]
+      ),
+      predOnly = .nlmixr2estRxode2(.s$..pred.nolhs, paste0("rx", .role, "Pred"), ui = x[[1]]),
+      eventTheta = .s$.eventTheta
     ),
-    predOnly = .nlmixr2estRxode2(.s$..pred.nolhs, paste0("rx", .role, "Pred"), ui = x[[1]]),
-    eventTheta = .s$.eventTheta
+    cores = .nlmixr2estCompileCores(x[[1]])
   )
 }
 
