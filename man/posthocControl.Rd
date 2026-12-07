@@ -8,6 +8,7 @@ posthocControl(
   sigdig = 3,
   ...,
   interaction = FALSE,
+  laplace = FALSE,
   maxOuterIterations = NULL,
   muModel = NULL
 )
@@ -32,6 +33,10 @@ default is `FALSE` (FOCE), though you can set it to be `TRUE`
 (FOCEi) as well.  A `foceiControl()` (such as a FOCEi fit's
 `fit$control`) passed to `est="posthoc"` keeps its own
 `interaction`, so it reproduces the fit's objective function.}
+
+\item{laplace}{When `TRUE`, Gaussian endpoints are evaluated by their
+log-density, as `est="laplace"` does.  A `laplaceControl()` (such as a
+Laplace fit's `fit$control`) passed to `est="posthoc"` sets it.}
 
 \item{maxOuterIterations}{ignored, posthoc always sets this to 0.}
 
