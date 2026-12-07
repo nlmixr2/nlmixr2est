@@ -4786,7 +4786,11 @@ rxUiGet.foceiModel <- function(x, ...) {
   .cacheFile <- rxUiGet.foceiModelCache(x, ...)
   if (file.exists(.cacheFile)) {
     .ret <- readRDS(.cacheFile)
-    .ret[] <- lapply(.ret, .foceiModelCacheInflate)
+    # models rebuilt from text compile in the background (rxode2.compile.async)
+    .ret[] <- .nlmixr2estWithCompileAsync(
+      lapply(.ret, .foceiModelCacheInflate),
+      cores = .nlmixr2estCompileCores(x[[1]])
+    )
     # the build's carry-cap warnings, which a cached bundle skips
     for (.w in attr(.ret, "carryCapWarnings")) {
       warning(.w, call. = FALSE)
@@ -4797,13 +4801,18 @@ rxUiGet.foceiModel <- function(x, ...) {
   on.exit(nlmixr2global$carryCapWarnings <- NULL, add = TRUE)
   .ui <- x[[1]]
   .iniDf <- get("iniDf", .ui)
-  .ret <- if (all(is.na(.iniDf$neta1))) {
-    rxUiGet.ebe(x, ...)
-  } else if (rxode2::rxGetControl(.ui, "interaction", 1L)) {
-    rxUiGet.focei(x, ...)
-  } else {
-    rxUiGet.foce(x, ...)
-  }
+  # the pred, inner and sensitivity models compile in the background
+  # (rxode2.compile.async); all are joined before the bundle is cached
+  .ret <- .nlmixr2estWithCompileAsync(
+    if (all(is.na(.iniDf$neta1))) {
+      rxUiGet.ebe(x, ...)
+    } else if (rxode2::rxGetControl(.ui, "interaction", 1L)) {
+      rxUiGet.focei(x, ...)
+    } else {
+      rxUiGet.foce(x, ...)
+    },
+    cores = .nlmixr2estCompileCores(.ui)
+  )
   attr(.ret, "carryCapWarnings") <- nlmixr2global$carryCapWarnings
   .store <- .ret
   .store[] <- lapply(.store, .foceiModelCacheDeflate)
