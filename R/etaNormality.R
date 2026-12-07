@@ -234,7 +234,7 @@
 nmObjGet.shrink <- function(x, ...) {
   .shrinkWithShapiro(x[[1]])
 }
-attr(nmObjGet.shrink, "desc") <- "Shrinkage and ETA distribution statistics (incl. Shapiro-Wilk)"
+attr(nmObjGet.shrink, "desc") <- "Centred shrinkage and ETA statistics (see ?nlmixr2Shrinkage)"
 
 #' @rdname nmObjGet
 #' @export
