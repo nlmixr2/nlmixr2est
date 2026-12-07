@@ -69,18 +69,21 @@ arma::mat decorrelateNpdeEigenMat(arma::mat& varsim, unsigned int& warn) {
   if (!arma::eig_sym(eigval, eigvec, arma::symmatu(varsim), "std")) {
     throw std::runtime_error("eig_sym failed");
   }
-  eigval = sqrt(eigval);
-  arma::mat iEigVec;
-  try{
-    iEigVec = inv(eigvec);
-    warn = NPDE_DECORRELATE_EIGEN;
-  } catch(...) {
-    iEigVec = pinv(eigvec);
-    warn = NPDE_DECORRELATE_EIGEN_PINV;
+  // Symmetric inverse square root V^(-1/2) = Q diag(1/sqrt(d)) Q'; eigenvalues at
+  // rounding level are floored (a regularized inverse) rather than inverted.
+  double dmax = eigval.max();
+  if (!(dmax > 0) || !std::isfinite(dmax)) {
+    throw std::runtime_error("no positive eigenvalue");
   }
-  arma::mat ret =  eigvec * diagmat(eigval) * iEigVec;
-  // Try nearPD from R/rxode2
-  return ret;
+  double lo = dmax * eigval.n_elem * arma::datum::eps;
+  warn = NPDE_DECORRELATE_EIGEN;
+  for (unsigned int i = eigval.n_elem; i--;) {
+    if (eigval[i] <= lo) {
+      eigval[i] = lo;
+      warn = NPDE_DECORRELATE_EIGEN_PINV;
+    }
+  }
+  return eigvec * diagmat(1.0 / sqrt(eigval)) * eigvec.t();
 }
 
 arma::mat varNpdMat(arma::mat& varsim) {
@@ -92,6 +95,8 @@ arma::mat varNpdMat(arma::mat& varsim) {
   return ret;
 }
 
+// Returns W with W' V W = I; calculatePD whitens by W'.  With V = U'U (upper
+// Cholesky) that is W = inv(U); the eigen fallback's W = V^(-1/2) is symmetric.
 arma::mat decorrelateNpdeMat(arma::mat& varsim, unsigned int& warn, unsigned int &id, double &tolChol) {
   arma::mat ch, vYi;
   try {
@@ -110,13 +115,13 @@ arma::mat decorrelateNpdeMat(arma::mat& varsim, unsigned int& warn, unsigned int
     }
   }
   try{
-    vYi = trans(inv(trimatu(ch)));
+    vYi = inv(trimatu(ch));
     if (warn != NPDE_CHOLSE) {
       warn = NPDE_CHOL;
     }
   } catch (...) {
     try {
-      vYi = trans(pinv(trimatu(ch)));
+      vYi = pinv(trimatu(ch));
       if (warn != NPDE_CHOLSE) {
         warn = NPDE_CHOL_PINV;
       } else {
@@ -686,6 +691,23 @@ static void npdeReportWarnings(const arma::Col<int> &warn) {
   if (s != "") {
     Rf_warningcall(R_NilValue, _("npde decorrelation failed (return normalized prediction discrepancies) for %.1f%% id: %s"), r*100, s.c_str());
   }
+}
+
+// The decorrelation matrix W and its warn code for a covariance V; eigen=TRUE
+// skips the Cholesky attempt (used by the tests to reach the fallback)
+extern "C" SEXP _nlmixr2est_npdeDecorrelate(SEXP vIn, SEXP eigenIn) {
+  BEGIN_RCPP
+  arma::mat V = as<arma::mat>(vIn);
+  unsigned int warn = NPDE_NPD, id = 0;
+  double tolChol = 6.055454e-06;
+  arma::mat W;
+  if (as<bool>(eigenIn)) {
+    W = decorrelateNpdeEigenMat(V, warn);
+  } else {
+    W = decorrelateNpdeMat(V, warn, id, tolChol);
+  }
+  return List::create(_["W"] = W, _["warn"] = (int)warn);
+  END_RCPP
 }
 
 // The option `name` of npdeCalc()'s list when it is of R type `type`
