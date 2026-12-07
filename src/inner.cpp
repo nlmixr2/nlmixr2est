@@ -3822,22 +3822,30 @@ double likInner0(double *eta, int id) {
       } else if (op_focei.fo == 1) {
         if (anyCens) stop("FO censoring not supported.");
         if (anyNonNormal) stop("Generalized llik for FO is not supported");
-        mat Ci = a * op_focei.omega * trans(a) + Vid;
-        mat cholCi = cholSE__(Ci, op_focei.cholSEtol);
-        mat CiInv;
-        bool success  = inv(CiInv, trimatu(cholCi));
-        if (!success){
-          CiInv = pinv(trimatu(cholCi));
-        }
-        CiInv = CiInv * CiInv.t();
+        // Only the first k rows are observations; rows for mtime()/evid 9 records
+        // stay zero and would make Ci singular.  No observations adds nothing.
+        const arma::uword nObsFo = (arma::uword)k;
         double lik = 0;
-        // 2*sum(log(diag(chol(Ci))))
-        for (unsigned int j = cholCi.n_rows; j--;){
-          lik += 2*_safe_log(cholCi(j,j));
+        if (nObsFo > 0) {
+          mat aObs = a.head_rows(nObsFo);
+          mat BObs = B.head_rows(nObsFo);
+          mat Ci = aObs * op_focei.omega * trans(aObs) +
+            Vid.submat(0, 0, arma::size(nObsFo, nObsFo));
+          mat cholCi = cholSE__(Ci, op_focei.cholSEtol);
+          mat CiInv;
+          bool success  = inv(CiInv, trimatu(cholCi));
+          if (!success){
+            CiInv = pinv(trimatu(cholCi));
+          }
+          CiInv = CiInv * CiInv.t();
+          // 2*sum(log(diag(chol(Ci))))
+          for (unsigned int j = cholCi.n_rows; j--;){
+            lik += 2*_safe_log(cholCi(j,j));
+          }
+          // + t(.$Ri) %*% solve(Ci) %*% .$Ri
+          mat rest = trans(BObs) * CiInv * BObs;
+          lik += rest(0,0);
         }
-        // + t(.$Ri) %*% solve(Ci) %*% .$Ri
-        mat rest =trans(B) * CiInv * B;
-        lik += rest(0,0);
         // lik = -2*ll.  This REBUILDS llik from the FO matrix form rather than
         // finalizing the per-observation accumulation, so add the contributors'
         // extra LL back explicitly -- otherwise est="fo"/"foi" silently drops it

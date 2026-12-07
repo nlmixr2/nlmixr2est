@@ -708,6 +708,12 @@
 
 ### Estimation
 
+- `est = "fo"` and `est = "foi"` now build the residual covariance from the
+  observed rows only, so an `mtime()` record or the hidden start record
+  rxode2 adds for a subject whose data start after time 0 no longer changes
+  the objective, estimates or covariance.  With no observations at all, FO
+  now gives an objective of 0, as FOCEi does, instead of an error or a wrong
+  value.
 - The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
   covariance builder no longer reuse an eta's sensitivity direction for a
   mu-referenced theta or covariate coefficient that also moves another model
