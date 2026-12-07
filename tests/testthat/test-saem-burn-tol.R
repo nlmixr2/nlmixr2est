@@ -21,6 +21,8 @@ test_that("saemControl(burnRtol=) follows sigdig by default", {
   # a small sigdig is floored at 2 digits
   expect_equal(saemControl(sigdig = 1)$burnRtol, 1e-3)
   expect_equal(saemControl(sigdig = 1.5)$burnRtol, 1e-3)
+  # a large sigdig stays a valid burn-in tolerance
+  expect_gte(saemControl(sigdig = 15)$burnRtol, .Machine$double.eps)
   # the burn-in stays looser than the sigdig-scaled rxControl rtol
   .ctl <- saemControl(sigdig = 5)
   expect_equal(.saemBurnTolFactor(.ctl$burnRtol, .ctl$rxControl), 1e4)

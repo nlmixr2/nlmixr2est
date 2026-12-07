@@ -202,7 +202,7 @@ trustControl <- function(
   # solving.  A user-supplied value wins; sigdig=NULL keeps the historic
   # .Machine-derived fallback.
   if (is.null(fterm)) {
-    fterm <- if (!is.null(sigdig)) 10^(-sigdig - 2) else 1.4901161193847656e-08
+    fterm <- if (!is.null(sigdig)) 10^(-.sigdigTol(sigdig) - 2) else 1.4901161193847656e-08
   }
   if (is.null(mterm)) {
     mterm <- fterm

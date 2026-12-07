@@ -21,3 +21,7 @@ test_that("foceiControl() solves and optimizes a small sigdig as sigdig = 2", {
   # the stored sigdig is what was asked for
   expect_equal(.c1$sigdig, 1)
 })
+
+test_that("trustControl() derives fterm from the floored sigdig", {
+  expect_equal(trustControl(sigdig = 1)$fterm, trustControl(sigdig = 2)$fterm)
+})

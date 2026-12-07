@@ -751,8 +751,8 @@ the absolute tolerance is loosened by the same factor.  The EM phase,
 the covariance and everything after run at the `rxControl()` tolerance.
 `NA` (default) uses `10^(-sigdig - 1)` (`sigdig` floored at 2, so never
 looser than `1e-3`), or `1e-4` when `sigdig` is unset.  Any value is
-raised to at least `10` times the `rxControl()` `rtol`, so the burn-in
-always solves looser than the EM phase; `NULL` keeps the burn-in at the
+raised to at least `10` times the `rxControl()` `rtol` (capped at
+`0.1`), so the burn-in always solves looser than the EM phase; `NULL` keeps the burn-in at the
 full tolerance.}
 
 \item{etaMat}{Etas to start every MCMC chain at: a prior fit (its EBEs), a

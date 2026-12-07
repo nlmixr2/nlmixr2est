@@ -481,8 +481,8 @@
 #'   the covariance and everything after run at the `rxControl()` tolerance.
 #'   `NA` (default) uses `10^(-sigdig - 1)` (`sigdig` floored at 2, so never
 #'   looser than `1e-3`), or `1e-4` when `sigdig` is unset.  Any value is
-#'   raised to at least `10` times the `rxControl()` `rtol`, so the burn-in
-#'   always solves looser than the EM phase; `NULL` keeps the burn-in at the
+#'   raised to at least `10` times the `rxControl()` `rtol` (capped at
+#'   `0.1`), so the burn-in always solves looser than the EM phase; `NULL` keeps the burn-in at the
 #'   full tolerance.
 #'
 #' @param residWarmStart Boolean (default `TRUE`); warm-start the residual-error
@@ -817,7 +817,11 @@ saemControl <- function(
   checkmate::assertNumeric(ebeTol, any.missing = FALSE, len = 1, lower = .Machine$double.eps, finite = TRUE)
   if (length(burnRtol) == 1L && is.na(burnRtol)) {
     # one digit past what the estimates need (1e-4 at the default sigdig = 3)
-    burnRtol <- if (!is.null(sigdig) && !is.na(sigdig)) 10^(-.sigdigTol(sigdig) - 1) else 1e-4
+    burnRtol <- if (!is.null(sigdig) && !is.na(sigdig)) {
+      max(10^(-.sigdigTol(sigdig) - 1), .Machine$double.eps)
+    } else {
+      1e-4
+    }
   }
   checkmate::assertNumber(burnRtol, lower = .Machine$double.eps, upper = 0.1, null.ok = TRUE)
   if (!is.null(burnRtol)) {
