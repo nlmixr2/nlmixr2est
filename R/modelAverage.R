@@ -15,7 +15,11 @@
 #' @param models list of two or more prediction tables (data frames,
 #'   `nlmixr2` fits or `rxSolve()` results), one per model.  Names, when
 #'   present, label the models in the returned weights.
-#' @param weights a numeric vector with one weight per model, or a matrix
+#' @param weights `"aic"` or `"bic"` for Akaike-style weights
+#'   `exp(-0.5 * (IC - min(IC)))` from fits' `AIC()`/`BIC()`, `"obji"` for
+#'   per-subject weights from each fit's individual objective contributions
+#'   (`fit$etaObf$OBJI`, FOCEi-family fits), a numeric vector with one
+#'   weight per model, or a matrix
 #'   with one row per subject and one column per model (rows matched to the
 #'   subject IDs through the row names when present, otherwise in order of
 #'   first appearance).  Weights are normalised to sum to 1 per subject.
@@ -33,6 +37,9 @@ nlmixr2ModelAverage <- function(models, weights) {
     stop("'models' must be a list of two or more prediction tables", call. = FALSE)
   }
   .names <- .modelAverageNames(models)
+  if (is.character(weights)) {
+    weights <- .modelAverageFitWeights(models, weights)
+  }
   .tabs <- lapply(seq_along(models), function(i) {
     .t <- models[[i]]
     if (!is.data.frame(.t)) {
@@ -71,6 +78,60 @@ nlmixr2ModelAverage <- function(models, weights) {
   .blank <- is.na(.names) | .names == ""
   .names[.blank] <- paste0("model", which(.blank))
   make.unique(.names)
+}
+
+#' Model-averaging weights from the fits' objective functions
+#'
+#' @param models list of fits
+#' @param type "aic", "bic" or "obji"
+#' @return unnormalised weight vector, or an ID-by-model matrix for "obji"
+#' @noRd
+#' @author Matthew L. Fidler
+.modelAverageFitWeights <- function(models, type) {
+  type <- match.arg(type, c("aic", "bic", "obji"))
+  .isFit <- vapply(models, inherits, logical(1), "nlmixr2FitCore")
+  if (!all(.isFit)) {
+    stop(
+      sprintf(
+        "weights = \"%s\" needs nlmixr2 fits; model %d is not one",
+        type,
+        which(!.isFit)[1]
+      ),
+      call. = FALSE
+    )
+  }
+  .akaike <- function(ic) exp(-0.5 * (ic - min(ic)))
+  if (type != "obji") {
+    .f <- switch(type, aic = stats::AIC, bic = stats::BIC)
+    return(.akaike(vapply(models, function(m) as.numeric(.f(m)), numeric(1))))
+  }
+  .obji <- lapply(seq_along(models), function(i) {
+    .eo <- models[[i]]$etaObf
+    if (is.null(.eo) || !("OBJI" %in% names(.eo)) || anyNA(.eo$OBJI)) {
+      stop(
+        sprintf(
+          "model %d has no individual objective contributions (OBJI)",
+          i
+        ),
+        call. = FALSE
+      )
+    }
+    stats::setNames(.eo$OBJI, as.character(.eo$ID))
+  })
+  .ids <- names(.obji[[1]])
+  .m <- vapply(
+    seq_along(.obji),
+    function(i) {
+      .v <- .obji[[i]][.ids]
+      if (anyNA(.v) || length(.obji[[i]]) != length(.ids)) {
+        stop(sprintf("model %d does not have the same IDs as model 1", i), call. = FALSE)
+      }
+      .v
+    },
+    numeric(length(.ids))
+  )
+  .m <- matrix(.m, nrow = length(.ids), dimnames = list(.ids, NULL))
+  t(apply(.m, 1, .akaike))
 }
 
 #' Check that prediction tables share the same key rows

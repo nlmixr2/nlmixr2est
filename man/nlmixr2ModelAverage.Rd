@@ -11,7 +11,11 @@ nlmixr2ModelAverage(models, weights)
 `nlmixr2` fits or `rxSolve()` results), one per model.  Names, when
 present, label the models in the returned weights.}
 
-\item{weights}{a numeric vector with one weight per model, or a matrix
+\item{weights}{`"aic"` or `"bic"` for Akaike-style weights
+`exp(-0.5 * (IC - min(IC)))` from fits' `AIC()`/`BIC()`, `"obji"` for
+per-subject weights from each fit's individual objective contributions
+(`fit$etaObf$OBJI`, FOCEi-family fits), a numeric vector with one
+weight per model, or a matrix
 with one row per subject and one column per model (rows matched to the
 subject IDs through the row names when present, otherwise in order of
 first appearance).  Weights are normalised to sum to 1 per subject.}
