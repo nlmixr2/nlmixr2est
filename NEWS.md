@@ -700,6 +700,11 @@
 
 ### Estimation
 
+- `est = "saem"`'s uninformative-eta test no longer flags an eta that enters
+  the prediction linearly (e.g. `v <- tv + eta.v` in a dose-free model); it
+  only looked at the prediction's curvature, so those etas were frozen and
+  Omega collapsed to 0 (#1756).
+
 - The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
   covariance builder no longer reuse an eta's sensitivity direction for a
   mu-referenced theta or covariate coefficient that also moves another model
