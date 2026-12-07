@@ -307,6 +307,11 @@ mu2env$expit <- rxode2::expit
   # .uiFinalizeMu2hook / each method's on.exit.
   .tv <- tryCatch(.nlmixrTimeVaryingCovariates(data, ui, control$rxControl), error = function(e) character(0))
   .nlmixrSetMuRefTimeVarying(ui, .tv)
+  .pow <- .uiApplyMuPow(rxode2::rxUiDecompress(ui), data, control)
+  if (!is.null(.pow)) {
+    ui <- .pow
+    .nlmixrSetMuRefTimeVarying(ui, .tv)
+  }
   if (length(ui$mu2RefCovariateReplaceDataFrame$covariate) > 0L) {
     .uiModifyForCovs(ui, data)
   } else {
@@ -341,7 +346,8 @@ mu2env$expit <- rxode2::expit
 #' @author Matthew L. Fidler
 .uiMu2Restore <- function(ui) {
   .model <- rxode2::as.model(ui)
-  for (.cur in .muRefTrans$cur) {
+  # newest first: a mu2 column sits inside a power-covariate rewrite
+  for (.cur in rev(.muRefTrans$cur)) {
     .model <- .uiModifyForCovsRep(.model, .cur$new, .cur$old)
   }
   .ui2 <- rxode2::rxUiDecompress(ui)
