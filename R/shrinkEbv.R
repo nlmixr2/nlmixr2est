@@ -118,7 +118,8 @@
 #' @param fit fit environment
 #' @param omega the fit's Omega (matrix)
 #' @return subjects x etas matrix, or `NULL` when the fit is not SAEM, has
-#'   temporary etas, or has no `nEm` chains to use
+#'   temporary etas, has no `nEm` chains to use, or is an IOV fit (whose
+#'   chains are of the rewritten model)
 #' @author Matthew L. Fidler
 #' @noRd
 .shrinkEbvSaem <- function(fit, omega) {

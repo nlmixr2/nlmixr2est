@@ -190,8 +190,9 @@
   `100 * mean(phiC[j, j]) / omega[j, j]`, which does not depend on the spread
   of the EBEs.  A SAEM fit takes each subject's conditional variance from its
   own MCMC chains over the last half of the `nEm` iterations (the draws
-  `addCondDist()` reuses).  The rows are `NA` for fits with neither, mixture
-  models and occasion (IOV) etas; the existing rows are unchanged (#1734).
+  `addCondDist()` reuses; not IOV fits).  The rows are `NA` for fits with
+  neither, mixture models and occasion (IOV) etas; the existing rows are
+  unchanged (#1734).
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:
