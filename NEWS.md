@@ -566,6 +566,19 @@
   every solve failed and the fit returned the failed-solve penalty as its
   objective (2400 for the theophylline data).
 
+- The forward-sensitivity `fast = TRUE` gradient of `ll()` endpoints now includes
+  the eta-stationarity term `2 s' dEta/dX` for the theta and omega rows.  The
+  inner `n1qn1` solve stops at `epsilon` (1e-3), so `s` is not exactly zero and
+  the gradient used to carry that tolerance (about 2e-3 on mu-referenced thetas).
+
+- The forward-sensitivity `fast = TRUE` gradient of `ll()` endpoints takes `dH/dX`,
+  the derivative of the inner Hessian, exactly from third-order eta sensitivities of
+  the outer model instead of a central difference of the second-order block.  The
+  difference was visible on covariate coefficients (about 1% on a test model).  A model
+  with an eta in a dosing modifier (`f()`, `alag()`, `rate()`, `dur()`), an `alag()`
+  that depends on a theta, or an initial condition that depends on a parameter keeps
+  the central difference.
+
 - `est = "laplace"` with `fast = TRUE` and Gaussian endpoints now takes the
   exact analytic gradient (the ll() route, built from the closed-form
   log-density) instead of falling back to finite differences; the gradient
