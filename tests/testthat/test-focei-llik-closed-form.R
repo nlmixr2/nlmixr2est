@@ -26,8 +26,9 @@ nmTest({
   })
 
   test_that("a compound argument keeps its grouping in the closed form", {
+    .old <- nlmixr2global$rxLlikExplicit
     nlmixr2global$rxLlikExplicit <- TRUE
-    on.exit(nlmixr2global$rxLlikExplicit <- FALSE)
+    on.exit(nlmixr2global$rxLlikExplicit <- .old)
     .l <- .foceiLlikExplicit(list(quote(rx_pred_ ~ llikNorm(y, f + e, s1 * s2))))[[1]]
     # explicit parentheses: the model lines are rewritten by rxode2 from the syntax tree
     expect_identical(
