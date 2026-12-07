@@ -134,6 +134,9 @@ if (identical(.mode, "run")) {
       utils::read.csv
     )
   )
+  if (is.null(.d)) {
+    stop("no benchmark csv files in ", .outDir, call. = FALSE)
+  }
   # a replicate fitted by two overlapping runs counts once (the last)
   .d <- .d[!duplicated(.d[, c("design", "arm", "rep", "par")], fromLast = TRUE), ]
   .d$truth <- .truth[.d$par]
