@@ -99,7 +99,15 @@ nmTest({
         .m,
         nlmixr2data::theo_sd,
         est = "saem",
-        control = saemControl(print = 0, nBurn = 10, nEm = 10, seed = 42L, calcTables = FALSE, covMethod = "")
+        control = saemControl(
+          print = 0,
+          nBurn = 10,
+          nEm = 10,
+          seed = 42L,
+          calcTables = FALSE,
+          covMethod = "",
+          burnRtol = NULL # the full-tolerance burn-in these values were pinned on (#1608)
+        )
       )
     ))
     expect_equal(.f$objf, 115.035381307278, tolerance = 1e-8)
