@@ -34,6 +34,29 @@
   )
 }
 
+#' Mu-referenced thetas whose closed-form update is invalid
+#'
+#' The closed-form mu updates (the `muModel` regression, the imp/np intercept
+#' mean-shift) move a theta and its eta only through their own mu expression.
+#' A theta used in another model line, or an eta used more than once, moves the
+#' model elsewhere too, so the update is not exact there.
+#' @param ui rxode2 ui object
+#' @return character vector of `muRefDataFrame` thetas to estimate as
+#'   ordinary (non-mu) thetas instead
+#' @noRd
+.muRefSharedMu <- function(ui) {
+  .mr <- ui$muRefDataFrame
+  if (is.null(.mr) || nrow(.mr) == 0L) {
+    return(character(0))
+  }
+  .shared <- .foceiSharedThetas(ui)
+  .etaOcc <- .foceiEtaOccurrence(ui)
+  .th <- as.character(.mr$theta)
+  .et <- as.character(.mr$eta)
+  .badEta <- .et %in% names(.etaOcc) & .etaOcc[.et] != 1L
+  unique(.th[.th %in% .shared | .badEta])
+}
+
 #' Classify theta/eta pairs for the mu-referenced FOCEI family
 #'
 #' Thetas/etas with a mu-ref covariate relationship
@@ -80,6 +103,19 @@
     )
   }
 
+  # a group whose theta, eta or estimated coefficient is used elsewhere cannot be
+  # regressed; a fixed coefficient is only an offset, so sharing it is fine
+  .sharedMu <- .muRefSharedMu(ui)
+  .fixedThetas <- character(0)
+  if (!is.null(.iniDf)) {
+    .fixedThetas <- as.character(.iniDf$name[!is.na(.iniDf$ntheta) & !is.na(.iniDf$fix) & .iniDf$fix])
+  }
+  .sharedCoef <- setdiff(.foceiSharedThetas(ui), .fixedThetas)
+  .covBad <- unique(as.character(.muRefCovDf$theta[
+    .muRefCovDf$theta %in% .sharedMu | .muRefCovDf$covariateParameter %in% .sharedCoef
+  ]))
+  .muRefCovDf <- .muRefCovDf[!(.muRefCovDf$theta %in% .covBad), , drop = FALSE]
+
   .muCovThetas <- unique(as.character(.muRefCovDf$theta))
   .muCovCovariateParams <- unique(as.character(.muRefCovDf$covariateParameter))
 
@@ -123,7 +159,7 @@
   for (.k in seq_len(nrow(.idRows))) {
     .th <- as.character(.idRows$theta[.k])
     .et <- as.character(.idRows$eta[.k])
-    if (.th %in% .muCovThetas || .th %in% .muCovCovariateParams) {
+    if (.th %in% c(.muCovThetas, .muCovCovariateParams, .covBad, .sharedMu)) {
       next
     }
     if (!(.th %in% .allThetas)) {

@@ -95,12 +95,16 @@ void npbSupportMHContrib(const std::vector<int>& z, const std::vector<char>& occ
 // gamma (the fitted assay-error multiplier, 1 if not optimized) is folded into
 // the variance-scale residual thetas named by residScaleIdx (0-based fullTheta
 // indices) so the reported residual reflects the estimate.
+// 0-based etas that keep their support mean at finalization (control npKeepMeanEtaIdx)
+std::vector<int> npKeepMeanEtaIdx(Rcpp::List control);
+
 arma::mat npFinalizeFit(Rcpp::Environment e, arma::mat& support,
                         const arma::vec& weights, arma::mat postEta,
                         double objf, const arma::mat& omModel,
                         double gamma, const std::vector<int>& residScaleIdx,
                         const std::vector<int>& injEtaIdx,
-                        const std::vector<int>& injThetaIdx);
+                        const std::vector<int>& injThetaIdx,
+                        const std::vector<int>& keepMeanEtaIdx = std::vector<int>());
 
 // Residual/regressor theta optimization at the posterior-mean etas given the mixing
 // distribution (support, weights): bounded bobyqa over the fullTheta indices in idx
