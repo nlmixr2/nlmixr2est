@@ -833,6 +833,9 @@
   `mlaplaceControl()`/`ilaplaceControl()`), keeping the Laplace treatment of
   Gaussian endpoints in the new `posthocControl(laplace = TRUE)`, so posthoc
   with a Laplace fit's `fit$control` reproduces its objective (#1747).
+- `est = "posthoc"` now also converts a `stieltjesControl()`, keeping its
+  quadrature settings (`nAGQ`, `agqRule`, `agqGrid`, ...) and dropping the
+  `stage1` method, which does not apply to a posthoc evaluation (#1747).
 - The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
   covariance builder no longer reuse an eta's sensitivity direction for a
   mu-referenced theta or covariate coefficient that also moves another model

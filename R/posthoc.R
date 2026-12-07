@@ -16,6 +16,9 @@
 #' @param laplace When `TRUE`, Gaussian endpoints are evaluated by their
 #'   log-density, as `est="laplace"` does.  A `laplaceControl()` (such as a
 #'   Laplace fit's `fit$control`) passed to `est="posthoc"` sets it.
+#' @details A `stieltjesControl()` passed to `est="posthoc"` keeps its
+#'   quadrature settings; its `stage1` method does not apply to a posthoc
+#'   evaluation and is dropped.
 #' @return posthocControl object
 #' @export
 #' @author Matthew L. Fidler
@@ -52,9 +55,8 @@ nmObjHandleControlObject.posthocControl <- function(control, env) assign("postho
 #'
 #' Posthoc re-evaluates a fit at fixed estimates, so a fit's own control
 #' (`fit$control`) must keep its method settings, `interaction` included.
-#' `stieltjesControl` carries fields `foceiControl()` does not take.
 #' @noRd
-.posthocControlConvertible <- setdiff(.foceiFamilyControlConvertible, "stieltjesControl")
+.posthocControlConvertible <- .foceiFamilyControlConvertible
 
 #' The laplace controls, whose Gaussian-endpoint treatment is chosen by class
 #' @noRd
@@ -70,6 +72,8 @@ nmObjHandleControlObject.posthocControl <- function(control, env) assign("postho
 .posthocControlAs <- function(ctl, target) {
   .l <- unclass(ctl)
   .l$laplace <- inherits(ctl, .laplaceControlClasses)
+  # the first stage of est="stieltjes" does not apply to a posthoc evaluation
+  .l$stage1 <- NULL
   do.call(target, .l)
 }
 
