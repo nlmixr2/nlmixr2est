@@ -276,6 +276,7 @@ struct npagCtl {
   bool residFreeze = true;    // freeze the ODE during resid opt (safe: err params only)
   std::vector<int> muExpandEtaIdx;   // 0-based eta indices of mu-expanded (injected) etas
   std::vector<int> muExpandThetaIdx; // paired 0-based theta (fullTheta) indices
+  std::vector<int> keepMeanEtaIdx;   // 0-based etas whose mean stays in the eta
 };
 
 // Support covariance installed into op_focei, masked by the model's Omega
@@ -576,6 +577,7 @@ void npagOuter(Environment e) {
     IntegerVector mt = control["npMuExpandThetaIdx"];
     ctl.muExpandThetaIdx.assign(mt.begin(), mt.end());
   }
+  ctl.keepMeanEtaIdx = npKeepMeanEtaIdx(control);
   if (control.containsElementNamed("npResidOptLower")) {
     NumericVector rl = control["npResidOptLower"];
     ctl.residOptLower.assign(rl.begin(), rl.end());
@@ -684,7 +686,8 @@ void npagOuter(Environment e) {
   arma::mat finalSupport = r.theta;   // collapsed in-place for mu-expanded etas
   arma::mat Omega = npFinalizeFit(e, finalSupport, r.lambda, postEta, r.objf, omModel,
                                   r.gamma, residScaleIdx,
-                                  ctl.muExpandEtaIdx, ctl.muExpandThetaIdx);
+                                  ctl.muExpandEtaIdx, ctl.muExpandThetaIdx,
+                                  ctl.keepMeanEtaIdx);
   impIterPrintGet(e);          // closing rule + stash e$parHistData
   e["npagDF"] = npagDF;        // global-optimality certificate
   // nonparametric outputs (support-point distribution + trace)
@@ -699,6 +702,24 @@ void npagOuter(Environment e) {
   e["npagLogLik"] = r.objf;
 }
 
+std::vector<int> npKeepMeanEtaIdx(List control) {
+  std::vector<int> ret;
+  if (control.containsElementNamed("npKeepMeanEtaIdx")) {
+    IntegerVector km = control["npKeepMeanEtaIdx"];
+    ret.assign(km.begin(), km.end());
+  }
+  return ret;
+}
+
+// An eta whose theta cannot absorb its mean (the theta also moves another line)
+// keeps its location: Omega is taken about zero and the etas are not recentered.
+static void npKeepMean(arma::rowvec& meanEta, const std::vector<int>& keepMeanEtaIdx) {
+  for (size_t x = 0; x < keepMeanEtaIdx.size(); ++x) {
+    int j = keepMeanEtaIdx[x];
+    if (j >= 0 && j < (int)meanEta.n_elem) meanEta[j] = 0.0;
+  }
+}
+
 // Shared finalization (see np.h): summarize the discrete mixing distribution into
 // the population theta shift + Omega, push into the FOCEi state, build the fit
 // env, and set the nonparametric objective.  Returns the full support covariance.
@@ -707,7 +728,8 @@ arma::mat npFinalizeFit(Environment e, arma::mat& support,
                         double objf, const arma::mat& omModel,
                         double gamma, const std::vector<int>& residScaleIdx,
                         const std::vector<int>& injEtaIdx,
-                        const std::vector<int>& injThetaIdx) {
+                        const std::vector<int>& injThetaIdx,
+                        const std::vector<int>& keepMeanEtaIdx) {
   int nsub = impNsub();
   int neta = impNeta();
   arma::rowvec meanEta = weights.t() * support;               // 1 x neta
@@ -724,6 +746,7 @@ arma::mat npFinalizeFit(Environment e, arma::mat& support,
     postEta.col(j).zeros();
     meanEta[j] = 0.0;
   }
+  npKeepMean(meanEta, keepMeanEtaIdx); // after the injected fold used its own mean
   arma::mat Omega(neta, neta, arma::fill::zeros);
   for (int k = 0; k < (int)support.n_rows; ++k) {
     arma::rowvec d = support.row(k) - meanEta;
