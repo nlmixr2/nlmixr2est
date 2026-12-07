@@ -752,6 +752,11 @@
   the objective, estimates or covariance.  With no observations at all, FO
   now gives an objective of 0, as FOCEi does, instead of an error or a wrong
   value.
+- A FOCE or FOCE+ fit (`interaction = 0`) from `est = "posthoc"`, `"ifoce"`,
+  `"mfoce"`, `"ifocep"` or `"mfocep"` no longer reports, as its `$objf`, a FOCEi
+  objective that the table step added and evaluated at the FOCE ETAs.  It now
+  reports its own FOCE objective, which matches a zero-iteration `est = "foce"`
+  (#1746).  Use `setOfv(fit, "focei")` to add the FOCEi objective.
 - The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
   covariance builder no longer reuse an eta's sensitivity direction for a
   mu-referenced theta or covariate coefficient that also moves another model
