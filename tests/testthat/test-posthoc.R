@@ -84,8 +84,8 @@ test_that("posthoc keeps a focei-family control instead of resetting it (#1729)"
   expect_identical(.ctl$muModel, "none")
   .ctl <- suppressMessages(getValidNlmixrControl(agqControl(nAGQ = 3), "posthoc"))
   expect_equal(.ctl$nAGQ, 3)
-  .ctl <- suppressMessages(getValidNlmixrControl(laplaceControl(), "posthoc"))
-  expect_equal(.ctl$nAGQ, laplaceControl()$nAGQ)
+  # laplace is selected by the control's class, which posthoc would lose
+  expect_message(getValidNlmixrControl(laplaceControl(), "posthoc"), "invalid control")
   # unrelated controls still fall back to the default
   expect_message(.ctl <- getValidNlmixrControl(saemControl(), "posthoc"), "invalid control")
   expect_equal(.ctl$interaction, 0L)
