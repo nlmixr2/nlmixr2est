@@ -1,3 +1,17 @@
+#' Number of etas the fit's quadrature integrates over
+#'
+#' An IOV fit integrates over its per-occasion etas, which the `etaMat` holds.
+#' @param fit nlmixr2 fit
+#' @return integer, or `NULL` when unknown
+#' @noRd
+.agqCheckNeta <- function(fit) {
+  .m <- .fitEtaMat(fit)
+  if (!is.null(.m)) {
+    return(ncol(.m))
+  }
+  tryCatch(ncol(.omegaMatrix(fit$omega)), error = function(e) NULL)
+}
+
 #' Why an AGQ fit cannot be checked at `nAGQ + 2`
 #'
 #' @param control the fit's `foceiControl()`
@@ -104,10 +118,15 @@
     return(invisible(NULL))
   }
   .env <- if (is.environment(fit)) fit else fit$env
-  if (!identical(.env$est, "agq") || !isTRUE(.ctl$nAGQ >= 1L)) {
+  # a zero-iteration re-entry (covariance recompute, posthoc) is not checked
+  if (
+    !identical(.env$est, "agq") ||
+      !isTRUE(.ctl$nAGQ >= 1L) ||
+      identical(as.integer(.ctl$maxOuterIterations), 0L)
+  ) {
     return(invisible(NULL))
   }
-  .neta <- tryCatch(ncol(fit$omega), error = function(e) NULL)
+  .neta <- .agqCheckNeta(fit)
   if (!isTRUE(.neta >= 1L)) {
     return(invisible(NULL))
   }

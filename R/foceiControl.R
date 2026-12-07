@@ -1405,7 +1405,7 @@
 #'   than `agqCheckTol`.  The result is kept as `fit$agqCheck` and the
 #'   per-subject contributions as `fit$agqCheckInd`.  Skipped (with a note)
 #'   for `agqRule="stieltjes"` and when the finer grid has more than 1e4
-#'   nodes.
+#'   nodes, and skipped for fits with `maxOuterIterations = 0`.
 #'
 #' @param agqCheckTol The objective change that `agqCheck` reports.
 #'

@@ -1517,7 +1517,7 @@ per eta, without re-optimizing, and `$runInfo` notes a change larger
 than `agqCheckTol`.  The result is kept as `fit$agqCheck` and the
 per-subject contributions as `fit$agqCheckInd`.  Skipped (with a note)
 for `agqRule="stieltjes"` and when the finer grid has more than 1e4
-nodes.}
+nodes, and skipped for fits with `maxOuterIterations = 0`.}
 
 \item{agqCheckTol}{The objective change that `agqCheck` reports.}
 
