@@ -11,7 +11,6 @@ extern "C" SEXP _nlmixr2est_uninformativeEta(SEXP rhoS) {
   int nid = as<int>(rho["nid"]);
   int neta = as<int>(rho["neta"]);
   double tol = as<double>(rho["tol"]);
-  IntegerVector simId = as<IntegerVector>(rho["simId"]);
   IntegerVector id = as<IntegerVector>(rho["id"]);
   IntegerVector pm = as<IntegerVector>(rho["pm"]);
   IntegerVector w = as<IntegerVector>(rho["w"]);
@@ -26,15 +25,22 @@ extern "C" SEXP _nlmixr2est_uninformativeEta(SEXP rhoS) {
   } else {
     std::vector<int> cnt((size_t)nid * neta * 3, 0);
     for (int i = 0; i < n; ++i) {
+      if (pm[i] < -1 || pm[i] > 1) continue;
       obs[i] = ++cnt[((size_t)(id[i] - 1) * neta + (w[i] - 1)) * 3 + (pm[i] + 1)];
     }
   }
-  int nobs = 0;
-  for (int i = 0; i < n; ++i) if (obs[i] > nobs) nobs = obs[i];
-  // prediction per (subject, eta, observation, level) and how often each was filled
-  size_t ncell = (size_t)nid * neta * nobs * 3;
-  std::vector<double> pred(ncell, 0.0);
-  std::vector<int> seen(ncell, 0);
+  // compact layout: each (subject, eta) cell gets as many observation slots as its
+  // own largest observation number, so memory follows the row count
+  size_t ncell = (size_t)nid * neta;
+  std::vector<size_t> nobs(ncell, 0), off(ncell + 1, 0);
+  for (int i = 0; i < n; ++i) {
+    size_t c = (size_t)(id[i] - 1) * neta + (w[i] - 1);
+    if (obs[i] > 0 && (size_t)obs[i] > nobs[c]) nobs[c] = (size_t)obs[i];
+  }
+  for (size_t c = 0; c < ncell; ++c) off[c + 1] = off[c] + 3 * nobs[c];
+  // prediction per (cell, observation, level) and how often each was filled
+  std::vector<double> pred(off[ncell], 0.0);
+  std::vector<int> seen(off[ncell], 0);
   // size of the predictions `ret` is built from, to tell "the eta does not move the
   // prediction" apart from "there is no prediction to move".  Largest, not a sum: a sum
   // grows with the observation count, so the same underflowing subject would change
@@ -50,7 +56,7 @@ extern "C" SEXP _nlmixr2est_uninformativeEta(SEXP rhoS) {
     double curAbs = std::abs(val[i]);
     if (curAbs > scale(curid, cureta)) scale(curid, cureta) = curAbs;
     if (curpm < -1 || curpm > 1 || obs[i] < 1) continue;
-    size_t k = (((size_t)curid * neta + cureta) * nobs + (obs[i] - 1)) * 3 + (curpm + 1);
+    size_t k = off[(size_t)curid * neta + cureta] + (size_t)(obs[i] - 1) * 3 + (curpm + 1);
     pred[k] = val[i];
     seen[k]++;
   }
@@ -59,8 +65,8 @@ extern "C" SEXP _nlmixr2est_uninformativeEta(SEXP rhoS) {
       // per observation, so opposite-signed effects cannot cancel across observations;
       // an observation missing a level (or seen twice) is not evidence either way
       double ret = 0.0;
-      for (int o = 0; o < nobs; ++o) {
-        size_t k = (((size_t)i * neta + j) * nobs + o) * 3;
+      size_t c = (size_t)i * neta + j;
+      for (size_t k = off[c]; k < off[c + 1]; k += 3) {
         int ns = seen[k] + seen[k + 1] + seen[k + 2];
         if (ns == 0) continue;
         if (seen[k] != 1 || seen[k + 1] != 1 || seen[k + 2] != 1) {
