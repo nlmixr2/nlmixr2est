@@ -687,11 +687,12 @@
 
 ### Estimation
 
-- `est = "posthoc"` now converts a `foceiControl()`, `foceControl()`,
-  `focepControl()`, `laplaceControl()` or `agqControl()` (such as a fit's own
-  `fit$control`) keeping its settings, instead of replacing it by
+- `est = "posthoc"` now converts a FOCEi-family control (`foceiControl()`,
+  `foceControl()`, `laplaceControl()`, `mfoceiControl()`, ..., such as a fit's
+  own `fit$control`) keeping its settings, instead of replacing it by
   `posthocControl()` defaults.  Re-evaluating a FOCEi fit this way now gives
-  the FOCEi objective rather than FOCE (#1729).
+  the FOCEi objective rather than FOCE.  Posthoc always turns the
+  mu-referenced regression (`muModel`) off so the thetas stay fixed (#1729).
 
 - The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
   covariance builder no longer reuse an eta's sensitivity direction for a
