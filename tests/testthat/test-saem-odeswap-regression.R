@@ -26,7 +26,8 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .ctl <- saemControl(nBurn = 10, nEm = 10, print = 0, seed = 42)
+    # burnRtol = NULL keeps the pre-#1608 full-tolerance burn-in these values were pinned on
+    .ctl <- saemControl(nBurn = 10, nEm = 10, print = 0, seed = 42, burnRtol = NULL)
     f <- suppressWarnings(suppressMessages(
       .nlmixr(mod, nlmixr2data::theo_sd, est = "saem", control = .ctl)
     ))
