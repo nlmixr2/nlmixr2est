@@ -117,6 +117,8 @@ BinaryFiles$
 ^data-raw$
 ^codecov\.yml$
 ^\.github$
+# CI's ccache directory lives in the workspace (the package root)
+^\.ccache$
 ^README\.Rmd$
 ^cran-comments\.md$
 ^CRAN-SUBMISSION$
