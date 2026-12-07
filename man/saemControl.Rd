@@ -98,7 +98,7 @@ saemControl(
   ebe = c("mode", "saem"),
   ebeMaxEval = 200L,
   ebeTol = NULL,
-  burnRtol = 1e-04,
+  burnRtol = NA,
   etaMat = NULL,
   ...,
   corWarn = 0.95,
@@ -749,8 +749,11 @@ can resolve a minimum to.}
 \item{burnRtol}{Relative ODE tolerance of the burn-in (`nBurn`) solves;
 the absolute tolerance is loosened by the same factor.  The EM phase,
 the covariance and everything after run at the `rxControl()` tolerance.
-`NULL` or a value at or below the `rxControl()` `rtol` keeps the burn-in
-at the full tolerance.}
+`NA` (default) uses `10^(-sigdig - 1)` (`sigdig` floored at 2, so never
+looser than `1e-3`), or `1e-4` when `sigdig` is unset.  Any value is
+raised to at least `10` times the `rxControl()` `rtol`, so the burn-in
+always solves looser than the EM phase; `NULL` keeps the burn-in at the
+full tolerance.}
 
 \item{etaMat}{Etas to start every MCMC chain at: a prior fit (its EBEs), a
 data frame with an `ID` column, or a matrix with one row per subject in ID

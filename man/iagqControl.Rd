@@ -25,7 +25,8 @@ this is the solve a \code{10^-sigdig} optimizer needs.  The sensitivity
 (\code{atolSens}/\code{rtolSens}) tolerances match the main solve; the
 steady-state (\code{ssAtol}/\code{ssRtol}) tolerances run one order looser.
 At the default \code{sigdig = 3} this is \code{atol = 1e-8},
-\code{rtol = 1e-6}.}
+\code{rtol = 1e-6}.  Every derived tolerance floors \code{sigdig} at 2, so
+a smaller value is solved and optimized as \code{sigdig = 2}.}
 
 \item{nAGQ}{Number of Gauss-Hermite adaptive quadrature points. `0`
 disables AGQ; `1` is equivalent to Laplace. Cost grows quickly with
