@@ -95,10 +95,12 @@ n1qn1Control <- function(
   sigdigTable = NULL,
   boundedTransform = TRUE,
   thetaBoundWarn = 1e-4,
+  zeroGradWarn = TRUE,
   ...,
   condWarn = 1000
 ) {
   .thetaBoundWarnCheck(thetaBoundWarn)
+  checkmate::assertFlag(zeroGradWarn)
   # n1qn1 stopping tolerance from sigdig (FOCEi mechanism, matches foceiControl
   # epsilon); a user-supplied value wins, sigdig=NULL keeps the historic default
   if (is.null(epsilon)) {
@@ -197,6 +199,7 @@ n1qn1Control <- function(
     rxControl = rxControl,
     returnN1qn1 = returnN1qn1,
     thetaBoundWarn = as.double(thetaBoundWarn),
+    zeroGradWarn = zeroGradWarn,
     gradTo = gradTo,
 
     stickyRecalcN = as.integer(stickyRecalcN),
