@@ -6645,6 +6645,20 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   .ret0
 }
+#' Whether a saved agqCenter="start" grid has the layout the solver reads
+#' @param grid the saved grid
+#' @param neta number of etas
+#' @param nsub number of subjects
+#' @return `TRUE` or `FALSE`
+#' @noRd
+.agqStartGridShape <- function(grid, neta, nsub) {
+  .dimIs <- function(x, d) is.numeric(x) && identical(as.integer(dim(x)), as.integer(d))
+  .dimIs(grid$center, c(neta, nsub)) &&
+    .dimIs(grid$scale, c(neta, neta, nsub)) &&
+    is.numeric(grid$logDet) &&
+    length(grid$logDet) == nsub
+}
+
 #' The saved agqCenter="start" grid a fit reuses, if it matches the data
 #'
 #' @param grid `agqStartGrid` of the control: `center`, `scale`, `logDet`
@@ -6661,7 +6675,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (
     !identical(as.character(grid$id), as.character(idLvl)) ||
       !identical(as.character(grid$eta), as.character(eta)) ||
-      !identical(dim(grid$center), c(length(eta), length(idLvl)))
+      !.agqStartGridShape(grid, length(eta), length(idLvl))
   ) {
     warning("saved quadrature grid does not match the data; placed anew", call. = FALSE)
     return(NULL)
