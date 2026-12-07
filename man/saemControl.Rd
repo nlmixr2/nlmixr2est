@@ -98,6 +98,7 @@ saemControl(
   ebe = c("mode", "saem"),
   ebeMaxEval = 200L,
   ebeTol = NULL,
+  burnRtol = 1e-04,
   etaMat = NULL,
   ...,
   corWarn = 0.95,
@@ -744,6 +745,12 @@ conditional-mode search (default 200).}
 search, in standard-deviation units of each eta.  `NULL` (default) uses
 `sqrt(rtol)` of the SAEM ODE solve (`rxControl`), the precision that solve
 can resolve a minimum to.}
+
+\item{burnRtol}{Relative ODE tolerance of the burn-in (`nBurn`) solves;
+the absolute tolerance is loosened by the same factor.  The EM phase,
+the covariance and everything after run at the `rxControl()` tolerance.
+`NULL` or a value at or below the `rxControl()` `rtol` keeps the burn-in
+at the full tolerance.}
 
 \item{etaMat}{Etas to start every MCMC chain at: a prior fit (its EBEs), a
 data frame with an `ID` column, or a matrix with one row per subject in ID
