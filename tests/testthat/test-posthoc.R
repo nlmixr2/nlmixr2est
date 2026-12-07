@@ -190,5 +190,15 @@ nmTest({
     expect_equal(ph$objf, fit$objf, tolerance = 1e-3)
     phFoce <- suppressMessages(.nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = list(print = 0)))
     expect_gt(abs(phFoce$objf - fit$objf), 1)
+    # an agq fit's own control keeps its quadrature settings, so posthoc matches
+    .fit <- .nlmixr(
+      one.cmt,
+      nlmixr2data::theo_sd,
+      "agq",
+      control = list(print = 0, covMethod = "", maxOuterIterations = 5L)
+    )
+    .ph <- suppressMessages(.nlmixr(.fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = .fit$control))
+    expect_equal(.ph$control$nAGQ, .fit$control$nAGQ)
+    expect_equal(.ph$objf, .fit$objf, tolerance = 1e-3)
   })
 })
