@@ -11,12 +11,17 @@ error, 120 subjects, 20 simulated data sets per design, default schedule
 Arms: `nmc = 3` (default), `nmc = 1`, and `nmc = 3, nmcEm = 1` (3 chains in
 the burn-in, 1 in the EM phase).
 
-## Time (median seconds per fit)
+## Time
 
-| design | nmc=3 | nmc=1 | nmc=3, nmcEm=1 |
-|--------|------:|------:|---------------:|
-| rich   | 108.6 |  38.9 |           65.8 |
-| sparse |  69.9 |  27.7 |           43.3 |
+Median seconds per fit, and in parentheses the median ratio to the
+`nmc = 3` fit of the same data set.  The machine load changed as the
+concurrent runs finished, which moved the absolute times by up to 30 %;
+the paired ratios do not depend on it.
+
+| design | nmc=3       | nmc=1       | nmc=3, nmcEm=1 |
+|--------|-------------|-------------|----------------|
+| rich   | 108.6 (1)   | 38.9 (0.36) | 65.8 (0.59)    |
+| sparse | 69.9 (1)    | 27.7 (0.40) | 43.3 (0.64)    |
 
 ## Relative bias, % (Monte-Carlo SE in parentheses)
 
@@ -48,7 +53,7 @@ are in `report.txt`, and the per-fit estimates are in the csv files.
 
 ## Findings
 
-- `nmcEm = 1` cut the time of a default `nmc = 3` fit by about 40 %.  The
+- `nmcEm = 1` cut the time of a default `nmc = 3` fit by 36-41 %.  The
   burn-in still runs 3 chains, so it costs more than `nmc = 1`.
 - On sparse data one chain throughout (`nmc = 1`) had the largest RMSE for
   every variance (`eta.*`, `prop.sd`).  Keeping 3 chains for the burn-in

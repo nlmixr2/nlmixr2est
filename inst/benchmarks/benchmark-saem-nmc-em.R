@@ -155,9 +155,15 @@ if (identical(.mode, "run")) {
   .acc <- do.call(data.frame, .acc)
   names(.acc) <- c("design", "arm", "par", "biasPct", "rmsePct", "mcsePct")
   .time <- unique(.d[, c("design", "arm", "rep", "time")])
-  .time <- stats::aggregate(time ~ design + arm, .time, function(x) c(median = stats::median(x), n = length(x)))
-  .time <- do.call(data.frame, .time)
-  names(.time) <- c("design", "arm", "medianTime", "n")
+  # concurrent runs change the machine load, so compare arms within a replicate:
+  # each fit's time over the first arm's time on the same data set
+  .ref <- .time[.time$arm == names(.arms)[1], c("design", "rep", "time")]
+  names(.ref)[3] <- "refTime"
+  .time <- merge(.time, .ref)
+  .time$ratio <- .time$time / .time$refTime
+  .time <- stats::aggregate(cbind(time, ratio) ~ design + arm, .time, stats::median)
+  .time$n <- as.vector(table(.d$design, .d$arm)[cbind(.time$design, .time$arm)]) / length(.truth)
+  names(.time) <- c("design", "arm", "medianTime", paste0("medianRatioTo.", names(.arms)[1]), "n")
   print(.time, digits = 3, row.names = FALSE)
   .wide <- stats::reshape(
     .acc[, c("design", "arm", "par", "biasPct")],
