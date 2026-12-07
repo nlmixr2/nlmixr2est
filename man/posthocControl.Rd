@@ -41,7 +41,8 @@ Laplace fit's `fit$control`) passed to `est="posthoc"` sets it.}
 
 \item{agqStartGrid}{The quadrature grid a Stieltjes fit's `fit$control`
 carries, reused with `agqCenter = "start"` so posthoc reproduces the
-fit's objective; `NULL` places the grid at the estimates.}
+fit's objective; `NULL` places the grid at the estimates.  It is
+not deparsed.}
 
 \item{maxOuterIterations}{ignored, posthoc always sets this to 0.}
 

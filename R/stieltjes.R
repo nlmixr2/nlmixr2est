@@ -209,14 +209,16 @@ rxUiDeparse.stieltjesControl <- function(object, var) {
 #' `est="posthoc"` with the fit's `fit$control` then evaluates the objective
 #' on the grid the fit used, not one placed at the final estimates.
 #' @param env the fit's environment
+#' @param eta eta names of the fitted model, in order
 #' @return nothing; `env$stieltjesControl` is updated
 #' @noRd
-.stieltjesSaveGrid <- function(env) {
+.stieltjesSaveGrid <- function(env, eta) {
   .grid <- env$aqStartGrid
   if (is.null(.grid) || is.null(env$stieltjesControl)) {
     return(invisible(NULL))
   }
   .grid$id <- env$idLvl
+  .grid$eta <- eta
   .ctl <- env$stieltjesControl
   .ctl$agqStartGrid <- .grid
   env$stieltjesControl <- .ctl
@@ -257,7 +259,7 @@ nlmixr2Est.stieltjes <- function(env, ...) {
   .ui <- env$ui
   .ret <- .foceiFamilyReturn(env, .ui, ..., est = "stieltjes")
   if (inherits(.ret, "nlmixr2FitCore")) {
-    .stieltjesSaveGrid(.ret$env)
+    .stieltjesSaveGrid(.ret$env, .ui$eta)
     assign(
       "stieltjesStage1",
       list(

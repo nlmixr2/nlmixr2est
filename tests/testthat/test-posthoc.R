@@ -291,6 +291,7 @@ nmTest({
     .grid <- fit$control$agqStartGrid
     expect_identical(.grid$id, as.character(unique(nlmixr2data::theo_sd$ID)))
     expect_equal(dim(.grid$center), c(3L, 12L))
+    expect_identical(.grid$eta, c("eta.ka", "eta.cl", "eta.v"))
     expect_equal(ph$objf, fit$objf, tolerance = 1e-6)
     # without it the grid is placed at the evaluated estimates, as "mode" places it
     .noGrid <- fit$control
@@ -304,6 +305,13 @@ nmTest({
     .d <- nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID != 1, ]
     phSub <- suppressMessages(.nlmixr(fit$finalUiEnv, .d, "posthoc", control = fit$control))
     expect_true(any(grepl("saved quadrature grid does not match", phSub$runInfo, fixed = TRUE)))
+    # nor one whose etas are in another order
+    expect_warning(
+      expect_null(.agqStartGridFor(.grid, 1L, .grid$id, rev(.grid$eta))),
+      "does not match"
+    )
+    expect_identical(.agqStartGridFor(.grid, 1L, .grid$id, .grid$eta), .grid)
+    expect_null(.agqStartGridFor(.grid, 0L, .grid$id, .grid$eta))
     # only posthoc reuses the grid: a refit and setCov() place their own
     expect_null(suppressMessages(getValidNlmixrControl(fit$control, "stieltjes"))$agqStartGrid)
     expect_null(fit$foceiControl$agqStartGrid)
