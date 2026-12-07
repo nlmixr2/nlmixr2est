@@ -58,3 +58,63 @@ nmTest({
     expect_false(all(f2$eta.v2 == 0.0))
   })
 })
+
+nmTest({
+  test_that("posthoc FOCE/FOCE+ report their own objective, not FOCEi (#1746)", {
+    skip_on_cran()
+    one.cmt <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.3
+        prop.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .q <- function(ui, est, ctl) {
+      suppressMessages(suppressWarnings(.nlmixr(ui, nlmixr2data::theo_sd, est, control = ctl)))
+    }
+    .zero <- list(print = 0, maxOuterIterations = 0L, covMethod = "", calcTables = FALSE)
+    fit <- .q(one.cmt, "foce", list(print = 0, maxOuterIterations = 5L, covMethod = "", calcTables = FALSE))
+    ui <- fit$finalUiEnv
+
+    # the table step used to add a FOCEi row and report it
+    ph <- .q(ui, "posthoc", list(print = 0))
+    expect_identical(rownames(ph$objDf)[1], "FOCE")
+    expect_identical(ph$ofvType, "foce")
+    foce0 <- .q(ui, "foce", .zero)
+    expect_equal(ph$objf, foce0$objf, tolerance = 1e-4)
+
+    # the mu-referenced FOCE variants take the same table path (their mu
+    # regression moves the thetas, so only the row is compared)
+    ifoce0 <- .q(ui, "ifoce", c(.zero[-4], list(calcTables = TRUE)))
+    expect_identical(rownames(ifoce0$objDf)[1], "FOCE")
+    expect_identical(ifoce0$ofvType, "foce")
+
+    # FOCE+
+    php <- .q(ui, "posthoc", list(print = 0, foce = "foce+"))
+    focep0 <- .q(ui, "focep", .zero)
+    expect_identical(rownames(php$objDf)[1], "FOCE")
+    expect_equal(php$objf, focep0$objf, tolerance = 1e-4)
+
+    # FOCEi is unchanged
+    phi <- .q(ui, "posthoc", list(print = 0, interaction = TRUE))
+    focei0 <- .q(ui, "focei", .zero)
+    expect_identical(rownames(phi$objDf)[1], "FOCEi")
+    expect_equal(phi$objf, focei0$objf, tolerance = 1e-4)
+
+    # fo reports its FOCE posthoc row; its FO objective is a separate row
+    fo0 <- .q(ui, "fo", .zero)
+    expect_equal(fo0$objDf["FOCE", "OBJF"], foce0$objf, tolerance = 1e-4)
+    expect_gt(abs(fo0$objDf["FO", "OBJF"] - foce0$objf), 1)
+  })
+})

@@ -7401,10 +7401,17 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     assign("ui", rxode2::rxUiCompress(.env$ui), envir = .env)
   })
   .nAGQ <- tryCatch(.ret$foceiControl$nAGQ, error = function(e) 0L)
-  if (any(names(.ret) == "CWRES") && regexpr("^fo", est) == -1 && !isTRUE(.nAGQ > 0)) {
+  .interaction <- tryCatch(.ret$foceiControl$interaction, error = function(e) 1L)
+  if (
+    any(names(.ret) == "CWRES") &&
+      regexpr("^fo", est) == -1 &&
+      !isTRUE(.nAGQ > 0) &&
+      !identical(as.integer(.interaction), 0L)
+  ) {
     # focei is available; add objective function.  Quadrature fits (laplace/agq,
-    # nAGQ > 0) keep their own objective row active; use setOfv(fit, "focei") to
-    # add the focei objective explicitly.
+    # nAGQ > 0) and FOCE fits (interaction = 0: posthoc, ifoce, mfoce, ...) keep
+    # their own objective row active; use setOfv(fit, "focei") to add the focei
+    # objective explicitly.
     .setOfvFo(.ret, "focei")
   }
   .postFinalObjectHooksRun(.ret)
