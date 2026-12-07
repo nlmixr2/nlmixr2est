@@ -9,7 +9,7 @@
 ## Usage (from any directory):
 ##   Rscript benchmark-saem-nmc.R jobs                 # write the job list
 ##   Rscript benchmark-saem-nmc.R run                  # one worker; start several
-##   Rscript benchmark-saem-nmc.R summary               # score -> results/
+##   Rscript benchmark-saem-nmc.R report [dir]          # tables -> dir
 ##
 ## Environment:
 ##   NMC_BENCH_ROOT   nlme-benchmark checkout (data/, models/)
@@ -259,28 +259,98 @@ runWorker <- function() {
   }
 }
 
-## Wald coverage, relative bias (log-scale bias for log thetas) and RMSE.
-summarizeParts <- function() {
+.arm <- function(design, dosing) {
+  ifelse(design == "sparse", "sparse", ifelse(grepl("-mm$", design), paste0("mm-", dosing), paste0("linear-", dosing)))
+}
+
+## Fit parts joined with their job; only replicates where every nmc of the
+## cell succeeded, so the nmc comparison is paired.
+readParts <- function() {
   parts <- lapply(list.files(file.path(outDir, "parts"), "[.]rds$", full.names = TRUE), readRDS)
   run <- do.call(rbind, lapply(parts, `[[`, "run"))
+  run$nJob <- as.integer(sub(".*_n([0-9]+)_r.*", "\\1", run$id))
+  run$cell <- paste(run$design, run$dosing, run$nJob, run$rep)
+  nOk <- tapply(run$ok, run$cell, sum)
+  run$paired <- nOk[run$cell] == length(nmcs)
   par <- do.call(rbind, lapply(parts, `[[`, "par"))
-  par <- merge(par, run[, c("id", "design", "dosing", "n", "rep", "nmc")], by = "id")
+  par <- merge(par, run[run$paired, c("id", "design", "dosing", "nJob", "rep", "nmc")], by = "id")
+  ## thetas are log-scale, so their error is already relative
   par$err <- ifelse(par$type == "theta", par$estimate - par$truth, par$estimate / par$truth - 1)
   par$cover <- ifelse(is.na(par$se), NA, abs(par$estimate - par$truth) <= stats::qnorm(0.975) * par$se)
-  key <- c("design", "dosing", "n", "nmc", "param", "type")
+  par$arm <- .arm(par$design, par$dosing)
+  run$arm <- .arm(run$design, run$dosing)
+  list(run = run, par = par)
+}
+
+## Per parameter: bias, RMSE and Wald coverage for each (design, N, nmc).
+cellTable <- function(par) {
   agg <- stats::aggregate(
-    cbind(bias = par$err, rmse = par$err^2, coverage = par$cover) ~
-      design + dosing + n + nmc + param + type,
+    cbind(bias = err, mse = err^2, coverage = cover) ~ arm + design + dosing + nJob + nmc + param + type,
     data = par,
     FUN = mean,
     na.action = stats::na.pass
   )
-  agg$rmse <- sqrt(agg$rmse)
-  agg <- agg[do.call(order, agg[key]), ]
-  tm <- stats::aggregate(cbind(elapsed, ok) ~ design + dosing + n + nmc, data = run, FUN = function(x) {
-    c(median = stats::median(x), mean = mean(x))
-  })
-  list(run = run, par = par, agg = agg, time = tm)
+  agg$rmse <- sqrt(agg$mse)
+  agg$mse <- NULL
+  agg$reps <- stats::aggregate(err ~ arm + design + dosing + nJob + nmc + param + type, data = par, FUN = length)$err
+  agg[order(agg$arm, agg$design, agg$param, agg$nJob, agg$nmc), ]
+}
+
+## Headline: per (arm, N, nmc, parameter type), averaged over designs and
+## parameters, with each cell's RMSE relative to nmc = 3 on the same replicates.
+headline <- function(cells, run) {
+  ref <- cells[cells$nmc == 3, c("design", "dosing", "nJob", "param", "rmse")]
+  names(ref)[5] <- "rmse3"
+  cells <- merge(cells, ref)
+  cells$ratio <- cells$rmse / cells$rmse3
+  h <- stats::aggregate(
+    cbind(absBias = abs(bias), rmse = rmse, rmseRatio = ratio, worstRatio = ratio, coverage = coverage) ~
+      arm + nJob + nmc + type,
+    data = cells,
+    na.action = stats::na.pass,
+    FUN = function(x) if (all(is.na(x))) NA_real_ else mean(x, na.rm = TRUE)
+  )
+  worst <- stats::aggregate(ratio ~ arm + nJob + nmc + type, data = cells, FUN = max)
+  h$worstRatio <- worst$ratio[match(
+    paste(h$arm, h$nJob, h$nmc, h$type),
+    paste(worst$arm, worst$nJob, worst$nmc, worst$type)
+  )]
+  tm <- stats::aggregate(cbind(elapsed, ok) ~ arm + nJob + nmc, data = run, FUN = mean)
+  tm$medianElapsed <- stats::aggregate(elapsed ~ arm + nJob + nmc, data = run, FUN = stats::median)$elapsed
+  h <- merge(h, tm[, c("arm", "nJob", "nmc", "medianElapsed", "ok")])
+  h[order(h$arm, -h$nJob, h$type, h$nmc), ]
+}
+
+.fmt <- function(d) {
+  num <- vapply(d, is.numeric, logical(1))
+  d[num] <- lapply(d[num], function(x) formatC(x, digits = 3, format = "g"))
+  c(
+    paste0("| ", paste(names(d), collapse = " | "), " |"),
+    paste0("|", paste(rep("---", ncol(d)), collapse = "|"), "|"),
+    apply(d, 1, function(r) paste0("| ", paste(r, collapse = " | "), " |"))
+  )
+}
+
+## Writes the committed tables: per-cell CSV and the headline markdown.
+report <- function(resDir) {
+  p <- readParts()
+  cells <- cellTable(p$par)
+  h <- headline(cells, p$run)
+  dir.create(resDir, recursive = TRUE, showWarnings = FALSE)
+  utils::write.csv(cells, file.path(resDir, "saem-nmc-benchmark-cells.csv"), row.names = FALSE)
+  utils::write.csv(h, file.path(resDir, "saem-nmc-benchmark-headline.csv"), row.names = FALSE)
+  nFit <- stats::aggregate(ok ~ arm + nJob + nmc, data = p$run, FUN = length)
+  writeLines(
+    c(
+      "# SAEM nmc benchmark (#1761): headline",
+      "",
+      paste0("Fits: ", nrow(p$run), " (", sum(!p$run$ok), " failed); paired replicates only."),
+      "",
+      .fmt(h)
+    ),
+    file.path(resDir, "saem-nmc-benchmark-headline.md")
+  )
+  invisible(h)
 }
 
 main <- function(args = commandArgs(trailingOnly = TRUE)) {
@@ -293,9 +363,8 @@ main <- function(args = commandArgs(trailingOnly = TRUE)) {
   } else if (cmd == "run") {
     rxode2::setRxThreads(1L)
     runWorker()
-  } else if (cmd == "summary") {
-    s <- summarizeParts()
-    saveRDS(s, file.path(outDir, "summary.rds"))
+  } else if (cmd == "report") {
+    report(if (length(args) > 1) args[2] else "results")
   }
   invisible()
 }
