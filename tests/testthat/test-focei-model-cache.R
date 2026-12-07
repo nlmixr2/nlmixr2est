@@ -44,14 +44,27 @@ test_that('the compiled FOCEi cache key follows the outer sensitivity direction 
     assign('control', foceiControl(fast = fast), envir = ui)
     list(ui)
   }
-  # code changes that give a mu-referenced theta its own direction (dirs and dirTh
-  # changed separately, so dropping either from the key fails)
-  ownDir <- function(ui, ...) list(dirs = c('ETA_1_', 'ETA_2_', 'ETA_3_', 'THETA_2_'), dirTh = c(1L, 2L, 3L))
-  ownTh <- function(ui, ...) list(dirs = c('ETA_1_', 'ETA_2_', 'ETA_3_'), dirTh = c(1L, 3L, 2L))
+  # code changes to the real map, one field at a time, so dropping either from the key fails
+  addDir <- function(real) {
+    function(ui, ...) {
+      d <- real(ui, ...)
+      d$dirs <- c(d$dirs, 'THETA_2_')
+      d
+    }
+  }
+  ownDir <- addDir(.foceiOuterDirs)
+  real <- .foceiOuterDirs
+  ownTh <- function(ui, ...) {
+    d <- real(ui, ...)
+    d$dirTh <- rev(d$dirTh)
+    d
+  }
   failDir <- function(ui, ...) stop('direction map failed')
 
   fast <- uiOf(model, TRUE)
-  expect_false(is.null(.foceiOuterDirSet(fast[[1]])))
+  map <- .foceiOuterDirSet(fast[[1]])
+  expect_false(is.null(map))
+  expect_false(identical(rev(map$dirTh), map$dirTh))
   original <- rxUiGet.foceiModelDigest(fast)
   expect_false(identical(with_mocked_bindings(rxUiGet.foceiModelDigest(fast), .foceiOuterDirs = ownDir), original))
   expect_false(identical(with_mocked_bindings(rxUiGet.foceiModelDigest(fast), .foceiOuterDirs = ownTh), original))
@@ -67,7 +80,7 @@ test_that('the compiled FOCEi cache key follows the outer sensitivity direction 
   expect_false(is.null(.foceiOuterDirSet(fastLL[[1]])))
   originalLL <- rxUiGet.foceiModelDigest(fastLL)
   expect_false(identical(
-    with_mocked_bindings(rxUiGet.foceiModelDigest(fastLL), .foceiOuterDirsLL = ownDir),
+    with_mocked_bindings(rxUiGet.foceiModelDigest(fastLL), .foceiOuterDirsLL = addDir(.foceiOuterDirsLL)),
     originalLL
   ))
 

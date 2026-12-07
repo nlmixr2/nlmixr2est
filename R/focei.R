@@ -4666,12 +4666,15 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
-  ## A failed lookup keys apart from an out-of-scope (NULL) map, never as the old digest.
+  ## Every fast digest carries a marker (none/error too), so none can match a bundle keyed
+  ## before the map was.
   .dirMap <- if (.fast) {
     tryCatch(
       {
         .d <- .foceiOuterDirSet(.ui)
-        if (!is.null(.d)) {
+        if (is.null(.d)) {
+          "dirs:none"
+        } else {
           paste0("dirs:", paste(.d$dirs, collapse = ","), ";dirTh:", paste(.d$dirTh, collapse = ","))
         }
       },
