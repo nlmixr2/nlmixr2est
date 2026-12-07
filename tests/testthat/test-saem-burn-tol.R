@@ -29,6 +29,20 @@ test_that("saemControl(burnRtol=) follows sigdig by default", {
   expect_null(saemControl(sigdig = 5, burnRtol = NULL)$burnRtol)
 })
 
+test_that("the burn-in always solves looser than the main ODE rtol", {
+  for (.s in c(1, 1.5, 2, 2.5, 3, 4, 6, 8)) {
+    .ctl <- saemControl(sigdig = .s)
+    expect_gte(.ctl$burnRtol, 10 * max(.ctl$rxControl$rtol))
+  }
+  # the main solve is floored at sigdig = 2 too
+  expect_equal(max(saemControl(sigdig = 1)$rxControl$rtol), 1e-4)
+  # an explicit value at or below the main rtol is raised
+  expect_equal(saemControl(burnRtol = 1e-7)$burnRtol, 1e-5)
+  .loose <- saemControl(rxControl = rxode2::rxControl(rtol = 1e-3, atol = 1e-4))
+  expect_equal(.loose$burnRtol, 1e-2)
+  expect_equal(.saemBurnTolFactor(.loose$burnRtol, .loose$rxControl), 10)
+})
+
 nmTest({
   test_that("only the burn-in solves at the loosened tolerance", {
     one.cmt <- function() {
@@ -84,8 +98,9 @@ nmTest({
     fOff <- .fit(10, burnRtol = NULL)
     expect_equal(fOff$saem$burnTolSolveN, 0)
     expect_equal(fOff$saem$burnTolRefreshN, 0)
+    # a loose main solve still gets a looser burn-in
     fLoose <- .fit(10, rxControl = rxode2::rxControl(rtol = 1e-3, atol = 1e-4))
-    expect_equal(fLoose$saem$burnTolSolveN, 0)
+    expect_gt(fLoose$saem$burnTolSolveN, 0)
     expect_true(all(is.finite(fixef(f10))))
   })
 })

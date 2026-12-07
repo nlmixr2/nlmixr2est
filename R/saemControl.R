@@ -479,10 +479,11 @@
 #' @param burnRtol Relative ODE tolerance of the burn-in (`nBurn`) solves;
 #'   the absolute tolerance is loosened by the same factor.  The EM phase,
 #'   the covariance and everything after run at the `rxControl()` tolerance.
-#'   `NA` (default) uses `10^(-max(sigdig, 2) - 1)`, so never looser than
-#'   `1e-3`, or `1e-4` when `sigdig` is unset.
-#'   `NULL` or a value at or below the `rxControl()` `rtol` keeps the burn-in
-#'   at the full tolerance.
+#'   `NA` (default) uses `10^(-sigdig - 1)` (`sigdig` floored at 2, so never
+#'   looser than `1e-3`), or `1e-4` when `sigdig` is unset.  Any value is
+#'   raised to at least `10` times the `rxControl()` `rtol`, so the burn-in
+#'   always solves looser than the EM phase; `NULL` keeps the burn-in at the
+#'   full tolerance.
 #'
 #' @param residWarmStart Boolean (default `TRUE`); warm-start the residual-error
 #'   parameters from the observed per-endpoint moments at the initial predictions
@@ -800,7 +801,7 @@ saemControl <- function(
     .env <- parent.frame(1)
   }
   if (is.null(rxControl)) {
-    rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = sigdig, envir = .env), sigdig)
+    rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = .sigdigTol(sigdig), envir = .env), sigdig)
     .genRxControl <- TRUE
   } else if (inherits(rxControl, "rxControl")) {} else if (is.list(rxControl)) {
     rxControl <- .rxControlScaleSigdig(do.call(rxode2::rxControl, rxControl), sigdig, skip = names(rxControl))
@@ -815,11 +816,14 @@ saemControl <- function(
   }
   checkmate::assertNumeric(ebeTol, any.missing = FALSE, len = 1, lower = .Machine$double.eps, finite = TRUE)
   if (length(burnRtol) == 1L && is.na(burnRtol)) {
-    # one digit past what the estimates need (1e-4 at the default sigdig = 3);
-    # at least 2 digits so a small sigdig cannot derail the burn-in trajectories
-    burnRtol <- if (!is.null(sigdig) && !is.na(sigdig)) 10^(-max(sigdig, 2) - 1) else 1e-4
+    # one digit past what the estimates need (1e-4 at the default sigdig = 3)
+    burnRtol <- if (!is.null(sigdig) && !is.na(sigdig)) 10^(-.sigdigTol(sigdig) - 1) else 1e-4
   }
   checkmate::assertNumber(burnRtol, lower = .Machine$double.eps, upper = 0.1, null.ok = TRUE)
+  if (!is.null(burnRtol)) {
+    # the burn-in always solves at least an order looser than the main ODE solve
+    burnRtol <- max(burnRtol, min(10 * max(rxControl$rtol), 0.1))
+  }
 
   # "imp" is foreign to the SAEM kernel; skip the native cov and recompute the
   # importance-sampling covariance post-fit at the converged estimates.  The

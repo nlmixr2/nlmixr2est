@@ -445,7 +445,7 @@ is.latex <- function() {
     .ret <- .bobyqaRestart(fn, lower, upper, .ctl, .ret)
   }
   if (isTRUE(control$bobyqaStationary) && !is.null(.ctl$rhobeg)) {
-    .tol <- if (is.null(control$sigdig)) 0.01 else 10^(1 - control$sigdig)
+    .tol <- if (is.null(control$sigdig)) 0.01 else 10^(1 - .sigdigTol(control$sigdig))
     .ret <- .bobyqaStationary(
       fn,
       lower,
@@ -458,7 +458,7 @@ is.latex <- function() {
     )
   }
   if (isTRUE(control$scaleAdapt > 0L) && !is.null(.ctl$rhobeg)) {
-    .tol <- if (is.null(control$sigdig)) 0.01 else 10^(1 - control$sigdig)
+    .tol <- if (is.null(control$sigdig)) 0.01 else 10^(1 - .sigdigTol(control$sigdig))
     .ret <- .bobyqaAdapt(
       fn,
       lower,
@@ -712,7 +712,7 @@ is.latex <- function() {
     if (length(.sigdig) != 1L || !is.finite(.sigdig)) {
       .sigdig <- 3
     }
-    .fterm <- 10^(-.sigdig - 2)
+    .fterm <- 10^(-.sigdigTol(.sigdig) - 2)
   }
   .mterm <- control$outerTrustMterm
   if (is.null(.mterm)) {
@@ -3269,7 +3269,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 .foceiDowngradeFast <- function(control) {
   control$fast <- FALSE
   if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
-    control$rel.tol <- 10^(-control$sigdig)
+    control$rel.tol <- 10^(-.sigdigTol(control$sigdig))
   }
   if (isTRUE(control$outerOptDefault)) {
     control$outerOpt <- -1L

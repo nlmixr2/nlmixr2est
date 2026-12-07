@@ -123,7 +123,8 @@
 #'   (\code{atolSens}/\code{rtolSens}) tolerances match the main solve; the
 #'   steady-state (\code{ssAtol}/\code{ssRtol}) tolerances run one order looser.
 #'   At the default \code{sigdig = 3} this is \code{atol = 1e-8},
-#'   \code{rtol = 1e-6}.
+#'   \code{rtol = 1e-6}.  Every derived tolerance floors \code{sigdig} at 2, so
+#'   a smaller value is solved and optimized as \code{sigdig = 2}.
 #'
 #' @param sigdigTable Significant digits in the final output table.
 #'   If not specified (`NULL`), it defaults to `sigdig`.
@@ -1719,20 +1720,21 @@ foceiControl <- function(
   }
   if (!is.null(sigdig)) {
     checkmate::assertNumeric(sigdig, lower = 1, finite = TRUE, any.missing = TRUE, len = 1)
+    .sigdigT <- .sigdigTol(sigdig)
     if (is.null(boundTol)) {
-      boundTol <- 5 * 10^(-sigdig + 1)
+      boundTol <- 5 * 10^(-.sigdigT + 1)
     }
     if (is.null(epsilon)) {
-      epsilon <- 10^(-sigdig)
+      epsilon <- 10^(-.sigdigT)
     }
     if (is.null(abstol)) {
-      abstol <- 10^(-sigdig)
+      abstol <- 10^(-.sigdigT)
     }
     if (is.null(reltol)) {
-      reltol <- 10^(-sigdig)
+      reltol <- 10^(-.sigdigT)
     }
     if (is.null(rhoend)) {
-      rhoend <- 10^(-sigdig)
+      rhoend <- 10^(-.sigdigT)
     }
     if (is.null(lbfgsFactr)) {
       # Two orders TIGHTER than the plain 10^-sigdig the other optimizer
@@ -1746,7 +1748,7 @@ foceiControl <- function(
       # lbfgsPgtol is 0 by default it would leave L-BFGS-B with no active
       # stopping rule at all.  Reached at sigdig >= 14 here (>= 16 before the
       # two-order tightening).
-      lbfgsFactr <- max(10^(-sigdig - 2) / .Machine$double.eps, 1)
+      lbfgsFactr <- max(10^(-.sigdigT - 2) / .Machine$double.eps, 1)
     }
     if (is.null(trustFterm)) {
       # Two orders tighter than the plain 10^-sigdig the other tolerances use,
@@ -1758,33 +1760,33 @@ foceiControl <- function(
       # the noisy gradient both misleads the outer search and lengthens it.
       # NOT tied to epsilon ("n1qn1"'s own, unrelated tolerance): independence
       # from it is the point of having these as their own parameters.
-      trustFterm <- 10^(-sigdig - 2)
+      trustFterm <- 10^(-.sigdigT - 2)
     }
     if (is.null(trustMterm)) {
-      trustMterm <- 10^(-sigdig - 2)
+      trustMterm <- 10^(-.sigdigT - 2)
     }
     if (is.null(innerLbfgsFactr)) {
-      innerLbfgsFactr <- max(10^(-sigdig - 2) / .Machine$double.eps, 1)
+      innerLbfgsFactr <- max(10^(-.sigdigT - 2) / .Machine$double.eps, 1)
     }
     if (is.null(innerLbfgsPgtol)) {
-      innerLbfgsPgtol <- 10^(-sigdig - 2)
+      innerLbfgsPgtol <- 10^(-.sigdigT - 2)
     }
     if (is.null(innerLbfgsAbstol)) {
-      innerLbfgsAbstol <- 10^(-sigdig - 2)
+      innerLbfgsAbstol <- 10^(-.sigdigT - 2)
     }
     if (is.null(innerLbfgsReltol)) {
-      innerLbfgsReltol <- 10^(-sigdig - 2)
+      innerLbfgsReltol <- 10^(-.sigdigT - 2)
     }
     if (is.null(rel.tol)) {
       # relative convergence at 10^-sigdig stops an analytic-gradient nlminb
       # fit ~0.05 OFV short of the optimum; two orders tighter, as lbfgsFactr
-      rel.tol <- if (isTRUE(fast)) 10^(-sigdig - 2) else 10^(-sigdig)
+      rel.tol <- if (isTRUE(fast)) 10^(-.sigdigT - 2) else 10^(-.sigdigT)
     }
     if (is.null(x.tol)) {
-      x.tol <- 10^(-sigdig)
+      x.tol <- 10^(-.sigdigT)
     }
     if (is.null(derivSwitchTol)) {
-      derivSwitchTol <- 2 * 10^(-sigdig)
+      derivSwitchTol <- 2 * 10^(-.sigdigT)
     }
   }
   if (is.null(sigdigTable)) {
@@ -2283,7 +2285,7 @@ foceiControl <- function(
     if (is.null(rxControl)) {
       rxControl <- .rxControlScaleSigdig(
         rxode2::rxControl(
-          sigdig = sigdig,
+          sigdig = .sigdigTol(sigdig),
           maxsteps = 500000L
         ),
         sigdig
