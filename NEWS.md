@@ -56,9 +56,9 @@
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route) takes a
   mu-referenced covariate coefficient on an eta with a subject-constant
   covariate (`cl <- exp(tcl + wtcl * log(WT / 70) + eta.cl)`) in closed form:
-  its row is the eta's times the subject's covariate value, so it no longer
-  needs a sensitivity direction (adjoint: no sweep).  Time-varying covariates
-  keep their direction.
+  its row is the eta's times the subject's value of the covariate term
+  (`log(WT / 70)`), so it no longer needs a sensitivity direction (adjoint: no
+  sweep).  Time-varying covariates keep their direction.
 - With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles,
   nlmixr2/rxode2#1926), the FOCEi and nlm-family fit setups compile their
   prediction, inner and sensitivity models in the background, as many at once
@@ -488,16 +488,6 @@
 
 ## Bug fixes
 
-- The analytic outer gradient (`fast = TRUE`, also the adjoint route) and the
-  analytic covariance were wrong for a mu-referenced theta that also enters the
-  residual variance directly (e.g. `sdr <- add.sd + 0.3*exp(tcl)` with
-  `cl <- exp(tcl + eta.cl)`) under FOCEi and FOCE: the theta reused its eta's
-  sensitivity direction and lost the `dR/dtheta` term.  The gradient now adds
-  that explicit variance term to the theta's closed-form row (no extra
-  sensitivity direction); the analytic covariance, and a theta that also moves
-  the prediction or the ODEs outside its mu-reference, give the theta its own
-  direction.
-
 - focei's finite-difference sensitivities, used for a parameter in a dosing
   expression with `foceiControl(eventSens = "fd")` and for a `delay()`
   duration in every mode, now stay aligned with the observations when the
@@ -734,6 +724,16 @@
   the first `$runInfo` line; `$cov` had partially matched `covMethod = "failed"`.
 
 ### Estimation
+
+- The analytic outer gradient (`fast = TRUE`, also the adjoint route) and the
+  analytic covariance were wrong for a mu-referenced theta that also enters the
+  residual variance directly (e.g. `sdr <- add.sd + 0.3*exp(tcl)` with
+  `cl <- exp(tcl + eta.cl)`) under FOCEi and FOCE: the theta reused its eta's
+  sensitivity direction and lost the `dR/dtheta` term.  The gradient now adds
+  that explicit variance term to the theta's closed-form row (no extra
+  sensitivity direction); the analytic covariance, and a theta that also moves
+  the prediction or the ODEs outside its mu-reference, give the theta its own
+  direction.
 
 - `tad()`, `tlast()` and `dosenum()` no longer read `NA` at every
   observation during estimation: the estimators' walk over a subject's

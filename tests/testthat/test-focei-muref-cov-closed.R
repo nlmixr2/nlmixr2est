@@ -43,7 +43,7 @@ nmTest({
       .h <- 1e-3
       .ofv <- function(x) .fit(rxode2::ini(.f$finalUi, wtcl = x), .est)$objf
       .fd <- (.ofv(0.75 + .h) - .ofv(0.75 - .h)) / (2 * .h)
-      expect_lt(abs(.gAll[["wtcl"]] - .fd), 2e-3 * max(abs(.gAll)), label = .est)
+      expect_lt(abs(.gAll[["wtcl"]] - .fd), 2e-3 * max(abs(.fd), 1), label = .est)
     }
   })
 })
