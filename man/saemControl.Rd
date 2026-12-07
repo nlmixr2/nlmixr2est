@@ -24,7 +24,6 @@ saemControl(
   stopFile = NULL,
   maxTime = NULL,
   nmc = "auto",
-  nmcEm = NULL,
   nu = c(2, 2, 2),
   nuFirst = 20L,
   nu1B = 0L,
@@ -106,7 +105,8 @@ saemControl(
   ...,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
-  condWarn = 1000
+  condWarn = 1000,
+  nmcEm = NULL
 )
 }
 \arguments{
@@ -194,11 +194,6 @@ etas, 1 for 50 or more richly sampled subjects, and 2 otherwise.
 chains for \code{N} subjects.  A number fixes the chain count.  More
 chains make the MC integration more accurate at the cost of more
 computation.  In Monolix this is equivalent to \code{L}.}
-
-\item{nmcEm}{Number of Markov chains kept from the EM phase on; the
-burn-in runs `nmc` chains, then the EM phase keeps the first `nmcEm`.
-`NULL` (default) keeps `nmc`.  Must not exceed `nmc`; ignored for
-mixture models.}
 
 \item{nu}{This is a vector of 3 integers. They represent the
     numbers of transitions of the three different kernels used in
@@ -797,6 +792,11 @@ and the initial estimate's distance from it).  Use `NA` or `0` to disable.}
 \item{condWarn}{warn when the condition number of the covariance's
 correlation matrix exceeds this; \code{NA} or \code{Inf} turns the
 warning off.}
+
+\item{nmcEm}{Number of Markov chains kept from the EM phase on; the
+burn-in runs `nmc` chains, then the EM phase keeps the first `nmcEm`.
+`NULL` (default) keeps `nmc`.  Must not exceed `nmc`; ignored for
+mixture models.}
 }
 \value{
 List of options to be used in \code{\link{nlmixr2}} fit for

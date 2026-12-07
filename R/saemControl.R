@@ -568,7 +568,6 @@ saemControl <- function(
   stopFile = NULL,
   maxTime = NULL,
   nmc = "auto",
-  nmcEm = NULL,
   nu = c(2, 2, 2),
   nuFirst = 20L,
   nu1B = 0L,
@@ -649,7 +648,8 @@ saemControl <- function(
   ...,
   corWarn = 0.95,
   thetaBoundWarn = 1e-4,
-  condWarn = 1000
+  condWarn = 1000,
+  nmcEm = NULL
 ) {
   # a modeled residual error with an eta raises an unset nu (see .saemAutoNu)
   .nuAuto <- missing(nu)

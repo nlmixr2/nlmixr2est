@@ -7891,13 +7891,16 @@ static void saemSetIndPars(const mat &_phi, const List &_opt) {
 }
 
 // Solve only the first nInd rows (the active chains, saemControl(nmcEm=));
-// par_solve() would solve every allocated chain.
+// par_solve() would solve every allocated chain.  Each row's model draws are
+// seeded as par_solve() seeds them, from nInd seeds reserved here.
 static void saemSolveIndividualsNative(int nInd) {
   rx_solving_options *op = getSolvingOptions(_rx);
   int cores = getOpCores(op);
   bool doParallel = (cores > 1) && solveMethodThreadSafe(op);
+  const uint32_t seed0 = getRxSeed1(nInd);
   nmForEachSubject(_rx, nInd, cores, doParallel, [&](int i) {
     rx_solving_options_ind *ind = getSolvingOptionsInd(_rx, i);
+    setSeedEng1(seed0 + (uint32_t)i);
     setIndSolve(ind, -1);
     odeSwapUseCacheFns(&rxInner, ind);
     ind_solve(_rx, (unsigned int)i, rxInner.dydt_liblsoda, rxInner.dydt_lsoda_dum,
