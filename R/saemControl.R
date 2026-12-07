@@ -75,10 +75,10 @@
 #'     chains make the MC integration more accurate at the cost of more
 #'     computation.  In Monolix this is equivalent to \code{L}.
 #'
-#' @param nmcEm Number of Markov chains kept from the EM phase on; the
-#'     burn-in runs `nmc` chains, then the EM phase keeps the first `nmcEm`.
-#'     `NULL` (default) keeps `nmc`.  Must not exceed `nmc`; ignored for
-#'     mixture models.
+#' @param nmcEm Number of Markov chains kept after the burn-in: the burn-in
+#'     runs `nmc` chains, then the EM phase and any `"sa"` covariance phase
+#'     keep the first `nmcEm`.  `NULL` (default) keeps `nmc`.  Must not
+#'     exceed `nmc`; ignored for mixture models.
 #'
 #' @param nu This is a vector of 3 integers. They represent the
 #'     numbers of transitions of the three different kernels used in
