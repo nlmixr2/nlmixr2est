@@ -135,7 +135,7 @@
   rbind(shrink, .add)
 }
 
-#' A fit's shrinkage table with its Shapiro-Wilk rows
+#' A fit's shrinkage table with its EBV and Shapiro-Wilk rows
 #'
 #' @param fit fit environment
 #' @param values the result of `.etaNormalityValues(fit)`
@@ -147,7 +147,7 @@
   if (is.null(.shrink)) {
     return(NULL)
   }
-  .shrinkAddShapiro(.shrink, c(values$eta, values$occ))
+  .shrinkAddShapiro(.shrinkAddEbv(.shrink, fit), c(values$eta, values$occ))
 }
 
 #' One ETA's statistics from a shrinkage table
@@ -234,7 +234,7 @@
 nmObjGet.shrink <- function(x, ...) {
   .shrinkWithShapiro(x[[1]])
 }
-attr(nmObjGet.shrink, "desc") <- "Shrinkage and ETA distribution statistics (incl. Shapiro-Wilk)"
+attr(nmObjGet.shrink, "desc") <- "Shrinkage (incl. EBV) and ETA distribution statistics (incl. Shapiro-Wilk)"
 
 #' @rdname nmObjGet
 #' @export
