@@ -77,6 +77,18 @@ test_that("SAEM chain variances: an unsampled subject keeps its prior variance",
   .e$phiC <- .ebvPhiC(c(0.4, 0.4, 0.4), "eta.cl")
   .s <- .shrinkAddEbv(.ebvShrinkTab(data.frame(eta.cl = c(0.1, -0.3, 0.2)), 0.4), .e)
   expect_equal(.s["ebv var shrinkage (%)", "eta.cl"], 100 * mean(c(0.1, 0.4, 0.1)) / 0.4)
+  # temporary etas: phiC
+  .e$saemPseudoEtas <- "rx.eta.tka"
+  .s <- .shrinkAddEbv(.ebvShrinkTab(data.frame(eta.cl = c(0.1, -0.3, 0.2)), 0.4), .e)
+  expect_equal(.s["ebv var shrinkage (%)", "eta.cl"], 100)
+  .e$saemPseudoEtas <- NULL
+  # no nEm iterations: no chain draws
+  .c <- new.env(parent = emptyenv())
+  .c$phiM <- array(0, c(3L, 3L, 4L, 1L))
+  .c$saem0 <- list()
+  .c$saemControl <- list(mcmc = list(niter = c(4L, 1L)))
+  .c$ranef <- data.frame(ID = 1:3, eta.cl = 0)
+  expect_null(.shrinkEbvSaemChains(.c))
   # not SAEM: phiC
   .e$est <- "focei"
   .s <- .shrinkAddEbv(.ebvShrinkTab(data.frame(eta.cl = c(0.1, -0.3, 0.2)), 0.4), .e)
