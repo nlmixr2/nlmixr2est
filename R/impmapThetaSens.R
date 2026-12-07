@@ -39,7 +39,8 @@
   .iniDf <- ui$iniDf
   .th <- .iniDf[!is.na(.iniDf$ntheta), ]
   .th <- .th[order(.th$ntheta), ]
-  .muNames <- unique(ui$muRefDataFrame$theta)
+  # a mu theta also used elsewhere has no closed-form update (.muRefSharedMu)
+  .muNames <- setdiff(unique(ui$muRefDataFrame$theta), .muRefSharedMu(ui))
   .covNames <- character(0)
   .mrc <- try(ui$muRefCovariateReplaceDataFrame, silent = TRUE)
   if (!inherits(.mrc, "try-error") && is.data.frame(.mrc) && "covariateParameter" %in% names(.mrc)) {

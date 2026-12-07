@@ -32,7 +32,7 @@
   .foceiAnalyticAssembleR = "an assembler: every return() is checked by the return gate",
   .foceiAnalyticAssembleRFR = "an assembler: every return() is checked by the return gate",
   .foceiAnalyticFallback = "the decline itself",
-  .covSingularAt = "a check of a finished covariance (NULL: nothing singular), not a way for the analytic step to decline"
+  .covSingularAt = "a diagnostic: NULL means no parameter to name, not a decline"
 )
 
 # Entry points of the chain
