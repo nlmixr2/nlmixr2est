@@ -19725,6 +19725,28 @@ static bool outerTransClamped(const VaeOuterE &E, int nobs) {
   return false;
 }
 
+// One observation's prediction sensitivities (1st, 2nd and, when allocated, 3rd order)
+static void outerReadFRow(const OuterCols &C, const double *lhs, int ko, int neta, int nd,
+                          VaeOuterE &E) {
+  for (int d = 0; d < C.f1.size(); ++d) E.a(ko, C.fDirIdx[d]) = lhs[C.f1[d]];
+  for (int r = 0; r < C.f2.size(); ++r) {
+    double v = lhs[C.f2[r]];
+    E.A(ko, C.iiF[r], C.jjF[r]) = v; E.A(ko, C.jjF[r], C.iiF[r]) = v;
+  }
+  if (E.A3.n_rows == 0) return;
+  for (size_t r = 0; r < C.f3.size(); ++r) {
+    // symmetric in all three indices: fill every permutation whose first two are etas
+    const double v = lhs[C.f3[r]];
+    const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
+    static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
+    for (int q = 0; q < 6; ++q) {
+      const int a = t[pm[q][0]], b = t[pm[q][1]], c = t[pm[q][2]];
+      if (a < neta && b < neta && c < nd)
+        E.A3(ko, a + neta * (b + neta * c)) = v;
+    }
+  }
+}
+
 // Read a solved subject's observation rows into E (sized by outerAllocE) and judge the
 // values read; `extra`, when given, also sees each observation's lhs row.  Shared by
 // outerSolveFill and the seeded-adjoint callback (#1496).
@@ -19746,24 +19768,7 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
     odeLhs(*fns, _rxId, curT, getOpIndSolve(op, ind, q), lhs);
     if (getIndEvid(ind, kk) != 0) continue;   // dose rows: solve advanced, no output
     E.f[ko] = lhs[predf];
-    for (int d = 0; d < C.f1.size(); ++d) E.a(ko, C.fDirIdx[d]) = lhs[C.f1[d]];
-    for (int r = 0; r < C.f2.size(); ++r) {
-      double v = lhs[C.f2[r]];
-      E.A(ko, C.iiF[r], C.jjF[r]) = v; E.A(ko, C.jjF[r], C.iiF[r]) = v;
-    }
-    if (E.A3.n_rows > 0) {
-      for (size_t r = 0; r < C.f3.size(); ++r) {
-        // symmetric in all three indices: fill every permutation whose first two are etas
-        const double v = lhs[C.f3[r]];
-        const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
-        static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
-        for (int q = 0; q < 6; ++q) {
-          const int a = t[pm[q][0]], b = t[pm[q][1]], c = t[pm[q][2]];
-          if (a < neta && b < neta && c < nd)
-            E.A3(ko, a + neta * (b + neta * c)) = v;
-        }
-      }
-    }
+    outerReadFRow(C, lhs, ko, neta, nd, E);
     if (hasR) outerReadRRow(C, lhs, ko, E);
     if (hasT) for (int c = 0; c < 4; ++c) E.trans(ko, c) = lhs[C.tr[c]];
     if (extra) (*extra)(ko, lhs);
@@ -19840,6 +19845,12 @@ static inline void outerSetThetaEta(rx_solving_options_ind *ind, const std::vect
     setIndParPtr(ind, op_focei.etaTrans[j], ebes(id, j));
 }
 
+// this subject's sticky retry counter (shared scratch past the per-subject vector)
+static inline int &outerPerN(int id) {
+  return (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
+    op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
+}
+
 static inline int outerIndNobs(rx_solving_options_ind *ind) {
   int nobs = 0;
   for (int q = 0; q < getIndNallTimes(ind); ++q)
@@ -19853,8 +19864,7 @@ static bool outerRelaxRescue(int slot, int id, int rxId, rx_solving_options_ind 
                              rx_solving_options *op, rxSolveF *fns, Fill fillFromSolve) {
   bool fin = false;
   const OdeRetryOpts _o = foceiOuterRetryOpts();
-  int &_perN2 = (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
-    op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
+  int &_perN2 = outerPerN(id);
   const double _tol0 = getIndTolFactor(ind);
   for (int _j = 0; !fin && _perN2 <= _o.stickyRecalcN && _j < _o.maxOdeRecalc; ++_j) {
     _perN2++;
@@ -19949,8 +19959,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // makes this safe inside the parallel loop.
     {
       FoceiOuterRetryHooks _ohk;
-      int &_perN = (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
-        op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
+      int &_perN = outerPerN(id);
       odeSwapSolveRetry(op, ind, _perN, [&]{ odeSwapSolveInd(slot, _rxId); },
                         foceiOuterRetryOpts(), _ohk);
     }
@@ -20011,8 +20020,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // Parsed once per fill, ABOVE the parallel region: a function-local static latched
     // the env var on the FIRST fill of the session, so any healthy fit earlier in the
     // script silently disarmed the hook.
-    for (size_t q = 0; q < _failIds.size(); ++q)
-      if (_failIds[q] == id) { E.ok = false; break; }
+    if (std::find(_failIds.begin(), _failIds.end(), id) != _failIds.end()) E.ok = false;
   }
   if (doParallel) { _innerParallel.store(0, std::memory_order_release); sortIds(rx, 0); }
   // Counted HERE, at the pooled solve itself, not at the R-facing wrapper.  It used to
