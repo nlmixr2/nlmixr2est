@@ -6,10 +6,10 @@
 #   Rscript inst/benchmarks/benchmark-saem-nmc-em.R run    <outDir> <design> <reps> [threads]
 #   Rscript inst/benchmarks/benchmark-saem-nmc-em.R report <outDir>
 #
-# run fits every arm (see .arms) to replicates <reps> (e.g. 1:5) of one design
-# ("rich" or "sparse") and writes <outDir>/<design>-<reps>.csv; designs and
-# replicate ranges can run concurrently, each to its own csv.  report
-# summarizes bias, RMSE and time.
+# run fits every arm (see .arms) to the replicates <reps> (a range, e.g. 1:5)
+# of one design ("rich" or "sparse") and writes <outDir>/<design>-<a>-<b>.csv;
+# designs and replicate ranges can run concurrently, each to its own csv.
+# report summarizes bias, RMSE and time.
 
 .args <- commandArgs(trailingOnly = TRUE)
 .mode <- .args[1]
@@ -98,7 +98,10 @@ if (identical(.mode, "run")) {
   if (length(.args) >= 5) {
     rxode2::setRxThreads(as.integer(.args[5]))
   }
-  .csv <- file.path(.outDir, paste0(.design, "-", gsub("[^0-9]+", "-", .args[4]), ".csv"))
+  if (!identical(as.integer(.reps), seq.int(min(.reps), max(.reps)))) {
+    stop("<reps> must be a range such as 1:5", call. = FALSE)
+  }
+  .csv <- file.path(.outDir, paste0(.design, "-", min(.reps), "-", max(.reps), ".csv"))
   unlink(.csv)
   # compile the models once so no arm's time includes it
   suppressMessages(suppressWarnings(nlmixr2est::nlmixr2(
