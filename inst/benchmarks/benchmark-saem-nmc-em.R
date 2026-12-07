@@ -98,7 +98,7 @@ if (identical(.mode, "run")) {
   if (length(.args) >= 5) {
     rxode2::setRxThreads(as.integer(.args[5]))
   }
-  if (!identical(as.integer(.reps), seq.int(min(.reps), max(.reps)))) {
+  if (any(.reps != round(.reps)) || !identical(as.integer(.reps), seq.int(min(.reps), max(.reps)))) {
     stop("<reps> must be a range such as 1:5", call. = FALSE)
   }
   .csv <- file.path(.outDir, paste0(.design, "-", min(.reps), "-", max(.reps), ".csv"))
