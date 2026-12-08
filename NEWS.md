@@ -1,5 +1,14 @@
 # nlmixr2est (development version)
 
+## Bug fixes
+
+- A `linCmt()` parameter with an eta and a covariate that is constant within
+  every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
+  the sensitivity carry for that covariate.  The unneeded carry columns made the
+  inner model larger than the outer one, the pooled outer solve was denied and
+  the fit silently used a finite-difference gradient: such fits are now 15 to
+  80 times faster per gradient.
+
 ## Changed defaults
 
 - `est = "saem"` now solves the burn-in (`nBurn`) iterations at a relative
