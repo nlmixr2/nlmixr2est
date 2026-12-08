@@ -900,9 +900,11 @@
 .foceiOuterWantsHessian <- function(ui) {
   .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
   .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
+  # nlminb's "auto" is BFGS (.nlminb); only trust resolves "auto" to the analytic Hessian
+  .ana <- if (identical(.opt, "nlminb")) "analytic" else c("auto", "analytic")
   isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
     .opt %in% c("trust", "nlminb", "custom") &&
-    (is.null(.cur) || .cur %in% c("auto", "analytic"))
+    (is.null(.cur) || .cur %in% .ana)
 }
 
 # Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +

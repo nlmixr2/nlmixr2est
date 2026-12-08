@@ -162,7 +162,9 @@ nmTest({
     .full <- length(rxode2::rxState(.mgBuild(.mgModel, FALSE)$augMod))
     .min <- length(rxode2::rxState(.mgBuild(.mgModel, TRUE)$augMod))
     expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "trust")), .full)
-    expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "nlminb")), .full)
+    expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "analytic")), .full)
+    # nlminb's default "auto" curvature is BFGS: gradient only
+    expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "nlminb")), .min)
     expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs")), .min)
     expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")), .min)
   })
@@ -178,7 +180,8 @@ nmTest({
     .trust <- .dg(foceiControl(fast = TRUE, outerOpt = "trust"))
     expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c"))))
     expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))))
-    expect_identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "nlminb")))
+    expect_identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "analytic")))
+    expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "nlminb"))))
     expect_identical(
       .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")),
       .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))
@@ -210,7 +213,9 @@ nmTest({
     }
     .fit <- function(...) {
       suppressMessages(suppressWarnings(nlmixr2(
-        .mod, nlmixr2data::theo_sd, "focei",
+        .mod,
+        nlmixr2data::theo_sd,
+        "focei",
         foceiControl(fast = TRUE, print = 0L, calcTables = FALSE, covMethod = "", ...)
       )))
     }
