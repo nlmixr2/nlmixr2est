@@ -27,7 +27,7 @@ renamed with a `_m<k>` suffix so models with the same parameter names keep
 their own estimates; covariates and compartments are shared by name
 (`linCmt()` fits are converted to ODEs with [rxode2::linToOde()]).  Every
 branch defines `ipredSim` (the individual prediction) and `sim` (with
-residual error).  Dose by compartment name: compartment numbers follow the
+residual error); the `rx_model_` output reports the selected model.  Dose by compartment name: compartment numbers follow the
 combined state order, which can differ from a single model's.  Each
 candidate's `dvid()` numbering refers to its own compartments, so it is
 dropped: name a multi-endpoint observation's endpoint in `CMT` instead.

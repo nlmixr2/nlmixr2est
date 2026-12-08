@@ -9,7 +9,7 @@
 #' their own estimates; covariates and compartments are shared by name
 #' (`linCmt()` fits are converted to ODEs with [rxode2::linToOde()]).  Every
 #' branch defines `ipredSim` (the individual prediction) and `sim` (with
-#' residual error).  Dose by compartment name: compartment numbers follow the
+#' residual error); the `rx_model_` output reports the selected model.  Dose by compartment name: compartment numbers follow the
 #' combined state order, which can differ from a single model's.  Each
 #' candidate's `dvid()` numbering refers to its own compartments, so it is
 #' dropped: name a multi-endpoint observation's endpoint in `CMT` instead.
@@ -89,6 +89,7 @@ nlmixr2ModelAverageModel <- function(models) {
   .cmt <- unique(unlist(lapply(.parts, `[[`, "cmt")))
   .txt <- c(
     paste0("params(", paste(.params, collapse = ", "), ")"),
+    "rx_model_ = nlmixr2Model",
     deparse(.branch, width.cutoff = 500L),
     vapply(.cmt, function(x) paste0("cmt(", x, ")"), character(1), USE.NAMES = FALSE)
   )
