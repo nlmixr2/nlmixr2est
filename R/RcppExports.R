@@ -743,6 +743,10 @@ saemFormGTest <- function(inA, inB, inFt, inC, inAddProp) {
     .Call(`_nlmixr2est_saemFormGTest`, inA, inB, inFt, inC, inAddProp)
 }
 
+saemGainsTest <- function(inKiter, inNBurn, inNiter, inBurnShift, inMixExp, inEmExp) {
+    .Call(`_nlmixr2est_saemGainsTest`, inKiter, inNBurn, inNiter, inBurnShift, inMixExp, inEmExp)
+}
+
 saemBurnTrendTest <- function(inX, inNBatch) {
     .Call(`_nlmixr2est_saemBurnTrendTest`, inX, inNBatch)
 }
