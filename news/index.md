@@ -75,7 +75,10 @@
   `rxControl(compileCores=)` (by default its `cores`;
   nlmixr2/rxode2#2089) or `options(rxode2.compile.jobs=)`; a failed
   build errors as a synchronous one does
-  ([\#1618](https://github.com/nlmixr2/nlmixr2est/issues/1618)).
+  ([\#1618](https://github.com/nlmixr2/nlmixr2est/issues/1618)). The
+  add-error-scale check
+  ([\#1383](https://github.com/nlmixr2/nlmixr2est/issues/1383)) parses
+  the simulation model instead of compiling it.
 
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel
   steps in SAEM’s first iteration, previously hard-coded at 20
