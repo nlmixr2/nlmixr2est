@@ -738,6 +738,7 @@ struct focei_options {
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
   int adjRefusedSite = 0;      // the adjoint solve's decline site (a subject rxode2 refused at run time, ...)
   int adjRefusedSubjects = 0;  // the subjects it refused in that call
+  int lapKink = 0;             // the Laplace adjoint met an observation at a zero prediction under a prediction-dependent variance
   // rxode2's reversal check over the fit (subjects of every adjoint solve): those that needed it, those it verified, those that
   // failed it and were re-solved at a tighter tolerance (and then verified), and those left to the per-subject finite difference
   int nAdjChkNeed = 0, nAdjChkVerified = 0, nAdjChkRetight = 0, nAdjChkFailed = 0;
@@ -8987,6 +8988,8 @@ static bool analyticOuterGrad(double *theta, double *g) {
   // ordinary finite-difference gradient, which is correct -- just slower.
   // The adjoint solve was refused (a subject rxode2 declined at run time, or no layout): the fit stops here
   // and R runs it again as adjointGrad = FALSE (.foceiAdjointRefused), never on finite differences
+  if (_gradPooled.ok && _gradPooled.adjOn && op_focei.adjRefusedSite == 38)
+    stop("adjointGrad: an observation at a zero prediction under an error variance that depends on the prediction is not covered");
   if (_gradPooled.ok && _gradPooled.adjOn && op_focei.adjRefusedSite != 0)
     stop("adjointGrad: rxode2 declined %d subject(s) at run time (site #%d)", op_focei.adjRefusedSubjects,
          op_focei.adjRefusedSite);
@@ -12750,6 +12753,7 @@ Environment foceiOuter(Environment e){
   op_focei.nAdjSeeded=0;
   op_focei.adjRefusedSite=0;
   op_focei.adjRefusedSubjects=0;
+  op_focei.lapKink=0;
   op_focei.nAdjChkNeed=0; op_focei.nAdjChkVerified=0; op_focei.nAdjChkRetight=0; op_focei.nAdjChkFailed=0;
   op_focei.nOuterSolveRelaxed=0;
   op_focei.outerFdIds.clear();
@@ -21487,6 +21491,13 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
       return -1;
     }
     const VaeOuterE &E = (*X.Es)[(size_t)cSub];
+    // an observation at a zero prediction whose error variance follows the prediction (proportional error: log f, 1 / f^2):
+    // the log-density and its derivatives are not defined there, the forward route has no gradient to match either
+    if (std::max(arma::abs(E.a).max(), arma::abs(E.A).max()) > 1e12) {
+      op_focei.lapKink = 1;
+      if (dbg) REprintf("[lapAdj] subject %d: derivatives of the log-density beyond 1e12 (a zero prediction)\n", cSub);
+      return -1;
+    }
     arma::mat A(neta, neta);
     for (int k = 0; k < neta; ++k)
       for (int l = 0; l < neta; ++l) A(k, l) = arma::accu(E.A.slice(l).col(k));
@@ -21527,6 +21538,7 @@ static int lapCb(int cSub, int pass, int nPrev, const double *grad, const double
 static int lapSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                     const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
                     std::vector<VaeOuterE> &Es, std::vector<LapSub> &S) {
+  op_focei.lapKink = 0;
   S.assign((size_t)nsub, LapSub());
   Es.assign((size_t)nsub, VaeOuterE());
   std::vector<char> pre((size_t)nsub, 0);
@@ -21553,7 +21565,7 @@ static int lapSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
     else Es[(size_t)i].ok = false;
   }
   op_focei.adjRefusedSubjects = nsub - n;
-  return n < nsub ? 33 : 0;
+  return op_focei.lapKink ? 38 : (n < nsub ? 33 : 0);
 }
 static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                        const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28, int cores,
