@@ -102,6 +102,8 @@
   # for the analytic covariate-coefficient reuse; internal so
   # a built control round-trips (e.g. posthoc re-validation).
   "foceiConstCovs",
+  # what the data say the adjoint gradient needs (.foceiAdjointFacts())
+  "adjointDataFacts",
   # the inner model's linCmt() carry states, declared by the
   # augmented models too (.foceiLinCmtCarryPad())
   "foceiLinCmtCarryN",
@@ -1381,6 +1383,24 @@
 #' @param atolCheck When `TRUE` (default), warn before estimating an ODE
 #'   model when an uncensored observation is within `1e3 * atol` of zero.
 #'
+#' @param adjointGrad When `TRUE`, the analytic gradient of FOCE/FOCEI is
+#'   formed with rxode2's discrete adjoint instead of forward sensitivities in
+#'   the structural parameters (`fast = TRUE` and `etaPolish = "none"` unless
+#'   given; the default outer optimizer is then `"nlminb"`).  The model is
+#'   solved once by liblsoda for the states and their random-effect sensitivities
+#'   with the steps recorded; one backward sweep over exactly those steps (the
+#'   reversal of the solver's own steps) gives the exact inner Hessian, the
+#'   log-determinant derivative and the gradient of the structural parameters
+#'   that have no random effect (mu-referenced parameters and covariate
+#'   coefficients need none).  The gradient is the forward one up to the solver
+#'   tolerance; it pays off for models with about five or more states and
+#'   several structural parameters without a random effect.  A fit the route
+#'   does not cover (another solver, an eta in a bioavailability or lag,
+#'   steady-state or replace/multiply records, `linCmt()`, `delay()`, AGQ or
+#'   `ll()` endpoints, an analytic outer Hessian, ...) says so once and keeps
+#'   the forward gradient; a subject rxode2 declines at run time does the same
+#'   for the whole fit.
+#'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
 #'   (Gauss-Legendre, `nAGQ` nodes per eta over `agqNsd` conditional
@@ -1741,12 +1761,21 @@ foceiControl <- function(
   zeroGradWarn = TRUE,
   sigmaSkip = TRUE,
   muRefExt = TRUE,
-  atolCheck = TRUE
+  atolCheck = TRUE,
+  adjointGrad = FALSE
 ) {
   #
   ## sensMethod: forward (variational) ODE parameter sensitivities.
   sensMethod <- match.arg(sensMethod)
   linCmtSensCarry <- match.arg(linCmtSensCarry)
+  checkmate::assertLogical(adjointGrad, any.missing = FALSE, len = 1)
+  # the adjoint gradient is the analytic gradient (fast = TRUE) at the inner optimizer's own etas
+  if (adjointGrad && missing(fast)) {
+    fast <- TRUE
+  }
+  if (adjointGrad && missing(etaPolish)) {
+    etaPolish <- "none"
+  }
   checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
   .relTolDefault <- is.null(rel.tol) || isTRUE(list(...)$relTolDefault)
@@ -2090,7 +2119,8 @@ foceiControl <- function(
   } else if (rxode2::rxIs(outerOpt, "character")) {
     # Default outer optimizer (when the user did not specify one): trust for
     # fast FOCEi (it uses the analytic outer Hessian), nlminb for the other
-    # analytic-gradient ("fast") methods, bobyqa for the ordinary methods.
+    # analytic-gradient ("fast") methods and for adjointGrad (no adjoint outer
+    # Hessian), bobyqa for the ordinary methods.
     # An explicit outerOpt (a single string) skips this; outerOptDefault
     # records that the default was taken so a *f wrapper (.foceiFastCtl) can
     # re-default a round-tripped control under fast=TRUE, and a fit downgraded
@@ -2098,7 +2128,7 @@ foceiControl <- function(
     if (missing(outerOpt)) {
       outerOpt <- if (!isTRUE(fast)) {
         "bobyqa"
-      } else if (isTRUE(as.logical(interaction)) && isTRUE(nAGQ == 0)) {
+      } else if (isTRUE(as.logical(interaction)) && isTRUE(nAGQ == 0) && !adjointGrad) {
         "trust"
       } else {
         "nlminb"
@@ -2705,6 +2735,7 @@ foceiControl <- function(
     sigmaSkip = sigmaSkip,
     muRefExt = muRefExt,
     atolCheck = atolCheck,
+    adjointGrad = adjointGrad,
     zeroTheta = zeroTheta,
     zeroThetaStep = as.double(zeroThetaStep)
   )

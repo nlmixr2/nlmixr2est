@@ -4834,6 +4834,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
       .plan <- .foceiHessianSweepPlan(.ui)
       c(.plan$ask, .plan$why)
     },
+    # the adjoint route builds another outer model, from the data facts
+    if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
+      c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)))
+    },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
     .dirMap,
@@ -6683,7 +6687,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .est0 <- .ret$thetaIni
   lower <- .ret$lower
   upper <- .ret$upper
-  while (inherits(.ret0, "try-error") && control$maxOuterIterations != 0 && .n <= control$nRetries) {
+  # (a subject rxode2 declined in the adjoint solve is not retried: the fit reruns on the forward gradient)
+  while (
+    inherits(.ret0, "try-error") &&
+      !.foceiAdjointRefused(.ret0) &&
+      control$maxOuterIterations != 0 &&
+      .n <= control$nRetries
+  ) {
     .draw <- TRUE
     if (isFALSE(control$zeroGradFirstReset) && grepl("bobyqa", attr(.ret0, "condition")$message)) {
       message("Changing to \"bobyqa\"")
@@ -7188,6 +7198,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     }
   })
   .foceiHessianSweepPrepare(ui, env$data)
+  .foceiAdjointPrepare(ui, env$data)
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE)) && !.foceiSensPruneData(env$data)) {
     rxode2::rxAssignControlValue(ui, "sensPrune", FALSE)
@@ -7343,6 +7354,12 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .fit0 <- .nlmixrFoceiRestartIfNeeded(.fit0, .env, .control)
     .foceiCollapseProbe(.fit0, .probeSnap, ui, .control)
   })
+  if (inherits(.ret0, "try-error") && .foceiAdjointRefused(.ret0)) {
+    # rxode2 declined a subject of the adjoint solve at run time: the whole fit runs on the forward gradient
+    .foceiAdjointSay(paste0(sub("^adjointGrad: ", "", attr(.ret0, "condition")$message), ", the fit starts again"))
+    rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
+    return(.foceiFamilyReturn(env, ui, ..., method = method, est = est))
+  }
   if (inherits(.ret0, "try-error")) {
     stop("Could not fit data\n  ", attr(.ret0, "condition")$message, call. = FALSE)
   }

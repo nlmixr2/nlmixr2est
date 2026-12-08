@@ -223,7 +223,8 @@ foceiControl(
   zeroGradWarn = TRUE,
   sigmaSkip = TRUE,
   muRefExt = TRUE,
-  atolCheck = TRUE
+  atolCheck = TRUE,
+  adjointGrad = FALSE
 )
 }
 \arguments{
@@ -1567,6 +1568,24 @@ mu-referencing); `FALSE` integrates their own sensitivity equations.}
 
 \item{atolCheck}{When `TRUE` (default), warn before estimating an ODE
 model when an uncensored observation is within `1e3 * atol` of zero.}
+
+\item{adjointGrad}{When `TRUE`, the analytic gradient of FOCE/FOCEI is
+formed with rxode2's discrete adjoint instead of forward sensitivities in
+the structural parameters (`fast = TRUE` and `etaPolish = "none"` unless
+given; the default outer optimizer is then `"nlminb"`).  The model is
+solved once by liblsoda for the states and their random-effect sensitivities
+with the steps recorded; one backward sweep over exactly those steps (the
+reversal of the solver's own steps) gives the exact inner Hessian, the
+log-determinant derivative and the gradient of the structural parameters
+that have no random effect (mu-referenced parameters and covariate
+coefficients need none).  The gradient is the forward one up to the solver
+tolerance; it pays off for models with about five or more states and
+several structural parameters without a random effect.  A fit the route
+does not cover (another solver, an eta in a bioavailability or lag,
+steady-state or replace/multiply records, `linCmt()`, `delay()`, AGQ or
+`ll()` endpoints, an analytic outer Hessian, ...) says so once and keeps
+the forward gradient; a subject rxode2 declines at run time does the same
+for the whole fit.}
 }
 \value{
 The control object that changes the options for the FOCEi

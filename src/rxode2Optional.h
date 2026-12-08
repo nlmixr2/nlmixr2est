@@ -44,8 +44,11 @@ extern "C" {
   typedef int (*nmDfSolveRefused_t)(rx_solve *rx);
   extern nmDfSolveRefused_t nmDfSolveRefused;
 
-  // rxode2's discrete adjoint (slots 123, 128, 129, 134, 135): the seeded reverse sweep over a solve's recorded
-  // steps with pair quadratures, as the sweep Hessian uses it (R/foceiHessianSweep.R)
+  // rxode2's discrete adjoint (slots 122, 123, 128, 129, 134, 135): the seeded reverse sweep over a solve's recorded
+  // steps with pair quadratures, as the sweep Hessian (R/foceiHessianSweep.R) and the adjoint gradient
+  // (R/foceiAdjoint.R) use it; slot 122 is a model's adjoint layout
+  typedef int (*nmAdjLayout_t)(SEXP mv, int method, int *lay);
+  extern nmAdjLayout_t nmAdjLayout;
   typedef void (*nmAdjLayoutSwap_t)(rx_solving_options *op, int *lay);
   extern nmAdjLayoutSwap_t nmAdjLayoutSwap;
   typedef void (*nmAdjJacSet_t)(t_dydt fn, int nComp, int nz, const int *row, const int *col);

@@ -1239,6 +1239,11 @@
       if (!.hasRxSens()) {
         return(.foceiAnalyticFallback("an rxode2 without symbolic sensitivities"))
       }
+      # its pooled solve integrates the registered outer model, an adjoint expansion in an
+      # adjointGrad fit, with a different column layout
+      if (!is.null(tryCatch(e$model$outerMeta$adj, error = function(err) NULL))) {
+        return(.foceiAnalyticFallback("the adjoint gradient"))
+      }
       # bounded thetas are estimated on a transformed scale and the pre-final Jacobian
       # hook corrects env$cov to the natural scale; an analytic install would overwrite
       # that with the internal-scale cov -> bow out to the (Jacobian-correct) FD path.
@@ -2313,7 +2318,8 @@
   order = 2L,
   third = FALSE,
   llik = .foceiOuterLlik(ui),
-  minimal = FALSE
+  minimal = FALSE,
+  adj = NULL
 ) {
   order <- as.integer(order)
   minimal <- isTRUE(minimal) && order >= 2L && !isTRUE(third) && "symmetric" %in% names(formals(rxode2::.rxSens))
@@ -2336,7 +2342,10 @@
       if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(llik)) "|llk",
       if (minimal) "|min",
-      if (minimal && .foceiHessianSweepPlan(ui)$ask) "|hs"
+      if (minimal && .foceiHessianSweepPlan(ui)$ask) "|hs",
+      if (!is.null(adj)) {
+        paste(c("|adj", adj$adjTheta, adj$type, adj$scale, unlist(adj$facts), adj$focei), collapse = ",")
+      }
     ),
     error = function(e) NULL
   )
@@ -2866,6 +2875,16 @@
       .hs <- if (minimal && .foceiHessianSweepPlan(ui)$ask) {
         tryCatch(.foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh), error = function(e) NULL)
       }
+      # adjointGrad: the first-order model becomes its adjoint expansion
+      .adj <- NULL
+      if (!is.null(adj)) {
+        .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, .dose, .pastLines, adj)
+        if (is.character(.adj)) {
+          return(.foceiAnalyticNote(.adj))
+        }
+        .modTxt <- .adj$text
+        .adj$text <- NULL
+      }
       .modTxt <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", .modTxt)
       .modTxt <- gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .modTxt)
       # Optimize common subexpressions exactly once: the augmented text is built from
@@ -2917,9 +2936,18 @@
       # (forward variational jumps at dose times) for the sensitivity compartments.  `cols`
       # precomputes solve-output column names/index maps; `cores` carries the fit's rxControl thread
       # count so the batched solves run parallel; `key` seeds the per-fit event-table reuse cache.
-      list(
+      # the adjoint expansion is megabytes of straight-line C: gcc -O3 needs 15-25 minutes and GBs on it, -O1 a
+      # fraction, and the solve is as fast
+      .augMod <- local({
+        if (!is.null(.adj)) {
+          .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
+          on.exit(options(.oO))
+        }
         # joined here so a failed background build takes this tryCatch's fallback
-        augMod = .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui)),
+        .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
+      })
+      list(
+        augMod = .augMod,
         dirs = dirs,
         ndir = length(dirs),
         fDirs = .fDirs,
@@ -2944,6 +2972,7 @@
         cores = .cores,
         key = .key,
         minimal = minimal,
+        adj = .adj,
         hs = .hs
       )
     },
