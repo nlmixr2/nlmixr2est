@@ -77,6 +77,8 @@
   `outerOpt = "trust"`, which uses the analytical outer Hessian.  A fit that
   falls back to `fast = FALSE` (e.g. `linCmt()`) still uses `bobyqa`.
 
+- FOCE `"nonmem"` with `fast = TRUE`: the eta Newton stops at the solve's noise floor instead of backtracking on solves that can no longer reduce the score, which removes most of its population solves (#1804).
+
 ## New features
 
 - `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV or AGQ
