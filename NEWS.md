@@ -8,6 +8,14 @@
   for the two or three directions a model usually has.  With an rxode2lincmt
   that sets the stride, the carry also takes more than 16 directions (up to
   its `.linCmtEtaDirMax()`); an older one keeps stride 16 and the 16 cap.
+- With `options(nlmixr2est.outerHessianSweep = TRUE)` the covariance step takes the R matrix from the same
+  one-sweep exact Hessian as the `outerOpt = "trust"` optimiser: one forward-minimal solve and one backward
+  sweep at the final estimates, in place of the `2 * npar + 1` exact gradients of `covGrad = TRUE`, the
+  `npar^2` objective stencil of the default, or the `1 + 2q` augmented solves of `covMethod = "analytic"`.
+  S comes from the exact per-subject scores.  A fit the sweep does not cover, or a run-time refusal, keeps
+  the covariance it had and says so once; `fit$env$covRSweep` is `TRUE` and `fit$env$covRSource` is
+  `"sweep"` when it served.  Off (the default) changes nothing.
+
 ## Bug fixes
 
 - A `linCmt()` parameter with an eta and a covariate that is constant within
