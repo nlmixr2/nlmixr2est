@@ -6224,17 +6224,21 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 
 #' Background model compiles during a fit's setup (rxode2's `.rxCompileAsyncBegin()`)
 #'
-#' One scope per fit; a nested begin is a no-op.  The compiles are in the background only
-#' with `options(rxode2.compile.async = TRUE)`; an rxode2 without the functions compiles in
-#' the foreground as before.
+#' One scope per fit; a nested begin is a no-op.  rxode2 compiles in the background
+#' unless `options(rxode2.compile.async = FALSE)`; an rxode2 without the functions
+#' compiles in the foreground as before.
+#' @param cores the fit's compile cores (`.nlmixr2estCompileCores()`)
 #' @return `TRUE` when this call opened the scope (and so must close it)
 #' @noRd
-.foceiCompileAsyncBegin <- function() {
-  .f <- get0(".rxCompileAsyncBegin", envir = asNamespace("rxode2"), inherits = FALSE)
-  if (!is.function(.f) || !is.null(nlmixr2global$compileAsync)) {
+.foceiCompileAsyncBegin <- function(cores = NULL) {
+  if (!is.null(nlmixr2global$compileAsync)) {
     return(invisible(FALSE))
   }
-  nlmixr2global$compileAsync <- .f()
+  .t <- .nlmixr2estCompileAsyncBegin(cores)
+  if (is.null(.t)) {
+    return(invisible(FALSE))
+  }
+  nlmixr2global$compileAsync <- .t
   invisible(TRUE)
 }
 
@@ -6244,7 +6248,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .t <- nlmixr2global$compileAsync
   if (!is.null(.t)) {
     on.exit(nlmixr2global$compileAsync <- NULL, add = TRUE)
-    get0(".rxCompileAsyncEnd", envir = asNamespace("rxode2"), inherits = FALSE)(.t)
+    .nlmixr2estCompileAsyncEnd(.t)
   }
   invisible()
 }
@@ -6967,7 +6971,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   invisible()
 }
 
-.foceiFamilyReturn <- function(env, ui, ..., method = NULL, est = "none") {
+.foceiFamilyReturn <- function(env, ui, ..., method = NULL, est = "none", addFoceiObjf = NA) {
   .control <- ui$control
   .control$est <- est
   ui$control <- .control
@@ -7069,12 +7073,12 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # happen -- the bulk of setup cost.  It is timed as "setup" (matching the
   # historical setupTime, which was measured around rxSymPySetupPred) so it is
   # not silently absorbed into the "other" bucket.
-  # With options(rxode2.compile.async = TRUE) the models' C compiles run in the
-  # background while the setup goes on; all are joined before the fit
-  # (.foceiFitInternal).
+  # The models' C compiles run in the background while the setup goes on
+  # (unless options(rxode2.compile.async = FALSE)); all are joined before the
+  # fit (.foceiFitInternal).
   .asyncOwn <- FALSE
   on.exit(if (.asyncOwn) try(.foceiCompileAsyncEnd(), silent = TRUE), add = TRUE)
-  .asyncOwn <- .foceiCompileAsyncBegin()
+  .asyncOwn <- .foceiCompileAsyncBegin(.nlmixr2estCompileCores(ui))
   if (!identical(rxode2::rxGetControl(ui, "muModel", "none"), "none")) {
     # the mu-referenced regression uses baseline covariates, so time-varying
     # ones stay with the outer optimizer
@@ -7402,7 +7406,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     assign("ui", rxode2::rxUiCompress(.env$ui), envir = .env)
   })
   .nAGQ <- tryCatch(.ret$foceiControl$nAGQ, error = function(e) 0L)
-  if (any(names(.ret) == "CWRES") && regexpr("^fo", est) == -1 && !isTRUE(.nAGQ > 0)) {
+  if (is.na(addFoceiObjf)) {
+    # a FOCE fit (interaction = 0: posthoc, ifoce, mfoce, ...) keeps its own
+    # objective; the output pass forces interaction = 0 and asks explicitly
+    .interaction <- tryCatch(.ret$foceiControl$interaction, error = function(e) 1L)
+    addFoceiObjf <- !identical(as.integer(.interaction), 0L)
+  }
+  if (any(names(.ret) == "CWRES") && regexpr("^fo", est) == -1 && !isTRUE(.nAGQ > 0) && addFoceiObjf) {
     # focei is available; add objective function.  Quadrature fits (laplace/agq,
     # nAGQ > 0) keep their own objective row active; use setOfv(fit, "focei") to
     # add the focei objective explicitly.
@@ -7523,7 +7533,7 @@ nlmixr2Est.output <- function(env, ...) {
   if (!exists("est", envir = env)) {
     env$est <- "posthoc"
   }
-  .foceiFamilyReturn(env, .ui, ..., est = env$est)
+  .foceiFamilyReturn(env, .ui, ..., est = env$est, addFoceiObjf = TRUE)
 }
 attr(nlmixr2Est.output, "nlmixr2LikPenalty") <- "full"
 # "output" is not an estimation method: it takes a completed environment and

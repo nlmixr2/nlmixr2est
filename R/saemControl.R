@@ -21,6 +21,13 @@
 #' @param nEm Number of iterations in the Expectation-Maximization
 #'     (EM) Step. This is equivalent to Monolix's \code{K_1}.
 #'
+#' @param emStepExp Step-size exponent of the EM phase: the k-th EM iteration
+#'     moves the parameters by \code{1/(k + 1)^emStepExp} of the way to their
+#'     new estimate (\code{1/k^emStepExp} when \code{nBurn = 0}); the burn-in
+#'     always takes the full step.  Default 1; Monolix uses 0.7, which decays
+#'     more slowly.  Must be in (0.5, 1] for the stochastic approximation to
+#'     converge.
+#'
 #' @param autoStop Boolean (default `FALSE`); stop the EM phase early once the
 #'   parameter trajectory is stationary.  The window only sees EM iterations
 #'   (after `nBurn`, and after the non-mu variance annealing starts at half of
@@ -533,6 +540,7 @@ saemControl <- function(
   seed = 99,
   nBurn = 200,
   nEm = 300,
+  emStepExp = 1,
   nBurnMin = 150L,
   nBurnMax = 500L,
   autoStop = FALSE,
@@ -746,6 +754,10 @@ saemControl <- function(
   eventSens <- match.arg(eventSens)
   mixProbMethod <- match.arg(mixProbMethod)
   checkmate::assertNumeric(mixProbStepExp, any.missing = FALSE, len = 1, lower = 0, finite = TRUE)
+  checkmate::assertNumber(emStepExp, lower = 0.5, upper = 1)
+  if (emStepExp <= 0.5) {
+    stop("'emStepExp' must be greater than 0.5", call. = FALSE)
+  }
   checkmate::assertNumeric(mixProbPriorN, any.missing = FALSE, len = 1, lower = 0, finite = TRUE)
   mixSampleMethod <- match.arg(mixSampleMethod)
   nonMuTheta <- match.arg(nonMuTheta)
@@ -918,6 +930,7 @@ saemControl <- function(
     eventSens = eventSens,
     mixProbMethod = mixProbMethod,
     mixProbStepExp = mixProbStepExp,
+    emStepExp = emStepExp,
     mixProbPriorN = mixProbPriorN,
     mixSampleMethod = mixSampleMethod,
     nonMuTheta = nonMuTheta,
