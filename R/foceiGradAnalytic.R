@@ -976,7 +976,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .min <- identical(.caller, "focei") &&
     is.null(.dirLL) &&
     !identical(rxode2::rxGetControl(.ui, "detHessian", "focei"), "conditional") &&
-    as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L &&
+    (as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L || (.plan$ask && is.null(.plan$why))) &&
     (!identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") ||
       (.plan$ask && is.null(.plan$why))) &&
     (!.foceiOuterWantsHessian(.ui) || (.plan$ask && is.null(.plan$why)))

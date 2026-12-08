@@ -606,6 +606,30 @@ nmTest({
     list(h = .h, msg = .m, grid = .grid)
   }
 
+  test_that("AGQ: the sweep Hessian equals main's (nodes and mode), at tight and at fit tolerance, on one thread or four", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    for (.n in 2:3) {
+      .on <- .sweepProbe(TRUE, "agq", agqControl, nAGQ = .n)
+      .off <- .sweepProbe(FALSE, "agq", agqControl, nAGQ = .n)
+      expect_false(any(grepl("outer Hessian sweep", .on$msg, fixed = TRUE)))
+      # the sweep fit builds the minimal grid, main's route the full one (the nodes' own first-order model and a
+      # model another fit of this session built are not asked for again)
+      if (.n == 2L) {
+        expect_true(any(.on$grid))
+        expect_false(any(.off$grid))
+      }
+      expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+      expect_false(identical(.on$h, .off$h))
+      expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-7)
+    }
+    .on <- .sweepProbe(TRUE, "agq", agqControl, nAGQ = 2L, tol = 1e-6, sigdig = 3L)
+    .off <- .sweepProbe(FALSE, "agq", agqControl, nAGQ = 2L, tol = 1e-6, sigdig = 3L)
+    expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-5)
+    # the rows of the threads are independent: one and four threads give the same matrix
+    .on4 <- .sweepProbe(TRUE, "agq", agqControl, nAGQ = 2L, cores = 4L)
+    expect_equal(.on4$h, .sweepProbe(TRUE, "agq", agqControl, nAGQ = 2L, cores = 1L)$h, tolerance = 1e-12)
+  })
+
   test_that("innerHessian = 'conditional' with the FOCEI determinant: the sweep Hessian equals main's", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     .on <- .sweepProbe(TRUE, "focei", foceiControl, innerHessian = "conditional", innerOpt = "trust")
@@ -616,34 +640,72 @@ nmTest({
     expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-7)
   })
 
-  test_that("what stays uncovered says why once: the conditional determinant Hessian", {
+  test_that("a trust fit on AGQ takes the same steps and reaches main's objective with the sweep Hessian", {
+    skip_on_cran()
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
-    .m <- character(0)
-    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
-      withCallingHandlers(
-        suppressWarnings(nlmixr2(
+    .fit <- function(sweep) {
+      withr::with_options(list(nlmixr2est.outerHessianSweep = sweep), {
+        suppressMessages(suppressWarnings(nlmixr2(
           .sweepModel,
           nlmixr2data::theo_sd,
-          "focei",
-          foceiControl(
+          "agq",
+          agqControl(
             print = 0L,
             calcTables = FALSE,
             covMethod = "",
             sigdig = 3L,
             fast = TRUE,
-            outerOpt = "trust",
-            maxOuterIterations = 2L,
-            detHessian = "conditional"
+            nAGQ = 2L,
+            outerOpt = "trust"
           )
-        )),
-        message = function(m) {
-          .m <<- c(.m, conditionMessage(m))
-          invokeRestart("muffleMessage")
-        }
-      )
-    })
+        )))
+      })
+    }
+    .on <- .fit(TRUE)
+    .off <- .fit(FALSE)
+    .it <- function(f) max(f$parHistData$iter[f$parHistData$type %in% c("Unscaled", "Scaled")])
+    expect_identical(.it(.on), .it(.off))
+    expect_equal(.on$objf, .off$objf, tolerance = 1e-6)
+    expect_equal(.on$theta, .off$theta, tolerance = 1e-5)
+  })
+
+  test_that("what stays uncovered says why once: the conditional determinant, a clamped AGQ grid", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    .say <- function(est, ctl, ...) {
+      .m <- character(0)
+      withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+        withCallingHandlers(
+          suppressWarnings(nlmixr2(
+            .sweepModel,
+            nlmixr2data::theo_sd,
+            est,
+            ctl(
+              print = 0L,
+              calcTables = FALSE,
+              covMethod = "",
+              sigdig = 3L,
+              fast = TRUE,
+              outerOpt = "trust",
+              maxOuterIterations = 2L,
+              ...
+            )
+          )),
+          message = function(m) {
+            .m <<- c(.m, conditionMessage(m))
+            invokeRestart("muffleMessage")
+          }
+        )
+      })
+      .m
+    }
+    .m <- .say("focei", foceiControl, detHessian = "conditional")
     expect_equal(
       sum(grepl("outer Hessian sweep: the conditional determinant Hessian is not covered", .m, fixed = TRUE)),
+      1L
+    )
+    .m <- .say("agq", agqControl, nAGQ = 2L, agqLow = -4, agqHi = 4)
+    expect_equal(
+      sum(grepl("outer Hessian sweep: AGQ with a clamped grid (agqLow/agqHi) is not covered", .m, fixed = TRUE)),
       1L
     )
   })
