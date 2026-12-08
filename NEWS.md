@@ -6,9 +6,9 @@
   defaults to `getOption("nlmixr2est.etaPolish", "newton")`, so a `fast = TRUE`
   fit reports the objective and the analytic gradient at the eta mode rather
   than where the inner optimizer stopped; the objective no longer depends on
-  the inner tolerance.  On the forward-sensitivity route this cost about 10%
-  more time for FOCEi; `etaPolish = "none"` restores the previous behavior
-  (#1695).
+  the inner tolerance.  On the forward-sensitivity route this costs about
+  10-25% more fit time for FOCEi and up to twice as much for AGQ;
+  `etaPolish = "none"` restores the previous behavior (#1695).
 - `est = "saem"` now solves the burn-in (`nBurn`) iterations at a relative
   ODE tolerance of `1e-4` (`saemControl(burnRtol = 1e-4)`, absolute tolerance
   loosened by the same factor) and returns to the `rxControl()` tolerance for
