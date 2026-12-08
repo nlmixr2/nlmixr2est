@@ -839,6 +839,7 @@
   .postEstimationBoundedTransformUi(env, .transforms, .ui)
   # the tables solve the models with the natural-scale thetas
   .mu2FitModelsReset(env)
+  .mu2FitDataReset(env)
 
   .newUi <- env$ui
   .xform <- .iterPrintXParFromUi(.newUi)

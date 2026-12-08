@@ -412,6 +412,31 @@ mu2env$expit <- rxode2::expit
   invisible()
 }
 
+#' Rebuild the fit's estimation data when its ui reads a covariate it lacks
+#'
+#' The data kept from the fit carries the `nlmixrMuDerCov#` columns, not
+#' necessarily the covariates the restored lines read.
+#'
+#' @param env fit environment
+#' @return nothing
+#' @noRd
+.mu2FitDataReset <- function(env) {
+  .ds <- get0("dataSav", envir = env, inherits = FALSE)
+  .od <- get0("origData", envir = env, inherits = FALSE)
+  if (!is.data.frame(.ds) || !is.data.frame(.od)) {
+    return(invisible())
+  }
+  .ui <- rxode2::rxUiDecompress(env$ui)
+  .cov <- setdiff(.ui$covariates, names(.ds))
+  if (length(.cov) == 0L || !all(.cov %in% names(.od))) {
+    return(invisible())
+  }
+  .e <- new.env(parent = emptyenv())
+  .foceiPreProcessData(.od, .e, .ui, get0("control", envir = env, inherits = FALSE)$rxControl)
+  assign("dataSav", .e$dataSav, envir = env)
+  invisible()
+}
+
 .uiFinalizeMu2hook <- function(ret) {
   if (length(.muRefTrans$cur) > 0L) {
     if (is.null(ret$ui)) {
