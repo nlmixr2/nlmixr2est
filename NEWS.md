@@ -82,8 +82,8 @@
 - The analytic covariance (`covMethod = "analytic"`), conditional-Hessian and AGQ Hessian
   sensitivity models now store each second-order pair once, which is the half the
   reader mirrors anyway (warf3: 219 to 135 states, theo: 26 to 20).  Covariances
-  and objectives are unchanged; a model with a modeled `f()`, `alag()`, `rate()` or
-  `dur()` keeps the full grid.  Needs a rxode2 with `.rxSens(symmetric = TRUE)`;
+  and objectives are unchanged; a model with a modeled `f()`, `alag()`, `rate()`,
+  `dur()` or an `mtime()` keeps the full grid.  Needs a rxode2 with `.rxSens(symmetric = TRUE)`;
   older rxode2 builds the full grid as before.
 - `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV or AGQ
   assembles the observed information in the C++ (f, R) kernel instead of the

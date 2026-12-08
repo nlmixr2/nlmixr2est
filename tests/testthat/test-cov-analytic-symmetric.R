@@ -78,8 +78,11 @@ nmTest({
     rxode2::.rxSens(s, ..., prune = prune)
   }
 
+  .symOk <- "symmetric" %in% names(formals(rxode2::.rxSens))
+
   test_that("the analytic covariance matches the full ordered grid with fewer states", {
     skip_on_cran()
+    skip_if_not(.symOk, "rxode2 without .rxSens(symmetric =)")
     .d <- .data()
     .sym <- .covFit(.mod(), .d)
     .nSym <- max(.states(), na.rm = TRUE)
@@ -100,5 +103,40 @@ nmTest({
     .b <- .covFit(.m, .d)
     expect_equal(.nA, max(.states(), na.rm = TRUE))
     expect_equal(.a$cov, .b$cov, tolerance = 1e-10)
+  })
+
+  test_that("an mtime() stays on the full grid and gives the same covariance", {
+    skip_on_cran()
+    skip_if_not(.symOk, "rxode2 without .rxSens(symmetric =)")
+    .m <- function() {
+      ini({
+        tka <- 0.4
+        tcl <- 1
+        tv <- 3.4
+        add.sd <- 0.3
+        eta.ka ~ 0.3
+        eta.cl ~ 0.2
+        eta.v ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        mtime(t1) <- exp(0.5 + eta.ka)
+        cle <- cl
+        if (t >= t1) cle <- 2 * cl
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cle / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- .data()
+    .a <- .covFit(.m, .d)
+    .nA <- max(.states(), na.rm = TRUE)
+    testthat::local_mocked_bindings(.nmRxSens = .full, .package = "nlmixr2est")
+    .b <- .covFit(.m, .d)
+    expect_equal(.nA, max(.states(), na.rm = TRUE))
+    expect_equal(.a$cov, .b$cov, tolerance = 1e-8)
   })
 })

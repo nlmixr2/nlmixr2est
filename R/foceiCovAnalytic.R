@@ -2226,6 +2226,23 @@
 .foceiAnalyticDoseVars <- function(.s) {
   grep("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = .s, all.names = TRUE), value = TRUE)
 }
+#' Can the 2nd-order sensitivities use rxode2's symmetric (unordered pair) layout?
+#'
+#' Not with a modeled f()/alag()/rate()/dur() or an mtime(): their event jumps index the
+#' full ordered pair grid, so a symmetric build integrates wrong 2nd-order states.
+#' @param .s pruned sensitivity environment
+#' @return logical
+#' @noRd
+.foceiAnalyticSymOk <- function(.s) {
+  length(.foceiAnalyticDoseVars(.s)) == 0L &&
+    !any(vapply(
+      c("..mtime", "..mtimeOrd", "..mtimeVars", "..eventVars"),
+      function(.v) {
+        length(get0(.v, envir = .s, inherits = FALSE)) > 0L
+      },
+      logical(1)
+    ))
+}
 #' @param order sensitivity tier: 2 (default) emits the 1st and 2nd-order chains; 1 emits
 #'   the 1st-order chain only, for a consumer needing just a/aR (the AGQ quadrature nodes
 #'   never read A/AR/RsigDir).  With `order = 1` the reader zero-fills A/AR naturally:
@@ -2341,10 +2358,9 @@
       # 2nd order (model f-directions only): the expensive expansion.  order = 1 skips it
       # entirely -- no 2nd-order state-sensitivity compartments, no f2/rvar2 chains.
       # the pair lists below read each unordered pair once (i before j), so the symmetric layout stores each pair once.
-      # Not for the third-order build (its 3rd-order states read the full pair grid) or modeled f()/alag()/rate()/dur()
-      # (dose jumps index the full ordered pair grid).
+      # Not for the third-order build (its 3rd-order states read the full pair grid) or event jumps (.foceiAnalyticSymOk).
       .s2 <- if (order >= 2L) {
-        .nmRxSens(.s, .mfDirs, .mfDirs, symmetric = !isTRUE(third) && length(.foceiAnalyticDoseVars(.s)) == 0L)
+        .nmRxSens(.s, .mfDirs, .mfDirs, symmetric = !isTRUE(third) && .foceiAnalyticSymOk(.s))
       } else {
         character(0)
       }
