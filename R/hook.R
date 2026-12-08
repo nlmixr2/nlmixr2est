@@ -164,8 +164,8 @@ preFinalParTableHooks <- function(name = NULL) {
 .preProcessHooks <- new.env(parent = emptyenv())
 
 .orderPreProcessHookNames <- function(names) {
-  # mu5 (0/1 covariate) rewrite reads the final model; the bounded transform runs last
-  .last <- c(".uiApplyMu5", ".preProcessBoundedTransform")
+  # the mu-referencing rewrites read the final model; the bounded transform runs last
+  .last <- c(".uiApplyMuRewrite", ".uiApplyMu5", ".preProcessBoundedTransform")
   c(names[!(names %in% .last)], .last[.last %in% names])
 }
 
