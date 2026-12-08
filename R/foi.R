@@ -105,6 +105,7 @@ nlmixr2Est.foi <- function(env, ...) {
   assign("control", env$control, envir = .ret$env)
   rm("control", envir = .ret$env)
   .addObjDfToReturn(.ret, .objDf)
+  .foReportFoWithoutPosthoc(.ret, .posthoc)
   .ret
 }
 attr(nlmixr2Est.foi, "nlmixr2LikPenalty") <- "full"
