@@ -881,8 +881,11 @@
 - `est = "saem"`'s Gaussian-quadrature objective was `Inf`, and the residual
   error's linearized standard error missing, for a proportional-only error when
   an observation's prediction was 0 (for example a concentration at the dose
-  time).  Both now take a zero prediction as 1 there, as the SAEM kernel does
-  when it estimates the parameters (#1625).
+  time).  SAEM now treats a zero prediction as FOCEi does: the residual
+  variance comes from the prediction itself, a variance of 0 is taken as 1 and
+  a tiny one is floored, in the estimation and in both objectives.  Before, it
+  took a zero prediction as 1 in the proportional term, which
+  `saemControl(propZero = "legacy")` keeps (#1625).
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of

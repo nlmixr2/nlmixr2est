@@ -7423,7 +7423,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
         "penEtaOrd",
         "saemMstep",
         "residLogW",
-        "resW"
+        "resW",
+        "propZero"
       )) {
         .saemCfg2[[.v]] <- .saemCfg[[.v]]
       }
