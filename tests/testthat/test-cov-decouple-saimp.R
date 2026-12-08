@@ -97,13 +97,15 @@ nmTest({
     expect_equal(.f$covMethod, "imp")
     expect_true(.isPdFinite(.f$cov))
     expect_identical(.f$env$covOptions$imp, unclass(impCovControl()))
-    .ic <- impCovControl(isample = 600L, impSeed = 7L)
+    .ic <- impCovControl(nIter = 2L, isample = 600L, impSeed = 7L)
+    .recordCovRecompute()
     .f2 <- suppressWarnings(nlmixr2(
       .lc,
       .d,
       est = "saem",
       control = saemControl(print = 0L, nBurn = 100, nEm = 100, covMethod = "imp", covImpControl = .ic)
     ))
+    expect_identical(.covRecomputeSeen$ctl, list(.ic))
     expect_equal(.f2$covMethod, "imp")
     expect_identical(.f2$env$covOptions$imp, unclass(.ic))
     # the defaults on the same fit give another covariance
