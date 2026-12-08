@@ -155,18 +155,24 @@
 #' @param shrink a fit's shrinkage table (with Shapiro-Wilk rows), or a list
 #'   of them
 #' @param eta name of the ETA
-#' @return named numeric vector `mean`, `sd`, `meanP`, `shapiroW`, `shapiroP`
-#'   (`NA` when absent)
+#' @param rn named character vector of the rows to read; the names name the
+#'   result
+#' @return named numeric vector, by default `mean`, `sd`, `meanP`, `shapiroW`,
+#'   `shapiroP` (`NA` when absent)
 #' @author Matthew L. Fidler
 #' @noRd
-.etaNormalityShrink <- function(shrink, eta) {
-  .rn <- c(
+.etaNormalityShrink <- function(
+  shrink,
+  eta,
+  rn = c(
     mean = "mean",
     sd = "sd",
     meanP = "p-value",
     shapiroW = .shrinkShapiroRows[1],
     shapiroP = .shrinkShapiroRows[2]
   )
+) {
+  .rn <- rn
   .ret <- setNames(rep(NA_real_, length(.rn)), names(.rn))
   .tabs <- if (is.data.frame(shrink)) list(shrink) else shrink
   for (.t in .tabs) {

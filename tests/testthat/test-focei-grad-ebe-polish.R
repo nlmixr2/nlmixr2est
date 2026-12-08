@@ -48,7 +48,11 @@ nmTest({
   .ebePolishNm <- c("tcl", "tv", "add.sd")
 
   test_that("etaPolish control: default, validation, option", {
-    withr::with_options(list(nlmixr2est.etaPolish = NULL), expect_identical(foceiControl()$etaPolish, "none"))
+    withr::with_options(list(nlmixr2est.etaPolish = NULL), {
+      for (.f in c("foceiControl", "agqControl", "laplaceControl")) {
+        expect_identical(do.call(.f, list())$etaPolish, "newton")
+      }
+    })
     expect_identical(foceiControl(etaPolish = "newton1")$etaPolish, "newton1")
     expect_identical(agqControl(etaPolish = "newton")$etaPolish, "newton")
     expect_identical(laplaceControl(etaPolish = "newton1")$etaPolish, "newton1")
@@ -60,9 +64,15 @@ nmTest({
     expect_error(foceiControl(etaPolishCurvature = NA))
     expect_error(foceiControl(etaPolish = "chord"))
     withr::with_options(list(nlmixr2est.etaPolish = "newton1"), expect_identical(foceiControl()$etaPolish, "newton1"))
-    for (.f in c("foceiControl", "agqControl", "laplaceControl")) {
-      .ctl <- do.call(.f, list(etaPolish = "newton"))
-      expect_identical(eval(rxUiDeparse(.ctl, "ctl")[[3]])$etaPolish, "newton")
+    # an explicit value survives the deparse even when the option default differs
+    for (.m in c("none", "newton")) {
+      .other <- if (.m == "none") "newton" else "none"
+      withr::with_options(list(nlmixr2est.etaPolish = .other), {
+        for (.f in c("foceiControl", "agqControl", "laplaceControl")) {
+          .ctl <- do.call(.f, list(etaPolish = .m))
+          expect_identical(eval(rxUiDeparse(.ctl, "ctl")[[3]])$etaPolish, .m)
+        }
+      })
     }
   })
 
@@ -96,18 +106,18 @@ nmTest({
 
   .cases <- list(list(est = "focei", args = list()), list(est = "foce", args = list(foce = "nonmem")))
   for (.case in .cases) {
-    test_that(paste("etaPolish", .case$est, ": default is none; newton1 and newton polish the eta mode"), {
+    test_that(paste("etaPolish", .case$est, ": default is newton; newton1 and newton polish the eta mode"), {
       skip_on_cran()
       skip_if_not_installed("nlmixr2data")
       withr::local_options(nlmixr2est.etaPolish = "none")
       fit <- function(mode, tight = FALSE) do.call(.ebePolishFit, c(list(.case$est, mode, tight), .case$args))
-      def <- nlmixr2ObjGrad(fit(NULL))
+      def <- withr::with_options(list(nlmixr2est.etaPolish = NULL), nlmixr2ObjGrad(fit(NULL)))
       non <- nlmixr2ObjGrad(fit("none"))
-      # "none" is the default, bit for bit
-      expect_identical(non$objective, def$objective)
-      expect_identical(non$gradient, def$gradient)
       ref <- nlmixr2ObjGrad(fit("newton", TRUE)) # tight inner: the exact mode
       nw <- nlmixr2ObjGrad(fit("newton"))
+      # "newton" is the default, bit for bit
+      expect_identical(nw$objective, def$objective)
+      expect_identical(nw$gradient, def$gradient)
       nw1 <- nlmixr2ObjGrad(fit("newton1"))
       dObj <- function(r) abs(r$objective - ref$objective)
       dGr <- function(r) max(abs(r$gradient - ref$gradient) / pmax(abs(ref$gradient), 1))
