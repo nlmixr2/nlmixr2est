@@ -2,6 +2,13 @@
 
 ## Changed defaults
 
+- `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now
+  defaults to `getOption("nlmixr2est.etaPolish", "newton")`, so a `fast = TRUE`
+  fit reports the objective and the analytic gradient at the eta mode rather
+  than where the inner optimizer stopped; the objective no longer depends on
+  the inner tolerance.  On the forward-sensitivity route this cost about 10%
+  more time for FOCEi; `etaPolish = "none"` restores the previous behavior
+  (#1695).
 - `est = "saem"` now solves the burn-in (`nBurn`) iterations at a relative
   ODE tolerance of `1e-4` (`saemControl(burnRtol = 1e-4)`, absolute tolerance
   loosened by the same factor) and returns to the `rxControl()` tolerance for
@@ -78,8 +85,7 @@
   `"nonmem"` up to 1e-4 relative).  `"newton1"` takes one exact-Hessian Newton
   step per subject after the inner optimizer (FOCEI and AGQ: kept only if the
   subject's objective does not rise); `"newton"` iterates to round-off.
-  Objective and gradient are then evaluated at the same eta.  The default
-  `"none"` leaves every fit unchanged.
+  Objective and gradient are then evaluated at the same eta.
 - The analytic FOCEi outer gradient and covariance (`fast = TRUE`) now reuse the
   eta sensitivities for structural thetas that act only through a parameter
   carrying an eta, whatever the covariate model (maturation, Emax,
