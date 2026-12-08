@@ -59,6 +59,7 @@ nmTest({
 
   test_that("minimal second-order layout integrates fewer states and keeps the shared columns", {
     skip_if_not_installed("symengine")
+    skip_if_no_sens_subset()
     .full <- .mgBuild(.mgModel, FALSE)
     .min <- .mgBuild(.mgModel, TRUE)
     .n <- length(rxode2::rxState(.full$augMod))
@@ -95,10 +96,10 @@ nmTest({
     }
     .full <- length(rxode2::rxState(.mgBuild(.mgModel, FALSE)$augMod))
     .min <- length(rxode2::rxState(.mgBuild(.mgModel, TRUE)$augMod))
-    expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "trust")), .full)
-    expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "nlminb")), .full)
-    expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs")), .min)
-    expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")), .min)
+    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust")), .full)
+    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "nlminb")), .full)
+    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust", outerTrustHessian = "bfgs")), .min)
+    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "lbfgsb3c")), .min)
   })
 
   test_that("a Hessian fit and a gradient-only fit do not share a cached model", {
