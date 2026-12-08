@@ -94,11 +94,24 @@
   or lag), several endpoints, an eta in an initial condition and FOCE+ are
   covered.  A fit the route does not cover (another solver, steady-state or
   replace/multiply records, `linCmt()`, `delay()`, AGQ, ...)
-  says why once and runs on the forward gradient, as does a fit in which
-  rxode2 declines a subject at run time.  Nothing changes for a fit that does
+  says why once and runs on the forward gradient.  A subject rxode2 declines
+  at run time is said once and takes the per-subject finite difference of a
+  failed subject (as on the forward route) while the other subjects keep the
+  adjoint gradient; when more than a quarter of the subjects are declined the
+  fit starts again on the forward gradient.  Nothing changes for a fit that does
   not set the option.  The warm start of the inner optimizer gets the true
   `d eta-hat / d theta` of the adjoint route.  Needs an rxode2 with the
-  discrete adjoint (rxode2 #2172, #2174, #2176, #2177).
+  discrete adjoint (rxode2 #2172, #2174, #2176, #2177).  A subject whose
+  reversal passes through liblsoda steps past the stability limit of their
+  formula (very fast absorption, a very stiff effect compartment, loose
+  tolerances) is verified by rxode2's per-subject check, which compares the
+  reversed `d x / d eta` with the forward tangents the same solve carries
+  (needs rxode2's check slots; `options(nlmixr2est.adjointCheck = FALSE)`
+  switches it off).  A subject that fails the check is solved again with the
+  same solver at 10, 100, ... up to 100000 times tighter tolerance; only one that
+  still fails takes the per-subject finite difference.  The counts are said
+  once per fit (`fit$env$nAdjCheck`).  Without the check slots such a subject
+  is declined as before.
 
 - `foceiControl(adjointGrad = TRUE)` also forms the exact Laplace gradient of `est = "laplace"` fits and of `ll()` /
   `dpois()`-type count endpoints from the discrete adjoint.  The log-density is the model output; one solve of the
@@ -843,11 +856,14 @@
 
 ### Estimation
 
+- `est = "saem"`'s uninformative-eta test no longer flags an eta that enters
+  the prediction linearly (e.g. `v <- tv + eta.v` in a dose-free model); it
+  only looked at the prediction's curvature, so those etas were frozen and
+  Omega collapsed to 0 (#1756).
 - `est = "imp"`/`"impmap"` with `combSens = FALSE` now estimate the non-mu
   thetas of a `dnorm()`, `t()` or `cauchy()` endpoint; the separate
   theta-sensitivity model gave the prediction where the M-step reads the
   log-density, so those thetas never moved (#1713).
-
 - `tad()`, `tlast()` and `dosenum()` no longer read `NA` at every
   observation during estimation: the estimators' walk over a subject's
   records now replays its doses as `rxSolve()` does, so FOCEi no longer
@@ -866,6 +882,21 @@
 - `est = "fo"`/`"foi"` with `posthoc = FALSE` no longer reports a FOCE/FOCEi
   objective evaluated at eta = 0 as `$objf`; it reports the FO objective
   (#1746).
+- `est = "posthoc"` now converts a FOCEi-family control (`foceiControl()`,
+  `foceControl()`, `agqControl()`, `mfoceiControl()`, ..., such as a fit's
+  own `fit$control`) keeping its settings, instead of replacing it by
+  `posthocControl()` defaults.  Re-evaluating a FOCEi fit this way now gives
+  the FOCEi objective rather than FOCE.  Posthoc always turns the
+  mu-referenced regression (`muModel`) off so the thetas stay fixed (#1729).
+- `est = "posthoc"` now also converts a `laplaceControl()` (and
+  `mlaplaceControl()`/`ilaplaceControl()`), keeping the Laplace treatment of
+  Gaussian endpoints in the new `posthocControl(laplace = TRUE)`, so posthoc
+  with a Laplace fit's `fit$control` reproduces its objective (#1747).
+- `est = "posthoc"` now also converts a `stieltjesControl()`, keeping its
+  quadrature settings (`nAGQ`, `agqRule`, `agqGrid`, ...) and dropping the
+  `stage1` method, which does not apply to a posthoc evaluation.  A
+  Stieltjes fit's `fit$control` now carries the quadrature grid the fit froze
+  (`agqStartGrid`), so posthoc with it reproduces the fit's objective (#1747).
 - The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
   covariance builder no longer reuse an eta's sensitivity direction for a
   mu-referenced theta or covariate coefficient that also moves another model

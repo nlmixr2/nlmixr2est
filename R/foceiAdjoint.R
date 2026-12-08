@@ -302,6 +302,14 @@
   if (is.null(.x$jacComp) || is.null(.h) || !length(.h$nb) || !identical(.h$nOutAll, length(.outs))) {
     return("the adjoint expansion has no output gradients")
   }
+  # the a-posteriori check of rxode2's liblsodaadj reversal: the recorded state holding d x_c / d eta_l (0-based, -1 when the
+  # tangent was pruned or c is not a model state) at [l + nE * c], and the index of eta_l among the quadrature parameters
+  .nE <- length(mfDirs)
+  .chkTan <- rep(-1L, .nE * length(.x$st))
+  for (.c in which(.x$st %in% st)) {
+    .t <- match(paste0("rx_as_", .x$st[.c], "_", mfDirs), .x$st) - 1L
+    .chkTan[seq_len(.nE) + .nE * (.c - 1L)] <- ifelse(is.na(.t), -1L, .t)
+  }
   .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
   .txt <- .foceiUnbracket(paste(c(.x$text, .lines[.isIc & !.isIcBase], .lines[.isOut], .csL), collapse = "\n"))
   list(
@@ -320,6 +328,8 @@
       h2 = as.integer(rbind(.h$row, .h$u, .h$r, .h$val)),
       h2dim = as.integer(c(.h$nb, .h$nh, .h$nOut))
     ),
+    chkTan = as.integer(.chkTan),
+    chkPar = length(split$adjTheta) + seq_len(.nE) - 1L,
     type = split$type,
     src = split$src,
     adjTheta = split$adjTheta
@@ -350,6 +360,8 @@
     adjNbase = as.integer(.a$nBase),
     adjNout = as.integer(.a$nOut),
     adjNp = as.integer(.a$nPar),
+    adjChkTan = if (isTRUE(getOption("nlmixr2est.adjointCheck", TRUE))) as.integer(.a$chkTan) else integer(0),
+    adjChkPar = as.integer(.a$chkPar),
     adjTrans = .comp$trans,
     adjN = .comp$n,
     adjJacRow = as.integer(.a$jacComp$row),

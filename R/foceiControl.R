@@ -91,6 +91,9 @@
   # (maxInnerIterations = 0): set by the refits that hold the ETAs
   # only to report them (.covInnerIterations(), R/cov.R)
   "covMaxInnerIterations",
+  # the agqCenter="start" grid a stieltjes fit saves for posthoc; a
+  # foceiControl() does not keep it
+  "agqStartGrid",
   # trust-region inner tolerance (trustFterm and trustMterm) of the
   # covariance step's inner problems; NULL derives each from the
   # fit's (the probe-tolerance rule, src/inner.cpp CovInnerTolGuard)
@@ -1390,17 +1393,24 @@
 #'   tolerance; it pays off for models with about five or more states and
 #'   several structural parameters without a random effect.  A fit the route
 #'   does not cover (another solver, an eta in a bioavailability or lag,
-#'   steady-state or replace/multiply records, `linCmt()`, `delay()`, AGQ,
-#'   an analytic outer Hessian, ...) says so once and keeps
-#'   the forward gradient; a subject rxode2 declines at run time does the same
-#'   for the whole fit.  With `est = "laplace"` or an `ll()` endpoint the exact
-#'   Laplace gradient is formed the same way: the log-density is the model
-#'   output, the inner Hessian and its inverse W come from a first sweep, and a
-#'   second solve of the extended model (states, their random-effect
-#'   sensitivities and the contracted second-order state, with W as
-#'   parameters) gives the log-determinant derivative in one more sweep.
-#'   Censoring, modeled bioavailability, lag, rate or duration, steady state
-#'   and `linCmt()` keep the forward gradient.
+#'   steady-state or replace/multiply records, `linCmt()`, `delay()`, AGQ, an analytic outer Hessian, ...) says so once and keeps
+#'   the forward gradient.  A subject rxode2 declines at run time is said once
+#'   and takes the per-subject finite difference of a failed subject while
+#'   the others keep the adjoint gradient (the fit starts again on the forward
+#'   gradient when more than a quarter of the subjects are declined).  A subject
+#'   whose reversal passes through steps past the stability limit of their
+#'   formula is verified by rxode2's per-subject check (the reversed
+#'   `d x / d eta` against the forward tangents of the same solve); one that
+#'   fails it is solved again by the same solver at 10, 100, ... up to 100000 times
+#'   tighter tolerance, and only one that still fails takes the finite
+#'   difference.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
+#'   subjects declined.
+#'   With `est = "laplace"` or an `ll()` endpoint the exact Laplace gradient is
+#'   formed the same way: the log-density is the model output, one solve of the
+#'   second-order eta model of the inner Hessian and one sweep give the inner
+#'   Hessian, the log-determinant derivative and the gradient of every structural
+#'   parameter.  Censoring, modeled bioavailability, lag, rate or duration,
+#'   steady state and `linCmt()` keep the forward gradient there.
 #'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
