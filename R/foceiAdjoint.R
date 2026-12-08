@@ -893,7 +893,7 @@
   grepl(
     paste0(
       "^adjointGrad: (rxode2 declined|the second-order sensitivities of the adjoint solve",
-      "|the adjoint gradient was refused)"
+      "|the adjoint gradient was refused|an observation at a zero prediction)"
     ),
     conditionMessage(attr(x, "condition"))
   )
