@@ -30178,7 +30178,10 @@ static bool foceiHessianSensitivitySupport(int n) {
   const auto &g = _gradPooled;
   return op_foceiUseAnalyticGrad && g.ok && !g.isLL && g.neta > 0 &&
     g.neta == op_focei.neta && (int)g.gMap.size() == n && !g.nLam && g.gFold.empty() &&
-    g.hasR && !g.f2.empty() && !g.rvar2.empty();
+    g.hasR && !g.f2.empty() && !g.rvar2.empty() &&
+    // the minimal grid leaves the theta-theta rows out; the Hessian reads them
+    g.f2.size() == g.f1.size() * (g.f1.size() + 1) / 2 &&
+    (int)g.rvar2.size() == g.nd * (g.nd + 1) / 2;
 }
 
 static bool foceiHessianObjectiveSupport() {
