@@ -329,4 +329,51 @@ nmTest({
     expect_equal(unname(fixef(separate)), unname(fixef(fused)), tolerance = 1e-4)
     expect_equal(as.numeric(separate$objf), as.numeric(fused$objf), tolerance = 1e-4)
   })
+
+  test_that("combSens=FALSE scores dnorm()/t() endpoints by their log-density (#1713)", {
+    skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
+    .dnorm <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45
+        eta.ka ~ 0.6; eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        linCmt() ~ add(add.sd) + dnorm()
+      })
+    }
+    .t <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45
+        eta.ka ~ 0.6; eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        linCmt() ~ add(add.sd) + dt(15)
+      })
+    }
+    .fit <- function(model, combSens) {
+      rxode2::rxSetSeed(42)
+      suppressWarnings(suppressMessages(nlmixr2(
+        model,
+        nlmixr2data::theo_sd,
+        "imp",
+        impControl(print = 0L, nIter = 5L, isample = 100L, covMethod = "", combSens = combSens)
+      )))
+    }
+    for (.m in list(.dnorm, .t)) {
+      .sep <- .fit(.m, FALSE)
+      .fus <- .fit(.m, TRUE)
+      # the non-mu thetas moved off their initial values, as the fused build moves them
+      expect_false(isTRUE(all.equal(unname(fixef(.sep)["tv"]), 3.45)))
+      expect_false(isTRUE(all.equal(unname(fixef(.sep)["add.sd"]), 0.7)))
+      expect_equal(unname(fixef(.sep)), unname(fixef(.fus)), tolerance = 1e-4)
+    }
+  })
 })
