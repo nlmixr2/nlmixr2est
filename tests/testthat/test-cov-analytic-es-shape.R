@@ -26,7 +26,7 @@ nmTest({
         cp ~ add(add.sd) + prop(prop.sd)
       })
     }
-    .save <- rxode2:::.rxEventSensShapeSave
+    .save <- .foceiEsShapeSave
     .calc <- .foceiCalcRanalytic
     .sel <- .covSelectFocei
     .seen <- new.env()
@@ -91,11 +91,17 @@ nmTest({
     )))
     # a solve of the fit's own model installs its event-sensitivity shape
     .p <- c(.fit$fixef, setNames(rep(0, nrow(.fit$omega)), rownames(.fit$omega)))
-    suppressWarnings(rxode2::rxSolve(.fit$ui, .p, nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID == 1, ],
-                                     omega = NULL, sigma = NULL, returnType = "data.frame"))
-    .before <- rxode2:::.rxEventSensShapeSave()
+    suppressWarnings(rxode2::rxSolve(
+      .fit$ui,
+      .p,
+      nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID == 1, ],
+      omega = NULL,
+      sigma = NULL,
+      returnType = "data.frame"
+    ))
+    .before <- .foceiEsShapeSave()
     suppressMessages(suppressWarnings(foceiCovAnalytic(.fit)))
-    .after <- rxode2:::.rxEventSensShapeSave()
+    .after <- .foceiEsShapeSave()
     .keep <- c(1:36, 41:length(.before))
     expect_identical(.after[.keep], .before[.keep])
   })

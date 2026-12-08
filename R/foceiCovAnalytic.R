@@ -4253,22 +4253,8 @@
   TRUE
 }
 
-#' Solve an augmented sensitivity model at its observation (EVID 0) records
-#'
-#' The one rxSolve() of an augmented model, for a subject ([.foceiAnalyticSolveFA]) or
-#' the population ([.foceiAnalyticSolveAll]'s fallback from the shared pool).  Benign
-#' solver warnings are muffled; an error returns `NULL` with what rxSolve() said noted.
-#' @param aug augmented model ([.foceiAnalyticAugModelDirs])
-#' @param params named parameters, or a data frame with one row per subject
-#' @param ev event data
-#' @param tol `atol` then `rtol`; a single value is both
-#' @return the solve as a data frame, or `NULL`
-#' @noRd
-# rxSolve() of an augmented model installs that model's event-sensitivity shape, whose
-# dydt is wider than the fit's own, and leaves it installed.  Every solve of an augmented model
-# that goes through rxSolve (the standalone foceiCovAnalytic(), the live hook, the pool's
-# fallback for AGQ and the conditional Hessian) passes through .foceiAnalyticRxSolve(), so the
-# shape that was live on entry is put back here, once, and not at each caller.
+# rxSolve() of an augmented model leaves its (wider) event-sensitivity shape installed;
+# .foceiAnalyticRxSolve() puts back the shape that was live on entry.
 .foceiEsShapeSave <- function() {
   tryCatch(get(".rxEventSensShapeSave", envir = asNamespace("rxode2"))(), error = function(e) NULL)
 }
@@ -4282,6 +4268,17 @@
   invisible(.ok)
 }
 
+#' Solve an augmented sensitivity model at its observation (EVID 0) records
+#'
+#' The one rxSolve() of an augmented model, for a subject ([.foceiAnalyticSolveFA]) or
+#' the population ([.foceiAnalyticSolveAll]'s fallback from the shared pool).  Benign
+#' solver warnings are muffled; an error returns `NULL` with what rxSolve() said noted.
+#' @param aug augmented model ([.foceiAnalyticAugModelDirs])
+#' @param params named parameters, or a data frame with one row per subject
+#' @param ev event data
+#' @param tol `atol` then `rtol`; a single value is both
+#' @return the solve as a data frame, or `NULL`
+#' @noRd
 .foceiAnalyticRxSolve <- function(aug, params, ev, tol) {
   .foceiAnalyticNote(NULL)
   .esKeep <- .foceiEsShapeSave()

@@ -35,9 +35,18 @@ nmTest({
               cp ~ prop(prop.sd)
             })
           }
-          .f <- suppressMessages(nlmixr2(.m, .d, est = "focei",
-            control = foceiControl(print = 0L, fast = TRUE, covMethod = covMethod,
-                                   maxOuterIterations = 0L, calcTables = FALSE)))
+          .f <- suppressMessages(nlmixr2(
+            .m,
+            .d,
+            est = "focei",
+            control = foceiControl(
+              print = 0L,
+              fast = TRUE,
+              covMethod = covMethod,
+              maxOuterIterations = 0L,
+              calcTables = FALSE
+            )
+          ))
           .f$cov
         },
         args = list(covMethod = covMethod)
