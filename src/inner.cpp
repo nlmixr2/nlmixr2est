@@ -23020,6 +23020,10 @@ struct LapSub {
   arma::mat Q;              // the sets' quadratures, (neta + 2) x np
   arma::mat Hn, Hi;         // Oi - sum A and its inverse
   arma::vec csVal;          // covariate scales
+  // the endpoint (CMT) basis of this model while the engine sweeps: a model that shares the pool with a larger
+  // one reads its endpoint switch (rxEq(CMT, n)) in its own numbering, which the companion's output gradients
+  // need too; the shift is undone when the sweep's quadratures are back
+  std::shared_ptr<OdeSwapCmtScope> cmtHold;
 };
 struct LapCtx {
   const FoceiGradPooledSetup *G;
@@ -23045,6 +23049,7 @@ static bool lapReadBack(int cSub, int nobs, const LapCtx &X, LapSub &S) {
   };
   if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, G.neta, nobs, lhs.data(), E, &grab)) return false;
   (*X.pre)[(size_t)cSub] = 1;
+  S.cmtHold.reset(new OdeSwapCmtScope(odeSlotOuter, X.op, ind));
   return true;
 }
 static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase, int np,
@@ -23084,12 +23089,12 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
     }
     return nSet;
   }
+  S.cmtHold.reset();
   if (nPrev != nSet || grad == nullptr) return 0;
   S.Q.set_size(nSet, np);
   for (int k = 0; k < nSet; ++k)
     for (int p = 0; p < np; ++p) S.Q(k, p) = grad[(size_t)k * np + p];
   if (!S.Q.is_finite()) return 0;
-  (void)nAdj;
   ok = 1;
   return 0;
 }
@@ -23126,6 +23131,7 @@ static int lapSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
   int n = 0;
   for (int i = 0; i < nsub; ++i) {
+    S[(size_t)i].cmtHold.reset();
     if (ok[(size_t)i]) n++;
     else Es[(size_t)i].ok = false;
   }

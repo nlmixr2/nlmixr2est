@@ -486,6 +486,15 @@
   once per fit (`fit$env$nAdjCheck`).  Without the check slots such a subject
   is declined as before.
 
+- `foceiControl(adjointGrad = TRUE)` also forms the exact Laplace gradient of `est = "laplace"` fits and of `ll()` /
+  `dpois()`-type count endpoints from the discrete adjoint.  The log-density is the model output; one solve of the
+  second-order eta model of the inner Hessian (the states `innerHess2` already carries, so the two share the solve
+  pool) and one backward sweep give the inner Hessian, `W = -H^-1/2`, the log-determinant derivative and the gradient
+  of every structural parameter (residual and distribution parameters included).  The eta predictor of the warm start
+  is the true `d eta-hat / d theta`.  A modeled bioavailability, lag, rate or duration, steady state, censoring,
+  `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient and say why once.  Nothing changes for a
+  fit that does not set the option.
+
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
   `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit, or of an AGQ fit (`nAGQ > 1` with interaction: one seeded sweep per quadrature node
   and one at the mode) or a fit with `innerHessian = "conditional"` (liblsoda) from one seeded reverse sweep over the
