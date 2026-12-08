@@ -12,7 +12,7 @@
 #' @noRd
 .muLabel <- function(n) {
   if (use.utf()) {
-    paste0("μ", intToUtf8(0x2080 + n))
+    paste0("μ",intToUtf8(0x2080 + n))
   } else {
     paste0("mu", n)
   }
