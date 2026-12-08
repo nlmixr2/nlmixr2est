@@ -8849,6 +8849,26 @@ static inline bool contribDeclineAnalyticGrad(void) {
   return declineHere(119);
 }
 
+// analyticOuterGradDirect plus its success/decline-reason counters.
+static bool analyticOuterGradDirectCounted(double *theta, double *g) {
+  int _nw = op_focei.nDeclineNewton, _n0 = op_focei.nDeclineE0;
+  if (analyticOuterGradDirect(theta, g)) {
+    op_focei.nAnalyticGradDirect++;
+    return true;
+  }
+  // If neither of the two attributed reasons fired, it was something else.
+  if (_gradPooled.ok && op_focei.nDeclineNewton == _nw && op_focei.nDeclineE0 == _n0) {
+    op_focei.nDeclineOther++;
+  }
+  return false;
+}
+
+static void analyticOuterGradWarnDecline() {
+  if (op_focei.warnedAnalyticFallback) return;
+  op_focei.warnedAnalyticFallback = 1;
+  Rf_warning("analytic outer gradient declined; used finite differences");
+}
+
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
   op_focei.calcGrad = 1;
@@ -8873,26 +8893,13 @@ static bool analyticOuterGrad(double *theta, double *g) {
   // point where it records these, and a stale list would finite-difference a subject
   // that solved fine this time.
   op_focei.outerFdIds.clear();
-  {
-    int _nw = op_focei.nDeclineNewton, _n0 = op_focei.nDeclineE0;
-    if (analyticOuterGradDirect(theta, g)) {
-      op_focei.nAnalyticGradDirect++;
-      return true;
-    }
-    // Declined.  If neither of the two attributed reasons fired, it was something else.
-    if (_gradPooled.ok && op_focei.nDeclineNewton == _nw && op_focei.nDeclineE0 == _n0) {
-      op_focei.nDeclineOther++;
-    }
-  }
+  if (analyticOuterGradDirectCounted(theta, g)) return true;
   // Declined.  There is no second, slower attempt: the R gradient implementation this
   // used to fall through to is gone (it was a parallel copy of the same mathematics that
   // had to be kept in step by hand, and it forced etaObf/omega/.gradTheta to be rebuilt
   // as R objects on EVERY gradient evaluation).  A decline now goes straight to the
   // ordinary finite-difference gradient, which is correct -- just slower.
-  if (!op_focei.warnedAnalyticFallback) {
-    op_focei.warnedAnalyticFallback = 1;
-    Rf_warning("analytic outer gradient declined; used finite differences");
-  }
+  analyticOuterGradWarnDecline();
   return false;
 }
 
