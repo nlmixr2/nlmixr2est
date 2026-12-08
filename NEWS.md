@@ -800,6 +800,11 @@
 
 ### Estimation
 
+- `est = "imp"`/`"impmap"` with `combSens = FALSE` now estimate the non-mu
+  thetas of a `dnorm()`, `t()` or `cauchy()` endpoint; the separate
+  theta-sensitivity model gave the prediction where the M-step reads the
+  log-density, so those thetas never moved (#1713).
+
 - `tad()`, `tlast()` and `dosenum()` no longer read `NA` at every
   observation during estimation: the estimators' walk over a subject's
   records now replays its doses as `rxSolve()` does, so FOCEi no longer
