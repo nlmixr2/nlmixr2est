@@ -2,7 +2,15 @@
 
 ## nlmixr2est (development version)
 
-### Bug fixes
+### Performance
+
+- The `linCmt()` eta/direction carry (time-varying covariates) sets the
+  kernel’s direction stride to the number of directions, rounded up to a
+  power of two, instead of the default 16, which zeroed several thousand
+  doubles per record for the two or three directions a model usually
+  has. With an rxode2lincmt that sets the stride, the carry also takes
+  more than 16 directions (up to its `.linCmtEtaDirMax()`); an older one
+  keeps stride 16 and the 16 cap. \## Bug fixes
 
 - A `linCmt()` parameter with an eta and a covariate that is constant
   within every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`)
@@ -78,6 +86,23 @@
 
 ### New features
 
+- `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV
+  or AGQ assembles the observed information in the C++ (f, R) kernel
+  instead of the per-subject R code, and the third-order eta terms take
+  one central difference at the covariance solve tolerance instead of a
+  Richardson pair at `1e-12` (`1 + 2 neta` augmented solves instead of
+  `1 + 4 neta`). Standard errors move by less than `1e-7` relative; the
+  step takes 4 to 9 times less time on models with several etas.
+
+- With an rxode2 that provides subject-level values (rxode2
+  [\#1726](https://github.com/nlmixr2/nlmixr2est/issues/1726)), pooled
+  ODE solves used them: a pool model given a block got its own, so no
+  model read a block laid out for another. A peer was refused one while
+  the solved model kept such values. With an older rxode2 every model
+  computed these lines on each call, as before. Fits were unchanged
+  either way (`options(rxode2.subjConst = FALSE)` gives identical
+  results).
+
 - `foceiControl(covGrad = TRUE)` (opt-in, default `FALSE`): on a
   `fast = TRUE` fit, the full covariance takes `S` from the exact
   per-subject scores of the analytic gradient and `R` from central
@@ -90,13 +115,15 @@
   `covGrad = FALSE` the covariance of every fit, `fast = TRUE` included,
   is what it was.
 
-- With `options(rxode2.compile.async = TRUE)` (rxode2 with background
-  compiles, nlmixr2/rxode2#1926), the FOCEi and nlm-family fit setups
-  compile their prediction, inner and sensitivity models in the
-  background, as many at once as rxode2 allows for the fit’s
-  `rxControl(compileCores=)` (by default its `cores`;
-  nlmixr2/rxode2#2089) or `options(rxode2.compile.jobs=)`; a failed
-  build errors as a synchronous one does
+- The FOCEi and nlm-family fit setups compile their prediction, inner
+  and sensitivity models in the background and join them before the fit;
+  the fit is unchanged. This is on by default with an rxode2 whose
+  background compiles default on (nlmixr2/rxode2#2089);
+  `options(rxode2.compile.async = FALSE)` compiles as before. As many
+  build at once as rxode2 allows for the fit’s
+  `rxControl(compileCores=)` (by default its `cores`) or
+  `options(rxode2.compile.jobs=)`; a failed build errors as a
+  synchronous one does
   ([\#1618](https://github.com/nlmixr2/nlmixr2est/issues/1618)). The
   add-error-scale check
   ([\#1383](https://github.com/nlmixr2/nlmixr2est/issues/1383)) parses
