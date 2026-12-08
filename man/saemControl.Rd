@@ -38,7 +38,6 @@ saemControl(
   covMethodDeferred = NA_character_,
   covFallback = list(sa = c("linFim", "Ha"), fim = c("linFim", "Ha"), analytic =
     c("linFim", "Ha"), linFim = "Ha"),
-  covImpControl = NULL,
   covFull = TRUE,
   covNewtonWarn = 1,
   nSaCov = 500L,
@@ -104,6 +103,7 @@ saemControl(
   burnRtol = 1e-04,
   etaMat = NULL,
   ...,
+  covImpControl = NULL,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
   condWarn = 1000
@@ -318,10 +318,6 @@ default is the established behaviour: \code{"sa"}, \code{"fim"} and
 \code{"analytic"} fall to \code{"linFim"} then \code{"Ha"}, and
 \code{"linFim"} to \code{"Ha"}.  A list you give replaces the default: a
 method it does not name has no fallback.}
-
-\item{covImpControl}{\code{impCovControl()} options for the \code{"imp"}
-covariance computed after the fit with \code{covMethod = "imp"};
-\code{NULL} (default) uses \code{impCovControl()} defaults.}
 
 \item{covFull}{Boolean (default \code{TRUE}) indicating the covariance
 should include every estimated population parameter -- the structural and
@@ -783,6 +779,10 @@ order (or IDs as row names).  Columns are matched by eta name when named.  `NULL
 starts the chains from random draws around the population mean.}
 
 \item{...}{Other arguments to control SAEM.}
+
+\item{covImpControl}{\code{impCovControl()} options for the \code{"imp"}
+covariance computed after the fit with \code{covMethod = "imp"};
+\code{NULL} (default) uses \code{impCovControl()} defaults.}
 
 \item{corWarn}{warn when two estimates' correlation is at least this in
 absolute value after the covariance step; \code{NA} or \code{Inf} turns
