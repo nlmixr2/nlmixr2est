@@ -55,11 +55,7 @@ nlmixr2ModelAverageModel <- function(models) {
   if (!all(.isFit)) {
     stop(sprintf("model %d is not an nlmixr2 fit", which(!.isFit)[1]), call. = FALSE)
   }
-  .names <- names(models)
-  if (is.null(.names) || any(.names == "")) {
-    .names <- paste0("model", seq_along(models))
-  }
-  .names <- make.unique(.names)
+  .names <- .modelAverageNames(models)
   .used <- unique(unlist(lapply(models, function(f) {
     .mv <- rxode2::rxModelVars(f$finalUi$simulationModel)
     c(.mv$params, .mv$lhs, .mv$state)
