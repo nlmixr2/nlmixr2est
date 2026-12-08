@@ -375,10 +375,77 @@ test_that("the SAEM covariance falls back only as covFallback lists", {
   expect_null(saemControl()$covFallback[["r,s"]])
 })
 
-test_that(".saemPas() gives one gain per iteration, a phase of 0 iterations none", {
-  # burn-in at gain 1, then 1/k continuing past the burn-in's last k
-  expect_equal(.saemPas(c(2L, 3L), 0:1), c(1, 1, 1 / 2, 1 / 3, 1 / 4))
-  expect_equal(.saemPas(c(0L, 3L), 0:1), c(1, 1 / 2, 1 / 3))
-  expect_equal(.saemPas(c(2L, 0L), 0:1), c(1, 1))
-  expect_identical(.saemPas(c(0L, 0L), 0:1), numeric(0))
+test_that("saem SA gains: burn-in at 1, then 1/k continuing past the burn-in", {
+  .sa <- function(nBurn, nEm) {
+    saemGainsTest(seq_len(nBurn + nEm) - 1L, nBurn, nBurn + nEm, 0L, -1, 1)[, "sa"]
+  }
+  expect_equal(.sa(2L, 3L), c(1, 1, 1 / 2, 1 / 3, 1 / 4))
+  expect_equal(.sa(0L, 3L), c(1, 1 / 2, 1 / 3))
+  expect_equal(.sa(2L, 0L), c(1, 1))
+  # covariance phase (kiter >= niter): every gain is 0, also with no estimation phase
+  expect_equal(unname(saemGainsTest(0:1, 0L, 0L, 0L, 1, 1)), matrix(0, 2, 4))
+  expect_equal(unname(saemGainsTest(c(5L, 7L), 2L, 5L, 0L, 1, 1)), matrix(0, 2, 4))
+  # running averages: 1 for the first 300 iterations run, then 1/1, 1/2, ...
+  expect_equal(saemGainsTest(c(0L, 299L, 300L, 301L, 309L), 200L, 310L, 0L, 1, 1)[, "avg"], c(1, 1, 1, 1 / 2, 1 / 10))
+  # annealed mixProb: 1/n^mixExp from the first iteration
+  expect_equal(saemGainsTest(0:3, 2L, 10L, 0L, 0.5, 1)[, "mix"], 1 / sqrt(1:4))
+  # msaem split: 1 for the first 80% of the iterations, then the SA gain
+  expect_equal(saemGainsTest(c(7L, 8L, 9L), 2L, 10L, 0L, -1, 1)[, "saSplit"], c(1, 1 / 8, 1 / 9))
+})
+
+test_that("saemControl(emStepExp=) sets the EM-phase step-size exponent", {
+  # Monolix's 0.7: the k-th EM iteration takes 1/(k + 1)^0.7, 1/k^0.7 with no burn-in
+  expect_equal(saemGainsTest(0:4, 2L, 5L, 0L, -1, 0.7)[, "sa"], c(1, 1, 1 / (2:4)^0.7))
+  expect_equal(saemGainsTest(0:2, 0L, 3L, 0L, -1, 0.7)[, "sa"], 1 / (1:3)^0.7)
+  # the msaem split and the non-annealed mixProb follow it
+  expect_equal(saemGainsTest(9L, 2L, 10L, 0L, -1, 0.7)[, c("saSplit", "mix")], c(saSplit = 1 / 9^0.7, mix = 1 / 9^0.7))
+  expect_equal(saemControl()$emStepExp, 1)
+  expect_equal(saemControl(emStepExp = 0.7)$emStepExp, 0.7)
+  expect_error(saemControl(emStepExp = 0.5), "emStepExp")
+  expect_error(saemControl(emStepExp = 1.1), "emStepExp")
+})
+
+test_that("saemControl(emStepExp=) reaches the kernel: same burn-in, a different EM phase", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  one <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45
+      eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  .ph <- function(e) {
+    .f <- suppressWarnings(suppressMessages(nlmixr2(
+      one,
+      nlmixr2data::theo_sd,
+      "saem",
+      saemControl(print = 0, nBurn = 20, nEm = 20, emStepExp = e, covMethod = "", calcTables = FALSE)
+    )))
+    .h <- .f$parHistData
+    as.matrix(.h[.h$type == "Unscaled", c("tka", "tcl", "tv")])
+  }
+  .a <- .ph(1)
+  .b <- .ph(0.7)
+  expect_equal(.a[1:20, ], .b[1:20, ])
+  expect_false(isTRUE(all.equal(.a[21:40, ], .b[21:40, ])))
+  .e <- rxode2::rxUiDeparse(saemControl(emStepExp = 0.7), "ctl")
+  expect_equal(eval(.e[[3]])$emStepExp, 0.7)
+})
+
+test_that("saem SA gains after an nBurn='auto' stop: sa by EM position, averages by iterations run", {
+  # 10 burn-in iterations planned, 4 run: kiter jumps 3 -> 10, burnShift = 6 after
+  expect_equal(saemGainsTest(3L, 10L, 15L, 0L, 1, 1)[1, ], c(sa = 1, saSplit = 1, avg = 1, mix = 1 / 4))
+  .g <- saemGainsTest(c(10L, 11L, 14L, 15L), 10L, 15L, 6L, 1, 1)
+  # the EM phase starts at 1/2 however long the burn-in ran
+  expect_equal(.g[, "sa"], c(1 / 2, 1 / 3, 1 / 6, 0))
+  # the iterations run are 5, 6, 9 (kiter - burnShift + 1); 0 in the covariance phase
+  expect_equal(.g[, "mix"], c(1 / 5, 1 / 6, 1 / 9, 0))
+  expect_equal(.g[, "avg"], c(1, 1, 1, 0))
+  # the msaem flat 80% is of the iterations run (9): 1 through the 7th
+  expect_equal(.g[, "saSplit"], c(1, 1, 1 / 6, 0))
 })
