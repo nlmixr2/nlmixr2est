@@ -27882,6 +27882,16 @@ static arma::mat vaePenOmegaWith(const arma::vec &omegaV) {
   return om;
 }
 
+// the second-moment matrix the vae omega M-step penalty is fit to
+static arma::mat vaePenOmegaMoments(const arma::mat &S, const arma::vec &omegaCur,
+                                    const arma::vec &omegaRaw, const arma::mat &dev,
+                                    int N, const arma::mat *offT, bool off) {
+  arma::mat Sm = off ? *offT : S;
+  if (!off && dev.n_cols == S.n_rows && dev.n_rows > 0) Sm = dev.t() * dev / (double)N;
+  Sm.diag() = omegaRaw.is_finite() && omegaRaw.n_elem == S.n_rows ? omegaRaw : omegaCur;
+  return Sm;
+}
+
 // Penalize the vae omega M-step update omegaCur (fixed dims held).
 // dev: N x zDim posterior means minus their centers (cross moments off the diagonal)
 // omegaRaw: the posterior second moments before fixed variances were restored
@@ -27899,9 +27909,7 @@ static bool vaePenOmegaCur(arma::vec &omegaCur, const arma::vec &omegaRaw,
     if (!omegaFix[k] && omegaCur[k] > 0) { fr.push_back(k); fc.push_back(k); }
   const bool off = offT != NULL && offFree != NULL && offT->n_rows == S.n_rows &&
     offFree->n_rows == S.n_rows;
-  arma::mat Sm = off ? *offT : S;
-  if (!off && dev.n_cols == S.n_rows && dev.n_rows > 0) Sm = dev.t() * dev / (double)N;
-  Sm.diag() = omegaRaw.is_finite() && omegaRaw.n_elem == S.n_rows ? omegaRaw : omegaCur;
+  arma::mat Sm = vaePenOmegaMoments(S, omegaCur, omegaRaw, dev, N, offT, off);
   if (off && !holdOff) {
     penOmegaAddFreeOff(S, Sm, [&](arma::uword i, arma::uword j) {
       return (*offFree)(i, j) != 0;
