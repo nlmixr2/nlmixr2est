@@ -373,7 +373,9 @@
 #' IOV SD thetas (`sgName`/`iovVars`) are not structural.  `sharedEta` is a logical
 #' flag per diagonal eta (in `neta1` order) marking an eta reused across parameters,
 #' for which the theta reuse is invalid; `sharedTheta` names thetas used more than once,
-#' likewise denied the reuse.  `NULL` if none remain.
+#' likewise denied the reuse.  `rOnly` (`THETA_n_` names, [.foceiMuRefROnly()]) are
+#' mu-ref thetas that keep the reuse although they also enter the residual variance; the
+#' result lists them (by name) in `rOnly`.  `NULL` if none remain.
 #' @noRd
 .foceiAnalyticDirections <- function(
   ini,
@@ -382,7 +384,8 @@
   neta,
   iovVars = character(0),
   sharedEta = logical(0),
-  sharedTheta = character(0)
+  sharedTheta = character(0),
+  rOnly = character(0)
 ) {
   thRows <- ini[!is.na(ini$ntheta), , drop = FALSE]
   thRows <- thRows[order(thRows$ntheta), , drop = FALSE]
@@ -399,6 +402,7 @@
   etaDirs <- paste0("ETA_", seq_len(neta), "_")
   dirTh <- integer(nth)
   nonMuTheta <- character(0)
+  .rOnly <- character(0)
   for (p in seq_len(nth)) {
     .mt <- which(thetaForEta == thStruct[p]) # eta(s) this theta mu-references
     if (length(.mt) > 1L) {
@@ -413,11 +417,16 @@
     # invalid; treat the theta as non-mu and give it its OWN true-sensitivity direction (the eta
     # keeps its own, correct, direction).  Stays analytic -- just one extra direction for that
     # theta, only in the rare shared-eta case.
-    .reuse <- !is.na(k) && !(k <= length(sharedEta) && isTRUE(sharedEta[k])) && !(thStruct[p] %in% sharedTheta)
+    .thN <- paste0("THETA_", thStructRows$ntheta[p], "_")
+    .shared <- (k <= length(sharedEta) && isTRUE(sharedEta[k])) || thStruct[p] %in% sharedTheta
+    .reuse <- !is.na(k) && (!.shared || .thN %in% rOnly)
+    if (.reuse && .thN %in% rOnly) {
+      .rOnly <- c(.rOnly, thStruct[p])
+    }
     if (.reuse) {
       dirTh[p] <- k # reuse eta k's direction (free)
     } else {
-      nonMuTheta <- c(nonMuTheta, paste0("THETA_", thStructRows$ntheta[p], "_"))
+      nonMuTheta <- c(nonMuTheta, .thN)
       dirTh[p] <- neta + length(nonMuTheta) # its own true-sensitivity direction
     }
   }
@@ -473,6 +482,7 @@
     lamNames = lamNames,
     lamDir = lamDir,
     lamIdx = lamIdx,
+    rOnly = .rOnly,
     dirP = c(dirTh, dirSg)
   ) # every non-Omega param -> a direction
 }
@@ -1482,12 +1492,9 @@
       # Full natural-scale observed-information R (theta + sigma + Omega), summed over
       # subjects.  startedEnv=e flags `.analyticStarted` before the augmented solve so
       # the C++ hook skips its finite-difference fallback if the assembly then fails.
-      # FOCEI with a general (non-add/prop / multi-endpoint) variance uses the (f,R) cov
-      # (any structure, sigmas as directions); add/prop FOCEI keeps the fast symbolic
-      # assembly until the (f,R) cov is ported to C++ (the R version is correct but slow).
-      # FOCE and IOV keep the symbolic add/prop assembly.
-      # censored FOCEI must use the general (f,R) path (the fast add/prop assembler has no
-      # censored partials); it also carries any general/estimated-lambda variance.
+      # Every non-IOV fit without AGQ nodes uses the C++ (f,R) cov (sigmas as directions);
+      # censored or general-variance AGQ fits also need it (the symbolic assembler has no
+      # censored partials or general variance).
       .assembleRFR <- function() {
         .foceiAnalyticAssembleRFR(
           ui,
@@ -1510,7 +1517,10 @@
           lamDir = .dir$lamDir
         )
       }
-      .general <- length(iovVars) == 0L && (isTRUE(ef$foceiOnly) || .hasCensD)
+      # the C++ (f,R) assembler serves every variance structure; the symbolic per-subject
+      # assembly is kept for what it alone covers (IOV, AGQ nodes)
+      .general <- length(iovVars) == 0L &&
+        (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) <= 1L || isTRUE(ef$foceiOnly) || .hasCensD)
       Rfull <- if (.general) {
         .assembleRFR()
       } else {
@@ -2649,10 +2659,17 @@
         # theta direction and the -2*jacSum Jacobian term, unchanged.
         .li <- ui$iniDf
         .lamTh <- .li$ntheta[!is.na(.li$ntheta) & !is.na(.li$err) & !.li$fix & .li$err %in% c("boxCox", "yeoJohnson")]
-        .sigTh <- sort(union(intersect(.erTh, .frTh), .lamTh))
+        # a mu-ref theta that reuses its eta's direction but also enters rx_r_: its explicit
+        # term D(R, theta) - D(R, eta) is a residual slot the gradient adds to its row
+        .rOnly <- if (isTRUE(llik)) character(0) else .foceiMuRefROnly(ui, .s)
+        .rOnly <- .rOnly[!(names(.rOnly) %in% dirs) & .rOnly %in% dirs]
+        .sigTh <- sort(union(union(intersect(.erTh, .frTh), .lamTh), as.integer(gsub("\\D", "", names(.rOnly)))))
         for (.n in .sigTh) {
           .sg <- paste0("THETA_", .n, "_")
           .dRs <- .Dn(.rvar, .sg)
+          if (.sg %in% names(.rOnly)) {
+            .dRs <- .dRs - .Dn(.rvar, .rOnly[[.sg]])
+          }
           .sigL <- c(
             .sigL,
             paste0("rx_rsig_", .n, "_=", .toRx(.dRs)),
@@ -2953,13 +2970,10 @@
   T3
 }
 
-#' Subject `i`'s Richardson-extrapolated central difference of `slot` from the
-#' batched solves at steps h (`s1`) and h/2 (`s2`)
+#' Subject `i`'s central difference of `slot` from the batched solves at step h (`s`)
 #' @noRd
-.foceiAnalyticRichardson <- function(s1, s2, i, slot) {
-  d1 <- (s1$Ep[[i]][[slot]] - s1$Em[[i]][[slot]]) / (2 * s1$h)
-  d2 <- (s2$Ep[[i]][[slot]] - s2$Em[[i]][[slot]]) / (2 * s2$h)
-  (4 * d2 - d1) / 3
+.foceiAnalyticCentral <- function(s, i, slot) {
+  (s$Ep[[i]][[slot]] - s$Em[[i]][[slot]]) / (2 * s$h)
 }
 
 #' Solve the direction-set 2nd-order model for one subject and recover the
@@ -3209,20 +3223,19 @@
   .dRsig <- withR && .rsig
   .slots <- c("A", if (withR) "AR", if (.dRsig) c("RsigDir", "Rsig2"))
   .T3 <- lapply(E0, function(E) .foceiAnalyticFD3Alloc(nrow(E$a), neta, nd, nsig, withR, .dRsig))
-  # differencing A carries the ODE solve's ~tol error floor; solve the PERTURBED models tighter
-  # than the base so the 3rd-order Ath stays as clean as the per-subject adaptive Shi.
-  .ptol <- min(tol, 1e-12)
+  # one central difference at the base's tolerance: its O(h^2) and tol/h errors stay far
+  # below the solver's on R (a Richardson pair at 1e-12 cost ~10x for no visible change)
   .cdiff <- function(li, h) {
     ep <- ebes
     ep[, li] <- ebes[, li] + h
     em <- ebes
     em[, li] <- ebes[, li] - h
     # each failure returns at once, so the next solve does not clear what it noted
-    Ep <- .foceiAnalyticSolveAll(am, thv, ep, ids, data, obsTimes, .ptol, labels)
+    Ep <- .foceiAnalyticSolveAll(am, thv, ep, ids, data, obsTimes, tol, labels)
     if (is.null(Ep) || length(Ep) != nsub) {
       return(NULL)
     }
-    Em <- .foceiAnalyticSolveAll(am, thv, em, ids, data, obsTimes, .ptol, labels)
+    Em <- .foceiAnalyticSolveAll(am, thv, em, ids, data, obsTimes, tol, labels)
     if (is.null(Em) || length(Em) != nsub) {
       return(NULL)
     }
@@ -3235,12 +3248,8 @@
     if (is.null(s1)) {
       return(NULL)
     }
-    s2 <- .cdiff(li, h / 2)
-    if (is.null(s2)) {
-      return(NULL)
-    }
     for (i in seq_len(nsub)) {
-      .d <- setNames(lapply(.slots, function(.s) .foceiAnalyticRichardson(s1, s2, i, .s)), .slots)
+      .d <- setNames(lapply(.slots, function(.s) .foceiAnalyticCentral(s1, i, .s)), .slots)
       .T3[[i]] <- .foceiAnalyticFD3Store(.T3[[i]], li, .d)
     }
   }
@@ -4592,12 +4601,10 @@
   ebes <- as.matrix(fit$eta[, etaNames, drop = FALSE])
   nsg <- length(ef$sgVar)
 
-  # FOCEI with a general (non-add/prop, multi-endpoint, or estimated-lambda) variance uses the
-  # (f,R) cov (sigmas as directions), matching the live covType="analytic" hook; add/prop keeps
-  # the fast symbolic assembly.  (IOV already bowed out above.)  An estimated boxCox/yeoJohnson
-  # lambda sits in thStruct as a theta-like direction, so name the sigma block with the
-  # lambda-excluded .dir$sgName (matching the live hook's fullNm).  Censored FOCEI also routes
-  # here (the fast add/prop assembler has no censored partials).
+  # The C++ (f,R) cov (sigmas as directions), matching the live covType="analytic" hook.
+  # (IOV already bowed out above.)  An estimated boxCox/yeoJohnson lambda sits in thStruct as
+  # a theta-like direction, so name the sigma block with the lambda-excluded .dir$sgName
+  # (matching the live hook's fullNm).
   .assembleRFR <- function() {
     .foceiAnalyticAssembleRFR(
       ui,
@@ -4619,7 +4626,8 @@
       lamDir = .dir$lamDir
     )
   }
-  .general <- isTRUE(ef$foceiOnly) || .hasCens
+  # as in .foceiCalcRanalyticAssemble(): the symbolic assembly only for AGQ nodes
+  .general <- as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) <= 1L || isTRUE(ef$foceiOnly) || .hasCens
   R <- if (.general) {
     .assembleRFR()
   } else {

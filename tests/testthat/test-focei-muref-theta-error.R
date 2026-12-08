@@ -1,9 +1,9 @@
 # A mu-referenced theta that ALSO enters the residual variance directly
-# (sdr <- add.sd + 0.3*exp(tcl), cl <- exp(tcl + eta.cl)) must not reuse its eta's
-# sensitivity direction: df/dtheta then lacks the dR/dtheta part.  The analytic outer gradient
-# (fast = TRUE) must agree with a central difference of the objective.
+# (sdr <- add.sd + 0.3*exp(tcl), cl <- exp(tcl + eta.cl)): reusing its eta's sensitivity
+# direction alone drops the explicit dR/dtheta part, which a residual slot adds back.  The
+# analytic outer gradient (fast = TRUE) must agree with a central difference of the objective.
 nmTest({
-  test_that("mu-ref theta also in the residual model: own direction, eta still counted once", {
+  test_that("mu-ref theta also in the residual model: shared theta, eta still counted once", {
     .ui <- rxode2::rxode2(function() {
       ini({
         tcl <- 1.0
@@ -54,6 +54,10 @@ nmTest({
       )
       suppressWarnings(suppressMessages(nlmixr2(ui, .d, est, .ctl)))
     }
+    # the theta keeps its eta's direction; its explicit variance term is a residual slot
+    .dir <- .foceiOuterDirs(rxode2::rxode2(.m), "focei")
+    expect_equal(.dir$rOnly, "tcl")
+    expect_false("THETA_2_" %in% .dir$dirs)
     for (.est in c("focei", "foce")) {
       .f <- .fit(rxode2::rxode2(.m), .est)
       .g <- .foceiGradDirect(.f)[["tcl"]]
