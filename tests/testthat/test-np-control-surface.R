@@ -53,6 +53,20 @@ nmTest({
     expect_true(is.list(npagControl(covMethod = "")))
   })
 
+  test_that("the imp covariance options go through covImpControl", {
+    .ic <- impCovControl(isample = 500L, impSeed = 7L)
+    for (.e in c("npag", "npb")) {
+      .ctl <- if (.e == "npag") npagControl else npbControl
+      expect_identical(.ctl(covImpControl = .ic)$covImpControl, .ic, info = .e)
+      .valid <- get(paste0("getValidNlmixrCtl.", .e))
+      expect_identical(.valid(list(.ctl(covImpControl = .ic)))$covImpControl, .ic, info = .e)
+      expect_error(.ctl(isample = 500), "covImpControl", info = .e)
+    }
+    expect_error(npagControl(impSeed = 7), "covImpControl")
+    # a partially matched isample is caught on the built control
+    expect_error(npagControl(isampl = 500), "covImpControl")
+  })
+
   test_that("a rebuild is exempt -- the validators round-trip", {
     # The supported round-trip is getValidNlmixrCtl, NOT do.call on the
     # constructor: the control stamps npCores while the formal is cores, so
