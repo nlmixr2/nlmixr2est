@@ -407,5 +407,5 @@
 #' @return logical
 #' @noRd
 .foceiAdjointRefused <- function(x) {
-  grepl("^adjointGrad: rxode2 declined", conditionMessage(attr(x, "condition")))
+  grepl("^adjointGrad: (rxode2 declined|an observation at a zero prediction)", conditionMessage(attr(x, "condition")))
 }
