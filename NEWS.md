@@ -553,6 +553,8 @@
 
 ## Bug fixes
 
+- Closed-form `dnorm()`/`dt()`/`dcauchy()` endpoints keep the grouping of a compound argument, so `ar() + dnorm()` no longer runs to `ar1.cor = 1` (#1716).
+
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route) and the
   analytic covariance were wrong for a mu-referenced theta that also enters the
   residual variance directly (e.g. `sdr <- add.sd + 0.3*exp(tcl)` with
