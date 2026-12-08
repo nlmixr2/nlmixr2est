@@ -1587,7 +1587,14 @@ steady-state or replace/multiply records, `linCmt()`, `delay()`, AGQ or
 the forward gradient.  A subject rxode2 declines at run time is said once
 and takes the per-subject finite difference of a failed subject while
 the others keep the adjoint gradient (the fit starts again on the forward
-gradient when more than a quarter of the subjects are declined).}
+gradient when more than a quarter of the subjects are declined).  A subject
+whose reversal passes through steps past the stability limit of their
+formula is verified by rxode2's per-subject check (the reversed
+\code{d x / d eta} against the forward tangents of the same solve); one that
+fails it is solved again by the same solver at 10, 100, ... up to 100000 times
+tighter tolerance, and only one that still fails takes the finite
+difference.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
+subjects declined.}
 }
 \value{
 The control object that changes the options for the FOCEi
