@@ -81,17 +81,18 @@
 ## New features
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
-  `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit, or of a fit with `innerHessian = "conditional"` (liblsoda,
+  `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit, or of an AGQ fit (`nAGQ > 1` with interaction: one seeded sweep per quadrature node
+  and one at the mode) or a fit with `innerHessian = "conditional"` (liblsoda,
   no steady state, no modeled `f()`/`alag()`/`rate()`/`dur()`) from one seeded reverse sweep over the
   recorded steps of one solve of the minimal second-order model, with rxode2's pair quadratures, instead of
   finite differences of the third-order sensitivities over extra solves of the full second-order model.
   Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
   once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
-  covered (AGQ, the conditional determinant `detHessian = "conditional"`, another solver, steady state, replace/multiply/EVID 2/missing-DV records, a dose
+  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction or with a clamped grid, another solver, steady state, replace/multiply/EVID 2/missing-DV records, a dose
   parameter that reads an eta, an rxode2 without the pair quadratures) says why once and keeps the full grid
   and the existing Hessian.  If the engine refuses a subject at run time, the Hessian call fails with the
   reason and `trust` continues with its BFGS update for the rest of the fit (a warning names the reason).
-  The covariance step takes its R matrix from the same sweep, for FOCEI and both FOCE variants: one
+  The covariance step takes its R matrix from the same sweep, for FOCEI, both FOCE variants and AGQ: one
   forward-minimal solve and one backward sweep at the final estimates, with the Omega elements on the natural
   scale, in place of the `2 * npar + 1` exact gradients of `covGrad = TRUE`, the `npar^2` objective stencil
   of the default, or the `1 + 2q` augmented solves of `covMethod = "analytic"`; S comes from the exact
