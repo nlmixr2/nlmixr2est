@@ -53,6 +53,12 @@
 
 ## New features
 
+- The analytic covariance (`covMethod = "analytic"`), conditional-Hessian and AGQ Hessian
+  sensitivity models now store each second-order pair once, which is the half the
+  reader mirrors anyway (warf3: 219 to 135 states, theo: 26 to 20).  Covariances
+  and objectives are unchanged; a model with a modeled `f()`, `alag()`, `rate()` or
+  `dur()` keeps the full grid.  Needs a rxode2 with `.rxSens(symmetric = TRUE)`;
+  older rxode2 builds the full grid as before.
 - With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles,
   nlmixr2/rxode2#1926), the FOCEi and nlm-family fit setups compile their
   prediction, inner and sensitivity models in the background, as many at once

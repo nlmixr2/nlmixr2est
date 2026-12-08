@@ -2330,7 +2330,14 @@
       }
       # 2nd order (model f-directions only): the expensive expansion.  order = 1 skips it
       # entirely -- no 2nd-order state-sensitivity compartments, no f2/rvar2 chains.
-      .s2 <- if (order >= 2L) .nmRxSens(.s, .mfDirs, .mfDirs) else character(0)
+      # the pair lists below read each unordered pair once (i before j), so the symmetric layout stores each pair once.
+      # Not for the third-order build (its 3rd-order states read the full pair grid) or modeled f()/alag()/rate()/dur()
+      # (dose jumps index the full ordered pair grid).
+      .s2 <- if (order >= 2L) {
+        .nmRxSens(.s, .mfDirs, .mfDirs, symmetric = !isTRUE(third) && length(.foceiAnalyticDoseVars(.s)) == 0L)
+      } else {
+        character(0)
+      }
       .pred <- get("rx_pred_", .s)
       # residual variance rx_r_ (any structure) with its own 1st/2nd sensitivity chains,
       # exactly like the prediction -- so R and dR/ddir, d2R/ddir2 come from the SOLVE
