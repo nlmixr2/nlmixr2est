@@ -70,6 +70,7 @@ test_that("nlmixr2ModelAverageModel switches between the candidate models", {
     ref <- rxode2::rxSolve(rxode2::zeroRe(fits[[k]]$finalUi), ev, returnType = "data.frame")
     expect_equal(s$ipredSim, ref$ipredSim, tolerance = 1e-4)
     expect_equal(s$sim, s$ipredSim)
+    expect_true(all(s$rx_model_ == k))
   }
   expect_error(nlmixr2ModelAverageModel(list(fits$ode, as.data.frame(fits$lin))), "model 2 is not")
   expect_error(nlmixr2ModelAverageModel(fits["ode"]), "two or more")
