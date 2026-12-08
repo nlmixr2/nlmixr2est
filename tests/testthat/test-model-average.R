@@ -107,3 +107,11 @@ test_that("nlmixr2ModelAverage averages rxSolve output", {
   expect_identical(avg$ka, s1$ka)
   expect_true(all(c("id", "time") %in% names(avg)))
 })
+
+test_that(".modelAverageNames fills missing labels and makes them unique", {
+  expect_identical(.modelAverageNames(list(1, 2)), c("model1", "model2"))
+  x <- list(1, 2, 3)
+  names(x)[1] <- "a"
+  expect_identical(.modelAverageNames(x), c("a", "model2", "model3"))
+  expect_identical(.modelAverageNames(list(a = 1, a = 2)), c("a", "a.1"))
+})
