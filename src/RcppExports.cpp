@@ -346,6 +346,16 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// foceiGradAnalyticGet
+bool foceiGradAnalyticGet();
+RcppExport SEXP _nlmixr2est_foceiGradAnalyticGet() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(foceiGradAnalyticGet());
+    return rcpp_result_gen;
+END_RCPP
+}
 // foceiGradPooledSetupLoad_
 bool foceiGradPooledSetupLoad_(List st);
 RcppExport SEXP _nlmixr2est_foceiGradPooledSetupLoad_(SEXP stSEXP) {

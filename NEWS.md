@@ -495,6 +495,15 @@
 
 ## Bug fixes
 
+- A `fast = TRUE` fit whose analytic outer gradient does not apply to the
+  model (the gradient declines at the first evaluation) now runs the same
+  derivative-free outer optimizer as `fast = FALSE` instead of the
+  gradient-based default (`trust`).  The finite-difference gradient of the
+  noisy objective stopped `trust` early, at a point that was not stationary,
+  with `convergence = 0` (objective 119.2 against 103.9 for `fast = FALSE`
+  on a `linCmt()` model with a covariate on the clearance).  An explicit
+  `outerOpt` is kept.
+
 - focei's finite-difference sensitivities, used for a parameter in a dosing
   expression with `foceiControl(eventSens = "fd")` and for a `delay()`
   duration in every mode, now stay aligned with the observations when the

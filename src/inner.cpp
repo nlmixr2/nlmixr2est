@@ -7765,6 +7765,14 @@ int foceiCalcGradGet() {
   return op_focei.calcGrad;
 }
 
+// Did the last outer gradient come from the analytic ("fast") path?  The outer
+// optimizer reads it after its first gradient: a fit whose gradient was declined
+// everywhere is a finite-difference fit and must not run the analytic-gradient optimizer.
+//[[Rcpp::export(".foceiGradAnalytic")]]
+bool foceiGradAnalyticGet() {
+  return op_focei.curAnalytic != 0;
+}
+
 // Whether the covariance step may reuse objective evaluations it already made (the
 // environment variable NLMIXR2EST_COV_NO_REUSE turns it off, so tests can show the
 // reuse gives the numbers a recomputation does).
