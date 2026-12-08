@@ -563,6 +563,10 @@
   analytic now restarts with `foceiControl(outerOptFallback = "bobyqa")`.  The
   finite-difference gradient of the noisy objective stopped the optimizer
   early at a point that was not stationary, with `convergence = 0`.
+  A refusal that belongs to the starting values (for example a subject whose
+  finite difference is not finite there) is finite-differenced once, as before;
+  the optimizer is switched only when the next gradient is refused as well or
+  the refusal is a property of the model.
 
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route) and the
   analytic covariance were wrong for a mu-referenced theta that also enters the
