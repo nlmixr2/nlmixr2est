@@ -807,11 +807,14 @@
 
 ### Estimation
 
+- `est = "saem"`'s uninformative-eta test no longer flags an eta that enters
+  the prediction linearly (e.g. `v <- tv + eta.v` in a dose-free model); it
+  only looked at the prediction's curvature, so those etas were frozen and
+  Omega collapsed to 0 (#1756).
 - `est = "imp"`/`"impmap"` with `combSens = FALSE` now estimate the non-mu
   thetas of a `dnorm()`, `t()` or `cauchy()` endpoint; the separate
   theta-sensitivity model gave the prediction where the M-step reads the
   log-density, so those thetas never moved (#1713).
-
 - `tad()`, `tlast()` and `dosenum()` no longer read `NA` at every
   observation during estimation: the estimators' walk over a subject's
   records now replays its doses as `rxSolve()` does, so FOCEi no longer
@@ -830,6 +833,21 @@
 - `est = "fo"`/`"foi"` with `posthoc = FALSE` no longer reports a FOCE/FOCEi
   objective evaluated at eta = 0 as `$objf`; it reports the FO objective
   (#1746).
+- `est = "posthoc"` now converts a FOCEi-family control (`foceiControl()`,
+  `foceControl()`, `agqControl()`, `mfoceiControl()`, ..., such as a fit's
+  own `fit$control`) keeping its settings, instead of replacing it by
+  `posthocControl()` defaults.  Re-evaluating a FOCEi fit this way now gives
+  the FOCEi objective rather than FOCE.  Posthoc always turns the
+  mu-referenced regression (`muModel`) off so the thetas stay fixed (#1729).
+- `est = "posthoc"` now also converts a `laplaceControl()` (and
+  `mlaplaceControl()`/`ilaplaceControl()`), keeping the Laplace treatment of
+  Gaussian endpoints in the new `posthocControl(laplace = TRUE)`, so posthoc
+  with a Laplace fit's `fit$control` reproduces its objective (#1747).
+- `est = "posthoc"` now also converts a `stieltjesControl()`, keeping its
+  quadrature settings (`nAGQ`, `agqRule`, `agqGrid`, ...) and dropping the
+  `stage1` method, which does not apply to a posthoc evaluation.  A
+  Stieltjes fit's `fit$control` now carries the quadrature grid the fit froze
+  (`agqStartGrid`), so posthoc with it reproduces the fit's objective (#1747).
 - The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
   covariance builder no longer reuse an eta's sensitivity direction for a
   mu-referenced theta or covariate coefficient that also moves another model

@@ -4,7 +4,15 @@
 \alias{posthocControl}
 \title{Control options for the posthoc estimation method}
 \usage{
-posthocControl(sigdig = 3, ..., interaction = FALSE, maxOuterIterations = NULL)
+posthocControl(
+  sigdig = 3,
+  ...,
+  interaction = FALSE,
+  laplace = FALSE,
+  agqStartGrid = NULL,
+  maxOuterIterations = NULL,
+  muModel = NULL
+)
 }
 \arguments{
 \item{sigdig}{Optimization significant digits.  One value drives, with a single
@@ -23,9 +31,24 @@ a smaller value is solved and optimized as \code{sigdig = 2}.}
 \item{...}{Parameters used in the default `foceiConrol()`}
 
 \item{interaction}{Interaction term for the model, in this case the
-default is `FALSE`, though you can set it to be `TRUE` as well.}
+default is `FALSE` (FOCE), though you can set it to be `TRUE`
+(FOCEi) as well.  A `foceiControl()` (such as a FOCEi fit's
+`fit$control`) passed to `est="posthoc"` keeps its own
+`interaction`, so it reproduces the fit's objective function.}
+
+\item{laplace}{When `TRUE`, Gaussian endpoints are evaluated by their
+log-density, as `est="laplace"` does.  A `laplaceControl()` (such as a
+Laplace fit's `fit$control`) passed to `est="posthoc"` sets it.}
+
+\item{agqStartGrid}{The quadrature grid a Stieltjes fit's `fit$control`
+carries, reused with `agqCenter = "start"` so posthoc reproduces the
+fit's objective; `NULL` places the grid at the estimates.  It is
+not deparsed.}
 
 \item{maxOuterIterations}{ignored, posthoc always sets this to 0.}
+
+\item{muModel}{ignored, posthoc always sets this to `"none"` so the
+mu-referenced thetas are not regressed.}
 }
 \value{
 posthocControl object
@@ -33,6 +56,11 @@ posthocControl object
 \description{
 This option is for simply getting the maximum a-prior (MAP) also
 called the posthoc estimates
+}
+\details{
+A `stieltjesControl()` passed to `est="posthoc"` keeps its
+  quadrature settings; its `stage1` method does not apply to a posthoc
+  evaluation and is dropped.
 }
 \examples{
 
