@@ -59,6 +59,7 @@ nmTest({
 
   test_that("minimal second-order layout integrates fewer states and keeps the shared columns", {
     skip_if_not_installed("symengine")
+    skip_if_no_sens_subset()
     .full <- .mgBuild(.mgModel, FALSE)
     .min <- .mgBuild(.mgModel, TRUE)
     .n <- length(rxode2::rxState(.full$augMod))
