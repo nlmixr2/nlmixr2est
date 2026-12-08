@@ -234,6 +234,7 @@ test_that("tables of a transformed fit report the model as written", {
       tcl <- log(2.7)
       tv <- c(0, 30)
       s <- 0.2
+      b <- 0.5
       fr <- c(0, 0.9, 1)
       eta.ka ~ 0.1
       eta.cl ~ 0.1
@@ -241,9 +242,9 @@ test_that("tables of a transformed fit report the model as written", {
       add.sd <- 0.7
     })
     model({
-      ka <- exp(tka + eta.ka)
+      ka <- exp(tka + eta.ka) * fr
       cl <- exp(tcl + eta.cl) * (1 + s * SEX)
-      v <- tv * exp(eta.v) * fr
+      v <- tv * exp(eta.v) * (WT / 70)^b
       linCmt() ~ add(add.sd)
     })
   }
@@ -254,6 +255,8 @@ test_that("tables of a transformed fit report the model as written", {
     .eta <- .fit$eta[match(.fit$ID, .fit$eta$ID), ]
     .sex <- .d$SEX[match(.fit$ID, .d$ID)]
     expect_equal(.fit$cl, exp(.th[["tcl"]] + .eta$eta.cl) * (1 + .th[["s"]] * .sex), tolerance = 1e-6, label = .est)
-    expect_equal(.fit$v, .th[["tv"]] * exp(.eta$eta.v) * .th[["fr"]], tolerance = 1e-6, label = .est)
+    .wt <- .d$WT[match(.fit$ID, .d$ID)]
+    expect_equal(.fit$ka, exp(.th[["tka"]] + .eta$eta.ka) * .th[["fr"]], tolerance = 1e-6, label = .est)
+    expect_equal(.fit$v, .th[["tv"]] * exp(.eta$eta.v) * (.wt / 70)^.th[["b"]], tolerance = 1e-6, label = .est)
   }
 })
