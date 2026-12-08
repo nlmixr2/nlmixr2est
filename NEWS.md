@@ -53,11 +53,10 @@
 
 ## New features
 
-- A model that shares the solve pool with a larger one (the FOCEi inner model
-  next to the outer-gradient model) now uses rxode2's subject-level values
-  (rxode2 #1726) too: each pool model attaches its own block at every call, so
-  no model reads another's block.  Before, only the model the pool was built from cached
-  its parameter-only statements.  Fits are unchanged
+- Pooled ODE solves used rxode2's subject-level values (rxode2 #1726): each
+  pool model attached its own block, so no model read a block laid out for
+  another.  A peer of a solved model that keeps such values still computed
+  them on every call.  Fits were unchanged
   (`options(rxode2.subjConst = FALSE)` gives identical results).
 - `foceiControl(covGrad = TRUE)` (opt-in, default `FALSE`): on a `fast = TRUE`
   fit, the full covariance takes `S` from

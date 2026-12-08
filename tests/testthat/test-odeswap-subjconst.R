@@ -1,10 +1,7 @@
-# Subject-level model values (rxode2 #1726) for the pooled peers: a fit whose
-# inner model is a peer of a larger pool model caches its parameter-only
-# statements, and the fit is identical to one that computes every statement per
-# call (options(rxode2.subjConst = FALSE)).
+# Subject-level values (rxode2 #1726) on a pooled fit leave the fit unchanged.
 
 nmTest({
-  test_that("peer models use the subject-level values without changing the fit", {
+  test_that("subject-level values do not change a fit with a peer inner model", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     m <- function() {
@@ -34,6 +31,7 @@ nmTest({
           foceiControl(
             print = 0L,
             covMethod = "",
+            fast = TRUE,
             calcTables = FALSE,
             maxOuterIterations = 30L,
             rxControl = rxode2::rxControl(cores = 1L)
@@ -42,9 +40,9 @@ nmTest({
       ))
     }
     fOn <- fitWith(TRUE)
+    # the inner model is a peer of the larger outer-gradient pool model
+    expect_identical(.odeSwapInfo()$poolName, "outer")
     fOff <- fitWith(FALSE)
-    # the inner model is a peer of a larger pool model here
-    expect_false(identical(fOn$env$odeSwapInfo$poolName, "inner"))
     expect_identical(fOn$objf, fOff$objf)
     expect_identical(fOn$theta, fOff$theta)
     expect_identical(fOn$omega, fOff$omega)
