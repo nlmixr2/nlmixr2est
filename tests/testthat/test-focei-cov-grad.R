@@ -75,6 +75,19 @@ nmTest({
     }
   })
 
+  test_that("covGrad R from predicted modes agrees with the analytic covariance (FOCEI, FOCE)", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .m <- .covGradModels()$theo
+    for (.int in c(TRUE, FALSE)) {
+      # default tolerances: the gradients run at the covariance step's tolerance
+      .g <- .covGradFit(.m, fast = TRUE, covGrad = TRUE, covMethod = "r", interaction = .int)
+      .a <- .covGradFit(.m, fast = TRUE, covMethod = "analytic", interaction = .int)
+      expect_true(isTRUE(.g$env$covRGrad), info = .int)
+      expect_equal(sqrt(diag(.g$cov)), sqrt(diag(.a$cov)), tolerance = 2e-3, info = .int)
+    }
+  })
+
   test_that("covGrad: the covariance store records that the exact gradient gave R", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")

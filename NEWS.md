@@ -54,10 +54,12 @@
 ## New features
 
 - `foceiControl(covGrad = TRUE)` (opt-in, default `FALSE`): on a `fast = TRUE`
-  FOCEI fit, the full covariance takes `S` from the exact per-subject scores of
-  the analytic gradient and `R` from central differences of the exact gradient
-  (`2 * npar + 1` gradients instead of the objective's `npar^2` stencil;
-  `fit$env$covRGrad` marks it).  A fit it does not cover says so in one
+  fit, the full covariance takes `S` from
+  the exact per-subject scores of the analytic gradient and `R` from central
+  differences of the exact gradient (`2 * npar + 1` gradients instead of the
+  objective's `npar^2` stencil).  The gradient at each perturbed point is taken
+  at the modes predicted to first order for FOCEI and FOCE, so no inner problem
+  is re-solved there (`fit$env$covRGrad` marks it).  A fit it does not cover says so in one
   message and takes the finite-difference covariance.  Defaults are unchanged:
   with `covGrad = FALSE` the covariance of every fit, `fast = TRUE` included,
   is what it was.
