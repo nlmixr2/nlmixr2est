@@ -149,7 +149,17 @@
   fit starts again on the forward gradient.  Nothing changes for a fit that does
   not set the option.  The warm start of the inner optimizer gets the true
   `d eta-hat / d theta` of the adjoint route.  Needs an rxode2 with the
-  discrete adjoint (rxode2 #2172, #2174, #2176, #2177).
+  discrete adjoint (rxode2 #2172, #2174, #2176, #2177).  A subject whose
+  reversal passes through liblsoda steps past the stability limit of their
+  formula (very fast absorption, a very stiff effect compartment, loose
+  tolerances) is verified by rxode2's per-subject check, which compares the
+  reversed `d x / d eta` with the forward tangents the same solve carries
+  (needs rxode2's check slots; `options(nlmixr2est.adjointCheck = FALSE)`
+  switches it off).  A subject that fails the check is solved again with the
+  same solver at 10, 100, ... up to 100000 times tighter tolerance; only one that
+  still fails takes the per-subject finite difference.  The counts are said
+  once per fit (`fit$env$nAdjCheck`).  Without the check slots such a subject
+  is declined as before.
 
 - `foceiControl(adjointGrad = TRUE)` also forms the exact Laplace gradient of `est = "laplace"` fits and of `ll()` /
   `dpois()`-type count endpoints from the discrete adjoint.  The log-density is the model output; one solve of the
