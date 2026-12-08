@@ -36,6 +36,9 @@ foceiOuterOptRegister <- function(name, fun, gradient, requires = character(0)) 
   if (isTRUE(.foceiOuterOptEnv$builtin[name])) {
     stop("'", name, "' is a built-in outer optimizer and cannot be replaced", call. = FALSE)
   }
+  if (name %in% c("none", "custom", "stats::optimize")) {
+    stop("'", name, "' is reserved and cannot name an outer optimizer", call. = FALSE)
+  }
   .foceiOuterOptAdd(name, fun, gradient, requires)
   invisible(.foceiOuterOptNames())
 }
@@ -71,6 +74,13 @@ foceiOuterOptRegister <- function(name, fun, gradient, requires = character(0)) 
   .b <- ls(.foceiOuterOptEnv$opt, all.names = TRUE)
   .foceiOuterOptEnv$builtin <- setNames(rep(TRUE, length(.b)), .b)
   invisible()
+}
+
+#' The registry environment, with the built-ins in it
+#' @noRd
+.foceiOuterOptRegistry <- function() {
+  .foceiOuterOptInit()
+  .foceiOuterOptEnv$opt
 }
 
 #' Names of the registered outer optimizers
@@ -116,18 +126,19 @@ foceiOuterOptRegister <- function(name, fun, gradient, requires = character(0)) 
   control
 }
 
-#' The optimizer that replaces a gradient-based one whose gradient declined
+#' Switch a control to the optimizer that replaces a declined gradient-based one
 #'
 #' Called from C++ when a `fast` fit's first outer gradient is not analytic.
+#' @param control the fit's focei control list
 #' @param name registered derivative-free optimizer (`foceiControl(outerOptFallback=)`)
-#' @return its function
+#' @return control using `name`
 #' @noRd
-.foceiOuterOptFallback <- function(name) {
+.foceiOuterOptFallback <- function(control, name) {
   .minfo(paste0(
     "the analytic outer gradient does not apply to this model -- ",
     "using the derivative-free outer optimizer (",
     name,
     ")"
   ))
-  .foceiOuterOptGet(name)$fun
+  .foceiOuterOptSet(control, name)
 }

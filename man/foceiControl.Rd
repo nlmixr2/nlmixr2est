@@ -865,7 +865,7 @@ whose steps keep leaving the box is held on its bound.  Other optimizers
 can be added with \code{\link[=foceiOuterOptRegister]{foceiOuterOptRegister()}}; \code{outerOpt} may also be
 an optimizer function itself.}
 
-\item{outerOptFallback}{Derivative-free outer optimizer (a registered name)
+\item{outerOptFallback}{Bounded derivative-free outer optimizer (a registered name)
 that replaces a gradient-based \code{outerOpt} when \code{fast=TRUE} and
 the first outer gradient is not analytic: a finite-difference gradient of
 the inner problem's noisy objective can stop a gradient-based optimizer

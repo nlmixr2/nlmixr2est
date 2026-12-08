@@ -673,7 +673,7 @@
 #'   can be added with [foceiOuterOptRegister()]; \code{outerOpt} may also be
 #'   an optimizer function itself.
 #'
-#' @param outerOptFallback Derivative-free outer optimizer (a registered name)
+#' @param outerOptFallback Bounded derivative-free outer optimizer (a registered name)
 #'   that replaces a gradient-based \code{outerOpt} when \code{fast=TRUE} and
 #'   the first outer gradient is not analytic: a finite-difference gradient of
 #'   the inner problem's noisy objective can stop a gradient-based optimizer
@@ -2086,7 +2086,14 @@ foceiControl <- function(
   .outerOptDefault <- isTRUE(.xtra$outerOptDefault)
   outerOptFun <- NULL
   # NA: an unregistered optimizer function, never replaced or downgraded
-  outerOptGradient <- if (is.null(.xtra$outerOptGradient)) NA else .xtra$outerOptGradient
+  outerOptGradient <- .xtra$outerOptGradient
+  if (is.null(outerOptGradient)) {
+    # a control built before the flag existed: take it from the registry
+    .e <- if (is.character(.xtra$outerOptTxt)) {
+      get0(.xtra$outerOptTxt, envir = .foceiOuterOptRegistry(), inherits = FALSE)
+    }
+    outerOptGradient <- if (is.null(.e)) NA else .e$gradient
+  }
   if (is.null(.xtra$outerOptFun) && checkmate::testIntegerish(outerOpt, lower = 0, upper = 1, len = 1)) {
     # the C++ optimizers' index, as a built control stores it
     outerOpt <- c("L-BFGS-B", "lbfgsb3c")[as.integer(outerOpt) + 1L]
@@ -2127,8 +2134,12 @@ foceiControl <- function(
   # A derivative-free outer optimizer never consumes the analytic 'fast' gradient,
   # so computing it is wasted work: downgrade to fast=FALSE with a warning.
   checkmate::assertString(outerOptFallback)
-  if (outerOptFallback != "none" && !isFALSE(.foceiOuterOptGet(outerOptFallback)$gradient)) {
-    stop("'outerOptFallback' must be a derivative-free outer optimizer or \"none\"", call. = FALSE)
+  if (
+    outerOptFallback != "none" &&
+      (!isFALSE(.foceiOuterOptGet(outerOptFallback)$gradient) ||
+        .foUnbounded(list(outerOpt = -1L, outerOptTxt = outerOptFallback)))
+  ) {
+    stop("'outerOptFallback' must be a bounded derivative-free outer optimizer or \"none\"", call. = FALSE)
   }
   if (isTRUE(fast) && isFALSE(outerOptGradient)) {
     warning(

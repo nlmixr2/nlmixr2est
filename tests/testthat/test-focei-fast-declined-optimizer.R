@@ -18,6 +18,17 @@ nmTest({
     expect_true(is.na(foceiControl(outerOpt = function(...) NULL, fast = TRUE)$outerOptGradient))
     expect_error(foceiControl(outerOptFallback = "trust"), "derivative-free")
     expect_error(foceiControl(outerOptFallback = "notAnOptimizer"), "registered")
+    # newuoa ignores the bounds the fit was set up for
+    expect_error(foceiControl(outerOptFallback = "newuoa"), "bounded")
+    for (.r in c("none", "custom", "stats::optimize")) {
+      expect_error(foceiOuterOptRegister(.r, function(...) NULL, gradient = FALSE), "reserved")
+    }
+    # a control saved before the flag existed takes it from the registry
+    ctl <- foceiControl(outerOpt = "trust", fast = TRUE)
+    ctl$outerOptGradient <- NULL
+    expect_true(do.call(foceiControl, ctl)$outerOptGradient)
+    ctl <- foceiControl(outerOpt = "lbfgsb3c")
+    expect_equal(do.call(foceiControl, ctl)$outerOpt, 1L)
   })
 
   test_that("a registered optimizer is used by name and keeps its flag", {
@@ -65,7 +76,7 @@ nmTest({
       })
     }
     .fit <- function(...) {
-      suppressWarnings(nlmixr2(
+      nlmixr2(
         one.cmt,
         nlmixr2data::theo_sd,
         "focei",
@@ -80,19 +91,24 @@ nmTest({
           shi21hMax = 2.0,
           ...
         )
-      ))
+      )
     }
-    # the default (trust) and an explicit lbfgsb3c, run by C++ rather than R
-    expect_message(fit <- .fit(), "derivative-free outer optimizer \\(bobyqa\\)")
-    expect_equal(fit$env$outerOptFallbackUsed, "bobyqa")
-    expect_true(is.finite(fit$objf))
+    .switched <- function(fit) {
+      expect_equal(fit$env$outerOptFallbackUsed, "bobyqa")
+      # the fit reports the optimizer that ran, and no finite-difference gradient
+      expect_equal(fit$control$outerOptTxt, "bobyqa")
+      expect_false(any(grepl("declined", fit$runInfo)))
+      expect_true(is.finite(fit$objf))
+    }
+    # the default (trust, run from R) and the C++ L-BFGS-B / lbfgsb3c
+    expect_message(.switched(.fit()), "derivative-free outer optimizer \\(bobyqa\\)")
+    .switched(suppressMessages(.fit(outerOpt = "L-BFGS-B")))
     skip_if_not_installed("lbfgsb3c")
-    fit <- suppressMessages(.fit(outerOpt = "lbfgsb3c"))
-    expect_equal(fit$env$outerOptFallbackUsed, "bobyqa")
-    expect_true(is.finite(fit$objf))
+    .switched(suppressMessages(.fit(outerOpt = "lbfgsb3c")))
     # "none" keeps the optimizer
-    fit <- suppressMessages(.fit(outerOpt = "lbfgsb3c", outerOptFallback = "none"))
+    fit <- suppressMessages(suppressWarnings(.fit(outerOpt = "lbfgsb3c", outerOptFallback = "none")))
     expect_null(fit$env$outerOptFallbackUsed)
+    expect_equal(fit$control$outerOptTxt, "lbfgsb3c")
     expect_true(is.finite(fit$objf))
   })
 

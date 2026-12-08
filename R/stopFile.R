@@ -54,12 +54,20 @@
 #'   gradient, see `foceiControl(outerOptFallback=)`) ended it
 #' @noRd
 .foceiOuterOpt <- function(opt, ...) {
-  tryCatch(opt(...), error = function(e) {
-    if (.foceiOuterDeclined() || .nmStopFileRequested()) {
-      return(NULL)
+  tryCatch(
+    withCallingHandlers(opt(...), warning = function(w) {
+      # an optimizer that reports the decline as a warning (RcppTrust::trust)
+      if (.foceiOuterDeclined()) {
+        invokeRestart("muffleWarning")
+      }
+    }),
+    error = function(e) {
+      if (.foceiOuterDeclined() || .nmStopFileRequested()) {
+        return(NULL)
+      }
+      stop(e)
     }
-    stop(e)
-  })
+  )
 }
 
 #' Run an nlm-family optimizer, ending it at a stop request

@@ -208,8 +208,9 @@ The `gradient` flag drives two decisions:
   difference of an objective that carries the inner problem's noise, which can
   stop a gradient-based optimizer early at a point that is not stationary.  The
   fit then restarts with `foceiControl(outerOptFallback = )` (`"bobyqa"` by
-  default; any registered derivative-free optimizer, or `"none"` to keep
-  `outerOpt`), and `fit$env$outerOptFallbackUsed` records the switch.
+  default; any registered derivative-free optimizer that respects the bounds,
+  or `"none"` to keep `outerOpt`).  The fit's control then names the
+  fallback, and `fit$env$outerOptFallbackUsed` records the switch.
 
 The built-in names (`"bobyqa"`, `"trust"`, `"lbfgsb3c"`, ...) are registered the
 same way and cannot be replaced.  A registration lasts for the R session, so a
