@@ -1,4 +1,5 @@
-# Subject-level values (rxode2 #1726) on a pooled fit leave the fit unchanged.
+# Subject-level values (rxode2 #1726) on a pooled fit leave the fit unchanged;
+# with an rxode2 without them the option is a no-op and the fits still agree.
 
 nmTest({
   test_that("subject-level values do not change a fit with a peer inner model", {
