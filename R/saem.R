@@ -2572,7 +2572,7 @@ attr(nlmixr2Est.saem, "iovPool") <- TRUE
 # Models the two-level handling cannot take; a reason here sends the model back
 # to the shared rewrite (iovMethod="theta") instead of failing.
 attr(nlmixr2Est.saem, "iovNativeScope") <- function(ui, data, control) {
-  .i <- .saemIovInfo(ui, data)
+  .i <- .saemIovInfo(.saemIovScopeUi(ui, data, control), data)
   if (is.character(.i)) {
     return(.i)
   }
