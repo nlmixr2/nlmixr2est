@@ -26,6 +26,26 @@ foControl <- function(sigdig = 3, ..., posthoc = TRUE, interaction = NULL, fo = 
   .control
 }
 
+#' Report the FO objective of an FO/FOI fit run without its posthoc step
+#'
+#' Without the posthoc step the second pass evaluates the FOCE/FOCEi objective
+#' at eta = 0, which is not that objective, so its row is dropped.
+#'
+#' @param ret FO/FOI fit
+#' @param posthoc the control's `posthoc` value
+#' @return nothing, called for side effects
+#' @noRd
+.foReportFoWithoutPosthoc <- function(ret, posthoc) {
+  if (isTRUE(posthoc)) {
+    return(invisible())
+  }
+  .env <- ret$env
+  .objDf <- get("objDf", envir = .env)
+  assign("objDf", .objDf[rownames(.objDf) == "FO", , drop = FALSE], envir = .env)
+  setOfv(ret, "fo")
+  invisible()
+}
+
 #' @rdname nmObjHandleControlObject
 #' @export
 nmObjHandleControlObject.foControl <- function(control, env) assign("foControl", control, envir = env)
@@ -105,6 +125,7 @@ nlmixr2Est.fo <- function(env, ...) {
   assign("control", env$control, envir = .ret$env)
   rm("control", envir = .ret$env)
   .addObjDfToReturn(.ret, .objDf)
+  .foReportFoWithoutPosthoc(.ret, .posthoc)
   .ret
 }
 attr(nlmixr2Est.fo, "nlmixr2LikPenalty") <- "full"
