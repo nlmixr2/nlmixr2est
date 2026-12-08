@@ -4672,20 +4672,28 @@ extern "C" void innerOptimG(int n, double *x, double *g, void *ex) {
 
 // Screen an n1qn1 inner objective value; returns true when it is a failed trial point.
 static inline bool innerCostScreenF(focei_ind *fInd, double *f) {
-  if (ISNAN(*f) || (fInd->innerFOk && !R_FINITE(*f)))  {
-    // A failed solve at a line-search TRIAL (e.g. an explicit RK method on a stiff trial
-    // point) is a barrier above every finite value seen: n1qn1 backtracks.  A failed
-    // start has no point to fall back to.
-    if (fInd->innerFOk) {
-      *f = fmin(DBL_MAX, 1e30 + 2.0 * fabs(fInd->innerFMax));
-      return true;
-    }
-    fInd->badSolve=1;
-  } else if (R_FINITE(*f)) {
-    if (!fInd->innerFOk || *f > fInd->innerFMax) fInd->innerFMax = *f;
+  if (R_FINITE(*f)) {
+    fInd->innerFMax = fInd->innerFOk ? fmax(fInd->innerFMax, *f) : *f;
     fInd->innerFOk = true;
+    return false;
   }
+  // A failed solve at a line-search TRIAL (e.g. an explicit RK method on a stiff trial
+  // point) is a barrier above every finite value seen: n1qn1 backtracks.  A failed
+  // start has no point to fall back to.
+  if (fInd->innerFOk) {
+    *f = fmin(DBL_MAX, 1e30 + 2.0 * fabs(fInd->innerFMax));
+    return true;
+  }
+  if (ISNAN(*f)) fInd->badSolve=1;
   return false;
+}
+
+// n1qn1 inner gradient; a failed trial point gets a zero gradient (it is a barrier).
+static inline void innerCostG(focei_ind *fInd, int n, double *x, double *g, int id,
+                              bool trialFailed) {
+  if (trialFailed) std::fill_n(g, n, 0.0);
+  else lpInner(x, g, id);
+  fInd->nInnerG++;
 }
 
 // Scli-lab style cost function for inner
@@ -4702,18 +4710,11 @@ void innerCost(int *ind, int *n, double *x, double *f, double *g, int *ti, float
     *f = likInner0(x, *id);
     trialFailed = innerCostScreenF(fInd, f);
     fInd->nInnerF++;
-    // if (op_focei.printInner != 0 && fInd->nInnerF % op_focei.printInner == 0){
-    // RSprintf("%03d: ", *id);
-    // for (int i = 0; i < *n; i++) RSprintf(" %#10g", x[i]);
-    // RSprintf(" (nG: %d)\n", fInd->nInnerG);
-    // }
   }
   // Gradient, unless the objective at this x just failed: then n1qn1 keeps the gradient
   // it has, as it does on every later call once badSolve is set (see the top).
   if ((*ind==3 || *ind==4) && fInd->badSolve != 1) {
-    if (trialFailed) std::fill_n(g, *n, 0.0);
-    else lpInner(x, g, *id);
-    fInd->nInnerG++;
+    innerCostG(fInd, *n, x, g, *id, trialFailed);
   }
 }
 
