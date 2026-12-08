@@ -962,6 +962,7 @@ struct focei_options {
   // silent fallback to R would otherwise be indistinguishable from success.
   int nAnalyticGradDirect = 0;
   int nGradReuseInner = 0;  // # analytic gradients that reused the objective's inner solve
+  int nGradReuseNewton = 0; // # FOCE gradients that reused the eta Newton's last solve
   // The FIRST direct gradient of the fit, on the NATURAL parameter scale (i.e. before
   // scaleAdjustGradScale), together with the theta it was taken at.  Captured so a test can
   // read by .foceiGradDirect(), which re-enters estimation at a fit's converged point
@@ -12647,6 +12648,7 @@ Environment foceiOuter(Environment e){
   op_focei.nAnalyticGrad=0;
   op_focei.nAnalyticGradDirect=0;
   op_focei.nGradReuseInner=0;
+  op_focei.nGradReuseNewton=0;
   mcetaCounterReset();
   op_focei.nMcetaZero.store(0, std::memory_order_relaxed);
   op_focei.nMcetaSample.store(0, std::memory_order_relaxed);
@@ -15801,6 +15803,7 @@ void foceiFinalizeTables(Environment e){
         e["nAnalyticGrad"] = IntegerVector::create(op_focei.nAnalyticGrad);
         e["nAnalyticGradDirect"] = IntegerVector::create(op_focei.nAnalyticGradDirect);
         e["nGradReuseInner"] = IntegerVector::create(op_focei.nGradReuseInner);
+        e["nGradReuseNewton"] = IntegerVector::create(op_focei.nGradReuseNewton);
         // Per-subject finite-difference substitutions applied over the fit.  Nonzero
         // means the analytic gradient SURVIVED a failed subject; the alternative -- the
         // whole evaluation declining to a finite-difference gradient -- is what
@@ -21917,8 +21920,10 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   _gradEtaHat = ebesKer;
 
   std::vector<VaeOuterE> Es((size_t)nsub);
-  if ((int)esNewton.size() == nsub) Es = std::move(esNewton);   // already solved at ebesUse
-  else outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebesUse, G, cores, op, nsub, neta, Es);
+  if ((int)esNewton.size() == nsub) {   // already solved at ebesUse
+    Es = std::move(esNewton);
+    op_focei.nGradReuseNewton++;
+  } else outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebesUse, G, cores, op, nsub, neta, Es);
   if (isFoce) {
     for (int i = 0; i < nsub; ++i) if (foceSkip[(size_t)i]) Es[(size_t)i].ok = false;
   }
