@@ -20346,11 +20346,11 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
       // the loose stationarity band the first iteration already trusts, and decline only
       // when the mode genuinely was not reached.  The gradient error an off-mode eta
       // causes is S'(deta/dtheta), which sqrt(lam2) bounds in the Hf metric.
-      // Polish modes: Newton converges quadratically near the mode, so once the best
-      // iterate's decrement is below convTol a full step that cuts |S| by less than 4x has
-      // hit the solve's noise floor: halving it cannot help, and each halving costs a
+      // Polish modes and "nonmem": Newton converges quadratically near the mode, so once
+      // the best iterate's decrement is below convTol a full step that cuts |S| by less than
+      // 4x has hit the solve's noise floor: halving it cannot help, and each halving costs a
       // population solve.  Judge it as a stall now (the acceptance below then holds).
-      const bool noiseFloor = pol && haveStep[(size_t)i] && nback[(size_t)i] == 0 &&
+      const bool noiseFloor = (pol || !fp) && haveStep[(size_t)i] && nback[(size_t)i] == 0 &&
         sMax > 0.25 * prevS[(size_t)i] && bestS[(size_t)i] < skipTol &&
         bestLam2[(size_t)i] >= 0 && bestLam2[(size_t)i] <= convTol;
       const bool stalled = (it == maxit) || (backtracking && nback[(size_t)i] >= maxBack) ||
