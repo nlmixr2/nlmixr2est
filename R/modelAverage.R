@@ -32,10 +32,7 @@ nlmixr2ModelAverage <- function(models, weights) {
   if (!is.list(models) || is.data.frame(models) || length(models) < 2L) {
     stop("'models' must be a list of two or more prediction tables", call. = FALSE)
   }
-  .names <- names(models)
-  if (is.null(.names) || any(.names == "")) {
-    .names <- paste0("model", seq_along(models))
-  }
+  .names <- .modelAverageNames(models)
   .tabs <- lapply(seq_along(models), function(i) {
     .t <- models[[i]]
     if (!is.data.frame(.t)) {
@@ -57,6 +54,23 @@ nlmixr2ModelAverage <- function(models, weights) {
   .ret <- .modelAverageColumns(.tabs, .keys, .wRow, .names)
   attr(.ret, "weights") <- .w
   .ret
+}
+
+#' Unique labels for the candidate models
+#'
+#' @param models list of models
+#' @return the list names, with `model<k>` for a missing or empty name, made
+#'   unique
+#' @noRd
+#' @author Matthew L. Fidler
+.modelAverageNames <- function(models) {
+  .names <- names(models)
+  if (is.null(.names)) {
+    .names <- rep("", length(models))
+  }
+  .blank <- is.na(.names) | .names == ""
+  .names[.blank] <- paste0("model", which(.blank))
+  make.unique(.names)
 }
 
 #' Check that prediction tables share the same key rows
