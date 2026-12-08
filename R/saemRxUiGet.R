@@ -77,11 +77,13 @@ attr(rxUiGet.saemCovars, "rstudio") <- "char"
 rxUiGet.saemFunctionModPredQuote <- function(x, ...) {
   .mod <- .nlmixr2estRxode2(rxUiGet.saemModel(x, ...), "rxSaem", ui = x[[1]])
   .fnPred <- bquote(function(a, b, c) {
-    rxode2::rxLoad(.(.mod))
-    rxode2::rxLock(.(.mod))
+    # the solved model is opt$.rx: the newton variant when the fit used one
+    .m <- if (is.null(c$.rx)) .(.mod) else c$.rx
+    rxode2::rxLoad(.m)
+    rxode2::rxLock(.m)
     rxode2::rxAllowUnload(FALSE)
     on.exit({
-      rxode2::rxUnlock(.(.mod))
+      rxode2::rxUnlock(.m)
       rxode2::rxAllowUnload(TRUE)
       rxode2::rxSolveFree()
     })
@@ -101,10 +103,12 @@ rxUiGet.saemFunction <- function(x, ...) {
   .penIni <- .ui$iniDf[!is.na(.ui$iniDf$ntheta), ]
   .penIni <- .penIni[order(.penIni$ntheta), ]
   .fn <- bquote(function(a, b, c) {
-    rxode2::rxLoad(.(.mod))
-    rxode2::rxLock(.(.mod))
+    # the solved model is opt$.rx: the newton variant when the fit uses one
+    .m <- if (missing(b) && !is.null(a$opt$.rx)) a$opt$.rx else .(.mod)
+    rxode2::rxLoad(.m)
+    rxode2::rxLock(.m)
     on.exit({
-      rxode2::rxUnlock(.(.mod))
+      rxode2::rxUnlock(.m)
       rxode2::rxAllowUnload(TRUE)
       rxode2::rxSolveFree()
     })

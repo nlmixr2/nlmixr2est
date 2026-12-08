@@ -396,16 +396,16 @@
 #'     the stochastic `phi0` block).
 #'
 #' @param nonMuThetaOpt Optimizer for the `nonMuTheta="regress"` refinement.
-#'   `"nelderMead"` (default, as Monolix does) and `"newuoa"` each run one
-#'   optimization over all free `phi0` coordinates under the `nonMuThetaMaxEval`
-#'   budget, so they move `phi0` toward the optimum rather than reaching it;
-#'   `"newuoa"` needs at least two free coordinates, otherwise `"optimize"` is
-#'   used.  `"optimize"` is coordinate descent with R's golden-section
-#'   `optimize()`.  `"newton"` takes one step-halved Newton step from exact
+#'   `"newton"` (default) takes one step-halved Newton step from exact
 #'   sensitivities of the model (Gauss-Newton information for Gaussian
 #'   endpoints, BHHH for general likelihoods); models it cannot differentiate
-#'   fall back to the default refinement (`"nelderMead"`, or bobyqa for
-#'   general-likelihood fits) with a warning.
+#'   use `"nelderMead"` (bobyqa for general-likelihood fits) instead, as the
+#'   fit's M-step note in `$runInfo` reports.  `"nelderMead"` (as Monolix
+#'   does) and `"newuoa"` each run one optimization over all free `phi0`
+#'   coordinates under the `nonMuThetaMaxEval` budget, so they move `phi0`
+#'   toward the optimum rather than reaching it; `"newuoa"` needs at least two
+#'   free coordinates, otherwise `"optimize"` is used.  `"optimize"` is
+#'   coordinate descent with R's golden-section `optimize()`.
 #'
 #' @param nonMuThetaSweeps Number of coordinate-descent sweeps per refinement
 #'   for `nonMuThetaOpt="optimize"` (default 2).
@@ -618,7 +618,7 @@ saemControl <- function(
   mixProbPriorN = 20,
   mixSampleMethod = c("parallel", "msaem"),
   nonMuTheta = c("regress", "eta"),
-  nonMuThetaOpt = c("nelderMead", "newuoa", "optimize", "newton"),
+  nonMuThetaOpt = c("newton", "nelderMead", "newuoa", "optimize"),
   nonMuThetaSweeps = 2L,
   nonMuThetaMaxEval = 20L,
   nonMuThetaTol = 1e-4,

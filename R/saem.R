@@ -372,7 +372,7 @@
       # "newton" falls back to nelderMead when the exact model could not be built
       .cfg$nonMuThetaOptType <- as.integer(
         match(
-          rxode2::rxGetControl(ui, "nonMuThetaOpt", "nelderMead"),
+          rxode2::rxGetControl(ui, "nonMuThetaOpt", "newton"),
           c("optimize", "nelderMead", "newuoa", "newton"),
           nomatch = 1L
         ) -
@@ -496,9 +496,8 @@
     if (!is.null(.mstepNote)) {
       warning(.mstepNote, call. = FALSE)
     }
-    .saemNewtonEventSens(.model$saemNewtonRx)
     .saemRes <- nlmixrWithTiming("saem", {
-      .r <- .model$saem_mod(.cfg)
+      .r <- .saemNewtonWithEventSens(.model$saemNewtonRx, .model$saem_mod(.cfg))
       # the kernel runs the covMethod="sa" phase; report it as covariance
       .nlmixrSplitTiming("covariance", .r$saCovTime)
       .r

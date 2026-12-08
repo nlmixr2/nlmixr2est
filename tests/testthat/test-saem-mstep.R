@@ -103,7 +103,7 @@ test_that("saem fit reports its M-step split", {
   }
   ctl <- saemControl(print = 0, nBurn = 10, nEm = 10, calcTables = FALSE, covMethod = "")
   fit <- suppressWarnings(nlmixr2(one, theo_sd, "saem", ctl))
-  expect_true("closed form: tka, tcl; numerical (nelderMead): tv" %in% fit$runInfo)
+  expect_true("closed form: tka, tcl; numerical (newton): tv" %in% fit$runInfo)
   expect_equal(
     setNames(fit$saemMstep$update, fit$saemMstep$theta)[c("tka", "tcl", "tv")],
     c(tka = "closed-form", tcl = "closed-form", tv = "regress")

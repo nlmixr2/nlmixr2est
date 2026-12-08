@@ -6,11 +6,10 @@
 #' @return `model`, with `saemNewtonRx` (the compiled variant) and
 #'   `saemNewtonIx` (0-based lhs offset of each phi0 column's
 #'   d(rx_pred_)/d(phi0), -1 when it has none) when the Newton step is
-#'   available; otherwise `model` unchanged, with a warning when Newton was
-#'   requested for free non-mu thetas it cannot step
+#'   available; otherwise `model` unchanged
 #' @noRd
 .saemNewtonAttach <- function(ui, model, censOut = 0L) {
-  if (!identical(rxode2::rxGetControl(ui, "nonMuThetaOpt", ""), "newton") ||
+  if (!identical(rxode2::rxGetControl(ui, "nonMuThetaOpt", "newton"), "newton") ||
     !identical(rxode2::rxGetControl(ui, "nonMuTheta", "regress"), "regress")) {
     return(model)
   }
@@ -18,10 +17,10 @@
   if (length(.free) == 0L) {
     return(model)
   }
+  # without it the refinement uses nelderMead (bobyqa for general
+  # likelihoods), which the M-step note reports
   .ix <- .saemNewtonIx(ui, model, censOut, .free)
   if (is.null(.ix)) {
-    .fb <- if (.saemGeneralLik(ui)) "bobyqa" else "nelderMead"
-    warning("nonMuThetaOpt='newton' unavailable here; using '", .fb, "'", call. = FALSE)
     return(model)
   }
   model$saemNewtonRx <- .ix$rx
@@ -85,21 +84,20 @@
   list(rx = .rx, ix = as.integer(.ix))
 }
 
-#' Install the Newton model's event (dose-parameter) jump sensitivities
+#' Evaluate with the Newton model's event (dose-parameter) jump sensitivities
 #'
 #' The saem kernel solves without `rxSolve()`, so nothing else installs the
-#' shape; without it `alag`/`F`/`rate`/`dur` sensitivities are zero.
+#' shape; without it `alag`/`F`/`rate`/`dur` sensitivities are zero.  The shape
+#' is a process global, so it is removed as soon as `expr` returns.
 #'
 #' @param rx the compiled Newton model, or `NULL`
-#' @return nothing; deactivates the shape when the caller exits
+#' @param expr evaluated with the shape installed
+#' @return the value of `expr`
 #' @noRd
-.saemNewtonEventSens <- function(rx) {
-  if (is.null(rx)) {
-    return(invisible(FALSE))
+.saemNewtonWithEventSens <- function(rx, expr) {
+  if (!is.null(rx) &&
+    isTRUE(tryCatch(rxode2::rxEventSensLoadModel(rx), error = function(e) FALSE))) {
+    on.exit(rxode2::rxEventSensDeactivate())
   }
-  .ok <- isTRUE(tryCatch(rxode2::rxEventSensLoadModel(rx), error = function(e) FALSE))
-  if (.ok) {
-    do.call(on.exit, list(quote(rxode2::rxEventSensDeactivate()), add = TRUE), envir = parent.frame())
-  }
-  invisible(.ok)
+  expr
 }

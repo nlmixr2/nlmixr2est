@@ -83,7 +83,7 @@ saemControl(
   mixProbPriorN = 20,
   mixSampleMethod = c("parallel", "msaem"),
   nonMuTheta = c("regress", "eta"),
-  nonMuThetaOpt = c("nelderMead", "newuoa", "optimize", "newton"),
+  nonMuThetaOpt = c("newton", "nelderMead", "newuoa", "optimize"),
   nonMuThetaSweeps = 2L,
   nonMuThetaMaxEval = 20L,
   nonMuThetaTol = 1e-04,
@@ -652,25 +652,26 @@ the estimate more and need more `nBurn`/`nEm`. Default 20.}
     the stochastic `phi0` block).}
 
 \item{nonMuThetaOpt}{Optimizer for the `nonMuTheta="regress"` refinement.
-`"nelderMead"` (default, as Monolix does) and `"newuoa"` each run one
-optimization over all free `phi0` coordinates under the `nonMuThetaMaxEval`
-budget, so they move `phi0` toward the optimum rather than reaching it;
-`"newuoa"` needs at least two free coordinates, otherwise `"optimize"` is
-used.  `"optimize"` is coordinate descent with R's golden-section
-`optimize()`.  `"newton"` takes one step-halved Newton step from exact
+`"newton"` (default) takes one step-halved Newton step from exact
 sensitivities of the model (Gauss-Newton information for Gaussian
-endpoints, BHHH for general likelihoods), also for general-likelihood
-fits; models it cannot differentiate fall back to `"nelderMead"`.}
+endpoints, BHHH for general likelihoods); models it cannot differentiate
+use `"nelderMead"` (bobyqa for general-likelihood fits) instead, as the
+fit's M-step note in `$runInfo` reports.  `"nelderMead"` (as Monolix
+does) and `"newuoa"` each run one optimization over all free `phi0`
+coordinates under the `nonMuThetaMaxEval` budget, so they move `phi0`
+toward the optimum rather than reaching it; `"newuoa"` needs at least two
+free coordinates, otherwise `"optimize"` is used.  `"optimize"` is
+coordinate descent with R's golden-section `optimize()`.}
 
 \item{nonMuThetaSweeps}{Number of coordinate-descent sweeps per refinement
 for `nonMuThetaOpt="optimize"` (default 2).}
 
-\item{nonMuThetaMaxEval}{Objective-evaluation budget of one refinement for
-`nonMuThetaOpt="nelderMead"` or `"newuoa"` (default 20, as Monolix); 0 means
-ten evaluations per free non-mu theta instead.  `"newuoa"` needs `2n+3`
-evaluations to build its first quadratic model, and is raised to that when
-the budget is smaller.  For `"newton"` it caps the step-halving
-evaluations (0 means 10).}
+\item{nonMuThetaMaxEval}{Objective-evaluation budget of one refinement per
+free non-mu theta (default 20, Monolix's 20 x number of parameters), used
+by `nonMuThetaOpt="nelderMead"`, `"newuoa"` and the general-likelihood
+bobyqa refinement.  `newuoa` and bobyqa need `2n+3` evaluations to build
+their first quadratic model, and are raised to that when the budget is
+smaller.  For `"newton"` it caps the step-halving evaluations.}
 
 \item{nonMuThetaTol}{Convergence tolerance of the `nonMuTheta="regress"`
 refinement (default `1e-4`): the absolute objective tolerance of

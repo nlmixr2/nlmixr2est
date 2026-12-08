@@ -77,16 +77,20 @@
 
 ## New features
 
-- `saemControl(nonMuThetaOpt = "newton")` refines the non-mu-referenced thetas
-  with one step-halved Newton step per iteration from exact sensitivities of
-  the saem model (Gauss-Newton information for Gaussian endpoints, BHHH for
-  general likelihoods) instead of a derivative-free search.  A step usually
-  costs one extra solve plus one objective evaluation rather than up to 20
-  evaluations per non-mu theta, but every solve of the fit carries the extra
-  sensitivity states; on the benchmark models fits were 1.2-2.5 times faster than `"nelderMead"`.
-  Models it cannot differentiate (matExp, delay/lag, censored general
-  likelihoods, mixtures) fall back to `"nelderMead"` (bobyqa for general
-  likelihoods) with a note.
+- `est = "saem"` now refines its non-mu-referenced thetas by default with
+  one step-halved Newton step per iteration from exact sensitivities of the
+  saem model (`saemControl(nonMuThetaOpt = "newton")`; Gauss-Newton
+  information for Gaussian endpoints, BHHH for general likelihoods, rxode2's
+  event jump sensitivities for `alag`/`F`/`rate`/`dur` thetas) instead of a
+  Nelder-Mead search.  A step usually costs one extra solve plus one
+  objective evaluation rather than up to 20 evaluations per non-mu theta,
+  though every solve of the fit carries the extra sensitivity states.  On
+  seven benchmark models it was faster than Nelder-Mead on six, matched its
+  objective, and avoided the Nelder-Mead failures seen on a lag/bioavailability
+  model.  Models it cannot differentiate (matExp, delay/lag(), censored
+  general likelihoods, mixtures) use `"nelderMead"` (bobyqa for general
+  likelihoods), as the M-step note reports; `nonMuThetaOpt = "nelderMead"`
+  restores the previous default.
 
 - `foceiControl(covGrad = TRUE)` (opt-in, default `FALSE`): on a `fast = TRUE`
   fit, the full covariance takes `S` from

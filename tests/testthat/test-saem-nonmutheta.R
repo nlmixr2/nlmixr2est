@@ -166,9 +166,9 @@ test_that("the multivariate nonMuThetaOpt= optimizers refine the non-mu thetas",
   expect_false(isTRUE(all.equal(fixef(.fitNm), fixef(.fitNu), tolerance = 1e-8)))
 })
 
-test_that("saemControl() defaults the non-mu theta regression to Monolix's nelder-mead", {
+test_that("saemControl() defaults the non-mu theta regression to newton", {
   .c <- saemControl()
-  expect_identical(.c$nonMuThetaOpt, "nelderMead")
+  expect_identical(.c$nonMuThetaOpt, "newton")
   expect_identical(.c$nonMuThetaMaxEval, 20L)
   expect_equal(.c$nonMuThetaTol, 1e-4)
   expect_identical(.c$nonMuThetaStart, "all")
@@ -327,7 +327,7 @@ test_that("nonMuThetaOpt='newton' refines the non-mu thetas like nelder-mead", {
   expect_equal(fixef(.fitNt)[["tv"]], fixef(.fitNm)[["tv"]], tolerance = 0.05)
 })
 
-test_that("nonMuThetaOpt='newton' falls back to nelder-mead when the fit has no exact step", {
+test_that("nonMuThetaOpt='newton' uses the fallback refinement when the fit has no exact step", {
   skip_on_cran()
   skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
   # the pooled general-likelihood phi1 step gives the likelihood theta a
@@ -356,7 +356,7 @@ test_that("nonMuThetaOpt='newton' falls back to nelder-mead when the fit has no 
   }
   .fitNm <- suppressWarnings(.fit("nelderMead"))
   .fitNt <- suppressWarnings(.fit("newton"))
-  expect_true(any(grepl("nonMuThetaOpt='newton' unavailable", .fitNt$runInfo, fixed = TRUE)))
+  expect_false(any(grepl("(newton)", .fitNt$runInfo, fixed = TRUE)))
   expect_equal(fixef(.fitNt), fixef(.fitNm))
 })
 
@@ -429,7 +429,7 @@ test_that("the newton score of a multi-endpoint lnorm model matches finite diffe
   expect_equal(.r$grad, .r$fd, tolerance = 1e-3)
 })
 
-test_that("nonMuThetaOpt='newton' is silent when there is no non-mu theta to step", {
+test_that("nonMuThetaOpt='newton' is skipped when there is no non-mu theta to step", {
   skip_on_cran()
   .mod <- function() {
     ini({
@@ -452,7 +452,7 @@ test_that("nonMuThetaOpt='newton' is silent when there is no non-mu theta to ste
       )
     ))
   }
-  expect_false(any(grepl("unavailable", .fit()$runInfo, fixed = TRUE)))
+  expect_false(any(grepl("(newton)", .fit()$runInfo, fixed = TRUE)))
   .mod2 <- .mod |> ini(tv = unfix(3.45))
   .fitEta <- suppressWarnings(nlmixr2(
     .mod2, nlmixr2data::theo_sd,
@@ -462,7 +462,7 @@ test_that("nonMuThetaOpt='newton' is silent when there is no non-mu theta to ste
       seed = 1042, nonMuThetaOpt = "newton", nonMuTheta = "eta"
     )
   ))
-  expect_false(any(grepl("unavailable", .fitEta$runInfo, fixed = TRUE)))
+  expect_false(any(grepl("(newton)", .fitEta$runInfo, fixed = TRUE)))
 })
 
 test_that("the nelder-mead non-mu theta budget is per free non-mu theta", {

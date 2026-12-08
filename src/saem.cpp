@@ -7929,7 +7929,7 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
       lhsWalkRecord(ind, j, lhsWalk);
       saem_lhs((int)id, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
       if (evid != 0) continue;
-      for (uword c = 0; c < _saemPhi0SensIx.n_elem; ++c) {
+      for (uword c = 0; c < _saemPhi0SensIx.n_elem && (uword)elt < _saemPhi0SensG.n_rows; ++c) {
         int ix = _saemPhi0SensIx(c);
         _saemPhi0SensG(elt, c) = (ix >= 0) ? lhs[ix] : 0.0;
       }
@@ -8153,6 +8153,9 @@ SEXP saem_do_pred(SEXP in_phi, SEXP in_evt, SEXP in_opt) {
   List opt = List(in_opt);
   mat phi = as<mat>(in_phi);
   setupRx(opt, in_evt, 1, (int)phi.n_rows);
+  // predictions need no phi0 sensitivities (and size no buffer for them)
+  _saemPhi0SensIx.reset();
+  _saemPhi0SensG.reset();
   saemSetLhsInis();
   _rx=getRxSolve_();
   mat evt = as<mat>(in_evt);
