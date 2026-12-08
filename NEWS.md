@@ -65,7 +65,7 @@
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
-  FALSE)`) leaves structurally zero sensitivity states, such as the depot's
+  fast)`, so on for `fast = TRUE`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
   FOCEi-family fit.  The objective and gradients are unchanged to solver
   tolerance.  It needs an rxode2 whose `.rxSens()` has `prune=` and has no
