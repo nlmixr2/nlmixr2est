@@ -580,7 +580,6 @@ saemControl <- function(
   covMethod = c("sa", "analytic", "linFim", "fim", "r,s", "r", "s", "imp", ""),
   covMethodDeferred = NA_character_,
   covFallback = list(sa = c("linFim", "Ha"), fim = c("linFim", "Ha"), analytic = c("linFim", "Ha"), linFim = "Ha"),
-  covImpControl = NULL,
   covFull = TRUE,
   covNewtonWarn = 1,
   nSaCov = 500L,
@@ -646,6 +645,7 @@ saemControl <- function(
   burnRtol = 1e-4,
   etaMat = NULL,
   ...,
+  covImpControl = NULL,
   corWarn = 0.95,
   thetaBoundWarn = 1e-4,
   condWarn = 1000

@@ -106,7 +106,11 @@ nmTest({
     ))
     expect_equal(.f2$covMethod, "imp")
     expect_identical(.f2$env$covOptions$imp, unclass(.ic))
-    expect_false(isTRUE(all.equal(.f2$cov, .f$cov)))
+    # the defaults on the same fit give another covariance
+    .cov <- .f2$cov
+    suppressMessages(setCov(.f2, "imp"))
+    expect_identical(.f2$env$covOptions$imp, unclass(impCovControl()))
+    expect_false(isTRUE(all.equal(.f2$cov, .cov)))
   })
 
   test_that("the sa and imp recomputes run at the fit's estimates without moving them", {
