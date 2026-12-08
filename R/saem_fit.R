@@ -164,25 +164,6 @@
 #'
 #' }
 #' @noRd
-#' SAEM's stochastic-approximation gains, one per estimation iteration
-#'
-#' Phase `ia` runs `niter[ia]` iterations with gain `1 / k^stepsize[ia]`, `k`
-#' continuing from where the previous phase's last gain left it.  A phase of 0
-#' iterations adds no gain.
-#' @param niter iterations per phase (`c(nBurn, nEm)`)
-#' @param stepsize exponent per phase
-#' @return numeric vector of length `sum(niter)`
-#' @noRd
-.saemPas <- function(niter, stepsize) {
-  .pas <- 1 / seq_len(niter[1])^stepsize[1]
-  for (.ia in seq_along(niter)[-1]) {
-    .end <- length(.pas)
-    .k1 <- if (.end > 0L) .pas[.end]^(-1 / stepsize[.ia]) else 0
-    .pas <- c(.pas, 1 / (.k1 + seq_len(niter[.ia]))^stepsize[.ia])
-  }
-  .pas
-}
-
 #' Let the sampler draw the collapsed IOV columns
 #'
 #' Under the collapsed form's compound-symmetric prior an absent occasion's
@@ -244,6 +225,7 @@
   mixProb = numeric(0),
   mixProbMethod = c("regress", "regularized", "annealed"),
   mixProbStepExp = 1,
+  emStepExp = 1,
   mixProbPriorN = 20,
   mixSampleMethod = c("parallel", "msaem"),
   omegaShareSubpop = integer(0),
@@ -336,10 +318,6 @@
   data$N.covar <- nrow(inits$theta) - 1
   inits$theta[is.na(inits$theta)] <- 0
 
-  ###  FIXME
-  mcmc$stepsize <- 0:1
-  mcmc$burn.in <- 300
-
   ###  FIXME: chk covars as char vec
   wh <- setdiff(c(model$covars, inPars), names(data$nmdat))
   if (length(wh)) {
@@ -395,9 +373,6 @@
   if (check) {
     stop("length of omega inits and nphi mismatch")
   }
-
-  # check = mcmc$burn.in>sum(mcmc$niter)
-  # if (check) stop("#burn-in exceeds niter")
 
   check <- prod(is.element(covstruct, c(0, 1)))
   if (check == 0) {
@@ -553,7 +528,6 @@
   i0 <- grep(0, diag(covstruct))
   nphi1 <- sum(diag(covstruct))
   nphi0 <- nphi - nphi1
-  na <- length(mcmc$stepsize)
   nlambda1 <- sum(mcov[, i1])
   nlambda0 <- sum(mcov[, i0])
   nlambda <- nlambda1 + nlambda0
@@ -724,17 +698,7 @@
   nb_correl <- round(.nBurn * perNoCor)
   nb_fixOmega <- round(.nBurn * perFixOmega)
   nb_fixResid <- round(.nBurn * perFixResid)
-  va <- mcmc$stepsize
-  vna <- mcmc$niter
-  pas <- .saemPas(vna, va)
-  # one gain per estimation iteration, as pas has: the covariance phase that
-  # saem_fit appends after them must read its own zero gains
-  pash <- c(rep(1, mcmc$burn.in), 1 / seq_len(niter))[seq_len(niter)]
-  # Decaying step-size schedule for the "annealed" mixProbMethod (see
-  # saemControl() docs); decays from iteration 1 instead of pas's
-  # full-replacement step throughout nBurn.
   mixProbMethod <- match.arg(mixProbMethod)
-  pasMix <- 1 / seq_len(niter)^mixProbStepExp
   mixSampleMethod <- match.arg(mixSampleMethod)
   minv <- rep(1e-20, nphi)
   if (length(mixProb) > 1L) {
@@ -778,7 +742,7 @@
     inits = inits.save,
     nu = mcmc$nu,
     niter = niter,
-    nPhase1 = vna[1],
+    nPhase1 = mcmc$niter[1],
     nBurnAuto = as.integer(.nBurnAuto),
     nBurnMin = as.integer(.nBurn),
     nBurnWindow = 100L,
@@ -793,10 +757,10 @@
     rmcmc = if (is.null(mcmc$rmcmc)) 0.5 else mcmc$rmcmc,
     rwOmega = as.integer(identical(mcmc$proposal, "omega")),
     coef_sa = .95,
-    pas = pas,
-    pash = pash,
     nSaCov = nSaCov,
-    pasMix = pasMix,
+    # the SA gains are computed in the kernel (src/saem.cpp saemGains())
+    mixProbStepExp = mixProbStepExp,
+    emStepExp = emStepExp,
     mixProbMethod = if (identical(mixProbMethod, "regularized")) 1L else 0L,
     # resolved string form; the "regress" membership-as-regressor path
     # dispatches on this (the integer above stays regularized/annealed only).
