@@ -205,7 +205,7 @@ nmTest({
         linCmt() ~ add(add.sd) + prop(prop.sd)
       })
     }
-    fit <-.nlmixr(one.cmt, nlmixr2data::theo_sd, "focei", control = foceiControl(print = 0, covMethod = ""))
+    fit <- .nlmixr(one.cmt, nlmixr2data::theo_sd, "focei", control = foceiControl(print = 0, covMethod = ""))
     expect_equal(fit$control$interaction, 1L)
     ph <- suppressMessages(.nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = fit$control))
     expect_equal(ph$control$interaction, 1L)
