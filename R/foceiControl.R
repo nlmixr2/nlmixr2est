@@ -1395,8 +1395,10 @@
 #'   does not cover (another solver, an eta in a bioavailability or lag,
 #'   steady-state or replace/multiply records, `linCmt()`, `delay()`, AGQ or
 #'   `ll()` endpoints, an analytic outer Hessian, ...) says so once and keeps
-#'   the forward gradient; a subject rxode2 declines at run time does the same
-#'   for the whole fit.
+#'   the forward gradient.  A subject rxode2 declines at run time is said once
+#'   and takes the per-subject finite difference of a failed subject while
+#'   the others keep the adjoint gradient (the fit starts again on the forward
+#'   gradient when more than a quarter of the subjects are declined).
 #'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
