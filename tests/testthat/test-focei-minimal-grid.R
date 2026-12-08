@@ -1,0 +1,88 @@
+# The fast FOCEI/FOCE gradient integrates only the second-order sensitivity rows it reads
+# (eta x direction): the augmented model is smaller and its shared columns are unchanged.
+nmTest({
+  .mgModel <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      wtcl <- 0.5
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl) * (WT / 70)^wtcl
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  .mgDosed <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      tf <- 0.5
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      f(depot) <- 1 / (1 + exp(-tf))
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  .mgBuild <- function(.m, minimal) {
+    .ui <- nlmixr2(.m)
+    suppressMessages(suppressWarnings(
+      .foceiAnalyticAugModelDirs(.ui, .foceiOuterDirs(.ui)$dirs, minimal = minimal)
+    ))
+  }
+  .mgCols <- function(.am) {
+    .p <- rxode2::rxModelVars(.am$augMod)$params
+    .v <- setNames(rep(0.3, length(.p)), .p)
+    .v[grepl("^THETA_", .p)] <- 0.4
+    .v[.p == "WT"] <- 70
+    .ev <- rxode2::et(amt = 320, cmt = "depot") |> rxode2::et(c(0.5, 1, 2, 4, 8, 12))
+    as.data.frame(rxode2::rxSolve(.am$augMod, .v, .ev, atol = 1e-12, rtol = 1e-12, returnType = "data.frame"))
+  }
+
+  test_that("minimal second-order layout integrates fewer states and keeps the shared columns", {
+    skip_if_not_installed("symengine")
+    .full <- .mgBuild(.mgModel, FALSE)
+    .min <- .mgBuild(.mgModel, TRUE)
+    .n <- length(rxode2::rxState(.full$augMod))
+    .nm <- length(rxode2::rxState(.min$augMod))
+    # 2 base states, d model directions of which e = 2 are etas
+    .d <- length(.foceiOuterDirs(nlmixr2(.mgModel))$dirs)
+    expect_equal(.n, 2L * (1L + .d + .d^2))
+    expect_equal(.nm, 2L * (1L + .d + 3L + (.d - 2L) * 2L))
+    .a <- .mgCols(.full)
+    .b <- .mgCols(.min)
+    .sh <- intersect(grep("^rx_(f|rvar)[12]_", names(.b), value = TRUE), names(.a))
+    expect_gt(length(.sh), 0L)
+    for (.c in .sh) {
+      expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-7, label = .c)
+    }
+    # the theta-theta pair columns are no longer built
+    expect_true(any(!(names(.a) %in% names(.b))))
+  })
+
+  test_that("a model with a modeled dose parameter keeps the full second-order grid", {
+    skip_if_not_installed("symengine")
+    expect_equal(
+      length(rxode2::rxState(.mgBuild(.mgDosed, TRUE)$augMod)),
+      length(rxode2::rxState(.mgBuild(.mgDosed, FALSE)$augMod))
+    )
+  })
+})

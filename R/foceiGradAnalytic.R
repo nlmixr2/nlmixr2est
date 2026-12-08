@@ -919,7 +919,14 @@ rxUiGet.foceiOuter <- function(x, ...) {
   if (is.null(.dir)) {
     return(NULL)
   }
-  .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL))
+  # the gradient reads only S_eta,dir: build the minimal second-order grid unless a consumer
+  # reads theta-theta curvature (conditional Hessians, AGQ, ll(), the VAE)
+  .min <- identical(.caller, "focei") &&
+    is.null(.dirLL) &&
+    as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L &&
+    !identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") &&
+    !identical(rxode2::rxGetControl(.ui, "detHessian", "focei"), "conditional")
+  .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL), minimal = .min)
 }
 attr(rxUiGet.foceiOuter, "rstudio") <- emptyenv()
 
