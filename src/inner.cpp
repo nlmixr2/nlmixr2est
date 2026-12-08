@@ -4669,6 +4669,24 @@ extern "C" void innerOptimG(int n, double *x, double *g, void *ex) {
   fInd->nInnerG++;
 }
 
+// Screen an n1qn1 inner objective value; returns true when it is a failed trial point.
+static inline bool innerCostScreenF(focei_ind *fInd, double *f) {
+  if (ISNAN(*f) || (fInd->innerFOk && !R_FINITE(*f)))  {
+    // A failed solve at a line-search TRIAL (e.g. an explicit RK method on a stiff trial
+    // point) is a barrier above every finite value seen: n1qn1 backtracks.  A failed
+    // start has no point to fall back to.
+    if (fInd->innerFOk) {
+      *f = fmin(DBL_MAX, 1e30 + 2.0 * fabs(fInd->innerFMax));
+      return true;
+    }
+    fInd->badSolve=1;
+  } else if (R_FINITE(*f)) {
+    if (!fInd->innerFOk || *f > fInd->innerFMax) fInd->innerFMax = *f;
+    fInd->innerFOk = true;
+  }
+  return false;
+}
+
 // Scli-lab style cost function for inner
 void innerCost(int *ind, int *n, double *x, double *f, double *g, int *ti, float *tr, double *td, int *id){
   rx = getRxSolve_();
@@ -4681,18 +4699,7 @@ void innerCost(int *ind, int *n, double *x, double *f, double *g, int *ti, float
     // Function
     // Make sure ID remains installed
     *f = likInner0(x, *id);
-    if (ISNAN(*f) || (fInd->innerFOk && !R_FINITE(*f)))  {
-      // A failed solve at a line-search TRIAL (e.g. an explicit RK method on a stiff trial
-      // point) is a barrier above every finite value seen: n1qn1 backtracks.  A failed
-      // start has no point to fall back to.
-      if (fInd->innerFOk) {
-        *f = fmin(DBL_MAX, 1e30 + 2.0 * fabs(fInd->innerFMax));
-        trialFailed = true;
-      } else fInd->badSolve=1;
-    } else if (R_FINITE(*f)) {
-      if (!fInd->innerFOk || *f > fInd->innerFMax) fInd->innerFMax = *f;
-      fInd->innerFOk = true;
-    }
+    trialFailed = innerCostScreenF(fInd, f);
     fInd->nInnerF++;
     // if (op_focei.printInner != 0 && fInd->nInnerF % op_focei.printInner == 0){
     // RSprintf("%03d: ", *id);
