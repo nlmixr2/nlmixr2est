@@ -39,12 +39,28 @@ test_that("the background-compile scope is closed after a fit and a nested begin
   expect_null(nlmixr2global$compileAsync)
 })
 
+test_that("by default the scope opens with the fit's compile cores", {
+  .begin <- get0(".rxCompileAsyncBegin", envir = asNamespace("rxode2"), inherits = FALSE)
+  # rxode2 with background compiles on by default (nlmixr2/rxode2#2089)
+  skip_if_not(is.function(.begin) && "cores" %in% names(formals(.begin)))
+  .op <- options(rxode2.compile.async = NULL, rxode2.compile.jobs = NULL)
+  on.exit(options(.op))
+  on.exit(.foceiCompileAsyncEnd(), add = TRUE)
+  .env <- get(".rxCompileAsyncEnv", envir = asNamespace("rxode2"))
+  expect_true(.foceiCompileAsyncBegin(1L))
+  expect_true(isTRUE(nlmixr2global$compileAsync$open))
+  expect_identical(.env$cores[length(.env$cores)], 1L)
+  .foceiCompileAsyncEnd()
+  expect_null(nlmixr2global$compileAsync)
+})
+
 test_that("a fit with background compiles equals the fit without", {
   skip_on_cran()
   skip_if_not_installed("nlmixr2data")
   skip_if_not(is.function(get0(".rxCompileAsyncBegin", envir = asNamespace("rxode2"), inherits = FALSE)))
-  .f0 <- .fit(FALSE)
+  # the background fit first, so its models are not already compiled
   .f1 <- .fit(TRUE)
+  .f0 <- .fit(FALSE)
   .f2 <- .fit(NULL) # the default
   expect_null(nlmixr2global$compileAsync)
   expect_identical(.f1$objf, .f0$objf)

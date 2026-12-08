@@ -63,17 +63,14 @@
   message and takes the finite-difference covariance.  Defaults are unchanged:
   with `covGrad = FALSE` the covariance of every fit, `fast = TRUE` included,
   is what it was.
-- With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles,
-  nlmixr2/rxode2#1926), the FOCEi and nlm-family fit setups compile their
-  prediction, inner and sensitivity models in the background, as many at once
-  as rxode2 allows for the fit's `rxControl(compileCores=)` (by default its
-  `cores`; nlmixr2/rxode2#2089) or
-  `options(rxode2.compile.jobs=)`; a failed build errors as a synchronous one
-  does (#1618).
-- A FOCEi-family fit's whole setup starts its models' C compiles in the
-  background (on by default with rxode2 background compiles;
-  `options(rxode2.compile.async = FALSE)` compiles as before) and joins them
-  before the fit; the fit is unchanged.  The add-error-scale check (#1383)
+- The FOCEi and nlm-family fit setups compile their prediction, inner and
+  sensitivity models in the background and join them before the fit; the fit
+  is unchanged.  This is on by default with an rxode2 whose background
+  compiles default on (nlmixr2/rxode2#2089);
+  `options(rxode2.compile.async = FALSE)` compiles as before.  As many build
+  at once as rxode2 allows for the fit's `rxControl(compileCores=)` (by
+  default its `cores`) or `options(rxode2.compile.jobs=)`; a failed build
+  errors as a synchronous one does (#1618).  The add-error-scale check (#1383)
   parses the simulation model instead of compiling it.
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
