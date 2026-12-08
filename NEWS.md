@@ -17,13 +17,6 @@
   for the two or three directions a model usually has.  With an rxode2lincmt
   that sets the stride, the carry also takes more than 16 directions (up to
   its `.linCmtEtaDirMax()`); an older one keeps stride 16 and the 16 cap.
-- With `options(nlmixr2est.outerHessianSweep = TRUE)` the covariance step takes the R matrix from the same
-  one-sweep exact Hessian as the `outerOpt = "trust"` optimiser: one forward-minimal solve and one backward
-  sweep at the final estimates, in place of the `2 * npar + 1` exact gradients of `covGrad = TRUE`, the
-  `npar^2` objective stencil of the default, or the `1 + 2q` augmented solves of `covMethod = "analytic"`.
-  S comes from the exact per-subject scores.  A fit the sweep does not cover, or a run-time refusal, keeps
-  the covariance it had and says so once; `fit$env$covRSweep` is `TRUE` and `fit$env$covRSource` is
-  `"sweep"` when it served.  Off (the default) changes nothing.
 
 ## Bug fixes
 
@@ -188,6 +181,12 @@
   parameter that reads an eta, an rxode2 without the pair quadratures) says why once and keeps the full grid
   and the existing Hessian.  If the engine refuses a subject at run time, the Hessian call fails with the
   reason and `trust` continues with its BFGS update for the rest of the fit (a warning names the reason).
+  The covariance step takes its R matrix from the same sweep, for FOCEI and both FOCE variants: one
+  forward-minimal solve and one backward sweep at the final estimates, with the Omega elements on the natural
+  scale, in place of the `2 * npar + 1` exact gradients of `covGrad = TRUE`, the `npar^2` objective stencil
+  of the default, or the `1 + 2q` augmented solves of `covMethod = "analytic"`; S comes from the exact
+  per-subject scores.  A fit the sweep does not cover, or a run-time refusal, keeps the covariance it had
+  and says so once; `fit$env$covRSweep` is `TRUE` and `fit$env$covRSource` is `"sweep"` when it served.
 - The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid; a model with a modeled `f()`/`alag()`/`rate()`/`dur()` keeps the full grid too, and so does a fit whose outer optimizer needs the analytic outer Hessian (`outerOpt = "trust"` or `"nlminb"` with `outerTrustHessian = "auto"`/`"analytic"`, the default for fast FOCEI), because that Hessian reads the theta-theta rows; the smaller grid therefore serves the gradient-only optimizers (e.g. `outerOpt = "lbfgsb3c"` or `outerTrustHessian = "bfgs"`).
 - `saemControl(nmc = "auto")` is the new default and picks the number of
   chains from the data: 3 for 25 subjects or fewer, sparse sampling
