@@ -47,6 +47,7 @@ lbfgsb3cControl(
   sigdig = 3,
   sigdigTable = NULL,
   thetaBoundWarn = 1e-04,
+  zeroGradWarn = TRUE,
   ...,
   condWarn = 1000
 )
@@ -317,6 +318,13 @@ lbfgsb3cControl(
   and the initial estimate's distance from it). Use \`NA\` or \`0\` to
   disable.
 
+- zeroGradWarn:
+
+  When \`TRUE\` (default), warn (in \`\$runInfo\`) when an estimated
+  theta's last recorded outer gradient is exactly zero. Only
+  gradient-based outer optimizers record a gradient; FOCEi's
+  finite-difference gradient resets a zero instead of ending on it.
+
 - ...:
 
   Ignored parameters
@@ -397,9 +405,9 @@ print(fit2)
 #> ── Time (sec $time): ──
 #> 
 #>             setup optimize covariance preprocess postprocess table compress
-#> elapsed 0.1795561 1.633377 1.7754e-05      0.065       0.011 0.029    0.001
-#>             other
-#> elapsed 0.1080495
+#> elapsed 0.1208002 1.310935 2.0521e-05      0.044       0.006 0.021    0.001
+#>              other
+#> elapsed 0.06724383
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

@@ -87,6 +87,7 @@
 <span>  sigdig <span class="op">=</span> <span class="fl">3</span>,</span>
 <span>  sigdigTable <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  thetaBoundWarn <span class="op">=</span> <span class="fl">1e-04</span>,</span>
+<span>  zeroGradWarn <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  <span class="va">...</span>,</span>
 <span>  condWarn <span class="op">=</span> <span class="fl">1000</span></span>
 <span><span class="op">)</span></span></code></pre></div>
@@ -365,6 +366,13 @@ bound range (or, for a one-sided bound, to the larger of the bound's size
 and the initial estimate's distance from it).  Use `NA` or `0` to disable.</p></dd>
 
 
+<dt id="arg-zerogradwarn">zeroGradWarn<a class="anchor" aria-label="anchor" href="#arg-zerogradwarn"></a></dt>
+<dd><p>When `TRUE` (default), warn (in `$runInfo`) when an
+estimated theta's last recorded outer gradient is exactly zero.  Only
+gradient-based outer optimizers record a gradient; FOCEi's
+finite-difference gradient resets a zero instead of ending on it.</p></dd>
+
+
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
 <dd><p>Ignored parameters</p></dd>
 
@@ -446,9 +454,9 @@ warning off.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">── Time (sec </span><span style="color: #0000BB; font-weight: bold;">$time</span><span style="font-weight: bold;">): ──</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             setup optimize covariance preprocess postprocess table compress</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.1795561 1.633377 1.7754e-05      0.065       0.011 0.029    0.001</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>             other</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.1080495</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.1208002 1.310935 2.0521e-05      0.044       0.006 0.021    0.001</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>              other</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.06724383</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">── (</span><span style="color: #0000BB; font-weight: bold;">$parFixed</span><span style="font-weight: bold;"> or </span><span style="color: #0000BB; font-weight: bold;">$parFixedDf</span><span style="font-weight: bold;">): ──</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>

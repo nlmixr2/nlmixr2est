@@ -67,6 +67,7 @@ trustControl(
   ...,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
+  zeroGradWarn = TRUE,
   condWarn = 1000
 )
 ```
@@ -417,6 +418,13 @@ trustControl(
   and the initial estimate's distance from it). Use \`NA\` or \`0\` to
   disable.
 
+- zeroGradWarn:
+
+  When \`TRUE\` (default), warn (in \`\$runInfo\`) when an estimated
+  theta's last recorded outer gradient is exactly zero. Only
+  gradient-based outer optimizers record a gradient; FOCEi's
+  finite-difference gradient resets a zero instead of ending on it.
+
 - condWarn:
 
   warn when the condition number of the covariance's correlation matrix
@@ -492,10 +500,10 @@ print(fit)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>             setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.1390356 0.2267649  1.635e-05      0.069       0.008 0.026    0.001
-#>             other
-#> elapsed 0.1081831
+#>              setup  optimize covariance preprocess postprocess table compress
+#> elapsed 0.08747182 0.1540132 1.6174e-05      0.063       0.005 0.017    0.001
+#>              other
+#> elapsed 0.06349885
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

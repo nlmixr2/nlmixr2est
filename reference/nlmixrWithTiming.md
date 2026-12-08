@@ -89,7 +89,7 @@ fit <- nlmixr(one.cmt, theo_sd, est="saem")
 #> ✔ done
 #> → compress origData in nlmixr2 object, save 6584
 #> → compress parHistData in nlmixr2 object, save 9560
-#> → compress phiM in nlmixr2 object, save 64384
+#> → compress phiM in nlmixr2 object, save 64160
 
 nlmixrWithTiming("time1", {
    Sys.sleep(1)
@@ -107,10 +107,10 @@ print(fit)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup   optimize covariance preprocess configure     saem
-#> elapsed 0.09535006 2.8033e-05  0.5463155      0.094     0.202 1.640706
+#>              setup   optimize covariance preprocess configure      saem
+#> elapsed 0.06775607 3.5654e-05  0.3056709      0.064     0.143 0.8793642
 #>         postprocess table compress     other time2 time1
-#> elapsed       0.275 0.063    0.071 0.7886003 1.002 1.002
+#> elapsed       0.189  0.05    0.054 0.5271731 1.002 1.002
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 

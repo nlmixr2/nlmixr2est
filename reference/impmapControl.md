@@ -979,7 +979,7 @@ impmapControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5a9e5a7f3808>
+#> <bytecode: 0x5c084ed125f0>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1248,6 +1248,9 @@ impmapControl()
 #> 
 #> $thetaBoundWarn
 #> [1] 1e-04
+#> 
+#> $zeroGradWarn
+#> [1] TRUE
 #> 
 #> $ebeCheck
 #> [1] FALSE

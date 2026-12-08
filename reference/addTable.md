@@ -117,7 +117,7 @@ f <- nlmixr2(one.cmt, theo_sd, "saem", control=list(calcTables=FALSE))
 #>  
 #> → compress origData in nlmixr2 object, save 6584
 #> → compress parHistData in nlmixr2 object, save 9560
-#> → compress phiM in nlmixr2 object, save 64384
+#> → compress phiM in nlmixr2 object, save 64160
 
 print(f)
 #> ── nlmixr² SAEM OBJF by FOCEi approximation ──
@@ -127,10 +127,10 @@ print(f)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup  optimize covariance preprocess configure     saem
-#> elapsed 0.09822345 3.205e-05   0.543452       0.09     0.222 1.630569
+#>              setup   optimize covariance preprocess configure      saem
+#> elapsed 0.06852107 2.4778e-05  0.3065173      0.056      0.12 0.8625031
 #>         postprocess compress     other
-#> elapsed       0.292    0.073 0.7867231
+#> elapsed       0.155    0.052 0.5444338
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
@@ -163,10 +163,10 @@ print(f)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup  optimize covariance preprocess configure     saem
-#> elapsed 0.09822345 3.205e-05   0.543452       0.09     0.222 1.630569
+#>              setup   optimize covariance preprocess configure      saem
+#> elapsed 0.06852107 2.4778e-05  0.3065173      0.056      0.12 0.8625031
 #>         postprocess compress     other
-#> elapsed       0.292    0.073 0.7867231
+#> elapsed       0.155    0.052 0.5444338
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 

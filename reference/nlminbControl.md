@@ -62,6 +62,7 @@ nlminbControl(
   ...,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
+  zeroGradWarn = TRUE,
   condWarn = 1000
 )
 ```
@@ -412,6 +413,13 @@ nlminbControl(
   and the initial estimate's distance from it). Use \`NA\` or \`0\` to
   disable.
 
+- zeroGradWarn:
+
+  When \`TRUE\` (default), warn (in \`\$runInfo\`) when an estimated
+  theta's last recorded outer gradient is exactly zero. Only
+  gradient-based outer optimizers record a gradient; FOCEi's
+  finite-difference gradient resets a zero instead of ending on it.
+
 - condWarn:
 
   warn when the condition number of the covariance's correlation matrix
@@ -484,10 +492,10 @@ print(fit2)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>             setup optimize covariance preprocess postprocess table compress
-#> elapsed 0.1340969 0.224255 1.9897e-05      0.062       0.009 0.025    0.012
-#>             other
-#> elapsed 0.0976282
+#>             setup  optimize covariance preprocess postprocess table compress
+#> elapsed 0.1034253 0.1457978 1.4942e-05      0.039       0.006 0.016    0.008
+#>              other
+#> elapsed 0.05976192
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

@@ -46,6 +46,7 @@ n1qn1Control(
   sigdigTable = NULL,
   boundedTransform = TRUE,
   thetaBoundWarn = 1e-04,
+  zeroGradWarn = TRUE,
   ...,
   condWarn = 1000
 )
@@ -312,6 +313,13 @@ n1qn1Control(
   and the initial estimate's distance from it). Use \`NA\` or \`0\` to
   disable.
 
+- zeroGradWarn:
+
+  When \`TRUE\` (default), warn (in \`\$runInfo\`) when an estimated
+  theta's last recorded outer gradient is exactly zero. Only
+  gradient-based outer optimizers record a gradient; FOCEi's
+  finite-difference gradient resets a zero instead of ending on it.
+
 - ...:
 
   Ignored parameters
@@ -391,10 +399,10 @@ print(fit2)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>             setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.1400136 0.2187732  1.582e-05       0.06       0.008 0.025    0.001
+#>              setup  optimize covariance preprocess postprocess table compress
+#> elapsed 0.09446107 0.1438273 1.6916e-05       0.04       0.005 0.017        0
 #>              other
-#> elapsed 0.09919739
+#> elapsed 0.05969469
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

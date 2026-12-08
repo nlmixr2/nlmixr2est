@@ -260,6 +260,7 @@
 <span>  boundedTransform <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  omegaCollapseWarn <span class="op">=</span> <span class="fl">0.001</span>,</span>
 <span>  thetaBoundWarn <span class="op">=</span> <span class="fl">1e-04</span>,</span>
+<span>  zeroGradWarn <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  sigmaSkip <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  muRefExt <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  atolCheck <span class="op">=</span> <span class="cn">TRUE</span></span>
@@ -1963,6 +1964,13 @@ ends below this fraction of its initial estimate, or at its
 within this tolerance of a finite `lower`/`upper` bound, relative to the
 bound range (or, for a one-sided bound, to the larger of the bound's size
 and the initial estimate's distance from it).  Use `NA` or `0` to disable.</p></dd>
+
+
+<dt id="arg-zerogradwarn">zeroGradWarn<a class="anchor" aria-label="anchor" href="#arg-zerogradwarn"></a></dt>
+<dd><p>When `TRUE` (default), warn (in `$runInfo`) when an
+estimated theta's last recorded outer gradient is exactly zero.  Only
+gradient-based outer optimizers record a gradient; FOCEi's
+finite-difference gradient resets a zero instead of ending on it.</p></dd>
 
 
 <dt id="arg-sigmaskip">sigmaSkip<a class="anchor" aria-label="anchor" href="#arg-sigmaskip"></a></dt>
