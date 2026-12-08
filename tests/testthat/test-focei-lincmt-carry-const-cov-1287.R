@@ -45,7 +45,14 @@ nmTest({
   test_that("a model past the cap fits as with every pair carried", {
     skip_if_not(.rxFoceiLinCmtCarryCapable())
     .ctl <- foceiControl(maxOuterIterations = 0L, covMethod = "", print = 0, calcTables = FALSE)
-    .fitAll <- suppressMessages(nlmixr2(.mod, .d, est = "focei", control = .ctl))
+    # every pair carried: keep the subject-constant one too (a distinct cap keys the cache)
+    .fitAll <- local({
+      local_mocked_bindings(
+        .rxFoceiLinCmtCarryDropConst = function(pairs, constCovs) pairs,
+        .rxFoceiLinCmtCarryMaxPairs = function() 100L
+      )
+      suppressMessages(nlmixr2(.mod, .d, est = "focei", control = .ctl))
+    })
     # cl/eta.cl and v/eta.v need 4 carry columns; with 3, v/eta.v is dropped
     local_mocked_bindings(.rxFoceiLinCmtCarryMaxPairs = function() 3L)
     .fit3 <- suppressMessages(nlmixr2(.mod, .d, est = "focei", control = .ctl))
