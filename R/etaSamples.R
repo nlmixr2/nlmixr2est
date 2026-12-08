@@ -162,6 +162,7 @@ etaSamples <- function(
       covMethod = "",
       calcTables = FALSE,
       addProp = .fc$addProp,
+      propZero = .fc$propZero,
       rxControl = .fc$rxControl
     )
     .src <- .nativePinnedRefit(fit, "posthoc", .ctl, useEtaMat = TRUE)
@@ -241,7 +242,8 @@ etaSamples <- function(
     .a$data,
     "focei",
     rxControl = .rxc,
-    addProp = .fc$addProp
+    addProp = .fc$addProp,
+    propZero = .fc$propZero
   )))
   on.exit(foceiLikUnload(), add = TRUE)
   .etaNames <- colnames(.lc$eta)

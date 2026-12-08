@@ -1266,6 +1266,14 @@
 #'   last fit's ETAs if supplied, else all ETAs start at zero (`NULL`).
 #'   `NA` disables reuse from a prior fit.
 #'
+#' @param propZero How a residual error that scales the prediction treats a
+#'   prediction of exactly 0.  `"focei"` (default) uses the prediction as is:
+#'   a residual variance of 0 is taken as 1 and a tiny one is floored, as the
+#'   FOCEi likelihood always has, for every endpoint and estimation method.
+#'   `"legacy"` keeps each method's earlier handling (for example a
+#'   `dnorm()` endpoint's unguarded variance, or rxode2ll's `llikNorm()` in
+#'   the nlm family).
+#'
 #' @param addProp Type of additive-plus-proportional error: `"combined1"`,
 #'   where standard deviations add:
 #'   \deqn{y = f + (a + b\times f^c) \times \varepsilon}{y = f + (a + b*f^c)*err};
@@ -1709,6 +1717,7 @@ foceiControl <- function(
   indTolRelax = TRUE, #
   gradProgressOfvTime = 10, #
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   badSolveObjfAdj = 100, #
   compress = FALSE, #
   rxControl = NULL,
@@ -2312,6 +2321,7 @@ foceiControl <- function(
   } else {
     addProp <- match.arg(addProp)
   }
+  propZero <- match.arg(propZero)
   checkmate::assertLogical(compress, any.missing = FALSE, len = 1)
   if (!is.null(.xtra$genRxControl)) {
     genRxControl <- .xtra$genRxControl
@@ -2670,6 +2680,7 @@ foceiControl <- function(
     eventSens = eventSens,
     gradProgressOfvTime = gradProgressOfvTime,
     addProp = addProp,
+    propZero = propZero,
     badSolveObjfAdj = badSolveObjfAdj,
     compress = compress,
     rxControl = rxControl,

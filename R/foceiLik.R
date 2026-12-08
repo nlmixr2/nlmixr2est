@@ -27,6 +27,7 @@
     optExpression = control$optExpression,
     literalFix = control$literalFix,
     addProp = control$addProp,
+    propZero = control$propZero,
     calcTables = FALSE,
     compress = FALSE,
     maxOdeRecalc = control$maxOdeRecalc,
@@ -94,6 +95,7 @@
   optExpression = TRUE,
   literalFix = FALSE,
   addProp = "combined2",
+  propZero = "focei",
   eventSens = "jump",
   indTolRelax = TRUE,
   maxOdeRecalc = 5L,
@@ -110,6 +112,7 @@
       optExpression = optExpression,
       literalFix = literalFix,
       addProp = addProp,
+      propZero = propZero,
       maxOdeRecalc = maxOdeRecalc,
       odeRecalcFactor = odeRecalcFactor
     ),
