@@ -21,14 +21,18 @@ nmTest({
       cp ~ add(add.sd)
     })
   }
+  # modeled dose parameters with an eta: bioavailability + lag on the depot
   .mgDosed <- function() {
     ini({
       tka <- 0.45
       tcl <- 1
       tv <- 3.45
       tf <- 0.5
+      tlag <- -1
       eta.cl ~ 0.3
       eta.v ~ 0.1
+      eta.f ~ 0.1
+      eta.lag ~ 0.1
       add.sd <- 0.7
     })
     model({
@@ -37,24 +41,58 @@ nmTest({
       v <- exp(tv + eta.v)
       d / dt(depot) <- -ka * depot
       d / dt(center) <- ka * depot - cl / v * center
-      f(depot) <- 1 / (1 + exp(-tf))
+      f(depot) <- 1 / (1 + exp(-(tf + eta.f)))
+      alag(depot) <- exp(tlag + eta.lag)
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  # a modeled infusion duration with an eta (the data give rate = -2)
+  .mgDur <- function() {
+    ini({
+      tcl <- 1
+      tv <- 3.45
+      tdur <- 0.7
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      eta.dur ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(center) <- -cl / v * center
+      dur(center) <- exp(tdur + eta.dur)
       cp <- center / v
       cp ~ add(add.sd)
     })
   }
   .mgBuild <- function(.m, minimal) {
-    .ui <- nlmixr2(.m)
+    .ui <- suppressWarnings(nlmixr2(.m))
     suppressMessages(suppressWarnings(
       .foceiAnalyticAugModelDirs(.ui, .foceiOuterDirs(.ui)$dirs, minimal = minimal)
     ))
   }
-  .mgCols <- function(.am) {
+  .mgCols <- function(.am, .ev = rxode2::et(amt = 320, cmt = "depot")) {
     .p <- rxode2::rxModelVars(.am$augMod)$params
     .v <- setNames(rep(0.3, length(.p)), .p)
     .v[grepl("^THETA_", .p)] <- 0.4
     .v[.p == "WT"] <- 70
-    .ev <- rxode2::et(amt = 320, cmt = "depot") |> rxode2::et(c(0.5, 1, 2, 4, 8, 12))
+    .ev <- .ev |> rxode2::et(c(0.5, 1, 2, 4, 8, 12))
     as.data.frame(rxode2::rxSolve(.am$augMod, .v, .ev, atol = 1e-12, rtol = 1e-12, returnType = "data.frame"))
+  }
+  # the minimal and full grids give the same shared columns
+  .mgSame <- function(.m, .ev) {
+    .full <- .mgBuild(.m, FALSE)
+    .min <- .mgBuild(.m, TRUE)
+    expect_lt(length(rxode2::rxState(.min$augMod)), length(rxode2::rxState(.full$augMod)))
+    .a <- .mgCols(.full, .ev)
+    .b <- .mgCols(.min, .ev)
+    .sh <- intersect(grep("^rx_(f|rvar)[12]_", names(.b), value = TRUE), names(.a))
+    expect_gt(length(.sh), 0L)
+    for (.c in .sh) {
+      expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-7, label = .c)
+    }
   }
 
   test_that("minimal second-order layout integrates fewer states and keeps the shared columns", {
@@ -78,11 +116,37 @@ nmTest({
     expect_true(any(!(names(.a) %in% names(.b))))
   })
 
-  test_that("a model with a modeled dose parameter keeps the full second-order grid", {
+  test_that("a model with modeled f() and alag() with etas uses the minimal grid", {
     skip_if_not_installed("symengine")
+    skip_if_not(.foceiSymDoseOk(), "rxode2 without symmetric dose sensitivities")
+    .mgSame(.mgDosed, rxode2::et(amt = 320, cmt = "depot"))
+  })
+
+  test_that("a model with a modeled dur() with an eta uses the minimal grid", {
+    skip_if_not_installed("symengine")
+    skip_if_not(.foceiSymDoseOk(), "rxode2 without symmetric dose sensitivities")
+    .mgSame(.mgDur, rxode2::et(amt = 320, rate = -2, cmt = "center"))
+  })
+
+  test_that("a dosed model keeps the full grid when rxode2 refuses the layout", {
+    skip_if_not_installed("symengine")
+    testthat::local_mocked_bindings(.foceiSymGuardOk = function(model) FALSE)
+    rm(list = ls(.foceiAnalyticAugCache, all.names = TRUE), envir = .foceiAnalyticAugCache)
+    withr::defer(rm(list = ls(.foceiAnalyticAugCache, all.names = TRUE), envir = .foceiAnalyticAugCache))
     expect_equal(
       length(rxode2::rxState(.mgBuild(.mgDosed, TRUE)$augMod)),
       length(rxode2::rxState(.mgBuild(.mgDosed, FALSE)$augMod))
+    )
+  })
+
+  test_that("a dosed model keeps the full grid with an rxode2 that lacks the layout table", {
+    skip_if_not_installed("symengine")
+    testthat::local_mocked_bindings(.foceiSymDoseOk = function() FALSE)
+    rm(list = ls(.foceiAnalyticAugCache, all.names = TRUE), envir = .foceiAnalyticAugCache)
+    withr::defer(rm(list = ls(.foceiAnalyticAugCache, all.names = TRUE), envir = .foceiAnalyticAugCache))
+    expect_equal(
+      length(rxode2::rxState(.mgBuild(.mgDur, TRUE)$augMod)),
+      length(rxode2::rxState(.mgBuild(.mgDur, FALSE)$augMod))
     )
   })
 })

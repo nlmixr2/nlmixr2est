@@ -2209,6 +2209,15 @@
     logical(1)
   ))
 }
+# Does the installed rxode2 address a symmetric second-order grid in its dose jumps?
+.foceiSymDoseOk <- function() {
+  is.function(tryCatch(utils::getFromNamespace(".rxEventSensSymLayout", "rxode2"), error = function(e) NULL))
+}
+# Does rxode2 accept the model's second-order layout with its modeled dose parameters?
+.foceiSymGuardOk <- function(model) {
+  .g <- tryCatch(utils::getFromNamespace(".rxSensSymmetricGuard", "rxode2"), error = function(e) NULL)
+  is.function(.g) && !inherits(try(.g(model), silent = TRUE), "try-error")
+}
 #' Dosing-modifier variables (`rx_<f|lag|alag|rate|dur>_<state>_`) of a pruned sensitivity env.
 #' @param .s pruned sensitivity environment
 #' @return character vector of variable names
@@ -2339,9 +2348,9 @@
       }
       # 2nd order (model f-directions only): the expensive expansion.  order = 1 skips it
       # entirely -- no 2nd-order state-sensitivity compartments, no f2/rvar2 chains.
-      # modeled f()/alag()/rate()/dur(): rxode2's dose jumps index the full ordered pair grid
+      # modeled f()/alag()/rate()/dur(): the dose jumps need rxode2 to know the pair layout
       .dosed <- length(.foceiAnalyticDoseVars(.s)) > 0L
-      if (.dosed) {
+      if (.dosed && minimal && !.foceiSymDoseOk()) {
         minimal <- FALSE
       }
       .etaM <- .mfDirs[startsWith(.mfDirs, "ETA_")]
@@ -2827,9 +2836,14 @@
       # (forward variational jumps at dose times) for the sensitivity compartments.  `cols`
       # precomputes solve-output column names/index maps; `cores` carries the fit's rxControl thread
       # count so the batched solves run parallel; `key` seeds the per-fit event-table reuse cache.
+      .augMod <- .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
+      # a layout rxode2's dose jumps refuse: use the full grid instead
+      if (minimal && .dosed && !.foceiSymGuardOk(.augMod)) {
+        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE))
+      }
       list(
         # joined here so a failed background build takes this tryCatch's fallback
-        augMod = .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui)),
+        augMod = .augMod,
         dirs = dirs,
         ndir = length(dirs),
         fDirs = .fDirs,
