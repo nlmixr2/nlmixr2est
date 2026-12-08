@@ -4,7 +4,13 @@
 \alias{foceiOuterOptRegister}
 \title{Register an outer optimizer for the FOCEi family}
 \usage{
-foceiOuterOptRegister(name, fun, gradient, requires = character(0))
+foceiOuterOptRegister(
+  name,
+  fun,
+  gradient,
+  bounded = TRUE,
+  requires = character(0)
+)
 }
 \arguments{
 \item{name}{the name passed to \code{foceiControl(outerOpt = )}}
@@ -18,6 +24,10 @@ final parameters \code{x} and, optionally, \code{convergence} (0 for success) an
 turns \code{fast = TRUE} off (the analytic gradient would be unused), and with
 \code{fast = TRUE} a gradient-based optimizer is replaced by
 \code{foceiControl(outerOptFallback = )} when the first gradient is not analytic.}
+
+\item{bounded}{\code{FALSE} when \code{fun} ignores \code{lower}/\code{upper}; bounded
+parameters are then transformed to an unbounded scale before the fit, as
+for \code{"newuoa"}, and \code{fun} cannot be an \code{outerOptFallback}}
 
 \item{requires}{packages \code{fun} needs; checked when the control is built}
 }

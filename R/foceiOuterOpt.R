@@ -14,6 +14,9 @@
 #'   turns `fast = TRUE` off (the analytic gradient would be unused), and with
 #'   `fast = TRUE` a gradient-based optimizer is replaced by
 #'   `foceiControl(outerOptFallback = )` when the first gradient is not analytic.
+#' @param bounded `FALSE` when `fun` ignores `lower`/`upper`; bounded
+#'   parameters are then transformed to an unbounded scale before the fit, as
+#'   for `"newuoa"`, and `fun` cannot be an `outerOptFallback`
 #' @param requires packages `fun` needs; checked when the control is built
 #' @return the names of the registered outer optimizers, invisibly
 #' @export
@@ -27,11 +30,12 @@
 #'
 #' ctl <- foceiControl(outerOpt = "nlminbFd")
 #'
-foceiOuterOptRegister <- function(name, fun, gradient, requires = character(0)) {
+foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires = character(0)) {
   .foceiOuterOptInit()
   checkmate::assertString(name, min.chars = 1)
   checkmate::assertFunction(fun)
   checkmate::assertFlag(gradient)
+  checkmate::assertFlag(bounded)
   checkmate::assertCharacter(requires, any.missing = FALSE)
   if (isTRUE(.foceiOuterOptEnv$builtin[name])) {
     stop("'", name, "' is a built-in outer optimizer and cannot be replaced", call. = FALSE)
@@ -39,17 +43,17 @@ foceiOuterOptRegister <- function(name, fun, gradient, requires = character(0)) 
   if (name %in% c("none", "custom", "stats::optimize")) {
     stop("'", name, "' is reserved and cannot name an outer optimizer", call. = FALSE)
   }
-  .foceiOuterOptAdd(name, fun, gradient, requires)
+  .foceiOuterOptAdd(name, fun, gradient, requires, bounded = bounded)
   invisible(.foceiOuterOptNames())
 }
 
 #' Store one outer optimizer in the registry
 #' @param cpp `-1L` for an R function, else the C++ optimizer index (`fun` is `NULL`)
 #' @noRd
-.foceiOuterOptAdd <- function(name, fun, gradient, requires = character(0), cpp = -1L) {
+.foceiOuterOptAdd <- function(name, fun, gradient, requires = character(0), cpp = -1L, bounded = TRUE) {
   assign(
     name,
-    list(name = name, fun = fun, gradient = gradient, requires = requires, cpp = cpp),
+    list(name = name, fun = fun, gradient = gradient, requires = requires, cpp = cpp, bounded = bounded),
     envir = .foceiOuterOptEnv$opt
   )
 }
@@ -68,8 +72,8 @@ foceiOuterOptRegister <- function(name, fun, gradient, requires = character(0)) 
   .foceiOuterOptAdd("mma", .nloptr, TRUE)
   .foceiOuterOptAdd("lbfgsbLG", .lbfgsbLG, TRUE)
   .foceiOuterOptAdd("slsqp", .slsqp, TRUE)
-  .foceiOuterOptAdd("uobyqa", .uobyqa, FALSE, "minqa")
-  .foceiOuterOptAdd("newuoa", .newuoa, FALSE)
+  .foceiOuterOptAdd("uobyqa", .uobyqa, FALSE, "minqa", bounded = FALSE)
+  .foceiOuterOptAdd("newuoa", .newuoa, FALSE, bounded = FALSE)
   .foceiOuterOptAdd("trust", .trustOuter, TRUE, "RcppTrust")
   .b <- ls(.foceiOuterOptEnv$opt, all.names = TRUE)
   .foceiOuterOptEnv$builtin <- setNames(rep(TRUE, length(.b)), .b)
@@ -126,19 +130,36 @@ foceiOuterOptRegister <- function(name, fun, gradient, requires = character(0)) 
   control
 }
 
-#' Switch a control to the optimizer that replaces a declined gradient-based one
-#'
-#' Called from C++ when a `fast` fit's first outer gradient is not analytic.
-#' @param control the fit's focei control list
-#' @param name registered derivative-free optimizer (`foceiControl(outerOptFallback=)`)
-#' @return control using `name`
+#' Does a registered outer optimizer ignore the parameter bounds?
+#' @param name registered name (unknown names are bounded)
 #' @noRd
-.foceiOuterOptFallback <- function(control, name) {
-  .minfo(paste0(
-    "the analytic outer gradient does not apply to this model -- ",
-    "using the derivative-free outer optimizer (",
-    name,
-    ")"
-  ))
-  .foceiOuterOptSet(control, name)
+.foceiOuterOptUnbounded <- function(name) {
+  if (!is.character(name) || length(name) != 1L) {
+    return(FALSE)
+  }
+  .e <- get0(name, envir = .foceiOuterOptRegistry(), inherits = FALSE)
+  isFALSE(.e$bounded)
+}
+
+#' The optimizer that replaces a gradient-based one whose first gradient declined
+#'
+#' Called from C++; the fit's control is left as given.
+#' @param name registered bounded derivative-free optimizer (`foceiControl(outerOptFallback=)`)
+#' @param announce say so (the first switch of a fit, not its restarts)
+#' @return its function
+#' @noRd
+.foceiOuterOptFallback <- function(name, announce = TRUE) {
+  .e <- .foceiOuterOptGet(name)
+  if (!isFALSE(.e$gradient) || isFALSE(.e$bounded) || !is.function(.e$fun)) {
+    stop("outerOptFallback '", name, "' is not a bounded derivative-free optimizer", call. = FALSE)
+  }
+  if (announce) {
+    .minfo(paste0(
+      "the first analytic outer gradient declined -- ",
+      "using the derivative-free outer optimizer (",
+      name,
+      ")"
+    ))
+  }
+  .e$fun
 }

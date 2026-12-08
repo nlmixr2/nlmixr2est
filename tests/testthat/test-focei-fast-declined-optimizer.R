@@ -20,6 +20,8 @@ nmTest({
     expect_error(foceiControl(outerOptFallback = "notAnOptimizer"), "registered")
     # newuoa ignores the bounds the fit was set up for
     expect_error(foceiControl(outerOptFallback = "newuoa"), "bounded")
+    expect_true(.foUnbounded(foceiControl(outerOpt = "newuoa")))
+    expect_false(.foUnbounded(foceiControl(outerOpt = "bobyqa")))
     for (.r in c("none", "custom", "stats::optimize")) {
       expect_error(foceiOuterOptRegister(.r, function(...) NULL, gradient = FALSE), "reserved")
     }
@@ -40,6 +42,9 @@ nmTest({
       list(x = .r$par, convergence = .r$convergence, message = .r$message)
     }
     foceiOuterOptRegister("testNlminbFd", .df, gradient = FALSE)
+    foceiOuterOptRegister("testNm", .df, gradient = FALSE, bounded = FALSE)
+    expect_true(.foUnbounded(foceiControl(outerOpt = "testNm")))
+    expect_error(foceiControl(outerOptFallback = "testNm"), "bounded")
     ctl <- foceiControl(outerOpt = "testNlminbFd")
     expect_identical(ctl$outerOptFun, .df)
     expect_equal(ctl$outerOptTxt, "testNlminbFd")
@@ -95,8 +100,10 @@ nmTest({
     }
     .switched <- function(fit) {
       expect_equal(fit$env$outerOptFallbackUsed, "bobyqa")
-      # the fit reports the optimizer that ran, and no finite-difference gradient
-      expect_equal(fit$control$outerOptTxt, "bobyqa")
+      # the control is left as given; the fit says what ran
+      expect_false(identical(fit$control$outerOptTxt, "bobyqa"))
+      expect_match(fit$env$extra, "outer: bobyqa after ")
+      expect_equal(as.integer(fit$env$nFDGradFast), 0L)
       expect_false(any(grepl("declined", fit$runInfo)))
       expect_true(is.finite(fit$objf))
     }
@@ -110,6 +117,31 @@ nmTest({
     expect_null(fit$env$outerOptFallbackUsed)
     expect_equal(fit$control$outerOptTxt, "lbfgsb3c")
     expect_true(is.finite(fit$objf))
+    # a full fallback fit ends where fast = FALSE (bobyqa) does
+    fF <- suppressMessages(suppressWarnings(nlmixr2(
+      one.cmt,
+      nlmixr2data::theo_sd,
+      "focei",
+      foceiControl(print = 0L, covMethod = "", calcTables = FALSE, sigdig = 3)
+    )))
+    fT <- suppressMessages(suppressWarnings(nlmixr2(
+      one.cmt,
+      nlmixr2data::theo_sd,
+      "focei",
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        fast = TRUE,
+        sigdig = 3,
+        shi21hMin = 1.9,
+        shi21hMax = 2.0
+      )
+    )))
+    expect_equal(fT$env$outerOptFallbackUsed, "bobyqa")
+    expect_equal(fT$objf, fF$objf, tolerance = 1e-3)
+    # the fitted control still round-trips
+    expect_silent(do.call(foceiControl, fT$control))
   })
 
   test_that("an analytic first gradient keeps the optimizer", {

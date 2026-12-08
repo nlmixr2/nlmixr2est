@@ -2137,7 +2137,7 @@ foceiControl <- function(
   if (
     outerOptFallback != "none" &&
       (!isFALSE(.foceiOuterOptGet(outerOptFallback)$gradient) ||
-        .foUnbounded(list(outerOpt = -1L, outerOptTxt = outerOptFallback)))
+        .foceiOuterOptUnbounded(outerOptFallback))
   ) {
     stop("'outerOptFallback' must be a bounded derivative-free outer optimizer or \"none\"", call. = FALSE)
   }
