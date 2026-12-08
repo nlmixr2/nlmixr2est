@@ -74,8 +74,8 @@ nmTest({
     # see that phase at all.
     #
     # This does NOT exercise the _savGamma2_phi1Report snapshot/restore around
-    # the phase: the gain is frozen at zero there (`pas`/`pash` are zero-padded,
-    # src/saem.cpp), so the sufficient statistics and hence Gamma2_phi1 do not
+    # the phase: the gain is frozen at zero there (src/saemGains.h), so the
+    # sufficient statistics and hence Gamma2_phi1 do not
     # move, and neutering the restore leaves both assertions below passing
     # (measured).  What it does establish is the user-visible invariant -- the
     # phase must not change the reported omega, fixed cell or otherwise.

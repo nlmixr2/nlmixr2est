@@ -1,5 +1,14 @@
 # nlmixr2est (development version)
 
+## Bug fixes
+
+- A `linCmt()` parameter with an eta and a covariate that is constant within
+  every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
+  the sensitivity carry for that covariate.  The unneeded carry columns made the
+  inner model larger than the outer one, the pooled outer solve was denied and
+  the fit silently used a finite-difference gradient: such fits are now 15 to
+  80 times faster per gradient.
+
 ## Changed defaults
 
 - `est = "saem"` now solves the burn-in (`nBurn`) iterations at a relative
@@ -73,6 +82,10 @@
   model instead of compiling it.
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
+- `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:
+  the k-th EM iteration takes the step `1/(k + 1)^emStepExp` (`1/k^emStepExp`
+  with `nBurn = 0`).  The default 1 keeps the previous schedule; Monolix uses
+  0.7.
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
@@ -505,6 +518,12 @@
 
 ## Bug fixes
 
+- The analytic outer gradient (`fast = TRUE`) and the analytic covariance
+  were wrong for a mu-referenced theta also used in another model line, such
+  as the residual variance (`sdr <- add.sd + 0.3*exp(tcl)` with
+  `cl <- exp(tcl + eta.cl)`): the theta reused its eta's sensitivity
+  direction.  Such a theta now gets its own direction.
+
 - focei's finite-difference sensitivities, used for a parameter in a dosing
   expression with `foceiControl(eventSens = "fd")` and for a `delay()`
   duration in every mode, now stay aligned with the observations when the
@@ -756,6 +775,14 @@
   the objective, estimates or covariance.  With no observations at all, FO
   now gives an objective of 0, as FOCEi does, instead of an error or a wrong
   value.
+- A FOCE or FOCE+ fit (`interaction = 0`) from `est = "posthoc"`, `"ifoce"`,
+  `"mfoce"`, `"ifocep"` or `"mfocep"` no longer reports, as its `$objf`, a FOCEi
+  objective that the table step added and evaluated at the FOCE ETAs.  It now
+  reports its own FOCE objective, which matches a zero-iteration `est = "foce"`
+  (`est = "focep"` for FOCE+) (#1746).  Use `setOfv(fit, "focei")` to add the FOCEi objective.
+- `est = "fo"`/`"foi"` with `posthoc = FALSE` no longer reports a FOCE/FOCEi
+  objective evaluated at eta = 0 as `$objf`; it reports the FO objective
+  (#1746).
 - The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
   covariance builder no longer reuse an eta's sensitivity direction for a
   mu-referenced theta or covariate coefficient that also moves another model
@@ -769,6 +796,9 @@
   intercept shift, `npag`/`npb` treat it as a regressor and keep its eta's
   mean, `advi` treats its eta as free, and the FOCEi theta reset skips it.
   A fixed covariate coefficient shared between groups is still allowed.
+- `est = "saem"` with `nBurn = "auto"` and `covMethod = "sa"` no longer keeps
+  updating its posterior-mean and information averages through the covariance
+  phase when the burn-in stopped early; every gain is now 0 there.
 - `est = "saem"` now lets rxode2 handle an `evid = 3`/`4` reset that restarts
   time, instead of moving the episode to later times.  After such a reset the
   model's `t`, `tlast()` and `dosenum()` now match `rxSolve()`, so a model whose
@@ -783,6 +813,13 @@
   model has an omega block; the block used to move after the other etas, so
   `fit$omega` was reordered and `fit$likPenalty` evaluated a position-based
   omega penalty on the wrong entries.
+- An omega-dependent population penalty now also moves `est = "saem"`'s
+  mixture-component eta variances and its pooled two-level IOV occasion
+  variance, which its omega M-step used to leave unpenalized (#1591).
+- Under an IOV model `est = "saem"` now hands an omega-dependent penalty the
+  omega in `ini()` eta order: one occasion variance rather than one per
+  level, and for `iovMethod = "collapsed"` the between-subject and occasion
+  variances rather than the collapsed per-occasion block (#1591).
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of
