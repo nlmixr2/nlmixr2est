@@ -56,6 +56,10 @@ nmTest({
     )
     expect_equal(f$covMethod, "imp")
     expect_identical(f$env$covOptions$imp, unclass(.ic))
+    .cov <- f$cov
+    suppressMessages(setCov(f, "imp"))
+    expect_identical(f$env$covOptions$imp, unclass(impCovControl()))
+    expect_false(isTRUE(all.equal(f$cov, .cov)))
   })
 
   test_that("est='npb' is reproducible for a fixed seed", {
