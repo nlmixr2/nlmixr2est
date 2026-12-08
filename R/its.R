@@ -80,7 +80,9 @@ itsControl <- function(
     sirSample = 1L,
     its = TRUE
   )
-  .dots[c(names(.its), "sigdig", "gammaMethodUser", "combSensUser")] <- NULL
+  # combSensUser is kept: ITS does not force combSens, so the user's choice
+  # still re-resolves on the next model
+  .dots[c(names(.its), "sigdig", "gammaMethodUser")] <- NULL
   do.call(impmapControl, c(list(sigdig = sigdig), .dots, .its))
 }
 
@@ -114,7 +116,6 @@ itsControl <- function(
     ctl[[.n]] <- .def[[.n]]
   }
   ctl$gammaMethodUser <- NULL
-  ctl$combSensUser <- NULL
   ctl$its <- NULL
   .minfo(paste0("`est=\"", est, "\"` restores the importance-sampling defaults of an ITS control"))
   ctl

@@ -64,14 +64,27 @@ nmTest({
     .n0 <- .harvestN()
     rxode2::rxSetSeed(42)
     .f <- suppressWarnings(
-      nlmixr2(.mod, nlmixr2data::theo_sd, "imp", impControl(print = 0L, nIter = 5L, isample = 50L))
+      nlmixr2(.mod, nlmixr2data::theo_sd, "imp", impControl(print = 0L, nIter = 5L, isample = 50L, calcTables = FALSE))
     )
     expect_false(.f$control$combSens)
     # the E-step harvested from its own theta-sensitivity solves (#1704)
     expect_true(.harvestN() > .n0)
+    # ... through the separate theta-sensitivity peer, not the fused build
+    # (the fit's own captured layout; the global registry is re-registered after)
+    expect_true("thetaSens" %in% .f$env$odeSwapInfo$models$name)
     # the user's NULL is kept, so the control re-resolves on another model
     expect_true(is.na(.f$control$combSensUser))
     expect_false(grepl("combSens", paste(deparse(rxUiDeparse(.f$control, "ctl")), collapse = "")))
+  })
+
+  test_that("an ITS control keeps the user's combSens=NULL through re-validation", {
+    .ctl <- itsControl()
+    .ctl$combSens <- FALSE
+    .ctl$combSensUser <- NA
+    .its <- getValidNlmixrCtl.its(list(.ctl))
+    expect_true(is.na(.its$combSensUser))
+    .imp <- suppressMessages(.itsControlRestoreSampling(.ctl, "impmap"))
+    expect_true(is.na(.imp$combSensUser))
   })
 
   test_that("imp harvests theta-sensitivities from the E-step's own inner solve", {
