@@ -762,9 +762,13 @@
 - SAEM fits of censored data (`CENS`/`LIMIT`) use the censoring again; the
   change for time-restarting resets (#1638) had passed rxode2 an event table
   without `DV`, which drops the censoring columns.
-- `est = "emvi"` now lets a population likelihood penalty that reads omega
-  move the estimated covariances of a block omega, not only its variances
-  (#1590).
+- `est = "emvi"` and `est = "vae"` now let a population likelihood penalty
+  that reads omega move the estimated covariances of a block omega, not only
+  its variances (#1590).
+- `est = "vae"` now keeps the model's eta order in the fitted `ini()` when the
+  model has an omega block; the block used to move after the other etas, so
+  `fit$omega` was reordered and `fit$likPenalty` evaluated a position-based
+  omega penalty on the wrong entries.
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of

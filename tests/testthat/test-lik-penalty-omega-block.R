@@ -53,19 +53,24 @@ SEXP penOffPtr() {
 
 .likPenOffCfg <- list(
   emvi = list(est = "emvi", control = emviControl(print = 0L)),
-  emviMeanField = list(est = "emvi", control = emviControl(print = 0L, viFamily = "meanField"))
+  emviMeanField = list(est = "emvi", control = emviControl(print = 0L, viFamily = "meanField")),
+  vae = list(est = "vae", control = vaeControl(print = 0L))
 )
 
-test_that("a covariance-only penalty moves the omega covariance", {
+test_that("a covariance-only penalty moves the emvi and vae omega covariance", {
   skip_on_cran()
   .pen <- list(nlmixr2LikPenaltySpec(.likPenOffPtr(), par = c(1e4, -0.1, 2, 1), name = "omegaOff"))
   for (.nm in names(.likPenOffCfg)) {
     .cfg <- .likPenOffCfg[[.nm]]
-    .c0 <- .likPenOffFit(.cfg)$omega["eta.cl", "eta.ka"]
+    .f0 <- .likPenOffFit(.cfg)
+    expect_equal(colnames(.f0$omega), c("eta.ka", "eta.cl", "eta.v"), label = .nm)
+    .c0 <- .f0$omega["eta.cl", "eta.ka"]
     .f1 <- .likPenOffFit(.cfg, likPenalty = .pen)
     .c1 <- .f1$omega["eta.cl", "eta.ka"]
     expect_lt(abs(.c1 + 0.1), abs(.c0 + 0.1) - 0.05, label = .nm)
     expect_lt(abs(.c1 + 0.1), 0.03, label = .nm)
+    # the fit keeps the model's eta order, so the reported penalty reads the
+    # covariance the fit penalized
     expect_equal(colnames(.f1$omega), c("eta.ka", "eta.cl", "eta.v"), label = .nm)
     expect_equal(.f1$likPenalty$population, 1e4 * (.c1 + 0.1)^2, tolerance = 1e-4, label = .nm)
   }
@@ -93,5 +98,28 @@ test_that("a moderate covariance penalty trades off against the likelihood", {
     expect_lt(.c1, .c0 - 0.01, label = .nm)
     expect_gt(.c1, -0.06, label = .nm)
     if (.cfg$est == "emvi") expect_lt(abs(.c1 - .cf), 0.01, label = .nm)
+  }
+})
+
+test_that("a covariance penalty leaves held and fixed covariances alone", {
+  skip_on_cran()
+  .pen <- list(nlmixr2LikPenaltySpec(.likPenOffPtr(), par = c(1e4, -0.1, 2, 1), name = "omegaOff"))
+  .fixed <- .likPenOmegaBlock |> ini(eta.ka + eta.cl ~ fix(0.6, 0.1, 0.3))
+  for (.nm in names(.likPenOffCfg)) {
+    .cfg <- .likPenOffCfg[[.nm]]
+    # correlations held at zero for the whole run (an absolute iteration count)
+    .held <- .cfg
+    .held$control$perNoCor <- 1e6
+    .f1 <- .likPenOffFit(.held, likPenalty = .pen)
+    expect_equal(.f1$omega["eta.cl", "eta.ka"], 0, label = .nm)
+    expect_equal(colnames(.f1$omega), c("eta.ka", "eta.cl", "eta.v"), label = .nm)
+    .f2 <- suppressWarnings(nlmixr2(
+      .fixed,
+      nlmixr2data::theo_sd,
+      est = .cfg$est,
+      control = .cfg$control,
+      likPenalty = .pen
+    ))
+    expect_equal(.f2$omega["eta.cl", "eta.ka"], 0.1, label = .nm)
   }
 })
