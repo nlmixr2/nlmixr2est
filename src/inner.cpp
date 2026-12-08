@@ -20463,6 +20463,12 @@ static inline double trRadiusNext(double D, double rho, double zn) {
   if (rho < 0.25) return 0.25 * zn;
   return D;
 }
+// Hand the last solve to the caller when it was taken at the etas returned.
+static void foceEbeKeepSolve(std::vector<VaeOuterE> *esKeep, const arma::mat &solvedEta,
+                             const arma::mat &etaOut, std::vector<VaeOuterE> &Es) {
+  if (esKeep == NULL || solvedEta.n_elem != etaOut.n_elem) return;
+  if (arma::all(arma::vectorise(solvedEta == etaOut))) *esKeep = std::move(Es);
+}
 static bool foceEbeNewton(const FoceiGradPooledSetup &G,
                           const std::vector<double> &thVals, const arma::mat &ebes,
                           const arma::mat &Oi, const std::vector<VaeOuterE> *E0all,
@@ -20738,8 +20744,7 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
   for (int i = 0; i < nsub; ++i) if (active[(size_t)i]) skipSub(i);
   // The last solve is at the etas returned (nobody moved after it, the usual case when the
   // inner mode already is the frozen-variance mode): the caller's kernel solve would repeat it.
-  if (esKeep != NULL && solvedEta.n_elem == etaOut.n_elem && arma::all(arma::vectorise(solvedEta == etaOut)))
-    *esKeep = std::move(Es);
+  foceEbeKeepSolve(esKeep, solvedEta, etaOut, Es);
   for (int i = 0; i < nsub; ++i) if (!skip[(size_t)i]) return true;
   return false;
 }
