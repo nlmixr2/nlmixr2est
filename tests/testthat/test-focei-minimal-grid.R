@@ -59,6 +59,7 @@ nmTest({
 
   test_that("minimal second-order layout integrates fewer states and keeps the shared columns", {
     skip_if_not_installed("symengine")
+    skip_if_no_sens_subset()
     .full <- .mgBuild(.mgModel, FALSE)
     .min <- .mgBuild(.mgModel, TRUE)
     .n <- length(rxode2::rxState(.full$augMod))
@@ -107,6 +108,7 @@ nmTest({
 
   test_that("an ll() model integrates each unordered third-order triple once", {
     skip_if_not_installed("symengine")
+    skip_if_no_sens_third()
     .b <- function(minimal) {
       .ui <- nlmixr2(.mgLL, control = foceiControl(fast = TRUE))
       suppressMessages(suppressWarnings(
