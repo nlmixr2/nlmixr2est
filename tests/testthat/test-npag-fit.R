@@ -40,6 +40,22 @@ nmTest({
     expect_false(is.null(f$env$parHistData))
   })
 
+  test_that("est='npag' runs its imp covariance with covImpControl", {
+    .ic <- impCovControl(isample = 600L, impSeed = 7L)
+    f <- nlmixr2(
+      .npFitMod,
+      nlmixr2data::theo_sd,
+      est = "npag",
+      control = npagControl(points = 256L, cycles = 15L, gammaOptimize = FALSE, covImpControl = .ic)
+    )
+    expect_equal(f$covMethod, "imp")
+    expect_identical(f$env$covOptions$imp, unclass(.ic))
+    .cov <- f$cov
+    suppressMessages(setCov(f, "imp"))
+    expect_identical(f$env$covOptions$imp, unclass(impCovControl()))
+    expect_false(isTRUE(all.equal(f$cov, .cov)))
+  })
+
   test_that("est='npag' residual optimization moves the residual and certifies D(F)", {
     # baseline: residual held at ini (no gamma, no residual optimization)
     f0 <- nlmixr2(
