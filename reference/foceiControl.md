@@ -34,6 +34,7 @@ foceiControl(
     "r", "s")),
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
+  covGrad = FALSE,
   corWarn = 0.95,
   covFull = TRUE,
   fast = FALSE,
@@ -462,6 +463,29 @@ foceiControl(
 
   warn when two estimates' correlation is at least this in absolute
   value after the covariance step; `NA` or `Inf` turns the warning off.
+
+- covGrad:
+
+  opt-in (default `FALSE`: the covariance of every fit, `fast = TRUE`
+  included, is unchanged). When `TRUE` on a `fast = TRUE` fit, the full
+  covariance (`covFull = TRUE`) takes `S` from the exact per-subject
+  scores of the analytic gradient and `R` (half the Hessian of the
+  objective) from central differences (relative step `1e-4`) of the
+  exact analytic gradient: `2 * npar` gradients and one at the estimate
+  (for the scores), instead of the objective's step search and `npar^2`
+  stencil. For FOCEI and FOCE the gradient at a perturbed parameter is
+  taken at the individual modes predicted to first order from the
+  estimate's (`d eta-hat / d theta` comes with the gradient), with no
+  inner re-solve there; the predictor's error is even in the step and
+  cancels in the central difference. The covariance step's (tightened)
+  ODE tolerance is used for these gradients. The exact Laplace and AGQ,
+  and a fit with no predictor, re-converge the modes at the perturbed
+  points instead. It changes how `R` and `S` are computed, not which of
+  them `covMethod` installs. `fit$env$covRGrad` is `TRUE` when it
+  served. A fit it does not cover (`fast = FALSE`, `covFull = FALSE`, a
+  mixture, a prior or a penalty, a subject on the finite-difference
+  gradient, or an asymmetric differenced Hessian) says so in one message
+  and takes the usual finite-difference covariance.
 
 - covFull:
 

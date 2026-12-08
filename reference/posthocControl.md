@@ -134,6 +134,9 @@ posthocControl()
 #> $covShortcut
 #> [1] FALSE
 #> 
+#> $covGrad
+#> [1] FALSE
+#> 
 #> $corWarn
 #> [1] 0.95
 #> 
@@ -338,7 +341,7 @@ posthocControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5f4aa777e628>
+#> <bytecode: 0x5be264cbd5b0>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
