@@ -809,6 +809,13 @@
   model has an omega block; the block used to move after the other etas, so
   `fit$omega` was reordered and `fit$likPenalty` evaluated a position-based
   omega penalty on the wrong entries.
+- An omega-dependent population penalty now also moves `est = "saem"`'s
+  mixture-component eta variances and its pooled two-level IOV occasion
+  variance, which its omega M-step used to leave unpenalized (#1591).
+- Under an IOV model `est = "saem"` now hands an omega-dependent penalty the
+  omega in `ini()` eta order: one occasion variance rather than one per
+  level, and for `iovMethod = "collapsed"` the between-subject and occasion
+  variances rather than the collapsed per-occasion block (#1591).
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of
