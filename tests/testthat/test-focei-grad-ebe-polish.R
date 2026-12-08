@@ -48,15 +48,19 @@ nmTest({
   .ebePolishNm <- c("tcl", "tv", "add.sd")
 
   test_that("etaPolish control: default, validation, option", {
-    expect_identical(foceiControl()$etaPolish, "newton")
+    withr::with_options(list(nlmixr2est.etaPolish = NULL), {
+      for (.f in c("foceiControl", "agqControl", "laplaceControl")) {
+        expect_identical(do.call(.f, list())$etaPolish, "newton")
+      }
+    })
     expect_identical(foceiControl(etaPolish = "newton1")$etaPolish, "newton1")
     expect_identical(agqControl(etaPolish = "newton")$etaPolish, "newton")
     expect_identical(laplaceControl(etaPolish = "newton1")$etaPolish, "newton1")
     expect_error(foceiControl(etaPolish = "chord"))
     withr::with_options(list(nlmixr2est.etaPolish = "newton1"), expect_identical(foceiControl()$etaPolish, "newton1"))
     for (.f in c("foceiControl", "agqControl", "laplaceControl")) {
-      .ctl <- do.call(.f, list(etaPolish = "newton"))
-      expect_identical(eval(rxUiDeparse(.ctl, "ctl")[[3]])$etaPolish, "newton")
+      .ctl <- do.call(.f, list(etaPolish = "none"))
+      expect_identical(eval(rxUiDeparse(.ctl, "ctl")[[3]])$etaPolish, "none")
     }
   })
 
@@ -94,7 +98,7 @@ nmTest({
       skip_on_cran()
       skip_if_not_installed("nlmixr2data")
       fit <- function(mode, tight = FALSE) do.call(.ebePolishFit, c(list(.case$est, mode, tight), .case$args))
-      def <- nlmixr2ObjGrad(fit(NULL))
+      def <- withr::with_options(list(nlmixr2est.etaPolish = NULL), nlmixr2ObjGrad(fit(NULL)))
       non <- nlmixr2ObjGrad(fit("none"))
       ref <- nlmixr2ObjGrad(fit("newton", TRUE)) # tight inner: the exact mode
       nw <- nlmixr2ObjGrad(fit("newton"))

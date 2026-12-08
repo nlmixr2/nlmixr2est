@@ -4,9 +4,10 @@
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now
   defaults to `getOption("nlmixr2est.etaPolish", "newton")`, so a `fast = TRUE`
-  fit reports the objective and the analytic gradient at the eta mode rather
-  than where the inner optimizer stopped; the objective no longer depends on
-  the inner tolerance.  On the forward-sensitivity route this costs about
+  FOCEi, FOCE, AGQ or Laplace fit takes the objective and the analytic gradient
+  at the eta mode (to `foceEbeTol` or the ODE noise floor) rather than where
+  the inner optimizer stopped (FOCE+ refines its own mode and is unchanged).
+  On the forward-sensitivity route this costs about
   10-25% more fit time for FOCEi and up to twice as much for AGQ;
   `etaPolish = "none"` restores the previous behavior (#1695).
 - `est = "saem"` now solves the burn-in (`nBurn`) iterations at a relative
