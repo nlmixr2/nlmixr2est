@@ -4750,6 +4750,13 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .foceiSigmaSkip(.ui),
     # extended mu-referencing: the toggle and which thetas are fixed decide the reuse
     .foceiMuRefExt(.ui),
+    # which second-order grid the outer model integrates (rxUiGet.foceiOuter) and the sweep Hessian's companion
+    c(
+      identical(rxode2::rxGetControl(.ui, "outerOptTxt", ""), "trust"),
+      .foceiHessianSweep(),
+      unlist(rxode2::rxGetControl(.ui, "hessianSweepFacts", NULL)[c("ss", "evBad")]),
+      isTRUE(getOption("nlmixr2est.outerFullGrid", FALSE))
+    ),
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
     .ui$lstExpr
@@ -7062,6 +7069,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       }
     }
   })
+  .foceiHessianSweepPrepare(ui, env$data)
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE)) && !.foceiSensPruneData(env$data)) {
     rxode2::rxAssignControlValue(ui, "sensPrune", FALSE)

@@ -668,7 +668,7 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
                            const arma::vec& ehat, const arma::mat& Oi,
                            const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
                            int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
-                           const FoceiHessianQuadrature *quadrature) {
+                           const FoceiHessianQuadrature *quadrature, const arma::mat *sweep) {
   const int nobs = (int)a.n_rows;
   const int np = ndirP + nom;
   FoceiDensityChain C = foceiDensityChain(a, A, Ath, aR, AR, AthR, dvSens, dvSens2, censv, limv,
@@ -734,7 +734,43 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
       as_scalar(etaP.col(aa).t() * Cee * etaP.col(bb)) + dot(Cen, e2);
     R(aa, bb) = R(bb, aa) = dat + ld;
   }
+  if (sweep != nullptr) {   // the contractions the arrays do not hold, along the total directions (I ; etaP)
+    mat D(ndir, np, fill::zeros);
+    for (int p = 0; p < np; p++) {
+      if (isDir(p)) D(dOf(p), p) = 1.0;
+      D.submat(0, p, neta - 1, p) += etaP.col(p);
+    }
+    R += D.t() * (*sweep) * D;
+  }
   return R;
+}
+
+void foceiHessianSweepSeeds(const arma::mat& a, const arma::cube& A, const arma::mat& aR, const arma::cube& AR,
+                            const arma::ivec& censv, const arma::vec& limv,
+                            const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                            const arma::mat& Oi, int neta, int ndir,
+                            arma::vec& gam, arma::vec& del, arma::mat& alpha, arma::mat& beta) {
+  const int nobs = (int)a.n_rows;
+  FoceiRhoCoefs c = foceiRhoCoefs(censv, limv, fv, yv, Rv, nobs);
+  mat noDv(nobs, 0);
+  const FoceiResidSens r{a, noDv, noDv, false};
+  mat H = Oi + foceiDensityG(c, r, A, aR, AR, ndir).submat(0, 0, neta - 1, neta - 1);
+  cube none(nobs, neta, ndir * ndir, fill::zeros);
+  mat Ht;
+  std::vector<mat> dHtD;
+  std::vector<std::vector<mat>> d2HtDD;
+  foceiHessianDeterminant(a, A, none, aR, AR, none, Rv, Oi, neta, ndir, Ht, dHtD, d2HtDD);
+  mat Hti = inv(Ht);
+  vec Cen(neta);
+  for (int l = 0; l < neta; l++) Cen[l] = 0.5 * trace(Hti * dHtD[l]);
+  vec lam = solve(H.t(), Cen);
+  mat ae = a.cols(0, neta - 1), aRe = aR.cols(0, neta - 1);
+  mat Ha = ae * Hti, HaR = aRe * Hti;            // rows (Hti a_o)', Hti symmetric
+  vec la = ae * lam, lR = aRe * lam, iR = 1.0 / Rv;
+  gam = c.rf - la % c.rff - lR % c.rfR;
+  del = c.rR - 0.5 * sum(Ha % ae, 1) % square(iR) - 0.5 * sum(HaR % aRe, 1) % pow(iR, 3) - la % c.rfR - lR % c.rRR;
+  alpha = Ha.each_col() % iR - c.rf * lam.t();
+  beta = 0.5 * (HaR.each_col() % square(iR)) - c.rR * lam.t();
 }
 
 // Single-subject export (used by the tests): thin wrapper over foceiRSubjectFR_.

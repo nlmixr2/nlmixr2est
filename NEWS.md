@@ -79,6 +79,14 @@
 
 ## New features
 
+- With `options(nlmixr2est.outerHessianSweep = TRUE)`, `outerOpt = "trust"` forms its exact outer
+  Hessian of a FOCEI fit (liblsoda, no steady state, no modeled `f()`/`alag()`/`rate()`/`dur()`) from one
+  seeded reverse sweep over the recorded steps of one solve of the minimal second-order model, with
+  rxode2's pair quadratures, instead of finite differences of the third-order sensitivities over an
+  extra solve of the full second-order model along every eta.  Off by default.  A trust fit that asks for it
+  and is not covered (FOCE, AGQ, another solver, steady state, replace/multiply/EVID 2/missing-DV
+  records, a dose parameter that reads an eta) says why once and keeps the full grid and the existing Hessian.
+
 - The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid; a model with a modeled `f()`/`alag()`/`rate()`/`dur()` keeps the full grid too.
 - `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV or AGQ
   assembles the observed information in the C++ (f, R) kernel instead of the
