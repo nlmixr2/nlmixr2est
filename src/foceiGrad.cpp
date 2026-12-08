@@ -848,7 +848,8 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
                                const arma::vec& fv, const arma::vec& yv, const arma::vec& R0v,
                                const arma::vec& ehat, const arma::mat& Oi,
                                const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
-                               int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP) {
+                               int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
+                               const arma::mat *sweep, const arma::mat *sweep0) {
   const int nobs = (int)a.n_rows;
   const int np = ndirP + nom;
   vec res = yv - fv;
@@ -991,7 +992,56 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
       as_scalar(etaP.col(aa).t() * Cee * etaP.col(bb)) + dot(Cen, e2);
     R(aa, bb) = R(bb, aa) = dat + ld;
   }
+  if (sweep != nullptr || sweep0 != nullptr) {
+    // the contractions the arrays do not hold: along the total directions (I ; etaP) of the trajectory at
+    // eta-hat, and along the parameters' own directions (R0 does not move with eta) at eta = 0
+    mat D1(ndir, np, fill::zeros), D0(ndir, np, fill::zeros);
+    for (int p = 0; p < np; p++) {
+      if (isDir(p)) { D1(dOf(p), p) = 1.0; D0(dOf(p), p) = 1.0; }
+      D1.submat(0, p, neta - 1, p) += etaP.col(p);
+    }
+    if (sweep != nullptr) R += D1.t() * (*sweep) * D1;
+    if (sweep0 != nullptr) R += D0.t() * (*sweep0) * D0;
+  }
   return R;
+}
+
+void foceiHessianSweepSeedsFoce(const arma::mat& a, const arma::cube& A,
+                                const arma::ivec& censv, const arma::vec& limv,
+                                const arma::vec& fv, const arma::vec& yv, const arma::vec& R0v,
+                                const arma::mat& Oi, int neta,
+                                arma::vec& gam, arma::vec& del, arma::mat& alpha) {
+  const int nobs = (int)a.n_rows;
+  vec res = yv - fv;
+  vec rf = -res / R0v, rR = 0.5 * (1.0 / R0v - square(res) / square(R0v));
+  vec rff = 1.0 / R0v, rfR = res / square(R0v), rRR = 0.5 * (-1.0 / square(R0v) + 2.0 * square(res) / pow(R0v, 3));
+  vec rffR = -1.0 / square(R0v), rfRR = -2.0 * res / pow(R0v, 3), rRRR = arma::zeros<arma::vec>(nobs), rfff;
+  censScoreCoefs(censv, limv, fv, yv, R0v, nobs, rf, rR, rff, rfR, rRR, rffR, rfRR, rRRR, rfff);
+  vec iR = 1.0 / R0v;
+  mat ae = a.cols(0, neta - 1);
+  mat Hf = Oi, Ht = Oi + ae.t() * (ae.each_col() % iR);
+  for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) {
+    double v = 0.0;
+    for (int o = 0; o < nobs; o++) v += rff[o] * a(o, l) * a(o, m) + rf[o] * A(o, l, m);
+    Hf(l, m) += v;
+  }
+  mat Hti = inv(Ht);
+  vec Cen(neta);
+  for (int l = 0; l < neta; l++) {
+    mat D(neta, neta, fill::zeros);
+    for (int m = 0; m < neta; m++) for (int n = 0; n < neta; n++) {
+      double v = 0.0;
+      for (int o = 0; o < nobs; o++) v += (A(o, m, l) * a(o, n) + a(o, m) * A(o, n, l)) * iR[o];
+      D(m, n) = v;
+    }
+    Cen[l] = 0.5 * trace(Hti * D);
+  }
+  vec lam = solve(Hf.t(), Cen);
+  mat Ha = ae * Hti;
+  vec la = ae * lam;
+  gam = rf - la % rff;
+  del = rR - 0.5 * sum(Ha % ae, 1) % square(iR) - la % rfR;
+  alpha = Ha.each_col() % iR - rf * lam.t();
 }
 
 // Batched (f,R) FOCE observed-information R summed over ALL subjects in one OpenMP call.

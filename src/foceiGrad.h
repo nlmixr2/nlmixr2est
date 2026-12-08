@@ -42,7 +42,18 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
                              const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
                              const arma::vec& ehat, const arma::mat& Oi,
                              const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
-                             int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP);
+                             int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
+                             const arma::mat *sweep = nullptr, const arma::mat *sweep0 = nullptr);
+
+// FOCE with the variance frozen at eta = 0 (foceType 0): the weights with which foceiRSubjectFoceFR_ reads
+// the second derivatives along two directions (it is linear in them).  gam on d2f and alpha(o, l) on
+// d2(df/deta_l), both of the trajectory at eta-hat; del on d2R0 of the trajectory at eta = 0 (R0v is
+// that trajectory's variance).  Two seeded sweeps, one per trajectory, give every contraction.
+void foceiHessianSweepSeedsFoce(const arma::mat& a, const arma::cube& A,
+                                const arma::ivec& censv, const arma::vec& limv,
+                                const arma::vec& fv, const arma::vec& yv, const arma::vec& R0v,
+                                const arma::mat& Oi, int neta,
+                                arma::vec& gam, arma::vec& del, arma::mat& alpha);
 
 // Per-subject FOCEI (f,R) outer-gradient kernel.  Declared here so the pooled driver in
 // inner.cpp can call it directly: that driver already holds the per-subject sensitivity
