@@ -178,6 +178,9 @@
 - `nlmixr2ModelAverageModel()` combines candidate fits into one rxode2
   simulation model that switches between them with the `nlmixr2Model`
   parameter (#1735).
+- `nlmixr2ModelAverageSim()` simulates a new scenario from a model average:
+  each subject's model is drawn with its weight and returned in the `model`
+  column, with that model's `pred`, `ipred` and `sim` (#1735).
 - The FOCEi and nlm-family fit setups compile their prediction, inner and
   sensitivity models in the background and join them before the fit; the fit
   is unchanged.  This is on by default with an rxode2 whose background

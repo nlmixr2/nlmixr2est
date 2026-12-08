@@ -96,3 +96,49 @@ test_that(".modelAverageBlockDiag stacks blocks and drops repeated names on requ
   expect_identical(rownames(.modelAverageBlockDiag(list(e, e), unique = TRUE)), "rxerr.cp")
   expect_null(.modelAverageBlockDiag(list(NULL)))
 })
+
+test_that("nlmixr2ModelAverageSim simulates each subject under its selected model", {
+  skip_on_cran()
+  fits <- .modelAverageFits()
+  ev <- rxode2::et(amt = 320, cmt = "depot") |> rxode2::et(c(0.5, 1, 2, 4, 8, 24))
+  s <- suppressMessages(nlmixr2ModelAverageSim(fits, ev, weights = c(1, 3), nSub = 200, seed = 7))
+  expect_true(all(c("sim.id", "time", "model", "pred", "ipred", "sim") %in% names(s)))
+  expect_identical(levels(s$model), c("ode", "lin"))
+  expect_equal(attr(s, "weights"), c(ode = 0.25, lin = 0.75))
+  # one model per subject
+  expect_true(all(tapply(as.integer(s$model), s$sim.id, function(x) length(unique(x))) == 1L))
+  frac <- mean(s$model[!duplicated(s$sim.id)] == "lin")
+  expect_gt(frac, 0.6)
+  expect_lt(frac, 0.9)
+  # pred is the selected model with every ETA at zero
+  for (k in names(fits)) {
+    ref <- rxode2::rxSolve(rxode2::zeroRe(fits[[k]]$finalUi), ev, returnType = "data.frame")
+    sk <- s[s$model == k, ]
+    expect_equal(sk$pred, rep(ref$ipredSim, length(unique(sk$sim.id))), tolerance = 1e-4)
+  }
+  # ipred is the selected branch's own prediction
+  expect_equal(s$ipred[s$model == "ode"], s$cp[s$model == "ode"])
+  expect_equal(s$ipred[s$model == "lin"], s$rxLinCmtOde[s$model == "lin"])
+  expect_false(isTRUE(all.equal(s$ipred, s$pred)))
+  expect_false(isTRUE(all.equal(s$sim, s$ipred)))
+
+  s2 <- suppressMessages(nlmixr2ModelAverageSim(fits, ev, weights = c(1, 3), nSub = 200, seed = 7))
+  expect_identical(s, s2)
+  s0 <- suppressMessages(nlmixr2ModelAverageSim(fits, ev, weights = c(0, 1), nSub = 5, seed = 1))
+  expect_true(all(s0$model == "lin"))
+
+  sa <- suppressMessages(nlmixr2ModelAverageSim(fits, ev, nSub = 2, seed = 1))
+  w <- exp(-0.5 * (c(AIC(fits$ode), AIC(fits$lin)) - min(AIC(fits$ode), AIC(fits$lin))))
+  expect_equal(unname(attr(sa, "weights")), w / sum(w))
+
+  # an event table with IDs simulates one subject per ID and keeps them
+  ev2 <- rxode2::et(amt = 320, cmt = "depot", id = c(5, 9, 11)) |> rxode2::et(c(1, 4))
+  m <- suppressMessages(nlmixr2ModelAverageModel(fits))
+  s3 <- nlmixr2ModelAverageSim(m, ev2, weights = c(1, 1), seed = 2)
+  expect_setequal(unique(s3$id), c(5, 9, 11))
+  expect_error(nlmixr2ModelAverageSim(m, ev2, weights = c(1, 1), nSub = 2), "3 IDs")
+  expect_error(nlmixr2ModelAverageSim(m, ev, weights = "aic"), "must be numeric")
+  expect_error(nlmixr2ModelAverageSim(m, ev, weights = c(1, 1, 1)), "length 2")
+  expect_error(nlmixr2ModelAverageSim(m, ev, weights = c(0, 0)), "not all zero")
+  expect_error(nlmixr2ModelAverageSim(fits, ev, weights = "obji"), "should be one of")
+})
