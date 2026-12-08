@@ -4305,6 +4305,17 @@ static void hessSingWarn(Environment &e) {
   warning(_("singular inner Hessian (*indefinite), %d ID(s): %s"), n, lst.c_str());
 }
 
+// Repairs a non positive-definite eta Hessian in place.
+static void etaHessNearPd(mat &H) {
+  if (H.is_sympd()) return;
+  arma::mat H2;
+  int how = nmNearPDKeepDiag(H2, H);
+  if (how <= 0) return;
+  H = H2;
+  // reported after the fit; this can run on any thread
+  if (how == 2) op_focei.nNearPdDiag.fetch_add(1, std::memory_order_relaxed);
+}
+
 bool calcEtaHessian(double *eta, int likId, int id,
                     focei_ind *fInd,
                     rx_solving_options_ind *ind,
@@ -4333,15 +4344,7 @@ bool calcEtaHessian(double *eta, int likId, int id,
   if (!op_focei.needOptimHess) penEtaHessAdd(H, id, eta, fInd);
   hessEigNote(id, H, conditional, forOptimization);
   if (conditional && forOptimization && innerOptTrustFamily(op_focei.innerOpt)) return H.is_finite();
-  if (!H.is_sympd()) {
-    arma::mat H2;
-    int how = nmNearPDKeepDiag(H2, H);
-    if (how > 0) {
-      H=H2;
-      // reported after the fit; this can run on any thread
-      if (how == 2) op_focei.nNearPdDiag.fetch_add(1, std::memory_order_relaxed);
-    }
-  }
+  etaHessNearPd(H);
   if (fInd->doChol) {
     arma::mat Hout, Hin = H;
     bool success = chol_sym(Hout, Hin);
