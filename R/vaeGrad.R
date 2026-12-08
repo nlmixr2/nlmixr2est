@@ -232,7 +232,7 @@
       if (is.null(.g)) {
         return(NULL)
       }
-      names(.g) <- c(.st$dir$thStruct, .st$ef$sgName, .st$omNames)
+      names(.g) <- c(.st$dir$thStruct, .st$ef$sgName, .st$dir$rOnly, .st$omNames)
       .g <- .g[.reg]
       ## a regressed theta the gradient does not carry (not in thStruct) means the
       ## direction set and the M-step disagree -- decline rather than step on NA
