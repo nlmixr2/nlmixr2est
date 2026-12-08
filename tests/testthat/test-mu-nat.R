@@ -92,3 +92,25 @@ test_that("a natural-scale typical value fits mu-referenced and reports the user
   .seRef <- .ref$parFixedDf["tv", "SE"] * exp(fixef(.ref)[["tv"]])
   expect_equal(.se, .seRef, tolerance = 0.05)
 })
+
+test_that("a line rewritten by both mu5 and the log typical value is restored", {
+  .d <- nlmixr2data::theo_sd
+  .d$SEX <- as.integer(.d$ID %% 2)
+  .mod <- .muNatMod |>
+    model(v <- tv * exp(eta.v) * (1 + vSex * SEX)) |>
+    ini(vSex = 0.1)
+  .ui <- rxode2::rxode2(.mod)
+  .r1 <- suppressWarnings(.uiApplyMuNat(.ui, "saem", .d, saemControl()))$ui
+  .r2 <- suppressWarnings(.uiApplyMu5(.r1, "saem", .d, saemControl()))$ui
+  expect_identical(
+    deparse1(.r2$lstExpr[[3]]),
+    "v <- exp(rxBoundedTr.tv + eta.v + rxBoundedTr.vSex * SEX)"
+  )
+  .env <- new.env(parent = emptyenv())
+  .back <- .postEstimationBoundedTransformUi(.env, .r2$boundedTransforms, .r2)
+  if (is.null(.back)) {
+    .back <- .env$ui
+  }
+  expect_identical(.back$lstExpr[[3]], .ui$lstExpr[[3]])
+  expect_true(all(c("tv", "vSex") %in% .back$iniDf$name))
+})

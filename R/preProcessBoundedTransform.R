@@ -722,8 +722,9 @@
     ui$lstExpr[[i]]
   })
 
-  # lines a transform rewrote (mu5, log typical values) go back
-  for (.tr in transforms) {
+  # lines a transform rewrote (mu5, log typical values) go back, newest first:
+  # one line can hold both rewrites
+  for (.tr in rev(transforms)) {
     if (is.null(.tr$lineNew)) {
       next
     }
