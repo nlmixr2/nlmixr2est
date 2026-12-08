@@ -13,7 +13,7 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 
 `nlmixr2est` provides the estimation routines for the `nlmixr2` ecosystem.  This
 vignette is for **package developers** who want to plug their own behavior into
-that machinery.  There are three extension points, from highest-level to lowest:
+that machinery.  There are four extension points, from highest-level to lowest:
 
 1. **Add a new estimation method** (`est = "myMethod"`) via S3 dispatch.
 2. **Intercept an estimation** so a *standard* method transparently does something
@@ -21,6 +21,8 @@ that machinery.  There are three extension points, from highest-level to lowest:
 3. **Contribute to the objective function** from compiled code (C
    function-pointer linkage), e.g. to add likelihood terms or penalties during a
    fit (see also `vignette("likelihood-penalties")`).
+4. **Use your own outer optimizer** for the FOCEi family (`focei`, `foce`,
+   `laplace`, `agq`, ...) with `foceiControl(outerOpt = )`.
 
 The lowest-level solve hooks (injecting parameters or derivative forcing into the
 `rxode2` solve itself) live in `rxode2`; see its *"Solve-time hooks for package
@@ -156,6 +158,62 @@ This is a C-linkage API rather than an R one -- see `inst/include/nlmixr2estLikC
 for the exact struct and the `nlmixr2nn` package (`src/*Contrib.c`) for a worked
 consumer.  The mechanism follows `rxode2`'s function-pointer-table convention
 described in the `rxode2` hooks article.
+
+## 4. Using your own outer optimizer
+
+The FOCEi-family methods minimize the population objective over the thetas and
+omegas (the *outer* problem) with `foceiControl(outerOpt = )`.  Any optimizer
+with this signature can be used:
+
+```{r, eval = FALSE}
+function(par, fn, gr, lower, upper, control, ...)
+```
+
+It minimizes `fn` from `par` within `lower`/`upper`; `gr` is the outer gradient
+(analytic with `fast = TRUE` when the model allows it, else a finite
+difference) and `control` is the `foceiControl()` list.  It returns a list with
+the final parameters `x` and, optionally, `convergence` (0 for success) and
+`message`.  The parameters are on the optimizer's scaled space, so start, bounds
+and result all stay on that scale.
+
+The quickest route is to pass the function itself:
+
+```{r, eval = FALSE}
+nm <- function(par, fn, gr, lower, upper, control, ...) {
+  .r <- stats::nlminb(par, fn, gr, lower = lower, upper = upper,
+                      control = list(iter.max = control$maxOuterIterations))
+  list(x = .r$par, convergence = .r$convergence, message = .r$message)
+}
+fit <- nlmixr2(one.cmt, theo_sd, "focei", foceiControl(outerOpt = nm))
+```
+
+A function passed this way is used as given.  Registering it with
+`foceiOuterOptRegister()` gives it a name and tells `nlmixr2est` whether it uses
+the gradient:
+
+```{r, eval = FALSE}
+foceiOuterOptRegister("myNlminb", nm, gradient = TRUE)
+fit <- nlmixr2(one.cmt, theo_sd, "focei",
+               foceiControl(outerOpt = "myNlminb", fast = TRUE))
+```
+
+The `gradient` flag drives two decisions:
+
+* A **derivative-free** optimizer (`gradient = FALSE`, like the built-in
+  `"bobyqa"`) never reads `gr`, so `fast = TRUE` is turned off with a warning
+  instead of computing an analytic gradient nobody uses.
+* A **gradient-based** optimizer (`gradient = TRUE`, like `"trust"`, `"nlminb"`
+  or `"lbfgsb3c"`) under `fast = TRUE` is watched at its first gradient.  When
+  the analytic gradient does not apply to the model, the gradient is a finite
+  difference of an objective that carries the inner problem's noise, which can
+  stop a gradient-based optimizer early at a point that is not stationary.  The
+  fit then restarts with `foceiControl(outerOptFallback = )` (`"bobyqa"` by
+  default; any registered derivative-free optimizer, or `"none"` to keep
+  `outerOpt`), and `fit$env$outerOptFallbackUsed` records the switch.
+
+The built-in names (`"bobyqa"`, `"trust"`, `"lbfgsb3c"`, ...) are registered the
+same way and cannot be replaced.  A registration lasts for the R session, so a
+package that provides an optimizer registers it in its `.onLoad()`.
 
 ## See also
 

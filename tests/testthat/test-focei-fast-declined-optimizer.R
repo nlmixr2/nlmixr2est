@@ -1,62 +1,124 @@
 nmTest({
-  test_that("a fast fit whose first gradient is not analytic takes the derivative-free optimizer", {
-    ctl <- list(fast = TRUE, outerOptDefault = TRUE, outerOptTxt = "trust")
-    opt <- function(par, fn, gr, lower, upper, control) {
-      gr(par)
-      list(x = par, who = "opt")
-    }
-    gr <- function(x) 1
-    run <- function(control) {
-      suppressMessages(.foceiOuterOpt(opt, par = 0, fn = identity, gr = gr, lower = -1, upper = 1, control = control))
-    }
-    testthat::local_mocked_bindings(.bobyqa = function(par, fn, gr, ...) list(x = par, who = "bobyqa"))
-    testthat::local_mocked_bindings(.foceiGradAnalytic = function() FALSE)
-    expect_equal(run(ctl)$who, "bobyqa")
-    # an explicit outerOpt, or fast = FALSE, is never replaced
-    expect_equal(run(modifyList(ctl, list(outerOptDefault = FALSE)))$who, "opt")
-    expect_equal(run(modifyList(ctl, list(fast = FALSE)))$who, "opt")
-    # an analytic gradient leaves the optimizer alone
-    testthat::local_mocked_bindings(.foceiGradAnalytic = function() TRUE)
-    expect_equal(run(ctl)$who, "opt")
-    expect_message(
-      {
-        testthat::local_mocked_bindings(.foceiGradAnalytic = function() FALSE)
-        .foceiOuterOpt(opt, par = 0, fn = identity, gr = gr, lower = -1, upper = 1, control = ctl)
-      },
-      "using the fast = FALSE outer optimizer"
-    )
+  test_that("outer optimizers come from the registry with their gradient flag", {
+    .n <- .foceiOuterOptNames()
+    expect_true(all(c("bobyqa", "nlminb", "lbfgsb3c", "L-BFGS-B", "trust", "newuoa") %in% .n))
+    expect_false(.foceiOuterOptGet("bobyqa")$gradient)
+    expect_true(.foceiOuterOptGet("lbfgsb3c")$gradient)
+    expect_equal(.foceiOuterOptGet("lbfgsb3c")$cpp, 1L)
+    expect_true(.foceiOuterOptGet("L-BFGS-B")$gradient)
+    expect_true(.foceiOuterOptGet("trust")$gradient)
+    expect_error(foceiOuterOptRegister("bobyqa", function(...) NULL, gradient = FALSE), "built-in")
+    expect_error(foceiControl(outerOpt = "notAnOptimizer"), "registered")
+
+    ctl <- foceiControl(outerOpt = "lbfgsb3c", fast = TRUE)
+    expect_equal(ctl$outerOpt, 1L)
+    expect_true(ctl$outerOptGradient)
+    expect_equal(ctl$outerOptFallback, "bobyqa")
+    # an unregistered function is used as given: neither watched nor downgraded
+    expect_true(is.na(foceiControl(outerOpt = function(...) NULL, fast = TRUE)$outerOptGradient))
+    expect_error(foceiControl(outerOptFallback = "trust"), "derivative-free")
+    expect_error(foceiControl(outerOptFallback = "notAnOptimizer"), "registered")
   })
 
-  test_that("fast = TRUE does not end at a worse optimum than fast = FALSE when the gradient declines", {
-    skip_if_not_installed("nlmixr2data")
+  test_that("a registered optimizer is used by name and keeps its flag", {
+    .old <- .foceiOuterOptEnv$opt
+    on.exit(.foceiOuterOptEnv$opt <- .old, add = TRUE)
+    .foceiOuterOptEnv$opt <- list2env(as.list(.old), parent = emptyenv())
+    .df <- function(par, fn, gr, lower, upper, control, ...) {
+      .r <- stats::nlminb(par, fn, lower = lower, upper = upper)
+      list(x = .r$par, convergence = .r$convergence, message = .r$message)
+    }
+    foceiOuterOptRegister("testNlminbFd", .df, gradient = FALSE)
+    ctl <- foceiControl(outerOpt = "testNlminbFd")
+    expect_identical(ctl$outerOptFun, .df)
+    expect_equal(ctl$outerOptTxt, "testNlminbFd")
+    expect_false(ctl$outerOptGradient)
+    # derivative-free: the analytic gradient would be unused
+    expect_warning(ctl <- foceiControl(outerOpt = "testNlminbFd", fast = TRUE), "derivative-free")
+    expect_false(ctl$fast)
+    # ... and may serve as the fallback
+    expect_equal(foceiControl(outerOptFallback = "testNlminbFd")$outerOptFallback, "testNlminbFd")
+    # a built control round-trips its optimizer
+    ctl2 <- do.call(foceiControl, foceiControl(outerOpt = "testNlminbFd"))
+    expect_identical(ctl2$outerOptFun, .df)
+    expect_false(ctl2$outerOptGradient)
+  })
+
+  test_that("a declined first gradient switches a gradient-based optimizer to the fallback", {
     skip_on_cran()
-    # a subject-constant covariate on a linCmt() parameter: the analytic gradient declined here
-    # (before the carry fix), and the finite-difference gradient of the noisy objective sent
-    # the trust optimizer to an objective of 119 against 103.9 for fast = FALSE.
+    skip_if_not_installed("nlmixr2data")
+    # a step floor this high clamps every finite-difference step search, so with a
+    # failed subject injected the analytic gradient declines from the first evaluation
+    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "2")
+    on.exit(Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID"), add = TRUE)
     one.cmt <- function() {
       ini({
-        tka <- 0.45; tcl <- 1; tv <- 3.45; wtcl <- 0.5
-        eta.ka ~ 0.2; eta.cl ~ 0.3; eta.v ~ 0.1
-        add.sd <- 0.7; prop.sd <- 0.05
+        tka <- 0.45; tcl <- 1; tv <- 3.45; add.sd <- 0.7
+        eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
       })
       model({
-        ka <- exp(tka + eta.ka)
-        cl <- exp(tcl + eta.cl) * (WT / 70)^wtcl
-        v <- exp(tv + eta.v)
-        cp <- linCmt()
-        cp ~ add(add.sd) + prop(prop.sd)
+        ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        d/dt(depot)  <- -ka * depot
+        d/dt(center) <-  ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
       })
     }
-    .fit <- function(fast) {
-      suppressMessages(suppressWarnings(nlmixr2(
+    .fit <- function(...) {
+      suppressWarnings(nlmixr2(
         one.cmt,
         nlmixr2data::theo_sd,
         "focei",
-        foceiControl(print = 0L, calcTables = FALSE, covMethod = "", fast = fast)
-      )))
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          sigdig = 3,
+          maxOuterIterations = 2L,
+          shi21hMin = 1.9,
+          shi21hMax = 2.0,
+          ...
+        )
+      ))
     }
-    fF <- .fit(FALSE)
-    fT <- .fit(TRUE)
-    expect_lt(fT$objf, fF$objf + 0.5)
+    # the default (trust) and an explicit lbfgsb3c, run by C++ rather than R
+    expect_message(fit <- .fit(), "derivative-free outer optimizer \\(bobyqa\\)")
+    expect_equal(fit$env$outerOptFallbackUsed, "bobyqa")
+    expect_true(is.finite(fit$objf))
+    skip_if_not_installed("lbfgsb3c")
+    fit <- suppressMessages(.fit(outerOpt = "lbfgsb3c"))
+    expect_equal(fit$env$outerOptFallbackUsed, "bobyqa")
+    expect_true(is.finite(fit$objf))
+    # "none" keeps the optimizer
+    fit <- suppressMessages(.fit(outerOpt = "lbfgsb3c", outerOptFallback = "none"))
+    expect_null(fit$env$outerOptFallbackUsed)
+    expect_true(is.finite(fit$objf))
+  })
+
+  test_that("an analytic first gradient keeps the optimizer", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    one.cmt <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45; add.sd <- 0.7
+        eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        d/dt(depot)  <- -ka * depot
+        d/dt(center) <-  ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    fit <- suppressMessages(suppressWarnings(nlmixr2(
+      one.cmt,
+      nlmixr2data::theo_sd,
+      "focei",
+      foceiControl(print = 0L, covMethod = "", calcTables = FALSE, fast = TRUE, sigdig = 3, maxOuterIterations = 2L)
+    )))
+    expect_gt(as.integer(fit$env$nAnalyticGradDirect), 0L)
+    expect_null(fit$env$outerOptFallbackUsed)
   })
 })

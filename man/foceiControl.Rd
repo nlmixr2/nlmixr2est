@@ -92,6 +92,7 @@ foceiControl(
   covTryHarder = FALSE,
   outerOpt = c("bobyqa", "nlminb", "lbfgsb3c", "L-BFGS-B", "mma", "lbfgsbLG", "slsqp",
     "uobyqa", "newuoa", "trust"),
+  outerOptFallback = "bobyqa",
   innerOpt = c("auto", "trust", "n1qn1", "lbfgsb3c", "steihaug", "newuoa"),
   innerHessian = c("focei", "conditional"),
   detHessian = c("focei", "conditional"),
@@ -860,7 +861,15 @@ for supported Gaussian FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients on
 curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 (\pkg{RcppTrust}) built on that same Hessian; see
 \code{outerTrustHessian}; it is the default for fast FOCEi.  A parameter
-whose steps keep leaving the box is held on its bound.}
+whose steps keep leaving the box is held on its bound.  Other optimizers
+can be added with \code{\link[=foceiOuterOptRegister]{foceiOuterOptRegister()}}; \code{outerOpt} may also be
+an optimizer function itself.}
+
+\item{outerOptFallback}{Derivative-free outer optimizer (a registered name)
+that replaces a gradient-based \code{outerOpt} when \code{fast=TRUE} and
+the first outer gradient is not analytic: a finite-difference gradient of
+the inner problem's noisy objective can stop a gradient-based optimizer
+early.  \code{"none"} keeps \code{outerOpt}.}
 
 \item{innerOpt}{optimization method for the inner (per-subject eta)
     problem: `"auto"` (default), `"trust"` (RcppTrust trust-region Newton,

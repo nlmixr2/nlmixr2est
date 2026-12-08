@@ -202,8 +202,8 @@ nmTest({
         sigdig = 3,
         calcTables = FALSE,
         maxOuterIterations = 2L,
-        # explicit: a declined gradient otherwise hands the fit to bobyqa, which asks for none
-        outerOpt = "trust",
+        # keep trust: a declined gradient otherwise hands the fit to bobyqa, which asks for none
+        outerOptFallback = "none",
         shi21hMin = 1.9,
         shi21hMax = 2.0
       )

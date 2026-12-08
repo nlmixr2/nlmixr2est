@@ -79,6 +79,11 @@
 
 ## New features
 
+- `foceiOuterOptRegister()` registers an outer optimizer for the FOCEi
+  family by name, saying whether it uses the gradient, so
+  `foceiControl(outerOpt = "<name>")` can use it.  The built-in optimizers are
+  registered the same way; the extending vignette shows how.
+
 - `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV or AGQ
   assembles the observed information in the C++ (f, R) kernel instead of the
   per-subject R code, and the third-order eta terms take one central difference
@@ -553,14 +558,11 @@
 
 ## Bug fixes
 
-- A `fast = TRUE` fit whose analytic outer gradient does not apply to the
-  model (the gradient declines at the first evaluation) now runs the same
-  derivative-free outer optimizer as `fast = FALSE` instead of the
-  gradient-based default (`trust`).  The finite-difference gradient of the
-  noisy objective stopped `trust` early, at a point that was not stationary,
-  with `convergence = 0` (objective 119.2 against 103.9 for `fast = FALSE`
-  on a `linCmt()` model with a covariate on the clearance).  An explicit
-  `outerOpt` is kept.
+- A `fast = TRUE` fit with a gradient-based outer optimizer (`trust`,
+  `nlminb`, `lbfgsb3c`, `L-BFGS-B`, ...) whose first outer gradient is not
+  analytic now restarts with `foceiControl(outerOptFallback = "bobyqa")`.  The
+  finite-difference gradient of the noisy objective stopped the optimizer
+  early at a point that was not stationary, with `convergence = 0`.
 
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route) and the
   analytic covariance were wrong for a mu-referenced theta that also enters the

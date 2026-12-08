@@ -46,86 +46,20 @@
   invisible(.file || .timed)
 }
 
-#' Watch the first gradient of a `fast` fit's default outer optimizer
-#'
-#' The default outer optimizer of a `fast` fit (`trust`, `nlminb`) trusts the
-#' gradient.  When the analytic outer gradient declines (the model is outside
-#' its scope), the gradient is a finite difference of an objective that carries
-#' the inner solve's noise; those optimizers then stop early at a point that is
-#' not stationary and still report convergence.  `fast = FALSE` uses `bobyqa`,
-#' which is derivative-free, so a declined fit takes that instead.  Only the
-#' default optimizer is watched; an explicit `outerOpt` is kept, and a fit with
-#' an analytic gradient runs unchanged.
-#' @param control focei control list the optimizer receives
-#' @param gr the outer gradient
-#' @return `NULL` when nothing is watched, else a list with the wrapped
-#'   gradient `gr` and `declined()`: its first call stops the optimizer when
-#'   the gradient it computed was not analytic
-#' @noRd
-.foceiFastGuard <- function(control, gr) {
-  if (
-    !isTRUE(control$fast) ||
-      !isTRUE(control$outerOptDefault) ||
-      !(control$outerOptTxt %in% c("trust", "nlminb"))
-  ) {
-    return(NULL)
-  }
-  force(gr)
-  .st <- new.env(parent = emptyenv())
-  .st$seen <- FALSE
-  .st$declined <- FALSE
-  list(
-    gr = function(x) {
-      .g <- gr(x)
-      if (!.st$seen) {
-        .st$seen <- TRUE
-        if (!.foceiGradAnalytic()) {
-          .st$declined <- TRUE
-          stop("analytic outer gradient declined", call. = FALSE)
-        }
-      }
-      .g
-    },
-    declined = function() .st$declined
-  )
-}
-
 #' Run an R outer optimizer, ending it at a stop request
 #'
-#' A `fast` fit whose first outer gradient is not analytic is restarted with
-#' `bobyqa` from the same start (see `.foceiFastGuard()`).
 #' @param opt the optimizer, called with `...`
 #' @param ... passed to `opt`
-#' @return `opt`'s result, or `NULL` when a stop request ended it
+#' @return `opt`'s result, or `NULL` when a stop request (or a declined first
+#'   gradient, see `foceiControl(outerOptFallback=)`) ended it
 #' @noRd
 .foceiOuterOpt <- function(opt, ...) {
-  .a <- list(...)
-  .guard <- .foceiFastGuard(.a$control, .a$gr)
-  .try <- function(opt, args) {
-    tryCatch(do.call(opt, args), error = function(e) {
-      if (!is.null(.guard) && .guard$declined()) {
-        return(NULL)
-      }
-      if (.nmStopFileRequested()) {
-        return(NULL)
-      }
-      stop(e)
-    })
-  }
-  if (is.null(.guard)) {
-    return(.try(opt, .a))
-  }
-  .g <- .a$gr
-  .a$gr <- .guard$gr
-  .ret <- .try(opt, .a)
-  if (!.guard$declined()) {
-    return(.ret)
-  }
-  .minfo(
-    "the analytic outer gradient does not apply to this model -- using the fast = FALSE outer optimizer (bobyqa)"
-  )
-  .a$gr <- .g
-  .try(.bobyqa, .a)
+  tryCatch(opt(...), error = function(e) {
+    if (.foceiOuterDeclined() || .nmStopFileRequested()) {
+      return(NULL)
+    }
+    stop(e)
+  })
 }
 
 #' Run an nlm-family optimizer, ending it at a stop request
