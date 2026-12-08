@@ -61,9 +61,11 @@
 #' @param nmc Number of Markov Chains (default 3).  \code{"auto"} uses 3
 #'     chains for 25 subjects or fewer (or when residual parameters are
 #'     sampled through temporary etas), 1 for 50 subjects or more whose
-#'     median number of observations is 6 or more, and 2 otherwise.  More
-#'     chains make the MC integration more accurate at the cost of more
-#'     computation.  In Monolix this is equivalent to \code{L}.
+#'     median number of observations is 6 or more, and 2 otherwise.
+#'     \code{"monolix"} uses Monolix's automatic rule, \code{ceiling(50 / N)}
+#'     chains for \code{N} subjects.  More chains make the MC integration
+#'     more accurate at the cost of more computation.  In Monolix this is
+#'     equivalent to \code{L}.
 #'
 #' @param nu This is a vector of 3 integers. They represent the
 #'     numbers of transitions of the three different kernels used in
@@ -680,7 +682,7 @@ saemControl <- function(
   checkmate::assertNumber(plateauMinFrac, lower = 0, upper = 1)
   checkmate::assertString(stopFile, min.chars = 1, null.ok = TRUE)
   checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
-  if (!identical(nmc, "auto")) {
+  if (!(identical(nmc, "auto") || identical(nmc, "monolix"))) {
     checkmate::assertIntegerish(nmc, any.missing = FALSE, len = 1, lower = 1)
   }
   checkmate::assertIntegerish(nu, any.missing = FALSE, len = 3, lower = 1)
@@ -1042,19 +1044,22 @@ rxUiDeparse.saemControl <- function(object, var) {
 
 #' Number of SAEM chains for a data set
 #'
-#' @param nmc `saemControl(nmc=)`: a count, or `"auto"`
+#' @param nmc `saemControl(nmc=)`: a count, `"auto"` or `"monolix"`
 #' @param nObs observations of each subject
 #' @param residMcmc `TRUE` when the chains also sample residual parameters
 #'   (saem's temporary etas)
 #' @return integer number of chains; `"auto"` gives 3 for 25 subjects or fewer
 #'   or with `residMcmc`, 1 for 50 or more subjects with a median of 6
-#'   observations or more, else 2
+#'   observations or more, else 2; `"monolix"` gives `ceiling(50 / N)`
 #' @noRd
 .saemNmc <- function(nmc, nObs, residMcmc = FALSE) {
+  .n <- length(nObs)
+  if (identical(nmc, "monolix")) {
+    return(as.integer(ceiling(50 / .n)))
+  }
   if (!identical(nmc, "auto")) {
     return(as.integer(nmc))
   }
-  .n <- length(nObs)
   if (.n <= 25L || residMcmc) {
     return(3L)
   }

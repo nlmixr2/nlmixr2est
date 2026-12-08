@@ -55,8 +55,9 @@
 
 - `saemControl(nmc = "auto")` picks the number of chains from the data: 3
   for 25 subjects or fewer, 1 for 50 subjects or more with a median of 6 or
-  more observations, and 2 otherwise.  The default stays `nmc = 3` until a
-  larger benchmark settles the rule.  `fit$saemNmc` reports the number of
+  more observations, and 2 otherwise.  `nmc = "monolix"` uses Monolix's
+  automatic rule, `ceiling(50 / N)` chains for `N` subjects.  The default
+  stays `nmc = 3` until a larger benchmark settles the rule.  `fit$saemNmc` reports the number of
   chains the fit ran (#1607).
 - With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles,
   nlmixr2/rxode2#1926), the FOCEi and nlm-family fit setups compile their
