@@ -1,8 +1,8 @@
 # Rewrites of a parameter line into a mu-referenced exp(), as in
 # `exp(tcl + eta.cl) * (WT/70)^b` -> `exp(tcl + eta.cl + b*log(WT/70))` (mu6)
-# and `tv * exp(eta.v)` -> `exp(log(tv) + eta.v)` (mu7, #1724).  The line's factors are flattened (`*`, `/`, parentheses), its exp()
-# factors merged, and each rule moves the factors it recognizes into the
-# exponent.  A rewrite is kept only when rxode2 then classifies the theta as
+# and `tv * exp(eta.v)` -> `exp(log(tv) + eta.v)` (mu7, #1724).  The line's
+# factors are flattened (`*`, `/`, parentheses), its exp() factors merged, and
+# each rule moves the factors it recognizes into the exponent.  A rewrite is kept only when rxode2 then classifies the theta as
 # mu-referenced; the user's lines are put back after the fit.
 
 #' Label of a mu-reference type, as the mu2/mu3/mu4 notes write it
