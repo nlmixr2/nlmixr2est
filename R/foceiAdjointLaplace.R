@@ -141,7 +141,9 @@ NULL
   }
   .dosVars <- .foceiAnalyticDoseVars(.s)
   .pastLines <- .s$..pastLines
-  if (is.null(.pastLines)) .pastLines <- character(0)
+  if (is.null(.pastLines)) {
+    .pastLines <- character(0)
+  }
   .why <- .foceiLapAdjDeclines("text", list(lines = character(0), doseVars = .dosVars, pastLines = .pastLines))
   if (!is.null(.why)) {
     return(.foceiAnalyticNote(.why))
@@ -175,12 +177,18 @@ NULL
     }
   }
   .rename <- function(.t) {
-    for (.i in seq_along(.from)) .t <- gsub(.from[.i], .to[.i], .t, fixed = TRUE)
+    for (.i in seq_along(.from)) {
+      .t <- gsub(.from[.i], .to[.i], .t, fixed = TRUE)
+    }
     .t
   }
   .sym1 <- function(.x, ...) {
     .ps <- c(...)
-    .o <- if (length(.ps) == 1L) .ren1(.x, .ps) else paste0("rx__sens_", .x, "_BY_", paste(.ps, collapse = "_BY_"), "__")
+    .o <- if (length(.ps) == 1L) {
+      .ren1(.x, .ps)
+    } else {
+      paste0("rx__sens_", .x, "_BY_", paste(.ps, collapse = "_BY_"), "__")
+    }
     if (.o %in% .s$..sensZero) {
       symengine::S(0)
     } else {
@@ -189,14 +197,20 @@ NULL
   }
   .g1 <- function(.ex, .p) {
     .e <- .Dn(.ex, .p)
-    for (.j in .st) .e <- .e + .Dn(.ex, .j) * .sym1(.j, .p)
+    for (.j in .st) {
+      .e <- .e + .Dn(.ex, .j) * .sym1(.j, .p)
+    }
     .e
   }
   .g2 <- function(.ex, .p, .r) {
     .gq <- .g1(.ex, .r)
     .e <- .Dn(.gq, .p)
-    for (.k in .st) .e <- .e + .Dn(.gq, .k) * .sym1(.k, .p)
-    for (.j in .st) .e <- .e + .Dn(.ex, .j) * .sym1(.j, .p, .r)
+    for (.k in .st) {
+      .e <- .e + .Dn(.gq, .k) * .sym1(.k, .p)
+    }
+    for (.j in .st) {
+      .e <- .e + .Dn(.ex, .j) * .sym1(.j, .p, .r)
+    }
     .e
   }
   .pred <- symengine::S(get("rx_pred_", envir = .s, inherits = FALSE))
@@ -211,11 +225,19 @@ NULL
   .icL <- character(0)
   for (.x in .st) {
     .ic <- tryCatch(get(paste0("rx_", .x, "_ini_0__"), .s), error = function(e) NULL)
-    if (is.null(.ic)) next
-    if (!(.x %in% .icDone)) .icL <- c(.icL, paste0(.x, "(0)=", .toRx(.ic)))
-    for (.p in .eta) .icL <- c(.icL, .emitIc(.ren1(.x, .p), .Dn(.ic, .p)))
+    if (is.null(.ic)) {
+      next
+    }
+    if (!(.x %in% .icDone)) {
+      .icL <- c(.icL, paste0(.x, "(0)=", .toRx(.ic)))
+    }
     for (.p in .eta) {
-      for (.r in .eta) .icL <- c(.icL, .emitIc(.ren2(.x, .p, .r), .Dn(.Dn(.ic, .p), .r)))
+      .icL <- c(.icL, .emitIc(.ren1(.x, .p), .Dn(.ic, .p)))
+    }
+    for (.p in .eta) {
+      for (.r in .eta) {
+        .icL <- c(.icL, .emitIc(.ren2(.x, .p, .r), .Dn(.Dn(.ic, .p), .r)))
+      }
     }
   }
   .baseOde <- vapply(
