@@ -2193,15 +2193,21 @@ static inline void foceiEtaPriorWApply() {
   op_focei.omegaInv = op_focei.omegaInv % (op_focei.etaPriorW * op_focei.etaPriorW.t());
 }
 
+// Read etaPriorWeight, recycling a scalar to every eta; false when absent.
+static bool foceiEtaPriorWRead(List &foceiO, arma::vec &w) {
+  if (op_focei.neta == 0 || !foceiO.containsElementNamed("etaPriorWeight") ||
+      Rf_isNull(foceiO["etaPriorWeight"])) return false;
+  w = as<arma::vec>(foceiO["etaPriorWeight"]);
+  if (w.n_elem == 1 && op_focei.neta > 1) w = arma::vec(op_focei.neta, arma::fill::value(w[0]));
+  return true;
+}
+
 // foceiControl(etaPriorWeight=): NULL or all ones leaves the prior untouched.
 static void foceiEtaPriorWSetup(List &foceiO) {
   op_focei.etaPriorWOn = false;
   op_focei.etaPriorW.reset();
-  if (op_focei.neta == 0 || !foceiO.containsElementNamed("etaPriorWeight") ||
-      Rf_isNull(foceiO["etaPriorWeight"])) return;
-  arma::vec w = as<arma::vec>(foceiO["etaPriorWeight"]);
-  if (w.n_elem == 1 && op_focei.neta > 1) w = arma::vec(op_focei.neta, arma::fill::value(w[0]));
-  if (arma::all(w == 1.0)) return;
+  arma::vec w;
+  if (!foceiEtaPriorWRead(foceiO, w) || arma::all(w == 1.0)) return;
   if (w.n_elem != op_focei.neta) {
     Rcpp::stop("'etaPriorWeight' needs %d values (one per eta), not %d",
                (int)op_focei.neta, (int)w.n_elem);
