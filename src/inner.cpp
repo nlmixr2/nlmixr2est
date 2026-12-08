@@ -8716,6 +8716,9 @@ struct FoceiGradPooledSetup : OuterCols {
   // mu-referenced families profile structural thetas out of the outer problem.  Built in
   // .foceiGradPooledSetup(); see the note there.
   std::vector<int> gMap;
+  // (src, dst) kernel-slot pairs: a mu-ref theta's explicit residual-variance term rides in
+  // a sigma slot (src) and is added to the theta's row (dst)
+  std::vector<int> gFold;
 
   // Sibling augmented model: the order-2 gradient model is `*this`, the order-1 AGQ node
   // model is colsNode.  (ll() differences through `innerHess2`, whose rx__d2pred_ block is
@@ -8835,6 +8838,7 @@ static void loadGradPooledSetupList(List st) {
   if (st.containsElementNamed("canVanish"))  G.canVanish = as<bool>(st["canVanish"]);
   if (st.containsElementNamed("thPos"))      G.thPos = _ivFrom(st["thPos"]);
   if (st.containsElementNamed("gMap"))       G.gMap  = _ivFrom(st["gMap"]);
+  if (st.containsElementNamed("gFold"))      G.gFold = _ivFrom(st["gFold"]);
   if (st.containsElementNamed("colsNode") && !Rf_isNull(st["colsNode"])) {
     colsFromList(as<List>(st["colsNode"]), G.colsNode);
     G.hasNode = true;
@@ -22031,6 +22035,10 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                             ebesKer.row(i).t(), Oi, dOiEst, tr28,
                             neta, nth, nsg, nom, dirThV, sigColV, gi, etaPi, gradInnerScore);
       }
+      for (size_t q = 0; q + 1 < G.gFold.size(); q += 2) {
+        gi[G.gFold[q + 1]] += gi[G.gFold[q]];
+        etaPi.col(G.gFold[q + 1]) += etaPi.col(G.gFold[q]);
+      }
       gmat.col(i) = gi; etaPOut.slice(i) = etaPi;
     } catch (...) {
       gmat.col(i).fill(arma::datum::nan); etaPOut.slice(i).fill(arma::datum::nan);
@@ -30201,7 +30209,7 @@ static void foceiHessianAssemble(void *ptr) {
 static bool foceiHessianSensitivitySupport(int n) {
   const auto &g = _gradPooled;
   return op_foceiUseAnalyticGrad && g.ok && !g.isLL && g.neta > 0 &&
-    g.neta == op_focei.neta && (int)g.gMap.size() == n && !g.nLam &&
+    g.neta == op_focei.neta && (int)g.gMap.size() == n && !g.nLam && g.gFold.empty() &&
     g.hasR && !g.f2.empty() && !g.rvar2.empty();
 }
 
