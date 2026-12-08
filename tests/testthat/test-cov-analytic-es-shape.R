@@ -50,14 +50,11 @@ nmTest({
     )))
     expect_false(is.null(.seen$before))
     expect_false(is.null(.seen$after))
-    # compare the dims and the function pointers; bytes 37 to 40 are struct padding
-    .keep <- c(1:36, 41:length(.seen$before))
-    expect_identical(.seen$after[.keep], .seen$before[.keep])
+    expect_identical(.seen$after, .seen$before)
   })
 
-  # The standalone foceiCovAnalytic() (and every other solve of an augmented model that goes
-  # through rxSolve) must leave the shape it found, too.
-  test_that("a standalone foceiCovAnalytic() leaves the event-sensitivity shape as it found it", {
+  # The rxSolve route of an augmented solve (pool declined) must leave the shape it found.
+  test_that("the rxSolve route of foceiCovAnalytic() leaves the event-sensitivity shape as it found it", {
     skip_on_cran()
     .mod <- function() {
       ini({
@@ -89,20 +86,23 @@ nmTest({
       foceiControl(covMethod = "r,s", print = 0L, fast = TRUE, maxOuterIterations = 0L, calcTables = FALSE),
       table = tableControl(cwres = FALSE, npde = FALSE)
     )))
-    # a solve of the fit's own model installs its event-sensitivity shape
-    .p <- c(.fit$fixef, setNames(rep(0, nrow(.fit$omega)), rownames(.fit$omega)))
-    suppressWarnings(rxode2::rxSolve(
-      .fit$ui,
-      .p,
-      nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID == 1, ],
-      omega = NULL,
-      sigma = NULL,
-      returnType = "data.frame"
-    ))
+    .dims <- get(".rxGetEventSensDims", envir = asNamespace("rxode2"))
+    # start from the fit's own (active) shape, as the fit-wide load leaves it
+    expect_true(rxode2::rxEventSensLoadModel(.fit$foceiModel$inner))
+    expect_equal(.dims()[["active"]], 1L)
     .before <- .foceiEsShapeSave()
+    .n <- 0L
+    .rxs <- .foceiAnalyticRxSolve
+    local_mocked_bindings(
+      # decline the pool so the augmented model goes through rxSolve()
+      vaeOuterSolve_ = function(...) NULL,
+      .foceiAnalyticRxSolve = function(...) {
+        .n <<- .n + 1L
+        .rxs(...)
+      }
+    )
     suppressMessages(suppressWarnings(foceiCovAnalytic(.fit)))
-    .after <- .foceiEsShapeSave()
-    .keep <- c(1:36, 41:length(.before))
-    expect_identical(.after[.keep], .before[.keep])
+    expect_gt(.n, 0L)
+    expect_identical(.foceiEsShapeSave(), .before)
   })
 })

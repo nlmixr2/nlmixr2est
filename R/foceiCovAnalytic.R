@@ -4260,8 +4260,15 @@
 }
 
 .foceiEsShapeRestore <- function(buf) {
+  # .rxEventSensShapeRestore() returns NULL on success and errors on a foreign buffer
   .ok <- !is.null(buf) &&
-    isTRUE(tryCatch(get(".rxEventSensShapeRestore", envir = asNamespace("rxode2"))(buf), error = function(e) FALSE))
+    tryCatch(
+      {
+        get(".rxEventSensShapeRestore", envir = asNamespace("rxode2"))(buf)
+        TRUE
+      },
+      error = function(e) FALSE
+    )
   if (!.ok) {
     tryCatch(rxode2::rxEventSensDeactivate(), error = function(e) NULL)
   }
