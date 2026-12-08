@@ -44,6 +44,24 @@ extern "C" {
   typedef int (*nmDfSolveRefused_t)(rx_solve *rx);
   extern nmDfSolveRefused_t nmDfSolveRefused;
 
+  // rxode2's discrete adjoint (slots 123, 128, 129, 134, 135): the seeded reverse sweep over a solve's recorded
+  // steps with pair quadratures, as the sweep Hessian uses it (R/foceiHessianSweep.R)
+  typedef void (*nmAdjLayoutSwap_t)(rx_solving_options *op, int *lay);
+  extern nmAdjLayoutSwap_t nmAdjLayoutSwap;
+  typedef void (*nmAdjJacSet_t)(t_dydt fn, int nComp, int nz, const int *row, const int *col);
+  extern nmAdjJacSet_t nmAdjJacSet;
+  typedef void (*nmAdjJac2Set_t)(const int *val, int nH, const int *h2, int nb, int nh, int nOut, int dep);
+  extern nmAdjJac2Set_t nmAdjJac2Set;
+  typedef int (*nmAdjSeedKFn_t)(int cSub, int pass, int nPrev, const double *grad, const double *pair,
+                                const double *pairOut, int nObs, const double *tObs, const double *zObs,
+                                int neq, int nBase, int np, double *cover, double *outSeed,
+                                int *pairSet, void *ctx);
+  typedef void (*nmAdjSeedKSet_t)(nmAdjSeedKFn_t fn, void *ctx, int kMax);
+  extern nmAdjSeedKSet_t nmAdjSeedKSet;
+  typedef void (*nmAdjPairSet_t)(const int *tan, const int *par, const int *kind, int nDir, int nBase,
+                                 int nRec, int nh, int nOut, int hess);
+  extern nmAdjPairSet_t nmAdjPairSet;
+
 // rxode2.h's RXDF_* codes, for an rxode2 whose headers predate them (the
 // slots above are then NULL and never called)
 #ifndef RXDF_OUT_N

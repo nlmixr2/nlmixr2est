@@ -276,6 +276,11 @@ extern "C" {
   nmDfKeepCols_t nmDfKeepCols = NULL;
   nmDfLevels_t nmDfLevels = NULL;
   nmDfSolveRefused_t nmDfSolveRefused = NULL;
+  nmAdjLayoutSwap_t nmAdjLayoutSwap = NULL;
+  nmAdjJacSet_t nmAdjJacSet = NULL;
+  nmAdjJac2Set_t nmAdjJac2Set = NULL;
+  nmAdjPairSet_t nmAdjPairSet = NULL;
+  nmAdjSeedKSet_t nmAdjSeedKSet = NULL;
   nmHandleTlast_t nmHandleTlast = NULL;
   rx_solve *nmRxGlobal = NULL;
 
@@ -303,6 +308,12 @@ extern "C" {
     {"dfLevels", 112, "rxode2getDfLevels", (DL_FUNC *) &nmDfLevels},
     // remove with test-dependency-workarounds.R's slot-113 block
     {"dfSolveRefused", 113, "rxode2rxDfSolveRefused", (DL_FUNC *) &nmDfSolveRefused},
+    // remove with test-dependency-workarounds.R's slot-123 block
+    {"adjLayoutSwap", 123, "rxode2AdjLayoutSwap", (DL_FUNC *) &nmAdjLayoutSwap},
+    {"adjSeedKSet", 128, "rxode2AdjSeedKSet", (DL_FUNC *) &nmAdjSeedKSet},
+    {"adjPairSet", 129, "rxode2AdjPairSet", (DL_FUNC *) &nmAdjPairSet},
+    {"adjJacSet", 134, "rxode2AdjJacSet", (DL_FUNC *) &nmAdjJacSet},
+    {"adjJac2Set", 135, "rxode2AdjJac2Set", (DL_FUNC *) &nmAdjJac2Set},
   };
   static const int rxode2OptionalN =
     (int)(sizeof(rxode2OptionalSlots) / sizeof(rxode2OptionalSlots[0]));
@@ -8865,6 +8876,14 @@ struct FoceiGradPooledSetup : OuterCols {
   // (slot, cs column) pairs: a covariate coefficient's row is its eta's times the subject's scale
   std::vector<int> gScale;
 
+  // the sweep Hessian (options(nlmixr2est.outerHessianSweep = TRUE)): the companion of the model's z part (its
+  // Jacobian entries and second-derivative block), the tangent map (direction-major over the z states) and
+  // the sweep direction of every prediction direction
+  t_dydt hsFn = nullptr;
+  int hsN = 0, hsNz = 0, hsNeq = 0;
+  bool hsMinimal = false;   // the outer model is the minimal second-order one
+  std::vector<int> hsRow, hsCol, hsVal, hsH2, hsDim, hsTan, hsDirSrc;
+
   // Sibling augmented model: the order-2 gradient model is `*this`, the order-1 AGQ node
   // model is colsNode.  (ll() differences through `innerHess2`, whose rx__d2pred_ block is
   // read positionally off op_focei.predHess2Offset, so it needs no column map.)
@@ -8989,6 +9008,23 @@ static void loadGradPooledSetupList(List st) {
   if (st.containsElementNamed("colsNode") && !Rf_isNull(st["colsNode"])) {
     colsFromList(as<List>(st["colsNode"]), G.colsNode);
     G.hasNode = true;
+  }
+  if (st.containsElementNamed("hsMinimal")) G.hsMinimal = as<bool>(st["hsMinimal"]);
+  if (st.containsElementNamed("hsTrans") && nmAdjJac2Set != NULL && nmAdjJacSet != NULL && nmAdjPairSet != NULL &&
+      nmAdjSeedKSet != NULL && nmAdjLayoutSwap != NULL) {
+    CharacterVector tr = as<CharacterVector>(st["hsTrans"]);
+    if (tr.size() >= 20) {
+      const char *lib = CHAR(STRING_ELT(tr, 0));
+      t_dydt fn = (t_dydt) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 3)));
+      typedef void (*t_af)(void);
+      t_af af = (t_af) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 19)));
+      if (fn != nullptr && af != nullptr) { af(); G.hsFn = fn; }
+    }
+    G.hsN = as<int>(st["hsN"]); G.hsNz = as<int>(st["hsNz"]); G.hsNeq = as<int>(st["hsNeq"]);
+    G.hsRow = _ivFrom(st["hsRow"]); G.hsCol = _ivFrom(st["hsCol"]); G.hsVal = _ivFrom(st["hsVal"]);
+    G.hsH2 = _ivFrom(st["hsH2"]); G.hsDim = _ivFrom(st["hsDim"]); G.hsTan = _ivFrom(st["hsTan"]);
+    G.hsDirSrc = _ivFrom(st["hsDirSrc"]);
+    if (G.hsDim.size() != 4 || G.hsDim[3] != 0) G.hsFn = nullptr;   // a dosing modifier reads a direction: main's route
   }
   // The (f,R) kernels contract a variance model; an ll() endpoint has none, because its
   // rx_pred_ IS the per-observation log density.  So hasR is required for every shape
@@ -20206,6 +20242,145 @@ struct OuterSolveThreadId {
   }
 };
 
+// Read a solved subject's observation rows into E (sized by outerAllocE) and judge the
+// values read; `extra`, when given, also sees each observation's lhs row.  Shared by
+// outerSolveFill and the adjoint seed callback.
+static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
+                       int _rxId, rxSolveF *fns, const OuterCols &C, int neta, int nobs, double *lhs,
+                       VaeOuterE &E, const std::function<void(int, const double *)> *extra = NULL) {
+  const int nd = C.nd, predf = C.predf, rvarf = C.rvarf, nsig = C.nsig;
+  const bool hasR = C.hasR, hasT = C.hasT;
+  // pooled table -> THIS model's CMT basis (no-op when it is itself the pool)
+  OdeSwapCmtScope _cmtScope(slot, op, ind);
+  iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
+  int ko = 0;
+  LhsWalk lhsWalk;
+  for (int q = 0; q < getIndNallTimes(ind) && ko < nobs; ++q) {
+    setIndIdx(ind, q);
+    int kk = getIndIx(ind, q);
+    double curT = getTime(kk, ind);
+    lhsWalkRecord(ind, q, lhsWalk);
+    odeLhs(*fns, _rxId, curT, getOpIndSolve(op, ind, q), lhs);
+    if (getIndEvid(ind, kk) != 0) continue;   // dose rows: solve advanced, no output
+    if (ko == 0) {
+      E.cs.set_size(C.cs.size());
+      for (size_t c = 0; c < C.cs.size(); ++c) E.cs[c] = lhs[C.cs[c]];
+    }
+    E.f[ko] = lhs[predf];
+    for (int d = 0; d < C.f1.size(); ++d) E.a(ko, C.fDirIdx[d]) = lhs[C.f1[d]];
+    for (int r = 0; r < C.f2.size(); ++r) {
+      double v = lhs[C.f2[r]];
+      E.A(ko, C.iiF[r], C.jjF[r]) = v; E.A(ko, C.jjF[r], C.iiF[r]) = v;
+    }
+    for (size_t r = 0; r < C.f3.size(); ++r) {
+      // symmetric in all three indices: fill every permutation whose first two are etas
+      const double v = lhs[C.f3[r]];
+      const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
+      static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
+      for (int q = 0; q < 6; ++q) {
+        const int a = t[pm[q][0]], b = t[pm[q][1]], c = t[pm[q][2]];
+        if (a < neta && b < neta && c < nd)
+          E.A3(ko, a + neta * (b + neta * c)) = v;
+      }
+    }
+    if (hasR) {
+      E.R[ko] = lhs[rvarf];
+      for (int d = 0; d < C.rvar1.size(); ++d) E.aR(ko, d) = lhs[C.rvar1[d]];
+      for (int r = 0; r < C.rvar2.size(); ++r) {
+        double v = lhs[C.rvar2[r]];
+        E.AR(ko, C.ii[r], C.jj[r]) = v; E.AR(ko, C.jj[r], C.ii[r]) = v;
+      }
+      for (int s = 0; s < nsig; ++s) {
+        E.Rsig(ko, s) = lhs[C.rsig[s]];
+        const std::vector<int> &r1 = C.rsig1[(size_t)s];
+        for (int d = 0; d < r1.size(); ++d) E.RsigDir(ko, d, s) = lhs[r1[d]];
+      }
+      for (int r = 0; r < C.rsig2.size(); ++r) {
+        double v = lhs[C.rsig2[r]];
+        E.Rsig2(ko, C.sigA[r], C.sigB[r]) = v; E.Rsig2(ko, C.sigB[r], C.sigA[r]) = v;
+      }
+      // Mirror likInner0's floor: a floored (or zero -> 1) R is constant in every
+      // direction, so its derivatives must be zero too (#1132).
+      if (E.R[ko] < foceiRFloor) {
+        E.R[ko] = (E.R[ko] <= 0.0) ? 1.0 : foceiRFloor;
+        E.aR.row(ko).zeros();
+        for (arma::uword i = 0; i < E.AR.n_cols; ++i)
+          for (arma::uword j = 0; j < E.AR.n_slices; ++j) E.AR(ko, i, j) = 0.0;
+        if (nsig > 0) {
+          E.Rsig.row(ko).zeros();
+          for (arma::uword i = 0; i < E.RsigDir.n_cols; ++i)
+            for (arma::uword j = 0; j < E.RsigDir.n_slices; ++j) E.RsigDir(ko, i, j) = 0.0;
+          for (arma::uword i = 0; i < E.Rsig2.n_cols; ++i)
+            for (arma::uword j = 0; j < E.Rsig2.n_slices; ++j) E.Rsig2(ko, i, j) = 0.0;
+        }
+      }
+    }
+    if (hasT) for (int c = 0; c < 4; ++c) E.trans(ko, c) = lhs[C.tr[c]];
+    if (extra) (*extra)(ko, lhs);
+    ko++;
+  }
+  // `ko == nobs` on its own can never be false: nobs counts the evid==0 rows over
+  // getIndNallTimes(ind) and this loop walks the same range with the same predicate.
+  // So the only flag left was ISNA(solve[0]) -- and ISNA is R's NA specifically, not a
+  // general NaN.  A solve that gave up and left NaN/Inf therefore came back "ok", its
+  // NaNs flowed through the kernel, and the failure surfaced only at gradPooledCore's
+  // closing gOut.is_finite() -- as a whole-gradient decline, never as a flag.  Judge
+  // the values that were actually read.  Unfilled corners of A/AR/Rsig2 are zeros, so
+  // a non-finite here always came from calc_lhs.
+  //
+  // Gated on `ko == nobs` rather than &&-ed with it: E.f and E.R are set_size (NOT
+  // zeroed), so short of that invariant the is_finite() scan below reads uninitialized
+  // memory.  The result would still be correct -- ok is false either way -- but the read
+  // itself is undefined, and it is exactly what a sanitizer build is for.
+  bool fin = (ko == nobs);
+  if (fin) {
+    fin = E.f.is_finite() && E.a.is_finite() && E.A.is_finite();
+    if (fin && hasR) {
+      fin = E.R.is_finite() && E.aR.is_finite() && E.AR.is_finite();
+      if (fin && nsig > 0)
+        fin = E.Rsig.is_finite() && E.RsigDir.is_finite() && E.Rsig2.is_finite();
+    }
+    if (fin && hasT) fin = E.trans.is_finite();
+  }
+  if (fin && hasT) {
+    // A log/boxCox transform floors a non-positive UNtransformed prediction at
+    // _eps (rxode2's TBS lowering: rxode2_model_shared.h::_safe_log_ /
+    // rxode2.h::_powerD case 0/3), so a clamped row's E.f is finite but the
+    // objective is LOCALLY CONSTANT there while this augmented model keeps
+    // differentiating the unclamped expression -- the analytic gradient is then
+    // not the gradient of the objective being minimized (nlmixr2/nlmixr2est#867).
+    // Detect it by round-tripping the inverse transform: a floored value lands
+    // back at <= _eps.  Treat the whole subject as unsolved so it takes the same
+    // per-subject finite-difference fallback a failed augmented solve already
+    // uses -- that differences the ACTUAL (clamped) objective, so it stays
+    // consistent with it at exactly the rows where the analytic assembly cannot.
+    for (int ko = 0; ko < nobs && fin; ++ko) {
+      int _tYj0 = (int)E.trans(ko, 0), _tDist = 0, _tTrans = 0;
+      _splitYj(&_tYj0, &_tDist, &_tTrans);
+      if (_tTrans != 0 && _tTrans != 3) continue;   // not boxCox(0) or log/lnorm(3)
+      double _rawF = _powerDi(E.f[ko], E.trans(ko, 1), (int)E.trans(ko, 0),
+                              E.trans(ko, 2), E.trans(ko, 3));
+      if (!R_finite(_rawF) || _rawF <= _eps) fin = false;
+    }
+  }
+  return fin;
+}
+
+// Size E's buffers for nobs observations of the model described by C.
+static void outerAllocE(VaeOuterE &E, const OuterCols &C, int nobs, int neta) {
+  const int nd = C.nd;
+  E.f.set_size(nobs); E.a.zeros(nobs, nd); E.A.zeros(nobs, nd, nd);
+  if (!C.f3.empty()) E.A3.zeros(nobs, (arma::uword)neta * neta * nd);
+  if (C.hasR) {
+    E.R.set_size(nobs); E.aR.zeros(nobs, nd); E.AR.zeros(nobs, nd, nd);
+    if (C.nsig > 0) {
+      E.Rsig.zeros(nobs, C.nsig); E.RsigDir.zeros(nobs, nd, C.nsig);
+      E.Rsig2.zeros(nobs, C.nsig, C.nsig);
+    }
+  }
+  if (C.hasT) E.trans.zeros(nobs, 4);
+}
+
 // Unpack the augmented model's lhs column map and solve every subject in the shared
 // pool, filling Es.  Split out of vaeOuterSolve_ so the gradient assembly can consume
 // these structures in C++ without a round trip through R (Phase 8E) -- the ndir^2
@@ -20223,7 +20398,8 @@ static void outerSolveFill(int slot, rxSolveF *fns,
                            const std::vector<double> &thVals, const arma::mat &ebes,
                            const OuterCols &C,
                            int cores, rx_solving_options *op, int nsub, int neta,
-                           std::vector<VaeOuterE> &Es, int subject = -1) {
+                           std::vector<VaeOuterE> &Es, int subject = -1,
+                           const std::vector<char> *pre = nullptr) {
   // The column map comes from the per-fit POD, so no SEXP is touched here -- that is
   // what lets the outer gradient run without any R interaction per iteration.
   const int nd = C.nd, predf = C.predf, rvarf = C.rvarf, nsig = C.nsig;
@@ -20319,16 +20495,9 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // dim() of a solved one -- an empty cube there is a 0-dim array, not an
     // (nobs, nd, nd) of zeros.  Skipping the allocation only becomes safe once no R
     // caller reads these (8F.6); the AGQ node solve is the one that would benefit.
-    E.f.set_size(nobs); E.a.zeros(nobs, nd); E.A.zeros(nobs, nd, nd);
-    if (!C.f3.empty()) E.A3.zeros(nobs, (arma::uword)neta * neta * nd);
-    if (hasR) {
-      E.R.set_size(nobs); E.aR.zeros(nobs, nd); E.AR.zeros(nobs, nd, nd);
-      if (nsig > 0) {
-        E.Rsig.zeros(nobs, nsig); E.RsigDir.zeros(nobs, nd, nsig);
-        E.Rsig2.zeros(nobs, nsig, nsig);
-      }
-    }
-    if (hasT) E.trans.zeros(nobs, 4);
+    // the adjoint seed callback already read this subject's solve back
+    const bool prefilled = pre != nullptr && (*pre)[(size_t)id];
+    if (!prefilled) outerAllocE(E, C, nobs, neta);
     // OUR lhs buffer, this model's width -- never rxode2's inner-sized slice
     double *lhs = neqGuard.lhs();   // private buffer, this model's width
     // Read the solve table back into E and judge what was read.  A lambda because the
@@ -20336,121 +20505,9 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // unchanged from when it was straight-line code, and the FIRST call below sits exactly
     // where that code did.
     auto fillFromSolve = [&]() -> bool {
-    // pooled table -> THIS model's CMT basis (no-op when it is itself the pool)
-    OdeSwapCmtScope _cmtScope(slot, op, ind);
-    iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
-    int ko = 0;
-    LhsWalk lhsWalk;
-    for (int q = 0; q < getIndNallTimes(ind) && ko < nobs; ++q) {
-      setIndIdx(ind, q);
-      int kk = getIndIx(ind, q);
-      double curT = getTime(kk, ind);
-      lhsWalkRecord(ind, q, lhsWalk);
-      odeLhs(*fns, _rxId, curT, getOpIndSolve(op, ind, q), lhs);
-      if (getIndEvid(ind, kk) != 0) continue;   // dose rows: solve advanced, no output
-      if (ko == 0) {
-        E.cs.set_size(C.cs.size());
-        for (size_t c = 0; c < C.cs.size(); ++c) E.cs[c] = lhs[C.cs[c]];
-      }
-      E.f[ko] = lhs[predf];
-      for (int d = 0; d < C.f1.size(); ++d) E.a(ko, C.fDirIdx[d]) = lhs[C.f1[d]];
-      for (int r = 0; r < C.f2.size(); ++r) {
-        double v = lhs[C.f2[r]];
-        E.A(ko, C.iiF[r], C.jjF[r]) = v; E.A(ko, C.jjF[r], C.iiF[r]) = v;
-      }
-      for (size_t r = 0; r < C.f3.size(); ++r) {
-        // symmetric in all three indices: fill every permutation whose first two are etas
-        const double v = lhs[C.f3[r]];
-        const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
-        static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
-        for (int q = 0; q < 6; ++q) {
-          const int a = t[pm[q][0]], b = t[pm[q][1]], c = t[pm[q][2]];
-          if (a < neta && b < neta && c < nd)
-            E.A3(ko, a + neta * (b + neta * c)) = v;
-        }
-      }
-      if (hasR) {
-        E.R[ko] = lhs[rvarf];
-        for (int d = 0; d < C.rvar1.size(); ++d) E.aR(ko, d) = lhs[C.rvar1[d]];
-        for (int r = 0; r < C.rvar2.size(); ++r) {
-          double v = lhs[C.rvar2[r]];
-          E.AR(ko, C.ii[r], C.jj[r]) = v; E.AR(ko, C.jj[r], C.ii[r]) = v;
-        }
-        for (int s = 0; s < nsig; ++s) {
-          E.Rsig(ko, s) = lhs[C.rsig[s]];
-          const std::vector<int> &r1 = C.rsig1[(size_t)s];
-          for (int d = 0; d < r1.size(); ++d) E.RsigDir(ko, d, s) = lhs[r1[d]];
-        }
-        for (int r = 0; r < C.rsig2.size(); ++r) {
-          double v = lhs[C.rsig2[r]];
-          E.Rsig2(ko, C.sigA[r], C.sigB[r]) = v; E.Rsig2(ko, C.sigB[r], C.sigA[r]) = v;
-        }
-        // Mirror likInner0's floor: a floored (or zero -> 1) R is constant in every
-        // direction, so its derivatives must be zero too (#1132).
-        if (E.R[ko] < foceiRFloor) {
-          E.R[ko] = (E.R[ko] <= 0.0) ? 1.0 : foceiRFloor;
-          E.aR.row(ko).zeros();
-          for (arma::uword i = 0; i < E.AR.n_cols; ++i)
-            for (arma::uword j = 0; j < E.AR.n_slices; ++j) E.AR(ko, i, j) = 0.0;
-          if (nsig > 0) {
-            E.Rsig.row(ko).zeros();
-            for (arma::uword i = 0; i < E.RsigDir.n_cols; ++i)
-              for (arma::uword j = 0; j < E.RsigDir.n_slices; ++j) E.RsigDir(ko, i, j) = 0.0;
-            for (arma::uword i = 0; i < E.Rsig2.n_cols; ++i)
-              for (arma::uword j = 0; j < E.Rsig2.n_slices; ++j) E.Rsig2(ko, i, j) = 0.0;
-          }
-        }
-      }
-      if (hasT) for (int c = 0; c < 4; ++c) E.trans(ko, c) = lhs[C.tr[c]];
-      ko++;
-    }
-    // `ko == nobs` on its own can never be false: nobs counts the evid==0 rows over
-    // getIndNallTimes(ind) and this loop walks the same range with the same predicate.
-    // So the only flag left was ISNA(solve[0]) -- and ISNA is R's NA specifically, not a
-    // general NaN.  A solve that gave up and left NaN/Inf therefore came back "ok", its
-    // NaNs flowed through the kernel, and the failure surfaced only at gradPooledCore's
-    // closing gOut.is_finite() -- as a whole-gradient decline, never as a flag.  Judge
-    // the values that were actually read.  Unfilled corners of A/AR/Rsig2 are zeros, so
-    // a non-finite here always came from calc_lhs.
-    //
-    // Gated on `ko == nobs` rather than &&-ed with it: E.f and E.R are set_size (NOT
-    // zeroed), so short of that invariant the is_finite() scan below reads uninitialized
-    // memory.  The result would still be correct -- ok is false either way -- but the read
-    // itself is undefined, and it is exactly what a sanitizer build is for.
-    bool fin = (ko == nobs);
-    if (fin) {
-      fin = E.f.is_finite() && E.a.is_finite() && E.A.is_finite();
-      if (fin && hasR) {
-        fin = E.R.is_finite() && E.aR.is_finite() && E.AR.is_finite();
-        if (fin && nsig > 0)
-          fin = E.Rsig.is_finite() && E.RsigDir.is_finite() && E.Rsig2.is_finite();
-      }
-      if (fin && hasT) fin = E.trans.is_finite();
-    }
-    if (fin && hasT) {
-      // A log/boxCox transform floors a non-positive UNtransformed prediction at
-      // _eps (rxode2's TBS lowering: rxode2_model_shared.h::_safe_log_ /
-      // rxode2.h::_powerD case 0/3), so a clamped row's E.f is finite but the
-      // objective is LOCALLY CONSTANT there while this augmented model keeps
-      // differentiating the unclamped expression -- the analytic gradient is then
-      // not the gradient of the objective being minimized (nlmixr2/nlmixr2est#867).
-      // Detect it by round-tripping the inverse transform: a floored value lands
-      // back at <= _eps.  Treat the whole subject as unsolved so it takes the same
-      // per-subject finite-difference fallback a failed augmented solve already
-      // uses -- that differences the ACTUAL (clamped) objective, so it stays
-      // consistent with it at exactly the rows where the analytic assembly cannot.
-      for (int ko = 0; ko < nobs && fin; ++ko) {
-        int _tYj0 = (int)E.trans(ko, 0), _tDist = 0, _tTrans = 0;
-        _splitYj(&_tYj0, &_tDist, &_tTrans);
-        if (_tTrans != 0 && _tTrans != 3) continue;   // not boxCox(0) or log/lnorm(3)
-        double _rawF = _powerDi(E.f[ko], E.trans(ko, 1), (int)E.trans(ko, 0),
-                                E.trans(ko, 2), E.trans(ko, 3));
-        if (!R_finite(_rawF) || _rawF <= _eps) fin = false;
-      }
-    }
-    return fin;
+    return outerReadE(slot, rx, op, ind, _rxId, fns, C, neta, nobs, lhs, E);
     };
-    bool fin = fillFromSolve();
+    bool fin = prefilled || fillFromSolve();
     // ---- rung 2b: a NON-FINITE read earns the same relaxation a failed solve gets -------
     //
     // rxode2's bad-solve test asks whether the INTEGRATION failed.  A solve can pass it and
@@ -30483,6 +30540,7 @@ struct FoceiHessianSubjects {
   const arma::mat &d2ld;
   const arma::ivec &dirs;
   const std::vector<double> &theta;
+  const std::vector<arma::mat> *corr = nullptr;   // the sweep's contractions (then third / thirdR are zero)
 
   bool setupQuadrature(int id, std::vector<VaeOuterE> &node, FoceiHessianQuadrature &quadrature) {
     if (_aqn <= 0 || !op_focei.aqx || !op_focei.aqw) return false;
@@ -30526,11 +30584,166 @@ struct FoceiHessianSubjects {
       if (agq && !setupQuadrature(id,node,quadrature)) return false;
       information += foceiRSubjectFR_(e.a,e.A,third[id],e.aR,e.AR,thirdR[id],noDv,noDv,
         obs.cens,obs.lim,e.f,obs.y,e.R,d.eta.row(id).t(),op_focei.omegaInv,
-        doi,d2oi,d2ld,ne,nd,g.nth+g.nsg,g.nom,dirs,agq ? &quadrature : nullptr);
+        doi,d2oi,d2ld,ne,nd,g.nth+g.nsg,g.nom,dirs,agq ? &quadrature : nullptr,
+        corr != nullptr ? &(*corr)[id] : nullptr);
     }
     return true;
   }
 };
+
+// The subject's solve state the engine reads back (on/off flags, infusion rates, record index, the event
+// arrays the read-back may grow) is put back after the seed callback re-initialized the subject (iniSubjectE)
+// and walked its records.
+static inline void adjIndRestore(rx_solving_options_ind *ind, const rx_solving_options_ind &saved) {
+  const rx_solving_options_ind cur = *ind;
+  *ind = saved;
+  ind->all_times = cur.all_times; ind->dose = cur.dose; ind->ii = cur.ii; ind->evid = cur.evid;
+  ind->ix = cur.ix; ind->timeThread = cur.timeThread; ind->idose = cur.idose;
+  ind->ignoredDoses = cur.ignoredDoses; ind->pendingDoses = cur.pendingDoses;
+  ind->extraDoseTimeIdx = cur.extraDoseTimeIdx; ind->extraDoseTime = cur.extraDoseTime;
+  ind->extraDoseEvid = cur.extraDoseEvid; ind->extraDoseDose = cur.extraDoseDose;
+  ind->infDurOn = cur.infDurOn; ind->infDurOnCap = cur.infDurOnCap;
+  ind->solve = cur.solve; ind->solveAllocN = cur.solveAllocN;
+  ind->indOwnAllocN = cur.indOwnAllocN; ind->idoseOwnAllocN = cur.idoseOwnAllocN;
+}
+
+// ---- the sweep Hessian (options(nlmixr2est.outerHessianSweep = TRUE)) ---------------------------------------
+// foceiRSubjectFR_ reads the third-order sensitivities, and the theta-theta second-order ones the minimal model
+// does not integrate, only through contractions with per-observation weights (foceiHessianSweepSeeds).  One
+// solve of the outer model by liblsoda with its steps recorded and ONE seeded reverse sweep of those steps over
+// z = (x, dx/deta), with the pair quadratures of rxode2's engine (tangents: the model's own sensitivity states),
+// give those contractions for every pair of directions: Q(s, t) = sum_o gam d2f + del d2R + alpha . d2a + beta . d2aR.
+struct HsCtx {
+  const FoceiGradPooledSetup *G;
+  rx_solving_options *op;
+  std::vector<VaeOuterE> *Es;
+  std::vector<char> *pre;
+  std::vector<int> *ok;
+  std::vector<arma::vec> *gam, *del;
+  std::vector<arma::mat> *Q;
+};
+static int hsCb0(int cSub, int pass, int nPrev, const double *pair, int nobs, double *outSeed, int *pairSet,
+                 const HsCtx &X) {
+  const FoceiGradPooledSetup &G = *X.G;
+  const int ne = G.neta, nOut = 2 + 2 * ne, nDir = (int)G.hsTan.size() / G.hsNz;
+  if (pass == 0) {
+    (*X.ok)[(size_t)cSub] = 0; (*X.pre)[(size_t)cSub] = 0;
+    rx_solving_options_ind *ind = getSolvingOptionsInd(rx, cSub);
+    VaeOuterE &E = (*X.Es)[(size_t)cSub];
+    outerAllocE(E, G, nobs, ne);
+    E.nobs = nobs;
+    std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(odeSlotOuter)));
+    if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, ne, nobs, lhs.data(), E)) return -1;
+    E.ok = true;
+    if (!foceiHessianExpand(E, G)) return -1;
+    (*X.pre)[(size_t)cSub] = 1;
+    GradPooledBlocks obs;
+    obs.a.zeros(nobs, G.nd); obs.y.zeros(nobs); obs.hasLam = false;
+    obs.hasCens = hasRxCens(rx) || hasRxLimit(rx);
+    obs.cens.zeros(obs.hasCens ? nobs : 0); obs.lim.set_size(obs.hasCens ? nobs : 0);
+    double jac = 0.0;
+    if (!gradPooledStackDv(G, obs, E, cSub, 0, nobs, jac)) return -1;
+    arma::mat al, be;
+    foceiHessianSweepSeeds(E.a, E.A, E.aR, E.AR, obs.cens, obs.lim, E.f, obs.y, E.R, op_focei.omegaInv, ne,
+                           G.nd + G.nsg, (*X.gam)[(size_t)cSub], (*X.del)[(size_t)cSub], al, be);
+    const arma::vec &gm = (*X.gam)[(size_t)cSub], &dl = (*X.del)[(size_t)cSub];
+    for (int o = 0; o < nobs; ++o) {
+      double *sd = outSeed + (size_t)o * nOut;
+      sd[0] = gm[o]; sd[1] = dl[o];
+      for (int l = 0; l < ne; ++l) { sd[2 + l] = al(o, l); sd[2 + ne + l] = be(o, l); }
+    }
+    *pairSet = -2;   // a pair row for the set
+    return 1;
+  }
+  if (nPrev != 1 || pair == NULL) return 0;
+  arma::mat &Q = (*X.Q)[(size_t)cSub];
+  Q.set_size(nDir, nDir);
+  for (int a = 0, k = 0; a < nDir; ++a) for (int b = a; b < nDir; ++b, ++k) Q(a, b) = Q(b, a) = pair[k];
+  if (Q.is_finite()) (*X.ok)[(size_t)cSub] = 1;
+  return 0;
+}
+static int hsCb(int cSub, int pass, int nPrev, const double *, const double *pair, const double *, int nobs,
+                const double *, const double *, int neq, int, int, double *, double *outSeed, int *pairSet,
+                void *ctx) {
+  const HsCtx &X = *(const HsCtx *)ctx;
+  rx_solving_options_ind *ind = getSolvingOptionsInd(rx, cSub);
+  const rx_solving_options_ind saved = *ind;
+  std::vector<int> on(ind->on, ind->on + neq);
+  std::vector<double> ir(ind->InfusionRate, ind->InfusionRate + neq);
+  int rc;
+  try {
+    rc = hsCb0(cSub, pass, nPrev, pair, nobs, outSeed, pairSet, X);
+  } catch (...) {
+    (*X.ok)[(size_t)cSub] = 0;
+    rc = pass == 0 ? -1 : 0;
+  }
+  adjIndRestore(ind, saved);
+  std::copy(on.begin(), on.end(), ind->on);
+  std::copy(ir.begin(), ir.end(), ind->InfusionRate);
+  return rc;
+}
+static bool foceiHessianSweepOn(const FoceiGradPooledSetup &g) {
+  return g.hsFn != nullptr && g.interaction != 0 && g.nAGQ <= 1 && g.hsNz > 0 &&
+    (int)g.hsDirSrc.size() == g.nd && odeSwapNeq(odeSlotOuter) == g.hsNeq;
+}
+// The solve and the sweep: base (expanded, as FoceiHessianModel::solve leaves it) and per subject the correction
+// the arrays lack, over the nd + nsg directions of the expanded layout
+static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vector<double> &theta,
+                                   const arma::mat &eta, int cores, std::vector<VaeOuterE> &base,
+                                   std::vector<arma::mat> &corr) {
+  const int ns = (int)base.size(), ne = g.neta, nz = g.hsNz, nDir = (int)g.hsTan.size() / nz;
+  const int nmf = nDir - g.nsg, ndir = g.nd + g.nsg;
+  rx_solving_options *op = getSolvingOptions(rx);
+  std::vector<char> pre((size_t)ns, 0);
+  std::vector<int> ok((size_t)ns, 0), par((size_t)nDir);
+  std::vector<arma::vec> gam((size_t)ns), del((size_t)ns);
+  std::vector<arma::mat> Q((size_t)ns);
+  for (int d = 0; d < nDir; ++d) par[(size_t)d] = d;
+  HsCtx X{&g, op, &base, &pre, &ok, &gam, &del, &Q};
+  {
+    struct Reg {
+      rx_solving_options *op; int lay[16];
+      ~Reg() {
+        nmAdjLayoutSwap(op, lay);
+        nmAdjSeedKSet(NULL, NULL, 0); nmAdjPairSet(NULL, NULL, NULL, 0, 0, 0, 0, 0, 0);
+        nmAdjJacSet(NULL, 0, 0, NULL, NULL);
+      }
+    } reg{op, {1, g.hsNeq, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, g.hsNeq, 202, -1}};
+    nmAdjSeedKSet(hsCb, &X, 1);
+    nmAdjJacSet(g.hsFn, g.hsN, (int)g.hsRow.size(), g.hsRow.data(), g.hsCol.data());
+    nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], 0);
+    nmAdjPairSet(g.hsTan.data(), par.data(), NULL, nDir, nz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
+    nmAdjLayoutSwap(op, reg.lay);   // liblsoda with its steps recorded; every state of the solve is a base state
+    outerSolveFill(odeSlotOuter, &rxVaeOuter, theta, eta, g, cores, op, ns, ne, base, -1, &pre);
+  }
+  corr.assign((size_t)ns, arma::mat());
+  for (int id = 0; id < ns; ++id) {
+    const VaeOuterE &e = base[(size_t)id];
+    if (!ok[(size_t)id] || !pre[(size_t)id] || !e.ok) return false;
+    // direction s of the layout = scale x sweep direction: a covariate direction is its eta's times the covariate
+    std::vector<int> src((size_t)ndir);
+    arma::vec sc(ndir, arma::fill::ones);
+    for (int s = 0; s < g.nd; ++s) {
+      src[(size_t)s] = g.hsDirSrc[(size_t)s];
+      bool model = true;
+      for (int t = 0; t < s; ++t) if (g.hsDirSrc[(size_t)t] == src[(size_t)s]) model = false;
+      if (model) continue;
+      int m = 0;
+      while (g.hsDirSrc[(size_t)m] != src[(size_t)s]) ++m;
+      const double den = arma::dot(e.a.col(m), e.a.col(m));
+      sc[s] = den > 0.0 ? arma::dot(e.a.col(s), e.a.col(m)) / den : 0.0;
+    }
+    for (int k = 0; k < g.nsg; ++k) src[(size_t)(g.nd + k)] = nmf + g.sigCol[(size_t)k] - 1;
+    arma::mat &T = corr[(size_t)id];
+    T.set_size(ndir, ndir);
+    for (int s = 0; s < ndir; ++s) for (int t = 0; t < ndir; ++t) {
+      double v = sc[s] * sc[t] * Q[(size_t)id](src[(size_t)s], src[(size_t)t]);
+      for (int o = 0; o < e.nobs; ++o) v -= gam[(size_t)id][o] * e.A(o, s, t) + del[(size_t)id][o] * e.AR(o, s, t);
+      T(s, t) = v;
+    }
+  }
+  return true;
+}
 
 static void foceiHessianScale(FoceiHessianCall &d, const FoceiGradPooledSetup &g,
                                const arma::mat &information) {
@@ -30564,14 +30777,25 @@ static void foceiHessianAssemble(void *ptr) {
       return model.solve(eta,e);
     };
     std::vector<VaeOuterE> base(ns);
-    if (!solve(d.eta,base)) return;
+    const bool sweep = foceiHessianSweepOn(g);
+    // the minimal second-order model has no theta-theta rows: only the sweep route can use it
+    if (!sweep && g.hsMinimal) return;
+    std::vector<arma::mat> corr;
+    std::vector<arma::cube> third(ns), thirdR(ns);
+    if (sweep) {
+      d.probes->reset();
+      if (!foceiHessianSweepSolve(g,theta,d.eta,model.cores,base,corr)) return;
+      for (int id = 0; id < ns; ++id) {
+        third[id].zeros(base[id].nobs,g.neta,(g.nd+g.nsg)*(g.nd+g.nsg));
+        thirdR[id].zeros(base[id].nobs,g.neta,(g.nd+g.nsg)*(g.nd+g.nsg));
+      }
+    } else if (!solve(d.eta,base)) return;
     std::vector<VaeOuterE> population(frozen ? ns : 0);
     if (frozen && !model.population(population)) return;
-    std::vector<arma::cube> third(ns), thirdR(ns);
-    if (!foceiHessianThird(d.step,d.eta,g,base,foce,solve,third,thirdR)) return;
+    if (!sweep && !foceiHessianThird(d.step,d.eta,g,base,foce,solve,third,thirdR)) return;
     arma::ivec dirs = foceiHessianDirs(g);
     arma::mat information(np,np,arma::fill::zeros);
-    FoceiHessianSubjects subjects{d,g,base,population,third,thirdR,doi,d2oi,d2ld,dirs,theta};
+    FoceiHessianSubjects subjects{d,g,base,population,third,thirdR,doi,d2oi,d2ld,dirs,theta,sweep ? &corr : nullptr};
     for (int id = 0; id < ns; ++id) if (!subjects.add(id,information)) return;
     foceiHessianScale(d,g,information);
   } catch (...) { d.status = -3; }

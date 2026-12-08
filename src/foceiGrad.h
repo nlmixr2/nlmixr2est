@@ -22,7 +22,17 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
                          const arma::vec& ehat, const arma::mat& Oi,
                          const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
                          int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
-                         const FoceiHessianQuadrature *quadrature = nullptr);
+                         const FoceiHessianQuadrature *quadrature = nullptr,
+                         const arma::mat *sweep = nullptr);
+
+// The weights with which foceiRSubjectFR_ reads the second derivatives of the outputs along two
+// directions (it is linear in them): gam on d2f, del on d2R, alpha(o, l) on d2(df/deta_l),
+// beta(o, l) on d2(dR/deta_l).  One reverse sweep seeded with them gives every such contraction.
+void foceiHessianSweepSeeds(const arma::mat& a, const arma::cube& A, const arma::mat& aR, const arma::cube& AR,
+                            const arma::ivec& censv, const arma::vec& limv,
+                            const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                            const arma::mat& Oi, int neta, int ndir,
+                            arma::vec& gam, arma::vec& del, arma::mat& alpha, arma::mat& beta);
 
 arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const arma::cube& Ath,
                              const arma::mat& aRe, const arma::mat& aRc,

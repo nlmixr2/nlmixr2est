@@ -2335,7 +2335,8 @@
       rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L),
       if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(llik)) "|llk",
-      if (minimal) "|min"
+      if (minimal) "|min",
+      if (minimal && .foceiHessianSweep()) "|hs"
     ),
     error = function(e) NULL
   )
@@ -2861,6 +2862,10 @@
         ),
         collapse = "\n"
       )
+      # the sweep Hessian's companion of the minimal model
+      .hs <- if (minimal && .foceiHessianSweep()) {
+        tryCatch(.foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh), error = function(e) NULL)
+      }
       .modTxt <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", .modTxt)
       .modTxt <- gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .modTxt)
       # Optimize common subexpressions exactly once: the augmented text is built from
@@ -2937,7 +2942,9 @@
           }
         ),
         cores = .cores,
-        key = .key
+        key = .key,
+        minimal = minimal,
+        hs = .hs
       )
     },
     error = function(e) .foceiAnalyticNote(conditionMessage(e))
