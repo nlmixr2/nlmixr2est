@@ -8,7 +8,7 @@ nmTest({
     expect_true(.foceiOuterOptGet("L-BFGS-B")$gradient)
     expect_true(.foceiOuterOptGet("trust")$gradient)
     expect_error(foceiOuterOptRegister("bobyqa", function(...) NULL, gradient = FALSE), "built-in")
-    expect_error(foceiControl(outerOpt = "notAnOptimizer"), "registered")
+    expect_error(foceiControl(outerOpt = "notAnOptimizer"), "one of")
 
     ctl <- foceiControl(outerOpt = "lbfgsb3c", fast = TRUE)
     expect_equal(ctl$outerOpt, 1L)
