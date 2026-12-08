@@ -10,7 +10,9 @@
 #' (`linCmt()` fits are converted to ODEs with [rxode2::linToOde()]).  Every
 #' branch defines `ipredSim` (the individual prediction) and `sim` (with
 #' residual error).  Dose by compartment name: compartment numbers follow the
-#' combined state order, which can differ from a single model's.
+#' combined state order, which can differ from a single model's.  Each
+#' candidate's `dvid()` numbering refers to its own compartments, so it is
+#' dropped: name a multi-endpoint observation's endpoint in `CMT` instead.
 #'
 #' @param models list of two or more nlmixr2 fits.  Names, when present,
 #'   label the models.
@@ -57,9 +59,19 @@ nlmixr2ModelAverageModel <- function(models) {
   if (is.null(.names) || any(.names == "")) {
     .names <- paste0("model", seq_along(models))
   }
-  .parts <- lapply(seq_along(models), function(k) {
-    .modelAverageModelPart(models[[k]], k)
-  })
+  .names <- make.unique(.names)
+  .used <- unique(unlist(lapply(models, function(f) {
+    .mv <- rxode2::rxModelVars(f$finalUi$simulationModel)
+    c(.mv$params, .mv$lhs, .mv$state)
+  })))
+  if ("nlmixr2Model" %in% .used) {
+    stop("a candidate model already uses the name 'nlmixr2Model'", call. = FALSE)
+  }
+  .parts <- vector("list", length(models))
+  for (k in seq_along(models)) {
+    .parts[[k]] <- .modelAverageModelPart(models[[k]], k, .used)
+    .used <- c(.used, names(.parts[[k]]$theta), rownames(.parts[[k]]$omega))
+  }
   .states <- unique(unlist(lapply(.parts, `[[`, "states")))
   if (!all(vapply(.parts, function(p) identical(p$states, .states[seq_along(p$states)]), logical(1)))) {
     message("compartment numbers differ between the combined model and a candidate; dose by compartment name")
@@ -95,11 +107,13 @@ nlmixr2ModelAverageModel <- function(models) {
 #'
 #' @param fit nlmixr2 fit
 #' @param k model index, used as the `_m<k>` parameter suffix
+#' @param used names already taken; a renamed parameter that would collide
+#'   gets trailing underscores
 #' @return list of branch `lines`, `params`, `states`, `cmt` names, renamed
 #'   `theta`, `omega` and `sigma`
 #' @noRd
 #' @author Matthew L. Fidler
-.modelAverageModelPart <- function(fit, k) {
+.modelAverageModelPart <- function(fit, k, used = character(0)) {
   .ui <- fit$finalUi
   if (!is.null(.ui$predDf) && any(.ui$predDf$linCmt)) {
     .ui <- rxode2::linToOde(.ui)
@@ -107,6 +121,9 @@ nlmixr2ModelAverageModel <- function(models) {
   .ini <- .ui$iniDf
   .old <- .ini$name[!is.na(.ini$ntheta) | (!is.na(.ini$neta1) & .ini$neta1 == .ini$neta2)]
   .new <- paste0(.old, "_m", k)
+  while (any(.hit <- .new %in% used)) {
+    .new[.hit] <- paste0(.new[.hit], "_")
+  }
   .ren <- stats::setNames(lapply(.old, as.name), .new)
   .ui <- do.call(rxode2::rxRename, c(list(.ui), .ren))
   .sim <- rxode2::getBaseSimModel(.ui)

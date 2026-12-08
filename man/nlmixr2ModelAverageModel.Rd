@@ -28,7 +28,9 @@ their own estimates; covariates and compartments are shared by name
 (`linCmt()` fits are converted to ODEs with [rxode2::linToOde()]).  Every
 branch defines `ipredSim` (the individual prediction) and `sim` (with
 residual error).  Dose by compartment name: compartment numbers follow the
-combined state order, which can differ from a single model's.
+combined state order, which can differ from a single model's.  Each
+candidate's `dvid()` numbering refers to its own compartments, so it is
+dropped: name a multi-endpoint observation's endpoint in `CMT` instead.
 }
 \examples{
 \donttest{

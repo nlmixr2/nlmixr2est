@@ -73,6 +73,14 @@ test_that("nlmixr2ModelAverageModel switches between the candidate models", {
   }
   expect_error(nlmixr2ModelAverageModel(list(fits$ode, as.data.frame(fits$lin))), "model 2 is not")
   expect_error(nlmixr2ModelAverageModel(fits["ode"]), "two or more")
+  # duplicate labels are made unique
+  md <- suppressMessages(nlmixr2ModelAverageModel(list(pk = fits$ode, pk = fits$lin)))
+  expect_identical(md$modelNames, c("pk", "pk.1"))
+  # a renamed parameter never takes a name already in use
+  p <- .modelAverageModelPart(fits$ode, 1, used = c("tcl_m1", "tcl_m1_"))
+  expect_true("tcl_m1__" %in% names(p$theta))
+  expect_true("tcl_m1__" %in% p$params)
+  expect_true("tka_m1" %in% names(p$theta))
 })
 
 test_that(".modelAverageBlockDiag stacks blocks and drops repeated names on request", {
