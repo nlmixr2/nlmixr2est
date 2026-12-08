@@ -165,4 +165,73 @@ nmTest({
     expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs")), .min)
     expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")), .min)
   })
+
+  test_that("a Hessian fit and a gradient-only fit do not share a cached model", {
+    skip_if_not_installed("symengine")
+    .dg <- function(.ctl) {
+      .ui <- nlmixr2(.mgModel)
+      .ui <- rxode2::rxUiDecompress(.ui)
+      assign("control", .ctl, envir = .ui)
+      rxUiGet.foceiModelDigest(list(.ui))
+    }
+    .trust <- .dg(foceiControl(fast = TRUE, outerOpt = "trust"))
+    expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c"))))
+    expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))))
+    expect_identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "nlminb")))
+    expect_identical(
+      .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")),
+      .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))
+    )
+  })
+
+  test_that("the analytic outer Hessian agrees with finite differences of the analytic gradient, also after a gradient-only fit of the model", {
+    skip_if_not_installed("symengine")
+    skip_if_not_installed("nlmixr2data")
+    skip_on_cran()
+    .mod <- function() {
+      ini({
+        tka <- 0.3
+        tcl <- 1.1
+        tv <- 3.3
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.8
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .fit <- function(...) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        .mod, nlmixr2data::theo_sd, "focei",
+        foceiControl(fast = TRUE, print = 0L, calcTables = FALSE, covMethod = "", ...)
+      )))
+    }
+    .err <- new.env()
+    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      .h <- control$hessian(par)
+      .n <- length(par)
+      .f <- matrix(0, .n, .n)
+      for (.i in seq_len(.n)) {
+        .s <- 1e-4 * max(abs(par[.i]), 1)
+        .p1 <- .p2 <- par
+        .p1[.i] <- .p1[.i] + .s
+        .p2[.i] <- .p2[.i] - .s
+        .f[, .i] <- (gr(.p1) - gr(.p2)) / (2 * .s)
+      }
+      .err$rel <- max(abs(.h - (.f + t(.f)) / 2)) / max(abs(.h))
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    # the gradient-only fit builds (and may cache) the minimal-grid model first
+    .fit(outerOpt = "lbfgsb3c")
+    .fit(outerOpt = .hook)
+    # the minimal grid left the theta-theta rows unintegrated and this at 7.5 %
+    expect_lt(.err$rel, 2e-3)
+  })
 })
