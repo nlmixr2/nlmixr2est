@@ -122,6 +122,24 @@ test_that("the EM and variational omega M-steps see the omega penalty", {
   }
 })
 
+test_that("impmapControl()'s penOmega* settings reach imp's penalized M-step", {
+  skip_on_cran()
+  .pen <- list(nlmixr2LikPenaltySpec("omegaL2", par = c(1000, 0.05, 1)))
+  .fit <- function(...) {
+    suppressWarnings(nlmixr2(
+      .likPenOmegaOde,
+      nlmixr2data::theo_sd,
+      est = "imp",
+      control = impControl(print = 0L, ...),
+      likPenalty = .pen
+    ))
+  }
+  expect_error(impControl(penOmegaMaxIter = 0L))
+  .f1 <- .fit()
+  .f2 <- .fit(penOmegaMaxIter = 1L, penOmegaLineSearch = 1L)
+  expect_false(isTRUE(all.equal(.f1$omega[1, 1], .f2$omega[1, 1], tolerance = 1e-8)))
+})
+
 test_that("vae's omega M-step sees the omega penalty", {
   skip_on_cran()
   .pen <- list(nlmixr2LikPenaltySpec("omegaL2", par = c(1000, 0.05, 1)))

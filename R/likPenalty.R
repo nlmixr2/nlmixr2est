@@ -533,3 +533,24 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   }
   a
 }
+
+#' Validate the penalized omega M-step's Newton settings
+#'
+#' Shared by saemControl() and impmapControl() (src/likPenaltyOmega.h).
+#' @noRd
+.penOmegaControl <- function(fdStep, fdFloor, hessStep, maxIter, lineSearch, tol) {
+  checkmate::assertNumber(fdStep, lower = 0, finite = TRUE, .var.name = "penOmegaFdStep")
+  checkmate::assertNumber(fdFloor, lower = 0, finite = TRUE, .var.name = "penOmegaFdFloor")
+  checkmate::assertNumber(hessStep, lower = 0, finite = TRUE, .var.name = "penOmegaHessStep")
+  checkmate::assertIntegerish(maxIter, any.missing = FALSE, len = 1, lower = 1, .var.name = "penOmegaMaxIter")
+  checkmate::assertIntegerish(lineSearch, any.missing = FALSE, len = 1, lower = 1, .var.name = "penOmegaLineSearch")
+  checkmate::assertNumber(tol, lower = 0, finite = TRUE, .var.name = "penOmegaTol")
+  list(
+    penOmegaFdStep = as.double(fdStep),
+    penOmegaFdFloor = as.double(fdFloor),
+    penOmegaHessStep = as.double(hessStep),
+    penOmegaMaxIter = as.integer(maxIter),
+    penOmegaLineSearch = as.integer(lineSearch),
+    penOmegaTol = as.double(tol)
+  )
+}

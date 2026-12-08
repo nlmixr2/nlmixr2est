@@ -1274,6 +1274,7 @@ struct focei_options {
   std::vector<double> impPropMixScale, impPropMixWeight;
   bool impSir = false;       // SIR-accelerated non-mu/sigma M-step
   int impSirSample = 30;     // SIR resampled points per subject
+  penOmegaOpts impPenOmOpt;  // impmapControl(penOmega*)
   int impSeed = 42;          // base seed for the per-(iter,subject) draw streams
   std::string impDiagXform = "sqrt"; // Omega diagonal parameterization for the EM Omega update
   IntegerVector impMuThetaIdx; // 0-based theta indices of simple mu intercepts (no covariates)
@@ -7640,7 +7641,7 @@ bool impPenOmegaCorrect(arma::mat &Omega, int nsub, const arma::mat &omMask,
   std::vector<double> gTh((size_t)ntheta, 0.0), gOm(n * n, 0.0);
   if (!penOmegaMstepCore(G0, Omega, fr, fc, (double)nsub, [&](const arma::mat &G) {
         return impPenOmegaObj(G, nsub, withPrior, gTh, gOm);
-      })) return false;
+      }, op_focei.impPenOmOpt)) return false;
   Omega = G0;
   return true;
 }
@@ -10499,6 +10500,7 @@ NumericVector foceiSetup_(const RObject &obj,
     }
     if (foceiO.containsElementNamed("sir")) op_focei.impSir = as<bool>(foceiO["sir"]);
     if (foceiO.containsElementNamed("sirSample")) op_focei.impSirSample = as<int>(foceiO["sirSample"]);
+    op_focei.impPenOmOpt = penOmegaOptsFrom(foceiO);
     if (foceiO.containsElementNamed("impSeed")) op_focei.impSeed = as<int>(foceiO["impSeed"]);
     if (foceiO.containsElementNamed("diagXform") && TYPEOF(foceiO["diagXform"]) == STRSXP)
       op_focei.impDiagXform = as<std::string>(foceiO["diagXform"]);

@@ -47,6 +47,12 @@
   "qrScramble",
   "sir",
   "sirSample",
+  "penOmegaFdStep",
+  "penOmegaFdFloor",
+  "penOmegaHessStep",
+  "penOmegaMaxIter",
+  "penOmegaLineSearch",
+  "penOmegaTol",
   # est="its" marker set by itsControl()
   "its",
   # internal M-step index maps added in .impmapFamilyFit;
@@ -604,6 +610,9 @@
 #'   how the shared solve pool swapped between peer models, since fixed. The
 #'   two now agree on every fixture measured, so `TRUE` is the default.)
 #' @inheritParams saemControl
+#' @param penOmegaFdStep,penOmegaFdFloor,penOmegaHessStep,penOmegaMaxIter,penOmegaLineSearch,penOmegaTol
+#'   Settings of the damped Newton step that minimizes the penalized omega
+#'   M-step under a `likPenalty`; see [saemControl()].
 #' @return impmapControl object
 #' @export
 #' @author Matthew L. Fidler
@@ -643,7 +652,13 @@ impmapControl <- function(
   sir = FALSE,
   sirSample = NULL,
   muModel = c("lin", "none"),
-  combSens = TRUE
+  combSens = TRUE,
+  penOmegaFdStep = 1e-5,
+  penOmegaFdFloor = 1e-8,
+  penOmegaHessStep = 10,
+  penOmegaMaxIter = 50L,
+  penOmegaLineSearch = 30L,
+  penOmegaTol = 1e-10
 ) {
   checkmate::assertLogical(combSens, len = 1, any.missing = FALSE)
   muModel <- match.arg(muModel)
@@ -794,6 +809,15 @@ impmapControl <- function(
   .control$sir <- sir
   .control$sirSample <- .sirSample
   .control$combSens <- combSens
+  .pen <- .penOmegaControl(
+    penOmegaFdStep,
+    penOmegaFdFloor,
+    penOmegaHessStep,
+    penOmegaMaxIter,
+    penOmegaLineSearch,
+    penOmegaTol
+  )
+  .control[names(.pen)] <- .pen
   .control$covNewtonWarn <- .covNewtonWarnArg(covNewtonWarn)
   class(.control) <- "impmapControl"
   .control

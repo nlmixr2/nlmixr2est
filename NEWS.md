@@ -782,6 +782,10 @@
 - An omega-dependent population penalty now also moves `est = "saem"`'s
   mixture-component eta variances and its pooled two-level IOV occasion
   variance, which its omega M-step used to leave unpenalized (#1591).
+  The Newton settings of that penalized step (shared with the imp family)
+  are now `saemControl()` and `impmapControl()` options (`penOmegaFdStep`,
+  `penOmegaMaxIter`, `penOmegaTol`, ...).
+
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of

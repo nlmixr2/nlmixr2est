@@ -476,7 +476,13 @@
   "qrRefresh",
   "qrScramble",
   "sir",
-  "sirSample"
+  "sirSample",
+  "penOmegaFdStep",
+  "penOmegaFdFloor",
+  "penOmegaHessStep",
+  "penOmegaMaxIter",
+  "penOmegaLineSearch",
+  "penOmegaTol"
 )
 
 # Inert too, but with a real np counterpart worth naming.  npag has no seed of

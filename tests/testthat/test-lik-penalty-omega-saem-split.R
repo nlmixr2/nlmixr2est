@@ -109,3 +109,20 @@ test_that("saem's two-level IOV M-step penalizes the pooled occasion variance", 
     expect_equal(.s1$likPenalty$population, 1000 * (.s1$omega$occ[1, 1] - 0.3)^2, tolerance = 1e-6, label = .m)
   }
 })
+
+test_that("saemControl()'s penOmega* settings reach the penalized M-step", {
+  skip_on_cran()
+  .d <- nlmixr2data::theo_md
+  .d$occ <- 1
+  .d$occ[.d$TIME >= 144] <- 2
+  .pen <- list(nlmixr2LikPenaltySpec("omegaL2", par = c(1000, 0.3, 4)))
+  .fit <- function(...) {
+    .ctl <- saemControl(print = 0L, seed = 42L, calcTables = FALSE, covMethod = "", ...)
+    suppressWarnings(nlmixr2(.likPenIovMod, .d, est = "saem", control = .ctl, likPenalty = .pen))
+  }
+  expect_equal(saemControl(penOmegaMaxIter = 1L)$penOmegaMaxIter, 1L)
+  expect_error(saemControl(penOmegaFdStep = -1))
+  .s1 <- .fit()
+  .s2 <- .fit(penOmegaMaxIter = 1L, penOmegaLineSearch = 1L)
+  expect_false(isTRUE(all.equal(.s1$omega$occ[1, 1], .s2$omega$occ[1, 1], tolerance = 1e-8)))
+})
