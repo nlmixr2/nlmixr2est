@@ -223,6 +223,7 @@ static inline void odeLhs(rxSolveF &f, int id, double t, double *st, double *lhs
 }
 int odeSwapNdiffHess();
 bool odeSwapSlotNdiffHess(int slot);
+bool odeSwapSlotLinCmt(int slot);
 
 
 // ---- the pool decision --------------------------------------------------

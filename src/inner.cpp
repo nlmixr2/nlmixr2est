@@ -3197,7 +3197,9 @@ struct LikInner0DensityOnly {
 
 // Whether this likInner0() call may skip the eta sensitivities.  It may not when
 // the density itself reads them (FO, an external contributor) or reads columns
-// only the inner model has (the llik-forced censoring columns, #992).
+// only the inner model has (the llik-forced censoring columns, #992), nor for
+// a linCmt() model: the pred model has fewer linCmt() states than the inner
+// model whose layout rxode2's solve options carry, so its solve is refused.
 // Density-only likInner0() solves (odeSwapInfo_()$likDensityOnlyN).
 static std::atomic<int> _likDensityOnlyN(0);
 int likDensityOnlyN() { return _likDensityOnlyN.load(std::memory_order_relaxed); }
@@ -3205,7 +3207,8 @@ int likDensityOnlyN() { return _likDensityOnlyN.load(std::memory_order_relaxed);
 static inline bool likInner0DensityOnlyOk() {
   return _likInner0DensityOnly && op_focei.canDoFD && op_focei.fo == 0 &&
     op_focei.neta > 0 && op_focei.predFOffset < 0 && _nlmixrNContrib == 0 &&
-    !op_focei.freezeOde;
+    !op_focei.freezeOde && odeSwapLoaded(odeSlotPred) &&
+    !odeSwapSlotLinCmt(odeSlotPred);
 }
 
 double likInner0(double *eta, int id) {

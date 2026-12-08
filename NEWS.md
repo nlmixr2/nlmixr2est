@@ -590,7 +590,7 @@
   solve nothing else reads -- the proposal center, a sample when the M-step
   does not harvest from it, and the covariance step's reweighting -- with the
   pred-only model instead of the inner model with its eta sensitivities
-  (#1704).
+  (ODE models only; `linCmt()` models keep the inner model) (#1704).
 
 ## Bug fixes
 

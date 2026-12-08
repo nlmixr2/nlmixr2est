@@ -76,4 +76,33 @@ nmTest({
     expect_true(is.finite(as.numeric(.f$objf)))
     expect_gte(.densityN() - .n0, 3L * 12L * 50L)
   })
+
+  test_that("linCmt() weights keep the inner model (shared linCmt solver state)", {
+    .lin <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; cl.wt <- 0.75; tv <- 3.45
+        eta.ka ~ 0.6; eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + cl.wt * log(WT / 70) + eta.cl)
+        v <- exp(tv)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    .n0 <- .densityN()
+    rxode2::rxSetSeed(42)
+    # the pred model carries fewer linCmt() states than the inner model, so
+    # its solve was refused and the covariance step aborted the fit
+    .f <- suppressWarnings(suppressMessages(nlmixr2(
+      .lin,
+      nlmixr2data::theo_sd,
+      "impmap",
+      impmapControl(print = 0L, nIter = 3L, isample = 50L, auto = FALSE)
+    )))
+    expect_true(is.finite(as.numeric(.f$objf)))
+    expect_true(all(is.finite(diag(.f$cov))))
+    expect_equal(.densityN(), .n0)
+  })
 })
