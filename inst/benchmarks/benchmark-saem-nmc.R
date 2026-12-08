@@ -321,6 +321,36 @@ headline <- function(cells, run) {
   h[order(h$arm, -h$nJob, h$type, h$nmc), ]
 }
 
+## Thetas, paired by replicate against nmc = 3: geometric-mean SE ratio,
+## mean |error| ratio, Wald coverage, and an exact sign test on the
+## replicates covered by only one of the two.
+pairedTheta <- function(par) {
+  par <- par[par$type == "theta", c("arm", "design", "nJob", "rep", "param", "nmc", "se", "err", "cover")]
+  w <- stats::reshape(par, idvar = c("arm", "design", "nJob", "rep", "param"), timevar = "nmc", direction = "wide")
+  out <- list()
+  for (k in setdiff(nmcs, 3L)) {
+    for (d in split(w, paste(w$arm, w$nJob))) {
+      ck <- d[[paste0("cover.", k)]]
+      lost <- sum(!ck & d$cover.3)
+      gained <- sum(ck & !d$cover.3)
+      out[[length(out) + 1L]] <- data.frame(
+        arm = d$arm[1],
+        nJob = d$nJob[1],
+        nmc = k,
+        seRatio = exp(mean(log(d[[paste0("se.", k)]] / d$se.3))),
+        absErrRatio = mean(abs(d[[paste0("err.", k)]])) / mean(abs(d$err.3)),
+        coverage = mean(ck),
+        coverage3 = mean(d$cover.3),
+        lost = lost,
+        gained = gained,
+        p = if (lost + gained > 0) stats::binom.test(lost, lost + gained)$p.value else 1
+      )
+    }
+  }
+  out <- do.call(rbind, out)
+  out[order(out$arm, -out$nJob, out$nmc), ]
+}
+
 .fmt <- function(d) {
   num <- vapply(d, is.numeric, logical(1))
   d[num] <- lapply(d[num], function(x) formatC(x, digits = 3, format = "g"))
@@ -336,17 +366,22 @@ report <- function(resDir) {
   p <- readParts()
   cells <- cellTable(p$par)
   h <- headline(cells, p$run)
+  pt <- pairedTheta(p$par)
   dir.create(resDir, recursive = TRUE, showWarnings = FALSE)
+  utils::write.csv(pt, file.path(resDir, "saem-nmc-benchmark-paired.csv"), row.names = FALSE)
   utils::write.csv(cells, file.path(resDir, "saem-nmc-benchmark-cells.csv"), row.names = FALSE)
   utils::write.csv(h, file.path(resDir, "saem-nmc-benchmark-headline.csv"), row.names = FALSE)
-  nFit <- stats::aggregate(ok ~ arm + nJob + nmc, data = p$run, FUN = length)
   writeLines(
     c(
       "# SAEM nmc benchmark (#1761): headline",
       "",
       paste0("Fits: ", nrow(p$run), " (", sum(!p$run$ok), " failed); paired replicates only."),
       "",
-      .fmt(h)
+      .fmt(h),
+      "",
+      "## Thetas paired against nmc = 3",
+      "",
+      .fmt(pt)
     ),
     file.path(resDir, "saem-nmc-benchmark-headline.md")
   )
