@@ -28,6 +28,7 @@
 #include "likPenalty.h"
 #include "stopFile.h"
 #include "likPenaltyOmega.h"
+#include "uninformativeEtas.h"
 
 #define _(String) (String)
 
@@ -1288,31 +1289,33 @@ public:
     return ueDelta.n_elem == ueRevisitCols.n_elem;
   }
 
-  // Read one solved perturbation level back into the accumulators: chain `c` of the
-  // solve carries level `l` of column `jj`.
+  // Read one solved perturbation level back: chain `c` of the solve carries level `l`
+  // of column `jj`.  Predictions land in `lv` at the subject's chain-0 position, so
+  // the three levels of one observation share a row.
   void ueProbeAccum(const vec &g, unsigned int jj, int c, int l,
-                    mat &ret, mat &scl, umat &bad) {
-    const double sgn[3] = {1.0, -2.0, 1.0};  // pred(-) + pred(+) - 2*pred(0)
+                    mat &lv, mat &scl, umat &bad) {
     for (int i = 0; i < N; ++i) {
       unsigned int row = (unsigned int)(c * N + i);
       unsigned int st = ix_idM(row, 0), en = ix_idM(row, 1);
+      unsigned int st0 = ix_idM(i, 0), en0 = ix_idM(i, 1);
       // en < st is how a subject with no observations arrives (end = start - 1,
       // which wraps); either way there is nothing to read and nothing to judge
-      if (en < st || en >= g.n_elem) { bad(i, jj) = 1; continue; }
+      if (en < st || en >= g.n_elem || en0 < st0 || en0 >= lv.n_rows ||
+          en - st != en0 - st0) { bad(i, jj) = 1; continue; }
       for (unsigned int idx = st; idx <= en; ++idx) {
         double p = g(idx);
         // user_fn substitutes 1e99 for a NaN prediction, so a failed solve
         // arrives finite and huge rather than as NaN -- catch the sentinel.
         if (!R_finite(p) || std::abs(p) >= 1.0e99) { bad(i, jj) = 1; continue; }
-        ret(i, jj) += sgn[l] * p;
+        lv(st0 + (idx - st), l) = p;
         double a = std::abs(p);
         if (a > scl(i, jj)) scl(i, jj) = a;
       }
     }
   }
 
-  // Accumulate the second-difference statistic for one eta column, spreading the three
-  // perturbation levels across the MCMC chains so each solve carries up to three of them.
+  // The informativeness statistic for one eta column, spreading the three perturbation
+  // levels across the MCMC chains so each solve carries up to three of them.
   void ueProbeCol(unsigned int jj, unsigned int col, const mat &phiBase,
                   mat &ret, mat &scl, umat &bad) {
     // The probe half-width comes from the INITIAL Omega, exactly as the first test's
@@ -1324,6 +1327,13 @@ public:
     if (!R_finite(delta) || delta <= 0) return;
     const int nLev = std::min(nmc, 3);      // perturbation levels carried per solve
     const double lev[3] = {-1.0, 0.0, 1.0};
+    unsigned int len0 = 0;                  // chain-0 prediction length
+    for (int i = 0; i < N; ++i) {
+      if (ix_idM(i, 1) >= ix_idM(i, 0) && ix_idM(i, 1) < (uword)ntotal) {
+        len0 = std::max(len0, (unsigned int)ix_idM(i, 1) + 1);
+      }
+    }
+    mat lv(len0, 3, fill::zeros);           // predictions at eta-, eta0, eta+
     for (int l0 = 0; l0 < 3; l0 += nLev) {
       mat phiProbe(N * nmc, nphi);
       for (int c = 0; c < nmc; ++c) {
@@ -1333,8 +1343,17 @@ public:
       }
       vec g = user_fn(phiProbe, evt, optM).col(0);
       for (int c = 0; c < nLev && l0 + c < 3; ++c) {
-        ueProbeAccum(g, jj, c, l0 + c, ret, scl, bad);
+        ueProbeAccum(g, jj, c, l0 + c, lv, scl, bad);
       }
+    }
+    // per observation, so opposite-signed effects cannot cancel across observations
+    for (int i = 0; i < N; ++i) {
+      if (bad(i, jj)) continue;
+      double st = 0.0;
+      for (unsigned int o = ix_idM(i, 0); o <= ix_idM(i, 1); ++o) {
+        st += ueInformStat(lv(o, 0), lv(o, 1), lv(o, 2));
+      }
+      ret(i, jj) = st;
     }
   }
 
@@ -1343,9 +1362,10 @@ public:
   void ueApplyMask(unsigned int jj, unsigned int col,
                    const mat &ret, const mat &scl, const umat &bad) {
     for (int i = 0; i < N; ++i) {
-      bool havePred = !bad(i, jj) && R_finite(ret(i, jj)) &&
+      double st = ret(i, jj);
+      bool havePred = !bad(i, jj) && R_finite(st) &&
         R_finite(scl(i, jj)) && scl(i, jj) > ueTol;
-      double m = ((std::abs(ret(i, jj)) > ueTol) || !havePred) ? 1.0 : 0.0;
+      double m = ((std::abs(st) > ueTol) || !havePred) ? 1.0 : 0.0;
       double was = current_saem_state->_saemUE(i, col);
       if (was == 0.0 && m == 1.0) ueRevisitUnfroze++;
       else if (was == 1.0 && m == 0.0) ueRevisitFroze++;
@@ -1365,7 +1385,7 @@ public:
     phiBase.cols(i1) = mprior_phi1;
     if (nphi0 > 0) phiBase.cols(i0) = mprior_phi0;
 
-    mat ret(N, nc, fill::zeros);            // the second-difference statistic
+    mat ret(N, nc, fill::zeros);            // the informativeness statistic
     mat scl(N, nc, fill::zeros);            // largest |pred| it is built from
     umat bad(N, nc, fill::zeros);           // a solve that failed anywhere in the cell
 
@@ -3296,6 +3316,17 @@ public:
       IntegerVector eo = as<IntegerVector>(x["penEtaOrd"]);
       _penEtaOrd.assign(eo.begin(), eo.end());
     }
+    _penOmOrd.clear(); _penOmOff.clear(); _penOmKind.clear();
+    if (x.containsElementNamed("penOmOrd") && x.containsElementNamed("penOmOff") &&
+        x.containsElementNamed("penOmKind")) {
+      IntegerVector oo = as<IntegerVector>(x["penOmOrd"]), of = as<IntegerVector>(x["penOmOff"]),
+        ok = as<IntegerVector>(x["penOmKind"]);
+      if (oo.size() == of.size() && oo.size() == ok.size()) {
+        _penOmOrd.assign(oo.begin(), oo.end());
+        _penOmOff.assign(of.begin(), of.end());
+        _penOmKind.assign(ok.begin(), ok.end());
+      }
+    }
     if (x.containsElementNamed("penMap") && x.containsElementNamed("penTheta0")) {
       IntegerVector pm = as<IntegerVector>(x["penMap"]);
       NumericVector pt = as<NumericVector>(x["penTheta0"]);
@@ -5000,6 +5031,8 @@ public:
       }
 
       mat G1=(statphi12+mprior_phi1.t()*mprior_phi1- statphi11.t()*mprior_phi1 - mprior_phi1.t()*statphi11)/N;
+      // moment count behind each G1 diagonal (0: all N subjects)
+      g1Count.zeros(nphi1);
 
       // "msaem" only: G1 above divides by all N uniformly, diluting a split-ETA column's
       // BSV with subjects who rarely belong to that column's component. Override with a
@@ -5020,6 +5053,7 @@ public:
           if (sumW <= 0.0) continue;
           vec dev = statphi11.col(c) - mprior_phi1.col(c);
           G1(c, c) = arma::sum(w % (dev % dev)) / sumW;
+          g1Count(c) = sumW;
         }
       }
 
@@ -5044,6 +5078,7 @@ public:
           vec m1 = statphi11_mix(subpop - 1).col(c);
           vec m2 = statphi12d_mix(subpop - 1).col(c);
           G1(c, c) = arma::sum(w % (m2 - 2.0 * m1 % mu + mu % mu)) / sumW;
+          g1Count(c) = sumW;
         }
       }
 
@@ -6075,6 +6110,8 @@ private:
   uvec pc1;
   mat COV1, COV0, LCOV1, LCOV0, COV21, COV20, MCOV1, MCOV0;
   mat Gamma2_phi1, Gamma2_phi0, mprior_phi1, mprior_phi0;
+  vec g1Count; // per-column moment count behind the M-step's G1 diagonal, 0 for N
+  vec _penMoment; // G1's diagonal during penOmegaMstep()
   mat Gamma2_phi1Report; // the reported omega: Gamma2_phi1 before the minv floor, with fix()ed cells restored
   // ---- MCMC mixing diagnostics -------------------------------------------
   // saem computed its acceptance rate and threw it away, so a chain that had
@@ -6108,6 +6145,10 @@ private:
   // natural ui thetas the callbacks see, and the active phi1 MCMC block
   std::vector<int> _penMap;
   std::vector<int> _penEtaOrd;
+  // omega penalty map of an IOV rewrite (.saemLikPenaltyOmegaMap()): per ini()
+  // eta, its phi1 slot, a second slot of its collapsed group, and the kind
+  // (0 G[o,o]; 1 between-subject G[o,f]; 2 occasion G[o,o] - G[o,f])
+  std::vector<int> _penOmOrd, _penOmOff, _penOmKind;
   std::vector<double> _penTheta;
   const mcmcphi *_penMphi1 = NULL;
 
@@ -6674,6 +6715,7 @@ private:
   // Omega (phi1 order) as the ABI sees it: ini() eta order, neta x neta.
   // Returns neta (0 without etas).
   int penOmegaFrom(const mat &G, std::vector<double> &om) {
+    if (!_penOmKind.empty()) return penOmegaFromMap(G, om);
     const bool reord = !_penEtaOrd.empty();
     const int ne = reord ? (int)_penEtaOrd.size() : (int)G.n_rows;
     om.assign((size_t)ne * (size_t)ne, 0.0);
@@ -6683,6 +6725,29 @@ private:
       for (int l = 0; l < ne; ++l) {
         int r = reord ? _penEtaOrd[(size_t)l] : l;
         if (r >= 0 && r < (int)G.n_cols) om[(size_t)k + (size_t)l * ne] = G(q, r);
+      }
+    }
+    return ne;
+  }
+  // ini() eta k's variance under the IOV map
+  double penOmMapVar(const mat &G, int k) {
+    const int a = _penOmOrd[(size_t)k], f = _penOmOff[(size_t)k], kk = _penOmKind[(size_t)k];
+    if (kk == 0) return G(a, a);
+    if (f < 0 || f >= (int)G.n_rows) return 0.0;
+    return kk == 1 ? G(a, f) : G(a, a) - G(a, f);
+  }
+  int penOmegaFromMap(const mat &G, std::vector<double> &om) {
+    const int ne = (int)_penOmKind.size();
+    om.assign((size_t)ne * (size_t)ne, 0.0);
+    auto ok = [&](int k) { return _penOmOrd[(size_t)k] >= 0 && _penOmOrd[(size_t)k] < (int)G.n_rows; };
+    for (int k = 0; k < ne; ++k) {
+      if (!ok(k)) continue;
+      om[(size_t)k * (ne + 1)] = penOmMapVar(G, k);
+      // an occasion variance is independent of every other eta
+      if (_penOmKind[(size_t)k] == 2) continue;
+      for (int l = 0; l < ne; ++l) {
+        if (l == k || !ok(l) || _penOmKind[(size_t)l] == 2) continue;
+        om[(size_t)k + (size_t)l * ne] = G(_penOmOrd[(size_t)k], _penOmOrd[(size_t)l]);
       }
     }
     return ne;
@@ -6701,36 +6766,111 @@ private:
                            NULL, NULL);
   }
 
-  // Is omega entry (i, j) of an n x n block free for the penalized M-step?
-  bool penOmegaEntryFree(unsigned int i, unsigned int j, unsigned int n, unsigned int kiter) {
-    if (i != j && (kiter <= (unsigned int)nb_correl || covstruct1(i, j) == 0)) return false;
-    // a mixture-split eta's moments come from its component, not all N subjects
-    if (nMix > 1 && omegaShareSubpop.n_elem == n &&
-        (omegaShareSubpop(i) >= 1 || omegaShareSubpop(j) >= 1)) return false;
-    // pooled (IOV) copies are tied; poolOmegaGroups() owns them
-    if (omegaPool.n_elem == n && (omegaPool(i) >= 1 || omegaPool(j) >= 1)) return false;
-    return !(Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
-                                       any(Gamma2_phi1fixedIx == j + i * n)));
+  bool penOmFixed(unsigned int i, unsigned int j, unsigned int n) {
+    return Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
+                                     any(Gamma2_phi1fixedIx == j + i * n));
+  }
+  // column c has no off-diagonal that is free or held non-zero in G0
+  bool penOmDiagOnly(const mat &G0, unsigned int c, bool corr) {
+    for (unsigned int cc = 0; cc < G0.n_rows; ++cc) {
+      if (cc == c) continue;
+      if ((corr && covstruct1(c, cc) != 0) || G0(c, cc) != 0.0) return false;
+    }
+    return true;
+  }
+  // column c is in a pooled (IOV) group; a group of one is an ordinary column
+  bool penOmInPool(unsigned int c) {
+    return omegaPool.n_elem == (unsigned int)nphi1 && omegaPool(c) >= 1 &&
+      accu(omegaPool == omegaPool(c)) >= 2;
+  }
+
+  // Free entries outside the pooled groups, one parameter each
+  void penOmOwnCells(unsigned int n, bool corr, penOmegaCells &cells, std::vector<char> &nonneg) {
+    for (unsigned int j = 0; j < n; ++j) {
+      for (unsigned int i = j; i < n; ++i) {
+        if (i != j && (!corr || covstruct1(i, j) == 0)) continue;
+        // a pooled column's entries are tied in penOmPoolCells(), or left to poolOmegaGroups()
+        if (penOmInPool(i) || penOmInPool(j) || penOmFixed(i, j, n)) continue;
+        // a zero moment carries no information: log(v) alone has no minimum
+        if (_penMoment(i) <= 0.0 || _penMoment(j) <= 0.0) continue;
+        cells.push_back({std::make_pair((arma::uword)i, (arma::uword)j)});
+        nonneg.push_back(0);
+      }
+    }
+  }
+
+  // A pooled group's diagonal (and, in the collapsed form, its off-diagonal)
+  // as one tied parameter; its moment counts the subject-occasions present
+  void penOmPoolGroup(const mat &G0, bool corr, const uvec &ix, penOmegaCells &cells,
+                      std::vector<char> &nonneg, vec &wDiag) {
+    const unsigned int n = G0.n_rows;
+    std::vector<std::pair<arma::uword, arma::uword> > dg, off;
+    bool fixedG = false, offOk = corr, dOnly = true;
+    for (unsigned int a = 0; a < ix.n_elem; ++a) {
+      fixedG = fixedG || penOmFixed(ix(a), ix(a), n);
+      dOnly = dOnly && penOmDiagOnly(G0, ix(a), corr);
+      dg.emplace_back(ix(a), ix(a));
+      for (unsigned int b = a + 1; b < ix.n_elem; ++b) {
+        offOk = offOk && covstruct1(ix(b), ix(a)) != 0 && !penOmFixed(ix(b), ix(a), n);
+        off.emplace_back(ix(b), ix(a));
+      }
+    }
+    // no moment: nothing to estimate
+    if (all(_penMoment(ix) <= 0.0)) return;
+    // collapsed form: the off-diagonal is the between-subject variance
+    if (offOk) { cells.push_back(off); nonneg.push_back(omegaPoolMean ? 1 : 0); }
+    if (fixedG) return;
+    vec cnt(ix.n_elem);
+    for (unsigned int a = 0; a < ix.n_elem; ++a) cnt(a) = poolPresentCount(ix(a), ix(a));
+    // no occasion present anywhere: nothing to estimate
+    if (dOnly && accu(cnt) <= 0.0) return;
+    cells.push_back(dg);
+    nonneg.push_back(0);
+    if (!dOnly) return;
+    for (unsigned int a = 0; a < ix.n_elem; ++a) wDiag(ix(a)) = cnt(a);
+  }
+  void penOmPoolCells(const mat &G0, bool corr, penOmegaCells &cells, std::vector<char> &nonneg,
+                      vec &wDiag) {
+    if (omegaPool.n_elem != G0.n_rows || G0.n_rows == 0) return;
+    for (unsigned int g = 1; g <= omegaPool.max(); ++g) {
+      uvec ix = find(omegaPool == g);
+      if (ix.n_elem >= 2) penOmPoolGroup(G0, corr, ix, cells, nonneg, wDiag);
+    }
   }
 
   // Penalized omega M-step (likPenaltyOmega.h) on the estimated, non-fixed
-  // entries of the closed-form update G1.
+  // entries of the closed-form update G1.  A pooled (IOV) group's tied entries
+  // move as one parameter, and a diagonal-only column whose moment comes from
+  // fewer than N subjects (a mixture component, the present occasions) keeps
+  // that count in the likelihood.
   void penOmegaMstep(mat &G1, unsigned int kiter) {
     if (nlmixrPenNPop() == 0 || G1.n_elem == 0) return;
     const unsigned int n = G1.n_rows;
-    std::vector<arma::uword> fr, fc;
-    for (unsigned int j = 0; j < n; ++j) {
-      for (unsigned int i = j; i < n; ++i) {
-        if (!penOmegaEntryFree(i, j, n, kiter)) continue;
-        fr.push_back(i); fc.push_back(j);
-      }
-    }
+    const bool corr = kiter > (unsigned int)nb_correl;
     // candidates hold the structure and fixed values the update applies later
     mat G0 = G1 % covstruct1;
-    if (kiter <= (unsigned int)nb_correl) G0 = diagmat(G0);
+    if (!corr) G0 = diagmat(G0);
     if (Gamma2_phi1fixed == 1) G0.elem(Gamma2_phi1fixedIx) = Gamma2_phi1fixedValues(Gamma2_phi1fixedIx);
-    if (penOmegaMstepCore(G0, G1, fr, fc, (double)N,
-                          [this](const mat &G) { return penPopAtOmega(G); })) G1 = G0;
+    // the variance floor the update applies afterwards; a zero moment is not PD
+    if (minv.n_elem == (unsigned int)nphi && i1.n_elem == n) {
+      vec gmin = minv(i1);
+      for (unsigned int c = 0; c < n; ++c) G0(c, c) = std::max(G0(c, c), gmin(c));
+    }
+    _penMoment = G1.diag();
+    vec wDiag(n);
+    wDiag.fill(-1.0);
+    if (g1Count.n_elem == n) {
+      for (unsigned int c = 0; c < n; ++c) {
+        if (g1Count(c) > 0.0 && penOmDiagOnly(G0, c, corr)) wDiag(c) = g1Count(c);
+      }
+    }
+    penOmegaCells cells;
+    std::vector<char> nonneg;
+    penOmOwnCells(n, corr, cells, nonneg);
+    penOmPoolCells(G0, corr, cells, nonneg, wDiag);
+    if (penOmegaMstepCore(G0, G1, cells, (double)N,
+                          [this](const mat &G) { return penPopAtOmega(G); }, wDiag,
+                          &Gamma2_phi1, nonneg)) G1 = G0;
   }
 
   // Penalized M-step for one block: the update b0 (closed form, plus any

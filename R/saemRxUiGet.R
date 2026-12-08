@@ -118,7 +118,8 @@ rxUiGet.saemFunction <- function(x, ...) {
         .(.ui$saemParamsToEstimate),
         .(.penIni$name),
         .(.penIni$est),
-        .(.ui$saemOmegaTrans)
+        .(.ui$saemOmegaTrans),
+        .(.saemLikPenaltyOmegaMap(.ui))
       )
       .ret <- .Call(`_nlmixr2est_saem_fit`, a, PACKAGE = "nlmixr2est")
       attr(.ret, "dopred") <- .(.fnPred)
