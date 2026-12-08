@@ -23840,36 +23840,53 @@ static void adviPenLpoGrad(const NumericVector &theta, int ntheta, const Numeric
   for (int k = 0; k < (int)Om.n_rows && k < gLpo.size(); ++k) gLpo[k] -= 0.5 * G(k, k) * Om(k, k);
 }
 
-// Penalize the emvi variance M-step targets wT (diagonal), fixed etas held.
-static void adviPenOmegaTarget(std::vector<double> &wT, const LogicalVector &omegaFix,
-                               const NumericVector &theta, int ntheta,
-                               const NumericVector &lpo, const NumericMatrix &mu,
-                               const arma::mat &crossL, int N) {
-  if (nlmixrPenNPop() == 0) return;
-  arma::mat S = adviPenOmega(lpo);
-  if (wT.size() != S.n_rows) return;
-  std::vector<arma::uword> fr;
+// Whether the penalized emvi M-step also moves the modeled off-diagonals.
+static bool adviPenOmegaOff(const arma::mat *target, arma::uword n) {
+  return _advi.omOff && target != NULL && target->n_rows == n &&
+    _advi.omMaskOff.n_rows == n;
+}
+
+// Seed S's free diagonal with wT and list those entries in fr/fc.
+static void adviPenOmegaFreeDiag(arma::mat &S, const std::vector<double> &wT,
+                                 const LogicalVector &omegaFix,
+                                 std::vector<arma::uword> &fr,
+                                 std::vector<arma::uword> &fc) {
   for (arma::uword k = 0; k < S.n_rows; ++k) {
     if (omegaFix[k]) continue;
     S(k, k) = wT[k];
-    fr.push_back(k);
+    fr.push_back(k); fc.push_back(k);
+  }
+}
+
+// Penalize the emvi omega M-step targets: the variances wT and, with modeled
+// covariances (target: the posterior second moments), the free off-diagonals
+// of target unless holdOff.  Fixed entries are held.
+static void adviPenOmegaTarget(std::vector<double> &wT, const LogicalVector &omegaFix,
+                               const NumericVector &theta, int ntheta,
+                               const NumericVector &lpo, arma::mat *target, bool holdOff,
+                               int N) {
+  if (nlmixrPenNPop() == 0) return;
+  arma::mat S = adviPenOmega(lpo);
+  if (wT.size() != S.n_rows) return;
+  const bool off = adviPenOmegaOff(target, S.n_rows);
+  std::vector<arma::uword> fr, fc;
+  adviPenOmegaFreeDiag(S, wT, omegaFix, fr, fc);
+  // second moments: wT on the diagonal, the posterior cross moments off it
+  arma::mat Sm = off ? *target : S;
+  Sm.diag() = arma::vec(wT);
+  if (off && !holdOff) {
+    penOmegaAddFreeOff(S, Sm, [](arma::uword i, arma::uword j) {
+      return _advi.omMaskOff(i, j) && !_advi.omFixM(i, j);
+    }, fr, fc);
   }
   std::vector<double> th(theta.begin(), theta.end());
-  // second moments: wT (every eta) on the diagonal; with modeled covariances the
-  // posterior cross moments (plus the full-rank posterior covariance) off it
-  arma::mat Sm = S;
-  Sm.diag() = arma::vec(wT);
-  if (_advi.omOff && mu.ncol() == (int)S.n_rows) {
-    arma::mat M(const_cast<double *>(&mu[0]), mu.nrow(), mu.ncol(), false, true);
-    arma::mat C = M.t() * M / (double)N;
-    if (crossL.n_rows == C.n_rows) C += crossL;
-    C.diag() = arma::vec(wT);
-    Sm = C;
-  }
-  if (!penOmegaMstepCore(S, Sm, fr, fr, (double)N, [&](const arma::mat &G) {
+  if (!penOmegaPdStart(S, fr, fc) ||
+      !penOmegaMstepCore(S, Sm, fr, fc, (double)N, [&](const arma::mat &G) {
         return nlmixrPenPopAll(ntheta, th.data(), (int)G.n_rows, G.memptr(), N, NULL, NULL);
       })) return;
-  for (size_t a = 0; a < fr.size(); ++a) wT[fr[a]] = S(fr[a], fr[a]);
+  for (size_t a = 0; a < fr.size(); ++a)
+    if (fr[a] == fc[a]) wT[fr[a]] = S(fr[a], fr[a]);
+  if (off) penOmegaPutOff(S, fr, fc, *target);
 }
 
 //[[Rcpp::export]]
@@ -24122,22 +24139,26 @@ List adviLoop_(NumericMatrix mu0, NumericMatrix omega0, NumericVector theta0,
       for (int i = 0; i < N; ++i) s += mu(i, k) * mu(i, k) + std::exp(2.0 * omega(i, k));
       wT[(size_t)k] = s / N;
     }
-    adviPenOmegaTarget(wT, omegaFix, theta, ntheta, logPopOmega, mu, arma::mat(), N);
-    for (int k = 0; k < neta; ++k) {
-      if (omegaFix[k]) continue;
-      double wCur = std::exp(logPopOmega[k]);
-      logPopOmega[k] = std::log((1.0 - gam) * wCur + gam * wT[(size_t)k]);
-    }
     // modeled off-diagonals, same damped M-step.  The mean-field posterior is
     // independent across etas, so the cross target is mean_i(mu_ik mu_ij) only.
+    arma::mat target;
     if (_advi.omOff) {
-      arma::mat target(neta, neta, arma::fill::zeros);
+      target.zeros(neta, neta);
       for (int i = 0; i < N; ++i) {
         arma::vec m(neta);
         for (int k = 0; k < neta; ++k) m[k] = mu(i, k);
         target += m * m.t();
       }
       target /= (double)N;
+    }
+    adviPenOmegaTarget(wT, omegaFix, theta, ntheta, logPopOmega, &target,
+                       gi < _advi.nbCorrel, N);
+    for (int k = 0; k < neta; ++k) {
+      if (omegaFix[k]) continue;
+      double wCur = std::exp(logPopOmega[k]);
+      logPopOmega[k] = std::log((1.0 - gam) * wCur + gam * wT[(size_t)k]);
+    }
+    if (_advi.omOff) {
       // Off-diagonal gain RESTARTS at release.  saem's nb_correl sits inside the
       // burn-in, where the gain is still 1, so correlations are freed while the
       // M-step can still move them; advi's gain decays as 1/(10+gi) over the
@@ -24501,26 +24522,13 @@ static std::vector<double> adviVarTargetFR(const NumericMatrix &mu, const Numeri
   return wT;
 }
 
-// mean_i L_i L_i', the posterior cross-covariance the penalized target needs.
-static arma::mat adviCrossLFR(const NumericMatrix &Lpack, int N, int neta) {
-  arma::mat crossL;
-  if (!_advi.omOff || nlmixrPenNPop() == 0) return crossL;
-  crossL.zeros(neta, neta);
-  for (int i = 0; i < N; ++i) {
-    arma::mat L = adviLowerL(Lpack, i, neta);
-    crossL += L * L.t();
-  }
-  crossL /= (double)N;
-  return crossL;
-}
-
 // modeled off-diagonals: the full-rank posterior HAS cross-covariance, so
 // the target carries (L_i L_i')_kj alongside mu_ik mu_ij
-static void adviOmOffFR(const NumericMatrix &mu, const NumericMatrix &Lpack,
-                        NumericVector &logPopOmega, int gi) {
-  if (!_advi.omOff) return;
+static arma::mat adviOmTargetFR(const NumericMatrix &mu, const NumericMatrix &Lpack) {
+  arma::mat target;
+  if (!_advi.omOff) return target;
   const int N = mu.nrow(), neta = mu.ncol();
-  arma::mat target(neta, neta, arma::fill::zeros);
+  target.zeros(neta, neta);
   for (int i = 0; i < N; ++i) {
     arma::mat L = adviLowerL(Lpack, i, neta);
     arma::vec m(neta);
@@ -24528,6 +24536,11 @@ static void adviOmOffFR(const NumericMatrix &mu, const NumericMatrix &Lpack,
     target += m * m.t() + L * L.t();
   }
   target /= (double)N;
+  return target;
+}
+
+static void adviOmOffFR(const arma::mat &target, NumericVector &logPopOmega, int gi) {
+  if (!_advi.omOff) return;
   // Off-diagonal gain RESTARTS at release.  saem's nb_correl sits inside the
   // burn-in, where the gain is still 1, so correlations are freed while the
   // M-step can still move them; advi's gain decays as 1/(10+gi) over the
@@ -24545,14 +24558,15 @@ static void adviOmegaMstepFR(const NumericMatrix &mu, const NumericMatrix &Lpack
                              const NumericVector &theta, double gam, int gi) {
   const int N = mu.nrow(), neta = mu.ncol();
   std::vector<double> wT = adviVarTargetFR(mu, Lpack);
-  arma::mat crossL = adviCrossLFR(Lpack, N, neta);
-  adviPenOmegaTarget(wT, omegaFix, theta, theta.size(), logPopOmega, mu, crossL, N);
+  arma::mat target = adviOmTargetFR(mu, Lpack);
+  adviPenOmegaTarget(wT, omegaFix, theta, theta.size(), logPopOmega, &target,
+                     gi < _advi.nbCorrel, N);
   for (int k = 0; k < neta; ++k) {
     if (omegaFix[k]) continue;
     double wCur = std::exp(logPopOmega[k]);
     logPopOmega[k] = std::log((1.0 - gam) * wCur + gam * wT[(size_t)k]);
   }
-  adviOmOffFR(mu, Lpack, logPopOmega, gi);
+  adviOmOffFR(target, logPopOmega, gi);
 }
 
 List adviLoopFR_(NumericMatrix mu0, NumericMatrix Lpack0, NumericVector theta0,
