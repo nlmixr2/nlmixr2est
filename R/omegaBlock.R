@@ -53,6 +53,11 @@
   ## at its ini value -- so the reported omega would disagree with the omega the
   ## fit actually used.
   .decl <- tryCatch(.omegaBlockFromIniDf(rxode2::rxUiDecompress(u)$iniDf, .nm)$mat, error = function(e) NULL)
+  if (!is.null(.decl) && all((omegaMat != 0) <= (.decl != 0))) {
+    ## declared structure unchanged: write in place, since re-declaring a block
+    ## with ini() moves it after the other etas and renumbers them
+    return(.omegaWriteIniDf(u, omegaMat))
+  }
   .adj <- if (is.null(.decl)) omegaMat != 0 else (.decl != 0 | omegaMat != 0)
   .comp <- .omegaBlockIds(.adj)
   for (.b in unique(.comp)) {
@@ -71,6 +76,28 @@
     u <- do.call(rxode2::ini, list(u, str2lang(.expr)))
   }
   u
+}
+
+#' Write a fitted omega matrix into the existing omega rows of a ui's iniDf
+#'
+#' @param u ui whose declared omega structure covers `omegaMat`'s nonzeros
+#' @param omegaMat dimnamed fitted omega
+#' @return a new ui with the same eta numbering
+#' @noRd
+.omegaWriteIniDf <- function(u, omegaMat) {
+  .uiD <- rxode2::.copyUi(rxode2::rxUiDecompress(u))
+  .idf <- .uiD$iniDf
+  .etaRow <- !is.na(.idf$neta1) & .idf$neta1 == .idf$neta2
+  .byNeta <- setNames(.idf$name[.etaRow], as.character(.idf$neta1[.etaRow]))
+  for (.r in which(!is.na(.idf$neta1))) {
+    .i <- .byNeta[[as.character(.idf$neta1[.r])]]
+    .j <- .byNeta[[as.character(.idf$neta2[.r])]]
+    if (.i %in% colnames(omegaMat) && .j %in% colnames(omegaMat)) {
+      .idf$est[.r] <- signif(omegaMat[.i, .j], 12)
+    }
+  }
+  assign("iniDf", .idf, envir = .uiD)
+  rxode2::rxUiCompress(.uiD)
 }
 
 #' The fitted omega as a dimnamed matrix from a vae/vi fit list: the full
