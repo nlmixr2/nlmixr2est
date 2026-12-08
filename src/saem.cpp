@@ -3377,6 +3377,7 @@ public:
     nonCenteredPhase = x.containsElementNamed("nonCenteredPhase") ? as<int>(x["nonCenteredPhase"]) : 0;
     nonMuThetaTol = x.containsElementNamed("nonMuThetaTol") ?
       as<double>(x["nonMuThetaTol"]) : 1.0e-4;
+    _penOmOpt = penOmegaOptsFrom(x);
     phi1ThetaEvery = x.containsElementNamed("phi1ThetaEvery") ?
       as<int>(x["phi1ThetaEvery"]) : 1;
     if (phi1ThetaEvery < 1) phi1ThetaEvery = 1;
@@ -5921,6 +5922,7 @@ private:
   mat Gamma2_phi1, Gamma2_phi0, mprior_phi1, mprior_phi0;
   vec g1Count; // per-column moment count behind the M-step's G1 diagonal, 0 for N
   vec _penMoment; // G1's diagonal during penOmegaMstep()
+  penOmegaOpts _penOmOpt; // saemControl(penOmega*)
   mat Gamma2_phi1Report; // the reported omega: Gamma2_phi1 before the minv floor, with fix()ed cells restored
   // ---- MCMC mixing diagnostics -------------------------------------------
   // saem computed its acceptance rate and threw it away, so a chain that had
@@ -6681,7 +6683,7 @@ private:
     penOmPoolCells(G0, corr, cells, nonneg, wDiag);
     if (penOmegaMstepCore(G0, G1, cells, (double)N,
                           [this](const mat &G) { return penPopAtOmega(G); }, wDiag,
-                          &Gamma2_phi1, nonneg)) G1 = G0;
+                          &Gamma2_phi1, nonneg, _penOmOpt)) G1 = G0;
   }
 
   // Penalized M-step for one block: the update b0 (closed form, plus any

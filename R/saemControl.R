@@ -411,6 +411,13 @@
 #'   refinement (`newuoa`'s `rhoend`, the nelder-mead relative objective
 #'   tolerance, or the `optimize()` `tol`).
 #'
+#' @param penOmegaFdStep,penOmegaFdFloor,penOmegaHessStep,penOmegaMaxIter,penOmegaLineSearch,penOmegaTol
+#'   Settings of the damped Newton step that minimizes the penalized omega
+#'   M-step under a `likPenalty`: the finite-difference step relative to the
+#'   standard deviation (`penOmegaFdStep`), its floor on that scale
+#'   (`penOmegaFdFloor`), the Hessian step multiple (`penOmegaHessStep`), the
+#'   iteration and step-halving budgets, and the relative step tolerance.
+#'
 #' @param muNonCentered Boolean (default `FALSE`); after the M-step, shift each
 #'   free intercept-only mu-referenced mean with every subject's eta held fixed,
 #'   scored on the data likelihood by one BHHH step with NONMEM's step-halving
@@ -607,6 +614,12 @@ saemControl <- function(
   nonMuThetaMaxEval = 25L,
   nonMuThetaTol = .Machine$double.eps^0.25,
   nonMuThetaEvery = 1L,
+  penOmegaFdStep = 1e-5,
+  penOmegaFdFloor = 1e-8,
+  penOmegaHessStep = 10,
+  penOmegaMaxIter = 50L,
+  penOmegaLineSearch = 30L,
+  penOmegaTol = 1e-10,
   muNonCentered = FALSE,
   omegaNonCentered = FALSE,
   nonCenteredPhase = c("all", "burnin"),
@@ -745,6 +758,14 @@ saemControl <- function(
   mixSampleMethod <- match.arg(mixSampleMethod)
   nonMuTheta <- match.arg(nonMuTheta)
   nonMuThetaOpt <- match.arg(nonMuThetaOpt)
+  .penOm <- .penOmegaControl(
+    penOmegaFdStep,
+    penOmegaFdFloor,
+    penOmegaHessStep,
+    penOmegaMaxIter,
+    penOmegaLineSearch,
+    penOmegaTol
+  )
   checkmate::assertLogical(autoStop, any.missing = FALSE, len = 1)
   checkmate::assertLogical(saCovAutoStop, any.missing = FALSE, len = 1)
   checkmate::assertIntegerish(stopWindow, any.missing = FALSE, len = 1, lower = 4)
@@ -921,6 +942,12 @@ saemControl <- function(
     nonMuThetaMaxEval = as.integer(nonMuThetaMaxEval),
     nonMuThetaTol = nonMuThetaTol,
     nonMuThetaEvery = as.integer(nonMuThetaEvery),
+    penOmegaFdStep = .penOm$penOmegaFdStep,
+    penOmegaFdFloor = .penOm$penOmegaFdFloor,
+    penOmegaHessStep = .penOm$penOmegaHessStep,
+    penOmegaMaxIter = .penOm$penOmegaMaxIter,
+    penOmegaLineSearch = .penOm$penOmegaLineSearch,
+    penOmegaTol = .penOm$penOmegaTol,
     muNonCentered = muNonCentered,
     omegaNonCentered = omegaNonCentered,
     nonCenteredPhase = nonCenteredPhase,
