@@ -338,7 +338,7 @@ posthocControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x6265bec8ddd8>
+#> <bytecode: 0x5f4aa777e628>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
