@@ -33,6 +33,7 @@ foceiControl(
     "r", "s")),
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
+  covGrad = FALSE,
   corWarn = 0.95,
   covFull = TRUE,
   fast = FALSE,
@@ -406,6 +407,28 @@ says "accepted"); otherwise they are measured as usual ("fell back").
 \item{corWarn}{warn when two estimates' correlation is at least this in
 absolute value after the covariance step; \code{NA} or \code{Inf} turns
 the warning off.}
+
+\item{covGrad}{opt-in (default \code{FALSE}: the covariance of every fit,
+\code{fast = TRUE} included, is unchanged).  When \code{TRUE} on a
+\code{fast = TRUE} fit, the full
+covariance (\code{covFull = TRUE}) takes \code{S} from the exact
+per-subject scores of the analytic gradient and \code{R} (half the Hessian
+of the objective) from central differences (relative step \code{1e-4}) of
+the exact analytic gradient: \code{2 * npar} gradients and one at the
+estimate (for the scores), instead of the objective's step search and
+\code{npar^2} stencil.  For FOCEI and FOCE the gradient at a perturbed
+parameter is taken at the individual modes predicted to first order from
+the estimate's (\code{d eta-hat / d theta} comes with the gradient), with no
+inner re-solve there; the predictor's error is even in the step and cancels in
+the central difference.  The covariance step's (tightened) ODE tolerance is
+used for these gradients.  The exact Laplace and AGQ, and a fit with no
+predictor, re-converge the modes at the perturbed points instead.  It changes how \code{R} and
+\code{S} are computed, not which of them \code{covMethod} installs.
+\code{fit$env$covRGrad} is \code{TRUE} when it served.  A fit it does not
+cover (\code{fast = FALSE}, \code{covFull = FALSE}, a mixture, a prior or
+a penalty, a subject on the finite-difference gradient, or an asymmetric
+differenced Hessian) says so in one message and takes the usual
+finite-difference covariance.}
 
 \item{covFull}{shape of \code{fit$cov}.  \code{TRUE} (default) installs the
 full theta + residual sigma + Omega covariance (assembled analytically for

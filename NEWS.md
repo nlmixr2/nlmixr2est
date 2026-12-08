@@ -54,6 +54,16 @@
 ## New features
 
 - The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid; a model with a modeled `f()`/`alag()`/`rate()`/`dur()` keeps the full grid too.
+- `foceiControl(covGrad = TRUE)` (opt-in, default `FALSE`): on a `fast = TRUE`
+  fit, the full covariance takes `S` from
+  the exact per-subject scores of the analytic gradient and `R` from central
+  differences of the exact gradient (`2 * npar + 1` gradients instead of the
+  objective's `npar^2` stencil).  The gradient at each perturbed point is taken
+  at the modes predicted to first order for FOCEI and FOCE, so no inner problem
+  is re-solved there (`fit$env$covRGrad` marks it).  A fit it does not cover says so in one
+  message and takes the finite-difference covariance.  Defaults are unchanged:
+  with `covGrad = FALSE` the covariance of every fit, `fast = TRUE` included,
+  is what it was.
 - With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles,
   nlmixr2/rxode2#1926), the FOCEi and nlm-family fit setups compile their
   prediction, inner and sensitivity models in the background, as many at once
