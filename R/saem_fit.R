@@ -463,6 +463,12 @@
   }
   ## if(length(dat) !=7) stop("SAEM doesn't support time varying covariates yet.");
   .rx <- attr(model$saem_mod, "rx")
+  # saemControl(nonMuThetaOpt="newton"): solve the variant carrying exact
+  # d(rx_pred_)/d(phi0) outputs; it shares saem_mod's params() order
+  if (!is.null(model$saemNewtonRx)) {
+    .rx <- model$saemNewtonRx
+    opt$saemPhi0SensIx <- model$saemNewtonIx
+  }
   .pars <- .rx$params
   .pars <- setNames(rep(1.1, length(.pars)), .pars)
   .pars <- .pars[!(names(.pars) %in% inPars)]

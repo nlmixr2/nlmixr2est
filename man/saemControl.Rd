@@ -83,7 +83,7 @@ saemControl(
   mixProbPriorN = 20,
   mixSampleMethod = c("parallel", "msaem"),
   nonMuTheta = c("regress", "eta"),
-  nonMuThetaOpt = c("nelderMead", "newuoa", "optimize"),
+  nonMuThetaOpt = c("nelderMead", "newuoa", "optimize", "newton"),
   nonMuThetaSweeps = 2L,
   nonMuThetaMaxEval = 20L,
   nonMuThetaTol = 1e-04,
@@ -657,17 +657,20 @@ optimization over all free `phi0` coordinates under the `nonMuThetaMaxEval`
 budget, so they move `phi0` toward the optimum rather than reaching it;
 `"newuoa"` needs at least two free coordinates, otherwise `"optimize"` is
 used.  `"optimize"` is coordinate descent with R's golden-section
-`optimize()`.}
+`optimize()`.  `"newton"` takes one step-halved Newton step from exact
+sensitivities of the model (Gauss-Newton information for Gaussian
+endpoints, BHHH for general likelihoods), also for general-likelihood
+fits; models it cannot differentiate fall back to `"nelderMead"`.}
 
 \item{nonMuThetaSweeps}{Number of coordinate-descent sweeps per refinement
 for `nonMuThetaOpt="optimize"` (default 2).}
 
 \item{nonMuThetaMaxEval}{Objective-evaluation budget of one refinement for
 `nonMuThetaOpt="nelderMead"` or `"newuoa"` (default 20, as Monolix); 0 means
-ten
-evaluations per free non-mu theta instead.  `"newuoa"` needs `2n+3`
+ten evaluations per free non-mu theta instead.  `"newuoa"` needs `2n+3`
 evaluations to build its first quadratic model, and is raised to that when
-the budget is smaller.}
+the budget is smaller.  For `"newton"` it caps the step-halving
+evaluations (0 means 10).}
 
 \item{nonMuThetaTol}{Convergence tolerance of the `nonMuTheta="regress"`
 refinement (default `1e-4`): the absolute objective tolerance of

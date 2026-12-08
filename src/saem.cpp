@@ -570,6 +570,12 @@ static inline void _saemOpt(int n, double *pxmin) {
 // Diagnostic: optimizations skipped because the SA gain was frozen at zero
 // (phi0 refinement, residual-error optimization).
 static long _saemSkipPhi0N = 0;
+// saemControl(nonMuThetaOpt="newton"): lhs offset of each phi0 column's exact
+// d(rx_pred_)/d(phi0) (-1 none), and those columns as read by the last native
+// solve, one row per row of user_function's g
+static arma::ivec _saemPhi0SensIx;
+static arma::mat _saemPhi0SensG;
+static long _saemPhi0NewtonN = 0, _saemPhi0NewtonEvalN = 0;
 static long _saemSkipResidN = 0;
 
 // Run the residual-error optimizer, unless the stochastic-approximation gain is frozen
@@ -1374,6 +1380,133 @@ public:
     }
   }
 
+  // Score `grad` (of the -loglik objective) and information `H` over the free
+  // phi0 coordinates of a normal model, exactly differentiating phi0NormalSSR
+  // through f; H is the expected (Gauss-Newton) information, so it is PSD.
+  void phi0NewtonNormal(const vec &f, const mat &S, vec &grad, mat &H) {
+    const double double_xmin = 1.0e-200, xmax = 1e300;
+    const int nF = (int)gPhi0FreeIx.size();
+    rowvec sv(nF);
+    for (int k = 0; k < nmc; k++) {
+      for (int b = 0; b < nendpnt; b++) {
+        int nb = (int)(y_offset(b + 1) - y_offset(b));
+        for (int i = 0; i < nb; i++) {
+          const uword oi = ix_sorting(y_offset(b) + i);
+          const uword row = (uword)k * ntotal + oi;
+          double fi = f(row);
+          double ft = _powerD(fi, lambda(b), yj(b), low(b), hi(b));
+          double dft = _powerDD(fi, lambda(b), yj(b), low(b), hi(b));
+          double yt = hasFixedObsTransform ? ysTrans(y_offset(b) + i)
+            : _powerD(ys(y_offset(b) + i), lambda(b), yj(b), low(b), hi(b));
+          double w = resWAt(oi);
+          double g = (ares(b) + bres(b) * std::fabs(ft)) * w;
+          double dg = (ft >= 0.0 ? 1.0 : -1.0) * bres(b) * w;
+          if (g == 0.0 || g < double_xmin || g > xmax) {
+            g = (g == 0.0) ? 1.0 : std::min(std::max(g, double_xmin), xmax);
+            dg = 0.0;
+          }
+          double e = yt - ft;
+          double dLdft = -e / (g * g) + (1.0 / g - e * e / (g * g * g)) * dg;
+          double info = (1.0 + 2.0 * dg * dg) / (g * g);
+          for (int fi2 = 0; fi2 < nF; fi2++) sv(fi2) = S(row, gPhi0FreeIx[(size_t)fi2]);
+          if (!std::isfinite(dLdft) || !std::isfinite(dft) || !sv.is_finite()) continue;
+          grad += (dLdft * dft) * sv.t();
+          H += (info * dft * dft) * (sv.t() * sv);
+        }
+      }
+    }
+  }
+
+  // The same for a general likelihood (rx_pred_ is the per-observation
+  // loglik): the exact score, and the BHHH information from each chain row's
+  // (subject's) summed score.
+  void phi0NewtonLik(const mat &S, vec &grad, mat &H) {
+    const int nF = (int)gPhi0FreeIx.size();
+    mat rowScore(nF, (uword)N * nmc, fill::zeros);
+    for (int k = 0; k < nmc; ++k) {
+      for (int j = 0; j < ntotal; ++j) {
+        const uword row = (uword)k * ntotal + j;
+        const uword col = (uword)k * N + obs_subject(j);
+        for (int fi = 0; fi < nF; ++fi) {
+          double d = S(row, gPhi0FreeIx[(size_t)fi]);
+          if (std::isfinite(d)) rowScore(fi, col) += d;
+        }
+      }
+    }
+    grad -= sum(rowScore, 1);
+    H += rowScore * rowScore.t();
+  }
+
+  // Penalty gradient/Hessian over the free phi0 coordinates by central
+  // differences (no solve involved).
+  void phi0NewtonPenalty(const Rcpp::NumericVector &par0, vec &grad, mat &H) {
+    if (_penMap.empty() || nlmixrPenNPop() == 0) return;
+    const int nF = (int)gPhi0FreeIx.size();
+    std::vector<double> p(par0.begin(), par0.end());
+    const double h = 1e-4, p0 = penPhi0(p.data());
+    for (int a = 0; a < nF; ++a) {
+      const int ca = gPhi0FreeIx[(size_t)a];
+      p[ca] = par0[ca] + h; const double fp = penPhi0(p.data());
+      p[ca] = par0[ca] - h; const double fm = penPhi0(p.data());
+      p[ca] = par0[ca];
+      grad(a) += (fp - fm) / (2.0 * h);
+      H(a, a) += std::max(0.0, (fp - 2.0 * p0 + fm) / (h * h));
+    }
+  }
+
+  // nonMuThetaOpt="newton": one Newton step on the free phi0 coordinates from
+  // the exact sensitivities of the solve at the current phi0, projected into
+  // [lo, hi] and step-halved until the objective decreases (at most
+  // nonMuThetaMaxEval evaluations).  xmin stays at par0 when no step helps.
+  void phi0NewtonStep(const Rcpp::NumericVector &par0, const Rcpp::NumericVector &lo,
+                      const Rcpp::NumericVector &hi, bool doFreeze,
+                      Rcpp::NumericVector &xmin) {
+    for (int c = 0; c < nphi0; c++) xmin[c] = par0[c];
+    const int nF = (int)gPhi0FreeIx.size();
+    mat phiCur = phiM;
+    for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
+    _saemFreezeOde = false;
+    vec f = user_fn(phiCur, evt, optM).col(0);
+    mat S = _saemPhi0SensG;
+    _saemFreezeOde = doFreeze;
+    if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return;
+    vec grad(nF, fill::zeros);
+    mat H(nF, nF, fill::zeros);
+    double f0;
+    std::vector<double> p(par0.begin(), par0.end());
+    if (distribution == 4) {
+      phi0NewtonLik(S, grad, H);
+      f0 = -accu(f);
+    } else {
+      phi0NewtonNormal(f, S, grad, H);
+      f0 = phi0NormalSSR(f);
+    }
+    f0 += penPhi0(p.data());
+    phi0NewtonPenalty(par0, grad, H);
+    vec step;
+    if (!grad.is_finite() || !H.is_finite() || !std::isfinite(f0)) return;
+    if (!solve(step, H, -grad, solve_opts::likely_sympd + solve_opts::no_approx)) {
+      H.diag() += 1e-8 * std::max(1.0, H.diag().max());
+      if (!solve(step, H, -grad, solve_opts::likely_sympd + solve_opts::no_approx)) return;
+    }
+    if (!step.is_finite()) return;
+    const int maxEval = (nonMuThetaMaxEval > 0) ? nonMuThetaMaxEval : 10;
+    double t = 1.0;
+    for (int ev = 0; ev < maxEval; ++ev, t *= 0.5) {
+      for (int fi = 0; fi < nF; ++fi) {
+        const int c = gPhi0FreeIx[(size_t)fi];
+        p[c] = std::min(std::max(par0[c] + t * step(fi), lo[c]), hi[c]);
+      }
+      _saemPhi0NewtonEvalN++;
+      const double v = phi0Objective(p.data());
+      if (v < f0) {
+        for (int c = 0; c < nphi0; c++) xmin[c] = p[c];
+        _saemPhi0NewtonN++;
+        return;
+      }
+    }
+  }
+
   void refinePhi0Lik() {
     if (nphi0 <= 0) return;
     // A user-FIXED phi0 theta must not be touched here.  Once this refinement
@@ -1463,6 +1596,8 @@ public:
     if (phi0GainFrozen) {
       for (int c = 0; c < nphi0; c++) xmin[c] = par0[c];
       _saemSkipPhi0N++;
+    } else if (nonMuThetaOptType == 3 && _saemPhi0SensIx.n_elem == (unsigned int)nphi0) {
+      phi0NewtonStep(par0, lo, hi, doFreeze, xmin);
     } else if (localTrust) {
       // Normal-model phi0 objective is extremely ill-conditioned (a tiny
       // proportional-error SD makes it change by orders of magnitude over a
@@ -7344,6 +7479,14 @@ Rcpp::NumericVector saemFsaveRefresh_() {
     Rcpp::_["drift"] = _saemFsaveDrift);
 }
 
+// Cumulative nonMuThetaOpt="newton" counters: accepted steps and objective
+// evaluations spent step-halving.
+//[[Rcpp::export]]
+Rcpp::NumericVector saemPhi0NewtonN_() {
+  return Rcpp::NumericVector::create(Rcpp::_["step"] = (double)_saemPhi0NewtonN,
+                                     Rcpp::_["eval"] = (double)_saemPhi0NewtonEvalN);
+}
+
 //[[Rcpp::export]]
 Rcpp::NumericVector saemGainFrozenSkipN_() {
   return Rcpp::NumericVector::create(Rcpp::_["phi0"] = (double)_saemSkipPhi0N,
@@ -7743,6 +7886,10 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
       lhsWalkRecord(ind, j, lhsWalk);
       saem_lhs((int)id, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
       if (evid != 0) continue;
+      for (uword c = 0; c < _saemPhi0SensIx.n_elem; ++c) {
+        int ix = _saemPhi0SensIx(c);
+        _saemPhi0SensG(elt, c) = (ix >= 0) ? lhs[ix] : 0.0;
+      }
       const double cens = hasCens ? getIndCens(ind, kk) : 0.0;
       const double limit = hasLimit ? getIndLimit(ind, kk) : R_NegInf;
       double cur = saemGenLikCens(lhs, cens, limit, lhs[0]);
@@ -7784,6 +7931,7 @@ mat user_function(const mat &_phi, const mat &_evt, const List &_opt) {
   if (_saemPhi1PoolActive) {
     saemReadRowsPooled(g, elt, hasNan, _Nnlmixr2);
   } else {
+    if (_saemPhi0SensIx.n_elem > 0) _saemPhi0SensG.zeros(g.n_rows, _saemPhi0SensIx.n_elem);
     saemReadRowsNative(g, elt, hasNan, _Nnlmixr2);
   }
   if (solveMethodThreadSafe(op)) { // liblsoda
@@ -7879,6 +8027,11 @@ void setupRx(List &opt, SEXP evtIn, int nmc, int N) {
   // in the same R session segfaulted from exactly this).
   odeSwapClearAll();
   _saemGenCensIx.reset();
+  _saemPhi0SensIx.reset();
+  _saemPhi0SensG.reset();
+  if (opt.containsElementNamed("saemPhi0SensIx") && !Rf_isNull(opt["saemPhi0SensIx"])) {
+    _saemPhi0SensIx = as<arma::ivec>(opt["saemPhi0SensIx"]);
+  }
   if (opt.containsElementNamed("saemGenCensIx") && !Rf_isNull(opt["saemGenCensIx"])) {
     _saemGenCensIx = as<arma::ivec>(opt["saemGenCensIx"]);
   }

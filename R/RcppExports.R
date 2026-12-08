@@ -719,6 +719,10 @@ saemFsaveRefresh_ <- function() {
     .Call(`_nlmixr2est_saemFsaveRefresh_`)
 }
 
+saemPhi0NewtonN_ <- function() {
+    .Call(`_nlmixr2est_saemPhi0NewtonN_`)
+}
+
 saemGainFrozenSkipN_ <- function() {
     .Call(`_nlmixr2est_saemGainFrozenSkipN_`)
 }

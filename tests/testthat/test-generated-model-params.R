@@ -168,5 +168,33 @@ nmTest({
       .captureModels(.p, nlmControl(print = 0, calcTables = FALSE, covMethod = ""), "nlm"),
       "nlm dt"
     )
+    # saemControl(nonMuThetaOpt="newton") compiles saem's model with exact
+    # d(rx_pred_)/d(phi0) outputs
+    .n <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .caps <- .captureModels(
+      .n,
+      saemControl(nBurn = 1, nEm = 1, print = 0, calcTables = FALSE, nonMuThetaOpt = "newton"),
+      "saem"
+    )
+    expect_true(any(vapply(.caps, function(.c) grepl("rx_dpred_1_", .c$txt, fixed = TRUE), logical(1))))
+    .checkModels(.caps, "saem newton")
   })
 })

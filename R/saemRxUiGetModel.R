@@ -499,7 +499,61 @@ attr(rxUiGet.saemParams, "rstudio") <- "params(tka)"
 
 #' @export
 rxUiGet.saemModel <- function(x, ...) {
-  .s <- rxUiGet.loadPruneSaem(x, ...)
+  .saemModelText(x, ...)
+}
+attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
+
+#' Exact d(rx_pred_)/d(phi0) output lines for the saem Newton step
+#'
+#' @param s symengine environment loaded with `promoteLinSens = TRUE`
+#' @param sensPars natural names of the parameters to differentiate by
+#' @param stateVars ODE states of the model
+#' @return `rx_dpred_<k>_=...` lines (k is the 1-based position in `sensPars`)
+#'   preceded by the state-sensitivity ODEs, or `NULL` when unsupported
+#' @noRd
+.saemNewtonSensLines <- function(s, sensPars, stateVars) {
+  .dl <- .foceiDelayLagParams(s)
+  if (length(.dl$theta) + length(.dl$eta) > 0L) {
+    return(NULL)
+  }
+  .sens <- character(0)
+  if (length(stateVars) > 0L) {
+    rxode2::.rxJacobian(s, c(stateVars, sensPars))
+    .nmRxSens(s, sensPars, prune = FALSE)
+    .sens <- s$..sens
+    if (is.null(.sens)) {
+      .sens <- character(0)
+    }
+  }
+  .out <- vapply(seq_along(sensPars), function(k) {
+    .p <- sensPars[k]
+    .terms <- paste0("D(rx_pred_, ", .p, ")")
+    if (length(stateVars) > 0L) {
+      .terms <- c(.terms, paste0("rx__sens_", stateVars, "_BY_", .p, "__*D(rx_pred_, ", stateVars, ")"))
+    }
+    .l <- eval(parse(text = paste0("with(s, ", paste(.terms, collapse = "+"), ")")))
+    paste0("rx_dpred_", k, "_=", rxode2::rxFromSE(.l))
+  }, character(1), USE.NAMES = FALSE)
+  c(.sens, .out)
+}
+
+#' saem model text, optionally with exact phi0 sensitivities
+#'
+#' @param x list holding the rxode2 ui
+#' @param ... passed to the other rxUiGet handlers
+#' @param sensPars natural names of the phi0 parameters to output
+#'   `rx_dpred_<k>_` for (saemControl(nonMuThetaOpt="newton")); empty for the
+#'   ordinary model
+#' @return model text, or `NULL` when `sensPars` is given and the model shape
+#'   has no exact sensitivity here
+#' @noRd
+.saemModelText <- function(x, ..., sensPars = character(0)) {
+  .newton <- length(sensPars) > 0L
+  .s <- if (.newton) {
+    .loadSymengine(.saemPrune(x), promoteLinSens = TRUE)
+  } else {
+    rxUiGet.loadPruneSaem(x, ...)
+  }
 
   # matExp(): SAEM has no analytic-sensitivity consumer of the state
   # derivatives (src/saem.cpp has no state-sensitivity machinery), so unlike
@@ -511,6 +565,17 @@ rxUiGet.saemModel <- function(x, ...) {
   .isMatExp <- isTRUE(.rxKeepMatExpNative(.s))
   if (!.isMatExp) {
     .isMatExp <- isTRUE(.rxInjectMatExpDdt(.s))
+  }
+  .lagDefs <- if (.nlmixr2estUiHasTte(x[[1]])) .foceiLagDefs(.s) else character(0)
+  .sensLines <- character(0)
+  if (.newton) {
+    if (.isMatExp || length(.lagDefs) > 0L) {
+      return(NULL)
+    }
+    .sensLines <- .saemNewtonSensLines(.s, sensPars, .rxode2stateOdeNoOutput(.s))
+    if (is.null(.sensLines)) {
+      return(NULL)
+    }
   }
 
   .prd <- get("rx_pred_", envir = .s)
@@ -531,8 +596,8 @@ rxUiGet.saemModel <- function(x, ...) {
     .preLhs <- sub("^([^=]+)=", "\\1~", .lhs)
   }
   # a tte() endpoint's lag0()-carried variables need their definitions, which
-  # the symengine prune drops (as for nlm, see .foceiLagDefs())
-  .lagDefs <- if (.nlmixr2estUiHasTte(x[[1]])) .foceiLagDefs(.s) else character(0)
+  # the symengine prune drops (as for nlm, see .foceiLagDefs()); .lagDefs is
+  # computed above
   .ret <- paste(
     c(
       #.s$..stateInfo["state"],
@@ -545,6 +610,7 @@ rxUiGet.saemModel <- function(x, ...) {
       ## (which the symengine interception dropped) from the stored rx__pastRhs_.
       rxode2::.rxPastBaseLinesFromEnv(.s),
       .prd,
+      .sensLines,
       #.s$..stateInfo["statef"],
       #.s$..stateInfo["dvid"],
       ""
@@ -569,7 +635,6 @@ rxUiGet.saemModel <- function(x, ...) {
   ## would split the doses twice (see .foceiPreProcessData())
   paste(c(rxUiGet.saemParams(x, ...), .cmt, .ret, .foceiToCmtLinesAndDvid(x[[1]])), collapse = "\n")
 }
-attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
 
 #' Censoring outputs of a general-likelihood saem model
 #'

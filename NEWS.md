@@ -74,6 +74,14 @@
 
 ## New features
 
+- `saemControl(nonMuThetaOpt = "newton")` refines the non-mu-referenced thetas
+  with one step-halved Newton step per iteration from exact sensitivities of
+  the saem model (Gauss-Newton information for Gaussian endpoints, BHHH for
+  general likelihoods) instead of a derivative-free search.  It usually costs
+  one objective evaluation per iteration rather than up to 20.  Models it
+  cannot differentiate (matExp, delay/lag, censored general likelihoods,
+  mixtures) fall back to `"nelderMead"` with a note.
+
 - `foceiControl(covGrad = TRUE)` (opt-in, default `FALSE`): on a `fast = TRUE`
   fit, the full covariance takes `S` from
   the exact per-subject scores of the analytic gradient and `R` from central

@@ -99,7 +99,9 @@
   }
   if (length(.reg) > 0L) {
     .type <- as.integer(cfg$nonMuThetaOptType)
-    .opt <- if (identical(as.integer(cfg$distribution), 4L)) {
+    .opt <- if (identical(.type, 3L)) {
+      "newton"
+    } else if (identical(as.integer(cfg$distribution), 4L)) {
       "bobyqa"
     } else {
       # newuoa needs two free coordinates; one takes the 1-d search
