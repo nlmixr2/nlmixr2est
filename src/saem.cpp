@@ -3721,7 +3721,9 @@ public:
         }
       }
     }
-    if (nSaCov > 0) { HaSa = zeros<mat>(nb_param, nb_param); covCount = 0; }
+    if (nSaCov > 0) {
+      HaSa = zeros<mat>(nb_param, nb_param); HaSaG = HaSa; covD1 = zeros<vec>(nb_param); covCount = 0;
+    }
     // the stop window only sees the EM phase, after the phi0 variance starts
     // annealing and (msaem) the split-ETA separation phase ends
     autoStopIter = -1;
@@ -5644,7 +5646,12 @@ public:
         unsigned int cc = kiter - (unsigned int)niter;
         if (cc >= (unsigned int)(0.1 * nSaCov)) {
           covCount++;
-          HaSa += (DDa - HaSa) / (double)covCount;
+          // Louis' E[S]E[S]' from the score averaged over iterations, not one
+          // iteration's chain mean (biased by Var(S)/nmc; Kuhn & Lavielle 2005)
+          vec d1m = D1 / nmc;
+          covD1 += (d1m - covD1) / (double)covCount;
+          HaSaG += ((DDa - d1m * d1m.t()) - HaSaG) / (double)covCount;
+          HaSa = HaSaG + covD1 * covD1.t();
           // the same stop window on the running FIM diagonal ends the phase early
           if (saCovStopOn && kiter + 1 < (unsigned int)(niter + nSaCov) &&
               _saCovStop.push(vec(HaSa.diag()))) {
@@ -6020,6 +6027,8 @@ private:
   int nSaCov;
   mat HaSa;                      // converged Louis FIM (nb_param x nb_param) at theta_hat
   int covCount;                  // averaged cov-phase iterations
+  mat HaSaG;                     // cov-phase average of DDa without its score outer product
+  vec covD1;                     // cov-phase average of the chain-mean score
   // saved converged state, restored after the cov phase so the fit is unperturbed
   vec _savPlambda, _savAres, _savBres, _savCres, _savLres, _savVcsig2, _savMixProb;
   mat _savGamma2_phi1, _savGamma2_phi0, _savGamma2_phi1Report, _savMprior_phi1, _savMprior_phi0, _savPhiM, _savHa, _savMixWeights;

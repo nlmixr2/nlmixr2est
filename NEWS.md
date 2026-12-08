@@ -693,6 +693,16 @@
 
 ### Covariance
 
+- `est = "saem"` with `covMethod = "sa"` no longer gives standard errors that
+  are too small with few chains.  The covariance phase took Louis' `E[S]E[S]'`
+  term from each iteration's chain-mean score, which carries an extra
+  `Var(S)/nmc`, so with one chain the missing information cancelled out.  It
+  now uses the score averaged over the phase's iterations (Kuhn & Lavielle
+  2005).  On `theo_sd` with `nmc = 1` the SEs went from 0.88-0.95 to
+  1.00-1.09 times the `covMethod = "linFim"` SEs.  A nearly unidentified
+  parameter can now give an indefinite information matrix, and the fit falls
+  back to `linFim` as for any other failed `sa` covariance.
+
 - `est = "saem"` with `covMethod = "sa"` now reports its covariance phase under
   `fit$time$covariance`; it was counted as `saem` time, leaving `covariance`
   near 0 s (#1606).
