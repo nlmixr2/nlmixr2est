@@ -22077,36 +22077,42 @@ static void adjSeeds(const arma::mat &sd, int nOut, double *os) {
   for (arma::uword o = 0; o < sd.n_rows; ++o)
     for (int k = 0; k < nOut; ++k) os[(size_t)o * nOut + k] = sd(o, k);
 }
+// pass 0 of adjCb0: read the forward solve back and hand the engine its seed sets
+static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, const AdjCtx &X, AdjSub &S,
+                     int &ok) {
+  const FoceiGradPooledSetup &G = *X.G;
+  const AdjMode &M = X.mode;
+  const int neta = G.neta, nAdj = G.adjNp - neta, nOut = G.adjNout;
+  ok = 0;
+  if (np != G.adjNp || nBase != G.adjNbase || !adjReadBack(cSub, nobs, X, S)) return -1;
+  const VaeOuterE &E = (*X.Es)[(size_t)cSub];
+  if (M.kind == adjPop) {   // the seeds R0bar on the eta = 0 solve's R
+    if (nAdj == 0) { ok = 1; return 0; }
+    arma::mat sd(nobs, nOut, arma::fill::zeros);
+    const arma::vec &r0 = (*M.S0)[(size_t)cSub].K.R0bar;
+    if ((int)r0.n_elem != nobs) return -1;
+    sd.col(1) = r0;
+    for (arma::uword o : S.floored) sd(o, 1) = 0.0;
+    adjSeeds(sd, nOut, outSeed);
+    return 1;
+  }
+  // FOCE's R0: the eta = 0 solve's R, or this solve's own
+  const arma::vec &R0 = M.E0 != nullptr ? (*M.E0)[(size_t)cSub].R : E.R;
+  if ((int)R0.n_elem != nobs ||
+      !foceiAdjLd(S.K, E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, R0, S.floored, *X.Oi, M.foce, M.live)) return -1;
+  for (int l = 0; l <= neta; ++l)   // the q Hessian-row sets, then A'
+    adjSeeds(l < neta ? arma::mat(S.K.seedS.slice(l)) : S.K.seedA, nOut, outSeed + (size_t)l * nobs * nOut);
+  return neta + 1;
+}
 static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase, int np,
                   double *outSeed, const AdjCtx &X) {
   const FoceiGradPooledSetup &G = *X.G;
   const AdjMode &M = X.mode;
-  const int neta = G.neta, nAdj = G.adjNp - neta, nOut = G.adjNout;
+  const int neta = G.neta, nAdj = G.adjNp - neta;
   const int nSet = M.kind == adjEta ? neta + 1 : 1;
   AdjSub &S = (*X.S)[(size_t)cSub];
   int &ok = (*X.ok)[(size_t)cSub];
-  if (pass == 0) {
-    ok = 0;
-    if (np != G.adjNp || nBase != G.adjNbase || !adjReadBack(cSub, nobs, X, S)) return -1;
-    const VaeOuterE &E = (*X.Es)[(size_t)cSub];
-    if (M.kind == adjPop) {   // the seeds R0bar on the eta = 0 solve's R
-      if (nAdj == 0) { ok = 1; return 0; }
-      arma::mat sd(nobs, nOut, arma::fill::zeros);
-      const arma::vec &r0 = (*M.S0)[(size_t)cSub].K.R0bar;
-      if ((int)r0.n_elem != nobs) return -1;
-      sd.col(1) = r0;
-      for (arma::uword o : S.floored) sd(o, 1) = 0.0;
-      adjSeeds(sd, nOut, outSeed);
-      return 1;
-    }
-    // FOCE's R0: the eta = 0 solve's R, or this solve's own
-    const arma::vec &R0 = M.E0 != nullptr ? (*M.E0)[(size_t)cSub].R : E.R;
-    if ((int)R0.n_elem != nobs ||
-        !foceiAdjLd(S.K, E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, R0, S.floored, *X.Oi, M.foce, M.live)) return -1;
-    for (int l = 0; l <= neta; ++l)   // the q Hessian-row sets, then A'
-      adjSeeds(l < neta ? arma::mat(S.K.seedS.slice(l)) : S.K.seedA, nOut, outSeed + (size_t)l * nobs * nOut);
-    return nSet;
-  }
+  if (pass == 0) return adjCbSeed(cSub, nobs, nBase, np, outSeed, X, S, ok);
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
   if (nPrev != nSet || grad == nullptr) return 0;
   arma::mat Q(nSet, np);   // the sets' quadratures
@@ -22268,6 +22274,16 @@ static void adjSubjectGrad(const FoceiGradPooledSetup &G, const AdjSub &S, const
       g[p] = S.csVal[(size_t)p] * (s > 0 ? muScore[s - 1] : g[-s - 1]);
     }
 }
+// dS/d sigma for the sigma in residual column c
+static arma::vec adjSigmaDs(const AdjSub &S, const VaeOuterE &E, int neta, int c) {
+  const int nobs = (int)E.a.n_rows;
+  arma::vec dS(neta, arma::fill::zeros);
+  for (int l = 0; l < neta; ++l)
+    for (int o = 0; o < nobs; ++o)
+      dS[l] += S.K.rfR[o] * E.a(o, l) * E.Rsig(o, c) + S.K.rRR[o] * E.aR(o, l) * E.Rsig(o, c) +
+        S.K.rR[o] * E.RsigDir(o, l, c);
+  return dS;
+}
 // d eta-hat / d p = -H^-1 dS/dp at the mode (S the inner score, H its Jacobian S.C), column by column in the
 // kernel's parameter order: the Eq-48 warm start of the next inner solve reads it.  A column the route cannot give
 // (FOCE) is NaN: the store then marks it unavailable, it is never zero-and-valid.
@@ -22297,16 +22313,7 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
       if (s > 0) col(p, S.csVal[(size_t)p] * (H.col(s - 1) - Oi.col(s - 1)));
       else etaP.col(p) = S.csVal[(size_t)p] * etaP.col(-s - 1);
     }
-  const int nobs = (int)E.a.n_rows;
-  for (int k = 0; k < nsg; ++k) {
-    const int c = sigCol[k] - 1;
-    arma::vec dS(neta, arma::fill::zeros);
-    for (int l = 0; l < neta; ++l)
-      for (int o = 0; o < nobs; ++o)
-        dS[l] += S.K.rfR[o] * E.a(o, l) * E.Rsig(o, c) + S.K.rRR[o] * E.aR(o, l) * E.Rsig(o, c) +
-          S.K.rR[o] * E.RsigDir(o, l, c);
-    col(nth + k, dS);
-  }
+  for (int k = 0; k < nsg; ++k) col(nth + k, adjSigmaDs(S, E, neta, sigCol[k] - 1));
   for (int k = 0; k < nom; ++k) col(nth + nsg + k, dOiEst.slice(k) * ehat);
 }
 
@@ -22873,6 +22880,16 @@ static bool gradDirectFoldFd(int npars, arma::vec &gp, arma::mat &gInd) {
   return true;
 }
 
+static void gradDirectEtaPAlloc(size_t need, int nsub, int npars) {
+  if (op_focei.getaP == NULL || op_focei.getaPn != need) {
+    if (op_focei.getaP != NULL) R_Free(op_focei.getaP);
+    op_focei.getaP = R_Calloc(need, double);
+    op_focei.getaPn = need;
+  }
+  if (op_focei.etaPTheta == NULL) op_focei.etaPTheta = R_Calloc(npars, double);
+  op_focei.etaPColOk.assign((size_t)nsub * (size_t)npars, 1);
+}
+
 // etaP straight into op_focei.getaP, on the scaled optimizer parameterization.  etaP's
 // columns are in KERNEL space too, so it is sized by nKer and gathered through G.gMap.
 static void gradDirectStoreEtaP(const FoceiGradPooledSetup &G, const arma::cube &etaP,
@@ -22883,13 +22900,7 @@ static void gradDirectStoreEtaP(const FoceiGradPooledSetup &G, const arma::cube 
   size_t need = (size_t)neta * (size_t)npars * (size_t)nsub;
   size_t haveK = (size_t)neta * (size_t)nKer * (size_t)nsub;
   if (need == 0 || etaP.n_elem != haveK) return;
-  if (op_focei.getaP == NULL || op_focei.getaPn != need) {
-    if (op_focei.getaP != NULL) R_Free(op_focei.getaP);
-    op_focei.getaP = R_Calloc(need, double);
-    op_focei.getaPn = need;
-  }
-  if (op_focei.etaPTheta == NULL) op_focei.etaPTheta = R_Calloc(npars, double);
-  op_focei.etaPColOk.assign((size_t)nsub * (size_t)npars, 1);
+  gradDirectEtaPAlloc(need, nsub, npars);
   for (int k = 0; k < npars; ++k) {
     double sc = scaleAdjustGradScale(&op_focei, 1.0, k);
     int kk = G.gMap[(size_t)k];
