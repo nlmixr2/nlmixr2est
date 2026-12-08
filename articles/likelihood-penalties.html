@@ -196,12 +196,13 @@ omega derivative is taken by finite differences.</li>
 <code>omega</code> is the current between-subject covariance in
 <code><a href="https://nlmixr2.github.io/rxode2/reference/ini.html" class="external-link">ini()</a></code> eta order. Every method with random effects passes
 it, and its omega update (the EM and variational M-steps included)
-minimizes the penalized objective; saem leaves the variances of
-mixture-split and pooled (IOV) etas unpenalized. The population-only
-methods (the nlm family) pass <code>neta = 0</code>. A subject term that
-writes a non-zero value switches the FOCEi analytic outer gradient
-(<code>fast = TRUE</code>) to finite differences, because it moves the
-conditional mode.</li>
+minimizes the penalized objective. An occasion eta
+(<code>iov.x ~ v | occ</code>) is one entry, after the subject-level
+etas; saem leaves its covariances with other etas to the closed-form
+update. The population-only methods (the nlm family) pass
+<code>neta = 0</code>. A subject term that writes a non-zero value
+switches the FOCEi analytic outer gradient (<code>fast = TRUE</code>) to
+finite differences, because it moves the conditional mode.</li>
 </ul>
 </div>
 </div>

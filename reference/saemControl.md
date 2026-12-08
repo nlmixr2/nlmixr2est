@@ -9,6 +9,7 @@ saemControl(
   seed = 99,
   nBurn = 200,
   nEm = 300,
+  emStepExp = 1,
   nBurnMin = 150L,
   nBurnMax = 500L,
   autoStop = FALSE,
@@ -126,6 +127,14 @@ saemControl(
 
   Number of iterations in the Expectation-Maximization (EM) Step. This
   is equivalent to Monolix's `K_1`.
+
+- emStepExp:
+
+  Step-size exponent of the EM phase: the k-th EM iteration moves the
+  parameters by `1/(k + 1)^emStepExp` of the way to their new estimate
+  (`1/k^emStepExp` when `nBurn = 0`); the burn-in always takes the full
+  step. Default 1; Monolix uses 0.7, which decays more slowly. Must be
+  in (0.5, 1\] for the stochastic approximation to converge.
 
 - nBurnMin, nBurnMax:
 

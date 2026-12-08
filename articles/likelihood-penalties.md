@@ -93,8 +93,9 @@ estimator-specific scaling and parameter maps are handled for you.
   [`ini()`](https://nlmixr2.github.io/rxode2/reference/ini.html) eta
   order. Every method with random effects passes it, and its omega
   update (the EM and variational M-steps included) minimizes the
-  penalized objective; saem leaves the variances of mixture-split and
-  pooled (IOV) etas unpenalized. The population-only methods (the nlm
+  penalized objective. An occasion eta (`iov.x ~ v | occ`) is one entry,
+  after the subject-level etas; saem leaves its covariances with other
+  etas to the closed-form update. The population-only methods (the nlm
   family) pass `neta = 0`. A subject term that writes a non-zero value
   switches the FOCEi analytic outer gradient (`fast = TRUE`) to finite
   differences, because it moves the conditional mode.

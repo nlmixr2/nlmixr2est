@@ -49,6 +49,7 @@
 <span>  seed <span class="op">=</span> <span class="fl">99</span>,</span>
 <span>  nBurn <span class="op">=</span> <span class="fl">200</span>,</span>
 <span>  nEm <span class="op">=</span> <span class="fl">300</span>,</span>
+<span>  emStepExp <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  nBurnMin <span class="op">=</span> <span class="fl">150L</span>,</span>
 <span>  nBurnMax <span class="op">=</span> <span class="fl">500L</span>,</span>
 <span>  autoStop <span class="op">=</span> <span class="cn">FALSE</span>,</span>
@@ -167,6 +168,15 @@ steps. This is equivalent to Monolix's <code>K_0</code> or <code>K_b</code>.
 <dt id="arg-nem">nEm<a class="anchor" aria-label="anchor" href="#arg-nem"></a></dt>
 <dd><p>Number of iterations in the Expectation-Maximization
 (EM) Step. This is equivalent to Monolix's <code>K_1</code>.</p></dd>
+
+
+<dt id="arg-emstepexp">emStepExp<a class="anchor" aria-label="anchor" href="#arg-emstepexp"></a></dt>
+<dd><p>Step-size exponent of the EM phase: the k-th EM iteration
+moves the parameters by <code>1/(k + 1)^emStepExp</code> of the way to their
+new estimate (<code>1/k^emStepExp</code> when <code>nBurn = 0</code>); the burn-in
+always takes the full step.  Default 1; Monolix uses 0.7, which decays
+more slowly.  Must be in (0.5, 1] for the stochastic approximation to
+converge.</p></dd>
 
 
 <dt id="arg-nburnmin-nburnmax">nBurnMin, nBurnMax<a class="anchor" aria-label="anchor" href="#arg-nburnmin-nburnmax"></a></dt>
