@@ -46,6 +46,11 @@
   not solve is repeated at the fit's tolerance, or the gradient is declined,
   instead of using a one-sided difference.
 
+- The table columns of a fit with a bounded-transformed theta (a bounded
+  theta under `saem`, or a mu5 `(1 + clSex*SEX)` effect) are computed from the
+  model as written; they solved the transformed model with the reported
+  values, e.g. `expit(fr)` for `fr` and `exp(clSex)` for `1 + clSex`.
+
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
   the sensitivity carry for that covariate.  The unneeded carry columns made the
