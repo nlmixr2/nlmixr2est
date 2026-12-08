@@ -101,13 +101,14 @@ test_that("saem ebe='mode' survives an omega that collapses to zero (#1270)", {
       pdadd.sd <- 0.15
     })
     model({
-      bio <- tbio + eta.bio
+      # eta.bio acts only before the first observation, so it is uninformative
+      bio <- tbio + eta.bio * (time < 0)
       bio ~ prop(pdadd.sd)
     })
   }
   # nolint end
 
-  # no between-subject variability, so eta.bio's reported variance reaches 0
+  # an uninformative eta is frozen, so its reported variance reaches 0
   .d <- expand.grid(time = seq(0.5, 24, by = 3), id = 1:30)
   .d$dv <- 5
   fit <- .nlmixr(
