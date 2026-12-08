@@ -216,6 +216,11 @@
 #'     absolute value after the covariance step; \code{NA} or \code{Inf} turns
 #'     the warning off.
 #'
+#' @param covImpControl \code{impCovControl()} options for an \code{"imp"}
+#'     covariance computed after the fit (\code{covMethod = "imp"}, or an
+#'     \code{"imp"} listed in \code{covFallback}); \code{NULL} (default) uses
+#'     \code{impCovControl()} defaults.
+#'
 #' @param covPrecursor what a finite-difference covariance may start from, in
 #'     order of preference: \code{"fd"}, a full-stage R this fit computed under
 #'     other settings (\code{setCov()} with another \code{rsControl()}), and
@@ -1519,6 +1524,7 @@ foceiControl <- function(
   covMethod = c("r,s", "analytic", "r", "s", "sa", "imp", ""), #
   covSolveTol = NULL, #
   covFallback = list("r,s" = c("r", "s"), r = "s", s = character(0), analytic = c("r,s", "r", "s")),
+  covImpControl = NULL,
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
   covGrad = FALSE, #
@@ -2058,6 +2064,7 @@ foceiControl <- function(
     checkmate::assertNumeric(covSolveTol, len = 1, lower = 0, finite = TRUE, any.missing = FALSE)
   }
   covFallback <- .covFallbackCheck(covFallback, targets = c(.covFallbackTargets, "sa", "imp"))
+  covImpControl <- .covImpControlCheck(covImpControl)
   covPrecursor <- .covPrecursorCheck(covPrecursor)
   checkmate::assertFlag(covShortcut)
   checkmate::assertFlag(covGrad)
@@ -2491,6 +2498,7 @@ foceiControl <- function(
     covMethodDeferred = covMethodDeferred,
     covSolveTol = covSolveTol,
     covFallback = covFallback,
+    covImpControl = covImpControl,
     covPrecursor = covPrecursor,
     covShortcut = covShortcut,
     covGrad = covGrad,

@@ -31,6 +31,7 @@ foceiControl(
   covSolveTol = NULL,
   covFallback = list(`r,s` = c("r", "s"), r = "s", s = character(0), analytic = c("r,s",
     "r", "s")),
+  covImpControl = NULL,
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
   covGrad = FALSE,
@@ -387,6 +388,11 @@ methods before them gave no covariance.  A list you give replaces the
 default: a method it does not name has no fallback.  The \code{"r,s"} check
 of a doubtful sandwich (see \code{covSmall}) only picks a listed method.  The
 methods tried and why each was not used are in \code{fit$env$covTried}.}
+
+\item{covImpControl}{\code{impCovControl()} options for an \code{"imp"}
+covariance computed after the fit (\code{covMethod = "imp"}, or an
+\code{"imp"} listed in \code{covFallback}); \code{NULL} (default) uses
+\code{impCovControl()} defaults.}
 
 \item{covPrecursor}{what a finite-difference covariance may start from, in
 order of preference: \code{"fd"}, a full-stage R this fit computed under

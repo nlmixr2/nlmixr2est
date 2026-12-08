@@ -37,6 +37,25 @@ nmTest({
     expect_true(.isPdFinite(.fi$cov))
   })
 
+  test_that("focei covMethod='imp' runs with foceiControl(covImpControl=)", {
+    .ic <- impCovControl(isample = 600L, impSeed = 7L)
+    .fi <- suppressWarnings(nlmixr2(
+      .lc,
+      .d,
+      est = "focei",
+      control = foceiControl(print = 0L, covMethod = "imp", covImpControl = .ic)
+    ))
+    expect_equal(.fi$covMethod, "imp")
+    expect_true(.isPdFinite(.fi$cov))
+    expect_identical(.fi$env$covOptions$imp, unclass(.ic))
+    # the same options are already installed; the defaults recompute
+    .cov <- .fi$cov
+    expect_error(setCov(.fi, "imp", control = .ic), "already set")
+    suppressMessages(setCov(.fi, "imp"))
+    expect_identical(.fi$env$covOptions$imp, unclass(impCovControl()))
+    expect_false(isTRUE(all.equal(.fi$cov, .cov)))
+  })
+
   # the formatted $parFixed must track the installed cov (issue #816: only
   # $parFixedDf was refreshed, leaving the displayed SE stale)
   .expectParFixedTracksCov <- function(.f, .n = "add.sd") {
