@@ -635,6 +635,7 @@ struct focei_options {
   bool recordOuter = true;
   int derivMethod;
   int covDerivMethod;
+  int covGrad = 0;
   int covMethod;
   int derivMethodSwitch;
   double derivSwitchTol;
@@ -9879,13 +9880,22 @@ struct OdeSolveTolGuard {
 // fit's values are captured on the first call, before anything on this path can have
 // moved them.
 struct OdeFitTolGuard {
+  // TRUE while the covariance's gradient evaluates: its solves keep the covariance step's
+  // (tightened) tolerance, but never tighter than the fit's or 1e-9, instead of the fit's
+  // alone, which a finite difference of gradients would otherwise differentiate the noise of
+  static inline bool covKeep = false;
   bool active = false;
   double savAtol = NA_REAL, savRtol = NA_REAL;
   OdeFitTolGuard() {
     rxGetSolveAtolRtol(&savAtol, &savRtol);
     if (!R_FINITE(savAtol) || !R_FINITE(savRtol)) return;    // no live solve
     foceiNoteFitTol(savAtol, savRtol);
-    rxSetSolveAtolRtol(op_focei.fitAtol, op_focei.fitRtol);
+    double atol = op_focei.fitAtol, rtol = op_focei.fitRtol;
+    if (covKeep) {
+      atol = std::max(savAtol, std::min(atol, 1e-9));
+      rtol = std::max(savRtol, std::min(rtol, 1e-9));
+    }
+    rxSetSolveAtolRtol(atol, rtol);
     active = true;
   }
   ~OdeFitTolGuard() { if (active) rxSetSolveAtolRtol(savAtol, savRtol); }
@@ -11305,6 +11315,7 @@ NumericVector foceiSetup_(const RObject &obj,
   op_focei.pgtol    = as<double>(foceiO["lbfgsPgtol"]);
   op_focei.lmm      = as<int>(foceiO["lbfgsLmm"]);
   op_focei.covDerivMethod = as<int>(foceiO["covDerivMethod"]);
+  op_focei.covGrad = foceiO.containsElementNamed("covGrad") ? as<int>(foceiO["covGrad"]) : 0;
   int type = TYPEOF(foceiO["covMethod"]);
   if (type == INTSXP || type == REALSXP) {
     op_focei.covMethod = as<int>(foceiO["covMethod"]);
@@ -14422,9 +14433,9 @@ static bool foceiFdSetOmega(const arma::mat &Om) {
   return true;
 }
 
-// objective at a full natural parameter vector x (thetas on fullTheta, Omega on the
-// variance-covariance scale); NA_REAL if the perturbed Omega is not PD.
-static double foceiFdObjAt(const FdFullCtx &c, const double *x) {
+// put the full natural parameter vector x on the state (thetas on fullTheta, Omega on the
+// variance-covariance scale); false if the perturbed Omega is not PD
+static bool foceiFdSetAt(const FdFullCtx &c, const double *x) {
   for (int i = 0; i < c.nth; ++i) op_focei.fullTheta[c.thPos[i]] = x[i];
   arma::mat Om = c.Om0;
   for (int q = 0; q < c.nom; ++q) {
@@ -14434,7 +14445,11 @@ static double foceiFdObjAt(const FdFullCtx &c, const double *x) {
     double v = x[c.nth + c.cpOf[k]];
     Om(c.cpA[k]-1, c.cpB[k]-1) = v; Om(c.cpB[k]-1, c.cpA[k]-1) = v;
   }
-  if (!foceiFdSetOmega(Om)) return NA_REAL;
+  return foceiFdSetOmega(Om);
+}
+// objective at x; NA_REAL if the perturbed Omega is not PD
+static double foceiFdObjAt(const FdFullCtx &c, const double *x) {
+  if (!foceiFdSetAt(c, x)) return NA_REAL;
   // foceiOfv0() reports a failed evaluation as 5e100, which must not enter a difference
   double r = foceiOfv0(&op_focei.theta[0]);
   return (R_FINITE(r) && r < 5e100) ? r : NA_REAL;
@@ -14695,6 +14710,242 @@ static bool foceiFdFullNeedS(Environment e) {
   return op_focei.covMethod == 1 || op_focei.covMethod == 3 || req == 1 || req == 3;
 }
 
+// covGrad: the exact gradient of the full stage's objective at x, in its own
+// parameterization (natural theta, Omega variance-covariance elements), and each
+// subject's d(-2LL_i)/dx in sub.  The kernel takes the Omega derivatives as inputs, so
+// dOmega^-1/dx_q = -Omega^-1 D_q Omega^-1 (D_q the element's pattern, same() copies
+// included) gives the variance-covariance rows directly.  False (the objective stencil)
+// for anything the kernel does not cover alone: priors, penalties, mixtures, a subject's
+// finite-difference fallback, an Omega count that differs from the kernel's.
+// TRUE while the covariance's predicted-mode gradient evaluates: the etas are the first-order
+// prediction of the mode, so FOCE does not re-solve its frozen-variance mode there
+static bool gradAtPredicted = false;
+// TRUE while the covariance asks the ll() kernel for d eta-hat / d theta (it has no Eq-48 warm start)
+static bool gradWantEtaP = false;
+static bool gradDirectEbes(int nsub, int neta, arma::mat &ebes);
+static const arma::mat &gradIndKerRef();
+static const arma::mat &gradEtaHatRef();
+static bool gradDirectKernel(const FoceiGradPooledSetup &G, const std::vector<double> &thv,
+                             const arma::mat &ebes, const arma::mat &Oi,
+                             const arma::cube &dOiEst, const arma::vec &tr28,
+                             int cores, int nKer, arma::vec &gv, arma::cube &etaP);
+// Adds Omega element (a, b)'s pattern to dOi slice q and tr28[q]
+static inline void foceiFdFullAddPat(const arma::mat &Oi, arma::cube &dOi, arma::vec &tr28,
+                                     int q, int a, int b) {
+  if (a == b) {
+    dOi.slice(q) -= Oi.col(a) * Oi.row(a);
+    tr28[q] -= 0.5 * Oi(a, a);
+  } else {
+    dOi.slice(q) -= Oi.col(a) * Oi.row(b) + Oi.col(b) * Oi.row(a);
+    tr28[q] -= Oi(a, b);
+  }
+}
+// dOmega^-1/dx_q = -Omega^-1 D_q Omega^-1 with D_q the element's symmetric pattern
+// (same() copies included), as rank-2 updates; tr28_q = 1/2 tr(dOi_q Omega) = -1/2 sum(D_q % Oi)
+static void foceiFdFullDOmegaInv(const FdFullCtx &c, const arma::mat &Oi, int neta,
+                                 arma::cube &dOi, arma::vec &tr28) {
+  dOi.zeros(neta, neta, c.nom > 0 ? c.nom : 1);
+  tr28.zeros(c.nom);
+  for (int q = 0; q < c.nom; ++q) {
+    foceiFdFullAddPat(Oi, dOi, tr28, q, c.omA[q] - 1, c.omB[q] - 1);
+    for (int k = 0; k < c.cpA.size(); ++k) {
+      if (c.cpOf[k] == q) foceiFdFullAddPat(Oi, dOi, tr28, q, c.cpA[k] - 1, c.cpB[k] - 1);
+    }
+  }
+}
+// Kernel gradient k -> the full stage's x parameterization
+static bool foceiFdFullKerToX(const FdFullCtx &c, const std::vector<int> &row, int nKer,
+                              const arma::vec &k, arma::vec &out) {
+  const FoceiGradPooledSetup &G = _gradPooled;
+  out.set_size(c.nth + c.nom);
+  for (int i = 0; i < c.nth; ++i) {
+    int r = row[(size_t)c.thPos[i]];
+    if (r < 0 || r >= nKer) return false;
+    out[i] = k[r];
+  }
+  for (int q = 0; q < c.nom; ++q) out[c.nth + q] = k[G.nth + G.nsg + q];
+  return out.is_finite();
+}
+// The kernel's gradient at the state's thetas and Omega, taken at the etas `ebes`; the
+// caller has not necessarily solved the inner problem there (see foceiFdFullGradPred).
+// g: gradient on x; sub: each subject's d(-2LL_i)/dx; etaP: d eta / d kernel parameter.
+static bool foceiFdFullKernelAt(const FdFullCtx &c, const std::vector<int> &row,
+                                const arma::mat &ebes, arma::vec &g, arma::mat *sub,
+                                arma::cube *etaPOut) {
+  ScopedRestore<bool> _keepTol(OdeFitTolGuard::covKeep);
+  OdeFitTolGuard::covKeep = true;
+  const FoceiGradPooledSetup &G = _gradPooled;
+  rx = getRxSolve_();
+  const int neta = op_focei.neta, nsub = (int)getRxNsub(rx), nKer = G.nth + G.nsg + G.nom;
+  std::vector<double> thv(op_focei.fullTheta, op_focei.fullTheta + op_focei.ntheta);
+  const arma::mat &Oi = op_focei.omegaInv;
+  arma::cube dOi;
+  arma::vec tr28;
+  foceiFdFullDOmegaInv(c, Oi, neta, dOi, tr28);
+  arma::vec gv; arma::cube etaP;
+  bool ok;
+  {
+    // the fit clears the analytic gate after the outer optimizer; open it for this call
+    ScopedRestore<bool> _gate(op_foceiUseAnalyticGrad);
+    op_foceiUseAnalyticGrad = true;
+    op_focei.outerFdIds.clear();
+    ok = gradDirectKernel(G, thv, ebes, Oi, dOi, tr28, getOpCores(getSolvingOptions(rx)), nKer, gv, etaP);
+  }
+  // a subject on the finite-difference fallback has no kernel column
+  if (!ok || !op_focei.outerFdIds.empty()) return false;
+  if (!foceiFdFullKerToX(c, row, nKer, gv, g)) return false;
+  if (etaPOut != NULL) *etaPOut = etaP;
+  if (sub != NULL) {
+    if ((int)gradIndKerRef().n_rows != nKer || (int)gradIndKerRef().n_cols != nsub) return false;
+    sub->set_size(nsub, c.nth + c.nom);
+    arma::vec gi;
+    for (int i = 0; i < nsub; ++i) {
+      if (!foceiFdFullKerToX(c, row, nKer, gradIndKerRef().col(i), gi)) return false;
+      sub->row(i) = gi.t();
+    }
+  }
+  return true;
+}
+// ... at the modes the objective at x just solved for.  ebesOut: the etas the kernel ran at
+// (the modes the sensitivities etaP belong to).
+static bool foceiFdFullGradAt(const FdFullCtx &c, const std::vector<int> &row,
+                              const std::vector<double> &x, arma::vec &g, arma::mat *sub,
+                              arma::mat *ebesOut = NULL, arma::cube *etaPOut = NULL) {
+  if (!R_FINITE(foceiFdObjAt(c, x.data()))) return false;
+  rx = getRxSolve_();
+  arma::mat ebes;
+  if (!gradDirectEbes((int)getRxNsub(rx), op_focei.neta, ebes)) return false;
+  ScopedRestore<bool> _want(gradWantEtaP);
+  gradWantEtaP = etaPOut != NULL;
+  if (!foceiFdFullKernelAt(c, row, ebes, g, sub, etaPOut)) return false;
+  if (ebesOut != NULL) *ebesOut = gradEtaHatRef().n_elem == ebes.n_elem ? gradEtaHatRef() : ebes;
+  return true;
+}
+
+// Kernel row of each fullTheta slot (natural scale), through the optimizer's maps;
+// false when the stage narrowed npars below the kernel's.
+static bool foceiFdFullRows(std::vector<int> &row) {
+  const FoceiGradPooledSetup &G = _gradPooled;
+  if ((int)G.gMap.size() < (int)op_focei.npars) return false;
+  row.assign((size_t)op_focei.ntheta, -1);
+  for (int p = 0; p < (int)op_focei.npars; ++p) {
+    int j = op_focei.fixedTrans[p];
+    if (j >= 0 && j < (int)op_focei.ntheta) row[(size_t)j] = G.gMap[(size_t)p];
+  }
+  return true;
+}
+// S from the exact per-subject scores at x
+static bool foceiFdFullS(const FdFullCtx &c, const std::vector<int> &row,
+                         const std::vector<double> &x, arma::mat &S) {
+  arma::vec g; arma::mat sub;
+  return foceiFdFullGradAt(c, row, x, g, &sub) && (S = 0.25 * (sub.t() * sub)).is_finite();
+}
+
+// R = 1/2 the Hessian of the objective by central differences of the exact gradient at
+// the stage's steps h (2 np gradients instead of the objective's np^2 stencil), S from
+// the exact per-subject scores at x0.
+// The FOCEI, FOCE, exact Laplace (ll()) and AGQ kernels give the exact gradient and the
+// per-subject columns
+static bool foceiFdFullGradOk(const FdFullCtx &c) {
+  const FoceiGradPooledSetup &G = _gradPooled;
+  if (G.nom != c.nom || G.nLam > 0 || op_focei.mixIdxN != 0) return false;
+  return op_focei.priorSpec == NULL && nlmixrPenNSubject() == 0 && nlmixrPenNPop() == 0;
+}
+// Scale below which a parameter's relative step stops shrinking: 0.1 for a theta, the
+// variance itself for a diagonal Omega element, sqrt(Om_aa Om_bb) for an off-diagonal one
+static double foceiFdFullStepFloor(const FdFullCtx &c, int k) {
+  if (k < c.nth) return 0.1;
+  const int q = k - c.nth, a = c.omA[q] - 1, b = c.omB[q] - 1;
+  return std::sqrt(std::fabs(c.Om0(a, a) * c.Om0(b, b)));
+}
+// Kernel column of x parameter k (the column of etaP / the gradient it differentiates)
+static inline int foceiFdFullKerCol(const FdFullCtx &c, const std::vector<int> &row, int k) {
+  return k < c.nth ? row[(size_t)c.thPos[k]] : _gradPooled.nth + _gradPooled.nsg + (k - c.nth);
+}
+// The exact gradient at x0 + d e_k WITHOUT solving the inner problem there: each subject's
+// mode is predicted to first order, eta = eta0 + d * d eta/d x_k (etaP0 from the kernel at
+// the centre).  The gradient is the kernel's Lagrangian form with the finite-tolerance
+// score term at that eta, so the predictor's O(d^2) error enters only at O(d^2) and is even
+// in d: it cancels in the central difference.
+static bool foceiFdFullGradPred(const FdFullCtx &c, const std::vector<int> &row,
+                                const std::vector<double> &x0, int k, double d,
+                                const arma::mat &ebes0, const arma::cube &etaP0, arma::vec &g) {
+  std::vector<double> x = x0;
+  x[k] += d;
+  if (!foceiFdSetAt(c, x.data())) return false;
+  const int col = foceiFdFullKerCol(c, row, k);
+  arma::mat eb = ebes0;
+  for (int i = 0; i < (int)eb.n_rows; ++i) eb.row(i) += d * etaP0.slice(i).col(col).t();
+  ScopedRestore<bool> _pred(gradAtPredicted);
+  gradAtPredicted = true;
+  return eb.is_finite() && foceiFdFullKernelAt(c, row, eb, g, NULL, NULL);
+}
+// Central differences of the exact gradient over the stage's parameters at steps h
+// (relative `rel` unless one was given): inner solves at x0 +- h (pred = false), or the
+// predicted modes (pred = true).  H column k = (g(x0 + h e_k) - g(x0 - h e_k)) / (2 h).
+static bool foceiFdFullGradDiff(const FdFullCtx &c, const std::vector<int> &row,
+                                const std::vector<double> &x0, bool pred, double rel,
+                                const arma::mat &ebes0, const arma::cube &etaP0,
+                                std::vector<double> &h, arma::mat &H) {
+  const int np = c.nth + c.nom;
+  H.set_size(np, np);
+  std::vector<double> x = x0;
+  arma::vec gp, gm;
+  for (int k = 0; k < np; ++k) {
+    // a relative step, unless one was given.  A theta at 0 is floored at 0.1; an Omega
+    // element at the scale of its variances, so a small variance is not stepped past 0
+    double hk = (R_FINITE(h[k]) && h[k] > 0) ? h[k] : rel * std::max(std::fabs(x0[k]), foceiFdFullStepFloor(c, k));
+    h[k] = hk;   // the steps used, for the covariance store
+    bool ok;
+    if (pred) {
+      ok = foceiFdFullGradPred(c, row, x0, k, hk, ebes0, etaP0, gp) &&
+        foceiFdFullGradPred(c, row, x0, k, -hk, ebes0, etaP0, gm);
+    } else {
+      x[k] = x0[k] + hk;
+      ok = foceiFdFullGradAt(c, row, x, gp, NULL);
+      x[k] = x0[k] - hk;
+      ok = ok && foceiFdFullGradAt(c, row, x, gm, NULL);
+      x[k] = x0[k];
+    }
+    if (!ok) return false;
+    H.col(k) = (gp - gm) / (2.0 * hk);
+  }
+  return true;
+}
+static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
+                              std::vector<double> &h, bool needS, arma::mat &R, arma::mat &S) {
+  std::vector<int> row;
+  if (!foceiFdFullGradOk(c) || !foceiFdFullRows(row)) return false;
+  // the centre: the exact gradient at the solved modes, its per-subject scores for S, and
+  // the modes' sensitivities for the predictor
+  arma::vec g0; arma::mat sub, ebes0; arma::cube etaP0;
+  if (!foceiFdFullGradAt(c, row, x0, g0, &sub, &ebes0, &etaP0)) return false;
+  if (needS && !(S = 0.25 * (sub.t() * sub)).is_finite()) return false;
+  const int np = c.nth + c.nom;
+  const std::vector<double> h0 = h;
+  arma::mat H;
+  // no predictor (a kernel that gives no d eta/d x), or a perturbed point it cannot
+  // evaluate: re-converge the modes at x0 +- h instead
+  // predicted modes for FOCEI and FOCE; the exact Laplace and AGQ re-converge them
+  const bool pred = !_gradPooled.isLL && _gradPooled.nAGQ <= 1 && etaP0.n_slices == ebes0.n_rows && etaP0.n_rows == ebes0.n_cols &&
+    etaP0.n_cols == (arma::uword)(_gradPooled.nth + _gradPooled.nsg + _gradPooled.nom) && etaP0.is_finite();
+  bool ok = pred && foceiFdFullGradDiff(c, row, x0, true, 1e-4, ebes0, etaP0, h, H);
+  if (!ok) {
+    h = h0;
+    ok = foceiFdFullGradDiff(c, row, x0, false, 1e-3, ebes0, etaP0, h, H);
+  }
+  if (!ok) return false;
+  // the differenced Hessian of a smooth objective is symmetric up to the differencing
+  // error: a large asymmetry means noise, so the objective stencil takes over
+  if (!H.is_finite() || arma::norm(H - H.t(), "fro") > 1e-2 * arma::norm(H, "fro")) return false;
+  R = 0.25 * (H + H.t());
+  return true;
+}
+
+// Whether the analytic outer gradient is live, so the exact scores and gradient exist
+static inline bool foceiFdFullFastOn() {
+  return op_focei.fast && op_foceiFitEnvSet && _gradPooled.ok;
+}
 // The full stage about the fit: a step search per coordinate (the estimation's settings,
 // or with covKnobs the covariance stage's), R = H/2 by the shared stencil (a coordinate
 // whose search fails takes the step-doubling diagonal and its step), and S from the
@@ -14718,6 +14969,21 @@ static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullR
     f0 = foceiFdObjAt(c, x0.data());
   }
   bool ok = R_FINITE(f0);
+  // covGrad = TRUE (opt-in): R from central differences of the exact gradient at relative
+  // steps and S from the exact per-subject scores, ahead of the Gill step search they do
+  // not need; the stencil below on a decline.  e$covRGrad is TRUE when this served.
+  if (ok && op_focei.covGrad && foceiFdFullFastOn()) {
+    CovStageScope _st(covStFullR);
+    arma::mat Rg, Sg;
+    std::vector<double> hg(np, NA_REAL);
+    if (foceiFdFullGradRS(c, x0, hg, needS, Rg, Sg)) {
+      res.R = Rg;
+      res.h = hg;
+      if (needS) { res.S = Sg; res.okS = true; }
+      e["covRGrad"] = true;
+      return true;
+    }
+  }
   // A hint R0 seeds each step search with its diagonal (the objective's Hessian is 2 R0).
   // With covShortcut, the full R it predicts from the measured diagonal D and its own
   // correlations, D^1/2 rho0 D^1/2, is checked along fixed directions after the
@@ -14824,11 +15090,18 @@ static bool foceiFdFullFromStore(Environment e, bool needS, FdFullResult &res) {
   if (st.containsElementNamed("precursor") && !Rf_isNull(st["precursor"])) {
     e[".fdFullPrecursor"] = st["precursor"];
   }
+  // whether the exact gradient gave the stored R (covGrad), carried to this fit
+  const bool grad = st.containsElementNamed("grad") && as<bool>(st["grad"]);
+  if (grad) e["covRGrad"] = true;
   res.okS = foceiFdFullStoreS(st, np, res.S);
   if (needS && !res.okS) {
     FdFullStateGuard _restore;
     CovStageScope _st(covStFullS);
-    res.okS = foceiFdSFull(c, res.x0, res.h, res.S);
+    // a covGrad R stored without S: the exact scores, as the compute would have taken
+    std::vector<int> row;
+    res.okS = grad && foceiFdFullFastOn() && foceiFdFullGradOk(c) &&
+      foceiFdFullRows(row) && foceiFdFullS(c, row, res.x0, res.S);
+    if (!res.okS) res.okS = foceiFdSFull(c, res.x0, res.h, res.S);
   }
   return true;
 }
@@ -20877,6 +21150,8 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
 // Per-subject kernel-space columns (nKer x nsub) of the last pooled gradient, DV-transform
 // Jacobian included; read by analyticOuterGradDirect for the per-subject split.
 static arma::mat _gradIndKer;
+static const arma::mat &gradIndKerRef() { return _gradIndKer; }
+static const arma::mat &gradEtaHatRef() { return _gradEtaHat; }
 
 // Subject i's inverse inner Hessian and (unless gradInnerScore is off, when the caller
 // etas are not modes) its inner score s_i into Sres.col(i).  FALSE declines the gradient.
@@ -20940,6 +21215,8 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   std::vector<arma::mat> ebP((size_t)(nth + nom)), ebM((size_t)(nth + nom));
   // s_i of the eta-stationarity term, one column per subject
   arma::mat Sres((unsigned int)neta, (unsigned int)nsub, arma::fill::zeros);
+  arma::cube etaPCov;                           // d eta-hat / d (theta, omega), for the covariance
+  if (gradWantEtaP) etaPCov.zeros(neta, nth + nom, nsub);
   // dH/dX from the outer model's 3rd-order block d3 ll/(deta deta ddir) (rx_f3_ columns)
   // when it has one: exact, no perturbation solve.  Every eta direction must be covered
   // (omega and mu-theta rows move only the eta); a non-mu theta needs its own direction.
@@ -20990,6 +21267,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
         arma::vec d2((unsigned int)neta);
         for (int l = 0; l < neta; ++l) d2[l] = arma::accu(E.A.slice(s).col(l));
         arma::vec sh = Hi[(size_t)i] * d2;      // dEta/dX
+        if (gradWantEtaP) etaPCov.slice(i).col(p) = sh;
         gInd(p, i) += 2.0 * arma::dot(Sres.col(i), sh);
         if (isMu) sh[s] += 1.0;
         if (exactP[(size_t)p]) {
@@ -21009,6 +21287,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
       arma::vec eta = ebes.row(i).t();
       gInd(nth + k, i) = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * tr28[k];
       arma::vec etaP = Hi[(size_t)i] * (-(dOi * eta));   // dEta/dOmega_k
+      if (gradWantEtaP) etaPCov.slice(i).col(nth + k) = etaP;
       gInd(nth + k, i) += 2.0 * arma::dot(Sres.col(i), etaP);
       if (eta3) {
         gInd(nth + k, i) += trDH(i, etaP, -1) + arma::accu(Hi[(size_t)i] % dOi);
@@ -21054,7 +21333,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
     }
   }
   gOut = arma::sum(gInd, 1);
-  etaPOut.reset();                              // ll(): no etaP -> no Eq-48 warm start
+  etaPOut = etaPCov;                            // ll(): no etaP -> no Eq-48 warm start (empty unless asked)
   if (!gOut.is_finite()) return false;
   _gradIndKer = gInd;
   return true;
@@ -21580,8 +21859,10 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       for (int i = 0; i < nsub; ++i)
         if (!E0s[(size_t)i].ok) { op_focei.nDeclineE0++; foceSkip[(size_t)i] = 1; }
     }
-    if (isFoce && !foceEbeNewton(G, thVals, ebes, Oi, needE0 ? &E0s : NULL,
-                                 cores, op, nsub, neta, foceEta, foceSkip)) {
+    if (isFoce && gradAtPredicted) {
+      foceEta = ebes;   // etas predicted from the mode: the kernel's score term carries the rest
+    } else if (isFoce && !foceEbeNewton(G, thVals, ebes, Oi, needE0 ? &E0s : NULL,
+                                        cores, op, nsub, neta, foceEta, foceSkip)) {
       op_focei.nDeclineNewton++;
       return declineHere(10);
     }
