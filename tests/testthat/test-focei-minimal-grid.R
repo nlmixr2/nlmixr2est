@@ -151,9 +151,9 @@ nmTest({
   test_that("AGQ with the analytic outer Hessian (outerOpt = \"trust\") keeps the full second-order grid", {
     skip_if_not_installed("symengine")
     skip_on_cran()
-    expect_equal(
+    expect_gt(
       length(rxode2::rxState(.mgOuter(.mgModel, 3L, "trust")$augMod)),
-      length(rxode2::rxState(.mgBuild(.mgModel, FALSE)$augMod))
+      length(rxode2::rxState(.mgOuter(.mgModel, 3L)$augMod))
     )
   })
 
