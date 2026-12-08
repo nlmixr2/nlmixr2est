@@ -1393,7 +1393,7 @@
 #'   tolerance; it pays off for models with about five or more states and
 #'   several structural parameters without a random effect.  A fit the route
 #'   does not cover (another solver, an eta in a bioavailability or lag,
-#'   steady-state or replace/multiply records, `linCmt()`, `delay()`, AGQ, an analytic outer Hessian, ...) says so once and keeps
+#'   steady-state or replace/multiply records, `linCmt()`, `delay()`, an analytic outer Hessian, ...) says so once and keeps
 #'   the forward gradient.  A subject rxode2 declines at run time is said once
 #'   and takes the per-subject finite difference of a failed subject while
 #'   the others keep the adjoint gradient (the fit starts again on the forward
@@ -1411,6 +1411,10 @@
 #'   Hessian, the log-determinant derivative and the gradient of every structural
 #'   parameter.  Censoring, modeled bioavailability, lag, rate or duration,
 #'   steady state and `linCmt()` keep the forward gradient there.
+#'   With `nAGQ > 1` (adaptive quadrature, Gaussian endpoints) the node
+#'   trajectories each get one backward sweep and the dependence of the node
+#'   placement on the inner Hessian one more seed set at the mode; this is exact
+#'   but slower per gradient than the forward AGQ gradient on small models.
 #'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`

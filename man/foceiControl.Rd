@@ -1582,7 +1582,7 @@ coefficients need none).  The gradient is the forward one up to the solver
 tolerance; it pays off for models with about five or more states and
 several structural parameters without a random effect.  A fit the route
 does not cover (another solver, an eta in a bioavailability or lag,
-steady-state or replace/multiply records, `linCmt()`, `delay()`, AGQ, an analytic outer Hessian, ...) says so once and keeps
+steady-state or replace/multiply records, `linCmt()`, `delay()`, an analytic outer Hessian, ...) says so once and keeps
 the forward gradient.  A subject rxode2 declines at run time is said once
 and takes the per-subject finite difference of a failed subject while
 the others keep the adjoint gradient (the fit starts again on the forward
@@ -1598,7 +1598,11 @@ Laplace gradient is formed the same way: the log-density is the model output,
 one solve of the second-order eta model of the inner Hessian and one sweep give
 the inner Hessian, the log-determinant derivative and the gradient of every
 structural parameter.  Censoring, modeled bioavailability, lag, rate or
-duration, steady state and \code{linCmt()} keep the forward gradient there.}
+duration, steady state and \code{linCmt()} keep the forward gradient there.
+With \code{nAGQ > 1} (adaptive quadrature, Gaussian endpoints) the node
+trajectories each get one backward sweep and the dependence of the node
+placement on the inner Hessian one more seed set at the mode; this is exact
+but slower per gradient than the forward AGQ gradient on small models.}
 }
 \value{
 The control object that changes the options for the FOCEi

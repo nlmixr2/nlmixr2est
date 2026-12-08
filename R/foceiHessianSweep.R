@@ -271,7 +271,8 @@
   .rm <- any(.evid %in% c(5, 6)) || any(.whI %in% c(4, 5))
   list(
     evBad = any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
-    ss = .ss
+    ss = .ss,
+    cens = any(.col("CENS") != 0, na.rm = TRUE) || any(is.finite(.col("LIMIT")), na.rm = TRUE)
   )
 }
 

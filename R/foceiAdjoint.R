@@ -86,7 +86,12 @@
       }
     },
     agq = function(x) {
-      if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 0L)) > 0L) "AGQ or Laplace (nAGQ > 0) is not covered"
+      .k <- as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 0L))
+      if (identical(.k, 1L)) {
+        "Laplace (nAGQ = 1) is not covered"
+      } else if (.k > 1L && isTRUE(x$facts$cens)) {
+        "censored observations are not covered with nAGQ > 1"
+      }
     },
     ll = function(x) {
       if (isTRUE(tryCatch(.foceiLLGradInScope(x$ui), error = function(e) FALSE))) {

@@ -73,6 +73,12 @@ bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma
                 const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live = false);
 bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::mat& H,
                 const arma::vec& rhs, const arma::uvec& floored, bool foce, bool popR, bool live = false);
+void foceiAdjRho(const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv, arma::vec& rf, arma::vec& rR, double& rho);
+bool foceiAdjSeedsA(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::ivec& censv,
+                    const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
+                    const arma::vec& Rv, const arma::uvec& floored, const arma::mat& A, arma::mat& seed);
+bool foceiAdjAgqNodes(const arma::mat& Hti, const arma::mat& G, const arma::mat& qx, const arma::vec& lw,
+                      const arma::vec& phi, const arma::mat& gam, arma::vec& p, arma::vec& b, arma::mat& A);
 void foceiAdjGrad(const FoceiAdj& K, const arma::vec& ehat, const arma::mat& Oi,
                   const arma::cube& dOiEst, const arma::vec& tr28, const arma::mat& Rsig,
                   const arma::cube& RsigDir, const arma::ivec& sigCol, int nth, int nsg, int nom,
