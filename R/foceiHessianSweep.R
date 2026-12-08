@@ -23,8 +23,11 @@
   .m <- rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())$method
   .t <- rxode2::odeMethodToInt(NULL)
   .n <- if (is.character(.m)) .m else names(.t)[match(.m, .t)]
-  if (!isTRUE(as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 1L)) {
-    "FOCE is not covered (FOCEI only)"
+  if (
+    !isTRUE(as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 1L) &&
+      !identical(as.integer(rxode2::rxGetControl(ui, "foceType", 0L)), 0L)
+  ) {
+    "FOCE with the live variance (foce+) is not covered (FOCEI and FOCE with the variance at eta = 0 are)"
   } else if (!identical(.n, "liblsoda")) {
     paste0("the '", .n, "' solver is not covered (liblsoda only)")
   } else if (is.null(.f)) {

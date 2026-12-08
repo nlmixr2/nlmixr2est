@@ -64,6 +64,75 @@ nmTest({
     expect_lt(max(abs(.sweep - .main)) / max(abs(.main)), 1e-7)
   })
 
+  test_that("FOCE with the variance frozen at eta = 0: the sweep Hessian equals main's", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        wcl <- 0.3
+        add.sd <- 0.7
+        prop.sd <- 0.1
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl + wcl * log(WT / 70))
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    hess <- function(opt, tol) {
+      .h <- NULL
+      .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+        if (is.null(.h)) {
+          fn(par)
+          gr(par)
+          .h <<- control$hessian(par)
+        }
+        list(x = par, convergence = 0L, message = "probe")
+      }
+      withr::with_options(opt, {
+        suppressMessages(suppressWarnings(nlmixr2(
+          one,
+          nlmixr2data::theo_sd,
+          "focei",
+          foceiControl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 8L,
+            fast = TRUE,
+            interaction = FALSE,
+            foce = "nonmem",
+            outerOpt = .probe,
+            rxControl = rxode2::rxControl(
+              method = "liblsoda",
+              atol = tol,
+              rtol = tol,
+              atolSens = tol,
+              rtolSens = tol
+            )
+          )
+        )))
+      })
+      .h
+    }
+    for (.tol in c(1e-11, 1e-8)) {
+      .sweep <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .tol)
+      .main <- hess(list(nlmixr2est.outerHessianSweep = FALSE), .tol)
+      expect_true(is.matrix(.sweep) && all(is.finite(.sweep)))
+      expect_equal(dim(.sweep), dim(.main))
+      # structural (mu-referenced, covariate, eta-less), residual and omega blocks
+      expect_lt(max(abs(.sweep - .main)) / max(abs(.main)), if (.tol < 1e-10) 1e-7 else 1e-5)
+    }
+  })
+
   test_that("two endpoints and a record covariate: the sweep Hessian equals main's", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     # the companion's output rows read the observation's record: its endpoint (CMT) and its covariate value
@@ -239,8 +308,11 @@ nmTest({
       })
       .m
     }
-    .msg <- .fit(interaction = FALSE)
-    expect_equal(sum(grepl("outer Hessian sweep: FOCE is not covered", .msg, fixed = TRUE)), 1L)
+    .msg <- .fit(interaction = FALSE, foce = "foce+")
+    expect_equal(
+      sum(grepl("outer Hessian sweep: FOCE with the live variance (foce+) is not covered", .msg, fixed = TRUE)),
+      1L
+    )
     expect_false(any(grepl("outer Hessian sweep", .fit(), fixed = TRUE)))
   })
 
