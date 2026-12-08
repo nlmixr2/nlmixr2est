@@ -1,5 +1,14 @@
 # nlmixr2est (development version)
 
+## Bug fixes
+
+- A `linCmt()` parameter with an eta and a covariate that is constant within
+  every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
+  the sensitivity carry for that covariate.  The unneeded carry columns made the
+  inner model larger than the outer one, the pooled outer solve was denied and
+  the fit silently used a finite-difference gradient: such fits are now 15 to
+  80 times faster per gradient.
+
 ## Changed defaults
 
 - `est = "saem"` now solves the burn-in (`nBurn`) iterations at a relative
@@ -521,6 +530,12 @@
 
 ## Bug fixes
 
+- The analytic outer gradient (`fast = TRUE`) and the analytic covariance
+  were wrong for a mu-referenced theta also used in another model line, such
+  as the residual variance (`sdr <- add.sd + 0.3*exp(tcl)` with
+  `cl <- exp(tcl + eta.cl)`): the theta reused its eta's sensitivity
+  direction.  Such a theta now gets its own direction.
+
 - focei's finite-difference sensitivities, used for a parameter in a dosing
   expression with `foceiControl(eventSens = "fd")` and for a `delay()`
   duration in every mode, now stay aligned with the observations when the
@@ -768,6 +783,14 @@
   the objective, estimates or covariance.  With no observations at all, FO
   now gives an objective of 0, as FOCEi does, instead of an error or a wrong
   value.
+- A FOCE or FOCE+ fit (`interaction = 0`) from `est = "posthoc"`, `"ifoce"`,
+  `"mfoce"`, `"ifocep"` or `"mfocep"` no longer reports, as its `$objf`, a FOCEi
+  objective that the table step added and evaluated at the FOCE ETAs.  It now
+  reports its own FOCE objective, which matches a zero-iteration `est = "foce"`
+  (`est = "focep"` for FOCE+) (#1746).  Use `setOfv(fit, "focei")` to add the FOCEi objective.
+- `est = "fo"`/`"foi"` with `posthoc = FALSE` no longer reports a FOCE/FOCEi
+  objective evaluated at eta = 0 as `$objf`; it reports the FO objective
+  (#1746).
 - The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and the
   covariance builder no longer reuse an eta's sensitivity direction for a
   mu-referenced theta or covariate coefficient that also moves another model
