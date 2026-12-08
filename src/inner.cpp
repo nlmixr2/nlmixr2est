@@ -27896,6 +27896,13 @@ static arma::mat vaePenOmegaWith(const arma::vec &omegaV) {
   return om;
 }
 
+// free (unfixed, positive) diagonal entries of the vae omega
+static void vaePenFreeDiag(const arma::vec &omegaCur, const LogicalVector &omegaFix,
+                           std::vector<arma::uword> &fr, std::vector<arma::uword> &fc) {
+  for (arma::uword k = 0; k < omegaCur.n_elem; ++k)
+    if (!omegaFix[k] && omegaCur[k] > 0) { fr.push_back(k); fc.push_back(k); }
+}
+
 // Penalize the vae omega M-step update omegaCur (fixed dims held).
 // dev: N x zDim posterior means minus their centers (cross moments off the diagonal)
 // omegaRaw: the posterior second moments before fixed variances were restored
@@ -27909,8 +27916,7 @@ static bool vaePenOmegaCur(arma::vec &omegaCur, const arma::vec &omegaRaw,
   if (nlmixrPenNPop() == 0) return false;
   arma::mat S = vaePenOmegaWith(omegaCur);
   std::vector<arma::uword> fr, fc;
-  for (arma::uword k = 0; k < omegaCur.n_elem; ++k)
-    if (!omegaFix[k] && omegaCur[k] > 0) { fr.push_back(k); fc.push_back(k); }
+  vaePenFreeDiag(omegaCur, omegaFix, fr, fc);
   const bool off = offT != NULL && offFree != NULL && offT->n_rows == S.n_rows &&
     offFree->n_rows == S.n_rows;
   arma::mat Sm = off ? *offT : S;
