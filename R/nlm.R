@@ -130,6 +130,7 @@ nlmControl <- function(
   ...,
   corWarn = 0.95,
   thetaBoundWarn = 1e-4,
+  zeroGradWarn = TRUE,
   condWarn = 1000
 ) {
   .assertPositiveEps(shiErr)
@@ -252,6 +253,8 @@ nlmControl <- function(
   .corWarnCheck(corWarn)
 
   .thetaBoundWarnCheck(thetaBoundWarn)
+
+  checkmate::assertFlag(zeroGradWarn)
   .condWarnCheck(condWarn)
   checkmate::assertString(stopFile, min.chars = 1, null.ok = TRUE)
   checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
@@ -301,6 +304,7 @@ nlmControl <- function(
     compress = compress,
     corWarn = corWarn,
     thetaBoundWarn = as.double(thetaBoundWarn),
+    zeroGradWarn = zeroGradWarn,
     condWarn = condWarn,
     solveType = solveType,
     linCmtSensCarry = match.arg(linCmtSensCarry),
@@ -1106,15 +1110,18 @@ rxUiGet.nlmSensModel <- function(x, ...) {
   ## "jump" attaches rxode2's analytic event (alag/F/rate/dur) sensitivities to
   ## the thetaGrad model; under "fd" the flagged eventTheta are finite-differenced.
   .eventSens <- rxode2::rxGetControl(x[[1]], "eventSens", "jump")
-  list(
-    thetaGrad = .nlmixr2estRxode2(
-      get(paste0("..", type, "S"), envir = .s),
-      paste0("rx", .role, "Grad"),
-      eventSens = .eventSens,
-      ui = x[[1]]
+  .nlmixr2estWithCompileAsync(
+    list(
+      thetaGrad = .nlmixr2estRxode2(
+        get(paste0("..", type, "S"), envir = .s),
+        paste0("rx", .role, "Grad"),
+        eventSens = .eventSens,
+        ui = x[[1]]
+      ),
+      predOnly = .nlmixr2estRxode2(.s$..pred.nolhs, paste0("rx", .role, "Pred"), ui = x[[1]]),
+      eventTheta = .s$.eventTheta
     ),
-    predOnly = .nlmixr2estRxode2(.s$..pred.nolhs, paste0("rx", .role, "Pred"), ui = x[[1]]),
-    eventTheta = .s$.eventTheta
+    cores = .nlmixr2estCompileCores(x[[1]])
   )
 }
 

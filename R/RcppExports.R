@@ -723,8 +723,8 @@ saemGainFrozenSkipN_ <- function() {
     .Call(`_nlmixr2est_saemGainFrozenSkipN_`)
 }
 
-saemSeedLayoutTest_ <- function(nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter) {
-    .Call(`_nlmixr2est_saemSeedLayoutTest_`, nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter)
+saemSeedLayoutTest_ <- function(nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter, nuFirst, nuMass) {
+    .Call(`_nlmixr2est_saemSeedLayoutTest_`, nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter, nuFirst, nuMass)
 }
 
 saemAutoStopTest_ <- function(trajR, window, consec, rtol, atol) {
@@ -741,6 +741,10 @@ saem_fit <- function(xSEXP) {
 
 saemFormGTest <- function(inA, inB, inFt, inC, inAddProp) {
     .Call(`_nlmixr2est_saemFormGTest`, inA, inB, inFt, inC, inAddProp)
+}
+
+saemGainsTest <- function(inKiter, inNBurn, inNiter, inBurnShift, inMixExp, inEmExp) {
+    .Call(`_nlmixr2est_saemGainsTest`, inKiter, inNBurn, inNiter, inBurnShift, inMixExp, inEmExp)
 }
 
 saemBurnTrendTest <- function(inX, inNBatch) {

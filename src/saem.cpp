@@ -22,11 +22,13 @@
 #include "solveWarnHelper.h"
 #include "truncNorm.h"
 #include "saemBurnTrend.h"
+#include "saemGains.h"
 #include "minqaC.h"
 #include "saemAutoStop.h"
 #include "likPenalty.h"
 #include "stopFile.h"
 #include "likPenaltyOmega.h"
+#include "uninformativeEtas.h"
 
 #define _(String) (String)
 
@@ -97,10 +99,15 @@ struct saem_state_t {
   double _saemOdeRecalcFactor = 1.0;
   int _saemMaxOdeRecalc = 0;
   bool _saemIndTolRelax = true;
+  // tolFactor every subject returns to when a non-sticky relaxation ends
+  double _saemBaseTolFactor = 1.0;
+  // solves made under a loosened burn-in base (diagnostic)
+  long _saemBurnTolSolveN = 0;
   mat _saemUE;
   int _saemMixest = 0;
 };
 static saem_state_t* current_saem_state = nullptr;
+static void saemSetBaseTolFactor(double base);
 
 int _saemFixedIdx[4] = {0, 0, 0, 0};
 double _saemFixedValue[4] = {0.0, 0.0, 0.0, 0.0};
@@ -564,8 +571,8 @@ static long _saemSkipResidN = 0;
 
 // Run the residual-error optimizer, unless the stochastic-approximation gain is frozen
 // at zero.  Every endpoint's M-step writes this result back as
-//     x = x + pas(kiter)*(g(pxmin) - x),
-// so where pas(kiter) is zero -- the dedicated SA covariance phase, which holds theta at
+//     x = x + gainSa*(g(pxmin) - x),
+// so where gainSa is zero -- the dedicated SA covariance phase, which holds theta at
 // theta_hat while the MCMC E-step resimulates phi -- the optimization is discarded in
 // full.  Seeding pxmin from the start point (_saemStart, the very values _saemOpt itself
 // would start from) reproduces that write exactly: 0*(g(start) - x) is 0 for finite
@@ -702,9 +709,10 @@ struct saemSeedLayout {
   uint64_t nu[3] = {0, 0, 0}, nphi[2] = {0, 0};
   uint64_t nuMass = 0; // mass-matrix kernel steps, phi1 block only, after kernel 1
   uint64_t nComp = 1, nM = 0, nmc = 0, ntotal = 0;
-  // MCMC steps per component; nu is 20x at kiter 0
+  uint64_t nuFirst = 20; // kernel-step multiplier at kiter 0
+  // MCMC steps per component; nu is nuFirst x at kiter 0
   uint64_t steps(int kiter) const {
-    uint64_t f = kiter == 0 ? 20u : 1u;
+    uint64_t f = kiter == 0 ? nuFirst : 1u;
     return f * (2u * (nu[0] + nu[1]) + nu[2] * (nphi[0] + nphi[1]) + nuMass);
   }
   uint64_t stride(int kiter) const {
@@ -715,7 +723,7 @@ struct saemSeedLayout {
   }
   // first seed of a step; block 0 is phi1, 1 is phi0
   uint64_t step(int kiter, int comp, int block, int method, int u, int k1) const {
-    uint64_t f = kiter == 0 ? 20u : 1u;
+    uint64_t f = kiter == 0 ? nuFirst : 1u;
     uint64_t s = (uint64_t)comp * steps(kiter);
     const uint64_t mb = block == 0 ? nuMass : 0u;
     if (block == 1) s += f * (nu[0] + nu[1] + nu[2] * nphi[0] + nuMass);
@@ -984,6 +992,7 @@ public:
   bool _phi1Shifted = false;
   long _muNonCenteredN = 0, _omegaNonCenteredN = 0;
   long get_muNonCenteredN() { return _muNonCenteredN; }
+  long get_burnTolRefreshN() { return _burnTolRefreshN; }
   long get_omegaNonCenteredN() { return _omegaNonCenteredN; }
 
   void muNonCenteredStep(double gain) {
@@ -1266,31 +1275,33 @@ public:
     return ueDelta.n_elem == ueRevisitCols.n_elem;
   }
 
-  // Read one solved perturbation level back into the accumulators: chain `c` of the
-  // solve carries level `l` of column `jj`.
+  // Read one solved perturbation level back: chain `c` of the solve carries level `l`
+  // of column `jj`.  Predictions land in `lv` at the subject's chain-0 position, so
+  // the three levels of one observation share a row.
   void ueProbeAccum(const vec &g, unsigned int jj, int c, int l,
-                    mat &ret, mat &scl, umat &bad) {
-    const double sgn[3] = {1.0, -2.0, 1.0};  // pred(-) + pred(+) - 2*pred(0)
+                    mat &lv, mat &scl, umat &bad) {
     for (int i = 0; i < N; ++i) {
       unsigned int row = (unsigned int)(c * N + i);
       unsigned int st = ix_idM(row, 0), en = ix_idM(row, 1);
+      unsigned int st0 = ix_idM(i, 0), en0 = ix_idM(i, 1);
       // en < st is how a subject with no observations arrives (end = start - 1,
       // which wraps); either way there is nothing to read and nothing to judge
-      if (en < st || en >= g.n_elem) { bad(i, jj) = 1; continue; }
+      if (en < st || en >= g.n_elem || en0 < st0 || en0 >= lv.n_rows ||
+          en - st != en0 - st0) { bad(i, jj) = 1; continue; }
       for (unsigned int idx = st; idx <= en; ++idx) {
         double p = g(idx);
         // user_fn substitutes 1e99 for a NaN prediction, so a failed solve
         // arrives finite and huge rather than as NaN -- catch the sentinel.
         if (!R_finite(p) || std::abs(p) >= 1.0e99) { bad(i, jj) = 1; continue; }
-        ret(i, jj) += sgn[l] * p;
+        lv(st0 + (idx - st), l) = p;
         double a = std::abs(p);
         if (a > scl(i, jj)) scl(i, jj) = a;
       }
     }
   }
 
-  // Accumulate the second-difference statistic for one eta column, spreading the three
-  // perturbation levels across the MCMC chains so each solve carries up to three of them.
+  // The informativeness statistic for one eta column, spreading the three perturbation
+  // levels across the MCMC chains so each solve carries up to three of them.
   void ueProbeCol(unsigned int jj, unsigned int col, const mat &phiBase,
                   mat &ret, mat &scl, umat &bad) {
     // The probe half-width comes from the INITIAL Omega, exactly as the first test's
@@ -1302,6 +1313,13 @@ public:
     if (!R_finite(delta) || delta <= 0) return;
     const int nLev = std::min(nmc, 3);      // perturbation levels carried per solve
     const double lev[3] = {-1.0, 0.0, 1.0};
+    unsigned int len0 = 0;                  // chain-0 prediction length
+    for (int i = 0; i < N; ++i) {
+      if (ix_idM(i, 1) >= ix_idM(i, 0) && ix_idM(i, 1) < (uword)ntotal) {
+        len0 = std::max(len0, (unsigned int)ix_idM(i, 1) + 1);
+      }
+    }
+    mat lv(len0, 3, fill::zeros);           // predictions at eta-, eta0, eta+
     for (int l0 = 0; l0 < 3; l0 += nLev) {
       mat phiProbe(N * nmc, nphi);
       for (int c = 0; c < nmc; ++c) {
@@ -1311,8 +1329,17 @@ public:
       }
       vec g = user_fn(phiProbe, evt, optM).col(0);
       for (int c = 0; c < nLev && l0 + c < 3; ++c) {
-        ueProbeAccum(g, jj, c, l0 + c, ret, scl, bad);
+        ueProbeAccum(g, jj, c, l0 + c, lv, scl, bad);
       }
+    }
+    // per observation, so opposite-signed effects cannot cancel across observations
+    for (int i = 0; i < N; ++i) {
+      if (bad(i, jj)) continue;
+      double st = 0.0;
+      for (unsigned int o = ix_idM(i, 0); o <= ix_idM(i, 1); ++o) {
+        st += ueInformStat(lv(o, 0), lv(o, 1), lv(o, 2));
+      }
+      ret(i, jj) = st;
     }
   }
 
@@ -1321,9 +1348,10 @@ public:
   void ueApplyMask(unsigned int jj, unsigned int col,
                    const mat &ret, const mat &scl, const umat &bad) {
     for (int i = 0; i < N; ++i) {
-      bool havePred = !bad(i, jj) && R_finite(ret(i, jj)) &&
+      double st = ret(i, jj);
+      bool havePred = !bad(i, jj) && R_finite(st) &&
         R_finite(scl(i, jj)) && scl(i, jj) > ueTol;
-      double m = ((std::abs(ret(i, jj)) > ueTol) || !havePred) ? 1.0 : 0.0;
+      double m = ((std::abs(st) > ueTol) || !havePred) ? 1.0 : 0.0;
       double was = current_saem_state->_saemUE(i, col);
       if (was == 0.0 && m == 1.0) ueRevisitUnfroze++;
       else if (was == 1.0 && m == 0.0) ueRevisitFroze++;
@@ -1343,7 +1371,7 @@ public:
     phiBase.cols(i1) = mprior_phi1;
     if (nphi0 > 0) phiBase.cols(i0) = mprior_phi0;
 
-    mat ret(N, nc, fill::zeros);            // the second-difference statistic
+    mat ret(N, nc, fill::zeros);            // the informativeness statistic
     mat scl(N, nc, fill::zeros);            // largest |pred| it is built from
     umat bad(N, nc, fill::zeros);           // a solve that failed anywhere in the cell
 
@@ -1362,7 +1390,7 @@ public:
     }
   }
 
-  void refinePhi0Lik(unsigned int kiter, const vec &pas) {
+  void refinePhi0Lik() {
     if (nphi0 <= 0) return;
     // A user-FIXED phi0 theta must not be touched here.  Once this refinement
     // owns phi0 the stochastic update that restores MCOV0(fixedIx0) is skipped
@@ -1440,14 +1468,14 @@ public:
       }
     }
     Rcpp::NumericVector xmin(nphi0);
-    // SA covariance phase (covMethod="sa"): the gain pas(kiter) is frozen at 0 there, so
+    // SA covariance phase (covMethod="sa"): gainSa is frozen at 0 there, so
     // the closing update below is mprior_phi0 <- cur + 0*(xmin[c] - cur), i.e. cur, for
     // any finite xmin -- the entire result of this optimization is discarded.  Take
     // xmin == par0 == cur, which reproduces that write exactly, and skip the optimizer
     // along with the ODE re-solve it spends on every objective evaluation.  The MCOV0
     // back-solve and the fixed-entry restore below still run, so every value this
     // function writes is unchanged.
-    bool phi0GainFrozen = (pas(kiter) == 0.0);
+    bool phi0GainFrozen = (gainSa == 0.0);
     if (phi0GainFrozen) {
       for (int c = 0; c < nphi0; c++) xmin[c] = par0[c];
       _saemSkipPhi0N++;
@@ -1546,7 +1574,7 @@ public:
     _saemFreezeOde = false;
     for (int c = 0; c < nphi0; c++) {
       double cur = mprior_phi0(0, c);
-      mprior_phi0.col(c).fill(cur + pas(kiter) * (xmin[c] - cur));
+      mprior_phi0.col(c).fill(cur + gainSa * (xmin[c] - cur));
     }
     phi0BackSolveMCOV(mcov0Fixed);
   }
@@ -1607,12 +1635,13 @@ public:
     iniSubjectE(i, 1, ind, op, _rx, rxPred.update_inis);
     double *lhs = neqGuard.lhs();
     double pred = 0.0;
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, j);
       if (getIndEvid(ind, kk) != 0) continue;
       double curT = getTime(kk, ind);
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, i, curT, getOpIndSolve(op, ind, j), lhs);
       pred += lhs[_saemPhi1PredOffset];
     }
@@ -1634,12 +1663,13 @@ public:
     if (odeSwapIndBadSolveSlot(op, ind, odeSlotHess2)) return false;
     iniSubjectE(i, 1, ind, op, _rx, rxHess2.update_inis);
     double *lhs = neqGuard.lhs();
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, j);
       if (getIndEvid(ind, kk) != 0) continue;
       double curT = getTime(kk, ind);
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxHess2, i, curT, getOpIndSolve(op, ind, j), lhs);
       rowPred += lhs[_saemPhi1H2PredOffset];
       int r = 0;
@@ -1810,7 +1840,7 @@ public:
   // identical across all N subjects) seeds bobyqa, unbounded (the Laplace
   // objective is well-behaved -- no ini() bounds apply to a mu-ref theta the
   // way phi0Lower/phi0Upper do to fixed-effect-only ones). The result is
-  // damped by the SA step pas(kiter) exactly like refinePhi0Lik's own
+  // damped by the SA step gainSa exactly like refinePhi0Lik's own
   // mprior_phi0 update, and MCOV1 is back-solved so next iteration's
   // mprior_phi1=COV1*MCOV1 reproduces it -- the row-level phiM/eta values
   // do_mcmc already holds are left completely untouched.
@@ -1974,7 +2004,7 @@ public:
     }
   }
 
-  void refinePhi1Lik(unsigned int kiter, const vec &pas) {
+  void refinePhi1Lik() {
     if (!_saemPhi1PoolReady || nphi1 <= 0) return;
     phi1SetFreeIx();
     if (gPhi1FreeIx.empty()) return;
@@ -2011,7 +2041,7 @@ public:
 
     for (int c = 0; c < nphi1; ++c) {
       double cur = mprior_phi1(0, c);
-      mprior_phi1.col(c).fill(cur + pas(kiter) * (xmin[c] - cur));
+      mprior_phi1.col(c).fill(cur + gainSa * (xmin[c] - cur));
     }
     phi1BackSolveMCOV();
     _saemPhi1RefineN++;
@@ -2092,7 +2122,7 @@ public:
   // log-likelihood g(cor) = n*log(WSSR(cor)) + sum w*log(1-phi^2) over cor in
   // [0, ~1), then take a stochastic-approximation step toward the maximizer.
   // WSSR(cor) = firstSSR + sum w*eps(cor)^2/(1-phi^2), eps = r_i - cor^dt*r_prev.
-  void arUpdateCor(int b, int kiter, const vec &pas) {
+  void arUpdateCor(int b) {
     const double double_xmin = 1.0e-200;
     size_t np = arPairR[b].size();
     if (np == 0 || arNobs[b] == 0) return;
@@ -2113,7 +2143,7 @@ public:
       double g = arNobs[b]*std::log(wssr) + logdet;
       if (g < best) { best = g; corHat = c; }
     }
-    arCor(b) = arCor(b) + pas(kiter)*(corHat - arCor(b));
+    arCor(b) = arCor(b) + gainSa*(corHat - arCor(b));
     if (arCor(b) < 0.0) arCor(b) = 0.0;
     if (arCor(b) > 0.999) arCor(b) = 0.999;
   }
@@ -2344,6 +2374,7 @@ public:
                         _["trending"] = trending);
   }
 
+  double get_saCovTime() { return saCovTime; }
   List get_saCovStop() {
     if (!saCovStopOn) return List::create();
     return List::create(_["iter"] = saCovStopIter > 0 ? saCovStopIter : NA_INTEGER,
@@ -2467,11 +2498,12 @@ public:
     if (odeSwapIndBadSolveSlot(op, ind, odeSlotPred)) return false;
     iniSubjectE(i, 1, ind, op, _rx, rxPred.update_inis);
     double *lhs = neqGuard.lhs();
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, j);
       if (getIndEvid(ind, kk) != 0) continue;
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, i, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
       // FOCEi's log-density leaves out the transform's log-Jacobian, as in
       // saemReadRowsPooled()
@@ -2544,15 +2576,16 @@ public:
     if (!modeRowSolveInd(i, op, ind)) return false;
     double *lhs = getIndLhs(ind);
     iniSubjectE(i, 1, ind, op, _rx, saem_inis);
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, getIndIdx(ind));
       double curT = getTime(kk, ind);
       if (isDose(getIndEvid(ind, kk))) {
-        lhsWalkNewind(ind, j);
+        lhsWalkRecord(ind, j, lhsWalk);
         saem_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
       } else if (getIndEvid(ind, kk) == 0) {
-        lhsWalkNewind(ind, j);
+        lhsWalkRecord(ind, j, lhsWalk);
         saem_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
         double ll = saemGenLikCens(lhs, hasRxCens(_rx) ? getIndCens(ind, kk) : 0.0,
                                    hasRxLimit(_rx) ? getIndLimit(ind, kk) : R_NegInf,
@@ -2917,11 +2950,15 @@ public:
     current_saem_state->_saemMaxOdeRecalc = abs(as<int>(x["maxOdeRecalc"]));
     current_saem_state->_saemOdeRecalcFactor = fabs(as<double>(x["odeRecalcFactor"]));
     current_saem_state->_saemIndTolRelax = as<bool>(x["indTolRelax"]);
+    current_saem_state->_saemBaseTolFactor = 1.0;
+    current_saem_state->_saemBurnTolSolveN = 0;
+    burnTolFactor = x.containsElementNamed("burnTolFactor") ? as<double>(x["burnTolFactor"]) : 1.0;
     current_saem_state->_saemUE = as<mat>(x["ue"]);
 
     nmc = as<int>(x["nmc"]);
     nu = as<uvec>(x["nu"]);
     nuMass = x.containsElementNamed("nu1B") ? as<int>(x["nu1B"]) : 0;
+    nuFirst = x.containsElementNamed("nuFirst") ? std::max(1, as<int>(x["nuFirst"])) : 20;
     massStart = x.containsElementNamed("nb1B") ? as<int>(x["nb1B"]) : 10;
     massKappa = x.containsElementNamed("kappa1B") ? as<double>(x["kappa1B"]) : 1.0;
     niter = as<int>(x["niter"]);
@@ -2971,8 +3008,6 @@ public:
     coef_sa = as<double>(x["coef_sa"]);
     rmcmc = as<double>(x["rmcmc"]);
     rwOmega = as<int>(x["rwOmega"]);
-    pas = as<vec>(x["pas"]);
-    pash = as<vec>(x["pash"]);
     // SA (stochastic-approximation) covariance phase: after the niter estimation
     // iterations, run nSaCov extra iterations with the gain frozen at zero so the
     // parameters stay at the converged estimate (theta_hat).  Only the MCMC E-step
@@ -2981,6 +3016,7 @@ public:
     // information decoupled from the cooling schedule (cf. Monolix "stochastic
     // approximation" standard errors; Kuhn & Lavielle 2005).  nSaCov==0 is a no-op.
     nSaCov = x.containsElementNamed("nSaCov") ? as<int>(x["nSaCov"]) : 0;
+    emStepExp = x.containsElementNamed("emStepExp") ? as<double>(x["emStepExp"]) : 1.0;
     autoStopOn = x.containsElementNamed("autoStop") && as<int>(x["autoStop"]) != 0;
     saCovStopOn = nSaCov > 0 && x.containsElementNamed("saCovAutoStop") &&
       as<int>(x["saCovAutoStop"]) != 0;
@@ -2989,10 +3025,6 @@ public:
       autoStopConsec = as<int>(x["stopConsecutive"]);
       autoStopRtol = as<double>(x["stopRtol"]);
       autoStopAtol = as<double>(x["stopAtol"]);
-    }
-    if (nSaCov > 0) {
-      pas  = join_cols(pas,  zeros<vec>(nSaCov));   // freeze theta during the cov phase
-      pash = join_cols(pash, zeros<vec>(nSaCov));
     }
     // opt-in early stop of the EM phase once par_hist plateaus (#1395)
     plateauStop = x.containsElementNamed("plateauStop") ? as<int>(x["plateauStop"]) : 0;
@@ -3021,11 +3053,7 @@ public:
       mixWeights.zeros(N, nMix);
       priorWeights.zeros(N, nMix);
       mixProbMethod = x.containsElementNamed("mixProbMethod") ? as<int>(x["mixProbMethod"]) : 0;
-      pasMix = x.containsElementNamed("pasMix") ? as<vec>(x["pasMix"]) : pas;
-      // zero gain over the SA covariance phase, like pas/pash (#1297)
-      if (pasMix.n_elem < pas.n_elem) {
-        pasMix = join_cols(pasMix, zeros<vec>(pas.n_elem - pasMix.n_elem));
-      }
+      mixProbStepExp = x.containsElementNamed("mixProbStepExp") ? as<double>(x["mixProbStepExp"]) : -1.0;
       mixProbPriorN = x.containsElementNamed("mixProbPriorN") ? as<double>(x["mixProbPriorN"]) : 0.0;
       mixSampleMethod = x.containsElementNamed("mixSampleMethod") ? as<int>(x["mixSampleMethod"]) : 0;
     } else {
@@ -3122,6 +3150,17 @@ public:
     if (x.containsElementNamed("penEtaOrd")) {
       IntegerVector eo = as<IntegerVector>(x["penEtaOrd"]);
       _penEtaOrd.assign(eo.begin(), eo.end());
+    }
+    _penOmOrd.clear(); _penOmOff.clear(); _penOmKind.clear();
+    if (x.containsElementNamed("penOmOrd") && x.containsElementNamed("penOmOff") &&
+        x.containsElementNamed("penOmKind")) {
+      IntegerVector oo = as<IntegerVector>(x["penOmOrd"]), of = as<IntegerVector>(x["penOmOff"]),
+        ok = as<IntegerVector>(x["penOmKind"]);
+      if (oo.size() == of.size() && oo.size() == ok.size()) {
+        _penOmOrd.assign(oo.begin(), oo.end());
+        _penOmOff.assign(of.begin(), of.end());
+        _penOmKind.assign(ok.begin(), ok.end());
+      }
     }
     if (x.containsElementNamed("penMap") && x.containsElementNamed("penTheta0")) {
       IntegerVector pm = as<IntegerVector>(x["penMap"]);
@@ -3575,11 +3614,28 @@ public:
     }
   }
 
+  // Burn-in solves at a looser ODE tolerance; EM and SA-cov at the full one
+  // (#1608).  niter, not just nPhase1: a stop inside the burn-in shortens niter.
+  void burnTolSwitch(unsigned int kiter) {
+    const double base = ((int)kiter < std::min(nPhase1, niter)) ? burnTolFactor : 1.0;
+    if (base == current_saem_state->_saemBaseTolFactor) return;
+    saemSetBaseTolFactor(base);
+    // the E-step scores the current state from fsave: re-solve it at the new
+    // tolerance (mixture chains re-solve theirs every iteration)
+    if (nMix > 1) return;
+    mat fr = user_fn(phiM, evt, optM);
+    fsave = fr.col(0);
+    cens = fr.col(1);
+    limit = fr.col(2);
+    _burnTolRefreshN++;
+  }
+
   void saem_fit() {
     _seedLayout.nu[0] = (uint64_t)nu(0);
     _seedLayout.nu[1] = (uint64_t)nu(1);
     _seedLayout.nu[2] = (uint64_t)nu(2);
     _seedLayout.nuMass = (uint64_t)(nphi1 > 0 && nMix <= 1 ? nuMass : 0);
+    _seedLayout.nuFirst = (uint64_t)nuFirst;
     _seedLayout.nphi[0] = (uint64_t)nphi1;
     _seedLayout.nphi[1] = (uint64_t)free0.n_elem;
     _seedLayout.nComp = (uint64_t)std::max(nMix, 1);
@@ -3696,10 +3752,17 @@ public:
       _autoStop.init(autoStopWindow, autoStopConsec, autoStopRtol, autoStopAtol,
                      (int)par_hist.n_cols);
     }
+    // an interrupt inside the burn-in must not leave the subjects loosened
+    struct _BurnTolGuard {
+      ~_BurnTolGuard() { saemSetBaseTolFactor(1.0); }
+    } _burnTolGuard;
     for (unsigned int kiter=0; kiter<(unsigned int)(niter + nSaCov); kiter++) {
+      burnTolSwitch(kiter);
+      saemGains(kiter);
       // entering the SA covariance phase: snapshot the converged estimate so it can be
       // restored afterward (the cov-phase iterations fluctuate the parameters).
       if (nSaCov > 0 && kiter == (unsigned int)niter) {
+        saCovT0 = std::chrono::steady_clock::now();
         // an estimated sigma held at its value (.saemHoldCfg) is the Louis score's sigma2;
         // the frozen gain then keeps it for the whole phase
         for (int b = 0; b < nendpnt && b < (int)statreseCov.n_elem; ++b) {
@@ -3749,12 +3812,11 @@ public:
       mphi1.block = 0;
       mphi0.block = 1;
 
-      // CHG hard coded 20
       int nu1, nu2, nu3;
       if (kiter==0) {
-        nu1=20*nu(0);
-        nu2=20*nu(1);
-        nu3=20*nu(2);
+        nu1=nuFirst*nu(0);
+        nu2=nuFirst*nu(1);
+        nu3=nuFirst*nu(2);
       } else {
         nu1=nu(0);
         nu2=nu(1);
@@ -4222,7 +4284,7 @@ public:
         }
         }
 
-        if (mixOwn0.n_elem > 0) mixShiftRecenter(pas(kiter));
+        if (mixOwn0.n_elem > 0) mixShiftRecenter(gainSa);
         if (DEBUG > 0) Rcout << "mcmc successful (mixture)\n";
 
         mat phiM_weighted(N * nmc, nphi, fill::zeros);
@@ -4451,7 +4513,7 @@ public:
           mat dphi = phiM.cols(i1)-mphi1.mprior_phiM;
           U_phi    = 0.5*sum(dphi%(dphi*IGamma2_phi1),1);
           if (nuMass > 0 && massN >= massStart) {
-            do_mcmc(4, kiter == 0 ? 20 * nuMass : nuMass, mx, mphi1, DYF, phiM, U_y, U_phi,
+            do_mcmc(4, kiter == 0 ? nuFirst * nuMass : nuMass, mx, mphi1, DYF, phiM, U_y, U_phi,
                     fsave, cens, limit, (int)kiter);
           }
           do_mcmc(2, nu2, mx, mphi1, DYF, phiM, U_y, U_phi, fsave, cens, limit, (int)kiter);
@@ -4582,31 +4644,30 @@ public:
       if (DEBUG>0) Rcout << "integration successful\n";
 
       if (nMix > 1 && mixSampleMethod == 1 && omegaShareSubpop.n_elem == (unsigned int)nphi1) {
-        // Split-ETA columns: separation can still be developing after pas(kiter) decays
+        // Split-ETA columns: separation can still be developing after gainSa decays
         // (same freeze-before-signal issue as mixProb), so give these columns their own
         // extended-flat schedule; non-split columns and "parallel" fits are unaffected.
-        double pasMsaemSplit = (kiter - burnShift < (unsigned int)(0.8 * (niter - burnShift))) ? 1.0 : pas(kiter);
         for (unsigned int c = 0; c < (unsigned int)nphi1; c++) {
-          double pasUse = (omegaShareSubpop(c) >= 1) ? pasMsaemSplit : pas(kiter);
-          statphi11.col(c) = statphi11.col(c) + pasUse * (Statphi11.col(c) / nmc - statphi11.col(c));
+          double gainUse = (omegaShareSubpop(c) >= 1) ? gainSaSplit : gainSa;
+          statphi11.col(c) = statphi11.col(c) + gainUse * (Statphi11.col(c) / nmc - statphi11.col(c));
         }
       } else {
-        statphi11=statphi11+pas(kiter)*(Statphi11/nmc-statphi11);
+        statphi11=statphi11+gainSa*(Statphi11/nmc-statphi11);
       }
       if (nMix > 1 && mixSampleMethod == 0) {
         // Only "parallel" populates the unblended Statphi11_mix accumulator; "msaem" has a
         // single trajectory, so statphi11 above is already clean and statphi11_mix is unused.
         for (int _j = 0; _j < nMix; _j++) {
-          statphi11_mix(_j) = statphi11_mix(_j) + pas(kiter)*(Statphi11_mix(_j)/nmc - statphi11_mix(_j));
-          statphi12d_mix(_j) = statphi12d_mix(_j) + pas(kiter)*(Statphi12d_mix(_j)/nmc - statphi12d_mix(_j));
+          statphi11_mix(_j) = statphi11_mix(_j) + gainSa*(Statphi11_mix(_j)/nmc - statphi11_mix(_j));
+          statphi12d_mix(_j) = statphi12d_mix(_j) + gainSa*(Statphi12d_mix(_j)/nmc - statphi12d_mix(_j));
         }
       }
-      statphi12=statphi12+pas(kiter)*(Statphi12/nmc-statphi12);
-      statphi01=statphi01+pas(kiter)*(Statphi01/nmc-statphi01);
+      statphi12=statphi12+gainSa*(Statphi12/nmc-statphi12);
+      statphi01=statphi01+gainSa*(Statphi01/nmc-statphi01);
       // s_{2, k} = statphi02
-      statphi02=statphi02+pas(kiter)*(Statphi02/nmc-statphi02);
+      statphi02=statphi02+gainSa*(Statphi02/nmc-statphi02);
       for(int b=0; b<nendpnt; ++b) {
-        statrese[b]=statrese[b]+pas(kiter)*(statr[b]/nmc-statrese[b]);
+        statrese[b]=statrese[b]+gainSa*(statr[b]/nmc-statrese[b]);
       }
 
       // update parameters
@@ -4724,7 +4785,7 @@ public:
       }
       if (_saemPhi1PoolReady && kiter >= (unsigned int)niter_phi0 &&
           (kiter - (unsigned int)niter_phi0) % (unsigned int)phi1ThetaEvery == 0) {
-        refinePhi1Lik(kiter, pas);
+        refinePhi1Lik();
       }
       // once the pooled refinement owns phi1 the model runs at mprior_phi1, so
       // report that rather than the sampled-mean update
@@ -4743,20 +4804,20 @@ public:
       // keeping non-mu thetas as directly-optimized, bound-respecting regressors
       // instead of stochastic phi0 draws.
       // nonMuThetaEvery>1 refines only every k-th iteration; mprior_phi0 holds its
-      // last refined value in between (the SA step pas(kiter) moves it a fraction
+      // last refined value in between (the SA step gainSa moves it a fraction
       // of one optimizer step anyway, so refining every iteration buys little).
       if ((distribution == 4 || nonMuThetaRegress) &&
           nphi0 > 0 && kiter >= (unsigned int)niter_phi0 &&
           (kiter - (unsigned int)niter_phi0) % (unsigned int)nonMuThetaEvery == 0) {
-        refinePhi0Lik(kiter, pas);
+        refinePhi0Lik();
       }
       {
         // nonCenteredPhase 1: burn-in only (gain 1); the EM phase stays plain SAEM
-        const bool ncPhaseOk = (nonCenteredPhase == 0) || (pas(kiter) >= 1.0);
-        const bool ncOk = ncPhaseOk && nMix <= 1 && pas(kiter) > 0.0 &&
+        const bool ncPhaseOk = (nonCenteredPhase == 0) || (gainSa >= 1.0);
+        const bool ncOk = ncPhaseOk && nMix <= 1 && gainSa > 0.0 &&
           (distribution == 1 || distribution == 4);
-        if (muNonCentered && ncOk) muNonCenteredStep(pas(kiter));
-        if (omegaNonCentered && ncOk) omegaNonCenteredStep(pas(kiter));
+        if (muNonCentered && ncOk) muNonCenteredStep(gainSa);
+        if (omegaNonCentered && ncOk) omegaNonCenteredStep(gainSa);
         // the steps moved the chains: the next E-step scores the current state
         // from the cached predictions, so they must follow phiM
         if (_phi1Shifted) {
@@ -4802,6 +4863,8 @@ public:
       }
 
       mat G1=(statphi12+mprior_phi1.t()*mprior_phi1- statphi11.t()*mprior_phi1 - mprior_phi1.t()*statphi11)/N;
+      // moment count behind each G1 diagonal (0: all N subjects)
+      g1Count.zeros(nphi1);
 
       // "msaem" only: G1 above divides by all N uniformly, diluting a split-ETA column's
       // BSV with subjects who rarely belong to that column's component. Override with a
@@ -4822,6 +4885,7 @@ public:
           if (sumW <= 0.0) continue;
           vec dev = statphi11.col(c) - mprior_phi1.col(c);
           G1(c, c) = arma::sum(w % (dev % dev)) / sumW;
+          g1Count(c) = sumW;
         }
       }
 
@@ -4846,6 +4910,7 @@ public:
           vec m1 = statphi11_mix(subpop - 1).col(c);
           vec m2 = statphi12d_mix(subpop - 1).col(c);
           G1(c, c) = arma::sum(w % (m2 - 2.0 * m1 % mu + mu % mu)) / sumW;
+          g1Count(c) = sumW;
         }
       }
 
@@ -4918,14 +4983,14 @@ public:
       //CHECK the following seg on b & yptr & fptr
       // SA covariance phase (covMethod="sa"): the gain is frozen at zero, so each
       // endpoint's residual-error optimization below is discarded.  See _saemOptOrSkip().
-      bool residGainFrozen = (pas(kiter) == 0.0);
+      bool residGainFrozen = (gainSa == 0.0);
       // general log-likelihood (distribution==4): no residual error params to update
       if (distribution != 4)
       for(int b=0; b<nendpnt; ++b) {
         // AR(1): update the correlation from this iteration's residual pairs
         // (grid-search profile likelihood + stochastic approximation).  statrese
         // already holds the whitened SSR, so sig2 below is the marginal variance.
-        if (arActive(b)) arUpdateCor(b, kiter, pas);
+        if (arActive(b)) arUpdateCor(b);
         double sig2=statrese[b]/(y_offset(b+1)-y_offset(b));       //CHK: range
         int offsetR = res_offset[b];
         _saemFixedIdx[0] = _saemFixedIdx[1] = _saemFixedIdx[2] = _saemFixedIdx[3] = 0;
@@ -5007,17 +5072,17 @@ public:
               int curi = 0;
               if (resFixed[offsetR] == 0) {
                 double ab02 = pxmin[curi++];
-                ares(b) = ares(b) + pas(kiter)*(ab02*ab02 - ares(b));    //force are & bres to be positive
+                ares(b) = ares(b) + gainSa*(ab02*ab02 - ares(b));    //force are & bres to be positive
               }
               if (resFixed[offsetR + 1] == 0) {
                 double ab12 = pxmin[curi++];
-                bres(b) = bres(b) + pas(kiter)*(ab12*ab12 - bres(b));    //force are & bres to be positive
+                bres(b) = bres(b) + gainSa*(ab12*ab12 - bres(b));    //force are & bres to be positive
               }
             } else {
               double ab02 = pxmin[0];
               double ab12 = pxmin[1];
-              ares(b) = ares(b) + pas(kiter)*(ab02*ab02 - ares(b));    //force are & bres to be positive
-              bres(b) = bres(b) + pas(kiter)*(ab12*ab12 - bres(b));    //force are & bres to be positive
+              ares(b) = ares(b) + gainSa*(ab02*ab02 - ares(b));    //force are & bres to be positive
+              bres(b) = bres(b) + gainSa*(ab12*ab12 - bres(b));    //force are & bres to be positive
             }
           }
           break;
@@ -5086,19 +5151,19 @@ public:
               int curi = 0;
               if (resFixed[offsetR] == 0) {
                 double ab02 = pxmin[curi++];
-                ares(b) = ares(b) + pas(kiter)*(ab02*ab02 - ares(b));    //force are & bres to be positive
+                ares(b) = ares(b) + gainSa*(ab02*ab02 - ares(b));    //force are & bres to be positive
               }
               if (resFixed[offsetR + 1] == 0) {
                 double ab12 = pxmin[curi++];
-                bres(b) = bres(b) + pas(kiter)*(ab12*ab12 - bres(b));    //force are & bres to be positive
+                bres(b) = bres(b) + gainSa*(ab12*ab12 - bres(b));    //force are & bres to be positive
               }
               if (resFixed[offsetR + 2] == 0) {
-                cres(b) = cres(b) + pas(kiter)*(toPow(pxmin[curi++]) - cres(b));    //force are & bres to be positive
+                cres(b) = cres(b) + gainSa*(toPow(pxmin[curi++]) - cres(b));    //force are & bres to be positive
               }
             } else {
-              ares(b) = ares(b) + pas(kiter)*(pxmin[0]*pxmin[0] - ares(b)); //force ares & bres to be positive
-              bres(b) = bres(b) + pas(kiter)*(pxmin[1]*pxmin[1] - bres(b)); //force ares & bres to be positive
-              cres(b) = cres(b) + pas(kiter)*(toPow(pxmin[2]) - cres(b));
+              ares(b) = ares(b) + gainSa*(pxmin[0]*pxmin[0] - ares(b)); //force ares & bres to be positive
+              bres(b) = bres(b) + gainSa*(pxmin[1]*pxmin[1] - bres(b)); //force ares & bres to be positive
+              cres(b) = cres(b) + gainSa*(toPow(pxmin[2]) - cres(b));
             }
           }
           break;
@@ -5154,15 +5219,15 @@ public:
               int curi = 0;
               if (resFixed[offsetR] == 0) {
                 double ab02 = pxmin[curi++];
-                bres(b) = bres(b) + pas(kiter)*(ab02*ab02 - bres(b));    //force are & bres to be positive
+                bres(b) = bres(b) + gainSa*(ab02*ab02 - bres(b));    //force are & bres to be positive
               }
               if (resFixed[offsetR + 1] == 0) {
                 double ab12 = pxmin[curi++];
-                cres(b) = cres(b) + pas(kiter)*(toPow(ab12) - cres(b));    //force are & bres to be positive
+                cres(b) = cres(b) + gainSa*(toPow(ab12) - cres(b));    //force are & bres to be positive
               }
             } else {
-              bres(b) = bres(b) + pas(kiter)*(pxmin[0]*pxmin[0] - bres(b));    //force are & bres to be positive
-              cres(b) = cres(b) + pas(kiter)*(toPow(pxmin[1]) - cres(b));      //force are & bres to be positive
+              bres(b) = bres(b) + gainSa*(pxmin[0]*pxmin[0] - bres(b));    //force are & bres to be positive
+              cres(b) = cres(b) + gainSa*(toPow(pxmin[1]) - cres(b));      //force are & bres to be positive
             }
           }
           break;
@@ -5218,15 +5283,15 @@ public:
               int curi = 0;
               if (resFixed[offsetR] == 0) {
                 double ab02 = pxmin[curi++];
-                ares(b) = ares(b) + pas(kiter)*(ab02*ab02 - ares(b));    //force are & bres to be positive
+                ares(b) = ares(b) + gainSa*(ab02*ab02 - ares(b));    //force are & bres to be positive
               }
               if (resFixed[offsetR + 1] == 0) {
                 double ab12 = pxmin[curi++];
-                lres(b) = lres(b) + pas(kiter)*(toLambda(ab12) - lres(b));    //force are & bres to be positive
+                lres(b) = lres(b) + gainSa*(toLambda(ab12) - lres(b));    //force are & bres to be positive
               }
             } else {
-              ares(b) = ares(b) + pas(kiter)*(pxmin[0]*pxmin[0] - ares(b));    //force are & bres to be positive
-              lres(b) = lres(b) + pas(kiter)*(toLambda(pxmin[1]) - lres(b));   //force are & bres to be positive
+              ares(b) = ares(b) + gainSa*(pxmin[0]*pxmin[0] - ares(b));    //force are & bres to be positive
+              lres(b) = lres(b) + gainSa*(toLambda(pxmin[1]) - lres(b));   //force are & bres to be positive
             }
             lambda(b) = lres(b);
           }
@@ -5283,15 +5348,15 @@ public:
               int curi = 0;
               if (resFixed[offsetR] == 0) {
                 double ab02 = pxmin[curi++];
-                bres(b) = bres(b) + pas(kiter)*(ab02*ab02 - bres(b));    //force are & bres to be positive
+                bres(b) = bres(b) + gainSa*(ab02*ab02 - bres(b));    //force are & bres to be positive
               }
               if (resFixed[offsetR + 1] == 0) {
                 double ab12 = pxmin[curi++];
-                lres(b) = lres(b) + pas(kiter)*(toLambda(ab12) - lres(b));    //force are & bres to be positive
+                lres(b) = lres(b) + gainSa*(toLambda(ab12) - lres(b));    //force are & bres to be positive
               }
             } else {
-              bres(b) = bres(b) + pas(kiter)*(pxmin[0]*pxmin[0] - bres(b));    //force are & bres to be positive
-              lres(b) = lres(b) + pas(kiter)*(toLambda(pxmin[1]) - lres(b));            //force are & bres to be positive
+              bres(b) = bres(b) + gainSa*(pxmin[0]*pxmin[0] - bres(b));    //force are & bres to be positive
+              lres(b) = lres(b) + gainSa*(toLambda(pxmin[1]) - lres(b));            //force are & bres to be positive
             }
             lambda(b) = lres(b);
           }
@@ -5356,20 +5421,20 @@ public:
               int curi = 0;
               if (resFixed[offsetR] == 0) {
                 double ab02 = pxmin[curi++];
-                bres(b) = bres(b) + pas(kiter)*(ab02*ab02 - bres(b));    //force are & bres to be positive
+                bres(b) = bres(b) + gainSa*(ab02*ab02 - bres(b));    //force are & bres to be positive
               }
               if (resFixed[offsetR+1] == 0) {
                 double ab02 = pxmin[curi++];
-                cres(b) = cres(b) + pas(kiter)*(toPow(ab02) - cres(b));    //force are & bres to be positive
+                cres(b) = cres(b) + gainSa*(toPow(ab02) - cres(b));    //force are & bres to be positive
               }
               if (resFixed[offsetR + 2] == 0) {
                 double ab12 = pxmin[curi++];
-                lres(b) = lres(b) + pas(kiter)*(toLambda(ab12) - lres(b));    //force are & bres to be positive
+                lres(b) = lres(b) + gainSa*(toLambda(ab12) - lres(b));    //force are & bres to be positive
               }
             } else {
-              bres(b) = bres(b) + pas(kiter)*(pxmin[0]*pxmin[0] - bres(b));    //force are & bres to be positive
-              cres(b) = cres(b) + pas(kiter)*(toPow(pxmin[1]) - cres(b));    //force are & bres to be positive
-              lres(b) = lres(b) + pas(kiter)*(toLambda(pxmin[2]) - lres(b));            //force are & bres to be positive
+              bres(b) = bres(b) + gainSa*(pxmin[0]*pxmin[0] - bres(b));    //force are & bres to be positive
+              cres(b) = cres(b) + gainSa*(toPow(pxmin[1]) - cres(b));    //force are & bres to be positive
+              lres(b) = lres(b) + gainSa*(toLambda(pxmin[2]) - lres(b));            //force are & bres to be positive
             }
             lambda(b) = lres(b);
           }
@@ -5434,20 +5499,20 @@ public:
               int curi = 0;
               if (resFixed[offsetR] == 0) {
                 double ab02 = pxmin[curi++];
-                ares(b) = ares(b) + pas(kiter)*(ab02*ab02 - ares(b));    //force are & bres to be positive
+                ares(b) = ares(b) + gainSa*(ab02*ab02 - ares(b));    //force are & bres to be positive
               }
               if (resFixed[offsetR+1] == 0) {
                 double ab02 = pxmin[curi++];
-                bres(b) = bres(b) + pas(kiter)*(ab02*ab02 - bres(b));    //force are & bres to be positive
+                bres(b) = bres(b) + gainSa*(ab02*ab02 - bres(b));    //force are & bres to be positive
               }
               if (resFixed[offsetR + 2] == 0) {
                 double ab12 = pxmin[curi++];
-                lres(b) = lres(b) + pas(kiter)*(toLambda(ab12) - lres(b));    //force are & bres to be positive
+                lres(b) = lres(b) + gainSa*(toLambda(ab12) - lres(b));    //force are & bres to be positive
               }
             } else {
-              ares(b) = ares(b) + pas(kiter)*(pxmin[0]*pxmin[0] - ares(b));    //force are & bres to be positive
-              bres(b) = bres(b) + pas(kiter)*(pxmin[1]*pxmin[1] - bres(b));    //force are & bres to be positive
-              lres(b) = lres(b) + pas(kiter)*(toLambda(pxmin[2]) - lres(b));            //force are & bres to be positive
+              ares(b) = ares(b) + gainSa*(pxmin[0]*pxmin[0] - ares(b));    //force are & bres to be positive
+              bres(b) = bres(b) + gainSa*(pxmin[1]*pxmin[1] - bres(b));    //force are & bres to be positive
+              lres(b) = lres(b) + gainSa*(toLambda(pxmin[2]) - lres(b));            //force are & bres to be positive
             }
             lambda(b) = lres(b);
           }
@@ -5520,25 +5585,25 @@ public:
               int curi = 0;
               if (resFixed[offsetR] == 0) {
                 double ab02 = pxmin[curi++];
-                ares(b) = ares(b) + pas(kiter)*(ab02*ab02 - ares(b));    //force are & bres to be positive
+                ares(b) = ares(b) + gainSa*(ab02*ab02 - ares(b));    //force are & bres to be positive
               }
               if (resFixed[offsetR+1] == 0) {
                 double ab02 = pxmin[curi++];
-                bres(b) = bres(b) + pas(kiter)*(ab02*ab02 - bres(b));    //force are & bres to be positive
+                bres(b) = bres(b) + gainSa*(ab02*ab02 - bres(b));    //force are & bres to be positive
               }
               if (resFixed[offsetR + 2] == 0) {
                 double ab12 = pxmin[curi++];
-                cres(b) = cres(b) + pas(kiter)*(toPow(ab12) - cres(b));    //force are & bres to be positive
+                cres(b) = cres(b) + gainSa*(toPow(ab12) - cres(b));    //force are & bres to be positive
               }
               if (resFixed[offsetR + 3] == 0) {
                 double ab12 = pxmin[curi++];
-                lres(b) = lres(b) + pas(kiter)*(toLambda(ab12) - lres(b));    //force are & bres to be positive
+                lres(b) = lres(b) + gainSa*(toLambda(ab12) - lres(b));    //force are & bres to be positive
               }
             } else {
-              ares(b) = ares(b) + pas(kiter)*(pxmin[0]*pxmin[0] - ares(b));    //force are & bres to be positive
-              bres(b) = bres(b) + pas(kiter)*(pxmin[1]*pxmin[1] - bres(b));    //force are & bres to be positive
-              cres(b) = cres(b) + pas(kiter)*(toPow(pxmin[2]) - cres(b));    //force are & bres to be positive
-              lres(b) = lres(b) + pas(kiter)*(toLambda(pxmin[3]) - lres(b));            //force are & bres to be positive
+              ares(b) = ares(b) + gainSa*(pxmin[0]*pxmin[0] - ares(b));    //force are & bres to be positive
+              bres(b) = bres(b) + gainSa*(pxmin[1]*pxmin[1] - bres(b));    //force are & bres to be positive
+              cres(b) = cres(b) + gainSa*(toPow(pxmin[2]) - cres(b));    //force are & bres to be positive
+              lres(b) = lres(b) + gainSa*(toLambda(pxmin[3]) - lres(b));            //force are & bres to be positive
             }
             lambda(b) = lres(b);
           }
@@ -5588,10 +5653,10 @@ public:
           }
         }
       }
-      L=L+pash(kiter - burnShift)*(D1/nmc-L);
-      Ha=Ha+pash(kiter - burnShift)*(DDa- Ha);
-      Hb=Hb+pash(kiter - burnShift)*(DDb- Hb);
-      // SA covariance phase (covMethod="sa"): theta is frozen (pas==pash==0 above), so the
+      L=L+gainAvg*(D1/nmc-L);
+      Ha=Ha+gainAvg*(DDa- Ha);
+      Hb=Hb+gainAvg*(DDb- Hb);
+      // SA covariance phase (covMethod="sa"): theta is frozen (gainSa == gainAvg == 0), so the
       // now-corrected DDa is a Monte-Carlo draw of the observed information at theta_hat.
       // Monte-Carlo average it (after a short burn-in) into HaSa; the covariance is
       // solve(HaSa).
@@ -5610,8 +5675,8 @@ public:
       cube phi2 = phi%phi;
       mat sphi1 = sum(phi ,2);
       mat sphi2 = sum(phi2,2);
-      mpost_phi=mpost_phi+pash(kiter - burnShift)*(sphi1/nmc-mpost_phi);
-      cpost_phi=cpost_phi+pash(kiter - burnShift)*(sphi2/nmc-cpost_phi);
+      mpost_phi=mpost_phi+gainAvg*(sphi1/nmc-mpost_phi);
+      cpost_phi=cpost_phi+gainAvg*(sphi2/nmc-cpost_phi);
       mpost_phi.cols(i0)=mprior_phi0;
       // each component's own posterior mean: a component-owned eta is reported
       // conditional on its component, not blended with chains that never apply it
@@ -5619,7 +5684,7 @@ public:
         for (int j = 0; j < nMix; j++) {
           mat sj = zeros<mat>(N, nphi);
           for (int k = 0; k < nmc; k++) sj += phiM_mix(j).rows(k * N, (k + 1) * N - 1);
-          mpost_phi_mix(j) = mpost_phi_mix(j) + pash(kiter - burnShift) * (sj / nmc - mpost_phi_mix(j));
+          mpost_phi_mix(j) = mpost_phi_mix(j) + gainAvg * (sj / nmc - mpost_phi_mix(j));
         }
       }
 
@@ -5685,17 +5750,16 @@ public:
         if (mixProbMethod == 1) {
           // Dirichlet-style regularization: blend in mixProbPriorN pseudo-subjects from the
           // initial mixing distribution before the SA step, damping the responsibility average
-          // even during burn-in's flat pas(kiter)==1.
+          // even during burn-in's flat gainSa==1.
           vec mean_aji_reg = (mean_aji * N + mixProbPriorN * mixProbInit) / (N + mixProbPriorN);
           // "msaem" separation develops more slowly than "parallel", so stay at full-replacement
           // step for 80% of the fit to give mixProb time to track the slower signal.
-          double pasMsaem = (mixSampleMethod == 1 && kiter - burnShift < (unsigned int)(0.8 * (niter - burnShift))) ? 1.0 : pas(kiter);
-          mixProb = mixProb + pasMsaem * (mean_aji_reg - mixProb);
+          mixProb = mixProb + (mixSampleMethod == 1 ? gainSaSplit : gainSa) * (mean_aji_reg - mixProb);
         } else {
           // Annealed step-size: mixProb gets its own decaying schedule instead of the shared
-          // burn-in pas(kiter)==1, which would let one noisy iteration fully replace it (a
+          // burn-in gainSa==1, which would let one noisy iteration fully replace it (a
           // runaway feedback loop, since a smaller mixProb(k) shrinks its own responsibility further).
-          mixProb = mixProb + pasMix(kiter - burnShift) * (mean_aji - mixProb);
+          mixProb = mixProb + gainMix * (mean_aji - mixProb);
         }
       }
       vec pl = Plambda.elem(parHistThetaKeep);
@@ -5753,6 +5817,10 @@ public:
       // above; nothing is recorded to par_hist and no printing happens.
       if (saCovStopIter > 0) break;
     }//kiter
+    if (nSaCov > 0) {
+      saCovTime = std::chrono::duration<double>(std::chrono::steady_clock::now() - saCovT0).count();
+    }
+    saemSetBaseTolFactor(1.0);
     if (autoStopIter > 0) autoStopTrim();
     if (saCovStopIter > 0) saCovStopTrim();
     // restore the converged estimate after the SA covariance phase (the reported fit
@@ -5790,6 +5858,7 @@ private:
   // NONMEM's mode 1B (ISAMPLE_M1B): independence proposals from each subject's
   // running posterior mean/covariance of phi1
   int nuMass = 0, massStart = 10, massN = 0;
+  int nuFirst = 20;
   double massKappa = 1.0, massAccN = 0.0, massAccD = 0.0;
   mat massM1;          // N x nphi1 running mean
   cube massM2;         // nphi1 x nphi1 x N running second moment
@@ -5799,8 +5868,11 @@ private:
   int niter;
   // nBurn="auto" burn-in stop (#1401)
   int nBurnAuto = 0, nBurnMin = 0, burnWindow = 100, burnBatch = 5, nBurnUsed = -1;
+  // tolFactor applied to every subject's solve during the burn-in (#1608)
+  double burnTolFactor = 1.0;
+  long _burnTolRefreshN = 0;
   // burn-in iterations skipped: kiter is the schedule index, kiter - burnShift
-  // the iteration count the running-average gains (pash, pasMix) follow
+  // the iterations actually run (see saemGains())
   unsigned int burnShift = 0;
   double burnTcrit = 0.0;
   mat burnTrace;
@@ -5829,7 +5901,19 @@ private:
   double rmcmc;
   int rwOmega = 0;
   double coef_sa;
-  vec pas, pash;
+  // the current iteration's stochastic-approximation gains, set by saemGains()
+  double gainSa = 1.0, gainSaSplit = 1.0, gainAvg = 1.0, gainMix = 1.0;
+  // annealed mixProb decay exponent; < 0 makes mixProb follow gainSa
+  double mixProbStepExp = -1.0;
+  // EM-phase step-size exponent, saemControl(emStepExp=)
+  double emStepExp = 1.0;
+
+  // this iteration's gains (saemGains.h); burnShift counts the burn-in iterations skipped
+  void saemGains(unsigned int kiter) {
+    saemGainSet g = ::saemGains(kiter, (unsigned int)std::max(nPhase1, 0), (unsigned int)niter,
+                                burnShift, mixProbStepExp, emStepExp);
+    gainSa = g.sa; gainSaSplit = g.saSplit; gainAvg = g.avg; gainMix = g.mix;
+  }
   vec minv;
   int nmc;
   int nM;
@@ -5858,6 +5942,8 @@ private:
   uvec pc1;
   mat COV1, COV0, LCOV1, LCOV0, COV21, COV20, MCOV1, MCOV0;
   mat Gamma2_phi1, Gamma2_phi0, mprior_phi1, mprior_phi0;
+  vec g1Count; // per-column moment count behind the M-step's G1 diagonal, 0 for N
+  vec _penMoment; // G1's diagonal during penOmegaMstep()
   mat Gamma2_phi1Report; // the reported omega: Gamma2_phi1 before the minv floor, with fix()ed cells restored
   // ---- MCMC mixing diagnostics -------------------------------------------
   // saem computed its acceptance rate and threw it away, so a chain that had
@@ -5891,6 +5977,10 @@ private:
   // natural ui thetas the callbacks see, and the active phi1 MCMC block
   std::vector<int> _penMap;
   std::vector<int> _penEtaOrd;
+  // omega penalty map of an IOV rewrite (.saemLikPenaltyOmegaMap()): per ini()
+  // eta, its phi1 slot, a second slot of its collapsed group, and the kind
+  // (0 G[o,o]; 1 between-subject G[o,f]; 2 occasion G[o,o] - G[o,f])
+  std::vector<int> _penOmOrd, _penOmOff, _penOmKind;
   std::vector<double> _penTheta;
   const mcmcphi *_penMphi1 = NULL;
 
@@ -6020,7 +6110,6 @@ private:
   vec mixProb;
   vec mixProbInit;
   int mixProbMethod; // 0 = annealed step-size, 1 = Dirichlet-style regularization
-  vec pasMix;
   double mixProbPriorN;
   int mixSampleMethod; // 0 = parallel per-component chains (NONMEM-style), 1 = MSAEM (Lavielle & Mbogning 2014)
   mat mixWeights;
@@ -6119,6 +6208,9 @@ private:
   double autoStopRtol = 1e-3, autoStopAtol = 1e-4;
   saemAutoStop _autoStop;
   bool saCovStopOn = false;
+  // wall time of the SA covariance phase, reported as fit$time$covariance
+  std::chrono::steady_clock::time_point saCovT0;
+  double saCovTime = 0.0;
   int saCovStopIter = -1;       // covariance-phase iterations run when it stopped early
   saemAutoStop _saCovStop;
 
@@ -6184,7 +6276,7 @@ private:
   }
 
   // End the EM phase after nStop iterations: drop the rest from every per-iteration
-  // history and gain schedule, so the run continues as one with nEm = nStop - nBurn.
+  // history, so the run continues as one with nEm = nStop - nBurn.
   void truncateHistory(unsigned int nStop) {
     if (nStop >= (unsigned int)niter) return;
     par_hist = par_hist.rows(0, nStop - 1);
@@ -6204,9 +6296,6 @@ private:
     };
     cut(mcmcAccTrace); cut(mcmcStuckTrace); cut(phiSdTrace); cut(phiAcfTrace);
     cut(mcmcAccColTrace);
-    pas = join_cols(vec(pas.head(nStop)), zeros<vec>(nSaCov));
-    pash = join_cols(vec(pash.head(nStop)), zeros<vec>(nSaCov));
-    if (pasMix.n_elem >= nStop) pasMix = join_cols(vec(pasMix.head(nStop)), zeros<vec>(nSaCov));
     niter = (int)nStop;
   }
 
@@ -6456,6 +6545,7 @@ private:
   // Omega (phi1 order) as the ABI sees it: ini() eta order, neta x neta.
   // Returns neta (0 without etas).
   int penOmegaFrom(const mat &G, std::vector<double> &om) {
+    if (!_penOmKind.empty()) return penOmegaFromMap(G, om);
     const bool reord = !_penEtaOrd.empty();
     const int ne = reord ? (int)_penEtaOrd.size() : (int)G.n_rows;
     om.assign((size_t)ne * (size_t)ne, 0.0);
@@ -6465,6 +6555,29 @@ private:
       for (int l = 0; l < ne; ++l) {
         int r = reord ? _penEtaOrd[(size_t)l] : l;
         if (r >= 0 && r < (int)G.n_cols) om[(size_t)k + (size_t)l * ne] = G(q, r);
+      }
+    }
+    return ne;
+  }
+  // ini() eta k's variance under the IOV map
+  double penOmMapVar(const mat &G, int k) {
+    const int a = _penOmOrd[(size_t)k], f = _penOmOff[(size_t)k], kk = _penOmKind[(size_t)k];
+    if (kk == 0) return G(a, a);
+    if (f < 0 || f >= (int)G.n_rows) return 0.0;
+    return kk == 1 ? G(a, f) : G(a, a) - G(a, f);
+  }
+  int penOmegaFromMap(const mat &G, std::vector<double> &om) {
+    const int ne = (int)_penOmKind.size();
+    om.assign((size_t)ne * (size_t)ne, 0.0);
+    auto ok = [&](int k) { return _penOmOrd[(size_t)k] >= 0 && _penOmOrd[(size_t)k] < (int)G.n_rows; };
+    for (int k = 0; k < ne; ++k) {
+      if (!ok(k)) continue;
+      om[(size_t)k * (ne + 1)] = penOmMapVar(G, k);
+      // an occasion variance is independent of every other eta
+      if (_penOmKind[(size_t)k] == 2) continue;
+      for (int l = 0; l < ne; ++l) {
+        if (l == k || !ok(l) || _penOmKind[(size_t)l] == 2) continue;
+        om[(size_t)k + (size_t)l * ne] = G(_penOmOrd[(size_t)k], _penOmOrd[(size_t)l]);
       }
     }
     return ne;
@@ -6483,36 +6596,111 @@ private:
                            NULL, NULL);
   }
 
-  // Is omega entry (i, j) of an n x n block free for the penalized M-step?
-  bool penOmegaEntryFree(unsigned int i, unsigned int j, unsigned int n, unsigned int kiter) {
-    if (i != j && (kiter <= (unsigned int)nb_correl || covstruct1(i, j) == 0)) return false;
-    // a mixture-split eta's moments come from its component, not all N subjects
-    if (nMix > 1 && omegaShareSubpop.n_elem == n &&
-        (omegaShareSubpop(i) >= 1 || omegaShareSubpop(j) >= 1)) return false;
-    // pooled (IOV) copies are tied; poolOmegaGroups() owns them
-    if (omegaPool.n_elem == n && (omegaPool(i) >= 1 || omegaPool(j) >= 1)) return false;
-    return !(Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
-                                       any(Gamma2_phi1fixedIx == j + i * n)));
+  bool penOmFixed(unsigned int i, unsigned int j, unsigned int n) {
+    return Gamma2_phi1fixed == 1 && (any(Gamma2_phi1fixedIx == i + j * n) ||
+                                     any(Gamma2_phi1fixedIx == j + i * n));
+  }
+  // column c has no off-diagonal that is free or held non-zero in G0
+  bool penOmDiagOnly(const mat &G0, unsigned int c, bool corr) {
+    for (unsigned int cc = 0; cc < G0.n_rows; ++cc) {
+      if (cc == c) continue;
+      if ((corr && covstruct1(c, cc) != 0) || G0(c, cc) != 0.0) return false;
+    }
+    return true;
+  }
+  // column c is in a pooled (IOV) group; a group of one is an ordinary column
+  bool penOmInPool(unsigned int c) {
+    return omegaPool.n_elem == (unsigned int)nphi1 && omegaPool(c) >= 1 &&
+      accu(omegaPool == omegaPool(c)) >= 2;
+  }
+
+  // Free entries outside the pooled groups, one parameter each
+  void penOmOwnCells(unsigned int n, bool corr, penOmegaCells &cells, std::vector<char> &nonneg) {
+    for (unsigned int j = 0; j < n; ++j) {
+      for (unsigned int i = j; i < n; ++i) {
+        if (i != j && (!corr || covstruct1(i, j) == 0)) continue;
+        // a pooled column's entries are tied in penOmPoolCells(), or left to poolOmegaGroups()
+        if (penOmInPool(i) || penOmInPool(j) || penOmFixed(i, j, n)) continue;
+        // a zero moment carries no information: log(v) alone has no minimum
+        if (_penMoment(i) <= 0.0 || _penMoment(j) <= 0.0) continue;
+        cells.push_back({std::make_pair((arma::uword)i, (arma::uword)j)});
+        nonneg.push_back(0);
+      }
+    }
+  }
+
+  // A pooled group's diagonal (and, in the collapsed form, its off-diagonal)
+  // as one tied parameter; its moment counts the subject-occasions present
+  void penOmPoolGroup(const mat &G0, bool corr, const uvec &ix, penOmegaCells &cells,
+                      std::vector<char> &nonneg, vec &wDiag) {
+    const unsigned int n = G0.n_rows;
+    std::vector<std::pair<arma::uword, arma::uword> > dg, off;
+    bool fixedG = false, offOk = corr, dOnly = true;
+    for (unsigned int a = 0; a < ix.n_elem; ++a) {
+      fixedG = fixedG || penOmFixed(ix(a), ix(a), n);
+      dOnly = dOnly && penOmDiagOnly(G0, ix(a), corr);
+      dg.emplace_back(ix(a), ix(a));
+      for (unsigned int b = a + 1; b < ix.n_elem; ++b) {
+        offOk = offOk && covstruct1(ix(b), ix(a)) != 0 && !penOmFixed(ix(b), ix(a), n);
+        off.emplace_back(ix(b), ix(a));
+      }
+    }
+    // no moment: nothing to estimate
+    if (all(_penMoment(ix) <= 0.0)) return;
+    // collapsed form: the off-diagonal is the between-subject variance
+    if (offOk) { cells.push_back(off); nonneg.push_back(omegaPoolMean ? 1 : 0); }
+    if (fixedG) return;
+    vec cnt(ix.n_elem);
+    for (unsigned int a = 0; a < ix.n_elem; ++a) cnt(a) = poolPresentCount(ix(a), ix(a));
+    // no occasion present anywhere: nothing to estimate
+    if (dOnly && accu(cnt) <= 0.0) return;
+    cells.push_back(dg);
+    nonneg.push_back(0);
+    if (!dOnly) return;
+    for (unsigned int a = 0; a < ix.n_elem; ++a) wDiag(ix(a)) = cnt(a);
+  }
+  void penOmPoolCells(const mat &G0, bool corr, penOmegaCells &cells, std::vector<char> &nonneg,
+                      vec &wDiag) {
+    if (omegaPool.n_elem != G0.n_rows || G0.n_rows == 0) return;
+    for (unsigned int g = 1; g <= omegaPool.max(); ++g) {
+      uvec ix = find(omegaPool == g);
+      if (ix.n_elem >= 2) penOmPoolGroup(G0, corr, ix, cells, nonneg, wDiag);
+    }
   }
 
   // Penalized omega M-step (likPenaltyOmega.h) on the estimated, non-fixed
-  // entries of the closed-form update G1.
+  // entries of the closed-form update G1.  A pooled (IOV) group's tied entries
+  // move as one parameter, and a diagonal-only column whose moment comes from
+  // fewer than N subjects (a mixture component, the present occasions) keeps
+  // that count in the likelihood.
   void penOmegaMstep(mat &G1, unsigned int kiter) {
     if (nlmixrPenNPop() == 0 || G1.n_elem == 0) return;
     const unsigned int n = G1.n_rows;
-    std::vector<arma::uword> fr, fc;
-    for (unsigned int j = 0; j < n; ++j) {
-      for (unsigned int i = j; i < n; ++i) {
-        if (!penOmegaEntryFree(i, j, n, kiter)) continue;
-        fr.push_back(i); fc.push_back(j);
-      }
-    }
+    const bool corr = kiter > (unsigned int)nb_correl;
     // candidates hold the structure and fixed values the update applies later
     mat G0 = G1 % covstruct1;
-    if (kiter <= (unsigned int)nb_correl) G0 = diagmat(G0);
+    if (!corr) G0 = diagmat(G0);
     if (Gamma2_phi1fixed == 1) G0.elem(Gamma2_phi1fixedIx) = Gamma2_phi1fixedValues(Gamma2_phi1fixedIx);
-    if (penOmegaMstepCore(G0, G1, fr, fc, (double)N,
-                          [this](const mat &G) { return penPopAtOmega(G); })) G1 = G0;
+    // the variance floor the update applies afterwards; a zero moment is not PD
+    if (minv.n_elem == (unsigned int)nphi && i1.n_elem == n) {
+      vec gmin = minv(i1);
+      for (unsigned int c = 0; c < n; ++c) G0(c, c) = std::max(G0(c, c), gmin(c));
+    }
+    _penMoment = G1.diag();
+    vec wDiag(n);
+    wDiag.fill(-1.0);
+    if (g1Count.n_elem == n) {
+      for (unsigned int c = 0; c < n; ++c) {
+        if (g1Count(c) > 0.0 && penOmDiagOnly(G0, c, corr)) wDiag(c) = g1Count(c);
+      }
+    }
+    penOmegaCells cells;
+    std::vector<char> nonneg;
+    penOmOwnCells(n, corr, cells, nonneg);
+    penOmPoolCells(G0, corr, cells, nonneg, wDiag);
+    if (penOmegaMstepCore(G0, G1, cells, (double)N,
+                          [this](const mat &G) { return penPopAtOmega(G); }, wDiag,
+                          &Gamma2_phi1, nonneg)) G1 = G0;
   }
 
   // Penalized M-step for one block: the update b0 (closed form, plus any
@@ -7302,10 +7490,13 @@ static void seedLayoutPush(uint64_t first, uint64_t n, std::vector<double> &out)
 // One phi block's MCMC step offsets, in the kernel's order.
 static void seedLayoutPushBlock(const saemSeedLayout &L, int kiter, int comp, int block,
                                 std::vector<double> &out) {
-  const uint64_t f = kiter == 0 ? 20u : 1u;
-  for (int m = 1; m <= 3; ++m) {
+  const uint64_t f = kiter == 0 ? L.nuFirst : 1u;
+  // the mass kernel (method 4) runs after kernel 1, phi1 block only
+  const int order[4] = {1, 4, 2, 3};
+  for (int m : order) {
     const int nk1 = m == 3 ? (int)L.nphi[block] : 1;
-    for (uint64_t u = 0; u < f * L.nu[m - 1]; ++u) {
+    const uint64_t nu = m == 4 ? (block == 0 ? L.nuMass : 0u) : L.nu[m - 1];
+    for (uint64_t u = 0; u < f * nu; ++u) {
       for (int k1 = 0; k1 < nk1; ++k1) {
         seedLayoutPush(L.step(kiter, comp, block, m, (int)u, k1), L.nM, out);
       }
@@ -7326,9 +7517,11 @@ static void seedLayoutPushCens(const saemSeedLayout &L, int kiter, std::vector<d
 //[[Rcpp::export]]
 Rcpp::NumericVector saemSeedLayoutTest_(Rcpp::IntegerVector nu, int nphi1, int nphi0,
                                         int nMix, int nM, int nmc, int ntotal,
-                                        int niter) {
+                                        int niter, int nuFirst, int nuMass) {
   saemSeedLayout L;
   for (int j = 0; j < 3; ++j) L.nu[j] = (uint64_t)nu[j];
+  L.nuFirst = (uint64_t)nuFirst;
+  L.nuMass = (uint64_t)nuMass;
   L.nphi[0] = (uint64_t)nphi1;
   L.nphi[1] = (uint64_t)nphi0;
   L.nComp = (uint64_t)std::max(nMix, 1);
@@ -7536,12 +7729,13 @@ static void saemReadRowsPooled(mat &g, int &elt, bool &hasNan, int nInd) {
     }
     iniSubjectE(i, 1, ind, op, _rx, rxPred.update_inis);
     double *lhs = neqGuard.lhs();
+    LhsWalk lhsWalk;
     for (int j = 0; j < nAll; ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, j);
       if (getIndEvid(ind, kk) != 0) continue;
       double curT = getTime(kk, ind);
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, i, curT, getOpIndSolve(op, ind, j), lhs);
       double cur = lhs[_saemPhi1PredOffset];
       // The pooled pred model is FOCEi's, whose log-density leaves the transform's
@@ -7631,6 +7825,7 @@ static void saemLoosenTol(int _Nnlmixr2, bool selective) {
 // Solve every subject, retrying bad solves with loosened tolerances.  With
 // indTolRelax the loosened tolFactor is sticky; otherwise it is reset after.
 static void saemSolveWithRetry(int _Nnlmixr2) {
+  if (current_saem_state->_saemBaseTolFactor > 1.0) current_saem_state->_saemBurnTolSolveN++;
   resetRxBadSolve(_rx);
   saemSolveAll(_Nnlmixr2);
   const bool sticky = current_saem_state->_saemIndTolRelax != 0;
@@ -7644,9 +7839,22 @@ static void saemSolveWithRetry(int _Nnlmixr2) {
   }
   if (!sticky && j != 0) {
     for (int _i = 0; _i < _Nnlmixr2; _i++) {
-      setIndTolFactor(getSolvingOptionsInd(_rx, _i), 1.0);
+      setIndTolFactor(getSolvingOptionsInd(_rx, _i), current_saem_state->_saemBaseTolFactor);
     }
   }
+}
+
+// Rescale every subject's tolFactor to a new base (the burn-in loosening),
+// keeping any sticky relaxation already applied on top of the old base.
+static void saemSetBaseTolFactor(double base) {
+  const double old = current_saem_state->_saemBaseTolFactor;
+  if (base == old) return;
+  const int n = (int)getRxNsub(_rx) * (int)getRxNsim(_rx);
+  for (int _i = 0; _i < n; _i++) {
+    rx_solving_options_ind *ind = getSolvingOptionsInd(_rx, _i);
+    setIndTolFactor(ind, std::max(base, getIndTolFactor(ind) * base / old));
+  }
+  current_saem_state->_saemBaseTolFactor = base;
 }
 
 // Read the (log-likelihood or prediction, cens, limit) rows of the native solve.
@@ -7657,13 +7865,14 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
     rx_solving_options_ind *ind = getSolvingOptionsInd(_rx, id);
     double *lhs = getIndLhs(ind);
     iniSubjectE(id, 1, ind, op, _rx, saem_inis);
+    LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, getIndIdx(ind));
       int evid = getIndEvid(ind, kk);
       // dosing rows are calculated for advan sensitivities; evid=2 is skipped
       if (!isDose(evid) && evid != 0) continue;
-      lhsWalkNewind(ind, j);
+      lhsWalkRecord(ind, j, lhsWalk);
       saem_lhs((int)id, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
       if (evid != 0) continue;
       const double cens = hasCens ? getIndCens(ind, kk) : 0.0;
@@ -7928,6 +8137,8 @@ SEXP saem_fit(SEXP xSEXP) {
   List out = List::create(
     Named("resMat") = saem.get_resMat(),
     Named("muNonCenteredN") = (double)saem.get_muNonCenteredN(),
+    Named("burnTolSolveN") = (double)current_saem_state->_saemBurnTolSolveN,
+    Named("burnTolRefreshN") = (double)saem.get_burnTolRefreshN(),
     Named("omegaNonCenteredN") = (double)saem.get_omegaNonCenteredN(),
     Named("arCor") = saem.get_arCor(),
     Named("transMat") = saem.get_trans(),
@@ -7947,6 +8158,7 @@ SEXP saem_fit(SEXP xSEXP) {
     Named("burnInfo") = saem.get_burnInfo(),
     Named("autoStop") = saem.get_autoStop(),
     Named("saCovStop") = saem.get_saCovStop(),
+    Named("saCovTime") = saem.get_saCovTime(),
     // MCMC mixing diagnostics; see the members they come from
     Named("mcmcAccept") = saem.get_mcmcAccTrace(),
     Named("accept1B") = saem.get_accept1B(),
@@ -7989,6 +8201,23 @@ SEXP saemFormGTest(SEXP inA, SEXP inB, SEXP inFt, SEXP inC, SEXP inAddProp) {
   vec g(a.n_elem);
   saemFormG(g, a, b, ft, c, addPropVec);
   return wrap(g);
+}
+
+// Test-only wrapper for the SA gains (saemGains.h): one row per kiter, columns
+// sa, saSplit, avg, mix.
+//[[Rcpp::export]]
+SEXP saemGainsTest(SEXP inKiter, SEXP inNBurn, SEXP inNiter, SEXP inBurnShift, SEXP inMixExp,
+                   SEXP inEmExp) {
+  IntegerVector k = as<IntegerVector>(inKiter);
+  NumericMatrix ret(k.size(), 4);
+  for (int i = 0; i < k.size(); ++i) {
+    saemGainSet g = saemGains((unsigned int)k[i], (unsigned int)as<int>(inNBurn),
+                              (unsigned int)as<int>(inNiter), (unsigned int)as<int>(inBurnShift),
+                              as<double>(inMixExp), as<double>(inEmExp));
+    ret(i, 0) = g.sa; ret(i, 1) = g.saSplit; ret(i, 2) = g.avg; ret(i, 3) = g.mix;
+  }
+  colnames(ret) = CharacterVector::create("sa", "saSplit", "avg", "mix");
+  return ret;
 }
 
 // Test-only wrapper for the burn-in trend test (saemBurnTrend.h): which columns

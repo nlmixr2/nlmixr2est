@@ -39,7 +39,8 @@
   .iniDf <- ui$iniDf
   .th <- .iniDf[!is.na(.iniDf$ntheta), ]
   .th <- .th[order(.th$ntheta), ]
-  .muNames <- unique(ui$muRefDataFrame$theta)
+  # a mu theta also used elsewhere has no closed-form update (.muRefSharedMu)
+  .muNames <- setdiff(unique(ui$muRefDataFrame$theta), .muRefSharedMu(ui))
   .covNames <- character(0)
   .mrc <- try(ui$muRefCovariateReplaceDataFrame, silent = TRUE)
   if (!inherits(.mrc, "try-error") && is.data.frame(.mrc) && "covariateParameter" %in% names(.mrc)) {
@@ -50,6 +51,17 @@
   .struct <- .th$ntheta[!.isMu & !.fixed & is.na(.th$err)]
   .sigma <- .th$ntheta[!.isMu & !.fixed & !is.na(.th$err)]
   list(struct = .struct, sigma = .sigma, all = sort(unique(c(.struct, .sigma))))
+}
+
+#' Does the theta-sensitivity model need the log-density form of rx_pred_?
+#'
+#' Same rule as `rxUiGet.focei()`'s llik inner build: a dnorm()/t()/cauchy()
+#' endpoint is scored by its log-density.
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.impmapThetaSensLlik <- function(ui) {
+  any(ui$predDfFocei$distribution %in% c("t", "cauchy", "dnorm"))
 }
 
 #' @noRd
@@ -79,7 +91,14 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
   if (length(.idx$all) == 0L) {
     return(NULL)
   }
-  .s <- rxUiGet.loadPruneSens(x, ...)
+  # The M-step scores a dnorm()/t()/cauchy() endpoint from rx_pred_ as its
+  # log-density, as the fused (combSens) inner model emits it; the plain build
+  # gives f there, so those thetas never moved (#1713).
+  .s <- if (.impmapThetaSensLlik(.ui)) {
+    .foceiWithLlik(rxUiGet.loadPruneSens(x, ...))
+  } else {
+    rxUiGet.loadPruneSens(x, ...)
+  }
   if (!exists("..maxTheta", .s)) {
     return(NULL)
   }

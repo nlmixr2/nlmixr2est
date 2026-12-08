@@ -77,7 +77,7 @@
         error = function(.) NULL
       )
       if (is.null(am) || !identical(am$dirs, st$dir$dirs)) {
-        am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs)
+        am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs, third = .isLL)
       }
       if (is.null(am)) {
         return(NULL)
@@ -128,7 +128,10 @@
       ## is positional and cannot, so carry the map explicitly.  Getting this wrong is
       ## silent -- the arity guard in analyticOuterGradDirect() just declines to finite
       ## differences -- which is how both cases went unnoticed.
-      .kernelNames <- c(st$dir$thStruct, st$ef$sgName, st$omNames)
+      ## a theta in dir$rOnly also takes a residual slot after the sigmas (its explicit
+      ## variance term), which C++ adds to its row (gFold)
+      .sgK <- c(st$ef$sgName, st$dir$rOnly)
+      .kernelNames <- c(st$dir$thStruct, .sgK, st$omNames)
       .thAll <- ui$iniDf$name[!is.na(ui$iniDf$ntheta)]
       .thRows <- ui$iniDf[!is.na(ui$iniDf$ntheta), , drop = FALSE]
       .thRows <- .thRows[order(.thRows$ntheta), , drop = FALSE]
@@ -148,7 +151,7 @@
       ## The augmented model emits its rx_rsig_ columns in sorted theta-number order
       ## (am$sigTh, i.e. ini() order); the kernel's sigma slots follow ef$sgName (additive
       ## first).  sigCol is the rsig column of each kernel sigma slot.
-      .sigCol <- match(ui$iniDf$ntheta[match(st$ef$sgName, ui$iniDf$name)], am$sigTh)
+      .sigCol <- match(ui$iniDf$ntheta[match(.sgK, ui$iniDf$name)], am$sigTh)
       if (anyNA(.sigCol)) {
         return(NULL)
       }
@@ -162,7 +165,11 @@
         colsNode = .colsNode,
         neta = as.integer(st$neta),
         nth = as.integer(st$dir$nth),
-        nsg = as.integer(length(st$ef$sgName)),
+        nsg = as.integer(length(.sgK)),
+        gFold = as.integer(rbind(
+          length(st$dir$thStruct) + length(st$ef$sgName) + seq_along(st$dir$rOnly) - 1L,
+          match(st$dir$rOnly, st$dir$thStruct) - 1L
+        )),
         nom = as.integer(length(st$dOiEst)),
         dirTh = as.integer(st$dir$dirTh),
         sigCol = as.integer(.sigCol),
@@ -579,7 +586,15 @@
   keep <- !.iniIsFixed(ini, ef$sgName)
   ef$sgVar <- ef$sgVar[keep]
   ef$sgName <- ef$sgName[keep]
-  .dir <- .foceiAnalyticDirections(ini, thetaForEta, ef$sgName, neta, sharedEta = unname(.foceiEtaOccurrence(ui) > 1L))
+  .dir <- .foceiAnalyticDirections(
+    ini,
+    thetaForEta,
+    ef$sgName,
+    neta,
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui),
+    rOnly = names(.foceiMuRefROnly(ui))
+  )
   if (is.null(.dir)) {
     return(NULL)
   }
@@ -663,7 +678,7 @@
       }
       # Kernel names can be longer than the gradient (an estimated boxCox lambda is both
       # a theta direction and a sigma slot), so gather through gMap, as the C++ does.
-      .nmKer <- c(.st$dir$thStruct, .st$ef$sgName, .st$omNames)
+      .nmKer <- c(.st$dir$thStruct, .st$ef$sgName, .st$dir$rOnly, .st$omNames)
       .gp <- tryCatch(.foceiGradPooledSetup(ui), error = function(e) NULL)
       .map <- if (is.null(.gp)) NULL else .gp$gMap
       if (is.null(.map) || length(.map) != length(.g) || any(.map < 0L) || any(.map >= length(.nmKer))) {
@@ -778,7 +793,9 @@
     .map$thetaForEta,
     ef$sgName,
     neta,
-    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L)
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui),
+    rOnly = names(.foceiMuRefROnly(ui))
   )
 }
 
@@ -816,7 +833,11 @@
       ## on the 2-endpoint warfarin ll() model, the residual being the reference's own
       ## step noise.
       .dist <- as.character(.pd$distribution)
-      if (all(.dist %in% c("norm", "dnorm"))) {
+      # est = "laplace" turns a Gaussian endpoint into dnorm: it takes the ll() route (its
+      # log-density is the exact Laplace objective) unless a conditional Hessian is asked for
+      .cond <- identical(rxode2::rxGetControl(ui, "innerHessian", "focei"), "conditional") ||
+        identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")
+      if (all(.dist == "norm") || (.cond && all(.dist %in% c("norm", "dnorm")))) {
         return(FALSE)
       } # Gaussian -> (f,R) path
       # dnorm/t/cauchy (est = "laplace" too): the outer model carries the closed-form
@@ -866,7 +887,8 @@
     .map$thetaForEta,
     character(0),
     neta,
-    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L)
+    sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
+    sharedTheta = .foceiSharedThetas(ui)
   )
   if (is.null(.d) || is.null(.d$dirs)) {
     return(NULL)
@@ -897,14 +919,16 @@ rxUiGet.foceiOuter <- function(x, ...) {
   # ll()/generalized endpoint (needOptimHess, interaction=0; est = "laplace" too):
   # rx_pred_ is the log-density and the same augmented model supplies its 1st/2nd-order
   # eta/theta derivatives -- build over the ll() direction set
-  .dir <- .foceiOuterDirs(.ui, .caller)
-  if (is.null(.dir) && .foceiLLGradInScope(.ui, .caller)) {
-    .dir <- .foceiOuterDirsLL(.ui)
+  .dirLL <- NULL
+  if (.foceiLLGradInScope(.ui, .caller)) {
+    .dir <- .dirLL <- .foceiOuterDirsLL(.ui)
+  } else {
+    .dir <- .foceiOuterDirs(.ui, .caller)
   }
   if (is.null(.dir)) {
     return(NULL)
   }
-  .foceiAnalyticAugModelDirs(.ui, .dir$dirs)
+  .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL))
 }
 attr(rxUiGet.foceiOuter, "rstudio") <- emptyenv()
 

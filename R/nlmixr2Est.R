@@ -582,9 +582,11 @@ nlmixr2Est0 <- function(env, ...) {
     silent = TRUE
   )
   .shrinkEtaWarn(ret)
+  try(.etaBarWarn(ret), silent = TRUE)
   .odeSettleCheck(ret)
   try(.omegaCollapseWarn(ret, env), silent = TRUE)
   try(.thetaBoundWarn(ret, env), silent = TRUE)
+  try(.thetaZeroGradWarn(ret), silent = TRUE)
   # name strongly correlated estimates, from the covariance the fit ends with
   try(.covCorWarn(ret), silent = TRUE)
   # an ill-conditioned final covariance makes the SEs unreliable

@@ -1619,8 +1619,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // saemSeedLayoutTest_
-Rcpp::NumericVector saemSeedLayoutTest_(Rcpp::IntegerVector nu, int nphi1, int nphi0, int nMix, int nM, int nmc, int ntotal, int niter);
-RcppExport SEXP _nlmixr2est_saemSeedLayoutTest_(SEXP nuSEXP, SEXP nphi1SEXP, SEXP nphi0SEXP, SEXP nMixSEXP, SEXP nMSEXP, SEXP nmcSEXP, SEXP ntotalSEXP, SEXP niterSEXP) {
+Rcpp::NumericVector saemSeedLayoutTest_(Rcpp::IntegerVector nu, int nphi1, int nphi0, int nMix, int nM, int nmc, int ntotal, int niter, int nuFirst, int nuMass);
+RcppExport SEXP _nlmixr2est_saemSeedLayoutTest_(SEXP nuSEXP, SEXP nphi1SEXP, SEXP nphi0SEXP, SEXP nMixSEXP, SEXP nMSEXP, SEXP nmcSEXP, SEXP ntotalSEXP, SEXP niterSEXP, SEXP nuFirstSEXP, SEXP nuMassSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -1632,7 +1632,9 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type nmc(nmcSEXP);
     Rcpp::traits::input_parameter< int >::type ntotal(ntotalSEXP);
     Rcpp::traits::input_parameter< int >::type niter(niterSEXP);
-    rcpp_result_gen = Rcpp::wrap(saemSeedLayoutTest_(nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter));
+    Rcpp::traits::input_parameter< int >::type nuFirst(nuFirstSEXP);
+    Rcpp::traits::input_parameter< int >::type nuMass(nuMassSEXP);
+    rcpp_result_gen = Rcpp::wrap(saemSeedLayoutTest_(nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter, nuFirst, nuMass));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1687,6 +1689,22 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< SEXP >::type inC(inCSEXP);
     Rcpp::traits::input_parameter< SEXP >::type inAddProp(inAddPropSEXP);
     rcpp_result_gen = Rcpp::wrap(saemFormGTest(inA, inB, inFt, inC, inAddProp));
+    return rcpp_result_gen;
+END_RCPP
+}
+// saemGainsTest
+SEXP saemGainsTest(SEXP inKiter, SEXP inNBurn, SEXP inNiter, SEXP inBurnShift, SEXP inMixExp, SEXP inEmExp);
+RcppExport SEXP _nlmixr2est_saemGainsTest(SEXP inKiterSEXP, SEXP inNBurnSEXP, SEXP inNiterSEXP, SEXP inBurnShiftSEXP, SEXP inMixExpSEXP, SEXP inEmExpSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type inKiter(inKiterSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type inNBurn(inNBurnSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type inNiter(inNiterSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type inBurnShift(inBurnShiftSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type inMixExp(inMixExpSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type inEmExp(inEmExpSEXP);
+    rcpp_result_gen = Rcpp::wrap(saemGainsTest(inKiter, inNBurn, inNiter, inBurnShift, inMixExp, inEmExp));
     return rcpp_result_gen;
 END_RCPP
 }

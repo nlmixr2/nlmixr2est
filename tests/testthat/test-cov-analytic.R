@@ -1911,7 +1911,15 @@ nmTest({
         .f0$finalUi,
         .d,
         "focei",
-        foceiControl(print = 0L, covMethod = "analytic", fast = fast, sigdig = 4, maxOuterIterations = 0L)
+        # etaPolish moves only fast=TRUE etas to the mode; hold it off to compare the routes
+        foceiControl(
+          print = 0L,
+          covMethod = "analytic",
+          fast = fast,
+          sigdig = 4,
+          maxOuterIterations = 0L,
+          etaPolish = "none"
+        )
       )))
       expect_equal(.covBaseName(.f$covMethod), "analytic") # a fallback would compare the wrong thing
       .i <- .odeSwapInfo()

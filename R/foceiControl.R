@@ -91,6 +91,9 @@
   # (maxInnerIterations = 0): set by the refits that hold the ETAs
   # only to report them (.covInnerIterations(), R/cov.R)
   "covMaxInnerIterations",
+  # the agqCenter="start" grid a stieltjes fit saves for posthoc; a
+  # foceiControl() does not keep it
+  "agqStartGrid",
   # trust-region inner tolerance (trustFterm and trustMterm) of the
   # covariance step's inner problems; NULL derives each from the
   # fit's (the probe-tolerance rule, src/inner.cpp CovInnerTolGuard)
@@ -225,6 +228,28 @@
 #'     skip measuring the off-diagonals when it agrees to 1\% in each (the record
 #'     says "accepted"); otherwise they are measured as usual ("fell back").
 #'     \code{FALSE} (default) always measures them.
+#'
+#' @param covGrad opt-in (default \code{FALSE}: the covariance of every fit,
+#'     \code{fast = TRUE} included, is unchanged).  When \code{TRUE} on a
+#'     \code{fast = TRUE} fit, the full
+#'     covariance (\code{covFull = TRUE}) takes \code{S} from the exact
+#'     per-subject scores of the analytic gradient and \code{R} (half the Hessian
+#'     of the objective) from central differences (relative step \code{1e-4}) of
+#'     the exact analytic gradient: \code{2 * npar} gradients and one at the
+#'     estimate (for the scores), instead of the objective's step search and
+#'     \code{npar^2} stencil.  For FOCEI and FOCE the gradient at a perturbed
+#'     parameter is taken at the individual modes predicted to first order from
+#'     the estimate's (\code{d eta-hat / d theta} comes with the gradient), with no
+#'     inner re-solve there; the predictor's error is even in the step and cancels in
+#'     the central difference.  The covariance step's (tightened) ODE tolerance is
+#'     used for these gradients.  The exact Laplace and AGQ, and a fit with no
+#'     predictor, re-converge the modes at the perturbed points instead.  It changes how \code{R} and
+#'     \code{S} are computed, not which of them \code{covMethod} installs.
+#'     \code{fit$env$covRGrad} is \code{TRUE} when it served.  A fit it does not
+#'     cover (\code{fast = FALSE}, \code{covFull = FALSE}, a mixture, a prior or
+#'     a penalty, a subject on the finite-difference gradient, or an asymmetric
+#'     differenced Hessian) says so in one message and takes the usual
+#'     finite-difference covariance.
 #'
 #' @param covFull shape of \code{fit$cov}.  \code{TRUE} (default) installs the
 #'     full theta + residual sigma + Omega covariance (assembled analytically for
@@ -393,14 +418,14 @@
 #' @param etaPolish How the etas are finished for the analytic outer gradient
 #'     (\code{fast=TRUE}).  The inner optimizer stops at its own tolerance, but the
 #'     analytic gradient is the exact derivative of the objective only at the eta
-#'     mode, so by default the reported objective and its gradient carry an error of
-#'     the order of that tolerance.  \code{"none"} (default, from
-#'     \code{getOption("nlmixr2est.etaPolish", "none")}) keeps the etas where the inner
-#'     optimizer stopped: nothing changes.  \code{"newton1"} takes one exact-Hessian
+#'     mode, so without a polish the reported objective and its gradient carry an error of
+#'     the order of that tolerance.  \code{"none"} keeps the etas where the inner
+#'     optimizer stopped.  \code{"newton1"} takes one exact-Hessian
 #'     Newton step per subject after the inner optimizer (step capped at 1, Hessian
 #'     must be positive definite; for FOCEI and AGQ a subject whose objective would
 #'     rise keeps its eta) and evaluates the objective and the gradient at
-#'     the new eta.  \code{"newton"} takes exact-Hessian Newton steps to round-off
+#'     the new eta.  \code{"newton"} (default, from
+#'     \code{getOption("nlmixr2est.etaPolish", "newton")}) takes exact-Hessian Newton steps to round-off
 #'     (to \code{foceEbeTol} or the ODE solve's noise floor), so the objective and the
 #'     gradient are taken at the same eta mode.  The Hessian is the exact second-order
 #'     one (no Gauss-Newton, no finite differences), so the modes apply to the
@@ -1144,6 +1169,12 @@
 #'   within this tolerance of a finite `lower`/`upper` bound, relative to the
 #'   bound range (or, for a one-sided bound, to the larger of the bound's size
 #'   and the initial estimate's distance from it).  Use `NA` or `0` to disable.
+#'
+#' @param zeroGradWarn When `TRUE` (default), warn (in `$runInfo`) when an
+#'   estimated theta's last recorded outer gradient is exactly zero.  Only
+#'   gradient-based outer optimizers record a gradient; FOCEi's
+#'   finite-difference gradient resets a zero instead of ending on it.
+#'
 #' @param ebeCheck When `TRUE`, each subject's final EBE is probed at
 #'   `+/- ebeCheckStep` Omega standard deviations along every eta, and
 #'   `$runInfo` notes subjects where a probe lowers the individual objective
@@ -1487,6 +1518,7 @@ foceiControl <- function(
   covFallback = list("r,s" = c("r", "s"), r = "s", s = character(0), analytic = c("r,s", "r", "s")),
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
+  covGrad = FALSE, #
   corWarn = 0.95,
   covFull = TRUE, #
   fast = FALSE, #
@@ -1505,7 +1537,7 @@ foceiControl <- function(
   # norm of weights = 1/0.225
   # hessEps = (1/0.225*.Machine$double.eps)^(1 / 4), #
   foceEbeTol = NULL, #
-  etaPolish = getOption("nlmixr2est.etaPolish", "none"),
+  etaPolish = getOption("nlmixr2est.etaPolish", "newton"),
   hessEps = (.Machine$double.eps)^(1 / 3),
   # hessEpsLlik =(1/0.225*.Machine$double.eps)^(1/4),
   hessEpsLlik = (.Machine$double.eps)^(1 / 3),
@@ -1703,6 +1735,7 @@ foceiControl <- function(
   boundedTransform = TRUE,
   omegaCollapseWarn = 1e-3,
   thetaBoundWarn = 1e-4,
+  zeroGradWarn = TRUE,
   sigmaSkip = TRUE,
   muRefExt = TRUE,
   atolCheck = TRUE
@@ -2024,6 +2057,7 @@ foceiControl <- function(
   covFallback <- .covFallbackCheck(covFallback, targets = c(.covFallbackTargets, "sa", "imp"))
   covPrecursor <- .covPrecursorCheck(covPrecursor)
   checkmate::assertFlag(covShortcut)
+  checkmate::assertFlag(covGrad)
   .corWarnCheck(corWarn)
   checkmate::assertFlag(covFull)
   checkmate::assertFlag(fast)
@@ -2361,6 +2395,7 @@ foceiControl <- function(
   checkmate::assertNumber(omegaCollapseWarn, lower = 0, upper = 1, na.ok = TRUE)
   checkmate::assertFlag(collapseProbe)
   .thetaBoundWarnCheck(thetaBoundWarn)
+  checkmate::assertFlag(zeroGradWarn)
   checkmate::assertFlag(ebeCheck)
   checkmate::assertNumber(ebeCheckStep, lower = .Machine$double.xmin, finite = TRUE)
   checkmate::assertNumber(ebeCheckTol, lower = 0, finite = TRUE)
@@ -2455,6 +2490,7 @@ foceiControl <- function(
     covFallback = covFallback,
     covPrecursor = covPrecursor,
     covShortcut = covShortcut,
+    covGrad = covGrad,
     corWarn = corWarn,
     covFull = covFull,
     fast = fast,
@@ -2610,6 +2646,7 @@ foceiControl <- function(
     omegaCollapseWarn = as.double(omegaCollapseWarn),
     collapseProbe = collapseProbe,
     thetaBoundWarn = as.double(thetaBoundWarn),
+    zeroGradWarn = zeroGradWarn,
     ebeCheck = ebeCheck,
     ebeCheckStep = as.double(ebeCheckStep),
     ebeCheckTol = as.double(ebeCheckTol),

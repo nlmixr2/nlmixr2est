@@ -284,6 +284,156 @@ nmTest({
     expect_equal(unname(g[names(base)]), unname(fd), tolerance = 0.01)
   })
 
+  test_that("a covariate coefficient also used in another line keeps its own direction", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # wtcl is mu-referenced in cl and also moves q, so d(objf)/d(wtcl) is not the
+    # WT-scaled eta.cl direction: the coefficient must be integrated, not reused
+    shared <- function() {
+      ini({
+        tka <- 0.3; tcl <- 1.1; tv <- 3.3; wtcl <- 0.5
+        eta.cl ~ 0.3; eta.v ~ 0.1
+        add.sd <- 0.8
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + wtcl * log(WT / 70))
+        v <- exp(tv + eta.v)
+        q <- 2 * exp(wtcl * log(WT / 70))
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center - q / v * center + q / 20 * peri
+        d/dt(peri) <- q / v * center - q / 20 * peri
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    u <- nlmixr2(shared)
+    dirs <- c("ETA_1_", "ETA_2_", "THETA_4_")
+    expect_false("THETA_4_" %in% names(.foceiAnalyticCovDirMap(u, dirs)))
+    ctl <- function(...) {
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        sigdig = 4,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 1000L,
+        rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10),
+        ...
+      )
+    }
+    f <- suppressMessages(suppressWarnings(
+      nlmixr2(u, nlmixr2data::theo_sd, "focei", ctl(fast = TRUE))
+    ))
+    g <- .foceiGradDirect(f)
+    expect_false(is.null(g))
+    ofvAt <- function(w) {
+      uw <- suppressMessages(rxode2::ini(u, wtcl = w))
+      suppressMessages(suppressWarnings(
+        nlmixr2(uw, nlmixr2data::theo_sd, "focei", ctl())
+      ))$objf
+    }
+    h <- 1e-3
+    fd <- (ofvAt(0.5 + h) - ofvAt(0.5 - h)) / (2 * h)
+    expect_equal(unname(g[["wtcl"]]), fd, tolerance = 1e-3)
+  })
+
+  test_that("a mu-referenced theta also used in another line keeps its own direction", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # tcl also moves q, so d(objf)/d(tcl) is not the eta.cl direction
+    shared <- function() {
+      ini({
+        tka <- 0.3; tcl <- 1.1; tv <- 3.3
+        eta.cl ~ 0.3; eta.v ~ 0.1
+        add.sd <- 0.8
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        q <- 2 * exp(tcl)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center - q / v * center + q / 20 * peri
+        d/dt(peri) <- q / v * center - q / 20 * peri
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    u <- nlmixr2(shared)
+    expect_equal(.foceiSharedThetas(u), "tcl")
+    ctl <- function(...) {
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        sigdig = 4,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 1000L,
+        rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10),
+        ...
+      )
+    }
+    f <- suppressMessages(suppressWarnings(
+      nlmixr2(u, nlmixr2data::theo_sd, "focei", ctl(fast = TRUE))
+    ))
+    g <- .foceiGradDirect(f)
+    expect_false(is.null(g))
+    ofvAt <- function(w) {
+      uw <- suppressMessages(rxode2::ini(u, tcl = w))
+      suppressMessages(suppressWarnings(
+        nlmixr2(uw, nlmixr2data::theo_sd, "focei", ctl())
+      ))$objf
+    }
+    h <- 1e-3
+    fd <- (ofvAt(1.1 + h) - ofvAt(1.1 - h)) / (2 * h)
+    expect_equal(unname(g[["tcl"]]), fd, tolerance = 1e-3)
+  })
+
+  test_that("a use inside an if() block blocks the covariate direction reuse", {
+    # q is built from `qLine`; THETA_4_ is wtcl in every variant
+    mk <- function(
+      qLine,
+      clLine = quote(cl <- exp(tcl + eta.cl + wtcl * log(WT / 70))),
+      kaLine = quote(ka <- exp(tka))
+    ) {
+      f <- function() {
+        ini({
+          tka <- 0.3; tcl <- 1.1; tv <- 3.3; wtcl <- 0.5
+          eta.cl ~ 0.3; eta.v ~ 0.1
+          add.sd <- 0.8
+        })
+        model({
+          KALINE
+          CLLINE
+          v <- exp(tv + eta.v)
+          q <- 2
+          QLINE
+          d/dt(depot) <- -ka * depot
+          d/dt(center) <- ka * depot - cl / v * center - q / v * center + q / 20 * peri
+          d/dt(peri) <- q / v * center - q / 20 * peri
+          cp <- center / v
+          cp ~ add(add.sd)
+        })
+      }
+      b <- do.call(substitute, list(body(f), list(KALINE = kaLine, CLLINE = clLine, QLINE = qLine)))
+      body(f) <- b
+      suppressMessages(f())
+    }
+    dirs <- c("ETA_1_", "ETA_2_", "THETA_2_", "THETA_4_")
+    reused <- function(u) "THETA_4_" %in% names(.foceiAnalyticCovDirMap(u, dirs))
+    # control: q does not depend on wtcl, eta.cl or tcl -> reuse
+    expect_true(reused(mk(quote(if (WT > 70) q <- 3))))
+    # the coefficient inside the if()
+    expect_false(reused(mk(quote(if (WT > 70) q <- 2 * exp(wtcl * log(WT / 70))))))
+    # the linked eta inside the if()
+    expect_false(reused(mk(quote(if (WT > 70) q <- 2 * exp(eta.cl)))))
+    # eta-less parameter: the structural theta inside the if()
+    expect_false(reused(mk(
+      quote(if (WT > 70) q <- 2 * exp(tcl)),
+      quote(cl <- exp(tcl + wtcl * log(WT / 70))),
+      quote(ka <- exp(tka + eta.cl))
+    )))
+  })
+
   test_that("analytic outer gradient matches FD for a multiple-endpoint model", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
@@ -646,7 +796,9 @@ nmTest({
     # a target the solve reaches (the 1e-9 default can sit at its noise floor)
     .ok <- .at(fast = TRUE, foceEbeTol = 1e-7) # no stall
     .st <- .at(fast = TRUE, foceEbeTol = 1e-13) # unreachable target: stalls, accepted
-    .no <- .at(fast = TRUE, foceEbeTol = 1e-30) # ...and a decrement bound nothing meets
+    # ...and a decrement bound nothing meets.  etaPolish shares that bound, so under
+    # "newton" every subject fails the polish and the whole gradient declines instead.
+    .no <- .at(fast = TRUE, foceEbeTol = 1e-30, etaPolish = "none")
     expect_equal(unname(.ok$env$nNewtonStall), 0L)
     expect_gt(unname(.st$env$nNewtonStall), 0L) # the acceptance really ran
     expect_equal(unname(.st$env$nFDGradFast), 0L) # ...and did not decline
