@@ -55,9 +55,6 @@
   checkmate::assertNumeric(cfg$coef_sa, lower = 0, len = 1, .var.name = "saem.cfg$coef_sa")
   #
   checkmate::assertNumeric(cfg$rmcmc, lower = 0, len = 1, .var.name = "saem.cfg$rmcmc")
-  # Length of pas, pash = niter, both factors for reduction in saem
-  checkmate::assertNumeric(cfg$pas, lower = 0, .var.name = "saem.cfg$pas")
-  checkmate::assertNumeric(cfg$pash, lower = 0, .var.name = "saem.cfg$pash")
   # Number of parameters with thetas and etas (nphi1) and simply thetas (nphi0)
   checkmate::assertIntegerish(cfg$nphi1, lower = 0, .var.name = "saem.cfg$nphi1")
   checkmate::assertIntegerish(cfg$nphi0, lower = 0, .var.name = "saem.cfg$nphi0")
@@ -351,6 +348,7 @@
         mixProb = ui$saemMixProb,
         mixProbMethod = rxode2::rxGetControl(ui, "mixProbMethod", "regress"),
         mixProbStepExp = rxode2::rxGetControl(ui, "mixProbStepExp", 1),
+        emStepExp = rxode2::rxGetControl(ui, "emStepExp", 1),
         mixProbPriorN = rxode2::rxGetControl(ui, "mixProbPriorN", 20),
         mixSampleMethod = rxode2::rxGetControl(ui, "mixSampleMethod", "parallel"),
         omegaShareSubpop = ui$saemOmegaShareSubpop,

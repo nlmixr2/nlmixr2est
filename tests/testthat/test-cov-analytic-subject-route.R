@@ -6,7 +6,7 @@
 # sigma direction).  The batched solve is mocked to fail, so the fit takes the
 # real fallback, and a counter shows the per-subject solve ran.  Both routes are
 # evaluated at one fit's estimates (maxOuterIterations = 0).  They difference the
-# third-order tensor differently (Richardson against Shi): the largest relative
+# third-order tensor differently (a central difference against Shi): the largest relative
 # difference measured is 2e-6 in the covariance and 1.1e-6 in an SE, while
 # dropping the sigma slots' eta-derivatives moves the covariance by 6e-5 to
 # 3e-4, so 1e-5 separates the two.
