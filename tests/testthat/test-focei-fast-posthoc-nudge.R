@@ -34,7 +34,7 @@ nmTest({
       )))
     }
     .plain <- .fit()
-    .fast <- .fit(fast = TRUE)
+    .fast <- .fit(fast = TRUE, etaPolish = "none") # the polish moves fast etas to the mode
     # the diagnostic analytic gradient pass (the one that spent the nudge) actually ran
     expect_gt(.fast$env$nAnalyticGradDirect, 0)
     # the global mode (slow absorption); the spurious one is eta.ka ~ -0.8, -2LL ~ 51.59
@@ -87,7 +87,7 @@ nmTest({
       )))
     }
     .plain <- .fit()
-    .fast <- .fit(fast = TRUE)
+    .fast <- .fit(fast = TRUE, etaPolish = "none") # the polish moves fast etas to the mode
     expect_gt(.fast$env$nAnalyticGradDirect, 0)
     expect_equal(.fast$objf, .plain$objf, tolerance = 1e-8)
     expect_equal(
