@@ -1,0 +1,210 @@
+nmTest({
+  # foceiControl(adjointGrad = TRUE) on an exact-Laplace fit (est = "laplace", an ll() endpoint): the gradient of
+  # the Laplace objective from rxode2's discrete adjoint.  The log-density is the model output; one solve of the
+  # second-order eta model and one backward sweep give the inner Hessian, the log-determinant derivative and the
+  # gradient of the structural parameters that have no random effect.
+  .skipAdj <- function() {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
+    skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
+  }
+
+  .gaussMod <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  # a count endpoint written as an explicit log-density; ts has no random effect
+  .poisMod <- function() {
+    ini({
+      tka <- 0.3
+      tcl <- 1.2
+      tv <- 3
+      tb <- 0.2
+      ts <- 0.3
+      eta.cl ~ 0.2
+      eta.b ~ 0.2
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      lam <- exp(tb + eta.b - ts * cp)
+      ll(err) ~ DV * log(lam) - lam - lgamma(DV + 1)
+    })
+  }
+  .poisData <- function() {
+    set.seed(1)
+    .n <- 8L
+    .t <- c(0.5, 1, 2, 4, 8, 12, 24)
+    .d <- rbind(
+      data.frame(ID = rep(seq_len(.n), each = 1L), TIME = 0, DV = 0, AMT = 320, EVID = 1L, CMT = 1L),
+      data.frame(ID = rep(seq_len(.n), each = length(.t)), TIME = rep(.t, .n), DV = 0, AMT = 0, EVID = 0L, CMT = 2L)
+    )
+    .d$DV[.d$EVID == 0L] <- rpois(sum(.d$EVID == 0L), 2)
+    .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+  }
+  .ctl <- function(adj, iter = 0L, cores = 1L, ...) {
+    laplaceControl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = TRUE,
+      adjointGrad = adj,
+      etaPolish = "none",
+      sigdig = 8,
+      maxOuterIterations = iter,
+      maxInnerIterations = 300L,
+      rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-10, rtol = 1e-10, cores = cores),
+      ...
+    )
+  }
+  .fit <- function(mod, dat, adj, ...) suppressMessages(suppressWarnings(nlmixr2(mod, dat, "laplace", .ctl(adj, ...))))
+  # the messages of a fit
+  .fitMsg <- function(mod, dat, ctl) {
+    .msg <- character(0)
+    .f <- withCallingHandlers(
+      suppressWarnings(nlmixr2(mod, dat, "laplace", ctl)),
+      message = function(m) {
+        .msg <<- c(.msg, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    list(fit = .f, msg = .msg)
+  }
+  .grads <- function(mod, dat, ...) {
+    .f0 <- .fit(mod, dat, FALSE, ...)
+    .f1 <- .fit(mod, dat, TRUE, ...)
+    .th <- .f0$theta * 1.02
+    .om <- .f0$omega * 1.1
+    list(
+      fwd = nlmixr2ObjGrad(.f0, theta = .th, omega = .om),
+      adj = nlmixr2ObjGrad(.f1, theta = .th, omega = .om),
+      f1 = .f1
+    )
+  }
+
+  test_that("the Laplace adjoint gradient is the forward Laplace gradient (Gaussian endpoint)", {
+    .skipAdj()
+    .g <- .grads(.gaussMod, nlmixr2data::theo_sd)
+    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
+    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+    expect_equal(.g$adj$objective, .g$fwd$objective, tolerance = 1e-6)
+  })
+
+  test_that("the Laplace adjoint gradient is the forward Laplace gradient (ll() count endpoint)", {
+    .skipAdj()
+    .g <- .grads(.poisMod, .poisData())
+    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
+    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+  })
+
+  test_that("a fit that does not set the option keeps the forward route", {
+    .skipAdj()
+    .f <- .fit(.gaussMod, nlmixr2data::theo_sd, FALSE)
+    expect_equal(as.integer(.f$env$nAdjSeeded), 0L)
+    expect_gt(.f$env$nAnalyticGradDirect, 0L)
+  })
+
+  test_that("the whole fit gives the forward fit's objective, one and four threads alike", {
+    .skipAdj()
+    .d <- nlmixr2data::theo_sd
+    .f0 <- .fit(.gaussMod, .d, FALSE, iter = 100L)
+    .f1 <- .fit(.gaussMod, .d, TRUE, iter = 100L)
+    .f4 <- .fit(.gaussMod, .d, TRUE, iter = 100L, cores = 4L)
+    expect_gt(.f1$env$nAdjSeeded, 0L)
+    expect_equal(.f1$objf, .f0$objf, tolerance = 1e-3)
+    expect_identical(.f4$objf, .f1$objf)
+    expect_identical(.f4$theta, .f1$theta)
+  })
+
+  test_that("what the route does not cover keeps the forward gradient and says why once", {
+    .skipAdj()
+    .lag <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tlag <- -2
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        alag(depot) <- exp(tlag)
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .r <- .fitMsg(.lag, nlmixr2data::theo_sd, .ctl(TRUE))
+    .m <- grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE)
+    expect_length(.m, 1L)
+    expect_match(.m, "bioavailability, lag, rate or duration is not covered", fixed = TRUE)
+    expect_match(.m, "using the forward analytic gradient", fixed = TRUE)
+    expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
+    # adaptive quadrature
+    .r <- .fitMsg(.gaussMod, nlmixr2data::theo_sd, .ctl(TRUE, nAGQ = 3L))
+    .m <- grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE)
+    expect_length(.m, 1L)
+    expect_match(.m, "AGQ", fixed = TRUE)
+    # another solver
+    .r <- .fitMsg(
+      .gaussMod,
+      nlmixr2data::theo_sd,
+      laplaceControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        maxOuterIterations = 0L,
+        adjointGrad = TRUE,
+        rxControl = rxode2::rxControl(method = "lsoda")
+      )
+    )
+    .m <- grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE)
+    expect_length(.m, 1L)
+    expect_match(.m, "the 'lsoda' solver is not covered", fixed = TRUE)
+  })
+
+  test_that("the decline table names its reasons", {
+    .x <- list(facts = list(evBad = FALSE, ss = TRUE, cens = FALSE), dir = list(lamNames = character(0)))
+    expect_match(.foceiLapAdjTable$control$steady(.x), "steady-state", fixed = TRUE)
+    .x$facts$ss <- FALSE
+    .x$facts$cens <- TRUE
+    expect_match(.foceiLapAdjTable$control$censoring(.x), "censored", fixed = TRUE)
+    .x$facts$evBad <- TRUE
+    expect_match(.foceiLapAdjTable$control$events(.x), "replace, multiply", fixed = TRUE)
+    expect_match(
+      .foceiLapAdjDeclines("text", list(lines = character(0), doseVars = "rx_alag_depot_", pastLines = character(0))),
+      "lag",
+      fixed = TRUE
+    )
+    expect_match(
+      .foceiLapAdjDeclines("text", list(lines = character(0), doseVars = character(0), pastLines = "x")),
+      "delay()",
+      fixed = TRUE
+    )
+  })
+})
