@@ -1608,6 +1608,27 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// saemPhi0RefBudget_
+Rcpp::NumericVector saemPhi0RefBudget_();
+RcppExport SEXP _nlmixr2est_saemPhi0RefBudget_() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(saemPhi0RefBudget_());
+    return rcpp_result_gen;
+END_RCPP
+}
+// saemPhi0NewtonCheck_
+Rcpp::List saemPhi0NewtonCheck_(bool on);
+RcppExport SEXP _nlmixr2est_saemPhi0NewtonCheck_(SEXP onSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< bool >::type on(onSEXP);
+    rcpp_result_gen = Rcpp::wrap(saemPhi0NewtonCheck_(on));
+    return rcpp_result_gen;
+END_RCPP
+}
 // saemPhi0NewtonN_
 Rcpp::NumericVector saemPhi0NewtonN_();
 RcppExport SEXP _nlmixr2est_saemPhi0NewtonN_() {

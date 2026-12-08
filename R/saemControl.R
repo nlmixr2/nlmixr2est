@@ -403,18 +403,19 @@
 #'   used.  `"optimize"` is coordinate descent with R's golden-section
 #'   `optimize()`.  `"newton"` takes one step-halved Newton step from exact
 #'   sensitivities of the model (Gauss-Newton information for Gaussian
-#'   endpoints, BHHH for general likelihoods), also for general-likelihood
-#'   fits; models it cannot differentiate fall back to `"nelderMead"`.
+#'   endpoints, BHHH for general likelihoods); models it cannot differentiate
+#'   fall back to the default refinement (`"nelderMead"`, or bobyqa for
+#'   general-likelihood fits) with a warning.
 #'
 #' @param nonMuThetaSweeps Number of coordinate-descent sweeps per refinement
 #'   for `nonMuThetaOpt="optimize"` (default 2).
 #'
-#' @param nonMuThetaMaxEval Objective-evaluation budget of one refinement for
-#'   `nonMuThetaOpt="nelderMead"` or `"newuoa"` (default 20, as Monolix); 0 means
-#'   ten evaluations per free non-mu theta instead.  `"newuoa"` needs `2n+3`
-#'   evaluations to build its first quadratic model, and is raised to that when
-#'   the budget is smaller.  For `"newton"` it caps the step-halving
-#'   evaluations (0 means 10).
+#' @param nonMuThetaMaxEval Objective-evaluation budget of one refinement per
+#'   free non-mu theta (default 20, Monolix's 20 x number of parameters), used
+#'   by `nonMuThetaOpt="nelderMead"`, `"newuoa"` and the general-likelihood
+#'   bobyqa refinement.  `newuoa` and bobyqa need `2n+3` evaluations to build
+#'   their first quadratic model, and are raised to that when the budget is
+#'   smaller.  For `"newton"` it caps the step-halving evaluations.
 #'
 #' @param nonMuThetaTol Convergence tolerance of the `nonMuTheta="regress"`
 #'   refinement (default `1e-4`): the absolute objective tolerance of
@@ -773,7 +774,7 @@ saemControl <- function(
   checkmate::assertNumeric(stopRtol, any.missing = FALSE, len = 1, lower = 0, finite = TRUE)
   checkmate::assertNumeric(stopAtol, any.missing = FALSE, len = 1, lower = 0, finite = TRUE)
   checkmate::assertIntegerish(nonMuThetaSweeps, any.missing = FALSE, len = 1, lower = 1)
-  checkmate::assertIntegerish(nonMuThetaMaxEval, any.missing = FALSE, len = 1, lower = 0)
+  checkmate::assertIntegerish(nonMuThetaMaxEval, any.missing = FALSE, len = 1, lower = 1)
   checkmate::assertNumeric(nonMuThetaTol, any.missing = FALSE, len = 1, lower = 0, finite = TRUE)
   checkmate::assertIntegerish(nonMuThetaEvery, any.missing = FALSE, len = 1, lower = 1)
   checkmate::assertLogical(muNonCentered, any.missing = FALSE, len = 1)

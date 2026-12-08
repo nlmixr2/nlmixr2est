@@ -496,6 +496,7 @@
     if (!is.null(.mstepNote)) {
       warning(.mstepNote, call. = FALSE)
     }
+    .saemNewtonEventSens(.model$saemNewtonRx)
     .saemRes <- nlmixrWithTiming("saem", {
       .r <- .model$saem_mod(.cfg)
       # the kernel runs the covMethod="sa" phase; report it as covariance

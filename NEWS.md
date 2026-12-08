@@ -20,14 +20,17 @@
 
 - `est = "saem"` now refines its non-mu-referenced thetas (`nonMuTheta =
   "regress"`) from the first iteration, in every phase, with a Nelder-Mead
-  search of at most 20 evaluations stopped at an absolute objective change of
-  `1e-4`, as Monolix does (`saemControl(nonMuThetaOpt = "nelderMead",
-  nonMuThetaMaxEval = 20, nonMuThetaTol = 1e-4, nonMuThetaStart = "all")`).
-  Previously the refinement started at half of `nBurn + nEm`, so extending
-  either phase moved its start, and used a 25-evaluation newuoa search.  Fits
-  with a non-mu theta change; `nonMuThetaStart = "half"`,
-  `nonMuThetaOpt = "newuoa"`, `nonMuThetaMaxEval = 25` and
-  `nonMuThetaTol = .Machine$double.eps^0.25` reproduce the previous fits.
+  search of at most 20 evaluations per non-mu theta stopped at an absolute
+  objective change of `1e-4`, as Monolix does (`saemControl(nonMuThetaOpt =
+  "nelderMead", nonMuThetaMaxEval = 20, nonMuThetaTol = 1e-4, nonMuThetaStart
+  = "all")`).  `nonMuThetaMaxEval` is now a per-parameter budget, and also
+  caps the general-likelihood bobyqa refinement, which previously ran up to
+  10000 evaluations.  Previously the refinement started at half of `nBurn +
+  nEm`, so extending either phase moved its start, and used a 25-evaluation
+  newuoa search.  Fits with a non-mu theta change; `nonMuThetaStart =
+  "half"`, `nonMuThetaOpt = "newuoa"` and `nonMuThetaTol =
+  .Machine$double.eps^0.25` (with `nonMuThetaMaxEval` near 25 divided by the
+  number of free non-mu thetas) approximate the previous fits.
 
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
   approximation NONMEM uses for `METHOD=COND LAPLACE INTERACTION` (Wang 2007,
@@ -77,10 +80,13 @@
 - `saemControl(nonMuThetaOpt = "newton")` refines the non-mu-referenced thetas
   with one step-halved Newton step per iteration from exact sensitivities of
   the saem model (Gauss-Newton information for Gaussian endpoints, BHHH for
-  general likelihoods) instead of a derivative-free search.  It usually costs
-  one objective evaluation per iteration rather than up to 20.  Models it
-  cannot differentiate (matExp, delay/lag, censored general likelihoods,
-  mixtures) fall back to `"nelderMead"` with a note.
+  general likelihoods) instead of a derivative-free search.  A step usually
+  costs one extra solve plus one objective evaluation rather than up to 20
+  evaluations per non-mu theta, but every solve of the fit carries the extra
+  sensitivity states; on the benchmark models fits were 1.2-2.5 times faster than `"nelderMead"`.
+  Models it cannot differentiate (matExp, delay/lag, censored general
+  likelihoods, mixtures) fall back to `"nelderMead"` (bobyqa for general
+  likelihoods) with a note.
 
 - `foceiControl(covGrad = TRUE)` (opt-in, default `FALSE`): on a `fast = TRUE`
   fit, the full covariance takes `S` from

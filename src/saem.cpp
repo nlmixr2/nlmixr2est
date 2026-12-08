@@ -576,6 +576,10 @@ static long _saemSkipPhi0N = 0;
 static arma::ivec _saemPhi0SensIx;
 static arma::mat _saemPhi0SensG;
 static long _saemPhi0NewtonN = 0, _saemPhi0NewtonEvalN = 0;
+// Test hook: when armed, the next Newton step stores its assembled score and
+// the central-difference gradient of the same objective, then disarms
+static bool _saemPhi0NewtonCheck = false;
+static arma::vec _saemPhi0NewtonCheckGrad, _saemPhi0NewtonCheckFd;
 static long _saemSkipResidN = 0;
 
 // Run the residual-error optimizer, unless the stochastic-approximation gain is frozen
@@ -1454,6 +1458,21 @@ public:
     }
   }
 
+  void phi0NewtonCheck(const Rcpp::NumericVector &par0, const vec &grad) {
+    const int nF = (int)gPhi0FreeIx.size();
+    std::vector<double> p(par0.begin(), par0.end());
+    _saemPhi0NewtonCheckGrad = grad;
+    _saemPhi0NewtonCheckFd.set_size(nF);
+    for (int a = 0; a < nF; ++a) {
+      const int c = gPhi0FreeIx[(size_t)a];
+      const double h = 1e-5 * std::max(1.0, std::fabs(par0[c]));
+      p[c] = par0[c] + h; const double fp = phi0Objective(p.data());
+      p[c] = par0[c] - h; const double fm = phi0Objective(p.data());
+      p[c] = par0[c];
+      _saemPhi0NewtonCheckFd(a) = (fp - fm) / (2.0 * h);
+    }
+  }
+
   // nonMuThetaOpt="newton": one Newton step on the free phi0 coordinates from
   // the exact sensitivities of the solve at the current phi0, projected into
   // [lo, hi] and step-halved until the objective decreases (at most
@@ -1485,12 +1504,16 @@ public:
     phi0NewtonPenalty(par0, grad, H);
     vec step;
     if (!grad.is_finite() || !H.is_finite() || !std::isfinite(f0)) return;
+    if (_saemPhi0NewtonCheck) {
+      _saemPhi0NewtonCheck = false;
+      phi0NewtonCheck(par0, grad);
+    }
     if (!solve(step, H, -grad, solve_opts::likely_sympd + solve_opts::no_approx)) {
       H.diag() += 1e-8 * std::max(1.0, H.diag().max());
       if (!solve(step, H, -grad, solve_opts::likely_sympd + solve_opts::no_approx)) return;
     }
     if (!step.is_finite()) return;
-    const int maxEval = (nonMuThetaMaxEval > 0) ? nonMuThetaMaxEval : 10;
+    const int maxEval = nonMuThetaMaxEval;
     double t = 1.0;
     for (int ev = 0; ev < maxEval; ++ev, t *= 0.5) {
       for (int fi = 0; fi < nF; ++fi) {
@@ -1624,7 +1647,8 @@ public:
         gPhi0RefBest.set_size(nFree);
         gPhi0RefEvalN = 0;
         gPhi0RefBestF = 0.0;
-        gPhi0RefEvalMax = (nonMuThetaMaxEval > 0) ? nonMuThetaMaxEval : 10*nFree;
+        // the budget is per free coordinate (Monolix: 20 x number of parameters)
+        gPhi0RefEvalMax = nonMuThetaMaxEval * nFree;
         if (nonMuThetaOptType == 1) {
           std::vector<double> st((size_t)nFree), stp((size_t)nFree), xm((size_t)nFree);
           for (int fi = 0; fi < nFree; fi++) {
@@ -1685,8 +1709,10 @@ public:
         loFree[(size_t)fi] = lo[c];
         hiFree[(size_t)fi] = hi[c];
       }
+      // bobyqa needs 2n+1 points for its first model, as newuoa does
       minqaCRes ret = boundedResidOptC(nFree, parFree.data(), loFree.data(),
-                                       hiFree.data(), gPhi0Obj);
+                                       hiFree.data(), gPhi0Obj, 0.0,
+                                       std::max(nonMuThetaMaxEval * nFree, 2*nFree + 3));
       for (int c = 0; c < nphi0; c++) xmin[c] = par0[c];
       for (int fi = 0; fi < nFree; fi++) xmin[gPhi0FreeIx[(size_t)fi]] = ret.x[(size_t)fi];
     }
@@ -3483,7 +3509,7 @@ public:
     nonMuThetaOptType = x.containsElementNamed("nonMuThetaOptType") ?
       as<int>(x["nonMuThetaOptType"]) : 0;
     nonMuThetaMaxEval = x.containsElementNamed("nonMuThetaMaxEval") ?
-      as<int>(x["nonMuThetaMaxEval"]) : 25;
+      as<int>(x["nonMuThetaMaxEval"]) : 20;
     ebeMode = x.containsElementNamed("ebeMode") ? as<int>(x["ebeMode"]) : 0;
     ebeMaxEval = x.containsElementNamed("ebeMaxEval") ? as<int>(x["ebeMaxEval"]) : 200;
     ebeTol = x.containsElementNamed("ebeTol") ? as<double>(x["ebeTol"]) : 1e-6;
@@ -6155,8 +6181,9 @@ private:
   // Cost controls for that refinement (it is the dominant per-iteration cost when
   // the phi0 thetas drive the ODE): nonMuThetaOptType picks the optimizer
   // (0 = coordinate descent, 1 = nelder-mead, 2 = newuoa -- the latter two over
-  // all free coordinates at once), nonMuThetaMaxEval is their objective-
-  // evaluation budget (0 means 10 per free coordinate), nonMuThetaSweeps the
+  // all free coordinates at once, 3 = newton), nonMuThetaMaxEval is their
+  // objective-evaluation budget per free coordinate (newton: the step-halving
+  // cap), nonMuThetaSweeps the
   // coordinate-descent sweep count,
   // nonMuThetaTol the inner convergence tolerance and nonMuThetaEvery how often
   // (in iterations) the refinement runs at all.
@@ -7481,6 +7508,22 @@ Rcpp::NumericVector saemFsaveRefresh_() {
 
 // Cumulative nonMuThetaOpt="newton" counters: accepted steps and objective
 // evaluations spent step-halving.
+// Last nelder-mead/newuoa non-mu theta refinement: evaluations spent and budget
+//[[Rcpp::export]]
+Rcpp::NumericVector saemPhi0RefBudget_() {
+  return Rcpp::NumericVector::create(Rcpp::_["n"] = (double)gPhi0RefEvalN,
+                                     Rcpp::_["max"] = (double)gPhi0RefEvalMax);
+}
+
+// Arm (or disarm) the nonMuThetaOpt="newton" score check for the next step;
+// returns the last captured list(grad, fd) (empty before any capture).
+//[[Rcpp::export]]
+Rcpp::List saemPhi0NewtonCheck_(bool on) {
+  _saemPhi0NewtonCheck = on;
+  return Rcpp::List::create(Rcpp::_["grad"] = Rcpp::wrap(std::vector<double>(_saemPhi0NewtonCheckGrad.begin(), _saemPhi0NewtonCheckGrad.end())),
+                            Rcpp::_["fd"] = Rcpp::wrap(std::vector<double>(_saemPhi0NewtonCheckFd.begin(), _saemPhi0NewtonCheckFd.end())));
+}
+
 //[[Rcpp::export]]
 Rcpp::NumericVector saemPhi0NewtonN_() {
   return Rcpp::NumericVector::create(Rcpp::_["step"] = (double)_saemPhi0NewtonN,

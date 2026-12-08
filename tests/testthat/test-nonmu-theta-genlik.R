@@ -105,3 +105,22 @@ test_that("saem's newton non-mu step under a t() likelihood matches the bobyqa r
   expect_equal(fixef(.fitNt)[["tv"]], fixef(.fitBo)[["tv"]], tolerance = 0.01)
   expect_equal(fixef(.fitNt)[["add.sd"]], fixef(.fitBo)[["add.sd"]], tolerance = 0.05)
 })
+
+test_that("saem's newton score under a t() likelihood matches finite differences", {
+  skip_on_cran()
+  skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
+  saemPhi0NewtonCheck_(TRUE)
+  on.exit(saemPhi0NewtonCheck_(FALSE))
+  suppressWarnings(nlmixr2(
+    .genlikModels()$t,
+    nlmixr2data::theo_sd,
+    "saem",
+    saemControl(
+      nBurn = 2, nEm = 2, print = 0, covMethod = "", calcTables = FALSE,
+      seed = 1042, nonMuThetaOpt = "newton"
+    )
+  ))
+  .r <- saemPhi0NewtonCheck_(FALSE)
+  expect_length(.r$grad, 2L)
+  expect_equal(.r$grad, .r$fd, tolerance = 1e-4)
+})

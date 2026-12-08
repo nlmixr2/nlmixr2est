@@ -719,6 +719,14 @@ saemFsaveRefresh_ <- function() {
     .Call(`_nlmixr2est_saemFsaveRefresh_`)
 }
 
+saemPhi0RefBudget_ <- function() {
+    .Call(`_nlmixr2est_saemPhi0RefBudget_`)
+}
+
+saemPhi0NewtonCheck_ <- function(on) {
+    .Call(`_nlmixr2est_saemPhi0NewtonCheck_`, on)
+}
+
 saemPhi0NewtonN_ <- function() {
     .Call(`_nlmixr2est_saemPhi0NewtonN_`)
 }

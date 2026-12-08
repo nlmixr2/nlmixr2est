@@ -359,3 +359,135 @@ test_that("nonMuThetaOpt='newton' falls back to nelder-mead when the fit has no 
   expect_true(any(grepl("nonMuThetaOpt='newton' unavailable", .fitNt$runInfo, fixed = TRUE)))
   expect_equal(fixef(.fitNt), fixef(.fitNm))
 })
+
+# Arm the score check, run a short newton fit, return list(fit, grad, fd)
+.newtonScoreCheck <- function(mod, data) {
+  saemPhi0NewtonCheck_(TRUE)
+  on.exit(saemPhi0NewtonCheck_(FALSE))
+  .fit <- suppressWarnings(nlmixr2(
+    mod, data,
+    est = "saem",
+    control = saemControl(
+      nBurn = 2, nEm = 2, print = 0, calcTables = FALSE, covMethod = "",
+      seed = 1042, nonMuThetaOpt = "newton",
+      rxControl = rxode2::rxControl(rtol = 1e-10, atol = 1e-10)
+    )
+  ))
+  c(list(fit = .fit), saemPhi0NewtonCheck_(FALSE))
+}
+
+test_that("the newton score of dose-event thetas (alag, F) matches finite differences", {
+  skip_on_cran()
+  # these sensitivities come from rxode2's event jumps, installed for the fit
+  .mod <- function() {
+    ini({
+      tka <- log(1.57); tcl <- log(2.72); tv <- log(31.5); tlag <- log(0.2); tf <- 0
+      eta.cl ~ 0.3
+      prop.sd <- 0.1
+    })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      alag(depot) <- exp(tlag)
+      f(depot) <- exp(tf)
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ prop(prop.sd)
+    })
+  }
+  .r <- .newtonScoreCheck(.mod, nlmixr2data::theo_sd)
+  expect_true(any(grepl("numerical (newton): tka, tv, tlag, tf", .r$fit$runInfo, fixed = TRUE)))
+  expect_length(.r$grad, 4L)
+  expect_true(all(abs(.r$grad) > 1))
+  expect_equal(.r$grad, .r$fd, tolerance = 1e-2)
+})
+
+test_that("the newton score of a multi-endpoint lnorm model matches finite differences", {
+  skip_on_cran()
+  .mod <- function() {
+    ini({
+      tka <- log(1); tcl <- log(0.13); tv <- log(8); te0 <- log(100); tec50 <- log(1.5)
+      eta.cl ~ 0.1; eta.v ~ 0.1; eta.e0 ~ 0.05
+      lsd <- 0.2; pca.sd <- 3
+    })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+      e0 <- exp(te0 + eta.e0); ec50 <- exp(tec50)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      pca <- e0 * (1 - cp / (ec50 + cp))
+      cp ~ lnorm(lsd)
+      pca ~ add(pca.sd)
+    })
+  }
+  .w <- nlmixr2data::warfarin
+  .w <- .w[.w$id %in% unique(.w$id)[1:12], ]
+  .r <- .newtonScoreCheck(.mod, .w)
+  expect_true(any(grepl("numerical (newton): tka, tec50", .r$fit$runInfo, fixed = TRUE)))
+  expect_length(.r$grad, 2L)
+  expect_equal(.r$grad, .r$fd, tolerance = 1e-3)
+})
+
+test_that("nonMuThetaOpt='newton' is silent when there is no non-mu theta to step", {
+  skip_on_cran()
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- fix(3.45)
+      eta.ka ~ 0.3; eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  .fit <- function(...) {
+    suppressWarnings(nlmixr2(
+      .mod, nlmixr2data::theo_sd,
+      est = "saem",
+      control = saemControl(
+        nBurn = 5, nEm = 5, print = 0, calcTables = FALSE, covMethod = "",
+        seed = 1042, nonMuThetaOpt = "newton", ...
+      )
+    ))
+  }
+  expect_false(any(grepl("unavailable", .fit()$runInfo, fixed = TRUE)))
+  .mod2 <- .mod |> ini(tv = unfix(3.45))
+  .fitEta <- suppressWarnings(nlmixr2(
+    .mod2, nlmixr2data::theo_sd,
+    est = "saem",
+    control = saemControl(
+      nBurn = 5, nEm = 5, print = 0, calcTables = FALSE, covMethod = "",
+      seed = 1042, nonMuThetaOpt = "newton", nonMuTheta = "eta"
+    )
+  ))
+  expect_false(any(grepl("unavailable", .fitEta$runInfo, fixed = TRUE)))
+})
+
+test_that("the nelder-mead non-mu theta budget is per free non-mu theta", {
+  skip_on_cran()
+  expect_error(saemControl(nonMuThetaMaxEval = 0))
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  suppressWarnings(nlmixr2(
+    .mod, nlmixr2data::theo_sd,
+    est = "saem",
+    control = saemControl(
+      nBurn = 3, nEm = 3, print = 0, calcTables = FALSE, covMethod = "",
+      seed = 1042, nonMuThetaOpt = "nelderMead", nonMuThetaMaxEval = 7L
+    )
+  ))
+  .b <- saemPhi0RefBudget_()
+  expect_identical(.b[["max"]], 14)
+  expect_lte(.b[["n"]], 14)
+})
