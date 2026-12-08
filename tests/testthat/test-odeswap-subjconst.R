@@ -1,10 +1,11 @@
-# Subject-level values (rxode2 #1726) on a pooled fit leave the fit unchanged;
-# with an rxode2 without them the option is a no-op and the fits still agree.
+# Subject-level values (rxode2 #1726) on a pooled fit leave the fit unchanged.
 
 nmTest({
   test_that("subject-level values do not change a fit with a peer inner model", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
+    .flags <- rxode2::rxModelVars(rxode2::rxode2("d/dt(a) <- -exp(k) * a"))$flags
+    skip_if_not("subjConst" %in% names(.flags), "rxode2 lacks subject-level values")
     m <- function() {
       ini({
         tka <- 0.45; tcl <- 1; tv <- 3.45
