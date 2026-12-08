@@ -76,11 +76,16 @@
         },
         error = function(.) NULL
       )
-      if (is.null(am) || !identical(am$dirs, st$dir$dirs)) {
+      if (is.null(am) || (is.null(am$adj) && !identical(am$dirs, st$dir$dirs))) {
         am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs, third = .isLL)
       }
       if (is.null(am)) {
         return(NULL)
+      }
+      # adjointGrad whose model declined at build time: the forward model runs, said once
+      if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(am$adj) && is.environment(e)) {
+        .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy)
+        rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
       }
       .cols <- tryCatch(.vaeOuterCols(am), error = function(.) NULL)
       if (is.null(.cols)) {
@@ -160,6 +165,8 @@
       .thPos <- tryCatch(as.integer(ui$iniDf$ntheta[match(st$dir$thStruct, ui$iniDf$name)]), error = function(.) {
         integer(0)
       })
+      # adjointGrad: the engine's columns and companion
+      .adjList <- if (!is.null(am$adj)) .foceiAdjointSetup(am)
       c(
         list(
           cols = .cols,
@@ -198,6 +205,7 @@
           ## the gradient's names, in optimizer order, read off the ui the fit ran on
           parNames = .kernelNames[.gMap + 1L]
         ),
+        .adjList,
         list(hsMinimal = isTRUE(am$minimal)),
         tryCatch(.foceiHessianSweepSetup(am), error = function(e) NULL)
       )
@@ -941,6 +949,17 @@ rxUiGet.foceiOuter <- function(x, ...) {
   if (is.null(.dir)) {
     return(NULL)
   }
+  # adjointGrad: eta directions only, the rest by the adjoint; a decline keeps the forward model, said once
+  .adj <- if (is.null(.dirLL)) .foceiAdjointSplit(.ui, .dir)
+  .why <- .foceiAdjointWhy$split
+  if (!is.null(.adj)) {
+    .am <- .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj)
+    if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am))) {
+      return(.am)
+    }
+    .why <- if (is.null(.am)) .foceiAnalyticWhy$detail else "the adjoint companion did not build"
+    if (is.null(.why)) .why <- "the adjoint model build declined"
+  }
   # the grid is decided once, here, from facts known at model-build time: the gradient reads only
   # S_eta,dir, so the minimal second-order grid is built unless a consumer reads theta-theta curvature
   # (conditional Hessians, AGQ, ll(), the VAE, or the analytic outer Hessian of outerOpt =
@@ -964,6 +983,9 @@ rxUiGet.foceiOuter <- function(x, ...) {
   }
   if (.plan$ask && !is.null(.plan$why)) {
     .foceiHessianSweepSay(.ui, .plan$why)
+  }
+  if (!is.null(.am) && !is.null(.why)) {
+    .am$adjWhy <- .why
   }
   .am
 }

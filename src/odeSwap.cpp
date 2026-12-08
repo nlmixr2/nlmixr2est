@@ -44,6 +44,7 @@ struct OdeModelReg {
   // rebased by the difference; nSens is recorded here so that can be done
   // without going back to R.
   int nSens = 0;      // length(rxModelVars(obj)$sens)
+  int nTan = 0;       // adjoint model: tangent states rx_as_* (base states, not physical compartments)
   // rxModelVars(obj)$flags["ndiff"]: which linCmtB() structural-parameter
   // derivatives THIS model's calc_lhs actually calls linCmtB(which1=-2, ...)
   // for (a bitmask; 0 = none declared).  linCmtB() caches its Jacobian
@@ -67,6 +68,9 @@ struct OdeModelReg {
   // event-sensitivity shape (see OdeSwapEsBatch); esActive == 0 for a model
   // with no jump sensitivities, e.g. rxPred
   int esActive = 0;   // does this model carry event ("jump") sensitivities?
+  // adjoint layout (nmAdjLayout) of an adjoint-expanded model
+  bool hasAdj = false;
+  int adjLay[ODESWAP_ADJ_LAY_N];
   bool loaded = false;
   // Subject-level values (rxode2#1726): rxModelVars(obj)$flags["subjConst"],
   // the doubles this model keeps per thread (0 = none, or an older rxode2),
@@ -151,6 +155,14 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   // CMT rebasing inputs (see the struct comment and odeSwapCmtRebase)
   m.nSens = mv.containsElementNamed("sens") ?
     as<CharacterVector>(mv["sens"]).size() : 0;
+  // the adjoint model's tangent states (rx_as_*) are base states for rxode2 (nSens stays 0, the
+  // endpoint compartments are numbered against that) but not physical compartments
+  m.nTan = 0;
+  {
+    CharacterVector st = as<CharacterVector>(mv["state"]);
+    for (int i = 0; i < st.size(); ++i)
+      if (std::strncmp(CHAR(STRING_ELT(st, i)), "rx_as_", 6) == 0) m.nTan++;
+  }
   // linCmtB() Jacobian-cache flag (see the struct comment).  named lookup
   // ("ndiff", not a positional RxMvFlag_ndiff index) so this tracks whatever
   // rxode2 calls the element; absent entirely on an older rxode2 or a model
@@ -231,6 +243,8 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   List mv = rxode2::rxModelVars_(RObject(obj));
   rxUpdateFuns(as<SEXP>(mv["trans"]), fns);
   _odeReg[slot].fns = fns;
+  for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) _odeReg[slot].adjLay[i] = -1;
+  _odeReg[slot].hasAdj = nmAdjLayout != NULL && nmAdjLayout(mv, 0, _odeReg[slot].adjLay) == 0;
   // the enable function is looked up through R, so here (serial); later
   // solves enable the model from plain C in odeSwapScAttach()
 #ifdef RXODE2_SUBJCONST_API
@@ -244,6 +258,17 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   }
 #endif
   return true;
+}
+
+OdeSwapAdjScope::OdeSwapAdjScope(int slot, rx_solving_options *op, int method) : op_(op), on_(false) {
+  if (!odeSlotOk(slot) || !_odeReg[slot].hasAdj || nmAdjLayoutSwap == NULL || op == NULL) return;
+  for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) lay_[i] = _odeReg[slot].adjLay[i];
+  lay_[ODESWAP_ADJ_LAY_METHOD] = method != 0 ? method : op->stiff;   // the fit's method unless the engine has its own
+  nmAdjLayoutSwap(op, lay_);
+  on_ = true;
+}
+OdeSwapAdjScope::~OdeSwapAdjScope() {
+  if (on_) nmAdjLayoutSwap(op_, lay_);
 }
 
 bool odeSwapHasEs(int slot) {
@@ -586,7 +611,7 @@ OdeSwapCmtScope::OdeSwapCmtScope(int slot, rx_solving_options *op,
   const OdePoolPlan &p = odeSwapPlan();
   // physical compartments = states that are not sensitivities; identical for every
   // peer (they share one user model), so the pool's own counts define it
-  int nPhys = odeSwapNeq(p.poolSlot) - odeSwapNSens(p.poolSlot);
+  int nPhys = odeSwapNeq(p.poolSlot) - odeSwapNSens(p.poolSlot) - _odeReg[p.poolSlot].nTan;
   // >= 1, not >= 0: shift() relies on compartment 1 being physical so that an NA
   // CMT (which getIndCmt reports as 1) is skipped rather than shifted.
   if (nPhys < 1) return;

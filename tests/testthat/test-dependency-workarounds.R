@@ -272,7 +272,7 @@ test_that("the carry-cap probe gives 8 when rxode2's count fails or is no count"
   "and this block; if no entry is left, also the rest of the rxode2Optional machinery:",
   "src/rxode2Optional.h (and its entry in src/Makevars.in HEADERS), iniRxode2Optional() and rxode2Optional() in src/inner.cpp,",
   "their registration in src/init.c, .rxode2Optional() in R/zzz.R (and its uses in",
-  "R/tablePool.R, R/foceiHessianSweep.R and test-table-pool.R) and its tests in test-lhs-walk-newind.R"
+  "R/tablePool.R, R/foceiHessianSweep.R, R/foceiAdjoint.R and test-table-pool.R) and its tests in test-lhs-walk-newind.R"
 )
 
 # The slot-104 block's warning for the installed rxode2
@@ -378,10 +378,11 @@ test_that("slot-113 work-around: rxode2's rxDfSolveRefused()", {
 })
 
 .depSlot123Remove <- paste(
-  "rxode2's discrete adjoint (slots 123, 128, 129, 134, 135): remove the nmAdj* entries from",
+  "rxode2's discrete adjoint (slots 122, 123, 128, 129, 134, 135): remove the nmAdj* entries from",
   "src/rxode2Optional.h and their rows of rxode2OptionalSlots in src/inner.cpp; the pointer",
-  "checks in foceiHessianSweepOn() and loadGradPooledSetupList() (src/inner.cpp); .foceiHessianSweep()",
-  "(R/foceiHessianSweep.R), the adj rows in test-lhs-walk-newind.R; and this block"
+  "checks in foceiHessianSweepOn() and loadGradPooledSetupList() (src/inner.cpp); the layout swap in",
+  "src/odeSwap.cpp; .foceiHessianSweep() (R/foceiHessianSweep.R), .foceiAdjointRxOk() (R/foceiAdjoint.R),",
+  "the adj rows in test-lhs-walk-newind.R; and this block"
 )
 
 # The slot-123 block's warning for the installed rxode2
