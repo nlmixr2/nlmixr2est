@@ -446,7 +446,7 @@ nmTest({
     expect_equal(.r$AR[1, , ], rbind(c(0.02, 0.2, 0.4), c(0.2, 0.3, 0.05), c(0.4, 0.05, 0.6)), tolerance = 1e-12)
   })
 
-  test_that(".foceiAnalyticFD3Alloc(), Store() and Richardson() keep each slot apart", {
+  test_that(".foceiAnalyticFD3Alloc(), Store() and Central() keep each slot apart", {
     .t <- .foceiAnalyticFD3Alloc(2L, 2L, 1L, 1L, TRUE, TRUE)
     expect_identical(names(.t), c("Ath", "AthR", "RsigDirEta", "Rsig2Eta"))
     expect_identical(dim(.t$RsigDirEta), c(2L, 2L, 1L, 1L))
@@ -464,11 +464,9 @@ nmTest({
       rep(c(1, 2, 3, 4), each = 2)
     )
     expect_identical(c(.t$Ath[, 1, , ], .t$AthR[, 1, , ]), rep(0, 4))
-    # x^3 at 1: the central difference at h is 3 + h^2, and (4 d(h/2) - d(h)) / 3
-    # removes the h^2 term
+    # x^3 at 1: the central difference at h is 3 + h^2
     .s <- function(h) list(Ep = list(list(A = (1 + h)^3)), Em = list(list(A = (1 - h)^3)), h = h)
-    expect_equal(.foceiAnalyticRichardson(.s(0.1), .s(0.1), 1L, "A"), 3 + 0.1^2, tolerance = 1e-12)
-    expect_equal(.foceiAnalyticRichardson(.s(0.1), .s(0.05), 1L, "A"), 3, tolerance = 1e-12)
+    expect_equal(.foceiAnalyticCentral(.s(0.1), 1L, "A"), 3 + 0.1^2, tolerance = 1e-12)
   })
 
   test_that(".foceiAnalyticRouteA() counts Rsig columns only for a caller that dropped sigmas", {
