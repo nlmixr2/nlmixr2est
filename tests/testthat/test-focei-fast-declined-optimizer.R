@@ -107,11 +107,11 @@ nmTest({
     }
     .switched <- function(fit) {
       expect_equal(fit$env$outerOptFallbackUsed, "bobyqa")
-      # the control is left as given; the fit says what ran
+      # the control is left as given; the fit says what ran.  The injected failure is at
+      # every theta, so the first refusal is finite-differenced once (it may belong to the
+      # start values) and the second one switches.
       expect_false(identical(fit$control$outerOptTxt, "bobyqa"))
       expect_match(fit$env$extra, "outer: bobyqa after ")
-      expect_equal(as.integer(fit$env$nFDGradFast), 0L)
-      expect_false(any(grepl("declined", fit$runInfo)))
       expect_true(is.finite(fit$objf))
     }
     # the default (trust, run from R) and the C++ L-BFGS-B / lbfgsb3c
@@ -150,6 +150,41 @@ nmTest({
     expect_equal(.foceiCalcGrad(), 0L)
     # the fitted control still round-trips
     expect_silent(do.call(foceiControl, fT$control))
+  })
+
+  test_that("a first gradient refused only at the start values does not switch the optimizer", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # At tw = -0.03 the heaviest subject has 1 + tw * (WT - 50) < 0, so its prediction is
+    # NaN and the analytic gradient is refused at the first evaluation (that subject's
+    # finite-difference column is not finite).  One step later the model is fine and the
+    # gradient is analytic: the refusal belongs to the start values, not to the model.
+    mod <- function() {
+      ini({
+        tcl <- 1; tv <- 3.45; tka <- 0.45; tw <- -0.03; add.sd <- 0.7
+        eta.cl ~ 0.3; eta.v ~ 0.1; eta.ka ~ 0.6
+      })
+      model({
+        cl <- exp(tcl + eta.cl) * sqrt(1 + tw * (WT - 50))
+        v <- exp(tv + eta.v); ka <- exp(tka + eta.ka)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    fit <- suppressMessages(suppressWarnings(nlmixr2(
+      mod,
+      nlmixr2data::theo_sd,
+      "focei",
+      foceiControl(print = 0L, covMethod = "", calcTables = FALSE, fast = TRUE, sigdig = 3)
+    )))
+    expect_null(fit$env$outerOptFallbackUsed)
+    expect_equal(fit$control$outerOptTxt, "trust")
+    expect_gt(as.integer(fit$env$nAnalyticGradDirect), 0L)
+    expect_gte(as.integer(fit$env$nFDGradFast), 1L)
+    # the optimum of the same model started at tw = 0 (115.9945)
+    expect_lt(fit$objf, 116.0)
   })
 
   test_that("an analytic first gradient keeps the optimizer", {
