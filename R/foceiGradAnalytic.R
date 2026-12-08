@@ -163,44 +163,48 @@
       .thPos <- tryCatch(as.integer(ui$iniDf$ntheta[match(st$dir$thStruct, ui$iniDf$name)]), error = function(.) {
         integer(0)
       })
-      c(list(
-        cols = .cols,
-        colsNode = .colsNode,
-        neta = as.integer(st$neta),
-        nth = as.integer(st$dir$nth),
-        nsg = as.integer(length(.sgK)),
-        gFold = as.integer(rbind(
-          length(st$dir$thStruct) + length(st$ef$sgName) + seq_along(st$dir$rOnly) - 1L,
-          match(st$dir$rOnly, st$dir$thStruct) - 1L
-        )),
-        gScale = as.integer(rbind(match(st$dir$covScaled, st$dir$thStruct) - 1L, .csCol - 1L)),
-        nom = as.integer(length(st$dOiEst)),
-        dirTh = as.integer(st$dir$dirTh),
-        sigCol = as.integer(.sigCol),
-        lamDir = as.integer(st$dir$lamDir),
-        nLam = as.integer(length(st$dir$lamNames)),
-        censOpt = as.integer(rxode2::rxGetControl(ui, "censOption", 0L)),
-        isLL = .isLL,
-        interaction = .interaction,
-        foceType = as.integer(st$foceType),
-        nAGQ = .nAGQ,
-        ebeTol = {
-          ## FOCE frozen-R0 Newton score tolerance -- a fixed 1e-9, NOT derived from
-          ## sigdig.  foceiControl(foceEbeTol=) overrides it.
-          .t <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "foceEbeTol", NA_real_)))
-          if (!is.finite(.t) || .t <= 0) {
-            .t <- 1e-9
-          }
-          .t
-        },
-        ebeSkipTol = 1e-3, ## looser first-iteration "already stationary?" test
-        dependsF0 = isTRUE(st$ef$dependsF0),
-        canVanish = isTRUE(st$ef$canVanish),
-        thPos = .thPos,
-        gMap = .gMap,
-        ## the gradient's names, in optimizer order, read off the ui the fit ran on
-        parNames = .kernelNames[.gMap + 1L]
-      ), list(hsMinimal = isTRUE(am$minimal)), tryCatch(.foceiHessianSweepSetup(am), error = function(e) NULL))
+      c(
+        list(
+          cols = .cols,
+          colsNode = .colsNode,
+          neta = as.integer(st$neta),
+          nth = as.integer(st$dir$nth),
+          nsg = as.integer(length(.sgK)),
+          gFold = as.integer(rbind(
+            length(st$dir$thStruct) + length(st$ef$sgName) + seq_along(st$dir$rOnly) - 1L,
+            match(st$dir$rOnly, st$dir$thStruct) - 1L
+          )),
+          gScale = as.integer(rbind(match(st$dir$covScaled, st$dir$thStruct) - 1L, .csCol - 1L)),
+          nom = as.integer(length(st$dOiEst)),
+          dirTh = as.integer(st$dir$dirTh),
+          sigCol = as.integer(.sigCol),
+          lamDir = as.integer(st$dir$lamDir),
+          nLam = as.integer(length(st$dir$lamNames)),
+          censOpt = as.integer(rxode2::rxGetControl(ui, "censOption", 0L)),
+          isLL = .isLL,
+          interaction = .interaction,
+          foceType = as.integer(st$foceType),
+          nAGQ = .nAGQ,
+          ebeTol = {
+            ## FOCE frozen-R0 Newton score tolerance -- a fixed 1e-9, NOT derived from
+            ## sigdig.  foceiControl(foceEbeTol=) overrides it.
+            .t <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "foceEbeTol", NA_real_)))
+            if (!is.finite(.t) || .t <= 0) {
+              .t <- 1e-9
+            }
+            .t
+          },
+          ebeSkipTol = 1e-3, ## looser first-iteration "already stationary?" test
+          dependsF0 = isTRUE(st$ef$dependsF0),
+          canVanish = isTRUE(st$ef$canVanish),
+          thPos = .thPos,
+          gMap = .gMap,
+          ## the gradient's names, in optimizer order, read off the ui the fit ran on
+          parNames = .kernelNames[.gMap + 1L]
+        ),
+        list(hsMinimal = isTRUE(am$minimal)),
+        tryCatch(.foceiHessianSweepSetup(am), error = function(e) NULL)
+      )
     },
     error = function(e) NULL
   )
@@ -937,32 +941,29 @@ rxUiGet.foceiOuter <- function(x, ...) {
   }
   # an ll() endpoint's direction set: its outer model also carries the 3rd-order eta block
   .dirLL <- if (.foceiLLGradInScope(.ui, .caller)) .dir
-  # outerOpt = "trust" with the sweep Hessian asked for: the reason it cannot serve this fit, if any
-  .trust <- identical(rxode2::rxGetControl(.ui, "outerOptTxt", ""), "trust")
-  .sweepAsk <- .trust && .foceiHessianSweep() && identical(.caller, "focei") && is.null(.dirLL)
-  .sweepWhy <- if (.sweepAsk) {
-    if (as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) > 1L) "AGQ is not covered" else .foceiHessianSweepWhy(.ui)
-  }
-  # the gradient reads only S_eta,dir: build the minimal second-order grid unless a consumer
-  # reads theta-theta curvature (conditional Hessians, AGQ, ll(), the VAE, or the analytic
-  # outer Hessian of outerOpt = "trust"/"nlminb"/a custom function); under trust only the
-  # sweep Hessian can use it
-  # (options(nlmixr2est.outerFullGrid = TRUE): main's Hessian from a custom outerOpt, for comparisons)
+  # the grid is decided once, here, from facts known at model-build time: the gradient reads only
+  # S_eta,dir, so the minimal second-order grid is built unless a consumer reads theta-theta curvature
+  # (conditional Hessians, AGQ, ll(), the VAE, or the analytic outer Hessian of outerOpt =
+  # "trust"/"nlminb"/a custom function).  A trust fit may keep the minimal grid only when the sweep
+  # Hessian serves it (.foceiHessianSweepPlan); otherwise main's Hessian needs the full grid.
+  .plan <- .foceiHessianSweepPlan(.ui, .caller, .dirLL)
   .min <- identical(.caller, "focei") &&
     is.null(.dirLL) &&
     as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L &&
     !identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") &&
     !identical(rxode2::rxGetControl(.ui, "detHessian", "focei"), "conditional") &&
-    ((!.trust && !.foceiOuterWantsHessian(.ui) && !isTRUE(getOption("nlmixr2est.outerFullGrid", FALSE))) ||
-      (.sweepAsk && is.null(.sweepWhy)))
+    (!.foceiOuterWantsHessian(.ui) || (.plan$ask && is.null(.plan$why)))
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL), minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
-  if (.min && .trust && !is.null(.am) && is.null(.am$hs)) {
-    .sweepWhy <- "its model did not build (a modeled bioavailability, lag, rate or duration reads a direction, or the model's tangent states are not closed)"
+  if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
+    .plan$why <- paste0(
+      "its model did not build (a modeled bioavailability, lag, rate or duration reads a direction, ",
+      "or the model's tangent states are not closed)"
+    )
     .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL), minimal = FALSE)
   }
-  if (.sweepAsk && !is.null(.sweepWhy)) {
-    .foceiHessianSweepSay(.ui, .sweepWhy)
+  if (.plan$ask && !is.null(.plan$why)) {
+    .foceiHessianSweepSay(.ui, .plan$why)
   }
   .am
 }

@@ -34,17 +34,30 @@ nmTest({
       }
       withr::with_options(opt, {
         suppressMessages(suppressWarnings(nlmixr2(
-          one, nlmixr2data::theo_sd, "focei",
+          one,
+          nlmixr2data::theo_sd,
+          "focei",
           foceiControl(
-            print = 0L, calcTables = FALSE, covMethod = "", sigdig = 8L, fast = TRUE, outerOpt = .probe,
-            rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-11, rtol = 1e-11, atolSens = 1e-11, rtolSens = 1e-11)
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 8L,
+            fast = TRUE,
+            outerOpt = .probe,
+            rxControl = rxode2::rxControl(
+              method = "liblsoda",
+              atol = 1e-11,
+              rtol = 1e-11,
+              atolSens = 1e-11,
+              rtolSens = 1e-11
+            )
           )
         )))
       })
       .h
     }
     .sweep <- hess(list(nlmixr2est.outerHessianSweep = TRUE))
-    .main <- hess(list(nlmixr2est.outerFullGrid = TRUE))
+    .main <- hess(list(nlmixr2est.outerHessianSweep = FALSE))
     expect_true(is.matrix(.sweep) && all(is.finite(.sweep)))
     expect_equal(dim(.sweep), dim(.main))
     # every block: structural (mu-referenced, covariate, eta-less), residual, omega
@@ -91,16 +104,43 @@ nmTest({
     set.seed(5)
     .sm <- rxode2::rxode2("d/dt(depot) = -ka*depot; d/dt(center) = ka*depot - cl/v*center; cc = center/v; d/dt(resp) = kin*(1 - cc/(ic + cc)) - kout*resp; resp(0) = r0")
     .tt <- c(0.5, 1, 2, 4, 8, 12, 24)
-    .dat <- do.call(rbind, lapply(1:6, function(i) {
-      .p <- c(ka = exp(0.3), cl = exp(-1 + rnorm(1, 0, 0.3)), v = exp(1.5), kin = exp(0.5), kout = exp(-0.5), ic = exp(2), r0 = exp(1 + rnorm(1, 0, 0.3)))
-      .s <- as.data.frame(rxode2::rxSolve(.sm, .p, rxode2::et(amt = 100, cmt = "depot") |> rxode2::et(.tt)))
-      .w <- round(runif(15, -1, 1), 2)
-      rbind(
-        data.frame(ID = i, TIME = 0, EVID = 1L, AMT = 100, CMT = "depot", DV = NA_real_, WTT = .w[1]),
-        data.frame(ID = i, TIME = .tt, EVID = 0L, AMT = 0, CMT = "cpc", DV = pmax(.s$cc * exp(0.3 * .w[2:8]) * (1 + rnorm(7, 0, 0.1)) + rnorm(7, 0, 0.2), 1e-3), WTT = .w[2:8]),
-        data.frame(ID = i, TIME = .tt, EVID = 0L, AMT = 0, CMT = "resp", DV = pmax(.s$resp + rnorm(7, 0, 0.3), 1e-3), WTT = .w[9:15])
-      )
-    }))
+    .dat <- do.call(
+      rbind,
+      lapply(1:6, function(i) {
+        .p <- c(
+          ka = exp(0.3),
+          cl = exp(-1 + rnorm(1, 0, 0.3)),
+          v = exp(1.5),
+          kin = exp(0.5),
+          kout = exp(-0.5),
+          ic = exp(2),
+          r0 = exp(1 + rnorm(1, 0, 0.3))
+        )
+        .s <- as.data.frame(rxode2::rxSolve(.sm, .p, rxode2::et(amt = 100, cmt = "depot") |> rxode2::et(.tt)))
+        .w <- round(runif(15, -1, 1), 2)
+        rbind(
+          data.frame(ID = i, TIME = 0, EVID = 1L, AMT = 100, CMT = "depot", DV = NA_real_, WTT = .w[1]),
+          data.frame(
+            ID = i,
+            TIME = .tt,
+            EVID = 0L,
+            AMT = 0,
+            CMT = "cpc",
+            DV = pmax(.s$cc * exp(0.3 * .w[2:8]) * (1 + rnorm(7, 0, 0.1)) + rnorm(7, 0, 0.2), 1e-3),
+            WTT = .w[2:8]
+          ),
+          data.frame(
+            ID = i,
+            TIME = .tt,
+            EVID = 0L,
+            AMT = 0,
+            CMT = "resp",
+            DV = pmax(.s$resp + rnorm(7, 0, 0.3), 1e-3),
+            WTT = .w[9:15]
+          )
+        )
+      })
+    )
     .dat <- .dat[order(.dat$ID, .dat$TIME, -.dat$EVID), ]
     run <- function(opt) {
       .h <- NULL
@@ -114,16 +154,29 @@ nmTest({
       }
       withr::with_options(opt, {
         suppressMessages(suppressWarnings(nlmixr2(
-          two, .dat, "focei",
+          two,
+          .dat,
+          "focei",
           foceiControl(
-            print = 0L, calcTables = FALSE, covMethod = "", sigdig = 8L, fast = TRUE, outerOpt = .probe,
-            rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 8L,
+            fast = TRUE,
+            outerOpt = .probe,
+            rxControl = rxode2::rxControl(
+              method = "liblsoda",
+              atol = 1e-10,
+              rtol = 1e-10,
+              atolSens = 1e-10,
+              rtolSens = 1e-10
+            )
           )
         )))
       })
       .h
     }
-    .full <- run(list(nlmixr2est.outerFullGrid = TRUE))
+    .full <- run(list(nlmixr2est.outerHessianSweep = FALSE))
     .sweep <- run(list(nlmixr2est.outerHessianSweep = TRUE))
     expect_true(is.matrix(.sweep) && all(is.finite(.sweep)))
     expect_lt(max(abs(.sweep - .full)) / max(abs(.full)), 1e-6)
@@ -163,7 +216,21 @@ nmTest({
       .m <- character(0)
       withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
         withCallingHandlers(
-          suppressWarnings(nlmixr2(one, nlmixr2data::theo_sd, "focei", foceiControl(print = 0L, calcTables = FALSE, covMethod = "", sigdig = 3L, fast = TRUE, outerOpt = "trust", maxOuterIterations = 2L, ...))),
+          suppressWarnings(nlmixr2(
+            one,
+            nlmixr2data::theo_sd,
+            "focei",
+            foceiControl(
+              print = 0L,
+              calcTables = FALSE,
+              covMethod = "",
+              sigdig = 3L,
+              fast = TRUE,
+              outerOpt = "trust",
+              maxOuterIterations = 2L,
+              ...
+            )
+          )),
           message = function(m) {
             .m <<- c(.m, conditionMessage(m))
             invokeRestart("muffleMessage")
@@ -175,5 +242,222 @@ nmTest({
     .msg <- .fit(interaction = FALSE)
     expect_equal(sum(grepl("outer Hessian sweep: FOCE is not covered", .msg, fixed = TRUE)), 1L)
     expect_false(any(grepl("outer Hessian sweep", .fit(), fixed = TRUE)))
+  })
+
+  test_that("the sweep option, main's route and a gradient-only fit each get their own model and Hessian in one session", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    one <- function() {
+      ini({
+        tka <- 0.47
+        tcl <- 1.02
+        tvc <- 3.47
+        add.sd <- 0.71
+        eta.ka ~ 0.61
+        eta.cl ~ 0.31
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        vc <- exp(tvc)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / vc * center
+        cp <- center / vc
+        cp ~ add(add.sd)
+      })
+    }
+    .grid <- logical(0)
+    .orig <- .foceiAnalyticAugModelDirs
+    testthat::local_mocked_bindings(.foceiAnalyticAugModelDirs = function(ui, dirs, ..., minimal = FALSE) {
+      .grid <<- c(.grid, minimal)
+      .orig(ui, dirs, ..., minimal = minimal)
+    })
+    .h <- NULL
+    .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      fn(par)
+      gr(par)
+      .h <<- control$hessian(par)
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    fit <- function(sweep, opt) {
+      .h <<- NULL
+      withr::with_options(list(nlmixr2est.outerHessianSweep = sweep), {
+        suppressMessages(suppressWarnings(nlmixr2(
+          one,
+          nlmixr2data::theo_sd,
+          "focei",
+          foceiControl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 8L,
+            fast = TRUE,
+            outerOpt = opt,
+            rxControl = rxode2::rxControl(
+              method = "liblsoda",
+              atol = 1e-11,
+              rtol = 1e-11,
+              atolSens = 1e-11,
+              rtolSens = 1e-11
+            )
+          )
+        )))
+      })
+      .h
+    }
+    .on <- fit(TRUE, .probe)
+    .off <- fit(FALSE, .probe)
+    fit(TRUE, "lbfgsb3c")
+    # the sweep fit builds the minimal grid, main's route the full one, a gradient-only fit the minimal one
+    expect_identical(.grid, c(TRUE, FALSE, TRUE))
+    expect_false(identical(.on, .off))
+    expect_lt(max(abs(.on - .off)) / max(abs(.off)), 1e-7)
+    # a repeat of either fit reads its own cached model, not the other's
+    .on2 <- fit(TRUE, .probe)
+    .off2 <- fit(FALSE, .probe)
+    expect_identical(.grid, c(TRUE, FALSE, TRUE))
+    expect_identical(.on2, .on)
+    expect_identical(.off2, .off)
+  })
+
+  test_that("an rxode2 without the sweep: the option says so once and main's route runs", {
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    testthat::local_mocked_bindings(.foceiHessianSweep = function() FALSE)
+    .grid <- logical(0)
+    .orig <- .foceiAnalyticAugModelDirs
+    testthat::local_mocked_bindings(.foceiAnalyticAugModelDirs = function(ui, dirs, ..., minimal = FALSE) {
+      .grid <<- c(.grid, minimal)
+      .orig(ui, dirs, ..., minimal = minimal)
+    })
+    .m <- character(0)
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      withCallingHandlers(
+        suppressWarnings(nlmixr2(
+          one,
+          nlmixr2data::theo_sd,
+          "focei",
+          foceiControl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 3L,
+            fast = TRUE,
+            outerOpt = "trust",
+            maxOuterIterations = 2L
+          )
+        )),
+        message = function(m) {
+          .m <<- c(.m, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+    })
+    expect_equal(
+      sum(grepl("outer Hessian sweep: the installed rxode2 does not provide the sweep", .m, fixed = TRUE)),
+      1L
+    )
+    expect_false(any(.grid))
+  })
+
+  test_that("a subject the engine refuses at run time: the Hessian call names the reason and trust continues with BFGS, once", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    # a growing state overflows at a large rate: the sweep's solve of that point is refused
+    grow <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tg <- -6
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        g <- exp(tg)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        d/dt(aux) <- g * aux
+        aux(0) <- 1
+        cp <- center / v + 1e-300 * aux
+        cp ~ add(add.sd)
+      })
+    }
+    .msg <- NULL
+    .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      fn(par)
+      gr(par)
+      .bad <- par
+      .bad[4L] <- 40
+      .msg <<- tryCatch(
+        {
+          control$hessian(.bad)
+          "no error"
+        },
+        error = function(e) conditionMessage(e)
+      )
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      suppressMessages(suppressWarnings(nlmixr2(
+        grow,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(
+          print = 0L,
+          calcTables = FALSE,
+          covMethod = "",
+          fast = TRUE,
+          outerOpt = .probe,
+          rxControl = rxode2::rxControl(method = "liblsoda")
+        )
+      )))
+    })
+    expect_match(.msg, "analytical outer Hessian unavailable (status -", fixed = TRUE)
+    # whichever stage refuses (the inner problem, the engine's sweep, the sensitivities) says so
+    expect_match(.msg, "analytical outer Hessian unavailable (status -4): ", fixed = TRUE)
+  })
+
+  test_that("the trust curvature supplier warns with the reason and keeps BFGS for the rest of the fit", {
+    .n <- 0L
+    .ctl <- list(
+      outerTrustHessian = "auto",
+      fast = TRUE,
+      outerRecord = NULL,
+      hessian = function(x, relStep) {
+        .n <<- .n + 1L
+        stop(
+          "analytical outer Hessian unavailable (status -4): the engine refused subject 3 in the backward sweep",
+          call. = FALSE
+        )
+      }
+    )
+    .cur <- .trustOuterCurvature(.ctl, function(x) sum(x^2), function(x) 2 * x, 1e-3, c(-1, -1), c(1, 1))
+    expect_warning(
+      .cur$hessian(c(0.1, 0.2), c(0.2, 0.4)),
+      "the engine refused subject 3 in the backward sweep; trust continues with BFGS for the rest of the fit",
+      fixed = TRUE
+    )
+    expect_silent(.cur$hessian(c(0.1, 0.2), c(0.2, 0.4)))
+    expect_equal(.n, 1L)
   })
 })

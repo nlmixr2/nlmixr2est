@@ -2336,7 +2336,7 @@
       if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(llik)) "|llk",
       if (minimal) "|min",
-      if (minimal && .foceiHessianSweep()) "|hs"
+      if (minimal && .foceiHessianSweepPlan(ui)$ask) "|hs"
     ),
     error = function(e) NULL
   )
@@ -2863,7 +2863,7 @@
         collapse = "\n"
       )
       # the sweep Hessian's companion of the minimal model
-      .hs <- if (minimal && .foceiHessianSweep()) {
+      .hs <- if (minimal && .foceiHessianSweepPlan(ui)$ask) {
         tryCatch(.foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh), error = function(e) NULL)
       }
       .modTxt <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", .modTxt)

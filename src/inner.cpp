@@ -30613,6 +30613,8 @@ static inline void adjIndRestore(rx_solving_options_ind *ind, const rx_solving_o
 // solve of the outer model by liblsoda with its steps recorded and ONE seeded reverse sweep of those steps over
 // z = (x, dx/deta), with the pair quadratures of rxode2's engine (tangents: the model's own sensitivity states),
 // give those contractions for every pair of directions: Q(s, t) = sum_o gam d2f + del d2R + alpha . d2a + beta . d2aR.
+// why the last outer Hessian call was refused (named in the error foceiOuterH raises, so R's warning says it)
+static std::string foceiHessianWhy;
 struct HsCtx {
   const FoceiGradPooledSetup *G;
   rx_solving_options *op;
@@ -30719,7 +30721,11 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
   corr.assign((size_t)ns, arma::mat());
   for (int id = 0; id < ns; ++id) {
     const VaeOuterE &e = base[(size_t)id];
-    if (!ok[(size_t)id] || !pre[(size_t)id] || !e.ok) return false;
+    if (!ok[(size_t)id] || !pre[(size_t)id] || !e.ok) {
+      foceiHessianWhy = "the engine refused subject " + std::to_string(id + 1) +
+        " in the backward sweep (the solve failed or a quadrature was not finite)";
+      return false;
+    }
     // direction s of the layout = scale x sweep direction: a covariate direction is its eta's times the covariate
     std::vector<int> src((size_t)ndir);
     arma::vec sc(ndir, arma::fill::ones);
@@ -30779,7 +30785,12 @@ static void foceiHessianAssemble(void *ptr) {
     std::vector<VaeOuterE> base(ns);
     const bool sweep = foceiHessianSweepOn(g);
     // the minimal second-order model has no theta-theta rows: only the sweep route can use it
-    if (!sweep && g.hsMinimal) return;
+    if (!sweep && g.hsMinimal) {
+      foceiHessianWhy = g.hsFn == nullptr ?
+        "the sweep model's companion is not loaded and the minimal second-order model has no theta-theta rows" :
+        "the sweep does not match the solved model's layout and the minimal second-order model has no theta-theta rows";
+      return;
+    }
     std::vector<arma::mat> corr;
     std::vector<arma::cube> third(ns), thirdR(ns);
     if (sweep) {
@@ -30833,16 +30844,24 @@ static bool foceiHessianInputValid(const double *theta, int n, double relStep, d
 extern "C" int nlmixr2FoceiOuterHessian(const double *theta, int n, double relStep, double *out) {
   if (!foceiOuterActive || !inds_focei) return -1;
   if (!foceiHessianInputValid(theta,n,relStep,out)) return -2;
+  foceiHessianWhy.clear();
   if (!foceiHessianSensitivitySupport(n) || !foceiHessianObjectiveSupport() ||
-      !foceiHessianObservationSupport()) return -4;
+      !foceiHessianObservationSupport()) {
+    foceiHessianWhy = "the fit is outside the analytic Hessian's scope (see the outer Hessian conditions)";
+    return -4;
+  }
   try {
     FoceiHessianCall d{arma::vec(theta,n),relStep};
     if (!R_ToplevelExec(foceiHessianPrepare,&d)) return -3;
-    if (d.status != 0) return d.status;
+    if (d.status != 0) {
+      if (foceiHessianWhy.empty()) foceiHessianWhy = "the inner problem of a subject was not solved at this point";
+      return d.status;
+    }
     FoceiHessianProbes probes;
     d.probes = &probes;
     if (!R_ToplevelExec(foceiHessianAssemble,&d)) return -3;
     if (d.status == 0) std::copy(d.hessian.begin(),d.hessian.end(),out);
+    else if (foceiHessianWhy.empty()) foceiHessianWhy = "a subject was refused (its solve or sensitivities at this point were not usable)";
     return d.status;
   } catch (...) { return -3; }
 }
@@ -30851,6 +30870,9 @@ extern "C" int nlmixr2FoceiOuterHessian(const double *theta, int n, double relSt
 NumericMatrix foceiOuterH(NumericVector theta, double relStep = 1e-3) {
   NumericMatrix h(theta.size(),theta.size());
   int status = nlmixr2FoceiOuterHessian(theta.begin(),theta.size(),relStep,h.begin());
-  if (status < 0) stop("analytical outer Hessian unavailable (status %d)",status);
+  if (status < 0) {
+    if (foceiHessianWhy.empty()) stop("analytical outer Hessian unavailable (status %d)",status);
+    stop("analytical outer Hessian unavailable (status %d): %s",status,foceiHessianWhy.c_str());
+  }
   return h;
 }
