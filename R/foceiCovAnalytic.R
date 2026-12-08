@@ -4264,8 +4264,28 @@
 #' @param tol `atol` then `rtol`; a single value is both
 #' @return the solve as a data frame, or `NULL`
 #' @noRd
+# rxSolve() of an augmented model installs that model's event-sensitivity shape, whose
+# dydt is wider than the fit's own, and leaves it installed.  Every solve of an augmented model
+# that goes through rxSolve (the standalone foceiCovAnalytic(), the live hook, the pool's
+# fallback for AGQ and the conditional Hessian) passes through .foceiAnalyticRxSolve(), so the
+# shape that was live on entry is put back here, once, and not at each caller.
+.foceiEsShapeSave <- function() {
+  tryCatch(get(".rxEventSensShapeSave", envir = asNamespace("rxode2"))(), error = function(e) NULL)
+}
+
+.foceiEsShapeRestore <- function(buf) {
+  .ok <- !is.null(buf) &&
+    isTRUE(tryCatch(get(".rxEventSensShapeRestore", envir = asNamespace("rxode2"))(buf), error = function(e) FALSE))
+  if (!.ok) {
+    tryCatch(rxode2::rxEventSensDeactivate(), error = function(e) NULL)
+  }
+  invisible(.ok)
+}
+
 .foceiAnalyticRxSolve <- function(aug, params, ev, tol) {
   .foceiAnalyticNote(NULL)
+  .esKeep <- .foceiEsShapeSave()
+  on.exit(.foceiEsShapeRestore(.esKeep), add = TRUE)
   # DDE: force pure dop853 (dense, no Jacobian).  Its 8th-order dense history reproduces the
   # delayed sensitivity solve exactly and needs no Jacobian, so it sidesteps the composite/ros4
   # on-the-fly Jacobian generation for this THETA/ETA-named augmented model.
