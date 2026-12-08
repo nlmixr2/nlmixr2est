@@ -19,7 +19,8 @@ nlmixr2ModelAverageSim(
 
 \item{events}{event table (an [rxode2::et()] or data frame) of the
 scenario; it must supply the models' covariates.  Dose by compartment
-name (see [nlmixr2ModelAverageModel()]).}
+name and name a multi-endpoint observation's endpoint in `CMT` (a
+`DVID` column is refused, see [nlmixr2ModelAverageModel()]).}
 
 \item{weights}{`"aic"` or `"bic"` (Akaike-style weights from the fits, see
 [nlmixr2ModelAverage()]), or a numeric vector with one weight per model.}
@@ -30,7 +31,9 @@ subject; otherwise one subject is simulated per ID in `events`.}
 \item{seed}{optional random seed, for a reproducible model selection and
 simulation.}
 
-\item{...}{passed to [rxode2::rxSolve()]}
+\item{...}{passed to [rxode2::rxSolve()], except the arguments this
+function sets (`params`, `omega`, `sigma`, `nSub`, `nStud`, `thetaMat`,
+`returnType`)}
 }
 \value{
 a data frame of the simulation with columns `model` (the selected
