@@ -141,7 +141,7 @@
   bioavailability, lag, rate and duration (without an eta in a bioavailability
   or lag), several endpoints, an eta in an initial condition and FOCE+ are
   covered.  A fit the route does not cover (another solver, steady-state or
-  replace/multiply records, `linCmt()`, `delay()`, AGQ, `ll()` endpoints, ...)
+  replace/multiply records, `linCmt()`, `delay()`, AGQ, ...)
   says why once and runs on the forward gradient, as does a fit in which
   rxode2 declines a subject at run time.  Nothing changes for a fit that does
   not set the option.  The warm start of the inner optimizer gets the true
