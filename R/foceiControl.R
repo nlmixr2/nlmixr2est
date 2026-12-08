@@ -91,6 +91,9 @@
   # (maxInnerIterations = 0): set by the refits that hold the ETAs
   # only to report them (.covInnerIterations(), R/cov.R)
   "covMaxInnerIterations",
+  # the agqCenter="start" grid a stieltjes fit saves for posthoc; a
+  # foceiControl() does not keep it
+  "agqStartGrid",
   # trust-region inner tolerance (trustFterm and trustMterm) of the
   # covariance step's inner problems; NULL derives each from the
   # fit's (the probe-tolerance rule, src/inner.cpp CovInnerTolGuard)
