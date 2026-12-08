@@ -275,7 +275,7 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
     2 * .Call(`_nlmixr2est_powerL`, ysave[.g], lambda[.g], as.integer(yj[.g]), as.double(low[.g]), as.double(hi[.g]))
   if (!is.null(.pen)) {
     ll2 <- ll2 -
-      .Call(`_nlmixr2est_likPenaltyPop`, .pen, .saemLikPenaltyOmega(Omega, saem.cfg$penEtaOrd), as.integer(N))
+      .Call(`_nlmixr2est_likPenaltyPop`, .pen, .saemLikPenaltyOmega(Omega, saem.cfg$penEtaOrd, saem.cfg), as.integer(N))
   }
   # observations divided by a known residual weight (.saemResidWeightData())
   if (!is.null(saem.cfg$residLogW)) {
@@ -324,9 +324,35 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
 #' saem omega (phi1 order) in ini() eta order for the likelihood penalty
 #' @param omega phi1-order omega (`fit$Gamma2_phi1`)
 #' @param ord phi1 slot (0-based) of each ini() eta, -1 for none
+#' @param cfg saem configuration; its `penOmOrd`/`penOmOff`/`penOmKind` (an
+#'   IOV rewrite, see `.saemLikPenaltyOmegaMap()`) take precedence over `ord`
 #' @return the reordered omega
 #' @noRd
-.saemLikPenaltyOmega <- function(omega, ord) {
+.saemLikPenaltyOmega <- function(omega, ord, cfg = NULL) {
+  .kind <- cfg$penOmKind
+  if (!is.null(.kind)) {
+    .ord <- cfg$penOmOrd
+    .off <- cfg$penOmOff
+    .n <- length(.ord)
+    .ok <- .ord >= 0L & .ord < ncol(omega)
+    .ret <- matrix(0, .n, .n)
+    for (.k in which(.ok)) {
+      for (.l in which(.ok)) {
+        if (.k == .l) {
+          .a <- .ord[.k] + 1L
+          .b <- .off[.k] + 1L
+          if (.kind[.k] == 0L) {
+            .ret[.k, .k] <- omega[.a, .a]
+          } else if (.b >= 1L && .b <= ncol(omega)) {
+            .ret[.k, .k] <- if (.kind[.k] == 1L) omega[.a, .b] else omega[.a, .a] - omega[.a, .b]
+          }
+        } else if (.kind[.k] != 2L && .kind[.l] != 2L) {
+          .ret[.k, .l] <- omega[.ord[.k] + 1L, .ord[.l] + 1L]
+        }
+      }
+    }
+    return(.ret)
+  }
   if (is.null(ord)) {
     return(omega)
   }
