@@ -701,11 +701,12 @@
   endpoints, an eta in an initial condition, a fixed `mtime()` (constants or
   subject-constant covariates), FOCE+ and a transformed DV (`lnorm()`, or
   `boxCox()`/`yeoJohnson()` with a fixed or an estimated lambda, #1667) are
-  covered.  A fit the
+  covered, and so is AGQ (`nAGQ > 1`, Gaussian endpoints; the node trajectories
+  each get one backward sweep).  A fit the
   route does not cover (another solver, `SS = 2`, a lag time with steady-state
   or additional (`ADDL`) doses, a modeled rate or duration with steady-state
   doses, replace/multiply records, `linCmt()`, `delay()`, an `mtime()` or time
-  switch that moves with a parameter (#1877), AGQ, `ll()`
+  switch that moves with a parameter (#1877), `ll()`
   endpoints, an estimated lambda with `LIMIT` (M2/M4) data, ...) says why once and runs on the forward gradient; an rxode2 that
   reports the dose cases fixed (`rxode2:::.rxAdjointDoseFixes()`) covers `SS = 2`, a
   lag time with steady-state or `ADDL` doses and a modeled rate or duration with
@@ -743,6 +744,17 @@
   endpoints, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
   and say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
   objective.
+
+- `agqControl(adjointGrad = TRUE)` (or `foceiControl(nAGQ = k, adjointGrad = TRUE)`) forms the
+  gradient of the adaptive-quadrature objective (`nAGQ > 1`, Gaussian endpoints without
+  censoring, liblsoda) from rxode2's discrete adjoint.  Every quadrature node trajectory gets one
+  backward sweep, the dependence of the node placement (the Cholesky factor of the
+  determinant Hessian) on the parameters is one more seed set at the mode, and the mode enters
+  through the same adjoint vector as in FOCEi.  The gradient equals the forward AGQ gradient up to
+  the solver tolerance.  It is slower than the forward gradient on small models (the node
+  solves carry the random-effect sensitivities too); the route is opt-in and the forward
+  gradient stays the default.  Laplace (`nAGQ = 1`), `ll()` endpoints and censored data say why
+  once and keep the forward gradient.
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
   `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit, or of an AGQ fit (`nAGQ > 1` with interaction: one seeded sweep per quadrature node
