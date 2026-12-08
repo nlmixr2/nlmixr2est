@@ -1,0 +1,172 @@
+nmTest({
+  # foceiControl(adjointGrad = TRUE): the FOCEI / FOCE gradient from rxode2's discrete adjoint (the exact
+  # reversal of liblsoda's recorded steps).  ka has no random effect, so tka is swept by the backward
+  # quadrature; the other thetas are mu-referenced and follow from the adjoint vector alone.
+  .skipAdj <- function() {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
+    skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
+  }
+
+  .adjMod <- function() {
+    ini({
+      tka <- log(1.5)
+      tcl <- log(2.7)
+      tv <- log(31.5)
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+      prop.sd <- 0.1
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd) + prop(prop.sd)
+    })
+  }
+  .d <- nlmixr2data::theo_sd
+  .ctl <- function(adj, iter = 0L, interaction = TRUE, cores = 1L, method = "liblsoda", ...) {
+    foceiControl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = TRUE,
+      adjointGrad = adj,
+      interaction = interaction,
+      outerOpt = "nlminb",
+      sigdig = 8,
+      maxOuterIterations = iter,
+      maxInnerIterations = 300L,
+      rxControl = rxode2::rxControl(method = method, atol = 1e-10, rtol = 1e-10, cores = cores),
+      ...
+    )
+  }
+  .fit <- function(...) suppressMessages(suppressWarnings(nlmixr2(.adjMod, .d, "focei", .ctl(...))))
+  # the messages of a fit
+  .fitMsg <- function(mod, ctl) {
+    .msg <- character(0)
+    .f <- withCallingHandlers(
+      suppressWarnings(nlmixr2(mod, .d, "focei", ctl)),
+      message = function(m) {
+        .msg <<- c(.msg, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    list(fit = .f, msg = .msg)
+  }
+
+  test_that("adjointGrad implies fast = TRUE, etaPolish = \"none\" and the nlminb optimizer; it is off by default", {
+    skip_on_cran()
+    .c <- foceiControl(adjointGrad = TRUE)
+    expect_true(.c$adjointGrad)
+    expect_true(.c$fast)
+    expect_equal(.c$etaPolish, "none")
+    expect_equal(.c$outerOptTxt, "nlminb")
+    expect_false(foceiControl()$adjointGrad)
+    expect_equal(foceiControl()$etaPolish, "newton")
+  })
+
+  test_that("the adjoint gradient is the forward gradient, FOCEI and FOCE", {
+    .skipAdj()
+    for (.int in c(TRUE, FALSE)) {
+      .g0 <- .foceiGradDirect(.fit(FALSE, interaction = .int, etaPolish = "none"))
+      .g1 <- .foceiGradDirect(.fit(TRUE, interaction = .int))
+      expect_false(is.null(.g1))
+      expect_equal(.g1, .g0, tolerance = 1e-6)
+    }
+  })
+
+  test_that("the gradient is the same on 1 and 4 threads", {
+    .skipAdj()
+    expect_identical(.foceiGradDirect(.fit(TRUE, cores = 1L)), .foceiGradDirect(.fit(TRUE, cores = 4L)))
+  })
+
+  test_that("a fit takes the adjoint route and integrates n_x (q + 1) states", {
+    .skipAdj()
+    .f1 <- .fit(TRUE, iter = 3L)
+    .f0 <- .fit(FALSE, iter = 3L)
+    expect_gt(.f1$env$nAdjSeeded, 0L)
+    expect_equal(.f0$env$nAdjSeeded, 0L)
+    expect_equal(.f1$objf, .f0$objf, tolerance = 1e-5)
+    # n_x = 2 states, q = 2 random effects: the first-order system (x, dx/deta)
+    .am1 <- rxUiGet.foceiOuter(list(.f1$ui))
+    .am0 <- rxUiGet.foceiOuter(list(.f0$ui))
+    expect_false(is.null(.am1$adj))
+    expect_length(rxode2::rxModelVars(.am1$augMod)$state, 2L * (2L + 1L))
+    expect_gt(length(rxode2::rxModelVars(.am0$augMod)$state), 2L * (2L + 1L))
+  })
+
+  test_that("a fit the route does not cover says why once and runs on the forward analytic gradient", {
+    .skipAdj()
+    # an eta in a lag is not covered (decided from the model text)
+    .lag <- function() {
+      ini({
+        tka <- log(1.5)
+        tcl <- log(2.7)
+        tv <- log(31.5)
+        tlag <- log(0.2)
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        eta.lag ~ 0.05
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        alag(depot) <- exp(tlag + eta.lag)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L))
+    expect_equal(sum(grepl("adjointGrad: .* not covered; using the forward analytic gradient", .r$msg)), 1L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
+    # another solver, an explicit etaPolish (decided from the control)
+    .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L, etaPolish = "newton"))
+    expect_equal(sum(grepl("adjointGrad: etaPolish is not covered", .r$msg)), 1L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L, method = "dop853"))
+    expect_equal(sum(grepl("adjointGrad: the 'dop853' solver is not covered", .r$msg)), 1L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+  })
+
+  test_that("an rxode2 without the discrete adjoint: said once, forward gradient", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    local_mocked_bindings(.foceiAdjointRxOk = function() FALSE)
+    .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L))
+    expect_equal(sum(grepl("adjointGrad: the installed rxode2 does not provide the discrete adjoint", .r$msg)), 1L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
+  })
+
+  test_that("a subject rxode2 refuses at run time: the fit reruns on the forward gradient, said once", {
+    .skipAdj()
+    # the C++ gradient stops with this error when rxode2 declines a subject of the adjoint solve
+    .real <- .foceiFitInternal
+    .n <- 0L
+    local_mocked_bindings(.foceiFitInternal = function(...) {
+      .n <<- .n + 1L
+      if (.n == 1L) {
+        return(try(
+          stop("adjointGrad: rxode2 declined 2 subject(s) at run time (site #33)", call. = FALSE),
+          silent = TRUE
+        ))
+      }
+      .real(...)
+    })
+    .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L))
+    expect_equal(sum(grepl("adjointGrad: rxode2 declined 2 subject\\(s\\) at run time.*forward analytic", .r$msg)), 1L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
+  })
+})
