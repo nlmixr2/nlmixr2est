@@ -6651,6 +6651,53 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   .ret0
 }
+#' Whether a saved agqCenter="start" grid has the layout the solver reads
+#' @param grid the saved grid
+#' @param neta number of etas
+#' @param nsub number of subjects
+#' @return `TRUE` or `FALSE`
+#' @noRd
+.agqStartGridShape <- function(grid, neta, nsub) {
+  .dimIs <- function(x, d) is.numeric(x) && identical(as.integer(dim(x)), as.integer(d))
+  .dimIs(grid$center, c(neta, nsub)) &&
+    .dimIs(grid$scale, c(neta, neta, nsub)) &&
+    is.numeric(grid$logDet) &&
+    length(grid$logDet) == nsub
+}
+
+#' The saved agqCenter="start" grid a fit reuses, if it matches the data
+#'
+#' @param grid `agqStartGrid` of the control: `center`, `scale`, `logDet`
+#'   and the subject `id`s and `eta` names it was placed for
+#' @param qcenter the fit's grid placement (1 is "start")
+#' @param idLvl subject ids of the fit's data
+#' @param eta eta names of the model, in order
+#' @return the grid in the data's subject order, or `NULL` to place a new one
+#' @noRd
+.agqStartGridFor <- function(grid, qcenter, idLvl, eta) {
+  if (is.null(grid) || qcenter != 1L) {
+    return(NULL)
+  }
+  .id <- as.character(grid$id)
+  .idLvl <- as.character(idLvl)
+  if (
+    length(.id) != length(.idLvl) ||
+      anyDuplicated(.id) ||
+      !setequal(.id, .idLvl) ||
+      !identical(as.character(grid$eta), as.character(eta)) ||
+      !.agqStartGridShape(grid, length(eta), length(.idLvl))
+  ) {
+    warning("saved quadrature grid does not match the data; placed anew", call. = FALSE)
+    return(NULL)
+  }
+  .o <- match(.idLvl, .id)
+  grid$center <- grid$center[, .o, drop = FALSE]
+  grid$scale <- grid$scale[,, .o, drop = FALSE]
+  grid$logDet <- grid$logDet[.o]
+  grid$id <- grid$id[.o]
+  grid
+}
+
 #'  Assign the control to the ui
 #'
 #' @param env Estimation/output environment
@@ -6674,8 +6721,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # est="laplace": evaluate Gaussian endpoints by their log-density (as
   # `+ dnorm()` does) for the exact Laplace Hessian, like rxUiGet.nlmModel0
   if (
-    type %in%
-      c("laplaceControl", "mlaplaceControl", "ilaplaceControl") &&
+    (type %in% .laplaceControlClasses || isTRUE(.control$laplace)) &&
       .control$innerHessian != "conditional" &&
       .control$detHessian != "conditional"
   ) {
@@ -7181,6 +7227,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .env$qx <- .ag$x
     .env$qw <- .ag$w
     .env$qcenter <- match(.control$agqCenter, c("mode", "start", "prior"), 1L) - 1L
+    .env$qstart <- .agqStartGridFor(.control$agqStartGrid, .env$qcenter, .env$idLvl, ui$eta)
     # the cached first node is the current mode, which only a "mode" grid holds
     .env$qfirst <- .ag$first && .env$qcenter == 0L
     .env$nAGQ <- .control$nAGQ
@@ -7193,6 +7240,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .env$qw <- double(0)
     .env$qfirst <- FALSE
     .env$qcenter <- 0L
+    .env$qstart <- NULL
     .env$nAGQ <- 0L
     .env$aqLow <- -Inf
     .env$aqHi <- Inf
