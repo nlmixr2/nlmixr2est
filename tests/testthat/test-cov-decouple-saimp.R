@@ -96,6 +96,17 @@ nmTest({
     ))
     expect_equal(.f$covMethod, "imp")
     expect_true(.isPdFinite(.f$cov))
+    expect_identical(.f$env$covOptions$imp, unclass(impCovControl()))
+    .ic <- impCovControl(isample = 600L, impSeed = 7L)
+    .f2 <- suppressWarnings(nlmixr2(
+      .lc,
+      .d,
+      est = "saem",
+      control = saemControl(print = 0L, nBurn = 100, nEm = 100, covMethod = "imp", covImpControl = .ic)
+    ))
+    expect_equal(.f2$covMethod, "imp")
+    expect_identical(.f2$env$covOptions$imp, unclass(.ic))
+    expect_false(isTRUE(all.equal(.f2$cov, .f$cov)))
   })
 
   test_that("the sa and imp recomputes run at the fit's estimates without moving them", {

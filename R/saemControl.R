@@ -196,6 +196,10 @@
 #'     \code{"linFim"} to \code{"Ha"}.  A list you give replaces the default: a
 #'     method it does not name has no fallback.
 #'
+#' @param covImpControl \code{impCovControl()} options for the \code{"imp"}
+#'     covariance computed after the fit with \code{covMethod = "imp"};
+#'     \code{NULL} (default) uses \code{impCovControl()} defaults.
+#'
 #' @param covFull Boolean (default \code{TRUE}) indicating the covariance
 #'   should include every estimated population parameter -- the structural and
 #'   residual thetas plus the \code{Omega} variance/covariance elements -- named
@@ -576,6 +580,7 @@ saemControl <- function(
   covMethod = c("sa", "analytic", "linFim", "fim", "r,s", "r", "s", "imp", ""),
   covMethodDeferred = NA_character_,
   covFallback = list(sa = c("linFim", "Ha"), fim = c("linFim", "Ha"), analytic = c("linFim", "Ha"), linFim = "Ha"),
+  covImpControl = NULL,
   covFull = TRUE,
   covNewtonWarn = 1,
   nSaCov = 500L,
@@ -856,6 +861,7 @@ saemControl <- function(
     methods = c("sa", "fim", "analytic", "linFim", "r,s", "r", "s"),
     targets = c("sa", "fim", "linFim", "Ha")
   )
+  covImpControl <- .covImpControlCheck(covImpControl)
   checkmate::assertLogical(covFull, len = 1, any.missing = FALSE)
 
   # censOption: FOCEI-family censored (M2/M3/M4) 2nd-derivative treatment -- "gauss" (historic
@@ -924,6 +930,7 @@ saemControl <- function(
     covMethod = .covMethod,
     covMethodDeferred = covMethodDeferred,
     covFallback = covFallback,
+    covImpControl = covImpControl,
     covFull = covFull,
     covNewtonWarn = .covNewtonWarnArg(covNewtonWarn),
     nSaCov = as.integer(nSaCov),

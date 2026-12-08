@@ -831,7 +831,8 @@
 
 - An `"imp"` covariance computed after the fit (`foceiControl(covMethod =
   "imp")`, or `"imp"` listed in `covFallback`) can now be tuned with
-  `foceiControl(covImpControl = impCovControl(...))`; it always used the
+  `foceiControl(covImpControl = impCovControl(...))`, and `saemControl(covMethod
+  = "imp")` with `saemControl(covImpControl=)`; it always used the
   `impCovControl()` defaults (#1708).
 
 - `est = "saem"` with `covMethod = "sa"` now reports its covariance phase under

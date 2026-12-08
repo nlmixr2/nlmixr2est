@@ -415,6 +415,16 @@ test_that("covImpControl is validated and round-trips through rxUiDeparse()", {
   expect_false(grepl("covImpControl", deparse1(rxode2::rxUiDeparse(foceiControl(), "ctl")), fixed = TRUE))
 })
 
+test_that("saemControl(covImpControl=) is validated and round-trips through rxUiDeparse()", {
+  expect_null(saemControl()$covImpControl)
+  .ctl <- saemControl(covMethod = "imp", covImpControl = impCovControl(isample = 500L))
+  expect_identical(.ctl$covImpControl, impCovControl(isample = 500L))
+  expect_error(saemControl(covImpControl = "a"), "impCovControl")
+  .d <- rxode2::rxUiDeparse(.ctl, "ctl")
+  expect_match(deparse1(.d), "covImpControl = impCovControl(isample = 500L)", fixed = TRUE)
+  expect_identical(eval(.d[[3]])$covImpControl, .ctl$covImpControl)
+})
+
 test_that("a theta-only \"r,s\" fit keeps its \"r\" and \"s\" covariances to switch to", {
   skip_on_cran()
   .m <- function() {
