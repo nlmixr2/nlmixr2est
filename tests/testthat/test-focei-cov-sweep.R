@@ -77,13 +77,31 @@ nmTest({
     expect_false(isTRUE(.a$env$covRSweep))
   })
 
+  test_that("FOCE (both variants) takes R from the same sweep as its trust Hessian", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.covSweepOk())
+    for (.foce in c("nonmem", "foce+")) {
+      .sw <- .covSweepFit(TRUE, covMethod = "r,s", interaction = FALSE, foce = .foce)
+      .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, interaction = FALSE, foce = .foce)
+      expect_true(isTRUE(.sw$env$covRSweep), info = .foce)
+      expect_identical(.sw$env$covRSource, "sweep", info = .foce)
+      expect_lt(max(abs(.sw$env$.fdFullR - .gr$env$.fdFullR)) / max(abs(.gr$env$.fdFullR)), 1e-5, label = .foce)
+      expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-4, info = .foce)
+    }
+  })
+
   test_that("a fit the sweep does not cover keeps its covariance and says so once", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.covSweepOk())
-    # FOCE is not covered by the sweep
+    # the sweep records liblsoda's steps: another solver is not covered
     expect_message(
-      .f <- .covSweepFit(TRUE, covMethod = "r,s", interaction = FALSE),
+      .f <- .covSweepFit(
+        TRUE,
+        covMethod = "r,s",
+        rxControl = rxode2::rxControl(method = "dop853")
+      ),
       "covariance R from the sweep: not used"
     )
     expect_false(isTRUE(.f$env$covRSweep))
