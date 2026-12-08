@@ -93,4 +93,46 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const std::vect
   return true;
 }
 
+// Add the free off-diagonals (isFree(i, j), i > j) to the penalized entries
+// fr/fc, starting G0 there at the closed-form update Sm.
+template <class F>
+static void penOmegaAddFreeOff(arma::mat &G0, const arma::mat &Sm, F isFree,
+                               std::vector<arma::uword> &fr, std::vector<arma::uword> &fc) {
+  for (arma::uword j = 0; j < G0.n_rows; ++j)
+    for (arma::uword i = j + 1; i < G0.n_rows; ++i) {
+      if (!isFree(i, j)) continue;
+      G0(i, j) = G0(j, i) = Sm(i, j);
+      fr.push_back(i); fc.push_back(j);
+    }
+}
+
+// Copy the penalized off-diagonals of G into off; true when there were any.
+static bool penOmegaPutOff(const arma::mat &G, const std::vector<arma::uword> &fr,
+                           const std::vector<arma::uword> &fc, arma::mat &off) {
+  bool any = false;
+  for (size_t a = 0; a < fr.size(); ++a) {
+    if (fr[a] == fc[a]) continue;
+    off(fr[a], fc[a]) = off(fc[a], fr[a]) = G(fr[a], fc[a]);
+    any = true;
+  }
+  return any;
+}
+
+// Make G0 a usable start for penOmegaMstepCore(): halve its free off-diagonal
+// entries (fr[a] != fc[a]) toward zero, then zero them.  False when G0 stays
+// non positive definite (its held entries alone are infeasible).
+static bool penOmegaPdStart(arma::mat &G0, const std::vector<arma::uword> &fr,
+                            const std::vector<arma::uword> &fc) {
+  arma::mat L;
+  for (int t = 0; t <= 9; ++t) {
+    if (G0.is_finite() && arma::chol(L, G0)) return true;
+    for (size_t a = 0; a < fr.size(); ++a) {
+      if (fr[a] == fc[a]) continue;
+      double v = t == 8 ? 0.0 : 0.5 * G0(fr[a], fc[a]);
+      G0(fr[a], fc[a]) = v; G0(fc[a], fr[a]) = v;
+    }
+  }
+  return false;
+}
+
 #endif
