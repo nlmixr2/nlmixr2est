@@ -27,9 +27,18 @@ nmTest({
   .fit <- function(subjConst, est = "focei", d = nlmixr2data::theo_sd) {
     withr::with_options(list(rxode2.subjConst = subjConst), {
       .ui <- suppressMessages(rxode2::rxode2(.mod))
-      suppressMessages(nlmixr2(.ui, d, est = est,
-                               control = list(print = 0L, calcTables = FALSE, covMethod = "",
-                                              maxInnerIterations = 50L, maxOuterIterations = 3L)))
+      suppressMessages(nlmixr2(
+        .ui,
+        d,
+        est = est,
+        control = list(
+          print = 0L,
+          calcTables = FALSE,
+          covMethod = "",
+          maxInnerIterations = 50L,
+          maxOuterIterations = 3L
+        )
+      ))
     })
   }
   for (.est in c("focei", "foce")) {
