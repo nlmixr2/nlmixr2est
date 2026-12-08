@@ -75,10 +75,10 @@ nmTest({
     })
   }
 
-  .dcFit <- function(model, est, ...) {
+  .dcFit <- function(model, est, ..., data = nlmixr2data::theo_sd) {
     suppressMessages(suppressWarnings(nlmixr2(
       model,
-      nlmixr2data::theo_sd,
+      data,
       est,
       foceiControl(covMethod = "analytic", print = 0L, maxOuterIterations = 0L, calcTables = FALSE, ...),
       table = tableControl(cwres = FALSE, npde = FALSE)
@@ -96,12 +96,13 @@ nmTest({
     addPropFoce = list(model = .dcModAddProp, est = "foce", leaves = .dcLeaves),
     generalFocei = list(model = .dcModC1, est = "focei", leaves = .dcLeaves),
     generalFoce = list(model = .dcModC1, est = "foce", leaves = .dcLeaves),
-    # AGQ shares the add/prop assembly; only the node solve and assembly are its own
-    agq = list(
-      model = .dcModAdd,
-      est = "focei",
-      agq = 3L,
-      leaves = list(".foceiAnalyticSolveFA", ".foceiAnalyticSubjectR", ".foceiAnalyticRxSolve")
+    # AGQ and IOV take the per-subject R assembly, FOCE IOV its FOCE form
+    agq = list(model = .dcModAdd, est = "focei", agq = 3L, leaves = .dcLeaves),
+    iovFoce = list(
+      model = .covIovModel,
+      est = "foce",
+      data = .covIovData(),
+      leaves = list(".foceiAnalyticSubjectRfoce")
     )
   )
 
@@ -111,7 +112,7 @@ nmTest({
     for (.p in names(.dcPaths)) {
       .path <- .dcPaths[[.p]]
       .model <- .path$model
-      .args <- if (is.null(.path$agq)) list() else list(nAGQ = .path$agq)
+      .args <- c(if (!is.null(.path$agq)) list(nAGQ = .path$agq), if (!is.null(.path$data)) list(data = .path$data))
       # the path must give the analytic covariance before any helper fails
       .base <- do.call(.dcFit, c(list(.model, .path$est), .args))
       expect_false(exists(".analyticReason", envir = .base$env, inherits = FALSE), label = .p)
