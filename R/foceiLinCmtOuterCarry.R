@@ -42,10 +42,11 @@
   if (any(grepl("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = s, all.names = TRUE)))) {
     return("a modeled dose with a time-varying linCmt() parameter")
   }
-  .E <- 16L # rxode2lincmt's RX_LINCMT_ETA_MAX
-  if (length(dirs) > .E) {
-    return("more than 16 directions for the linCmt() carry")
+  .dirMax <- .foceiEcDirMax()
+  if (length(dirs) > .dirMax) {
+    return(paste0("more than ", .dirMax, " directions for the linCmt() carry"))
   }
+  .E <- .foceiEcStride(length(dirs))
   .g <- .foceiEcGradLines(.a, .txt, dirs, .E, order)
   if (length(.g) == 0L) {
     return(NULL)
