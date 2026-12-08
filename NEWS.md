@@ -3,8 +3,8 @@
 ## Changed defaults
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now
-  defaults to `getOption("nlmixr2est.etaPolish", "newton")`, so a `fast = TRUE`
-  FOCEi, FOCE, AGQ or Laplace fit takes the objective and the analytic gradient
+  defaults to `getOption("nlmixr2est.etaPolish", "newton")`, so a FOCEi, FOCE,
+  AGQ or Laplace fit that uses the analytic outer gradient (`fast = TRUE`) takes the objective and the analytic gradient
   at the eta mode (to `foceEbeTol` or the ODE noise floor) rather than where
   the inner optimizer stopped (FOCE+ refines its own mode and is unchanged).
   On the forward-sensitivity route this costs about
