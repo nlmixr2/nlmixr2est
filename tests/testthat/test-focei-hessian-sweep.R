@@ -533,4 +533,118 @@ nmTest({
     expect_silent(.cur$hessian(c(0.1, 0.2), c(0.2, 0.4)))
     expect_equal(.n, 1L)
   })
+
+  .sweepModel <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      wcl <- 0.3
+      add.sd <- 0.7
+      prop.sd <- 0.1
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl + wcl * log(WT / 70))
+      v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd) + prop(prop.sd)
+    })
+  }
+  # est, the control function and its arguments; returns the Hessian at the start, the messages and which grids were built
+  .sweepProbe <- function(sweep, est, ctl, tol = 1e-11, sigdig = 8L, cores = 1L, ...) {
+    .h <- NULL
+    .m <- character(0)
+    .grid <- logical(0)
+    .orig <- .foceiAnalyticAugModelDirs
+    testthat::local_mocked_bindings(.foceiAnalyticAugModelDirs = function(ui, dirs, ..., minimal = FALSE) {
+      .grid <<- c(.grid, minimal)
+      .orig(ui, dirs, ..., minimal = minimal)
+    })
+    .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      if (is.null(.h)) {
+        fn(par)
+        gr(par)
+        .h <<- control$hessian(par)
+      }
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    withr::with_options(list(nlmixr2est.outerHessianSweep = sweep), {
+      withCallingHandlers(
+        suppressWarnings(nlmixr2(
+          .sweepModel,
+          nlmixr2data::theo_sd,
+          est,
+          ctl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = sigdig,
+            fast = TRUE,
+            outerOpt = .probe,
+            rxControl = rxode2::rxControl(
+              method = "liblsoda",
+              cores = cores,
+              atol = tol,
+              rtol = tol,
+              atolSens = tol,
+              rtolSens = tol
+            ),
+            ...
+          )
+        )),
+        message = function(m) {
+          .m <<- c(.m, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+    })
+    list(h = .h, msg = .m, grid = .grid)
+  }
+
+  test_that("innerHessian = 'conditional' with the FOCEI determinant: the sweep Hessian equals main's", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    .on <- .sweepProbe(TRUE, "focei", foceiControl, innerHessian = "conditional", innerOpt = "trust")
+    .off <- .sweepProbe(FALSE, "focei", foceiControl, innerHessian = "conditional", innerOpt = "trust")
+    expect_false(any(grepl("outer Hessian sweep", .on$msg, fixed = TRUE)))
+    expect_true(any(.on$grid))
+    expect_false(any(.off$grid))
+    expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-7)
+  })
+
+  test_that("what stays uncovered says why once: the conditional determinant Hessian", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    .m <- character(0)
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      withCallingHandlers(
+        suppressWarnings(nlmixr2(
+          .sweepModel,
+          nlmixr2data::theo_sd,
+          "focei",
+          foceiControl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 3L,
+            fast = TRUE,
+            outerOpt = "trust",
+            maxOuterIterations = 2L,
+            detHessian = "conditional"
+          )
+        )),
+        message = function(m) {
+          .m <<- c(.m, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+    })
+    expect_equal(
+      sum(grepl("outer Hessian sweep: the conditional determinant Hessian is not covered", .m, fixed = TRUE)),
+      1L
+    )
+  })
 })

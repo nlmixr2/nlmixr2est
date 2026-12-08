@@ -77,11 +77,8 @@
     "the installed rxode2 does not provide the sweep (pair quadratures)"
   } else if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) {
     "AGQ is not covered"
-  } else if (
-    identical(rxode2::rxGetControl(ui, "innerHessian", "focei"), "conditional") ||
-      identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")
-  ) {
-    "the conditional inner/det Hessian is not covered"
+  } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
+    "the conditional determinant Hessian is not covered"
   } else {
     .foceiHessianSweepWhy(ui)
   }
