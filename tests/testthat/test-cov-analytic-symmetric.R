@@ -95,6 +95,7 @@ nmTest({
 
   test_that("a modeled dur() stays on the full grid and gives the same covariance", {
     skip_on_cran()
+    skip_if_not(.symOk, "rxode2 without .rxSens(symmetric =)")
     .d <- .data(rate = -2)
     .m <- .mod("dur(center) <- exp(0.5 + eta.v)")
     .a <- .covFit(.m, .d)
