@@ -1,10 +1,13 @@
 nmTest({
   test_that("the eta-carry stride is the direction count rounded up to a power of two", {
-    local_mocked_bindings(.foceiEcStrideCapable = function() TRUE)
+    local_mocked_bindings(.foceiEcStrideCapable = function() TRUE, .foceiEcDirMax = function() 1024L)
     expect_equal(
-      vapply(c(1L, 2L, 3L, 5L, 9L, 16L), .foceiEcStride, integer(1)),
-      c(2L, 2L, 4L, 8L, 16L, 16L)
+      vapply(c(1L, 2L, 3L, 5L, 9L, 16L, 17L, 40L, 1024L), .foceiEcStride, integer(1)),
+      c(2L, 2L, 4L, 8L, 16L, 16L, 32L, 64L, 1024L)
     )
+    # a cap that is not a power of two still holds every direction
+    local_mocked_bindings(.foceiEcDirMax = function() 40L)
+    expect_equal(.foceiEcStride(40L), 40L)
   })
   test_that("the carry lines set the stride before the first direction input", {
     local_mocked_bindings(.foceiEcStrideCapable = function() TRUE)
@@ -32,6 +35,7 @@ nmTest({
   test_that("a kernel without the stride sentinel keeps stride 16 and no -39 line", {
     local_mocked_bindings(.foceiEcStrideCapable = function() FALSE)
     expect_equal(.foceiEcStride(3L), 16L)
+    expect_equal(.foceiEcDirMax(), 16L)
     .l <- .foceiEcCarryLines("rx_ecG1_1_~linCmtB(x)", rep("1", 15), 2L, 16L)
     expect_equal(.l[1], "rx_ecG1_1_~linCmtB(x)")
     expect_false(any(grepl(",-39,", .l, fixed = TRUE)))

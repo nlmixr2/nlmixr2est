@@ -5,7 +5,9 @@
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
   direction stride to the number of directions, rounded up to a power of two,
   instead of the default 16, which zeroed several thousand doubles per record
-  for the two or three directions a model usually has.
+  for the two or three directions a model usually has.  With an rxode2lincmt
+  that sets the stride, the carry also takes more than 16 directions (up to
+  its `.linCmtEtaDirMax()`); an older one keeps stride 16 and the 16 cap.
 ## Bug fixes
 
 - A `linCmt()` parameter with an eta and a covariate that is constant within

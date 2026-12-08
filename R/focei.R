@@ -3099,8 +3099,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     return(NULL)
   }
   .neta <- .s$..maxEta
-  # 16 is rxode2lincmt's RX_LINCMT_ETA_MAX
-  if (.neta < 1L || .neta > 16L) {
+  if (.neta < 1L || .neta > .foceiEcDirMax()) {
     return(NULL)
   }
   .E <- .foceiEcStride(.neta)
@@ -3126,15 +3125,33 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' directions a model usually has.  Power of two so the inner and the outer
 #' model of one fit (their direction counts differ) usually share it and do
 #' not make the kernel drop its carry between solves.
-#' @param n number of directions (at most 16)
-#' @return integer stride, `n` rounded up to a power of two (at least 2); 16
-#'   when the kernel has no stride sentinel
+#' @param n number of directions (at most [.foceiEcDirMax()])
+#' @return integer stride, `n` rounded up to a power of two (at least 2, at
+#'   most [.foceiEcDirMax()]); 16 when the kernel has no stride sentinel
 #' @noRd
 .foceiEcStride <- function(n) {
   if (!.foceiEcStrideCapable()) {
     return(16L)
   }
-  as.integer(2^ceiling(log2(max(2L, n))))
+  as.integer(min(2^ceiling(log2(max(2L, n))), .foceiEcDirMax()))
+}
+
+#' Most directions the eta-space carry takes
+#'
+#' rxode2lincmt's `.linCmtEtaDirMax()` (the largest stride `which1 = -39`
+#' accepts); 16, the fixed stride, for a kernel without the sentinel.  Runs
+#' inside the model digest, so it never errors.
+#' @return integer
+#' @noRd
+.foceiEcDirMax <- function() {
+  if (!.foceiEcStrideCapable()) {
+    return(16L)
+  }
+  .m <- tryCatch(
+    as.integer(get(".linCmtEtaDirMax", envir = asNamespace("rxode2lincmt"))()),
+    error = function(e) NA_integer_
+  )
+  if (length(.m) != 1L || is.na(.m) || .m < 16L) 16L else .m
 }
 
 #' Does the loaded rxode2lincmt take the stride sentinel (`which1 = -39`)?
@@ -4657,8 +4674,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## linCmt() sensitivity-carry substitution (3b.3) changes the inner model
   ## text; it depends on the control, on whether the loaded rxode2 has the
   ## carry sentinels and on how many carry columns it has (the pairs past
-  ## them keep the standard gradient), so all three key the cache, as does
-  ## whether rxode2lincmt takes the eta-carry stride sentinel.
+  ## them keep the standard gradient), so all three key the cache, as do
+  ## whether rxode2lincmt takes the eta-carry stride sentinel and how many
+  ## directions that carry takes.
   ## covsInterpolation gates the substitution ("linear" skips it), so it must
   ## key the cache too, else a locf build would be reused for a linear fit
   .linCmtCarry <- paste0(
@@ -4669,6 +4687,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .rxFoceiLinCmtCarryMaxPairs(),
     ",",
     .foceiEcStrideCapable(),
+    ",",
+    .foceiEcDirMax(),
     ",",
     paste(rxode2::rxGetControl(.ui, "rxControl", NULL)$covsInterpolation, collapse = ",")
   )
