@@ -30263,6 +30263,10 @@ static int hsCb0(int cSub, int pass, int nPrev, const double *pair, int nobs, do
       foceiHessianSweepSeedsFoce(E.a, E.A, obs.cens, obs.lim, E.f, obs.y, (*X.pop)[(size_t)cSub].R,
                                  op_focei.omegaInv, ne, (*X.gam)[(size_t)cSub], (*X.del)[(size_t)cSub], al);
       be.zeros(nobs, ne);
+    } else if (G.interaction == 0) {
+      foceiHessianSweepSeedsFocePlus(E.a, E.A, E.aR, obs.cens, obs.lim, E.f, obs.y, E.R, op_focei.omegaInv, ne,
+                                     (*X.gam)[(size_t)cSub], (*X.del)[(size_t)cSub], al);
+      be.zeros(nobs, ne);
     } else {
       foceiHessianSweepSeeds(E.a, E.A, E.aR, E.AR, obs.cens, obs.lim, E.f, obs.y, E.R, op_focei.omegaInv, ne,
                              G.nd + G.nsg, (*X.gam)[(size_t)cSub], (*X.del)[(size_t)cSub], al, be);
@@ -30304,7 +30308,7 @@ static int hsCb(int cSub, int pass, int nPrev, const double *, const double *pai
   return rc;
 }
 static bool foceiHessianSweepOn(const FoceiGradPooledSetup &g) {
-  return g.hsFn != nullptr && (g.interaction != 0 || g.foceType == 0) && g.nAGQ <= 1 && g.hsNz > 0 &&
+  return g.hsFn != nullptr && (g.interaction != 0 || g.foceType == 0 || g.foceType == 1) && g.nAGQ <= 1 && g.hsNz > 0 &&
     (int)g.hsDirSrc.size() == g.nd && odeSwapNeq(odeSlotOuter) == g.hsNeq;
 }
 // The solve and the sweep: base (expanded, as FoceiHessianModel::solve leaves it) and per subject the correction

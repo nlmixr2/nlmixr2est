@@ -1044,6 +1044,46 @@ void foceiHessianSweepSeedsFoce(const arma::mat& a, const arma::cube& A,
   alpha = Ha.each_col() % iR - rf * lam.t();
 }
 
+void foceiHessianSweepSeedsFocePlus(const arma::mat& a, const arma::cube& A, const arma::mat& aR,
+                                    const arma::ivec& censv, const arma::vec& limv,
+                                    const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                                    const arma::mat& Oi, int neta,
+                                    arma::vec& gam, arma::vec& del, arma::mat& alpha) {
+  const int nobs = (int)a.n_rows;
+  vec res = yv - fv;
+  vec rf = -res / Rv, rR = 0.5 * (1.0 / Rv - square(res) / square(Rv));
+  vec rff = 1.0 / Rv, rfR = res / square(Rv), rRR = 0.5 * (-1.0 / square(Rv) + 2.0 * square(res) / pow(Rv, 3));
+  vec rffR = -1.0 / square(Rv), rfRR = -2.0 * res / pow(Rv, 3), rRRR = arma::zeros<arma::vec>(nobs), rfff;
+  censScoreCoefs(censv, limv, fv, yv, Rv, nobs, rf, rR, rff, rfR, rRR, rffR, rfRR, rRRR, rfff);
+  vec iR = 1.0 / Rv;
+  mat ae = a.cols(0, neta - 1), aRe = aR.cols(0, neta - 1);
+  mat Hf = Oi, Ht = Oi + ae.t() * (ae.each_col() % iR);
+  for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) {
+    double v = 0.0;
+    for (int o = 0; o < nobs; o++) v += rff[o] * a(o, l) * a(o, m) + rf[o] * A(o, l, m) + rfR[o] * a(o, l) * aRe(o, m);
+    Hf(l, m) += v;
+  }
+  mat Hti = inv(Ht);
+  vec Cen(neta);
+  for (int l = 0; l < neta; l++) {
+    mat D(neta, neta, fill::zeros);
+    for (int m = 0; m < neta; m++) for (int n = 0; n < neta; n++) {
+      double v = 0.0;
+      for (int o = 0; o < nobs; o++)
+        v += (A(o, m, l) * a(o, n) + a(o, m) * A(o, n, l)) * iR[o] - a(o, m) * a(o, n) * aRe(o, l) * iR[o] * iR[o];
+      D(m, n) = v;
+    }
+    Cen[l] = 0.5 * trace(Hti * D);
+  }
+  vec gPhi = aRe.t() * rR;
+  vec lam = solve(Hf.t(), gPhi + Cen);
+  mat Ha = ae * Hti;
+  vec la = ae * lam;
+  gam = rf - la % rff;
+  del = rR - 0.5 * sum(Ha % ae, 1) % square(iR) - la % rfR;
+  alpha = Ha.each_col() % iR - rf * lam.t();
+}
+
 // Batched (f,R) FOCE observed-information R summed over ALL subjects in one OpenMP call.
 // aRe/aRc/ARe/ARc are the per-subject frozen-R0 sensitivities resolved in R (from E/E0),
 // concatenated over observations (obsOffset[i]..obsOffset[i+1]-1 are subject i's rows).

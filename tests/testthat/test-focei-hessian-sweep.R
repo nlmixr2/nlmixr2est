@@ -64,7 +64,7 @@ nmTest({
     expect_lt(max(abs(.sweep - .main)) / max(abs(.main)), 1e-7)
   })
 
-  test_that("FOCE with the variance frozen at eta = 0: the sweep Hessian equals main's", {
+  test_that("FOCE (variance frozen at eta = 0, and foce+): the sweep Hessian equals main's", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     one <- function() {
       ini({
@@ -87,7 +87,7 @@ nmTest({
         cp ~ add(add.sd) + prop(prop.sd)
       })
     }
-    hess <- function(opt, tol) {
+    hess <- function(opt, tol, foce) {
       .h <- NULL
       .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
         if (is.null(.h)) {
@@ -109,7 +109,7 @@ nmTest({
             sigdig = 8L,
             fast = TRUE,
             interaction = FALSE,
-            foce = "nonmem",
+            foce = foce,
             outerOpt = .probe,
             rxControl = rxode2::rxControl(
               method = "liblsoda",
@@ -123,9 +123,10 @@ nmTest({
       })
       .h
     }
-    for (.tol in c(1e-11, 1e-8)) {
-      .sweep <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .tol)
-      .main <- hess(list(nlmixr2est.outerHessianSweep = FALSE), .tol)
+    for (.cfg in list(list(1e-11, "nonmem"), list(1e-8, "nonmem"), list(1e-11, "foce+"), list(1e-8, "foce+"))) {
+      .tol <- .cfg[[1]]
+      .sweep <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .tol, .cfg[[2]])
+      .main <- hess(list(nlmixr2est.outerHessianSweep = FALSE), .tol, .cfg[[2]])
       expect_true(is.matrix(.sweep) && all(is.finite(.sweep)))
       expect_equal(dim(.sweep), dim(.main))
       # structural (mu-referenced, covariate, eta-less), residual and omega blocks
@@ -308,9 +309,9 @@ nmTest({
       })
       .m
     }
-    .msg <- .fit(interaction = FALSE, foce = "foce+")
+    .msg <- .fit(rxControl = rxode2::rxControl(method = "dop853"))
     expect_equal(
-      sum(grepl("outer Hessian sweep: FOCE with the live variance (foce+) is not covered", .msg, fixed = TRUE)),
+      sum(grepl("outer Hessian sweep: the 'dop853' solver is not covered", .msg, fixed = TRUE)),
       1L
     )
     expect_false(any(grepl("outer Hessian sweep", .fit(), fixed = TRUE)))
