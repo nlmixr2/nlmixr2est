@@ -1,0 +1,103 @@
+# options(nlmixr2est.outerHessianSweep = TRUE): the covariance's R from the one-sweep exact Hessian
+# (one forward-minimal solve and one backward sweep at the final estimates), S from the exact scores.
+nmTest({
+  .covSweepModel <- function() {
+    ini({
+      tka <- log(1.5)
+      tcl <- log(2.7)
+      tv <- log(31.5)
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+      prop.sd <- 0.1
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd) + prop(prop.sd)
+    })
+  }
+  .covSweepFit <- function(sweep, ...) {
+    withr::with_options(list(nlmixr2est.outerHessianSweep = sweep), {
+      suppressWarnings(nlmixr(
+        .covSweepModel,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(print = 0, fast = TRUE, outerOpt = "trust", ...)
+      ))
+    })
+  }
+  .covSweepOk <- function() {
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep())
+  }
+
+  test_that("the sweep's R is the exact-gradient R, and the label says which route gave it", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.covSweepOk())
+    .sw <- .covSweepFit(TRUE, covMethod = "r,s")
+    .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE)
+    expect_true(isTRUE(.sw$env$covRSweep))
+    expect_identical(.sw$env$covRSource, "sweep")
+    expect_identical(.gr$env$covRSource, NULL)
+    .R <- .sw$env$.fdFullR
+    .Rg <- .gr$env$.fdFullR
+    expect_identical(dimnames(.R), dimnames(.Rg))
+    expect_lt(max(abs(.R - .Rg)) / max(abs(.Rg)), 1e-5)
+    expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-4)
+  })
+
+  test_that("the sweep covariance does not depend on the number of threads", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.covSweepOk())
+    .a <- .covSweepFit(TRUE, covMethod = "r,s", rxControl = rxode2::rxControl(cores = 1L))
+    .b <- .covSweepFit(TRUE, covMethod = "r,s", rxControl = rxode2::rxControl(cores = 2L))
+    expect_equal(.a$env$.fdFullR, .b$env$.fdFullR, tolerance = 1e-10)
+  })
+
+  test_that("option off leaves the covariance as it was", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .a <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE)
+    .b <- withr::with_options(list(nlmixr2est.outerHessianSweep = NULL), {
+      suppressWarnings(nlmixr(
+        .covSweepModel,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(print = 0, fast = TRUE, outerOpt = "trust", covMethod = "r,s", covGrad = TRUE)
+      ))
+    })
+    expect_identical(.a$cov, .b$cov)
+    expect_false(isTRUE(.a$env$covRSweep))
+  })
+
+  test_that("a fit the sweep does not cover keeps its covariance and says so once", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.covSweepOk())
+    # FOCE is not covered by the sweep
+    expect_message(
+      .f <- .covSweepFit(TRUE, covMethod = "r,s", interaction = FALSE),
+      "covariance R from the sweep: not used"
+    )
+    expect_false(isTRUE(.f$env$covRSweep))
+    expect_true(all(is.finite(.f$cov)))
+  })
+
+  test_that("covMethod = 'analytic' with the sweep takes R from the sweep", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.covSweepOk())
+    .sw <- .covSweepFit(TRUE, covMethod = "analytic")
+    .an <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE)
+    expect_true(isTRUE(.sw$env$covRSweep))
+    # the same exact R (the r,s sandwich shape is installed): the standard errors agree
+    expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.an$cov)), tolerance = 1e-3)
+  })
+})
