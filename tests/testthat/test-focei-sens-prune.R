@@ -328,7 +328,9 @@ nmTest({
     th <- th[th$ID %in% 1:4, ]
     obs <- th[th$EVID == 0, ]
     obs$RATE <- obs$SS <- obs$II <- 0
-    for (n in c("RATE", "SS", "II")) if (is.null(doses[[n]])) doses[[n]] <- 0
+    for (n in c("RATE", "SS", "II")) {
+      if (is.null(doses[[n]])) doses[[n]] <- 0
+    }
     wt <- unique(th[, c("ID", "WT")])
     d <- merge(do.call(rbind, lapply(wt$ID, function(i) cbind(ID = i, doses, DV = 0))), wt, by = "ID")
     d <- rbind(d[, names(obs)], obs[, names(obs)])
@@ -355,7 +357,12 @@ nmTest({
       d <- doseDat(cases[[nm]][[2]])
       for (est in c("focei", "foce")) {
         r <- lapply(c(pruned = TRUE, full = FALSE), function(p) {
-          suppressMessages(suppressWarnings(nlmixr2(cases[[nm]][[1]], d, est, ctl(p, fast = TRUE, maxOuterIterations = 0L))))
+          suppressMessages(suppressWarnings(nlmixr2(
+            cases[[nm]][[1]],
+            d,
+            est,
+            ctl(p, fast = TRUE, maxOuterIterations = 0L)
+          )))
         })
         ns <- vapply(r, function(f) length(grep("^rx__sens_", rxode2::rxModelVars(f$env$foceiModel$inner)$state)), 1L)
         expect_lt(ns[["pruned"]], ns[["full"]])
