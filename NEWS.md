@@ -53,10 +53,10 @@
 
 ## New features
 
-- Pooled ODE solves used rxode2's subject-level values (rxode2 #1726): each
-  pool model attached its own block, so no model read a block laid out for
-  another.  A peer of a solved model that keeps such values still computed
-  them on every call.  Fits were unchanged
+- Pooled ODE solves used rxode2's subject-level values (rxode2 #1726): a pool
+  model given a block got its own, so no model read a block laid out for
+  another.  A peer was refused one while the solved model kept such values,
+  and computed them on every call.  Fits were unchanged
   (`options(rxode2.subjConst = FALSE)` gives identical results).
 - `foceiControl(covGrad = TRUE)` (opt-in, default `FALSE`): on a `fast = TRUE`
   fit, the full covariance takes `S` from
