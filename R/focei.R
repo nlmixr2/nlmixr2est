@@ -4716,8 +4716,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 11: delay() duration parameters are finite-differenced (#1300).
   ## Version 12: extended mu-referencing changes the augmented outer model.
   ## Version 13: the ll() outer model carries the 3rd-order eta block (exact dH/dX).
-  ## Version 14: the augmented models declare the inner linCmt() carry states (#1583).
-  .cacheFormat <- 14L
+  ## Version 14: a mu-ref theta also occurring elsewhere (e.g. in the residual
+  ## model) gets its own sensitivity direction, so the augmented outer model changes.
+  ## Version 15: the augmented models declare the inner linCmt() carry states (#1583).
+  .cacheFormat <- 15L
   .conditional <- rxode2::rxGetControl(.ui, "innerHessian", "focei") == "conditional" ||
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(
