@@ -85,4 +85,19 @@ nmTest({
       length(rxode2::rxState(.mgBuild(.mgDosed, FALSE)$augMod))
     )
   })
+  test_that("the analytic outer Hessian keeps the full grid, gradient-only optimizers the minimal one", {
+    skip_if_not_installed("symengine")
+    .n <- function(.ctl) {
+      .ui <- nlmixr2(.mgModel)
+      .ui <- rxode2::rxUiDecompress(.ui)
+      assign("control", .ctl, envir = .ui)
+      length(rxode2::rxState(suppressMessages(suppressWarnings(rxUiGet.foceiOuter(list(.ui))))$augMod))
+    }
+    .full <- length(rxode2::rxState(.mgBuild(.mgModel, FALSE)$augMod))
+    .min <- length(rxode2::rxState(.mgBuild(.mgModel, TRUE)$augMod))
+    expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "trust")), .full)
+    expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "nlminb")), .full)
+    expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs")), .min)
+    expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")), .min)
+  })
 })

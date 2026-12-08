@@ -887,6 +887,15 @@
   .d
 }
 
+# Does the outer optimizer ask for the analytic outer Hessian (theta-theta second-order rows)?
+.foceiOuterWantsHessian <- function(ui) {
+  .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
+  .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
+  isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
+    .opt %in% c("trust", "nlminb", "custom") &&
+    (is.null(.cur) || .cur %in% c("auto", "analytic"))
+}
+
 # Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +
 # `P2`) for a UI.  This is the persistent `..outer` sibling of the inner model:
 # it depends only on the model + direction set (NOT theta/eta/omega), so it is
@@ -920,8 +929,10 @@ rxUiGet.foceiOuter <- function(x, ...) {
     return(NULL)
   }
   # the gradient reads only S_eta,dir: build the minimal second-order grid unless a consumer
-  # reads theta-theta curvature (conditional Hessians, AGQ, ll(), the VAE)
+  # reads theta-theta curvature (conditional Hessians, AGQ, ll(), the VAE, or the analytic
+  # outer Hessian of outerOpt = "trust"/"nlminb"/a custom function)
   .min <- identical(.caller, "focei") &&
+    !.foceiOuterWantsHessian(.ui) &&
     is.null(.dirLL) &&
     as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L &&
     !identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") &&
