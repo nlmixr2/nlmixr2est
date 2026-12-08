@@ -96,10 +96,45 @@ nmTest({
     }
     .full <- length(rxode2::rxState(.mgBuild(.mgModel, FALSE)$augMod))
     .min <- length(rxode2::rxState(.mgBuild(.mgModel, TRUE)$augMod))
-    expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "trust")), .full)
-    expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "nlminb")), .full)
-    expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs")), .min)
-    expect_equal(.n(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")), .min)
+    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust")), .full)
+    expect_equal(
+      .n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "nlminb", outerTrustHessian = "analytic")),
+      .full
+    )
+    # nlminb's "auto" curvature is its BFGS approximation, "fd" differences the gradient
+    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "nlminb")), .min)
+    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust", outerTrustHessian = "fd")), .min)
+    # a custom optimizer is handed control$hessian whatever outerTrustHessian says
+    .custom <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      list(x = par, convergence = 0L, message = "custom")
+    }
+    expect_equal(
+      .n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = .custom, outerTrustHessian = "bfgs")),
+      .full
+    )
+    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust", outerTrustHessian = "bfgs")), .min)
+    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "lbfgsb3c")), .min)
+  })
+
+  test_that("only the optimizers that read the analytic outer Hessian ask for it", {
+    .w <- function(.ctl) {
+      .ui <- rxode2::rxUiDecompress(nlmixr2(.mgModel))
+      assign("control", .ctl, envir = .ui)
+      .foceiOuterWantsHessian(.ui)
+    }
+    .custom <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      list(x = par, convergence = 0L, message = "custom")
+    }
+    expect_true(.w(foceiControl(fast = TRUE, outerOpt = "trust")))
+    expect_true(.w(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "analytic")))
+    expect_true(.w(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "analytic")))
+    expect_true(.w(foceiControl(fast = TRUE, outerOpt = .custom, outerTrustHessian = "bfgs")))
+    expect_false(.w(foceiControl(fast = TRUE, outerOpt = "nlminb")))
+    expect_false(.w(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "fd")))
+    expect_false(.w(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "fd")))
+    expect_false(.w(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs")))
+    expect_false(.w(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")))
+    expect_false(.w(foceiControl(fast = FALSE, outerOpt = "trust")))
   })
 
   test_that("a Hessian fit and a gradient-only fit do not share a cached model", {
@@ -113,7 +148,11 @@ nmTest({
     .trust <- .dg(foceiControl(fast = TRUE, outerOpt = "trust"))
     expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c"))))
     expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))))
-    expect_identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "nlminb")))
+    expect_identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "analytic")))
+    expect_identical(
+      .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")),
+      .dg(foceiControl(fast = TRUE, outerOpt = "nlminb"))
+    )
     expect_identical(
       .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")),
       .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))
