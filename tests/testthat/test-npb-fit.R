@@ -47,13 +47,15 @@ nmTest({
   })
 
   test_that("est='npb' runs its imp covariance with covImpControl", {
-    .ic <- impCovControl(isample = 600L, impSeed = 7L)
+    .ic <- impCovControl(nIter = 2L, isample = 600L, impSeed = 7L)
+    .recordCovRecompute()
     f <- nlmixr2(
       .npbMod,
       nlmixr2data::theo_sd,
       est = "npb",
       control = npbControl(points = 20L, burnin = 100L, nsamp = 100L, seed = 42L, covImpControl = .ic)
     )
+    expect_identical(.covRecomputeSeen$ctl, list(.ic))
     expect_equal(f$covMethod, "imp")
     expect_identical(f$env$covOptions$imp, unclass(.ic))
     .cov <- f$cov
