@@ -89,12 +89,19 @@ static OdeModelReg _odeReg[odeSlotN];
 
 #ifdef RXODE2_SUBJCONST_API
 // rxode2 runs the SOLVED model's calc_lhs on every record of a pooled solve
-// (updateSolve), on whatever block the individual points to, and a block's
-// header does not say which model filled it.  So a model other than the solved
-// one keeps its own block only while the solved model keeps none.
+// (updateSolve), on whatever block the individual points to.  Newer rxode2
+// stamps every block with the model that filled it, so a model that finds
+// another's block neither reads nor refills it and every pool model keeps its
+// own.  Older rxode2 does not: a model other than the solved one then keeps its
+// own block only while the solved model keeps none.
 static inline bool odeSwapScOwn(const OdeModelReg &m, rx_solve *rx) {
+#ifdef RXODE2_SUBJCONST_TAG
+  (void)m; (void)rx;
+  return true;
+#else
   if (rx == NULL || rx->nSubjConst <= 0) return true;
   return rx->op != NULL && m.scMv == rx->op->modNamePtr;
+#endif
 }
 #endif
 // the solve each slot is enabled for, read without the lock on every solve
