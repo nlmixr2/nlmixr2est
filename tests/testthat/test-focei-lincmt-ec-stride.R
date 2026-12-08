@@ -1,5 +1,11 @@
 nmTest({
+  # a kernel that lets the model set the stride (rxode2lincmt's which1 = -39)
+  # needs no stride tests here
+  .skipIfStrideCapable <- function() {
+    skip_if(.foceiEcStrideCapable(), "rxode2lincmt lets the model set the stride")
+  }
   test_that("the eta-carry stride is the direction count rounded up to a power of two", {
+    .skipIfStrideCapable()
     local_mocked_bindings(.foceiEcStrideCapable = function() TRUE, .foceiEcDirMax = function() 1024L)
     expect_equal(
       vapply(c(1L, 2L, 3L, 5L, 9L, 16L, 17L, 40L, 1024L), .foceiEcStride, integer(1)),
@@ -10,6 +16,7 @@ nmTest({
     expect_equal(.foceiEcStride(40L), 40L)
   })
   test_that("the carry lines set the stride before the first direction input", {
+    .skipIfStrideCapable()
     local_mocked_bindings(.foceiEcStrideCapable = function() TRUE)
     .txt <- c(
       "t",
@@ -33,6 +40,7 @@ nmTest({
     expect_equal(.l[2], "rx_ecG1_1_~linCmtB(x)")
   })
   test_that("a kernel without the stride sentinel keeps stride 16 and no -39 line", {
+    .skipIfStrideCapable()
     local_mocked_bindings(.foceiEcStrideCapable = function() FALSE)
     expect_equal(.foceiEcStride(3L), 16L)
     expect_equal(.foceiEcDirMax(), 16L)
