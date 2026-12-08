@@ -226,7 +226,7 @@ nmTest({
 
   test_that("an augmented model that will not build says so", {
     skip_on_cran()
-    local_mocked_bindings(.foceiAnalyticAugModelDirs = function(ui, dirs, order = 2L) NULL)
+    local_mocked_bindings(.foceiAnalyticAugModelDirs = function(...) NULL)
     .r <- .arFit()
     .why <- "an augmented model that would not build"
     .arExpectReason(
@@ -507,11 +507,12 @@ nmTest({
 
   test_that("a subject's observed information that fails or is not finite names the subject", {
     skip_on_cran()
+    # the per-subject R assembly serves AGQ (and IOV) fits
     local({
       local_mocked_bindings(.foceiAnalyticSubjectR = function(...) NULL)
       .why <- "subject 101: an observed information that would not assemble"
       .arExpectReason(
-        .arFit(data = .arData101),
+        .arFit(data = .arData101, nAGQ = 3L),
         .why,
         .arFailed(.why),
         warn = "\"analytic\" not usable (subject 101: an observed infor...); installed \"r,s\""
@@ -521,7 +522,7 @@ nmTest({
       local_mocked_bindings(.foceiAnalyticSubjectR = function(...) matrix(NaN, 1L, 1L))
       .why <- "subject 101: a non-finite observed information"
       .arExpectReason(
-        .arFit(data = .arData101),
+        .arFit(data = .arData101, nAGQ = 3L),
         .why,
         .arFailed(.why),
         warn = "\"analytic\" not usable (subject 101: a non-finite obse...); installed \"r,s\""
