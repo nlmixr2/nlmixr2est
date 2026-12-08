@@ -41,13 +41,15 @@ nmTest({
   })
 
   test_that("est='npag' runs its imp covariance with covImpControl", {
-    .ic <- impCovControl(isample = 600L, impSeed = 7L)
+    .ic <- impCovControl(nIter = 2L, isample = 600L, impSeed = 7L)
+    .recordCovRecompute()
     f <- nlmixr2(
       .npFitMod,
       nlmixr2data::theo_sd,
       est = "npag",
       control = npagControl(points = 256L, cycles = 15L, gammaOptimize = FALSE, covImpControl = .ic)
     )
+    expect_identical(.covRecomputeSeen$ctl, list(.ic))
     expect_equal(f$covMethod, "imp")
     expect_identical(f$env$covOptions$imp, unclass(.ic))
     .cov <- f$cov
