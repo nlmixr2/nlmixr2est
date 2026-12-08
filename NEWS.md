@@ -77,6 +77,8 @@
   `outerOpt = "trust"`, which uses the analytical outer Hessian.  A fit that
   falls back to `fast = FALSE` (e.g. `linCmt()`) still uses `bobyqa`.
 
+- The inner problem keeps its subject-level values (needs an rxode2 that stamps the blocks with the model that filled them): the inner objective evaluation is 14 to 28 % faster for models with such lines, with bit-identical results (#1808).
+
 ## New features
 
 - `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV or AGQ
