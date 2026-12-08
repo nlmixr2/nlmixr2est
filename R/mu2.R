@@ -388,6 +388,30 @@ mu2env$expit <- rxode2::expit
   invisible()
 }
 
+#' Drop the fit's compiled models so they are rebuilt from its current ui
+#'
+#' The tables solve them with the reported (natural-scale) thetas, so a ui
+#' whose lines were put back needs its models rebuilt (`.mu2FitModels()`).
+#'
+#' @param env fit environment
+#' @return nothing
+#' @noRd
+.mu2FitModelsReset <- function(env) {
+  .models <- intersect(c("foceiModel", "saemModel"), ls(env, all.names = TRUE))
+  rm(list = .models, envir = env)
+  # a fit still holding `model` files it under one of these names later
+  .model <- get0("model", envir = env, inherits = FALSE)
+  .models <- c(
+    .models,
+    if (inherits(.model, "saemModelList")) "saemModel",
+    if (inherits(.model, "foceiModelList")) "foceiModel"
+  )
+  if (length(.models) > 0L) {
+    assign("mu2Models", unique(c(get0("mu2Models", envir = env, inherits = FALSE), .models)), envir = env)
+  }
+  invisible()
+}
+
 .uiFinalizeMu2hook <- function(ret) {
   if (length(.muRefTrans$cur) > 0L) {
     if (is.null(ret$ui)) {
@@ -396,11 +420,7 @@ mu2env$expit <- rxode2::expit
     assign("ui", .uiMu2Restore(ret$ui), envir = ret$env)
     # the compiled models read the nlmixrMuDerCov# columns; .mu2FitModels()
     # builds them from the user's model when they are needed
-    .models <- intersect(c("foceiModel", "saemModel"), ls(ret$env, all.names = TRUE))
-    if (length(.models) > 0L) {
-      rm(list = .models, envir = ret$env)
-      assign("mu2Models", .models, envir = ret$env)
-    }
+    .mu2FitModelsReset(ret$env)
     if (inherits(ret, "data.frame")) {
       .w <- which(grepl("nlmixrMuDerCov[0-9]+", names(ret)))
       if (length(.w) > 0L) {

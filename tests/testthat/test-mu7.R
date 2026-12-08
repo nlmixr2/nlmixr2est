@@ -223,3 +223,37 @@ test_that("mu7: positive and negative typical values fit with back-transformed S
   )
   expect_equal(.n$fit$iniDf$upper[.n$fit$iniDf$name == "tn"], 0)
 })
+
+test_that("tables of a transformed fit report the model as written", {
+  skip_on_cran()
+  .d <- nlmixr2data::theo_sd
+  .d$SEX <- as.integer(.d$ID %% 2)
+  .f <- function() {
+    ini({
+      tka <- log(1.5)
+      tcl <- log(2.7)
+      tv <- c(0, 30)
+      s <- 0.2
+      fr <- c(0, 0.9, 1)
+      eta.ka ~ 0.1
+      eta.cl ~ 0.1
+      eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl) * (1 + s * SEX)
+      v <- tv * exp(eta.v) * fr
+      linCmt() ~ add(add.sd)
+    })
+  }
+  for (.est in c("saem", "mfocei")) {
+    .ctl <- if (.est == "saem") saemControl(print = 0, nBurn = 50, nEm = 50) else mfoceiControl(print = 0)
+    .fit <- suppressMessages(suppressWarnings(nlmixr2(.f, .d, .est, .ctl)))
+    .th <- fixef(.fit)
+    .eta <- .fit$eta[match(.fit$ID, .fit$eta$ID), ]
+    .sex <- .d$SEX[match(.fit$ID, .d$ID)]
+    expect_equal(.fit$cl, exp(.th[["tcl"]] + .eta$eta.cl) * (1 + .th[["s"]] * .sex), tolerance = 1e-6, label = .est)
+    expect_equal(.fit$v, .th[["tv"]] * exp(.eta$eta.v) * .th[["fr"]], tolerance = 1e-6, label = .est)
+  }
+})
