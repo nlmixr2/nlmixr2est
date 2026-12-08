@@ -20489,7 +20489,7 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
   const int maxit = 100;        // total iterations; backtracks consume them too
   const int maxBack = 8;        // halvings per step, i.e. down to alpha = 1/256
   const double skipTol = G.ebeSkipTol, convTol = G.ebeTol;
-  // etaPolish "none": the first iteration's looser test, no noise-floor stop
+  // etaPolish "none": the first iteration's looser test, and no noise-floor stop for foce+
   // FOCE+ is not polished in the inner (innerEtaPolishGate), so keep its historic tests
   const bool pol = _etaPolish != 0 && G.foceType != 1;
   const double tol0 = pol ? convTol : skipTol;
