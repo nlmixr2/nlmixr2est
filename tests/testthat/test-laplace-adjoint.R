@@ -188,6 +188,40 @@ nmTest({
     expect_match(.m, "the 'lsoda' solver is not covered", fixed = TRUE)
   })
 
+  test_that("a proportional error with an observation at a zero prediction is declined, one message", {
+    .skipAdj()
+    .prop <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        prop.sd <- 0.2
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ prop(prop.sd)
+      })
+    }
+    .d <- nlmixr2data::theo_sd # an observation at time 0, after the dose: the prediction is 0
+    .r <- .fitMsg(.prop, .d, .ctl(TRUE))
+    .m <- grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE)
+    expect_length(.m, 1L)
+    expect_match(.m, "an observation at a zero prediction", fixed = TRUE)
+    expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
+    # without that observation the adjoint gradient is the forward one
+    .d2 <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
+    .g <- .grads(.prop, .d2)
+    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
+    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+  })
+
   test_that("the decline table names its reasons", {
     .x <- list(facts = list(evBad = FALSE, ss = TRUE, cens = FALSE), dir = list(lamNames = character(0)))
     expect_match(.foceiLapAdjTable$control$steady(.x), "steady-state", fixed = TRUE)
