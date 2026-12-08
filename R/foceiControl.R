@@ -1390,10 +1390,17 @@
 #'   tolerance; it pays off for models with about five or more states and
 #'   several structural parameters without a random effect.  A fit the route
 #'   does not cover (another solver, an eta in a bioavailability or lag,
-#'   steady-state or replace/multiply records, `linCmt()`, `delay()`, AGQ or
-#'   `ll()` endpoints, an analytic outer Hessian, ...) says so once and keeps
+#'   steady-state or replace/multiply records, `linCmt()`, `delay()`, AGQ,
+#'   an analytic outer Hessian, ...) says so once and keeps
 #'   the forward gradient; a subject rxode2 declines at run time does the same
-#'   for the whole fit.
+#'   for the whole fit.  With `est = "laplace"` or an `ll()` endpoint the exact
+#'   Laplace gradient is formed the same way: the log-density is the model
+#'   output, the inner Hessian and its inverse W come from a first sweep, and a
+#'   second solve of the extended model (states, their random-effect
+#'   sensitivities and the contracted second-order state, with W as
+#'   parameters) gives the log-determinant derivative in one more sweep.
+#'   Censoring, modeled bioavailability, lag, rate or duration, steady state
+#'   and `linCmt()` keep the forward gradient.
 #'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
