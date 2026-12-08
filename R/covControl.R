@@ -196,6 +196,20 @@ impCovControl <- function(nIter = 1L, isample = 300L, impSeed = 42L, covCrossLeg
   .ret
 }
 
+#' Check a control's `covImpControl=`
+#' @param x `impCovControl()` object, a list of its arguments, or `NULL`
+#' @return `impCovControl` object, or `NULL` for the defaults
+#' @noRd
+.covImpControlCheck <- function(x) {
+  if (is.null(x)) {
+    return(NULL)
+  }
+  if (!is.list(x)) {
+    stop("'covImpControl' must be an impCovControl() object", call. = FALSE)
+  }
+  do.call(impCovControl, unclass(x))
+}
+
 #' @export
 rxUiDeparse.impCovControl <- function(object, var) {
   .deparseControl(object, var, impCovControl(), internal = character(0))

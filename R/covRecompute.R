@@ -279,6 +279,21 @@
   .covInstall(env, .cov, r$covMethod, what = what, warn = warn, mixAppend = TRUE)
 }
 
+#' The `impCovControl()` a fit's deferred or fallback "imp" covariance uses
+#' @param fit completed nlmixr2 fit (object or env)
+#' @return `impCovControl` object, or `NULL` for the defaults
+#' @noRd
+.covImpControlOf <- function(fit) {
+  for (.acc in c("control", "foceiControl")) {
+    .ctl <- tryCatch(do.call("$", list(fit, .acc)), error = function(e) NULL)
+    .c <- if (is.list(.ctl)) .ctl$covImpControl else NULL
+    if (inherits(.c, "impCovControl")) {
+      return(.c)
+    }
+  }
+  NULL
+}
+
 #' Read the deferred foreign-covariance request ("sa"/"imp") stashed on a fit's
 #' control by the control resolver.
 #' @param fit completed nlmixr2 fit (object or env)

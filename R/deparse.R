@@ -95,6 +95,8 @@
       character(1)
     )
     paste0("rxControl = ", deparse1(.rx[[1]]), "(", paste(.args, collapse = ", "), ")")
+  } else if (x == "covImpControl" && inherits(value, "impCovControl")) {
+    paste0("covImpControl = ", deparse1(rxUiDeparse(value, "a")[[3]]))
   } else if (x == "scaleType") {
     if (is.integer(value)) {
       paste0("scaleType =", deparse1(names(.scaleTypeIdx[which(value == .scaleTypeIdx)])))
