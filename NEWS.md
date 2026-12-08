@@ -553,11 +553,6 @@
 
 ## Bug fixes
 
-- `covMethod = "analytic"` no longer corrupts the heap ("free(): invalid next size",
-  a crash) when the analytic information is declined and the finite-difference
-  covariance takes over on a model with a dosed ODE.  The augmented solves left
-  their event-sensitivity shape installed; it is now put back afterwards.
-
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route) and the
   analytic covariance were wrong for a mu-referenced theta that also enters the
   residual variance directly (e.g. `sdr <- add.sd + 0.3*exp(tcl)` with
@@ -714,6 +709,11 @@
   the package is unloaded (#1502).
 
 ### Covariance
+
+- `covMethod = "analytic"` no longer corrupts the heap ("free(): invalid next size",
+  a crash) when the analytic information is declined and the finite-difference
+  covariance takes over on a model with a dosed ODE.  The augmented solves left
+  their event-sensitivity shape installed; it is now put back afterwards.
 
 - `est = "saem"` with `covMethod = "sa"` now reports its covariance phase under
   `fit$time$covariance`; it was counted as `saem` time, leaving `covariance`
