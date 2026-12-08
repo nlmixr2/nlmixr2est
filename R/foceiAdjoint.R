@@ -101,6 +101,10 @@
     .whI <- ifelse(!is.na(.ev) & .ev > 100, (.ev %/% 10000) %% 10, -1)
     if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evBad <- TRUE
   }
+  if (!is.null(.rd)) {
+    .f$cens <- isTRUE(any(suppressWarnings(as.numeric(.rd[["CENS"]])) != 0, na.rm = TRUE)) ||
+      isTRUE(any(is.finite(suppressWarnings(as.numeric(.rd[["LIMIT"]])))))
+  }
   .f
 }
 
@@ -496,7 +500,9 @@
     return(NULL)
   }
   .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
-  .why <- .foceiAdjointDeclines("control", list(ui = ui, dir = dir, facts = .facts))
+  .x <- list(ui = ui, dir = dir, facts = .facts)
+  # an ll() / est = "laplace" fit has its own table (foceiAdjointLaplace.R)
+  .why <- if (.foceiLapAdjScope(ui)) .foceiLapAdjDecline(.x) else .foceiAdjointDeclines("control", .x)
   if (is.null(.why) && is.null(.facts)) {
     .why <- "the data could not be read"
   }
@@ -871,7 +877,7 @@
     return(invisible(NULL))
   }
   rxode2::rxAssignControlValue(ui, "adjointDataFacts", .foceiAdjointFacts(ui, data))
-  .dir <- tryCatch(.foceiOuterDirs(ui), error = function(e) NULL)
+  .dir <- tryCatch(if (.foceiLapAdjScope(ui)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui), error = function(e) NULL)
   if (is.null(.foceiAdjointSplit(ui, .dir))) {
     .foceiAdjointSay(.foceiAdjointWhy$split)
     .foceiAdjointUndo(ui)

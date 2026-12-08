@@ -1490,7 +1490,7 @@
 #'   lag time with steady-state or `ADDL` doses, a modeled rate or duration with
 #'   steady-state doses or an eta, replace/multiply records,
 #'   `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
-#'   parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, ...) says so
+#'   parameter, AGQ, an analytic outer Hessian, ...) says so
 #'   once and keeps the forward gradient.  A fixed `mtime()` (from constants or
 #'   subject-constant covariates) is covered; one that moves would need the
 #'   time-jump term of the switch in the backward sweep, which rxode2's adjoint
@@ -1509,6 +1509,14 @@
 #'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 #'   first-order error in the inner mode is cancelled with the multiplier of the
 #'   last gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it off).
+#'   With `est = "laplace"` or an `ll()` endpoint the exact
+#'   Laplace gradient is formed the same way: the log-density is the model
+#'   output, the inner Hessian and its inverse W come from a first sweep, and a
+#'   second solve of the extended model (states, their random-effect
+#'   sensitivities and the contracted second-order state, with W as
+#'   parameters) gives the log-determinant derivative in one more sweep.
+#'   Censoring, modeled bioavailability, lag, rate or duration, steady state
+#'   and `linCmt()` keep the forward gradient.
 #'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
