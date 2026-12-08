@@ -37,6 +37,12 @@
   }
   .cv <- tryCatch(ui$allCovs, error = function(e) character(0))
   .f$tv <- sort(setdiff(.cv, rxode2::rxGetControl(ui, "foceiConstCovs", NULL)))
+  .d <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  if (!is.null(.d)) {
+    names(.d) <- toupper(names(.d))
+    .f$cens <- isTRUE(any(suppressWarnings(as.numeric(.d[["CENS"]])) != 0, na.rm = TRUE)) ||
+      isTRUE(any(is.finite(suppressWarnings(as.numeric(.d[["LIMIT"]])))))
+  }
   .f
 }
 
@@ -159,7 +165,9 @@
     return(NULL)
   }
   .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
-  .why <- .foceiAdjointDeclines("control", list(ui = ui, dir = dir, facts = .facts))
+  .x <- list(ui = ui, dir = dir, facts = .facts)
+  # an ll() / est = "laplace" fit has its own table (foceiAdjointLaplace.R)
+  .why <- if (.foceiLapAdjScope(ui)) .foceiLapAdjDecline(.x) else .foceiAdjointDeclines("control", .x)
   if (is.null(.why) && is.null(.facts)) {
     .why <- "the data could not be read"
   }
@@ -374,7 +382,7 @@
     return(invisible(NULL))
   }
   rxode2::rxAssignControlValue(ui, "adjointDataFacts", .foceiAdjointFacts(ui, data))
-  .dir <- tryCatch(.foceiOuterDirs(ui), error = function(e) NULL)
+  .dir <- tryCatch(if (.foceiLapAdjScope(ui)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui), error = function(e) NULL)
   if (is.null(.foceiAdjointSplit(ui, .dir))) {
     .foceiAdjointSay(.foceiAdjointWhy$split)
     rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
