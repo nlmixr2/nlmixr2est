@@ -128,4 +128,52 @@ nmTest({
     expect_true(is.matrix(.sweep) && all(is.finite(.sweep)))
     expect_lt(max(abs(.sweep - .full)) / max(abs(.full)), 1e-6)
   })
+
+  test_that("a trust fit the sweep does not cover says why once and keeps main's exact Hessian", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .h <- NULL
+    .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      if (is.null(.h)) {
+        fn(par)
+        gr(par)
+        .h <<- control$hessian(par)
+      }
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    .fit <- function(...) {
+      .m <- character(0)
+      withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+        withCallingHandlers(
+          suppressWarnings(nlmixr2(one, nlmixr2data::theo_sd, "focei", foceiControl(print = 0L, calcTables = FALSE, covMethod = "", sigdig = 3L, fast = TRUE, outerOpt = "trust", maxOuterIterations = 2L, ...))),
+          message = function(m) {
+            .m <<- c(.m, conditionMessage(m))
+            invokeRestart("muffleMessage")
+          }
+        )
+      })
+      .m
+    }
+    .msg <- .fit(interaction = FALSE)
+    expect_equal(sum(grepl("outer Hessian sweep: FOCE is not covered", .msg, fixed = TRUE)), 1L)
+    expect_false(any(grepl("outer Hessian sweep", .fit(), fixed = TRUE)))
+  })
 })
