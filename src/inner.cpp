@@ -8850,13 +8850,25 @@ static inline bool contribDeclineAnalyticGrad(void) {
   return declineHere(119);
 }
 
-static bool analyticOuterGrad(double *theta, double *g) {
-  if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
-  op_focei.calcGrad = 1;
+// The objective at theta for the analytic gradient, reusing the last inner solve when it is there
+static void analyticOuterGradObjective(double *theta) {
   // The setup identifies FOCE even when its runtime interaction flag is true.
   if (_gradPooled.ok && !op_focei.fo) {
     if (foceiLik0At(theta)) op_focei.nGradReuseInner++;
   } else foceiOfv0(theta);
+}
+
+// Attribute a declined direct gradient to "other" when neither counted reason fired
+static void analyticOuterGradCountDecline(int nw, int n0) {
+  if (_gradPooled.ok && op_focei.nDeclineNewton == nw && op_focei.nDeclineE0 == n0) {
+    op_focei.nDeclineOther++;
+  }
+}
+
+static bool analyticOuterGrad(double *theta, double *g) {
+  if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
+  op_focei.calcGrad = 1;
+  analyticOuterGradObjective(theta);
   // #1051: an external likelihood contribution that changes the objective is
   // invisible to the kernel below -- the objective is right, the theta direction
   // is not, so the fit converges to a non-stationary point and reports success.
@@ -8880,10 +8892,7 @@ static bool analyticOuterGrad(double *theta, double *g) {
       op_focei.nAnalyticGradDirect++;
       return true;
     }
-    // Declined.  If neither of the two attributed reasons fired, it was something else.
-    if (_gradPooled.ok && op_focei.nDeclineNewton == _nw && op_focei.nDeclineE0 == _n0) {
-      op_focei.nDeclineOther++;
-    }
+    analyticOuterGradCountDecline(_nw, _n0);
   }
   // Declined.  There is no second, slower attempt: the R gradient implementation this
   // used to fall through to is gone (it was a parallel copy of the same mathematics that
