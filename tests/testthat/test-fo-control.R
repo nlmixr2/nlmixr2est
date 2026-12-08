@@ -49,4 +49,40 @@ nmTest({
     expect_s3_class(fitFo$parFixed, "data.frame")
     expect_s3_class(fitFoi$parFixed, "data.frame")
   })
+
+  test_that("FO/FOI without posthoc report the FO objective (#1746)", {
+    skip_on_cran()
+    one.cmt <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.3
+        prop.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    for (.est in c("fo", "foi")) {
+      .ctl <- function(posthoc) {
+        list(print = 0, maxOuterIterations = 0L, covMethod = "", calcTables = FALSE, posthoc = posthoc)
+      }
+      .with <- suppressMessages(.nlmixr(one.cmt, theo_sd, .est, control = .ctl(TRUE)))
+      .without <- suppressMessages(.nlmixr(one.cmt, theo_sd, .est, control = .ctl(FALSE)))
+      # without posthoc the FOCE/FOCEi row was evaluated at eta = 0 and reported
+      expect_identical(rownames(.without$objDf), "FO")
+      expect_identical(.without$ofvType, "fo")
+      expect_equal(.without$objf, .with$objDf["FO", "OBJF"], tolerance = 1e-6)
+      # with posthoc the FOCE/FOCEi row at the EBEs stays the reported objective
+      expect_identical(nrow(.with$objDf), 2L)
+      expect_false(identical(.with$ofvType, "fo"))
+    }
+  })
 })
