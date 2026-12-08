@@ -180,10 +180,11 @@
 - A natural-scale typical value, as in `v <- tv * exp(eta.v)`, is now fit by
   every mu-referenced method (except with `fast = TRUE`) as the equivalent
   `exp(log(tv) + eta.v)`, or `-exp(log(-tv) + eta.v)` for a negative one, with
-  `tv` and its standard error back-transformed for the report.  The bounds
-  pick the sign; with an open bound the start does, and a note says the
-  other sign is excluded.  Finite bounds on both sides of 0 keep the model as
-  written (#1724).
+  `tv` and its standard error back-transformed for the report ("mu7", noted
+  as `mu7 item:`; it combines with mu5/mu6 factors on the same line).  The
+  bounds pick the sign; with an open bound the start does, and a note says
+  the other sign is excluded.  Finite bounds on both sides of 0 keep the
+  model as written (#1724).
 - The FOCEi and nlm-family fit setups compile their prediction, inner and
   sensitivity models in the background and join them before the fit; the fit
   is unchanged.  This is on by default with an rxode2 whose background

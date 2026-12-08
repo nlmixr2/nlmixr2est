@@ -1,6 +1,6 @@
 # Rewrites of a parameter line into a mu-referenced exp(), as in
-# `exp(tcl + eta.cl) * (WT/70)^b` -> `exp(tcl + eta.cl + b*log(WT/70))` (mu6,
-# #1724).  The line's factors are flattened (`*`, `/`, parentheses), its exp()
+# `exp(tcl + eta.cl) * (WT/70)^b` -> `exp(tcl + eta.cl + b*log(WT/70))` (mu6)
+# and `tv * exp(eta.v)` -> `exp(log(tv) + eta.v)` (mu7, #1724).  The line's factors are flattened (`*`, `/`, parentheses), its exp()
 # factors merged, and each rule moves the factors it recognizes into the
 # exponent.  A rewrite is kept only when rxode2 then classifies the theta as
 # mu-referenced; the user's lines are put back after the fit.
@@ -54,13 +54,42 @@
   Reduce(function(a, b) bquote(.(a) * .(b)), x)
 }
 
-#' Sum of terms
+#' Signed terms of a sum
+#'
+#' @param e language object
+#' @param neg `TRUE` when the term is subtracted
+#' @return list of `list(e=, neg=)`
+#' @noRd
+.muTerms <- function(e, neg = FALSE) {
+  while (is.call(e) && identical(e[[1]], quote(`(`))) {
+    e <- e[[2]]
+  }
+  if (is.call(e) && length(e) == 3L) {
+    if (identical(e[[1]], quote(`+`))) {
+      return(c(.muTerms(e[[2]], neg), .muTerms(e[[3]], neg)))
+    }
+    if (identical(e[[1]], quote(`-`))) {
+      return(c(.muTerms(e[[2]], neg), .muTerms(e[[3]], !neg)))
+    }
+  }
+  list(list(e = e, neg = neg))
+}
+
+#' Flat sum of expressions
+#'
+#' A nested sum (`a + (b + c)`) is not read as mu-referenced, so the terms are
+#' joined at one level.
 #'
 #' @param x list of language objects
 #' @return language object
 #' @noRd
 .muSum <- function(x) {
-  Reduce(function(a, b) bquote(.(a) + .(b)), x)
+  .t <- unlist(lapply(x, .muTerms), recursive = FALSE)
+  .ret <- if (.t[[1]]$neg) bquote(-.(.t[[1]]$e)) else .t[[1]]$e
+  for (.k in seq_along(.t)[-1]) {
+    .ret <- if (.t[[.k]]$neg) bquote(.(.ret) - .(.t[[.k]]$e)) else bquote(.(.ret) + .(.t[[.k]]$e))
+  }
+  .ret
 }
 
 #' mu6: a `(covariate expression)^theta` factor
@@ -108,6 +137,80 @@
   )
 }
 
+#' Sign of a natural-scale typical value, from its bounds and estimate
+#'
+#' Bounds on one side of 0 fix the sign; otherwise an open bound lets the
+#' estimate pick it.  Finite bounds on both sides of 0 cannot be mu-referenced.
+#'
+#' @param lower,upper,est the theta's bounds and estimate
+#' @return `1`, `-1`, or `NULL` when refused; attribute `forced` is `TRUE` when
+#'   mu-referencing takes away the other sign
+#' @noRd
+.muNatSign <- function(lower, upper, est) {
+  if (!is.finite(est) || est == 0) {
+    return(NULL)
+  }
+  if (lower >= 0) {
+    return(if (est > 0) 1 else NULL)
+  }
+  if (upper <= 0) {
+    return(if (est < 0) -1 else NULL)
+  }
+  if (is.finite(lower) && is.finite(upper)) {
+    return(NULL)
+  }
+  structure(sign(est), forced = TRUE)
+}
+
+#' mu7: a natural-scale typical value, `tv * exp(eta.v)`
+#'
+#' The theta is fit as `rxBoundedTr.tv = log(tv)` (`log(-tv)`, written
+#' `-exp(...)`, for a negative one) and back-transformed after the fit.
+#'
+#' @param f factor from `.muFlat()`
+#' @param ctx rewrite context
+#' @return `list(theta=, term=, lead=TRUE, sign=, note=)` or `NULL`
+#' @noRd
+.muRule7 <- function(f, ctx) {
+  if (f$inv || !is.name(f$e)) {
+    return(NULL)
+  }
+  .th <- as.character(f$e)
+  .sgn <- ctx$sign7[[.th]]
+  if (!(.th %in% ctx$thetas) || is.null(.sgn)) {
+    return(NULL)
+  }
+  list(
+    theta = .th,
+    internal = paste0("rxBoundedTr.", .th),
+    term = as.name(paste0("rxBoundedTr.", .th)),
+    lead = TRUE,
+    sign = .sgn,
+    note = paste0(.muLabel(7), " item: log(", if (.sgn < 0) "-", .th, ")")
+  )
+}
+
+#' Does an exp() argument hold its own typical value?
+#'
+#' A term with a theta and no covariate (`tcl` in `exp(tcl + eta.cl)`) is an
+#' intercept; a second one from mu7 would leave the eta's theta ambiguous.
+#'
+#' @param args exp() arguments
+#' @param ctx rewrite context
+#' @return logical
+#' @noRd
+.muHasIntercept <- function(args, ctx) {
+  .known <- c(ctx$allThetas, ctx$etas)
+  any(vapply(
+    unlist(lapply(args, .muTerms), recursive = FALSE),
+    function(t) {
+      .v <- all.vars(t$e)
+      any(.v %in% ctx$allThetas) && all(.v %in% .known)
+    },
+    logical(1)
+  ))
+}
+
 #' Rewrite one model line
 #'
 #' @param expr model line
@@ -133,18 +236,31 @@
     for (.rule in ctx$rules) {
       .h <- .rule(.fac[[.k]], ctx)
       if (!is.null(.h) && !(.h$theta %in% ctx$reject)) {
+        .h$k <- .k
         .hits[[length(.hits) + 1L]] <- .h
         .used[.k] <- TRUE
         break
       }
     }
   }
+  .args <- lapply(.fac[.isExp], function(f) f$e[[2]])
+  .isLead <- vapply(.hits, function(h) isTRUE(h$lead), logical(1))
+  if (any(.isLead) && (sum(.isLead) > 1L || .muHasIntercept(.args, ctx))) {
+    # the eta already has a typical value, or two would compete for it
+    .drop <- vapply(.hits[.isLead], function(h) h$k, integer(1))
+    .used[.drop] <- FALSE
+    .hits <- .hits[!.isLead]
+    .isLead <- .isLead[!.isLead]
+  }
   if (length(.hits) == 0L) {
     return(NULL)
   }
-  .lead <- lapply(Filter(function(h) isTRUE(h$lead), .hits), function(h) h$term)
-  .rest <- lapply(Filter(function(h) !isTRUE(h$lead), .hits), function(h) h$term)
-  .exp <- bquote(exp(.(.muSum(c(.lead, lapply(.fac[.isExp], function(f) f$e[[2]]), .rest)))))
+  .lead <- lapply(.hits[.isLead], function(h) h$term)
+  .rest <- lapply(.hits[!.isLead], function(h) h$term)
+  .exp <- bquote(exp(.(.muSum(c(.lead, .args, .rest)))))
+  if (any(.isLead) && .hits[.isLead][[1]]$sign < 0) {
+    .exp <- bquote(-.(.exp))
+  }
   .keep <- .fac[!.isExp & !.used]
   .num <- .muProd(c(list(.exp), lapply(Filter(function(f) !f$inv, .keep), function(f) f$e)))
   .den <- lapply(Filter(function(f) f$inv, .keep), function(f) f$e)
@@ -157,7 +273,7 @@
 #'
 #' @param ui rxode2 ui
 #' @param ctx rewrite context
-#' @return `list(ui=, lines=, hits=)` or `NULL`
+#' @return `list(ui=, lines=, hits=)` (each hit carries its `line`) or `NULL`
 #' @noRd
 .muRewriteUi <- function(ui, ctx) {
   .lstExpr <- ui$lstExpr
@@ -168,15 +284,29 @@
     if (!is.null(.r)) {
       .lstExpr[[.i]] <- .r$expr
       .lines <- c(.lines, .i)
-      .hits <- c(.hits, .r$hits)
+      .hits <- c(.hits, lapply(.r$hits, function(h) c(h, list(line = .i))))
     }
   }
   if (length(.hits) == 0L) {
     return(NULL)
   }
-  .ui <- ui
-  suppressMessages(rxode2::model(.ui) <- rxode2::as.model(.lstExpr))
-  list(ui = rxode2::rxUiDecompress(.ui), lines = .lines, hits = .hits)
+  .iniDf <- ui$iniDf
+  for (.h in .hits) {
+    if (is.null(.h$internal)) {
+      next
+    }
+    .w <- which(.iniDf$name == .h$theta)
+    .iniDf[.w, c("name", "lower", "upper", "est")] <-
+      list(.h$internal, -Inf, Inf, log(.h$sign * .iniDf$est[.w]))
+  }
+  .model <- str2lang(paste0("model({", paste(vapply(.lstExpr, deparse1, character(1)), collapse = "\n"), "})"))
+  .ini <- as.expression(lotri::as.lotri(.iniDf))
+  .ini[[1]] <- quote(`ini`)
+  .fun <- .getUiFunFromIniAndModel(ui, .ini, .model)
+  .newUi <- rxode2::rxUiDecompress(suppressMessages(suppressWarnings(.fun())))
+  assign("modelName", ui$modelName, envir = .newUi)
+  .newUi$boundedTransforms <- ui$boundedTransforms
+  list(ui = .newUi, lines = .lines, hits = .hits)
 }
 
 #' Convert the new covariate expressions to data columns (as mu2 does)
@@ -208,7 +338,87 @@
 #' @return logical
 #' @noRd
 .muRewriteAccepted <- function(h, ui) {
+  if (isTRUE(h$lead)) {
+    return(h$internal %in% ui$muRefDataFrame$theta)
+  }
   h$theta %in% ui$muRefCovariateDataFrame$covariateParameter
+}
+
+#' Bounded-transform records of the mu7 rewrites
+#'
+#' The line pairs restore the user's lines after the fit, before the thetas
+#' are renamed back.
+#'
+#' @param hits accepted rule hits
+#' @param ui user ui
+#' @param newUi rewritten (and converted) ui
+#' @return list of transforms
+#' @noRd
+.muRewriteTransforms <- function(hits, ui, newUi) {
+  .iniDf <- ui$iniDf
+  .ret <- list()
+  for (.h in hits) {
+    if (is.null(.h$internal)) {
+      next
+    }
+    .w <- which(.iniDf$name == .h$theta)
+    .ret[[length(.ret) + 1L]] <- list(
+      name = .h$theta,
+      internalName = .h$internal,
+      type = if (.h$sign < 0) "nlog" else "log",
+      lower = .iniDf$lower[.w],
+      upper = .iniDf$upper[.w],
+      initTrans = log(.h$sign * .iniDf$est[.w]),
+      initOrig = .iniDf$est[.w],
+      forced = isTRUE(attr(.h$sign, "forced")),
+      # strings: the ui writes its meta into fun(), which would evaluate a call
+      lineOrig = deparse1(ui$lstExpr[[.h$line]]),
+      lineNew = deparse1(newUi$lstExpr[[.h$line]])
+    )
+  }
+  .ret
+}
+
+#' Fit notes of the accepted rewrites
+#'
+#' @param hits accepted rule hits
+#' @param transforms their bounded-transform records
+#' @return nothing; raises the notes collected into `$runInfo`
+#' @noRd
+.muRewriteNotes <- function(hits, transforms) {
+  .notes <- vapply(hits, function(h) h$note, character(1))
+  for (.tr in transforms) {
+    .neg <- identical(.tr$type, "nlog")
+    if (isTRUE(.tr$forced)) {
+      .notes <- c(
+        .notes,
+        sprintf("mu-referencing forces '%s' to be %s", .tr$name, if (.neg) "negative" else "positive")
+      )
+    }
+    .loose <- if (.neg) .tr$upper < 0 || is.finite(.tr$lower) else .tr$lower > 0 || is.finite(.tr$upper)
+    if (.loose) {
+      .notes <- c(.notes, sprintf("bounds of '%s' not enforced when mu-referenced", .tr$name))
+    }
+  }
+  for (.n in .notes) {
+    .minfo(.n)
+    warning(.n, call. = FALSE)
+  }
+  invisible()
+}
+
+#' Signs of the candidate mu7 typical values
+#'
+#' @param iniDf ui iniDf
+#' @param thetas candidate thetas
+#' @return named list of `.muNatSign()` results (`NULL` for a refused theta)
+#' @noRd
+.muRewriteSigns <- function(iniDf, thetas) {
+  .w <- match(thetas, iniDf$name)
+  stats::setNames(
+    lapply(.w, function(k) .muNatSign(iniDf$lower[k], iniDf$upper[k], iniDf$est[k])),
+    thetas
+  )
 }
 
 #' Pre-processing hook: mu-reference covariate forms rxode2 does not
@@ -230,6 +440,10 @@
     return(NULL)
   }
   ui <- rxode2::rxUiDecompress(ui)
+  # a penalty names the thetas that mu7 renames
+  if (length(tryCatch(ui$nlmixr2LikPenalty, error = function(e) NULL)) > 0L) {
+    return(NULL)
+  }
   .iniDf <- ui$iniDf
   .allThetas <- .iniDf$name[!is.na(.iniDf$ntheta)]
   .free <- .iniDf$name[!is.na(.iniDf$ntheta) & !.iniDf$fix & is.na(.iniDf$err)]
@@ -245,7 +459,8 @@
     allThetas = .allThetas,
     etas = .etas,
     datEnv = .mu2CovEnv(ui, data),
-    rules = list(.muRule6),
+    sign7 = .muRewriteSigns(.iniDf, .free),
+    rules = list(.muRule6, .muRule7),
     reject = character(0)
   )
   repeat {
@@ -261,21 +476,22 @@
     .ctx$reject <- c(.ctx$reject, .bad)
   }
   .conv <- .muRewriteConvert(.r$ui, data, record = TRUE)
-  for (.i in .r$lines) {
+  .tr <- .muRewriteTransforms(.r$hits, ui, .conv$ui)
+  # a line with a transform comes back with it; the others with the mu2 columns
+  .trLines <- unlist(lapply(.r$hits, function(h) if (is.null(h$internal)) NULL else h$line))
+  for (.i in setdiff(.r$lines, .trLines)) {
     .muRefTrans$cur[[length(.muRefTrans$cur) + 1L]] <- list(
       lineOld = deparse1(ui$lstExpr[[.i]]),
       lineNew = deparse1(.conv$ui$lstExpr[[.i]])
     )
   }
+  .conv$ui$boundedTransforms <- c(ui$boundedTransforms, .tr)
   .tv <- tryCatch(
     .nlmixrTimeVaryingCovariates(.conv$data, .conv$ui, control$rxControl),
     error = function(e) character(0)
   )
   .nlmixrSetMuRefTimeVarying(.conv$ui, .tv)
-  for (.h in .r$hits) {
-    .minfo(.h$note)
-    warning(.h$note, call. = FALSE)
-  }
+  .muRewriteNotes(.r$hits, .tr)
   list(ui = .conv$ui, data = .conv$data)
 }
 
