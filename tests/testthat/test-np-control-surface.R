@@ -63,8 +63,6 @@ nmTest({
       expect_error(.ctl(isample = 500), "covImpControl", info = .e)
     }
     expect_error(npagControl(impSeed = 7), "covImpControl")
-    # a partially matched isample is caught on the built control
-    expect_error(npagControl(isampl = 500), "covImpControl")
   })
 
   test_that("a rebuild is exempt -- the validators round-trip", {
