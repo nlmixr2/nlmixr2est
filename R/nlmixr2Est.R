@@ -582,6 +582,7 @@ nlmixr2Est0 <- function(env, ...) {
     silent = TRUE
   )
   .shrinkEtaWarn(ret)
+  try(.etaBarWarn(ret), silent = TRUE)
   .odeSettleCheck(ret)
   try(.omegaCollapseWarn(ret, env), silent = TRUE)
   try(.thetaBoundWarn(ret, env), silent = TRUE)
