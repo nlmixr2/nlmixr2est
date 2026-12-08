@@ -4317,6 +4317,15 @@ static void etaHessNearPd(mat &H) {
   if (how == 2) op_focei.nNearPdDiag.fetch_add(1, std::memory_order_relaxed);
 }
 
+// The conditional model serves two consumers that can be switched on
+// independently: the inner optimizer (innerHessian) and the objective's
+// log-determinant (detHessian).
+static inline bool etaHessConditional(bool forOptimization) {
+  if (op_focei.conditionalHess2Offset < 0) return false;
+  return forOptimization ? op_focei.conditionalHessianRequested :
+    op_focei.conditionalDetRequested;
+}
+
 bool calcEtaHessian(double *eta, int likId, int id,
                     focei_ind *fInd,
                     rx_solving_options_ind *ind,
@@ -4324,12 +4333,7 @@ bool calcEtaHessian(double *eta, int likId, int id,
                     FoceiInnerResult *evaluation = nullptr) {
   H.zeros();
   // This is actually -H
-  // The conditional model serves two consumers that can be switched on
-  // independently: the inner optimizer (innerHessian) and the objective's
-  // log-determinant (detHessian).
-  bool conditional = op_focei.conditionalHess2Offset >= 0 &&
-    ((forOptimization && op_focei.conditionalHessianRequested) ||
-     (!forOptimization && op_focei.conditionalDetRequested));
+  bool conditional = etaHessConditional(forOptimization);
   if (conditional) ++op_focei.nConditionalInnerHessian;
   int modelHess = calcEtaHessianModel(eta, id, fInd, ind, H, conditional, evaluation);
   if (modelHess < 0) return false;
