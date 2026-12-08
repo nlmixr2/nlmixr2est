@@ -44,7 +44,7 @@ nmTest({
       .h
     }
     .sweep <- hess(list(nlmixr2est.outerHessianSweep = TRUE))
-    .main <- hess(list(nlmixr2est.outerFullGrid = TRUE))
+    .main <- hess(list(nlmixr2est.outerHessianSweep = FALSE))
     expect_true(is.matrix(.sweep) && all(is.finite(.sweep)))
     expect_equal(dim(.sweep), dim(.main))
     # every block: structural (mu-referenced, covariate, eta-less), residual, omega
@@ -123,7 +123,7 @@ nmTest({
       })
       .h
     }
-    .full <- run(list(nlmixr2est.outerFullGrid = TRUE))
+    .full <- run(list(nlmixr2est.outerHessianSweep = FALSE))
     .sweep <- run(list(nlmixr2est.outerHessianSweep = TRUE))
     expect_true(is.matrix(.sweep) && all(is.finite(.sweep)))
     expect_lt(max(abs(.sweep - .full)) / max(abs(.full)), 1e-6)

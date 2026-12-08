@@ -38,6 +38,48 @@
   }
 }
 
+#' Is the outer optimizer one the sweep Hessian serves: `"trust"`, or a function (`outerOpt = <function>`)
+#' that reads `control$hessian`?
+#' @param ui model UI holding the fit's control
+#' @return logical
+#' @noRd
+.foceiHessianSweepOpt <- function(ui) {
+  rxode2::rxGetControl(ui, "outerOptTxt", "") %in% c("trust", "custom")
+}
+
+#' The grid decision of a trust fit that may use the sweep Hessian
+#'
+#' Made once, at model-build time, from the option, the control and the data facts (the cache digest
+#' records it).  `ask`: the sweep Hessian is on and applies to this kind of fit (FOCEI or FOCE,
+#' `outerOpt = "trust"` with the analytic outer Hessian); `why`: the reason it cannot serve it, or
+#' `NULL` when it can (the model-dependent reason, that the sweep model does not build, is added by
+#' `rxUiGet.foceiOuter`).
+#' @param ui model UI holding the fit's control
+#' @param caller `.analyticGradCaller(ui)`
+#' @param dirLL the ll() direction set, or `NULL`
+#' @return list(ask, why)
+#' @noRd
+.foceiHessianSweepPlan <- function(ui, caller = .analyticGradCaller(ui), dirLL = NULL) {
+  .ask <- isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) &&
+    .foceiHessianSweepOpt(ui) &&
+    .foceiOuterWantsHessian(ui) &&
+    identical(caller, "focei") &&
+    is.null(dirLL)
+  .why <- if (!.ask) {
+    NULL
+  } else if (!.foceiHessianSweep()) {
+    "the installed rxode2 does not provide the sweep (pair quadratures)"
+  } else if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) {
+    "AGQ is not covered"
+  } else if (identical(rxode2::rxGetControl(ui, "innerHessian", "focei"), "conditional") ||
+    identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
+    "the conditional inner/det Hessian is not covered"
+  } else {
+    .foceiHessianSweepWhy(ui)
+  }
+  list(ask = .ask, why = .why)
+}
+
 #' Say once per fit that the sweep Hessian was asked for and main's route runs
 #' @param ui model UI
 #' @param why the reason
@@ -276,7 +318,7 @@
 #' @return invisibly NULL
 #' @noRd
 .foceiHessianSweepPrepare <- function(ui, data) {
-  if (.foceiHessianSweep() && identical(rxode2::rxGetControl(ui, "outerOptTxt", ""), "trust")) {
+  if (.foceiHessianSweep() && .foceiHessianSweepOpt(ui)) {
     rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, data))
   }
   invisible(NULL)

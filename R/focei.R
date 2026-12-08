@@ -959,7 +959,7 @@ is.latex <- function() {
       .h <- tryCatch(control$hessian(x, relStep = relStep), error = function(e) {
         .state$fallback <- TRUE
         .state$method <- "bfgs"
-        warning("analytic outer Hessian unavailable; trust continues with BFGS", call. = FALSE)
+        warning(sprintf("%s; trust continues with BFGS for the rest of the fit", conditionMessage(e)), call. = FALSE)
         NULL
       })
     } else if (.state$method == "fd") {
@@ -4744,19 +4744,21 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .fast,
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
+    # a fit that reads the analytic outer Hessian needs the full second-order grid, a
+    # gradient-only fit the minimal one: the two must not share a cached model
+    if (.foceiOuterWantsHessian(.ui)) "outerHessianFullGrid",
     .foceType,
     .agqNodes,
     .constCovs,
     .foceiSigmaSkip(.ui),
     # extended mu-referencing: the toggle and which thetas are fixed decide the reuse
     .foceiMuRefExt(.ui),
-    # which second-order grid the outer model integrates (rxUiGet.foceiOuter) and the sweep Hessian's companion
-    c(
-      identical(rxode2::rxGetControl(.ui, "outerOptTxt", ""), "trust"),
-      .foceiHessianSweep(),
-      unlist(rxode2::rxGetControl(.ui, "hessianSweepFacts", NULL)[c("ss", "evBad")]),
-      isTRUE(getOption("nlmixr2est.outerFullGrid", FALSE))
-    ),
+    # the sweep Hessian's decision (whether it was asked for, and why it cannot serve the fit): it
+    # decides the outer model's grid and companion (rxUiGet.foceiOuter)
+    {
+      .plan <- .foceiHessianSweepPlan(.ui)
+      c(.plan$ask, .plan$why)
+    },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
     .ui$lstExpr

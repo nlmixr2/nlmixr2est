@@ -896,6 +896,15 @@
   .d
 }
 
+# Does the outer optimizer ask for the analytic outer Hessian (theta-theta second-order rows)?
+.foceiOuterWantsHessian <- function(ui) {
+  .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
+  .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
+  isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
+    .opt %in% c("trust", "nlminb", "custom") &&
+    (is.null(.cur) || .cur %in% c("auto", "analytic"))
+}
+
 # Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +
 # `P2`) for a UI.  This is the persistent `..outer` sibling of the inner model:
 # it depends only on the model + direction set (NOT theta/eta/omega), so it is
@@ -928,30 +937,26 @@ rxUiGet.foceiOuter <- function(x, ...) {
   if (is.null(.dir)) {
     return(NULL)
   }
-  # outerOpt = "trust" with the sweep Hessian asked for: the reason it cannot serve this fit, if any
-  .trust <- identical(rxode2::rxGetControl(.ui, "outerOptTxt", ""), "trust")
-  .sweepAsk <- .trust && .foceiHessianSweep() && identical(.caller, "focei") && is.null(.dirLL)
-  .sweepWhy <- if (.sweepAsk) {
-    if (as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) > 1L) "AGQ is not covered" else .foceiHessianSweepWhy(.ui)
-  }
-  # the gradient reads only S_eta,dir: build the minimal second-order grid unless a consumer
-  # reads theta-theta curvature (conditional Hessians, AGQ, ll(), the VAE); main's trust Hessian reads
-  # the theta-theta rows, so under trust only the sweep Hessian can use it
-  # (options(nlmixr2est.outerFullGrid = TRUE): main's Hessian from a custom outerOpt, for comparisons)
+  # the grid is decided once, here, from facts known at model-build time: the gradient reads only
+  # S_eta,dir, so the minimal second-order grid is built unless a consumer reads theta-theta curvature
+  # (conditional Hessians, AGQ, ll(), the VAE, or the analytic outer Hessian of outerOpt =
+  # "trust"/"nlminb"/a custom function).  A trust fit may keep the minimal grid only when the sweep
+  # Hessian serves it (.foceiHessianSweepPlan); otherwise main's Hessian needs the full grid.
+  .plan <- .foceiHessianSweepPlan(.ui, .caller, .dirLL)
   .min <- identical(.caller, "focei") &&
     is.null(.dirLL) &&
     as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L &&
     !identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") &&
     !identical(rxode2::rxGetControl(.ui, "detHessian", "focei"), "conditional") &&
-    ((!.trust && !isTRUE(getOption("nlmixr2est.outerFullGrid", FALSE))) || (.sweepAsk && is.null(.sweepWhy)))
+    (!.foceiOuterWantsHessian(.ui) || (.plan$ask && is.null(.plan$why)))
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL), minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
-  if (.min && .trust && !is.null(.am) && is.null(.am$hs)) {
-    .sweepWhy <- "its model did not build (a modeled bioavailability, lag, rate or duration reads a direction, or the model's tangent states are not closed)"
+  if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
+    .plan$why <- "its model did not build (a modeled bioavailability, lag, rate or duration reads a direction, or the model's tangent states are not closed)"
     .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL), minimal = FALSE)
   }
-  if (.sweepAsk && !is.null(.sweepWhy)) {
-    .foceiHessianSweepSay(.ui, .sweepWhy)
+  if (.plan$ask && !is.null(.plan$why)) {
+    .foceiHessianSweepSay(.ui, .plan$why)
   }
   .am
 }
