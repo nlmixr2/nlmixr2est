@@ -429,8 +429,8 @@
     # keeps its own, correct, direction).  Stays analytic -- just one extra direction for that
     # theta, only in the rare shared-eta case.
     # an rOnly theta is used elsewhere only in the residual variance, so it keeps the reuse
-    .reuse <- !is.na(k) &&
-      ((!(k <= length(sharedEta) && isTRUE(sharedEta[k])) && !(thStruct[p] %in% sharedTheta)) || .thN %in% rOnly)
+    .shared <- (k <= length(sharedEta) && isTRUE(sharedEta[k])) || thStruct[p] %in% sharedTheta
+    .reuse <- !is.na(k) && (!.shared || .thN %in% rOnly)
     if (.reuse && .thN %in% rOnly) {
       .rOnly <- c(.rOnly, thStruct[p])
     }
