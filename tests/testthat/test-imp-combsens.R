@@ -345,7 +345,19 @@ nmTest({
         linCmt() ~ add(add.sd) + dnorm()
       })
     }
-    .t <- model(.dnorm, linCmt() ~ add(add.sd) + dt(15))
+    .t <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45
+        eta.ka ~ 0.6; eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        linCmt() ~ add(add.sd) + dt(15)
+      })
+    }
     .fit <- function(model, combSens) {
       rxode2::rxSetSeed(42)
       suppressWarnings(suppressMessages(nlmixr2(
