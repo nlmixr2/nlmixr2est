@@ -91,6 +91,9 @@
   # (maxInnerIterations = 0): set by the refits that hold the ETAs
   # only to report them (.covInnerIterations(), R/cov.R)
   "covMaxInnerIterations",
+  # the agqCenter="start" grid a stieltjes fit saves for posthoc; a
+  # foceiControl() does not keep it
+  "agqStartGrid",
   # trust-region inner tolerance (trustFterm and trustMterm) of the
   # covariance step's inner problems; NULL derives each from the
   # fit's (the probe-tolerance rule, src/inner.cpp CovInnerTolGuard)
@@ -415,14 +418,14 @@
 #' @param etaPolish How the etas are finished for the analytic outer gradient
 #'     (\code{fast=TRUE}).  The inner optimizer stops at its own tolerance, but the
 #'     analytic gradient is the exact derivative of the objective only at the eta
-#'     mode, so by default the reported objective and its gradient carry an error of
-#'     the order of that tolerance.  \code{"none"} (default, from
-#'     \code{getOption("nlmixr2est.etaPolish", "none")}) keeps the etas where the inner
-#'     optimizer stopped: nothing changes.  \code{"newton1"} takes one exact-Hessian
+#'     mode, so without a polish the reported objective and its gradient carry an error of
+#'     the order of that tolerance.  \code{"none"} keeps the etas where the inner
+#'     optimizer stopped.  \code{"newton1"} takes one exact-Hessian
 #'     Newton step per subject after the inner optimizer (step capped at 1, Hessian
 #'     must be positive definite; for FOCEI and AGQ a subject whose objective would
 #'     rise keeps its eta) and evaluates the objective and the gradient at
-#'     the new eta.  \code{"newton"} takes exact-Hessian Newton steps to round-off
+#'     the new eta.  \code{"newton"} (default, from
+#'     \code{getOption("nlmixr2est.etaPolish", "newton")}) takes exact-Hessian Newton steps to round-off
 #'     (to \code{foceEbeTol} or the ODE solve's noise floor), so the objective and the
 #'     gradient are taken at the same eta mode.  The Hessian is the exact second-order
 #'     one (no Gauss-Newton, no finite differences), so the modes apply to the
@@ -1534,7 +1537,7 @@ foceiControl <- function(
   # norm of weights = 1/0.225
   # hessEps = (1/0.225*.Machine$double.eps)^(1 / 4), #
   foceEbeTol = NULL, #
-  etaPolish = getOption("nlmixr2est.etaPolish", "none"),
+  etaPolish = getOption("nlmixr2est.etaPolish", "newton"),
   hessEps = (.Machine$double.eps)^(1 / 3),
   # hessEpsLlik =(1/0.225*.Machine$double.eps)^(1/4),
   hessEpsLlik = (.Machine$double.eps)^(1 / 3),

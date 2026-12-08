@@ -29,6 +29,7 @@
 #include "likPenalty.h"
 #include "stopFile.h"
 #include "likPenaltyOmega.h"
+#include "uninformativeEtas.h"
 
 #define _(String) (String)
 
@@ -1285,31 +1286,33 @@ public:
     return ueDelta.n_elem == ueRevisitCols.n_elem;
   }
 
-  // Read one solved perturbation level back into the accumulators: chain `c` of the
-  // solve carries level `l` of column `jj`.
+  // Read one solved perturbation level back: chain `c` of the solve carries level `l`
+  // of column `jj`.  Predictions land in `lv` at the subject's chain-0 position, so
+  // the three levels of one observation share a row.
   void ueProbeAccum(const vec &g, unsigned int jj, int c, int l,
-                    mat &ret, mat &scl, umat &bad) {
-    const double sgn[3] = {1.0, -2.0, 1.0};  // pred(-) + pred(+) - 2*pred(0)
+                    mat &lv, mat &scl, umat &bad) {
     for (int i = 0; i < N; ++i) {
       unsigned int row = (unsigned int)(c * N + i);
       unsigned int st = ix_idM(row, 0), en = ix_idM(row, 1);
+      unsigned int st0 = ix_idM(i, 0), en0 = ix_idM(i, 1);
       // en < st is how a subject with no observations arrives (end = start - 1,
       // which wraps); either way there is nothing to read and nothing to judge
-      if (en < st || en >= g.n_elem) { bad(i, jj) = 1; continue; }
+      if (en < st || en >= g.n_elem || en0 < st0 || en0 >= lv.n_rows ||
+          en - st != en0 - st0) { bad(i, jj) = 1; continue; }
       for (unsigned int idx = st; idx <= en; ++idx) {
         double p = g(idx);
         // user_fn substitutes 1e99 for a NaN prediction, so a failed solve
         // arrives finite and huge rather than as NaN -- catch the sentinel.
         if (!R_finite(p) || std::abs(p) >= 1.0e99) { bad(i, jj) = 1; continue; }
-        ret(i, jj) += sgn[l] * p;
+        lv(st0 + (idx - st), l) = p;
         double a = std::abs(p);
         if (a > scl(i, jj)) scl(i, jj) = a;
       }
     }
   }
 
-  // Accumulate the second-difference statistic for one eta column, spreading the three
-  // perturbation levels across the MCMC chains so each solve carries up to three of them.
+  // The informativeness statistic for one eta column, spreading the three perturbation
+  // levels across the MCMC chains so each solve carries up to three of them.
   void ueProbeCol(unsigned int jj, unsigned int col, const mat &phiBase,
                   mat &ret, mat &scl, umat &bad) {
     // The probe half-width comes from the INITIAL Omega, exactly as the first test's
@@ -1321,6 +1324,13 @@ public:
     if (!R_finite(delta) || delta <= 0) return;
     const int nLev = std::min(nmc, 3);      // perturbation levels carried per solve
     const double lev[3] = {-1.0, 0.0, 1.0};
+    unsigned int len0 = 0;                  // chain-0 prediction length
+    for (int i = 0; i < N; ++i) {
+      if (ix_idM(i, 1) >= ix_idM(i, 0) && ix_idM(i, 1) < (uword)ntotal) {
+        len0 = std::max(len0, (unsigned int)ix_idM(i, 1) + 1);
+      }
+    }
+    mat lv(len0, 3, fill::zeros);           // predictions at eta-, eta0, eta+
     for (int l0 = 0; l0 < 3; l0 += nLev) {
       mat phiProbe(N * nmc, nphi);
       for (int c = 0; c < nmc; ++c) {
@@ -1330,8 +1340,17 @@ public:
       }
       vec g = user_fn(phiProbe, evt, optM).col(0);
       for (int c = 0; c < nLev && l0 + c < 3; ++c) {
-        ueProbeAccum(g, jj, c, l0 + c, ret, scl, bad);
+        ueProbeAccum(g, jj, c, l0 + c, lv, scl, bad);
       }
+    }
+    // per observation, so opposite-signed effects cannot cancel across observations
+    for (int i = 0; i < N; ++i) {
+      if (bad(i, jj)) continue;
+      double st = 0.0;
+      for (unsigned int o = ix_idM(i, 0); o <= ix_idM(i, 1); ++o) {
+        st += ueInformStat(lv(o, 0), lv(o, 1), lv(o, 2));
+      }
+      ret(i, jj) = st;
     }
   }
 
@@ -1340,9 +1359,10 @@ public:
   void ueApplyMask(unsigned int jj, unsigned int col,
                    const mat &ret, const mat &scl, const umat &bad) {
     for (int i = 0; i < N; ++i) {
-      bool havePred = !bad(i, jj) && R_finite(ret(i, jj)) &&
+      double st = ret(i, jj);
+      bool havePred = !bad(i, jj) && R_finite(st) &&
         R_finite(scl(i, jj)) && scl(i, jj) > ueTol;
-      double m = ((std::abs(ret(i, jj)) > ueTol) || !havePred) ? 1.0 : 0.0;
+      double m = ((std::abs(st) > ueTol) || !havePred) ? 1.0 : 0.0;
       double was = current_saem_state->_saemUE(i, col);
       if (was == 0.0 && m == 1.0) ueRevisitUnfroze++;
       else if (was == 1.0 && m == 0.0) ueRevisitFroze++;
@@ -1362,7 +1382,7 @@ public:
     phiBase.cols(i1) = mprior_phi1;
     if (nphi0 > 0) phiBase.cols(i0) = mprior_phi0;
 
-    mat ret(N, nc, fill::zeros);            // the second-difference statistic
+    mat ret(N, nc, fill::zeros);            // the informativeness statistic
     mat scl(N, nc, fill::zeros);            // largest |pred| it is built from
     umat bad(N, nc, fill::zeros);           // a solve that failed anywhere in the cell
 

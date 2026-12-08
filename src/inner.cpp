@@ -8671,6 +8671,9 @@ struct FoceiGradPooledSetup : OuterCols {
   // mu-referenced families profile structural thetas out of the outer problem.  Built in
   // .foceiGradPooledSetup(); see the note there.
   std::vector<int> gMap;
+  // (src, dst) kernel-slot pairs: a mu-ref theta's explicit residual-variance term rides in
+  // a sigma slot (src) and is added to the theta's row (dst)
+  std::vector<int> gFold;
 
   // Sibling augmented model: the order-2 gradient model is `*this`, the order-1 AGQ node
   // model is colsNode.  (ll() differences through `innerHess2`, whose rx__d2pred_ block is
@@ -8790,6 +8793,7 @@ static void loadGradPooledSetupList(List st) {
   if (st.containsElementNamed("canVanish"))  G.canVanish = as<bool>(st["canVanish"]);
   if (st.containsElementNamed("thPos"))      G.thPos = _ivFrom(st["thPos"]);
   if (st.containsElementNamed("gMap"))       G.gMap  = _ivFrom(st["gMap"]);
+  if (st.containsElementNamed("gFold"))      G.gFold = _ivFrom(st["gFold"]);
   if (st.containsElementNamed("colsNode") && !Rf_isNull(st["colsNode"])) {
     colsFromList(as<List>(st["colsNode"]), G.colsNode);
     G.hasNode = true;
@@ -15936,6 +15940,21 @@ void foceiFinalizeTables(Environment e){
   e.attr("class") = "nlmixr2FitCore";
 }
 
+// the agqCenter="start" grid the fit used, so a posthoc evaluation can reuse it
+static void aqStartGridSave(Environment e) {
+  if (op_focei.aqCenter != 1 || _aqStartSet.empty()) return;
+  for (size_t i = 0; i < _aqStartSet.size(); i++) {
+    if (!_aqStartSet[i]) return;
+  }
+  const int ne = op_focei.neta, n = (int)_aqStartSet.size();
+  NumericVector c(_aqStartCenter.begin(), _aqStartCenter.end());
+  c.attr("dim") = IntegerVector::create(ne, n);
+  NumericVector sc(_aqStartScale.begin(), _aqStartScale.end());
+  sc.attr("dim") = IntegerVector::create(ne, ne, n);
+  NumericVector ld(_aqStartLogDet.begin(), _aqStartLogDet.end());
+  e["aqStartGrid"] = List::create(_["center"] = c, _["scale"] = sc, _["logDet"] = ld);
+}
+
 static std::string agqRuleDetail(Environment e) {
   if (e.exists("agqLabel")) {
     std::string l0 = as<std::string>(e["agqLabel"]);
@@ -15956,6 +15975,19 @@ void setupAq1_(Environment e) {
     _aqStartCenter.assign(_aqStartSet.size()*op_focei.neta, 0.0);
     _aqStartScale.assign(_aqStartSet.size()*op_focei.neta*op_focei.neta, 0.0);
     _aqStartLogDet.assign(_aqStartSet.size(), 0.0);
+    // a grid saved by an earlier fit (aqStartGridSave) is reused, not re-placed
+    if (op_focei.aqCenter == 1 && e.exists("qstart") && !Rf_isNull(e["qstart"])) {
+      List qs = as<List>(e["qstart"]);
+      NumericVector c = qs["center"], sc = qs["scale"], ld = qs["logDet"];
+      if ((size_t)ld.size() == _aqStartSet.size() &&
+          (size_t)c.size() == _aqStartCenter.size() &&
+          (size_t)sc.size() == _aqStartScale.size()) {
+        std::copy(c.begin(), c.end(), _aqStartCenter.begin());
+        std::copy(sc.begin(), sc.end(), _aqStartScale.begin());
+        std::copy(ld.begin(), ld.end(), _aqStartLogDet.begin());
+        std::fill(_aqStartSet.begin(), _aqStartSet.end(), 1);
+      }
+    }
     op_focei.aqLow = as<double>(e["aqLow"]);
     op_focei.aqHi = as<double>(e["aqHi"]);
   } else {
@@ -17826,6 +17858,7 @@ Environment foceiFitCpp_(Environment e){
               clamped.c_str());
     }
   }
+  aqStartGridSave(e);
   foceiFinalizeTables(e);
   // NumericVector scaleC(op_focei.ntheta+op_focei.omegan);
   // std::copy(&op_focei.scaleC[0], &op_focei.scaleC[0]+op_focei.ntheta+op_focei.omegan, scaleC.begin());
@@ -21984,6 +22017,10 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                             B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
                             ebesKer.row(i).t(), Oi, dOiEst, tr28,
                             neta, nth, nsg, nom, dirThV, sigColV, gi, etaPi, gradInnerScore);
+      }
+      for (size_t q = 0; q + 1 < G.gFold.size(); q += 2) {
+        gi[G.gFold[q + 1]] += gi[G.gFold[q]];
+        etaPi.col(G.gFold[q + 1]) += etaPi.col(G.gFold[q]);
       }
       gmat.col(i) = gi; etaPOut.slice(i) = etaPi;
     } catch (...) {
@@ -30140,7 +30177,7 @@ static void foceiHessianAssemble(void *ptr) {
 static bool foceiHessianSensitivitySupport(int n) {
   const auto &g = _gradPooled;
   return op_foceiUseAnalyticGrad && g.ok && !g.isLL && g.neta > 0 &&
-    g.neta == op_focei.neta && (int)g.gMap.size() == n && !g.nLam &&
+    g.neta == op_focei.neta && (int)g.gMap.size() == n && !g.nLam && g.gFold.empty() &&
     g.hasR && !g.f2.empty() && !g.rvar2.empty();
 }
 
