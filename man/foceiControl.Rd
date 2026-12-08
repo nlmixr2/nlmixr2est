@@ -1584,8 +1584,11 @@ several structural parameters without a random effect.  A fit the route
 does not cover (another solver, an eta in a bioavailability or lag,
 steady-state or replace/multiply records, `linCmt()`, `delay()`, AGQ,
 an analytic outer Hessian, ...) says so once and keeps
-the forward gradient; a subject rxode2 declines at run time does the same
-for the whole fit.  With `est = "laplace"` or an `ll()` endpoint the exact
+the forward gradient.  A subject rxode2 declines at run time is said once
+and takes the per-subject finite difference of a failed subject while
+the others keep the adjoint gradient (the fit starts again on the forward
+gradient when more than a quarter of the subjects are declined).
+With `est = "laplace"` or an `ll()` endpoint the exact
 Laplace gradient is formed the same way: the log-density is the model
 output, the inner Hessian and its inverse W come from a first sweep, and a
 second solve of the extended model (states, their random-effect

@@ -142,8 +142,11 @@
   or lag), several endpoints, an eta in an initial condition and FOCE+ are
   covered.  A fit the route does not cover (another solver, steady-state or
   replace/multiply records, `linCmt()`, `delay()`, AGQ, ...)
-  says why once and runs on the forward gradient, as does a fit in which
-  rxode2 declines a subject at run time.  Nothing changes for a fit that does
+  says why once and runs on the forward gradient.  A subject rxode2 declines
+  at run time is said once and takes the per-subject finite difference of a
+  failed subject (as on the forward route) while the other subjects keep the
+  adjoint gradient; when more than a quarter of the subjects are declined the
+  fit starts again on the forward gradient.  Nothing changes for a fit that does
   not set the option.  The warm start of the inner optimizer gets the true
   `d eta-hat / d theta` of the adjoint route.  Needs an rxode2 with the
   discrete adjoint (rxode2 #2172, #2174, #2176, #2177).

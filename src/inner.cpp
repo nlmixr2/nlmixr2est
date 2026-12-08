@@ -994,6 +994,7 @@ struct focei_options {
   int firstDirectGradSet = 0;
   int nFDGradFast = 0;      // # FD fallbacks while fast was requested
   int warnedAnalyticFallback = 0; // one-time FD-fallback warning latch
+  int warnedAdjRefused = 0;       // one-time latch: subjects rxode2 refused in the adjoint solve are finite-differenced
   int warnedResetNoProgress = 0; // one-time "reset back to its bound" warning latch
   int warnedContribFallback = 0;  // one-time #1051 contributor FD-fallback latch
   double cholSEtol;
@@ -13006,6 +13007,7 @@ Environment foceiOuter(Environment e){
   op_focei.firstDirectGradSet=0;
   op_focei.nFDGradFast=0;
   op_focei.warnedAnalyticFallback=0;
+  op_focei.warnedAdjRefused=0;
   op_focei.warnedResetNoProgress=0;
   op_focei.warnedContribFallback=0;
   // The analytic-gradient setup from the start: the in-inner eta polish (innerEtaPolish)
@@ -22703,8 +22705,9 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
     if (ok[(size_t)i]) n++;
     else Es[(size_t)i].ok = false;
   }
+  // a refused subject is left flagged (Es.ok false): the caller serves it like a subject whose solve failed
   op_focei.adjRefusedSubjects = nsub - n;
-  return n < nsub ? 33 : 0;
+  return 0;
 }
 // One subject's kernel gradient (nth thetas, nsg sigmas, nom omegas) from its adjoint pieces.  FOCE adds the
 // frozen R's channel: its seeds R0bar times the sensitivities of the R it comes from (the eta = 0 solve `E0` when
@@ -22886,11 +22889,20 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       site = adjSolve(G, thVals, zeroEta, Oi, cores, op, nsub, neta, Epop, popS,
                       AdjMode{adjPop, true, nullptr, &adjS});
     }
-    if (site == 0) {   // a subject the engine could not serve has no adjoint pieces: the fit goes forward
+    if (site == 0) {
+      // a subject the engine refused (in any of the solves) has no adjoint pieces: it is flagged and takes the
+      // per-subject finite difference of a failed subject below, the other subjects keep the adjoint gradient
+      for (int i = 0; i < nsub; ++i) if (needE0 && G.adjNp > neta && !Epop[(size_t)i].ok) Es[(size_t)i].ok = false;
       int n = 0;
       for (int i = 0; i < nsub; ++i) if (foceSkip[(size_t)i] || !Es[(size_t)i].ok) n++;
-      op_focei.adjRefusedSubjects = n;
-      if (n > 0) site = 33;
+      // most subjects refused: the model is not for this route, the fit goes forward (as at any other decline)
+      if (n * 4 > nsub) { op_focei.adjRefusedSubjects = n; site = 33; }
+      else if (n > 0 && !op_focei.warnedAdjRefused) {
+        op_focei.warnedAdjRefused = 1;
+        Rcpp::message(Rcpp::CharacterVector::create(
+          std::to_string(n) + " subject(s) refused by rxode2's adjoint solve at run time: adjointGrad uses a "
+          "per-subject finite difference of the objective for them and the adjoint gradient for the others"));
+      }
     }
     if (site != 0) {
       op_focei.adjRefusedSite = site;
@@ -23043,6 +23055,9 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       gmat.col(i).fill(arma::datum::nan); etaPOut.slice(i).fill(arma::datum::nan);
     }
   });
+  // adjoint route: a flagged subject's d eta-hat / d theta is unknown, not zero (the warm start then makes no
+  // prediction for it)
+  if (G.adjOn) for (int i = 0; i < nsub; ++i) if (!Es[(size_t)i].ok) etaPOut.slice(i).fill(arma::datum::nan);
   // A flagged subject's column stays ZERO here; the whole column is supplied in
   // analyticOuterGradDirect from foceiOuterFdInd_, which covers the omega block too.
   //

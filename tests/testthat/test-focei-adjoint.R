@@ -149,7 +149,40 @@ nmTest({
     expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
   })
 
-  test_that("a subject rxode2 refuses at run time: the fit reruns on the forward gradient, said once", {
+  test_that("subjects rxode2 refuses at run time are finite-differenced, the others keep the adjoint gradient", {
+    .skipAdj()
+    # NLMIXR2EST_OUTER_FAIL_ID marks subjects (0-based ids) as failed in the outer solve: the engine's refusal
+    on.exit(Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID"), add = TRUE)
+    .f1 <- .fit(TRUE, iter = 3L)
+    .g1 <- .foceiGradDirect(.f1)
+    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "2,5")
+    .gr <- .foceiGradDirect(.f1)
+    Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
+    # the two flagged subjects come from per-subject finite differences: close, not at the solver tolerance
+    expect_lt(max(abs(.gr - .g1)) / max(abs(.g1)), 1e-2)
+    expect_gt(max(abs(.gr - .g1)), 0)
+    # a fit: no rerun, said once, the adjoint route serves the other subjects and the same optimum is reached
+    .r0 <- .fitMsg(.adjMod, .ctl(TRUE, iter = 200L))
+    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "2,5")
+    .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 200L))
+    Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
+    expect_equal(sum(grepl("2 subject\\(s\\) refused by rxode2's adjoint solve at run time", .r$msg)), 1L)
+    expect_false(any(grepl("the fit starts again", .r$msg)))
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    expect_gt(.r$fit$env$nOuterFdInd, 0L)
+    expect_equal(.r$fit$objf, .r0$fit$objf, tolerance = 1e-4)
+    # most subjects refused: not the route for this model, the fit goes forward
+    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "0,1,2,3,4,5")
+    .rm <- .fitMsg(.adjMod, .ctl(TRUE, iter = 3L))
+    Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
+    expect_equal(
+      sum(grepl("adjointGrad: rxode2 declined 6 subject\\(s\\) at run time.*the fit starts again", .rm$msg)),
+      1L
+    )
+    expect_equal(.rm$fit$env$nAdjSeeded, 0L)
+  })
+
+  test_that("a subject rxode2 refuses at run time and cannot be served per subject: the fit reruns on the forward gradient, said once", {
     .skipAdj()
     # the C++ gradient stops with this error when rxode2 declines a subject of the adjoint solve
     .real <- .foceiFitInternal
