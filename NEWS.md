@@ -495,6 +495,11 @@
 
 ## Bug fixes
 
+- `covMethod = "analytic"` no longer corrupts the heap ("free(): invalid next size",
+  a crash) when the analytic information is declined and the finite-difference
+  covariance takes over on a model with a dosed ODE.  The augmented solves left
+  their event-sensitivity shape installed; it is now put back afterwards.
+
 - focei's finite-difference sensitivities, used for a parameter in a dosing
   expression with `foceiControl(eventSens = "fd")` and for a `delay()`
   duration in every mode, now stay aligned with the observations when the

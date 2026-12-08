@@ -13394,6 +13394,22 @@ static bool foceiCovTypeAnalytic(Environment e) {
 // finite-difference sandwich.
 static int foceiCalcRAnalytic(Environment e) {
   rx = getRxSolve_();
+  // The augmented solves (and the rebuild of the fit's solve) install their own
+  // event-sensitivity shape, whose dydt is wider than the fit's compacted layout.
+  // Put back the shape that was live on entry for the finite-difference steps after.
+  struct EsShapeKeep {
+    std::vector<char> buf;
+    EsShapeKeep() {
+      int sz = rxode2EventSensShapeSize();
+      if (sz > 0) {
+        buf.resize((size_t)sz);
+        if (!rxode2EventSensShapeSave(buf.data(), sz)) buf.clear();
+      }
+    }
+    ~EsShapeKeep() {
+      if (buf.empty() || !rxode2EventSensShapeRestore(buf.data(), (int)buf.size())) rxode2EventSensDeactivate();
+    }
+  } esKeep;
   Environment nlmixr2est = Environment::namespace_env("nlmixr2est");
   Function af = as<Function>(nlmixr2est[".foceiCalcRanalytic"]);
   RObject res = af(e);
