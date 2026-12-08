@@ -86,6 +86,12 @@ nmTest({
     expect_true(foceiControl(fast = TRUE)$sensPrune)
     expect_false(foceiControl(fast = TRUE, sensPrune = FALSE)$sensPrune)
     expect_error(foceiControl(sensPrune = NA))
+    # a defaulted flag follows the final fast: rebuilt controls and the derivative-free downgrade
+    expect_true(.foceiFastCtl(list(foceiControl(print = 0L)), foceiControl)$sensPrune)
+    expect_false(.foceiFastCtl(list(foceiControl(sensPrune = FALSE)), foceiControl)$sensPrune)
+    expect_false(suppressWarnings(foceiControl(fast = TRUE, outerOpt = "bobyqa"))$sensPrune)
+    expect_false(.foceiDowngradeFast(foceiControl(fast = TRUE))$sensPrune)
+    expect_true(.foceiDowngradeFast(foceiControl(fast = TRUE, sensPrune = TRUE))$sensPrune)
     ui <- uiCtl(modW, sensPrune = FALSE)
     expect_false(.foceiSensPrune(ui))
     a <- suppressMessages(rxUiGet.foceiEtaS(list(ui)))
@@ -267,6 +273,22 @@ nmTest({
     r <- fitPair(modTh, d, fast = TRUE)
     expect_lt(abs(r$pruned$objf - r$full$objf), 1e-4)
     expect_equal(fixef(r$pruned), fixef(r$full), tolerance = 1e-4)
+  })
+
+  test_that("the pruned minimal-grid gradient (a gradient-only optimizer) matches the unpruned full grid", {
+    skip_if_not(hasPrune)
+    skip_if_no_sens_subset()
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    d <- nlmixr2data::theo_sd
+    mn <- fitPair(modTh, d, fast = TRUE, outerOpt = "lbfgsb3c", maxOuterIterations = 0L)
+    fl <- fitPair(modTh, d, fast = TRUE, outerOpt = "trust", maxOuterIterations = 0L)
+    th <- fl$full$theta * 1.02
+    om <- fl$full$omega * 1.1
+    gf <- nlmixr2ObjGrad(fl$full, theta = th, omega = om)
+    for (f in list(mn$pruned, mn$full, fl$pruned)) {
+      expect_equal(nlmixr2ObjGrad(f, theta = th, omega = om)$gradient, gf$gradient, tolerance = 1e-6)
+    }
   })
 
   test_that("replace/multiply events and a compartment turned off fit the same pruned or not", {

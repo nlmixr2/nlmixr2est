@@ -107,6 +107,8 @@
   "outerOptDefault",
   # TRUE when rel.tol was defaulted, so it follows fast=TRUE
   "relTolDefault",
+  # TRUE when sensPrune was defaulted, so it follows fast
+  "sensPruneDefault",
   # the built rx_prior_spec_t* external pointer
   # (.nlmixr2BuildPriorSpec(), R/priors.R); not a formal
   # argument, not deparseable/comparable, and rebuilt fresh
@@ -1745,6 +1747,8 @@ foceiControl <- function(
   sensMethod <- match.arg(sensMethod)
   linCmtSensCarry <- match.arg(linCmtSensCarry)
   checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
+  # a defaulted sensPrune follows the final fast (a rebuilt control, the derivative-free downgrade)
+  .sensPruneDefault <- missing(sensPrune) || isTRUE(list(...)$sensPruneDefault)
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
   .relTolDefault <- is.null(rel.tol) || isTRUE(list(...)$relTolDefault)
   if (.relTolDefault) {
@@ -2156,6 +2160,10 @@ foceiControl <- function(
       call. = FALSE
     )
     fast <- FALSE
+  }
+  if (.sensPruneDefault) {
+    sensPrune <- getOption("nlmixr2est.sensPrune", isTRUE(fast))
+    checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
   }
   if (checkmate::testIntegerish(innerOpt, lower = 1, upper = 6, len = 1)) {
     innerOpt <- as.integer(innerOpt)
@@ -2619,6 +2627,7 @@ foceiControl <- function(
     outerOptTxt = .outerOptTxt,
     outerOptDefault = .outerOptDefault,
     relTolDefault = .relTolDefault,
+    sensPruneDefault = .sensPruneDefault,
     rmatNorm = rmatNorm,
     rmatNormLlik = rmatNormLlik,
     smatNorm = smatNorm,
@@ -2830,6 +2839,9 @@ foceiControl <- function(
   # a defaulted rel.tol is rebuilt from sigdig and fast
   if (isTRUE(object$relTolDefault)) {
     .w <- setdiff(.w, which(names(.ret) == "rel.tol"))
+  }
+  if (isTRUE(object$sensPruneDefault)) {
+    .w <- setdiff(.w, which(names(.ret) == "sensPrune"))
   }
   # print is kept only as iterPrintControl, which is otherwise internal
   if (!identical(object$iterPrintControl, .ret$iterPrintControl)) {
