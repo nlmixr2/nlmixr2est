@@ -378,15 +378,18 @@ test_that("a fallback to imp runs with the control's covImpControl", {
   local_mocked_bindings(
     .covRecompute = function(fit, method, control = NULL) {
       .calls$ctl[[method]] <- control
-      list(covMethod = method)
+      list(covMethod = method, control = control)
     },
     .covInstallResult = function(env, r, warn = FALSE, what = r$covMethod) {
+      .calls$installed <- r
       env$covMethod <- what
       TRUE
     }
   )
   expect_true(.covFallbackAfterFit(.fit))
   expect_identical(.calls$ctl$imp, impCovControl(isample = 500L, impSeed = 7L))
+  # the recompute's own result is the one installed
+  expect_identical(.calls$installed, list(covMethod = "imp", control = .calls$ctl$imp))
   expect_identical(.fit$env$covOptions$imp$isample, 500L)
   expect_identical(.fit$env$covOptions$imp$impSeed, 7L)
   # no covImpControl: the defaults
