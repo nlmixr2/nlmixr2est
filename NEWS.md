@@ -79,6 +79,27 @@
 
 ## New features
 
+- `foceiControl(adjointGrad = TRUE)` forms the analytic gradient of FOCEi and
+  FOCE with rxode2's discrete adjoint instead of forward sensitivities in the
+  structural parameters (it implies `fast = TRUE`, `etaPolish = "none"` and the
+  `"nlminb"` outer optimizer unless given).  liblsoda solves the states and
+  their random-effect sensitivities once with its steps recorded, and one
+  backward sweep over exactly those steps gives the exact inner Hessian, the
+  log-determinant derivative and the gradient of the structural parameters that
+  have no random effect; mu-referenced parameters and covariate coefficients
+  follow from the adjoint vector alone.  The gradient equals the forward one up
+  to the solver tolerance; it pays off from about five states with several
+  non-mu-referenced parameters, and is not faster on small models.  Modeled
+  bioavailability, lag, rate and duration (without an eta in a bioavailability
+  or lag), several endpoints, an eta in an initial condition and FOCE+ are
+  covered.  A fit the route does not cover (another solver, steady-state or
+  replace/multiply records, `linCmt()`, `delay()`, AGQ, `ll()` endpoints, ...)
+  says why once and runs on the forward gradient, as does a fit in which
+  rxode2 declines a subject at run time.  Nothing changes for a fit that does
+  not set the option.  The warm start of the inner optimizer gets the true
+  `d eta-hat / d theta` of the adjoint route.  Needs an rxode2 with the
+  discrete adjoint (rxode2 #2172, #2174, #2176, #2177).
+
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
   `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit (liblsoda,
   no steady state, no modeled `f()`/`alag()`/`rate()`/`dur()`) from one seeded reverse sweep over the
