@@ -15097,8 +15097,22 @@ static bool foceiFdFullFromStore(Environment e, bool needS, FdFullResult &res) {
   return true;
 }
 
+// The full R as the native step would repair it (covAccept()): list(cov = inverse of the
+// repaired R, type = "r+" or "|r|"), dimnamed like R; NULL when R needs no repair or
+// cannot be repaired.
+//[[Rcpp::export]]
+RObject covFdFullRepair_(NumericMatrix R, double cholSEtol, double cholAccept) {
+  arma::mat U, cov;
+  int rc = covAccept(as<arma::mat>(R), cholSEtol, cholAccept, U);
+  if (rc < 2) return R_NilValue;
+  foceiCholInv(U, cov, "full Hessian (R)");
+  NumericMatrix covRep = wrap(cov);
+  covRep.attr("dimnames") = R.attr("dimnames");
+  return List::create(_["cov"] = covRep, _["type"] = rc == 2 ? "r+" : "|r|");
+}
+
 // Install the full stage for .foceiInstallFdFullCov: the natural cov solve(R) as
-// e[".fdFullCov"] and S as e[".fdFullS"].
+// e[".fdFullCov"], its repair as e[".fdFullRepair"] and S as e[".fdFullS"].
 static bool foceiFdFullStash(Environment e, const FdFullResult &res) {
   arma::mat cov;
   if (!foceiFdFullCovOf(res, cov)) return false;   // cov = Rinv
@@ -15109,6 +15123,8 @@ static bool foceiFdFullStash(Environment e, const FdFullResult &res) {
   NumericMatrix Rout = wrap(res.R);
   Rout.attr("dimnames") = List::create(res.nm, res.nm);
   e[".fdFullR"] = Rout;
+  // R repaired as the native step repairs its own, for a native "r+" / "|r|"
+  e[".fdFullRepair"] = covFdFullRepair_(Rout, op_focei.cholSEtol, op_focei.cholAccept);
   e[".fdFullH"] = NumericVector(res.h.begin(), res.h.end());
   e[".fdFullX0"] = NumericVector(res.x0.begin(), res.x0.end());
   // how a hint served, for the fit's record (.covPrecursorRecord)

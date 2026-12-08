@@ -200,29 +200,6 @@
   .shapes
 }
 
-#' The full R repaired by the native covariance step's rule
-#'
-#' `covAcceptRule()` (src/cholse.cpp) under the fit's `cholSEtol` / `cholAccept`, as
-#' the native theta-only step applies it.
-#' @param .ret focei fit environment
-#' @return list(cov = inverse of the repaired R, type = "r+" or "|r|"), or `NULL` when
-#'   R is not stored, needs no repair or cannot be repaired
-#' @noRd
-.foceiFdFullRepair <- function(.ret) {
-  .R <- get0(".fdFullR", envir = .ret, inherits = FALSE)
-  if (!is.matrix(.R)) {
-    return(NULL)
-  }
-  .ctl <- function(n, d) tryCatch(rxode2::rxGetControl(.ret$ui, n, d), error = function(e) d)
-  .a <- covAccept_(.R, .ctl("cholSEtol", (.Machine$double.eps)^(1 / 3)), .ctl("cholAccept", 1e-3))
-  if (!(.a$type %in% c("+", "|"))) {
-    return(NULL)
-  }
-  .cov <- chol2inv(.a$U)
-  dimnames(.cov) <- dimnames(.R)
-  list(cov = .cov, type = if (.a$type == "+") "r+" else "|r|")
-}
-
 #' Install the C++ FD-full covariance as `fit$cov` (and `fit$covR/covS/covRS`) when
 #' `covFull = TRUE`, routing on the requested covMethod: "r,s" -> the sandwich
 #' `Rinv %*% S %*% Rinv`, "s" -> `solve(S)`, "r" -> `Rinv`; an "r,s" with an
@@ -252,9 +229,10 @@
   } # analytic / failed / "" / boundary -> keep native
   .S <- get0(".fdFullS", envir = .ret, inherits = FALSE)
   .full <- .foceiFdFullShapes(get(".fdFullCov", envir = .ret), .S)
-  # Where the native step repaired its R ("r+" / "|r|", covAcceptRule()), apply the same
-  # rule to the full R, so a noise-level eigenvalue's sign does not decide the result
-  .rep <- if (grepl("^(r\\+|\\|r\\|)", .covBaseName(.env))) .foceiFdFullRepair(.ret)
+  # Where the native step repaired its R ("r+" / "|r|"), take the full R as C++ repaired
+  # it by the same rule (foceiFdFullStashRepair()), so a noise-level eigenvalue's sign
+  # does not decide the result
+  .rep <- if (grepl("^(r\\+|\\|r\\|)", .covBaseName(.env))) get0(".fdFullRepair", envir = .ret, inherits = FALSE)
   if (!is.null(.rep)) {
     .full <- .foceiFdFullShapes(.rep$cov, .S)
     .env <- sub("^(r\\+|\\|r\\|)", .rep$type, .env)

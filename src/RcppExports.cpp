@@ -573,6 +573,19 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// covFdFullRepair_
+RObject covFdFullRepair_(NumericMatrix R, double cholSEtol, double cholAccept);
+RcppExport SEXP _nlmixr2est_covFdFullRepair_(SEXP RSEXP, SEXP cholSEtolSEXP, SEXP cholAcceptSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericMatrix >::type R(RSEXP);
+    Rcpp::traits::input_parameter< double >::type cholSEtol(cholSEtolSEXP);
+    Rcpp::traits::input_parameter< double >::type cholAccept(cholAcceptSEXP);
+    rcpp_result_gen = Rcpp::wrap(covFdFullRepair_(R, cholSEtol, cholAccept));
+    return rcpp_result_gen;
+END_RCPP
+}
 // foceiFitCpp_
 Environment foceiFitCpp_(Environment e);
 RcppExport SEXP _nlmixr2est_foceiFitCpp_(SEXP eSEXP) {

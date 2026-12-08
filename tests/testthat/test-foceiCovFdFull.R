@@ -67,24 +67,44 @@ test_that("an indefinite full R stays out of covR and covList when another shape
   expect_identical(sort(names(.e$covList)), c("r", "s"))
 })
 
+# a 3 x 3 full R with eigenvalues 10, 3 and `lmin`, stashed as the C++ full stage
+# stashes it (.fdFullRepair from covFdFullRepair_() at foceiControl()'s tolerances)
+.fdRepairEnv <- function(covMethod, lmin, S = NULL) {
+  .q <- qr.Q(qr(matrix(c(1, 2, 3, -1, 1, 0.5, 2, 0, 1), 3)))
+  .R <- .q %*% diag(c(10, 3, lmin)) %*% t(.q)
+  .R <- 0.5 * (.R + t(.R))
+  .n <- c("tka", "tcl", "om.eta.ka")
+  dimnames(.R) <- list(.n, .n)
+  .e <- new.env(parent = emptyenv())
+  .e$.fdFullR <- .R
+  .e$.fdFullCov <- solve(.R)
+  .e$.fdFullRepair <- covFdFullRepair_(.R, (.Machine$double.eps)^(1 / 3), 1e-3)
+  if (!is.null(S)) {
+    dimnames(S) <- list(.n, .n)
+    .e$.fdFullS <- S
+  }
+  .e$cov <- matrix(0.25, 1, 1, dimnames = list("tka", "tka"))
+  .e$covMethod <- covMethod
+  .e
+}
+
+test_that("covFdFullRepair_() repairs the full R by the native step's rule", {
+  .tol <- (.Machine$double.eps)^(1 / 3)
+  expect_null(covFdFullRepair_(.fdRepairEnv("r", 1)$.fdFullR, .tol, 1e-3))
+  .R <- .fdRepairEnv("r", -0.05)$.fdFullR
+  .rep <- covFdFullRepair_(.R, .tol, 1e-3)
+  expect_identical(.rep$type, "|r|")
+  expect_identical(dimnames(.rep$cov), dimnames(.R))
+  expect_equal(.rep$cov, chol2inv(covAccept_(.R, .tol, 1e-3)$U), ignore_attr = TRUE)
+  .rep <- covFdFullRepair_(.fdRepairEnv("r", 1e-7)$.fdFullR, .tol, 1e-3)
+  expect_identical(.rep$type, "r+")
+})
+
 test_that("a native \"|r|\" repairs the full R the same way, whatever its noise-level sign", {
   # one small eigenvalue: whether the full R comes out indefinite or barely PD must not
   # decide whether the full covariance is installed
-  .ev <- function(lmin) {
-    .q <- qr.Q(qr(matrix(c(1, 2, 3, -1, 1, 0.5, 2, 0, 1), 3)))
-    .R <- .q %*% diag(c(10, 3, lmin)) %*% t(.q)
-    .R <- 0.5 * (.R + t(.R))
-    .n <- c("tka", "tcl", "om.eta.ka")
-    .e <- new.env(parent = emptyenv())
-    .e$.fdFullR <- .R
-    .e$.fdFullCov <- solve(.R)
-    dimnames(.e$.fdFullR) <- dimnames(.e$.fdFullCov) <- list(.n, .n)
-    .e$cov <- matrix(0.25, 1, 1, dimnames = list("tka", "tka"))
-    .e$covMethod <- "|r|"
-    .e
-  }
-  .neg <- .ev(-0.05)
-  .pos <- .ev(0.05)
+  .neg <- .fdRepairEnv("|r|", -0.05)
+  .pos <- .fdRepairEnv("|r|", 0.05)
   expect_true(.foceiInstallFdFullCov(.neg))
   expect_true(.foceiInstallFdFullCov(.pos))
   expect_identical(.neg$covMethod, "|r| (full)")
@@ -95,32 +115,14 @@ test_that("a native \"|r|\" repairs the full R the same way, whatever its noise-
   expect_equal(unname(.neg$cov), .abs, tolerance = 1e-6)
   expect_equal(unname(.neg$covR), .abs, tolerance = 1e-6)
   # a native step that did not repair R still rejects an indefinite full R
-  .r <- .ev(-0.05)
-  .r$covMethod <- "r"
+  .r <- .fdRepairEnv("r", -0.05)
   expect_false(suppressWarnings(.foceiInstallFdFullCov(.r)))
   expect_identical(dim(.r$cov), c(1L, 1L))
 })
 
 test_that("a repaired full R feeds the sandwich and relabels a native \"r+\"", {
-  .ev <- function(covMethod, lmin, S = NULL) {
-    .q <- qr.Q(qr(matrix(c(1, 2, 3, -1, 1, 0.5, 2, 0, 1), 3)))
-    .R <- .q %*% diag(c(10, 3, lmin)) %*% t(.q)
-    .R <- 0.5 * (.R + t(.R))
-    .n <- c("tka", "tcl", "om.eta.ka")
-    dimnames(.R) <- list(.n, .n)
-    .e <- new.env(parent = emptyenv())
-    .e$.fdFullR <- .R
-    .e$.fdFullCov <- solve(.R)
-    if (!is.null(S)) {
-      dimnames(S) <- list(.n, .n)
-      .e$.fdFullS <- S
-    }
-    .e$cov <- matrix(0.25, 1, 1, dimnames = list("tka", "tka"))
-    .e$covMethod <- covMethod
-    .e
-  }
   .S <- diag(c(2, 1, 0.5))
-  .e <- .ev("|r|,s", -0.05, .S)
+  .e <- .fdRepairEnv("|r|,s", -0.05, .S)
   expect_true(.foceiInstallFdFullCov(.e))
   expect_identical(.e$covMethod, "|r|,s (full)")
   .eg <- eigen(.e$.fdFullR, symmetric = TRUE)
@@ -128,10 +130,10 @@ test_that("a repaired full R feeds the sandwich and relabels a native \"r+\"", {
   expect_equal(unname(.e$cov), .abs %*% .S %*% .abs, tolerance = 1e-6)
   expect_equal(unname(.e$covR), .abs, tolerance = 1e-6)
   # the full R's own rule decides the label: too far from PD for "r+" -> "|r|"
-  .e <- .ev("r+", -0.05)
+  .e <- .fdRepairEnv("r+", -0.05)
   expect_true(.foceiInstallFdFullCov(.e))
   expect_identical(.e$covMethod, "|r| (full)")
-  .e <- .ev("r+", -1e-5)
+  .e <- .fdRepairEnv("r+", -1e-5)
   expect_true(.foceiInstallFdFullCov(.e))
   expect_identical(.e$covMethod, "r+ (full)")
   .ch <- cholSEpd_(.e$.fdFullR, (.Machine$double.eps)^(1 / 3))
@@ -140,15 +142,15 @@ test_that("a repaired full R feeds the sandwich and relabels a native \"r+\"", {
   expect_equal(unname(.e$covR), unname(.e$cov))
   # a near-singular full R is repaired by the same rule whichever sign its smallest
   # eigenvalue has, not only when it fails the plain positive-definite check
-  .p <- .ev("r+", 1e-7)
-  .n <- .ev("r+", -1e-7)
+  .p <- .fdRepairEnv("r+", 1e-7)
+  .n <- .fdRepairEnv("r+", -1e-7)
   expect_true(.foceiInstallFdFullCov(.p))
   expect_true(.foceiInstallFdFullCov(.n))
   expect_identical(.p$covMethod, "r+ (full)")
   expect_identical(.n$covMethod, "r+ (full)")
   expect_equal(.p$cov, .n$cov, tolerance = 1e-4)
   # a requested sandwich over a native "|r|" (theta-only S unusable) names the repair
-  .e <- .ev("|r|", -0.05, .S)
+  .e <- .fdRepairEnv("|r|", -0.05, .S)
   .e$ui <- new.env(parent = emptyenv())
   .e$ui$control <- list(covMethod = .covMethodSlot[["r,s"]])
   expect_true(.foceiInstallFdFullCov(.e))
