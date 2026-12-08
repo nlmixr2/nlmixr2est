@@ -93,7 +93,7 @@
   bioavailability, lag, rate and duration (without an eta in a bioavailability
   or lag), several endpoints, an eta in an initial condition and FOCE+ are
   covered.  A fit the route does not cover (another solver, steady-state or
-  replace/multiply records, `linCmt()`, `delay()`, AGQ, ...)
+  replace/multiply records, `linCmt()`, `delay()`, ...)
   says why once and runs on the forward gradient.  A subject rxode2 declines
   at run time is said once and takes the per-subject finite difference of a
   failed subject (as on the forward route) while the other subjects keep the
@@ -121,6 +121,17 @@
   is the true `d eta-hat / d theta`.  A modeled bioavailability, lag, rate or duration, steady state, censoring,
   `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient and say why once.  Nothing changes for a
   fit that does not set the option.
+
+- `agqControl(adjointGrad = TRUE)` (or `foceiControl(nAGQ = k, adjointGrad = TRUE)`) forms the
+  gradient of the adaptive-quadrature objective (`nAGQ > 1`, Gaussian endpoints without
+  censoring, liblsoda) from rxode2's discrete adjoint.  Every quadrature node trajectory gets one
+  backward sweep, the dependence of the node placement (the Cholesky factor of the
+  determinant Hessian) on the parameters is one more seed set at the mode, and the mode enters
+  through the same adjoint vector as in FOCEi.  The gradient equals the forward AGQ gradient up to
+  the solver tolerance.  It is slower than the forward gradient on small models (the node
+  solves carry the random-effect sensitivities too); the route is opt-in and the forward
+  gradient stays the default.  Laplace (`nAGQ = 1`), `ll()` endpoints and censored data say why
+  once and keep the forward gradient.
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
   `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit (liblsoda,
