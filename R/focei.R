@@ -4663,7 +4663,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 12: extended mu-referencing changes the augmented outer model.
   ## Version 13: the ll() outer model carries the 3rd-order eta block (exact dH/dX).
   ## Version 14: the fast gradient's augmented model integrates only the eta x direction second-order rows.
-  .cacheFormat <- 14L
+  ## Version 15: the ll() outer model integrates the third-order eta x eta x dir states once per unordered triple.
+  .cacheFormat <- 15L
   .conditional <- rxode2::rxGetControl(.ui, "innerHessian", "focei") == "conditional" ||
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(

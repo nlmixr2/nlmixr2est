@@ -2231,7 +2231,11 @@
   minimal = FALSE
 ) {
   order <- as.integer(order)
-  minimal <- isTRUE(minimal) && order >= 2L && !isTRUE(third) && "symmetric" %in% names(formals(rxode2::.rxSens))
+  minimal <- isTRUE(minimal) &&
+    order >= 2L &&
+    "symmetric" %in% names(formals(rxode2::.rxSens)) &&
+    (!isTRUE(third) ||
+      is.function(get0(".rxSensSymGrid3", asNamespace("rxode2"))))
   .key <- tryCatch(
     paste0(
       rxUiGet.foceiModelDigest(list(ui)),
@@ -2354,11 +2358,15 @@
       } else {
         .nmRxSens(.s, .mfDirs, .mfDirs)
       }
-      # stored name of the 2nd-order pair (a, b): (eta, eta) with the earlier eta first, (theta, eta)
+      # stored name of the 2nd-order pair (a, b): (eta, eta) with the earlier eta first, (theta, eta);
+      # of the 3rd-order triple: (theta, eta, eta) with the etas ordered, or three etas ordered
       .pair2 <- function(.d) {
         if (minimal && length(.d) == 2L) {
           .ie <- startsWith(.d, "ETA_")
           if ((.ie[1L] && !.ie[2L]) || (all(.ie) && match(.d[1L], .etaM) > match(.d[2L], .etaM))) .d <- rev(.d)
+        } else if (minimal && length(.d) == 3L) {
+          .ie <- startsWith(.d, "ETA_")
+          .d <- c(.d[!.ie], .d[.ie][order(match(.d[.ie], .etaM))])
         }
         .d
       }
@@ -2515,7 +2523,11 @@
           !.foceiIcDependsOn(.s, .st, .mfDirs)
       ) {
         .k3 <- c(.e3, setdiff(.mfDirs, .e3))
-        .s3 <- rxode2::.rxSens(.s, .e3, .e3, .k3)
+        .s3 <- if (minimal) {
+          rxode2::.rxSens(.s, .k3, .e3, .e3, symmetric = TRUE)
+        } else {
+          rxode2::.rxSens(.s, .e3, .e3, .k3)
+        }
         .P3 <- expand.grid(i = .e3, j = .e3, k = .k3, stringsAsFactors = FALSE)
         .o3 <- function(.v) match(.v, .k3)
         .P3 <- .P3[.o3(.P3$i) <= .o3(.P3$j) & .o3(.P3$j) <= .o3(.P3$k), , drop = FALSE]

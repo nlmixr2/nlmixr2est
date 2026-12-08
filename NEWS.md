@@ -54,6 +54,7 @@
 ## New features
 
 - The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid; a model with a modeled `f()`/`alag()`/`rate()`/`dur()` keeps the full grid too.
+- The same smaller sensitivity grid now serves the fast `ll()` gradient (second order, and the third-order eta x eta x direction block stored once per unordered triple: warf3 ll() 516 to 240 states, about 2.5 times faster gradient) and the fast adaptive Gaussian quadrature gradient (`nAGQ > 1`), with the same gradient to solver tolerance.  The `ll()` case needs the rxode2 change in nlmixr2/rxode2 that stores third-order triples once; without it that model keeps the full grid.
 - With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles,
   nlmixr2/rxode2#1926), the FOCEi and nlm-family fit setups compile their
   prediction, inner and sensitivity models in the background, as many at once
