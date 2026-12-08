@@ -24,7 +24,12 @@ nmTest({
       cp ~ add(add.sd)
     })
   }
-  .fit <- function(subjConst, est = "focei", d = nlmixr2data::theo_sd) {
+  .fit <- function(
+    subjConst,
+    est = "focei",
+    d = nlmixr2data::theo_sd,
+    fast = FALSE
+  ) {
     withr::with_options(list(rxode2.subjConst = subjConst), {
       .ui <- suppressMessages(rxode2::rxode2(.mod))
       suppressMessages(nlmixr2(
@@ -36,7 +41,8 @@ nmTest({
           calcTables = FALSE,
           covMethod = "",
           maxInnerIterations = 50L,
-          maxOuterIterations = 3L
+          maxOuterIterations = 3L,
+          fast = fast
         )
       ))
     })
@@ -51,6 +57,17 @@ nmTest({
       expect_identical(.on$theta, .off$theta)
     })
   }
+
+  test_that("a fast = TRUE fit is the same with and without subject-level values", {
+    # the augmented model is solved, so the inner model is a peer on its block
+    skip_if_not_installed("nlmixr2data")
+    .on <- .fit(TRUE, "focei", fast = TRUE)
+    .off <- .fit(FALSE, "focei", fast = TRUE)
+    expect_identical(.odeSwapInfo()$poolName, "outer")
+    expect_identical(.on$objf, .off$objf)
+    expect_identical(as.matrix(.on$eta), as.matrix(.off$eta))
+    expect_identical(.on$theta, .off$theta)
+  })
 
   test_that("a time-varying covariate is read at every record", {
     skip_if_not_installed("nlmixr2data")
