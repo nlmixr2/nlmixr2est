@@ -3098,11 +3098,11 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (is.null(.pc) || .pc$bare) {
     return(NULL)
   }
-  .E <- 16L # rxode2lincmt's RX_LINCMT_ETA_MAX
   .neta <- .s$..maxEta
-  if (.neta < 1L || .neta > .E) {
+  if (.neta < 1L || .neta > .foceiEcDirMax()) {
     return(NULL)
   }
+  .E <- .foceiEcStride(.neta)
   .eta <- paste0("ETA_", seq_len(.neta), "_")
   .a <- .pc$args
   .txt <- vapply(seq_along(.a), function(i) .foceiEcSe(.a[[i]]), character(1))
@@ -3118,16 +3118,63 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .s
 }
 
+#' Direction stride of the eta-space carry
+#'
+#' The kernel's buffers and the `which2` encoding scale with the stride; its
+#' default (16) zeroes thousands of doubles per record for the two or three
+#' directions a model usually has.  Power of two so the inner and the outer
+#' model of one fit (their direction counts differ) usually share it and do
+#' not make the kernel drop its carry between solves.
+#' @param n number of directions (at most [.foceiEcDirMax()])
+#' @return integer stride, `n` rounded up to a power of two (at least 2, at
+#'   most [.foceiEcDirMax()]); 16 when the kernel has no stride sentinel
+#' @noRd
+.foceiEcStride <- function(n) {
+  if (!.foceiEcStrideCapable()) {
+    return(16L)
+  }
+  as.integer(min(2^ceiling(log2(max(2L, n))), .foceiEcDirMax()))
+}
+
+#' Most directions the eta-space carry takes
+#'
+#' rxode2lincmt's `.linCmtEtaDirMax()` (the largest stride `which1 = -39`
+#' accepts); 16, the fixed stride, for a kernel without the sentinel.  Runs
+#' inside the model digest, so it never errors.
+#' @return integer
+#' @noRd
+.foceiEcDirMax <- function() {
+  if (!.foceiEcStrideCapable()) {
+    return(16L)
+  }
+  .m <- tryCatch(
+    as.integer(get(".linCmtEtaDirMax", envir = asNamespace("rxode2lincmt"))()),
+    error = function(e) NA_integer_
+  )
+  if (length(.m) != 1L || is.na(.m) || .m < 16L) 16L else .m
+}
+
+#' Does the loaded rxode2lincmt take the stride sentinel (`which1 = -39`)?
+#'
+#' Detected via `.linCmtEtaDirMax()`, added with it; an older kernel decodes
+#' every `which2` with stride 16 and does not know `-39`.
+#' @noRd
+.foceiEcStrideCapable <- function() {
+  .ns <- tryCatch(asNamespace("rxode2lincmt"), error = function(e) NULL)
+  !is.null(.ns) && exists(".linCmtEtaDirMax", envir = .ns, inherits = FALSE)
+}
+
 #' Advance the eta/direction carry and read the concentration and its derivatives
 #' @param g slot derivative lines from [.foceiEcGradLines()]
 #' @param txt rxode2 text of the structural call's arguments
 #' @param n number of directions
-#' @param E rxode2lincmt's RX_LINCMT_ETA_MAX
+#' @param E direction stride of the carry (see [.foceiEcStride()])
 #' @param order 1 leaves out the second-order reads
 #' @return character lines: `rx_ecAdv_`, `rx_lcConc_`, `rx_ecC<i>_`, `rx_ecC<i>_<j>_`
 #' @noRd
 .foceiEcCarryLines <- function(g, txt, n, E, order = 2L) {
   .lines <- c(
+    if (.foceiEcStrideCapable()) paste0("rx_ecStr_~", .foceiEcCall(txt, "-39", E)),
     g,
     paste0("rx_ecAdv_=", .foceiEcCall(txt, "-32", 0L)),
     paste0("rx_lcConc_~", .foceiEcCall(txt, "-1", -1L)),
@@ -3176,7 +3223,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @param a structural call's symengine arguments
 #' @param txt their rxode2 text
 #' @param eta eta symbol names
-#' @param E rxode2lincmt's RX_LINCMT_ETA_MAX
+#' @param E direction stride of the carry (see [.foceiEcStride()])
 #' @param order 1 leaves out the second-order slot derivatives
 #' @return character lines (`~` assignments)
 #' @noRd
@@ -4627,7 +4674,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## linCmt() sensitivity-carry substitution (3b.3) changes the inner model
   ## text; it depends on the control, on whether the loaded rxode2 has the
   ## carry sentinels and on how many carry columns it has (the pairs past
-  ## them keep the standard gradient), so all three key the cache.
+  ## them keep the standard gradient), so all three key the cache, as do
+  ## whether rxode2lincmt takes the eta-carry stride sentinel and how many
+  ## directions that carry takes.
   ## covsInterpolation gates the substitution ("linear" skips it), so it must
   ## key the cache too, else a locf build would be reused for a linear fit
   .linCmtCarry <- paste0(
@@ -4636,6 +4685,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .rxFoceiLinCmtCarryCapable(),
     ",",
     .rxFoceiLinCmtCarryMaxPairs(),
+    ",",
+    .foceiEcStrideCapable(),
+    ",",
+    .foceiEcDirMax(),
     ",",
     paste(rxode2::rxGetControl(.ui, "rxControl", NULL)$covsInterpolation, collapse = ",")
   )
@@ -6226,17 +6279,21 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 
 #' Background model compiles during a fit's setup (rxode2's `.rxCompileAsyncBegin()`)
 #'
-#' One scope per fit; a nested begin is a no-op.  The compiles are in the background only
-#' with `options(rxode2.compile.async = TRUE)`; an rxode2 without the functions compiles in
-#' the foreground as before.
+#' One scope per fit; a nested begin is a no-op.  rxode2 compiles in the background
+#' unless `options(rxode2.compile.async = FALSE)`; an rxode2 without the functions
+#' compiles in the foreground as before.
+#' @param cores the fit's compile cores (`.nlmixr2estCompileCores()`)
 #' @return `TRUE` when this call opened the scope (and so must close it)
 #' @noRd
-.foceiCompileAsyncBegin <- function() {
-  .f <- get0(".rxCompileAsyncBegin", envir = asNamespace("rxode2"), inherits = FALSE)
-  if (!is.function(.f) || !is.null(nlmixr2global$compileAsync)) {
+.foceiCompileAsyncBegin <- function(cores = NULL) {
+  if (!is.null(nlmixr2global$compileAsync)) {
     return(invisible(FALSE))
   }
-  nlmixr2global$compileAsync <- .f()
+  .t <- .nlmixr2estCompileAsyncBegin(cores)
+  if (is.null(.t)) {
+    return(invisible(FALSE))
+  }
+  nlmixr2global$compileAsync <- .t
   invisible(TRUE)
 }
 
@@ -6246,7 +6303,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .t <- nlmixr2global$compileAsync
   if (!is.null(.t)) {
     on.exit(nlmixr2global$compileAsync <- NULL, add = TRUE)
-    get0(".rxCompileAsyncEnd", envir = asNamespace("rxode2"), inherits = FALSE)(.t)
+    .nlmixr2estCompileAsyncEnd(.t)
   }
   invisible()
 }
@@ -6969,7 +7026,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   invisible()
 }
 
-.foceiFamilyReturn <- function(env, ui, ..., method = NULL, est = "none") {
+.foceiFamilyReturn <- function(env, ui, ..., method = NULL, est = "none", addFoceiObjf = NA) {
   .control <- ui$control
   .control$est <- est
   ui$control <- .control
@@ -7071,12 +7128,12 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # happen -- the bulk of setup cost.  It is timed as "setup" (matching the
   # historical setupTime, which was measured around rxSymPySetupPred) so it is
   # not silently absorbed into the "other" bucket.
-  # With options(rxode2.compile.async = TRUE) the models' C compiles run in the
-  # background while the setup goes on; all are joined before the fit
-  # (.foceiFitInternal).
+  # The models' C compiles run in the background while the setup goes on
+  # (unless options(rxode2.compile.async = FALSE)); all are joined before the
+  # fit (.foceiFitInternal).
   .asyncOwn <- FALSE
   on.exit(if (.asyncOwn) try(.foceiCompileAsyncEnd(), silent = TRUE), add = TRUE)
-  .asyncOwn <- .foceiCompileAsyncBegin()
+  .asyncOwn <- .foceiCompileAsyncBegin(.nlmixr2estCompileCores(ui))
   if (!identical(rxode2::rxGetControl(ui, "muModel", "none"), "none")) {
     # the mu-referenced regression uses baseline covariates, so time-varying
     # ones stay with the outer optimizer
@@ -7404,7 +7461,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     assign("ui", rxode2::rxUiCompress(.env$ui), envir = .env)
   })
   .nAGQ <- tryCatch(.ret$foceiControl$nAGQ, error = function(e) 0L)
-  if (any(names(.ret) == "CWRES") && regexpr("^fo", est) == -1 && !isTRUE(.nAGQ > 0)) {
+  if (is.na(addFoceiObjf)) {
+    # a FOCE fit (interaction = 0: posthoc, ifoce, mfoce, ...) keeps its own
+    # objective; the output pass forces interaction = 0 and asks explicitly
+    .interaction <- tryCatch(.ret$foceiControl$interaction, error = function(e) 1L)
+    addFoceiObjf <- !identical(as.integer(.interaction), 0L)
+  }
+  if (any(names(.ret) == "CWRES") && regexpr("^fo", est) == -1 && !isTRUE(.nAGQ > 0) && addFoceiObjf) {
     # focei is available; add objective function.  Quadrature fits (laplace/agq,
     # nAGQ > 0) keep their own objective row active; use setOfv(fit, "focei") to
     # add the focei objective explicitly.
@@ -7525,7 +7588,7 @@ nlmixr2Est.output <- function(env, ...) {
   if (!exists("est", envir = env)) {
     env$est <- "posthoc"
   }
-  .foceiFamilyReturn(env, .ui, ..., est = env$est)
+  .foceiFamilyReturn(env, .ui, ..., est = env$est, addFoceiObjf = TRUE)
 }
 attr(nlmixr2Est.output, "nlmixr2LikPenalty") <- "full"
 # "output" is not an estimation method: it takes a completed environment and

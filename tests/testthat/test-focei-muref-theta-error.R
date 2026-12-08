@@ -3,6 +3,26 @@
 # direction alone drops the explicit dR/dtheta part, which a residual slot adds back.  The
 # analytic outer gradient (fast = TRUE) must agree with a central difference of the objective.
 nmTest({
+  test_that("mu-ref theta also in the residual model: shared theta, eta still counted once", {
+    .ui <- rxode2::rxode2(function() {
+      ini({
+        tcl <- 1.0
+        add.sd <- 0.4
+        b <- 0.1
+        eta.cl ~ 0.07
+      })
+      model({
+        cl <- exp(tcl + eta.cl + b * WT)
+        sdr <- add.sd + 0.3 * exp(tcl)
+        cp <- 100 / cl
+        cp ~ add(sdr)
+      })
+    })
+    expect_true("tcl" %in% .foceiSharedThetas(.ui))
+    # the covariate coefficient may still scale eta.cl's direction
+    expect_identical(.foceiEtaOccurrence(.ui)[["eta.cl"]], 1L)
+  })
+
   test_that("fast gradient: mu-ref theta also in the residual model matches central differences", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
