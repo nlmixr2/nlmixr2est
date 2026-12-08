@@ -2234,9 +2234,11 @@
 #' @return logical
 #' @noRd
 .foceiAnalyticSymOk <- function(.s) {
+  # ..mtime also carries rx_time_pk and fixed time switches, which are not jumps
   length(.foceiAnalyticDoseVars(.s)) == 0L &&
+    !any(grepl("^mtime\\(", get0("..mtime", envir = .s, inherits = FALSE))) &&
     !any(vapply(
-      c("..mtime", "..mtimeOrd", "..mtimeVars", "..eventVars"),
+      c("..mtimeOrd", "..mtimeVars", "..eventVars"),
       function(.v) {
         length(get0(.v, envir = .s, inherits = FALSE)) > 0L
       },
