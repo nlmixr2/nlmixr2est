@@ -62,6 +62,12 @@
 
 ## New features
 
+- With an rxode2 that provides subject-level values (rxode2 #1726), pooled ODE
+  solves used them: a pool model given a block got its own, so no model read a
+  block laid out for another.  A peer was refused one while the solved model
+  kept such values.  With an older rxode2 every model computed these lines on
+  each call, as before.  Fits were unchanged either way
+  (`options(rxode2.subjConst = FALSE)` gives identical results).
 - `foceiControl(covGrad = TRUE)` (opt-in, default `FALSE`): on a `fast = TRUE`
   fit, the full covariance takes `S` from
   the exact per-subject scores of the analytic gradient and `R` from central
