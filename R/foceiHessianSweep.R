@@ -418,7 +418,8 @@
       any(!(.wh0 %in% c(1, 10))),
     anyMult = any(.evid == 6) || any(.whI == 5),
     multCmt = if (any(.whI == 5)) NA_character_ else .foceiMultCmt(ui, .cmt[!is.na(.evid) & .evid == 6]),
-    anySs2 = any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(19, 20))
+    anySs2 = any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(19, 20)),
+    cens = any(.col("CENS") != 0, na.rm = TRUE) || any(is.finite(.col("LIMIT")), na.rm = TRUE)
   )
 }
 
