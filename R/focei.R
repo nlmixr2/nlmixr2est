@@ -7437,6 +7437,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # that are not sqrt(diag(fit$cov)), and a setCov() round trip then silently
     # changes them (nlmixr2extra#125).
     .foceiCovGradNote(.ret, .control)
+    .foceiCovSweepNote(.ret, .control)
     .fdFullInstalled <- .foceiInstallFdFullCov(.ret)
     .foceiWarnConditionalCov(.ret, .control)
     # both installers replace $cov with a matrix on the mlogit estimation scale;

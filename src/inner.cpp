@@ -13841,8 +13841,21 @@ RObject covFullRepair_(NumericMatrix R, double cholSEtol, double cholAccept) {
 // Returns 1 when R.0 is installed, 0 when the step must be abandoned (covMethod
 // is 0), and -1 when the analytic R is declined, with covMethod moved to the
 // finite-difference sandwich.
+static bool foceiHessianSweepOn(const FoceiGradPooledSetup &g);
+static bool foceiCovSweepAsked();
 static int foceiCalcRAnalytic(Environment e) {
   rx = getRxSolve_();
+  // options(nlmixr2est.outerHessianSweep = TRUE) and a fit with the sweep model: the full stage takes R from
+  // the one sweep (finite-difference "r,s" sandwich shape), so the augmented solves are not run
+  if (op_focei.covFull && foceiCovSweepAsked() && foceiHessianSweepOn(_gradPooled)) {
+    for (const std::string &m : covFallbackFor(e, "analytic")) {
+      int slot = covSlotOf(m);
+      if (slot != 0) {
+        op_focei.covMethod = slot;
+        return -1;
+      }
+    }
+  }
   // The augmented solves (and the rebuild of the fit's solve) install their own
   // event-sensitivity shape, whose dydt is wider than the fit's compacted layout.
   // Put back the shape that was live on entry for the finite-difference steps after.
@@ -15362,6 +15375,13 @@ static bool foceiFdFullGradDiff(const FdFullCtx &c, const std::vector<int> &row,
   }
   return true;
 }
+static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, const std::vector<double> &x0,
+                              bool needS, arma::mat &R, arma::mat &S, std::string &why);
+// options(nlmixr2est.outerHessianSweep = TRUE): the covariance's R from the sweep when the fit has its model
+static bool foceiCovSweepAsked() {
+  SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.outerHessianSweep"));
+  return TYPEOF(o) == LGLSXP && Rf_length(o) == 1 && LOGICAL(o)[0] == 1;
+}
 static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
                               std::vector<double> &h, bool needS, arma::mat &R, arma::mat &S) {
   std::vector<int> row;
@@ -15422,6 +15442,19 @@ static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullR
   // covGrad = TRUE (opt-in): R from central differences of the exact gradient at relative
   // steps and S from the exact per-subject scores, ahead of the Gill step search they do
   // not need; the stencil below on a decline.  e$covRGrad is TRUE when this served.
+  if (ok && foceiFdFullFastOn() && foceiCovSweepAsked() && foceiFdFullGradOk(c)) {
+    CovStageScope _st(covStFullR);
+    std::vector<int> row;
+    std::string why;
+    if (foceiFdFullRows(row) && foceiFdFullSweepR(c, row, x0, needS, res.R, res.S, why)) {
+      res.h.assign(np, NA_REAL);
+      res.okS = needS;
+      e["covRGrad"] = true;     // R and S from the exact derivatives: the store's grad flag
+      e["covRSweep"] = true;
+      return true;
+    }
+    e["covSweepWhy"] = why.empty() ? std::string("the sweep could not be set up") : why;
+  }
   if (ok && op_focei.covGrad && foceiFdFullFastOn()) {
     CovStageScope _st(covStFullR);
     arma::mat Rg, Sg;
@@ -23540,6 +23573,30 @@ static bool foceiHessianOmega(arma::cube &dOi, arma::cube &d2Oi, arma::mat &d2LD
   return d2Oi.is_finite() && d2LD.is_finite();
 }
 
+// The same three inputs for Omega's variance-covariance elements (the covariance step's parameters):
+// dOmega^-1_q = -Oi D_q Oi, d2Oi_qr = Oi D_q Oi D_r Oi + Oi D_r Oi D_q Oi, d2 log|Omega|_qr = -tr(Oi D_q Oi D_r)
+// (D_q the element's symmetric pattern, same() copies included).
+static bool foceiHessianOmegaNat(const FdFullCtx &c, arma::cube &dOi, arma::cube &d2Oi, arma::mat &d2LD) {
+  const int ne = _gradPooled.neta, no = c.nom;
+  if (no != _gradPooled.nom) return false;
+  const arma::mat &Oi = op_focei.omegaInv;
+  std::vector<arma::mat> D((size_t)no, arma::mat(ne, ne, arma::fill::zeros)), P((size_t)no);
+  for (int q = 0; q < no; ++q) {
+    auto put = [&](int a, int b) { D[(size_t)q](a, b) = 1.0; D[(size_t)q](b, a) = 1.0; };
+    put(c.omA[q] - 1, c.omB[q] - 1);
+    for (int k = 0; k < c.cpA.size(); ++k) if (c.cpOf[k] == q) put(c.cpA[k] - 1, c.cpB[k] - 1);
+    P[(size_t)q] = Oi * D[(size_t)q];
+  }
+  dOi.zeros(ne, ne, std::max(no, 1)); d2Oi.zeros(ne, ne, std::max(no * no, 1)); d2LD.zeros(no, no);
+  for (int q = 0; q < no; ++q) dOi.slice(q) = -P[(size_t)q] * Oi;
+  for (int q = 0; q < no; ++q) for (int r = 0; r < no; ++r) {
+    arma::mat t = P[(size_t)q] * P[(size_t)r] * Oi;
+    d2Oi.slice(q * no + r) = t + t.t();
+    d2LD(q, r) = -arma::trace(P[(size_t)q] * P[(size_t)r]);
+  }
+  return d2Oi.is_finite() && d2LD.is_finite();
+}
+
 // Omega^-1 and its first derivatives from the same map, plus tr28_k =
 // 0.5 tr(dOmega^-1_k Omega).  The R handle's lists are the fallback, and the first
 // use checks this against them so a mismatch falls back for the fit.
@@ -31506,6 +31563,7 @@ struct FoceiHessianCall {
   arma::vec x;
   double step;
   arma::mat eta, hessian;
+  const FdFullCtx *nat = nullptr;   // the covariance step: Omega elements on the natural scale, the raw information out
   FoceiHessianProbes *probes = nullptr;
   int status = -4;
 };
@@ -31812,7 +31870,7 @@ static void foceiHessianAssemble(void *ptr) {
     if (!foceiHessianLayoutValid(g)) return;
     arma::cube doi, d2oi;
     arma::mat d2ld;
-    if (!foceiHessianOmega(doi,d2oi,d2ld)) return;
+    if (!(d.nat ? foceiHessianOmegaNat(*d.nat,doi,d2oi,d2ld) : foceiHessianOmega(doi,d2oi,d2ld))) return;
     std::vector<double> theta(op_focei.fullTheta,op_focei.fullTheta+op_focei.ntheta);
     FoceiHessianModel model{*d.probes,g,theta,frozen,getOpCores(getSolvingOptions(rx))};
     std::vector<VaeOuterE> base(ns);
@@ -31846,7 +31904,10 @@ static void foceiHessianAssemble(void *ptr) {
     arma::mat information(np,np,arma::fill::zeros);
     FoceiHessianSubjects subjects{d,g,base,population,third,thirdR,doi,d2oi,d2ld,dirs,theta,sweep ? &corr : nullptr,sweep && frozen ? &corr0 : nullptr};
     for (int id = 0; id < ns; ++id) if (!subjects.add(id,information)) return;
-    foceiHessianScale(d,g,information);
+    if (d.nat) {   // the covariance step reads the information itself: R = 1/2 the objective's Hessian
+      d.hessian = information;
+      if (d.hessian.is_finite()) d.status = 0;
+    } else foceiHessianScale(d,g,information);
   } catch (...) { d.status = -3; }
 }
 
@@ -31857,9 +31918,9 @@ static bool foceiHessianSensitivitySupport(int n) {
     g.hasR && !g.f2.empty() && !g.rvar2.empty();
 }
 
-static bool foceiHessianObjectiveSupport() {
+static bool foceiHessianObjectiveSupport(bool covStep = false) {   // covStep: the full covariance stage holds covFdDirect
   return !op_focei.fo && !op_focei.conditionalDetRequested && !op_focei.mixIdxN && !op_focei.muGroupN && !op_focei.freezeOde &&
-    !op_focei.covFdDirect && op_focei.priorSpec == NULL && op_focei.npResidScale == 1 &&
+    (covStep || !op_focei.covFdDirect) && op_focei.priorSpec == NULL && op_focei.npResidScale == 1 &&
     nlmixrPenNPop() == 0 && nlmixrPenNSubject() == 0 &&
     odeSwapCanPool(odeSlotOuter) == odeDenyNone;
 }
@@ -31902,6 +31963,47 @@ extern "C" int nlmixr2FoceiOuterHessian(const double *theta, int n, double relSt
     else if (foceiHessianWhy.empty()) foceiHessianWhy = "a subject was refused (its solve or sensitivities at this point were not usable)";
     return d.status;
   } catch (...) { return -3; }
+}
+
+// The covariance step's R from the sweep: the exact Hessian of the objective in the natural parameters
+// (thetas, Omega elements), 1/2 of it, at the modes the exact gradient polished; S from the same call's
+// per-subject scores.  False (with the reason in `why`) leaves the step to its other routes.
+static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, const std::vector<double> &x0,
+                              bool needS, arma::mat &R, arma::mat &S, std::string &why) {
+  const FoceiGradPooledSetup &G = _gradPooled;
+  if (!foceiHessianSweepOn(G)) { why = "the fit has no sweep model"; return false; }
+  ScopedRestore<bool> _gate(op_foceiUseAnalyticGrad);
+  op_foceiUseAnalyticGrad = true;   // the fit clears the analytic gate after the outer optimizer
+  if (!foceiHessianSensitivitySupport((int)G.gMap.size())) {
+    why = std::string("the fit has no sensitivity kernel at this point (") + (op_foceiUseAnalyticGrad ? "" : "gate ") + (G.ok ? "" : "ok ") +
+      (G.isLL ? "ll " : "") + (G.neta > 0 ? "" : "neta0 ") + (G.neta == op_focei.neta ? "" : "netaDiff ") + (G.nLam ? "lam " : "") +
+      (G.gFold.empty() ? "" : "fold ") + (G.hasR ? "" : "noR ") + (G.f2.empty() ? "f2empty " : "") + (G.rvar2.empty() ? "rvar2empty" : "") + ")";
+    return false;
+  }
+  if (!foceiHessianObjectiveSupport(true)) { why = "the objective is outside the analytic Hessian's scope"; return false; }
+  if (!foceiHessianObservationSupport()) { why = "the observations are outside the analytic Hessian's scope"; return false; }
+  arma::vec g0; arma::mat sub, ebes;
+  if (!foceiFdFullGradAt(c, row, x0, g0, needS ? &sub : NULL, &ebes, NULL)) { why = "the exact gradient was not available"; return false; }
+  if (needS && !(S = 0.25 * (sub.t() * sub)).is_finite()) { why = "the scores were not finite"; return false; }
+  const int np = c.nth + c.nom;
+  ScopedRestore<bool> _keepTol(OdeFitTolGuard::covKeep);
+  OdeFitTolGuard::covKeep = true;
+  FoceiHessianCall d{arma::vec(), 0.0};
+  d.eta = ebes;
+  d.nat = &c;
+  foceiHessianWhy.clear();
+  FoceiHessianProbes probes;
+  d.probes = &probes;
+  if (!R_ToplevelExec(foceiHessianAssemble, &d) || d.status != 0) {
+    why = foceiHessianWhy.empty() ? "the Hessian call was refused" : foceiHessianWhy;
+    return false;
+  }
+  R.set_size(np, np);
+  for (int j = 0; j < np; ++j) for (int k = 0; k < np; ++k)
+    R(j, k) = 0.5 * (d.hessian(foceiFdFullKerCol(c, row, j), foceiFdFullKerCol(c, row, k)) +
+                     d.hessian(foceiFdFullKerCol(c, row, k), foceiFdFullKerCol(c, row, j)));
+  if (!R.is_finite()) { why = "the Hessian was not finite"; return false; }
+  return true;
 }
 
 //[[Rcpp::export]]
