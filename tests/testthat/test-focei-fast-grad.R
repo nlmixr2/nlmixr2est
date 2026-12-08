@@ -796,7 +796,9 @@ nmTest({
     # a target the solve reaches (the 1e-9 default can sit at its noise floor)
     .ok <- .at(fast = TRUE, foceEbeTol = 1e-7) # no stall
     .st <- .at(fast = TRUE, foceEbeTol = 1e-13) # unreachable target: stalls, accepted
-    .no <- .at(fast = TRUE, foceEbeTol = 1e-30) # ...and a decrement bound nothing meets
+    # ...and a decrement bound nothing meets.  etaPolish shares that bound, so under
+    # "newton" every subject fails the polish and the whole gradient declines instead.
+    .no <- .at(fast = TRUE, foceEbeTol = 1e-30, etaPolish = "none")
     expect_equal(unname(.ok$env$nNewtonStall), 0L)
     expect_gt(unname(.st$env$nNewtonStall), 0L) # the acceptance really ran
     expect_equal(unname(.st$env$nFDGradFast), 0L) # ...and did not decline
