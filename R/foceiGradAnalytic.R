@@ -927,7 +927,15 @@ rxUiGet.foceiOuter <- function(x, ...) {
     return(NULL)
   }
   # an ll() endpoint's outer model also carries the 3rd-order eta block
-  .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .foceiLLGradInScope(.ui, .caller))
+  .third <- .foceiLLGradInScope(.ui, .caller)
+  # the gradient reads only S_eta,dir: build the minimal second-order grid unless a consumer
+  # reads theta-theta curvature (conditional Hessians, AGQ, ll(), the VAE)
+  .min <- identical(.caller, "focei") &&
+    !.third &&
+    as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L &&
+    !identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") &&
+    !identical(rxode2::rxGetControl(.ui, "detHessian", "focei"), "conditional")
+  .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = .min)
 }
 attr(rxUiGet.foceiOuter, "rstudio") <- emptyenv()
 
