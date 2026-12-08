@@ -15986,6 +15986,21 @@ void foceiFinalizeTables(Environment e){
   e.attr("class") = "nlmixr2FitCore";
 }
 
+// the agqCenter="start" grid the fit used, so a posthoc evaluation can reuse it
+static void aqStartGridSave(Environment e) {
+  if (op_focei.aqCenter != 1 || _aqStartSet.empty()) return;
+  for (size_t i = 0; i < _aqStartSet.size(); i++) {
+    if (!_aqStartSet[i]) return;
+  }
+  const int ne = op_focei.neta, n = (int)_aqStartSet.size();
+  NumericVector c(_aqStartCenter.begin(), _aqStartCenter.end());
+  c.attr("dim") = IntegerVector::create(ne, n);
+  NumericVector sc(_aqStartScale.begin(), _aqStartScale.end());
+  sc.attr("dim") = IntegerVector::create(ne, ne, n);
+  NumericVector ld(_aqStartLogDet.begin(), _aqStartLogDet.end());
+  e["aqStartGrid"] = List::create(_["center"] = c, _["scale"] = sc, _["logDet"] = ld);
+}
+
 static std::string agqRuleDetail(Environment e) {
   if (e.exists("agqLabel")) {
     std::string l0 = as<std::string>(e["agqLabel"]);
@@ -16006,6 +16021,19 @@ void setupAq1_(Environment e) {
     _aqStartCenter.assign(_aqStartSet.size()*op_focei.neta, 0.0);
     _aqStartScale.assign(_aqStartSet.size()*op_focei.neta*op_focei.neta, 0.0);
     _aqStartLogDet.assign(_aqStartSet.size(), 0.0);
+    // a grid saved by an earlier fit (aqStartGridSave) is reused, not re-placed
+    if (op_focei.aqCenter == 1 && e.exists("qstart") && !Rf_isNull(e["qstart"])) {
+      List qs = as<List>(e["qstart"]);
+      NumericVector c = qs["center"], sc = qs["scale"], ld = qs["logDet"];
+      if ((size_t)ld.size() == _aqStartSet.size() &&
+          (size_t)c.size() == _aqStartCenter.size() &&
+          (size_t)sc.size() == _aqStartScale.size()) {
+        std::copy(c.begin(), c.end(), _aqStartCenter.begin());
+        std::copy(sc.begin(), sc.end(), _aqStartScale.begin());
+        std::copy(ld.begin(), ld.end(), _aqStartLogDet.begin());
+        std::fill(_aqStartSet.begin(), _aqStartSet.end(), 1);
+      }
+    }
     op_focei.aqLow = as<double>(e["aqLow"]);
     op_focei.aqHi = as<double>(e["aqHi"]);
   } else {
@@ -17876,6 +17904,7 @@ Environment foceiFitCpp_(Environment e){
               clamped.c_str());
     }
   }
+  aqStartGridSave(e);
   foceiFinalizeTables(e);
   // NumericVector scaleC(op_focei.ntheta+op_focei.omegan);
   // std::copy(&op_focei.scaleC[0], &op_focei.scaleC[0]+op_focei.ntheta+op_focei.omegan, scaleC.begin());
