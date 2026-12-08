@@ -832,7 +832,7 @@
   identical(est, "saem") || !.isUnboundedMethod(est, control)
 }
 
-#' Pre-processing hook: mu-reference covariate forms rxode2 does not
+#' The rewrites `.uiApplyMuRewrite()` would accept, recording nothing
 #'
 #' For a mu-referenced method (`.isMuMethod()`, `muRefCovAlg` not `FALSE`, not
 #' `fast=TRUE`, which reuses the eta direction for these thetas already).
@@ -841,9 +841,10 @@
 #' @param est estimation method
 #' @param data estimation data
 #' @param control estimation control
-#' @return list with the rewritten ui and data, or `NULL` when nothing changes
+#' @return `NULL` when nothing changes, else list(ui = decompressed user ui, r =
+#'   `.muRewriteUi()` result, conv = its unrecorded conversion)
 #' @noRd
-.uiApplyMuRewrite <- function(ui, est, data, control) {
+.muRewritePlan <- function(ui, est, data, control) {
   if (!.isMuMethod(est, control) || isFALSE(control$muRefCovAlg) || isTRUE(control$fast)) {
     return(NULL)
   }
@@ -893,6 +894,31 @@
     }
     .ctx$reject <- c(.ctx$reject, .bad)
   }
+  list(ui = ui, r = .r, conv = .conv)
+}
+
+#' The model as `.uiApplyMuRewrite()` would leave it, recording nothing
+#'
+#' @inheritParams .muRewritePlan
+#' @return the rewritten ui, or `ui` when nothing changes
+#' @noRd
+.muRewritePreview <- function(ui, est, data, control) {
+  .p <- .muRewritePlan(ui, est, data, control)
+  if (is.null(.p)) ui else .p$r$ui
+}
+
+#' Pre-processing hook: mu-reference covariate forms rxode2 does not
+#'
+#' @inheritParams .muRewritePlan
+#' @return list with the rewritten ui and data, or `NULL` when nothing changes
+#' @noRd
+.uiApplyMuRewrite <- function(ui, est, data, control) {
+  .p <- .muRewritePlan(ui, est, data, control)
+  if (is.null(.p)) {
+    return(NULL)
+  }
+  ui <- .p$ui
+  .r <- .p$r
   .conv <- .muRewriteConvert(.r$ui, data, record = TRUE)
   .tr <- .muRewriteTransforms(.r$hits, .r$chains, ui, .conv$ui, .ctx)
   # a chain with a transform comes back with it; the others with the mu2 columns

@@ -53,6 +53,15 @@
   failed when the model read a covariate that only the mu-referenced
   model's data had replaced.
 
+- A `linCmt()` model with occasion variability (IOV) and a covariate outside
+  `exp()` (e.g. `v <- tv * exp(eta.v + iov.v) * (WT / 70)^b`) no longer fails
+  to solve: the sensitivity carry read the covariate as 0 at each subject's
+  first record.  The same model under the mu7 rewrite now has its tables.
+
+- `saemControl(iovMethod = "twoLevel")` is kept for a parameter that the
+  mu5/mu6/mu7 rewrites mu-reference (#1724); it fell back to
+  `iovMethod = "theta"` because the IOV step read the model before the rewrite.
+
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
   the sensitivity carry for that covariate.  The unneeded carry columns made the

@@ -405,3 +405,22 @@ test_that("occasion etas within the loaded rxode2's carry columns are all carrie
   .ode <- .carryIovFit(.carryIovOde, .d)
   expect_equal(.fit$objf, .ode$objf, tolerance = 1e-6)
 })
+
+test_that("a covariate lagged to a subject's first record keeps the carry finite", {
+  skip_on_cran()
+  # lag0() reads 0 there, which made v = tv * (WT/70) zero and the solve fail
+  .d <- nlmixr2data::theo_sd
+  .d$OCC <- ifelse(.d$TIME < 5, 1L, 2L)
+  .ini <- "tka <- log(1.5); tcl <- log(2.7); tv <- 30; add.sd <- 0.7; eta.ka ~ 0.1; eta.cl ~ 0.1; eta.v ~ 0.1; iov.v ~ 0.05 | OCC"
+  .pk <- "ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- tv * exp(eta.v + iov.v) * (WT/70)"
+  .lin <- eval(str2lang(sprintf("function() {ini({%s}); model({%s; linCmt() ~ add(add.sd)})}", .ini, .pk)))
+  .ode <- eval(str2lang(sprintf(
+    "function() {ini({%s}); model({%s; d/dt(depot) <- -ka*depot; d/dt(center) <- ka*depot - cl/v*center; cp <- center/v; cp ~ add(add.sd)})}",
+    .ini, .pk
+  )))
+  .ctl <- foceiControl(print = 0, maxOuterIterations = 0, covMethod = "")
+  .fitLin <- suppressMessages(suppressWarnings(nlmixr2(.lin, .d, "focei", .ctl)))
+  .fitOde <- suppressMessages(suppressWarnings(nlmixr2(.ode, .d, "focei", .ctl)))
+  expect_false(anyNA(.fitLin$IPRED))
+  expect_equal(.fitLin$objf, .fitOde$objf, tolerance = 1e-4)
+})
