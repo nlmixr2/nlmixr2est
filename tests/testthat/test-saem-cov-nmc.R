@@ -26,4 +26,30 @@ nmTest({
     .r <- fS$parFixedDf[.th, "SE"] / fL$parFixedDf[.th, "SE"]
     expect_true(all(.r > 0.95 & .r < 1.15))
   })
+
+  test_that("saemControl(nmcCov=) adds chains to the sa covariance phase only", {
+    f0 <- .fit(covMethod = "sa")
+    f3 <- .fit(covMethod = "sa", nmcCov = 3L)
+    expect_equal(f3$control$nmcCov, 3L)
+    expect_equal(f3$covMethod, "sa")
+    # estimation is unchanged and the fit keeps its one estimation chain
+    expect_equal(f3$theta, f0$theta)
+    expect_equal(f3$objf, f0$objf)
+    expect_equal(dim(f3$phiM)[2], 1L)
+    # the covariance phase ran on other draws
+    expect_false(isTRUE(all.equal(f3$parFixedDf[.th, "SE"], f0$parFixedDf[.th, "SE"])))
+    .r <- f3$parFixedDf[.th, "SE"] / f0$parFixedDf[.th, "SE"]
+    expect_true(all(.r > 0.85 & .r < 1.15))
+    # no more chains than nmc is the default
+    f1 <- .fit(covMethod = "sa", nmcCov = 1L)
+    expect_equal(f1$parFixedDf[.th, "SE"], f0$parFixedDf[.th, "SE"])
+  })
+
+  test_that("saemControl(nmcCov=) is validated and round-trips", {
+    expect_error(saemControl(nmcCov = -1))
+    expect_error(saemControl(nmcCov = 1.5))
+    expect_equal(saemControl()$nmcCov, 0L)
+    .d <- rxUiDeparse(saemControl(nmcCov = 4L), "var")
+    expect_equal(eval(.d)$nmcCov, 4L)
+  })
 })

@@ -143,8 +143,9 @@ nmTest({
     # (nphi1, nphi0, nMix, nM, nmc, ntotal): no mixture, and a 3-component
     # mixture with no phi0 block
     for (.a in list(c(3L, 2L, 1L, 4L, 2L, 5L), c(2L, 0L, 3L, 6L, 3L, 4L))) {
-      .lay <- function(niter, nuFirst, nuMass = 0L) {
-        saemSeedLayoutTest_(c(2L, 2L, 2L), .a[1], .a[2], .a[3], .a[4], .a[5], .a[6], niter, nuFirst, nuMass)
+      .lay <- function(niter, nuFirst, nuMass = 0L, covStart = 0L, nmcCov = 0L) {
+        saemSeedLayoutTest_(c(2L, 2L, 2L), .a[1], .a[2], .a[3], .a[4], .a[5], .a[6], niter, nuFirst, nuMass,
+                            covStart, nmcCov)
       }
       # the mass kernel runs only without a mixture
       for (.nuMass in if (.a[3] == 1L) c(0L, 2L) else 0L) {
@@ -162,6 +163,13 @@ nmTest({
         .step <- .n1 - .cens
         expect_equal(length(.lay(2L, 1L, .nuMass)), 2 * .n1)
         expect_equal(length(.lay(2L, 7L, .nuMass)), 8 * .step + 2 * .cens)
+        # saemControl(nmcCov=): from covStart on every step draws for nmcCov chains,
+        # the seeds stay dense, and the iterations before covStart keep theirs
+        .c <- .lay(5L, 20L, .nuMass, covStart = 3L, nmcCov = 3L * .a[5])
+        expect_equal(.c, seq(0, length(.c) - 1))
+        .e <- .lay(3L, 20L, .nuMass)
+        expect_equal(.c[seq_along(.e)], .e)
+        expect_equal(length(.c) - length(.e), 2 * 3 * .n1)
       }
     }
   })

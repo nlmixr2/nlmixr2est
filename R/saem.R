@@ -334,6 +334,7 @@
         } else {
           0L
         },
+        nmcCov = as.integer(rxode2::rxGetControl(ui, "nmcCov", 0L)),
         nres = ui$saemModNumEst,
         perSa = rxode2::rxGetControl(ui, "perSa", 0.75),
         perNoCor = rxode2::rxGetControl(ui, "perNoCor", 0.75),

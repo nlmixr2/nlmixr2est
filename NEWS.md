@@ -70,6 +70,10 @@
 
 ## New features
 
+- `saemControl(nmcCov = )` runs the `covMethod = "sa"` covariance phase with
+  more Markov chains than the `nmc` estimation chains; the extra chains start
+  from the estimation chains and the estimate is unchanged.
+
 - `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV or AGQ
   assembles the observed information in the C++ (f, R) kernel instead of the
   per-subject R code, and the third-order eta terms take one central difference
