@@ -553,6 +553,8 @@
 
 ## Bug fixes
 
+- The `|r|` covariance repair uses the eigendecomposition of R instead of `sqrtm(R %*% R)`, which squared its condition number and failed on flat directions, and an analytic-covariance request whose R is not usable is named in the message (#1702).
+
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route) and the
   analytic covariance were wrong for a mu-referenced theta that also enters the
   residual variance directly (e.g. `sdr <- add.sd + 0.3*exp(tcl)` with
