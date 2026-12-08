@@ -20883,6 +20883,38 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
   return true;
 }
 
+// Per-subject dH/dX for one outer direction by central difference of the inner Hessian.
+// A theta that moves by value (kk >= 0) can have a large 3rd derivative of H (a residual
+// scale such as prop.sd: H ~ theta^-2), which biases the 2-point difference by O(hFD^2),
+// so it takes the 4-point difference (O(hFD^4)).  Eta-only directions keep 2 points, as
+// does a theta within 4 hFD of 0 (the outer node must not cross it).
+static bool llHdiffFill(bool useHess2, const FoceiGradPooledSetup &G,
+                        const std::vector<double> &thVals, const std::vector<double> &thp,
+                        const std::vector<double> &thm, int kk, double hFD,
+                        const arma::mat &ebP, const arma::mat &ebM, const arma::mat &ebes,
+                        int cores, rx_solving_options *op, int nsub, int neta,
+                        std::vector<arma::mat> &dH) {
+  std::vector<arma::mat> Hp, Hm, Hp2, Hm2;
+  if (!llHblockFill(useHess2, G, thp, ebP, cores, op, nsub, neta, Hp) ||
+      !llHblockFill(useHess2, G, thm, ebM, cores, op, nsub, neta, Hm))
+    return false;
+  const bool four = kk >= 0 && std::fabs(thVals[(size_t)kk]) >= 4.0 * hFD;
+  if (four) {
+    std::vector<double> th2p = thVals, th2m = thVals;
+    th2p[(size_t)kk] += 2.0 * hFD; th2m[(size_t)kk] -= 2.0 * hFD;
+    const arma::mat e2p = 2.0 * ebP - ebes, e2m = 2.0 * ebM - ebes;
+    if (!llHblockFill(useHess2, G, th2p, e2p, cores, op, nsub, neta, Hp2) ||
+        !llHblockFill(useHess2, G, th2m, e2m, cores, op, nsub, neta, Hm2))
+      return false;
+  }
+  dH.assign((size_t)nsub, arma::mat());
+  for (size_t i = 0; i < (size_t)nsub; ++i) {
+    dH[i] = four ? arma::mat((8.0 * (Hp[i] - Hm[i]) - (Hp2[i] - Hm2[i])) / (12.0 * hFD))
+                 : arma::mat((Hp[i] - Hm[i]) / (2.0 * hFD));
+  }
+  return true;
+}
+
 static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
                              const std::vector<double> &thVals, const arma::mat &ebesIn,
                              const arma::mat &Oi, const arma::cube &dOiEst,
@@ -21013,7 +21045,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   // does).  When falling back to the augmented model the outer batch is what is wanted.
   {
     OdeSwapEsBatch _cfgBatch(useHess2 ? odeSlotHess2 : odeSlotOuter);
-    std::vector<arma::mat> Hp, Hm, Hp2, Hm2;
+    std::vector<arma::mat> dHs;
     for (int p = 0; p < nth + nom; ++p) {
       if (exactP[(size_t)p]) continue;          // dH/dX came from the 3rd-order block
       // A non-mu theta moves its VALUE; a mu-referenced one (and every omega) holds the
@@ -21028,27 +21060,11 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
           thp[(size_t)kk] += hFD; thm[(size_t)kk] -= hFD;
         }
       }
-      if (!llHblockFill(useHess2, G, thp, ebP[(size_t)p], cores, op, nsub, neta, Hp))
+      if (!llHdiffFill(useHess2, G, thVals, thp, thm, kk, hFD, ebP[(size_t)p], ebM[(size_t)p],
+                       ebes, cores, op, nsub, neta, dHs))
         return false;
-      if (!llHblockFill(useHess2, G, thm, ebM[(size_t)p], cores, op, nsub, neta, Hm))
-        return false;
-      // A theta that moves by value can have a large 3rd derivative of H (a residual scale
-      // such as prop.sd: H ~ theta^-2), which biases its 2-point difference by O(hFD^2);
-      // it takes the 4-point difference (also +/- 2 hFD, O(hFD^4)).  Eta-only directions
-      // keep 2 points, as does a theta within 4 hFD of 0 (the outer node must not cross it).
-      if (kk >= 0 && std::fabs(thVals[(size_t)kk]) < 4.0 * hFD) kk = -1;
-      if (kk >= 0) {
-        std::vector<double> th2p = thVals, th2m = thVals;
-        th2p[(size_t)kk] += 2.0 * hFD; th2m[(size_t)kk] -= 2.0 * hFD;
-        const arma::mat e2p = 2.0 * ebP[(size_t)p] - ebes, e2m = 2.0 * ebM[(size_t)p] - ebes;
-        if (!llHblockFill(useHess2, G, th2p, e2p, cores, op, nsub, neta, Hp2) ||
-            !llHblockFill(useHess2, G, th2m, e2m, cores, op, nsub, neta, Hm2))
-          return false;
-      }
       for (int i = 0; i < nsub; ++i) {
-        const size_t ii = (size_t)i;
-        arma::mat dH = (kk >= 0) ? arma::mat((8.0 * (Hp[ii] - Hm[ii]) - (Hp2[ii] - Hm2[ii])) / (12.0 * hFD))
-                                 : arma::mat((Hp[ii] - Hm[ii]) / (2.0 * hFD));
+        arma::mat dH = dHs[(size_t)i];
         if (p >= nth) dH += dOiEst.slice(p - nth);
         if (!dH.is_finite()) return false;
         gInd(p, i) += arma::accu(Hi[(size_t)i] % dH);
