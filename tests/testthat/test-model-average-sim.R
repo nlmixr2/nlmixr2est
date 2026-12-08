@@ -141,4 +141,12 @@ test_that("nlmixr2ModelAverageSim simulates each subject under its selected mode
   expect_error(nlmixr2ModelAverageSim(m, ev, weights = c(1, 1, 1)), "length 2")
   expect_error(nlmixr2ModelAverageSim(m, ev, weights = c(0, 0)), "not all zero")
   expect_error(nlmixr2ModelAverageSim(fits, ev, weights = "obji"), "should be one of")
+  expect_error(nlmixr2ModelAverageSim(m, ev, weights = c(1, 1), thetaMat = m$omega), "'thetaMat' is set")
+  evd <- as.data.frame(ev)
+  evd$dvid <- 1
+  expect_error(nlmixr2ModelAverageSim(m, evd, weights = c(1, 1)), "DVID column")
+  # a single subject (no ID column in the solve)
+  s1 <- nlmixr2ModelAverageSim(m, ev, weights = c(0, 1), seed = 3)
+  expect_true(all(s1$model == "lin"))
+  expect_equal(nrow(s1), 6L)
 })

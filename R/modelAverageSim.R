@@ -13,14 +13,17 @@
 #'   [nlmixr2ModelAverageModel()]
 #' @param events event table (an [rxode2::et()] or data frame) of the
 #'   scenario; it must supply the models' covariates.  Dose by compartment
-#'   name (see [nlmixr2ModelAverageModel()]).
+#'   name and name a multi-endpoint observation's endpoint in `CMT` (a
+#'   `DVID` column is refused, see [nlmixr2ModelAverageModel()]).
 #' @param weights `"aic"` or `"bic"` (Akaike-style weights from the fits, see
 #'   [nlmixr2ModelAverage()]), or a numeric vector with one weight per model.
 #' @param nSub number of subjects to simulate when `events` holds a single
 #'   subject; otherwise one subject is simulated per ID in `events`.
 #' @param seed optional random seed, for a reproducible model selection and
 #'   simulation.
-#' @param ... passed to [rxode2::rxSolve()]
+#' @param ... passed to [rxode2::rxSolve()], except the arguments this
+#'   function sets (`params`, `omega`, `sigma`, `nSub`, `nStud`, `thetaMat`,
+#'   `returnType`)
 #' @return a data frame of the simulation with columns `model` (the selected
 #'   model, a factor), `pred`, `ipred` and `sim`, with the normalised model
 #'   weights in its `"weights"` attribute.
@@ -53,6 +56,10 @@
 #' table(s$model[!duplicated(s$sim.id)])
 #' }
 nlmixr2ModelAverageSim <- function(models, events, weights = "aic", nSub = NULL, seed = NULL, ...) {
+  .reserved <- intersect(names(list(...)), c("params", "omega", "sigma", "nSub", "nStud", "thetaMat", "returnType"))
+  if (length(.reserved) > 0L) {
+    stop(sprintf("'%s' is set by nlmixr2ModelAverageSim()", .reserved[1]), call. = FALSE)
+  }
   .w <- .modelAverageSimWeights(models, weights)
   .m <- if (inherits(models, "nlmixr2ModelAverageModel")) models else nlmixr2ModelAverageModel(models)
   names(.w) <- .m$modelNames
@@ -112,6 +119,9 @@ nlmixr2ModelAverageSim <- function(models, events, weights = "aic", nSub = NULL,
 #' @author Matthew L. Fidler
 .modelAverageSimNid <- function(events) {
   .d <- as.data.frame(events)
+  if (any(tolower(names(.d)) == "dvid")) {
+    stop("'events' has a DVID column; name each observation's endpoint in CMT", call. = FALSE)
+  }
   .id <- names(.d)[tolower(names(.d)) == "id"]
   if (length(.id) == 0L) {
     return(1L)
@@ -152,8 +162,12 @@ nlmixr2ModelAverageSim <- function(models, events, weights = "aic", nSub = NULL,
   if (nrow(.s0) != nrow(.s)) {
     stop("population and individual simulations have different rows", call. = FALSE)
   }
-  .idCol <- intersect(c("sim.id", "id"), names(.s))[1]
-  .idx <- match(.s[[.idCol]], unique(.s[[.idCol]]))
+  .idCol <- intersect(c("sim.id", "id"), names(.s))
+  .idx <- if (length(.idCol) == 0L) {
+    rep(1L, nrow(.s))
+  } else {
+    match(.s[[.idCol[1]]], unique(.s[[.idCol[1]]]))
+  }
   .keep <- setdiff(names(.s), c("ipredSim", "sim", "nlmixr2Model", names(m$theta), .zero))
   .first <- intersect(c("sim.id", "id", "time"), .keep)
   data.frame(
