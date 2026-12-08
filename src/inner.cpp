@@ -28871,8 +28871,8 @@ List vaeTrainCpp_(List params, List prep, List control, int nMix, NumericVector 
     //     Kuhn-Lavielle form the reference implementation uses, so the first
     //     smoothing step is still a full replacement.
     //   "saem" -- 1/(1 + it - gammaIter), the CONTINUATION form nlmixr2est's own
-    //     SAEM uses (R/saem_fit.R builds k1 = pas[end]^(-1/va) so the sequence
-    //     continues rather than repeating 1): decay starts at 1/2.
+    //     SAEM uses (src/saemGains.h continues past the burn-in's last 1/1
+    //     rather than repeating it): decay starts at 1/2.
     double gamma = (it <= gammaIter) ? 1.0
       : (gammaSeriesSaem ? 1.0 / (1.0 + it - gammaIter)
                          : 1.0 / (double)(it - gammaIter));
