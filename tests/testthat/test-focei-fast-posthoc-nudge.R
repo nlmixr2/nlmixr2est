@@ -43,7 +43,7 @@ nmTest({
       )))
     }
     .plain <- .fit()
-    .fast <- .fit(fast = TRUE)
+    .fast <- .fit(fast = TRUE, etaPolish = "none") # the polish moves fast etas to the mode
     # the diagnostic analytic gradient pass (the one that spent the nudge) actually ran
     expect_gt(.fast$env$nAnalyticGradDirect, 0)
     # the first trust solve stopped in the spurious basin, so the nudge cascade had to run
@@ -99,7 +99,7 @@ nmTest({
       )))
     }
     .plain <- .fit()
-    .fast <- .fit(fast = TRUE)
+    .fast <- .fit(fast = TRUE, etaPolish = "none") # the polish moves fast etas to the mode
     expect_gt(.fast$env$nAnalyticGradDirect, 0)
     expect_equal(.fast$objf, .plain$objf, tolerance = 1e-8)
     expect_equal(
