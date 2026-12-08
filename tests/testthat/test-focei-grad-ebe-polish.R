@@ -58,12 +58,16 @@ nmTest({
     expect_identical(laplaceControl(etaPolish = "newton1")$etaPolish, "newton1")
     expect_error(foceiControl(etaPolish = "chord"))
     withr::with_options(list(nlmixr2est.etaPolish = "newton1"), expect_identical(foceiControl()$etaPolish, "newton1"))
-    withr::with_options(list(nlmixr2est.etaPolish = "newton"), {
-      for (.f in c("foceiControl", "agqControl", "laplaceControl")) {
-        .ctl <- do.call(.f, list(etaPolish = "none"))
-        expect_identical(eval(rxUiDeparse(.ctl, "ctl")[[3]])$etaPolish, "none")
-      }
-    })
+    # an explicit value survives the deparse even when the option default differs
+    for (.m in c("none", "newton")) {
+      .other <- if (.m == "none") "newton" else "none"
+      withr::with_options(list(nlmixr2est.etaPolish = .other), {
+        for (.f in c("foceiControl", "agqControl", "laplaceControl")) {
+          .ctl <- do.call(.f, list(etaPolish = .m))
+          expect_identical(eval(rxUiDeparse(.ctl, "ctl")[[3]])$etaPolish, .m)
+        }
+      })
+    }
   })
 
   # AGQ (the FOCEI inner mode) and forward ll() (flaplace, the Laplace mode) polish too
