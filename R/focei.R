@@ -6968,7 +6968,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   invisible()
 }
 
-.foceiFamilyReturn <- function(env, ui, ..., method = NULL, est = "none") {
+.foceiFamilyReturn <- function(env, ui, ..., method = NULL, est = "none", addFoceiObjf = NA) {
   .control <- ui$control
   .control$est <- est
   ui$control <- .control
@@ -7403,7 +7403,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     assign("ui", rxode2::rxUiCompress(.env$ui), envir = .env)
   })
   .nAGQ <- tryCatch(.ret$foceiControl$nAGQ, error = function(e) 0L)
-  if (any(names(.ret) == "CWRES") && regexpr("^fo", est) == -1 && !isTRUE(.nAGQ > 0)) {
+  if (is.na(addFoceiObjf)) {
+    # a FOCE fit (interaction = 0: posthoc, ifoce, mfoce, ...) keeps its own
+    # objective; the output pass forces interaction = 0 and asks explicitly
+    .interaction <- tryCatch(.ret$foceiControl$interaction, error = function(e) 1L)
+    addFoceiObjf <- !identical(as.integer(.interaction), 0L)
+  }
+  if (any(names(.ret) == "CWRES") && regexpr("^fo", est) == -1 && !isTRUE(.nAGQ > 0) && addFoceiObjf) {
     # focei is available; add objective function.  Quadrature fits (laplace/agq,
     # nAGQ > 0) keep their own objective row active; use setOfv(fit, "focei") to
     # add the focei objective explicitly.
@@ -7524,7 +7530,7 @@ nlmixr2Est.output <- function(env, ...) {
   if (!exists("est", envir = env)) {
     env$est <- "posthoc"
   }
-  .foceiFamilyReturn(env, .ui, ..., est = env$est)
+  .foceiFamilyReturn(env, .ui, ..., est = env$est, addFoceiObjf = TRUE)
 }
 attr(nlmixr2Est.output, "nlmixr2LikPenalty") <- "full"
 # "output" is not an estimation method: it takes a completed environment and
