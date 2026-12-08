@@ -59,6 +59,16 @@
   no model reads another's block.  Before, only the model the pool was built from cached
   its parameter-only statements.  Fits are unchanged
   (`options(rxode2.subjConst = FALSE)` gives identical results).
+- `foceiControl(covGrad = TRUE)` (opt-in, default `FALSE`): on a `fast = TRUE`
+  fit, the full covariance takes `S` from
+  the exact per-subject scores of the analytic gradient and `R` from central
+  differences of the exact gradient (`2 * npar + 1` gradients instead of the
+  objective's `npar^2` stencil).  The gradient at each perturbed point is taken
+  at the modes predicted to first order for FOCEI and FOCE, so no inner problem
+  is re-solved there (`fit$env$covRGrad` marks it).  A fit it does not cover says so in one
+  message and takes the finite-difference covariance.  Defaults are unchanged:
+  with `covGrad = FALSE` the covariance of every fit, `fast = TRUE` included,
+  is what it was.
 - With `options(rxode2.compile.async = TRUE)` (rxode2 with background compiles,
   nlmixr2/rxode2#1926), the FOCEi and nlm-family fit setups compile their
   prediction, inner and sensitivity models in the background, as many at once
