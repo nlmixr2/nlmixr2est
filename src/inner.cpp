@@ -4260,7 +4260,9 @@ static std::vector<double> _hessLamMin, _hessLamMax;
 // eigenvalue is no better than the noise of an ODE-based Hessian.
 static const double kHessSingTol = 1e-8;
 
-static void hessEigNote(int id, const mat &H) {
+// Records only the final objective's conditional (log-determinant) Hessian.
+static void hessEigNote(int id, const mat &H, bool conditional, bool forOptimization) {
+  if (!conditional || forOptimization || !_finalObfCalc) return;
   if (id < 0 || id >= (int)_hessLamMin.size() || !H.is_finite()) return;
   arma::vec ev;
   if (!arma::eig_sym(ev, arma::symmatu(H))) return;
@@ -4329,7 +4331,7 @@ bool calcEtaHessian(double *eta, int likId, int id,
   // the Gauss-Newton and model Hessians cover the observations only; a FD
   // (needOptimHess) Hessian already differentiates the penalized gradient
   if (!op_focei.needOptimHess) penEtaHessAdd(H, id, eta, fInd);
-  if (conditional && _finalObfCalc && !forOptimization) hessEigNote(id, H);
+  hessEigNote(id, H, conditional, forOptimization);
   if (conditional && forOptimization && innerOptTrustFamily(op_focei.innerOpt)) return H.is_finite();
   if (!H.is_sympd()) {
     arma::mat H2;
