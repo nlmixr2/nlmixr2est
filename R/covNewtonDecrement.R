@@ -100,6 +100,7 @@
   .ctl$outerOpt <- "nlminb"
   .ctl$outerOptTxt <- NULL
   .ctl$outerOptFun <- NULL
+  .ctl$outerOptGradient <- NULL
   suppressWarnings(do.call(foceiControl, .ctl))
 }
 

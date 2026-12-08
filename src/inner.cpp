@@ -12265,6 +12265,8 @@ extern "C" void outerGradNumOptim(int n, double *par, double *gr, void *ex){
     op_focei.outerSeenGrad = 1;
     if (!op_focei.curAnalytic) {
       op_focei.outerDeclined = 1;
+      // the difference probes moved fullTheta; the fallback starts from it
+      updateTheta(par);
       throw nmOuterDeclined();
     }
   }

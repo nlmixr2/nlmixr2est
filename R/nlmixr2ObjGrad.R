@@ -203,10 +203,8 @@ nlmixr2ObjGrad <- function(
       if (forceFast) {
         .control$fast <- TRUE
         # no outer step is taken, but a derivative-free optimizer would revert fast
-        if (.control$outerOptTxt %in% c("bobyqa", "uobyqa", "newuoa")) {
-          .control$outerOpt <- -1L
-          .control$outerOptFun <- .nlminb
-          .control$outerOptTxt <- "nlminb"
+        if (!isTRUE(.control$outerOptGradient)) {
+          .control <- .foceiOuterOptSet(.control, "nlminb")
         }
       }
       # Re-run under the fit's OWN est, not est="none": the gradient SHAPE is the
