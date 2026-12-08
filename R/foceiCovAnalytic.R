@@ -373,7 +373,9 @@
 #' IOV SD thetas (`sgName`/`iovVars`) are not structural.  `sharedEta` is a logical
 #' flag per diagonal eta (in `neta1` order) marking an eta reused across parameters,
 #' for which the theta reuse is invalid; `sharedTheta` names thetas used more than once,
-#' likewise denied the reuse.  `NULL` if none remain.
+#' likewise denied the reuse.  `rOnly` (`THETA_n_` names, [.foceiMuRefROnly()]) are
+#' mu-ref thetas that keep the reuse although they also enter the residual variance; the
+#' result lists them (by name) in `rOnly`.  `NULL` if none remain.
 #' @noRd
 .foceiAnalyticDirections <- function(
   ini,
@@ -382,7 +384,8 @@
   neta,
   iovVars = character(0),
   sharedEta = logical(0),
-  sharedTheta = character(0)
+  sharedTheta = character(0),
+  rOnly = character(0)
 ) {
   thRows <- ini[!is.na(ini$ntheta), , drop = FALSE]
   thRows <- thRows[order(thRows$ntheta), , drop = FALSE]
@@ -399,6 +402,7 @@
   etaDirs <- paste0("ETA_", seq_len(neta), "_")
   dirTh <- integer(nth)
   nonMuTheta <- character(0)
+  .rOnly <- character(0)
   for (p in seq_len(nth)) {
     .mt <- which(thetaForEta == thStruct[p]) # eta(s) this theta mu-references
     if (length(.mt) > 1L) {
@@ -413,11 +417,16 @@
     # invalid; treat the theta as non-mu and give it its OWN true-sensitivity direction (the eta
     # keeps its own, correct, direction).  Stays analytic -- just one extra direction for that
     # theta, only in the rare shared-eta case.
-    .reuse <- !is.na(k) && !(k <= length(sharedEta) && isTRUE(sharedEta[k])) && !(thStruct[p] %in% sharedTheta)
+    .thN <- paste0("THETA_", thStructRows$ntheta[p], "_")
+    .shared <- (k <= length(sharedEta) && isTRUE(sharedEta[k])) || thStruct[p] %in% sharedTheta
+    .reuse <- !is.na(k) && (!.shared || .thN %in% rOnly)
+    if (.reuse && .thN %in% rOnly) {
+      .rOnly <- c(.rOnly, thStruct[p])
+    }
     if (.reuse) {
       dirTh[p] <- k # reuse eta k's direction (free)
     } else {
-      nonMuTheta <- c(nonMuTheta, paste0("THETA_", thStructRows$ntheta[p], "_"))
+      nonMuTheta <- c(nonMuTheta, .thN)
       dirTh[p] <- neta + length(nonMuTheta) # its own true-sensitivity direction
     }
   }
@@ -473,6 +482,7 @@
     lamNames = lamNames,
     lamDir = lamDir,
     lamIdx = lamIdx,
+    rOnly = .rOnly,
     dirP = c(dirTh, dirSg)
   ) # every non-Omega param -> a direction
 }
@@ -2599,10 +2609,17 @@
         # theta direction and the -2*jacSum Jacobian term, unchanged.
         .li <- ui$iniDf
         .lamTh <- .li$ntheta[!is.na(.li$ntheta) & !is.na(.li$err) & !.li$fix & .li$err %in% c("boxCox", "yeoJohnson")]
-        .sigTh <- sort(union(intersect(.erTh, .frTh), .lamTh))
+        # a mu-ref theta that reuses its eta's direction but also enters rx_r_: its explicit
+        # term D(R, theta) - D(R, eta) is a residual slot the gradient adds to its row
+        .rOnly <- if (isTRUE(llik)) character(0) else .foceiMuRefROnly(ui, .s)
+        .rOnly <- .rOnly[!(names(.rOnly) %in% dirs) & .rOnly %in% dirs]
+        .sigTh <- sort(union(union(intersect(.erTh, .frTh), .lamTh), as.integer(gsub("\\D", "", names(.rOnly)))))
         for (.n in .sigTh) {
           .sg <- paste0("THETA_", .n, "_")
           .dRs <- .Dn(.rvar, .sg)
+          if (.sg %in% names(.rOnly)) {
+            .dRs <- .dRs - .Dn(.rvar, .rOnly[[.sg]])
+          }
           .sigL <- c(
             .sigL,
             paste0("rx_rsig_", .n, "_=", .toRx(.dRs)),
