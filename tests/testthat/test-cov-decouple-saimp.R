@@ -38,13 +38,15 @@ nmTest({
   })
 
   test_that("focei covMethod='imp' runs with foceiControl(covImpControl=)", {
-    .ic <- impCovControl(isample = 600L, impSeed = 7L)
+    .ic <- impCovControl(nIter = 2L, isample = 600L, impSeed = 7L)
+    .recordCovRecompute()
     .fi <- suppressWarnings(nlmixr2(
       .lc,
       .d,
       est = "focei",
       control = foceiControl(print = 0L, covMethod = "imp", covImpControl = .ic)
     ))
+    expect_identical(.covRecomputeSeen$ctl, list(.ic))
     expect_equal(.fi$covMethod, "imp")
     expect_true(.isPdFinite(.fi$cov))
     expect_identical(.fi$env$covOptions$imp, unclass(.ic))
