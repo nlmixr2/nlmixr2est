@@ -71,8 +71,10 @@
     "the installed rxode2 does not provide the sweep (pair quadratures)"
   } else if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) {
     "AGQ is not covered"
-  } else if (identical(rxode2::rxGetControl(ui, "innerHessian", "focei"), "conditional") ||
-    identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
+  } else if (
+    identical(rxode2::rxGetControl(ui, "innerHessian", "focei"), "conditional") ||
+      identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")
+  ) {
     "the conditional inner/det Hessian is not covered"
   } else {
     .foceiHessianSweepWhy(ui)
@@ -87,7 +89,10 @@
 .foceiHessianSweepSay <- function(ui, why) {
   if (!isTRUE(rxode2::rxGetControl(ui, "hessianSweepSaid", FALSE))) {
     rxode2::rxAssignControlValue(ui, "hessianSweepSaid", TRUE)
-    .minfo(sprintf("outer Hessian sweep: %s; keeping the exact Hessian from finite-differenced third-order sensitivities", why))
+    .minfo(sprintf(
+      "outer Hessian sweep: %s; keeping the exact Hessian from finite-differenced third-order sensitivities",
+      why
+    ))
   }
   invisible(NULL)
 }
@@ -127,7 +132,9 @@
   .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", .eta), paste0("rx_rvar1_", .eta))
   .outE <- vapply(.outs, .outRhs, character(1))
   .fix <- function(.t) {
-    for (.o in names(.ren)[-seq_along(st)]) .t <- gsub(.o, .ren[[.o]], .t, fixed = TRUE)
+    for (.o in names(.ren)[-seq_along(st)]) {
+      .t <- gsub(.o, .ren[[.o]], .t, fixed = TRUE)
+    }
     .t
   }
   .rev <- .fix(.rev)
@@ -138,7 +145,9 @@
   }
   .hvp <- c(mfDirs, sprintf("THETA_%d_", sigTh))
   .in <- vapply(.hvp, function(.t) any(grepl(paste0("(^|[^A-Za-z0-9_.])", .t, "($|[^A-Za-z0-9_.])"), .rev)), logical(1))
-  if (any(!.in)) .rev <- c(sprintf("param(%s)", paste(.hvp[!.in], collapse = ", ")), .rev)
+  if (any(!.in)) {
+    .rev <- c(sprintf("param(%s)", paste(.hvp[!.in], collapse = ", ")), .rev)
+  }
   .x <- rxode2::.rxAdjointExpand(
     rxode2::rxModelVars(paste(.rev, collapse = "\n")),
     character(0),
@@ -294,8 +303,12 @@
       {
         .m <- rxode2::.rxAdjointVjpModel(am$augMod, text, optExpression = TRUE)
         .j <- get0(".rxCompileAsyncJoinModel", envir = asNamespace("rxode2"), inherits = FALSE)
-        if (is.function(.j)) .j(.m)
-        if (!isTRUE(rxode2::rxDynLoad(.m))) stop("the companion's library could not be loaded", call. = FALSE)
+        if (is.function(.j)) {
+          .j(.m)
+        }
+        if (!isTRUE(rxode2::rxDynLoad(.m))) {
+          stop("the companion's library could not be loaded", call. = FALSE)
+        }
         .m
       },
       error = function(e) NULL
@@ -323,4 +336,3 @@
   }
   invisible(NULL)
 }
-
