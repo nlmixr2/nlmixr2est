@@ -280,7 +280,7 @@ magqControl()
 #> [1] 1e-09
 #> 
 #> $etaPolish
-#> [1] "none"
+#> [1] "newton"
 #> 
 #> $hessEps
 #> [1] 6.055454e-06
@@ -369,7 +369,7 @@ magqControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5d8976926860>
+#> <bytecode: 0x58db0f1e7d58>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg

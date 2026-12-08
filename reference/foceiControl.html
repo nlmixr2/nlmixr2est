@@ -91,7 +91,7 @@
 <span>  fdIndividualStep <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  fdChartrand <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  foceEbeTol <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  etaPolish <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"nlmixr2est.etaPolish"</span>, <span class="st">"none"</span><span class="op">)</span>,</span>
+<span>  etaPolish <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"nlmixr2est.etaPolish"</span>, <span class="st">"newton"</span><span class="op">)</span>,</span>
 <span>  hessEps <span class="op">=</span> <span class="op">(</span><span class="va">.Machine</span><span class="op">$</span><span class="va">double.eps</span><span class="op">)</span><span class="op">^</span><span class="op">(</span><span class="fl">1</span><span class="op">/</span><span class="fl">3</span><span class="op">)</span>,</span>
 <span>  hessEpsLlik <span class="op">=</span> <span class="op">(</span><span class="va">.Machine</span><span class="op">$</span><span class="va">double.eps</span><span class="op">)</span><span class="op">^</span><span class="op">(</span><span class="fl">1</span><span class="op">/</span><span class="fl">3</span><span class="op">)</span>,</span>
 <span>  optimHessType <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"central"</span>, <span class="st">"forward"</span><span class="op">)</span>,</span>
@@ -733,14 +733,14 @@ finite-difference fallbacks are tolerance-driven.</p></dd>
 <dd><p>How the etas are finished for the analytic outer gradient
 (<code>fast=TRUE</code>).  The inner optimizer stops at its own tolerance, but the
 analytic gradient is the exact derivative of the objective only at the eta
-mode, so by default the reported objective and its gradient carry an error of
-the order of that tolerance.  <code>"none"</code> (default, from
-<code>getOption("nlmixr2est.etaPolish", "none")</code>) keeps the etas where the inner
-optimizer stopped: nothing changes.  <code>"newton1"</code> takes one exact-Hessian
+mode, so without a polish the reported objective and its gradient carry an error of
+the order of that tolerance.  <code>"none"</code> keeps the etas where the inner
+optimizer stopped.  <code>"newton1"</code> takes one exact-Hessian
 Newton step per subject after the inner optimizer (step capped at 1, Hessian
 must be positive definite; for FOCEI and AGQ a subject whose objective would
 rise keeps its eta) and evaluates the objective and the gradient at
-the new eta.  <code>"newton"</code> takes exact-Hessian Newton steps to round-off
+the new eta.  <code>"newton"</code> (default, from
+<code>getOption("nlmixr2est.etaPolish", "newton")</code>) takes exact-Hessian Newton steps to round-off
 (to <code>foceEbeTol</code> or the ODE solve's noise floor), so the objective and the
 gradient are taken at the same eta mode.  The Hessian is the exact second-order
 one (no Gauss-Newton, no finite differences), so the modes apply to the

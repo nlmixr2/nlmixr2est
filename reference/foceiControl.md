@@ -51,7 +51,7 @@ foceiControl(
   fdIndividualStep = TRUE,
   fdChartrand = TRUE,
   foceEbeTol = NULL,
-  etaPolish = getOption("nlmixr2est.etaPolish", "none"),
+  etaPolish = getOption("nlmixr2est.etaPolish", "newton"),
   hessEps = (.Machine$double.eps)^(1/3),
   hessEpsLlik = (.Machine$double.eps)^(1/3),
   optimHessType = c("central", "forward"),
@@ -698,20 +698,19 @@ foceiControl(
   How the etas are finished for the analytic outer gradient
   (`fast=TRUE`). The inner optimizer stops at its own tolerance, but the
   analytic gradient is the exact derivative of the objective only at the
-  eta mode, so by default the reported objective and its gradient carry
-  an error of the order of that tolerance. `"none"` (default, from
-  `getOption("nlmixr2est.etaPolish", "none")`) keeps the etas where the
-  inner optimizer stopped: nothing changes. `"newton1"` takes one
-  exact-Hessian Newton step per subject after the inner optimizer (step
-  capped at 1, Hessian must be positive definite; for FOCEI and AGQ a
-  subject whose objective would rise keeps its eta) and evaluates the
-  objective and the gradient at the new eta. `"newton"` takes
-  exact-Hessian Newton steps to round-off (to `foceEbeTol` or the ODE
-  solve's noise floor), so the objective and the gradient are taken at
-  the same eta mode. The Hessian is the exact second-order one (no
-  Gauss-Newton, no finite differences), so the modes apply to the
-  forward-sensitivity route of `fast=TRUE`; other fits are not changed.
-  Passed on by
+  eta mode, so without a polish the reported objective and its gradient
+  carry an error of the order of that tolerance. `"none"` keeps the etas
+  where the inner optimizer stopped. `"newton1"` takes one exact-Hessian
+  Newton step per subject after the inner optimizer (step capped at 1,
+  Hessian must be positive definite; for FOCEI and AGQ a subject whose
+  objective would rise keeps its eta) and evaluates the objective and
+  the gradient at the new eta. `"newton"` (default, from
+  `getOption("nlmixr2est.etaPolish", "newton")`) takes exact-Hessian
+  Newton steps to round-off (to `foceEbeTol` or the ODE solve's noise
+  floor), so the objective and the gradient are taken at the same eta
+  mode. The Hessian is the exact second-order one (no Gauss-Newton, no
+  finite differences), so the modes apply to the forward-sensitivity
+  route of `fast=TRUE`; other fits are not changed. Passed on by
   [`agqControl()`](https://nlmixr2.github.io/nlmixr2est/reference/agqControl.md)
   and
   [`laplaceControl()`](https://nlmixr2.github.io/nlmixr2est/reference/laplaceControl.md).

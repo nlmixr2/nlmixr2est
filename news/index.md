@@ -22,6 +22,21 @@
 
 ### Changed defaults
 
+- `foceiControl(etaPolish =)` (also
+  [`agqControl()`](https://nlmixr2.github.io/nlmixr2est/reference/agqControl.md)
+  and
+  [`laplaceControl()`](https://nlmixr2.github.io/nlmixr2est/reference/laplaceControl.md))
+  now defaults to `getOption("nlmixr2est.etaPolish", "newton")`, so a
+  FOCEi, FOCE, AGQ or Laplace fit that uses the analytic outer gradient
+  (`fast = TRUE`) takes the objective and the gradient at the eta mode
+  (to `foceEbeTol` or the ODE noise floor) rather than where the inner
+  optimizer stopped; a subject the polish cannot converge falls back to
+  finite differences as before (FOCE+ refines its own mode and is
+  unchanged). On the forward-sensitivity route this costs about 10-25%
+  more fit time for FOCEi and up to twice as much for AGQ;
+  `etaPolish = "none"` restores the previous behavior
+  ([\#1695](https://github.com/nlmixr2/nlmixr2est/issues/1695)).
+
 - `est = "saem"` now solves the burn-in (`nBurn`) iterations at a
   relative ODE tolerance of `1e-4` (`saemControl(burnRtol = 1e-4)`,
   absolute tolerance loosened by the same factor) and returns to the
@@ -129,6 +144,13 @@
   ([\#1383](https://github.com/nlmixr2/nlmixr2est/issues/1383)) parses
   the simulation model instead of compiling it.
 
+- `fit$etaBar` tests whether each ETA’s mean is zero (`eta`, `mean`,
+  `se`, `statistic`, `p.value`, `n`, read from `$shrink`), leaving out
+  fixed, zero-variance and uninformative ETAs; `fit$etaBarSignificant`
+  is `TRUE` when any p-value is below 0.05, and the fit notes those ETAs
+  in `$runInfo`
+  ([\#1733](https://github.com/nlmixr2/nlmixr2est/issues/1733)).
+
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel
   steps in SAEM’s first iteration, previously hard-coded at 20
   ([\#1609](https://github.com/nlmixr2/nlmixr2est/issues/1609)).
@@ -157,8 +179,7 @@
   exact-Hessian Newton step per subject after the inner optimizer (FOCEI
   and AGQ: kept only if the subject’s objective does not rise);
   `"newton"` iterates to round-off. Objective and gradient are then
-  evaluated at the same eta. The default `"none"` leaves every fit
-  unchanged.
+  evaluated at the same eta.
 
 - The analytic FOCEi outer gradient and covariance (`fast = TRUE`) now
   reuse the eta sensitivities for structural thetas that act only
@@ -715,12 +736,16 @@
 
 ### Bug fixes
 
-- The analytic outer gradient (`fast = TRUE`) and the analytic
-  covariance were wrong for a mu-referenced theta also used in another
-  model line, such as the residual variance
-  (`sdr <- add.sd + 0.3*exp(tcl)` with `cl <- exp(tcl + eta.cl)`): the
-  theta reused its eta’s sensitivity direction. Such a theta now gets
-  its own direction.
+- The analytic outer gradient (`fast = TRUE`, also the adjoint route)
+  and the analytic covariance were wrong for a mu-referenced theta that
+  also enters the residual variance directly
+  (e.g. `sdr <- add.sd + 0.3*exp(tcl)` with `cl <- exp(tcl + eta.cl)`)
+  under FOCEi and FOCE: the theta reused its eta’s sensitivity direction
+  and lost the `dR/dtheta` term. The gradient now adds that explicit
+  variance term to the theta’s closed-form row (no extra sensitivity
+  direction); the analytic covariance, and a theta that also moves the
+  prediction or the ODEs outside its mu-reference, give the theta its
+  own direction.
 
 - focei’s finite-difference sensitivities, used for a parameter in a
   dosing expression with `foceiControl(eventSens = "fd")` and for a
@@ -1016,6 +1041,19 @@
 
 #### Estimation
 
+- `est = "saem"`’s uninformative-eta test no longer flags an eta that
+  enters the prediction linearly (e.g. `v <- tv + eta.v` in a dose-free
+  model); it only looked at the prediction’s curvature, so those etas
+  were frozen and Omega collapsed to 0
+  ([\#1756](https://github.com/nlmixr2/nlmixr2est/issues/1756)).
+
+- `est = "imp"`/`"impmap"` with `combSens = FALSE` now estimate the
+  non-mu thetas of a [`dnorm()`](https://rdrr.io/r/stats/Normal.html),
+  [`t()`](https://rdrr.io/r/base/t.html) or `cauchy()` endpoint; the
+  separate theta-sensitivity model gave the prediction where the M-step
+  reads the log-density, so those thetas never moved
+  ([\#1713](https://github.com/nlmixr2/nlmixr2est/issues/1713)).
+
 - `tad()`, `tlast()` and `dosenum()` no longer read `NA` at every
   observation during estimation: the estimators’ walk over a subject’s
   records now replays its doses as
@@ -1042,6 +1080,37 @@
   FOCE/FOCEi objective evaluated at eta = 0 as `$objf`; it reports the
   FO objective
   ([\#1746](https://github.com/nlmixr2/nlmixr2est/issues/1746)).
+
+- `est = "posthoc"` now converts a FOCEi-family control
+  ([`foceiControl()`](https://nlmixr2.github.io/nlmixr2est/reference/foceiControl.md),
+  [`foceControl()`](https://nlmixr2.github.io/nlmixr2est/reference/foceControl.md),
+  [`agqControl()`](https://nlmixr2.github.io/nlmixr2est/reference/agqControl.md),
+  [`mfoceiControl()`](https://nlmixr2.github.io/nlmixr2est/reference/mfoceiControl.md),
+  …, such as a fit’s own `fit$control`) keeping its settings, instead of
+  replacing it by
+  [`posthocControl()`](https://nlmixr2.github.io/nlmixr2est/reference/posthocControl.md)
+  defaults. Re-evaluating a FOCEi fit this way now gives the FOCEi
+  objective rather than FOCE. Posthoc always turns the mu-referenced
+  regression (`muModel`) off so the thetas stay fixed
+  ([\#1729](https://github.com/nlmixr2/nlmixr2est/issues/1729)).
+
+- `est = "posthoc"` now also converts a
+  [`laplaceControl()`](https://nlmixr2.github.io/nlmixr2est/reference/laplaceControl.md)
+  (and
+  [`mlaplaceControl()`](https://nlmixr2.github.io/nlmixr2est/reference/mlaplaceControl.md)/[`ilaplaceControl()`](https://nlmixr2.github.io/nlmixr2est/reference/ilaplaceControl.md)),
+  keeping the Laplace treatment of Gaussian endpoints in the new
+  `posthocControl(laplace = TRUE)`, so posthoc with a Laplace fit’s
+  `fit$control` reproduces its objective
+  ([\#1747](https://github.com/nlmixr2/nlmixr2est/issues/1747)).
+
+- `est = "posthoc"` now also converts a
+  [`stieltjesControl()`](https://nlmixr2.github.io/nlmixr2est/reference/stieltjesControl.md),
+  keeping its quadrature settings (`nAGQ`, `agqRule`, `agqGrid`, …) and
+  dropping the `stage1` method, which does not apply to a posthoc
+  evaluation. A Stieltjes fit’s `fit$control` now carries the quadrature
+  grid the fit froze (`agqStartGrid`), so posthoc with it reproduces the
+  fit’s objective
+  ([\#1747](https://github.com/nlmixr2/nlmixr2est/issues/1747)).
 
 - The analytic FOCEI outer gradient (`foceiControl(fast = TRUE)`) and
   the covariance builder no longer reuse an eta’s sensitivity direction

@@ -6,7 +6,15 @@ the posthoc estimates
 ## Usage
 
 ``` r
-posthocControl(sigdig = 3, ..., interaction = FALSE, maxOuterIterations = NULL)
+posthocControl(
+  sigdig = 3,
+  ...,
+  interaction = FALSE,
+  laplace = FALSE,
+  agqStartGrid = NULL,
+  maxOuterIterations = NULL,
+  muModel = NULL
+)
 ```
 
 ## Arguments
@@ -30,16 +38,43 @@ posthocControl(sigdig = 3, ..., interaction = FALSE, maxOuterIterations = NULL)
 
 - interaction:
 
-  Interaction term for the model, in this case the default is \`FALSE\`,
-  though you can set it to be \`TRUE\` as well.
+  Interaction term for the model, in this case the default is \`FALSE\`
+  (FOCE), though you can set it to be \`TRUE\` (FOCEi) as well. A
+  \`foceiControl()\` (such as a FOCEi fit's \`fit\$control\`) passed to
+  \`est="posthoc"\` keeps its own \`interaction\`, so it reproduces the
+  fit's objective function.
+
+- laplace:
+
+  When \`TRUE\`, Gaussian endpoints are evaluated by their log-density,
+  as \`est="laplace"\` does. A \`laplaceControl()\` (such as a Laplace
+  fit's \`fit\$control\`) passed to \`est="posthoc"\` sets it.
+
+- agqStartGrid:
+
+  The quadrature grid a Stieltjes fit's \`fit\$control\` carries, reused
+  with \`agqCenter = "start"\` so posthoc reproduces the fit's
+  objective; \`NULL\` places the grid at the estimates. It is not
+  deparsed.
 
 - maxOuterIterations:
 
   ignored, posthoc always sets this to 0.
 
+- muModel:
+
+  ignored, posthoc always sets this to \`"none"\` so the mu-referenced
+  thetas are not regressed.
+
 ## Value
 
 posthocControl object
+
+## Details
+
+A \`stieltjesControl()\` passed to \`est="posthoc"\` keeps its
+quadrature settings; its \`stage1\` method does not apply to a posthoc
+evaluation and is dropped.
 
 ## Author
 
@@ -252,7 +287,7 @@ posthocControl()
 #> [1] 1e-09
 #> 
 #> $etaPolish
-#> [1] "none"
+#> [1] "newton"
 #> 
 #> $hessEps
 #> [1] 6.055454e-06
@@ -341,7 +376,7 @@ posthocControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5d8976926860>
+#> <bytecode: 0x58db0f1e7d58>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1286,6 +1321,9 @@ posthocControl()
 #> 
 #> $zeroThetaStep
 #> [1] 100
+#> 
+#> $laplace
+#> [1] FALSE
 #> 
 #> attr(,"class")
 #> [1] "posthocControl"

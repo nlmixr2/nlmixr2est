@@ -11,6 +11,12 @@ nmObjGet(x, ...)
 # S3 method for class 'condDistShrinkage'
 nmObjGet(x, ...)
 
+# S3 method for class 'etaBar'
+nmObjGet(x, ...)
+
+# S3 method for class 'etaBarSignificant'
+nmObjGet(x, ...)
+
 # S3 method for class 'shrink'
 nmObjGet(x, ...)
 
@@ -168,6 +174,11 @@ nmObjGet(x, ...)
 ## Value
 
 Value of argument or NULL
+
+## Details
+
+\`\$etaBar\`'s t-test is approximate: shrunken ETAs pull the mean toward
+zero, and few subjects make the t distribution a rough guide.
 
 ## Author
 

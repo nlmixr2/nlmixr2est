@@ -31,9 +31,10 @@ Load a model into a symengine environment
 
 - timeSwitch:
 
-  when `TRUE` (a sensitivity load), a comparison of time with an
-  expression of the parameters is declared a moving `mtime()` in the
-  generated models (needs an rxode2 whose `rxS()` takes `timeSwitch`)
+  when \`TRUE\` (a sensitivity load), a comparison of time with an
+  expression of the parameters is declared a moving \`mtime()\` in the
+  generated models (needs an rxode2 whose \`rxS()\` takes
+  \`timeSwitch\`)
 
 ## Value
 

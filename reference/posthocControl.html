@@ -48,7 +48,15 @@ called the posthoc estimates</p>
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">posthocControl</span><span class="op">(</span>sigdig <span class="op">=</span> <span class="fl">3</span>, <span class="va">...</span>, interaction <span class="op">=</span> <span class="cn">FALSE</span>, maxOuterIterations <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">posthocControl</span><span class="op">(</span></span>
+<span>  sigdig <span class="op">=</span> <span class="fl">3</span>,</span>
+<span>  <span class="va">...</span>,</span>
+<span>  interaction <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  laplace <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  agqStartGrid <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  maxOuterIterations <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  muModel <span class="op">=</span> <span class="cn">NULL</span></span>
+<span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -75,16 +83,43 @@ At the default <code>sigdig = 3</code> this is <code>atol = 1e-8</code>,
 
 <dt id="arg-interaction">interaction<a class="anchor" aria-label="anchor" href="#arg-interaction"></a></dt>
 <dd><p>Interaction term for the model, in this case the
-default is `FALSE`, though you can set it to be `TRUE` as well.</p></dd>
+default is `FALSE` (FOCE), though you can set it to be `TRUE`
+(FOCEi) as well.  A `foceiControl()` (such as a FOCEi fit's
+`fit$control`) passed to `est="posthoc"` keeps its own
+`interaction`, so it reproduces the fit's objective function.</p></dd>
+
+
+<dt id="arg-laplace">laplace<a class="anchor" aria-label="anchor" href="#arg-laplace"></a></dt>
+<dd><p>When `TRUE`, Gaussian endpoints are evaluated by their
+log-density, as `est="laplace"` does.  A `laplaceControl()` (such as a
+Laplace fit's `fit$control`) passed to `est="posthoc"` sets it.</p></dd>
+
+
+<dt id="arg-agqstartgrid">agqStartGrid<a class="anchor" aria-label="anchor" href="#arg-agqstartgrid"></a></dt>
+<dd><p>The quadrature grid a Stieltjes fit's `fit$control`
+carries, reused with `agqCenter = "start"` so posthoc reproduces the
+fit's objective; `NULL` places the grid at the estimates.  It is
+not deparsed.</p></dd>
 
 
 <dt id="arg-maxouteriterations">maxOuterIterations<a class="anchor" aria-label="anchor" href="#arg-maxouteriterations"></a></dt>
 <dd><p>ignored, posthoc always sets this to 0.</p></dd>
 
+
+<dt id="arg-mumodel">muModel<a class="anchor" aria-label="anchor" href="#arg-mumodel"></a></dt>
+<dd><p>ignored, posthoc always sets this to `"none"` so the
+mu-referenced thetas are not regressed.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>posthocControl object</p>
+    </div>
+    <div class="section level2">
+    <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
+    <p>A `stieltjesControl()` passed to `est="posthoc"` keeps its
+  quadrature settings; its `stage1` method does not apply to a posthoc
+  evaluation and is dropped.</p>
     </div>
     <div class="section level2">
     <h2 id="author">Author<a class="anchor" aria-label="anchor" href="#author"></a></h2>
@@ -297,7 +332,7 @@ default is `FALSE`, though you can set it to be `TRUE` as well.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 1e-09</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $etaPolish</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "none"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "newton"</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $hessEps</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 6.055454e-06</span>
@@ -386,7 +421,7 @@ default is `FALSE`, though you can set it to be `TRUE` as well.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     .ret$value &lt;- .ret$fval</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     .ret</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> }</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;bytecode: 0x5d8976926860&gt;</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;bytecode: 0x58db0f1e7d58&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;environment: namespace:nlmixr2est&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $rhobeg</span>
@@ -1331,6 +1366,9 @@ default is `FALSE`, though you can set it to be `TRUE` as well.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $zeroThetaStep</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 100</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> $laplace</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] FALSE</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> attr(,"class")</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "posthocControl"</span>
