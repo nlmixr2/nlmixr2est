@@ -1692,6 +1692,22 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// saemGainsTest
+SEXP saemGainsTest(SEXP inKiter, SEXP inNBurn, SEXP inNiter, SEXP inBurnShift, SEXP inMixExp, SEXP inEmExp);
+RcppExport SEXP _nlmixr2est_saemGainsTest(SEXP inKiterSEXP, SEXP inNBurnSEXP, SEXP inNiterSEXP, SEXP inBurnShiftSEXP, SEXP inMixExpSEXP, SEXP inEmExpSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type inKiter(inKiterSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type inNBurn(inNBurnSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type inNiter(inNiterSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type inBurnShift(inBurnShiftSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type inMixExp(inMixExpSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type inEmExp(inEmExpSEXP);
+    rcpp_result_gen = Rcpp::wrap(saemGainsTest(inKiter, inNBurn, inNiter, inBurnShift, inMixExp, inEmExp));
+    return rcpp_result_gen;
+END_RCPP
+}
 // saemBurnTrendTest
 SEXP saemBurnTrendTest(SEXP inX, SEXP inNBatch);
 RcppExport SEXP _nlmixr2est_saemBurnTrendTest(SEXP inXSEXP, SEXP inNBatchSEXP) {
