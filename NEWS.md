@@ -553,6 +553,8 @@
 
 ## Bug fixes
 
+- `covFull = TRUE` repairs an indefinite full R the way the native theta step does, so the reported covariance no longer depends on the sign of a noise-level eigenvalue (#1698).
+
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route) and the
   analytic covariance were wrong for a mu-referenced theta that also enters the
   residual variance directly (e.g. `sdr <- add.sd + 0.3*exp(tcl)` with
