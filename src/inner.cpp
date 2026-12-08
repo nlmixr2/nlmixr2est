@@ -12668,6 +12668,7 @@ Environment foceiOuter(Environment e){
       op_focei.outerWatch = 0;
       op_focei.outerDeclined = 0;
       op_foceiUseAnalyticGrad = false;
+      op_focei.calcGrad = 0;
     }
   } activeScope;
   op_focei.nF=0;
@@ -12790,6 +12791,7 @@ Environment foceiOuter(Environment e){
       op_focei.outerDeclined = 0;
       RObject fb = fallbackFun(op_focei.outerFallback, true);
       e["outerOptFallbackUsed"] = op_focei.outerFallback;
+      op_focei.recordOuter = true;
       // from the start the declined optimizer had, with no solve cached from its gradient
       updateTheta(_x0.data());
       rx = getRxSolve_();

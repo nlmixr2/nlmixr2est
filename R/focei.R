@@ -6747,7 +6747,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .control$outerOptFun <- .optimize
     .control$normType <- 6L # "constant"
     .control$outerOptTxt <- "stats::optimize"
-    .control$outerOptGradient <- FALSE
+    # internal and one-dimensional: never downgrades fast on a round trip
+    .control$outerOptGradient <- NA
+    .control$outerOptBounded <- TRUE
   }
   .foceiAssertInnerLbfgsb3c(.control$innerOpt)
   .optimHess <- any(.ui$predDfFocei$distribution != "norm")

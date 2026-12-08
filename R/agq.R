@@ -2,6 +2,9 @@
   if (is.null(control) || is.null(control$outerOpt)) {
     return(FALSE)
   }
+  if (!is.null(control$outerOptBounded)) {
+    return(isFALSE(control$outerOptBounded))
+  }
   .foceiOuterOptUnbounded(control$outerOptTxt)
 }
 

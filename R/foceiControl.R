@@ -53,6 +53,7 @@
   "outerOptFun",
   "outerOptTxt",
   "outerOptGradient",
+  "outerOptBounded",
   "skipCov",
   "foceiMuRef",
   "foceiMuCovEta",
@@ -2090,12 +2091,16 @@ foceiControl <- function(
   outerOptFun <- NULL
   # NA: an unregistered optimizer function, never replaced or downgraded
   outerOptGradient <- .xtra$outerOptGradient
-  if (is.null(outerOptGradient)) {
-    # a control built before the flag existed: take it from the registry
+  outerOptBounded <- .xtra$outerOptBounded
+  if (is.null(outerOptGradient) || is.null(outerOptBounded)) {
+    # a control built before the flags existed: take them from the registry
     .e <- if (is.character(.xtra$outerOptTxt)) {
       get0(.xtra$outerOptTxt, envir = .foceiOuterOptRegistry(), inherits = FALSE)
     }
-    outerOptGradient <- if (is.null(.e)) NA else .e$gradient
+    if (is.null(outerOptGradient)) {
+      outerOptGradient <- if (is.null(.e)) NA else .e$gradient
+    }
+    if (is.null(outerOptBounded)) outerOptBounded <- if (is.null(.e)) NA else .e$bounded
   }
   if (is.null(.xtra$outerOptFun) && checkmate::testIntegerish(outerOpt, lower = 0, upper = 1, len = 1)) {
     # the C++ optimizers' index, as a built control stores it
@@ -2129,14 +2134,18 @@ foceiControl <- function(
     .outerOptTxt <- .ent$name
     outerOptFun <- .ent$fun
     outerOptGradient <- .ent$gradient
+    outerOptBounded <- .ent$bounded
     outerOpt <- .ent$cpp
   } else if (is(outerOpt, "function")) {
     outerOptFun <- outerOpt
     outerOpt <- -1L
+    .outerOptTxt <- "custom"
+    outerOptGradient <- NA
+    outerOptBounded <- NA
   }
   # A derivative-free outer optimizer never consumes the analytic 'fast' gradient,
   # so computing it is wasted work: downgrade to fast=FALSE with a warning.
-  checkmate::assertString(outerOptFallback)
+  checkmate::assertString(outerOptFallback, min.chars = 1)
   if (
     outerOptFallback != "none" &&
       (!isFALSE(.foceiOuterOptGet(outerOptFallback)$gradient) ||
@@ -2614,6 +2623,7 @@ foceiControl <- function(
     scaleC0 = as.double(scaleC0),
     outerOptTxt = .outerOptTxt,
     outerOptGradient = outerOptGradient,
+    outerOptBounded = outerOptBounded,
     outerOptFallback = outerOptFallback,
     outerOptDefault = .outerOptDefault,
     relTolDefault = .relTolDefault,

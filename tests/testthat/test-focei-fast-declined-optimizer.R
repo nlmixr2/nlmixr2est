@@ -21,6 +21,9 @@ nmTest({
     # newuoa ignores the bounds the fit was set up for
     expect_error(foceiControl(outerOptFallback = "newuoa"), "bounded")
     expect_true(.foUnbounded(foceiControl(outerOpt = "newuoa")))
+    expect_error(foceiControl(outerOptFallback = ""))
+    # the documented default vector still picks bobyqa
+    expect_equal(do.call(foceiControl, list(outerOpt = eval(formals(foceiControl)$outerOpt)))$outerOptTxt, "bobyqa")
     expect_false(.foUnbounded(foceiControl(outerOpt = "bobyqa")))
     for (.r in c("none", "custom", "stats::optimize")) {
       expect_error(foceiOuterOptRegister(.r, function(...) NULL, gradient = FALSE), "reserved")
@@ -43,8 +46,12 @@ nmTest({
     }
     foceiOuterOptRegister("testNlminbFd", .df, gradient = FALSE)
     foceiOuterOptRegister("testNm", .df, gradient = FALSE, bounded = FALSE)
-    expect_true(.foUnbounded(foceiControl(outerOpt = "testNm")))
+    ctlNm <- foceiControl(outerOpt = "testNm")
+    expect_true(.foUnbounded(ctlNm))
     expect_error(foceiControl(outerOptFallback = "testNm"), "bounded")
+    # the control keeps the flag even once the name is registered differently
+    foceiOuterOptRegister("testNm", .df, gradient = FALSE)
+    expect_true(.foUnbounded(do.call(foceiControl, ctlNm)))
     ctl <- foceiControl(outerOpt = "testNlminbFd")
     expect_identical(ctl$outerOptFun, .df)
     expect_equal(ctl$outerOptTxt, "testNlminbFd")
@@ -140,6 +147,7 @@ nmTest({
     )))
     expect_equal(fT$env$outerOptFallbackUsed, "bobyqa")
     expect_equal(fT$objf, fF$objf, tolerance = 1e-3)
+    expect_equal(.foceiCalcGrad(), 0L)
     # the fitted control still round-trips
     expect_silent(do.call(foceiControl, fT$control))
   })

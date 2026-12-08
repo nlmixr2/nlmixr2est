@@ -91,7 +91,8 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
 #' @noRd
 .foceiOuterOptNames <- function() {
   .foceiOuterOptInit()
-  ls(.foceiOuterOptEnv$opt, all.names = TRUE)
+  # the built-ins in foceiControl()'s documented order, so its default vector matches
+  unique(c(eval(formals(foceiControl)$outerOpt), ls(.foceiOuterOptEnv$opt, all.names = TRUE)))
 }
 
 #' Look up a registered outer optimizer
@@ -127,6 +128,7 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
   control$outerOptFun <- .e$fun
   control$outerOptTxt <- name
   control$outerOptGradient <- .e$gradient
+  control$outerOptBounded <- .e$bounded
   control
 }
 
