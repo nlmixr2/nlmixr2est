@@ -8,6 +8,8 @@ posthocControl(
   sigdig = 3,
   ...,
   interaction = FALSE,
+  laplace = FALSE,
+  agqStartGrid = NULL,
   maxOuterIterations = NULL,
   muModel = NULL
 )
@@ -33,6 +35,15 @@ default is `FALSE` (FOCE), though you can set it to be `TRUE`
 `fit$control`) passed to `est="posthoc"` keeps its own
 `interaction`, so it reproduces the fit's objective function.}
 
+\item{laplace}{When `TRUE`, Gaussian endpoints are evaluated by their
+log-density, as `est="laplace"` does.  A `laplaceControl()` (such as a
+Laplace fit's `fit$control`) passed to `est="posthoc"` sets it.}
+
+\item{agqStartGrid}{The quadrature grid a Stieltjes fit's `fit$control`
+carries, reused with `agqCenter = "start"` so posthoc reproduces the
+fit's objective; `NULL` places the grid at the estimates.  It is
+not deparsed.}
+
 \item{maxOuterIterations}{ignored, posthoc always sets this to 0.}
 
 \item{muModel}{ignored, posthoc always sets this to `"none"` so the
@@ -44,6 +55,11 @@ posthocControl object
 \description{
 This option is for simply getting the maximum a-prior (MAP) also
 called the posthoc estimates
+}
+\details{
+A `stieltjesControl()` passed to `est="posthoc"` keeps its
+  quadrature settings; its `stage1` method does not apply to a posthoc
+  evaluation and is dropped.
 }
 \examples{
 
