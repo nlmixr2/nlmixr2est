@@ -136,6 +136,13 @@ test_that("nlmixr2ModelAverageSim simulates each subject under its selected mode
   m <- suppressMessages(nlmixr2ModelAverageModel(fits))
   s3 <- nlmixr2ModelAverageSim(m, ev2, weights = c(1, 1), seed = 2)
   expect_setequal(unique(s3$id), c(5, 9, 11))
+  expect_false("rx_model_" %in% names(s3))
+  # a dose-only subject has no rows; the others keep their own model
+  ev3 <- rbind(as.data.frame(ev2), data.frame(id = 7, time = 0, amt = 320, cmt = "depot", evid = 1))
+  s4 <- nlmixr2ModelAverageSim(m, ev3[, c("id", "time", "amt", "cmt", "evid")], weights = c(1, 1), seed = 4)
+  expect_false(7 %in% s4$id)
+  expect_equal(s4$ipred[s4$model == "ode"], s4$cp[s4$model == "ode"])
+  expect_equal(s4$ipred[s4$model == "lin"], s4$rxLinCmtOde[s4$model == "lin"])
   expect_error(nlmixr2ModelAverageSim(m, ev2, weights = c(1, 1), nSub = 2), "3 IDs")
   expect_error(nlmixr2ModelAverageSim(m, ev, weights = "aic"), "must be numeric")
   expect_error(nlmixr2ModelAverageSim(m, ev, weights = c(1, 1, 1)), "length 2")

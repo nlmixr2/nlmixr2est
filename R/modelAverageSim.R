@@ -162,17 +162,13 @@ nlmixr2ModelAverageSim <- function(models, events, weights = "aic", nSub = NULL,
   if (nrow(.s0) != nrow(.s)) {
     stop("population and individual simulations have different rows", call. = FALSE)
   }
-  .idCol <- intersect(c("sim.id", "id"), names(.s))
-  .idx <- if (length(.idCol) == 0L) {
-    rep(1L, nrow(.s))
-  } else {
-    match(.s[[.idCol[1]]], unique(.s[[.idCol[1]]]))
-  }
-  .keep <- setdiff(names(.s), c("ipredSim", "sim", "nlmixr2Model", names(m$theta), .zero))
+  # a candidate's own model/pred/ipred output would duplicate the summary columns
+  .drop <- c("ipredSim", "sim", "rx_model_", "nlmixr2Model", "model", "pred", "ipred", names(m$theta), .zero)
+  .keep <- setdiff(names(.s), .drop)
   .first <- intersect(c("sim.id", "id", "time"), .keep)
   data.frame(
     .s[, .first, drop = FALSE],
-    model = factor(m$modelNames[sel[.idx]], levels = m$modelNames),
+    model = factor(m$modelNames[.s$rx_model_], levels = m$modelNames),
     pred = .s0$ipredSim,
     ipred = .s$ipredSim,
     sim = .s$sim,
