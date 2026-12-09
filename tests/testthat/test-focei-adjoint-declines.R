@@ -1,6 +1,6 @@
 nmTest({
   # adjointGrad = TRUE: every row of the decline table (.foceiAdjointTable) says what it declines, and the fit is then the
-  # fit of adjointGrad = FALSE.  A case another change makes covered passes too: then its gradient must equal the forward one.
+  # fit of the same call without adjointGrad (identical: the flag leaves no trace).  A case another change makes covered passes too: then its gradient must equal the forward one.
   .skipDisc <- function() {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
@@ -32,9 +32,6 @@ nmTest({
       maxInnerIterations = 300L,
       rxControl = rxode2::rxControl(atol = 1e-8, rtol = 1e-8)
     )
-    if (!adj) {
-      .a$etaPolish <- "none"
-    }
     .dots <- list(...)
     .a[names(.dots)] <- .dots
     do.call(foceiControl, .a)
@@ -63,8 +60,12 @@ nmTest({
       expect_equal(.a$fit$objf, .f$fit$objf, tolerance = 1e-6)
     } else {
       expect_equal(sum(grepl(paste0("adjointGrad: ", why), .a$msg, fixed = TRUE)), 1L)
-      expect_equal(.a$fit$objf, .f$fit$objf, tolerance = 1e-10)
-      expect_equal(.a$fit$theta, .f$fit$theta, tolerance = 1e-10)
+      # the flag leaves no trace: the same fit as the call without it
+      expect_identical(.a$fit$objf, .f$fit$objf)
+      expect_identical(.a$fit$theta, .f$fit$theta)
+      expect_identical(.a$fit$env$nAnalyticGrad, .f$fit$env$nAnalyticGrad)
+      expect_identical(.a$fit$control$etaPolish, .f$fit$control$etaPolish)
+      expect_identical(.a$fit$control$outerOptTxt, .f$fit$control$outerOptTxt)
     }
     expect_false(any(grepl("adjointGrad", .f$msg)))
     invisible(.served)

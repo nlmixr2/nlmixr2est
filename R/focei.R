@@ -7368,6 +7368,16 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # a fit is reproducible and never advances/leaks the global seed onto a
   # following fit or estimation method.
   .foceiSeed <- rxode2::rxGetControl(ui, "seed", 42L)
+  # the model of an adjointGrad fit declined at build time: the fit starts again as the same call without the flag
+  # (the fit of the forward model is not the plain fit: its control was defaulted by the flag)
+  if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(.env$model$outerMeta$adj)) {
+    .foceiAdjointSay(paste0(
+      if (is.null(.env$model$outerMeta$adjWhy)) "the adjoint model did not build" else .env$model$outerMeta$adjWhy,
+      ", the fit starts again"
+    ))
+    .foceiAdjointUndo(ui)
+    return(.foceiFamilyReturn(env, ui, ..., method = method, est = est))
+  }
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
   .ret0 <- rxode2::rxWithSeed(.foceiSeed, rxseed = .foceiSeed, {
     .fit0 <- if (getOption("nlmixr2.retryFocei", TRUE)) {

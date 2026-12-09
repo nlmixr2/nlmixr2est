@@ -376,7 +376,7 @@ nmTest({
     ## the pool was used at all, which pooledSolveN above asserts.
   })
   test_that("the pool layout check: a parameter at another position or one the text reads that the pool lacks stops the fit", {
-    .chk <- function(mine, reads, pool) .Call(`_nlmixr2est_nmPoolLayoutProblem`, mine, reads, pool, PACKAGE = "nlmixr2est")
+    .chk <- function(mine, reads, pool) nlmixr2est:::nmPoolLayoutProblem(mine, reads, pool)
     .pool <- c("THETA[1]", "THETA[2]", "ETA[1]")
     # the same layout, or a prefix of the pool's
     expect_identical(.chk(.pool, rep(TRUE, 3), .pool), "")
@@ -393,18 +393,26 @@ nmTest({
 
   test_that("a parameter an inner-family model declares but its compiled text never reads is marked as not read", {
     skip_on_cran()
+    # the stiff effect-compartment model of test-focei-adjoint-check.R: ke0 is a constant the compiled text folds to 2000
     .m <- function() {
       ini({
-        tcl <- 1
+        tka <- log(1.5)
+        tcl <- log(2.7)
+        tv <- log(31.5)
         eta.cl ~ 0.3
+        eta.v ~ 0.1
         add.sd <- 0.7
+        prop.sd <- 0.1
       })
       model({
-        ke0 <- 2000
+        ka <- exp(tka)
         cl <- exp(tcl + eta.cl)
-        d/dt(center) <- -cl * center
-        d/dt(ce) <- ke0 * (center - ce)
-        ce ~ add(add.sd)
+        v <- exp(tv + eta.v)
+        ke0 <- 2000
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        d/dt(ce) <- ke0 * (center / v - ce)
+        ce ~ add(add.sd) + prop(prop.sd)
       })
     }
     .ui <- rxode2::rxode2(.m)
@@ -412,6 +420,7 @@ nmTest({
     .txt <- .mv$model[["normModel"]]
     .read <- vapply(.mv$params, function(.p) grepl(.p, .txt, fixed = TRUE), logical(1))
     # whatever the engine declares, a name the text does not use is not read: the layout check goes by the text
+    expect_true("ke0" %in% .mv$params)
     expect_false(any(.read[.mv$params == "ke0"]))
   })
 })
