@@ -4402,8 +4402,15 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # (the parameter order of the model that sizes the solve pool: a model with private trailing parameters, the
   # Laplace adjoint model, declares its shared ones in this order)
   # (a model without etas has no inner model: its table build has nothing to hand over)
-  .poolMod <- if (is.null(innerHess2)) inner else innerHess2
-  nlmixr2global$foceiPoolParams <- if (!is.null(.poolMod)) rxode2::rxModelVars(.poolMod)$params
+  # (every peer model reads its parameters by position from the pool's vector: the pool model declares each one a peer's
+  # text reads, so a peer's DV, CMT or covariate is not read past the subject's slice)
+  nlmixr2global$foceiPoolParams <- .foceiPoolParams(
+    if (is.null(innerHess2)) inner else innerHess2,
+    inner,
+    .predOnly,
+    # (a t / cauchy / dnorm endpoint also has the closed-form peers, built after this model: they read DV)
+    extra = if (any(ui$predDfFocei$distribution %in% c("t", "cauchy", "dnorm"))) "DV"
+  )
   .outerAm <- tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
   nlmixr2global$foceiPoolParams <- NULL
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
@@ -7320,6 +7327,15 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # a fit is reproducible and never advances/leaks the global seed onto a
   # following fit or estimation method.
   .foceiSeed <- rxode2::rxGetControl(ui, "seed", 42L)
+  # the model of an adjointGrad fit declined at build time: the fit starts again as the same call without the flag
+  # (the fit of the forward model is not the plain fit: its control was defaulted by the flag)
+  if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(.env$model$outerMeta$adj)) {
+    .foceiAdjointSay(
+      if (is.null(.env$model$outerMeta$adjWhy)) "the adjoint model did not build" else .env$model$outerMeta$adjWhy
+    )
+    .foceiAdjointUndo(ui)
+    return(.foceiFamilyReturn(env, ui, ..., method = method, est = est))
+  }
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
   .ret0 <- rxode2::rxWithSeed(.foceiSeed, rxseed = .foceiSeed, {
     .fit0 <- if (getOption("nlmixr2.retryFocei", TRUE)) {
@@ -7341,7 +7357,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (inherits(.ret0, "try-error") && .foceiAdjointRefused(.ret0)) {
     # rxode2 declined a subject of the adjoint solve at run time: the whole fit runs on the forward gradient
     .foceiAdjointSay(paste0(sub("^adjointGrad: ", "", attr(.ret0, "condition")$message), ", the fit starts again"))
-    rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
+    .foceiAdjointUndo(ui)
     return(.foceiFamilyReturn(env, ui, ..., method = method, est = est))
   }
   if (inherits(.ret0, "try-error")) {

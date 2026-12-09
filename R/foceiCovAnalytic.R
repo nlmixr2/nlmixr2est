@@ -2238,6 +2238,11 @@
 #' @return named list `THETA_n_ -> list(etaDir, scale)` (empty when none)
 #' @noRd
 .foceiMuRefCovScale <- function(ui) {
+  # a fit that forms the analytic outer Hessian keeps a direction of its own for each coefficient: the Hessian reads the
+  # coefficient's second-order rows, which the closed-form row does not carry
+  if (isTRUE(.foceiOuterWantsHessian(ui))) {
+    return(list())
+  }
   .ini <- ui$iniDf
   .neta <- sum(!is.na(.ini$neta1) & .ini$neta1 == .ini$neta2)
   .cand <- c(paste0("ETA_", seq_len(.neta), "_"), paste0("THETA_", .ini$ntheta[!is.na(.ini$ntheta)], "_"))
@@ -2394,7 +2399,8 @@
       )
       .covDirs <- names(.covMap)
       # covariate coefficients the gradient takes in closed form: only their per-subject scale
-      .csMap <- .foceiMuRefCovScale(ui)
+      # (an adjoint expansion emits its own scales, rx_cs_<p>_ of .foceiAdjointBody())
+      .csMap <- if (is.null(adj)) .foceiMuRefCovScale(ui) else list()
       .csMap <- .csMap[!(names(.csMap) %in% dirs) & vapply(.csMap, function(.m) .m$etaDir %in% dirs, logical(1))]
       .csTh <- as.integer(gsub("\\D", "", names(.csMap)))
       .mfDirs <- .fDirs[!(.fDirs %in% .covDirs)] # directions that get integrated state sensitivities
@@ -2921,9 +2927,8 @@
       .mtime <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .mtimeLinesStr(.s)))
       .cmtPre <- .addPreModelLines(.cmtPre, ui$interpLinesStr, .mtime)
       .modTxt <- paste(c(.param, .cmtPre, .modTxt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n")
-      if (!is.null(.adj)) {
-        .modTxt <- .foceiPoolParamLine(.modTxt)
-      }
+      # (the forward model too: it can size the pool, and the peers it declares less than read by position)
+      .modTxt <- .foceiPoolParamLine(.modTxt)
       # no splitBolus() in the augmented model -- it translates the already-split
       # dataSav, so declaring it would split the doses twice (.foceiPreProcessData)
       # eventSens="jump" attaches rxode2's analytic event/dosing-parameter sensitivities

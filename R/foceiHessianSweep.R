@@ -25,6 +25,11 @@
   .n <- if (is.character(.m)) .m else names(.t)[match(.m, .t)]
   if (!identical(.n, "liblsoda")) {
     paste0("the '", .n, "' solver is not covered (liblsoda only)")
+  } else if (.foceiUsesLinCmt(ui)) {
+    paste0(
+      "a linCmt() model is not covered (its compartments are closed-form: ",
+      "the sweep reverses the recorded steps of an ODE solve)"
+    )
   } else if (is.null(.f)) {
     "the data could not be read"
   } else if (isTRUE(.f$ss)) {
@@ -85,17 +90,6 @@
       (is.finite(rxode2::rxGetControl(ui, "agqLow", -Inf)) || is.finite(rxode2::rxGetControl(ui, "agqHi", Inf)))
   ) {
     "AGQ with a clamped grid (agqLow/agqHi) is not covered"
-  } else if (
-    as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
-      any(grepl("^rx_(lag|alag|rate|dur)_", .foceiAnalyticDoseVars(ui$loadPruneSens)))
-  ) {
-    "AGQ with a modeled lag time, rate or duration (moving event times) is not covered"
-  } else if (
-    as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
-      isTRUE(rxode2::rxGetControl(ui, "hessianSweepFacts", NULL)$anyInf) &&
-      any(grepl("^rx_f_", .foceiAnalyticDoseVars(ui$loadPruneSens)))
-  ) {
-    "AGQ with a modeled bioavailability and infusion doses is not covered"
   } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
     "the conditional determinant Hessian is not covered"
   } else {
