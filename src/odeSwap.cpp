@@ -986,10 +986,11 @@ int odeSwapLhsIndex(int slot, const char *nm) {
 // most: rxode2 runs the POOL model's calc_lhs on every record of every pooled solve
 // (updateSolve, the evid_() firing point), so a wide augmented pool model made each
 // inner solve pay for it.  A wider peer is read through the private lhs buffer.
-// EXCEPT an adjoint model (`adj[i]`): its outputs are read by the seeded sweep and the dose
-// tangents of the engine from the pool's own lhs, so on a tie in neq the widest adjoint
-// model sizes the pool (the adjoint gradient of a model with an eta in a dosing modifier,
-// an initial condition or several endpoints was wrong when the inner model sized it).
+// EXCEPT the augmented outer models (`adj[i]`: the adjoint, the sweep and the forward outer
+// model): the seeded sweep and the engine's dose tangents read their outputs from the pool's own
+// lhs, so on a tie in neq the widest of them sizes the pool (the sweep Hessian reported status -4,
+// and the adjoint gradient of a model with an eta in a dosing modifier, an initial condition or
+// several endpoints was wrong, when the inner model sized it).
 //
 // A slot counts as loaded iff neq > 0 OR nlhs > 0.  neq alone is not enough: a
 // solved-form (linCmt) or purely algebraic model has zero ODE states but real
@@ -1028,7 +1029,7 @@ const OdePoolPlan &odeSwapPlan() {
       if (!_odeReg[s].loaded) continue;
       neq[(size_t)s] = _odeReg[s].neq;
       nlhs[(size_t)s] = _odeReg[s].nlhs;
-      adj[(size_t)s] = _odeReg[s].nTan > 0 ? 1 : 0;
+      adj[(size_t)s] = (s == odeSlotOuter || s == odeSlotOuterNode || s == odeSlotOuterCov) ? 1 : 0;
     }
     _odePlan = odeSwapPlanFor(neq, nlhs, adj);
     _odePlanStale = false;
