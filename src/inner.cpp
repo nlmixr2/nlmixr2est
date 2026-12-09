@@ -4315,6 +4315,9 @@ struct LapHStore {
   arma::mat get(int id) const { return arma::mat(&A[(size_t)id * neta * neta], neta, neta); }
 };
 static LapHStore _lapH;
+// The observations that are constants of the Laplace objective (lapFlatObs), per subject, as the last adjoint
+// gradient found them
+static std::vector<std::vector<char> > _lapFlat;
 
 bool calcEtaHessian(double *eta, int likId, int id,
                     focei_ind *fInd,
@@ -12808,6 +12811,7 @@ Environment foceiOuter(Environment e){
   op_focei.nOuterFdInd=0;
   op_focei.nAdjSeeded=0;
   _lapH.clear();
+  _lapFlat.clear();
   lapHArm();
   op_focei.adjRefusedSite=0;
   op_focei.adjRefusedSubjects=0;
@@ -21573,16 +21577,21 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
       return -1;
     }
     const VaeOuterE &E = (*X.Es)[(size_t)cSub];
-    // an observation at a zero prediction whose error variance follows the prediction (proportional error: log f,
-    // 1 / f^2): the log-density and its derivatives are not defined there, the forward route has no gradient to
-    // match either
-    if (std::max(std::max(arma::abs(E.f).max(), arma::abs(E.a).max()), arma::abs(S.kap).max()) > 1e10) {
-      op_focei.lapKink = 1;
-      if (dbg) REprintf("[lapAdj] subject %d: the log-density or its derivatives beyond 1e10 (a zero prediction)\n", cSub);
-      return -1;
+    // the observations that are constants of the objective (lapFlatObs) get no seed
+    static const std::vector<char> none;
+    const std::vector<char> &flat = (size_t)cSub < _lapFlat.size() ? _lapFlat[(size_t)cSub] : none;
+    auto isFlat = [&](int o) { return (size_t)o < flat.size() && flat[(size_t)o]; };
+    for (int o = 0; o < nobs; ++o) {
+      if (isFlat(o)) continue;
+      if (!(std::max(std::max(std::fabs(E.f[o]), arma::abs(E.a.row(o)).max()), std::fabs(S.kap[o])) <= 1e10)) {
+        op_focei.lapKink = 1;
+        if (dbg) REprintf("[lapAdj] subject %d: the log-density or its derivatives are not finite or beyond 1e10\n", cSub);
+        return -1;
+      }
     }
     std::fill(outSeed, outSeed + (size_t)nSet * nobs * nOut, 0.0);
     for (int o = 0; o < nobs; ++o) {
+      if (isFlat(o)) continue;
       for (int l = 0; l < nRow; ++l) outSeed[((size_t)l * nobs + o) * nOut + 1 + l] = 1.0;
       if (sets & 2) outSeed[((size_t)nRow * nobs + o) * nOut] = 1.0;
       if (sets & 4) outSeed[((size_t)nRow * nobs + o) * nOut + 1 + neta] = 1.0;
@@ -21617,35 +21626,39 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
   ok = 1;
   return 0;
 }
-// The log-density and its eta derivatives at every observation must not depend on rxode2's protected arithmetic
-// (a division by zero, log(0), a negative power of zero: an observation at a zero prediction under a variance that
-// follows the prediction, however the density is written): where they do, the density has no derivatives and
-// neither route has a gradient.  The outputs are read once more with the protections off (serial: they are flags
-// of the whole solve) and must come back finite and unchanged.
-static bool lapUnprotectedOk(const FoceiGradPooledSetup &G, rx_solving_options *op, int nsub,
-                             const std::vector<VaeOuterE> &Es) {
+// The observations whose log-density depends on rxode2's protected arithmetic (a division by zero, log(0), a negative
+// power of zero: an observation at a zero prediction under a variance that follows the prediction, however the
+// density is written).  The objective evaluates the density there with the protected value, which does not move
+// with the prediction: the observation is a CONSTANT of the objective as computed, so its seeds are zero (the
+// (f, R) kernel of FOCEI does the same with its floored variance).  Found by reading the outputs once more with the
+// protections off (serial: they are flags of the whole solve): flat[i][o] = 1 where L or its eta derivatives do
+// not come back finite and unchanged.
+static void lapFlatObs(const FoceiGradPooledSetup &G, rx_solving_options *op, int nsub,
+                       const std::vector<VaeOuterE> &Es, std::vector<std::vector<char> > &flat) {
   struct Off {
     int z, l, p;
     Off() : z(rx->safeZero), l(rx->safeLog), p(rx->safePow) { rx->safeZero = rx->safeLog = rx->safePow = 0; }
     ~Off() { rx->safeZero = z; rx->safeLog = l; rx->safePow = p; }
   } off;
+  flat.assign((size_t)nsub, std::vector<char>());
   for (int i = 0; i < nsub; ++i) {
     const VaeOuterE &E = Es[(size_t)i];
-    if (!E.ok) continue;
+    if (E.nobs <= 0 || (int)E.f.n_elem != E.nobs || (int)E.a.n_rows != E.nobs) continue;   // not read back
+    std::vector<char> &fl = flat[(size_t)i];
+    fl.assign((size_t)E.nobs, 0);
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, i);
     OdeSwapScope neqGuard(odeSlotOuter, ind, op);
     OdeSwapParScope priv(odeSlotOuter, rx, ind);
     VaeOuterE E2;
     outerAllocE(E2, G, E.nobs, G.neta);
-    if (!outerReadE(odeSlotOuter, rx, op, ind, i, &rxVaeOuter, G, G.neta, E.nobs, neqGuard.lhs(), E2) ||
-        !E2.f.is_finite() || !E2.a.is_finite() ||
-        !arma::approx_equal(E2.f, E.f, "both", 1e-12, 1e-12) || !arma::approx_equal(E2.a, E.a, "both", 1e-12, 1e-12)) {
-      if (getenv("NLMIXR2EST_GRAD_DECLINE") != NULL)
-        REprintf("[lapAdj] subject %d: the log-density needs protected arithmetic at an observation\n", i);
-      return false;
-    }
+    std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
+      bool same = R_FINITE(l[G.predf]) && l[G.predf] == E.f[ko];
+      for (int d = 0; same && d < (int)G.f1.size(); ++d)
+        same = R_FINITE(l[G.f1[d]]) && l[G.f1[d]] == E.a(ko, G.fDirIdx[d]);
+      fl[(size_t)ko] = !same;
+    };
+    outerReadE(odeSlotOuter, rx, op, ind, i, &rxVaeOuter, G, G.neta, E.nobs, neqGuard.lhs(), E2, &grab);
   }
-  return true;
 }
 // The weights of the contracted model, row i = W_kl (k <= l, l outer) of subject i, and its Hn (S.C) and Hn^-1.
 // A subject whose stored Hessian is not the one at (thVals, its eta) -- no objective evaluation at these values,
@@ -21744,17 +21757,43 @@ static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> 
   op_focei.lapKink = 0;
   int site = adjSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, Es, S, mode);
   for (AdjSub &Si : S) Si.cmtHold.reset();
-  if (site == 0 && !lapUnprotectedOk(G, op, nsub, Es)) { op_focei.lapKink = 1; site = 38; }
-  if (site == 0 && op_focei.adjRefusedSubjects > 0) site = op_focei.lapKink ? 38 : 33;
+  // the constant observations must be the ones the seeds left out; where they are not (the first gradient of a fit,
+  // or a prediction that reached zero since), the solve is done again with the ones just found
+  std::vector<std::vector<char> > flat;
+  if (site == 0) lapFlatObs(G, op, nsub, Es, flat);
+  auto moved = [&]() {
+    for (size_t i = 0; i < flat.size(); ++i)
+      for (size_t o = 0; o < flat[i].size(); ++o)
+        if (flat[i][o] != (i < _lapFlat.size() && o < _lapFlat[i].size() ? _lapFlat[i][o] : 0)) return true;
+    return false;
+  };
+  if (site == 0 && moved()) {
+    _lapFlat = flat;
+    Es.assign((size_t)nsub, VaeOuterE());
+    op_focei.lapKink = 0;
+    site = adjSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, Es, S, mode);
+    for (AdjSub &Si : S) Si.cmtHold.reset();
+    if (site == 0) lapFlatObs(G, op, nsub, Es, flat);
+    if (site == 0 && moved()) site = 38;
+  }
+  if (site == 0 && op_focei.lapKink) site = 38;
   if (site != 0) {
     op_focei.adjRefusedSite = site;
     return declineHere(site);
   }
+  // a subject the engine refused (after the check and its tolerance ladder) or whose solve failed takes the
+  // per-subject finite difference of the objective, as on the FOCEI route (folded in by analyticOuterGradDirect)
+  op_focei.outerFdIds.clear();
+  for (int i = 0; i < nsub; ++i) if (!Es[(size_t)i].ok) op_focei.outerFdIds.push_back(i);
   op_focei.nAdjSeeded++;
   arma::mat gInd((unsigned int)(nth + nom), (unsigned int)nsub, arma::fill::zeros);
   arma::cube etaPCov;
   if (gradWantEtaP) etaPCov.zeros(neta, nth + nom, nsub);
   for (int i = 0; i < nsub; ++i) {
+    if (!Es[(size_t)i].ok) {   // its column comes from the finite difference; no eta predictor
+      if (gradWantEtaP) etaPCov.slice(i).fill(arma::datum::nan);
+      continue;
+    }
     arma::vec gi;
     arma::mat eP;
     lapAdjSubject(G, S[(size_t)i], Es[(size_t)i], ebes.row(i).t(), Oi, dOiEst, tr28, gi, eP);
