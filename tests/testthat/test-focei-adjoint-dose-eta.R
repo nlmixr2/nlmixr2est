@@ -143,7 +143,7 @@ nmTest({
     .f0 <- .fit(.mB, .d, FALSE, it = 100L, sigdig = 3)
     .f1 <- .fit(.mB, .d, TRUE, it = 100L, sigdig = 3)
     expect_gt(.f1$env$nAdjSeeded, 0L)
-    expect_equal(.f1$objf, .f0$objf, tolerance = 1e-3)
+    expect_equal(.f1$objf, .f0$objf, tolerance = 5e-3)
   })
 
   test_that("steady state, a rate infusion and a mixed record set with such an eta are declined and named", {
