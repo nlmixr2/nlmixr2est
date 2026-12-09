@@ -20704,6 +20704,9 @@ struct LfProf {
     REprintf("[lfprof] %s fwd %.2f cb0 %.2f sweep %.2f cb1+tail %.2f ms; rhs/subject %.0f\n", tag, ph[0], ph[1], ph[2], ph[3], (rhs(nsub) - rhs0) / nsub); }
 };
 static LfProf lfp;
+// LFMUT (dev only): mutants for the tests, NLMIXR2EST_LF_MUT = 1 covariate scale dropped, 2 CMT hold dropped,
+// 3 the consistency checks dropped
+static int lfMut() { const char *e = getenv("NLMIXR2EST_LF_MUT"); return e != NULL ? atoi(e) : 0; }
 template <class F>
 static int adjSeedGuard(int cSub, int pass, int neq, int *ok, F body) {
   lfp.tick(pass == 0 ? 0 : 2);
@@ -21559,7 +21562,7 @@ static bool lapReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   // the endpoint (CMT) basis of this model while the engine sweeps: a model that shares the pool with a larger
   // one reads its endpoint switch (rxEq(CMT, n)) in its own numbering, which the companion's output gradients
   // need too; the shift is undone when the sweep's quadratures are back
-  S.cmtHold.reset(new OdeSwapCmtScope(odeSlotOuter, X.op, ind));
+  if (lfMut() != 2) S.cmtHold.reset(new OdeSwapCmtScope(odeSlotOuter, X.op, ind));   // LFMUT
   return true;
 }
 // The Laplace branch of adjCb0.  Pass 0: read the subject back and seed the neta + 1 output sets; pass 1: take
@@ -21590,7 +21593,7 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
         // a constant of the objective has no derivatives; where the generated ones are not zero under the protected
         // arithmetic (a 0 / 0 a symbolic cancellation left in one term only), the objective as computed is not the
         // density's and has no gradient to give
-        if (arma::abs(E.a.row(o)).max() == 0.0 && S.kap[o] == 0.0) continue;
+        if (lfMut() == 3 || (arma::abs(E.a.row(o)).max() == 0.0 && S.kap[o] == 0.0)) continue;   // LFMUT
         op_focei.lapKink = 1;
         if (dbg) REprintf("[lapAdj] subject %d: a constant observation with derivatives that are not zero\n", cSub);
         return -1;
@@ -21629,7 +21632,7 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
   double a0 = NA_REAL, r0 = NA_REAL;
   rxGetSolveAtolRtol(&a0, &r0);
   const double tol = std::max(1e-6, 1e3 * (R_FINITE(r0) ? r0 : 0.0)) * (1.0 + arma::norm(Afwd, "inf"));
-  if (!(arma::norm(Aq - Afwd, "inf") <= tol) || arma::abs(S.Q).max() > 1e10) {
+  if (lfMut() != 3 && (!(arma::norm(Aq - Afwd, "inf") <= tol) || arma::abs(S.Q).max() > 1e10)) {   // LFMUT
     op_focei.lapKink = 1;
     if (dbg) REprintf("[lapAdj] subject %d: sweep sum A differs from the objective's by %g (limit %g)\n", cSub,
                       arma::norm(Aq - Afwd, "inf"), tol);
@@ -21713,7 +21716,7 @@ static void lapAdjScaled(const FoceiGradPooledSetup &G, const AdjSub &Si, const 
   for (int p = 0; p < G.nth; ++p)
     if (G.adjType[(size_t)p] == 2) {
       const int s = G.adjSrc[(size_t)p];
-      gi[p] = Si.csVal[(size_t)p] * (s > 0 ? mu[s - 1] : gi[-s - 1]);
+      gi[p] = (lfMut() == 1 ? 1.0 : Si.csVal[(size_t)p]) * (s > 0 ? mu[s - 1] : gi[-s - 1]);   // LFMUT
       if (gradWantEtaP)
         eP.col(p) = Si.csVal[(size_t)p] *
           (s > 0 ? arma::vec(Si.Hi * arma::vec(Si.Q.col(nAdj + s - 1).head(neta))) : arma::vec(eP.col(-s - 1)));
