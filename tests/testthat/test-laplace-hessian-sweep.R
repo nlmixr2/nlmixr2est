@@ -243,6 +243,45 @@ nmTest({
     expect_lt(.rel(.on$h, .on$fd), 1e-5)
   })
 
+  test_that("Laplace sweep Hessian: censored observations of a Gaussian endpoint (M3 and M4)", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+        prop.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    .d$CENS <- as.integer(.d$EVID == 0 & .d$DV < 1.5)
+    .d$DV[.d$CENS == 1L] <- 1.5
+    # (M4 for the subjects with an even number, M3 for the others)
+    .d$LIMIT <- ifelse(.d$CENS == 1L & as.integer(.d$ID) %% 2L == 0L, 0, NA_real_)
+    # the censored density's second derivatives in (f, r) are part of the matrix; the reference is the adjoint
+    # gradient (a censored ll() fit has its analytic kernel only with it), whose differences are good to 1e-6
+    .on <- .lapSweepProbe(one, .d, adj = TRUE)
+    expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+    expect_gte(.on$n, 1L)
+    expect_lt(.rel(.on$h, .on$fd), 2e-5)
+    # without the adjoint gradient the fit says at set-up that the sweep does not serve it
+    .off <- .lapSweepProbe(one, .d, ref = "none")
+    expect_null(.off$n)
+    expect_true(any(grepl("outer Hessian sweep: censored observations .* adjointGrad = TRUE only", .off$msg)))
+  })
+
   test_that("Laplace sweep Hessian: a model it does not cover declines at set-up and says so", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     one <- function() {

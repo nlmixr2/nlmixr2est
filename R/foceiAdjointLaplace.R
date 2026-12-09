@@ -282,6 +282,28 @@ NULL
     setNames(vapply(.eta, function(.p) .toRx(.g1(.pred, .p)), ""), paste0("rx_f1_", .eta)),
     rx_lkap_ = .toRx(.con(.pred, function(.p, .r) .g2n(.pred, .p, .r)))
   )
+  .cSe <- NULL
+  if (isTRUE(split$facts$cens)) {
+    # censored observations: the prediction, the variance, their eta derivatives and their W-contractions (the
+    # censored density's arguments) are outputs too
+    .pf <- get0("rx_pred_f_", envir = .s, inherits = FALSE)
+    .rr <- get0("rx_r_", envir = .s, inherits = FALSE)
+    if (is.null(.pf) || is.null(.rr)) {
+      return(.foceiAnalyticNote("censored observations of this endpoint are not covered"))
+    }
+    .pf <- symengine::S(.pf)
+    .rr <- symengine::S(.rr)
+    .cSe <- c(
+      list(rx_cf_ = .pf, rx_cr_ = .rr),
+      setNames(lapply(.eta, function(.p) .g1(.pf, .p)), paste0("rx_cf1_", .eta)),
+      setNames(lapply(.eta, function(.p) .g1(.rr, .p)), paste0("rx_cr1_", .eta)),
+      list(
+        rx_ckf_ = .con(.pf, function(.p, .r) .g2n(.pf, .p, .r)),
+        rx_ckr_ = .con(.rr, function(.p, .r) .g2n(.rr, .p, .r))
+      )
+    )
+    .outs <- c(.outs, vapply(.cSe, .toRx, ""))
+  }
   if (sweep) {
     return(.foceiLapSweepModel(
       ui,
@@ -293,28 +315,9 @@ NULL
       .outs,
       .wNames,
       .sgSe,
-      .icSe
+      .icSe,
+      .cSe
     ))
-  }
-  if (isTRUE(split$facts$cens)) {
-    # censored observations: the prediction, the variance, their eta derivatives and their W-contractions (the
-    # censored density's arguments) are outputs too
-    .pf <- get0("rx_pred_f_", envir = .s, inherits = FALSE)
-    .rr <- get0("rx_r_", envir = .s, inherits = FALSE)
-    if (is.null(.pf) || is.null(.rr)) {
-      return(.foceiAnalyticNote("censored observations of this endpoint are not covered"))
-    }
-    .pf <- symengine::S(.pf)
-    .rr <- symengine::S(.rr)
-    .outs <- c(
-      .outs,
-      rx_cf_ = .toRx(.pf),
-      rx_cr_ = .toRx(.rr),
-      setNames(vapply(.eta, function(.p) .toRx(.g1(.pf, .p)), ""), paste0("rx_cf1_", .eta)),
-      setNames(vapply(.eta, function(.p) .toRx(.g1(.rr, .p)), ""), paste0("rx_cr1_", .eta)),
-      rx_ckf_ = .toRx(.con(.pf, function(.p, .r) .g2n(.pf, .p, .r))),
-      rx_ckr_ = .toRx(.con(.rr, function(.p, .r) .g2n(.rr, .p, .r)))
-    )
   }
   .adj <- .foceiAdjointBody(
     paste(c(.baseOde, .dose, .s1, .sgOde, .icL, paste0(names(.outs), "=", .outs)), collapse = "\n"),
@@ -406,7 +409,7 @@ NULL
 #' @param sgSe,icSe sigma's equations and initial values by state (symengine)
 #' @return the model list, or `NULL` with the reason in `.foceiAnalyticWhy$detail`
 #' @noRd
-.foceiLapSweepModel <- function(ui, s, split, key, eLines, icL, outs, wNames, sgSe, icSe) {
+.foceiLapSweepModel <- function(ui, s, split, key, eLines, icL, outs, wNames, sgSe, icSe, cSe = NULL) {
   .st <- rxode2::rxStateOde(s)
   .eta <- split$dirs
   .dirs <- c(.eta, split$adjTheta)
@@ -460,6 +463,15 @@ NULL
     )
   }))
   .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
+  # a censored fit: the tangents of the censored density's arguments (their second derivatives in those arguments
+  # are numbers of the observation, not of the model)
+  .ctN <- as.vector(t(outer(seq_along(cSe), seq_along(.dirs), function(.j, .d) sprintf("rx_ct_%d_%d_", .j, .d))))
+  .csL <- c(
+    .csL,
+    sprintf("%s=%s", .ctN, unlist(lapply(cSe, function(.g) vapply(.dirs, function(.d) .tan(.g, .d), ""))))[
+      seq_along(.ctN)
+    ]
+  )
   # this model sizes the solve pool when it has the most states: the pool's output row must hold the widest model's
   .pad <- max(0L, nlmixr2global$foceiPoolNlhs - length(outs) - length(.csL))
   .csL <- c(.csL, sprintf("rx_pad_%d_=0", seq_len(.pad)))
@@ -503,6 +515,10 @@ NULL
   if (!identical(utils::tail(.mv$params, length(wNames)), wNames)) {
     return(.foceiAnalyticNote("the weight parameters of the contracted model are not its last parameters"))
   }
+  .at <- function(.n) .mv$lhs[match(.n[1L], .mv$lhs) - 1L + seq_along(.n)]
+  if (length(cSe) && !(identical(.at(names(cSe)), names(cSe)) && identical(.at(.ctN), .ctN))) {
+    return(.foceiAnalyticNote("the censoring outputs of the sweep model are not in order"))
+  }
   .P0 <- expand.grid(i = .eta, j = .eta, stringsAsFactors = FALSE)[0L, , drop = FALSE]
   list(
     augMod = .augMod,
@@ -520,6 +536,8 @@ NULL
     hs = .hs,
     lap = list(
       kap = match("rx_lkap_", .mv$lhs) - 1L,
+      cens = if (length(cSe)) match("rx_cf_", .mv$lhs) - 1L else -1L,
+      ct = if (length(cSe)) match(.ctN[1L], .mv$lhs) - 1L else -1L,
       type = split$type,
       src = split$src,
       scale = ifelse(split$type == 2L, match(sprintf("rx_cs_%d_", seq_along(split$type)), .mv$lhs), 0L) - 1L
@@ -584,6 +602,8 @@ attr(rxUiGet.foceiOuterSweep, "rstudio") <- emptyenv()
     list(
       lsCols = .vaeOuterCols(.am),
       lsKap = .am$lap$kap,
+      lsCens = .am$lap$cens,
+      lsCt = .am$lap$ct,
       lsType = .am$lap$type,
       lsSrc = .am$lap$src,
       lsScale = .am$lap$scale

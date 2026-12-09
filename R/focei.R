@@ -6855,6 +6855,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     ) {
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")
       .control <- .foceiDowngradeFast(.control)
+      if (isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) && .nlmixrDataHasCens(env$data)) {
+        # (the sweep lives in the analytic kernel, which a censored ll() fit keeps with the adjoint gradient only)
+        .minfo(paste0(
+          "outer Hessian sweep: censored observations (CENS / LIMIT) are covered with adjointGrad = TRUE only; ",
+          "keeping the quasi-Newton approximation"
+        ))
+      }
     }
   }
   # Mixture models are out of the fast path until the outer gradient has a proper

@@ -81,14 +81,7 @@
     "the installed rxode2 does not provide the sweep (pair quadratures)"
   } else if (.ll) {
     .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
-    .w <- .foceiLapAdjDecline(list(ui = ui, dir = dirLL, facts = .facts), skip = c("trustHessian", "etaPolish"))
-    if (is.null(.w) && isTRUE(.facts$cens)) {
-      # (the adjoint gradient scores a censored observation by the censored density of (f, r): its second
-      # derivatives in those outputs are not in the sweep's seeds)
-      "censored observations (CENS / LIMIT) are not covered"
-    } else {
-      .w
-    }
+    .foceiLapAdjDecline(list(ui = ui, dir = dirLL, facts = .facts), skip = c("trustHessian", "etaPolish"))
   } else if (!.foceiHessianSweep()) {
     "the installed rxode2 does not provide the sweep (pair quadratures)"
   } else if (
