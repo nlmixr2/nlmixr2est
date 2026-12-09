@@ -98,7 +98,10 @@
   route does not cover (another solver, `SS = 2`, a lag time with steady-state
   or additional (`ADDL`) doses, a modeled rate or duration with steady-state
   doses, replace/multiply records, `linCmt()`, `delay()`, AGQ, `ll()`
-  endpoints, ...) says why once and runs on the forward gradient.  A subject
+  endpoints, ...) says why once and runs on the forward gradient; an rxode2 that
+  reports the dose cases fixed (`rxode2:::.rxAdjointDoseFixes()`) covers `SS = 2`, a
+  lag time with steady-state or `ADDL` doses and a modeled rate or duration with
+  steady-state doses (without an eta) too.  A subject
   rxode2 declines
   at run time is said once and takes the per-subject finite difference of a
   failed subject (as on the forward route) while the other subjects keep the
