@@ -4253,6 +4253,79 @@ static void calcEtaHessianFd(double *eta, int id, focei_ind *fInd,
   });
 }
 
+// Final-objective check of the exact inner Hessian: per subject, lambda_min and
+// lambda_max of -H_i before any repair (NaN = not checked).  Each subject is
+// written by one thread only.
+static std::vector<double> _hessLamMin, _hessLamMax;
+// Relative cutoff for "near singular": sqrt(machine epsilon), below which the
+// eigenvalue is no better than the noise of an ODE-based Hessian.
+static const double kHessSingTol = 1e-8;
+
+// Records only the final objective's conditional (log-determinant) Hessian.
+static void hessEigNote(int id, const mat &H, bool conditional, bool forOptimization) {
+  if (!conditional || forOptimization || !_finalObfCalc) return;
+  if (id < 0 || id >= (int)_hessLamMin.size() || !H.is_finite()) return;
+  arma::vec ev;
+  if (!arma::eig_sym(ev, arma::symmatu(H))) return;
+  _hessLamMin[id] = ev.min();
+  _hessLamMax[id] = ev.max();
+}
+
+// Per subject: 0 = fine, 1 = near singular, 2 = indefinite.
+// Mixture fits keep one slot per subject and component; getRxId maps a slot to its subject.
+static std::vector<int> hessSingClassify(int nsub) {
+  std::vector<int> bad;
+  if (nsub <= 0) return bad;
+  bad.assign(nsub, 0);
+  for (size_t i = 0; i < _hessLamMin.size(); ++i) {
+    double lo = _hessLamMin[i], hi = _hessLamMax[i];
+    if (ISNAN(lo) || !(lo <= 0.0 || lo < kHessSingTol * hi)) continue;
+    int &b = bad[getRxId((int)i)];
+    b = std::max(b, lo <= 0.0 ? 2 : 1);
+  }
+  return bad;
+}
+
+// Warn once, naming the subjects whose -H_i is indefinite or near singular.
+static void hessSingWarn(Environment &e) {
+  const int nsub = (int)getRxNsub(rx);
+  std::vector<int> bad = hessSingClassify(nsub);
+  _hessLamMin.clear(); _hessLamMax.clear();
+  CharacterVector lvl;
+  if (e.exists("idLvl")) lvl = as<CharacterVector>(e["idLvl"]);
+  std::string lst;
+  int n = 0;
+  for (int i = 0; i < nsub; ++i) {
+    if (bad[i] == 0) continue;
+    if (++n > 3) continue;
+    std::string nm = i < lvl.size() ? as<std::string>(lvl[i]) : std::to_string(i + 1);
+    lst += (n > 1 ? ", " : "") + nm + (bad[i] == 2 ? "*" : "");
+  }
+  if (n == 0) return;
+  if (n > 3) lst += ", ...";
+  warning(_("singular inner Hessian (*indefinite), %d ID(s): %s"), n, lst.c_str());
+}
+
+// Repairs a non positive-definite eta Hessian in place.
+static void etaHessNearPd(mat &H) {
+  if (H.is_sympd()) return;
+  arma::mat H2;
+  int how = nmNearPDKeepDiag(H2, H);
+  if (how <= 0) return;
+  H = H2;
+  // reported after the fit; this can run on any thread
+  if (how == 2) op_focei.nNearPdDiag.fetch_add(1, std::memory_order_relaxed);
+}
+
+// The conditional model serves two consumers that can be switched on
+// independently: the inner optimizer (innerHessian) and the objective's
+// log-determinant (detHessian).
+static inline bool etaHessConditional(bool forOptimization) {
+  if (op_focei.conditionalHess2Offset < 0) return false;
+  return forOptimization ? op_focei.conditionalHessianRequested :
+    op_focei.conditionalDetRequested;
+}
+
 bool calcEtaHessian(double *eta, int likId, int id,
                     focei_ind *fInd,
                     rx_solving_options_ind *ind,
@@ -4260,12 +4333,7 @@ bool calcEtaHessian(double *eta, int likId, int id,
                     FoceiInnerResult *evaluation = nullptr) {
   H.zeros();
   // This is actually -H
-  // The conditional model serves two consumers that can be switched on
-  // independently: the inner optimizer (innerHessian) and the objective's
-  // log-determinant (detHessian).
-  bool conditional = op_focei.conditionalHess2Offset >= 0 &&
-    ((forOptimization && op_focei.conditionalHessianRequested) ||
-     (!forOptimization && op_focei.conditionalDetRequested));
+  bool conditional = etaHessConditional(forOptimization);
   if (conditional) ++op_focei.nConditionalInnerHessian;
   int modelHess = calcEtaHessianModel(eta, id, fInd, ind, H, conditional, evaluation);
   if (modelHess < 0) return false;
@@ -4279,16 +4347,9 @@ bool calcEtaHessian(double *eta, int likId, int id,
   // the Gauss-Newton and model Hessians cover the observations only; a FD
   // (needOptimHess) Hessian already differentiates the penalized gradient
   if (!op_focei.needOptimHess) penEtaHessAdd(H, id, eta, fInd);
+  hessEigNote(id, H, conditional, forOptimization);
   if (conditional && forOptimization && innerOptTrustFamily(op_focei.innerOpt)) return H.is_finite();
-  if (!H.is_sympd()) {
-    arma::mat H2;
-    int how = nmNearPDKeepDiag(H2, H);
-    if (how > 0) {
-      H=H2;
-      // reported after the fit; this can run on any thread
-      if (how == 2) op_focei.nNearPdDiag.fetch_add(1, std::memory_order_relaxed);
-    }
-  }
+  etaHessNearPd(H);
   if (fInd->doChol) {
     arma::mat Hout, Hin = H;
     bool success = chol_sym(Hout, Hin);
@@ -9570,6 +9631,7 @@ static inline void foceiSetupEta_(NumericMatrix etaMat0){
 
   if (inds_focei != NULL) R_Free(inds_focei);
   inds_focei = R_Calloc(getRxNsubAndMix(rx), focei_ind);
+  _hessLamMin.assign(getRxNsubAndMix(rx), NA_REAL); _hessLamMax = _hessLamMin;
   nIndsFocei = (int)getRxNsubAndMix(rx);
   // Size the FOCE eta=0 population-R cache alongside inds_focei (single-threaded
   // here); gen = -1 forces a compute on each subject's first inner call.
@@ -15106,8 +15168,22 @@ static bool foceiFdFullFromStore(Environment e, bool needS, FdFullResult &res) {
   return true;
 }
 
+// The full R as the native step would repair it (covAccept()): list(cov = inverse of the
+// repaired R, type = "r+" or "|r|"), dimnamed like R; NULL when R needs no repair or
+// cannot be repaired.
+//[[Rcpp::export]]
+RObject covFdFullRepair_(NumericMatrix R, double cholSEtol, double cholAccept) {
+  arma::mat U, cov;
+  int rc = covAccept(as<arma::mat>(R), cholSEtol, cholAccept, U);
+  if (rc < 2) return R_NilValue;
+  foceiCholInv(U, cov, "full Hessian (R)");
+  NumericMatrix covRep = wrap(cov);
+  covRep.attr("dimnames") = R.attr("dimnames");
+  return List::create(_["cov"] = covRep, _["type"] = rc == 2 ? "r+" : "|r|");
+}
+
 // Install the full stage for .foceiInstallFdFullCov: the natural cov solve(R) as
-// e[".fdFullCov"] and S as e[".fdFullS"].
+// e[".fdFullCov"], its repair as e[".fdFullRepair"] and S as e[".fdFullS"].
 static bool foceiFdFullStash(Environment e, const FdFullResult &res) {
   arma::mat cov;
   if (!foceiFdFullCovOf(res, cov)) return false;   // cov = Rinv
@@ -15118,6 +15194,8 @@ static bool foceiFdFullStash(Environment e, const FdFullResult &res) {
   NumericMatrix Rout = wrap(res.R);
   Rout.attr("dimnames") = List::create(res.nm, res.nm);
   e[".fdFullR"] = Rout;
+  // R repaired as the native step repairs its own, for a native "r+" / "|r|"
+  e[".fdFullRepair"] = covFdFullRepair_(Rout, op_focei.cholSEtol, op_focei.cholAccept);
   e[".fdFullH"] = NumericVector(res.h.begin(), res.h.end());
   e[".fdFullX0"] = NumericVector(res.x0.begin(), res.x0.end());
   // how a hint served, for the fit's record (.covPrecursorRecord)
@@ -17746,6 +17824,7 @@ Environment foceiFitCpp_(Environment e){
   if (op_focei.nnOuterSkipped) {
     warning(_("outer network step skipped (mixture or numeric-difference solve)"));
   }
+  hessSingWarn(e);
   if (op_focei.nNearPdDiag.load(std::memory_order_relaxed) > 0) {
     warning(_("eta Hessian repair changed its diagonal %d times"),
             op_focei.nNearPdDiag.load(std::memory_order_relaxed));
@@ -21201,6 +21280,38 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
   return true;
 }
 
+// Per-subject dH/dX for one outer direction by central difference of the inner Hessian.
+// A theta that moves by value (kk >= 0) can have a large 3rd derivative of H (a residual
+// scale such as prop.sd: H ~ theta^-2), which biases the 2-point difference by O(hFD^2),
+// so it takes the 4-point difference (O(hFD^4)).  Eta-only directions keep 2 points, as
+// does a theta within 4 hFD of 0 (the outer node must not cross it).
+static bool llHdiffFill(bool useHess2, const FoceiGradPooledSetup &G,
+                        const std::vector<double> &thVals, const std::vector<double> &thp,
+                        const std::vector<double> &thm, int kk, double hFD,
+                        const arma::mat &ebP, const arma::mat &ebM, const arma::mat &ebes,
+                        int cores, rx_solving_options *op, int nsub, int neta,
+                        std::vector<arma::mat> &dH) {
+  std::vector<arma::mat> Hp, Hm, Hp2, Hm2;
+  if (!llHblockFill(useHess2, G, thp, ebP, cores, op, nsub, neta, Hp) ||
+      !llHblockFill(useHess2, G, thm, ebM, cores, op, nsub, neta, Hm))
+    return false;
+  const bool four = kk >= 0 && std::fabs(thVals[(size_t)kk]) >= 4.0 * hFD;
+  if (four) {
+    std::vector<double> th2p = thVals, th2m = thVals;
+    th2p[(size_t)kk] += 2.0 * hFD; th2m[(size_t)kk] -= 2.0 * hFD;
+    const arma::mat e2p = 2.0 * ebP - ebes, e2m = 2.0 * ebM - ebes;
+    if (!llHblockFill(useHess2, G, th2p, e2p, cores, op, nsub, neta, Hp2) ||
+        !llHblockFill(useHess2, G, th2m, e2m, cores, op, nsub, neta, Hm2))
+      return false;
+  }
+  dH.assign((size_t)nsub, arma::mat());
+  for (size_t i = 0; i < (size_t)nsub; ++i) {
+    dH[i] = four ? arma::mat((8.0 * (Hp[i] - Hm[i]) - (Hp2[i] - Hm2[i])) / (12.0 * hFD))
+                 : arma::mat((Hp[i] - Hm[i]) / (2.0 * hFD));
+  }
+  return true;
+}
+
 static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
                              const std::vector<double> &thVals, const arma::mat &ebesIn,
                              const arma::mat &Oi, const arma::cube &dOiEst,
@@ -21335,26 +21446,26 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   // does).  When falling back to the augmented model the outer batch is what is wanted.
   {
     OdeSwapEsBatch _cfgBatch(useHess2 ? odeSlotHess2 : odeSlotOuter);
-    std::vector<arma::mat> Hp, Hm;
+    std::vector<arma::mat> dHs;
     for (int p = 0; p < nth + nom; ++p) {
       if (exactP[(size_t)p]) continue;          // dH/dX came from the 3rd-order block
       // A non-mu theta moves its VALUE; a mu-referenced one (and every omega) holds the
       // theta and moves only the eta, which is why thp/thm are per-parameter.
       std::vector<double> thp = thVals, thm = thVals;
+      int kk = -1;
       if (p < nth) {
         const int s = G.dirTh[(size_t)p] - 1;
         if (s >= neta) {
-          int kk = G.thPos[(size_t)p] - 1;      // ntheta position, not the direction index
+          kk = G.thPos[(size_t)p] - 1;          // ntheta position, not the direction index
           if (kk < 0 || kk >= (int)thVals.size()) return false;
           thp[(size_t)kk] += hFD; thm[(size_t)kk] -= hFD;
         }
       }
-      if (!llHblockFill(useHess2, G, thp, ebP[(size_t)p], cores, op, nsub, neta, Hp))
-        return false;
-      if (!llHblockFill(useHess2, G, thm, ebM[(size_t)p], cores, op, nsub, neta, Hm))
+      if (!llHdiffFill(useHess2, G, thVals, thp, thm, kk, hFD, ebP[(size_t)p], ebM[(size_t)p],
+                       ebes, cores, op, nsub, neta, dHs))
         return false;
       for (int i = 0; i < nsub; ++i) {
-        arma::mat dH = (Hp[(size_t)i] - Hm[(size_t)i]) / (2.0 * hFD);
+        arma::mat dH = dHs[(size_t)i];
         if (p >= nth) dH += dOiEst.slice(p - nth);
         if (!dH.is_finite()) return false;
         gInd(p, i) += arma::accu(Hi[(size_t)i] % dH);
@@ -28193,6 +28304,16 @@ static arma::mat vaePenOmegaWith(const arma::vec &omegaV) {
   return om;
 }
 
+// the second-moment matrix the vae omega M-step penalty is fit to
+static arma::mat vaePenOmegaMoments(const arma::mat &S, const arma::vec &omegaCur,
+                                    const arma::vec &omegaRaw, const arma::mat &dev,
+                                    int N, const arma::mat *offT, bool off) {
+  arma::mat Sm = off ? *offT : S;
+  if (!off && dev.n_cols == S.n_rows && dev.n_rows > 0) Sm = dev.t() * dev / (double)N;
+  Sm.diag() = omegaRaw.is_finite() && omegaRaw.n_elem == S.n_rows ? omegaRaw : omegaCur;
+  return Sm;
+}
+
 // Penalize the vae omega M-step update omegaCur (fixed dims held).
 // dev: N x zDim posterior means minus their centers (cross moments off the diagonal)
 // omegaRaw: the posterior second moments before fixed variances were restored
@@ -28210,9 +28331,7 @@ static bool vaePenOmegaCur(arma::vec &omegaCur, const arma::vec &omegaRaw,
     if (!omegaFix[k] && omegaCur[k] > 0) { fr.push_back(k); fc.push_back(k); }
   const bool off = offT != NULL && offFree != NULL && offT->n_rows == S.n_rows &&
     offFree->n_rows == S.n_rows;
-  arma::mat Sm = off ? *offT : S;
-  if (!off && dev.n_cols == S.n_rows && dev.n_rows > 0) Sm = dev.t() * dev / (double)N;
-  Sm.diag() = omegaRaw.is_finite() && omegaRaw.n_elem == S.n_rows ? omegaRaw : omegaCur;
+  arma::mat Sm = vaePenOmegaMoments(S, omegaCur, omegaRaw, dev, N, offT, off);
   if (off && !holdOff) {
     penOmegaAddFreeOff(S, Sm, [&](arma::uword i, arma::uword j) {
       return (*offFree)(i, j) != 0;
