@@ -94,6 +94,10 @@
     .o$sigA <- if (is.null(.cm$sigP2)) integer(0) else as.integer(.cm$sigP2$a - 1L)
     .o$sigB <- if (is.null(.cm$sigP2)) integer(0) else as.integer(.cm$sigP2$b - 1L)
   }
+  .o$cs <- .ix(.cm$cs)
+  if (length(.cm$cs) && is.null(.o$cs)) {
+    return(NULL)
+  }
   if (.hasT) {
     .t <- .ix(c("rx_tyj_", "rx_tlambda_", "rx_tlow_", "rx_thi_"))
     if (is.null(.t)) {
