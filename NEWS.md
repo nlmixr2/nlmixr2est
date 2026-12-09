@@ -2,13 +2,6 @@
 
 ## Performance
 
-- The outer Hessian of a trust fit no longer re-evaluates the objective at the
-  point the optimizer just evaluated: the EBEs of that evaluation are reused
-  (same theta), which removes the inner problem's solves (about 80 % of the
-  forward steps and half of the time of a Hessian call on a 5-state, 4-eta
-  model).  With `rxControl(lsodaSensBlock = TRUE)` the sweep's forward solve
-  uses rxode2's block iteration matrix.
-
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
   direction stride to the number of directions, rounded up to a power of two,
   instead of the default 16, which zeroed several thousand doubles per record
@@ -102,6 +95,9 @@
   EVID 2, missing-DV and MDV = 1 records, and models whose bioavailability, lag time, rate or duration reads an
   eta (boluses and infusions; such a model keeps the full second-order grid and the sweep runs on it).  If the engine refuses a subject at run time, the Hessian call fails with the
   reason and `trust` continues with its BFGS update for the rest of the fit (a warning names the reason).
+  The Hessian call does not re-evaluate the objective when it is asked at the theta of the last objective
+  evaluation: the EBEs of that evaluation are reused (the removed inner solves are about half the time of a call
+  on a 5-state, 4-eta model).  Only the sweep route does this; without the option the Hessian is formed as before.
   The covariance step takes its R matrix from the same sweep, for FOCEI, both FOCE variants and AGQ: one
   forward-minimal solve and one backward sweep at the final estimates, with the Omega elements on the natural
   scale, in place of the `2 * npar + 1` exact gradients of `covGrad = TRUE`, the `npar^2` objective stencil
