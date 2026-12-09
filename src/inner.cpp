@@ -8768,6 +8768,7 @@ struct OuterCols {
   std::vector<int> f3, i3, j3, k3;   // 3rd-order eta block d3 ll/(deta deta ddir), when built
   std::vector<int> rvar1, rvar2, ii, jj, rsig, rsig2, sigA, sigB, tr;
   std::vector< std::vector<int> > rsig1;
+  std::vector<int> cs;          // rx_cs_: per-subject covariate scales (closed-form rows)
 };
 
 struct FoceiGradPooledSetup : OuterCols {
@@ -8806,6 +8807,8 @@ struct FoceiGradPooledSetup : OuterCols {
   // (src, dst) kernel-slot pairs: a mu-ref theta's explicit residual-variance term rides in
   // a sigma slot (src) and is added to the theta's row (dst)
   std::vector<int> gFold;
+  // (slot, cs column) pairs: a covariate coefficient's row is its eta's times the subject's scale
+  std::vector<int> gScale;
 
   // the sweep Hessian (options(nlmixr2est.outerHessianSweep = TRUE)): the companion of the model's z part (its
   // Jacobian entries and second-derivative block), the tangent map (direction-major over the z states) and
@@ -8880,7 +8883,7 @@ static bool outerColsWithin(const OuterCols &C, int nlhs) {
   if (C.hasR && C.rvarf < 0) return false;
   int mx = C.predf;
   if (C.hasR && C.rvarf > mx) mx = C.rvarf;
-  const std::vector<int> *vs[] = {&C.f1, &C.f2, &C.f3, &C.rvar1, &C.rvar2, &C.rsig, &C.rsig2, &C.tr};
+  const std::vector<int> *vs[] = {&C.f1, &C.f2, &C.f3, &C.rvar1, &C.rvar2, &C.rsig, &C.rsig2, &C.tr, &C.cs};
   for (size_t v = 0; v < sizeof(vs) / sizeof(vs[0]); ++v) {
     if (!outerColsScan(*vs[v], mx)) return false;
   }
@@ -8917,6 +8920,7 @@ static void colsFromList(List cols, OuterCols &C) {
     }
   }
   if (C.hasT) C.tr = _ivFrom(cols["trans"]);
+  if (cols.containsElementNamed("cs")) C.cs = _ivFrom(cols["cs"]);
 }
 
 // Read the per-fit setup from the list .foceiGradPooledSetup() builds.  Split out of the
@@ -8986,6 +8990,7 @@ static void loadGradPooledSetupList(List st) {
   if (st.containsElementNamed("thPos"))      G.thPos = _ivFrom(st["thPos"]);
   if (st.containsElementNamed("gMap"))       G.gMap  = _ivFrom(st["gMap"]);
   if (st.containsElementNamed("gFold"))      G.gFold = _ivFrom(st["gFold"]);
+  if (st.containsElementNamed("gScale"))     G.gScale = _ivFrom(st["gScale"]);
   if (st.containsElementNamed("colsNode") && !Rf_isNull(st["colsNode"])) {
     colsFromList(as<List>(st["colsNode"]), G.colsNode);
     G.hasNode = true;
@@ -18606,6 +18611,7 @@ struct VaeOuterE {
   arma::cube A, AR, RsigDir, Rsig2;
   arma::mat A3;                 // [no, neta^2 nd] 3rd-order block, (eta l, eta m, dir k) at l + neta*(m + neta*k)
   arma::mat trans;              // [no, 4] yj/lambda/low/hi when the model has one
+  arma::vec cs;                 // per-subject covariate scales (rx_cs_), read at the first obs
   int nobs = 0;
   bool ok = false;
 };
@@ -20251,26 +20257,28 @@ static void outerReadRowR(const OuterCols &C, int ko, const double *lhs, VaeOute
   }
 }
 
+static const int outerA3Perm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
+
+// 3rd-order column r is symmetric in all three indices: fill every permutation whose
+// first two are etas.
+static void outerReadRowA3(const OuterCols &C, int neta, int ko, size_t r, double v, VaeOuterE &E) {
+  const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
+  for (int q = 0; q < 6; ++q) {
+    const int a = t[outerA3Perm[q][0]], b = t[outerA3Perm[q][1]], c = t[outerA3Perm[q][2]];
+    if (a < neta && b < neta && c < C.nd)
+      E.A3(ko, a + neta * (b + neta * c)) = v;
+  }
+}
+
 // One observation's lhs row into row ko of E.
 static void outerReadRow(const OuterCols &C, int neta, int ko, const double *lhs, VaeOuterE &E) {
-  const int nd = C.nd;
   E.f[ko] = lhs[C.predf];
   for (int d = 0; d < C.f1.size(); ++d) E.a(ko, C.fDirIdx[d]) = lhs[C.f1[d]];
   for (int r = 0; r < C.f2.size(); ++r) {
     double v = lhs[C.f2[r]];
     E.A(ko, C.iiF[r], C.jjF[r]) = v; E.A(ko, C.jjF[r], C.iiF[r]) = v;
   }
-  for (size_t r = 0; r < C.f3.size(); ++r) {
-    // symmetric in all three indices: fill every permutation whose first two are etas
-    const double v = lhs[C.f3[r]];
-    const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
-    static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
-    for (int q = 0; q < 6; ++q) {
-      const int a = t[pm[q][0]], b = t[pm[q][1]], c = t[pm[q][2]];
-      if (a < neta && b < neta && c < nd)
-        E.A3(ko, a + neta * (b + neta * c)) = v;
-    }
-  }
+  for (size_t r = 0; r < C.f3.size(); ++r) outerReadRowA3(C, neta, ko, r, lhs[C.f3[r]], E);
   if (C.hasR) outerReadRowR(C, ko, lhs, E);
   if (C.hasT) for (int c = 0; c < 4; ++c) E.trans(ko, c) = lhs[C.tr[c]];
 }
@@ -20326,6 +20334,10 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
     lhsWalkRecord(ind, q, lhsWalk);
     odeLhs(*fns, _rxId, curT, getOpIndSolve(op, ind, q), lhs);
     if (getIndEvid(ind, kk) != 0) continue;   // dose rows: solve advanced, no output
+    if (ko == 0) {
+      E.cs.set_size(C.cs.size());
+      for (size_t c = 0; c < C.cs.size(); ++c) E.cs[c] = lhs[C.cs[c]];
+    }
     outerReadRow(C, neta, ko, lhs, E);
     if (extra) (*extra)(ko, lhs);
     ko++;
@@ -23908,6 +23920,11 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       for (size_t q = 0; q + 1 < G.gFold.size(); q += 2) {
         gi[G.gFold[q + 1]] += gi[G.gFold[q]];
         etaPi.col(G.gFold[q + 1]) += etaPi.col(G.gFold[q]);
+      }
+      for (size_t q = 0; q + 1 < G.gScale.size(); q += 2) {
+        const double c = Es[(size_t)i].cs[G.gScale[q + 1]];
+        gi[G.gScale[q]] *= c;
+        etaPi.col(G.gScale[q]) *= c;
       }
       gmat.col(i) = gi; etaPOut.slice(i) = etaPi;
     } catch (...) {
@@ -32480,7 +32497,7 @@ static void foceiHessianAssemble(void *ptr) {
 static bool foceiHessianSensitivitySupport(int n) {
   const auto &g = _gradPooled;
   return op_foceiUseAnalyticGrad && g.ok && !g.isLL && g.neta > 0 &&
-    g.neta == op_focei.neta && (int)g.gMap.size() == n && !g.nLam && g.gFold.empty() &&
+    g.neta == op_focei.neta && (int)g.gMap.size() == n && !g.nLam && g.gFold.empty() && g.gScale.empty() &&
     g.hasR && !g.f2.empty() && !g.rvar2.empty() &&
     // main's route reads the theta-theta rows, which the minimal grid leaves out; the sweep carries its own
     // layout and reads none of them (foceiHessianMinimalRefused guards the sweep-less minimal model)
