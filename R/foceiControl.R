@@ -106,6 +106,9 @@
   "adjointDataFacts",
   # TRUE when adjointGrad switched etaPolish to "none" (not user specified): a decline puts it back
   "adjointEtaDefault",
+  # the inner model's linCmt() carry states, declared by the
+  # augmented models too (.foceiLinCmtCarryPad())
+  "foceiLinCmtCarryN",
   # TRUE when the outer optimizer was defaulted (not user
   # specified); lets *f wrappers re-default under fast=TRUE
   "outerOptDefault",

@@ -244,7 +244,7 @@ bool odeSwapSlotNdiffHess(int slot);
 // ---- the pool decision --------------------------------------------------
 
 struct OdePoolPlan {
-  int poolSlot = -1;        // sizes the pool: max neq, ties -> max nlhs, then lowest slot
+  int poolSlot = -1;        // sizes the pool: max neq, ties -> lowest slot
   int poolNeq = 0;          // becomes op->neq once rxSolve_ has run
   int poolNlhs = 0;         // becomes op->nlhs
   int maxNlhs = 0;
