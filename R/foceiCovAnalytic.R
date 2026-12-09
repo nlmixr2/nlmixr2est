@@ -2867,9 +2867,8 @@
       .mtime <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .mtimeLinesStr(.s)))
       .cmtPre <- .addPreModelLines(.cmtPre, ui$interpLinesStr, .mtime)
       .modTxt <- paste(c(.param, .cmtPre, .modTxt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n")
-      if (!is.null(.adj)) {
-        .modTxt <- .foceiPoolParamLine(.modTxt)
-      }
+      # (the forward model too: it can size the pool, and the peers it declares less than read by position)
+      .modTxt <- .foceiPoolParamLine(.modTxt)
       # no splitBolus() in the augmented model -- it translates the already-split
       # dataSav, so declaring it would split the doses twice (.foceiPreProcessData)
       # eventSens="jump" attaches rxode2's analytic event/dosing-parameter sensitivities
