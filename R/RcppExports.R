@@ -648,6 +648,10 @@ npCondense_ <- function(lambda, psi, ratio = 1e-3, tol = 1e-8) {
     .Call(`_nlmixr2est_npCondense_`, lambda, psi, ratio, tol)
 }
 
+nmTextReads <- function(txt, nm) {
+    .Call(`_nlmixr2est_nmTextReads`, txt, nm)
+}
+
 nmPoolLayoutProblem <- function(mine, reads, pool) {
     .Call(`_nlmixr2est_nmPoolLayoutProblem`, mine, reads, pool)
 }
