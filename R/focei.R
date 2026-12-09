@@ -4872,7 +4872,12 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # it; the direction metadata travels separately in `outerMeta`.
   .undoOuter <- if (!is.null(plainOuter)) plainOuter()
   .skipOuter <- "outer" %in% skip
+  # (the parameter order of the model that sizes the solve pool: a model with private trailing parameters, the
+  # Laplace adjoint model, declares its shared ones in this order)
+  .poolModel <- if (is.null(innerHess2)) inner else innerHess2
+  nlmixr2global$foceiPoolParams <- if (.skipOuter || is.null(.poolModel)) NULL else rxode2::rxModelVars(.poolModel)$params
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
+  nlmixr2global$foceiPoolParams <- NULL
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
   .nodeAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuterNode(list(ui)), error = function(e) NULL)
