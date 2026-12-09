@@ -33,6 +33,16 @@ nmTest({
     expect_identical(p$scratchNlhs, 20L)
     expect_false(p$overrideNeeded)
 
+    # ... except an adjoint model (its outputs are read from the pool's own lhs): on a tie the wider one sizes the pool
+    p <- .odeSwapPlanFor(c(10L, 10L), c(4L, 20L), c(0L, 1L))
+    expect_identical(p$poolSlot, 1L)
+    expect_identical(p$scratchNlhs, 0L)
+    p <- .odeSwapPlanFor(c(10L, 10L), c(20L, 4L), c(0L, 1L))
+    expect_identical(p$poolSlot, 0L)
+    # an adjoint model with fewer states never sizes it
+    p <- .odeSwapPlanFor(c(12L, 10L), c(4L, 20L), c(0L, 1L))
+    expect_identical(p$poolSlot, 0L)
+
     # fully tied -> lowest slot, so the choice never depends on source order
     p <- .odeSwapPlanFor(c(10L, 10L), c(7L, 7L))
     expect_identical(p$poolSlot, 0L)
