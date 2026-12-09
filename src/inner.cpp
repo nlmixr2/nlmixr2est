@@ -30978,15 +30978,11 @@ static int hsSeedPop(int cSub, int nobs, int nOut, double *outSeed, int *pairSet
   *pairSet = -2;
   return 1;
 }
-// the seed at the subject's etas: the per-observation weights of the method's Hessian kernel
-static int hsSeedEta(int cSub, int nobs, int nOut, double *outSeed, int *pairSet, const HsCtx &X, VaeOuterE &E) {
+// the method's Hessian-kernel weights (gam, del, al, be) for one subject
+static void hsSeedEtaKernel(int cSub, int nobs, const HsCtx &X, VaeOuterE &E, const GradPooledBlocks &obs,
+                            arma::mat &al, arma::mat &be) {
   const FoceiGradPooledSetup &G = *X.G;
   const int ne = G.neta;
-  if (!foceiHessianExpand(E, G)) return -1;
-  (*X.pre)[(size_t)cSub] = 1;
-  GradPooledBlocks obs;
-  if (!foceiHessianStackObs(G, E, cSub, nobs, obs)) return -1;
-  arma::mat al, be;
   if (X.pop != nullptr) {
     foceiHessianSweepSeedsFoce(E.a, E.A, obs.cens, obs.lim, E.f, obs.y, (*X.pop)[(size_t)cSub].R,
                                op_focei.omegaInv, ne, (*X.gam)[(size_t)cSub], (*X.del)[(size_t)cSub], al);
@@ -30999,6 +30995,17 @@ static int hsSeedEta(int cSub, int nobs, int nOut, double *outSeed, int *pairSet
     foceiHessianSweepSeeds(E.a, E.A, E.aR, E.AR, obs.cens, obs.lim, E.f, obs.y, E.R, op_focei.omegaInv, ne,
                            G.nd + G.nsg, (*X.gam)[(size_t)cSub], (*X.del)[(size_t)cSub], al, be);
   }
+}
+// the seed at the subject's etas: the per-observation weights of the method's Hessian kernel
+static int hsSeedEta(int cSub, int nobs, int nOut, double *outSeed, int *pairSet, const HsCtx &X, VaeOuterE &E) {
+  const FoceiGradPooledSetup &G = *X.G;
+  const int ne = G.neta;
+  if (!foceiHessianExpand(E, G)) return -1;
+  (*X.pre)[(size_t)cSub] = 1;
+  GradPooledBlocks obs;
+  if (!foceiHessianStackObs(G, E, cSub, nobs, obs)) return -1;
+  arma::mat al, be;
+  hsSeedEtaKernel(cSub, nobs, X, E, obs, al, be);
   const arma::vec &gm = (*X.gam)[(size_t)cSub], &dl = (*X.del)[(size_t)cSub];
   for (int o = 0; o < nobs; ++o) {
     double *sd = outSeed + (size_t)o * nOut;
@@ -31379,7 +31386,7 @@ extern "C" int nlmixr2FoceiOuterHessian(const double *theta, int n, double relSt
 static std::string foceiFdFullSweepKernelWhy(const FoceiGradPooledSetup &G) {
   return std::string("the fit has no sensitivity kernel at this point (") + (op_foceiUseAnalyticGrad ? "" : "gate ") + (G.ok ? "" : "ok ") +
     (G.isLL ? "ll " : "") + (G.neta > 0 ? "" : "neta0 ") + (G.neta == op_focei.neta ? "" : "netaDiff ") + (G.nLam ? "lam " : "") +
-    (G.gFold.empty() ? "" : "fold ") + (G.hasR ? "" : "noR ") + (G.f2.empty() ? "f2empty " : "") + (G.rvar2.empty() ? "rvar2empty" : "") + ")";
+    (G.gFold.empty() ? "" : "fold ") + (G.gScale.empty() ? "" : "covScale ") + (G.hasR ? "" : "noR ") + (G.f2.empty() ? "f2empty " : "") + (G.rvar2.empty() ? "rvar2empty" : "") + ")";
 }
 // R = 1/2 the symmetrized kernel Hessian in the step's (theta, Omega) order
 static bool foceiFdFullSweepRFill(const FdFullCtx &c, const std::vector<int> &row, const arma::mat &h, arma::mat &R) {
