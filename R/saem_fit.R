@@ -210,6 +210,7 @@
   odeRecalcFactor = 10^(0.5),
   maxOdeRecalc = 5L,
   indTolRelax = TRUE,
+  propZero = c("focei", "legacy"),
   nSaCov = 0L,
   nres,
   perSa = 0.75,
@@ -921,6 +922,8 @@
   cfg$odeRecalcFactor <- odeRecalcFactor
   cfg$maxOdeRecalc <- maxOdeRecalc
   cfg$indTolRelax <- indTolRelax
+  # the kernel's zero-prediction rule: 0 FOCEi's, 1 the legacy saem one
+  cfg$propZero <- if (match.arg(propZero) == "legacy") 1L else 0L
   cfg
 }
 
