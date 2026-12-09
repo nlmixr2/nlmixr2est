@@ -41,6 +41,10 @@
   for (.n in intersect(names(.v), .k)) {
     .r[[.n]] <- .r[[.n]] || any(vapply(which(names(.v) == .n), function(.i) isTRUE(unname(.v[.i])), logical(1)))
   }
+  # etaRateDur is reported by the engine, but an eta in a modeled infusion rate / duration is still wrong through this
+  # route (adjoint against forward and finite differences 1.5e-2 to 3.4e-2 on an rxode2 that reports it fixed): the row
+  # stays on until the route itself is verified, whatever the engine says
+  .r[["etaRateDur"]] <- isTRUE(unname(getOption("nlmixr2est.adjointDoseCaps")["etaRateDur"]))
   .r
 }
 
