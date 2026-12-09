@@ -36,9 +36,6 @@ NULL
         "etaPolish is not covered (etaPolish = \"none\")"
       }
     },
-    agq = function(x) {
-      if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 1L)) > 1L) "adaptive quadrature (nAGQ > 1) is not covered"
-    },
     # the weights come from the exact inner Hessian: a conditional log-determinant is another objective
     det = function(x) .foceiAdjointTable$control$det(x),
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
@@ -54,7 +51,15 @@ NULL
     ss2 = function(x) {
       if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
     },
-    censoring = function(x) if (isTRUE(x$facts$cens)) .foceiLapAdjCensWhy(x$ui)
+    censoring = function(x) {
+      if (isTRUE(x$facts$cens)) {
+        # the plain AGQ node model carries no censoring outputs
+        if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 1L)) > 1L) {
+          return("censored observations are not covered with nAGQ > 1")
+        }
+        .foceiLapAdjCensWhy(x$ui)
+      }
+    }
   ),
   text = list(
     delay = function(x) if (length(x$pastLines)) "delay() is not covered",
@@ -144,10 +149,10 @@ NULL
 #' @return the outer-model list `rxUiGet.foceiOuter()` returns, or `NULL` with the reason in
 #'   `.foceiAnalyticWhy$detail`
 #' @noRd
-.foceiLapAugModel <- function(ui, dir, split) {
+.foceiLapAugModel <- function(ui, dir, split, plain = FALSE) {
   .key <- tryCatch(
     paste0(
-      "lap|",
+      if (plain) "lapplain|" else "lap|",
       rxUiGet.foceiModelDigest(list(ui)),
       "|",
       paste(c(split$dirs, split$adjTheta, split$type, split$scale), collapse = ","),
@@ -166,7 +171,7 @@ NULL
     return(.foceiAnalyticNote("a dose the model gives whose amount or time depends on a parameter"))
   }
   .foceiAnalyticNote(NULL)
-  .res <- tryCatch(.foceiLapAugBuild(ui, dir, split, .key), error = function(e) {
+  .res <- tryCatch(.foceiLapAugBuild(ui, dir, split, .key, plain), error = function(e) {
     .foceiAnalyticNote(conditionMessage(e))
   })
   if (!is.null(.key) && !is.null(.res)) {
@@ -205,7 +210,7 @@ NULL
 }
 
 # one build of the model; see .foceiLapAugModel
-.foceiLapAugBuild <- function(ui, dir, split, .key) {
+.foceiLapAugBuild <- function(ui, dir, split, .key, plain = FALSE) {
   # (rxUiGet.loadPruneSens() directly, not `ui$loadPruneSens`: the closed-form llik() build must not be left in the
   # ui's cache, where the objective's own model would pick it up and drop the densities' constants)
   # (a censored fit: with the real variance in rx_r_, as the inner model of such a fit has it)
@@ -409,16 +414,36 @@ NULL
       setNames(.tbs, c("rx_cyj_", "rx_clam_", "rx_clo_", "rx_chi_", "rx_cnu_"))
     )
   }
-  .adj <- .foceiAdjointBody(
-    paste(c(.baseOde, .dose, .s1, .sgOde, .icL, paste0(names(.outs), "=", .outs)), collapse = "\n"),
-    .st,
-    .eta,
-    .dose,
-    .pastLines,
-    split,
-    outs = names(.outs),
-    lap = list(weight = function(.k, .l) sprintf("rx_lw_%d_%d_", match(.k, .eta), match(.l, .eta)))
-  )
+  .adj <- if (plain) {
+    # the states-only node model of an AGQ gradient: the base states, no tangents, no sigma, the output L alone
+    .outsP <- c(rx_predf_ = .toRx(.pred))
+    .foceiAdjointBody(
+      paste(
+        c(.baseOde, .dose, .s1, .icL[!grepl("rx__sens_|rx_sg_", .icL)], paste0(names(.outsP), "=", .outsP)),
+        collapse = "\n"
+      ),
+      .st,
+      .eta,
+      .dose,
+      .pastLines,
+      split,
+      outs = names(.outsP),
+      plain = TRUE,
+      mtime = as.character(.s$..mtime)
+    )
+  } else {
+    .foceiAdjointBody(
+      paste(c(.baseOde, .dose, .s1, .sgOde, .icL, paste0(names(.outs), "=", .outs)), collapse = "\n"),
+      .st,
+      .eta,
+      .dose,
+      .pastLines,
+      split,
+      outs = names(.outs),
+      mtime = as.character(.s$..mtime),
+      lap = list(weight = function(.k, .l) sprintf("rx_lw_%d_%d_", match(.k, .eta), match(.l, .eta)))
+    )
+  }
   if (is.character(.adj)) {
     return(.foceiAnalyticNote(.adj))
   }
@@ -442,14 +467,20 @@ NULL
   .modTxt <- paste(c(.param, .cmtPre, .modTxt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n")
   # the shared parameters in the solve pool's order, the weights LAST: they are set per subject in a private copy
   # of the subject's parameter vector (OdeSwapParScope)
-  .modTxt <- .foceiPoolParamLine(.modTxt, .wNames)
+  .modTxt <- if (plain) {
+    .foceiPoolParamLine(.modTxt, drop = .wNames)
+  } else {
+    .foceiPoolParamLine(.modTxt, .wNames)
+  }
   .augMod <- .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
-  if (!identical(utils::tail(rxode2::rxModelVars(.augMod)$params, length(.wNames)), .wNames)) {
+  if (!plain && !identical(utils::tail(rxode2::rxModelVars(.augMod)$params, length(.wNames)), .wNames)) {
     return(.foceiAnalyticNote("the weight parameters of the contracted model are not its last parameters"))
   }
   .lhs <- rxode2::rxModelVars(.augMod)$lhs
-  .adj$lap <- list(kap = match("rx_lkap_", .lhs) - 1L)
-  if (isTRUE(split$facts$cens)) {
+  if (!plain) {
+    .adj$lap <- list(kap = match("rx_lkap_", .lhs) - 1L)
+  }
+  if (!plain && isTRUE(split$facts$cens)) {
     .ic <- match(names(.outs)[-seq_len(.q + 2L)], .lhs)
     if (anyNA(.ic) || !identical(.ic, .ic[1L] + seq_along(.ic) - 1L)) {
       return(.foceiAnalyticNote("the censoring outputs of the adjoint model are not in order"))
