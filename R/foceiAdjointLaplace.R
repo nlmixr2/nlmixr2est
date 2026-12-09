@@ -46,7 +46,6 @@ NULL
         "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
       }
     },
-    steady = function(x) if (isTRUE(x$facts$ss)) "steady-state doses are not covered",
     censoring = function(x) {
       # censored observations of a Gaussian endpoint are scored by the censored normal density of (f, r)
       if (isTRUE(x$facts$cens)) {
@@ -60,7 +59,10 @@ NULL
   text = list(
     delay = function(x) if (length(x$pastLines)) "delay() is not covered",
     doseMod = function(x) {
-      if (length(x$doseVars)) "a modeled bioavailability, lag, rate or duration is not covered"
+      # a dosing modifier that reads an eta moves the second-order state at the dose: not formed
+      if (any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", x$dose))) {
+        "an eta in a bioavailability, lag, rate or duration is not covered"
+      }
     },
     pkTime = function(x) {
       if (any(grepl("(?<![A-Za-z0-9_.])rx_time_pk(?![A-Za-z0-9_.])", x$lines, perl = TRUE))) {
@@ -152,12 +154,20 @@ NULL
   if (.q < 1L || length(.st) < 1L) {
     return(.foceiAnalyticNote("a model without states or etas is not covered"))
   }
-  .dosVars <- .foceiAnalyticDoseVars(.s)
+  # the dosing modifiers, as the FOCEI adjoint model carries them
+  .dose <- vapply(
+    .foceiAnalyticDoseVars(.s),
+    function(.v) {
+      .m <- regmatches(.v, regexec("^rx_(f|lag|alag|rate|dur)_(.+)_$", .v))[[1]]
+      paste0(if (.m[2L] == "lag") "alag" else .m[2L], "(", .m[3L], ")=", rxode2::rxFromSE(get(.v, envir = .s)))
+    },
+    character(1)
+  )
   .pastLines <- .s$..pastLines
   if (is.null(.pastLines)) {
     .pastLines <- character(0)
   }
-  .why <- .foceiLapAdjDeclines("text", list(lines = character(0), doseVars = .dosVars, pastLines = .pastLines))
+  .why <- .foceiLapAdjDeclines("text", list(lines = character(0), dose = .dose, pastLines = .pastLines))
   if (!is.null(.why)) {
     return(.foceiAnalyticNote(.why))
   }
@@ -272,10 +282,10 @@ NULL
     )
   }
   .adj <- .foceiAdjointBody(
-    paste(c(.baseOde, .s1, .sgOde, .icL, paste0(names(.outs), "=", .outs)), collapse = "\n"),
+    paste(c(.baseOde, .dose, .s1, .sgOde, .icL, paste0(names(.outs), "=", .outs)), collapse = "\n"),
     .st,
     .eta,
-    character(0),
+    .dose,
     .pastLines,
     split,
     outs = names(.outs)
