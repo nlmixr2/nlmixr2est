@@ -182,6 +182,11 @@
 
 - The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid; a model with a modeled `f()`/`alag()`/`rate()`/`dur()` keeps the full grid too, and so does a fit whose outer optimizer needs the analytic outer Hessian (`outerOpt = "trust"` with `outerTrustHessian = "auto"`/`"analytic"`, the default for fast FOCEI, `"nlminb"` with `"analytic"` only, or any custom `outerOpt` function), because that Hessian reads the theta-theta rows; the smaller grid therefore serves the gradient-only optimizers (e.g. `outerOpt = "lbfgsb3c"`, `"nlminb"` with its default BFGS curvature, or `outerTrustHessian = "bfgs"`/`"fd"`).
 
+- The analytic outer gradient and `covMethod = "analytic"` covariance now handle
+  a structural parameter that is the mu-reference of more than one random effect
+  (one typical value entering two parameters, each with its own eta), which
+  previously fell back to finite differences.  The parameter takes its own
+  sensitivity direction instead of reusing one eta's.
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route) takes a
   mu-referenced covariate coefficient on an eta with a subject-constant
   covariate (`cl <- exp(tcl + wtcl * log(WT / 70) + eta.cl)`) in closed form:
@@ -777,6 +782,17 @@
   Before, the parameter-space second-order reads were `NA` there and every subject fell
   back to the per-subject finite difference.  It matches the model written as ODEs.  A
   parameter with an eta still uses the finite difference (#1583).
+- A `linCmt()` parameter with both an eta and a time-varying covariate now takes the
+  analytic `fast` outer gradient as well.  The inner model keeps that eta's sensitivity
+  carry as its last states, so the augmented outer models declare the same carry states
+  and every model of the shared solve has one state layout; before, the outer model was
+  declined and the gradient was a finite difference.  It matches the model written as
+  ODEs (#1583).  With `linCmtSensCarry = "none"` it keeps the finite difference.
+- The shared solve of a FOCEi-family fit is now sized by the inner model when it has as
+  many states as the augmented outer model (before: by the model with the most lhs).
+  rxode2 runs the sizing model's `calc_lhs()` on every record of every solve, so each
+  inner solve ran the outer model too; a `linCmt()` fit with a time-varying covariate
+  evaluates its objective about 3 times faster.
 
 - `rxUiDeparse()` of a `saemControl()` writes `rmcmc`, `nu`, `trace`, `nBurn`, `nEm`
   and `nmc` with enough digits to read back the same value (a non-terminating `rmcmc`
