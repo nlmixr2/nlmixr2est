@@ -388,6 +388,61 @@ nmTest({
     expect_equal(unname(g[["tcl"]]), fd, tolerance = 1e-3)
   })
 
+  test_that("a theta mu-referencing two etas gets its own direction and matches FD", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # tx is the mu-reference of both eta.cl and eta.v, so d(objf)/d(tx) is neither eta column;
+    # the covariate b on tx cannot reuse an eta direction either (which eta is ambiguous)
+    sharedMu <- function() {
+      ini({
+        tka <- 0.3; tx <- 2; b <- 0.5
+        eta.cl ~ 0.3; eta.v ~ 0.1
+        add.sd <- 0.8
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tx + eta.cl)
+        v <- exp(tx + eta.v + b * log(WT / 70))
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    u <- nlmixr2(sharedMu)
+    expect_identical(.foceiEtaThetaMap(u)$thetaForEta, c("tx", "tx"))
+    expect_false("THETA_3_" %in% names(.foceiAnalyticCovDirMap(u, c("ETA_1_", "ETA_2_", "THETA_2_", "THETA_3_"))))
+    ctl <- function(...) {
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        sigdig = 4,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 1000L,
+        rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10),
+        ...
+      )
+    }
+    f <- suppressMessages(suppressWarnings(
+      nlmixr2(u, nlmixr2data::theo_sd, "focei", ctl(fast = TRUE))
+    ))
+    g <- .foceiGradDirect(f)
+    expect_false(is.null(g))
+    expect_gt(f$env$nAnalyticGradDirect, 0)
+    ofvAt <- function(nm, w) {
+      uw <- suppressMessages(do.call(rxode2::ini, c(list(u), stats::setNames(list(w), nm))))
+      suppressMessages(suppressWarnings(
+        nlmixr2(uw, nlmixr2data::theo_sd, "focei", ctl())
+      ))$objf
+    }
+    h <- 1e-3
+    for (nm in c("tx", "tka", "b")) {
+      w <- u$iniDf$est[u$iniDf$name == nm]
+      fd <- (ofvAt(nm, w + h) - ofvAt(nm, w - h)) / (2 * h)
+      expect_equal(unname(g[[nm]]), fd, tolerance = 1e-3)
+    }
+  })
+
   test_that("a use inside an if() block blocks the covariate direction reuse", {
     # q is built from `qLine`; THETA_4_ is wtcl in every variant
     mk <- function(
