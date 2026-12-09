@@ -267,7 +267,7 @@ bool odeSwapSlotNdiffHess(int slot);
 // ---- the pool decision --------------------------------------------------
 
 struct OdePoolPlan {
-  int poolSlot = -1;        // sizes the pool: max neq, ties -> max nlhs, then lowest slot
+  int poolSlot = -1;        // sizes the pool: max neq, ties -> lowest slot
   int poolNeq = 0;          // becomes op->neq once rxSolve_ has run
   int poolNlhs = 0;         // becomes op->nlhs
   int maxNlhs = 0;
@@ -281,7 +281,8 @@ const OdePoolPlan &odeSwapPlan();
 SEXP odeSwapPoolModelSEXP();
 
 // Pure form, so the tie-break and the scratch inversion are testable without a fit.
-OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &nlhs);
+OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &nlhs,
+                           const std::vector<int> &adj = std::vector<int>());
 
 // May a peer whose parameters are `m` index a parameter vector laid out for `pool`?
 // Pure, for the same reason.  An empty `m` is readable (it indexes nothing); a

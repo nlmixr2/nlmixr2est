@@ -106,6 +106,9 @@
   "adjointDataFacts",
   # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
   "adjointPassed",
+  # the inner model's linCmt() carry states, declared by the
+  # augmented models too (.foceiLinCmtCarryPad())
+  "foceiLinCmtCarryN",
   # TRUE when the outer optimizer was defaulted (not user
   # specified); lets *f wrappers re-default under fast=TRUE
   "outerOptDefault",
@@ -168,7 +171,7 @@
 #'     non-mu-referenced etas), and SD-scale inter-occasion variability, and emits a
 #'     message and falls back to the finite-difference Hessian for anything out of
 #'     scope (FO, \code{nAGQ > 1}, censoring, DV-transformed error, bounded-parameter
-#'     transforms, a structural theta shared by two etas, non-SD \code{iovXform}, or a
+#'     transforms, non-SD \code{iovXform}, or a
 #'     pure-proportional variance that vanishes at a near-zero prediction).  The
 #'     finite-difference methods use R (the Hessian) and S (the sum of individual
 #'     gradient cross-products at the empirical Bayes estimates): \code{"r,s"} sandwich

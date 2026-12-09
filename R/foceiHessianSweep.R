@@ -26,7 +26,10 @@
   if (!identical(.n, "liblsoda")) {
     paste0("the '", .n, "' solver is not covered (liblsoda only)")
   } else if (.foceiUsesLinCmt(ui)) {
-    "a linCmt() model is not covered (its compartments are closed-form: the sweep reverses the recorded steps of an ODE solve)"
+    paste0(
+      "a linCmt() model is not covered (its compartments are closed-form: ",
+      "the sweep reverses the recorded steps of an ODE solve)"
+    )
   } else if (is.null(.f)) {
     "the data could not be read"
   } else if (isTRUE(.f$ss)) {
