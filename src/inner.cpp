@@ -8856,8 +8856,25 @@ static inline bool contribDeclineAnalyticGrad(void) {
   return declineHere(119);
 }
 
+static void finalEtaSet(const double *src, int nsub, int neta);
+// The gradient is asked at the point the outer search holds, which is the lowest evaluation so far whenever
+// the last objective call was a rejected trial.  A subject whose inner problem has a second mode must not
+// restart there from the trial's mode: the gradient solve (and every objective after it) would sit on the
+// other mode, 1.4 objective units above the value the optimizer compared, and the line search ends in
+// "false convergence".  Start from the ETAs the lowest evaluation converged to instead.
+static inline void foceiBestEvalStart(const double *theta) {
+  if (!foceiOuterActive || _finalObfCalc || _covStage >= 0 || !foceiBestEvalFitOk() ||
+      _bestEvalEta.empty()) return;
+  const int nsub = (int)getRxNsub(rx);
+  if (nsub <= 0 || nIndsFocei < nsub || _bestEvalEta.size() != (size_t)nsub * op_focei.neta ||
+      _bestEvalX.size() != (size_t)op_focei.npars ||
+      !std::equal(_bestEvalX.begin(), _bestEvalX.end(), theta)) return;
+  finalEtaSet(&_bestEvalEta[0], nsub, op_focei.neta);
+}
+
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
+  foceiBestEvalStart(theta);
   op_focei.calcGrad = 1;
   // The setup identifies FOCE even when its runtime interaction flag is true.
   if (_gradPooled.ok && _gradPooled.interaction != 0 && !op_focei.fo) foceiLik0At(theta);
