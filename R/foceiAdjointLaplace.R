@@ -293,16 +293,9 @@ NULL
   .mtime <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .mtimeLinesStr(.s)))
   .cmtPre <- .addPreModelLines(.cmtPre, ui$interpLinesStr, .mtime)
   .modTxt <- paste(c(.param, .cmtPre, .modTxt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n")
-  # the weights are the model's LAST parameters: the parameters before them keep the layout of the solve pool
-  # (they are set per subject in a private copy of the subject's parameter vector, see OdeSwapParScope)
-  .p0 <- setdiff(rxode2::rxModelVars(.modTxt)$params, .wNames)
-  # ... in the pool model's own order (DV, CMT and covariates are read by position, and the order of first use in
-  # this text is not that model's)
-  .pool <- .foceiUnbracket(nlmixr2global$foceiPoolParams)
-  if (length(.pool) && all(.p0 %in% .pool)) {
-    .p0 <- .pool
-  }
-  .modTxt <- paste0("param(", paste(c(.p0, .wNames), collapse = ", "), ")\n", .modTxt)
+  # the shared parameters in the solve pool's order, the weights LAST: they are set per subject in a private copy
+  # of the subject's parameter vector (OdeSwapParScope)
+  .modTxt <- .foceiPoolParamLine(.modTxt, .wNames)
   .augMod <- local({
     .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
     on.exit(options(.oO))
