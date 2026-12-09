@@ -1413,14 +1413,16 @@
 #'   difference.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
 #'   subjects declined.
 #'   With `est = "laplace"` or an `ll()` endpoint the exact Laplace gradient is
-#'   formed the same way: the log-density is the model output, one solve of the
-#'   second-order eta model of the inner Hessian and one sweep give the inner
-#'   Hessian, the log-determinant derivative and the gradient of every structural
-#'   parameter.  The per-subject reversal check and the tolerance ladder above are
-#'   the same there; a subject that still fails makes the fit start again on the
-#'   forward gradient (there is no per-subject finite difference).  Censoring,
-#'   modeled bioavailability, lag, rate or duration, steady state, a `t` or
-#'   `cauchy` endpoint and `linCmt()` keep the forward gradient there.
+#'   formed the same way: the log-density is the model output, the adjoint
+#'   model carries one contracted second-order state per state (weighted by the
+#'   inverse of the inner Hessian the objective computed), and one solve and one
+#'   sweep give the log-determinant derivative and the gradient of every
+#'   structural parameter.  The per-subject reversal check, the tolerance ladder
+#'   and the per-subject finite difference above are the same there.  Censored
+#'   observations of a Gaussian endpoint are covered.  Censored `t` / `cauchy`
+#'   or transformed endpoints, an eta in a modeled bioavailability, lag, rate
+#'   or duration, steady-state doses the engine does not cross and `linCmt()`
+#'   keep the forward gradient there.
 #'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
