@@ -10009,6 +10009,10 @@ static inline bool contribDeclineAnalyticGrad(void) {
 // The adjoint solve was refused (a subject rxode2 declined at run time, or no layout): the fit stops here
 // and R runs it again as adjointGrad = FALSE (.foceiAdjointRefused), never on finite differences
 static void adjRefusedStop() {
+  // a Laplace adjoint fit whose gradient call was refused for any other reason must not go on silently on finite
+  // differences either
+  if (_gradPooled.ok && _gradPooled.lapOn && op_focei.adjRefusedSite == 0)
+    stop("adjointGrad: the adjoint gradient was refused at run time (site #%d)", op_focei.lastDeclineSite);
   if (_gradPooled.ok && _gradPooled.adjOn && op_focei.adjRefusedSite == 38)
     stop("adjointGrad: the second-order sensitivities of the adjoint solve are inconsistent (an observation at a "
          "zero prediction under an error variance that depends on the prediction, for one)");
@@ -23160,7 +23164,15 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
     const std::vector<char> &flat = (size_t)cSub < _lapFlat.size() ? _lapFlat[(size_t)cSub] : none;
     auto isFlat = [&](int o) { return (size_t)o < flat.size() && flat[(size_t)o]; };
     for (int o = 0; o < nobs; ++o) {
-      if (isFlat(o)) continue;
+      if (isFlat(o)) {
+        // a constant of the objective has no derivatives; where the generated ones are not zero under the protected
+        // arithmetic (a 0 / 0 a symbolic cancellation left in one term only), the objective as computed is not the
+        // density's and has no gradient to give
+        if (arma::abs(E.a.row(o)).max() == 0.0 && S.kap[o] == 0.0) continue;
+        op_focei.lapKink = 1;
+        if (dbg) REprintf("[lapAdj] subject %d: a constant observation with derivatives that are not zero\n", cSub);
+        return -1;
+      }
       if (!(std::max(std::max(std::fabs(E.f[o]), arma::abs(E.a.row(o)).max()), std::fabs(S.kap[o])) <= 1e10)) {
         op_focei.lapKink = 1;
         if (dbg) REprintf("[lapAdj] subject %d: the log-density or its derivatives are not finite or beyond 1e10\n", cSub);
@@ -23673,7 +23685,10 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   rx_solving_options *op = NULL;
   int nsub = 0;
   bool censData = false;
-  if (!llGradSetupOk(G, op) || !llGradDataOk(G, ebesIn, nsub, censData)) return false;
+  // (a Laplace adjoint fit's refusals are numbered sites: it says so and starts again on the forward gradient, see
+  // adjRefusedStop)
+  if (!llGradSetupOk(G, op)) return G.lapOn ? declineHere(201) : false;
+  if (!llGradDataOk(G, ebesIn, nsub, censData)) return G.lapOn ? declineHere(209) : false;
   // the Laplace mode: polished inside the inner (innerEtaPolish), so the objective was
   // evaluated at these same etas
   _gradEtaHat = ebesIn;
