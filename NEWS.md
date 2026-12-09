@@ -878,6 +878,28 @@
   omega in `ini()` eta order: one occasion variance rather than one per
   level, and for `iovMethod = "collapsed"` the between-subject and occasion
   variances rather than the collapsed per-occasion block (#1591).
+- `est = "saem"`'s Gaussian-quadrature objective was `Inf`, and the residual
+  error's linearized standard error missing, for a proportional-only error when
+  an observation's prediction was 0 (for example a concentration at the dose
+  time).  SAEM now treats a zero prediction as FOCEi does: the residual
+  variance comes from the prediction itself, a variance of 0 is taken as 1 and
+  a tiny one is floored, in the estimation and in both objectives.  Before, it
+  took a zero prediction as 1 in the proportional term, which
+  `saemControl(propZero = "legacy")` keeps (#1625).
+- `est = "saem"`'s Gaussian-quadrature objective now uses the residual SD the
+  SAEM kernel fits: combined2 (the default for `add() + prop()`) adds the
+  components in quadrature, `pow()` uses its exponent and `propT()` the
+  transformed prediction.  It used `add.sd + prop.sd*|f|` for all of them, so
+  the objective, AIC and BIC of those fits were wrong (#1625).
+- `est = "saem"`'s linearized covariance (`covMethod = "linFim"` and the
+  residual/omega block added to `"sa"`) now uses the same residual SD form, and
+  differentiates the combined2 residual variance as combined2 (#1625).
+- `est = "saem"`'s linearized covariance now tells residual parameters apart
+  by their role in the error model instead of by name.  A `pow()` exponent
+  gets its own variance derivative; it used to share the power SD's, which
+  left the block singular and the SEs missing.  A `boxCox()`/`yeoJohnson()`
+  lambda or `ar()` correlation is no longer treated as an additive SD and is
+  left out of the residual block (#1632).
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of

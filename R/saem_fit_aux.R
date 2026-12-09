@@ -93,6 +93,113 @@
   max(1, min(nnodes, floor(maxNodes^(1 / nphi1))))
 }
 
+#' The saem kernel's zero-prediction rule for a fit's configuration
+#'
+#' @param cfg the fit's `saem.cfg`
+#' @return 0 for `saemControl(propZero = "focei")`, 1 for `"legacy"`; a fit saved
+#'   before the option existed was run under the legacy rule, 1
+#' @noRd
+.saemPropZero <- function(cfg) {
+  if (is.null(cfg$propZero)) 1L else as.integer(cfg$propZero)
+}
+
+#' Prediction factor the saem kernel scales a proportional error by
+#'
+#' @param f predictions
+#' @param propZero 1 for the legacy rule (`handleF()` in `src/saem.cpp` takes a
+#'   zero prediction as 1); 0 keeps `abs(f)`, as FOCEi does
+#' @return `abs(f)`, with exact zeros replaced by 1 under the legacy rule
+#' @noRd
+.saemPropFactor <- function(f, propZero = 0L) {
+  .fa <- abs(f)
+  if (propZero == 1L) {
+    .fa[.fa == 0] <- 1
+  }
+  .fa
+}
+
+#' Per-observation residual SD, as the saem kernel computes it
+#'
+#' Mirrors `modeObsSd()`/`saemFormG()`: `propT()` scales by the transformed
+#' prediction, `pow()` raises it to `cres`, combined2 adds in quadrature, and a
+#' zero SD is taken as 1; with `propZero = 0` a tiny one is also floored at
+#' `sqrt(.foceiRFloor)`, as FOCEi floors the variance (#1625).
+#'
+#' @param fsave untransformed predictions
+#' @param ares,bres per-observation residual parameters
+#' @param resW per-observation residual weights, or NULL
+#' @param f transformed predictions (used where `propT` is 1)
+#' @param cres per-observation `pow()` exponents
+#' @param addProp per-observation combined form, 1 (`a+b*f`) or 2 (in quadrature)
+#' @param propT per-observation 1 when the error scales the transformed prediction
+#' @param propZero the kernel's zero-prediction rule, see `.saemPropZero()`
+#' @return residual SD, clamped to `[1e-200, 1e300]`; attribute `"zero"` marks
+#'   the rows whose SD was replaced, so their variance has no parameter in it
+#' @noRd
+.saemResidSd <- function(fsave, ares, bres, resW = NULL, f = fsave, cres = 1, addProp = 1, propT = 0L, propZero = 0L) {
+  # ifelse() returns the length of its test, so recycle the scalars first
+  .n <- length(fsave)
+  .fa <- .saemPropFactor(ifelse(rep_len(propT, .n) == 1, f, fsave), propZero)
+  .fac <- .fa^cres
+  g <- ifelse(rep_len(addProp, .n) == 1, ares + bres * .fac, sqrt(ares^2 + bres^2 * .fac^2))
+  if (!is.null(resW)) {
+    g <- g * resW
+  }
+  .zero <- g == 0
+  g[.zero] <- 1
+  if (propZero == 0L) {
+    .floor <- sqrt(.foceiRFloor)
+    g[g < .floor] <- .floor
+  }
+  g <- pmin(pmax(g, 1.0e-200), 1.0e300)
+  attr(g, "zero") <- .zero
+  g
+}
+
+#' Role of each residual parameter in the saem kernel's error model
+#'
+#' Classified by error type, as `.saemGetIniDf[ABC]ResName()` assign them to
+#' `ares`/`bres`/`cres` (#1632).
+#'
+#' @param err `iniDf$err` of the residual parameters
+#' @return 1 for the additive SD `a`, 2 for the proportional/power SD `b`, 3 for
+#'   the `pow()` exponent, `NA` for anything else (transform parameters such as a
+#'   `boxCox()`/`yeoJohnson()` lambda, `ar()` correlations)
+#' @noRd
+.saemResParType <- function(err) {
+  .t <- rep(NA_integer_, length(err))
+  .t[err %in% c("add", "norm", "dnorm", "lnorm", "dlnorm", "logn", "dlogn", "probitNorm", "logitNorm")] <- 1L
+  .t[err %in% c("prop", "propT", "propF", "pow", "powT", "powF")] <- 2L
+  .t[err %in% c("pow2", "powF2", "powT2")] <- 3L
+  .t
+}
+
+#' Derivative of the residual variance in one residual parameter
+#'
+#' `V = g^2`; combined1 has `g = w*(a + b*fac)`, combined2
+#' `g = w*sqrt(a^2 + b^2*fac^2)`, with `fac = base^c` the prediction factor
+#' `.saemResidSd()` uses.
+#'
+#' @param type 1 for the additive SD `a`, 2 for the proportional SD `b`, 3 for
+#'   the `pow()` exponent `c`
+#' @param g residual SD from `.saemResidSd()`
+#' @param fac prediction factor (`|f|^cres`, as `.saemPropFactor()` gives it)
+#' @param ares,bres,w,addProp per-observation residual parameters and weights
+#' @param logBase `log()` of the prediction factor's base (`log|f|`), used by type 3
+#' @return `dV/da`, `dV/db` or `dV/dc` per observation
+#' @noRd
+.saemResidVarDeriv <- function(type, g, fac, ares, bres, w, addProp, logBase = 0) {
+  .c2 <- rep_len(addProp, length(g)) == 2
+  if (type == 1L) {
+    ifelse(.c2, 2 * ares * w^2, 2 * g * w)
+  } else if (type == 2L) {
+    ifelse(.c2, 2 * bres * fac^2 * w^2, 2 * g * fac * w)
+  } else {
+    # d(fac)/dc = fac * log(base)
+    ifelse(.c2, 2 * bres^2 * fac^2 * logBase * w^2, 2 * g * bres * fac * logBase * w)
+  }
+}
+
 ##' Log-likelihood using Gaussian Quadrature
 ##'
 ##' Estimate the log-likelihood using Gaussian Quadrature (multidimensional
@@ -117,11 +224,13 @@
 calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
   ## nnodes.gq=8, nsd.gq=4
   saem.cfg <- attr(fit, "saem.cfg")
+  .propZero <- .saemPropZero(saem.cfg)
   dopred <- attr(fit, "dopred")
   resMat <- fit$resMat
   transMat <- fit$transMat
   ares <- resMat[, 1]
   bres <- resMat[, 2]
+  cres <- resMat[, 3]
   lambda <- transMat[, 1]
   yj <- transMat[, 2]
   low <- transMat[, 3]
@@ -135,6 +244,10 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
   ix_endpnt <- saem.cfg$ix_endpnt[1:ntotal] + 1
   ares <- ares[ix_endpnt]
   bres <- bres[ix_endpnt]
+  cres <- cres[ix_endpnt]
+  # a fit saved before addProp/propT were kept is scored as before: combined1
+  addProp <- if (is.null(saem.cfg$addProp)) 1 else saem.cfg$addProp[ix_endpnt]
+  propT <- if (is.null(saem.cfg$propT)) 0L else saem.cfg$propT[ix_endpnt]
   lambda <- lambda[ix_endpnt]
   yj <- yj[ix_endpnt]
   low <- low[ix_endpnt]
@@ -220,11 +333,7 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
       }
       fsave <- as.vector(dopred(phi, saem.cfg$evt, .opt))
       f <- .Call(`_nlmixr2est_powerD`, fsave, lambda, as.integer(yj), as.double(low), as.double(hi))
-      g <- ares + bres * abs(fsave)
-      if (!is.null(saem.cfg$resW)) {
-        g <- g * saem.cfg$resW
-      }
-      g[g < 1.0e-200] <- 1.0e-200
+      g <- .saemResidSd(fsave, ares, bres, saem.cfg$resW, f, cres, addProp, propT, .propZero)
       .dyf <- -0.5 * ((yobs - f) / g)^2 - log(g)
       # user_function() writes 1e99 where the solve returned NaN.  On a normal row
       # that is a huge residual, but on an ll() row the prediction IS the
@@ -1029,6 +1138,9 @@ calc.COV <- function(fit0) {
   ix_endpnt <- saem.cfg$ix_endpnt[1:ntotal] + 1
   ares <- ares[ix_endpnt]
   bres <- bres[ix_endpnt]
+  cres <- fit$resMat[ix_endpnt, 3]
+  addProp <- if (is.null(saem.cfg$addProp)) 1 else saem.cfg$addProp[ix_endpnt]
+  propT <- if (is.null(saem.cfg$propT)) 0L else saem.cfg$propT[ix_endpnt]
   lambda <- lambda[ix_endpnt]
   yj <- yj[ix_endpnt]
   low <- low[ix_endpnt]
@@ -1067,10 +1179,8 @@ calc.COV <- function(fit0) {
   f0 <- f0s <- as.vector(dopred(hat.phi, saem.cfg$evt, saem.cfg$opt))
   f0 <- .Call(`_nlmixr2est_powerD`, f0, lambda, as.integer(yj), as.double(low), as.double(hi))
   DF <- (f1 - f0) / dphi[id, ]
-  g <- ares + bres * abs(f0s)
-  if (!is.null(saem.cfg$resW)) {
-    g <- g * saem.cfg$resW
-  }
+  .propZero <- .saemPropZero(saem.cfg)
+  g <- .saemResidSd(f0s, ares, bres, saem.cfg$resW, f0, cres, addProp, propT, .propZero)
   # An ll() endpoint has no mean to linearize and no residual variance -- dopred()
   # returns the log-density itself -- so those rows contribute the observed
   # information of their own log-likelihood instead (#871).
@@ -1111,9 +1221,12 @@ calc.COV <- function(fit0) {
       .saemOmegaRowsWarn()
     }
     .ri <- .idf[!is.na(.idf$err) & !.idf$fix, , drop = FALSE]
+    # a transform parameter (boxCox()/yeoJohnson() lambda) or ar() correlation is
+    # not a residual SD; leave it out rather than give it a variance derivative
+    .ri <- .ri[!is.na(.saemResParType(.ri$err)), , drop = FALSE]
     if (nrow(.ri) > 0L) {
       .resNames <- .ri$name
-      .resType <- ifelse(grepl("prop|pow", .ri$err), 2L, 1L) # 1 = additive (a), 2 = proportional (b)
+      .resType <- .saemResParType(.ri$err)
       # dVi/d(residual param) is only nonzero on its OWN endpoint's rows (#904).
       # Fail rather than guess a wrong endpoint (#856).
       .resEndpnt <- .saemResEndpointIdx(.ri$condition, .ui$predDf$cond)
@@ -1142,9 +1255,13 @@ calc.COV <- function(fit0) {
   if (.anyLL && length(.resNames) > 0L) {
     .doVar <- FALSE
   }
-  .absF0 <- abs(f0s)
+  .base0 <- .saemPropFactor(ifelse(rep_len(propT, length(f0s)) == 1, f0, f0s), .propZero)
+  .fac0 <- .base0^cres
+  .logBase0 <- ifelse(.base0 > 0, log(.base0), 0) # base^c*log(base) -> 0 at a zero prediction
+  .gZero <- attr(g, "zero")
   # a known residual weight multiplies both residual SD components
   .resW <- if (is.null(saem.cfg$resW)) rep(1, length(f0s)) else saem.cfg$resW
+  .addProp <- rep_len(addProp, length(f0s))
 
   # spectral decom for invVi, idea from saemix; also accumulates the variance FIM (blocB)
   .parts <- lapply(1:N, function(i) {
@@ -1192,18 +1309,23 @@ calc.COV <- function(fit0) {
     .b <- NULL
     if (.doVar) {
       invVi <- crossprod(invVi.5) # Vi^{-1}
-      .gix <- g[ix]
-      .wix <- .resW[ix]
-      .fix <- .absF0[ix] * .wix
       .eix <- ix_endpnt[ix]
       # A_k = Vi^{-1} dVi/d(param_k) for each variance parameter
       .A <- vector("list", .nvar)
       .k <- 0L
       for (r in seq_along(.resNames)) {
         .k <- .k + 1L
-        # dVi/da = 2 diag(g w); dVi/db = 2 diag(g|f|w)
-        .dv <- if (.resType[r] == 1L) 2 * .gix * .wix else 2 * .gix * .fix
-        .dv[.eix != .resEndpnt[r]] <- 0 # mask to the owning endpoint (#904)
+        .dv <- .saemResidVarDeriv(
+          .resType[r],
+          g[ix],
+          .fac0[ix],
+          ares[ix],
+          bres[ix],
+          .resW[ix],
+          .addProp[ix],
+          .logBase0[ix]
+        )
+        .dv[.eix != .resEndpnt[r] | .gZero[ix]] <- 0 # owning endpoint only (#904); a replaced SD is constant
         .A[[.k]] <- sweep(invVi, 2L, .dv, "*") # Vi^{-1} diag(.dv)
       }
       if (.nom > 0L) {
