@@ -118,16 +118,16 @@
   is declined as before.
 
 - `foceiControl(adjointGrad = TRUE)` also forms the exact Laplace gradient of `est = "laplace"` fits and of explicit `ll()`
-  endpoints from the discrete adjoint.  The log-density is the model output; one solve of the
-  second-order eta model of the inner Hessian (the states `innerHess2` already carries, so the two share the solve
-  pool) and one backward sweep give the inner Hessian, `W = -H^-1/2`, the log-determinant derivative and the gradient
-  of every structural parameter (residual and distribution parameters included).  The eta predictor of the warm start
-  is the true `d eta-hat / d theta`.  A subject whose reversal passes through steps past the solver's stability limit
-  is verified by rxode2's per-subject check, or solved again at 10 to 100000 times tighter tolerance with the same
-  solver (the mechanism of the FOCEI route, one implementation); only a subject that still fails makes the fit start
-  again on the forward gradient, said once.  A modeled bioavailability, lag, rate or duration, steady state,
-  censoring, `linCmt()`, `delay()`, a `t` or `cauchy` endpoint, AGQ and another solver keep the forward gradient and
-  say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
+  endpoints from the discrete adjoint.  The log-density is the model output; the adjoint model is
+  the FOCEi one plus one contracted second-order state per state (`sum W d2x/deta2`, with `W = -H^-1/2` from the inner
+  Hessian the objective evaluation at the same parameters computed), and one solve and one backward sweep give the
+  log-determinant derivative and the gradient of every structural parameter (residual and distribution parameters
+  included).  The eta predictor of the warm start is the true `d eta-hat / d theta`.  The per-subject reversal check,
+  its tolerance ladder and the per-subject finite difference of a subject that still fails are those of the FOCEI
+  route (one implementation).  An observation at a zero prediction under a proportional error is a constant of the
+  objective and is left out of the gradient.  An eta in a modeled bioavailability, lag, rate or duration, steady-state
+  doses the engine does not cross, censoring, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
+  and say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
   objective.
 
 - `agqControl(adjointGrad = TRUE)` (or `foceiControl(nAGQ = k, adjointGrad = TRUE)`) forms the

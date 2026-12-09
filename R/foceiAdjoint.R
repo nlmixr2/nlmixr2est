@@ -78,8 +78,8 @@
 
 #' The dose kinds of the data
 #'
-#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`);
-#' `infRate`: infusions of a fixed (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the translated start and stop of a split record
+#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`); `infRate`: infusions of a
+#' fixed (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the translated start and stop of a split record
 #' do not pair again when the pooled solve translates them once more).
 #' @param data the fit's data
 #' @return list(bolus, infDur, infRate)
@@ -395,9 +395,10 @@
 #' @param dose dosing-modifier lines
 #' @param pastLines delay() history lines
 #' @param split `.foceiAdjointSplit()`
+#' @param outs names of the seeded outputs (`NULL`: the kernel's f, R and their eta derivatives)
 #' @return list(text, ...) the expansion's metadata, or the reason it declines (character)
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, plain = FALSE) {
+.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, outs = NULL, plain = FALSE) {
   modTxt <- .foceiUnbracket(modTxt)
   dose <- .foceiUnbracket(dose)
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
@@ -469,10 +470,13 @@
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines[.isOut], value = TRUE)
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
   }
-  .outs <- if (plain) {
-    c("rx_predf_", "rx_rvarf_")
-  } else {
-    c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
+  .outs <- outs
+  if (is.null(.outs)) {
+    .outs <- if (plain) {
+      c("rx_predf_", "rx_rvarf_")
+    } else {
+      c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
+    }
   }
   .x <- rxode2::.rxAdjointExpand(
     rxode2::rxModelVars(paste(.rev, collapse = "\n")),
@@ -571,6 +575,29 @@
   )
 }
 
+#' Declare an adjoint model's parameters in the solve pool's order
+#'
+#' A subject's parameter vector is laid out once, for the model that sizes the solve pool, and every model of the fit
+#' reads it by position.  A generated model orders the parameters it does not declare (DV, CMT) by first use in its own
+#' text, which is not the inner models' order: when the adjoint model then sizes the pool, the inner model reads them
+#' from the wrong slot (the objective of a `t` endpoint changed with the flag), and when it does not, the adjoint
+#' model cannot be solved in the pool.  The model bundle hands the inner models' order over in
+#' `nlmixr2global$foceiPoolParams` while it builds the outer model.
+#' @param modTxt model text
+#' @param private parameters of this model alone, declared last
+#' @return the text with a leading `param()` line (unchanged without the pool's order and without private ones)
+#' @noRd
+.foceiPoolParamLine <- function(modTxt, private = character(0)) {
+  .p0 <- setdiff(rxode2::rxModelVars(modTxt)$params, private)
+  .pool <- .foceiUnbracket(nlmixr2global$foceiPoolParams)
+  if (length(.pool) && all(.p0 %in% .pool)) {
+    .p0 <- .pool
+  } else if (!length(private)) {
+    return(modTxt)
+  }
+  paste0("param(", paste(c(.p0, private), collapse = ", "), ")\n", modTxt)
+}
+
 #' What a declined adjoint fit runs on: main's forward analytic gradient, or finite differences
 #'
 #' Adaptive quadrature of an ll() endpoint has no forward analytic gradient on main (the Laplace-type one would be
@@ -621,7 +648,7 @@
 #' @noRd
 .foceiAdjointRefused <- function(x) {
   grepl(
-    "^adjointGrad: (rxode2 declined|the second-order sensitivities of the adjoint solve)",
+    "^adjointGrad: (rxode2 declined|the second-order sensitivities of the adjoint solve|the adjoint gradient was refused)",
     conditionMessage(attr(x, "condition"))
   )
 }
