@@ -325,6 +325,7 @@
         odeRecalcFactor = rxode2::rxGetControl(ui, "odeRecalcFactor", 10^0.5),
         maxOdeRecalc = rxode2::rxGetControl(ui, "maxOdeRecalc", 10^0.5),
         indTolRelax = rxode2::rxGetControl(ui, "indTolRelax", TRUE),
+        propZero = rxode2::rxGetControl(ui, "propZero", "focei"),
         # a general likelihood discards the SA covariance phase
         # (.saemCalcCov), so do not pay for it either
         nSaCov = if (
