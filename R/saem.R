@@ -303,7 +303,7 @@
         model = .model,
         data = data,
         inits = .inits,
-        mcmc = rxode2::rxGetControl(ui, "mcmc", list(niter = c(200, 300), nmc = 3, nu = c(2, 2, 2))),
+        mcmc = rxode2::rxGetControl(ui, "mcmc", list(niter = c(200, 300), nmc = "auto", nu = c(2, 2, 2))),
         rxControl = .rxControl,
         distribution = if (.saemGeneralLik(ui)) "general" else "normal",
         fixedOmega = ui$saemModelOmegaFixed,
