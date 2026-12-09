@@ -378,7 +378,7 @@ test_that("slot-113 work-around: rxode2's rxDfSolveRefused()", {
 })
 
 .depSlot123Remove <- paste(
-  "rxode2's discrete adjoint (slots 123, 128, 129, 134, 135): remove the nmAdj* entries from",
+  "rxode2's discrete adjoint (slots 123, 128, 129, 135, 137): remove the nmAdj* entries from",
   "src/rxode2Optional.h and their rows of rxode2OptionalSlots in src/inner.cpp; the pointer",
   "checks in foceiHessianSweepOn() and loadGradPooledSetupList() (src/inner.cpp); .foceiHessianSweep()",
   "(R/foceiHessianSweep.R), the adj rows in test-lhs-walk-newind.R; and this block"

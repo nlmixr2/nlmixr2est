@@ -72,7 +72,7 @@ test_that(".rxode2Optional() reports each entry from rxode2's pointer table", {
     adjLayoutSwap = list(123L, "rxode2AdjLayoutSwap"),
     adjSeedKSet = list(128L, "rxode2AdjSeedKSet"),
     adjPairSet = list(129L, "rxode2AdjPairSet"),
-    adjJacSet = list(134L, "rxode2AdjJacSet"),
+    adjJacSet = list(137L, "rxode2AdjJacSet"),
     adjJac2Set = list(135L, "rxode2AdjJac2Set")
   )
   .in <- function(p) {
