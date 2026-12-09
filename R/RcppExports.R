@@ -664,8 +664,8 @@ odeSwapRetryTest_ <- function(nFail, maxOdeRecalc, stickyRecalcN, odeRecalcFacto
     .Call(`_nlmixr2est_odeSwapRetryTest_`, nFail, maxOdeRecalc, stickyRecalcN, odeRecalcFactor, relaxMode, sticky0, restoreTolOnSuccess)
 }
 
-odeSwapPlanFor_ <- function(neq, nlhs) {
-    .Call(`_nlmixr2est_odeSwapPlanFor_`, neq, nlhs)
+odeSwapPlanFor_ <- function(neq, nlhs, adj) {
+    .Call(`_nlmixr2est_odeSwapPlanFor_`, neq, nlhs, adj)
 }
 
 #' Would `model`'s parameter layout be readable in a pool built for `pool`?
