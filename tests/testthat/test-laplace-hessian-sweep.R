@@ -1,0 +1,274 @@
+nmTest({
+  # The exact outer Hessian of the full Laplacian objective from one seeded sweep of the contracted model
+  # (options(nlmixr2est.outerHessianSweep = TRUE) on an ll() / est = "laplace" fit).  Reference: Richardson central
+  # differences of the fit's exact gradient with the modes re-converged at every point (independent of the sweep).
+  # Every test asserts that the sweep ran (fit$env$nLapInfoSweep) and fails when the route is disabled: without it
+  # control$hessian() refuses an ll() fit.
+  .lapSweepProbe <- function(
+    mod,
+    dat,
+    opt = list(nlmixr2est.outerHessianSweep = TRUE),
+    adj = FALSE,
+    tol = 1e-10,
+    step = 1e-3,
+    ref = "gradient"
+  ) {
+    .st <- new.env()
+    .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      if (is.null(.st$h)) {
+        .st$f <- fn(par)
+        .st$h <- tryCatch(control$hessian(par), error = function(e) conditionMessage(e))
+        .n <- length(par)
+        if (ref == "objective") {
+          # Richardson second differences of the objective (modes re-converged)
+          .h2 <- function(.h0) {
+            .hh <- .h0 * pmax(1, abs(par))
+            .m <- matrix(0, .n, .n)
+            for (.i in seq_len(.n)) {
+              for (.j in .i:.n) {
+                .ei <- .ej <- numeric(.n)
+                .ei[.i] <- .hh[.i]
+                .ej[.j] <- .hh[.j]
+                .m[.i, .j] <- .m[.j, .i] <- if (.i == .j) {
+                  (fn(par + .ei) - 2 * .st$f + fn(par - .ei)) / .hh[.i]^2
+                } else {
+                  (fn(par + .ei + .ej) - fn(par + .ei - .ej) - fn(par - .ei + .ej) + fn(par - .ei - .ej)) /
+                    (4 * .hh[.i] * .hh[.j])
+                }
+              }
+            }
+            .m
+          }
+          .st$fd <- (4 * .h2(1e-2) - .h2(2e-2)) / 3
+        } else if (ref == "gradient") {
+          .g <- function(p) {
+            fn(p)
+            as.numeric(gr(p))
+          }
+          .j1 <- .j2 <- matrix(0, .n, .n)
+          for (.k in seq_len(.n)) {
+            .h <- step * max(1, abs(par[.k]))
+            .e <- numeric(.n)
+            .e[.k] <- 1
+            .j1[, .k] <- (.g(par + .h * .e) - .g(par - .h * .e)) / (2 * .h)
+            .j2[, .k] <- (.g(par + .h / 2 * .e) - .g(par - .h / 2 * .e)) / .h
+          }
+          .j <- (4 * .j2 - .j1) / 3
+          .st$fd <- (.j + t(.j)) / 2
+        }
+      }
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    .msg <- character(0)
+    .fit <- withr::with_options(opt, {
+      withCallingHandlers(
+        suppressWarnings(nlmixr2(
+          mod,
+          dat,
+          "laplace",
+          laplaceControl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 10,
+            fast = TRUE,
+            adjointGrad = adj,
+            etaPolish = if (adj) "none" else "newton",
+            maxInnerIterations = 1000L,
+            outerOpt = .probe,
+            rxControl = rxode2::rxControl(method = "liblsoda", atol = tol, rtol = tol, atolSens = tol, rtolSens = tol)
+          )
+        )),
+        message = function(m) {
+          .msg <<- c(.msg, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+    })
+    list(h = .st$h, fd = .st$fd, f = .st$f, n = .fit$env$nLapInfoSweep, msg = .msg)
+  }
+  .rel <- function(x, ref) max(abs(x - ref)) / max(abs(ref))
+
+  test_that("Laplace sweep Hessian: additive error, mu-referenced, eta-less and residual thetas, omegas", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .on <- .lapSweepProbe(one, nlmixr2data::theo_sd)
+    expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+    expect_gte(.on$n, 1L)
+    # (the difference is the finite-difference reference's own error: its asymmetry is of the same size)
+    expect_lt(.rel(.on$h, .on$fd), 1e-5)
+    expect_equal(.on$h, t(.on$h), tolerance = 1e-12)
+    # the gradient route does not matter: the adjoint gradient's fit gives the same matrix
+    .adj <- .lapSweepProbe(one, nlmixr2data::theo_sd, adj = TRUE)
+    expect_gte(.adj$n, 1L)
+    expect_lt(.rel(.adj$h, .on$h), 1e-7)
+    # without the option an ll() fit has no analytic outer Hessian (today's behaviour)
+    .off <- .lapSweepProbe(one, nlmixr2data::theo_sd, opt = list(nlmixr2est.outerHessianSweep = FALSE))
+    expect_true(is.character(.off$h))
+    expect_null(.off$n)
+  })
+
+  test_that("Laplace sweep Hessian: saturable elimination, count endpoint, a later bolus and an infusion", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    one <- function() {
+      ini({
+        tka <- fix(0.45)
+        tvm <- 1.6
+        tkm <- fix(1.2)
+        tv <- 3.45
+        tb <- 0.3
+        eta.vm ~ 0.2
+        eta.b ~ 0.1
+      })
+      model({
+        ka <- exp(tka)
+        vm <- exp(tvm + eta.vm)
+        km <- exp(tkm)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - vm * (center / v) / (km + center / v)
+        cp <- center / v
+        lam <- exp(tb + eta.b) * (0.5 + cp)
+        ll(err) ~ DV * log(lam) - lam - lgamma(DV + 1)
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    .d <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
+    .d$RATE <- 0
+    .d <- do.call(
+      rbind,
+      lapply(split(.d, .d$ID), function(.s) {
+        .a <- .s[.s$EVID != 0, ][1, ]
+        .b <- .a
+        .b$TIME <- 5
+        .b$AMT <- .a$AMT / 2
+        .c <- .a
+        .c$TIME <- 9
+        .c$CMT <- 2
+        .c$RATE <- .a$AMT / 4
+        .c$AMT <- .a$AMT / 2
+        rbind(.s, .b, .c)
+      })
+    )
+    .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+    set.seed(5)
+    .o <- .d$EVID == 0
+    .d$DV[.o] <- rpois(sum(.o), 0.5 + .d$DV[.o])
+    # (the objective is strongly curved at the start values: a smaller difference step)
+    .on <- .lapSweepProbe(one, .d, step = 1e-4)
+    expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+    expect_gte(.on$n, 1L)
+    expect_lt(.rel(.on$h, .on$fd), 1e-4)
+  })
+
+  test_that("Laplace sweep Hessian: steady-state doses; the objective does not change with the sweep model", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    .d$EVID <- ifelse(.d$EVID != 0, 1L, 0L)
+    .d$SS <- ifelse(.d$EVID != 0, 1L, 0L)
+    .d$II <- ifelse(.d$EVID != 0, 24, 0)
+    # the sweep model is one more model of the fit: with steady-state doses the inner solves ran under its
+    # event-sensitivity shape when it was the last model loaded (a heap corruption, or another objective)
+    .on <- .lapSweepProbe(one, .d)
+    .off <- .lapSweepProbe(one, .d, opt = list(nlmixr2est.outerHessianSweep = FALSE), ref = "none")
+    expect_identical(.on$f, .off$f)
+    expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+    expect_gte(.on$n, 1L)
+    expect_lt(.rel(.on$h, .on$fd), 1e-6)
+  })
+
+  test_that("Laplace sweep Hessian: a subject the objective penalizes has no part in the matrix", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    # non-zero observations at a zero prediction (time 0) under a proportional error: the objective replaces the
+    # subject by a constant, so the matrix is the second derivative of the objective without it
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        prop.sd <- 0.2
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ prop(prop.sd)
+      })
+    }
+    .on <- .lapSweepProbe(one, nlmixr2data::theo_sd, ref = "objective")
+    expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+    expect_gte(.on$n, 1L)
+    expect_lt(.rel(.on$h, .on$fd), 1e-5)
+  })
+
+  test_that("Laplace sweep Hessian: a model it does not cover declines at set-up and says so", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tlag <- -2
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        alag(depot) <- exp(tlag)
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .r <- .lapSweepProbe(one, nlmixr2data::theo_sd)
+    expect_true(is.character(.r$h))
+    expect_null(.r$n)
+    expect_true(any(grepl("outer Hessian sweep: .*not covered; keeping", .r$msg)))
+  })
+})
