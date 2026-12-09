@@ -79,6 +79,13 @@
 
 ## New features
 
+- The analytic outer gradient (`fast = TRUE`, also the adjoint route) takes a
+  mu-referenced covariate coefficient on an eta with a subject-constant
+  covariate (`cl <- exp(tcl + wtcl * log(WT / 70) + eta.cl)`) in closed form:
+  its row is the eta's times the subject's value of the covariate term
+  (`log(WT / 70)`), so it no longer needs a sensitivity direction (adjoint: no
+  sweep).  Time-varying covariates keep their direction.  The analytic outer
+  Hessian is not offered for such a fit.
 - `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV or AGQ
   assembles the observed information in the C++ (f, R) kernel instead of the
   per-subject R code, and the third-order eta terms take one central difference
