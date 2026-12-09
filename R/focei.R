@@ -4404,7 +4404,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # (a model without etas has no inner model: its table build has nothing to hand over)
   # (every peer model reads its parameters by position from the pool's vector: the pool model declares each one a peer's
   # text reads, so a peer's DV, CMT or covariate is not read past the subject's slice)
-  nlmixr2global$foceiPoolParams <- .foceiPoolParams(
+  nlmixr2global$foceiPoolParams <- .poolParams <- .foceiPoolParams(
     if (is.null(innerHess2)) inner else innerHess2,
     inner,
     .predOnly,
@@ -4421,7 +4421,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   .lapH <- NULL
   .lapHWhy <- NULL
   if (.foceiLapHOn() && .foceiLapAdjScope(ui)) {
-    nlmixr2global$foceiPoolParams <- rxode2::rxModelVars(if (is.null(innerHess2)) inner else innerHess2)$params
+    nlmixr2global$foceiPoolParams <- .poolParams
     .pad <- !is.null(.outerAm) && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))
     .padTo <- if (.pad) length(rxode2::rxModelVars(.outerAm$augMod)$state) + 1L else 0L
     .padLhs <- if (.pad) length(rxode2::rxModelVars(.outerAm$augMod)$lhs) else 0L
