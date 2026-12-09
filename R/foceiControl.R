@@ -106,6 +106,9 @@
   "adjointDataFacts",
   # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
   "adjointPassed",
+  # the inner model's linCmt() carry states, declared by the
+  # augmented models too (.foceiLinCmtCarryPad())
+  "foceiLinCmtCarryN",
   # TRUE when the outer optimizer was defaulted (not user
   # specified); lets *f wrappers re-default under fast=TRUE
   "outerOptDefault",
@@ -1417,10 +1420,11 @@
 #'   inverse of the inner Hessian the objective computed), and one solve and one
 #'   sweep give the log-determinant derivative and the gradient of every
 #'   structural parameter.  The per-subject reversal check, the tolerance ladder
-#'   and the per-subject finite difference above are the same there.  Censoring,
-#'   an eta in a modeled bioavailability, lag, rate or duration, steady-state
-#'   doses the engine does not cross and `linCmt()` keep the forward gradient
-#'   there.
+#'   and the per-subject finite difference above are the same there.  Censored
+#'   observations of a Gaussian endpoint are covered.  Censored `t` / `cauchy`
+#'   or transformed endpoints, an eta in a modeled bioavailability, lag, rate
+#'   or duration, steady-state doses the engine does not cross and `linCmt()`
+#'   keep the forward gradient there.
 #'   With `nAGQ > 1` (adaptive quadrature) the node trajectories each get one backward sweep (on a states-only
 #'   adjoint model for Gaussian endpoints), the dependence of the node placement on the inner Hessian one
 #'   more seed set at the mode, solved once after the nodes; `agqCenter`, `agqLow` / `agqHi` and `cholSEOpt` are

@@ -4322,6 +4322,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   ## Build the inner (sensitivity) model with the requested event-sensitivity
   ## method.  "jump" enables rxode2's analytic dosing-parameter sensitivities.
   inner <- .toRx(s$..inner, "compiling inner model...", eventSens = .compileEventSens, role = "rxInner", ui = ui)
+  .foceiNoteLinCmtCarryN(ui, inner)
   # fast=TRUE ll(): the separate 2nd-order inner model (exact-Hessian re-solve at eta*).
   innerHess2 <- if (!is.null(s$..innerHess2)) {
     .toRx(s$..innerHess2, "compiling inner Hessian model...", eventSens = .compileEventSens, role = "rxHess2", ui = ui)
@@ -4403,7 +4404,13 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # (a model without etas has no inner model: its table build has nothing to hand over)
   # (every peer model reads its parameters by position from the pool's vector: the pool model declares each one a peer's
   # text reads, so a peer's DV, CMT or covariate is not read past the subject's slice)
-  nlmixr2global$foceiPoolParams <- .foceiPoolParams(if (is.null(innerHess2)) inner else innerHess2, inner, .predOnly)
+  nlmixr2global$foceiPoolParams <- .foceiPoolParams(
+    if (is.null(innerHess2)) inner else innerHess2,
+    inner,
+    .predOnly,
+    # (a t / cauchy / dnorm endpoint also has the closed-form peers, built after this model: they read DV)
+    extra = if (any(ui$predDfFocei$distribution %in% c("t", "cauchy", "dnorm"))) "DV"
+  )
   .outerAm <- tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
   nlmixr2global$foceiPoolParams <- NULL
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
@@ -4725,7 +4732,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 14: a mu-ref theta also occurring elsewhere (e.g. in the residual
   ## model) gets its own sensitivity direction, so the augmented outer model changes.
   ## Version 15: the fast gradient's augmented model integrates only the eta x direction second-order rows.
-  .cacheFormat <- 15L
+  ## Version 16: the augmented models declare the inner linCmt() carry states (#1583).
+  .cacheFormat <- 16L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -4886,6 +4894,7 @@ rxUiGet.foceiModel <- function(x, ...) {
       lapply(.ret, .foceiModelCacheInflate),
       cores = .nlmixr2estCompileCores(x[[1]])
     )
+    .foceiNoteLinCmtCarryN(x[[1]], .ret$inner)
     # the build's carry-cap warnings, which a cached bundle skips
     for (.w in attr(.ret, "carryCapWarnings")) {
       warning(.w, call. = FALSE)
@@ -6841,10 +6850,15 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # UNCENSORED log-density -- describes it.  gradPooledCoreLL refuses such a
     # fit at run time already; downgrading here takes the inner Hessian down
     # with it and says why.
+    # (adjointGrad on a censored Gaussian endpoint keeps `fast`: the Laplace adjoint seeds the censored density
+    # itself, and the core takes the finite-difference inner Hessian for such data either way)
+    .censAdj <- isTRUE(.control$adjointGrad) &&
+      all(.ui$predDfFocei$distribution %in% c("norm", "dnorm")) &&
+      all(.ui$predDfFocei$transform == "untransformed")
     if (
       isTRUE(.control$fast) &&
         (!.foceiLLGradInScope(.ui) ||
-          .nlmixrDataHasCens(env$data))
+          (.nlmixrDataHasCens(env$data) && !.censAdj))
     ) {
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")
       .control <- .foceiDowngradeFast(.control)
@@ -7317,10 +7331,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # (the fit of the forward model is not the plain fit: its control was defaulted by the flag)
   if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(.env$model$outerMeta$adj)) {
     .foceiAdjointSay(
-      paste0(
-        if (is.null(.env$model$outerMeta$adjWhy)) "the adjoint model did not build" else .env$model$outerMeta$adjWhy,
-        ", the fit starts again"
-      ),
+      if (is.null(.env$model$outerMeta$adjWhy)) "the adjoint model did not build" else .env$model$outerMeta$adjWhy,
       .foceiAdjointFallback(ui)
     )
     .foceiAdjointUndo(ui)

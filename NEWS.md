@@ -128,8 +128,10 @@
   included).  The eta predictor of the warm start is the true `d eta-hat / d theta`.  The per-subject reversal check,
   its tolerance ladder and the per-subject finite difference of a subject that still fails are those of the FOCEI
   route (one implementation).  An observation at a zero prediction under a proportional error is a constant of the
-  objective and is left out of the gradient.  An eta in a modeled bioavailability, lag, rate or duration, steady-state
-  doses the engine does not cross, censoring, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
+  objective and is left out of the gradient.  Censored observations (CENS / LIMIT) of a Gaussian endpoint are covered (the
+  censored normal density is seeded with its partials up to the third order).  An eta in a modeled bioavailability,
+  lag, rate or duration, steady-state doses the engine does not cross, censored `t` / `cauchy` or transformed
+  endpoints, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
   and say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
   objective.
 
@@ -780,6 +782,17 @@
   Before, the parameter-space second-order reads were `NA` there and every subject fell
   back to the per-subject finite difference.  It matches the model written as ODEs.  A
   parameter with an eta still uses the finite difference (#1583).
+- A `linCmt()` parameter with both an eta and a time-varying covariate now takes the
+  analytic `fast` outer gradient as well.  The inner model keeps that eta's sensitivity
+  carry as its last states, so the augmented outer models declare the same carry states
+  and every model of the shared solve has one state layout; before, the outer model was
+  declined and the gradient was a finite difference.  It matches the model written as
+  ODEs (#1583).  With `linCmtSensCarry = "none"` it keeps the finite difference.
+- The shared solve of a FOCEi-family fit is now sized by the inner model when it has as
+  many states as the augmented outer model (before: by the model with the most lhs).
+  rxode2 runs the sizing model's `calc_lhs()` on every record of every solve, so each
+  inner solve ran the outer model too; a `linCmt()` fit with a time-varying covariate
+  evaluates its objective about 3 times faster.
 
 - `rxUiDeparse()` of a `saemControl()` writes `rmcmc`, `nu`, `trace`, `nBurn`, `nEm`
   and `nmc` with enough digits to read back the same value (a non-terminating `rmcmc`

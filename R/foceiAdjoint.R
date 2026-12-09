@@ -337,6 +337,18 @@
   .type <- ifelse(dir$dirTh <= .neta, 0L, 1L)
   .src <- ifelse(.type == 0L, dir$dirTh, 0L)
   .scale <- rep("", .nth)
+  # a closed-form covariate coefficient (dir$covScaled) points at its eta's direction: here it is type 2
+  .csMap <- .foceiMuRefCovScale(ui)
+  for (.p in which(dir$thStruct %in% dir$covScaled)) {
+    .m <- .csMap[[paste0("THETA_", ui$iniDf$ntheta[match(dir$thStruct[.p], ui$iniDf$name)], "_")]]
+    if (is.null(.m)) {
+      .foceiAdjointWhy$split <- "a covariate scale could not be read"
+      return(NULL)
+    }
+    .type[.p] <- 2L
+    .src[.p] <- dir$dirTh[.p]
+    .scale[.p] <- .m$scale
+  }
   for (.p in which(.type == 1L)) {
     .m <- .cm[[.nm[.p]]]
     .e <- if (is.null(.m)) NA_integer_ else match(.m$etaDir, dir$dirs)
@@ -642,9 +654,10 @@
 #' compiled text reads and the pool does not have yet.  A name a model only declares (a constant assigned in the model)
 #' stays out.
 #' @param ... rxode2 models (`NULL` is skipped); the first one gives the order
+#' @param extra parameters of peers not built yet that they read, appended when the pool lacks them
 #' @return character vector, or `NULL` without a model
 #' @noRd
-.foceiPoolParams <- function(...) {
+.foceiPoolParams <- function(..., extra = character(0)) {
   .pool <- NULL
   for (.m in list(...)) {
     if (is.null(.m)) {
@@ -661,6 +674,9 @@
         .pool <- c(.pool, .p)
       }
     }
+  }
+  if (!is.null(.pool)) {
+    .pool <- c(.pool, setdiff(extra, .pool))
   }
   .pool
 }
