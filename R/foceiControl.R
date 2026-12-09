@@ -1509,14 +1509,13 @@
 #'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 #'   first-order error in the inner mode is cancelled with the multiplier of the
 #'   last gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it off).
-#'   With `est = "laplace"` or an `ll()` endpoint the exact
-#'   Laplace gradient is formed the same way: the log-density is the model
-#'   output, the inner Hessian and its inverse W come from a first sweep, and a
-#'   second solve of the extended model (states, their random-effect
-#'   sensitivities and the contracted second-order state, with W as
-#'   parameters) gives the log-determinant derivative in one more sweep.
-#'   Censoring, modeled bioavailability, lag, rate or duration, steady state
-#'   and `linCmt()` keep the forward gradient.
+#'   With `est = "laplace"` or an `ll()` endpoint the exact Laplace gradient is
+#'   formed the same way: the log-density is the model output, the adjoint
+#'   model carries one contracted second-order state per state (weighted by the
+#'   inverse of the inner Hessian the objective computed), and one solve and one
+#'   sweep give the log-determinant derivative and the gradient of every
+#'   structural parameter.  Censoring, modeled bioavailability, lag, rate or duration,
+#'   steady state and `linCmt()` keep the forward gradient there.
 #'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
