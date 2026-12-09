@@ -125,8 +125,10 @@
   included).  The eta predictor of the warm start is the true `d eta-hat / d theta`.  The per-subject reversal check,
   its tolerance ladder and the per-subject finite difference of a subject that still fails are those of the FOCEI
   route (one implementation).  An observation at a zero prediction under a proportional error is a constant of the
-  objective and is left out of the gradient.  An eta in a modeled bioavailability, lag, rate or duration, steady-state
-  doses the engine does not cross, censoring, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
+  objective and is left out of the gradient.  Censored observations (CENS / LIMIT) of a Gaussian endpoint are covered (the
+  censored normal density is seeded with its partials up to the third order).  An eta in a modeled bioavailability,
+  lag, rate or duration, steady-state doses the engine does not cross, censored `t` / `cauchy` or transformed
+  endpoints, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
   and say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
   objective.
 
