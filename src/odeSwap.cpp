@@ -1038,9 +1038,12 @@ int odeSwapCanPool(int slot) {
   rx_solve *_rx = getRxSolve_();
   if (_rx == NULL) return odeDenyPoolNotSized;
   rx_solving_options *_op = getSolvingOptions(_rx);
+  // (a model with private trailing parameters, the Laplace adjoint model, is only ever read through a private lhs
+  // buffer of its own width -- OdeSwapScope::lhs(), the seed callback's vector --, so its lhs may be wider than
+  // the pool's: a censored fit adds the censored density's arguments to its outputs)
   if (_op == NULL ||
       getOpNeq(_op) < _odeReg[slot].neq ||
-      getOpNlhs(_op) < _odeReg[slot].nlhs) return odeDenyPoolNotSized;
+      (getOpNlhs(_op) < _odeReg[slot].nlhs && _odeReg[slot].nPriv == 0)) return odeDenyPoolNotSized;
   return odeDenyNone;
 }
 
