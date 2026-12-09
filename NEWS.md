@@ -161,8 +161,8 @@
   once per fit (`fit$env$nAdjCheck`).  Without the check slots such a subject
   is declined as before.
 
-- `foceiControl(adjointGrad = TRUE)` also forms the exact Laplace gradient of `est = "laplace"` fits and of `ll()` /
-  `dpois()`-type count endpoints from the discrete adjoint.  The log-density is the model output; one solve of the
+- `foceiControl(adjointGrad = TRUE)` also forms the exact Laplace gradient of `est = "laplace"` fits and of explicit `ll()`
+  endpoints from the discrete adjoint.  The log-density is the model output; one solve of the
   second-order eta model of the inner Hessian (the states `innerHess2` already carries, so the two share the solve
   pool) and one backward sweep give the inner Hessian, `W = -H^-1/2`, the log-determinant derivative and the gradient
   of every structural parameter (residual and distribution parameters included).  The eta predictor of the warm start
