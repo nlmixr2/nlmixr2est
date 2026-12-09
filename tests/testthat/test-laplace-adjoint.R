@@ -189,6 +189,51 @@ nmTest({
     expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
   })
 
+  test_that("a lag time without a random effect and censored observations are covered", {
+    .skipAdj()
+    .lagMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tlag <- -2
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        alag(depot) <- exp(tlag)
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .g <- .grads(.lagMod, nlmixr2data::theo_sd)
+    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
+    expect_gt(.g$f1$env$nAdjSeeded + attr(.g$adj, "nAnalyticGradDirect"), 0L)
+    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+    # M3 censoring: the forward ll() gradient does not cover it (finite differences): looser
+    .d <- nlmixr2data::theo_sd
+    .lo <- .d$EVID == 0 & .d$DV < 1.5
+    .d$CENS <- 0L
+    .d$CENS[.lo] <- 1L
+    .d$DV[.lo] <- 1.5
+    .r <- .fitMsg(.gaussMod, .d, .ctl(TRUE))
+    expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 0L)
+    .f0 <- .fit(.gaussMod, .d, FALSE)
+    .th <- .f0$theta * 1.02
+    .om <- .f0$omega * 1.1
+    .ga <- nlmixr2ObjGrad(.r$fit, theta = .th, omega = .om)
+    .gf <- nlmixr2ObjGrad(.f0, theta = .th, omega = .om)
+    expect_gt(attr(.ga, "nAnalyticGradDirect"), 0L)
+    expect_equal(.ga$objective, .gf$objective, tolerance = 1e-6)
+    expect_equal(.ga$gradient, .gf$gradient[names(.ga$gradient)], tolerance = 1e-3)
+  })
+
   test_that("a fit that does not set the option keeps the forward route", {
     .skipAdj()
     .f <- .fit(.gaussMod, nlmixr2data::theo_sd, FALSE)
@@ -225,7 +270,7 @@ nmTest({
         cl <- exp(tcl + eta.cl)
         v <- exp(tv + eta.v)
         d/dt(depot) <- -ka * depot
-        alag(depot) <- exp(tlag)
+        alag(depot) <- exp(tlag + eta.cl)
         d/dt(center) <- ka * depot - cl / v * center
         cp <- center / v
         cp ~ add(add.sd)
@@ -234,7 +279,7 @@ nmTest({
     .r <- .fitMsg(.lag, nlmixr2data::theo_sd, .ctl(TRUE))
     .m <- grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE)
     expect_length(.m, 1L)
-    expect_match(.m, "bioavailability, lag, rate or duration is not covered", fixed = TRUE)
+    expect_match(.m, "an eta in a bioavailability, lag, rate or duration is not covered", fixed = TRUE)
     expect_match(.m, "using the forward analytic gradient", fixed = TRUE)
     expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
     # adaptive quadrature
@@ -345,20 +390,20 @@ nmTest({
   })
 
   test_that("the decline table names its reasons", {
-    .x <- list(facts = list(evBad = FALSE, ss = TRUE, cens = FALSE), dir = list(lamNames = character(0)))
-    expect_match(.foceiLapAdjTable$control$steady(.x), "steady-state", fixed = TRUE)
-    .x$facts$ss <- FALSE
-    .x$facts$cens <- TRUE
+    .x <- list(facts = list(evBad = FALSE, ss = FALSE, cens = TRUE), dir = list(lamNames = character(0)))
+    .x$ui <- list(predDfFocei = data.frame(distribution = "t", transform = "untransformed"))
     expect_match(.foceiLapAdjTable$control$censoring(.x), "censored", fixed = TRUE)
+    .x$ui <- list(predDfFocei = data.frame(distribution = "dnorm", transform = "untransformed"))
+    expect_null(.foceiLapAdjTable$control$censoring(.x))
     .x$facts$evBad <- TRUE
     expect_match(.foceiLapAdjTable$control$events(.x), "replace, multiply", fixed = TRUE)
     expect_match(
-      .foceiLapAdjDeclines("text", list(lines = character(0), doseVars = "rx_alag_depot_", pastLines = character(0))),
+      .foceiLapAdjDeclines("text", list(lines = character(0), dose = "alag(depot)=exp(THETA_4_+ETA_1_)", pastLines = character(0))),
       "lag",
       fixed = TRUE
     )
     expect_match(
-      .foceiLapAdjDeclines("text", list(lines = character(0), doseVars = character(0), pastLines = "x")),
+      .foceiLapAdjDeclines("text", list(lines = character(0), dose = character(0), pastLines = "x")),
       "delay()",
       fixed = TRUE
     )
