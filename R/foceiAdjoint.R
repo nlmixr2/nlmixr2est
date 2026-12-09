@@ -25,10 +25,10 @@
 #' What the data say the adjoint route needs to know
 #'
 #' The sweep Hessian's facts (`ss`: steady-state doses; `evBad`: records the sweep does not transpose, the
-#' replace/multiply ones included) and `tv`: the covariates that vary within a subject.
+#' replace/multiply ones included; `evDose`: the dose-like ones among them) and `tv`: the covariates that vary within a subject.
 #' @param ui model UI
 #' @param data the fit's data
-#' @return list(evBad, ss, tv), or NULL when the data cannot be read
+#' @return list(evBad, evDose, ss, tv), or NULL when the data cannot be read
 #' @noRd
 .foceiAdjointFacts <- function(ui, data) {
   .f <- .foceiHessianSweepFacts(ui, data)
@@ -95,9 +95,8 @@
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
     events = function(x) {
-      if (isTRUE(x$facts$evBad)) {
-        "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
-      }
+      # EVID 2, missing-DV and MDV = 1 records carry no data (a zero seed); only dose-like records decline
+      if (isTRUE(x$facts$evDose)) "replace, multiply or compartment-off records are not covered"
     }
   ),
   text = list(

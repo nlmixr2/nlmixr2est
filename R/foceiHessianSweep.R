@@ -243,7 +243,7 @@
 #' MDV = 1 observations, replace/multiply); `ss`: steady-state doses.
 #' @param ui model UI
 #' @param data the fit's data
-#' @return list(evBad, ss), or NULL when the data cannot be read
+#' @return list(evBad, evDose, ss), or NULL when the data cannot be read
 #' @noRd
 .foceiHessianSweepFacts <- function(ui, data) {
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
@@ -269,8 +269,11 @@
   .noObs <- (length(.dv) == length(.evid) && any(is.na(.dv) & .obs)) ||
     (length(.mdv) == length(.evid) && any(!is.na(.mdv) & .mdv != 0 & .obs))
   .rm <- any(.evid %in% c(5, 6)) || any(.whI %in% c(4, 5))
+  # records the sweeps do not transpose: dose-like ones (EVID 7, replace/multiply, compartment off)
+  .evDose <- any(.evid %in% 7) || .rm || .cmtOff
   list(
-    evBad = any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
+    evBad = .evDose || any(.evid %in% 2) || .noObs,
+    evDose = .evDose,
     ss = .ss
   )
 }
