@@ -564,6 +564,11 @@ mat FoceiAgqHessianWork::modeCorrection(const std::vector<double> &logWeights, c
     return D.t()*T*D;
   }
 
+// Column l of slice k of a cube, as a raw pointer to nobs contiguous doubles.
+static inline const double *foceiCubeCol(const cube &T, int l, int k) {
+  return T.slice_memptr(k) + (size_t)l * T.n_rows;
+}
+
 // Pred sensitivity entering the residual: a - dy'/dlambda under an estimated DV transform.
 struct FoceiResidSens {
   const mat &a, &dvSens, &dvSens2;
@@ -588,23 +593,34 @@ static mat foceiDensityG(const FoceiRhoCoefs &c, const FoceiResidSens &r, const 
   return G;
 }
 
-// Tn(l,s,t) = d2(rf a_l + rR aR_l)/ddir_s ddir_t
+// Tn(l,s,t) = d2(rf a_l + rR aR_l)/ddir_s ddir_t   (raw contiguous columns; the order of the arithmetic is the
+// element-access form's, so the result is bitwise the same)
 static double foceiDensityTn(const FoceiRhoCoefs &c, const FoceiResidSens &r, const cube &A,
                              const cube &Ath, const mat &aR, const cube &AR, const cube &AthR,
                              int l, int s, int t, int ndir) {
   const int nobs = (int)aR.n_rows;
-  const mat &a = r.a;
+  const double *rff = c.rff.memptr(), *rfR = c.rfR.memptr(), *rRR = c.rRR.memptr(), *rffR = c.rffR.memptr(),
+    *rfRR = c.rfRR.memptr(), *rRRR = c.rRRR.memptr(), *rfff = c.rfff.memptr(), *rf = c.rf.memptr(), *rR = c.rR.memptr();
+  const double *al = r.a.colptr(l), *as = r.a.colptr(s), *at = r.a.colptr(t);
+  const double *dvs = r.hasDv ? r.dvSens.colptr(s) : nullptr, *dvt = r.hasDv ? r.dvSens.colptr(t) : nullptr;
+  const double *dv2 = (r.hasDv && s == t) ? r.dvSens2.colptr(s) : nullptr;
+  const double *aRl = aR.colptr(l), *aRs = aR.colptr(s), *aRt = aR.colptr(t);
+  const double *Ast = foceiCubeCol(A, s, t), *ARst = foceiCubeCol(AR, s, t);
+  const double *Alt = foceiCubeCol(A, l, t), *Als = foceiCubeCol(A, l, s);
+  const double *ARlt = foceiCubeCol(AR, l, t), *ARls = foceiCubeCol(AR, l, s);
+  const double *Athl = foceiCubeCol(Ath, l, s + t * ndir), *AthRl = foceiCubeCol(AthR, l, s + t * ndir);
   double v = 0.0;
   for (int o = 0; o < nobs; o++) {
-    double ras = r.ra(o, s), rat = r.ra(o, t), Yst = (s == t) ? r.dvY(o, s) : 0.0;  // DV residual sens + d2y'/dl2
-    double us = c.rff[o] * ras + c.rfR[o] * aR(o, s), ut = c.rff[o] * rat + c.rfR[o] * aR(o, t);
-    double ust = c.rfff[o] * ras * rat + c.rffR[o] * (ras * aR(o, t) + aR(o, s) * rat) + c.rfRR[o] * aR(o, s) * aR(o, t) +
-      c.rff[o] * A(o, s, t) - c.rff[o] * Yst + c.rfR[o] * AR(o, s, t);
-    double ws = c.rfR[o] * ras + c.rRR[o] * aR(o, s), wt = c.rfR[o] * rat + c.rRR[o] * aR(o, t);
-    double wst = c.rffR[o] * ras * rat + c.rfRR[o] * (ras * aR(o, t) + aR(o, s) * rat) +
-      c.rRRR[o] * aR(o, s) * aR(o, t) + c.rfR[o] * A(o, s, t) - c.rfR[o] * Yst + c.rRR[o] * AR(o, s, t);
-    v += ust * a(o, l) + us * A(o, l, t) + ut * A(o, l, s) + c.rf[o] * Ath(o, l, s + t * ndir) +
-      wst * aR(o, l) + ws * AR(o, l, t) + wt * AR(o, l, s) + c.rR[o] * AthR(o, l, s + t * ndir);
+    double ras = dvs ? as[o] - dvs[o] : as[o], rat = dvt ? at[o] - dvt[o] : at[o];
+    double Yst = dv2 ? dv2[o] : 0.0;  // DV residual sens + d2y'/dl2
+    double us = rff[o] * ras + rfR[o] * aRs[o], ut = rff[o] * rat + rfR[o] * aRt[o];
+    double ust = rfff[o] * ras * rat + rffR[o] * (ras * aRt[o] + aRs[o] * rat) + rfRR[o] * aRs[o] * aRt[o] +
+      rff[o] * Ast[o] - rff[o] * Yst + rfR[o] * ARst[o];
+    double ws = rfR[o] * ras + rRR[o] * aRs[o], wt = rfR[o] * rat + rRR[o] * aRt[o];
+    double wst = rffR[o] * ras * rat + rfRR[o] * (ras * aRt[o] + aRs[o] * rat) +
+      rRRR[o] * aRs[o] * aRt[o] + rfR[o] * Ast[o] - rfR[o] * Yst + rRR[o] * ARst[o];
+    v += ust * al[o] + us * Alt[o] + ut * Als[o] + rf[o] * Athl[o] +
+      wst * aRl[o] + ws * ARlt[o] + wt * ARls[o] + rR[o] * AthRl[o];
   }
   return v;
 }
@@ -677,11 +693,6 @@ void foceiGradSubjectFullFR_(const arma::mat& a, const arma::cube& A, const arma
     g[pp] = 2.0 * (dPhi + dot(innerScore, etaP.col(pp))) + trace(HiM * dHStar);
   }
   g_out = g; etaP_out = etaP;
-}
-
-// Column l of slice k of a cube, as a raw pointer to nobs contiguous doubles.
-static inline const double *foceiCubeCol(const cube &T, int l, int k) {
-  return T.slice_memptr(k) + (size_t)l * T.n_rows;
 }
 
 // Ht, dHtD and (when second) d2HtDD with raw contiguous loops over the observations; the order of the
