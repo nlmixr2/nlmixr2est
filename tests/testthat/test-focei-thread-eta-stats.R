@@ -30,14 +30,27 @@ nmTest({
       st <- new.env()
       hook <- function(par, fn, gr, ...) {
         p1 <- par * (1 + 0.0015 * ifelse(seq_along(par) %% 2 == 1, 1, -1))
-        fn(par); gr(par)       # the gradient call leaves the warm-start state
-        st$f <- fn(p1); st$g <- gr(p1)
+        fn(par)
+        gr(par) # the gradient call leaves the warm-start state
+        st$f <- fn(p1)
+        st$g <- gr(p1)
         list(x = par, convergence = 0L, message = "probe")
       }
-      suppressMessages(nlmixr2(mod, dat, "focei",
-        foceiControl(print = 0L, covMethod = "", calcTables = FALSE, sigdig = 3L, fast = TRUE,
-                     maxInnerIterations = 1000L, outerOpt = hook,
-                     rxControl = rxode2::rxControl(cores = cores))))
+      suppressMessages(nlmixr2(
+        mod,
+        dat,
+        "focei",
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          sigdig = 3L,
+          fast = TRUE,
+          maxInnerIterations = 1000L,
+          outerOpt = hook,
+          rxControl = rxode2::rxControl(cores = cores)
+        )
+      ))
       st
     }
     one <- run(1L)
