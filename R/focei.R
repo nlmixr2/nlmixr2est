@@ -7277,9 +7277,17 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
   .ret0 <- rxode2::rxWithSeed(.foceiSeed, rxseed = .foceiSeed, {
     .fit0 <- if (getOption("nlmixr2.retryFocei", TRUE)) {
-      try(.foceiFitInternal(.env))
+      # (silent: a refused adjoint solve is said once below, and any other error is re-raised with its message)
+      try(.foceiFitInternal(.env), silent = TRUE)
     } else {
-      .foceiFitInternal(.env)
+      # (an adjoint refusal is a restart whatever nlmixr2.retryFocei says; every other error stays an error)
+      tryCatch(
+        .foceiFitInternal(.env),
+        error = function(e) {
+          .x <- structure(conditionMessage(e), class = "try-error", condition = e)
+          if (.foceiAdjointRefused(.x)) .x else stop(e)
+        }
+      )
     }
     .fit0 <- .nlmixrFoceiRestartIfNeeded(.fit0, .env, .control)
     .foceiCollapseProbe(.fit0, .probeSnap, ui, .control)
