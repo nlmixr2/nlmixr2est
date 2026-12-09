@@ -22190,6 +22190,24 @@ static void adjSeeds(const arma::mat &sd, int nOut, double *os) {
   for (arma::uword o = 0; o < sd.n_rows; ++o)
     for (int k = 0; k < nOut; ++k) os[(size_t)o * nOut + k] = sd(o, k);
 }
+// adjPop seeds: R0bar on the eta = 0 solve's R, then one set per eta predictor row (rfR a_l on R)
+static int adjCbSeedPop(int cSub, int nobs, int neta, int nOut, double *outSeed, const AdjMode &M,
+                        const AdjSub &S) {
+  arma::mat sd(nobs, nOut, arma::fill::zeros);
+  const arma::vec &r0 = (*M.S0)[(size_t)cSub].K.R0bar;
+  if ((int)r0.n_elem != nobs) return -1;
+  sd.col(1) = r0;
+  for (arma::uword o : S.floored) sd(o, 1) = 0.0;
+  adjSeeds(sd, nOut, outSeed);
+  const arma::mat &Ra = (*M.S0)[(size_t)cSub].Ra;
+  if ((int)Ra.n_rows != nobs || (int)Ra.n_cols != neta) return 1;
+  for (int l = 0; l < neta; ++l) {
+    sd.col(1) = Ra.col(l);
+    for (arma::uword o : S.floored) sd(o, 1) = 0.0;
+    adjSeeds(sd, nOut, outSeed + (size_t)(1 + l) * nobs * nOut);
+  }
+  return 1 + neta;
+}
 // pass 0 of adjCb0: read the forward solve back and hand the engine its seed sets
 static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, const AdjCtx &X, AdjSub &S,
                      int &ok) {
@@ -22199,23 +22217,9 @@ static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, con
   ok = 0;
   if (np != G.adjNp || nBase != G.adjNbase || !adjReadBack(cSub, nobs, X, S)) return -1;
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
-  if (M.kind == adjPop) {   // the seeds R0bar on the eta = 0 solve's R
+  if (M.kind == adjPop) {
     if (nAdj == 0) { ok = 1; return 0; }
-    arma::mat sd(nobs, nOut, arma::fill::zeros);
-    const arma::vec &r0 = (*M.S0)[(size_t)cSub].K.R0bar;
-    if ((int)r0.n_elem != nobs) return -1;
-    sd.col(1) = r0;
-    for (arma::uword o : S.floored) sd(o, 1) = 0.0;
-    adjSeeds(sd, nOut, outSeed);
-    // the eta predictor's rows through the frozen R: one set per row l of the inner score, seeds rfR a_l on R
-    const arma::mat &Ra = (*M.S0)[(size_t)cSub].Ra;
-    if ((int)Ra.n_rows != nobs || (int)Ra.n_cols != neta) return 1;
-    for (int l = 0; l < neta; ++l) {
-      sd.col(1) = Ra.col(l);
-      for (arma::uword o : S.floored) sd(o, 1) = 0.0;
-      adjSeeds(sd, nOut, outSeed + (size_t)(1 + l) * nobs * nOut);
-    }
-    return 1 + neta;
+    return adjCbSeedPop(cSub, nobs, neta, nOut, outSeed, M, S);
   }
   // FOCE's R0: the eta = 0 solve's R, or this solve's own
   const arma::vec &R0 = M.E0 != nullptr ? (*M.E0)[(size_t)cSub].R : E.R;
@@ -22224,6 +22228,14 @@ static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, con
   for (int l = 0; l <= neta; ++l)   // the q Hessian-row sets, then A'
     adjSeeds(l < neta ? arma::mat(S.K.seedS.slice(l)) : S.K.seedA, nOut, outSeed + (size_t)l * nobs * nOut);
   return neta + 1;
+}
+// adjPop read: R0bar's swept quadratures, then the predictor rows' (when their sets ran)
+static void adjCbReadPop(int nPrev, const double *grad, int neta, int nAdj, int np, AdjSub &S) {
+  S.out.assign(grad, grad + nAdj);
+  S.dSth.reset();
+  if (nPrev != 1 + neta) return;
+  S.dSth.set_size(neta, nAdj);
+  for (int l = 0; l < neta; ++l) for (int r = 0; r < nAdj; ++r) S.dSth(l, r) = grad[(size_t)(1 + l) * np + r];
 }
 static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase, int np,
                   double *outSeed, const AdjCtx &X) {
@@ -22234,19 +22246,13 @@ static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
   AdjSub &S = (*X.S)[(size_t)cSub];
   int &ok = (*X.ok)[(size_t)cSub];
   if (pass == 0) return adjCbSeed(cSub, nobs, nBase, np, outSeed, X, S, ok);
-  const VaeOuterE &E = (*X.Es)[(size_t)cSub];
-  if (M.kind == adjPop) {   // R0bar's swept quadratures, then the predictor rows' (when their sets ran)
-    if ((nPrev != 1 && nPrev != 1 + neta) || grad == nullptr) return 0;
-    S.out.assign(grad, grad + nAdj);
-    S.dSth.reset();
-    if (nPrev == 1 + neta) {
-      S.dSth.set_size(neta, nAdj);
-      for (int l = 0; l < neta; ++l) for (int r = 0; r < nAdj; ++r) S.dSth(l, r) = grad[(size_t)(1 + l) * np + r];
-    }
-    ok = 1;
+  if (grad == nullptr) return 0;
+  if (M.kind == adjPop) {
+    if (nPrev == 1 || nPrev == 1 + neta) { adjCbReadPop(nPrev, grad, neta, nAdj, np, S); ok = 1; }
     return 0;
   }
-  if (nPrev != nSet || grad == nullptr) return 0;
+  if (nPrev != nSet) return 0;
+  const VaeOuterE &E = (*X.Es)[(size_t)cSub];
   arma::mat Q(nSet, np);   // the sets' quadratures
   for (int k = 0; k < nSet; ++k)
     for (int p = 0; p < np; ++p) Q(k, p) = grad[(size_t)k * np + p];
