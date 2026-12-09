@@ -38,8 +38,8 @@ nmTest({
     }
     .d <- nlmixr2data::theo_sd
     .rc <- rxode2::rxControl(method = "liblsoda", atol = 1e-10, rtol = 1e-10)
-    .fit <- function(ui, est) {
-      .ctl <- foceiControl(
+    .ctl <- function(est) {
+      foceiControl(
         print = 0L,
         covMethod = "",
         calcTables = FALSE,
@@ -52,7 +52,9 @@ nmTest({
         foce = "nonmem",
         fast = TRUE
       )
-      suppressWarnings(suppressMessages(nlmixr2(ui, .d, est, .ctl)))
+    }
+    .fit <- function(ui, est) {
+      suppressWarnings(suppressMessages(nlmixr2(ui, .d, est, .ctl(est))))
     }
     # the theta keeps its eta's direction; its explicit variance term is a residual slot
     .dir <- .foceiOuterDirs(rxode2::rxode2(.m), "focei")
