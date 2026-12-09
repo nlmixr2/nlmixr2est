@@ -493,9 +493,9 @@ print(fit2)
 #> ── Time (sec $time): ──
 #> 
 #>             setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.1239588 0.2138761 1.4281e-05      0.084       0.007 0.022    0.011
+#> elapsed 0.1026134 0.1807383 1.4181e-05      0.051       0.007  0.03    0.009
 #>              other
-#> elapsed 0.08115081
+#> elapsed 0.07263412
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

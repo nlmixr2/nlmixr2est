@@ -2,6 +2,16 @@
 
 ## nlmixr2est (development version)
 
+### New features
+
+- Laplace/AGQ fits that use the exact inner Hessian now warn, once at
+  the final estimates, naming the subjects whose `-H_i` is indefinite or
+  has `lambda_min / lambda_max < 1e-8`. There the objective is ill-posed
+  (-2LL goes to -Inf as `lambda_min -> 0`) and the EBE need not be a
+  maximum, so FOCEi or a different parameterization is a better choice.
+  Mixture fits name each subject once. Objective and estimates are
+  unchanged.
+
 ### Performance
 
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the
@@ -10,7 +20,9 @@
   doubles per record for the two or three directions a model usually
   has. With an rxode2lincmt that sets the stride, the carry also takes
   more than 16 directions (up to its `.linCmtEtaDirMax()`); an older one
-  keeps stride 16 and the 16 cap. \## Bug fixes
+  keeps stride 16 and the 16 cap.
+
+### Bug fixes
 
 - A `linCmt()` parameter with an eta and a covariate that is constant
   within every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`)
@@ -763,6 +775,11 @@
 
 ### Bug fixes
 
+- `covFull = TRUE` repairs an indefinite full R the way the native theta
+  step does, so the reported covariance no longer depends on the sign of
+  a noise-level eigenvalue
+  ([\#1698](https://github.com/nlmixr2/nlmixr2est/issues/1698)).
+
 - The persisted FOCEi model cache (`rxCreateCache()`) is now also keyed
   on the analytic outer gradient’s sensitivity direction map, so a model
   compiled for another map (after a change in which thetas reuse an
@@ -1089,6 +1106,12 @@
   `covMethod = "failed"`.
 
 #### Estimation
+
+- The analytic (`fast = TRUE`) outer gradient of an `ll()` endpoint
+  (also `est = "laplace"`) differenced the inner Hessian with 2 points,
+  which biased the column of a residual theta such as `prop.sd` by about
+  2e-5 relative. Non-mu-referenced thetas now take a 4-point difference
+  (two more solves each; 13-24% slower gradient on the tested models).
 
 - `est = "saem"`’s uninformative-eta test no longer flags an eta that
   enters the prediction linearly (e.g. `v <- tv + eta.v` in a dose-free
