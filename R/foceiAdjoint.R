@@ -414,7 +414,7 @@
 #' @noRd
 .foceiAdjointRefused <- function(x) {
   grepl(
-    "^adjointGrad: (rxode2 declined|the second-order sensitivities of the adjoint solve)",
+    "^adjointGrad: (rxode2 declined|the second-order sensitivities of the adjoint solve|the adjoint gradient was refused)",
     conditionMessage(attr(x, "condition"))
   )
 }
