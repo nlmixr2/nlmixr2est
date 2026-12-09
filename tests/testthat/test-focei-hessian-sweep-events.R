@@ -142,6 +142,51 @@ nmTest({
     expect_lt(.both(.d3), 1e-7)
   })
 
+  test_that("dosing modifiers that read an eta (bioavailability, lag time, modeled duration): the sweep Hessian equals main's", {
+    .skip()
+    # one model with the three; its doses as boluses (lag, bioavailability) and as modeled-duration infusions
+    oneM <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        wcl <- 0.3
+        tlag <- -1.5
+        tdur <- -0.5
+        add.sd <- 0.7
+        prop.sd <- 0.1
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.d ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl + wcl * log(WT / 70))
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        f(depot) <- exp(0.2 * eta.cl)
+        alag(depot) <- exp(tlag + eta.d)
+        dur(depot) <- exp(tdur + 0.5 * eta.d)
+        cp <- center / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .d <- .theo()
+    expect_lt(.both(.d, mod = oneM), 1e-7)
+    .d$RATE <- ifelse(.d$EVID == 1, -2, 0)
+    expect_lt(.both(.d, mod = oneM), 1e-7)
+    # the data facts that decide it
+    expect_identical(
+      .foceiHessianSweepFacts(NULL, .d)[c("anySs", "anyInf", "anyMult")],
+      list(anySs = FALSE, anyInf = TRUE, anyMult = FALSE)
+    )
+    expect_identical(
+      .foceiHessianSweepFacts(NULL, .rec(.theo(), 5, 6, 0.5, 2))[c("anySs", "anyInf", "anyMult")],
+      list(anySs = FALSE, anyInf = FALSE, anyMult = TRUE)
+    )
+  })
+
   test_that("records the sweep does not cover keep main's Hessian with the message", {
     .skip()
     .d <- .theo()
