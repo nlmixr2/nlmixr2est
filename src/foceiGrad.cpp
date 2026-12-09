@@ -847,11 +847,11 @@ void foceiHessianSweepSeeds(const arma::mat& a, const arma::cube& A, const arma:
   mat noDv(nobs, 0);
   const FoceiResidSens r{a, noDv, noDv, false};
   mat H = Oi + foceiDensityG(c, r, A, aR, AR, ndir).submat(0, 0, neta - 1, neta - 1);
-  cube none(nobs, neta, ndir * ndir, fill::zeros);
+  const cube none;   // the second derivatives of the determinant are not read here
   mat Ht;
   std::vector<mat> dHtD;
   std::vector<std::vector<mat>> d2HtDD;
-  foceiHessianDeterminant(a, A, none, aR, AR, none, Rv, Oi, neta, ndir, Ht, dHtD, d2HtDD);
+  foceiHessianDeterminant(a, A, none, aR, AR, none, Rv, Oi, neta, ndir, Ht, dHtD, d2HtDD, false);
   mat Hti = inv(Ht);
   vec Cen(neta);
   for (int l = 0; l < neta; l++) Cen[l] = 0.5 * trace(Hti * dHtD[l]);
