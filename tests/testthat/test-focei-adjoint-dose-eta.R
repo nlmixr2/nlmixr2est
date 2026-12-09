@@ -23,26 +23,56 @@ nmTest({
     set.seed(5)
     .ev <- if (is.null(dose)) rxode2::et(amt = 100, cmt = dcmt) else dose
     .ev <- rxode2::et(.ev, tobs, cmt = "center")
-    .s <- as.data.frame(suppressWarnings(suppressMessages(rxode2::rxSolve(mod, .ev, nSub = n, returnType = "data.frame"))))
+    .s <- as.data.frame(suppressWarnings(suppressMessages(rxode2::rxSolve(
+      mod,
+      .ev,
+      nSub = n,
+      returnType = "data.frame"
+    ))))
     .idc <- if ("sim.id" %in% names(.s)) "sim.id" else "id"
-    .d <- do.call(rbind, lapply(seq_len(n), function(.i) {
-      .si <- .s[.s[[.idc]] == .i, , drop = FALSE]
-      .e <- as.data.frame(.ev)
-      .e <- .e[.e$evid != 0, , drop = FALSE]
-      .r <- data.frame(ID = .i, TIME = .e$time, EVID = 1L, AMT = .e$amt, CMT = dcmt, DV = NA_real_)
-      if ("rate" %in% names(.e)) .r$RATE <- .e$rate
-      if ("dur" %in% names(.e)) .r$DUR <- .e$dur
-      .o <- data.frame(ID = .i, TIME = .si$time, EVID = 0L, AMT = 0, CMT = "center", DV = pmax(.si$cp + stats::rnorm(nrow(.si), 0, 0.2), 1e-3))
-      if ("RATE" %in% names(.r)) .o$RATE <- 0
-      if ("DUR" %in% names(.r)) .o$DUR <- 0
-      rbind(.r, .o)
-    }))
+    .d <- do.call(
+      rbind,
+      lapply(seq_len(n), function(.i) {
+        .si <- .s[.s[[.idc]] == .i, , drop = FALSE]
+        .e <- as.data.frame(.ev)
+        .e <- .e[.e$evid != 0, , drop = FALSE]
+        .r <- data.frame(ID = .i, TIME = .e$time, EVID = 1L, AMT = .e$amt, CMT = dcmt, DV = NA_real_)
+        if ("rate" %in% names(.e)) {
+          .r$RATE <- .e$rate
+        }
+        if ("dur" %in% names(.e)) {
+          .r$DUR <- .e$dur
+        }
+        .o <- data.frame(
+          ID = .i,
+          TIME = .si$time,
+          EVID = 0L,
+          AMT = 0,
+          CMT = "center",
+          DV = pmax(.si$cp + stats::rnorm(nrow(.si), 0, 0.2), 1e-3)
+        )
+        if ("RATE" %in% names(.r)) {
+          .o$RATE <- 0
+        }
+        if ("DUR" %in% names(.r)) {
+          .o$DUR <- 0
+        }
+        rbind(.r, .o)
+      })
+    )
     .d[order(.d$ID, .d$TIME, -.d$EVID), ]
   }
   .ctl <- function(adj, it = 0L, sigdig = 8) {
     foceiControl(
-      print = 0L, covMethod = "", calcTables = FALSE, fast = TRUE, adjointGrad = adj, outerOpt = "nlminb",
-      sigdig = sigdig, maxOuterIterations = it, maxInnerIterations = 300L,
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = TRUE,
+      adjointGrad = adj,
+      outerOpt = "nlminb",
+      sigdig = sigdig,
+      maxOuterIterations = it,
+      maxInnerIterations = 300L,
       rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12)
     )
   }
@@ -65,7 +95,8 @@ nmTest({
     .mF <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", "tf <- 0.4", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1")
     .mL <- .pk("alag(depot) <- exp(tlag + eta.lag)", "tlag <- -1", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.lag ~ 0.1")
     .mB <- .pk(
-      "f(depot) <- 1 / (1 + exp(-(tf + eta.f))); alag(depot) <- exp(tlag + eta.lag)", "tf <- 0.4; tlag <- -1",
+      "f(depot) <- 1 / (1 + exp(-(tf + eta.f))); alag(depot) <- exp(tlag + eta.lag)",
+      "tf <- 0.4; tlag <- -1",
       "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1; eta.lag ~ 0.1"
     )
     .check(.mF, .sim(.mF))
@@ -76,10 +107,18 @@ nmTest({
   test_that("a repeated bolus and an infusion of a data duration", {
     .skipDisc()
     .mB <- .pk(
-      "f(depot) <- 1 / (1 + exp(-(tf + eta.f))); alag(depot) <- exp(tlag + eta.lag)", "tf <- 0.4; tlag <- -1",
+      "f(depot) <- 1 / (1 + exp(-(tf + eta.f))); alag(depot) <- exp(tlag + eta.lag)",
+      "tf <- 0.4; tlag <- -1",
       "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1; eta.lag ~ 0.1"
     )
-    .check(.mB, .sim(.mB, dose = rxode2::et(amt = 100, cmt = "depot", ii = 8, addl = 2), tobs = c(0.25, 1, 2, 4, 8, 9, 12, 16, 20, 30)))
+    .check(
+      .mB,
+      .sim(
+        .mB,
+        dose = rxode2::et(amt = 100, cmt = "depot", ii = 8, addl = 2),
+        tobs = c(0.25, 1, 2, 4, 8, 9, 12, 16, 20, 30)
+      )
+    )
     .mI <- function() {
       ini({ tcl <- -1; tv <- 1.5; tf <- -0.2; eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1; add.sd <- 0.2; prop.sd <- 0.1 })
       model({
@@ -96,7 +135,8 @@ nmTest({
   test_that("a fit with an eta in the bioavailability and lag converges the same way", {
     .skipDisc()
     .mB <- .pk(
-      "f(depot) <- 1 / (1 + exp(-(tf + eta.f))); alag(depot) <- exp(tlag + eta.lag)", "tf <- 0.4; tlag <- -1",
+      "f(depot) <- 1 / (1 + exp(-(tf + eta.f))); alag(depot) <- exp(tlag + eta.lag)",
+      "tf <- 0.4; tlag <- -1",
       "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1; eta.lag ~ 0.1"
     )
     .d <- .sim(.mB, n = 10L)
@@ -122,7 +162,10 @@ nmTest({
         invokeRestart("muffleMessage")
       }
     )
-    expect_equal(sum(grepl("adjointGrad: a steady-state dose with an eta in a bioavailability or lag is not covered", .msg)), 1L)
+    expect_equal(
+      sum(grepl("adjointGrad: a steady-state dose with an eta in a bioavailability or lag is not covered", .msg)),
+      1L
+    )
     expect_equal(.f$env$nAdjSeeded, 0L)
   })
 })
