@@ -65,9 +65,14 @@
 #' @param plateauMinFrac Fraction of the \code{nEm} iterations that always run
 #'   before a plateau can stop the EM phase.
 #'
-#' @param nmc Number of Markov Chains. By default this is 3.  When
-#'     you increase the number of chains the numerical integration by
-#'     MC method will be more accurate at the cost of more
+#' @param nmc Number of Markov Chains.  The default \code{"auto"} uses 3
+#'     chains for 25 subjects or fewer, sparse sampling (see
+#'     \code{rxode2::rxSparseRich()}; the sparsest endpoint decides), a
+#'     \code{mix()} model or residual parameters sampled through temporary
+#'     etas, 1 for 50 or more richly sampled subjects, and 2 otherwise.
+#'     \code{"monolix"} uses Monolix's automatic rule, \code{ceiling(50 / N)}
+#'     chains for \code{N} subjects.  A number fixes the chain count.  More
+#'     chains make the MC integration more accurate at the cost of more
 #'     computation.  In Monolix this is equivalent to \code{L}.
 #'
 #' @param nu This is a vector of 3 integers. They represent the
@@ -376,7 +381,7 @@
 #'     closed-form responsibility) instead of parallel per-component
 #'     chains, so no post-hoc blending is needed. Not compute-matched to
 #'     `"parallel"` at equal `nmc` -- set `nmc` to roughly `nMix` times
-#'     its default for a fair comparison. Uses a model-aware stratified
+#'     the `"parallel"` chain count for a fair comparison. Uses a model-aware stratified
 #'     initialization for split-ETA components that reliably achieves
 #'     full theta/fixed-effect separation. Split-ETA BSV recovery is
 #'     improved (two numerical bugs fixed: an `IGamma2_phi1` blowup that
@@ -560,7 +565,7 @@ saemControl <- function(
   plateauMinFrac = 0.5,
   stopFile = NULL,
   maxTime = NULL,
-  nmc = 3,
+  nmc = "auto",
   nu = c(2, 2, 2),
   nuFirst = 20L,
   nu1B = 0L,
@@ -667,7 +672,6 @@ saemControl <- function(
       nBurnMin <- .xtra$mcmc$nBurnMin
       nBurn <- "auto"
     }
-    checkmate::assertIntegerish(.xtra$mcmc$nmc, len = 1, lower = 1, any.missing = FALSE, .var.name = "mcmc$nmc")
     nmc <- .xtra$mcmc$nmc
     checkmate::assertIntegerish(.xtra$mcmc$nu, len = 3, lower = 1, any.missing = FALSE, .var.name = "mcmc$nu")
     ## ASSIGNED, not only validated.  saem rebuilds its control from a plain
@@ -697,7 +701,9 @@ saemControl <- function(
   checkmate::assertNumber(plateauMinFrac, lower = 0, upper = 1)
   checkmate::assertString(stopFile, min.chars = 1, null.ok = TRUE)
   checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
-  checkmate::assertIntegerish(nmc, any.missing = FALSE, len = 1, lower = 1)
+  if (!(identical(nmc, "auto") || identical(nmc, "monolix"))) {
+    checkmate::assertIntegerish(nmc, any.missing = FALSE, len = 1, lower = 1)
+  }
   checkmate::assertIntegerish(nu, any.missing = FALSE, len = 3, lower = 1)
   checkmate::assertIntegerish(nuFirst, any.missing = FALSE, len = 1, lower = 1, upper = 1000)
   checkmate::assertIntegerish(nu1B, any.missing = FALSE, len = 1, lower = 0)
@@ -1072,4 +1078,62 @@ rxUiDeparse.saemControl <- function(object, var) {
     .ret[[3]]$genRxControl <- TRUE
   }
   .ret
+}
+
+#' Sampling density of a SAEM data set
+#'
+#' @param dat translated data set from `rxode2::etTrans()`
+#' @param nObs observations of each subject, used when `rxode2` cannot
+#'   classify `dat`
+#' @return the sparsest of the overall and per-endpoint `rxode2::rxSparseRich()`
+#'   types: `"sparse"`, `"mixed"` or `"rich"`
+#' @noRd
+.saemSampling <- function(dat, nObs) {
+  .rsr <- get0("rxSparseRich", envir = asNamespace("rxode2"), inherits = FALSE)
+  .sr <- NULL
+  if (is.function(.rsr) && inherits(dat, "rxEtTran")) {
+    .sr <- tryCatch(.rsr(dat), error = function(e) NULL)
+  }
+  if (is.null(.sr)) {
+    # rxode2 before rxSparseRich(): the same rule on all observations
+    .m <- mean(nObs)
+    .s <- if (length(nObs) < 2L) 0 else stats::sd(nObs)
+    .type <- if (.m < 4) "sparse" else if (.m - .s < 4) "mixed" else "rich"
+  } else {
+    .type <- c(.sr$type, .sr$endpoint$type)
+  }
+  c("sparse", "mixed", "rich")[min(match(.type, c("sparse", "mixed", "rich")))]
+}
+
+#' Number of SAEM chains for a data set
+#'
+#' @param nmc `saemControl(nmc=)`: a count, `"auto"` or `"monolix"`
+#' @param nObs observations of each subject
+#' @param residMcmc `TRUE` when the chains also sample residual parameters
+#'   (saem's temporary etas)
+#' @param mixture `TRUE` for a `mix()` model
+#' @param sampling `"sparse"`, `"mixed"` or `"rich"` (`.saemSampling()`);
+#'   computed from `nObs` when `NULL`
+#' @return integer number of chains; `"auto"` gives 3 for 25 subjects or
+#'   fewer, sparse sampling, `residMcmc` or `mixture`, 1 for 50 or more
+#'   richly sampled subjects, else 2; `"monolix"` gives `ceiling(50 / N)`
+#' @noRd
+.saemNmc <- function(nmc, nObs, residMcmc = FALSE, mixture = FALSE, sampling = NULL) {
+  .n <- length(nObs)
+  if (identical(nmc, "monolix")) {
+    return(as.integer(ceiling(50 / .n)))
+  }
+  if (!identical(nmc, "auto")) {
+    return(as.integer(nmc))
+  }
+  if (is.null(sampling)) {
+    sampling <- .saemSampling(NULL, nObs)
+  }
+  if (.n <= 25L || residMcmc || mixture || sampling == "sparse") {
+    return(3L)
+  }
+  if (.n >= 50L && sampling == "rich") {
+    return(1L)
+  }
+  2L
 }
