@@ -154,6 +154,12 @@ NULL
 .foceiLapAugBuild <- function(ui, dir, split, .key) {
   # (rxUiGet.loadPruneSens() directly, not `ui$loadPruneSens`: the closed-form llik() build must not be left in the
   # ui's cache, where the objective's own model would pick it up and drop the densities' constants)
+  # (a censored fit: with the real variance in rx_r_, as the inner model of such a fit has it)
+  .oCens <- nlmixr2global$rxCensNuFix
+  if (isTRUE(split$facts$cens)) {
+    nlmixr2global$rxCensNuFix <- TRUE
+  }
+  on.exit(nlmixr2global$rxCensNuFix <- .oCens, add = TRUE)
   .s <- .foceiWithLlik(rxUiGet.loadPruneSens(list(ui)))
   .st <- rxode2::rxStateOde(.s)
   .eta <- split$dirs
@@ -272,8 +278,8 @@ NULL
     rx_lkap_ = .toRx(.con(.pred, function(.p, .r) .g2n(.pred, .p, .r)))
   )
   if (isTRUE(split$facts$cens)) {
-    # censored observations: the prediction, the variance and their eta derivatives (the censored density's
-    # arguments) are outputs too
+    # censored observations: the prediction, the variance, their eta derivatives and their W-contractions (the
+    # censored density's arguments) are outputs too
     .pf <- get0("rx_pred_f_", envir = .s, inherits = FALSE)
     .rr <- get0("rx_r_", envir = .s, inherits = FALSE)
     if (is.null(.pf) || is.null(.rr)) {
@@ -286,7 +292,9 @@ NULL
       rx_cf_ = .toRx(.pf),
       rx_cr_ = .toRx(.rr),
       setNames(vapply(.eta, function(.p) .toRx(.g1(.pf, .p)), ""), paste0("rx_cf1_", .eta)),
-      setNames(vapply(.eta, function(.p) .toRx(.g1(.rr, .p)), ""), paste0("rx_cr1_", .eta))
+      setNames(vapply(.eta, function(.p) .toRx(.g1(.rr, .p)), ""), paste0("rx_cr1_", .eta)),
+      rx_ckf_ = .toRx(.con(.pf, function(.p, .r) .g2n(.pf, .p, .r))),
+      rx_ckr_ = .toRx(.con(.rr, function(.p, .r) .g2n(.rr, .p, .r)))
     )
   }
   .adj <- .foceiAdjointBody(
