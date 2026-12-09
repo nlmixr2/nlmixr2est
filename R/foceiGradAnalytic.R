@@ -84,8 +84,13 @@
       }
       # adjointGrad whose model declined at build time: the forward model runs, said once
       if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(am$adj) && is.environment(e)) {
-        .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy)
+        .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy, .foceiAdjointFallback(ui))
         rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
+        # adaptive quadrature of an ll() endpoint has no forward analytic gradient: the decline leaves main's
+        # finite differences, not the Laplace-type ll() gradient on an AGQ objective
+        if (.isLL && .nAGQ > 1L) {
+          return(NULL)
+        }
       }
       .cols <- tryCatch(.vaeOuterCols(am), error = function(.) NULL)
       if (is.null(.cols)) {
@@ -1032,7 +1037,8 @@ rxUiGet.foceiOuterNode <- function(x, ...) {
     return(NULL)
   }
   # adjointGrad: the nodes are solved (and swept) on the adjoint model itself, and a second, wider model
-  # in the pool would make every adjoint solve run at the pool's width
+  # in the pool would make every adjoint solve run at the pool's width.  (Work-around: the node model is not
+  # registered while the adjoint route is active; it goes once nlmixr2/rxode2#2186 is merged.)
   if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE)) && !is.null(rxUiGet.foceiOuter(list(.ui))$adj)) {
     return(NULL)
   }

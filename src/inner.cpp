@@ -21510,16 +21510,6 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
   return true;
 }
 
-// NLMIXR2EST_ADJ_STEPS=1: the right-hand-side calls of the adjoint solves just made (two per solver step), per subject
-static void adjStepsNote(const char *tag, int nsub) {
-  if (getenv("NLMIXR2EST_ADJ_STEPS") == NULL || nsub <= 0) return;
-  double tot = 0.0;
-  for (int i = 0; i < nsub; ++i) {
-    rx_solving_options_ind *ind = getSolvingOptionsInd(rx, i);
-    if (ind->dadt_counter != NULL) tot += ind->dadt_counter[0];
-  }
-  REprintf("[adjSteps] %s rhs/subject %.1f\n", tag, tot / nsub);
-}
 // ---- Laplace adjoint gradient (adjointGrad = TRUE on an ll() fit) ----------------------------------------------
 // The adjoint model is the second-order eta model of the log-density (the states and eta sensitivities of the
 // inner Hessian model, so it shares the solve pool with it), with the outputs (L, a_1 .. a_q, A_kl for k <= l):
@@ -21714,7 +21704,6 @@ static int lapSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   OdeSwapAdjScope lay(odeSlotOuter, op, G.adjMethod);
   if (!lay.on()) return 34;
   outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
-  adjStepsNote("lap", nsub);
   int n = 0;
   for (int i = 0; i < nsub; ++i) {
     S[(size_t)i].cmtHold.reset();
@@ -22787,7 +22776,6 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   const bool chkOn = nmAdjCheckSet != NULL && nmAdjCheckStat != NULL && !G.adjChkTan.empty();
   if (chkOn) nmAdjCheckSet(G.adjChkTan.data(), G.adjChkPar.data(), (int)G.adjChkPar.size(), G.adjNbase);
   outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
-  adjStepsNote("adj", nsub);
   if (chkOn) {
     const std::vector<std::pair<int, int> > force = adjChkForceParse();
     std::vector<int> st = adjChkReadStat(nsub, force, 0, nullptr, ok);
@@ -22886,6 +22874,14 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
   for (int k = 0; k < nom; ++k) col(nth + nsg + k, dOiEst.slice(k) * ehat);
 }
 
+// A subject the engine refused (or the check ladder could not verify) in one of the AGQ route's solves has no adjoint pieces, and the
+// quadrature has no per-subject finite difference: the site is the refusal's (33), counted in adjRefusedSubjects.
+static int adjAgqRefused(const std::vector<VaeOuterE> &Es) {
+  int n = 0;
+  for (size_t i = 0; i < Es.size(); ++i) if (!Es[i].ok) n++;
+  if (n > 0) op_focei.adjRefusedSubjects = n;
+  return n > 0 ? 33 : 0;
+}
 // ---- adjointGrad = TRUE with nAGQ > 1: the exact AGQ gradient (see foceiGrad.cpp, AGQ-ADJOINT.md) -----------------------------------
 // 1. the mode's solve (adjAgqH): the q Hessian-row sets, so H and the swept columns m of the inner score;
 // 2. Ht, G = inv(chol(Ht)) per subject; one seeded solve per node (adjAgqNode, seeds (rho_f, rho_R) on the node trajectory):
@@ -22902,6 +22898,7 @@ static int adjAgqRun(const FoceiGradPooledSetup &G, const std::vector<double> &t
   arma::vec lw(nn);
   for (int k = 0; k < nn; ++k) lw[k] = arma::accu(arma::log(qw.row(k)));
   int site = adjSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, Es, adjS, AdjMode{adjAgqH});
+  if (site == 0) site = adjAgqRefused(Es);
   if (site != 0) return site;
   std::vector<arma::mat> Ginv((size_t)nsub), Hti((size_t)nsub);
   for (int i = 0; i < nsub; ++i) {
@@ -22925,6 +22922,7 @@ static int adjAgqRun(const FoceiGradPooledSetup &G, const std::vector<double> &t
     std::vector<VaeOuterE> Ek((size_t)nsub);
     std::vector<AdjSub> Sk;
     site = adjSolve(G, thVals, etaK, Oi, cores, op, nsub, neta, Ek, Sk, AdjMode{adjAgqNode});
+    if (site == 0) site = adjAgqRefused(Ek);
     if (site != 0) return site;
     for (int i = 0; i < nsub; ++i) {
       const AdjSub &S = Sk[(size_t)i];
@@ -22944,6 +22942,7 @@ static int adjAgqRun(const FoceiGradPooledSetup &G, const std::vector<double> &t
   std::vector<VaeOuterE> EsA((size_t)nsub);
   std::vector<AdjSub> adjA;
   site = adjSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, EsA, adjA, AdjMode{adjAgqA, false, nullptr, nullptr, false, &Amat});
+  if (site == 0) site = adjAgqRefused(EsA);
   if (site != 0) return site;
   gOut.assign((size_t)nsub, arma::vec());
   for (int i = 0; i < nsub; ++i) {

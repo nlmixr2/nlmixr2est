@@ -119,6 +119,8 @@
         "censored observations are not covered with nAGQ > 1"
       } else if (.k > 1L && any(as.character(x$ui$predDfFocei$distribution) != "norm")) {
         "an ll() endpoint with nAGQ > 1 is not covered"
+      } else if (.k > 1L) {
+        .foceiAdjointAgqOptions(x$ui)
       }
     },
     ll = function(x) {
@@ -439,12 +441,27 @@
   )
 }
 
+#' What a declined adjoint fit runs on: main's forward analytic gradient, or finite differences
+#'
+#' Adaptive quadrature of an ll() endpoint has no forward analytic gradient on main (the Laplace-type one would be
+#' the wrong objective's), so a decline there falls back to finite differences, as `adjointGrad = FALSE` does.
+#' @param ui model UI
+#' @return character(1)
+#' @noRd
+.foceiAdjointFallback <- function(ui) {
+  if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L && .foceiLapAdjScope(ui)) {
+    "finite differences"
+  } else {
+    "the forward analytic gradient"
+  }
+}
+
 #' Say once that an `adjointGrad = TRUE` fit runs the forward gradient
 #' @param why the reason
 #' @return invisibly the message
 #' @noRd
-.foceiAdjointSay <- function(why) {
-  .m <- sprintf("adjointGrad: %s; using the forward analytic gradient (adjointGrad = FALSE)", why)
+.foceiAdjointSay <- function(why, fallback = "the forward analytic gradient") {
+  .m <- sprintf("adjointGrad: %s; using %s (adjointGrad = FALSE)", why, fallback)
   .minfo(.m)
   invisible(.m)
 }
@@ -462,7 +479,7 @@
   rxode2::rxAssignControlValue(ui, "adjointDataFacts", .foceiAdjointFacts(ui, data))
   .dir <- tryCatch(if (.foceiLapAdjScope(ui)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui), error = function(e) NULL)
   if (is.null(.foceiAdjointSplit(ui, .dir))) {
-    .foceiAdjointSay(.foceiAdjointWhy$split)
+    .foceiAdjointSay(.foceiAdjointWhy$split, .foceiAdjointFallback(ui))
     rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
   }
   invisible(NULL)
