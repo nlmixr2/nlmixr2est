@@ -322,6 +322,8 @@ vpcSim <- function(
   .evid <- .col("evid")
   if (is.null(data[[.cmt]])) {
     data[[.cmt]] <- .cmtSav
+  } else if (is.factor(data[[.cmt]])) {
+    data[[.cmt]] <- as.character(data[[.cmt]])
   }
   .predDf <- ui$predDf
   .ev <- if (is.null(.evid)) rep(0L, nrow(data)) else data[[.evid]]
@@ -350,7 +352,8 @@ vpcSim <- function(
   .d <- rbind(data, .p)
   .id <- .col("id")
   .time <- .col("time")
-  .d[order(.d[[.id]], .d[[.time]], seq_len(nrow(.d))), , drop = FALSE]
+  # keep the data's subject order: the other endpoints' NPDE read it
+  .d[order(match(.d[[.id]], unique(data[[.id]])), .d[[.time]], seq_len(nrow(.d))), , drop = FALSE]
 }
 
 #' Name the data and compartments

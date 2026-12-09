@@ -91,6 +91,29 @@ nmTest({
     expect_equal(nrow(.npdeTteSubject(0, 0, 1, .ep)), 1L)
   })
 
+  test_that("origin = TRUE scores the first record from the subject's start", {
+    .ep <- list(interval = FALSE, origin = TRUE, history = FALSE, maxEvent = 10)
+    .s <- .npdeTteSubject(c(3, 7), c(1, 0), c(5, 6), .ep)
+    expect_equal(.s$row, c(5, 6))
+    expect_equal(.s$tr, c(3, Inf))
+    # the start has no record: rowTau NA means H = 0 there
+    expect_true(is.na(.s$rowTau[1]))
+    expect_equal(.s$rowTau[2], 5)
+    .ep$interval <- TRUE
+    .i <- .npdeTteSubject(4, 1, 9, .ep)
+    expect_equal(.i$tl, -Inf)
+    expect_true(is.na(.i$rowL))
+    .rec <- data.frame(id = c("1", "1"), row = 1:2, prev = c(NA, 1), dv = c(1, 0))
+    .ll <- .npdeTteHistory(.rec, matrix(c(1, 3), 1), matrix(c(0.5, 1), 1), FALSE, origin = TRUE)
+    expect_equal(as.vector(.ll), c(log(0.5) - 1, log(0.5) - 3))
+  })
+
+  test_that("zero-weight studies make no step", {
+    .c <- .npdeTteCdf(c(1, 2.5, 3), rep(0, 3), rep(FALSE, 3), c(0.5, 0, 0.5), 2)
+    expect_equal(.c$up, 0.5)
+    expect_equal(.c$down, 0.5)
+  })
+
   test_that("weighted CDF has the steps around t", {
     .g <- c(1, 2, 3, Inf)
     .w <- rep(0.25, 4)

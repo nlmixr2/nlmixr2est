@@ -566,6 +566,8 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
 .npdeNormal <- function(fit, sim, ipred, table, all) {
   if (all) {
     sim <- sim[!is.na(sim$nlmixrRowNums) & sim$nlmixrRowNums %in% ipred$nlmixrRowNums, , drop = FALSE]
+    # each study's records in the observations' order
+    sim <- sim[order(sim$sim.id, match(sim$nlmixrRowNums, ipred$nlmixrRowNums)), , drop = FALSE]
   }
   if (nrow(ipred) == 0L) {
     .na <- rep(NA_real_, 0L)
@@ -642,7 +644,22 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
       .ipred <- .ipred[.ipred$evid %in% c(0L, 2L), ]
     }
     .ipred <- .ipred[order(.ipred$nlmixrRowNums), ]
-    .ret <- .npdeNormal(fit, .simAll, .ipred, table, .tte)
+    .simNorm <- .simAll
+    .allNorm <- .tte
+    if (.tte && nrow(.ipred) > 0L && any(vapply(.npdeTteEndpoints(fit$ui), function(.e) .e$dropout, logical(1)))) {
+      # a simulated dropout ends the study's records, the other endpoints'
+      # included: their NPDE take the usual simulation without it
+      .simNorm <- vpcSim(
+        fit,
+        n = table$nsim,
+        seed = table$seed,
+        addDosing = FALSE,
+        subsetNonmem = subsetNonmem,
+        normRelated = TRUE
+      )
+      .allNorm <- FALSE
+    }
+    .ret <- .npdeNormal(fit, .simNorm, .ipred, table, .allNorm)
     # back onto the table's rows, in their order; a row with no observation
     # (a dose under addDosing) gets NA.  merge() re-sorted by row number and
     # multiplied the rows sharing one, so dosing tables came out misaligned.

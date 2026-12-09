@@ -90,15 +90,20 @@
 #'   record `rowTau` at time `tau` the score is conditioned on
 #' @noRd
 .npdeTteSubject <- function(time, dv, row, ep) {
+  # index 1 opens the window: the first record, or (origin = TRUE) the
+  # subject's start, where the cumulative hazard is 0 (row NA)
+  if (ep$origin) {
+    time <- c(-Inf, time)
+    dv <- c(0, dv)
+    row <- c(NA_real_, row)
+  }
   .n <- length(time)
-  .first <- if (ep$origin) 1L else 2L
-  if (.n < .first) {
+  if (.n < 2L) {
     return(NULL)
   }
-  .ev <- dv == 1
-  .ev[seq_len(.first - 1L)] <- FALSE
+  .ev <- dv == 1 & seq_len(.n) > 1L
   .j <- which(.ev)
-  .prev <- pmax(.j - 1L, 1L)
+  .prev <- .j - 1L
   # the conditioning record: the previous event (or the window start)
   .tauIdx <- c(1L, .j)
   .ret <- data.frame(
@@ -110,7 +115,7 @@
     rowTau = row[.tauIdx[seq_along(.j)]],
     tau = time[.tauIdx[seq_along(.j)]]
   )
-  if (!.ev[.n] && .n >= .first) {
+  if (!.ev[.n]) {
     .t <- .tauIdx[length(.j) + 1L]
     .ret <- rbind(
       .ret,
@@ -200,24 +205,31 @@
 #' @param rec the endpoint's records (`.npdeTteObs()`)
 #' @param h,hz cumulative hazard and hazard at the records (`nsim` x records)
 #' @param interval interval-censored endpoint
+#' @param origin observed from the subject's start (`tte(origin = TRUE)`):
+#'   the first record has a likelihood of its own
 #' @return `nsim` x records matrix of the cumulative log-likelihood
 #' @noRd
-.npdeTteHistory <- function(rec, h, hz, interval) {
+.npdeTteHistory <- function(rec, h, hz, interval, origin = FALSE) {
   .p <- match(rec$prev, rec$row)
-  .dh <- h - h[, ifelse(is.na(.p), seq_along(.p), .p), drop = FALSE]
+  .base <- h[, ifelse(is.na(.p), seq_along(.p), .p), drop = FALSE]
+  if (origin) {
+    # observed from the subject's start, where the cumulative hazard is 0
+    .base[, is.na(.p)] <- 0
+  }
+  .dh <- h - .base
   .dv <- matrix(rec$dv == 1, nrow(h), ncol(h), byrow = TRUE)
   .c <- if (interval) {
     ifelse(.dv, log1p(-exp(-.dh)), -.dh)
   } else {
     ifelse(.dv, log(hz), 0) - .dh
   }
-  .c[, is.na(.p)] <- 0
+  if (!origin) {
+    .c[, is.na(.p)] <- 0
+  }
   # cumulative within each subject (records are in subject and time order)
-  .g <- match(rec$id, unique(rec$id))
   for (.i in which(!is.na(.p))) {
     .c[, .i] <- .c[, .i] + .c[, .p[.i]]
   }
-  attr(.c, "group") <- .g
   .c
 }
 
@@ -271,7 +283,8 @@
 .npdeTteCdf <- function(g, gs, useS, w, t) {
   .v <- ifelse(useS, gs, g <= t)
   .f <- sum(w[w > 0] * .v[w > 0])
-  .e <- !useS
+  # zero-weight studies do not make a step
+  .e <- !useS & w > 0
   .above <- .e & g > t
   .below <- .e & g <= t
   # a study past the subject's window has no visible next step: one study's
@@ -320,11 +333,11 @@
   .rec <- o$rec
   .h <- .npdeTteAt(hs, paste0("rx_tteH_", ep$var), .rec$row, nsim)
   .hz <- .npdeTteAt(hs, paste0("rx_tteHz_", ep$var), .rec$row, nsim)
-  .ll <- .npdeTteHistory(.rec, .h, .hz, ep$interval)
+  .ll <- .npdeTteHistory(.rec, .h, .hz, ep$interval, ep$origin)
   .col <- function(r) match(r, .rec$row)
   .hd <- NULL
   if (method == 2L && !is.null(self)) {
-    .hd <- .h - .h[, match(.rec$id, .rec$id), drop = FALSE]
+    .hd <- if (ep$origin) .h else .h - .h[, match(.rec$id, .rec$id), drop = FALSE]
   }
   .ret <- lapply(seq_len(nrow(.obs)), function(.i) {
     .o <- .obs[.i, ]
@@ -333,8 +346,9 @@
       .e <- matrix(Inf, nsim, 0L)
     }
     .nx <- .npdeTteNext(.e, .o$tau)
+    # a missing rowTau is the subject's start under origin = TRUE (H = 0)
     .ct <- .col(.o$rowTau)
-    .l <- .ll[, .ct]
+    .l <- if (is.na(.ct)) numeric(nsim) else .ll[, .ct]
     if (!is.null(cross)) {
       .l <- .l + cross[, .o$id]
     }
@@ -352,15 +366,16 @@
     # smooth: each study's own conditional CDF; empirical studies that already
     # ran out of events (maxEventNumber) have no next event of their own
     .useS <- if (method == 2L) rep(TRUE, nsim) else .nx$n >= ep$maxEvent
-    .hTau <- .h[, .ct]
-    .gs <- function(r) {
+    .hTau <- if (is.na(.ct)) numeric(nsim) else .h[, .ct]
+    # a missing bound is the window start (lower) or Inf (upper)
+    .gs <- function(r, lower) {
       if (is.na(r)) {
-        return(rep(1, nsim))
+        return(rep(if (lower) 0 else 1, nsim))
       }
       1 - exp(-(.h[, .col(r)] - .hTau))
     }
-    .lo <- .npdeTteCdf(.nx$g, .gs(.o$rowL), .useS, .w, .o$tl)
-    .hi <- .npdeTteCdf(.nx$g, .gs(.o$rowR), .useS, .w, .o$tr)
+    .lo <- .npdeTteCdf(.nx$g, .gs(.o$rowL, TRUE), .useS, .w, .o$tl)
+    .hi <- .npdeTteCdf(.nx$g, .gs(.o$rowR, FALSE), .useS, .w, .o$tr)
     data.frame(
       fl = .lo$f,
       fu = .hi$f,
@@ -388,10 +403,11 @@
   .rec <- o$rec
   .h <- .npdeTteAt(hs, paste0("rx_tteH_", ep$var), .rec$row, nsim)
   .hz <- .npdeTteAt(hs, paste0("rx_tteHz_", ep$var), .rec$row, nsim)
-  .ll <- .npdeTteHistory(.rec, .h, .hz, ep$interval)
+  .ll <- .npdeTteHistory(.rec, .h, .hz, ep$interval, ep$origin)
   .last <- which(!duplicated(.rec$id, fromLast = TRUE))
   .first <- match(.rec$id[.last], .rec$id)
-  .w <- .ll[, .last, drop = FALSE] + .h[, .last, drop = FALSE] - .h[, .first, drop = FALSE]
+  .h0 <- if (ep$origin) 0 else .h[, .first, drop = FALSE]
+  .w <- .ll[, .last, drop = FALSE] + .h[, .last, drop = FALSE] - .h0
   .w[is.na(.w)] <- -Inf
   colnames(.w) <- .rec$id[.last]
   .w

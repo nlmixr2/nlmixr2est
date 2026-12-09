@@ -90,6 +90,46 @@ nmTest({
     .expectStdNormal(.f$NPDE[!.tte], "pkJoint PK")
   })
 
+  test_that("origin = TRUE, a factor cmt and unsorted subjects are handled", {
+    .s <- .npdeTteData("pkJoint", 7007L)
+    .d <- .s$data
+    .obs <- .d[.d$evid == 0, ]
+    .f <- .npdeTteFit(.s$model, .d)
+    # a factor cmt is the same data
+    .dF <- .d
+    .dF$cmt <- factor(.dF$cmt)
+    expect_equal(.npdeTteFit(.s$model, .dF)$NPDE, .f$NPDE)
+    # subjects out of order keep each PK record's NPDE
+    .dU <- do.call(rbind, lapply(rev(unique(.d$id)), function(.i) .d[.d$id == .i, ]))
+    .fU <- .npdeTteFit(.s$model, .dU)
+    .oU <- .dU[.dU$evid == 0, ]
+    expect_equal(
+      .fU$NPDE[.oU$cmt != "ev"][order(.oU$id[.oU$cmt != "ev"], .oU$time[.oU$cmt != "ev"])],
+      .f$NPDE[.obs$cmt != "ev"]
+    )
+    # origin = TRUE: no start record, the window opens at the dose
+    .mo <- .s$model |> model(ev ~ tte(haz, origin = TRUE))
+    .dO <- .d[!(.d$cmt == "ev" & .d$time == 0 & .d$evid == 0), ]
+    .fO <- .npdeTteFit(.mo, .dO)
+    .oO <- .dO[.dO$evid == 0, ]
+    .expectStdNormal(.fO$NPDE[.oO$cmt == "ev" & !is.na(.fO$NPDE)], "origin")
+  })
+
+  test_that("a dropout endpoint beside a PK endpoint keeps the PK NPDE", {
+    .s <- .npdeTteData("pkJoint", 7008L)
+    .md <- .s$model |> model(drop ~ tte(exp(log(0.001)), maxEventNumber = 1, dropout = TRUE), append = TRUE)
+    .d <- .s$data
+    .st <- .d[.d$cmt == "ev", ]
+    .st$cmt <- "drop"
+    .st$dv <- 0
+    .d <- rbind(.d, .st)
+    .d <- .d[order(.d$id, .d$time, .d$evid != 1), ]
+    .f <- .npdeTteFit(.md, .d)
+    .obs <- .d[.d$evid == 0, ]
+    .expectStdNormal(.f$NPDE[!(.obs$cmt %in% c("ev", "drop"))], "PK beside dropout")
+    expect_gt(sum(!is.na(.f$NPDE[.obs$cmt == "ev"])), 100)
+  })
+
   test_that("an endpoint censored by another's dropout is calibrated", {
     .s <- .npdeTteData("dropout", 7005L)
     .f <- .npdeTteFit(.s$model, .s$data, "smooth")
