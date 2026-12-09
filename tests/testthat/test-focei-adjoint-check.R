@@ -162,4 +162,18 @@ nmTest({
     expect_identical(.foceiGradDirect(.a), .foceiGradDirect(.b))
     expect_identical(.foceiGradDirect(.a), .foceiGradDirect(.c4))
   })
+
+  test_that("more than a quarter of the subjects refused: the fit starts again once, silently, whatever nlmixr2.retryFocei says", {
+    .skipAdj()
+    on.exit(Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID"), add = TRUE)
+    for (.retry in c(TRUE, FALSE)) {
+      withr::local_options(nlmixr2.retryFocei = .retry)
+      Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "0,1,2")
+      .err <- utils::capture.output(.r <- .fitMsg(.ctl(TRUE, iter = 2L)), type = "message")
+      Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
+      expect_false(any(grepl("Error in", .err, fixed = TRUE)), info = .retry)
+      expect_equal(sum(grepl("the fit starts again", .r$msg)), 1L, info = .retry)
+      expect_equal(.r$fit$env$nAdjSeeded, 0L, info = .retry)
+    }
+  })
 })
