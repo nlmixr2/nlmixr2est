@@ -957,6 +957,7 @@ struct focei_options {
   double fdRichardsonV = 2.0;// Richardson step-shrink ratio
   int curAnalytic = 0;      // this gradient came from the analytic ("fast") path
   int nAnalyticGrad = 0;    // # outer gradients from the analytic path
+  int nGradObjReused = 0;   // # of those that reused the objective evaluated at the same theta
   // # of those that came from the ALL-C++ direct path.  Separate from nAnalyticGrad
   // because until the R gradient route is deleted (8F.6) both are "analytic", and a
   // silent fallback to R would otherwise be indistinguishable from success.
@@ -8512,12 +8513,14 @@ struct FoceiHessObj : FdHessObj {
 // objective there, as a derivative leg, unless the last evaluation already was at theta.
 // A finite-difference leg evaluates at a perturbed theta and leaves its own, and what
 // reads them as the base point's (mixGrad, foceiS) would otherwise mix the two points.
-static void foceiLik0At(double *theta) {
+// Returns true when it had to evaluate.
+static bool foceiLik0At(double *theta) {
   if (_foceiLik0Theta.size() == (size_t)op_focei.npars &&
-      std::equal(theta, theta + op_focei.npars, _foceiLik0Theta.begin())) return;
+      std::equal(theta, theta + op_focei.npars, _foceiLik0Theta.begin())) return false;
   ScopedRestore<int> calcGrad(op_focei.calcGrad);
   op_focei.calcGrad = 1;
   foceiOfv0(theta);
+  return true;
 }
 
 static inline bool foceiIsMixPar(int cpar) {
@@ -8855,8 +8858,12 @@ static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
   op_focei.calcGrad = 1;
   // The setup identifies FOCE even when its runtime interaction flag is true.
-  if (_gradPooled.ok && _gradPooled.interaction != 0 && !op_focei.fo) foceiLik0At(theta);
-  else foceiOfv0(theta);
+  // An ll() endpoint (without quadrature) reports interaction = 0 like FOCE but has no
+  // frozen-R0 path, so it reuses the objective's evaluation at this theta too.
+  if (_gradPooled.ok && !op_focei.fo &&
+      (_gradPooled.interaction != 0 || (_gradPooled.isLL && _gradPooled.nAGQ <= 1))) {
+    if (!foceiLik0At(theta)) op_focei.nGradObjReused++;
+  } else foceiOfv0(theta);
   // #1051: an external likelihood contribution that changes the objective is
   // invisible to the kernel below -- the objective is right, the theta direction
   // is not, so the fit converges to a non-stationary point and reports success.
@@ -12632,6 +12639,7 @@ Environment foceiOuter(Environment e){
   op_focei.finalBestGap = NA_REAL;
   op_focei.curAnalytic=0;
   op_focei.nAnalyticGrad=0;
+  op_focei.nGradObjReused=0;
   op_focei.nAnalyticGradDirect=0;
   mcetaCounterReset();
   op_focei.nMcetaZero.store(0, std::memory_order_relaxed);
@@ -15785,6 +15793,7 @@ void foceiFinalizeTables(Environment e){
         // Counts, for tests that must show WHICH route produced the gradient rather
         // than only that the numbers were right (a silent fallback looks identical).
         e["nAnalyticGrad"] = IntegerVector::create(op_focei.nAnalyticGrad);
+        e["nGradObjReused"] = IntegerVector::create(op_focei.nGradObjReused);
         e["nAnalyticGradDirect"] = IntegerVector::create(op_focei.nAnalyticGradDirect);
         // Per-subject finite-difference substitutions applied over the fit.  Nonzero
         // means the analytic gradient SURVIVED a failed subject; the alternative -- the

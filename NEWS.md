@@ -8,6 +8,14 @@
   for the two or three directions a model usually has.  With an rxode2lincmt
   that sets the stride, the carry also takes more than 16 directions (up to
   its `.linCmtEtaDirMax()`); an older one keeps stride 16 and the 16 cap.
+- The analytic outer gradient of an `ll()` / Laplace fit (`foceiControl(fast = TRUE)`,
+  `est = "laplace"`, or `"focei"` with an `ll()` endpoint) no longer re-runs the whole
+  inner problem at a theta the objective has just been evaluated at.  It reuses that
+  evaluation, as the FOCEi gradient already did, and still re-evaluates at any other
+  theta.  A gradient call on theophylline with two etas drops from about 70 ms to
+  11 ms; the fit's `nGradObjReused` counts the reuses.  The gradient is taken at the
+  objective's own etas rather than at etas re-converged from them, so a fit differs
+  from before at the inner solver's tolerance.  Quadrature (`nAGQ > 1`) is unchanged.
 ## Bug fixes
 
 - A `linCmt()` parameter with an eta and a covariate that is constant within
