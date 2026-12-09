@@ -84,7 +84,10 @@
       }
       # adjointGrad whose model declined at build time: the forward model runs, said once
       if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(am$adj) && is.environment(e)) {
-        .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy, .foceiAdjointFallback(ui))
+        .foceiAdjointSay(
+          if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy,
+          .foceiAdjointFallback(ui)
+        )
         rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
         # adaptive quadrature of an ll() endpoint has no forward analytic gradient: the decline leaves main's
         # finite differences, not the Laplace-type ll() gradient on an AGQ objective
