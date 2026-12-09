@@ -1,8 +1,9 @@
 nmTest({
   # foceiControl(adjointGrad = TRUE) on an exact-Laplace fit (est = "laplace", an ll() endpoint): the gradient of
-  # the Laplace objective from rxode2's discrete adjoint.  The log-density is the model output; one solve of the
-  # second-order eta model and one backward sweep give the inner Hessian, the log-determinant derivative and the
-  # gradient of the structural parameters that have no random effect.
+  # the Laplace objective from rxode2's discrete adjoint.  The log-density is the model output; the adjoint model
+  # is the FOCEI one plus one contracted second-order state per state (x, dx/deta, sigma = sum W d2x/deta2, the
+  # weights W from the inner Hessian the objective evaluation computed); one solve and one backward sweep give
+  # the log-determinant derivative and the gradient of the structural parameters that have no random effect.
   .skipAdj <- function() {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
@@ -117,6 +118,77 @@ nmTest({
     expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
   })
 
+  test_that("the adjoint model carries one contracted second-order state per state", {
+    .skipAdj()
+    rm(list = ls(.foceiAnalyticAugCache, all.names = TRUE), envir = .foceiAnalyticAugCache)
+    .f <- .fit(.gaussMod, nlmixr2data::theo_sd, TRUE)
+    .key <- grep("^lap\\|", ls(.foceiAnalyticAugCache, all.names = TRUE), value = TRUE)
+    expect_length(.key, 1L)
+    .mv <- rxode2::rxModelVars(get(.key, envir = .foceiAnalyticAugCache)$augMod)
+    # 2 states, 2 etas: x, dx/deta, sigma = 2 * (2 + 2) states (the full second-order block has 14)
+    expect_length(.mv$state, 8L)
+    expect_equal(sum(grepl("^rx_sg_", .mv$state)), 2L)
+    # the weights are the model's last parameters
+    expect_identical(utils::tail(.mv$params, 3L), .foceiLapWNames(2L))
+    expect_identical(.foceiLapWNames(2L), c("rx_lw_1_1_", "rx_lw_1_2_", "rx_lw_2_2_"))
+  })
+
+  test_that("the gradient reads the objective's inner Hessian; without one it computes it first, counted", {
+    .skipAdj()
+    .d <- nlmixr2data::theo_sd
+    .f1 <- .fit(.gaussMod, .d, TRUE, iter = 5L)
+    expect_gt(.f1$env$nAdjSeeded, 0L)
+    expect_equal(as.integer(.f1$env$nLapHRecalc), 0L)
+    # the test hook: never the stored Hessian
+    Sys.setenv(NLMIXR2EST_LAP_H_RECALC = "1")
+    on.exit(Sys.unsetenv("NLMIXR2EST_LAP_H_RECALC"), add = TRUE)
+    .f2 <- .fit(.gaussMod, .d, TRUE, iter = 5L)
+    expect_gt(.f2$env$nLapHRecalc, 0L)
+    expect_equal(.f2$objf, .f1$objf, tolerance = 1e-8)
+    expect_equal(.f2$theta, .f1$theta, tolerance = 1e-8)
+  })
+
+  test_that("two endpoints and a covariate coefficient", {
+    .skipAdj()
+    .two <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        wtcl <- 0.1
+        tb <- 0.5
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+        add2.sd <- 0.5
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + wtcl * log(WT / 70))
+        v <- exp(tv + eta.v)
+        b <- exp(tb)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        ag <- depot * b / 10
+        cp ~ add(add.sd)
+        ag ~ add(add2.sd) | agt
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    names(.d) <- tolower(names(.d))
+    .d$dvid <- "cp"
+    .o <- .d[.d$evid == 0 & .d$time > 0, ]
+    .o$dvid <- "agt"
+    set.seed(2)
+    .o$dv <- 5 + rnorm(nrow(.o))
+    .d <- rbind(.d, .o)
+    .d <- .d[order(.d$id, .d$time, -.d$evid), ]
+    .g <- .grads(.two, .d)
+    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
+    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+  })
+
   test_that("a fit that does not set the option keeps the forward route", {
     .skipAdj()
     .f <- .fit(.gaussMod, nlmixr2data::theo_sd, FALSE)
@@ -218,6 +290,40 @@ nmTest({
     # without that observation the adjoint gradient is the forward one
     .d2 <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
     .g <- .grads(.prop, .d2)
+    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
+    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+  })
+
+  test_that("the same data under an ll()-written proportional sd is declined too (no magnitude involved)", {
+    .skipAdj()
+    .llProp <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        prop.sd <- 0.2
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        llsd <- prop.sd * cp
+        ll(err) ~ -0.5 * log(2 * pi) - log(llsd) - 0.5 * ((DV - cp) / llsd)^2
+      })
+    }
+    .d <- nlmixr2data::theo_sd # observations at time 0: log(0) and a division by zero in the log-density
+    .r <- .fitMsg(.llProp, .d, .ctl(TRUE))
+    .m <- grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE)
+    expect_length(.m, 1L)
+    expect_match(.m, "zero prediction", fixed = TRUE)
+    expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
+    .d2 <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
+    .g <- .grads(.llProp, .d2)
     expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
     expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
   })
