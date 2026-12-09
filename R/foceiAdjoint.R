@@ -173,8 +173,6 @@
         "censored observations are not covered with nAGQ > 1"
       } else if (.k > 1L && any(as.character(x$ui$predDfFocei$distribution) != "norm")) {
         "an ll() endpoint with nAGQ > 1 is not covered"
-      } else if (.k > 1L) {
-        .foceiAdjointAgqOptions(x$ui)
       }
     },
     ll = function(x) {

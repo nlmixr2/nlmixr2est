@@ -22968,7 +22968,6 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   // rxode2's check of the reversal: with the tangent map a subject that needs it is verified (else it comes back refused)
   const bool chkOn = adjChkArm(G);
   outerSolveFill(slot, fns, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
-  adjStepsNote("adj", nsub);
   if (chkOn) adjChkRun(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok);
   int n = 0;
   for (int i = 0; i < nsub; ++i) {

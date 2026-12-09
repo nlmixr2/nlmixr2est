@@ -11,27 +11,6 @@
 #' @noRd
 NULL
 
-#' Why the adjoint declines an adaptive-quadrature option it does not differentiate, or `NULL`
-#'
-#' The nodes are placed at the mode by the exact Cholesky factor of the inner Hessian and are not clamped, so a
-#' fixed grid (`agqCenter`), a clamp (`agqLow` / `agqHi`) and `cholSEOpt` stay on the forward route.  Shared by the
-#' Gaussian-form and the ll() decline tables.
-#' @param ui model UI
-#' @return character(1) or `NULL`
-#' @noRd
-.foceiAdjointAgqOptions <- function(ui) {
-  if (!identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
-    "adaptive quadrature with agqCenter other than \"mode\" is not covered"
-  } else if (
-    is.finite(as.numeric(rxode2::rxGetControl(ui, "agqLow", -Inf))) ||
-      is.finite(as.numeric(rxode2::rxGetControl(ui, "agqHi", Inf)))
-  ) {
-    "adaptive quadrature with a finite agqLow / agqHi is not covered"
-  } else if (isTRUE(as.logical(rxode2::rxGetControl(ui, "cholSEOpt", FALSE)))) {
-    "adaptive quadrature with cholSEOpt is not covered"
-  }
-}
-
 #' Reasons the Laplace adjoint gradient keeps the forward gradient, beyond the FOCEI adjoint's own table
 #'
 #' One named list of `function(x)` checks, each returning the reason or `NULL`.  `control` runs on the UI
