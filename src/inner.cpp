@@ -8962,6 +8962,39 @@ static void lapHArm() {
   if (_gradPooled.ok && _gradPooled.lapOn && r != NULL)
     _lapH.size((int)getRxNsub(r), _gradPooled.neta, (int)op_focei.ntheta);
 }
+// The sweep Hessian's companion model (hsTrans), when rxode2 has the engine entry points
+static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
+  if (!st.containsElementNamed("hsTrans") || nmAdjJac2Set == NULL || nmAdjJacSet == NULL || nmAdjPairSet == NULL ||
+      nmAdjSeedKSet == NULL || nmAdjLayoutSwap == NULL) return;
+  G.hsFn = companionDydt(as<CharacterVector>(st["hsTrans"]));
+  G.hsN = as<int>(st["hsN"]); G.hsNz = as<int>(st["hsNz"]); G.hsNeq = as<int>(st["hsNeq"]);
+  G.hsRow = _ivFrom(st["hsRow"]); G.hsCol = _ivFrom(st["hsCol"]); G.hsVal = _ivFrom(st["hsVal"]);
+  G.hsH2 = _ivFrom(st["hsH2"]); G.hsDim = _ivFrom(st["hsDim"]); G.hsTan = _ivFrom(st["hsTan"]);
+  G.hsDirSrc = _ivFrom(st["hsDirSrc"]);
+  // a dosing modifier reads a direction: main's route, but for a bioavailability (2) or lag time (3) on boluses
+  // (rxode2 forms their terms)
+  if (G.hsDim.size() != 4 || (G.hsDim[3] != 0 && G.hsDim[3] != 2 && G.hsDim[3] != 3)) G.hsFn = nullptr;
+}
+// The adjoint gradient's layout (adjType), when rxode2 has the engine entry points
+static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
+  if (!st.containsElementNamed("adjType") || nmAdjLayout == NULL || nmAdjLayoutSwap == NULL || nmAdjJacSet == NULL ||
+      nmAdjJac2Set == NULL || nmAdjPairSet == NULL || nmAdjSeedKSet == NULL) return;
+  loadAdjFields(st, G);
+  if (G.adjOn && st.containsElementNamed("lapKap") && Rf_length(st["lapKap"]) == 1) {
+    G.lapKap = as<int>(st["lapKap"]);
+    if (st.containsElementNamed("lapCens") && Rf_length(st["lapCens"]) == 1) G.lapCens = as<int>(st["lapCens"]);
+    G.lapOn = G.lapKap >= 0 && G.adjNout == (G.lapCens >= 0 ? 3 * G.neta + 6 : G.neta + 2);
+  }
+  // the plain node model of an AGQ adjoint gradient: a copy of this setup with its own companion and columns
+  if (G.adjOn && G.hasNode && st.containsElementNamed("nodeAdj") && !Rf_isNull(st["nodeAdj"])) {
+    auto N = std::make_shared<FoceiGradPooledSetup>(G);
+    N->nodeG.reset();
+    static_cast<OuterCols &>(*N) = G.colsNode;
+    N->adjOn = false;
+    loadAdjFields(as<List>(st["nodeAdj"]), *N);
+    if (N->adjOn && N->adjNp == G.adjNp) G.nodeG = N;
+  }
+}
 static void loadGradPooledSetupList(List st) {
   _gradPooled.clear();
   if (!st.containsElementNamed("cols")) return;
@@ -8998,35 +9031,8 @@ static void loadGradPooledSetupList(List st) {
     G.hasNode = true;
   }
   if (st.containsElementNamed("hsMinimal")) G.hsMinimal = as<bool>(st["hsMinimal"]);
-  if (st.containsElementNamed("hsTrans") && nmAdjJac2Set != NULL && nmAdjJacSet != NULL && nmAdjPairSet != NULL &&
-      nmAdjSeedKSet != NULL && nmAdjLayoutSwap != NULL) {
-    G.hsFn = companionDydt(as<CharacterVector>(st["hsTrans"]));
-    G.hsN = as<int>(st["hsN"]); G.hsNz = as<int>(st["hsNz"]); G.hsNeq = as<int>(st["hsNeq"]);
-    G.hsRow = _ivFrom(st["hsRow"]); G.hsCol = _ivFrom(st["hsCol"]); G.hsVal = _ivFrom(st["hsVal"]);
-    G.hsH2 = _ivFrom(st["hsH2"]); G.hsDim = _ivFrom(st["hsDim"]); G.hsTan = _ivFrom(st["hsTan"]);
-    G.hsDirSrc = _ivFrom(st["hsDirSrc"]);
-    // a dosing modifier reads a direction: main's route, but for a bioavailability (2) or lag time (3) on boluses
-    // (rxode2 forms their terms)
-    if (G.hsDim.size() != 4 || (G.hsDim[3] != 0 && G.hsDim[3] != 2 && G.hsDim[3] != 3)) G.hsFn = nullptr;
-  }
-  if (st.containsElementNamed("adjType") && nmAdjLayout != NULL && nmAdjLayoutSwap != NULL && nmAdjJacSet != NULL &&
-      nmAdjJac2Set != NULL && nmAdjPairSet != NULL && nmAdjSeedKSet != NULL) {
-    loadAdjFields(st, G);
-    if (G.adjOn && st.containsElementNamed("lapKap") && Rf_length(st["lapKap"]) == 1) {
-      G.lapKap = as<int>(st["lapKap"]);
-      if (st.containsElementNamed("lapCens") && Rf_length(st["lapCens"]) == 1) G.lapCens = as<int>(st["lapCens"]);
-      G.lapOn = G.lapKap >= 0 && G.adjNout == (G.lapCens >= 0 ? 3 * G.neta + 6 : G.neta + 2);
-    }
-    // the plain node model of an AGQ adjoint gradient: a copy of this setup with its own companion and columns
-    if (G.adjOn && G.hasNode && st.containsElementNamed("nodeAdj") && !Rf_isNull(st["nodeAdj"])) {
-      auto N = std::make_shared<FoceiGradPooledSetup>(G);
-      N->nodeG.reset();
-      static_cast<OuterCols &>(*N) = G.colsNode;
-      N->adjOn = false;
-      loadAdjFields(as<List>(st["nodeAdj"]), *N);
-      if (N->adjOn && N->adjNp == G.adjNp) G.nodeG = N;
-    }
-  }
+  loadGradPooledSetupSweep(st, G);
+  loadGradPooledSetupAdj(st, G);
   // The (f,R) kernels contract a variance model; an ll() endpoint has none, because its
   // rx_pred_ IS the per-observation log density.  So hasR is required for every shape
   // EXCEPT ll(), where demanding it is what used to reject those fits outright.
@@ -15219,6 +15225,39 @@ static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
 static inline bool foceiFdFullFastOn() {
   return op_focei.fast && op_foceiFitEnvSet && _gradPooled.ok;
 }
+// R (and S) from the one-sweep exact Hessian when asked; on a decline records why in e$covSweepWhy
+static bool foceiFdFullTrySweep(Environment e, const FdFullCtx &c, const std::vector<double> &x0, bool needS,
+                                FdFullResult &res) {
+  if (!foceiFdFullFastOn() || !foceiCovSweepAsked() || !foceiFdFullGradOk(c)) return false;
+  CovStageScope _st(covStFullR);
+  std::vector<int> row;
+  std::string why;
+  if (foceiFdFullRows(row) && foceiFdFullSweepR(c, row, x0, needS, res.R, res.S, why)) {
+    res.h.assign(c.nth + c.nom, NA_REAL);
+    res.okS = needS;
+    e["covRGrad"] = true;     // R and S from the exact derivatives: the store's grad flag
+    e["covRSweep"] = true;
+    return true;
+  }
+  e["covSweepWhy"] = why.empty() ? std::string("the sweep could not be set up") : why;
+  return false;
+}
+// covGrad = TRUE (opt-in): R from central differences of the exact gradient at relative
+// steps and S from the exact per-subject scores, ahead of the Gill step search they do
+// not need; the stencil on a decline.  e$covRGrad is TRUE when this served.
+static bool foceiFdFullTryGrad(Environment e, const FdFullCtx &c, const std::vector<double> &x0, bool needS,
+                               FdFullResult &res) {
+  if (!op_focei.covGrad || !foceiFdFullFastOn()) return false;
+  CovStageScope _st(covStFullR);
+  arma::mat Rg, Sg;
+  std::vector<double> hg(c.nth + c.nom, NA_REAL);
+  if (!foceiFdFullGradRS(c, x0, hg, needS, Rg, Sg)) return false;
+  res.R = Rg;
+  res.h = hg;
+  if (needS) { res.S = Sg; res.okS = true; }
+  e["covRGrad"] = true;
+  return true;
+}
 // The full stage about the fit: a step search per coordinate (the estimation's settings,
 // or with covKnobs the covariance stage's), R = H/2 by the shared stencil (a coordinate
 // whose search fails takes the step-doubling diagonal and its step), and S from the
@@ -15242,34 +15281,7 @@ static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullR
     f0 = foceiFdObjAt(c, x0.data());
   }
   bool ok = R_FINITE(f0);
-  // covGrad = TRUE (opt-in): R from central differences of the exact gradient at relative
-  // steps and S from the exact per-subject scores, ahead of the Gill step search they do
-  // not need; the stencil below on a decline.  e$covRGrad is TRUE when this served.
-  if (ok && foceiFdFullFastOn() && foceiCovSweepAsked() && foceiFdFullGradOk(c)) {
-    CovStageScope _st(covStFullR);
-    std::vector<int> row;
-    std::string why;
-    if (foceiFdFullRows(row) && foceiFdFullSweepR(c, row, x0, needS, res.R, res.S, why)) {
-      res.h.assign(np, NA_REAL);
-      res.okS = needS;
-      e["covRGrad"] = true;     // R and S from the exact derivatives: the store's grad flag
-      e["covRSweep"] = true;
-      return true;
-    }
-    e["covSweepWhy"] = why.empty() ? std::string("the sweep could not be set up") : why;
-  }
-  if (ok && op_focei.covGrad && foceiFdFullFastOn()) {
-    CovStageScope _st(covStFullR);
-    arma::mat Rg, Sg;
-    std::vector<double> hg(np, NA_REAL);
-    if (foceiFdFullGradRS(c, x0, hg, needS, Rg, Sg)) {
-      res.R = Rg;
-      res.h = hg;
-      if (needS) { res.S = Sg; res.okS = true; }
-      e["covRGrad"] = true;
-      return true;
-    }
-  }
+  if (ok && (foceiFdFullTrySweep(e, c, x0, needS, res) || foceiFdFullTryGrad(e, c, x0, needS, res))) return true;
   // A hint R0 seeds each step search with its diagonal (the objective's Hessian is 2 R0).
   // With covShortcut, the full R it predicts from the measured diagonal D and its own
   // correlations, D^1/2 rho0 D^1/2, is checked along fixed directions after the
@@ -20886,8 +20898,8 @@ struct AdjSub {
   arma::uvec floored;
   std::vector<double> out;   // the swept thetas' quadratures
   FoceiAdj K;
-  // AGQ (adjAgqNode / adjAgqA): the node's rho sum and its quadratures over (eta), the explicit sigma terms, the A set's quadratures
-  double rho = 0.0;
+  // AGQ (adjAgqNode / adjAgqA): the node's rhoSum and its quadratures over (eta), the explicit sigma terms, the A set's quadratures
+  double rhoSum = 0.0;
   arma::vec uEta, sigExpl;
   arma::rowvec qA;
   arma::mat seedLdA;   // adjAgqHA: the seeds of the A set (those of adjAgqA's solve)
@@ -22384,7 +22396,7 @@ static bool lapAdjAgqGrad(const FoceiGradPooledSetup &G, const std::vector<doubl
   // are not (the first gradient of a fit, or a prediction that reached zero since) the whole gradient is done again with them
   if (!Es2.empty()) {
     std::vector<std::vector<char> > flat;
-    lapFlatObs(G, op, nsub, Es2, flat);
+    lapFlatObs(G, op, nsub, Es2, S2, flat);
     bool moved = false;
     for (size_t i = 0; i < flat.size() && !moved; ++i)
       for (size_t o = 0; o < flat[i].size(); ++o)
@@ -23170,7 +23182,7 @@ static void adjSeeds(const arma::mat &sd, int nOut, double *os) {
 // AGQ node: seeds (rho_f, rho_R) on (f, R)
 static int adjCbSeedNode(const FoceiGradPooledSetup &G, const VaeOuterE &E, int nobs, double *outSeed, AdjSub &S) {
   if (E.R.min() <= foceiRFloor) return -1;
-  foceiAdjRho(E.f, S.y, E.R, S.K.rf, S.K.rR, S.rho);
+  foceiAdjRho(E.f, S.y, E.R, S.K.rf, S.K.rR, S.rhoSum);
   arma::mat sd(nobs, G.adjNout, arma::fill::zeros);
   sd.col(0) = S.K.rf; sd.col(1) = S.K.rR;
   S.sigExpl.zeros(G.nsg);
@@ -23255,12 +23267,22 @@ static void adjCbQuadOne(AdjKind kind, const arma::mat &Q, int nAdj, int neta, A
   S.uEta = arma::vec(Q.row(0).cols(nAdj, nAdj + neta - 1).t());
   ok = S.out.size() == (size_t)nAdj && S.uEta.is_finite() ? 1 : 0;
 }
-// The eta-set quadratures of adjCb0's pass 1: the exact Hessian, mu and the swept thetas
-static void adjCbEta(int cSub, const arma::mat &Q, const AdjCtx &X, AdjSub &S, int &ok) {
-  const FoceiGradPooledSetup &G = *X.G;
+// adjPop read: R0bar's swept quadratures, then the predictor rows' (when their sets ran)
+static void adjCbReadPop(int nPrev, const double *grad, int neta, int nAdj, int np, AdjSub &S) {
+  S.out.assign(grad, grad + nAdj);
+  S.dSth.reset();
+  if (nPrev != 1 + neta) return;
+  S.dSth.set_size(neta, nAdj);
+  for (int l = 0; l < neta; ++l) for (int r = 0; r < nAdj; ++r) S.dSth(l, r) = grad[(size_t)(1 + l) * np + r];
+}
+// adjEta read: the exact Hessian H, the mode's sensitivity mu and the swept thetas from the sets' quadratures
+static void adjCbReadEta(int cSub, int nSet, int neta, int nAdj, int np, const double *grad, const AdjCtx &X,
+                         AdjSub &S, int &ok) {
   const AdjMode &M = X.mode;
-  const int neta = G.neta, nAdj = G.adjNp - neta;
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
+  arma::mat Q(nSet, np);   // the sets' quadratures
+  for (int k = 0; k < nSet; ++k)
+    for (int p = 0; p < np; ++p) Q(k, p) = grad[(size_t)k * np + p];
   arma::mat H = *X.Oi + Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
   if (!M.live) H = 0.5 * (H + H.t());
   if (!H.is_finite()) return;
@@ -23276,14 +23298,6 @@ static void adjCbEta(int cSub, const arma::mat &Q, const AdjCtx &X, AdjSub &S, i
   S.out.assign((size_t)nAdj, 0.0);
   for (int r = 0; r < nAdj; ++r) S.out[(size_t)r] = Q(neta, r) - arma::dot(S.K.mu, Q.col(r).head(neta));
   ok = 1;
-}
-// adjPop read: R0bar's swept quadratures, then the predictor rows' (when their sets ran)
-static void adjCbReadPop(int nPrev, const double *grad, int neta, int nAdj, int np, AdjSub &S) {
-  S.out.assign(grad, grad + nAdj);
-  S.dSth.reset();
-  if (nPrev != 1 + neta) return;
-  S.dSth.set_size(neta, nAdj);
-  for (int l = 0; l < neta; ++l) for (int r = 0; r < nAdj; ++r) S.dSth(l, r) = grad[(size_t)(1 + l) * np + r];
 }
 static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase, int np,
                   double *outSeed, const AdjCtx &X) {
@@ -23301,14 +23315,13 @@ static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
     return 0;
   }
   if (nPrev != nSet) return 0;
-  arma::mat Q(nSet, np);   // the sets' quadratures
-  for (int k = 0; k < nSet; ++k)
-    for (int p = 0; p < np; ++p) Q(k, p) = grad[(size_t)k * np + p];
   if (M.kind == adjAgqNode || M.kind == adjAgqA) {
+    arma::mat Q(nSet, np);   // the single set's quadratures
+    for (int p = 0; p < np; ++p) Q(0, p) = grad[p];
     adjCbQuadOne(M.kind, Q, nAdj, neta, S, ok);
     return 0;
   }
-  adjCbEta(cSub, Q, X, S, ok);
+  adjCbReadEta(cSub, nSet, neta, nAdj, np, grad, X, S, ok);
   return 0;
 }
 static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double *, const double *, int nobs,
@@ -23411,6 +23424,28 @@ static arma::vec adjSigmaDs(const AdjSub &S, const VaeOuterE &E, int neta, int c
 // solve when R depends on f), whose move with a parameter adds sum_o rfR a_l dR0/dp: R0's eta sensitivities for a
 // mu-referenced theta, the eta = 0 solve's sets `pop->dSth` for a swept one, Rsig for a sigma.  A column the route
 // cannot give is NaN: the store then marks it unavailable, it is never zero-and-valid.
+// A swept theta's dS/dp column (rank-th adjoint output); frozen FOCE adds the eta = 0 solve's share
+static void adjEtaPSweptCol(const AdjSub &S, const AdjSub *pop, bool frozen, int neta, int rank, arma::mat &D,
+                            int p) {
+  if ((int)S.dSth.n_cols <= rank || (int)S.dSth.n_rows != neta) return;
+  D.col(p) = S.dSth.col(rank);
+  if (!frozen || pop == nullptr) return;
+  if ((int)pop->dSth.n_cols > rank && (int)pop->dSth.n_rows == neta) D.col(p) += pop->dSth.col(rank);
+  else D.col(p).fill(arma::datum::nan);
+}
+// The sigma and omega columns of dS/dp
+static void adjEtaPSigOmCols(const FoceiGradPooledSetup &G, const AdjSub &S, const VaeOuterE &E,
+                             const VaeOuterE &R0, bool foce, bool frozen, const arma::vec &ehat,
+                             const arma::cube &dOiEst, const arma::ivec &sigCol, arma::mat &D) {
+  const int neta = G.neta, nth = G.nth, nsg = G.nsg, nom = G.nom;
+  for (int k = 0; k < nsg; ++k) {
+    const int c = sigCol[k] - 1;
+    if (!foce) D.col(nth + k) = adjSigmaDs(S, E, neta, c);
+    else if (frozen) D.col(nth + k) = S.Ra.t() * R0.Rsig.col(c);
+    else D.col(nth + k) = E.a.t() * (S.K.rfR % E.Rsig.col(c));
+  }
+  for (int k = 0; k < nom; ++k) D.col(nth + nsg + k) = dOiEst.slice(k) * ehat;
+}
 static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const AdjSub *pop, const VaeOuterE &E,
                            const VaeOuterE &R0, bool foce, bool live,
                            const arma::vec &ehat, const arma::mat &Oi, const arma::cube &dOiEst,
@@ -23433,29 +23468,14 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
   int rank = 0;
   for (int p = 0; p < nth; ++p) {
     if (G.adjType[(size_t)p] == 0) D.col(p) = muCol(G.adjSrc[(size_t)p] - 1);
-    else if (G.adjType[(size_t)p] == 1) {
-      if ((int)S.dSth.n_cols > rank && (int)S.dSth.n_rows == neta) {
-        D.col(p) = S.dSth.col(rank);
-        if (frozen && pop != nullptr) {
-          if ((int)pop->dSth.n_cols > rank && (int)pop->dSth.n_rows == neta) D.col(p) += pop->dSth.col(rank);
-          else D.col(p).fill(arma::datum::nan);
-        }
-      }
-      rank++;
-    }
+    else if (G.adjType[(size_t)p] == 1) adjEtaPSweptCol(S, pop, frozen, neta, rank++, D, p);
   }
   for (int p = 0; p < nth; ++p)
     if (G.adjType[(size_t)p] == 2) {
       const int s = G.adjSrc[(size_t)p];
       D.col(p) = S.csVal[(size_t)p] * (s > 0 ? muCol(s - 1) : arma::vec(D.col(-s - 1)));
     }
-  for (int k = 0; k < nsg; ++k) {
-    const int c = sigCol[k] - 1;
-    if (!foce) D.col(nth + k) = adjSigmaDs(S, E, neta, c);
-    else if (frozen) D.col(nth + k) = S.Ra.t() * R0.Rsig.col(c);
-    else D.col(nth + k) = E.a.t() * (S.K.rfR % E.Rsig.col(c));
-  }
-  for (int k = 0; k < nom; ++k) D.col(nth + nsg + k) = dOiEst.slice(k) * ehat;
+  adjEtaPSigOmCols(G, S, E, R0, foce, frozen, ehat, dOiEst, sigCol, D);
   arma::mat Hi;
   if (!arma::inv(Hi, H) || !Hi.is_finite()) return;
   etaP = -(Hi * D);   // (a column whose dS/dp is not finite stays non-finite: unavailable)
@@ -23597,7 +23617,7 @@ static int adjAgqRun(const FoceiGradPooledSetup &G, const std::vector<double> &t
       const AdjSub &S = Sk[(size_t)i];
       arma::vec e = etaK.row(i).t();
       etaN[(size_t)i].row(k) = e.t();
-      phi[(size_t)i][k] = S.rho + 0.5 * arma::dot(e, Oi * e);
+      phi[(size_t)i][k] = S.rhoSum + 0.5 * arma::dot(e, Oi * e);
       gam[(size_t)i].row(k) = (S.uEta + Oi * e).t();
       for (int r = 0; r < nAdj; ++r) sweptN[(size_t)i](k, r) = S.out[(size_t)r];
       for (int c = 0; c < nsg; ++c) sigN[(size_t)i](k, c) = S.sigExpl[c];
@@ -23939,7 +23959,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       arma::vec gi; arma::mat etaPi;
       if (G.adjOn && isAgq) {
         gi = agqG[(size_t)i];
-        adjSubjectEtaP(G, adjS[(size_t)i], Es[(size_t)i], false, ebesUse.row(i).t(), Oi, dOiEst, sigColV, etaPi);
+        adjSubjectEtaP(G, adjS[(size_t)i], nullptr, Es[(size_t)i], Es[(size_t)i], false, false, ebesUse.row(i).t(), Oi, dOiEst, sigColV, etaPi);
       } else if (G.adjOn) {
         adjSubjectGrad(G, adjS[(size_t)i], popS.empty() ? nullptr : &popS[(size_t)i], Es[(size_t)i],
                        needE0 ? &E0s[(size_t)i] : nullptr, isFoce, ebesUse.row(i).t(), Oi, dOiEst, tr28,

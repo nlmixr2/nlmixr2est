@@ -2242,6 +2242,11 @@
   if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
     return(list())
   }
+  # a fit that forms the analytic outer Hessian keeps a direction of its own for each coefficient: the Hessian reads the
+  # coefficient's second-order rows, which the closed-form row does not carry
+  if (isTRUE(.foceiOuterWantsHessian(ui))) {
+    return(list())
+  }
   .ini <- ui$iniDf
   .neta <- sum(!is.na(.ini$neta1) & .ini$neta1 == .ini$neta2)
   .cand <- c(paste0("ETA_", seq_len(.neta), "_"), paste0("THETA_", .ini$ntheta[!is.na(.ini$ntheta)], "_"))

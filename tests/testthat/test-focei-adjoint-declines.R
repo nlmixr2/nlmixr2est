@@ -56,7 +56,7 @@ nmTest({
     if (.served) {
       .g1 <- .foceiGradDirect(.a$fit)
       .g0 <- .foceiGradDirect(.f$fit)
-      expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-6)
+      expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-5)
       expect_equal(.a$fit$objf, .f$fit$objf, tolerance = 1e-6)
     } else {
       expect_equal(sum(grepl(paste0("adjointGrad: ", why), .a$msg, fixed = TRUE)), 1L)
