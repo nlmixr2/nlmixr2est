@@ -18835,6 +18835,11 @@ struct VaeOuterE {
 // Defensive only: used when outerStickyRecalcN2Per was not sized for this id.
 // thread_local so two workers can never share a counter.
 static thread_local int _outerRetryScratch = 0;
+// the subject's sticky outer-retry counter
+static inline int &outerRetryCounter(int id) {
+  return (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
+    op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
+}
 
 // Returns RObject, not List: `return R_NilValue` from a List-returning function
 // builds an EMPTY LIST, not NULL, so every refusal here looked like a successful
@@ -20606,8 +20611,7 @@ static bool outerRescueNonFinite(int slot, rxSolveF *fns, rx_solving_options *op
                                  rx_solving_options_ind *ind, int id, int _rxId,
                                  const std::function<bool()> &fillFromSolve) {
   const OdeRetryOpts _o = foceiOuterRetryOpts();
-  int &_perN2 = (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
-    op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
+  int &_perN2 = outerRetryCounter(id);
   const double _tol0 = getIndTolFactor(ind);
   bool fin = false;
   for (int _j = 0; !fin && _perN2 <= _o.stickyRecalcN && _j < _o.maxOdeRecalc; ++_j) {
@@ -20730,8 +20734,7 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     // makes this safe inside the parallel loop.
     {
       FoceiOuterRetryHooks _ohk;
-      int &_perN = (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
-        op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
+      int &_perN = outerRetryCounter(id);
       foceiOuterStickyStart(_perN);
       odeSwapSolveRetry(op, ind, _perN, [&]{ odeSwapSolveInd(slot, _rxId); },
                         foceiOuterRetryOpts(), _ohk);
@@ -32097,6 +32100,21 @@ extern "C" int nlmixr2FoceiOuterHessian(const double *theta, int n, double relSt
 // The covariance step's R from the sweep: the exact Hessian of the objective in the natural parameters
 // (thetas, Omega elements), 1/2 of it, at the modes the exact gradient polished; S from the same call's
 // per-subject scores.  False (with the reason in `why`) leaves the step to its other routes.
+// which of foceiHessianSensitivitySupport's conditions failed
+static std::string foceiFdFullSweepKernelWhy(const FoceiGradPooledSetup &G) {
+  return std::string("the fit has no sensitivity kernel at this point (") + (op_foceiUseAnalyticGrad ? "" : "gate ") + (G.ok ? "" : "ok ") +
+    (G.isLL ? "ll " : "") + (G.neta > 0 ? "" : "neta0 ") + (G.neta == op_focei.neta ? "" : "netaDiff ") + (G.nLam ? "lam " : "") +
+    (G.gFold.empty() ? "" : "fold ") + (G.hasR ? "" : "noR ") + (G.f2.empty() ? "f2empty " : "") + (G.rvar2.empty() ? "rvar2empty" : "") + ")";
+}
+// R = 1/2 the symmetrized kernel Hessian in the step's (theta, Omega) order
+static bool foceiFdFullSweepRFill(const FdFullCtx &c, const std::vector<int> &row, const arma::mat &h, arma::mat &R) {
+  const int np = c.nth + c.nom;
+  R.set_size(np, np);
+  for (int j = 0; j < np; ++j) for (int k = 0; k < np; ++k)
+    R(j, k) = 0.5 * (h(foceiFdFullKerCol(c, row, j), foceiFdFullKerCol(c, row, k)) +
+                     h(foceiFdFullKerCol(c, row, k), foceiFdFullKerCol(c, row, j)));
+  return R.is_finite();
+}
 static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, const std::vector<double> &x0,
                               bool needS, arma::mat &R, arma::mat &S, std::string &why) {
   const FoceiGradPooledSetup &G = _gradPooled;
@@ -32104,9 +32122,7 @@ static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, c
   ScopedRestore<bool> _gate(op_foceiUseAnalyticGrad);
   op_foceiUseAnalyticGrad = true;   // the fit clears the analytic gate after the outer optimizer
   if (!foceiHessianSensitivitySupport((int)G.gMap.size())) {
-    why = std::string("the fit has no sensitivity kernel at this point (") + (op_foceiUseAnalyticGrad ? "" : "gate ") + (G.ok ? "" : "ok ") +
-      (G.isLL ? "ll " : "") + (G.neta > 0 ? "" : "neta0 ") + (G.neta == op_focei.neta ? "" : "netaDiff ") + (G.nLam ? "lam " : "") +
-      (G.gFold.empty() ? "" : "fold ") + (G.hasR ? "" : "noR ") + (G.f2.empty() ? "f2empty " : "") + (G.rvar2.empty() ? "rvar2empty" : "") + ")";
+    why = foceiFdFullSweepKernelWhy(G);
     return false;
   }
   if (!foceiHessianObjectiveSupport(true)) { why = "the objective is outside the analytic Hessian's scope"; return false; }
@@ -32114,7 +32130,6 @@ static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, c
   arma::vec g0; arma::mat sub, ebes;
   if (!foceiFdFullGradAt(c, row, x0, g0, needS ? &sub : NULL, &ebes, NULL)) { why = "the exact gradient was not available"; return false; }
   if (needS && !(S = 0.25 * (sub.t() * sub)).is_finite()) { why = "the scores were not finite"; return false; }
-  const int np = c.nth + c.nom;
   ScopedRestore<bool> _keepTol(OdeFitTolGuard::covKeep);
   OdeFitTolGuard::covKeep = true;
   FoceiHessianCall d{arma::vec(), 0.0};
@@ -32127,11 +32142,7 @@ static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, c
     why = foceiHessianWhy.empty() ? "the Hessian call was refused" : foceiHessianWhy;
     return false;
   }
-  R.set_size(np, np);
-  for (int j = 0; j < np; ++j) for (int k = 0; k < np; ++k)
-    R(j, k) = 0.5 * (d.hessian(foceiFdFullKerCol(c, row, j), foceiFdFullKerCol(c, row, k)) +
-                     d.hessian(foceiFdFullKerCol(c, row, k), foceiFdFullKerCol(c, row, j)));
-  if (!R.is_finite()) { why = "the Hessian was not finite"; return false; }
+  if (!foceiFdFullSweepRFill(c, row, d.hessian, R)) { why = "the Hessian was not finite"; return false; }
   return true;
 }
 
