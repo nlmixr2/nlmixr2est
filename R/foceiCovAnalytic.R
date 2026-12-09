@@ -87,7 +87,8 @@
 #' structural-theta submatrix (NONMEM-matched theta cov, backwards-compatible
 #' shape) as `covMethod="analytic"` -- the assembly is always full, so the theta
 #' SEs agree.  Both shapes are cached, so `setCov()` swaps between them without
-#' reassembling.
+#' reassembling.  Where the native step repaired its R, the full information is
+#' the one C++ repaired by the same rule (`"|analytic|"` for the `|R|` repair).
 #' @param .ret focei fit environment
 #' @return invisibly `TRUE` when it replaced a repaired ("r+", "|r|") native covariance,
 #'   whose parameter-table SEs then need refreshing from the installed one
@@ -101,12 +102,20 @@
       !exists(".analyticCov", envir = .ret, inherits = FALSE) ||
       !identical(.covFdType(get0("covMethod", envir = .ret, inherits = FALSE)), "r")
   ) {
-    return(invisible())
+    return(invisible(FALSE))
   }
   .covF <- get(".analyticCov", envir = .ret)
+  # where the native step repaired its R ("r+" / "|r|"), the full information as C++
+  # repaired it by the same rule (covFullRepair_()), as for the finite-difference full R
+  .repaired <- !identical(.covBaseName(.ret$covMethod), "r")
+  .rep <- if (.repaired) get0(".analyticRepair", envir = .ret, inherits = FALSE)
+  if (!is.null(.rep)) {
+    .covF <- .rep$cov
+  }
+  .base <- if (identical(.rep$type, "|r|")) "|analytic|" else "analytic"
   .covT <- .covAnalyticScope(.ret, .covF, FALSE)
   .full <- is.null(.covT) || isTRUE(rxode2::rxGetControl(.ret$ui, "covFull", TRUE))
-  .label <- if (.full) .covFullName("analytic") else "analytic"
+  .label <- if (.full) .covFullName(.base) else .base
   # PD guard: an indefinite (near-boundary) inverse installs negative variances ->
   # NaN SEs.  Judge the FULL matrix even when installing the theta block -- a submatrix
   # of the inverse of an indefinite information can look positive definite on its own
@@ -117,15 +126,14 @@
     # R-matrix covariance whose R came from the analytic assembly -- not an FD one
     .ret$covMethod <- paste0(.ret$covMethod, " (analytic)")
     .covRejectWarn(.ret, .label, .g$reason)
-    return(invisible())
+    return(invisible(FALSE))
   }
-  # the native SEs are this matrix's unless R was repaired first
-  .repaired <- !identical(.covBaseName(.ret$covMethod), "r")
   .covInstall(.ret, if (.full) .covF else .covT, .label, stash = FALSE, refresh = "none")
   # both shapes are in hand; cache the one not installed so setCov() can swap to it
-  .covCacheAdd(.ret, "analytic", .covT)
-  .covCacheAdd(.ret, .covFullName("analytic"), .covF)
+  .covCacheAdd(.ret, .base, .covT)
+  .covCacheAdd(.ret, .covFullName(.base), .covF)
   .covCacheDrop(.ret, .ret$covMethod)
+  # the native SEs were the repaired theta R's, not this matrix's: the caller refreshes them
   invisible(.repaired)
 }
 
@@ -1196,7 +1204,7 @@
 #' @noRd
 .foceiCalcRanalytic <- function(e) {
   .foceiAnalyticWhyReset()
-  .rm <- c(".analyticReason", ".analyticReasonShort", ".analyticWarnNoFallback")
+  .rm <- c(".analyticReason", ".analyticReasonShort", ".analyticWarnNoFallback", ".analyticRfull", ".analyticRepair")
   rm(list = .rm[vapply(.rm, exists, logical(1), envir = e, inherits = FALSE)], envir = e)
   .R0 <- .foceiCalcRanalyticAssemble(e)
   if (is.null(.R0)) {
@@ -1594,6 +1602,8 @@
         return(.foceiAnalyticFallback("a theta block of the covariance that would not invert", scope = FALSE))
       }
       assign(".analyticCov", .covNat, envir = e) # stash only after the deciding inversion
+      # the full information, which foceiCalcRAnalytic() repairs by the native step's rule
+      assign(".analyticRfull", Rfull, envir = e)
       # covFull=FALSE installs the non-skipped theta block (structural + residual),
       # matching the covType="fd" shape (skipCov drops only fixed/IOV/mixProb thetas).
       assign(".analyticThetaNames", covParams, envir = e)

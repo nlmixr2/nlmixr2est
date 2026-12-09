@@ -74,6 +74,23 @@ test_that("a positive-definite analytic covariance installs one shape and caches
     expect_identical(.e$covMethod, "analytic (full)")
     expect_equal(.e$cov, .anPd)
   }
+  # where C++ repaired the full information by the native step's rule, that repair is installed
+  .rep <- .anPd * 2
+  .e <- .anEnv(.anBad, "|r|")
+  .e$.analyticRepair <- list(cov = .rep, type = "|r|")
+  expect_true(.foceiInstallAnalyticCov(.e))
+  expect_identical(.e$covMethod, "|analytic| (full)")
+  expect_equal(.e$cov, .rep)
+  expect_equal(.e$covList[["|analytic|"]], .rep[1:2, 1:2])
+  .e <- .anEnv(.anBad, "r+")
+  .e$.analyticRepair <- list(cov = .rep, type = "r+")
+  expect_true(.foceiInstallAnalyticCov(.e))
+  expect_identical(.e$covMethod, "analytic (full)")
+  expect_equal(.e$cov, .rep)
+  .e <- .anEnv(.anPd)
+  .e$.analyticRepair <- list(cov = .rep, type = "|r|")
+  .foceiInstallAnalyticCov(.e)
+  expect_equal(.e$cov, .anPd)
   .e <- .anEnv(.anPd, covFull = FALSE)
   .foceiInstallAnalyticCov(.e)
   expect_identical(.e$covMethod, "analytic")

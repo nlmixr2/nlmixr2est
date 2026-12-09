@@ -243,4 +243,30 @@ test_that("covAccept_() takes every branch of the covariance acceptance rule", {
   .small <- diag(c(1, -1e-6))
   expect_identical(covAccept_(.small, .tol, 1e-3)$type, "+")
   expect_identical(covAccept_(.small, .tol, 1e-9)$type, "|")
+  # E is the "+" correction: A + diag(E) is what U factors
+  .p <- covAccept_(.small, .tol, 1e-3)
+  expect_equal(crossprod(.p$U), .small + diag(.p$E))
+  # a negative cholAccept has no "+" rung (SAEM, imp): as it is or |A|
+  expect_identical(covAccept_(.small, .tol, -1)$type, "|")
+  expect_identical(covAccept_(diag(2), .tol, -1)$type, "")
+  expect_identical(covAccept_(matrix(c(1, 1, 1, 1), 2), .tol, -1)$type, "failed")
+  # the matrix keeps its dimnames, repaired or not
+  .dn <- list(c("a", "b"), c("a", "b"))
+  expect_identical(dimnames(covAccept_(matrix(c(1, 0, 0, -1), 2, dimnames = .dn), .tol, 1e-3)$M), .dn)
+  expect_identical(dimnames(covAccept_(diag(2) |> `dimnames<-`(.dn), .tol, 1e-3)$M), .dn)
+})
+
+test_that("the SAEM, imp and omega repairs are covAccept_()'s rungs", {
+  .tol <- .Machine$double.eps^(1 / 3)
+  .bad <- matrix(c(1, 2, 2, 1), 2)
+  expect_identical(.saemCovRepair(.bad)$mat, covAccept_(.bad, .tol, -1)$M)
+  expect_equal(.impCovRepair(.bad), solve(covAccept_(.bad, .tol, -1)$M))
+  # a numerically singular information has no |A|
+  expect_null(.saemCovRepair(matrix(c(1, 1, 1, 1), 2)))
+  expect_null(.impCovRepair(matrix(c(1, 1, 1, 1), 2)))
+  # the omega correction is the "+" rung's E, and nothing past cholAccept
+  .om <- matrix(c(1, 1, 1, 1 - 1e-8), 2)
+  .a <- covAccept_(.om, .tol, 1e-3)
+  expect_equal(.foceiOmegaNearPd(.om, 1e-3), .om + diag(.a$E))
+  expect_null(.foceiOmegaNearPd(diag(c(1, -1)), 1e-3))
 })
