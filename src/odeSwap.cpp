@@ -744,10 +744,16 @@ void OdeSwapCmtScope::unshift() {
   _saved.clear();
 }
 
+// The subject whose CMT column this thread has rebased, and for which slot.  A solve's output function and the
+// seed callback inside it both ask for the same basis: the inner scope finds the column already there.
+static thread_local const rx_solving_options_ind *_cmtScopeInd = NULL;
+static thread_local int _cmtScopeSlot = -1;
+
 OdeSwapCmtScope::OdeSwapCmtScope(int slot, rx_solving_options *op,
                                  rx_solving_options_ind *ind) {
   int d = odeSwapCmtDelta(slot);
   if (d == 0 || op == NULL || ind == NULL) return;   // no cmtCov -> accessors no-op
+  if (_cmtScopeInd == ind && _cmtScopeSlot == slot) return;   // already in this model's basis (nested scope)
   const OdePoolPlan &p = odeSwapPlan();
   // physical compartments = states that are not sensitivities; identical for every
   // peer (they share one user model), so the pool's own counts define it
@@ -757,11 +763,13 @@ OdeSwapCmtScope::OdeSwapCmtScope(int slot, rx_solving_options *op,
   if (nPhys < 1) return;
   _op = op; _ind = ind; _delta = d; _nPhys = nPhys;
   shift(-_delta);                 // pool basis -> this peer's basis
+  _cmtScopeInd = ind; _cmtScopeSlot = slot;
 }
 
 OdeSwapCmtScope::~OdeSwapCmtScope() {
   if (_delta == 0) return;
   unshift();                      // back to the pool basis for the next reader
+  _cmtScopeInd = NULL; _cmtScopeSlot = -1;
   _delta = 0;
 }
 
