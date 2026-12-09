@@ -410,7 +410,7 @@ nmTest({
     .ui <- rxode2::rxode2(.m)
     .mv <- rxode2::rxModelVars(.ui$foceiModel$predOnly)
     .txt <- .mv$model[["normModel"]]
-    .read <- vapply(.mv$params, function(.p) grepl(paste0("(^|[^A-Za-z0-9_.])", gsub("([][])", "\\\\\\1", .p), "($|[^A-Za-z0-9_.])"), .txt), logical(1))
+    .read <- vapply(.mv$params, function(.p) grepl(.p, .txt, fixed = TRUE), logical(1))
     # whatever the engine declares, a name the text does not use is not read: the layout check goes by the text
     expect_false(any(.read[.mv$params == "ke0"]))
   })
