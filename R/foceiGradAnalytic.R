@@ -958,7 +958,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
   if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
     .plan$why <- paste0(
       "its model did not build (a dosing modifier that reads a direction together with steady-state doses, ",
-      "multiply records or equations that read time; or the model's tangent states are not closed)"
+      "ss = 2 doses, multiply records or equations that read time; or the model's tangent states are not closed)"
     )
     .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL), minimal = FALSE)
   }
