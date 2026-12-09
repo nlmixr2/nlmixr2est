@@ -28,7 +28,11 @@
   } else if (is.null(.f)) {
     "the data could not be read"
   } else if (isTRUE(.f$ss)) {
-    "steady-state doses are not covered"
+    if (isTRUE(.f$evPairs)) {
+      "ss = 2 doses are not covered"
+    } else {
+      "steady-state doses are not covered"
+    }
   } else if (isTRUE(.f$evBad)) {
     if (isTRUE(.f$evPairs)) {
       "compartment-off or EVID = 7 records are not covered"
@@ -241,10 +245,10 @@
 
 #' What the data say the sweep needs to know
 #'
-#' `evBad`: records the sweep does not transpose; `ss`: steady-state doses.  With an rxode2 whose pair
-#' rows cross event records (`evPairs`, nlmixr2/rxode2#2180) `evBad` is compartment-off and EVID 7 records
-#' only: EVID 2, missing-DV, MDV = 1, replace and multiply records are covered.  With an older rxode2
-#' all of them are refused.
+#' `evBad`: records the sweep does not transpose; `ss`: steady-state doses it does not cover.  With an
+#' rxode2 whose pair rows cross event records (`evPairs`, nlmixr2/rxode2#2180) these are compartment-off
+#' and EVID 7 records, and ss = 2 doses; EVID 2, missing-DV, MDV = 1, replace and multiply records and
+#' ss = 1 doses are covered.  With an older rxode2 all of them are refused.
 #' @param ui model UI
 #' @param data the fit's data
 #' @return list(evBad, ss, evPairs), or NULL when the data cannot be read
@@ -274,6 +278,10 @@
     (length(.mdv) == length(.evid) && any(!is.na(.mdv) & .mdv != 0 & .obs))
   .rm <- any(.evid %in% c(5, 6)) || any(.whI %in% c(4, 5))
   .evPairs <- .foceiHessianSweepEvents()
+  if (.evPairs && .ss) {
+    # ss = 2 (superposition) has no transpose in the liblsoda reversal
+    .ss <- any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(9, 19, 20))
+  }
   list(
     evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
     ss = .ss,
