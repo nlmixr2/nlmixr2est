@@ -203,7 +203,7 @@ NULL
     .e
   }
   .wNames <- .foceiLapWNames(.q)
-  .wK <- unlist(lapply(seq_len(.q), seq_len))
+  .wK <- sequence(seq_len(.q))
   .wL <- rep(seq_len(.q), seq_len(.q))
   .sg <- function(.x) paste0("rx_sg_", .x)
   .con <- function(.ex, .f2) {

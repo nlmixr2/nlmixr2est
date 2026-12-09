@@ -414,6 +414,39 @@ nmTest({
     .expectAdjIsFwd(list(adj = .g2, fwd = .gf))
   })
 
+  # theo_sd as shipped has NON-zero observations at time 0 (three subjects).  Their density is not finite there, the
+  # objective gives such a subject the constant penalty -badSolveObjfAdj, and the gradient of a constant is zero:
+  # the adjoint gradient is the finite difference of the objective (the forward analytic gradient adds those
+  # subjects' terms and is off)
+  test_that("a subject the objective penalizes (non-zero observation at a zero prediction) has a zero gradient", {
+    .skipAdj()
+    .st <- new.env()
+    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      .st$g <- as.numeric(gr(par))
+      .st$fd <- vapply(
+        seq_along(par),
+        function(.i) {
+          .D <- vapply(
+            c(2e-3, 1e-3),
+            function(.h) {
+              .e <- numeric(length(par))
+              .e[.i] <- .h * max(abs(par[.i]), 0.1)
+              (fn(par + .e) - fn(par - .e)) / (2 * .e[.i])
+            },
+            numeric(1)
+          )
+          (4 * .D[2] - .D[1]) / 3
+        },
+        numeric(1)
+      )
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    .r <- .fitMsg(.prop, nlmixr2data::theo_sd, .ctl(TRUE, outerOpt = .hook))
+    expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 0L)
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    expect_equal(.st$g, .st$fd, tolerance = 1e-3)
+  })
+
   # Written as ll(), the generated second derivative of the density leaves a protected 0 / 0 in the objective's own
   # inner Hessian (1 / prop.sd^2 at that observation): the objective as computed is not the density's, and the
   # route says so (the check involves no magnitude)
@@ -457,14 +490,22 @@ nmTest({
     expect_match(.foceiLapAdjTable$control$steady(.x), "steady-state", fixed = TRUE)
     .x$facts$ss <- FALSE
     .x$facts$anySs2 <- TRUE
-    expect_match(.foceiLapAdjTable$control$ss2(.x), "SS = 2", fixed = TRUE)
+    if (.foceiAdjointDoseCaps()[["ss2"]]) {
+      # an rxode2 that reports the SS = 2 fix serves it
+      expect_null(.foceiLapAdjTable$control$ss2(.x))
+    } else {
+      expect_match(.foceiLapAdjTable$control$ss2(.x), "SS = 2", fixed = TRUE)
+    }
     .x$facts$anySs2 <- FALSE
     .x$facts$cens <- TRUE
     expect_match(.foceiLapAdjTable$control$censoring(.x), "censored", fixed = TRUE)
     .x$facts$evBad <- TRUE
     expect_match(.foceiLapAdjTable$control$events(.x), "replace, multiply", fixed = TRUE)
     expect_match(
-      .foceiLapAdjDeclines("text", list(lines = character(0), dose = "alag(depot)=exp(THETA_4_+ETA_1_)", pastLines = character(0))),
+      .foceiLapAdjDeclines(
+        "text",
+        list(lines = character(0), dose = "alag(depot)=exp(THETA_4_+ETA_1_)", pastLines = character(0))
+      ),
       "lag",
       fixed = TRUE
     )
