@@ -4401,7 +4401,17 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   .outerAm <- tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
-  .nodeAm <- tryCatch(rxUiGet.foceiOuterNode(list(ui)), error = function(e) NULL)
+  # adjointGrad: the node slot holds the forward model instead, for the subjects rxode2 refuses at run time.  Not with
+  # several endpoints: a larger forward model would size the pool the adjoint solves run in, and the endpoint (CMT) basis
+  # of a pooled table is that of the model that sized it (see odeSwapCmtDelta)
+  .nodeAm <- tryCatch(
+    if (!is.null(.outerAm$adj)) {
+      if (nrow(ui$predDf) <= 1L) .foceiAdjointForwardModel(ui)
+    } else {
+      rxUiGet.foceiOuterNode(list(ui))
+    },
+    error = function(e) NULL
+  )
   .ret <- list(
     inner = inner,
     innerHess2 = innerHess2,

@@ -121,22 +121,41 @@ nmTest({
 
   for (.nm in names(.cases)) {
     for (.int in c(TRUE, FALSE)) {
-      test_that(paste0("the adjoint gradient of data with records without a value (", .nm, ", ", if (.int) "FOCEI" else "FOCE", ") is the forward gradient and that of the data without them"), {
-        .skipAdj()
-        .d <- do.call(.make, .cases[[.nm]])
-        expect_true(any(.d$EVID == 2L | .d$MDV == 1L))
-        .r <- .fitMsg(.d, .ctl(TRUE, interaction = .int))
-        expect_false(any(grepl("not covered|starts again|declined", .r$msg)), info = paste(.r$msg, collapse = "\n"))
-        .g1 <- .foceiGradDirect(.r$fit)
-        expect_false(is.null(.g1))
-        expect_equal(.r$fit$env$nOuterFdInd, 0L)
-        .f0 <- suppressMessages(suppressWarnings(nlmixr2(.adjMod, .d, "focei", .ctl(FALSE, interaction = .int, etaPolish = "none"))))
-        .g0 <- .foceiGradDirect(.f0)
-        expect_lt(.rel(.g1, .g0), 5e-9)
-        .f2 <- suppressMessages(suppressWarnings(nlmixr2(.adjMod, .strip(.d), "focei", .ctl(TRUE, interaction = .int))))
-        .g2 <- .foceiGradDirect(.f2)
-        expect_lt(.rel(.g1, .g2), 2e-6)
-      })
+      test_that(
+        paste0(
+          "the adjoint gradient of data with records without a value (",
+          .nm,
+          ", ",
+          if (.int) "FOCEI" else "FOCE",
+          ") is the forward gradient and that of the data without them"
+        ),
+        {
+          .skipAdj()
+          .d <- do.call(.make, .cases[[.nm]])
+          expect_true(any(.d$EVID == 2L | .d$MDV == 1L))
+          .r <- .fitMsg(.d, .ctl(TRUE, interaction = .int))
+          expect_false(any(grepl("not covered|starts again|declined", .r$msg)), info = paste(.r$msg, collapse = "\n"))
+          .g1 <- .foceiGradDirect(.r$fit)
+          expect_false(is.null(.g1))
+          expect_equal(.r$fit$env$nOuterFdInd, 0L)
+          .f0 <- suppressMessages(suppressWarnings(nlmixr2(
+            .adjMod,
+            .d,
+            "focei",
+            .ctl(FALSE, interaction = .int, etaPolish = "none")
+          )))
+          .g0 <- .foceiGradDirect(.f0)
+          expect_lt(.rel(.g1, .g0), 5e-9)
+          .f2 <- suppressMessages(suppressWarnings(nlmixr2(
+            .adjMod,
+            .strip(.d),
+            "focei",
+            .ctl(TRUE, interaction = .int)
+          )))
+          .g2 <- .foceiGradDirect(.f2)
+          expect_lt(.rel(.g1, .g2), 2e-6)
+        }
+      )
     }
   }
 
@@ -166,7 +185,12 @@ nmTest({
     .skipAdj()
     .d <- do.call(.make, .cases$both)
     .f1 <- .fitMsg(.d, .ctl(TRUE, iter = 40L))$fit
-    .f0 <- suppressMessages(suppressWarnings(nlmixr2(.adjMod, .d, "focei", .ctl(FALSE, iter = 40L, etaPolish = "none"))))
+    .f0 <- suppressMessages(suppressWarnings(nlmixr2(
+      .adjMod,
+      .d,
+      "focei",
+      .ctl(FALSE, iter = 40L, etaPolish = "none")
+    )))
     expect_gt(.f1$env$nAdjSeeded, 0L)
     expect_equal(.f1$objf, .f0$objf, tolerance = 1e-5)
     expect_equal(.f1$theta, .f0$theta, tolerance = 1e-3)
@@ -175,7 +199,8 @@ nmTest({
   test_that("a dose-like record (replace) still keeps the forward gradient", {
     .skipAdj()
     .d <- .make()
-    .d$EVID[which(.d$EVID == 1L)[1]] <- 5L
+    # a classic EVID of the 40000s: the dose replaces the amount of the compartment
+    .d$EVID[which(.d$EVID > 100)[1]] <- 40101L
     .r <- .fitMsg(.d, .ctl(TRUE))
     expect_true(any(grepl("not covered", .r$msg)))
   })

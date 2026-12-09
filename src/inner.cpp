@@ -735,6 +735,7 @@ struct focei_options {
   // analytic" from "the whole gradient declined", which previously looked identical.
   std::vector<int> outerFdIds;
   int nOuterFdInd = 0;
+  int nAdjFwdInd = 0;          // refused subjects the forward analytic gradient served (adjointGrad = TRUE)
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
   int adjRefusedSite = 0;      // the adjoint solve's decline site (a subject rxode2 refused at run time, ...)
   int adjRefusedSubjects = 0;  // the subjects it refused in that call
@@ -8733,9 +8734,16 @@ struct FoceiGradPooledSetup : OuterCols {
   OuterCols colsNode;
   bool hasNode = false;
 
+  // The slot and entry points of the model this setup describes.  The setup of the fit's outer model uses the outer
+  // slot; the forward setup of an adjointGrad fit (`_gradPooledFwd`, which serves the subjects rxode2 refuses) the node
+  // slot (an adjoint fit has no AGQ nodes, so the slot holds the forward model).
+  int slot = odeSlotOuter;
+  rxSolveF *fns = &rxVaeOuter;
+
   void clear() { *this = FoceiGradPooledSetup(); }
 };
 static FoceiGradPooledSetup _gradPooled;
+static FoceiGradPooledSetup _gradPooledFwd;   // adjointGrad: the forward setup for the subjects rxode2 refuses
 
 static std::vector<int> _ivFrom(SEXP x) {
   IntegerVector v(x);
@@ -8828,11 +8836,11 @@ static t_dydt companionDydt(const CharacterVector &tr) {
   af();
   return fn;
 }
-static void loadGradPooledSetupList(List st) {
-  _gradPooled.clear();
+static void loadGradPooledSetupList(List st, FoceiGradPooledSetup &G, bool fwd = false) {
+  G.clear();
+  if (fwd) { G.slot = odeSlotOuterNode; G.fns = &rxOuterNode; }
   if (!st.containsElementNamed("cols")) return;
   List cols = as<List>(st["cols"]);
-  FoceiGradPooledSetup &G = _gradPooled;
   G.neta = as<int>(st["neta"]); G.nth = as<int>(st["nth"]);
   G.nsg = as<int>(st["nsg"]);   G.nom = as<int>(st["nom"]);
   G.nLam = as<int>(st["nLam"]); G.censOpt = as<int>(st["censOpt"]);
@@ -8897,11 +8905,24 @@ static void loadGradPooledSetupList(List st) {
   if (G.nAGQ > 1 && !G.hasNode) return;
   G.ok = true;
 }
+static void loadGradPooledSetupList(List st) {
+  loadGradPooledSetupList(st, _gradPooled);
+  _gradPooledFwd.clear();
+  // adjointGrad: the forward setup of the subjects rxode2 refuses (its model is in the node slot)
+  if (_gradPooled.ok && _gradPooled.adjOn && st.containsElementNamed("fwd") && !Rf_isNull(st["fwd"])) {
+    loadGradPooledSetupList(as<List>(st["fwd"]), _gradPooledFwd, true);
+    if (_gradPooledFwd.ok && (_gradPooledFwd.adjOn || _gradPooledFwd.nth != _gradPooled.nth ||
+                              _gradPooledFwd.nsg != _gradPooled.nsg || _gradPooledFwd.nom != _gradPooled.nom ||
+                              _gradPooledFwd.gMap != _gradPooled.gMap || !odeSwapLoaded(odeSlotOuterNode)))
+      _gradPooledFwd.clear();
+  }
+}
 
 // Read the per-fit setup R stashed on the fit env.  Called once, from foceiFitCpp_
 // just before the outer optimizer starts; every gradient after that is pure C++.
 static void loadGradPooledSetup(Environment e) {
   _gradPooled.clear();
+  _gradPooledFwd.clear();
   if (op_focei.fast == 0) return;
   RObject so;
   if (e.exists(".foceiGradPooledSetup")) so = e[".foceiGradPooledSetup"];
@@ -12742,6 +12763,7 @@ Environment foceiOuter(Environment e){
   op_focei.nDeclineThird=0;
   op_focei.nHessTolRelax=0;
   op_focei.nOuterFdInd=0;
+  op_focei.nAdjFwdInd=0;
   op_focei.nAdjSeeded=0;
   op_focei.adjRefusedSite=0;
   op_focei.adjRefusedSubjects=0;
@@ -15891,6 +15913,7 @@ void foceiFinalizeTables(Environment e){
         // whole evaluation declining to a finite-difference gradient -- is what
         // nAnalyticGradDirect == 0 shows, and the two used to be indistinguishable.
         e["nOuterFdInd"] = IntegerVector::create(op_focei.nOuterFdInd);
+        e["nAdjFwdInd"] = IntegerVector::create(op_focei.nAdjFwdInd);
         e["nAdjSeeded"] = IntegerVector::create(op_focei.nAdjSeeded);
         e["nAdjCheck"] = IntegerVector::create(
           _["need"] = op_focei.nAdjChkNeed,
@@ -20788,7 +20811,7 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
                                 AdjMode{adjEta, true, E0all, nullptr, G.foceType == 1});
       if (site != 0) { op_focei.adjRefusedSite = site; return declineHere(site); }
     } else {
-      outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, etaOut, G, cores, op, nsub, neta, Es);
+      outerSolveFill(G.slot, G.fns, thVals, etaOut, G, cores, op, nsub, neta, Es);
     }
     bool any = false;
     for (int i = 0; i < nsub; ++i) {
@@ -22368,7 +22391,10 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                            const std::vector<double> &thVals, const arma::mat &ebes,
                            const arma::mat &Oi, const arma::cube &dOiEst,
                            const arma::vec &tr28, int cores,
-                           arma::vec &gOut, arma::cube &etaPOut, double &jacSum) {
+                           arma::vec &gOut, arma::cube &etaPOut, double &jacSum,
+                           const std::vector<char> *only = nullptr) {
+  // `only`: the subjects of this call (an adjointGrad fit's forward gradient of the subjects rxode2 refused); the others
+  // are neither solved nor assembled
   _gradIndKer.reset();
   if (!G.ok) return declineHere(1);
   // Shape gate.  .foceiGradPooledSetup reports interaction = 0 for an ll() fit as well as
@@ -22391,16 +22417,16 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   if (isAgq && isFoce) return declineHere(2);
   if (isAgq && (!G.hasNode || odeSwapCanPool(odeSlotOuterNode) != odeDenyNone ||
                 rxOuterNode.calc_lhs == NULL)) return declineHere(3);
-  if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return declineHere(4);
-  std::unique_ptr<OdeSwapEsBatch> _esBatch(new OdeSwapEsBatch(odeSlotOuter));
+  if (odeSwapCanPool(G.slot) != odeDenyNone) return declineHere(4);
+  std::unique_ptr<OdeSwapEsBatch> _esBatch(new OdeSwapEsBatch(G.slot));
   OdeFitTolGuard _tolGuard;                 // the fit's tolerance, reset for this solve
-  if (op_focei.vaeOuterNlhs <= 0 || rxVaeOuter.calc_lhs == NULL) return declineHere(5);
+  if (odeSwapNlhs(G.slot) <= 0 || G.fns->calc_lhs == NULL) return declineHere(5);
   rx = getRxSolve_();
   if (rx == NULL) return declineHere(6);
   rx_solving_options *op = getSolvingOptions(rx);
-  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op)) return declineHere(7);
+  if (!odeSwapCheckLhsWidth(G.slot, G.fns, rx, op)) return declineHere(7);
   // ... and the installed column map must name columns that model actually has
-  if (!outerColsWithin(G, odeSwapNlhs(odeSlotOuter))) return declineHere(24);
+  if (!outerColsWithin(G, odeSwapNlhs(G.slot))) return declineHere(24);
   const int nsub = (int)getRxNsub(rx);
   const int neta = G.neta, nth = G.nth, nsg = G.nsg, nom = G.nom, nd = G.nd;
   const int np = nth + nsg + nom;
@@ -22415,6 +22441,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // FOCE subjects whose frozen variance or mode could not be found; they are
   // finite-differenced below like a subject whose augmented solve failed
   std::vector<char> foceSkip((size_t)nsub, 0);
+  if (only != nullptr) for (int i = 0; i < nsub; ++i) foceSkip[(size_t)i] = !(*only)[(size_t)i];
   AdjKeep adjKeep;   // adjoint route: FOCE's last Newton solve
   const bool needE0 = isFoce && (G.foceType == 0) && G.dependsF0;
   // The inner already polished these etas at this point (innerEtaPolish: FOCE "nonmem"'s
@@ -22433,9 +22460,9 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
     if (needE0) {
       E0s.resize((size_t)nsub);
       arma::mat zeroEta((unsigned int)nsub, (unsigned int)neta, arma::fill::zeros);
-      outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, zeroEta, G, cores, op, nsub, neta, E0s);
+      outerSolveFill(G.slot, G.fns, thVals, zeroEta, G, cores, op, nsub, neta, E0s, -1, nullptr, only);
       for (int i = 0; i < nsub; ++i)
-        if (!E0s[(size_t)i].ok) { op_focei.nDeclineE0++; foceSkip[(size_t)i] = 1; }
+        if (!E0s[(size_t)i].ok && (only == nullptr || (*only)[(size_t)i])) { op_focei.nDeclineE0++; foceSkip[(size_t)i] = 1; }
     }
     if (isFoce && gradAtPredicted) {
       foceEta = ebes;   // etas predicted from the mode: the kernel's score term carries the rest
@@ -22479,13 +22506,15 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       for (int i = 0; i < nsub; ++i) if (needE0 && G.adjNp > neta && !Epop[(size_t)i].ok) Es[(size_t)i].ok = false;
       int n = 0;
       for (int i = 0; i < nsub; ++i) if (foceSkip[(size_t)i] || !Es[(size_t)i].ok) n++;
-      // most subjects refused: the model is not for this route, the fit goes forward (as at any other decline)
-      if (n * 4 > nsub) { op_focei.adjRefusedSubjects = n; site = 33; }
+      // the forward analytic gradient serves them (gradDirectAdjFwd); without that model most subjects refused
+      // means the model is not for this route, and the fit goes forward (as at any other decline)
+      if (n * 4 > nsub && !_gradPooledFwd.ok) { op_focei.adjRefusedSubjects = n; site = 33; }
       else if (n > 0 && !op_focei.warnedAdjRefused) {
         op_focei.warnedAdjRefused = 1;
         Rcpp::message(Rcpp::CharacterVector::create(
-          std::to_string(n) + " subject(s) refused by rxode2's adjoint solve at run time: adjointGrad uses a "
-          "per-subject finite difference of the objective for them and the adjoint gradient for the others"));
+          std::to_string(n) + " subject(s) refused by rxode2's adjoint solve at run time: adjointGrad uses " +
+          (_gradPooledFwd.ok ? "the forward analytic gradient" : "a per-subject finite difference of the objective") +
+          " for them and the adjoint gradient for the others"));
       }
     }
     if (site != 0) {
@@ -22494,8 +22523,11 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
     }
     op_focei.nAdjSeeded++;
   } else {
-    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebesUse, G, cores, op, nsub, neta, Es);
+    outerSolveFill(G.slot, G.fns, thVals, ebesUse, G, cores, op, nsub, neta, Es, -1, nullptr, only);
   }
+  // a subject outside `only` is not solved: its rows are zero, as a flagged subject's, and it is not finite-differenced
+  if (only != nullptr)
+    for (int i = 0; i < nsub; ++i) if (!(*only)[(size_t)i]) { Es[(size_t)i].ok = false; Es[(size_t)i].nobs = 1; }
   if (isFoce) {
     for (int i = 0; i < nsub; ++i) if (foceSkip[(size_t)i]) Es[(size_t)i].ok = false;
   }
@@ -22504,7 +22536,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // the OUTER event-sensitivity shape; the difference needs the INNER problem, and the
   // shape is a process global, so the outer batch closes first.
   std::vector<int> flagged;
-  for (int i = 0; i < nsub; ++i) if (!Es[(size_t)i].ok) flagged.push_back(i);
+  for (int i = 0; i < nsub; ++i) if (!Es[(size_t)i].ok && (only == nullptr || (*only)[(size_t)i])) flagged.push_back(i);
   // AGQ cannot use the per-individual finite difference at all: a flagged subject has no
   // Ht, so the whole evaluation declines below.  Bail before running that pass rather
   // than paying for it and discarding the result.
@@ -22813,6 +22845,58 @@ static bool gradDirectOmega(const FoceiGradPooledSetup &G, int neta, arma::mat &
   return code == 0 ? true : declineHere(code);
 }
 
+// What neither route served is finite-differenced; when that is more than a quarter of the subjects the model is not for
+// this route and the fit goes forward (as at any other decline)
+static bool adjFdShare(int nsub) {
+  const int n = (int)op_focei.outerFdIds.size();
+  if (n * 4 <= nsub) return true;
+  op_focei.adjRefusedSubjects = n;
+  op_focei.adjRefusedSite = 33;
+  return declineHere(33);
+}
+// adjointGrad: the subjects rxode2 refused (flagged by the adjoint pass) take the forward analytic gradient: the same
+// kernel on the forward model, over those subjects only; the sum, the per-subject columns and d eta-hat / d theta of the
+// adjoint pass gain theirs.  What the forward gradient does not serve stays flagged for the per-subject finite difference.
+static bool gradDirectAdjFwd(const std::vector<double> &thv, const arma::mat &ebes, const arma::mat &Oi,
+                             const arma::cube &dOiEst, const arma::vec &tr28, int cores, arma::vec &gv,
+                             arma::cube &etaP) {
+  const int nsub = (int)ebes.n_rows;
+  const std::vector<int> refused = op_focei.outerFdIds;
+  const arma::mat gInd0 = _gradIndKer;
+  const int site0 = op_focei.lastDeclineSite;
+  std::vector<char> only((size_t)nsub, 0);
+  for (int id : refused) if (id >= 0 && id < nsub) only[(size_t)id] = 1;
+  arma::vec gv2;
+  arma::cube etaP2;
+  double jac2 = 0.0;
+  bool ok = false;
+  try {
+    ok = gradPooledCore(_gradPooledFwd, thv, ebes, Oi, dOiEst, tr28, cores, gv2, etaP2, jac2, &only);
+  } catch (...) { ok = false; }
+  ok = ok && gv2.n_elem == gv.n_elem && etaP2.n_slices == etaP.n_slices && etaP2.n_rows == etaP.n_rows &&
+    etaP2.n_cols == etaP.n_cols;
+  if (!ok) {   // the forward gradient refuses the whole set: they keep the finite difference
+    op_focei.outerFdIds = refused;
+    _gradIndKer = gInd0;
+    op_focei.lastDeclineSite = site0;
+    return adjFdShare(nsub);
+  }
+  gv += gv2;
+  std::vector<char> fd((size_t)nsub, 0);
+  for (int id : op_focei.outerFdIds) if (id >= 0 && id < nsub) fd[(size_t)id] = 1;
+  arma::mat gInd = gInd0;
+  for (int id : refused) {
+    if (id < 0 || id >= nsub || fd[(size_t)id]) continue;
+    etaP.slice((arma::uword)id) = etaP2.slice((arma::uword)id);
+    if (gInd.n_cols == _gradIndKer.n_cols && gInd.n_rows == _gradIndKer.n_rows)
+      gInd.col((arma::uword)id) = _gradIndKer.col((arma::uword)id);
+    op_focei.nAdjFwdInd++;
+  }
+  _gradIndKer = gInd;
+  op_focei.lastDeclineSite = site0;
+  return adjFdShare(nsub);
+}
+
 // gradPooledCore plus the transform Jacobian term.  gv comes back in KERNEL space
 // (nth + nsg + nom), which is not npars -- see G.gMap -- and lamDir indexes the theta
 // directions, so the Jacobian term is applied there, before the gather.
@@ -22829,6 +22913,8 @@ static bool gradDirectKernel(const FoceiGradPooledSetup &G, const std::vector<do
       REprintf("[gradDecline] gradPooledCore threw: %s\n", e_.what());
     return declineHere(109);
   } catch (...) { return declineHere(113); }
+  if (okc && G.adjOn && _gradPooledFwd.ok && !op_focei.outerFdIds.empty())
+    okc = gradDirectAdjFwd(thv, ebes, Oi, dOiEst, tr28, cores, gv, etaP);
   if (!okc || (int)gv.n_elem != nKer) return declineHere(110);
   if (G.nLam > 0) {
     for (size_t q = 0; q < G.lamDir.size(); ++q) {

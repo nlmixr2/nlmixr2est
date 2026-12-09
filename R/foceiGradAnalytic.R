@@ -22,9 +22,11 @@
 #' no R objects alive across the fit.
 #' @param ui model UI
 #' @param e fit environment (for the live omega/rxInv reuse)
+#' @param fwd `TRUE` for the forward setup of an adjointGrad fit: the same list over the forward model the fit keeps
+#'   for the subjects rxode2 refuses at run time (`outerNode` of the fit's model list)
 #' @return a plain list, or NULL when the pooled gradient is out of scope
 #' @noRd
-.foceiGradPooledSetup <- function(ui, e = NULL) {
+.foceiGradPooledSetup <- function(ui, e = NULL, fwd = FALSE) {
   tryCatch(
     {
       if (.foceiAnalyticIsMixture(ui)) {
@@ -68,7 +70,13 @@
           if (is.null(.fm)) {
             .fm <- ui$foceiModel
           }
-          if (inherits(.fm$outer, "rxode2") && !is.null(.fm$outerMeta)) {
+          if (fwd) {
+            if (inherits(.fm$outerNode, "rxode2") && !is.null(.fm$outerNodeMeta)) {
+              c(list(augMod = .fm$outerNode), .fm$outerNodeMeta)
+            } else {
+              NULL
+            }
+          } else if (inherits(.fm$outer, "rxode2") && !is.null(.fm$outerMeta)) {
             c(list(augMod = .fm$outer), .fm$outerMeta)
           } else {
             NULL
@@ -76,14 +84,19 @@
         },
         error = function(.) NULL
       )
-      if (is.null(am) || (is.null(am$adj) && !identical(am$dirs, st$dir$dirs))) {
+      if (fwd) {
+        # the model registered in the fit's node slot, or none (a rebuilt model is not the registered one)
+        if (is.null(am) || !is.null(am$adj) || !identical(am$dirs, st$dir$dirs)) {
+          return(NULL)
+        }
+      } else if (is.null(am) || (is.null(am$adj) && !identical(am$dirs, st$dir$dirs))) {
         am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs, third = .isLL)
       }
       if (is.null(am)) {
         return(NULL)
       }
       # adjointGrad whose model declined at build time: the forward model runs, said once
-      if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(am$adj) && is.environment(e)) {
+      if (!fwd && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(am$adj) && is.environment(e)) {
         .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy)
         rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
       }
@@ -207,7 +220,9 @@
         ),
         .adjList,
         list(hsMinimal = isTRUE(am$minimal)),
-        tryCatch(.foceiHessianSweepSetup(am), error = function(e) NULL)
+        tryCatch(.foceiHessianSweepSetup(am), error = function(e) NULL),
+        # adjointGrad: the setup of the forward model, which serves the subjects rxode2 refuses at run time
+        if (!fwd && !is.null(am$adj)) list(fwd = .foceiGradPooledSetup(ui, e, fwd = TRUE))
       )
     },
     error = function(e) NULL
@@ -1019,6 +1034,24 @@ rxUiGet.foceiOuterNode <- function(x, ...) {
     return(NULL)
   }
   .foceiAnalyticAugModelDirs(.ui, .dir$dirs, order = 1L)
+}
+#' The forward augmented model an adjointGrad fit keeps for the subjects rxode2 refuses at run time
+#'
+#' The fit's direction set over forward sensitivities (the minimal second-order grid: the gradient is all it serves).
+#' It is registered in the fit's node slot, which an adjoint fit (no AGQ) does not use.
+#' @param ui model UI
+#' @return the model, or `NULL` when it does not build
+#' @noRd
+.foceiAdjointForwardModel <- function(ui) {
+  .caller <- .analyticGradCaller(ui)
+  if (is.na(.caller)) {
+    return(NULL)
+  }
+  .dir <- .foceiOuterDirs(ui, .caller)
+  if (is.null(.dir)) {
+    return(NULL)
+  }
+  .foceiAnalyticAugModelDirs(ui, .dir$dirs, minimal = TRUE)
 }
 attr(rxUiGet.foceiOuterNode, "rstudio") <- emptyenv()
 

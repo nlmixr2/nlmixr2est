@@ -25,7 +25,8 @@
 #' What the data say the adjoint route needs to know
 #'
 #' The sweep Hessian's facts (`ss`: steady-state doses; `evBad`: records the sweep does not transpose, the
-#' replace/multiply ones included; `evDose`: the dose-like ones among them) and `tv`: the covariates that vary within a subject.
+#' replace/multiply ones included; `evDose`: the dose-like ones among them) and `tv`: the covariates that vary within a
+#' subject.
 #' @param ui model UI
 #' @param data the fit's data
 #' @return list(evBad, evDose, ss, tv), or NULL when the data cannot be read
