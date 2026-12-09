@@ -139,6 +139,20 @@
   if (is.character(.m)) .m else names(.t)[match(.m, .t)]
 }
 
+#' Does the model call a function, by its text?
+#' @param ui model UI
+#' @param fn function name
+#' @return logical(1)
+#' @noRd
+.foceiModelCalls <- function(ui, fn) {
+  .re <- paste0("(^|[^A-Za-z0-9_.])", fn, "\\s*\\(")
+  .txt <- tryCatch(
+    vapply(ui$lstExpr, function(.e) paste(deparse(.e), collapse = " "), character(1)),
+    error = function(e) character(0)
+  )
+  any(grepl(.re, .txt))
+}
+
 #' The decline table: every reason `adjointGrad = TRUE` keeps the forward gradient
 #'
 #' One list of named checks, each `function(x)` returning the reason or `NULL`.  `control` is evaluated
@@ -187,7 +201,10 @@
       if (isTRUE(x$facts$evBad)) {
         "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
       }
-    }
+    },
+    # read from the model text, before the symbolic step that cannot expand either one
+    delay = function(x) if (.foceiModelCalls(x$ui, "delay")) "delay() is not covered",
+    mtime = function(x) if (.foceiModelCalls(x$ui, "mtime")) "mtime() (a model-defined event time) is not covered"
   ),
   text = list(
     delay = function(x) if (length(x$pastLines)) "delay() is not covered",
