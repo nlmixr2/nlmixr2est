@@ -687,8 +687,7 @@ static bool odeSwapParLayoutOk(int slot, rx_solve *rx) {
   const OdePoolPlan &p = odeSwapPlan();
   if (p.poolSlot < 0 || p.poolSlot == slot) return m.nPriv == 0 || m.npars <= getRxNpars(rx);
   if (m.nPriv == 0) return odeSwapParLayoutMatch(m.parNames, _odeReg[p.poolSlot].parNames);
-  // the shared parameters must be the pool's WHOLE layout: the private ones follow it in the subject's copy
-  if (m.npars - m.nPriv != getRxNpars(rx)) return false;
+  // the shared parameters are a prefix of the pool's layout; the private ones follow them in the subject's copy
   return odeSwapParLayoutMatch(std::vector<std::string>(m.parNames.begin(), m.parNames.end() - m.nPriv),
                                _odeReg[p.poolSlot].parNames);
 }

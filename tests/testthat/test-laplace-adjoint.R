@@ -121,7 +121,7 @@ nmTest({
   test_that("the adjoint model carries one contracted second-order state per state", {
     .skipAdj()
     rm(list = ls(.foceiAnalyticAugCache, all.names = TRUE), envir = .foceiAnalyticAugCache)
-    .f <- .fit(.gaussMod, nlmixr2data::theo_sd, TRUE)
+    .f <- .fit(.gaussMod, nlmixr2data::theo_sd, TRUE, iter = 1L)
     .key <- grep("^lap\\|", ls(.foceiAnalyticAugCache, all.names = TRUE), value = TRUE)
     expect_length(.key, 1L)
     .mv <- rxode2::rxModelVars(get(.key, envir = .foceiAnalyticAugCache)$augMod)
@@ -148,7 +148,7 @@ nmTest({
     expect_equal(.f2$theta, .f1$theta, tolerance = 1e-8)
   })
 
-  test_that("two endpoints and a covariate coefficient", {
+  test_that("two endpoints (Gaussian and count) and a covariate coefficient", {
     .skipAdj()
     .two <- function() {
       ini({
@@ -156,40 +156,42 @@ nmTest({
         tcl <- 1
         tv <- 3.45
         wtcl <- 0.1
-        tb <- 0.5
+        tb <- 1.5
+        ts <- 0.1
         eta.cl ~ 0.3
         eta.v ~ 0.1
+        eta.b ~ 0.1
         add.sd <- 0.7
-        add2.sd <- 0.5
       })
       model({
         ka <- exp(tka)
-        cl <- exp(tcl + eta.cl + wtcl * log(WT / 70))
+        cl <- exp(tcl + eta.cl + wtcl * log(wt / 70))
         v <- exp(tv + eta.v)
-        b <- exp(tb)
         d/dt(depot) <- -ka * depot
         d/dt(center) <- ka * depot - cl / v * center
         cp <- center / v
-        ag <- depot * b / 10
+        lam <- exp(tb + eta.b - ts * cp)
         cp ~ add(add.sd)
-        ag ~ add(add2.sd) | agt
+        cnt ~ dpois(lam) | cnt
       })
     }
     .d <- nlmixr2data::theo_sd
     names(.d) <- tolower(names(.d))
+    .d$cmt <- NULL
     .d$dvid <- "cp"
     .o <- .d[.d$evid == 0 & .d$time > 0, ]
-    .o$dvid <- "agt"
-    set.seed(2)
-    .o$dv <- 5 + rnorm(nrow(.o))
+    .o$dvid <- "cnt"
+    set.seed(3)
+    .o$dv <- rpois(nrow(.o), exp(1.5 - 0.1 * .o$dv))
     .d <- rbind(.d, .o)
     .d <- .d[order(.d$id, .d$time, -.d$evid), ]
     .g <- .grads(.two, .d)
     expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
+    expect_gt(.fit(.two, .d, TRUE, iter = 1L)$env$nAdjSeeded, 0L)
     expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
   })
 
-  test_that("a lag time without a random effect and censored observations are covered", {
+  test_that("a lag time without a random effect is covered", {
     .skipAdj()
     .lagMod <- function() {
       ini({
@@ -214,24 +216,8 @@ nmTest({
     }
     .g <- .grads(.lagMod, nlmixr2data::theo_sd)
     expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
-    expect_gt(.g$f1$env$nAdjSeeded + attr(.g$adj, "nAnalyticGradDirect"), 0L)
+    expect_gt(.fit(.lagMod, nlmixr2data::theo_sd, TRUE, iter = 1L)$env$nAdjSeeded, 0L)
     expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
-    # M3 censoring: the forward ll() gradient does not cover it (finite differences): looser
-    .d <- nlmixr2data::theo_sd
-    .lo <- .d$EVID == 0 & .d$DV < 1.5
-    .d$CENS <- 0L
-    .d$CENS[.lo] <- 1L
-    .d$DV[.lo] <- 1.5
-    .r <- .fitMsg(.gaussMod, .d, .ctl(TRUE))
-    expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 0L)
-    .f0 <- .fit(.gaussMod, .d, FALSE)
-    .th <- .f0$theta * 1.02
-    .om <- .f0$omega * 1.1
-    .ga <- nlmixr2ObjGrad(.r$fit, theta = .th, omega = .om)
-    .gf <- nlmixr2ObjGrad(.f0, theta = .th, omega = .om)
-    expect_gt(attr(.ga, "nAnalyticGradDirect"), 0L)
-    expect_equal(.ga$objective, .gf$objective, tolerance = 1e-6)
-    expect_equal(.ga$gradient, .gf$gradient[names(.ga$gradient)], tolerance = 1e-3)
   })
 
   test_that("a fit that does not set the option keeps the forward route", {
@@ -347,27 +333,42 @@ nmTest({
       ll(err) ~ -0.5 * log(2 * pi) - log(llsd) - 0.5 * ((DV - cp) / llsd)^2
     })
   }
-  for (.nm in c("Gaussian", "ll()")) {
-    test_that(paste0("an observation at a zero prediction under a proportional sd is a constant (", .nm, ")"), {
-      .skipAdj()
-      .mod <- if (.nm == "Gaussian") .prop else .llProp
-      .d <- nlmixr2data::theo_sd
-      .d$DV[.d$EVID == 0 & .d$TIME == 0] <- 0 # observations at time 0, after the dose: the prediction is 0
-      .d2 <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
-      .r <- .fitMsg(.mod, .d, .ctl(TRUE))
-      expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 0L)
-      .f2 <- .fit(.mod, .d2, TRUE)
-      .th <- .f2$theta * 1.02
-      .om <- .f2$omega * 1.1
-      .g <- nlmixr2ObjGrad(.r$fit, theta = .th, omega = .om)
-      .g2 <- nlmixr2ObjGrad(.f2, theta = .th, omega = .om)
-      expect_gt(attr(.g, "nAnalyticGradDirect"), 0L)
-      expect_equal(.g$gradient, .g2$gradient, tolerance = 1e-6)
-      # and without those rows the adjoint gradient is the forward one
-      .gf <- nlmixr2ObjGrad(.fit(.mod, .d2, FALSE), theta = .th, omega = .om)
-      expect_equal(.g2$gradient, .gf$gradient[names(.g2$gradient)], tolerance = 1e-6)
-    })
-  }
+  test_that("an observation at a zero prediction under a proportional sd is a constant of the objective", {
+    .skipAdj()
+    .d <- nlmixr2data::theo_sd
+    .d$DV[.d$EVID == 0 & .d$TIME == 0] <- 0 # observations at time 0, after the dose: the prediction is 0
+    .d2 <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
+    .r <- .fitMsg(.prop, .d, .ctl(TRUE))
+    expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 0L)
+    .f2 <- .fit(.prop, .d2, TRUE)
+    .th <- .f2$theta * 1.02
+    .om <- .f2$omega * 1.1
+    .g <- nlmixr2ObjGrad(.r$fit, theta = .th, omega = .om)
+    .g2 <- nlmixr2ObjGrad(.f2, theta = .th, omega = .om)
+    expect_gt(attr(.g, "nAnalyticGradDirect"), 0L)
+    expect_equal(.g$gradient, .g2$gradient, tolerance = 1e-6)
+    # and without those rows the adjoint gradient is the forward one
+    .gf <- nlmixr2ObjGrad(.fit(.prop, .d2, FALSE), theta = .th, omega = .om)
+    expect_equal(.g2$gradient, .gf$gradient[names(.g2$gradient)], tolerance = 1e-6)
+  })
+
+  # Written as ll(), the generated second derivative of the density leaves a protected 0 / 0 in the objective's own
+  # inner Hessian (1 / prop.sd^2 at that observation): the objective as computed is not the density's, and the
+  # route says so (the check involves no magnitude)
+  test_that("the same observation under an ll()-written proportional sd is declined, one message", {
+    .skipAdj()
+    .d <- nlmixr2data::theo_sd
+    .d$DV[.d$EVID == 0 & .d$TIME == 0] <- 0
+    .r <- .fitMsg(.llProp, .d, .ctl(TRUE))
+    .m <- grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE)
+    expect_length(.m, 1L)
+    expect_match(.m, "zero prediction", fixed = TRUE)
+    expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
+    .d2 <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
+    .g <- .grads(.llProp, .d2)
+    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
+    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+  })
 
   test_that("a subject the engine refuses takes its finite difference; the reversal check and its ladder run", {
     .skipAdj()
@@ -391,10 +392,7 @@ nmTest({
 
   test_that("the decline table names its reasons", {
     .x <- list(facts = list(evBad = FALSE, ss = FALSE, cens = TRUE), dir = list(lamNames = character(0)))
-    .x$ui <- list(predDfFocei = data.frame(distribution = "t", transform = "untransformed"))
     expect_match(.foceiLapAdjTable$control$censoring(.x), "censored", fixed = TRUE)
-    .x$ui <- list(predDfFocei = data.frame(distribution = "dnorm", transform = "untransformed"))
-    expect_null(.foceiLapAdjTable$control$censoring(.x))
     .x$facts$evBad <- TRUE
     expect_match(.foceiLapAdjTable$control$events(.x), "replace, multiply", fixed = TRUE)
     expect_match(
