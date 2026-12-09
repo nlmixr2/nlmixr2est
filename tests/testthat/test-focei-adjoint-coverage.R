@@ -132,7 +132,9 @@ nmTest({
   # rate or duration with steady-state doses, an eta in a modeled rate or duration of an infusion.  The rest is right.
   .doseCols <- function(d, ...) {
     .a <- list(...)
-    for (.n in names(.a)) d[[.n]] <- ifelse(d$EVID == 1L, .a[[.n]], 0)
+    for (.n in names(.a)) {
+      d[[.n]] <- ifelse(d$EVID == 1L, .a[[.n]], 0)
+    }
     d
   }
   # declined and named while the installed rxode2 lacks the fix of that case (`.foceiAdjointDoseCaps()`), served by the adjoint
@@ -177,9 +179,19 @@ nmTest({
     .declined(.mL, .doseCols(.dL, SS = 1L, II = 24), "a lag with steady-state doses is not covered", "lagSs")
     .declined(.mL, .doseCols(.dL, ADDL = 2L, II = 12), "a lag with additional doses (ADDL) is not covered", "lagAddl")
     .mR <- .pk("rate(depot) <- exp(trate)", ini = "trate <- log(100)")
-    .declined(.mR, .doseCols(.sim(.mR), RATE = -1, SS = 1L, II = 24), "a modeled rate or duration with steady-state doses is not covered", "rateDurSs")
+    .declined(
+      .mR,
+      .doseCols(.sim(.mR), RATE = -1, SS = 1L, II = 24),
+      "a modeled rate or duration with steady-state doses is not covered",
+      "rateDurSs"
+    )
     .mD <- .pk("dur(depot) <- exp(tdur)", ini = "tdur <- log(1)")
-    .declined(.mD, .doseCols(.sim(.mD), RATE = -2, SS = 1L, II = 24), "a modeled rate or duration with steady-state doses is not covered", "rateDurSs")
+    .declined(
+      .mD,
+      .doseCols(.sim(.mD), RATE = -2, SS = 1L, II = 24),
+      "a modeled rate or duration with steady-state doses is not covered",
+      "rateDurSs"
+    )
   })
 
   test_that("a modeled rate or duration of an infusion is covered without an eta, declined with one", {
@@ -189,9 +201,19 @@ nmTest({
     .mD <- .pk("dur(depot) <- exp(tdur)", ini = "tdur <- log(1)")
     .check(.mD, .doseCols(.sim(.mD), RATE = -2))
     .mRe <- .pk("rate(depot) <- exp(trate + eta.r)", ini = "trate <- log(100); eta.r ~ 0.05")
-    .declined(.mRe, .doseCols(.sim(.mRe), RATE = -1), "an eta in a modeled rate or duration of an infusion is not covered", "etaRateDur")
+    .declined(
+      .mRe,
+      .doseCols(.sim(.mRe), RATE = -1),
+      "an eta in a modeled rate or duration of an infusion is not covered",
+      "etaRateDur"
+    )
     .mDe <- .pk("dur(depot) <- exp(tdur + eta.d)", ini = "tdur <- log(1); eta.d ~ 0.05")
-    .declined(.mDe, .doseCols(.sim(.mDe), RATE = -2), "an eta in a modeled rate or duration of an infusion is not covered", "etaRateDur")
+    .declined(
+      .mDe,
+      .doseCols(.sim(.mDe), RATE = -2),
+      "an eta in a modeled rate or duration of an infusion is not covered",
+      "etaRateDur"
+    )
   })
 
   test_that("an eta in an initial condition and several endpoints are covered", {

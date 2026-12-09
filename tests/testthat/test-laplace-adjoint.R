@@ -333,12 +333,15 @@ nmTest({
       })
     }
     .ts <- c(0.25, 0.5, 1, 2, 4, 6, 8, 12.5, 14, 16, 20, 24)
-    .d <- do.call(rbind, lapply(seq_len(8L), function(i) {
-      rbind(
-        data.frame(ID = i, TIME = c(0, 12), AMT = 320 * (1 + 0.02 * i), EVID = 1L, CMT = "depot", DV = 0),
-        data.frame(ID = i, TIME = .ts, AMT = 0, EVID = 0L, CMT = "depot", DV = 4 * exp(-0.1 * .ts) * (1 + 0.05 * i))
-      )
-    }))
+    .d <- do.call(
+      rbind,
+      lapply(seq_len(8L), function(i) {
+        rbind(
+          data.frame(ID = i, TIME = c(0, 12), AMT = 320 * (1 + 0.02 * i), EVID = 1L, CMT = "depot", DV = 0),
+          data.frame(ID = i, TIME = .ts, AMT = 0, EVID = 0L, CMT = "depot", DV = 4 * exp(-0.1 * .ts) * (1 + 0.05 * i))
+        )
+      })
+    )
     .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
     .ct <- function(adj, cores) {
       .c <- .ctl(adj, iter = 3L, cores = cores)
@@ -399,14 +402,22 @@ nmTest({
       for (.est in c("focei", "laplace")) {
         .c <- function(adj) {
           .a <- list(
-            print = 0L, calcTables = FALSE, covMethod = "", sigdig = 8, maxOuterIterations = 0L, fast = TRUE,
-            adjointGrad = adj, etaPolish = "none",
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 8,
+            maxOuterIterations = 0L,
+            fast = TRUE,
+            adjointGrad = adj,
+            etaPolish = "none",
             rxControl = rxode2::rxControl(method = "liblsoda", cores = 1L, atol = 1e-10, rtol = 1e-10)
           )
           do.call(if (.est == "laplace") laplaceControl else foceiControl, .a)
         }
         .f0 <- suppressMessages(suppressWarnings(try(nlmixr2(.cases[[.n]], .d, .est, .c(FALSE)), silent = TRUE)))
-        if (inherits(.f0, "try-error")) next
+        if (inherits(.f0, "try-error")) {
+          next
+        }
         .f1 <- suppressMessages(suppressWarnings(nlmixr2(.cases[[.n]], .d, .est, .c(TRUE))))
         expect_equal(.f1$objf, .f0$objf, tolerance = 1e-6, info = paste(.n, .est))
       }
@@ -416,14 +427,22 @@ nmTest({
     for (.est in c("focei", "laplace")) {
       .c <- function(adj) {
         .a <- list(
-          print = 0L, calcTables = FALSE, covMethod = "", sigdig = 8, maxOuterIterations = 0L, fast = TRUE,
-          adjointGrad = adj, etaPolish = "none",
+          print = 0L,
+          calcTables = FALSE,
+          covMethod = "",
+          sigdig = 8,
+          maxOuterIterations = 0L,
+          fast = TRUE,
+          adjointGrad = adj,
+          etaPolish = "none",
           rxControl = rxode2::rxControl(method = "liblsoda", cores = 1L, atol = 1e-10, rtol = 1e-10)
         )
         do.call(if (.est == "laplace") laplaceControl else foceiControl, .a)
       }
       .f0 <- suppressMessages(suppressWarnings(try(nlmixr2(.poisMod, .dp, .est, .c(FALSE)), silent = TRUE)))
-      if (inherits(.f0, "try-error")) next
+      if (inherits(.f0, "try-error")) {
+        next
+      }
       .f1 <- suppressMessages(suppressWarnings(nlmixr2(.poisMod, .dp, .est, .c(TRUE))))
       expect_equal(.f1$objf, .f0$objf, tolerance = 1e-6, info = paste("pois", .est))
     }
