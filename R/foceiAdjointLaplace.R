@@ -110,7 +110,6 @@ NULL
 #'   `.foceiAnalyticWhy$detail`
 #' @noRd
 .foceiLapAugModel <- function(ui, dir, split) {
-  if (nzchar(Sys.getenv("NLMIXR2EST_LF_MUT_D"))) return(.foceiAnalyticNote("LFMUT: silenced")) # LFMUT (dev only)
   .key <- tryCatch(
     paste0(
       "lap|",
