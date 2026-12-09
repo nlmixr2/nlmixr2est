@@ -17,6 +17,11 @@
   the fit silently used a finite-difference gradient: such fits are now 15 to
   80 times faster per gradient.
 
+- `est = "emvi"` and `est = "fbvi"` now move a non-mu theta that enters dose
+  handling (`alag`, `F`, `rate`, `dur`).  Its theta-sensitivity solve ran under
+  the inner model's event jump sensitivities, so its gradient was exactly zero
+  and the theta stayed at its initial estimate.
+
 ## Changed defaults
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now

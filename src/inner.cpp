@@ -23996,6 +23996,31 @@ static void adviGnStepMF(NumericMatrix &mu, NumericMatrix &omega,
 // Core (mean-field, point-estimate) ELBO + gradient at a fixed eps draw.  Fills
 // the pre-allocated gMu/gOmega/gTheta/gPopLogOmega (zeroed here) and returns the
 // ELBO.  Shared by the R-facing adviElboGrad_ (FD test) and the C++ loop adviLoop_.
+// Theta-sensitivity scores at each subject's drawn eta, as their own pass: the
+// theta-sens model must solve under its OWN event-sensitivity shape, which can
+// only be switched outside the subject loop.  Solved under the inner model's
+// shape, a theta entering dose handling (alag/F/rate/dur) scored exactly 0.
+static void adviThetaSensPass(const arma::mat &etaAll, int nsub, int cores,
+                              bool doParallel, int ntheta, bool wantInfo,
+                              arma::mat &gThetaBuf, arma::cube &infoBuf) {
+  const int nSens = op_focei.impThetaSensIdx.size();
+  if (nSens == 0) return;
+  OdeSwapEsBatch esBatch(odeSlotThetaSens);
+  NpInnerParallelScope npScope(rx, doParallel);
+  nmForEachSubject(rx, nsub, cores, doParallel, [&](int i) {
+    arma::mat S = etaAll.row(i);
+    arma::vec zk(1); zk[0] = 1.0;
+    arma::vec g(nSens, arma::fill::zeros);
+    arma::mat H(nSens, nSens, arma::fill::zeros);
+    impThetaScore(i, S, zk, g, H);
+    for (int t = 0; t < nSens; ++t) {
+      int th = op_focei.impThetaSensIdx[t];      // 0-based
+      if (th >= 0 && th < ntheta) gThetaBuf(i, th) += g[t];
+    }
+    if (wantInfo) adviInfoAdd(infoBuf.slice(i), H, ntheta);
+  });
+}
+
 static double adviElboGradCore(NumericMatrix mu, NumericMatrix omega, NumericVector theta,
                                NumericVector logPopOmega, NumericMatrix eps,
                                IntegerVector muRefThetaIdx,
@@ -24031,6 +24056,7 @@ static double adviElboGradCore(NumericMatrix mu, NumericMatrix omega, NumericVec
   std::vector<double> objBuf(N, 0.0);            // -obj + mean-field entropy
   arma::mat gThetaBuf(N, ntheta, arma::fill::zeros);
   arma::mat gLpoBuf(N, neta, arma::fill::zeros);
+  arma::mat etaAll(nSens > 0 ? N : 0, neta);     // drawn etas for adviThetaSensPass
   const bool wantInfo = _advi.gn;
   arma::cube infoBuf;
   if (wantInfo) infoBuf.zeros(ntheta, ntheta, N);
@@ -24105,22 +24131,11 @@ static double adviElboGradCore(NumericMatrix mu, NumericMatrix omega, NumericVec
       int p = muRefThetaIdx[k];                  // 1-based ntheta, NA_INTEGER if free
       if (p != NA_INTEGER && p >= 1 && p <= ntheta) gThetaBuf(i, p - 1) += dataScore[k];
     }
-    // non-mu structural + residual-error thetas: theta forward-sensitivity score
-    if (nSens > 0) {
-      arma::mat S(1, neta);
-      for (int k = 0; k < neta; ++k) S(0, k) = eta[k];
-      arma::vec zk(1); zk[0] = 1.0;
-      arma::vec g(nSens, arma::fill::zeros);
-      arma::mat H(nSens, nSens, arma::fill::zeros);
-      impThetaScore(i, S, zk, g, H);
-      for (int s = 0; s < nSens; ++s) {
-        int th = op_focei.impThetaSensIdx[s];    // 0-based
-        if (th >= 0 && th < ntheta) gThetaBuf(i, th) += g[s];
-      }
-      if (wantInfo) adviInfoAdd(infoBuf.slice(i), H, ntheta);
-    }
+    // non-mu structural + residual-error thetas: scored in adviThetaSensPass
+    if (nSens > 0) etaAll.row(i) = etav.t();
   });
   }
+  adviThetaSensPass(etaAll, nsub, cores, doParallel, ntheta, wantInfo, gThetaBuf, infoBuf);
   // serial reduction in id order (thread-count invariant, matches serial code)
   double elbo = 0.0;
   for (int i = 0; i < N; ++i) {
@@ -24568,6 +24583,7 @@ static double adviElboGradCoreFR(NumericMatrix mu, NumericMatrix Lpack, NumericV
   std::vector<double> objBuf(N, 0.0);
   arma::mat gThetaBuf(N, ntheta, arma::fill::zeros);
   arma::mat gLpoBuf(N, neta, arma::fill::zeros);
+  arma::mat etaAll(nSens > 0 ? N : 0, neta);     // drawn etas for adviThetaSensPass
   const bool wantInfo = _advi.gn;
   const bool wantHess = _advi.gn;
   arma::cube etaHessBuf;
@@ -24631,21 +24647,10 @@ static double adviElboGradCoreFR(NumericMatrix mu, NumericMatrix Lpack, NumericV
       int p = muRefThetaIdx[k];
       if (p != NA_INTEGER && p >= 1 && p <= ntheta) gThetaBuf(s, p - 1) += dataScore[k];
     }
-    if (nSens > 0) {
-      arma::mat S(1, neta);
-      for (int k = 0; k < neta; ++k) S(0, k) = eta[k];
-      arma::vec zk(1); zk[0] = 1.0;
-      arma::vec g(nSens, arma::fill::zeros);
-      arma::mat H(nSens, nSens, arma::fill::zeros);
-      impThetaScore(s, S, zk, g, H);
-      for (int t = 0; t < nSens; ++t) {
-        int th = op_focei.impThetaSensIdx[t];
-        if (th >= 0 && th < ntheta) gThetaBuf(s, th) += g[t];
-      }
-      if (wantInfo) adviInfoAdd(infoBuf.slice(s), H, ntheta);
-    }
+    if (nSens > 0) etaAll.row(s) = etav.t();
   });
   }
+  adviThetaSensPass(etaAll, nsub, cores, doParallel, ntheta, wantInfo, gThetaBuf, infoBuf);
   double elbo = 0.0;
   for (int i = 0; i < N; ++i) {
     elbo += objBuf[i];
