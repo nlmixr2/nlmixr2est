@@ -69,7 +69,7 @@
             .fm <- ui$foceiModel
           }
           if (inherits(.fm$outer, "rxode2") && !is.null(.fm$outerMeta)) {
-            c(list(augMod = .fm$outer), .fm$outerMeta)
+            c(list(augMod = .fm$outer, comp = .fm$outerComp), .fm$outerMeta)
           } else {
             NULL
           }

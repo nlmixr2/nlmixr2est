@@ -4503,10 +4503,13 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     ## cache.file=cache.file
   )
   # after the outer models, not last: the models are loaded in this order, and the last one loaded owns rxode2's
-  # event-sensitivity shape
+  # event-sensitivity shape.  The compiled companions of the outer and the sweep model ride in the bundle too, so
+  # the on-disk cache holds them (their derivation is the expensive part of a sweep or adjoint model's set-up)
   .xtra <- list(
+    outerComp = .foceiHessianSweepCompanionOf(.outerAm),
     outerSweep = .sweepAm$augMod,
-    outerSweepMeta = if (!is.null(.sweepAm)) .sweepAm[setdiff(names(.sweepAm), "augMod")]
+    outerSweepMeta = if (!is.null(.sweepAm)) .sweepAm[setdiff(names(.sweepAm), "augMod")],
+    outerSweepComp = .foceiHessianSweepCompanionOf(.sweepAm)
   )
   .ret <- append(.ret, .xtra[!vapply(.xtra, is.null, NA)], after = match("outerNodeMeta", names(.ret)))
   class(.ret) <- "foceiModelList"
@@ -4764,6 +4767,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .fast,
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
+    # (how rxode2 writes the companions the bundle carries)
+    if (!isTRUE(getOption("rxode2.adjointShare", TRUE))) "adjointNoShare",
     # a fit that reads the analytic outer Hessian needs the full second-order grid, a
     # gradient-only fit the minimal one: the two must not share a cached model
     if (.foceiOuterWantsHessian(.ui)) "outerHessianFullGrid",

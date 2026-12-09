@@ -385,13 +385,18 @@
 .foceiHessianSweepCompCache <- new.env(parent = emptyenv())
 
 #' A compiled companion of an adjoint expansion, loaded
-#' @param am augmented model (`augMod`, `adj`)
+#' @param am augmented model (`augMod`, `adj`; `comp`: the bundle's compiled companion, when it has one)
 #' @param text the companion's text (the VJP companion)
-#' @return its `trans` and state count, or NULL when it does not build
+#' @return its `trans`, state count and model, or NULL when it does not build
 #' @noRd
 .foceiHessianSweepCompanion <- function(am, text) {
   .key <- digest::digest(list(rxode2::rxModelVars(am$augMod)$md5, text))
   .m <- get0(.key, envir = .foceiHessianSweepCompCache, inherits = FALSE)
+  # the fit's model bundle carries the compiled companion (from this session or the on-disk cache)
+  if (is.null(.m) && inherits(am$comp, "rxode2")) {
+    .m <- am$comp
+    assign(.key, .m, envir = .foceiHessianSweepCompCache)
+  }
   # a library another fit unloaded is loaded again; the engine resolves the dydt by name
   if (!is.null(.m) && !isTRUE(tryCatch(rxode2::rxDynLoad(.m), error = function(e) FALSE))) {
     .m <- NULL
@@ -420,7 +425,19 @@
     assign(.key, .m, envir = .foceiHessianSweepCompCache)
   }
   .mv <- rxode2::rxModelVars(.m)
-  list(trans = .mv$trans, n = length(.mv$state))
+  list(trans = .mv$trans, n = length(.mv$state), model = .m)
+}
+
+#' The compiled companion of an outer model (its sweep or adjoint tables), for the fit's model bundle
+#' @param am outer-model list (`hs` or `adj`), or NULL
+#' @return rxode2 model, or NULL
+#' @noRd
+.foceiHessianSweepCompanionOf <- function(am) {
+  .text <- if (!is.null(am$hs)) am$hs$text else am$adj$jacComp$text
+  if (is.null(.text)) {
+    return(NULL)
+  }
+  tryCatch(.foceiHessianSweepCompanion(am, .text)$model, error = function(e) NULL)
 }
 
 #' Read the data facts the sweep Hessian's decline table needs (trust fits that ask for it)

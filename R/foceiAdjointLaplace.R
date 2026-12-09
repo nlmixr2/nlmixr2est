@@ -533,7 +533,7 @@ attr(rxUiGet.foceiOuterSweep, "rstudio") <- emptyenv()
   if (!inherits(fm$outerSweep, "rxode2") || is.null(fm$outerSweepMeta)) {
     return(NULL)
   }
-  .am <- c(list(augMod = fm$outerSweep), fm$outerSweepMeta)
+  .am <- c(list(augMod = fm$outerSweep, comp = fm$outerSweepComp), fm$outerSweepMeta)
   .hs <- .foceiHessianSweepSetup(.am)
   if (is.null(.hs)) {
     return(NULL)
