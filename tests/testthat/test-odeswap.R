@@ -26,10 +26,11 @@ nmTest({
     expect_true(p$overrideNeeded)
     expect_identical(p$nLoaded, 3L)
 
-    # neq tie -> the wider lhs wins, which is what keeps scratchNlhs at 0
+    # neq tie -> the lowest slot (the inner model, whose calc_lhs rxode2 runs on
+    # every record of every pooled solve), the wider peer reads through the scratch
     p <- .odeSwapPlanFor(c(10L, 10L), c(4L, 20L))
-    expect_identical(p$poolSlot, 1L)
-    expect_identical(p$scratchNlhs, 0L)
+    expect_identical(p$poolSlot, 0L)
+    expect_identical(p$scratchNlhs, 20L)
     expect_false(p$overrideNeeded)
 
     # fully tied -> lowest slot, so the choice never depends on source order

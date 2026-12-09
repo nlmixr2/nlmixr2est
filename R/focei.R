@@ -4322,6 +4322,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   ## Build the inner (sensitivity) model with the requested event-sensitivity
   ## method.  "jump" enables rxode2's analytic dosing-parameter sensitivities.
   inner <- .toRx(s$..inner, "compiling inner model...", eventSens = .compileEventSens, role = "rxInner", ui = ui)
+  .foceiNoteLinCmtCarryN(ui, inner)
   # fast=TRUE ll(): the separate 2nd-order inner model (exact-Hessian re-solve at eta*).
   innerHess2 <- if (!is.null(s$..innerHess2)) {
     .toRx(s$..innerHess2, "compiling inner Hessian model...", eventSens = .compileEventSens, role = "rxHess2", ui = ui)
@@ -4731,7 +4732,26 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 14: a mu-ref theta also occurring elsewhere (e.g. in the residual
   ## model) gets its own sensitivity direction, so the augmented outer model changes.
   ## Version 15: the fast gradient's augmented model integrates only the eta x direction second-order rows.
-  .cacheFormat <- 15L
+  ## Version 16: the augmented models declare the inner linCmt() carry states (#1583).
+  .cacheFormat <- 16L
+  ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
+  ## direction) is decided by code, not by the model text, so it keys the bundle too: a
+  ## bundle compiled for another map would serve wrong gradient columns.
+  ## Every fast digest carries a marker (none/error too), so none can match a bundle keyed
+  ## before the map was.
+  .dirMap <- if (.fast) {
+    tryCatch(
+      {
+        .d <- .foceiOuterDirSet(.ui)
+        if (is.null(.d)) {
+          "dirs:none"
+        } else {
+          paste0("dirs:", paste(.d$dirs, collapse = ","), ";dirTh:", paste(.d$dirTh, collapse = ","))
+        }
+      },
+      error = function(e) "dirs:error"
+    )
+  }
   .conditional <- rxode2::rxGetControl(.ui, "innerHessian", "focei") == "conditional" ||
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(
@@ -4778,6 +4798,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
+    .dirMap,
     .ui$lstExpr
   ))
 }
@@ -4873,6 +4894,7 @@ rxUiGet.foceiModel <- function(x, ...) {
       lapply(.ret, .foceiModelCacheInflate),
       cores = .nlmixr2estCompileCores(x[[1]])
     )
+    .foceiNoteLinCmtCarryN(x[[1]], .ret$inner)
     # the build's carry-cap warnings, which a cached bundle skips
     for (.w in attr(.ret, "carryCapWarnings")) {
       warning(.w, call. = FALSE)
@@ -7477,7 +7499,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       # observation from a normally-distributed one; omegaShareSubpop tells
       # calc.2LL() which etas a mixture component owns; evt is the event matrix
       # the kernel solved with, which the fit's own model cannot rebuild for an
-      # IOV fit (the occasion column is a covariate of the rewritten model only)
+      # IOV fit (the occasion column is a covariate of the rewritten model only);
+      # addProp/propT give calc.2LL() the kernel's residual SD form
       for (.v in c(
         "i1",
         "i0",
@@ -7500,7 +7523,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
         "penEtaOrd",
         "saemMstep",
         "residLogW",
-        "resW"
+        "resW",
+        "propZero",
+        "addProp",
+        "propT"
       )) {
         .saemCfg2[[.v]] <- .saemCfg[[.v]]
       }

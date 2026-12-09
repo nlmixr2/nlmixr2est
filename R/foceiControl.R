@@ -106,6 +106,9 @@
   "adjointDataFacts",
   # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
   "adjointPassed",
+  # the inner model's linCmt() carry states, declared by the
+  # augmented models too (.foceiLinCmtCarryPad())
+  "foceiLinCmtCarryN",
   # TRUE when the outer optimizer was defaulted (not user
   # specified); lets *f wrappers re-default under fast=TRUE
   "outerOptDefault",

@@ -8735,6 +8735,7 @@ struct OuterCols {
   std::vector<int> f3, i3, j3, k3;   // 3rd-order eta block d3 ll/(deta deta ddir), when built
   std::vector<int> rvar1, rvar2, ii, jj, rsig, rsig2, sigA, sigB, tr;
   std::vector< std::vector<int> > rsig1;
+  std::vector<int> cs;          // rx_cs_: per-subject covariate scales (closed-form rows)
 };
 
 struct FoceiGradPooledSetup : OuterCols {
@@ -8773,6 +8774,8 @@ struct FoceiGradPooledSetup : OuterCols {
   // (src, dst) kernel-slot pairs: a mu-ref theta's explicit residual-variance term rides in
   // a sigma slot (src) and is added to the theta's row (dst)
   std::vector<int> gFold;
+  // (slot, cs column) pairs: a covariate coefficient's row is its eta's times the subject's scale
+  std::vector<int> gScale;
 
   // the sweep Hessian (options(nlmixr2est.outerHessianSweep = TRUE)): the companion of the model's z part (its
   // Jacobian entries and second-derivative block), the tangent map (direction-major over the z states) and
@@ -8846,7 +8849,7 @@ static bool outerColsWithin(const OuterCols &C, int nlhs) {
   if (C.hasR && C.rvarf < 0) return false;
   int mx = C.predf;
   if (C.hasR && C.rvarf > mx) mx = C.rvarf;
-  const std::vector<int> *vs[] = {&C.f1, &C.f2, &C.f3, &C.rvar1, &C.rvar2, &C.rsig, &C.rsig2, &C.tr};
+  const std::vector<int> *vs[] = {&C.f1, &C.f2, &C.f3, &C.rvar1, &C.rvar2, &C.rsig, &C.rsig2, &C.tr, &C.cs};
   for (size_t v = 0; v < sizeof(vs) / sizeof(vs[0]); ++v) {
     if (!outerColsScan(*vs[v], mx)) return false;
   }
@@ -8883,6 +8886,7 @@ static void colsFromList(List cols, OuterCols &C) {
     }
   }
   if (C.hasT) C.tr = _ivFrom(cols["trans"]);
+  if (cols.containsElementNamed("cs")) C.cs = _ivFrom(cols["cs"]);
 }
 
 // Read the per-fit setup from the list .foceiGradPooledSetup() builds.  Split out of the
@@ -8937,6 +8941,7 @@ static void loadGradPooledSetupList(List st) {
   if (st.containsElementNamed("thPos"))      G.thPos = _ivFrom(st["thPos"]);
   if (st.containsElementNamed("gMap"))       G.gMap  = _ivFrom(st["gMap"]);
   if (st.containsElementNamed("gFold"))      G.gFold = _ivFrom(st["gFold"]);
+  if (st.containsElementNamed("gScale"))     G.gScale = _ivFrom(st["gScale"]);
   if (st.containsElementNamed("colsNode") && !Rf_isNull(st["colsNode"])) {
     colsFromList(as<List>(st["colsNode"]), G.colsNode);
     G.hasNode = true;
@@ -18554,6 +18559,7 @@ struct VaeOuterE {
   arma::cube A, AR, RsigDir, Rsig2;
   arma::mat A3;                 // [no, neta^2 nd] 3rd-order block, (eta l, eta m, dir k) at l + neta*(m + neta*k)
   arma::mat trans;              // [no, 4] yj/lambda/low/hi when the model has one
+  arma::vec cs;                 // per-subject covariate scales (rx_cs_), read at the first obs
   int nobs = 0;
   bool ok = false;
 };
@@ -20274,6 +20280,10 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
     lhsWalkRecord(ind, q, lhsWalk);
     odeLhs(*fns, _rxId, curT, getOpIndSolve(op, ind, q), lhs);
     if (getIndEvid(ind, kk) != 0) continue;   // dose rows: solve advanced, no output
+    if (ko == 0) {
+      E.cs.set_size(C.cs.size());
+      for (size_t c = 0; c < C.cs.size(); ++c) E.cs[c] = lhs[C.cs[c]];
+    }
     outerReadRow(C, neta, ko, lhs, E);
     if (extra) (*extra)(ko, lhs);
     ko++;
@@ -22794,6 +22804,24 @@ static void adjSeeds(const arma::mat &sd, int nOut, double *os) {
   for (arma::uword o = 0; o < sd.n_rows; ++o)
     for (int k = 0; k < nOut; ++k) os[(size_t)o * nOut + k] = sd(o, k);
 }
+// adjPop seeds: R0bar on the eta = 0 solve's R, then one set per eta predictor row (rfR a_l on R)
+static int adjCbSeedPop(int cSub, int nobs, int neta, int nOut, double *outSeed, const AdjMode &M,
+                        const AdjSub &S) {
+  arma::mat sd(nobs, nOut, arma::fill::zeros);
+  const arma::vec &r0 = (*M.S0)[(size_t)cSub].K.R0bar;
+  if ((int)r0.n_elem != nobs) return -1;
+  sd.col(1) = r0;
+  for (arma::uword o : S.floored) sd(o, 1) = 0.0;
+  adjSeeds(sd, nOut, outSeed);
+  const arma::mat &Ra = (*M.S0)[(size_t)cSub].Ra;
+  if ((int)Ra.n_rows != nobs || (int)Ra.n_cols != neta) return 1;
+  for (int l = 0; l < neta; ++l) {
+    sd.col(1) = Ra.col(l);
+    for (arma::uword o : S.floored) sd(o, 1) = 0.0;
+    adjSeeds(sd, nOut, outSeed + (size_t)(1 + l) * nobs * nOut);
+  }
+  return 1 + neta;
+}
 // pass 0 of adjCb0: read the forward solve back and hand the engine its seed sets
 static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, const AdjCtx &X, AdjSub &S,
                      int &ok) {
@@ -22803,23 +22831,9 @@ static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, con
   ok = 0;
   if (np != G.adjNp || nBase != G.adjNbase || !adjReadBack(cSub, nobs, X, S)) return -1;
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
-  if (M.kind == adjPop) {   // the seeds R0bar on the eta = 0 solve's R
+  if (M.kind == adjPop) {
     if (nAdj == 0) { ok = 1; return 0; }
-    arma::mat sd(nobs, nOut, arma::fill::zeros);
-    const arma::vec &r0 = (*M.S0)[(size_t)cSub].K.R0bar;
-    if ((int)r0.n_elem != nobs) return -1;
-    sd.col(1) = r0;
-    for (arma::uword o : S.floored) sd(o, 1) = 0.0;
-    adjSeeds(sd, nOut, outSeed);
-    // the eta predictor's rows through the frozen R: one set per row l of the inner score, seeds rfR a_l on R
-    const arma::mat &Ra = (*M.S0)[(size_t)cSub].Ra;
-    if ((int)Ra.n_rows != nobs || (int)Ra.n_cols != neta) return 1;
-    for (int l = 0; l < neta; ++l) {
-      sd.col(1) = Ra.col(l);
-      for (arma::uword o : S.floored) sd(o, 1) = 0.0;
-      adjSeeds(sd, nOut, outSeed + (size_t)(1 + l) * nobs * nOut);
-    }
-    return 1 + neta;
+    return adjCbSeedPop(cSub, nobs, neta, nOut, outSeed, M, S);
   }
   // FOCE's R0: the eta = 0 solve's R, or this solve's own
   const arma::vec &R0 = M.E0 != nullptr ? (*M.E0)[(size_t)cSub].R : E.R;
@@ -22849,6 +22863,14 @@ static void adjCbEta(int cSub, const arma::mat &Q, const AdjCtx &X, AdjSub &S, i
   for (int r = 0; r < nAdj; ++r) S.out[(size_t)r] = Q(neta, r) - arma::dot(S.K.mu, Q.col(r).head(neta));
   ok = 1;
 }
+// adjPop read: R0bar's swept quadratures, then the predictor rows' (when their sets ran)
+static void adjCbReadPop(int nPrev, const double *grad, int neta, int nAdj, int np, AdjSub &S) {
+  S.out.assign(grad, grad + nAdj);
+  S.dSth.reset();
+  if (nPrev != 1 + neta) return;
+  S.dSth.set_size(neta, nAdj);
+  for (int l = 0; l < neta; ++l) for (int r = 0; r < nAdj; ++r) S.dSth(l, r) = grad[(size_t)(1 + l) * np + r];
+}
 static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase, int np,
                   double *outSeed, const AdjCtx &X) {
   const FoceiGradPooledSetup &G = *X.G;
@@ -22859,18 +22881,12 @@ static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
   AdjSub &S = (*X.S)[(size_t)cSub];
   int &ok = (*X.ok)[(size_t)cSub];
   if (pass == 0) return adjCbSeed(cSub, nobs, nBase, np, outSeed, X, S, ok);
-  if (M.kind == adjPop) {   // R0bar's swept quadratures, then the predictor rows' (when their sets ran)
-    if ((nPrev != 1 && nPrev != 1 + neta) || grad == nullptr) return 0;
-    S.out.assign(grad, grad + nAdj);
-    S.dSth.reset();
-    if (nPrev == 1 + neta) {
-      S.dSth.set_size(neta, nAdj);
-      for (int l = 0; l < neta; ++l) for (int r = 0; r < nAdj; ++r) S.dSth(l, r) = grad[(size_t)(1 + l) * np + r];
-    }
-    ok = 1;
+  if (grad == nullptr) return 0;
+  if (M.kind == adjPop) {
+    if (nPrev == 1 || nPrev == 1 + neta) { adjCbReadPop(nPrev, grad, neta, nAdj, np, S); ok = 1; }
     return 0;
   }
-  if (nPrev != nSet || grad == nullptr) return 0;
+  if (nPrev != nSet) return 0;
   arma::mat Q(nSet, np);   // the sets' quadratures
   for (int k = 0; k < nSet; ++k)
     for (int p = 0; p < np; ++p) Q(k, p) = grad[(size_t)k * np + p];
@@ -23287,6 +23303,11 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       for (size_t q = 0; q + 1 < G.gFold.size(); q += 2) {
         gi[G.gFold[q + 1]] += gi[G.gFold[q]];
         etaPi.col(G.gFold[q + 1]) += etaPi.col(G.gFold[q]);
+      }
+      for (size_t q = 0; q + 1 < G.gScale.size(); q += 2) {
+        const double c = Es[(size_t)i].cs[G.gScale[q + 1]];
+        gi[G.gScale[q]] *= c;
+        etaPi.col(G.gScale[q]) *= c;
       }
       gmat.col(i) = gi; etaPOut.slice(i) = etaPi;
     } catch (...) {
@@ -31507,15 +31528,11 @@ static int hsSeedPop(int cSub, int nobs, int nOut, double *outSeed, int *pairSet
   *pairSet = -2;
   return 1;
 }
-// the seed at the subject's etas: the per-observation weights of the method's Hessian kernel
-static int hsSeedEta(int cSub, int nobs, int nOut, double *outSeed, int *pairSet, const HsCtx &X, VaeOuterE &E) {
+// the method's Hessian-kernel weights (gam, del, al, be) for one subject
+static void hsSeedEtaKernel(int cSub, int nobs, const HsCtx &X, VaeOuterE &E, const GradPooledBlocks &obs,
+                            arma::mat &al, arma::mat &be) {
   const FoceiGradPooledSetup &G = *X.G;
   const int ne = G.neta;
-  if (!foceiHessianExpand(E, G)) return -1;
-  (*X.pre)[(size_t)cSub] = 1;
-  GradPooledBlocks obs;
-  if (!foceiHessianStackObs(G, E, cSub, nobs, obs)) return -1;
-  arma::mat al, be;
   if (X.pop != nullptr) {
     foceiHessianSweepSeedsFoce(E.a, E.A, obs.cens, obs.lim, E.f, obs.y, (*X.pop)[(size_t)cSub].R,
                                op_focei.omegaInv, ne, (*X.gam)[(size_t)cSub], (*X.del)[(size_t)cSub], al);
@@ -31528,6 +31545,17 @@ static int hsSeedEta(int cSub, int nobs, int nOut, double *outSeed, int *pairSet
     foceiHessianSweepSeeds(E.a, E.A, E.aR, E.AR, obs.cens, obs.lim, E.f, obs.y, E.R, op_focei.omegaInv, ne,
                            G.nd + G.nsg, (*X.gam)[(size_t)cSub], (*X.del)[(size_t)cSub], al, be);
   }
+}
+// the seed at the subject's etas: the per-observation weights of the method's Hessian kernel
+static int hsSeedEta(int cSub, int nobs, int nOut, double *outSeed, int *pairSet, const HsCtx &X, VaeOuterE &E) {
+  const FoceiGradPooledSetup &G = *X.G;
+  const int ne = G.neta;
+  if (!foceiHessianExpand(E, G)) return -1;
+  (*X.pre)[(size_t)cSub] = 1;
+  GradPooledBlocks obs;
+  if (!foceiHessianStackObs(G, E, cSub, nobs, obs)) return -1;
+  arma::mat al, be;
+  hsSeedEtaKernel(cSub, nobs, X, E, obs, al, be);
   const arma::vec &gm = (*X.gam)[(size_t)cSub], &dl = (*X.del)[(size_t)cSub];
   for (int o = 0; o < nobs; ++o) {
     double *sd = outSeed + (size_t)o * nOut;
@@ -31855,7 +31883,7 @@ static void foceiHessianAssemble(void *ptr) {
 static bool foceiHessianSensitivitySupport(int n) {
   const auto &g = _gradPooled;
   return op_foceiUseAnalyticGrad && g.ok && !g.isLL && g.neta > 0 &&
-    g.neta == op_focei.neta && (int)g.gMap.size() == n && !g.nLam && g.gFold.empty() &&
+    g.neta == op_focei.neta && (int)g.gMap.size() == n && !g.nLam && g.gFold.empty() && g.gScale.empty() &&
     g.hasR && !g.f2.empty() && !g.rvar2.empty() &&
     // main's route reads the theta-theta rows, which the minimal grid leaves out; the sweep carries its own
     // layout and reads none of them (foceiHessianMinimalRefused guards the sweep-less minimal model)
@@ -31917,7 +31945,7 @@ extern "C" int nlmixr2FoceiOuterHessian(const double *theta, int n, double relSt
 static std::string foceiFdFullSweepKernelWhy(const FoceiGradPooledSetup &G) {
   return std::string("the fit has no sensitivity kernel at this point (") + (op_foceiUseAnalyticGrad ? "" : "gate ") + (G.ok ? "" : "ok ") +
     (G.isLL ? "ll " : "") + (G.neta > 0 ? "" : "neta0 ") + (G.neta == op_focei.neta ? "" : "netaDiff ") + (G.nLam ? "lam " : "") +
-    (G.gFold.empty() ? "" : "fold ") + (G.hasR ? "" : "noR ") + (G.f2.empty() ? "f2empty " : "") + (G.rvar2.empty() ? "rvar2empty" : "") + ")";
+    (G.gFold.empty() ? "" : "fold ") + (G.gScale.empty() ? "" : "covScale ") + (G.hasR ? "" : "noR ") + (G.f2.empty() ? "f2empty " : "") + (G.rvar2.empty() ? "rvar2empty" : "") + ")";
 }
 // R = 1/2 the symmetrized kernel Hessian in the step's (theta, Omega) order
 static bool foceiFdFullSweepRFill(const FdFullCtx &c, const std::vector<int> &row, const arma::mat &h, arma::mat &R) {
