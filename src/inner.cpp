@@ -21461,6 +21461,8 @@ struct LapSub {
   arma::mat Hn, Hi;         // Oi - sum A and its inverse
   arma::mat Afwd;           // sum A from the forward second-order states
   arma::vec csVal;          // covariate scales
+  double rho = 0.0;         // AGQ node: minus the node's log-density sum
+  arma::vec gam;            // AGQ node: the node's score of Phi = -J (minus sum a plus Oi eta)
   // the endpoint (CMT) basis of this model while the engine sweeps: a model that shares the pool with a larger
   // one reads its endpoint switch (rxEq(CMT, n)) in its own numbering, which the companion's output gradients
   // need too; the shift is undone when the sweep's quadratures are back
@@ -21474,7 +21476,13 @@ struct LapCtx {
   std::vector<char> *pre;
   std::vector<LapSub> *S;
   std::vector<int> *ok;
+  int kind = 0;                                   // lapPlain, or one of the AGQ solves below
+  const std::vector<arma::mat> *Wm = nullptr;     // lapAgqW: -A of each subject
 };
+// the solves of a Laplace adjoint gradient (lapPlain) and of the AGQ one on the same model: the mode's Hessian-row
+// sets (lapAgqH), a node's score and log-density sweep (lapAgqNode), the fixed matrix -A as the contraction (lapAgqW)
+enum LapKind { lapPlain, lapAgqH, lapAgqNode, lapAgqW };
+static int lapNSet(int kind, int neta) { return kind == lapPlain ? neta + 2 : (kind == lapAgqH ? neta : 1); }
 static bool lapReadBack(int cSub, int nobs, const LapCtx &X, LapSub &S) {
   const FoceiGradPooledSetup &G = *X.G;
   (*X.pre)[(size_t)cSub] = 0;
@@ -21496,7 +21504,7 @@ static bool lapReadBack(int cSub, int nobs, const LapCtx &X, LapSub &S) {
 // Pass 0 of the Laplace adjoint callback: read the subject back and seed the neta + 2 output sets
 static int lapSeed0(int cSub, int nobs, int nBase, int np, double *outSeed, const LapCtx &X, LapSub &S, bool dbg) {
   const FoceiGradPooledSetup &G = *X.G;
-  const int neta = G.neta, nOut = G.adjNout, nSet = neta + 2;
+  const int neta = G.neta, nOut = G.adjNout, nSet = lapNSet(X.kind, neta);
   if (np != G.adjNp || nBase != G.adjNbase || nOut != 1 + neta + neta * (neta + 1) / 2) {
     if (dbg) REprintf("[lapAdj] shape np %d/%d nBase %d/%d nOut %d\n", np, G.adjNp, nBase, G.adjNbase, nOut);
     return -1;
@@ -21513,6 +21521,22 @@ static int lapSeed0(int cSub, int nobs, int nBase, int np, double *outSeed, cons
     if (dbg) REprintf("[lapAdj] subject %d: the log-density or its derivatives beyond 1e10 (a zero prediction)\n", cSub);
     return -1;
   }
+  if (X.kind == lapAgqNode) {   // an AGQ node: minus its log-density sum, its score of Phi, the seed 1 on L
+    S.rho = -arma::accu(E.f);
+    S.gam = (*X.Oi) * arma::vec(X.ebes->row(cSub).t());
+    for (int l = 0; l < neta; ++l) S.gam[l] -= arma::accu(E.a.col(l));
+    std::fill(outSeed, outSeed + (size_t)nobs * nOut, 0.0);
+    for (int o = 0; o < nobs; ++o) outSeed[(size_t)o * nOut] = 1.0;
+    return 1;
+  }
+  if (X.kind == lapAgqW) {      // the AGQ contraction: the seeds -A on the A outputs
+    const arma::mat &Wm = (*X.Wm)[(size_t)cSub];
+    std::fill(outSeed, outSeed + (size_t)nobs * nOut, 0.0);
+    for (int o = 0; o < nobs; ++o)
+      for (int l = 0; l < neta; ++l)
+        for (int k = 0; k <= l; ++k) outSeed[(size_t)o * nOut + 1 + neta + l * (l + 1) / 2 + k] = (k == l ? 1.0 : 2.0) * Wm(k, l);
+    return 1;
+  }
   arma::mat A(neta, neta);
   for (int k = 0; k < neta; ++k)
     for (int l = 0; l < neta; ++l) A(k, l) = arma::accu(E.A.slice(l).col(k));
@@ -21526,6 +21550,7 @@ static int lapSeed0(int cSub, int nobs, int nBase, int np, double *outSeed, cons
   std::fill(outSeed, outSeed + (size_t)nSet * nobs * nOut, 0.0);
   for (int o = 0; o < nobs; ++o) {
     for (int l = 0; l < neta; ++l) outSeed[((size_t)l * nobs + o) * nOut + 1 + l] = 1.0;
+    if (X.kind == lapAgqH) continue;
     outSeed[((size_t)neta * nobs + o) * nOut] = 1.0;
     for (int l = 0; l < neta; ++l)
       for (int k = 0; k <= l; ++k)
@@ -21536,7 +21561,7 @@ static int lapSeed0(int cSub, int nobs, int nBase, int np, double *outSeed, cons
 static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase, int np,
                   double *outSeed, const LapCtx &X) {
   const FoceiGradPooledSetup &G = *X.G;
-  const int neta = G.neta, nAdj = G.adjNp - neta, nSet = neta + 2;
+  const int neta = G.neta, nAdj = G.adjNp - neta, nSet = lapNSet(X.kind, neta);
   LapSub &S = (*X.S)[(size_t)cSub];
   int &ok = (*X.ok)[(size_t)cSub];
   const bool dbg = getenv("NLMIXR2EST_GRAD_DECLINE") != NULL;
@@ -21550,6 +21575,7 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
   for (int k = 0; k < nSet; ++k)
     for (int p = 0; p < np; ++p) S.Q(k, p) = grad[(size_t)k * np + p];
   if (!S.Q.is_finite()) return 0;
+  if (X.kind == lapAgqNode || X.kind == lapAgqW) { ok = 1; return 0; }
   {
     // the sweep's rows of sum A (eta quadratures of the a_l sets) must be the forward second-order states' sum A: they
     // are not at an observation at a zero prediction under a prediction-dependent variance (derivatives of log f), and
@@ -21580,13 +21606,14 @@ static int lapCb(int cSub, int pass, int nPrev, const double *grad, const double
 // The engine call of the Laplace adjoint: 0, or the decline site
 static int lapSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                     const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
-                    std::vector<VaeOuterE> &Es, std::vector<LapSub> &S) {
+                    std::vector<VaeOuterE> &Es, std::vector<LapSub> &S, int kind = lapPlain,
+                    const std::vector<arma::mat> *Wm = nullptr) {
   op_focei.lapKink = 0;
   S.assign((size_t)nsub, LapSub());
   Es.assign((size_t)nsub, VaeOuterE());
   std::vector<char> pre((size_t)nsub, 0);
   std::vector<int> ok((size_t)nsub, 0);
-  LapCtx X{&G, &Oi, &ebes, op, &Es, &pre, &S, &ok};
+  LapCtx X{&G, &Oi, &ebes, op, &Es, &pre, &S, &ok, kind, Wm};
   struct Reg {
     ~Reg() {
       nmAdjSeedKSet(NULL, NULL, 0);
@@ -21594,7 +21621,7 @@ static int lapSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
       nmAdjJacSet(NULL, 0, 0, NULL, NULL);
     }
   } reg;
-  nmAdjSeedKSet(lapCb, &X, neta + 2);
+  nmAdjSeedKSet(lapCb, &X, lapNSet(kind, neta));
   nmAdjJacSet(G.adjJacFn, G.adjJacN, (int)G.adjJacRow.size(), G.adjJacRow.data(), G.adjJacCol.data());
   nmAdjJac2Set(G.adjJacVal.data(), (int)G.adjH2.size() / 4, G.adjH2.data(), G.adjH2Dim[0], G.adjH2Dim[1], G.adjH2Dim[2], 0);
   nmAdjPairSet(NULL, NULL, NULL, 0, G.adjNbase, G.adjNbase, 0, G.adjNout, 2);
@@ -21686,6 +21713,124 @@ static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> 
   return gOut.is_finite() || declineHere(37);
 }
 
+// ---- AGQ gradient of an ll() endpoint on the Laplace adjoint model -------------------------------------------------
+// The objective is a log-sum over the nodes eta_j = eta^ + sqrt(2) G x_j (G the inverse upper Cholesky factor of the exact
+// inner Hessian Hn) less half the log-determinant; its gradient (derivation in AGQ-ADJOINT.md) is the Laplace one with
+//   - one first-order sweep per node trajectory (seed 1 on L), weighted by the node's softmax weight p_j,
+//   - the log-determinant contraction W = Hn^-1 / 2 replaced by W = -A (A: -Hn^-1 / 2 plus the Cholesky derivative),
+//   - the mode's adjoint vector lambda = Hn^-1 (sum_j p_j gam_j - d pi / d eta), gam_j the node's score of Phi,
+//   - mu-referenced thetas: -2 Oi (etabar - lambda), etabar = sum_j p_j eta_j,
+//   - omega k: sum_j p_j eta_j' dOi_k eta_j - 2 tr28_k - 2 A : dOi_k - 2 lambda' dOi_k eta^.
+// Solves: the mode (Hessian-row sets), one per node, the mode again with the -A seeds.
+static bool lapAdjAgqGrad(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
+                          const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28, int cores,
+                          rx_solving_options *op, int nsub, arma::vec &gOut, arma::cube &etaPOut) {
+  const int neta = G.neta, nth = G.nth, nom = G.nom, nAdj = G.adjNp - neta, nn = (int)_aqn;
+  if (!G.adjOn || (int)G.adjType.size() != nth) return declineHere(36);
+  if (nn <= 0 || op_focei.aqx == NULL || op_focei.aqw == NULL) return declineHere(16);
+  arma::mat qx(op_focei.aqx, nn, neta, false, true), qw(op_focei.aqw, nn, neta, false, true);
+  arma::vec lw(nn);
+  for (int k = 0; k < nn; ++k) lw[k] = arma::accu(arma::log(qw.row(k)));
+  OdeSwapEsBatch esBatch(odeSlotOuter);
+  OdeFitTolGuard tolGuard;
+  std::vector<VaeOuterE> Es;
+  std::vector<LapSub> S;
+  int site = lapSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, Es, S, lapAgqH);
+  if (site != 0) { op_focei.adjRefusedSite = site; return declineHere(site); }
+  std::vector<arma::mat> Ginv((size_t)nsub);
+  for (int i = 0; i < nsub; ++i) {
+    arma::mat ch;
+    if (!arma::chol(ch, S[(size_t)i].Hn)) return declineHere(18);
+    if (!R_finite(arma::rcond(S[(size_t)i].Hn)) || arma::rcond(S[(size_t)i].Hn) < 1e-10) return declineHere(19);
+    if (!arma::inv(Ginv[(size_t)i], arma::trimatu(ch))) return declineHere(20);
+  }
+  std::vector<arma::mat> etaN((size_t)nsub, arma::mat(nn, neta)), gam((size_t)nsub, arma::mat(nn, neta)),
+    sweptN((size_t)nsub, arma::mat(nn, std::max(nAdj, 0)));
+  std::vector<arma::vec> phi((size_t)nsub, arma::vec(nn));
+  for (int k = 0; k < nn; ++k) {
+    arma::mat etaK((unsigned int)nsub, (unsigned int)neta);
+    for (int i = 0; i < nsub; ++i)
+      etaK.row(i) = ebes.row(i) + (M_SQRT2 * (Ginv[(size_t)i] * qx.row(k).t())).t();
+    std::vector<VaeOuterE> Ek;
+    std::vector<LapSub> Sk;
+    site = lapSolve(G, thVals, etaK, Oi, cores, op, nsub, neta, Ek, Sk, lapAgqNode);
+    if (site != 0) { op_focei.adjRefusedSite = site; return declineHere(site); }
+    for (int i = 0; i < nsub; ++i) {
+      const LapSub &Si = Sk[(size_t)i];
+      const arma::vec e = etaK.row(i).t();
+      etaN[(size_t)i].row(k) = e.t();
+      phi[(size_t)i][k] = Si.rho + 0.5 * arma::dot(e, Oi * e);
+      gam[(size_t)i].row(k) = Si.gam.t();
+      for (int r = 0; r < nAdj; ++r) sweptN[(size_t)i](k, r) = Si.Q(0, r);
+    }
+  }
+  std::vector<arma::vec> p((size_t)nsub), b((size_t)nsub);
+  std::vector<arma::mat> Amat((size_t)nsub), Wm((size_t)nsub);
+  for (int i = 0; i < nsub; ++i) {
+    if (!foceiAdjAgqNodes(S[(size_t)i].Hi, Ginv[(size_t)i], qx, lw, phi[(size_t)i], gam[(size_t)i], p[(size_t)i], b[(size_t)i],
+                          Amat[(size_t)i])) return declineHere(18);
+    Wm[(size_t)i] = -Amat[(size_t)i];
+  }
+  std::vector<VaeOuterE> EsW;
+  std::vector<LapSub> SW;
+  site = lapSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, EsW, SW, lapAgqW, &Wm);
+  if (site != 0) { op_focei.adjRefusedSite = site; return declineHere(site); }
+  op_focei.nAdjSeeded++;
+  arma::mat gInd((unsigned int)(nth + nom), (unsigned int)nsub, arma::fill::zeros);
+  arma::cube etaPCov;
+  if (gradWantEtaP) etaPCov.zeros(neta, nth + nom, nsub);
+  for (int i = 0; i < nsub; ++i) {
+    const LapSub &Si = S[(size_t)i], &Sw = SW[(size_t)i];
+    const arma::vec eta = ebes.row(i).t();
+    arma::vec dpi(neta);
+    for (int l = 0; l < neta; ++l) dpi[l] = Sw.Q(0, nAdj + l);
+    const arma::vec lam = Si.Hi * (-b[(size_t)i] - dpi);
+    const arma::vec etabar = etaN[(size_t)i].t() * p[(size_t)i];
+    const arma::vec mu = -2.0 * (Oi * (etabar - lam));
+    arma::vec gi(nth + nom, arma::fill::zeros);
+    arma::mat eP(neta, nth + nom, arma::fill::zeros);
+    int rank = 0;
+    for (int q = 0; q < nth; ++q) {
+      if (G.adjType[(size_t)q] == 0) {
+        const int k = G.adjSrc[(size_t)q] - 1;
+        gi[q] = mu[k];
+        if (gradWantEtaP) eP.col(q) = Si.Hi * arma::vec(Si.Q.col(nAdj + k).head(neta));
+      } else if (G.adjType[(size_t)q] == 1) {
+        double v = arma::dot(p[(size_t)i], sweptN[(size_t)i].col(rank)) + Sw.Q(0, rank);
+        for (int l = 0; l < neta; ++l) v -= lam[l] * Si.Q(l, rank);
+        gi[q] = -2.0 * v;
+        if (gradWantEtaP) eP.col(q) = Si.Hi * arma::vec(Si.Q.col(rank).head(neta));
+        rank++;
+      }
+    }
+    for (int q = 0; q < nth; ++q)
+      if (G.adjType[(size_t)q] == 2) {
+        const int s = G.adjSrc[(size_t)q];
+        gi[q] = Si.csVal[(size_t)q] * (s > 0 ? mu[s - 1] : gi[-s - 1]);
+        if (gradWantEtaP)
+          eP.col(q) = Si.csVal[(size_t)q] *
+            (s > 0 ? arma::vec(Si.Hi * arma::vec(Si.Q.col(nAdj + s - 1).head(neta))) : arma::vec(eP.col(-s - 1)));
+      }
+    for (int k = 0; k < nom; ++k) {
+      const arma::mat &dOi = dOiEst.slice(k);
+      double v = 0.0;
+      for (int j = 0; j < nn; ++j) {
+        const arma::vec e = etaN[(size_t)i].row(j).t();
+        v += p[(size_t)i][j] * arma::as_scalar(e.t() * dOi * e);
+      }
+      gi[nth + k] = v - 2.0 * tr28[k] - 2.0 * arma::accu(Amat[(size_t)i] % dOi) - 2.0 * arma::dot(lam, dOi * eta);
+      if (gradWantEtaP) eP.col(nth + k) = Si.Hi * (-(dOi * eta));
+    }
+    if (!gi.is_finite()) return declineHere(35);
+    gInd.col(i) = gi;
+    if (gradWantEtaP) etaPCov.slice(i) = eP;
+  }
+  gOut = arma::sum(gInd, 1);
+  etaPOut = etaPCov;
+  _gradIndKer = gInd;
+  return gOut.is_finite() || declineHere(37);
+}
+
 static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
                              const std::vector<double> &thVals, const arma::mat &ebesIn,
                              const arma::mat &Oi, const arma::cube &dOiEst,
@@ -21714,7 +21859,10 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   _gradEtaHat = ebes;
   const double hFD = 1e-4;
   _gradIndKer.reset();
-  if (G.lapOn) return lapAdjGrad(G, thVals, ebes, Oi, dOiEst, tr28, cores, op, nsub, gOut, etaPOut);
+  if (G.lapOn) {
+    return G.nAGQ > 1 ? lapAdjAgqGrad(G, thVals, ebes, Oi, dOiEst, tr28, cores, op, nsub, gOut, etaPOut)
+                      : lapAdjGrad(G, thVals, ebes, Oi, dOiEst, tr28, cores, op, nsub, gOut, etaPOut);
+  }
 
   // Prefer the eta-only 2nd-order model for the 2*(nth+nom) perturbation solves; fall
   // back to the full augmented model when it is unavailable or cannot pool.

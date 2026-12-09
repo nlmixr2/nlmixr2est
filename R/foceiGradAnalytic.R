@@ -102,7 +102,7 @@
       ## model setup; fall back to building it, and then to the order-2 model, which is
       ## what the nodes used before that optimization existed.
       .colsNode <- NULL
-      if (.nAGQ > 1L) {
+      if (.nAGQ > 1L && is.null(am$adj)) {
         .amN <- tryCatch(
           {
             .fmN <- ui$foceiModel
@@ -539,7 +539,7 @@
       etaNames = .map$etaNames,
       interaction = 0L,
       foceType = 0L,
-      nAGQ = 1L
+      nAGQ = as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L))
     ))
   }
   interaction <- as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) # 1 FOCEI / 0 FOCE
@@ -874,7 +874,12 @@
       if (isTRUE(as.logical(rxode2::rxGetControl(ui, "fo", FALSE)))) {
         return(FALSE)
       }
-      if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) {
+      # adaptive quadrature has no forward analytic gradient for an ll() endpoint; only the adjoint route (which
+      # says at set-up when it declines, and then clears adjointGrad) forms one
+      if (
+        as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
+          !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))
+      ) {
         return(FALSE)
       }
       if (!.analyticGradAllowsIov(ui, caller)) {

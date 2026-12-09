@@ -37,7 +37,18 @@ NULL
       }
     },
     agq = function(x) {
-      if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 1L)) > 1L) "adaptive quadrature (nAGQ > 1) is not covered"
+      if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 1L)) > 1L) {
+        if (!identical(rxode2::rxGetControl(x$ui, "agqCenter", "mode"), "mode")) {
+          "adaptive quadrature with agqCenter other than \"mode\" is not covered"
+        } else if (
+          is.finite(as.numeric(rxode2::rxGetControl(x$ui, "agqLow", -Inf))) ||
+            is.finite(as.numeric(rxode2::rxGetControl(x$ui, "agqHi", Inf)))
+        ) {
+          "adaptive quadrature with a finite agqLow / agqHi is not covered"
+        } else if (isTRUE(as.logical(rxode2::rxGetControl(x$ui, "cholSEOpt", FALSE)))) {
+          "adaptive quadrature with cholSEOpt is not covered"
+        }
+      }
     },
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",

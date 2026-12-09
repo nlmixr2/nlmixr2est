@@ -1416,6 +1416,9 @@
 #'   trajectories each get one backward sweep and the dependence of the node
 #'   placement on the inner Hessian one more seed set at the mode; this is exact
 #'   but slower per gradient than the forward AGQ gradient by about 1.1 to 3 times on the models tried.
+#'   With an `ll()` endpoint and `nAGQ > 1` the adjoint is the only analytic gradient (the forward route
+#'   uses finite differences there): the node trajectories reuse the second-order eta model and the
+#'   sweep of the Laplace adjoint, and the gradient is about ten times faster than the finite-difference one.
 #'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
