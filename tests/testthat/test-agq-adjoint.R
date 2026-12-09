@@ -263,7 +263,7 @@ nmTest({
         v <- exp(tv)
         d/dt(depot) <- -ka * depot
         d/dt(center) <- ka * depot - cl / v * center
-        f(depot) <- exp(tf)
+        f(depot) <- exp(tf + eta.cl)   # an eta in a modeled bioavailability is not covered (an eta-free one is)
         cp <- center / v
         ll(err) ~ -0.5 * log(2 * pi) - log(add.sd) - 0.5 * ((DV - cp) / add.sd)^2
       })
