@@ -4680,6 +4680,29 @@ static bool refineFocePlusEta(double *eta, int id) {
   }
 }
 
+// ---- the objective as the Lagrangian at the computed mode (options(nlmixr2est.objLagrangian)) ----
+// Per subject the objective is l(eta) + pi(eta) (l = 2 likInner0 the inner objective, pi = log det Ht the penalty).  With
+// a computed mode eta-hat = eta* + delta, l has an error O(delta^2) but pi has (d pi/d eta) delta, first order.  The
+// Lagrangian l + pi - lambda' S, S = 2 grad(likInner0)(eta-hat) the inner score and lambda' H = d pi/d eta (H = 2 Hf the
+// exact inner Hessian), cancels it: equal to (l + pi)(eta*) + O(delta^2).  With u = Hf^-1 (d pi/d eta)^T,
+// lambda' S = u' grad(likInner0); LikInner2's log-likelihood scale (objective = -2 lik) takes lik += 0.5 u' lp.
+// mode 0 off (bit-identical), else u of the last gradient call of the subject (none before the first).
+static int _lagMode = 0;
+static bool _lagAuto = false;          // option unset: the multiplier is stored only where the correction applies
+static std::vector<double> _lagU;      // nsub x neta, row i = u of subject i
+static std::vector<char> _lagHave;
+static void lagReserve(int nsub, int neta) {
+  if (_lagU.size() != (size_t)nsub * (size_t)neta) {
+    _lagU.assign((size_t)nsub * (size_t)neta, 0.0);
+    _lagHave.assign((size_t)nsub, 0);
+  }
+}
+static void lagStore(int i, const arma::vec &u) {
+  if ((int)u.n_elem != (int)op_focei.neta || !u.is_finite() || (size_t)(i + 1) * u.n_elem > _lagU.size()) return;
+  std::copy(u.begin(), u.end(), &_lagU[(size_t)i * u.n_elem]);
+  _lagHave[(size_t)i] = 1;
+}
+
 double LikInner2(double *eta, int likId, int id) {
   focei_ind *fInd = &(inds_focei[id]);
   if (!refineFocePlusEta(eta,id)) {
@@ -4696,6 +4719,9 @@ double LikInner2(double *eta, int likId, int id) {
     // print(wrap(op_focei.logDetOmegaInv5));
     lik = -likInner0(eta, id);
     // print(wrap(lik));
+    arma::vec lagLp;   // the inner score at eta, before the Hessian's finite differences move lp
+    const bool lagUse = _lagMode > 0 && likId == 0 && _aqn <= 1 && op_focei.fo == 0 && op_focei.neta > 0;
+    if (lagUse) lagLp = arma::vec(fInd->lp, op_focei.neta);
     rx = getRxSolve_();
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
     rx_solving_options *op = getSolvingOptions(rx);
@@ -4847,6 +4873,15 @@ double LikInner2(double *eta, int likId, int id) {
       //lik = 0.5*op_focei.neta * M_LN2 + det_Ginv_5 + log(slik);
       lik = log(slik) + logH0diag + curLogDetOmegaInv5();
     }
+    // Laplace = one node of the adaptive rule: the same Laplace objective, the same first-order mode error
+    if (lagUse && (_aqn == 0 || (_aqn == 1 && op_focei.aqCenter == 0)) && lagLp.is_finite()) {
+      double corr = 0.0;
+      {
+        if ((size_t)(id + 1) * op_focei.neta <= _lagU.size() && _lagHave[(size_t)id])
+          corr = 0.5 * arma::dot(arma::vec(&_lagU[(size_t)id * op_focei.neta], op_focei.neta), lagLp);
+      }
+      if (R_FINITE(corr)) lik += corr;
+    }
   }
   lik += fInd->tbsLik;
   if (likId == 0){
@@ -4857,6 +4892,33 @@ double LikInner2(double *eta, int likId, int id) {
     fInd->lik[likId] = -2*lik;
   }
   return lik;
+}
+
+// TEST HOOK (inside an outerOpt hook, i.e. while a fit is set up): subject `id`'s objective contribution -2 LikInner2 at `eta`
+// (the saved eta when empty) under objLagrangian mode `mode`, with the inner score and the stored multiplier u there.
+//[[Rcpp::export(".foceiLagProbe")]]
+List foceiLagProbe_(NumericVector eta, int id, int mode) {
+  const int i = id - 1, ne = op_focei.neta;
+  focei_ind *fInd = &(inds_focei[i]);
+  std::vector<double> e((size_t)ne);
+  if (eta.size() == ne) std::copy(eta.begin(), eta.end(), e.begin());
+  else std::copy(&fInd->saveEta[0], &fInd->saveEta[0] + ne, e.begin());
+  std::vector<double> sv(&fInd->saveEta[0], &fInd->saveEta[0] + ne);
+  const double lik0 = fInd->lik[0];
+  const int old = _lagMode;
+  _lagMode = mode;
+  fInd->setup = 0;
+  double lik = LikInner2(e.data(), 0, i);
+  _lagMode = old;
+  NumericVector lp(ne), u(ne), ee(e.begin(), e.end());
+  for (int k = 0; k < ne; ++k) {
+    lp[k] = fInd->lp[k];
+    u[k] = ((size_t)(i + 1) * ne <= _lagU.size() && _lagHave[(size_t)i]) ? _lagU[(size_t)i * ne + k] : NA_REAL;
+  }
+  std::copy(sv.begin(), sv.end(), &fInd->saveEta[0]);
+  fInd->lik[0] = lik0;
+  fInd->setup = 0;
+  return List::create(_["obj"] = -2.0 * lik, _["lp"] = lp, _["u"] = u, _["eta"] = ee);
 }
 
 static bool evaluateInner(double *eta, int id, FoceiInnerResult &result, mat &H, mat &H0) {
@@ -7438,6 +7500,7 @@ static int foceiLik0NBad = 0;
 // (exact-Hessian Newton to the mode after the inner), 2 "newton1" (one capped exact step).
 static int _etaPolish = 0;
 static int _etaPolishRevert = 0;   // newton1 steps rejected by the objective check (per fit)
+static inline bool lagStoreOn(bool adjOn) { return _lagMode > 0 && (!_lagAuto || adjOn || _etaPolish == 0); }
 static void innerEtaPolish();   // the eta-mode polish, defined with the gradient
 static void etaPolishReset();   // clears the polish mode and its cached state
 static inline double foceiLik0(double *theta) {
@@ -17677,6 +17740,20 @@ Environment foceiFitCpp_(Environment e){
   _foceiProgInPlace = nmProgressInPlace();
   _etaPolish = 0;
   _etaPolishRevert = 0;
+  {
+    // options(nlmixr2est.objLagrangian = NULL (default: on where it applies) | FALSE | TRUE | 1 | 2): the objective as the
+    // Lagrangian at the computed mode.  Default ("auto"): on once the adjoint route or a forward gradient without the eta
+    // polish has stored a multiplier; a forward route with the exact-Hessian polish never stores one, so it stays plain.
+    SEXP lo_ = Rf_GetOption1(Rf_install("nlmixr2est.objLagrangian"));
+    _lagMode = 1;
+    _lagAuto = true;
+    if (TYPEOF(lo_) == LGLSXP && Rf_length(lo_) == 1 && LOGICAL(lo_)[0] != NA_LOGICAL) {
+      _lagAuto = false; _lagMode = LOGICAL(lo_)[0] == 1 ? 1 : 0;
+    } else if ((TYPEOF(lo_) == REALSXP || TYPEOF(lo_) == INTSXP) && Rf_length(lo_) == 1) {
+      _lagAuto = false; _lagMode = (int)Rf_asInteger(lo_);
+    }
+    _lagU.clear(); _lagHave.clear();
+  }
   if (e.exists("control")) {
     List ctl = as<List>(e["control"]);
     if (ctl.containsElementNamed("etaPolish")) {
@@ -21133,6 +21210,7 @@ struct AdjSub {
   arma::ivec cens;
   arma::uvec floored;
   std::vector<double> out;   // the swept thetas' quadratures
+  arma::vec lam;             // objective Lagrangian multiplier H^-1 u = mu - 2 H^-1 G (FOCEI)
   FoceiAdj K;
   // the Laplace adjoint (adjLap, see lapCb0)
   arma::mat Q, Hi;
@@ -23207,6 +23285,15 @@ static void adjCbReadPop(int nPrev, const double *grad, int neta, int nAdj, int 
   S.dSth.set_size(neta, nAdj);
   for (int l = 0; l < neta; ++l) for (int r = 0; r < nAdj; ++r) S.dSth(l, r) = grad[(size_t)(1 + l) * np + r];
 }
+// lambda = H^-1 u = mu - 2 H^-1 G, G the inner score at ehat (Omega^-1 eta + the observations' rho_f a + rho_R aR;
+// FOCE: R frozen, no aR term)
+static void adjCbLam(const arma::mat &H, const arma::vec &ehat, const arma::mat &Oi, const VaeOuterE &E, bool foce,
+                     AdjSub &S) {
+  arma::vec Gs = Oi * ehat + E.a.t() * S.K.rf;
+  if (!foce) Gs += E.aR.t() * S.K.rR;
+  arma::vec x;
+  if (Gs.is_finite() && arma::solve(x, H, Gs) && x.is_finite()) S.lam = S.K.mu - 2.0 * x;
+}
 // adjEta read: the exact Hessian H, the mode's sensitivity mu and the swept thetas from the sets' quadratures
 static void adjCbReadEta(int cSub, int nSet, int neta, int nAdj, int np, const double *grad, const AdjCtx &X,
                          AdjSub &S, int &ok) {
@@ -23224,6 +23311,8 @@ static void adjCbReadEta(int cSub, int nSet, int neta, int nAdj, int np, const d
   const arma::vec ehat = X.ebes->row(cSub).t();
   const arma::vec rhs = Q.row(neta).cols(nAdj, nAdj + neta - 1).t() + 2.0 * (*X.Oi) * ehat;
   if (!foceiAdjMu(S.K, E.a, E.aR, H, rhs, S.floored, M.foce, M.foce && M.E0 != nullptr, M.live)) return;
+  S.lam.reset();
+  if (_lagMode > 0 && !M.live) adjCbLam(H, ehat, *X.Oi, E, M.foce, S);
   // the swept thetas: A's quadratures less mu_l times the H sets'
   S.out.assign((size_t)nAdj, 0.0);
   for (int r = 0; r < nAdj; ++r) S.out[(size_t)r] = Q(neta, r) - arma::dot(S.K.mu, Q.col(r).head(neta));
@@ -23617,6 +23706,8 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   for (size_t q = 0; q < G.dirTh.size(); ++q) dirThV[q] = G.dirTh[q];
   for (size_t q = 0; q < G.sigCol.size(); ++q) sigColV[q] = G.sigCol[q];
   int kcores = cores < 1 ? 1 : cores;
+  const bool lagOn = lagStoreOn(G.adjOn);
+  if (lagOn) lagReserve(nsub, neta);
   nmForEachSubject(rx, nsub, kcores, kcores > 1, [&](int i) {
     if (!Es[(size_t)i].ok) return;
     try {
@@ -23637,6 +23728,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
         adjSubjectEtaP(G, adjS[(size_t)i], popS.empty() ? nullptr : &popS[(size_t)i], Es[(size_t)i],
                        needE0 ? E0s[(size_t)i] : Es[(size_t)i], isFoce, isFoce && G.foceType == 1,
                        ebesUse.row(i).t(), Oi, dOiEst, sigColV, etaPi);
+        if (lagOn) lagStore(i, adjS[(size_t)i].lam);
       } else if (isAgq) {
         // Node arrays are NODE-MAJOR for this subject: node k occupies rows
         // k*no .. k*no+no-1.  y does not vary by node, so the kernel reuses yv.
@@ -23671,10 +23763,13 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
         // solve under foce+.  ehat is the FOCE mode from the Newton, not the inner eta.
         arma::mat aRei = B.aRe.rows(o0, o1), aRci = B.aRc.rows(o0, o1);
         arma::mat R0sigi = (nsg > 0) ? arma::mat(B.R0sig.rows(o0, o1)) : arma::mat(o1 - o0 + 1, 0);
+        arma::vec lagLamF;
         foceiGradSubjectFoceFR_(ai, Ai, aRei, aRci, R0sigi, dvi, censi, limi,
                                 B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
                                 ebesUse.row(i).t(), Oi, dOiEst, tr28,
-                                neta, nth, nsg, nom, dirThV, sigColV, B.fp, gi, etaPi, G.censOpt);
+                                neta, nth, nsg, nom, dirThV, sigColV, B.fp, gi, etaPi, G.censOpt,
+                                lagOn ? &lagLamF : nullptr);
+        if (lagOn && lagLamF.n_elem == (arma::uword)neta) lagStore(i, lagLamF);
       } else if (fullDet) {
         const VaeOuterE &E = Es[(size_t)i];
         foceiGradSubjectFullFR_(E.a, E.A, Ath[(size_t)i], E.aR, E.AR, AthR[(size_t)i],
@@ -23682,10 +23777,13 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                                 ebesKer.row(i).t(), Oi, dOiEst, tr28,
                                 neta, nd + nsg, nth + nsg, nom, dirP, gi, etaPi, gradInnerScore);
       } else {
+        arma::vec lagLam;
         foceiGradSubjectFR_(ai, Ai, aRi, ARi, Rsigi, RsigDiri, dvi, censi, limi, G.censOpt,
                             B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
                             ebesKer.row(i).t(), Oi, dOiEst, tr28,
-                            neta, nth, nsg, nom, dirThV, sigColV, gi, etaPi, gradInnerScore);
+                            neta, nth, nsg, nom, dirThV, sigColV, gi, etaPi, gradInnerScore,
+                            lagOn ? &lagLam : nullptr);
+        if (lagOn) lagStore(i, lagLam);
       }
       for (size_t q = 0; q + 1 < G.gFold.size(); q += 2) {
         gi[G.gFold[q + 1]] += gi[G.gFold[q]];
