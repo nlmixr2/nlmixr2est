@@ -202,4 +202,39 @@ nmTest({
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
     expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
   })
+
+  test_that("the model digest follows adjointGrad and the data facts (the cached model differs)", {
+    skip_on_cran()
+    .m <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .mk <- function(...) {
+      .u <- rxode2::rxUiDecompress(rxode2::assertRxUi(.m))
+      .u$control <- foceiControl(print = 0L, ...)
+      .u
+    }
+    .dig <- function(u) rxUiGet.foceiModelDigest(list(u))
+    expect_false(identical(.dig(.mk()), .dig(.mk(adjointGrad = TRUE))))
+    expect_identical(.dig(.mk()), .dig(.mk(adjointGrad = FALSE)))
+    .u1 <- .mk(adjointGrad = TRUE)
+    rxode2::rxAssignControlValue(.u1, "adjointDataFacts", list(ss = TRUE))
+    .u2 <- .mk(adjointGrad = TRUE)
+    rxode2::rxAssignControlValue(.u2, "adjointDataFacts", list(ss = FALSE))
+    expect_false(identical(.dig(.u1), .dig(.u2)))
+  })
 })
