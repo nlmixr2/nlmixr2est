@@ -65,7 +65,7 @@ nmTest({
     expect_gt(.i$scratchNlhs, 0L)
     .check(.mL, .sim(.mL))
     # and the same with the adjoint model sizing the pool
-    .check(.mF, .sim(.mF), "default")
+    .check(.mF, .sim(.mF), "focei")
   })
 
   test_that("an eta in an initial condition, two endpoints and a record covariate, adjoint model a peer", {
