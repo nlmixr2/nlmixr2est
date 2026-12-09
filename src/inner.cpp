@@ -8967,19 +8967,9 @@ static void loadAdjFields(const List &st, FoceiGradPooledSetup &G) {
     }
     G.adjOn = G.adjJacFn != nullptr && !G.adjJacRow.empty() && !G.adjH2.empty() && G.adjH2Dim.size() == 3;
 }
-static void loadGradPooledSetupList(List st) {
-  _gradPooled.clear();
-  if (!st.containsElementNamed("cols")) return;
-  List cols = as<List>(st["cols"]);
-  FoceiGradPooledSetup &G = _gradPooled;
-  G.neta = as<int>(st["neta"]); G.nth = as<int>(st["nth"]);
-  G.nsg = as<int>(st["nsg"]);   G.nom = as<int>(st["nom"]);
-  G.nLam = as<int>(st["nLam"]); G.censOpt = as<int>(st["censOpt"]);
-  G.dirTh = _ivFrom(st["dirTh"]); G.sigCol = _ivFrom(st["sigCol"]);
-  G.lamDir = _ivFrom(st["lamDir"]);
-  colsFromList(cols, G);
-  // Shape.  Absent fields keep the struct's FOCEI defaults, so an older setup list still
-  // loads as the FOCEI shape it described.
+// Shape.  Absent fields keep the struct's FOCEI defaults, so an older setup list still
+// loads as the FOCEI shape it described.
+static void loadGradPooledShape(const List &st, FoceiGradPooledSetup &G) {
   if (st.containsElementNamed("isLL"))       G.isLL = as<bool>(st["isLL"]);
   if (st.containsElementNamed("interaction")) G.interaction = as<int>(st["interaction"]);
   if (st.containsElementNamed("foceType"))   G.foceType = as<int>(st["foceType"]);
@@ -9002,6 +8992,9 @@ static void loadGradPooledSetupList(List st) {
     colsFromList(as<List>(st["colsNode"]), G.colsNode);
     G.hasNode = true;
   }
+}
+// the sweep Hessian's companion and tables (only when rxode2 exports the reverse-sweep entry points)
+static void loadGradPooledHs(const List &st, FoceiGradPooledSetup &G) {
   if (st.containsElementNamed("hsMinimal")) G.hsMinimal = as<bool>(st["hsMinimal"]);
   if (st.containsElementNamed("hsTrans") && nmAdjJac2Set != NULL && nmAdjJacSet != NULL && nmAdjPairSet != NULL &&
       nmAdjSeedKSet != NULL && nmAdjLayoutSwap != NULL) {
@@ -9014,6 +9007,9 @@ static void loadGradPooledSetupList(List st) {
     // (rxode2 forms their terms)
     if (G.hsDim.size() != 4 || (G.hsDim[3] != 0 && G.hsDim[3] != 2 && G.hsDim[3] != 3)) G.hsFn = nullptr;
   }
+}
+// the discrete-adjoint tables, the Laplace flag and the AGQ plain node model
+static void loadGradPooledAdj(const List &st, FoceiGradPooledSetup &G) {
   if (st.containsElementNamed("adjType") && nmAdjLayout != NULL && nmAdjLayoutSwap != NULL && nmAdjJacSet != NULL &&
       nmAdjJac2Set != NULL && nmAdjPairSet != NULL && nmAdjSeedKSet != NULL) {
     loadAdjFields(st, G);
@@ -9029,6 +9025,21 @@ static void loadGradPooledSetupList(List st) {
       if (N->adjOn && N->adjNp == G.adjNp) G.nodeG = N;
     }
   }
+}
+static void loadGradPooledSetupList(List st) {
+  _gradPooled.clear();
+  if (!st.containsElementNamed("cols")) return;
+  List cols = as<List>(st["cols"]);
+  FoceiGradPooledSetup &G = _gradPooled;
+  G.neta = as<int>(st["neta"]); G.nth = as<int>(st["nth"]);
+  G.nsg = as<int>(st["nsg"]);   G.nom = as<int>(st["nom"]);
+  G.nLam = as<int>(st["nLam"]); G.censOpt = as<int>(st["censOpt"]);
+  G.dirTh = _ivFrom(st["dirTh"]); G.sigCol = _ivFrom(st["sigCol"]);
+  G.lamDir = _ivFrom(st["lamDir"]);
+  colsFromList(cols, G);
+  loadGradPooledShape(st, G);
+  loadGradPooledHs(st, G);
+  loadGradPooledAdj(st, G);
   // The (f,R) kernels contract a variance model; an ll() endpoint has none, because its
   // rx_pred_ IS the per-observation log density.  So hasR is required for every shape
   // EXCEPT ll(), where demanding it is what used to reject those fits outright.
@@ -23044,6 +23055,25 @@ static void adjCbQuadOne(AdjKind kind, const arma::mat &Q, int nAdj, int neta, A
   S.uEta = arma::vec(Q.row(0).cols(nAdj, nAdj + neta - 1).t());
   ok = S.out.size() == (size_t)nAdj && S.uEta.is_finite() ? 1 : 0;
 }
+// pass 1 of a mode with H sets (eta, AGQ H, AGQ H + A): the exact Hessian, then A's or the mode's quadratures
+static void adjCbQuadH(int cSub, const arma::mat &Q, int nAdj, int neta, const AdjCtx &X, AdjSub &S, int &ok) {
+  const AdjMode &M = X.mode;
+  arma::mat H = *X.Oi + Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
+  if (!M.live) H = 0.5 * (H + H.t());
+  if (!H.is_finite()) return;
+  S.C = H;   // the exact Hessian (a FOCE Newton iteration reads it)
+  if (nAdj > 0) S.dSth = Q.submat(0, 0, neta - 1, nAdj - 1); else S.dSth.reset();
+  if (M.kind == adjAgqH) { ok = 1; return; }
+  if (M.kind == adjAgqHA) { S.qA = Q.row(neta); ok = S.qA.is_finite() ? 1 : 0; return; }
+  const VaeOuterE &E = (*X.Es)[(size_t)cSub];
+  const arma::vec ehat = X.ebes->row(cSub).t();
+  const arma::vec rhs = Q.row(neta).cols(nAdj, nAdj + neta - 1).t() + 2.0 * (*X.Oi) * ehat;
+  if (!foceiAdjMu(S.K, E.a, E.aR, H, rhs, S.floored, M.foce, M.foce && M.E0 != nullptr, M.live)) return;
+  // the swept thetas: A's quadratures less mu_l times the H sets'
+  S.out.assign((size_t)nAdj, 0.0);
+  for (int r = 0; r < nAdj; ++r) S.out[(size_t)r] = Q(neta, r) - arma::dot(S.K.mu, Q.col(r).head(neta));
+  ok = 1;
+}
 static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase, int np,
                   double *outSeed, const AdjCtx &X) {
   const FoceiGradPooledSetup &G = *X.G;
@@ -23053,7 +23083,6 @@ static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
   AdjSub &S = (*X.S)[(size_t)cSub];
   int &ok = (*X.ok)[(size_t)cSub];
   if (pass == 0) return adjCbSeed(cSub, nobs, nBase, np, outSeed, X, S, ok);
-  const VaeOuterE &E = (*X.Es)[(size_t)cSub];
   if (nPrev != nSet || grad == nullptr) return 0;
   arma::mat Q(nSet, np);   // the sets' quadratures
   for (int k = 0; k < nSet; ++k)
@@ -23062,20 +23091,7 @@ static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
     adjCbQuadOne(M.kind, Q, nAdj, neta, S, ok);
     return 0;
   }
-  arma::mat H = *X.Oi + Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
-  if (!M.live) H = 0.5 * (H + H.t());
-  if (!H.is_finite()) return 0;
-  S.C = H;   // the exact Hessian (a FOCE Newton iteration reads it)
-  if (nAdj > 0) S.dSth = Q.submat(0, 0, neta - 1, nAdj - 1); else S.dSth.reset();
-  if (M.kind == adjAgqH) { ok = 1; return 0; }
-  if (M.kind == adjAgqHA) { S.qA = Q.row(neta); ok = S.qA.is_finite() ? 1 : 0; return 0; }
-  const arma::vec ehat = X.ebes->row(cSub).t();
-  const arma::vec rhs = Q.row(neta).cols(nAdj, nAdj + neta - 1).t() + 2.0 * (*X.Oi) * ehat;
-  if (!foceiAdjMu(S.K, E.a, E.aR, H, rhs, S.floored, M.foce, M.foce && M.E0 != nullptr, M.live)) return 0;
-  // the swept thetas: A's quadratures less mu_l times the H sets'
-  S.out.assign((size_t)nAdj, 0.0);
-  for (int r = 0; r < nAdj; ++r) S.out[(size_t)r] = Q(neta, r) - arma::dot(S.K.mu, Q.col(r).head(neta));
-  ok = 1;
+  adjCbQuadH(cSub, Q, nAdj, neta, X, S, ok);
   return 0;
 }
 static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double *, const double *, int nobs,
