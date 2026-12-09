@@ -32,12 +32,11 @@
   if (!any(.tvSlot)) {
     return(NULL)
   }
-  # the inner model then carries the slot's eta sensitivities, a layout the pooled outer
-  # solve does not follow (#1583)
-  # on the symengine side: rxFromSE() writes an eta as ETA[n]
+  # without the inner carry (linCmtSensCarry="none") the inner eta sensitivity is not
+  # the carried one, so the carried outer gradient misses the evaluated objective
   .etaIn <- function(k) any(grepl("^ETA_[0-9]+_$", .rxFoceiCarryFreeSyms(.a[[k]])))
-  if (any(vapply((9:15)[.tvSlot], .etaIn, logical(1)))) {
-    return("an eta on a time-varying linCmt() parameter")
+  if (rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L) == 0L && any(vapply((9:15)[.tvSlot], .etaIn, logical(1)))) {
+    return("an eta on a time-varying linCmt() parameter without the carry")
   }
   if (any(grepl("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = s, all.names = TRUE)))) {
     return("a modeled dose with a time-varying linCmt() parameter")
@@ -65,4 +64,38 @@
       sprintf("rx_ecC%d_%d_", .i[1], .i[2])
     }
   )
+}
+
+#' Record the inner model's `linCmt()` carry state count for the augmented builds
+#' @param ui rxode2 ui
+#' @param inner compiled inner model
+#' @return nothing (sets the internal control `foceiLinCmtCarryN`)
+#' @noRd
+.foceiNoteLinCmtCarryN <- function(ui, inner) {
+  if (inherits(inner, "rxode2")) {
+    .n <- sum(rxode2::rxModelVars(inner)$flags["linCmtCarry"], na.rm = TRUE)
+    rxode2::rxAssignControlValue(ui, "foceiLinCmtCarryN", .n)
+  }
+}
+
+#' The inner model's `linCmt()` carry states, declared in an augmented model
+#'
+#' An eta on a time-varying `linCmt()` slot makes the inner model keep that
+#' sensitivity carry as its last states (`linCmtB()` which1 = -5/-6/-7).  The
+#' pooled solve takes the state layout (`op->neq`, `numLinCarry`, `linOffset`)
+#' from one model for all of them, so a model of the pool declares as many
+#' carry states through one unused carry read (#1583).
+#' @param ui rxode2 ui (`foceiLinCmtCarryN`: the inner model's carry states)
+#' @param s pruned symengine env of the augmented build
+#' @return character line, or `character(0)` when the inner model has no carry
+#' @noRd
+.foceiLinCmtCarryPad <- function(ui, s) {
+  .n <- as.integer(rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L))
+  .pc <- if (.n > 0L) .rxFoceiCarryPredCall(s)
+  if (is.null(.pc)) {
+    return(character(0))
+  }
+  .txt <- vapply(seq_along(.pc$args), function(i) .foceiEcSe(.pc$args[[i]]), character(1))
+  .call <- .rxFoceiLinCmtCarryCall(paste(.txt[1:5], collapse = ","), -6L, .n - 1L, .txt[8], rep("0", 7))
+  paste0("rx_lcCarryPad_~", .call)
 }
