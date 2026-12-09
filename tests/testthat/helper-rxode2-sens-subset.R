@@ -30,5 +30,8 @@
   }
 })
 skip_if_no_sens_subset <- function() {
-  testthat::skip_if_not(.rxodeSensSubsetOk(), "rxode2 without symmetric sensitivities over a subset of directions (nlmixr2/rxode2#2167)")
+  testthat::skip_if_not(
+    .rxodeSensSubsetOk(),
+    "rxode2 without symmetric sensitivities over a subset of directions (nlmixr2/rxode2#2167)"
+  )
 }
