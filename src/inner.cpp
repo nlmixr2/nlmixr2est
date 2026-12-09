@@ -31435,24 +31435,28 @@ struct FoceiHessianSubjects {
   const std::vector<arma::mat> *corr0 = nullptr;  // FOCE: the same along the trajectory at eta = 0
   bool sweepAgq = false;   // AGQ with the sweep: a seeded sweep per node and one at the mode (third / thirdR are zero)
 
+  bool evaluateNode(int id, std::vector<VaeOuterE> &node, const arma::vec &eta, FoceiHessianNode &out) {
+    arma::mat at = d.eta; at.row(id) = eta.t();
+    d.probes->reset();
+    if (sweepAgq) {
+      if (!foceiHessianSweepSubject(g,theta,at,id,1,nullptr,nullptr,nullptr,nullptr,node[0],out.T)) return false;
+    } else {
+      auto *op = getSolvingOptions(rx);
+      outerSolveFill(odeSlotOuter,&rxVaeOuter,theta,at,g,1,op,base.size(),g.neta,node,id);
+      if (!foceiHessianExpand(node[0],g)) return false;
+    }
+    if (node[0].nobs != base[id].nobs) return false;
+    out.f = node[0].f; out.R = node[0].R; out.a = node[0].a; out.aR = node[0].aR;
+    out.A = node[0].A; out.AR = node[0].AR;
+    return true;
+  }
+
   bool setupQuadrature(int id, std::vector<VaeOuterE> &node, FoceiHessianQuadrature &quadrature) {
     if (_aqn <= 0 || !op_focei.aqx || !op_focei.aqw) return false;
     quadrature.points = arma::mat(op_focei.aqx,_aqn,g.neta,false,true);
     quadrature.weights = arma::mat(op_focei.aqw,_aqn,g.neta,false,true);
     quadrature.evaluate = [this,id,&node](const arma::vec &eta, FoceiHessianNode &out) {
-      arma::mat at = d.eta; at.row(id) = eta.t();
-      d.probes->reset();
-      if (sweepAgq) {
-        if (!foceiHessianSweepSubject(g,theta,at,id,1,nullptr,nullptr,nullptr,nullptr,node[0],out.T)) return false;
-      } else {
-        auto *op = getSolvingOptions(rx);
-        outerSolveFill(odeSlotOuter,&rxVaeOuter,theta,at,g,1,op,base.size(),g.neta,node,id);
-        if (!foceiHessianExpand(node[0],g)) return false;
-      }
-      if (node[0].nobs != base[id].nobs) return false;
-      out.f = node[0].f; out.R = node[0].R; out.a = node[0].a; out.aR = node[0].aR;
-      out.A = node[0].A; out.AR = node[0].AR;
-      return true;
+      return evaluateNode(id,node,eta,out);
     };
     if (sweepAgq) {
       quadrature.mode = [this,id](const arma::vec &gam, const arma::vec &del, const arma::mat &alpha,

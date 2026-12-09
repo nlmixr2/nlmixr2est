@@ -78,8 +78,8 @@
 
 #' The dose kinds of the data
 #'
-#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`); `infRate`: infusions of a fixed (`RATE > 0`) or modeled
-#' (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the translated start and stop of a split record
+#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`);
+#' `infRate`: infusions of a fixed (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the translated start and stop of a split record
 #' do not pair again when the pooled solve translates them once more).
 #' @param data the fit's data
 #' @return list(bolus, infDur, infRate)
@@ -222,7 +222,8 @@
     },
     # What the engine's pair rows get wrong (adjoint gradient against the forward analytic one and finite differences),
     # decided from the model's dose lines and the data's facts, so it holds whatever the installed rxode2 does itself.
-    # `ss` is the sweep Hessian's notion (FALSE with an rxode2 that crosses steady-state records), `anySs` the data's own.
+    # `ss` is the sweep Hessian's notion (FALSE with an rxode2 that crosses steady-state records),
+    # `anySs` the data's own.
     lagSs = function(x) {
       if (
         (isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)) &&
