@@ -105,8 +105,8 @@ nmTest({
     .skipAdj()
     # an eta in a lag with steady-state doses is not covered (decided from the model text and the data)
     .dss <- .d
-    .dss$SS <- ifelse(.dss$EVID == 1, 1L, 0L)
-    .dss$II <- ifelse(.dss$EVID == 1, 24, 0)
+    .dss$SS <- ifelse(.dss$EVID != 0, 1L, 0L)
+    .dss$II <- ifelse(.dss$EVID != 0, 24, 0)
     .lag <- function() {
       ini({
         tka <- log(1.5)
