@@ -1581,11 +1581,12 @@ that have no random effect (mu-referenced parameters and covariate
 coefficients need none).  The gradient is the forward one up to the solver
 tolerance; it pays off for models with about five or more states and
 several structural parameters without a random effect.  A fit the route
-does not cover (another solver, an eta in a bioavailability or lag,
-`SS = 2`, a lag time with steady-state or `ADDL` doses, a modeled rate or
-duration with steady-state doses or an eta, replace/multiply records,
-`linCmt()`, `delay()`, AGQ, an
-analytic outer Hessian, ...) says so once and keeps
+does not cover (another solver, an eta in a bioavailability or lag of a
+steady-state, rate-infusion or mixed bolus/infusion record, `SS = 2`, a
+lag time with steady-state or `ADDL` doses, a modeled rate or duration with
+steady-state doses or an eta, replace/multiply records,
+`linCmt()`, `delay()`, AGQ or
+`ll()` endpoints, an analytic outer Hessian, ...) says so once and keeps
 the forward gradient.  A subject rxode2 declines at run time is said once
 and takes the per-subject finite difference of a failed subject while
 the others keep the adjoint gradient (the fit starts again on the forward
