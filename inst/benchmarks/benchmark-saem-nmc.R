@@ -259,7 +259,7 @@ runWorker <- function() {
   }
 }
 
-.arm <- function(design, dosing) {
+.armOf <- function(design, dosing) {
   ifelse(design == "sparse", "sparse", ifelse(grepl("-mm$", design), paste0("mm-", dosing), paste0("linear-", dosing)))
 }
 
@@ -277,8 +277,8 @@ readParts <- function() {
   ## thetas are log-scale, so their error is already relative
   par$err <- ifelse(par$type == "theta", par$estimate - par$truth, par$estimate / par$truth - 1)
   par$cover <- ifelse(is.na(par$se), NA, abs(par$estimate - par$truth) <= stats::qnorm(0.975) * par$se)
-  par$arm <- .arm(par$design, par$dosing)
-  run$arm <- .arm(run$design, run$dosing)
+  par$arm <- .armOf(par$design, par$dosing)
+  run$arm <- .armOf(run$design, run$dosing)
   list(run = run, par = par)
 }
 
@@ -322,8 +322,9 @@ headline <- function(cells, run) {
 }
 
 ## Thetas, paired by replicate against nmc = 3: geometric-mean SE ratio,
-## mean |error| ratio, Wald coverage, and an exact sign test on the
-## replicates covered by only one of the two.
+## mean |error| ratio and Wald coverage.  The sign test counts fits, not
+## parameters (a fit's thetas share one data set): `lost`/`gained` are the
+## fits whose number of covered thetas fell/rose against nmc = 3.
 pairedTheta <- function(par) {
   par <- par[par$type == "theta", c("arm", "design", "nJob", "rep", "param", "nmc", "se", "err", "cover")]
   w <- stats::reshape(par, idvar = c("arm", "design", "nJob", "rep", "param"), timevar = "nmc", direction = "wide")
@@ -331,12 +332,14 @@ pairedTheta <- function(par) {
   for (k in setdiff(nmcs, 3L)) {
     for (d in split(w, paste(w$arm, w$nJob))) {
       ck <- d[[paste0("cover.", k)]]
-      lost <- sum(!ck & d$cover.3)
-      gained <- sum(ck & !d$cover.3)
+      delta <- tapply(ck - d$cover.3, paste(d$design, d$rep), sum)
+      lost <- sum(delta < 0)
+      gained <- sum(delta > 0)
       out[[length(out) + 1L]] <- data.frame(
         arm = d$arm[1],
         nJob = d$nJob[1],
         nmc = k,
+        fits = length(delta),
         seRatio = exp(mean(log(d[[paste0("se.", k)]] / d$se.3))),
         absErrRatio = mean(abs(d[[paste0("err.", k)]])) / mean(abs(d$err.3)),
         coverage = mean(ck),
@@ -404,6 +407,6 @@ main <- function(args = commandArgs(trailingOnly = TRUE)) {
   invisible()
 }
 
-if (!interactive()) {
+if (!interactive() && sys.nframe() == 0L) {
   main()
 }
