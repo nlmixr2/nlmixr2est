@@ -4416,9 +4416,29 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
   .nodeAm <- tryCatch(rxUiGet.foceiOuterNode(list(ui)), error = function(e) NULL)
+  # options(nlmixr2est.laplaceAdjointH = TRUE): the objective's inner Hessian from one adjoint sweep over the first-order
+  # system; its model takes the place of the second-order inner model (slot rxHess2), which is then not built
+  .lapH <- NULL
+  .lapHWhy <- NULL
+  if (.foceiLapHOn() && .foceiLapAdjScope(ui)) {
+    nlmixr2global$foceiPoolParams <- rxode2::rxModelVars(if (is.null(innerHess2)) inner else innerHess2)$params
+    .pad <- !is.null(.outerAm) && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))
+    .padTo <- if (.pad) length(rxode2::rxModelVars(.outerAm$augMod)$state) + 1L else 0L
+    .padLhs <- if (.pad) length(rxode2::rxModelVars(.outerAm$augMod)$lhs) else 0L
+    .lapH <- tryCatch(.foceiLapHBuild(ui, .padTo, .padLhs), error = function(e) .foceiAnalyticNote(conditionMessage(e)))
+    nlmixr2global$foceiPoolParams <- NULL
+    if (is.null(.lapH)) {
+      .lapHWhy <- .foceiAnalyticWhy$detail
+      if (is.null(.lapHWhy)) .lapHWhy <- "the sweep model did not build"
+    }
+  }
   .ret <- list(
     inner = inner,
-    innerHess2 = innerHess2,
+    # (an adjoint fit keeps no second-order model then: nothing reads it, and the sweep model sizes the pool)
+    innerHess2 = if (!is.null(.lapH) && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) NULL else innerHess2,
+    lapHMod = .lapH$augMod,
+    lapH = .lapH$meta,
+    lapHWhy = .lapHWhy,
     innerOeta = innerOeta,
     predOnly = .predOnly,
     extra.pars = s$..extraPars,
@@ -4796,6 +4816,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
       c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)))
     },
+    # the objective's Hessian from one sweep replaces the second-order inner model in the bundle
+    if (.foceiLapHOn()) "laplaceAdjointH",
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
     .dirMap,
@@ -6389,6 +6411,15 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## injection is compartment-count guarded, so the smaller pred model solved in
   ## the same loop skips it safely.  Reset on exit.
   .eventSens <- tryCatch(.ret$control$eventSens, error = function(e) "jump")
+  ## laplaceAdjointH: the sweep model's companion tables for the core (NULL clears what an earlier fit left)
+  if (.foceiLapHOn() && exists("model", .ret) && !is.null(.ret$model$lapHWhy)) {
+    .foceiLapHSay(.ret$model$lapHWhy)
+  }
+  foceiLapHLoad_(
+    if (exists("model", .ret) && !is.null(.ret$model$lapH) && !is.null(.ret$model$lapHMod)) {
+      tryCatch(.foceiLapHSetup(.ret$model$lapH, .ret$model$lapHMod), error = function(e) NULL)
+    }
+  )
   ## adjointGrad: the second-order inner model of the SAME family as the inner model the core registers (the
   ## closed-form one of a t / cauchy / dnorm endpoint).  The core takes `innerLlik` but the plain `innerHess2`, which
   ## lacks a parameter the closed-form inner model reads (`pi`); it sizes the solve pool as soon as the outer model
@@ -6397,6 +6428,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (
     exists("model", .ret) &&
       isTRUE(.ret$control$adjointGrad) &&
+      is.null(.ret$model$lapH) &&
       !is.null(.ret$model$innerLlik) &&
       !is.null(.ret$model$innerHess2Llik)
   ) {
