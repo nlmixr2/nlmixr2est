@@ -8900,7 +8900,7 @@ static void loadGradPooledSetupList(List st) {
   // AGQ nodes solve a 1st-order sibling model; without its map there is nothing to read
   // them through, and falling back to the order-2 model is a decision for the R setup
   // (which emits colsNode = cols in that case), not something to paper over here.
-  if (G.nAGQ > 1 && !G.hasNode) return;
+  if (G.nAGQ > 1 && !G.hasNode && !G.adjOn) return;
   G.ok = true;
 }
 

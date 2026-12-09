@@ -1025,6 +1025,11 @@ rxUiGet.foceiOuterNode <- function(x, ...) {
   if (is.null(.dir)) {
     return(NULL)
   }
+  # adjointGrad: the nodes are solved (and swept) on the adjoint model itself, and a second, wider model
+  # in the pool would make every adjoint solve run at the pool's width
+  if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE)) && !is.null(rxUiGet.foceiOuter(list(.ui))$adj)) {
+    return(NULL)
+  }
   .foceiAnalyticAugModelDirs(.ui, .dir$dirs, order = 1L)
 }
 attr(rxUiGet.foceiOuterNode, "rstudio") <- emptyenv()
