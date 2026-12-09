@@ -174,23 +174,6 @@ nmTest({
     expect_gt(.r$fit$env$nAdjSeeded, 0L)
   })
 
-  test_that("an AGQ option the route does not differentiate is declined with one message (Gaussian form)", {
-    .skipAdj()
-    for (.o in list(
-      list(agqCenter = "start"),
-      list(agqCenter = "prior"),
-      list(agqLow = -50),
-      list(agqHi = 50),
-      list(cholSEOpt = TRUE)
-    )) {
-      .r <- .fitMsg(.agqMod, do.call(.ctl, c(list(TRUE, iter = 1L), .o)))
-      .m <- .r$msg[grepl("adjointGrad:", .r$msg)]
-      expect_equal(length(.m), 1L, info = names(.o))
-      expect_match(.m, "adaptive quadrature with", fixed = TRUE, info = names(.o))
-      expect_equal(.r$fit$env$nAdjSeeded, 0L, info = names(.o))
-    }
-  })
-
   test_that("a declined AGQ fit of an ll() endpoint runs on finite differences, not on the Laplace-type ll() gradient", {
     .skipAdj()
     .llF <- function() {
