@@ -136,8 +136,7 @@
 #' @return residual SD, clamped to `[1e-200, 1e300]`; attribute `"zero"` marks
 #'   the rows whose SD was replaced, so their variance has no parameter in it
 #' @noRd
-.saemResidSd <- function(fsave, ares, bres, resW = NULL, f = fsave, cres = 1, addProp = 1, propT = 0L,
-                         propZero = 0L) {
+.saemResidSd <- function(fsave, ares, bres, resW = NULL, f = fsave, cres = 1, addProp = 1, propT = 0L, propZero = 0L) {
   # ifelse() returns the length of its test, so recycle the scalars first
   .n <- length(fsave)
   .fa <- .saemPropFactor(ifelse(rep_len(propT, .n) == 1, f, fsave), propZero)
