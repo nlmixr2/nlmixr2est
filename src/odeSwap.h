@@ -217,6 +217,29 @@ private:
 };
 SEXP odeSwapModelSEXP(int slot); // R_NilValue when unloaded
 
+// Private trailing parameters of a pooled model.
+//
+// A subject's par_ptr is a slice of one block with the POOL model's stride, so a peer may only read the pool's
+// parameters.  A model whose LAST parameters are its own per-subject inputs (named rx_lw_*: the weights W_kl of the
+// contracted Laplace adjoint model) reads them from a private copy instead: OdeSwapParScope points the subject's
+// par_ptr at a buffer holding the pool's parameters followed by the private ones (zero until set, at index
+// pool npars + k) for as long as it lives, and puts the subject's own slice back on every exit path.
+// A no-op for a slot without private parameters.
+int odeSwapNPrivPars(int slot);
+struct OdeSwapParScope {
+  OdeSwapParScope(int slot, rx_solve *rx, rx_solving_options_ind *ind);
+  ~OdeSwapParScope();
+  OdeSwapParScope(const OdeSwapParScope &) = delete;
+  OdeSwapParScope &operator=(const OdeSwapParScope &) = delete;
+  bool active() const { return ind_ != NULL; }
+  void set(int k, double v) { if (ind_ != NULL) buf_[(size_t)(nShared_ + k)] = v; }
+private:
+  rx_solving_options_ind *ind_ = NULL;
+  double *saved_ = NULL;
+  int nShared_ = 0;
+  std::vector<double> buf_;
+};
+
 // 0-based index of an lhs output in this model, or -1 when absent.  Replaces the
 // hand-rolled "scan mvts$lhs for this name" loops.
 int odeSwapLhsIndex(int slot, const char *nm);
@@ -258,7 +281,8 @@ const OdePoolPlan &odeSwapPlan();
 SEXP odeSwapPoolModelSEXP();
 
 // Pure form, so the tie-break and the scratch inversion are testable without a fit.
-OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &nlhs);
+OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &nlhs,
+                           const std::vector<int> &adj = std::vector<int>());
 
 // May a peer whose parameters are `m` index a parameter vector laid out for `pool`?
 // Pure, for the same reason.  An empty `m` is readable (it indexes nothing); a

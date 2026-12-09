@@ -104,6 +104,8 @@
   "foceiConstCovs",
   # what the data say the adjoint gradient needs (.foceiAdjointFacts())
   "adjointDataFacts",
+  # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
+  "adjointPassed",
   # the inner model's linCmt() carry states, declared by the
   # augmented models too (.foceiLinCmtCarryPad())
   "foceiLinCmtCarryN",
@@ -1413,21 +1415,20 @@
 #'   difference.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
 #'   subjects declined.
 #'   With `est = "laplace"` or an `ll()` endpoint the exact Laplace gradient is
-#'   formed the same way: the log-density is the model output, one solve of the
-#'   second-order eta model of the inner Hessian and one sweep give the inner
-#'   Hessian, the log-determinant derivative and the gradient of every structural
-#'   parameter.  The per-subject reversal check and the tolerance ladder above
-#'   are the same there; a subject that still fails makes the fit start again
-#'   on the forward gradient (there is no per-subject finite difference).
-#'   Censoring, modeled bioavailability, lag, rate or duration, steady state, a
-#'   `t` or `cauchy` endpoint and `linCmt()` keep the forward gradient there.
-#'   With `nAGQ > 1` (adaptive quadrature, Gaussian endpoints) the node
-#'   trajectories each get one backward sweep and the dependence of the node
-#'   placement on the inner Hessian one more seed set at the mode; this is exact
-#'   but slower per gradient than the forward AGQ gradient by about 1.1 to 3 times on the models tried.
-#'   With an `ll()` endpoint and `nAGQ > 1` the adjoint is the only analytic gradient (the forward route
-#'   uses finite differences there): the node trajectories reuse the second-order eta model and the
-#'   sweep of the Laplace adjoint, and the gradient is about ten times faster than the finite-difference one.
+#'   formed the same way: the log-density is the model output, the adjoint
+#'   model carries one contracted second-order state per state (weighted by the
+#'   inverse of the inner Hessian the objective computed), and one solve and one
+#'   sweep give the log-determinant derivative and the gradient of every
+#'   structural parameter.  The per-subject reversal check, the tolerance ladder
+#'   and the per-subject finite difference above are the same there.  Censored
+#'   observations of a Gaussian endpoint are covered.  Censored `t` / `cauchy`
+#'   or transformed endpoints, an eta in a modeled bioavailability, lag, rate
+#'   or duration, steady-state doses the engine does not cross and `linCmt()`
+#'   keep the forward gradient there.
+#'   With `nAGQ > 1` (adaptive quadrature) the node trajectories each get one backward sweep (on a states-only
+#'   adjoint model for Gaussian endpoints), the dependence of the node placement on the inner Hessian one
+#'   more seed set at the mode, solved once after the nodes; `agqCenter`, `agqLow` / `agqHi` and `cholSEOpt` are
+#'   differentiated.  An `ll()` endpoint has no forward analytic AGQ gradient: the adjoint is the only one.
 #'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
@@ -1797,6 +1798,18 @@ foceiControl <- function(
   sensMethod <- match.arg(sensMethod)
   linCmtSensCarry <- match.arg(linCmtSensCarry)
   checkmate::assertLogical(adjointGrad, any.missing = FALSE, len = 1)
+  # what the caller passed, as it was passed: a decline of the adjoint route rebuilds the control of the same call
+  # without the flag (.foceiAdjointUndo()), so the flag leaves no trace in a declined fit
+  .adjointPassed <- list(...)$adjointPassed
+  if (adjointGrad && is.null(.adjointPassed)) {
+    .adjointPassed <- list()
+    for (.n in setdiff(names(formals(foceiControl)), c("...", "adjointGrad"))) {
+      if (!eval(call("missing", as.name(.n)))) {
+        .adjointPassed[.n] <- list(get(.n))
+      }
+    }
+    .adjointPassed <- c(.adjointPassed, list(...))
+  }
   # the adjoint gradient is the analytic gradient (fast = TRUE) at the inner optimizer's own etas
   if (adjointGrad && missing(fast)) {
     fast <- TRUE
@@ -2796,6 +2809,9 @@ foceiControl <- function(
     }
     checkmate::assertMatrix(etaMat, mode = "double", any.missing = FALSE, min.rows = 1, min.cols = 1)
     .ret$etaMat <- etaMat
+  }
+  if (adjointGrad) {
+    .ret$adjointPassed <- .adjointPassed
   }
   class(.ret) <- "foceiControl"
   .ret

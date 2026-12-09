@@ -97,7 +97,10 @@
   endpoints, an eta in an initial condition and FOCE+ are covered.  A fit the
   route does not cover (another solver, `SS = 2`, a lag time with steady-state
   or additional (`ADDL`) doses, a modeled rate or duration with steady-state
-  doses, replace/multiply records, `linCmt()`, `delay()`, ...) says why once and runs on the forward gradient.  A subject
+  doses, replace/multiply records, `linCmt()`, `delay()`, ...) says why once and runs on the forward gradient;
+  an rxode2 that reports the dose cases fixed (`rxode2:::.rxAdjointDoseFixes()`) covers `SS = 2`, a
+  lag time with steady-state or `ADDL` doses and a modeled rate or duration with
+  steady-state doses (without an eta) too.  A subject
   rxode2 declines
   at run time is said once and takes the per-subject finite difference of a
   failed subject (as on the forward route) while the other subjects keep the
@@ -118,16 +121,18 @@
   is declined as before.
 
 - `foceiControl(adjointGrad = TRUE)` also forms the exact Laplace gradient of `est = "laplace"` fits and of explicit `ll()`
-  endpoints from the discrete adjoint.  The log-density is the model output; one solve of the
-  second-order eta model of the inner Hessian (the states `innerHess2` already carries, so the two share the solve
-  pool) and one backward sweep give the inner Hessian, `W = -H^-1/2`, the log-determinant derivative and the gradient
-  of every structural parameter (residual and distribution parameters included).  The eta predictor of the warm start
-  is the true `d eta-hat / d theta`.  A subject whose reversal passes through steps past the solver's stability limit
-  is verified by rxode2's per-subject check, or solved again at 10 to 100000 times tighter tolerance with the same
-  solver (the mechanism of the FOCEI route, one implementation); only a subject that still fails makes the fit start
-  again on the forward gradient, said once.  A modeled bioavailability, lag, rate or duration, steady state,
-  censoring, `linCmt()`, `delay()`, a `t` or `cauchy` endpoint, AGQ and another solver keep the forward gradient and
-  say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
+  endpoints from the discrete adjoint.  The log-density is the model output; the adjoint model is
+  the FOCEi one plus one contracted second-order state per state (`sum W d2x/deta2`, with `W = -H^-1/2` from the inner
+  Hessian the objective evaluation at the same parameters computed), and one solve and one backward sweep give the
+  log-determinant derivative and the gradient of every structural parameter (residual and distribution parameters
+  included).  The eta predictor of the warm start is the true `d eta-hat / d theta`.  The per-subject reversal check,
+  its tolerance ladder and the per-subject finite difference of a subject that still fails are those of the FOCEI
+  route (one implementation).  An observation at a zero prediction under a proportional error is a constant of the
+  objective and is left out of the gradient.  Censored observations (CENS / LIMIT) of a Gaussian endpoint are covered (the
+  censored normal density is seeded with its partials up to the third order).  An eta in a modeled bioavailability,
+  lag, rate or duration, steady-state doses the engine does not cross, censored `t` / `cauchy` or transformed
+  endpoints, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
+  and say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
   objective.
 
 - `agqControl(adjointGrad = TRUE)` (or `foceiControl(nAGQ = k, adjointGrad = TRUE)`) forms the
@@ -162,7 +167,7 @@
   finite differences of the third-order sensitivities over extra solves of the full second-order model.
   Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
   once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
-  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction or with a clamped grid, AGQ with a modeled lag time, rate or duration, AGQ with a modeled bioavailability together with infusion doses, another solver, compartment-off or EVID 7 records, a dosing modifier that
+  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction or with a clamped grid, another solver, a `linCmt()` model, compartment-off or EVID 7 records, a dosing modifier that
   reads an eta or a structural theta together with steady-state doses, multiply records or equations that read
   time, an rxode2 without the pair quadratures) says why once and keeps the full grid and the existing Hessian.
   With an rxode2 whose pair rows cross event records (nlmixr2/rxode2#2180) the sweep also serves data with

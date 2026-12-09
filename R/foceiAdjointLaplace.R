@@ -1,13 +1,13 @@
 #' The Laplace adjoint gradient (`adjointGrad = TRUE` on an ll() / est = "laplace" fit)
 #'
-#' The exact Laplace objective needs the gradient of log det of the inner Hessian.  The log-density of an
-#' observation is the model output L (the seeds of the manuscript's construction are the numbers
-#' c = 1, c' = c'' = 0), the adjoint model is the second-order eta model of the inner Hessian
-#' (x, S = dx/deta, d2x/deta2: the states of `innerHess2`, which is why it can share the solve pool with it)
-#' with the outputs (L, a_k = dL/deta_k, A_kl = d2L/deta_k deta_l).  One solve per subject gives H; the first
-#' sweep callback forms W = -H^-1 / 2 and seeds the contracted log-determinant (W on A), the score (1 on L) and
-#' the rows of H (1 on a_l); one backward sweep gives every quadrature.  This file builds the model and its
-#' decline table; the assembly is in `inner.cpp` (`lapAdj*`).
+#' The exact Laplace objective needs the gradient of log det of the inner Hessian.  The route is the FOCEI
+#' adjoint route (`adjSolve` in `inner.cpp`) with the manuscript's contracted model: the log-density of an
+#' observation is the model output L (the seeds are the numbers c = 1, c' = c'' = 0), and the adjoint model is the
+#' FOCEI one (x, S = dx/deta) plus one contracted second-order state per state,
+#' sigma = sum_kl W_kl d2x/deta_k deta_l, with the weights W = H^-1 / 2 as per-subject parameters: H is the exact
+#' inner Hessian the objective evaluation at the same parameters computed.  The outputs are (L, a_k = dL/deta_k,
+#' kappa = tr(W d2L/deta2)).  One forward solve and one backward sweep per subject.  This file builds the model and
+#' its decline table; the seeds and the assembly are in `inner.cpp` (`lap*`).
 #' @noRd
 NULL
 
@@ -38,33 +38,34 @@ NULL
     },
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
-    # with the adjoint model built for them the objective of a t or cauchy endpoint changes (objf 181.77 -> -419.97
-    # on the theophylline t(5) fit: the closed-form llik build the model is made from is not the density the
-    # objective uses)
-    tCauchy = function(x) {
-      if (any(as.character(x$ui$predDfFocei$distribution) %in% c("t", "cauchy"))) {
-        "a t or cauchy endpoint is not covered"
-      }
-    },
     events = function(x) {
       if (isTRUE(x$facts$evBad)) {
         "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
       }
     },
     steady = function(x) if (isTRUE(x$facts$ss)) "steady-state doses are not covered",
-    # (with an rxode2 that crosses steady-state records `ss` is FALSE, and SS = 1 is covered;
-    # SS = 2 is wrong in the engine)
+    # (with an rxode2 that crosses steady-state records `ss` is FALSE, and SS = 1 is covered; SS = 2 is wrong in
+    # the engine)
     ss2 = function(x) {
       if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
     },
     censoring = function(x) {
-      if (isTRUE(x$facts$cens)) "censored observations (CENS / LIMIT) are not covered"
+      # censored observations of a Gaussian endpoint are scored by the censored normal density of (f, r)
+      if (isTRUE(x$facts$cens)) {
+        .pd <- x$ui$predDfFocei
+        if (!all(.pd$distribution %in% c("norm", "dnorm")) || !all(.pd$transform == "untransformed")) {
+          "censored observations (CENS / LIMIT) of a non-Gaussian or transformed endpoint are not covered"
+        }
+      }
     }
   ),
   text = list(
     delay = function(x) if (length(x$pastLines)) "delay() is not covered",
     doseMod = function(x) {
-      if (length(x$doseVars)) "a modeled bioavailability, lag, rate or duration is not covered"
+      # a dosing modifier that reads an eta moves the second-order state at the dose: not formed
+      if (any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", x$dose))) {
+        "an eta in a bioavailability, lag, rate or duration is not covered"
+      }
     },
     pkTime = function(x) {
       if (any(grepl("(?<![A-Za-z0-9_.])rx_time_pk(?![A-Za-z0-9_.])", x$lines, perl = TRUE))) {
@@ -112,10 +113,10 @@ NULL
 #' @return the outer-model list `rxUiGet.foceiOuter()` returns, or `NULL` with the reason in
 #'   `.foceiAnalyticWhy$detail`
 #' @noRd
-.foceiLapAugModel <- function(ui, dir, split) {
+.foceiLapAugModel <- function(ui, dir, split, plain = FALSE) {
   .key <- tryCatch(
     paste0(
-      "lap|",
+      if (plain) "lapplain|" else "lap|",
       rxUiGet.foceiModelDigest(list(ui)),
       "|",
       paste(c(split$dirs, split$adjTheta, split$type, split$scale), collapse = ","),
@@ -131,7 +132,7 @@ NULL
     }
   }
   .foceiAnalyticNote(NULL)
-  .res <- tryCatch(.foceiLapAugBuild(ui, dir, split, .key), error = function(e) {
+  .res <- tryCatch(.foceiLapAugBuild(ui, dir, split, .key, plain), error = function(e) {
     .foceiAnalyticNote(conditionMessage(e))
   })
   if (!is.null(.key) && !is.null(.res)) {
@@ -140,10 +141,23 @@ NULL
   .res
 }
 
+#' Names of the weight parameters W_kl (k <= l, l outer) of the contracted model
+#' @param q number of etas
+#' @noRd
+.foceiLapWNames <- function(q) {
+  unlist(lapply(seq_len(q), function(.l) paste0("rx_lw_", seq_len(.l), "_", .l, "_")))
+}
+
 # one build of the model; see .foceiLapAugModel
-.foceiLapAugBuild <- function(ui, dir, split, .key) {
+.foceiLapAugBuild <- function(ui, dir, split, .key, plain = FALSE) {
   # (rxUiGet.loadPruneSens() directly, not `ui$loadPruneSens`: the closed-form llik() build must not be left in the
   # ui's cache, where the objective's own model would pick it up and drop the densities' constants)
+  # (a censored fit: with the real variance in rx_r_, as the inner model of such a fit has it)
+  .oCens <- nlmixr2global$rxCensNuFix
+  if (isTRUE(split$facts$cens)) {
+    nlmixr2global$rxCensNuFix <- TRUE
+  }
+  on.exit(nlmixr2global$rxCensNuFix <- .oCens, add = TRUE)
   .s <- .foceiWithLlik(rxUiGet.loadPruneSens(list(ui)))
   .st <- rxode2::rxStateOde(.s)
   .eta <- split$dirs
@@ -151,61 +165,36 @@ NULL
   if (.q < 1L || length(.st) < 1L) {
     return(.foceiAnalyticNote("a model without states or etas is not covered"))
   }
-  .dosVars <- .foceiAnalyticDoseVars(.s)
+  # the dosing modifiers, as the FOCEI adjoint model carries them
+  .dose <- vapply(
+    .foceiAnalyticDoseVars(.s),
+    function(.v) {
+      .m <- regmatches(.v, regexec("^rx_(f|lag|alag|rate|dur)_(.+)_$", .v))[[1]]
+      .e <- get(.v, envir = .s)
+      paste0(if (.m[2L] == "lag") "alag" else .m[2L], "(", .m[3L], ")=", rxode2::rxFromSE(.e))
+    },
+    character(1)
+  )
   .pastLines <- .s$..pastLines
   if (is.null(.pastLines)) {
     .pastLines <- character(0)
   }
-  .why <- .foceiLapAdjDeclines("text", list(lines = character(0), doseVars = .dosVars, pastLines = .pastLines))
+  .why <- .foceiLapAdjDeclines("text", list(lines = character(0), dose = .dose, pastLines = .pastLines))
   if (!is.null(.why)) {
     return(.foceiAnalyticNote(.why))
   }
   rxode2::.rxJacobian(.s, c(.st, .eta))
   # the states, in the order of the inner Hessian model (its pool peers read this model's states by position)
   .s1 <- as.character(.nmRxSens(.s, .eta))
-  .s2 <- as.character(.nmRxSens(.s, .eta, .eta))
   .toRx <- function(.l) {
     force(.l)
     rxode2::rxFromSE(.l)
   }
   .Dn <- function(.e, .v) symengine::D(symengine::S(.e), symengine::S(.v))
-  # the adjoint expansion reads rx__sens_* as slots: the tangent states are base states of the model
+  # the tangent states by their sensitivity names (`.foceiAdjointBody()` renames them to base states)
   .ren1 <- function(.x, .p) paste0("rx__sens_", .x, "_BY_", .p, "__")
-  .ren2 <- function(.x, .p, .r) paste0("rx__sens_", .x, "_BY_", .p, "_BY_", .r, "__")
-  .from <- character(0)
-  .to <- character(0)
-  for (.x in .st) {
-    for (.p in .eta) {
-      for (.r in .eta) {
-        .from <- c(.from, .ren2(.x, .p, .r))
-        .to <- c(.to, paste0("rx_as_", .x, "_", .p, "_", .r))
-      }
-    }
-  }
-  for (.x in .st) {
-    for (.p in .eta) {
-      .from <- c(.from, .ren1(.x, .p))
-      .to <- c(.to, paste0("rx_as_", .x, "_", .p))
-    }
-  }
-  .rename <- function(.t) {
-    for (.i in seq_along(.from)) {
-      .t <- gsub(.from[.i], .to[.i], .t, fixed = TRUE)
-    }
-    .t
-  }
-  .sym1 <- function(.x, ...) {
-    .ps <- c(...)
-    .o <- if (length(.ps) == 1L) {
-      .ren1(.x, .ps)
-    } else {
-      paste0("rx__sens_", .x, "_BY_", paste(.ps, collapse = "_BY_"), "__")
-    }
-    if (.o %in% .s$..sensZero) {
-      symengine::S(0)
-    } else {
-      symengine::Symbol(.to[match(.o, .from)])
-    }
+  .sym1 <- function(.x, .p) {
+    if (.ren1(.x, .p) %in% .s$..sensZero) symengine::S(0) else symengine::Symbol(.ren1(.x, .p))
   }
   .g1 <- function(.ex, .p) {
     .e <- .Dn(.ex, .p)
@@ -214,20 +203,35 @@ NULL
     }
     .e
   }
-  .g2 <- function(.ex, .p, .r) {
+  # sigma_x = sum_kl W_kl d2x / deta_k deta_l is a state, W_kl (k <= l) are parameters; .g2n is the second
+  # derivative of an expression along the tangents of two etas (without the second-order state term), .con the
+  # W-contraction of an expression: its gradient times sigma plus sum_kl W_kl f2(k, l)
+  .g2n <- function(.ex, .p, .r) {
     .gq <- .g1(.ex, .r)
     .e <- .Dn(.gq, .p)
     for (.k in .st) {
       .e <- .e + .Dn(.gq, .k) * .sym1(.k, .p)
     }
+    .e
+  }
+  .wNames <- .foceiLapWNames(.q)
+  .wK <- sequence(seq_len(.q))
+  .wL <- rep(seq_len(.q), seq_len(.q))
+  .sg <- function(.x) paste0("rx_sg_", .x)
+  .con <- function(.ex, .f2) {
+    .e <- symengine::S(0)
     for (.j in .st) {
-      .e <- .e + .Dn(.ex, .j) * .sym1(.j, .p, .r)
+      .e <- .e + .Dn(.ex, .j) * symengine::Symbol(.sg(.j))
+    }
+    for (.i in seq_along(.wNames)) {
+      .t <- .f2(.eta[.wK[.i]], .eta[.wL[.i]])
+      .e <- .e + (if (.wK[.i] == .wL[.i]) 1L else 2L) * symengine::Symbol(.wNames[.i]) * .t
     }
     .e
   }
   .pred <- symengine::S(get("rx_pred_", envir = .s, inherits = FALSE))
   # initial conditions: x(0) and its first and second sensitivities
-  .icDone <- trimws(sub("\\(0\\)=.*$", "", grep("\\(0\\)=", unlist(strsplit(c(.s1, .s2), "\n")), value = TRUE)))
+  .icDone <- trimws(sub("\\(0\\)=.*$", "", grep("\\(0\\)=", unlist(strsplit(.s1, "\n")), value = TRUE)))
   .emitIc <- function(.cmt, .expr) {
     if (.cmt %in% .s$..sensZero && !identical(.toRx(.expr), "0")) {
       stop("pruned sensitivity with a nonzero initial value", call. = FALSE)
@@ -246,86 +250,85 @@ NULL
     for (.p in .eta) {
       .icL <- c(.icL, .emitIc(.ren1(.x, .p), .Dn(.ic, .p)))
     }
-    for (.p in .eta) {
-      for (.r in .eta) {
-        .icL <- c(.icL, .emitIc(.ren2(.x, .p, .r), .Dn(.Dn(.ic, .p), .r)))
-      }
+    .e <- .toRx(.con(symengine::S(0), function(.p, .r) .Dn(.Dn(.ic, .p), .r)))
+    if (!identical(.e, "0")) {
+      .icL <- c(.icL, paste0(.sg(.x), "(0)=", .e))
     }
   }
+  .sgOde <- vapply(
+    .st,
+    function(.x) {
+      .f <- symengine::S(get(paste0("rx__d_dt_", .x, "__"), .s))
+      paste0("d/dt(", .sg(.x), ")=", .toRx(.con(.f, function(.p, .r) .g2n(.f, .p, .r))))
+    },
+    ""
+  )
   .baseOde <- vapply(
     .st,
     function(.x) paste0("d/dt(", .x, ")=", .toRx(get(paste0("rx__d_dt_", .x, "__"), .s))),
     ""
   )
-  # outputs: L, a_k, A_kl (k <= l; l outer)
-  .P2 <- expand.grid(i = .eta, j = .eta, stringsAsFactors = FALSE)
-  .P2 <- .P2[match(.P2$i, .eta) <= match(.P2$j, .eta), , drop = FALSE]
+  # outputs: L, a_k, kappa; the expansion, the reversal check's map and the companion as the FOCEI route has them
+  .P2 <- expand.grid(i = .eta, j = .eta, stringsAsFactors = FALSE)[0L, , drop = FALSE]
   .outs <- c(
     rx_predf_ = .toRx(.pred),
     setNames(vapply(.eta, function(.p) .toRx(.g1(.pred, .p)), ""), paste0("rx_f1_", .eta)),
-    setNames(
-      vapply(seq_len(nrow(.P2)), function(.r) .toRx(.g2(.pred, .P2$i[.r], .P2$j[.r])), ""),
-      paste0("rx_f2_", .P2$i, "_", .P2$j)
+    rx_lkap_ = .toRx(.con(.pred, function(.p, .r) .g2n(.pred, .p, .r)))
+  )
+  if (isTRUE(split$facts$cens)) {
+    # censored observations: the prediction, the variance, their eta derivatives and their W-contractions (the
+    # censored density's arguments) are outputs too
+    .pf <- get0("rx_pred_f_", envir = .s, inherits = FALSE)
+    .rr <- get0("rx_r_", envir = .s, inherits = FALSE)
+    if (is.null(.pf) || is.null(.rr)) {
+      return(.foceiAnalyticNote("censored observations of this endpoint are not covered"))
+    }
+    .pf <- symengine::S(.pf)
+    .rr <- symengine::S(.rr)
+    .outs <- c(
+      .outs,
+      rx_cf_ = .toRx(.pf),
+      rx_cr_ = .toRx(.rr),
+      setNames(vapply(.eta, function(.p) .toRx(.g1(.pf, .p)), ""), paste0("rx_cf1_", .eta)),
+      setNames(vapply(.eta, function(.p) .toRx(.g1(.rr, .p)), ""), paste0("rx_cr1_", .eta)),
+      rx_ckf_ = .toRx(.con(.pf, function(.p, .r) .g2n(.pf, .p, .r))),
+      rx_ckr_ = .toRx(.con(.rr, function(.p, .r) .g2n(.rr, .p, .r)))
     )
-  )
-  .rev <- .foceiUnbracket(.rename(c(.baseOde, .s1, .s2, .icL)))
-  .outs <- .foceiUnbracket(.outs)
-  .cs <- c(split$adjTheta, .eta)
-  .thIn <- vapply(
-    .cs,
-    function(.t) any(grepl(paste0("(^|[^A-Za-z0-9_.])", .t, "($|[^A-Za-z0-9_.])"), .rev)),
-    logical(1)
-  )
-  .rev2 <- if (any(!.thIn)) c(sprintf("param(%s)", paste(.cs[!.thIn], collapse = ", ")), .rev) else .rev
-  .x <- rxode2::.rxAdjointExpand(
-    rxode2::rxModelVars(paste(.rev2, collapse = "\n")),
-    .cs,
-    slots = FALSE,
-    vjp = FALSE,
-    jac = FALSE,
-    stiff = isTRUE(.nmRxFun(".rxAdjointMethodStiff")("liblsodaadj")),
-    outputs1 = .outs
-  )
-  .base <- sub("^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$", "\\1", .rev[grepl("^\\s*d/dt\\(", .rev)])
-  if (!setequal(.x$st, .base)) {
-    return(.foceiAnalyticNote("adjoint base-state layout mismatch"))
   }
-  .h <- .x$jacComp$h2
-  if (is.null(.x$jacComp) || is.null(.h) || !length(.h$nb) || !identical(.h$nOutAll, length(.outs))) {
-    return(.foceiAnalyticNote("the adjoint expansion has no output gradients"))
+  .adj <- if (plain) {
+    # the states-only node model of an AGQ gradient: the base states, no tangents, no sigma, the output L alone
+    .outsP <- c(rx_predf_ = .toRx(.pred))
+    .foceiAdjointBody(
+      paste(
+        c(.baseOde, .dose, .s1, .icL[!grepl("rx__sens_|rx_sg_", .icL)], paste0(names(.outsP), "=", .outsP)),
+        collapse = "\n"
+      ),
+      .st,
+      .eta,
+      .dose,
+      .pastLines,
+      split,
+      outs = names(.outsP),
+      plain = TRUE
+    )
+  } else {
+    .foceiAdjointBody(
+      paste(c(.baseOde, .dose, .s1, .sgOde, .icL, paste0(names(.outs), "=", .outs)), collapse = "\n"),
+      .st,
+      .eta,
+      .dose,
+      .pastLines,
+      split,
+      outs = names(.outs)
+    )
   }
-  # the a-posteriori check of rxode2's liblsodaadj reversal (as for the FOCEI route): the recorded state holding
-  # d x_c / d eta_l (0-based, -1 when there is none) at [l + nE * c], and the index of eta_l among the
-  # quadrature parameters
-  .nE <- length(.eta)
-  .chkTan <- rep(-1L, .nE * length(.x$st))
-  for (.c in which(.x$st %in% .st)) {
-    .t <- match(paste0("rx_as_", .x$st[.c], "_", .eta), .x$st) - 1L
-    .chkTan[seq_len(.nE) + .nE * (.c - 1L)] <- ifelse(is.na(.t), -1L, .t)
+  if (is.character(.adj)) {
+    return(.foceiAnalyticNote(.adj))
   }
-  .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
-  .outL <- paste0(names(.outs), "=", .outs)
-  .txt <- .foceiUnbracket(paste(c(.x$text, .outL, .csL), collapse = "\n"))
-  .adj <- list(
-    nBase = length(.x$st),
-    nOut = length(.outs),
-    nPar = length(.cs),
-    cs = if (length(.csL)) sprintf("rx_cs_%d_", which(split$type == 2L)),
-    jacComp = list(
-      text = .foceiUnbracket(.x$jacComp$text),
-      row = .x$jacComp$row,
-      col = .x$jacComp$col,
-      val = .x$jacComp$val,
-      h2 = as.integer(rbind(.h$row, .h$u, .h$r, .h$val)),
-      h2dim = as.integer(c(.h$nb, .h$nh, .h$nOut))
-    ),
-    chkTan = as.integer(.chkTan),
-    chkPar = length(split$adjTheta) + seq_len(.nE) - 1L,
-    type = split$type,
-    src = split$src,
-    adjTheta = split$adjTheta,
-    lap = list(q = .q)
-  )
+  # (a closed-form density reads `pi` as a parameter the second-order inner model does not have: the constant)
+  .piK <- function(.t) gsub("(?<![A-Za-z0-9_.])pi(?![A-Za-z0-9_.(])", "M_PI", .t, perl = TRUE)
+  .adj$jacComp$text <- .piK(.adj$jacComp$text)
+  .txt <- .piK(.adj$text)
   .cores <- .optExprCores(ui)
   .modTxt <- .txt
   if (isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE))) {
@@ -340,11 +343,28 @@ NULL
   .mtime <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .mtimeLinesStr(.s)))
   .cmtPre <- .addPreModelLines(.cmtPre, ui$interpLinesStr, .mtime)
   .modTxt <- paste(c(.param, .cmtPre, .modTxt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n")
+  # the shared parameters in the solve pool's order, the weights LAST: they are set per subject in a private copy
+  # of the subject's parameter vector (OdeSwapParScope)
+  .modTxt <- .foceiPoolParamLine(.modTxt, if (plain) character(0) else .wNames)
   .augMod <- local({
     .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
     on.exit(options(.oO))
     .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
   })
+  if (!plain && !identical(utils::tail(rxode2::rxModelVars(.augMod)$params, length(.wNames)), .wNames)) {
+    return(.foceiAnalyticNote("the weight parameters of the contracted model are not its last parameters"))
+  }
+  .lhs <- rxode2::rxModelVars(.augMod)$lhs
+  if (!plain) {
+    .adj$lap <- list(kap = match("rx_lkap_", .lhs) - 1L)
+  }
+  if (!plain && isTRUE(split$facts$cens)) {
+    .ic <- match(names(.outs)[-seq_len(.q + 2L)], .lhs)
+    if (anyNA(.ic) || !identical(.ic, .ic[1L] + seq_along(.ic) - 1L)) {
+      return(.foceiAnalyticNote("the censoring outputs of the adjoint model are not in order"))
+    }
+    .adj$lap$cens <- .ic[1L] - 1L
+  }
   .P0 <- .P2[0L, , drop = FALSE]
   list(
     augMod = .augMod,

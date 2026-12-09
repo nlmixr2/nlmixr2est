@@ -36,6 +36,11 @@ struct OdeModelReg {
   // it is about to index into instead of trusting a count.
   int npars = 0;
   std::vector<std::string> parNames;
+  // trailing parameters of this model alone (rx_lw_*: the per-subject weights of the contracted Laplace adjoint
+  // model): not part of the pool's layout, read from the private copy OdeSwapParScope gives a subject
+  int nPriv = 0;
+  // parNameRead[i]: the compiled text reads parameter i (a name only DECLARED, e.g. a constant folded to a literal, is not read)
+  std::vector<char> parRead;
   // Endpoint (CMT) rebasing -- see odeSwapCmtRebase().  rxode2 compiles each
   // model's endpoint switch against the USER compartment numbering and emits
   //   #define _CMT ((fabs(CMT)<=nPhys) ? CMT : CMT - nSens)
@@ -133,6 +138,32 @@ static void odeSwapModelsInit() {
 
 static inline bool odeSlotOk(int slot) { return slot >= 0 && slot < odeSlotN; }
 
+// does the model text READ the name: use it as a whole identifier (not as a part of a longer one) other than as the target of
+// an assignment (`ke0=2000;` makes the parameter slot of ke0 dead: the model never reads what the vector holds)?
+static bool odeSwapTextReads(const std::string &txt, const std::string &nm) {
+  if (nm.empty()) return false;
+  const std::string idc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.";
+  for (size_t at = txt.find(nm); at != std::string::npos; at = txt.find(nm, at + 1)) {
+    const bool lo = at == 0 || idc.find(txt[at - 1]) == std::string::npos;
+    const size_t e = at + nm.size();
+    const bool hi = e >= txt.size() || idc.find(txt[e]) == std::string::npos;
+    if (!lo || !hi) continue;
+    // the target of an assignment: first on its statement, then `=` (not `==`)
+    size_t b = at;
+    while (b > 0 && (txt[b - 1] == ' ' || txt[b - 1] == '\t')) --b;
+    const bool first = b == 0 || txt[b - 1] == '\n' || txt[b - 1] == ';';
+    size_t f = e;
+    while (f < txt.size() && (txt[f] == ' ' || txt[f] == '\t')) ++f;
+    const bool assign = f < txt.size() && txt[f] == '=' && !(f + 1 < txt.size() && txt[f + 1] == '=');
+    if (first && assign) continue;
+    return true;
+  }
+  return false;
+}
+
+//[[Rcpp::export]]
+bool nmTextReads(std::string txt, std::string nm) { return odeSwapTextReads(txt, nm); }
+
 bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   if (!odeSlotOk(slot)) return false;
   odeSwapClear(slot);
@@ -195,6 +226,18 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
       m.parNames[(size_t)i] = as<std::string>(pars[i]);
     }
   }
+  m.nPriv = 0;
+  while (m.nPriv < m.npars && m.parNames[(size_t)(m.npars - 1 - m.nPriv)].compare(0, 6, "rx_lw_") == 0) m.nPriv++;
+  m.parRead.assign(m.parNames.size(), 1);
+  if (mv.containsElementNamed("model")) {
+    CharacterVector mdl = as<CharacterVector>(mv["model"]);
+    CharacterVector mn = mdl.names();
+    for (int k = 0; k < mdl.size() && !mn.isNULL(); ++k) {
+      if (as<std::string>(mn[k]) != "normModel") continue;
+      const std::string txt = as<std::string>(mdl[k]);
+      for (size_t i = 0; i < m.parNames.size(); ++i) m.parRead[i] = odeSwapTextReads(txt, m.parNames[i]) ? 1 : 0;
+    }
+  }
   // Record only WHETHER this model carries event ("jump") sensitivities.  The
   // shape itself is installed through rxode2's R entry point, which derives the
   // dims from the model, so the registry does not need to duplicate them --
@@ -230,6 +273,60 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   return true;
 }
 
+static std::string odeSwapCanonPar(const std::string &s);
+// The inner-family models (inner, pred, innerHess2) are solved through the POOL's parameter vector, which is laid out
+// for the pool model.  When another model (the adjoint outer model, say) is the widest and so sizes the pool, those
+// models read their parameters by position from a vector laid out in ITS order: finite, wrong values (a t endpoint's
+// nu, DV and CMT read from the wrong slots gave an objective shifted by a constant per observation).  Nothing else
+// checks that, so a fit whose pool is sized by another model must have these layouts match it, name for name (as a
+// prefix), or it stops here.
+// "" when a model that reads `mine` (position i of its parameter vector) can be solved from a vector laid out as `pool`;
+// else what is wrong: a parameter the text reads at another position, or one the text reads that the pool does not have
+static std::string odeSwapPoolLayoutProblem(const std::vector<std::string> &mine, const std::vector<char> &reads,
+                                            const std::vector<std::string> &pool) {
+  for (size_t i = 0; i < mine.size(); ++i) {
+    bool found = false;
+    for (size_t j = 0; j < pool.size(); ++j) {
+      if (odeSwapCanonPar(mine[i]) != odeSwapCanonPar(pool[j])) continue;
+      found = true;
+      if (i != j && (i >= reads.size() || reads[i])) return "'" + mine[i] + "' sits at another position of the pool's vector: its value would be read from the wrong place";
+      break;
+    }
+    if (!found && (i >= reads.size() || reads[i]))
+      return "'" + mine[i] + "' is not a parameter of the pool model: its value would be read past (or from a neighbour in) the subject's slice";
+  }
+  return "";
+}
+
+//[[Rcpp::export]]
+std::string nmPoolLayoutProblem(CharacterVector mine, LogicalVector reads, CharacterVector pool) {
+  std::vector<std::string> a(mine.begin(), mine.end()), c(pool.begin(), pool.end());
+  std::vector<char> r((size_t)reads.size());
+  for (int i = 0; i < reads.size(); ++i) r[(size_t)i] = reads[i] ? 1 : 0;
+  return odeSwapPoolLayoutProblem(a, r, c);
+}
+
+static void odeSwapCheckInnerFamilyLayouts() {
+  const OdePoolPlan &p = odeSwapPlan();
+  if (p.poolSlot < 0) return;
+  static const int fam[] = {odeSlotInner, odeSlotPred, odeSlotHess2};
+  for (size_t k = 0; k < sizeof(fam) / sizeof(fam[0]); ++k) {
+    const int s = fam[k];
+    if (s == p.poolSlot || !_odeReg[s].loaded) continue;
+    // a parameter at ANOTHER position of the pool model is read from the wrong place; one the pool model does not have at
+    // all is read past (or from a neighbour's place in) the subject's slice when the model's text reads it.  A name that is only
+    // DECLARED (a constant folded to a literal in the compiled text) is read by nothing.
+    const std::string bad = odeSwapPoolLayoutProblem(_odeReg[s].parNames, _odeReg[s].parRead, _odeReg[p.poolSlot].parNames);
+    if (bad.empty()) continue;
+    std::string a, b;
+    for (size_t i = 0; i < _odeReg[s].parNames.size(); ++i) a += (i ? ", " : "") + _odeReg[s].parNames[i];
+    for (size_t i = 0; i < _odeReg[p.poolSlot].parNames.size(); ++i) b += (i ? ", " : "") + _odeReg[p.poolSlot].parNames[i];
+    Rcpp::stop("the solve pool is sized by the model in slot %d whose parameters are (%s), but the model in slot %d reads "
+               "them in the order (%s): %s (a wrong objective); this fit stops",
+               p.poolSlot, b.c_str(), s, a.c_str(), bad.c_str());
+  }
+}
+
 bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   if (fns == NULL) return false;
   if (!odeSwapDeclare(slot, name, obj)) return false;
@@ -243,6 +340,7 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   List mv = rxode2::rxModelVars_(RObject(obj));
   rxUpdateFuns(as<SEXP>(mv["trans"]), fns);
   _odeReg[slot].fns = fns;
+  odeSwapCheckInnerFamilyLayouts();
   for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) _odeReg[slot].adjLay[i] = -1;
   _odeReg[slot].hasAdj = nmAdjLayout != NULL && nmAdjLayout(mv, 0, _odeReg[slot].adjLay) == 0;
   // the enable function is looked up through R, so here (serial); later
@@ -431,7 +529,7 @@ void odeSwapClear(int slot) {
   OdeModelReg &m = _odeReg[slot];
   if (m.fns != NULL) rxClearFuns(m.fns);
   m.fns = NULL; m.name = NULL; m.neq = 0; m.nlhs = 0; m.loaded = false;
-  m.nSens = 0; m.npars = 0; m.ndiff = 0; m.ndiffSet = false;
+  m.nSens = 0; m.npars = 0; m.nPriv = 0; m.ndiff = 0; m.ndiffSet = false;
   m.esDims = false; m.esNState = m.esNParam = m.esNParam2 = m.esNParam3 = m.esUseCalcJac = 0;
   m.scN = 0; m.scGen = -1; m.scCores = 0; m.scOwn = false; m.scMv.clear();
 #ifdef RXODE2_SUBJCONST_API
@@ -678,10 +776,30 @@ bool odeSwapParLayoutMatch(const std::vector<std::string> &m,
 static bool odeSwapParLayoutOk(int slot, rx_solve *rx) {
   if (rx == NULL || !odeSwapLoaded(slot)) return false;
   const OdeModelReg &m = _odeReg[slot];
-  if (m.npars > getRxNpars(rx)) return false;
+  if (m.npars - m.nPriv > getRxNpars(rx)) return false;
   const OdePoolPlan &p = odeSwapPlan();
-  if (p.poolSlot < 0 || p.poolSlot == slot) return true;
-  return odeSwapParLayoutMatch(m.parNames, _odeReg[p.poolSlot].parNames);
+  if (p.poolSlot < 0 || p.poolSlot == slot) return m.nPriv == 0 || m.npars <= getRxNpars(rx);
+  if (m.nPriv == 0) return odeSwapParLayoutMatch(m.parNames, _odeReg[p.poolSlot].parNames);
+  // the shared parameters are a prefix of the pool's layout; the private ones follow them in the subject's copy
+  return odeSwapParLayoutMatch(std::vector<std::string>(m.parNames.begin(), m.parNames.end() - m.nPriv),
+                               _odeReg[p.poolSlot].parNames);
+}
+int odeSwapNPrivPars(int slot) { return odeSwapLoaded(slot) ? _odeReg[slot].nPriv : 0; }
+OdeSwapParScope::OdeSwapParScope(int slot, rx_solve *rx, rx_solving_options_ind *ind) {
+  if (rx == NULL || ind == NULL || !odeSwapLoaded(slot) || _odeReg[slot].nPriv == 0) return;
+  const OdeModelReg &m = _odeReg[slot];
+  const int nShared = m.npars - m.nPriv;
+  if (nShared > getRxNpars(rx)) return;
+  buf_.assign((size_t)m.npars, 0.0);
+  std::copy(ind->par_ptr, ind->par_ptr + nShared, buf_.begin());
+  ind_ = ind; saved_ = ind->par_ptr; nShared_ = nShared;
+  ind->par_ptr = buf_.data();
+}
+OdeSwapParScope::~OdeSwapParScope() {
+  if (ind_ == NULL) return;
+  // what the solve wrote to the shared parameters (covariates of the last record) stays with the subject
+  std::copy(buf_.begin(), buf_.begin() + nShared_, saved_);
+  ind_->par_ptr = saved_;
 }
 
 SEXP odeSwapModelSEXP(int slot) {
@@ -856,18 +974,23 @@ int odeSwapLhsIndex(int slot, const char *nm) {
 // most: rxode2 runs the POOL model's calc_lhs on every record of every pooled solve
 // (updateSolve, the evid_() firing point), so a wide augmented pool model made each
 // inner solve pay for it.  A wider peer is read through the private lhs buffer.
+// EXCEPT an adjoint model (`adj[i]`): its outputs are read by the seeded sweep and the dose
+// tangents of the engine from the pool's own lhs, so on a tie in neq the widest adjoint
+// model sizes the pool (the adjoint gradient of a model with an eta in a dosing modifier,
+// an initial condition or several endpoints was wrong when the inner model sized it).
 //
 // A slot counts as loaded iff neq > 0 OR nlhs > 0.  neq alone is not enough: a
 // solved-form (linCmt) or purely algebraic model has zero ODE states but real
 // lhs outputs, and skipping it would under-report maxNlhs and silently drop the
 // scratch buffer it needs.
-OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &nlhs) {
+OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &nlhs, const std::vector<int> &adj) {
   OdePoolPlan p;
   size_t n = std::min(neq.size(), nlhs.size());
   for (size_t i = 0; i < n; ++i) {
     if (neq[i] <= 0 && nlhs[i] <= 0) continue;
     p.nLoaded++;
-    if (p.poolSlot < 0 || neq[i] > p.poolNeq) {
+    const bool wideAdj = i < adj.size() && adj[i] != 0 && neq[i] == p.poolNeq && nlhs[i] > p.poolNlhs;
+    if (p.poolSlot < 0 || neq[i] > p.poolNeq || wideAdj) {
       p.poolSlot = (int)i; p.poolNeq = neq[i]; p.poolNlhs = nlhs[i];
     }
     if (p.maxNlhsSlot < 0 || nlhs[i] > p.maxNlhs) {
@@ -888,13 +1011,14 @@ OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &
 
 const OdePoolPlan &odeSwapPlan() {
   if (_odePlanStale) {
-    std::vector<int> neq((size_t)odeSlotN, 0), nlhs((size_t)odeSlotN, 0);
+    std::vector<int> neq((size_t)odeSlotN, 0), nlhs((size_t)odeSlotN, 0), adj((size_t)odeSlotN, 0);
     for (int s = 0; s < odeSlotN; ++s) {
       if (!_odeReg[s].loaded) continue;
       neq[(size_t)s] = _odeReg[s].neq;
       nlhs[(size_t)s] = _odeReg[s].nlhs;
+      adj[(size_t)s] = _odeReg[s].nTan > 0 ? 1 : 0;
     }
-    _odePlan = odeSwapPlanFor(neq, nlhs);
+    _odePlan = odeSwapPlanFor(neq, nlhs, adj);
     _odePlanStale = false;
   }
   return _odePlan;
@@ -928,9 +1052,12 @@ int odeSwapCanPool(int slot) {
   rx_solve *_rx = getRxSolve_();
   if (_rx == NULL) return odeDenyPoolNotSized;
   rx_solving_options *_op = getSolvingOptions(_rx);
+  // (a model with private trailing parameters, the Laplace adjoint model, is only ever read through a private lhs
+  // buffer of its own width -- OdeSwapScope::lhs(), the seed callback's vector --, so its lhs may be wider than
+  // the pool's: a censored fit adds the censored density's arguments to its outputs)
   if (_op == NULL ||
       getOpNeq(_op) < _odeReg[slot].neq ||
-      !odeSwapLhsFits(_op, _odeReg[slot].nlhs)) return odeDenyPoolNotSized;
+      (!odeSwapLhsFits(_op, _odeReg[slot].nlhs) && _odeReg[slot].nPriv == 0)) return odeDenyPoolNotSized;
   return odeDenyNone;
 }
 
@@ -1030,6 +1157,7 @@ bool odeSwapCheckLhsWidth(int slot, rxSolveF *fns, rx_solve *rx, rx_solving_opti
   if (!odeSwapProbeFits(slot, rx, op, want, allowScratch)) return false;
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, 0);   // base subject 0
   if (ind == NULL) return false;
+  OdeSwapParScope _parScope(slot, rx, ind);
   odeSwapProbeBind(ind, rx, op, fns);
   double *st = getIndSolve(ind);
   if (getIndLhs(ind) == NULL || st == NULL) return probeDeny();
@@ -1336,9 +1464,9 @@ List odeSwapRetryTest_(int nFail, int maxOdeRecalc, int stickyRecalcN,
 }
 
 //[[Rcpp::export]]
-List odeSwapPlanFor_(IntegerVector neq, IntegerVector nlhs) {
-  std::vector<int> a(neq.begin(), neq.end()), b(nlhs.begin(), nlhs.end());
-  OdePoolPlan p = odeSwapPlanFor(a, b);
+List odeSwapPlanFor_(IntegerVector neq, IntegerVector nlhs, IntegerVector adj) {
+  std::vector<int> a(neq.begin(), neq.end()), b(nlhs.begin(), nlhs.end()), c(adj.begin(), adj.end());
+  OdePoolPlan p = odeSwapPlanFor(a, b, c);
   return List::create(_["poolSlot"] = p.poolSlot, _["poolNeq"] = p.poolNeq,
                       _["poolNlhs"] = p.poolNlhs, _["maxNlhs"] = p.maxNlhs,
                       _["maxNlhsSlot"] = p.maxNlhsSlot,

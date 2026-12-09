@@ -93,7 +93,7 @@
           if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy,
           .foceiAdjointFallback(ui)
         )
-        rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
+        .foceiAdjointUndo(ui)
         # adaptive quadrature of an ll() endpoint has no forward analytic gradient: the decline leaves main's
         # finite differences, not the Laplace-type ll() gradient on an AGQ objective
         if (.isLL && .nAGQ > 1L) {
@@ -116,7 +116,7 @@
       ## what the nodes used before that optimization existed.
       .colsNode <- NULL
       .nodeAdj <- NULL
-      if (.nAGQ > 1L && !is.null(am$adj) && is.null(am$adj$lap)) {
+      if (.nAGQ > 1L && !is.null(am$adj)) {
         # the plain adjoint node model, when it built: its own companion and the columns it carries
         .amA <- tryCatch(
           {
@@ -190,8 +190,9 @@
       ## first).  sigCol is the rsig column of each kernel sigma slot.
       .sigCol <- match(ui$iniDf$ntheta[match(.sgK, ui$iniDf$name)], am$sigTh)
       ## a covariate coefficient in closed form: its kernel row (its eta's) times the subject's
-      ## rx_cs_ column (gScale pairs: kernel slot, cs column)
-      .csCol <- match(ui$iniDf$ntheta[match(st$dir$covScaled, ui$iniDf$name)], am$csTh)
+      ## rx_cs_ column (gScale pairs: kernel slot, cs column); the adjoint engine scales them itself
+      .covScaled <- if (is.null(am$adj)) st$dir$covScaled else character(0)
+      .csCol <- match(ui$iniDf$ntheta[match(.covScaled, ui$iniDf$name)], am$csTh)
       if (anyNA(.sigCol) || anyNA(.csCol)) {
         return(NULL)
       }
@@ -203,7 +204,11 @@
       # adjointGrad: the engine's columns and companion
       .adjList <- if (!is.null(am$adj)) {
         .a <- .foceiAdjointSetup(am)
-        if (!is.null(.a) && !is.null(am$adj$lap)) c(.a, list(lapQ = am$adj$lap$q)) else .a
+        if (!is.null(.a) && !is.null(am$adj$lap)) {
+          c(.a, list(lapKap = am$adj$lap$kap, lapCens = am$adj$lap$cens))
+        } else {
+          .a
+        }
       }
       c(
         list(
@@ -217,7 +222,7 @@
             length(st$dir$thStruct) + length(st$ef$sgName) + seq_along(st$dir$rOnly) - 1L,
             match(st$dir$rOnly, st$dir$thStruct) - 1L
           )),
-          gScale = as.integer(rbind(match(st$dir$covScaled, st$dir$thStruct) - 1L, .csCol - 1L)),
+          gScale = as.integer(rbind(match(.covScaled, st$dir$thStruct) - 1L, .csCol - 1L)),
           nom = as.integer(length(st$dOiEst)),
           dirTh = as.integer(st$dir$dirTh),
           sigCol = as.integer(.sigCol),
@@ -978,6 +983,17 @@
   }
   .cm <- am$cols
   .predf <- .ix("rx_predf_")
+  .e <- integer(0)
+  if (!isTRUE(am$hasRvar)) {
+    # an ll() endpoint: the log-density alone
+    if (is.null(.predf)) {
+      return(NULL)
+    }
+    return(list(
+      predf = .predf, f1 = .e, f2 = .e, iiF = .e, jjF = .e, fDirIdx = .e, nd = length(am$dirs),
+      hasR = FALSE, hasT = FALSE
+    ))
+  }
   .rvarf <- .ix("rx_rvarf_")
   .rsig <- .ix(.cm$rsig)
   if (is.null(.predf) || is.null(.rvarf) || (length(.cm$rsig) && is.null(.rsig))) {
@@ -986,7 +1002,6 @@
   if (isTRUE(am$hasTrans)) {
     return(NULL)
   }
-  .e <- integer(0)
   list(
     predf = .predf, f1 = .e, f2 = .e, iiF = .e, jjF = .e, fDirIdx = .e, nd = length(am$dirs),
     hasR = TRUE, hasT = FALSE, rvarf = .rvarf, rvar1 = .e, rvar2 = .e, ii = .e, jj = .e,
@@ -1012,7 +1027,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
   if (is.null(.dir)) {
     return(NULL)
   }
-  # an ll() endpoint's outer model also carries the 3rd-order eta block
+  # an ll() endpoint's direction set: its outer model also carries the 3rd-order eta block
   .dirLL <- if (.foceiLLGradInScope(.ui, .caller)) .dir
   # adjointGrad: eta directions only, the rest by the adjoint; a decline keeps the forward model, said once
   .adj <- .foceiAdjointSplit(.ui, .dir)
@@ -1100,29 +1115,38 @@ rxUiGet.foceiOuterNode <- function(x, ...) {
   if (as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L) {
     return(NULL)
   }
-  .dir <- .foceiOuterDirs(.ui)
-  if (is.null(.dir)) {
-    return(NULL)
-  }
   # adjointGrad: the nodes are solved and swept on a plain adjoint model, the states alone (an AGQ node's sweep needs
-  # no eta tangents: its seeds sit on f and R); an ll() endpoint keeps the outer adjoint model for its nodes
+  # no eta tangents: its seeds sit on f and R, or on L for an ll() endpoint)
   if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
     .am <- rxUiGet.foceiOuter(list(.ui))
     if (is.null(.am) || is.null(.am$adj)) {
       return(NULL)
     }
-    if (!is.null(.am$adj$lap) || isTRUE(.am$adj$plain) || !isTRUE(getOption("nlmixr2est.agqPlainNodes", TRUE))) {
+    if (isTRUE(.am$adj$plain) || !isTRUE(getOption("nlmixr2est.agqPlainNodes", TRUE))) {
       return(NULL)
     }
-    .split <- .foceiAdjointSplit(.ui, .foceiOuterDirs(.ui, .analyticGradCaller(.ui)))
-    if (is.null(.split)) {
-      return(NULL)
+    if (!is.null(.am$adj$lap)) {
+      .dirLL <- .foceiOuterDirsLL(.ui)
+      .split <- if (!is.null(.dirLL)) .foceiAdjointSplit(.ui, .dirLL)
+      if (is.null(.split)) {
+        return(NULL)
+      }
+      .amN <- .foceiLapAugModel(.ui, .dirLL, .split, plain = TRUE)
+    } else {
+      .split <- .foceiAdjointSplit(.ui, .foceiOuterDirs(.ui, .analyticGradCaller(.ui)))
+      if (is.null(.split)) {
+        return(NULL)
+      }
+      .amN <- .foceiAnalyticAugModelDirs(.ui, .split$dirs, order = 1L, adj = .split, adjPlain = TRUE)
     }
-    .amN <- .foceiAnalyticAugModelDirs(.ui, .split$dirs, order = 1L, adj = .split, adjPlain = TRUE)
     if (is.null(.amN) || is.null(.foceiAdjointSetup(.amN))) {
       return(NULL)
     }
     return(.amN)
+  }
+  .dir <- .foceiOuterDirs(.ui)
+  if (is.null(.dir)) {
+    return(NULL)
   }
   .foceiAnalyticAugModelDirs(.ui, .dir$dirs, order = 1L)
 }
