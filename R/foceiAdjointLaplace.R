@@ -59,7 +59,9 @@ NULL
     },
     steady = function(x) if (isTRUE(x$facts$ss)) "steady-state doses are not covered",
     # (with an rxode2 that crosses steady-state records `ss` is FALSE, and SS = 1 is covered; SS = 2 is wrong in the engine)
-    ss2 = function(x) if (isTRUE(x$facts$anySs2)) "steady-state doses with SS = 2 are not covered",
+    ss2 = function(x) {
+      if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
+    },
     censoring = function(x) {
       if (isTRUE(x$facts$cens)) "censored observations (CENS / LIMIT) are not covered"
     }

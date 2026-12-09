@@ -22,6 +22,28 @@
     !is.null(.nmRxFun(".rxAdjointVjpModel"))
 }
 
+#' What the installed rxode2's adjoint gets right at doses
+#'
+#' The engine's pair rows were wrong (silently) for `SS = 2`, a lag or a modeled rate or duration with steady-state
+#' doses, a lag with additional doses, and an eta in a modeled rate or duration of an infusion; the decline rows
+#' below keep those fits on the forward gradient.  An rxode2 that fixes one of them reports it as `TRUE` in
+#' `rxode2::.rxAdjointDoseFixes()` (a named logical with any of `ss2`, `lagSs`, `lagAddl`, `rateDurSs`,
+#' `etaRateDur`), and that row stops declining without any change here.  `options(nlmixr2est.adjointDoseCaps)`
+#' (a named logical) overrides it, for tests.
+#' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`
+#' @noRd
+.foceiAdjointDoseCaps <- function() {
+  .k <- c("ss2", "lagSs", "lagAddl", "rateDurSs", "etaRateDur")
+  .r <- stats::setNames(rep(FALSE, length(.k)), .k)
+  .f <- .nmRxFun(".rxAdjointDoseFixes")
+  .v <- if (is.null(.f)) NULL else tryCatch(.f(), error = function(e) NULL)
+  .v <- c(getOption("nlmixr2est.adjointDoseCaps"), .v)
+  for (.n in intersect(names(.v), .k)) {
+    .r[[.n]] <- .r[[.n]] || any(vapply(which(names(.v) == .n), function(.i) isTRUE(unname(.v[.i])), logical(1)))
+  }
+  .r
+}
+
 #' What the data say the adjoint route needs to know
 #'
 #' The sweep Hessian's facts (`ss`: steady-state doses; `evBad`: records the sweep does not transpose, the
@@ -111,7 +133,9 @@
     },
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
-    ss2 = function(x) if (isTRUE(x$facts$anySs2)) "steady-state doses with SS = 2 are not covered",
+    ss2 = function(x) {
+      if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
+    },
     events = function(x) {
       if (isTRUE(x$facts$evBad)) {
         "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
@@ -136,12 +160,15 @@
     # decided from the model's dose lines and the data's facts, so it holds whatever the installed rxode2 does itself.
     # `ss` is the sweep Hessian's notion (FALSE with an rxode2 that crosses steady-state records), `anySs` the data's own.
     lagSs = function(x) {
-      if ((isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)) && any(grepl("^\\s*(alag|lag)\\(", x$dose))) {
+      if (
+        (isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)) && any(grepl("^\\s*(alag|lag)\\(", x$dose)) &&
+          !.foceiAdjointDoseCaps()[["lagSs"]]
+      ) {
         "a lag with steady-state doses is not covered"
       }
     },
     lagAddl = function(x) {
-      if (isTRUE(x$facts$addl) && any(grepl("^\\s*(alag|lag)\\(", x$dose))) {
+      if (isTRUE(x$facts$addl) && any(grepl("^\\s*(alag|lag)\\(", x$dose)) && !.foceiAdjointDoseCaps()[["lagAddl"]]) {
         "a lag with additional doses (ADDL) is not covered"
       }
     },
@@ -150,9 +177,10 @@
       if (!length(.d) || !isTRUE(x$facts$anyInf)) {
         return(NULL)
       }
-      if (isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)) {
+      .caps <- .foceiAdjointDoseCaps()
+      if ((isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)) && !.caps[["rateDurSs"]]) {
         "a modeled rate or duration with steady-state doses is not covered"
-      } else if (any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))) {
+      } else if (!.caps[["etaRateDur"]] && any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))) {
         "an eta in a modeled rate or duration of an infusion is not covered"
       }
     },
