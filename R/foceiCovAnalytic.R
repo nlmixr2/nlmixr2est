@@ -2238,6 +2238,11 @@
 #' @return named list `THETA_n_ -> list(etaDir, scale)` (empty when none)
 #' @noRd
 .foceiMuRefCovScale <- function(ui) {
+  # a fit that forms the analytic outer Hessian keeps a direction of its own for each coefficient: the Hessian reads the
+  # coefficient's second-order rows, which the closed-form row does not carry
+  if (isTRUE(.foceiOuterWantsHessian(ui))) {
+    return(list())
+  }
   .ini <- ui$iniDf
   .neta <- sum(!is.na(.ini$neta1) & .ini$neta1 == .ini$neta2)
   .cand <- c(paste0("ETA_", seq_len(.neta), "_"), paste0("THETA_", .ini$ntheta[!is.na(.ini$ntheta)], "_"))
@@ -2309,6 +2314,7 @@
 ) {
   order <- as.integer(order)
   minimal <- isTRUE(minimal) && order >= 2L && !isTRUE(third) && "symmetric" %in% names(formals(rxode2::.rxSens))
+  .minAsked <- minimal
   .key <- tryCatch(
     paste0(
       rxUiGet.foceiModelDigest(list(ui)),
@@ -2328,7 +2334,7 @@
       if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(llik)) "|llk",
       if (minimal) "|min",
-      if (minimal && .foceiHessianSweepPlan(ui)$ask) "|hs",
+      if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
         paste(c("|adj", adj$adjTheta, adj$type, adj$scale, unlist(adj$facts), adj$focei), collapse = ",")
       }
@@ -2393,7 +2399,7 @@
       )
       .covDirs <- names(.covMap)
       # covariate coefficients the gradient takes in closed form: only their per-subject scale
-      # (the adjoint expansion emits its own covariate scales)
+      # (an adjoint expansion emits its own scales, rx_cs_<p>_ of .foceiAdjointBody())
       .csMap <- if (is.null(adj)) .foceiMuRefCovScale(ui) else list()
       .csMap <- .csMap[!(names(.csMap) %in% dirs) & vapply(.csMap, function(.m) .m$etaDir %in% dirs, logical(1))]
       .csTh <- as.integer(gsub("\\D", "", names(.csMap)))
@@ -2859,8 +2865,12 @@
         collapse = "\n"
       )
       # the sweep Hessian's companion of the minimal model
-      .hs <- if (minimal && .foceiHessianSweepPlan(ui)$ask) {
-        tryCatch(.foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh), error = function(e) NULL)
+      # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
+      .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
+        tryCatch(
+          .foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh, .foceiHessianSweepDoses(ui)),
+          error = function(e) NULL
+        )
       }
       # adjointGrad: the first-order model becomes its adjoint expansion
       .adj <- NULL

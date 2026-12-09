@@ -22,6 +22,32 @@
     !is.null(.nmRxFun(".rxAdjointVjpModel"))
 }
 
+#' What the installed rxode2's adjoint gets right at doses
+#'
+#' The engine's pair rows were wrong (silently) for `SS = 2`, a lag or a modeled rate or duration with steady-state
+#' doses, a lag with additional doses, and an eta in a modeled rate or duration of an infusion; the decline rows
+#' below keep those fits on the forward gradient.  An rxode2 that fixes one of them reports it as `TRUE` in
+#' `rxode2::.rxAdjointDoseFixes()` (a named logical with any of `ss2`, `lagSs`, `lagAddl`, `rateDurSs`,
+#' `etaRateDur`), and that row stops declining without any change here.  `options(nlmixr2est.adjointDoseCaps)`
+#' (a named logical) overrides it, for tests.
+#' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`
+#' @noRd
+.foceiAdjointDoseCaps <- function() {
+  .k <- c("ss2", "lagSs", "lagAddl", "rateDurSs", "etaRateDur")
+  .r <- stats::setNames(rep(FALSE, length(.k)), .k)
+  .f <- .nmRxFun(".rxAdjointDoseFixes")
+  .v <- if (is.null(.f)) NULL else tryCatch(.f(), error = function(e) NULL)
+  .v <- c(getOption("nlmixr2est.adjointDoseCaps"), .v)
+  for (.n in intersect(names(.v), .k)) {
+    .r[[.n]] <- .r[[.n]] || any(vapply(which(names(.v) == .n), function(.i) isTRUE(unname(.v[.i])), logical(1)))
+  }
+  # etaRateDur is reported by the engine, but an eta in a modeled infusion rate / duration is still wrong through this
+  # route (adjoint against forward and finite differences 1.5e-2 to 3.4e-2 on an rxode2 that reports it fixed): the row
+  # stays on until the route itself is verified, whatever the engine says
+  .r[["etaRateDur"]] <- isTRUE(unname(getOption("nlmixr2est.adjointDoseCaps")["etaRateDur"]))
+  .r
+}
+
 #' What the data say the adjoint route needs to know
 #'
 #' The sweep Hessian's facts (`ss`: steady-state doses; `evBad`: records the sweep does not transpose, the
@@ -38,7 +64,65 @@
   }
   .cv <- tryCatch(ui$allCovs, error = function(e) character(0))
   .f$tv <- sort(setdiff(.cv, rxode2::rxGetControl(ui, "foceiConstCovs", NULL)))
+  # additional doses (ADDL): a lag time with them is declined
+  .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  if (!is.null(.rd)) {
+    names(.rd) <- toupper(names(.rd))
+  }
+  .f$addl <- is.null(.rd) ||
+    ("ADDL" %in% names(.rd) && any(suppressWarnings(as.numeric(.rd[["ADDL"]])) > 0, na.rm = TRUE))
+  .f$dose <- .foceiAdjointDoseKinds(data)
   .f
+}
+
+#' The dose kinds of the data
+#'
+#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`); `infRate`: infusions of a fixed
+#' (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the translated start
+#' and stop of a split record do not pair again when the pooled solve translates them once more).
+#' @param data the fit's data
+#' @return list(bolus, infDur, infRate)
+#' @noRd
+.foceiAdjointDoseKinds <- function(data) {
+  .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  if (is.null(.rd)) {
+    return(list(bolus = TRUE, infDur = TRUE, infRate = TRUE))
+  }
+  names(.rd) <- toupper(names(.rd))
+  .col <- function(.n) if (.n %in% names(.rd)) suppressWarnings(as.numeric(.rd[[.n]])) else rep(0, nrow(.rd))
+  .evid <- .col("EVID")
+  .dose <- !is.na(.evid) & (.evid == 1 | .evid == 4 | .evid > 100) & .col("AMT") != 0
+  .rate <- .col("RATE")
+  .rate[is.na(.rate)] <- 0
+  .dur <- .col("DUR")
+  .dur[is.na(.dur)] <- 0
+  list(
+    bolus = any(.dose & .rate == 0 & .dur <= 0),
+    infDur = any(.dose & .rate == 0 & .dur > 0),
+    infRate = any(.dose & (.rate > 0 | .rate < 0))
+  )
+}
+
+#' How the tangent states of an eta in a bioavailability or lag get their dose jump
+#'
+#' @param facts `.foceiAdjointFacts()`
+#' @return `"bolus"`, `"infusion"`, or the reason this data is not covered
+#' @noRd
+.foceiAdjointDoseKind <- function(facts) {
+  .k <- facts$dose
+  if (isTRUE(facts$ss) || isTRUE(facts$anySs)) {
+    return("a steady-state dose with an eta in a bioavailability or lag is not covered")
+  }
+  if (is.null(.k)) {
+    return("the dose records could not be read")
+  }
+  if (isTRUE(.k$infRate)) {
+    return("a rate or modeled-duration infusion with an eta in a bioavailability or lag is not covered")
+  }
+  if (isTRUE(.k$bolus) && isTRUE(.k$infDur)) {
+    return("both bolus and infusion records with an eta in a bioavailability or lag are not covered")
+  }
+  if (isTRUE(.k$infDur)) "infusion" else "bolus"
 }
 
 # why the last .foceiAdjointSplit() declined
@@ -52,6 +136,20 @@
   .m <- rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())$method
   .t <- rxode2::odeMethodToInt(NULL)
   if (is.character(.m)) .m else names(.t)[match(.m, .t)]
+}
+
+#' Does the model call a function, by its text?
+#' @param ui model UI
+#' @param fn function name
+#' @return logical(1)
+#' @noRd
+.foceiModelCalls <- function(ui, fn) {
+  .re <- paste0("(^|[^A-Za-z0-9_.])", fn, "\\s*\\(")
+  .txt <- tryCatch(
+    vapply(ui$lstExpr, function(.e) paste(deparse(.e), collapse = " "), character(1)),
+    error = function(e) character(0)
+  )
+  any(grepl(.re, .txt))
 }
 
 #' The decline table: every reason `adjointGrad = TRUE` keeps the forward gradient
@@ -95,10 +193,16 @@
     },
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
+    ss2 = function(x) {
+      if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
+    },
     events = function(x) {
       # EVID 2, missing-DV and MDV = 1 records carry no data (a zero seed); only dose-like records decline
       if (isTRUE(x$facts$evDose)) "replace, multiply or compartment-off records are not covered"
-    }
+    },
+    # read from the model text, before the symbolic step that cannot expand either one
+    delay = function(x) if (.foceiModelCalls(x$ui, "delay")) "delay() is not covered",
+    mtime = function(x) if (.foceiModelCalls(x$ui, "mtime")) "mtime() (a model-defined event time) is not covered"
   ),
   text = list(
     delay = function(x) if (length(x$pastLines)) "delay() is not covered",
@@ -108,11 +212,49 @@
       }
     },
     etaDose = function(x) {
-      # an eta in a rate or duration is covered (the engine sees it as a parameter of the input); in a
-      # bioavailability or lag the tangent states jump at the dose, which the engine does not form for
-      # the base-state tangents
+      # an eta in a rate or duration of an infusion is declined by the rateDur row; in a
+      # bioavailability or lag the tangent states jump at the dose: they get it as the dose of the
+      # tangent state (rxode2::.rxAdjointDoseTangents(), see .foceiAdjointBody()), for bolus or
+      # fixed/modeled-duration infusion records without steady state
       .d <- x$dose[grepl("^\\s*(f|alag|lag)\\(", x$dose)]
-      if (any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))) "an eta in a bioavailability or lag is not covered"
+      if (any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))) {
+        # without rxode2's .rxAdjointDoseTangents() the decline is the one it always was
+        if (is.null(.nmRxFun(".rxAdjointDoseTangents"))) {
+          return("an eta in a bioavailability or lag is not covered")
+        }
+        .k <- .foceiAdjointDoseKind(x$facts)
+        if (!.k %in% c("bolus", "infusion")) .k
+      }
+    },
+    # What the engine's pair rows get wrong (adjoint gradient against the forward analytic one and finite differences),
+    # decided from the model's dose lines and the data's facts, so it holds whatever the installed rxode2 does itself.
+    # `ss` is the sweep Hessian's notion (FALSE with an rxode2 that crosses steady-state records),
+    # `anySs` the data's own.
+    lagSs = function(x) {
+      if (
+        (isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)) &&
+          any(grepl("^\\s*(alag|lag)\\(", x$dose)) &&
+          !.foceiAdjointDoseCaps()[["lagSs"]]
+      ) {
+        "a lag with steady-state doses is not covered"
+      }
+    },
+    lagAddl = function(x) {
+      if (isTRUE(x$facts$addl) && any(grepl("^\\s*(alag|lag)\\(", x$dose)) && !.foceiAdjointDoseCaps()[["lagAddl"]]) {
+        "a lag with additional doses (ADDL) is not covered"
+      }
+    },
+    rateDur = function(x) {
+      .d <- x$dose[grepl("^\\s*(rate|dur)\\(", x$dose)]
+      if (!length(.d) || !isTRUE(x$facts$anyInf)) {
+        return(NULL)
+      }
+      .caps <- .foceiAdjointDoseCaps()
+      if ((isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)) && !.caps[["rateDurSs"]]) {
+        "a modeled rate or duration with steady-state doses is not covered"
+      } else if (!.caps[["etaRateDur"]] && any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))) {
+        "an eta in a modeled rate or duration of an infusion is not covered"
+      }
     },
     timeDose = function(x) {
       .re <- paste0(
@@ -179,12 +321,17 @@
   .type <- ifelse(dir$dirTh <= .neta, 0L, 1L)
   .src <- ifelse(.type == 0L, dir$dirTh, 0L)
   .scale <- rep("", .nth)
-  # a covariate coefficient the outer directions take in closed form points at its eta
-  .csS <- .foceiMuRefCovScale(ui)
+  # a closed-form covariate coefficient (dir$covScaled) points at its eta's direction: here it is type 2
+  .csMap <- .foceiMuRefCovScale(ui)
   for (.p in which(dir$thStruct %in% dir$covScaled)) {
-    .th <- ui$iniDf$ntheta[match(dir$thStruct[.p], ui$iniDf$name)]
+    .m <- .csMap[[paste0("THETA_", ui$iniDf$ntheta[match(dir$thStruct[.p], ui$iniDf$name)], "_")]]
+    if (is.null(.m)) {
+      .foceiAdjointWhy$split <- "a covariate scale could not be read"
+      return(NULL)
+    }
     .type[.p] <- 2L
-    .scale[.p] <- .csS[[paste0("THETA_", .th, "_")]]$scale
+    .src[.p] <- dir$dirTh[.p]
+    .scale[.p] <- .m$scale
   }
   for (.p in which(.type == 1L)) {
     .m <- .cm[[.nm[.p]]]
@@ -214,6 +361,43 @@
     facts = .facts,
     focei = isTRUE(as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 1L)
   )
+}
+
+#' The dose jump of the eta tangent states
+#'
+#' With an eta in a modeled bioavailability or lag the tangent state of a dosed compartment is dosed too
+#' (`splitBolus()`/`splitInfusion()` with the tangent's own `f()`): rxode2's
+#' `.rxAdjointDoseTangents()` writes the lines.
+#' @param base the base states' ODE lines and the dosing modifiers
+#' @param dose dosing-modifier lines
+#' @param mfDirs eta directions with integrated state sensitivities
+#' @param tan function(state, eta direction) giving the tangent state, `NA` when there is none
+#' @param facts `.foceiAdjointFacts()`
+#' @return list(lines), or the reason this model is not covered
+#' @noRd
+.foceiAdjointDoseJumps <- function(base, dose, mfDirs, tan, facts) {
+  .d <- dose[grepl("^\\s*(f|alag|lag)\\(", dose)]
+  if (!any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))) {
+    return(list(lines = character(0)))
+  }
+  .kind <- .foceiAdjointDoseKind(facts)
+  if (!.kind %in% c("bolus", "infusion")) {
+    return(.kind)
+  }
+  .f <- .nmRxFun(".rxAdjointDoseTangents")
+  if (is.null(.f)) {
+    return("the installed rxode2 does not jump the tangents at a dose")
+  }
+  .r <- tryCatch(.f(paste(base, collapse = "\n"), mfDirs[startsWith(mfDirs, "ETA_")], tan, .kind), error = function(e) {
+    NULL
+  })
+  if (is.null(.r)) {
+    return("the dose jump of the tangents could not be built")
+  }
+  if (!is.null(.r$why)) {
+    return(paste0(.r$why, " (an eta in a bioavailability or lag)"))
+  }
+  .r
 }
 
 #' Replace the augmented model by its adjoint expansion
@@ -267,6 +451,20 @@
   .icState <- sub("^\\s*([A-Za-z0-9_.]+)\\(0\\).*$", "\\1", .lines)
   .isIcBase <- .isIc & .icState %in% .base
   .rev <- c(.lines[.isOde], .lines[.isDose], .lines[.isIcBase])
+  # an eta in a bioavailability or lag: the tangent states of the dosed compartments get the dose jump
+  .tan <- function(.j, .k) {
+    .n <- .ren[.sens(.j, .k)]
+    if (is.na(.n) || !.n %in% .base) NA_character_ else unname(.n)
+  }
+  .jump <- .foceiAdjointDoseJumps(c(.lines[.isOde][.base %in% st], dose), dose, mfDirs, .tan, split$facts)
+  if (is.character(.jump)) {
+    return(.jump)
+  }
+  # (rxFromSE() writes the bracket form of the eta and theta names)
+  .jump$lines <- .foceiUnbracket(.jump$lines)
+  # the directive itself stays out of the model: the one translation of the data splits the doses (a model
+  # that declares it splits the split doses again)
+  .rev <- c(.jump$lines[-1L], .rev)
   # the sweep's quadrature parameters: the swept thetas, then the eta directions
   .cs <- c(split$adjTheta, mfDirs)
   # a quadrature parameter that only the outputs read has no reverse term, only its explicit
@@ -312,8 +510,15 @@
   }
   .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
   .txt <- .foceiUnbracket(paste(c(.x$text, .lines[.isIc & !.isIcBase], .lines[.isOut], .csL), collapse = "\n"))
+  # the tangent states' dose records: the event table is translated once for every model of the fit, with
+  # the model's own states, so the translation adds the split of the dose directive (.foceiAdjointDoseSplit())
+  .dsp <- if (length(.jump$lines)) list(states = .x$st, line = .jump$lines[1L])
+  if (length(.dsp) && !identical(.x$st[seq_along(st)], st)) {
+    return("adjoint base-state order mismatch")
+  }
   list(
     text = .txt,
+    doseSplit = .dsp,
     nBase = length(.x$st),
     nOut = length(.outs),
     nPar = length(.cs),
@@ -383,6 +588,37 @@
   invisible(.m)
 }
 
+#' A declined adjoint fit is the fit of the same call without `adjointGrad`
+#'
+#' `adjointGrad = TRUE` defaults `fast`, `etaPolish` and, through them, the outer optimizer and more; a decline of the
+#' route must give back every default the flag changed, so that the fit is identical (objective, estimates, evaluation
+#' counts) to the same call without the flag: the flag leaves no trace.  The control of that call is rebuilt from the
+#' arguments as they were passed (`control$adjointPassed`).
+#' @param ui decompressed model UI holding the control
+#' @return invisibly NULL
+#' @noRd
+.foceiAdjointUndo <- function(ui) {
+  .ctl <- tryCatch(get("control", envir = ui), error = function(e) NULL)
+  rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
+  .pass <- .ctl$adjointPassed
+  if (is.null(.ctl) || is.null(.pass)) {
+    return(invisible(NULL))
+  }
+  # the control of the same call without the flag: every default the flag changed (fast, etaPolish, the outer optimizer, ...)
+  # is what that call would have had.  Only the fields where the two builds differ are given back, so what the fit changed
+  # in its control since (the data facts, the model's own settings) stays.
+  .quiet <- function(x) suppressWarnings(suppressMessages(x))
+  .with <- .quiet(do.call(foceiControl, c(.pass, list(adjointGrad = TRUE))))
+  .plain <- .quiet(do.call(foceiControl, .pass))
+  for (.n in union(names(.with), names(.plain))) {
+    if (!identical(.with[[.n]], .plain[[.n]]) && !.n %in% c("adjointGrad", "adjointPassed")) {
+      rxode2::rxAssignControlValue(ui, .n, .plain[[.n]])
+    }
+  }
+  rxode2::rxAssignControlValue(ui, "adjointPassed", NULL)
+  invisible(NULL)
+}
+
 #' Set up an `adjointGrad = TRUE` fit: the data facts, and the forward gradient when the decline table
 #' rules the route out before anything is built
 #' @param ui model UI holding the fit's control
@@ -397,7 +633,7 @@
   .dir <- tryCatch(.foceiOuterDirs(ui), error = function(e) NULL)
   if (is.null(.foceiAdjointSplit(ui, .dir))) {
     .foceiAdjointSay(.foceiAdjointWhy$split)
-    rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
+    .foceiAdjointUndo(ui)
   }
   invisible(NULL)
 }
@@ -408,4 +644,26 @@
 #' @noRd
 .foceiAdjointRefused <- function(x) {
   grepl("^adjointGrad: rxode2 declined", conditionMessage(attr(x, "condition")))
+}
+
+#' The model text of the event translation of an adjoint fit with dose-jump tangents
+#'
+#' The tangent states are states of the adjoint's forward model only, so the one translation of the data
+#' (`.foceiPreProcessData()`) gets them as dummy states in the adjoint's order together with the split
+#' directive; the other models of the fit ignore a dose into a compartment they do not have.
+#' @param mod model text the data are translated with
+#' @param cmt the compartment and endpoint lines that follow the model
+#' @param env fit environment
+#' @return the text, extended when the adjoint expansion splits the doses
+#' @noRd
+.foceiAdjointDoseSplit <- function(mod, cmt, env) {
+  .ds <- tryCatch(env$model$outerMeta$adj$doseSplit, error = function(e) NULL)
+  if (is.null(.ds)) {
+    return(paste0(mod, "\n", cmt))
+  }
+  .st <- rxode2::rxModelVars(mod)$state
+  if (!identical(.ds$states[seq_along(.st)], .st)) {
+    stop("adjointGrad: the states of the adjoint model do not follow the states of the model", call. = FALSE)
+  }
+  paste(c(mod, sprintf("d/dt(%s)=0", .ds$states[-seq_along(.st)]), .ds$line, cmt), collapse = "\n")
 }

@@ -104,6 +104,8 @@
   "foceiConstCovs",
   # what the data say the adjoint gradient needs (.foceiAdjointFacts())
   "adjointDataFacts",
+  # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
+  "adjointPassed",
   # the inner model's linCmt() carry states, declared by the
   # augmented models too (.foceiLinCmtCarryPad())
   "foceiLinCmtCarryN",
@@ -1397,8 +1399,11 @@
 #'   several structural parameters without a random effect.  Records without
 #'   an observation value (`EVID = 2`, a missing `DV`, `MDV = 1`) are covered:
 #'   they carry no data and so no seed.  A fit the route
-#'   does not cover (another solver, an eta in a bioavailability or lag,
-#'   steady-state or replace/multiply records, `linCmt()`, `delay()`, AGQ or
+#'   does not cover (another solver, an eta in a bioavailability or lag of a
+#'   steady-state, rate-infusion or mixed bolus/infusion record, `SS = 2`, a
+#'   lag time with steady-state or `ADDL` doses, a modeled rate or duration with
+#'   steady-state doses or an eta, replace/multiply records,
+#'   `linCmt()`, `delay()`, AGQ or
 #'   `ll()` endpoints, an analytic outer Hessian, ...) says so once and keeps
 #'   the forward gradient.  A subject rxode2 declines at run time is said once
 #'   and takes the forward analytic gradient (the forward model is built next to
@@ -1782,6 +1787,18 @@ foceiControl <- function(
   sensMethod <- match.arg(sensMethod)
   linCmtSensCarry <- match.arg(linCmtSensCarry)
   checkmate::assertLogical(adjointGrad, any.missing = FALSE, len = 1)
+  # what the caller passed, as it was passed: a decline of the adjoint route rebuilds the control of the same call
+  # without the flag (.foceiAdjointUndo()), so the flag leaves no trace in a declined fit
+  .adjointPassed <- list(...)$adjointPassed
+  if (adjointGrad && is.null(.adjointPassed)) {
+    .adjointPassed <- list()
+    for (.n in setdiff(names(formals(foceiControl)), c("...", "adjointGrad"))) {
+      if (!eval(call("missing", as.name(.n)))) {
+        .adjointPassed[.n] <- list(get(.n))
+      }
+    }
+    .adjointPassed <- c(.adjointPassed, list(...))
+  }
   # the adjoint gradient is the analytic gradient (fast = TRUE) at the inner optimizer's own etas
   if (adjointGrad && missing(fast)) {
     fast <- TRUE
@@ -2781,6 +2798,9 @@ foceiControl <- function(
     }
     checkmate::assertMatrix(etaMat, mode = "double", any.missing = FALSE, min.rows = 1, min.cols = 1)
     .ret$etaMat <- etaMat
+  }
+  if (adjointGrad) {
+    .ret$adjointPassed <- .adjointPassed
   }
   class(.ret) <- "foceiControl"
   .ret

@@ -4728,8 +4728,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 13: the ll() outer model carries the 3rd-order eta block (exact dH/dX).
   ## Version 14: a mu-ref theta also occurring elsewhere (e.g. in the residual
   ## model) gets its own sensitivity direction, so the augmented outer model changes.
-  ## Version 15: the augmented models declare the inner linCmt() carry states (#1583).
-  ## Version 16: the fast gradient's augmented model integrates only the eta x direction second-order rows.
+  ## Version 15: the fast gradient's augmented model integrates only the eta x direction second-order rows.
+  ## Version 16: the augmented models declare the inner linCmt() carry states (#1583).
   .cacheFormat <- 16L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
@@ -6189,7 +6189,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## once here and $dataSav holds the split events for every estimation method.
   ## That is why no generated model re-emits splitBolus() -- a generated model
   ## that declares it splits the already-split doses a second time.
-  .mod <- rxode2::rxModelVars(paste0(ui$mv0$model["normModel"], "\n", .foceiToCmtLinesAndDvid(ui)))
+  .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(ui$mv0$model["normModel"], .foceiToCmtLinesAndDvid(ui), env))
   .strCmpP <- .mod$strCmpParams
   .strCmpPNames <- tolower(names(.strCmpP))
   .lvls <- NULL
@@ -7306,12 +7306,29 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # a fit is reproducible and never advances/leaks the global seed onto a
   # following fit or estimation method.
   .foceiSeed <- rxode2::rxGetControl(ui, "seed", 42L)
+  # the model of an adjointGrad fit declined at build time: the fit starts again as the same call without the flag
+  # (the fit of the forward model is not the plain fit: its control was defaulted by the flag)
+  if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(.env$model$outerMeta$adj)) {
+    .foceiAdjointSay(
+      if (is.null(.env$model$outerMeta$adjWhy)) "the adjoint model did not build" else .env$model$outerMeta$adjWhy
+    )
+    .foceiAdjointUndo(ui)
+    return(.foceiFamilyReturn(env, ui, ..., method = method, est = est))
+  }
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
   .ret0 <- rxode2::rxWithSeed(.foceiSeed, rxseed = .foceiSeed, {
     .fit0 <- if (getOption("nlmixr2.retryFocei", TRUE)) {
-      try(.foceiFitInternal(.env))
+      # (silent: a refused adjoint solve is said once below, and any other error is re-raised with its message)
+      try(.foceiFitInternal(.env), silent = TRUE)
     } else {
-      .foceiFitInternal(.env)
+      # (an adjoint refusal is a restart whatever nlmixr2.retryFocei says; every other error stays an error)
+      tryCatch(
+        .foceiFitInternal(.env),
+        error = function(e) {
+          .x <- structure(conditionMessage(e), class = "try-error", condition = e)
+          if (.foceiAdjointRefused(.x)) .x else stop(e)
+        }
+      )
     }
     .fit0 <- .nlmixrFoceiRestartIfNeeded(.fit0, .env, .control)
     .foceiCollapseProbe(.fit0, .probeSnap, ui, .control)
@@ -7319,7 +7336,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (inherits(.ret0, "try-error") && .foceiAdjointRefused(.ret0)) {
     # rxode2 declined a subject of the adjoint solve at run time: the whole fit runs on the forward gradient
     .foceiAdjointSay(paste0(sub("^adjointGrad: ", "", attr(.ret0, "condition")$message), ", the fit starts again"))
-    rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
+    .foceiAdjointUndo(ui)
     return(.foceiFamilyReturn(env, ui, ..., method = method, est = est))
   }
   if (inherits(.ret0, "try-error")) {
@@ -7395,6 +7412,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # that are not sqrt(diag(fit$cov)), and a setCov() round trip then silently
     # changes them (nlmixr2extra#125).
     .foceiCovGradNote(.ret, .control)
+    .foceiCovSweepNote(.ret, .control)
     .fdFullInstalled <- .foceiInstallFdFullCov(.ret)
     .foceiWarnConditionalCov(.ret, .control)
     # both installers replace $cov with a matrix on the mlogit estimation scale;

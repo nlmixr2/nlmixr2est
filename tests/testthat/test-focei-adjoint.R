@@ -48,10 +48,10 @@ nmTest({
   }
   .fit <- function(...) suppressMessages(suppressWarnings(nlmixr2(.adjMod, .d, "focei", .ctl(...))))
   # the messages of a fit
-  .fitMsg <- function(mod, ctl) {
+  .fitMsg <- function(mod, ctl, dat = .d) {
     .msg <- character(0)
     .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(mod, .d, "focei", ctl)),
+      suppressWarnings(nlmixr2(mod, dat, "focei", ctl)),
       message = function(m) {
         .msg <<- c(.msg, conditionMessage(m))
         invokeRestart("muffleMessage")
@@ -103,7 +103,10 @@ nmTest({
 
   test_that("a fit the route does not cover says why once and runs on the forward analytic gradient", {
     .skipAdj()
-    # an eta in a lag is not covered (decided from the model text)
+    # an eta in a lag with steady-state doses is not covered (decided from the model text and the data)
+    .dss <- .d
+    .dss$SS <- ifelse(.dss$EVID != 0, 1L, 0L)
+    .dss$II <- ifelse(.dss$EVID != 0, 24, 0)
     .lag <- function() {
       ini({
         tka <- log(1.5)
@@ -126,7 +129,7 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L))
+    .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L), .dss)
     expect_equal(sum(grepl("adjointGrad: .* not covered; using the forward analytic gradient", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
     expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
@@ -201,5 +204,79 @@ nmTest({
     expect_equal(sum(grepl("adjointGrad: rxode2 declined 2 subject\\(s\\) at run time.*forward analytic", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
     expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
+  })
+
+  test_that("the model digest follows adjointGrad and the data facts (the cached model differs)", {
+    skip_on_cran()
+    .m <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .mk <- function(...) {
+      .u <- rxode2::rxUiDecompress(rxode2::assertRxUi(.m))
+      .u$control <- foceiControl(print = 0L, ...)
+      .u
+    }
+    .dig <- function(u) rxUiGet.foceiModelDigest(list(u))
+    expect_false(identical(.dig(.mk()), .dig(.mk(adjointGrad = TRUE))))
+    expect_identical(.dig(.mk()), .dig(.mk(adjointGrad = FALSE)))
+    .u1 <- .mk(adjointGrad = TRUE)
+    rxode2::rxAssignControlValue(.u1, "adjointDataFacts", list(ss = TRUE))
+    .u2 <- .mk(adjointGrad = TRUE)
+    rxode2::rxAssignControlValue(.u2, "adjointDataFacts", list(ss = FALSE))
+    expect_false(identical(.dig(.u1), .dig(.u2)))
+  })
+
+  test_that("a declined fit is the fit of the same call without adjointGrad: fast, etaPolish and the outer optimizer are given back", {
+    .skipAdj()
+    .c <- function(adj, withFast) {
+      .a <- list(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        adjointGrad = adj,
+        sigdig = 3,
+        maxOuterIterations = 30L,
+        rxControl = rxode2::rxControl(method = "dop853", atol = 1e-8, rtol = 1e-8)
+      )
+      if (withFast) {
+        .a$fast <- TRUE
+      }
+      do.call(foceiControl, .a)
+    }
+    for (.fast in c(TRUE, FALSE)) {
+      # (without `fast` the flag defaults it: a decline gives it back too)
+      .c1 <- .c(TRUE, .fast)
+      expect_identical(.c1$etaPolish, "none")
+      expect_identical(.c1$outerOptTxt, "nlminb")
+      expect_true(.c1$fast)
+      .r0 <- .fitMsg(.adjMod, .c(FALSE, .fast))
+      .r1 <- .fitMsg(.adjMod, .c(TRUE, .fast))
+      expect_equal(sum(grepl("adjointGrad: the 'dop853' solver is not covered", .r1$msg)), 1L)
+      # (the plain fit of a call without `fast` has no adjoint counters at all)
+      expect_true(is.null(.r1$fit$env$nAdjSeeded) || .r1$fit$env$nAdjSeeded == 0L)
+      # the same fit as the call without the flag: objective, estimates, evaluation counts
+      expect_identical(.r1$fit$objf, .r0$fit$objf)
+      expect_identical(.r1$fit$theta, .r0$fit$theta)
+      expect_identical(.r1$fit$env$nAnalyticGrad, .r0$fit$env$nAnalyticGrad)
+      expect_identical(.r1$fit$env$nAnalyticGradDirect, .r0$fit$env$nAnalyticGradDirect)
+      expect_identical(.r1$fit$control$fast, .r0$fit$control$fast)
+      expect_identical(.r1$fit$control$etaPolish, .r0$fit$control$etaPolish)
+      expect_identical(.r1$fit$control$outerOptTxt, .r0$fit$control$outerOptTxt)
+    }
   })
 })

@@ -98,7 +98,7 @@
       # adjointGrad whose model declined at build time: the forward model runs, said once
       if (!fwd && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(am$adj) && is.environment(e)) {
         .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy)
-        rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
+        .foceiAdjointUndo(ui)
       }
       .cols <- tryCatch(.vaeOuterCols(am), error = function(.) NULL)
       if (is.null(.cols)) {
@@ -171,10 +171,9 @@
       ## first).  sigCol is the rsig column of each kernel sigma slot.
       .sigCol <- match(ui$iniDf$ntheta[match(.sgK, ui$iniDf$name)], am$sigTh)
       ## a covariate coefficient in closed form: its kernel row (its eta's) times the subject's
-      ## rx_cs_ column (gScale pairs: kernel slot, cs column)
-      ## (an adjoint model scales them itself, adjType 2)
-      .csScaled <- if (is.null(am$adj)) st$dir$covScaled else character(0)
-      .csCol <- match(ui$iniDf$ntheta[match(.csScaled, ui$iniDf$name)], am$csTh)
+      ## rx_cs_ column (gScale pairs: kernel slot, cs column); the adjoint engine scales them itself
+      .covScaled <- if (is.null(am$adj)) st$dir$covScaled else character(0)
+      .csCol <- match(ui$iniDf$ntheta[match(.covScaled, ui$iniDf$name)], am$csTh)
       if (anyNA(.sigCol) || anyNA(.csCol)) {
         return(NULL)
       }
@@ -196,8 +195,8 @@
             length(st$dir$thStruct) + length(st$ef$sgName) + seq_along(st$dir$rOnly) - 1L,
             match(st$dir$rOnly, st$dir$thStruct) - 1L
           )),
-          gScale = as.integer(rbind(match(.csScaled, st$dir$thStruct) - 1L, .csCol - 1L)),
-          nom =as.integer(length(st$dOiEst)),
+          gScale = as.integer(rbind(match(.covScaled, st$dir$thStruct) - 1L, .csCol - 1L)),
+          nom = as.integer(length(st$dOiEst)),
           dirTh = as.integer(st$dir$dirTh),
           sigCol = as.integer(.sigCol),
           lamDir = as.integer(st$dir$lamDir),
@@ -935,9 +934,11 @@
 .foceiOuterWantsHessian <- function(ui) {
   .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
   .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
+  # nlminb leaves "auto" to its BFGS approximation (see .nlminb()), "fd" differences the
+  # gradient; a custom optimizer is handed control$hessian whatever outerTrustHessian says
   isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
-    .opt %in% c("trust", "nlminb", "custom") &&
-    (is.null(.cur) || .cur %in% c("auto", "analytic"))
+    (.opt == "custom" ||
+      (.opt %in% c("trust", "nlminb") && (is.null(.cur) || .cur == "analytic" || (.cur == "auto" && .opt == "trust"))))
 }
 
 # Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +
@@ -964,7 +965,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
   if (is.null(.dir)) {
     return(NULL)
   }
-  # an ll() endpoint's outer model also carries the 3rd-order eta block
+  # an ll() endpoint's direction set: its outer model also carries the 3rd-order eta block
   .dirLL <- if (.foceiLLGradInScope(.ui, .caller)) .dir
   # adjointGrad: eta directions only, the rest by the adjoint; a decline keeps the forward model, said once
   .adj <- if (is.null(.dirLL)) .foceiAdjointSplit(.ui, .dir)
@@ -985,16 +986,17 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .plan <- .foceiHessianSweepPlan(.ui, .caller, .dirLL)
   .min <- identical(.caller, "focei") &&
     is.null(.dirLL) &&
-    as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L &&
-    !identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") &&
     !identical(rxode2::rxGetControl(.ui, "detHessian", "focei"), "conditional") &&
+    (as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L || (.plan$ask && is.null(.plan$why))) &&
+    (!identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") ||
+      (.plan$ask && is.null(.plan$why))) &&
     (!.foceiOuterWantsHessian(.ui) || (.plan$ask && is.null(.plan$why)))
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL), minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
   if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
     .plan$why <- paste0(
-      "its model did not build (a modeled bioavailability, lag, rate or duration reads a direction, ",
-      "or the model's tangent states are not closed)"
+      "its model did not build (a dosing modifier that reads a direction together with steady-state doses, ",
+      "ss = 2 doses, multiply records or equations that read time; or the model's tangent states are not closed)"
     )
     .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL), minimal = FALSE)
   }

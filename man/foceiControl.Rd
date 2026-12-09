@@ -1583,8 +1583,11 @@ tolerance; it pays off for models with about five or more states and
 several structural parameters without a random effect.  Records without
 an observation value (\code{EVID = 2}, a missing \code{DV}, \code{MDV = 1}) are covered:
 they carry no data and so no seed.  A fit the route
-does not cover (another solver, an eta in a bioavailability or lag,
-steady-state or replace/multiply records, `linCmt()`, `delay()`, AGQ or
+does not cover (another solver, an eta in a bioavailability or lag of a
+steady-state, rate-infusion or mixed bolus/infusion record, `SS = 2`, a
+lag time with steady-state or `ADDL` doses, a modeled rate or duration with
+steady-state doses or an eta, replace/multiply records,
+`linCmt()`, `delay()`, AGQ or
 `ll()` endpoints, an analytic outer Hessian, ...) says so once and keeps
 the forward gradient.  A subject rxode2 declines at run time is said once
 and takes the forward analytic gradient (the forward model is built next to

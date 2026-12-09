@@ -1,7 +1,7 @@
 nmTest({
   # adjointGrad = TRUE: modeled dosing (F, lag, rate, duration), an eta in an initial condition, several
   # endpoints (with a record covariate) and FOCE "foce+" are served by the adjoint, each gradient equal to the
-  # forward analytic gradient; an eta in a bioavailability or lag is declined and says so.
+  # forward analytic gradient; an eta in a bioavailability or lag is in test-focei-adjoint-dose-eta.R.
   .skipDisc <- function() {
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
@@ -17,7 +17,7 @@ nmTest({
       "  cp <- center / v; cp ~ add(add.sd) + prop(prop.sd) })"
     )
     .a <- list(...)
-    .src <- gsub("...ini...", .a$ini, .src, fixed = TRUE)
+    .src <- gsub("...ini...", if (is.null(.a$ini)) "" else .a$ini, .src, fixed = TRUE)
     .src <- gsub("...mod...", extra, .src, fixed = TRUE)
     eval(parse(text = paste0("function() {\n", paste(.src, collapse = "\n"), "\n}")))
   }
@@ -90,7 +90,7 @@ nmTest({
     .check(.mL, .sim(.mL))
   })
 
-  test_that("an eta in a duration is covered, an eta in a bioavailability is declined and named", {
+  test_that("an eta in a duration is covered", {
     .skipDisc()
     .mR <- function() {
       ini({ tcl <- -1; tv <- 1.5; tdur <- -0.5; eta.cl ~ 0.1; eta.v ~ 0.08; eta.d ~ 0.05; add.sd <- 0.2; prop.sd <- 0.1 })
@@ -102,6 +102,15 @@ nmTest({
       })
     }
     .check(.mR, .sim(.mR, dcmt = "center"))
+  })
+
+  test_that("without rxode2's dose tangents an eta in a bioavailability is declined and named, as before", {
+    .skipDisc()
+    # (an rxode2 that has .rxAdjointDoseTangents() is made to look like one that has not)
+    .nmRxFunOrig <- .nmRxFun
+    testthat::local_mocked_bindings(
+      .nmRxFun = function(name) if (identical(name, ".rxAdjointDoseTangents")) NULL else .nmRxFunOrig(name)
+    )
     .mFe <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", ini = "tf <- 0.4; eta.f ~ 0.1")
     .msg <- character(0)
     .f <- withCallingHandlers(
@@ -116,6 +125,95 @@ nmTest({
       1L
     )
     expect_equal(.f$env$nAdjSeeded, 0L)
+  })
+
+  # What the engine's pair rows get wrong is declined at set-up, from the model's dose lines and the data (each against the
+  # forward analytic gradient and finite differences in the review): SS = 2, a lag with steady-state or ADDL doses, a modeled
+  # rate or duration with steady-state doses, an eta in a modeled rate or duration of an infusion.  The rest is right.
+  .doseCols <- function(d, ...) {
+    .a <- list(...)
+    for (.n in names(.a)) {
+      d[[.n]] <- ifelse(d$EVID == 1L, .a[[.n]], 0)
+    }
+    d
+  }
+  # declined and named while the installed rxode2 lacks the fix of that case (`.foceiAdjointDoseCaps()`), served by the adjoint
+  # with the forward gradient's value once it has it
+  .declined <- function(mod, dat, why, cap) {
+    if (.foceiAdjointDoseCaps()[[cap]]) {
+      return(.check(mod, dat))
+    }
+    .msg <- character(0)
+    .f <- withCallingHandlers(
+      suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(TRUE))),
+      message = function(m) {
+        .msg <<- c(.msg, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    expect_equal(sum(grepl(paste0("adjointGrad: ", why, "; using the forward"), .msg, fixed = TRUE)), 1L, info = why)
+    expect_equal(.f$env$nAdjSeeded, 0L, info = why)
+  }
+
+  test_that("steady state (SS = 1), alone and with a modeled bioavailability or ADDL, is covered", {
+    .skipDisc()
+    .m <- .pk("")
+    .d <- .sim(.m)
+    .check(.m, .doseCols(.d, SS = 1L, II = 24))
+    .mF <- .pk("f(depot) <- 1 / (1 + exp(-tf))", ini = "tf <- 0.4")
+    .check(.mF, .doseCols(.sim(.mF), SS = 1L, II = 24))
+    .check(.m, .doseCols(.d, ADDL = 2L, II = 12))
+    .check(.m, .doseCols(.d, SS = 1L, II = 24, ADDL = 2L))
+    # a lag time with a dosing interval but no steady state or additional dose, and a rate infusion at steady state
+    .mL <- .pk("alag(depot) <- exp(tlag)", ini = "tlag <- -1")
+    .check(.mL, .doseCols(.sim(.mL), II = 12))
+    .check(.m, .doseCols(.d, RATE = 50, SS = 1L, II = 24))
+  })
+
+  test_that("SS = 2, a lag with steady-state or ADDL doses, a modeled rate or duration with steady state are declined", {
+    .skipDisc()
+    .m <- .pk("")
+    .declined(.m, .doseCols(.sim(.m), SS = 2L, II = 24), "steady-state doses with SS = 2 are not covered", "ss2")
+    .mL <- .pk("alag(depot) <- exp(tlag)", ini = "tlag <- -1")
+    .dL <- .sim(.mL)
+    .declined(.mL, .doseCols(.dL, SS = 1L, II = 24), "a lag with steady-state doses is not covered", "lagSs")
+    .declined(.mL, .doseCols(.dL, ADDL = 2L, II = 12), "a lag with additional doses (ADDL) is not covered", "lagAddl")
+    .mR <- .pk("rate(depot) <- exp(trate)", ini = "trate <- log(100)")
+    .declined(
+      .mR,
+      .doseCols(.sim(.mR), RATE = -1, SS = 1L, II = 24),
+      "a modeled rate or duration with steady-state doses is not covered",
+      "rateDurSs"
+    )
+    .mD <- .pk("dur(depot) <- exp(tdur)", ini = "tdur <- log(1)")
+    .declined(
+      .mD,
+      .doseCols(.sim(.mD), RATE = -2, SS = 1L, II = 24),
+      "a modeled rate or duration with steady-state doses is not covered",
+      "rateDurSs"
+    )
+  })
+
+  test_that("a modeled rate or duration of an infusion is covered without an eta, declined with one", {
+    .skipDisc()
+    .mR <- .pk("rate(depot) <- exp(trate)", ini = "trate <- log(100)")
+    .check(.mR, .doseCols(.sim(.mR), RATE = -1))
+    .mD <- .pk("dur(depot) <- exp(tdur)", ini = "tdur <- log(1)")
+    .check(.mD, .doseCols(.sim(.mD), RATE = -2))
+    .mRe <- .pk("rate(depot) <- exp(trate + eta.r)", ini = "trate <- log(100); eta.r ~ 0.05")
+    .declined(
+      .mRe,
+      .doseCols(.sim(.mRe), RATE = -1),
+      "an eta in a modeled rate or duration of an infusion is not covered",
+      "etaRateDur"
+    )
+    .mDe <- .pk("dur(depot) <- exp(tdur + eta.d)", ini = "tdur <- log(1); eta.d ~ 0.05")
+    .declined(
+      .mDe,
+      .doseCols(.sim(.mDe), RATE = -2),
+      "an eta in a modeled rate or duration of an infusion is not covered",
+      "etaRateDur"
+    )
   })
 
   test_that("an eta in an initial condition and several endpoints are covered", {
