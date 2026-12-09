@@ -1513,6 +1513,18 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// nmTextReads
+bool nmTextReads(std::string txt, std::string nm);
+RcppExport SEXP _nlmixr2est_nmTextReads(SEXP txtSEXP, SEXP nmSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< std::string >::type txt(txtSEXP);
+    Rcpp::traits::input_parameter< std::string >::type nm(nmSEXP);
+    rcpp_result_gen = Rcpp::wrap(nmTextReads(txt, nm));
+    return rcpp_result_gen;
+END_RCPP
+}
 // nmPoolLayoutProblem
 std::string nmPoolLayoutProblem(CharacterVector mine, LogicalVector reads, CharacterVector pool);
 RcppExport SEXP _nlmixr2est_nmPoolLayoutProblem(SEXP mineSEXP, SEXP readsSEXP, SEXP poolSEXP) {
