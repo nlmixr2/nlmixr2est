@@ -20083,7 +20083,7 @@ static void outerReadRowR(const OuterCols &C, int ko, const double *lhs, VaeOute
   }
   // Mirror likInner0's floor: a floored (or zero -> 1) R is constant in every
   // direction, so its derivatives must be zero too (#1132).
-  if (E.R[ko] >= foceiRFloor) return;
+  if (!(E.R[ko] < foceiRFloor)) return;   // (a NaN R is no floored one: it stays NaN and the subject is declined)
   E.R[ko] = (E.R[ko] <= 0.0) ? 1.0 : foceiRFloor;
   E.aR.row(ko).zeros();
   for (arma::uword i = 0; i < E.AR.n_cols; ++i)
