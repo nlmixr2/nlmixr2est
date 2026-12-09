@@ -21643,6 +21643,23 @@ static bool lapReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   S.cmtHold.reset(new OdeSwapCmtScope(odeSlotOuter, X.op, ind));
   return true;
 }
+// Is the adjoint model's log-density of every observation the one the objective evaluation kept (llikObs)?
+static bool lapLlikIsObjective(int cSub, int nobs, const VaeOuterE &E) {
+  rx_solving_options_ind *ind = getSolvingOptionsInd(rx, cSub);
+  const double *llikObs = inds_focei[cSub].llikObs;
+  if (llikObs == NULL) return false;
+  double a0 = NA_REAL, r0 = NA_REAL;
+  rxGetSolveAtolRtol(&a0, &r0);
+  const double tol = std::max(1e-6, 1e3 * (R_FINITE(r0) ? r0 : 0.0));
+  int ko = 0;
+  for (int q = 0; q < getIndNallTimes(ind) && ko < nobs; ++q) {
+    const int kk = getIndIx(ind, q);
+    if (getIndEvid(ind, kk) != 0) continue;
+    if (!(std::fabs(E.f[ko] - llikObs[kk]) <= tol * (1.0 + std::fabs(llikObs[kk])))) return false;
+    ko++;
+  }
+  return true;
+}
 // The Laplace branch of adjCb0.  Pass 0: read the subject back and seed the neta + 1 output sets; pass 1: take
 // the quadratures
 static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase, int np,
@@ -21662,6 +21679,15 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
       return -1;
     }
     const VaeOuterE &E = (*X.Es)[(size_t)cSub];
+    // the adjoint model's log-density must be the objective's own at every observation (what the objective
+    // evaluation left in llikObs at this eta): where it is not -- an observation the objective scores by another
+    // rule, a zero prediction with a non-zero observation under a proportional error for one -- the gradient
+    // would be that of another function
+    if (plain && !lapLlikIsObjective(cSub, nobs, E)) {
+      op_focei.lapKink = 1;
+      if (dbg) REprintf("[lapAdj] subject %d: the log-density of an observation is not the objective's\n", cSub);
+      return -1;
+    }
     // the observations that are constants of the objective (lapFlatObs) get no seed
     static const std::vector<char> none;
     const std::vector<char> &flat = (size_t)cSub < _lapFlat.size() ? _lapFlat[(size_t)cSub] : none;
