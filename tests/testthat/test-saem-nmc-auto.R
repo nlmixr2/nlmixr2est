@@ -39,13 +39,16 @@ test_that("the sparsest endpoint decides the sampling", {
     d/dt(central) <- ka * depot - cl / v * central
     d/dt(eff) <- kin - kout * eff
   })
-  .d <- do.call(rbind, lapply(1:60, function(.i) {
-    rbind(
-      data.frame(ID = .i, TIME = 0, EVID = 1, AMT = 100, CMT = "depot", DV = NA),
-      data.frame(ID = .i, TIME = 1:12, EVID = 0, AMT = 0, CMT = "central", DV = 1),
-      data.frame(ID = .i, TIME = c(2, 8), EVID = 0, AMT = 0, CMT = "eff", DV = 1)
-    )
-  }))
+  .d <- do.call(
+    rbind,
+    lapply(1:60, function(.i) {
+      rbind(
+        data.frame(ID = .i, TIME = 0, EVID = 1, AMT = 100, CMT = "depot", DV = NA),
+        data.frame(ID = .i, TIME = 1:12, EVID = 0, AMT = 0, CMT = "central", DV = 1),
+        data.frame(ID = .i, TIME = c(2, 8), EVID = 0, AMT = 0, CMT = "eff", DV = 1)
+      )
+    })
+  )
   .t <- rxode2::etTrans(.d, .m)
   expect_identical(rxode2::rxSparseRich(.t)$type, "rich")
   expect_identical(.saemSampling(.t, rep(14, 60)), "sparse")
