@@ -490,12 +490,15 @@
   the FOCEi one plus one contracted second-order state per state (`sum W d2x/deta2`, with `W = -H^-1/2` from the inner
   Hessian the objective evaluation at the same parameters computed), and one solve and one backward sweep give the
   log-determinant derivative and the gradient of every structural parameter (residual and distribution parameters
-  included).  The eta predictor of the warm start is the true `d eta-hat / d theta`.  A subject whose reversal passes
-  through steps past the solver's stability limit is verified by rxode2's per-subject check, or solved again at 10 to
-  100000 times tighter tolerance with the same solver (the mechanism of the FOCEI route, one implementation).  A
-  modeled bioavailability, lag, rate or duration, steady state, censoring, `linCmt()`, `delay()`, a `t` or `cauchy`
-  endpoint, AGQ and another solver keep the forward gradient and say why once.  Nothing changes for a fit that does
-  not set the option: `adjointGrad = TRUE` never changes the objective.
+  included).  The eta predictor of the warm start is the true `d eta-hat / d theta`.  The per-subject reversal check,
+  its tolerance ladder and the per-subject finite difference of a subject that still fails are those of the FOCEI
+  route (one implementation).  An observation at a zero prediction under a proportional error is a constant of the
+  objective and is left out of the gradient.  Censored observations (CENS / LIMIT) of a Gaussian endpoint are covered (the
+  censored normal density is seeded with its partials up to the third order).  An eta in a modeled bioavailability,
+  lag, rate or duration, steady-state doses the engine does not cross, censored `t` / `cauchy` or transformed
+  endpoints, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
+  and say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
+  objective.
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
   `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit, or of an AGQ fit (`nAGQ > 1` with interaction: one seeded sweep per quadrature node
