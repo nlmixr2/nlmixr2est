@@ -11,6 +11,7 @@ tableControl(
   ties = TRUE,
   censMethod = c("truncated-normal", "cdf", "ipred", "pred", "epred", "omit"),
   ewresMethod = c("eigen", "cholesky"),
+  npdeTte = c("empirical", "smooth"),
   seed = 1009,
   cholSEtol = (.Machine$double.eps)^(1/3),
   state = TRUE,
@@ -71,6 +72,13 @@ you supply single subject event tables (created with
 simulated covariance, `"cholesky"` the inverse of its lower Cholesky
 factor.  Both give the same per-subject sum of squares.  It does not change
 the NPDE decorrelation.}
+
+\item{npdeTte}{How the predictive distribution of a `tte()` event time is
+estimated for its NPDE (Cerou et al. 2018): `"empirical"` (default) from
+the simulated event times, `"smooth"` by averaging each simulation's
+conditional distribution given its cumulative hazard.  Repeated events
+are scored given the subject's earlier ones.  `"smooth"` falls back to
+`"empirical"` when the hazard depends on the event history.}
 
 \item{seed}{an object specifying if and how the random number
 generator should be initialized; when given, it takes precedence

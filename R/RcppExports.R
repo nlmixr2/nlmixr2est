@@ -648,6 +648,10 @@ npCondense_ <- function(lambda, psi, ratio = 1e-3, tol = 1e-8) {
     .Call(`_nlmixr2est_npCondense_`, lambda, psi, ratio, tol)
 }
 
+npdeTteCalc <- function(fl, fu, exact, wUp, wDown, seed, nOther) {
+    .Call(`_nlmixr2est_npdeTteCalc`, fl, fu, exact, wUp, wDown, seed, nOther)
+}
+
 odeSwapRetryTest_ <- function(nFail, maxOdeRecalc, stickyRecalcN, odeRecalcFactor, relaxMode, sticky0, restoreTolOnSuccess) {
     .Call(`_nlmixr2est_odeSwapRetryTest_`, nFail, maxOdeRecalc, stickyRecalcN, odeRecalcFactor, relaxMode, sticky0, restoreTolOnSuccess)
 }

@@ -9,6 +9,15 @@
   exists(".rxTteOptions", envir = asNamespace("rxode2"), inherits = FALSE)
 }
 
+#' Does the installed rxode2 simulate a ui's tte() endpoints with another
+#' compiled model (and every study of `nStud > 1` afresh, rxode2#2210)?
+#'
+#' @return logical
+#' @noRd
+.nlmixr2estRxode2HasTteSim <- function() {
+  exists(".rxTteSimSolve", envir = asNamespace("rxode2"), inherits = FALSE)
+}
+
 #' Does this ui have a tte() endpoint?
 #'
 #' @param ui rxode2 ui

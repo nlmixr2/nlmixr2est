@@ -62,17 +62,40 @@
   }
   unique(as.character(.ret))
 }
+# After each tte() cumulative hazard d/dt(rx_tteH_<ev>) <- haz, output the
+# hazard itself as rx_tteHz_<ev>
+.simModelAddTteHz <- function(model) {
+  .body <- as.list(model[[2]])
+  .out <- list(.body[[1]])
+  for (.x in .body[-1]) {
+    .out[[length(.out) + 1L]] <- .x
+    if (is.call(.x) && identical(.x[[1]], quote(`<-`)) && .simModelIsTteH(.x[[2]])) {
+      .hz <- as.name(sub("^rx_tteH_", "rx_tteHz_", as.character(.x[[2]][[3]][[2]])))
+      .out[[length(.out) + 1L]] <- call("<-", .hz, .x[[3]])
+    }
+  }
+  model[[2]] <- as.call(.out)
+  model
+}
+
+# Is this d/dt() the hidden cumulative hazard of a tte() endpoint?
+.simModelIsTteH <- function(x) {
+  length(x) == 3L && is.call(x[[3]]) && length(x[[3]]) == 2L && startsWith(as.character(x[[3]][[2]]), "rx_tteH_")
+}
+
 #' Get the simulation model for VPC and NPDE
 #'
 #'
 #' @param obj nlmixr fit object
 #' @param hideIpred Hide the ipred (by default FALSE)
 #' @param tad Include `tad` calculation (by default FALSE)
+#' @param tteH Output the tte() cumulative hazards (`rx_tteH_<endpoint>`) and
+#'   hazards (`rx_tteHz_<endpoint>`)
 #' @return quoted simulation model (simply need to evaluate it); its
 #'   `"lagged"` attribute names the extra outputs kept for `lag()`
 #' @author Matthew L. Fidler
 #' @noRd
-.getSimModel <- function(obj, hideIpred = FALSE, tad = TRUE) {
+.getSimModel <- function(obj, hideIpred = FALSE, tad = TRUE, tteH = FALSE) {
   .lines <- rxode2::getBaseSimModel(obj)
   # rxode2 only allows a history function of a real lhs, so these stay `<-`
   .lagged <- .simModelLaggedVars(.lines)
@@ -105,7 +128,7 @@
           }
         } else {
           if (identical(x[[2]][[1]], quote(`/`))) {
-            x[[1]] <- quote(`~`)
+            x[[1]] <- if (tteH && .simModelIsTteH(x[[2]])) quote(`<-`) else quote(`~`)
           } else {
             x[[1]] <- quote(`<-`)
           }
@@ -115,6 +138,9 @@
     }
   }
   .ret <- .f(.lines)
+  if (tteH) {
+    .ret <- .simModelAddTteHz(.ret)
+  }
   if (tad) {
     .ret <- .expandSimModelAddTad(.ret)
   }

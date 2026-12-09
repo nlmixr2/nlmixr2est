@@ -16,6 +16,10 @@
 #define NPDE_CHOLSE_PINV 5
 #define NPDE_NPD 99
 
+// Gibbs sweeps of the censored-observation imputation; with n observations
+// the NPDE reserves the seeds [seed, seed + n*(2*NPDE_CENS_SWEEPS + 1))
+#define NPDE_CENS_SWEEPS 50
+
 #define EWRES_EIGEN 1
 #define EWRES_CHOL 2
 
@@ -51,6 +55,7 @@ extern "C" {
 
   SEXP _nlmixr2est_npdeDecorrelate(SEXP vIn, SEXP eigenIn);
   SEXP _nlmixr2est_npdeCalc(SEXP npdeSim, SEXP dvIn, SEXP evidIn, SEXP censIn, SEXP limitIn, SEXP npdeOpt);
+  SEXP _nlmixr2est_npdeTteCalc(SEXP fl, SEXP fu, SEXP exact, SEXP wUp, SEXP wDown, SEXP seed, SEXP nOther);
 
 #if defined(__cplusplus)
 }

@@ -79,6 +79,15 @@
 
 ## New features
 
+- `addNpde()` and `tableControl(npde = TRUE)` now compute NPDE for `tte()`
+  endpoints (Cerou et al. 2018): the event time's predictive distribution
+  comes from the same VPC simulation as the other endpoints, censored and
+  interval-censored times are imputed within their interval, and repeated
+  events are scored given the subject's earlier events.
+  `tableControl(npdeTte = "smooth")` averages each simulation's survival
+  instead of the simulated event times.  Requires an rxode2 with
+  `.rxTteSimSolve()` (nlmixr2/rxode2#2211).
+
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route) takes a
   mu-referenced covariate coefficient on an eta with a subject-constant
   covariate (`cl <- exp(tcl + wtcl * log(WT / 70) + eta.cl)`) in closed form:

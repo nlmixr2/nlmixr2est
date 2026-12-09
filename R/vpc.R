@@ -26,6 +26,10 @@
 #'   related variables only
 #' @param minN With retries, the minimum number of studies to
 #'   restimulate (by default 10)
+#' @param tteHazard With `normRelated = FALSE`, also output each `tte()`
+#'   endpoint's cumulative hazard (`rx_tteH_<endpoint>`) and hazard
+#'   (`rx_tteHz_<endpoint>`) at the endpoint's own records, as extra rows whose
+#'   `nlmixrRowNums` is the negated row number
 #' @return data frame of the VPC simulation
 #' @author Matthew L. Fidler
 #' @export
@@ -69,12 +73,14 @@ vpcSim <- function(
   seed = 1009,
   nretry = 50,
   minN = 10,
-  normRelated = TRUE
+  normRelated = TRUE,
+  tteHazard = FALSE
 ) {
   checkmate::assertIntegerish(minN, len = 1, any.missing = FALSE, lower = 2)
   checkmate::assertLogical(pred, len = 1, any.missing = FALSE)
   checkmate::assertIntegerish(nretry, len = 1, any.missing = FALSE, lower = 0)
   checkmate::assertLogical(normRelated, len = 1, any.missing = FALSE)
+  checkmate::assertLogical(tteHazard, len = 1, any.missing = FALSE)
   checkmate::assertCharacter(keep, null.ok = TRUE, pattern = "^[.]*[a-zA-Z]+[a-zA-Z0-9._]*$")
   checkmate::assertIntegerish(seed)
   ## event bus: the simulations inside are silent; emit one solveComplete
@@ -89,7 +95,17 @@ vpcSim <- function(
   rxode2::rxWithSeed(
     seed,
     rxseed = -1,
-    .vpcSimSeeded(object, ..., keep = keep, n = n, pred = pred, nretry = nretry, minN = minN, normRelated = normRelated)
+    .vpcSimSeeded(
+      object,
+      ...,
+      keep = keep,
+      n = n,
+      pred = pred,
+      nretry = nretry,
+      minN = minN,
+      normRelated = normRelated,
+      tteHazard = tteHazard
+    )
   )
 }
 
@@ -98,7 +114,7 @@ vpcSim <- function(
 #' @inheritParams vpcSim
 #' @return data frame of the VPC simulation
 #' @noRd
-.vpcSimSeeded <- function(object, ..., keep, n, pred, nretry, minN, normRelated) {
+.vpcSimSeeded <- function(object, ..., keep, n, pred, nretry, minN, normRelated, tteHazard = FALSE) {
   nlmixr2global$finalUiCompressed <- FALSE
   on.exit(nlmixr2global$finalUiCompressed <- TRUE)
   .si <- object$simInfo
@@ -106,7 +122,12 @@ vpcSim <- function(
   .env$ui <- object$ui
   .env$data <- object$origData
   suppressMessages(.preProcessHooksRun(.env, "rxSolve"))
-  .simModel <- .getSimModel(.env$ui, hideIpred = FALSE)
+  # tte() endpoints are simulated only with all the endpoints' records
+  .tte <- !normRelated && .nlmixr2estUiHasTte(.env$ui) && .nlmixr2estRxode2HasTteSim()
+  if (.tte && pred) {
+    stop("'pred=TRUE' is not supported for tte() endpoints", call. = FALSE)
+  }
+  .simModel <- .getSimModel(.env$ui, hideIpred = FALSE, tteH = .tte && tteHazard)
   .si$object <- eval(.simModel)
   .w <- which(names(.si) == "rx")
   .si <- .si[-.w]
@@ -146,20 +167,28 @@ vpcSim <- function(
       .data <- .data[.lst$filter, ]
     }
   }
+  if (.tte) {
+    .data <- .vpcSimTteEvents(object, .data, .env$ui, .si$object, tteHazard)
+    .si$keep <- unique(c(.si$keep, names(.data)[tolower(names(.data)) == "cmt"]))
+  }
   .si$events <- .data
+  # an empty sigma drops the kept columns from the solve (rxode2)
+  if (length(.si$sigma) == 0L) {
+    .si$sigma <- NULL
+  }
   .si$thetaMat <- NULL
   .si$dfSub <- NULL
   .si$dfObs <- NULL
   .si$returnType <- "data.frame.TBS"
-  .sim <- do.call(rxode2::rxSolve, .si)
+  .sim <- .vpcSimSolve(.si, .env$ui, .tte)
   if (!("sim.id" %in% names(.sim))) {
     .sim$sim.id <- 1
   }
   # now look for how many have missing values
-  .w <- which(is.na(.sim$ipred))
+  .w <- which(.vpcSimNaIpred(.sim))
   .nretry <- 0
   while (length(.w) > 0 && .nretry < nretry) {
-    .w <- which(is.na(.sim$ipred))
+    .w <- which(.vpcSimNaIpred(.sim))
     .simIds <- unique(.sim$sim.id[.w])
     .sim <- .sim[!(.sim$sim.id %in% .simIds), , drop = FALSE]
     if (length(.sim$sim.id) == 0) {
@@ -177,13 +206,13 @@ vpcSim <- function(
       .si$nsim <- minN
       .adjust <- TRUE
     }
-    .sim2 <- do.call(rxode2::rxSolve, .si)
+    .sim2 <- .vpcSimSolve(.si, .env$ui, .tte)
     if (!("sim.id" %in% names(.sim2))) {
       .sim2$sim.id <- .simIds[1]
     }
     if (.adjust) {
       # Select simulations without NA ipreds in them
-      .w <- which(is.na(.sim2$ipred))
+      .w <- which(.vpcSimNaIpred(.sim2))
       .simIds <- unique(.sim2$sim.id[.w])
       .allSimIds <- unique(.sim2$sim.id)
       .simIds <- .allSimIds[!(.allSimIds %in% .simIds)]
@@ -192,7 +221,7 @@ vpcSim <- function(
     }
     .sim2$sim.id <- .sim2$sim.id + .mx
     .sim <- rbind(.sim, .sim2)
-    .w <- which(is.na(.sim$ipred))
+    .w <- which(.vpcSimNaIpred(.sim))
     .nretry <- .nretry + 1
   }
   if (.nretry != 0) {
@@ -234,6 +263,96 @@ vpcSim <- function(
   class(.sim) <- .cls
   return(.sim)
 }
+#' Simulated rows whose ipred failed
+#'
+#' The tte() hazard rows (negative `nlmixrRowNums`) are not observations, so
+#' their ipred does not count.
+#'
+#' @param sim a VPC simulation
+#' @return logical
+#' @noRd
+.vpcSimNaIpred <- function(sim) {
+  .na <- is.na(sim$ipred)
+  if (!is.null(sim$nlmixrRowNums)) {
+    .na <- .na & !(!is.na(sim$nlmixrRowNums) & sim$nlmixrRowNums < 0)
+  }
+  .na
+}
+
+#' Solve a VPC simulation, with its tte() endpoints when asked
+#'
+#' @param si `rxSolve()` arguments, the compiled simulation model in `object`
+#' @param ui the fit's ui
+#' @param tte simulate the tte() endpoints
+#' @return the solve
+#' @noRd
+.vpcSimSolve <- function(si, ui, tte) {
+  if (!tte) {
+    return(do.call(rxode2::rxSolve, si))
+  }
+  .obj <- si$object
+  si$object <- NULL
+  .tteSolve <- utils::getFromNamespace(".rxTteSimSolve", "rxode2")
+  .tteSolve(ui, c(list(.obj), si))
+}
+
+#' Mark the tte() records of a VPC simulation's events
+#'
+#' rxode2 finds a tte() endpoint's records by the endpoint's compartment, so
+#' they take the compartment the fit gave them.  With `tteHazard`, each record
+#' also gets an `evid = 2` copy in the cumulative hazard's compartment, whose
+#' output carries the hazard at the record time.
+#'
+#' @param object fit
+#' @param data the simulation's events (with `nlmixrRowNums`)
+#' @param ui the fit's ui
+#' @param model compiled simulation model
+#' @param tteHazard add the cumulative hazard records
+#' @return events
+#' @noRd
+.vpcSimTteEvents <- function(object, data, ui, model, tteHazard) {
+  .ds <- object$dataSav
+  .cmtSav <- .ds$CMT[match(data$nlmixrRowNums, .ds$nlmixrRowNums)]
+  .nm <- names(data)
+  .col <- function(name, default = NULL) {
+    .w <- which(tolower(.nm) == name)
+    if (length(.w) == 0L) default else .nm[.w[1]]
+  }
+  .cmt <- .col("cmt", "CMT")
+  .evid <- .col("evid")
+  if (is.null(data[[.cmt]])) {
+    data[[.cmt]] <- .cmtSav
+  }
+  .predDf <- ui$predDf
+  .ev <- if (is.null(.evid)) rep(0L, nrow(data)) else data[[.evid]]
+  .isTte <- .npdeTteRecords(.cmtSav, .ev, .predDf)
+  # the endpoint of each record (a single endpoint owns every observation)
+  .ep <- if (nrow(.predDf) == 1L) rep(1L, nrow(data)) else match(.cmtSav, .predDf$cmt)
+  .cmtVal <- if (is.character(data[[.cmt]])) as.character(.predDf$cond[.ep]) else .predDf$cmt[.ep]
+  data[[.cmt]][.isTte] <- .cmtVal[.isTte]
+  if (!tteHazard || !any(.isTte)) {
+    return(data)
+  }
+  .p <- data[.isTte, , drop = FALSE]
+  .var <- as.character(.predDf$var[.ep[.isTte]])
+  .state <- paste0("rx_tteH_", .var)
+  .p[[.cmt]] <- if (is.character(data[[.cmt]])) .state else match(.state, rxode2::rxModelVars(model)$state)
+  if (is.null(.evid)) {
+    .evid <- "EVID"
+    data[[.evid]] <- 0L
+  }
+  .p[[.evid]] <- 2L
+  .dv <- .col("dv")
+  if (!is.null(.dv)) {
+    .p[[.dv]] <- NA_real_
+  }
+  .p$nlmixrRowNums <- -.p$nlmixrRowNums
+  .d <- rbind(data, .p)
+  .id <- .col("id")
+  .time <- .col("time")
+  .d[order(.d[[.id]], .d[[.time]], seq_len(nrow(.d))), , drop = FALSE]
+}
+
 #' Name the data and compartments
 #'
 #' @param object nlmixr2 fit object

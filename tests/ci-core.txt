@@ -98,6 +98,7 @@ iov-template-copy
 # residuals and likelihood contributions
 cwres
 npde-cens-impute
+npde-tte-kernel
 resid-ode-fallback
 lik-contrib
 # VAE / variational inference

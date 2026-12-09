@@ -1500,6 +1500,23 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// npdeTteCalc
+Rcpp::List npdeTteCalc(Rcpp::NumericVector fl, Rcpp::NumericVector fu, Rcpp::IntegerVector exact, Rcpp::NumericVector wUp, Rcpp::NumericVector wDown, int seed, int nOther);
+RcppExport SEXP _nlmixr2est_npdeTteCalc(SEXP flSEXP, SEXP fuSEXP, SEXP exactSEXP, SEXP wUpSEXP, SEXP wDownSEXP, SEXP seedSEXP, SEXP nOtherSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type fl(flSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type fu(fuSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type exact(exactSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type wUp(wUpSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type wDown(wDownSEXP);
+    Rcpp::traits::input_parameter< int >::type seed(seedSEXP);
+    Rcpp::traits::input_parameter< int >::type nOther(nOtherSEXP);
+    rcpp_result_gen = Rcpp::wrap(npdeTteCalc(fl, fu, exact, wUp, wDown, seed, nOther));
+    return rcpp_result_gen;
+END_RCPP
+}
 // odeSwapRetryTest_
 List odeSwapRetryTest_(int nFail, int maxOdeRecalc, int stickyRecalcN, double odeRecalcFactor, int relaxMode, int sticky0, bool restoreTolOnSuccess);
 RcppExport SEXP _nlmixr2est_odeSwapRetryTest_(SEXP nFailSEXP, SEXP maxOdeRecalcSEXP, SEXP stickyRecalcNSEXP, SEXP odeRecalcFactorSEXP, SEXP relaxModeSEXP, SEXP sticky0SEXP, SEXP restoreTolOnSuccessSEXP) {

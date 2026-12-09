@@ -13,7 +13,8 @@ vpcSim(
   seed = 1009,
   nretry = 50,
   minN = 10,
-  normRelated = TRUE
+  normRelated = TRUE,
+  tteHazard = FALSE
 )
 }
 \arguments{
@@ -37,6 +38,11 @@ restimulate (by default 10)}
 
 \item{normRelated}{should the VPC style simulation be for normal
 related variables only}
+
+\item{tteHazard}{With `normRelated = FALSE`, also output each `tte()`
+endpoint's cumulative hazard (`rx_tteH_<endpoint>`) and hazard
+(`rx_tteHz_<endpoint>`) at the endpoint's own records, as extra rows whose
+`nlmixrRowNums` is the negated row number}
 }
 \value{
 data frame of the VPC simulation

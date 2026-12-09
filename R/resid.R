@@ -553,6 +553,38 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
   sim
 }
 
+#' NPDE of the normal-like observations from the shared simulation
+#'
+#' @param fit nlmixr2 fit
+#' @param sim the VPC simulation
+#' @param ipred the normal-like observations, in row-number order
+#' @param table `tableControl()`
+#' @param all `sim` holds every endpoint's records (pick the normal-like ones)
+#' @return `npdeCalc()`'s list: the imputed DV and the NPDE columns, one row per
+#'   `ipred` row
+#' @noRd
+.npdeNormal <- function(fit, sim, ipred, table, all) {
+  if (all) {
+    sim <- sim[!is.na(sim$nlmixrRowNums) & sim$nlmixrRowNums %in% ipred$nlmixrRowNums, , drop = FALSE]
+  }
+  if (nrow(ipred) == 0L) {
+    .na <- rep(NA_real_, 0L)
+    return(list(
+      matrix(.na, ncol = 1L),
+      data.frame(EPRED = .na, ERES = .na, NPDE = .na, NPD = .na, PDE = .na, PD = .na, EWRES = .na)
+    ))
+  }
+  .w <- which(names(sim) == "ipred")
+  if (length(.w) == 1) {
+    sim <- sim[, -.w]
+  }
+  .w <- which(names(sim) == "sim")
+  .n0 <- c(names(sim)[seq_len(.w)], "rxLambda", "rxYj", "rxLow", "rxHi")
+  sim <- sim[, .n0]
+  sim <- .npdeSimFitSubjects(sim, fit$idLvl, nrow(ipred))
+  .Call(`_nlmixr2est_npdeCalc`, sim, ipred$dv, ipred$evid, ipred$cens, ipred$limit, table)
+}
+
 .calcCwres0 <- function(
   fit,
   data = fit$dataSav,
@@ -584,25 +616,33 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
 
   if (npde) {
     .ni <- fit$dataNormInfo
+    # one simulation serves every endpoint: with tte() endpoints it keeps all
+    # their records, and the normal-like rows are picked from it
+    .tte <- .nlmixr2estUiHasTte(fit$ui) && .nlmixr2estRxode2HasTteSim()
     # the npde compares observations only; addDosing just adds display rows,
     # so it must not change the simulations
-    .sim <- vpcSim(fit, n = table$nsim, seed = table$seed, addDosing = FALSE, subsetNonmem = subsetNonmem)
-    .w <- which(names(.sim) == "ipred")
-    if (length(.w) == 1) {
-      .sim <- .sim[, -.w]
-    }
-    .w <- which(names(.sim) == "sim")
-    .n0 <- c(names(.sim)[seq_len(.w)], "rxLambda", "rxYj", "rxLow", "rxHi")
-    .sim <- .sim[, .n0]
+    .simAll <- vpcSim(
+      fit,
+      n = table$nsim,
+      seed = table$seed,
+      addDosing = FALSE,
+      subsetNonmem = subsetNonmem,
+      normRelated = !.tte,
+      tteHazard = .tte
+    )
     .ipred <- .prdLst$ipred
-    .ipred <- .ipred[.ipred$nlmixrRowNums %in% .ni$nlmixrRowNums, ]
+    .rows <- .ni$nlmixrRowNums
+    if (.tte) {
+      .ds <- fit$dataSav
+      .rows <- setdiff(.rows, .ds$nlmixrRowNums[.npdeTteRecords(.ds$CMT, .ds$EVID, fit$ui$predDf)])
+    }
+    .ipred <- .ipred[.ipred$nlmixrRowNums %in% .rows, ]
     if (addDosing && !is.null(.ipred$evid)) {
       # the rows of the same table without dosing rows, which the simulation has
       .ipred <- .ipred[.ipred$evid %in% c(0L, 2L), ]
     }
     .ipred <- .ipred[order(.ipred$nlmixrRowNums), ]
-    .sim <- .npdeSimFitSubjects(.sim, fit$idLvl, nrow(.ipred))
-    .ret <- .Call(`_nlmixr2est_npdeCalc`, .sim, .ipred$dv, .ipred$evid, .ipred$cens, .ipred$limit, table)
+    .ret <- .npdeNormal(fit, .simAll, .ipred, table, .tte)
     # back onto the table's rows, in their order; a row with no observation
     # (a dose under addDosing) gets NA.  merge() re-sorted by row number and
     # multiplied the rows sharing one, so dosing tables came out misaligned.
@@ -610,6 +650,15 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
     .ret2 <- .ret[[2]][.idx, , drop = FALSE]
     rownames(.ret2) <- NULL
     .ret1 <- as.matrix(.ret[[1]])[.idx, , drop = FALSE]
+    if (.tte) {
+      .t <- .calcNpdeTte(fit, .simAll, table, nOther = nrow(.ipred))
+      .w <- match(.prdLst$ipred$nlmixrRowNums, .t$nlmixrRowNums)
+      .r <- which(!is.na(.w))
+      for (.c in c("EPRED", "NPDE", "NPD", "PDE", "PD")) {
+        .ret2[[.c]][.r] <- .t[[.c]][.w[.r]]
+      }
+      .ret1[.r, 1] <- .prdLst$ipred$dv[.r]
+    }
     list(.ret1, .ret2)
   } else {
     if (predOnly) {
@@ -1379,6 +1428,13 @@ addTable <- function(
 #'   factor.  Both give the same per-subject sum of squares.  It does not change
 #'   the NPDE decorrelation.
 #'
+#' @param npdeTte How the predictive distribution of a `tte()` event time is
+#'   estimated for its NPDE (Cerou et al. 2018): `"empirical"` (default) from
+#'   the simulated event times, `"smooth"` by averaging each simulation's
+#'   conditional distribution given its cumulative hazard.  Repeated events
+#'   are scored given the subject's earlier ones.  `"smooth"` falls back to
+#'   `"empirical"` when the hazard depends on the event history.
+#'
 #' @param ties When `TRUE` jitter prediction-discrepancy points to discourage ties in cdf.
 #'
 #' @param cholSEtol The tolerance for the `rxode2::choleSE` function
@@ -1415,6 +1471,7 @@ tableControl <- function(
   ties = TRUE,
   censMethod = c("truncated-normal", "cdf", "ipred", "pred", "epred", "omit"),
   ewresMethod = c("eigen", "cholesky"),
+  npdeTte = c("empirical", "smooth"),
   seed = 1009,
   cholSEtol = (.Machine$double.eps)^(1 / 3),
   state = TRUE,
@@ -1494,6 +1551,12 @@ tableControl <- function(
     checkmate::assertIntegerish(ewresMethod, len = 1, lower = 1, upper = 2, any.missing = FALSE)
     .ewresMethod <- as.integer(ewresMethod)
   }
+  if (is.character(npdeTte)) {
+    .npdeTte <- c("empirical" = 1L, "smooth" = 2L)[match.arg(npdeTte)]
+  } else {
+    checkmate::assertIntegerish(npdeTte, len = 1, lower = 1, upper = 2, any.missing = FALSE)
+    .npdeTte <- as.integer(npdeTte)
+  }
   if (is.null(cores)) {
     cores <- rxode2::rxCores()
   } else {
@@ -1507,6 +1570,7 @@ tableControl <- function(
     seed = seed,
     censMethod = .censMethod,
     ewresMethod = setNames(.ewresMethod, NULL),
+    npdeTte = setNames(.npdeTte, NULL),
     cholSEtol = cholSEtol,
     state = state,
     lhs = lhs,
