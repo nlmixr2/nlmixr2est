@@ -7864,7 +7864,41 @@ static inline void foceiBestEvalKeep(const double *theta, double ret) {
   }
 }
 
+// what an objective evaluation records once it has its value: the derivative method switch, the theta check, the last
+// objective, the outer step and the best point (also run, with the stored value, when the outer Hessian reuses an evaluation
+// at the same theta, as the evaluation it replaces would have)
+static std::vector<double> _ofvLastX;
+static double _ofvLastRet = 0.0;
+static inline void foceiOfvBook(double *theta, double ret) {
+  if (!op_focei.calcGrad){
+    if (op_focei.derivMethodSwitch) {
+      double diff = std::fabs(op_focei.lastOfv-ret);
+      if (op_focei.derivMethod==0 && diff <= op_focei.derivSwitchTol){
+        op_focei.derivMethod=1;
+      } else if (op_focei.derivMethod==1 && diff > op_focei.derivSwitchTol){
+        op_focei.derivMethod=0;
+      }
+    }
+    if (fabs((op_focei.lastOfv-ret)/max2(op_focei.lastOfv, ret))*100 < op_focei.resetThetaCheckPer){
+      op_focei.checkTheta=1;
+    } else {
+      op_focei.checkTheta=0;
+    }
+    op_focei.lastOfv = ret;
+  }
+  nnOuterStep(ret);
+  foceiBestEvalKeep(theta, ret);
+}
+// _ofvLastX: theta of the last foceiOfv0 call that returned a finite objective (empty: none): the inner problem of every subject
+// was solved there and the EBEs sit in saveEta, so a caller at the same theta (the outer Hessian) need not solve them again
+static inline double foceiOfv0Impl(double *theta);
 static inline double foceiOfv0(double *theta){
+  _ofvLastX.clear();
+  const double r = foceiOfv0Impl(theta);
+  if (R_FINITE(r) && op_focei.npars > 0) { _ofvLastX.assign(theta, theta + op_focei.npars); _ofvLastRet = r; }
+  return r;
+}
+static inline double foceiOfv0Impl(double *theta){
   if (_covStage >= 0) _covEvals[_covStage]++;
   if (op_focei.objfRecalN != 0 && !op_focei.calcGrad) {
     op_focei.stickyRecalcN1++;
@@ -7945,24 +7979,7 @@ static inline double foceiOfv0(double *theta){
   if (op_focei.scaleObjective == 2){
     ret = ret / op_focei.initObjective * op_focei.scaleObjectiveTo;
   }
-  if (!op_focei.calcGrad){
-    if (op_focei.derivMethodSwitch) {
-      double diff = std::fabs(op_focei.lastOfv-ret);
-      if (op_focei.derivMethod==0 && diff <= op_focei.derivSwitchTol){
-        op_focei.derivMethod=1;
-      } else if (op_focei.derivMethod==1 && diff > op_focei.derivSwitchTol){
-        op_focei.derivMethod=0;
-      }
-    }
-    if (fabs((op_focei.lastOfv-ret)/max2(op_focei.lastOfv, ret))*100 < op_focei.resetThetaCheckPer){
-      op_focei.checkTheta=1;
-    } else {
-      op_focei.checkTheta=0;
-    }
-    op_focei.lastOfv = ret;
-  }
-  nnOuterStep(ret);
-  foceiBestEvalKeep(theta, ret);
+  foceiOfvBook(theta, ret);
   return ret;
 }
 
@@ -12727,7 +12744,7 @@ static void foceiFreezeFlatTheta(Environment e) {
 Environment foceiOuter(Environment e){
   struct ActiveScope {
     bool previous = foceiOuterActive;
-    ActiveScope() { foceiOuterActive = true; }
+    ActiveScope() { foceiOuterActive = true; _ofvLastX.clear(); }
     ~ActiveScope() { foceiOuterActive = previous; }
   } activeScope;
   op_focei.nF=0;
@@ -31370,7 +31387,11 @@ struct FoceiHessianCall {
 static void foceiHessianPrepare(void *ptr) {
   auto &d = *static_cast<FoceiHessianCall*>(ptr);
   try {
-    if (!std::isfinite(foceiOfv0(d.x.memptr()))) return;
+    // only the sweep route reuses: the route without it keeps its own re-evaluation (its path must not change)
+    const bool sameX = foceiHessianSweepOn(_gradPooled) && (int)_ofvLastX.size() == (int)d.x.n_elem &&
+      std::equal(_ofvLastX.begin(), _ofvLastX.end(), d.x.begin());   // the objective was just evaluated here
+    if (sameX) foceiOfvBook(d.x.memptr(), _ofvLastRet);   // the bookkeeping of the evaluation it replaces
+    else if (!std::isfinite(foceiOfv0(d.x.memptr()))) return;
     for (int id = 0; id < getRxNsub(rx); ++id)
       if (!R_FINITE(inds_focei[id].lik[0])) return;
     if (gradDirectEbes(getRxNsub(rx),op_focei.neta,d.eta)) d.status = 0;
