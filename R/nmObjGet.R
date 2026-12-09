@@ -861,18 +861,12 @@ attr(nmObjGet.saemMstep, "desc") <- "how saem's M-step updates each theta"
 
 #' @export
 nmObjGet.saemNmc <- function(x, ...) {
-  .obj <- x[[1]]
-  .env <- .obj$env
-  if (exists("saemControl", envir = .env, inherits = FALSE)) {
-    .saemControl <- get("saemControl", envir = .env, inherits = FALSE)
-    return(.saemControl$mcmc$nmc)
-  } else if (exists("control", envir = .env, inherits = FALSE)) {
-    .saemControl <- get("control", envir = .env, inherits = FALSE)
-    if (any(names(.saemControl) == "mcmc")) {
-      return(.saemControl$mcmc$nmc)
-    }
+  # the chain count the fit ran, which resolves saemControl(nmc = "auto")
+  .nmc <- attr(nmObjGet.saem(x, ...), "saem.cfg")$nmc
+  if (is.null(.nmc)) {
+    return(NA_integer_)
   }
-  NA_integer_
+  .nmc
 }
 
 #' @export
