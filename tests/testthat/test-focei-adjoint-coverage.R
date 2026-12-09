@@ -118,6 +118,68 @@ nmTest({
     expect_equal(.f$env$nAdjSeeded, 0L)
   })
 
+  # What the engine's pair rows get wrong is declined at set-up, from the model's dose lines and the data (each against the
+  # forward analytic gradient and finite differences in the review): SS = 2, a lag with steady-state or ADDL doses, a modeled
+  # rate or duration with steady-state doses, an eta in a modeled rate or duration of an infusion.  The rest is right.
+  .doseCols <- function(d, ...) {
+    .a <- list(...)
+    for (.n in names(.a)) d[[.n]] <- ifelse(d$EVID == 1L, .a[[.n]], 0)
+    d
+  }
+  .declined <- function(mod, dat, why) {
+    .msg <- character(0)
+    .f <- withCallingHandlers(
+      suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(TRUE))),
+      message = function(m) {
+        .msg <<- c(.msg, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    expect_equal(sum(grepl(paste0("adjointGrad: ", why, "; using the forward"), .msg, fixed = TRUE)), 1L, info = why)
+    expect_equal(.f$env$nAdjSeeded, 0L, info = why)
+  }
+
+  test_that("steady state (SS = 1), alone and with a modeled bioavailability or ADDL, is covered", {
+    .skipDisc()
+    .m <- .pk("")
+    .d <- .sim(.m)
+    .check(.m, .doseCols(.d, SS = 1L, II = 24))
+    .mF <- .pk("f(depot) <- 1 / (1 + exp(-tf))", ini = "tf <- 0.4")
+    .check(.mF, .doseCols(.sim(.mF), SS = 1L, II = 24))
+    .check(.m, .doseCols(.d, ADDL = 2L, II = 12))
+    .check(.m, .doseCols(.d, SS = 1L, II = 24, ADDL = 2L))
+    # a lag time with a dosing interval but no steady state or additional dose, and a rate infusion at steady state
+    .mL <- .pk("alag(depot) <- exp(tlag)", ini = "tlag <- -1")
+    .check(.mL, .doseCols(.sim(.mL), II = 12))
+    .check(.m, .doseCols(.d, RATE = 50, SS = 1L, II = 24))
+  })
+
+  test_that("SS = 2, a lag with steady-state or ADDL doses, a modeled rate or duration with steady state are declined", {
+    .skipDisc()
+    .m <- .pk("")
+    .declined(.m, .doseCols(.sim(.m), SS = 2L, II = 24), "steady-state doses with SS = 2 are not covered")
+    .mL <- .pk("alag(depot) <- exp(tlag)", ini = "tlag <- -1")
+    .dL <- .sim(.mL)
+    .declined(.mL, .doseCols(.dL, SS = 1L, II = 24), "a lag with steady-state doses is not covered")
+    .declined(.mL, .doseCols(.dL, ADDL = 2L, II = 12), "a lag with additional doses (ADDL) is not covered")
+    .mR <- .pk("rate(depot) <- exp(trate)", ini = "trate <- log(100)")
+    .declined(.mR, .doseCols(.sim(.mR), RATE = -1, SS = 1L, II = 24), "a modeled rate or duration with steady-state doses is not covered")
+    .mD <- .pk("dur(depot) <- exp(tdur)", ini = "tdur <- log(1)")
+    .declined(.mD, .doseCols(.sim(.mD), RATE = -2, SS = 1L, II = 24), "a modeled rate or duration with steady-state doses is not covered")
+  })
+
+  test_that("a modeled rate or duration of an infusion is covered without an eta, declined with one", {
+    .skipDisc()
+    .mR <- .pk("rate(depot) <- exp(trate)", ini = "trate <- log(100)")
+    .check(.mR, .doseCols(.sim(.mR), RATE = -1))
+    .mD <- .pk("dur(depot) <- exp(tdur)", ini = "tdur <- log(1)")
+    .check(.mD, .doseCols(.sim(.mD), RATE = -2))
+    .mRe <- .pk("rate(depot) <- exp(trate + eta.r)", ini = "trate <- log(100); eta.r ~ 0.05")
+    .declined(.mRe, .doseCols(.sim(.mRe), RATE = -1), "an eta in a modeled rate or duration of an infusion is not covered")
+    .mDe <- .pk("dur(depot) <- exp(tdur + eta.d)", ini = "tdur <- log(1); eta.d ~ 0.05")
+    .declined(.mDe, .doseCols(.sim(.mDe), RATE = -2), "an eta in a modeled rate or duration of an infusion is not covered")
+  })
+
   test_that("an eta in an initial condition and several endpoints are covered", {
     .skipDisc()
     .mI <- function() {
