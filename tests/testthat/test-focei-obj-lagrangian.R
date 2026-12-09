@@ -67,6 +67,42 @@ nmTest({
         expect_lt(median(abs(.res[.res[, 1] == 1e-3, 3])), 0.5 * median(abs(.res[.res[, 1] == 1e-3, 2])))
     })
   }
+  # the full Laplacian method (est = "laplace", ll() endpoint) on the adjoint route
+  test_that("the Lagrangian objective removes the first-order mode error (Laplace adjoint)", {
+    skip_on_cran()
+    skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
+    .lmod <- function() {
+      ini({ tka <- 0.3; tcl <- -1; tv <- 1.5; eta.cl ~ 0.1; eta.v ~ 0.08; lsd <- log(0.2) })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        ll(err) ~ -0.5 * log(2 * pi) - lsd - 0.5 * ((DV - cp) / exp(lsd))^2
+      })
+    }
+    .res <- NULL
+    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      fn(par); fn(par); gr(par); fn(par)
+      set.seed(1)
+      .out <- NULL
+      for (.id in c(1L, 4L, 9L)) {
+        .p0 <- nlmixr2est:::.foceiLagProbe(numeric(0), .id, 0L)
+        .st <- .p0$eta
+        .dir <- rnorm(length(.st)); .dir <- .dir / sqrt(sum(.dir^2))
+        .e <- .st + 1e-6 * .dir   # this data's inner Hessian is large (~5e3): delta^2 H is below the first-order term only for delta <= 1e-5
+        .out <- rbind(.out, c(nlmixr2est:::.foceiLagProbe(.e, .id, 0L)$obj - .p0$obj, nlmixr2est:::.foceiLagProbe(.e, .id, 1L)$obj - .p0$obj))
+      }
+      .res <<- .out
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    withr::local_options(list(nlmixr2est.objLagrangian = TRUE))
+    .c <- laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, fast = TRUE, adjointGrad = TRUE, sigdig = 9, outerOpt = .hook,
+      maxInnerIterations = 300L, rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10))
+    suppressMessages(suppressWarnings(try(nlmixr2(.lmod, .data(), "laplace", .c), silent = TRUE)))
+    expect_false(is.null(.res))
+    expect_lt(median(abs(.res[, 2])), 0.1 * median(abs(.res[, 1])))
+  })
   # the default: on for the adjoint route, off where the exact-Hessian eta polish makes the modes exact (bit-identical to FALSE)
   test_that("objLagrangian default: on for the adjoint route, plain with the forward polish", {
     skip_on_cran()
