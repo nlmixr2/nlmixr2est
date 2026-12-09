@@ -10,6 +10,13 @@
   its `.linCmtEtaDirMax()`); an older one keeps stride 16 and the 16 cap.
 ## Bug fixes
 
+- The analytic outer gradient (`fast = TRUE`) no longer sums the gradient of a subject
+  whose objective contribution was replaced by the `badSolveObjfAdj` penalty constant
+  (a non-finite likelihood or a failed solve): a constant has zero gradient.  A Laplace
+  fit with a proportional error and an observation at a zero prediction used to end at
+  a different objective than the finite-difference fit; `fit$env$nPenalSubjGrad` counts
+  the dropped subject gradients and the fit warns once.
+
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
   the sensitivity carry for that covariate.  The unneeded carry columns made the
