@@ -20745,9 +20745,7 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     // `if (nobsAll[i] <= 0) return` on the next line then rejected precisely the subject
     // the fallback exists for.  The whole per-subject FD path was unreachable because of
     // this statement order.
-    int nobs = 0;
-    for (int q = 0; q < getIndNallTimes(ind); ++q)
-      if (getIndEvid(ind, getIndIx(ind, q)) == 0) nobs++;
+    const int nobs = outerIndNobs(ind);
     E.nobs = nobs;
     if (getOpNeq(op) > 0 && ISNA(solve0[0])) { E.ok = false; return; }
     // Allocated unconditionally, including for an order-1 model whose map carries no
@@ -31828,6 +31826,25 @@ static void hsCorrection(arma::mat &T, const arma::vec &sc, const arma::mat &Q, 
     T(s, t) = v;
   }
 }
+// the sweep direction each of the layout's nd + nsg directions reads
+static std::vector<int> hsSrc(const FoceiGradPooledSetup &g, int nmf, int ndir) {
+  std::vector<int> src((size_t)ndir);
+  for (int s = 0; s < g.nd; ++s) src[(size_t)s] = g.hsDirSrc[(size_t)s];
+  for (int k = 0; k < g.nsg; ++k) src[(size_t)(g.nd + k)] = nmf + g.sigCol[(size_t)k] - 1;
+  return src;
+}
+// the trajectory at eta = 0: only R0's second derivatives, with its own covariate scales
+static bool hsCorrectionPop(const FoceiGradPooledSetup &g, int id, const std::vector<int> &ok2,
+                            const std::vector<char> &pre2, const VaeOuterE &p0, const arma::mat &Q0,
+                            const std::vector<int> &src, const arma::vec &del, arma::mat &corr0) {
+  if (!ok2[(size_t)id] || !pre2[(size_t)id]) {
+    foceiHessianWhy = "the engine refused subject " + std::to_string(id + 1) +
+      " in the backward sweep at eta = 0 (the solve failed or a quadrature was not finite)";
+    return false;
+  }
+  hsCorrection(corr0, hsDirScale(g, p0.a, (int)src.size()), Q0, src, p0.nobs, nullptr, nullptr, &del, &p0.AR);
+  return true;
+}
 // The solve and the sweep: base (expanded, as FoceiHessianModel::solve leaves it) and per subject the correction
 // the arrays lack, over the nd + nsg directions of the expanded layout
 static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vector<double> &theta,
@@ -31874,6 +31891,7 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
   }
   corr.assign((size_t)ns, arma::mat());
   corr0.assign((size_t)ns, arma::mat());
+  const std::vector<int> src = hsSrc(g, nmf, ndir);
   for (int id = 0; id < ns; ++id) {
     const VaeOuterE &e = base[(size_t)id];
     if (!ok[(size_t)id] || !pre[(size_t)id] || !e.ok) {
@@ -31881,21 +31899,10 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
         " in the backward sweep (the solve failed or a quadrature was not finite)";
       return false;
     }
-    std::vector<int> src((size_t)ndir);
-    for (int s = 0; s < g.nd; ++s) src[(size_t)s] = g.hsDirSrc[(size_t)s];
-    for (int k = 0; k < g.nsg; ++k) src[(size_t)(g.nd + k)] = nmf + g.sigCol[(size_t)k] - 1;
     hsCorrection(corr[(size_t)id], hsDirScale(g, e.a, ndir), Q[(size_t)id], src, e.nobs, &gam[(size_t)id], &e.A,
                  pop != nullptr ? nullptr : &del[(size_t)id], &e.AR);
-    if (pop == nullptr) continue;
-    // the trajectory at eta = 0: only R0's second derivatives, with its own covariate scales
-    const VaeOuterE &p0 = (*pop)[(size_t)id];
-    if (!ok2[(size_t)id] || !pre2[(size_t)id]) {
-      foceiHessianWhy = "the engine refused subject " + std::to_string(id + 1) +
-        " in the backward sweep at eta = 0 (the solve failed or a quadrature was not finite)";
-      return false;
-    }
-    hsCorrection(corr0[(size_t)id], hsDirScale(g, p0.a, ndir), Q0[(size_t)id], src, p0.nobs, nullptr, nullptr,
-                 &del[(size_t)id], &p0.AR);
+    if (pop != nullptr && !hsCorrectionPop(g, id, ok2, pre2, (*pop)[(size_t)id], Q0[(size_t)id], src, del[(size_t)id],
+                                           corr0[(size_t)id])) return false;
   }
   return true;
 }
@@ -31939,10 +31946,7 @@ static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::v
       " in the backward sweep of an AGQ " + (kind == 1 ? "node" : "mode") + " (the solve failed or a quadrature was not finite)";
     return false;
   }
-  std::vector<int> src((size_t)ndir);
-  for (int s = 0; s < g.nd; ++s) src[(size_t)s] = g.hsDirSrc[(size_t)s];
-  for (int k = 0; k < g.nsg; ++k) src[(size_t)(g.nd + k)] = nmf + g.sigCol[(size_t)k] - 1;
-  hsCorrection(T, hsDirScale(g, e.a, ndir), Q[(size_t)id], src, e.nobs, &gam[(size_t)id], &e.A, &del[(size_t)id], &e.AR);
+  hsCorrection(T, hsDirScale(g, e.a, ndir), Q[(size_t)id], hsSrc(g, nmf, ndir), e.nobs, &gam[(size_t)id], &e.A, &del[(size_t)id], &e.AR);
   Eout = e;
   return true;
 }
@@ -31984,6 +31988,26 @@ static void foceiHessianFinish(FoceiHessianCall &d, const FoceiGradPooledSetup &
     if (d.hessian.is_finite()) d.status = 0;
   } else foceiHessianScale(d,g,information);
 }
+// the solves at eta-hat (and eta = 0 for frozen FOCE): a sweep, or the solve and its third derivatives
+static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup &g, FoceiHessianModel &model,
+                                 const std::vector<double> &theta, bool foce, bool sweepOn, bool sweepAgq,
+                                 std::vector<VaeOuterE> &base, std::vector<VaeOuterE> &population,
+                                 std::vector<arma::mat> &corr, std::vector<arma::mat> &corr0,
+                                 std::vector<arma::cube> &third, std::vector<arma::cube> &thirdR) {
+  const bool frozen = model.frozen, sweep = sweepOn && !sweepAgq;
+  auto solve = [&](const arma::mat &eta, std::vector<VaeOuterE> &e) {
+    return model.solve(eta,e);
+  };
+  // FOCE (R0 frozen at eta = 0): the trajectory at eta = 0 first, its variance seeds the sweep at eta-hat
+  if (frozen && sweep && !model.population(population)) return false;
+  if (sweep) {
+    d.probes->reset();
+    if (!foceiHessianSweepSolve(g,theta,d.eta,model.cores,base,corr,frozen ? &population : nullptr,corr0)) return false;
+  } else if (!solve(d.eta,base)) return false;
+  if (sweepOn) foceiHessianZeroThird(g,base,third,thirdR);
+  if (frozen && !sweep && !model.population(population)) return false;
+  return sweepOn || foceiHessianThird(d.step,d.eta,g,base,foce,solve,third,thirdR);
+}
 static void foceiHessianAssemble(void *ptr) {
   auto &d = *static_cast<FoceiHessianCall*>(ptr);
   d.status = -4;
@@ -31998,9 +32022,6 @@ static void foceiHessianAssemble(void *ptr) {
     if (!(d.nat ? foceiHessianOmegaNat(*d.nat,doi,d2oi,d2ld) : foceiHessianOmega(doi,d2oi,d2ld))) return;
     std::vector<double> theta(op_focei.fullTheta,op_focei.fullTheta+op_focei.ntheta);
     FoceiHessianModel model{*d.probes,g,theta,frozen,getOpCores(getSolvingOptions(rx))};
-    auto solve = [&](const arma::mat &eta, std::vector<VaeOuterE> &e) {
-      return model.solve(eta,e);
-    };
     std::vector<VaeOuterE> base(ns);
     const bool sweepOn = foceiHessianSweepOn(g);
     const bool sweepAgq = sweepOn && g.nAGQ > 1;   // per-subject sweeps inside the AGQ kernel
@@ -32009,15 +32030,7 @@ static void foceiHessianAssemble(void *ptr) {
     std::vector<arma::mat> corr, corr0;
     std::vector<arma::cube> third(ns), thirdR(ns);
     std::vector<VaeOuterE> population(frozen ? ns : 0);
-    // FOCE (R0 frozen at eta = 0): the trajectory at eta = 0 first, its variance seeds the sweep at eta-hat
-    if (frozen && sweep && !model.population(population)) return;
-    if (sweep) {
-      d.probes->reset();
-      if (!foceiHessianSweepSolve(g,theta,d.eta,model.cores,base,corr,frozen ? &population : nullptr,corr0)) return;
-    } else if (!solve(d.eta,base)) return;
-    if (sweepOn) foceiHessianZeroThird(g,base,third,thirdR);
-    if (frozen && !sweep && !model.population(population)) return;
-    if (!sweep && !sweepAgq && !foceiHessianThird(d.step,d.eta,g,base,foce,solve,third,thirdR)) return;
+    if (!foceiHessianSolveAll(d,g,model,theta,foce,sweepOn,sweepAgq,base,population,corr,corr0,third,thirdR)) return;
     arma::ivec dirs = foceiHessianDirs(g);
     arma::mat information(np,np,arma::fill::zeros);
     FoceiHessianSubjects subjects{d,g,base,population,third,thirdR,doi,d2oi,d2ld,dirs,theta,sweep ? &corr : nullptr,sweep && frozen ? &corr0 : nullptr};
