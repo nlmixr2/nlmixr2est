@@ -20184,26 +20184,28 @@ static void outerReadRowR(const OuterCols &C, int ko, const double *lhs, VaeOute
   }
 }
 
+static const int outerA3Perm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
+
+// 3rd-order column r is symmetric in all three indices: fill every permutation whose
+// first two are etas.
+static void outerReadRowA3(const OuterCols &C, int neta, int ko, size_t r, double v, VaeOuterE &E) {
+  const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
+  for (int q = 0; q < 6; ++q) {
+    const int a = t[outerA3Perm[q][0]], b = t[outerA3Perm[q][1]], c = t[outerA3Perm[q][2]];
+    if (a < neta && b < neta && c < C.nd)
+      E.A3(ko, a + neta * (b + neta * c)) = v;
+  }
+}
+
 // One observation's lhs row into row ko of E.
 static void outerReadRow(const OuterCols &C, int neta, int ko, const double *lhs, VaeOuterE &E) {
-  const int nd = C.nd;
   E.f[ko] = lhs[C.predf];
   for (int d = 0; d < C.f1.size(); ++d) E.a(ko, C.fDirIdx[d]) = lhs[C.f1[d]];
   for (int r = 0; r < C.f2.size(); ++r) {
     double v = lhs[C.f2[r]];
     E.A(ko, C.iiF[r], C.jjF[r]) = v; E.A(ko, C.jjF[r], C.iiF[r]) = v;
   }
-  for (size_t r = 0; r < C.f3.size(); ++r) {
-    // symmetric in all three indices: fill every permutation whose first two are etas
-    const double v = lhs[C.f3[r]];
-    const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
-    static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
-    for (int q = 0; q < 6; ++q) {
-      const int a = t[pm[q][0]], b = t[pm[q][1]], c = t[pm[q][2]];
-      if (a < neta && b < neta && c < nd)
-        E.A3(ko, a + neta * (b + neta * c)) = v;
-    }
-  }
+  for (size_t r = 0; r < C.f3.size(); ++r) outerReadRowA3(C, neta, ko, r, lhs[C.f3[r]], E);
   if (C.hasR) outerReadRowR(C, ko, lhs, E);
   if (C.hasT) for (int c = 0; c < 4; ++c) E.trans(ko, c) = lhs[C.tr[c]];
 }
