@@ -409,10 +409,6 @@
   .cs <- character(0)
   for (p in seq_len(nth)) {
     .mt <- which(thetaForEta == thStruct[p]) # eta(s) this theta mu-references
-    if (length(.mt) > 1L) {
-      # shared by >1 eta -> summing routes NYI, fall back to FD
-      return(.foceiAnalyticFallback("a theta shared by two random effects"))
-    }
     k <- if (length(.mt) == 1L) .mt else NA_integer_
     .thN <- paste0("THETA_", thStructRows$ntheta[p], "_")
     # a covariate coefficient in closed form: the eta's row, scaled per subject (covScale)
@@ -427,7 +423,10 @@
     # parameter only) differ from df/deta (all parameters the eta appears in), so the reuse is
     # invalid; treat the theta as non-mu and give it its OWN true-sensitivity direction (the eta
     # keeps its own, correct, direction).  Stays analytic -- just one extra direction for that
-    # theta, only in the rare shared-eta case.
+    # theta, only in the rare shared-eta case.  A theta that is the mu-reference of MORE THAN ONE
+    # eta (e.g. one typical value entering two parameters, each with its own eta) is the same
+    # situation: k is NA, so it too takes its own direction, where the augmented model
+    # differentiates df/dtheta symbolically -- the correct sum over the etas it mu-references.
     # an rOnly theta is used elsewhere only in the residual variance, so it keeps the reuse
     .shared <- (k <= length(sharedEta) && isTRUE(sharedEta[k])) || thStruct[p] %in% sharedTheta
     .reuse <- !is.na(k) && (!.shared || .thN %in% rOnly)
@@ -2152,7 +2151,11 @@
   .dup <- character(0)
   for (.r in seq_len(nrow(.cov))) {
     .thN <- .cov$theta[.r]
-    .etN <- if (.thN %in% names(.theta2eta)) .theta2eta[[.thN]] else NA_character_
+    .etN <- unname(.theta2eta[names(.theta2eta) == .thN])
+    if (length(.etN) > 1L) {
+      next
+    } # theta mu-references several etas -> scaled eta unknown
+    .etN <- if (length(.etN) == 1L) .etN else NA_character_
     if (!is.na(.etN)) {
       .ed <- .eta2Dir[[.etN]]
       if (is.null(.ed) || !(.ed %in% fDirs)) {
