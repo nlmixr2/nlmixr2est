@@ -46,6 +46,11 @@ NULL
         "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
       }
     },
+    steady = function(x) if (isTRUE(x$facts$ss)) "steady-state doses are not covered",
+    # (with an rxode2 that crosses steady-state records `ss` is FALSE, and SS = 1 is covered; SS = 2 is wrong in the engine)
+    ss2 = function(x) {
+      if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
+    },
     censoring = function(x) {
       if (isTRUE(x$facts$cens)) "censored observations (CENS / LIMIT) are not covered"
     }
@@ -142,7 +147,9 @@ NULL
 
 # one build of the model; see .foceiLapAugModel
 .foceiLapAugBuild <- function(ui, dir, split, .key) {
-  .s <- .foceiWithLlik(ui$loadPruneSens)
+  # (rxUiGet.loadPruneSens() directly, not `ui$loadPruneSens`: the closed-form llik() build must not be left in the
+  # ui's cache, where the objective's own model would pick it up and drop the densities' constants)
+  .s <- .foceiWithLlik(rxUiGet.loadPruneSens(list(ui)))
   .st <- rxode2::rxStateOde(.s)
   .eta <- split$dirs
   .q <- length(.eta)

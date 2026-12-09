@@ -1392,8 +1392,11 @@
 #'   coefficients need none).  The gradient is the forward one up to the solver
 #'   tolerance; it pays off for models with about five or more states and
 #'   several structural parameters without a random effect.  A fit the route
-#'   does not cover (another solver, an eta in a bioavailability or lag,
-#'   steady-state or replace/multiply records, `linCmt()`, `delay()`, AGQ, an
+#'   does not cover (another solver, an eta in a bioavailability or lag of a
+#'   steady-state, rate-infusion or mixed bolus/infusion record, `SS = 2`, a
+#'   lag time with steady-state or `ADDL` doses, a modeled rate or duration with
+#'   steady-state doses or an eta, replace/multiply records,
+#'   `linCmt()`, `delay()`, AGQ, an
 #'   analytic outer Hessian, ...) says so once and keeps
 #'   the forward gradient.  A subject rxode2 declines at run time is said once
 #'   and takes the per-subject finite difference of a failed subject while
@@ -1411,8 +1414,11 @@
 #'   model carries one contracted second-order state per state (weighted by the
 #'   inverse of the inner Hessian the objective computed), and one solve and one
 #'   sweep give the log-determinant derivative and the gradient of every
-#'   structural parameter.  Censoring, modeled bioavailability, lag, rate or duration,
-#'   steady state and `linCmt()` keep the forward gradient there.
+#'   structural parameter.  The per-subject reversal check, the tolerance ladder
+#'   and the per-subject finite difference above are the same there.  Censoring,
+#'   an eta in a modeled bioavailability, lag, rate or duration, steady-state
+#'   doses the engine does not cross and `linCmt()` keep the forward gradient
+#'   there.
 #'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`

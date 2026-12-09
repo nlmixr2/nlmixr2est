@@ -7,11 +7,16 @@ struct FoceiHessianNode {
   arma::vec f, R;
   arma::mat a, aR;
   arma::cube A, AR;
+  arma::mat T;   // sweep route: the node's second-order contractions the arrays lack (ndir x ndir), else empty
 };
 
 struct FoceiHessianQuadrature {
   arma::mat points, weights;
   std::function<bool(const arma::vec&, FoceiHessianNode&)> evaluate;
+  // sweep route: the contractions of the mode's second-order tensors with the weights (gam on d2f, del on d2R,
+  // alpha(o, l) on d2(df/deta_l), beta(o, l) on d2(dR/deta_l)) the kernel forms once the nodes are known;
+  // returns T = Q - gam A - del AR over the directions (empty function: the arrays hold everything)
+  std::function<bool(const arma::vec&, const arma::vec&, const arma::mat&, const arma::mat&, arma::mat&)> mode;
 };
 
 arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::cube& Ath,
@@ -34,6 +39,12 @@ void foceiHessianSweepSeeds(const arma::mat& a, const arma::cube& A, const arma:
                             const arma::mat& Oi, int neta, int ndir,
                             arma::vec& gam, arma::vec& del, arma::mat& alpha, arma::mat& beta);
 
+// An AGQ node of the sweep route: the weights of the node's own second derivatives (gam = rho_f on d2f,
+// del = rho_R on d2R; the node density has no weight on the second derivatives of a or aR).
+void foceiHessianSweepSeedsNode(const arma::ivec& censv, const arma::vec& limv,
+                                const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                                arma::vec& gam, arma::vec& del);
+
 arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const arma::cube& Ath,
                              const arma::mat& aRe, const arma::mat& aRc,
                              const arma::cube& ARe, const arma::cube& ARc,
@@ -42,7 +53,25 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
                              const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
                              const arma::vec& ehat, const arma::mat& Oi,
                              const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
-                             int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP);
+                             int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
+                             const arma::mat *sweep = nullptr, const arma::mat *sweep0 = nullptr);
+
+// FOCE with the variance frozen at eta = 0 (foceType 0): the weights with which foceiRSubjectFoceFR_ reads
+// the second derivatives along two directions (it is linear in them).  gam on d2f and alpha(o, l) on
+// d2(df/deta_l), both of the trajectory at eta-hat; del on d2R0 of the trajectory at eta = 0 (R0v is
+// that trajectory's variance).  Two seeded sweeps, one per trajectory, give every contraction.
+// foce+ (live R, interaction-free inner score): gam on d2f, del on d2R, alpha(o, l) on d2(df/deta_l) of the one
+// trajectory at eta-hat (no weight on d2(dR/deta))
+void foceiHessianSweepSeedsFocePlus(const arma::mat& a, const arma::cube& A, const arma::mat& aR,
+                                    const arma::ivec& censv, const arma::vec& limv,
+                                    const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                                    const arma::mat& Oi, int neta,
+                                    arma::vec& gam, arma::vec& del, arma::mat& alpha);
+void foceiHessianSweepSeedsFoce(const arma::mat& a, const arma::cube& A,
+                                const arma::ivec& censv, const arma::vec& limv,
+                                const arma::vec& fv, const arma::vec& yv, const arma::vec& R0v,
+                                const arma::mat& Oi, int neta,
+                                arma::vec& gam, arma::vec& del, arma::mat& alpha);
 
 // Per-subject FOCEI (f,R) outer-gradient kernel.  Declared here so the pooled driver in
 // inner.cpp can call it directly: that driver already holds the per-subject sensitivity

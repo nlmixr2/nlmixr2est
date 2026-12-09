@@ -33,18 +33,29 @@ nmTest({
   }
   .nsub <- 8L
   .ts <- c(0.25, 0.5, 1, 2, 4, 6, 8, 12.5, 14, 16, 20, 24)
-  .d <- do.call(rbind, lapply(seq_len(.nsub), function(i) {
-    rbind(
-      data.frame(ID = i, TIME = c(0, 12), AMT = 320 * (1 + 0.02 * i), EVID = 1L, CMT = "depot", DV = 0),
-      data.frame(ID = i, TIME = .ts, AMT = 0, EVID = 0L, CMT = "depot", DV = 4 * exp(-0.1 * .ts) * (1 + 0.05 * i))
-    )
-  }))
+  .d <- do.call(
+    rbind,
+    lapply(seq_len(.nsub), function(i) {
+      rbind(
+        data.frame(ID = i, TIME = c(0, 12), AMT = 320 * (1 + 0.02 * i), EVID = 1L, CMT = "depot", DV = 0),
+        data.frame(ID = i, TIME = .ts, AMT = 0, EVID = 0L, CMT = "depot", DV = 4 * exp(-0.1 * .ts) * (1 + 0.05 * i))
+      )
+    })
+  )
   .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
   .ctl <- function(adj, iter = 0L, tol = 1e-5, cores = 1L, ...) {
     foceiControl(
-      print = 0L, covMethod = "", calcTables = FALSE, fast = TRUE, adjointGrad = adj, outerOpt = "nlminb", sigdig = 3,
-      maxOuterIterations = iter, maxInnerIterations = 300L,
-      rxControl = rxode2::rxControl(method = "liblsoda", atol = tol, rtol = tol, cores = cores), ...
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = TRUE,
+      adjointGrad = adj,
+      outerOpt = "nlminb",
+      sigdig = 3,
+      maxOuterIterations = iter,
+      maxInnerIterations = 300L,
+      rxControl = rxode2::rxControl(method = "liblsoda", atol = tol, rtol = tol, cores = cores),
+      ...
     )
   }
   .fitMsg <- function(ctl, mod = .stiff) {
@@ -137,7 +148,12 @@ nmTest({
     .th <- nlmixr2data::theo_sd
     .f <- function(cores, chk) {
       withr::local_options(nlmixr2est.adjointCheck = chk)
-      suppressMessages(suppressWarnings(nlmixr2(.adjMod, .th, "focei", .ctl(TRUE, iter = 3L, tol = 1e-8, cores = cores))))
+      suppressMessages(suppressWarnings(nlmixr2(
+        .adjMod,
+        .th,
+        "focei",
+        .ctl(TRUE, iter = 3L, tol = 1e-8, cores = cores)
+      )))
     }
     .a <- .f(1L, TRUE)
     .b <- .f(1L, FALSE)
@@ -145,5 +161,19 @@ nmTest({
     expect_equal(.a$env$nAdjCheck[["need"]], 0L)
     expect_identical(.foceiGradDirect(.a), .foceiGradDirect(.b))
     expect_identical(.foceiGradDirect(.a), .foceiGradDirect(.c4))
+  })
+
+  test_that("more than a quarter of the subjects refused: the fit starts again once, silently, whatever nlmixr2.retryFocei says", {
+    .skipAdj()
+    on.exit(Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID"), add = TRUE)
+    for (.retry in c(TRUE, FALSE)) {
+      withr::local_options(nlmixr2.retryFocei = .retry)
+      Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "0,1,2")
+      .err <- utils::capture.output(.r <- .fitMsg(.ctl(TRUE, iter = 2L)), type = "message")
+      Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
+      expect_false(any(grepl("Error in", .err, fixed = TRUE)), info = .retry)
+      expect_equal(sum(grepl("the fit starts again", .r$msg)), 1L, info = .retry)
+      expect_equal(.r$fit$env$nAdjSeeded, 0L, info = .retry)
+    }
   })
 })
