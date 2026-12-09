@@ -1,12 +1,8 @@
 nmTest({
-  # FOCE (interaction = FALSE) under adjointGrad = TRUE returns no warm-start predictor (d eta-hat / d theta): adjSubjectEtaP gives
-  # NaN columns, so the Eq. 48 warm start is off after a theta moved and the objective evaluated right after an adjoint gradient
-  # call differs from the one after a forward gradient call (8.7e-5 on this model).  Switch the test on when the FOCE route
-  # returns its predictor.
+  # FOCE (interaction = FALSE) under adjointGrad = TRUE returns its warm-start predictor (d eta-hat / d theta, with the
+  # frozen R's channel through the eta = 0 solve): the objective evaluated right after an adjoint gradient call
+  # equals the one after a forward gradient call (8.7e-5 apart without the predictor).
   test_that("FOCE: the objective after an adjoint gradient call equals the one after a forward gradient call", {
-    skip(
-      "FOCE adjoint route returns no warm-start predictor yet (adjSubjectEtaP is NaN for interaction = FALSE); enable with the warm-start redesign"
-    )
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
     skip_if_not_installed("nlmixr2data")
