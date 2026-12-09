@@ -82,6 +82,10 @@
       if (is.null(am)) {
         return(NULL)
       }
+      # an AGQ option only the adjoint route covers, and no adjoint model: the forward route is not this objective's gradient
+      if (isTRUE(st$agqOpt) && is.null(am$adj)) {
+        return(NULL)
+      }
       # adjointGrad whose model declined at build time: the forward model runs, said once
       if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(am$adj) && is.environment(e)) {
         .foceiAdjointSay(
@@ -585,24 +589,15 @@
   if (nAGQ > 1L && interaction != 1L) {
     return(NULL)
   }
-  # the node terms are differentiated around the EBE; a fixed grid is not placed there
-  if (nAGQ > 1L && !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
-    return(NULL)
-  }
-  # the aqLow/aqHi clamp (inner.cpp) kinks the objective; both default to +/-Inf
-  if (
-    nAGQ > 1L &&
-      (is.finite(as.numeric(rxode2::rxGetControl(ui, "agqLow", -Inf))) ||
-        is.finite(as.numeric(rxode2::rxGetControl(ui, "agqHi", Inf))))
-  ) {
-    return(NULL)
-  }
-  # The grid is placed by Ht's Cholesky FACTOR (etaCur = etahat + chol(Ht)^-1 x), so we
-  # must differentiate the exact factorization the objective used.  cholSEOpt forces the
-  # generalized Cholesky, whose factor differs from chol() even for a PD matrix.  (The
-  # runtime doChol flips are temporary and fire only when the plain Cholesky fails --
-  # where chol(Ht) fails in R too, so those are already covered.)
-  if (nAGQ > 1L && isTRUE(as.logical(rxode2::rxGetControl(ui, "cholSEOpt", FALSE)))) {
+  # the quadrature options that move the grid or the weights (a centre other than the mode, a clamp, the generalized Cholesky) are
+  # covered by the adjoint route only (adjointGrad = TRUE, Gaussian endpoints); the forward node terms are differentiated around
+  # the EBE with the plain Cholesky factor and are not those of the objective
+  .agqOpt <- nAGQ > 1L &&
+    (!identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode") ||
+      is.finite(as.numeric(rxode2::rxGetControl(ui, "agqLow", -Inf))) ||
+      is.finite(as.numeric(rxode2::rxGetControl(ui, "agqHi", Inf))) ||
+      isTRUE(as.logical(rxode2::rxGetControl(ui, "cholSEOpt", FALSE))))
+  if (.agqOpt && !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
     return(NULL)
   }
   ef <- .foceiAnalyticErrFull(ui)
@@ -659,7 +654,8 @@
     etaNames = etaNames,
     interaction = interaction,
     foceType = foceType,
-    nAGQ = nAGQ
+    nAGQ = nAGQ,
+    agqOpt = .agqOpt
   )
 }
 

@@ -370,13 +370,23 @@ bool foceiAdjSeedsA(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const 
 }
 // weights p_j, b = sum_j p_j g_j and the fixed matrix A from the node values: qx the standard nodes (K x q), lw log W_j, phi
 // the nodes' Phi, gam the nodes' dPhi/deta (K x q), G = inv(chol(Ht)), Hti = Ht^-1
-bool foceiAdjAgqNodes(const arma::mat& Hti, const arma::mat& G, const arma::mat& qx, const arma::vec& lw,
-                      const arma::vec& phi, const arma::mat& gam, arma::vec& p, arma::vec& b, arma::mat& A) {
-  const int K = (int)qx.n_rows, q = (int)qx.n_cols;
+// The node weights of the objective's log-sum-exp: p_j = softmax(clamp(s_j)), s_j = -Phi_j + log W_j + x_j'x_j, and the weights the
+// derivative carries: a node the objective clamps (agqLow / agqHi) is constant in every parameter, so its weight is zero there
+bool foceiAdjAgqWeights(const arma::mat& qx, const arma::vec& lw, const arma::vec& phi, arma::vec& p, double lo, double hi) {
+  const int K = (int)qx.n_rows;
   vec s(K);
   for (int j = 0; j < K; j++) s[j] = -phi[j] + lw[j] + dot(qx.row(j), qx.row(j));
   if (!s.is_finite()) return false;
-  p = exp(s - s.max()); p /= sum(p);
+  vec sc = s;
+  for (int j = 0; j < K; j++) sc[j] = std::min(std::max(s[j], lo), hi);
+  p = exp(sc - sc.max()); p /= sum(p);
+  for (int j = 0; j < K; j++) if (s[j] <= lo || s[j] >= hi) p[j] = 0.0;
+  return p.is_finite();
+}
+bool foceiAdjAgqNodes(const arma::mat& Hti, const arma::mat& G, const arma::mat& qx, const arma::vec& lw,
+                      const arma::vec& phi, const arma::mat& gam, arma::vec& p, arma::vec& b, arma::mat& A, double lo, double hi) {
+  const int K = (int)qx.n_rows, q = (int)qx.n_cols;
+  if (!foceiAdjAgqWeights(qx, lw, phi, p, lo, hi)) return false;
   b = -(gam.t() * p);
   mat V = -gam * G;                       // rows v_j' = g_j' G, g_j = -gam_j
   mat Y = V.t() * (qx.each_col() % p);    // Y_ab = sum_j p_j v_ja x_jb

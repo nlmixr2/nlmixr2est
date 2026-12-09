@@ -22965,19 +22965,48 @@ static int adjAgqRun(const FoceiGradPooledSetup &G, const std::vector<double> &t
   arma::mat qx(op_focei.aqx, nn, neta, false, true), qw(op_focei.aqw, nn, neta, false, true);
   arma::vec lw(nn);
   for (int k = 0; k < nn; ++k) lw[k] = arma::accu(arma::log(qw.row(k)));
+  // a grid that does not follow the mode (agqCenter "prior", or "start" frozen at the first evaluation): no mode term, no
+  // determinant term; the objective's own centre and scale place the nodes
+  const bool fixedGrid = op_focei.aqCenter == 2 || (op_focei.aqCenter == 1 && !_aqRanking);
+  const double aqLo = op_focei.aqLow, aqHi = op_focei.aqHi;
   int site = adjSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, Es, adjS, AdjMode{adjAgqH});
   if (site == 0) site = adjAgqRefused(Es);
   if (site != 0) return site;
   std::vector<arma::mat> Ginv((size_t)nsub), Hti((size_t)nsub);
-  for (int i = 0; i < nsub; ++i) {
-    const AdjSub &S = adjS[(size_t)i];
-    arma::mat Ht;
-    if (!S.K.Hti.is_finite() || !arma::inv_sympd(Ht, S.K.Hti)) return 18;
-    arma::mat ch;
-    if (!arma::chol(ch, Ht)) return 18;
-    if (!R_finite(arma::rcond(Ht)) || arma::rcond(Ht) < 1e-10) return 19;
-    if (!arma::inv(Ginv[(size_t)i], arma::trimatu(ch))) return 20;
-    Hti[(size_t)i] = S.K.Hti;
+  std::vector<arma::vec> ctr((size_t)nsub);      // fixed grid: the node centre of each subject
+  std::vector<arma::mat> scl((size_t)nsub), Uch((size_t)nsub);   // ... its scale (grid = c + sqrt(2) S x), and chol(Oi) of "prior"
+  if (fixedGrid) {
+    const int ne = neta;
+    arma::mat U;
+    if (op_focei.aqCenter == 2 && !arma::chol(U, Oi)) return 18;
+    for (int i = 0; i < nsub; ++i) {
+      if (op_focei.aqCenter == 2) {
+        ctr[(size_t)i].zeros(ne);
+        Uch[(size_t)i] = U;
+        if (!arma::inv(scl[(size_t)i], arma::trimatu(U))) return 20;
+      } else {
+        if (i >= (int)_aqStartSet.size() || !_aqStartSet[(size_t)i]) return 18;
+        ctr[(size_t)i] = arma::vec(&_aqStartCenter[(size_t)i * ne], ne);
+        scl[(size_t)i] = arma::mat(&_aqStartScale[(size_t)i * ne * ne], ne, ne);
+      }
+    }
+  } else {
+    for (int i = 0; i < nsub; ++i) {
+      const AdjSub &S = adjS[(size_t)i];
+      arma::mat Ht;
+      if (!S.K.Hti.is_finite() || !arma::inv_sympd(Ht, S.K.Hti)) return 18;
+      arma::mat ch;
+      if (!arma::chol(ch, Ht)) return 18;
+      // cholSEOpt: the objective places the grid by the generalized Cholesky factor; for a matrix that needed no repair it is
+      // the plain factor, otherwise the grid is not a smooth function of the Hessian and the subject is declined
+      if (op_focei.cholSEOpt != 0.0) {
+        const arma::mat chSE = cholSE__(Ht, op_focei.cholSEtol);
+        if (!chSE.is_finite() || arma::abs(chSE - ch).max() > 1e-9 * (1.0 + arma::abs(ch).max())) return 41;
+      }
+      if (!R_finite(arma::rcond(Ht)) || arma::rcond(Ht) < 1e-10) return 19;
+      if (!arma::inv(Ginv[(size_t)i], arma::trimatu(ch))) return 20;
+      Hti[(size_t)i] = S.K.Hti;
+    }
   }
   // the nodes: (nn x neta) etas, Phi, score and swept quadratures per subject
   std::vector<arma::mat> etaN((size_t)nsub, arma::mat(nn, neta)), gam((size_t)nsub, arma::mat(nn, neta)),
@@ -22999,7 +23028,8 @@ static int adjAgqRun(const FoceiGradPooledSetup &G, const std::vector<double> &t
   for (int k = 0; k < nn; ++k) {
     arma::mat etaK((unsigned int)nsub, (unsigned int)neta);
     for (int i = 0; i < nsub; ++i)
-      etaK.row(i) = ebes.row(i) + (M_SQRT2 * (Ginv[(size_t)i] * qx.row(k).t())).t();
+      etaK.row(i) = fixedGrid ? arma::rowvec((ctr[(size_t)i] + M_SQRT2 * (scl[(size_t)i] * qx.row(k).t())).t())
+                              : arma::rowvec(ebes.row(i) + (M_SQRT2 * (Ginv[(size_t)i] * qx.row(k).t())).t());
     std::vector<VaeOuterE> Ek((size_t)nsub);
     std::vector<AdjSub> Sk;
     site = adjSolve(*Gn, thVals, etaK, Oi, cores, op, nsub, neta, Ek, Sk, AdjMode{adjAgqNode}, nodeSlot, nodeFns);
@@ -23016,11 +23046,61 @@ static int adjAgqRun(const FoceiGradPooledSetup &G, const std::vector<double> &t
     }
   }
   nodeBatch.reset();
+  if (fixedGrid) {
+    // the objective at a fixed grid is log sum_j exp(-Phi_j + log W_j + x_j'x_j) (+ constants): only the nodes' explicit terms
+    // and, for "prior", the displacement of the nodes with Omega
+    gOut.assign((size_t)nsub, arma::vec());
+    for (int i = 0; i < nsub; ++i) {
+      arma::vec p;
+      if (!foceiAdjAgqWeights(qx, lw, phi[(size_t)i], p, aqLo, aqHi)) return 18;
+      arma::vec g(nth + nsg + nom, arma::fill::zeros);
+      // the data part of a node's score: d Phi / d eta without the prior's Oi eta
+      arma::mat uD = gam[(size_t)i];
+      for (int j = 0; j < nn; ++j) uD.row(j) = gam[(size_t)i].row(j) - (Oi * etaN[(size_t)i].row(j).t()).t();
+      arma::vec mu(neta);
+      for (int l = 0; l < neta; ++l) mu[l] = 2.0 * arma::dot(p, uD.col(l));
+      int rank = 0;
+      for (int q = 0; q < nth; ++q) {
+        if (G.adjType[(size_t)q] == 0) g[q] = mu[G.adjSrc[(size_t)q] - 1];
+        else if (G.adjType[(size_t)q] == 1) g[q] = 2.0 * arma::dot(p, sweptN[(size_t)i].col(rank++));
+      }
+      for (int q = 0; q < nth; ++q)
+        if (G.adjType[(size_t)q] == 2) {
+          const int sr = G.adjSrc[(size_t)q];
+          g[q] = adjS[(size_t)i].csVal[(size_t)q] * (sr > 0 ? mu[sr - 1] : g[-sr - 1]);
+        }
+      for (int k = 0; k < nsg; ++k) g[nth + k] = 2.0 * arma::dot(p, sigN[(size_t)i].col(k));
+      for (int k = 0; k < nom; ++k) {
+        const arma::mat &dOi = dOiEst.slice(k);
+        double v = 0.0;
+        for (int j = 0; j < nn; ++j) {
+          const arma::vec e = etaN[(size_t)i].row(j).t();
+          v += p[j] * arma::as_scalar(e.t() * dOi * e);
+        }
+        if (op_focei.aqCenter == 2) {
+          // eta_j = sqrt(2) S x_j with S = chol(Oi)^-1: d eta_j / d omega_k = sqrt(2) dS x_j, dS = -S dU S, dU = Phi(U^-T dOi U^-1) U
+          const arma::mat &U = Uch[(size_t)i], &S = scl[(size_t)i];
+          arma::mat X = S.t() * dOi * S;
+          arma::mat Mx = arma::trimatu(X);
+          Mx.diag() *= 0.5;
+          const arma::mat dS = -S * (Mx * U) * S;
+          double d = 0.0;
+          for (int j = 0; j < nn; ++j) d += p[j] * arma::dot(gam[(size_t)i].row(j).t(), M_SQRT2 * (dS * qx.row(j).t()));
+          g[nth + nsg + k] = v + 2.0 * d;
+        } else {
+          g[nth + nsg + k] = v - 2.0 * tr28[k];
+        }
+      }
+      if (!g.is_finite()) return 18;
+      gOut[(size_t)i] = g;
+    }
+    return 0;
+  }
   std::vector<arma::vec> p((size_t)nsub), b((size_t)nsub);
   std::vector<arma::mat> Amat((size_t)nsub);
   for (int i = 0; i < nsub; ++i)
     if (!foceiAdjAgqNodes(Hti[(size_t)i], Ginv[(size_t)i], qx, lw, phi[(size_t)i], gam[(size_t)i], p[(size_t)i], b[(size_t)i],
-                          Amat[(size_t)i])) return 18;
+                          Amat[(size_t)i], aqLo, aqHi)) return 18;
   std::vector<VaeOuterE> EsA((size_t)nsub);
   std::vector<AdjSub> adjA;
   site = adjSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, EsA, adjA, AdjMode{adjAgqA, false, nullptr, nullptr, false, &Amat});
