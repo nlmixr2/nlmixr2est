@@ -9,14 +9,13 @@
         {
           .ns <- asNamespace("rxode2")
           .v <- c("eta.cl", "eta.v", "tka")
-          .s <- .ns$.rxLoadPrune(
-            rxode2::rxModelVars(rxode2::rxode2(
-              "ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
-               d/dt(depot) = -ka*depot; d/dt(center) = ka*depot - cl/v*center; cp = center/v"
-            )),
-            FALSE,
-            pkTime = TRUE
+          .code <- c(
+            "ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)",
+            "d/dt(depot) = -ka*depot; d/dt(center) = ka*depot - cl/v*center",
+            "cp = center/v"
           )
+          .m <- rxode2::rxode2(paste(.code, collapse = "\n"))
+          .s <- .ns$.rxLoadPrune(rxode2::rxModelVars(.m), FALSE, pkTime = TRUE)
           .ns$.rxJacobian(.s, .v)
           .ns$.rxSens(.s, .v, prune = FALSE)
           .full <- .ns$.rxSens(.s, .v, .v[1:2], prune = FALSE)
@@ -30,5 +29,8 @@
   }
 })
 skip_if_no_sens_subset <- function() {
-  testthat::skip_if_not(.rxodeSensSubsetOk(), "rxode2 without symmetric sensitivities over a subset of directions (nlmixr2/rxode2#2167)")
+  testthat::skip_if_not(
+    .rxodeSensSubsetOk(),
+    "rxode2 without symmetric sensitivities over a subset of directions (nlmixr2/rxode2#2167)"
+  )
 }
