@@ -139,8 +139,10 @@
   the solver tolerance (2.5e-11 to 1.6e-8 at tolerance 1e-10).  It is exact but 1.1 to 3 times slower per
   gradient than the forward AGQ gradient on the models tried (the node solves carry the random-effect
   sensitivities too); it comes closer the more parameters have no random effect.  The route is opt-in and
-  the forward gradient stays the default.  Laplace (`nAGQ = 1`) with a Gaussian endpoint and censored data
-  say why once and keep the forward gradient.
+  the forward gradient stays the default.  `nAGQ = 1` is the Laplace route above; censored data, `agqCenter` other than
+  `"mode"`, a finite `agqLow` / `agqHi` and `cholSEOpt = TRUE` say why once and keep the forward gradient (finite
+  differences for an `ll()` endpoint, which has no forward analytic gradient for `nAGQ > 1`).  A subject refused or not
+  verified by the per-subject check in one of the solves makes the fit start again on the forward gradient, said once.
 
 - `agqControl(adjointGrad = TRUE)` also covers `ll()` endpoints (including est = "agq" on a Gaussian endpoint written as
   `ll()`), where the forward route has no analytic gradient for `nAGQ > 1`: that fit used a finite-difference gradient,
