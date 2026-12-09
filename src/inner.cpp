@@ -21107,6 +21107,7 @@ static int adjSeedGuard(int cSub, int pass, int neq, int *ok, F body) {
 struct AdjSub {
   arma::mat C;      // the full inner Hessian of a Newton iteration
   arma::mat dSth;   // d(inner score)/d(swept theta), neta x nAdj (the Hessian-row sets' swept quadratures)
+  arma::mat Ra;     // FOCE with R frozen: d(inner score)/d R0 = rfR a, nobs x neta: the predictor's seeds on the frozen R
   arma::vec rawR, y, lim, csVal;
   arma::ivec cens;
   arma::uvec floored;
@@ -23155,7 +23156,15 @@ static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, con
     sd.col(1) = r0;
     for (arma::uword o : S.floored) sd(o, 1) = 0.0;
     adjSeeds(sd, nOut, outSeed);
-    return 1;
+    // the eta predictor's rows through the frozen R: one set per row l of the inner score, seeds rfR a_l on R
+    const arma::mat &Ra = (*M.S0)[(size_t)cSub].Ra;
+    if ((int)Ra.n_rows != nobs || (int)Ra.n_cols != neta) return 1;
+    for (int l = 0; l < neta; ++l) {
+      sd.col(1) = Ra.col(l);
+      for (arma::uword o : S.floored) sd(o, 1) = 0.0;
+      adjSeeds(sd, nOut, outSeed + (size_t)(1 + l) * nobs * nOut);
+    }
+    return 1 + neta;
   }
   // FOCE's R0: the eta = 0 solve's R, or this solve's own
   const arma::vec &R0 = M.E0 != nullptr ? (*M.E0)[(size_t)cSub].R : E.R;
@@ -23175,6 +23184,7 @@ static void adjCbEta(int cSub, const arma::mat &Q, const AdjCtx &X, AdjSub &S, i
   if (!M.live) H = 0.5 * (H + H.t());
   if (!H.is_finite()) return;
   S.C = H;   // the exact Hessian (a FOCE Newton iteration reads it)
+  if (M.foce && !M.live) { S.Ra = E.a.each_col() % S.K.rfR; S.Ra.rows(S.floored).zeros(); }
   if (nAdj > 0) S.dSth = Q.submat(0, 0, neta - 1, nAdj - 1); else S.dSth.reset();
   const arma::vec ehat = X.ebes->row(cSub).t();
   const arma::vec rhs = Q.row(neta).cols(nAdj, nAdj + neta - 1).t() + 2.0 * (*X.Oi) * ehat;
@@ -23194,16 +23204,21 @@ static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
   AdjSub &S = (*X.S)[(size_t)cSub];
   int &ok = (*X.ok)[(size_t)cSub];
   if (pass == 0) return adjCbSeed(cSub, nobs, nBase, np, outSeed, X, S, ok);
+  if (M.kind == adjPop) {   // R0bar's swept quadratures, then the predictor rows' (when their sets ran)
+    if ((nPrev != 1 && nPrev != 1 + neta) || grad == nullptr) return 0;
+    S.out.assign(grad, grad + nAdj);
+    S.dSth.reset();
+    if (nPrev == 1 + neta) {
+      S.dSth.set_size(neta, nAdj);
+      for (int l = 0; l < neta; ++l) for (int r = 0; r < nAdj; ++r) S.dSth(l, r) = grad[(size_t)(1 + l) * np + r];
+    }
+    ok = 1;
+    return 0;
+  }
   if (nPrev != nSet || grad == nullptr) return 0;
   arma::mat Q(nSet, np);   // the sets' quadratures
   for (int k = 0; k < nSet; ++k)
     for (int p = 0; p < np; ++p) Q(k, p) = grad[(size_t)k * np + p];
-  if (M.kind == adjPop) {
-    S.out.assign((size_t)nAdj, 0.0);
-    for (int r = 0; r < nAdj; ++r) S.out[(size_t)r] = Q(0, r);
-    ok = 1;
-    return 0;
-  }
   adjCbEta(cSub, Q, X, S, ok);
   return 0;
 }
@@ -23237,7 +23252,7 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   arma::mat W;   // adjLap: the weights of the contracted model, private parameters of each subject's solve
   if (mode.kind == adjLap && mode.lapW == nullptr && !lapWeights(G, thVals, ebes, Oi, nsub, neta, S, W)) return 40;
   const arma::mat *priv = mode.kind != adjLap ? nullptr : (mode.lapW != nullptr ? mode.lapW : &W);
-  nmAdjSeedKSet(adjCb, &X, mode.kind == adjPop ? 1 : neta + 1);
+  nmAdjSeedKSet(adjCb, &X, neta + 1);
   nmAdjJacSet(G.adjJacFn, G.adjJacN, (int)G.adjJacRow.size(), G.adjJacRow.data(), G.adjJacCol.data());
   nmAdjJac2Set(G.adjJacVal.data(), (int)G.adjH2.size() / 4, G.adjH2.data(), G.adjH2Dim[0], G.adjH2Dim[1], G.adjH2Dim[2], 0);
   nmAdjPairSet(NULL, NULL, NULL, 0, G.adjNbase, G.adjNbase, 0, G.adjNout, 2);   // output seeds, no pair rows
@@ -23315,32 +23330,55 @@ static void adjEtaPThetas(const FoceiGradPooledSetup &G, const AdjSub &S, const 
     }
 }
 // d eta-hat / d p = -H^-1 dS/dp at the mode (S the inner score, H its Jacobian S.C), column by column in the
-// kernel's parameter order: the Eq-48 warm start of the next inner solve reads it.  A column the route cannot give
-// (FOCE) is NaN: the store then marks it unavailable, it is never zero-and-valid.
-static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const VaeOuterE &E, bool foce,
+// kernel's parameter order: the Eq-48 warm start of the next inner solve reads it.  FOCE: the score has no dR/deta
+// term and no direction of R in a sigma; with R frozen (`live` false) it reads R0 = R of the solve `R0` (the eta = 0
+// solve when R depends on f), whose move with a parameter adds sum_o rfR a_l dR0/dp: R0's eta sensitivities for a
+// mu-referenced theta, the eta = 0 solve's sets `pop->dSth` for a swept one, Rsig for a sigma.  A column the route
+// cannot give is NaN: the store then marks it unavailable, it is never zero-and-valid.
+static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const AdjSub *pop, const VaeOuterE &E,
+                           const VaeOuterE &R0, bool foce, bool live,
                            const arma::vec &ehat, const arma::mat &Oi, const arma::cube &dOiEst,
                            const arma::ivec &sigCol, arma::mat &etaP) {
   const int neta = G.neta, nth = G.nth, nsg = G.nsg, nom = G.nom, np = nth + nsg + nom;
   etaP.set_size(neta, np);
   etaP.fill(arma::datum::nan);
-  if (foce || (int)S.C.n_rows != neta || (int)S.C.n_cols != neta || !S.C.is_finite()) return;
+  if ((int)S.C.n_rows != neta || (int)S.C.n_cols != neta || !S.C.is_finite()) return;
   const arma::mat &H = S.C;
+  const bool frozen = foce && !live;
+  if (frozen && ((int)S.Ra.n_cols != neta || S.Ra.n_rows != R0.aR.n_rows)) return;
+  // a mu-referenced theta moves the score as its eta does, and the frozen R0 as R0's eta sensitivity
+  auto muCol = [&](int k) {
+    arma::vec d = H.col(k) - Oi.col(k);
+    if (frozen) d += S.Ra.t() * R0.aR.col(k);
+    return d;
+  };
   arma::mat D(neta, np);   // dS/dp, every column; one factorization of H serves them all
   D.fill(arma::datum::nan);
   int rank = 0;
   for (int p = 0; p < nth; ++p) {
-    if (G.adjType[(size_t)p] == 0) { const int k = G.adjSrc[(size_t)p] - 1; D.col(p) = H.col(k) - Oi.col(k); }
+    if (G.adjType[(size_t)p] == 0) D.col(p) = muCol(G.adjSrc[(size_t)p] - 1);
     else if (G.adjType[(size_t)p] == 1) {
-      if ((int)S.dSth.n_cols > rank && (int)S.dSth.n_rows == neta) D.col(p) = S.dSth.col(rank);
+      if ((int)S.dSth.n_cols > rank && (int)S.dSth.n_rows == neta) {
+        D.col(p) = S.dSth.col(rank);
+        if (frozen && pop != nullptr) {
+          if ((int)pop->dSth.n_cols > rank && (int)pop->dSth.n_rows == neta) D.col(p) += pop->dSth.col(rank);
+          else D.col(p).fill(arma::datum::nan);
+        }
+      }
       rank++;
     }
   }
   for (int p = 0; p < nth; ++p)
     if (G.adjType[(size_t)p] == 2) {
       const int s = G.adjSrc[(size_t)p];
-      D.col(p) = S.csVal[(size_t)p] * (s > 0 ? arma::vec(H.col(s - 1) - Oi.col(s - 1)) : arma::vec(D.col(-s - 1)));
+      D.col(p) = S.csVal[(size_t)p] * (s > 0 ? muCol(s - 1) : arma::vec(D.col(-s - 1)));
     }
-  for (int k = 0; k < nsg; ++k) D.col(nth + k) = adjSigmaDs(S, E, neta, sigCol[k] - 1);
+  for (int k = 0; k < nsg; ++k) {
+    const int c = sigCol[k] - 1;
+    if (!foce) D.col(nth + k) = adjSigmaDs(S, E, neta, c);
+    else if (frozen) D.col(nth + k) = S.Ra.t() * R0.Rsig.col(c);
+    else D.col(nth + k) = E.a.t() * (S.K.rfR % E.Rsig.col(c));
+  }
   for (int k = 0; k < nom; ++k) D.col(nth + nsg + k) = dOiEst.slice(k) * ehat;
   arma::mat Hi;
   if (!arma::inv(Hi, H) || !Hi.is_finite()) return;
@@ -23557,7 +23595,9 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
         adjSubjectGrad(G, adjS[(size_t)i], popS.empty() ? nullptr : &popS[(size_t)i], Es[(size_t)i],
                        needE0 ? &E0s[(size_t)i] : nullptr, isFoce, ebesUse.row(i).t(), Oi, dOiEst, tr28,
                        sigColV, gi);
-        adjSubjectEtaP(G, adjS[(size_t)i], Es[(size_t)i], isFoce, ebesUse.row(i).t(), Oi, dOiEst, sigColV, etaPi);
+        adjSubjectEtaP(G, adjS[(size_t)i], popS.empty() ? nullptr : &popS[(size_t)i], Es[(size_t)i],
+                       needE0 ? E0s[(size_t)i] : Es[(size_t)i], isFoce, isFoce && G.foceType == 1,
+                       ebesUse.row(i).t(), Oi, dOiEst, sigColV, etaPi);
       } else if (isAgq) {
         // Node arrays are NODE-MAJOR for this subject: node k occupies rows
         // k*no .. k*no+no-1.  y does not vary by node, so the kernel reuses yv.
