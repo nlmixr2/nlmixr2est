@@ -1798,8 +1798,8 @@ foceiControl <- function(
   if (adjointGrad && missing(fast)) {
     fast <- TRUE
   }
-  # (remembered, with the outer optimizer's default, so a decline of the route can put both back: the declined fit is the
-  # fit of `adjointGrad = FALSE, fast = TRUE`)
+  # (remembered, with the outer optimizer's default, so a decline of the route can put both back: the
+  # declined fit is the fit of `adjointGrad = FALSE, fast = TRUE`)
   .adjointEtaDefault <- (adjointGrad && missing(etaPolish)) || isTRUE(list(...)$adjointEtaDefault)
   if (adjointGrad && missing(etaPolish)) {
     etaPolish <- "none"
