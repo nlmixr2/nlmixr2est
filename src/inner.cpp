@@ -31592,7 +31592,8 @@ struct FoceiHessianCall {
 static void foceiHessianPrepare(void *ptr) {
   auto &d = *static_cast<FoceiHessianCall*>(ptr);
   try {
-    const bool sameX = (int)_ofvLastX.size() == (int)d.x.n_elem &&
+    // only the sweep route reuses: the route without it keeps its own re-evaluation (its path must not change)
+    const bool sameX = foceiHessianSweepOn(_gradPooled) && (int)_ofvLastX.size() == (int)d.x.n_elem &&
       std::equal(_ofvLastX.begin(), _ofvLastX.end(), d.x.begin());   // the objective was just evaluated here
     if (sameX) foceiOfvBook(d.x.memptr(), _ofvLastRet);   // the bookkeeping of the evaluation it replaces
     else if (!std::isfinite(foceiOfv0(d.x.memptr()))) return;
