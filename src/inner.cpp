@@ -316,7 +316,7 @@ extern "C" {
     {"adjLayoutSwap", 123, "rxode2AdjLayoutSwap", (DL_FUNC *) &nmAdjLayoutSwap},
     {"adjSeedKSet", 128, "rxode2AdjSeedKSet", (DL_FUNC *) &nmAdjSeedKSet},
     {"adjPairSet", 129, "rxode2AdjPairSet", (DL_FUNC *) &nmAdjPairSet},
-    {"adjJacSet", 134, "rxode2AdjJacSet", (DL_FUNC *) &nmAdjJacSet},
+    {"adjJacSet", 137, "rxode2AdjJacSet", (DL_FUNC *) &nmAdjJacSet},
     {"adjJac2Set", 135, "rxode2AdjJac2Set", (DL_FUNC *) &nmAdjJac2Set},
     {"adjCheckSet", 138, "rxode2AdjCheckSet", (DL_FUNC *) &nmAdjCheckSet},
     {"adjCheckStat", 139, "rxode2AdjCheckStat", (DL_FUNC *) &nmAdjCheckStat},
@@ -31510,10 +31510,14 @@ static void hsCorrection(arma::mat &T, const arma::vec &sc, const arma::mat &Q, 
                          const arma::cube *AR) {
   const int ndir = (int)src.size();
   T.set_size(ndir, ndir);
+  const double *g0 = gam != nullptr ? gam->memptr() : nullptr, *d0 = del != nullptr ? del->memptr() : nullptr;
   for (int s = 0; s < ndir; ++s) for (int t = 0; t < ndir; ++t) {
     double v = sc[s] * sc[t] * Q(src[(size_t)s], src[(size_t)t]);
+    // A(o, s, t): row o of column s of slice t (contiguous in o)
+    const double *As = gam != nullptr ? A->slice_memptr(t) + (size_t)s * A->n_rows : nullptr;
+    const double *ARs = del != nullptr ? AR->slice_memptr(t) + (size_t)s * AR->n_rows : nullptr;
     for (int o = 0; o < nobs; ++o)
-      v -= (gam != nullptr ? (*gam)[o] * (*A)(o, s, t) : 0.0) + (del != nullptr ? (*del)[o] * (*AR)(o, s, t) : 0.0);
+      v -= (g0 != nullptr ? g0[o] * As[o] : 0.0) + (d0 != nullptr ? d0[o] * ARs[o] : 0.0);
     T(s, t) = v;
   }
 }
@@ -31626,7 +31630,7 @@ static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::v
     } reg{op, {1, g.hsNeq, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, g.hsNeq, 202, -1}};
     nmAdjSeedKSet(hsCb, &X, 1);
     nmAdjJacSet(g.hsFn, g.hsN, (int)g.hsRow.size(), g.hsRow.data(), g.hsCol.data());
-    nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], 0);
+    nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], g.hsDim[3]);
     nmAdjPairSet(g.hsTan.data(), par.data(), NULL, nDir, nz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
     nmAdjLayoutSwap(op, reg.lay);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, theta, eta, g, 1, op, ns, ne, Es, id, &pre);

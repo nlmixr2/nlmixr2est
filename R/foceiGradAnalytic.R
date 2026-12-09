@@ -85,7 +85,7 @@
       # adjointGrad whose model declined at build time: the forward model runs, said once
       if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(am$adj) && is.environment(e)) {
         .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy)
-        rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
+        .foceiAdjointUndo(ui)
       }
       .cols <- tryCatch(.vaeOuterCols(am), error = function(.) NULL)
       if (is.null(.cols)) {

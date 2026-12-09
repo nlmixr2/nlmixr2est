@@ -41,6 +41,10 @@
   for (.n in intersect(names(.v), .k)) {
     .r[[.n]] <- .r[[.n]] || any(vapply(which(names(.v) == .n), function(.i) isTRUE(unname(.v[.i])), logical(1)))
   }
+  # etaRateDur is reported by the engine, but an eta in a modeled infusion rate / duration is still wrong through this
+  # route (adjoint against forward and finite differences 1.5e-2 to 3.4e-2 on an rxode2 that reports it fixed): the row
+  # stays on until the route itself is verified, whatever the engine says
+  .r[["etaRateDur"]] <- isTRUE(unname(getOption("nlmixr2est.adjointDoseCaps")["etaRateDur"]))
   .r
 }
 
@@ -139,6 +143,20 @@
   if (is.character(.m)) .m else names(.t)[match(.m, .t)]
 }
 
+#' Does the model call a function, by its text?
+#' @param ui model UI
+#' @param fn function name
+#' @return logical(1)
+#' @noRd
+.foceiModelCalls <- function(ui, fn) {
+  .re <- paste0("(^|[^A-Za-z0-9_.])", fn, "\\s*\\(")
+  .txt <- tryCatch(
+    vapply(ui$lstExpr, function(.e) paste(deparse(.e), collapse = " "), character(1)),
+    error = function(e) character(0)
+  )
+  any(grepl(.re, .txt))
+}
+
 #' The decline table: every reason `adjointGrad = TRUE` keeps the forward gradient
 #'
 #' One list of named checks, each `function(x)` returning the reason or `NULL`.  `control` is evaluated
@@ -187,7 +205,10 @@
       if (isTRUE(x$facts$evBad)) {
         "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
       }
-    }
+    },
+    # read from the model text, before the symbolic step that cannot expand either one
+    delay = function(x) if (.foceiModelCalls(x$ui, "delay")) "delay() is not covered",
+    mtime = function(x) if (.foceiModelCalls(x$ui, "mtime")) "mtime() (a model-defined event time) is not covered"
   ),
   text = list(
     delay = function(x) if (length(x$pastLines)) "delay() is not covered",
@@ -591,6 +612,37 @@
   invisible(.m)
 }
 
+#' A declined adjoint fit is the fit of the same call without `adjointGrad`
+#'
+#' `adjointGrad = TRUE` defaults `fast`, `etaPolish` and, through them, the outer optimizer and more; a decline of the
+#' route must give back every default the flag changed, so that the fit is identical (objective, estimates, evaluation
+#' counts) to the same call without the flag: the flag leaves no trace.  The control of that call is rebuilt from the
+#' arguments as they were passed (`control$adjointPassed`).
+#' @param ui decompressed model UI holding the control
+#' @return invisibly NULL
+#' @noRd
+.foceiAdjointUndo <- function(ui) {
+  .ctl <- tryCatch(get("control", envir = ui), error = function(e) NULL)
+  rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
+  .pass <- .ctl$adjointPassed
+  if (is.null(.ctl) || is.null(.pass)) {
+    return(invisible(NULL))
+  }
+  # the control of the same call without the flag: every default the flag changed (fast, etaPolish, the outer optimizer, ...)
+  # is what that call would have had.  Only the fields where the two builds differ are given back, so what the fit changed
+  # in its control since (the data facts, the model's own settings) stays.
+  .quiet <- function(x) suppressWarnings(suppressMessages(x))
+  .with <- .quiet(do.call(foceiControl, c(.pass, list(adjointGrad = TRUE))))
+  .plain <- .quiet(do.call(foceiControl, .pass))
+  for (.n in union(names(.with), names(.plain))) {
+    if (!identical(.with[[.n]], .plain[[.n]]) && !.n %in% c("adjointGrad", "adjointPassed")) {
+      rxode2::rxAssignControlValue(ui, .n, .plain[[.n]])
+    }
+  }
+  rxode2::rxAssignControlValue(ui, "adjointPassed", NULL)
+  invisible(NULL)
+}
+
 #' Set up an `adjointGrad = TRUE` fit: the data facts, and the forward gradient when the decline table
 #' rules the route out before anything is built
 #' @param ui model UI holding the fit's control
@@ -605,7 +657,7 @@
   .dir <- tryCatch(if (.foceiLapAdjScope(ui)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui), error = function(e) NULL)
   if (is.null(.foceiAdjointSplit(ui, .dir))) {
     .foceiAdjointSay(.foceiAdjointWhy$split)
-    rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
+    .foceiAdjointUndo(ui)
   }
   invisible(NULL)
 }

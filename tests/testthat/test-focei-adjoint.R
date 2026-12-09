@@ -240,4 +240,40 @@ nmTest({
     rxode2::rxAssignControlValue(.u2, "adjointDataFacts", list(ss = FALSE))
     expect_false(identical(.dig(.u1), .dig(.u2)))
   })
+
+  test_that("a declined fit is the fit of the same call without adjointGrad: fast, etaPolish and the outer optimizer are given back", {
+    .skipAdj()
+    .c <- function(adj, withFast) {
+      .a <- list(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        adjointGrad = adj,
+        sigdig = 3,
+        maxOuterIterations = 30L,
+        rxControl = rxode2::rxControl(method = "dop853", atol = 1e-8, rtol = 1e-8)
+      )
+      if (withFast) .a$fast <- TRUE
+      do.call(foceiControl, .a)
+    }
+    for (.fast in c(TRUE, FALSE)) {
+      # (without `fast` the flag defaults it: a decline gives it back too)
+      .c1 <- .c(TRUE, .fast)
+      expect_identical(.c1$etaPolish, "none")
+      expect_identical(.c1$outerOptTxt, "nlminb")
+      expect_true(.c1$fast)
+      .r0 <- .fitMsg(.adjMod, .c(FALSE, .fast))
+      .r1 <- .fitMsg(.adjMod, .c(TRUE, .fast))
+      expect_equal(sum(grepl("adjointGrad: the 'dop853' solver is not covered", .r1$msg)), 1L)
+      expect_equal(.r1$fit$env$nAdjSeeded, 0L)
+      # the same fit as the call without the flag: objective, estimates, evaluation counts
+      expect_identical(.r1$fit$objf, .r0$fit$objf)
+      expect_identical(.r1$fit$theta, .r0$fit$theta)
+      expect_identical(.r1$fit$env$nAnalyticGrad, .r0$fit$env$nAnalyticGrad)
+      expect_identical(.r1$fit$env$nAnalyticGradDirect, .r0$fit$env$nAnalyticGradDirect)
+      expect_identical(.r1$fit$control$fast, .r0$fit$control$fast)
+      expect_identical(.r1$fit$control$etaPolish, .r0$fit$control$etaPolish)
+      expect_identical(.r1$fit$control$outerOptTxt, .r0$fit$control$outerOptTxt)
+    }
+  })
 })
