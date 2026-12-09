@@ -21975,6 +21975,14 @@ static bool lapReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   S.cmtHold.reset(new OdeSwapCmtScope(odeSlotOuter, X.op, ind));
   return true;
 }
+// A subject whose likelihood the objective could not use (not finite: an inner Hessian that is not positive
+// definite, a failed solve) enters the objective as the constant -badSolveObjfAdj (foceiLik0): it does not move
+// with any parameter, so its gradient is zero.  (Theophylline with a non-zero observation at a zero prediction
+// under a proportional error is the case: the subject's density is -5e30 there.)
+static inline bool lapPenalized(int id) {
+  const double l = inds_focei[id].lik[0];
+  return ISNA(l) || std::isinf(l) || std::isnan(l);
+}
 // Is the adjoint model's log-density of every observation the one the objective evaluation kept (llikObs)?
 static bool lapLlikIsObjective(int cSub, int nobs, const VaeOuterE &E, const std::vector<char> &isCens) {
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, cSub);
@@ -22007,6 +22015,7 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
   const bool dbg = getenv("NLMIXR2EST_GRAD_DECLINE") != NULL;
   if (pass == 0) {
     ok = 0;
+    if (plain && lapPenalized(cSub)) return -1;   // no gradient to form: lapAdjGrad gives it zero
     if (np != G.adjNp || nBase != G.adjNbase || (plain && (int)S.Hi.n_rows != neta) ||
         !lapReadBack(cSub, nobs, X, S)) {
       if (dbg) REprintf("[lapAdj] subject %d: no positive definite inner Hessian, or its read-back failed\n", cSub);
@@ -22274,7 +22283,7 @@ static int lapMissingH(const FoceiGradPooledSetup &G, const std::vector<double> 
   if (!again) miss.assign((size_t)nsub, 0);
   int n = 0;
   for (int i = 0; i < nsub; ++i) {
-    if (!again) miss[(size_t)i] = force || !_lapH.has(i, ebes.row(i), thVals);
+    if (!again) miss[(size_t)i] = (force || !_lapH.has(i, ebes.row(i), thVals)) && !lapPenalized(i);
     n += miss[(size_t)i];
   }
   if (n == 0) return 0;
@@ -22391,8 +22400,9 @@ static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> 
   }
   // a subject the engine refused (after the check and its tolerance ladder) or whose solve failed takes the
   // per-subject finite difference of the objective, as on the FOCEI route (folded in by analyticOuterGradDirect)
+  // (not a subject the objective penalized: a constant, zero gradient)
   op_focei.outerFdIds.clear();
-  for (int i = 0; i < nsub; ++i) if (!Es[(size_t)i].ok) op_focei.outerFdIds.push_back(i);
+  for (int i = 0; i < nsub; ++i) if (!Es[(size_t)i].ok && !lapPenalized(i)) op_focei.outerFdIds.push_back(i);
   op_focei.nAdjSeeded++;
   arma::mat gInd((unsigned int)(nth + nom), (unsigned int)nsub, arma::fill::zeros);
   arma::cube etaPCov;
