@@ -21501,6 +21501,35 @@ static bool lapReadBack(int cSub, int nobs, const LapCtx &X, LapSub &S) {
   S.cmtHold.reset(new OdeSwapCmtScope(odeSlotOuter, X.op, ind));
   return true;
 }
+// an AGQ node: minus its log-density sum, its score of Phi, the seed 1 on L
+static int lapSeedNode(int cSub, int nobs, const LapCtx &X, const VaeOuterE &E, double *outSeed, LapSub &S) {
+  const int neta = X.G->neta, nOut = X.G->adjNout;
+  S.rho = -arma::accu(E.f);
+  S.gam = (*X.Oi) * arma::vec(X.ebes->row(cSub).t());
+  for (int l = 0; l < neta; ++l) S.gam[l] -= arma::accu(E.a.col(l));
+  std::fill(outSeed, outSeed + (size_t)nobs * nOut, 0.0);
+  for (int o = 0; o < nobs; ++o) outSeed[(size_t)o * nOut] = 1.0;
+  return 1;
+}
+// the AGQ contraction: the seeds -A on the A outputs
+static void lapSeedW(const arma::mat &Wm, int nobs, int neta, int nOut, double *outSeed) {
+  std::fill(outSeed, outSeed + (size_t)nobs * nOut, 0.0);
+  for (int o = 0; o < nobs; ++o)
+    for (int l = 0; l < neta; ++l)
+      for (int k = 0; k <= l; ++k) outSeed[(size_t)o * nOut + 1 + neta + l * (l + 1) / 2 + k] = (k == l ? 1.0 : 2.0) * Wm(k, l);
+}
+// the Laplace seed sets: the neta score sets, then (unless hessOnly) L and the Hi-weighted A outputs
+static void lapSeedSets(const arma::mat &Hi, bool hessOnly, int nobs, int neta, int nOut, int nSet, double *outSeed) {
+  std::fill(outSeed, outSeed + (size_t)nSet * nobs * nOut, 0.0);
+  for (int o = 0; o < nobs; ++o) {
+    for (int l = 0; l < neta; ++l) outSeed[((size_t)l * nobs + o) * nOut + 1 + l] = 1.0;
+    if (hessOnly) continue;
+    outSeed[((size_t)neta * nobs + o) * nOut] = 1.0;
+    for (int l = 0; l < neta; ++l)
+      for (int k = 0; k <= l; ++k)
+        outSeed[((size_t)(neta + 1) * nobs + o) * nOut + 1 + neta + l * (l + 1) / 2 + k] = (k == l ? 0.5 : 1.0) * Hi(k, l);
+  }
+}
 // Pass 0 of the Laplace adjoint callback: read the subject back and seed the neta + 2 output sets
 static int lapSeed0(int cSub, int nobs, int nBase, int np, double *outSeed, const LapCtx &X, LapSub &S, bool dbg) {
   const FoceiGradPooledSetup &G = *X.G;
@@ -21521,20 +21550,9 @@ static int lapSeed0(int cSub, int nobs, int nBase, int np, double *outSeed, cons
     if (dbg) REprintf("[lapAdj] subject %d: the log-density or its derivatives beyond 1e10 (a zero prediction)\n", cSub);
     return -1;
   }
-  if (X.kind == lapAgqNode) {   // an AGQ node: minus its log-density sum, its score of Phi, the seed 1 on L
-    S.rho = -arma::accu(E.f);
-    S.gam = (*X.Oi) * arma::vec(X.ebes->row(cSub).t());
-    for (int l = 0; l < neta; ++l) S.gam[l] -= arma::accu(E.a.col(l));
-    std::fill(outSeed, outSeed + (size_t)nobs * nOut, 0.0);
-    for (int o = 0; o < nobs; ++o) outSeed[(size_t)o * nOut] = 1.0;
-    return 1;
-  }
-  if (X.kind == lapAgqW) {      // the AGQ contraction: the seeds -A on the A outputs
-    const arma::mat &Wm = (*X.Wm)[(size_t)cSub];
-    std::fill(outSeed, outSeed + (size_t)nobs * nOut, 0.0);
-    for (int o = 0; o < nobs; ++o)
-      for (int l = 0; l < neta; ++l)
-        for (int k = 0; k <= l; ++k) outSeed[(size_t)o * nOut + 1 + neta + l * (l + 1) / 2 + k] = (k == l ? 1.0 : 2.0) * Wm(k, l);
+  if (X.kind == lapAgqNode) return lapSeedNode(cSub, nobs, X, E, outSeed, S);
+  if (X.kind == lapAgqW) {
+    lapSeedW((*X.Wm)[(size_t)cSub], nobs, neta, nOut, outSeed);
     return 1;
   }
   arma::mat A(neta, neta);
@@ -21547,15 +21565,7 @@ static int lapSeed0(int cSub, int nobs, int nBase, int np, double *outSeed, cons
     if (dbg) REprintf("[lapAdj] subject %d: the inner Hessian is not positive definite\n", cSub);
     return -1;
   }
-  std::fill(outSeed, outSeed + (size_t)nSet * nobs * nOut, 0.0);
-  for (int o = 0; o < nobs; ++o) {
-    for (int l = 0; l < neta; ++l) outSeed[((size_t)l * nobs + o) * nOut + 1 + l] = 1.0;
-    if (X.kind == lapAgqH) continue;
-    outSeed[((size_t)neta * nobs + o) * nOut] = 1.0;
-    for (int l = 0; l < neta; ++l)
-      for (int k = 0; k <= l; ++k)
-        outSeed[((size_t)(neta + 1) * nobs + o) * nOut + 1 + neta + l * (l + 1) / 2 + k] = (k == l ? 0.5 : 1.0) * S.Hi(k, l);
-  }
+  lapSeedSets(S.Hi, X.kind == lapAgqH, nobs, neta, nOut, nSet, outSeed);
   return nSet;
 }
 static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase, int np,
@@ -22496,43 +22506,50 @@ static void adjSeeds(const arma::mat &sd, int nOut, double *os) {
   for (arma::uword o = 0; o < sd.n_rows; ++o)
     for (int k = 0; k < nOut; ++k) os[(size_t)o * nOut + k] = sd(o, k);
 }
+// AGQ node: seeds (rho_f, rho_R) on (f, R)
+static int adjCbSeedNode(const FoceiGradPooledSetup &G, const VaeOuterE &E, int nobs, double *outSeed, AdjSub &S) {
+  if (E.R.min() <= foceiRFloor) return -1;
+  foceiAdjRho(E.f, S.y, E.R, S.K.rf, S.K.rR, S.rho);
+  arma::mat sd(nobs, G.adjNout, arma::fill::zeros);
+  sd.col(0) = S.K.rf; sd.col(1) = S.K.rR;
+  S.sigExpl.zeros(G.nsg);
+  for (int k = 0; k < G.nsg; ++k) S.sigExpl[k] = arma::dot(S.K.rR, E.Rsig.col(G.sigCol[(size_t)k] - 1));
+  adjSeeds(sd, G.adjNout, outSeed);
+  return 1;
+}
+// AGQ: A : Ht's seeds at the mode
+static int adjCbSeedA(const FoceiGradPooledSetup &G, const VaeOuterE &E, const arma::mat &Amat, double *outSeed,
+                      AdjSub &S) {
+  arma::mat sd;
+  if (E.R.min() <= foceiRFloor ||
+      !foceiAdjSeedsA(S.K, E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, E.R, S.floored, Amat, sd)) return -1;
+  S.K.seedLd = sd;
+  adjSeeds(sd, G.adjNout, outSeed);
+  return 1;
+}
+// the seeds R0bar on the eta = 0 solve's R
+static int adjCbSeedPop(const FoceiGradPooledSetup &G, const arma::vec &r0, int nobs, double *outSeed,
+                        AdjSub &S, int &ok) {
+  if (G.adjNp == G.neta) { ok = 1; return 0; }
+  if ((int)r0.n_elem != nobs) return -1;
+  arma::mat sd(nobs, G.adjNout, arma::fill::zeros);
+  sd.col(1) = r0;
+  for (arma::uword o : S.floored) sd(o, 1) = 0.0;
+  adjSeeds(sd, G.adjNout, outSeed);
+  return 1;
+}
 // pass 0 of adjCb0: read the forward solve back and hand the engine its seed sets
 static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, const AdjCtx &X, AdjSub &S,
                      int &ok) {
   const FoceiGradPooledSetup &G = *X.G;
   const AdjMode &M = X.mode;
-  const int neta = G.neta, nAdj = G.adjNp - neta, nOut = G.adjNout;
+  const int neta = G.neta, nOut = G.adjNout;
   ok = 0;
   if (np != G.adjNp || nBase != G.adjNbase || !adjReadBack(cSub, nobs, X, S)) return -1;
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
-  if (M.kind == adjAgqNode) {   // AGQ node: seeds (rho_f, rho_R) on (f, R)
-    if (E.R.min() <= foceiRFloor) return -1;
-    foceiAdjRho(E.f, S.y, E.R, S.K.rf, S.K.rR, S.rho);
-    arma::mat sd(nobs, nOut, arma::fill::zeros);
-    sd.col(0) = S.K.rf; sd.col(1) = S.K.rR;
-    S.sigExpl.zeros(G.nsg);
-    for (int k = 0; k < G.nsg; ++k) S.sigExpl[k] = arma::dot(S.K.rR, E.Rsig.col(G.sigCol[(size_t)k] - 1));
-    adjSeeds(sd, nOut, outSeed);
-    return 1;
-  }
-  if (M.kind == adjAgqA) {      // AGQ: A : Ht's seeds at the mode
-    arma::mat sd;
-    if (E.R.min() <= foceiRFloor ||
-        !foceiAdjSeedsA(S.K, E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, E.R, S.floored, (*M.Amat)[(size_t)cSub], sd)) return -1;
-    S.K.seedLd = sd;
-    adjSeeds(sd, nOut, outSeed);
-    return 1;
-  }
-  if (M.kind == adjPop) {   // the seeds R0bar on the eta = 0 solve's R
-    if (nAdj == 0) { ok = 1; return 0; }
-    arma::mat sd(nobs, nOut, arma::fill::zeros);
-    const arma::vec &r0 = (*M.S0)[(size_t)cSub].K.R0bar;
-    if ((int)r0.n_elem != nobs) return -1;
-    sd.col(1) = r0;
-    for (arma::uword o : S.floored) sd(o, 1) = 0.0;
-    adjSeeds(sd, nOut, outSeed);
-    return 1;
-  }
+  if (M.kind == adjAgqNode) return adjCbSeedNode(G, E, nobs, outSeed, S);
+  if (M.kind == adjAgqA) return adjCbSeedA(G, E, (*M.Amat)[(size_t)cSub], outSeed, S);
+  if (M.kind == adjPop) return adjCbSeedPop(G, (*M.S0)[(size_t)cSub].K.R0bar, nobs, outSeed, S, ok);
   // FOCE's R0: the eta = 0 solve's R, or this solve's own
   const arma::vec &R0 = M.E0 != nullptr ? (*M.E0)[(size_t)cSub].R : E.R;
   if ((int)R0.n_elem != nobs ||
@@ -22541,6 +22558,19 @@ static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, con
   for (int l = 0; l < nSet; ++l)   // the q Hessian-row sets, then A' (AGQ: the q Hessian-row sets only)
     adjSeeds(l < neta ? arma::mat(S.K.seedS.slice(l)) : S.K.seedA, nOut, outSeed + (size_t)l * nobs * nOut);
   return nSet;
+}
+// pass 1 of a single-set mode (population, AGQ node, AGQ A): take the set's quadratures
+static void adjCbQuadOne(AdjKind kind, const arma::mat &Q, int nAdj, int neta, AdjSub &S, int &ok) {
+  if (kind == adjAgqA) {
+    S.qA = Q.row(0);
+    ok = S.qA.is_finite() ? 1 : 0;
+    return;
+  }
+  S.out.assign((size_t)nAdj, 0.0);
+  for (int r = 0; r < nAdj; ++r) S.out[(size_t)r] = Q(0, r);
+  if (kind == adjPop) { ok = 1; return; }
+  S.uEta = arma::vec(Q.row(0).cols(nAdj, nAdj + neta - 1).t());
+  ok = S.out.size() == (size_t)nAdj && S.uEta.is_finite() ? 1 : 0;
 }
 static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase, int np,
                   double *outSeed, const AdjCtx &X) {
@@ -22556,22 +22586,8 @@ static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
   arma::mat Q(nSet, np);   // the sets' quadratures
   for (int k = 0; k < nSet; ++k)
     for (int p = 0; p < np; ++p) Q(k, p) = grad[(size_t)k * np + p];
-  if (M.kind == adjPop) {
-    S.out.assign((size_t)nAdj, 0.0);
-    for (int r = 0; r < nAdj; ++r) S.out[(size_t)r] = Q(0, r);
-    ok = 1;
-    return 0;
-  }
-  if (M.kind == adjAgqNode) {
-    S.out.assign((size_t)nAdj, 0.0);
-    for (int r = 0; r < nAdj; ++r) S.out[(size_t)r] = Q(0, r);
-    S.uEta = arma::vec(Q.row(0).cols(nAdj, nAdj + neta - 1).t());
-    ok = S.out.size() == (size_t)nAdj && S.uEta.is_finite() ? 1 : 0;
-    return 0;
-  }
-  if (M.kind == adjAgqA) {
-    S.qA = Q.row(0);
-    ok = S.qA.is_finite() ? 1 : 0;
+  if (M.kind == adjPop || M.kind == adjAgqNode || M.kind == adjAgqA) {
+    adjCbQuadOne(M.kind, Q, nAdj, neta, S, ok);
     return 0;
   }
   arma::mat H = *X.Oi + Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
