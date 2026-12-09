@@ -260,72 +260,88 @@ nmTest({
     expect_match(.m, "the 'lsoda' solver is not covered", fixed = TRUE)
   })
 
-  test_that("an observation at a zero prediction under a proportional error is declined, one message", {
-    .skipAdj()
-    .prop <- function() {
-      ini({
-        tka <- 0.45
-        tcl <- 1
-        tv <- 3.45
-        eta.cl ~ 0.3
-        eta.v ~ 0.1
-        prop.sd <- 0.2
-      })
-      model({
-        ka <- exp(tka)
-        cl <- exp(tcl + eta.cl)
-        v <- exp(tv + eta.v)
-        d/dt(depot) <- -ka * depot
-        d/dt(center) <- ka * depot - cl / v * center
-        cp <- center / v
-        cp ~ prop(prop.sd)
-      })
-    }
-    .d <- nlmixr2data::theo_sd # an observation at time 0, after the dose: the prediction is 0
-    .r <- .fitMsg(.prop, .d, .ctl(TRUE))
-    .m <- grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE)
-    expect_length(.m, 1L)
-    expect_match(.m, "second-order sensitivities of the adjoint solve are inconsistent", fixed = TRUE)
-    expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
-    # without that observation the adjoint gradient is the forward one
-    .d2 <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
-    .g <- .grads(.prop, .d2)
-    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
-    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
-  })
+  # An observation at a zero prediction under a proportional error (a pre-dose sample): the objective scores it
+  # with rxode2's protected arithmetic, a value that does not move with the parameters, so it is a constant of
+  # the objective and the gradient is the gradient without it.  Written as a Gaussian error and as ll().
+  .prop <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      prop.sd <- 0.2
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ prop(prop.sd)
+    })
+  }
+  .llProp <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      prop.sd <- 0.2
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      llsd <- prop.sd * cp
+      ll(err) ~ -0.5 * log(2 * pi) - log(llsd) - 0.5 * ((DV - cp) / llsd)^2
+    })
+  }
+  for (.nm in c("Gaussian", "ll()")) {
+    test_that(paste0("an observation at a zero prediction under a proportional sd is a constant (", .nm, ")"), {
+      .skipAdj()
+      .mod <- if (.nm == "Gaussian") .prop else .llProp
+      .d <- nlmixr2data::theo_sd
+      .d$DV[.d$EVID == 0 & .d$TIME == 0] <- 0 # observations at time 0, after the dose: the prediction is 0
+      .d2 <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
+      .r <- .fitMsg(.mod, .d, .ctl(TRUE))
+      expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 0L)
+      .f2 <- .fit(.mod, .d2, TRUE)
+      .th <- .f2$theta * 1.02
+      .om <- .f2$omega * 1.1
+      .g <- nlmixr2ObjGrad(.r$fit, theta = .th, omega = .om)
+      .g2 <- nlmixr2ObjGrad(.f2, theta = .th, omega = .om)
+      expect_gt(attr(.g, "nAnalyticGradDirect"), 0L)
+      expect_equal(.g$gradient, .g2$gradient, tolerance = 1e-6)
+      # and without those rows the adjoint gradient is the forward one
+      .gf <- nlmixr2ObjGrad(.fit(.mod, .d2, FALSE), theta = .th, omega = .om)
+      expect_equal(.g2$gradient, .gf$gradient[names(.g2$gradient)], tolerance = 1e-6)
+    })
+  }
 
-  test_that("the same data under an ll()-written proportional sd is declined too (no magnitude involved)", {
+  test_that("a subject the engine refuses takes its finite difference; the reversal check and its ladder run", {
     .skipAdj()
-    .llProp <- function() {
-      ini({
-        tka <- 0.45
-        tcl <- 1
-        tv <- 3.45
-        eta.cl ~ 0.3
-        eta.v ~ 0.1
-        prop.sd <- 0.2
-      })
-      model({
-        ka <- exp(tka)
-        cl <- exp(tcl + eta.cl)
-        v <- exp(tv + eta.v)
-        d/dt(depot) <- -ka * depot
-        d/dt(center) <- ka * depot - cl / v * center
-        cp <- center / v
-        llsd <- prop.sd * cp
-        ll(err) ~ -0.5 * log(2 * pi) - log(llsd) - 0.5 * ((DV - cp) / llsd)^2
-      })
-    }
-    .d <- nlmixr2data::theo_sd # observations at time 0: log(0) and a division by zero in the log-density
-    .r <- .fitMsg(.llProp, .d, .ctl(TRUE))
-    .m <- grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE)
-    expect_length(.m, 1L)
-    expect_match(.m, "zero prediction", fixed = TRUE)
-    expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
-    .d2 <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
-    .g <- .grads(.llProp, .d2)
-    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
-    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+    .d <- nlmixr2data::theo_sd
+    .f <- .fit(.gaussMod, .d, TRUE)
+    .th <- .f$theta * 1.02
+    .om <- .f$omega * 1.1
+    .g0 <- nlmixr2ObjGrad(.f, theta = .th, omega = .om)
+    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "0")
+    .g1 <- tryCatch(nlmixr2ObjGrad(.f, theta = .th, omega = .om), finally = Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID"))
+    expect_gt(attr(.g1, "nAnalyticGradDirect"), 0L)
+    expect_equal(.g1$gradient, .g0$gradient, tolerance = 1e-3)
+    expect_false(identical(.g1$gradient, .g0$gradient))
+    # a subject that fails the check once is solved again at a tighter tolerance
+    Sys.setenv(NLMIXR2EST_ADJ_CHECK_FORCE = "0:1")
+    .f2 <- tryCatch(.fit(.gaussMod, .d, TRUE, iter = 2L), finally = Sys.unsetenv("NLMIXR2EST_ADJ_CHECK_FORCE"))
+    expect_gt(.f2$env$nAdjSeeded, 0L)
+    expect_gt(.f2$env$nAdjCheck[["retight"]], 0L)
+    expect_equal(as.integer(.f2$env$nAdjCheck[["failed"]]), 0L)
   })
 
   test_that("the decline table names its reasons", {
