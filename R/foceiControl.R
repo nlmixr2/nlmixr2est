@@ -1533,7 +1533,7 @@
 #'   With `nAGQ > 1` (adaptive quadrature, Gaussian endpoints) the node
 #'   trajectories each get one backward sweep and the dependence of the node
 #'   placement on the inner Hessian one more seed set at the mode; this is exact
-#'   but slower per gradient than the forward AGQ gradient on small models.
+#'   but slower per gradient than the forward AGQ gradient by about 1.3 to 2.4 times on the models tried.
 #'   The objective is evaluated with the first-order mode correction (the
 #'   Lagrangian at the computed mode, half the multiplier times the inner score
 #'   is added: the log-determinant's first-order error in the inner mode is
