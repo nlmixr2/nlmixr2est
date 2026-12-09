@@ -87,7 +87,7 @@
   finite differences of the third-order sensitivities over extra solves of the full second-order model.
   Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
   once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
-  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction or with a clamped grid, another solver, compartment-off or EVID 7 records, a dosing modifier that
+  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction or with a clamped grid, AGQ with a modeled lag time, rate or duration, AGQ with a modeled bioavailability together with infusion doses, another solver, compartment-off or EVID 7 records, a dosing modifier that
   reads an eta or a structural theta together with steady-state doses, multiply records or equations that read
   time, an rxode2 without the pair quadratures) says why once and keeps the full grid and the existing Hessian.
   With an rxode2 whose pair rows cross event records (nlmixr2/rxode2#2180) the sweep also serves data with
