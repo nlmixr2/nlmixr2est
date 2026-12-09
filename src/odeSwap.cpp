@@ -240,6 +240,7 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   return true;
 }
 
+static std::string odeSwapCanonPar(const std::string &s);
 // The inner-family models (inner, pred, innerHess2) are solved through the POOL's parameter vector, which is laid out
 // for the pool model.  When another model (the adjoint outer model, say) is the widest and so sizes the pool, those
 // models read their parameters by position from a vector laid out in ITS order: finite, wrong values (a t endpoint's
@@ -253,7 +254,14 @@ static void odeSwapCheckInnerFamilyLayouts() {
   for (size_t k = 0; k < sizeof(fam) / sizeof(fam[0]); ++k) {
     const int s = fam[k];
     if (s == p.poolSlot || !_odeReg[s].loaded) continue;
-    if (odeSwapParLayoutMatch(_odeReg[s].parNames, _odeReg[p.poolSlot].parNames)) continue;
+    // a parameter the pool model does not have at all is one nothing reads (a constant the pool model folded away); one it
+    // has at ANOTHER position is read from the wrong place
+    const std::vector<std::string> &mine = _odeReg[s].parNames, &pool = _odeReg[p.poolSlot].parNames;
+    bool moved = false;
+    for (size_t i = 0; i < mine.size() && !moved; ++i)
+      for (size_t j = 0; j < pool.size(); ++j)
+        if (odeSwapCanonPar(mine[i]) == odeSwapCanonPar(pool[j])) { moved = (i != j); break; }
+    if (!moved) continue;
     std::string a, b;
     for (size_t i = 0; i < _odeReg[s].parNames.size(); ++i) a += (i ? ", " : "") + _odeReg[s].parNames[i];
     for (size_t i = 0; i < _odeReg[p.poolSlot].parNames.size(); ++i) b += (i ? ", " : "") + _odeReg[p.poolSlot].parNames[i];
