@@ -4720,6 +4720,24 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## model) gets its own sensitivity direction, so the augmented outer model changes.
   ## Version 15: the augmented models declare the inner linCmt() carry states (#1583).
   .cacheFormat <- 15L
+  ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
+  ## direction) is decided by code, not by the model text, so it keys the bundle too: a
+  ## bundle compiled for another map would serve wrong gradient columns.
+  ## Every fast digest carries a marker (none/error too), so none can match a bundle keyed
+  ## before the map was.
+  .dirMap <- if (.fast) {
+    tryCatch(
+      {
+        .d <- .foceiOuterDirSet(.ui)
+        if (is.null(.d)) {
+          "dirs:none"
+        } else {
+          paste0("dirs:", paste(.d$dirs, collapse = ","), ";dirTh:", paste(.d$dirTh, collapse = ","))
+        }
+      },
+      error = function(e) "dirs:error"
+    )
+  }
   .conditional <- rxode2::rxGetControl(.ui, "innerHessian", "focei") == "conditional" ||
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(
@@ -4753,6 +4771,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .foceiMuRefExt(.ui),
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
+    .dirMap,
     .ui$lstExpr
   ))
 }
@@ -7403,7 +7422,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       # observation from a normally-distributed one; omegaShareSubpop tells
       # calc.2LL() which etas a mixture component owns; evt is the event matrix
       # the kernel solved with, which the fit's own model cannot rebuild for an
-      # IOV fit (the occasion column is a covariate of the rewritten model only)
+      # IOV fit (the occasion column is a covariate of the rewritten model only);
+      # addProp/propT give calc.2LL() the kernel's residual SD form
       for (.v in c(
         "i1",
         "i0",
@@ -7426,7 +7446,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
         "penEtaOrd",
         "saemMstep",
         "residLogW",
-        "resW"
+        "resW",
+        "propZero",
+        "addProp",
+        "propT"
       )) {
         .saemCfg2[[.v]] <- .saemCfg[[.v]]
       }

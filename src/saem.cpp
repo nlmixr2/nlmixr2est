@@ -93,6 +93,7 @@ static int _saemCachePropT = -1;
 static double _saemCacheLambda = std::numeric_limits<double>::quiet_NaN();
 static double _saemCacheLow = std::numeric_limits<double>::quiet_NaN();
 static double _saemCacheHi = std::numeric_limits<double>::quiet_NaN();
+static int _saemCachePropZero = -1;
 struct saem_state_t {
   int _saemIncreaseTol=0;
   int _saemIncreasedTol2=0;
@@ -124,10 +125,34 @@ double _saemFixedValue[4] = {0.0, 0.0, 0.0, 0.0};
 #define rmAddPropLam 9
 #define rmAddPowLam 10
 
+// saemControl(propZero=): 0 ("focei") takes a residual variance <= 0 as 1 and floors
+// a tiny one, as FOCEi does; 1 ("legacy") is the old rule, a zero prediction taken
+// as 1 in the proportional term
+static int _saemPropZero = 0;
+// sqrt() of FOCEi's variance floor (foceiRFloor = DBL_MIN^0.125, src/inner.cpp)
+static const double saemSdFloor = std::pow(DBL_MIN, 0.0625);
+
+// FOCEi's zero convention applied to a residual SD (a no-op for the legacy rule)
+static inline double saemFoceiSd(double g) {
+  if (_saemPropZero != 0) return g;
+  if (!(g > 0.0)) return 1.0;
+  return (g < saemSdFloor) ? saemSdFloor : g;
+}
+
+// a prop()-only row whose residual variance is 0 under propZero="focei"
+static inline bool saemPropZeroRow(int powt, double ft, double f) {
+  return _saemPropZero == 0 && (powt ? ft : f) == 0.0;
+}
+
+static inline void saemFoceiSdVec(vec &g) {
+  if (_saemPropZero != 0) return;
+  for (arma::uword i = 0; i < g.n_elem; ++i) g[i] = saemFoceiSd(g[i]);
+}
+
 static inline double handleF(int powt, double &ft, double &f, bool trunc, bool adjustF) {
   double xmin = 1.0e-200, xmax=1e300;
   double fa = powt ? ft : f;
-  if (adjustF && fa == 0.0) {
+  if (adjustF && fa == 0.0 && _saemPropZero == 1) {
     fa = 1.0;
   }
   if (trunc){
@@ -173,7 +198,8 @@ static inline void ensureSaemFixedTransformCache() {
       _saemCachePropT == _saemPropT &&
       _saemCacheLambda == _saemLambda &&
       _saemCacheLow == _saemLow &&
-      _saemCacheHi == _saemHi) {
+      _saemCacheHi == _saemHi &&
+      _saemCachePropZero == _saemPropZero) {
     return;
   }
 
@@ -198,6 +224,7 @@ static inline void ensureSaemFixedTransformCache() {
   _saemCacheLambda = _saemLambda;
   _saemCacheLow = _saemLow;
   _saemCacheHi = _saemHi;
+  _saemCachePropZero = _saemPropZero;
 }
 
 // -2 log|d h/d y| of observation i: turns the transformed-scale density into the
@@ -248,6 +275,7 @@ void obj(double *ab, double *fx) {
     } else {
       g = sqrt(ab02*ab02 + ab12*ab12*fa*fa);
     }
+    g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
     cur = (ytr-ft)/g;
@@ -291,6 +319,7 @@ void objC(double *ab, double *fx) {
       double ab1 = ab12*ab12;
       g = sqrt(ab0*ab0 + ab1*ab1*pow(fa, 2*pw));
     }
+    g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
     cur = (ytr-ft)/g;
@@ -324,6 +353,7 @@ void objD(double *ab, double *fx) {
     ytr = _saemYtrCache[i];
     fa = _saemFaAdjustCache[i];
     g = ab02*ab02*pow(fa, pw);
+    g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
     cur = (ytr-ft)/g;
@@ -355,6 +385,7 @@ void objE(double *ab, double *fx) {
     ft = _powerD(_saemFptr[i],  lambda, _saemYj, _saemLow, _saemHi);
     ytr = _powerD(_saemYptr[i], lambda, _saemYj, _saemLow, _saemHi);
     g = ab02*ab02;
+    g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
     sum += saemLamTerm(i, ytr, ft, g, lambda);
@@ -387,6 +418,7 @@ void objF(double *ab, double *fx) {
     fa = handleF(_saemPropT, ft, _saemFptr[i], false, true);
     g = ab02*ab02*fa;
     if (g == 0) g = 1;
+    g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
     sum += saemLamTerm(i, ytr, ft, g, lambda);
@@ -425,6 +457,7 @@ void objG(double *ab, double *fx) {
     fa = handleF(_saemPropT, ft, _saemFptr[i], false, true);
     g = ab02*ab02*pow(fa, pw);
     if (g == 0) g = 1.0;
+    g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
     sum += saemLamTerm(i, ytr, ft, g, lambda);
@@ -469,6 +502,7 @@ void objH(double *ab, double *fx) {
       double ab1 = ab12*ab12;
       g = sqrt(ab0*ab0 + ab1*ab1*fa*fa);
     }
+    g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
     sum += saemLamTerm(i, ytr, ft, g, lambda);
@@ -519,6 +553,7 @@ void objI(double *ab, double *fx) {
       fa = pow(fa, pw);
       g = sqrt(ab0*ab0 + ab1*ab1*fa*fa);
     }
+    g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
     sum += saemLamTerm(i, ytr, ft, g, lambda);
@@ -1083,6 +1118,7 @@ public:
           double yt = hasFixedObsTransform ? ysTrans(y_offset(b) + i)
             : _powerD(ys(y_offset(b) + i), lambda(b), yj(b), low(b), hi(b));
           double g = (ares(b) + bres(b) * std::fabs(ft)) * resWAt(ix_sorting(y_offset(b) + i));
+          g = saemFoceiSd(g);
           if (g == 0.0) g = 1.0;
           else if (g < double_xmin) g = double_xmin;
           else if (g > xmax) g = xmax;
@@ -2152,7 +2188,10 @@ public:
   // component (weightCol into mixWeights).  Independent path = original sum of
   // standardized r^2.  AR path accumulates the whitened SSR (eps^2/(1-phi^2))
   // and stores the (r, r_prev, dt, w) pairs + first-obs SSR for arUpdateCor.
-  double arResk(int b, const vec &f_cur, const vec &y_cur, int weightCol) {
+  // With propZero="focei" a prop()-only row whose prediction is 0 has variance 1
+  // whatever bres is, so it is left out of the SSR and its weight added to zeroW
+  // (the M-step divides by the remaining count).
+  double arResk(int b, const vec &f_cur, const vec &y_cur, int weightCol, double &zeroW) {
     const double double_xmin = 1.0e-200, xmax = 1e300;
     double resk = 0.0;
     if (arActive(b)) {
@@ -2162,6 +2201,10 @@ public:
         double r_ji = y_cur[i] - ft;
         if (res_mod(b) == rmProp) {
           double fci = f_cur[i];
+          if (saemPropZeroRow(propT(b), ft, fci)) {
+            _arRorig(idx_orig) = NA_REAL; // breaks the AR chain like a first record
+            continue;
+          }
           double fa = handleF(propT(b), ft, fci, true, true);
           if (fa <= double_xmin) fa = 1.0;
           r_ji /= fa;
@@ -2174,9 +2217,13 @@ public:
         int i_subj = obs_subject(idx_orig);
         double w = (weightCol < 0) ? 1.0 : mixWeights(i_subj, weightCol);
         double r_ji = _arRorig(idx_orig);
+        if (ISNAN(r_ji)) {
+          zeroW += w;
+          continue;
+        }
         arma::sword p = arPrev(idx_orig);
         double contrib;
-        if (p < 0) {
+        if (p < 0 || ISNAN(_arRorig((arma::uword)p))) {
           contrib = r_ji*r_ji;
           arFirstSSR[b] += w*contrib;
         } else {
@@ -2201,6 +2248,10 @@ public:
         double r_ji = y_cur[i] - ft;
         if (res_mod(b) == rmProp) {
           double fci = f_cur[i];
+          if (saemPropZeroRow(propT(b), ft, fci)) {
+            zeroW += (weightCol < 0) ? 1.0 : mixWeights(i_subj, weightCol);
+            continue;
+          }
           double fa = handleF(propT(b), ft, fci, true, true);
           if (fa <= double_xmin) fa = 1.0;
           r_ji /= fa;
@@ -2253,6 +2304,7 @@ public:
       double ft = _powerD(fci, lambda(b), yj(b), low(b), hi(b));
       double ftT = handleF(propT(b), ft, fci, false, true);
       double sd = (ares(b) + bres(b) * std::fabs(ftT)) * resWAt(ix_sorting(y_offset(b) + i));
+      sd = saemFoceiSd(sd);
       if (sd == 0.0) sd = 1.0;
       else if (sd < double_xmin) sd = double_xmin;
       else if (sd > xmax) sd = xmax;
@@ -2610,6 +2662,7 @@ public:
     double fac = (veccres[j] == 1.0) ? fa : std::pow(fa, veccres[j]);
     double gq = (vecaddProp[j] == 1) ? vecares[j] + vecbres[j]*fac :
       std::sqrt(vecares[j]*vecares[j] + vecbres[j]*vecbres[j]*fac*fac);
+    gq = saemFoceiSd(gq);
     if (gq == 0.0) gq = 1.0;
     return std::min(std::max(gq, double_xmin), xmax);
   }
@@ -3215,6 +3268,7 @@ public:
     ix_idM=as<umat>(x["ix_idM"]);
     res_offset=as<uvec>(x["res_offset"]);
     addProp=as<uvec>(x["addProp"]);
+    _saemPropZero = x.containsElementNamed("propZero") ? as<int>(x["propZero"]) : 0;
     arCor=as<vec>(x["arCor"]);
     arActive=as<uvec>(x["arActive"]);
     arPrev=as<arma::ivec>(x["arPrev"]);
@@ -3833,9 +3887,10 @@ public:
         Statphi11_mix(_j) = zeros<mat>(N, nphi1);
         Statphi12d_mix(_j) = zeros<mat>(N, nphi1);
       }
-      double statr[MAXENDPNT];
+      double statr[MAXENDPNT], statz[MAXENDPNT];
       for (int b = 0; b < nendpnt; b++) {
         statr[b] = 0.0;
+        statz[b] = 0.0;
       }
       arResetMstep();
       double resk = 0.0;
@@ -3909,6 +3964,7 @@ public:
                 _scratch_ftT(i) = handleF(propT(cur), _scratch_ft(i), fk(i), false, true);
               }
               saemFormG(_scratch_g, vecares, vecbres, _scratch_ftT, veccres, vecaddProp);
+              saemFoceiSdVec(_scratch_g);
               _scratch_g.elem(find(_scratch_g == 0.0)).fill(1.0);
               _scratch_g.elem(find(_scratch_g < double_xmin)).fill(double_xmin);
               _scratch_g.elem(find(_scratch_g > xmax)).fill(xmax);
@@ -4037,7 +4093,7 @@ public:
                                     censK(span(y_offset(b), y_offset(b+1)-1)),
                                     limitK(span(y_offset(b), y_offset(b+1)-1)),
                                     (int)kiter, k, mHyp);
-              resk += arResk(b, f_cur, y_cur, mHyp);
+              resk += arResk(b, f_cur, y_cur, mHyp, statz[b]);
             }
             statr[b] += resk;
             resy(b, k) = resk;
@@ -4126,6 +4182,7 @@ public:
                 _scratch_ftT(i) = handleF(propT(cur), _scratch_ft(i), fk(i), false, true);
               }
               saemFormG(_scratch_g, vecares, vecbres, _scratch_ftT, veccres, vecaddProp);
+              saemFoceiSdVec(_scratch_g);
               _scratch_g.elem(find(_scratch_g == 0.0)).fill(1.0);
               _scratch_g.elem(find(_scratch_g < double_xmin)).fill(double_xmin);
               _scratch_g.elem(find(_scratch_g > xmax)).fill(xmax);
@@ -4369,7 +4426,7 @@ public:
                                     censK(span(y_offset(b), y_offset(b+1)-1)),
                                     limitK(span(y_offset(b), y_offset(b+1)-1)),
                                     (int)kiter, k, jMix);
-              resk += arResk(b, f_cur, y_cur, jMix);
+              resk += arResk(b, f_cur, y_cur, jMix, statz[b]);
             }
             statr[b] += resk;
             resy(b, k) = resk;
@@ -4456,6 +4513,7 @@ public:
               _scratch_ftT(i) = handleF(propT(cur), _scratch_ft(i), fk(i), false, true);
             }
             saemFormG(_scratch_g, vecares, vecbres, _scratch_ftT, veccres, vecaddProp);
+            saemFoceiSdVec(_scratch_g);
             _scratch_g.elem(find(_scratch_g == 0.0)).fill(1.0);
             _scratch_g.elem(find(_scratch_g < double_xmin)).fill(double_xmin);
             _scratch_g.elem(find(_scratch_g > xmax)).fill(xmax);
@@ -4582,6 +4640,12 @@ public:
               }
               ft = _powerD(f_cur[i], lambda(b), yj(b), low(b), hi(b));
               resid(i) -=  ft;
+              if (res_mod(b) == rmProp && !arActive(b) &&
+                  saemPropZeroRow(propT(b), ft, f_cur[i])) {
+                resid(i) = 0.0;
+                statz[b] += 1.0;
+                continue;
+              }
               if (res_mod(b) == rmProp) {
                 fa = handleF(propT(b), ft, f_cur[i], true, true);
                 if (fa <= double_xmin) {
@@ -4594,7 +4658,7 @@ public:
 
             if (arActive(b)) {
               // AR(1): whitened SSR + accumulate residual pairs for arUpdateCor
-              resk = arResk(b, f_cur, y_cur, -1);
+              resk = arResk(b, f_cur, y_cur, -1, statz[b]);
             } else if (res_mod(b) <= rmProp) {
               resk = dot(resid, resid);
               if (resk > xmax) {
@@ -4991,7 +5055,10 @@ public:
         // (grid-search profile likelihood + stochastic approximation).  statrese
         // already holds the whitened SSR, so sig2 below is the marginal variance.
         if (arActive(b)) arUpdateCor(b);
-        double sig2=statrese[b]/(y_offset(b+1)-y_offset(b));       //CHK: range
+        // rows left out of the SSR (statz: prop() rows at a zero prediction) leave
+        // the count too
+        double nSig2 = (double)(y_offset(b+1)-y_offset(b)) - statz[b]/nmc;
+        double sig2 = (nSig2 > 0.0) ? statrese[b]/nSig2 : 1.0;       //CHK: range
         int offsetR = res_offset[b];
         _saemFixedIdx[0] = _saemFixedIdx[1] = _saemFixedIdx[2] = _saemFixedIdx[3] = 0;
         switch (res_mod(b)) {
@@ -6863,6 +6930,7 @@ private:
                 _scratch_ftT(i) = handleF(propT(cur), _scratch_ft(i), fsk(i), false, true);
               }
               saemFormG(_scratch_g, vecares, vecbres, _scratch_ftT, veccres, vecaddProp);
+              saemFoceiSdVec(_scratch_g);
               _scratch_g.elem(find(_scratch_g == 0.0)).fill(1);
               _scratch_g.elem(find(_scratch_g < double_xmin)).fill(double_xmin);
               _scratch_g.elem(find(_scratch_g > xmax)).fill(xmax);
@@ -7112,6 +7180,7 @@ private:
               _scratch_ftT(i) = handleF(propT(cur), _scratch_ft(i), fsk(i), false, true);
             }
             saemFormG(_scratch_g, vecares, vecbres, _scratch_ftT, veccres, vecaddProp);
+            saemFoceiSdVec(_scratch_g);
             _scratch_g.elem(find(_scratch_g == 0.0)).fill(1);
             _scratch_g.elem(find(_scratch_g < double_xmin)).fill(double_xmin);
             _scratch_g.elem(find(_scratch_g > xmax)).fill(xmax);
@@ -7210,6 +7279,7 @@ private:
           _scratch_ftT(i) = handleF(propT(cur), _scratch_ft(i), fk(i), false, true);
         }
         saemFormG(_scratch_g, vecares, vecbres, _scratch_ftT, veccres, vecaddProp);
+        saemFoceiSdVec(_scratch_g);
         _scratch_g.elem(find(_scratch_g == 0.0)).fill(1.0);
         _scratch_g.elem(find(_scratch_g < double_xmin)).fill(double_xmin);
         _scratch_g.elem(find(_scratch_g > xmax)).fill(xmax);
