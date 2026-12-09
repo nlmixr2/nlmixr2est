@@ -41,6 +41,13 @@ NULL
     },
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
+    # with the adjoint model built for them the objective of a t or cauchy endpoint changes (objf 181.77 -> -419.97 on the
+    # theophylline t(5) fit: the closed-form llik build the model is made from is not the density the objective uses)
+    tCauchy = function(x) {
+      if (any(as.character(x$ui$predDfFocei$distribution) %in% c("t", "cauchy"))) {
+        "a t or cauchy endpoint is not covered"
+      }
+    },
     events = function(x) {
       if (isTRUE(x$facts$evBad)) {
         "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
@@ -288,6 +295,14 @@ NULL
   if (is.null(.x$jacComp) || is.null(.h) || !length(.h$nb) || !identical(.h$nOutAll, length(.outs))) {
     return(.foceiAnalyticNote("the adjoint expansion has no output gradients"))
   }
+  # the a-posteriori check of rxode2's liblsodaadj reversal (as for the FOCEI route): the recorded state holding
+  # d x_c / d eta_l (0-based, -1 when there is none) at [l + nE * c], and the index of eta_l among the quadrature parameters
+  .nE <- length(.eta)
+  .chkTan <- rep(-1L, .nE * length(.x$st))
+  for (.c in which(.x$st %in% .st)) {
+    .t <- match(paste0("rx_as_", .x$st[.c], "_", .eta), .x$st) - 1L
+    .chkTan[seq_len(.nE) + .nE * (.c - 1L)] <- ifelse(is.na(.t), -1L, .t)
+  }
   .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
   .outL <- paste0(names(.outs), "=", .outs)
   .txt <- .foceiUnbracket(paste(c(.x$text, .outL, .csL), collapse = "\n"))
@@ -304,6 +319,8 @@ NULL
       h2 = as.integer(rbind(.h$row, .h$u, .h$r, .h$val)),
       h2dim = as.integer(c(.h$nb, .h$nh, .h$nOut))
     ),
+    chkTan = as.integer(.chkTan),
+    chkPar = length(split$adjTheta) + seq_len(.nE) - 1L,
     type = split$type,
     src = split$src,
     adjTheta = split$adjTheta,
