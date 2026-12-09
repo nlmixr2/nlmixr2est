@@ -609,9 +609,10 @@
 #' compiled text reads and the pool does not have yet.  A name a model only declares (a constant assigned in the model)
 #' stays out.
 #' @param ... rxode2 models (`NULL` is skipped); the first one gives the order
+#' @param extra parameters of peers not built yet that they read, appended when the pool lacks them
 #' @return character vector, or `NULL` without a model
 #' @noRd
-.foceiPoolParams <- function(...) {
+.foceiPoolParams <- function(..., extra = character(0)) {
   .pool <- NULL
   for (.m in list(...)) {
     if (is.null(.m)) {
@@ -628,6 +629,9 @@
         .pool <- c(.pool, .p)
       }
     }
+  }
+  if (!is.null(.pool)) {
+    .pool <- c(.pool, setdiff(extra, .pool))
   }
   .pool
 }
