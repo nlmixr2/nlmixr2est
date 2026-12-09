@@ -55,6 +55,7 @@
 #'   `bobyqa` that fits the residual-error thetas.  A fixed default of `1e-4`,
 #'   matching the optimizer convergence tolerance `10^(-sigdig)` at
 #'   `sigdig = 4` (npb has no `sigdig`, so this is not derived from it).
+#' @inheritParams npagControl
 #' @param gamma,df Declared only so they are REJECTED rather than partially
 #'   matched.  `gamma` is a prefix of `gammaOptimize`, so without an explicit
 #'   formal R bound `gamma = 2` to it and silently turned the assay-error
@@ -85,6 +86,7 @@ npbControl <- function(
   muExpand = FALSE,
   cores = NULL,
   rhoend = 1e-4,
+  nonMuThetaOpt = c("newton", "bobyqa"),
   gamma,
   df,
   ...
@@ -120,6 +122,7 @@ npbControl <- function(
   .ctl$gammaOptimize <- isTRUE(gammaOptimize)
   .ctl$residOptimize <- match.arg(residOptimize)
   .ctl$muExpand <- isTRUE(muExpand)
+  .ctl$nonMuThetaOpt <- match.arg(nonMuThetaOpt)
   .ctl$alpha <- as.numeric(alpha)
   .ctl$burnin <- as.integer(burnin)
   .ctl$nsamp <- as.integer(nsamp)

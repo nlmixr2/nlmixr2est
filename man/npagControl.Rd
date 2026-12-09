@@ -15,6 +15,7 @@ npagControl(
   dfScan = -1L,
   cores = NULL,
   rhoend = 1e-04,
+  nonMuThetaOpt = c("newton", "bobyqa"),
   gamma,
   df,
   ...
@@ -56,12 +57,8 @@ nonparametric MLE (D(F) ~ 0) for the fitted residual.}
 
 \item{muExpand}{how to estimate non-mu structural fixed-effect parameters (a
 theta with no eta, e.g. `ke <- exp(tke)`; npag's grid otherwise covers only
-mu-referenced and residual/likelihood parameters).  `FALSE` (default) optimizes
-them directly as "regressors" in the residual step -- `bobyqa` moves them alongside
-the residual parameters, re-deriving the posterior-mean etas each candidate (so the
-eta grid cannot stale-absorb the structural shift) -- which identifies them well
-(e.g. recovering a clearance from a poor start).  Not available for mix() models
-(the ELS step is not mixture-aware; component parameters are held).  `TRUE`
+mu-referenced and residual/likelihood parameters).  `FALSE` (default) estimates
+them directly as "regressors" (see `nonMuThetaOpt`).  `TRUE`
 instead uses the saem-style mu-expansion: inject a pseudo-eta
 (`ke <- exp(tke + eta.tke)`), grid-estimate, and recover it as a fixed effect at
 finalization (support-mean folded into the theta, injected random effect
@@ -94,6 +91,17 @@ likelihood solves.  `NULL` (default) uses the current `rxode2` thread count
 `bobyqa` that fits the residual-error thetas each cycle.  A fixed default of
 `1e-4`, matching the optimizer convergence tolerance `10^(-sigdig)` at
 `sigdig = 4` (npag has no `sigdig`, so this is not derived from it).}
+
+\item{nonMuThetaOpt}{How the structural "regressor" thetas (non-mu, no eta)
+are fit against the marginal likelihood with the support held.
+`"newton"` (default) takes one step-halved Newton step per cycle from
+exact theta sensitivities (event jump sensitivities for
+`alag`/`F`/`rate`/`dur`), together with the residual thetas that have
+them; `"bobyqa"` optimizes them with the residual thetas on the
+extended-least-squares objective, re-deriving the posterior-mean etas at
+each candidate.  A `mix()` model's component parameters take the Newton
+step too (its proportions keep their own update); models without theta
+sensitivities use `"bobyqa"`.}
 
 \item{gamma, df}{Declared only so they are REJECTED rather than partially
 matched.  `gamma` is a prefix of `gammaOptimize`, so without an explicit

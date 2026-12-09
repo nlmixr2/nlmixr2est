@@ -2307,7 +2307,7 @@ static void impMStepThetaStep(const arma::vec& g, const arma::mat& H) {
 // E-step parameters, and before impSetEta since impThetaScore's re-solves
 // overwrite the etas.  Skipped if the Hessian is not usable (thetas unchanged).
 static void impMStepTheta(ImpOuterState& st, int iter) {
-  OdeSwapEsBatch thetaEvents(impCombSensEnabled() ? odeSlotInner : odeSlotThetaSens);
+  OdeSwapEsBatch thetaEvents(impThetaSensEsSlot());
   arma::vec g(st.nSens, arma::fill::zeros);
   arma::mat H(st.nSens, st.nSens, arma::fill::zeros);
   // Batched gradient pass over the theta-sensitivity model (impThetaScore

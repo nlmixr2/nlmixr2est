@@ -729,6 +729,9 @@ static double gPhi0Obj1D(double x);
 // takes that rather than whatever the optimizer reports.
 static arma::vec gPhi0Lo, gPhi0Hi, gPhi0RefBest;
 static int gPhi0RefEvalMax = 0, gPhi0RefEvalN = 0;
+// Smallest budget for a quadratic-model optimizer (newuoa/bobyqa): 2n+3 only
+// builds its first model, so require 20 evaluations per free coordinate.
+static inline int saemQuadEvalMin(int nFree) { return std::max(20 * nFree, 2 * nFree + 3); }
 static double gPhi0RefBestF = 0.0;
 static double gPhi0RefObj(const double *p);
 static void gPhi0NmFn(double *p, double *fx);
@@ -1721,10 +1724,10 @@ public:
                         nonMuThetaTol, 1.0, 2.0, 0.5,
                     &iconv, &it, &nfcall, &ynewlo, xm.data(), &iprint);
         } else {
-          // newuoa needs npt = 2n+1 interpolation points before it can move, so
-          // a budget below that leaves it no working evaluations at all.
+          // newuoa spends npt = 2n+1 evaluations on its first quadratic model;
+          // give it 20 per free coordinate beyond that floor to optimize with
           int npt = 2*nFree + 1;
-          if (gPhi0RefEvalMax < npt + 2) gPhi0RefEvalMax = npt + 2;
+          gPhi0RefEvalMax = std::max(gPhi0RefEvalMax, saemQuadEvalMin(nFree));
           std::vector<double> parFree((size_t)nFree);
           double rhobeg = R_PosInf;
           for (int fi = 0; fi < nFree; fi++) {
@@ -1765,10 +1768,11 @@ public:
         loFree[(size_t)fi] = lo[c];
         hiFree[(size_t)fi] = hi[c];
       }
-      // bobyqa needs 2n+1 points for its first model, as newuoa does
+      // bobyqa, like newuoa, needs 2n+1 points before its first step
       minqaCRes ret = boundedResidOptC(nFree, parFree.data(), loFree.data(),
                                        hiFree.data(), gPhi0Obj, 0.0,
-                                       std::max(nonMuThetaMaxEval * nFree, 2*nFree + 3));
+                                       std::max(nonMuThetaMaxEval * nFree,
+                                                saemQuadEvalMin(nFree)));
       for (int c = 0; c < nphi0; c++) xmin[c] = par0[c];
       for (int fi = 0; fi < nFree; fi++) xmin[gPhi0FreeIx[(size_t)fi]] = ret.x[(size_t)fi];
     }
@@ -2234,7 +2238,8 @@ public:
       hiFree[(size_t)fi] = par0[c] + trust;
     }
     minqaCRes ret = boundedResidOptC(nFree, parFree.data(), loFree.data(),
-                                     hiFree.data(), gPhi1Obj, 0.0, phi1ThetaMaxEval);
+                                     hiFree.data(), gPhi1Obj, 0.0,
+                                     std::max(phi1ThetaMaxEval, saemQuadEvalMin(nFree)));
     const std::vector<double> &rxOpt = ret.x;
     Rcpp::NumericVector xmin(nphi1);
     for (int c = 0; c < nphi1; ++c) xmin[c] = par0[c];

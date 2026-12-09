@@ -125,6 +125,18 @@ double npOptimizeResid(const arma::mat& support, const arma::vec& weights,
 
 // Nonparametric adaptive-grid EM driver; called from foceiFitCpp_ when
 // est=="npag" (in place of foceiOuter).
+void npCondLikCube(const arma::mat& etaPoints, int cores, arma::cube& lp);
+double npPosteriorCube(const arma::mat& support, const arma::vec& w, int cores,
+                       arma::cube* resp);
+void npThetaSensScore(const arma::mat& support, const arma::cube& resp, int cores,
+                      arma::vec& g, arma::mat& H);
+
+// Route the regressor thetas through npRegressNewton (else bobyqa); returns the
+// cores to use (1 when the theta-sens model pins the pool).
+int npRegressNewtonSet(Rcpp::List control, int cores);
+std::vector<int> impThetaSensIdxVec();
+bool npThetaSensWired();
+
 void npagOuter(Rcpp::Environment e);
 
 // Nonparametric Bayes (stick-breaking DP) driver; called from foceiFitCpp_ when

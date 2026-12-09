@@ -1500,6 +1500,16 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// npRegressNewtonN_
+int npRegressNewtonN_();
+RcppExport SEXP _nlmixr2est_npRegressNewtonN_() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(npRegressNewtonN_());
+    return rcpp_result_gen;
+END_RCPP
+}
 // odeSwapRetryTest_
 List odeSwapRetryTest_(int nFail, int maxOdeRecalc, int stickyRecalcN, double odeRecalcFactor, int relaxMode, int sticky0, bool restoreTolOnSuccess);
 RcppExport SEXP _nlmixr2est_odeSwapRetryTest_(SEXP nFailSEXP, SEXP maxOdeRecalcSEXP, SEXP stickyRecalcNSEXP, SEXP odeRecalcFactorSEXP, SEXP relaxModeSEXP, SEXP sticky0SEXP, SEXP restoreTolOnSuccessSEXP) {

@@ -8,6 +8,7 @@
   for the two or three directions a model usually has.  With an rxode2lincmt
   that sets the stride, the carry also takes more than 16 directions (up to
   its `.linCmtEtaDirMax()`); an older one keeps stride 16 and the 16 cap.
+
 ## Bug fixes
 
 - A `linCmt()` parameter with an eta and a covariate that is constant within
@@ -21,6 +22,11 @@
   handling (`alag`, `F`, `rate`, `dur`).  Its theta-sensitivity solve ran under
   the inner model's event jump sensitivities, so its gradient was exactly zero
   and the theta stayed at its initial estimate.
+
+- `est = "npag"` and `est = "npb"` fits of a `mix()` model now refine a lone
+  residual scale against the mixture likelihood, re-deriving the posterior
+  etas at each candidate.  Its residual moment had evaluated every subject as
+  the first component, which inflated the residual SD and the objective.
 
 ## Changed defaults
 
@@ -41,18 +47,23 @@
   restores the previous behavior (#1608).
 
 - `est = "saem"` now refines its non-mu-referenced thetas (`nonMuTheta =
-  "regress"`) from the first iteration, in every phase, with a Nelder-Mead
-  search of at most 20 evaluations per non-mu theta stopped at an absolute
-  objective change of `1e-4`, as Monolix does (`saemControl(nonMuThetaOpt =
-  "nelderMead", nonMuThetaMaxEval = 20, nonMuThetaTol = 1e-4, nonMuThetaStart
-  = "all")`).  `nonMuThetaMaxEval` is now a per-parameter budget, and also
-  caps the general-likelihood bobyqa refinement, which previously ran up to
-  10000 evaluations.  Previously the refinement started at half of `nBurn +
-  nEm`, so extending either phase moved its start, and used a 25-evaluation
-  newuoa search.  Fits with a non-mu theta change; `nonMuThetaStart =
-  "half"`, `nonMuThetaOpt = "newuoa"` and `nonMuThetaTol =
-  .Machine$double.eps^0.25` (with `nonMuThetaMaxEval` near 25 divided by the
-  number of free non-mu thetas) approximate the previous fits.
+  "regress"`) from the first iteration, in every phase
+  (`saemControl(nonMuThetaStart = "all")`), with the exact-sensitivity Newton
+  step described under New features (`nonMuThetaOpt = "newton"`).  Previously
+  the refinement started at half of `nBurn + nEm`, so extending either phase
+  moved its start, and used a 25-evaluation newuoa search.
+  `nonMuThetaOpt = "nelderMead"` is a derivative-free alternative with
+  Monolix's settings (at most 20 evaluations per non-mu theta, stopped at an
+  absolute objective change of `1e-4`).  `nonMuThetaMaxEval` is now a
+  per-parameter budget, and also caps the general-likelihood bobyqa
+  refinement, which previously ran up to 10000 evaluations.  The newuoa and
+  bobyqa searches (non-mu and general-likelihood phi1) get at least 20
+  evaluations per free theta, not just the `2n+3` that builds their first
+  quadratic model.  Fits with a
+  non-mu theta change; `nonMuThetaStart = "half"`, `nonMuThetaOpt = "newuoa"`
+  and `nonMuThetaTol = .Machine$double.eps^0.25` (with `nonMuThetaMaxEval`
+  near 25 divided by the number of free non-mu thetas) approximate the
+  previous fits.
 
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
   approximation NONMEM uses for `METHOD=COND LAPLACE INTERACTION` (Wang 2007,
@@ -111,8 +122,23 @@
   objective, and avoided the Nelder-Mead failures seen on a lag/bioavailability
   model.  Models it cannot differentiate (matExp, delay/lag(), censored
   general likelihoods, mixtures) use `"nelderMead"` (bobyqa for general
-  likelihoods), as the M-step note reports; `nonMuThetaOpt = "nelderMead"`
-  restores the previous default.
+  likelihoods), as the M-step note reports.
+
+- `est = "npag"` and `est = "npb"` now fit their structural "regressor"
+  thetas (non-mu, no eta) with one step-halved Newton step per cycle on the
+  marginal likelihood from exact theta sensitivities, including the event
+  jump sensitivities of `alag`/`F`/`rate`/`dur` thetas, instead of moving
+  them inside the residual bobyqa (`npagControl(nonMuThetaOpt = "newton")`;
+  `"bobyqa"` keeps the previous search).  Residual thetas with sensitivities
+  take the same step, on the marginal likelihood rather than the
+  extended-least-squares plug-in.  A `mix()` model's component thetas take
+  the step with each subject's posterior split over support points and
+  components; the proportions keep their own update.  On four simulated
+  lag-time datasets the fits were about 3 times faster and reached a lower
+  objective on all four (by 50 to 62), with the residual SD closer to the
+  simulated value.
+  Without the Newton step their Psi builds no longer solve theta-sensitivity
+  states nobody reads.
 
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route) takes a
   mu-referenced covariate coefficient on an eta with a subject-constant

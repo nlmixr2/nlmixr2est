@@ -99,6 +99,101 @@ namespace {
   }
 }
 
+namespace {
+  bool gNpRegNewton = false;      // regressors take Newton steps on the marginal likelihood
+  int gNpRegN = 0;                // regressors appended at the end of the optimized set
+  int gNpRegNewtonSteps = 0;      // accepted Newton steps (diagnostic)
+  // one step per call in "alternate" mode, as the saem/imp M-steps do: iterating
+  // to convergence with the support held drifts along the regressor/support ridge
+  int gNpRegMaxIt = 1;
+}
+
+int npRegressNewtonSet(Rcpp::List control, int cores) {
+  gNpRegNewtonSteps = 0;
+  gNpRegNewton = control.containsElementNamed("npRegressNewton") &&
+    Rcpp::as<bool>(control["npRegressNewton"]) &&
+    npThetaSensWired();
+  gNpRegN = control.containsElementNamed("npRegressIdx") ?
+    Rf_length(control["npRegressIdx"]) : 0;
+  // "final" mode calls the step once, at the converged support
+  gNpRegMaxIt = (control.containsElementNamed("npResidMode") &&
+                 Rcpp::as<int>(control["npResidMode"]) == 2) ? 20 : 1;
+  // a theta-sens model wider than the inner one sizes the pool: run serial as imp does
+  return (gNpRegNewton && impPoolSizing()) ? 1 : cores;
+}
+
+template <typename T>
+static std::vector<T> npPick(const std::vector<T>& v, const std::vector<int>& at) {
+  std::vector<T> out;
+  for (int j : at) if (j < (int)v.size()) out.push_back(v[j]);
+  return out;
+}
+// Newton iterations on the thetas regIdx (regressors and scored residual thetas)
+// against the marginal likelihood with the support and weights held, from the
+// exact theta sensitivities (event jump sensitivities included).  Each step is
+// clamped to the bounds and halved until the likelihood does not decrease.
+// False when one has no sensitivity column (the caller then uses bobyqa).
+static bool npRegressNewton(const arma::mat& support, const arma::vec& w, int cores,
+                            const std::vector<int>& regIdx,
+                            const std::vector<double>& lo, const std::vector<double>& hi) {
+  const int nr = (int)regIdx.size();
+  std::vector<int> sensIdx = impThetaSensIdxVec();
+  std::vector<int> pos(nr, -1);
+  for (int j = 0; j < nr; ++j)
+    for (int s = 0; s < (int)sensIdx.size(); ++s)
+      if (sensIdx[s] == regIdx[j]) pos[j] = s;
+  for (int j = 0; j < nr; ++j) if (pos[j] < 0) return false;
+  arma::uvec upos(nr);
+  for (int j = 0; j < nr; ++j) upos[j] = (arma::uword)pos[j];
+  arma::cube resp;
+  double ll = npPosteriorCube(support, w, cores, &resp);
+  if (!std::isfinite(ll)) return true;
+  for (int it = 0; it < gNpRegMaxIt; ++it) {
+    arma::vec g; arma::mat H;
+    npThetaSensScore(support, resp, cores, g, H);
+    arma::vec gr = g.elem(upos);
+    arma::mat Hr = H.submat(upos, upos);
+    if (!gr.is_finite() || !Hr.is_finite()) break;
+    arma::vec step;
+    double lm = 0.0;
+    bool ok = false;
+    for (int d = 0; d < 8 && !ok; ++d) {
+      arma::mat Hd = Hr;
+      Hd.diag() += lm;
+      ok = arma::rcond(Hd) > 1e-12 && arma::solve(step, Hd, gr) && step.is_finite();
+      lm = (lm == 0.0) ? 1e-6 * std::max(1.0, arma::max(arma::abs(Hr.diag()))) : lm * 100.0;
+    }
+    if (!ok) break;
+    std::vector<double> th0(nr);
+    for (int j = 0; j < nr; ++j) th0[j] = impGetFullThetaVal(regIdx[j]);
+    bool accepted = false;
+    double ll1 = R_NegInf, rel = 0.0;
+    arma::cube resp1;
+    for (double h = 1.0; h > 1e-3; h *= 0.5) {
+      rel = 0.0;
+      for (int j = 0; j < nr; ++j) {
+        double v = th0[j] + h * step[j];
+        if (j < (int)lo.size() && std::isfinite(lo[j])) v = std::max(v, lo[j]);
+        if (j < (int)hi.size() && std::isfinite(hi[j])) v = std::min(v, hi[j]);
+        rel = std::max(rel, std::fabs(v - th0[j]) / std::max(1.0, std::fabs(th0[j])));
+        impSetThetaAll(regIdx[j], v);
+      }
+      ll1 = npPosteriorCube(support, w, cores, &resp1);
+      if (std::isfinite(ll1) && ll1 >= ll - 1e-10 * std::fabs(ll)) { accepted = true; break; }
+    }
+    if (!accepted) {
+      for (int j = 0; j < nr; ++j) impSetThetaAll(regIdx[j], th0[j]);
+      break;
+    }
+    gNpRegNewtonSteps++;
+    double dll = ll1 - ll;
+    ll = ll1;
+    resp = std::move(resp1);
+    if (rel < 1e-6 || dll < 1e-8 * std::max(1.0, std::fabs(ll))) break;
+  }
+  return true;
+}
+
 // Optimize the residual thetas in idx (kinds in kind) at the posterior-mean etas
 // given (support, weights), using bobyqa BOUNDED by the ini-block lower/upper on the
 // extended-least-squares objective.  Warm-starts every variance-scale theta from the
@@ -132,6 +227,38 @@ double npOptimizeResid(const arma::mat& support, const arma::vec& weights,
                        bool reDerive, double rhoend) {
   int n = (int)idx.size();
   if (n == 0) return R_PosInf;
+  if (reDerive && gNpRegNewton) {
+    // every optimized theta with a sensitivity column (the regressors, and the
+    // residual thetas imp also scores) takes the Newton step; the rest keep the
+    // ELS bobyqa at the new structure
+    std::vector<int> sensIdx = impThetaSensIdxVec(), onNewton, onEls;
+    for (int j = 0; j < n; ++j) {
+      bool has = std::find(sensIdx.begin(), sensIdx.end(), idx[j]) != sensIdx.end();
+      (has ? onNewton : onEls).push_back(j);
+    }
+    // regressors are appended last; all of them need a column or bobyqa takes all
+    bool regAll = true;
+    for (int j = std::max(0, n - gNpRegN); j < n; ++j)
+      regAll = regAll && std::find(onNewton.begin(), onNewton.end(), j) != onNewton.end();
+    std::vector<double> lo(n, R_NegInf), hi(n, R_PosInf);
+    for (int j = 0; j < n; ++j) {
+      if (j < (int)lower.size()) lo[j] = lower[j];
+      if (j < (int)upper.size()) hi[j] = upper[j];
+    }
+    if (regAll && npRegressNewton(support, weights, cores, npPick(idx, onNewton),
+                                  npPick(lo, onNewton), npPick(hi, onNewton))) {
+      if (onEls.empty()) return npResidELS(npPosteriorEta(support, weights, cores));
+      // a mixture's posterior etas move with the residual scale: re-derive them
+      // (Newton route off, so the call does not re-enter this branch)
+      gNpRegNewton = false;
+      double v = npOptimizeResid(support, weights, npPick(idx, onEls), npPick(kind, onEls),
+                                 cores, npPick(lower, onEls), npPick(upper, onEls), freeze,
+                                 obsEndpoint, npPick(optEnd, onEls), npPick(optProp, onEls),
+                                 impNmix() > 1, rhoend);
+      gNpRegNewton = true;
+      return v;
+    }
+  }
   gNpOptIdx = idx; gNpOptKind = kind;
   gNpSupport = &support; gNpWeights = &weights; gNpCores = cores;
   gNpReDerive = reDerive;
@@ -140,7 +267,9 @@ double npOptimizeResid(const arma::mat& support, const arma::vec& weights,
   // saem-style moment warm start: per-endpoint additive / proportional SD at the
   // individual predictions.  Set each variance-scale theta to its moment.
   bool haveWarm = !optEnd.empty() && (int)optEnd.size() == n;
-  bool allSimpleScale = haveWarm && !reDerive;   // a lone scale per endpoint, no regressor
+  // a lone scale per endpoint, no regressor; the moment reads component 0 only,
+  // so a mixture refines it against the mixture-aware ELS
+  bool allSimpleScale = haveWarm && !reDerive && impNmix() <= 1;
   if (haveWarm) {
     int nEnd = 0;
     for (int j = 0; j < n; ++j) nEnd = std::max(nEnd, optEnd[j] + 1);
@@ -546,7 +675,7 @@ void npagOuter(Environment e) {
   ctl.cycles = as<int>(control["npCycles"]);
   if (control.containsElementNamed("npDfScan"))
     ctl.dfScan = as<int>(control["npDfScan"]);
-  ctl.cores = impCores();
+  ctl.cores = npRegressNewtonSet(control, impCores());
   ctl.gammaOptimize = as<bool>(control["npGammaOptimize"]);
   if (control.containsElementNamed("npResidRhoend"))
     ctl.residRhoend = as<double>(control["npResidRhoend"]);
@@ -927,3 +1056,6 @@ Rcpp::List npCondense_(arma::vec lambda, arma::mat psi, double ratio = 1e-3,
     Rcpp::Named("weightKeep") = Rcpp::IntegerVector(wk.begin(), wk.end()) + 1,
     Rcpp::Named("qrKeep") = Rcpp::IntegerVector(qkOrig.begin(), qkOrig.end()) + 1);
 }
+
+//[[Rcpp::export]]
+int npRegressNewtonN_() { return gNpRegNewtonSteps; }
