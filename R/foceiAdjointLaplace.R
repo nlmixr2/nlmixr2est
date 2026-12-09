@@ -153,7 +153,8 @@ NULL
     .foceiAnalyticDoseVars(.s),
     function(.v) {
       .m <- regmatches(.v, regexec("^rx_(f|lag|alag|rate|dur)_(.+)_$", .v))[[1]]
-      paste0(if (.m[2L] == "lag") "alag" else .m[2L], "(", .m[3L], ")=", rxode2::rxFromSE(get(.v, envir = .s)))
+      .e <- get(.v, envir = .s)
+      paste0(if (.m[2L] == "lag") "alag" else .m[2L], "(", .m[3L], ")=", rxode2::rxFromSE(.e))
     },
     character(1)
   )
