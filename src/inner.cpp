@@ -21430,6 +21430,16 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
   return true;
 }
 
+// NLMIXR2EST_ADJ_STEPS=1: the right-hand-side calls of the adjoint solves just made (two per solver step), per subject
+static void adjStepsNote(const char *tag, int nsub) {
+  if (getenv("NLMIXR2EST_ADJ_STEPS") == NULL || nsub <= 0) return;
+  double tot = 0.0;
+  for (int i = 0; i < nsub; ++i) {
+    rx_solving_options_ind *ind = getSolvingOptionsInd(rx, i);
+    if (ind->dadt_counter != NULL) tot += ind->dadt_counter[0];
+  }
+  REprintf("[adjSteps] %s rhs/subject %.1f\n", tag, tot / nsub);
+}
 // ---- Laplace adjoint gradient (adjointGrad = TRUE on an ll() fit) ----------------------------------------------
 // The adjoint model is the second-order eta model of the log-density (the states and eta sensitivities of the
 // inner Hessian model, so it shares the solve pool with it), with the outputs (L, a_1 .. a_q, A_kl for k <= l):
@@ -21581,6 +21591,7 @@ static int lapSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   OdeSwapAdjScope lay(odeSlotOuter, op, G.adjMethod);
   if (!lay.on()) return 34;
   outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
+  adjStepsNote("lap", nsub);
   int n = 0;
   for (int i = 0; i < nsub; ++i) {
     S[(size_t)i].cmtHold.reset();
@@ -22455,6 +22466,7 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   const bool chkOn = nmAdjCheckSet != NULL && nmAdjCheckStat != NULL && !G.adjChkTan.empty();
   if (chkOn) nmAdjCheckSet(G.adjChkTan.data(), G.adjChkPar.data(), (int)G.adjChkPar.size(), G.adjNbase);
   outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
+  adjStepsNote("adj", nsub);
   if (chkOn) {
     // TEST HOOK (removable): NLMIXR2EST_ADJ_CHECK_FORCE="id:k,..." (0-based ids) makes subject id need the check and fail it at
     // its first k attempts (k = 0: verified at once; the tolerance ladder below counts the attempts)

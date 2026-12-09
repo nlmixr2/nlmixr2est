@@ -124,14 +124,14 @@
 
 - `agqControl(adjointGrad = TRUE)` (or `foceiControl(nAGQ = k, adjointGrad = TRUE)`) forms the
   gradient of the adaptive-quadrature objective (`nAGQ > 1`, Gaussian endpoints without
-  censoring, liblsoda) from rxode2's discrete adjoint.  Every quadrature node trajectory gets one
-  backward sweep, the dependence of the node placement (the Cholesky factor of the
-  determinant Hessian) on the parameters is one more seed set at the mode, and the mode enters
-  through the same adjoint vector as in FOCEi.  The gradient equals the forward AGQ gradient up to
-  the solver tolerance.  It is about twice as slow as the forward gradient on models with
-  one or two random effects and close to it with three random effects and several
-  parameters without one (the node solves carry the random-effect sensitivities too); the
-  route is opt-in and the forward gradient stays the default.  Laplace (`nAGQ = 1`), `ll()` endpoints and censored data say why
+  censoring, liblsoda) from rxode2's discrete adjoint, on top of the Laplace adjoint gradient.  Every
+  quadrature node trajectory gets one backward sweep, the dependence of the node placement (the Cholesky
+  factor of the determinant Hessian) on the parameters is one more seed set at the mode, and the mode
+  enters through the same adjoint vector as in FOCEi.  The gradient equals the forward AGQ gradient up to
+  the solver tolerance (2.5e-11 to 1.6e-8 at tolerance 1e-10).  It is exact but 1.1 to 3 times slower per
+  gradient than the forward AGQ gradient on the models tried (the node solves carry the random-effect
+  sensitivities too); it comes closer the more parameters have no random effect.  The route is opt-in and
+  the forward gradient stays the default.  Laplace (`nAGQ = 1`), `ll()` endpoints and censored data say why
   once and keep the forward gradient.
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom

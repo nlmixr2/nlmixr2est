@@ -1414,7 +1414,7 @@
 #'   With `nAGQ > 1` (adaptive quadrature, Gaussian endpoints) the node
 #'   trajectories each get one backward sweep and the dependence of the node
 #'   placement on the inner Hessian one more seed set at the mode; this is exact
-#'   but slower per gradient than the forward AGQ gradient by about 1.3 to 2.4 times on the models tried.
+#'   but slower per gradient than the forward AGQ gradient by about 1.1 to 3 times on the models tried.
 #'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`

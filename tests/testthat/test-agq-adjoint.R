@@ -112,5 +112,27 @@ nmTest({
     )
     expect_equal(sum(grepl("adjointGrad: censored observations are not covered with nAGQ > 1", .msg)), 1L)
     expect_equal(.f$env$nAdjSeeded, 0L)
+    # an ll() endpoint with nAGQ > 1
+    .llMod <- function() {
+      ini({
+        tka <- log(1.5)
+        tcl <- log(2.7)
+        tv <- log(31.5)
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        ll(err) ~ -0.5 * log(2 * pi) - log(add.sd) - 0.5 * ((DV - cp) / add.sd)^2
+      })
+    }
+    .r <- .fitMsg(.llMod, .ctl(TRUE, iter = 1L))
+    expect_equal(sum(grepl("adjointGrad: an ll\\(\\) endpoint with nAGQ > 1 is not covered", .r$msg)), 1L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
   })
 })
