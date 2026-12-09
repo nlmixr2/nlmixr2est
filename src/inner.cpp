@@ -23058,6 +23058,25 @@ static bool lapReadBack(int cSub, int nobs, const LapCtx &X, LapSub &S) {
   S.cmtHold.reset(new OdeSwapCmtScope(odeSlotOuter, X.op, ind));
   return true;
 }
+// The neta + 2 output seed sets: d f / d eta_l (l < neta), the log-density, and the H^-1-weighted second order
+static void lapSeedFill(double *outSeed, int nobs, int neta, int nOut, const arma::mat &Hi) {
+  const int nSet = neta + 2;
+  std::fill(outSeed, outSeed + (size_t)nSet * nobs * nOut, 0.0);
+  for (int o = 0; o < nobs; ++o) {
+    for (int l = 0; l < neta; ++l) outSeed[((size_t)l * nobs + o) * nOut + 1 + l] = 1.0;
+    outSeed[((size_t)neta * nobs + o) * nOut] = 1.0;
+    for (int l = 0; l < neta; ++l)
+      for (int k = 0; k <= l; ++k)
+        outSeed[((size_t)(neta + 1) * nobs + o) * nOut + 1 + neta + l * (l + 1) / 2 + k] = (k == l ? 0.5 : 1.0) * Hi(k, l);
+  }
+}
+// The forward second-order states' sum over observations, symmetrized
+static arma::mat lapSumA(const VaeOuterE &E, int neta) {
+  arma::mat A(neta, neta);
+  for (int k = 0; k < neta; ++k)
+    for (int l = 0; l < neta; ++l) A(k, l) = arma::accu(E.A.slice(l).col(k));
+  return 0.5 * (A + A.t());
+}
 // Pass 0 of the Laplace adjoint callback: read the subject back and seed the neta + 2 output sets
 static int lapSeed0(int cSub, int nobs, int nBase, int np, double *outSeed, const LapCtx &X, LapSub &S, bool dbg) {
   const FoceiGradPooledSetup &G = *X.G;
@@ -23078,24 +23097,14 @@ static int lapSeed0(int cSub, int nobs, int nBase, int np, double *outSeed, cons
     if (dbg) REprintf("[lapAdj] subject %d: the log-density or its derivatives beyond 1e10 (a zero prediction)\n", cSub);
     return -1;
   }
-  arma::mat A(neta, neta);
-  for (int k = 0; k < neta; ++k)
-    for (int l = 0; l < neta; ++l) A(k, l) = arma::accu(E.A.slice(l).col(k));
-  S.Afwd = 0.5 * (A + A.t());
+  S.Afwd = lapSumA(E, neta);
   S.Hn = *X.Oi - S.Afwd;
   arma::mat Lc;
   if (!S.Hn.is_finite() || !arma::chol(Lc, S.Hn) || !arma::inv_sympd(S.Hi, S.Hn)) {
     if (dbg) REprintf("[lapAdj] subject %d: the inner Hessian is not positive definite\n", cSub);
     return -1;
   }
-  std::fill(outSeed, outSeed + (size_t)nSet * nobs * nOut, 0.0);
-  for (int o = 0; o < nobs; ++o) {
-    for (int l = 0; l < neta; ++l) outSeed[((size_t)l * nobs + o) * nOut + 1 + l] = 1.0;
-    outSeed[((size_t)neta * nobs + o) * nOut] = 1.0;
-    for (int l = 0; l < neta; ++l)
-      for (int k = 0; k <= l; ++k)
-        outSeed[((size_t)(neta + 1) * nobs + o) * nOut + 1 + neta + l * (l + 1) / 2 + k] = (k == l ? 0.5 : 1.0) * S.Hi(k, l);
-  }
+  lapSeedFill(outSeed, nobs, neta, nOut, S.Hi);
   return nSet;
 }
 static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase, int np,
@@ -23175,6 +23184,19 @@ static int lapSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   op_focei.adjRefusedSubjects = nsub - n;
   return op_focei.lapKink ? 38 : (n < nsub ? 33 : 0);
 }
+// The scaled thetas (adjType 2) of lapAdjSubject: a scale times a mu-referenced or swept theta's entry
+static void lapAdjScaled(const FoceiGradPooledSetup &G, const LapSub &Si, const arma::vec &mu, arma::vec &gi,
+                         arma::mat &eP) {
+  const int neta = G.neta, nAdj = G.adjNp - neta;
+  for (int p = 0; p < G.nth; ++p)
+    if (G.adjType[(size_t)p] == 2) {
+      const int s = G.adjSrc[(size_t)p];
+      gi[p] = Si.csVal[(size_t)p] * (s > 0 ? mu[s - 1] : gi[-s - 1]);
+      if (gradWantEtaP)
+        eP.col(p) = Si.csVal[(size_t)p] *
+          (s > 0 ? arma::vec(Si.Hi * arma::vec(Si.Q.col(nAdj + s - 1).head(neta))) : arma::vec(eP.col(-s - 1)));
+    }
+}
 // One subject's Laplace adjoint gradient gi (and d eta-hat / d p in eP when gradWantEtaP)
 static void lapAdjSubject(const FoceiGradPooledSetup &G, const LapSub &Si, const VaeOuterE &E, const arma::vec &eta,
                           const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28,
@@ -23203,14 +23225,7 @@ static void lapAdjSubject(const FoceiGradPooledSetup &G, const LapSub &Si, const
       rank++;
     }
   }
-  for (int p = 0; p < nth; ++p)
-    if (G.adjType[(size_t)p] == 2) {
-      const int s = G.adjSrc[(size_t)p];
-      gi[p] = Si.csVal[(size_t)p] * (s > 0 ? mu[s - 1] : gi[-s - 1]);
-      if (gradWantEtaP)
-        eP.col(p) = Si.csVal[(size_t)p] *
-          (s > 0 ? arma::vec(Si.Hi * arma::vec(Si.Q.col(nAdj + s - 1).head(neta))) : arma::vec(eP.col(-s - 1)));
-    }
+  lapAdjScaled(G, Si, mu, gi, eP);
   for (int k = 0; k < nom; ++k) {
     const arma::mat &dOi = dOiEst.slice(k);
     gi[nth + k] = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * tr28[k] + arma::accu(Si.Hi % dOi) -
