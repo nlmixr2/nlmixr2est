@@ -4296,14 +4296,12 @@ struct LapHStore {
     ok.assign((size_t)nsub, 0);
   }
   void clear() { ok.clear(); A.clear(); eta.clear(); th.clear(); neta = nth = 0; }
-  void put(int id, const double *e, rx_solving_options_ind *ind, const arma::mat &H) {
-    if (id < 0 || (size_t)id >= ok.size() || (int)H.n_rows != neta || nth != (int)op_focei.ntheta) return;
-    const arma::mat &Oi = curOmegaInv();
-    if ((int)Oi.n_rows != neta) { ok[(size_t)id] = 0; return; }
-    for (int c = 0; c < neta; ++c)
-      for (int r = 0; r < neta; ++r) A[((size_t)id * neta + c) * neta + r] = H(r, c) - Oi(r, c);
+  // Am = Hn - Omega^-1 at (e, thetas t)
+  void put(int id, const double *e, const double *t, const arma::mat &Am) {
+    if (id < 0 || (size_t)id >= ok.size() || (int)Am.n_rows != neta || nth != (int)op_focei.ntheta) return;
+    std::copy(Am.begin(), Am.end(), A.begin() + (size_t)id * neta * neta);
     std::copy(e, e + neta, eta.begin() + (size_t)id * neta);
-    for (int t = 0; t < nth; ++t) th[(size_t)id * nth + t] = getIndParPtr(ind, op_focei.thetaTrans[t]);
+    std::copy(t, t + nth, th.begin() + (size_t)id * nth);
     ok[(size_t)id] = 1;
   }
   bool has(int id, const arma::rowvec &e, const std::vector<double> &thVals) const {
@@ -4335,8 +4333,13 @@ bool calcEtaHessian(double *eta, int likId, int id,
   if (conditional) ++op_focei.nConditionalInnerHessian;
   int modelHess = calcEtaHessianModel(eta, id, fInd, ind, H, conditional, evaluation);
   if (!forOptimization && likId == 0 && !_lapH.ok.empty()) {
-    if (modelHess == 1 && !conditional) _lapH.put(id, eta, ind, H);
-    else if ((size_t)id < _lapH.ok.size()) _lapH.ok[(size_t)id] = 0;
+    if (modelHess == 1 && !conditional && (int)curOmegaInv().n_rows == op_focei.neta) {
+      std::vector<double> th((size_t)op_focei.ntheta);
+      for (int t = 0; t < (int)op_focei.ntheta; ++t) th[(size_t)t] = getIndParPtr(ind, op_focei.thetaTrans[t]);
+      _lapH.put(id, eta, th.data(), H - curOmegaInv());
+    } else if ((size_t)id < _lapH.ok.size()) {
+      _lapH.ok[(size_t)id] = 0;
+    }
   }
   if (modelHess < 0) return false;
   // modelHess > 0: H is already the exact model Hessian, and none of the branches
@@ -21871,30 +21874,15 @@ static void adjChkRun(const FoceiGradPooledSetup &G, const std::vector<double> &
   adjChkLadder(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok, force, st, priv);
   for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 2) { ok[(size_t)i] = 0; op_focei.nAdjChkFailed++; }
 }
-// The weights of the contracted model, row i = W_kl (k <= l, l outer) of subject i, and its Hn (S.C) and Hn^-1.
-// A subject whose stored Hessian is not the one at (thVals, its eta) -- no objective evaluation at these values,
-// or one that took another Hessian -- gets one solve of the inner Hessian model first (counted in nLapHRecalc),
-// never a stale one.  A subject without a positive definite Hn keeps an empty Hi: its callback declines it.
+// The weights of the contracted model, row i = W_kl (k <= l, l outer) of subject i, and its Hn (S.C) and Hn^-1, from
+// the Hessian kept in _lapH at (thVals, its eta) (lapAdjGrad sees to it that it is there).  A subject without one, or
+// whose Hn is not positive definite, keeps an empty Hi: its callback declines it.
 static bool lapWeights(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                        const arma::mat &Oi, int nsub, int neta, std::vector<AdjSub> &S, arma::mat &W) {
-  const bool force = getenv("NLMIXR2EST_LAP_H_RECALC") != NULL;   // TEST HOOK (removable): never the stored Hessian
   if (odeSwapNPrivPars(odeSlotOuter) != neta * (neta + 1) / 2) return false;
-  _lapH.size(nsub, neta, (int)op_focei.ntheta);
   W.zeros(nsub, neta * (neta + 1) / 2);
   for (int i = 0; i < nsub; ++i) {
-    if (force || !_lapH.has(i, ebes.row(i), thVals)) {
-      if (op_focei.predHess2Offset < 0 || rxHess2.calc_lhs == NULL) return false;
-      op_focei.nLapHRecalc++;
-      rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(i));
-      for (int t = 0; t < (int)op_focei.ntheta && t < (int)thVals.size(); ++t)
-        setIndParPtr(ind, op_focei.thetaTrans[t], thVals[(size_t)t]);
-      arma::mat H(neta, neta, arma::fill::zeros);
-      FoceiInnerResult res;
-      arma::vec e = ebes.row(i).t();
-      _lapH.ok[(size_t)i] = 0;
-      if (calcModelEtaHessian(e.memptr(), i, &inds_focei[i], ind, H, false, res)) _lapH.put(i, e.memptr(), ind, H);
-      if (!_lapH.ok[(size_t)i]) continue;
-    }
+    if (!_lapH.has(i, ebes.row(i), thVals)) continue;
     AdjSub &Si = S[(size_t)i];
     Si.C = arma::symmatu(Oi + _lapH.get(i));
     arma::mat Lc;
@@ -21904,6 +21892,46 @@ static bool lapWeights(const FoceiGradPooledSetup &G, const std::vector<double> 
       for (int k = 0; k <= l; ++k) W(i, c++) = 0.5 * Si.Hi(k, l);
   }
   return true;
+}
+// The inner Hessians the objective did not leave at (thVals, etas): no objective evaluation at these values, or one
+// that did not take the model Hessian (an endpoint without a second-order model: its log-determinant is a finite
+// difference of the same Hessian).  One extra sweep of the q row sets alone (no weights) gives them: the eta
+// quadratures of set l are row l of sum_obs d2L/deta2.  Counted in nLapHRecalc; never a stale Hessian.
+// `miss` comes back as the subjects it was done for; passed in again (the constant observations moved), it is done
+// for those once more.
+static int lapMissingH(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
+                       const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
+                       std::vector<char> &miss) {
+  const bool force = getenv("NLMIXR2EST_LAP_H_RECALC") != NULL;   // TEST HOOK (removable): never the stored Hessian
+  _lapH.size(nsub, neta, (int)op_focei.ntheta);
+  const bool again = (int)miss.size() == nsub;
+  if (!again) miss.assign((size_t)nsub, 0);
+  int n = 0;
+  for (int i = 0; i < nsub; ++i) {
+    if (!again) miss[(size_t)i] = force || !_lapH.has(i, ebes.row(i), thVals);
+    n += miss[(size_t)i];
+  }
+  if (n == 0) return 0;
+  if (!again) op_focei.nLapHRecalc += n;
+  const arma::mat zero(nsub, neta * (neta + 1) / 2, arma::fill::zeros);
+  AdjMode rows;
+  rows.kind = adjLap; rows.lapSets = 1; rows.lapW = &zero;
+  std::vector<VaeOuterE> Es((size_t)nsub);
+  std::vector<AdjSub> S;
+  const int site = adjSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, Es, S, rows);
+  for (AdjSub &Si : S) Si.cmtHold.reset();
+  if (site != 0) return site;
+  const int nAdj = G.adjNp - neta;
+  for (int i = 0; i < nsub; ++i) {
+    if (!miss[(size_t)i]) continue;
+    _lapH.ok[(size_t)i] = 0;
+    if (!Es[(size_t)i].ok || (int)S[(size_t)i].Q.n_rows < neta) continue;
+    arma::mat A = S[(size_t)i].Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
+    A = -0.5 * (A + A.t());
+    const arma::vec e = ebes.row(i).t();
+    if (A.is_finite()) _lapH.put(i, e.memptr(), thVals.data(), A);
+  }
+  return 0;
 }
 // The scaled thetas (adjType 2) of lapAdjSubject: a scale times a mu-referenced or swept theta's entry
 static void lapAdjScaled(const FoceiGradPooledSetup &G, const AdjSub &Si, const arma::vec &mu, arma::vec &gi,
@@ -21966,7 +21994,9 @@ static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> 
   AdjMode mode;
   mode.kind = adjLap;
   op_focei.lapKink = 0;
-  int site = adjSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, Es, S, mode);
+  std::vector<char> miss;
+  int site = lapMissingH(G, thVals, ebes, Oi, cores, op, nsub, neta, miss);
+  if (site == 0) site = adjSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, Es, S, mode);
   for (AdjSub &Si : S) Si.cmtHold.reset();
   // the constant observations must be the ones the seeds left out; where they are not (the first gradient of a fit,
   // or a prediction that reached zero since), the solve is done again with the ones just found
@@ -21982,7 +22012,8 @@ static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> 
     _lapFlat = flat;
     Es.assign((size_t)nsub, VaeOuterE());
     op_focei.lapKink = 0;
-    site = adjSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, Es, S, mode);
+    site = lapMissingH(G, thVals, ebes, Oi, cores, op, nsub, neta, miss);
+    if (site == 0) site = adjSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, Es, S, mode);
     for (AdjSub &Si : S) Si.cmtHold.reset();
     if (site == 0) lapFlatObs(G, op, nsub, Es, flat);
     if (site == 0 && moved()) site = 38;
