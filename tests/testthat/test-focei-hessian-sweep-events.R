@@ -279,6 +279,33 @@ nmTest({
     expect_lt(.both(.i, mod = oneF, meth = "agq", ctl = agqControl, nAGQ = 2L), 1e-9)
   })
 
+  test_that("AGQ with a single eta: the sweep Hessian equals main's, also with a modeled lag time", {
+    .skip()
+    oneEta <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tlag <- -1.5
+        add.sd <- 0.7
+        prop.sd <- 0.1
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        alag(depot) <- exp(tlag + 0.3 * eta.cl)
+        cp <- center / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    expect_lt(.both(.theo(), mod = oneEta, meth = "agq", ctl = agqControl, nAGQ = 2L), 1e-9)
+    expect_lt(.both(.theo(), mod = one, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-9)
+  })
+
   test_that("records the sweep does not cover keep main's Hessian with the message", {
     .skip()
     # ss = 2 is a fact of its own: not with a dosing modifier that reads a direction
