@@ -949,9 +949,10 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .plan <- .foceiHessianSweepPlan(.ui, .caller, .dirLL)
   .min <- identical(.caller, "focei") &&
     is.null(.dirLL) &&
-    as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L &&
-    !identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") &&
     !identical(rxode2::rxGetControl(.ui, "detHessian", "focei"), "conditional") &&
+    (as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L || (.plan$ask && is.null(.plan$why))) &&
+    (!identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") ||
+      (.plan$ask && is.null(.plan$why))) &&
     (!.foceiOuterWantsHessian(.ui) || (.plan$ask && is.null(.plan$why)))
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL), minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once

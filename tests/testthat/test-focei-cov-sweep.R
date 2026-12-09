@@ -118,4 +118,26 @@ nmTest({
     # the same exact R (the r,s sandwich shape is installed): the standard errors agree
     expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.an$cov)), tolerance = 1e-3)
   })
+
+  test_that("AGQ takes R from the same sweep as its trust Hessian", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.covSweepOk())
+    .agq <- function(sweep, ...) {
+      withr::with_options(list(nlmixr2est.outerHessianSweep = sweep), {
+        suppressWarnings(nlmixr2(
+          .covSweepModel,
+          nlmixr2data::theo_sd,
+          "agq",
+          agqControl(print = 0, fast = TRUE, nAGQ = 2L, outerOpt = "trust", covMethod = "r,s", ...)
+        ))
+      })
+    }
+    .sw <- .agq(TRUE)
+    .gr <- .agq(FALSE, covGrad = TRUE)
+    expect_true(isTRUE(.sw$env$covRSweep))
+    expect_identical(.sw$env$covRSource, "sweep")
+    expect_lt(max(abs(.sw$env$.fdFullR - .gr$env$.fdFullR)) / max(abs(.gr$env$.fdFullR)), 1e-4)
+    expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-3)
+  })
 })

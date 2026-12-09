@@ -75,13 +75,18 @@
     NULL
   } else if (!.foceiHessianSweep()) {
     "the installed rxode2 does not provide the sweep (pair quadratures)"
-  } else if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) {
-    "AGQ is not covered"
   } else if (
-    identical(rxode2::rxGetControl(ui, "innerHessian", "focei"), "conditional") ||
-      identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")
+    as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
+      as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 0L
   ) {
-    "the conditional inner/det Hessian is not covered"
+    "AGQ without interaction is not covered"
+  } else if (
+    as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
+      (is.finite(rxode2::rxGetControl(ui, "agqLow", -Inf)) || is.finite(rxode2::rxGetControl(ui, "agqHi", Inf)))
+  ) {
+    "AGQ with a clamped grid (agqLow/agqHi) is not covered"
+  } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
+    "the conditional determinant Hessian is not covered"
   } else {
     .foceiHessianSweepWhy(ui)
   }
