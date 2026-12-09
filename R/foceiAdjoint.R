@@ -602,6 +602,36 @@
   paste0("param(", paste(c(.p0, private), collapse = ", "), ")\n", modTxt)
 }
 
+#' The parameter order the solve pool's model declares
+#'
+#' The models that read their parameters by position from the pool's vector (the inner family) need every parameter
+#' they READ in the pool model, in their order: the first model's parameters, then each further model's that its
+#' compiled text reads and the pool does not have yet.  A name a model only declares (a constant assigned in the model)
+#' stays out.
+#' @param ... rxode2 models (`NULL` is skipped); the first one gives the order
+#' @return character vector, or `NULL` without a model
+#' @noRd
+.foceiPoolParams <- function(...) {
+  .pool <- NULL
+  for (.m in list(...)) {
+    if (is.null(.m)) {
+      next
+    }
+    .mv <- rxode2::rxModelVars(.m)
+    if (is.null(.pool)) {
+      .pool <- .mv$params
+      next
+    }
+    .txt <- .mv$model[["normModel"]]
+    for (.p in setdiff(.mv$params, .pool)) {
+      if (nmTextReads(.txt, .p)) {
+        .pool <- c(.pool, .p)
+      }
+    }
+  }
+  .pool
+}
+
 #' Say once that an `adjointGrad = TRUE` fit runs the forward gradient
 #' @param why the reason
 #' @return invisibly the message
