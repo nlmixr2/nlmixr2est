@@ -33,18 +33,29 @@ nmTest({
   }
   .nsub <- 8L
   .ts <- c(0.25, 0.5, 1, 2, 4, 6, 8, 12.5, 14, 16, 20, 24)
-  .d <- do.call(rbind, lapply(seq_len(.nsub), function(i) {
-    rbind(
-      data.frame(ID = i, TIME = c(0, 12), AMT = 320 * (1 + 0.02 * i), EVID = 1L, CMT = "depot", DV = 0),
-      data.frame(ID = i, TIME = .ts, AMT = 0, EVID = 0L, CMT = "depot", DV = 4 * exp(-0.1 * .ts) * (1 + 0.05 * i))
-    )
-  }))
+  .d <- do.call(
+    rbind,
+    lapply(seq_len(.nsub), function(i) {
+      rbind(
+        data.frame(ID = i, TIME = c(0, 12), AMT = 320 * (1 + 0.02 * i), EVID = 1L, CMT = "depot", DV = 0),
+        data.frame(ID = i, TIME = .ts, AMT = 0, EVID = 0L, CMT = "depot", DV = 4 * exp(-0.1 * .ts) * (1 + 0.05 * i))
+      )
+    })
+  )
   .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
   .ctl <- function(adj, iter = 0L, tol = 1e-5, cores = 1L, ...) {
     foceiControl(
-      print = 0L, covMethod = "", calcTables = FALSE, fast = TRUE, adjointGrad = adj, outerOpt = "nlminb", sigdig = 3,
-      maxOuterIterations = iter, maxInnerIterations = 300L,
-      rxControl = rxode2::rxControl(method = "liblsoda", atol = tol, rtol = tol, cores = cores), ...
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = TRUE,
+      adjointGrad = adj,
+      outerOpt = "nlminb",
+      sigdig = 3,
+      maxOuterIterations = iter,
+      maxInnerIterations = 300L,
+      rxControl = rxode2::rxControl(method = "liblsoda", atol = tol, rtol = tol, cores = cores),
+      ...
     )
   }
   .fitMsg <- function(ctl, mod = .stiff) {
@@ -137,7 +148,12 @@ nmTest({
     .th <- nlmixr2data::theo_sd
     .f <- function(cores, chk) {
       withr::local_options(nlmixr2est.adjointCheck = chk)
-      suppressMessages(suppressWarnings(nlmixr2(.adjMod, .th, "focei", .ctl(TRUE, iter = 3L, tol = 1e-8, cores = cores))))
+      suppressMessages(suppressWarnings(nlmixr2(
+        .adjMod,
+        .th,
+        "focei",
+        .ctl(TRUE, iter = 3L, tol = 1e-8, cores = cores)
+      )))
     }
     .a <- .f(1L, TRUE)
     .b <- .f(1L, FALSE)

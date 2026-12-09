@@ -144,7 +144,9 @@ nmTest({
     }
     .fit <- function(...) {
       suppressMessages(suppressWarnings(nlmixr2(
-        .mod, nlmixr2data::theo_sd, "focei",
+        .mod,
+        nlmixr2data::theo_sd,
+        "focei",
         foceiControl(fast = TRUE, print = 0L, calcTables = FALSE, covMethod = "", ...)
       )))
     }
