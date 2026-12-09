@@ -7923,79 +7923,89 @@ static inline double foceiOfv0(double *theta){
   if (R_FINITE(r) && op_focei.npars > 0) { _ofvLastX.assign(theta, theta + op_focei.npars); _ofvLastRet = r; }
   return r;
 }
-static inline double foceiOfv0Impl(double *theta){
-  if (_covStage >= 0) _covEvals[_covStage]++;
-  if (op_focei.objfRecalN != 0 && !op_focei.calcGrad) {
-    op_focei.stickyRecalcN1++;
-    if (op_focei.indTolRelax) {
-      // Per-individual tolFactor is sticky: stiff subjects keep their loosened
-      // tolerance across optimizer calls; no tolerance reset.
-      if (op_focei.stickyRecalcN1 > op_focei.stickyRecalcN) {
-        op_focei.stickyTol=1;
+// sticky tolerance bookkeeping before an objective evaluation that follows an ODE recalculation
+static inline void foceiOfvStickyTol(void) {
+  op_focei.stickyRecalcN1++;
+  if (op_focei.indTolRelax) {
+    // Per-individual tolFactor is sticky: stiff subjects keep their loosened
+    // tolerance across optimizer calls; no tolerance reset.
+    if (op_focei.stickyRecalcN1 > op_focei.stickyRecalcN) {
+      op_focei.stickyTol=1;
+    }
+  } else {
+    if (op_focei.stickyRecalcN1 <= op_focei.stickyRecalcN) {
+      // Reset all subjects' tolerances to prepare for the next evaluation.
+      double _resetFactor = pow(op_focei.odeRecalcFactor, -op_focei.objfRecalN);
+      int _nsub = (int)getRxNsubAndMix(rx);
+      for (int _i = 0; _i < _nsub; _i++) {
+        rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
+        setIndTolFactor(_indI, getIndTolFactor(_indI) * _resetFactor);
       }
     } else {
-      if (op_focei.stickyRecalcN1 <= op_focei.stickyRecalcN) {
-        // Reset all subjects' tolerances to prepare for the next evaluation.
-        double _resetFactor = pow(op_focei.odeRecalcFactor, -op_focei.objfRecalN);
-        int _nsub = (int)getRxNsubAndMix(rx);
-        for (int _i = 0; _i < _nsub; _i++) {
-          rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
-          setIndTolFactor(_indI, getIndTolFactor(_indI) * _resetFactor);
-        }
-      } else {
-        op_focei.stickyTol=1;
-      }
+      op_focei.stickyTol=1;
     }
   }
+}
+// loosen the ODE tolerances after a non-finite objective
+static inline void foceiOfvLoosenTol(rx_solving_options *_op0) {
+  if (op_focei.indTolRelax) {
+    // Only loosen subjects whose ODE solve produced NaN/Inf; stiff subjects
+    // accumulate loosening across calls; non-stiff subjects are unaffected.
+    if (getOpNeq(_op0) > 0) {
+      int _nsub = (int)getRxNsubAndMix(rx);
+      for (int _i = 0; _i < _nsub; _i++) {
+        rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
+        if (odeSwapIndBadSolve(_op0, _indI)) {
+          setIndTolFactor(_indI, getIndTolFactor(_indI) * op_focei.odeRecalcFactor);
+        }
+      }
+    }
+  } else {
+    // Loosen all subjects uniformly.
+    int _nsub = (int)getRxNsubAndMix(rx);
+    for (int _i = 0; _i < _nsub; _i++) {
+      rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
+      setIndTolFactor(_indI, getIndTolFactor(_indI) * op_focei.odeRecalcFactor);
+    }
+  }
+}
+// the first objective evaluation: record it and stop when it carries no information
+static inline void foceiOfvInitObj(double ret, rx_solving_options *_op0) {
+  op_focei.initObj=1;
+  op_focei.initObjective=std::fabs(ret);
+  op_focei.initOfv = ret;
+  if (std::isnan(ret)){
+    stop(_("NaN while evaluating initial objective function"));
+  } else if (std::isinf(ret)) {
+    stop(_("infinite while evaluating initial objective function"));
+  }
+  // every subject at the penalty: the objective carries no information
+  int _nsub0 = (int)getRxNsub(rx);
+  if (_nsub0 > 0 && foceiLik0NBad == _nsub0) {
+    if (getOpNeq(_op0) > 0) {
+      stop(_("the ODE solve failed for every subject at the initial estimates; "
+             "try another solving method (rxControl(method=)) or other initial estimates"));
+    }
+    stop(_("the likelihood failed for every subject at the initial estimates; "
+           "try other initial estimates"));
+  }
+  if (op_focei.scaleObjective == 1) op_focei.scaleObjective=2;
+}
+static inline double foceiOfv0Impl(double *theta){
+  if (_covStage >= 0) _covEvals[_covStage]++;
+  if (op_focei.objfRecalN != 0 && !op_focei.calcGrad) foceiOfvStickyTol();
   double ret = foceiObjFromLik0(theta);
   rx_solving_options *_op0 = getSolvingOptions(rx);
   while (!op_focei.calcGrad && op_focei.stickyRecalcN1 <= op_focei.stickyRecalcN &&
          (std::isnan(ret) || std::isinf(ret)) &&
          op_focei.objfRecalN < op_focei.maxOdeRecalc){
     op_focei.reducedTol=1;
-    if (op_focei.indTolRelax) {
-      // Only loosen subjects whose ODE solve produced NaN/Inf; stiff subjects
-      // accumulate loosening across calls; non-stiff subjects are unaffected.
-      if (getOpNeq(_op0) > 0) {
-        int _nsub = (int)getRxNsubAndMix(rx);
-        for (int _i = 0; _i < _nsub; _i++) {
-          rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
-          if (odeSwapIndBadSolve(_op0, _indI)) {
-            setIndTolFactor(_indI, getIndTolFactor(_indI) * op_focei.odeRecalcFactor);
-          }
-        }
-      }
-    } else {
-      // Loosen all subjects uniformly.
-      int _nsub = (int)getRxNsubAndMix(rx);
-      for (int _i = 0; _i < _nsub; _i++) {
-        rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
-        setIndTolFactor(_indI, getIndTolFactor(_indI) * op_focei.odeRecalcFactor);
-      }
-    }
+    foceiOfvLoosenTol(_op0);
     ret = foceiObjFromLik0(theta);
     op_focei.objfRecalN++;
   }
   if (!op_focei.initObj){
-    op_focei.initObj=1;
-    op_focei.initObjective=std::fabs(ret);
-    op_focei.initOfv = ret;
-    if (std::isnan(ret)){
-      stop(_("NaN while evaluating initial objective function"));
-    } else if (std::isinf(ret)) {
-      stop(_("infinite while evaluating initial objective function"));
-    }
-    // every subject at the penalty: the objective carries no information
-    int _nsub0 = (int)getRxNsub(rx);
-    if (_nsub0 > 0 && foceiLik0NBad == _nsub0) {
-      if (getOpNeq(_op0) > 0) {
-        stop(_("the ODE solve failed for every subject at the initial estimates; "
-               "try another solving method (rxControl(method=)) or other initial estimates"));
-      }
-      stop(_("the likelihood failed for every subject at the initial estimates; "
-             "try other initial estimates"));
-    }
-    if (op_focei.scaleObjective == 1) op_focei.scaleObjective=2;
+    foceiOfvInitObj(ret, _op0);
   } else {
     if (std::isnan(ret) || std::isinf(ret)){
       ret=5e100;
@@ -22866,18 +22876,25 @@ static int adjCbSeedPop(const FoceiGradPooledSetup &G, const arma::vec &r0, int 
   adjSeeds(sd, G.adjNout, outSeed);
   return 1;
 }
+static int adjCbSeedMode(int cSub, int nobs, double *outSeed, const AdjCtx &X, const VaeOuterE &E, AdjSub &S);
 // pass 0 of adjCb0: read the forward solve back and hand the engine its seed sets
 static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, const AdjCtx &X, AdjSub &S,
                      int &ok) {
   const FoceiGradPooledSetup &G = *X.G;
   const AdjMode &M = X.mode;
-  const int neta = G.neta, nOut = G.adjNout;
   ok = 0;
   if (np != G.adjNp || nBase != G.adjNbase || !adjReadBack(cSub, nobs, X, S)) return -1;
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
   if (M.kind == adjAgqNode) return adjCbSeedNode(G, E, nobs, outSeed, S);
   if (M.kind == adjAgqA) return adjCbSeedA(G, E, (*M.Amat)[(size_t)cSub], outSeed, S);
   if (M.kind == adjPop) return adjCbSeedPop(G, (*M.S0)[(size_t)cSub].K.R0bar, nobs, outSeed, S, ok);
+  return adjCbSeedMode(cSub, nobs, outSeed, X, E, S);
+}
+// adjCbSeed for the conditional modes: the q Hessian-row sets, then A's (or log-det's) set
+static int adjCbSeedMode(int cSub, int nobs, double *outSeed, const AdjCtx &X, const VaeOuterE &E, AdjSub &S) {
+  const FoceiGradPooledSetup &G = *X.G;
+  const AdjMode &M = X.mode;
+  const int neta = G.neta, nOut = G.adjNout;
   // FOCE's R0: the eta = 0 solve's R, or this solve's own
   const arma::vec &R0 = M.E0 != nullptr ? (*M.E0)[(size_t)cSub].R : E.R;
   if ((int)R0.n_elem != nobs ||
