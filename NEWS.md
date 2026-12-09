@@ -838,6 +838,11 @@
 
 ### Estimation
 
+- The analytic (`fast = TRUE`) outer gradient of an `ll()` endpoint (also
+  `est = "laplace"`) differenced the inner Hessian with 2 points, which
+  biased the column of a residual theta such as `prop.sd` by about 2e-5
+  relative.  Non-mu-referenced thetas now take a 4-point difference (two
+  more solves each; 13-24% slower gradient on the tested models).
 - `est = "saem"`'s uninformative-eta test no longer flags an eta that enters
   the prediction linearly (e.g. `v <- tv + eta.v` in a dose-free model); it
   only looked at the prediction's curvature, so those etas were frozen and

@@ -21217,6 +21217,38 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
   return true;
 }
 
+// Per-subject dH/dX for one outer direction by central difference of the inner Hessian.
+// A theta that moves by value (kk >= 0) can have a large 3rd derivative of H (a residual
+// scale such as prop.sd: H ~ theta^-2), which biases the 2-point difference by O(hFD^2),
+// so it takes the 4-point difference (O(hFD^4)).  Eta-only directions keep 2 points, as
+// does a theta within 4 hFD of 0 (the outer node must not cross it).
+static bool llHdiffFill(bool useHess2, const FoceiGradPooledSetup &G,
+                        const std::vector<double> &thVals, const std::vector<double> &thp,
+                        const std::vector<double> &thm, int kk, double hFD,
+                        const arma::mat &ebP, const arma::mat &ebM, const arma::mat &ebes,
+                        int cores, rx_solving_options *op, int nsub, int neta,
+                        std::vector<arma::mat> &dH) {
+  std::vector<arma::mat> Hp, Hm, Hp2, Hm2;
+  if (!llHblockFill(useHess2, G, thp, ebP, cores, op, nsub, neta, Hp) ||
+      !llHblockFill(useHess2, G, thm, ebM, cores, op, nsub, neta, Hm))
+    return false;
+  const bool four = kk >= 0 && std::fabs(thVals[(size_t)kk]) >= 4.0 * hFD;
+  if (four) {
+    std::vector<double> th2p = thVals, th2m = thVals;
+    th2p[(size_t)kk] += 2.0 * hFD; th2m[(size_t)kk] -= 2.0 * hFD;
+    const arma::mat e2p = 2.0 * ebP - ebes, e2m = 2.0 * ebM - ebes;
+    if (!llHblockFill(useHess2, G, th2p, e2p, cores, op, nsub, neta, Hp2) ||
+        !llHblockFill(useHess2, G, th2m, e2m, cores, op, nsub, neta, Hm2))
+      return false;
+  }
+  dH.assign((size_t)nsub, arma::mat());
+  for (size_t i = 0; i < (size_t)nsub; ++i) {
+    dH[i] = four ? arma::mat((8.0 * (Hp[i] - Hm[i]) - (Hp2[i] - Hm2[i])) / (12.0 * hFD))
+                 : arma::mat((Hp[i] - Hm[i]) / (2.0 * hFD));
+  }
+  return true;
+}
+
 static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
                              const std::vector<double> &thVals, const arma::mat &ebesIn,
                              const arma::mat &Oi, const arma::cube &dOiEst,
@@ -21351,26 +21383,26 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   // does).  When falling back to the augmented model the outer batch is what is wanted.
   {
     OdeSwapEsBatch _cfgBatch(useHess2 ? odeSlotHess2 : odeSlotOuter);
-    std::vector<arma::mat> Hp, Hm;
+    std::vector<arma::mat> dHs;
     for (int p = 0; p < nth + nom; ++p) {
       if (exactP[(size_t)p]) continue;          // dH/dX came from the 3rd-order block
       // A non-mu theta moves its VALUE; a mu-referenced one (and every omega) holds the
       // theta and moves only the eta, which is why thp/thm are per-parameter.
       std::vector<double> thp = thVals, thm = thVals;
+      int kk = -1;
       if (p < nth) {
         const int s = G.dirTh[(size_t)p] - 1;
         if (s >= neta) {
-          int kk = G.thPos[(size_t)p] - 1;      // ntheta position, not the direction index
+          kk = G.thPos[(size_t)p] - 1;          // ntheta position, not the direction index
           if (kk < 0 || kk >= (int)thVals.size()) return false;
           thp[(size_t)kk] += hFD; thm[(size_t)kk] -= hFD;
         }
       }
-      if (!llHblockFill(useHess2, G, thp, ebP[(size_t)p], cores, op, nsub, neta, Hp))
-        return false;
-      if (!llHblockFill(useHess2, G, thm, ebM[(size_t)p], cores, op, nsub, neta, Hm))
+      if (!llHdiffFill(useHess2, G, thVals, thp, thm, kk, hFD, ebP[(size_t)p], ebM[(size_t)p],
+                       ebes, cores, op, nsub, neta, dHs))
         return false;
       for (int i = 0; i < nsub; ++i) {
-        arma::mat dH = (Hp[(size_t)i] - Hm[(size_t)i]) / (2.0 * hFD);
+        arma::mat dH = dHs[(size_t)i];
         if (p >= nth) dH += dOiEst.slice(p - nth);
         if (!dH.is_finite()) return false;
         gInd(p, i) += arma::accu(Hi[(size_t)i] % dH);
@@ -28199,6 +28231,16 @@ static arma::mat vaePenOmegaWith(const arma::vec &omegaV) {
   return om;
 }
 
+// the second-moment matrix the vae omega M-step penalty is fit to
+static arma::mat vaePenOmegaMoments(const arma::mat &S, const arma::vec &omegaCur,
+                                    const arma::vec &omegaRaw, const arma::mat &dev,
+                                    int N, const arma::mat *offT, bool off) {
+  arma::mat Sm = off ? *offT : S;
+  if (!off && dev.n_cols == S.n_rows && dev.n_rows > 0) Sm = dev.t() * dev / (double)N;
+  Sm.diag() = omegaRaw.is_finite() && omegaRaw.n_elem == S.n_rows ? omegaRaw : omegaCur;
+  return Sm;
+}
+
 // Penalize the vae omega M-step update omegaCur (fixed dims held).
 // dev: N x zDim posterior means minus their centers (cross moments off the diagonal)
 // omegaRaw: the posterior second moments before fixed variances were restored
@@ -28216,9 +28258,7 @@ static bool vaePenOmegaCur(arma::vec &omegaCur, const arma::vec &omegaRaw,
     if (!omegaFix[k] && omegaCur[k] > 0) { fr.push_back(k); fc.push_back(k); }
   const bool off = offT != NULL && offFree != NULL && offT->n_rows == S.n_rows &&
     offFree->n_rows == S.n_rows;
-  arma::mat Sm = off ? *offT : S;
-  if (!off && dev.n_cols == S.n_rows && dev.n_rows > 0) Sm = dev.t() * dev / (double)N;
-  Sm.diag() = omegaRaw.is_finite() && omegaRaw.n_elem == S.n_rows ? omegaRaw : omegaCur;
+  arma::mat Sm = vaePenOmegaMoments(S, omegaCur, omegaRaw, dev, N, offT, off);
   if (off && !holdOff) {
     penOmegaAddFreeOff(S, Sm, [&](arma::uword i, arma::uword j) {
       return (*offFree)(i, j) != 0;
