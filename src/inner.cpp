@@ -8994,8 +8994,8 @@ struct FoceiGradPooledSetup : OuterCols {
   // the Laplace adjoint (an ll() fit with adjointGrad = TRUE): the adjoint model is the contracted model (x, S, sigma)
   // with the outputs (L, a_1 .. a_q, kappa); the weights W_kl (k <= l, l outer) are its last parameters (private to
   // a subject's solve, odeSwap.h), lapKap is the lhs column of kappa
-  // lapCens (-1: none): the lhs column of the prediction f of a censored fit; the variance r and their eta
-  // derivatives follow it (outputs q + 2 .. 3 q + 3)
+  // lapCens (-1: none): the lhs column of the prediction f of a censored fit; the variance r, their eta derivatives
+  // and their contractions kappa_f, kappa_r follow it (outputs q + 2 .. 3 q + 5)
   bool lapOn = false;
   int lapKap = -1, lapCens = -1;
 
@@ -9171,7 +9171,7 @@ static void loadGradPooledSetupList(List st) {
     if (G.adjOn && st.containsElementNamed("lapKap") && Rf_length(st["lapKap"]) == 1) {
       G.lapKap = as<int>(st["lapKap"]);
       if (st.containsElementNamed("lapCens") && Rf_length(st["lapCens"]) == 1) G.lapCens = as<int>(st["lapCens"]);
-      G.lapOn = G.lapKap >= 0 && G.adjNout == (G.lapCens >= 0 ? 3 * G.neta + 4 : G.neta + 2);
+      G.lapOn = G.lapKap >= 0 && G.adjNout == (G.lapCens >= 0 ? 3 * G.neta + 6 : G.neta + 2);
     }
   }
   // The (f,R) kernels contract a variance model; an ll() endpoint has none, because its
@@ -21124,8 +21124,8 @@ struct AdjSub {
   // the Laplace adjoint (adjLap, see lapCb0)
   arma::mat Q, Hi;
   arma::vec kap;
-  arma::mat Hti;            // the inverse Hessian of the inner objective itself (= Hi without censored observations)
-  arma::mat cz, rho;        // censored fit: (f, r, df/deta, dr/deta) per observation; the censored density's partials
+  // censored fit: (f, r, df/deta, dr/deta, kappa_f, kappa_r) per observation; the censored density's partials
+  arma::mat cz, rho;
   std::vector<char> isCens; // observations scored by the censored density
   std::shared_ptr<OdeSwapCmtScope> cmtHold;
 };
@@ -21932,12 +21932,13 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
 //   omega k:           eta' dOi_k eta - 2 tr28_k + tr(Hn^-1 dOi_k) - 2 lambda' dOi_k eta
 // AdjSub: C = Hn, Hi its inverse, Q the sets' quadratures (row q + 1: d pi / d eta), kap the kappa column.
 // Censored observations (M2 / M3 / M4 on a Gaussian endpoint): the objective scores them by the censored normal
-// density of (f, r) (doCensNormal1; uncensored when r is not a positive number), its log-determinant keeps the
-// uncensored d2L/deta2.  rho = minus that density's log: its first and second partials in (f, r) per observation,
-// and the observation's score row in E.a.
+// density of (f, r) (doCensNormal1; uncensored when r is not a positive number) and takes a finite difference of
+// the censored score as its inner Hessian (the second-order model is disarmed for such data).  rho = minus that
+// density's log: its partials in (f, r) up to the third order per observation (the manuscript's c, c', c'' for a
+// two-component g = (f, r)), and the observation's score row in E.a.
 static void lapCensObs(const FoceiGradPooledSetup &G, rx_solving_options_ind *ind, int nobs, VaeOuterE &E, AdjSub &S) {
   const int neta = G.neta;
-  S.rho.zeros(nobs, 5);
+  S.rho.zeros(nobs, 9);
   S.isCens.assign((size_t)nobs, 0);
   int ko = 0;
   for (int q = 0; q < getIndNallTimes(ind) && ko < nobs; ++q) {
@@ -21949,8 +21950,8 @@ static void lapCensObs(const FoceiGradPooledSetup &G, rx_solving_options_ind *in
     const double f = S.cz(ko, 0), r = S.cz(ko, 1);
     if ((cens != 0 || R_FINITE(lim)) && R_FINITE(r) && r > 0.0) {
       double cp[9] = {};
-      censNormalPartials(cens, getIndDv(ind, kk), lim, f, r, 2, cp);
-      for (int c = 0; c < 5; ++c) S.rho(ko, c) = cp[c];
+      censNormalPartials(cens, getIndDv(ind, kk), lim, f, r, 3, cp);
+      for (int c = 0; c < 9; ++c) S.rho(ko, c) = cp[c];
       S.isCens[(size_t)ko] = 1;
       for (int l = 0; l < neta; ++l) E.a(ko, l) = -(cp[0] * S.cz(ko, 2 + l) + cp[1] * S.cz(ko, 2 + neta + l));
     }
@@ -21966,7 +21967,7 @@ static bool lapReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   E.nobs = nobs;
   S.csVal.zeros(G.adjScale.size());
   S.kap.zeros(nobs);
-  if (G.lapCens >= 0) S.cz.zeros(nobs, 2 + 2 * G.neta);
+  if (G.lapCens >= 0) S.cz.zeros(nobs, 4 + 2 * G.neta);
   std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(odeSlotOuter)));
   std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
     S.kap[ko] = l[G.lapKap];
@@ -22027,16 +22028,32 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
       if (isFlat(o)) continue;
       const bool cs = (size_t)o < S.isCens.size() && S.isCens[(size_t)o];
       double *sL = outSeed + ((size_t)nRow * nobs + o) * nOut;   // the L / kappa set
-      if (sets & 4) sL[1 + neta] = 1.0;
       if (!cs) {
         for (int l = 0; l < nRow; ++l) outSeed[((size_t)l * nobs + o) * nOut + 1 + l] = 1.0;
         if (sets & 2) sL[0] = 1.0;
+        if (sets & 4) sL[1 + neta] = 1.0;
         continue;
       }
       // a censored observation: the score and its rows from the censored density of (f, r) (outputs neta + 2,
-      // neta + 3, then df/deta_l and dr/deta_l)
+      // neta + 3, then df/deta_l and dr/deta_l, then kappa_f and kappa_r)
       const double rf = S.rho(o, 0), rr = S.rho(o, 1), rff = S.rho(o, 2), rfr = S.rho(o, 3), rrr = S.rho(o, 4);
       if (sets & 2) { sL[neta + 2] = -rf; sL[neta + 3] = -rr; }
+      if ((sets & 4) && (int)S.Hi.n_rows == neta) {
+        // the log-determinant: tr(W d2l/deta2) with l = -rho(f, r), differentiated in its arguments
+        const arma::rowvec af = S.cz.row(o).cols(2, 1 + neta), ar = S.cz.row(o).cols(2 + neta, 1 + 2 * neta);
+        const arma::rowvec Waf = 0.5 * af * S.Hi, War = 0.5 * ar * S.Hi;
+        const double qff = arma::dot(Waf, af), qfr = arma::dot(Waf, ar), qrr = arma::dot(War, ar);
+        const double kf = S.cz(o, 2 + 2 * neta), kr = S.cz(o, 3 + 2 * neta);
+        const double rfff = S.rho(o, 5), rffr = S.rho(o, 6), rfrr = S.rho(o, 7), rrrr = S.rho(o, 8);
+        sL[neta + 2] -= rfff * qff + 2.0 * rffr * qfr + rfrr * qrr + rff * kf + rfr * kr;
+        sL[neta + 3] -= rffr * qff + 2.0 * rfrr * qfr + rrrr * qrr + rfr * kf + rrr * kr;
+        for (int l = 0; l < neta; ++l) {
+          sL[neta + 4 + l] = -2.0 * (rff * Waf[l] + rfr * War[l]);
+          sL[2 * neta + 4 + l] = -2.0 * (rfr * Waf[l] + rrr * War[l]);
+        }
+        sL[3 * neta + 4] = -rf;
+        sL[3 * neta + 5] = -rr;
+      }
       for (int l = 0; l < nRow; ++l) {
         double *sl = outSeed + ((size_t)l * nobs + o) * nOut;
         const double af = S.cz(o, 2 + l), ar = S.cz(o, 2 + neta + l);
@@ -22064,16 +22081,6 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
   const arma::mat Afwd = *X.Oi - S.C;
   arma::mat Aq = S.Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
   Aq = 0.5 * (Aq + Aq.t());
-  if (std::find(S.isCens.begin(), S.isCens.end(), (char)1) != S.isCens.end()) {
-    // censored observations: the rows are those of the inner objective's own Hessian, which is not the
-    // log-determinant's (lambda and the eta predictor take this one)
-    arma::mat Lc;
-    const arma::mat Ht = *X.Oi - Aq;
-    if (!Ht.is_finite() || !arma::chol(Lc, Ht) || !arma::inv_sympd(S.Hti, Ht)) return 0;
-    ok = 1;
-    return 0;
-  }
-  S.Hti = S.Hi;
   double a0 = NA_REAL, r0 = NA_REAL;
   rxGetSolveAtolRtol(&a0, &r0);
   const double tol = std::max(1e-6, 1e3 * (R_FINITE(r0) ? r0 : 0.0)) * (1.0 + arma::norm(Afwd, "inf"));
@@ -22283,7 +22290,7 @@ static void lapAdjScaled(const FoceiGradPooledSetup &G, const AdjSub &Si, const 
       gi[p] = Si.csVal[(size_t)p] * (s > 0 ? mu[s - 1] : gi[-s - 1]);
       if (gradWantEtaP)
         eP.col(p) = Si.csVal[(size_t)p] *
-          (s > 0 ? arma::vec(Si.Hti * arma::vec(Si.Q.col(nAdj + s - 1).head(neta))) : arma::vec(eP.col(-s - 1)));
+          (s > 0 ? arma::vec(Si.Hi * arma::vec(Si.Q.col(nAdj + s - 1).head(neta))) : arma::vec(eP.col(-s - 1)));
     }
 }
 // One subject's Laplace adjoint gradient gi (and d eta-hat / d p in eP when gradWantEtaP)
@@ -22296,7 +22303,7 @@ static void lapAdjSubject(const FoceiGradPooledSetup &G, const AdjSub &Si, const
   else sc.zeros();
   arma::vec dpi(neta);
   for (int l = 0; l < neta; ++l) dpi[l] = Si.Q(neta + 1, nAdj + l);
-  const arma::vec lam = Si.Hti * (sc - dpi);
+  const arma::vec lam = Si.Hi * (sc - dpi);
   const arma::vec mu = -2.0 * (Oi * (eta - lam));   // the mu-referenced thetas' scores
   gi.zeros(nth + nom);
   eP.zeros(neta, nth + nom);
@@ -22305,12 +22312,12 @@ static void lapAdjSubject(const FoceiGradPooledSetup &G, const AdjSub &Si, const
     if (G.adjType[(size_t)p] == 0) {
       const int k = G.adjSrc[(size_t)p] - 1;
       gi[p] = mu[k];
-      if (gradWantEtaP) eP.col(p) = Si.Hti * arma::vec(Si.Q.col(nAdj + k).head(neta));
+      if (gradWantEtaP) eP.col(p) = Si.Hi * arma::vec(Si.Q.col(nAdj + k).head(neta));
     } else if (G.adjType[(size_t)p] == 1) {
       double v = Si.Q(neta, rank);
       for (int l = 0; l < neta; ++l) v -= lam[l] * Si.Q(l, rank);
       gi[p] = -2.0 * v;
-      if (gradWantEtaP) eP.col(p) = Si.Hti * arma::vec(Si.Q.col(rank).head(neta));
+      if (gradWantEtaP) eP.col(p) = Si.Hi * arma::vec(Si.Q.col(rank).head(neta));
       rank++;
     }
   }
@@ -22319,7 +22326,7 @@ static void lapAdjSubject(const FoceiGradPooledSetup &G, const AdjSub &Si, const
     const arma::mat &dOi = dOiEst.slice(k);
     gi[nth + k] = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * tr28[k] + arma::accu(Si.Hi % dOi) -
       2.0 * arma::dot(lam, dOi * eta);
-    if (gradWantEtaP) eP.col(nth + k) = Si.Hti * (-(dOi * eta));
+    if (gradWantEtaP) eP.col(nth + k) = Si.Hi * (-(dOi * eta));
   }
 }
 static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
