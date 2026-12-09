@@ -573,6 +573,8 @@
 
 ## Bug fixes
 
+- `covFull = TRUE` repairs an indefinite full R the way the native theta step does, so the reported covariance no longer depends on the sign of a noise-level eigenvalue (#1698).
+
 - The persisted FOCEi model cache (`rxCreateCache()`) is now also keyed on the
   analytic outer gradient's sensitivity direction map, so a model compiled
   for another map (after a change in which thetas reuse an eta's direction)
