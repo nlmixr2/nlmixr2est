@@ -47,13 +47,7 @@ NULL
       }
     },
     censoring = function(x) {
-      # censored observations of a Gaussian endpoint are scored by the censored normal density of (f, r)
-      if (isTRUE(x$facts$cens)) {
-        .pd <- x$ui$predDfFocei
-        if (!all(.pd$distribution %in% c("norm", "dnorm")) || !all(.pd$transform == "untransformed")) {
-          "censored observations (CENS / LIMIT) of a non-Gaussian or transformed endpoint are not covered"
-        }
-      }
+      if (isTRUE(x$facts$cens)) "censored observations (CENS / LIMIT) are not covered"
     }
   ),
   text = list(
@@ -263,24 +257,6 @@ NULL
     setNames(vapply(.eta, function(.p) .toRx(.g1(.pred, .p)), ""), paste0("rx_f1_", .eta)),
     rx_lkap_ = .toRx(.con(.pred, function(.p, .r) .g2n(.pred, .p, .r)))
   )
-  if (isTRUE(split$facts$cens)) {
-    # censored observations: the prediction, the variance and their eta derivatives (the censored density's
-    # arguments) are outputs too
-    .pf <- get0("rx_pred_f_", envir = .s, inherits = FALSE)
-    .rr <- get0("rx_r_", envir = .s, inherits = FALSE)
-    if (is.null(.pf) || is.null(.rr)) {
-      return(.foceiAnalyticNote("censored observations of this endpoint are not covered"))
-    }
-    .pf <- symengine::S(.pf)
-    .rr <- symengine::S(.rr)
-    .outs <- c(
-      .outs,
-      rx_cf_ = .toRx(.pf),
-      rx_cr_ = .toRx(.rr),
-      setNames(vapply(.eta, function(.p) .toRx(.g1(.pf, .p)), ""), paste0("rx_cf1_", .eta)),
-      setNames(vapply(.eta, function(.p) .toRx(.g1(.rr, .p)), ""), paste0("rx_cr1_", .eta))
-    )
-  }
   .adj <- .foceiAdjointBody(
     paste(c(.baseOde, .dose, .s1, .sgOde, .icL, paste0(names(.outs), "=", .outs)), collapse = "\n"),
     .st,
@@ -320,15 +296,7 @@ NULL
   if (!identical(utils::tail(rxode2::rxModelVars(.augMod)$params, length(.wNames)), .wNames)) {
     return(.foceiAnalyticNote("the weight parameters of the contracted model are not its last parameters"))
   }
-  .lhs <- rxode2::rxModelVars(.augMod)$lhs
-  .adj$lap <- list(kap = match("rx_lkap_", .lhs) - 1L)
-  if (isTRUE(split$facts$cens)) {
-    .ic <- match(names(.outs)[-seq_len(.q + 2L)], .lhs)
-    if (anyNA(.ic) || !identical(.ic, .ic[1L] + seq_along(.ic) - 1L)) {
-      return(.foceiAnalyticNote("the censoring outputs of the adjoint model are not in order"))
-    }
-    .adj$lap$cens <- .ic[1L] - 1L
-  }
+  .adj$lap <- list(kap = match("rx_lkap_", rxode2::rxModelVars(.augMod)$lhs) - 1L)
   .P0 <- .P2[0L, , drop = FALSE]
   list(
     augMod = .augMod,
