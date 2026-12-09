@@ -87,13 +87,14 @@ nmTest({
 
   test_that("what the AGQ route does not cover says why once and keeps the forward gradient", {
     .skipAdj()
-    # Laplace (nAGQ = 1) is not part of this route
+    # nAGQ = 1 under est = "agq" is the Laplace objective: the Laplace route takes it (no message), gradient as the forward one
     .r <- .fitMsg(.agqMod, .ctl(TRUE, k = 1L, iter = 2L))
-    expect_equal(
-      sum(grepl("adjointGrad: Laplace \\(nAGQ = 1\\) is not covered; using the forward analytic gradient", .r$msg)),
-      1L
-    )
-    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    expect_equal(sum(grepl("adjointGrad:", .r$msg)), 0L)
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    .g1 <- .foceiGradDirect(.fit(TRUE, k = 1L))
+    .g0 <- .foceiGradDirect(.fit(FALSE, k = 1L, etaPolish = "none"))
+    expect_false(is.null(.g1))
+    expect_equal(.g1, .g0, tolerance = 1e-6)
     # another solver
     .r <- .fitMsg(.agqMod, .ctl(TRUE, iter = 2L, method = "dop853"))
     expect_equal(sum(grepl("adjointGrad: the 'dop853' solver is not covered", .r$msg)), 1L)
@@ -134,5 +135,81 @@ nmTest({
     .r <- .fitMsg(.llMod, .ctl(TRUE, iter = 1L))
     expect_equal(sum(grepl("adjointGrad: an ll\\(\\) endpoint with nAGQ > 1 is not covered", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
+  })
+
+  test_that("an AGQ option the route does not differentiate is declined with one message (Gaussian form)", {
+    .skipAdj()
+    for (.o in list(
+      list(agqCenter = "start"), list(agqCenter = "prior"), list(agqLow = -50), list(agqHi = 50), list(cholSEOpt = TRUE)
+    )) {
+      .r <- .fitMsg(.agqMod, do.call(.ctl, c(list(TRUE, iter = 1L), .o)))
+      .m <- .r$msg[grepl("adjointGrad:", .r$msg)]
+      expect_equal(length(.m), 1L, info = names(.o))
+      expect_match(.m, "adaptive quadrature with", fixed = TRUE, info = names(.o))
+      expect_equal(.r$fit$env$nAdjSeeded, 0L, info = names(.o))
+    }
+  })
+
+  test_that("a declined AGQ fit of an ll() endpoint runs on finite differences, not on the Laplace-type ll() gradient", {
+    .skipAdj()
+    .llF <- function() {
+      ini({
+        tka <- log(1.5)
+        tcl <- log(2.7)
+        tv <- log(31.5)
+        tf <- -0.1
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        f(depot) <- exp(tf)
+        cp <- center / v
+        ll(err) ~ -0.5 * log(2 * pi) - log(add.sd) - 0.5 * ((DV - cp) / add.sd)^2
+      })
+    }
+    .r <- .fitMsg(.llF, .ctl(TRUE, iter = 1L))
+    .r0 <- .fitMsg(.llF, .ctl(FALSE, iter = 1L))
+    expect_equal(sum(grepl("adjointGrad: .*using finite differences", .r$msg)), 1L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    # the same gradient route as adjointGrad = FALSE: none analytic
+    expect_equal(.r$fit$env$nAnalyticGradDirect, .r0$fit$env$nAnalyticGradDirect)
+    expect_equal(.r$fit$objf, .r0$fit$objf, tolerance = 1e-8)
+  })
+
+  test_that("per-subject check and refusal in the AGQ route: re-solved tighter, or the fit starts again once", {
+    .skipAdj()
+    skip_if_not(all(.rxode2Optional()[c("adjCheckSet", "adjCheckStat")]), "this rxode2 has no reversal check slots")
+    on.exit({
+      Sys.unsetenv("NLMIXR2EST_ADJ_CHECK_FORCE")
+      Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
+    }, add = TRUE)
+    .f0 <- .fit(FALSE, iter = 4L, etaPolish = "none")
+    # needs the check / fails its first attempt: verified or re-solved tighter, the fit stays on the adjoint
+    Sys.setenv(NLMIXR2EST_ADJ_CHECK_FORCE = "1:1,4:0")
+    .r <- .fitMsg(.agqMod, .ctl(TRUE, iter = 4L))
+    Sys.unsetenv("NLMIXR2EST_ADJ_CHECK_FORCE")
+    .n <- .r$fit$env$nAdjCheck
+    expect_gt(.n[["retight"]], 0L)
+    expect_equal(.n[["failed"]], 0L)
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    expect_false(any(grepl("the fit starts again", .r$msg)))
+    expect_equal(sum(grepl("reversal check ran on", .r$msg)), 1L)
+    expect_equal(.r$fit$objf, .f0$objf, tolerance = 1e-5)
+    # a subject that never verifies, or one refused in the solve: no per-subject finite difference for the quadrature, the fit
+    # starts again on the forward gradient, once, and not by the accident of an empty matrix (site 19)
+    for (.h in c("NLMIXR2EST_ADJ_CHECK_FORCE=3:99", "NLMIXR2EST_OUTER_FAIL_ID=2")) {
+      .kv <- strsplit(.h, "=", fixed = TRUE)[[1L]]
+      do.call(Sys.setenv, stats::setNames(list(.kv[2L]), .kv[1L]))
+      .r <- .fitMsg(.agqMod, .ctl(TRUE, iter = 2L))
+      Sys.unsetenv(.kv[1L])
+      expect_equal(sum(grepl("the fit starts again", .r$msg)), 1L, info = .h)
+      expect_false(any(grepl("site #19", .r$msg, fixed = TRUE)), info = .h)
+      expect_equal(.r$fit$env$nAdjSeeded, 0L, info = .h)
+    }
   })
 })
