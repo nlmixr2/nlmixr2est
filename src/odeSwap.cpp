@@ -230,6 +230,29 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   return true;
 }
 
+// The inner-family models (inner, pred, innerHess2) are solved through the POOL's parameter vector, which is laid out
+// for the pool model.  When another model (the adjoint outer model, say) is the widest and so sizes the pool, those
+// models read their parameters by position from a vector laid out in ITS order: finite, wrong values (a t endpoint's
+// nu, DV and CMT read from the wrong slots gave an objective shifted by a constant per observation).  Nothing else
+// checks that, so a fit whose pool is sized by another model must have these layouts match it, name for name (as a
+// prefix), or it stops here.
+static void odeSwapCheckInnerFamilyLayouts() {
+  const OdePoolPlan &p = odeSwapPlan();
+  if (p.poolSlot < 0) return;
+  static const int fam[] = {odeSlotInner, odeSlotPred, odeSlotHess2};
+  for (size_t k = 0; k < sizeof(fam) / sizeof(fam[0]); ++k) {
+    const int s = fam[k];
+    if (s == p.poolSlot || !_odeReg[s].loaded) continue;
+    if (odeSwapParLayoutMatch(_odeReg[s].parNames, _odeReg[p.poolSlot].parNames)) continue;
+    std::string a, b;
+    for (size_t i = 0; i < _odeReg[s].parNames.size(); ++i) a += (i ? ", " : "") + _odeReg[s].parNames[i];
+    for (size_t i = 0; i < _odeReg[p.poolSlot].parNames.size(); ++i) b += (i ? ", " : "") + _odeReg[p.poolSlot].parNames[i];
+    Rcpp::stop("the solve pool is sized by the model in slot %d whose parameters are (%s), but the model in slot %d reads "
+               "them in the order (%s): its values would be read from the wrong places (a wrong objective); this fit stops",
+               p.poolSlot, b.c_str(), s, a.c_str());
+  }
+}
+
 bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   if (fns == NULL) return false;
   if (!odeSwapDeclare(slot, name, obj)) return false;
@@ -243,6 +266,7 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   List mv = rxode2::rxModelVars_(RObject(obj));
   rxUpdateFuns(as<SEXP>(mv["trans"]), fns);
   _odeReg[slot].fns = fns;
+  odeSwapCheckInnerFamilyLayouts();
   for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) _odeReg[slot].adjLay[i] = -1;
   _odeReg[slot].hasAdj = nmAdjLayout != NULL && nmAdjLayout(mv, 0, _odeReg[slot].adjLay) == 0;
   // the enable function is looked up through R, so here (serial); later
