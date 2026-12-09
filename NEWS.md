@@ -87,6 +87,11 @@
 
 ## New features
 
+- The analytic outer gradient and `covMethod = "analytic"` covariance now handle
+  a structural parameter that is the mu-reference of more than one random effect
+  (one typical value entering two parameters, each with its own eta), which
+  previously fell back to finite differences.  The parameter takes its own
+  sensitivity direction instead of reusing one eta's.
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route) takes a
   mu-referenced covariate coefficient on an eta with a subject-constant
   covariate (`cl <- exp(tcl + wtcl * log(WT / 70) + eta.cl)`) in closed form:
@@ -681,6 +686,17 @@
   Before, the parameter-space second-order reads were `NA` there and every subject fell
   back to the per-subject finite difference.  It matches the model written as ODEs.  A
   parameter with an eta still uses the finite difference (#1583).
+- A `linCmt()` parameter with both an eta and a time-varying covariate now takes the
+  analytic `fast` outer gradient as well.  The inner model keeps that eta's sensitivity
+  carry as its last states, so the augmented outer models declare the same carry states
+  and every model of the shared solve has one state layout; before, the outer model was
+  declined and the gradient was a finite difference.  It matches the model written as
+  ODEs (#1583).  With `linCmtSensCarry = "none"` it keeps the finite difference.
+- The shared solve of a FOCEi-family fit is now sized by the inner model when it has as
+  many states as the augmented outer model (before: by the model with the most lhs).
+  rxode2 runs the sizing model's `calc_lhs()` on every record of every solve, so each
+  inner solve ran the outer model too; a `linCmt()` fit with a time-varying covariate
+  evaluates its objective about 3 times faster.
 
 - `rxUiDeparse()` of a `saemControl()` writes `rmcmc`, `nu`, `trace`, `nBurn`, `nEm`
   and `nmc` with enough digits to read back the same value (a non-terminating `rmcmc`
