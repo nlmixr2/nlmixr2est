@@ -7908,8 +7908,8 @@ static inline double foceiOfv0(double *theta){
   if (R_FINITE(r) && op_focei.npars > 0) { _ofvLastX.assign(theta, theta + op_focei.npars); _ofvLastRet = r; }
   return r;
 }
-static inline double foceiOfv0Impl(double *theta){
-  if (_covStage >= 0) _covEvals[_covStage]++;
+// before an objective evaluation: count the sticky recalculation and reset or keep the subjects' tolerances
+static inline void foceiOfvTolPrepare() {
   if (op_focei.objfRecalN != 0 && !op_focei.calcGrad) {
     op_focei.stickyRecalcN1++;
     if (op_focei.indTolRelax) {
@@ -7932,32 +7932,40 @@ static inline double foceiOfv0Impl(double *theta){
       }
     }
   }
+}
+// after a non-finite objective: loosen the tolerance of the failing subjects (or of all of them)
+static inline void foceiOfvTolLoosen(rx_solving_options *_op0) {
+  op_focei.reducedTol=1;
+  if (op_focei.indTolRelax) {
+    // Only loosen subjects whose ODE solve produced NaN/Inf; stiff subjects
+    // accumulate loosening across calls; non-stiff subjects are unaffected.
+    if (getOpNeq(_op0) > 0) {
+      int _nsub = (int)getRxNsubAndMix(rx);
+      for (int _i = 0; _i < _nsub; _i++) {
+        rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
+        if (odeSwapIndBadSolve(_op0, _indI)) {
+          setIndTolFactor(_indI, getIndTolFactor(_indI) * op_focei.odeRecalcFactor);
+        }
+      }
+    }
+  } else {
+    // Loosen all subjects uniformly.
+    int _nsub = (int)getRxNsubAndMix(rx);
+    for (int _i = 0; _i < _nsub; _i++) {
+      rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
+      setIndTolFactor(_indI, getIndTolFactor(_indI) * op_focei.odeRecalcFactor);
+    }
+  }
+}
+static inline double foceiOfv0Impl(double *theta){
+  if (_covStage >= 0) _covEvals[_covStage]++;
+  foceiOfvTolPrepare();
   double ret = foceiObjFromLik0(theta);
   rx_solving_options *_op0 = getSolvingOptions(rx);
   while (!op_focei.calcGrad && op_focei.stickyRecalcN1 <= op_focei.stickyRecalcN &&
          (std::isnan(ret) || std::isinf(ret)) &&
          op_focei.objfRecalN < op_focei.maxOdeRecalc){
-    op_focei.reducedTol=1;
-    if (op_focei.indTolRelax) {
-      // Only loosen subjects whose ODE solve produced NaN/Inf; stiff subjects
-      // accumulate loosening across calls; non-stiff subjects are unaffected.
-      if (getOpNeq(_op0) > 0) {
-        int _nsub = (int)getRxNsubAndMix(rx);
-        for (int _i = 0; _i < _nsub; _i++) {
-          rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
-          if (odeSwapIndBadSolve(_op0, _indI)) {
-            setIndTolFactor(_indI, getIndTolFactor(_indI) * op_focei.odeRecalcFactor);
-          }
-        }
-      }
-    } else {
-      // Loosen all subjects uniformly.
-      int _nsub = (int)getRxNsubAndMix(rx);
-      for (int _i = 0; _i < _nsub; _i++) {
-        rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
-        setIndTolFactor(_indI, getIndTolFactor(_indI) * op_focei.odeRecalcFactor);
-      }
-    }
+    foceiOfvTolLoosen(_op0);
     ret = foceiObjFromLik0(theta);
     op_focei.objfRecalN++;
   }
