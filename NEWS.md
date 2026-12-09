@@ -2,6 +2,13 @@
 
 ## Performance
 
+- The outer Hessian of a trust fit no longer re-evaluates the objective at the
+  point the optimizer just evaluated: the EBEs of that evaluation are reused
+  (same theta), which removes the inner problem's solves (about 80 % of the
+  forward steps and half of the time of a Hessian call on a 5-state, 4-eta
+  model).  With `rxControl(lsodaSensBlock = TRUE)` the sweep's forward solve
+  uses rxode2's block iteration matrix.
+
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
   direction stride to the number of directions, rounded up to a power of two,
   instead of the default 16, which zeroed several thousand doubles per record
