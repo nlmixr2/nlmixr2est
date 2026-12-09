@@ -23493,7 +23493,7 @@ static bool llGradSetupOk(const FoceiGradPooledSetup &G, rx_solving_options *&op
   rx = getRxSolve_();
   if (rx == NULL) return false;
   op = getSolvingOptions(rx);
-  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op)) return false;
+  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op, G.lapOn)) return false;
   // ... and the installed column map must name columns that model actually has
   return outerColsWithin(G, odeSwapNlhs(odeSlotOuter));
 }
