@@ -21976,7 +21976,7 @@ static bool lapReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   return true;
 }
 // Is the adjoint model's log-density of every observation the one the objective evaluation kept (llikObs)?
-static bool lapLlikIsObjective(int cSub, int nobs, const VaeOuterE &E) {
+static bool lapLlikIsObjective(int cSub, int nobs, const VaeOuterE &E, const std::vector<char> &isCens) {
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, cSub);
   const double *llikObs = inds_focei[cSub].llikObs;
   if (llikObs == NULL) return false;
@@ -21987,7 +21987,9 @@ static bool lapLlikIsObjective(int cSub, int nobs, const VaeOuterE &E) {
   for (int q = 0; q < getIndNallTimes(ind) && ko < nobs; ++q) {
     const int kk = getIndIx(ind, q);
     if (getIndEvid(ind, kk) != 0) continue;
-    if (!(std::fabs(E.f[ko] - llikObs[kk]) <= tol * (1.0 + std::fabs(llikObs[kk])))) return false;
+    // (a censored observation is scored by the censored density of (f, r), not by this output)
+    const bool cs = (size_t)ko < isCens.size() && isCens[(size_t)ko];
+    if (!cs && !(std::fabs(E.f[ko] - llikObs[kk]) <= tol * (1.0 + std::fabs(llikObs[kk])))) return false;
     ko++;
   }
   return true;
@@ -22015,7 +22017,7 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
     // evaluation left in llikObs at this eta): where it is not -- an observation the objective scores by another
     // rule, a zero prediction with a non-zero observation under a proportional error for one -- the gradient
     // would be that of another function
-    if (plain && !lapLlikIsObjective(cSub, nobs, E)) {
+    if (plain && !lapLlikIsObjective(cSub, nobs, E, S.isCens)) {
       op_focei.lapKink = 1;
       if (dbg) REprintf("[lapAdj] subject %d: the log-density of an observation is not the objective's\n", cSub);
       return -1;
