@@ -107,10 +107,10 @@ NULL
 #' @return the outer-model list `rxUiGet.foceiOuter()` returns, or `NULL` with the reason in
 #'   `.foceiAnalyticWhy$detail`
 #' @noRd
-.foceiLapAugModel <- function(ui, dir, split) {
+.foceiLapAugModel <- function(ui, dir, split, plain = FALSE) {
   .key <- tryCatch(
     paste0(
-      "lap|",
+      if (plain) "lapplain|" else "lap|",
       rxUiGet.foceiModelDigest(list(ui)),
       "|",
       paste(c(split$dirs, split$adjTheta, split$type, split$scale), collapse = ","),
@@ -126,7 +126,7 @@ NULL
     }
   }
   .foceiAnalyticNote(NULL)
-  .res <- tryCatch(.foceiLapAugBuild(ui, dir, split, .key), error = function(e) {
+  .res <- tryCatch(.foceiLapAugBuild(ui, dir, split, .key, plain), error = function(e) {
     .foceiAnalyticNote(conditionMessage(e))
   })
   if (!is.null(.key) && !is.null(.res)) {
@@ -143,7 +143,7 @@ NULL
 }
 
 # one build of the model; see .foceiLapAugModel
-.foceiLapAugBuild <- function(ui, dir, split, .key) {
+.foceiLapAugBuild <- function(ui, dir, split, .key, plain = FALSE) {
   # (rxUiGet.loadPruneSens() directly, not `ui$loadPruneSens`: the closed-form llik() build must not be left in the
   # ui's cache, where the objective's own model would pick it up and drop the densities' constants)
   .s <- .foceiWithLlik(rxUiGet.loadPruneSens(list(ui)))
@@ -263,15 +263,33 @@ NULL
     setNames(vapply(.eta, function(.p) .toRx(.g1(.pred, .p)), ""), paste0("rx_f1_", .eta)),
     rx_lkap_ = .toRx(.con(.pred, function(.p, .r) .g2n(.pred, .p, .r)))
   )
-  .adj <- .foceiAdjointBody(
-    paste(c(.baseOde, .dose, .s1, .sgOde, .icL, paste0(names(.outs), "=", .outs)), collapse = "\n"),
-    .st,
-    .eta,
-    .dose,
-    .pastLines,
-    split,
-    outs = names(.outs)
-  )
+  .adj <- if (plain) {
+    # the states-only node model of an AGQ gradient: the base states, no tangents, no sigma, the output L alone
+    .outsP <- c(rx_predf_ = .toRx(.pred))
+    .foceiAdjointBody(
+      paste(
+        c(.baseOde, .dose, .s1, .icL[!grepl("rx__sens_|rx_sg_", .icL)], paste0(names(.outsP), "=", .outsP)),
+        collapse = "\n"
+      ),
+      .st,
+      .eta,
+      .dose,
+      .pastLines,
+      split,
+      outs = names(.outsP),
+      plain = TRUE
+    )
+  } else {
+    .foceiAdjointBody(
+      paste(c(.baseOde, .dose, .s1, .sgOde, .icL, paste0(names(.outs), "=", .outs)), collapse = "\n"),
+      .st,
+      .eta,
+      .dose,
+      .pastLines,
+      split,
+      outs = names(.outs)
+    )
+  }
   if (is.character(.adj)) {
     return(.foceiAnalyticNote(.adj))
   }
@@ -295,16 +313,16 @@ NULL
   .modTxt <- paste(c(.param, .cmtPre, .modTxt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n")
   # the shared parameters in the solve pool's order, the weights LAST: they are set per subject in a private copy
   # of the subject's parameter vector (OdeSwapParScope)
-  .modTxt <- .foceiPoolParamLine(.modTxt, .wNames)
+  .modTxt <- .foceiPoolParamLine(.modTxt, if (plain) character(0) else .wNames)
   .augMod <- local({
     .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
     on.exit(options(.oO))
     .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
   })
-  if (!identical(utils::tail(rxode2::rxModelVars(.augMod)$params, length(.wNames)), .wNames)) {
+  if (!plain && !identical(utils::tail(rxode2::rxModelVars(.augMod)$params, length(.wNames)), .wNames)) {
     return(.foceiAnalyticNote("the weight parameters of the contracted model are not its last parameters"))
   }
-  .adj$lap <- list(kap = match("rx_lkap_", rxode2::rxModelVars(.augMod)$lhs) - 1L)
+  if (!plain) .adj$lap <- list(kap = match("rx_lkap_", rxode2::rxModelVars(.augMod)$lhs) - 1L)
   .P0 <- .P2[0L, , drop = FALSE]
   list(
     augMod = .augMod,

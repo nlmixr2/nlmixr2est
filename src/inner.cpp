@@ -8992,7 +8992,7 @@ static void loadGradPooledSetupList(List st) {
       G.lapOn = G.lapKap >= 0 && G.adjNout == G.neta + 2;
     }
     // the plain node model of an AGQ adjoint gradient: a copy of this setup with its own companion and columns
-    if (G.adjOn && G.hasNode && !G.lapOn && st.containsElementNamed("nodeAdj") && !Rf_isNull(st["nodeAdj"])) {
+    if (G.adjOn && G.hasNode && st.containsElementNamed("nodeAdj") && !Rf_isNull(st["nodeAdj"])) {
       auto N = std::make_shared<FoceiGradPooledSetup>(G);
       N->nodeG.reset();
       static_cast<OuterCols &>(*N) = G.colsNode;
@@ -21675,18 +21675,18 @@ static bool lapReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   E.nobs = nobs;
   S.csVal.zeros(G.adjScale.size());
   S.kap.zeros(nobs);
-  std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(odeSlotOuter)));
+  std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(X.slot)));
   std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
-    S.kap[ko] = l[G.lapKap];
+    if (G.lapKap >= 0) S.kap[ko] = l[G.lapKap];
     if (ko == 0)
       for (size_t p = 0; p < G.adjScale.size(); ++p) if (G.adjType[p] == 2) S.csVal[p] = l[G.adjScale[p]];
   };
-  if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, G.neta, nobs, lhs.data(), E, &grab)) return false;
+  if (!outerReadE(X.slot, rx, X.op, ind, cSub, X.fns, G, G.neta, nobs, lhs.data(), E, &grab)) return false;
   (*X.pre)[(size_t)cSub] = 1;
   // the endpoint (CMT) basis of this model while the engine sweeps: a model that shares the pool with a larger
   // one reads its endpoint switch (rxEq(CMT, n)) in its own numbering, which the companion's output gradients
   // need too; the shift is undone when the sweep's quadratures are back
-  S.cmtHold.reset(new OdeSwapCmtScope(odeSlotOuter, X.op, ind));
+  S.cmtHold.reset(new OdeSwapCmtScope(X.slot, X.op, ind));
   return true;
 }
 // The Laplace branch of adjCb0.  Pass 0: read the subject back and seed the neta + 1 output sets; pass 1: take
@@ -22141,6 +22141,20 @@ static bool lapAdjAgqGrad(const FoceiGradPooledSetup &G, const std::vector<doubl
   std::vector<arma::vec> phi((size_t)nsub, arma::vec(nn));
   std::vector<arma::vec> csVal((size_t)nsub);
   const arma::mat zeroW(nsub, nW, arma::fill::zeros);
+  // the nodes run on the plain (states-only, output L) adjoint model when the fit built one and it can share the pool
+  const FoceiGradPooledSetup *Gn = &G;
+  int nodeSlot = odeSlotOuter;
+  rxSolveF *nodeFns = &rxVaeOuter;
+  std::unique_ptr<OdeSwapEsBatch> nodeBatch;
+  if (G.nodeG != nullptr && odeSwapCanPool(odeSlotOuterNode) == odeDenyNone && rxOuterNode.calc_lhs != NULL &&
+      odeSwapCheckLhsWidth(odeSlotOuterNode, &rxOuterNode, rx, op) &&
+      outerColsWithin(*G.nodeG, odeSwapNlhs(odeSlotOuterNode)) && getenv("NLMIXR2EST_AGQ_ZNODES") == NULL) {
+    Gn = G.nodeG.get();
+    nodeSlot = odeSlotOuterNode;
+    nodeFns = &rxOuterNode;
+    nodeBatch.reset(new OdeSwapEsBatch(odeSlotOuterNode));
+  }
+  const bool plainNodes = nodeSlot == odeSlotOuterNode;
   for (int k = 0; k < nn; ++k) {
     arma::mat etaK((unsigned int)nsub, (unsigned int)neta);
     for (int i = 0; i < nsub; ++i)
@@ -22150,8 +22164,30 @@ static bool lapAdjAgqGrad(const FoceiGradPooledSetup &G, const std::vector<doubl
     std::vector<AdjSub> Sk;
     AdjMode nodeMode;
     nodeMode.kind = adjLap; nodeMode.lapSets = 2; nodeMode.lapW = &zeroW;
-    int site = adjSolve(G, thVals, etaK, Oi, cores, op, nsub, neta, Ek, Sk, nodeMode);
+    std::vector<int> nodeChk;
+    int site = adjSolve(*Gn, thVals, etaK, Oi, cores, op, nsub, neta, Ek, Sk, nodeMode, nodeSlot, nodeFns, plainNodes ? &nodeChk : nullptr);
     for (AdjSub &Si : Sk) Si.cmtHold.reset();
+    if (site == 0 && plainNodes) {
+      // a subject-node whose reversal needs rxode2's check (or failed / skipped it) has no verified sweep on the states-only model:
+      // it is solved again on the outer model with the check armed (and its tolerance ladder)
+      bool any = false;
+      for (int i = 0; i < nsub; ++i) if (nodeChk[(size_t)i] >= 2) any = true;
+      if (any) {
+        nodeBatch.reset();
+        std::vector<VaeOuterE> Ez((size_t)nsub);
+        std::vector<AdjSub> Sz;
+        int siteZ = adjSolve(G, thVals, etaK, Oi, cores, op, nsub, neta, Ez, Sz, nodeMode);
+        for (AdjSub &Si : Sz) Si.cmtHold.reset();
+        if (siteZ == 0) siteZ = adjAgqRefused(Ez);
+        if (siteZ != 0) { op_focei.adjRefusedSite = siteZ; return declineHere(siteZ); }
+        for (int i = 0; i < nsub; ++i) if (nodeChk[(size_t)i] >= 2) {
+          Ek[(size_t)i] = Ez[(size_t)i];
+          Sk[(size_t)i] = Sz[(size_t)i];
+          op_focei.nAgqZNode++;
+        }
+        nodeBatch.reset(new OdeSwapEsBatch(odeSlotOuterNode));
+      }
+    }
     if (site == 0) site = adjAgqRefused(Ek);
     if (site == 0 && op_focei.lapKink) site = 38;
     if (site != 0) { op_focei.adjRefusedSite = site; return declineHere(site); }
@@ -22168,6 +22204,7 @@ static bool lapAdjAgqGrad(const FoceiGradPooledSetup &G, const std::vector<doubl
       if (k == 0) csVal[(size_t)i] = Si.csVal;
     }
   }
+  nodeBatch.reset();
   arma::mat gInd((unsigned int)(nth + nom), (unsigned int)nsub, arma::fill::zeros);
   arma::cube etaPCov;
   if (gradWantEtaP) etaPCov.zeros(neta, nth + nom, nsub);
