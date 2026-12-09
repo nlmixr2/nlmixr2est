@@ -253,7 +253,9 @@ nmTest({
         maxOuterIterations = 30L,
         rxControl = rxode2::rxControl(method = "dop853", atol = 1e-8, rtol = 1e-8)
       )
-      if (withFast) .a$fast <- TRUE
+      if (withFast) {
+        .a$fast <- TRUE
+      }
       do.call(foceiControl, .a)
     }
     for (.fast in c(TRUE, FALSE)) {
