@@ -2133,7 +2133,11 @@
   .dup <- character(0)
   for (.r in seq_len(nrow(.cov))) {
     .thN <- .cov$theta[.r]
-    .etN <- if (.thN %in% names(.theta2eta)) .theta2eta[[.thN]] else NA_character_
+    .etN <- unname(.theta2eta[names(.theta2eta) == .thN])
+    if (length(.etN) > 1L) {
+      next
+    } # theta mu-references several etas -> scaled eta unknown
+    .etN <- if (length(.etN) == 1L) .etN else NA_character_
     if (!is.na(.etN)) {
       .ed <- .eta2Dir[[.etN]]
       if (is.null(.ed) || !(.ed %in% fDirs)) {
