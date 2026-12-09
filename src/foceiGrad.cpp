@@ -520,6 +520,9 @@ struct FoceiAgqHessianWork {
   mat cholHt, inverseChol, omega, determinant;
   std::vector<mat> totalH, u, inverseFirst, inverseSecond;
   std::vector<vec> modeSecond;
+  // sweep route only: the mode's first-order arrays and its exact inner Hessian's inverse
+  const mat *aMode = nullptr, *aRMode = nullptr, *HiMode = nullptr;
+  const vec *fMode = nullptr, *RMode = nullptr;
 
   bool isDir(int p) const { return p < ndirP; }
   int dOf(int p) const { return dirP[p]-1; }
@@ -575,6 +578,7 @@ struct FoceiAgqHessianWork {
     partial.zeros(ndir,ndir);
     for (int p = 0; p < ndir; ++p) for (int q = p; q < ndir; ++q) {
       double v = 0;
+      if (e.T.n_elem != 0) v = e.T(p,q);   // sweep route: what the node's arrays lack
       for (int o = 0; o < nobs; ++o) {
         double ap = e.a(o,p), aq = e.a(o,q);
         double rp = e.aR(o,p), rq = e.aR(o,q);
@@ -620,6 +624,9 @@ struct FoceiAgqHessianWork {
     mat sumH(np,np,fill::zeros), centeredGG(np,np,fill::zeros);
     vec meanG(np,fill::zeros);
     double maxLogWeight = -datum::inf, totalWeight = 0;
+    const bool modeSweep = (bool)quadrature->mode;
+    std::vector<double> logWeights;
+    std::vector<vec> nodeScores;
     for (unsigned int k = 0; k < quadrature->points.n_rows; ++k) {
       vec node = quadrature->points.row(k).t(), eta = ehat+M_SQRT2*inverseChol*node;
       FoceiHessianNode e;
@@ -631,6 +638,7 @@ struct FoceiAgqHessianWork {
       double logWeight = accu(log(quadrature->weights.row(k)))+dot(node,node)-phi;
       if (!std::isfinite(logWeight) || !totalScore.is_finite() || !nodeHessian.is_finite())
         throw std::runtime_error("Non-finite AGQ curvature");
+      if (modeSweep) { logWeights.push_back(logWeight); nodeScores.push_back(Oi*eta+score.head(neta)); }
       if (logWeight > maxLogWeight) {
         double scale = std::exp(maxLogWeight-logWeight);
         sumH *= scale; centeredGG *= scale; totalWeight *= scale; maxLogWeight = logWeight;
@@ -643,8 +651,14 @@ struct FoceiAgqHessianWork {
       sumH += weight*nodeHessian;
       totalWeight = nextWeight;
     }
-    return determinant+(sumH-centeredGG)/totalWeight;
+    mat out = determinant+(sumH-centeredGG)/totalWeight;
+    if (modeSweep) out += modeCorrection(logWeights,nodeScores,maxLogWeight,totalWeight);
+    return out;
   }
+
+  // Sweep route: see FoceiAgqHessianWork::modeCorrection below
+  mat modeCorrection(const std::vector<double> &logWeights, const std::vector<vec> &scores, double maxLogWeight,
+                     double totalWeight);
 };
 
 // The (f,R) density chain shared by the observed-information kernel and the
@@ -677,6 +691,49 @@ static FoceiRhoCoefs foceiRhoCoefs(const ivec &censv, const vec &limv, const vec
   censScoreCoefs(censv, limv, fv, yv, Rv, nobs, c.rf, c.rR, c.rff, c.rfR, c.rRR, c.rffR, c.rfRR, c.rRRR, c.rfff);
   return c;
 }
+
+  // Sweep route: the mode's second-order tensors enter the Hessian through the second total derivative of
+  // Ht (weight W = 1/2 Ht^-1 - sqrt2 G Q G', Q the upper-half moment of the node scores in the grid's
+  // coordinates) and of the mode eta-hat (weight c = b + <W, dHt/deta_l>, b the weighted node score); the
+  // multiplier lam = Hf^-1 c turns the second into the weights of the seeded sweep (the FOCEI ones with this W).
+mat FoceiAgqHessianWork::modeCorrection(const std::vector<double> &logWeights, const std::vector<vec> &scores,
+                                         double maxLogWeight, double totalWeight) {
+    const int nn = (int)logWeights.size();
+    vec b(neta,fill::zeros);
+    mat K(neta,neta,fill::zeros);
+    for (int k = 0; k < nn; ++k) {
+      double pk = std::exp(logWeights[k]-maxLogWeight)/totalWeight;
+      vec node = quadrature->points.row(k).t();
+      b += pk*scores[k];
+      K += pk*(inverseChol.t()*scores[k])*node.t();
+    }
+    mat Q = 0.5*(trimatu(K,1)+trimatu(K,1).t());
+    Q.diag() = 0.5*K.diag();
+    mat Hti = inv(Ht);
+    mat W = 0.5*Hti-M_SQRT2*inverseChol*Q*inverseChol.t();
+    vec c = b;
+    for (int l = 0; l < neta; ++l) c[l] += accu(W%dHtD[l]);
+    vec lam = (*HiMode)*c;
+    const int no = nobs;
+    mat ae = aMode->cols(0,neta-1), aRe = aRMode->cols(0,neta-1);
+    FoceiRhoCoefs rc = foceiRhoCoefs(censv,limv,*fMode,yv,*RMode,no);
+    const vec &rf = rc.rf, &rR = rc.rR, &rff = rc.rff, &rfR = rc.rfR, &rRR = rc.rRR;
+    const vec &Rv = *RMode;
+    mat Wa = ae*W, WaR = aRe*W;
+    vec la = ae*lam, lR = aRe*lam, iR = 1/Rv;
+    vec gam = -la%rff-lR%rfR;
+    vec del = -sum(Wa%ae,1)%square(iR)-sum(WaR%aRe,1)%pow(iR,3)-la%rfR-lR%rRR;
+    mat alpha = 2*(Wa.each_col()%iR)-rf*lam.t();
+    mat beta = WaR.each_col()%square(iR)-rR*lam.t();
+    mat T;
+    if (!quadrature->mode(gam,del,alpha,beta,T)) throw std::runtime_error("AGQ mode sweep failed");
+    mat D(ndir,np,fill::zeros);
+    for (int p = 0; p < np; ++p) {
+      if (isDir(p)) D(dOf(p),p) = 1.0;
+      D.submat(0,p,neta-1,p) += etaP.col(p);
+    }
+    return D.t()*T*D;
+  }
 
 // Pred sensitivity entering the residual: a - dy'/dlambda under an estimated DV transform.
 struct FoceiResidSens {
@@ -895,6 +952,9 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
   if (quadrature != nullptr) {
     FoceiAgqHessianWork work{neta,ndir,ndirP,nom,nobs,np,quadrature,Ht,etaP,Oi,d2LD,Cee,
       Cen,ehat,yv,censv,dirP,limv,dOi,d2Oi,dHtD,d2HtDD,CpeRow,dHt_p,d2Ht_pp,d2HtEtaP,eta2,Cpp};
+    if (quadrature->mode) {
+      work.aMode = &a; work.aRMode = &aR; work.HiMode = &HiM; work.fMode = &fv; work.RMode = &Rv;
+    }
     return work.calculate();
   }
   mat R(np, np, fill::zeros);
@@ -914,6 +974,14 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
     R += D.t() * (*sweep) * D;
   }
   return R;
+}
+
+void foceiHessianSweepSeedsNode(const arma::ivec& censv, const arma::vec& limv,
+                                const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                                arma::vec& gam, arma::vec& del) {
+  FoceiRhoCoefs c = foceiRhoCoefs(censv, limv, fv, yv, Rv, (int)fv.n_elem);
+  gam = c.rf;
+  del = c.rR;
 }
 
 void foceiHessianSweepSeeds(const arma::mat& a, const arma::cube& A, const arma::mat& aR, const arma::cube& AR,
@@ -1019,7 +1087,8 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
                                const arma::vec& fv, const arma::vec& yv, const arma::vec& R0v,
                                const arma::vec& ehat, const arma::mat& Oi,
                                const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
-                               int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP) {
+                               int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
+                               const arma::mat *sweep, const arma::mat *sweep0) {
   const int nobs = (int)a.n_rows;
   const int np = ndirP + nom;
   vec res = yv - fv;
@@ -1162,7 +1231,96 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
       as_scalar(etaP.col(aa).t() * Cee * etaP.col(bb)) + dot(Cen, e2);
     R(aa, bb) = R(bb, aa) = dat + ld;
   }
+  if (sweep != nullptr || sweep0 != nullptr) {
+    // the contractions the arrays do not hold: along the total directions (I ; etaP) of the trajectory at
+    // eta-hat, and along the parameters' own directions (R0 does not move with eta) at eta = 0
+    mat D1(ndir, np, fill::zeros), D0(ndir, np, fill::zeros);
+    for (int p = 0; p < np; p++) {
+      if (isDir(p)) { D1(dOf(p), p) = 1.0; D0(dOf(p), p) = 1.0; }
+      D1.submat(0, p, neta - 1, p) += etaP.col(p);
+    }
+    if (sweep != nullptr) R += D1.t() * (*sweep) * D1;
+    if (sweep0 != nullptr) R += D0.t() * (*sweep0) * D0;
+  }
   return R;
+}
+
+void foceiHessianSweepSeedsFoce(const arma::mat& a, const arma::cube& A,
+                                const arma::ivec& censv, const arma::vec& limv,
+                                const arma::vec& fv, const arma::vec& yv, const arma::vec& R0v,
+                                const arma::mat& Oi, int neta,
+                                arma::vec& gam, arma::vec& del, arma::mat& alpha) {
+  const int nobs = (int)a.n_rows;
+  vec res = yv - fv;
+  vec rf = -res / R0v, rR = 0.5 * (1.0 / R0v - square(res) / square(R0v));
+  vec rff = 1.0 / R0v, rfR = res / square(R0v), rRR = 0.5 * (-1.0 / square(R0v) + 2.0 * square(res) / pow(R0v, 3));
+  vec rffR = -1.0 / square(R0v), rfRR = -2.0 * res / pow(R0v, 3), rRRR = arma::zeros<arma::vec>(nobs), rfff;
+  censScoreCoefs(censv, limv, fv, yv, R0v, nobs, rf, rR, rff, rfR, rRR, rffR, rfRR, rRRR, rfff);
+  vec iR = 1.0 / R0v;
+  mat ae = a.cols(0, neta - 1);
+  mat Hf = Oi, Ht = Oi + ae.t() * (ae.each_col() % iR);
+  for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) {
+    double v = 0.0;
+    for (int o = 0; o < nobs; o++) v += rff[o] * a(o, l) * a(o, m) + rf[o] * A(o, l, m);
+    Hf(l, m) += v;
+  }
+  mat Hti = inv(Ht);
+  vec Cen(neta);
+  for (int l = 0; l < neta; l++) {
+    mat D(neta, neta, fill::zeros);
+    for (int m = 0; m < neta; m++) for (int n = 0; n < neta; n++) {
+      double v = 0.0;
+      for (int o = 0; o < nobs; o++) v += (A(o, m, l) * a(o, n) + a(o, m) * A(o, n, l)) * iR[o];
+      D(m, n) = v;
+    }
+    Cen[l] = 0.5 * trace(Hti * D);
+  }
+  vec lam = solve(Hf.t(), Cen);
+  mat Ha = ae * Hti;
+  vec la = ae * lam;
+  gam = rf - la % rff;
+  del = rR - 0.5 * sum(Ha % ae, 1) % square(iR) - la % rfR;
+  alpha = Ha.each_col() % iR - rf * lam.t();
+}
+
+void foceiHessianSweepSeedsFocePlus(const arma::mat& a, const arma::cube& A, const arma::mat& aR,
+                                    const arma::ivec& censv, const arma::vec& limv,
+                                    const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                                    const arma::mat& Oi, int neta,
+                                    arma::vec& gam, arma::vec& del, arma::mat& alpha) {
+  const int nobs = (int)a.n_rows;
+  vec res = yv - fv;
+  vec rf = -res / Rv, rR = 0.5 * (1.0 / Rv - square(res) / square(Rv));
+  vec rff = 1.0 / Rv, rfR = res / square(Rv), rRR = 0.5 * (-1.0 / square(Rv) + 2.0 * square(res) / pow(Rv, 3));
+  vec rffR = -1.0 / square(Rv), rfRR = -2.0 * res / pow(Rv, 3), rRRR = arma::zeros<arma::vec>(nobs), rfff;
+  censScoreCoefs(censv, limv, fv, yv, Rv, nobs, rf, rR, rff, rfR, rRR, rffR, rfRR, rRRR, rfff);
+  vec iR = 1.0 / Rv;
+  mat ae = a.cols(0, neta - 1), aRe = aR.cols(0, neta - 1);
+  mat Hf = Oi, Ht = Oi + ae.t() * (ae.each_col() % iR);
+  for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) {
+    double v = 0.0;
+    for (int o = 0; o < nobs; o++) v += rff[o] * a(o, l) * a(o, m) + rf[o] * A(o, l, m) + rfR[o] * a(o, l) * aRe(o, m);
+    Hf(l, m) += v;
+  }
+  mat Hti = inv(Ht);
+  vec Cen(neta);
+  for (int l = 0; l < neta; l++) {
+    mat D(neta, neta, fill::zeros);
+    for (int m = 0; m < neta; m++) for (int n = 0; n < neta; n++) {
+      double v = 0.0;
+      for (int o = 0; o < nobs; o++)
+        v += (A(o, m, l) * a(o, n) + a(o, m) * A(o, n, l)) * iR[o] - a(o, m) * a(o, n) * aRe(o, l) * iR[o] * iR[o];
+      D(m, n) = v;
+    }
+    Cen[l] = 0.5 * trace(Hti * D);
+  }
+  vec gPhi = aRe.t() * rR;
+  vec lam = solve(Hf.t(), gPhi + Cen);
+  mat Ha = ae * Hti;
+  vec la = ae * lam;
+  gam = rf - la % rff;
+  del = rR - 0.5 * sum(Ha % ae, 1) % square(iR) - la % rfR;
+  alpha = Ha.each_col() % iR - rf * lam.t();
 }
 
 // Batched (f,R) FOCE observed-information R summed over ALL subjects in one OpenMP call.
