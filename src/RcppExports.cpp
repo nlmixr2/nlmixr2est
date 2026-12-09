@@ -1500,6 +1500,19 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// nmPoolLayoutProblem
+std::string nmPoolLayoutProblem(CharacterVector mine, LogicalVector reads, CharacterVector pool);
+RcppExport SEXP _nlmixr2est_nmPoolLayoutProblem(SEXP mineSEXP, SEXP readsSEXP, SEXP poolSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< CharacterVector >::type mine(mineSEXP);
+    Rcpp::traits::input_parameter< LogicalVector >::type reads(readsSEXP);
+    Rcpp::traits::input_parameter< CharacterVector >::type pool(poolSEXP);
+    rcpp_result_gen = Rcpp::wrap(nmPoolLayoutProblem(mine, reads, pool));
+    return rcpp_result_gen;
+END_RCPP
+}
 // odeSwapRetryTest_
 List odeSwapRetryTest_(int nFail, int maxOdeRecalc, int stickyRecalcN, double odeRecalcFactor, int relaxMode, int sticky0, bool restoreTolOnSuccess);
 RcppExport SEXP _nlmixr2est_odeSwapRetryTest_(SEXP nFailSEXP, SEXP maxOdeRecalcSEXP, SEXP stickyRecalcNSEXP, SEXP odeRecalcFactorSEXP, SEXP relaxModeSEXP, SEXP sticky0SEXP, SEXP restoreTolOnSuccessSEXP) {
