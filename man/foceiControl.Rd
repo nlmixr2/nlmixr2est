@@ -1594,15 +1594,13 @@ formula is verified by rxode2's per-subject check (the reversed
 fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 tighter tolerance, and only one that still fails takes the finite
 difference.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
-subjects declined.
-With \code{est = "laplace"} or an \code{ll()} endpoint the exact
-Laplace gradient is formed the same way: the log-density is the model
-output, the inner Hessian and its inverse W come from a first sweep, and a
-second solve of the extended model (states, their random-effect
-sensitivities and the contracted second-order state, with W as
-parameters) gives the log-determinant derivative in one more sweep.
-Censoring, modeled bioavailability, lag, rate or duration, steady state
-and \code{linCmt()} keep the forward gradient.}
+subjects declined.  For \code{est = "laplace"} or an \code{ll()} endpoint the exact
+Laplace gradient is formed the same way: the log-density is the model output, the adjoint
+model carries one contracted second-order state per state (weighted by the
+inverse of the inner Hessian the objective computed), and one solve and one
+sweep give the log-determinant derivative and the gradient of every
+structural parameter.  Censoring, modeled bioavailability, lag, rate or
+duration, steady state and \code{linCmt()} keep the forward gradient there.}
 }
 \value{
 The control object that changes the options for the FOCEi

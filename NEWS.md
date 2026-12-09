@@ -162,10 +162,10 @@
   is declined as before.
 
 - `foceiControl(adjointGrad = TRUE)` also forms the exact Laplace gradient of `est = "laplace"` fits and of explicit `ll()`
-  endpoints from the discrete adjoint.  The log-density is the model output; one solve of the
-  second-order eta model of the inner Hessian (the states `innerHess2` already carries, so the two share the solve
-  pool) and one backward sweep give the inner Hessian, `W = -H^-1/2`, the log-determinant derivative and the gradient
-  of every structural parameter (residual and distribution parameters included).  The eta predictor of the warm start
+  endpoints from the discrete adjoint.  The log-density is the model output; the adjoint model is
+  the FOCEi one plus one contracted second-order state per state (`sum W d2x/deta2`, with `W = -H^-1/2` from the inner
+  Hessian the objective evaluation at the same parameters computed), and one solve and one backward sweep give the
+  log-determinant derivative and the gradient of every structural parameter (residual and distribution parameters included).  The eta predictor of the warm start
   is the true `d eta-hat / d theta`.  A modeled bioavailability, lag, rate or duration, steady state, censoring,
   `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient and say why once.  Nothing changes for a
   fit that does not set the option.
