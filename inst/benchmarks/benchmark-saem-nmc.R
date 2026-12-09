@@ -137,7 +137,10 @@ subsample <- function(d, n, seed) {
   }
   dose <- d$DOSE[match(ids, d$ID)]
   set.seed(seed, kind = "L'Ecuyer-CMRG")
-  keep <- unlist(lapply(split(ids, dose), function(x) x[sample.int(length(x), n %/% length(unique(dose)))]))
+  groups <- split(ids, dose)
+  ## spread the remainder over the first groups so exactly n are kept
+  per <- n %/% length(groups) + (seq_along(groups) <= n %% length(groups))
+  keep <- unlist(Map(function(x, m) x[sample.int(length(x), m)], groups, per))
   d[d$ID %in% keep, ]
 }
 
@@ -331,6 +334,8 @@ pairedTheta <- function(par) {
   out <- list()
   for (k in setdiff(nmcs, 3L)) {
     for (d in split(w, paste(w$arm, w$nJob))) {
+      ## pairs without an SE on either side cannot be scored
+      d <- d[!is.na(d[[paste0("cover.", k)]]) & !is.na(d$cover.3), ]
       ck <- d[[paste0("cover.", k)]]
       delta <- tapply(ck - d$cover.3, paste(d$design, d$rep), sum)
       lost <- sum(delta < 0)
