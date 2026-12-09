@@ -32096,7 +32096,7 @@ static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::v
     } reg{op, {1, g.hsNeq, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, g.hsNeq, 202, -1}};
     nmAdjSeedKSet(hsCb, &X, 1);
     nmAdjJacSet(g.hsFn, g.hsN, (int)g.hsRow.size(), g.hsRow.data(), g.hsCol.data());
-    nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], 0);
+    nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], g.hsDim[3]);
     nmAdjPairSet(g.hsTan.data(), par.data(), NULL, nDir, nz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
     nmAdjLayoutSwap(op, reg.lay);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, theta, eta, g, 1, op, ns, ne, Es, id, &pre);
