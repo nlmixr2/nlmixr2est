@@ -390,7 +390,7 @@ nmTest({
     expect_identical(.chk(c(.pool, "ke0"), c(TRUE, TRUE, TRUE, FALSE), .pool), "")
   })
 
-  test_that("a parameter an inner-family model declares but its compiled text never reads is marked as not read", {
+  test_that("a parameter an inner-family model declares but its compiled text only assigns is not read", {
     skip_on_cran()
     # the stiff effect-compartment model of test-focei-adjoint-check.R: ke0 is a constant the compiled text folds to 2000
     .m <- function() {
@@ -417,9 +417,17 @@ nmTest({
     .ui <- rxode2::rxode2(.m)
     .mv <- rxode2::rxModelVars(.ui$foceiModel$predOnly)
     .txt <- .mv$model[["normModel"]]
-    .read <- vapply(.mv$params, function(.p) grepl(.p, .txt, fixed = TRUE), logical(1))
-    # whatever the engine declares, a name the text does not use is not read: the layout check goes by the text
+    .read <- vapply(.mv$params, function(.p) nlmixr2est:::nmTextReads(.txt, .p), logical(1))
+    # ke0 is declared but only ever assigned (`ke0=2000;`): the model reads no value of the vector for it
     expect_true("ke0" %in% .mv$params)
-    expect_false(any(.read[.mv$params == "ke0"]))
+    expect_match(.txt, "ke0=2000", fixed = TRUE)
+    expect_false(.read[["ke0"]])
+    expect_true(all(.read[setdiff(.mv$params, "ke0")]))
+    # a read after the assignment, or inside a longer expression, counts; a longer name does not
+    expect_false(nlmixr2est:::nmTextReads("x=1;ke0=2;y=ke00+1;", "ke0"))
+    expect_true(nlmixr2est:::nmTextReads("ke0=2;y=ke0+1;", "ke0"))
+    expect_true(nlmixr2est:::nmTextReads("y=ke0;ke0=2;", "ke0"))
+    expect_true(nlmixr2est:::nmTextReads("ke0=ke0+1;", "ke0"))
+    expect_true(nlmixr2est:::nmTextReads("if(ke0==1)y=2;", "ke0"))
   })
 })
