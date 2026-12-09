@@ -588,37 +588,34 @@
   invisible(.m)
 }
 
-#' A declined adjoint fit is the fit of `adjointGrad = FALSE, fast = TRUE`
+#' A declined adjoint fit is the fit of the same call without `adjointGrad`
 #'
-#' `adjointGrad = TRUE` also defaults `etaPolish` to `"none"` and the outer optimizer to `"nlminb"` (no adjoint outer
-#' Hessian); a decline of the route keeps the forward gradient and must give back what the flag changed: the fit is then
-#' identical (objective, estimates, evaluation counts) to the same call with `adjointGrad = FALSE, fast = TRUE`.
+#' `adjointGrad = TRUE` defaults `fast`, `etaPolish` and, through them, the outer optimizer and more; a decline of the
+#' route must give back every default the flag changed, so that the fit is identical (objective, estimates, evaluation
+#' counts) to the same call without the flag: the flag leaves no trace.  The control of that call is rebuilt from the
+#' arguments as they were passed (`control$adjointPassed`).
 #' @param ui decompressed model UI holding the control
 #' @return invisibly NULL
 #' @noRd
 .foceiAdjointUndo <- function(ui) {
   .ctl <- tryCatch(get("control", envir = ui), error = function(e) NULL)
   rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
-  if (is.null(.ctl)) {
+  .pass <- .ctl$adjointPassed
+  if (is.null(.ctl) || is.null(.pass)) {
     return(invisible(NULL))
   }
-  if (isTRUE(.ctl$adjointEtaDefault)) {
-    .e <- match.arg(getOption("nlmixr2est.etaPolish", "newton"), c("none", "newton1", "newton"))
-    rxode2::rxAssignControlValue(ui, "etaPolish", .e)
-    rxode2::rxAssignControlValue(ui, "adjointEtaDefault", NULL)
+  # the control of the same call without the flag: every default the flag changed (fast, etaPolish, the outer optimizer, ...)
+  # is what that call would have had.  Only the fields where the two builds differ are given back, so what the fit changed
+  # in its control since (the data facts, the model's own settings) stays.
+  .quiet <- function(x) suppressWarnings(suppressMessages(x))
+  .with <- .quiet(do.call(foceiControl, c(.pass, list(adjointGrad = TRUE))))
+  .plain <- .quiet(do.call(foceiControl, .pass))
+  for (.n in union(names(.with), names(.plain))) {
+    if (!identical(.with[[.n]], .plain[[.n]]) && !.n %in% c("adjointGrad", "adjointPassed")) {
+      rxode2::rxAssignControlValue(ui, .n, .plain[[.n]])
+    }
   }
-  if (
-    isTRUE(.ctl$outerOptDefault) &&
-      isTRUE(.ctl$fast) &&
-      identical(.ctl$outerOptTxt, "nlminb") &&
-      isTRUE(as.logical(.ctl$interaction)) &&
-      isTRUE(.ctl$nAGQ == 0)
-  ) {
-    rxode2::rxReq("RcppTrust")
-    rxode2::rxAssignControlValue(ui, "outerOpt", -1L)
-    rxode2::rxAssignControlValue(ui, "outerOptFun", .trustOuter)
-    rxode2::rxAssignControlValue(ui, "outerOptTxt", "trust")
-  }
+  rxode2::rxAssignControlValue(ui, "adjointPassed", NULL)
   invisible(NULL)
 }
 

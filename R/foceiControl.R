@@ -104,8 +104,8 @@
   "foceiConstCovs",
   # what the data say the adjoint gradient needs (.foceiAdjointFacts())
   "adjointDataFacts",
-  # TRUE when adjointGrad switched etaPolish to "none" (not user specified): a decline puts it back
-  "adjointEtaDefault",
+  # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
+  "adjointPassed",
   # the inner model's linCmt() carry states, declared by the
   # augmented models too (.foceiLinCmtCarryPad())
   "foceiLinCmtCarryN",
@@ -1783,13 +1783,22 @@ foceiControl <- function(
   sensMethod <- match.arg(sensMethod)
   linCmtSensCarry <- match.arg(linCmtSensCarry)
   checkmate::assertLogical(adjointGrad, any.missing = FALSE, len = 1)
+  # what the caller passed, as it was passed: a decline of the adjoint route rebuilds the control of the same call
+  # without the flag (.foceiAdjointUndo()), so the flag leaves no trace in a declined fit
+  .adjointPassed <- list(...)$adjointPassed
+  if (adjointGrad && is.null(.adjointPassed)) {
+    .adjointPassed <- list()
+    for (.n in setdiff(names(formals(foceiControl)), c("...", "adjointGrad"))) {
+      if (!eval(call("missing", as.name(.n)))) {
+        .adjointPassed[.n] <- list(get(.n))
+      }
+    }
+    .adjointPassed <- c(.adjointPassed, list(...))
+  }
   # the adjoint gradient is the analytic gradient (fast = TRUE) at the inner optimizer's own etas
   if (adjointGrad && missing(fast)) {
     fast <- TRUE
   }
-  # (remembered, with the outer optimizer's default, so a decline of the route can put both back: the
-  # declined fit is the fit of `adjointGrad = FALSE, fast = TRUE`)
-  .adjointEtaDefault <- (adjointGrad && missing(etaPolish)) || isTRUE(list(...)$adjointEtaDefault)
   if (adjointGrad && missing(etaPolish)) {
     etaPolish <- "none"
   }
@@ -2786,8 +2795,8 @@ foceiControl <- function(
     checkmate::assertMatrix(etaMat, mode = "double", any.missing = FALSE, min.rows = 1, min.cols = 1)
     .ret$etaMat <- etaMat
   }
-  if (.adjointEtaDefault && adjointGrad) {
-    .ret$adjointEtaDefault <- TRUE
+  if (adjointGrad) {
+    .ret$adjointPassed <- .adjointPassed
   }
   class(.ret) <- "foceiControl"
   .ret
