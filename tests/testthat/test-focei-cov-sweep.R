@@ -40,15 +40,17 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.covSweepOk())
-    .sw <- .covSweepFit(TRUE, covMethod = "r,s")
-    .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE)
+    # tight solves: at the default tolerance the two fits stop at points 1e-4 apart (rounding of the solves), which moves R by 2e-5
+    .tight <- rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
+    .sw <- .covSweepFit(TRUE, covMethod = "r,s", rxControl = .tight)
+    .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, rxControl = .tight)
     expect_true(isTRUE(.sw$env$covRSweep))
     expect_identical(.sw$env$covRSource, "sweep")
     expect_identical(.gr$env$covRSource, NULL)
     .R <- .sw$env$.fdFullR
     .Rg <- .gr$env$.fdFullR
     expect_identical(dimnames(.R), dimnames(.Rg))
-    expect_lt(max(abs(.R - .Rg)) / max(abs(.Rg)), 1e-5)
+    expect_lt(max(abs(.R - .Rg)) / max(abs(.Rg)), 1e-6)
     expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-4)
   })
 
