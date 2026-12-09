@@ -385,17 +385,16 @@ foceiControl(
   non-mu-referenced etas), and SD-scale inter-occasion variability, and
   emits a message and falls back to the finite-difference Hessian for
   anything out of scope (FO, `nAGQ > 1`, censoring, DV-transformed
-  error, bounded-parameter transforms, a structural theta shared by two
-  etas, non-SD `iovXform`, or a pure-proportional variance that vanishes
-  at a near-zero prediction). The finite-difference methods use R (the
-  Hessian) and S (the sum of individual gradient cross-products at the
-  empirical Bayes estimates): `"r,s"` sandwich
-  (`solve(R)%*%S%*%solve(R)`), `"r"` Hessian-based (`solve(R)`), `"s"`
-  cross-product-based (`solve(S)`), or `""` to skip the covariance step.
-  `"sa"` (SAEM Louis stochastic-approximation FIM) and `"imp"`
-  (importance-sampling Monte-Carlo observed information) are also
-  accepted for any method; they are computed post-fit at the converged
-  estimates by the decoupled recompute engine.
+  error, bounded-parameter transforms, non-SD `iovXform`, or a
+  pure-proportional variance that vanishes at a near-zero prediction).
+  The finite-difference methods use R (the Hessian) and S (the sum of
+  individual gradient cross-products at the empirical Bayes estimates):
+  `"r,s"` sandwich (`solve(R)%*%S%*%solve(R)`), `"r"` Hessian-based
+  (`solve(R)`), `"s"` cross-product-based (`solve(S)`), or `""` to skip
+  the covariance step. `"sa"` (SAEM Louis stochastic-approximation FIM)
+  and `"imp"` (importance-sampling Monte-Carlo observed information) are
+  also accepted for any method; they are computed post-fit at the
+  converged estimates by the decoupled recompute engine.
 
 - covSolveTol:
 
@@ -459,11 +458,6 @@ foceiControl(
   says "accepted"); otherwise they are measured as usual ("fell back").
   `FALSE` (default) always measures them.
 
-- corWarn:
-
-  warn when two estimates' correlation is at least this in absolute
-  value after the covariance step; `NA` or `Inf` turns the warning off.
-
 - covGrad:
 
   opt-in (default `FALSE`: the covariance of every fit, `fast = TRUE`
@@ -486,6 +480,11 @@ foceiControl(
   mixture, a prior or a penalty, a subject on the finite-difference
   gradient, or an asymmetric differenced Hessian) says so in one message
   and takes the usual finite-difference covariance.
+
+- corWarn:
+
+  warn when two estimates' correlation is at least this in absolute
+  value after the covariance step; `NA` or `Inf` turns the warning off.
 
 - covFull:
 

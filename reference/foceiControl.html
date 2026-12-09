@@ -433,7 +433,7 @@ error, mu-referenced/covariate/other structural parameters (and
 non-mu-referenced etas), and SD-scale inter-occasion variability, and emits a
 message and falls back to the finite-difference Hessian for anything out of
 scope (FO, <code>nAGQ &gt; 1</code>, censoring, DV-transformed error, bounded-parameter
-transforms, a structural theta shared by two etas, non-SD <code>iovXform</code>, or a
+transforms, non-SD <code>iovXform</code>, or a
 pure-proportional variance that vanishes at a near-zero prediction).  The
 finite-difference methods use R (the Hessian) and S (the sum of individual
 gradient cross-products at the empirical Bayes estimates): <code>"r,s"</code> sandwich
@@ -503,12 +503,6 @@ says "accepted"); otherwise they are measured as usual ("fell back").
 <code>FALSE</code> (default) always measures them.</p></dd>
 
 
-<dt id="arg-corwarn">corWarn<a class="anchor" aria-label="anchor" href="#arg-corwarn"></a></dt>
-<dd><p>warn when two estimates' correlation is at least this in
-absolute value after the covariance step; <code>NA</code> or <code>Inf</code> turns
-the warning off.</p></dd>
-
-
 <dt id="arg-covgrad">covGrad<a class="anchor" aria-label="anchor" href="#arg-covgrad"></a></dt>
 <dd><p>opt-in (default <code>FALSE</code>: the covariance of every fit,
 <code>fast = TRUE</code> included, is unchanged).  When <code>TRUE</code> on a
@@ -531,6 +525,12 @@ cover (<code>fast = FALSE</code>, <code>covFull = FALSE</code>, a mixture, a pri
 a penalty, a subject on the finite-difference gradient, or an asymmetric
 differenced Hessian) says so in one message and takes the usual
 finite-difference covariance.</p></dd>
+
+
+<dt id="arg-corwarn">corWarn<a class="anchor" aria-label="anchor" href="#arg-corwarn"></a></dt>
+<dd><p>warn when two estimates' correlation is at least this in
+absolute value after the covariance step; <code>NA</code> or <code>Inf</code> turns
+the warning off.</p></dd>
 
 
 <dt id="arg-covfull">covFull<a class="anchor" aria-label="anchor" href="#arg-covfull"></a></dt>
