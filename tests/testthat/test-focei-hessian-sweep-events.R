@@ -113,12 +113,46 @@ nmTest({
     expect_lt(.both(.d), 1e-7)
   })
 
-  test_that("records the sweep does not cover keep main's Hessian with the message", {
+  test_that("steady-state doses (bolus, infusion): the sweep Hessian equals main's", {
     .skip()
     .d <- .theo()
     .d$SS <- as.integer(.d$EVID == 1)
     .d$II <- ifelse(.d$EVID == 1, 24, 0)
-    expect_true(.foceiHessianSweepFacts(NULL, .d)$ss)
+    expect_lt(.both(.d), 1e-7)
+    # an infusion into the central compartment at steady state, after a first oral dose
+    .d2 <- .theo()
+    .d2$SS <- 0L
+    .d2$II <- 0
+    .d2$RATE <- 0
+    .r <- .d2[.d2$EVID == 1, ]
+    .r$TIME <- 6
+    .r$CMT <- 2
+    .r$RATE <- .r$AMT / 3
+    .r$SS <- 1L
+    .r$II <- 12
+    .d2 <- rbind(.d2, .r)
+    .d2 <- .d2[order(.d2$ID, .d2$TIME, -.d2$EVID), ]
+    expect_lt(.both(.d2), 1e-7)
+    # two steady-state times in one subject (the bolus at 0 and again at 9, another interval)
+    .r <- .d[.d$EVID == 1, ]
+    .r$TIME <- 9
+    .r$II <- 12
+    .d3 <- rbind(.d, .r)
+    .d3 <- .d3[order(.d3$ID, .d3$TIME, -.d3$EVID), ]
+    expect_lt(.both(.d3), 1e-7)
+  })
+
+  test_that("records the sweep does not cover keep main's Hessian with the message", {
+    .skip()
+    .d <- .theo()
+    .d$SS <- ifelse(.d$EVID == 1, 2L, 0L)
+    .d$II <- ifelse(.d$EVID == 1, 24, 0)
+    .f <- .foceiHessianSweepFacts(NULL, .d)
+    expect_true(.f$ss)
+    .d <- .theo()
+    .d$SS <- as.integer(.d$EVID == 1)
+    .d$II <- ifelse(.d$EVID == 1, 24, 0)
+    expect_false(.foceiHessianSweepFacts(NULL, .d)$ss)
     # compartment off
     .d$CMT[3] <- -2
     expect_true(.foceiHessianSweepFacts(NULL, .d)$evBad)
