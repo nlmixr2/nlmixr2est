@@ -188,7 +188,7 @@ nmTest({
     expect_match(.m, "the 'lsoda' solver is not covered", fixed = TRUE)
   })
 
-  test_that("a proportional error with an observation at a zero prediction is declined, one message", {
+  test_that("an observation at a zero prediction under a proportional error is declined, one message", {
     .skipAdj()
     .prop <- function() {
       ini({
@@ -213,7 +213,7 @@ nmTest({
     .r <- .fitMsg(.prop, .d, .ctl(TRUE))
     .m <- grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE)
     expect_length(.m, 1L)
-    expect_match(.m, "an observation at a zero prediction", fixed = TRUE)
+    expect_match(.m, "second-order sensitivities of the adjoint solve are inconsistent", fixed = TRUE)
     expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
     # without that observation the adjoint gradient is the forward one
     .d2 <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
