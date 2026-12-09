@@ -105,6 +105,7 @@ NULL
 #'   `.foceiAnalyticWhy$detail`
 #' @noRd
 .foceiLapAugModel <- function(ui, dir, split) {
+  if (nzchar(Sys.getenv("NLMIXR2EST_LF_MUT_D"))) return(.foceiAnalyticNote("LFMUT: silenced")) # LFMUT (dev only)
   .key <- tryCatch(
     paste0(
       "lap|",
@@ -288,9 +289,9 @@ NULL
   # the weights are the model's LAST parameters: the parameters before them keep the layout of the solve pool
   # (they are set per subject in a private copy of the subject's parameter vector, see OdeSwapParScope)
   .p0 <- setdiff(rxode2::rxModelVars(.modTxt)$params, .wNames)
-  # ... in the pool model's own order (the inner Hessian model's: DV, CMT and covariates are read by position, and
-  # the order of first use in this text is not that model's)
-  .pool <- tryCatch(.foceiUnbracket(rxode2::rxModelVars(ui$foceiModel$innerHess2)$params), error = function(e) NULL)
+  # ... in the pool model's own order (DV, CMT and covariates are read by position, and the order of first use in
+  # this text is not that model's)
+  .pool <- .foceiUnbracket(nlmixr2global$foceiPoolParams)
   if (length(.pool) && all(.p0 %in% .pool)) {
     .p0 <- .pool
   }
