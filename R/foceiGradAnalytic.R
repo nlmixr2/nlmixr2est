@@ -82,7 +82,8 @@
       if (is.null(am)) {
         return(NULL)
       }
-      # an AGQ option only the adjoint route covers, and no adjoint model: the forward route is not this objective's gradient
+      # an AGQ option only the adjoint route covers, and no adjoint model: the forward route is
+      # not this objective's gradient
       if (isTRUE(st$agqOpt) && is.null(am$adj)) {
         return(NULL)
       }
@@ -120,7 +121,8 @@
         .amA <- tryCatch(
           {
             .fmA <- if (is.null(e$model)) ui$foceiModel else e$model
-            if (inherits(.fmA$outerNode, "rxode2") && !is.null(.fmA$outerNodeMeta) && isTRUE(.fmA$outerNodeMeta$adj$plain)) {
+            if (inherits(.fmA$outerNode, "rxode2") && !is.null(.fmA$outerNodeMeta) &&
+              isTRUE(.fmA$outerNodeMeta$adj$plain)) {
               c(list(augMod = .fmA$outerNode), .fmA$outerNodeMeta)
             }
           },
@@ -589,9 +591,10 @@
   if (nAGQ > 1L && interaction != 1L) {
     return(NULL)
   }
-  # the quadrature options that move the grid or the weights (a centre other than the mode, a clamp, the generalized Cholesky) are
-  # covered by the adjoint route only (adjointGrad = TRUE, Gaussian endpoints); the forward node terms are differentiated around
-  # the EBE with the plain Cholesky factor and are not those of the objective
+  # the quadrature options that move the grid or the weights (a centre other than the mode, a
+  # clamp, the generalized Cholesky) are covered by the adjoint route only (adjointGrad = TRUE,
+  # Gaussian endpoints); the forward node terms are differentiated around the EBE with the plain
+  # Cholesky factor and are not those of the objective
   .agqOpt <- nAGQ > 1L &&
     (!identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode") ||
       is.finite(as.numeric(rxode2::rxGetControl(ui, "agqLow", -Inf))) ||

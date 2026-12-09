@@ -79,7 +79,8 @@
 #' The dose kinds of the data
 #'
 #' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`);
-#' `infRate`: infusions of a fixed (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the translated start and stop of a split record
+#' `infRate`: infusions of a fixed (`RATE > 0`) or modeled (`RATE = -1`) rate
+#' or of a modeled duration (`RATE = -2`: the translated start and stop of a split record
 #' do not pair again when the pooled solve translates them once more).
 #' @param data the fit's data
 #' @return list(bolus, infDur, infRate)

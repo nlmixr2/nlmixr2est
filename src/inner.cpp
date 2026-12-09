@@ -8879,7 +8879,6 @@ static t_dydt companionDydt(const CharacterVector &tr) {
 }
 // the adjoint tables of a setup list (the outer model's, or the plain node model's `nodeAdj`) into G
 static void loadAdjFields(const List &st, FoceiGradPooledSetup &G) {
-
     G.adjType = _ivFrom(st["adjType"]); G.adjSrc = _ivFrom(st["adjSrc"]); G.adjScale = _ivFrom(st["adjScale"]);
     G.adjNbase = as<int>(st["adjNbase"]); G.adjNout = as<int>(st["adjNout"]); G.adjNp = as<int>(st["adjNp"]);
     G.adjMethod = as<int>(st["adjMethod"]);
