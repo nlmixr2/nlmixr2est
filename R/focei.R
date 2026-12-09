@@ -6157,7 +6157,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## once here and $dataSav holds the split events for every estimation method.
   ## That is why no generated model re-emits splitBolus() -- a generated model
   ## that declares it splits the already-split doses a second time.
-  .mod <- rxode2::rxModelVars(paste0(ui$mv0$model["normModel"], "\n", .foceiToCmtLinesAndDvid(ui)))
+  .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(ui$mv0$model["normModel"], .foceiToCmtLinesAndDvid(ui), env))
   .strCmpP <- .mod$strCmpParams
   .strCmpPNames <- tolower(names(.strCmpP))
   .lvls <- NULL
@@ -7277,9 +7277,17 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
   .ret0 <- rxode2::rxWithSeed(.foceiSeed, rxseed = .foceiSeed, {
     .fit0 <- if (getOption("nlmixr2.retryFocei", TRUE)) {
-      try(.foceiFitInternal(.env))
+      # (silent: a refused adjoint solve is said once below, and any other error is re-raised with its message)
+      try(.foceiFitInternal(.env), silent = TRUE)
     } else {
-      .foceiFitInternal(.env)
+      # (an adjoint refusal is a restart whatever nlmixr2.retryFocei says; every other error stays an error)
+      tryCatch(
+        .foceiFitInternal(.env),
+        error = function(e) {
+          .x <- structure(conditionMessage(e), class = "try-error", condition = e)
+          if (.foceiAdjointRefused(.x)) .x else stop(e)
+        }
+      )
     }
     .fit0 <- .nlmixrFoceiRestartIfNeeded(.fit0, .env, .control)
     .foceiCollapseProbe(.fit0, .probeSnap, ui, .control)

@@ -1,7 +1,7 @@
 nmTest({
   # adjointGrad = TRUE: modeled dosing (F, lag, rate, duration), an eta in an initial condition, several
   # endpoints (with a record covariate) and FOCE "foce+" are served by the adjoint, each gradient equal to the
-  # forward analytic gradient; an eta in a bioavailability or lag is declined and says so.
+  # forward analytic gradient; an eta in a bioavailability or lag is in test-focei-adjoint-dose-eta.R.
   .skipDisc <- function() {
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
@@ -17,7 +17,7 @@ nmTest({
       "  cp <- center / v; cp ~ add(add.sd) + prop(prop.sd) })"
     )
     .a <- list(...)
-    .src <- gsub("...ini...", .a$ini, .src, fixed = TRUE)
+    .src <- gsub("...ini...", if (is.null(.a$ini)) "" else .a$ini, .src, fixed = TRUE)
     .src <- gsub("...mod...", extra, .src, fixed = TRUE)
     eval(parse(text = paste0("function() {\n", paste(.src, collapse = "\n"), "\n}")))
   }
@@ -90,7 +90,7 @@ nmTest({
     .check(.mL, .sim(.mL))
   })
 
-  test_that("an eta in a duration is covered, an eta in a bioavailability is declined and named", {
+  test_that("an eta in a duration is covered", {
     .skipDisc()
     .mR <- function() {
       ini({ tcl <- -1; tv <- 1.5; tdur <- -0.5; eta.cl ~ 0.1; eta.v ~ 0.08; eta.d ~ 0.05; add.sd <- 0.2; prop.sd <- 0.1 })
@@ -102,6 +102,15 @@ nmTest({
       })
     }
     .check(.mR, .sim(.mR, dcmt = "center"))
+  })
+
+  test_that("without rxode2's dose tangents an eta in a bioavailability is declined and named, as before", {
+    .skipDisc()
+    # (an rxode2 that has .rxAdjointDoseTangents() is made to look like one that has not)
+    .nmRxFunOrig <- .nmRxFun
+    testthat::local_mocked_bindings(
+      .nmRxFun = function(name) if (identical(name, ".rxAdjointDoseTangents")) NULL else .nmRxFunOrig(name)
+    )
     .mFe <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", ini = "tf <- 0.4; eta.f ~ 0.1")
     .msg <- character(0)
     .f <- withCallingHandlers(

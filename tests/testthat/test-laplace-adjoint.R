@@ -240,4 +240,192 @@ nmTest({
       fixed = TRUE
     )
   })
+
+  # rxode2's reversal check, per subject (the FOCEI route's mechanism, test-focei-adjoint-check.R): a subject that needs it is
+  # verified or solved again at a tighter tolerance; the Laplace route has no per-subject finite difference, so only a subject
+  # that still fails after the ladder makes the fit start again on the forward gradient.
+  .skipChk <- function() {
+    .skipAdj()
+    skip_if_not(all(.rxode2Optional()[c("adjCheckSet", "adjCheckStat")]), "this rxode2 has no reversal check slots")
+  }
+  .setForce <- function(x) {
+    if (is.null(x)) Sys.unsetenv("NLMIXR2EST_ADJ_CHECK_FORCE") else Sys.setenv(NLMIXR2EST_ADJ_CHECK_FORCE = x)
+  }
+  .chkMsg <- function(r) r$msg[grepl("reversal check ran on", r$msg)]
+  .again <- function(r) any(grepl("the fit starts again", r$msg))
+
+  test_that("subjects forced to need the check or to fail it are re-solved tighter: the Laplace gradient is the forward one", {
+    .skipChk()
+    on.exit(.setForce(NULL), add = TRUE)
+    .cases <- list(
+      list(mod = .poisMod, dat = .poisData()),
+      list(mod = .gaussMod, dat = nlmixr2data::theo_sd)
+    )
+    for (.c in .cases) {
+      .f0 <- .fit(.c$mod, .c$dat, FALSE)
+      .th <- .f0$theta * 1.02
+      .om <- .f0$omega * 1.1
+      .gf <- nlmixr2ObjGrad(.f0, theta = .th, omega = .om)
+      # id 1 fails its first attempt, id 3 its first two, id 4 needs the check and is verified at once
+      .setForce("1:1,3:2,4:0")
+      .f1 <- .fit(.c$mod, .c$dat, TRUE)
+      .ga <- nlmixr2ObjGrad(.f1, theta = .th, omega = .om)
+      .setForce(NULL)
+      expect_gt(attr(.ga, "nAnalyticGradDirect"), 0L)
+      expect_equal(.ga$gradient, .gf$gradient[names(.ga$gradient)], tolerance = 1e-6)
+      expect_equal(.ga$objective, .gf$objective, tolerance = 1e-6)
+    }
+  })
+
+  test_that("the fit with forced check subjects reaches the forward optimum, the counts are reported once, no restart", {
+    .skipChk()
+    on.exit(.setForce(NULL), add = TRUE)
+    .d <- nlmixr2data::theo_sd
+    .f0 <- .fit(.gaussMod, .d, FALSE, iter = 100L)
+    .setForce("1:1,3:2,4:0")
+    .r <- .fitMsg(.gaussMod, .d, .ctl(TRUE, iter = 100L))
+    .setForce(NULL)
+    .n <- .r$fit$env$nAdjCheck
+    expect_gt(.n[["need"]], 0L)
+    expect_gt(.n[["retight"]], 0L)
+    expect_equal(.n[["failed"]], 0L)
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    expect_false(.again(.r))
+    expect_equal(length(.chkMsg(.r)), 1L)
+    expect_equal(.r$fit$objf, .f0$objf, tolerance = 1e-3)
+  })
+
+  test_that("a subject that never verifies makes the fit start again on the forward gradient, once", {
+    .skipChk()
+    on.exit(.setForce(NULL), add = TRUE)
+    .d <- nlmixr2data::theo_sd
+    .setForce("3:99")
+    # (only the one message: the error of the refused solve is not printed on top of it)
+    .err <- utils::capture.output(.r <- .fitMsg(.gaussMod, .d, .ctl(TRUE, iter = 100L)), type = "message")
+    .setForce(NULL)
+    expect_false(any(grepl("Error in", .err, fixed = TRUE)))
+    expect_equal(sum(grepl("the fit starts again", .r$msg)), 1L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    .f0 <- .fit(.gaussMod, .d, FALSE, iter = 100L)
+    expect_equal(.r$fit$objf, .f0$objf, tolerance = 1e-3)
+  })
+
+  test_that("a stiff effect compartment (rate 2000, two doses) is checked per subject: no restart, same threads, same result", {
+    .skipChk()
+    .stiff <- function() {
+      ini({
+        tka <- log(1.5)
+        tcl <- log(2.7)
+        tv <- log(31.5)
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        ke0 <- 2000
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        d/dt(ce) <- ke0 * (center / v - ce)
+        ce ~ add(add.sd)
+      })
+    }
+    .ts <- c(0.25, 0.5, 1, 2, 4, 6, 8, 12.5, 14, 16, 20, 24)
+    .d <- do.call(rbind, lapply(seq_len(8L), function(i) {
+      rbind(
+        data.frame(ID = i, TIME = c(0, 12), AMT = 320 * (1 + 0.02 * i), EVID = 1L, CMT = "depot", DV = 0),
+        data.frame(ID = i, TIME = .ts, AMT = 0, EVID = 0L, CMT = "depot", DV = 4 * exp(-0.1 * .ts) * (1 + 0.05 * i))
+      )
+    }))
+    .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+    .ct <- function(adj, cores) {
+      .c <- .ctl(adj, iter = 3L, cores = cores)
+      .c$rxControl <- rxode2::rxControl(method = "liblsoda", atol = 1e-5, rtol = 1e-5, cores = cores)
+      .c
+    }
+    .r1 <- .fitMsg(.stiff, .d, .ct(TRUE, 1L))
+    .r4 <- .fitMsg(.stiff, .d, .ct(TRUE, 4L))
+    .n <- .r1$fit$env$nAdjCheck
+    expect_gt(.n[["need"]], 0L)
+    expect_equal(.n[["failed"]], 0L)
+    expect_equal(.n[["verified"]] + .n[["retight"]], .n[["need"]])
+    expect_false(.again(.r1))
+    expect_gt(.r1$fit$env$nAdjSeeded, 0L)
+    expect_equal(length(.chkMsg(.r1)), 1L)
+    expect_identical(.r4$fit$objf, .r1$fit$objf)
+    expect_identical(.r4$fit$theta, .r1$fit$theta)
+  })
+
+  test_that("a subject refused in the solve (the failure hook) makes the fit start again on the forward gradient, once", {
+    .skipChk()
+    on.exit(Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID"), add = TRUE)
+    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "2")
+    .r <- .fitMsg(.gaussMod, nlmixr2data::theo_sd, .ctl(TRUE, iter = 3L))
+    Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
+    expect_equal(sum(grepl("the fit starts again", .r$msg)), 1L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    # the restart does not depend on options(nlmixr2.retryFocei)
+    withr::local_options(nlmixr2.retryFocei = FALSE)
+    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "2")
+    .r <- .fitMsg(.gaussMod, nlmixr2data::theo_sd, .ctl(TRUE, iter = 3L))
+    Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
+    expect_equal(sum(grepl("the fit starts again", .r$msg)), 1L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+  })
+
+  test_that("adjointGrad = TRUE never changes the objective: every error distribution, FOCEI and Laplace", {
+    .skipAdj()
+    .d <- nlmixr2data::theo_sd
+    .d <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
+    .mk <- function(err, par = "add.sd <- 0.7") {
+      .src <- c(
+        sprintf("ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; %s })", par),
+        "model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)",
+        "  d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center; cp <- center / v",
+        sprintf("  %s })", err)
+      )
+      eval(parse(text = paste0("function() {\n", paste(.src, collapse = "\n"), "\n}")))
+    }
+    .cases <- list(
+      add = .mk("cp ~ add(add.sd)"),
+      prop = .mk("cp ~ prop(add.sd)"),
+      lnorm = .mk("cp ~ lnorm(add.sd)"),
+      t = .mk("cp ~ add(add.sd) + dt(5)"),
+      cauchy = .mk("cp ~ add(add.sd) + dcauchy()")
+    )
+    for (.n in names(.cases)) {
+      for (.est in c("focei", "laplace")) {
+        .c <- function(adj) {
+          .a <- list(
+            print = 0L, calcTables = FALSE, covMethod = "", sigdig = 8, maxOuterIterations = 0L, fast = TRUE,
+            adjointGrad = adj, etaPolish = "none",
+            rxControl = rxode2::rxControl(method = "liblsoda", cores = 1L, atol = 1e-10, rtol = 1e-10)
+          )
+          do.call(if (.est == "laplace") laplaceControl else foceiControl, .a)
+        }
+        .f0 <- suppressMessages(suppressWarnings(try(nlmixr2(.cases[[.n]], .d, .est, .c(FALSE)), silent = TRUE)))
+        if (inherits(.f0, "try-error")) next
+        .f1 <- suppressMessages(suppressWarnings(nlmixr2(.cases[[.n]], .d, .est, .c(TRUE))))
+        expect_equal(.f1$objf, .f0$objf, tolerance = 1e-6, info = paste(.n, .est))
+      }
+    }
+    # the count endpoints (ll())
+    .dp <- .poisData()
+    for (.est in c("focei", "laplace")) {
+      .c <- function(adj) {
+        .a <- list(
+          print = 0L, calcTables = FALSE, covMethod = "", sigdig = 8, maxOuterIterations = 0L, fast = TRUE,
+          adjointGrad = adj, etaPolish = "none",
+          rxControl = rxode2::rxControl(method = "liblsoda", cores = 1L, atol = 1e-10, rtol = 1e-10)
+        )
+        do.call(if (.est == "laplace") laplaceControl else foceiControl, .a)
+      }
+      .f0 <- suppressMessages(suppressWarnings(try(nlmixr2(.poisMod, .dp, .est, .c(FALSE)), silent = TRUE)))
+      if (inherits(.f0, "try-error")) next
+      .f1 <- suppressMessages(suppressWarnings(nlmixr2(.poisMod, .dp, .est, .c(TRUE))))
+      expect_equal(.f1$objf, .f0$objf, tolerance = 1e-6, info = paste("pois", .est))
+    }
+  })
 })
