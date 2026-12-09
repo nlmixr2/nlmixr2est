@@ -36,6 +36,9 @@ struct OdeModelReg {
   // it is about to index into instead of trusting a count.
   int npars = 0;
   std::vector<std::string> parNames;
+  // trailing parameters of this model alone (rx_lw_*: the per-subject weights of the contracted Laplace adjoint
+  // model): not part of the pool's layout, read from the private copy OdeSwapParScope gives a subject
+  int nPriv = 0;
   // Endpoint (CMT) rebasing -- see odeSwapCmtRebase().  rxode2 compiles each
   // model's endpoint switch against the USER compartment numbering and emits
   //   #define _CMT ((fabs(CMT)<=nPhys) ? CMT : CMT - nSens)
@@ -195,6 +198,8 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
       m.parNames[(size_t)i] = as<std::string>(pars[i]);
     }
   }
+  m.nPriv = 0;
+  while (m.nPriv < m.npars && m.parNames[(size_t)(m.npars - 1 - m.nPriv)].compare(0, 6, "rx_lw_") == 0) m.nPriv++;
   // Record only WHETHER this model carries event ("jump") sensitivities.  The
   // shape itself is installed through rxode2's R entry point, which derives the
   // dims from the model, so the registry does not need to duplicate them --
@@ -431,7 +436,7 @@ void odeSwapClear(int slot) {
   OdeModelReg &m = _odeReg[slot];
   if (m.fns != NULL) rxClearFuns(m.fns);
   m.fns = NULL; m.name = NULL; m.neq = 0; m.nlhs = 0; m.loaded = false;
-  m.nSens = 0; m.npars = 0; m.ndiff = 0; m.ndiffSet = false;
+  m.nSens = 0; m.npars = 0; m.nPriv = 0; m.ndiff = 0; m.ndiffSet = false;
   m.esDims = false; m.esNState = m.esNParam = m.esNParam2 = m.esNParam3 = m.esUseCalcJac = 0;
   m.scN = 0; m.scGen = -1; m.scCores = 0; m.scOwn = false; m.scMv.clear();
 #ifdef RXODE2_SUBJCONST_API
@@ -678,10 +683,30 @@ bool odeSwapParLayoutMatch(const std::vector<std::string> &m,
 static bool odeSwapParLayoutOk(int slot, rx_solve *rx) {
   if (rx == NULL || !odeSwapLoaded(slot)) return false;
   const OdeModelReg &m = _odeReg[slot];
-  if (m.npars > getRxNpars(rx)) return false;
+  if (m.npars - m.nPriv > getRxNpars(rx)) return false;
   const OdePoolPlan &p = odeSwapPlan();
-  if (p.poolSlot < 0 || p.poolSlot == slot) return true;
-  return odeSwapParLayoutMatch(m.parNames, _odeReg[p.poolSlot].parNames);
+  if (p.poolSlot < 0 || p.poolSlot == slot) return m.nPriv == 0 || m.npars <= getRxNpars(rx);
+  if (m.nPriv == 0) return odeSwapParLayoutMatch(m.parNames, _odeReg[p.poolSlot].parNames);
+  // the shared parameters are a prefix of the pool's layout; the private ones follow them in the subject's copy
+  return odeSwapParLayoutMatch(std::vector<std::string>(m.parNames.begin(), m.parNames.end() - m.nPriv),
+                               _odeReg[p.poolSlot].parNames);
+}
+int odeSwapNPrivPars(int slot) { return odeSwapLoaded(slot) ? _odeReg[slot].nPriv : 0; }
+OdeSwapParScope::OdeSwapParScope(int slot, rx_solve *rx, rx_solving_options_ind *ind) {
+  if (rx == NULL || ind == NULL || !odeSwapLoaded(slot) || _odeReg[slot].nPriv == 0) return;
+  const OdeModelReg &m = _odeReg[slot];
+  const int nShared = m.npars - m.nPriv;
+  if (nShared > getRxNpars(rx)) return;
+  buf_.assign((size_t)m.npars, 0.0);
+  std::copy(ind->par_ptr, ind->par_ptr + nShared, buf_.begin());
+  ind_ = ind; saved_ = ind->par_ptr; nShared_ = nShared;
+  ind->par_ptr = buf_.data();
+}
+OdeSwapParScope::~OdeSwapParScope() {
+  if (ind_ == NULL) return;
+  // what the solve wrote to the shared parameters (covariates of the last record) stays with the subject
+  std::copy(buf_.begin(), buf_.begin() + nShared_, saved_);
+  ind_->par_ptr = saved_;
 }
 
 SEXP odeSwapModelSEXP(int slot) {
@@ -1022,6 +1047,7 @@ bool odeSwapCheckLhsWidth(int slot, rxSolveF *fns, rx_solve *rx, rx_solving_opti
   if (!odeSwapProbeFits(slot, rx, op, want, allowScratch)) return false;
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, 0);   // base subject 0
   if (ind == NULL) return false;
+  OdeSwapParScope _parScope(slot, rx, ind);
   odeSwapProbeBind(ind, rx, op, fns);
   double *st = getIndSolve(ind);
   if (getIndLhs(ind) == NULL || st == NULL) return probeDeny();

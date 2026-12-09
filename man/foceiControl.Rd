@@ -1598,21 +1598,19 @@ fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 tighter tolerance, and only one that still fails takes the finite
 difference.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
 subjects declined.  For \code{est = "laplace"} or an \code{ll()} endpoint the exact
-Laplace gradient is formed the same way: the log-density is the model output,
-one solve of the second-order eta model of the inner Hessian and one sweep give
-the inner Hessian, the log-determinant derivative and the gradient of every
-structural parameter.  The per-subject reversal check and the tolerance ladder above
-are the same there; a subject that still fails makes the fit start again on the
-forward gradient (there is no per-subject finite difference).  Censoring, modeled
-bioavailability, lag, rate or duration, steady state, a \code{t} or \code{cauchy}
-endpoint and \code{linCmt()} keep the forward gradient there.
-With \code{nAGQ > 1} (adaptive quadrature, Gaussian endpoints) the node
-trajectories each get one backward sweep and the dependence of the node
-placement on the inner Hessian one more seed set at the mode; this is exact
-but slower per gradient than the forward AGQ gradient by about 1.1 to 3 times on the models tried.
-With an \code{ll()} endpoint and \code{nAGQ > 1} the adjoint is the only analytic gradient (the forward route
-uses finite differences there): the node trajectories reuse the second-order eta model and the
-sweep of the Laplace adjoint, and the gradient is about ten times faster than the finite-difference one.}
+Laplace gradient is formed the same way: the log-density is the model output, the adjoint
+model carries one contracted second-order state per state (weighted by the
+inverse of the inner Hessian the objective computed), and one solve and one
+sweep give the log-determinant derivative and the gradient of every
+structural parameter.  The per-subject reversal check, the tolerance ladder
+and the per-subject finite difference above are the same there.  Censoring,
+an eta in a modeled bioavailability, lag, rate or duration, steady-state
+doses the engine does not cross and \code{linCmt()} keep the forward gradient
+there.
+With \code{nAGQ > 1} (adaptive quadrature) the node trajectories each get one backward sweep (on a states-only
+adjoint model for Gaussian endpoints), the dependence of the node placement on the inner Hessian one
+more seed set at the mode, solved once after the nodes; \code{agqCenter}, \code{agqLow} / \code{agqHi} and
+\code{cholSEOpt} are differentiated.  An \code{ll()} endpoint has no forward analytic AGQ gradient: the adjoint is the only one.}
 }
 \value{
 The control object that changes the options for the FOCEi
