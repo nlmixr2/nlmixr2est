@@ -65,9 +65,6 @@ nmTest({
         adjointGrad = adj,
         sigdig = 3,
         etaPolish = "none",
-        # (the same inner tolerance on both routes: adjointGrad's own default is two orders tighter)
-        trustFterm = 1e-7,
-        trustMterm = 1e-7,
         outerOpt = .hook,
         maxInnerIterations = 300L,
         rxControl = rxode2::rxControl(atol = 1e-6, rtol = 1e-6)
