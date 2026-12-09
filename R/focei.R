@@ -4414,8 +4414,9 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   .lapH <- NULL
   if (.foceiLapHOn() && .foceiLapAdjScope(ui)) {
     nlmixr2global$foceiPoolParams <- rxode2::rxModelVars(if (is.null(innerHess2)) inner else innerHess2)$params
-    .padTo <- if (is.null(.outerAm)) 0L else length(rxode2::rxModelVars(.outerAm$augMod)$state) + 1L
-    .padLhs <- if (is.null(.outerAm)) 0L else length(rxode2::rxModelVars(.outerAm$augMod)$lhs)
+    .pad <- !is.null(.outerAm) && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))
+    .padTo <- if (.pad) length(rxode2::rxModelVars(.outerAm$augMod)$state) + 1L else 0L
+    .padLhs <- if (.pad) length(rxode2::rxModelVars(.outerAm$augMod)$lhs) else 0L
     .lapH <- tryCatch(.foceiLapHBuild(ui, .padTo, .padLhs), error = function(e) .foceiAnalyticNote(conditionMessage(e)))
     nlmixr2global$foceiPoolParams <- NULL
     if (is.null(.lapH)) {
@@ -4424,7 +4425,9 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   }
   .ret <- list(
     inner = inner,
-    innerHess2 = if (is.null(.lapH)) innerHess2 else .lapH$augMod,
+    # (an adjoint fit keeps no second-order model then: nothing reads it, and the sweep model sizes the pool)
+    innerHess2 = if (!is.null(.lapH) && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) NULL else innerHess2,
+    lapHMod = .lapH$augMod,
     lapH = .lapH$meta,
     innerOeta = innerOeta,
     predOnly = .predOnly,
@@ -6379,8 +6382,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .eventSens <- tryCatch(.ret$control$eventSens, error = function(e) "jump")
   ## laplaceAdjointH: the sweep model's companion tables for the core (NULL clears what an earlier fit left)
   foceiLapHLoad_(
-    if (exists("model", .ret) && !is.null(.ret$model$lapH)) {
-      tryCatch(.foceiLapHSetup(.ret$model$lapH, .ret$model$innerHess2), error = function(e) NULL)
+    if (exists("model", .ret) && !is.null(.ret$model$lapH) && !is.null(.ret$model$lapHMod)) {
+      tryCatch(.foceiLapHSetup(.ret$model$lapH, .ret$model$lapHMod), error = function(e) NULL)
     }
   )
   ## adjointGrad: the second-order inner model of the SAME family as the inner model the core registers (the

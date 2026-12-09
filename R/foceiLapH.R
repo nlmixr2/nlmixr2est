@@ -3,8 +3,8 @@
 #' An ll() / `est = "laplace"` fit takes log|H_i| at the mode from the manuscript's construction: ONE forward solve of
 #' the first-order inner system z = (x, S = dx/deta) and ONE backward sweep with a single x-sized seed set (1 on the
 #' log-density output) and the pair quadratures sum_o d2L_o/deta_k deta_l, k <= l, of rxode2's seeded engine; no
-#' second-order sensitivity states.  This file builds the model (z with the log-density as output) that takes the
-#' place of the second-order inner model (`innerHess2`, role `rxHess2`) and the companion tables the engine needs;
+#' second-order sensitivity states.  This file builds the model (z with the log-density as output), solved in its own pool
+#' slot (`rxLapH`) and, when no second-order model is built (an adjoint fit), sizing the solve pool, and the companion tables the engine needs;
 #' `inner.cpp` (`lapObjH*`) runs it.
 #' @noRd
 NULL
@@ -24,7 +24,7 @@ NULL
 #'   padded with states of zero derivative to that count (a tie goes by the width of the outputs) when it has fewer (they follow the first-order system)
 #' @param padLhs output count of the largest other model: the pool's output width is its widest model's, and the
 #'   contracted model must fit in it (`odeSwapCanPool`), so the sweep model carries that many (constant) outputs too
-#' @return list(augMod = the compiled z model (to take the place of `innerHess2`), meta = tables for the C++ loader),
+#' @return list(augMod = the compiled z model (solved in its own slot), meta = tables for the C++ loader),
 #'   or `NULL` with the reason in `.foceiAnalyticWhy$detail`
 #' @noRd
 .foceiLapHBuild <- function(ui, padTo = 0L, padLhs = 0L) {
@@ -161,7 +161,7 @@ NULL
   .augMod <- local({
     .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
     on.exit(options(.oO))
-    .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxHess2", eventSens = "jump", ui = ui))
+    .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxLapH", eventSens = "jump", ui = ui))
   })
   .fst <- rxode2::rxModelVars(.augMod)$state
   .nz <- length(.zn)

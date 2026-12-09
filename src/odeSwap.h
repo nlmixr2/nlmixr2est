@@ -46,6 +46,7 @@ enum OdeSwapSlot {
   odeSlotOuterNode,   // rxOuterNode:    same directions at order 1, for AGQ nodes
   odeSlotOuterCov,    // rxOuterCov:     covariance model over its own direction set
   odeSlotTable,       // rxTablePred:    post-fit table predOnly model (tablePool.cpp)
+  odeSlotLapH,        // rxLapH:         first-order inner system swept once for the Laplace objective's H (laplaceAdjointH)
   odeSlotN
 };
 
@@ -110,7 +111,8 @@ enum OdeEsModel {
   odeEsPred    =  0,   // no event sensitivities of its own
   odeEsInner   =  1,
   odeEsOuter   =  2,   // augmented outer models (and thetaSens)
-  odeEsHess2   =  3    // its OWN shape, NOT inner's
+  odeEsHess2   =  3,   // its OWN shape, NOT inner's
+  odeEsLapH    =  4    // the laplaceAdjointH sweep model's own shape
 };
 // Which ROLE a slot's event-sensitivity shape belongs to.
 int  odeSwapEsModelForSlot(int slot);
