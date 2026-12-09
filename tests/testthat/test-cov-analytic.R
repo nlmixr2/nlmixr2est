@@ -872,15 +872,24 @@ nmTest({
     # Data GENERATED from the shared-theta structure: theo_sd would force cl = v = exp(tx) and
     # converge to a near-singular point where the cov itself declines, which is not what this
     # tests.  Seeded so the reference is stable.
-    rxode2::rxSetSeed(1L); set.seed(1L)
+    rxode2::rxSetSeed(1L)
+    set.seed(1L)
     sim <- rxode2::rxode2({ka <- exp(log(1.5)); cl <- exp(1 + eta.cl); v <- exp(1 + eta.v)
       d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center; cp <- center / v})
     ev <- rxode2::et(amt = 100) |> rxode2::et(c(0.25, 0.5, 1, 2, 4, 6, 8, 12, 16, 24)) |> rxode2::et(id = 1:24)
-    s <- rxode2::rxSolve(sim, ev, omega = lotri::lotri(eta.cl ~ 0.1, eta.v ~ 0.1),
-                         returnType = "data.frame", atol = 1e-8, rtol = 1e-8)
+    s <- rxode2::rxSolve(
+      sim,
+      ev,
+      omega = lotri::lotri(eta.cl ~ 0.1, eta.v ~ 0.1),
+      returnType = "data.frame",
+      atol = 1e-8,
+      rtol = 1e-8
+    )
     s <- s[s$time > 0, ]
-    dat <- rbind(data.frame(ID = 1:24, TIME = 0, DV = NA_real_, AMT = 100, EVID = 1),
-                 data.frame(ID = s$id, TIME = s$time, DV = s$cp + stats::rnorm(nrow(s), 0, 0.7), AMT = 0, EVID = 0))
+    dat <- rbind(
+      data.frame(ID = 1:24, TIME = 0, DV = NA_real_, AMT = 100, EVID = 1),
+      data.frame(ID = s$id, TIME = s$time, DV = s$cp + stats::rnorm(nrow(s), 0, 0.7), AMT = 0, EVID = 0)
+    )
     dat <- dat[order(dat$ID, dat$TIME, -dat$EVID), ]
     ctlA <- foceiControl(print = 0L, covMethod = "analytic", covFull = TRUE, fast = TRUE, sigdig = 4)
     ctlFd <- foceiControl(print = 0L, covMethod = "r", covType = "fd", covFull = TRUE, fast = TRUE, sigdig = 4)
@@ -890,7 +899,7 @@ nmTest({
     seFd <- sqrt(diag(suppressMessages(nlmixr2(mSharedTh, dat, "focei", ctlFd))$cov))
     nm <- intersect(names(seA), names(seFd))
     expect_true(all(is.finite(seA[nm])) && all(seA[nm] > 0))
-    expect_equal(unname(seA[nm]), unname(seFd[nm]), tolerance = 0.05)  # matches the finite-difference cov
+    expect_equal(unname(seA[nm]), unname(seFd[nm]), tolerance = 0.05) # matches the finite-difference cov
   })
 
   test_that("the standalone analytic covariance declines gracefully out of scope (FO fit)", {
