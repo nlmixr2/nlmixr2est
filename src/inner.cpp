@@ -22441,7 +22441,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   rx = getRxSolve_();
   if (rx == NULL) return declineHere(206);
   rx_solving_options *op = getSolvingOptions(rx);
-  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op)) return declineHere(207);
+  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op, G.lapOn)) return declineHere(207);
   // ... and the installed column map must name columns that model actually has
   if (!outerColsWithin(G, odeSwapNlhs(odeSlotOuter))) return declineHere(208);
   const int nsub = (int)getRxNsub(rx);
