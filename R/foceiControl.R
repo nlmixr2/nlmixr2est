@@ -1393,7 +1393,8 @@
 #'   tolerance; it pays off for models with about five or more states and
 #'   several structural parameters without a random effect.  A fit the route
 #'   does not cover (another solver, an eta in a bioavailability or lag,
-#'   steady-state or replace/multiply records, `linCmt()`, `delay()`, an analytic outer Hessian, ...) says so once and keeps
+#'   steady-state or replace/multiply records, `linCmt()`, `delay()`, an
+#'   analytic outer Hessian, ...) says so once and keeps
 #'   the forward gradient.  A subject rxode2 declines at run time is said once
 #'   and takes the per-subject finite difference of a failed subject while
 #'   the others keep the adjoint gradient (the fit starts again on the forward

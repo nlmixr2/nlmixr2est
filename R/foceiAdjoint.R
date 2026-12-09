@@ -309,8 +309,10 @@
   if (is.null(.x$jacComp) || is.null(.h) || !length(.h$nb) || !identical(.h$nOutAll, length(.outs))) {
     return("the adjoint expansion has no output gradients")
   }
-  # the a-posteriori check of rxode2's liblsodaadj reversal: the recorded state holding d x_c / d eta_l (0-based, -1 when the
-  # tangent was pruned or c is not a model state) at [l + nE * c], and the index of eta_l among the quadrature parameters
+  # the a-posteriori check of rxode2's liblsodaadj reversal: the recorded state
+  # holding d x_c / d eta_l (0-based, -1 when the tangent was pruned or c is not
+  # a model state) at [l + nE * c], and the index of eta_l among the quadrature
+  # parameters
   .nE <- length(mfDirs)
   .chkTan <- rep(-1L, .nE * length(.x$st))
   for (.c in which(.x$st %in% st)) {

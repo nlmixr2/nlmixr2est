@@ -8946,6 +8946,16 @@ static inline bool contribDeclineAnalyticGrad(void) {
   return declineHere(119);
 }
 
+// The adjoint solve was refused (a subject rxode2 declined at run time, or no layout): the fit stops here
+// and R runs it again as adjointGrad = FALSE (.foceiAdjointRefused), never on finite differences
+static void adjRefusedStop() {
+  if (!_gradPooled.ok || !_gradPooled.adjOn || op_focei.adjRefusedSite == 0) return;
+  if (op_focei.adjRefusedSite == 38)
+    stop("adjointGrad: the second-order sensitivities of the adjoint solve are inconsistent (an observation at a zero prediction under an error variance that depends on the prediction, for one)");
+  stop("adjointGrad: rxode2 declined %d subject(s) at run time (site #%d)", op_focei.adjRefusedSubjects,
+       op_focei.adjRefusedSite);
+}
+
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
   op_focei.calcGrad = 1;
@@ -8986,13 +8996,7 @@ static bool analyticOuterGrad(double *theta, double *g) {
   // had to be kept in step by hand, and it forced etaObf/omega/.gradTheta to be rebuilt
   // as R objects on EVERY gradient evaluation).  A decline now goes straight to the
   // ordinary finite-difference gradient, which is correct -- just slower.
-  // The adjoint solve was refused (a subject rxode2 declined at run time, or no layout): the fit stops here
-  // and R runs it again as adjointGrad = FALSE (.foceiAdjointRefused), never on finite differences
-  if (_gradPooled.ok && _gradPooled.adjOn && op_focei.adjRefusedSite == 38)
-    stop("adjointGrad: the second-order sensitivities of the adjoint solve are inconsistent (an observation at a zero prediction under an error variance that depends on the prediction, for one)");
-  if (_gradPooled.ok && _gradPooled.adjOn && op_focei.adjRefusedSite != 0)
-    stop("adjointGrad: rxode2 declined %d subject(s) at run time (site #%d)", op_focei.adjRefusedSubjects,
-         op_focei.adjRefusedSite);
+  adjRefusedStop();
   if (!op_focei.warnedAnalyticFallback) {
     op_focei.warnedAnalyticFallback = 1;
     Rf_warning("analytic outer gradient declined; used finite differences");
@@ -21489,50 +21493,56 @@ static bool lapReadBack(int cSub, int nobs, const LapCtx &X, LapSub &S) {
   S.cmtHold.reset(new OdeSwapCmtScope(odeSlotOuter, X.op, ind));
   return true;
 }
+// Pass 0 of the Laplace adjoint callback: read the subject back and seed the neta + 2 output sets
+static int lapSeed0(int cSub, int nobs, int nBase, int np, double *outSeed, const LapCtx &X, LapSub &S, bool dbg) {
+  const FoceiGradPooledSetup &G = *X.G;
+  const int neta = G.neta, nOut = G.adjNout, nSet = neta + 2;
+  if (np != G.adjNp || nBase != G.adjNbase || nOut != 1 + neta + neta * (neta + 1) / 2) {
+    if (dbg) REprintf("[lapAdj] shape np %d/%d nBase %d/%d nOut %d\n", np, G.adjNp, nBase, G.adjNbase, nOut);
+    return -1;
+  }
+  if (!lapReadBack(cSub, nobs, X, S)) {
+    if (dbg) REprintf("[lapAdj] read-back of subject %d failed (a non-finite value)\n", cSub);
+    return -1;
+  }
+  const VaeOuterE &E = (*X.Es)[(size_t)cSub];
+  // an observation at a zero prediction whose error variance follows the prediction (proportional error: log f, 1 / f^2):
+  // the log-density and its derivatives are not defined there, the forward route has no gradient to match either
+  if (std::max(std::max(arma::abs(E.f).max(), arma::abs(E.a).max()), arma::abs(E.A).max()) > 1e10) {
+    op_focei.lapKink = 1;
+    if (dbg) REprintf("[lapAdj] subject %d: the log-density or its derivatives beyond 1e10 (a zero prediction)\n", cSub);
+    return -1;
+  }
+  arma::mat A(neta, neta);
+  for (int k = 0; k < neta; ++k)
+    for (int l = 0; l < neta; ++l) A(k, l) = arma::accu(E.A.slice(l).col(k));
+  S.Afwd = 0.5 * (A + A.t());
+  S.Hn = *X.Oi - S.Afwd;
+  arma::mat Lc;
+  if (!S.Hn.is_finite() || !arma::chol(Lc, S.Hn) || !arma::inv_sympd(S.Hi, S.Hn)) {
+    if (dbg) REprintf("[lapAdj] subject %d: the inner Hessian is not positive definite\n", cSub);
+    return -1;
+  }
+  std::fill(outSeed, outSeed + (size_t)nSet * nobs * nOut, 0.0);
+  for (int o = 0; o < nobs; ++o) {
+    for (int l = 0; l < neta; ++l) outSeed[((size_t)l * nobs + o) * nOut + 1 + l] = 1.0;
+    outSeed[((size_t)neta * nobs + o) * nOut] = 1.0;
+    for (int l = 0; l < neta; ++l)
+      for (int k = 0; k <= l; ++k)
+        outSeed[((size_t)(neta + 1) * nobs + o) * nOut + 1 + neta + l * (l + 1) / 2 + k] = (k == l ? 0.5 : 1.0) * S.Hi(k, l);
+  }
+  return nSet;
+}
 static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase, int np,
                   double *outSeed, const LapCtx &X) {
   const FoceiGradPooledSetup &G = *X.G;
-  const int neta = G.neta, nAdj = G.adjNp - neta, nOut = G.adjNout, nSet = neta + 2;
+  const int neta = G.neta, nAdj = G.adjNp - neta, nSet = neta + 2;
   LapSub &S = (*X.S)[(size_t)cSub];
   int &ok = (*X.ok)[(size_t)cSub];
   const bool dbg = getenv("NLMIXR2EST_GRAD_DECLINE") != NULL;
   if (pass == 0) {
     ok = 0;
-    if (np != G.adjNp || nBase != G.adjNbase || nOut != 1 + neta + neta * (neta + 1) / 2) {
-      if (dbg) REprintf("[lapAdj] shape np %d/%d nBase %d/%d nOut %d\n", np, G.adjNp, nBase, G.adjNbase, nOut);
-      return -1;
-    }
-    if (!lapReadBack(cSub, nobs, X, S)) {
-      if (dbg) REprintf("[lapAdj] read-back of subject %d failed (a non-finite value)\n", cSub);
-      return -1;
-    }
-    const VaeOuterE &E = (*X.Es)[(size_t)cSub];
-    // an observation at a zero prediction whose error variance follows the prediction (proportional error: log f, 1 / f^2):
-    // the log-density and its derivatives are not defined there, the forward route has no gradient to match either
-    if (std::max(std::max(arma::abs(E.f).max(), arma::abs(E.a).max()), arma::abs(E.A).max()) > 1e10) {
-      op_focei.lapKink = 1;
-      if (dbg) REprintf("[lapAdj] subject %d: the log-density or its derivatives beyond 1e10 (a zero prediction)\n", cSub);
-      return -1;
-    }
-    arma::mat A(neta, neta);
-    for (int k = 0; k < neta; ++k)
-      for (int l = 0; l < neta; ++l) A(k, l) = arma::accu(E.A.slice(l).col(k));
-    S.Afwd = 0.5 * (A + A.t());
-    S.Hn = *X.Oi - S.Afwd;
-    arma::mat Lc;
-    if (!S.Hn.is_finite() || !arma::chol(Lc, S.Hn) || !arma::inv_sympd(S.Hi, S.Hn)) {
-      if (dbg) REprintf("[lapAdj] subject %d: the inner Hessian is not positive definite\n", cSub);
-      return -1;
-    }
-    std::fill(outSeed, outSeed + (size_t)nSet * nobs * nOut, 0.0);
-    for (int o = 0; o < nobs; ++o) {
-      for (int l = 0; l < neta; ++l) outSeed[((size_t)l * nobs + o) * nOut + 1 + l] = 1.0;
-      outSeed[((size_t)neta * nobs + o) * nOut] = 1.0;
-      for (int l = 0; l < neta; ++l)
-        for (int k = 0; k <= l; ++k)
-          outSeed[((size_t)(neta + 1) * nobs + o) * nOut + 1 + neta + l * (l + 1) / 2 + k] = (k == l ? 0.5 : 1.0) * S.Hi(k, l);
-    }
-    return nSet;
+    return lapSeed0(cSub, nobs, nBase, np, outSeed, X, S, dbg);
   }
   S.cmtHold.reset();
   if (nPrev != nSet || grad == nullptr) return 0;
@@ -21601,10 +21611,53 @@ static int lapSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   op_focei.adjRefusedSubjects = nsub - n;
   return op_focei.lapKink ? 38 : (n < nsub ? 33 : 0);
 }
+// One subject's Laplace adjoint gradient gi (and d eta-hat / d p in eP when gradWantEtaP)
+static void lapAdjSubject(const FoceiGradPooledSetup &G, const LapSub &Si, const VaeOuterE &E, const arma::vec &eta,
+                          const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28,
+                          arma::vec &gi, arma::mat &eP) {
+  const int neta = G.neta, nth = G.nth, nom = G.nom, nAdj = G.adjNp - neta;
+  arma::vec sc = Oi * eta;
+  if (gradInnerScore) { for (int l = 0; l < neta; ++l) sc[l] -= arma::accu(E.a.col(l)); }
+  else sc.zeros();
+  arma::vec dpi(neta);
+  for (int l = 0; l < neta; ++l) dpi[l] = Si.Q(neta + 1, nAdj + l);
+  const arma::vec lam = Si.Hi * (sc - dpi);
+  const arma::vec mu = -2.0 * (Oi * (eta - lam));   // the mu-referenced thetas' scores
+  gi.zeros(nth + nom);
+  eP.zeros(neta, nth + nom);
+  int rank = 0;
+  for (int p = 0; p < nth; ++p) {
+    if (G.adjType[(size_t)p] == 0) {
+      const int k = G.adjSrc[(size_t)p] - 1;
+      gi[p] = mu[k];
+      if (gradWantEtaP) eP.col(p) = Si.Hi * arma::vec(Si.Q.col(nAdj + k).head(neta));
+    } else if (G.adjType[(size_t)p] == 1) {
+      double v = Si.Q(neta, rank) + Si.Q(neta + 1, rank);
+      for (int l = 0; l < neta; ++l) v -= lam[l] * Si.Q(l, rank);
+      gi[p] = -2.0 * v;
+      if (gradWantEtaP) eP.col(p) = Si.Hi * arma::vec(Si.Q.col(rank).head(neta));
+      rank++;
+    }
+  }
+  for (int p = 0; p < nth; ++p)
+    if (G.adjType[(size_t)p] == 2) {
+      const int s = G.adjSrc[(size_t)p];
+      gi[p] = Si.csVal[(size_t)p] * (s > 0 ? mu[s - 1] : gi[-s - 1]);
+      if (gradWantEtaP)
+        eP.col(p) = Si.csVal[(size_t)p] *
+          (s > 0 ? arma::vec(Si.Hi * arma::vec(Si.Q.col(nAdj + s - 1).head(neta))) : arma::vec(eP.col(-s - 1)));
+    }
+  for (int k = 0; k < nom; ++k) {
+    const arma::mat &dOi = dOiEst.slice(k);
+    gi[nth + k] = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * tr28[k] + arma::accu(Si.Hi % dOi) -
+      2.0 * arma::dot(lam, dOi * eta);
+    if (gradWantEtaP) eP.col(nth + k) = Si.Hi * (-(dOi * eta));
+  }
+}
 static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                        const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28, int cores,
                        rx_solving_options *op, int nsub, arma::vec &gOut, arma::cube &etaPOut) {
-  const int neta = G.neta, nth = G.nth, nom = G.nom, nAdj = G.adjNp - neta;
+  const int neta = G.neta, nth = G.nth, nom = G.nom;
   if (!G.adjOn || (int)G.adjType.size() != nth) return declineHere(36);
   OdeSwapEsBatch esBatch(odeSlotOuter);
   OdeFitTolGuard tolGuard;
@@ -21620,46 +21673,9 @@ static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> 
   arma::cube etaPCov;
   if (gradWantEtaP) etaPCov.zeros(neta, nth + nom, nsub);
   for (int i = 0; i < nsub; ++i) {
-    const LapSub &Si = S[(size_t)i];
-    const VaeOuterE &E = Es[(size_t)i];
-    const arma::vec eta = ebes.row(i).t();
-    arma::vec sc = Oi * eta;
-    if (gradInnerScore) { for (int l = 0; l < neta; ++l) sc[l] -= arma::accu(E.a.col(l)); }
-    else sc.zeros();
-    arma::vec dpi(neta);
-    for (int l = 0; l < neta; ++l) dpi[l] = Si.Q(neta + 1, nAdj + l);
-    const arma::vec lam = Si.Hi * (sc - dpi);
-    const arma::vec mu = -2.0 * (Oi * (eta - lam));   // the mu-referenced thetas' scores
-    arma::vec gi(nth + nom, arma::fill::zeros);
-    arma::mat eP(neta, nth + nom, arma::fill::zeros);
-    int rank = 0;
-    for (int p = 0; p < nth; ++p) {
-      if (G.adjType[(size_t)p] == 0) {
-        const int k = G.adjSrc[(size_t)p] - 1;
-        gi[p] = mu[k];
-        if (gradWantEtaP) eP.col(p) = Si.Hi * arma::vec(Si.Q.col(nAdj + k).head(neta));
-      } else if (G.adjType[(size_t)p] == 1) {
-        double v = Si.Q(neta, rank) + Si.Q(neta + 1, rank);
-        for (int l = 0; l < neta; ++l) v -= lam[l] * Si.Q(l, rank);
-        gi[p] = -2.0 * v;
-        if (gradWantEtaP) eP.col(p) = Si.Hi * arma::vec(Si.Q.col(rank).head(neta));
-        rank++;
-      }
-    }
-    for (int p = 0; p < nth; ++p)
-      if (G.adjType[(size_t)p] == 2) {
-        const int s = G.adjSrc[(size_t)p];
-        gi[p] = Si.csVal[(size_t)p] * (s > 0 ? mu[s - 1] : gi[-s - 1]);
-        if (gradWantEtaP)
-          eP.col(p) = Si.csVal[(size_t)p] *
-            (s > 0 ? arma::vec(Si.Hi * arma::vec(Si.Q.col(nAdj + s - 1).head(neta))) : arma::vec(eP.col(-s - 1)));
-      }
-    for (int k = 0; k < nom; ++k) {
-      const arma::mat &dOi = dOiEst.slice(k);
-      gi[nth + k] = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * tr28[k] + arma::accu(Si.Hi % dOi) -
-        2.0 * arma::dot(lam, dOi * eta);
-      if (gradWantEtaP) eP.col(nth + k) = Si.Hi * (-(dOi * eta));
-    }
+    arma::vec gi;
+    arma::mat eP;
+    lapAdjSubject(G, S[(size_t)i], Es[(size_t)i], ebes.row(i).t(), Oi, dOiEst, tr28, gi, eP);
     if (!gi.is_finite()) return declineHere(35);
     gInd.col(i) = gi;
     if (gradWantEtaP) etaPCov.slice(i) = eP;
@@ -31182,6 +31198,20 @@ static bool foceiHessianSweepOn(const FoceiGradPooledSetup &g) {
   return g.hsFn != nullptr && g.interaction != 0 && g.nAGQ <= 1 && g.hsNz > 0 &&
     (int)g.hsDirSrc.size() == g.nd && odeSwapNeq(odeSlotOuter) == g.hsNeq;
 }
+// direction s of the layout = scale x sweep direction: a covariate direction is its eta's times the covariate
+static void foceiHessianSweepScale(const FoceiGradPooledSetup &g, const VaeOuterE &e, std::vector<int> &src,
+                                   arma::vec &sc) {
+  for (int s = 0; s < g.nd; ++s) {
+    src[(size_t)s] = g.hsDirSrc[(size_t)s];
+    bool model = true;
+    for (int t = 0; t < s; ++t) if (g.hsDirSrc[(size_t)t] == src[(size_t)s]) model = false;
+    if (model) continue;
+    int m = 0;
+    while (g.hsDirSrc[(size_t)m] != src[(size_t)s]) ++m;
+    const double den = arma::dot(e.a.col(m), e.a.col(m));
+    sc[s] = den > 0.0 ? arma::dot(e.a.col(s), e.a.col(m)) / den : 0.0;
+  }
+}
 // The solve and the sweep: base (expanded, as FoceiHessianModel::solve leaves it) and per subject the correction
 // the arrays lack, over the nd + nsg directions of the expanded layout
 static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vector<double> &theta,
@@ -31220,19 +31250,9 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
         " in the backward sweep (the solve failed or a quadrature was not finite)";
       return false;
     }
-    // direction s of the layout = scale x sweep direction: a covariate direction is its eta's times the covariate
     std::vector<int> src((size_t)ndir);
     arma::vec sc(ndir, arma::fill::ones);
-    for (int s = 0; s < g.nd; ++s) {
-      src[(size_t)s] = g.hsDirSrc[(size_t)s];
-      bool model = true;
-      for (int t = 0; t < s; ++t) if (g.hsDirSrc[(size_t)t] == src[(size_t)s]) model = false;
-      if (model) continue;
-      int m = 0;
-      while (g.hsDirSrc[(size_t)m] != src[(size_t)s]) ++m;
-      const double den = arma::dot(e.a.col(m), e.a.col(m));
-      sc[s] = den > 0.0 ? arma::dot(e.a.col(s), e.a.col(m)) / den : 0.0;
-    }
+    foceiHessianSweepScale(g, e, src, sc);
     for (int k = 0; k < g.nsg; ++k) src[(size_t)(g.nd + k)] = nmf + g.sigCol[(size_t)k] - 1;
     arma::mat &T = corr[(size_t)id];
     T.set_size(ndir, ndir);
