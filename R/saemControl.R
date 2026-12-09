@@ -229,6 +229,12 @@
 #' @param tol This is the tolerance for the regression models used
 #'   for complex residual errors (ie add+prop etc)
 #'
+#' @param propZero How a residual error that scales the prediction treats a
+#'   prediction of exactly 0.  `"focei"` (default) uses the prediction as is,
+#'   as every other estimation method does: a residual variance of 0 is taken
+#'   as 1 and a tiny one is floored.  `"legacy"` is the rule of earlier versions,
+#'   which takes a zero prediction as 1 in the proportional term.
+#'
 #' @param itmax This is the maximum number of iterations for the
 #'   regression models used for complex residual errors.  The number
 #'   of iterations is itmax*number of parameters
@@ -578,6 +584,7 @@ saemControl <- function(
   adjObf = TRUE,
   sumProd = FALSE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   tol = NULL,
   itmax = 30,
   type = c("newuoa", "nelder-mead"),
@@ -789,6 +796,7 @@ saemControl <- function(
   } else {
     addProp <- match.arg(addProp)
   }
+  propZero <- match.arg(propZero)
   checkmate::assertLogical(compress, any.missing = FALSE, len = 1)
   .genRxControl <- FALSE
   if (!is.null(.xtra$genRxControl)) {
@@ -886,6 +894,7 @@ saemControl <- function(
     nsdGq = nsdGq,
     adjObf = adjObf,
     addProp = addProp,
+    propZero = propZero,
     itmax = itmax,
     tol = tol,
     type = type,
