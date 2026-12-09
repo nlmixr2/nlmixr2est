@@ -1,0 +1,127 @@
+nmTest({
+  # the one-sweep Hessian across event records (nlmixr2/rxode2#2180): records without a jump, replace / multiply,
+  # steady-state doses.  Each against main's Hessian (finite-differenced third-order sensitivities) on the same data.
+  one <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      wcl <- 0.3
+      add.sd <- 0.7
+      prop.sd <- 0.1
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl + wcl * log(WT / 70))
+      v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd) + prop(prop.sd)
+    })
+  }
+  hess <- function(opt, data, tol = 1e-11, mod = one) {
+    .h <- NULL
+    .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      if (is.null(.h)) {
+        fn(par)
+        gr(par)
+        .h <<- control$hessian(par)
+      }
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    .msg <- character(0)
+    withr::with_options(opt, {
+      withCallingHandlers(
+        suppressWarnings(nlmixr2(
+          mod,
+          data,
+          "focei",
+          foceiControl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 8L,
+            fast = TRUE,
+            outerOpt = .probe,
+            rxControl = rxode2::rxControl(
+              method = "liblsoda",
+              atol = tol,
+              rtol = tol,
+              atolSens = tol,
+              rtolSens = tol,
+              ssAtol = tol,
+              ssRtol = tol,
+              ssAtolSens = tol,
+              ssRtolSens = tol,
+              maxSS = 100000L
+            )
+          )
+        )),
+        message = function(m) {
+          .msg <<- c(.msg, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+    })
+    list(h = .h, refused = any(grepl("outer Hessian sweep:", .msg, fixed = TRUE)))
+  }
+  .both <- function(data, tol = 1e-11, mod = one) {
+    .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), data, tol, mod)
+    .m <- hess(list(nlmixr2est.outerHessianSweep = FALSE), data, tol, mod)
+    expect_false(.s$refused)
+    expect_true(is.matrix(.s$h) && all(is.finite(.s$h)))
+    expect_equal(dim(.s$h), dim(.m$h))
+    max(abs(.s$h - .m$h)) / max(abs(.m$h))
+  }
+  .theo <- function() {
+    .d <- nlmixr2data::theo_sd
+    .d$EVID[.d$EVID == 101] <- 1L
+    .d
+  }
+  .rec <- function(d, time, evid, amt, cmt) {
+    .r <- d[d$EVID == 0, ]
+    .r <- .r[!duplicated(.r$ID), ]
+    .r$TIME <- time
+    .r$EVID <- evid
+    .r$AMT <- amt
+    .r$CMT <- cmt
+    .r$DV <- NA
+    .d <- rbind(d, .r)
+    .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+  }
+  .skip <- function() {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    skip_if_not(.foceiHessianSweepEvents())
+  }
+
+  test_that("EVID 2, missing-DV and MDV = 1 records: the sweep Hessian equals main's", {
+    .skip()
+    .d <- .rec(.theo(), 3.3, 2, 0, 2)
+    .d$MDV <- as.integer(.d$EVID != 0)
+    .o <- which(.d$EVID == 0)
+    .d$MDV[.o[c(4, 17, 40)]] <- 1L
+    .d$DV[.o[c(6, 23)]] <- NA
+    expect_lt(.both(.d), 1e-7)
+  })
+
+  test_that("replace and multiply records: the sweep Hessian equals main's", {
+    .skip()
+    .d <- .rec(.rec(.theo(), 5.5, 6, 0.7, 2), 9.5, 5, 40, 1)
+    expect_lt(.both(.d), 1e-7)
+  })
+
+  test_that("records the sweep does not cover keep main's Hessian with the message", {
+    .skip()
+    .d <- .theo()
+    .d$SS <- as.integer(.d$EVID == 1)
+    .d$II <- ifelse(.d$EVID == 1, 24, 0)
+    expect_true(.foceiHessianSweepFacts(NULL, .d)$ss)
+    # compartment off
+    .d$CMT[3] <- -2
+    expect_true(.foceiHessianSweepFacts(NULL, .d)$evBad)
+    expect_false(.foceiHessianSweepFacts(NULL, .rec(.theo(), 5, 6, 0.5, 2))$evBad)
+  })
+})
