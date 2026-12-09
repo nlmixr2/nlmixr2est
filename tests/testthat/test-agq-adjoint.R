@@ -72,6 +72,43 @@ nmTest({
     }
   })
 
+  # the gradient and a central Richardson difference of the fit's own objective, at the start values
+  .gradFd <- function(...) {
+    .st <- new.env()
+    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      .st$g <- gr(par)
+      .st$fd <- vapply(
+        seq_along(par),
+        function(i) {
+          .D <- vapply(
+            c(3.2e-2, 1.6e-2, 8e-3, 4e-3, 2e-3),
+            function(h) {
+              .e <- numeric(length(par))
+              .e[i] <- h * max(abs(par[i]), 0.1)
+              (fn(par + .e) - fn(par - .e)) / (2 * .e[i])
+            },
+            1
+          )
+          for (.l in 1:4) .D <- (4^.l * .D[-1] - .D[-length(.D)]) / (4^.l - 1)
+          .D
+        },
+        1
+      )
+      list(x = par, convergence = 0L, message = "hook")
+    }
+    .f <- suppressMessages(suppressWarnings(nlmixr2(.agqMod, .d, "agq", .ctl(TRUE, iter = 1L, outerOpt = .hook, ...))))
+    list(fit = .f, g = .st$g, fd = .st$fd)
+  }
+
+  test_that("the AGQ adjoint covers agqCenter start / prior, a node clamp and cholSEOpt (gradient = difference of the objective)", {
+    .skipAdj()
+    for (.o in list(list(agqCenter = "start"), list(agqCenter = "prior"), list(agqLow = -12), list(cholSEOpt = TRUE))) {
+      .r <- do.call(.gradFd, .o)
+      expect_gt(.r$fit$env$nAdjSeeded, 0L)
+      expect_lt(max(abs(.r$g - .r$fd)) / max(abs(.r$g)), 1e-4)
+    }
+  })
+
   test_that("the AGQ adjoint gradient is the same on 1 and 4 threads", {
     .skipAdj()
     expect_identical(.foceiGradDirect(.fit(TRUE, cores = 1L)), .foceiGradDirect(.fit(TRUE, cores = 4L)))
