@@ -536,7 +536,9 @@ mat FoceiAgqHessianWork::modeCorrection(const std::vector<double> &logWeights, c
       b += pk*scores[k];
       K += pk*(inverseChol.t()*scores[k])*node.t();
     }
-    mat Q = 0.5*(trimatu(K,1)+trimatu(K,1).t());
+    // (one eta: no strict upper triangle; arma refuses trimatu(K, 1) on a 1 x 1 matrix)
+    mat Q(neta,neta,fill::zeros);
+    if (neta > 1) Q = 0.5*(trimatu(K,1)+trimatu(K,1).t());
     Q.diag() = 0.5*K.diag();
     mat Hti = inv(Ht);
     mat W = 0.5*Hti-M_SQRT2*inverseChol*Q*inverseChol.t();
