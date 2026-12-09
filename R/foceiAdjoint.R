@@ -37,6 +37,10 @@
   }
   .cv <- tryCatch(ui$allCovs, error = function(e) character(0))
   .f$tv <- sort(setdiff(.cv, rxode2::rxGetControl(ui, "foceiConstCovs", NULL)))
+  # additional doses (ADDL): a lag time with them is declined
+  .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  if (!is.null(.rd)) names(.rd) <- toupper(names(.rd))
+  .f$addl <- is.null(.rd) || ("ADDL" %in% names(.rd) && any(suppressWarnings(as.numeric(.rd[["ADDL"]])) > 0, na.rm = TRUE))
   .f
 }
 
@@ -94,6 +98,7 @@
     },
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
+    ss2 = function(x) if (isTRUE(x$facts$anySs2)) "steady-state doses with SS = 2 are not covered",
     events = function(x) {
       if (isTRUE(x$facts$evBad)) {
         "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
@@ -113,6 +118,30 @@
       # the base-state tangents
       .d <- x$dose[grepl("^\\s*(f|alag|lag)\\(", x$dose)]
       if (any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))) "an eta in a bioavailability or lag is not covered"
+    },
+    # What the engine's pair rows get wrong (adjoint gradient against the forward analytic one and finite differences),
+    # decided from the model's dose lines and the data's facts, so it holds whatever the installed rxode2 does itself.
+    # `ss` is the sweep Hessian's notion (FALSE with an rxode2 that crosses steady-state records), `anySs` the data's own.
+    lagSs = function(x) {
+      if ((isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)) && any(grepl("^\\s*(alag|lag)\\(", x$dose))) {
+        "a lag with steady-state doses is not covered"
+      }
+    },
+    lagAddl = function(x) {
+      if (isTRUE(x$facts$addl) && any(grepl("^\\s*(alag|lag)\\(", x$dose))) {
+        "a lag with additional doses (ADDL) is not covered"
+      }
+    },
+    rateDur = function(x) {
+      .d <- x$dose[grepl("^\\s*(rate|dur)\\(", x$dose)]
+      if (!length(.d) || !isTRUE(x$facts$anyInf)) {
+        return(NULL)
+      }
+      if (isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)) {
+        "a modeled rate or duration with steady-state doses is not covered"
+      } else if (any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))) {
+        "an eta in a modeled rate or duration of an infusion is not covered"
+      }
     },
     timeDose = function(x) {
       .re <- paste0(
