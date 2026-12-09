@@ -21090,29 +21090,8 @@ static inline void adjIndRestore(rx_solving_options_ind *ind, const rx_solving_o
 }
 // One subject's seed callback for the engine: the body runs, a throw declines the subject (pass 0: -1,
 // later passes: 0, ok cleared), and the subject's solve state is put back afterwards.
-// ---- LFPROF (dev only) ----
-#include <chrono>
-struct LfProf {
-  bool on = getenv("NLMIXR2EST_LFPROF") != NULL;
-  std::chrono::steady_clock::time_point mark;
-  double ph[4] = {0, 0, 0, 0};
-  void tick(int k) { if (!on) return; auto t = std::chrono::steady_clock::now(); ph[k] += std::chrono::duration<double, std::milli>(t - mark).count(); mark = t; }
-  double rhs0 = 0;
-  static double rhs(int nsub) { double tot = 0.0;
-    for (int i = 0; i < nsub; ++i) { rx_solving_options_ind *ind = getSolvingOptionsInd(rx, i); if (ind->dadt_counter != NULL) tot += ind->dadt_counter[0]; }
-    return tot; }
-  void begin(int nsub) { if (!on) return; ph[0] = ph[1] = ph[2] = ph[3] = 0; rhs0 = rhs(nsub); mark = std::chrono::steady_clock::now(); }
-  void end(const char *tag, int nsub) { if (!on) return; tick(3);
-    REprintf("[lfprof] %s fwd %.2f cb0 %.2f sweep %.2f cb1+tail %.2f ms; rhs/subject %.0f\n", tag, ph[0], ph[1], ph[2], ph[3], (rhs(nsub) - rhs0) / nsub); }
-};
-static LfProf lfp;
-// LFMUT (dev only): mutants for the tests, NLMIXR2EST_LF_MUT = 1 covariate scale dropped, 2 CMT hold dropped,
-// 3 the consistency checks dropped
-static int lfMut() { const char *e = getenv("NLMIXR2EST_LF_MUT"); return e != NULL ? atoi(e) : 0; }
 template <class F>
 static int adjSeedGuard(int cSub, int pass, int neq, int *ok, F body) {
-  lfp.tick(pass == 0 ? 0 : 2);
-  struct T_ { int p; ~T_() { lfp.tick(p == 0 ? 1 : 3); } } t_{pass};
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, cSub);
   const rx_solving_options_ind saved = *ind;
   std::vector<int> on(ind->on, ind->on + neq);
@@ -21966,7 +21945,7 @@ static bool lapReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   // the endpoint (CMT) basis of this model while the engine sweeps: a model that shares the pool with a larger
   // one reads its endpoint switch (rxEq(CMT, n)) in its own numbering, which the companion's output gradients
   // need too; the shift is undone when the sweep's quadratures are back
-  if (lfMut() != 2) S.cmtHold.reset(new OdeSwapCmtScope(odeSlotOuter, X.op, ind));   // LFMUT
+  S.cmtHold.reset(new OdeSwapCmtScope(odeSlotOuter, X.op, ind));
   return true;
 }
 // The Laplace branch of adjCb0.  Pass 0: read the subject back and seed the neta + 1 output sets; pass 1: take
@@ -21997,7 +21976,7 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
         // a constant of the objective has no derivatives; where the generated ones are not zero under the protected
         // arithmetic (a 0 / 0 a symbolic cancellation left in one term only), the objective as computed is not the
         // density's and has no gradient to give
-        if (lfMut() == 3 || (arma::abs(E.a.row(o)).max() == 0.0 && S.kap[o] == 0.0)) continue;   // LFMUT
+        if (arma::abs(E.a.row(o)).max() == 0.0 && S.kap[o] == 0.0) continue;
         op_focei.lapKink = 1;
         if (dbg) REprintf("[lapAdj] subject %d: a constant observation with derivatives that are not zero\n", cSub);
         return -1;
@@ -22036,7 +22015,7 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
   double a0 = NA_REAL, r0 = NA_REAL;
   rxGetSolveAtolRtol(&a0, &r0);
   const double tol = std::max(1e-6, 1e3 * (R_FINITE(r0) ? r0 : 0.0)) * (1.0 + arma::norm(Afwd, "inf"));
-  if (lfMut() != 3 && (!(arma::norm(Aq - Afwd, "inf") <= tol) || arma::abs(S.Q).max() > 1e10)) {   // LFMUT
+  if (!(arma::norm(Aq - Afwd, "inf") <= tol) || arma::abs(S.Q).max() > 1e10) {
     op_focei.lapKink = 1;
     if (dbg) REprintf("[lapAdj] subject %d: sweep sum A differs from the objective's by %g (limit %g)\n", cSub,
                       arma::norm(Aq - Afwd, "inf"), tol);
@@ -22236,7 +22215,7 @@ static void lapAdjScaled(const FoceiGradPooledSetup &G, const AdjSub &Si, const 
   for (int p = 0; p < G.nth; ++p)
     if (G.adjType[(size_t)p] == 2) {
       const int s = G.adjSrc[(size_t)p];
-      gi[p] = (lfMut() == 1 ? 1.0 : Si.csVal[(size_t)p]) * (s > 0 ? mu[s - 1] : gi[-s - 1]);   // LFMUT
+      gi[p] = Si.csVal[(size_t)p] * (s > 0 ? mu[s - 1] : gi[-s - 1]);
       if (gradWantEtaP)
         eP.col(p) = Si.csVal[(size_t)p] *
           (s > 0 ? arma::vec(Si.Hi * arma::vec(Si.Q.col(nAdj + s - 1).head(neta))) : arma::vec(eP.col(-s - 1)));
@@ -23158,9 +23137,7 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   if (!lay.on()) return 34;
   // rxode2's check of the reversal: with the tangent map a subject that needs it is verified (else it comes back refused)
   const bool chkOn = adjChkArm(G);
-  lfp.begin(nsub);
   outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, nullptr, priv);
-  lfp.end(mode.kind == adjLap ? "lap" : "adj", nsub);
   if (chkOn) adjChkRun(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok, priv);
   int n = 0;
   for (int i = 0; i < nsub; ++i) {
