@@ -2360,7 +2360,8 @@
       # 2nd order (model f-directions only): the expensive expansion.  order = 1 skips it
       # entirely -- no 2nd-order state-sensitivity compartments, no f2/rvar2 chains.
       # the pair lists below read each unordered pair once (i before j), so the symmetric layout stores each pair once.
-      # Not for the third-order build (its 3rd-order states read the full pair grid) or event jumps (.foceiAnalyticSymOk).
+      # Not for the third-order build (its 3rd-order states read the full pair grid)
+      # or event jumps (.foceiAnalyticSymOk).
       .s2 <- if (order >= 2L) {
         .nmRxSens(.s, .mfDirs, .mfDirs, symmetric = !isTRUE(third) && .foceiAnalyticSymOk(.s))
       } else {
