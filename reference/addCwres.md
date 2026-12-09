@@ -96,7 +96,7 @@ f <- try(nlmixr2(one.cmt, theo_sd, "saem"))
 #> ✔ done
 #> → compress origData in nlmixr2 object, save 6584
 #> → compress parHistData in nlmixr2 object, save 9560
-#> → compress phiM in nlmixr2 object, save 64384
+#> → compress phiM in nlmixr2 object, save 64160
 
 print(f)
 #> ── nlmixr² SAEM OBJF by FOCEi approximation ──
@@ -106,10 +106,10 @@ print(f)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>             setup   optimize covariance preprocess configure     saem
-#> elapsed 0.1209177 3.6368e-05  0.5877431      0.083     0.921 1.701275
+#>              setup   optimize covariance preprocess configure      saem
+#> elapsed 0.07407097 3.3941e-05  0.2889992       0.05     0.626 0.8120172
 #>         postprocess table compress    other
-#> elapsed        1.24 0.076    0.071 2.898028
+#> elapsed       0.854 0.047    0.049 1.744879
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
@@ -178,10 +178,10 @@ if (!inherits(f, "try-error")) {
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>             setup   optimize covariance preprocess configure     saem
-#> elapsed 0.1209177 3.6368e-05  0.5877431      0.083     0.921 1.701275
+#>              setup   optimize covariance preprocess configure      saem
+#> elapsed 0.07407097 3.3941e-05  0.2889992       0.05     0.626 0.8120172
 #>         postprocess table compress    other foceiLik
-#> elapsed        1.24 0.472    0.071 2.898028    0.294
+#> elapsed       0.854 0.288    0.049 1.744879    0.178
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
