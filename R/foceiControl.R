@@ -1416,9 +1416,11 @@
 #'   formed the same way: the log-density is the model output, one solve of the
 #'   second-order eta model of the inner Hessian and one sweep give the inner
 #'   Hessian, the log-determinant derivative and the gradient of every structural
-#'   parameter.  The per-subject reversal check and the tolerance ladder above are the same there; a subject that still fails
-#'   makes the fit start again on the forward gradient (there is no per-subject finite difference).  Censoring, modeled
-#'   bioavailability, lag, rate or duration, steady state, a `t` or `cauchy` endpoint and `linCmt()` keep the forward gradient there.
+#'   parameter.  The per-subject reversal check and the tolerance ladder above are
+#'   the same there; a subject that still fails makes the fit start again on the
+#'   forward gradient (there is no per-subject finite difference).  Censoring,
+#'   modeled bioavailability, lag, rate or duration, steady state, a `t` or
+#'   `cauchy` endpoint and `linCmt()` keep the forward gradient there.
 #'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
