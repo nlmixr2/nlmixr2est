@@ -199,15 +199,15 @@ nmTest({
     )
   })
 
-  test_that("FOCE and AGQ on steady-state data equal main's; what is wrong stays refused with the message", {
+  test_that("FOCE and AGQ on steady-state data equal main's; a modeled lag time, rate, duration or bioavailability (with infusions) under AGQ equals main's too", {
     .skip()
     .d <- .theo()
     .d$SS <- as.integer(.d$EVID == 1)
     .d$II <- ifelse(.d$EVID == 1, 24, 0)
     expect_lt(.both(.d, meth = "foce", ctl = foceControl), 1e-7)
     expect_lt(.both(.d, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-7)
-    # a modeled lag time or duration under AGQ, and a modeled bioavailability with infusions under AGQ, differ from main's
-    # Hessian (moving event times at the nodes): refused, main's Hessian is kept
+    # a modeled lag time or duration under AGQ (the event times move with the eta at the quadrature nodes): the node
+    # sweeps carry the companion's dose-modifier terms
     oneM <- function() {
       ini({
         tka <- 0.45
@@ -237,9 +237,9 @@ nmTest({
     }
     .t <- .theo()
     .t$RATE <- ifelse(.t$EVID == 1, -2, 0)
-    .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .t, 1e-8, oneM, meth = "agq", ctl = agqControl, nAGQ = 3L)
-    expect_true(.s$refused)
-    expect_true(is.matrix(.s$h) && all(is.finite(.s$h)))
+    expect_lt(.both(.t, mod = oneM, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-9)
+    # the same model with bolus doses: a lag time and a bioavailability that read an eta
+    expect_lt(.both(.theo(), mod = oneM, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-9)
     # FOCE has no such limit (main's Hessian is matched)
     expect_lt(.both(.t, mod = oneM, meth = "foce", ctl = foceControl), 1e-7)
     # a modeled bioavailability with infusion doses under AGQ
