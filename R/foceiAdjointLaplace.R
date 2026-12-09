@@ -37,7 +37,18 @@ NULL
       }
     },
     agq = function(x) {
-      if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 1L)) > 1L) "adaptive quadrature (nAGQ > 1) is not covered"
+      if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 1L)) > 1L) {
+        if (!identical(rxode2::rxGetControl(x$ui, "agqCenter", "mode"), "mode")) {
+          "adaptive quadrature with agqCenter other than \"mode\" is not covered"
+        } else if (
+          is.finite(as.numeric(rxode2::rxGetControl(x$ui, "agqLow", -Inf))) ||
+            is.finite(as.numeric(rxode2::rxGetControl(x$ui, "agqHi", Inf)))
+        ) {
+          "adaptive quadrature with a finite agqLow / agqHi is not covered"
+        } else if (isTRUE(as.logical(rxode2::rxGetControl(x$ui, "cholSEOpt", FALSE)))) {
+          "adaptive quadrature with cholSEOpt is not covered"
+        }
+      }
     },
     # the weights come from the exact inner Hessian: a conditional log-determinant is another objective
     det = function(x) .foceiAdjointTable$control$det(x),
