@@ -4402,6 +4402,15 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # Laplace adjoint model, declares its shared ones in this order)
   nlmixr2global$foceiPoolParams <- rxode2::rxModelVars(if (is.null(innerHess2)) inner else innerHess2)$params
   .outerAm <- tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
+  # the sweep Hessian's model of an ll() / est = "laplace" fit (NULL otherwise)
+  # (it sizes the solve pool when it has the most states: then its outputs must be as many as the widest model's)
+  nlmixr2global$foceiPoolNlhs <- max(vapply(
+    list(inner, innerHess2, .outerAm$augMod),
+    function(.m) if (is.null(.m)) 0L else length(rxode2::rxModelVars(.m)$lhs),
+    integer(1)
+  ))
+  .sweepAm <- tryCatch(rxUiGet.foceiOuterSweep(list(ui)), error = function(e) NULL)
+  nlmixr2global$foceiPoolNlhs <- NULL
   nlmixr2global$foceiPoolParams <- NULL
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
@@ -4493,6 +4502,13 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     ## ,
     ## cache.file=cache.file
   )
+  # after the outer models, not last: the models are loaded in this order, and the last one loaded owns rxode2's
+  # event-sensitivity shape
+  .xtra <- list(
+    outerSweep = .sweepAm$augMod,
+    outerSweepMeta = if (!is.null(.sweepAm)) .sweepAm[setdiff(names(.sweepAm), "augMod")]
+  )
+  .ret <- append(.ret, .xtra[!vapply(.xtra, is.null, NA)], after = match("outerNodeMeta", names(.ret)))
   class(.ret) <- "foceiModelList"
   .ret
 }

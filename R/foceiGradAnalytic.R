@@ -210,7 +210,7 @@
         ),
         .adjList,
         list(hsMinimal = isTRUE(am$minimal)),
-        tryCatch(.foceiHessianSweepSetup(am), error = function(e) NULL)
+        tryCatch(if (.isLL) .foceiLapSweepSetup(.fm) else .foceiHessianSweepSetup(am), error = function(e) NULL)
       )
     },
     error = function(e) NULL
@@ -991,7 +991,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
     )
     .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL), minimal = FALSE)
   }
-  if (.plan$ask && !is.null(.plan$why)) {
+  if (.plan$ask && !is.null(.plan$why) && is.null(.dirLL)) {
     .foceiHessianSweepSay(.ui, .plan$why)
   }
   if (!is.null(.am) && !is.null(.why)) {

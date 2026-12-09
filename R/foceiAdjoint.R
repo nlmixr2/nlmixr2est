@@ -276,18 +276,23 @@
 #' quadrature.
 #' @param ui model UI
 #' @param dir direction set from `.foceiOuterDirs()`
+#' @param sweep `TRUE`: for the Laplace sweep Hessian's model, whatever the fit's gradient route
 #' @return list(dirs, adjTheta, type, src, scale, facts, focei), or NULL when the adjoint does not apply
 #'   (the reason is in `.foceiAdjointWhy$split`)
 #' @noRd
-.foceiAdjointSplit <- function(ui, dir) {
+.foceiAdjointSplit <- function(ui, dir, sweep = FALSE) {
   .foceiAdjointWhy$split <- NULL
-  if (!isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
+  if (!sweep && !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
     return(NULL)
   }
   .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
   .x <- list(ui = ui, dir = dir, facts = .facts)
   # an ll() / est = "laplace" fit has its own table (foceiAdjointLaplace.R)
-  .why <- if (.foceiLapAdjScope(ui)) .foceiLapAdjDecline(.x) else .foceiAdjointDeclines("control", .x)
+  .why <- if (.foceiLapAdjScope(ui)) {
+    .foceiLapAdjDecline(.x, if (sweep) c("trustHessian", "etaPolish") else character(0))
+  } else {
+    .foceiAdjointDeclines("control", .x)
+  }
   if (is.null(.why) && is.null(.facts)) {
     .why <- "the data could not be read"
   }
