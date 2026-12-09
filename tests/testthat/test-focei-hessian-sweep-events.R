@@ -133,6 +133,17 @@ nmTest({
     .d2 <- rbind(.d2, .r)
     .d2 <- .d2[order(.d2$ID, .d2$TIME, -.d2$EVID), ]
     expect_lt(.both(.d2), 1e-7)
+    # ss = 2: a second regimen added on the first dose's remains
+    .r <- .d[.d$EVID == 1, ]
+    .r$TIME <- 7
+    .r$SS <- 2L
+    .r$II <- 12
+    .d4 <- .theo()
+    .d4$SS <- 0L
+    .d4$II <- 0
+    .d4 <- rbind(.d4, .r)
+    .d4 <- .d4[order(.d4$ID, .d4$TIME, -.d4$EVID), ]
+    expect_lt(.both(.d4), 1e-7)
     # two steady-state times in one subject (the bolus at 0 and again at 9, another interval)
     .r <- .d[.d$EVID == 1, ]
     .r$TIME <- 9
@@ -189,11 +200,13 @@ nmTest({
 
   test_that("records the sweep does not cover keep main's Hessian with the message", {
     .skip()
+    # ss = 2 is a fact of its own: not with a dosing modifier that reads a direction
     .d <- .theo()
     .d$SS <- ifelse(.d$EVID == 1, 2L, 0L)
     .d$II <- ifelse(.d$EVID == 1, 24, 0)
     .f <- .foceiHessianSweepFacts(NULL, .d)
-    expect_true(.f$ss)
+    expect_false(.f$ss)
+    expect_true(.f$anySs2)
     .d <- .theo()
     .d$SS <- as.integer(.d$EVID == 1)
     .d$II <- ifelse(.d$EVID == 1, 24, 0)

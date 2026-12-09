@@ -177,11 +177,11 @@
   finite differences of the third-order sensitivities over extra solves of the full second-order model.
   Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
   once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
-  covered (AGQ, another solver, `ss = 2` doses, compartment-off or EVID 7 records, a dosing modifier that
+  covered (AGQ, another solver, compartment-off or EVID 7 records, a dosing modifier that
   reads an eta or a structural theta together with steady-state doses, multiply records or equations that read
   time, an rxode2 without the pair quadratures) says why once and keeps the full grid and the existing Hessian.
   With an rxode2 whose pair rows cross event records (nlmixr2/rxode2#2180) the sweep also serves data with
-  steady-state doses (`ss = 1` boluses and infusions, any number per subject), replace and multiply records,
+  steady-state doses (`ss = 1` and `ss = 2`, boluses and infusions, any number per subject), replace and multiply records,
   EVID 2, missing-DV and MDV = 1 records, and models whose bioavailability, lag time, rate or duration reads an
   eta (boluses and infusions; such a model keeps the full second-order grid and the sweep runs on it).  If the engine refuses a subject at run time, the Hessian call fails with the
   reason and `trust` continues with its BFGS update for the rest of the fit (a warning names the reason).

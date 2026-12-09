@@ -29,7 +29,7 @@
     "the data could not be read"
   } else if (isTRUE(.f$ss)) {
     if (isTRUE(.f$evPairs)) {
-      "ss = 2 doses are not covered"
+      "lagged steady-state doses in classic EVID form are not covered"
     } else {
       "steady-state doses are not covered"
     }
@@ -116,7 +116,7 @@
 #' @param sigTh theta numbers of the residual parameters, in rsig column order
 #' @param doses what the data's doses are (`.foceiHessianSweepDoses()`), which decides whether a dosing
 #'   modifier that reads a direction is covered (rxode2's modifier rows of the companion): letters `m`
-#'   (multiply records), `s` (steady-state doses), `i` (infusions), or `NA` (not known)
+#'   (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), or `NA` (not known)
 #' @return list, or NULL when the sweep does not apply
 #' @noRd
 .foceiHessianSweepBody <- function(modTxt, st, mfDirs, fDirs, covMap, sigTh, doses = NA_character_) {
@@ -170,11 +170,12 @@
   # a dosing modifier that reads a direction has second-order event terms.  The engine forms them for
   # boluses when only bioavailabilities read one (`depBolus`), and for boluses and infusions when no modifier
   # reads a state and the equations do not read time (`depMove`): then not at steady state, but for a bolus
-  # whose lag time reads no direction.  Never with multiply records (their factor is F amt).
+  # whose lag time reads no direction.  Never with multiply records (their factor is F amt) or ss = 2 doses.
   .fl <- if (is.na(doses)) NULL else strsplit(doses, "", fixed = TRUE)[[1]]
   .bio <- isTRUE(.j$h2$depBolus) &&
     !is.na(doses) &&
     !("m" %in% .fl) &&
+    !("2" %in% .fl) &&
     if (isTRUE(.j$h2$depMove)) {
       !("s" %in% .fl) || (!("i" %in% .fl) && !isTRUE(.j$h2$depKinds[["lag"]]))
     } else {
@@ -262,11 +263,12 @@
 #'
 #' `evBad`: records the sweep does not transpose; `ss`: steady-state doses it does not cover.  With an
 #' rxode2 whose pair rows cross event records (`evPairs`, nlmixr2/rxode2#2180) these are compartment-off
-#' and EVID 7 records, and ss = 2 doses; EVID 2, missing-DV, MDV = 1, replace and multiply records and
-#' ss = 1 doses are covered.  With an older rxode2 all of them are refused.
+#' and EVID 7 records (and lagged steady-state doses in classic EVID form); EVID 2, missing-DV, MDV = 1,
+#' replace and multiply records and steady-state doses (ss = 1 and ss = 2) are covered.  With an older
+#' rxode2 all of them are refused.
 #' @param ui model UI
 #' @param data the fit's data
-#' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult), or NULL when the data cannot be read
+#' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult, anySs2), or NULL when the data cannot be read
 #' @noRd
 .foceiHessianSweepFacts <- function(ui, data) {
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
@@ -294,8 +296,8 @@
   .rm <- any(.evid %in% c(5, 6)) || any(.whI %in% c(4, 5))
   .evPairs <- .foceiHessianSweepEvents()
   if (.evPairs && .ss) {
-    # ss = 2 (superposition) has no transpose in the liblsoda reversal
-    .ss <- any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(9, 19, 20))
+    # (the classic EVIDs of a lagged steady-state dose: not looked at)
+    .ss <- any(.wh0 %in% c(9, 19))
   }
   list(
     evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
@@ -307,7 +309,8 @@
       any(.col("DUR") != 0, na.rm = TRUE) ||
       any(!(.whI %in% c(0, 4, 5))) ||
       any(!(.wh0 %in% c(1, 10))),
-    anyMult = any(.evid == 6) || any(.whI == 5)
+    anyMult = any(.evid == 6) || any(.whI == 5),
+    anySs2 = any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(19, 20))
   )
 }
 
@@ -384,7 +387,7 @@
 
 #' What the fit's doses are, for a sweep model whose dosing modifiers read a direction
 #' @param ui model UI holding the fit's control (the data facts of a trust fit that asks for the sweep)
-#' @return letters `m` (multiply records), `s` (steady-state doses), `i` (infusions); `NA` when
+#' @return letters `m` (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions); `NA` when
 #'   the data facts are not known or the installed rxode2's pair rows do not cross event records
 #' @noRd
 .foceiHessianSweepDoses <- function(ui) {
@@ -392,5 +395,11 @@
   if (!isTRUE(.f$evPairs)) {
     return(NA_character_)
   }
-  paste0("", if (isTRUE(.f$anyMult)) "m", if (isTRUE(.f$anySs)) "s", if (isTRUE(.f$anyInf)) "i")
+  paste0(
+    "",
+    if (isTRUE(.f$anyMult)) "m",
+    if (isTRUE(.f$anySs2)) "2",
+    if (isTRUE(.f$anySs)) "s",
+    if (isTRUE(.f$anyInf)) "i"
+  )
 }
