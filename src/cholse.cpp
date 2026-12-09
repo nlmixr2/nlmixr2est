@@ -221,17 +221,22 @@ int covAcceptRule(const arma::mat &M0, bool pd, const arma::vec &E, arma::mat &U
   return covAbsRung(M0, U, Mabs) ? 3 : 0;
 }
 
-// covAcceptRule() for R callers: type "" (as it is), "+", "|" or "failed", the factor U
+// cholSE0() then covAcceptRule() on M0 in one call: covAcceptRule()'s code, U the factor
+// of the matrix used.
+int covAccept(const arma::mat &M0, double cholSEtol, double cholAccept, arma::mat &U,
+              arma::mat *Mabs) {
+  if (M0.n_elem == 0 || !M0.is_finite()) return 0;
+  arma::mat E;
+  bool pd = cholSE0(U, E, M0, cholSEtol);
+  return covAcceptRule(M0, pd, arma::vectorise(E), U, cholAccept, Mabs);
+}
+
+// covAccept() for R callers: type "" (as it is), "+", "|" or "failed", the factor U
 // and the matrix it factors (sqrtm(A %*% A) for "|", else A).
 //[[Rcpp::export]]
 List covAccept_(NumericMatrix A, double cholSEtol, double cholAccept) {
-  arma::mat M0 = as<arma::mat>(A), U, E, Mabs;
-  if (M0.n_elem == 0 || !M0.is_finite()) {
-    return List::create(_["type"] = "failed", _["U"] = U, _["M"] = M0);
-  }
-  bool pd = cholSE0(U, E, M0, cholSEtol);
-  arma::vec Ev = arma::vectorise(E);
-  int rc = covAcceptRule(M0, pd, Ev, U, cholAccept, &Mabs);
+  arma::mat M0 = as<arma::mat>(A), U, Mabs;
+  int rc = covAccept(M0, cholSEtol, cholAccept, U, &Mabs);
   static const char *types[4] = {"failed", "", "+", "|"};
   arma::mat M = (rc == 3) ? Mabs : M0;
   return List::create(_["type"] = types[rc], _["U"] = U, _["M"] = M);

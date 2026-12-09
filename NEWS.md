@@ -79,6 +79,26 @@
 
 ## New features
 
+- `saemControl(nmc = "auto")` is the new default and picks the number of
+  chains from the data: 3 for 25 subjects or fewer, sparse sampling
+  (`rxode2::rxSparseRich()`, sparsest endpoint), `mix()` models or residual
+  parameters sampled through temporary etas, 1 for 50 or more richly sampled
+  subjects, and 2 otherwise.  Large richly sampled fits run about 3 times
+  faster.  `nmc = 3` restores the old behavior and `nmc = "monolix"` uses
+  Monolix's rule, `ceiling(50 / N)` chains.  `fit$saemNmc` reports the number
+  of chains the fit ran (#1607).
+- The analytic outer gradient and `covMethod = "analytic"` covariance now handle
+  a structural parameter that is the mu-reference of more than one random effect
+  (one typical value entering two parameters, each with its own eta), which
+  previously fell back to finite differences.  The parameter takes its own
+  sensitivity direction instead of reusing one eta's.
+- The analytic outer gradient (`fast = TRUE`, also the adjoint route) takes a
+  mu-referenced covariate coefficient on an eta with a subject-constant
+  covariate (`cl <- exp(tcl + wtcl * log(WT / 70) + eta.cl)`) in closed form:
+  its row is the eta's times the subject's value of the covariate term
+  (`log(WT / 70)`), so it no longer needs a sensitivity direction (adjoint: no
+  sweep).  Time-varying covariates keep their direction.  The analytic outer
+  Hessian is not offered for such a fit.
 - `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV or AGQ
   assembles the observed information in the C++ (f, R) kernel instead of the
   per-subject R code, and the third-order eta terms take one central difference
@@ -554,6 +574,12 @@
 ## Bug fixes
 
 - The `|r|` covariance repair uses the eigendecomposition of R instead of `sqrtm(R %*% R)`, which squared its condition number and failed on flat directions, and an analytic-covariance request whose R is not usable is named in the message (#1702).
+- `covFull = TRUE` repairs an indefinite full R the way the native theta step does, so the reported covariance no longer depends on the sign of a noise-level eigenvalue (#1698).
+
+- The persisted FOCEi model cache (`rxCreateCache()`) is now also keyed on the
+  analytic outer gradient's sensitivity direction map, so a model compiled
+  for another map (after a change in which thetas reuse an eta's direction)
+  is rebuilt instead of serving wrong gradient columns.
 
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route) and the
   analytic covariance were wrong for a mu-referenced theta that also enters the
@@ -663,6 +689,17 @@
   Before, the parameter-space second-order reads were `NA` there and every subject fell
   back to the per-subject finite difference.  It matches the model written as ODEs.  A
   parameter with an eta still uses the finite difference (#1583).
+- A `linCmt()` parameter with both an eta and a time-varying covariate now takes the
+  analytic `fast` outer gradient as well.  The inner model keeps that eta's sensitivity
+  carry as its last states, so the augmented outer models declare the same carry states
+  and every model of the shared solve has one state layout; before, the outer model was
+  declined and the gradient was a finite difference.  It matches the model written as
+  ODEs (#1583).  With `linCmtSensCarry = "none"` it keeps the finite difference.
+- The shared solve of a FOCEi-family fit is now sized by the inner model when it has as
+  many states as the augmented outer model (before: by the model with the most lhs).
+  rxode2 runs the sizing model's `calc_lhs()` on every record of every solve, so each
+  inner solve ran the outer model too; a `linCmt()` fit with a time-varying covariate
+  evaluates its objective about 3 times faster.
 
 - `rxUiDeparse()` of a `saemControl()` writes `rmcmc`, `nu`, `trace`, `nBurn`, `nEm`
   and `nmc` with enough digits to read back the same value (a non-terminating `rmcmc`
@@ -802,6 +839,11 @@
 
 ### Estimation
 
+- The analytic (`fast = TRUE`) outer gradient of an `ll()` endpoint (also
+  `est = "laplace"`) differenced the inner Hessian with 2 points, which
+  biased the column of a residual theta such as `prop.sd` by about 2e-5
+  relative.  Non-mu-referenced thetas now take a 4-point difference (two
+  more solves each; 13-24% slower gradient on the tested models).
 - `est = "saem"`'s uninformative-eta test no longer flags an eta that enters
   the prediction linearly (e.g. `v <- tv + eta.v` in a dose-free model); it
   only looked at the prediction's curvature, so those etas were frozen and
@@ -880,6 +922,28 @@
   omega in `ini()` eta order: one occasion variance rather than one per
   level, and for `iovMethod = "collapsed"` the between-subject and occasion
   variances rather than the collapsed per-occasion block (#1591).
+- `est = "saem"`'s Gaussian-quadrature objective was `Inf`, and the residual
+  error's linearized standard error missing, for a proportional-only error when
+  an observation's prediction was 0 (for example a concentration at the dose
+  time).  SAEM now treats a zero prediction as FOCEi does: the residual
+  variance comes from the prediction itself, a variance of 0 is taken as 1 and
+  a tiny one is floored, in the estimation and in both objectives.  Before, it
+  took a zero prediction as 1 in the proportional term, which
+  `saemControl(propZero = "legacy")` keeps (#1625).
+- `est = "saem"`'s Gaussian-quadrature objective now uses the residual SD the
+  SAEM kernel fits: combined2 (the default for `add() + prop()`) adds the
+  components in quadrature, `pow()` uses its exponent and `propT()` the
+  transformed prediction.  It used `add.sd + prop.sd*|f|` for all of them, so
+  the objective, AIC and BIC of those fits were wrong (#1625).
+- `est = "saem"`'s linearized covariance (`covMethod = "linFim"` and the
+  residual/omega block added to `"sa"`) now uses the same residual SD form, and
+  differentiates the combined2 residual variance as combined2 (#1625).
+- `est = "saem"`'s linearized covariance now tells residual parameters apart
+  by their role in the error model instead of by name.  A `pow()` exponent
+  gets its own variance derivative; it used to share the power SD's, which
+  left the block singular and the SEs missing.  A `boxCox()`/`yeoJohnson()`
+  lambda or `ar()` correlation is no longer treated as an additive SD and is
+  left out of the residual block (#1632).
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of

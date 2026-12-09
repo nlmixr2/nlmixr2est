@@ -302,7 +302,7 @@
         model = .model,
         data = data,
         inits = .inits,
-        mcmc = rxode2::rxGetControl(ui, "mcmc", list(niter = c(200, 300), nmc = 3, nu = c(2, 2, 2))),
+        mcmc = rxode2::rxGetControl(ui, "mcmc", list(niter = c(200, 300), nmc = "auto", nu = c(2, 2, 2))),
         rxControl = .rxControl,
         distribution = if (.saemGeneralLik(ui)) "general" else "normal",
         fixedOmega = ui$saemModelOmegaFixed,
@@ -324,6 +324,7 @@
         odeRecalcFactor = rxode2::rxGetControl(ui, "odeRecalcFactor", 10^0.5),
         maxOdeRecalc = rxode2::rxGetControl(ui, "maxOdeRecalc", 10^0.5),
         indTolRelax = rxode2::rxGetControl(ui, "indTolRelax", TRUE),
+        propZero = rxode2::rxGetControl(ui, "propZero", "focei"),
         # a general likelihood discards the SA covariance phase
         # (.saemCalcCov), so do not pay for it either
         nSaCov = if (
