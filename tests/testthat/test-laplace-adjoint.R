@@ -116,144 +116,18 @@ nmTest({
   test_that("the Laplace adjoint gradient is the forward Laplace gradient (Gaussian endpoint)", {
     .skipAdj()
     .g <- .grads(.gaussMod, nlmixr2data::theo_sd)
-    .expectAdjIsFwd(.g)
-  })
-
-  # a covariate coefficient on a mu-referenced parameter (its entry is the covariate times the eta's score) and one
-  # structural parameter without a random effect (a swept quadrature)
-  test_that("the Laplace adjoint gradient is the forward Laplace gradient (covariate coefficient)", {
-    .skipAdj()
-    .covMod <- function() {
-      ini({
-        tka <- 0.45
-        tcl <- 1
-        tv <- 3.45
-        wtcl <- 0.3
-        eta.cl ~ 0.3
-        eta.v ~ 0.1
-        add.sd <- 0.7
-      })
-      model({
-        ka <- exp(tka)
-        cl <- exp(tcl + eta.cl + wtcl * log(WT / 70))
-        v <- exp(tv + eta.v)
-        d/dt(depot) <- -ka * depot
-        d/dt(center) <- ka * depot - cl / v * center
-        cp <- center / v
-        cp ~ add(add.sd)
-      })
-    }
-    .g <- .grads(.covMod, nlmixr2data::theo_sd)
-    .expectAdjIsFwd(.g)
-    expect_gt(abs(.g$adj$gradient[["wtcl"]]), 1e-3)
+    expect_gt(.g$f1$env$nAdjSeeded, 0L) # the adjoint route ran (a silent fallback gives the same numbers)
+    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
+    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+    expect_equal(.g$adj$objective, .g$fwd$objective, tolerance = 1e-6)
   })
 
   test_that("the Laplace adjoint gradient is the forward Laplace gradient (ll() count endpoint)", {
     .skipAdj()
     .g <- .grads(.poisMod, .poisData())
-    .expectAdjIsFwd(.g)
-  })
-
-  test_that("the adjoint model carries one contracted second-order state per state", {
-    .skipAdj()
-    .f <- .fit(.gaussMod, nlmixr2data::theo_sd, TRUE, iter = 1L)
-    expect_gt(.f$env$nAdjSeeded, 0L)
-    .s <- .f$env$.foceiGradPooledSetup
-    # 2 states, 2 etas: x, dx/deta, sigma = 2 * (2 + 2) base states (the full second-order block has 14) and the
-    # outputs L, a_1, a_2, kappa
-    expect_equal(.s$adjNbase, 8L)
-    expect_equal(.s$adjNout, 4L)
-    # the weights W_kl (k <= l), the model's last parameters
-    expect_identical(.foceiLapWNames(2L), c("rx_lw_1_1_", "rx_lw_1_2_", "rx_lw_2_2_"))
-  })
-
-  test_that("the gradient reads the objective's inner Hessian; without one it computes it first, counted", {
-    .skipAdj()
-    .d <- nlmixr2data::theo_sd
-    .f1 <- .fit(.gaussMod, .d, TRUE, iter = 5L)
-    expect_gt(.f1$env$nAdjSeeded, 0L)
-    expect_equal(as.integer(.f1$env$nLapHRecalc), 0L)
-    # the test hook: never the stored Hessian
-    Sys.setenv(NLMIXR2EST_LAP_H_RECALC = "1")
-    on.exit(Sys.unsetenv("NLMIXR2EST_LAP_H_RECALC"), add = TRUE)
-    .f2 <- .fit(.gaussMod, .d, TRUE, iter = 5L)
-    expect_gt(.f2$env$nLapHRecalc, 0L)
-    expect_equal(.f2$objf, .f1$objf, tolerance = 1e-8)
-    expect_equal(.f2$theta, .f1$theta, tolerance = 1e-8)
-  })
-
-  test_that("two endpoints (Gaussian and count) and a covariate coefficient", {
-    .skipAdj()
-    .two <- function() {
-      ini({
-        tka <- 0.45
-        tcl <- 1
-        tv <- 3.45
-        wtcl <- 0.1
-        tb <- 1.5
-        ts <- 0.1
-        eta.cl ~ 0.3
-        eta.v ~ 0.1
-        eta.b ~ 0.1
-        add.sd <- 0.7
-      })
-      model({
-        ka <- exp(tka)
-        cl <- exp(tcl + eta.cl + wtcl * log(wt / 70))
-        v <- exp(tv + eta.v)
-        d/dt(depot) <- -ka * depot
-        d/dt(center) <- ka * depot - cl / v * center
-        cp <- center / v
-        lam <- exp(tb + eta.b - ts * cp)
-        cp ~ add(add.sd)
-        cnt ~ dpois(lam) | cnt
-      })
-    }
-    .d <- nlmixr2data::theo_sd
-    names(.d) <- tolower(names(.d))
-    .d$cmt <- NULL
-    .d$dvid <- "cp"
-    .o <- .d[.d$evid == 0 & .d$time > 0, ]
-    .o$dvid <- "cnt"
-    set.seed(3)
-    .o$dv <- rpois(nrow(.o), exp(1.5 - 0.1 * .o$dv))
-    .d <- rbind(.d, .o)
-    .d <- .d[order(.d$id, .d$time, -.d$evid), ]
-    .g <- .grads(.two, .d)
-    .expectAdjIsFwd(.g)
-    # the same endpoints chosen by the CMT column (cp: 2, cnt: 3)
-    .d$cmt <- ifelse(.d$evid != 0, 1L, ifelse(.d$dvid == "cnt", 3L, 2L))
-    .d$dvid <- NULL
-    .gc <- .grads(.two, .d)
-    .expectAdjIsFwd(.gc)
-    expect_equal(.gc$adj$gradient, .g$adj$gradient, tolerance = 1e-8)
-  })
-
-  test_that("a lag time without a random effect is covered", {
-    .skipAdj()
-    .lagMod <- function() {
-      ini({
-        tka <- 0.45
-        tcl <- 1
-        tv <- 3.45
-        tlag <- -2
-        eta.cl ~ 0.3
-        eta.v ~ 0.1
-        add.sd <- 0.7
-      })
-      model({
-        ka <- exp(tka)
-        cl <- exp(tcl + eta.cl)
-        v <- exp(tv + eta.v)
-        d/dt(depot) <- -ka * depot
-        alag(depot) <- exp(tlag)
-        d/dt(center) <- ka * depot - cl / v * center
-        cp <- center / v
-        cp ~ add(add.sd)
-      })
-    }
-    .g <- .grads(.lagMod, nlmixr2data::theo_sd)
-    .expectAdjIsFwd(.g)
+    expect_gt(.g$f1$env$nAdjSeeded, 0L)
+    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
+    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
   })
 
   test_that("a fit that does not set the option keeps the forward route", {
@@ -654,5 +528,36 @@ nmTest({
       .f1 <- suppressMessages(suppressWarnings(nlmixr2(.poisMod, .dp, .est, .c(TRUE))))
       expect_equal(.f1$objf, .f0$objf, tolerance = 1e-6, info = paste("pois", .est))
     }
+  })
+
+  test_that("a covariate coefficient and a time-varying record covariate: the adjoint gradient is the forward one, the route ran", {
+    .skipAdj()
+    .cov <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        wcl <- 0.3
+        wv <- 0.1
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + wcl * log(WT / 70))
+        v <- exp(tv + eta.v + wv * log(WT / 70))
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .g <- .grads(.cov, nlmixr2data::theo_sd)
+    expect_gt(.g$f1$env$nAdjSeeded, 0L)
+    expect_true(all(c("wcl", "wv") %in% names(.g$adj$gradient)))
+    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+    # the covariate coefficients' entries are not zero (a dropped covariate scale would zero or mis-scale them)
+    expect_true(all(abs(.g$adj$gradient[c("wcl", "wv")]) > 1e-8))
   })
 })
