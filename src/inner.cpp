@@ -21648,20 +21648,10 @@ static int lapSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   op_focei.adjRefusedSubjects = nsub - n;
   return op_focei.lapKink ? 38 : (n < nsub ? 33 : 0);
 }
-// One subject's Laplace adjoint gradient gi (and d eta-hat / d p in eP when gradWantEtaP)
-static void lapAdjSubject(const FoceiGradPooledSetup &G, const LapSub &Si, const VaeOuterE &E, const arma::vec &eta,
-                          const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28,
-                          arma::vec &gi, arma::mat &eP) {
-  const int neta = G.neta, nth = G.nth, nom = G.nom, nAdj = G.adjNp - neta;
-  arma::vec sc = Oi * eta;
-  if (gradInnerScore) { for (int l = 0; l < neta; ++l) sc[l] -= arma::accu(E.a.col(l)); }
-  else sc.zeros();
-  arma::vec dpi(neta);
-  for (int l = 0; l < neta; ++l) dpi[l] = Si.Q(neta + 1, nAdj + l);
-  const arma::vec lam = Si.Hi * (sc - dpi);
-  const arma::vec mu = -2.0 * (Oi * (eta - lam));   // the mu-referenced thetas' scores
-  gi.zeros(nth + nom);
-  eP.zeros(neta, nth + nom);
+// the theta entries of lapAdjSubject: mu-referenced, solved-for, then the covariate-scaled ones
+static void lapAdjSubjectTheta(const FoceiGradPooledSetup &G, const LapSub &Si, const arma::vec &lam,
+                               const arma::vec &mu, arma::vec &gi, arma::mat &eP) {
+  const int neta = G.neta, nth = G.nth, nAdj = G.adjNp - neta;
   int rank = 0;
   for (int p = 0; p < nth; ++p) {
     if (G.adjType[(size_t)p] == 0) {
@@ -21684,6 +21674,22 @@ static void lapAdjSubject(const FoceiGradPooledSetup &G, const LapSub &Si, const
         eP.col(p) = Si.csVal[(size_t)p] *
           (s > 0 ? arma::vec(Si.Hi * arma::vec(Si.Q.col(nAdj + s - 1).head(neta))) : arma::vec(eP.col(-s - 1)));
     }
+}
+// One subject's Laplace adjoint gradient gi (and d eta-hat / d p in eP when gradWantEtaP)
+static void lapAdjSubject(const FoceiGradPooledSetup &G, const LapSub &Si, const VaeOuterE &E, const arma::vec &eta,
+                          const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28,
+                          arma::vec &gi, arma::mat &eP) {
+  const int neta = G.neta, nth = G.nth, nom = G.nom, nAdj = G.adjNp - neta;
+  arma::vec sc = Oi * eta;
+  if (gradInnerScore) { for (int l = 0; l < neta; ++l) sc[l] -= arma::accu(E.a.col(l)); }
+  else sc.zeros();
+  arma::vec dpi(neta);
+  for (int l = 0; l < neta; ++l) dpi[l] = Si.Q(neta + 1, nAdj + l);
+  const arma::vec lam = Si.Hi * (sc - dpi);
+  const arma::vec mu = -2.0 * (Oi * (eta - lam));   // the mu-referenced thetas' scores
+  gi.zeros(nth + nom);
+  eP.zeros(neta, nth + nom);
+  lapAdjSubjectTheta(G, Si, lam, mu, gi, eP);
   for (int k = 0; k < nom; ++k) {
     const arma::mat &dOi = dOiEst.slice(k);
     gi[nth + k] = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * tr28[k] + arma::accu(Si.Hi % dOi) -
@@ -22752,21 +22758,11 @@ static arma::vec adjSigmaDs(const AdjSub &S, const VaeOuterE &E, int neta, int c
         S.K.rR[o] * E.RsigDir(o, l, c);
   return dS;
 }
-// d eta-hat / d p = -H^-1 dS/dp at the mode (S the inner score, H its Jacobian S.C), column by column in the
-// kernel's parameter order: the Eq-48 warm start of the next inner solve reads it.  A column the route cannot give
-// (FOCE) is NaN: the store then marks it unavailable, it is never zero-and-valid.
-static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const VaeOuterE &E, bool foce,
-                           const arma::vec &ehat, const arma::mat &Oi, const arma::cube &dOiEst,
-                           const arma::ivec &sigCol, arma::mat &etaP) {
-  const int neta = G.neta, nth = G.nth, nsg = G.nsg, nom = G.nom, np = nth + nsg + nom;
-  etaP.set_size(neta, np);
-  etaP.fill(arma::datum::nan);
-  if (foce || (int)S.C.n_rows != neta || (int)S.C.n_cols != neta || !S.C.is_finite()) return;
+// the theta columns of adjSubjectEtaP: mu-referenced, solved-for, then the covariate-scaled ones
+static void adjSubjectEtaPTheta(const FoceiGradPooledSetup &G, const AdjSub &S, const arma::mat &Oi,
+                                const std::function<void(int, const arma::vec &)> &col, arma::mat &etaP) {
+  const int neta = G.neta, nth = G.nth;
   const arma::mat &H = S.C;
-  auto col = [&](int p, const arma::vec &dS) {
-    arma::vec x;
-    if (dS.is_finite() && arma::solve(x, H, dS) && x.is_finite()) etaP.col(p) = -x;
-  };
   int rank = 0;
   for (int p = 0; p < nth; ++p) {
     if (G.adjType[(size_t)p] == 0) { const int k = G.adjSrc[(size_t)p] - 1; col(p, H.col(k) - Oi.col(k)); }
@@ -22781,6 +22777,23 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
       if (s > 0) col(p, S.csVal[(size_t)p] * (H.col(s - 1) - Oi.col(s - 1)));
       else etaP.col(p) = S.csVal[(size_t)p] * etaP.col(-s - 1);
     }
+}
+// d eta-hat / d p = -H^-1 dS/dp at the mode (S the inner score, H its Jacobian S.C), column by column in the
+// kernel's parameter order: the Eq-48 warm start of the next inner solve reads it.  A column the route cannot give
+// (FOCE) is NaN: the store then marks it unavailable, it is never zero-and-valid.
+static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const VaeOuterE &E, bool foce,
+                           const arma::vec &ehat, const arma::mat &Oi, const arma::cube &dOiEst,
+                           const arma::ivec &sigCol, arma::mat &etaP) {
+  const int neta = G.neta, nth = G.nth, nsg = G.nsg, nom = G.nom, np = nth + nsg + nom;
+  etaP.set_size(neta, np);
+  etaP.fill(arma::datum::nan);
+  if (foce || (int)S.C.n_rows != neta || (int)S.C.n_cols != neta || !S.C.is_finite()) return;
+  const arma::mat &H = S.C;
+  std::function<void(int, const arma::vec &)> col = [&](int p, const arma::vec &dS) {
+    arma::vec x;
+    if (dS.is_finite() && arma::solve(x, H, dS) && x.is_finite()) etaP.col(p) = -x;
+  };
+  adjSubjectEtaPTheta(G, S, Oi, col, etaP);
   for (int k = 0; k < nsg; ++k) col(nth + k, adjSigmaDs(S, E, neta, sigCol[k] - 1));
   for (int k = 0; k < nom; ++k) col(nth + nsg + k, dOiEst.slice(k) * ehat);
 }
@@ -31443,6 +31456,22 @@ static bool foceiHessianLayoutValid(const FoceiGradPooledSetup &g) {
     outerColsWithin(g,odeSwapNlhs(odeSlotOuter));
 }
 
+// the base solve: the sweep (with zeroed third-order cubes it fills later) or the plain model solve
+static bool foceiHessianBaseSolve(FoceiHessianCall &d, const FoceiGradPooledSetup &g, FoceiHessianModel &model,
+                                  const std::vector<double> &theta, bool sweep, int ns,
+                                  std::vector<VaeOuterE> &base, std::vector<arma::mat> &corr,
+                                  std::vector<arma::cube> &third, std::vector<arma::cube> &thirdR) {
+  if (!sweep) return model.solve(d.eta,base);
+  d.probes->reset();
+  if (!foceiHessianSweepSolve(g,theta,d.eta,model.cores,base,corr)) return false;
+  const int nd2 = (g.nd+g.nsg)*(g.nd+g.nsg);
+  for (int id = 0; id < ns; ++id) {
+    third[id].zeros(base[id].nobs,g.neta,nd2);
+    thirdR[id].zeros(base[id].nobs,g.neta,nd2);
+  }
+  return true;
+}
+
 static void foceiHessianAssemble(void *ptr) {
   auto &d = *static_cast<FoceiHessianCall*>(ptr);
   d.status = -4;
@@ -31471,14 +31500,7 @@ static void foceiHessianAssemble(void *ptr) {
     }
     std::vector<arma::mat> corr;
     std::vector<arma::cube> third(ns), thirdR(ns);
-    if (sweep) {
-      d.probes->reset();
-      if (!foceiHessianSweepSolve(g,theta,d.eta,model.cores,base,corr)) return;
-      for (int id = 0; id < ns; ++id) {
-        third[id].zeros(base[id].nobs,g.neta,(g.nd+g.nsg)*(g.nd+g.nsg));
-        thirdR[id].zeros(base[id].nobs,g.neta,(g.nd+g.nsg)*(g.nd+g.nsg));
-      }
-    } else if (!solve(d.eta,base)) return;
+    if (!foceiHessianBaseSolve(d,g,model,theta,sweep,ns,base,corr,third,thirdR)) return;
     std::vector<VaeOuterE> population(frozen ? ns : 0);
     if (frozen && !model.population(population)) return;
     if (!sweep && !foceiHessianThird(d.step,d.eta,g,base,foce,solve,third,thirdR)) return;
