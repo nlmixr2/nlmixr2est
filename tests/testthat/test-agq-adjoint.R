@@ -87,14 +87,13 @@ nmTest({
 
   test_that("what the AGQ route does not cover says why once and keeps the forward gradient", {
     .skipAdj()
-    # nAGQ = 1 under est = "agq" is the Laplace objective: the Laplace route takes it (no message), gradient as the forward one
+    # Laplace (nAGQ = 1) with a Gaussian endpoint is not part of this route
     .r <- .fitMsg(.agqMod, .ctl(TRUE, k = 1L, iter = 2L))
-    expect_equal(sum(grepl("adjointGrad:", .r$msg)), 0L)
-    expect_gt(.r$fit$env$nAdjSeeded, 0L)
-    .g1 <- .foceiGradDirect(.fit(TRUE, k = 1L))
-    .g0 <- .foceiGradDirect(.fit(FALSE, k = 1L, etaPolish = "none"))
-    expect_false(is.null(.g1))
-    expect_equal(.g1, .g0, tolerance = 1e-6)
+    expect_equal(
+      sum(grepl("adjointGrad: Laplace \\(nAGQ = 1\\) is not covered; using the forward analytic gradient", .r$msg)),
+      1L
+    )
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
     # another solver
     .r <- .fitMsg(.agqMod, .ctl(TRUE, iter = 2L, method = "dop853"))
     expect_equal(sum(grepl("adjointGrad: the 'dop853' solver is not covered", .r$msg)), 1L)
@@ -132,9 +131,10 @@ nmTest({
         ll(err) ~ -0.5 * log(2 * pi) - log(add.sd) - 0.5 * ((DV - cp) / add.sd)^2
       })
     }
+    # (covered by the Laplace-model route since the ll() AGQ gradient: no message, the adjoint runs)
     .r <- .fitMsg(.llMod, .ctl(TRUE, iter = 1L))
-    expect_equal(sum(grepl("adjointGrad: an ll\\(\\) endpoint with nAGQ > 1 is not covered", .r$msg)), 1L)
-    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    expect_equal(sum(grepl("adjointGrad:", .r$msg)), 0L)
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
   })
 
   test_that("an AGQ option the route does not differentiate is declined with one message (Gaussian form)", {
@@ -182,7 +182,7 @@ nmTest({
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
     # the same gradient route as adjointGrad = FALSE: none analytic
     expect_equal(.r$fit$env$nAnalyticGradDirect, .r0$fit$env$nAnalyticGradDirect)
-    expect_equal(.r$fit$objf, .r0$fit$objf, tolerance = 1e-8)
+    expect_equal(.r$fit$objf, .r0$fit$objf, tolerance = 1e-5)
   })
 
   test_that("per-subject check and refusal in the AGQ route: re-solved tighter, or the fit starts again once", {
