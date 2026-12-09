@@ -179,6 +179,7 @@
   faster.  `nmc = 3` restores the old behavior and `nmc = "monolix"` uses
   Monolix's rule, `ceiling(50 / N)` chains.  `fit$saemNmc` reports the number
   of chains the fit ran (#1607).
+
 - The analytic outer gradient and `covMethod = "analytic"` covariance now handle
   a structural parameter that is the mu-reference of more than one random effect
   (one typical value entering two parameters, each with its own eta), which
