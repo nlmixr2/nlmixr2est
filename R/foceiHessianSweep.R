@@ -23,16 +23,22 @@
   .m <- rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())$method
   .t <- rxode2::odeMethodToInt(NULL)
   .n <- if (is.character(.m)) .m else names(.t)[match(.m, .t)]
-  if (!isTRUE(as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 1L)) {
-    "FOCE is not covered (FOCEI only)"
-  } else if (!identical(.n, "liblsoda")) {
+  if (!identical(.n, "liblsoda")) {
     paste0("the '", .n, "' solver is not covered (liblsoda only)")
   } else if (is.null(.f)) {
     "the data could not be read"
   } else if (isTRUE(.f$ss)) {
-    "steady-state doses are not covered"
+    if (isTRUE(.f$evPairs)) {
+      "lagged steady-state doses in classic EVID form are not covered"
+    } else {
+      "steady-state doses are not covered"
+    }
   } else if (isTRUE(.f$evBad)) {
-    "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
+    if (isTRUE(.f$evPairs)) {
+      "compartment-off or EVID = 7 records are not covered"
+    } else {
+      "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
+    }
   } else {
     NULL
   }
@@ -69,13 +75,29 @@
     NULL
   } else if (!.foceiHessianSweep()) {
     "the installed rxode2 does not provide the sweep (pair quadratures)"
-  } else if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) {
-    "AGQ is not covered"
   } else if (
-    identical(rxode2::rxGetControl(ui, "innerHessian", "focei"), "conditional") ||
-      identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")
+    as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
+      as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 0L
   ) {
-    "the conditional inner/det Hessian is not covered"
+    "AGQ without interaction is not covered"
+  } else if (
+    as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
+      (is.finite(rxode2::rxGetControl(ui, "agqLow", -Inf)) || is.finite(rxode2::rxGetControl(ui, "agqHi", Inf)))
+  ) {
+    "AGQ with a clamped grid (agqLow/agqHi) is not covered"
+  } else if (
+    as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
+      any(grepl("^rx_(lag|alag|rate|dur)_", .foceiAnalyticDoseVars(ui$loadPruneSens)))
+  ) {
+    "AGQ with a modeled lag time, rate or duration (moving event times) is not covered"
+  } else if (
+    as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
+      isTRUE(rxode2::rxGetControl(ui, "hessianSweepFacts", NULL)$anyInf) &&
+      any(grepl("^rx_f_", .foceiAnalyticDoseVars(ui$loadPruneSens)))
+  ) {
+    "AGQ with a modeled bioavailability and infusion doses is not covered"
+  } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
+    "the conditional determinant Hessian is not covered"
   } else {
     .foceiHessianSweepWhy(ui)
   }
@@ -108,9 +130,12 @@
 #' @param fDirs every prediction direction (covariate directions included)
 #' @param covMap covariate directions (`.foceiAnalyticCovDirMap()`)
 #' @param sigTh theta numbers of the residual parameters, in rsig column order
+#' @param doses what the data's doses are (`.foceiHessianSweepDoses()`), which decides whether a dosing
+#'   modifier that reads a direction is covered (rxode2's modifier rows of the companion): letters `m`
+#'   (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), or `NA` (not known)
 #' @return list, or NULL when the sweep does not apply
 #' @noRd
-.foceiHessianSweepBody <- function(modTxt, st, mfDirs, fDirs, covMap, sigTh) {
+.foceiHessianSweepBody <- function(modTxt, st, mfDirs, fDirs, covMap, sigTh, doses = NA_character_) {
   .lines <- strsplit(.foceiUnbracket(modTxt), "\n", fixed = TRUE)[[1]]
   .eta <- mfDirs[startsWith(mfDirs, "ETA_")]
   .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
@@ -158,8 +183,21 @@
     hess = TRUE
   )
   .j <- .x$jacComp
-  # (a dosing modifier that reads a direction has second-order jump terms the engine does not form)
-  if (is.null(.j$h2$nb) || any(.j$h2$dep) || !identical(.x$st, unname(.ren[.zn]))) {
+  # a dosing modifier that reads a direction has second-order event terms.  The engine forms them for
+  # boluses when only bioavailabilities read one (`depBolus`), and for boluses and infusions when no modifier
+  # reads a state and the equations do not read time (`depMove`): then not at steady state, but for a bolus
+  # whose lag time reads no direction.  Never with multiply records (their factor is F amt) or ss = 2 doses.
+  .fl <- if (is.na(doses)) NULL else strsplit(doses, "", fixed = TRUE)[[1]]
+  .bio <- isTRUE(.j$h2$depBolus) &&
+    !is.na(doses) &&
+    !("m" %in% .fl) &&
+    !("2" %in% .fl) &&
+    if (isTRUE(.j$h2$depMove)) {
+      !("s" %in% .fl) || (!("i" %in% .fl) && !isTRUE(.j$h2$depKinds[["lag"]]))
+    } else {
+      !("i" %in% .fl)
+    }
+  if (is.null(.j$h2$nb) || (any(.j$h2$dep) && !.bio) || !identical(.x$st, unname(.ren[.zn]))) {
     return(NULL)
   }
   .src <- match(fDirs, mfDirs)
@@ -175,7 +213,18 @@
     col = .j$col,
     val = .j$val,
     h2 = as.integer(rbind(.j$h2$row, .j$h2$u, .j$h2$r, .j$h2$val)),
-    dim = as.integer(c(.j$h2$nb, .j$h2$nh, .j$h2$nOut, any(.j$h2$dep))),
+    dim = as.integer(c(
+      .j$h2$nb,
+      .j$h2$nh,
+      .j$h2$nOut,
+      if (!.bio) {
+        any(.j$h2$dep)
+      } else if (isTRUE(.j$h2$depMove)) {
+        3L
+      } else {
+        2L
+      }
+    )),
     z = .zn,
     zx = .zx,
     ze = .ze,
@@ -239,11 +288,14 @@
 
 #' What the data say the sweep needs to know
 #'
-#' `evBad`: records the sweep does not transpose (compartment off, EVID 2/7, missing DV,
-#' MDV = 1 observations, replace/multiply); `ss`: steady-state doses.
+#' `evBad`: records the sweep does not transpose; `ss`: steady-state doses it does not cover.  With an
+#' rxode2 whose pair rows cross event records (`evPairs`, nlmixr2/rxode2#2180) these are compartment-off
+#' and EVID 7 records (and lagged steady-state doses in classic EVID form); EVID 2, missing-DV, MDV = 1,
+#' replace and multiply records and steady-state doses (ss = 1 and ss = 2) are covered.  With an older
+#' rxode2 all of them are refused.
 #' @param ui model UI
 #' @param data the fit's data
-#' @return list(evBad, ss), or NULL when the data cannot be read
+#' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult, anySs2), or NULL when the data cannot be read
 #' @noRd
 .foceiHessianSweepFacts <- function(ui, data) {
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
@@ -269,10 +321,33 @@
   .noObs <- (length(.dv) == length(.evid) && any(is.na(.dv) & .obs)) ||
     (length(.mdv) == length(.evid) && any(!is.na(.mdv) & .mdv != 0 & .obs))
   .rm <- any(.evid %in% c(5, 6)) || any(.whI %in% c(4, 5))
+  .evPairs <- .foceiHessianSweepEvents()
+  if (.evPairs && .ss) {
+    # (the classic EVIDs of a lagged steady-state dose: not looked at)
+    .ss <- any(.wh0 %in% c(9, 19))
+  }
   list(
-    evBad = any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
-    ss = .ss
+    evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
+    ss = .ss,
+    evPairs = .evPairs,
+    # for a model whose dosing modifiers read a direction: steady-state doses, infusions, multiply records
+    anySs = any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 19, 20, 40)),
+    anyInf = any(.col("RATE") != 0, na.rm = TRUE) ||
+      any(.col("DUR") != 0, na.rm = TRUE) ||
+      any(!(.whI %in% c(0, 4, 5))) ||
+      any(!(.wh0 %in% c(1, 10))),
+    anyMult = any(.evid == 6) || any(.whI == 5),
+    anySs2 = any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(19, 20))
   )
+}
+
+#' Do the installed rxode2's pair rows cross event records (steady-state doses, replace / multiply,
+#' records without a jump: nlmixr2/rxode2#2180)?  That rxode2 has the `allBase` argument of
+#' `.rxAdjointSeeded()`.
+#' @return logical
+#' @noRd
+.foceiHessianSweepEvents <- function() {
+  "allBase" %in% names(formals(rxode2::.rxAdjointSeeded))
 }
 
 #' `THETA[n]`/`ETA[n]` -> `THETA_n_`/`ETA_n_` (rxFromSE() writes the bracket form)
@@ -335,4 +410,23 @@
     rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, data))
   }
   invisible(NULL)
+}
+
+#' What the fit's doses are, for a sweep model whose dosing modifiers read a direction
+#' @param ui model UI holding the fit's control (the data facts of a trust fit that asks for the sweep)
+#' @return letters `m` (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions); `NA` when
+#'   the data facts are not known or the installed rxode2's pair rows do not cross event records
+#' @noRd
+.foceiHessianSweepDoses <- function(ui) {
+  .f <- rxode2::rxGetControl(ui, "hessianSweepFacts", NULL)
+  if (!isTRUE(.f$evPairs)) {
+    return(NA_character_)
+  }
+  paste0(
+    "",
+    if (isTRUE(.f$anyMult)) "m",
+    if (isTRUE(.f$anySs2)) "2",
+    if (isTRUE(.f$anySs)) "s",
+    if (isTRUE(.f$anyInf)) "i"
+  )
 }

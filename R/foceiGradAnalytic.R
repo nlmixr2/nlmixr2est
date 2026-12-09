@@ -968,16 +968,17 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .plan <- .foceiHessianSweepPlan(.ui, .caller, .dirLL)
   .min <- identical(.caller, "focei") &&
     is.null(.dirLL) &&
-    as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L &&
-    !identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") &&
     !identical(rxode2::rxGetControl(.ui, "detHessian", "focei"), "conditional") &&
+    (as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L || (.plan$ask && is.null(.plan$why))) &&
+    (!identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") ||
+      (.plan$ask && is.null(.plan$why))) &&
     (!.foceiOuterWantsHessian(.ui) || (.plan$ask && is.null(.plan$why)))
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL), minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
   if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
     .plan$why <- paste0(
-      "its model did not build (a modeled bioavailability, lag, rate or duration reads a direction, ",
-      "or the model's tangent states are not closed)"
+      "its model did not build (a dosing modifier that reads a direction together with steady-state doses, ",
+      "ss = 2 doses, multiply records or equations that read time; or the model's tangent states are not closed)"
     )
     .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL), minimal = FALSE)
   }

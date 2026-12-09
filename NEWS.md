@@ -8,6 +8,7 @@
   for the two or three directions a model usually has.  With an rxode2lincmt
   that sets the stride, the carry also takes more than 16 directions (up to
   its `.linCmtEtaDirMax()`); an older one keeps stride 16 and the 16 cap.
+
 ## Bug fixes
 
 - A `linCmt()` parameter with an eta and a covariate that is constant within
@@ -114,16 +115,26 @@
   is declined as before.
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
-  `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit (liblsoda,
-  no steady state, no modeled `f()`/`alag()`/`rate()`/`dur()`) from one seeded reverse sweep over the
+  `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit, or of an AGQ fit (`nAGQ > 1` with interaction: one seeded sweep per quadrature node
+  and one at the mode) or a fit with `innerHessian = "conditional"` (liblsoda) from one seeded reverse sweep over the
   recorded steps of one solve of the minimal second-order model, with rxode2's pair quadratures, instead of
   finite differences of the third-order sensitivities over extra solves of the full second-order model.
   Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
   once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
-  covered (FOCE, AGQ, another solver, steady state, replace/multiply/EVID 2/missing-DV records, a dose
-  parameter that reads an eta, an rxode2 without the pair quadratures) says why once and keeps the full grid
-  and the existing Hessian.  If the engine refuses a subject at run time, the Hessian call fails with the
+  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction or with a clamped grid, AGQ with a modeled lag time, rate or duration, AGQ with a modeled bioavailability together with infusion doses, another solver, compartment-off or EVID 7 records, a dosing modifier that
+  reads an eta or a structural theta together with steady-state doses, multiply records or equations that read
+  time, an rxode2 without the pair quadratures) says why once and keeps the full grid and the existing Hessian.
+  With an rxode2 whose pair rows cross event records (nlmixr2/rxode2#2180) the sweep also serves data with
+  steady-state doses (`ss = 1` and `ss = 2`, boluses and infusions, any number per subject), replace and multiply records,
+  EVID 2, missing-DV and MDV = 1 records, and models whose bioavailability, lag time, rate or duration reads an
+  eta (boluses and infusions; such a model keeps the full second-order grid and the sweep runs on it).  If the engine refuses a subject at run time, the Hessian call fails with the
   reason and `trust` continues with its BFGS update for the rest of the fit (a warning names the reason).
+  The covariance step takes its R matrix from the same sweep, for FOCEI, both FOCE variants and AGQ: one
+  forward-minimal solve and one backward sweep at the final estimates, with the Omega elements on the natural
+  scale, in place of the `2 * npar + 1` exact gradients of `covGrad = TRUE`, the `npar^2` objective stencil
+  of the default, or the `1 + 2q` augmented solves of `covMethod = "analytic"`; S comes from the exact
+  per-subject scores.  A fit the sweep does not cover, or a run-time refusal, keeps the covariance it had
+  and says so once; `fit$env$covRSweep` is `TRUE` and `fit$env$covRSource` is `"sweep"` when it served.
 
 - The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid; a model with a modeled `f()`/`alag()`/`rate()`/`dur()` keeps the full grid too, and so does a fit whose outer optimizer needs the analytic outer Hessian (`outerOpt = "trust"` or `"nlminb"` with `outerTrustHessian = "auto"`/`"analytic"`, the default for fast FOCEI), because that Hessian reads the theta-theta rows; the smaller grid therefore serves the gradient-only optimizers (e.g. `outerOpt = "lbfgsb3c"` or `outerTrustHessian = "bfgs"`).
 - `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV or AGQ
