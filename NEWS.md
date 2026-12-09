@@ -1,5 +1,14 @@
 # nlmixr2est (development version)
 
+## New features
+
+- Laplace/AGQ fits that use the exact inner Hessian now warn, once at the final
+  estimates, naming the subjects whose `-H_i` is indefinite or has
+  `lambda_min / lambda_max < 1e-8`.  There the objective is ill-posed
+  (-2LL goes to -Inf as `lambda_min -> 0`) and the EBE need not be a maximum,
+  so FOCEi or a different parameterization is a better choice.  Mixture fits
+  name each subject once.  Objective and estimates are unchanged.
+
 ## Performance
 
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
@@ -8,6 +17,7 @@
   for the two or three directions a model usually has.  With an rxode2lincmt
   that sets the stride, the carry also takes more than 16 directions (up to
   its `.linCmtEtaDirMax()`); an older one keeps stride 16 and the 16 cap.
+
 ## Bug fixes
 
 - A `linCmt()` parameter with an eta and a covariate that is constant within
