@@ -745,6 +745,11 @@
 
 ### Bug fixes
 
+- The persisted FOCEi model cache (`rxCreateCache()`) is now also keyed
+  on the analytic outer gradient’s sensitivity direction map, so a model
+  compiled for another map (after a change in which thetas reuse an
+  eta’s direction) is rebuilt instead of serving wrong gradient columns.
+
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route)
   and the analytic covariance were wrong for a mu-referenced theta that
   also enters the residual variance directly
