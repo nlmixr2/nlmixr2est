@@ -34,7 +34,8 @@
 #'   each subject's `ID`, objective contribution (`OBJI`) and gradient (one
 #'   column per parameter), and `population`, the part of the objective and
 #'   gradient that belongs to no subject (such as an `ini()` prior), so the
-#'   subjects plus `population` sum to the totals.  The attribute `nAnalyticGradDirect` counts the analytic gradient
+#'   subjects plus `population` sum to the totals.  The attribute `nAdjSeeded` counts the gradient evaluations the
+#'   adjoint route (`foceiControl(adjointGrad = TRUE)`) served.  The attribute `nAnalyticGradDirect` counts the analytic gradient
 #'   evaluations behind the result.
 #' @export
 #' @examples
@@ -109,7 +110,8 @@ nlmixr2ObjGrad <- function(
   }
   structure(
     .ret,
-    nAnalyticGradDirect = .r$nAnalyticGradDirect
+    nAnalyticGradDirect = .r$nAnalyticGradDirect,
+    nAdjSeeded = .r$nAdjSeeded
   )
 }
 
@@ -252,6 +254,8 @@ nlmixr2ObjGrad <- function(
         objective = .f2$objective,
         gradient = .g,
         nAnalyticGradDirect = .nDirect,
+        # gradients the adjoint route (adjointGrad = TRUE) served
+        nAdjSeeded = if (exists("nAdjSeeded", .src, inherits = FALSE)) as.integer(get("nAdjSeeded", .src)) else 0L,
         gradInd = .gInd,
         etaObf = .etaObf
       )

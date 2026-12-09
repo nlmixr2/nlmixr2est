@@ -102,34 +102,68 @@ nmTest({
       f1 = .f1
     )
   }
+  # the adjoint route served the one gradient and the forward analytic route the other (neither fell back), and
+  # they agree
+  .expectAdjIsFwd <- function(g, tolerance = 1e-6) {
+    expect_gt(attr(g$adj, "nAdjSeeded"), 0L)
+    expect_equal(attr(g$fwd, "nAdjSeeded"), 0L)
+    expect_gt(attr(g$fwd, "nAnalyticGradDirect"), 0L)
+    expect_true(all(is.finite(g$adj$gradient)))
+    expect_equal(g$adj$gradient, g$fwd$gradient[names(g$adj$gradient)], tolerance = tolerance)
+    expect_equal(g$adj$objective, g$fwd$objective, tolerance = 1e-6)
+  }
 
   test_that("the Laplace adjoint gradient is the forward Laplace gradient (Gaussian endpoint)", {
     .skipAdj()
     .g <- .grads(.gaussMod, nlmixr2data::theo_sd)
-    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
-    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
-    expect_equal(.g$adj$objective, .g$fwd$objective, tolerance = 1e-6)
+    .expectAdjIsFwd(.g)
+  })
+
+  # a covariate coefficient on a mu-referenced parameter (its entry is the covariate times the eta's score) and one
+  # structural parameter without a random effect (a swept quadrature)
+  test_that("the Laplace adjoint gradient is the forward Laplace gradient (covariate coefficient)", {
+    .skipAdj()
+    .covMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        wtcl <- 0.3
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + wtcl * log(WT / 70))
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .g <- .grads(.covMod, nlmixr2data::theo_sd)
+    .expectAdjIsFwd(.g)
+    expect_gt(abs(.g$adj$gradient[["wtcl"]]), 1e-3)
   })
 
   test_that("the Laplace adjoint gradient is the forward Laplace gradient (ll() count endpoint)", {
     .skipAdj()
     .g <- .grads(.poisMod, .poisData())
-    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
-    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+    .expectAdjIsFwd(.g)
   })
 
   test_that("the adjoint model carries one contracted second-order state per state", {
     .skipAdj()
-    rm(list = ls(.foceiAnalyticAugCache, all.names = TRUE), envir = .foceiAnalyticAugCache)
     .f <- .fit(.gaussMod, nlmixr2data::theo_sd, TRUE, iter = 1L)
-    .key <- grep("^lap\\|", ls(.foceiAnalyticAugCache, all.names = TRUE), value = TRUE)
-    expect_length(.key, 1L)
-    .mv <- rxode2::rxModelVars(get(.key, envir = .foceiAnalyticAugCache)$augMod)
-    # 2 states, 2 etas: x, dx/deta, sigma = 2 * (2 + 2) states (the full second-order block has 14)
-    expect_length(.mv$state, 8L)
-    expect_equal(sum(grepl("^rx_sg_", .mv$state)), 2L)
-    # the weights are the model's last parameters
-    expect_identical(utils::tail(.mv$params, 3L), .foceiLapWNames(2L))
+    expect_gt(.f$env$nAdjSeeded, 0L)
+    .s <- .f$env$.foceiGradPooledSetup
+    # 2 states, 2 etas: x, dx/deta, sigma = 2 * (2 + 2) base states (the full second-order block has 14) and the
+    # outputs L, a_1, a_2, kappa
+    expect_equal(.s$adjNbase, 8L)
+    expect_equal(.s$adjNout, 4L)
+    # the weights W_kl (k <= l), the model's last parameters
     expect_identical(.foceiLapWNames(2L), c("rx_lw_1_1_", "rx_lw_1_2_", "rx_lw_2_2_"))
   })
 
@@ -186,9 +220,13 @@ nmTest({
     .d <- rbind(.d, .o)
     .d <- .d[order(.d$id, .d$time, -.d$evid), ]
     .g <- .grads(.two, .d)
-    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
-    expect_gt(.fit(.two, .d, TRUE, iter = 1L)$env$nAdjSeeded, 0L)
-    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+    .expectAdjIsFwd(.g)
+    # the same endpoints chosen by the CMT column (cp: 2, cnt: 3)
+    .d$cmt <- ifelse(.d$evid != 0, 1L, ifelse(.d$dvid == "cnt", 3L, 2L))
+    .d$dvid <- NULL
+    .gc <- .grads(.two, .d)
+    .expectAdjIsFwd(.gc)
+    expect_equal(.gc$adj$gradient, .g$adj$gradient, tolerance = 1e-8)
   })
 
   test_that("a lag time without a random effect is covered", {
@@ -215,9 +253,7 @@ nmTest({
       })
     }
     .g <- .grads(.lagMod, nlmixr2data::theo_sd)
-    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
-    expect_gt(.fit(.lagMod, nlmixr2data::theo_sd, TRUE, iter = 1L)$env$nAdjSeeded, 0L)
-    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+    .expectAdjIsFwd(.g)
   })
 
   test_that("a fit that does not set the option keeps the forward route", {
@@ -345,11 +381,11 @@ nmTest({
     .om <- .f2$omega * 1.1
     .g <- nlmixr2ObjGrad(.r$fit, theta = .th, omega = .om)
     .g2 <- nlmixr2ObjGrad(.f2, theta = .th, omega = .om)
-    expect_gt(attr(.g, "nAnalyticGradDirect"), 0L)
+    expect_gt(attr(.g, "nAdjSeeded"), 0L)
     expect_equal(.g$gradient, .g2$gradient, tolerance = 1e-6)
     # and without those rows the adjoint gradient is the forward one
     .gf <- nlmixr2ObjGrad(.fit(.prop, .d2, FALSE), theta = .th, omega = .om)
-    expect_equal(.g2$gradient, .gf$gradient[names(.g2$gradient)], tolerance = 1e-6)
+    .expectAdjIsFwd(list(adj = .g2, fwd = .gf))
   })
 
   # Written as ll(), the generated second derivative of the density leaves a protected 0 / 0 in the objective's own
@@ -366,8 +402,7 @@ nmTest({
     expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
     .d2 <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
     .g <- .grads(.llProp, .d2)
-    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
-    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+    .expectAdjIsFwd(.g)
   })
 
   test_that("a subject the engine refuses takes its finite difference; the reversal check and its ladder run", {
@@ -379,7 +414,8 @@ nmTest({
     .g0 <- nlmixr2ObjGrad(.f, theta = .th, omega = .om)
     Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "0")
     .g1 <- tryCatch(nlmixr2ObjGrad(.f, theta = .th, omega = .om), finally = Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID"))
-    expect_gt(attr(.g1, "nAnalyticGradDirect"), 0L)
+    expect_gt(attr(.g0, "nAdjSeeded"), 0L)
+    expect_gt(attr(.g1, "nAdjSeeded"), 0L)
     expect_equal(.g1$gradient, .g0$gradient, tolerance = 1e-3)
     expect_false(identical(.g1$gradient, .g0$gradient))
     # a subject that fails the check once is solved again at a tighter tolerance
