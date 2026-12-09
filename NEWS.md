@@ -92,7 +92,9 @@
 - `foceiControl(adjointGrad = TRUE)` forms the analytic gradient of FOCEi and
   FOCE with rxode2's discrete adjoint instead of forward sensitivities in the
   structural parameters (it implies `fast = TRUE`, `etaPolish = "none"` and the
-  `"nlminb"` outer optimizer unless given).  liblsoda solves the states and
+  `"nlminb"` outer optimizer unless given).  The fit's own solver (`rxControl(method = )`:
+  `"liblsoda"`, `"dop853"`, `"ros4"` or `"radauiia5"`; the others are declined by
+  name) solves the states and
   their random-effect sensitivities once with its steps recorded, and one
   backward sweep over exactly those steps gives the exact inner Hessian, the
   log-determinant derivative and the gradient of the structural parameters that

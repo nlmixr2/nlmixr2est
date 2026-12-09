@@ -1389,7 +1389,8 @@
 #'   formed with rxode2's discrete adjoint instead of forward sensitivities in
 #'   the structural parameters (`fast = TRUE` and `etaPolish = "none"` unless
 #'   given; the default outer optimizer is then `"nlminb"`).  The model is
-#'   solved once by liblsoda for the states and their random-effect sensitivities
+#'   solved once by the fit's solver (`rxControl(method = )`: `"liblsoda"`, `"dop853"`,
+#'   `"ros4"` or `"radauiia5"`) for the states and their random-effect sensitivities
 #'   with the steps recorded; one backward sweep over exactly those steps (the
 #'   reversal of the solver's own steps) gives the exact inner Hessian, the
 #'   log-determinant derivative and the gradient of the structural parameters

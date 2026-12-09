@@ -137,8 +137,11 @@ nmTest({
     .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L, etaPolish = "newton"))
     expect_equal(sum(grepl("adjointGrad: etaPolish is not covered", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
-    .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L, method = "dop853"))
-    expect_equal(sum(grepl("adjointGrad: the 'dop853' solver is not covered", .r$msg)), 1L)
+    .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L, method = "lsoda"))
+    expect_equal(
+      sum(grepl("adjointGrad: the 'lsoda' solver is not covered \\(liblsoda, dop853, ros4, radauiia5 only\\)", .r$msg)),
+      1L
+    )
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
   })
 
@@ -251,7 +254,7 @@ nmTest({
         adjointGrad = adj,
         sigdig = 3,
         maxOuterIterations = 30L,
-        rxControl = rxode2::rxControl(method = "dop853", atol = 1e-8, rtol = 1e-8)
+        rxControl = rxode2::rxControl(method = "lsoda", atol = 1e-8, rtol = 1e-8)
       )
       if (withFast) {
         .a$fast <- TRUE
@@ -266,7 +269,7 @@ nmTest({
       expect_true(.c1$fast)
       .r0 <- .fitMsg(.adjMod, .c(FALSE, .fast))
       .r1 <- .fitMsg(.adjMod, .c(TRUE, .fast))
-      expect_equal(sum(grepl("adjointGrad: the 'dop853' solver is not covered", .r1$msg)), 1L)
+      expect_equal(sum(grepl("adjointGrad: the 'lsoda' solver is not covered", .r1$msg)), 1L)
       # (the plain fit of a call without `fast` has no adjoint counters at all)
       expect_true(is.null(.r1$fit$env$nAdjSeeded) || .r1$fit$env$nAdjSeeded == 0L)
       # the same fit as the call without the flag: objective, estimates, evaluation counts
