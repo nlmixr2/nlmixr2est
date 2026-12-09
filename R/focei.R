@@ -6358,6 +6358,19 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## injection is compartment-count guarded, so the smaller pred model solved in
   ## the same loop skips it safely.  Reset on exit.
   .eventSens <- tryCatch(.ret$control$eventSens, error = function(e) "jump")
+  ## adjointGrad: the second-order inner model of the SAME family as the inner model the core registers (the
+  ## closed-form one of a t / cauchy / dnorm endpoint).  The core takes `innerLlik` but the plain `innerHess2`, which
+  ## lacks a parameter the closed-form inner model reads (`pi`); it sizes the solve pool as soon as the outer model
+  ## is the small adjoint model, and the inner model then reads `pi` past the subject's parameter slice: the
+  ## objective of a t / cauchy endpoint changed with the flag (181.77 -> -419.97 on the theophylline t(5) fit).
+  if (
+    exists("model", .ret) &&
+      isTRUE(.ret$control$adjointGrad) &&
+      !is.null(.ret$model$innerLlik) &&
+      !is.null(.ret$model$innerHess2Llik)
+  ) {
+    .ret$model$innerHess2 <- .ret$model$innerHess2Llik
+  }
   ## the model the C++ core registers as the inner slot: innerLlik when present
   ## (an ll() fit), else inner.  Installing another model's shape under the inner
   ## role lets the inner solves compact to a width its dydt overruns.

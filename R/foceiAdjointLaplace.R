@@ -277,7 +277,10 @@ NULL
   if (is.character(.adj)) {
     return(.foceiAnalyticNote(.adj))
   }
-  .txt <- .adj$text
+  # (a closed-form density reads `pi` as a parameter the second-order inner model does not have: the constant)
+  .piK <- function(.t) gsub("(?<![A-Za-z0-9_.])pi(?![A-Za-z0-9_.(])", "M_PI", .t, perl = TRUE)
+  .adj$jacComp$text <- .piK(.adj$jacComp$text)
+  .txt <- .piK(.adj$text)
   .cores <- .optExprCores(ui)
   .modTxt <- .txt
   if (isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE))) {
