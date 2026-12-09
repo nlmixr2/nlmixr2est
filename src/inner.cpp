@@ -23384,6 +23384,16 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
   return true;
 }
 
+// NLMIXR2EST_ADJ_STEPS=1: the right-hand-side calls of the adjoint solves just made (two per solver step), per subject
+static void adjStepsNote(const char *tag, int nsub) {
+  if (getenv("NLMIXR2EST_ADJ_STEPS") == NULL || nsub <= 0) return;
+  double tot = 0.0;
+  for (int i = 0; i < nsub; ++i) {
+    rx_solving_options_ind *ind = getSolvingOptionsInd(rx, i);
+    if (ind->dadt_counter != NULL) tot += ind->dadt_counter[0];
+  }
+  REprintf("[adjSteps] %s rhs/subject %.1f\n", tag, tot / nsub);
+}
 // ---- Laplace adjoint gradient (adjointGrad = TRUE on an ll() fit) ----------------------------------------------
 // The FOCEI adjoint route (adjSolve) on the manuscript's contracted model: the base states are (x, S = dx/deta,
 // sigma = sum_kl W_kl d2x/deta_k deta_l), n (q + 2) of them, with the weights W = Hn^-1 / 2 as per-subject
@@ -25093,6 +25103,7 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   } else {
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, nullptr, priv);
   }
+  adjStepsNote("adj", nsub);
   int n = 0;
   for (int i = 0; i < nsub; ++i) {
     if (ok[(size_t)i]) n++;
