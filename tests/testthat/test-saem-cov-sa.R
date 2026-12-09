@@ -712,7 +712,7 @@ nmTest({
       pkpd2,
       warfarin,
       est = "saem",
-      control = saemControl(nBurn = 150, nEm = 200, print = 0, seed = 1L, covMethod = "sa", nSaCov = 500)
+      control = saemControl(nBurn = 150, nEm = 200, print = 0, seed = 1L, covMethod = "sa", nSaCov = 500, nmc = 3)
     )
     .Ha <- f2$saem$HaSa
     expect_equal(nrow(.Ha), 4L + 3L + 2L)
