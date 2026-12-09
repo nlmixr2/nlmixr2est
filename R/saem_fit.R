@@ -429,7 +429,6 @@
     }
   }
   nb_measures <- table(id)
-  nmc <- .saemNmc(mcmc$nmc, as.vector(nb_measures), residMcmc = length(pseudoI1) > 0L)
   mlen <- max(nb_measures)
   io <- t(sapply(nb_measures, function(x) rep(1:0, c(x, mlen - x))))
   indio <- grep(1, t(io)) - 1
@@ -453,6 +452,10 @@
     ssAtDoseTime = rxControl$ssAtDoseTime
   )
   .nobs <- attr(class(dat), ".rxode2.lst")$nobs
+  nmc <- .saemNmc(mcmc$nmc, as.vector(nb_measures),
+    residMcmc = length(pseudoI1) > 0L,
+    sampling = .saemSampling(dat, as.vector(nb_measures))
+  )
   dat <- as.data.frame(dat) # convert back evid=3 oddness...
   # mtime() records (EVID 10-99, AMT NA): the kernel translates this data
   # again and regenerates them, and etTrans() refuses them as input

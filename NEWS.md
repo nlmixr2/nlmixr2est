@@ -79,12 +79,14 @@
 
 ## New features
 
-- `saemControl(nmc = "auto")` picks the number of chains from the data: 3
-  for 25 subjects or fewer, 1 for 50 subjects or more with a median of 6 or
-  more observations, and 2 otherwise.  `nmc = "monolix"` uses Monolix's
-  automatic rule, `ceiling(50 / N)` chains for `N` subjects.  The default
-  stays `nmc = 3` until a larger benchmark settles the rule.  `fit$saemNmc` reports the number of
-  chains the fit ran (#1607).
+- `saemControl(nmc = "auto")` is the new default and picks the number of
+  chains from the data: 3 for 25 subjects or fewer, sparse sampling
+  (`rxode2::rxSparseRich()`, sparsest endpoint) or residual parameters
+  sampled through temporary etas, 1 for 50 or more richly sampled subjects,
+  and 2 otherwise.  Large richly sampled fits run about 3 times faster.
+  `nmc = 3` restores the old behavior and `nmc = "monolix"` uses Monolix's
+  rule, `ceiling(50 / N)` chains.  `fit$saemNmc` reports the number of chains
+  the fit ran (#1607).
 - `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV or AGQ
   assembles the observed information in the C++ (f, R) kernel instead of the
   per-subject R code, and the third-order eta terms take one central difference
