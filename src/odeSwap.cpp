@@ -896,14 +896,8 @@ OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &
   for (size_t i = 0; i < n; ++i) {
     if (neq[i] <= 0 && nlhs[i] <= 0) continue;
     p.nLoaded++;
-    // On a tie in states an inner-family model (inner, pred, thetaSens, innerHess2: the ones the fit's own objective is
-    // solved through) sizes the pool, not an outer-gradient model: the pool's compartment basis and data slots belong to
-    // the pool model, and an adjoint outer model with as many states as innerHess2 (a t / cauchy endpoint) used to win
-    // the tie on its wider lhs and shift the objective.
-    const bool famI = i < (size_t)odeSlotOuter;
-    const bool famP = p.poolSlot >= 0 && p.poolSlot < odeSlotOuter;
-    const bool tieWin = neq[i] == p.poolNeq && (famI != famP ? famI : nlhs[i] > p.poolNlhs);
-    if (p.poolSlot < 0 || neq[i] > p.poolNeq || tieWin) {
+    if (p.poolSlot < 0 || neq[i] > p.poolNeq ||
+        (neq[i] == p.poolNeq && nlhs[i] > p.poolNlhs)) {
       p.poolSlot = (int)i; p.poolNeq = neq[i]; p.poolNlhs = nlhs[i];
     }
     if (p.maxNlhsSlot < 0 || nlhs[i] > p.maxNlhs) {
