@@ -7957,6 +7957,28 @@ static inline void foceiOfvTolLoosen(rx_solving_options *_op0) {
     }
   }
 }
+// the first objective evaluation: record it, and stop when it carries no information
+static inline void foceiOfvInitObj(double ret, rx_solving_options *_op0) {
+  op_focei.initObj=1;
+  op_focei.initObjective=std::fabs(ret);
+  op_focei.initOfv = ret;
+  if (std::isnan(ret)){
+    stop(_("NaN while evaluating initial objective function"));
+  } else if (std::isinf(ret)) {
+    stop(_("infinite while evaluating initial objective function"));
+  }
+  // every subject at the penalty: the objective carries no information
+  int _nsub0 = (int)getRxNsub(rx);
+  if (_nsub0 > 0 && foceiLik0NBad == _nsub0) {
+    if (getOpNeq(_op0) > 0) {
+      stop(_("the ODE solve failed for every subject at the initial estimates; "
+             "try another solving method (rxControl(method=)) or other initial estimates"));
+    }
+    stop(_("the likelihood failed for every subject at the initial estimates; "
+           "try other initial estimates"));
+  }
+  if (op_focei.scaleObjective == 1) op_focei.scaleObjective=2;
+}
 static inline double foceiOfv0Impl(double *theta){
   if (_covStage >= 0) _covEvals[_covStage]++;
   foceiOfvTolPrepare();
@@ -7970,25 +7992,7 @@ static inline double foceiOfv0Impl(double *theta){
     op_focei.objfRecalN++;
   }
   if (!op_focei.initObj){
-    op_focei.initObj=1;
-    op_focei.initObjective=std::fabs(ret);
-    op_focei.initOfv = ret;
-    if (std::isnan(ret)){
-      stop(_("NaN while evaluating initial objective function"));
-    } else if (std::isinf(ret)) {
-      stop(_("infinite while evaluating initial objective function"));
-    }
-    // every subject at the penalty: the objective carries no information
-    int _nsub0 = (int)getRxNsub(rx);
-    if (_nsub0 > 0 && foceiLik0NBad == _nsub0) {
-      if (getOpNeq(_op0) > 0) {
-        stop(_("the ODE solve failed for every subject at the initial estimates; "
-               "try another solving method (rxControl(method=)) or other initial estimates"));
-      }
-      stop(_("the likelihood failed for every subject at the initial estimates; "
-             "try other initial estimates"));
-    }
-    if (op_focei.scaleObjective == 1) op_focei.scaleObjective=2;
+    foceiOfvInitObj(ret, _op0);
   } else {
     if (std::isnan(ret) || std::isinf(ret)){
       ret=5e100;
@@ -22259,6 +22263,28 @@ static void adjCbReadPop(int nPrev, const double *grad, int neta, int nAdj, int 
   S.dSth.set_size(neta, nAdj);
   for (int l = 0; l < neta; ++l) for (int r = 0; r < nAdj; ++r) S.dSth(l, r) = grad[(size_t)(1 + l) * np + r];
 }
+// adjEta read: the exact Hessian H, the mode's sensitivity mu and the swept thetas from the sets' quadratures
+static void adjCbReadEta(int cSub, int nSet, int neta, int nAdj, int np, const double *grad, const AdjCtx &X,
+                         AdjSub &S, int &ok) {
+  const AdjMode &M = X.mode;
+  const VaeOuterE &E = (*X.Es)[(size_t)cSub];
+  arma::mat Q(nSet, np);   // the sets' quadratures
+  for (int k = 0; k < nSet; ++k)
+    for (int p = 0; p < np; ++p) Q(k, p) = grad[(size_t)k * np + p];
+  arma::mat H = *X.Oi + Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
+  if (!M.live) H = 0.5 * (H + H.t());
+  if (!H.is_finite()) return;
+  S.C = H;   // the exact Hessian (a FOCE Newton iteration reads it)
+  if (M.foce && !M.live) { S.Ra = E.a.each_col() % S.K.rfR; S.Ra.rows(S.floored).zeros(); }
+  if (nAdj > 0) S.dSth = Q.submat(0, 0, neta - 1, nAdj - 1); else S.dSth.reset();
+  const arma::vec ehat = X.ebes->row(cSub).t();
+  const arma::vec rhs = Q.row(neta).cols(nAdj, nAdj + neta - 1).t() + 2.0 * (*X.Oi) * ehat;
+  if (!foceiAdjMu(S.K, E.a, E.aR, H, rhs, S.floored, M.foce, M.foce && M.E0 != nullptr, M.live)) return;
+  // the swept thetas: A's quadratures less mu_l times the H sets'
+  S.out.assign((size_t)nAdj, 0.0);
+  for (int r = 0; r < nAdj; ++r) S.out[(size_t)r] = Q(neta, r) - arma::dot(S.K.mu, Q.col(r).head(neta));
+  ok = 1;
+}
 static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase, int np,
                   double *outSeed, const AdjCtx &X) {
   const FoceiGradPooledSetup &G = *X.G;
@@ -22273,24 +22299,7 @@ static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
     if (nPrev == 1 || nPrev == 1 + neta) { adjCbReadPop(nPrev, grad, neta, nAdj, np, S); ok = 1; }
     return 0;
   }
-  if (nPrev != nSet) return 0;
-  const VaeOuterE &E = (*X.Es)[(size_t)cSub];
-  arma::mat Q(nSet, np);   // the sets' quadratures
-  for (int k = 0; k < nSet; ++k)
-    for (int p = 0; p < np; ++p) Q(k, p) = grad[(size_t)k * np + p];
-  arma::mat H = *X.Oi + Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
-  if (!M.live) H = 0.5 * (H + H.t());
-  if (!H.is_finite()) return 0;
-  S.C = H;   // the exact Hessian (a FOCE Newton iteration reads it)
-  if (M.foce && !M.live) { S.Ra = E.a.each_col() % S.K.rfR; S.Ra.rows(S.floored).zeros(); }
-  if (nAdj > 0) S.dSth = Q.submat(0, 0, neta - 1, nAdj - 1); else S.dSth.reset();
-  const arma::vec ehat = X.ebes->row(cSub).t();
-  const arma::vec rhs = Q.row(neta).cols(nAdj, nAdj + neta - 1).t() + 2.0 * (*X.Oi) * ehat;
-  if (!foceiAdjMu(S.K, E.a, E.aR, H, rhs, S.floored, M.foce, M.foce && M.E0 != nullptr, M.live)) return 0;
-  // the swept thetas: A's quadratures less mu_l times the H sets'
-  S.out.assign((size_t)nAdj, 0.0);
-  for (int r = 0; r < nAdj; ++r) S.out[(size_t)r] = Q(neta, r) - arma::dot(S.K.mu, Q.col(r).head(neta));
-  ok = 1;
+  if (nPrev == nSet) adjCbReadEta(cSub, nSet, neta, nAdj, np, grad, X, S, ok);
   return 0;
 }
 static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double *, const double *, int nobs,
