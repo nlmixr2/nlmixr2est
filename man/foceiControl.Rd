@@ -1598,12 +1598,14 @@ fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 tighter tolerance, and only one that still fails takes the finite
 difference.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
 subjects declined.  For \code{est = "laplace"} or an \code{ll()} endpoint the exact
-Laplace gradient is formed the same way: the log-density is the model output, the adjoint
-model carries one contracted second-order state per state (weighted by the
-inverse of the inner Hessian the objective computed), and one solve and one
-sweep give the log-determinant derivative and the gradient of every
-structural parameter.  Censoring, modeled bioavailability, lag, rate or
-duration, steady state and \code{linCmt()} keep the forward gradient there.}
+Laplace gradient is formed the same way: the log-density is the model output,
+one solve of the second-order eta model of the inner Hessian and one sweep give
+the inner Hessian, the log-determinant derivative and the gradient of every
+structural parameter.  The per-subject reversal check and the tolerance ladder above
+are the same there; a subject that still fails makes the fit start again on the
+forward gradient (there is no per-subject finite difference).  Censoring, modeled
+bioavailability, lag, rate or duration, steady state, a \code{t} or \code{cauchy}
+endpoint and \code{linCmt()} keep the forward gradient there.}
 }
 \value{
 The control object that changes the options for the FOCEi
