@@ -4412,6 +4412,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # options(nlmixr2est.laplaceAdjointH = TRUE): the objective's inner Hessian from one adjoint sweep over the first-order
   # system; its model takes the place of the second-order inner model (slot rxHess2), which is then not built
   .lapH <- NULL
+  .lapHWhy <- NULL
   if (.foceiLapHOn() && .foceiLapAdjScope(ui)) {
     nlmixr2global$foceiPoolParams <- rxode2::rxModelVars(if (is.null(innerHess2)) inner else innerHess2)$params
     .pad <- !is.null(.outerAm) && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))
@@ -4420,7 +4421,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     .lapH <- tryCatch(.foceiLapHBuild(ui, .padTo, .padLhs), error = function(e) .foceiAnalyticNote(conditionMessage(e)))
     nlmixr2global$foceiPoolParams <- NULL
     if (is.null(.lapH)) {
-      .foceiLapHSay(.foceiAnalyticWhy$detail)
+      .lapHWhy <- .foceiAnalyticWhy$detail
+      if (is.null(.lapHWhy)) .lapHWhy <- "the sweep model did not build"
     }
   }
   .ret <- list(
@@ -4429,6 +4431,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     innerHess2 = if (!is.null(.lapH) && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) NULL else innerHess2,
     lapHMod = .lapH$augMod,
     lapH = .lapH$meta,
+    lapHWhy = .lapHWhy,
     innerOeta = innerOeta,
     predOnly = .predOnly,
     extra.pars = s$..extraPars,
@@ -6381,6 +6384,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## the same loop skips it safely.  Reset on exit.
   .eventSens <- tryCatch(.ret$control$eventSens, error = function(e) "jump")
   ## laplaceAdjointH: the sweep model's companion tables for the core (NULL clears what an earlier fit left)
+  if (.foceiLapHOn() && exists("model", .ret) && !is.null(.ret$model$lapHWhy)) {
+    .foceiLapHSay(.ret$model$lapHWhy)
+  }
   foceiLapHLoad_(
     if (exists("model", .ret) && !is.null(.ret$model$lapH) && !is.null(.ret$model$lapHMod)) {
       tryCatch(.foceiLapHSetup(.ret$model$lapH, .ret$model$lapHMod), error = function(e) NULL)
