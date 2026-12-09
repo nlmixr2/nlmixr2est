@@ -22257,6 +22257,10 @@ static bool lapObjHEligible() {
     lapObjHSay("not covered here (nAGQ > 1, FO, a mixture, no inner optimisation or another eta count)");
     return false;
   }
+  if (hasRxCens(getRxSolve_()) || hasRxLimit(getRxSolve_())) {
+    lapObjHSay("censored observations (their log-density is not the model output the sweep seeds)");
+    return false;
+  }
   if (!odeSwapLoaded(odeSlotLapH) || odeSwapNeq(odeSlotLapH) != _lapHS.neq || rxLapH.calc_lhs == NULL) {
     lapObjHSay("the sweep model is not the one registered in its slot");
     return false;
