@@ -20244,6 +20244,12 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
                               const arma::mat &ebes, const OuterCols &C, rx_solving_options *op,
                               int neta, int id, VaeOuterE &E, const std::vector<char> *pre,
                               const std::vector<int> &failIds);
+// The subject at loop index i of outerSolveFill, or -1 when a re-solve leaves it out.
+static inline int outerSolveFillId(int i, int subject, int nsub, const std::vector<char> *only) {
+  if (subject >= 0) return subject;
+  const int id = nmOrdId(rx, i, nsub) - 1;
+  return (only != nullptr && !(*only)[(size_t)id]) ? -1 : id;
+}
 // Unpack the augmented model's lhs column map and solve every subject in the shared
 // pool, filling Es.  Split out of vaeOuterSolve_ so the gradient assembly can consume
 // these structures in C++ without a round trip through R (Phase 8E) -- the ndir^2
@@ -20285,8 +20291,8 @@ static void outerSolveFill(int slot, rxSolveF *fns,
 #pragma omp parallel for num_threads(cores) schedule(dynamic) if(doParallel)
 #endif
   for (int i = 0; i < (subject < 0 ? nsub : 1); ++i) {
-    int id = subject >= 0 ? subject : (nmOrdId(rx, i, nsub) - 1);
-    if (only != nullptr && subject < 0 && !(*only)[(size_t)id]) continue;   // the subjects of a re-solve only
+    const int id = outerSolveFillId(i, subject, nsub, only);
+    if (id < 0) continue;
     OuterSolveThreadId _tid(doParallel);
     outerSolveFillOne(slot, fns, thVals, ebes, C, op, neta, id, Es[subject >= 0 ? 0 : (size_t)id], pre, _failIds);
   }
@@ -22354,6 +22360,34 @@ static arma::vec adjSigmaDs(const AdjSub &S, const VaeOuterE &E, int neta, int c
         S.K.rR[o] * E.RsigDir(o, l, c);
   return dS;
 }
+// Column p of d eta-hat / d p: -H^-1 dS, left NaN when dS or the solve is not finite.
+static void adjEtaPCol(const arma::mat &H, const arma::vec &dS, int p, arma::mat &etaP) {
+  arma::vec x;
+  if (dS.is_finite() && arma::solve(x, H, dS) && x.is_finite()) etaP.col(p) = -x;
+}
+// The theta columns of adjSubjectEtaP; a covariate-scaled theta (type 2) can reuse an earlier column.
+static void adjSubjectEtaPTheta(const FoceiGradPooledSetup &G, const AdjSub &S, const arma::mat &Oi,
+                                arma::mat &etaP) {
+  const int neta = G.neta, nth = G.nth;
+  const arma::mat &H = S.C;
+  int rank = 0;
+  for (int p = 0; p < nth; ++p) {
+    if (G.adjType[(size_t)p] == 0) {
+      const int k = G.adjSrc[(size_t)p] - 1;
+      adjEtaPCol(H, H.col(k) - Oi.col(k), p, etaP);
+    }
+    else if (G.adjType[(size_t)p] == 1) {
+      if ((int)S.dSth.n_cols > rank && (int)S.dSth.n_rows == neta) adjEtaPCol(H, S.dSth.col(rank), p, etaP);
+      rank++;
+    }
+  }
+  for (int p = 0; p < nth; ++p)
+    if (G.adjType[(size_t)p] == 2) {
+      const int s = G.adjSrc[(size_t)p];
+      if (s > 0) adjEtaPCol(H, S.csVal[(size_t)p] * (H.col(s - 1) - Oi.col(s - 1)), p, etaP);
+      else etaP.col(p) = S.csVal[(size_t)p] * etaP.col(-s - 1);
+    }
+}
 // d eta-hat / d p = -H^-1 dS/dp at the mode (S the inner score, H its Jacobian S.C), column by column in the
 // kernel's parameter order: the Eq-48 warm start of the next inner solve reads it.  A column the route cannot give
 // (FOCE) is NaN: the store then marks it unavailable, it is never zero-and-valid.
@@ -22365,26 +22399,9 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
   etaP.fill(arma::datum::nan);
   if (foce || (int)S.C.n_rows != neta || (int)S.C.n_cols != neta || !S.C.is_finite()) return;
   const arma::mat &H = S.C;
-  auto col = [&](int p, const arma::vec &dS) {
-    arma::vec x;
-    if (dS.is_finite() && arma::solve(x, H, dS) && x.is_finite()) etaP.col(p) = -x;
-  };
-  int rank = 0;
-  for (int p = 0; p < nth; ++p) {
-    if (G.adjType[(size_t)p] == 0) { const int k = G.adjSrc[(size_t)p] - 1; col(p, H.col(k) - Oi.col(k)); }
-    else if (G.adjType[(size_t)p] == 1) {
-      if ((int)S.dSth.n_cols > rank && (int)S.dSth.n_rows == neta) col(p, S.dSth.col(rank));
-      rank++;
-    }
-  }
-  for (int p = 0; p < nth; ++p)
-    if (G.adjType[(size_t)p] == 2) {
-      const int s = G.adjSrc[(size_t)p];
-      if (s > 0) col(p, S.csVal[(size_t)p] * (H.col(s - 1) - Oi.col(s - 1)));
-      else etaP.col(p) = S.csVal[(size_t)p] * etaP.col(-s - 1);
-    }
-  for (int k = 0; k < nsg; ++k) col(nth + k, adjSigmaDs(S, E, neta, sigCol[k] - 1));
-  for (int k = 0; k < nom; ++k) col(nth + nsg + k, dOiEst.slice(k) * ehat);
+  adjSubjectEtaPTheta(G, S, Oi, etaP);
+  for (int k = 0; k < nsg; ++k) adjEtaPCol(H, adjSigmaDs(S, E, neta, sigCol[k] - 1), nth + k, etaP);
+  for (int k = 0; k < nom; ++k) adjEtaPCol(H, dOiEst.slice(k) * ehat, nth + nsg + k, etaP);
 }
 
 static bool gradPooledCore(const FoceiGradPooledSetup &G,
@@ -22854,6 +22871,23 @@ static bool adjFdShare(int nsub) {
   op_focei.adjRefusedSite = 33;
   return declineHere(33);
 }
+// The refused subjects the forward gradient served (no longer in outerFdIds) take its d eta-hat / d theta and
+// per-subject column; the adjoint pass's columns (gInd0) are kept for every other subject.
+static void gradDirectAdjFwdMerge(const std::vector<int> &refused, int nsub, const arma::cube &etaP2,
+                                  const arma::mat &gInd0, arma::cube &etaP) {
+  std::vector<char> fd((size_t)nsub, 0);
+  for (int id : op_focei.outerFdIds) if (id >= 0 && id < nsub) fd[(size_t)id] = 1;
+  arma::mat gInd = gInd0;
+  const bool sameShape = gInd.n_cols == _gradIndKer.n_cols && gInd.n_rows == _gradIndKer.n_rows;
+  for (int id : refused) {
+    if (id < 0 || id >= nsub || fd[(size_t)id]) continue;
+    etaP.slice((arma::uword)id) = etaP2.slice((arma::uword)id);
+    if (sameShape) gInd.col((arma::uword)id) = _gradIndKer.col((arma::uword)id);
+    op_focei.nAdjFwdInd++;
+  }
+  _gradIndKer = gInd;
+}
+
 // adjointGrad: the subjects rxode2 refused (flagged by the adjoint pass) take the forward analytic gradient: the same
 // kernel on the forward model, over those subjects only; the sum, the per-subject columns and d eta-hat / d theta of the
 // adjoint pass gain theirs.  What the forward gradient does not serve stays flagged for the per-subject finite difference.
@@ -22882,17 +22916,7 @@ static bool gradDirectAdjFwd(const std::vector<double> &thv, const arma::mat &eb
     return adjFdShare(nsub);
   }
   gv += gv2;
-  std::vector<char> fd((size_t)nsub, 0);
-  for (int id : op_focei.outerFdIds) if (id >= 0 && id < nsub) fd[(size_t)id] = 1;
-  arma::mat gInd = gInd0;
-  for (int id : refused) {
-    if (id < 0 || id >= nsub || fd[(size_t)id]) continue;
-    etaP.slice((arma::uword)id) = etaP2.slice((arma::uword)id);
-    if (gInd.n_cols == _gradIndKer.n_cols && gInd.n_rows == _gradIndKer.n_rows)
-      gInd.col((arma::uword)id) = _gradIndKer.col((arma::uword)id);
-    op_focei.nAdjFwdInd++;
-  }
-  _gradIndKer = gInd;
+  gradDirectAdjFwdMerge(refused, nsub, etaP2, gInd0, etaP);
   op_focei.lastDeclineSite = site0;
   return adjFdShare(nsub);
 }
@@ -30991,6 +31015,30 @@ static bool foceiHessianLayoutValid(const FoceiGradPooledSetup &g) {
     outerColsWithin(g,odeSwapNlhs(odeSlotOuter));
 }
 
+// The base solve at eta-hat: by the backward sweep (zero third-derivative blocks, its corrections in corr) or plainly.
+template <class Solve>
+static bool foceiHessianBase(FoceiHessianCall &d, const FoceiGradPooledSetup &g, const std::vector<double> &theta,
+                             int cores, bool sweep, Solve &solve, std::vector<VaeOuterE> &base,
+                             std::vector<arma::mat> &corr, std::vector<arma::cube> &third,
+                             std::vector<arma::cube> &thirdR) {
+  // the minimal second-order model has no theta-theta rows: only the sweep route can use it
+  if (!sweep && g.hsMinimal) {
+    foceiHessianWhy = g.hsFn == nullptr ?
+      "the sweep model's companion is not loaded and the minimal second-order model has no theta-theta rows" :
+      "the sweep does not match the solved model's layout and the minimal second-order model has no theta-theta rows";
+    return false;
+  }
+  if (!sweep) return solve(d.eta,base);
+  d.probes->reset();
+  if (!foceiHessianSweepSolve(g,theta,d.eta,cores,base,corr)) return false;
+  const int nd2 = (g.nd+g.nsg)*(g.nd+g.nsg);
+  for (size_t id = 0; id < base.size(); ++id) {
+    third[id].zeros(base[id].nobs,g.neta,nd2);
+    thirdR[id].zeros(base[id].nobs,g.neta,nd2);
+  }
+  return true;
+}
+
 static void foceiHessianAssemble(void *ptr) {
   auto &d = *static_cast<FoceiHessianCall*>(ptr);
   d.status = -4;
@@ -31010,23 +31058,9 @@ static void foceiHessianAssemble(void *ptr) {
     };
     std::vector<VaeOuterE> base(ns);
     const bool sweep = foceiHessianSweepOn(g);
-    // the minimal second-order model has no theta-theta rows: only the sweep route can use it
-    if (!sweep && g.hsMinimal) {
-      foceiHessianWhy = g.hsFn == nullptr ?
-        "the sweep model's companion is not loaded and the minimal second-order model has no theta-theta rows" :
-        "the sweep does not match the solved model's layout and the minimal second-order model has no theta-theta rows";
-      return;
-    }
     std::vector<arma::mat> corr;
     std::vector<arma::cube> third(ns), thirdR(ns);
-    if (sweep) {
-      d.probes->reset();
-      if (!foceiHessianSweepSolve(g,theta,d.eta,model.cores,base,corr)) return;
-      for (int id = 0; id < ns; ++id) {
-        third[id].zeros(base[id].nobs,g.neta,(g.nd+g.nsg)*(g.nd+g.nsg));
-        thirdR[id].zeros(base[id].nobs,g.neta,(g.nd+g.nsg)*(g.nd+g.nsg));
-      }
-    } else if (!solve(d.eta,base)) return;
+    if (!foceiHessianBase(d,g,theta,model.cores,sweep,solve,base,corr,third,thirdR)) return;
     std::vector<VaeOuterE> population(frozen ? ns : 0);
     if (frozen && !model.population(population)) return;
     if (!sweep && !foceiHessianThird(d.step,d.eta,g,base,foce,solve,third,thirdR)) return;
