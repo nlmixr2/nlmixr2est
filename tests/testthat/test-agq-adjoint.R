@@ -140,7 +140,11 @@ nmTest({
   test_that("an AGQ option the route does not differentiate is declined with one message (Gaussian form)", {
     .skipAdj()
     for (.o in list(
-      list(agqCenter = "start"), list(agqCenter = "prior"), list(agqLow = -50), list(agqHi = 50), list(cholSEOpt = TRUE)
+      list(agqCenter = "start"),
+      list(agqCenter = "prior"),
+      list(agqLow = -50),
+      list(agqHi = 50),
+      list(cholSEOpt = TRUE)
     )) {
       .r <- .fitMsg(.agqMod, do.call(.ctl, c(list(TRUE, iter = 1L), .o)))
       .m <- .r$msg[grepl("adjointGrad:", .r$msg)]
@@ -184,10 +188,13 @@ nmTest({
   test_that("per-subject check and refusal in the AGQ route: re-solved tighter, or the fit starts again once", {
     .skipAdj()
     skip_if_not(all(.rxode2Optional()[c("adjCheckSet", "adjCheckStat")]), "this rxode2 has no reversal check slots")
-    on.exit({
-      Sys.unsetenv("NLMIXR2EST_ADJ_CHECK_FORCE")
-      Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
-    }, add = TRUE)
+    on.exit(
+      {
+        Sys.unsetenv("NLMIXR2EST_ADJ_CHECK_FORCE")
+        Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
+      },
+      add = TRUE
+    )
     .f0 <- .fit(FALSE, iter = 4L, etaPolish = "none")
     # needs the check / fails its first attempt: verified or re-solved tighter, the fit stays on the adjoint
     Sys.setenv(NLMIXR2EST_ADJ_CHECK_FORCE = "1:1,4:0")
