@@ -343,7 +343,7 @@ error, mu-referenced/covariate/other structural parameters (and
 non-mu-referenced etas), and SD-scale inter-occasion variability, and emits a
 message and falls back to the finite-difference Hessian for anything out of
 scope (FO, \code{nAGQ > 1}, censoring, DV-transformed error, bounded-parameter
-transforms, a structural theta shared by two etas, non-SD \code{iovXform}, or a
+transforms, non-SD \code{iovXform}, or a
 pure-proportional variance that vanishes at a near-zero prediction).  The
 finite-difference methods use R (the Hessian) and S (the sum of individual
 gradient cross-products at the empirical Bayes estimates): \code{"r,s"} sandwich
@@ -404,10 +404,6 @@ skip measuring the off-diagonals when it agrees to 1\% in each (the record
 says "accepted"); otherwise they are measured as usual ("fell back").
 \code{FALSE} (default) always measures them.}
 
-\item{corWarn}{warn when two estimates' correlation is at least this in
-absolute value after the covariance step; \code{NA} or \code{Inf} turns
-the warning off.}
-
 \item{covGrad}{opt-in (default \code{FALSE}: the covariance of every fit,
 \code{fast = TRUE} included, is unchanged).  When \code{TRUE} on a
 \code{fast = TRUE} fit, the full
@@ -429,6 +425,10 @@ cover (\code{fast = FALSE}, \code{covFull = FALSE}, a mixture, a prior or
 a penalty, a subject on the finite-difference gradient, or an asymmetric
 differenced Hessian) says so in one message and takes the usual
 finite-difference covariance.}
+
+\item{corWarn}{warn when two estimates' correlation is at least this in
+absolute value after the covariance step; \code{NA} or \code{Inf} turns
+the warning off.}
 
 \item{covFull}{shape of \code{fit$cov}.  \code{TRUE} (default) installs the
 full theta + residual sigma + Omega covariance (assembled analytically for
