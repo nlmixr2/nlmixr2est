@@ -84,10 +84,14 @@
   (`rxode2::rxSparseRich()`, sparsest endpoint), `mix()` models or residual
   parameters sampled through temporary etas, 1 for 50 or more richly sampled
   subjects, and 2 otherwise.  Large richly sampled fits run about 3 times
-  faster.
-  `nmc = 3` restores the old behavior and `nmc = "monolix"` uses Monolix's
-  rule, `ceiling(50 / N)` chains.  `fit$saemNmc` reports the number of chains
-  the fit ran (#1607).
+  faster.  `nmc = 3` restores the old behavior and `nmc = "monolix"` uses
+  Monolix's rule, `ceiling(50 / N)` chains.  `fit$saemNmc` reports the number
+  of chains the fit ran (#1607).
+- The analytic outer gradient and `covMethod = "analytic"` covariance now handle
+  a structural parameter that is the mu-reference of more than one random effect
+  (one typical value entering two parameters, each with its own eta), which
+  previously fell back to finite differences.  The parameter takes its own
+  sensitivity direction instead of reusing one eta's.
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route) takes a
   mu-referenced covariate coefficient on an eta with a subject-constant
   covariate (`cl <- exp(tcl + wtcl * log(WT / 70) + eta.cl)`) in closed form:
