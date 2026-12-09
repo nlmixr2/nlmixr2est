@@ -4456,7 +4456,9 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # it; the direction metadata travels separately in `outerMeta`.
   # (the parameter order of the model that sizes the solve pool: a model with private trailing parameters, the
   # Laplace adjoint model, declares its shared ones in this order)
-  nlmixr2global$foceiPoolParams <- rxode2::rxModelVars(if (is.null(innerHess2)) inner else innerHess2)$params
+  # (a model without etas has no inner model: its table build has nothing to hand over)
+  .poolMod <- if (is.null(innerHess2)) inner else innerHess2
+  nlmixr2global$foceiPoolParams <- if (!is.null(.poolMod)) rxode2::rxModelVars(.poolMod)$params
   .outerAm <- tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
   nlmixr2global$foceiPoolParams <- NULL
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
