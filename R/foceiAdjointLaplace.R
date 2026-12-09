@@ -288,6 +288,12 @@ NULL
   # the weights are the model's LAST parameters: the parameters before them keep the layout of the solve pool
   # (they are set per subject in a private copy of the subject's parameter vector, see OdeSwapParScope)
   .p0 <- setdiff(rxode2::rxModelVars(.modTxt)$params, .wNames)
+  # ... in the pool model's own order (the inner Hessian model's: DV, CMT and covariates are read by position, and
+  # the order of first use in this text is not that model's)
+  .pool <- tryCatch(.foceiUnbracket(rxode2::rxModelVars(ui$foceiModel$innerHess2)$params), error = function(e) NULL)
+  if (length(.pool) && all(.p0 %in% .pool)) {
+    .p0 <- .pool
+  }
   .modTxt <- paste0("param(", paste(c(.p0, .wNames), collapse = ", "), ")\n", .modTxt)
   .augMod <- local({
     .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
