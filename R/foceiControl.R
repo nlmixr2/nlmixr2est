@@ -1514,8 +1514,10 @@
 #'   model carries one contracted second-order state per state (weighted by the
 #'   inverse of the inner Hessian the objective computed), and one solve and one
 #'   sweep give the log-determinant derivative and the gradient of every
-#'   structural parameter.  Censoring, modeled bioavailability, lag, rate or duration,
-#'   steady state and `linCmt()` keep the forward gradient there.
+#'   structural parameter.  The per-subject reversal check and the tolerance
+#'   ladder above are the same there.  Censoring, modeled bioavailability, lag,
+#'   rate or duration, steady state, a `t` or `cauchy` endpoint and `linCmt()`
+#'   keep the forward gradient there.
 #'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`

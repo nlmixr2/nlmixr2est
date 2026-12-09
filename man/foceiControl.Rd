@@ -1713,8 +1713,10 @@ Laplace gradient is formed the same way: the log-density is the model output, th
 model carries one contracted second-order state per state (weighted by the
 inverse of the inner Hessian the objective computed), and one solve and one
 sweep give the log-determinant derivative and the gradient of every
-structural parameter.  Censoring, modeled bioavailability, lag, rate or
-duration, steady state and \code{linCmt()} keep the forward gradient there.}
+structural parameter.  The per-subject reversal check and the tolerance
+ladder above are the same there.  Censoring, modeled bioavailability, lag,
+rate or duration, steady state, a \code{t} or \code{cauchy} endpoint and \code{linCmt()}
+keep the forward gradient there.}
 }
 \value{
 The control object that changes the options for the FOCEi
