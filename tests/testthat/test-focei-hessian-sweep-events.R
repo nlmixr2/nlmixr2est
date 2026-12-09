@@ -206,8 +206,8 @@ nmTest({
     .d$II <- ifelse(.d$EVID == 1, 24, 0)
     expect_lt(.both(.d, meth = "foce", ctl = foceControl), 1e-7)
     expect_lt(.both(.d, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-7)
-    # a modeled lag time or duration under AGQ (the event times move with the eta at the quadrature nodes): the node
-    # sweeps carry the companion's dose-modifier terms
+    # a modeled lag time or duration under AGQ, and a modeled bioavailability with infusions under AGQ (the event
+    # times move with the eta at the quadrature nodes): the node sweeps carry the companion's dose-modifier terms
     oneM <- function() {
       ini({
         tka <- 0.45
@@ -275,9 +275,8 @@ nmTest({
     .r$RATE <- .r$AMT / 3
     .i <- rbind(.i, .r)
     .i <- .i[order(.i$ID, .i$TIME, -.i$EVID), ]
-    .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .i, 1e-8, oneF, meth = "agq", ctl = agqControl, nAGQ = 3L)
-    expect_true(.s$refused)
-    expect_true(is.matrix(.s$h) && all(is.finite(.s$h)))
+    expect_lt(.both(.i, mod = oneF, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-9)
+    expect_lt(.both(.i, mod = oneF, meth = "agq", ctl = agqControl, nAGQ = 2L), 1e-9)
   })
 
   test_that("records the sweep does not cover keep main's Hessian with the message", {
