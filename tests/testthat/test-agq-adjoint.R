@@ -109,6 +109,78 @@ nmTest({
     }
   })
 
+  # the plain node model carries no tangent states, so rxode2's reversal check cannot run on it: a subject-node that needs it
+  # (steps past the stability limit: a stiff effect compartment, two doses) is solved again on the checked adjoint model
+  .stiffMod <- function() {
+    ini({
+      tka <- log(1.5)
+      tcl <- log(2.7)
+      tv <- log(31.5)
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+      prop.sd <- 0.1
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      ke0 <- 2000
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      d/dt(ce) <- ke0 * (center / v - ce)
+      ce ~ add(add.sd) + prop(prop.sd)
+    })
+  }
+  .ts <- c(0.25, 0.5, 1, 2, 4, 6, 8, 12.5, 14, 16, 20, 24)
+  .dStiff <- do.call(
+    rbind,
+    lapply(1:6, function(i) {
+      rbind(
+        data.frame(ID = i, TIME = c(0, 12), AMT = 320 * (1 + 0.02 * i), EVID = 1L, CMT = "depot", DV = 0),
+        data.frame(ID = i, TIME = .ts, AMT = 0, EVID = 0L, CMT = "depot", DV = 4 * exp(-0.1 * .ts) * (1 + 0.05 * i))
+      )
+    })
+  )
+  .dStiff <- .dStiff[order(.dStiff$ID, .dStiff$TIME, -.dStiff$EVID), ]
+  .stiffFit <- function(adj, cores = 1L, ...) {
+    suppressMessages(suppressWarnings(nlmixr2(
+      .stiffMod,
+      .dStiff,
+      "agq",
+      agqControl(
+        nAGQ = 3L,
+        adjointGrad = adj,
+        etaPolish = "none",
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        fast = TRUE,
+        sigdig = 3,
+        maxOuterIterations = 1L,
+        maxInnerIterations = 300L,
+        rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-5, rtol = 1e-5, cores = cores),
+        ...
+      )
+    )))
+  }
+
+  test_that("a node that needs rxode2's reversal check is solved again on the checked model: the gradient is the forward gradient", {
+    .skipAdj()
+    skip_if_not(all(.rxode2Optional()[c("adjCheckSet", "adjCheckStat")]), "this rxode2 has no reversal check slots")
+    .f1 <- .stiffFit(TRUE)
+    .f0 <- .stiffFit(FALSE)
+    expect_gt(.f1$env$nAdjSeeded, 0L)
+    expect_gt(.f1$env$nAgqZNode, 0L)
+    expect_equal(.foceiGradDirect(.f1), .foceiGradDirect(.f0), tolerance = 1e-3)
+    expect_identical(.foceiGradDirect(.stiffFit(TRUE, cores = 4L)), .foceiGradDirect(.f1))
+    # the mutation: without the status read the plain nodes are used unverified and the counter stays at zero
+    Sys.setenv(NLMIXR2EST_AGQ_SKIPSTAT = "1")
+    on.exit(Sys.unsetenv("NLMIXR2EST_AGQ_SKIPSTAT"), add = TRUE)
+    .fm <- .stiffFit(TRUE)
+    expect_equal(.fm$env$nAgqZNode, 0L)
+  })
+
   test_that("the AGQ adjoint gradient is the same on 1 and 4 threads", {
     .skipAdj()
     expect_identical(.foceiGradDirect(.fit(TRUE, cores = 1L)), .foceiGradDirect(.fit(TRUE, cores = 4L)))

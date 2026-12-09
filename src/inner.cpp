@@ -742,6 +742,7 @@ struct focei_options {
   // rxode2's reversal check over the fit (subjects of every adjoint solve): those that needed it, those it verified, those that
   // failed it and were re-solved at a tighter tolerance (and then verified), and those left to the per-subject finite difference
   int nAdjChkNeed = 0, nAdjChkVerified = 0, nAdjChkRetight = 0, nAdjChkFailed = 0;
+  int nAgqZNode = 0;   // AGQ adjoint: subject-node solves that needed rxode2's reversal check and were re-solved on the checked model
   int warnedAdjCheck = 0;      // the per-fit message was given
   // Subjects whose augmented solve produced a non-finite read and was RESCUED by the
   // per-individual tolerance relaxation instead of being written off to the finite
@@ -12818,7 +12819,7 @@ Environment foceiOuter(Environment e){
   op_focei.adjRefusedSite=0;
   op_focei.adjRefusedSubjects=0;
   op_focei.lapKink=0;
-  op_focei.nAdjChkNeed=0; op_focei.nAdjChkVerified=0; op_focei.nAdjChkRetight=0; op_focei.nAdjChkFailed=0;
+  op_focei.nAdjChkNeed=0; op_focei.nAdjChkVerified=0; op_focei.nAdjChkRetight=0; op_focei.nAdjChkFailed=0; op_focei.nAgqZNode=0;
   op_focei.nOuterSolveRelaxed=0;
   op_focei.outerFdIds.clear();
   op_focei.outerFdStep.clear();
@@ -16011,6 +16012,12 @@ void foceiFinalizeTables(Environment e){
             " subject gradients: " + std::to_string(op_focei.nAdjChkVerified) + " verified, " +
             std::to_string(op_focei.nAdjChkRetight) + " re-solved at a tighter tolerance (and then verified), " +
             std::to_string(op_focei.nAdjChkFailed) + " by the per-subject finite difference"));
+        }
+        e["nAgqZNode"] = IntegerVector::create(op_focei.nAgqZNode);
+        if (op_focei.nAgqZNode > 0) {
+          Rcpp::message(Rcpp::CharacterVector::create(
+            "adjointGrad: " + std::to_string(op_focei.nAgqZNode) + " quadrature-node solves needed rxode2's reversal check, which the "
+            "states-only node model cannot carry: they were solved again on the checked adjoint model"));
         }
         e["nOuterSolveRelaxed"] = IntegerVector::create(op_focei.nOuterSolveRelaxed);
         e["nGradDecline"] = IntegerVector::create(
@@ -20822,7 +20829,7 @@ struct AdjKeep {
 static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                     const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
                     std::vector<VaeOuterE> &Es, std::vector<AdjSub> &S, const AdjMode &mode,
-                    int slot = odeSlotOuter, rxSolveF *fns = &rxVaeOuter);
+                    int slot = odeSlotOuter, rxSolveF *fns = &rxVaeOuter, std::vector<int> *chkStat = nullptr);
 static bool foceEbeNewton(const FoceiGradPooledSetup &G,
                           const std::vector<double> &thVals, const arma::mat &ebes,
                           const arma::mat &Oi, const std::vector<VaeOuterE> *E0all,
@@ -22946,7 +22953,7 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
 // 0, or the decline site (a subject rxode2 refused is counted in adjRefusedSubjects).
 static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                     const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
-                    std::vector<VaeOuterE> &Es, std::vector<AdjSub> &S, const AdjMode &mode, int slot, rxSolveF *fns) {
+                    std::vector<VaeOuterE> &Es, std::vector<AdjSub> &S, const AdjMode &mode, int slot, rxSolveF *fns, std::vector<int> *chkStat) {
   S.assign((size_t)nsub, AdjSub());
   std::vector<char> pre((size_t)nsub, 0);
   std::vector<int> ok((size_t)nsub, 0);
@@ -22968,6 +22975,12 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   // rxode2's check of the reversal: with the tangent map a subject that needs it is verified (else it comes back refused)
   const bool chkOn = adjChkArm(G);
   outerSolveFill(slot, fns, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
+  // the plain node model carries no tangent states: rxode2 says per subject whether the solve needed the check (3) or failed it
+  if (chkStat != nullptr) {
+    chkStat->assign((size_t)nsub, 0);
+    // (NLMIXR2EST_AGQ_SKIPSTAT: TEST HOOK, the mutation of this read)
+    if (nmAdjCheckStat != NULL && !chkOn && getenv("NLMIXR2EST_AGQ_SKIPSTAT") == NULL) nmAdjCheckStat(nsub, chkStat->data());
+  }
   if (chkOn) adjChkRun(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok);
   int n = 0;
   for (int i = 0; i < nsub; ++i) {
@@ -23157,6 +23170,7 @@ static int adjAgqRun(const FoceiGradPooledSetup &G, const std::vector<double> &t
     nodeFns = &rxOuterNode;
     nodeBatch.reset(new OdeSwapEsBatch(odeSlotOuterNode));   // its own event-sensitivity shape, restored after the nodes
   }
+  const bool plainNodes = nodeSlot == odeSlotOuterNode;
   for (int k = 0; k < nn; ++k) {
     arma::mat etaK((unsigned int)nsub, (unsigned int)neta);
     for (int i = 0; i < nsub; ++i)
@@ -23164,7 +23178,28 @@ static int adjAgqRun(const FoceiGradPooledSetup &G, const std::vector<double> &t
                               : arma::rowvec(ebes.row(i) + (M_SQRT2 * (Ginv[(size_t)i] * qx.row(k).t())).t());
     std::vector<VaeOuterE> Ek((size_t)nsub);
     std::vector<AdjSub> Sk;
-    site = adjSolve(*Gn, thVals, etaK, Oi, cores, op, nsub, neta, Ek, Sk, AdjMode{adjAgqNode}, nodeSlot, nodeFns);
+    std::vector<int> nodeChk;
+    site = adjSolve(*Gn, thVals, etaK, Oi, cores, op, nsub, neta, Ek, Sk, AdjMode{adjAgqNode}, nodeSlot, nodeFns, plainNodes ? &nodeChk : nullptr);
+    if (site == 0 && plainNodes) {
+      // a subject whose reversal needs rxode2's check (or failed / skipped it) has no verified sweep on the states-only model: its
+      // node is solved again on the outer adjoint model with the check armed (and its tolerance ladder); the rest keep theirs
+      bool any = false;
+      for (int i = 0; i < nsub; ++i) if (nodeChk[(size_t)i] >= 2) any = true;
+      if (any) {
+        nodeBatch.reset();   // the outer model's own event-sensitivity shape for the re-solve
+        std::vector<VaeOuterE> Ez((size_t)nsub);
+        std::vector<AdjSub> Sz;
+        int siteZ = adjSolve(G, thVals, etaK, Oi, cores, op, nsub, neta, Ez, Sz, AdjMode{adjAgqNode});
+        if (siteZ == 0) siteZ = adjAgqRefused(Ez);
+        if (siteZ != 0) return siteZ;
+        for (int i = 0; i < nsub; ++i) if (nodeChk[(size_t)i] >= 2) {
+          Ek[(size_t)i] = Ez[(size_t)i];
+          Sk[(size_t)i] = Sz[(size_t)i];
+          op_focei.nAgqZNode++;
+        }
+        nodeBatch.reset(new OdeSwapEsBatch(odeSlotOuterNode));
+      }
+    }
     if (site == 0) site = adjAgqRefused(Ek);
     if (site != 0) return site;
     for (int i = 0; i < nsub; ++i) {
