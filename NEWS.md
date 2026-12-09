@@ -128,9 +128,10 @@
   backward sweep, the dependence of the node placement (the Cholesky factor of the
   determinant Hessian) on the parameters is one more seed set at the mode, and the mode enters
   through the same adjoint vector as in FOCEi.  The gradient equals the forward AGQ gradient up to
-  the solver tolerance.  It is slower than the forward gradient on small models (the node
-  solves carry the random-effect sensitivities too); the route is opt-in and the forward
-  gradient stays the default.  Laplace (`nAGQ = 1`), `ll()` endpoints and censored data say why
+  the solver tolerance.  It is about twice as slow as the forward gradient on models with
+  one or two random effects and close to it with three random effects and several
+  parameters without one (the node solves carry the random-effect sensitivities too); the
+  route is opt-in and the forward gradient stays the default.  Laplace (`nAGQ = 1`), `ll()` endpoints and censored data say why
   once and keep the forward gradient.
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom

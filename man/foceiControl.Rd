@@ -1602,7 +1602,7 @@ duration, steady state and \code{linCmt()} keep the forward gradient there.
 With \code{nAGQ > 1} (adaptive quadrature, Gaussian endpoints) the node
 trajectories each get one backward sweep and the dependence of the node
 placement on the inner Hessian one more seed set at the mode; this is exact
-but slower per gradient than the forward AGQ gradient on small models.}
+but slower per gradient than the forward AGQ gradient by about 1.3 to 2.4 times on the models tried.}
 }
 \value{
 The control object that changes the options for the FOCEi
