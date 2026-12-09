@@ -85,6 +85,17 @@
       (is.finite(rxode2::rxGetControl(ui, "agqLow", -Inf)) || is.finite(rxode2::rxGetControl(ui, "agqHi", Inf)))
   ) {
     "AGQ with a clamped grid (agqLow/agqHi) is not covered"
+  } else if (
+    as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
+      any(grepl("^rx_(lag|alag|rate|dur)_", .foceiAnalyticDoseVars(ui$loadPruneSens)))
+  ) {
+    "AGQ with a modeled lag time, rate or duration (moving event times) is not covered"
+  } else if (
+    as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
+      isTRUE(rxode2::rxGetControl(ui, "hessianSweepFacts", NULL)$anyInf) &&
+      any(grepl("^rx_f_", .foceiAnalyticDoseVars(ui$loadPruneSens)))
+  ) {
+    "AGQ with a modeled bioavailability and infusion doses is not covered"
   } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
     "the conditional determinant Hessian is not covered"
   } else {
@@ -202,7 +213,18 @@
     col = .j$col,
     val = .j$val,
     h2 = as.integer(rbind(.j$h2$row, .j$h2$u, .j$h2$r, .j$h2$val)),
-    dim = as.integer(c(.j$h2$nb, .j$h2$nh, .j$h2$nOut, if (!.bio) any(.j$h2$dep) else if (isTRUE(.j$h2$depMove)) 3L else 2L)),
+    dim = as.integer(c(
+      .j$h2$nb,
+      .j$h2$nh,
+      .j$h2$nOut,
+      if (!.bio) {
+        any(.j$h2$dep)
+      } else if (isTRUE(.j$h2$depMove)) {
+        3L
+      } else {
+        2L
+      }
+    )),
     z = .zn,
     zx = .zx,
     ze = .ze,

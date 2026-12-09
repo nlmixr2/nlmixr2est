@@ -22,7 +22,7 @@ nmTest({
       cp ~ add(add.sd) + prop(prop.sd)
     })
   }
-  hess <- function(opt, data, tol = 1e-11, mod = one) {
+  hess <- function(opt, data, tol = 1e-11, mod = one, meth = "focei", ctl = foceiControl, ...) {
     .h <- NULL
     .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       if (is.null(.h)) {
@@ -38,9 +38,10 @@ nmTest({
         suppressWarnings(nlmixr2(
           mod,
           data,
-          "focei",
-          foceiControl(
+          meth,
+          ctl(
             print = 0L,
+            ...,
             calcTables = FALSE,
             covMethod = "",
             sigdig = 8L,
@@ -68,9 +69,9 @@ nmTest({
     })
     list(h = .h, refused = any(grepl("outer Hessian sweep:", .msg, fixed = TRUE)))
   }
-  .both <- function(data, tol = 1e-11, mod = one) {
-    .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), data, tol, mod)
-    .m <- hess(list(nlmixr2est.outerHessianSweep = FALSE), data, tol, mod)
+  .both <- function(data, tol = 1e-11, mod = one, ...) {
+    .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), data, tol, mod, ...)
+    .m <- hess(list(nlmixr2est.outerHessianSweep = FALSE), data, tol, mod, ...)
     expect_false(.s$refused)
     expect_true(is.matrix(.s$h) && all(is.finite(.s$h)))
     expect_equal(dim(.s$h), dim(.m$h))
@@ -196,6 +197,87 @@ nmTest({
       .foceiHessianSweepFacts(NULL, .rec(.theo(), 5, 6, 0.5, 2))[c("anySs", "anyInf", "anyMult")],
       list(anySs = FALSE, anyInf = FALSE, anyMult = TRUE)
     )
+  })
+
+  test_that("FOCE and AGQ on steady-state data equal main's; what is wrong stays refused with the message", {
+    .skip()
+    .d <- .theo()
+    .d$SS <- as.integer(.d$EVID == 1)
+    .d$II <- ifelse(.d$EVID == 1, 24, 0)
+    expect_lt(.both(.d, meth = "foce", ctl = foceControl), 1e-7)
+    expect_lt(.both(.d, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-7)
+    # a modeled lag time or duration under AGQ, and a modeled bioavailability with infusions under AGQ, differ from main's
+    # Hessian (moving event times at the nodes): refused, main's Hessian is kept
+    oneM <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        wcl <- 0.3
+        tlag <- -1.5
+        tdur <- -0.5
+        add.sd <- 0.7
+        prop.sd <- 0.1
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.d ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl + wcl * log(WT / 70))
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        f(depot) <- exp(0.2 * eta.cl)
+        alag(depot) <- exp(tlag + eta.d)
+        dur(depot) <- exp(tdur + 0.5 * eta.d)
+        cp <- center / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .t <- .theo()
+    .t$RATE <- ifelse(.t$EVID == 1, -2, 0)
+    .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .t, 1e-8, oneM, meth = "agq", ctl = agqControl, nAGQ = 3L)
+    expect_true(.s$refused)
+    expect_true(is.matrix(.s$h) && all(is.finite(.s$h)))
+    # FOCE has no such limit (main's Hessian is matched)
+    expect_lt(.both(.t, mod = oneM, meth = "foce", ctl = foceControl), 1e-7)
+    # a modeled bioavailability with infusion doses under AGQ
+    oneF <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        wcl <- 0.3
+        tf <- 0.1
+        add.sd <- 0.7
+        prop.sd <- 0.1
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.f ~ 0.05
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl + wcl * log(WT / 70))
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        f(center) <- exp(tf * eta.cl + eta.f)
+        cp <- center / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .i <- .theo()
+    .i$RATE <- 0
+    .r <- .i[.i$EVID == 1, ]
+    .r$TIME <- 6.1
+    .r$CMT <- 2
+    .r$RATE <- .r$AMT / 3
+    .i <- rbind(.i, .r)
+    .i <- .i[order(.i$ID, .i$TIME, -.i$EVID), ]
+    .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .i, 1e-8, oneF, meth = "agq", ctl = agqControl, nAGQ = 3L)
+    expect_true(.s$refused)
+    expect_true(is.matrix(.s$h) && all(is.finite(.s$h)))
   })
 
   test_that("records the sweep does not cover keep main's Hessian with the message", {
