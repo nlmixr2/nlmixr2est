@@ -525,15 +525,20 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
       .sens <- character(0)
     }
   }
-  .out <- vapply(seq_along(sensPars), function(k) {
-    .p <- sensPars[k]
-    .terms <- paste0("D(rx_pred_, ", .p, ")")
-    if (length(stateVars) > 0L) {
-      .terms <- c(.terms, paste0("rx__sens_", stateVars, "_BY_", .p, "__*D(rx_pred_, ", stateVars, ")"))
-    }
-    .l <- eval(parse(text = paste0("with(s, ", paste(.terms, collapse = "+"), ")")))
-    paste0("rx_dpred_", k, "_=", rxode2::rxFromSE(.l))
-  }, character(1), USE.NAMES = FALSE)
+  .out <- vapply(
+    seq_along(sensPars),
+    function(k) {
+      .p <- sensPars[k]
+      .terms <- paste0("D(rx_pred_, ", .p, ")")
+      if (length(stateVars) > 0L) {
+        .terms <- c(.terms, paste0("rx__sens_", stateVars, "_BY_", .p, "__*D(rx_pred_, ", stateVars, ")"))
+      }
+      .l <- eval(parse(text = paste0("with(s, ", paste(.terms, collapse = "+"), ")")))
+      paste0("rx_dpred_", k, "_=", rxode2::rxFromSE(.l))
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
   c(.sens, .out)
 }
 

@@ -7660,8 +7660,8 @@ Rcpp::NumericVector saemPhi0RefBudget_() {
 //[[Rcpp::export]]
 Rcpp::List saemPhi0NewtonCheck_(bool on) {
   _saemPhi0NewtonCheck = on;
-  return Rcpp::List::create(Rcpp::_["grad"] = Rcpp::wrap(std::vector<double>(_saemPhi0NewtonCheckGrad.begin(), _saemPhi0NewtonCheckGrad.end())),
-                            Rcpp::_["fd"] = Rcpp::wrap(std::vector<double>(_saemPhi0NewtonCheckFd.begin(), _saemPhi0NewtonCheckFd.end())));
+  return Rcpp::List::create(Rcpp::_["grad"] = std::vector<double>(_saemPhi0NewtonCheckGrad.begin(), _saemPhi0NewtonCheckGrad.end()),
+                            Rcpp::_["fd"] = std::vector<double>(_saemPhi0NewtonCheckFd.begin(), _saemPhi0NewtonCheckFd.end()));
 }
 
 //[[Rcpp::export]]

@@ -9,8 +9,10 @@
 #'   available; otherwise `model` unchanged
 #' @noRd
 .saemNewtonAttach <- function(ui, model, censOut = 0L) {
-  if (!identical(rxode2::rxGetControl(ui, "nonMuThetaOpt", "newton"), "newton") ||
-    !identical(rxode2::rxGetControl(ui, "nonMuTheta", "regress"), "regress")) {
+  if (
+    !identical(rxode2::rxGetControl(ui, "nonMuThetaOpt", "newton"), "newton") ||
+      !identical(rxode2::rxGetControl(ui, "nonMuTheta", "regress"), "regress")
+  ) {
     return(model)
   }
   .free <- .saemNewtonFreePhi0(ui, model)
@@ -95,8 +97,7 @@
 #' @return the value of `expr`
 #' @noRd
 .saemNewtonWithEventSens <- function(rx, expr) {
-  if (!is.null(rx) &&
-    isTRUE(tryCatch(rxode2::rxEventSensLoadModel(rx), error = function(e) FALSE))) {
+  if (!is.null(rx) && isTRUE(tryCatch(rxode2::rxEventSensLoadModel(rx), error = function(e) FALSE))) {
     on.exit(rxode2::rxEventSensDeactivate())
   }
   expr

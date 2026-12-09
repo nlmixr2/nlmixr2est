@@ -116,8 +116,13 @@ test_that("saem's newton score under a t() likelihood matches finite differences
     nlmixr2data::theo_sd,
     "saem",
     saemControl(
-      nBurn = 2, nEm = 2, print = 0, covMethod = "", calcTables = FALSE,
-      seed = 1042, nonMuThetaOpt = "newton"
+      nBurn = 2,
+      nEm = 2,
+      print = 0,
+      covMethod = "",
+      calcTables = FALSE,
+      seed = 1042,
+      nonMuThetaOpt = "newton"
     )
   ))
   .r <- saemPhi0NewtonCheck_(FALSE)

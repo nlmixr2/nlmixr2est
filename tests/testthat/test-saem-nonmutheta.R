@@ -276,8 +276,9 @@ test_that("the newton saem model outputs exact d(rx_pred_)/d(phi0) for ODE and l
       .pu[.nm] <- .pu[.nm] + .h
       .pd <- .p
       .pd[.nm] <- .pd[.nm] - .h
-      .fd <- (rxode2::rxSolve(.mod, .pu, .ev, rtol = 1e-12, atol = 1e-12)$rx_pred_ -
-        rxode2::rxSolve(.mod, .pd, .ev, rtol = 1e-12, atol = 1e-12)$rx_pred_) / (2 * .h)
+      .up <- rxode2::rxSolve(.mod, .pu, .ev, rtol = 1e-12, atol = 1e-12)$rx_pred_
+      .dn <- rxode2::rxSolve(.mod, .pd, .ev, rtol = 1e-12, atol = 1e-12)$rx_pred_
+      .fd <- (.up - .dn) / (2 * .h)
       expect_equal(.s[[paste0("rx_dpred_", .k, "_")]], .fd, tolerance = 1e-5)
     }
   }
@@ -309,8 +310,13 @@ test_that("nonMuThetaOpt='newton' refines the non-mu thetas like nelder-mead", {
       nlmixr2data::theo_sd,
       est = "saem",
       control = saemControl(
-        nBurn = 100, nEm = 100, print = 0, calcTables = FALSE, covMethod = "",
-        seed = 1042, nonMuThetaOpt = opt
+        nBurn = 100,
+        nEm = 100,
+        print = 0,
+        calcTables = FALSE,
+        covMethod = "",
+        seed = 1042,
+        nonMuThetaOpt = opt
       )
     )
   }
@@ -349,8 +355,13 @@ test_that("nonMuThetaOpt='newton' uses the fallback refinement when the fit has 
       nlmixr2data::theo_sd,
       est = "saem",
       control = saemControl(
-        nBurn = 20, nEm = 20, print = 0, calcTables = FALSE, covMethod = "",
-        seed = 1042, nonMuThetaOpt = opt
+        nBurn = 20,
+        nEm = 20,
+        print = 0,
+        calcTables = FALSE,
+        covMethod = "",
+        seed = 1042,
+        nonMuThetaOpt = opt
       )
     )
   }
@@ -365,11 +376,17 @@ test_that("nonMuThetaOpt='newton' uses the fallback refinement when the fit has 
   saemPhi0NewtonCheck_(TRUE)
   on.exit(saemPhi0NewtonCheck_(FALSE))
   .fit <- suppressWarnings(nlmixr2(
-    mod, data,
+    mod,
+    data,
     est = "saem",
     control = saemControl(
-      nBurn = 2, nEm = 2, print = 0, calcTables = FALSE, covMethod = "",
-      seed = 1042, nonMuThetaOpt = "newton",
+      nBurn = 2,
+      nEm = 2,
+      print = 0,
+      calcTables = FALSE,
+      covMethod = "",
+      seed = 1042,
+      nonMuThetaOpt = "newton",
       rxControl = rxode2::rxControl(rtol = 1e-10, atol = 1e-10)
     )
   ))
@@ -444,22 +461,36 @@ test_that("nonMuThetaOpt='newton' is skipped when there is no non-mu theta to st
   }
   .fit <- function(...) {
     suppressWarnings(nlmixr2(
-      .mod, nlmixr2data::theo_sd,
+      .mod,
+      nlmixr2data::theo_sd,
       est = "saem",
       control = saemControl(
-        nBurn = 5, nEm = 5, print = 0, calcTables = FALSE, covMethod = "",
-        seed = 1042, nonMuThetaOpt = "newton", ...
+        nBurn = 5,
+        nEm = 5,
+        print = 0,
+        calcTables = FALSE,
+        covMethod = "",
+        seed = 1042,
+        nonMuThetaOpt = "newton",
+        ...
       )
     ))
   }
   expect_false(any(grepl("(newton)", .fit()$runInfo, fixed = TRUE)))
   .mod2 <- .mod |> ini(tv = unfix(3.45))
   .fitEta <- suppressWarnings(nlmixr2(
-    .mod2, nlmixr2data::theo_sd,
+    .mod2,
+    nlmixr2data::theo_sd,
     est = "saem",
     control = saemControl(
-      nBurn = 5, nEm = 5, print = 0, calcTables = FALSE, covMethod = "",
-      seed = 1042, nonMuThetaOpt = "newton", nonMuTheta = "eta"
+      nBurn = 5,
+      nEm = 5,
+      print = 0,
+      calcTables = FALSE,
+      covMethod = "",
+      seed = 1042,
+      nonMuThetaOpt = "newton",
+      nonMuTheta = "eta"
     )
   ))
   expect_false(any(grepl("(newton)", .fitEta$runInfo, fixed = TRUE)))
@@ -480,11 +511,18 @@ test_that("the nelder-mead non-mu theta budget is per free non-mu theta", {
     })
   }
   suppressWarnings(nlmixr2(
-    .mod, nlmixr2data::theo_sd,
+    .mod,
+    nlmixr2data::theo_sd,
     est = "saem",
     control = saemControl(
-      nBurn = 3, nEm = 3, print = 0, calcTables = FALSE, covMethod = "",
-      seed = 1042, nonMuThetaOpt = "nelderMead", nonMuThetaMaxEval = 7L
+      nBurn = 3,
+      nEm = 3,
+      print = 0,
+      calcTables = FALSE,
+      covMethod = "",
+      seed = 1042,
+      nonMuThetaOpt = "nelderMead",
+      nonMuThetaMaxEval = 7L
     )
   ))
   .b <- saemPhi0RefBudget_()
