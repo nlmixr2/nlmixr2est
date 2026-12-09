@@ -86,6 +86,45 @@ nmTest({
       length(rxode2::rxState(.mgBuild(.mgDosed, FALSE)$augMod))
     )
   })
+  test_that("a model with an mtime() jump gives the same gradient columns on the minimal grid", {
+    skip_if_not_installed("symengine")
+    skip_if_no_sens_subset()
+    # nlmixr2est#1802: the symmetric layout is wrong for an mtime() in the covariance; the eta x direction
+    # rows of the minimal grid are not (checked on this model against the full grid)
+    .mgMtime <- function() {
+      ini({
+        tmt <- 0.5
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.3
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        mtime(t1) <- exp(tmt + eta.ka)
+        cle <- cl
+        if (t >= t1) cle <- 2 * cl
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cle / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    # the gradient reads only the minimal grid's columns: they must equal the full grid's
+    .a <- .mgCols(.mgBuild(.mgMtime, FALSE))
+    .b <- .mgCols(.mgBuild(.mgMtime, TRUE))
+    .sh <- intersect(grep("^rx_(f|rvar)[12]_", names(.b), value = TRUE), names(.a))
+    expect_gt(length(.sh), 0L)
+    for (.c in .sh) {
+      expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-7, label = .c)
+    }
+  })
+
   test_that("the analytic outer Hessian keeps the full grid, gradient-only optimizers the minimal one", {
     skip_if_not_installed("symengine")
     .n <- function(.ctl) {
