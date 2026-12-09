@@ -92,10 +92,13 @@
   to the solver tolerance; it pays off from about five states with several
   non-mu-referenced parameters, and is not faster on small models.  Modeled
   bioavailability, lag, rate and duration (without an eta in a bioavailability
-  or lag), several endpoints, an eta in an initial condition and FOCE+ are
-  covered.  A fit the route does not cover (another solver, steady-state or
-  replace/multiply records, `linCmt()`, `delay()`, ...)
-  says why once and runs on the forward gradient.  A subject rxode2 declines
+  or lag, and without an eta in the rate or duration of an infusion),
+  steady-state doses (`SS = 1`), several endpoints, an eta in an initial
+  condition and FOCE+ are covered.  A fit the route does not cover (another
+  solver, `SS = 2`, a lag time with steady-state or additional (`ADDL`) doses, a
+  modeled rate or duration with steady-state doses, replace/multiply records,
+  `linCmt()`, `delay()`, ...) says why once and
+  runs on the forward gradient.  A subject rxode2 declines
   at run time is said once and takes the per-subject finite difference of a
   failed subject (as on the forward route) while the other subjects keep the
   adjoint gradient; when more than a quarter of the subjects are declined the
