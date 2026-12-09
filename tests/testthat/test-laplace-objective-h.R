@@ -144,7 +144,8 @@ nmTest({
     on.exit(options(.o))
     .msg <- character(0)
     .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(.gaussMod, .theo(), "laplace", .ctl(
+      suppressWarnings(nlmixr2(.gaussMod, .theo(), "laplace", laplaceControl(
+        print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L,
         rxControl = rxode2::rxControl(method = "lsoda", atol = 1e-8, rtol = 1e-8)
       ))),
       message = function(m) {
