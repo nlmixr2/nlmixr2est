@@ -22424,26 +22424,26 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
   etaP.fill(arma::datum::nan);
   if (foce || (int)S.C.n_rows != neta || (int)S.C.n_cols != neta || !S.C.is_finite()) return;
   const arma::mat &H = S.C;
-  auto col = [&](int p, const arma::vec &dS) {
-    arma::vec x;
-    if (dS.is_finite() && arma::solve(x, H, dS) && x.is_finite()) etaP.col(p) = -x;
-  };
+  arma::mat D(neta, np);   // dS/dp, every column; one factorization of H serves them all
+  D.fill(arma::datum::nan);
   int rank = 0;
   for (int p = 0; p < nth; ++p) {
-    if (G.adjType[(size_t)p] == 0) { const int k = G.adjSrc[(size_t)p] - 1; col(p, H.col(k) - Oi.col(k)); }
+    if (G.adjType[(size_t)p] == 0) { const int k = G.adjSrc[(size_t)p] - 1; D.col(p) = H.col(k) - Oi.col(k); }
     else if (G.adjType[(size_t)p] == 1) {
-      if ((int)S.dSth.n_cols > rank && (int)S.dSth.n_rows == neta) col(p, S.dSth.col(rank));
+      if ((int)S.dSth.n_cols > rank && (int)S.dSth.n_rows == neta) D.col(p) = S.dSth.col(rank);
       rank++;
     }
   }
   for (int p = 0; p < nth; ++p)
     if (G.adjType[(size_t)p] == 2) {
       const int s = G.adjSrc[(size_t)p];
-      if (s > 0) col(p, S.csVal[(size_t)p] * (H.col(s - 1) - Oi.col(s - 1)));
-      else etaP.col(p) = S.csVal[(size_t)p] * etaP.col(-s - 1);
+      D.col(p) = S.csVal[(size_t)p] * (s > 0 ? arma::vec(H.col(s - 1) - Oi.col(s - 1)) : arma::vec(D.col(-s - 1)));
     }
-  for (int k = 0; k < nsg; ++k) col(nth + k, adjSigmaDs(S, E, neta, sigCol[k] - 1));
-  for (int k = 0; k < nom; ++k) col(nth + nsg + k, dOiEst.slice(k) * ehat);
+  for (int k = 0; k < nsg; ++k) D.col(nth + k) = adjSigmaDs(S, E, neta, sigCol[k] - 1);
+  for (int k = 0; k < nom; ++k) D.col(nth + nsg + k) = dOiEst.slice(k) * ehat;
+  arma::mat Hi;
+  if (!arma::inv(Hi, H) || !Hi.is_finite()) return;
+  etaP = -(Hi * D);   // (a column whose dS/dp is not finite stays non-finite: unavailable)
 }
 
 static bool gradPooledCore(const FoceiGradPooledSetup &G,
