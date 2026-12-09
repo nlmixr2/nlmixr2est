@@ -557,6 +557,29 @@
   )
 }
 
+#' Declare an adjoint model's parameters in the solve pool's order
+#'
+#' A subject's parameter vector is laid out once, for the model that sizes the solve pool, and every model of the fit
+#' reads it by position.  A generated model orders the parameters it does not declare (DV, CMT) by first use in its own
+#' text, which is not the inner models' order: when the adjoint model then sizes the pool, the inner model reads them
+#' from the wrong slot (the objective of a `t` endpoint changed with the flag), and when it does not, the adjoint
+#' model cannot be solved in the pool.  The model bundle hands the inner models' order over in
+#' `nlmixr2global$foceiPoolParams` while it builds the outer model.
+#' @param modTxt model text
+#' @param private parameters of this model alone, declared last
+#' @return the text with a leading `param()` line (unchanged without the pool's order and without private ones)
+#' @noRd
+.foceiPoolParamLine <- function(modTxt, private = character(0)) {
+  .p0 <- setdiff(rxode2::rxModelVars(modTxt)$params, private)
+  .pool <- .foceiUnbracket(nlmixr2global$foceiPoolParams)
+  if (length(.pool) && all(.p0 %in% .pool)) {
+    .p0 <- .pool
+  } else if (!length(private)) {
+    return(modTxt)
+  }
+  paste0("param(", paste(c(.p0, private), collapse = ", "), ")\n", modTxt)
+}
+
 #' Say once that an `adjointGrad = TRUE` fit runs the forward gradient
 #' @param why the reason
 #' @return invisibly the message
