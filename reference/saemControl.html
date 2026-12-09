@@ -64,7 +64,7 @@
 <span>  plateauMinFrac <span class="op">=</span> <span class="fl">0.5</span>,</span>
 <span>  stopFile <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  maxTime <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  nmc <span class="op">=</span> <span class="fl">3</span>,</span>
+<span>  nmc <span class="op">=</span> <span class="st">"auto"</span>,</span>
 <span>  nu <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">2</span>, <span class="fl">2</span>, <span class="fl">2</span><span class="op">)</span>,</span>
 <span>  nuFirst <span class="op">=</span> <span class="fl">20L</span>,</span>
 <span>  nu1B <span class="op">=</span> <span class="fl">0L</span>,</span>
@@ -262,9 +262,11 @@ tables are not limited.  `NULL` (default) sets no limit.</p></dd>
 
 
 <dt id="arg-nmc">nmc<a class="anchor" aria-label="anchor" href="#arg-nmc"></a></dt>
-<dd><p>Number of Markov Chains. By default this is 3.  When
-you increase the number of chains the numerical integration by
-MC method will be more accurate at the cost of more
+<dd><p>Number of Markov Chains.  The default <code>"auto"</code> uses 3
+chains for 25 subjects or fewer (or when residual parameters are
+sampled through temporary etas), 1 for 50 subjects or more whose
+median number of observations is 6 or more, and 2 otherwise.  More
+chains make the MC integration more accurate at the cost of more
 computation.  In Monolix this is equivalent to <code>L</code>.</p></dd>
 
 
@@ -797,7 +799,7 @@ the estimate more and need more `nBurn`/`nEm`. Default 20.</p></dd>
     closed-form responsibility) instead of parallel per-component
     chains, so no post-hoc blending is needed. Not compute-matched to
     `"parallel"` at equal `nmc` – set `nmc` to roughly `nMix` times
-    its default for a fair comparison. Uses a model-aware stratified
+    the `"parallel"` chain count for a fair comparison. Uses a model-aware stratified
     initialization for split-ETA components that reliably achieves
     full theta/fixed-effect separation. Split-ETA BSV recovery is
     improved (two numerical bugs fixed: an `IGamma2_phi1` blowup that

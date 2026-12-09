@@ -24,7 +24,7 @@ saemControl(
   plateauMinFrac = 0.5,
   stopFile = NULL,
   maxTime = NULL,
-  nmc = 3,
+  nmc = "auto",
   nu = c(2, 2, 2),
   nuFirst = 20L,
   nu1B = 0L,
@@ -218,10 +218,12 @@ saemControl(
 
 - nmc:
 
-  Number of Markov Chains. By default this is 3. When you increase the
-  number of chains the numerical integration by MC method will be more
-  accurate at the cost of more computation. In Monolix this is
-  equivalent to `L`.
+  Number of Markov Chains. The default `"auto"` uses 3 chains for 25
+  subjects or fewer (or when residual parameters are sampled through
+  temporary etas), 1 for 50 subjects or more whose median number of
+  observations is 6 or more, and 2 otherwise. More chains make the MC
+  integration more accurate at the cost of more computation. In Monolix
+  this is equivalent to `L`.
 
 - nu:
 
@@ -781,14 +783,14 @@ saemControl(
   closed-form responsibility) instead of parallel per-component chains,
   so no post-hoc blending is needed. Not compute-matched to
   \`"parallel"\` at equal \`nmc\` – set \`nmc\` to roughly \`nMix\`
-  times its default for a fair comparison. Uses a model-aware stratified
-  initialization for split-ETA components that reliably achieves full
-  theta/fixed-effect separation. Split-ETA BSV recovery is improved (two
-  numerical bugs fixed: an \`IGamma2_phi1\` blowup that locked variance
-  to exactly zero, and an inverted responsibility sign) but still not
-  reliable – it often settles at a safety-floor value rather than the
-  true variance. Prefer \`"parallel"\` unless specifically evaluating
-  this method.
+  times the \`"parallel"\` chain count for a fair comparison. Uses a
+  model-aware stratified initialization for split-ETA components that
+  reliably achieves full theta/fixed-effect separation. Split-ETA BSV
+  recovery is improved (two numerical bugs fixed: an \`IGamma2_phi1\`
+  blowup that locked variance to exactly zero, and an inverted
+  responsibility sign) but still not reliable – it often settles at a
+  safety-floor value rather than the true variance. Prefer
+  \`"parallel"\` unless specifically evaluating this method.
 
 - nonMuTheta:
 
