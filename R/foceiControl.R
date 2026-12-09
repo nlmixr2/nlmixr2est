@@ -104,6 +104,8 @@
   "foceiConstCovs",
   # what the data say the adjoint gradient needs (.foceiAdjointFacts())
   "adjointDataFacts",
+  # TRUE when adjointGrad switched etaPolish to "none" (not user specified): a decline puts it back
+  "adjointEtaDefault",
   # TRUE when the outer optimizer was defaulted (not user
   # specified); lets *f wrappers re-default under fast=TRUE
   "outerOptDefault",
@@ -1782,6 +1784,9 @@ foceiControl <- function(
   if (adjointGrad && missing(fast)) {
     fast <- TRUE
   }
+  # (remembered, with the outer optimizer's default, so a decline of the route can put both back: the declined fit is the
+  # fit of `adjointGrad = FALSE, fast = TRUE`)
+  .adjointEtaDefault <- (adjointGrad && missing(etaPolish)) || isTRUE(list(...)$adjointEtaDefault)
   if (adjointGrad && missing(etaPolish)) {
     etaPolish <- "none"
   }
@@ -2777,6 +2782,9 @@ foceiControl <- function(
     }
     checkmate::assertMatrix(etaMat, mode = "double", any.missing = FALSE, min.rows = 1, min.cols = 1)
     .ret$etaMat <- etaMat
+  }
+  if (.adjointEtaDefault && adjointGrad) {
+    .ret$adjointEtaDefault <- TRUE
   }
   class(.ret) <- "foceiControl"
   .ret

@@ -240,4 +240,34 @@ nmTest({
     rxode2::rxAssignControlValue(.u2, "adjointDataFacts", list(ss = FALSE))
     expect_false(identical(.dig(.u1), .dig(.u2)))
   })
+
+  test_that("a declined fit is the fit of adjointGrad = FALSE, fast = TRUE: etaPolish and the outer optimizer are given back", {
+    .skipAdj()
+    .c <- function(adj) {
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        fast = TRUE,
+        adjointGrad = adj,
+        sigdig = 3,
+        maxOuterIterations = 30L,
+        rxControl = rxode2::rxControl(method = "dop853", atol = 1e-8, rtol = 1e-8)
+      )
+    }
+    .c1 <- .c(TRUE)
+    expect_identical(.c1$etaPolish, "none")
+    expect_identical(.c1$outerOptTxt, "nlminb")
+    .r0 <- .fitMsg(.adjMod, .c(FALSE))
+    .r1 <- .fitMsg(.adjMod, .c(TRUE))
+    expect_equal(sum(grepl("adjointGrad: the 'dop853' solver is not covered", .r1$msg)), 1L)
+    expect_equal(.r1$fit$env$nAdjSeeded, 0L)
+    # the same fit as adjointGrad = FALSE, fast = TRUE: objective, estimates, evaluation counts
+    expect_identical(.r1$fit$objf, .r0$fit$objf)
+    expect_identical(.r1$fit$theta, .r0$fit$theta)
+    expect_identical(.r1$fit$env$nAnalyticGrad, .r0$fit$env$nAnalyticGrad)
+    expect_identical(.r1$fit$env$nAnalyticGradDirect, .r0$fit$env$nAnalyticGradDirect)
+    expect_identical(.r1$fit$control$etaPolish, .r0$fit$control$etaPolish)
+    expect_identical(.r1$fit$control$outerOptTxt, .r0$fit$control$outerOptTxt)
+  })
 })
