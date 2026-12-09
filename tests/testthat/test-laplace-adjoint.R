@@ -370,5 +370,66 @@ nmTest({
     Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
     expect_equal(sum(grepl("the fit starts again", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    # the restart does not depend on options(nlmixr2.retryFocei)
+    withr::local_options(nlmixr2.retryFocei = FALSE)
+    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "2")
+    .r <- .fitMsg(.gaussMod, nlmixr2data::theo_sd, .ctl(TRUE, iter = 3L))
+    Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
+    expect_equal(sum(grepl("the fit starts again", .r$msg)), 1L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+  })
+
+  test_that("adjointGrad = TRUE never changes the objective: every error distribution, FOCEI and Laplace", {
+    .skipAdj()
+    .d <- nlmixr2data::theo_sd
+    .d <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
+    .mk <- function(err, par = "add.sd <- 0.7") {
+      .src <- c(
+        sprintf("ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; %s })", par),
+        "model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)",
+        "  d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center; cp <- center / v",
+        sprintf("  %s })", err)
+      )
+      eval(parse(text = paste0("function() {\n", paste(.src, collapse = "\n"), "\n}")))
+    }
+    .cases <- list(
+      add = .mk("cp ~ add(add.sd)"),
+      prop = .mk("cp ~ prop(add.sd)"),
+      lnorm = .mk("cp ~ lnorm(add.sd)"),
+      t = .mk("cp ~ add(add.sd) + dt(5)"),
+      cauchy = .mk("cp ~ add(add.sd) + dcauchy()")
+    )
+    for (.n in names(.cases)) {
+      for (.est in c("focei", "laplace")) {
+        .c <- function(adj) {
+          .a <- list(
+            print = 0L, calcTables = FALSE, covMethod = "", sigdig = 8, maxOuterIterations = 0L, fast = TRUE,
+            adjointGrad = adj, etaPolish = "none",
+            rxControl = rxode2::rxControl(method = "liblsoda", cores = 1L, atol = 1e-10, rtol = 1e-10)
+          )
+          do.call(if (.est == "laplace") laplaceControl else foceiControl, .a)
+        }
+        .f0 <- suppressMessages(suppressWarnings(try(nlmixr2(.cases[[.n]], .d, .est, .c(FALSE)), silent = TRUE)))
+        if (inherits(.f0, "try-error")) next
+        .f1 <- suppressMessages(suppressWarnings(nlmixr2(.cases[[.n]], .d, .est, .c(TRUE))))
+        expect_equal(.f1$objf, .f0$objf, tolerance = 1e-6, info = paste(.n, .est))
+      }
+    }
+    # the count endpoints (ll())
+    .dp <- .poisData()
+    for (.est in c("focei", "laplace")) {
+      .c <- function(adj) {
+        .a <- list(
+          print = 0L, calcTables = FALSE, covMethod = "", sigdig = 8, maxOuterIterations = 0L, fast = TRUE,
+          adjointGrad = adj, etaPolish = "none",
+          rxControl = rxode2::rxControl(method = "liblsoda", cores = 1L, atol = 1e-10, rtol = 1e-10)
+        )
+        do.call(if (.est == "laplace") laplaceControl else foceiControl, .a)
+      }
+      .f0 <- suppressMessages(suppressWarnings(try(nlmixr2(.poisMod, .dp, .est, .c(FALSE)), silent = TRUE)))
+      if (inherits(.f0, "try-error")) next
+      .f1 <- suppressMessages(suppressWarnings(nlmixr2(.poisMod, .dp, .est, .c(TRUE))))
+      expect_equal(.f1$objf, .f0$objf, tolerance = 1e-6, info = paste("pois", .est))
+    }
   })
 })
