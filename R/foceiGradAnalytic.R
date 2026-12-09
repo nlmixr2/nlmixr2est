@@ -110,6 +110,24 @@
       ## model setup; fall back to building it, and then to the order-2 model, which is
       ## what the nodes used before that optimization existed.
       .colsNode <- NULL
+      .nodeAdj <- NULL
+      if (.nAGQ > 1L && !is.null(am$adj) && is.null(am$adj$lap)) {
+        # the plain adjoint node model, when it built: its own companion and the columns it carries
+        .amA <- tryCatch(
+          {
+            .fmA <- if (is.null(e$model)) ui$foceiModel else e$model
+            if (inherits(.fmA$outerNode, "rxode2") && !is.null(.fmA$outerNodeMeta) && isTRUE(.fmA$outerNodeMeta$adj$plain)) {
+              c(list(augMod = .fmA$outerNode), .fmA$outerNodeMeta)
+            }
+          },
+          error = function(.) NULL
+        )
+        if (!is.null(.amA)) {
+          .nodeAdj <- .foceiAdjointSetup(.amA)
+          .colsNode <- if (!is.null(.nodeAdj)) .foceiAdjNodeCols(.amA)
+          if (is.null(.colsNode)) .nodeAdj <- NULL
+        }
+      }
       if (.nAGQ > 1L && is.null(am$adj)) {
         .amN <- tryCatch(
           {
@@ -182,6 +200,7 @@
         list(
           cols = .cols,
           colsNode = .colsNode,
+          nodeAdj = .nodeAdj,
           neta = as.integer(st$neta),
           nth = as.integer(st$dir$nth),
           nsg = as.integer(length(.sgK)),
@@ -942,6 +961,35 @@
 # disk-cache the whole model list) and reused across every outer-gradient call.
 # Callable independently as `ui$foceiOuter`.  `NULL` when out of analytic scope
 # (the gradient then falls back to finite differences).
+#' The columns the plain adjoint node model carries: f, R and the explicit sigma terms of R (no eta derivatives)
+#' @param am the plain node model (`augMod`, `dirs`, `sigTh`, `adj`)
+#' @return list for `colsFromList` in inner.cpp, or NULL when a column is missing
+#' @noRd
+.foceiAdjNodeCols <- function(am) {
+  .lhs <- as.character(rxode2::rxModelVars(am$augMod)$lhs)
+  .ix <- function(nm) {
+    .i <- match(nm, .lhs)
+    if (anyNA(.i)) NULL else as.integer(.i - 1L)
+  }
+  .cm <- am$cols
+  .predf <- .ix("rx_predf_")
+  .rvarf <- .ix("rx_rvarf_")
+  .rsig <- .ix(.cm$rsig)
+  if (is.null(.predf) || is.null(.rvarf) || (length(.cm$rsig) && is.null(.rsig))) {
+    return(NULL)
+  }
+  if (isTRUE(am$hasTrans)) {
+    return(NULL)
+  }
+  .e <- integer(0)
+  list(
+    predf = .predf, f1 = .e, f2 = .e, iiF = .e, jjF = .e, fDirIdx = .e, nd = length(am$dirs),
+    hasR = TRUE, hasT = FALSE, rvarf = .rvarf, rvar1 = .e, rvar2 = .e, ii = .e, jj = .e,
+    rsig = if (is.null(.rsig)) .e else .rsig, rsig2 = .e,
+    rsig1 = lapply(seq_along(.cm$rsig), function(.i) .e), sigA = .e, sigB = .e
+  )
+}
+
 #' @export
 rxUiGet.foceiOuter <- function(x, ...) {
   .ui <- x[[1]]
@@ -1041,11 +1089,25 @@ rxUiGet.foceiOuterNode <- function(x, ...) {
   if (is.null(.dir)) {
     return(NULL)
   }
-  # adjointGrad: the nodes are solved (and swept) on the adjoint model itself, and a second, wider model
-  # in the pool would make every adjoint solve run at the pool's width.  (Work-around: the node model is not
-  # registered while the adjoint route is active; it goes once nlmixr2/rxode2#2186 is merged.)
-  if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE)) && !is.null(rxUiGet.foceiOuter(list(.ui))$adj)) {
-    return(NULL)
+  # adjointGrad: the nodes are solved and swept on a plain adjoint model, the states alone (an AGQ node's sweep needs
+  # no eta tangents: its seeds sit on f and R); an ll() endpoint keeps the outer adjoint model for its nodes
+  if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
+    .am <- rxUiGet.foceiOuter(list(.ui))
+    if (is.null(.am) || is.null(.am$adj)) {
+      return(NULL)
+    }
+    if (!is.null(.am$adj$lap) || isTRUE(.am$adj$plain) || !isTRUE(getOption("nlmixr2est.agqPlainNodes", TRUE))) {
+      return(NULL)
+    }
+    .split <- .foceiAdjointSplit(.ui, .foceiOuterDirs(.ui, .analyticGradCaller(.ui)))
+    if (is.null(.split)) {
+      return(NULL)
+    }
+    .amN <- .foceiAnalyticAugModelDirs(.ui, .split$dirs, order = 1L, adj = .split, adjPlain = TRUE)
+    if (is.null(.amN) || is.null(.foceiAdjointSetup(.amN))) {
+      return(NULL)
+    }
+    return(.amN)
   }
   .foceiAnalyticAugModelDirs(.ui, .dir$dirs, order = 1L)
 }

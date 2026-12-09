@@ -2244,7 +2244,8 @@
   third = FALSE,
   llik = .foceiOuterLlik(ui),
   minimal = FALSE,
-  adj = NULL
+  adj = NULL,
+  adjPlain = FALSE
 ) {
   order <- as.integer(order)
   minimal <- isTRUE(minimal) && order >= 2L && !isTRUE(third) && "symmetric" %in% names(formals(rxode2::.rxSens))
@@ -2268,7 +2269,7 @@
       if (minimal) "|min",
       if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
-        paste(c("|adj", adj$adjTheta, adj$type, adj$scale, unlist(adj$facts), adj$focei), collapse = ",")
+        paste(c("|adj", if (adjPlain) "plain", adj$adjTheta, adj$type, adj$scale, unlist(adj$facts), adj$focei), collapse = ",")
       }
     ),
     error = function(e) NULL
@@ -2815,7 +2816,7 @@
       # adjointGrad: the first-order model becomes its adjoint expansion
       .adj <- NULL
       if (!is.null(adj)) {
-        .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, .dose, .pastLines, adj)
+        .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, .dose, .pastLines, adj, plain = adjPlain)
         if (is.character(.adj)) {
           return(.foceiAnalyticNote(.adj))
         }

@@ -399,7 +399,7 @@
 #' @param split `.foceiAdjointSplit()`
 #' @return list(text, ...) the expansion's metadata, or the reason it declines (character)
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split) {
+.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, plain = FALSE) {
   modTxt <- .foceiUnbracket(modTxt)
   dose <- .foceiUnbracket(dose)
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
@@ -424,6 +424,11 @@
     return("unrecognized sensitivity states")
   }
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
+  # plain: the first-order node model of an AGQ gradient: the states alone (no eta tangents), the outputs f and R
+  # and their explicit sigma terms; every line that reads a tangent is dropped
+  if (plain) {
+    .lines <- .lines[!grepl("rx_as_", .lines, fixed = TRUE)]
+  }
   .isOde <- grepl("^\\s*d/dt\\(", .lines)
   # the base: the model states and their eta sensitivities (a pruned tangent has no state)
   .base <- sub("^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$", "\\1", .lines[.isOde])
@@ -466,7 +471,11 @@
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines[.isOut], value = TRUE)
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
   }
-  .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
+  .outs <- if (plain) {
+    c("rx_predf_", "rx_rvarf_")
+  } else {
+    c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
+  }
   .x <- rxode2::.rxAdjointExpand(
     rxode2::rxModelVars(paste(.rev, collapse = "\n")),
     .cs,
@@ -489,7 +498,7 @@
   # parameters
   .nE <- length(mfDirs)
   .chkTan <- rep(-1L, .nE * length(.x$st))
-  for (.c in which(.x$st %in% st)) {
+  for (.c in if (plain) integer(0) else which(.x$st %in% st)) {
     .t <- match(paste0("rx_as_", .x$st[.c], "_", mfDirs), .x$st) - 1L
     .chkTan[seq_len(.nE) + .nE * (.c - 1L)] <- ifelse(is.na(.t), -1L, .t)
   }
@@ -518,11 +527,12 @@
       h2 = as.integer(rbind(.h$row, .h$u, .h$r, .h$val)),
       h2dim = as.integer(c(.h$nb, .h$nh, .h$nOut))
     ),
-    chkTan = as.integer(.chkTan),
-    chkPar = length(split$adjTheta) + seq_len(.nE) - 1L,
+    chkTan = if (plain) integer(0) else as.integer(.chkTan),
+    chkPar = if (plain) integer(0) else length(split$adjTheta) + seq_len(.nE) - 1L,
     type = split$type,
     src = split$src,
-    adjTheta = split$adjTheta
+    adjTheta = split$adjTheta,
+    plain = plain
   )
 }
 

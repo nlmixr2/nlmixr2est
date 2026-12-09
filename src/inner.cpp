@@ -8764,6 +8764,9 @@ struct FoceiGradPooledSetup : OuterCols {
   // read positionally off op_focei.predHess2Offset, so it needs no column map.)
   OuterCols colsNode;
   bool hasNode = false;
+  // adjointGrad with AGQ: the plain (states-only) adjoint node model's own setup: this struct with the node model's
+  // companion, tables and columns in place of the outer model's; null when the nodes run on the outer adjoint model
+  std::shared_ptr<FoceiGradPooledSetup> nodeG;
 
   void clear() { *this = FoceiGradPooledSetup(); }
 };
@@ -8860,6 +8863,22 @@ static t_dydt companionDydt(const CharacterVector &tr) {
   af();
   return fn;
 }
+// the adjoint tables of a setup list (the outer model's, or the plain node model's `nodeAdj`) into G
+static void loadAdjFields(const List &st, FoceiGradPooledSetup &G) {
+
+    G.adjType = _ivFrom(st["adjType"]); G.adjSrc = _ivFrom(st["adjSrc"]); G.adjScale = _ivFrom(st["adjScale"]);
+    G.adjNbase = as<int>(st["adjNbase"]); G.adjNout = as<int>(st["adjNout"]); G.adjNp = as<int>(st["adjNp"]);
+    G.adjMethod = as<int>(st["adjMethod"]);
+    G.adjJacFn = companionDydt(as<CharacterVector>(st["adjTrans"]));
+    G.adjJacN = as<int>(st["adjN"]);
+    G.adjJacRow = _ivFrom(st["adjJacRow"]); G.adjJacCol = _ivFrom(st["adjJacCol"]); G.adjJacVal = _ivFrom(st["adjJacVal"]);
+    G.adjH2 = _ivFrom(st["adjH2"]); G.adjH2Dim = _ivFrom(st["adjH2Dim"]);
+    if (st.containsElementNamed("adjChkTan") && st.containsElementNamed("adjChkPar")) {
+      G.adjChkTan = _ivFrom(st["adjChkTan"]); G.adjChkPar = _ivFrom(st["adjChkPar"]);
+      if (G.adjChkPar.empty() || G.adjChkTan.size() != G.adjChkPar.size() * (size_t)G.adjNbase) { G.adjChkTan.clear(); G.adjChkPar.clear(); }
+    }
+    G.adjOn = G.adjJacFn != nullptr && !G.adjJacRow.empty() && !G.adjH2.empty() && G.adjH2Dim.size() == 3;
+}
 static void loadGradPooledSetupList(List st) {
   _gradPooled.clear();
   if (!st.containsElementNamed("cols")) return;
@@ -8908,20 +8927,18 @@ static void loadGradPooledSetupList(List st) {
   }
   if (st.containsElementNamed("adjType") && nmAdjLayout != NULL && nmAdjLayoutSwap != NULL && nmAdjJacSet != NULL &&
       nmAdjJac2Set != NULL && nmAdjPairSet != NULL && nmAdjSeedKSet != NULL) {
-    G.adjType = _ivFrom(st["adjType"]); G.adjSrc = _ivFrom(st["adjSrc"]); G.adjScale = _ivFrom(st["adjScale"]);
-    G.adjNbase = as<int>(st["adjNbase"]); G.adjNout = as<int>(st["adjNout"]); G.adjNp = as<int>(st["adjNp"]);
-    G.adjMethod = as<int>(st["adjMethod"]);
-    G.adjJacFn = companionDydt(as<CharacterVector>(st["adjTrans"]));
-    G.adjJacN = as<int>(st["adjN"]);
-    G.adjJacRow = _ivFrom(st["adjJacRow"]); G.adjJacCol = _ivFrom(st["adjJacCol"]); G.adjJacVal = _ivFrom(st["adjJacVal"]);
-    G.adjH2 = _ivFrom(st["adjH2"]); G.adjH2Dim = _ivFrom(st["adjH2Dim"]);
-    if (st.containsElementNamed("adjChkTan") && st.containsElementNamed("adjChkPar")) {
-      G.adjChkTan = _ivFrom(st["adjChkTan"]); G.adjChkPar = _ivFrom(st["adjChkPar"]);
-      if (G.adjChkPar.empty() || G.adjChkTan.size() != G.adjChkPar.size() * (size_t)G.adjNbase) { G.adjChkTan.clear(); G.adjChkPar.clear(); }
-    }
-    G.adjOn = G.adjJacFn != nullptr && !G.adjJacRow.empty() && !G.adjH2.empty() && G.adjH2Dim.size() == 3;
+    loadAdjFields(st, G);
     if (G.adjOn && st.containsElementNamed("lapQ") && !Rf_isNull(st["lapQ"]))
       G.lapOn = as<int>(st["lapQ"]) == G.neta && G.adjNout == 1 + G.neta + G.neta * (G.neta + 1) / 2;
+    // the plain node model of an AGQ adjoint gradient: a copy of this setup with its own companion and columns
+    if (G.adjOn && G.hasNode && !G.lapOn && st.containsElementNamed("nodeAdj") && !Rf_isNull(st["nodeAdj"])) {
+      auto N = std::make_shared<FoceiGradPooledSetup>(G);
+      N->nodeG.reset();
+      static_cast<OuterCols &>(*N) = G.colsNode;
+      N->adjOn = false;
+      loadAdjFields(as<List>(st["nodeAdj"]), *N);
+      if (N->adjOn && N->adjNp == G.adjNp) G.nodeG = N;
+    }
   }
   // The (f,R) kernels contract a variance model; an ll() endpoint has none, because its
   // rx_pred_ IS the per-observation log density.  So hasR is required for every shape
@@ -20778,6 +20795,8 @@ struct AdjCtx {
   std::vector<AdjSub> *S;
   std::vector<int> *ok;
   AdjMode mode;
+  int slot = odeSlotOuter;            // the model slot of this solve: the outer adjoint model, or the plain node model
+  rxSolveF *fns = &rxVaeOuter;
 };
 // the last seeded solve of FOCE's Newton iteration: a subject that did not move afterwards (its eta is `eta`)
 // keeps its read-back and adjoint pieces, so the gradient needs no solve of its own
@@ -20788,7 +20807,8 @@ struct AdjKeep {
 };
 static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                     const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
-                    std::vector<VaeOuterE> &Es, std::vector<AdjSub> &S, const AdjMode &mode);
+                    std::vector<VaeOuterE> &Es, std::vector<AdjSub> &S, const AdjMode &mode,
+                    int slot = odeSlotOuter, rxSolveF *fns = &rxVaeOuter);
 static bool foceEbeNewton(const FoceiGradPooledSetup &G,
                           const std::vector<double> &thVals, const arma::mat &ebes,
                           const arma::mat &Oi, const std::vector<VaeOuterE> *E0all,
@@ -22673,13 +22693,13 @@ static bool adjReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   outerAllocE(E, G, nobs, G.neta);
   E.nobs = nobs;
   S.rawR.zeros(nobs); S.csVal.zeros(G.adjScale.size());
-  std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(odeSlotOuter)));
+  std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(X.slot)));
   std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
     S.rawR[ko] = l[G.rvarf];
     if (ko == 0)
       for (size_t p = 0; p < G.adjScale.size(); ++p) if (G.adjType[p] == 2) S.csVal[p] = l[G.adjScale[p]];
   };
-  if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, G.neta, nobs, lhs.data(), E, &grab)) return false;
+  if (!outerReadE(X.slot, rx, X.op, ind, cSub, X.fns, G, G.neta, nobs, lhs.data(), E, &grab)) return false;
   S.floored = arma::find(S.rawR < foceiRFloor);
   if (X.mode.kind == adjPop) { (*X.pre)[(size_t)cSub] = 1; return true; }
   GradPooledBlocks B;
@@ -22810,11 +22830,11 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
 // 0, or the decline site (a subject rxode2 refused is counted in adjRefusedSubjects).
 static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                     const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
-                    std::vector<VaeOuterE> &Es, std::vector<AdjSub> &S, const AdjMode &mode) {
+                    std::vector<VaeOuterE> &Es, std::vector<AdjSub> &S, const AdjMode &mode, int slot, rxSolveF *fns) {
   S.assign((size_t)nsub, AdjSub());
   std::vector<char> pre((size_t)nsub, 0);
   std::vector<int> ok((size_t)nsub, 0);
-  AdjCtx X{&G, &ebes, &Oi, op, &Es, &pre, &S, &ok, mode};
+  AdjCtx X{&G, &ebes, &Oi, op, &Es, &pre, &S, &ok, mode, slot, fns};
   struct Reg {   // the engine's registrations, cleared at scope exit
     ~Reg() {
       nmAdjSeedKSet(NULL, NULL, 0);
@@ -22827,11 +22847,12 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   nmAdjJacSet(G.adjJacFn, G.adjJacN, (int)G.adjJacRow.size(), G.adjJacRow.data(), G.adjJacCol.data());
   nmAdjJac2Set(G.adjJacVal.data(), (int)G.adjH2.size() / 4, G.adjH2.data(), G.adjH2Dim[0], G.adjH2Dim[1], G.adjH2Dim[2], 0);
   nmAdjPairSet(NULL, NULL, NULL, 0, G.adjNbase, G.adjNbase, 0, G.adjNout, 2);   // output seeds, no pair rows
-  OdeSwapAdjScope lay(odeSlotOuter, op, G.adjMethod);
+  OdeSwapAdjScope lay(slot, op, G.adjMethod);
   if (!lay.on()) return 34;
   // rxode2's check of the reversal: with the tangent map a subject that needs it is verified (else it comes back refused)
   const bool chkOn = adjChkArm(G);
-  outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
+  outerSolveFill(slot, fns, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
+  adjStepsNote("adj", nsub);
   if (chkOn) adjChkRun(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok);
   int n = 0;
   for (int i = 0; i < nsub; ++i) {
@@ -22962,13 +22983,26 @@ static int adjAgqRun(const FoceiGradPooledSetup &G, const std::vector<double> &t
   std::vector<arma::mat> etaN((size_t)nsub, arma::mat(nn, neta)), gam((size_t)nsub, arma::mat(nn, neta)),
     sweptN((size_t)nsub, arma::mat(nn, std::max(nAdj, 0))), sigN((size_t)nsub, arma::mat(nn, nsg));
   std::vector<arma::vec> phi((size_t)nsub, arma::vec(nn));
+  // the nodes run on the plain (states-only) adjoint model when the fit built one and it can share the pool
+  const FoceiGradPooledSetup *Gn = &G;
+  int nodeSlot = odeSlotOuter;
+  rxSolveF *nodeFns = &rxVaeOuter;
+  std::unique_ptr<OdeSwapEsBatch> nodeBatch;
+  if (G.nodeG != nullptr && odeSwapCanPool(odeSlotOuterNode) == odeDenyNone && rxOuterNode.calc_lhs != NULL &&
+      odeSwapCheckLhsWidth(odeSlotOuterNode, &rxOuterNode, rx, op) &&
+      outerColsWithin(*G.nodeG, odeSwapNlhs(odeSlotOuterNode)) && getenv("NLMIXR2EST_AGQ_ZNODES") == NULL) {
+    Gn = G.nodeG.get();
+    nodeSlot = odeSlotOuterNode;
+    nodeFns = &rxOuterNode;
+    nodeBatch.reset(new OdeSwapEsBatch(odeSlotOuterNode));   // its own event-sensitivity shape, restored after the nodes
+  }
   for (int k = 0; k < nn; ++k) {
     arma::mat etaK((unsigned int)nsub, (unsigned int)neta);
     for (int i = 0; i < nsub; ++i)
       etaK.row(i) = ebes.row(i) + (M_SQRT2 * (Ginv[(size_t)i] * qx.row(k).t())).t();
     std::vector<VaeOuterE> Ek((size_t)nsub);
     std::vector<AdjSub> Sk;
-    site = adjSolve(G, thVals, etaK, Oi, cores, op, nsub, neta, Ek, Sk, AdjMode{adjAgqNode});
+    site = adjSolve(*Gn, thVals, etaK, Oi, cores, op, nsub, neta, Ek, Sk, AdjMode{adjAgqNode}, nodeSlot, nodeFns);
     if (site == 0) site = adjAgqRefused(Ek);
     if (site != 0) return site;
     for (int i = 0; i < nsub; ++i) {
@@ -22981,6 +23015,7 @@ static int adjAgqRun(const FoceiGradPooledSetup &G, const std::vector<double> &t
       for (int c = 0; c < nsg; ++c) sigN[(size_t)i](k, c) = S.sigExpl[c];
     }
   }
+  nodeBatch.reset();
   std::vector<arma::vec> p((size_t)nsub), b((size_t)nsub);
   std::vector<arma::mat> Amat((size_t)nsub);
   for (int i = 0; i < nsub; ++i)
