@@ -162,11 +162,14 @@ nmTest({
       rxode2::et(id = 1:20)
     set.seed(1393)
     .eta <- data.frame(id = 1:20, eta.kin = rnorm(20, sd = 0.3), eta.cl = rnorm(20, sd = 0.3))
+    # residual noise drawn before the solve: with no rxode2 seed set, rxSolve()
+    # draws one from R's stream, so noise drawn after it depended on earlier tests
+    .eps <- rnorm(20 * 11, sd = 0.3)
     .sim <- as.data.frame(rxode2::rxSolve(.fb, .ev, params = .eta, omega = NA, sigma = NA, addDosing = TRUE))
     .d <- data.frame(id = .sim$id, time = .sim$time, amt = .sim$amt, evid = .sim$evid, cmt = "center", dv = 0)
     .obs <- .d$evid == 0
     .d$cmt[.obs] <- "r"
-    .d$dv[.obs] <- .sim$r[.obs] + rnorm(sum(.obs), sd = 0.3)
+    .d$dv[.obs] <- .sim$r[.obs] + .eps
     .d$amt[.obs] <- 0
     .tol <- rxode2::rxControl(rtol = 1e-2, atol = 1e-2, rtolSens = 1e-2, atolSens = 1e-2)
     .f <- suppressMessages(nlmixr2(
