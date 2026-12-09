@@ -316,7 +316,7 @@ nmTest({
     .rev <- .agqStartGridFor(.grid, 1L, rev(.grid$id), .grid$eta)
     expect_identical(.rev$id, rev(.grid$id))
     expect_equal(.rev$center, .grid$center[, 12:1])
-    expect_equal(.rev$scale, .grid$scale[, , 12:1])
+    expect_equal(.rev$scale, .grid$scale[,, 12:1])
     expect_equal(.rev$logDet, rev(.grid$logDet))
     .bad <- .grid
     .bad$scale <- aperm(.bad$scale, c(3, 1, 2))
