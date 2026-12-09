@@ -7035,6 +7035,17 @@ void innerOpt() {
     // physical subjects INSIDE each component -- partial parallelism, but
     // mixture-safe. Non-mixture models (nMix == 1) keep the single fully
     // parallel subject loop.
+    // The serial path accumulates the Welford eta mean/variance subject by subject
+    // inside innerOpt1(); the parallel path recomputes them from scratch after the loop.
+    // Start the serial accumulators at zero as well: the stats hold whatever any serial
+    // inner solve outside this loop (e.g. the gradient's) added since the last pass, and
+    // that stale mass made eta1SD (the standardized-eta bound etaInBound() tests the
+    // Eq-48 warm start against) depend on the thread count.
+    if (!_doParallel && op_focei.neta > 0) {
+      std::fill(op_focei.etaM.begin(), op_focei.etaM.end(), 0.0);
+      std::fill(op_focei.etaS.begin(), op_focei.etaS.end(), 0.0);
+      op_focei.n = 0.0;
+    }
     for (int jMix = 0; jMix < nMix; jMix++) {
       nmForEachSubject(rx, nsub_orig, cores, _doParallel,
                        [&](int base) { innerOptId(base + jMix * nsub_orig); },
