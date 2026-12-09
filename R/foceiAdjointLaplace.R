@@ -41,8 +41,9 @@ NULL
     },
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
-    # with the adjoint model built for them the objective of a t or cauchy endpoint changes (objf 181.77 -> -419.97 on the
-    # theophylline t(5) fit: the closed-form llik build the model is made from is not the density the objective uses)
+    # with the adjoint model built for them the objective of a t or cauchy endpoint changes (objf 181.77 -> -419.97
+    # on the theophylline t(5) fit: the closed-form llik build the model is made from is not the density the
+    # objective uses)
     tCauchy = function(x) {
       if (any(as.character(x$ui$predDfFocei$distribution) %in% c("t", "cauchy"))) {
         "a t or cauchy endpoint is not covered"
@@ -54,7 +55,8 @@ NULL
       }
     },
     steady = function(x) if (isTRUE(x$facts$ss)) "steady-state doses are not covered",
-    # (with an rxode2 that crosses steady-state records `ss` is FALSE, and SS = 1 is covered; SS = 2 is wrong in the engine)
+    # (with an rxode2 that crosses steady-state records `ss` is FALSE, and SS = 1 is covered; SS = 2 is wrong in
+    # the engine)
     ss2 = function(x) {
       if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
     },
@@ -296,7 +298,8 @@ NULL
     return(.foceiAnalyticNote("the adjoint expansion has no output gradients"))
   }
   # the a-posteriori check of rxode2's liblsodaadj reversal (as for the FOCEI route): the recorded state holding
-  # d x_c / d eta_l (0-based, -1 when there is none) at [l + nE * c], and the index of eta_l among the quadrature parameters
+  # d x_c / d eta_l (0-based, -1 when there is none) at [l + nE * c], and the index of eta_l among the quadrature
+  # parameters
   .nE <- length(.eta)
   .chkTan <- rep(-1L, .nE * length(.x$st))
   for (.c in which(.x$st %in% .st)) {
