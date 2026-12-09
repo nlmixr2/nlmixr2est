@@ -591,6 +591,40 @@
   invisible(.m)
 }
 
+#' A declined adjoint fit is the fit of `adjointGrad = FALSE, fast = TRUE`
+#'
+#' `adjointGrad = TRUE` also defaults `etaPolish` to `"none"` and the outer optimizer to `"nlminb"` (no adjoint outer
+#' Hessian); a decline of the route keeps the forward gradient and must give back what the flag changed: the fit is then
+#' identical (objective, estimates, evaluation counts) to the same call with `adjointGrad = FALSE, fast = TRUE`.
+#' @param ui decompressed model UI holding the control
+#' @return invisibly NULL
+#' @noRd
+.foceiAdjointUndo <- function(ui) {
+  .ctl <- tryCatch(get("control", envir = ui), error = function(e) NULL)
+  rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
+  if (is.null(.ctl)) {
+    return(invisible(NULL))
+  }
+  if (isTRUE(.ctl$adjointEtaDefault)) {
+    .e <- match.arg(getOption("nlmixr2est.etaPolish", "newton"), c("none", "newton1", "newton"))
+    rxode2::rxAssignControlValue(ui, "etaPolish", .e)
+    rxode2::rxAssignControlValue(ui, "adjointEtaDefault", NULL)
+  }
+  if (
+    isTRUE(.ctl$outerOptDefault) &&
+      isTRUE(.ctl$fast) &&
+      identical(.ctl$outerOptTxt, "nlminb") &&
+      isTRUE(as.logical(.ctl$interaction)) &&
+      isTRUE(.ctl$nAGQ == 0)
+  ) {
+    rxode2::rxReq("RcppTrust")
+    rxode2::rxAssignControlValue(ui, "outerOpt", -1L)
+    rxode2::rxAssignControlValue(ui, "outerOptFun", .trustOuter)
+    rxode2::rxAssignControlValue(ui, "outerOptTxt", "trust")
+  }
+  invisible(NULL)
+}
+
 #' Set up an `adjointGrad = TRUE` fit: the data facts, and the forward gradient when the decline table
 #' rules the route out before anything is built
 #' @param ui model UI holding the fit's control
@@ -605,7 +639,7 @@
   .dir <- tryCatch(if (.foceiLapAdjScope(ui)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui), error = function(e) NULL)
   if (is.null(.foceiAdjointSplit(ui, .dir))) {
     .foceiAdjointSay(.foceiAdjointWhy$split)
-    rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
+    .foceiAdjointUndo(ui)
   }
   invisible(NULL)
 }
