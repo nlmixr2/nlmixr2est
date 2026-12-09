@@ -267,7 +267,8 @@ nmTest({
       .r0 <- .fitMsg(.adjMod, .c(FALSE, .fast))
       .r1 <- .fitMsg(.adjMod, .c(TRUE, .fast))
       expect_equal(sum(grepl("adjointGrad: the 'dop853' solver is not covered", .r1$msg)), 1L)
-      expect_equal(.r1$fit$env$nAdjSeeded, 0L)
+      # (the plain fit of a call without `fast` has no adjoint counters at all)
+      expect_true(is.null(.r1$fit$env$nAdjSeeded) || .r1$fit$env$nAdjSeeded == 0L)
       # the same fit as the call without the flag: objective, estimates, evaluation counts
       expect_identical(.r1$fit$objf, .r0$fit$objf)
       expect_identical(.r1$fit$theta, .r0$fit$theta)
