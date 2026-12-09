@@ -9181,7 +9181,7 @@ static bool analyticOuterGrad(double *theta, double *g) {
   // The adjoint solve was refused (a subject rxode2 declined at run time, or no layout): the fit stops here
   // and R runs it again as adjointGrad = FALSE (.foceiAdjointRefused), never on finite differences
   if (_gradPooled.ok && _gradPooled.adjOn && op_focei.adjRefusedSite == 38)
-    stop("adjointGrad: an observation at a zero prediction under an error variance that depends on the prediction is not covered");
+    stop("adjointGrad: the second-order sensitivities of the adjoint solve are inconsistent (an observation at a zero prediction under an error variance that depends on the prediction, for one)");
   if (_gradPooled.ok && _gradPooled.adjOn && op_focei.adjRefusedSite != 0)
     stop("adjointGrad: rxode2 declined %d subject(s) at run time (site #%d)", op_focei.adjRefusedSubjects,
          op_focei.adjRefusedSite);
@@ -21746,6 +21746,7 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
 struct LapSub {
   arma::mat Q;              // the sets' quadratures, (neta + 2) x np
   arma::mat Hn, Hi;         // Oi - sum A and its inverse
+  arma::mat Afwd;           // sum A from the forward second-order states
   arma::vec csVal;          // covariate scales
   // the endpoint (CMT) basis of this model while the engine sweeps: a model that shares the pool with a larger
   // one reads its endpoint switch (rxEq(CMT, n)) in its own numbering, which the companion's output gradients
@@ -21799,15 +21800,16 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
     const VaeOuterE &E = (*X.Es)[(size_t)cSub];
     // an observation at a zero prediction whose error variance follows the prediction (proportional error: log f, 1 / f^2):
     // the log-density and its derivatives are not defined there, the forward route has no gradient to match either
-    if (std::max(arma::abs(E.a).max(), arma::abs(E.A).max()) > 1e12) {
+    if (std::max(std::max(arma::abs(E.f).max(), arma::abs(E.a).max()), arma::abs(E.A).max()) > 1e10) {
       op_focei.lapKink = 1;
-      if (dbg) REprintf("[lapAdj] subject %d: derivatives of the log-density beyond 1e12 (a zero prediction)\n", cSub);
+      if (dbg) REprintf("[lapAdj] subject %d: the log-density or its derivatives beyond 1e10 (a zero prediction)\n", cSub);
       return -1;
     }
     arma::mat A(neta, neta);
     for (int k = 0; k < neta; ++k)
       for (int l = 0; l < neta; ++l) A(k, l) = arma::accu(E.A.slice(l).col(k));
-    S.Hn = *X.Oi - 0.5 * (A + A.t());
+    S.Afwd = 0.5 * (A + A.t());
+    S.Hn = *X.Oi - S.Afwd;
     arma::mat Lc;
     if (!S.Hn.is_finite() || !arma::chol(Lc, S.Hn) || !arma::inv_sympd(S.Hi, S.Hn)) {
       if (dbg) REprintf("[lapAdj] subject %d: the inner Hessian is not positive definite\n", cSub);
@@ -21829,6 +21831,22 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
   for (int k = 0; k < nSet; ++k)
     for (int p = 0; p < np; ++p) S.Q(k, p) = grad[(size_t)k * np + p];
   if (!S.Q.is_finite()) return 0;
+  {
+    // the sweep's rows of sum A (eta quadratures of the a_l sets) must be the forward second-order states' sum A: they
+    // are not at an observation at a zero prediction under a prediction-dependent variance (derivatives of log f), and
+    // not when the reversal does not follow the solve
+    arma::mat Aq = S.Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
+    Aq = 0.5 * (Aq + Aq.t());
+    double a0 = NA_REAL, r0 = NA_REAL;
+    rxGetSolveAtolRtol(&a0, &r0);
+    const double tol = std::max(1e-6, 1e3 * (R_FINITE(r0) ? r0 : 0.0)) * (1.0 + arma::norm(S.Afwd, "inf"));
+    if (!(arma::norm(Aq - S.Afwd, "inf") <= tol) || arma::abs(S.Q).max() > 1e10) {
+      op_focei.lapKink = 1;
+      if (dbg) REprintf("[lapAdj] subject %d: sweep sum A differs from the forward one by %g (limit %g)\n", cSub,
+                        arma::norm(Aq - S.Afwd, "inf"), tol);
+      return 0;
+    }
+  }
   ok = 1;
   return 0;
 }
