@@ -679,41 +679,65 @@ void foceiGradSubjectFullFR_(const arma::mat& a, const arma::cube& A, const arma
   g_out = g; etaP_out = etaP;
 }
 
+// Column l of slice k of a cube, as a raw pointer to nobs contiguous doubles.
+static inline const double *foceiCubeCol(const cube &T, int l, int k) {
+  return T.slice_memptr(k) + (size_t)l * T.n_rows;
+}
+
+// Ht, dHtD and (when second) d2HtDD with raw contiguous loops over the observations; the order of the
+// arithmetic is that of the element-access form, so the results are bitwise the same.
 static void foceiHessianDeterminant(const mat &a, const cube &A, const cube &Ath,
                                     const mat &aR, const cube &AR, const cube &AthR,
                                     const vec &Rv, const mat &Oi, int neta, int ndir,
                                     mat &Ht, std::vector<mat> &dHtD,
-                                    std::vector<std::vector<mat>> &d2HtDD) {
-  int nobs = a.n_rows;
+                                    std::vector<std::vector<mat>> &d2HtDD, bool second = true) {
+  const int nobs = a.n_rows;
   vec iR = 1.0 / Rv, iR2 = square(iR), iR3 = pow(iR, 3), iR4 = pow(iR, 4);
-  auto Ai = [&](const cube &T, int o, int l, int s, int t) { return T(o,l,s+t*ndir); };
+  const double *r1 = iR.memptr(), *r2 = iR2.memptr(), *r3 = iR3.memptr(), *r4 = iR4.memptr();
   // determinant Ht = Oi + sum(a a / R + 0.5 aR aR / R^2); dHtD / d2HtDD by (f,R) chain
   Ht = Oi;
-  for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) {
-    double v = 0.0; for (int o = 0; o < nobs; o++) v += a(o, l) * a(o, m) * iR[o] + 0.5 * aR(o, l) * aR(o, m) * iR2[o];
-    Ht(l, m) += v;
-  }
+  for (int l = 0; l < neta; l++) { const double *al = a.colptr(l), *Rl = aR.colptr(l);
+    for (int m = 0; m < neta; m++) { const double *am = a.colptr(m), *Rm = aR.colptr(m);
+      double v = 0.0; for (int o = 0; o < nobs; o++) v += al[o] * am[o] * r1[o] + 0.5 * Rl[o] * Rm[o] * r2[o];
+      Ht(l, m) += v;
+    } }
   dHtD.resize(ndir);
   for (int s = 0; s < ndir; s++) { mat D(neta, neta, fill::zeros);
-    for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) { double v = 0.0;
-      for (int o = 0; o < nobs; o++)
-        v += (A(o, l, s) * a(o, m) + a(o, l) * A(o, m, s)) * iR[o] - a(o, l) * a(o, m) * aR(o, s) * iR2[o] +
-          0.5 * (AR(o, l, s) * aR(o, m) + aR(o, l) * AR(o, m, s)) * iR2[o] - aR(o, l) * aR(o, m) * aR(o, s) * iR3[o];
-      D(l, m) = v; }
+    const double *aRs = aR.colptr(s);
+    for (int l = 0; l < neta; l++) { const double *al = a.colptr(l), *Rl = aR.colptr(l),
+        *Als = foceiCubeCol(A, l, s), *ARls = foceiCubeCol(AR, l, s);
+      for (int m = 0; m < neta; m++) { const double *am = a.colptr(m), *Rm = aR.colptr(m),
+          *Ams = foceiCubeCol(A, m, s), *ARms = foceiCubeCol(AR, m, s);
+        double v = 0.0;
+        for (int o = 0; o < nobs; o++)
+          v += (Als[o] * am[o] + al[o] * Ams[o]) * r1[o] - al[o] * am[o] * aRs[o] * r2[o] +
+            0.5 * (ARls[o] * Rm[o] + Rl[o] * ARms[o]) * r2[o] - Rl[o] * Rm[o] * aRs[o] * r3[o];
+        D(l, m) = v; } }
     dHtD[s] = D; }
+  d2HtDD.clear();
+  if (!second) return;
   d2HtDD.assign(ndir, std::vector<mat>(ndir));
   for (int s = 0; s < ndir; s++) for (int t = 0; t < ndir; t++) { mat D(neta, neta, fill::zeros);
-    for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) { double v = 0.0;
-      for (int o = 0; o < nobs; o++)
-        v += (Ai(Ath, o, l, s, t) * a(o, m) + A(o, l, s) * A(o, m, t) + A(o, l, t) * A(o, m, s) + a(o, l) * Ai(Ath, o, m, s, t)) * iR[o] -
-          (A(o, l, s) * a(o, m) + a(o, l) * A(o, m, s)) * aR(o, t) * iR2[o] -
-          (A(o, l, t) * a(o, m) + a(o, l) * A(o, m, t)) * aR(o, s) * iR2[o] - a(o, l) * a(o, m) * AR(o, s, t) * iR2[o] +
-          2.0 * a(o, l) * a(o, m) * aR(o, s) * aR(o, t) * iR3[o] +
-          0.5 * (Ai(AthR, o, l, s, t) * aR(o, m) + AR(o, l, s) * AR(o, m, t) + AR(o, l, t) * AR(o, m, s) + aR(o, l) * Ai(AthR, o, m, s, t)) * iR2[o] -
-          (AR(o, l, s) * aR(o, m) + aR(o, l) * AR(o, m, s)) * aR(o, t) * iR3[o] -
-          (AR(o, l, t) * aR(o, m) + aR(o, l) * AR(o, m, t)) * aR(o, s) * iR3[o] - aR(o, l) * aR(o, m) * AR(o, s, t) * iR3[o] +
-          3.0 * aR(o, l) * aR(o, m) * aR(o, s) * aR(o, t) * iR4[o];
-      D(l, m) = v; }
+    const double *aRs = aR.colptr(s), *aRt = aR.colptr(t);
+    const int st = s + t * ndir;
+    const double *ARst = foceiCubeCol(AR, s, t);   // AR(o, s, t): row o, column s, slice t
+    for (int l = 0; l < neta; l++) { const double *al = a.colptr(l), *Rl = aR.colptr(l),
+        *Als = foceiCubeCol(A, l, s), *Alt = foceiCubeCol(A, l, t), *ARls = foceiCubeCol(AR, l, s), *ARlt = foceiCubeCol(AR, l, t),
+        *Athl = foceiCubeCol(Ath, l, st), *AthRl = foceiCubeCol(AthR, l, st);
+      for (int m = 0; m < neta; m++) { const double *am = a.colptr(m), *Rm = aR.colptr(m),
+          *Ams = foceiCubeCol(A, m, s), *Amt = foceiCubeCol(A, m, t), *ARms = foceiCubeCol(AR, m, s), *ARmt = foceiCubeCol(AR, m, t),
+          *Athm = foceiCubeCol(Ath, m, st), *AthRm = foceiCubeCol(AthR, m, st);
+        double v = 0.0;
+        for (int o = 0; o < nobs; o++)
+          v += (Athl[o] * am[o] + Als[o] * Amt[o] + Alt[o] * Ams[o] + al[o] * Athm[o]) * r1[o] -
+            (Als[o] * am[o] + al[o] * Ams[o]) * aRt[o] * r2[o] -
+            (Alt[o] * am[o] + al[o] * Amt[o]) * aRs[o] * r2[o] - al[o] * am[o] * ARst[o] * r2[o] +
+            2.0 * al[o] * am[o] * aRs[o] * aRt[o] * r3[o] +
+            0.5 * (AthRl[o] * Rm[o] + ARls[o] * ARmt[o] + ARlt[o] * ARms[o] + Rl[o] * AthRm[o]) * r2[o] -
+            (ARls[o] * Rm[o] + Rl[o] * ARms[o]) * aRt[o] * r3[o] -
+            (ARlt[o] * Rm[o] + Rl[o] * ARmt[o]) * aRs[o] * r3[o] - Rl[o] * Rm[o] * ARst[o] * r3[o] +
+            3.0 * Rl[o] * Rm[o] * aRs[o] * aRt[o] * r4[o];
+        D(l, m) = v; } }
     d2HtDD[s][t] = D; }
 }
 
