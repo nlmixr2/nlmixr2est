@@ -3,6 +3,7 @@
 
 #include "../inst/include/nlmixr2est.h"
 #include "../inst/include/nlmixr2est_types.h"
+#include <RcppArmadillo.h>
 #include <RcppEigen.h>
 #include <Rcpp.h>
 #include <string>
@@ -633,6 +634,17 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
     Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
     rcpp_result_gen = Rcpp::wrap(vaeOuterSolve_(thVals, ebes, cols, cores, tol));
+    return rcpp_result_gen;
+END_RCPP
+}
+// foceiLapHLoad_
+bool foceiLapHLoad_(Nullable<List> stN);
+RcppExport SEXP _nlmixr2est_foceiLapHLoad_(SEXP stNSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Nullable<List> >::type stN(stNSEXP);
+    rcpp_result_gen = Rcpp::wrap(foceiLapHLoad_(stN));
     return rcpp_result_gen;
 END_RCPP
 }
