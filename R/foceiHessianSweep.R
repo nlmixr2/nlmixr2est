@@ -114,9 +114,12 @@
 #' @param fDirs every prediction direction (covariate directions included)
 #' @param covMap covariate directions (`.foceiAnalyticCovDirMap()`)
 #' @param sigTh theta numbers of the residual parameters, in rsig column order
+#' @param doses what the data's doses are (`.foceiHessianSweepDoses()`), which decides whether a dosing
+#'   modifier that reads a direction is covered (rxode2's modifier rows of the companion): letters `m`
+#'   (multiply records), `s` (steady-state doses), `i` (infusions), or `NA` (not known)
 #' @return list, or NULL when the sweep does not apply
 #' @noRd
-.foceiHessianSweepBody <- function(modTxt, st, mfDirs, fDirs, covMap, sigTh) {
+.foceiHessianSweepBody <- function(modTxt, st, mfDirs, fDirs, covMap, sigTh, doses = NA_character_) {
   .lines <- strsplit(.foceiUnbracket(modTxt), "\n", fixed = TRUE)[[1]]
   .eta <- mfDirs[startsWith(mfDirs, "ETA_")]
   .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
@@ -164,8 +167,20 @@
     hess = TRUE
   )
   .j <- .x$jacComp
-  # (a dosing modifier that reads a direction has second-order jump terms the engine does not form)
-  if (is.null(.j$h2$nb) || any(.j$h2$dep) || !identical(.x$st, unname(.ren[.zn]))) {
+  # a dosing modifier that reads a direction has second-order event terms.  The engine forms them for
+  # boluses when only bioavailabilities read one (`depBolus`), and for boluses and infusions when no modifier
+  # reads a state and the equations do not read time (`depMove`): then not at steady state, but for a bolus
+  # whose lag time reads no direction.  Never with multiply records (their factor is F amt).
+  .fl <- if (is.na(doses)) NULL else strsplit(doses, "", fixed = TRUE)[[1]]
+  .bio <- isTRUE(.j$h2$depBolus) &&
+    !is.na(doses) &&
+    !("m" %in% .fl) &&
+    if (isTRUE(.j$h2$depMove)) {
+      !("s" %in% .fl) || (!("i" %in% .fl) && !isTRUE(.j$h2$depKinds[["lag"]]))
+    } else {
+      !("i" %in% .fl)
+    }
+  if (is.null(.j$h2$nb) || (any(.j$h2$dep) && !.bio) || !identical(.x$st, unname(.ren[.zn]))) {
     return(NULL)
   }
   .src <- match(fDirs, mfDirs)
@@ -181,7 +196,7 @@
     col = .j$col,
     val = .j$val,
     h2 = as.integer(rbind(.j$h2$row, .j$h2$u, .j$h2$r, .j$h2$val)),
-    dim = as.integer(c(.j$h2$nb, .j$h2$nh, .j$h2$nOut, any(.j$h2$dep))),
+    dim = as.integer(c(.j$h2$nb, .j$h2$nh, .j$h2$nOut, if (!.bio) any(.j$h2$dep) else if (isTRUE(.j$h2$depMove)) 3L else 2L)),
     z = .zn,
     zx = .zx,
     ze = .ze,
@@ -251,7 +266,7 @@
 #' ss = 1 doses are covered.  With an older rxode2 all of them are refused.
 #' @param ui model UI
 #' @param data the fit's data
-#' @return list(evBad, ss, evPairs), or NULL when the data cannot be read
+#' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult), or NULL when the data cannot be read
 #' @noRd
 .foceiHessianSweepFacts <- function(ui, data) {
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
@@ -285,7 +300,14 @@
   list(
     evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
     ss = .ss,
-    evPairs = .evPairs
+    evPairs = .evPairs,
+    # for a model whose dosing modifiers read a direction: steady-state doses, infusions, multiply records
+    anySs = any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 19, 20, 40)),
+    anyInf = any(.col("RATE") != 0, na.rm = TRUE) ||
+      any(.col("DUR") != 0, na.rm = TRUE) ||
+      any(!(.whI %in% c(0, 4, 5))) ||
+      any(!(.wh0 %in% c(1, 10))),
+    anyMult = any(.evid == 6) || any(.whI == 5)
   )
 }
 
@@ -358,4 +380,17 @@
     rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, data))
   }
   invisible(NULL)
+}
+
+#' What the fit's doses are, for a sweep model whose dosing modifiers read a direction
+#' @param ui model UI holding the fit's control (the data facts of a trust fit that asks for the sweep)
+#' @return letters `m` (multiply records), `s` (steady-state doses), `i` (infusions); `NA` when
+#'   the data facts are not known or the installed rxode2's pair rows do not cross event records
+#' @noRd
+.foceiHessianSweepDoses <- function(ui) {
+  .f <- rxode2::rxGetControl(ui, "hessianSweepFacts", NULL)
+  if (!isTRUE(.f$evPairs)) {
+    return(NA_character_)
+  }
+  paste0("", if (isTRUE(.f$anyMult)) "m", if (isTRUE(.f$anySs)) "s", if (isTRUE(.f$anyInf)) "i")
 }

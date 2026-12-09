@@ -2323,6 +2323,7 @@
 ) {
   order <- as.integer(order)
   minimal <- isTRUE(minimal) && order >= 2L && !isTRUE(third) && "symmetric" %in% names(formals(rxode2::.rxSens))
+  .minAsked <- minimal
   .key <- tryCatch(
     paste0(
       rxUiGet.foceiModelDigest(list(ui)),
@@ -2342,7 +2343,7 @@
       if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(llik)) "|llk",
       if (minimal) "|min",
-      if (minimal && .foceiHessianSweepPlan(ui)$ask) "|hs",
+      if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
         paste(c("|adj", adj$adjTheta, adj$type, adj$scale, unlist(adj$facts), adj$focei), collapse = ",")
       }
@@ -2872,8 +2873,12 @@
         collapse = "\n"
       )
       # the sweep Hessian's companion of the minimal model
-      .hs <- if (minimal && .foceiHessianSweepPlan(ui)$ask) {
-        tryCatch(.foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh), error = function(e) NULL)
+      # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
+      .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
+        tryCatch(
+          .foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh, .foceiHessianSweepDoses(ui)),
+          error = function(e) NULL
+        )
       }
       # adjointGrad: the first-order model becomes its adjoint expansion
       .adj <- NULL

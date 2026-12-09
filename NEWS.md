@@ -171,15 +171,19 @@
   fit that does not set the option.
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
-  `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit (liblsoda,
-  no steady state, no modeled `f()`/`alag()`/`rate()`/`dur()`) from one seeded reverse sweep over the
+  `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit (liblsoda)
+  from one seeded reverse sweep over the
   recorded steps of one solve of the minimal second-order model, with rxode2's pair quadratures, instead of
   finite differences of the third-order sensitivities over extra solves of the full second-order model.
   Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
   once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
-  covered (AGQ, another solver, steady state, replace/multiply/EVID 2/missing-DV records, a dose
-  parameter that reads an eta, an rxode2 without the pair quadratures) says why once and keeps the full grid
-  and the existing Hessian.  If the engine refuses a subject at run time, the Hessian call fails with the
+  covered (AGQ, another solver, `ss = 2` doses, compartment-off or EVID 7 records, a dosing modifier that
+  reads an eta or a structural theta together with steady-state doses, multiply records or equations that read
+  time, an rxode2 without the pair quadratures) says why once and keeps the full grid and the existing Hessian.
+  With an rxode2 whose pair rows cross event records (nlmixr2/rxode2#2180) the sweep also serves data with
+  steady-state doses (`ss = 1` boluses and infusions, any number per subject), replace and multiply records,
+  EVID 2, missing-DV and MDV = 1 records, and models whose bioavailability, lag time, rate or duration reads an
+  eta (boluses and infusions; such a model keeps the full second-order grid and the sweep runs on it).  If the engine refuses a subject at run time, the Hessian call fails with the
   reason and `trust` continues with its BFGS update for the rest of the fit (a warning names the reason).
   The covariance step takes its R matrix from the same sweep, for FOCEI and both FOCE variants: one
   forward-minimal solve and one backward sweep at the final estimates, with the Omega elements on the natural
