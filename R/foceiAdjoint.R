@@ -61,8 +61,11 @@
   .f$tv <- sort(setdiff(.cv, rxode2::rxGetControl(ui, "foceiConstCovs", NULL)))
   # additional doses (ADDL): a lag time with them is declined
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
-  if (!is.null(.rd)) names(.rd) <- toupper(names(.rd))
-  .f$addl <- is.null(.rd) || ("ADDL" %in% names(.rd) && any(suppressWarnings(as.numeric(.rd[["ADDL"]])) > 0, na.rm = TRUE))
+  if (!is.null(.rd)) {
+    names(.rd) <- toupper(names(.rd))
+  }
+  .f$addl <- is.null(.rd) ||
+    ("ADDL" %in% names(.rd) && any(suppressWarnings(as.numeric(.rd[["ADDL"]])) > 0, na.rm = TRUE))
   .f$dose <- .foceiAdjointDoseKinds(data)
   .f
 }
@@ -207,7 +210,8 @@
     # `ss` is the sweep Hessian's notion (FALSE with an rxode2 that crosses steady-state records), `anySs` the data's own.
     lagSs = function(x) {
       if (
-        (isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)) && any(grepl("^\\s*(alag|lag)\\(", x$dose)) &&
+        (isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)) &&
+          any(grepl("^\\s*(alag|lag)\\(", x$dose)) &&
           !.foceiAdjointDoseCaps()[["lagSs"]]
       ) {
         "a lag with steady-state doses is not covered"
@@ -350,7 +354,9 @@
   if (is.null(.f)) {
     return("the installed rxode2 does not jump the tangents at a dose")
   }
-  .r <- tryCatch(.f(paste(base, collapse = "\n"), mfDirs[startsWith(mfDirs, "ETA_")], tan, .kind), error = function(e) NULL)
+  .r <- tryCatch(.f(paste(base, collapse = "\n"), mfDirs[startsWith(mfDirs, "ETA_")], tan, .kind), error = function(e) {
+    NULL
+  })
   if (is.null(.r)) {
     return("the dose jump of the tangents could not be built")
   }
