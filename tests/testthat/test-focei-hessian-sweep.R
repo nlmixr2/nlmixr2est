@@ -709,4 +709,50 @@ nmTest({
       1L
     )
   })
+  test_that("a linCmt() model says that it is a linCmt() model, once, and keeps main's Hessian", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    skip_if_not_installed("rxode2lincmt")
+    lin <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        cp <- linCmt()
+        cp ~ add(add.sd)
+      })
+    }
+    .m <- character(0)
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      withCallingHandlers(
+        suppressWarnings(nlmixr2(
+          lin,
+          nlmixr2data::theo_sd,
+          "focei",
+          foceiControl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            fast = TRUE,
+            outerOpt = "trust",
+            maxOuterIterations = 2L
+          )
+        )),
+        message = function(m) {
+          .m <<- c(.m, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+    })
+    expect_equal(sum(grepl("outer Hessian sweep: a linCmt() model is not covered", .m, fixed = TRUE)), 1L)
+    expect_false(any(grepl("a dosing modifier that reads a direction", .m, fixed = TRUE)))
+  })
 })
