@@ -80,7 +80,7 @@ nmTest({
         linCmt() ~ add(add.sd) + prop(prop.sd)
       })
     }
-    .q <-function(ui, est, ctl) {
+    .q <- function(ui, est, ctl) {
       suppressMessages(suppressWarnings(.nlmixr(ui, nlmixr2data::theo_sd, est, control = ctl)))
     }
     .zero <- list(print = 0, maxOuterIterations = 0L, covMethod = "", calcTables = FALSE)
@@ -205,7 +205,7 @@ nmTest({
         linCmt() ~ add(add.sd) + prop(prop.sd)
       })
     }
-    fit <-.nlmixr(one.cmt, nlmixr2data::theo_sd, "focei", control = foceiControl(print = 0, covMethod = ""))
+    fit <- .nlmixr(one.cmt, nlmixr2data::theo_sd, "focei", control = foceiControl(print = 0, covMethod = ""))
     expect_equal(fit$control$interaction, 1L)
     ph <- suppressMessages(.nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = fit$control))
     expect_equal(ph$control$interaction, 1L)
