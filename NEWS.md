@@ -1,5 +1,14 @@
 # nlmixr2est (development version)
 
+## New features
+
+- Laplace/AGQ fits that use the exact inner Hessian now warn, once at the final
+  estimates, naming the subjects whose `-H_i` is indefinite or has
+  `lambda_min / lambda_max < 1e-8`.  There the objective is ill-posed
+  (-2LL goes to -Inf as `lambda_min -> 0`) and the EBE need not be a maximum,
+  so FOCEi or a different parameterization is a better choice.  Mixture fits
+  name each subject once.  Objective and estimates are unchanged.
+
 ## Performance
 
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
@@ -187,6 +196,14 @@
 
 - The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid; a model with a modeled `f()`/`alag()`/`rate()`/`dur()` keeps the full grid too, and so does a fit whose outer optimizer needs the analytic outer Hessian (`outerOpt = "trust"` with `outerTrustHessian = "auto"`/`"analytic"`, the default for fast FOCEI, `"nlminb"` with `"analytic"` only, or any custom `outerOpt` function), because that Hessian reads the theta-theta rows; the smaller grid therefore serves the gradient-only optimizers (e.g. `outerOpt = "lbfgsb3c"`, `"nlminb"` with its default BFGS curvature, or `outerTrustHessian = "bfgs"`/`"fd"`).
 
+- `saemControl(nmc = "auto")` is the new default and picks the number of
+  chains from the data: 3 for 25 subjects or fewer, sparse sampling
+  (`rxode2::rxSparseRich()`, sparsest endpoint), `mix()` models or residual
+  parameters sampled through temporary etas, 1 for 50 or more richly sampled
+  subjects, and 2 otherwise.  Large richly sampled fits run about 3 times
+  faster.  `nmc = 3` restores the old behavior and `nmc = "monolix"` uses
+  Monolix's rule, `ceiling(50 / N)` chains.  `fit$saemNmc` reports the number
+  of chains the fit ran (#1607).
 - The analytic outer gradient and `covMethod = "analytic"` covariance now handle
   a structural parameter that is the mu-reference of more than one random effect
   (one typical value entering two parameters, each with its own eta), which
@@ -674,6 +691,8 @@
 
 ## Bug fixes
 
+- `covFull = TRUE` repairs an indefinite full R the way the native theta step does, so the reported covariance no longer depends on the sign of a noise-level eigenvalue (#1698).
+
 - The persisted FOCEi model cache (`rxCreateCache()`) is now also keyed on the
   analytic outer gradient's sensitivity direction map, so a model compiled
   for another map (after a change in which thetas reuse an eta's direction)
@@ -937,6 +956,11 @@
 
 ### Estimation
 
+- The analytic (`fast = TRUE`) outer gradient of an `ll()` endpoint (also
+  `est = "laplace"`) differenced the inner Hessian with 2 points, which
+  biased the column of a residual theta such as `prop.sd` by about 2e-5
+  relative.  Non-mu-referenced thetas now take a 4-point difference (two
+  more solves each; 13-24% slower gradient on the tested models).
 - `est = "saem"`'s uninformative-eta test no longer flags an eta that enters
   the prediction linearly (e.g. `v <- tv + eta.v` in a dose-free model); it
   only looked at the prediction's curvature, so those etas were frozen and
