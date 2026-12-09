@@ -99,6 +99,9 @@ static OdeModelReg _odeReg[odeSlotN];
 // header does not say which model filled it.  So a model other than the solved
 // one keeps its own block only while the solved model keeps none.
 static inline bool odeSwapScOwn(const OdeModelReg &m, rx_solve *rx) {
+#ifdef RXODE2_SUBJCONST_TAG
+  (void)m; (void)rx; return true;   // rxode2 stamps each block with its model: every model keeps its own
+#endif
   if (rx == NULL || rx->nSubjConst <= 0) return true;
   return rx->op != NULL && m.scMv == rx->op->modNamePtr;
 }
