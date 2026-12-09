@@ -170,7 +170,12 @@
       ## (am$sigTh, i.e. ini() order); the kernel's sigma slots follow ef$sgName (additive
       ## first).  sigCol is the rsig column of each kernel sigma slot.
       .sigCol <- match(ui$iniDf$ntheta[match(.sgK, ui$iniDf$name)], am$sigTh)
-      if (anyNA(.sigCol)) {
+      ## a covariate coefficient in closed form: its kernel row (its eta's) times the subject's
+      ## rx_cs_ column (gScale pairs: kernel slot, cs column)
+      ## (an adjoint model scales them itself, adjType 2)
+      .csScaled <- if (is.null(am$adj)) st$dir$covScaled else character(0)
+      .csCol <- match(ui$iniDf$ntheta[match(.csScaled, ui$iniDf$name)], am$csTh)
+      if (anyNA(.sigCol) || anyNA(.csCol)) {
         return(NULL)
       }
       ## ntheta position of each structural theta -- the ll() perturbation of a non-mu
@@ -191,7 +196,8 @@
             length(st$dir$thStruct) + length(st$ef$sgName) + seq_along(st$dir$rOnly) - 1L,
             match(st$dir$rOnly, st$dir$thStruct) - 1L
           )),
-          nom = as.integer(length(st$dOiEst)),
+          gScale = as.integer(rbind(match(.csScaled, st$dir$thStruct) - 1L, .csCol - 1L)),
+          nom =as.integer(length(st$dOiEst)),
           dirTh = as.integer(st$dir$dirTh),
           sigCol = as.integer(.sigCol),
           lamDir = as.integer(st$dir$lamDir),
@@ -620,7 +626,8 @@
     neta,
     sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
     sharedTheta = .foceiSharedThetas(ui),
-    rOnly = names(.foceiMuRefROnly(ui))
+    rOnly = names(.foceiMuRefROnly(ui)),
+    covScale = .foceiMuRefCovScale(ui)
   )
   if (is.null(.dir)) {
     return(NULL)
@@ -822,7 +829,8 @@
     neta,
     sharedEta = unname(.foceiEtaOccurrence(ui) > 1L),
     sharedTheta = .foceiSharedThetas(ui),
-    rOnly = names(.foceiMuRefROnly(ui))
+    rOnly = names(.foceiMuRefROnly(ui)),
+    covScale = .foceiMuRefCovScale(ui)
   )
 }
 
@@ -952,18 +960,12 @@ rxUiGet.foceiOuter <- function(x, ...) {
   # quadrature nodes are extra eta points on the same sensitivity solve, so the
   # direction set and the symbolic expansion are unchanged.  (The nodes themselves solve
   # a cheaper 1st-order model -- see rxUiGet.foceiOuterNode.)
-  # ll()/generalized endpoint (needOptimHess, interaction=0; est = "laplace" too):
-  # rx_pred_ is the log-density and the same augmented model supplies its 1st/2nd-order
-  # eta/theta derivatives -- build over the ll() direction set
-  .dirLL <- NULL
-  if (.foceiLLGradInScope(.ui, .caller)) {
-    .dir <- .dirLL <- .foceiOuterDirsLL(.ui)
-  } else {
-    .dir <- .foceiOuterDirs(.ui, .caller)
-  }
+  .dir <- .foceiOuterDirSet(.ui, .caller)
   if (is.null(.dir)) {
     return(NULL)
   }
+  # an ll() endpoint's outer model also carries the 3rd-order eta block
+  .dirLL <- if (.foceiLLGradInScope(.ui, .caller)) .dir
   # adjointGrad: eta directions only, the rest by the adjoint; a decline keeps the forward model, said once
   .adj <- if (is.null(.dirLL)) .foceiAdjointSplit(.ui, .dir)
   .why <- .foceiAdjointWhy$split
@@ -1005,6 +1007,22 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .am
 }
 attr(rxUiGet.foceiOuter, "rstudio") <- emptyenv()
+
+#' The direction set `foceiOuter` builds over, or `NULL` when out of analytic scope
+#'
+#' An ll()/generalized endpoint (needOptimHess, interaction=0; est = "laplace" too) takes the
+#' ll() direction set: its rx_pred_ is the log-density and the same augmented model supplies
+#' its 1st/2nd-order eta/theta derivatives.
+#' @param ui rxode2 ui
+#' @param caller `.analyticGradCaller(ui)`
+#' @return `.foceiAnalyticDirections()` list or `NULL`
+#' @noRd
+.foceiOuterDirSet <- function(ui, caller = .analyticGradCaller(ui)) {
+  if (is.na(caller)) {
+    return(NULL)
+  }
+  if (.foceiLLGradInScope(ui, caller)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui, caller)
+}
 
 #' Augmented model for the AGQ quadrature NODES: the same direction set as `foceiOuter`
 #' but 1st order only.

@@ -179,6 +179,13 @@
   .type <- ifelse(dir$dirTh <= .neta, 0L, 1L)
   .src <- ifelse(.type == 0L, dir$dirTh, 0L)
   .scale <- rep("", .nth)
+  # a covariate coefficient the outer directions take in closed form points at its eta
+  .csS <- .foceiMuRefCovScale(ui)
+  for (.p in which(dir$thStruct %in% dir$covScaled)) {
+    .th <- ui$iniDf$ntheta[match(dir$thStruct[.p], ui$iniDf$name)]
+    .type[.p] <- 2L
+    .scale[.p] <- .csS[[paste0("THETA_", .th, "_")]]$scale
+  }
   for (.p in which(.type == 1L)) {
     .m <- .cm[[.nm[.p]]]
     .e <- if (is.null(.m)) NA_integer_ else match(.m$etaDir, dir$dirs)
