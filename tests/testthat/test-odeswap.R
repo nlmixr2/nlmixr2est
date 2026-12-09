@@ -382,6 +382,8 @@ nmTest({
     expect_identical(.chk(.pool[1:2], rep(TRUE, 2), .pool), "")
     # another position
     expect_match(.chk(c("THETA[2]", "THETA[1]", "ETA[1]"), rep(TRUE, 3), .pool), "another position")
+    # a name that is only declared, at another position, is read by nothing
+    expect_identical(.chk(c("THETA[2]", "THETA[1]", "ETA[1]"), c(FALSE, FALSE, TRUE), .pool), "")
     # the pool model's THETA_1_ spelling is the same parameter
     expect_identical(.chk(.pool, rep(TRUE, 3), c("THETA_1_", "THETA_2_", "ETA_1_")), "")
     # a parameter the text reads that the pool does not have: read past the slice (its position holds a neighbour's value)
