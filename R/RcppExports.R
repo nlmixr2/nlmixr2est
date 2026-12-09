@@ -188,6 +188,10 @@ sqrtm <- function(m) {
     .Call(`_nlmixr2est_sqrtm`, m)
 }
 
+covFdFullRepair_ <- function(R, cholSEtol, cholAccept) {
+    .Call(`_nlmixr2est_covFdFullRepair_`, R, cholSEtol, cholAccept)
+}
+
 #' Fit/Evaluate FOCEi
 #'
 #' This shouldn't be called directly.
