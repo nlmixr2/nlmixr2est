@@ -67,13 +67,13 @@
 #'
 #' @param nmc Number of Markov Chains.  The default \code{"auto"} uses 3
 #'     chains for 25 subjects or fewer, sparse sampling (see
-#'     \code{rxode2::rxSparseRich()}; the sparsest endpoint decides) or
-#'     residual parameters sampled through temporary etas, 1 for 50 or more
-#'     richly sampled subjects, and 2 otherwise.  \code{"monolix"} uses
-#'     Monolix's automatic rule, \code{ceiling(50 / N)} chains for \code{N}
-#'     subjects.  A number fixes the chain count.  More chains make the MC
-#'     integration more accurate at the cost of more computation.  In Monolix
-#'     this is equivalent to \code{L}.
+#'     \code{rxode2::rxSparseRich()}; the sparsest endpoint decides), a
+#'     \code{mix()} model or residual parameters sampled through temporary
+#'     etas, 1 for 50 or more richly sampled subjects, and 2 otherwise.
+#'     \code{"monolix"} uses Monolix's automatic rule, \code{ceiling(50 / N)}
+#'     chains for \code{N} subjects.  A number fixes the chain count.  More
+#'     chains make the MC integration more accurate at the cost of more
+#'     computation.  In Monolix this is equivalent to \code{L}.
 #'
 #' @param nu This is a vector of 3 integers. They represent the
 #'     numbers of transitions of the three different kernels used in
@@ -1096,13 +1096,14 @@ rxUiDeparse.saemControl <- function(object, var) {
 #' @param nObs observations of each subject
 #' @param residMcmc `TRUE` when the chains also sample residual parameters
 #'   (saem's temporary etas)
+#' @param mixture `TRUE` for a `mix()` model
 #' @param sampling `"sparse"`, `"mixed"` or `"rich"` (`.saemSampling()`);
 #'   computed from `nObs` when `NULL`
 #' @return integer number of chains; `"auto"` gives 3 for 25 subjects or
-#'   fewer, sparse sampling or `residMcmc`, 1 for 50 or more richly sampled
-#'   subjects, else 2; `"monolix"` gives `ceiling(50 / N)`
+#'   fewer, sparse sampling, `residMcmc` or `mixture`, 1 for 50 or more
+#'   richly sampled subjects, else 2; `"monolix"` gives `ceiling(50 / N)`
 #' @noRd
-.saemNmc <- function(nmc, nObs, residMcmc = FALSE, sampling = NULL) {
+.saemNmc <- function(nmc, nObs, residMcmc = FALSE, mixture = FALSE, sampling = NULL) {
   .n <- length(nObs)
   if (identical(nmc, "monolix")) {
     return(as.integer(ceiling(50 / .n)))
@@ -1113,7 +1114,7 @@ rxUiDeparse.saemControl <- function(object, var) {
   if (is.null(sampling)) {
     sampling <- .saemSampling(NULL, nObs)
   }
-  if (.n <= 25L || residMcmc || sampling == "sparse") {
+  if (.n <= 25L || residMcmc || mixture || sampling == "sparse") {
     return(3L)
   }
   if (.n >= 50L && sampling == "rich") {

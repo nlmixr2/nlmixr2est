@@ -10,6 +10,7 @@ test_that("nmc = \"auto\" drops chains only for many richly sampled subjects", {
   expect_identical(.saemNmc("auto", rep(4, 120)), 1L)
   expect_identical(.saemNmc("auto", c(rep(3, 61), rep(20, 59))), 2L)
   expect_identical(.saemNmc("auto", rep(20, 120), residMcmc = TRUE), 3L)
+  expect_identical(.saemNmc("auto", rep(20, 120), mixture = TRUE), 3L)
   # rxode2::rxSparseRich()'s type, when given, decides the sampling
   expect_identical(.saemNmc("auto", rep(20, 120), sampling = "sparse"), 3L)
   expect_identical(.saemNmc("auto", rep(20, 120), sampling = "mixed"), 2L)
