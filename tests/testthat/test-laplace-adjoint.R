@@ -655,4 +655,35 @@ nmTest({
       expect_equal(.f1$objf, .f0$objf, tolerance = 1e-6, info = paste("pois", .est))
     }
   })
+
+  test_that("a covariate coefficient and a time-varying record covariate: the adjoint gradient is the forward one, the route ran", {
+    .skipAdj()
+    .cov <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        wcl <- 0.3
+        wv <- 0.1
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + wcl * log(WT / 70))
+        v <- exp(tv + eta.v + wv * log(WT / 70))
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .g <- .grads(.cov, nlmixr2data::theo_sd)
+    expect_gt(.g$f1$env$nAdjSeeded, 0L)
+    expect_true(all(c("wcl", "wv") %in% names(.g$adj$gradient)))
+    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+    # the covariate coefficients' entries are not zero (a dropped covariate scale would zero or mis-scale them)
+    expect_true(all(abs(.g$adj$gradient[c("wcl", "wv")]) > 1e-8))
+  })
 })
