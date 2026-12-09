@@ -51,6 +51,7 @@ saemControl(
   adjObf = TRUE,
   sumProd = FALSE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   tol = NULL,
   itmax = 30,
   type = c("newuoa", "nelder-mead"),
@@ -376,6 +377,12 @@ or `"combined2"`, where variances add:
 \deqn{y = f + \sqrt{a^2 + b^2\times f^{2\times c}} \times \varepsilon}{y = f + sqrt(a^2 + b^2*(f^c)^2)*err}.
 Here y = observed, f = predicted, a = additive sd, b = proportional/power
 sd, c = power exponent (1 in the proportional case).}
+
+\item{propZero}{How a residual error that scales the prediction treats a
+prediction of exactly 0.  `"focei"` (default) uses the prediction as is,
+as every other estimation method does: a residual variance of 0 is taken
+as 1 and a tiny one is floored.  `"legacy"` is the rule of earlier versions,
+which takes a zero prediction as 1 in the proportional term.}
 
 \item{tol}{This is the tolerance for the regression models used
 for complex residual errors (ie add+prop etc)}
