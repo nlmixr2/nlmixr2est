@@ -12,8 +12,8 @@ nmTest({
     })
   }
   .fit <- function(...) {
-    suppressWarnings(.nlmixr(one.cmt, theo_sd, est = "saem",
-      control = saemControl(nmc = 1, print = 0, calcTables = FALSE, seed = 42L, ...)))
+    .ctl <- saemControl(nmc = 1, print = 0, calcTables = FALSE, seed = 42L, ...)
+    suppressWarnings(.nlmixr(one.cmt, theo_sd, est = "saem", control = .ctl))
   }
   .th <- c("tka", "tcl", "tv")
 

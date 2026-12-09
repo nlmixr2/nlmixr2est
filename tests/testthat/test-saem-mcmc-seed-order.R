@@ -144,8 +144,20 @@ nmTest({
     # mixture with no phi0 block
     for (.a in list(c(3L, 2L, 1L, 4L, 2L, 5L), c(2L, 0L, 3L, 6L, 3L, 4L))) {
       .lay <- function(niter, nuFirst, nuMass = 0L, covStart = 0L, nmcCov = 0L) {
-        saemSeedLayoutTest_(c(2L, 2L, 2L), .a[1], .a[2], .a[3], .a[4], .a[5], .a[6], niter, nuFirst, nuMass,
-                            covStart, nmcCov)
+        saemSeedLayoutTest_(
+          c(2L, 2L, 2L),
+          .a[1],
+          .a[2],
+          .a[3],
+          .a[4],
+          .a[5],
+          .a[6],
+          niter,
+          nuFirst,
+          nuMass,
+          covStart,
+          nmcCov
+        )
       }
       # the mass kernel runs only without a mixture
       for (.nuMass in if (.a[3] == 1L) c(0L, 2L) else 0L) {
