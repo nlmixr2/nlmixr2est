@@ -30,7 +30,11 @@
   } else if (isTRUE(.f$ss)) {
     "steady-state doses are not covered"
   } else if (isTRUE(.f$evBad)) {
-    "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
+    if (isTRUE(.f$evPairs)) {
+      "compartment-off or EVID = 7 records are not covered"
+    } else {
+      "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
+    }
   } else {
     NULL
   }
@@ -237,11 +241,13 @@
 
 #' What the data say the sweep needs to know
 #'
-#' `evBad`: records the sweep does not transpose (compartment off, EVID 2/7, missing DV,
-#' MDV = 1 observations, replace/multiply); `ss`: steady-state doses.
+#' `evBad`: records the sweep does not transpose; `ss`: steady-state doses.  With an rxode2 whose pair
+#' rows cross event records (`evPairs`, nlmixr2/rxode2#2180) `evBad` is compartment-off and EVID 7 records
+#' only: EVID 2, missing-DV, MDV = 1, replace and multiply records are covered.  With an older rxode2
+#' all of them are refused.
 #' @param ui model UI
 #' @param data the fit's data
-#' @return list(evBad, ss), or NULL when the data cannot be read
+#' @return list(evBad, ss, evPairs), or NULL when the data cannot be read
 #' @noRd
 .foceiHessianSweepFacts <- function(ui, data) {
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
@@ -267,10 +273,21 @@
   .noObs <- (length(.dv) == length(.evid) && any(is.na(.dv) & .obs)) ||
     (length(.mdv) == length(.evid) && any(!is.na(.mdv) & .mdv != 0 & .obs))
   .rm <- any(.evid %in% c(5, 6)) || any(.whI %in% c(4, 5))
+  .evPairs <- .foceiHessianSweepEvents()
   list(
-    evBad = any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
-    ss = .ss
+    evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
+    ss = .ss,
+    evPairs = .evPairs
   )
+}
+
+#' Do the installed rxode2's pair rows cross event records (steady-state doses, replace / multiply,
+#' records without a jump: nlmixr2/rxode2#2180)?  That rxode2 has the `allBase` argument of
+#' `.rxAdjointSeeded()`.
+#' @return logical
+#' @noRd
+.foceiHessianSweepEvents <- function() {
+  "allBase" %in% names(formals(rxode2::.rxAdjointSeeded))
 }
 
 #' `THETA[n]`/`ETA[n]` -> `THETA_n_`/`ETA_n_` (rxFromSE() writes the bracket form)
