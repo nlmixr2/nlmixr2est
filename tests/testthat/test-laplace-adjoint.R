@@ -545,7 +545,10 @@ nmTest({
     .x$facts$evBad <- TRUE
     expect_match(.foceiLapAdjTable$control$events(.x), "replace, multiply", fixed = TRUE)
     expect_match(
-      .foceiLapAdjDeclines("text", list(lines = character(0), dose = "alag(depot)=exp(THETA_4_+ETA_1_)", pastLines = character(0))),
+      .foceiLapAdjDeclines(
+        "text",
+        list(lines = character(0), dose = "alag(depot)=exp(THETA_4_+ETA_1_)", pastLines = character(0))
+      ),
       "lag",
       fixed = TRUE
     )
