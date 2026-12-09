@@ -21948,6 +21948,12 @@ static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> 
   return gOut.is_finite() || declineHere(37);
 }
 
+// the constant the AGQ objective's node values carry beyond -Phi + log W + x'x: adjLik adds nNonNormal * log sqrt(2 pi) to the log-likelihood
+// (it matters only against the agqLow / agqHi bounds)
+static double aqNodeOffset(int i) {
+  const focei_ind *f = &inds_focei[i];
+  return (f->nNonNormal && op_focei.adjLik) ? (double)(f->nNonNormal - f->nCensLl) * M_LN_SQRT_2PI : 0.0;
+}
 // ---- AGQ gradient of an ll() endpoint on the Laplace adjoint model -------------------------------------------------
 // The objective is a log-sum over the nodes eta_j = eta^ + sqrt(2) G x_j (G the inverse upper Cholesky factor of the exact
 // inner Hessian Hn) less half the log-determinant; its gradient (derivation in AGQ-ADJOINT.md) is the Laplace one with
@@ -21972,10 +21978,33 @@ static bool lapAdjAgqGrad(const FoceiGradPooledSetup &G, const std::vector<doubl
   std::vector<LapSub> S;
   int site = lapSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, Es, S, lapAgqH);
   if (site != 0) { op_focei.adjRefusedSite = site; return declineHere(site); }
-  std::vector<arma::mat> Ginv((size_t)nsub);
+  // a grid that does not follow the mode (agqCenter "prior" / "start"): the objective's own centre and scale place the nodes and the
+  // gradient has no mode term and no determinant term (see adjAgqRun)
+  const bool fixedGrid = op_focei.aqCenter == 2 || (op_focei.aqCenter == 1 && !_aqRanking);
+  const double aqLo = op_focei.aqLow, aqHi = op_focei.aqHi;
+  std::vector<arma::mat> Ginv((size_t)nsub), scl((size_t)nsub);
+  std::vector<arma::vec> ctr((size_t)nsub);
+  arma::mat Uch;
+  if (fixedGrid && op_focei.aqCenter == 2 && !arma::chol(Uch, Oi)) return declineHere(18);
   for (int i = 0; i < nsub; ++i) {
+    if (fixedGrid) {
+      if (op_focei.aqCenter == 2) {
+        ctr[(size_t)i].zeros(neta);
+        if (!arma::inv(scl[(size_t)i], arma::trimatu(Uch))) return declineHere(20);
+      } else {
+        if (i >= (int)_aqStartSet.size() || !_aqStartSet[(size_t)i]) return declineHere(18);
+        ctr[(size_t)i] = arma::vec(&_aqStartCenter[(size_t)i * neta], neta);
+        scl[(size_t)i] = arma::mat(&_aqStartScale[(size_t)i * neta * neta], neta, neta);
+      }
+      continue;
+    }
     arma::mat ch;
     if (!arma::chol(ch, S[(size_t)i].Hn)) return declineHere(18);
+    if (op_focei.cholSEOpt != 0.0) {
+      // the objective's generalized Cholesky is the plain factor unless it had to repair the matrix (then not smooth)
+      const arma::mat chSE = cholSE__(S[(size_t)i].Hn, op_focei.cholSEtol);
+      if (!chSE.is_finite() || arma::abs(chSE - ch).max() > 1e-9 * (1.0 + arma::abs(ch).max())) return declineHere(41);
+    }
     if (!R_finite(arma::rcond(S[(size_t)i].Hn)) || arma::rcond(S[(size_t)i].Hn) < 1e-10) return declineHere(19);
     if (!arma::inv(Ginv[(size_t)i], arma::trimatu(ch))) return declineHere(20);
   }
@@ -21985,7 +22014,8 @@ static bool lapAdjAgqGrad(const FoceiGradPooledSetup &G, const std::vector<doubl
   for (int k = 0; k < nn; ++k) {
     arma::mat etaK((unsigned int)nsub, (unsigned int)neta);
     for (int i = 0; i < nsub; ++i)
-      etaK.row(i) = ebes.row(i) + (M_SQRT2 * (Ginv[(size_t)i] * qx.row(k).t())).t();
+      etaK.row(i) = fixedGrid ? arma::rowvec((ctr[(size_t)i] + M_SQRT2 * (scl[(size_t)i] * qx.row(k).t())).t())
+                              : arma::rowvec(ebes.row(i) + (M_SQRT2 * (Ginv[(size_t)i] * qx.row(k).t())).t());
     std::vector<VaeOuterE> Ek;
     std::vector<LapSub> Sk;
     site = lapSolve(G, thVals, etaK, Oi, cores, op, nsub, neta, Ek, Sk, lapAgqNode);
@@ -21999,11 +22029,78 @@ static bool lapAdjAgqGrad(const FoceiGradPooledSetup &G, const std::vector<doubl
       for (int r = 0; r < nAdj; ++r) sweptN[(size_t)i](k, r) = Si.Q(0, r);
     }
   }
+  if (fixedGrid) {
+    // explicit terms of the nodes only (and, for "prior", the displacement of the nodes with Omega); the same algebra as adjAgqRun
+    op_focei.nAdjSeeded++;
+    arma::mat gInd((unsigned int)(nth + nom), (unsigned int)nsub, arma::fill::zeros);
+    arma::cube etaPCov;
+    if (gradWantEtaP) etaPCov.zeros(neta, nth + nom, nsub);
+    for (int i = 0; i < nsub; ++i) {
+      const LapSub &Si = S[(size_t)i];
+      arma::vec p;
+      if (!foceiAdjAgqWeights(qx, lw, phi[(size_t)i], p, aqLo, aqHi, aqNodeOffset(i))) return declineHere(18);
+      arma::mat uD = gam[(size_t)i];
+      for (int j = 0; j < nn; ++j) uD.row(j) = gam[(size_t)i].row(j) - (Oi * etaN[(size_t)i].row(j).t()).t();
+      arma::vec mu(neta);
+      for (int l = 0; l < neta; ++l) mu[l] = 2.0 * arma::dot(p, uD.col(l));
+      arma::vec gi(nth + nom, arma::fill::zeros);
+      arma::mat eP(neta, nth + nom, arma::fill::zeros);
+      int rank = 0;
+      for (int q = 0; q < nth; ++q) {
+        if (G.adjType[(size_t)q] == 0) {
+          const int k = G.adjSrc[(size_t)q] - 1;
+          gi[q] = mu[k];
+          if (gradWantEtaP) eP.col(q) = Si.Hi * arma::vec(Si.Q.col(nAdj + k).head(neta));
+        } else if (G.adjType[(size_t)q] == 1) {
+          gi[q] = -2.0 * arma::dot(p, sweptN[(size_t)i].col(rank));
+          if (gradWantEtaP) eP.col(q) = Si.Hi * arma::vec(Si.Q.col(rank).head(neta));
+          rank++;
+        }
+      }
+      for (int q = 0; q < nth; ++q)
+        if (G.adjType[(size_t)q] == 2) {
+          const int sr = G.adjSrc[(size_t)q];
+          gi[q] = Si.csVal[(size_t)q] * (sr > 0 ? mu[sr - 1] : gi[-sr - 1]);
+          if (gradWantEtaP)
+            eP.col(q) = Si.csVal[(size_t)q] *
+              (sr > 0 ? arma::vec(Si.Hi * arma::vec(Si.Q.col(nAdj + sr - 1).head(neta))) : arma::vec(eP.col(-sr - 1)));
+        }
+      const arma::vec eta = ebes.row(i).t();
+      for (int k = 0; k < nom; ++k) {
+        const arma::mat &dOi = dOiEst.slice(k);
+        double v = 0.0;
+        for (int j = 0; j < nn; ++j) {
+          const arma::vec e = etaN[(size_t)i].row(j).t();
+          v += p[j] * arma::as_scalar(e.t() * dOi * e);
+        }
+        if (op_focei.aqCenter == 2) {
+          const arma::mat &U = Uch, &Sc = scl[(size_t)i];
+          arma::mat X = Sc.t() * dOi * Sc;
+          arma::mat Mx = arma::trimatu(X);
+          Mx.diag() *= 0.5;
+          const arma::mat dS = -Sc * (Mx * U) * Sc;
+          double d = 0.0;
+          for (int j = 0; j < nn; ++j) d += p[j] * arma::dot(gam[(size_t)i].row(j).t(), M_SQRT2 * (dS * qx.row(j).t()));
+          gi[nth + k] = v + 2.0 * d;
+        } else {
+          gi[nth + k] = v - 2.0 * tr28[k];
+        }
+        if (gradWantEtaP) eP.col(nth + k) = Si.Hi * (-(dOi * eta));
+      }
+      if (!gi.is_finite()) return declineHere(35);
+      gInd.col(i) = gi;
+      if (gradWantEtaP) etaPCov.slice(i) = eP;
+    }
+    gOut = arma::sum(gInd, 1);
+    etaPOut = etaPCov;
+    _gradIndKer = gInd;
+    return gOut.is_finite() || declineHere(37);
+  }
   std::vector<arma::vec> p((size_t)nsub), b((size_t)nsub);
   std::vector<arma::mat> Amat((size_t)nsub), Wm((size_t)nsub);
   for (int i = 0; i < nsub; ++i) {
     if (!foceiAdjAgqNodes(S[(size_t)i].Hi, Ginv[(size_t)i], qx, lw, phi[(size_t)i], gam[(size_t)i], p[(size_t)i], b[(size_t)i],
-                          Amat[(size_t)i])) return declineHere(18);
+                          Amat[(size_t)i], aqLo, aqHi, aqNodeOffset(i))) return declineHere(18);
     Wm[(size_t)i] = -Amat[(size_t)i];
   }
   std::vector<VaeOuterE> EsW;
@@ -23088,7 +23185,7 @@ static int adjAgqRun(const FoceiGradPooledSetup &G, const std::vector<double> &t
     gOut.assign((size_t)nsub, arma::vec());
     for (int i = 0; i < nsub; ++i) {
       arma::vec p;
-      if (!foceiAdjAgqWeights(qx, lw, phi[(size_t)i], p, aqLo, aqHi)) return 18;
+      if (!foceiAdjAgqWeights(qx, lw, phi[(size_t)i], p, aqLo, aqHi, aqNodeOffset(i))) return 18;
       arma::vec g(nth + nsg + nom, arma::fill::zeros);
       // the data part of a node's score: d Phi / d eta without the prior's Oi eta
       arma::mat uD = gam[(size_t)i];
@@ -23136,7 +23233,7 @@ static int adjAgqRun(const FoceiGradPooledSetup &G, const std::vector<double> &t
   std::vector<arma::mat> Amat((size_t)nsub);
   for (int i = 0; i < nsub; ++i)
     if (!foceiAdjAgqNodes(Hti[(size_t)i], Ginv[(size_t)i], qx, lw, phi[(size_t)i], gam[(size_t)i], p[(size_t)i], b[(size_t)i],
-                          Amat[(size_t)i], aqLo, aqHi)) return 18;
+                          Amat[(size_t)i], aqLo, aqHi, aqNodeOffset(i))) return 18;
   std::vector<VaeOuterE> EsA;
   std::vector<AdjSub> adjA;
   if (haveH) {

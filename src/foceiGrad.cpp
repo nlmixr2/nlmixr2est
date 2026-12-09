@@ -372,10 +372,13 @@ bool foceiAdjSeedsA(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const 
 // the nodes' Phi, gam the nodes' dPhi/deta (K x q), G = inv(chol(Ht)), Hti = Ht^-1
 // The node weights of the objective's log-sum-exp: p_j = softmax(clamp(s_j)), s_j = -Phi_j + log W_j + x_j'x_j, and the weights the
 // derivative carries: a node the objective clamps (agqLow / agqHi) is constant in every parameter, so its weight is zero there
-bool foceiAdjAgqWeights(const arma::mat& qx, const arma::vec& lw, const arma::vec& phi, arma::vec& p, double lo, double hi) {
+bool foceiAdjAgqWeights(const arma::mat& qx, const arma::vec& lw, const arma::vec& phi, arma::vec& p, double lo, double hi,
+                        double off) {
   const int K = (int)qx.n_rows;
   vec s(K);
-  for (int j = 0; j < K; j++) s[j] = -phi[j] + lw[j] + dot(qx.row(j), qx.row(j));
+  // off: the constant the objective's node value carries beyond -Phi + log W + x'x (adjLik: nNonNormal * log sqrt(2 pi)); it
+  // matters only against the agqLow / agqHi bounds
+  for (int j = 0; j < K; j++) s[j] = -phi[j] + lw[j] + dot(qx.row(j), qx.row(j)) + off;
   if (!s.is_finite()) return false;
   vec sc = s;
   for (int j = 0; j < K; j++) sc[j] = std::min(std::max(s[j], lo), hi);
@@ -384,9 +387,10 @@ bool foceiAdjAgqWeights(const arma::mat& qx, const arma::vec& lw, const arma::ve
   return p.is_finite();
 }
 bool foceiAdjAgqNodes(const arma::mat& Hti, const arma::mat& G, const arma::mat& qx, const arma::vec& lw,
-                      const arma::vec& phi, const arma::mat& gam, arma::vec& p, arma::vec& b, arma::mat& A, double lo, double hi) {
+                      const arma::vec& phi, const arma::mat& gam, arma::vec& p, arma::vec& b, arma::mat& A, double lo, double hi,
+                      double off) {
   const int K = (int)qx.n_rows, q = (int)qx.n_cols;
-  if (!foceiAdjAgqWeights(qx, lw, phi, p, lo, hi)) return false;
+  if (!foceiAdjAgqWeights(qx, lw, phi, p, lo, hi, off)) return false;
   b = -(gam.t() * p);
   mat V = -gam * G;                       // rows v_j' = g_j' G, g_j = -gam_j
   mat Y = V.t() * (qx.each_col() % p);    // Y_ab = sum_j p_j v_ja x_jb

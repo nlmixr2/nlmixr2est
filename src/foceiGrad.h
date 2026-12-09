@@ -107,10 +107,10 @@ bool foceiAdjSeedsA(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const 
                     const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
                     const arma::vec& Rv, const arma::uvec& floored, const arma::mat& A, arma::mat& seed);
 bool foceiAdjAgqWeights(const arma::mat& qx, const arma::vec& lw, const arma::vec& phi, arma::vec& p,
-                        double lo = -INFINITY, double hi = INFINITY);
+                        double lo = -INFINITY, double hi = INFINITY, double off = 0.0);
 bool foceiAdjAgqNodes(const arma::mat& Hti, const arma::mat& G, const arma::mat& qx, const arma::vec& lw,
                       const arma::vec& phi, const arma::mat& gam, arma::vec& p, arma::vec& b, arma::mat& A,
-                      double lo = -INFINITY, double hi = INFINITY);
+                      double lo = -INFINITY, double hi = INFINITY, double off = 0.0);
 void foceiAdjGrad(const FoceiAdj& K, const arma::vec& ehat, const arma::mat& Oi,
                   const arma::cube& dOiEst, const arma::vec& tr28, const arma::mat& Rsig,
                   const arma::cube& RsigDir, const arma::ivec& sigCol, int nth, int nsg, int nom,

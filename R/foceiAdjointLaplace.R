@@ -57,9 +57,6 @@ NULL
         "etaPolish is not covered (etaPolish = \"none\")"
       }
     },
-    agq = function(x) {
-      if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 1L)) > 1L) .foceiAdjointAgqOptions(x$ui)
-    },
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
     # with the adjoint model built for them the objective of a t or cauchy endpoint changes (objf 181.77 -> -419.97

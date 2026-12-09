@@ -91,6 +91,15 @@ nmTest({
     }
   })
 
+  test_that("the ll() AGQ adjoint covers agqCenter start / prior, a node clamp and cholSEOpt (gradient = difference of the objective)", {
+    .skipAdj()
+    for (.o in list(list(agqCenter = "start"), list(agqCenter = "prior"), list(agqLow = -30), list(cholSEOpt = TRUE))) {
+      .r <- do.call(.grad, c(list(TRUE, k = 3L, fd = TRUE), .o))
+      expect_gt(.r$fit$env$nAdjSeeded, 0L)
+      expect_lt(max(abs(.r$g - .r$fd)) / max(abs(.r$g)), 1e-4)
+    }
+  })
+
   test_that("the ll() AGQ adjoint gradient is the same on 1 and 4 threads", {
     .skipAdj()
     expect_identical(.grad(TRUE, cores = 1L)$g, .grad(TRUE, cores = 4L)$g)
