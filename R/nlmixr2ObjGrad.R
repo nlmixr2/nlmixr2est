@@ -35,8 +35,8 @@
 #'   column per parameter), and `population`, the part of the objective and
 #'   gradient that belongs to no subject (such as an `ini()` prior), so the
 #'   subjects plus `population` sum to the totals.  The attribute `nAdjSeeded` counts the gradient evaluations the
-#'   adjoint route (`foceiControl(adjointGrad = TRUE)`) served.  The attribute `nAnalyticGradDirect` counts the analytic gradient
-#'   evaluations behind the result.
+#'   adjoint route (`foceiControl(adjointGrad = TRUE)`) served.  The attribute `nAnalyticGradDirect` counts the
+#'   analytic gradient evaluations behind the result.
 #' @export
 #' @examples
 #' \donttest{
