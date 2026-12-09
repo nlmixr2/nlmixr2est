@@ -31033,10 +31033,14 @@ static void hsCorrection(arma::mat &T, const arma::vec &sc, const arma::mat &Q, 
                          const arma::cube *AR) {
   const int ndir = (int)src.size();
   T.set_size(ndir, ndir);
+  const double *g0 = gam != nullptr ? gam->memptr() : nullptr, *d0 = del != nullptr ? del->memptr() : nullptr;
   for (int s = 0; s < ndir; ++s) for (int t = 0; t < ndir; ++t) {
     double v = sc[s] * sc[t] * Q(src[(size_t)s], src[(size_t)t]);
+    // A(o, s, t): row o of column s of slice t (contiguous in o)
+    const double *As = gam != nullptr ? A->slice_memptr(t) + (size_t)s * A->n_rows : nullptr;
+    const double *ARs = del != nullptr ? AR->slice_memptr(t) + (size_t)s * AR->n_rows : nullptr;
     for (int o = 0; o < nobs; ++o)
-      v -= (gam != nullptr ? (*gam)[o] * (*A)(o, s, t) : 0.0) + (del != nullptr ? (*del)[o] * (*AR)(o, s, t) : 0.0);
+      v -= (g0 != nullptr ? g0[o] * As[o] : 0.0) + (d0 != nullptr ? d0[o] * ARs[o] : 0.0);
     T(s, t) = v;
   }
 }
