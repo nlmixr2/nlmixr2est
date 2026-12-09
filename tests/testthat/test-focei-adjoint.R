@@ -48,10 +48,10 @@ nmTest({
   }
   .fit <- function(...) suppressMessages(suppressWarnings(nlmixr2(.adjMod, .d, "focei", .ctl(...))))
   # the messages of a fit
-  .fitMsg <- function(mod, ctl) {
+  .fitMsg <- function(mod, ctl, dat = .d) {
     .msg <- character(0)
     .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(mod, .d, "focei", ctl)),
+      suppressWarnings(nlmixr2(mod, dat, "focei", ctl)),
       message = function(m) {
         .msg <<- c(.msg, conditionMessage(m))
         invokeRestart("muffleMessage")
@@ -103,7 +103,10 @@ nmTest({
 
   test_that("a fit the route does not cover says why once and runs on the forward analytic gradient", {
     .skipAdj()
-    # an eta in a lag is not covered (decided from the model text)
+    # an eta in a lag with steady-state doses is not covered (decided from the model text and the data)
+    .dss <- .d
+    .dss$SS <- ifelse(.dss$EVID != 0, 1L, 0L)
+    .dss$II <- ifelse(.dss$EVID != 0, 24, 0)
     .lag <- function() {
       ini({
         tka <- log(1.5)
@@ -126,7 +129,7 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L))
+    .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L), .dss)
     expect_equal(sum(grepl("adjointGrad: .* not covered; using the forward analytic gradient", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
     expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
