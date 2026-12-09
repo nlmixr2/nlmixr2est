@@ -148,6 +148,36 @@ nmTest({
     expect_gt(abs(.g$adj$gradient[["wtcl"]]), 1e-3)
   })
 
+  # a t endpoint: the closed-form density reads `pi`; the inner model and the second-order inner model are of one
+  # family in an adjoint fit (the objective used to change with the flag: 181.77 -> -419.97)
+  test_that("the Laplace adjoint gradient is the forward Laplace gradient (t endpoint), same objective", {
+    .skipAdj()
+    .tMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd) + dt(5)
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    .d <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
+    .g <- .grads(.tMod, .d)
+    .expectAdjIsFwd(.g)
+    expect_equal(.g$f1$objf, .fit(.tMod, .d, FALSE)$objf, tolerance = 1e-8)
+  })
+
   test_that("the Laplace adjoint gradient is the forward Laplace gradient (ll() count endpoint)", {
     .skipAdj()
     .g <- .grads(.poisMod, .poisData())
@@ -221,8 +251,8 @@ nmTest({
     .d <- .d[order(.d$id, .d$time, -.d$evid), ]
     .g <- .grads(.two, .d)
     .expectAdjIsFwd(.g)
-    # the same endpoints chosen by the CMT column (cp: 2, cnt: 3)
-    .d$cmt <- ifelse(.d$evid != 0, 1L, ifelse(.d$dvid == "cnt", 3L, 2L))
+    # the same endpoints chosen by the CMT column (cp: 3, cnt: 4, after the two compartments)
+    .d$cmt <- ifelse(.d$evid != 0, 1L, ifelse(.d$dvid == "cnt", 4L, 3L))
     .d$dvid <- NULL
     .gc <- .grads(.two, .d)
     .expectAdjIsFwd(.gc)
@@ -254,6 +284,47 @@ nmTest({
     }
     .g <- .grads(.lagMod, nlmixr2data::theo_sd)
     .expectAdjIsFwd(.g)
+  })
+
+  # Censored observations of a Gaussian endpoint (M3: CENS = 1, DV = the limit): the censored normal density of
+  # (f, r) is seeded with its partials up to the third order.  The objective of such a fit takes a finite-difference
+  # inner Hessian with the flag on and off (same objective); without the flag there is no analytic gradient, so the
+  # reference is a finite difference of the objective
+  test_that("censored observations of a Gaussian endpoint: same objective, gradient equal to finite differences", {
+    .skipAdj()
+    .d <- nlmixr2data::theo_sd
+    .lo <- .d$EVID == 0 & .d$DV < 1.5
+    .d$CENS <- 0L
+    .d$CENS[.lo] <- 1L
+    .d$DV[.lo] <- 1.5
+    .st <- new.env()
+    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      .st$f <- fn(par)
+      .st$g <- as.numeric(gr(par))
+      .st$fd <- vapply(
+        seq_along(par),
+        function(.i) {
+          .D <- vapply(
+            c(2e-3, 1e-3),
+            function(.h) {
+              .e <- numeric(length(par))
+              .e[.i] <- .h * max(abs(par[.i]), 0.1)
+              (fn(par + .e) - fn(par - .e)) / (2 * .e[.i])
+            },
+            numeric(1)
+          )
+          (4 * .D[2] - .D[1]) / 3
+        },
+        numeric(1)
+      )
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    .r <- .fitMsg(.gaussMod, .d, .ctl(TRUE, outerOpt = .hook))
+    expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 0L)
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    expect_equal(.st$g, .st$fd, tolerance = 1e-3)
+    .f0 <- .fit(.gaussMod, .d, FALSE)
+    expect_equal(.r$fit$objf, .f0$objf, tolerance = 1e-8)
   })
 
   test_that("a fit that does not set the option keeps the forward route", {
@@ -388,6 +459,39 @@ nmTest({
     .expectAdjIsFwd(list(adj = .g2, fwd = .gf))
   })
 
+  # theo_sd as shipped has NON-zero observations at time 0 (three subjects).  Their density is not finite there, the
+  # objective gives such a subject the constant penalty -badSolveObjfAdj, and the gradient of a constant is zero:
+  # the adjoint gradient is the finite difference of the objective (the forward analytic gradient adds those
+  # subjects' terms and is off)
+  test_that("a subject the objective penalizes (non-zero observation at a zero prediction) has a zero gradient", {
+    .skipAdj()
+    .st <- new.env()
+    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      .st$g <- as.numeric(gr(par))
+      .st$fd <- vapply(
+        seq_along(par),
+        function(.i) {
+          .D <- vapply(
+            c(2e-3, 1e-3),
+            function(.h) {
+              .e <- numeric(length(par))
+              .e[.i] <- .h * max(abs(par[.i]), 0.1)
+              (fn(par + .e) - fn(par - .e)) / (2 * .e[.i])
+            },
+            numeric(1)
+          )
+          (4 * .D[2] - .D[1]) / 3
+        },
+        numeric(1)
+      )
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    .r <- .fitMsg(.prop, nlmixr2data::theo_sd, .ctl(TRUE, outerOpt = .hook))
+    expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 0L)
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    expect_equal(.st$g, .st$fd, tolerance = 1e-3)
+  })
+
   # Written as ll(), the generated second derivative of the density leaves a protected 0 / 0 in the objective's own
   # inner Hessian (1 / prop.sd^2 at that observation): the objective as computed is not the density's, and the
   # route says so (the check involves no magnitude)
@@ -431,14 +535,25 @@ nmTest({
     expect_match(.foceiLapAdjTable$control$steady(.x), "steady-state", fixed = TRUE)
     .x$facts$ss <- FALSE
     .x$facts$anySs2 <- TRUE
-    expect_match(.foceiLapAdjTable$control$ss2(.x), "SS = 2", fixed = TRUE)
+    if (.foceiAdjointDoseCaps()[["ss2"]]) {
+      # an rxode2 that reports the SS = 2 fix serves it
+      expect_null(.foceiLapAdjTable$control$ss2(.x))
+    } else {
+      expect_match(.foceiLapAdjTable$control$ss2(.x), "SS = 2", fixed = TRUE)
+    }
     .x$facts$anySs2 <- FALSE
     .x$facts$cens <- TRUE
+    .x$ui <- list(predDfFocei = data.frame(distribution = "t", transform = "untransformed"))
     expect_match(.foceiLapAdjTable$control$censoring(.x), "censored", fixed = TRUE)
+    .x$ui <- list(predDfFocei = data.frame(distribution = "dnorm", transform = "untransformed"))
+    expect_null(.foceiLapAdjTable$control$censoring(.x))
     .x$facts$evBad <- TRUE
     expect_match(.foceiLapAdjTable$control$events(.x), "replace, multiply", fixed = TRUE)
     expect_match(
-      .foceiLapAdjDeclines("text", list(lines = character(0), dose = "alag(depot)=exp(THETA_4_+ETA_1_)", pastLines = character(0))),
+      .foceiLapAdjDeclines(
+        "text",
+        list(lines = character(0), dose = "alag(depot)=exp(THETA_4_+ETA_1_)", pastLines = character(0))
+      ),
       "lag",
       fixed = TRUE
     )
