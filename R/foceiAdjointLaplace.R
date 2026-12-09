@@ -284,37 +284,10 @@ NULL
   if (is.character(.adj)) {
     return(.foceiAnalyticNote(.adj))
   }
-  # the a-posteriori check of rxode2's liblsodaadj reversal (as for the FOCEI route): the recorded state holding
-  # d x_c / d eta_l (0-based, -1 when there is none) at [l + nE * c], and the index of eta_l among the quadrature parameters
-  .nE <- length(.eta)
-  .chkTan <- rep(-1L, .nE * length(.x$st))
-  for (.c in which(.x$st %in% .st)) {
-    .t <- match(paste0("rx_as_", .x$st[.c], "_", .eta), .x$st) - 1L
-    .chkTan[seq_len(.nE) + .nE * (.c - 1L)] <- ifelse(is.na(.t), -1L, .t)
-  }
-  .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
-  .outL <- paste0(names(.outs), "=", .outs)
-  .txt <- .foceiUnbracket(paste(c(.x$text, .outL, .csL), collapse = "\n"))
-  .adj <- list(
-    nBase = length(.x$st),
-    nOut = length(.outs),
-    nPar = length(.cs),
-    cs = if (length(.csL)) sprintf("rx_cs_%d_", which(split$type == 2L)),
-    jacComp = list(
-      text = .foceiUnbracket(.x$jacComp$text),
-      row = .x$jacComp$row,
-      col = .x$jacComp$col,
-      val = .x$jacComp$val,
-      h2 = as.integer(rbind(.h$row, .h$u, .h$r, .h$val)),
-      h2dim = as.integer(c(.h$nb, .h$nh, .h$nOut))
-    ),
-    chkTan = as.integer(.chkTan),
-    chkPar = length(split$adjTheta) + seq_len(.nE) - 1L,
-    type = split$type,
-    src = split$src,
-    adjTheta = split$adjTheta,
-    lap = list(q = .q)
-  )
+  # (a closed-form density reads `pi` as a parameter the second-order inner model does not have: the constant)
+  .piK <- function(.t) gsub("(?<![A-Za-z0-9_.])pi(?![A-Za-z0-9_.(])", "M_PI", .t, perl = TRUE)
+  .adj$jacComp$text <- .piK(.adj$jacComp$text)
+  .txt <- .piK(.adj$text)
   .cores <- .optExprCores(ui)
   .modTxt <- .txt
   if (isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE))) {
