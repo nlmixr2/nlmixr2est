@@ -221,8 +221,8 @@ nmTest({
     .d <- .d[order(.d$id, .d$time, -.d$evid), ]
     .g <- .grads(.two, .d)
     .expectAdjIsFwd(.g)
-    # the same endpoints chosen by the CMT column (cp: 2, cnt: 3)
-    .d$cmt <- ifelse(.d$evid != 0, 1L, ifelse(.d$dvid == "cnt", 3L, 2L))
+    # the same endpoints chosen by the CMT column (cp: 3, cnt: 4, after the two compartments)
+    .d$cmt <- ifelse(.d$evid != 0, 1L, ifelse(.d$dvid == "cnt", 4L, 3L))
     .d$dvid <- NULL
     .gc <- .grads(.two, .d)
     .expectAdjIsFwd(.gc)
