@@ -286,7 +286,7 @@ static std::string odeSwapCanonPar(const std::string &s);
 // checks that, so a fit whose pool is sized by another model must have these layouts match it, name for name (as a
 // prefix), or it stops here.
 // "" when a model that reads `mine` (position i of its parameter vector) can be solved from a vector laid out as `pool`;
-// else what is wrong: a parameter at another position, or one the text reads that the pool does not have
+// else what is wrong: a parameter the text reads at another position, or one the text reads that the pool does not have
 static std::string odeSwapPoolLayoutProblem(const std::vector<std::string> &mine, const std::vector<char> &reads,
                                             const std::vector<std::string> &pool) {
   for (size_t i = 0; i < mine.size(); ++i) {
@@ -294,7 +294,7 @@ static std::string odeSwapPoolLayoutProblem(const std::vector<std::string> &mine
     for (size_t j = 0; j < pool.size(); ++j) {
       if (odeSwapCanonPar(mine[i]) != odeSwapCanonPar(pool[j])) continue;
       found = true;
-      if (i != j) return "'" + mine[i] + "' sits at another position of the pool's vector: its value would be read from the wrong place";
+      if (i != j && (i >= reads.size() || reads[i])) return "'" + mine[i] + "' sits at another position of the pool's vector: its value would be read from the wrong place";
       break;
     }
     if (!found && (i >= reads.size() || reads[i]))
