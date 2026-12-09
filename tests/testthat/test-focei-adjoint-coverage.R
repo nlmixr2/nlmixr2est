@@ -17,7 +17,7 @@ nmTest({
       "  cp <- center / v; cp ~ add(add.sd) + prop(prop.sd) })"
     )
     .a <- list(...)
-    .src <- gsub("...ini...", .a$ini, .src, fixed = TRUE)
+    .src <- gsub("...ini...", if (is.null(.a$ini)) "" else .a$ini, .src, fixed = TRUE)
     .src <- gsub("...mod...", extra, .src, fixed = TRUE)
     eval(parse(text = paste0("function() {\n", paste(.src, collapse = "\n"), "\n}")))
   }
