@@ -683,12 +683,13 @@
   }
   .nm <- sprintf("rx_jt_%d_", seq_along(.acc$.txt))
   .lines <- paste0(.nm, "=", .acc$.txt)
-  .opt <- tryCatch(rxode2::rxOptExpr(paste(.lines, collapse = "\n"), "Laplace jet list"), error = function(e) .lines)
   .late <- c("t", "time", "DV", "CMT")
   .plain <- setdiff(unique(unlist(lapply(.acc$.txt, function(.t) all.vars(str2lang(.t))))), c(st, eta))
   .plain <- .plain[.plain %in% c(params, "t", "time")]
   .in <- c(st, eta, .plain)
-  .prog <- .foceiJetCompile(.opt, .in, .nm, .plain)
+  # no rxOptExpr() pass: .foceiJetCompile() computes a repeated sub-expression once, and parsing the text again for the
+  # optimiser cost more than the whole list's compile
+  .prog <- .foceiJetCompile(.lines, .in, .nm, .plain)
   if (is.null(.prog)) {
     return(NULL)
   }
