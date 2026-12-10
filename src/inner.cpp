@@ -9040,6 +9040,9 @@ struct OuterCols {
   std::vector<int> cs;          // rx_cs_: per-subject covariate scales (closed-form rows)
 };
 
+// Laplace adjoint outputs of a censored fit: f, r, their q eta derivatives, kappa_f, kappa_r, and the row's
+// transform (yj, lambda, low, hi)
+static inline int lapCensCols(int neta) { return 8 + 2 * neta; }
 struct FoceiGradPooledSetup : OuterCols {
   bool ok = false;
   int neta = 0, nth = 0, nsg = 0, nom = 0, nLam = 0, censOpt = 0;
@@ -9100,8 +9103,9 @@ struct FoceiGradPooledSetup : OuterCols {
   // the Laplace adjoint (an ll() fit with adjointGrad = TRUE): the adjoint model is the contracted model (x, S, sigma)
   // with the outputs (L, a_1 .. a_q, kappa); the weights W_kl (k <= l, l outer) are its last parameters (private to
   // a subject's solve, odeSwap.h), lapKap is the lhs column of kappa
-  // lapCens (-1: none): the lhs column of the prediction f of a censored fit; the variance r, their eta derivatives
-  // and their contractions kappa_f, kappa_r follow it (outputs q + 2 .. 3 q + 5)
+  // lapCens (-1: none): the lhs column of the (transformed) prediction f of a censored fit; the variance r, their
+  // eta derivatives, their contractions kappa_f, kappa_r and the row's transform (yj, lambda, low, hi) follow it
+  // (lapCensCols(q) outputs)
   bool lapOn = false;
   int lapKap = -1, lapCens = -1;
 
@@ -9239,7 +9243,7 @@ static void loadGradPooledSetupAdjLap(List st, FoceiGradPooledSetup &G) {
   if (!G.adjOn || !st.containsElementNamed("lapKap") || Rf_length(st["lapKap"]) != 1) return;
   G.lapKap = as<int>(st["lapKap"]);
   if (st.containsElementNamed("lapCens") && Rf_length(st["lapCens"]) == 1) G.lapCens = as<int>(st["lapCens"]);
-  G.lapOn = G.lapKap >= 0 && G.adjNout == (G.lapCens >= 0 ? 3 * G.neta + 6 : G.neta + 2);
+  G.lapOn = G.lapKap >= 0 && G.adjNout == G.neta + 2 + (G.lapCens >= 0 ? lapCensCols(G.neta) : 0);
 }
 static bool adjEngineLoaded() {
   return nmAdjLayout != NULL && nmAdjLayoutSwap != NULL && nmAdjJacSet != NULL &&
@@ -22149,8 +22153,11 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
 // the censored score as its inner Hessian (the second-order model is disarmed for such data).  rho = minus that
 // density's log: its partials in (f, r) up to the third order per observation (the manuscript's c, c', c'' for a
 // two-component g = (f, r)), and the observation's score row in E.a.
+// A transformed endpoint (lnorm, boxCox, ...): f is on the transformed scale, and DV and LIMIT are transformed by
+// the row's own transform, as the objective does (likInner0).  Rows of endpoints the objective scores uncensored
+// (neither Gaussian nor t) keep their own density.
 static void lapCensObs(const FoceiGradPooledSetup &G, rx_solving_options_ind *ind, int nobs, VaeOuterE &E, AdjSub &S) {
-  const int neta = G.neta;
+  const int neta = G.neta, cT = 4 + 2 * neta;
   S.rho.zeros(nobs, 9);
   S.isCens.assign((size_t)nobs, 0);
   int ko = 0;
@@ -22161,9 +22168,16 @@ static void lapCensObs(const FoceiGradPooledSetup &G, rx_solving_options_ind *in
     double lim = hasRxLimit(rx) ? getIndLimit(ind, kk) : R_NegInf;
     if (ISNA(lim)) lim = R_NegInf;
     const double f = S.cz(ko, 0), r = S.cz(ko, 1);
-    if ((cens != 0 || R_FINITE(lim)) && R_FINITE(r) && r > 0.0) {
+    const int yj = (int)S.cz(ko, cT);
+    int yjS = yj, dist = rxDistributionNorm, trans = 0;
+    _splitYj(&yjS, &dist, &trans);
+    const bool normal = dist == rxDistributionNorm || dist == rxDistributionDnorm;
+    if (normal && (cens != 0 || R_FINITE(lim)) && R_FINITE(r) && r > 0.0) {
+      const double lam = S.cz(ko, cT + 1), lo = S.cz(ko, cT + 2), hi = S.cz(ko, cT + 3);
+      const double dv = _powerD(getIndDv(ind, kk), lam, yj, lo, hi);
+      if (R_FINITE(lim)) lim = _powerD(lim, lam, yj, lo, hi);
       double cp[9] = {};
-      censNormalPartials(cens, getIndDv(ind, kk), lim, f, r, 3, cp);
+      censNormalPartials(cens, dv, lim, f, r, 3, cp);
       for (int c = 0; c < 9; ++c) S.rho(ko, c) = cp[c];
       S.isCens[(size_t)ko] = 1;
       for (int l = 0; l < neta; ++l) E.a(ko, l) = -(cp[0] * S.cz(ko, 2 + l) + cp[1] * S.cz(ko, 2 + neta + l));
@@ -22180,7 +22194,7 @@ static bool lapReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   E.nobs = nobs;
   S.csVal.zeros(G.adjScale.size());
   S.kap.zeros(nobs);
-  if (G.lapCens >= 0) S.cz.zeros(nobs, 4 + 2 * G.neta);
+  if (G.lapCens >= 0) S.cz.zeros(nobs, lapCensCols(G.neta));
   std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(odeSlotOuter)));
   std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
     S.kap[ko] = l[G.lapKap];

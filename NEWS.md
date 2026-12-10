@@ -184,8 +184,10 @@
   its tolerance ladder and the per-subject finite difference of a subject that still fails are those of the FOCEI
   route (one implementation).  An observation at a zero prediction under a proportional error is a constant of the
   objective and is left out of the gradient.  Censored observations (CENS / LIMIT) of a Gaussian endpoint are covered (the
-  censored normal density is seeded with its partials up to the third order).  An eta in a modeled bioavailability,
-  lag, rate or duration, steady-state doses the engine does not cross, censored `t` / `cauchy` or transformed
+  censored normal density is seeded with its partials up to the third order), on the transformed scale for `lnorm()`,
+  `boxCox()` and the other transforms (#1875); censored rows of other `ll()` endpoints keep their own density, as in the
+  objective.  An eta in a modeled bioavailability,
+  lag, rate or duration, steady-state doses the engine does not cross, censored `t` / `cauchy`
   endpoints, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
   and say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
   objective.

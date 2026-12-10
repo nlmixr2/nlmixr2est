@@ -6901,11 +6901,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # UNCENSORED log-density -- describes it.  gradPooledCoreLL refuses such a
     # fit at run time already; downgrading here takes the inner Hessian down
     # with it and says why.
-    # (adjointGrad on a censored Gaussian endpoint keeps `fast`: the Laplace adjoint seeds the censored density
-    # itself, and the core takes the finite-difference inner Hessian for such data either way)
-    .censAdj <- isTRUE(.control$adjointGrad) &&
-      all(.ui$predDfFocei$distribution %in% c("norm", "dnorm")) &&
-      all(.ui$predDfFocei$transform == "untransformed")
+    # (adjointGrad keeps `fast` where the Laplace adjoint seeds the censored density itself; the core takes the
+    # finite-difference inner Hessian for such data either way)
+    .censAdj <- isTRUE(.control$adjointGrad) && is.null(.foceiLapAdjCensWhy(.ui))
     if (
       isTRUE(.control$fast) &&
         (!.foceiLLGradInScope(.ui) ||
