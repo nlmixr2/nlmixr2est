@@ -610,6 +610,8 @@ static long _saemSkipPhi0N = 0;
 // d(rx_pred_)/d(phi0) (-1 none), and those columns as read by the last native
 // solve, one row per row of user_function's g
 static arma::ivec _saemPhi0SensIx;
+// censored general likelihoods: lhs offsets of d(rx_cmu_) then d(rx_csd_)
+static arma::ivec _saemPhi0SensCensIx;
 static arma::mat _saemPhi0SensG;
 static long _saemPhi0NewtonN = 0, _saemPhi0NewtonEvalN = 0;
 // Test hook: when armed, the next Newton step stores its assembled score and
@@ -894,6 +896,21 @@ static inline double saemGenLikCens(const double *lhs, double cens, double lim, 
   double sd = lhs[_saemGenCensIx(2)];
   if (nu == 0.0) return doCensNormal1(cens, x, limT, ll, mu, sd*sd);
   return doCensT1(cens, x, limT, ll, mu, sd*sd, nu);
+}
+
+// d/d(phi0) of saemGenLikCens(): dll is the uncensored score, dmu/dsd the
+// derivatives of rx_cmu_/rx_csd_
+static inline double saemGenLikCensD(const double *lhs, double cens, double lim,
+                                     double dll, double dmu, double dsd) {
+  if (_saemGenCensIx.n_elem != 5) return dll;
+  if (cens == 0.0 && !R_FINITE(lim)) return dll;
+  double nu = lhs[_saemGenCensIx(3)];
+  if (nu < 0.0) return dll;
+  double limT = (R_FINITE(lim) && _saemGenCensIx(4) >= 0) ? lhs[_saemGenCensIx(4)] : lim;
+  double x = lhs[_saemGenCensIx(0)], mu = lhs[_saemGenCensIx(1)];
+  double sd = lhs[_saemGenCensIx(2)];
+  if (nu == 0.0) return dCensNormal1(cens, x, limT, dll, mu, sd*sd, dmu, 2.0*sd*dsd);
+  return dCensT1(cens, x, limT, dll, mu, sd*sd, nu, dmu, 2.0*sd*dsd);
 }
 
 // class def starts
@@ -8144,12 +8161,19 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
       lhsWalkRecord(ind, j, lhsWalk);
       saem_lhs((int)id, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
       if (evid != 0) continue;
-      for (uword c = 0; c < _saemPhi0SensIx.n_elem && (uword)elt < _saemPhi0SensG.n_rows; ++c) {
-        int ix = _saemPhi0SensIx(c);
-        _saemPhi0SensG(elt, c) = (ix >= 0) ? lhs[ix] : 0.0;
-      }
       const double cens = hasCens ? getIndCens(ind, kk) : 0.0;
       const double limit = hasLimit ? getIndLimit(ind, kk) : R_NegInf;
+      const uword nSens = _saemPhi0SensIx.n_elem;
+      const bool censSens = _saemPhi0SensCensIx.n_elem == 2 * nSens;
+      for (uword c = 0; c < nSens && (uword)elt < _saemPhi0SensG.n_rows; ++c) {
+        int ix = _saemPhi0SensIx(c);
+        double d = (ix >= 0) ? lhs[ix] : 0.0;
+        if (censSens && ix >= 0) {
+          d = saemGenLikCensD(lhs, cens, limit, d, lhs[_saemPhi0SensCensIx(c)],
+                              lhs[_saemPhi0SensCensIx(nSens + c)]);
+        }
+        _saemPhi0SensG(elt, c) = d;
+      }
       double cur = saemGenLikCens(lhs, cens, limit, lhs[0]);
       if (std::isnan(cur)) {
         cur = 1.0e99;
@@ -8286,9 +8310,13 @@ void setupRx(List &opt, SEXP evtIn, int nmc, int N) {
   odeSwapClearAll();
   _saemGenCensIx.reset();
   _saemPhi0SensIx.reset();
+  _saemPhi0SensCensIx.reset();
   _saemPhi0SensG.reset();
   if (opt.containsElementNamed("saemPhi0SensIx") && !Rf_isNull(opt["saemPhi0SensIx"])) {
     _saemPhi0SensIx = as<arma::ivec>(opt["saemPhi0SensIx"]);
+  }
+  if (opt.containsElementNamed("saemPhi0SensCensIx") && !Rf_isNull(opt["saemPhi0SensCensIx"])) {
+    _saemPhi0SensCensIx = as<arma::ivec>(opt["saemPhi0SensCensIx"]);
   }
   if (opt.containsElementNamed("saemGenCensIx") && !Rf_isNull(opt["saemGenCensIx"])) {
     _saemGenCensIx = as<arma::ivec>(opt["saemGenCensIx"]);
@@ -8370,6 +8398,7 @@ SEXP saem_do_pred(SEXP in_phi, SEXP in_evt, SEXP in_opt) {
   setupRx(opt, in_evt, 1, (int)phi.n_rows);
   // predictions need no phi0 sensitivities (and size no buffer for them)
   _saemPhi0SensIx.reset();
+  _saemPhi0SensCensIx.reset();
   _saemPhi0SensG.reset();
   saemSetLhsInis();
   _rx=getRxSolve_();

@@ -130,9 +130,11 @@
   seven benchmark models it was faster than Nelder-Mead on six, matched its
   objective, and avoided the Nelder-Mead failures seen on a lag/bioavailability
   model.  `matExp()` models keep the matrix-exponential solve, with the state
-  sensitivities as extra compartments (#1861).  Models it cannot
-  differentiate (delay/lag(), censored general likelihoods, mixtures) use
-  `"nelderMead"` (bobyqa for general likelihoods), as the M-step note reports.
+  sensitivities as extra compartments, and censored (M2/M3/M4) general
+  likelihoods score each censored row exactly (#1861).  Models it cannot
+  differentiate (delay/lag(), mixtures, a censored `t()` whose degrees of
+  freedom is a non-mu theta) use `"nelderMead"` (bobyqa for general
+  likelihoods), as the M-step note reports.
 
 - `est = "npag"` and `est = "npb"` now fit their structural "regressor"
   thetas (non-mu, no eta) with one step-halved Newton step per cycle on the
