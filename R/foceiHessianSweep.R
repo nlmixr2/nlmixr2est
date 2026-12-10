@@ -425,10 +425,9 @@
 #' Does the installed rxode2 form first-order and pair rows across compartment-off and EVID 7 records
 #' (nlmixr2/rxode2#2253)?
 #'
-#' Until `rxode2::.rxAdjointDoseFixes()` reports it (an entry `cmtOff`), the engine of #2253 is told by the
-#' last entry its stack added, `tangentCopiesOneStep`, together with `allBase`: an engine that has both reports
-#' the dose history and the on / off flags of each recorded interval.  `options(nlmixr2est.hessianSweepOffEvents)`
-#' (a logical) overrides it, for tests.
+#' `rxode2::.rxAdjointDoseFixes()` reports it (an entry `cmtOff`), together with `allBase`: an engine that has both
+#' reports the dose history and the on / off flags of each recorded interval.
+#' `options(nlmixr2est.hessianSweepOffEvents)` (a logical) overrides it, for tests.
 #' @return logical
 #' @noRd
 .foceiHessianSweepOffEvents <- function() {
@@ -438,8 +437,7 @@
   }
   .f <- .nmRxFun(".rxAdjointDoseFixes")
   .v <- if (is.null(.f)) NULL else tryCatch(.f(), error = function(e) NULL)
-  .foceiHessianSweepEvents() &&
-    (isTRUE(unname(.v["cmtOff"])) || isTRUE(unname(.v["tangentCopiesOneStep"])))
+  .foceiHessianSweepEvents() && isTRUE(unname(.v["cmtOff"]))
 }
 
 #' `THETA[n]`/`ETA[n]` -> `THETA_n_`/`ETA_n_` (rxFromSE() writes the bracket form)

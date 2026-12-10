@@ -781,15 +781,17 @@ is.latex <- function() {
       ),
       # a hold is signalled by a condition raised from objfun, which trust
       # reports as an error in the call; that is control flow, not a run note
+      # (an error kept by `.trustOuterGuard()` is reported by `.trustOuterRaise()` instead)
       warning = function(w) {
         if (
-          state$snapPending &&
+          (state$snapPending || !is.null(state$error)) &&
             grepl("call to objfun", conditionMessage(w), fixed = TRUE)
         ) {
           invokeRestart("muffleWarning")
         }
       }
     )
+    .trustOuterRaise(state)
     .used <- .used + .ret$iterations
     .left <- .left - .ret$iterations
     if (state$snapPending) {
@@ -1017,7 +1019,46 @@ is.latex <- function() {
   .s$snapPending <- FALSE
   .s$snapNew <- rep(FALSE, length(lower))
   .s$activeChanges <- 0L
+  .s$error <- NULL
   .s
+}
+
+#' Keep an error raised by the outer objective, gradient or Hessian
+#'
+#' `RcppTrust::trust()` catches an error raised inside its objective function and returns as if the
+#' iterations had run out, so the fit looked like it had stopped after one evaluation and nothing said why.
+#' The error is stopped here again (trust still ends) after it is stored, and `.trustOuterRun()` reports it.
+#' @param expr the call of the objective, gradient or curvature
+#' @param state `.trustOuterState()` output
+#' @return the value of `expr`
+#' @noRd
+.trustOuterGuard <- function(expr, state) {
+  tryCatch(
+    expr,
+    error = function(e) {
+      if (is.null(state$error)) {
+        state$error <- e
+      }
+      stop(e)
+    }
+  )
+}
+
+#' Say that the outer trust run ended on an error of the objective, gradient or Hessian
+#'
+#' The error is raised again as it is, as `nlminb`, `bobyqa` and `lbfgsb3c` do when their objective fails, so the
+#' fit stops and says why instead of ending at its current point as if the iterations had run out.  A refusal of the
+#' adjoint gradient is one of them: the fit then starts again on the forward gradient (the restart that follows
+#' `.foceiFitInternal()`).
+#' @param state `.trustOuterState()` output
+#' @return `NULL`, invisibly
+#' @noRd
+.trustOuterRaise <- function(state) {
+  .e <- state$error
+  if (is.null(.e)) {
+    return(invisible(NULL))
+  }
+  stop(.e)
 }
 
 #' The value/gradient/Hessian function `RcppTrust::trust()` calls
@@ -1086,7 +1127,7 @@ is.latex <- function() {
       # a (re)start at the incumbent: already known
       return(list(value = .inc$value, gradient = .inc$gm, hessian = .inc$hm))
     }
-    .v <- fn(x)
+    .v <- .trustOuterGuard(fn(x), state)
     if (!is.finite(.v)) {
       return(.reject)
     }
@@ -1094,11 +1135,11 @@ is.latex <- function() {
       # cannot be accepted: value only
       return(list(value = .v, gradient = .inc$gm, hessian = .inc$hm))
     }
-    .g <- gr(x)
+    .g <- .trustOuterGuard(gr(x), state)
     if (length(.g) != .n || !all(is.finite(.g))) {
       return(.reject)
     }
-    .h <- curvature$hessian(x, .g)
+    .h <- .trustOuterGuard(curvature$hessian(x, .g), state)
     if (is.null(.h) || !all(is.finite(.h))) {
       return(.reject)
     }
@@ -4744,7 +4785,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 16: the augmented models declare the inner linCmt() carry states (#1583).
   ## Version 18: the adjoint and one-sweep Hessian set-ups carry the blocks of their base states, and the
   ## tangent states' dosing modifiers for the translation of the event table (17 is used by another branch).
-  .cacheFormat <- 18L
+  ## Version 19: the AGQ adjoint set-up carries the plain node model (nodeAdj) beside the one-pass blocks.
+  .cacheFormat <- 19L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
