@@ -3,8 +3,8 @@ nmTest({
   # .rxAdjointDoseFixes() reports (etaFixedRateF, etaFRateDur, etaLagInf).  Each served case: the adjoint gradient equals
   # the forward analytic one (solver 1e-10, sigdig 12) with the adjoint model the pool and as a peer of the exact-Hessian
   # pool (innerHessian = "conditional"), 1 and 4 threads identical, and the forward gradient equals Richardson differences
-  # of the re-converged objective.  What the engine gets wrong when measured (an eta in the lag of an infusion with the
-  # adjoint model sizing the pool; f() and a second eta in the rate or duration as a peer) stays declined and named.
+  # of the re-converged objective.  An eta in the lag of an infusion and an eta in f() next to another in the rate or duration are served
+  # whichever model sizes the pool.
   .skipDisc <- function() {
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
@@ -119,9 +119,7 @@ nmTest({
     if (!is.null(rich)) {
       expect_lt(abs(.richardson(.f0, rich) - .g0[[rich]]) / abs(.g0[[rich]]), 1e-6)
     }
-    if (identical(hess, "focei")) {
-      expect_identical(.foceiGradDirect(.fit(mod, dat, TRUE, hess, 4L)$f), .g1)
-    }
+    expect_identical(.foceiGradDirect(.fit(mod, dat, TRUE, hess, 4L)$f), .g1)
     invisible(.r1)
   }
   .declined <- function(mod, dat, why, hess = "focei") {
@@ -169,9 +167,10 @@ nmTest({
     }
   })
 
-  test_that("an eta in f() and the same or another eta in the rate or duration: the pool is served, a peer declined and named", {
+  test_that("an eta in f() and another in the rate or duration of an infusion, the adjoint model the pool and a peer", {
     .skipDisc()
     skip_if_not(.foceiAdjointDoseCaps()[["etaFRateDur"]], "this rxode2 does not report the capability")
+    skip_if_not(.foceiAdjointDoseCaps()[["etaFRateDurTied"]], "this rxode2 does not report the capability")
     .mS <- .mod(
       "f(center) <- exp(tf + eta.f); rate(center) <- exp(trate + eta.r)",
       c(tf = -0.2, trate = log(40)),
@@ -179,22 +178,18 @@ nmTest({
     )
     .d <- .sim(.mS, .ev(rate = -1))
     .served(.mS, .d, "focei", "tf")
-    .declined(
-      .mS,
-      .d,
-      "an eta in the bioavailability and another in the rate or duration of an infusion with innerHessian = \"conditional\" is not covered",
-      "conditional"
-    )
+    .served(.mS, .d, "conditional", "tf")
   })
 
-  test_that("an eta in the lag of a fixed infusion: served as a peer, declined and named when the adjoint model sizes the pool", {
+  test_that("an eta in the lag of a fixed infusion, the adjoint model the pool and a peer", {
     .skipDisc()
     skip_if_not(.foceiAdjointDoseCaps()[["etaLagInf"]], "this rxode2 does not report the capability")
+    skip_if_not(.foceiAdjointDoseCaps()[["etaLagInfRetrans"]], "this rxode2 does not report the capability")
     .mL <- .mod("alag(center) <- exp(tlag + eta.lag)", c(tlag = -1), paste0(.e0, "; eta.lag ~ 0.1"))
     for (.e in list(.ev(dur = 2), .ev(rate = 40, ii = 8, addl = 1))) {
       .d <- .sim(.mL, .e)
       .served(.mL, .d, "conditional", "tlag")
-      .declined(.mL, .d, "an eta in the lag of an infusion with the adjoint model sizing the solve pool is not covered")
+      .served(.mL, .d, "focei", "tlag")
     }
   })
 
@@ -225,10 +220,26 @@ nmTest({
       .foceiAdjointDoseKind(list(dose = d, ss = ss, anySs = ss, hess = hess), dose)
     }
     .none <- function() {
-      c(etaDoseSs = FALSE, etaLagInf = FALSE, etaFixedRateF = FALSE, etaFRateDur = FALSE, etaRateDurSs = FALSE)
+      c(
+        etaDoseSs = FALSE,
+        etaLagInf = FALSE,
+        etaFixedRateF = FALSE,
+        etaFRateDur = FALSE,
+        etaRateDurSs = FALSE,
+        etaLagInfRetrans = FALSE,
+        etaFRateDurTied = FALSE
+      )
     }
     .all <- function() {
-      c(etaDoseSs = TRUE, etaLagInf = TRUE, etaFixedRateF = TRUE, etaFRateDur = TRUE, etaRateDurSs = TRUE)
+      c(
+        etaDoseSs = TRUE,
+        etaLagInf = TRUE,
+        etaFixedRateF = TRUE,
+        etaFRateDur = TRUE,
+        etaRateDurSs = TRUE,
+        etaLagInfRetrans = TRUE,
+        etaFRateDurTied = TRUE
+      )
     }
     .fix <- list(bolus = FALSE, infDur = FALSE, infRate = TRUE, infFixed = TRUE, infModel = FALSE)
     .mod1 <- list(bolus = FALSE, infDur = FALSE, infRate = TRUE, infFixed = FALSE, infModel = TRUE)
@@ -246,9 +257,16 @@ nmTest({
     testthat::local_mocked_bindings(.foceiAdjointDoseCaps = .all)
     expect_identical(.k(.fF, .fix), "infusion")
     expect_identical(.k(c(.fF, "rate(center) <- exp(a)"), .mod1), "infusion")
-    expect_match(.k(.lg, .dur), "sizing the solve pool")
-    expect_identical(.k(.lg, .dur, hess = "conditional"), "infusion")
-    expect_match(.k(c(.fF, "rate(center) <- exp(a + ETA[4])"), .mod1, hess = "conditional"), "conditional")
+    expect_identical(.k(.lg, .dur), "infusion")
+    expect_identical(.k(c(.fF, "rate(center) <- exp(a + ETA[4])"), .mod1), "infusion")
+    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = function() {
+      .a <- .all()
+      .a[c("etaLagInfRetrans", "etaFRateDurTied")] <- FALSE
+      .a
+    })
+    expect_match(.k(.lg, .dur), "lag of an infusion is not covered")
+    expect_match(.k(c(.fF, "rate(center) <- exp(a + ETA[4])"), .mod1), "bioavailability and another")
+    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = .all)
     expect_match(.k(.fF, .fix, ss = TRUE), "steady-state dose with an eta")
     expect_match(.k(.fF, modifyList(.fix, list(bolus = TRUE))), "both bolus and infusion")
   })
