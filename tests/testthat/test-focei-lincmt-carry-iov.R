@@ -416,7 +416,8 @@ test_that("a covariate lagged to a subject's first record keeps the carry finite
   .lin <- eval(str2lang(sprintf("function() {ini({%s}); model({%s; linCmt() ~ add(add.sd)})}", .ini, .pk)))
   .ode <- eval(str2lang(sprintf(
     "function() {ini({%s}); model({%s; d/dt(depot) <- -ka*depot; d/dt(center) <- ka*depot - cl/v*center; cp <- center/v; cp ~ add(add.sd)})}",
-    .ini, .pk
+    .ini,
+    .pk
   )))
   .ctl <- foceiControl(print = 0, maxOuterIterations = 0, covMethod = "")
   .fitLin <- suppressMessages(suppressWarnings(nlmixr2(.lin, .d, "focei", .ctl)))
