@@ -441,7 +441,8 @@ NULL
 #'     L F    = sum_v F_v sigma_v + sum_vw F_vw M_vw,  M_vw = sum_kl W_kl V_vk V_wl          (con)
 #'     D_d LF = sum_v (L F_v V_vd + F_v D_d sigma_v + 2 sum_k D_k F_v sum_l W_kl V_v,ld)     (d3)
 #' @param st,eta,dirs,wNames as in `.foceiLapSweepModel()`
-#' @param state `function(x, d[, k])`: the name of the tangent of state x along d (and eta k), `"0"` when pruned
+#' @param state `function(x, d[, k])`: the name of the tangent of state x (or sigma's `rx_sg_x`) along d (and eta k),
+#'   `"0"` when it is no state
 #' @return the four functions, `val` (the expression itself), and `lines()`: the intermediate lines they need, `ex` the
 #'   model's expressions and their derivatives (their common subexpressions are still to be shared) and then `sum`
 #' @noRd
@@ -497,8 +498,10 @@ NULL
   }
   .V <- function(.v, .d) if (.v %in% st) state(.v, .d) else if (.v == .d) "1" else "0"
   .V2 <- function(.v, .k, .d) if (.v %in% st) state(.v, .d, .k) else "0"
-  .VL <- function(.v, ...) if (.v %in% st) paste0(if (...length()) "rx__sens_", "rx_sg_", .v, .by(...)) else "0"
-  .by <- function(...) if (...length()) paste0("_BY_", ..1, "__") else ""
+  .VL <- function(.v, .d = NULL) {
+    .n <- paste0("rx_sg_", .v)
+    if (!.v %in% st) "0" else if (is.null(.d)) .n else state(.n, .d)
+  }
   .W <- function(.k, .l) {
     .a <- max(.k, .l)
     wNames[(.a * (.a - 1L)) %/% 2L + min(.k, .l)]
@@ -556,7 +559,9 @@ NULL
 #' The contracted model E = (x, S, sigma) of the Laplace adjoint gradient with, as further states of the same
 #' solve, the tangents of E along every direction (the etas and the thetas without a random effect): those of x
 #' and S are the first- and second-order sensitivity states of the minimal FOCEI grid, those of sigma are
-#' `rx__sens_rx_sg_<x>_BY_<dir>__`.  The companion is the FOCEI sweep's (`.foceiHessianSweepBody()`) over E with
+#' `rx__sens_rx_sg_<x>_BY_<dir>__`.  A direction neither the ODEs nor the initial values read (a residual parameter,
+#' as a rule) has no tangent states, like the residual thetas of the FOCEI sweep: the outputs' direct derivatives carry
+#' it.  The companion is the FOCEI sweep's (`.foceiHessianSweepBody()`) over E with
 #' the outputs (L, a_k, kappa).  It is a model of its own (bundle entry `outerSweep`), whatever computes the gradient.
 #' @param ui model UI
 #' @param s the symengine model environment of `.foceiLapAugBuild()`
@@ -587,14 +592,18 @@ NULL
   .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
   .sg <- paste0("rx_sg_", .st)
   # tangents of x and S: the thetas' first-order states and the eta x direction second-order states
-  .t1 <- if (length(split$adjTheta)) as.character(.nmRxSens(s, split$adjTheta)) else character(0)
-  .t2 <- as.character(.nmRxSens(s, .dirs, .eta, symmetric = TRUE))
+  .sDirs <- .dirs[vapply(.dirs, function(.d) .reads(c(eLines, icL), .d), logical(1))]
+  .sTh <- setdiff(.sDirs, .eta)
+  .sEta <- intersect(.eta, .sDirs)
+  .t1 <- if (length(.sTh)) as.character(.nmRxSens(s, .sTh)) else character(0)
+  .t2 <- if (length(.sEta)) as.character(.nmRxSens(s, .sDirs, .sEta, symmetric = TRUE)) else character(0)
   .has <- sub(
     "^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$",
     "\\1",
     grep("^\\s*d/dt\\(", unlist(strsplit(c(.t1, .t2), "\n")), value = TRUE)
   )
-  .has <- c(.has, as.vector(outer(.st, .eta, function(.a, .b) paste0("rx__sens_", .a, "_BY_", .b, "__"))))
+  .first <- function(.x, .d) as.vector(outer(.x, .d, function(.a, .b) sprintf("rx__sens_%s_BY_%s__", .a, .b)))
+  .has <- c(.has, .first(.st, .eta), .first(.sg, .sDirs))
   .sym <- function(.n) {
     .n <- .n[.n %in% .has][1L]
     if (is.na(.n) || .n %in% s$..sensZero) symengine::S(0) else symengine::Symbol(.n)
@@ -617,7 +626,7 @@ NULL
       for (.j in .st) {
         .e <- .e +
           .Dn(.ex, .j) * .sym(.sens(.j, .d)) +
-          .Dn(.ex, paste0("rx_sg_", .j)) * symengine::Symbol(.sens(paste0("rx_sg_", .j), .d))
+          .Dn(.ex, paste0("rx_sg_", .j)) * .sym(.sens(paste0("rx_sg_", .j), .d))
         for (.k in .eta) {
           if (!(.sens(.j, .k) %in% s$..sensZero)) {
             .e <- .e + .Dn(.ex, .sens(.j, .k)) * .sym(c(.sens(.j, .d, .k), .sens(.j, .k, .d)))
@@ -626,7 +635,7 @@ NULL
       }
       .toRx(.e)
     }
-    .t3 <- unlist(lapply(.dirs, function(.d) {
+    .t3 <- unlist(lapply(.sDirs, function(.d) {
       c(
         sprintf("d/dt(%s)=%s", .sens(.sg, .d), vapply(sgSe, .tan, "", .d)),
         .icT(.d)
@@ -654,7 +663,7 @@ NULL
         }
       }
     }
-    for (.d in .dirs) {
+    for (.d in .sDirs) {
       .t3 <- c(.t3, sprintf("d/dt(%s)=%s", .sens(.sg, .d), vapply(sgSe, .w$d3, "", .d)), .icT(.d))
     }
     # outputs: per expression its value, eta derivatives and W-contraction (the censored density's two arguments
