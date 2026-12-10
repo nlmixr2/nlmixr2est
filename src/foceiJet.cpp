@@ -285,21 +285,20 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
   run(nullptr, false, g);
   // an observation the protected arithmetic cannot differentiate (a zero prediction under a proportional sd) is a
   // constant of the objective: the value is the protected one, its derivatives are zero.  It is found as the engine
-  // finds it (lapFlatObs): the same outputs with the protections off do not come back finite.  The read with the
+  // finds it (lapFlatObs): the same outputs with the protections off do not come back finite and unchanged.  The read with the
   // protections off (that check) returns them as they are.
   bool flat = false;
   if (fin && (g.safeLog || g.safeZero || g.safePow)) {
     std::vector<double> keep(w, w + (size_t)J.p.nSlots() * S);
     run(nullptr, false, JetGuards{0, 0, 0});
-    for (size_t v = 0; v < J.val.size() && !flat; ++v)
-      for (int k = 0; k <= q; ++k) flat = flat || !R_FINITE(w[(size_t)J.val[v] * S + k]);
+    for (int k = 0; k <= q; ++k) flat = flat || !(R_FINITE(w[(size_t)J.val[0] * S + k]) && w[(size_t)J.val[0] * S + k] == keep[(size_t)J.val[0] * S + k]);   // (L and its a_k, as lapFlatObs reads them)
     std::copy(keep.begin(), keep.end(), w);
   }
   for (size_t v = 0; v < J.val.size(); ++v) {
     const double *u = w + (size_t)J.val[v] * S;
     double *o = out + v * S;
     o[0] = u[0];
-    for (int k = 1; k <= q; ++k) o[k] = flat ? 0.0 : u[k];
+    for (int k = 1; k <= q; ++k) o[k] = flat && v == 0 ? 0.0 : u[k];
     o[q + 1] = 0.0;
   }
   if (!kappa) return;
@@ -310,7 +309,7 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
     return;
   }
   run(K.B.data(), true, g);
-  for (size_t v = 0; v < J.val.size(); ++v) out[v * S + q + 1] = flat ? 0.0 : w[(size_t)J.val[v] * S + q + 1];
+  for (size_t v = 0; v < J.val.size(); ++v) out[v * S + q + 1] = flat && v == 0 || (fin && !R_FINITE(w[(size_t)J.val[v] * S + q + 1])) ? 0.0 : w[(size_t)J.val[v] * S + q + 1];
 }
 // Load the list of .foceiLapJetComp() (slots and positions from 0); the companion's dydt, or NULL when this rxode2
 // does not export the parameter update
