@@ -3,9 +3,9 @@
 #' An ll() / `est = "laplace"` fit takes log|H_i| at the mode from the manuscript's construction: ONE forward solve of
 #' the first-order inner system z = (x, S = dx/deta) and ONE backward sweep with a single x-sized seed set (1 on the
 #' log-density output) and the pair quadratures sum_o d2L_o/deta_k deta_l, k <= l, of rxode2's seeded engine; no
-#' second-order sensitivity states.  This file builds the model (z with the log-density as output), solved in its own pool
-#' slot (`rxLapH`) and, when no second-order model is built (an adjoint fit), sizing the solve pool, and the companion tables the engine needs;
-#' `inner.cpp` (`lapObjH*`) runs it.
+#' second-order sensitivity states.  This file builds the model (z with the log-density as output), solved in its
+#' own pool slot (`rxLapH`) and, when no second-order model is built (an adjoint fit), sizing the solve pool, and
+#' the companion tables the engine needs; `inner.cpp` (`lapObjH*`) runs it.
 #' @noRd
 NULL
 
@@ -21,7 +21,8 @@ NULL
 #' @param ui model UI
 #' @param padTo state count of the largest other model of the fit: the pool is sized by the model with the most
 #'   states, and the Laplace adjoint's contracted model (private trailing weights) must not be it, so the sweep model is
-#'   padded with states of zero derivative to that count (a tie goes by the width of the outputs) when it has fewer (they follow the first-order system)
+#'   padded with states of zero derivative to that count (a tie goes by the width of the outputs) when it has
+#'   fewer (they follow the first-order system)
 #' @param padLhs output count of the largest other model: the pool's output width is its widest model's, and the
 #'   contracted model must fit in it (`odeSwapCanPool`), so the sweep model carries that many (constant) outputs too
 #' @return list(augMod = the compiled z model (solved in its own slot), meta = tables for the C++ loader),
@@ -216,7 +217,8 @@ NULL
   if (!identical(.fst[seq_len(.nz)], .zn)) {
     return(.foceiAnalyticNote("the states of the sweep model do not follow its first-order system"))
   }
-  # tan[d, c]: the solve's state that holds the tangent of x state c along eta d (the tangent states themselves carry none)
+  # tan[d, c]: the solve's state that holds the tangent of x state c along eta d
+  # (the tangent states themselves carry none)
   .tan <- matrix(-1L, .q, .nz)
   for (.d in seq_len(.q)) {
     for (.c in seq_along(.st)) {
