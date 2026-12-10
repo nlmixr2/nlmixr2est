@@ -22251,6 +22251,25 @@ static std::vector<int> adjChkReadStat(int nsub, const std::vector<std::pair<int
 // reversal that verifies), up to adjChkRungs times by adjChkFactor; what still fails is left to the caller
 // (FOCEI: the per-subject finite difference; Laplace / AGQ: the whole-fit restart)
 template <typename Sub>
+static void adjChkLadderReset(int nsub, const std::vector<char> &redo, std::vector<VaeOuterE> &Es, std::vector<Sub> &S,
+                              std::vector<char> &pre, std::vector<int> &ok, bool keepCHi) {
+  for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
+    ok[(size_t)i] = 0; pre[(size_t)i] = 0; Es[(size_t)i] = VaeOuterE();
+    Sub fresh;
+    if (keepCHi) { fresh.C = S[(size_t)i].C; fresh.Hi = S[(size_t)i].Hi; }   // Laplace: set before the solve
+    S[(size_t)i] = fresh;
+  }
+}
+static void adjChkLadderStatus(int nsub, const std::vector<char> &redo, const std::vector<int> &ok,
+                               const std::vector<int> &cur, std::vector<int> &st) {
+  for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
+    // a re-solve that died (no seed callback ran, so the subject has no pieces: ok = 0) or whose pieces were refused is a failed
+    // subject whatever status the engine kept for it (a solve error leaves it 0): 3, which the ladder does not repeat
+    st[(size_t)i] = (!ok[(size_t)i] && cur[(size_t)i] != 2) ? 3 : cur[(size_t)i];
+    if (st[(size_t)i] != 2 && st[(size_t)i] != 3) op_focei.nAdjChkRetight++;
+  }
+}
+template <typename Sub>
 static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                          int cores, rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
                          std::vector<Sub> &S, std::vector<char> &pre, std::vector<int> &ok,
@@ -22265,22 +22284,11 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
     for (int i = 0; i < nsub; ++i) { redo[(size_t)i] = st[(size_t)i] == 2; k += redo[(size_t)i]; }
     if (k == 0 || r0 / (fac * adjChkFactor) < adjChkRtolFloor) break;
     fac *= adjChkFactor;
-    for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
-      ok[(size_t)i] = 0; pre[(size_t)i] = 0; Es[(size_t)i] = VaeOuterE();
-      Sub fresh;
-      if (priv != nullptr) { fresh.C = S[(size_t)i].C; fresh.Hi = S[(size_t)i].Hi; }   // Laplace: set before the solve
-      S[(size_t)i] = fresh;
-    }
+    adjChkLadderReset(nsub, redo, Es, S, pre, ok, priv != nullptr);
     rxSetSolveAtolRtol(a0 / fac, r0 / fac);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, &redo, priv);
     rxSetSolveAtolRtol(a0, r0);
-    const std::vector<int> cur = adjChkReadStat(nsub, force, rung, &redo, ok);
-    for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
-      // a re-solve that died (no seed callback ran, so the subject has no pieces: ok = 0) or whose pieces were refused is a failed
-      // subject whatever status the engine kept for it (a solve error leaves it 0): 3, which the ladder does not repeat
-      st[(size_t)i] = (!ok[(size_t)i] && cur[(size_t)i] != 2) ? 3 : cur[(size_t)i];
-      if (st[(size_t)i] != 2 && st[(size_t)i] != 3) op_focei.nAdjChkRetight++;
-    }
+    adjChkLadderStatus(nsub, redo, ok, adjChkReadStat(nsub, force, rung, &redo, ok), st);
   }
 }
 // rxode2's reversal check of an adjoint solve, for every route that sweeps one (FOCEI / FOCE, Laplace, AGQ): armed before the
@@ -22454,6 +22462,29 @@ static int lapAdjSolve(const FoceiGradPooledSetup &G, const std::vector<double> 
   if (site == 0 && op_focei.lapKink) site = 38;
   return site;
 }
+// the subjects' gradient columns (and eta predictors); false when one is not finite
+static bool lapAdjGradSubjects(const FoceiGradPooledSetup &G, const arma::mat &ebes, const arma::mat &Oi,
+                               const arma::cube &dOiEst, const arma::vec &tr28, int nsub, std::vector<VaeOuterE> &Es,
+                               std::vector<AdjSub> &S, arma::mat &gInd, arma::cube &etaPCov) {
+  const bool lagOn = lagStoreOn(true);
+  if (lagOn) lagReserve(nsub, G.neta);
+  for (int i = 0; i < nsub; ++i) {
+    if (!Es[(size_t)i].ok) {   // its column comes from the finite difference; no eta predictor
+      if (lagOn) lagDrop(i);   // its finite difference sees the plain objective in every leg
+      if (gradWantEtaP) etaPCov.slice(i).fill(arma::datum::nan);
+      continue;
+    }
+    arma::vec gi;
+    arma::mat eP;
+    arma::vec lagU;
+    lapAdjSubject(G, S[(size_t)i], Es[(size_t)i], ebes.row(i).t(), Oi, dOiEst, tr28, gi, eP, lagOn ? &lagU : nullptr);
+    if (lagOn) lagStore(i, lagU);
+    if (!gi.is_finite()) return false;
+    gInd.col(i) = gi;
+    if (gradWantEtaP) etaPCov.slice(i) = eP;
+  }
+  return true;
+}
 static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                        const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28, int cores,
                        rx_solving_options *op, int nsub, arma::vec &gOut, arma::cube &etaPOut) {
@@ -22477,23 +22508,7 @@ static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> 
   arma::mat gInd((unsigned int)(nth + nom), (unsigned int)nsub, arma::fill::zeros);
   arma::cube etaPCov;
   if (gradWantEtaP) etaPCov.zeros(neta, nth + nom, nsub);
-  const bool lagOn = lagStoreOn(true);
-  if (lagOn) lagReserve(nsub, neta);
-  for (int i = 0; i < nsub; ++i) {
-    if (!Es[(size_t)i].ok) {   // its column comes from the finite difference; no eta predictor
-      if (lagOn) lagDrop(i);   // its finite difference sees the plain objective in every leg
-      if (gradWantEtaP) etaPCov.slice(i).fill(arma::datum::nan);
-      continue;
-    }
-    arma::vec gi;
-    arma::mat eP;
-    arma::vec lagU;
-    lapAdjSubject(G, S[(size_t)i], Es[(size_t)i], ebes.row(i).t(), Oi, dOiEst, tr28, gi, eP, lagOn ? &lagU : nullptr);
-    if (lagOn) lagStore(i, lagU);
-    if (!gi.is_finite()) return declineHere(35);
-    gInd.col(i) = gi;
-    if (gradWantEtaP) etaPCov.slice(i) = eP;
-  }
+  if (!lapAdjGradSubjects(G, ebes, Oi, dOiEst, tr28, nsub, Es, S, gInd, etaPCov)) return declineHere(35);
   gOut = arma::sum(gInd, 1);
   etaPOut = etaPCov;
   _gradIndKer = gInd;
@@ -23243,6 +23258,15 @@ static void adjCbReadPop(int nPrev, const double *grad, int neta, int nAdj, int 
   S.dSth.set_size(neta, nAdj);
   for (int l = 0; l < neta; ++l) for (int r = 0; r < nAdj; ++r) S.dSth(l, r) = grad[(size_t)(1 + l) * np + r];
 }
+// lambda = H^-1 u = mu - 2 H^-1 G, G the inner score at ehat (Omega^-1 eta + the observations' rho_f a + rho_R aR;
+// FOCE: R frozen, no aR term)
+static void adjEtaLambda(const arma::mat &Oi, const VaeOuterE &E, const arma::mat &H, const arma::vec &ehat, bool foce,
+                         AdjSub &S) {
+  arma::vec Gs = Oi * ehat + E.a.t() * S.K.rf;
+  if (!foce) Gs += E.aR.t() * S.K.rR;
+  arma::vec x;
+  if (Gs.is_finite() && arma::solve(x, H, Gs) && x.is_finite()) S.lam = S.K.mu - 2.0 * x;
+}
 // adjEta read: the exact Hessian H, the mode's sensitivity mu and the swept thetas from the sets' quadratures
 static void adjCbReadEta(int cSub, int nSet, int neta, int nAdj, int np, const double *grad, const AdjCtx &X,
                          AdjSub &S, int &ok) {
@@ -23261,14 +23285,7 @@ static void adjCbReadEta(int cSub, int nSet, int neta, int nAdj, int np, const d
   const arma::vec rhs = Q.row(neta).cols(nAdj, nAdj + neta - 1).t() + 2.0 * (*X.Oi) * ehat;
   if (!foceiAdjMu(S.K, E.a, E.aR, H, rhs, S.floored, M.foce, M.foce && M.E0 != nullptr, M.live)) return;
   S.lam.reset();
-  if (_lagMode > 0 && !M.live) {
-    // lambda = H^-1 u = mu - 2 H^-1 G, G the inner score at ehat (Omega^-1 eta + the observations' rho_f a + rho_R aR;
-    // FOCE: R frozen, no aR term)
-    arma::vec Gs = *X.Oi * ehat + E.a.t() * S.K.rf;
-    if (!M.foce) Gs += E.aR.t() * S.K.rR;
-    arma::vec x;
-    if (Gs.is_finite() && arma::solve(x, H, Gs) && x.is_finite()) S.lam = S.K.mu - 2.0 * x;
-  }
+  if (_lagMode > 0 && !M.live) adjEtaLambda(*X.Oi, E, H, ehat, M.foce, S);
   // the swept thetas: A's quadratures less mu_l times the H sets'
   S.out.assign((size_t)nAdj, 0.0);
   for (int r = 0; r < nAdj; ++r) S.out[(size_t)r] = Q(neta, r) - arma::dot(S.K.mu, Q.col(r).head(neta));
