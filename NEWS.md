@@ -588,6 +588,7 @@
 
 ## Bug fixes
 
+- Closed-form `dnorm()`/`dt()`/`dcauchy()` endpoints keep the grouping of a compound argument, so `ar() + dnorm()` no longer runs to `ar1.cor = 1` (#1716).
 - A failed ODE solve at an n1qn1 line-search trial point in the inner eta optimisation is a barrier, not the end of the subject's optimisation, so the empirical Bayes estimate no longer stops short of the mode on stiff trial etas (#1715).
 - The `|r|` covariance repair uses the eigendecomposition of R instead of `sqrtm(R %*% R)`, which squared its condition number and failed on flat directions, and an analytic-covariance request whose R is not usable is named in the message (#1702).
 - `covFull = TRUE` repairs an indefinite full R the way the native theta step does, so the reported covariance no longer depends on the sign of a noise-level eigenvalue (#1698).

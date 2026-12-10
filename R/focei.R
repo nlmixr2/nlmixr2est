@@ -1727,6 +1727,15 @@ rxGetDistributionFoceiLines <- function(line) {
     if (.fn != as.character(.l[[3]][[1]])) {
       .a <- .a[-1] # llikX*(i, ...)
     }
+    # parenthesize compound arguments: the model text is parsed again, and `x - (f + e)`
+    # or `y / (s1 * s2)` must not lose its grouping
+    .a <- lapply(.a, function(.x) {
+      if (is.call(.x) && !identical(.x[[1]], quote(`(`))) {
+        call("(", .x)
+      } else {
+        .x
+      }
+    })
     names(.a) <- c("x", "a", "b", "c")[seq_along(.a)]
     bquote(rx_pred_ ~ .(do.call(substitute, list(.form, .a))))
   })
