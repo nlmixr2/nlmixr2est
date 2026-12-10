@@ -425,6 +425,10 @@ test_that("collapsed IOV declines one occasion and an occasion eta read twice (#
       }
     })
   expect_equal(.iovNativeDecline(.ui2, "saem", .d, .ctl), "collapsed IOV needs the occasion eta read once")
+  # the block replaces the IIV eta, so it cannot keep a correlation
+  .ui3 <- rxode2::rxUiDecompress(.twoLevelModel())
+  .ui3 <- suppressMessages(rxode2::ini(.ui3, eta.cl + eta.v ~ c(0.3, 0.01, 0.1)))
+  expect_equal(.iovNativeDecline(.ui3, "saem", .d, .ctl), "collapsed IOV cannot do a correlated IIV eta")
 })
 
 test_that("the collapsed expansion keeps a line after the lines it reads (#1818)", {
