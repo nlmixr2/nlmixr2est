@@ -1329,11 +1329,12 @@ struct ImpCovObj {
   std::vector<char> objGood;
   std::vector<double> mixLl;
   // Each fixed sample's data part of the -log joint (impEvalJointLik() less its eta
-  // prior), kept from the evaluation at the estimates: a point that moves only Omega
-  // parameters changes only the prior, so it needs no solve.
+  // prior), kept per theta vector solved at: the data part does not depend on Omega,
+  // so a point whose thetas match a kept one needs no solve.  Only points moving at
+  // most one theta are kept (the centre and the diagonal legs), which covers every
+  // Omega-only point and every theta-Omega cross point.
   bool omReuse = false;
-  std::vector<arma::vec> dataPart;
-  bool haveData = false;
+  std::vector<std::pair<arma::vec, std::vector<arma::vec>>> dataCache;
   int nReused = 0;
   // Progress bar over the finite-difference covariance evaluations, like the
   // focei covariance step.  The objective is called f0 (1) + 2*np (diagonal) +
@@ -1349,25 +1350,40 @@ struct ImpCovObj {
     else impSetOmegaThetaAll(pl[j] - ntheta, val);
   }
 
-  bool thetasAtCentre(const arma::vec& par) const {
+  // the theta components of par, and how many of them differ from the estimates
+  arma::vec thetaKey(const arma::vec& par, int& nMoved) const {
+    arma::vec key(np);
+    nMoved = 0;
     for (int j = 0; j < np; ++j) {
-      if (pl[j] < ntheta && par[j] != par0[j]) return false;
+      bool th = pl[j] < ntheta;
+      key[j] = th ? par[j] : 0.0;
+      if (th && par[j] != par0[j]) ++nMoved;
     }
-    return true;
+    return key;
   }
 
-  // -log joint at sample k of subject id
-  double negLogJoint(int id, int k, const arma::vec& eta, bool reuse, bool record) {
-    if (reuse) return dataPart[id][k] + impEtaPriorHalf(eta);
+  std::vector<arma::vec>* findData(const arma::vec& key) {
+    for (auto& c : dataCache) {
+      if (arma::all(c.first == key)) return &c.second;
+    }
+    return nullptr;
+  }
+
+  // -log joint at sample k of subject id; dp holds (reuse) or receives (record) the
+  // data parts of the thetas set
+  double negLogJoint(int id, int k, const arma::vec& eta, std::vector<arma::vec>* dp,
+                     bool reuse, bool record) {
+    if (reuse) return (*dp)[id][k] + impEtaPriorHalf(eta);
     double v = impEvalJointLik(eta, id);
-    if (record) dataPart[id][k] = v - impEtaPriorHalf(eta);
+    if (record) (*dp)[id][k] = v - impEtaPriorHalf(eta);
     return v;
   }
 
-  void subject(int id, double negHalfLogDetOmega, bool reuse, bool record) {
+  void subject(int id, double negHalfLogDetOmega, std::vector<arma::vec>* dp, bool reuse,
+               bool record) {
     if (!P.haveL[id]) return;
     if (!reuse) impForceResolve(id);
-    if (record) dataPart[id].set_size(isample);
+    if (record) (*dp)[id].set_size(isample);
     // This subject's converged proposal scale (all equal under "global").
     // Must use the SAME proposal FAMILY and parameters as the E-step or the
     // reweighted objective is not the one the fit converged on.
@@ -1376,7 +1392,7 @@ struct ImpCovObj {
     for (int k = 0; k < isample; ++k) {
       arma::vec eta = Ss[id].row(k).t();
       arma::vec d = eta - P.modes[id];
-      double qk = -negLogJoint(id, k, eta, reuse, record) +
+      double qk = -negLogJoint(id, k, eta, dp, reuse, record) +
         impPropLogKernelRecip(pr, arma::as_scalar(d.t() * P.Hs[id] * d), gammaVec[id], neta);
       if (R_finite(qk)) { q[k] = qk; ++nGood; } else q[k] = R_NegInf;
     }
@@ -1420,7 +1436,6 @@ struct ImpCovObj {
       par0[j] = (pl[j] < ntheta) ? impGetFullThetaVal(pl[j])
                                  : impGetOmegaThetaVal(pl[j] - ntheta);
     omReuse = impCovReuseOn() && Nm == 1 && !impIsFo();
-    dataPart.resize(nExp);
     covProg = impCovProgress();
     covT0 = clock();
     covTot = 1 + 2 * np * np;
@@ -1428,19 +1443,34 @@ struct ImpCovObj {
 
   double operator()(const arma::vec& par) {
     for (int j = 0; j < np; ++j) setPar(j, par[j]);
-    const bool reuse = omReuse && haveData && thetasAtCentre(par);
-    const bool record = omReuse && !haveData;
+    std::vector<arma::vec>* dp = nullptr;
+    bool record = false;
+    if (omReuse) {
+      int nMoved;
+      arma::vec key = thetaKey(par, nMoved);
+      dp = findData(key);
+      // the centre always, the diagonal legs while the cache stays under 512 MiB;
+      // past that a point solves, as it did before the legs were kept
+      const double blockBytes = 8.0 * (double)nExp * (double)isample;
+      const bool fits = dataCache.empty() ||
+        (double)(dataCache.size() + 1) * blockBytes <= 512.0 * 1048576.0;
+      if (dp == nullptr && nMoved <= 1 && fits) {
+        dataCache.emplace_back(key, std::vector<arma::vec>(nExp));
+        dp = &dataCache.back().second;
+        record = true;
+      }
+    }
+    const bool reuse = dp != nullptr && !record;
     if (reuse) ++nReused;
     // Re-read after setting: an Omega perturbation changes -0.5 log|Omega|.
     double negHalfLogDetOmega = impLogDetOmegaInv5();
     std::fill(objBuf.begin(), objBuf.end(), 0.0);
     std::fill(objGood.begin(), objGood.end(), 0);
     nmForEachSubject(rx, nExp, cores, doParCov, [&](int id) {
-      subject(id, negHalfLogDetOmega, reuse, record);
+      subject(id, negHalfLogDetOmega, dp, reuse, record);
     });
     double obj = reduce();
     if (covProg) covTick = par_progress(covCur++, covTot, covTick, 1, covT0, 0);
-    if (record) haveData = true;
     return obj;
   }
 };

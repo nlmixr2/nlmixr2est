@@ -152,6 +152,11 @@
   the k-th EM iteration takes the step `1/(k + 1)^emStepExp` (`1/k^emStepExp`
   with `nBurn = 0`).  The default 1 keeps the previous schedule; Monolix uses
   0.7.
+- The imp covariance (`covMethod = "imp"`, the `imp`/`impmap` default) no
+  longer solves the model at the finite-difference points that move a theta
+  and an Omega parameter: Omega enters only the eta prior, so each such point
+  reuses its theta's diagonal leg.  The standard errors are unchanged; on a
+  7-parameter `imp` fit the whole fit took 42 s instead of 79 s (#1696).
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
