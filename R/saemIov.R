@@ -485,9 +485,13 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
     }
   }
   .w <- match(.th, .ini$name)
+  .mapped <- .th != info$pars$theta
   info$pars$theta <- .th
   info$pars$thetaEst <- .ini$est[.w]
   info$pars$thetaFix <- .ini$fix[.w]
+  # a rewritten (mu7) theta keeps its bounds, so the rewrite judges its sign
+  info$pars$thetaLower <- ifelse(.mapped, .ini$lower[.w], -Inf)
+  info$pars$thetaUpper <- ifelse(.mapped, .ini$upper[.w], Inf)
   info
 }
 
@@ -763,8 +767,8 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
       .cur$est <- info$pars$thetaEst[i]
       .cur$fix <- info$pars$thetaFix[i]
       .cur$label <- NA_character_
-      .cur$lower <- -Inf
-      .cur$upper <- Inf
+      .cur$lower <- if (is.null(info$pars$thetaLower)) -Inf else info$pars$thetaLower[i]
+      .cur$upper <- if (is.null(info$pars$thetaUpper)) Inf else info$pars$thetaUpper[i]
       .cur$condition <- NA_character_
       .cur$err <- NA_character_
       .cur
