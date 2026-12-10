@@ -20,7 +20,7 @@
 
 ## Bug fixes
 
-- The analytic outer gradient of a Laplace fit with `ll()` endpoints no longer adds the terms of a
+- With `fast = TRUE`, the gradient of a Laplace fit with `ll()` endpoints no longer adds the terms of a
   subject the objective penalizes (inner Hessian not positive definite); that subject is a constant
   of the objective, so the gradient now matches the objective's finite difference.
 
