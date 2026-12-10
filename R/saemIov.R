@@ -631,9 +631,9 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   if (any(.n %in% c(.off$neta1, .off$neta2))) {
     return("collapsed IOV cannot do a correlated IIV eta")
   }
-  # the block's off-diagonal is the IIV variance, which takes the IOV's fix
-  if (any(.ini$fix[match(info$pars$eta, .ini$name)])) {
-    return("collapsed IOV cannot fix the IIV variance")
+  # the block carries one fix flag for both the IIV and the IOV variance
+  if (any(.ini$fix[match(c(info$pars$eta, info$pars$iov), .ini$name)])) {
+    return("collapsed IOV cannot fix the IIV or IOV variance")
   }
   .etas <- .ini$name[!is.na(.ini$neta1) & .ini$neta1 == .ini$neta2]
   for (.i in seq_len(nrow(info$pars))) {

@@ -72,10 +72,10 @@
   `exp(tv + eta.v + iov.v)` fit (#1818).
 
 - `saemControl(iovMethod = "collapsed")` now falls back to
-  `iovMethod = "theta"` for data with a single occasion, or a model that reads
-  the occasion eta more than once, or a model whose IIV eta on that parameter
-  is fixed, correlated with another, shares its line with another eta or
-  carries two occasion etas; these used to fail or misread the variance.
+  `iovMethod = "theta"` where it used to fail or misread a variance: data with
+  a single occasion; an occasion eta read more than once, or two on one
+  parameter; a fixed IIV or occasion variance; an IIV eta correlated with
+  another; or another eta on the parameter's line.
 
 - `saemControl(iovMethod = "collapsed")` now writes the per-occasion lines where
   the user's line was, so a parameter that reads an earlier line (e.g.
