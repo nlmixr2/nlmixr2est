@@ -455,12 +455,14 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
 #'   scope
 #' @noRd
 .saemIovScopeInfo <- function(ui, data, control) {
-  .p <- .muRewritePreview(ui, "saem", data, control)
+  .plan <- .muRewritePlan(ui, "saem", data, control)
+  .p <- if (is.null(.plan)) ui else .plan$r$ui
   .info <- .saemIovInfo(.p, data)
   if (!identical(control$iovMethod, "collapsed") || !is.list(.info)) {
     return(.info)
   }
-  .why <- .saemIovCollapsedDecline(.p, .info)
+  # judged with the rewrite's derived covariates (mu5/mu6) converted
+  .why <- .saemIovCollapsedDecline(if (is.null(.plan)) ui else .plan$conv$ui, .info)
   if (!is.null(.why)) {
     return(.why)
   }

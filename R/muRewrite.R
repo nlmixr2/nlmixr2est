@@ -1007,16 +1007,6 @@
   list(ui = ui, r = .r, conv = .conv, ctx = .ctx)
 }
 
-#' The model as `.uiApplyMuRewrite()` would leave it, recording nothing
-#'
-#' @inheritParams .muRewritePlan
-#' @return the rewritten ui, or `ui` when nothing changes
-#' @noRd
-.muRewritePreview <- function(ui, est, data, control) {
-  .p <- .muRewritePlan(ui, est, data, control)
-  if (is.null(.p)) ui else .p$r$ui
-}
-
 #' Pre-processing hook: mu-reference covariate forms rxode2 does not
 #'
 #' @inheritParams .muRewritePlan

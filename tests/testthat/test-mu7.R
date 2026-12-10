@@ -434,9 +434,10 @@ test_that("mu7 collapsed IOV declines a line the expansion cannot drop the occas
   .d <- nlmixr2data::theo_sd
   .d$OCC <- ifelse(.d$TIME < 5, 1L, 2L)
   .ctl <- saemControl(iovMethod = "collapsed")
-  .mod <- function(v) {
+  .mod <- function(v, extra = "") {
     rxode2::rxUiDecompress(rxode2::rxode2(eval(str2lang(sprintf(
-      "function() {ini({tka <- log(1.5); tcl <- log(2.7); tv <- 30; eta.ka ~ 0.1; eta.cl ~ 0.1; eta.v ~ 0.1; add.sd <- 0.7; iov.v ~ 0.05 | OCC}); model({ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); %s; linCmt() ~ add(add.sd)})}",
+      "function() {ini({tka <- log(1.5); tcl <- log(2.7); tv <- 30; %seta.ka ~ 0.1; eta.cl ~ 0.1; eta.v ~ 0.1; add.sd <- 0.7; iov.v ~ 0.05 | OCC}); model({ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); %s; linCmt() ~ add(add.sd)})}",
+      extra,
       v
     )))))
   }
@@ -447,4 +448,7 @@ test_that("mu7 collapsed IOV declines a line the expansion cannot drop the occas
   # the occasion eta read through an intermediate is not on the eta's line
   .why <- .iovNativeDecline(.mod("f <- exp(iov.v); v <- tv * exp(eta.v) * f"), "saem", .d, .ctl)
   expect_equal(.why, "collapsed IOV needs theta, eta and iov on one line")
+  # a mu6 covariate the rewrite adds on the same theta
+  .why <- .iovNativeDecline(.mod("v <- tv * exp(eta.v + iov.v) * (WT/70)^wt", "wt <- 0.75; "), "saem", .d, .ctl)
+  expect_equal(.why, "collapsed IOV cannot do a covariate on that theta")
 })
