@@ -22222,7 +22222,9 @@ static void adjChkRun(const FoceiGradPooledSetup &G, const std::vector<double> &
   const std::vector<std::pair<int, int> > force = adjChkForceParse();
   std::vector<int> st = adjChkReadStat(nsub, force, 0, nullptr, ok);
   // a subject whose first recorded solve died has no pieces (ok = 0) and no check status: a failed subject like the others
-  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 0 && !ok[(size_t)i]) st[(size_t)i] = 3;
+  // (Laplace: not one the objective penalized, which has no pieces on purpose)
+  for (int i = 0; i < nsub; ++i)
+    if (st[(size_t)i] == 0 && !ok[(size_t)i] && !(priv != nullptr && lapPenalized(i))) st[(size_t)i] = 3;
   for (int i = 0; i < nsub; ++i) {
     if (st[(size_t)i] > 0) op_focei.nAdjChkNeed++;
     if (st[(size_t)i] == 1) op_focei.nAdjChkVerified++;
