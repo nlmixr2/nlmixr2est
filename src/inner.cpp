@@ -9045,25 +9045,32 @@ static void lapHArm() {
 }
 // Shape.  Absent fields keep the struct's FOCEI defaults, so an older setup list still
 // loads as the FOCEI shape it described.
+template <typename T>
+static inline void stOpt(const List &st, const char *nm, T &x) {
+  if (st.containsElementNamed(nm)) x = as<T>(st[nm]);
+}
+static inline void stOptIv(const List &st, const char *nm, std::vector<int> &x) {
+  if (st.containsElementNamed(nm)) x = _ivFrom(st[nm]);
+}
+// a positive finite tolerance, when given
+static inline void stOptTol(const List &st, const char *nm, double &x) {
+  if (!st.containsElementNamed(nm)) return;
+  double v = as<double>(st[nm]);
+  if (R_finite(v) && v > 0) x = v;
+}
 static void loadGradPooledShape(const List &st, FoceiGradPooledSetup &G) {
-  if (st.containsElementNamed("isLL"))       G.isLL = as<bool>(st["isLL"]);
-  if (st.containsElementNamed("interaction")) G.interaction = as<int>(st["interaction"]);
-  if (st.containsElementNamed("foceType"))   G.foceType = as<int>(st["foceType"]);
-  if (st.containsElementNamed("nAGQ"))       G.nAGQ = as<int>(st["nAGQ"]);
-  if (st.containsElementNamed("dependsF0"))  G.dependsF0 = as<bool>(st["dependsF0"]);
-  if (st.containsElementNamed("ebeTol")) {
-    double v = as<double>(st["ebeTol"]);
-    if (R_finite(v) && v > 0) G.ebeTol = v;
-  }
-  if (st.containsElementNamed("ebeSkipTol")) {
-    double v = as<double>(st["ebeSkipTol"]);
-    if (R_finite(v) && v > 0) G.ebeSkipTol = v;
-  }
-  if (st.containsElementNamed("canVanish"))  G.canVanish = as<bool>(st["canVanish"]);
-  if (st.containsElementNamed("thPos"))      G.thPos = _ivFrom(st["thPos"]);
-  if (st.containsElementNamed("gMap"))       G.gMap  = _ivFrom(st["gMap"]);
-  if (st.containsElementNamed("gFold"))      G.gFold = _ivFrom(st["gFold"]);
-  if (st.containsElementNamed("gScale"))     G.gScale = _ivFrom(st["gScale"]);
+  stOpt(st, "isLL", G.isLL);
+  stOpt(st, "interaction", G.interaction);
+  stOpt(st, "foceType", G.foceType);
+  stOpt(st, "nAGQ", G.nAGQ);
+  stOpt(st, "dependsF0", G.dependsF0);
+  stOptTol(st, "ebeTol", G.ebeTol);
+  stOptTol(st, "ebeSkipTol", G.ebeSkipTol);
+  stOpt(st, "canVanish", G.canVanish);
+  stOptIv(st, "thPos", G.thPos);
+  stOptIv(st, "gMap", G.gMap);
+  stOptIv(st, "gFold", G.gFold);
+  stOptIv(st, "gScale", G.gScale);
   if (st.containsElementNamed("colsNode") && !Rf_isNull(st["colsNode"])) {
     colsFromList(as<List>(st["colsNode"]), G.colsNode);
     G.hasNode = true;
@@ -9084,6 +9091,16 @@ static void loadGradPooledHs(const List &st, FoceiGradPooledSetup &G) {
     if (G.hsDim.size() != 4 || (G.hsDim[3] != 0 && G.hsDim[3] != 2 && G.hsDim[3] != 3)) G.hsFn = nullptr;
   }
 }
+// the plain node model of an AGQ adjoint gradient: a copy of this setup with its own companion and columns
+static void loadGradPooledNodeAdj(const List &st, FoceiGradPooledSetup &G) {
+  if (!G.adjOn || !G.hasNode || !st.containsElementNamed("nodeAdj") || Rf_isNull(st["nodeAdj"])) return;
+  auto N = std::make_shared<FoceiGradPooledSetup>(G);
+  N->nodeG.reset();
+  static_cast<OuterCols &>(*N) = G.colsNode;
+  N->adjOn = false;
+  loadAdjFields(as<List>(st["nodeAdj"]), *N);
+  if (N->adjOn && N->adjNp == G.adjNp) G.nodeG = N;
+}
 // the discrete-adjoint tables, the Laplace flag and the AGQ plain node model
 static void loadGradPooledAdj(const List &st, FoceiGradPooledSetup &G) {
   if (st.containsElementNamed("adjType") && nmAdjLayout != NULL && nmAdjLayoutSwap != NULL && nmAdjJacSet != NULL &&
@@ -9094,15 +9111,7 @@ static void loadGradPooledAdj(const List &st, FoceiGradPooledSetup &G) {
       if (st.containsElementNamed("lapCens") && Rf_length(st["lapCens"]) == 1) G.lapCens = as<int>(st["lapCens"]);
       G.lapOn = G.lapKap >= 0 && G.adjNout == (G.lapCens >= 0 ? 3 * G.neta + 6 : G.neta + 2);
     }
-    // the plain node model of an AGQ adjoint gradient: a copy of this setup with its own companion and columns
-    if (G.adjOn && G.hasNode && st.containsElementNamed("nodeAdj") && !Rf_isNull(st["nodeAdj"])) {
-      auto N = std::make_shared<FoceiGradPooledSetup>(G);
-      N->nodeG.reset();
-      static_cast<OuterCols &>(*N) = G.colsNode;
-      N->adjOn = false;
-      loadAdjFields(as<List>(st["nodeAdj"]), *N);
-      if (N->adjOn && N->adjNp == G.adjNp) G.nodeG = N;
-    }
+    loadGradPooledNodeAdj(st, G);
   }
 }
 static void loadGradPooledSetupList(List st) {
@@ -23595,6 +23604,11 @@ static void adjEtaPSigOmCols(const FoceiGradPooledSetup &G, const AdjSub &S, con
   }
   for (int k = 0; k < nom; ++k) D.col(nth + nsg + k) = dOiEst.slice(k) * ehat;
 }
+// the subject's inner Hessian (and, frozen, its R0 eta sensitivity) has the shape etaP needs
+static inline bool adjEtaPShapeOk(const AdjSub &S, const VaeOuterE &R0, int neta, bool frozen) {
+  if ((int)S.C.n_rows != neta || (int)S.C.n_cols != neta || !S.C.is_finite()) return false;
+  return !frozen || ((int)S.Ra.n_cols == neta && S.Ra.n_rows == R0.aR.n_rows);
+}
 static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const AdjSub *pop, const VaeOuterE &E,
                            const VaeOuterE &R0, bool foce, bool live,
                            const arma::vec &ehat, const arma::mat &Oi, const arma::cube &dOiEst,
@@ -23602,10 +23616,9 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
   const int neta = G.neta, nth = G.nth, nsg = G.nsg, nom = G.nom, np = nth + nsg + nom;
   etaP.set_size(neta, np);
   etaP.fill(arma::datum::nan);
-  if ((int)S.C.n_rows != neta || (int)S.C.n_cols != neta || !S.C.is_finite()) return;
-  const arma::mat &H = S.C;
   const bool frozen = foce && !live;
-  if (frozen && ((int)S.Ra.n_cols != neta || S.Ra.n_rows != R0.aR.n_rows)) return;
+  if (!adjEtaPShapeOk(S, R0, neta, frozen)) return;
+  const arma::mat &H = S.C;
   // a mu-referenced theta moves the score as its eta does, and the frozen R0 as R0's eta sensitivity
   auto muCol = [&](int k) {
     arma::vec d = H.col(k) - Oi.col(k);

@@ -138,6 +138,17 @@ static void odeSwapModelsInit() {
 
 static inline bool odeSlotOk(int slot) { return slot >= 0 && slot < odeSlotN; }
 
+// is the identifier at [at, e) the target of an assignment: first on its statement, then `=` (not `==`)?
+static bool odeSwapTextAssigns(const std::string &txt, size_t at, size_t e) {
+  size_t b = at;
+  while (b > 0 && (txt[b - 1] == ' ' || txt[b - 1] == '\t')) --b;
+  const bool first = b == 0 || txt[b - 1] == '\n' || txt[b - 1] == ';';
+  if (!first) return false;
+  size_t f = e;
+  while (f < txt.size() && (txt[f] == ' ' || txt[f] == '\t')) ++f;
+  return f < txt.size() && txt[f] == '=' && !(f + 1 < txt.size() && txt[f + 1] == '=');
+}
+
 // does the model text READ the name: use it as a whole identifier (not as a part of a longer one) other than as the target of
 // an assignment (`ke0=2000;` makes the parameter slot of ke0 dead: the model never reads what the vector holds)?
 static bool odeSwapTextReads(const std::string &txt, const std::string &nm) {
@@ -147,16 +158,7 @@ static bool odeSwapTextReads(const std::string &txt, const std::string &nm) {
     const bool lo = at == 0 || idc.find(txt[at - 1]) == std::string::npos;
     const size_t e = at + nm.size();
     const bool hi = e >= txt.size() || idc.find(txt[e]) == std::string::npos;
-    if (!lo || !hi) continue;
-    // the target of an assignment: first on its statement, then `=` (not `==`)
-    size_t b = at;
-    while (b > 0 && (txt[b - 1] == ' ' || txt[b - 1] == '\t')) --b;
-    const bool first = b == 0 || txt[b - 1] == '\n' || txt[b - 1] == ';';
-    size_t f = e;
-    while (f < txt.size() && (txt[f] == ' ' || txt[f] == '\t')) ++f;
-    const bool assign = f < txt.size() && txt[f] == '=' && !(f + 1 < txt.size() && txt[f + 1] == '=');
-    if (first && assign) continue;
-    return true;
+    if (lo && hi && !odeSwapTextAssigns(txt, at, e)) return true;
   }
   return false;
 }
