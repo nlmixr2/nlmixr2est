@@ -20,6 +20,13 @@
 
 ## Bug fixes
 
+- The objective at one parameter vector no longer changes with the calls made before it
+  when `rxControl(maxsteps=)` is so low that solves fail and are retried at a looser
+  tolerance (it went from 506.75 to 631 after a few gradient calls).  The outer
+  (gradient) solves now keep their own tolerance factor instead of leaving theirs on
+  the subject for the next objective, and the per-subject finite difference of the
+  gradient no longer resets the factor of a subject whose inner retry budget is used up.
+
 - With `foceiControl(fast = TRUE)`, a subject whose sensitivity solve runs out of
   steps (`rxControl(maxsteps=)`) and is retried at a looser tolerance no longer
   gives a wrong gradient from the second gradient call on.  The retries of all

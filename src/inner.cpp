@@ -784,6 +784,9 @@ struct focei_options {
   // per-subject retry counters, sized at setup; the outer solve is parallel over
   // subjects, so this must not be one shared int
   std::vector<int> outerStickyRecalcN2Per;
+  // the tolerance factor the outer solves of each subject start at: kept apart from the factor
+  // of the inner problem (the objective), so that a gradient call cannot change the objective
+  std::vector<double> outerTolFactorPer;
   int outerFdFitTol = 0;   // the per-subject finite difference runs at the fit's own ODE tolerance, not the tighter probe one
   bool indTolRelax;
 
@@ -10018,6 +10021,28 @@ struct OdeFitTolGuard {
   }
 };
 
+// The outer solves of a subject run at their own tolerance factor, not the inner problem's:
+// the factor a gradient solve loosened would otherwise leak into the next objective (which
+// then differs from one made without the gradient call), and one the inner problem had
+// loosened would start the gradient there.  The inner factor is put back on leaving.  (The
+// covariance step keeps starting its solves from the factor they have.)
+struct OuterTolScope {
+  rx_solving_options_ind *ind;
+  double inner;
+  double *own;
+  OuterTolScope(rx_solving_options_ind *ind_, int id) : ind(ind_), inner(getIndTolFactor(ind_)), own(NULL) {
+    if (!OdeFitTolGuard::covKeep && id >= 0 && id < (int)op_focei.outerTolFactorPer.size()) {
+      own = &op_focei.outerTolFactorPer[(size_t)id];
+      setIndTolFactor(ind, *own);
+    }
+  }
+  ~OuterTolScope() {
+    if (own == NULL) return;
+    *own = getIndTolFactor(ind);
+    setIndTolFactor(ind, inner);
+  }
+};
+
 // Tolerances of the covariance step's finite-difference probes.  Each probe differences
 // marginal objectives that differ in their last few digits, so the solves and the inner
 // problems behind them run tighter than the estimation's: each tolerance is the fit's
@@ -11092,6 +11117,7 @@ NumericVector foceiSetup_(const RObject &obj,
     covFitSolveLost_ = false;
     // per-subject outer-retry counters, now that nsub is known
     op_focei.outerStickyRecalcN2Per.assign((size_t)getRxNsub(rx), 0);
+    op_focei.outerTolFactorPer.assign((size_t)getRxNsub(rx), 1.0);
     if (op_focei.neta == 0) foceiSetupNoEta_();
     else foceiSetupEta_(etaMat0);
   }
@@ -19708,8 +19734,9 @@ static NumericMatrix foceiOuterFdIndCore(IntegerVector ids0, NumericMatrix analy
   struct ProbeTolGuard {
     double saved[2];
     bool on;
-    ProbeTolGuard() : on(!op_focei.outerFdFitTol) { if (on) covProbeSolveTolPush(saved); }
-    ~ProbeTolGuard() { if (on) covProbeSolveTolPop(saved); }
+    // rxSetSolveAtolRtol puts every subject's tolerance factor back to 1; the subjects keep theirs
+    ProbeTolGuard() : on(!op_focei.outerFdFitTol) { if (on) { OdeFitTolGuard::KeepTolFactors keep; covProbeSolveTolPush(saved); } }
+    ~ProbeTolGuard() { if (on) { OdeFitTolGuard::KeepTolFactors keep; covProbeSolveTolPop(saved); } }
   } probeTolGuard;
   // The caller's Omega, if it brought one, for the whole theta phase.  Cleared on every exit
   // so a later FOCEi-entry difference cannot inherit it.
@@ -20141,6 +20168,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // getPopR); this one did not.
     setIndSolve(ind, -1);
     iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
+    OuterTolScope _outerTol(ind, id);
     // Loosen THIS subject's tolerance and retry rather than failing it straight
     // to the caller's finite-difference fallback: a solve that succeeds at a
     // looser tolerance still yields an analytic gradient, which is expected to
@@ -21266,6 +21294,7 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
     OdeSwapScope neqGuard(odeSlotHess2, ind, op);
     setIndSolve(ind, -1);
     iniSubjectE(_rxId, 1, ind, op, rx, rxHess2.update_inis);
+    OuterTolScope _outerTol(ind, id);
     {
       FoceiOuterRetryHooks _ohk;
       int &_perN = (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
@@ -21826,6 +21855,7 @@ struct FoceiHessianProbes {
   std::vector<std::unique_ptr<EtaRestoreGuard>> etas;
   std::vector<double> tolerance;
   std::vector<int> retries = op_focei.outerStickyRecalcN2Per;
+  std::vector<double> outerTol = op_focei.outerTolFactorPer;
   FoceiHessianProbes() {
     for (int id = 0; id < getRxNsub(rx); ++id) {
       etas.emplace_back(new EtaRestoreGuard(id));
@@ -21834,6 +21864,7 @@ struct FoceiHessianProbes {
   }
   void reset() {
     op_focei.outerStickyRecalcN2Per = retries;
+    op_focei.outerTolFactorPer = outerTol;
     for (int id = 0; id < (int)tolerance.size(); ++id) {
       auto *ind = getSolvingOptionsInd(rx,getRxId(id));
       setIndTolFactor(ind,tolerance[id]);
