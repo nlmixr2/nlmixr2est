@@ -261,7 +261,7 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
   for (size_t i = 0; i < J.vIn.size(); ++i) w[J.vIn[i] * S] = J.vPar[i] < 0 ? t : pp[J.vPar[i]];
   auto rd = [&](int i) { return i < 0 ? 0.0 : y[i] * ind->on[i]; };
   // lane a of the states and etas along column a of B (B = null: the unit directions)
-  auto run = [&](const double *B, bool sig) {
+  auto run = [&](const double *B, bool sig, const JetGuards &gd) {
     for (size_t j = 0; j < e0; ++j) {
       const int *b = &J.xS[j * S];
       double *u = w + j * S;
@@ -278,18 +278,28 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
       u[0] = pp[J.eta[k]];
       for (int a = 0; a < q; ++a) u[1 + a] = B == nullptr ? (a == k ? 1.0 : 0.0) : B[k * q + a];
     }
-    jetEvalRun(J.p, w, q, g, 0, J.p.nOps);
+    jetEvalRun(J.p, w, q, gd, 0, J.p.nOps);
   };
-  // an observation the protected arithmetic cannot differentiate (a zero prediction under a proportional sd) is a
-  // constant of the objective: its derivatives are zero.  Not when a state it reads is not a number.
   bool fin = true;
   for (size_t k = 0; k < J.xS.size() && fin; ++k) fin = J.xS[k] < 0 || R_FINITE(y[J.xS[k]]);
-  run(nullptr, false);
+  run(nullptr, false, g);
+  // an observation the protected arithmetic cannot differentiate (a zero prediction under a proportional sd) is a
+  // constant of the objective: the value is the protected one, its derivatives are zero.  It is found as the engine
+  // finds it (lapFlatObs): the same outputs with the protections off do not come back finite.  The read with the
+  // protections off (that check) returns them as they are.
+  bool flat = false;
+  if (fin && (g.safeLog || g.safeZero || g.safePow)) {
+    std::vector<double> keep(w, w + (size_t)J.p.nSlots() * S);
+    run(nullptr, false, JetGuards{0, 0, 0});
+    for (size_t v = 0; v < J.val.size() && !flat; ++v)
+      for (int k = 0; k <= q; ++k) flat = flat || !R_FINITE(w[(size_t)J.val[v] * S + k]);
+    std::copy(keep.begin(), keep.end(), w);
+  }
   for (size_t v = 0; v < J.val.size(); ++v) {
     const double *u = w + (size_t)J.val[v] * S;
     double *o = out + v * S;
     o[0] = u[0];
-    for (int k = 1; k <= q; ++k) o[k] = fin && !R_FINITE(u[k]) ? 0.0 : u[k];
+    for (int k = 1; k <= q; ++k) o[k] = flat ? 0.0 : u[k];
     o[q + 1] = 0.0;
   }
   if (!kappa) return;
@@ -299,11 +309,8 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
     for (size_t v = 0; v < J.val.size(); ++v) out[v * S + q + 1] = R_NaN;
     return;
   }
-  run(K.B.data(), true);
-  for (size_t v = 0; v < J.val.size(); ++v) {
-    const double k2 = w[(size_t)J.val[v] * S + q + 1];
-    out[v * S + q + 1] = fin && !R_FINITE(k2) ? 0.0 : k2;
-  }
+  run(K.B.data(), true, g);
+  for (size_t v = 0; v < J.val.size(); ++v) out[v * S + q + 1] = flat ? 0.0 : w[(size_t)J.val[v] * S + q + 1];
 }
 // Load the list of .foceiLapJetComp() (slots and positions from 0); the companion's dydt, or NULL when this rxode2
 // does not export the parameter update
