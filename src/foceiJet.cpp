@@ -338,7 +338,7 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
     _lapJetObsPool.push_back(std::move(k));
   }
   double *w = _lapJetObsMine->data();
-  // (the covariates are at this record's time: the model's lhs call before this read has updated them)
+  _lapJetUpd(t, (unsigned int)id, rx, ind->idx);
   const JetGuards g{rx->safeLog, rx->safeZero, rx->safePow};
   const double *pp = ind->par_ptr;
   const size_t e0 = J.xS.size() / S;
