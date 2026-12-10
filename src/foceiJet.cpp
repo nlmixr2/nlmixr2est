@@ -318,6 +318,12 @@ static thread_local std::vector<double> *_lapJetObsMine = nullptr;
 static thread_local int _lapJetObsGen = -1;
 // the companion of the setup in use is the jets' (a model with the compiled companion leaves the last list loaded behind)
 int lapJetNVal(t_dydt companion) { return companion == &lapJetDydt ? (int)_lapJet[0].val.size() : 0; }
+// is one of n values not finite, or (with a reference) not the reference's value?
+static bool lapJetNotFinite(const double *v, const double *ref, int n) {
+  for (int k = 0; k < n; ++k)
+    if (!R_FINITE(v[k]) || (ref != nullptr && v[k] != ref[k])) return true;
+  return false;
+}
 void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
   const LapJet &J = _lapJet[0];
   const int q = J.q;
@@ -364,19 +370,22 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
   for (size_t k = 0; k < J.xS.size() && fin; ++k) fin = J.xS[k] < 0 || R_FINITE(y[J.xS[k]]);
   // an observation the protected arithmetic cannot differentiate (a zero prediction under a proportional sd) is a
   // constant of the objective: the value is the protected one, its derivatives are zero.  It is found as the engine
-  // finds it (lapFlatObs): the same outputs with the protections off do not come back finite and unchanged.  The read
-  // with the protections off runs first and keeps only L and its a_k (the guarded run overwrites the work array).
-  const bool chk = fin && (g.safeLog || g.safeZero || g.safePow);
+  // finds it (lapFlatObs): the same outputs with the protections off do not come back finite and unchanged.  Where no
+  // protection replaced a value the two reads are the same numbers: only L and its a_k need to be finite.
+  int hit = 0;
   const double *lv = w + (size_t)J.val[0] * S;
-  double off[9];
-  if (chk) {
+  auto flatOf = [&]() {
+    if (!fin || !(g.safeLog || g.safeZero || g.safePow)) return false;
+    if (!hit) return lapJetNotFinite(lv, nullptr, q + 1);
+    double kept[9];
+    std::copy(lv, lv + q + 1, kept);
     run(nullptr, false, JetGuards{0, 0, 0});
-    std::copy(lv, lv + q + 1, off);
-  }
-  run(nullptr, false, g);
-  bool flat = false;
-  // (L and its a_k, as lapFlatObs reads them)
-  for (int k = 0; chk && k <= q; ++k) flat = flat || !(R_FINITE(off[k]) && off[k] == lv[k]);
+    const bool fl = lapJetNotFinite(lv, kept, q + 1);   // (L and its a_k, as lapFlatObs reads them)
+    run(nullptr, false, g);
+    return fl;
+  };
+  run(nullptr, false, JetGuards{g.safeLog, g.safeZero, g.safePow, &hit});
+  const bool flat = flatOf();
   for (size_t v = 0; v < J.val.size(); ++v) {
     const double *u = w + (size_t)J.val[v] * S;
     double *o = out + v * S;

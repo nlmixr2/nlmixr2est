@@ -49,6 +49,7 @@ struct JetGuards {
   int safeLog;
   int safeZero;
   int safePow;
+  int *hit = nullptr;   // when set: a guard that replaced a value stores 1 there
 };
 
 struct JetProg {
@@ -58,13 +59,20 @@ struct JetProg {
   int nSlots() const { return nIn + nC + nOps; }
 };
 
-static inline double jetDiv0(double d, const JetGuards &g) { return (g.safeZero && d == 0.0) ? DBL_EPSILON : d; }
+static inline double jetGuarded(const JetGuards &g, double v) { if (g.hit) *g.hit = 1; return v; }
+static inline double jetDiv0(double d, const JetGuards &g) {
+  return (g.safeZero && d == 0.0) ? jetGuarded(g, DBL_EPSILON) : d;
+}
 static inline double jetLogArg(double x, const JetGuards &g) {
-  if (g.safeLog == 2) { return x < 0 ? std::numeric_limits<double>::quiet_NaN() : (x == 0 ? DBL_EPSILON : x); }
-  if (g.safeLog) return x <= 0 ? DBL_EPSILON : x;
+  if (g.safeLog == 2) {
+    return x < 0 ? jetGuarded(g, std::numeric_limits<double>::quiet_NaN()) : (x == 0 ? jetGuarded(g, DBL_EPSILON) : x);
+  }
+  if (g.safeLog) return x <= 0 ? jetGuarded(g, DBL_EPSILON) : x;
   return x;
 }
-static inline double jetPowBase(double x, double e, const JetGuards &g) { return (g.safePow && e < 0 && x == 0.0) ? DBL_EPSILON : x; }
+static inline double jetPowBase(double x, double e, const JetGuards &g) {
+  return (g.safePow && e < 0 && x == 0.0) ? jetGuarded(g, DBL_EPSILON) : x;
+}
 static inline double jetIpow(double x, int n) {
   unsigned m = n < 0 ? 0u - (unsigned)n : (unsigned)n;
   double r = 1.0, p = x;
