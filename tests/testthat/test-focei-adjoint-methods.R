@@ -136,6 +136,199 @@ nmTest({
     }
   })
 
+  # an eta in alag() or f() of an infusion (a fixed duration or rate, a modeled rate or duration): the tangent copies of the
+  # moving infusion window run on every one-step engine (the Radau reversal needs the rxode2 that reports tangentCopiesRadau)
+  .infMod <- function(dose, th, eta, nl = FALSE) {
+    .v <- c(tcl = -1, tv = 1.5, th)
+    .src <- c(
+      sprintf(
+        "ini({ %s })",
+        paste(c(sprintf("%s <- %.15g", names(.v), .v), eta, "add.sd <- 0.2", "prop.sd <- 0.1"), collapse = "; ")
+      ),
+      "model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)",
+      sprintf("  %s", dose),
+      if (nl) "  d/dt(center) <- -cl / v * center / (1 + center / 50)" else "  d/dt(center) <- -cl / v * center",
+      "  cp <- center / v; cp ~ add(add.sd) + prop(prop.sd) })"
+    )
+    eval(parse(text = paste0("function() {\n", paste(.src, collapse = "\n"), "\n}")))
+  }
+  .infData <- function(mod, ev, n = 6L, tobs = c(0.25, 0.5, 1, 2, 4, 8, 11, 13, 20, 26)) {
+    set.seed(5)
+    .s <- as.data.frame(suppressWarnings(suppressMessages(rxode2::rxSolve(
+      mod,
+      rxode2::et(ev, tobs, cmt = "center"),
+      nSub = n,
+      returnType = "data.frame"
+    ))))
+    .idc <- if ("sim.id" %in% names(.s)) "sim.id" else "id"
+    .e <- as.data.frame(ev)
+    .e <- .e[.e$evid != 0, , drop = FALSE]
+    .d <- do.call(
+      rbind,
+      lapply(seq_len(n), function(.i) {
+        .si <- .s[.s[[.idc]] == .i, , drop = FALSE]
+        .r <- data.frame(ID = .i, TIME = .e$time, EVID = 1L, AMT = .e$amt, CMT = "center", DV = NA_real_)
+        for (.n in c("rate", "dur", "ii", "addl")) {
+          if (.n %in% names(.e)) .r[[toupper(.n)]] <- .e[[.n]]
+        }
+        .o <- data.frame(
+          ID = .i,
+          TIME = .si$time,
+          EVID = 0L,
+          AMT = 0,
+          CMT = "center",
+          DV = pmax(.si$cp + stats::rnorm(nrow(.si), 0, 0.2), 1e-3)
+        )
+        for (.n in setdiff(names(.r), names(.o))) {
+          .o[[.n]] <- 0
+        }
+        rbind(.r[, names(.o)], .o)
+      })
+    )
+    .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+  }
+  .infFit <- function(mod, dat, adj, method, hess, cores = 1L, tol = 1e-10) {
+    .msg <- character(0)
+    .f <- withCallingHandlers(
+      suppressWarnings(nlmixr2(
+        mod,
+        dat,
+        "focei",
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          adjointGrad = adj,
+          innerHessian = hess,
+          outerOpt = "nlminb",
+          sigdig = 12,
+          maxOuterIterations = 0L,
+          maxInnerIterations = 500L,
+          rxControl = rxode2::rxControl(method = method, atol = tol, rtol = tol, cores = cores)
+        )
+      )),
+      message = function(m) {
+        .msg <<- c(.msg, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    list(f = .f, msg = .msg)
+  }
+  .infCases <- function() {
+    .e0 <- "eta.cl ~ 0.1; eta.v ~ 0.08"
+    .ev <- function(...) rxode2::et(amt = 100, cmt = "center", ...)
+    .eF <- paste0(.e0, "; eta.f ~ 0.1")
+    .eL <- paste0(.e0, "; eta.lag ~ 0.1")
+    .lag <- "alag(center) <- exp(tlag + eta.lag)"
+    list(
+      lagDur = list(.lag, c(tlag = -1), .eL, .ev(dur = 2), "an eta in the lag of an infusion is not covered"),
+      lagRateAddl = list(
+        .lag,
+        c(tlag = -1),
+        .eL,
+        .ev(rate = 40, ii = 8, addl = 1),
+        "an eta in the lag of an infusion is not covered"
+      ),
+      fixF = list(
+        "f(center) <- exp(tf + eta.f)",
+        c(tf = -0.2),
+        .eF,
+        .ev(rate = 40),
+        "an eta in the bioavailability of a fixed-rate infusion is not covered"
+      ),
+      mRateF = list(
+        "f(center) <- exp(tf + eta.f); rate(center) <- exp(trate)",
+        c(tf = -0.2, trate = log(40)),
+        .eF,
+        .ev(rate = -1),
+        "an eta in the bioavailability of a modeled-rate or modeled-duration infusion is not covered"
+      ),
+      mDurF = list(
+        "f(center) <- exp(tf + eta.f); dur(center) <- exp(tdur)",
+        c(tf = -0.2, tdur = -2),
+        .eF,
+        .ev(rate = -2),
+        "an eta in the bioavailability of a modeled-rate or modeled-duration infusion is not covered"
+      ),
+      rateFR = list(
+        "f(center) <- exp(tf + eta.f); rate(center) <- exp(trate + eta.r)",
+        c(tf = -0.2, trate = log(40)),
+        paste0(.eF, "; eta.r ~ 0.1"),
+        .ev(rate = -1, ii = 10, addl = 1),
+        "an eta in the bioavailability and another in the rate or duration of an infusion is not covered"
+      )
+    )
+  }
+  test_that("an eta in the lag or f() of an infusion: the one-step adjoint gradient is the forward gradient, 1 and 4 threads identical", {
+    for (.m in c("dop853", "ros4", "radauiia5")) {
+      .skipM(.m)
+      skip_if_not(
+        .foceiAdjointDoseCaps(.foceiAdjointEngine(.m))[["etaLagInf"]],
+        "this rxode2 does not report the capability"
+      )
+      .tol <- if (.m == "radauiia5") 1e-8 else 1e-10
+      for (.nm in c(FALSE, TRUE)) {
+        for (.c in .infCases()) {
+          .mod <- .infMod(.c[[1]], .c[[2]], .c[[3]], nl = .nm)
+          .dat <- .infData(.mod, .c[[4]])
+          for (.h in c("focei", "conditional")) {
+            .info <- paste(.m, if (.nm) "nonlinear" else "linear", .h, .c[[1]])
+            .a <- .infFit(.mod, .dat, TRUE, .m, .h, tol = .tol)
+            .f <- .infFit(.mod, .dat, FALSE, .m, .h, tol = .tol)
+            expect_gt(.a$f$env$nAdjSeeded, 0L, label = .info)
+            expect_false(any(grepl("not covered", .a$msg)), info = .info)
+            .g0 <- .foceiGradDirect(.f$f)
+            .g1 <- .foceiGradDirect(.a$f)
+            expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-6, label = .info)
+            if (.h == "focei" && !.nm) {
+              expect_identical(
+                .foceiGradDirect(.infFit(.mod, .dat, TRUE, .m, .h, cores = 4L, tol = .tol)$f),
+                .g1,
+                info = .info
+              )
+            }
+          }
+        }
+      }
+    }
+  })
+
+  test_that("an rxode2 without the Radau jump reversal declines an eta in the lag or f() of an infusion on radauiia5 only", {
+    skip_on_cran()
+    testthat::local_mocked_bindings(
+      .nmRxFun = function(name) {
+        if (identical(name, ".rxAdjointDoseFixes")) {
+          function() {
+            c(
+              etaLagInf = TRUE,
+              etaFixedRateF = TRUE,
+              etaFRateDur = TRUE,
+              etaLagInfRetrans = TRUE,
+              etaFRateDurTied = TRUE
+            )
+          }
+        } else {
+          NULL
+        }
+      }
+    )
+    .k <- c("etaLagInf", "etaFixedRateF", "etaFRateDur")
+    expect_false(any(.foceiAdjointDoseCaps("radauiia5s")[.k]))
+    expect_true(all(.foceiAdjointDoseCaps("dop853s")[.k]))
+    expect_true(all(.foceiAdjointDoseCaps("ros4s")[.k]))
+    testthat::local_mocked_bindings(
+      .nmRxFun = function(name) {
+        if (identical(name, ".rxAdjointDoseFixes")) {
+          function() c(etaLagInf = TRUE, etaFixedRateF = TRUE, etaFRateDur = TRUE, tangentCopiesRadau = TRUE)
+        } else {
+          NULL
+        }
+      }
+    )
+    expect_true(all(.foceiAdjointDoseCaps("radauiia5s")[.k]))
+  })
+
   test_that("the step control the one-step engines need is switched on for the fit and restored", {
     .skipM("dop853")
     .ctl0 <- .nmRxFun(".rxOneStepCtl")

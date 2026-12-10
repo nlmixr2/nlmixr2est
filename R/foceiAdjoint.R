@@ -63,6 +63,10 @@
   # what an engine does not reverse exactly whatever rxode2 reports (see .foceiAdjointEngineLacks)
   if (length(engine) == 1L && !is.na(engine)) {
     .r[intersect(names(.r), .foceiAdjointEngineLacks[[engine]])] <- FALSE
+    # the Radau reversal of those jumps is exact from the rxode2 that reports tangentCopiesRadau
+    if (identical(engine, "radauiia5s") && !any(names(.v) == "tangentCopiesRadau" & .v)) {
+      .r[c("etaLagInf", "etaFixedRateF", "etaFRateDur")] <- FALSE
+    }
   }
   .r
 }
@@ -73,13 +77,14 @@
 #' (they stop at that dose), and the Rosenbrock reversal of a steady-state infusion with a modeled rate or duration is
 #' off by 1e-3 (adjoint against the forward gradient; the same case is not verified for the Radau reversal, whose
 #' fixed-step steady-state period costs hours): those cases are declined at set-up, by the rows of the decline table.
-#' An eta in the lag or the bioavailability of an infusion is checked for liblsoda only.
+#' An eta in the lag or the bioavailability of an infusion is served by every engine; the Radau reversal needs the rxode2
+#' that reports `tangentCopiesRadau` (before it, a nonlinear model was off by 1e-6 to 4e-4 once a dose time moved).
 #' @noRd
 .foceiAdjointEngineLacks <- list(
   liblsodaadj = character(0),
-  dop853s = c("lagSs", "etaDoseSs", "etaLagInf", "etaFixedRateF", "etaFRateDur"),
-  ros4s = c("lagSs", "rateDurSs", "etaDoseSs", "etaLagInf", "etaFixedRateF", "etaFRateDur"),
-  radauiia5s = c("lagSs", "rateDurSs", "etaDoseSs", "etaLagInf", "etaFixedRateF", "etaFRateDur")
+  dop853s = c("lagSs", "etaDoseSs"),
+  ros4s = c("lagSs", "rateDurSs", "etaDoseSs"),
+  radauiia5s = c("lagSs", "rateDurSs", "etaDoseSs")
 )
 
 #' What the data say the adjoint route needs to know
