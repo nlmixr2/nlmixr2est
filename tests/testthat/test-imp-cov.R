@@ -276,11 +276,12 @@ nmTest({
     expect_gt(min(eigen(f$cov, symmetric = TRUE, only.values = TRUE)$values), 0)
   })
 
-  test_that("the imp covariance reads the points that move only Omega without solving", {
+  test_that("the imp covariance reads the points that move no new theta without solving", {
     skip_on_cran()
-    # the fixed importance samples are in eta-space, so an Omega-only point changes only
-    # the eta prior; reuse gives the covariance recomputing does, up to the order the
-    # data and prior parts are added in
+    # the fixed importance samples are in eta-space, so Omega changes only the eta
+    # prior: an Omega-only point reuses the estimates' solve and a theta-Omega cross
+    # point reuses its theta's diagonal leg.  Reuse gives the covariance recomputing
+    # does, up to the order the data and prior parts are added in
     .fit <- function(reuse) {
       withr::local_envvar(NLMIXR2EST_COV_NO_REUSE = if (reuse) "" else "1")
       suppressMessages(suppressWarnings(.nlmixr(.impCovOdeModel, theo_sd, "impmap", .impCovCtl("imp"))))
@@ -289,8 +290,9 @@ nmTest({
     .off <- .fit(FALSE)
     expect_identical(.on$covMethod, .off$covMethod)
     expect_equal(.on$cov, .off$cov, tolerance = 1e-10)
-    # 3 Omega parameters: 2 diagonal legs each and 4 legs per pair
-    expect_identical(.on$env$impCovReused, 2L * 3L + 4L * 3L)
+    # 3 Omega parameters: 2 diagonal legs each and 4 legs per pair, plus 4 legs
+    # for each of the 4 x 3 theta-Omega pairs
+    expect_identical(.on$env$impCovReused, 2L * 3L + 4L * 3L + 4L * 4L * 3L)
     expect_identical(.off$env$impCovReused, 0L)
   })
 
