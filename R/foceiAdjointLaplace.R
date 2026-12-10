@@ -447,7 +447,7 @@ NULL
     return(.foceiAnalyticNote("the weight parameters of the contracted model are not its last parameters"))
   }
   .lhs <- rxode2::rxModelVars(.augMod)$lhs
-  .adj$lap <- list(kap = match("rx_lkap_", .lhs) - 1L)
+  .adj$lap <- list(kap = match("rx_lkap_", .lhs) - 1L, hand = any(ui$predDfFocei$distribution == "LL"))
   if (isTRUE(split$facts$cens)) {
     .ic <- match(.outNames[-seq_len(.q + 2L)], .lhs)
     if (anyNA(.ic) || !identical(.ic, .ic[1L] + seq_along(.ic) - 1L)) {

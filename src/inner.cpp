@@ -9143,6 +9143,7 @@ struct FoceiGradPooledSetup : OuterCols {
   int lsCens = -1, lsCt = -1;
   std::vector<int> lsType, lsSrc, lsScale;
   int lapKap = -1, lapCens = -1;
+  bool lapHand = false;   // an endpoint is a hand-written ll() density
 
   // Sibling augmented model: the order-2 gradient model is `*this`, the order-1 AGQ node
   // model is colsNode.  (ll() differences through `innerHess2`, whose rx__d2pred_ block is
@@ -9297,6 +9298,7 @@ static void loadGradPooledSetupAdjLap(List st, FoceiGradPooledSetup &G) {
   if (!st.containsElementNamed("lapKap") || Rf_length(st["lapKap"]) != 1) return;
   G.lapKap = as<int>(st["lapKap"]);
   if (st.containsElementNamed("lapCens") && Rf_length(st["lapCens"]) == 1) G.lapCens = as<int>(st["lapCens"]);
+  G.lapHand = st.containsElementNamed("lapHand") && as<bool>(st["lapHand"]);
   G.lapOn = G.lapKap >= 0 && G.adjNout == (G.lapCens >= 0 ? 3 * G.neta + 6 : G.neta + 2);
 }
 // The adjoint gradient's layout (adjType), when rxode2 has the engine entry points
@@ -22362,16 +22364,21 @@ static const std::vector<char> &lapFlatOf(int cSub) {
 static inline bool lapIsFlat(const std::vector<char> &flat, int o) {
   return (size_t)o < flat.size() && flat[(size_t)o];
 }
+// a hand-written ll() endpoint whose outputs the jets read
+static bool lapHandOnJets(const FoceiGradPooledSetup &G) { return G.lapHand && lapJetNVal(G.adjJacFn) > 0; }
 // Can every observation of the subject be seeded?  A refusal is a kink (lapKink): a constant of the objective whose
 // generated derivatives are not zero, or a log-density or derivative that is not finite or beyond 1e10.
+// (hand: lapHandOnJets.)
 static bool lapObsSeedable(int cSub, int nobs, const VaeOuterE &E, const AdjSub &S, const std::vector<char> &flat,
-                           bool dbg) {
+                           bool dbg, bool hand) {
   for (int o = 0; o < nobs; ++o) {
     if (lapIsFlat(flat, o)) {
       // a constant of the objective has no derivatives; where the generated ones are not zero under the protected
       // arithmetic (a 0 / 0 a symbolic cancellation left in one term only), the objective as computed is not the
       // density's and has no gradient to give
-      if (arma::abs(E.a.row(o)).max() == 0.0 && S.kap[o] == 0.0) continue;
+      // (the run-time outputs read the written density's derivatives as zero there, the objective's generated
+      // ones are not: a hand-written ll() constant observation is declined as the compiled outputs decline it)
+      if (!hand && arma::abs(E.a.row(o)).max() == 0.0 && S.kap[o] == 0.0) continue;
       op_focei.lapKink = 1;
       if (dbg) REprintf("[lapAdj] subject %d: a constant observation with derivatives that are not zero\n", cSub);
       return false;
@@ -22463,7 +22470,7 @@ static int lapCb0Seed(int cSub, int nobs, int nBase, int np, double *outSeed, co
   if (!lapSeedRead(cSub, nobs, nBase, np, X, plain, dbg)) return -1;
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
   const std::vector<char> &flat = lapFlatOf(cSub);
-  if (!lapObsSeedable(cSub, nobs, E, S, flat, dbg)) return -1;
+  if (!lapObsSeedable(cSub, nobs, E, S, flat, dbg, lapHandOnJets(*X.G))) return -1;
   lapSeedAll(S, flat, neta, nRow, nSet, sets, nobs, G.adjNout, outSeed);
   // the Laplace gradient itself: the weights of the model are Hn^-1 / 2, so the Hessian-row adjoints on the model
   // states are the combination Hn of the log-determinant adjoints the last set carries on the tangent blocks
