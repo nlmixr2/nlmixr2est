@@ -344,7 +344,7 @@ nmTest({
       "modeled rate or duration with steady-state doses is not covered"
     )
     # without ssInfusionThreads the steady-state solve of such a model depends on the thread count: declined whatever else is reported
-    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = function() {
+    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = function(...) {
       .a <- .all()
       .a[["ssInfusionThreads"]] <- FALSE
       .a
@@ -362,7 +362,7 @@ nmTest({
     }
     expect_identical(.kk(anySs2 = TRUE), "infusion")
     # SS = 2 doses need etaRateDurSs2 as well
-    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = function() {
+    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = function(...) {
       .a <- .all()
       .a[["etaRateDurSs2"]] <- FALSE
       .a
