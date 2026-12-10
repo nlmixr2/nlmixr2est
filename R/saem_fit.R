@@ -454,7 +454,9 @@
     ssAtDoseTime = rxControl$ssAtDoseTime
   )
   .nobs <- attr(class(dat), ".rxode2.lst")$nobs
-  nmc <- .saemNmc(mcmc$nmc, as.vector(nb_measures),
+  nmc <- .saemNmc(
+    mcmc$nmc,
+    as.vector(nb_measures),
     residMcmc = length(pseudoI1) > 0L,
     mixture = length(mixProb) > 1L,
     sampling = .saemSampling(dat, as.vector(nb_measures))
