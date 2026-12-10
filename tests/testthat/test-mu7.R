@@ -444,4 +444,7 @@ test_that("mu7 collapsed IOV declines a line the expansion cannot drop the occas
   .why <- .iovNativeDecline(.mod("v <- tv * exp(eta.v) * exp(iov.v)"), "saem", .d, .ctl)
   expect_equal(.why, "collapsed IOV needs theta, eta and iov on one line")
   expect_lt(nchar(paste0(.why, "; used iovMethod='theta'")), 75L)
+  # the occasion eta read through an intermediate is not on the eta's line
+  .why <- .iovNativeDecline(.mod("f <- exp(iov.v); v <- tv * exp(eta.v) * f"), "saem", .d, .ctl)
+  expect_equal(.why, "collapsed IOV needs theta, eta and iov on one line")
 })
