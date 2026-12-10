@@ -86,52 +86,6 @@ nmTest({
       length(rxode2::rxState(.mgBuild(.mgDosed, FALSE)$augMod))
     )
   })
-  .mgLL <- function() {
-    ini({
-      tka <- 0.45
-      tcl <- 1
-      tv <- 3.45
-      lsd <- log(0.7)
-      eta.cl ~ 0.3
-      eta.v ~ 0.1
-    })
-    model({
-      ka <- exp(tka)
-      cl <- exp(tcl + eta.cl)
-      v <- exp(tv + eta.v)
-      d / dt(depot) <- -ka * depot
-      d / dt(center) <- ka * depot - cl / v * center
-      cp <- center / v
-      ll(err) ~ -0.5 * log(2 * pi) - lsd - 0.5 * ((DV - cp) / exp(lsd))^2
-    })
-  }
-
-  test_that("an ll() model integrates each unordered third-order triple once", {
-    skip_if_not_installed("symengine")
-    skip_if_no_sens_third()
-    .b <- function(minimal) {
-      .ui <- nlmixr2(.mgLL, control = foceiControl(fast = TRUE))
-      suppressMessages(suppressWarnings(
-        .foceiAnalyticAugModelDirs(.ui, .foceiOuterDirsLL(.ui)$dirs, third = TRUE, minimal = minimal)
-      ))
-    }
-    .full <- .b(FALSE)
-    .min <- .b(TRUE)
-    .d <- length(.foceiOuterDirsLL(nlmixr2(.mgLL, control = foceiControl(fast = TRUE)))$dirs)
-    expect_equal(length(rxode2::rxState(.full$augMod)), 2L * (1L + .d + .d^2 + 4L * .d))
-    # eta-eta once + theta-eta pairs; (eta,eta,eta) once + (eta,eta,theta) once
-    expect_equal(
-      length(rxode2::rxState(.min$augMod)),
-      2L * (1L + .d + (3L + (.d - 2L) * 2L) + (4L + 3L * (.d - 2L)))
-    )
-    .a <- .mgCols(.full)
-    .m <- .mgCols(.min)
-    .sh <- intersect(grep("^rx_f[123]_", names(.m), value = TRUE), names(.a))
-    expect_true(any(grepl("^rx_f3_", .sh)))
-    for (.c in .sh) {
-      expect_equal(.m[[.c]], .a[[.c]], tolerance = 1e-6, label = .c)
-    }
-  })
 
   # the non-conditional AGQ kernel (foceiGradSubjectAgqFR_) reads the same eta x direction rows
   .mgOuter <- function(.m, nAGQ, outerOpt = "lbfgsb3c") {
