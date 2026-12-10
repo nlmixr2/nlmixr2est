@@ -178,13 +178,16 @@ is.latex <- function() {
   .upper <- rep_len(upper, .np)
   .steps <- ctl$rhobeg * 10^-(1:4)
   .cost <- 2L * .np + length(.steps)
-  .was <- NULL
+  # the recording state to put back, cleared once restored so the release on exit is a no-op
+  .held <- new.env(parent = emptyenv())
+  .held$was <- NULL
   .release <- function() {
     if (is.function(hold)) {
       hold(FALSE)
     }
-    if (!is.null(.was)) {
-      record(.was)
+    if (!is.null(.held$was)) {
+      record(.held$was)
+      .held$was <- NULL
     }
   }
   on.exit(.release(), add = TRUE)
@@ -200,7 +203,7 @@ is.latex <- function() {
       hold(TRUE)
     }
     if (is.function(record)) {
-      .was <- record(FALSE)
+      .held$was <- record(FALSE)
     }
     .x <- ret$par
     .h <- ctl$rhobeg / 100
