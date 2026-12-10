@@ -1083,7 +1083,13 @@ rxUiDeparse.saemControl <- function(object, var) {
     # rxode2 before rxSparseRich(): the same rule on all observations
     .m <- mean(nObs)
     .s <- if (length(nObs) < 2L) 0 else stats::sd(nObs)
-    .type <- if (.m < 4) "sparse" else if (.m - .s < 4) "mixed" else "rich"
+    .type <- if (.m < 4) {
+      "sparse"
+    } else if (.m - .s < 4) {
+      "mixed"
+    } else {
+      "rich"
+    }
   } else {
     .type <- c(.sr$type, .sr$endpoint$type)
   }
