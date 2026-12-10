@@ -132,8 +132,7 @@ nmTest({
         }
         list(x = par, convergence = 0L, message = "probe")
       }
-      .fit(.gaussMod, .theo(), FALSE, fast = TRUE, adjointGrad = TRUE, iter = 9L,
-           outerOpt = .hook)$env$nInnerSolves
+      .fit(.gaussMod, .theo(), FALSE, fast = TRUE, adjointGrad = TRUE, iter = 9L, outerOpt = .hook)$env$nInnerSolves
     }
     .d <- (.solves(5L) - .solves(1L)) / (4 * length(unique(.theo()$ID)))
     expect_equal(.d[["hess2"]], 1)
