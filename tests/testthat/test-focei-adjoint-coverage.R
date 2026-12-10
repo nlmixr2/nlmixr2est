@@ -58,6 +58,8 @@ nmTest({
       calcTables = FALSE,
       fast = TRUE,
       adjointGrad = adj,
+      # (the same eta polish in both fits: the flag defaults it to "none", and a polished eta-hat is another point)
+      etaPolish = "none",
       interaction = interaction,
       foce = if (interaction) "nonmem" else "foce+",
       outerOpt = "nlminb",
@@ -140,7 +142,7 @@ nmTest({
   # declined and named while the installed rxode2 lacks the fix of that case (`.foceiAdjointDoseCaps()`), served by the adjoint
   # with the forward gradient's value once it has it
   .declined <- function(mod, dat, why, cap) {
-    if (.foceiAdjointDoseCaps()[[cap]]) {
+    if (isTRUE(.foceiAdjointDoseCaps()[cap])) {
       return(.check(mod, dat))
     }
     .msg <- character(0)
@@ -178,14 +180,14 @@ nmTest({
     .dL <- .sim(.mL)
     .declined(.mL, .doseCols(.dL, SS = 1L, II = 24), "a lag with steady-state doses is not covered", "lagSs")
     .declined(.mL, .doseCols(.dL, ADDL = 2L, II = 12), "a lag with additional doses (ADDL) is not covered", "lagAddl")
-    .mR <- .pk("rate(depot) <- exp(trate)", ini = "trate <- log(100)")
+    .mR <- .pk("rate(depot) <- exp(trate)", ini = "trate <- log(80)")
     .declined(
       .mR,
       .doseCols(.sim(.mR), RATE = -1, SS = 1L, II = 24),
       "a modeled rate or duration with steady-state doses is not covered",
       "rateDurSs"
     )
-    .mD <- .pk("dur(depot) <- exp(tdur)", ini = "tdur <- log(1)")
+    .mD <- .pk("dur(depot) <- exp(tdur)", ini = "tdur <- log(1.3)")
     .declined(
       .mD,
       .doseCols(.sim(.mD), RATE = -2, SS = 1L, II = 24),
@@ -196,18 +198,25 @@ nmTest({
 
   test_that("a modeled rate or duration of an infusion is covered without an eta, declined with one", {
     .skipDisc()
-    .mR <- .pk("rate(depot) <- exp(trate)", ini = "trate <- log(100)")
+    .mR <- .pk("rate(depot) <- exp(trate)", ini = "trate <- log(80)")
     .check(.mR, .doseCols(.sim(.mR), RATE = -1))
-    .mD <- .pk("dur(depot) <- exp(tdur)", ini = "tdur <- log(1)")
+    .mD <- .pk("dur(depot) <- exp(tdur)", ini = "tdur <- log(1.3)")
     .check(.mD, .doseCols(.sim(.mD), RATE = -2))
-    .mRe <- .pk("rate(depot) <- exp(trate + eta.r)", ini = "trate <- log(100); eta.r ~ 0.05")
+    .mRe <- .pk("rate(depot) <- exp(trate + eta.r)", ini = "trate <- log(80); eta.r ~ 0.05")
     .declined(
       .mRe,
       .doseCols(.sim(.mRe), RATE = -1),
       "an eta in a modeled rate or duration of an infusion is not covered",
       "etaRateDur"
     )
-    .mDe <- .pk("dur(depot) <- exp(tdur + eta.d)", ini = "tdur <- log(1); eta.d ~ 0.05")
+    # with steady-state doses an eta in a rate or duration stays declined (the engine stops there)
+    .declined(
+      .mRe,
+      .doseCols(.sim(.mRe), RATE = -1, SS = 1L, II = 24),
+      "an eta in a modeled rate or duration with steady-state doses is not covered",
+      "none"
+    )
+    .mDe <- .pk("dur(depot) <- exp(tdur + eta.d)", ini = "tdur <- log(1.3); eta.d ~ 0.05")
     .declined(
       .mDe,
       .doseCols(.sim(.mDe), RATE = -2),

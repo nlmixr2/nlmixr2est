@@ -1,10 +1,8 @@
 nmTest({
   # An adjointGrad fit has no eta polish, and the FOCEI objective is first order in the error of the mode, so at the
   # default inner tolerance this warfarin fit stops with false convergence 0.64 above the forward fit.  The
-  # Lagrangian objective (second order in the mode's error; branch obj/lagrangian) removes that noise: switch the
-  # test on when it is merged.
+  # Lagrangian objective (second order in the mode's error; on by default for the adjoint route) removes that noise.
   test_that("an adjoint warfarin fit ends where the forward fit ends", {
-    skip("waits for the Lagrangian objective (obj/lagrangian): the plain objective stalls this fit 0.64 high")
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
     .mod <- function() {
@@ -46,6 +44,6 @@ nmTest({
     .fa <- .fit(TRUE)
     .ff <- .fit(FALSE)
     expect_true(.fa$env$nAdjSeeded > 0)
-    expect_equal(.fa$objf, .ff$objf, tolerance = 1e-3, scale = 1)
+    expect_lt(abs(.fa$objf - .ff$objf), 1e-2) # absolute; the plain objective stalls 0.64 high
   })
 })

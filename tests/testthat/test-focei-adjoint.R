@@ -107,6 +107,7 @@ nmTest({
     .dss <- .d
     .dss$SS <- ifelse(.dss$EVID != 0, 1L, 0L)
     .dss$II <- ifelse(.dss$EVID != 0, 24, 0)
+    .dss$RATE <- ifelse(.dss$EVID != 0, 50, 0) # (a steady-state INFUSION: declined with or without rxode2's etaDoseSs)
     .lag <- function() {
       ini({
         tka <- log(1.5)
