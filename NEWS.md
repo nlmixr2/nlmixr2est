@@ -11,6 +11,13 @@
 
 ## Performance
 
+- FOCE/FOCEI objective as the Lagrangian at the computed mode (`options(nlmixr2est.objLagrangian)`; on by default where a gradient
+  without the exact-Hessian eta polish is used, i.e. `adjointGrad = TRUE` and `fast = TRUE` with `etaPolish = "none"`).  A
+  computed inner mode eta* + delta leaves the log-determinant term a first-order error (d pi / d eta) delta, the start-dependent
+  objective noise that stopped gradient-only (`nlminb`) fits with "false convergence"; subtracting lambda' S (S the inner score,
+  lambda the multiplier the gradient already computes, from the last gradient call) makes the error second order, so
+  the inner tolerance no longer needs tightening.  `FALSE` forces the plain objective.
+
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
   direction stride to the number of directions, rounded up to a power of two,
   instead of the default 16, which zeroed several thousand doubles per record
