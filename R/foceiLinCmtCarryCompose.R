@@ -105,9 +105,10 @@
 #' rx_pred_, as lag() needs), not from the column: a record with no value of
 #' its own holds NA, which lag0() turns into 0, where the model evaluation
 #' fills it as rxode2 fills any NA covariate.  A subject's first record ends
-#' an empty interval, so the carry there does not depend on the lag, which is
-#' 0 in a fresh solve and the previous pass's last record when FOCEi solves
-#' the subject again for another eta.
+#' an empty interval, so it reads its own value (`NEWIND == 1`) rather than
+#' the lag, which is 0 in a fresh solve (a zero volume there fails the
+#' advance) and the previous pass's last record when FOCEi solves the subject
+#' again for another eta.
 #'
 #' @param covs the model's covariates
 #' @param interp `.rxFoceiLinCmtCarryInterp()`, named by covariate
@@ -142,7 +143,9 @@
     )
     .lines <- c(
       .lines,
-      paste0(.lag, "~lag0(", .copy, ")"),
+      # a first record reads its own value: lag0()'s 0 would make e.g.
+      # v*(WT/70)^b zero there and the advance fail (#1819)
+      paste0(.lag, "~(NEWIND==1)*", .copy, "+(NEWIND!=1)*lag0(", .copy, ")"),
       switch(
         interp[[.c]],
         locf = paste0(.int, "~", .lag),
