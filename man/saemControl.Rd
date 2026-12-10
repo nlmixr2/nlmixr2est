@@ -668,7 +668,8 @@ the estimate more and need more `nBurn`/`nEm`. Default 20.}
 sensitivities of the model (Gauss-Newton information for Gaussian
 endpoints, BHHH for general likelihoods); models it cannot differentiate
 use `"nelderMead"` (bobyqa for general-likelihood fits) instead, as the
-fit's M-step note in `$runInfo` reports.  `"nelderMead"` (Monolix's
+fit's M-step note in `$runInfo` reports.  Normal-model `mix()` fits do
+not regress their non-mu thetas; they keep the stochastic update.  `"nelderMead"` (Monolix's
 derivative-free search and settings) and `"newuoa"` each run one
 optimization over all free `phi0`
 coordinates under the `nonMuThetaMaxEval` budget, so they move `phi0`

@@ -924,17 +924,50 @@ public:
 
   ~SAEM() {}
 
+  // Mixture solves the general-likelihood phi0 objective sums over: one per
+  // component under soft EM, one under fixed membership (mixProbMethod=
+  // "regress", each subject solved under its own component).
+  int phi0NComp() const { return (nMix > 1 && !mixProbRegress) ? nMix : 1; }
+
+  // Weight of solve row r (chain-major, ntotal rows a chain) in component j.
+  double phi0RowW(uword r, int j) const {
+    if (nMix <= 1 || mixProbRegress) return 1.0;
+    return mixWeights(obs_subject(r % (uword)ntotal), j);
+  }
+
+  // Mixture component j's chain state with its phi0 columns at p, solved;
+  // returns the per-observation log-likelihood column.  The mixture E-step
+  // moves phiM_mix, not phiM.
+  vec phi0Solve(const double *p, int j) {
+    mat phiCand = phiM_mix(mixProbRegress ? 0 : j);
+    for (int c = 0; c < nphi0; c++) phiCand.col(i0(c)).fill(p[c]);
+    if (mixProbRegress) return user_fn(phiCand, mx.evtM, mx.optM).col(0);
+    current_saem_state->_saemMixest = j + 1;
+    vec f = user_fn(phiCand, evt, optM).col(0);
+    current_saem_state->_saemMixest = 0;
+    return f;
+  }
+
   // Total observation -log-likelihood at candidate fixed-effect (phi0) values p,
   // holding the current phi1 samples fixed (general-likelihood / distribution==4:
   // the model prediction column is the per-observation log-likelihood).  Summed
   // over all chains, which is the SAEM stochastic-approximation objective.
   double phi0Objective(double *p) {
+    double v;
+    if (distribution == 4 && nMix > 1) {
+      v = 0.0;
+      for (int j = 0; j < phi0NComp(); ++j) {
+        vec f = phi0Solve(p, j);
+        for (uword r = 0; r < f.n_elem; ++r) v -= phi0RowW(r, j) * f(r);
+      }
+      if (!std::isfinite(v)) return 1e300;
+      return v + penPhi0(p);
+    }
     mat phiCand = phiM;
     for (int c = 0; c < nphi0; c++) {
       phiCand.col(i0(c)).fill(p[c]);
     }
     mat fMat = user_fn(phiCand, evt, optM);
-    double v;
     if (distribution == 4) {
       // general log-likelihood: the prediction column IS the per-obs loglik
       v = -accu(fMat.col(0));
@@ -1503,18 +1536,46 @@ public:
   void phi0NewtonLik(const mat &S, vec &grad, mat &H) {
     const int nF = (int)gPhi0FreeIx.size();
     mat rowScore(nF, (uword)N * nmc, fill::zeros);
+    phi0NewtonLikAdd(S, -1, rowScore);
+    grad -= sum(rowScore, 1);
+    H += rowScore * rowScore.t();
+  }
+
+  // Add each chain row's (subject's) summed score to rowScore, weighted by
+  // the subject's responsibility for mixture component jMix (-1: weight 1).
+  void phi0NewtonLikAdd(const mat &S, int jMix, mat &rowScore) {
+    const int nF = (int)gPhi0FreeIx.size();
     for (int k = 0; k < nmc; ++k) {
       for (int j = 0; j < ntotal; ++j) {
         const uword row = (uword)k * ntotal + j;
         const uword col = (uword)k * N + obs_subject(j);
+        const double w = jMix < 0 ? 1.0 : phi0RowW(row, jMix);
+        if (w == 0.0) continue;
         for (int fi = 0; fi < nF; ++fi) {
           double d = S(row, gPhi0FreeIx[(size_t)fi]);
-          if (std::isfinite(d)) rowScore(fi, col) += d;
+          if (std::isfinite(d)) rowScore(fi, col) += w * d;
         }
       }
     }
+  }
+
+  // Score and BHHH information of a general-likelihood mixture: the
+  // responsibility-weighted score of each subject over the components.
+  // Returns the objective (the -loglik), or NaN when a solve failed.
+  double phi0NewtonLikMix(const Rcpp::NumericVector &par0, vec &grad, mat &H) {
+    const int nF = (int)gPhi0FreeIx.size();
+    std::vector<double> p(par0.begin(), par0.end());
+    mat rowScore(nF, (uword)N * nmc, fill::zeros);
+    double f0 = 0.0;
+    for (int j = 0; j < phi0NComp(); ++j) {
+      vec f = phi0Solve(p.data(), j);
+      if (_saemPhi0SensG.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return NA_REAL;
+      for (uword r = 0; r < f.n_elem; ++r) f0 -= phi0RowW(r, j) * f(r);
+      phi0NewtonLikAdd(_saemPhi0SensG, j, rowScore);
+    }
     grad -= sum(rowScore, 1);
     H += rowScore * rowScore.t();
+    return f0;
   }
 
   // Penalty gradient/Hessian over the free phi0 coordinates by central
@@ -1558,18 +1619,26 @@ public:
                       Rcpp::NumericVector &xmin) {
     for (int c = 0; c < nphi0; c++) xmin[c] = par0[c];
     const int nF = (int)gPhi0FreeIx.size();
-    mat phiCur = phiM;
-    for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
-    _saemFreezeOde = false;
-    vec f = user_fn(phiCur, evt, optM).col(0);
-    mat S = _saemPhi0SensG;
-    _saemFreezeOde = doFreeze;
-    if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return;
     vec grad(nF, fill::zeros);
     mat H(nF, nF, fill::zeros);
     double f0;
     std::vector<double> p(par0.begin(), par0.end());
-    if (distribution == 4) {
+    vec f;
+    mat S;
+    const bool mix = distribution == 4 && nMix > 1;
+    if (!mix) {
+      mat phiCur = phiM;
+      for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
+      _saemFreezeOde = false;
+      f = user_fn(phiCur, evt, optM).col(0);
+      S = _saemPhi0SensG;
+      _saemFreezeOde = doFreeze;
+      if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return;
+    }
+    if (mix) {
+      f0 = phi0NewtonLikMix(par0, grad, H);
+      if (ISNA(f0)) return;
+    } else if (distribution == 4) {
       phi0NewtonLik(S, grad, H);
       f0 = -accu(f);
     } else {
@@ -1642,7 +1711,8 @@ public:
       // phi0 that drives the solve (an IOV magnitude theta), and freezing makes
       // the objective constant in it -- see phi0NeedsLiveSolve() and #1000.
       if (_phi0NeedsLive < 0) _phi0NeedsLive = phi0NeedsLiveSolve() ? 1 : 0;
-      doFreeze = (_phi0NeedsLive == 0);
+      // a mixture alternates component solves, so no single frozen state fits
+      doFreeze = (_phi0NeedsLive == 0) && nMix <= 1;
     } else if (nonMuThetaRegress) {
       if (_phi0OdeSensitive < 0) _phi0OdeSensitive = phi0AffectsOde() ? 1 : 0;
       doFreeze = (_phi0OdeSensitive == 0);

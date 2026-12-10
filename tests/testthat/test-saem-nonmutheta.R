@@ -372,7 +372,7 @@ test_that("nonMuThetaOpt='newton' uses the fallback refinement when the fit has 
 })
 
 # Arm the score check, run a short newton fit, return list(fit, grad, fd)
-.newtonScoreCheck <- function(mod, data) {
+.newtonScoreCheck <- function(mod, data, ...) {
   saemPhi0NewtonCheck_(TRUE)
   on.exit(saemPhi0NewtonCheck_(FALSE))
   .fit <- suppressWarnings(nlmixr2(
@@ -387,7 +387,8 @@ test_that("nonMuThetaOpt='newton' uses the fallback refinement when the fit has 
       covMethod = "",
       seed = 1042,
       nonMuThetaOpt = "newton",
-      rxControl = rxode2::rxControl(rtol = 1e-10, atol = 1e-10)
+      rxControl = rxode2::rxControl(rtol = 1e-10, atol = 1e-10),
+      ...
     )
   ))
   c(list(fit = .fit), saemPhi0NewtonCheck_(FALSE))
@@ -567,6 +568,48 @@ test_that("the censored newton model declines a phi0 that moves the t() degrees 
   .t <- .txt(c("tka", "tv"))
   expect_true(grepl("rx_dcmu_2_=", .t, fixed = TRUE))
   expect_true(grepl("rx_dcsd_2_=0", .t, fixed = TRUE))
+})
+
+# two-component clearance mixture scored by a t() general likelihood
+.newtonMixMod <- function() {
+  ini({
+    tka <- log(1.57); tcl1 <- log(2); tcl2 <- log(4); tv <- log(31.5)
+    p1 <- 0.5
+    eta.cl ~ 0.1
+    add.sd <- 0.7
+    nu <- fix(5)
+  })
+  model({
+    ka <- exp(tka)
+    cl <- mix(exp(tcl1 + eta.cl), p1, exp(tcl2 + eta.cl))
+    v <- exp(tv)
+    cp <- linCmt()
+    cp ~ add(add.sd) + dt(nu)
+  })
+}
+
+test_that("the newton score of a general-likelihood mixture matches finite differences", {
+  skip_on_cran()
+  skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
+  # fixed membership ("regress") and responsibility-weighted soft EM; theo_sd
+  # leaves a component empty, so "regress" falls back to soft EM here
+  for (.m in c("regress", "regularized")) {
+    .r <- .newtonScoreCheck(.newtonMixMod, nlmixr2data::theo_sd, mixProbMethod = .m)
+    expect_true(any(grepl("numerical (newton): tka, tv", .r$fit$runInfo, fixed = TRUE)), info = .m)
+    expect_equal(.r$grad, .r$fd, tolerance = 1e-4, info = .m)
+  }
+})
+
+test_that("a normal-model mixture keeps its stochastic non-mu theta update", {
+  skip_on_cran()
+  .mod <- .newtonMixMod |> model(cp ~ add(add.sd))
+  .f <- suppressWarnings(nlmixr2(
+    .mod,
+    nlmixr2data::theo_sd,
+    est = "saem",
+    control = saemControl(nBurn = 2, nEm = 2, print = 0, calcTables = FALSE, covMethod = "", seed = 1042)
+  ))
+  expect_true(any(grepl("stochastic: tka, tv", .f$runInfo, fixed = TRUE)))
 })
 
 test_that("nonMuThetaOpt='newton' is skipped when there is no non-mu theta to step", {
