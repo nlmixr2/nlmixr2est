@@ -363,7 +363,7 @@ test_that("one lane of jets gives the Hessian of the log-density from the first 
     .X[1, 2:3, 1] <- c(.e1, .e2)
     .X[2, 2:3, 1] <- b
     .X[1, 4:7, 1] <- c(1.2, 0.7, 0.1, 3.3)
-    .foceiJetEval(.p, .X)[3, 1, 1]
+    unname(.foceiJetEval(.p, .X)[3, 1, 1])
   }
   .sym <- quote(-0.5 * (log(2 * pi) + log((0.7 + 0.1 * (XF / exp(1.2 + e2)))^2) +
     (3.3 - XF / exp(1.2 + e2))^2 / (0.7 + 0.1 * (XF / exp(1.2 + e2)))^2))
