@@ -28,6 +28,14 @@
   sep = "|"
 )
 
+# Warnings the pattern above catches although they say nothing about a covariance
+# method: the omega collapse probe ("kept the original fit"), the SAEM M-step note
+# (warning(.mstepNote) has no text of its own, so the words of the whole of
+# .saemFitModel() stand for it, and that function sets up the covariance), and the
+# estimate-at-bound / zero-gradient notes (they quote the parameter names, so the
+# text starts with a double quote like the label-only covariance warnings).
+.covGateNotCov <- c(".foceiCollapseProbe", ".saemFitModel", ".thetaBoundWarn", ".thetaZeroGradWarn")
+
 .covGateWarners <- c("warning", "warningCondition", "simpleWarning", "warn", "cli_warn")
 
 # what builds the text of a covariance warning: a function that calls one of these
@@ -356,7 +364,8 @@ test_that("no warning in the package reports on a covariance method except throu
   # the funnel itself is the one warning() call it makes, and the package uses it
   expect_length(.covGateFnCalls(.covWarn, "warning"), 1L)
   expect_true(any(vapply(.fns, function(f) length(.covGateFnCalls(f, ".covWarn")) > 0L, logical(1))))
-  expect_identical(.covGateBypasses(.fns), character())
+  expect_true(all(.covGateNotCov %in% names(.fns)))
+  expect_identical(setdiff(.covGateBypasses(.fns), .covGateNotCov), character())
 })
 
 # a function whose body is `call`, with the text inside it as a literal
