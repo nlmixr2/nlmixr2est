@@ -608,7 +608,8 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
 #' occasion parameter's theta is out of scope.  The expansion also rebuilds
 #' only the eta's own line, so the occasion eta must be read once, there, and
 #' needs two occasions to split the block into IIV and IOV.  The block also
-#' replaces the IIV eta, so that eta cannot be correlated with another.
+#' replaces the IIV eta, so that eta cannot be correlated with another, be
+#' fixed, or share its line with another eta.
 #'
 #' @param ui rxode2 ui
 #' @param info the result of [.saemIovInfo()]
@@ -630,11 +631,20 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   if (any(.n %in% c(.off$neta1, .off$neta2))) {
     return("collapsed IOV cannot do a correlated IIV eta")
   }
+  # the block's off-diagonal is the IIV variance, which takes the IOV's fix
+  if (any(.ini$fix[match(info$pars$eta, .ini$name)])) {
+    return("collapsed IOV cannot fix the IIV variance")
+  }
+  .etas <- .ini$name[!is.na(.ini$neta1) & .ini$neta1 == .ini$neta2]
   for (.i in seq_len(nrow(info$pars))) {
     .iov <- info$pars$iov[.i]
     .li <- .saemIovLineFor(ui, info$pars$eta[.i])
     if (is.na(.li) || .mu5Count(ui$lstExpr, .iov) != 1L || .mu5Count(ui$lstExpr[.li], .iov) != 1L) {
       return("collapsed IOV needs the occasion eta read once")
+    }
+    # one eta per rebuilt line, or the pool detector cannot see the block
+    if (length(setdiff(intersect(all.vars(.saemIovRhs(ui$lstExpr[[.li]])), .etas), c(info$pars$eta[.i], .iov))) > 0L) {
+      return("collapsed IOV needs no other eta on the line")
     }
   }
   .cov <- ui$muRefCovariateDataFrame
