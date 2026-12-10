@@ -112,8 +112,9 @@ static inline bool censTbs3(double x, double lambda, int trans, double low, doub
   case 2: // untransformed
     d[0] = x; d[1] = 1.0; d[2] = 0.0; d[3] = 0.0;
     return true;
-  case 3: // log
+  case 3: // log, flat below _eps as _powerD floors it
     censPow3(x <= _eps ? _eps : x, 0.0, d);
+    if (x <= _eps) d[1] = d[2] = d[3] = 0.0;
     return true;
   case 0: // Box-Cox
     if (lambda == 1.0) {
@@ -121,6 +122,7 @@ static inline bool censTbs3(double x, double lambda, int trans, double low, doub
       return true;
     }
     censPow3(x <= _eps ? _eps : x, lambda, d);
+    if (x <= _eps) d[1] = d[2] = d[3] = 0.0;
     return true;
   case 1: // Yeo-Johnson
     censYj3(x, lambda, d);
@@ -185,14 +187,16 @@ static inline CensTay censTayLogCdf(const CensKern &K, const CensTay &z) {
   return censTayCompose(g, z);
 }
 
-// log(cdf(z1) - cdf(z2)), z1 > z2, as a polynomial
+// log|cdf(z1) - cdf(z2)| as a polynomial (logspace_sub orders the two, as doCensNormal1 does)
 static inline CensTay censTayLogCdfDiff(const CensKern &K, const CensTay &z1, const CensTay &z2) {
-  const double ld = logspace_sub(K.lcdf(z1.c[0][0]), K.lcdf(z2.c[0][0]));
+  const double l1 = K.lcdf(z1.c[0][0]), l2 = K.lcdf(z2.c[0][0]);
+  const double ld = logspace_sub(l1, l2);
   double g1[4], g2[4];
   K.pdfScaled(z1.c[0][0], ld, g1);
   K.pdfScaled(z2.c[0][0], ld, g2);
-  // (cdf(z1) - cdf(z2)) / exp(ld) = 1 + increments
+  // |cdf(z1) - cdf(z2)| / exp(ld) = 1 + increments
   CensTay r = censTayAdd(censTayCompose(g1, z1), censTayCompose(g2, z2), -1.0);
+  if (l2 > l1) r = censTayScale(r, -1.0);
   r.c[0][0] = 1.0;
   CensTay l = censTayLog(r);
   l.c[0][0] = ld;
