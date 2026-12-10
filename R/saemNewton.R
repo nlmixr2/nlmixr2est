@@ -61,7 +61,7 @@
 #' @param free free phi0 names (`.saemNewtonFreePhi0()`)
 #' @return list(rx, ix), or `NULL` when the fit's shape is not covered
 #'   (mixtures, the pooled general-likelihood phi1 path, censored general
-#'   likelihoods, matExp/delay/lag models)
+#'   likelihoods, delay/lag models)
 #' @noRd
 .saemNewtonIx <- function(ui, model, censOut, free) {
   if (censOut > 0L || !is.null(model$saemPhi1Pred) || length(ui$mixProbs) > 0L) {
