@@ -1,14 +1,16 @@
 #' Endpoint distributions whose censored (M2/M3/M4) rows the ll() outer model differentiates
 #'
-#' The inner problem scores a censored row of these through `doCensNormal1()`/`doCensT1()`.
+#' The inner problem scores a censored row of these through `doCensNormal1()`/`doCensT1()`;
+#' any other distribution keeps its uncensored log-density there, and so here.
 #' @noRd
 .foceiLapCensDists <- c("norm", "dnorm", "t", "cauchy")
 
 #' Can the ll() outer model carry censored (M2/M3/M4) rows?
 #'
-#' Every endpoint must be Gaussian or Student-t/Cauchy, sharing one t df: a censored row then
-#' replaces its log-density by the censored one in the prediction and the variance, which
-#' `censNormalPartials()` (untransformed Gaussian) or `censTaylorPartials()` differentiate to order 3.
+#' At least one endpoint must be Gaussian or Student-t/Cauchy, and the t/Cauchy ones must share
+#' one df: a censored row of such an endpoint replaces its log-density by the censored one in the
+#' prediction and the variance, which `censNormalPartials()` (untransformed Gaussian) or
+#' `censTaylorPartials()` differentiate to order 3.  A row of any other endpoint stays uncensored.
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
@@ -16,7 +18,7 @@
   .pd <- tryCatch(ui$predDfFocei, error = function(e) NULL)
   !is.null(.pd) &&
     nrow(.pd) > 0L &&
-    all(as.character(.pd$distribution) %in% .foceiLapCensDists) &&
+    any(as.character(.pd$distribution) %in% .foceiLapCensDists) &&
     !is.null(.foceiLapCensNu(ui))
 }
 
