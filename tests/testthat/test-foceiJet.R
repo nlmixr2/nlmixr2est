@@ -303,6 +303,13 @@ test_that("every operation of the list, guards included, equals the reference je
     # without a guard an exact zero in a denominator gives Inf * 0 = NaN in the reference's lanes: finite points only
     for (p in if (g[2] == 0L || g[3] == 0L) c(1L, 4L, 5L) else seq_along(pts)) {
       for (o in prog$outputs) {
+        if (o == "u6" && X[1, 1, p] == 0) {
+          # a root of zero: the derivative's own division is guarded, as in the compiled companion, so the lanes are
+          # finite (the reference's would be Inf, and Inf * 0 = NaN)
+          expect_true(all(is.finite(Y0[, o, p])), info = paste(o, "point", p, paste(g, collapse = "")))
+          expect_true(all(is.finite(Yz[, o, p])), info = paste(o, "plain z, point", p, paste(g, collapse = "")))
+          next
+        }
         ref <- .refLines(txt, inputs, X[,, p], o)
         # a NaN on both sides is equal
         expect_true(.sameNum(Y0[, o, p], ref[, 1]), info = paste(o, "point", p, paste(g, collapse = "")))
@@ -335,7 +342,7 @@ test_that("the list in three groups gives the same values", {
   expect_equal(.o$nPre, 2L)
   expect_equal(.o$nEq, 3L)
   .X <- array(0, c(3L, 4L, 1L))
-  .X[, , 1] <- cbind(c(1.5, 0.3, 0.2), c(0.1, 1, 0), c(0.4, 0, 0), c(2, 0, 0))
+  .X[,, 1] <- cbind(c(1.5, 0.3, 0.2), c(0.1, 1, 0), c(0.4, 0, 0), c(2, 0, 0))
   expect_identical(.foceiJetEval(.o, .X), .foceiJetEval(.p, .X))
   # rxode2's power functions and constants
   .q <- .foceiJetCompile("u=Rx_pow_di(x,2)+M_2PI*Rx_pow(x,0.5)", "x")

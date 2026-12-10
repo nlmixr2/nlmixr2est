@@ -11,6 +11,14 @@
 
 ## Performance
 
+- The Laplace adjoint gradient (`adjointGrad = TRUE` with `est = "laplace"`) no longer compiles the Jacobian companion of
+  its backward sweep.  A C function now forms the companion's entries at run time from one list of first derivatives of
+  the model, evaluated on forward jets along the Cholesky directions of the inner Hessian weights, so the model build
+  skips the symbolic expansion and its compile (theophylline with combined error: 41 s to 39 s; warfarin PK/PD: 118-127 s
+  to 81-83 s) and the gradient agrees with the compiled companion to 1e-10 or better in the whole vector (single small
+  elements to 1e-9 at solver tolerance 1e-10).  `options(nlmixr2est.laplaceJet = FALSE)` and the constructs the list does
+  not cover (more than 8 etas, an initial value that reads another state) keep the compiled companion.
+
 - FOCE/FOCEI objective as the Lagrangian at the computed mode (`options(nlmixr2est.objLagrangian)`; on by default where a gradient
   without the exact-Hessian eta polish is used, i.e. `adjointGrad = TRUE` and `fast = TRUE` with `etaPolish = "none"`).  A
   computed inner mode eta* + delta leaves the log-determinant term a first-order error (d pi / d eta) delta, the start-dependent
