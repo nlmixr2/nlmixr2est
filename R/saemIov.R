@@ -607,7 +607,8 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
 #' argument needs the intercept-only design, so a mu-referenced covariate on the
 #' occasion parameter's theta is out of scope.  The expansion also rebuilds
 #' only the eta's own line, so the occasion eta must be read once, there, and
-#' needs two occasions to split the block into IIV and IOV.
+#' needs two occasions to split the block into IIV and IOV.  The block also
+#' replaces the IIV eta, so that eta cannot be correlated with another.
 #'
 #' @param ui rxode2 ui
 #' @param info the result of [.saemIovInfo()]
@@ -619,6 +620,12 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   }
   if (length(info$levels) < 2L) {
     return("collapsed IOV needs two or more occasions")
+  }
+  .ini <- ui$iniDf
+  .off <- .ini[!is.na(.ini$neta1) & .ini$neta1 != .ini$neta2, , drop = FALSE]
+  .n <- .ini$neta1[match(info$pars$eta, .ini$name)]
+  if (any(.n %in% c(.off$neta1, .off$neta2))) {
+    return("collapsed IOV cannot do a correlated IIV eta")
   }
   for (.i in seq_len(nrow(info$pars))) {
     .iov <- info$pars$iov[.i]
