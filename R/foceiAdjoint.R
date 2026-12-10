@@ -742,12 +742,26 @@
   invisible(NULL)
 }
 
+#' Does an error message say that rxode2 refused a subject of the adjoint solve at run time?
+#' @param msg error message
+#' @return logical
+#' @noRd
+.foceiAdjointRefusedMsg <- function(msg) {
+  grepl(
+    paste0(
+      "^adjointGrad: (rxode2 declined|the second-order sensitivities of the adjoint solve",
+      "|the adjoint gradient was refused)"
+    ),
+    msg
+  )
+}
+
 #' Did rxode2 refuse a subject of the adjoint solve at run time (the C++ gradient stopped the fit)?
 #' @param x result of `try(.foceiFitInternal())`
 #' @return logical
 #' @noRd
 .foceiAdjointRefused <- function(x) {
-  grepl("^adjointGrad: rxode2 declined", conditionMessage(attr(x, "condition")))
+  .foceiAdjointRefusedMsg(conditionMessage(attr(x, "condition")))
 }
 
 #' The model text of the event translation of an adjoint fit with dose-jump tangents
