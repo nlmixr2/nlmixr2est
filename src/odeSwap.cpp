@@ -148,23 +148,30 @@ static inline bool odeSlotOk(int slot) { return slot >= 0 && slot < odeSlotN; }
 
 // does the model text READ the name: use it as a whole identifier (not as a part of a longer one) other than as the target of
 // an assignment (`ke0=2000;` makes the parameter slot of ke0 dead: the model never reads what the vector holds)?
+// is txt[at, e) a whole identifier (not part of a longer one)?
+static bool odeSwapWholeIdent(const std::string &txt, size_t at, size_t e) {
+  const std::string idc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.";
+  const bool lo = at == 0 || idc.find(txt[at - 1]) == std::string::npos;
+  const bool hi = e >= txt.size() || idc.find(txt[e]) == std::string::npos;
+  return lo && hi;
+}
+
+// is txt[at, e) the target of an assignment: first on its statement, then `=` (not `==`)?
+static bool odeSwapAssignTarget(const std::string &txt, size_t at, size_t e) {
+  size_t b = at;
+  while (b > 0 && (txt[b - 1] == ' ' || txt[b - 1] == '\t')) --b;
+  const bool first = b == 0 || txt[b - 1] == '\n' || txt[b - 1] == ';';
+  size_t f = e;
+  while (f < txt.size() && (txt[f] == ' ' || txt[f] == '\t')) ++f;
+  const bool assign = f < txt.size() && txt[f] == '=' && !(f + 1 < txt.size() && txt[f + 1] == '=');
+  return first && assign;
+}
+
 static bool odeSwapTextReads(const std::string &txt, const std::string &nm) {
   if (nm.empty()) return false;
-  const std::string idc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.";
   for (size_t at = txt.find(nm); at != std::string::npos; at = txt.find(nm, at + 1)) {
-    const bool lo = at == 0 || idc.find(txt[at - 1]) == std::string::npos;
     const size_t e = at + nm.size();
-    const bool hi = e >= txt.size() || idc.find(txt[e]) == std::string::npos;
-    if (!lo || !hi) continue;
-    // the target of an assignment: first on its statement, then `=` (not `==`)
-    size_t b = at;
-    while (b > 0 && (txt[b - 1] == ' ' || txt[b - 1] == '\t')) --b;
-    const bool first = b == 0 || txt[b - 1] == '\n' || txt[b - 1] == ';';
-    size_t f = e;
-    while (f < txt.size() && (txt[f] == ' ' || txt[f] == '\t')) ++f;
-    const bool assign = f < txt.size() && txt[f] == '=' && !(f + 1 < txt.size() && txt[f + 1] == '=');
-    if (first && assign) continue;
-    return true;
+    if (odeSwapWholeIdent(txt, at, e) && !odeSwapAssignTarget(txt, at, e)) return true;
   }
   return false;
 }
@@ -333,6 +340,51 @@ static void odeSwapCheckInnerFamilyLayouts() {
   }
 }
 
+#ifdef RXODE2_PEER_SOLVE_SLOT
+// the model's own function table, by name from its compiled library (trans[14..18]: F, LAG, RATE,
+// DUR, mtime), the way rxode2 resolves the installed model's
+static void odeSwapRegisterPeer(OdeModelReg &r, SEXP tr, rxSolveF *fns) {
+  std::memset(&r.peer, 0, sizeof(r.peer));
+  const char *lib = CHAR(STRING_ELT(tr, 0));
+  r.peer.fns.f = (t_F) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 14)));
+  r.peer.fns.lag = (t_LAG) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 15)));
+  r.peer.fns.rate = (t_RATE) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 16)));
+  // the records of the other models' sensitivity states (a table another model built) are not read by this one's rate()
+  r.peer.cmtOwn = r.neq - r.nSens > 0 ? r.neq - r.nSens : 0;
+  r.peer.fns.dur = (t_DUR) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 17)));
+  r.peer.fns.mtime = (t_calc_mtime) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 18)));
+  r.peer.calc_lhs = fns->calc_lhs;
+  r.peer.nlhs = r.nlhs;
+  r.peerOk = ind_solve_peer != NULL && r.peer.fns.f != NULL && r.peer.fns.lag != NULL &&
+    r.peer.fns.dur != NULL && r.peer.calc_lhs != NULL;
+}
+
+// its own splitBolus() targets (the tangent compartments of an adjoint model): a steady-state dose finds its tangent
+// doses by them
+static void odeSwapRegisterPeerSplit(OdeModelReg &r, const List &mv) {
+  r.splitBolus.clear();
+  if (mv.containsElementNamed("splitBolus")) {
+    IntegerVector sb = as<IntegerVector>(mv["splitBolus"]);
+    r.splitBolus.assign(sb.begin(), sb.end());
+  }
+  r.peer.splitBolus = r.splitBolus.empty() ? NULL : r.splitBolus.data();
+  r.peer.splitBolusN = (int)r.splitBolus.size();
+}
+#endif
+
+#ifdef RXODE2_SUBJCONST_API
+// the enable function is looked up through R, so here (serial); later
+// solves enable the model from plain C in odeSwapScAttach()
+static void odeSwapRegisterSubjConst(OdeModelReg &r, SEXP trans) {
+  if (r.scN <= 0 || rxSubjConstEnable == NULL) return;
+  r.scEnable = rxSubjConstEnable(trans);
+  r.scMv = Rf_length(trans) > 6 ? CHAR(STRING_ELT(trans, 6)) : "";
+  if (r.scEnable != NULL && !odeSwapScOwn(r, getRxSolve_())) {
+    r.scEnable(-1);
+  }
+}
+#endif
+
 bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   if (fns == NULL) return false;
   if (!odeSwapDeclare(slot, name, obj)) return false;
@@ -347,48 +399,14 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   rxUpdateFuns(as<SEXP>(mv["trans"]), fns);
   _odeReg[slot].fns = fns;
 #ifdef RXODE2_PEER_SOLVE_SLOT
-  {
-    // the model's own function table, by name from its compiled library (trans[14..18]: F, LAG, RATE,
-    // DUR, mtime), the way rxode2 resolves the installed model's
-    SEXP tr = as<SEXP>(mv["trans"]);
-    OdeModelReg &r = _odeReg[slot];
-    std::memset(&r.peer, 0, sizeof(r.peer));
-    const char *lib = CHAR(STRING_ELT(tr, 0));
-    r.peer.fns.f = (t_F) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 14)));
-    r.peer.fns.lag = (t_LAG) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 15)));
-    r.peer.fns.rate = (t_RATE) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 16)));
-    // the records of the other models' sensitivity states (a table another model built) are not read by this one's rate()
-    r.peer.cmtOwn = r.neq - r.nSens > 0 ? r.neq - r.nSens : 0;
-    r.peer.fns.dur = (t_DUR) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 17)));
-    r.peer.fns.mtime = (t_calc_mtime) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 18)));
-    r.peer.calc_lhs = fns->calc_lhs;
-    // its own splitBolus() targets (the tangent compartments of an adjoint model): a steady-state dose finds its tangent doses by them
-    r.splitBolus.clear();
-    if (mv.containsElementNamed("splitBolus")) {
-      IntegerVector sb = as<IntegerVector>(mv["splitBolus"]);
-      r.splitBolus.assign(sb.begin(), sb.end());
-    }
-    r.peer.splitBolus = r.splitBolus.empty() ? NULL : r.splitBolus.data();
-    r.peer.splitBolusN = (int)r.splitBolus.size();
-    r.peer.nlhs = r.nlhs;
-    r.peerOk = ind_solve_peer != NULL && r.peer.fns.f != NULL && r.peer.fns.lag != NULL &&
-      r.peer.fns.dur != NULL && r.peer.calc_lhs != NULL;
-  }
+  odeSwapRegisterPeer(_odeReg[slot], as<SEXP>(mv["trans"]), fns);
+  odeSwapRegisterPeerSplit(_odeReg[slot], mv);
 #endif
   odeSwapCheckInnerFamilyLayouts();
   for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) _odeReg[slot].adjLay[i] = -1;
   _odeReg[slot].hasAdj = nmAdjLayout != NULL && nmAdjLayout(mv, 0, _odeReg[slot].adjLay) == 0;
-  // the enable function is looked up through R, so here (serial); later
-  // solves enable the model from plain C in odeSwapScAttach()
 #ifdef RXODE2_SUBJCONST_API
-  if (_odeReg[slot].scN > 0 && rxSubjConstEnable != NULL) {
-    SEXP trans = as<SEXP>(mv["trans"]);
-    _odeReg[slot].scEnable = rxSubjConstEnable(trans);
-    _odeReg[slot].scMv = Rf_length(trans) > 6 ? CHAR(STRING_ELT(trans, 6)) : "";
-    if (_odeReg[slot].scEnable != NULL && !odeSwapScOwn(_odeReg[slot], getRxSolve_())) {
-      _odeReg[slot].scEnable(-1);
-    }
-  }
+  odeSwapRegisterSubjConst(_odeReg[slot], as<SEXP>(mv["trans"]));
 #endif
   return true;
 }

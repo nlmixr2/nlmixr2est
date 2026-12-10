@@ -28,10 +28,11 @@
 #' doses, a lag with additional doses, and an eta in a modeled rate or duration of an infusion; the decline rows
 #' below keep those fits on the forward gradient.  An rxode2 that fixes one of them reports it as `TRUE` in
 #' `rxode2::.rxAdjointDoseFixes()` (a named logical with any of `ss2`, `lagSs`, `lagAddl`, `rateDurSs`,
-#' `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`), and that row stops declining without any change here.  `options(nlmixr2est.adjointDoseCaps)`
-#' (a named logical) overrides it, for tests.
-#' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`,
-#'   `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`
+#' `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`,
+#' `etaFRateDurTied`), and that row stops declining without any change here.
+#' `options(nlmixr2est.adjointDoseCaps)` (a named logical) overrides it, for tests.
+#' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`, `etaLagInf`,
+#'   `etaRateDurSs`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`
 #' @noRd
 .foceiAdjointDoseCaps <- function() {
   .k <- c(
@@ -121,9 +122,11 @@
 #' steady-state bolus), `etaLagInf` (an eta in `alag()` of a fixed infusion), `etaFixedRateF` (an eta in `f()` of a
 #' fixed-rate infusion), `etaFRateDur` (an eta in `f()` of a modeled-rate or modeled-duration infusion, with or
 #' without an eta in the rate or duration), `etaRateDurSs` (an eta in a modeled rate or duration of a steady-state
-#' infusion: reported by rxode2 and right, but not read: its steady-state solve is not thread-invariant).  What the engine does not serve stays declined: a lag with a modeled rate or duration, a lag with
-#' an eta in `f()` of an infusion, a steady-state infusion with an eta in `f()` / `alag()`, `SS = 2` with an eta in a
-#' modeled rate or duration (rxode2's tangent states are right there, its seeded sweep refuses the record), bolus and infusion records
+#' infusion: reported by rxode2 and right, but not read: its steady-state solve is not thread-invariant).  What the
+#' engine does not serve stays declined: a lag with a modeled rate or duration, a lag with an eta
+#' in `f()` of an infusion, a steady-state infusion with an eta in `f()` / `alag()`, `SS = 2` with an eta in a
+#' modeled rate or duration (rxode2's tangent states are right there, its seeded sweep refuses the record), bolus
+#' and infusion records
 #' together.
 #' @param facts `.foceiAdjointFacts()`
 #' @param dose dosing-modifier lines (without them an eta in `f()` / `alag()` is assumed)
@@ -153,7 +156,8 @@
   .both <- "both bolus and infusion records with an eta in a bioavailability or lag are not covered"
   if (.etaF || .etaLag) {
     if (.ss) {
-      # (rxode2 doses the copies of a split ss BOLUS in the same ss cycle; an ss infusion with such an eta is not served)
+      # (rxode2 doses the copies of a split ss BOLUS in the same ss cycle; an ss infusion with such an eta is
+      # not served)
       if (!.caps[["etaDoseSs"]] || .inf) {
         return("a steady-state dose with an eta in a bioavailability or lag is not covered")
       }
@@ -331,9 +335,10 @@
       .ss <- isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)
       .eta <- any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))
       if (.ss && .eta) {
-        # rxode2 reports `etaRateDurSs` (the tangent copies of the infusion run in the steady-state cycle) and the gradient is right
-        # (1e-8 against Richardson differences of the re-converged objective, pool and peer), but the steady-state solve of such
-        # a model does not give the same result at 1 and at 4 threads (1e-7 .. 1e-6 relative, the forward gradient's 1e-3): stays declined
+        # rxode2 reports `etaRateDurSs` (the tangent copies of the infusion run in the steady-state cycle) and
+        # the gradient is right (1e-8 against Richardson differences of the re-converged objective, pool and
+        # peer), but the steady-state solve of such a model does not give the same result at 1 and at 4
+        # threads (1e-7 .. 1e-6 relative, the forward gradient's 1e-3): stays declined
         "an eta in a modeled rate or duration with steady-state doses is not covered"
       } else if (.ss && !.caps[["rateDurSs"]]) {
         "a modeled rate or duration with steady-state doses is not covered"
@@ -696,9 +701,9 @@
   if (is.null(.ctl) || is.null(.pass)) {
     return(invisible(NULL))
   }
-  # the control of the same call without the flag: every default the flag changed (fast, etaPolish, the outer optimizer, ...)
-  # is what that call would have had.  Only the fields where the two builds differ are given back, so what the fit changed
-  # in its control since (the data facts, the model's own settings) stays.
+  # the control of the same call without the flag: every default the flag changed (fast, etaPolish, the outer
+  # optimizer, ...) is what that call would have had.  Only the fields where the two builds differ are given
+  # back, so what the fit changed in its control since (the data facts, the model's own settings) stays.
   .quiet <- function(x) suppressWarnings(suppressMessages(x))
   .with <- .quiet(do.call(foceiControl, c(.pass, list(adjointGrad = TRUE))))
   .plain <- .quiet(do.call(foceiControl, .pass))
@@ -757,7 +762,7 @@
   if (!identical(.ds$states[seq_along(.st)], .st)) {
     stop("adjointGrad: the states of the adjoint model do not follow the states of the model", call. = FALSE)
   }
-  # (the tangent states declare the dosing modifiers of the adjoint model, so the translation marks the tangent records for the
-  # model that solves them, whichever model sizes the pool)
+  # (the tangent states declare the dosing modifiers of the adjoint model, so the translation marks the tangent
+  # records for the model that solves them, whichever model sizes the pool)
   paste(c(mod, sprintf("d/dt(%s)=0", .ds$states[-seq_along(.st)]), .ds$props, .ds$line, cmt), collapse = "\n")
 }
