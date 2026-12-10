@@ -1404,8 +1404,9 @@
 #'   `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
 #'   parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, ...) says so
 #'   once and keeps the forward gradient.  A fixed `mtime()` (from constants or
-#'   subject-constant covariates) is covered; one that moves would need the time-jump term of the
-#'   switch in the backward sweep, which rxode2's adjoint does not have.  A subject rxode2 declines at run time is said once
+#'   subject-constant covariates) is covered; one that moves would need the
+#'   time-jump term of the switch in the backward sweep, which rxode2's adjoint
+#'   does not have.  A subject rxode2 declines at run time is said once
 #'   and takes the per-subject finite difference of a failed subject while
 #'   the others keep the adjoint gradient (the fit starts again on the forward
 #'   gradient when more than a quarter of the subjects are declined).  A subject
