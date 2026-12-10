@@ -163,6 +163,11 @@ nmTest({
     f <- .fit(m, .d3())
     expect_length(f$env$.foceiGradPooledSetup$cols$lap$cens, 0L)
   })
+  test_that("a censored Gaussian endpoint beside a Poisson one: the Poisson rows stay uncensored (#1911)", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .cmp(.m2(quote(cp ~ add(add.sd)), quote(cnt ~ pois(cnt * exp(sd2)))), .dMulti())
+  })
   test_that("an estimated t df still falls back to fast = FALSE", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
