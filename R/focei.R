@@ -4354,10 +4354,10 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # fast=TRUE ll(): the separate 2nd-order inner model (exact-Hessian re-solve at eta*).
   innerHess2 <- if (!is.null(s$..innerHess2) && !("innerHess2" %in% skip)) {
     .opt <- attr(s$..innerHess2, "nlmixr2estOptimize")
-    if (isTRUE(.opt[["sumProd"]])) {
+    if (isTRUE(as.logical(.opt[["sumProd"]]))) {
       s$..innerHess2 <- rxode2::rxSumProdModel(s$..innerHess2)
     }
-    if (isTRUE(.opt[["optExpression"]])) {
+    if (isTRUE(as.logical(.opt[["optExpression"]]))) {
       suppressMessages(
         s$..innerHess2 <- rxode2::rxOptExpr(s$..innerHess2, "inner Hessian model", parallel = .opt[["cores"]])
       )
