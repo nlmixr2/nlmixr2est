@@ -4596,6 +4596,11 @@ static void lagClear() {
   std::fill(_lagHave.begin(), _lagHave.end(), (char)0);
   std::fill(_lagCorr.begin(), _lagCorr.end(), 0.0);
 }
+// subject i takes the plain objective (no multiplier of an earlier call), e.g. a subject left to the finite difference
+static void lagDrop(int i) {
+  if ((size_t)i < _lagHave.size()) _lagHave[(size_t)i] = 0;
+  if ((size_t)i < _lagCorr.size()) _lagCorr[(size_t)i] = 0.0;
+}
 static void lagStore(int i, const arma::vec &u) {
   if ((int)u.n_elem != (int)op_focei.neta || !u.is_finite() || (size_t)(i + 1) * u.n_elem > _lagU.size()) return;
   std::copy(u.begin(), u.end(), &_lagU[(size_t)i * u.n_elem]);
@@ -22227,7 +22232,7 @@ static void lapAdjScaled(const FoceiGradPooledSetup &G, const AdjSub &Si, const 
 // One subject's Laplace adjoint gradient gi (and d eta-hat / d p in eP when gradWantEtaP)
 static void lapAdjSubject(const FoceiGradPooledSetup &G, const AdjSub &Si, const VaeOuterE &E, const arma::vec &eta,
                           const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28,
-                          arma::vec &gi, arma::mat &eP) {
+                          arma::vec &gi, arma::mat &eP, arma::vec *uOut = nullptr) {
   const int neta = G.neta, nth = G.nth, nom = G.nom, nAdj = G.adjNp - neta;
   arma::vec sc = Oi * eta;
   if (gradInnerScore) { for (int l = 0; l < neta; ++l) sc[l] -= arma::accu(E.a.col(l)); }
@@ -22235,6 +22240,8 @@ static void lapAdjSubject(const FoceiGradPooledSetup &G, const AdjSub &Si, const
   arma::vec dpi(neta);
   for (int l = 0; l < neta; ++l) dpi[l] = Si.Q(neta + 1, nAdj + l);
   const arma::vec lam = Si.Hi * (sc - dpi);
+  // objective-Lagrangian multiplier u = Hf^-1 (d log det H / d eta)^T: lam = Hf^-1 (G + u'/2) with G = sc
+  if (uOut != nullptr) *uOut = 2.0 * (lam - Si.Hi * sc);
   const arma::vec mu = -2.0 * (Oi * (eta - lam));   // the mu-referenced thetas' scores
   gi.zeros(nth + nom);
   eP.zeros(neta, nth + nom);
@@ -22310,14 +22317,19 @@ static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> 
   arma::mat gInd((unsigned int)(nth + nom), (unsigned int)nsub, arma::fill::zeros);
   arma::cube etaPCov;
   if (gradWantEtaP) etaPCov.zeros(neta, nth + nom, nsub);
+  const bool lagOn = lagStoreOn(true);
+  if (lagOn) lagReserve(nsub, neta);
   for (int i = 0; i < nsub; ++i) {
     if (!Es[(size_t)i].ok) {   // its column comes from the finite difference; no eta predictor
+      if (lagOn) lagDrop(i);   // its finite difference sees the plain objective in every leg
       if (gradWantEtaP) etaPCov.slice(i).fill(arma::datum::nan);
       continue;
     }
     arma::vec gi;
     arma::mat eP;
-    lapAdjSubject(G, S[(size_t)i], Es[(size_t)i], ebes.row(i).t(), Oi, dOiEst, tr28, gi, eP);
+    arma::vec lagU;
+    lapAdjSubject(G, S[(size_t)i], Es[(size_t)i], ebes.row(i).t(), Oi, dOiEst, tr28, gi, eP, lagOn ? &lagU : nullptr);
+    if (lagOn) lagStore(i, lagU);
     if (!gi.is_finite()) return declineHere(35);
     gInd.col(i) = gi;
     if (gradWantEtaP) etaPCov.slice(i) = eP;
