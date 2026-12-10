@@ -455,7 +455,9 @@ test_that("collapsed IOV declines one occasion and an occasion eta read twice (#
   expect_equal(.iovNativeDecline(.ui4, "saem", .d, .ctl), "collapsed IOV needs one occasion eta per parameter")
   # the IIV variance is the block's off-diagonal, which the M-step updates
   .ui5 <- suppressMessages(rxode2::ini(rxode2::rxUiDecompress(.twoLevelModel()), eta.cl ~ fix(0.3)))
-  expect_equal(.iovNativeDecline(.ui5, "saem", .d, .ctl), "collapsed IOV cannot fix the IIV variance")
+  expect_equal(.iovNativeDecline(.ui5, "saem", .d, .ctl), "collapsed IOV cannot fix the IIV or IOV variance")
+  .ui5 <- suppressMessages(rxode2::ini(rxode2::rxUiDecompress(.twoLevelModel()), iov.cl ~ fix(0.1)))
+  expect_equal(.iovNativeDecline(.ui5, "saem", .d, .ctl), "collapsed IOV cannot fix the IIV or IOV variance")
   # another eta on the rebuilt line hides the block from the pool detector
   .ui6 <- rxode2::rxUiDecompress(.twoLevelModel())
   rxode2::model(.ui6) <- lapply(.ui6$lstExpr, function(l) {
