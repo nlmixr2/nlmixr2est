@@ -142,7 +142,7 @@ nmTest({
   # declined and named while the installed rxode2 lacks the fix of that case (`.foceiAdjointDoseCaps()`), served by the adjoint
   # with the forward gradient's value once it has it
   .declined <- function(mod, dat, why, cap) {
-    if (isTRUE(.foceiAdjointDoseCaps()[cap])) {
+    if (all(.foceiAdjointDoseCaps()[cap])) {
       return(.check(mod, dat))
     }
     .msg <- character(0)
@@ -209,18 +209,19 @@ nmTest({
       "an eta in a modeled rate or duration of an infusion is not covered",
       "etaRateDur"
     )
-    # with steady-state doses an eta in a rate or duration is served with the capability, with SS = 2 it stays declined
+    # with steady-state doses an eta in a rate or duration is served when rxode2 reports ssInfusionThreads and etaRateDurSs
+    # (and etaRateDurSs2 for SS = 2 doses), else declined
     .declined(
       .mRe,
       .doseCols(.sim(.mRe), RATE = -1, SS = 1L, II = 24),
       "an eta in a modeled rate or duration with steady-state doses is not covered",
-      "etaRateDurSs"
+      c("etaRateDurSs", "ssInfusionThreads")
     )
     .declined(
       .mRe,
       .doseCols(.sim(.mRe), RATE = -1, SS = 2L, II = 24),
       "an eta in a modeled rate or duration with steady-state doses is not covered",
-      "none"
+      c("etaRateDurSs", "etaRateDurSs2", "ssInfusionThreads")
     )
     .mDe <- .pk("dur(depot) <- exp(tdur + eta.d)", ini = "tdur <- log(1.3); eta.d ~ 0.05")
     .declined(
