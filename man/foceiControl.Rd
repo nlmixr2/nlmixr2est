@@ -1608,7 +1608,7 @@ observations of a Gaussian endpoint are covered.  Censored \code{t} / \code{cauc
 or transformed endpoints, an eta in a modeled bioavailability, lag, rate
 or duration, steady-state doses the engine does not cross and \code{linCmt()}
 keep the forward gradient there.  The objective is evaluated with the first-order mode correction (the
-Lagrangian at the computed mode, \code{lik += 0.5 * u' lp}: the log-determinant's
+Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 first-order error in the inner mode is cancelled with the multiplier of the
 last gradient call; \code{options(nlmixr2est.objLagrangian = FALSE)} turns it off).}
 }
