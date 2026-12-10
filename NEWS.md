@@ -78,6 +78,10 @@
   M2/M3/M4) now get the analytic outer gradient when every endpoint is an
   untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
 
+- The censored `fast = TRUE` gradient also covers `t()` / `cauchy()`
+  endpoints with a fixed df and transformed endpoints (`lnorm`, `boxCox`,
+  `yeoJohnson`, `logitNorm`, `probitNorm`, ...) with a fixed lambda, alone or
+  mixed with Gaussian endpoints (#1911).
 - AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer gradient
   (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
   used to fall back to finite differences (#1835).
