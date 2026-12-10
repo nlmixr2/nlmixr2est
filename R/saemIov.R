@@ -861,13 +861,22 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   .built <- lapply(seq_along(info$pars$iov), function(.i) {
     .saemIovCollapsedOne(.ui, .lst, info, .i, .lvl, .thetaTpl, .etaTpl)
   })
-  .newLines <- c(.iovLocfLines(ui, info$occVar), do.call(`c`, lapply(.built, function(b) b$lines)))
+  .locf <- .iovLocfLines(ui, info$occVar)
+  .newLines <- c(.locf, do.call(`c`, lapply(.built, function(b) b$lines)))
   .dropTheta <- vapply(.built, function(b) b$dropTheta, character(1))
   .dropEta <- unlist(lapply(.built, function(b) b$dropEta), use.names = FALSE)
   .addTheta <- do.call(rbind, lapply(.built, function(b) b$theta))
   .addEtaBlocks <- lapply(.built, function(b) b$etaBlock)
 
-  .lst <- .lst[-vapply(info$pars$eta, function(e) .saemIovLineFor(.ui, e), integer(1))]
+  # each parameter's lines go where its line was, after what that line reads
+  .at <- vapply(info$pars$eta, function(e) .saemIovLineFor(.ui, e), integer(1))
+  .lst <- do.call(
+    `c`,
+    lapply(seq_along(.lst), function(.k) {
+      .w <- which(.at == .k)
+      if (length(.w) == 0L) .lst[.k] else .built[[.w]]$lines
+    })
+  )
   .thetas <- .thetas[!(.thetas$name %in% .dropTheta), , drop = FALSE]
   .etas <- .etas[!(.etas$name %in% .dropEta), , drop = FALSE]
   .thetas <- rbind(.thetas, .addTheta)
@@ -900,7 +909,7 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
     }
   }
   assign("iniDf", rbind(.thetas, .etas), envir = .ui)
-  assign("lstExpr", c(.newLines, .lst), envir = .ui)
+  assign("lstExpr", c(.locf, .lst), envir = .ui)
   .uiIovEnv$ui <- ui
   .uiIovEnv$iovVars <- info$pars$iov
   .uiIovEnv$iovDrop <- unlist(lapply(.addEtaBlocks, function(b) b$names), use.names = FALSE)
