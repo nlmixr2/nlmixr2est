@@ -73,7 +73,7 @@
 
 - `saemControl(iovMethod = "collapsed")` now falls back to
   `iovMethod = "theta"` for data with a single occasion, or a model that reads
-  the occasion eta on more than one line; both used to fail.
+  the occasion eta more than once; these used to fail or misread the variance.
 
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds

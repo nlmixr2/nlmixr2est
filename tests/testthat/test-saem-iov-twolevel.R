@@ -412,8 +412,19 @@ test_that("collapsed IOV declines one occasion and an occasion eta read twice (#
   # nolint end
   # only the eta's own line is rebuilt per occasion
   .why <- .iovNativeDecline(rxode2::rxUiDecompress(.twice()), "saem", .d, .ctl)
-  expect_equal(.why, "collapsed IOV needs the occasion eta on one line")
+  expect_equal(.why, "collapsed IOV needs the occasion eta read once")
   expect_lt(nchar(paste0(.why, "; used iovMethod='theta'")), 75L)
+  # ... and once on it
+  .ui2 <- rxode2::rxUiDecompress(.twoLevelModel())
+  rxode2::model(.ui2) <- .ui2$lstExpr |>
+    lapply(function(l) {
+      if (identical(l, quote(cl <- exp(tcl + eta.cl + iov.cl)))) {
+        quote(cl <- exp(tcl + eta.cl + iov.cl) * exp(iov.cl))
+      } else {
+        l
+      }
+    })
+  expect_equal(.iovNativeDecline(.ui2, "saem", .d, .ctl), "collapsed IOV needs the occasion eta read once")
 })
 
 test_that(".saemIovCollapsedParts splits the CS block into Omega and Psi", {
