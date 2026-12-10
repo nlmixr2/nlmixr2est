@@ -9059,6 +9059,21 @@ static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
   // (rxode2 forms their terms)
   if (G.hsDim.size() != 4 || (G.hsDim[3] != 0 && G.hsDim[3] != 2 && G.hsDim[3] != 3)) G.hsFn = nullptr;
 }
+// The adjoint's tangent check columns (adjChkTan/adjChkPar), dropped when inconsistent
+static void loadGradPooledSetupAdjChk(List st, FoceiGradPooledSetup &G) {
+  if (!st.containsElementNamed("adjChkTan") || !st.containsElementNamed("adjChkPar")) return;
+  G.adjChkTan = _ivFrom(st["adjChkTan"]); G.adjChkPar = _ivFrom(st["adjChkPar"]);
+  if (G.adjChkPar.empty() || G.adjChkTan.size() != G.adjChkPar.size() * (size_t)G.adjNbase) {
+    G.adjChkTan.clear(); G.adjChkPar.clear();
+  }
+}
+// The Laplace objective's adjoint Hessian layout (lapKap/lapCens)
+static void loadGradPooledSetupAdjLap(List st, FoceiGradPooledSetup &G) {
+  if (!st.containsElementNamed("lapKap") || Rf_length(st["lapKap"]) != 1) return;
+  G.lapKap = as<int>(st["lapKap"]);
+  if (st.containsElementNamed("lapCens") && Rf_length(st["lapCens"]) == 1) G.lapCens = as<int>(st["lapCens"]);
+  G.lapOn = G.lapKap >= 0 && G.adjNout == (G.lapCens >= 0 ? 3 * G.neta + 6 : G.neta + 2);
+}
 // The adjoint gradient's layout (adjType), when rxode2 has the engine entry points
 static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
   if (!st.containsElementNamed("adjType") || nmAdjLayout == NULL || nmAdjLayoutSwap == NULL || nmAdjJacSet == NULL ||
@@ -9070,16 +9085,9 @@ static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
   G.adjJacN = as<int>(st["adjN"]);
   G.adjJacRow = _ivFrom(st["adjJacRow"]); G.adjJacCol = _ivFrom(st["adjJacCol"]); G.adjJacVal = _ivFrom(st["adjJacVal"]);
   G.adjH2 = _ivFrom(st["adjH2"]); G.adjH2Dim = _ivFrom(st["adjH2Dim"]);
-  if (st.containsElementNamed("adjChkTan") && st.containsElementNamed("adjChkPar")) {
-    G.adjChkTan = _ivFrom(st["adjChkTan"]); G.adjChkPar = _ivFrom(st["adjChkPar"]);
-    if (G.adjChkPar.empty() || G.adjChkTan.size() != G.adjChkPar.size() * (size_t)G.adjNbase) { G.adjChkTan.clear(); G.adjChkPar.clear(); }
-  }
+  loadGradPooledSetupAdjChk(st, G);
   G.adjOn = G.adjJacFn != nullptr && !G.adjJacRow.empty() && !G.adjH2.empty() && G.adjH2Dim.size() == 3;
-  if (G.adjOn && st.containsElementNamed("lapKap") && Rf_length(st["lapKap"]) == 1) {
-    G.lapKap = as<int>(st["lapKap"]);
-    if (st.containsElementNamed("lapCens") && Rf_length(st["lapCens"]) == 1) G.lapCens = as<int>(st["lapCens"]);
-    G.lapOn = G.lapKap >= 0 && G.adjNout == (G.lapCens >= 0 ? 3 * G.neta + 6 : G.neta + 2);
-  }
+  if (G.adjOn) loadGradPooledSetupAdjLap(st, G);
 }
 static void loadGradPooledSetupList(List st) {
   _gradPooled.clear();
@@ -22183,6 +22191,21 @@ static bool lapWeights(const FoceiGradPooledSetup &G, const std::vector<double> 
 // quadratures of set l are row l of sum_obs d2L/deta2.  Counted in nLapHRecalc; never a stale Hessian.
 // `miss` comes back as the subjects it was done for; passed in again (the constant observations moved), it is done
 // for those once more.
+// Store the swept inner Hessian of each recomputed subject
+static void lapStoreMissingH(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
+                             int nsub, int neta, const std::vector<char> &miss, const std::vector<VaeOuterE> &Es,
+                             const std::vector<AdjSub> &S) {
+  const int nAdj = G.adjNp - neta;
+  for (int i = 0; i < nsub; ++i) {
+    if (!miss[(size_t)i]) continue;
+    _lapH.ok[(size_t)i] = 0;
+    if (!Es[(size_t)i].ok || (int)S[(size_t)i].Q.n_rows < neta) continue;
+    arma::mat A = S[(size_t)i].Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
+    A = -0.5 * (A + A.t());
+    const arma::vec e = ebes.row(i).t();
+    if (A.is_finite()) _lapH.put(i, e.memptr(), thVals.data(), A);
+  }
+}
 static int lapMissingH(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                        const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
                        std::vector<char> &miss, bool countRecalc = true) {
@@ -22205,16 +22228,7 @@ static int lapMissingH(const FoceiGradPooledSetup &G, const std::vector<double> 
   const int site = adjSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, Es, S, rows);
   for (AdjSub &Si : S) Si.cmtHold.reset();
   if (site != 0) return site;
-  const int nAdj = G.adjNp - neta;
-  for (int i = 0; i < nsub; ++i) {
-    if (!miss[(size_t)i]) continue;
-    _lapH.ok[(size_t)i] = 0;
-    if (!Es[(size_t)i].ok || (int)S[(size_t)i].Q.n_rows < neta) continue;
-    arma::mat A = S[(size_t)i].Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
-    A = -0.5 * (A + A.t());
-    const arma::vec e = ebes.row(i).t();
-    if (A.is_finite()) _lapH.put(i, e.memptr(), thVals.data(), A);
-  }
+  lapStoreMissingH(G, thVals, ebes, nsub, neta, miss, Es, S);
   return 0;
 }
 // ---- laplaceAdjointH: the objective's log|H_i| from one forward solve and one backward sweep per subject -----------
@@ -22233,6 +22247,15 @@ struct LapHSweepSetup {
   std::vector<int> row, col, val, h2, dim, tan, chk, chkPar;
 };
 static LapHSweepSetup _lapHS;
+// the reversal check's tangent map: [l + neta * c], the state holding d x_c / d eta_l
+static void lapHChkMap(LapHSweepSetup &S) {
+  S.chk.assign((size_t)S.neta * S.nz, -1);
+  S.chkPar.resize((size_t)S.neta);
+  for (int l = 0; l < S.neta; ++l) {
+    S.chkPar[(size_t)l] = l;
+    for (int c = 0; c < S.nz; ++c) S.chk[(size_t)l + (size_t)S.neta * c] = S.tan[(size_t)l * S.nz + c];
+  }
+}
 //' Load (or clear) the companion tables of the Laplace objective's inner Hessian sweep
 //' @param st list from `.foceiLapHSetup()`, or `NULL` to clear
 //' @return `TRUE` when the sweep is loaded
@@ -22251,14 +22274,8 @@ bool foceiLapHLoad_(Nullable<List> stN) {
   S.method = as<int>(st["method"]);
   S.row = _ivFrom(st["row"]); S.col = _ivFrom(st["col"]); S.val = _ivFrom(st["val"]);
   S.h2 = _ivFrom(st["h2"]); S.dim = _ivFrom(st["dim"]); S.tan = _ivFrom(st["tan"]);
-  // the reversal check's tangent map: [l + neta * c], the state holding d x_c / d eta_l
-  S.chk.assign((size_t)S.neta * S.nz, -1);
-  S.chkPar.resize((size_t)S.neta);
-  for (int l = 0; l < S.neta; ++l) {
-    S.chkPar[(size_t)l] = l;
-    for (int c = 0; c < S.nz; ++c) S.chk[(size_t)l + (size_t)S.neta * c] = S.tan[(size_t)l * S.nz + c];
-  }
-  S.ok = S.fn != nullptr && S.dim.size() == 4 && !S.row.empty() && !S.h2.empty() && S.tan.size() == (size_t)S.neta * S.nz &&
+  lapHChkMap(S);
+  S.ok =S.fn != nullptr && S.dim.size() == 4 && !S.row.empty() && !S.h2.empty() && S.tan.size() == (size_t)S.neta * S.nz &&
     S.neta > 0 && S.nz > 0;
   if (!S.ok) _lapHS = LapHSweepSetup();
   return _lapHS.ok;
@@ -22304,16 +22321,19 @@ static void lapHSolveOne(const std::vector<double> &thVals, const arma::mat &ebe
   int &_perN = outerRetryCounter(id);
   odeSwapSolveRetry(op, ind, _perN, [&] { odeSwapSolveInd(odeSlotLapH, _rxId); }, foceiOuterRetryOpts(), _ohk);
 }
+static void lapHCheckCount(int nsub, const std::vector<int> &st) {
+  for (int i = 0; i < nsub; ++i) {
+    if (st[(size_t)i] > 0) op_focei.nAdjChkNeed++;
+    if (st[(size_t)i] == 1) op_focei.nAdjChkVerified++;
+  }
+}
 // rxode2's check of the reversal: a subject that failed it is solved again on the tolerance ladder
 template <class SolveSet>
 static void lapHCheckLadder(int nsub, std::vector<std::vector<double> > &Q, std::vector<int> &ok,
                             SolveSet &solveSet) {
   const std::vector<std::pair<int, int> > force = adjChkForceParse();
   std::vector<int> st = adjChkReadStat(nsub, force, 0, nullptr, ok);
-  for (int i = 0; i < nsub; ++i) {
-    if (st[(size_t)i] > 0) op_focei.nAdjChkNeed++;
-    if (st[(size_t)i] == 1) op_focei.nAdjChkVerified++;
-  }
+  lapHCheckCount(nsub, st);
   double a0 = NA_REAL, r0 = NA_REAL;
   rxGetSolveAtolRtol(&a0, &r0);
   std::vector<char> redo((size_t)nsub, 0);
@@ -22388,12 +22408,16 @@ static void lapObjHSay(const char *why) {
   _lapObjHSaid = true;
   REprintf("laplaceAdjointH: %s; the objective keeps its own inner Hessian\n", why);
 }
+// Is the fit's inner problem one the sweep covers (one Laplace node, no FO/mixture, inner optimisation on)?
+static bool lapObjHFitCovered() {
+  return op_focei.neta > 0 && _aqn <= 1 && !op_focei.fo && op_focei.mixIdxN == 0 && op_focei.maxInnerIterations > 0 &&
+    !op_focei.freezeOde && _lapHS.neta == op_focei.neta;
+}
 static bool lapObjHEligible() {
   SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.laplaceAdjointH"));
   if (!(Rf_isLogical(o) && Rf_length(o) == 1 && LOGICAL(o)[0] == 1)) return false;
   if (!_lapHS.ok) { lapObjHSay("the sweep model is not loaded for this fit"); return false; }
-  if (op_focei.neta <= 0 || _aqn > 1 || op_focei.fo || op_focei.mixIdxN != 0 || op_focei.maxInnerIterations <= 0 ||
-      op_focei.freezeOde || _lapHS.neta != op_focei.neta) {
+  if (!lapObjHFitCovered()) {
     lapObjHSay("not covered here (nAGQ > 1, FO, a mixture, no inner optimisation or another eta count)");
     return false;
   }
