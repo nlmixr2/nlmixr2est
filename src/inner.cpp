@@ -33085,7 +33085,8 @@ static std::string foceiFdFullSweepKernelWhy(const FoceiGradPooledSetup &G) {
     (G.ok ? "" : "ok ") + (G.isLL ? "ll " : "") + (G.neta > 0 ? "" : "neta0 ") +
     (G.neta == op_focei.neta ? "" : "netaDiff ") + (G.nLam ? "lam " : "") +
     (G.gFold.empty() ? "" : "fold ") + (G.gScale.empty() ? "" : "covScale ") + (G.hasR ? "" : "noR ") +
-    (G.f2.empty() ? "f2empty " : "") + (G.rvar2.empty() ? "rvar2empty " : "") + (foceiHessianThetaRowsOk(G) ? "" : "thetaRows") + ")";
+    (G.f2.empty() ? "f2empty " : "") + (G.rvar2.empty() ? "rvar2empty " : "") +
+    (foceiHessianThetaRowsOk(G) ? "" : "thetaRows") + ")";
 }
 // The reason a fit outside the analytic Hessian's scope is refused
 static std::string foceiHessianScopeWhy(int n) {
