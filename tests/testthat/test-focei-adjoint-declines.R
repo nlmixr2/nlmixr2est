@@ -120,12 +120,12 @@ nmTest({
     .dd$TIME <- .dd$TIME + 0.01
     .e2 <- rbind(.d, .dd)
     .e2 <- .e2[order(.e2$ID, .e2$TIME, -.e2$EVID), ]
-    .decline(.base, .e2, "replace, multiply or compartment-off records are not covered", rxControl = .tight)
+    .decline(.base, .e2, "replace, multiply or compartment-off records are not covered", iter = 0L, sigdig = 8, rxControl = .tight)
     .mdv <- .d
     .mdv$MDV <- 0L
     .mdv$MDV[.mdv$EVID == 1] <- 1L
     .mdv$MDV[.mdv$EVID == 0 & .mdv$TIME > 20 & .mdv$ID < 4] <- 1L
-    .decline(.base, .mdv, "replace, multiply or compartment-off records are not covered", rxControl = .tight)
+    .decline(.base, .mdv, "replace, multiply or compartment-off records are not covered", iter = 0L, sigdig = 8, rxControl = .tight)
   })
 
   test_that("time in a statement that reads no state and a dosing modifier reading time are declined and named", {
