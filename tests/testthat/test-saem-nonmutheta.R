@@ -509,6 +509,66 @@ test_that("the newton score of a matExp() Michaelis-Menten model matches finite 
   expect_equal(.r$grad, .r$fd, tolerance = 1e-3)
 })
 
+# theo_sd censored below 2 (M3), optionally with a LIMIT of 0 (M4)
+.newtonCensData <- function(limit = FALSE) {
+  .d <- nlmixr2data::theo_sd
+  .obs <- .d$EVID == 0
+  .d$CENS <- 0
+  .d$CENS[.obs & .d$DV < 2] <- 1
+  .d$DV[.d$CENS == 1] <- 2
+  if (limit) {
+    .d$LIMIT <- ifelse(.d$CENS == 1, 0, NA_real_)
+  }
+  .d
+}
+
+.newtonCensMod <- function(err, extraIni = "") {
+  eval(parse(
+    text = sprintf(
+      "function() {
+      ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; add.sd <- 0.7; %s
+        eta.cl ~ 0.3 })
+      model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+        cp <- linCmt(); %s })
+    }",
+      extraIni,
+      err
+    )
+  ))
+}
+
+test_that("the newton score of a censored general likelihood matches finite differences", {
+  skip_on_cran()
+  skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
+  for (.lim in c(FALSE, TRUE)) {
+    .r <- .newtonScoreCheck(.newtonCensMod("cp ~ add(add.sd) + dnorm()"), .newtonCensData(.lim))
+    .info <- paste("LIMIT:", .lim)
+    expect_true(any(grepl("numerical (newton): tka, tv", .r$fit$runInfo, fixed = TRUE)), info = .info)
+    expect_length(.r$grad, 2L)
+    expect_equal(.r$grad, .r$fd, tolerance = 1e-4, info = .info)
+  }
+  .r <- .newtonScoreCheck(.newtonCensMod("cp ~ add(add.sd) + dt(nu)", "nu <- fix(5)"), .newtonCensData())
+  expect_true(any(grepl("numerical (newton): tka, tv", .r$fit$runInfo, fixed = TRUE)))
+  expect_equal(.r$grad, .r$fd, tolerance = 1e-4)
+  # an estimated nu is updated stochastically, so tka and tv keep an exact step
+  .r <- .newtonScoreCheck(.newtonCensMod("cp ~ add(add.sd) + dt(nu)", "nu <- 5"), .newtonCensData())
+  expect_true(any(grepl("numerical (newton): tka, tv", .r$fit$runInfo, fixed = TRUE)))
+  expect_equal(.r$grad, .r$fd, tolerance = 1e-4)
+})
+
+test_that("the censored newton model declines a phi0 that moves the t() degrees of freedom", {
+  skip_on_cran()
+  skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
+  # dCensT1() has no nu derivative, so there is no exact score
+  .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.newtonCensMod("cp ~ add(add.sd) + dt(nu)", "nu <- 5")))
+  assign(".saemCensOut", 1L, envir = .ui)
+  .txt <- function(p) suppressMessages(.saemModelText(list(.ui), sensPars = p))
+  expect_null(.txt(c("tka", "tv", "nu")))
+  .t <- .txt(c("tka", "tv"))
+  expect_true(grepl("rx_dcmu_2_=", .t, fixed = TRUE))
+  expect_true(grepl("rx_dcsd_2_=0", .t, fixed = TRUE))
+})
+
 test_that("nonMuThetaOpt='newton' is skipped when there is no non-mu theta to step", {
   skip_on_cran()
   .mod <- function() {
