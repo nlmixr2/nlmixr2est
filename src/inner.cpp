@@ -8990,48 +8990,51 @@ struct LapRow {
   const double *lhs;
   const LapMap &m;
   int nA, nd, ne;
+  LapRow(const double *l, const OuterCols &C) : lhs(l), m(C.lap), nA(C.lap.nA), nd(C.nd), ne(C.lap.neta) {}
   double at(int c) const { return c < 0 ? 0.0 : lhs[c]; }
   double u1(int i, int a) const { return at(m.U1[(size_t)i * nd + a]); }
   double u2(int i, int a, int b) const { return at(m.U2[((size_t)i * nd + a) * nd + b]); }
+  double u3(int i, int a, int b, int c) const { return at(m.U3[(((size_t)i * ne + a) * ne + b) * nd + c]); }
+  double l1(int i) const { return at(m.L1[(size_t)i]); }
   double l2(int i, int j) const { return at(m.L2[(size_t)i * nA + j]); }
   double l3(int i, int j, int k) const { return at(m.L3[((size_t)i * nA + j) * nA + k]); }
-  double u3(int i, int a, int b, int c) const { return at(m.U3[(((size_t)i * ne + a) * ne + b) * nd + c]); }
-  // A_ab
-  double a2(int a, int b) const {
-    double v = 0.0;
-    for (int i = 0; i < nA; ++i) {
-      v += at(m.L1[(size_t)i]) * u2(i, a, b);
-      const double ua = u1(i, a);
-      if (ua != 0.0) for (int j = 0; j < nA; ++j) v += l2(i, j) * ua * u1(j, b);
-    }
-    return v;
-  }
-  // A3_abc
-  double a3(int a, int b, int c) const {
-    double v = 0.0;
-    for (int i = 0; i < nA; ++i) {
-      v += at(m.L1[(size_t)i]) * u3(i, a, b, c);
-      for (int j = 0; j < nA; ++j) {
-        v += l2(i, j) * (u2(i, a, b) * u1(j, c) + u2(i, a, c) * u1(j, b) + u2(i, b, c) * u1(j, a));
-        for (int k = 0; k < nA; ++k) v += l3(i, j, k) * u1(i, a) * u1(j, b) * u1(k, c);
-      }
-    }
-    return v;
-  }
 };
 
+static double lapChainA2(const LapRow &R, int a, int b) {
+  double v = 0.0;
+  for (int i = 0; i < R.nA; ++i) {
+    v += R.l1(i) * R.u2(i, a, b);
+    const double ua = R.u1(i, a);
+    if (ua != 0.0) for (int j = 0; j < R.nA; ++j) v += R.l2(i, j) * ua * R.u1(j, b);
+  }
+  return v;
+}
+
+static double lapChainA3(const LapRow &R, int a, int b, int c) {
+  double v = 0.0;
+  for (int i = 0; i < R.nA; ++i) {
+    v += R.l1(i) * R.u3(i, a, b, c);
+    for (int j = 0; j < R.nA; ++j) {
+      v += R.l2(i, j) * (R.u2(i, a, b) * R.u1(j, c) + R.u2(i, a, c) * R.u1(j, b) + R.u2(i, b, c) * R.u1(j, a));
+      for (int k = 0; k < R.nA; ++k)
+        v += R.l3(i, j, k) * R.u1(i, a) * R.u1(j, b) * R.u1(k, c);
+    }
+  }
+  return v;
+}
+
 static void lapChainRow(const double *lhs, const OuterCols &C, int ko, arma::cube &A, arma::mat *A3) {
-  const LapRow R = {lhs, C.lap, C.lap.nA, C.nd, C.lap.neta};
+  const LapRow R(lhs, C);
   for (size_t r = 0; r < C.iiF.size(); ++r) {
     const int a = C.iiF[r], b = C.jjF[r];
-    const double v = R.a2(a, b);
+    const double v = lapChainA2(R, a, b);
     A(ko, a, b) = v; A(ko, b, a) = v;
   }
   if (!A3 || C.lap.U3.empty()) return;
   static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
   for (size_t r = 0; r < C.i3.size(); ++r) {
     const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
-    const double v = R.a3(t[0], t[1], t[2]);
+    const double v = lapChainA3(R, t[0], t[1], t[2]);
     for (int q = 0; q < 6; ++q) {
       const int x = t[pm[q][0]], y = t[pm[q][1]], z = t[pm[q][2]];
       if (x < R.ne && y < R.ne && z < R.nd) (*A3)(ko, x + R.ne * (y + R.ne * z)) = v;
