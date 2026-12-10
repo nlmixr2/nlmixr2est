@@ -525,7 +525,41 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
       .sens <- character(0)
     }
   }
-  .out <- vapply(
+  c(.sens, .saemNewtonDpredLines(s, sensPars, stateVars))
+}
+
+#' Exact d(rx_pred_)/d(phi0) for a native matExp() saem model
+#'
+#' The state sensitivities become extra compartments of the matExp() block
+#' (`rxode2::rxSensMatExp()`), so the fit keeps the matrix-exponential solve.
+#'
+#' @inheritParams .saemNewtonSensLines
+#' @param pruned saem model text the symengine environment was loaded from
+#' @return `rx_dpred_<k>_=...` lines; `s$..ddt` becomes the sensitivity block
+#' @noRd
+.saemNewtonMatExpSensLines <- function(s, sensPars, pruned) {
+  .dl <- .foceiDelayLagParams(s)
+  if (length(.dl$theta) + length(.dl$eta) > 0L) {
+    return(NULL)
+  }
+  .states <- .rxode2stateOdeNoOutput(s)
+  .blk <- .matExpNativeSensBlock(s, rxode2::rxSensMatExp(pruned, sensPars), .states)
+  s$..ddt <- paste(.blk$lines, collapse = "\n")
+  s$..matExpNative <- TRUE
+  s$..matExpNativeDropLhs <- .blk$drop
+  for (.nm in outer(.states, sensPars, function(st, p) paste0("rx__sens_", st, "_BY_", p, "__"))) {
+    assign(.nm, symengine::Symbol(.nm), envir = s)
+  }
+  .saemNewtonDpredLines(s, sensPars, .states)
+}
+
+#' `rx_dpred_<k>_` lines from the state sensitivities already bound in `s`
+#'
+#' @inheritParams .saemNewtonSensLines
+#' @return `rx_dpred_<k>_=...` lines (k is the 1-based position in `sensPars`)
+#' @noRd
+.saemNewtonDpredLines <- function(s, sensPars, stateVars) {
+  vapply(
     seq_along(sensPars),
     function(k) {
       .p <- sensPars[k]
@@ -539,7 +573,6 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
     character(1),
     USE.NAMES = FALSE
   )
-  c(.sens, .out)
 }
 
 #' saem model text, optionally with exact phi0 sensitivities
@@ -554,30 +587,33 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
 #' @noRd
 .saemModelText <- function(x, ..., sensPars = character(0)) {
   .newton <- length(sensPars) > 0L
+  .pruned <- NULL
   .s <- if (.newton) {
-    .loadSymengine(.saemPrune(x), promoteLinSens = TRUE)
+    .pruned <- .saemPrune(x)
+    .loadSymengine(.pruned, promoteLinSens = TRUE)
   } else {
     rxUiGet.loadPruneSaem(x, ...)
   }
 
-  # matExp(): SAEM has no analytic-sensitivity consumer of the state
-  # derivatives (src/saem.cpp has no state-sensitivity machinery), so unlike
-  # focei/nlm/nls a PURE-LINEAR matExp() model solves natively through
+  # matExp(): unlike focei/nlm/nls a PURE-LINEAR matExp() model solves natively through
   # rxode2's matrix-exponential driver instead of materializing an
   # equivalent d/dt() ODE (#859).  .saemFitModel() forces
   # rxControl(method="indLin") to match.  A model with an indLin() forcing
   # term still flattens (.rxKeepMatExpNative() bails on those; see its doc).
-  .isMatExp <- isTRUE(.rxKeepMatExpNative(.s))
-  if (!.isMatExp) {
-    .isMatExp <- isTRUE(.rxInjectMatExpDdt(.s))
-  }
+  # The Newton variant puts its state sensitivities inside the matExp() block.
+  .matExpNative <- isTRUE(.rxKeepMatExpNative(.s))
+  .isMatExp <- .matExpNative || isTRUE(.rxInjectMatExpDdt(.s))
   .lagDefs <- if (.nlmixr2estUiHasTte(x[[1]])) .foceiLagDefs(.s) else character(0)
   .sensLines <- character(0)
   if (.newton) {
-    if (.isMatExp || length(.lagDefs) > 0L) {
+    if (length(.lagDefs) > 0L) {
       return(NULL)
     }
-    .sensLines <- .saemNewtonSensLines(.s, sensPars, .rxode2stateOdeNoOutput(.s))
+    .sensLines <- if (.matExpNative) {
+      .saemNewtonMatExpSensLines(.s, sensPars, .pruned)
+    } else {
+      .saemNewtonSensLines(.s, sensPars, .rxode2stateOdeNoOutput(.s))
+    }
     if (is.null(.sensLines)) {
       return(NULL)
     }
@@ -598,7 +634,7 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
     if (is.null(.lhs)) {
       .lhs <- character(0)
     }
-    .preLhs <- sub("^([^=]+)=", "\\1~", .lhs)
+    .preLhs <- sub("^([^=]+)=", "\\1~", .rxDropMatExpNativeLhs(.lhs, .s))
   }
   # a tte() endpoint's lag0()-carried variables need their definitions, which
   # the symengine prune drops (as for nlm, see .foceiLagDefs()); .lagDefs is
@@ -624,12 +660,13 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
   )
   .sumProd <- rxode2::rxGetControl(x[[1]], "sumProd", FALSE)
   .optExpression <- rxode2::rxGetControl(x[[1]], "optExpression", TRUE)
-  if (.sumProd) {
+  if (.sumProd && !isTRUE(.s$..matExpNative)) {
     .malert("stabilizing round off errors in saem model...")
     .ret <- rxode2::rxSumProdModel(.ret)
     .msuccess("done")
   }
-  if (.optExpression) {
+  # rxOptExpr() does not parse a matExp-native sensitivity block's df()/dy()
+  if (.optExpression && !isTRUE(.s$..matExpNative)) {
     .ret <- rxode2::rxOptExpr(.ret, "saem model", parallel = .optExprCores(x[[1]]))
     .msuccess("done")
   }

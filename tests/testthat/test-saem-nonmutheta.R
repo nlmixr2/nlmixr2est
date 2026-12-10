@@ -446,6 +446,69 @@ test_that("the newton score of a multi-endpoint lnorm model matches finite diffe
   expect_equal(.r$grad, .r$fd, tolerance = 1e-3)
 })
 
+test_that("the newton step keeps a matExp() model on the matrix exponential", {
+  skip_on_cran()
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      matExp()
+      k_depot_central <- exp(tka)
+      k_central_output <- exp(tcl + eta.cl) / exp(tv)
+      cp <- central / exp(tv)
+      cp ~ add(add.sd)
+    })
+  }
+  .txt <- suppressMessages(.saemModelText(list(rxode2::rxode2(.mod)), sensPars = c("tka", "tv")))
+  expect_true(grepl("matExp()", .txt, fixed = TRUE))
+  expect_false(grepl("d/dt(", .txt, fixed = TRUE))
+  .rx <- suppressMessages(rxode2::rxode2(.txt))
+  expect_identical(rxode2::rxParam(.rx), c("tka", "tcl", "tv"))
+  .ev <- rxode2::et(amt = 320, cmt = "depot")
+  .ev <- rxode2::et(.ev, c(0.5, 1, 2, 4, 8, 12, 24))
+  .p0 <- c(tka = 0.45, tcl = 1, tv = 3.45)
+  .s <- rxode2::rxSolve(.rx, .p0, .ev, method = "indLin")
+  for (.k in 1:2) {
+    .nm <- c("tka", "tv")[.k]
+    .pu <- .p0
+    .pd <- .p0
+    .pu[.nm] <- .pu[.nm] + 1e-5
+    .pd[.nm] <- .pd[.nm] - 1e-5
+    .fd <- (rxode2::rxSolve(.rx, .pu, .ev, method = "indLin")$rx_pred_ -
+      rxode2::rxSolve(.rx, .pd, .ev, method = "indLin")$rx_pred_) /
+      2e-5
+    expect_equal(.s[[paste0("rx_dpred_", .k, "_")]], .fd, tolerance = 1e-6)
+  }
+  .r <- .newtonScoreCheck(.mod, nlmixr2data::theo_sd)
+  expect_true(any(grepl("numerical (newton): tka, tv", .r$fit$runInfo, fixed = TRUE)))
+  expect_equal(.r$grad, .r$fd, tolerance = 1e-4)
+})
+
+test_that("the newton score of a matExp() Michaelis-Menten model matches finite differences", {
+  skip_on_cran()
+  # an indLin() forcing term flattens to d/dt(), so its sensitivities are ODEs
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tvmax <- log(60); tkm <- log(40); tv <- 3.45
+      eta.v ~ 0.09
+      add.sd <- 0.7
+    })
+    model({
+      matExp()
+      k_depot_central <- exp(tka)
+      indLin(central) <- -exp(tvmax) * central / (exp(tkm) + central)
+      cp <- central / exp(tv + eta.v)
+      cp ~ add(add.sd)
+    })
+  }
+  .r <- .newtonScoreCheck(.mod, nlmixr2data::theo_sd)
+  expect_true(any(grepl("numerical (newton): tka, tvmax, tkm", .r$fit$runInfo, fixed = TRUE)))
+  expect_equal(.r$grad, .r$fd, tolerance = 1e-3)
+})
+
 test_that("nonMuThetaOpt='newton' is skipped when there is no non-mu theta to step", {
   skip_on_cran()
   .mod <- function() {
