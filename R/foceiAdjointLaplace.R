@@ -265,6 +265,50 @@ NULL
       .icL <- c(.icL, paste0(.sg(.x), "(0)=", .e))
     }
   }
+  .cens <- isTRUE(split$facts$cens)
+  if (.cens) {
+    .pf <- get0("rx_pred_f_", envir = .s, inherits = FALSE)
+    .rr <- get0("rx_r_", envir = .s, inherits = FALSE)
+    if (is.null(.pf) || is.null(.rr)) {
+      return(.foceiAnalyticNote("censored observations of this endpoint are not covered"))
+    }
+    .pf <- symengine::S(.pf)
+    .rr <- symengine::S(.rr)
+  }
+  # the companion as a list of first derivatives evaluated on jets; NULL (a construct the list does not cover):
+  # expanded and compiled
+  .jet <- function(base, params, dirs = NULL) {
+    .ini <- lapply(stats::setNames(.st, .st), function(.x) get0(paste0("rx_", .x, "_ini_0__"), .s))
+    .mod <- lapply(c(f = "f", lag = "lag", rate = "rate", dur = "dur"), function(.k) {
+      lapply(stats::setNames(.st, .st), function(.x) get0(paste0("rx_", .k, "_", .x, "_"), .s))
+    })
+    .o <- list(list(ex = .pred, v = 1L, d = 1L + seq_len(.q), l = .q + 2L))
+    if (.cens) {
+      .c <- .q + 4L
+      .o <- c(
+        .o,
+        list(list(ex = .pf, v = .c - 1L, d = .c + seq_len(.q), l = .c + 2L * .q + 1L)),
+        list(list(ex = .rr, v = .c, d = .c + .q + seq_len(.q), l = .c + 2L * .q + 2L))
+      )
+    }
+    .f <- lapply(stats::setNames(.st, .st), function(.x) get(paste0("rx__d_dt_", .x, "__"), .s))
+    .cs <- if (is.null(dirs)) c(split$adjTheta, .eta)
+    .r <- .foceiLapJetComp(.f, .ini, .mod, .o, base, .st, .eta, .cs, params, .wNames, dirs)
+    if (is.null(.r)) {
+      .foceiAnalyticNote(NULL)
+    }
+    .r
+  }
+  if (sweep && .foceiLapJetOn()) {
+    .ode <- lapply(stats::setNames(.st, .st), function(.x) symengine::S(get(paste0("rx__d_dt_", .x, "__"), .s)))
+    .eq <- c(paste0("d/dt(", .st, ")=", vapply(.ode, .toRx, "")), .dose, .s1, paste0("d/dt(", .sg(.st), ")=0"))
+    .ex <- c(list(.pred), if (.cens) list(.pf, .rr))
+    .r <- .foceiLapSweepModel(ui, .s, split, .key, .eq, .icL, .ex, .wNames, .ode, .icSe, jet = .jet)
+    if (!is.null(.r)) {
+      return(.r)
+    }
+    .foceiAnalyticNote(NULL)
+  }
   .sgSe <- lapply(stats::setNames(.st, .st), function(.x) {
     .f <- symengine::S(get(paste0("rx__d_dt_", .x, "__"), .s))
     .con(.f, function(.p, .r) .g2n(.f, .p, .r))
@@ -286,13 +330,6 @@ NULL
   if (isTRUE(split$facts$cens)) {
     # censored observations: the prediction, the variance, their eta derivatives and their W-contractions (the
     # censored density's arguments) are outputs too
-    .pf <- get0("rx_pred_f_", envir = .s, inherits = FALSE)
-    .rr <- get0("rx_r_", envir = .s, inherits = FALSE)
-    if (is.null(.pf) || is.null(.rr)) {
-      return(.foceiAnalyticNote("censored observations of this endpoint are not covered"))
-    }
-    .pf <- symengine::S(.pf)
-    .rr <- symengine::S(.rr)
     .cSe <- c(
       list(rx_cf_ = .pf, rx_cr_ = .rr),
       setNames(lapply(.eta, function(.p) .g1(.pf, .p)), paste0("rx_cf1_", .eta)),
@@ -303,30 +340,6 @@ NULL
       )
     )
     .outs <- c(.outs, vapply(.cSe, .toRx, ""))
-  }
-  # the companion as a list of first derivatives evaluated on jets; NULL (a construct the list does not cover):
-  # expanded and compiled
-  .jet <- function(base, params, dirs = NULL) {
-    .ini <- lapply(stats::setNames(.st, .st), function(.x) get0(paste0("rx_", .x, "_ini_0__"), .s))
-    .mod <- lapply(c(f = "f", lag = "lag", rate = "rate", dur = "dur"), function(.k) {
-      lapply(stats::setNames(.st, .st), function(.x) get0(paste0("rx_", .k, "_", .x, "_"), .s))
-    })
-    .o <- list(list(ex = .pred, v = 1L, d = 1L + seq_len(.q), l = .q + 2L))
-    if (!is.null(.cSe)) {
-      .c <- .q + 4L
-      .o <- c(
-        .o,
-        list(list(ex = .pf, v = .c - 1L, d = .c + seq_len(.q), l = .c + 2L * .q + 1L)),
-        list(list(ex = .rr, v = .c, d = .c + .q + seq_len(.q), l = .c + 2L * .q + 2L))
-      )
-    }
-    .f <- lapply(stats::setNames(.st, .st), function(.x) get(paste0("rx__d_dt_", .x, "__"), .s))
-    .cs <- if (is.null(dirs)) c(split$adjTheta, .eta)
-    .r <- .foceiLapJetComp(.f, .ini, .mod, .o, base, .st, .eta, .cs, params, .wNames, dirs)
-    if (is.null(.r)) {
-      .foceiAnalyticNote(NULL)
-    }
-    .r
   }
   if (sweep) {
     return(.foceiLapSweepModel(
@@ -340,8 +353,7 @@ NULL
       .wNames,
       .sgSe,
       .icSe,
-      .cSe,
-      if (.foceiLapJetOn()) .jet
+      .cSe
     ))
   }
   .adj <- .foceiAdjointBody(
@@ -419,6 +431,114 @@ NULL
   )
 }
 
+#' The equations of the sweep Hessian's tangent states as sums of products (the chain rule), for the model's text
+#'
+#' Only the derivatives F_v, F_vw, F_vwu of the model's own expressions (v a state or a direction) are differentiated
+#' and written; each, and each sum several equations read, is one intermediate line.  With V_vd = dv/dd:
+#'
+#'     D_d F  = sum_v F_v V_vd                      (d1)
+#'     D_kd F = sum_v (D_k F_v V_vd + F_v V_v,kd)   (d2)
+#'     L F    = sum_v F_v sigma_v + sum_vw F_vw M_vw,  M_vw = sum_kl W_kl V_vk V_wl          (con)
+#'     D_d LF = sum_v (L F_v V_vd + F_v D_d sigma_v + 2 sum_k D_k F_v sum_l W_kl V_v,ld)     (d3)
+#' @param st,eta,dirs,wNames as in `.foceiLapSweepModel()`
+#' @param state `function(x, d[, k])`: the name of the tangent of state x along d (and eta k), `"0"` when pruned
+#' @return the four functions, and `lines()`: the intermediate lines they need
+#' @noRd
+.foceiLapChain <- function(st, eta, dirs, wNames, state) {
+  .vars <- c(st, dirs)
+  .txt <- character(0)
+  .kids <- new.env(parent = emptyenv())
+  .let <- function(.t) {
+    if (grepl("^([A-Za-z_][A-Za-z0-9_.]*|[0-9.]+)$", .t)) {
+      return(.t)
+    }
+    if (!.t %in% .txt) {
+      .txt <<- c(.txt, .t)
+    }
+    sprintf("rx_tc_%d_", match(.t, .txt))
+  }
+  .sum <- function(.t) {
+    .t <- unlist(.t)
+    .t <- .t[.t != "0"]
+    if (length(.t)) paste(.t, collapse = "+") else "0"
+  }
+  .mul <- function(...) {
+    .a <- c(...)
+    if (any(.a == "0")) {
+      return("0")
+    }
+    .a <- .a[.a != "1"]
+    if (length(.a)) paste0("(", .a, ")", collapse = "*") else "1"
+  }
+  # the nonzero derivatives of an expression: list(v, ex, t)
+  .kid <- function(.ex, .v = .vars) {
+    .key <- paste(as.character(.ex), collapse = "")
+    .r <- .kids[[.key]]
+    if (is.null(.r)) {
+      .r <- list()
+      for (.u in .vars) {
+        .d <- symengine::D(.ex, symengine::S(.u)) # (rxFromSE() evaluates no call)
+        .t <- .foceiUnbracket(rxode2::rxFromSE(.d))
+        if (!.t %in% c("0", "0.0", "")) {
+          .r[[.u]] <- list(v = .u, ex = .d, t = .let(.t))
+        }
+      }
+      .kids[[.key]] <- .r
+    }
+    .r[names(.r) %in% .v]
+  }
+  .V <- function(.v, .d) if (.v %in% st) state(.v, .d) else if (.v == .d) "1" else "0"
+  .V2 <- function(.v, .k, .d) if (.v %in% st) state(.v, .d, .k) else "0"
+  .VL <- function(.v, ...) if (.v %in% st) paste0(if (...length()) "rx__sens_", "rx_sg_", .v, .by(...)) else "0"
+  .by <- function(...) if (...length()) paste0("_BY_", ..1, "__") else ""
+  .W <- function(.k, .l) {
+    .a <- max(.k, .l)
+    wNames[(.a * (.a - 1L)) %/% 2L + min(.k, .l)]
+  }
+  .q <- seq_along(eta)
+  .WV <- function(.k, .g) .let(.sum(lapply(.q, function(.l) .mul(.W(.k, .l), .g(eta[.l])))))
+  .M <- function(.v, .w) .let(.sum(lapply(.q, function(.k) .mul(.V(.v, eta[.k]), .WV(.k, function(.e) .V(.w, .e))))))
+  .d1 <- function(.ex, .d) .sum(lapply(.kid(.ex), function(.x) .mul(.x$t, .V(.x$v, .d))))
+  .con <- function(.ex) {
+    .sum(lapply(.kid(.ex), function(.x) {
+      .i <- match(.x$v, .vars)
+      c(
+        .mul(.x$t, .VL(.x$v)),
+        vapply(.kid(.x$ex, .vars[.i:length(.vars)]), function(.y) {
+          .mul(if (.y$v == .x$v) "1" else "2", .y$t, .M(.x$v, .y$v))
+        }, "")
+      )
+    }))
+  }
+  .d2 <- function(.ex, .k, .d) {
+    .sum(lapply(.kid(.ex), function(.x) {
+      .a <- .V(.x$v, .d)
+      c(if (.a != "0") .mul(.let(.d1(.x$ex, .k)), .a), .mul(.x$t, .V2(.x$v, .k, .d)))
+    }))
+  }
+  .d3 <- function(.ex, .d) {
+    .sum(lapply(.kid(.ex), function(.x) {
+      .a <- .V(.x$v, .d)
+      c(
+        if (.a != "0") .mul(.let(.con(.x$ex)), .a),
+        .mul(.x$t, .VL(.x$v, .d)),
+        if (.x$v %in% st) {
+          vapply(.q, function(.k) {
+            .mul("2", .let(.d1(.x$ex, eta[.k])), .WV(.k, function(.e) .V2(.x$v, .e, .d)))
+          }, "")
+        }
+      )
+    }))
+  }
+  list(
+    d1 = .d1,
+    d2 = .d2,
+    con = .con,
+    d3 = .d3,
+    lines = function() if (length(.txt)) sprintf("rx_tc_%d_~%s", seq_along(.txt), .txt) else character(0)
+  )
+}
+
 #' The sweep Hessian's model of an ll() / est = "laplace" fit (`options(nlmixr2est.outerHessianSweep = TRUE)`)
 #'
 #' The contracted model E = (x, S, sigma) of the Laplace adjoint gradient with, as further states of the same
@@ -436,7 +556,9 @@ NULL
 #' @param wNames the weight parameters
 #' @param sgSe,icSe sigma's equations and initial values by state (symengine)
 #' @param cSe the censored density's arguments (symengine), or `NULL`
-#' @param jet `function(base, params, dirs)` building the companion as a list evaluated on jets, or `NULL`
+#' @param jet `function(base, params, dirs)` building the companion as a list evaluated on jets, or `NULL`.  With it
+#'   `outs` is the list of the expressions (L and, censored, the prediction and the variance), `sgSe` the model's own
+#'   equations, and the text of the tangents and outputs is the chain rule's (`.foceiLapChain()`)
 #' @return the model list, or `NULL` with the reason in `.foceiAnalyticWhy$detail`
 #' @noRd
 .foceiLapSweepModel <- function(ui, s, split, key, eLines, icL, outs, wNames, sgSe, icSe, cSe = NULL, jet = NULL) {
@@ -470,42 +592,99 @@ NULL
     force(.l)
     rxode2::rxFromSE(.l)
   }
-  # the tangent of sigma along d: its equation differentiated along the tangents of (x, S, sigma) and d itself
-  .tan <- function(.ex, .d) {
-    .e <- .Dn(.ex, .d)
-    for (.j in .st) {
-      .e <- .e +
-        .Dn(.ex, .j) * .sym(.sens(.j, .d)) +
-        .Dn(.ex, paste0("rx_sg_", .j)) * symengine::Symbol(.sens(paste0("rx_sg_", .j), .d))
-      for (.k in .eta) {
-        if (!(.sens(.j, .k) %in% s$..sensZero)) {
-          .e <- .e + .Dn(.ex, .sens(.j, .k)) * .sym(c(.sens(.j, .d, .k), .sens(.j, .k, .d)))
+  .icT <- function(.d) {
+    .ic <- vapply(icSe, function(.x) .toRx(.Dn(.x, .d)), "")
+    sprintf("%s(0)=%s", .sens(paste0("rx_sg_", names(icSe)), .d), .ic)[.ic != "0"]
+  }
+  .ct <- character(0)
+  .tmp <- character(0)
+  if (is.null(jet)) {
+    # the tangent of sigma along d: its equation differentiated along the tangents of (x, S, sigma) and d itself
+    .tan <- function(.ex, .d) {
+      .e <- .Dn(.ex, .d)
+      for (.j in .st) {
+        .e <- .e +
+          .Dn(.ex, .j) * .sym(.sens(.j, .d)) +
+          .Dn(.ex, paste0("rx_sg_", .j)) * symengine::Symbol(.sens(paste0("rx_sg_", .j), .d))
+        for (.k in .eta) {
+          if (!(.sens(.j, .k) %in% s$..sensZero)) {
+            .e <- .e + .Dn(.ex, .sens(.j, .k)) * .sym(c(.sens(.j, .d, .k), .sens(.j, .k, .d)))
+          }
+        }
+      }
+      .toRx(.e)
+    }
+    .t3 <- unlist(lapply(.dirs, function(.d) {
+      c(
+        sprintf("d/dt(%s)=%s", .sens(.sg, .d), vapply(sgSe, .tan, "", .d)),
+        .icT(.d)
+      )
+    }))
+    .ct <- unlist(lapply(cSe, function(.g) vapply(.dirs, function(.d) .tan(.g, .d), "")))
+  } else {
+    .w <- .foceiLapChain(.st, .eta, .dirs, wNames, function(.x, .d, .k = NULL) {
+      .toRx(.sym(c(.sens(.x, .d, .k), .sens(.x, .k, .d))))
+    })
+    .all <- unlist(strsplit(c(eLines, .t1, .t2), "\n"))
+    .set <- function(.n, .rhs) {
+      .i <- which(startsWith(gsub(" ", "", .all, fixed = TRUE), paste0("d/dt(", .n, ")=")))
+      if (length(.i) == 1L) .all[.i] <<- paste0("d/dt(", .n, ")=", .rhs())
+    }
+    .t3 <- character(0)
+    for (.x in .st) {
+      .f <- sgSe[[.x]]
+      .set(paste0("rx_sg_", .x), function() .w$con(.f))
+      for (.d in .dirs) {
+        .set(.sens(.x, .d), function() .w$d1(.f, .d))
+        for (.k in .eta) {
+          .set(.sens(.x, .d, .k), function() .w$d2(.f, .k, .d))
         }
       }
     }
-    .toRx(.e)
+    for (.d in .dirs) {
+      .t3 <- c(.t3, sprintf("d/dt(%s)=%s", .sens(.sg, .d), vapply(sgSe, .w$d3, "", .d)), .icT(.d))
+    }
+    # outputs: per expression its value, eta derivatives and W-contraction (the censored density's two arguments
+    # side by side)
+    .of <- function(.ex, .nm) {
+      .o <- c(
+        lapply(.ex, .toRx),
+        lapply(.ex, function(.e) vapply(.eta, function(.k) .w$d1(.e, .k), "")),
+        lapply(.ex, .w$con)
+      )
+      stats::setNames(unlist(.o), .nm)
+    }
+    .ex <- outs
+    outs <- .of(.ex[1L], c("rx_predf_", paste0("rx_f1_", .eta), "rx_lkap_"))
+    if (length(.ex) > 1L) {
+      .cx <- .ex[-1L]
+      cSe <- .of(.cx, c("rx_cf_", "rx_cr_", paste0("rx_cf1_", .eta), paste0("rx_cr1_", .eta), "rx_ckf_", "rx_ckr_"))
+      outs <- c(outs, cSe)
+      .ct <- c(
+        unlist(lapply(.cx, function(.e) vapply(.dirs, function(.d) .w$d1(.e, .d), ""))),
+        unlist(lapply(.cx, function(.e) {
+          lapply(.eta, function(.k) vapply(.dirs, function(.d) .w$d2(.e, .k, .d), ""))
+        })),
+        unlist(lapply(.cx, function(.e) vapply(.dirs, function(.d) .w$d3(.e, .d), "")))
+      )
+    }
+    eLines <- .all
+    .t1 <- .t2 <- character(0)
+    .tmp <- .w$lines()
   }
-  .t3 <- unlist(lapply(.dirs, function(.d) {
-    .ic <- vapply(icSe, function(.x) .toRx(.Dn(.x, .d)), "")
-    c(
-      sprintf("d/dt(%s)=%s", .sens(.sg, .d), vapply(sgSe, .tan, "", .d)),
-      sprintf("%s(0)=%s", .sens(paste0("rx_sg_", names(icSe)), .d), .ic)[.ic != "0"]
-    )
-  }))
   .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
   # a censored fit: the tangents of the censored density's arguments (their second derivatives in those arguments
   # are numbers of the observation, not of the model)
   .ctN <- as.vector(t(outer(seq_along(cSe), seq_along(.dirs), function(.j, .d) sprintf("rx_ct_%d_%d_", .j, .d))))
   .csL <- c(
     .csL,
-    sprintf("%s=%s", .ctN, unlist(lapply(cSe, function(.g) vapply(.dirs, function(.d) .tan(.g, .d), ""))))[
-      seq_along(.ctN)
-    ]
+    sprintf("%s=%s", .ctN, .ct)
   )
   # this model sizes the solve pool when it has the most states: the pool's output row must hold the widest model's
   .pad <- max(0L, nlmixr2global$foceiPoolNlhs - length(outs) - length(.csL))
   .csL <- c(.csL, sprintf("rx_pad_%d_=0", seq_len(.pad)))
-  .body <- .foceiUnbracket(paste(c(eLines, .t1, .t2, .t3, icL, paste0(names(outs), "=", outs), .csL), collapse = "\n"))
+  .body <- c(.tmp, eLines, .t1, .t2, .t3, icL, paste0(names(outs), "=", outs), .csL)
+  .body <- .foceiUnbracket(paste(.body, collapse = "\n"))
   .hs <- tryCatch(
     .foceiHessianSweepBody(
       .body,

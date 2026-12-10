@@ -139,7 +139,7 @@
 #' @param extra further base states after z (the Laplace sweep's contracted states sigma)
 #' @param outs the seeded outputs (`NULL`: f, R and their eta derivatives)
 #' @param jet `function(base)` giving the companion as a list evaluated on jets (`.foceiLapJetComp()`, `dirs`), or
-#'   `NULL`; when it returns `NULL` the model is expanded and the companion compiled
+#'   `NULL`: the model is expanded and the companion compiled
 #' @return list, or NULL when the sweep does not apply
 #' @noRd
 .foceiHessianSweepBody <- function(
@@ -167,8 +167,11 @@
   .zx <- c(rep(st, 1L + length(.eta)), extra)[.zn %in% .ode]
   .ze <- c(rep("", length(st)), rep(.eta, each = length(st)), rep("", length(extra)))[.zn %in% .ode]
   .zn <- .zn[.zn %in% .ode]
-  .jc <- if (!is.null(jet)) jet(unname(.ren[.zn]))
-  if (!is.null(.jc)) {
+  if (!is.null(jet)) {
+    .jc <- jet(unname(.ren[.zn]))
+    if (is.null(.jc)) {
+      return(NULL)
+    }
     return(list(
       jet = .jc$jet,
       row = .jc$row,
