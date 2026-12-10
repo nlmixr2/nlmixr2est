@@ -17181,6 +17181,15 @@ static void foceiFitSetupScale(const CharacterVector &thetaNames,
   op_focei.scale.showOfv       = 1;
 }
 
+// impOuter() runs the covMethod="imp" covariance; book it as covariance, not
+// optimize (#1697).  Returns the seconds moved.
+static double foceiTakeImpCovTime(Environment e, bool doPredOnly) {
+  if (doPredOnly || !op_focei.isImpmap || !e.exists("impCovTime")) return 0.0;
+  double impCovTime = as<double>(e["impCovTime"]);
+  e["optimTime"] = std::max(0.0, as<double>(e["optimTime"]) - impCovTime);
+  return impCovTime;
+}
+
 //' Fit/Evaluate FOCEi
 //'
 //' This shouldn't be called directly.
@@ -17736,6 +17745,7 @@ Environment foceiFitCpp_(Environment e){
     }
   }
   e["optimTime"] = foceiElapsedSeconds(wallT0);
+  const double impCovTime = foceiTakeImpCovTime(e, doPredOnly);
   // by parameter again; a parameter the optimizer does not move has none
   NumericVector scaleSave(op_focei.ntheta+op_focei.omegan, NA_REAL);
   for (unsigned int k = op_focei.npars; k--;){
@@ -17860,7 +17870,7 @@ Environment foceiFitCpp_(Environment e){
   gillRetC.attr("levels") = gillLvl;
   gillRetC.attr("class") = "factor";
   e["gillRetC"] = gillRetC;
-  e["covTime"] = foceiElapsedSeconds(wallT0);
+  e["covTime"] = foceiElapsedSeconds(wallT0) + impCovTime;
   List timeDf = List::create(_["setup"]=as<double>(e["setupTime"]),
                              _["optimize"]=as<double>(e["optimTime"]),
                              _["covariance"]=as<double>(e["covTime"]));

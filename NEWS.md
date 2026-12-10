@@ -759,6 +759,10 @@
 
 ### Covariance
 
+- `est = "imp"`, `"impmap"` and `"qrpem"` with `covMethod = "imp"` now report the
+  covariance's time under `fit$time$covariance`; it was counted as `optimize`
+  time, leaving `covariance` at 0 s (#1697).
+
 - `est = "saem"` with `covMethod = "sa"` now reports its covariance phase under
   `fit$time$covariance`; it was counted as `saem` time, leaving `covariance`
   near 0 s (#1606).
