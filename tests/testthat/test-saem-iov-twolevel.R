@@ -379,6 +379,43 @@ test_that("the collapsed expansion writes phi_ik = mu + b_i + c_ik", {
   expect_equal(rxUiGet.saemOmegaPool(list(.exp)), c(0L, 0L, 1L, 1L))
 })
 
+test_that("collapsed IOV declines one occasion and an occasion eta read twice (#1818)", {
+  .ctl <- saemControl(iovMethod = "collapsed")
+  .ui <- rxode2::rxUiDecompress(.twoLevelModel())
+  .d <- .twoLevelData()
+  expect_null(.iovNativeDecline(.ui, "saem", .d, .ctl))
+  # the block's off-diagonal (the IIV) needs a second occasion
+  .d1 <- .d
+  .d1$occ <- 1
+  .why <- .iovNativeDecline(.ui, "saem", .d1, .ctl)
+  expect_equal(.why, "collapsed IOV needs two or more occasions")
+  # nolint start: object_usage_linter. rxode2 ini()/model() are NSE blocks.
+  .twice <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      add.sd <- 0.7
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      iov.cl ~ 0.1 | occ
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl + iov.cl)
+      v <- exp(tv + eta.v)
+      sc <- exp(iov.cl)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  # nolint end
+  # only the eta's own line is rebuilt per occasion
+  .why <- .iovNativeDecline(rxode2::rxUiDecompress(.twice()), "saem", .d, .ctl)
+  expect_equal(.why, "collapsed IOV needs the occasion eta on one line")
+  expect_lt(nchar(paste0(.why, "; used iovMethod='theta'")), 75L)
+})
+
 test_that(".saemIovCollapsedParts splits the CS block into Omega and Psi", {
   .nm <- c("rx.eta.cl.1", "rx.eta.cl.2")
   .om <- matrix(c(0.4, 0.3, 0.3, 0.4), 2, dimnames = list(.nm, .nm))
