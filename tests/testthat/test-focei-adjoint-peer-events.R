@@ -54,7 +54,7 @@ nmTest({
     )
     .d[order(.d$ID, .d$TIME, -.d$EVID), ]
   }
-  .ctl <- function(adj, hess) {
+  .ctl <- function(adj, hess, tol = 1e-12, cores = 1L, sigdig = 8) {
     foceiControl(
       print = 0L,
       covMethod = "",
@@ -63,17 +63,19 @@ nmTest({
       adjointGrad = adj,
       innerHessian = hess,
       outerOpt = "nlminb",
-      sigdig = 8,
+      sigdig = sigdig,
       maxOuterIterations = 0L,
       maxInnerIterations = 300L,
-      rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12)
+      rxControl = rxode2::rxControl(atol = tol, rtol = tol, cores = cores)
     )
   }
-  .fit <- function(mod, dat, adj, hess) suppressMessages(suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(adj, hess))))
+  .fit <- function(mod, dat, adj, hess, tol = 1e-12, cores = 1L, sigdig = 8) {
+    suppressMessages(suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(adj, hess, tol, cores, sigdig))))
+  }
   # the adjoint gradient of the fit whose pool is sized by the exact-Hessian model equals the forward one
-  .check <- function(mod, dat, hess = "conditional") {
-    .f0 <- .fit(mod, dat, FALSE, hess)
-    .f1 <- .fit(mod, dat, TRUE, hess)
+  .check <- function(mod, dat, hess = "conditional", tol = 1e-12, sigdig = 8) {
+    .f0 <- .fit(mod, dat, FALSE, hess, tol, 1L, sigdig)
+    .f1 <- .fit(mod, dat, TRUE, hess, tol, 1L, sigdig)
     .g0 <- .foceiGradDirect(.f0)
     .g1 <- .foceiGradDirect(.f1)
     expect_false(is.null(.g1))
@@ -108,24 +110,73 @@ nmTest({
     expect_false(.i$poolSlot == 4L)
   })
 
-  test_that("an eta in a modeled duration with the exact-Hessian model sizing the pool is declined and named", {
+  test_that("an eta in a modeled rate() or dur() of an infusion, the adjoint model the pool and a peer, 1 and 4 threads", {
     .skipDisc()
+    .mR <- .pk("rate(depot) <- exp(trate + eta.r)", "trate <- log(80)", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.r ~ 0.05")
     .mD <- .pk("dur(depot) <- exp(tdur + eta.d)", "tdur <- log(1.3)", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.d ~ 0.05")
-    .d <- .sim(.mD)
-    .d$RATE <- ifelse(.d$EVID == 1L, -2, 0)
+    .dR <- .sim(.mR)
+    .dR$RATE <- ifelse(.dR$EVID == 1L, -1, 0)
+    .dD <- .sim(.mD)
+    .dD$RATE <- ifelse(.dD$EVID == 1L, -2, 0)
+    for (.c in list(list(.mR, .dR), list(.mD, .dD))) {
+      for (.h in c("focei", "conditional")) {
+        # (the inner optimum to 12 digits: at 8 the two fits' etas differ by 1e-6 and the gradient with them)
+        .i <- .check(.c[[1]], .c[[2]], .h, 1e-10, 12)
+        # "focei": the adjoint model sizes the pool and the forward models are its peers; "conditional": the exact-Hessian model does
+        expect_equal(.i$poolSlot == 4L, identical(.h, "focei"))
+        .g1 <- .foceiGradDirect(.fit(.c[[1]], .c[[2]], TRUE, .h, 1e-10, 1L, 12))
+        .g4 <- .foceiGradDirect(.fit(.c[[1]], .c[[2]], TRUE, .h, 1e-10, 4L, 12))
+        expect_identical(.g1, .g4)
+      }
+    }
+  })
+
+  # an eta in a modeled duration with a repeated (ADDL) or a steady-state (SS) dose, the adjoint model a peer of the exact-Hessian pool:
+  # the adjoint fit either gives the forward gradient or declines with its message; never a wrong gradient
+  .checkOrDecline <- function(mod, dat, hess = "conditional") {
+    .f0 <- .fit(mod, dat, FALSE, hess, 1e-10, 1L, 12)
     .msg <- character(0)
-    .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(.mD, .d, "focei", .ctl(TRUE, "conditional"))),
+    .f1 <- withCallingHandlers(
+      suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(TRUE, hess, 1e-10, 1L, 12))),
       message = function(m) {
         .msg <<- c(.msg, conditionMessage(m))
         invokeRestart("muffleMessage")
       }
     )
-    expect_equal(
-      sum(grepl("with innerHessian = \"conditional\" \\(another model sizes the solve pool\\) is not covered", .msg)),
-      1L
-    )
-    expect_equal(.f$env$nAdjSeeded, 0L)
+    .g0 <- .foceiGradDirect(.f0)
+    .g1 <- .foceiGradDirect(.f1)
+    expect_false(is.null(.g1))
+    .declined <- any(grepl("with steady-state doses is not covered", .msg))
+    if (.declined) {
+      expect_equal(.f1$env$nAdjSeeded, 0L)
+    } else {
+      expect_gt(.f1$env$nAdjSeeded, 0L)
+    }
+    # declined: the forward gradient is used; not declined: the adjoint one is the forward one
+    expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-7)
+    invisible(.declined)
+  }
+
+  test_that("an eta in a modeled duration with ADDL doses, the adjoint model a peer", {
+    .skipDisc()
+    .mD <- .pk("dur(depot) <- exp(tdur + eta.d)", "tdur <- log(1.3)", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.d ~ 0.05")
+    .d <- .sim(.mD)
+    .d$RATE <- ifelse(.d$EVID == 1L, -2, 0)
+    .d$II <- ifelse(.d$EVID == 1L, 6, 0)
+    .d$ADDL <- ifelse(.d$EVID == 1L, 2L, 0L)
+    # covered: the adjoint gradient is the forward one (about 1e-10 here)
+    expect_false(.checkOrDecline(.mD, .d))
+  })
+
+  test_that("an eta in a modeled duration with steady-state doses, the adjoint model a peer", {
+    .skipDisc()
+    .mD <- .pk("dur(depot) <- exp(tdur + eta.d)", "tdur <- log(1.3)", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.d ~ 0.05")
+    .d <- .sim(.mD)
+    .d$RATE <- ifelse(.d$EVID == 1L, -2, 0)
+    .d$II <- ifelse(.d$EVID == 1L, 12, 0)
+    .d$SS <- ifelse(.d$EVID == 1L, 1L, 0L)
+    # declined with its message: the fit then uses the forward gradient
+    expect_true(.checkOrDecline(.mD, .d))
   })
 
   test_that("an eta in an initial condition, two endpoints and a record covariate, adjoint model a peer", {
