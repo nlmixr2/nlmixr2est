@@ -30,8 +30,11 @@ nmTest({
     )
     eval(parse(text = paste0("function() {\n", paste(.src, collapse = "\n"), "\n}")))
   }
-  .sim <- function(mod, ev, n = 8L, tobs = c(0.25, 0.5, 1, 2, 4, 8, 11, 13, 20, 26, 30)) {
-    set.seed(5)
+  # (seed 5 puts the converged stop of one subject's modeled-rate infusion exactly at the observation time 2: the objective has a
+  # kink there, the adjoint and forward gradients take one side of it and Richardson differences straddle it, 1.4 % .. 9 % off; the
+  # modeled rate or duration cases of a steady-state infusion use seed 1)
+  .sim <- function(mod, ev, n = 8L, tobs = c(0.25, 0.5, 1, 2, 4, 8, 11, 13, 20, 26, 30), seed = 5L) {
+    set.seed(seed)
     .ev2 <- rxode2::et(ev, tobs, cmt = "center")
     .s <- as.data.frame(suppressWarnings(suppressMessages(rxode2::rxSolve(
       mod,
@@ -193,7 +196,7 @@ nmTest({
     }
   })
 
-  test_that("a lag with an eta and a modeled rate, and a steady-state infusion with an eta in f() or the rate, stay declined and named", {
+  test_that("a lag with an eta and a modeled rate, and a steady-state infusion with an eta in f(), stay declined and named", {
     .skipDisc()
     .mL <- .mod(
       "alag(center) <- exp(tlag + eta.lag); rate(center) <- exp(trate)",
@@ -207,11 +210,24 @@ nmTest({
       .sim(.mF, .ev(rate = 40, ii = 12, ss = 1)),
       "a steady-state dose with an eta in a bioavailability or lag is not covered"
     )
+  })
+
+  test_that("an eta in a modeled rate() or dur() of a steady-state infusion: served, 1 and 4 threads identical", {
+    .skipDisc()
+    skip_if_not(.foceiAdjointDoseCaps()[["etaRateDurSs"]], "this rxode2 does not report the capability")
     .mR <- .mod("rate(center) <- exp(trate + eta.r)", c(trate = log(40)), paste0(.e0, "; eta.r ~ 0.1"))
-    .declined(
-      .mR,
-      .sim(.mR, .ev(rate = -1, ii = 12, ss = 1)),
-      "an eta in a modeled rate or duration with steady-state doses is not covered"
+    .mD <- .mod("dur(center) <- exp(tdur + eta.d)", c(tdur = -2), paste0(.e0, "; eta.d ~ 0.1"))
+    # (Richardson differences in tcl for the duration: its own gradient, 1e-2, is below their noise)
+    for (.h in c("focei", "conditional")) {
+      .served(.mR, .sim(.mR, .ev(rate = -1, ii = 12, ss = 1), seed = 1L), .h, "trate")
+      .served(.mD, .sim(.mD, .ev(rate = -2, ii = 12, ss = 1), seed = 1L), .h, "tcl")
+    }
+    .served(.mR, .sim(.mR, .ev(rate = -1, ii = 12, ss = 1, addl = 2), seed = 1L), "focei", "trate")
+    # the forward gradient alone is the same on 1 and 4 threads
+    .d <- .sim(.mR, .ev(rate = -1, ii = 12, ss = 1), seed = 1L)
+    expect_identical(
+      .foceiGradDirect(.fit(.mR, .d, FALSE, "focei", 4L)$f),
+      .foceiGradDirect(.fit(.mR, .d, FALSE, "focei", 1L)$f)
     )
   })
 
@@ -268,6 +284,20 @@ nmTest({
     expect_match(.k(c(.fF, "rate(center) <- exp(a + ETA[4])"), .mod1), "bioavailability and another")
     testthat::local_mocked_bindings(.foceiAdjointDoseCaps = .all)
     expect_match(.k(.fF, .fix, ss = TRUE), "steady-state dose with an eta")
+    expect_identical(.k("rate(center) <- exp(a + ETA[3])", .mod1, ss = TRUE), "infusion")
+    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = .none)
+    expect_match(
+      .k("rate(center) <- exp(a + ETA[3])", .mod1, ss = TRUE),
+      "modeled rate or duration with steady-state doses is not covered"
+    )
+    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = .all)
+    expect_match(
+      .foceiAdjointDoseKind(
+        list(dose = .mod1, ss = TRUE, anySs = TRUE, anySs2 = TRUE, hess = "focei"),
+        "rate(center) <- exp(a + ETA[3])"
+      ),
+      "modeled rate or duration with steady-state doses is not covered"
+    )
     expect_match(.k(.fF, modifyList(.fix, list(bolus = TRUE))), "both bolus and infusion")
   })
 })

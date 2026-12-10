@@ -176,8 +176,8 @@ nmTest({
     .d$RATE <- ifelse(.d$EVID == 1L, -2, 0)
     .d$II <- ifelse(.d$EVID == 1L, 12, 0)
     .d$SS <- ifelse(.d$EVID == 1L, 1L, 0L)
-    # declined with its message: the fit then uses the forward gradient
-    expect_true(.checkOrDecline(.mD, .d))
+    # covered when rxode2 reports etaRateDurSs (the adjoint gradient is the forward one), else declined with its message
+    expect_identical(.checkOrDecline(.mD, .d), !.foceiAdjointDoseCaps()[["etaRateDurSs"]])
   })
 
   test_that("an eta in an initial condition, two endpoints and a record covariate, adjoint model a peer", {

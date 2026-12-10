@@ -209,10 +209,16 @@ nmTest({
       "an eta in a modeled rate or duration of an infusion is not covered",
       "etaRateDur"
     )
-    # with steady-state doses an eta in a rate or duration stays declined (the engine stops there)
+    # with steady-state doses an eta in a rate or duration is served with the capability, with SS = 2 it stays declined
     .declined(
       .mRe,
       .doseCols(.sim(.mRe), RATE = -1, SS = 1L, II = 24),
+      "an eta in a modeled rate or duration with steady-state doses is not covered",
+      "etaRateDurSs"
+    )
+    .declined(
+      .mRe,
+      .doseCols(.sim(.mRe), RATE = -1, SS = 2L, II = 24),
       "an eta in a modeled rate or duration with steady-state doses is not covered",
       "none"
     )
