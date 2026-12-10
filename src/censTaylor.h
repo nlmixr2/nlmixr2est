@@ -191,6 +191,8 @@ static inline CensTay censTayLogCdf(const CensKern &K, const CensTay &z) {
 static inline CensTay censTayLogCdfDiff(const CensKern &K, const CensTay &z1, const CensTay &z2) {
   const double l1 = K.lcdf(z1.c[0][0]), l2 = K.lcdf(z2.c[0][0]);
   const double ld = logspace_sub(l1, l2);
+  // indistinguishable cdfs: finite_log_prob clamps the term to a constant in likInner0
+  if (!R_FINITE(ld)) return CensTay(log(DBL_MIN));
   double g1[4], g2[4];
   K.pdfScaled(z1.c[0][0], ld, g1);
   K.pdfScaled(z2.c[0][0], ld, g2);
