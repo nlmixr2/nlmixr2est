@@ -8815,7 +8815,17 @@ void impSetInnerNeqOverride();     // defined below; re-pins the inner neqOverri
 // The map also says what the model HAS: an order-1 model has no f2/rvar2/rsig2 columns,
 // so the 2nd-order reads and allocations fall out of the empty vectors on their own and
 // need no separate "what to read" flag.
+// The chain-rule tables of an ll() outer model (R/foceiLapChain.R): lhs positions of the partials of the
+// log-density G in its nA arguments u (L1, L2, L3, symmetric) and of the derivatives of u along the nd
+// directions (U1[i,d], U2[i,a,b], U3[i,a,b,c] with a, b among the neta etas); -1 is a zero.
+struct LapMap {
+  int nA = 0, neta = 0;
+  std::vector<int> L1, L2, L3, U1, U2, U3;
+};
 struct OuterCols {
+  LapMap lap;
+  bool hasF2() const { return !f2.empty() || lap.nA > 0; }
+  bool hasA3() const { return !f3.empty() || !lap.U3.empty(); }
   int nd = 0;
   bool hasR = false, hasT = false;
   int predf = -1, rvarf = -1, nsig = 0;
@@ -8918,6 +8928,11 @@ static bool outerColsWithin(const OuterCols &C, int nlhs) {
   for (size_t s = 0; s < C.rsig1.size(); ++s) {
     if (!outerColsScan(C.rsig1[s], mx)) return false;
   }
+  // the chain-rule tables: -1 is a zero, any other entry must be a column
+  const std::vector<int> *lt[] = {&C.lap.L1, &C.lap.L2, &C.lap.L3, &C.lap.U1, &C.lap.U2, &C.lap.U3};
+  for (size_t v = 0; v < sizeof(lt) / sizeof(lt[0]); ++v)
+    for (size_t k = 0; k < lt[v]->size(); ++k)
+      if ((*lt[v])[k] >= nlhs) return false;
   return mx >= 0 && mx < nlhs;
 }
 
@@ -8934,6 +8949,15 @@ static void colsFromList(List cols, OuterCols &C) {
     C.f3 = _ivFrom(cols["f3"]);
     C.i3 = _ivFrom(cols["i3"]); C.j3 = _ivFrom(cols["j3"]); C.k3 = _ivFrom(cols["k3"]);
   }
+  if (cols.containsElementNamed("lap")) {
+    List l = as<List>(cols["lap"]);
+    C.lap.nA = as<int>(l["nA"]); C.lap.neta = as<int>(l["neta"]);
+    C.lap.L1 = _ivFrom(l["L1"]); C.lap.L2 = _ivFrom(l["L2"]); C.lap.L3 = _ivFrom(l["L3"]);
+    C.lap.U1 = _ivFrom(l["U1"]); C.lap.U2 = _ivFrom(l["U2"]); C.lap.U3 = _ivFrom(l["U3"]);
+    if (!C.lap.U3.empty() && cols.containsElementNamed("i3")) {
+      C.i3 = _ivFrom(cols["i3"]); C.j3 = _ivFrom(cols["j3"]); C.k3 = _ivFrom(cols["k3"]);
+    }
+  }
   if (C.hasR) {
     C.rvarf = as<int>(cols["rvarf"]);
     C.rvar1 = _ivFrom(cols["rvar1"]); C.rvar2 = _ivFrom(cols["rvar2"]);
@@ -8949,6 +8973,70 @@ static void colsFromList(List cols, OuterCols &C) {
   }
   if (C.hasT) C.tr = _ivFrom(cols["trans"]);
   if (cols.containsElementNamed("cs")) C.cs = _ivFrom(cols["cs"]);
+}
+
+// The chain rule of an ll() outer model for ONE observation (`lhs` = its output row): with L = G(u),
+//   A_ab   = G_i u_i,ab + G_ij u_i,a u_j,b
+//   A3_abc = G_i u_i,abc + G_ij (u_i,ab u_j,c + u_i,ac u_j,b + u_i,bc u_j,a) + G_ijk u_i,a u_j,b u_k,c
+// (sums over the arguments) fills the d2 L/(ddir ddir) block of E.A for the pairs (iiF, jjF) and, when
+// the model has it, the d3 L/(deta deta ddir) block E.A3 over the rows (i3, j3, k3).
+static void lapChainRow(const double *lhs, const OuterCols &C, int ko, arma::cube &A, arma::mat *A3) {
+  const LapMap &m = C.lap;
+  const int nA = m.nA, nd = C.nd, ne = m.neta;
+  auto at = [&](int c) { return c < 0 ? 0.0 : lhs[c]; };
+  auto u1 = [&](int i, int a) { return at(m.U1[(size_t)i * nd + a]); };
+  auto u2 = [&](int i, int a, int b) { return at(m.U2[((size_t)i * nd + a) * nd + b]); };
+  auto l2 = [&](int i, int j) { return at(m.L2[(size_t)i * nA + j]); };
+  for (size_t r = 0; r < C.iiF.size(); ++r) {
+    const int a = C.iiF[r], b = C.jjF[r];
+    double v = 0.0;
+    for (int i = 0; i < nA; ++i) {
+      v += at(m.L1[(size_t)i]) * u2(i, a, b);
+      const double ua = u1(i, a);
+      if (ua != 0.0) for (int j = 0; j < nA; ++j) v += l2(i, j) * ua * u1(j, b);
+    }
+    A(ko, a, b) = v; A(ko, b, a) = v;
+  }
+  if (!A3 || m.U3.empty()) return;
+  static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
+  for (size_t r = 0; r < C.i3.size(); ++r) {
+    const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
+    const int a = t[0], b = t[1], c = t[2];
+    double v = 0.0;
+    for (int i = 0; i < nA; ++i) {
+      v += at(m.L1[(size_t)i]) * at(m.U3[(((size_t)i * ne + a) * ne + b) * nd + c]);
+      for (int j = 0; j < nA; ++j) {
+        v += l2(i, j) * (u2(i, a, b) * u1(j, c) + u2(i, a, c) * u1(j, b) + u2(i, b, c) * u1(j, a));
+        for (int k = 0; k < nA; ++k)
+          v += at(m.L3[((size_t)i * nA + j) * nA + k]) * u1(i, a) * u1(j, b) * u1(k, c);
+      }
+    }
+    for (int q = 0; q < 6; ++q) {
+      const int x = t[pm[q][0]], y = t[pm[q][1]], z = t[pm[q][2]];
+      if (x < ne && y < ne && z < nd) (*A3)(ko, x + ne * (y + ne * z)) = v;
+    }
+  }
+}
+
+// [[Rcpp::export]]
+List foceiLapChain(const arma::mat &M, List lap, IntegerVector iiF, IntegerVector jjF, int nd,
+                   IntegerVector i3, IntegerVector j3, IntegerVector k3) {
+  OuterCols C;
+  C.nd = nd;
+  C.lap.nA = as<int>(lap["nA"]); C.lap.neta = as<int>(lap["neta"]);
+  C.lap.L1 = _ivFrom(lap["L1"]); C.lap.L2 = _ivFrom(lap["L2"]); C.lap.L3 = _ivFrom(lap["L3"]);
+  C.lap.U1 = _ivFrom(lap["U1"]); C.lap.U2 = _ivFrom(lap["U2"]); C.lap.U3 = _ivFrom(lap["U3"]);
+  C.iiF = _ivFrom(iiF); C.jjF = _ivFrom(jjF);
+  C.i3 = _ivFrom(i3); C.j3 = _ivFrom(j3); C.k3 = _ivFrom(k3);
+  const arma::uword n = M.n_rows, ne = (arma::uword)C.lap.neta;
+  arma::cube A(n, (arma::uword)nd, (arma::uword)nd, arma::fill::zeros);
+  arma::mat A3(n, ne * ne * (arma::uword)nd, arma::fill::zeros);
+  std::vector<double> row((size_t)M.n_cols);
+  for (arma::uword k = 0; k < n; ++k) {
+    for (arma::uword c = 0; c < M.n_cols; ++c) row[(size_t)c] = M(k, c);
+    lapChainRow(row.data(), C, (int)k, A, &A3);
+  }
+  return List::create(_["A"] = A, _["A3"] = A3);
 }
 
 // Read the per-fit setup from the list .foceiGradPooledSetup() builds.  Split out of the
@@ -20320,7 +20408,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // (nobs, nd, nd) of zeros.  Skipping the allocation only becomes safe once no R
     // caller reads these (8F.6); the AGQ node solve is the one that would benefit.
     E.f.set_size(nobs); E.a.zeros(nobs, nd); E.A.zeros(nobs, nd, nd);
-    if (!C.f3.empty()) E.A3.zeros(nobs, (arma::uword)neta * neta * nd);
+    if (C.hasA3()) E.A3.zeros(nobs, (arma::uword)neta * neta * nd);
     if (hasR) {
       E.R.set_size(nobs); E.aR.zeros(nobs, nd); E.AR.zeros(nobs, nd, nd);
       if (nsig > 0) {
@@ -20369,6 +20457,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
             E.A3(ko, a + neta * (b + neta * c)) = v;
         }
       }
+      if (C.lap.nA > 0) lapChainRow(lhs, C, ko, E.A, C.hasA3() ? &E.A3 : nullptr);
       if (hasR) {
         E.R[ko] = lhs[rvarf];
         for (int d = 0; d < C.rvar1.size(); ++d) E.aR(ko, d) = lhs[C.rvar1[d]];
@@ -21156,7 +21245,7 @@ static void etaModePolish(const FoceiGradPooledSetup &G, const std::vector<doubl
   const double convTol = G.ebeTol;
   // exact H only: the model must carry the eta x eta second-order block (f2, and rvar2 when
   // R has eta derivatives)
-  if (G.f2.empty() || (!G.rvar1.empty() && G.rvar2.empty())) return;
+  if (!G.hasF2() || (!G.rvar1.empty() && G.rvar2.empty())) return;
   const bool hasCens = hasRxCens(rx), hasLimit = hasRxLimit(rx);
   std::vector<char> active((size_t)nsub, 1);
   std::vector<double> bestS((size_t)nsub, R_PosInf);
@@ -21586,7 +21675,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   // (omega and mu-theta rows move only the eta); a non-mu theta needs its own direction.
   // A parameter it does not cover keeps the central difference below.
   std::vector<char> dir3((size_t)G.nd, 0), exactP((size_t)(nth + nom), 0);
-  bool eta3 = !G.f3.empty();
+  bool eta3 = G.hasA3();
   if (eta3) {
     for (size_t r = 0; r < G.k3.size(); ++r) {
       const int t[3] = {G.i3[r], G.j3[r], G.k3[r]};

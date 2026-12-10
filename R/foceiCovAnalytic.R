@@ -2521,6 +2521,34 @@
         .P2 <- .P2[0L, , drop = FALSE]
         .P2r <- .P2r[0L, , drop = FALSE]
       }
+      # ll() endpoint (third): the log-density L = G(u) is carried as its few arguments u with their
+      # derivatives to order 3 and the partials of G; C++ (`foceiLapChain`) forms the order-2 and
+      # order-3 derivatives of L by the chain rule.  Declined (old expanded rx_f2_/rx_f3_ lines) for a
+      # linCmt() carry, a log-density that does not split, or a covariate-reuse direction on which a
+      # u does not follow its eta's column.
+      .lapU <- NULL
+      .ne <- sum(startsWith(dirs, "ETA_"))
+      if (isTRUE(third) && order >= 2L && is.null(.lcc) && .ne > 0L && all(startsWith(dirs[seq_len(.ne)], "ETA_"))) {
+        .lapU <- tryCatch(
+          {
+            .sp <- .foceiLapSplit(.pred, c(.st, dirs))
+            for (.cd in if (is.null(.sp)) character(0) else .covDirs) {
+              .m <- .covMap[[.cd]]
+              .sc <- if (!is.null(.m$scaleSE)) .m$scaleSE else symengine::S(.m$scale)
+              for (.nd in .sp$nodes) {
+                .dd <- symengine::expand(.Dn(.nd, .cd) - .sc * .Dn(.nd, .m$etaDir))
+                if (!.rxFoceiCarryIsZero(.dd)) {
+                  .sp <- NULL
+                }
+                if (is.null(.sp)) break
+              }
+              if (is.null(.sp)) break
+            }
+            .sp
+          },
+          error = function(e) NULL
+        )
+      }
       # model directions first (they define the columns the covariate columns scale), covariate
       # directions after -- rxode2 evaluates assignments in order.
       .fL1 <- c(
@@ -2528,14 +2556,18 @@
         vapply(.covDirs, function(.cd) .emitScaled1("rx_f1_", "", .cd), character(1))
       )
       .p2mod <- !(.P2$i %in% .covDirs) & !(.P2$j %in% .covDirs)
-      .fL2 <- c(
-        vapply(
-          which(.p2mod),
-          function(.r) .emitPair("rx_f2_", .P2$i[.r], .P2$j[.r], function(.a, .b) .toRx(.g2(.pred, .a, .b)), .fDirs),
-          character(1)
-        ),
-        vapply(which(!.p2mod), function(.r) .emitPair("rx_f2_", .P2$i[.r], .P2$j[.r], NULL, .fDirs), character(1))
-      )
+      .fL2 <- if (!is.null(.lapU)) {
+        character(0)
+      } else {
+        c(
+          vapply(
+            which(.p2mod),
+            function(.r) .emitPair("rx_f2_", .P2$i[.r], .P2$j[.r], function(.a, .b) .toRx(.g2(.pred, .a, .b)), .fDirs),
+            character(1)
+          ),
+          vapply(which(!.p2mod), function(.r) .emitPair("rx_f2_", .P2$i[.r], .P2$j[.r], NULL, .fDirs), character(1))
+        )
+      }
       # The forward ll() gradient's exact dH/dX: the 3rd-order block d3 ll/(deta deta ddir)
       # through forward 3rd-order (eta, eta, dir) states.  Left out (dH/dX is then differenced)
       # when an eta or an alag() direction sits in a dosing modifier (the dose jumps of the
@@ -2572,27 +2604,31 @@
           }
           .e
         }
-        .f3L <- vapply(
-          seq_len(nrow(.P3)),
-          function(.r) {
-            sprintf(
-              "rx_f3_%s_%s_%s=%s",
-              .P3$i[.r],
-              .P3$j[.r],
-              .P3$k[.r],
-              .toRx(.g3(.pred, .P3$i[.r], .P3$j[.r], .P3$k[.r]))
-            )
-          },
-          character(1)
-        )
+        .f3L <- if (is.null(.lapU)) {
+          vapply(
+            seq_len(nrow(.P3)),
+            function(.r) {
+              sprintf(
+                "rx_f3_%s_%s_%s=%s",
+                .P3$i[.r],
+                .P3$j[.r],
+                .P3$k[.r],
+                .toRx(.g3(.pred, .P3$i[.r], .P3$j[.r], .P3$k[.r]))
+              )
+            },
+            character(1)
+          )
+        } else {
+          character(0)
+        }
+        .nP3m <- nrow(.P3)
         # a covariate-reuse direction's d3 ll/(deta deta dcov) is its eta's column times the
         # covariate (as .emitPair at 2nd order), after the columns it reads
         .cv3 <- .covDirs[vapply(.covDirs, function(.cd) .covMap[[.cd]]$etaDir %in% .e3, logical(1))]
         if (length(.cv3)) {
           .Pc <- expand.grid(i = .e3, j = .e3, k = .cv3, stringsAsFactors = FALSE)
           .Pc <- .Pc[.o3(.Pc$i) <= .o3(.Pc$j), , drop = FALSE]
-          .f3L <- c(
-            .f3L,
+          .cv3L <- function(.pre) {
             vapply(
               seq_len(nrow(.Pc)),
               function(.r) {
@@ -2600,11 +2636,13 @@
                 .t <- c(.Pc$i[.r], .Pc$j[.r], .m$etaDir)
                 .t <- .t[order(.o3(.t))]
                 sprintf(
-                  "rx_f3_%s_%s_%s=(%s)*rx_f3_%s_%s_%s",
+                  "%s%s_%s_%s=(%s)*%s%s_%s_%s",
+                  .pre,
                   .Pc$i[.r],
                   .Pc$j[.r],
                   .Pc$k[.r],
                   .m$scale,
+                  .pre,
                   .t[1L],
                   .t[2L],
                   .t[3L]
@@ -2612,9 +2650,72 @@
               },
               character(1)
             )
-          )
+          }
+          if (is.null(.lapU)) {
+            .f3L <- c(.f3L, .cv3L("rx_f3_"))
+          }
           .P3 <- rbind(.P3, .Pc)
         }
+      }
+      # The chain-rule inputs of an ll() endpoint (see .lapU): u, its derivatives, the partials of G.
+      .lapL <- character(0)
+      .lapCols <- NULL
+      if (!is.null(.lapU)) {
+        .nA <- length(.lapU$syms)
+        .triv <- vapply(
+          .lapU$nodes,
+          function(.n) symengine::get_type(.n) == "Symbol" && symengine::get_str(.n) %in% dirs,
+          logical(1)
+        )
+        .p2m <- !(.P2$i %in% .covDirs) & !(.P2$j %in% .covDirs)
+        for (.i in seq_len(.nA)) {
+          .nd <- .lapU$nodes[[.i]]
+          .lapL <- c(.lapL, paste0(.lapU$syms[.i], "=", .toRx(.nd)))
+          .p1 <- paste0("rx_u", .i, "f1_")
+          if (.triv[.i]) {
+            .lapL <- c(.lapL, paste0(.p1, symengine::get_str(.nd), "=1"))
+            next
+          }
+          .p2 <- paste0("rx_u", .i, "f2_")
+          .lapL <- c(
+            .lapL,
+            vapply(.mfDirs, function(.p) paste0(.p1, .p, "=", .toRx(.g1(.nd, .p))), character(1)),
+            vapply(.covDirs, function(.cd) .emitScaled1(.p1, "", .cd), character(1)),
+            vapply(
+              which(.p2m),
+              function(.r) .emitPair(.p2, .P2$i[.r], .P2$j[.r], function(.a, .b) .toRx(.g2(.nd, .a, .b)), .fDirs),
+              character(1)
+            ),
+            vapply(which(!.p2m), function(.r) .emitPair(.p2, .P2$i[.r], .P2$j[.r], NULL, .fDirs), character(1))
+          )
+          if (!is.null(.P3)) {
+            .lapL <- c(
+              .lapL,
+              vapply(
+                seq_len(.nP3m),
+                function(.r) {
+                  sprintf(
+                    "rx_u%df3_%s_%s_%s=%s",
+                    .i,
+                    .P3$i[.r],
+                    .P3$j[.r],
+                    .P3$k[.r],
+                    .toRx(.g3(.nd, .P3$i[.r], .P3$j[.r], .P3$k[.r]))
+                  )
+                },
+                character(1)
+              ),
+              if (length(.cv3)) .cv3L(paste0("rx_u", .i, "f3_"))
+            )
+          }
+        }
+        # a zero derivative is no column (the tables read it as zero); covariate-reuse lines read their eta's column
+        if (!length(.covDirs)) {
+          .lapL <- .lapL[!grepl("^rx_u[0-9]+f[123]_.*=0$", .lapL)]
+        }
+        .lp <- .foceiLapPartials(.lapU, if (is.null(.P3)) 2L else 3L, .toRx)
+        .lapCols <- .foceiLapCols(.nA, dirs, .ne, .P2, .P3, sub("=.*$", "", .lapL), names(.lp), .triv)
+        .lapL <- c(.lapL, paste0(names(.lp), "=", .lp))
       }
       # Variance rx_r_ and its 1st/2nd direction sensitivities.  The `rx_..._` naming
       # matters: rxode2 keeps a constant assignment to an `rx_<name>_` variable as a
@@ -2816,6 +2917,7 @@
           .fL1,
           .fL2,
           .f3L,
+          .lapL,
           .rvarL,
           .sigL,
           .tvarL,
@@ -2888,15 +2990,17 @@
         csTh = .csTh,
         hasTrans = .hasTrans,
         cols = c(
-          .foceiAnalyticCols(dirs, .fDirs, .P2, .P2r, .sigTh, .csTh),
+          within(
+            .foceiAnalyticCols(dirs, .fDirs, .P2, .P2r, .sigTh, .csTh),
+            if (!is.null(.lapCols)) f2 <- character(0)
+          ),
           if (!is.null(.P3)) {
-            list(
-              f3 = paste0("rx_f3_", .P3$i, "_", .P3$j, "_", .P3$k),
-              i3 = match(.P3$i, dirs),
-              j3 = match(.P3$j, dirs),
-              k3 = match(.P3$k, dirs)
+            c(
+              if (is.null(.lapCols)) list(f3 = paste0("rx_f3_", .P3$i, "_", .P3$j, "_", .P3$k)),
+              list(i3 = match(.P3$i, dirs), j3 = match(.P3$j, dirs), k3 = match(.P3$k, dirs))
             )
-          }
+          },
+          if (!is.null(.lapCols)) list(lap = .lapCols)
         ),
         cores = .cores,
         key = .key
