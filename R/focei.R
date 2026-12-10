@@ -1054,7 +1054,9 @@ is.latex <- function() {
 #' Say that the outer trust run ended on an error of the objective, gradient or Hessian
 #'
 #' The error is raised again as it is, as `nlminb`, `bobyqa` and `lbfgsb3c` do when their objective fails, so the
-#' fit stops and says why instead of ending at its current point as if the iterations had run out.
+#' fit stops and says why instead of ending at its current point as if the iterations had run out.  A refusal of the
+#' adjoint gradient is one of them: the fit then starts again on the forward gradient (the restart that follows
+#' `.foceiFitInternal()`).
 #' @param state `.trustOuterState()` output
 #' @return `NULL`, invisibly
 #' @noRd
