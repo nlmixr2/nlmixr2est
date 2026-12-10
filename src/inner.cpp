@@ -21991,6 +21991,13 @@ static bool lapLlikIsObjective(int cSub, int nobs, const VaeOuterE &E, const std
 // option nlmixr2est.adjointLaplaceRho (default TRUE; a test switch, read once per gradient by lapAdjGrad)
 static bool _adjLapRho = true;
 static inline bool adjLapRho() { return _adjLapRho; }
+// lapCb0's Hessian-row adjoints: the combination Hn of the last set's log-determinant adjoints
+static void lapAdjXComb(const arma::mat &Hn, int neta) {
+  if (nmAdjXComb == NULL || (int)Hn.n_rows != neta || !adjLapRho()) return;
+  std::vector<double> cf((size_t)neta * neta);
+  for (int k = 0; k < neta; ++k) for (int l = 0; l < neta; ++l) cf[(size_t)k * neta + l] = Hn(k, l);
+  nmAdjXComb(neta, neta, neta, cf.data());
+}
 // The Laplace branch of adjCb0.  Pass 0: read the subject back and seed the neta + 1 output sets; pass 1: take
 // the quadratures
 static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase, int np,
@@ -22083,11 +22090,7 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
     // the Laplace gradient itself: the weights of the model are Hn^-1 / 2, so the Hessian-row adjoints on the model
     // states are the combination Hn of the log-determinant adjoints the last set carries on the tangent blocks
     // (w_k = sum_l Hn_kl rho_l): the engine does not sweep them (nlmixr2est.adjointLaplaceRho = FALSE: it does)
-    if (plain && nmAdjXComb != NULL && (int)S.C.n_rows == neta && adjLapRho()) {
-      std::vector<double> cf((size_t)neta * neta);
-      for (int k = 0; k < neta; ++k) for (int l = 0; l < neta; ++l) cf[(size_t)k * neta + l] = S.C(k, l);
-      nmAdjXComb(neta, neta, neta, cf.data());
-    }
+    if (plain) lapAdjXComb(S.C, neta);
     return nSet;
   }
   S.cmtHold.reset();

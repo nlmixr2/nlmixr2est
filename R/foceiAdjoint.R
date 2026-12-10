@@ -28,8 +28,8 @@
 #' doses, a lag with additional doses, and an eta in a modeled rate or duration of an infusion; the decline rows
 #' below keep those fits on the forward gradient.  An rxode2 that fixes one of them reports it as `TRUE` in
 #' `rxode2::.rxAdjointDoseFixes()` (a named logical with any of `ss2`, `lagSs`, `lagAddl`, `rateDurSs`,
-#' `etaRateDur`, `etaDoseSs`), and that row stops declining without any change here.  `options(nlmixr2est.adjointDoseCaps)`
-#' (a named logical) overrides it, for tests.
+#' `etaRateDur`, `etaDoseSs`), and that row stops declining without any change here.
+#' `options(nlmixr2est.adjointDoseCaps)` (a named logical) overrides it, for tests.
 #' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`
 #' @noRd
 .foceiAdjointDoseCaps <- function() {
@@ -772,7 +772,7 @@
   if (!identical(.ds$states[seq_along(.st)], .st)) {
     stop("adjointGrad: the states of the adjoint model do not follow the states of the model", call. = FALSE)
   }
-  # (the tangent states declare the dosing modifiers of the adjoint model, so the translation marks the tangent records for the
-  # model that solves them, whichever model sizes the pool)
+  # (the tangent states declare the dosing modifiers of the adjoint model, so the translation marks the
+  # tangent records for the model that solves them, whichever model sizes the pool)
   paste(c(mod, sprintf("d/dt(%s)=0", .ds$states[-seq_along(.st)]), .ds$props, .ds$line, cmt), collapse = "\n")
 }
