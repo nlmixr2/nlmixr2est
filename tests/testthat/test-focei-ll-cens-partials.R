@@ -15,7 +15,8 @@ nmTest({
     } else if (is.finite(limT)) {
       z1 <- cens * (dvT - fT) / sd
       z2 <- cens * (limT - fT) / sd
-      -(log(exp(lc(z1)) - exp(lc(z2))) - lc(-z2))
+      # a limit on the wrong side of DV: likInner0's logspace_sub takes |cdf(z1) - cdf(z2)|
+      -(log(abs(exp(lc(z1)) - exp(lc(z2)))) - lc(-z2))
     } else {
       -lc(cens * (dvT - fT) / sd)
     }
@@ -50,9 +51,13 @@ nmTest({
       .case(122, nu = 1, cens = -1, f = 2.5),
       .case(162),
       .case(162, lim = 0.5),
+      .case(162, lim = 4),
+      .case(42, nu = 5, cens = -1, lim = 2),
       .case(162, cens = 0, lim = 1),
       .case(160, cens = -1, f = 2.5, lam = 0.5),
       .case(163, lim = 1, r = 0.2),
+      # a non-positive prediction: the log is floored, so flat in f
+      .case(163, f = -1),
       .case(161, lam = 0.3),
       .case(161, lam = 0.3, dv = -1, f = -0.5),
       .case(164),
