@@ -1844,6 +1844,8 @@ static std::vector<arma::vec> _foceRPopCache;
 static std::vector<long> _foceRPopGen;
 static std::vector<std::vector<double> > _foceRPopTheta;
 static long _foceRPopCurGen = 0;
+// per subject: 0 not known yet, 1 an observation reads the eta = 0 variance, 2 none does (all ll()): no such solve
+static std::vector<char> _foceRPopUse;
 
 // Whether the thetas in a subject's par_ptr are the ones its cached eta=0 R was
 // computed at; with `save`, record them instead.
@@ -3094,6 +3096,31 @@ static void getPopRKeepFrozen(int id, rx_solving_options_ind *ind, rx_solving_op
   getPopR(id, rPop);
 }
 
+// The eta = 0 population variances of a "nonmem" FOCE evaluation, solved only when the thetas may have moved and only
+// for a subject with an observation that reads them.
+static void foceRPopFill(int id, rx_solving_options_ind *ind, rx_solving_options *op, arma::vec &rPop) {
+  if (op_focei.interaction != 0 || op_focei.neta <= 0 || op_focei.fo != 0 || op_focei.foceType != 0) return;
+  if (id < 0 || id >= (int)_foceRPopGen.size()) {
+    getPopRKeepFrozen(id, ind, op, rPop); // cache not sized (defensive); recompute directly
+    return;
+  }
+  if (_foceRPopUse[id] == 2) return;
+  if (_foceRPopGen[id] != _foceRPopCurGen || !foceRPopTheta(ind, _foceRPopTheta[id], false)) {
+    getPopRKeepFrozen(id, ind, op, _foceRPopCache[id]);
+    _foceRPopGen[id] = _foceRPopCurGen;
+    foceRPopTheta(ind, _foceRPopTheta[id], true);
+  }
+  rPop = _foceRPopCache[id];
+}
+static double foceRPopAt(int id, const arma::vec &rPop, int k) {
+  if (id >= 0 && id < (int)_foceRPopUse.size()) _foceRPopUse[id] = 1;
+  return k < (int)rPop.n_elem ? rPop(k) : NA_REAL;
+}
+// The subject's observations were all evaluated: without a read they are all ll() ones
+static void foceRPopSeen(int id) {
+  if (id >= 0 && id < (int)_foceRPopUse.size() && _foceRPopUse[id] == 0) _foceRPopUse[id] = 2;
+}
+
 // One external per-observation contribution for likInner0: build the cotangents,
 // cycle the registry, and fold the result into the subject's llik / llikObs / lp.
 // `a` is the base d(f)/d(eta) matrix and `llikObsK` points at this record's
@@ -3261,20 +3288,7 @@ double likInner0(double *eta, int id) {
     // plus one eta=0 solve per subject per outer iteration, not two solves every time.
     // Only "nonmem" FOCE freezes R at the eta=0 population value; "foce+"
     // (foceType==1) keeps the live conditional R and needs no eta=0 solve.
-    if (op_focei.interaction == 0 && op_focei.neta > 0 && op_focei.fo == 0 &&
-        op_focei.foceType == 0) {
-      if (id >= 0 && id < (int)_foceRPopGen.size()) {
-        if (_foceRPopGen[id] != _foceRPopCurGen ||
-            !foceRPopTheta(ind, _foceRPopTheta[id], false)) {
-          getPopRKeepFrozen(id, ind, op, _foceRPopCache[id]);
-          _foceRPopGen[id] = _foceRPopCurGen;
-          foceRPopTheta(ind, _foceRPopTheta[id], true);
-        }
-        rPopVec = _foceRPopCache[id];
-      } else {
-        getPopRKeepFrozen(id, ind, op, rPopVec); // cache not sized (defensive); recompute directly
-      }
-    }
+    foceRPopFill(id, ind, op, rPopVec);
     // Reset the sticky-recalc counter only if this subject hasn't exhausted its
     // retry budget yet; otherwise subsequent calls keep short-circuiting the
     // retry loop since tolFactor is already permanently loose.
@@ -3680,7 +3694,7 @@ double likInner0(double *eta, int id) {
             // the live inner rx_r_ evaluated at the current eta)
             if (op_focei.interaction == 0 && op_focei.neta > 0 && op_focei.fo == 0 &&
                 op_focei.foceType == 0) {
-              r = rPopVec(k);
+              r = foceRPopAt(id, rPopVec, k);
             }
             // npag/npb residual-error magnitude (gamma): scale the variance so the
             // downstream density AND doCensNormal1 (censoring) see the scaled error.
@@ -3883,6 +3897,7 @@ double likInner0(double *eta, int id) {
       if (_nContrib > 0) {
         nlmixrLikContribEndSubj(id, op_focei.neta, fInd->nObs, eta);
       }
+      foceRPopSeen(id);
       fInd->penLL = 0.0;
       if (nlmixrPenNSubject() > 0) {
         // subject penalty: folded in like a contribution (LL + d(LL)/d(eta))
@@ -10148,6 +10163,7 @@ static inline void foceiSetupEta_(NumericMatrix etaMat0){
   _foceRPopGen.assign(getRxNsubAndMix(rx), -1L);
   _foceRPopTheta.assign(getRxNsubAndMix(rx), std::vector<double>());
   _foceRPopCurGen = 0;
+  _foceRPopUse.assign(getRxNsubAndMix(rx), 0);
   RObject etaMat0s = transpose(etaMat0);
   double *etaMat0d = REAL(etaMat0s);
   {
