@@ -805,10 +805,18 @@
   if (!isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
     return(invisible(NULL))
   }
-  rxode2::rxAssignControlValue(ui, "adjointDataFacts", .foceiAdjointFacts(ui, data))
-  .dir <- tryCatch(if (.foceiLapAdjScope(ui)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui), error = function(e) NULL)
-  if (is.null(.foceiAdjointSplit(ui, .dir))) {
-    .foceiAdjointSay(.foceiAdjointWhy$split)
+  .facts <- .foceiAdjointFacts(ui, data)
+  rxode2::rxAssignControlValue(ui, "adjointDataFacts", .facts)
+  # (a censored fit the Laplace route does not cover has already lost `fast` for this reason: say it)
+  .why <- if (isTRUE(.facts$cens)) .foceiLapAdjCensWhy(ui)
+  if (is.null(.why)) {
+    .dir <- tryCatch(if (.foceiLapAdjScope(ui)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui), error = function(e) {
+      NULL
+    })
+    if (is.null(.foceiAdjointSplit(ui, .dir))) .why <- .foceiAdjointWhy$split
+  }
+  if (!is.null(.why)) {
+    .foceiAdjointSay(.why)
     .foceiAdjointUndo(ui)
   }
   invisible(NULL)

@@ -9045,9 +9045,9 @@ struct OuterCols {
   std::vector<int> cs;          // rx_cs_: per-subject covariate scales (closed-form rows)
 };
 
-// Laplace adjoint outputs of a censored fit: f, r, their q eta derivatives, kappa_f, kappa_r, and the row's
-// transform (yj, lambda, low, hi)
-static inline int lapCensCols(int neta) { return 8 + 2 * neta; }
+// Laplace adjoint outputs of a censored fit: f, r, their q eta derivatives, kappa_f, kappa_r, the row's transform
+// (yj, lambda, low, hi) and the t degrees of freedom nu
+static inline int lapCensCols(int neta) { return 9 + 2 * neta; }
 struct FoceiGradPooledSetup : OuterCols {
   bool ok = false;
   int neta = 0, nth = 0, nsg = 0, nom = 0, nLam = 0, censOpt = 0;
@@ -9109,8 +9109,8 @@ struct FoceiGradPooledSetup : OuterCols {
   // with the outputs (L, a_1 .. a_q, kappa); the weights W_kl (k <= l, l outer) are its last parameters (private to
   // a subject's solve, odeSwap.h), lapKap is the lhs column of kappa
   // lapCens (-1: none): the lhs column of the (transformed) prediction f of a censored fit; the variance r, their
-  // eta derivatives, their contractions kappa_f, kappa_r and the row's transform (yj, lambda, low, hi) follow it
-  // (lapCensCols(q) outputs)
+  // eta derivatives, their contractions kappa_f, kappa_r, the row's transform (yj, lambda, low, hi) and nu follow
+  // it (lapCensCols(q) outputs)
   bool lapOn = false;
   int lapKap = -1, lapCens = -1;
 
@@ -22164,13 +22164,14 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
 //   mu theta of eta k: -2 (Oi (eta - lambda))_k            covariate coefficient: its covariate times the source's
 //   omega k:           eta' dOi_k eta - 2 tr28_k + tr(Hn^-1 dOi_k) - 2 lambda' dOi_k eta
 // AdjSub: C = Hn, Hi its inverse, Q the sets' quadratures (row q + 1: d pi / d eta), kap the kappa column.
-// Censored observations (M2 / M3 / M4 on a Gaussian endpoint): the objective scores them by the censored normal
-// density of (f, r) (doCensNormal1; uncensored when r is not a positive number) and takes a finite difference of
+// Censored observations (M2 / M3 / M4 on a Gaussian or t endpoint): the objective scores them by the censored normal
+// or t density of (f, r) (doCensNormal1 / doCensT1; uncensored when r is not a positive number) and takes a finite difference of
 // the censored score as its inner Hessian (the second-order model is disarmed for such data).  rho = minus that
 // density's log: its partials in (f, r) up to the third order per observation (the manuscript's c, c', c'' for a
 // two-component g = (f, r)), and the observation's score row in E.a.
 // A transformed endpoint (lnorm, boxCox, ...): f is on the transformed scale, and DV and LIMIT are transformed by
-// the row's own transform, as the objective does (likInner0).  Rows of endpoints the objective scores uncensored
+// the row's own transform, as the objective does (likInner0).  A t / cauchy row takes the censored t density of the
+// row's nu (focei_tCensLl: uncensored without a positive nu); rows of endpoints the objective scores uncensored
 // (neither Gaussian nor t) keep their own density.
 static void lapCensObs(const FoceiGradPooledSetup &G, rx_solving_options_ind *ind, int nobs, VaeOuterE &E, AdjSub &S) {
   const int neta = G.neta, cT = 4 + 2 * neta;
@@ -22188,12 +22189,18 @@ static void lapCensObs(const FoceiGradPooledSetup &G, rx_solving_options_ind *in
     int yjS = yj, dist = rxDistributionNorm, trans = 0;
     _splitYj(&yjS, &dist, &trans);
     const bool normal = dist == rxDistributionNorm || dist == rxDistributionDnorm;
-    if (normal && (cens != 0 || R_FINITE(lim)) && R_FINITE(r) && r > 0.0) {
+    const double nu = S.cz(ko, cT + 4);
+    const bool isT = (dist == rxDistributionT || dist == rxDistributionCauchy) && R_FINITE(nu) && nu > 0.0;
+    if ((normal || isT) && (cens != 0 || R_FINITE(lim)) && R_FINITE(r) && r > 0.0) {
       const double lam = S.cz(ko, cT + 1), lo = S.cz(ko, cT + 2), hi = S.cz(ko, cT + 3);
       const double dv = _powerD(getIndDv(ind, kk), lam, yj, lo, hi);
       if (R_FINITE(lim)) lim = _powerD(lim, lam, yj, lo, hi);
       double cp[9] = {};
-      censNormalPartials(cens, dv, lim, f, r, 3, cp);
+      if (isT) {
+        censTPartials(cens, dv, lim, f, r, nu, cp);
+      } else {
+        censNormalPartials(cens, dv, lim, f, r, 3, cp);
+      }
       for (int c = 0; c < 9; ++c) S.rho(ko, c) = cp[c];
       S.isCens[(size_t)ko] = 1;
       for (int l = 0; l < neta; ++l) E.a(ko, l) = -(cp[0] * S.cz(ko, 2 + l) + cp[1] * S.cz(ko, 2 + neta + l));
