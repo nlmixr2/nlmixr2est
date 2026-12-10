@@ -9063,33 +9063,41 @@ static void lapChainFill(const double *lhs, const OuterCols &C, int ko, arma::cu
 }
 
 // Validate the R-supplied tables of foceiLapChain before any of them indexes a row.
-static void lapChainCheckTables(const OuterCols &C, int ncol) {
+static void lapChainCheckSizes(const OuterCols &C) {
   const LapMap &m = C.lap;
   const size_t nA = (size_t)m.nA, nd = (size_t)C.nd, ne = (size_t)m.neta;
   if (m.nA < 0 || C.nd < 0 || m.neta < 0 || ne > nd) Rcpp::stop("foceiLapChain: bad dimensions");
   if (m.L1.size() != nA || m.L2.size() != nA * nA || m.U1.size() != nA * nd || m.U2.size() != nA * nd * nd ||
       (!m.L3.empty() && m.L3.size() != nA * nA * nA) || (!m.U3.empty() && m.U3.size() != nA * ne * ne * nd))
     Rcpp::stop("foceiLapChain: table sizes do not match nA/nd/neta");
+}
+
+static void lapChainCheckColumns(const LapMap &m, int ncol) {
   const std::vector<int> *tabs[] = {&m.L1, &m.L2, &m.L3, &m.U1, &m.U2, &m.U3};
   for (const std::vector<int> *t : tabs)
     for (int c : *t) if (c >= ncol) Rcpp::stop("foceiLapChain: column index out of range");
 }
 
-static void lapChainCheckIndex(const OuterCols &C) {
-  const LapMap &m = C.lap;
+static void lapChainCheckDirections(const OuterCols &C) {
   if (C.iiF.size() != C.jjF.size() || C.i3.size() != C.j3.size() || C.i3.size() != C.k3.size())
     Rcpp::stop("foceiLapChain: index vectors differ in length");
   for (size_t r = 0; r < C.iiF.size(); ++r)
     if (C.iiF[r] < 0 || C.jjF[r] < 0 || C.iiF[r] >= C.nd || C.jjF[r] >= C.nd)
       Rcpp::stop("foceiLapChain: direction index out of range");
+}
+
+static void lapChainCheckThird(const OuterCols &C) {
+  const LapMap &m = C.lap;
   for (size_t r = 0; r < C.i3.size(); ++r)
     if (C.i3[r] < 0 || C.j3[r] < 0 || C.k3[r] < 0 || C.i3[r] >= m.neta || C.j3[r] >= m.neta || C.k3[r] >= C.nd)
       Rcpp::stop("foceiLapChain: third-order index out of range");
 }
 
 static void lapChainCheck(const OuterCols &C, int ncol) {
-  lapChainCheckTables(C, ncol);
-  lapChainCheckIndex(C);
+  lapChainCheckSizes(C);
+  lapChainCheckColumns(C.lap, ncol);
+  lapChainCheckDirections(C);
+  lapChainCheckThird(C);
 }
 
 // [[Rcpp::export]]
