@@ -335,7 +335,7 @@
 #' Leave the seed where the rxSolve() route would have
 #'
 #' Each rxSolve() advances rxode2's running seed by its subjects and cores (or,
-#' unseeded, draws one runif()), and the pooled solves take none.  Later
+#' unseeded, seeds threefry from R's RNG), and the pooled solves take none.  Later
 #' draws (the censored-DV imputation, a following simulation) must not depend
 #' on which route made the table, so restore the state and advance it by
 #' `nsolve` rxSolve() calls.
@@ -357,7 +357,7 @@
     assign(".Random.seed", st$r, envir = globalenv())
   }
   for (.i in seq_len(nsolve)) {
-    stats::runif(1L, 1.0, 4294967295)
+    rxode2::rxunif(n = 1L)
   }
   invisible()
 }

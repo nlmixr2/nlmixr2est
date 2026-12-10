@@ -781,7 +781,6 @@ nmTest({
               cp <- center / v
               cp ~ prop(prop.sd) })
     }
-    .testSeed(7001)
     d <- do.call(
       rbind,
       lapply(1:40, function(i) {
@@ -791,11 +790,14 @@ nmTest({
         )
       })
     )
-    # Etas and residuals are drawn with R's RNG, all before rxSolve() (which can consume it):
-    # rxode2's simulation stream moves between versions and changed the data under the
-    # cached reference (#1690).
-    eta <- matrix(rnorm(40 * 3, sd = 0.3), 40, 3)
-    eps <- rnorm(nrow(d))
+    # Etas and residuals come from threefry draws (rxnorm), not an rxSolve() simulation:
+    # rxSolve's per-subject seeding moved between rxode2 versions and changed the data
+    # under the cached reference (#1690).
+    .draw <- rxode2::rxWithSeed(7001, {
+      list(eta = rxode2::rxnorm(n = 40 * 3, sd = 0.3), eps = rxode2::rxnorm(n = nrow(d)))
+    })
+    eta <- matrix(.draw$eta, 40, 3)
+    eps <- .draw$eps
     d$eta.ka <- eta[d$ID, 1]
     d$eta.cl <- eta[d$ID, 2]
     d$eta.v <- eta[d$ID, 3]
