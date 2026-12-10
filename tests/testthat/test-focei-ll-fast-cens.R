@@ -61,18 +61,21 @@ nmTest({
       numeric(1)
     )
     if (omega) {
-      fd <- c(fd, vapply(
-        rownames(om),
-        function(nm) {
-          h <- 1e-4 * om[nm, nm]
-          op <- om
-          op[nm, nm] <- op[nm, nm] + h
-          omm <- om
-          omm[nm, nm] <- omm[nm, nm] - h
-          (.ob(th, op) - .ob(th, omm)) / (2 * h)
-        },
-        numeric(1)
-      ))
+      fd <- c(
+        fd,
+        vapply(
+          rownames(om),
+          function(nm) {
+            h <- 1e-4 * om[nm, nm]
+            op <- om
+            op[nm, nm] <- op[nm, nm] + h
+            omm <- om
+            omm[nm, nm] <- omm[nm, nm] - h
+            (.ob(th, op) - .ob(th, omm)) / (2 * h)
+          },
+          numeric(1)
+        )
+      )
     }
     expect_equal(unname(g$gradient[names(fd)]), unname(fd), tolerance = 1e-3)
   }
