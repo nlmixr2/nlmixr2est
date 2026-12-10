@@ -1010,6 +1010,9 @@ nlmeControl()
 #> $compileCores
 #> NULL
 #> 
+#> $lsodaSensBlock
+#> [1] FALSE
+#> 
 #> attr(,"class")
 #> [1] "rxControl"
 #> 
@@ -1639,6 +1642,9 @@ nlmixr2NlmeControl()
 #> 
 #> $compileCores
 #> NULL
+#> 
+#> $lsodaSensBlock
+#> [1] FALSE
 #> 
 #> attr(,"class")
 #> [1] "rxControl"

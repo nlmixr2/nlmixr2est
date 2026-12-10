@@ -725,6 +725,9 @@ fbviControl()
 #> $compileCores
 #> NULL
 #> 
+#> $lsodaSensBlock
+#> [1] FALSE
+#> 
 #> attr(,"class")
 #> [1] "rxControl"
 #> 

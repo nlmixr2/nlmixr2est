@@ -404,7 +404,7 @@ agqControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5ab9875d2380>
+#> <bytecode: 0x5e10c2047ef8>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1240,6 +1240,9 @@ agqControl()
 #> 
 #> $compileCores
 #> NULL
+#> 
+#> $lsodaSensBlock
+#> [1] FALSE
 #> 
 #> attr(,"class")
 #> [1] "rxControl"
