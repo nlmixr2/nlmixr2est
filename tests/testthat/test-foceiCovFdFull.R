@@ -68,7 +68,7 @@ test_that("an indefinite full R stays out of covR and covList when another shape
 })
 
 # a 3 x 3 full R with eigenvalues 10, 3 and `lmin`, stashed as the C++ full stage
-# stashes it (.fdFullRepair from covFdFullRepair_() at foceiControl()'s tolerances)
+# stashes it (.fdFullRepair from covFullRepair_() at foceiControl()'s tolerances)
 .fdRepairEnv <- function(covMethod, lmin, S = NULL) {
   .q <- qr.Q(qr(matrix(c(1, 2, 3, -1, 1, 0.5, 2, 0, 1), 3)))
   .R <- .q %*% diag(c(10, 3, lmin)) %*% t(.q)
@@ -78,7 +78,7 @@ test_that("an indefinite full R stays out of covR and covList when another shape
   .e <- new.env(parent = emptyenv())
   .e$.fdFullR <- .R
   .e$.fdFullCov <- solve(.R)
-  .e$.fdFullRepair <- covFdFullRepair_(.R, (.Machine$double.eps)^(1 / 3), 1e-3)
+  .e$.fdFullRepair <- covFullRepair_(.R, (.Machine$double.eps)^(1 / 3), 1e-3)
   if (!is.null(S)) {
     dimnames(S) <- list(.n, .n)
     .e$.fdFullS <- S
@@ -88,15 +88,15 @@ test_that("an indefinite full R stays out of covR and covList when another shape
   .e
 }
 
-test_that("covFdFullRepair_() repairs the full R by the native step's rule", {
+test_that("covFullRepair_() repairs the full R by the native step's rule", {
   .tol <- (.Machine$double.eps)^(1 / 3)
-  expect_null(covFdFullRepair_(.fdRepairEnv("r", 1)$.fdFullR, .tol, 1e-3))
+  expect_null(covFullRepair_(.fdRepairEnv("r", 1)$.fdFullR, .tol, 1e-3))
   .R <- .fdRepairEnv("r", -0.05)$.fdFullR
-  .rep <- covFdFullRepair_(.R, .tol, 1e-3)
+  .rep <- covFullRepair_(.R, .tol, 1e-3)
   expect_identical(.rep$type, "|r|")
   expect_identical(dimnames(.rep$cov), dimnames(.R))
   expect_equal(.rep$cov, chol2inv(covAccept_(.R, .tol, 1e-3)$U), ignore_attr = TRUE)
-  .rep <- covFdFullRepair_(.fdRepairEnv("r", 1e-7)$.fdFullR, .tol, 1e-3)
+  .rep <- covFullRepair_(.fdRepairEnv("r", 1e-7)$.fdFullR, .tol, 1e-3)
   expect_identical(.rep$type, "r+")
 })
 
