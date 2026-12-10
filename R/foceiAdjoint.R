@@ -29,7 +29,8 @@
 #' below keep those fits on the forward gradient.  An rxode2 that fixes one of them reports it as `TRUE` in
 #' `rxode2::.rxAdjointDoseFixes()` (a named logical with any of `ss2`, `lagSs`, `lagAddl`, `rateDurSs`,
 #' `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`,
-#' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`), and that row stops declining without any change here.
+#' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`), and that row stops declining without any
+#' change here.
 #' `options(nlmixr2est.adjointDoseCaps)` (a named logical) overrides it, for tests.
 #' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`, `etaLagInf`,
 #'   `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`,
@@ -134,9 +135,10 @@
 #' steady-state bolus), `etaLagInf` (an eta in `alag()` of a fixed infusion), `etaFixedRateF` (an eta in `f()` of a
 #' fixed-rate infusion), `etaFRateDur` (an eta in `f()` of a modeled-rate or modeled-duration infusion, with or
 #' without an eta in the rate or duration), `etaRateDurSs` (an eta in a modeled rate or duration of a steady-state
-#' infusion; `etaRateDurSs2` for `SS = 2` doses), served only with `ssInfusionThreads` (before it the steady-state solve of
-#' such a model depended on the number of threads).  What the engine does not serve stays declined: a lag with a modeled
-#' rate or duration, a lag with an eta in `f()` of an infusion, a steady-state infusion with an eta in `f()` / `alag()`,
+#' infusion; `etaRateDurSs2` for `SS = 2` doses), served only with `ssInfusionThreads` (before it the
+#' steady-state solve of such a model depended on the number of threads).  What the engine does not serve stays
+#' declined: a lag with a modeled rate or duration, a lag with an eta in `f()` of an infusion, a steady-state infusion
+#' with an eta in `f()` / `alag()`,
 #' bolus and infusion records
 #' together.
 #' @param facts `.foceiAdjointFacts()`

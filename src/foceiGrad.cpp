@@ -417,7 +417,8 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
       D(l, m) = v; }
     dHtD[s] = D; }
   vec Cen(neta); for (int l = 0; l < neta; l++) Cen[l] = 0.5 * trace(Hti * dHtD[l]);
-  if (lamOut != nullptr && !fp) *lamOut = HfInv * (2.0 * Cen);   // objective-Lagrangian multiplier H^-1 (d log det Ht / d eta)^T
+  if (lamOut != nullptr && !fp)
+    *lamOut = HfInv * (2.0 * Cen);   // objective-Lagrangian multiplier H^-1 (d log det Ht / d eta)^T
   auto ouRc = [&](const arma::vec& v) { mat M(neta, neta, fill::zeros);
     for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) { double s = 0.0; for (int o = 0; o < nobs; o++) s += v[o] * a(o, l) * a(o, m); M(l, m) = s; } return M; };
   auto typ = [&](int p) { return p < nth ? 0 : (p < nth + nsg ? 1 : 2); };
@@ -859,10 +860,12 @@ static void foceiHessianDeterminant(const mat &a, const cube &A, const cube &Ath
     const int st = s + t * ndir;
     const double *ARst = foceiCubeCol(AR, s, t);   // AR(o, s, t): row o, column s, slice t
     for (int l = 0; l < neta; l++) { const double *al = a.colptr(l), *Rl = aR.colptr(l),
-        *Als = foceiCubeCol(A, l, s), *Alt = foceiCubeCol(A, l, t), *ARls = foceiCubeCol(AR, l, s), *ARlt = foceiCubeCol(AR, l, t),
+        *Als = foceiCubeCol(A, l, s), *Alt = foceiCubeCol(A, l, t),
+        *ARls = foceiCubeCol(AR, l, s), *ARlt = foceiCubeCol(AR, l, t),
         *Athl = foceiCubeCol(Ath, l, st), *AthRl = foceiCubeCol(AthR, l, st);
       for (int m = 0; m < neta; m++) { const double *am = a.colptr(m), *Rm = aR.colptr(m),
-          *Ams = foceiCubeCol(A, m, s), *Amt = foceiCubeCol(A, m, t), *ARms = foceiCubeCol(AR, m, s), *ARmt = foceiCubeCol(AR, m, t),
+          *Ams = foceiCubeCol(A, m, s), *Amt = foceiCubeCol(A, m, t),
+          *ARms = foceiCubeCol(AR, m, s), *ARmt = foceiCubeCol(AR, m, t),
           *Athm = foceiCubeCol(Ath, m, st), *AthRm = foceiCubeCol(AthR, m, st);
         double v = 0.0;
         for (int o = 0; o < nobs; o++)
