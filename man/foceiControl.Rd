@@ -1611,7 +1611,11 @@ keep the forward gradient there.
 With \code{nAGQ > 1} (adaptive quadrature) the node trajectories each get one backward sweep (on a states-only
 adjoint model for Gaussian endpoints), the dependence of the node placement on the inner Hessian one
 more seed set at the mode, solved once after the nodes; \code{agqCenter}, \code{agqLow} / \code{agqHi} and
-\code{cholSEOpt} are differentiated.  An \code{ll()} endpoint has no forward analytic AGQ gradient: the adjoint is the only one.}
+\code{cholSEOpt} are differentiated.  An \code{ll()} endpoint has no forward analytic AGQ gradient: the adjoint is the only one.
+The objective is evaluated with the first-order mode correction (the
+Lagrangian at the computed mode, \code{lik += 0.5 * u' lp}: the log-determinant's
+first-order error in the inner mode is cancelled with the multiplier of the
+last gradient call; \code{options(nlmixr2est.objLagrangian = FALSE)} turns it off).}
 }
 \value{
 The control object that changes the options for the FOCEi

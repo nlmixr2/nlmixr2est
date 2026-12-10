@@ -152,6 +152,7 @@ nmTest({
     .d <- .sim(.mF)
     .d$SS <- 0L
     .d$II <- 0
+    .d$RATE <- ifelse(.d$EVID == 1L, 50, 0) # (a steady-state infusion stays declined whatever the engine reports)
     .d$SS[.d$EVID == 1L] <- 1L
     .d$II[.d$EVID == 1L] <- 24
     .msg <- character(0)
@@ -167,5 +168,27 @@ nmTest({
       1L
     )
     expect_equal(.f$env$nAdjSeeded, 0L)
+  })
+
+  test_that("a steady-state bolus with an eta in the bioavailability is covered with rxode2's etaDoseSs, declined and named without", {
+    .skipDisc()
+    .mF <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", "tf <- 0.4", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1")
+    .d <- .sim(.mF)
+    .d$SS <- ifelse(.d$EVID == 1L, 1L, 0L)
+    .d$II <- ifelse(.d$EVID == 1L, 24, 0)
+    if (.foceiAdjointDoseCaps()[["etaDoseSs"]]) {
+      .check(.mF, .d)
+    } else {
+      .msg <- character(0)
+      .f <- withCallingHandlers(
+        suppressWarnings(nlmixr2(.mF, .d, "focei", .ctl(TRUE))),
+        message = function(m) {
+          .msg <<- c(.msg, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+      expect_equal(sum(grepl("a steady-state dose with an eta in a bioavailability or lag is not covered", .msg)), 1L)
+      expect_equal(.f$env$nAdjSeeded, 0L)
+    }
   })
 })

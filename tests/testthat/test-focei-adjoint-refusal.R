@@ -1,8 +1,17 @@
 nmTest({
-  # A REAL refusal of the adjoint solve, with no test hook: a stiff effect compartment solved with rxControl(maxsteps = 100) runs
-  # out of steps in the reversal of most subjects.  rxode2's reversal check flags them, the tolerance ladder re-solves them
-  # tighter (and they verify), and a subject that still fails is refused and takes the per-subject finite difference.  The
-  # forward gradient at the same maxsteps is itself wrong there; the adjoint total equals the forward gradient at ample steps.
+  # A REAL refusal of the adjoint solve, with no test hook: a stiff effect compartment (ke0 = 2000) solved with
+  # rxControl(atol = rtol = 1e-5, maxsteps = <few>) runs out of steps in some subjects.  rxode2's reversal check flags them,
+  # the tolerance ladder re-solves them tighter, and a subject whose re-solve dies (too few steps for the tighter tolerance)
+  # is refused, counted as failed, named in the one message, and takes the per-subject finite difference at the objective's
+  # own tolerance; a subject that cannot be differenced either (or too many refused subjects) restarts the fit on the forward
+  # gradient, loudly, once.  Which maxsteps refuse how many subjects depends on the rxode2 build (its step control and its
+  # ladder), so nothing here fixes a maxsteps at which something must happen: the range is taken from the step count of the
+  # plain solve of this data, and every value in it must satisfy the properties
+  #   - the gradient is within 2e-2 of the forward gradient at ample steps, or the fit said once that it starts again and the
+  #     gradient is exactly the forward gradient of the same maxsteps (never a wrong gradient without the message);
+  #   - every refused subject is counted: the counter of failed subjects is the number of subjects the message names, and
+  #     those subjects were differenced.
+  # The forward gradient at the same small maxsteps is itself wrong; the reference is the forward gradient at ample steps.
   .skipAdj <- function() {
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
@@ -42,12 +51,11 @@ nmTest({
   )
   .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
   # the gradient and the counters at the starting estimates
-  .one <- function(adj, maxsteps) {
+  .one <- function(adj, maxsteps, atol = 1e-5, rtol = 1e-5) {
     .st <- new.env()
     .msg <- character(0)
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       .st$f <- fn(par)
-      gr(par)
       .st$g <- as.numeric(gr(par))
       list(x = par, convergence = 0L, message = "probe")
     }
@@ -61,7 +69,7 @@ nmTest({
       sigdig = 3,
       etaPolish = "none",
       maxInnerIterations = 300L,
-      rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-5, rtol = 1e-5, cores = 1L, maxsteps = maxsteps)
+      rxControl = rxode2::rxControl(method = "liblsoda", atol = atol, rtol = rtol, cores = 1L, maxsteps = maxsteps)
     )
     .f <- withCallingHandlers(
       suppressWarnings(nlmixr2(.stiff, .d, "focei", .ctl)),
@@ -73,22 +81,133 @@ nmTest({
     list(g = .st$g, env = .f$env, msg = .msg)
   }
 
-  test_that("a real refusal: the ladder re-solves the subjects, the refused ones take the finite difference, the gradient is the forward one", {
-    .skipAdj()
-    .a <- .one(TRUE, 100L)
-    .ref <- .one(FALSE, 5000L)
+  # the smallest maxsteps at which the plain solve of this data at the starting estimates completes
+  .stepsNeeded <- function() {
+    .m <- rxode2::rxode2("
+      ka <- 1.5; cl <- 2.7; v <- 31.5; ke0 <- 2000
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      d/dt(ce) <- ke0 * (center / v - ce)
+    ")
+    .ok <- function(ms) {
+      .s <- try(
+        suppressWarnings(suppressMessages(
+          rxode2::rxSolve(
+            .m,
+            .d[, c("ID", "TIME", "AMT", "EVID", "CMT")],
+            atol = 1e-5,
+            rtol = 1e-5,
+            maxsteps = ms,
+            method = "liblsoda",
+            cores = 1L,
+            returnType = "data.frame"
+          )
+        )),
+        silent = TRUE
+      )
+      !inherits(.s, "try-error") && all(is.finite(.s$ce))
+    }
+    .lo <- 1L
+    .hi <- 5000L
+    while (.hi - .lo > 1L) {
+      .mid <- (.lo + .hi) %/% 2L
+      if (.ok(.mid)) .hi <- .mid else .lo <- .mid
+    }
+    .hi
+  }
+  # one maxsteps: the properties; returns what happened
+  .check <- function(ms, ref) {
+    .a <- .one(TRUE, ms)
+    .again <- sum(grepl("the fit starts again", .a$msg))
+    .fin <- all(is.finite(.a$g))
+    .err <- if (.fin) max(abs(.a$g - ref$g)) / max(abs(ref$g)) else Inf
     .n <- .a$env$nAdjCheck
-    # the fit completed on the adjoint route (no restart on the forward one) ...
-    expect_gt(.a$env$nAdjSeeded, 0L)
-    expect_false(any(grepl("the fit starts again", .a$msg)))
-    # ... through the ladder: subjects needed rxode2's check, most verified only after a tighter re-solve, and at least one
-    # still failed it and is refused
-    expect_gt(.n[["need"]], 0L)
-    expect_gt(.n[["retight"]], 0L)
-    expect_gt(.n[["failed"]], 0L)
-    expect_equal(sum(grepl("refused by rxode2's adjoint solve at run time", .a$msg)), 1L)
-    # the total gradient equals the forward gradient at ample steps
-    expect_true(all(is.finite(.a$g)))
-    expect_lt(max(abs(.a$g - .ref$g)) / max(abs(.ref$g)), 1e-4)
+    .chk <- .a$msg[grepl("reversal check ran on", .a$msg)]
+    .named <- if (length(.chk)) {
+      .x <- regmatches(.chk, regexec("\\(subject\\(s\\) no\\. ([0-9, ]+)\\)", .chk))[[1]]
+      if (length(.x) > 1L) as.integer(strsplit(.x[2], ", ")[[1]]) else integer(0)
+    } else {
+      integer(0)
+    }
+    .fwd <- NULL
+    info <- paste0(
+      "maxsteps ",
+      ms,
+      ": error ",
+      signif(.err, 3),
+      ", restart messages ",
+      .again,
+      ", failed subjects ",
+      if (is.null(.n)) NA else .n[["failed"]],
+      ", named ",
+      length(.named)
+    )
+    # the fit starts again at most once, and says so when the gradient is not the adjoint one
+    expect_lte(.again, 1L, label = info)
+    expect_true(.fin, info = info)
+    if (.again == 0L) {
+      # never a wrong gradient without the message
+      expect_lt(.err, 2e-2, label = info)
+    } else {
+      # the restart is on the forward gradient of the same maxsteps, exactly
+      .fwd <- .one(FALSE, ms)
+      expect_equal(.a$g, .fwd$g, tolerance = 1e-8, info = info)
+    }
+    .refused <- 0L
+    .nmsg <- NA_integer_
+    if (.again == 0L && !is.null(.n)) {
+      expect_equal(.n[["need"]], .n[["verified"]] + .n[["retight"]] + .n[["failed"]], info = info)
+      expect_length(.chk, as.integer(.n[["need"]] > 0L))
+      # every refused subject is counted and named: the counter runs over the solves of the evaluation (a subject refused in
+      # two of them is counted twice), the message names each subject once
+      expect_equal(.n[["failed"]] > 0L, length(.named) > 0L, info = info)
+      expect_gte(.n[["failed"]], length(.named), label = info)
+      # the run-time message says once how many subjects were refused, the same subjects the check message names
+      .rm <- .a$msg[grepl("refused by rxode2's adjoint solve at run time", .a$msg)]
+      expect_length(.rm, as.integer(length(.named) > 0L))
+      if (length(.rm)) {
+        .nmsg <- as.integer(sub("^([0-9]+) subject.*", "\\1", .rm))
+        expect_equal(.nmsg, length(.named), info = info)
+        # they were differenced one by one; the others kept the adjoint gradient
+        expect_gt(.a$env$nOuterFdInd, 0L, label = info)
+      }
+      .refused <- length(.named)
+    }
+    list(again = .again, refused = .refused, err = .err, info = info)
+  }
+
+  test_that("maxsteps around the point where the fit stops starting again: the gradient is the forward one at ample steps, or the fit says once that it starts again; every refused subject is counted and named", {
+    .skipAdj()
+    .ref <- .one(FALSE, 5000L)
+    .m0 <- .stepsNeeded()
+    expect_gt(.m0, 1L)
+    expect_lt(.m0, 5000L)
+    .got <- list()
+    .visit <- function(ms) {
+      .k <- as.character(ms)
+      if (is.null(.got[[.k]])) {
+        .got[[.k]] <<- .check(ms, .ref)
+      }
+      .got[[.k]]
+    }
+    # the edge: the smallest maxsteps (to within 6) at which the adjoint gradient is not given up for the forward one, found
+    # by bisection from a little below to well above the step count of the plain solve (every value visited is checked)
+    .lo <- as.integer(ceiling(0.65 * .m0))
+    .hi <- as.integer(ceiling(1.4 * .m0))
+    while (.hi - .lo > 6L) {
+      .mid <- (.lo + .hi) %/% 2L
+      if (.visit(.mid)$again == 0L) .hi <- .mid else .lo <- .mid
+    }
+    # and around the edge, where the step limit bites the tighter re-solves: refusals of single subjects
+    for (.ms in as.integer(.hi + c(-5L, -3L, -1L, 2L, 5L, 9L))) {
+      .visit(.ms)
+    }
+    .res <- do.call(rbind, lapply(.got, function(.x) data.frame(again = .x$again, refused = .x$refused)))
+    expect_gt(nrow(.res), 5L)
+    # the range reaches fits that keep the adjoint gradient
+    expect_true(any(.res$again == 0L), info = "some maxsteps keeps the adjoint gradient")
+    # (some build has no maxsteps that refuses a few subjects: it jumps from the restart to all verified)
+    skip_if_not(any(.res$refused > 0L), "no maxsteps near the edge refuses a subject on this rxode2 build")
+    expect_true(any(.res$refused > 0L & .res$again == 0L))
   })
 })

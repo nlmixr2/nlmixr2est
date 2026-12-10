@@ -71,6 +71,10 @@ likInner <- function(eta, id = 1L) {
     .Call(`_nlmixr2est_likInner`, eta, id)
 }
 
+.foceiLagProbe <- function(eta, id, mode) {
+    .Call(`_nlmixr2est_foceiLagProbe_`, eta, id, mode)
+}
+
 .nTrustInner <- function() {
     .Call(`_nlmixr2est_nTrustInnerGet`)
 }

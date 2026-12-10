@@ -107,7 +107,8 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          const arma::cube& dOiEst, const arma::vec& tr28,
                          int neta, int nth, int nsg, int nom,
                          const arma::ivec& dirTh, const arma::ivec& sigCol,
-                         arma::vec& g_out, arma::mat& etaP_out, bool innerScore_) {
+                         arma::vec& g_out, arma::mat& etaP_out, bool innerScore_,
+                         arma::vec* lamOut) {
   const int nobs = (int)a.n_rows;
   const int ndir = (int)a.n_cols;
   const int np = nth + nsg + nom;
@@ -219,6 +220,12 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   };
   mat etaP(neta, np, fill::zeros);
   for (int pp = 0; pp < np; pp++) etaP.col(pp) = -HiM * Mcol(pp);
+  // objective-as-Lagrangian multiplier: lambda = H^-1 (d log det Ht / d eta)^T (H the exact inner Hessian)
+  if (lamOut != nullptr) {
+    vec u(neta);
+    for (int l = 0; l < neta; l++) u[l] = trace(Hti * dHtD[l]);
+    *lamOut = HiM * u;
+  }
   // Finite inner tolerances leave a nonzero score: carry the ETA response
   // through the likelihood as well as the determinant. At the mode this vanishes.
   // Off by request for an eta that is not an inner mode (the VAE encoder's).
@@ -444,7 +451,7 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
                              const arma::cube& dOiEst, const arma::vec& tr28,
                              int neta, int nth, int nsg, int nom,
                              const arma::ivec& dirTh, const arma::ivec& sigCol, int fp,
-                             arma::vec& g_out, arma::mat& etaP_out, int censOpt) {
+                             arma::vec& g_out, arma::mat& etaP_out, int censOpt, arma::vec* lamOut) {
   const int nobs = (int)a.n_rows;
   const int ndir = (int)a.n_cols;
   const int np = nth + nsg + nom;
@@ -479,6 +486,7 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
       D(l, m) = v; }
     dHtD[s] = D; }
   vec Cen(neta); for (int l = 0; l < neta; l++) Cen[l] = 0.5 * trace(Hti * dHtD[l]);
+  if (lamOut != nullptr && !fp) *lamOut = HfInv * (2.0 * Cen);   // objective-Lagrangian multiplier H^-1 (d log det Ht / d eta)^T
   auto ouRc = [&](const arma::vec& v) { mat M(neta, neta, fill::zeros);
     for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) { double s = 0.0; for (int o = 0; o < nobs; o++) s += v[o] * a(o, l) * a(o, m); M(l, m) = s; } return M; };
   auto typ = [&](int p) { return p < nth ? 0 : (p < nth + nsg ? 1 : 2); };

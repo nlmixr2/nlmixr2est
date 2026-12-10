@@ -24,6 +24,12 @@
 // mutates after a fit starts.
 struct OdeModelReg {
   rxSolveF *fns = NULL;
+  // this model's own dosing modifiers (f/alag/rate/dur), modeled-time and per-record output
+  // functions, passed to rxode2's ind_solve_peer(): the solve's own table is the pool model's
+#ifdef RXODE2_PEER_SOLVE_SLOT
+  rx_peer_fns peer;
+#endif
+  bool peerOk = false;
   const char *name = NULL;
   std::vector<std::string> lhsNames;
   int neq = 0;
@@ -102,6 +108,9 @@ static OdeModelReg _odeReg[odeSlotN];
 // header does not say which model filled it.  So a model other than the solved
 // one keeps its own block only while the solved model keeps none.
 static inline bool odeSwapScOwn(const OdeModelReg &m, rx_solve *rx) {
+#ifdef RXODE2_SUBJCONST_TAG
+  (void)m; (void)rx; return true;   // rxode2 stamps each block with its model: every model keeps its own
+#endif
   if (rx == NULL || rx->nSubjConst <= 0) return true;
   return rx->op != NULL && m.scMv == rx->op->modNamePtr;
 }
@@ -138,8 +147,17 @@ static void odeSwapModelsInit() {
 
 static inline bool odeSlotOk(int slot) { return slot >= 0 && slot < odeSlotN; }
 
-// is the identifier at [at, e) the target of an assignment: first on its statement, then `=` (not `==`)?
-static bool odeSwapTextAssigns(const std::string &txt, size_t at, size_t e) {
+// does the model text READ the name: use it as a whole identifier (not as a part of a longer one) other than as the target of
+// an assignment (`ke0=2000;` makes the parameter slot of ke0 dead: the model never reads what the vector holds)?
+// is txt[at, e) a whole identifier (not part of a longer one)?
+static bool odeSwapWholeIdent(const std::string &txt, size_t at, size_t e) {
+  const std::string idc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.";
+  const bool lo = at == 0 || idc.find(txt[at - 1]) == std::string::npos;
+  const bool hi = e >= txt.size() || idc.find(txt[e]) == std::string::npos;
+  return lo && hi;
+}
+// is txt[at, e) the target of an assignment: first on its statement, then `=` (not `==`)?
+static bool odeSwapAssignTarget(const std::string &txt, size_t at, size_t e) {
   size_t b = at;
   while (b > 0 && (txt[b - 1] == ' ' || txt[b - 1] == '\t')) --b;
   const bool first = b == 0 || txt[b - 1] == '\n' || txt[b - 1] == ';';
@@ -148,17 +166,11 @@ static bool odeSwapTextAssigns(const std::string &txt, size_t at, size_t e) {
   while (f < txt.size() && (txt[f] == ' ' || txt[f] == '\t')) ++f;
   return f < txt.size() && txt[f] == '=' && !(f + 1 < txt.size() && txt[f + 1] == '=');
 }
-
-// does the model text READ the name: use it as a whole identifier (not as a part of a longer one) other than as the target of
-// an assignment (`ke0=2000;` makes the parameter slot of ke0 dead: the model never reads what the vector holds)?
 static bool odeSwapTextReads(const std::string &txt, const std::string &nm) {
   if (nm.empty()) return false;
-  const std::string idc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.";
   for (size_t at = txt.find(nm); at != std::string::npos; at = txt.find(nm, at + 1)) {
-    const bool lo = at == 0 || idc.find(txt[at - 1]) == std::string::npos;
     const size_t e = at + nm.size();
-    const bool hi = e >= txt.size() || idc.find(txt[e]) == std::string::npos;
-    if (lo && hi && !odeSwapTextAssigns(txt, at, e)) return true;
+    if (odeSwapWholeIdent(txt, at, e) && !odeSwapAssignTarget(txt, at, e)) return true;
   }
   return false;
 }
@@ -342,6 +354,27 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   List mv = rxode2::rxModelVars_(RObject(obj));
   rxUpdateFuns(as<SEXP>(mv["trans"]), fns);
   _odeReg[slot].fns = fns;
+#ifdef RXODE2_PEER_SOLVE_SLOT
+  {
+    // the model's own function table, by name from its compiled library (trans[14..18]: F, LAG, RATE,
+    // DUR, mtime), the way rxode2 resolves the installed model's
+    SEXP tr = as<SEXP>(mv["trans"]);
+    OdeModelReg &r = _odeReg[slot];
+    std::memset(&r.peer, 0, sizeof(r.peer));
+    const char *lib = CHAR(STRING_ELT(tr, 0));
+    r.peer.fns.f = (t_F) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 14)));
+    r.peer.fns.lag = (t_LAG) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 15)));
+    r.peer.fns.rate = (t_RATE) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 16)));
+    // the records of the other models' sensitivity states (a table another model built) are not read by this one's rate()
+    r.peer.cmtOwn = r.neq - r.nSens > 0 ? r.neq - r.nSens : 0;
+    r.peer.fns.dur = (t_DUR) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 17)));
+    r.peer.fns.mtime = (t_calc_mtime) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 18)));
+    r.peer.calc_lhs = fns->calc_lhs;
+    r.peer.nlhs = r.nlhs;
+    r.peerOk = ind_solve_peer != NULL && r.peer.fns.f != NULL && r.peer.fns.lag != NULL &&
+      r.peer.fns.dur != NULL && r.peer.calc_lhs != NULL;
+  }
+#endif
   odeSwapCheckInnerFamilyLayouts();
   for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) _odeReg[slot].adjLay[i] = -1;
   _odeReg[slot].hasAdj = nmAdjLayout != NULL && nmAdjLayout(mv, 0, _odeReg[slot].adjLay) == 0;
@@ -531,6 +564,10 @@ void odeSwapClear(int slot) {
   OdeModelReg &m = _odeReg[slot];
   if (m.fns != NULL) rxClearFuns(m.fns);
   m.fns = NULL; m.name = NULL; m.neq = 0; m.nlhs = 0; m.loaded = false;
+  m.peerOk = false;
+#ifdef RXODE2_PEER_SOLVE_SLOT
+  std::memset(&m.peer, 0, sizeof(m.peer));
+#endif
   m.nSens = 0; m.npars = 0; m.nPriv = 0; m.ndiff = 0; m.ndiffSet = false;
   m.esDims = false; m.esNState = m.esNParam = m.esNParam2 = m.esNParam3 = m.esUseCalcJac = 0;
   m.scN = 0; m.scGen = -1; m.scCores = 0; m.scOwn = false; m.scMv.clear();
@@ -704,10 +741,16 @@ void OdeSwapCmtScope::unshift() {
   _saved.clear();
 }
 
+// The subject whose CMT column this thread has rebased, and for which slot.  A solve's output function and the
+// seed callback inside it both ask for the same basis: the inner scope finds the column already there.
+static thread_local const rx_solving_options_ind *_cmtScopeInd = NULL;
+static thread_local int _cmtScopeSlot = -1;
+
 OdeSwapCmtScope::OdeSwapCmtScope(int slot, rx_solving_options *op,
                                  rx_solving_options_ind *ind) {
   int d = odeSwapCmtDelta(slot);
   if (d == 0 || op == NULL || ind == NULL) return;   // no cmtCov -> accessors no-op
+  if (_cmtScopeInd == ind && _cmtScopeSlot == slot) return;   // already in this model's basis (nested scope)
   const OdePoolPlan &p = odeSwapPlan();
   // physical compartments = states that are not sensitivities; identical for every
   // peer (they share one user model), so the pool's own counts define it
@@ -717,11 +760,13 @@ OdeSwapCmtScope::OdeSwapCmtScope(int slot, rx_solving_options *op,
   if (nPhys < 1) return;
   _op = op; _ind = ind; _delta = d; _nPhys = nPhys;
   shift(-_delta);                 // pool basis -> this peer's basis
+  _cmtScopeInd = ind; _cmtScopeSlot = slot;
 }
 
 OdeSwapCmtScope::~OdeSwapCmtScope() {
   if (_delta == 0) return;
   unshift();                      // back to the pool basis for the next reader
+  _cmtScopeInd = NULL; _cmtScopeSlot = -1;
   _delta = 0;
 }
 
@@ -930,8 +975,19 @@ void odeSwapSolveInd(int slot, int rxId) {
   }
   // the individual uses this model's own cache of subject-level values
   odeSwapUseCache(slot, getSolvingOptionsInd(rxl, rxId));
+#ifdef RXODE2_PEER_SOLVE_SLOT
+  if (odeSwapLoaded(slot) && _odeReg[slot].peerOk) {
+    // the slot's own dosing modifiers and per-record output function, not the pool model's
+    ind_solve_peer(rxl, rxId, f->dydt_liblsoda, f->dydt_lsoda_dum,
+                   f->jdum_lsoda, f->dydt, f->update_inis, f->global_jt, &_odeReg[slot].peer);
+  } else {
+    ind_solve(rxl, rxId, f->dydt_liblsoda, f->dydt_lsoda_dum,
+              f->jdum_lsoda, f->dydt, f->update_inis, f->global_jt);
+  }
+#else
   ind_solve(rxl, rxId, f->dydt_liblsoda, f->dydt_lsoda_dum,
             f->jdum_lsoda, f->dydt, f->update_inis, f->global_jt);
+#endif
   // the switch is thread_local: back to -1 (follow ndiff alone) so a later
   // solve on this thread outside the pool is not left with the steps off
   if (hessThreadSet) _lcSetHessThread(-1);
