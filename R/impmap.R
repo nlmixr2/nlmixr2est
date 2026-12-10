@@ -1542,10 +1542,17 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
 #' @return the covariance, or `NULL` when there is none
 #' @noRd
 .impCovRepair <- function(info) {
-  if (!is.matrix(info) || nrow(info) == 0L) {
+  if (!is.matrix(info) || nrow(info) == 0L || !all(is.finite(info))) {
     return(NULL)
   }
-  .a <- .covAbs(0.5 * (info + t(info)))
+  .s <- 0.5 * (info + t(info))
+  # numerically singular: the rung of covAccept_() takes a matrix of condition 1e15 and its
+  # inverse is noise (variances of 1e13), so refuse it on every LAPACK, as before covAccept_()
+  .v <- abs(eigen(.s, symmetric = TRUE, only.values = TRUE)$values)
+  if (!all(is.finite(.v)) || min(.v) <= sqrt(.Machine$double.eps) * max(.v)) {
+    return(NULL)
+  }
+  .a <- .covAbs(.s)
   if (is.null(.a)) {
     return(NULL)
   }
