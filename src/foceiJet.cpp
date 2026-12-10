@@ -317,18 +317,18 @@ static std::vector<std::unique_ptr<std::vector<double>>> _lapJetObsPool;
 static thread_local std::vector<double> *_lapJetObsMine = nullptr;
 static thread_local int _lapJetObsGen = -1;
 // the companion of the setup in use is the jets' (a model with the compiled companion leaves the last list loaded behind)
-int lapJetNVal(t_dydt companion) { return companion == &lapJetDydt ? (int)_lapJet.val.size() : 0; }
+int lapJetNVal(t_dydt companion) { return companion == &lapJetDydt ? (int)_lapJet[0].val.size() : 0; }
 void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
-  const LapJet &J = _lapJet;
+  const LapJet &J = _lapJet[0];
   const int q = J.q;
   const size_t S = (size_t)q + 2;
   rx_solve *rx = getRxSolve_();
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, id);
-  if (_lapJetObsGen != _lapJetGen) {
+  if (_lapJetObsGen != _lapJetGen[0]) {
     std::unique_ptr<std::vector<double>> k(new std::vector<double>((size_t)J.p.nSlots() * S));
     jetInitWork(J.p, k->data(), q);
     std::lock_guard<std::mutex> lock(_lapJetMutex);
-    _lapJetObsMine = k.get(); _lapJetObsGen = _lapJetGen;
+    _lapJetObsMine = k.get(); _lapJetObsGen = _lapJetGen[0];
     _lapJetObsPool.push_back(std::move(k));
   }
   double *w = _lapJetObsMine->data();
@@ -382,7 +382,7 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
     o[q + 1] = 0.0;
   }
   if (!kappa) return;
-  LapJetWork &K = lapJetWork(J);
+  LapJetWork &K = lapJetWork(J, 0);
   lapJetPars(J, pp, g, K);
   if (!K.ok) {
     for (size_t v = 0; v < J.val.size(); ++v) out[v * S + q + 1] = R_NaN;
