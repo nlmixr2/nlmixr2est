@@ -78,10 +78,11 @@
 .foceiLapPartials <- function(sp, order, toRx) {
   .n <- length(sp$syms)
   .D <- function(.e, .i) symengine::D(.e, symengine::S(sp$syms[.i]))
-  .out <- character(0)
+  .acc <- new.env(parent = emptyenv())
+  .acc$out <- character(0)
   .add <- function(.nm, .e) {
     .t <- toRx(.e)
-    if (!identical(.t, "0")) .out[[.nm]] <<- .t
+    if (!identical(.t, "0")) .acc$out[[.nm]] <- .t
   }
   for (.i in seq_len(.n)) {
     .d1 <- .D(sp$G, .i)
@@ -96,7 +97,7 @@
       }
     }
   }
-  .out
+  .acc$out
 }
 
 .foceiLapPerms3 <- list(c(1L, 2L, 3L), c(1L, 3L, 2L), c(2L, 1L, 3L), c(2L, 3L, 1L), c(3L, 1L, 2L), c(3L, 2L, 1L))
