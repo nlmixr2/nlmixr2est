@@ -75,6 +75,10 @@
   `iovMethod = "theta"` for data with a single occasion, or a model that reads
   the occasion eta more than once; these used to fail or misread the variance.
 
+- `saemControl(iovMethod = "collapsed")` now writes the per-occasion lines where
+  the user's line was, so a parameter that reads an earlier line (e.g.
+  `v <- exp(tv + eta.v + iov.v) * cl`) no longer fails to solve.
+
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
   the sensitivity carry for that covariate.  The unneeded carry columns made the
