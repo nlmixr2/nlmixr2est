@@ -505,7 +505,10 @@
     stop("internal error: unexpected etTrans column layout in .configsaem (expected 'dv' as column 6)", call. = FALSE)
   }
   .dvIsInput <- any(toupper(inPars) == "DV")
-  .dvVals <- if (.dvIsInput) dat[[.dvCol]] else NULL
+  # The kernel translates this data again: a censored row with a finite LIMIT needs its DV
+  # there, or etTrans() reads DV = 0 and swaps it with the limit (or stops when they are equal).
+  .dvKeep <- .dvIsInput || "limit" %in% tolower(names(dat))
+  .dvVals <- if (.dvKeep) dat[[.dvCol]] else NULL
   dat <- as.data.frame(dat[, -.dvCol])
   names(dat) <- vapply(
     names(dat),
@@ -521,7 +524,7 @@
   # general-likelihood models reference DV in the solve; append it as a named
   # input at the END so the fixed ID/TIME/EVID/... column layout the kernel reads
   # positionally is unchanged, while rxode2 still supplies DV to the model by name.
-  if (.dvIsInput) {
+  if (.dvKeep) {
     dat[["DV"]] <- .dvVals
   }
 
