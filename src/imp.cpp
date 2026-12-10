@@ -21,6 +21,7 @@
 #include <ctime>
 #include <chrono>
 #include <atomic>
+#include <memory>
 #include "nmMcmcRng.h"
 #include "nmParallel.h"
 #include "impQrng.h"
@@ -751,10 +752,10 @@ static void impRngSamples(arma::mat& S, const arma::vec& mode, const arma::mat& 
   }
 }
 
-// #958 combined build: impEvalJointLik() just solved this subject's
-// INNER model at this exact (theta, eta) -- when combSens is loaded,
-// that solve already carries the M-step's d(f)/d(theta)/d(V)/d(theta)
-// columns, so harvest them here (impThetaSensCollect's reuseSolve path,
+// impEvalJointLik() just solved this subject at this exact (theta, eta),
+// either the combined INNER model (#958, combSens) or the separate
+// theta-sensitivity model (#1704); both carry the M-step's
+// d(f)/d(theta)/d(V)/d(theta) columns, so harvest them here (impThetaSensCollect's reuseSolve path,
 // a pure read -- no ODE solve, no R API call, safe under the E-step's
 // own parallel region) instead of letting the M-step re-solve every
 // sample from scratch.  Skipped whenever the caller disabled harvesting
@@ -825,6 +826,7 @@ struct ImpECtx {
   const std::vector<impProp>& props;
   double negHalfLogDetOmega;
   bool its, harvestSens;
+  int likMode;   // impEvalJointLik() mode of the sample weights
   uint32_t seed0, qrPinSeed;
   const ImpEProp& P;
   const ImpQrSet& qr;
@@ -858,7 +860,7 @@ static int impEStepLogWeights(const ImpECtx& c, int id, const arma::mat& S, arma
   for (int k = 0; k < nsId; ++k) {
     arma::vec eta = S.row(k).t();
     arma::vec d = eta - c.P.modes[id];
-    double qk = -impEvalJointLik(eta, id) +
+    double qk = -impEvalJointLik(eta, id, c.likMode) +
       impPropLogKernelRecip(pr, arma::as_scalar(d.t() * c.P.Hs[id] * d), c.gammaVec[id], c.neta);
     if (c.harvestSens) impHarvestSample(c.outSens[id], id, eta, qk, c.neta);
     // A proposal sample whose inner solve fails (NA/NaN, even after the
@@ -952,7 +954,7 @@ static void impEStepSubject(const ImpECtx& c, int id) {
   // cannot perturb the sampling stream, and the weight loop still leaves
   // the subject's eta at S.row(isample-1) exactly as before, preserving
   // bit-identity with the pre-xi kernel.
-  double qCenter = -impEvalJointLik(c.P.modes[id], id);
+  double qCenter = -impEvalJointLik(c.P.modes[id], id, impLikPred);
   arma::vec q(nsId);
   int nGood = impEStepLogWeights(c, id, S, q);
   // the inner solves above re-seed the engine per subject
@@ -1157,8 +1159,24 @@ static void impEStep(int nsub, int neta, const arma::ivec& isampleVec,
   uint32_t seed0 = (uint32_t)impBaseSeed();
   bool doPar = (cores > 1);
   ImpQrSet qr = impQrSetup((int)isampleVec.max(), neta);
+  // The harvest reads the solve: the combined inner model, or else the separate
+  // theta-sensitivity model.  Without a harvest the pred-only model is enough.
+  int likMode = !harvestSens ? impLikPred :
+    (impCombSensEnabled() ? impLikFull : impLikThetaSens);
+  // the theta-sensitivity model's event sensitivities, outside the parallel loop
+  std::unique_ptr<OdeSwapEsBatch> tsEvents;
+  if (likMode == impLikThetaSens) {
+    tsEvents.reset(new OdeSwapEsBatch(odeSlotThetaSens));
+    if (!tsEvents->armed() && !odeSwapEsSlotLive(odeSlotThetaSens)) {
+      // its events are not bound: no harvest, and the M-step re-solves
+      tsEvents.reset();
+      likMode = impLikPred;
+      harvestSens = false;
+    }
+  }
   ImpECtx c{neta, nExp, iter, isampleVec, gammaVec, props, negHalfLogDetOmega,
-            impIsIts(), harvestSens, seed0, qrPinSeed, P, qr, O, outS, outZk, outSens};
+            impIsIts(), harvestSens, likMode, seed0, qrPinSeed, P, qr, O, outS, outZk,
+            outSens};
   // Parallelize over base subjects, iterating a subject's mixture components
   // serially within one thread.  A base subject's expanded pseudo-subjects (id =
   // i + j*nsub) share the same underlying rxode2 solve rows, so evaluating two of
@@ -1168,6 +1186,7 @@ static void impEStep(int nsub, int neta, const arma::ivec& isampleVec,
   nmForEachSubject(rx, nsub, cores, doPar, [&](int i) {
     for (int j = 0; j < Nm; ++j) impEStepSubject(c, i + j * nsub);
   });
+  tsEvents.reset();
 
   ImpEDest D{condMean, condVar, Li, Neff, Xi, aMat};
   impEStepCombine(O, nsub, Nm, neta, outZk, D);
@@ -1386,7 +1405,7 @@ struct ImpCovObj {
   double negLogJoint(int id, int k, const arma::vec& eta, std::vector<arma::vec>* dp,
                      bool reuse, bool record) {
     if (reuse) return (*dp)[id][k] + impEtaPriorHalf(eta);
-    double v = impEvalJointLik(eta, id);
+    double v = impEvalJointLik(eta, id, impLikPred);
     if (record) (*dp)[id][k] = v - impEtaPriorHalf(eta);
     return v;
   }
@@ -1919,7 +1938,8 @@ static void impOuterSetupSampling(ImpOuterState& st) {
   // field), leaving only same-value writes from concurrent inner solves,
   // which is benign.  See odeSwap.cpp's odeSwapSolveInd for the fix and its
   // KNOWN GAP note.
-  st.harvestSens = impCombSensEnabled() && (st.nSens > 0) && !st.sir;
+  st.harvestSens = (impCombSensEnabled() || impThetaSensDensityOk()) &&
+    (st.nSens > 0) && !st.sir;
 }
 
 // Omega structure mask: only the elements estimated in the model (nonzero in
