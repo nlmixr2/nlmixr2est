@@ -8895,12 +8895,19 @@ struct LapRow {
   double l3(int i, int j, int k) const { return at(m.L3[((size_t)i * nA + j) * nA + k]); }
 };
 
+// Structural zeros of u are skipped, so a non-finite partial of an argument that does not move
+// along a direction contributes nothing instead of NaN.
 static double lapChainA2(const LapRow &R, int a, int b) {
   double v = 0.0;
   for (int i = 0; i < R.nA; ++i) {
-    v += R.l1(i) * R.u2(i, a, b);
+    const double uab = R.u2(i, a, b);
+    if (uab != 0.0) v += R.l1(i) * uab;
     const double ua = R.u1(i, a);
-    if (ua != 0.0) for (int j = 0; j < R.nA; ++j) v += R.l2(i, j) * ua * R.u1(j, b);
+    if (ua == 0.0) continue;
+    for (int j = 0; j < R.nA; ++j) {
+      const double ub = R.u1(j, b);
+      if (ub != 0.0) v += R.l2(i, j) * ua * ub;
+    }
   }
   return v;
 }
@@ -8908,11 +8915,19 @@ static double lapChainA2(const LapRow &R, int a, int b) {
 static double lapChainA3(const LapRow &R, int a, int b, int c) {
   double v = 0.0;
   for (int i = 0; i < R.nA; ++i) {
-    v += R.l1(i) * R.u3(i, a, b, c);
+    const double uabc = R.u3(i, a, b, c);
+    if (uabc != 0.0) v += R.l1(i) * uabc;
+    const double uab = R.u2(i, a, b), uac = R.u2(i, a, c), ubc = R.u2(i, b, c), ua = R.u1(i, a);
     for (int j = 0; j < R.nA; ++j) {
-      v += R.l2(i, j) * (R.u2(i, a, b) * R.u1(j, c) + R.u2(i, a, c) * R.u1(j, b) + R.u2(i, b, c) * R.u1(j, a));
-      for (int k = 0; k < R.nA; ++k)
-        v += R.l3(i, j, k) * R.u1(i, a) * R.u1(j, b) * R.u1(k, c);
+      const double s = uab * R.u1(j, c) + uac * R.u1(j, b) + ubc * R.u1(j, a);
+      if (s != 0.0) v += R.l2(i, j) * s;
+      if (ua == 0.0) continue;
+      const double uaub = ua * R.u1(j, b);
+      if (uaub == 0.0) continue;
+      for (int k = 0; k < R.nA; ++k) {
+        const double uc = R.u1(k, c);
+        if (uc != 0.0) v += R.l3(i, j, k) * uaub * uc;
+      }
     }
   }
   return v;
@@ -8943,6 +8958,27 @@ static void lapChainFill(const double *lhs, const OuterCols &C, int ko, arma::cu
   if (C.lap.nA > 0) lapChainRow(lhs, C, ko, A, C.hasA3() ? &A3 : nullptr);
 }
 
+// Validate the R-supplied tables of foceiLapChain before any of them indexes a row.
+static void lapChainCheck(const OuterCols &C, int ncol) {
+  const LapMap &m = C.lap;
+  const size_t nA = (size_t)m.nA, nd = (size_t)C.nd, ne = (size_t)m.neta;
+  if (m.nA < 0 || C.nd < 0 || m.neta < 0 || ne > nd) Rcpp::stop("foceiLapChain: bad dimensions");
+  if (m.L1.size() != nA || m.L2.size() != nA * nA || m.U1.size() != nA * nd || m.U2.size() != nA * nd * nd ||
+      (!m.L3.empty() && m.L3.size() != nA * nA * nA) || (!m.U3.empty() && m.U3.size() != nA * ne * ne * nd))
+    Rcpp::stop("foceiLapChain: table sizes do not match nA/nd/neta");
+  const std::vector<int> *tabs[] = {&m.L1, &m.L2, &m.L3, &m.U1, &m.U2, &m.U3};
+  for (const std::vector<int> *t : tabs)
+    for (int c : *t) if (c >= ncol) Rcpp::stop("foceiLapChain: column index out of range");
+  if (C.iiF.size() != C.jjF.size() || C.i3.size() != C.j3.size() || C.i3.size() != C.k3.size())
+    Rcpp::stop("foceiLapChain: index vectors differ in length");
+  for (size_t r = 0; r < C.iiF.size(); ++r)
+    if (C.iiF[r] < 0 || C.jjF[r] < 0 || C.iiF[r] >= C.nd || C.jjF[r] >= C.nd)
+      Rcpp::stop("foceiLapChain: direction index out of range");
+  for (size_t r = 0; r < C.i3.size(); ++r)
+    if (C.i3[r] < 0 || C.j3[r] < 0 || C.k3[r] < 0 || C.i3[r] >= m.neta || C.j3[r] >= m.neta || C.k3[r] >= C.nd)
+      Rcpp::stop("foceiLapChain: third-order index out of range");
+}
+
 // [[Rcpp::export]]
 List foceiLapChain(const arma::mat &M, List lap, IntegerVector iiF, IntegerVector jjF, int nd,
                    IntegerVector i3, IntegerVector j3, IntegerVector k3) {
@@ -8953,6 +8989,7 @@ List foceiLapChain(const arma::mat &M, List lap, IntegerVector iiF, IntegerVecto
   C.lap.U1 = _ivFrom(lap["U1"]); C.lap.U2 = _ivFrom(lap["U2"]); C.lap.U3 = _ivFrom(lap["U3"]);
   C.iiF = _ivFrom(iiF); C.jjF = _ivFrom(jjF);
   C.i3 = _ivFrom(i3); C.j3 = _ivFrom(j3); C.k3 = _ivFrom(k3);
+  lapChainCheck(C, (int)M.n_cols);
   const arma::uword n = M.n_rows, ne = (arma::uword)C.lap.neta;
   arma::cube A(n, (arma::uword)nd, (arma::uword)nd, arma::fill::zeros);
   arma::mat A3(n, ne * ne * (arma::uword)nd, arma::fill::zeros);

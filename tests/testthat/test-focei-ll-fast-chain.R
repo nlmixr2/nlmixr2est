@@ -91,4 +91,32 @@ nmTest({
       c(THETA_1_ = -0.3, THETA_2_ = 0.5, ETA_1_ = 0.13, ETA_2_ = -0.07)
     )
   })
+  # one argument u, two directions; column 0 is the partial G_u, 1 is G_uu, 2 is du/d(dir 1)
+  .lap1 <- list(
+    nA = 1L,
+    neta = 1L,
+    L1 = 0L,
+    L2 = 1L,
+    L3 = integer(0),
+    U1 = c(-1L, 2L),
+    U2 = rep(-1L, 4L),
+    U3 = integer(0)
+  )
+  test_that("a non-finite partial on a direction that does not move u gives no NaN", {
+    .M <- matrix(c(1, Inf, 0.5), nrow = 1L)
+    .r <- foceiLapChain(.M, .lap1, c(0L, 0L, 1L), c(0L, 1L, 1L), 2L, integer(0), integer(0), integer(0))
+    expect_equal(.r$A[1, 1, 1], 0)
+    expect_equal(.r$A[1, 1, 2], 0)
+    expect_equal(.r$A[1, 2, 2], Inf)
+  })
+  test_that("foceiLapChain refuses tables that do not fit the solve", {
+    .M <- matrix(c(1, 2, 0.5), nrow = 1L)
+    .bad <- .lap1
+    .bad$L2 <- 3L
+    expect_error(foceiLapChain(.M, .bad, 0L, 0L, 2L, integer(0), integer(0), integer(0)), "out of range")
+    .bad <- .lap1
+    .bad$U1 <- 2L
+    expect_error(foceiLapChain(.M, .bad, 0L, 0L, 2L, integer(0), integer(0), integer(0)), "sizes")
+    expect_error(foceiLapChain(.M, .lap1, 2L, 0L, 2L, integer(0), integer(0), integer(0)), "direction")
+  })
 })
