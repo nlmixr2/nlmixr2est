@@ -4035,6 +4035,16 @@ static void conditionalInnerScore(FoceiInnerResult &result, double value,
   }
 }
 
+// The second-order model's output row at a record: its Hessian columns come from the jets when the model leaves
+// them to the engine (the columns of the model are zeros then)
+bool hessJetLoad(const List &l);   // foceiJet.cpp
+void hessJetObs(int id, double t, const double *y, double *d2);
+static bool _hessJetOn = false;
+static inline void hess2Lhs(int id, double t, double *y, double *lhs) {
+  odeLhs(rxHess2, id, t, y, lhs);
+  if (_hessJetOn) hessJetObs(id, t, y, lhs + op_focei.predHess2Offset);
+}
+
 // One observation's terms of the exact eta Hessian H, from the second-order
 // model's lhs at that row (and, for the conditional model, its score in
 // result).  False when the conditional partials are not finite.
@@ -4106,7 +4116,7 @@ static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
     if (!obs2 && !op_focei.hess2AllRows) continue;        // observations only
     double curT2 = getTime(kk2, ind);
     lhsWalkRecord(ind, jj, lhsWalk);
-    odeLhs(rxHess2, _rxId, curT2, getOpIndSolve(op, ind, jj), lhs);
+    hess2Lhs(_rxId, curT2, getOpIndSolve(op, ind, jj), lhs);
     // a dose row: the eta-space carry advanced through the record
     if (obs2 && !hess2ObsAdd(ind, kk2, ne, lhs, H, conditional, result)) return false;
   }
@@ -17963,6 +17973,7 @@ Environment foceiFitCpp_(Environment e){
       op_focei.hess2LinCmt = false;
       op_focei.hess2Neq = 0;
       op_focei.hess2Nlhs = 0;
+      _hessJetOn = false;
       if (model.containsElementNamed("lapHMod")) {
         RObject lh = model["lapHMod"];
         odeSwapRegister(odeSlotLapH, "laph", lh, &rxLapH);
@@ -17992,6 +18003,8 @@ Environment foceiFitCpp_(Environment e){
               (hasRxCens(getRxSolve_()) || hasRxLimit(getRxSolve_()))) {
             op_focei.predHess2Offset = -1;
           }
+          _hessJetOn = op_focei.predHess2Offset >= 0 && model.containsElementNamed("innerHess2Jet") &&
+            !Rf_isNull((SEXP) model["innerHess2Jet"]) && hessJetLoad(as<List>(model["innerHess2Jet"]));
           // inner-loop hess2 solves swap in their own event-sensitivity shape
           nmForceSerial = odeSwapHasEs(odeSlotHess2) &&
             (op_focei.predHess2Offset >= 0 || op_focei.conditionalHess2Offset >= 0);
@@ -18534,6 +18547,7 @@ RObject vaeInnerSetup_(Environment e) {
   // into the exact-Hessian branch against a model that is not loaded here.
   // foceiFitCpp_ resets this for the same reason; do it on this entry too.
   op_focei.predHess2Offset = -1;
+  _hessJetOn = false;
   op_focei.conditionalHess2Offset = -1;
   op_focei.varianceHess2Offset = -1;
   op_focei.hess2AllRows = false;
@@ -21946,7 +21960,7 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
       int kk = getIndIx(ind, q);
       double curT = getTime(kk, ind);
       lhsWalkRecord(ind, q, lhsWalk);
-      odeLhs(rxHess2, _rxId, curT, getOpIndSolve(op, ind, q), lhs);
+      hess2Lhs(_rxId, curT, getOpIndSolve(op, ind, q), lhs);
       if (getIndEvid(ind, kk) != 0) continue;            // dose rows: solve advanced only
       int r = 0;                                         // rx__d2pred_ order: j outer, i<=j
       for (int jc = 0; jc < neta; ++jc)

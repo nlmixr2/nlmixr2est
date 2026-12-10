@@ -3031,7 +3031,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' Add `..HdEta2`/`..sens2` to a symengine env that already carries the first-order
 #' eta sensitivities (i.e. the output of [rxUiGet.foceiHdEta]/[rxUiGet.foceiEtaS]).
 #' @noRd
-.foceiAddHdEta2 <- function(.s, conditional = FALSE, pred = NULL) {
+.foceiAddHdEta2 <- function(.s, conditional = FALSE, pred = NULL, jet = FALSE) {
   .neta <- .s$..maxEta
   .etaVars <- paste0("ETA_", seq_len(.neta), "_")
   .st <- rxode2::rxStateOde(.s)
@@ -3061,9 +3061,20 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     .e
   }
   .lines <- character(0) # upper triangle i<=j (C++ mirrors H(j,i)=H(i,j))
-  for (.j in seq_len(.neta)) {
-    for (.i in seq_len(.j)) {
-      .lines <- c(.lines, paste0("rx__d2pred_", .i, "_", .j, "__=", .toRx(.g2(.pred, .etaVars[.i], .etaVars[.j]))))
+  .s$..hessJet <- if (jet && !conditional) .foceiHessJet(.s, .pred, .st, .neta, .s2)
+  if (!is.null(.s$..hessJet)) {
+    # the columns are the engine's to fill at the observations (`hessJetObs()`): zeros here, and the parameters the
+    # log-density reads that no other line of the model does are declared
+    .pl <- setdiff(.s$..hessJet$plain, c("t", "time"))
+    .lines <- c(
+      if (length(.pl)) sprintf("param(%s)", paste(.pl, collapse = ", ")),
+      unlist(lapply(seq_len(.neta), function(.j) paste0("rx__d2pred_", seq_len(.j), "_", .j, "__=0")))
+    )
+  } else {
+    for (.j in seq_len(.neta)) {
+      for (.i in seq_len(.j)) {
+        .lines <- c(.lines, paste0("rx__d2pred_", .i, "_", .j, "__=", .toRx(.g2(.pred, .etaVars[.i], .etaVars[.j]))))
+      }
     }
   }
   .s$..HdEta2 <- .lines
@@ -3534,7 +3545,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         .s,
         pred = if (!.getRxPredLlikOption() && .foceiOuterLlik(x[[1]])) {
           get("rx_pred_", .foceiWithLlik(rxUiGet.loadPruneSens(x)))
-        }
+        },
+        jet = .foceiHessJetOn(x[[1]])
       ),
       error = function(e) .s
     )
@@ -4338,6 +4350,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   } else {
     NULL
   }
+  # (its Hessian columns are filled at run time from the states: the list of the jets for this compiled model)
+  innerHess2Jet <- if (!is.null(innerHess2) && !is.null(s$..hessJet)) .foceiHessJetBind(s$..hessJet, innerHess2)
   innerOeta <- s$..innerOeta
   if (!is.null(innerOeta)) {
     # the inner model's own prologue (param(), cmt(), mtime()) and endpoint
@@ -4455,6 +4469,11 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     inner = inner,
     # (an adjoint fit keeps no second-order model then: nothing reads it, and the sweep model sizes the pool)
     innerHess2 = if (!is.null(.lapH) && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) NULL else innerHess2,
+    innerHess2Jet = if (!is.null(.lapH) && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
+      NULL
+    } else {
+      innerHess2Jet
+    },
     lapHMod = .lapH$augMod,
     lapH = .lapH$meta,
     lapHWhy = .lapHWhy,
@@ -4591,7 +4610,7 @@ rxUiGet.focei <- function(x, ...) {
     .w <- vapply(
       seq_along(.s2),
       function(i) {
-        inherits(.s2[[i]], "rxode2")
+        inherits(.s2[[i]], "rxode2") || identical(names(.s2)[i], "innerHess2Jet")
       },
       logical(1),
       USE.NAMES = FALSE
@@ -4638,7 +4657,7 @@ rxUiGet.foce <- function(x, ...) {
     .w <- vapply(
       seq_along(.s2),
       function(i) {
-        inherits(.s2[[i]], "rxode2")
+        inherits(.s2[[i]], "rxode2") || identical(names(.s2)[i], "innerHess2Jet")
       },
       logical(1),
       USE.NAMES = FALSE
@@ -4685,7 +4704,7 @@ rxUiGet.ebe <- function(x, ...) {
     .w <- vapply(
       seq_along(.s2),
       function(i) {
-        inherits(.s2[[i]], "rxode2")
+        inherits(.s2[[i]], "rxode2") || identical(names(.s2)[i], "innerHess2Jet")
       },
       logical(1),
       USE.NAMES = FALSE
@@ -6461,6 +6480,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       !is.null(.ret$model$innerHess2Llik)
   ) {
     .ret$model$innerHess2 <- .ret$model$innerHess2Llik
+    .ret$model$innerHess2Jet <- .ret$model$innerHess2JetLlik
   }
   ## the model the C++ core registers as the inner slot: innerLlik when present
   ## (an ll() fit), else inner.  Installing another model's shape under the inner

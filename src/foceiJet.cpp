@@ -324,3 +324,81 @@ t_dydt lapJetLoad(const Rcpp::List &l) {
   _lapJetGen++;
   return &lapJetDydt;
 }
+
+// ---- the exact eta Hessian of the log-density (the second-order inner model's rx__d2pred_ columns) on jets ----
+// The model carries the states x, S_i = dx/deta_i and S2_ij = d2x/deta_i deta_j; the log-density L is an operation
+// list of them (inputs in this order: the states, the etas, the plain parameters).  A jet pass with ONE lane along b
+// gives b' H b as its second derivative when the state inputs carry S b and sigma = b' S2 b: the diagonal with
+// b = e_i and, with b = e_i + e_j, the off-diagonal H_ij = (b' H b - H_ii - H_jj) / 2.
+struct HessJet {
+  JetProg p;
+  int q = 0, nSt = 0, nS = 0;           // etas, states in the list, entries per state (x, S_1..q, S2 pairs)
+  std::vector<int> xS;                  // nSt x nS positions of the model's states, -1 none
+  std::vector<int> eta;                 // positions of the etas
+  std::vector<int> plPar;               // positions of the plain inputs (-1: time)
+};
+static HessJet _hessJet;
+static std::vector<std::unique_ptr<std::vector<double>>> _hessPool;
+static int _hessGen = 0;
+static thread_local std::vector<double> *_hessMine = nullptr;
+static thread_local int _hessMineGen = -1;
+bool hessJetLoad(const Rcpp::List &l) {
+  if (_lapJetUpd == nullptr) _lapJetUpd = (lapJetUpd_t) R_GetCCallable("rxode2", "_update_par_ptr");
+  if (_lapJetUpd == nullptr) return false;
+  auto iv = [&](const char *nm) { return Rcpp::as<std::vector<int>>(l[nm]); };
+  HessJet J;
+  J.q = Rcpp::as<int>(l["q"]); J.nSt = Rcpp::as<int>(l["nSt"]);
+  J.p = jetProgFromR(l["op"], l["a"], l["b"], l["const"], Rcpp::as<int>(l["nIn"]), l["out"]);
+  J.nS = 1 + J.q + J.q * (J.q + 1) / 2;
+  J.xS = iv("xS"); J.eta = iv("eta"); J.plPar = iv("plPar");
+  if (J.q < 1 || J.q > 8 || J.p.out.size() != 1 || J.xS.size() != (size_t)J.nSt * J.nS || J.eta.size() != (size_t)J.q ||
+      J.p.nIn != J.nSt + J.q + (int)J.plPar.size())
+    Rcpp::stop("Hessian jets: inconsistent list");
+  _hessJet = J;
+  _hessPool.clear();
+  _hessGen++;
+  return true;
+}
+// d2[r], r = 0 .. q (q + 1) / 2 - 1 in the order of rx__d2pred_: eta j outer, i <= j inner
+void hessJetObs(int id, double t, const double *y, double *d2) {
+  const HessJet &J = _hessJet;
+  const int q = J.q, nS = J.nS;
+  if (_hessMineGen != _hessGen) {
+    std::unique_ptr<std::vector<double>> k(new std::vector<double>((size_t)J.p.nSlots() * 3));
+    jetInitWork(J.p, k->data(), 1);
+    std::lock_guard<std::mutex> lock(_lapJetMutex);
+    _hessMine = k.get(); _hessMineGen = _hessGen;
+    _hessPool.push_back(std::move(k));
+  }
+  double *w = _hessMine->data();
+  rx_solve *rx = getRxSolve_();
+  rx_solving_options_ind *ind = getSolvingOptionsInd(rx, id);
+  _lapJetUpd(t, (unsigned int)id, rx, ind->idx);
+  const JetGuards g{rx->safeLog, rx->safeZero, rx->safePow};
+  const double *pp = ind->par_ptr;
+  for (size_t i = 0; i < J.plPar.size(); ++i) w[(size_t)(J.nSt + q + i) * 3] = J.plPar[i] < 0 ? t : pp[J.plPar[i]];
+  for (int k = 0; k < q; ++k) w[(size_t)(J.nSt + k) * 3] = pp[J.eta[k]];
+  auto at = [&](int j, int c) { const int p = J.xS[(size_t)j * nS + c]; return p < 0 ? 0.0 : y[p] * ind->on[p]; };
+  // b' H b for b = e_i (i2 < 0) or e_i + e_j
+  auto pass = [&](int i, int i2) {
+    for (int j = 0; j < J.nSt; ++j) {
+      double *u = w + (size_t)j * 3;
+      u[0] = at(j, 0);
+      u[1] = at(j, 1 + i) + (i2 >= 0 ? at(j, 1 + i2) : 0.0);
+      // S2 pairs (i <= j), j outer
+      auto s2 = [&](int a, int b) { return at(j, 1 + q + b * (b + 1) / 2 + a); };
+      u[2] = i2 < 0 ? s2(i, i) : s2(i, i) + s2(i2, i2) + 2.0 * s2(i, i2);
+    }
+    for (int k = 0; k < q; ++k) {
+      double *u = w + (size_t)(J.nSt + k) * 3;
+      u[1] = (k == i || k == i2) ? 1.0 : 0.0;
+    }
+    jetEvalRun(J.p, w, 1, g, 0, J.p.nOps);
+    return w[(size_t)J.p.out[0] * 3 + 2];
+  };
+  std::vector<double> dg((size_t)q);
+  for (int i = 0; i < q; ++i) dg[(size_t)i] = pass(i, -1);
+  int r = 0;
+  for (int j = 0; j < q; ++j)
+    for (int i = 0; i <= j; ++i) d2[r++] = i == j ? dg[(size_t)i] : 0.5 * (pass(i, j) - dg[(size_t)i] - dg[(size_t)j]);
+}

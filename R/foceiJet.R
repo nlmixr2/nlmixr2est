@@ -699,3 +699,99 @@
   jet$vPar <- .pos[jet$late]
   if (anyNA(c(jet$eta, jet$wt, .pos))) NULL else jet
 }
+
+#' The exact eta Hessian of the log-density as an operation list of the model's states (run-time jets)
+#'
+#' The second-order inner model carries the states x, S_i = dx/deta_i and S2_ij = d2x/deta_i deta_j.  Its output
+#' `rx__d2pred_i_j__` = d2 L / deta_i deta_j is a function of them, the etas and the parameters of L alone: the callback
+#' of the engine (`hessJetObs()`, src/foceiJet.cpp) evaluates L on jets along b = e_i and e_i + e_j.
+#' @param s symengine environment of the build
+#' @param pred the log-density (symengine)
+#' @param st the model states
+#' @param neta number of etas
+#' @param s2 the second-order sensitivity ODE lines
+#' @return list (`prog`, the names of the inputs) or `NULL` when the list does not cover L
+#' @noRd
+.foceiHessJet <- function(s, pred, st, neta, s2) {
+  .t <- .foceiUnbracket(rxode2::rxFromSE(pred))
+  .eta <- paste0("ETA_", seq_len(neta), "_")
+  .vars <- all.vars(str2lang(.t))
+  .plain <- setdiff(.vars, c(st, .eta, names(.foceiJetConst)))
+  .prog <- .foceiJetCompile(paste0("rx_hv_=", .t), c(st, .eta, .plain), "rx_hv_", .plain)
+  if (is.null(.prog)) {
+    return(NULL)
+  }
+  .have <- sub(
+    "^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$",
+    "\\1",
+    grep("^\\s*d/dt\\(", c(s$..sens, s2), value = TRUE)
+  )
+  .pairs <- do.call(rbind, lapply(seq_len(neta), function(.j) cbind(i = seq_len(.j), j = .j)))
+  .nm <- function(.x) {
+    .n <- c(
+      .x,
+      paste0("rx__sens_", .x, "_BY_", .eta, "__"),
+      paste0("rx__sens_", .x, "_BY_", .eta[.pairs[, "i"]], "_BY_", .eta[.pairs[, "j"]], "__")
+    )
+    .z <- .n %in% s$..sensZero
+    if (any(!.z & !.n %in% c(.have, st))) {
+      return(NULL)
+    }
+    ifelse(.z, NA_character_, .n)
+  }
+  .xs <- lapply(st, .nm)
+  if (any(vapply(.xs, is.null, NA))) {
+    return(.foceiAnalyticNote("a sensitivity state of the second-order model is not in its equations"))
+  }
+  list(
+    prog = .prog,
+    st = st,
+    eta = .eta,
+    plain = .plain,
+    xS = do.call(rbind, .xs),
+    pairs = .pairs
+  )
+}
+
+#' The list of `.foceiHessJet()` for the compiled second-order model
+#' @param jet list of `.foceiHessJet()`
+#' @param mod the compiled model
+#' @return the list for `hessJetLoad()`
+#' @noRd
+.foceiHessJetBind <- function(jet, mod) {
+  .mv <- rxode2::rxModelVars(mod)
+  .stt <- .mv$state
+  .par <- .foceiUnbracket(.mv$params)
+  .xs <- matrix(match(jet$xS, .stt) - 1L, nrow(jet$xS))
+  .xs[is.na(jet$xS)] <- -1L
+  .pos <- match(jet$plain, .par) - 1L
+  .pos[jet$plain %in% c("t", "time")] <- -1L
+  .eta <- match(jet$eta, .par) - 1L
+  if (anyNA(c(.xs, .pos, .eta))) {
+    stop("the second-order model lacks a state or parameter of its Hessian jets", call. = FALSE)
+  }
+  .p <- jet$prog
+  .nS <- length(jet$st)
+  list(
+    q = length(jet$eta),
+    nSt = .nS,
+    nIn = .p$nIn,
+    op = .p$op,
+    a = .p$a,
+    b = .p$b,
+    const = .p$const,
+    out = .p$out,
+    xS = as.integer(t(.xs)),
+    eta = as.integer(.eta),
+    plPar = as.integer(.pos)
+  )
+}
+
+#' Does the second-order inner model leave its Hessian columns to the engine's jets?
+#' @param ui model UI
+#' @noRd
+.foceiHessJetOn <- function(ui) {
+  .foceiLapJetOn() &&
+    !identical(getOption("nlmixr2est.laplaceHessJet", TRUE), FALSE) &&
+    isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))
+}

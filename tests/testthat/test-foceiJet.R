@@ -335,9 +335,43 @@ test_that("the list in three groups gives the same values", {
   expect_equal(.o$nPre, 2L)
   expect_equal(.o$nEq, 3L)
   .X <- array(0, c(3L, 4L, 1L))
-  .X[, , 1] <- cbind(c(1.5, 0.3, 0.2), c(0.1, 1, 0), c(0.4, 0, 0), c(2, 0, 0))
+  .X[,, 1] <- cbind(c(1.5, 0.3, 0.2), c(0.1, 1, 0), c(0.4, 0, 0), c(2, 0, 0))
   expect_identical(.foceiJetEval(.o, .X), .foceiJetEval(.p, .X))
   # rxode2's power functions and constants
   .q <- .foceiJetCompile("u=Rx_pow_di(x,2)+M_2PI*Rx_pow(x,0.5)", "x")
   expect_equal(.foceiJetEval(.q, array(c(4, 1, 0), c(3L, 1L, 1L)))[, 1, 1], c(16 + 4 * pi, 8 + pi / 2, 2 - pi / 16))
+})
+
+test_that("one lane of jets gives the Hessian of the log-density from the first and second order states", {
+  # the engine's callback of the second-order inner model: b' H b with one lane along b, sigma = b' S2 b
+  .p <- .foceiJetCompile(
+    "f=x/exp(tv+e2)\nr=(a+b*f)^2\nL=-0.5*(log(2*pi)+log(r)+(DV-f)^2/r)",
+    c("x", "e1", "e2", "tv", "a", "b", "DV"),
+    "L",
+    c("tv", "a", "b", "DV")
+  )
+  .xf <- quote(2 + 0.3 * e1 + 0.2 * e2 + 0.1 * e1 * e2 + 0.05 * e1^2)
+  .e1 <- 0.4
+  .e2 <- 0.7
+  .S <- c(0.3 + 0.1 * .e2 + 0.1 * .e1, 0.2 + 0.1 * .e1)
+  .S2 <- matrix(c(0.1, 0.1, 0.1, 0), 2)
+  .pass <- function(b) {
+    .X <- array(0, c(3L, 7L, 1L))
+    .X[1, 1, 1] <- eval(.xf, list(e1 = .e1, e2 = .e2))
+    .X[2, 1, 1] <- sum(b * .S)
+    .X[3, 1, 1] <- sum(outer(b, b) * .S2)
+    .X[1, 2:3, 1] <- c(.e1, .e2)
+    .X[2, 2:3, 1] <- b
+    .X[1, 4:7, 1] <- c(1.2, 0.7, 0.1, 3.3)
+    .foceiJetEval(.p, .X)[3, 1, 1]
+  }
+  .sym <- quote(-0.5 * (log(2 * pi) + log((0.7 + 0.1 * (XF / exp(1.2 + e2)))^2) +
+    (3.3 - XF / exp(1.2 + e2))^2 / (0.7 + 0.1 * (XF / exp(1.2 + e2)))^2))
+  .sym <- do.call(substitute, list(.sym, list(XF = .xf)))
+  .H <- function(i, j) eval(D(D(.sym, c("e1", "e2")[i]), c("e1", "e2")[j]), list(e1 = .e1, e2 = .e2))
+  .d1 <- .pass(c(1, 0))
+  .d2 <- .pass(c(0, 1))
+  expect_equal(.d1, .H(1, 1), tolerance = 1e-12)
+  expect_equal(.d2, .H(2, 2), tolerance = 1e-12)
+  expect_equal((.pass(c(1, 1)) - .d1 - .d2) / 2, .H(1, 2), tolerance = 1e-12)
 })
