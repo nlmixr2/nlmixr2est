@@ -556,22 +556,47 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
 #' `rx_dpred_<k>_` lines from the state sensitivities already bound in `s`
 #'
 #' @inheritParams .saemNewtonSensLines
-#' @return `rx_dpred_<k>_=...` lines (k is the 1-based position in `sensPars`)
+#' @param v symengine variable to differentiate
+#' @param out output name prefix
+#' @return `<out><k>_=...` lines (k is the 1-based position in `sensPars`)
 #' @noRd
-.saemNewtonDpredLines <- function(s, sensPars, stateVars) {
+.saemNewtonDpredLines <- function(s, sensPars, stateVars, v = "rx_pred_", out = "rx_dpred_") {
+  if (!inherits(get0(v, envir = s), "Basic")) {
+    # a plain number (e.g. rx_cnu_ of a normal endpoint) is constant
+    return(paste0(out, seq_along(sensPars), "_=0"))
+  }
   vapply(
     seq_along(sensPars),
     function(k) {
       .p <- sensPars[k]
-      .terms <- paste0("D(rx_pred_, ", .p, ")")
+      .terms <- paste0("D(", v, ", ", .p, ")")
       if (length(stateVars) > 0L) {
-        .terms <- c(.terms, paste0("rx__sens_", stateVars, "_BY_", .p, "__*D(rx_pred_, ", stateVars, ")"))
+        .terms <- c(.terms, paste0("rx__sens_", stateVars, "_BY_", .p, "__*D(", v, ", ", stateVars, ")"))
       }
       .l <- eval(parse(text = paste0("with(s, ", paste(.terms, collapse = "+"), ")")))
-      paste0("rx_dpred_", k, "_=", rxode2::rxFromSE(.l))
+      paste0(out, k, "_=", rxode2::rxFromSE(.l))
     },
     character(1),
     USE.NAMES = FALSE
+  )
+}
+
+#' Exact d(mean)/d(phi0) and d(sd)/d(phi0) of a censored general likelihood
+#'
+#' @inheritParams .saemNewtonSensLines
+#' @return `rx_dcmu_<k>_`/`rx_dcsd_<k>_` lines, or `NULL` when the censoring
+#'   DV, limit or degrees of freedom move with a phi0 (no exact score here)
+#' @noRd
+.saemNewtonCensLines <- function(s, sensPars, stateVars) {
+  for (.v in c("rx_cx_", "rx_cnu_", "rx_clim_")) {
+    .d <- sub("^[^=]*=", "", .saemNewtonDpredLines(s, sensPars, stateVars, .v, "rx_d_"))
+    if (any(.d != "0")) {
+      return(NULL)
+    }
+  }
+  c(
+    .saemNewtonDpredLines(s, sensPars, stateVars, "rx_cmu_", "rx_dcmu_"),
+    .saemNewtonDpredLines(s, sensPars, stateVars, "rx_csd_", "rx_dcsd_")
   )
 }
 
@@ -616,6 +641,13 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
     }
     if (is.null(.sensLines)) {
       return(NULL)
+    }
+    if (length(.saemCensOutLines(x[[1]], .s)) > 0L) {
+      .cens <- .saemNewtonCensLines(.s, sensPars, .rxode2stateOdeNoOutput(.s))
+      if (is.null(.cens)) {
+        return(NULL)
+      }
+      .sensLines <- c(.sensLines, .cens)
     }
   }
 
