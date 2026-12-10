@@ -122,8 +122,9 @@ nmTest({
       for (.h in c("focei", "conditional")) {
         # (the inner optimum to 12 digits: at 8 the two fits' etas differ by 1e-6 and the gradient with them)
         .i <- .check(.c[[1]], .c[[2]], .h, 1e-10, 12)
-        # "focei": the adjoint model sizes the pool and the forward models are its peers; "conditional": the exact-Hessian model does
-        expect_equal(.i$poolSlot == 4L, identical(.h, "focei"))
+        # (a tie in the number of states goes to the first model, the inner one: the adjoint model is a peer with "focei" too;
+        # with "conditional" the exact-Hessian model is the widest and sizes the pool)
+        expect_false(.i$poolSlot == 4L)
         .g1 <- .foceiGradDirect(.fit(.c[[1]], .c[[2]], TRUE, .h, 1e-10, 1L, 12))
         .g4 <- .foceiGradDirect(.fit(.c[[1]], .c[[2]], TRUE, .h, 1e-10, 4L, 12))
         expect_identical(.g1, .g4)

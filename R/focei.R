@@ -4729,7 +4729,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## model) gets its own sensitivity direction, so the augmented outer model changes.
   ## Version 15: the fast gradient's augmented model integrates only the eta x direction second-order rows.
   ## Version 16: the augmented models declare the inner linCmt() carry states (#1583).
-  .cacheFormat <- 16L
+  ## Version 17: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
+  .cacheFormat <- 17L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
