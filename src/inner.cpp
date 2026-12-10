@@ -33079,9 +33079,21 @@ static bool foceiHessianInputValid(const double *theta, int n, double relStep, d
   return true;
 }
 
+// which of foceiHessianSensitivitySupport's conditions failed
+static std::string foceiFdFullSweepKernelWhy(const FoceiGradPooledSetup &G) {
+  return std::string("the fit has no sensitivity kernel at this point (") + (op_foceiUseAnalyticGrad ? "" : "gate ") +
+    (G.ok ? "" : "ok ") + (G.isLL ? "ll " : "") + (G.neta > 0 ? "" : "neta0 ") +
+    (G.neta == op_focei.neta ? "" : "netaDiff ") + (G.nLam ? "lam " : "") +
+    (G.gFold.empty() ? "" : "fold ") + (G.gScale.empty() ? "" : "covScale ") + (G.hasR ? "" : "noR ") +
+    (G.f2.empty() ? "f2empty " : "") + (G.rvar2.empty() ? "rvar2empty " : "") + (foceiHessianThetaRowsOk(G) ? "" : "thetaRows") + ")";
+}
 // The reason a fit outside the analytic Hessian's scope is refused
 static std::string foceiHessianScopeWhy(int n) {
-  if (!_gradPooled.isLL) return "the fit is outside the analytic Hessian's scope (see the outer Hessian conditions)";
+  if (!_gradPooled.isLL) {
+    if (!foceiHessianSensitivitySupport(n)) return foceiFdFullSweepKernelWhy(_gradPooled);
+    if (!foceiHessianObjectiveSupport()) return "the objective is outside the analytic Hessian's scope";
+    return "the observations are outside the analytic Hessian's scope";
+  }
   const char *w = lapInfoScopeWhy(n);
   if (w != NULL) return w;
   if (!foceiHessianObjectiveSupport())
@@ -33122,14 +33134,6 @@ static int foceiOuterHessianRun(const double *theta, int n, double relStep, doub
 // The covariance step's R from the sweep: the exact Hessian of the objective in the natural parameters
 // (thetas, Omega elements), 1/2 of it, at the modes the exact gradient polished; S from the same call's
 // per-subject scores.  False (with the reason in `why`) leaves the step to its other routes.
-// which of foceiHessianSensitivitySupport's conditions failed
-static std::string foceiFdFullSweepKernelWhy(const FoceiGradPooledSetup &G) {
-  return std::string("the fit has no sensitivity kernel at this point (") + (op_foceiUseAnalyticGrad ? "" : "gate ") +
-    (G.ok ? "" : "ok ") + (G.isLL ? "ll " : "") + (G.neta > 0 ? "" : "neta0 ") +
-    (G.neta == op_focei.neta ? "" : "netaDiff ") + (G.nLam ? "lam " : "") +
-    (G.gFold.empty() ? "" : "fold ") + (G.gScale.empty() ? "" : "covScale ") + (G.hasR ? "" : "noR ") +
-    (G.f2.empty() ? "f2empty " : "") + (G.rvar2.empty() ? "rvar2empty" : "") + ")";
-}
 // R = 1/2 the symmetrized kernel Hessian in the step's (theta, Omega) order
 static bool foceiFdFullSweepRFill(const FdFullCtx &c, const std::vector<int> &row, const arma::mat &h, arma::mat &R) {
   const int np = c.nth + c.nom;

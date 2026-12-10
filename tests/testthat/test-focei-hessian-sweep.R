@@ -510,6 +510,60 @@ nmTest({
     expect_match(.msg, "analytical outer Hessian unavailable (status -4): ", fixed = TRUE)
   })
 
+  test_that("a FOCEI fit on the adjoint gradient has no second-order model: the Hessian call names the missing parts", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .msg <- NULL
+    .seeded <- NULL
+    .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      fn(par)
+      gr(par)
+      .msg <<- tryCatch({
+        control$hessian(par)
+        "no error"
+      }, error = function(e) conditionMessage(e))
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      .f <- suppressMessages(suppressWarnings(nlmixr2(
+        one,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(
+          print = 0L,
+          calcTables = FALSE,
+          covMethod = "",
+          fast = TRUE,
+          adjointGrad = TRUE,
+          outerOpt = .probe,
+          rxControl = rxode2::rxControl(method = "liblsoda")
+        )
+      )))
+    })
+    skip_if(!isTRUE(.f$env$nAdjSeeded > 0L), "the adjoint was not seeded (rxode2 without the matching slots)")
+    expect_match(.msg, "analytical outer Hessian unavailable (status -4): ", fixed = TRUE)
+    # not the bare "outside the scope": the missing second-order rows are named
+    expect_match(.msg, "f2empty", fixed = TRUE)
+  })
+
   test_that("the trust curvature supplier warns with the reason and keeps BFGS for the rest of the fit", {
     .n <- 0L
     .ctl <- list(
