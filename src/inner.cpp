@@ -22065,25 +22065,18 @@ static void lapCensObs(const FoceiGradPooledSetup &G, rx_solving_options_ind *in
     ko++;
   }
 }
-// The Laplace model's outputs L, a_k, kappa (and the censored f, r with their derivatives) are not computed by the
+// The Laplace model's outputs L, a_k, kappa are not computed by the
 // forward model when the companion is on jets: the jets of the observation give them (lapJetObs()).  The function
 // writes them into the model's lhs row where the read-back finds them; empty without them.
 static std::function<void(double, const double *, double *)> lapObsFill(const FoceiGradPooledSetup &G, int id, bool kappa = true) {
   if (!G.lapOn || lapJetNVal(G.adjJacFn) == 0) return nullptr;
   return [&G, id, kappa](double t, const double *y, double *lhs) {
     const int ne = G.neta;
-    double jo[3 * 10];
+    double jo[10];
     lapJetObs(id, t, y, jo, kappa);
     lhs[G.predf] = jo[0];
     for (size_t d = 0; d < G.f1.size(); ++d) lhs[G.f1[d]] = jo[1 + G.fDirIdx[d]];
     lhs[G.lapKap] = jo[1 + ne];
-    if (G.lapCens < 0) return;
-    for (int v = 0; v < 2; ++v) {
-      const double *o = jo + (v + 1) * (ne + 2);
-      lhs[G.lapCens + v] = o[0];
-      for (int d = 0; d < ne; ++d) lhs[G.lapCens + 2 + v * ne + d] = o[1 + d];
-      lhs[G.lapCens + 2 + 2 * ne + v] = o[1 + ne];
-    }
   };
 }
 static bool lapReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {

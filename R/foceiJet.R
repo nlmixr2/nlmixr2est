@@ -487,7 +487,7 @@
 #' @param params parameters of the contracted model
 #' @param wNames the weight parameters
 #' @param vals list of expressions (symengine) whose own jets the callback reads at the observations: the log-density
-#'   (and, with censoring, f and r); the list `jet` has their slots in `val`
+#'   (not with censoring); the list `jet` has their slots in `val`
 #' @return the companion's tables (`row`, `col`, `val`, `h2`, `h2dim`, as rxode2's `jacComp`) with the list in `jet`, or
 #'   `NULL` with the reason in `.foceiAnalyticWhy$detail`
 #' @noRd

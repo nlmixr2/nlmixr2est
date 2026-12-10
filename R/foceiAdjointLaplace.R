@@ -362,7 +362,7 @@ NULL
       c(split$adjTheta, .eta),
       params,
       .wNames,
-      vals = c(list(.pred), if (.cens) list(.pf, .rr))
+      vals = if (!.cens) list(.pred)
     )
     if (is.null(.r)) {
       .foceiAnalyticNote(NULL)
@@ -373,9 +373,7 @@ NULL
   # stay in the model as zeros; a model the jets do not cover has them written out
   .zero <- setNames(rep("0", length(.outNames)), .outNames)
   # (the parameters the jets read at the observations are declared, as the written-out outputs would use them)
-  .vv <- unique(unlist(lapply(c(list(.pred), if (.cens) list(.pf, .rr)), function(.e) {
-    all.vars(str2lang(.foceiUnbracket(.toRx(.e))))
-  })))
+  .vv <- unique(all.vars(str2lang(.foceiUnbracket(.toRx(.pred)))))
   .vv <- setdiff(.vv, c(.st, .foceiUnbracket(.eta), "t", "time", names(.foceiJetConst)))
   .adjOf <- function(.outs, .jetFun) {
     .foceiAdjointBody(
@@ -400,8 +398,10 @@ NULL
       jet = .jetFun
     )
   }
-  .adj <- .adjOf(if (.foceiLapJetOn()) .zero else .outsSym(), if (.foceiLapJetOn()) .jet)
-  if (is.list(.adj) && .foceiLapJetOn() && is.null(.adj$jacComp$jet)) {
+  # (censored observations: their outputs stay written out, the engine scores them by the censored density)
+  .zeroOuts <- .foceiLapJetOn() && !.cens
+  .adj <- .adjOf(if (.zeroOuts) .zero else .outsSym(), if (.foceiLapJetOn()) .jet)
+  if (is.list(.adj) && .zeroOuts && is.null(.adj$jacComp$jet)) {
     .adj <- .adjOf(.outsSym(), NULL)
   }
   .outs <- .outNames

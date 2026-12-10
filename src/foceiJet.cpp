@@ -117,7 +117,7 @@ struct LapJet {
   std::vector<int> vIn, vPar;            // the others (DV, CMT); position -1: time
   std::vector<LapJetEnt> entC, ent;      // entries of parameters alone (formed with them); the others
   int nEntEq = 0;                        // of `ent`: those every call reads, the rest are gated
-  std::vector<int> val;                  // slots of the values the callback reads at the observations (L; f and r)
+  std::vector<int> val;                  // slots of the values the callback reads at the observations (L)
 };
 struct LapJetWork {
   std::vector<double> w, par, B, Bi;
@@ -226,7 +226,7 @@ static void lapJetDydt(int *neq, double t, double *y, double *dy) {
   jetEvalRun(J.p, w, q, g, J.nPre, all ? J.p.nOps : J.nEq);
   for (int i = 0; i < nE; ++i) dy[J.ent[i].dst] = lapJetEntry(J.ent[i], w + J.ent[i].slot * S, q, B, Bi);
 }
-// The jets of the values of the log-density (and of f and r of a censored fit) at an observation: for each value v the
+// The jets of the value of the log-density at an observation: for each value v the
 // q + 2 numbers value, a_1 .. a_q (the derivatives along the etas) and the weighted second derivative kappa, at
 // out[v * (q + 2)].  y: the solved states at time t.  The callback of the adjoint sweep fills these outputs of the
 // forward model with them, so the model does not compute them.  The value and a_k run along the unit directions: they
