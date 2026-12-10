@@ -429,6 +429,30 @@ test_that("collapsed IOV declines one occasion and an occasion eta read twice (#
   .ui3 <- rxode2::rxUiDecompress(.twoLevelModel())
   .ui3 <- suppressMessages(rxode2::ini(.ui3, eta.cl + eta.v ~ c(0.3, 0.01, 0.1)))
   expect_equal(.iovNativeDecline(.ui3, "saem", .d, .ctl), "collapsed IOV cannot do a correlated IIV eta")
+  # one block per parameter, so one occasion eta per parameter
+  # nolint start: object_usage_linter. rxode2 ini()/model() are NSE blocks.
+  .two <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      add.sd <- 0.7
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      iov.cl ~ 0.1 | occ
+      iov.cl2 ~ 0.1 | occ
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl + iov.cl + iov.cl2)
+      v <- exp(tv + eta.v)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  # nolint end
+  .ui4 <- rxode2::rxUiDecompress(.two())
+  expect_equal(.iovNativeDecline(.ui4, "saem", .d, .ctl), "collapsed IOV needs one occasion eta per parameter")
 })
 
 test_that("the collapsed expansion keeps a line after the lines it reads (#1818)", {
