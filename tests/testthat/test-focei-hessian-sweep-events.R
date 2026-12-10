@@ -22,8 +22,16 @@ nmTest({
       cp ~ add(add.sd) + prop(prop.sd)
     })
   }
-  hess <- function(opt, data, tol = 1e-11, mod = one, meth = "focei", ctl = foceiControl, ...) {
+  hess <- function(opt, data, tol = 1e-11, mod = one, meth = "focei", ctl = foceiControl, cores = 1L, ...) {
     .h <- NULL
+    # the plan of each fit: the sweep serves the Hessian when it was asked for and gives no reason
+    .plan <- list()
+    .origPlan <- .foceiHessianSweepPlan
+    testthat::local_mocked_bindings(.foceiHessianSweepPlan = function(...) {
+      .p <- .origPlan(...)
+      .plan[[length(.plan) + 1L]] <<- .p
+      .p
+    })
     .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       if (is.null(.h)) {
         fn(par)
@@ -49,6 +57,7 @@ nmTest({
             outerOpt = .probe,
             rxControl = rxode2::rxControl(
               method = "liblsoda",
+              cores = cores,
               atol = tol,
               rtol = tol,
               atolSens = tol,
@@ -67,7 +76,12 @@ nmTest({
         }
       )
     })
-    list(h = .h, refused = any(grepl("outer Hessian sweep:", .msg, fixed = TRUE)))
+    list(
+      h = .h,
+      refused = any(grepl("outer Hessian sweep:", .msg, fixed = TRUE)),
+      msg = .msg,
+      ran = any(vapply(.plan, function(.p) isTRUE(.p$ask) && is.null(.p$why), logical(1)))
+    )
   }
   .both <- function(data, tol = 1e-11, mod = one, ...) {
     .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), data, tol, mod, ...)
@@ -306,6 +320,170 @@ nmTest({
     expect_lt(.both(.theo(), mod = one, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-9)
   })
 
+  .evOff <- function() {
+    skip_if_not(.foceiHessianSweepOffEvents())
+  }
+  # the sweep Hessian against main's, and main's against Richardson differences of the exact gradient
+  .offOn <- function() .rec(.rec(.theo(), 1.5, 2, 0, -1), 4.5, 2, 0, 1)
+  .transitMod <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      tmtt <- 0.2
+      add.sd <- 0.7
+      prop.sd <- 0.1
+      eta.ka ~ 0.3
+      eta.cl ~ 0.3
+      eta.mtt ~ 0.1
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      mtt <- exp(tmtt + eta.mtt)
+      d/dt(depot) <- transit(3, mtt, 0.8) - ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd) + prop(prop.sd)
+    })
+  }
+  .evid7 <- function() {
+    .d <- .theo()
+    .d$EVID[.d$EVID == 1] <- 7L
+    .rec(.d, 6.5, 7, 60, 1)
+  }
+  .served <- function(data, mod, meth, ctl) {
+    .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), data, 1e-10, mod, meth, ctl)
+    .m <- hess(list(nlmixr2est.outerHessianSweep = FALSE), data, 1e-10, mod, meth, ctl)
+    expect_false(.s$refused)
+    expect_true(.s$ran)
+    expect_false(.m$ran)
+    expect_true(is.matrix(.s$h) && all(is.finite(.s$h)))
+    expect_equal(dim(.s$h), dim(.m$h))
+    expect_lt(max(abs(.s$h - .m$h)) / max(abs(.m$h)), 1e-8)
+    .s
+  }
+
+  test_that("a compartment switched off and on again: the sweep Hessian equals main's (FOCEI, FOCE)", {
+    .skip()
+    .evOff()
+    .served(.offOn(), one, "focei", foceiControl)
+    .served(.offOn(), one, "foce", foceControl)
+  })
+
+  test_that("transit() with two EVID 7 doses: the sweep Hessian equals main's (FOCEI, FOCE)", {
+    .skip()
+    .evOff()
+    .served(.evid7(), .transitMod, "focei", foceiControl)
+    .served(.evid7(), .transitMod, "foce", foceControl)
+  })
+
+  test_that("compartment-off and EVID 7 records: one and four threads give the same sweep Hessian", {
+    .skip()
+    .evOff()
+    for (.c in list(list(.offOn(), one), list(.evid7(), .transitMod))) {
+      .h1 <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .c[[1]], 1e-10, .c[[2]], cores = 1L)
+      .h4 <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .c[[1]], 1e-10, .c[[2]], cores = 4L)
+      expect_true(.h1$ran && .h4$ran)
+      expect_identical(.h1$h, .h4$h)
+    }
+  })
+
+  test_that("a rxode2 that does not form the off / EVID 7 rows keeps main's Hessian with the message", {
+    .skip()
+    for (.c in list(list(.offOn(), one), list(.evid7(), .transitMod))) {
+      .s <- hess(
+        list(nlmixr2est.outerHessianSweep = TRUE, nlmixr2est.hessianSweepOffEvents = FALSE),
+        .c[[1]],
+        1e-10,
+        .c[[2]]
+      )
+      expect_true(.s$refused)
+      expect_false(.s$ran)
+      expect_true(any(grepl("compartment-off or EVID = 7 records are not covered", .s$msg, fixed = TRUE)))
+    }
+  })
+
+  test_that("off / EVID 7 records with a lag time that reads an eta or an estimated parameter keep main's Hessian, named", {
+    .skip()
+    .evOff()
+    .lag <- function(expr) {
+      eval(parse(
+        text = sprintf(
+          "function() {
+          ini({
+            tka <- 0.45
+            tcl <- 1
+            tv <- 3.45
+            tlag <- -1.5
+            add.sd <- 0.7
+            prop.sd <- 0.1
+            eta.ka ~ 0.6
+            eta.cl ~ 0.3
+          })
+          model({
+            ka <- exp(tka + eta.ka)
+            cl <- exp(tcl + eta.cl)
+            v <- exp(tv)
+            d/dt(depot) <- -ka * depot
+            d/dt(center) <- ka * depot - cl / v * center
+            alag(depot) <- %s
+            cp <- center / v
+            cp ~ add(add.sd) + prop(prop.sd)
+          })
+        }",
+          expr
+        )
+      ))
+    }
+    # a lag that reads an eta (through an intermediate variable): declined, with its name
+    .s <- hess(
+      list(nlmixr2est.outerHessianSweep = TRUE),
+      .offOn(),
+      1e-10,
+      .lag("exp(tlag + 0.3 * eta.cl)")
+    )
+    expect_true(.s$refused)
+    expect_false(.s$ran)
+    expect_true(any(grepl("with a lag time that reads an eta or an estimated parameter", .s$msg, fixed = TRUE)))
+    # the same model on data without such records is served
+    .t <- hess(
+      list(nlmixr2est.outerHessianSweep = TRUE),
+      .theo(),
+      1e-10,
+      .lag("exp(tlag + 0.3 * eta.cl)")
+    )
+    expect_false(.t$refused)
+    expect_true(.t$ran)
+  })
+
+  test_that("the lag-time check reads through assignments and ignores a covariate lag", {
+    mk <- function(lagLine) {
+      rxode2::rxode2(eval(parse(text = sprintf(
+        "function() {
+          ini({
+            tcl <- 1
+            tlg <- -1
+            add.sd <- 0.7
+            eta.cl ~ 0.3
+          })
+          model({
+            cl <- exp(tcl + eta.cl)
+            %s
+            d/dt(depot) <- -cl * depot
+            cp <- depot * exp(tlg)
+            cp ~ add(add.sd)
+          })
+        }",
+        lagLine
+      ))))
+    }
+    expect_true(.foceiHessianSweepLagReadsDir(mk("alag(depot) <- exp(tlg)")))
+    expect_true(.foceiHessianSweepLagReadsDir(mk("lag(depot) <- cl * 0.1")))
+    expect_false(.foceiHessianSweepLagReadsDir(mk("alag(depot) <- 0.5 * WT")))
+  })
+
   test_that("records the sweep does not cover keep main's Hessian with the message", {
     .skip()
     # ss = 2 is a fact of its own: not with a dosing modifier that reads a direction
@@ -322,6 +500,10 @@ nmTest({
     # compartment off
     .d$CMT[3] <- -2
     expect_true(.foceiHessianSweepFacts(NULL, .d)$evBad)
+    # (the sweep serves these records where rxode2 forms their rows, but for a lag time that reads an eta or an
+    # estimated parameter: the facts keep them apart)
+    expect_true(.foceiHessianSweepFacts(NULL, .d)$evOff)
+    expect_false(.foceiHessianSweepFacts(NULL, .theo())$evOff)
     expect_false(.foceiHessianSweepFacts(NULL, .rec(.theo(), 5, 6, 0.5, 2))$evBad)
   })
 })

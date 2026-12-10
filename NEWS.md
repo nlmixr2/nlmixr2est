@@ -136,6 +136,10 @@
   once per fit (`fit$env$nAdjCheck`).  Without the check slots such a subject
   is declined as before.
 
+- With an rxode2 that has the one-pass adjoint sweep, the adjoint gradients and the one-sweep outer Hessian declare which
+  states of their models repeat the layout of the model's own states, so rxode2 sweeps adjoints of the model states only.
+  On five models the adjoint solve needs 17 to 45 percent fewer instructions.  An older rxode2 works as before.
+
 - `foceiControl(adjointGrad = TRUE)` also forms the exact Laplace gradient of `est = "laplace"` fits and of explicit `ll()`
   endpoints from the discrete adjoint.  The log-density is the model output; the adjoint model is
   the FOCEi one plus one contracted second-order state per state (`sum W d2x/deta2`, with `W = -H^-1/2` from the inner

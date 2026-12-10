@@ -64,6 +64,11 @@ extern "C" {
   typedef void (*nmAdjPairSet_t)(const int *tan, const int *par, const int *kind, int nDir, int nBase,
                                  int nRec, int nh, int nOut, int hess);
   extern nmAdjPairSet_t nmAdjPairSet;
+  // liblsodaadj's sweep on adjoints of the model states alone: the model-state vectors of seed sets 0 .. nRow - 1 are
+  // combinations of seed set src's block vectors (rxode2AdjXComb; the slot is nmSlotAdjXComb, one constant to renumber)
+  static const int nmSlotAdjXComb = 143;
+  typedef void (*nmAdjXComb_t)(int nRow, int src, int nBlk, const double *coef);
+  extern nmAdjXComb_t nmAdjXComb;
   // The a-posteriori check of the liblsodaadj reversal (slots 138, 139): a subject whose reversal passed through steps past the
   // stability limit of their formula on a mode the error control ignores is only trusted when rxode2's check verified it (the
   // reversed d x / d eta equals the forward tangents of the same solve).  nmAdjCheckSet() gives rxode2 the tangent map (tan[l + nE * c]
