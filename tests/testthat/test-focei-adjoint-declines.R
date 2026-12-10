@@ -189,5 +189,18 @@ nmTest({
       )
     )
     .decline(.ts, .theo(), "an mtime() or time switch moving with a parameter is not covered")
+    # a fixed mtime() from a covariate that varies within a subject
+    .mc <- .mk(
+      .ini,
+      paste(
+        .pars,
+        "mtime(t1) <- tsw",
+        "d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl * (1 + (t > t1)) / v * center; cp <- center / v; cp ~ add(add.sd) + prop(prop.sd)",
+        sep = "\n"
+      )
+    )
+    .d <- .theo()
+    .d$tsw <- ifelse(.d$TIME < 5, 6, 9)
+    .decline(.mc, .d, "an mtime() reading time or a time-varying covariate is not covered")
   })
 })

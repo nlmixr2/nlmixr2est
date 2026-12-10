@@ -304,9 +304,18 @@
     # itself refuses one); a fixed one (constants, covariates) is only a stop.  `x$mtime` holds the generated
     # mtime() lines, the time switches rxode2 declares for `t >= g(theta, eta)` included
     mtime = function(x) {
-      if (any(grepl("(^|[^A-Za-z0-9_.])(THETA|ETA)(\\[|_)[0-9]+", sub("^[^~=]*[~=]", "", x$mtime)))) {
-        "an mtime() or time switch moving with a parameter is not covered"
+      # (the prologue lines that ride with them, rx_time_pk among them, are not event times)
+      .rhs <- sub("^[^~=]*[~=]", "", grep("^\\s*mtime\\(", x$mtime, value = TRUE))
+      if (any(grepl("(^|[^A-Za-z0-9_.])(THETA|ETA)(\\[|_)[0-9]+", .rhs))) {
+        return("an mtime() or time switch moving with a parameter is not covered")
       }
+      # the fixed value is inlined into the expansion (.foceiAdjointMtimeInline()), which reads it at every step
+      .re <- paste0(
+        "(^|[^A-Za-z0-9_.])(",
+        paste(c("t", "time", "tad", "tafd", "tlast", "tfirst", x$facts$tv), collapse = "|"),
+        ")($|[^A-Za-z0-9_.])"
+      )
+      if (any(grepl(.re, .rhs))) "an mtime() reading time or a time-varying covariate is not covered"
     },
     pkTime = function(x) {
       if (any(grepl("(?<![A-Za-z0-9_.])rx_time_pk(?![A-Za-z0-9_.])", c(x$lines, x$dose), perl = TRUE))) {
