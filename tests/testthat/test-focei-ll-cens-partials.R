@@ -15,8 +15,9 @@ nmTest({
     } else if (is.finite(limT)) {
       z1 <- cens * (dvT - fT) / sd
       z2 <- cens * (limT - fT) / sd
-      # a limit on the wrong side of DV: likInner0's logspace_sub takes |cdf(z1) - cdf(z2)|
-      -(log(abs(exp(lc(z1)) - exp(lc(z2)))) - lc(-z2))
+      # a limit on the wrong side of DV: likInner0's logspace_sub takes |cdf(z1) - cdf(z2)|,
+      # finite_log_prob clamps an empty one
+      -(log(max(abs(exp(lc(z1)) - exp(lc(z2))), .Machine$double.xmin)) - lc(-z2))
     } else {
       -lc(cens * (dvT - fT) / sd)
     }
@@ -52,6 +53,8 @@ nmTest({
       .case(162),
       .case(162, lim = 0.5),
       .case(162, lim = 4),
+      # a limit equal to DV: the difference term is clamped flat
+      .case(162, lim = 3),
       .case(42, nu = 5, cens = -1, lim = 2),
       .case(162, cens = 0, lim = 1),
       .case(160, cens = -1, f = 2.5, lam = 0.5),
