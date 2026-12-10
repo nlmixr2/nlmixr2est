@@ -68,6 +68,19 @@ nmTest({
     .check(.mF, .sim(.mF), "focei")
   })
 
+  test_that("an eta in f() with a lag that has only a theta, the adjoint model the pool and a peer", {
+    .skipDisc()
+    .mFL <- .pk(
+      "f(depot) <- 1 / (1 + exp(-(tf + eta.f))); alag(depot) <- exp(tlag)",
+      "tf <- 0.4; tlag <- -1",
+      "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1"
+    )
+    .d <- .sim(.mFL)
+    .check(.mFL, .d, "focei")
+    .i <- .check(.mFL, .d)
+    expect_false(.i$poolSlot == 4L)
+  })
+
   test_that("an eta in an initial condition, two endpoints and a record covariate, adjoint model a peer", {
     .skipDisc()
     .mI <- function() {
