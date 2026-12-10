@@ -22193,8 +22193,9 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
 // moves only the eta (perturbing an ODE-entering theta goes non-finite); a non-mu theta
 // moves th[thPos[p]].
 //
-// `etaPOut` is left EMPTY on purpose: ll() has no Eq-48 warm start, and the caller reads
-// an empty cube as "no etaP" (etaPValid = 0), matching the R route's etaP = NULL.
+// `etaPOut` is left EMPTY unless asked for (gradWantEtaP): the forward ll() route has no Eq-48 warm start, and the
+// caller reads an empty cube as "no etaP" (etaPValid = 0), matching the R route's etaP = NULL.  The adjoint (G.lapOn)
+// has one.
 // Per-subject kernel-space columns (nKer x nsub) of the last pooled gradient, DV-transform
 // Jacobian included; read by analyticOuterGradDirect for the per-subject split.
 static arma::mat _gradIndKer;
@@ -24922,6 +24923,8 @@ static bool analyticOuterGradDirect(double *theta, double *g) {
   const int cores = getOpCores(getSolvingOptions(rx));
   arma::vec gv; arma::cube etaP;
   _gradEtaHat.reset();
+  ScopedRestore<bool> _want(gradWantEtaP);
+  gradWantEtaP |= G.lapOn;   // the Laplace sweep has d eta-hat / d p at hand: the next inner warm start
   if (!gradDirectKernel(G, thv, ebes, Oi, dOiEst, tr28, cores, nKer, gv, etaP)) return false;
   arma::vec gp;
   if (!gradDirectGather(G, gv, nKer, npars, gp)) return false;
