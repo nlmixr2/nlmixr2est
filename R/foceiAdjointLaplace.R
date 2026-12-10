@@ -342,7 +342,8 @@ NULL
     if (.cens) c("rx_cf_", "rx_cr_", paste0("rx_cf1_", .eta), paste0("rx_cr1_", .eta), "rx_ckf_", "rx_ckr_")
   )
   # the output lines in symbolic form (the censored ones as symengine expressions in `.cSe`)
-  .cSe <- NULL
+  .acc <- new.env(parent = emptyenv()) # what the helpers below collect
+  .acc$.cSe <- NULL
   .outsSym <- function() {
     .o <- c(
       rx_predf_ = .toRx(.pred),
@@ -350,7 +351,7 @@ NULL
       rx_lkap_ = .toRx(.con(.pred, function(.p, .r) .g2n(.pred, .p, .r)))
     )
     if (.cens) {
-      .cSe <<- c(
+      .acc$.cSe <- c(
         list(rx_cf_ = .pf, rx_cr_ = .rr),
         setNames(lapply(.eta, function(.p) .g1(.pf, .p)), paste0("rx_cf1_", .eta)),
         setNames(lapply(.eta, function(.p) .g1(.rr, .p)), paste0("rx_cr1_", .eta)),
@@ -359,7 +360,7 @@ NULL
           rx_ckr_ = .con(.rr, function(.p, .r) .g2n(.rr, .p, .r))
         )
       )
-      .o <- c(.o, vapply(.cSe, .toRx, ""))
+      .o <- c(.o, vapply(.acc$.cSe, .toRx, ""))
     }
     .o
   }
@@ -376,7 +377,7 @@ NULL
       .wNames,
       .sgSe,
       .icSe,
-      .cSe
+      .acc$.cSe
     ))
   }
   # the outputs the jets compute themselves (the callback fills them at the observations, from the solved states)
@@ -494,23 +495,24 @@ NULL
 #' @noRd
 .foceiLapChain <- function(st, eta, dirs, wNames, state) {
   .vars <- c(st, dirs)
-  .raw <- .txt <- character(0)
+  .acc <- new.env(parent = emptyenv()) # what the helpers below collect
+  .acc$.raw <- .acc$.txt <- character(0)
   .kids <- new.env(parent = emptyenv())
   .let <- function(.t) {
     if (grepl("^([A-Za-z_][A-Za-z0-9_.]*|[0-9.]+)$", .t)) {
       return(.t)
     }
-    if (!.t %in% .txt) {
-      .txt <<- c(.txt, .t)
+    if (!.t %in% .acc$.txt) {
+      .acc$.txt <- c(.acc$.txt, .t)
     }
-    sprintf("rx_tc_%d_", match(.t, .txt))
+    sprintf("rx_tc_%d_", match(.t, .acc$.txt))
   }
   .ofModel <- function(.t) {
     .t <- .foceiUnbracket(.t)
-    if (!.t %in% .raw) {
-      .raw <<- c(.raw, .t)
+    if (!.t %in% .acc$.raw) {
+      .acc$.raw <- c(.acc$.raw, .t)
     }
-    sprintf("rx_td_%d_", match(.t, .raw))
+    sprintf("rx_td_%d_", match(.t, .acc$.raw))
   }
   .sum <- function(.t) {
     .t <- unlist(.t)
@@ -617,7 +619,7 @@ NULL
     val = function(.ex) .ofModel(rxode2::rxFromSE(.ex)),
     lines = function() {
       .ln <- function(.p, .t) if (length(.t)) sprintf("rx_%s_%d_~%s", .p, seq_along(.t), .t) else character(0)
-      list(ex = .ln("td", .raw), sum = .ln("tc", .txt))
+      list(ex = .ln("td", .acc$.raw), sum = .ln("tc", .acc$.txt))
     }
   )
 }
@@ -714,10 +716,11 @@ NULL
     .w <- .foceiLapChain(.st, .eta, .dirs, wNames, function(.x, .d, .k = NULL) {
       .toRx(.sym(c(.sens(.x, .d, .k), .sens(.x, .k, .d))))
     })
-    .all <- unlist(strsplit(c(eLines, .t1, .t2), "\n"))
+    .acc <- new.env(parent = emptyenv()) # what the helpers below collect
+    .acc$.all <- unlist(strsplit(c(eLines, .t1, .t2), "\n"))
     .set <- function(.n, .rhs) {
-      .i <- which(startsWith(gsub(" ", "", .all, fixed = TRUE), paste0("d/dt(", .n, ")=")))
-      if (length(.i) == 1L) .all[.i] <<- paste0("d/dt(", .n, ")=", .rhs())
+      .i <- which(startsWith(gsub(" ", "", .acc$.all, fixed = TRUE), paste0("d/dt(", .n, ")=")))
+      if (length(.i) == 1L) .acc$.all[.i] <- paste0("d/dt(", .n, ")=", .rhs())
     }
     .t3 <- character(0)
     for (.x in .st) {
@@ -758,7 +761,7 @@ NULL
         unlist(lapply(.cx, function(.e) vapply(.dirs, function(.d) .w$d3(.e, .d), "")))
       )
     }
-    eLines <- .all
+    eLines <- .acc$.all
     .t1 <- .t2 <- character(0)
     .tmp <- .w$lines()
     if (isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE))) {

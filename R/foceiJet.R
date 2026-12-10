@@ -96,10 +96,11 @@
 .foceiJetCompile <- function(text, inputs, outputs = NULL, plain = character(0), foldSigns = FALSE) {
   nIn <- length(inputs)
   big <- 1e9 # temporaries are numbered from `big` until the constants are counted
-  ops <- integer(0)
-  pa <- numeric(0)
-  pb <- numeric(0)
-  cst <- numeric(0)
+  acc <- new.env(parent = emptyenv()) # what the helpers below collect
+  acc$ops <- integer(0)
+  acc$pa <- numeric(0)
+  acc$pb <- numeric(0)
+  acc$cst <- numeric(0)
   env <- new.env(parent = emptyenv())
   for (i in seq_len(nIn)) {
     assign(inputs[i], c(i - 1, 1), envir = env)
@@ -109,20 +110,20 @@
     stop(structure(class = c("foceiJetDecline", "error", "condition"), list(message = what, call = NULL)))
   }
   isC <- function(r) r >= nIn && r < big
-  cval <- function(r) cst[r - nIn + 1]
+  cval <- function(r) acc$cst[r - nIn + 1]
   const <- function(v) {
-    j <- match(v, cst)
+    j <- match(v, acc$cst)
     if (is.na(j)) {
-      cst <<- c(cst, v)
-      j <- length(cst)
+      acc$cst <- c(acc$cst, v)
+      j <- length(acc$cst)
     }
     nIn + j - 1
   }
   plainIn <- inputs %in% plain
-  tplain <- logical(0)
+  acc$tplain <- logical(0)
   isP <- function(r) {
     if (r >= big) {
-      tplain[r - big + 1]
+      acc$tplain[r - big + 1]
     } else if (r < nIn) {
       plainIn[r + 1]
     } else {
@@ -133,11 +134,11 @@
     key <- paste(op, a, b)
     r <- seen[[key]]
     if (is.null(r)) {
-      ops <<- c(ops, match(op, .foceiJetOps) - 1L)
-      pa <<- c(pa, a)
-      pb <<- c(pb, b)
-      tplain <<- c(tplain, pl)
-      r <- big + length(ops) - 1
+      acc$ops <- c(acc$ops, match(op, .foceiJetOps) - 1L)
+      acc$pa <- c(acc$pa, a)
+      acc$pb <- c(acc$pb, b)
+      acc$tplain <- c(acc$tplain, pl)
+      r <- big + length(acc$ops) - 1
       seen[[key]] <- r
     }
     r
@@ -371,15 +372,15 @@
     return(.foceiAnalyticNote(paste0("the jet operation list has no variable '", miss[1], "'")))
   }
   outRef <- lapply(outputs, function(o) if (foldSigns) env[[o]] else c(mat(env[[o]]), 1))
-  nC <- length(cst)
+  nC <- length(acc$cst)
   slot <- function(r) as.integer(ifelse(r >= big, nIn + nC + (r - big), r))
   out <- vapply(outRef, function(u) slot(u[1]), 0L)
-  bIsInt <- .foceiJetOps[ops + 1L] %in% c(.foceiJetUnary, paste0("p_", .foceiJetUnary))
+  bIsInt <- .foceiJetOps[acc$ops + 1L] %in% c(.foceiJetUnary, paste0("p_", .foceiJetUnary))
   list(
-    op = as.integer(ops),
-    a = slot(pa),
-    b = ifelse(bIsInt, as.integer(pb), slot(pb)),
-    const = cst,
+    op = as.integer(acc$ops),
+    a = slot(acc$pa),
+    b = ifelse(bIsInt, as.integer(acc$pb), slot(acc$pb)),
+    const = acc$cst,
     nIn = nIn,
     out = unname(out),
     sign = vapply(outRef, function(u) u[2], 0),
@@ -508,7 +509,8 @@
   ) -
     1L
   .vars <- c(st, cs)
-  .txt <- character(0)
+  .acc <- new.env(parent = emptyenv()) # what the helpers below collect
+  .acc$.txt <- character(0)
   .hess <- !is.null(dirs)
   .nOut <- if (.hess) length(unlist(lapply(outs, `[`, c("v", "d", "l")))) else 0L
   .nbH <- if (.hess) .nB else 0L
@@ -526,12 +528,17 @@
       if (.t %in% c("0", "0.0", "")) {
         next
       }
-      if (keep && !.t %in% .txt) {
-        .txt <<- c(.txt, .t)
+      if (keep && !.t %in% .acc$.txt) {
+        .acc$.txt <- c(.acc$.txt, .t)
       }
       .a <- all.vars(str2lang(.t))
       .x <- .ixS[1L + seq_len(.q), st %in% .a, drop = FALSE]
-      .r[[length(.r) + 1L]] <- list(v = .v, o = match(.t, .txt), lanes = eta %in% .a | rowSums(!is.na(.x)) > 0, ex = .d)
+      .r[[length(.r) + 1L]] <- list(
+        v = .v,
+        o = match(.t, .acc$.txt),
+        lanes = eta %in% .a | rowSums(!is.na(.x)) > 0,
+        ex = .d
+      )
     }
     .r
   }
@@ -539,7 +546,7 @@
   # start, 6 the equations' second derivatives), row, column(s), slot, kind, k
   .put <- function(tab, row, u, r, o, kind, k = 0L) {
     if (!anyNA(c(row, u, r)) && row >= 0L) {
-      .ent[[length(.ent) + 1L]] <<- c(tab, row, min(u, r), o, kind, k, max(u, r))
+      .acc$.ent[[length(.acc$.ent) + 1L]] <- c(tab, row, min(u, r), o, kind, k, max(u, r))
     }
   }
   # the second derivatives of one function over `v`; `rows` as in .rowsOf.  Row S_k holds the derivative of F_vw along
@@ -578,7 +585,7 @@
       }
     }
   }
-  .ent <- list()
+  .acc$.ent <- list()
   # entries of one function: `rows` = the rows of its value, eta derivatives and W-contraction (-1: none)
   .rowsOf <- function(tab, fv, rows) {
     for (.x in fv) {
@@ -646,7 +653,7 @@
       .rowsOf(4L, .first(ic[[.x]], cs), .ixS[, .i])
     }
   }
-  .nFirst <- length(.txt)
+  .nFirst <- length(.acc$.txt)
   for (.o in outs) {
     .rw <- .nbH + c(.o$v, .o$d, .o$l) - 1L
     if (.hess) {
@@ -663,22 +670,22 @@
     vals,
     function(.v) {
       .t <- .foceiUnbracket(rxode2::rxFromSE(.v))
-      if (!.t %in% .txt) {
-        .txt <<- c(.txt, .t)
+      if (!.t %in% .acc$.txt) {
+        .acc$.txt <- c(.acc$.txt, .t)
       }
-      match(.t, .txt)
+      match(.t, .acc$.txt)
     },
     1L
   )
-  .e <- do.call(rbind, .ent)
+  .e <- do.call(rbind, .acc$.ent)
   if (is.null(.e) || !any(.e[, 1L] == 0L)) {
     return(.foceiAnalyticNote("the jet companion has no Jacobian entry"))
   }
-  .nm <- sprintf("rx_jt_%d_", seq_along(.txt))
-  .lines <- paste0(.nm, "=", .txt)
+  .nm <- sprintf("rx_jt_%d_", seq_along(.acc$.txt))
+  .lines <- paste0(.nm, "=", .acc$.txt)
   .opt <- tryCatch(rxode2::rxOptExpr(paste(.lines, collapse = "\n"), "Laplace jet list"), error = function(e) .lines)
   .late <- c("t", "time", "DV", "CMT")
-  .plain <- setdiff(unique(unlist(lapply(.txt, function(.t) all.vars(str2lang(.t))))), c(st, eta))
+  .plain <- setdiff(unique(unlist(lapply(.acc$.txt, function(.t) all.vars(str2lang(.t))))), c(st, eta))
   .plain <- .plain[.plain %in% c(params, "t", "time")]
   .in <- c(st, eta, .plain)
   .prog <- .foceiJetCompile(.opt, .in, .nm, .plain)
