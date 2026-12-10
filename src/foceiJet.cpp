@@ -165,7 +165,7 @@ static bool lapJetFactor(const LapJet &J, const double *pp, LapJetWork &K) {
   const int q = J.q;
   double *B = K.B.data(), *Bi = K.Bi.data();
   K.zw = true;
-  for (size_t i = 0; i < J.wt.size(); ++i) K.W2[i] = 2.0 * pp[J.wt[i]];
+  std::transform(J.wt.begin(), J.wt.end(), K.W2.begin(), [pp](int i) { return 2.0 * pp[i]; });
   for (size_t i = 0; i < J.wt.size() && K.zw; ++i) K.zw = pp[J.wt[i]] == 0.0;
   if (K.zw) {   // no weights (the inner Hessian's own sweep): D(k) along the unit directions, C and L are 0
     for (int r = 0; r < q; ++r) for (int c = 0; c < q; ++c) B[r * q + c] = Bi[r * q + c] = r == c ? 1.0 : 0.0;
@@ -300,6 +300,11 @@ static void lapJetDydtAny(int which, int *neq, double t, double *y, double *dy) 
 }
 static void lapJetDydt(int *neq, double t, double *y, double *dy) { lapJetDydtAny(0, neq, t, y, dy); }
 static void lapHessJetDydt(int *neq, double t, double *y, double *dy) { lapJetDydtAny(1, neq, t, y, dy); }
+// is an entry's state, slot and (kind 4) weight in range?
+static bool lapJetEntOk(const LapJet &J, int dst, int slot, int kind, int k) {
+  if (dst < J.nB || dst >= J.n || slot < 0 || slot >= J.p.nSlots()) return false;
+  return kind != 4 || (k >= 0 && k < (int)J.wt.size());
+}
 // Load the list of .foceiLapJetComp() (slots and positions from 0); the companion's dydt, or NULL when this rxode2
 // does not export the parameter update
 t_dydt lapJetLoad(const Rcpp::List &l, bool hess) {
@@ -316,8 +321,7 @@ t_dydt lapJetLoad(const Rcpp::List &l, bool hess) {
   const std::vector<int> dst = iv("dst"), slot = iv("slot"), kind = iv("kind"), k = iv("k");
   const size_t nEq = Rcpp::as<int>(l["nEntEq"]);
   for (size_t i = 0; i < dst.size(); ++i) {
-    if (dst[i] < J.nB || dst[i] >= J.n || slot[i] < 0 || slot[i] >= J.p.nSlots()) Rcpp::stop("jet companion: entry out of range");
-    if (kind[i] == 4 && (k[i] < 0 || k[i] >= (int)J.wt.size())) Rcpp::stop("jet companion: weight out of range");
+    if (!lapJetEntOk(J, dst[i], slot[i], kind[i], k[i])) Rcpp::stop("jet companion: entry out of range");
     const bool cst = slot[i] >= J.p.nIn && slot[i] < J.p.nIn + J.p.nC + J.nPre;
     (cst ? J.entC : J.ent).push_back({dst[i], slot[i], kind[i], k[i]});
     if (!cst && i < nEq) J.nEntEq++;
