@@ -738,7 +738,8 @@ struct focei_options {
   int nOuterFdInd = 0;
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
   int nLapInfoSweep = 0;       // outer Hessians the Laplace sweep solved for (outerHessianSweep on an ll() fit)
-  int nLapInfoPenal = 0;       // the most subjects the objective penalized (constants, no part in the matrix) at one of them
+  // the most subjects the objective penalized (constants, no part in the matrix) at one of them
+  int nLapInfoPenal = 0;    
   int adjRefusedSite = 0;      // the adjoint solve's decline site (a subject rxode2 refused at run time, ...)
   int adjRefusedSubjects = 0;  // the subjects it refused in that call
   int nLapHRecalc = 0;         // subjects whose inner Hessian the Laplace adjoint gradient had to compute itself
@@ -8078,7 +8079,8 @@ struct CovStageScope {
   std::chrono::steady_clock::time_point t0;
   explicit CovStageScope(int s) : saved(_covStage), t0(std::chrono::steady_clock::now()) { _covStage = s; }
   ~CovStageScope() {
-    if (_covStage >= 0) _covSecs[_covStage] += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (_covStage >= 0)
+      _covSecs[_covStage] += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     _covStage = saved;
   }
 };
@@ -8130,7 +8132,8 @@ static inline void foceiBestEvalKeep(const double *theta, double ret) {
 // evaluation at the same theta, as the evaluation it replaces would have)
 static std::vector<double> _ofvLastX;
 static double _ofvLastRet = 0.0;
-static double _ofvLastPlain = 0.0;   // the plain objective (the Lagrangian correction removed) the control decisions saw
+// the plain objective (the Lagrangian correction removed) the control decisions saw
+static double _ofvLastPlain = 0.0;
 static inline void foceiOfvBook(double *theta, double ret, double retBest) {
   if (!op_focei.calcGrad){
     if (op_focei.derivMethodSwitch) {
@@ -10832,6 +10835,21 @@ static void foceiEbeCheckSetup(List &foceiO) {
     static_cast<int>(as<bool>(foceiO["ebeRestart"])) : 0;
 }
 
+// the THETA[n] / ETA[n] parameter a pool model's THETA_n_ / ETA_n_ stands for ("" when it is neither)
+static std::string poolParamAlias(const std::string &pn) {
+  const char* pres[2] = {"THETA", "ETA"};
+  for (int pi = 0; pi < 2; ++pi) {
+    std::string p(pres[pi]);
+    if (pn.size() > p.size() + 2 && pn.compare(0, p.size(), p) == 0 &&
+        pn[p.size()] == '_' && pn[pn.size() - 1] == '_') {
+      std::string num = pn.substr(p.size() + 1, pn.size() - p.size() - 2);
+      if (!num.empty() && num.find_first_not_of("0123456789") == std::string::npos)
+        return p + "[" + num + "]";
+      break;
+    }
+  }
+  return std::string();
+}
 NumericVector foceiSetup_(const RObject &obj,
                           const RObject &data,
                           NumericVector theta,
@@ -11372,21 +11390,10 @@ NumericVector foceiSetup_(const RObject &obj,
     std::vector<std::string> have;
     for (int q = 0; q < paramsNames.size(); ++q) have.push_back(as<std::string>(paramsNames[q]));
     std::vector<std::string> addNm; std::vector<int> addFrom;
-    const char* pres[2] = {"THETA", "ETA"};
     for (int q = 0; q < poolPars.size(); ++q) {
       std::string pn = as<std::string>(poolPars[q]);
       if (std::find(have.begin(), have.end(), pn) != have.end()) continue;
-      std::string alias;
-      for (int pi = 0; pi < 2; ++pi) {
-        std::string p(pres[pi]);
-        if (pn.size() > p.size() + 2 && pn.compare(0, p.size(), p) == 0 &&
-            pn[p.size()] == '_' && pn[pn.size() - 1] == '_') {
-          std::string num = pn.substr(p.size() + 1, pn.size() - p.size() - 2);
-          if (!num.empty() && num.find_first_not_of("0123456789") == std::string::npos)
-            alias = p + "[" + num + "]";
-          break;
-        }
-      }
+      const std::string alias = poolParamAlias(pn);
       // the weights of a contracted Laplace model that sizes the pool: its private trailing parameters (odeSwap.h),
       // set per subject in the subject's own copy; here only their slots
       if (pn.compare(0, 6, "rx_lw_") == 0) { addNm.push_back(pn); addFrom.push_back(-1); continue; }
@@ -14507,6 +14514,23 @@ static int foceiCovSelect(Environment e, int req, int rState, int sState,
   return as<int>(r["slot"]);
 }
 
+// options(nlmixr2est.outerHessianSweep = TRUE): the sweep runs ahead of the centre's solves when it can serve
+static bool covEarlySweepMerge(Environment e) {
+  if (!covReuseOn() || e.exists("cholR") || foceiCovTypeAnalytic(e) || !foceiFdFullSweepMergeable()) return false;
+  return foceiFdFullMerge(e, true);
+}
+// the centre value of the step search and the R stencil (kept in lastOfv); false: the objective is not evaluable there
+static bool covCentreF0(bool earlyMerged, double *theta, double &f0) {
+  if (earlyMerged) return true;
+  {
+    CovStageScope _st(covStCenter);
+    f0 = covEtaStartF0(theta);
+  }
+  // foceiOfv0() reports a failed evaluation as 5e100; as a stencil centre it would make every R diagonal about -1e100
+  if (!R_FINITE(f0) || f0 >= 5e100) return false;
+  op_focei.lastOfv = f0;
+  return true;
+}
 NumericMatrix foceiCalcCov(Environment e){
   std::string boundStr = "";
   std::vector<std::string> boundNames;
@@ -14677,23 +14701,13 @@ NumericMatrix foceiCalcCov(Environment e){
         // options(nlmixr2est.outerHessianSweep = TRUE): the sweep (exact R and S at the estimates' own modes) needs
         // no centre value of a step search, so it runs ahead of the centre's two solves; the step goes on from
         // the centre when the sweep does not serve
-        bool earlyMerged = false;
-        if (covReuseOn() && !e.exists("cholR") && !foceiCovTypeAnalytic(e) && foceiFdFullSweepMergeable()) {
-          earlyMerged = foceiFdFullMerge(e, true);
-        }
-        if (!earlyMerged) {
-          CovStageScope _st(covStCenter);
-          f0 = covEtaStartF0(theta.memptr());
-        }
-        // foceiOfv0() reports a failed evaluation as 5e100; as a stencil centre it
-        // would make every R diagonal about -1e100
-        if (!earlyMerged && (!R_FINITE(f0) || f0 >= 5e100)) {
+        const bool earlyMerged = covEarlySweepMerge(e);
+        if (!covCentreF0(earlyMerged, theta.memptr(), f0)) {
           warning(_("covariance failed: objective not evaluable at its tolerances"));
           e["covMethod"] = CharacterVector::create("failed");
           NumericMatrix ret;
           return ret;
         }
-        if (!earlyMerged) op_focei.lastOfv = f0;
         // The covariance-stage step search: run once, and only before something that uses
         // its steps (the finite-difference R, the S matrix); an analytic R needs none.
         bool gillDone = false;
@@ -15516,6 +15530,14 @@ static bool foceiFdFullTryGrad(Environment e, const FdFullCtx &c, const std::vec
 // or with covKnobs the covariance stage's), R = H/2 by the shared stencil (a coordinate
 // whose search fails takes the step-doubling diagonal and its step), and S from the
 // per-subject values at the stencil's own x +/- h points.  The live state is restored.
+// the sweep first when it applies: 1 when it served, 2 when only the exact route may (`sweepOnly`: the merge of a fit
+// whose theta-only stage has settings of its own) and it did not, else 0
+static int foceiFdFullSweepFirst(Environment e, const FdFullCtx &c, const std::vector<double> &x0, bool needS,
+                                 FdFullResult &res, bool sweepOnly) {
+  const bool asked = sweepOnly || (foceiCovSweepAsked() && foceiFdFullFastOn() && foceiFdFullGradOk(c));
+  if (asked && foceiFdFullTrySweep(e, c, x0, needS, res)) return 1;
+  return sweepOnly ? 2 : 0;
+}
 static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullResult &res,
                                bool sweepOnly = false) {
   if (op_focei.neta <= 0) return false;
@@ -15532,10 +15554,8 @@ static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullR
   FdFullStateGuard _restore;
   // the sweep first when it applies: its exact gradient solves the inner problem at x0 itself, so no objective
   // evaluation of its own is run ahead of it
-  if ((sweepOnly || (foceiCovSweepAsked() && foceiFdFullFastOn() && foceiFdFullGradOk(c))) &&
-      foceiFdFullTrySweep(e, c, x0, needS, res)) return true;
-  // the merge of a fit whose theta-only stage has settings of its own: only the exact route replaces that stage
-  if (sweepOnly) return false;
+  const int swept = foceiFdFullSweepFirst(e, c, x0, needS, res, sweepOnly);
+  if (swept != 0) return swept == 1;
   double f0;
   {
     CovStageScope _st(covStFullCenter);
@@ -15861,6 +15881,18 @@ static void foceiFinalizeAdjCounts(Environment e) {
       std::to_string(op_focei.nAdjChkRetight) + " re-solved at a tighter tolerance (and then verified), " +
       std::to_string(op_focei.nAdjChkFailed) + " by the per-subject finite difference" + adjChkFailedNames()));
   }
+}
+// the sweep Hessian's counts of an ll() / est = "laplace" fit: its sweeps, and the subjects the objective penalizes
+static void foceiFinalizeLapInfoCounts(Environment e) {
+  if (op_focei.nLapInfoSweep > 0) e["nLapInfoSweep"] = IntegerVector::create(op_focei.nLapInfoSweep);
+  if (op_focei.nLapInfoPenal <= 0) return;
+  e["nLapInfoPenal"] = IntegerVector::create(op_focei.nLapInfoPenal);
+  // said once per fit: the matrix is the objective's own, in which these subjects are constants
+  Rcpp::message(Rcpp::CharacterVector::create(
+    "outer Hessian sweep: the objective penalizes " + std::to_string(op_focei.nLapInfoPenal) + " of " +
+    std::to_string((int)getRxNsub(rx)) + " subjects (no finite likelihood: a non-positive definite inner "
+    "Hessian or a failed solve) where the Hessian was taken; they are constants of the objective and have no part "
+    "in the matrix"));
 }
 void foceiFinalizeTables(Environment e){
   Function loadNamespace("loadNamespace", R_BaseNamespace);
@@ -16386,16 +16418,7 @@ void foceiFinalizeTables(Environment e){
         // whole evaluation declining to a finite-difference gradient -- is what
         // nAnalyticGradDirect == 0 shows, and the two used to be indistinguishable.
         e["nOuterFdInd"] = IntegerVector::create(op_focei.nOuterFdInd);
-        if (op_focei.nLapInfoSweep > 0) e["nLapInfoSweep"] = IntegerVector::create(op_focei.nLapInfoSweep);
-        if (op_focei.nLapInfoPenal > 0) {
-          e["nLapInfoPenal"] = IntegerVector::create(op_focei.nLapInfoPenal);
-          // said once per fit: the matrix is the objective's own, in which these subjects are constants
-          Rcpp::message(Rcpp::CharacterVector::create(
-            "outer Hessian sweep: the objective penalizes " + std::to_string(op_focei.nLapInfoPenal) + " of " +
-            std::to_string((int)getRxNsub(rx)) + " subjects (no finite likelihood: a non-positive definite inner Hessian "
-            "or a failed solve) where the Hessian was taken; they are constants of the objective and have no part in "
-            "the matrix"));
-        }
+        foceiFinalizeLapInfoCounts(e);
         e["nLapHRecalc"] = IntegerVector::create(op_focei.nLapHRecalc);
         foceiFinalizeAdjCounts(e);
         e["nOuterSolveRelaxed"] = IntegerVector::create(op_focei.nOuterSolveRelaxed);
@@ -17733,6 +17756,15 @@ static void lagModeFromOption() {
   }
   _lagU.clear(); _lagHave.clear();
 }
+// the sweep Hessian's model of an ll() / est = "laplace" fit (only with outerHessianSweep)
+static void outerSweepDeclare(const List &model) {
+  if (model.containsElementNamed("outerSweep")) odeSwapDeclare(odeSlotOuterCov, "outerSweep", model["outerSweep"]);
+}
+static void outerSweepRegister(const List &model) {
+  if (odeSwapLoaded(odeSlotOuterCov) && model.containsElementNamed("outerSweep")) {
+    odeSwapRegister(odeSlotOuterCov, "outerSweep", model["outerSweep"], &rxOuterCov);
+  }
+}
 Environment foceiFitCpp_(Environment e){
   focei_wall_clock::time_point wallT0 = focei_wall_clock::now();
   _foceiProgInPlace = nmProgressInPlace();
@@ -17829,10 +17861,7 @@ Environment foceiFitCpp_(Environment e){
         if (model.containsElementNamed("outerNode")) {
           odeSwapDeclare(odeSlotOuterNode, "outerNode", model["outerNode"]);
         }
-        // the sweep Hessian's model of an ll() / est = "laplace" fit (only with outerHessianSweep)
-        if (model.containsElementNamed("outerSweep")) {
-          odeSwapDeclare(odeSlotOuterCov, "outerSweep", model["outerSweep"]);
-        }
+        outerSweepDeclare(model);
       }
       // A larger peer sizes the pool, so the inner solves run compacted to their
       // own state count via ind->neqOverride.  Set BEFORE foceiSetup_, as the two
@@ -17872,9 +17901,7 @@ Environment foceiFitCpp_(Environment e){
             model.containsElementNamed("outerNode")) {
           odeSwapRegister(odeSlotOuterNode, "outerNode", model["outerNode"], &rxOuterNode);
         }
-        if (odeSwapLoaded(odeSlotOuterCov) && model.containsElementNamed("outerSweep")) {
-          odeSwapRegister(odeSlotOuterCov, "outerSweep", model["outerSweep"], &rxOuterCov);
-        }
+        outerSweepRegister(model);
       }
       if (model.containsElementNamed("predNoLhs")) {
         RObject noLhs;
@@ -32086,7 +32113,8 @@ static void foceiHessianPrepare(void *ptr) {
     // only the sweep route reuses: the route without it keeps its own re-evaluation (its path must not change)
     const bool sameX = foceiHessianSweepOn(_gradPooled) && (int)_ofvLastX.size() == (int)d.x.n_elem &&
       std::equal(_ofvLastX.begin(), _ofvLastX.end(), d.x.begin());   // the objective was just evaluated here
-    if (sameX) foceiOfvBook(d.x.memptr(), _ofvLastPlain, _ofvLastRet);   // the bookkeeping of the evaluation it replaces
+    // the bookkeeping of the evaluation it replaces
+    if (sameX) foceiOfvBook(d.x.memptr(), _ofvLastPlain, _ofvLastRet);
     else if (!std::isfinite(foceiOfv0(d.x.memptr()))) {
       foceiHessianWhy = "the objective is not finite at this point";
       return;
@@ -32522,7 +32550,8 @@ struct LsCtx {
 static void lsCensObs(int ne, const double *g, const arma::mat &gt, const double *D, const arma::mat &Hi,
                       double *seed, size_t stride, arma::cube &C) {
   const int ng = 2 * ne + 4, kf = 2 + 2 * ne, kr = kf + 1;
-  const arma::vec af(const_cast<double *>(g) + 2, ne, false, true), ar(const_cast<double *>(g) + 2 + ne, ne, false, true);
+  const arma::vec af(const_cast<double *>(g) + 2, ne, false, true);
+  const arma::vec ar(const_cast<double *>(g) + 2 + ne, ne, false, true);
   arma::vec v(ng);
   arma::mat H(ng, ng);
   auto put = [&](int k) {
@@ -32582,7 +32611,8 @@ static bool lsReadBack(int cSub, int nobs, int ng, int nDir, const LsCtx &X, arm
     if (ko == 0)
       for (size_t p = 0; p < G.lsScale.size(); ++p) if (G.lsType[p] == 2) cs[p] = l[G.lsScale[p]];
   };
-  if (!outerReadE(odeSlotOuterCov, rx, X.op, ind, cSub, &rxOuterCov, G.lsCols, ne, nobs, lhs.data(), E, &grab)) return false;
+  if (!outerReadE(odeSlotOuterCov, rx, X.op, ind, cSub, &rxOuterCov, G.lsCols, ne, nobs, lhs.data(), E, &grab))
+    return false;
   E.ok = true;
   (*X.pre)[(size_t)cSub] = 1;
   return true;
@@ -32606,8 +32636,8 @@ static bool lsNextObsCens(rx_solving_options_ind *ind, int &q, int &kk, int &cen
   return true;
 }
 // The seeds of every observation of a subject (a censored one's output-space part goes to T); false: refused
-static bool lsSeedObs(int cSub, int nobs, int ng, int nDir, int nOut, const arma::mat &cz, const std::vector<char> &flat,
-                      const LsCtx &X, double *outSeed, arma::cube &T) {
+static bool lsSeedObs(int cSub, int nobs, int ng, int nDir, int nOut, const arma::mat &cz,
+                      const std::vector<char> &flat, const LsCtx &X, double *outSeed, arma::cube &T) {
   const int ne = X.G->neta;
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, cSub);
   VaeOuterE &E = (*X.Es)[(size_t)cSub];
@@ -32691,8 +32721,10 @@ static bool lapInfoHnMatches(int id, int ne, const arma::mat &T2, const arma::ma
   const double tol = std::max(1e-6, 1e3 * (R_FINITE(r0) ? r0 : 0.0)) * (1.0 + arma::norm(Afwd, "inf"));
   const double dif = arma::norm(T2.submat(0, 0, ne - 1, ne - 1) - Afwd, "inf");
   if (dif <= tol) return true;
-  foceiHessianWhy = "the sweep's inner Hessian of subject " + std::to_string(id + 1) + " differs from the objective's by " +
-    std::to_string(dif) + " (an observation at a zero prediction under a variance that follows it, or a reversal that does not follow the solve)";
+  foceiHessianWhy = "the sweep's inner Hessian of subject " + std::to_string(id + 1) +
+    " differs from the objective's by " + std::to_string(dif) +
+    " (an observation at a zero prediction under a variance that follows it, or a reversal that does not follow "
+    "the solve)";
   return false;
 }
 // Every theta's model direction in the sweep's nDir directions
@@ -32719,7 +32751,8 @@ static void lapInfoOmegaTerms(int nth, int nom, const arma::vec &eta, const arma
     h.col(nth + k) -= v.t();
     for (int l = 0; l < nom; ++l) {
       const arma::mat &d2 = d2oi.slice(k * nom + l);
-      h(nth + k, nth + l) += arma::as_scalar((lam - 0.5 * eta).t() * d2 * eta) - 0.5 * d2ld(k, l) - 0.5 * arma::accu(Hi % d2);
+      h(nth + k, nth + l) += arma::as_scalar((lam - 0.5 * eta).t() * d2 * eta) - 0.5 * d2ld(k, l) -
+        0.5 * arma::accu(Hi % d2);
     }
   }
 }
@@ -32793,7 +32826,8 @@ static void lapInfoSolveOnce(const FoceiGradPooledSetup &g, const std::vector<do
   nmAdjPairSet(g.hsTan.data(), w.par.data(), NULL, nDir, nz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
   nmAdjLayoutSwap(op, reg.lay);   // liblsoda with its steps recorded; every state of the solve is a base state
   w.Es.assign((size_t)ns, VaeOuterE());
-  outerSolveFill(odeSlotOuterCov, &rxOuterCov, theta, eta, g.lsCols, cores, op, ns, ne, w.Es, -1, &w.pre, nullptr, &w.W);
+  outerSolveFill(odeSlotOuterCov, &rxOuterCov, theta, eta, g.lsCols, cores, op, ns, ne, w.Es, -1, &w.pre, nullptr,
+                 &w.W);
 }
 // The solve and sweep of every subject (a second solve only when the constant observations are not the ones the
 // seeds left out: the first call of a fit, or a prediction that reached zero since)
@@ -32844,8 +32878,8 @@ static bool lapInfoWeightsReady(const FoceiGradPooledSetup &g, const std::vector
   }
   for (int id = 0; id < ns; ++id)
     if (!lapPenalized(id) && (int)w.S[(size_t)id].Hi.n_rows != ne) {
-      foceiHessianWhy = "the objective left no positive definite exact inner Hessian for subject " + std::to_string(id + 1) +
-        " at this point";
+      foceiHessianWhy = "the objective left no positive definite exact inner Hessian for subject " +
+        std::to_string(id + 1) + " at this point";
       return false;
     }
   return true;
@@ -32864,9 +32898,10 @@ static bool lapInfoCollect(const FoceiGradPooledSetup &g, const arma::mat &eta, 
         " in the backward sweep of the contracted model (the solve failed, an output or a quadrature was not finite)";
       return false;
     }
-    if (!lapInfoSubject(g, id, w.T[(size_t)id], w.S[(size_t)id], w.Es[(size_t)id], w.cs[(size_t)id], eta.row(id).t(), Oi,
-                        doi, d2oi, d2ld, information)) {
-      if (foceiHessianWhy.empty()) foceiHessianWhy = "the information of subject " + std::to_string(id + 1) + " was not finite";
+    if (!lapInfoSubject(g, id, w.T[(size_t)id], w.S[(size_t)id], w.Es[(size_t)id], w.cs[(size_t)id], eta.row(id).t(),
+                        Oi, doi, d2oi, d2ld, information)) {
+      if (foceiHessianWhy.empty())
+        foceiHessianWhy = "the information of subject " + std::to_string(id + 1) + " was not finite";
       return false;
     }
   }
@@ -32996,8 +33031,11 @@ static void foceiHessianAssemble(void *ptr) {
 static const char *lapInfoScopeWhy(int n) {
   const auto &g = _gradPooled;
   if (!g.ok) return "the fit has no analytic kernel set-up";
-  if (!g.lsOn) return g.hsFn == nullptr ? "the fit has no sweep model (options(nlmixr2est.outerHessianSweep = TRUE) at set-up, and a model it covers)" :
-    "the sweep model's tables do not fit the kernel's layout";
+  if (!g.lsOn) {
+    return g.hsFn == nullptr ?
+      "the fit has no sweep model (options(nlmixr2est.outerHessianSweep = TRUE) at set-up, and a model it covers)" :
+      "the sweep model's tables do not fit the kernel's layout";
+  }
   if (g.nAGQ > 1) return "adaptive quadrature is not covered";
   if (odeSwapNeq(odeSlotOuterCov) != g.hsNeq) return "the sweep model is not the one loaded in the solve pool";
   if (g.neta <= 0 || g.neta != op_focei.neta || (int)g.gMap.size() != n) return "the parameters are not the kernel's";
@@ -33047,7 +33085,8 @@ static std::string foceiHessianScopeWhy(int n) {
   const char *w = lapInfoScopeWhy(n);
   if (w != NULL) return w;
   if (!foceiHessianObjectiveSupport())
-    return "the objective is outside the sweep Hessian's scope (a prior, penalty, mixture, the FO objective, or a sweep model the solve pool cannot hold)";
+    return "the objective is outside the sweep Hessian's scope (a prior, penalty, mixture, the FO objective, or a "
+      "sweep model the solve pool cannot hold)";
   return "the observations are outside the sweep Hessian's scope (censoring)";
 }
 static int foceiOuterHessianRun(const double *theta, int n, double relStep, double *out);
@@ -33100,6 +33139,11 @@ static bool foceiFdFullSweepRFill(const FdFullCtx &c, const std::vector<int> &ro
                      h(foceiFdFullKerCol(c, row, k), foceiFdFullKerCol(c, row, j)));
   return R.is_finite();
 }
+// why the kernel set-up does not serve the sweep (an ll() fit: the objective's own scope)
+static std::string foceiFdFullSweepWhy(const FoceiGradPooledSetup &G) {
+  const char *w = G.isLL ? lapInfoScopeWhy((int)G.gMap.size()) : NULL;
+  return w != NULL ? std::string(w) : foceiFdFullSweepKernelWhy(G);
+}
 static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, const std::vector<double> &x0,
                               bool needS, arma::mat &R, arma::mat &S, std::string &why) {
   const FoceiGradPooledSetup &G = _gradPooled;
@@ -33107,8 +33151,7 @@ static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, c
   ScopedRestore<bool> _gate(op_foceiUseAnalyticGrad);
   op_foceiUseAnalyticGrad = true;   // the fit clears the analytic gate after the outer optimizer
   if (!foceiHessianSensitivitySupport((int)G.gMap.size())) {
-    const char *w = G.isLL ? lapInfoScopeWhy((int)G.gMap.size()) : NULL;
-    why = w != NULL ? std::string(w) : foceiFdFullSweepKernelWhy(G);
+    why = foceiFdFullSweepWhy(G);
     return false;
   }
   if (!foceiHessianObjectiveSupport(true)) {
