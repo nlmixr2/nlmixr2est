@@ -361,7 +361,8 @@ test_that("mu7 with IOV: linCmt() tables, and saem keeps its two-level IOV", {
   .mod <- function(tv, v) {
     eval(str2lang(sprintf(
       "function() {ini({%s}); model({ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); %s; linCmt() ~ add(add.sd)})}",
-      .ini(tv), v
+      .ini(tv),
+      v
     )))
   }
   .nat <- .mod("tv <- 30", "v <- tv * exp(eta.v + iov.v) * (WT/70)^b")
