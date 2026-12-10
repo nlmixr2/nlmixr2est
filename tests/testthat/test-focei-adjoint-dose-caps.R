@@ -262,6 +262,9 @@ nmTest({
     .mD <- .mod("dur(center) <- exp(tdur + eta.d)", c(tdur = 0.2), paste0(.e0, "; eta.d ~ 0.1"))
     .t2 <- c(1, 3, 6.4, 7, 8, 10, 14, 17, 19, 24, 30, 40)
     .tw <- c(0.5, 2, 5, 11, 20, 30, 37, 38.5, 41, 45, 52, 60)
+    # the modeled duration is about 0.7 to 2 h over the subjects: no observation that long after a dose
+    .t2d <- c(0.4, 3, 6.4, 9, 10, 14, 17, 19, 24, 30, 40)
+    .twd <- c(0.4, 3, 5, 11, 20, 30, 36.4, 39, 41, 45, 52, 60)
     .ev2 <- function(r, ...) {
       rxode2::et(amt = 60, cmt = "center", rate = r) |>
         rxode2::et(amt = 100, time = 6, cmt = "center", rate = r, ii = 12, ...)
@@ -272,12 +275,12 @@ nmTest({
     }
     for (.h in c("focei", "conditional")) {
       .served(.mR, .sim(.mR, .ev2(-1, ss = 2), tobs = .t2, seed = 1L), .h, "trate")
-      .served(.mD, .sim(.mD, .ev2(-2, ss = 2), tobs = .t2, seed = 1L), .h, "tcl")
+      .served(.mD, .sim(.mD, .ev2(-2, ss = 2), tobs = .t2d, seed = 1L), .h, "tcl")
     }
     .served(.mR, .sim(.mR, .ev2(-1, ss = 2, addl = 2), tobs = .t2, seed = 1L), "focei", "trate")
     .served(.mR, .sim(.mR, .evw(-1), tobs = .tw, seed = 1L), "focei", "trate")
     .served(.mR, .sim(.mR, .evw(-1), tobs = .tw, seed = 1L), "conditional", "trate")
-    .served(.mD, .sim(.mD, .evw(-2), tobs = .tw, seed = 1L), "focei", "tcl")
+    .served(.mD, .sim(.mD, .evw(-2), tobs = .twd, seed = 1L), "focei", "tcl")
   })
 
   test_that("an older rxode2 (no capability) declines each of these cases, from the dose lines and the data", {
