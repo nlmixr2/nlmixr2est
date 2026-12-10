@@ -107,10 +107,10 @@
 .foceiAdjointDoseKind <- function(facts) {
   .k <- facts$dose
   if (isTRUE(facts$ss) || isTRUE(facts$anySs)) {
-    # (rxode2 doses the copies of a split ss BOLUS in the same ss cycle; an ss infusion is not covered)
-    if (!.foceiAdjointDoseCaps()[["etaDoseSs"]] || isTRUE(.k$infRate) || isTRUE(.k$infDur)) {
-      return("a steady-state dose with an eta in a bioavailability or lag is not covered")
-    }
+    # The copies of a split ss bolus (the dose of a tangent state) are found through the pool's splitBolus table, which is that
+    # of the model that sized the pool, not of the adjoint model as a peer: with the forward fallback model in the pool the
+    # gradient of an ss dose with an eta in f() or alag() is wrong (measured 1e-2), so such data keeps the forward gradient.
+    return("a steady-state dose with an eta in a bioavailability or lag is not covered")
   }
   if (is.null(.k)) {
     return("the dose records could not be read")

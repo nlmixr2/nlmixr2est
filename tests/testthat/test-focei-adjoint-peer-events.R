@@ -89,9 +89,8 @@ nmTest({
     .mF <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", "tf <- 0.4", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1")
     .mL <- .pk("alag(depot) <- exp(tlag + eta.lag)", "tlag <- -1", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.lag ~ 0.1")
     .i <- .check(.mF, .sim(.mF))
-    # the adjoint model (slot 4) is not the model that sized the pool, and is read through the private lhs buffer
+    # the adjoint model (slot 4) is not the model that sized the pool (it is a peer)
     expect_false(.i$poolSlot == 4L)
-    expect_gt(.i$scratchNlhs, 0L)
     .check(.mL, .sim(.mL))
     # and the same with the adjoint model sizing the pool
     .check(.mF, .sim(.mF), "focei")
@@ -110,7 +109,7 @@ nmTest({
     expect_false(.i$poolSlot == 4L)
   })
 
-  test_that("an eta in a modeled rate() or dur() of an infusion, the adjoint model the pool and a peer, 1 and 4 threads", {
+  test_that("an eta in a modeled rate() or dur() of an infusion, the adjoint model a peer, 1 and 4 threads", {
     .skipDisc()
     .mR <- .pk("rate(depot) <- exp(trate + eta.r)", "trate <- log(80)", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.r ~ 0.05")
     .mD <- .pk("dur(depot) <- exp(tdur + eta.d)", "tdur <- log(1.3)", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.d ~ 0.05")
@@ -122,8 +121,8 @@ nmTest({
       for (.h in c("focei", "conditional")) {
         # (the inner optimum to 12 digits: at 8 the two fits' etas differ by 1e-6 and the gradient with them)
         .i <- .check(.c[[1]], .c[[2]], .h, 1e-10, 12)
-        # "focei": the adjoint model sizes the pool and the forward models are its peers; "conditional": the exact-Hessian model does
-        expect_equal(.i$poolSlot == 4L, identical(.h, "focei"))
+        # the forward fallback model (node slot) or the exact-Hessian model sizes the pool: the adjoint model is a peer
+        expect_false(.i$poolSlot == 4L)
         .g1 <- .foceiGradDirect(.fit(.c[[1]], .c[[2]], TRUE, .h, 1e-10, 1L, 12))
         .g4 <- .foceiGradDirect(.fit(.c[[1]], .c[[2]], TRUE, .h, 1e-10, 4L, 12))
         expect_identical(.g1, .g4)
