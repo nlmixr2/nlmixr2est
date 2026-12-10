@@ -9056,11 +9056,17 @@ static inline bool contribDeclineAnalyticGrad(void) {
   return declineHere(119);
 }
 
+// FOCEI and ll() (Laplace) take the modes of the objective just evaluated at this theta; only FOCE
+// (frozen variance) needs its own pass.  A second full evaluation would re-find every mode.
+static inline bool gradTakesModes() {
+  return _gradPooled.ok && (_gradPooled.interaction != 0 || _gradPooled.isLL) && !op_focei.fo;
+}
+
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
   op_focei.calcGrad = 1;
   // The setup identifies FOCE even when its runtime interaction flag is true.
-  if (_gradPooled.ok && _gradPooled.interaction != 0 && !op_focei.fo) foceiLik0At(theta);
+  if (gradTakesModes()) foceiLik0At(theta);
   else foceiOfv0(theta);
   // #1051: an external likelihood contribution that changes the objective is
   // invisible to the kernel below -- the objective is right, the theta direction

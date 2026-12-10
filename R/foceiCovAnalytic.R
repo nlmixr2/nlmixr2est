@@ -2666,7 +2666,7 @@
           order >= 2L &&
           length(.e3) &&
           is.null(.foceiLLFwdDoseWhy(.s, .mfDirs)) &&
-          !.foceiIcDependsOn(.s, .st, .mfDirs)
+          (!is.null(.lapU) || !.foceiIcDependsOn(.s, .st, .mfDirs))
       ) {
         .k3 <- c(.e3, setdiff(.mfDirs, .e3))
         .s3 <- if (!length(.e3t)) {
