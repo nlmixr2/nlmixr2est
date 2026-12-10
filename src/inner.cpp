@@ -2,6 +2,7 @@
 #define ARMA_WARN_LEVEL 1
 #define STRICT_R_HEADER
 #define iniRxodePtrs0 _nlmixr2est_iniRxodePtrs0
+#include <chrono>
 #include "armahead.h"
 #include "utilc.h"
 #include <lbfgsb3ptr.h>
@@ -8038,10 +8039,18 @@ static const char *covStageNames[covStN] = {"center", "gill", "r", "s", "fullCen
                                              "fullGill", "fullR", "fullS"};
 static int _covStage = -1;
 static int _covEvals[covStN] = {0};
+// the wall seconds spent in each stage (e$covSecs) and the exact-gradient kernel calls and sweep Hessian calls
+// of the step (e$covCalls), the rest of what the stage counts do not show
+static double _covSecs[covStN] = {0};
+static int _covKernel = 0, _covSweepCalls = 0;
 struct CovStageScope {
   int saved;
-  explicit CovStageScope(int s) : saved(_covStage) { _covStage = s; }
-  ~CovStageScope() { _covStage = saved; }
+  std::chrono::steady_clock::time_point t0;
+  explicit CovStageScope(int s) : saved(_covStage), t0(std::chrono::steady_clock::now()) { _covStage = s; }
+  ~CovStageScope() {
+    if (_covStage >= 0) _covSecs[_covStage] += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    _covStage = saved;
+  }
 };
 
 static bool foceiOuterActive = false;
@@ -14363,7 +14372,8 @@ void setupAq0_(Environment e) {
 }
 
 
-static bool foceiFdFullMerge(Environment e);
+static bool foceiFdFullMerge(Environment e, bool early = false);
+static bool foceiFdFullSweepMergeable();
 // calcGrad as the covariance step found it (CovCalcGradGuard), for the full stage, which
 // runs with the fit's setting wherever it runs
 static int _covFitCalcGrad = 0;
@@ -14621,20 +14631,27 @@ NumericMatrix foceiCalcCov(Environment e){
         // The centre value of the step search and the R stencil: the objective at the
         // estimates by the legs' own inner procedure and start (CovEtaStart), not the final
         // objective, whose ETAs were optimized by a different procedure.
-        double f0;
-        {
+        double f0 = NA_REAL;
+        // options(nlmixr2est.outerHessianSweep = TRUE): the sweep (exact R and S at the estimates' own modes) needs
+        // no centre value of a step search, so it runs ahead of the centre's two solves; the step goes on from
+        // the centre when the sweep does not serve
+        bool earlyMerged = false;
+        if (covReuseOn() && !e.exists("cholR") && !foceiCovTypeAnalytic(e) && foceiFdFullSweepMergeable()) {
+          earlyMerged = foceiFdFullMerge(e, true);
+        }
+        if (!earlyMerged) {
           CovStageScope _st(covStCenter);
           f0 = covEtaStartF0(theta.memptr());
         }
         // foceiOfv0() reports a failed evaluation as 5e100; as a stencil centre it
         // would make every R diagonal about -1e100
-        if (!R_FINITE(f0) || f0 >= 5e100) {
+        if (!earlyMerged && (!R_FINITE(f0) || f0 >= 5e100)) {
           warning(_("covariance failed: objective not evaluable at its tolerances"));
           e["covMethod"] = CharacterVector::create("failed");
           NumericMatrix ret;
           return ret;
         }
-        op_focei.lastOfv = f0;
+        if (!earlyMerged) op_focei.lastOfv = f0;
         // The covariance-stage step search: run once, and only before something that uses
         // its steps (the finite-difference R, the S matrix); an analytic R needs none.
         bool gillDone = false;
@@ -14707,7 +14724,7 @@ NumericMatrix foceiCalcCov(Environment e){
         }
         // covFull: the full stage gives the theta-only R and S too (needs no theta-only
         // step search, stencil or S legs), also when a declined analytic R falls back
-        bool fullMerged = !analyticR && foceiFdFullMerge(e);
+        bool fullMerged = earlyMerged || (!analyticR && foceiFdFullMerge(e));
         if (!analyticR && !fullMerged && foceiThetaFromStore(e, theta)) gillDone = true;
         if ((!analyticR && !fullMerged) || !covReuseOn()) runGill();
 
@@ -15242,6 +15259,7 @@ static bool foceiFdFullKernelAt(const FdFullCtx &c, const std::vector<int> &row,
   OdeFitTolGuard::covKeep = true;
   const FoceiGradPooledSetup &G = _gradPooled;
   rx = getRxSolve_();
+  if (_covStage >= 0) _covKernel++;
   const int neta = op_focei.neta, nsub = (int)getRxNsub(rx), nKer = G.nth + G.nsg + G.nom;
   std::vector<double> thv(op_focei.fullTheta, op_focei.fullTheta + op_focei.ntheta);
   const arma::mat &Oi = op_focei.omegaInv;
@@ -15456,7 +15474,8 @@ static bool foceiFdFullTryGrad(Environment e, const FdFullCtx &c, const std::vec
 // or with covKnobs the covariance stage's), R = H/2 by the shared stencil (a coordinate
 // whose search fails takes the step-doubling diagonal and its step), and S from the
 // per-subject values at the stencil's own x +/- h points.  The live state is restored.
-static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullResult &res) {
+static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullResult &res,
+                               bool sweepOnly = false) {
   if (op_focei.neta <= 0) return false;
   FdFullCtx &c = res.c;
   if (!foceiFdParams(e, c, res.nm)) return false;
@@ -15469,13 +15488,19 @@ static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullR
   for (int q = 0; q < c.nom; ++q) x0[c.nth + q] = c.Om0(c.omA[q]-1, c.omB[q]-1);
 
   FdFullStateGuard _restore;
+  // the sweep first when it applies: its exact gradient solves the inner problem at x0 itself, so no objective
+  // evaluation of its own is run ahead of it
+  if ((sweepOnly || (foceiCovSweepAsked() && foceiFdFullFastOn() && foceiFdFullGradOk(c))) &&
+      foceiFdFullTrySweep(e, c, x0, needS, res)) return true;
+  // the merge of a fit whose theta-only stage has settings of its own: only the exact route replaces that stage
+  if (sweepOnly) return false;
   double f0;
   {
     CovStageScope _st(covStFullCenter);
     f0 = foceiFdObjAt(c, x0.data());
   }
   bool ok = R_FINITE(f0);
-  if (ok && (foceiFdFullTrySweep(e, c, x0, needS, res) || foceiFdFullTryGrad(e, c, x0, needS, res))) return true;
+  if (ok && foceiFdFullTryGrad(e, c, x0, needS, res)) return true;
   // A hint R0 seeds each step search with its diagonal (the objective's Hessian is 2 R0).
   // With covShortcut, the full R it predicts from the measured diagonal D and its own
   // correlations, D^1/2 rho0 D^1/2, is checked along fixed directions after the
@@ -15650,6 +15675,15 @@ static bool foceiFdFullMergeable(Environment e) {
     (op_focei.covMethod >= 1 && op_focei.covMethod <= 3);
 }
 
+// Whether the sweep alone (exact R and S, no step search, no stencil) may stand in for the theta-only stage of a fit
+// that cannot take the finite-difference merge: an ll() / non-normal endpoint fit (its own step settings) or a fit
+// without a step search.  The theta-only stage runs as before when the sweep does not serve.
+static bool foceiFdFullSweepMergeable() {
+  return foceiCovSweepAsked() && foceiFdFullFastOn() && foceiHessianSweepOn(_gradPooled) &&
+    op_focei.covFull && op_focei.neta > 0 && op_focei.muModel == 0 && op_focei.mixIdxN == 0 &&
+    op_focei.covDerivMethod != 0 && (op_focei.covMethod >= 1 && op_focei.covMethod <= 3);
+}
+
 // The full stage's index of each of op_focei's thetas; false when one is not among them.
 static bool foceiFdFullThetaIdx(const FdFullResult &res, arma::uvec &idx) {
   int np = (int)op_focei.npars;
@@ -15685,8 +15719,10 @@ static void foceiFdFullInstallTheta(Environment e, const FdFullResult &res, cons
 // .fdFullCov/.fdFullS; false (nothing installed) when it does not apply.
 // An error in the full stage (it moves Omega, which the theta-only stage does not) leaves
 // the theta-only route to run, as when the stages were separate.
-static bool foceiFdFullMerge(Environment e) {
-  if (!covReuseOn() || !foceiFdFullMergeable(e)) return false;
+static bool foceiFdFullMerge(Environment e, bool early) {
+  if (!covReuseOn()) return false;
+  const bool fdMerge = !early && foceiFdFullMergeable(e);
+  if (!fdMerge && !foceiFdFullSweepMergeable()) return false;
   FdFullResult res;
   try {
     ScopedRestore<int> calcGrad(op_focei.calcGrad);
@@ -15696,7 +15732,7 @@ static bool foceiFdFullMerge(Environment e) {
     ScopedRestore<int> checkTheta(op_focei.checkTheta);
     op_focei.calcGrad = _covFitCalcGrad;
     bool needS = foceiFdFullNeedS(e);
-    if (!foceiFdFullFromStore(e, needS, res) && !foceiFdFullCompute(e, true, needS, res)) return false;
+    if (!foceiFdFullFromStore(e, needS, res) && !foceiFdFullCompute(e, true, needS, res, !fdMerge)) return false;
   } catch (Rcpp::internal::InterruptedException&) {
     throw;
   } catch (Rcpp::LongjumpException&) {
@@ -18256,6 +18292,8 @@ Environment foceiFitCpp_(Environment e){
     // every leg below starts its inner problems from the fit's ETAs
     CovEtaStart _etaStart(e);
     std::fill_n(_covEvals, (int)covStN, 0);
+    std::fill_n(_covSecs, (int)covStN, 0.0);
+    _covKernel = _covSweepCalls = 0;
     _fdFullDone = false;
     _covThetaAxis.clear();
     foceiCalcCov(e);
@@ -18282,6 +18320,10 @@ Environment foceiFitCpp_(Environment e){
     IntegerVector covEvals(_covEvals, _covEvals + (int)covStN);
     covEvals.attr("names") = CharacterVector(covStageNames, covStageNames + (int)covStN);
     e["covEvals"] = covEvals;
+    NumericVector covSecs(_covSecs, _covSecs + (int)covStN);
+    covSecs.attr("names") = CharacterVector(covStageNames, covStageNames + (int)covStN);
+    e["covSecs"] = covSecs;
+    e["covCalls"] = IntegerVector::create(_["kernel"] = _covKernel, _["sweep"] = _covSweepCalls);
   }
   if (estPredSolve) {
     warning(_("numerical difficulties solving forward sensitivity inner problem, tried approximating with more inaccurate numeric differences"));
@@ -32873,6 +32915,7 @@ static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, c
   FoceiHessianCall d{arma::vec(), 0.0};
   d.eta = ebes;
   d.nat = &c;
+  if (_covStage >= 0) _covSweepCalls++;
   foceiHessianWhy.clear();
   FoceiHessianProbes probes;
   d.probes = &probes;
