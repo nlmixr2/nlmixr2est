@@ -180,6 +180,28 @@ static bool odeSwapTextReads(const std::string &txt, const std::string &nm) {
 //[[Rcpp::export]]
 bool nmTextReads(std::string txt, std::string nm) { return odeSwapTextReads(txt, nm); }
 
+// the number of tangent states rx_as_* of the model
+static int odeSwapCountTan(const List &mv) {
+  int nTan = 0;
+  CharacterVector st = as<CharacterVector>(mv["state"]);
+  for (int i = 0; i < st.size(); ++i)
+    if (std::strncmp(CHAR(STRING_ELT(st, i)), "rx_as_", 6) == 0) nTan++;
+  return nTan;
+}
+// which of the model's parameters its text reads (a constant folded to a literal is declared but read by nothing)
+static void odeSwapReadPars(OdeModelReg &m, const List &mv) {
+  m.parRead.assign(m.parNames.size(), 1);
+  if (mv.containsElementNamed("model")) {
+    CharacterVector mdl = as<CharacterVector>(mv["model"]);
+    CharacterVector mn = mdl.names();
+    for (int k = 0; k < mdl.size() && !mn.isNULL(); ++k) {
+      if (as<std::string>(mn[k]) != "normModel") continue;
+      const std::string txt = as<std::string>(mdl[k]);
+      for (size_t i = 0; i < m.parNames.size(); ++i) m.parRead[i] = odeSwapTextReads(txt, m.parNames[i]) ? 1 : 0;
+    }
+  }
+}
+
 bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   if (!odeSlotOk(slot)) return false;
   odeSwapClear(slot);
@@ -204,12 +226,7 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
     as<CharacterVector>(mv["sens"]).size() : 0;
   // the adjoint model's tangent states (rx_as_*) are base states for rxode2 (nSens stays 0, the
   // endpoint compartments are numbered against that) but not physical compartments
-  m.nTan = 0;
-  {
-    CharacterVector st = as<CharacterVector>(mv["state"]);
-    for (int i = 0; i < st.size(); ++i)
-      if (std::strncmp(CHAR(STRING_ELT(st, i)), "rx_as_", 6) == 0) m.nTan++;
-  }
+  m.nTan = odeSwapCountTan(mv);
   // linCmtB() Jacobian-cache flag (see the struct comment).  named lookup
   // ("ndiff", not a positional RxMvFlag_ndiff index) so this tracks whatever
   // rxode2 calls the element; absent entirely on an older rxode2 or a model
@@ -242,16 +259,7 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
       m.parNames[(size_t)i] = as<std::string>(pars[i]);
     }
   }
-  m.parRead.assign(m.parNames.size(), 1);
-  if (mv.containsElementNamed("model")) {
-    CharacterVector mdl = as<CharacterVector>(mv["model"]);
-    CharacterVector mn = mdl.names();
-    for (int k = 0; k < mdl.size() && !mn.isNULL(); ++k) {
-      if (as<std::string>(mn[k]) != "normModel") continue;
-      const std::string txt = as<std::string>(mdl[k]);
-      for (size_t i = 0; i < m.parNames.size(); ++i) m.parRead[i] = odeSwapTextReads(txt, m.parNames[i]) ? 1 : 0;
-    }
-  }
+  odeSwapReadPars(m, mv);
   // Record only WHETHER this model carries event ("jump") sensitivities.  The
   // shape itself is installed through rxode2's R entry point, which derives the
   // dims from the model, so the registry does not need to duplicate them --
