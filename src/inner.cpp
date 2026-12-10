@@ -9007,23 +9007,32 @@ static double lapChainA2(const LapRow &R, int a, int b) {
   return v;
 }
 
+// The terms of A3 for one pair (i, j) of arguments; uab, uac, ubc = u_i,ab / u_i,ac / u_i,bc, ua = u_i,a.
+struct LapA3Pair {
+  double uab, uac, ubc, ua;
+};
+
+static double lapChainA3Pair(const LapRow &R, int i, int j, int a, int b, int c, const LapA3Pair &P) {
+  double v = 0.0;
+  const double ujc = R.u1(j, c), ujb = R.u1(j, b), uja = R.u1(j, a);
+  const bool p1 = P.uab != 0.0 && ujc != 0.0, p2 = P.uac != 0.0 && ujb != 0.0, p3 = P.ubc != 0.0 && uja != 0.0;
+  if (p1 || p2 || p3)
+    v += R.l2(i, j) * ((p1 ? P.uab * ujc : 0.0) + (p2 ? P.uac * ujb : 0.0) + (p3 ? P.ubc * uja : 0.0));
+  if (P.ua == 0.0 || ujb == 0.0) return v;
+  for (int k = 0; k < R.nA; ++k) {
+    const double uc = R.u1(k, c);
+    if (uc != 0.0) v += R.l3(i, j, k) * P.ua * ujb * uc;
+  }
+  return v;
+}
+
 static double lapChainA3(const LapRow &R, int a, int b, int c) {
   double v = 0.0;
   for (int i = 0; i < R.nA; ++i) {
     const double uabc = R.u3(i, a, b, c);
     if (uabc != 0.0) v += R.l1(i) * uabc;
-    const double uab = R.u2(i, a, b), uac = R.u2(i, a, c), ubc = R.u2(i, b, c), ua = R.u1(i, a);
-    for (int j = 0; j < R.nA; ++j) {
-      const double ujc = R.u1(j, c), ujb = R.u1(j, b), uja = R.u1(j, a);
-      const bool p1 = uab != 0.0 && ujc != 0.0, p2 = uac != 0.0 && ujb != 0.0, p3 = ubc != 0.0 && uja != 0.0;
-      if (p1 || p2 || p3)
-        v += R.l2(i, j) * ((p1 ? uab * ujc : 0.0) + (p2 ? uac * ujb : 0.0) + (p3 ? ubc * uja : 0.0));
-      if (ua == 0.0 || ujb == 0.0) continue;
-      for (int k = 0; k < R.nA; ++k) {
-        const double uc = R.u1(k, c);
-        if (uc != 0.0) v += R.l3(i, j, k) * ua * ujb * uc;
-      }
-    }
+    const LapA3Pair P = {R.u2(i, a, b), R.u2(i, a, c), R.u2(i, b, c), R.u1(i, a)};
+    for (int j = 0; j < R.nA; ++j) v += lapChainA3Pair(R, i, j, a, b, c, P);
   }
   return v;
 }
@@ -9054,7 +9063,7 @@ static void lapChainFill(const double *lhs, const OuterCols &C, int ko, arma::cu
 }
 
 // Validate the R-supplied tables of foceiLapChain before any of them indexes a row.
-static void lapChainCheck(const OuterCols &C, int ncol) {
+static void lapChainCheckTables(const OuterCols &C, int ncol) {
   const LapMap &m = C.lap;
   const size_t nA = (size_t)m.nA, nd = (size_t)C.nd, ne = (size_t)m.neta;
   if (m.nA < 0 || C.nd < 0 || m.neta < 0 || ne > nd) Rcpp::stop("foceiLapChain: bad dimensions");
@@ -9064,6 +9073,10 @@ static void lapChainCheck(const OuterCols &C, int ncol) {
   const std::vector<int> *tabs[] = {&m.L1, &m.L2, &m.L3, &m.U1, &m.U2, &m.U3};
   for (const std::vector<int> *t : tabs)
     for (int c : *t) if (c >= ncol) Rcpp::stop("foceiLapChain: column index out of range");
+}
+
+static void lapChainCheckIndex(const OuterCols &C) {
+  const LapMap &m = C.lap;
   if (C.iiF.size() != C.jjF.size() || C.i3.size() != C.j3.size() || C.i3.size() != C.k3.size())
     Rcpp::stop("foceiLapChain: index vectors differ in length");
   for (size_t r = 0; r < C.iiF.size(); ++r)
@@ -9072,6 +9085,11 @@ static void lapChainCheck(const OuterCols &C, int ncol) {
   for (size_t r = 0; r < C.i3.size(); ++r)
     if (C.i3[r] < 0 || C.j3[r] < 0 || C.k3[r] < 0 || C.i3[r] >= m.neta || C.j3[r] >= m.neta || C.k3[r] >= C.nd)
       Rcpp::stop("foceiLapChain: third-order index out of range");
+}
+
+static void lapChainCheck(const OuterCols &C, int ncol) {
+  lapChainCheckTables(C, ncol);
+  lapChainCheckIndex(C);
 }
 
 // [[Rcpp::export]]
