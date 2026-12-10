@@ -9151,7 +9151,7 @@ static void colsFromList(List cols, OuterCols &C) {
 // A compiled companion's dydt, resolved by name from its `trans` vector and bound to the solve
 // (its assignFuns); nullptr when it is not there
 t_dydt lapJetLoad(const List &l);   // foceiJet.cpp: the companion on jets
-int lapJetNVal();                    // its value outputs (0: none)
+int lapJetNVal(t_dydt companion);    // its value outputs (0: none; the companion in use must be the jets')
 void lapJetObs(int id, double t, const double *y, double *out, bool kappa);
 static t_dydt companionDydt(const CharacterVector &tr) {
   if (tr.size() < 20) return nullptr;
@@ -22069,7 +22069,7 @@ static void lapCensObs(const FoceiGradPooledSetup &G, rx_solving_options_ind *in
 // forward model when the companion is on jets: the jets of the observation give them (lapJetObs()).  The function
 // writes them into the model's lhs row where the read-back finds them; empty without them.
 static std::function<void(double, const double *, double *)> lapObsFill(const FoceiGradPooledSetup &G, int id, bool kappa = true) {
-  if (!G.lapOn || lapJetNVal() == 0) return nullptr;
+  if (!G.lapOn || lapJetNVal(G.adjJacFn) == 0) return nullptr;
   return [&G, id, kappa](double t, const double *y, double *lhs) {
     const int ne = G.neta;
     double jo[3 * 10];

@@ -236,7 +236,8 @@ static void lapJetDydt(int *neq, double t, double *y, double *dy) {
 static std::vector<std::unique_ptr<std::vector<double>>> _lapJetObsPool;
 static thread_local std::vector<double> *_lapJetObsMine = nullptr;
 static thread_local int _lapJetObsGen = -1;
-int lapJetNVal() { return (int)_lapJet.val.size(); }
+// the companion of the setup in use is the jets' (a model with the compiled companion leaves the last list loaded behind)
+int lapJetNVal(t_dydt companion) { return companion == &lapJetDydt ? (int)_lapJet.val.size() : 0; }
 void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
   const LapJet &J = _lapJet;
   const int q = J.q;
