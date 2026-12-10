@@ -295,12 +295,19 @@
         "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
       }
     },
-    # read from the model text, before the symbolic step that cannot expand either one
-    delay = function(x) if (.foceiModelCalls(x$ui, "delay")) "delay() is not covered",
-    mtime = function(x) if (.foceiModelCalls(x$ui, "mtime")) "mtime() (a model-defined event time) is not covered"
+    # read from the model text, before the symbolic step that cannot expand it
+    delay = function(x) if (.foceiModelCalls(x$ui, "delay")) "delay() is not covered"
   ),
   text = list(
     delay = function(x) if (length(x$pastLines)) "delay() is not covered",
+    # an event time that moves with a parameter needs a time-jump term rxode2's sweep does not have (rxode2
+    # itself refuses one); a fixed one (constants, covariates) is only a stop.  `x$mtime` holds the generated
+    # mtime() lines, the time switches rxode2 declares for `t >= g(theta, eta)` included
+    mtime = function(x) {
+      if (any(grepl("(^|[^A-Za-z0-9_.])(THETA|ETA)(\\[|_)[0-9]+", sub("^[^~=]*[~=]", "", x$mtime)))) {
+        "an mtime() or time switch moving with a parameter is not covered"
+      }
+    },
     pkTime = function(x) {
       if (any(grepl("(?<![A-Za-z0-9_.])rx_time_pk(?![A-Za-z0-9_.])", c(x$lines, x$dose), perl = TRUE))) {
         "time in a statement that reads no state is not covered"
@@ -512,15 +519,16 @@
 #' @param dose dosing-modifier lines
 #' @param pastLines delay() history lines
 #' @param split `.foceiAdjointSplit()`
+#' @param mtime the model's generated `mtime()` lines
 #' @return list(text, ...) the expansion's metadata, or the reason it declines (character)
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split) {
+.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0)) {
   modTxt <- .foceiUnbracket(modTxt)
   dose <- .foceiUnbracket(dose)
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
   .why <- .foceiAdjointDeclines(
     "text",
-    list(lines = .lines, dose = dose, pastLines = pastLines, mfDirs = mfDirs, facts = split$facts)
+    list(lines = .lines, dose = dose, pastLines = pastLines, mfDirs = mfDirs, facts = split$facts, mtime = mtime)
   )
   if (!is.null(.why)) {
     return(.why)

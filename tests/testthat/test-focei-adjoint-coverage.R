@@ -106,6 +106,32 @@ nmTest({
     .check(.mR, .sim(.mR, dcmt = "center"))
   })
 
+  test_that("a fixed mtime(), from a constant or a covariate, is covered (#1877)", {
+    .skipDisc()
+    .mt <- function(tsw) {
+      .f <- function() {
+        ini({ tka <- 0.3; tcl <- -1; tv <- 1.5; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.2; prop.sd <- 0.1 })
+        model({
+          ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+          mtime(t1) <- TSW
+          d/dt(depot) <- -ka * depot
+          d/dt(center) <- ka * depot - cl * (1 + (t > t1)) / v * center
+          cp <- center / v; cp ~ add(add.sd) + prop(prop.sd)
+        })
+      }
+      body(.f) <- do.call(substitute, list(body(.f), list(TSW = tsw)))
+      .f
+    }
+    .m <- .mt(3)
+    .d <- .sim(.m)
+    .check(.m, .d)
+    .check(.m, .d, FALSE)
+    # a subject covariate: the switch time differs between subjects
+    .mc <- .mt(quote(tsw))
+    .d$tsw <- 2 + 0.5 * .d$ID
+    .check(.mc, .d)
+  })
+
   test_that("without rxode2's dose tangents an eta in a bioavailability is declined and named, as before", {
     .skipDisc()
     # (an rxode2 that has .rxAdjointDoseTangents() is made to look like one that has not)

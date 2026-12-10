@@ -178,6 +178,16 @@ nmTest({
         sep = "\n"
       )
     )
-    .decline(.mt, .theo(), "mtime() (a model-defined event time) is not covered")
+    .decline(.mt, .theo(), "an mtime() or time switch moving with a parameter is not covered")
+    # the same switch without mtime(): rxode2 declares it one (#1877)
+    .ts <- .mk(
+      paste(.ini, "tmt <- log(10)", sep = "; "),
+      paste(
+        .pars,
+        "d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl * (1 + (t > exp(tmt))) / v * center; cp <- center / v; cp ~ add(add.sd) + prop(prop.sd)",
+        sep = "\n"
+      )
+    )
+    .decline(.ts, .theo(), "an mtime() or time switch moving with a parameter is not covered")
   })
 })

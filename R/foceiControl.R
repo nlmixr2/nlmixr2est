@@ -1401,9 +1401,11 @@
 #'   steady-state, rate-infusion or mixed bolus/infusion record, `SS = 2`, a
 #'   lag time with steady-state or `ADDL` doses, a modeled rate or duration with
 #'   steady-state doses or an eta, replace/multiply records,
-#'   `linCmt()`, `delay()`, AGQ or
-#'   `ll()` endpoints, an analytic outer Hessian, ...) says so once and keeps
-#'   the forward gradient.  A subject rxode2 declines at run time is said once
+#'   `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
+#'   parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, ...) says so
+#'   once and keeps the forward gradient.  A fixed `mtime()` (from constants or
+#'   covariates) is covered; one that moves would need the time-jump term of the
+#'   switch in the backward sweep, which rxode2's adjoint does not have.  A subject rxode2 declines at run time is said once
 #'   and takes the per-subject finite difference of a failed subject while
 #'   the others keep the adjoint gradient (the fit starts again on the forward
 #'   gradient when more than a quarter of the subjects are declined).  A subject

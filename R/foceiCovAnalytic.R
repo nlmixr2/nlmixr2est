@@ -2889,7 +2889,7 @@
       # adjointGrad: the first-order model becomes its adjoint expansion
       .adj <- NULL
       if (!is.null(adj)) {
-        .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, .dose, .pastLines, adj)
+        .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, .dose, .pastLines, adj, as.character(.s$..mtime))
         if (is.character(.adj)) {
           return(.foceiAnalyticNote(.adj))
         }
