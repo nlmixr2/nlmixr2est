@@ -32744,6 +32744,17 @@ static bool lsSeedObs(int cSub, int nobs, int ng, int nDir, int nOut, const arma
   }
   return true;
 }
+// The a_k sets' vectors on the model states are not swept: with the weights W = Hn^-1 / 2 the kappa set's vectors on
+// the tangent blocks are 2 sum_l W_kl mu_l (mu_l the a_l set's), so mu_k is their combination with Hn (as lapSeedObs)
+static void lsRowsFromKappa(const FoceiGradPooledSetup &G, int cSub, const LsCtx &X) {
+  const int ne = G.neta;
+  if (nmAdjXComb == NULL || G.hsBlk.empty() || G.lsCens >= 0 || !adjLapRho()) return;
+  const arma::mat &C = (*X.S)[(size_t)cSub].C;
+  if ((int)C.n_rows != ne || !C.is_finite()) return;
+  std::vector<double> cf((size_t)ne * ne);
+  for (int k = 0; k < ne; ++k) for (int l = 0; l < ne; ++l) cf[(size_t)k * ne + l] = C(k, l);
+  nmAdjXComb(ne, ne + 1, ne, cf.data());
+}
 // lsCb0's pass 0: read the subject back and seed its K sets
 static int lsCb0Seed(int cSub, int nobs, double *outSeed, int *pairSet, const LsCtx &X) {
   const FoceiGradPooledSetup &G = *X.G;
@@ -32766,6 +32777,7 @@ static int lsCb0Seed(int cSub, int nobs, double *outSeed, int *pairSet, const Ls
   if (!lsSeedObs(cSub, nobs, ng, nDir, nOut, cz, flat, X, outSeed, T)) return -1;
   if (!T.is_finite()) return -1;
   *pairSet = -2;   // a pair row for every set
+  lsRowsFromKappa(G, cSub, X);
   return K;
 }
 static int lsCb0(int cSub, int pass, int nPrev, const double *pair, int nobs, double *outSeed, int *pairSet,
@@ -32901,6 +32913,9 @@ static void lapInfoSolveOnce(const FoceiGradPooledSetup &g, const std::vector<do
   nmAdjJacSet(g.hsFn, g.hsN, (int)g.hsRow.size(), g.hsRow.data(), g.hsCol.data());
   nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], g.hsDim[3]);
   nmAdjPairSet(g.hsTan.data(), w.par.data(), NULL, nDir, nz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
+  // (an engine with the sweep on the model states' adjoints: one factorization of f_x, equal block vectors swept once)
+  if (nmAdjXComb != NULL && !g.hsBlk.empty())
+    nmAdjPairSet(g.hsBlk.data(), NULL, NULL, (int)(g.hsBlk.size() / (size_t)nz), nz, nz, 0, g.hsDim[2], 3);
   nmAdjLayoutSwap(op, reg.lay);   // liblsoda with its steps recorded; every state of the solve is a base state
   w.Es.assign((size_t)ns, VaeOuterE());
   outerSolveFill(odeSlotOuterCov, &rxOuterCov, theta, eta, g.lsCols, cores, op, ns, ne, w.Es, -1, &w.pre, nullptr, &w.W);

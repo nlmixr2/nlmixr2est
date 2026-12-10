@@ -318,12 +318,16 @@
   # engine's sweep on adjoints of the model states alone: entry = the base state (0-based) that is the block's copy
   # of base state c, else -1
   .zeU <- unique(.h$ze[nzchar(.h$ze)])
-  .blk <- matrix(-1L, length(.zeU), .nz)
-  for (.b in seq_along(.zeU)) {
-    for (.c in which(!nzchar(.h$ze))) {
+  # (the Laplace sweep's contracted states sigma are one more such block)
+  .sg <- !nzchar(.h$ze) & startsWith(.h$zx, "rx_sg_") & sub("^rx_sg_", "", .h$zx) %in% .h$zx
+  .blk <- matrix(-1L, length(.zeU) + any(.sg), .nz)
+  for (.c in which(!nzchar(.h$ze) & !.sg)) {
+    for (.b in seq_along(.zeU)) {
       .t <- which(.h$zx == .h$zx[.c] & .h$ze == .zeU[.b])
       if (length(.t) == 1L) .blk[.b, .c] <- .t - 1L
     }
+    .t <- which(.sg & .h$zx == paste0("rx_sg_", .h$zx[.c]))
+    if (length(.t) == 1L) .blk[nrow(.blk), .c] <- .t - 1L
   }
   list(
     hsTrans = .comp$trans,
