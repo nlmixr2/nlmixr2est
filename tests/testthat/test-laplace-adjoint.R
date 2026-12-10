@@ -290,13 +290,9 @@ nmTest({
   # (f, r) is seeded with its partials up to the third order.  The objective of such a fit takes a finite-difference
   # inner Hessian with the flag on and off (same objective); without the flag there is no analytic gradient, so the
   # reference is a finite difference of the objective
-  test_that("censored observations of a Gaussian endpoint: same objective, gradient equal to finite differences", {
-    .skipAdj()
-    .d <- nlmixr2data::theo_sd
-    .lo <- .d$EVID == 0 & .d$DV < 1.5
-    .d$CENS <- 0L
-    .d$CENS[.lo] <- 1L
-    .d$DV[.lo] <- 1.5
+  # the fit's own gradient at the start against a Richardson difference of its objective, the route ran, and the
+  # objective with the flag off
+  .censFdCheck <- function(mod, dat) {
     .st <- new.env()
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       .st$f <- fn(par)
@@ -319,12 +315,61 @@ nmTest({
       )
       list(x = par, convergence = 0L, message = "probe")
     }
-    .r <- .fitMsg(.gaussMod, .d, .ctl(TRUE, outerOpt = .hook))
+    # (one outer iteration: with none the optimizer is not called)
+    .r <- .fitMsg(mod, dat, .ctl(TRUE, iter = 1L, outerOpt = .hook))
     expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 0L)
     expect_gt(.r$fit$env$nAdjSeeded, 0L)
-    expect_equal(.st$g, .st$fd, tolerance = 1e-3)
-    .f0 <- .fit(.gaussMod, .d, FALSE)
-    expect_equal(.r$fit$objf, .f0$objf, tolerance = 1e-8)
+    expect_true(length(.st$g) > 0L && all(is.finite(.st$g)))
+    expect_equal(.st$g, .st$fd, tolerance = 1e-5)
+    expect_equal(.st$f, .fit(mod, dat, FALSE)$objf, tolerance = 1e-6)
+  }
+  # theophylline with the observations below 1.5 censored (M3: CENS = 1, DV = the limit)
+  .censData <- function(limit = NULL) {
+    .d <- nlmixr2data::theo_sd
+    .d <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
+    .lo <- .d$EVID == 0 & .d$DV < 1.5
+    .d$CENS <- 0L
+    .d$CENS[.lo] <- 1L
+    .d$DV[.lo] <- 1.5
+    if (!is.null(limit)) {
+      .d$LIMIT <- NA_real_
+      .d$LIMIT[.lo] <- limit
+    }
+    .d
+  }
+  .errMod <- function(err, par = "") {
+    .src <- c(
+      sprintf("ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 %s })", par),
+      "model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)",
+      "  d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center; cp <- center / v",
+      sprintf("  cp ~ %s })", err)
+    )
+    eval(parse(text = paste0("function() {\n", paste(.src, collapse = "\n"), "\n}")))
+  }
+
+  # Censored observations of a Gaussian endpoint: the censored normal density of (f, r) is seeded with its partials
+  # up to the third order.  The objective of such a fit takes a finite-difference inner Hessian with the flag on and
+  # off (same objective); without the flag there is no analytic gradient, so the reference is a finite difference of
+  # the objective
+  test_that("censored observations of a Gaussian endpoint: same objective, gradient equal to finite differences", {
+    .skipAdj()
+    .censFdCheck(.gaussMod, .censData())
+  })
+
+  # a transformed endpoint: the censored density of the transformed prediction, DV and LIMIT (#1875)
+  test_that("censored observations of a transformed endpoint (M3, M4): gradient equal to finite differences", {
+    .skipAdj()
+    .censFdCheck(.errMod("lnorm(add.sd)"), .censData())
+    .censFdCheck(.errMod("add(add.sd) + boxCox(lam)", "; lam <- fix(0.5)"), .censData(limit = 0.01))
+  })
+
+  # censored rows of an ll() endpoint are scored by its own density, as the objective scores them
+  test_that("censored rows of an ll() endpoint keep their density: gradient equal to finite differences", {
+    .skipAdj()
+    .d <- .poisData()
+    .d$CENS <- 0L
+    .d$CENS[.d$EVID == 0 & .d$DV == 0] <- 1L
+    .censFdCheck(.poisMod, .d)
   })
 
   test_that("a fit that does not set the option keeps the forward route", {
@@ -546,6 +591,8 @@ nmTest({
     .x$ui <- list(predDfFocei = data.frame(distribution = "t", transform = "untransformed"))
     expect_match(.foceiLapAdjTable$control$censoring(.x), "censored", fixed = TRUE)
     .x$ui <- list(predDfFocei = data.frame(distribution = "dnorm", transform = "untransformed"))
+    expect_null(.foceiLapAdjTable$control$censoring(.x))
+    .x$ui <- list(predDfFocei = data.frame(distribution = c("dnorm", "pois"), transform = c("lnorm", "untransformed")))
     expect_null(.foceiLapAdjTable$control$censoring(.x))
     .x$facts$evBad <- TRUE
     expect_match(.foceiLapAdjTable$control$events(.x), "replace, multiply", fixed = TRUE)

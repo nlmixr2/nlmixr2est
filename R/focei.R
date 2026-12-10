@@ -7507,13 +7507,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # differences.  (linCmt() models are downgraded below.)
     # Censored data only stays fast when every endpoint is an untransformed Gaussian
     # (.foceiLapCensOk): the outer model then carries the prediction and variance of a
-    # censored row (#1902).  `.foceiLLGradInScope()` only sees the model, so the data
-    # is checked here.
+    # censored row (#1902), and adjointGrad seeds the censored density itself.
+    # `.foceiLLGradInScope()` only sees the model, so the data is checked here.
     # (adjointGrad keeps `fast` where the Laplace adjoint seeds the censored density itself; the core takes the
     # finite-difference inner Hessian for such data either way)
-    .censAdj <- isTRUE(.control$adjointGrad) &&
-      all(.ui$predDfFocei$distribution %in% c("norm", "dnorm")) &&
-      all(.ui$predDfFocei$transform == "untransformed")
+    .censAdj <- isTRUE(.control$adjointGrad) && is.null(.foceiLapAdjCensWhy(.ui))
     if (
       isTRUE(.control$fast) &&
         (!.foceiLLGradInScope(.ui) ||
