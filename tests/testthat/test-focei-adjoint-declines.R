@@ -110,8 +110,9 @@ nmTest({
     .decline(.ll, .d, "an ll() endpoint (the exact Laplace) is not covered")
   })
 
-  test_that("replace, multiply, EVID = 2 and MDV = 1 records are declined and named", {
+  test_that("EVID = 2 and MDV = 1 records carry no data and are covered, with the forward gradient", {
     .skipDisc()
+    .tight <- rxode2::rxControl(atol = 1e-10, rtol = 1e-10)
     .d <- .theo()
     .dd <- .d[.d$EVID == 0 & .d$ID <= 3, ][c(1, 5, 9), ]
     .dd$EVID <- 2L
@@ -119,12 +120,12 @@ nmTest({
     .dd$TIME <- .dd$TIME + 0.01
     .e2 <- rbind(.d, .dd)
     .e2 <- .e2[order(.e2$ID, .e2$TIME, -.e2$EVID), ]
-    .decline(.base, .e2, "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered")
+    .decline(.base, .e2, "replace, multiply or compartment-off records are not covered", rxControl = .tight)
     .mdv <- .d
     .mdv$MDV <- 0L
     .mdv$MDV[.mdv$EVID == 1] <- 1L
     .mdv$MDV[.mdv$EVID == 0 & .mdv$TIME > 20 & .mdv$ID < 4] <- 1L
-    .decline(.base, .mdv, "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered")
+    .decline(.base, .mdv, "replace, multiply or compartment-off records are not covered", rxControl = .tight)
   })
 
   test_that("time in a statement that reads no state and a dosing modifier reading time are declined and named", {
