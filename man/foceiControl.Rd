@@ -1613,7 +1613,7 @@ adjoint model for Gaussian endpoints), the dependence of the node placement on t
 more seed set at the mode, solved once after the nodes; \code{agqCenter}, \code{agqLow} / \code{agqHi} and
 \code{cholSEOpt} are differentiated.  An \code{ll()} endpoint has no forward analytic AGQ gradient: the adjoint is the only one.
 The objective is evaluated with the first-order mode correction (the
-Lagrangian at the computed mode, \code{lik += 0.5 * u' lp}: the log-determinant's
+Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 first-order error in the inner mode is cancelled with the multiplier of the
 last gradient call; \code{options(nlmixr2est.objLagrangian = FALSE)} turns it off).}
 }

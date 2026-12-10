@@ -1430,7 +1430,7 @@
 #'   more seed set at the mode, solved once after the nodes; `agqCenter`, `agqLow` / `agqHi` and `cholSEOpt` are
 #'   differentiated.  An `ll()` endpoint has no forward analytic AGQ gradient: the adjoint is the only one.
 #'   The objective is evaluated with the first-order mode correction (the
-#'   Lagrangian at the computed mode, `lik += 0.5 * u' lp`: the log-determinant's
+#'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 #'   first-order error in the inner mode is cancelled with the multiplier of the
 #'   last gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it off).
 #'
