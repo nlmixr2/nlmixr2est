@@ -211,4 +211,5 @@ nmTest({
     expect_false(is.null(o))
     expect_gt(sum(nzchar(o$cols$lap$U3)), 0L)
     .fdCheck(.fitTight(mIc), c("tka", "tcl", "tv", "tc0", "add.sd"), 1e-4)
+  })
 })
