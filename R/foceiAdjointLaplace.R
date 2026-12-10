@@ -80,11 +80,12 @@ NULL
 
 #' First reason of one stage of the Laplace decline table
 #' @param stage `"control"` or `"text"`
+#' @param skip names of checks left out (the objective's Hessian sweep forms an eta in a dosing modifier itself)
 #' @param x the stage's input
 #' @return character(1) or `NULL`
 #' @noRd
-.foceiLapAdjDeclines <- function(stage, x) {
-  for (.chk in .foceiLapAdjTable[[stage]]) {
+.foceiLapAdjDeclines <- function(stage, x, skip = character(0)) {
+  for (.chk in .foceiLapAdjTable[[stage]][setdiff(names(.foceiLapAdjTable[[stage]]), skip)]) {
     .why <- .chk(x)
     if (!is.null(.why)) {
       return(.why)

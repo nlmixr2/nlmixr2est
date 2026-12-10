@@ -144,10 +144,18 @@ nmTest({
     on.exit(options(.o))
     .msg <- character(0)
     .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(.gaussMod, .theo(), "laplace", laplaceControl(
-        print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L,
-        rxControl = rxode2::rxControl(method = "lsoda", atol = 1e-8, rtol = 1e-8)
-      ))),
+      suppressWarnings(nlmixr2(
+        .gaussMod,
+        .theo(),
+        "laplace",
+        laplaceControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          maxOuterIterations = 0L,
+          rxControl = rxode2::rxControl(method = "lsoda", atol = 1e-8, rtol = 1e-8)
+        )
+      )),
       message = function(m) {
         .msg <<- c(.msg, conditionMessage(m))
         invokeRestart("muffleMessage")
@@ -155,5 +163,205 @@ nmTest({
     )
     expect_equal(.f$env$nLapObjH, 0L)
     expect_true(any(grepl("laplaceAdjointH", .msg, fixed = TRUE)))
+  })
+
+  # an eta in a bioavailability, lag, rate or duration: the engine forms the pair rows of these doses, so the sweep
+  # serves them; the reference is again the second-order inner model (`fast = TRUE`) at tight tolerances
+  .doseMod <- function(mods, extra = "", ini = "", etas = "", cmt = "depot") {
+    .src <- c(
+      "ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; eta.cl ~ 0.2; eta.v ~ 0.1; add.sd <- 0.7",
+      paste0(ini, etas, "})"),
+      "model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)",
+      mods,
+      "d/dt(depot) <- -ka * depot",
+      "d/dt(center) <- ka * depot - cl / v * center",
+      "cp <- center / v",
+      "cp ~ add(add.sd)",
+      paste0(extra, "})")
+    )
+    eval(parse(text = paste0("function() {\n", paste(.src, collapse = "\n"), "\n}")))
+  }
+  .doseData <- function(rate = 0, ss = FALSE, n = 6L) {
+    set.seed(11)
+    # (observation times away from where a modeled lag, duration or rate moves a record past them: a smooth objective)
+    .t <- if (ss) c(1, 2, 4, 8, 11) else c(0.3, 0.7, 1.2, 3.6, 12, 16, 24)
+    .d <- do.call(
+      rbind,
+      lapply(seq_len(n), function(i) {
+        .mu <- 3 * (exp(-0.1 * .t) - exp(-1 * .t)) * exp(rnorm(1, 0, 0.2))
+        rbind(
+          data.frame(
+            ID = i,
+            TIME = 0,
+            EVID = 1L,
+            AMT = 100,
+            RATE = rate,
+            II = if (ss) 12 else 0,
+            SS = as.integer(ss),
+            CMT = "depot",
+            DV = NA_real_
+          ),
+          data.frame(
+            ID = i,
+            TIME = .t,
+            EVID = 0L,
+            AMT = 0,
+            RATE = 0,
+            II = 0,
+            SS = 0L,
+            CMT = "cp",
+            DV = pmax(.mu + rnorm(length(.t), 0, 0.3), 0.05)
+          )
+        )
+      })
+    )
+    if (!ss) {
+      .d$II <- .d$SS <- NULL
+    }
+    .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+  }
+  .doseCases <- function() {
+    list(
+      f = list(
+        .doseMod("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", ini = "tf <- 0.4;", etas = "eta.f ~ 0.05"),
+        .doseData()
+      ),
+      alag = list(
+        .doseMod("alag(depot) <- exp(tlag + eta.lag)", ini = "tlag <- -2.5;", etas = "eta.lag ~ 0.05"),
+        .doseData()
+      ),
+      rate = list(
+        .doseMod("rate(depot) <- exp(trate + eta.r)", ini = "trate <- 2.66;", etas = "eta.r ~ 0.05"),
+        .doseData(-1)
+      ),
+      dur = list(
+        .doseMod("dur(depot) <- exp(tdur + eta.d)", ini = "tdur <- 0.79;", etas = "eta.d ~ 0.05"),
+        .doseData(-2)
+      ),
+      ssF = list(
+        .doseMod("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", ini = "tf <- 0.4;", etas = "eta.f ~ 0.05"),
+        .doseData(ss = TRUE)
+      )
+    )
+  }
+  # H_i of every subject against the second-order model (tight), objective on against off (default tolerance),
+  # the counters, and the same result on 1 and 4 threads
+  .expectDoseCase <- function(mod, dat, tolH = 1e-6) {
+    .tight <- function(on, ...) {
+      .o <- options(nlmixr2est.laplaceAdjointH = if (on) TRUE else NULL)
+      on.exit(options(.o))
+      suppressMessages(suppressWarnings(nlmixr2(
+        mod,
+        dat,
+        "laplace",
+        laplaceControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          maxOuterIterations = 0L,
+          sigdig = 8,
+          ...,
+          rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-10, rtol = 1e-10)
+        )
+      )))
+    }
+    .ex <- .tight(FALSE, fast = TRUE)
+    .sw <- .tight(TRUE)
+    expect_equal(.ex$env$nLapObjH, 0L)
+    expect_gt(.sw$env$nLapObjH, 0L)
+    expect_gt(.sw$env$nLapObjHSweeps, 0L)
+    expect_equal(.sw$env$nLapObjHFallback, 0L)
+    for (.i in seq_along(.ex$env$phiH)) {
+      expect_lt(max(abs(.sw$env$phiH[[.i]] - .ex$env$phiH[[.i]])) / max(abs(.ex$env$phiH[[.i]])), tolH)
+    }
+    # default tolerance, option on against off
+    .dflt <- function(on) {
+      .o <- options(nlmixr2est.laplaceAdjointH = if (on) TRUE else NULL)
+      on.exit(options(.o))
+      suppressMessages(suppressWarnings(nlmixr2(
+        mod,
+        dat,
+        "laplace",
+        laplaceControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          maxOuterIterations = 0L,
+          fast = TRUE
+        )
+      )))
+    }
+    .on <- .dflt(TRUE)
+    .off <- .dflt(FALSE)
+    expect_gt(.on$env$nLapObjH, 0L)
+    expect_equal(.on$env$nLapObjHFallback, 0L)
+    expect_lt(abs(.on$objf - .off$objf) / abs(.off$objf), 1e-5)
+    # 1 and 4 threads
+    .o <- options(nlmixr2est.laplaceAdjointH = TRUE)
+    on.exit(options(.o))
+    .t4 <- suppressMessages(suppressWarnings(nlmixr2(
+      mod,
+      dat,
+      "laplace",
+      laplaceControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        maxOuterIterations = 0L,
+        sigdig = 8,
+        rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-10, rtol = 1e-10, cores = 4L)
+      )
+    )))
+    expect_gt(.t4$env$nLapObjH, 0L)
+    expect_identical(.t4$objf, .sw$objf)
+    expect_identical(.t4$env$phiH, .sw$env$phiH)
+    invisible(.sw)
+  }
+
+  test_that("an eta in a bioavailability, lag, rate or duration, and in a steady-state bolus bioavailability, is served by the sweep", {
+    .skipH()
+    for (.c in .doseCases()) {
+      .expectDoseCase(.c[[1]], .c[[2]])
+    }
+  })
+
+  test_that("an eta in a bioavailability with two endpoints is served by the sweep", {
+    .skipH()
+    .m <- .doseMod(
+      "f(depot) <- 1 / (1 + exp(-(tf + eta.f)))",
+      extra = "e <- exp(te) * (1 - 0.5 * cp / (1 + cp)); e ~ add(add.e) | pd; ",
+      ini = "tf <- 0.4; te <- 1; add.e <- 0.3;",
+      etas = "eta.f ~ 0.05"
+    )
+    .d <- .doseData()
+    .e <- .d[.d$EVID == 0, ]
+    .e$CMT <- "pd"
+    set.seed(2)
+    .e$DV <- pmax(2.7 - 0.5 * .e$DV + rnorm(nrow(.e), 0, 0.3), 0.05)
+    .d <- rbind(.d, .e)
+    .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+    .expectDoseCase(.m, .d)
+  })
+
+  test_that("an eta in a dosing modifier with steady-state infusions or multiply records keeps the objective's own Hessian, by name", {
+    .skipH()
+    .m <- .doseMod("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", ini = "tf <- 0.4;", etas = "eta.f ~ 0.05")
+    .d <- .doseData(30, ss = TRUE)
+    .o <- options(nlmixr2est.laplaceAdjointH = TRUE)
+    on.exit(options(.o))
+    .msg <- character(0)
+    .f <- withCallingHandlers(
+      suppressWarnings(nlmixr2(.m, .d, "laplace", .ctl())),
+      message = function(m) {
+        .msg <<- c(.msg, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    expect_equal(.f$env$nLapObjH, 0L)
+    expect_true(any(grepl(
+      "laplaceAdjointH: an eta in a bioavailability, lag, rate or duration is not covered",
+      .msg,
+      fixed = TRUE
+    )))
   })
 })

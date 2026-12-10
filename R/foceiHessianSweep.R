@@ -58,6 +58,29 @@
   rxode2::rxGetControl(ui, "outerOptTxt", "") %in% c("trust", "custom")
 }
 
+#' Does the engine form the second-order event terms of this model's dosing modifiers for these doses?
+#'
+#' A dosing modifier that reads a direction has second-order event terms.  The engine forms them for
+#' boluses when only bioavailabilities read one (`depBolus`), and for boluses and infusions when no modifier
+#' reads a state and the equations do not read time (`depMove`): then not at steady state, but for a bolus
+#' whose lag time reads no direction.  Never with multiply records (their factor is F amt) or ss = 2 doses.
+#' @param h2 the second-derivative block of the Jacobian companion (`$jacComp$h2`)
+#' @param doses what the data's doses are (`.foceiHessianSweepDoses()`), or `NA`
+#' @return logical(1)
+#' @noRd
+.foceiHessianSweepBio <- function(h2, doses) {
+  .fl <- if (is.na(doses)) NULL else strsplit(doses, "", fixed = TRUE)[[1]]
+  isTRUE(h2$depBolus) &&
+    !is.na(doses) &&
+    !("m" %in% .fl) &&
+    !("2" %in% .fl) &&
+    if (isTRUE(h2$depMove)) {
+      !("s" %in% .fl) || (!("i" %in% .fl) && !isTRUE(h2$depKinds[["lag"]]))
+    } else {
+      !("i" %in% .fl)
+    }
+}
+
 #' The grid decision of a trust fit that may use the sweep Hessian
 #'
 #' Made once, at model-build time, from the option, the control and the data facts (the cache digest
@@ -177,20 +200,8 @@
     hess = TRUE
   )
   .j <- .x$jacComp
-  # a dosing modifier that reads a direction has second-order event terms.  The engine forms them for
-  # boluses when only bioavailabilities read one (`depBolus`), and for boluses and infusions when no modifier
-  # reads a state and the equations do not read time (`depMove`): then not at steady state, but for a bolus
-  # whose lag time reads no direction.  Never with multiply records (their factor is F amt) or ss = 2 doses.
-  .fl <- if (is.na(doses)) NULL else strsplit(doses, "", fixed = TRUE)[[1]]
-  .bio <- isTRUE(.j$h2$depBolus) &&
-    !is.na(doses) &&
-    !("m" %in% .fl) &&
-    !("2" %in% .fl) &&
-    if (isTRUE(.j$h2$depMove)) {
-      !("s" %in% .fl) || (!("i" %in% .fl) && !isTRUE(.j$h2$depKinds[["lag"]]))
-    } else {
-      !("i" %in% .fl)
-    }
+  # a dosing modifier that reads a direction has second-order event terms the engine forms for some doses
+  .bio <- .foceiHessianSweepBio(.j$h2, doses)
   if (is.null(.j$h2$nb) || (any(.j$h2$dep) && !.bio) || !identical(.x$st, unname(.ren[.zn]))) {
     return(NULL)
   }
@@ -400,7 +411,7 @@
 #' @return invisibly NULL
 #' @noRd
 .foceiHessianSweepPrepare <- function(ui, data) {
-  if (.foceiHessianSweep() && .foceiHessianSweepOpt(ui)) {
+  if ((.foceiHessianSweep() && .foceiHessianSweepOpt(ui)) || (.foceiLapHOn() && .foceiLapAdjScope(ui))) {
     rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, data))
   }
   invisible(NULL)
