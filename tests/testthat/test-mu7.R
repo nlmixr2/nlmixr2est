@@ -393,3 +393,29 @@ test_that("mu7 with IOV: linCmt() tables, and saem keeps its two-level IOV", {
     )
   }
 })
+
+test_that("mu7 with IOV: saem collapsed IOV is judged on the rewritten model (#1818)", {
+  skip_on_cran()
+  .d <- nlmixr2data::theo_sd
+  .d$OCC <- ifelse(.d$TIME < 5, 1L, 2L)
+  .mod <- function(tv, v) {
+    eval(str2lang(sprintf(
+      "function() {ini({tka <- log(1.5); tcl <- log(2.7); %s; eta.ka ~ 0.1; eta.cl ~ 0.1; eta.v ~ 0.1; add.sd <- 0.7; iov.v ~ 0.05 | OCC}); model({ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); %s; linCmt() ~ add(add.sd)})}",
+      tv,
+      v
+    )))
+  }
+  .nat <- .mod("tv <- 30", "v <- tv * exp(eta.v + iov.v)")
+  .mu <- .mod("tv <- log(30)", "v <- exp(tv + eta.v + iov.v)")
+  .ctl <- saemControl(print = 0, nBurn = 50, nEm = 50, iovMethod = "collapsed", seed = 42)
+  .a <- suppressMessages(suppressWarnings(nlmixr2(.nat, .d, "saem", .ctl)))
+  .b <- suppressMessages(suppressWarnings(nlmixr2(.mu, .d, "saem", .ctl)))
+  expect_false(any(grepl("iovMethod='theta'", .a$runInfo, fixed = TRUE)))
+  expect_true(.mu7Item("log(tv)") %in% .a$runInfo)
+  expect_false(any(grepl("log(rx.tv.", .a$runInfo, fixed = TRUE)))
+  expect_equal(.a$objf, .b$objf, tolerance = 1e-6)
+  expect_equal(fixef(.a)[["tv"]], exp(fixef(.b)[["tv"]]), tolerance = 1e-6)
+  expect_equal(.a$omega, .b$omega, tolerance = 1e-6)
+  expect_equal(.a$IPRED, .b$IPRED, tolerance = 1e-6)
+  expect_equal(.a$iov, .b$iov, tolerance = 1e-6)
+})
