@@ -50,9 +50,13 @@ nmTest({
   .theo <- nlmixr2data::theo_sd
 
   test_that("pooled tables: R draws are counted and the seed advanced by their sum", {
+    # unseeded rxode2 takes each seed from R's RNG
+    .rxSeed <- rxode2::rxGetSeed()
+    withr::defer(rxode2::rxSetSeed(.rxSeed))
+    rxode2::rxSetSeed(-1)
     withr::local_seed(42)
     .r0 <- .Random.seed
-    runif(3)
+    tablePoolSeedAdvance_(3L, 1L)
     expect_equal(.tablePoolRDraws(.r0), 3L)
     expect_equal(.tablePoolRDraws(.Random.seed), 0L)
     # restores the state it found, and falls back when it cannot count
@@ -60,19 +64,17 @@ nmTest({
     expect_equal(.tablePoolRDraws(.r0, default = 7L, max = 2L), 7L)
     expect_identical(.Random.seed, .now)
     expect_equal(.tablePoolRDraws(NULL, default = 7L), 7L)
-    # unseeded rxode2: back to the saved state, then the summed draws
-    .rxSeed <- rxode2::rxGetSeed()
-    withr::defer(rxode2::rxSetSeed(.rxSeed))
-    rxode2::rxSetSeed(-1)
+    # back to the saved state, then the summed draws
     .st <- .tablePoolSeedSave()
-    runif(10)
+    tablePoolSeedAdvance_(10L, 1L)
     .tablePoolSeedAdvance(.st, 0, 5L)
     expect_equal(.tablePoolRDraws(.st$r), 5L)
-    # seeded rxode2: the summed step
+    # seeded rxode2: the summed step, and R's RNG untouched
     rxode2::rxSetSeed(100)
     .st <- .tablePoolSeedSave()
     .tablePoolSeedAdvance(.st, 7, 0L)
     expect_equal(rxode2::rxGetSeed(), 107)
+    expect_identical(.Random.seed, .st$r)
   })
 
   test_that("pooled tables: linCmt(), Box-Cox and a lag", {
@@ -176,6 +178,26 @@ nmTest({
     .unseeded(list(nlmixr2.tableFailAtol = .fit$atol[1]))
     .failMethod <- list(nlmixr2.tableFailMethods = .residOdeMethodName(.fit$methodOde))
     .unseeded(.failMethod)
+    # seeded rxode2: the censored DV draws come from its threefry seeds alone,
+    # on either route; R's RNG is neither read nor moved
+    .seeded <- function(pool, rxSeed, rSeed) {
+      rxode2::rxSetSeed(rxSeed)
+      withr::with_seed(rSeed, {
+        .r0 <- .Random.seed
+        .t <- withr::with_options(
+          list(nlmixr2.tablePool = pool),
+          suppressMessages(suppressWarnings(addTable(.fit)))
+        )
+        expect_identical(.Random.seed, .r0)
+      })
+      as.data.frame(.t)
+    }
+    .s <- .seeded(TRUE, 7L, 1)
+    expect_equal(.seeded(TRUE, 7L, 2), .s, tolerance = 0)
+    expect_equal(.seeded(FALSE, 7L, 2), .s, tolerance = 0)
+    .cens <- .s$CENS != 0
+    expect_true(any(.cens))
+    expect_false(isTRUE(all.equal(.seeded(TRUE, 8L, 1)$DV[.cens], .s$DV[.cens])))
     rxode2::rxSetSeed(.rxSeed)
     withr::with_options(.failMethod, .poolExpect(.fit))
 

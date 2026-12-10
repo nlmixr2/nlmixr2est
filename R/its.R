@@ -80,6 +80,8 @@ itsControl <- function(
     sirSample = 1L,
     its = TRUE
   )
+  # combSensUser is kept: ITS does not force combSens, so the user's choice
+  # still re-resolves on the next model
   .dots[c(names(.its), "sigdig", "gammaMethodUser")] <- NULL
   do.call(impmapControl, c(list(sigdig = sigdig), .dots, .its))
 }

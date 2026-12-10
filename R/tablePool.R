@@ -335,18 +335,20 @@
 #' Leave the seed where the rxSolve() route would have
 #'
 #' Each rxSolve() advances rxode2's running seed by its subjects and cores (or,
-#' unseeded, takes a few runif() draws), and the pooled solves take none.  Later
-#' draws (the censored-DV imputation, a following simulation) must not depend
-#' on which route made the table, so restore the state and advance it by what
-#' the rxSolve() calls of the other route take.
+#' unseeded, seeds threefry from R's RNG a few times), and the pooled solves take
+#' none.  Later draws (the censored-DV imputation, a following simulation) must
+#' not depend on which route made the table, so restore the state and take what
+#' the rxSolve() calls of the other route take, through rxode2's own seed
+#' function.
 #'
 #' @param st `.tablePoolSeedSave()` from before the pooled solves
 #' @param step rxode2 seed advance of those calls, summed (seeded)
-#' @param draws R random numbers those calls take, summed (unseeded)
+#' @param draws seeds those calls take from R's RNG, summed (unseeded)
 #' @noRd
 .tablePoolSeedAdvance <- function(st, step, draws) {
   if (st$rx != -1) {
-    rxode2::rxSetSeed(st$rx + step)
+    rxode2::rxSetSeed(st$rx)
+    tablePoolSeedAdvance_(1L, as.integer(step))
     return(invisible())
   }
   if (is.null(st$r)) {
@@ -356,21 +358,20 @@
   } else {
     assign(".Random.seed", st$r, envir = globalenv())
   }
-  for (.i in seq_len(draws)) {
-    stats::runif(1L, 1.0, 4294967295)
-  }
+  tablePoolSeedAdvance_(as.integer(draws), 1L)
   invisible()
 }
 
-#' Number of R random numbers taken between two states of R's RNG
+#' Number of seeds rxode2 took from R's RNG between two of its states
 #'
-#' An unseeded rxSolve() takes one `runif()` for each seed it hands out.  How
-#' many that is belongs to rxode2, so the draws of the set-up-only solve (its
-#' engine seeds) are counted rather than assumed.
+#' An unseeded rxSolve() takes one seed from R's RNG for each seed it hands
+#' out.  How many that is belongs to rxode2, so the seeds of the set-up-only
+#' solve (its engine seeds) are counted, replaying rxode2's own seed function,
+#' rather than assumed.  Only for an unseeded rxode2.
 #'
 #' @param r0 `.Random.seed` before the solve, or `NULL`
-#' @param default value when the draws cannot be counted
-#' @param max most draws looked for
+#' @param default value when the seeds cannot be counted
+#' @param max most seeds looked for
 #' @noRd
 .tablePoolRDraws <- function(r0, default = 1L, max = 32L) {
   .now <- get0(".Random.seed", envir = globalenv(), inherits = FALSE)
@@ -383,7 +384,7 @@
     if (identical(get(".Random.seed", envir = globalenv()), .now)) {
       return(.k)
     }
-    stats::runif(1L, 1.0, 4294967295)
+    tablePoolSeedAdvance_(1L, 1L)
   }
   default
 }
