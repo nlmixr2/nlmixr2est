@@ -24108,7 +24108,7 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
   const arma::mat &H = S.C;
   arma::mat D(neta, np);   // dS/dp, every column; one factorization of H serves them all
   D.fill(arma::datum::nan);
-  adjEtaPThetaCols(G, S, pop, frozen, muCol, D);
+  adjEtaPThetaCols(G, S, pop, R0, frozen, Oi, D);
   adjEtaPSigOmCols(G, S, E, R0, foce, frozen, ehat, dOiEst, sigCol, D);
   arma::mat Hi;
   if (!arma::inv(Hi, H) || !Hi.is_finite()) return;
