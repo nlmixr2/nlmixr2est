@@ -741,6 +741,8 @@ struct focei_options {
   // rxode2's reversal check over the fit (subjects of every adjoint solve): those that needed it, those it verified, those that
   // failed it and were re-solved at a tighter tolerance (and then verified), and those left to the per-subject finite difference
   int nAdjChkNeed = 0, nAdjChkVerified = 0, nAdjChkRetight = 0, nAdjChkFailed = 0;
+  std::vector<int> adjChkFailedIds;   // the subjects counted in nAdjChkFailed (0-based), named in the one message
+  int outerFdFitTol = 0;   // the per-subject finite difference of this gradient solves at the fit's own ODE tolerance (adjoint route)
   int warnedAdjCheck = 0;      // the per-fit message was given
   // Subjects whose augmented solve produced a non-finite read and was RESCUED by the
   // per-individual tolerance relaxation instead of being written off to the finite
@@ -9130,6 +9132,16 @@ static bool analyticOuterGradDirect(double *theta, double *g);
 // Records the refusal site (and prints it under NLMIXR2EST_GRAD_DECLINE); defined
 // with the rest of the kernel below.
 static inline bool declineHere(int site);
+// ", subject(s) 2, 5" for the subjects the adjoint route refused after its tolerance ladder (1-based numbers in the data order)
+static std::string adjChkFailedNames() {
+  std::vector<int> ids = op_focei.adjChkFailedIds;
+  std::sort(ids.begin(), ids.end());
+  ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+  if (ids.empty()) return "";
+  std::string r = " (subject(s) no. ";
+  for (size_t k = 0; k < ids.size(); ++k) r += (k ? ", " : "") + std::to_string(ids[k] + 1);
+  return r + ")";
+}
 
 // #1051 refusal: record the site, and say why once per fit.
 static inline bool contribDeclineAnalyticGrad(void) {
@@ -12950,6 +12962,7 @@ Environment foceiOuter(Environment e){
   op_focei.adjRefusedSite=0;
   op_focei.adjRefusedSubjects=0;
   op_focei.nAdjChkNeed=0; op_focei.nAdjChkVerified=0; op_focei.nAdjChkRetight=0; op_focei.nAdjChkFailed=0;
+  op_focei.adjChkFailedIds.clear(); op_focei.outerFdFitTol=0;
   op_focei.nOuterSolveRelaxed=0;
   op_focei.outerFdIds.clear();
   op_focei.outerFdStep.clear();
@@ -16169,7 +16182,7 @@ void foceiFinalizeTables(Environment e){
             "adjointGrad: rxode2's reversal check ran on " + std::to_string(op_focei.nAdjChkNeed) +
             " subject gradients: " + std::to_string(op_focei.nAdjChkVerified) + " verified, " +
             std::to_string(op_focei.nAdjChkRetight) + " re-solved at a tighter tolerance (and then verified), " +
-            std::to_string(op_focei.nAdjChkFailed) + " by the per-subject finite difference"));
+            std::to_string(op_focei.nAdjChkFailed) + " by the per-subject finite difference" + adjChkFailedNames()));
         }
         e["nOuterSolveRelaxed"] = IntegerVector::create(op_focei.nOuterSolveRelaxed);
         e["nGradDecline"] = IntegerVector::create(
@@ -19961,10 +19974,13 @@ static NumericMatrix foceiOuterFdIndCore(IntegerVector ids0, NumericMatrix analy
   // earlier global loosening would otherwise leak in here too.  Reused from the cov path.
   OdeFitTolGuard fdTolGuard;
   // Finite differences amplify ODE error; reuse the covariance probe tolerances.
+  // (the adjoint route's refused subjects are differenced at the objective's own ODE tolerance: a tighter solve of a subject
+  // the adjoint solve could not finish in rxControl(maxsteps) runs out of steps again and every difference is NA)
   struct ProbeTolGuard {
     double saved[2];
-    ProbeTolGuard() { covProbeSolveTolPush(saved); }
-    ~ProbeTolGuard() { covProbeSolveTolPop(saved); }
+    bool on;
+    ProbeTolGuard() : on(!op_focei.outerFdFitTol) { if (on) covProbeSolveTolPush(saved); }
+    ~ProbeTolGuard() { if (on) covProbeSolveTolPop(saved); }
   } probeTolGuard;
   // The caller's Omega, if it brought one, for the whole theta phase.  Cleared on every exit
   // so a later FOCEi-entry difference cannot inherit it.
@@ -22602,8 +22618,10 @@ static int adjChkMarkRedo(const std::vector<int> &st, std::vector<char> &redo) {
 static void adjChkUpdateStat(const std::vector<int> &cur, const std::vector<char> &redo,
                              const std::vector<int> &ok, std::vector<int> &st) {
   for (size_t i = 0; i < st.size(); ++i) if (redo[i]) {
-    st[i] = cur[i];
-    if (cur[i] != 2 && ok[i]) op_focei.nAdjChkRetight++;
+    // a re-solve that died (no seed callback ran, so the subject has no pieces: ok = 0) or whose pieces were refused is a failed
+    // subject whatever status the engine kept for it (a solve error leaves it 0): 3, which the ladder does not repeat
+    st[i] = (!ok[i] && cur[i] != 2) ? 3 : cur[i];
+    if (st[i] != 2 && st[i] != 3) op_focei.nAdjChkRetight++;
   }
 }
 // a subject that failed the check is solved again at a tighter tolerance (the same solver: fewer unresolved steps, so a
@@ -22613,6 +22631,8 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
                          std::vector<AdjSub> &S, std::vector<char> &pre, std::vector<int> &ok) {
   const std::vector<std::pair<int, int> > force = adjChkForce();
   std::vector<int> st = adjChkReadStat(nsub, force, 0, nullptr, ok);
+  // a subject whose first recorded solve died has no pieces (ok = 0) and no check status: a failed subject like the others
+  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 0 && !ok[(size_t)i]) st[(size_t)i] = 3;
   for (int i = 0; i < nsub; ++i) {
     if (st[(size_t)i] > 0) op_focei.nAdjChkNeed++;
     if (st[(size_t)i] == 1) op_focei.nAdjChkVerified++;
@@ -22632,7 +22652,9 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
     rxSetSolveAtolRtol(a0, r0);
     adjChkUpdateStat(adjChkReadStat(nsub, force, rung, &redo, ok), redo, ok, st);
   }
-  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 2) { ok[(size_t)i] = 0; op_focei.nAdjChkFailed++; }
+  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 2 || st[(size_t)i] == 3) {
+    ok[(size_t)i] = 0; op_focei.nAdjChkFailed++; op_focei.adjChkFailedIds.push_back(i);
+  }
 }
 // THE engine call of the adjoint route (the seeded sweep): the subjects' forward solves of the adjoint model at
 // (theta, ebes) with the user's solver, and between each forward solve and its backward sweep adjCb, which reads
@@ -22928,6 +22950,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // column stays zero (the stacking skips it and the kernel `continue`s past it), and
   // its contribution is added there, in the optimizer's parameter space.
   op_focei.outerFdIds = flagged;
+  op_focei.outerFdFitTol = G.adjOn ? 1 : 0;
 
   // ---- stack ------------------------------------------------------------------------
   GradPooledBlocks B;
@@ -23371,8 +23394,17 @@ static bool gradDirectFoldFd(int npars, arma::vec &gp, arma::mat &gInd) {
   IntegerVector fids((R_xlen_t)nFd);
   for (int k = 0; k < nFd; ++k) fids[(R_xlen_t)k] = op_focei.outerFdIds[(size_t)k];
   NumericMatrix fdg = foceiOuterFdInd_(fids, gradDirectFdRef(npAll));
-  if (fdg.nrow() != nFd || fdg.ncol() != npAll) return declineHere(115);
-  if (!gradDirectFdAdd(fdg, nFd, npAll, npars, gp, gInd)) return false;
+  op_focei.outerFdFitTol = 0;
+  const bool fdOk = fdg.nrow() == nFd && fdg.ncol() == npAll;
+  if (!fdOk || !gradDirectFdAdd(fdg, nFd, npAll, npars, gp, gInd)) {
+    // a subject the adjoint route refused that cannot be differenced either: the fit goes forward (loudly), never on the
+    // ordinary finite-difference gradient
+    if (_gradPooled.ok && _gradPooled.adjOn) {
+      op_focei.adjRefusedSite = op_focei.adjRefusedSite != 0 ? op_focei.adjRefusedSite : 114;
+      op_focei.adjRefusedSubjects = nFd;
+    }
+    return fdOk ? false : declineHere(115);
+  }
   op_focei.curAnalyticFd = 1;
   op_focei.nOuterFdInd += nFd;
   return true;
@@ -23619,6 +23651,7 @@ static bool gpdFdSubjects(const FoceiGradPooledSetup &G, const std::vector<doubl
   if (!gpdFdPoint(thv, eb, oi, G.neta, nsubLive, fids, pt)) return false;
   NumericMatrix aref(0, 0);
   NumericMatrix fdg = foceiOuterFdIndCore(fids, aref, pt);
+  op_focei.outerFdFitTol = 0;
   if (fdg.nrow() != nFd || fdg.ncol() != npAll) return false;
   if (!gpdAddFdColumns(G, fdg, np, npAll, gv)) return false;
   op_focei.curAnalyticFd = 1;
