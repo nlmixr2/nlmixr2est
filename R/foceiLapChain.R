@@ -71,7 +71,9 @@
 #' @param sp result of [.foceiLapSplit()]
 #' @param order 2 or 3
 #' @param toRx symengine to text
-#' @return named character vector of lines, with the output names (`rx_Lp1_i_`, `rx_Lp2_i_j_`, `rx_Lp3_i_j_k_`; the trailing `_` keeps a constant an output column)
+#' @return named character vector of lines, with the output names
+#'   (`rx_Lp1_i_`, `rx_Lp2_i_j_`, `rx_Lp3_i_j_k_`; the trailing `_` keeps a
+#'   constant an output column)
 #' @noRd
 .foceiLapPartials <- function(sp, order, toRx) {
   .n <- length(sp$syms)
