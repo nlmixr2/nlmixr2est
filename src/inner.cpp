@@ -9090,6 +9090,17 @@ static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
   loadGradPooledSetupAdjChk(st, G);
   G.adjOn = G.adjJacFn != nullptr && !G.adjJacRow.empty() && !G.adjH2.empty() && G.adjH2Dim.size() == 3;
 }
+// The EBE tolerances, when the setup gives positive finite ones
+static void loadGradPooledSetupTols(List st, FoceiGradPooledSetup &G) {
+  if (st.containsElementNamed("ebeTol")) {
+    double v = as<double>(st["ebeTol"]);
+    if (R_finite(v) && v > 0) G.ebeTol = v;
+  }
+  if (st.containsElementNamed("ebeSkipTol")) {
+    double v = as<double>(st["ebeSkipTol"]);
+    if (R_finite(v) && v > 0) G.ebeSkipTol = v;
+  }
+}
 // The sweep Hessian's flag and companion, then the adjoint gradient's layout
 static void loadGradPooledSetupHsAdj(List st, FoceiGradPooledSetup &G) {
   if (st.containsElementNamed("hsMinimal")) G.hsMinimal = as<bool>(st["hsMinimal"]);
@@ -9114,14 +9125,7 @@ static void loadGradPooledSetupList(List st, FoceiGradPooledSetup &G, bool fwd =
   if (st.containsElementNamed("foceType"))   G.foceType = as<int>(st["foceType"]);
   if (st.containsElementNamed("nAGQ"))       G.nAGQ = as<int>(st["nAGQ"]);
   if (st.containsElementNamed("dependsF0"))  G.dependsF0 = as<bool>(st["dependsF0"]);
-  if (st.containsElementNamed("ebeTol")) {
-    double v = as<double>(st["ebeTol"]);
-    if (R_finite(v) && v > 0) G.ebeTol = v;
-  }
-  if (st.containsElementNamed("ebeSkipTol")) {
-    double v = as<double>(st["ebeSkipTol"]);
-    if (R_finite(v) && v > 0) G.ebeSkipTol = v;
-  }
+  loadGradPooledSetupTols(st, G);
   if (st.containsElementNamed("canVanish"))  G.canVanish = as<bool>(st["canVanish"]);
   if (st.containsElementNamed("thPos"))      G.thPos = _ivFrom(st["thPos"]);
   if (st.containsElementNamed("gMap"))       G.gMap  = _ivFrom(st["gMap"]);
@@ -23033,13 +23037,39 @@ static bool gradPooledSolveAll(const FoceiGradPooledSetup &G, const std::vector<
   op_focei.nAdjSeeded++;
   return true;
 }
+static inline bool gradPooledInOnly(const std::vector<char> *only, int i) {
+  return only == nullptr || (*only)[(size_t)i];
+}
+// the subjects outside `only` are skipped, as a FOCE subject whose mode was not found
+static void gradPooledOnlySkip(const std::vector<char> *only, int nsub, std::vector<char> &foceSkip) {
+  if (only != nullptr) for (int i = 0; i < nsub; ++i) foceSkip[(size_t)i] = !(*only)[(size_t)i];
+}
+// a subject outside `only` is not solved: its rows are zero, as a flagged subject's
+static void gradPooledOnlyZero(const std::vector<char> *only, int nsub, std::vector<VaeOuterE> &Es) {
+  if (only != nullptr)
+    for (int i = 0; i < nsub; ++i) if (!(*only)[(size_t)i]) { Es[(size_t)i].ok = false; Es[(size_t)i].nobs = 1; }
+}
+// FOCE's eta = 0 solve; a subject it fails on (of `only`) is skipped
+static void gradPooledSolveE0(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, int cores,
+                              rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &E0s,
+                              std::vector<char> &foceSkip, const std::vector<char> *only) {
+  E0s.resize((size_t)nsub);
+  arma::mat zeroEta((unsigned int)nsub, (unsigned int)neta, arma::fill::zeros);
+  outerSolveFill(G.slot, G.fns, thVals, zeroEta, G, cores, op, nsub, neta, E0s, -1, nullptr, only);
+  for (int i = 0; i < nsub; ++i)
+    if (!E0s[(size_t)i].ok && gradPooledInOnly(only, i)) {
+      op_focei.nDeclineE0++;
+      foceSkip[(size_t)i] = 1;
+    }
+}
 static bool gradPooledCore(const FoceiGradPooledSetup &G,
                            const std::vector<double> &thVals, const arma::mat &ebes,
                            const arma::mat &Oi, const arma::cube &dOiEst,
                            const arma::vec &tr28, int cores,
                            arma::vec &gOut, arma::cube &etaPOut, double &jacSum,
                            const std::vector<char> *only = nullptr) {
-  // `only`: the subjects of this call (an adjointGrad fit's forward gradient of the subjects rxode2 refused); the others
+  // `only`: the subjects of this call (an adjointGrad fit's forward gradient of the subjects rxode2 refused); the
+  // others
   // are neither solved nor assembled
   _gradIndKer.reset();
   if (!G.ok) return declineHere(1);
@@ -23086,7 +23116,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // FOCE subjects whose frozen variance or mode could not be found; they are
   // finite-differenced below like a subject whose augmented solve failed
   std::vector<char> foceSkip((size_t)nsub, 0);
-  if (only != nullptr) for (int i = 0; i < nsub; ++i) foceSkip[(size_t)i] = !(*only)[(size_t)i];
+  gradPooledOnlySkip(only, nsub, foceSkip);
   AdjKeep adjKeep;   // adjoint route: FOCE's last Newton solve
   const bool needE0 = isFoce && (G.foceType == 0) && G.dependsF0;
   // The inner already polished these etas at this point (innerEtaPolish: FOCE "nonmem"'s
@@ -23102,13 +23132,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
     for (int i = 0; i < nsub; ++i) if (!foceSkip[(size_t)i]) anyOk = true;
     if (!anyOk) { op_focei.nDeclineNewton++; return declineHere(10); }
   } else {
-    if (needE0) {
-      E0s.resize((size_t)nsub);
-      arma::mat zeroEta((unsigned int)nsub, (unsigned int)neta, arma::fill::zeros);
-      outerSolveFill(G.slot, G.fns, thVals, zeroEta, G, cores, op, nsub, neta, E0s, -1, nullptr, only);
-      for (int i = 0; i < nsub; ++i)
-        if (!E0s[(size_t)i].ok && (only == nullptr || (*only)[(size_t)i])) { op_focei.nDeclineE0++; foceSkip[(size_t)i] = 1; }
-    }
+    if (needE0) gradPooledSolveE0(G, thVals, cores, op, nsub, neta, E0s, foceSkip, only);
     if (isFoce && gradAtPredicted) {
       foceEta = ebes;   // etas predicted from the mode: the kernel's score term carries the rest
     } else if (isFoce && !foceEbeNewton(G, thVals, ebes, Oi, needE0 ? &E0s : NULL,
@@ -23128,8 +23152,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   if (!gradPooledSolveAll(G, thVals, ebesUse, Oi, cores, op, nsub, neta, isFoce, needE0, E0s, foceEta, foceSkip,
                           adjKeep, Es, adjS, popS, only)) return false;
   // a subject outside `only` is not solved: its rows are zero, as a flagged subject's, and it is not finite-differenced
-  if (only != nullptr)
-    for (int i = 0; i < nsub; ++i) if (!(*only)[(size_t)i]) { Es[(size_t)i].ok = false; Es[(size_t)i].nobs = 1; }
+  gradPooledOnlyZero(only, nsub, Es);
   if (isFoce) {
     for (int i = 0; i < nsub; ++i) if (foceSkip[(size_t)i]) Es[(size_t)i].ok = false;
   }
@@ -23138,7 +23161,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // the OUTER event-sensitivity shape; the difference needs the INNER problem, and the
   // shape is a process global, so the outer batch closes first.
   std::vector<int> flagged;
-  for (int i = 0; i < nsub; ++i) if (!Es[(size_t)i].ok && (only == nullptr || (*only)[(size_t)i])) flagged.push_back(i);
+  for (int i = 0; i < nsub; ++i) if (!Es[(size_t)i].ok && gradPooledInOnly(only, i)) flagged.push_back(i);
   // AGQ cannot use the per-individual finite difference at all: a flagged subject has no
   // Ht, so the whole evaluation declines below.  Bail before running that pass rather
   // than paying for it and discarding the result.
@@ -23480,8 +23503,8 @@ static bool gradDirectOmega(const FoceiGradPooledSetup &G, int neta, arma::mat &
   return code == 0 ? true : declineHere(code);
 }
 
-// What neither route served is finite-differenced; when that is more than a quarter of the subjects the model is not for
-// this route and the fit goes forward (as at any other decline)
+// What neither route served is finite-differenced; when that is more than a quarter of the subjects the model is
+// not for this route and the fit goes forward (as at any other decline)
 static bool adjFdShare(int nsub) {
   const int n = (int)op_focei.outerFdIds.size();
   if (n * 4 <= nsub) return true;
@@ -23507,8 +23530,9 @@ static void gradDirectAdjFwdMerge(const std::vector<int> &refused, int nsub, con
 }
 
 // adjointGrad: the subjects rxode2 refused (flagged by the adjoint pass) take the forward analytic gradient: the same
-// kernel on the forward model, over those subjects only; the sum, the per-subject columns and d eta-hat / d theta of the
-// adjoint pass gain theirs.  What the forward gradient does not serve stays flagged for the per-subject finite difference.
+// kernel on the forward model, over those subjects only; the sum, the per-subject columns and d eta-hat / d theta of
+// the adjoint pass gain theirs.  What the forward gradient does not serve stays flagged for the per-subject finite
+// difference.
 static bool gradDirectAdjFwd(const std::vector<double> &thv, const arma::mat &ebes, const arma::mat &Oi,
                              const arma::cube &dOiEst, const arma::vec &tr28, int cores, arma::vec &gv,
                              arma::cube &etaP) {
