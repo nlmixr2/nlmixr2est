@@ -608,10 +608,13 @@ nmTest({
     .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       fn(par)
       gr(par)
-      .msg <<- tryCatch({
-        control$hessian(par)
-        "no error"
-      }, error = function(e) conditionMessage(e))
+      .msg <<- tryCatch(
+        {
+          control$hessian(par)
+          "no error"
+        },
+        error = function(e) conditionMessage(e)
+      )
       list(x = par, convergence = 0L, message = "probe")
     }
     withr::with_options(list(nlmixr2est.outerHessianSweep = FALSE), {
