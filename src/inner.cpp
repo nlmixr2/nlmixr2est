@@ -746,7 +746,7 @@ struct focei_options {
   int adjRefusedSubjects = 0;  // the subjects it refused in that call
   int nLapObjH = 0;            // laplaceAdjointH: subjects whose objective log|H| came from the batched sweep
   int nLapObjHFallback = 0;    // laplaceAdjointH: subjects that took the earlier route (sweep refused or H not usable)
-  std::atomic<int> nLapObjHSeed{0};   // laplaceAdjointH: warm starts seeded from the stored H
+  std::atomic<int> nLapObjHSeed{0};   // warm starts of n1qn1 seeded from the stored exact H (warmZmStored)
   int nLapObjHSweeps = 0;      // laplaceAdjointH: batched sweeps run
   int nLapHRecalc = 0;         // subjects whose inner Hessian the Laplace adjoint gradient had to compute itself
   int lapKink = 0;             // the Laplace adjoint met an observation at a zero prediction under a
@@ -4426,19 +4426,6 @@ static inline bool etaHessConditional(bool forOptimization) {
     op_focei.conditionalDetRequested;
 }
 
-// laplaceAdjointH: n1qn1's starting matrix at the START eta of an inner optimisation is the stored exact H of the
-// subject's previous mode (any earlier theta: it only seeds the quasi-Newton update); the first evaluation keeps
-// the earlier route.  The Hessian to take as it is (Hpre, or the seed placed in Hseed), or nullptr
-static const arma::mat *etaHessSeed(const arma::mat *Hpre, bool forOptimization, bool conditional, int id,
-                                    arma::mat &Hseed) {
-  if (Hpre != nullptr || !forOptimization || !_lapObjHPass.load(std::memory_order_acquire) || conditional) return Hpre;
-  if (id < 0 || (size_t)id >= _lapH.ok.size() || !_lapH.ok[(size_t)id]) return Hpre;
-  if ((int)curOmegaInv().n_rows != op_focei.neta) return Hpre;
-  Hseed = arma::symmatu(curOmegaInv() + _lapH.get(id));
-  if (!Hseed.is_finite()) return Hpre;
-  op_focei.nLapObjHSeed.fetch_add(1, std::memory_order_relaxed);
-  return &Hseed;
-}
 // the inner Hessian of the model: the one handed in (laplaceAdjointH: the exact model Hessian with Omega^-1 from the
 // batched sweep, already in the store), or the model's own.  The route it came by (calcEtaHessianModel's code)
 static int etaHessModelOrPre(const arma::mat *Hpre, double *eta, int id, focei_ind *fInd, rx_solving_options_ind *ind,
@@ -4470,8 +4457,6 @@ bool calcEtaHessian(double *eta, int likId, int id,
   // This is actually -H
   bool conditional = etaHessConditional(forOptimization);
   if (conditional) ++op_focei.nConditionalInnerHessian;
-  arma::mat Hseed;
-  Hpre = etaHessSeed(Hpre, forOptimization, conditional, id, Hseed);
   const int modelHess = etaHessModelOrPre(Hpre, eta, id, fInd, ind, H, conditional, evaluation);
   etaHessKeepLap(eta, likId, id, ind, H, conditional, modelHess, forOptimization, Hpre);
   if (modelHess < 0) return false;
@@ -4952,13 +4937,27 @@ static bool evaluateInner(double *eta, int id, FoceiInnerResult &result, mat &H,
   return calcEtaHessian(eta,0,id,fInd,ind,H,H0,true);
 }
 
-// n1qn1 uses this freshly calculated Hessian only as its starting seed.
+// n1qn1's starting matrix from the subject's stored exact Hessian (_lapH: its previous mode, any earlier theta; it only
+// seeds the quasi-Newton update), without a solve.  Not for the final objective, nor a finite-difference leg (both legs
+// of a difference start alike).
+static bool warmZmStored(focei_ind *fInd, int id, mat &H, mat &H0) {
+  if (id < 0 || (size_t)id >= _lapH.ok.size() || !_lapH.ok[(size_t)id] || etaHessConditional(true)) return false;
+  if (!_lapObjHPass.load(std::memory_order_acquire) && (_finalObfCalc || op_focei.calcGrad)) return false;
+  if ((int)curOmegaInv().n_rows != op_focei.neta || _lapH.neta != op_focei.neta) return false;
+  const arma::mat Hm = arma::symmatu(curOmegaInv() + _lapH.get(id));
+  rx_solving_options_ind *ind = getSolvingOptionsInd(getRxSolve_(), getRxId(id));
+  if (!Hm.is_finite() || !calcEtaHessian(fInd->eta, 0, id, fInd, ind, H, H0, true, nullptr, &Hm)) return false;
+  op_focei.nLapObjHSeed.fetch_add(1, std::memory_order_relaxed);
+  return true;
+}
+
+// n1qn1 uses this Hessian only as its starting seed.
 void warmZm(focei_ind *fInd, int id) {
   std::fill(fInd->zm,fInd->zm+op_focei.nzm,0.0);
   int neta = op_focei.neta;
   FoceiInnerResult result;
   mat H(neta,neta,fill::zeros), H0(neta,neta,fill::zeros);
-  bool haveH = evaluateInner(fInd->eta,id,result,H,H0);
+  bool haveH = warmZmStored(fInd, id, H, H0) || evaluateInner(fInd->eta,id,result,H,H0);
   if (haveH) {
     vec hPack = H.elem(lowerTri(H,true));
     std::copy(hPack.begin(),hPack.end(),fInd->zm);
