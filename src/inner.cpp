@@ -784,6 +784,10 @@ struct focei_options {
   // per-subject retry counters, sized at setup; the outer solve is parallel over
   // subjects, so this must not be one shared int
   std::vector<int> outerStickyRecalcN2Per;
+  // the tolerance factor the outer solves of each subject start at: kept apart from the factor
+  // of the inner problem (the objective), so that a gradient call cannot change the objective
+  std::vector<double> outerTolFactorPer;
+  int outerFdFitTol = 0;   // the per-subject finite difference runs at the fit's own ODE tolerance, not the tighter probe one
   bool indTolRelax;
 
   int nsim;
@@ -2569,6 +2573,15 @@ static inline OdeRetryOpts foceiOuterRetryOpts() {
   // global atolRtolFactor_ would race on rxode2's shared grtol2/gatol2 arrays
   o.relaxMode = odeRelaxInd;
   return o;
+}
+
+// A new outer solve starts its retry count again unless the subject used up its sticky
+// budget (its loosened tolerance is then kept and the solve starts there), as likInner0 does
+// for the inner solve.  Without it the retries of every call were added up: a subject that
+// needs the same few retries each call ran out of budget in the middle of the ladder of a
+// later call and stayed at a tolerance too tight for its solve.
+static inline void foceiOuterStickyStart(int &perN) {
+  if (perN <= op_focei.outerStickyRecalcN) perN = 0;
 }
 
 static inline OdeRetryOpts foceiRetryOpts(int relaxMode) {
@@ -10055,6 +10068,25 @@ struct OdeSolveTolGuard {
 // fit's values are captured on the first call, before anything on this path can have
 // moved them.
 struct OdeFitTolGuard {
+  // rxSetSolveAtolRtol puts every subject's tolerance factor back to 1.  The factor of a
+  // subject that used up its sticky budget is meant to stay for the rest of the fit, so it is
+  // put back after each reset (the covariance step's solves still start from 1).
+  struct KeepTolFactors {
+    std::vector<double> tf;
+    KeepTolFactors() {
+      if (covKeep) return;
+      rx_solve *r = getRxSolve_();
+      if (r == NULL) return;
+      tf.resize((size_t)getRxNsub(r));
+      for (size_t i = 0; i < tf.size(); ++i) tf[i] = getIndTolFactor(getSolvingOptionsInd(r, (int)i));
+    }
+    ~KeepTolFactors() {
+      rx_solve *r = getRxSolve_();
+      if (r == NULL) return;
+      for (size_t i = 0; i < tf.size() && i < (size_t)getRxNsub(r); ++i)
+        setIndTolFactor(getSolvingOptionsInd(r, (int)i), tf[i]);
+    }
+  };
   // TRUE while the covariance's gradient evaluates: its solves keep the covariance step's
   // (tightened) tolerance, but never tighter than the fit's or 1e-9, instead of the fit's
   // alone, which a finite difference of gradients would otherwise differentiate the noise of
@@ -10070,10 +10102,37 @@ struct OdeFitTolGuard {
       atol = std::max(savAtol, std::min(atol, 1e-9));
       rtol = std::max(savRtol, std::min(rtol, 1e-9));
     }
+    KeepTolFactors keep;
     rxSetSolveAtolRtol(atol, rtol);
     active = true;
   }
-  ~OdeFitTolGuard() { if (active) rxSetSolveAtolRtol(savAtol, savRtol); }
+  ~OdeFitTolGuard() {
+    if (!active) return;
+    KeepTolFactors keep;
+    rxSetSolveAtolRtol(savAtol, savRtol);
+  }
+};
+
+// The outer solves of a subject run at their own tolerance factor, not the inner problem's:
+// the factor a gradient solve loosened would otherwise leak into the next objective (which
+// then differs from one made without the gradient call), and one the inner problem had
+// loosened would start the gradient there.  The inner factor is put back on leaving.  (The
+// covariance step keeps starting its solves from the factor they have.)
+struct OuterTolScope {
+  rx_solving_options_ind *ind;
+  double inner;
+  double *own;
+  OuterTolScope(rx_solving_options_ind *ind_, int id) : ind(ind_), inner(getIndTolFactor(ind_)), own(NULL) {
+    if (!OdeFitTolGuard::covKeep && id >= 0 && id < (int)op_focei.outerTolFactorPer.size()) {
+      own = &op_focei.outerTolFactorPer[(size_t)id];
+      setIndTolFactor(ind, *own);
+    }
+  }
+  ~OuterTolScope() {
+    if (own == NULL) return;
+    *own = getIndTolFactor(ind);
+    setIndTolFactor(ind, inner);
+  }
 };
 
 // Tolerances of the covariance step's finite-difference probes.  Each probe differences
@@ -11154,6 +11213,7 @@ NumericVector foceiSetup_(const RObject &obj,
     covFitSolveLost_ = false;
     // per-subject outer-retry counters, now that nsub is known
     op_focei.outerStickyRecalcN2Per.assign((size_t)getRxNsub(rx), 0);
+    op_focei.outerTolFactorPer.assign((size_t)getRxNsub(rx), 1.0);
     if (op_focei.neta == 0) foceiSetupNoEta_();
     else foceiSetupEta_(etaMat0);
   }
@@ -19528,8 +19588,7 @@ static void foceiFdOmegaSteps(NumericMatrix out, NumericMatrix hOut,
     // plain zero, which a true zero derivative is indistinguishable from, so that case
     // is caught on the legs instead and left NA.
     for (size_t r = 0; r < _fdOmIds.size(); ++r) {
-      if (!R_finite(up[r]) && !R_finite(dn[r])) continue;
-      if (!R_finite(up[r]) || !R_finite(dn[r])) op_focei.mixDeriv = 1;
+      if (!R_finite(up[r]) || !R_finite(dn[r])) continue;   // NA, as for theta
       arma::vec grPH(1), grMH(1), f0i(1);
       grPH(0) = up[r]; grMH(0) = dn[r]; f0i(0) = f0Ind[r];
       arma::vec g = calcGradCentral(grMH, f0i, grPH, h);
@@ -19791,8 +19850,10 @@ static NumericMatrix foceiOuterFdIndCore(IntegerVector ids0, NumericMatrix analy
   // Finite differences amplify ODE error; reuse the covariance probe tolerances.
   struct ProbeTolGuard {
     double saved[2];
-    ProbeTolGuard() { covProbeSolveTolPush(saved); }
-    ~ProbeTolGuard() { covProbeSolveTolPop(saved); }
+    bool on;
+    // rxSetSolveAtolRtol puts every subject's tolerance factor back to 1; the subjects keep theirs
+    ProbeTolGuard() : on(!op_focei.outerFdFitTol) { if (on) { OdeFitTolGuard::KeepTolFactors keep; covProbeSolveTolPush(saved); } }
+    ~ProbeTolGuard() { if (on) { OdeFitTolGuard::KeepTolFactors keep; covProbeSolveTolPop(saved); } }
   } probeTolGuard;
   // The caller's Omega, if it brought one, for the whole theta phase.  Cleared on every exit
   // so a later FOCEi-entry difference cannot inherit it.
@@ -19986,11 +20047,9 @@ static NumericMatrix foceiOuterFdIndCore(IntegerVector ids0, NumericMatrix analy
         for (size_t q = 0; q < _fdThIds.size(); ++q) {
           const double h = hPer[q];
           if (!(h > 0.0)) continue;
-          if (!R_finite(up[q]) && !R_finite(dn[q])) continue;
-          // calcGradCentral silently degrades to a one-sided difference when a leg did not
-          // solve; numericGrad records every such degradation in mixDeriv, and it is reported
-          // to the user, so record it here too.
-          if (!R_finite(up[q]) || !R_finite(dn[q])) op_focei.mixDeriv = 1;
+          // a leg that did not solve leaves the difference NA: the caller repeats it at the fit's
+          // tolerance or declines the gradient, and no one-sided difference enters it unannounced
+          if (!R_finite(up[q]) || !R_finite(dn[q])) continue;
           arma::vec grPH(1), grMH(1), fb(1);
           grPH(0) = up[q]; grMH(0) = dn[q]; fb(0) = f0Ind[q];
           arma::vec g = calcGradCentral(grMH, fb, grPH, h);
@@ -20226,6 +20285,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // getPopR); this one did not.
     setIndSolve(ind, -1);
     iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
+    OuterTolScope _outerTol(ind, id);
     // Loosen THIS subject's tolerance and retry rather than failing it straight
     // to the caller's finite-difference fallback: a solve that succeeds at a
     // looser tolerance still yields an analytic gradient, which is expected to
@@ -20235,6 +20295,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
       FoceiOuterRetryHooks _ohk;
       int &_perN = (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
         op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
+      foceiOuterStickyStart(_perN);
       odeSwapSolveRetry(op, ind, _perN, [&]{ odeSwapSolveInd(slot, _rxId); },
                         foceiOuterRetryOpts(), _ohk);
     }
@@ -21350,10 +21411,12 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
     OdeSwapScope neqGuard(odeSlotHess2, ind, op);
     setIndSolve(ind, -1);
     iniSubjectE(_rxId, 1, ind, op, rx, rxHess2.update_inis);
+    OuterTolScope _outerTol(ind, id);
     {
       FoceiOuterRetryHooks _ohk;
       int &_perN = (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
         op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
+      foceiOuterStickyStart(_perN);
       odeSwapSolveRetry(op, ind, _perN, [&]{ odeSwapSolveInd(odeSlotHess2, _rxId); },
                         foceiOuterRetryOpts(), _ohk);
     }
@@ -21909,6 +21972,7 @@ struct FoceiHessianProbes {
   std::vector<std::unique_ptr<EtaRestoreGuard>> etas;
   std::vector<double> tolerance;
   std::vector<int> retries = op_focei.outerStickyRecalcN2Per;
+  std::vector<double> outerTol = op_focei.outerTolFactorPer;
   FoceiHessianProbes() {
     for (int id = 0; id < getRxNsub(rx); ++id) {
       etas.emplace_back(new EtaRestoreGuard(id));
@@ -21917,6 +21981,7 @@ struct FoceiHessianProbes {
   }
   void reset() {
     op_focei.outerStickyRecalcN2Per = retries;
+    op_focei.outerTolFactorPer = outerTol;
     for (int id = 0; id < (int)tolerance.size(); ++id) {
       auto *ind = getSolvingOptionsInd(rx,getRxId(id));
       setIndTolFactor(ind,tolerance[id]);
@@ -22571,6 +22636,17 @@ static bool gradDirectFdAdd(NumericMatrix fdg, int nFd, int npAll, int npars,
   return true;
 }
 
+// a difference the gradient needs (an estimated parameter's column) that is not finite
+static bool gradDirectFdNotFinite(const NumericMatrix &fdg, int npAll) {
+  if (fdg.ncol() != npAll) return false;
+  for (int i = 0; i < (int)op_focei.npars; ++i) {
+    const int jf = op_focei.fixedTrans[i];
+    if (jf < 0 || jf >= npAll) continue;
+    for (int k = 0; k < fdg.nrow(); ++k) if (!R_finite(fdg(k, jf))) return true;
+  }
+  return false;
+}
+
 static bool gradDirectFoldFd(int npars, arma::vec &gp, arma::mat &gInd) {
   if (op_focei.outerFdIds.empty()) return true;
   // TEST HOOK (removable): flag the subjects but do NOT add their finite difference, leaving
@@ -22589,7 +22665,20 @@ static bool gradDirectFoldFd(int npars, arma::vec &gp, arma::mat &gInd) {
   const int npAll = (int)foceiOuterFdN();
   IntegerVector fids((R_xlen_t)nFd);
   for (int k = 0; k < nFd; ++k) fids[(R_xlen_t)k] = op_focei.outerFdIds[(size_t)k];
+  // The legs run at the tighter probe tolerance.  A leg that did not solve, or that only solved
+  // after its tolerance was loosened (its two legs would then differ in tolerance), is no
+  // difference of one function: the subject is differenced again at the fit's own tolerance,
+  // and what still has no finite difference declines the gradient below.
+  const int fdRelaxed0 = op_focei.reducedTol2.exchange(0, std::memory_order_relaxed);
   NumericMatrix fdg = foceiOuterFdInd_(fids, gradDirectFdRef(npAll));
+  if (gradDirectFdNotFinite(fdg, npAll) || op_focei.reducedTol2.exchange(0, std::memory_order_relaxed)) {
+    // the first difference is discarded, so only the re-run's relaxation is kept in the flag
+    ScopedRestore<int> _fitTol(op_focei.outerFdFitTol);
+    op_focei.outerFdFitTol = 1;
+    op_focei.reducedTol2.store(0, std::memory_order_relaxed);
+    fdg = foceiOuterFdInd_(fids, gradDirectFdRef(npAll));
+  }
+  if (fdRelaxed0) op_focei.reducedTol2.store(1, std::memory_order_relaxed);
   if (fdg.nrow() != nFd || fdg.ncol() != npAll) return declineHere(115);
   if (!gradDirectFdAdd(fdg, nFd, npAll, npars, gp, gInd)) return false;
   op_focei.curAnalyticFd = 1;

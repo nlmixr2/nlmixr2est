@@ -20,6 +20,25 @@
 
 ## Bug fixes
 
+- The objective at one parameter vector no longer changes with the calls made before it
+  when `rxControl(maxsteps=)` is so low that solves fail and are retried at a looser
+  tolerance (it went from 506.75 to 631 after a few gradient calls).  The outer
+  (gradient) solves now keep their own tolerance factor instead of leaving theirs on
+  the subject for the next objective, and the per-subject finite difference of the
+  gradient no longer resets the factor of a subject whose inner retry budget is used up.
+
+- With `foceiControl(fast = TRUE)`, a subject whose sensitivity solve runs out of
+  steps (`rxControl(maxsteps=)`) and is retried at a looser tolerance no longer
+  gives a wrong gradient from the second gradient call on.  The retries of all
+  calls were added up in one counter, so the subject ran out of retries part-way
+  up the tolerance ladder, and a subject that had used up its budget lost its
+  loosened tolerance at the start of every gradient call; it then fell to a
+  finite difference that was 60 to 170 percent off without a message (the
+  objective was right).  Each call now counts its own retries, the loosened
+  tolerance is kept, and a per-subject finite difference with a leg that did
+  not solve is repeated at the fit's tolerance, or the gradient is declined,
+  instead of using a one-sided difference.
+
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
   the sensitivity carry for that covariate.  The unneeded carry columns made the
