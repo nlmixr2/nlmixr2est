@@ -621,6 +621,9 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   if (length(info$levels) < 2L) {
     return("collapsed IOV needs two or more occasions")
   }
+  if (anyDuplicated(info$pars$eta) > 0L) {
+    return("collapsed IOV needs one occasion eta per parameter")
+  }
   .ini <- ui$iniDf
   .off <- .ini[!is.na(.ini$neta1) & .ini$neta1 != .ini$neta2, , drop = FALSE]
   .n <- .ini$neta1[match(info$pars$eta, .ini$name)]
