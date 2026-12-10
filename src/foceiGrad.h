@@ -87,7 +87,8 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          const arma::cube& dOiEst, const arma::vec& tr28,
                          int neta, int nth, int nsg, int nom,
                          const arma::ivec& dirTh, const arma::ivec& sigCol,
-                         arma::vec& g_out, arma::mat& etaP_out, bool innerScore = true);
+                         arma::vec& g_out, arma::mat& etaP_out, bool innerScore = true,
+                         arma::vec* lamOut = nullptr);
 
 // adjointGrad = TRUE (see foceiGrad.cpp): one subject's FOCEI / FOCE seeds and gradient entries
 struct FoceiAdj {
@@ -132,7 +133,8 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
                              const arma::cube& dOiEst, const arma::vec& tr28,
                              int neta, int nth, int nsg, int nom,
                              const arma::ivec& dirTh, const arma::ivec& sigCol, int fp,
-                             arma::vec& g_out, arma::mat& etaP_out, int censOpt = 0);
+                             arma::vec& g_out, arma::mat& etaP_out, int censOpt = 0,
+                             arma::vec* lamOut = nullptr);
 
 // Per-subject AGQ kernel.  The node arrays are node-major: node k occupies rows
 // k*nobs .. k*nobs+nobs-1, and y is node-invariant.  Reports failure through ok_out

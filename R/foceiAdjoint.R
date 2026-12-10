@@ -107,10 +107,10 @@
 .foceiAdjointDoseKind <- function(facts) {
   .k <- facts$dose
   if (isTRUE(facts$ss) || isTRUE(facts$anySs)) {
-    # (rxode2 doses the copies of a split ss BOLUS in the same ss cycle; an ss infusion is not covered)
-    if (!.foceiAdjointDoseCaps()[["etaDoseSs"]] || isTRUE(.k$infRate) || isTRUE(.k$infDur)) {
-      return("a steady-state dose with an eta in a bioavailability or lag is not covered")
-    }
+    # The copies of a split ss bolus (the dose of a tangent state) are found through the pool's splitBolus table, which is that
+    # of the model that sized the pool, not of the adjoint model as a peer: with the forward fallback model in the pool the
+    # gradient of an ss dose with an eta in f() or alag() is wrong (measured 1e-2), so such data keeps the forward gradient.
+    return("a steady-state dose with an eta in a bioavailability or lag is not covered")
   }
   if (is.null(.k)) {
     return("the dose records could not be read")
@@ -524,7 +524,14 @@
   .txt <- .foceiUnbracket(paste(c(.x$text, .lines[.isIc & !.isIcBase], .lines[.isOut], .csL), collapse = "\n"))
   # the tangent states' dose records: the event table is translated once for every model of the fit, with
   # the model's own states, so the translation adds the split of the dose directive (.foceiAdjointDoseSplit())
-  .dsp <- if (length(.jump$lines)) list(states = .x$st, line = .jump$lines[1L])
+  .dsp <- if (length(.jump$lines)) {
+    list(
+      states = .x$st,
+      line = .jump$lines[1L],
+      # which dosing modifiers each tangent state declares (the values are irrelevant to the translation)
+      props = sub("=.*$", "=1", grep("^\\s*(f|alag|rate|dur)\\(rx_as_", .jump$lines, value = TRUE))
+    )
+  }
   if (length(.dsp) && !identical(.x$st[seq_along(st)], st)) {
     return("adjoint base-state order mismatch")
   }
@@ -677,5 +684,7 @@
   if (!identical(.ds$states[seq_along(.st)], .st)) {
     stop("adjointGrad: the states of the adjoint model do not follow the states of the model", call. = FALSE)
   }
-  paste(c(mod, sprintf("d/dt(%s)=0", .ds$states[-seq_along(.st)]), .ds$line, cmt), collapse = "\n")
+  # (the tangent states declare the dosing modifiers of the adjoint model, so the translation marks the tangent records for the
+  # model that solves them, whichever model sizes the pool)
+  paste(c(mod, sprintf("d/dt(%s)=0", .ds$states[-seq_along(.st)]), .ds$props, .ds$line, cmt), collapse = "\n")
 }

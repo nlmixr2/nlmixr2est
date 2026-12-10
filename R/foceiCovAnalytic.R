@@ -2895,10 +2895,6 @@
         }
         .modTxt <- .adj$text
         .adj$text <- NULL
-        # a modeled dosing modifier (f, alag, rate, dur) or an eta in an initial condition: such a model must size
-        # the shared pool itself (a peer of a larger pool model reads its dose tangents through the wrong lhs row), see
-        # .foceiAdjointForwardModel()
-        .adj$modifierPeer <- length(.dose) > 0L || any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .icL))
       }
       .modTxt <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", .modTxt)
       .modTxt <- gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .modTxt)
