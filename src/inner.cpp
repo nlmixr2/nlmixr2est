@@ -737,6 +737,7 @@ struct focei_options {
   int nOuterFdInd = 0;
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
   int nLapInfoSweep = 0;       // outer Hessians the Laplace sweep solved for (outerHessianSweep on an ll() fit)
+  int nLapInfoPenal = 0;       // the most subjects the objective penalized (constants, no part in the matrix) at one of them
   int adjRefusedSite = 0;      // the adjoint solve's decline site (a subject rxode2 refused at run time, ...)
   int adjRefusedSubjects = 0;  // the subjects it refused in that call
   int nLapHRecalc = 0;         // subjects whose inner Hessian the Laplace adjoint gradient had to compute itself
@@ -13072,6 +13073,7 @@ Environment foceiOuter(Environment e){
   op_focei.nOuterFdInd=0;
   op_focei.nAdjSeeded=0;
   op_focei.nLapInfoSweep=0;
+  op_focei.nLapInfoPenal=0;
   _lapH.clear();
   _lapFlat.clear();
   _lsFlat.clear();
@@ -16291,6 +16293,15 @@ void foceiFinalizeTables(Environment e){
         e["nOuterFdInd"] = IntegerVector::create(op_focei.nOuterFdInd);
         e["nAdjSeeded"] = IntegerVector::create(op_focei.nAdjSeeded);
         if (op_focei.nLapInfoSweep > 0) e["nLapInfoSweep"] = IntegerVector::create(op_focei.nLapInfoSweep);
+        if (op_focei.nLapInfoPenal > 0) {
+          e["nLapInfoPenal"] = IntegerVector::create(op_focei.nLapInfoPenal);
+          // said once per fit: the matrix is the objective's own, in which these subjects are constants
+          Rcpp::message(Rcpp::CharacterVector::create(
+            "outer Hessian sweep: the objective penalizes " + std::to_string(op_focei.nLapInfoPenal) + " of " +
+            std::to_string((int)getRxNsub(rx)) + " subjects (no finite likelihood: a non-positive definite inner Hessian "
+            "or a failed solve) where the Hessian was taken; they are constants of the objective and have no part in "
+            "the matrix"));
+        }
         e["nLapHRecalc"] = IntegerVector::create(op_focei.nLapHRecalc);
         e["nAdjCheck"] = IntegerVector::create(
           _["need"] = op_focei.nAdjChkNeed,
@@ -32585,6 +32596,9 @@ static bool lapInfoWeightsReady(const FoceiGradPooledSetup &g, const std::vector
 static bool lapInfoCollect(const FoceiGradPooledSetup &g, const arma::mat &eta, const arma::mat &Oi,
                            const arma::cube &doi, const arma::cube &d2oi, const arma::mat &d2ld, const LapInfoWork &w,
                            arma::mat &information) {
+  int nPen = 0;
+  for (int id = 0; id < (int)eta.n_rows; ++id) if (lapPenalized(id)) nPen++;
+  if (nPen > op_focei.nLapInfoPenal) op_focei.nLapInfoPenal = nPen;
   for (int id = 0; id < (int)eta.n_rows; ++id) {
     if (lapPenalized(id)) continue;
     if (!w.ok[(size_t)id] || !w.pre[(size_t)id] || !w.Es[(size_t)id].ok) {
