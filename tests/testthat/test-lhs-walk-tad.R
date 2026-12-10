@@ -104,6 +104,13 @@
   ))
 }
 
+# The two routes (tad() in the model, tad as a data column) solve the same ODE but not in the same
+# order of operations, so their answers differ by the solver's own error.  At rxode2's default
+# tolerances that error is 1e-8 to 3e-7 here; at 1e-12 it is 1e-14 (focei, nlm).  The saem fits keep
+# a difference of 1e-7 to 2e-6 that the tolerance does not reduce: a seeded Monte Carlo path
+# amplifies the rounding, so their comparisons use 1e-5.
+.tadRx <- rxode2::rxControl(atol = 1e-12, rtol = 1e-12, maxsteps = 100000L)
+
 .tadFit <- function(data, est, control, eta = TRUE, d = .tadData()) {
   suppressWarnings(suppressMessages(nlmixr2(.tadMod(data, eta), d, est, control = control)))
 }
@@ -111,28 +118,29 @@
 nmTest({
   test_that("a model reading tad()/tlast()/dosenum() fits as one reading data columns", {
     .ests <- list(
-      list("focei", foceiControl(print = 0, covMethod = "", maxOuterIterations = 2L), "focei"),
-      list("foce", foceControl(print = 0, covMethod = "", maxOuterIterations = 2L), "foce"),
+      list("focei", foceiControl(print = 0, covMethod = "", maxOuterIterations = 2L, rxControl = .tadRx), "focei"),
+      list("foce", foceControl(print = 0, covMethod = "", maxOuterIterations = 2L, rxControl = .tadRx), "foce"),
       # the second iteration walks the observations alone for its inner Hessian
-      list("foceif", foceiControl(print = 0, covMethod = "", maxOuterIterations = 2L), "foceif"),
+      list("foceif", foceiControl(print = 0, covMethod = "", maxOuterIterations = 2L, rxControl = .tadRx), "foceif"),
       list(
         "focei",
-        foceiControl(print = 0, covMethod = "", maxOuterIterations = 2L, fast = TRUE, innerHessian = "conditional"),
+        foceiControl(print = 0, covMethod = "", maxOuterIterations = 2L, fast = TRUE, innerHessian = "conditional", rxControl = .tadRx),
         "focei conditional"
       ),
-      list("saem", saemControl(print = 0, nBurn = 5, nEm = 5, nmc = 1, seed = 42, covMethod = ""), "saem")
+      list("saem", saemControl(print = 0, nBurn = 5, nEm = 5, nmc = 1, seed = 42, covMethod = "", rxControl = .tadRx), "saem")
     )
     for (.e in .ests) {
       .col <- .tadFit(TRUE, .e[[1]], .e[[2]])
       .fn <- .tadFit(FALSE, .e[[1]], .e[[2]])
       expect_true(is.finite(.fn$objf), label = .e[[3]])
-      expect_equal(.fn$objf, .col$objf, tolerance = 1e-8, label = .e[[3]])
-      expect_equal(.fn$theta, .col$theta, tolerance = 1e-8, label = .e[[3]])
-      expect_equal(.fn$IPRED, .col$IPRED, tolerance = 1e-8, label = .e[[3]])
+      .tol <- if (.e[[1]] == "saem") 1e-5 else 1e-8
+      expect_equal(.fn$objf, .col$objf, tolerance = .tol, label = .e[[3]])
+      expect_equal(.fn$theta, .col$theta, tolerance = .tol, label = .e[[3]])
+      expect_equal(.fn$IPRED, .col$IPRED, tolerance = .tol, label = .e[[3]])
     }
     # nlm fits a model without etas
-    .col <- .tadFit(TRUE, "nlm", list(print = 0, covMethod = ""), eta = FALSE)
-    .fn <- .tadFit(FALSE, "nlm", list(print = 0, covMethod = ""), eta = FALSE)
+    .col <- .tadFit(TRUE, "nlm", list(print = 0, covMethod = "", rxControl = .tadRx), eta = FALSE)
+    .fn <- .tadFit(FALSE, "nlm", list(print = 0, covMethod = "", rxControl = .tadRx), eta = FALSE)
     expect_equal(.fn$objf, .col$objf, tolerance = 1e-8)
     expect_equal(.fn$theta, .col$theta, tolerance = 1e-8)
     # bobyqa's objective walks the pred model's records (nlmSolveFid); its
@@ -144,8 +152,8 @@ nmTest({
   })
 
   test_that("tad()/tlast()/dosenum() after a reset or with infusions match rxSolve()", {
-    .focei <- foceiControl(print = 0, covMethod = "", maxOuterIterations = 2L)
-    .saem <- saemControl(print = 0, nBurn = 5, nEm = 5, nmc = 1, seed = 42, covMethod = "")
+    .focei <- foceiControl(print = 0, covMethod = "", maxOuterIterations = 2L, rxControl = .tadRx)
+    .saem <- saemControl(print = 0, nBurn = 5, nEm = 5, nmc = 1, seed = 42, covMethod = "", rxControl = .tadRx)
     # saem moves each reset episode to later times itself (.saemMonotonicResetTime)
     .cases <- list(
       list(.tadResetData(), "focei", .focei),
@@ -156,8 +164,9 @@ nmTest({
       .col <- .tadFit(TRUE, .c[[2]], .c[[3]], d = .c[[1]])
       .fn <- .tadFit(FALSE, .c[[2]], .c[[3]], d = .c[[1]])
       expect_true(is.finite(.fn$objf), label = .c[[2]])
-      expect_equal(.fn$objf, .col$objf, tolerance = 1e-8, label = .c[[2]])
-      expect_equal(.fn$IPRED, .col$IPRED, tolerance = 1e-8, label = .c[[2]])
+      .tol <- if (.c[[2]] == "saem") 1e-5 else 1e-8
+      expect_equal(.fn$objf, .col$objf, tolerance = .tol, label = .c[[2]])
+      expect_equal(.fn$IPRED, .col$IPRED, tolerance = .tol, label = .c[[2]])
     }
   })
 })
