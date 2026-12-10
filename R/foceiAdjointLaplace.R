@@ -542,11 +542,25 @@ NULL
     }
     .r[names(.r) %in% .v]
   }
-  .V <- function(.v, .d) if (.v %in% st) state(.v, .d) else if (.v == .d) "1" else "0"
+  .V <- function(.v, .d) {
+    if (.v %in% st) {
+      state(.v, .d)
+    } else if (.v == .d) {
+      "1"
+    } else {
+      "0"
+    }
+  }
   .V2 <- function(.v, .k, .d) if (.v %in% st) state(.v, .d, .k) else "0"
   .VL <- function(.v, .d = NULL) {
     .n <- paste0("rx_sg_", .v)
-    if (!.v %in% st) "0" else if (is.null(.d)) .n else state(.n, .d)
+    if (!.v %in% st) {
+      "0"
+    } else if (is.null(.d)) {
+      .n
+    } else {
+      state(.n, .d)
+    }
   }
   .W <- function(.k, .l) {
     .a <- max(.k, .l)
@@ -561,9 +575,13 @@ NULL
       .i <- match(.x$v, .vars)
       c(
         .mul(.x$t, .VL(.x$v)),
-        vapply(.kid(.x$ex, .vars[.i:length(.vars)]), function(.y) {
-          .mul(if (.y$v == .x$v) "1" else "2", .y$t, .M(.x$v, .y$v))
-        }, "")
+        vapply(
+          .kid(.x$ex, .vars[.i:length(.vars)]),
+          function(.y) {
+            .mul(if (.y$v == .x$v) "1" else "2", .y$t, .M(.x$v, .y$v))
+          },
+          ""
+        )
       )
     }))
   }
@@ -580,9 +598,13 @@ NULL
         if (.a != "0") .mul(.let(.con(.x$ex)), .a),
         .mul(.x$t, .VL(.x$v, .d)),
         if (.x$v %in% st) {
-          vapply(.q, function(.k) {
-            .mul("2", .let(.d1(.x$ex, eta[.k])), .WV(.k, function(.e) .V2(.x$v, .e, .d)))
-          }, "")
+          vapply(
+            .q,
+            function(.k) {
+              .mul("2", .let(.d1(.x$ex, eta[.k])), .WV(.k, function(.e) .V2(.x$v, .e, .d)))
+            },
+            ""
+          )
         }
       )
     }))

@@ -210,7 +210,9 @@ nmTest({
         list(x = par, par = par, convergence = 0L, message = "", objective = 0)
       }
       .rx <- list(method = "liblsoda", atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
-      if (nocb) .rx$covsInterpolation <- "nocb"
+      if (nocb) {
+        .rx$covsInterpolation <- "nocb"
+      }
       .f <- suppressMessages(suppressWarnings(nlmixr2(
         mod,
         dat,
@@ -275,12 +277,14 @@ nmTest({
   test_that("outer Hessian on jets: one eta, censoring, a t error", {
     .skipAdj()
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
-    .m1 <- eval(parse(text = "function() {
+    .m1 <- eval(parse(
+      text = "function() {
       ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; add.sd <- 0.7 })
       model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
         d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center
         cp <- center / v; cp ~ add(add.sd) })
-    }"))
+    }"
+    ))
     .expectSameH(.hess(.m1, .theo()))
     .c <- .theo()
     .c$CENS <- 0L
@@ -294,12 +298,18 @@ nmTest({
     .skipAdj()
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     .ll <- function(par, ll) {
-      eval(parse(text = sprintf("function() {
+      eval(parse(
+        text = sprintf(
+          "function() {
         ini({ tka <- 0.3; tcl <- 1.2; tv <- 3; tb <- -0.5; ts <- 0.3; %s eta.cl ~ 0.2; eta.b ~ 0.3 })
         model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
           d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center
           cp <- center / v; %s })
-      }", par, ll)))
+      }",
+          par,
+          ll
+        )
+      ))
     }
     .d <- .theo()
     .d$DV <- ifelse(.d$EVID == 0, as.numeric(.d$DV > 5), 0)

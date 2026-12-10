@@ -87,7 +87,12 @@ nmTest({
     })
     .neq <- .fit$env$.foceiGradPooledSetup$hsNeq
     list(
-      h = .st$h, fd = .st$fd, f = .st$f, n = .fit$env$nLapInfoSweep, pen = .fit$env$nLapInfoPenal, neq = .neq,
+      h = .st$h,
+      fd = .st$fd,
+      f = .st$f,
+      n = .fit$env$nLapInfoSweep,
+      pen = .fit$env$nLapInfoPenal,
+      neq = .neq,
       msg = .msg
     )
   }

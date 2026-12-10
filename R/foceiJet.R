@@ -495,8 +495,7 @@
 #' @return the companion's tables (`row`, `col`, `val`, `h2`, `h2dim`, as rxode2's `jacComp`) with the list in `jet`, or
 #'   `NULL` with the reason in `.foceiAnalyticWhy$detail`
 #' @noRd
-.foceiLapJetComp <- function(f, ic, mods, outs, base, st, eta, cs, params, wNames, dirs = NULL,
-                          vals = list()) {
+.foceiLapJetComp <- function(f, ic, mods, outs, base, st, eta, cs, params, wNames, dirs = NULL, vals = list()) {
   .q <- length(eta)
   if (.q > 8L) {
     return(.foceiAnalyticNote("the jet evaluator covers up to 8 etas"))
