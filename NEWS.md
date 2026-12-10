@@ -789,9 +789,15 @@
 
 ### Covariance
 
+- `covMethod = "analytic"` no longer corrupts the heap ("free(): invalid next size",
+  a crash) when the analytic information is declined and the finite-difference
+  covariance takes over on a model with a dosed ODE.  The augmented solves left
+  their event-sensitivity shape installed; it is now put back afterwards.
+
 - `est = "imp"`, `"impmap"` and `"qrpem"` with `covMethod = "imp"` now report the
   covariance's time under `fit$time$covariance`; it was counted as `optimize`
   time, leaving `covariance` at 0 s (#1697).
+
 
 - `est = "saem"` with `covMethod = "sa"` now reports its covariance phase under
   `fit$time$covariance`; it was counted as `saem` time, leaving `covariance`
