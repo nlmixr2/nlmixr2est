@@ -2810,6 +2810,10 @@
         .lp <- .foceiLapPartials(.lapU, if (is.null(.P3)) 2L else 3L, .toRx)
         .lapCols <- .foceiLapCols(.nA, dirs, .ne, .P2, .P3, sub("=.*$", "", .lapL), names(.lp), .triv)
         .lapCols$cens <- .lapU$syms[.lapU$cens]
+        if (length(.lapU$censAux)) {
+          .lapL <- c(.lapL, paste0(names(.lapU$censAux), "=", vapply(.lapU$censAux, .toRx, character(1))))
+          .lapCols$censAux <- names(.lapU$censAux)
+        }
         .lapL <- c(.lapL, paste0(names(.lp), "=", .lp))
       }
       # Variance rx_r_ and its 1st/2nd direction sensitivities.  The `rx_..._` naming
