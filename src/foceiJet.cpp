@@ -362,18 +362,21 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
   };
   bool fin = true;
   for (size_t k = 0; k < J.xS.size() && fin; ++k) fin = J.xS[k] < 0 || R_FINITE(y[J.xS[k]]);
-  run(nullptr, false, g);
   // an observation the protected arithmetic cannot differentiate (a zero prediction under a proportional sd) is a
   // constant of the objective: the value is the protected one, its derivatives are zero.  It is found as the engine
-  // finds it (lapFlatObs): the same outputs with the protections off do not come back finite and unchanged.  The read with the
-  // protections off (that check) returns them as they are.
-  bool flat = false;
-  if (fin && (g.safeLog || g.safeZero || g.safePow)) {
-    std::vector<double> keep(w, w + (size_t)J.p.nSlots() * S);
+  // finds it (lapFlatObs): the same outputs with the protections off do not come back finite and unchanged.  The read
+  // with the protections off runs first and keeps only L and its a_k (the guarded run overwrites the work array).
+  const bool chk = fin && (g.safeLog || g.safeZero || g.safePow);
+  const double *lv = w + (size_t)J.val[0] * S;
+  double off[9];
+  if (chk) {
     run(nullptr, false, JetGuards{0, 0, 0});
-    for (int k = 0; k <= q; ++k) flat = flat || !(R_FINITE(w[(size_t)J.val[0] * S + k]) && w[(size_t)J.val[0] * S + k] == keep[(size_t)J.val[0] * S + k]);   // (L and its a_k, as lapFlatObs reads them)
-    std::copy(keep.begin(), keep.end(), w);
+    std::copy(lv, lv + q + 1, off);
   }
+  run(nullptr, false, g);
+  bool flat = false;
+  // (L and its a_k, as lapFlatObs reads them)
+  for (int k = 0; chk && k <= q; ++k) flat = flat || !(R_FINITE(off[k]) && off[k] == lv[k]);
   for (size_t v = 0; v < J.val.size(); ++v) {
     const double *u = w + (size_t)J.val[v] * S;
     double *o = out + v * S;
