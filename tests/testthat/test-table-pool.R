@@ -49,6 +49,32 @@ nmTest({
   }
   .theo <- nlmixr2data::theo_sd
 
+  test_that("pooled tables: R draws are counted and the seed advanced by their sum", {
+    withr::local_seed(42)
+    .r0 <- .Random.seed
+    runif(3)
+    expect_equal(.tablePoolRDraws(.r0), 3L)
+    expect_equal(.tablePoolRDraws(.Random.seed), 0L)
+    # restores the state it found, and falls back when it cannot count
+    .now <- .Random.seed
+    expect_equal(.tablePoolRDraws(.r0, default = 7L, max = 2L), 7L)
+    expect_identical(.Random.seed, .now)
+    expect_equal(.tablePoolRDraws(NULL, default = 7L), 7L)
+    # unseeded rxode2: back to the saved state, then the summed draws
+    .rxSeed <- rxode2::rxGetSeed()
+    withr::defer(rxode2::rxSetSeed(.rxSeed))
+    rxode2::rxSetSeed(-1)
+    .st <- .tablePoolSeedSave()
+    runif(10)
+    .tablePoolSeedAdvance(.st, 0, 5L)
+    expect_equal(.tablePoolRDraws(.st$r), 5L)
+    # seeded rxode2: the summed step
+    rxode2::rxSetSeed(100)
+    .st <- .tablePoolSeedSave()
+    .tablePoolSeedAdvance(.st, 7, 0L)
+    expect_equal(rxode2::rxGetSeed(), 107)
+  })
+
   test_that("pooled tables: linCmt(), Box-Cox and a lag", {
     .lin <- function() {
       ini({
@@ -124,17 +150,34 @@ nmTest({
     .d$DV[.w] <- 1
     .fit <- .poolFit(.poolOne(), .d)
     .poolExpect(.fit)
-    # unseeded, the pooled route leaves R's RNG where the rxSolve() route does
-    withr::with_seed(3, {
-      .a <- suppressMessages(addTable(.fit))
-      .ra <- runif(1)
-    })
-    withr::with_seed(3, {
-      .b <- withr::with_options(list(nlmixr2.tablePool = FALSE), suppressMessages(addTable(.fit)))
-      .rb <- runif(1)
-    })
-    expect_equal(as.data.frame(.a), as.data.frame(.b), tolerance = 0)
-    expect_equal(.ra, .rb)
+    # unseeded, the pooled route leaves R's RNG where the rxSolve() route does,
+    # also when a rebuild (looser atol, another method) changes the pool
+    .rxSeed <- rxode2::rxGetSeed()
+    withr::defer(rxode2::rxSetSeed(.rxSeed))
+    rxode2::rxSetSeed(-1)
+    .unseeded <- function(opts) {
+      .i0 <- .tablePoolInfo()
+      withr::with_seed(3, {
+        .a <- withr::with_options(opts, suppressMessages(suppressWarnings(addTable(.fit))))
+        .ra <- runif(1)
+      })
+      expect_equal(.tablePoolInfo()$pooledN, .i0$pooledN + 1L)
+      withr::with_seed(3, {
+        .b <- withr::with_options(
+          c(opts, list(nlmixr2.tablePool = FALSE)),
+          suppressMessages(suppressWarnings(addTable(.fit)))
+        )
+        .rb <- runif(1)
+      })
+      expect_equal(as.data.frame(.a), as.data.frame(.b), tolerance = 0)
+      expect_equal(.ra, .rb)
+    }
+    .unseeded(list())
+    .unseeded(list(nlmixr2.tableFailAtol = .fit$atol[1]))
+    .failMethod <- list(nlmixr2.tableFailMethods = .residOdeMethodName(.fit$methodOde))
+    .unseeded(.failMethod)
+    rxode2::rxSetSeed(.rxSeed)
+    withr::with_options(.failMethod, .poolExpect(.fit))
 
     .d2 <- .theo
     .e2 <- .d2[.d2$EVID == 0 & !duplicated(.d2$ID, fromLast = TRUE), ]
