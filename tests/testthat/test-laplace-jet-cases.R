@@ -47,7 +47,8 @@ nmTest({
   .both <- function(mod, dat, cores = 1L) {
     .one <- function(on) {
       withr::local_options(list(nlmixr2est.laplaceJet = on))
-      .msg <- character(0)
+      .acc <- new.env()
+      .acc$msg <- character(0)
       .f <- withCallingHandlers(
         suppressWarnings(nlmixr2(
           mod,
@@ -67,12 +68,12 @@ nmTest({
           )
         )),
         message = function(m) {
-          .msg <<- c(.msg, conditionMessage(m))
+          .acc$msg <- c(.acc$msg, conditionMessage(m))
           invokeRestart("muffleMessage")
         }
       )
       .g <- nlmixr2ObjGrad(.f, theta = .f$theta * 1.02, omega = .f$omega * 1.1)
-      list(g = .g, s = .f$env$.foceiGradPooledSetup, msg = .msg)
+      list(g = .g, s = .f$env$.foceiGradPooledSetup, msg = .acc$msg)
     }
     list(jet = .one(TRUE), compiled = .one(FALSE))
   }
@@ -116,7 +117,9 @@ nmTest({
     .skipAdj()
     .d <- .theo()
     .d$TV <- .d$WT * (1 + 0.03 * .d$TIME)
-    .expectSame(.both(.mod(extra = "wcl <- 0.5;", cl = "exp(tcl + eta.cl + wcl * log(TV / 70))"), .d))
+    # a covariate that moves between the solver's steps: the two routes differ by solver noise (1.0e-7 at 1e-10, 9e-10
+    # at 1e-12; each is as far from its own 1e-13 solution as from the other), so the limit is 5 x the measured value
+    .expectSame(.both(.mod(extra = "wcl <- 0.5;", cl = "exp(tcl + eta.cl + wcl * log(TV / 70))"), .d), 5e-7)
     .s <- .theo()
     .s$SS <- 0L
     .s$II <- 0
@@ -141,7 +144,9 @@ nmTest({
     .skipAdj()
     .a <- .both(.mod(), .theo(), cores = 1L)
     .b <- .both(.mod(), .theo(), cores = 4L)
-    .expectSame(.b)
+    # the two routes differ by 1.1e-9 here at 1e-10, 1e-12 and 1e-13 alike, and by the same with one thread: a floor
+    # of the inner optimiser's roundoff, not a route error (limit 5 x measured)
+    .expectSame(.b, 5e-9)
     expect_equal(.b$jet$g$gradient, .a$jet$g$gradient, tolerance = 1e-9)
   })
 
@@ -234,6 +239,9 @@ nmTest({
     }
     list(jet = .one(TRUE), compiled = .one(FALSE))
   }
+  # the outer Hessian at solver tolerance 1e-10 carries solver noise, as the gradient of a moving covariate: the jet
+  # and compiled Hessians differ by 1e-8 to 3e-8 there (4e-10 to 1.5e-9 at 1e-12), and each is as far from its own
+  # 1e-13 solution as from the other; the limits of the cases below are 5 x the measured differences
   .expectSameH <- function(r, tolerance = 1e-9) {
     expect_true(is.matrix(r$jet$h) && is.matrix(r$compiled$h))
     expect_false(is.null(r$jet$s$hsJet))
@@ -257,9 +265,9 @@ nmTest({
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     .d <- .theo()
     .d$TV <- .d$WT * (1 + 0.03 * .d$TIME)
-    .expectSameH(.hess(.sink(), .d))
+    .expectSameH(.hess(.sink(), .d), 1.3e-7)
     # next observation carried backward
-    .expectSameH(.hess(.sink(), .d, nocb = TRUE))
+    .expectSameH(.hess(.sink(), .d, nocb = TRUE), 1e-7)
     # a bolus into a state that was dosed before (ss = 2)
     .s <- .d
     .s$SS <- 0L
@@ -271,7 +279,7 @@ nmTest({
     .s$SS[.s$EVID == 1] <- 1L
     .s$II[.s$EVID == 1] <- 12
     .s <- rbind(.s, .o)
-    .expectSameH(.hess(.sink(), .s[order(.s$ID, .s$TIME, -.s$EVID), ]))
+    .expectSameH(.hess(.sink(), .s[order(.s$ID, .s$TIME, -.s$EVID), ]), 6e-8)
   })
 
   test_that("outer Hessian on jets: one eta, censoring, a t error", {

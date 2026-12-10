@@ -389,3 +389,10 @@ test_that("lgamma1p(x) is lgamma(1 + x)", {
   .X <- array(c(2.5, 0.3, 0.2), c(3L, 1L, 1L))
   expect_identical(.foceiJetEval(.p, .X), .foceiJetEval(.q, .X))
 })
+
+test_that("log1p(x) is log(1 + x)", {
+  .p <- .foceiJetCompile("u=log1p(x)", "x")
+  .q <- .foceiJetCompile("u=log(1+x)", "x")
+  .X <- array(c(2.5, 0.3, 0.2), c(3L, 1L, 1L))
+  expect_identical(.foceiJetEval(.p, .X), .foceiJetEval(.q, .X))
+})
