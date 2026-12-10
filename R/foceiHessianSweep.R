@@ -66,8 +66,9 @@
   .dir <- .df$name[
     !is.na(.df$neta1) | (!is.na(.df$ntheta) & is.na(.df$err) & !.df$fix)
   ]
-  .reads <- list()
-  .lag <- character(0)
+  .st <- new.env(parent = emptyenv()) # what the walk collects
+  .st$reads <- list()
+  .st$lag <- character(0)
   .walk <- function(.e, .ctx) {
     if (!is.call(.e)) {
       return(invisible())
@@ -77,9 +78,9 @@
       .l <- .e[[2L]]
       .v <- unique(c(.ctx, all.vars(.e[[3L]])))
       if (is.call(.l) && as.character(.l[[1L]])[1L] %in% c("alag", "lag")) {
-        .lag <<- c(.lag, .v)
+        .st$lag <- c(.st$lag, .v)
       } else if (is.name(.l)) {
-        .reads[[as.character(.l)]] <<- unique(c(.reads[[as.character(.l)]], .v))
+        .st$reads[[as.character(.l)]] <- unique(c(.st$reads[[as.character(.l)]], .v))
       }
     } else if (.f == "if" && length(.e) >= 3L) {
       .c <- unique(c(.ctx, all.vars(.e[[2L]])))
@@ -97,13 +98,13 @@
     .walk(.e, character(0))
   }
   .seen <- character(0)
-  .todo <- unique(.lag)
+  .todo <- unique(.st$lag)
   while (length(.todo)) {
     .x <- .todo[1L]
     .todo <- .todo[-1L]
     if (!(.x %in% .seen)) {
       .seen <- c(.seen, .x)
-      .todo <- c(.todo, .reads[[.x]])
+      .todo <- c(.todo, .st$reads[[.x]])
     }
   }
   any(.seen %in% .dir)
