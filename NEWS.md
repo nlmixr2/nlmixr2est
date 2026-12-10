@@ -11,6 +11,13 @@
 
 ## Performance
 
+- Laplace adjoint (`adjointGrad = TRUE`, `est = "laplace"`): the set-up no longer writes out, optimizes and compiles the
+  log-density's derivatives that the forward model and the second-order inner model only output.  The forward model
+  leaves L, its eta derivatives and kappa, and the second-order inner model its Hessian columns, to the engine, which
+  evaluates the log-density on jets at each observation from the solved states and their sensitivities (the Jacobian
+  companion already did).  A model the jets do not cover (an `if` block, a variable exponent, `sin()`, censored
+  observations) keeps the written-out lines, decided at set-up.
+
 - FOCE/FOCEI objective as the Lagrangian at the computed mode (`options(nlmixr2est.objLagrangian)`; on by default where a gradient
   without the exact-Hessian eta polish is used, i.e. `adjointGrad = TRUE` and `fast = TRUE` with `etaPolish = "none"`).  A
   computed inner mode eta* + delta leaves the log-determinant term a first-order error (d pi / d eta) delta, the start-dependent
