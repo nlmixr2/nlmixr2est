@@ -153,6 +153,16 @@ nmTest({
       omega = FALSE
     )
   })
+  test_that("a t df modeled from an estimated theta builds no censoring arguments", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    m <- .m(quote(cp ~ add(add.sd) + dt(nu)), list(quote(tnu <- 1.6)))
+    .b <- as.list(body(m)[[3]][[2]])
+    body(m)[[3]][[2]] <- as.call(c(.b[-length(.b)], list(quote(nu <- exp(tnu)), .b[[length(.b)]])))
+    # the censored rows' partials in (f, R) alone would miss d/d(tnu): no analytic gradient
+    f <- .fit(m, .d3())
+    expect_length(f$env$.foceiGradPooledSetup$cols$lap$cens, 0L)
+  })
   test_that("an estimated t df still falls back to fast = FALSE", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
