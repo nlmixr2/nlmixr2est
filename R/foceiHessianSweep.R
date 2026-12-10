@@ -286,6 +286,17 @@
       if (!is.na(.t)) .tan[.d, .c] <- .t - 1L
     }
   }
+  # the blocks of the base states that repeat the model states' layout (one per eta with tangent states), for the
+  # engine's sweep on adjoints of the model states alone: entry = the base state (0-based) that is the block's copy
+  # of base state c, else -1
+  .zeU <- unique(.h$ze[nzchar(.h$ze)])
+  .blk <- matrix(-1L, length(.zeU), .nz)
+  for (.b in seq_along(.zeU)) {
+    for (.c in which(!nzchar(.h$ze))) {
+      .t <- which(.h$zx == .h$zx[.c] & .h$ze == .zeU[.b])
+      if (length(.t) == 1L) .blk[.b, .c] <- .t - 1L
+    }
+  }
   list(
     hsTrans = .comp$trans,
     hsN = .comp$n,
@@ -295,6 +306,7 @@
     hsH2 = .h$h2,
     hsDim = .h$dim,
     hsTan = as.integer(t(.tan)),
+    hsBlk = as.integer(t(.blk)),
     hsNz = .nz,
     hsNeq = length(.fst),
     hsDirSrc = .h$dirSrc
