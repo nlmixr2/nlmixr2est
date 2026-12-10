@@ -380,6 +380,55 @@ nmTest({
     .censFdCheck(.tMod, .d, tolerance = .tol)
   })
 
+  # two endpoints: the transform and nu switch with the row's endpoint; upper (CENS = -1) and lower limits
+  test_that("censored rows of a t endpoint next to a count endpoint (CENS = 1 and -1): gradient equal to finite differences", {
+    .skipAdj()
+    .two <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tb <- 1.5
+        ts <- 0.1
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        eta.b ~ 0.1
+        add.sd <- 0.7
+        nu <- fix(5)
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        lam <- exp(tb + eta.b - ts * cp)
+        cp ~ add(add.sd) + dt(nu)
+        cnt ~ dpois(lam) | cnt
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    names(.d) <- tolower(names(.d))
+    .d <- .d[!(.d$evid == 0 & .d$time == 0), ]
+    .d$cmt <- NULL
+    .d$dvid <- "cp"
+    .d$cens <- 0L
+    .lo <- .d$evid == 0 & .d$dv < 1.5
+    .hi <- .d$evid == 0 & .d$dv > 9
+    .d$cens[.lo] <- 1L
+    .d$dv[.lo] <- 1.5
+    .d$cens[.hi] <- -1L
+    .d$dv[.hi] <- 9
+    .o <- .d[.d$evid == 0, ]
+    .o$dvid <- "cnt"
+    .o$cens <- 0L
+    .o$dv <- qpois(0.3 + 0.04 * ((seq_len(nrow(.o)) * 7) %% 10), exp(1.5 - 0.1 * .o$dv))
+    .d <- rbind(.d, .o)
+    .d <- .d[order(.d$id, .d$time, -.d$evid), ]
+    .censFdCheck(.two, .d, tolerance = 1e-3)
+  })
+
   test_that("censored observations of a t endpoint with an estimated nu keep the forward gradient, said once", {
     .skipAdj()
     .r <- .fitMsg(.errMod("add(add.sd) + dt(nu)", "; nu <- 5"), .censData(), .ctl(TRUE))
