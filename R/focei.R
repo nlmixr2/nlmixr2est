@@ -4729,7 +4729,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## model) gets its own sensitivity direction, so the augmented outer model changes.
   ## Version 15: the augmented models declare the inner linCmt() carry states (#1583).
   ## Version 16: the ll() outer model carries the log-density arguments u instead of the expanded rx_f2_/rx_f3_ lines.
-  .cacheFormat <- 16L
+  .cacheFormat <- 17L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
