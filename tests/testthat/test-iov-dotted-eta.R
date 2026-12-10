@@ -25,6 +25,8 @@
 
 .iovDottedData <- function() {
   d <- nlmixr2data::theo_md
+  # the boxCox + dnorm() model refuses DV <= 0 (#1636)
+  d <- d[d$EVID != 0 | d$DV > 0, ]
   d$OCC <- ave(d$EVID != 0, d$ID, FUN = cumsum)
   d
 }

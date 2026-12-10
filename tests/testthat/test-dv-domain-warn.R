@@ -100,4 +100,38 @@ nmTest({
     ))
     expect_true(any(grepl("2 DV <= 0 on lnorm endpoint 'cp'", fit$runInfo, fixed = TRUE)))
   })
+
+  # a clamped DV under a dnorm/t/cauchy likelihood lowers the objective, and the
+  # fast and non-fast FOCEi routes clamped it differently (#1636)
+  .lnormT <- .mk("cp ~ lnorm(add.sd) + dt(5)", "")
+  test_that("lnorm/boxCox with a non-normal likelihood stops on DV <= 0", {
+    .msg <- "^2 DV <= 0 on lnorm endpoint 'cp' with a t likelihood; drop or censor them$"
+    expect_error(.run(.lnormT, .dat0), .msg)
+    expect_error(.run(.mk("cp ~ lnorm(add.sd) + dcauchy()", ""), .dat0), "with a cauchy likelihood")
+    expect_error(.run(.mk("cp ~ lnorm(add.sd) + dnorm()", ""), .dat0), "with a dnorm likelihood")
+    expect_error(.run(.mk("cp ~ add(add.sd) + boxCox(lam) + dt(5)"), .dat0), "on boxCox endpoint")
+    expect_no_error(.run(.lnormT, .dat))
+    expect_no_error(.run(.lnormT, .dat0, "rxSolve"))
+    expect_no_error(.run(.mk("cp ~ add(add.sd) + boxCox(1) + dt(5)", ""), .dat0))
+    .d <- .dat0
+    .d$CENS <- 0L
+    .d$CENS[.obs[2:3]] <- 1L
+    expect_no_error(.run(.lnormT, .d))
+  })
+
+  test_that("fast = TRUE and fast = FALSE stop the same way on DV <= 0 (#1636)", {
+    skip_on_cran()
+    for (.fast in c(FALSE, TRUE)) {
+      expect_error(
+        suppressMessages(nlmixr2(
+          .lnormT,
+          .dat0,
+          est = "focei",
+          control = foceiControl(print = 0L, fast = .fast, maxOuterIterations = 0L, covMethod = "", calcTables = FALSE)
+        )),
+        "2 DV <= 0 on lnorm endpoint 'cp' with a t likelihood",
+        info = paste("fast =", .fast)
+      )
+    }
+  })
 })

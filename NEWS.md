@@ -20,6 +20,13 @@
 
 ## Bug fixes
 
+- An `lnorm()` or `boxCox()` endpoint with a `dnorm()`, `dt()` or `dcauchy()`
+  likelihood now stops before fitting when it has uncensored observations with
+  `DV <= 0`, e.g. `9 DV <= 0 on lnorm endpoint 'cp' with a t likelihood; drop
+  or censor them`.  The clamped `log(DV)` lowered the objective, and FOCEi's
+  `fast = TRUE` and `fast = FALSE` routes clamped it differently; a normal
+  likelihood keeps the #1510 warning (#1636).
+
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
   the sensitivity carry for that covariate.  The unneeded carry columns made the
