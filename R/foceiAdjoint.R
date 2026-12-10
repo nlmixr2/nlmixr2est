@@ -506,6 +506,28 @@
   .r
 }
 
+#' Write each fixed `mtime()` variable as its value in the text the adjoint expands
+#'
+#' The variable is defined by the `mtime()` line of the model's prologue, which neither the expansion nor its
+#' companion sees; its value (constants and covariates only, a moving one is declined) is read directly.
+#' @param modTxt augmented-model body
+#' @param mtime the model's generated `mtime()` lines
+#' @return `modTxt` with each mtime variable replaced by its parenthesized value
+#' @noRd
+.foceiAdjointMtimeInline <- function(modTxt, mtime) {
+  .re <- "^\\s*mtime\\(\\s*([A-Za-z._][A-Za-z0-9._]*)\\s*\\)\\s*[~=]\\s*(.*?);?\\s*$"
+  for (.l in grep(.re, .foceiUnbracket(mtime), value = TRUE, perl = TRUE)) {
+    .v <- gsub(".", "\\.", sub(.re, "\\1", .l, perl = TRUE), fixed = TRUE)
+    modTxt <- gsub(
+      paste0("(?<![A-Za-z0-9_.])", .v, "(?![A-Za-z0-9_.])"),
+      paste0("(", sub(.re, "\\2", .l, perl = TRUE), ")"),
+      modTxt,
+      perl = TRUE
+    )
+  }
+  modTxt
+}
+
 #' Replace the augmented model by its adjoint expansion
 #'
 #' Renames the eta-sensitivity states (`rx__sens_<x>_BY_<eta>__`) to base states `rx_as_<x>_<eta>`,
@@ -533,6 +555,7 @@
   if (!is.null(.why)) {
     return(.why)
   }
+  modTxt <- .foceiAdjointMtimeInline(modTxt, mtime)
   .sens <- function(.x, .p) paste0("rx__sens_", .x, "_BY_", .p, "__")
   .ren <- character(0)
   for (.x in st) {
