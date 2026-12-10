@@ -351,13 +351,14 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
     const char *lib = CHAR(STRING_ELT(tr, 0));
     r.peer.fns.f = (t_F) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 14)));
     r.peer.fns.lag = (t_LAG) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 15)));
-    r.peer.fns.rate = (t_RATE) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 16)));
+    // rate() stays the pool model's: a peer's own rate() makes a fit with an eta in a modeled rate() stop (the ODE solve
+    // fails for every subject) although it returns the same values; no dose tangent of the adjoint needs it
     r.peer.fns.dur = (t_DUR) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 17)));
     r.peer.fns.mtime = (t_calc_mtime) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 18)));
     r.peer.calc_lhs = fns->calc_lhs;
     r.peer.nlhs = r.nlhs;
     r.peerOk = ind_solve_peer != NULL && r.peer.fns.f != NULL && r.peer.fns.lag != NULL &&
-      r.peer.fns.rate != NULL && r.peer.fns.dur != NULL && r.peer.calc_lhs != NULL;
+      r.peer.fns.dur != NULL && r.peer.calc_lhs != NULL;
   }
   odeSwapCheckInnerFamilyLayouts();
   for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) _odeReg[slot].adjLay[i] = -1;
