@@ -288,6 +288,49 @@ nmTest({
     expect_lt(.rel(.two$h, .rest$h), 1e-10)
   })
 
+  test_that("Laplace sweep Hessian: the same poorly started two-endpoint model with the adjoint gradient is served", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    # with the sweep model in the solve pool the endpoint rows of the data must reach every model in its own numbering
+    # (the sweep model counts two extra base states): otherwise the inner and second-order models of a two-endpoint
+    # fit see no observation, the modes stay at zero and the sweep finds the objective's inner Hessian different
+    one <- function() {
+      ini({
+        tka <- 0.5
+        tcl <- -2
+        tv <- 2
+        emax <- 2
+        ec50 <- 1
+        add.pk <- 1
+        add.pd <- 3
+        eta.ka ~ 0.1
+        eta.cl ~ 0.1
+        eta.v ~ 0.05
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        pca <- emax * cp / (ec50 + cp)
+        ll(cp) ~ -0.5 * log(2 * pi) - log(add.pk) - 0.5 * ((DV - cp) / add.pk)^2
+        ll(pca) ~ -0.5 * log(2 * pi) - log(add.pd) - 0.5 * ((DV - pca) / add.pd)^2
+      })
+    }
+    .d <- nlmixr2data::warfarin
+    .d <- .d[.d$id %in% c(1, 4), ]
+    .fwd <- .lapSweepProbe(one, .d)
+    .adj <- .lapSweepProbe(one, .d, adj = TRUE)
+    expect_gte(.adj$n, 1L)
+    expect_false(any(grepl("differs from the objective", .adj$msg)))
+    # the same subject is penalized at every point of the adjoint gradient's differences, so they are the matrix's reference
+    expect_identical(.adj$pen, .fwd$pen)
+    expect_true(is.matrix(.adj$h) && all(is.finite(.adj$h)))
+    expect_lt(.rel(.adj$h, .adj$fd), 1e-5)
+    expect_lt(.rel(.adj$h, .fwd$h), 1e-4)
+  })
+
   test_that("Laplace sweep Hessian: censored observations of a Gaussian endpoint (M3 and M4)", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     one <- function() {
