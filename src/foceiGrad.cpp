@@ -345,15 +345,21 @@ bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
 }
 
 // ---- adjointGrad = TRUE with AGQ (nAGQ > 1) ----------------------------------------------------------------------
-// The AGQ objective  L = log sum_j exp(-Phi(eta_j) + log W_j + x_j'x_j) - 1/2 log det Ht,  eta_j = eta-hat + sqrt(2) G x_j,
+// The AGQ objective  L = log sum_j exp(-Phi(eta_j) + log W_j + x_j'x_j) - 1/2 log det Ht,  eta_j = eta-hat + sqrt(2) G
+// x_j,
 // G = inv(chol(Ht)) (Ht the Gauss-Newton determinant Hessian), has the exact gradient
 //   dL = -sum_j p_j dPhi_j|explicit + pi_phi - lam' m_phi,   lam = H^-1 (b + pi_eta),
-// with p_j the node weights, b = sum_j p_j g_j (g_j = -dPhi/deta at the node), H the exact inner Hessian, m_phi = d(dPhi/deta)/dphi
-// and pi = d(A : Ht) at the FIXED symmetric matrix A = -1/2 Ht^-1 - sqrt(2) G Q G' (Q: the half-diagonal triangular fold of
-// sum_j p_j v_j x_j', v_j = G' g_j: the Cholesky factor's own derivative dG = -G Phi(G' dHt G)).  The node terms are one
-// first-order sweep per node trajectory (seeds rho_f, rho_R); A : dHt is the log-determinant's seed set with A in place of
+// with p_j the node weights, b = sum_j p_j g_j (g_j = -dPhi/deta at the node), H the exact inner Hessian, m_phi =
+// d(dPhi/deta)/dphi
+// and pi = d(A : Ht) at the FIXED symmetric matrix A = -1/2 Ht^-1 - sqrt(2) G Q G' (Q: the half-diagonal triangular
+// fold of
+// sum_j p_j v_j x_j', v_j = G' g_j: the Cholesky factor's own derivative dG = -G Phi(G' dHt G)).  The node terms are
+// one
+// first-order sweep per node trajectory (seeds rho_f, rho_R); A : dHt is the log-determinant's seed set with A in
+// place of
 // Ht^-1.  See AGQ-ADJOINT.md.
-void foceiAdjRho(const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv, arma::vec& rf, arma::vec& rR, double& rho) {
+void foceiAdjRho(const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv, arma::vec& rf, arma::vec& rR,
+                 double& rho) {
   arma::vec rff, rfR, rRR;
   foceiRhoPartials(fv, yv, Rv, rf, rR, rff, rfR, rRR);
   rho = 0.0;
@@ -378,15 +384,19 @@ bool foceiAdjSeedsA(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const 
   adjZeroR(seed, floored, q, false);
   return seed.is_finite();
 }
-// weights p_j, b = sum_j p_j g_j and the fixed matrix A from the node values: qx the standard nodes (K x q), lw log W_j, phi
+// weights p_j, b = sum_j p_j g_j and the fixed matrix A from the node values: qx the standard nodes (K x q), lw log
+// W_j, phi
 // the nodes' Phi, gam the nodes' dPhi/deta (K x q), G = inv(chol(Ht)), Hti = Ht^-1
-// The node weights of the objective's log-sum-exp: p_j = softmax(clamp(s_j)), s_j = -Phi_j + log W_j + x_j'x_j, and the weights the
-// derivative carries: a node the objective clamps (agqLow / agqHi) is constant in every parameter, so its weight is zero there
-bool foceiAdjAgqWeights(const arma::mat& qx, const arma::vec& lw, const arma::vec& phi, arma::vec& p, double lo, double hi,
-                        double off) {
+// The node weights of the objective's log-sum-exp: p_j = softmax(clamp(s_j)), s_j = -Phi_j + log W_j + x_j'x_j, and
+// the weights the
+// derivative carries: a node the objective clamps (agqLow / agqHi) is constant in every parameter, so its weight is
+// zero there
+bool foceiAdjAgqWeights(const arma::mat& qx, const arma::vec& lw, const arma::vec& phi, arma::vec& p, double lo,
+                        double hi, double off) {
   const int K = (int)qx.n_rows;
   vec s(K);
-  // off: the constant the objective's node value carries beyond -Phi + log W + x'x (adjLik: nNonNormal * log sqrt(2 pi)); it
+  // off: the constant the objective's node value carries beyond -Phi + log W + x'x (adjLik: nNonNormal * log sqrt(2
+  // pi)); it
   // matters only against the agqLow / agqHi bounds
   for (int j = 0; j < K; j++) s[j] = -phi[j] + lw[j] + dot(qx.row(j), qx.row(j)) + off;
   if (!s.is_finite()) return false;
@@ -397,8 +407,8 @@ bool foceiAdjAgqWeights(const arma::mat& qx, const arma::vec& lw, const arma::ve
   return p.is_finite();
 }
 bool foceiAdjAgqNodes(const arma::mat& Hti, const arma::mat& G, const arma::mat& qx, const arma::vec& lw,
-                      const arma::vec& phi, const arma::mat& gam, arma::vec& p, arma::vec& b, arma::mat& A, double lo, double hi,
-                      double off) {
+                      const arma::vec& phi, const arma::mat& gam, arma::vec& p, arma::vec& b, arma::mat& A, double lo,
+                      double hi, double off) {
   const int K = (int)qx.n_rows, q = (int)qx.n_cols;
   if (!foceiAdjAgqWeights(qx, lw, phi, p, lo, hi, off)) return false;
   b = -(gam.t() * p);
