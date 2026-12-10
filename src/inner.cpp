@@ -21349,6 +21349,13 @@ static bool llHdiffFill(bool useHess2, const FoceiGradPooledSetup &G,
   return true;
 }
 
+// A subject whose likelihood the objective could not use (not finite: an inner Hessian that is not
+// positive definite, a failed solve) enters the objective as the constant -badSolveObjfAdj
+// (foceiLik0): it does not move with any parameter, so the gradient of the objective has no term for it.
+static inline bool foceiSubjectPenalized(int id) {
+  const double l = inds_focei[id].lik[0];
+  return ISNA(l) || std::isinf(l) || std::isnan(l);
+}
 static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
                              const std::vector<double> &thVals, const arma::mat &ebesIn,
                              const arma::mat &Oi, const arma::cube &dOiEst,
@@ -21408,6 +21415,8 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
     for (int l = 0; l < neta && eta3; ++l) eta3 = dir3[(size_t)l] != 0;
   }
   std::vector<VaeOuterE> Es((size_t)nsub);
+  std::vector<char> pen((size_t)nsub, 0);       // penalized by the objective: no term in the gradient
+  for (int i = 0; i < nsub; ++i) pen[(size_t)i] = foceiSubjectPenalized(i) ? 1 : 0;
   // tr(Hi dH) along the eta shift sh plus (s >= 0) the direction s itself:
   // dH_lm = -sum_o [A3(l,m,s) + sum_r A3(l,m,r) sh_r]
   auto trDH = [&](int i, const arma::vec &sh, int s) {
@@ -21427,6 +21436,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
     OdeSwapEsBatch _esBatch(odeSlotOuter);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es);
     for (int i = 0; i < nsub; ++i) {
+      if (pen[(size_t)i]) { Hi[(size_t)i].zeros(neta, neta); continue; }   // a constant of the objective
       if (!llSubjectHiScore(Es[(size_t)i], Oi, ebes, i, neta, Hi[(size_t)i], Sres))
         return false;
       if (eta3) eta3 = (int)Es[(size_t)i].A3.n_cols == neta * neta * G.nd &&
@@ -21439,6 +21449,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
       exactP[(size_t)p] = eta3 && (isMu || dir3[(size_t)s]);
       arma::mat ep = ebes, em = ebes;
       for (int i = 0; i < nsub; ++i) {
+        if (pen[(size_t)i]) continue;
         const VaeOuterE &E = Es[(size_t)i];
         gInd(p, i) = -2.0 * arma::accu(E.a.col(s));
         arma::vec d2((unsigned int)neta);
@@ -21461,6 +21472,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
     const arma::mat &dOi = dOiEst.slice(k);
     arma::mat ep = ebes, em = ebes;
     for (int i = 0; i < nsub; ++i) {
+      if (pen[(size_t)i]) continue;
       arma::vec eta = ebes.row(i).t();
       gInd(nth + k, i) = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * tr28[k];
       arma::vec etaP = Hi[(size_t)i] * (-(dOi * eta));   // dEta/dOmega_k
@@ -21502,6 +21514,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
                        ebes, cores, op, nsub, neta, dHs))
         return false;
       for (int i = 0; i < nsub; ++i) {
+        if (pen[(size_t)i]) continue;
         arma::mat dH = dHs[(size_t)i];
         if (p >= nth) dH += dOiEst.slice(p - nth);
         if (!dH.is_finite()) return false;

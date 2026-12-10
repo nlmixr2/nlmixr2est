@@ -20,6 +20,10 @@
 
 ## Bug fixes
 
+- The analytic outer gradient of a Laplace fit with `ll()` endpoints no longer adds the terms of a
+  subject the objective penalizes (inner Hessian not positive definite); that subject is a constant
+  of the objective, so the gradient now matches the objective's finite difference.
+
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
   the sensitivity carry for that covariate.  The unneeded carry columns made the
