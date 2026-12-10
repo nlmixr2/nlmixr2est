@@ -76,5 +76,6 @@ nmTest({
     expect_identical(.vaeEncoderInitParams(2L, 3L, 1L, c(0, 0), c(0.1, 0.1)), .p1)
     .tablePoolSeedAdvance(list(rx = 42L, r = .r0), 2L, 5L)
     expect_identical(.Random.seed, .r0)
+    expect_equal(rxode2::rxGetSeed(), 52L)
   })
 })
