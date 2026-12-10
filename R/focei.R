@@ -3065,7 +3065,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (!is.null(.s$..hessJet)) {
     # the columns are the engine's to fill at the observations (`hessJetObs()`): zeros here, and the parameters the
     # log-density reads that no other line of the model does are declared
-    .pl <- setdiff(.s$..hessJet$plain, c("t", "time"))
+    .pl <- gsub("^(THETA|ETA)_([0-9]+)_$", "\\1[\\2]", setdiff(.s$..hessJet$plain, c("t", "time")))
     .lines <- c(
       if (length(.pl)) sprintf("param(%s)", paste(.pl, collapse = ", ")),
       unlist(lapply(seq_len(.neta), function(.j) paste0("rx__d2pred_", seq_len(.j), "_", .j, "__=0")))
