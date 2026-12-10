@@ -43,9 +43,18 @@ test_that("a rejected analytic covariance names the theta block the native step 
   .w <- tryCatch(.foceiInstallAnalyticCov(.e), warning = conditionMessage)
   expect_identical(.w, "\"analytic (full)\" is not PD: om.eta.cl negative; kept \"|r| (analytic)\"")
   expect_lt(cli::ansi_nchar(.w, type = "width"), 75L)
-  .e <- .anEnv(.anBad, "s")
-  expect_warning(.foceiInstallAnalyticCov(.e), "kept \"s\"", fixed = TRUE)
+  # the native step did not use the analytic R (.covSelectFocei() already said why): nothing to install
+  .e <- .anEnv(.anPd, "s")
+  expect_no_warning(.foceiInstallAnalyticCov(.e))
   expect_identical(.e$covMethod, "s")
+  for (.m in c("failed", "|s|", "r,s")) {
+    .e <- .anEnv(.anPd, .m)
+    .cov0 <- .e$cov
+    expect_no_warning(.foceiInstallAnalyticCov(.e))
+    expect_identical(.e$covMethod, .m)
+    expect_identical(.e$cov, .cov0)
+    expect_false(exists("covList", envir = .e, inherits = FALSE))
+  }
 })
 
 test_that("a positive-definite analytic covariance installs one shape and caches the other", {
@@ -57,6 +66,31 @@ test_that("a positive-definite analytic covariance installs one shape and caches
   expect_equal(.e$covList$analytic, .anPd[1:2, 1:2])
   .ev <- eigen(.anPd, symmetric = TRUE, only.values = TRUE)$values
   expect_equal(.e$objDf[["Condition#(Cov)"]], max(.ev) / min(.ev))
+  expect_false(.foceiInstallAnalyticCov(.anEnv(.anPd)))
+  # over a repaired native R the parameter-table SEs were the repaired R's: the caller refreshes them
+  for (.m in c("r+", "|r|")) {
+    .e <- .anEnv(.anPd, .m)
+    expect_true(.foceiInstallAnalyticCov(.e), label = .m)
+    expect_identical(.e$covMethod, "analytic (full)")
+    expect_equal(.e$cov, .anPd)
+  }
+  # where C++ repaired the full information by the native step's rule, that repair is installed
+  .rep <- .anPd * 2
+  .e <- .anEnv(.anBad, "|r|")
+  .e$.analyticRepair <- list(cov = .rep, type = "|r|")
+  expect_true(.foceiInstallAnalyticCov(.e))
+  expect_identical(.e$covMethod, "|analytic| (full)")
+  expect_equal(.e$cov, .rep)
+  expect_equal(.e$covList[["|analytic|"]], .rep[1:2, 1:2])
+  .e <- .anEnv(.anBad, "r+")
+  .e$.analyticRepair <- list(cov = .rep, type = "r+")
+  expect_true(.foceiInstallAnalyticCov(.e))
+  expect_identical(.e$covMethod, "analytic (full)")
+  expect_equal(.e$cov, .rep)
+  .e <- .anEnv(.anPd)
+  .e$.analyticRepair <- list(cov = .rep, type = "|r|")
+  .foceiInstallAnalyticCov(.e)
+  expect_equal(.e$cov, .anPd)
   .e <- .anEnv(.anPd, covFull = FALSE)
   .foceiInstallAnalyticCov(.e)
   expect_identical(.e$covMethod, "analytic")
