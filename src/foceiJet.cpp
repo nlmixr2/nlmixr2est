@@ -117,6 +117,7 @@ struct LapJet {
   std::vector<int> vIn, vPar;            // the others (DV, CMT); position -1: time
   std::vector<LapJetEnt> entC, ent;      // entries of parameters alone (formed with them); the others
   int nEntEq = 0;                        // of `ent`: those every call reads, the rest are gated
+  std::vector<int> val;                  // slots of the values the callback reads at the observations (L; f and r)
 };
 struct LapJetWork {
   std::vector<double> w, par, B, Bi;
@@ -225,6 +226,76 @@ static void lapJetDydt(int *neq, double t, double *y, double *dy) {
   jetEvalRun(J.p, w, q, g, J.nPre, all ? J.p.nOps : J.nEq);
   for (int i = 0; i < nE; ++i) dy[J.ent[i].dst] = lapJetEntry(J.ent[i], w + J.ent[i].slot * S, q, B, Bi);
 }
+// The jets of the values of the log-density (and of f and r of a censored fit) at an observation: for each value v the
+// q + 2 numbers value, a_1 .. a_q (the derivatives along the etas) and the weighted second derivative kappa, at
+// out[v * (q + 2)].  y: the solved states at time t.  The callback of the adjoint sweep fills these outputs of the
+// forward model with them, so the model does not compute them.  The value and a_k run along the unit directions: they
+// do not depend on the weights (the engine reads them again with weights not set); kappa runs along the columns of B
+// (a second evaluation, only when asked).  Its own work array: the companion's holds the operations of the parameters
+// alone along B.
+static std::vector<std::unique_ptr<std::vector<double>>> _lapJetObsPool;
+static thread_local std::vector<double> *_lapJetObsMine = nullptr;
+static thread_local int _lapJetObsGen = -1;
+int lapJetNVal() { return (int)_lapJet.val.size(); }
+void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
+  const LapJet &J = _lapJet;
+  const int q = J.q;
+  const size_t S = (size_t)q + 2;
+  rx_solve *rx = getRxSolve_();
+  rx_solving_options_ind *ind = getSolvingOptionsInd(rx, id);
+  if (_lapJetObsGen != _lapJetGen) {
+    std::unique_ptr<std::vector<double>> k(new std::vector<double>((size_t)J.p.nSlots() * S));
+    jetInitWork(J.p, k->data(), q);
+    std::lock_guard<std::mutex> lock(_lapJetMutex);
+    _lapJetObsMine = k.get(); _lapJetObsGen = _lapJetGen;
+    _lapJetObsPool.push_back(std::move(k));
+  }
+  double *w = _lapJetObsMine->data();
+  _lapJetUpd(t, (unsigned int)id, rx, ind->idx);
+  const JetGuards g{rx->safeLog, rx->safeZero, rx->safePow};
+  const double *pp = ind->par_ptr;
+  const size_t e0 = J.xS.size() / S;
+  // plain inputs: the parameters alone (cIn) and DV, CMT, time (vIn)
+  for (size_t i = 0; i < J.cIn.size(); ++i) w[J.cIn[i] * S] = pp[J.cPar[i]];
+  for (size_t i = 0; i < J.vIn.size(); ++i) w[J.vIn[i] * S] = J.vPar[i] < 0 ? t : pp[J.vPar[i]];
+  auto rd = [&](int i) { return i < 0 ? 0.0 : y[i] * ind->on[i]; };
+  // lane a of the states and etas along column a of B (B = null: the unit directions)
+  auto run = [&](const double *B, bool sig) {
+    for (size_t j = 0; j < e0; ++j) {
+      const int *b = &J.xS[j * S];
+      double *u = w + j * S;
+      u[0] = rd(b[0]); u[q + 1] = sig ? rd(b[q + 1]) : 0.0;
+      for (int a = 0; a < q; ++a) u[1 + a] = 0.0;
+      for (int k = 0; k < q; ++k) {
+        const double s = rd(b[1 + k]);
+        if (B == nullptr) u[1 + k] = s;
+        else for (int a = 0; a <= k; ++a) u[1 + a] += B[k * q + a] * s;
+      }
+    }
+    for (int k = 0; k < q; ++k) {
+      double *u = w + (e0 + k) * S;
+      u[0] = pp[J.eta[k]];
+      for (int a = 0; a < q; ++a) u[1 + a] = B == nullptr ? (a == k ? 1.0 : 0.0) : B[k * q + a];
+    }
+    jetEvalRun(J.p, w, q, g, 0, J.p.nOps);
+  };
+  run(nullptr, false);
+  for (size_t v = 0; v < J.val.size(); ++v) {
+    const double *u = w + (size_t)J.val[v] * S;
+    double *o = out + v * S;
+    for (int k = 0; k <= q; ++k) o[k] = u[k];
+    o[q + 1] = 0.0;
+  }
+  if (!kappa) return;
+  LapJetWork &K = lapJetWork(J);
+  lapJetPars(J, pp, g, K);
+  if (!K.ok) {
+    for (size_t v = 0; v < J.val.size(); ++v) out[v * S + q + 1] = R_NaN;
+    return;
+  }
+  run(K.B.data(), true);
+  for (size_t v = 0; v < J.val.size(); ++v) out[v * S + q + 1] = w[(size_t)J.val[v] * S + q + 1];
+}
 // Load the list of .foceiLapJetComp() (slots and positions from 0); the companion's dydt, or NULL when this rxode2
 // does not export the parameter update
 t_dydt lapJetLoad(const Rcpp::List &l) {
@@ -236,6 +307,7 @@ t_dydt lapJetLoad(const Rcpp::List &l) {
   J.nPre = Rcpp::as<int>(l["nPre"]); J.nEq = Rcpp::as<int>(l["nEq"]); J.gate = Rcpp::as<int>(l["gate"]);
   J.p = jetProgFromR(l["op"], l["a"], l["b"], l["const"], Rcpp::as<int>(l["nIn"]), l["out"]);
   J.xS = iv("xS"); J.eta = iv("eta"); J.wt = iv("wt");
+  if (l.containsElementNamed("val")) J.val = iv("val");
   J.cIn = iv("cIn"); J.cPar = iv("cPar"); J.vIn = iv("vIn"); J.vPar = iv("vPar");
   const std::vector<int> dst = iv("dst"), slot = iv("slot"), kind = iv("kind"), k = iv("k");
   const size_t nEq = Rcpp::as<int>(l["nEntEq"]);
@@ -245,6 +317,7 @@ t_dydt lapJetLoad(const Rcpp::List &l) {
     (cst ? J.entC : J.ent).push_back({dst[i], slot[i], kind[i], k[i]});
     if (!cst && i < nEq) J.nEntEq++;
   }
+  for (int v : J.val) if (v < 0 || v >= J.p.nSlots()) Rcpp::stop("jet companion: value slot out of range");
   if (J.q < 1 || J.q > 8) Rcpp::stop("jet companion: 1 to 8 etas");
   _lapJet = J;
   _lapJetPool.clear();

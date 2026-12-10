@@ -482,10 +482,12 @@
 #' @param st,eta,cs the model's states, its etas, the sweep's quadrature parameters
 #' @param params parameters of the contracted model
 #' @param wNames the weight parameters
+#' @param vals list of expressions (symengine) whose own jets the callback reads at the observations: the log-density
+#'   (and, with censoring, f and r); the list `jet` has their slots in `val`
 #' @return the companion's tables (`row`, `col`, `val`, `h2`, `h2dim`, as rxode2's `jacComp`) with the list in `jet`, or
 #'   `NULL` with the reason in `.foceiAnalyticWhy$detail`
 #' @noRd
-.foceiLapJetComp <- function(f, ic, mods, outs, base, st, eta, cs, params, wNames) {
+.foceiLapJetComp <- function(f, ic, mods, outs, base, st, eta, cs, params, wNames, vals = list()) {
   .q <- length(eta)
   if (.q > 8L) {
     return(.foceiAnalyticNote("the jet evaluator covers up to 8 etas"))
@@ -586,6 +588,17 @@
   for (.o in outs) {
     .rowsOf(5L, .first(.o$ex, .vars), c(.o$v, .o$d, .o$l) - 1L)
   }
+  .vi <- vapply(
+    vals,
+    function(.v) {
+      .t <- .foceiUnbracket(rxode2::rxFromSE(.v))
+      if (!.t %in% .txt) {
+        .txt <<- c(.txt, .t)
+      }
+      match(.t, .txt)
+    },
+    1L
+  )
   .e <- do.call(rbind, .ent)
   if (is.null(.e) || !any(.e[, 1L] == 0L)) {
     return(.foceiAnalyticNote("the jet companion has no Jacobian entry"))
@@ -657,6 +670,7 @@
       wtN = wNames,
       plainN = .plain,
       late = .plain %in% .late,
+      val = as.integer(.prog$out[.vi]),
       gate = if (any(.out)) as.integer(min(.dst[.e[, 1L] == 5L])) else -1L,
       nEntEq = sum(.ung),
       dst = as.integer(c(.dst[.ung], .dst[.one & !.ung])),

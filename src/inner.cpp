@@ -9141,6 +9141,8 @@ static void colsFromList(List cols, OuterCols &C) {
 // A compiled companion's dydt, resolved by name from its `trans` vector and bound to the solve
 // (its assignFuns); nullptr when it is not there
 t_dydt lapJetLoad(const List &l);   // foceiJet.cpp: the companion on jets
+int lapJetNVal();                    // its value outputs (0: none)
+void lapJetObs(int id, double t, const double *y, double *out, bool kappa);
 static t_dydt companionDydt(const CharacterVector &tr) {
   if (tr.size() < 20) return nullptr;
   const char *lib = CHAR(STRING_ELT(tr, 0));
@@ -20642,7 +20644,8 @@ static bool outerETransClamped(const VaeOuterE &E, int nobs) {
 // outerSolveFill and the adjoint seed callback.
 static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
                        int _rxId, rxSolveF *fns, const OuterCols &C, int neta, int nobs, double *lhs,
-                       VaeOuterE &E, const std::function<void(int, const double *)> *extra = NULL) {
+                       VaeOuterE &E, const std::function<void(int, const double *)> *extra = NULL,
+                       const std::function<void(double, const double *, double *)> *fill = NULL) {
   // pooled table -> THIS model's CMT basis (no-op when it is itself the pool)
   OdeSwapCmtScope _cmtScope(slot, op, ind);
   iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
@@ -20659,6 +20662,7 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
       E.cs.set_size(C.cs.size());
       for (size_t c = 0; c < C.cs.size(); ++c) E.cs[c] = lhs[C.cs[c]];
     }
+    if (fill) (*fill)(curT, getOpIndSolve(op, ind, q), lhs);
     outerReadRow(C, neta, ko, lhs, E);
     if (extra) (*extra)(ko, lhs);
     ko++;
@@ -22047,6 +22051,27 @@ static void lapCensObs(const FoceiGradPooledSetup &G, rx_solving_options_ind *in
     ko++;
   }
 }
+// The Laplace model's outputs L, a_k, kappa (and the censored f, r with their derivatives) are not computed by the
+// forward model when the companion is on jets: the jets of the observation give them (lapJetObs()).  The function
+// writes them into the model's lhs row where the read-back finds them; empty without them.
+static std::function<void(double, const double *, double *)> lapObsFill(const FoceiGradPooledSetup &G, int id, bool kappa = true) {
+  if (!G.lapOn || lapJetNVal() == 0) return nullptr;
+  return [&G, id, kappa](double t, const double *y, double *lhs) {
+    const int ne = G.neta;
+    double jo[3 * 10];
+    lapJetObs(id, t, y, jo, kappa);
+    lhs[G.predf] = jo[0];
+    for (size_t d = 0; d < G.f1.size(); ++d) lhs[G.f1[d]] = jo[1 + G.fDirIdx[d]];
+    lhs[G.lapKap] = jo[1 + ne];
+    if (G.lapCens < 0) return;
+    for (int v = 0; v < 2; ++v) {
+      const double *o = jo + (v + 1) * (ne + 2);
+      lhs[G.lapCens + v] = o[0];
+      for (int d = 0; d < ne; ++d) lhs[G.lapCens + 2 + v * ne + d] = o[1 + d];
+      lhs[G.lapCens + 2 + 2 * ne + v] = o[1 + ne];
+    }
+  };
+}
 static bool lapReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   const FoceiGradPooledSetup &G = *X.G;
   (*X.pre)[(size_t)cSub] = 0;
@@ -22064,7 +22089,8 @@ static bool lapReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
     if (ko == 0)
       for (size_t p = 0; p < G.adjScale.size(); ++p) if (G.adjType[p] == 2) S.csVal[p] = l[G.adjScale[p]];
   };
-  if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, G.neta, nobs, lhs.data(), E, &grab)) return false;
+  const std::function<void(double, const double *, double *)> fill = lapObsFill(G, cSub);
+  if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, G.neta, nobs, lhs.data(), E, &grab, fill ? &fill : NULL)) return false;
   if (G.lapCens >= 0) lapCensObs(G, ind, nobs, E, S);
   (*X.pre)[(size_t)cSub] = 1;
   // the endpoint (CMT) basis of this model while the engine sweeps: a model that shares the pool with a larger
@@ -22259,7 +22285,8 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
 // not come back finite and unchanged.
 static void lapFlatObs(const OuterCols &G, int neta, rx_solving_options *op, int nsub,
                        const std::vector<VaeOuterE> &Es, const std::vector<AdjSub> *S,
-                       std::vector<std::vector<char> > &flat, int slot = odeSlotOuter, rxSolveF *fns = &rxVaeOuter) {
+                       std::vector<std::vector<char> > &flat, int slot = odeSlotOuter, rxSolveF *fns = &rxVaeOuter,
+                       const FoceiGradPooledSetup *lap = nullptr) {
   struct Off {
     int z, l, p;
     Off() : z(rx->safeZero), l(rx->safeLog), p(rx->safePow) { rx->safeZero = rx->safeLog = rx->safePow = 0; }
@@ -22285,7 +22312,8 @@ static void lapFlatObs(const OuterCols &G, int neta, rx_solving_options *op, int
         same = R_FINITE(l[G.f1[d]]) && l[G.f1[d]] == E.a(ko, G.fDirIdx[d]);
       fl[(size_t)ko] = !same;
     };
-    outerReadE(slot, rx, op, ind, i, fns, G, neta, E.nobs, neqGuard.lhs(), E2, &grab);
+    const std::function<void(double, const double *, double *)> fill = lap ? lapObsFill(*lap, i, false) : nullptr;
+    outerReadE(slot, rx, op, ind, i, fns, G, neta, E.nobs, neqGuard.lhs(), E2, &grab, fill ? &fill : NULL);
   }
 }
 // Does `flat` differ from the constant observations the seeds left out (`ref`)?
@@ -22789,7 +22817,7 @@ static int lapAdjSolveOnce(const FoceiGradPooledSetup &G, const std::vector<doub
   int site = lapMissingH(G, thVals, ebes, Oi, cores, op, nsub, G.neta, miss);
   if (site == 0) site = adjSolve(G, thVals, ebes, Oi, cores, op, nsub, G.neta, Es, S, mode);
   for (AdjSub &Si : S) Si.cmtHold.reset();
-  if (site == 0) lapFlatObs(G, G.neta, op, nsub, Es, &S, flat);
+  if (site == 0) lapFlatObs(G, G.neta, op, nsub, Es, &S, flat, odeSlotOuter, &rxVaeOuter, &G);
   return site;
 }
 // The Laplace adjoint solve (again when the constant observations are not the ones the seeds left out: the first

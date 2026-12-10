@@ -277,13 +277,9 @@ NULL
   )
   # outputs: L, a_k, kappa; the expansion, the reversal check's map and the companion as the FOCEI route has them
   .P2 <- expand.grid(i = .eta, j = .eta, stringsAsFactors = FALSE)[0L, , drop = FALSE]
-  .outs <- c(
-    rx_predf_ = .toRx(.pred),
-    setNames(vapply(.eta, function(.p) .toRx(.g1(.pred, .p)), ""), paste0("rx_f1_", .eta)),
-    rx_lkap_ = .toRx(.con(.pred, function(.p, .r) .g2n(.pred, .p, .r)))
-  )
-  .cSe <- NULL
-  if (isTRUE(split$facts$cens)) {
+  .cens <- isTRUE(split$facts$cens)
+  .pf <- .rr <- NULL
+  if (.cens) {
     # censored observations: the prediction, the variance, their eta derivatives and their W-contractions (the
     # censored density's arguments) are outputs too
     .pf <- get0("rx_pred_f_", envir = .s, inherits = FALSE)
@@ -293,18 +289,37 @@ NULL
     }
     .pf <- symengine::S(.pf)
     .rr <- symengine::S(.rr)
-    .cSe <- c(
-      list(rx_cf_ = .pf, rx_cr_ = .rr),
-      setNames(lapply(.eta, function(.p) .g1(.pf, .p)), paste0("rx_cf1_", .eta)),
-      setNames(lapply(.eta, function(.p) .g1(.rr, .p)), paste0("rx_cr1_", .eta)),
-      list(
-        rx_ckf_ = .con(.pf, function(.p, .r) .g2n(.pf, .p, .r)),
-        rx_ckr_ = .con(.rr, function(.p, .r) .g2n(.rr, .p, .r))
-      )
+  }
+  .outNames <- c(
+    "rx_predf_",
+    paste0("rx_f1_", .eta),
+    "rx_lkap_",
+    if (.cens) c("rx_cf_", "rx_cr_", paste0("rx_cf1_", .eta), paste0("rx_cr1_", .eta), "rx_ckf_", "rx_ckr_")
+  )
+  # the output lines in symbolic form (the censored ones as symengine expressions in `.cSe`)
+  .cSe <- NULL
+  .outsSym <- function() {
+    .o <- c(
+      rx_predf_ = .toRx(.pred),
+      setNames(vapply(.eta, function(.p) .toRx(.g1(.pred, .p)), ""), paste0("rx_f1_", .eta)),
+      rx_lkap_ = .toRx(.con(.pred, function(.p, .r) .g2n(.pred, .p, .r)))
     )
-    .outs <- c(.outs, vapply(.cSe, .toRx, ""))
+    if (.cens) {
+      .cSe <<- c(
+        list(rx_cf_ = .pf, rx_cr_ = .rr),
+        setNames(lapply(.eta, function(.p) .g1(.pf, .p)), paste0("rx_cf1_", .eta)),
+        setNames(lapply(.eta, function(.p) .g1(.rr, .p)), paste0("rx_cr1_", .eta)),
+        list(
+          rx_ckf_ = .con(.pf, function(.p, .r) .g2n(.pf, .p, .r)),
+          rx_ckr_ = .con(.rr, function(.p, .r) .g2n(.rr, .p, .r))
+        )
+      )
+      .o <- c(.o, vapply(.cSe, .toRx, ""))
+    }
+    .o
   }
   if (sweep) {
+    .outs <- .outsSym()
     return(.foceiLapSweepModel(
       ui,
       .s,
@@ -327,7 +342,7 @@ NULL
       lapply(stats::setNames(.st, .st), function(.x) get0(paste0("rx_", .k, "_", .x, "_"), .s))
     })
     .o <- list(list(ex = .pred, v = 1L, d = 1L + seq_len(.q), l = .q + 2L))
-    if (!is.null(.cSe)) {
+    if (.cens) {
       .c <- .q + 4L
       .o <- c(
         .o,
@@ -336,25 +351,60 @@ NULL
       )
     }
     .f <- lapply(stats::setNames(.st, .st), function(.x) get(paste0("rx__d_dt_", .x, "__"), .s))
-    .r <- .foceiLapJetComp(.f, .ini, .mod, .o, base, .st, .eta, c(split$adjTheta, .eta), params, .wNames)
+    .r <- .foceiLapJetComp(
+      .f,
+      .ini,
+      .mod,
+      .o,
+      base,
+      .st,
+      .eta,
+      c(split$adjTheta, .eta),
+      params,
+      .wNames,
+      vals = c(list(.pred), if (.cens) list(.pf, .rr))
+    )
     if (is.null(.r)) {
       .foceiAnalyticNote(NULL)
     }
     .r
   }
-  .adj <- .foceiAdjointBody(
-    paste(c(.baseOde, .dose, .s1, .sgOde, .icL, paste0(names(.outs), "=", .outs)), collapse = "\n"),
-    .st,
-    .eta,
-    .dose,
-    .pastLines,
-    split,
-    outs = names(.outs),
-    jet = if (.foceiLapJetOn()) .jet
-  )
-  if (is.character(.adj)) {
-    return(.foceiAnalyticNote(.adj))
+  # the outputs the jets compute themselves (the callback fills them at the observations, from the solved states)
+  # stay in the model as zeros; a model the jets do not cover has them written out
+  .zero <- setNames(rep("0", length(.outNames)), .outNames)
+  # (the parameters the jets read at the observations are declared, as the written-out outputs would use them)
+  .vv <- unique(unlist(lapply(c(list(.pred), if (.cens) list(.pf, .rr)), function(.e) {
+    all.vars(str2lang(.foceiUnbracket(.toRx(.e))))
+  })))
+  .vv <- setdiff(.vv, c(.st, .foceiUnbracket(.eta), "t", "time", names(.foceiJetConst)))
+  .adjOf <- function(.outs, .jetFun) {
+    .foceiAdjointBody(
+      paste(
+        c(
+          .baseOde,
+          .dose,
+          .s1,
+          .sgOde,
+          .icL,
+          paste0(names(.outs), "=", .outs),
+          if (!is.null(.jetFun) && length(.vv)) sprintf("param(%s)", paste(.vv, collapse = ", "))
+        ),
+        collapse = "\n"
+      ),
+      .st,
+      .eta,
+      .dose,
+      .pastLines,
+      split,
+      outs = names(.outs),
+      jet = .jetFun
+    )
   }
+  .adj <- .adjOf(if (.foceiLapJetOn()) .zero else .outsSym(), if (.foceiLapJetOn()) .jet)
+  if (is.list(.adj) && .foceiLapJetOn() && is.null(.adj$jacComp$jet)) {
+    .adj <- .adjOf(.outsSym(), NULL)
+  }
+  .outs <- .outNames
   # (a closed-form density reads `pi` as a parameter the second-order inner model does not have: the constant)
   .piK <- function(.t) gsub("(?<![A-Za-z0-9_.])pi(?![A-Za-z0-9_.(])", "M_PI", .t, perl = TRUE)
   if (!is.null(.adj$jacComp$text)) {
@@ -389,7 +439,7 @@ NULL
   .lhs <- rxode2::rxModelVars(.augMod)$lhs
   .adj$lap <- list(kap = match("rx_lkap_", .lhs) - 1L)
   if (isTRUE(split$facts$cens)) {
-    .ic <- match(names(.outs)[-seq_len(.q + 2L)], .lhs)
+    .ic <- match(.outNames[-seq_len(.q + 2L)], .lhs)
     if (anyNA(.ic) || !identical(.ic, .ic[1L] + seq_along(.ic) - 1L)) {
       return(.foceiAnalyticNote("the censoring outputs of the adjoint model are not in order"))
     }
