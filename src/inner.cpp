@@ -22554,10 +22554,12 @@ static bool gradDirectFoldFd(int npars, arma::vec &gp, arma::mat &gInd) {
   // and what still has no finite difference declines the gradient below.
   const int fdRelaxed0 = op_focei.reducedTol2.exchange(0, std::memory_order_relaxed);
   NumericMatrix fdg = foceiOuterFdInd_(fids, gradDirectFdRef(npAll));
-  if (gradDirectFdNotFinite(fdg, npAll) || op_focei.reducedTol2.load(std::memory_order_relaxed)) {
+  if (gradDirectFdNotFinite(fdg, npAll) || op_focei.reducedTol2.exchange(0, std::memory_order_relaxed)) {
+    // the first difference is discarded, so only the re-run's relaxation is kept in the flag
+    ScopedRestore<int> _fitTol(op_focei.outerFdFitTol);
     op_focei.outerFdFitTol = 1;
+    op_focei.reducedTol2.store(0, std::memory_order_relaxed);
     fdg = foceiOuterFdInd_(fids, gradDirectFdRef(npAll));
-    op_focei.outerFdFitTol = 0;
   }
   if (fdRelaxed0) op_focei.reducedTol2.store(1, std::memory_order_relaxed);
   if (fdg.nrow() != nFd || fdg.ncol() != npAll) return declineHere(115);

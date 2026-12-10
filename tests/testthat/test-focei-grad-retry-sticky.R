@@ -9,7 +9,8 @@
 #
 # A stiff drug model with a fast oscillating state, eight subjects, rxControl(maxsteps) just
 # below what the sensitivity solve needs.  Two gradient calls at one theta are compared with
-# the forward gradient of the same model at maxsteps 5000: each is either close to it or the
+# the analytic gradient of the same model at maxsteps 5000, where nothing is retried (itself
+# checked against a central difference of the objective): each is either close to it or the
 # whole gradient was declined to an ordinary finite difference (which is as close), and the
 # second call is as good as the first.
 #
@@ -54,12 +55,23 @@ nmTest({
   }
 
   # Two gradient calls at the starting theta, one right after the other.
-  .rsGrads <- function(maxsteps) {
+  .rsGrads <- function(maxsteps, central = FALSE) {
     out <- new.env()
     hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       out$f <- fn(par)
       out$g1 <- as.numeric(gr(par))
       out$g2 <- as.numeric(gr(par))
+      if (central) {
+        h <- 1e-4
+        out$cd <- vapply(
+          seq_along(par),
+          function(i) {
+            e <- replace(numeric(length(par)), i, h)
+            (fn(par + e) - fn(par - e)) / (2 * h)
+          },
+          numeric(1)
+        )
+      }
       list(x = par, convergence = 0L, message = "probe")
     }
     suppressMessages(suppressWarnings(nlmixr2(
@@ -83,9 +95,11 @@ nmTest({
 
   test_that("the second analytic gradient call at one theta is as good as the first", {
     skip_on_cran()
-    ref <- .rsGrads(5000L)
+    ref <- .rsGrads(5000L, central = TRUE)
     expect_true(all(is.finite(ref$g1)))
     scl <- max(abs(ref$g1))
+    # the reference itself is right, not only stable
+    expect_lt(max(abs(ref$g1 - ref$cd)) / scl, 5e-2)
     # at maxsteps 5000 nothing is retried, so the two calls agree
     expect_lt(max(abs(ref$g2 - ref$g1)) / scl, 1e-6)
     for (ms in c(74L, 77L, 80L)) {
