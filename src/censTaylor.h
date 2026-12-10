@@ -181,6 +181,7 @@ struct CensKern {
 // log cdf(z) as a polynomial
 static inline CensTay censTayLogCdf(const CensKern &K, const CensTay &z) {
   const double z0 = z.c[0][0], lc = K.lcdf(z0);
+  if (!R_FINITE(lc)) return CensTay(log(DBL_MIN));   // finite_log_prob's clamp
   const double m = exp(K.lpdf(z0) - lc), qq = K.q(z0);
   const double m1 = m * (qq - m);
   const double g[4] = {lc, m, m1, m1 * (qq - m) + m * (K.dq(z0) - m1)};
