@@ -8187,7 +8187,7 @@ static inline void foceiBestEvalKeep(const double *theta, double ret) {
 // at the same theta, as the evaluation it replaces would have)
 static std::vector<double> _ofvLastX;
 static double _ofvLastRet = 0.0;
-static inline void foceiOfvBook(double *theta, double ret) {
+static inline void foceiOfvBook(double *theta, double ret, double retBest) {
   if (!op_focei.calcGrad){
     if (op_focei.derivMethodSwitch) {
       double diff = std::fabs(op_focei.lastOfv-ret);
@@ -8205,7 +8205,7 @@ static inline void foceiOfvBook(double *theta, double ret) {
     op_focei.lastOfv = ret;
   }
   nnOuterStep(ret);
-  foceiBestEvalKeep(theta, ret);
+  foceiBestEvalKeep(theta, retBest);
 }
 // _ofvLastX: theta of the last foceiOfv0 call that returned a finite objective (empty: none): the inner problem of every subject
 // was solved there and the EBEs sit in saveEta, so a caller at the same theta (the outer Hessian) need not solve them again
@@ -8294,7 +8294,7 @@ static inline double foceiOfv0Impl(double *theta){
     ret = ret / op_focei.initObjective * op_focei.scaleObjectiveTo;
     lagAdj *= op_focei.scaleObjectiveTo / op_focei.initObjective;
   }
-  foceiOfvBook(theta, R_FINITE(ret) ? ret + lagAdj : ret);
+  foceiOfvBook(theta, R_FINITE(ret) ? ret + lagAdj : ret, ret);
   return ret;
 }
 
@@ -31938,7 +31938,7 @@ static void foceiHessianPrepare(void *ptr) {
     // only the sweep route reuses: the route without it keeps its own re-evaluation (its path must not change)
     const bool sameX = foceiHessianSweepOn(_gradPooled) && (int)_ofvLastX.size() == (int)d.x.n_elem &&
       std::equal(_ofvLastX.begin(), _ofvLastX.end(), d.x.begin());   // the objective was just evaluated here
-    if (sameX) foceiOfvBook(d.x.memptr(), _ofvLastRet);   // the bookkeeping of the evaluation it replaces
+    if (sameX) foceiOfvBook(d.x.memptr(), _ofvLastRet, _ofvLastRet);   // the bookkeeping of the evaluation it replaces
     else if (!std::isfinite(foceiOfv0(d.x.memptr()))) return;
     for (int id = 0; id < getRxNsub(rx); ++id)
       if (!R_FINITE(inds_focei[id].lik[0])) return;
