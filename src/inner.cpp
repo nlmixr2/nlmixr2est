@@ -7,6 +7,7 @@
 #include <lbfgsb3ptr.h>
 #include "lbfgsbTask.h"
 #include "censEst.h"
+#include "censTaylor.h"
 #include "nearPD.h"
 #include "shi21.h"
 #include "fdHess.h"
@@ -8820,10 +8821,12 @@ void impSetInnerNeqOverride();     // defined below; re-pins the inner neqOverri
 // log-density G in its nA arguments u (L1, L2, L3, symmetric) and of the derivatives of u along the nd
 // directions (U1[i,d], U2[i,a,b], U3[i,a,b,c] with a, b among the neta etas); -1 is a zero.
 // `cens` holds the value columns of the last two arguments, the prediction and the variance a
-// censored row's log-density reads (empty when the data is not censored).
+// censored row's log-density reads (empty when the data is not censored).  `censAux`, when the
+// endpoints are not all untransformed Gaussians, holds the row's endpoint code, transform lambda,
+// low, high and t degrees of freedom; the prediction argument is then the raw one.
 struct LapMap {
   int nA = 0, neta = 0;
-  std::vector<int> L1, L2, L3, U1, U2, U3, cens;
+  std::vector<int> L1, L2, L3, U1, U2, U3, cens, censAux;
 };
 struct OuterCols {
   LapMap lap;
@@ -9075,6 +9078,32 @@ static void lapChainFill(const double *lhs, const OuterCols &C, int ko, arma::cu
   if (C.lap.nA > 0) lapChainRow(LapRow(lhs, C), C, ko, A, C.hasA3() ? &A3 : nullptr);
 }
 
+// The censored partials of a row whose endpoint code rides along (censAux): the endpoint's transform
+// applied to the raw prediction, the observation and the limit, then the censored normal or t
+// log-density (likInner0's focei_tCensLl).  False leaves the row uncensored, as likInner0 scores it:
+// a distribution without a censored form, a t endpoint without its df, a prediction outside the
+// transform's domain.
+static bool lapCensAuxPartials(const double *lhs, const LapMap &m, double cens, double dv, double lim,
+                               double f, double r, double *cg) {
+  if (m.censAux.size() != 5) return false;
+  const int yj = (int)lhs[m.censAux[0]];
+  const double lam = lhs[m.censAux[1]], lo = lhs[m.censAux[2]], hi = lhs[m.censAux[3]];
+  int yj0 = yj, dist = 0, trans = 0;
+  _splitYj(&yj0, &dist, &trans);
+  double nu = 0.0;
+  if (dist == rxDistributionT || dist == rxDistributionCauchy) {
+    nu = lhs[m.censAux[4]];
+    if (!R_FINITE(nu) || nu <= 0.0) return false;
+  } else if (dist != rxDistributionNorm && dist != rxDistributionDnorm) {
+    return false;
+  }
+  double tb[4];
+  if (!censTbs3(f, lam, trans, lo, hi, tb) || !R_FINITE(tb[0])) return false;
+  const double dvT = _powerD(dv, lam, yj, lo, hi);
+  const double limT = R_FINITE(lim) ? _powerD(lim, lam, yj, lo, hi) : lim;
+  return censTaylorPartials(cens, dvT, limT, tb, r, nu, cg);
+}
+
 // A censored (M2/M3/M4) row of an ll() outer model: its log-density is the censored normal one in
 // the prediction f and variance R (likInner0's doCensNormal1), so its first, second and third
 // derivatives replace the row's a, A and A3.  A non-positive R is scored uncensored, as likInner0 does.
@@ -9090,6 +9119,18 @@ static void lapCensFill(const double *lhs, const OuterCols &C, int ko, double ce
   R.cg = cg;
   for (int d = 0; d < C.nd; ++d) a(ko, d) = R.l1(R.nA - 2) * R.u1(R.nA - 2, d) + R.l1(R.nA - 1) * R.u1(R.nA - 1, d);
   lapChainRow(R, C, ko, A, C.hasA3() ? &A3 : nullptr);
+}
+
+// The censored partials lapCensFill uses for a row with endpoint code yj (tests)
+// [[Rcpp::export]]
+NumericVector foceiLapCensPartials(double cens, double dv, double lim, double f, double r, double yj,
+                                   double lambda, double low, double hi, double nu) {
+  NumericVector out(9);
+  const double lhs[7] = {f, r, yj, lambda, low, hi, nu};
+  LapMap m;
+  m.censAux = {2, 3, 4, 5, 6};
+  if (!lapCensAuxPartials(lhs, m, cens, dv, lim, f, r, out.begin())) std::fill(out.begin(), out.end(), NA_REAL);
+  return out;
 }
 
 // [[Rcpp::export]]
