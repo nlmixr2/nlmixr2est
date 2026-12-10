@@ -102,6 +102,9 @@
   # for the analytic covariate-coefficient reuse; internal so
   # a built control round-trips (e.g. posthoc re-validation).
   "foceiConstCovs",
+  # TRUE when the data is censored: the ll() outer model then carries
+  # the censoring arguments (.foceiLapCensNodes())
+  "foceiOuterCens",
   # the inner model's linCmt() carry states, declared by the
   # augmented models too (.foceiLinCmtCarryPad())
   "foceiLinCmtCarryN",
