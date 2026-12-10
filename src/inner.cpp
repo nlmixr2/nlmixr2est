@@ -9096,14 +9096,19 @@ static inline bool contribDeclineAnalyticGrad(void) {
   return declineHere(119);
 }
 
+// Does the analytic gradient start from the objective's evaluation at this theta?
+static bool gradReusesObjective() {
+  return _gradPooled.ok && !op_focei.fo &&
+    (_gradPooled.interaction != 0 || (_gradPooled.isLL && _gradPooled.nAGQ <= 1));
+}
+
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
   op_focei.calcGrad = 1;
   // The setup identifies FOCE even when its runtime interaction flag is true.
   // An ll() endpoint (without quadrature) reports interaction = 0 like FOCE but has no
   // frozen-R0 path, so it reuses the objective's evaluation at this theta too.
-  if (_gradPooled.ok && !op_focei.fo &&
-      (_gradPooled.interaction != 0 || (_gradPooled.isLL && _gradPooled.nAGQ <= 1))) {
+  if (gradReusesObjective()) {
     if (!foceiLik0At(theta)) op_focei.nGradObjReused++;
   } else foceiOfv0(theta);
   // #1051: an external likelihood contribution that changes the objective is
