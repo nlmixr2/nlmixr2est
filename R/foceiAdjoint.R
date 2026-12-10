@@ -81,8 +81,9 @@
 #'
 #' The one-step drivers do not record the period map of a steady-state dose into a compartment with a modeled lag
 #' (they stop at that dose): that case is declined at set-up, by the rows of the decline table.
-#' An eta in the lag or the bioavailability of an infusion is served by every engine; the Radau reversal needs the rxode2
-#' that reports `tangentCopiesRadau` (before it, a nonlinear model was off by 1e-6 to 4e-4 once a dose time moved).
+#' An eta in the lag or the bioavailability of an infusion is served by every engine; the Radau reversal needs the
+#' rxode2 that reports `tangentCopiesRadau` (before it, a nonlinear model was off by 1e-6 to 4e-4 once a dose time
+#' moved).
 #' @noRd
 .foceiAdjointEngineLacks <- list(
   liblsodaadj = character(0),

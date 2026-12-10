@@ -22777,8 +22777,9 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   const bool chkOn = nmAdjCheckSet != NULL && nmAdjCheckStat != NULL && !G.adjChkTan.empty();
   if (chkOn) nmAdjCheckSet(G.adjChkTan.data(), G.adjChkPar.data(), (int)G.adjChkPar.size(), G.adjNbase);
   outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
-  // also without the check (the one-step solvers, an rxode2 without it): a subject whose solve died is a failed subject,
-  // counted, named and announced like one that failed the check, never silently an ordinary finite-difference gradient
+  // also without the check (the one-step solvers, an rxode2 without it): a subject whose solve died is a failed
+  // subject, counted, named and announced like one that failed the check, never silently an ordinary
+  // finite-difference gradient
   adjChkLadder(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok);
   int n = 0;
   for (int i = 0; i < nsub; ++i) {
