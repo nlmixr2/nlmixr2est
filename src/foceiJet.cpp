@@ -279,11 +279,16 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
     }
     jetEvalRun(J.p, w, q, g, 0, J.p.nOps);
   };
+  // an observation the protected arithmetic cannot differentiate (a zero prediction under a proportional sd) is a
+  // constant of the objective: its derivatives are zero.  Not when a state it reads is not a number.
+  bool fin = true;
+  for (size_t k = 0; k < J.xS.size() && fin; ++k) fin = J.xS[k] < 0 || R_FINITE(y[J.xS[k]]);
   run(nullptr, false);
   for (size_t v = 0; v < J.val.size(); ++v) {
     const double *u = w + (size_t)J.val[v] * S;
     double *o = out + v * S;
-    for (int k = 0; k <= q; ++k) o[k] = u[k];
+    o[0] = u[0];
+    for (int k = 1; k <= q; ++k) o[k] = fin && !R_FINITE(u[k]) ? 0.0 : u[k];
     o[q + 1] = 0.0;
   }
   if (!kappa) return;
@@ -294,7 +299,10 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
     return;
   }
   run(K.B.data(), true);
-  for (size_t v = 0; v < J.val.size(); ++v) out[v * S + q + 1] = w[(size_t)J.val[v] * S + q + 1];
+  for (size_t v = 0; v < J.val.size(); ++v) {
+    const double k2 = w[(size_t)J.val[v] * S + q + 1];
+    out[v * S + q + 1] = fin && !R_FINITE(k2) ? 0.0 : k2;
+  }
 }
 // Load the list of .foceiLapJetComp() (slots and positions from 0); the companion's dydt, or NULL when this rxode2
 // does not export the parameter update
@@ -336,6 +344,7 @@ struct HessJet {
   std::vector<int> xS;                  // nSt x nS positions of the model's states, -1 none
   std::vector<int> eta;                 // positions of the etas
   std::vector<int> plPar;               // positions of the plain inputs (-1: time)
+  int cmtPos = -1, nPhys = 0, nSens = 0;  // CMT among the parameters (-1: none), the model's physical and sensitivity compartments
 };
 static HessJet _hessJet;
 static std::vector<std::unique_ptr<std::vector<double>>> _hessPool;
@@ -350,7 +359,7 @@ bool hessJetLoad(const Rcpp::List &l) {
   J.q = Rcpp::as<int>(l["q"]); J.nSt = Rcpp::as<int>(l["nSt"]);
   J.p = jetProgFromR(l["op"], l["a"], l["b"], l["const"], Rcpp::as<int>(l["nIn"]), l["out"]);
   J.nS = 1 + J.q + J.q * (J.q + 1) / 2;
-  J.xS = iv("xS"); J.eta = iv("eta"); J.plPar = iv("plPar");
+  J.xS = iv("xS"); J.eta = iv("eta"); J.plPar = iv("plPar"); J.cmtPos = Rcpp::as<int>(l["cmt"]); J.nPhys = Rcpp::as<int>(l["nPhys"]); J.nSens = Rcpp::as<int>(l["nSens"]);
   if (J.q < 1 || J.q > 8 || J.p.out.size() != 1 || J.xS.size() != (size_t)J.nSt * J.nS || J.eta.size() != (size_t)J.q ||
       J.p.nIn != J.nSt + J.q + (int)J.plPar.size())
     Rcpp::stop("Hessian jets: inconsistent list");
@@ -376,7 +385,14 @@ void hessJetObs(int id, double t, const double *y, double *d2) {
   _lapJetUpd(t, (unsigned int)id, rx, ind->idx);
   const JetGuards g{rx->safeLog, rx->safeZero, rx->safePow};
   const double *pp = ind->par_ptr;
-  for (size_t i = 0; i < J.plPar.size(); ++i) w[(size_t)(J.nSt + q + i) * 3] = J.plPar[i] < 0 ? t : pp[J.plPar[i]];
+  // CMT as the model's _CMT macro reads it: a compartment past the physical ones is offset by the model's own
+  // sensitivity compartments (the endpoint switch is compiled against the user's numbering)
+  auto cmtOf = [&]() {
+    double v = (double)getIndCmt(getSolvingOptions(rx), ind, getIndIx(ind, ind->idx));
+    return std::fabs(v) <= J.nPhys ? v : v > 0 ? v - J.nSens : v + J.nSens;
+  };
+  for (size_t i = 0; i < J.plPar.size(); ++i)
+    w[(size_t)(J.nSt + q + i) * 3] = J.plPar[i] < 0 ? t : J.plPar[i] == J.cmtPos ? cmtOf() : pp[J.plPar[i]];
   for (int k = 0; k < q; ++k) w[(size_t)(J.nSt + k) * 3] = pp[J.eta[k]];
   auto at = [&](int j, int c) { const int p = J.xS[(size_t)j * nS + c]; return p < 0 ? 0.0 : y[p] * ind->on[p]; };
   // b' H b for b = e_i (i2 < 0) or e_i + e_j
@@ -401,4 +417,9 @@ void hessJetObs(int id, double t, const double *y, double *d2) {
   int r = 0;
   for (int j = 0; j < q; ++j)
     for (int i = 0; i <= j; ++i) d2[r++] = i == j ? dg[(size_t)i] : 0.5 * (pass(i, j) - dg[(size_t)i] - dg[(size_t)j]);
+  // an observation the protected arithmetic cannot differentiate (a zero prediction under a proportional sd) is a
+  // constant of the objective: its curvature is zero.  Not when a state it reads is not a number.
+  bool fin = true;
+  for (size_t k = 0; k < J.xS.size() && fin; ++k) fin = J.xS[k] < 0 || R_FINITE(y[J.xS[k]]);
+  if (fin) for (int k = 0; k < q * (q + 1) / 2; ++k) if (!R_FINITE(d2[k])) d2[k] = 0.0;
 }

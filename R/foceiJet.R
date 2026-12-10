@@ -787,7 +787,10 @@
     out = .p$out,
     xS = as.integer(t(.xs)),
     eta = as.integer(.eta),
-    plPar = as.integer(.pos)
+    plPar = as.integer(.pos),
+    cmt = if ("CMT" %in% .par) match("CMT", .par) - 1L else -1L,
+    nPhys = .nS,
+    nSens = length(.mv$sens)
   )
 }
 
