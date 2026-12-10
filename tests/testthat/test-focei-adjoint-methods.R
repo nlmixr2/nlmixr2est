@@ -329,6 +329,47 @@ nmTest({
     expect_true(all(.foceiAdjointDoseCaps("radauiia5s")[.k]))
   })
 
+  test_that("a steady-state infusion with a modeled duration reaches the Rosenbrock solver's gradient", {
+    .skipM("ros4")
+    skip_if_not(
+      isTRUE(.nmRxFun(".rxAdjointDoseFixes")()[["rateDurSsStiff"]]),
+      "this rxode2 does not reverse a modeled rate or duration with steady state on ros4s"
+    )
+    .dur <- function() {
+      ini({
+        tka <- log(1.5)
+        tcl <- log(2.7)
+        tv <- log(31.5)
+        tdur <- log(2)
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        dur(depot) <- exp(tdur)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .dss <- .d
+    .dss$EVID[.dss$EVID == 101] <- 1L
+    .dss$SS <- ifelse(.dss$EVID != 0, 1L, 0L)
+    .dss$II <- ifelse(.dss$EVID != 0, 24, 0)
+    .dss$RATE <- ifelse(.dss$EVID != 0, -2, 0)
+    .f1 <- .fit(TRUE, "ros4", mod = .dur, dat = .dss, tol = 1e-9)
+    expect_gt(.f1$env$nAdjSeeded, 0L)
+    expect_equal(
+      .foceiGradDirect(.f1),
+      .foceiGradDirect(.fit(FALSE, "ros4", mod = .dur, dat = .dss, tol = 1e-9)),
+      tolerance = 1e-6
+    )
+  })
+
   test_that("the step control the one-step engines need is switched on for the fit and restored", {
     .skipM("dop853")
     .ctl0 <- .nmRxFun(".rxOneStepCtl")

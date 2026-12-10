@@ -29,12 +29,12 @@
 #' below keep those fits on the forward gradient.  An rxode2 that fixes one of them reports it as `TRUE` in
 #' `rxode2::.rxAdjointDoseFixes()` (a named logical with any of `ss2`, `lagSs`, `lagAddl`, `rateDurSs`,
 #' `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`,
-#' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`), and that row stops declining without any
-#' change here.
+#' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`; `rateDurSsStiff` for `rateDurSs` on `ros4s`
+#' and `radauiia5s`), and that row stops declining without any change here.
 #' `options(nlmixr2est.adjointDoseCaps)` (a named logical) overrides it, for tests.
 #' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`, `etaLagInf`,
 #'   `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`,
-#'   `etaFRateDurTied`
+#'   `etaFRateDurTied`, `rateDurSsStiff`
 #' @noRd
 .foceiAdjointDoseCaps <- function(engine = "liblsodaadj") {
   .k <- c(
@@ -51,7 +51,8 @@
     "etaFixedRateF",
     "etaFRateDur",
     "etaLagInfRetrans",
-    "etaFRateDurTied"
+    "etaFRateDurTied",
+    "rateDurSsStiff"
   )
   .r <- stats::setNames(rep(FALSE, length(.k)), .k)
   .f <- .nmRxFun(".rxAdjointDoseFixes")
@@ -67,6 +68,11 @@
     if (identical(engine, "radauiia5s") && !any(names(.v) == "tangentCopiesRadau" & .v)) {
       .r[c("etaLagInf", "etaFixedRateF", "etaFRateDur")] <- FALSE
     }
+    # the stiff one-step engines reverse a steady-state infusion with a modeled rate or duration only in an rxode2 that
+    # says so
+    if (engine %in% c("ros4s", "radauiia5s")) {
+      .r[["rateDurSs"]] <- .r[["rateDurSs"]] && .r[["rateDurSsStiff"]]
+    }
   }
   .r
 }
@@ -74,17 +80,15 @@
 #' The dose cases an engine does not reverse exactly
 #'
 #' The one-step drivers do not record the period map of a steady-state dose into a compartment with a modeled lag
-#' (they stop at that dose), and the Rosenbrock reversal of a steady-state infusion with a modeled rate or duration is
-#' off by 1e-3 (adjoint against the forward gradient; the same case is not verified for the Radau reversal, whose
-#' fixed-step steady-state period costs hours): those cases are declined at set-up, by the rows of the decline table.
+#' (they stop at that dose): that case is declined at set-up, by the rows of the decline table.
 #' An eta in the lag or the bioavailability of an infusion is served by every engine; the Radau reversal needs the rxode2
 #' that reports `tangentCopiesRadau` (before it, a nonlinear model was off by 1e-6 to 4e-4 once a dose time moved).
 #' @noRd
 .foceiAdjointEngineLacks <- list(
   liblsodaadj = character(0),
   dop853s = c("lagSs", "etaDoseSs"),
-  ros4s = c("lagSs", "rateDurSs", "etaDoseSs"),
-  radauiia5s = c("lagSs", "rateDurSs", "etaDoseSs")
+  ros4s = c("lagSs", "etaDoseSs"),
+  radauiia5s = c("lagSs", "etaDoseSs")
 )
 
 #' What the data say the adjoint route needs to know
