@@ -8,20 +8,32 @@ nmTest({
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
     skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
   }
-  .mod <- function(err = "cp ~ add(add.sd)", extra = "", sd = "add.sd <- 0.7", cl = "exp(tcl + eta.cl)", ic = "") {
+  .mod <- function(
+    err = "cp ~ add(add.sd)",
+    extra = "",
+    sd = "add.sd <- 0.7",
+    cl = "exp(tcl + eta.cl)",
+    ic = "",
+    ka = "exp(tka)",
+    ode = "",
+    cp = "center / v"
+  ) {
     eval(parse(
       text = sprintf(
         "function() {
            ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; %s eta.cl ~ 0.3; eta.v ~ 0.1; %s })
-           model({ ka <- exp(tka); cl <- %s; v <- exp(tv + eta.v)
-             d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center
+           model({ ka <- %s; cl <- %s; v <- exp(tv + eta.v)
+             d/dt(depot) <- -ka * depot%s; d/dt(center) <- ka * depot - cl / v * center
              %s
-             cp <- center / v; %s })
+             cp <- %s; %s })
          }",
         extra,
         sd,
+        ka,
         cl,
+        ode,
         ic,
+        cp,
         err
       )
     ))
@@ -184,5 +196,140 @@ nmTest({
     .g2 <- nlmixr2ObjGrad(.f, theta = .f$theta * 1.02, omega = .f$omega * 1.1)
     expect_equal(.g2$gradient, .g1$gradient, tolerance = 1e-12)
     expect_equal(.g1$gradient, .a$compiled$g$gradient, tolerance = 1e-8)
+  })
+  # the one-sweep outer Hessian (control$hessian() of an outerOpt that calls it at the start point): jets against the
+  # compiled companion, the same fn() calls on both routes
+  .hess <- function(mod, dat, nocb = FALSE) {
+    .one <- function(on) {
+      withr::local_options(list(nlmixr2est.laplaceJet = on, nlmixr2est.outerHessianSweep = TRUE))
+      .st <- new.env()
+      .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+        fn(par)
+        fn(par)
+        .st$h <- tryCatch(control$hessian(par), error = function(e) conditionMessage(e))
+        list(x = par, par = par, convergence = 0L, message = "", objective = 0)
+      }
+      .rx <- list(method = "liblsoda", atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
+      if (nocb) .rx$covsInterpolation <- "nocb"
+      .f <- suppressMessages(suppressWarnings(nlmixr2(
+        mod,
+        dat,
+        "laplace",
+        laplaceControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          adjointGrad = TRUE,
+          etaPolish = "none",
+          sigdig = 10,
+          maxInnerIterations = 300L,
+          outerOpt = .probe,
+          rxControl = do.call(rxode2::rxControl, .rx)
+        )
+      )))
+      list(h = .st$h, s = .f$env$.foceiGradPooledSetup)
+    }
+    list(jet = .one(TRUE), compiled = .one(FALSE))
+  }
+  .expectSameH <- function(r, tolerance = 1e-9) {
+    expect_true(is.matrix(r$jet$h) && is.matrix(r$compiled$h))
+    expect_false(is.null(r$jet$s$hsJet))
+    expect_null(r$compiled$s$hsJet)
+    expect_lt(max(abs(r$jet$h - r$compiled$h)) / max(abs(r$compiled$h)), tolerance)
+  }
+  .sink <- function() {
+    # four etas; add.sd read by an ODE (it keeps its states); an initial value with a theta; a theta read only by cp
+    .mod(
+      extra = "wcl <- 0.5; tc0 <- -1; tb <- 0.2; eta.ka ~ 0.2; eta.b ~ 0.1;",
+      ka = "exp(tka + eta.ka)",
+      cl = "exp(tcl + eta.cl + wcl * log(TV / 70))",
+      ode = " * (1 + 0.01 * add.sd)",
+      ic = "center(0) <- exp(tc0)",
+      cp = "center / v * exp(tb + eta.b)"
+    )
+  }
+
+  test_that("outer Hessian on jets: four etas, odd thetas, covariate (locf, nocb), ss = 2", {
+    .skipAdj()
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    .d <- .theo()
+    .d$TV <- .d$WT * (1 + 0.03 * .d$TIME)
+    .expectSameH(.hess(.sink(), .d))
+    # next observation carried backward
+    .expectSameH(.hess(.sink(), .d, nocb = TRUE))
+    # a bolus into a state that was dosed before (ss = 2)
+    .s <- .d
+    .s$SS <- 0L
+    .s$II <- 0
+    .o <- .s[.s$EVID == 1, ]
+    .o$TIME <- 6
+    .o$SS <- 2L
+    .o$II <- 24
+    .s$SS[.s$EVID == 1] <- 1L
+    .s$II[.s$EVID == 1] <- 12
+    .s <- rbind(.s, .o)
+    .expectSameH(.hess(.sink(), .s[order(.s$ID, .s$TIME, -.s$EVID), ]))
+  })
+
+  test_that("outer Hessian on jets: one eta, censoring, a t error", {
+    .skipAdj()
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    .m1 <- eval(parse(text = "function() {
+      ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; add.sd <- 0.7 })
+      model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+        d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v; cp ~ add(add.sd) })
+    }"))
+    .expectSameH(.hess(.m1, .theo()))
+    .c <- .theo()
+    .c$CENS <- 0L
+    .c$CENS[.c$EVID == 0 & .c$DV < 1.5] <- 1L
+    .c$DV[.c$CENS == 1L] <- 1.5
+    .expectSameH(.hess(.mod(), .c))
+    .expectSameH(.hess(.mod(err = "cp ~ add(add.sd) + dt(5)"), .theo()))
+  })
+
+  test_that("outer Hessian on jets: a Bernoulli and a negative binomial ll()", {
+    .skipAdj()
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    .ll <- function(par, ll) {
+      eval(parse(text = sprintf("function() {
+        ini({ tka <- 0.3; tcl <- 1.2; tv <- 3; tb <- -0.5; ts <- 0.3; %s eta.cl ~ 0.2; eta.b ~ 0.3 })
+        model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+          d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center
+          cp <- center / v; %s })
+      }", par, ll)))
+    }
+    .d <- .theo()
+    .d$DV <- ifelse(.d$EVID == 0, as.numeric(.d$DV > 5), 0)
+    .b <- .ll("", "p <- 1 / (1 + exp(-(tb + eta.b + ts * cp))); ll(err) ~ DV * log(p) + (1 - DV) * log(1 - p)")
+    .expectSameH(.hess(.b, .d))
+    .d$DV <- ifelse(.d$EVID == 0, round(.theo()$DV), 0)
+    .n <- .ll(
+      "tr <- 0.5;",
+      paste(
+        "r <- exp(tr); mu <- exp(tb + eta.b + ts * cp)",
+        "ll(err) ~ lgamma(DV + r) - lgamma(r) - lgamma(DV + 1) + r * log(r / (r + mu)) + DV * log(mu / (r + mu))",
+        sep = "; "
+      )
+    )
+    # (the compiled companion's trigamma terms are good to about 1e-6 only: the jets are the exact ones)
+    .expectSameH(.hess(.n, .d), tolerance = 1e-4)
+  })
+
+  test_that("outer Hessian: a compartment switched off (EVID = 2) is declined on both routes, with a reason", {
+    .skipAdj()
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    .d <- .theo()
+    .o <- .d[.d$EVID == 0 & .d$TIME > 5 & .d$TIME < 6.5, ]
+    .o$EVID <- 2L
+    .o$CMT <- -1L
+    .o$DV <- NA_real_
+    .o$TIME <- .o$TIME + 0.01
+    .d <- rbind(.d, .o)
+    .r <- .hess(.mod(), .d[order(.d$ID, .d$TIME), ])
+    expect_true(is.character(.r$jet$h))
+    expect_true(is.character(.r$compiled$h))
   })
 })
