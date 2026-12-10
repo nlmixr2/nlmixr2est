@@ -1669,9 +1669,9 @@ rxGetDistributionFoceiLines <- function(line) {
 # a, b, c the remaining arguments in order
 .foceiLlikForms <- list(
   llikNorm = quote(-0.5 * log(2 * pi) - log(b) - 0.5 * ((x - a) / b)^2),
-  llikT = quote(lgamma((a + 1) / 2) - lgamma(a / 2) - 0.5 * log(a * pi) - log(c) -
+  llikT = quote(lgamma((a + 1) / 2) - lgamma(a / 2) - 0.5 * log(a * M_PI) - log(c) -
     (a + 1) / 2 * log(1 + ((x - b) / c)^2 / a)),
-  llikCauchy = quote(-log(pi) - log(b) - log(1 + ((x - a) / b)^2)),
+  llikCauchy = quote(-log(M_PI) - log(b) - log(1 + ((x - a) / b)^2)),
   llikPois = quote(x * log(a) - a - lgamma(x + 1)),
   llikBinom = quote(lgamma(a + 1) - lgamma(x + 1) - lgamma(a - x + 1) + x * log(b) + (a - x) * log(1 - b)),
   llikNbinom = quote(lgamma(x + a) - lgamma(a) - lgamma(x + 1) + a * log(b) + x * log(1 - b)),
