@@ -22267,6 +22267,37 @@ static void lapHSolveOne(const std::vector<double> &thVals, const arma::mat &ebe
   int &_perN = outerRetryCounter(id);
   odeSwapSolveRetry(op, ind, _perN, [&] { odeSwapSolveInd(odeSlotLapH, _rxId); }, foceiOuterRetryOpts(), _ohk);
 }
+// rxode2's check of the reversal: a subject that failed it is solved again on the tolerance ladder
+template <class SolveSet>
+static void lapHCheckLadder(int nsub, std::vector<std::vector<double> > &Q, std::vector<int> &ok,
+                            SolveSet &solveSet) {
+  const std::vector<std::pair<int, int> > force = adjChkForceParse();
+  std::vector<int> st = adjChkReadStat(nsub, force, 0, nullptr, ok);
+  for (int i = 0; i < nsub; ++i) {
+    if (st[(size_t)i] > 0) op_focei.nAdjChkNeed++;
+    if (st[(size_t)i] == 1) op_focei.nAdjChkVerified++;
+  }
+  double a0 = NA_REAL, r0 = NA_REAL;
+  rxGetSolveAtolRtol(&a0, &r0);
+  std::vector<char> redo((size_t)nsub, 0);
+  double fac = 1.0;
+  for (int rung = 1; rung <= adjChkRungs && R_FINITE(a0) && R_FINITE(r0); ++rung) {
+    int k = 0;
+    for (int i = 0; i < nsub; ++i) { redo[(size_t)i] = st[(size_t)i] == 2; k += redo[(size_t)i]; }
+    if (k == 0 || r0 / (fac * adjChkFactor) < adjChkRtolFloor) break;
+    fac *= adjChkFactor;
+    for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) { ok[(size_t)i] = 0; Q[(size_t)i].clear(); }
+    rxSetSolveAtolRtol(a0 / fac, r0 / fac);
+    solveSet(&redo);
+    rxSetSolveAtolRtol(a0, r0);
+    const std::vector<int> cur = adjChkReadStat(nsub, force, rung, &redo, ok);
+    for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
+      st[(size_t)i] = cur[(size_t)i];
+      if (cur[(size_t)i] != 2 && ok[(size_t)i]) op_focei.nAdjChkRetight++;
+    }
+  }
+  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 2) { ok[(size_t)i] = 0; op_focei.nAdjChkFailed++; }
+}
 // All subjects: Q[i] the pair quadratures (a <= b, row-major) and ok[i]; 0 when the sweep ran
 static int lapHSweepRun(const arma::mat &ebes, const std::vector<double> &thVals, int cores, rx_solving_options *op,
                         int nsub, std::vector<std::vector<double> > &Q, std::vector<int> &ok) {
@@ -22311,35 +22342,7 @@ static int lapHSweepRun(const arma::mat &ebes, const std::vector<double> &thVals
     if (doParallel) { _innerParallel.store(0, std::memory_order_release); sortIds(rx, 0); }
   };
   solveSet(nullptr);
-  if (chkOn) {
-    // rxode2's check of the reversal: a subject that failed it is solved again on the tolerance ladder
-    const std::vector<std::pair<int, int> > force = adjChkForceParse();
-    std::vector<int> st = adjChkReadStat(nsub, force, 0, nullptr, ok);
-    for (int i = 0; i < nsub; ++i) {
-      if (st[(size_t)i] > 0) op_focei.nAdjChkNeed++;
-      if (st[(size_t)i] == 1) op_focei.nAdjChkVerified++;
-    }
-    double a0 = NA_REAL, r0 = NA_REAL;
-    rxGetSolveAtolRtol(&a0, &r0);
-    std::vector<char> redo((size_t)nsub, 0);
-    double fac = 1.0;
-    for (int rung = 1; rung <= adjChkRungs && R_FINITE(a0) && R_FINITE(r0); ++rung) {
-      int k = 0;
-      for (int i = 0; i < nsub; ++i) { redo[(size_t)i] = st[(size_t)i] == 2; k += redo[(size_t)i]; }
-      if (k == 0 || r0 / (fac * adjChkFactor) < adjChkRtolFloor) break;
-      fac *= adjChkFactor;
-      for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) { ok[(size_t)i] = 0; Q[(size_t)i].clear(); }
-      rxSetSolveAtolRtol(a0 / fac, r0 / fac);
-      solveSet(&redo);
-      rxSetSolveAtolRtol(a0, r0);
-      const std::vector<int> cur = adjChkReadStat(nsub, force, rung, &redo, ok);
-      for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
-        st[(size_t)i] = cur[(size_t)i];
-        if (cur[(size_t)i] != 2 && ok[(size_t)i]) op_focei.nAdjChkRetight++;
-      }
-    }
-    for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 2) { ok[(size_t)i] = 0; op_focei.nAdjChkFailed++; }
-  }
+  if (chkOn) lapHCheckLadder(nsub, Q, ok, solveSet);
   return 0;
 }
 static bool _lapObjHSaid = false;
@@ -22367,6 +22370,33 @@ static bool lapObjHEligible() {
   }
   return true;
 }
+// One subject's log|H_i| from its sweep quadratures q; false when H is not usable
+static bool lapObjHApply(int id, const std::vector<double> &q, const arma::mat &ebes,
+                         const std::vector<double> &thVals, const arma::mat &Oi, int neta,
+                         focei_ind *fInd, rx_solving_options_ind *ind) {
+  // Am = Hn - Omega^-1 = -sum_obs d2L/deta2
+  arma::mat Am(neta, neta);
+  for (int a = 0, k = 0; a < neta; ++a) for (int b = a; b < neta; ++b, ++k) Am(a, b) = Am(b, a) = -q[(size_t)k];
+  if (!Am.is_finite()) return false;
+  const arma::vec e = ebes.row(id).t();
+  _lapH.put(id, e.memptr(), thVals.data(), Am);
+  const arma::mat Hm = arma::symmatu(Oi + Am);
+  arma::mat H(neta, neta, arma::fill::zeros), H0(neta, neta, arma::fill::zeros);
+  const int doCholSave = fInd->doChol;
+  bool good = calcEtaHessian(fInd->eta, 0, id, fInd, ind, H, H0, false, nullptr, &Hm);
+  if (!good) {   // the evaluation path's own recovery: the generalized Cholesky
+    fInd->doChol = 0;
+    good = calcEtaHessian(fInd->eta, 0, id, fInd, ind, H, H0, false, nullptr, &Hm);
+    fInd->doChol = doCholSave;
+  }
+  if (!good) return false;
+  if (_finalObfCalc) std::copy(H.begin(), H.end(), op_focei.gH + id * neta * neta);
+  double logH0diag = 0.0;
+  for (unsigned int j = H0.n_rows; j--;) logH0diag -= _safe_log(H0(j, j));
+  fInd->lik[0] += logH0diag;
+  op_focei.nLapObjH++;
+  return true;
+}
 static void lapObjHFinish(int nsub) {
   bool any = false;
   for (int id = 0; id < nsub; ++id) if (inds_focei[id].lapHPend) { any = true; break; }
@@ -22391,33 +22421,8 @@ static void lapObjHFinish(int nsub) {
     if (!fInd->lapHPend) continue;
     fInd->lapHPend = 0;
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
-    bool done = false;
-    if (site == 0 && okv[(size_t)id] && (int)Q[(size_t)id].size() == neta * (neta + 1) / 2) {
-      // Am = Hn - Omega^-1 = -sum_obs d2L/deta2
-      arma::mat Am(neta, neta);
-      for (int a = 0, k = 0; a < neta; ++a) for (int b = a; b < neta; ++b, ++k) Am(a, b) = Am(b, a) = -Q[(size_t)id][(size_t)k];
-      if (Am.is_finite()) {
-        const arma::vec e = ebes.row(id).t();
-        _lapH.put(id, e.memptr(), thVals.data(), Am);
-        const arma::mat Hm = arma::symmatu(Oi + Am);
-        arma::mat H(neta, neta, arma::fill::zeros), H0(neta, neta, arma::fill::zeros);
-        const int doCholSave = fInd->doChol;
-        bool good = calcEtaHessian(fInd->eta, 0, id, fInd, ind, H, H0, false, nullptr, &Hm);
-        if (!good) {   // the evaluation path's own recovery: the generalized Cholesky
-          fInd->doChol = 0;
-          good = calcEtaHessian(fInd->eta, 0, id, fInd, ind, H, H0, false, nullptr, &Hm);
-          fInd->doChol = doCholSave;
-        }
-        if (good) {
-          if (_finalObfCalc) std::copy(H.begin(), H.end(), op_focei.gH + id * neta * neta);
-          double logH0diag = 0.0;
-          for (unsigned int j = H0.n_rows; j--;) logH0diag -= _safe_log(H0(j, j));
-          fInd->lik[0] += logH0diag;
-          op_focei.nLapObjH++;
-          done = true;
-        }
-      }
-    }
+    const bool done = site == 0 && okv[(size_t)id] && (int)Q[(size_t)id].size() == neta * (neta + 1) / 2 &&
+      lapObjHApply(id, Q[(size_t)id], ebes, thVals, Oi, neta, fInd, ind);
     if (!done) {
       op_focei.nLapObjHFallback++;
       if ((size_t)id < _lapH.ok.size()) _lapH.ok[(size_t)id] = 0;

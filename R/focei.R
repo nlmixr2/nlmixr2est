@@ -4416,8 +4416,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
   .nodeAm <- tryCatch(rxUiGet.foceiOuterNode(list(ui)), error = function(e) NULL)
-  # options(nlmixr2est.laplaceAdjointH = TRUE): the objective's inner Hessian from one adjoint sweep over the first-order
-  # system; its model takes the place of the second-order inner model (slot rxHess2), which is then not built
+  # options(nlmixr2est.laplaceAdjointH = TRUE): the objective's inner Hessian from one adjoint
+  # sweep over the first-order system; its model takes the place of the second-order inner model (slot rxHess2), which is then not built
   .lapH <- NULL
   .lapHWhy <- NULL
   if (.foceiLapHOn() && .foceiLapAdjScope(ui)) {
