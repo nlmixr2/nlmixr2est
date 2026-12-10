@@ -9000,7 +9000,8 @@ struct FoceiGradPooledSetup : OuterCols {
   std::vector<int> adjType, adjSrc, adjScale, adjJacRow, adjJacCol, adjJacVal, adjH2, adjH2Dim;
   std::vector<int> adjChkTan, adjChkPar;   // rxode2's reversal check: the tangent map (empty: not given)
   std::vector<int> hsBlk;    // the one-sweep Hessian's base states: the same blocks
-  std::vector<int> adjBlk;   // the base states' blocks with the model states' layout (nBlk x adjNbase; the sweep on adjoints of the states alone)
+  // the base states' blocks with the model states' layout (nBlk x adjNbase; the sweep on adjoints of the states alone)
+  std::vector<int> adjBlk;
   int adjNbase = 0, adjNout = 0, adjNp = 0, adjMethod = 0, adjJacN = 0;
   t_dydt adjJacFn = nullptr;   // the Jacobian companion
   // the Laplace adjoint (an ll() fit with adjointGrad = TRUE): the adjoint model is the contracted model (x, S, sigma)
@@ -32318,6 +32319,11 @@ static bool hsCorrectionPop(const FoceiGradPooledSetup &g, int id, const std::ve
   hsCorrection(corr0, hsDirScale(g, p0.a, (int)src.size()), Q0, src, p0.nobs, nullptr, nullptr, &del, &p0.AR);
   return true;
 }
+// the base states' blocks: the engine sweeps adjoints of the model states alone, pair rows included
+static void hsBlkPairSet(const FoceiGradPooledSetup &g, int nz) {
+  if (nmAdjXComb == NULL || nz <= 0 || g.hsBlk.empty() || g.hsBlk.size() % (size_t)nz != 0) return;
+  nmAdjPairSet(g.hsBlk.data(), NULL, NULL, (int)(g.hsBlk.size() / (size_t)nz), nz, nz, 0, g.hsDim[2], 3);
+}
 // The solve and the sweep: base (expanded, as FoceiHessianModel::solve leaves it) and per subject the correction
 // the arrays lack, over the nd + nsg directions of the expanded layout
 static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vector<double> &theta,
@@ -32351,8 +32357,7 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
     nmAdjJacSet(g.hsFn, g.hsN, (int)g.hsRow.size(), g.hsRow.data(), g.hsCol.data());
     nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], g.hsDim[3]);
     nmAdjPairSet(g.hsTan.data(), par.data(), NULL, nDir, nz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
-    // the base states' blocks: the engine sweeps adjoints of the model states alone, pair rows included
-    if (nmAdjXComb != NULL && nz > 0 && !g.hsBlk.empty() && g.hsBlk.size() % (size_t)nz == 0) nmAdjPairSet(g.hsBlk.data(), NULL, NULL, (int)(g.hsBlk.size() / (size_t)nz), nz, nz, 0, g.hsDim[2], 3);
+    hsBlkPairSet(g, nz);
     nmAdjLayoutSwap(op, reg.lay);   // liblsoda with its steps recorded; every state of the solve is a base state
     outerSolveFill(odeSlotOuter, &rxVaeOuter, theta, eta, g, cores, op, ns, ne, base, -1, &pre);
     if (pop != nullptr && std::find(ok.begin(), ok.end(), 0) == ok.end()) {
@@ -32412,8 +32417,7 @@ static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::v
     nmAdjJacSet(g.hsFn, g.hsN, (int)g.hsRow.size(), g.hsRow.data(), g.hsCol.data());
     nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], g.hsDim[3]);
     nmAdjPairSet(g.hsTan.data(), par.data(), NULL, nDir, nz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
-    // the base states' blocks: the engine sweeps adjoints of the model states alone, pair rows included
-    if (nmAdjXComb != NULL && nz > 0 && !g.hsBlk.empty() && g.hsBlk.size() % (size_t)nz == 0) nmAdjPairSet(g.hsBlk.data(), NULL, NULL, (int)(g.hsBlk.size() / (size_t)nz), nz, nz, 0, g.hsDim[2], 3);
+    hsBlkPairSet(g, nz);
     nmAdjLayoutSwap(op, reg.lay);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, theta, eta, g, 1, op, ns, ne, Es, id, &pre);
   }

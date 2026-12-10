@@ -425,8 +425,8 @@
 #' (nlmixr2/rxode2#2253)?
 #'
 #' `rxode2::.rxAdjointDoseFixes()` reports it (an entry `cmtOff`), together with `allBase`: an engine that has both
-#' reports the dose history and the on / off flags of each recorded interval.  `options(nlmixr2est.hessianSweepOffEvents)`
-#' (a logical) overrides it, for tests.
+#' reports the dose history and the on / off flags of each recorded interval.
+#' `options(nlmixr2est.hessianSweepOffEvents)` (a logical) overrides it, for tests.
 #' @return logical
 #' @noRd
 .foceiHessianSweepOffEvents <- function() {
