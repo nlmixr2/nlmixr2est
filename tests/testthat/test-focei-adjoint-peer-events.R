@@ -81,6 +81,23 @@ nmTest({
     expect_false(.i$poolSlot == 4L)
   })
 
+  test_that("an eta in a modeled duration with the exact-Hessian model sizing the pool is declined and named", {
+    .skipDisc()
+    .mD <- .pk("dur(depot) <- exp(tdur + eta.d)", "tdur <- log(1.3)", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.d ~ 0.05")
+    .d <- .sim(.mD)
+    .d$RATE <- ifelse(.d$EVID == 1L, -2, 0)
+    .msg <- character(0)
+    .f <- withCallingHandlers(
+      suppressWarnings(nlmixr2(.mD, .d, "focei", .ctl(TRUE, "conditional"))),
+      message = function(m) {
+        .msg <<- c(.msg, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    expect_equal(sum(grepl("with innerHessian = \"conditional\" \\(another model sizes the solve pool\\) is not covered", .msg)), 1L)
+    expect_equal(.f$env$nAdjSeeded, 0L)
+  })
+
   test_that("an eta in an initial condition, two endpoints and a record covariate, adjoint model a peer", {
     .skipDisc()
     .mI <- function() {

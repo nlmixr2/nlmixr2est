@@ -73,6 +73,7 @@
   .f$addl <- is.null(.rd) ||
     ("ADDL" %in% names(.rd) && any(suppressWarnings(as.numeric(.rd[["ADDL"]])) > 0, na.rm = TRUE))
   .f$dose <- .foceiAdjointDoseKinds(data)
+  .f$hess <- rxode2::rxGetControl(ui, "innerHessian", "focei")
   .f
 }
 
@@ -257,7 +258,11 @@
       .caps <- .foceiAdjointDoseCaps()
       .ss <- isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)
       .eta <- any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))
-      if (.ss && .eta) {
+      if (.eta && identical(x$facts$hess, "conditional")) {
+        # the adjoint model is then a peer of the exact-Hessian model that sizes the pool: its tangent infusions' own rate() / dur()
+        # give a gradient 1e-2 off the forward one there (and a forward fit with an eta in a modeled rate() dies)
+        "an eta in a modeled rate or duration with innerHessian = \"conditional\" (another model sizes the solve pool) is not covered"
+      } else if (.ss && .eta) {
         # (the engine stops loudly there: no capability switches this off yet)
         "an eta in a modeled rate or duration with steady-state doses is not covered"
       } else if (.ss && !.caps[["rateDurSs"]]) {
