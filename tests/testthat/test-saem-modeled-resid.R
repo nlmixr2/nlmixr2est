@@ -251,6 +251,27 @@ nmTest({
     expect_equal(.saemPseudoEtaThetas(.uo)$theta, "add.sd")
   })
 
+  test_that("each ll() endpoint keeps its own scale's temporary eta (#1812)", {
+    .u2 <- rxode2::rxode2(function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45; te <- 0.1; lsd1 <- 0; lsd2 <- 0
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+        sd1 <- exp(lsd1); sd2 <- exp(lsd2)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        ef <- te * cp
+        ll(cp) ~ -log(sd1) - 0.5 * ((DV - cp) / sd1)^2
+        ll(ef) ~ -log(sd2) - 0.5 * ((DV - ef) / sd2)^2
+      })
+    })
+    # te feeds the second endpoint's prediction, so it stays structural
+    expect_setequal(.saemPseudoEtaThetas(.u2)$theta, c("lsd1", "lsd2"))
+  })
+
   test_that("each modeled endpoint's residual theta gets a temporary eta", {
     .u <- rxode2::rxode2(function() {
       ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; add1 <- 0.1; add2 <- 0.2
