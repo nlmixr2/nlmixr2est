@@ -46,7 +46,7 @@
 #' @return symengine expression
 #' @noRd
 .foceiLapCensNuSym <- function(nu, ui, s) {
-  if (exists(nu, envir = s)) {
+  if (exists(nu, envir = s, inherits = FALSE)) {
     return(symengine::S(get(nu, envir = s)))
   }
   .ie <- ui$iniDf
@@ -101,7 +101,7 @@
   }
   .n <- length(sp$syms)
   .g <- function(.v, .def) {
-    symengine::S(if (exists(.v, envir = s)) get(.v, envir = s) else .def)
+    symengine::S(if (exists(.v, envir = s, inherits = FALSE)) get(.v, envir = s) else .def)
   }
   .f <- symengine::S(get("rx_pred_f_", envir = s))
   .sd <- symengine::S(get("rx_rll_", envir = s))
