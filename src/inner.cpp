@@ -748,6 +748,8 @@ struct focei_options {
   int nLapObjHFallback = 0;    // laplaceAdjointH: subjects that took the earlier route (sweep refused or H not usable)
   std::atomic<int> nLapObjHSeed{0};   // warm starts of n1qn1 seeded from the stored exact H (warmZmStored)
   int nLapObjHSweeps = 0;      // laplaceAdjointH: batched sweeps run
+  std::atomic<int> nInnerSolve{0};    // solves of the inner model by likInner0 (and at eta = 0)
+  std::atomic<int> nHess2Solve{0};    // solves of the second-order inner model
   int nLapHRecalc = 0;         // subjects whose inner Hessian the Laplace adjoint gradient had to compute itself
   int lapKink = 0;             // the Laplace adjoint met an observation at a zero prediction under a
                                // prediction-dependent variance
@@ -3044,6 +3046,7 @@ static void getPopR(int id, arma::vec &rPop) {
   // (otherwise it runs at the pool's full width) and spans the reads.
   setIndSolve(ind, -1);
   OdeSwapScope _neqScope(odeSlotInner, ind, op);
+  op_focei.nInnerSolve.fetch_add(1, std::memory_order_relaxed);
   odeSwapSolveInd(odeSlotInner, _rxId); // solve the inner model at eta=0
   // Pooled table: re-base CMT to the inner model's basis for its calc_lhs reads
   OdeSwapCmtScope _cmtScope(odeSlotInner, op, ind);
@@ -3308,6 +3311,7 @@ double likInner0(double *eta, int id) {
       // no integration: npag/npb restored its own cached base states in
       // ind->solve before calling in, so drop straight to the density loop.
     } else {
+    op_focei.nInnerSolve.fetch_add(1, std::memory_order_relaxed);
     setIndSolve(ind, -1);
     // op->badSolve is racy under cores>1; our retry loop reads per-subject
     // indHasBadSolve() instead, this reset is just a courtesy for diagnostics.
@@ -4126,6 +4130,7 @@ static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
   for (int j = 0; j < ne; ++j) setIndParPtr(ind, op_focei.etaTrans[j], eta[j]);
   setIndSolve(ind, -1);
   resetOpBadSolve(op);
+  op_focei.nHess2Solve.fetch_add(1, std::memory_order_relaxed);
   odeSwapSolveInd(odeSlotHess2, _rxId);
   if (odeSwapIndBadSolveSlot(op, ind, odeSlotHess2)) return false;
   iniSubjectE(_rxId, 1, ind, op, rx, rxHess2.update_inis);
@@ -13258,6 +13263,7 @@ Environment foceiOuter(Environment e){
   op_focei.lapKink=0;
   op_focei.nLapHRecalc=0;
   op_focei.nLapObjH=0; op_focei.nLapObjHFallback=0; op_focei.nLapObjHSeed.store(0); op_focei.nLapObjHSweeps=0;
+  op_focei.nInnerSolve.store(0); op_focei.nHess2Solve.store(0);
   op_focei.nAdjChkNeed=0; op_focei.nAdjChkVerified=0; op_focei.nAdjChkRetight=0; op_focei.nAdjChkFailed=0;
   op_focei.adjChkFailedIds.clear(); op_focei.outerFdFitTol=0;
   op_focei.nOuterSolveRelaxed=0;
@@ -16616,6 +16622,9 @@ void foceiFinalizeTables(Environment e){
       e["nLapObjHFallback"] = IntegerVector::create(op_focei.nLapObjHFallback);
       e["nLapObjHSweeps"] = IntegerVector::create(op_focei.nLapObjHSweeps);
       e["nLapObjHSeed"] = IntegerVector::create(op_focei.nLapObjHSeed.load());
+      // subject solves of the objective evaluations: the inner model, the second-order inner model
+      e["nInnerSolves"] = IntegerVector::create(_["inner"] = op_focei.nInnerSolve.load(std::memory_order_relaxed),
+                                                _["hess2"] = op_focei.nHess2Solve.load(std::memory_order_relaxed));
       if (op_focei.warm == 0) {
         // warm="save" reuse (#1043): "reused" counts inner solves entered with the
         // previous solve's curvature, "selfInit" the ones whose saved curvature was

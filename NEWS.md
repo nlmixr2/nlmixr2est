@@ -11,6 +11,12 @@
 
 ## Performance
 
+- Laplace objective (`est = "laplace"`): fewer solves per evaluation.  With `adjointGrad = TRUE` the inner optimization
+  starts from the mode extrapolated with the gradient's d eta-hat / d theta and from the subject's exact inner Hessian of
+  the last evaluation, so the second-order inner model is solved once per subject, at the mode, instead of twice.  An
+  `ll()` fit no longer solves the model at eta = 0 for a residual variance it does not use.
+  `fit$env$nInnerSolves` counts the subject solves.
+
 - Laplace adjoint (`adjointGrad = TRUE`, `est = "laplace"`): the set-up no longer writes out, optimizes and compiles the
   log-density's derivatives that the forward model and the second-order inner model only output.  The forward model
   leaves L, its eta derivatives and kappa, and the second-order inner model its Hessian columns, to the engine, which

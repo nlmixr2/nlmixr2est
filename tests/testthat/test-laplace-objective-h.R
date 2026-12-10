@@ -118,6 +118,28 @@ nmTest({
     expect_identical(.a$objf, .b$objf)
   })
 
+  test_that("one objective evaluation costs one second-order solve and few inner solves per subject", {
+    .skipH()
+    # solves of n objectives, each after a gradient and a small step in theta, as an optimizer takes them
+    .solves <- function(n) {
+      .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+        fn(par)
+        gr(par)
+        for (i in seq_len(n)) {
+          .p <- par * (1 + 0.002 * i)
+          fn(.p)
+          gr(.p)
+        }
+        list(x = par, convergence = 0L, message = "probe")
+      }
+      .fit(.gaussMod, .theo(), FALSE, fast = TRUE, adjointGrad = TRUE, iter = 9L,
+           outerOpt = .hook)$env$nInnerSolves
+    }
+    .d <- (.solves(5L) - .solves(1L)) / (4 * length(unique(.theo()$ID)))
+    expect_equal(.d[["hess2"]], 1)
+    expect_lte(.d[["inner"]], 4)
+  })
+
   test_that("the sweep serves every evaluation of a fit, warm starts included, and finds the same optimum", {
     .skipH()
     .off <- .fit(.gaussMod, .theo(), FALSE, iter = 40L)
