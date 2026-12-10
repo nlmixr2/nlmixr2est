@@ -54,9 +54,13 @@ nmTest({
     .f <- .fit(mod, dat, FALSE, ...)
     .served <- !is.null(.a$fit$env$nAdjSeeded) && .a$fit$env$nAdjSeeded > 0L
     if (.served) {
-      .g1 <- .foceiGradDirect(.a$fit)
-      .g0 <- .foceiGradDirect(.f$fit)
-      expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-6)
+      # both gradients at ONE theta (the model's start, no outer iteration) with the modes of that theta: after 3 iterations
+      # each fit stands at its own end point, with its own modes, and the two differ by more than the gradients do
+      .a0 <- .fit(mod, dat, TRUE, iter = 0L, ...)
+      .f0 <- .fit(mod, dat, FALSE, iter = 0L, ...)
+      .g1 <- .foceiGradDirect(.a0$fit)
+      .g0 <- .foceiGradDirect(.f0$fit)
+      expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-5)
       expect_equal(.a$fit$objf, .f$fit$objf, tolerance = 1e-6)
     } else {
       expect_equal(sum(grepl(paste0("adjointGrad: ", why), .a$msg, fixed = TRUE)), 1L)

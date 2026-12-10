@@ -22653,6 +22653,21 @@ static void adjChkUpdateStat(const std::vector<int> &cur, const std::vector<char
     if (st[i] != 2 && st[i] != 3) op_focei.nAdjChkRetight++;
   }
 }
+// the first check's status counts; a subject whose first recorded solve died has no pieces (ok = 0) and no check
+// status: a failed subject like the others
+static void adjChkCountFirst(int nsub, const std::vector<int> &ok, std::vector<int> &st) {
+  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 0 && !ok[(size_t)i]) st[(size_t)i] = 3;
+  for (int i = 0; i < nsub; ++i) {
+    if (st[(size_t)i] > 0) op_focei.nAdjChkNeed++;
+    if (st[(size_t)i] == 1) op_focei.nAdjChkVerified++;
+  }
+}
+// what still fails after the ladder takes the per-subject finite difference
+static void adjChkMarkFailed(int nsub, const std::vector<int> &st, std::vector<int> &ok) {
+  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 2 || st[(size_t)i] == 3) {
+    ok[(size_t)i] = 0; op_focei.nAdjChkFailed++; op_focei.adjChkFailedIds.push_back(i);
+  }
+}
 // a subject that failed the check is solved again at a tighter tolerance (the same solver: fewer unresolved steps, so a
 // reversal that verifies), up to adjChkRungs times by adjChkFactor; what still fails takes the per-subject finite difference
 static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
@@ -22660,12 +22675,7 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
                          std::vector<AdjSub> &S, std::vector<char> &pre, std::vector<int> &ok) {
   const std::vector<std::pair<int, int> > force = adjChkForce();
   std::vector<int> st = adjChkReadStat(nsub, force, 0, nullptr, ok);
-  // a subject whose first recorded solve died has no pieces (ok = 0) and no check status: a failed subject like the others
-  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 0 && !ok[(size_t)i]) st[(size_t)i] = 3;
-  for (int i = 0; i < nsub; ++i) {
-    if (st[(size_t)i] > 0) op_focei.nAdjChkNeed++;
-    if (st[(size_t)i] == 1) op_focei.nAdjChkVerified++;
-  }
+  adjChkCountFirst(nsub, ok, st);
   double a0 = NA_REAL, r0 = NA_REAL;
   rxGetSolveAtolRtol(&a0, &r0);
   std::vector<char> redo((size_t)nsub, 0);
@@ -22681,9 +22691,7 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
     rxSetSolveAtolRtol(a0, r0);
     adjChkUpdateStat(adjChkReadStat(nsub, force, rung, &redo, ok), redo, ok, st);
   }
-  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 2 || st[(size_t)i] == 3) {
-    ok[(size_t)i] = 0; op_focei.nAdjChkFailed++; op_focei.adjChkFailedIds.push_back(i);
-  }
+  adjChkMarkFailed(nsub, st, ok);
 }
 // THE engine call of the adjoint route (the seeded sweep): the subjects' forward solves of the adjoint model at
 // (theta, ebes) with the user's solver, and between each forward solve and its backward sweep adjCb, which reads
