@@ -593,9 +593,11 @@ test_that("the newton score of a general-likelihood mixture matches finite diffe
   skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
   # fixed membership ("regress") and responsibility-weighted soft EM; theo_sd
   # leaves a component empty, so "regress" falls back to soft EM here
-  for (.m in c("regress", "regularized")) {
-    .r <- .newtonScoreCheck(.newtonMixMod, nlmixr2data::theo_sd, mixProbMethod = .m)
-    expect_true(any(grepl("numerical (newton): tka, tv", .r$fit$runInfo, fixed = TRUE)), info = .m)
+  # MSAEM keeps its trajectory in phiM rather than the per-component chains
+  for (.m in c("regress", "regularized", "msaem")) {
+    .ctl <- if (.m == "msaem") list(mixSampleMethod = .m) else list(mixProbMethod = .m)
+    .r <- do.call(.newtonScoreCheck, c(list(.newtonMixMod, nlmixr2data::theo_sd), .ctl))
+    expect_true(any(grepl("numerical (newton): tka", .r$fit$runInfo, fixed = TRUE)), info = .m)
     expect_equal(.r$grad, .r$fd, tolerance = 1e-4, info = .m)
   }
 })

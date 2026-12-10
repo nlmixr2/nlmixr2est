@@ -936,10 +936,10 @@ public:
   }
 
   // Mixture component j's chain state with its phi0 columns at p, solved;
-  // returns the per-observation log-likelihood column.  The mixture E-step
-  // moves phiM_mix, not phiM.
+  // returns the per-observation log-likelihood column.  The parallel sampler
+  // moves phiM_mix; MSAEM keeps its single trajectory in phiM.
   vec phi0Solve(const double *p, int j) {
-    mat phiCand = phiM_mix(mixProbRegress ? 0 : j);
+    mat phiCand = mixSampleMethod == 1 ? phiM : phiM_mix(mixProbRegress ? 0 : j);
     for (int c = 0; c < nphi0; c++) phiCand.col(i0(c)).fill(p[c]);
     if (mixProbRegress) return user_fn(phiCand, mx.evtM, mx.optM).col(0);
     current_saem_state->_saemMixest = j + 1;
@@ -958,7 +958,11 @@ public:
       v = 0.0;
       for (int j = 0; j < phi0NComp(); ++j) {
         vec f = phi0Solve(p, j);
-        for (uword r = 0; r < f.n_elem; ++r) v -= phi0RowW(r, j) * f(r);
+        // a row its subject does not belong to cannot veto the candidate
+        for (uword r = 0; r < f.n_elem; ++r) {
+          const double w = phi0RowW(r, j);
+          if (w != 0.0) v -= w * f(r);
+        }
       }
       if (!std::isfinite(v)) return 1e300;
       return v + penPhi0(p);
@@ -1569,8 +1573,13 @@ public:
     double f0 = 0.0;
     for (int j = 0; j < phi0NComp(); ++j) {
       vec f = phi0Solve(p.data(), j);
-      if (_saemPhi0SensG.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return NA_REAL;
-      for (uword r = 0; r < f.n_elem; ++r) f0 -= phi0RowW(r, j) * f(r);
+      if (_saemPhi0SensG.n_rows != f.n_elem) return NA_REAL;
+      for (uword r = 0; r < f.n_elem; ++r) {
+        const double w = phi0RowW(r, j);
+        if (w == 0.0) continue;
+        if (!std::isfinite(f(r)) || f(r) >= 1e99) return NA_REAL;
+        f0 -= w * f(r);
+      }
       phi0NewtonLikAdd(_saemPhi0SensG, j, rowScore);
     }
     grad -= sum(rowScore, 1);
