@@ -187,7 +187,8 @@
 #' @noRd
 .foceiLapCensOk <- function(ui) {
   .pd <- tryCatch(ui$predDfFocei, error = function(e) NULL)
-  !is.null(.pd) && nrow(.pd) > 0L &&
+  !is.null(.pd) &&
+    nrow(.pd) > 0L &&
     all(as.character(.pd$distribution) %in% c("norm", "dnorm")) &&
     all(as.character(.pd$transform) == "untransformed")
 }
@@ -214,8 +215,7 @@
 #' @return `sp`, with `cens` the indices of the two arguments when they were added
 #' @noRd
 .foceiLapCensNodes <- function(sp, ui, s) {
-  if (is.null(sp) || !.foceiLapCensOn(ui) ||
-    !exists("rx_pred_f_", envir = s) || !exists("rx_rll_", envir = s)) {
+  if (is.null(sp) || !.foceiLapCensOn(ui) || !exists("rx_pred_f_", envir = s) || !exists("rx_rll_", envir = s)) {
     return(sp)
   }
   .n <- length(sp$syms)
