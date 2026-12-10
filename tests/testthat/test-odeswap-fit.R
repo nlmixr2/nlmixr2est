@@ -46,7 +46,7 @@ nmTest({
           nIter = 1L,
           isample = 50L,
           calcTables = FALSE,
-          # combSens=TRUE (the default since #958) carries the theta
+          # combSens=TRUE (the default for this boxCox endpoint) carries the theta
           # sensitivities on the INNER model, so no dedicated
           # theta-sensitivity peer is built at all.  This test is
           # about that peer, so ask for the two-model path.
@@ -129,7 +129,7 @@ nmTest({
           nIter = 1L,
           isample = 50L,
           calcTables = FALSE,
-          # combSens=TRUE (the default since #958) carries the theta
+          # combSens=TRUE (the default for this boxCox endpoint) carries the theta
           # sensitivities on the INNER model, so no dedicated
           # theta-sensitivity peer is built at all.  This test is
           # about that peer, so ask for the two-model path.
