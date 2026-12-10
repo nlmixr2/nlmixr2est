@@ -38,10 +38,14 @@
   } else {
     character(0)
   }
+  # a mu7 log typical value keeps its log bounds for the method to enforce
+  .mu7 <- unlist(lapply(ui$boundedTransforms, function(tr) {
+    if (tr$type %in% c("log", "nlog")) tr$internalName
+  }))
   .transforms <- list()
   for (i in seq_len(nrow(.thetaDf))) {
     .name <- .thetaDf$name[i]
-    if (.name %in% .saemCov) {
+    if (.name %in% c(.saemCov, .mu7)) {
       next
     }
     .lo <- .thetaDf$lower[i]
