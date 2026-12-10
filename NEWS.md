@@ -9,6 +9,10 @@
   so FOCEi or a different parameterization is a better choice.  Mixture fits
   name each subject once.  Objective and estimates are unchanged.
 
+- `ll()` / Laplace fits with `fast = TRUE` and censored data (`CENS` / `LIMIT`,
+  M2/M3/M4) now get the analytic outer gradient when every endpoint is an
+  untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
+
 ## Performance
 
 - The forward analytic gradient of `ll()` / Laplace fits (`fast = TRUE`) no longer compiles the
