@@ -57,6 +57,10 @@
   tolerance is kept, and a per-subject finite difference with a leg that did
   not solve is repeated at the fit's tolerance, or the gradient is declined,
   instead of using a one-sided difference.
+- `est = "saem"` with M4 censoring (`CENS` plus a finite `LIMIT`) fitted every
+  censored row with `LIMIT = 0`, whatever the data said, and stopped with
+  "'limit' cannot equal 'dv'" when `LIMIT` was 0.  The SAEM kernel now keeps the
+  data's DV when it translates the data again.
 
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
