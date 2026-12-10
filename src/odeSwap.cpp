@@ -369,8 +369,9 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
     const char *lib = CHAR(STRING_ELT(tr, 0));
     r.peer.fns.f = (t_F) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 14)));
     r.peer.fns.lag = (t_LAG) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 15)));
-    // rate() stays the pool model's: a peer's own rate() makes a fit with an eta in a modeled rate() stop (the ODE solve
-    // fails for every subject) although it returns the same values; no dose tangent of the adjoint needs it
+    r.peer.fns.rate = (t_RATE) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 16)));
+    // the records of the other models' sensitivity states (a table another model built) are not read by this one's rate()
+    r.peer.cmtOwn = r.neq - r.nSens > 0 ? r.neq - r.nSens : 0;
     r.peer.fns.dur = (t_DUR) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 17)));
     r.peer.fns.mtime = (t_calc_mtime) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 18)));
     r.peer.calc_lhs = fns->calc_lhs;
