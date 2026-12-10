@@ -86,7 +86,10 @@ nmTest({
       )
     })
     .neq <- .fit$env$.foceiGradPooledSetup$hsNeq
-    list(h = .st$h, fd = .st$fd, f = .st$f, n = .fit$env$nLapInfoSweep, neq = .neq, msg = .msg)
+    list(
+      h = .st$h, fd = .st$fd, f = .st$f, n = .fit$env$nLapInfoSweep, pen = .fit$env$nLapInfoPenal, neq = .neq,
+      msg = .msg
+    )
   }
   .rel <- function(x, ref) max(abs(x - ref)) / max(abs(ref))
 
@@ -244,6 +247,94 @@ nmTest({
     expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
     expect_gte(.on$n, 1L)
     expect_lt(.rel(.on$h, .on$fd), 1e-5)
+  })
+
+  test_that("Laplace sweep Hessian: penalized subjects of a poorly started two-endpoint model are named, the matrix is the rest's", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    # at these start values the inner Hessian of subject 1 is not positive definite (the saturating effect is far from
+    # its data): the objective takes the constant penalty for it, and the matrix is the second derivative of the
+    # objective, so it is the matrix of the other subject alone.  The fit says so.  (The forward analytic gradient adds
+    # the penalized subject's terms, which is why a difference of that gradient is no reference for this case.)
+    one <- function() {
+      ini({
+        tka <- 0.5
+        tcl <- -2
+        tv <- 2
+        emax <- 2
+        ec50 <- 1
+        add.pk <- 1
+        add.pd <- 3
+        eta.ka ~ 0.1
+        eta.cl ~ 0.1
+        eta.v ~ 0.05
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        pca <- emax * cp / (ec50 + cp)
+        ll(cp) ~ -0.5 * log(2 * pi) - log(add.pk) - 0.5 * ((DV - cp) / add.pk)^2
+        ll(pca) ~ -0.5 * log(2 * pi) - log(add.pd) - 0.5 * ((DV - pca) / add.pd)^2
+      })
+    }
+    .w <- nlmixr2data::warfarin
+    .two <- .lapSweepProbe(one, .w[.w$id %in% c(1, 4), ])
+    .rest <- .lapSweepProbe(one, .w[.w$id == 4, ])
+    expect_gte(.two$n, 1L)
+    expect_identical(.two$pen, 1L)
+    expect_true(any(grepl("penalizes 1 of 2 subjects", .two$msg)))
+    # one constant: -2 * (-badSolveObjfAdj)
+    expect_equal(.two$f - .rest$f, 200, tolerance = 1e-8)
+    expect_null(.rest$pen)
+    expect_true(is.matrix(.two$h) && all(is.finite(.two$h)))
+    expect_lt(.rel(.two$h, .rest$fd), 1e-5)
+    expect_lt(.rel(.two$h, .rest$h), 1e-10)
+  })
+
+  test_that("Laplace sweep Hessian: the same poorly started two-endpoint model with the adjoint gradient is served", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    # with the sweep model in the solve pool the endpoint rows of the data must reach every model in its own numbering
+    # (the sweep model counts two extra base states): otherwise the inner and second-order models of a two-endpoint
+    # fit see no observation, the modes stay at zero and the sweep finds the objective's inner Hessian different
+    one <- function() {
+      ini({
+        tka <- 0.5
+        tcl <- -2
+        tv <- 2
+        emax <- 2
+        ec50 <- 1
+        add.pk <- 1
+        add.pd <- 3
+        eta.ka ~ 0.1
+        eta.cl ~ 0.1
+        eta.v ~ 0.05
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        pca <- emax * cp / (ec50 + cp)
+        ll(cp) ~ -0.5 * log(2 * pi) - log(add.pk) - 0.5 * ((DV - cp) / add.pk)^2
+        ll(pca) ~ -0.5 * log(2 * pi) - log(add.pd) - 0.5 * ((DV - pca) / add.pd)^2
+      })
+    }
+    .d <- nlmixr2data::warfarin
+    .d <- .d[.d$id %in% c(1, 4), ]
+    .fwd <- .lapSweepProbe(one, .d)
+    .adj <- .lapSweepProbe(one, .d, adj = TRUE)
+    expect_gte(.adj$n, 1L)
+    expect_false(any(grepl("differs from the objective", .adj$msg)))
+    # the same subject is penalized at every point of the adjoint gradient's differences, so they are the matrix's reference
+    expect_identical(.adj$pen, .fwd$pen)
+    expect_true(is.matrix(.adj$h) && all(is.finite(.adj$h)))
+    expect_lt(.rel(.adj$h, .adj$fd), 1e-5)
+    expect_lt(.rel(.adj$h, .fwd$h), 1e-4)
   })
 
   test_that("Laplace sweep Hessian: censored observations of a Gaussian endpoint (M3 and M4)", {
