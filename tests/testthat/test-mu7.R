@@ -67,17 +67,15 @@ test_that("mu7: natural-scale typical values are mu-referenced, with notes from 
       v = "v <- (tv) * (exp(eta.v))",
       tv = "tv <- c(0, 30, 100)",
       line = "v <- exp(rxBoundedTr.tv + eta.v)",
-      notes = c(.mu7Item("log(tv)"), "bounds of 'tv' not enforced when mu-referenced")
+      notes = .mu7Item("log(tv)"),
+      bnd = c(-Inf, log(100))
     ),
     list(
       v = "v <- tv * exp(eta.v)",
       tv = "tv <- c(-Inf, 30, 100)",
       line = "v <- exp(rxBoundedTr.tv + eta.v)",
-      notes = c(
-        .mu7Item("log(tv)"),
-        "mu-referencing forces 'tv' to be positive",
-        "bounds of 'tv' not enforced when mu-referenced"
-      )
+      notes = c(.mu7Item("log(tv)"), "mu-referencing forces 'tv' to be positive"),
+      bnd = c(-Inf, log(100))
     ),
     list(
       v = "v <- tv * exp(eta.v) * WT/70",
@@ -109,7 +107,15 @@ test_that("mu7: natural-scale typical values are mu-referenced, with notes from 
       v = "v <- tv * exp(eta.v)",
       tv = "tv <- c(-100, -30, -1)",
       line = "v <- -exp(rxBoundedTr.tv + eta.v)",
-      notes = c(.mu7Item("log(-tv)"), "bounds of 'tv' not enforced when mu-referenced")
+      notes = .mu7Item("log(-tv)"),
+      bnd = c(0, log(100))
+    ),
+    list(
+      v = "v <- tv * exp(eta.v)",
+      tv = "tv <- c(2, 30, 100)",
+      line = "v <- exp(rxBoundedTr.tv + eta.v)",
+      notes = .mu7Item("log(tv)"),
+      bnd = log(c(2, 100))
     )
   )
   for (.c in .cases) {
@@ -121,8 +127,44 @@ test_that("mu7: natural-scale typical values are mu-referenced, with notes from 
     expect_true(.r$restored, label = .lab)
     .tr <- .r$ui$boundedTransforms[[1]]
     expect_identical(.tr$name, "tv", label = .lab)
-    .est <- .r$ui$iniDf$est[.r$ui$iniDf$name == "rxBoundedTr.tv"]
-    expect_equal(.boundedTransformBack(.tr, .est), .tr$initOrig, label = .lab)
+    .w <- .r$ui$iniDf$name == "rxBoundedTr.tv"
+    expect_equal(.boundedTransformBack(.tr, .r$ui$iniDf$est[.w]), .tr$initOrig, label = .lab)
+    .bnd <- if (is.null(.c$bnd)) c(-Inf, Inf) else .c$bnd
+    expect_equal(c(.r$ui$iniDf$lower[.w], .r$ui$iniDf$upper[.w]), .bnd, label = .lab)
+  }
+})
+
+test_that("mu7: bounds a method does not enforce stay open, with a note", {
+  skip_on_cran()
+  .r <- .mu7Run(
+    "v <- tv * exp(eta.v)", "tv <- c(2, 30, 100)",
+    est = "mfocei", control = mfoceiControl(print = 0, outerOpt = "uobyqa")
+  )
+  expect_identical(.r$mu[["rxBoundedTr.tv"]], "eta.v")
+  expect_setequal(.r$notes, c(.mu7Item("log(tv)"), "bounds of 'tv' not enforced when mu-referenced"))
+  .w <- .r$ui$iniDf$name == "rxBoundedTr.tv"
+  expect_equal(c(.r$ui$iniDf$lower[.w], .r$ui$iniDf$upper[.w]), c(-Inf, Inf))
+  expect_true(.r$restored)
+})
+
+test_that("mu7: the log bounds hold the typical value in saem and mfocei", {
+  skip_on_cran()
+  .d <- nlmixr2data::theo_sd
+  .ctl <- list(saem = saemControl(print = 0, nBurn = 50, nEm = 50), mfocei = mfoceiControl(print = 0))
+  for (.est in names(.ctl)) {
+    # theo_sd's V is near 32
+    .fit <- suppressMessages(suppressWarnings(
+      nlmixr2(.muRwModel(.mu7Lines("v <- tv * exp(eta.v)"), .mu7Ini("tv <- c(40, 50, 100)")), .d, .est, .ctl[[.est]])
+    ))
+    expect_equal(fixef(.fit)[["tv"]], 40, tolerance = 1e-4, label = .est)
+    expect_false(any(grepl("not enforced", .fit$runInfo, fixed = TRUE)), label = .est)
+    .fit <- suppressMessages(suppressWarnings(
+      nlmixr2(
+        .muRwModel(.mu7Lines("v <- -tv * exp(eta.v)"), .mu7Ini("tv <- c(-100, -50, -40)")),
+        .d, .est, .ctl[[.est]]
+      )
+    ))
+    expect_equal(fixef(.fit)[["tv"]], -40, tolerance = 1e-4, label = .est)
   }
 })
 

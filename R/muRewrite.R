@@ -163,6 +163,25 @@
   structure(sign(est), forced = TRUE)
 }
 
+#' Bounds of a mu7 theta on its log scale
+#'
+#' `lower <= tv <= upper` is `log(lower) <= log(tv) <= log(upper)`, and for a
+#' negative one `log(-upper) <= log(-tv) <= log(-lower)`.
+#'
+#' @param lower,upper the theta's bounds
+#' @param sign `.muNatSign()` result
+#' @param bounded does the method enforce the bounds of a mu-referenced theta?
+#' @return `c(lower, upper)` of the log-scale theta
+#' @noRd
+.muNatLogBounds <- function(lower, upper, sign, bounded) {
+  if (!bounded) {
+    return(c(-Inf, Inf))
+  }
+  .b <- suppressWarnings(log(sort(as.numeric(sign) * c(lower, upper))))
+  .b[is.nan(.b)] <- -Inf
+  .b
+}
+
 #' mu7: a natural-scale typical value, `tv * exp(eta.v)`
 #'
 #' The theta is fit as `rxBoundedTr.tv = log(tv)` (`log(-tv)`, written
@@ -297,8 +316,9 @@
       next
     }
     .w <- which(.iniDf$name == .h$theta)
+    .bnd <- .muNatLogBounds(.iniDf$lower[.w], .iniDf$upper[.w], .h$sign, ctx$bounded)
     .iniDf[.w, c("name", "lower", "upper", "est")] <-
-      list(.h$internal, -Inf, Inf, log(.h$sign * .iniDf$est[.w]))
+      list(.h$internal, .bnd[1], .bnd[2], log(.h$sign * .iniDf$est[.w]))
   }
   .model <- str2lang(paste0("model({", paste(vapply(.lstExpr, deparse1, character(1)), collapse = "\n"), "})"))
   .ini <- as.expression(lotri::as.lotri(.iniDf))
@@ -353,9 +373,10 @@
 #' @param hits accepted rule hits
 #' @param ui user ui
 #' @param newUi rewritten (and converted) ui
+#' @param ctx rewrite context
 #' @return list of transforms
 #' @noRd
-.muRewriteTransforms <- function(hits, ui, newUi) {
+.muRewriteTransforms <- function(hits, ui, newUi, ctx) {
   .iniDf <- ui$iniDf
   .ret <- list()
   for (.h in hits) {
@@ -372,6 +393,7 @@
       initTrans = log(.h$sign * .iniDf$est[.w]),
       initOrig = .iniDf$est[.w],
       forced = isTRUE(attr(.h$sign, "forced")),
+      enforced = ctx$bounded,
       # strings: the ui writes its meta into fun(), which would evaluate a call
       lineOrig = deparse1(ui$lstExpr[[.h$line]]),
       lineNew = deparse1(newUi$lstExpr[[.h$line]])
@@ -397,6 +419,7 @@
       )
     }
     .loose <- if (.neg) .tr$upper < 0 || is.finite(.tr$lower) else .tr$lower > 0 || is.finite(.tr$upper)
+    .loose <- .loose && !isTRUE(.tr$enforced)
     if (.loose) {
       .notes <- c(.notes, sprintf("bounds of '%s' not enforced when mu-referenced", .tr$name))
     }
@@ -462,6 +485,8 @@
     datEnv = .mu2CovEnv(ui, data),
     sign7 = .muRewriteSigns(.iniDf, .free),
     rules = list(.muRule6, .muRule7),
+    # saem's M-step clamps a phi1 intercept; an "unbounded" method ignores bounds
+    bounded = identical(est, "saem") || !.isUnboundedMethod(est, control),
     reject = character(0)
   )
   repeat {
@@ -477,7 +502,7 @@
     .ctx$reject <- c(.ctx$reject, .bad)
   }
   .conv <- .muRewriteConvert(.r$ui, data, record = TRUE)
-  .tr <- .muRewriteTransforms(.r$hits, ui, .conv$ui)
+  .tr <- .muRewriteTransforms(.r$hits, ui, .conv$ui, .ctx)
   # a line with a transform comes back with it; the others with the mu2 columns
   .trLines <- unlist(lapply(.r$hits, function(h) if (is.null(h$internal)) NULL else h$line))
   for (.i in setdiff(.r$lines, .trLines)) {

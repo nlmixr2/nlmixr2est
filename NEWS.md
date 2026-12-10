@@ -191,7 +191,9 @@
   as `mu7 item:`; it combines with mu5/mu6 factors on the same line).  The
   bounds pick the sign; with an open bound the start does, and a note says
   the other sign is excluded.  Finite bounds on both sides of 0 keep the
-  model as written (#1724).
+  model as written.  The bounds stay in force as `log(bounds)` (or
+  `log(-bounds)`) on the log-scale theta wherever the method enforces bounds
+  (`saem` and the focei family); otherwise a note says they are not (#1724).
 - The FOCEi and nlm-family fit setups compile their prediction, inner and
   sensitivity models in the background and join them before the fit; the fit
   is unchanged.  This is on by default with an rxode2 whose background

@@ -2441,18 +2441,22 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' its covariate is not time-varying (`.nlmixrSetMuRefTimeVarying()`) and
 #' mu-referenced covariates are on (`muRefCov`).
 #'
+#' A mu7 typical value (`rxBoundedTr.tv = log(tv)`) keeps its log bounds as a
+#' phi1 intercept, so it is listed too.
+#'
 #' @param ui rxode2 ui
 #' @param timeVarying time-varying covariates (`.saemTimeVaryingCovs()`)
 #' @param control saem control; needed before it is attached to `ui`
-#' @return names of the covariate coefficients with a finite bound
+#' @return names of the phi1 coefficients with a finite bound
 #' @noRd
 .saemLambda1BoundNames <- function(ui, timeVarying = character(0), control = NULL) {
-  if (isFALSE(control$muRefCov)) {
-    return(character(0))
+  .mu <- ui$muRefDataFrame$theta
+  .cov <- grep("^rxBoundedTr[.]", .mu, value = TRUE)
+  if (!isFALSE(control$muRefCov)) {
+    .cdf <- rxUiGet.saemMuRefCovariateDataFrame(list(ui))
+    .keep <- !(.cdf$covariate %in% timeVarying) & .cdf$theta %in% .mu
+    .cov <- c(.cov, .cdf$covariateParameter[.keep])
   }
-  .cov <- rxUiGet.saemMuRefCovariateDataFrame(list(ui))
-  .keep <- !(.cov$covariate %in% timeVarying) & .cov$theta %in% ui$muRefDataFrame$theta
-  .cov <- .cov$covariateParameter[.keep]
   .iniDf <- ui$iniDf
   .w <- match(.cov, .iniDf$name)
   .cov[is.finite(.iniDf$lower[.w]) | is.finite(.iniDf$upper[.w])]
@@ -2462,7 +2466,8 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #'
 #' `Plambda1` runs over the phi1 columns, each its intercept then its covariate
 #' coefficients in `saemCovars` order (`R/saem_fit.R`).  Only the covariate
-#' coefficients carry bounds: a bounded intercept is transformed instead.
+#' coefficients and mu7 intercepts carry bounds: other bounded intercepts are
+#' transformed instead.
 #'
 #' @param ui rxode2 ui
 #' @param cfg `.configsaem()` configuration (0-based `i1`)
@@ -2497,7 +2502,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' Warn about the bounds saem ignores
 #'
 #' The IOV rewrite's magnitude thetas carry a lower bound the user did not
-#' write, and the M-step honors a covariate coefficient's bounds, so both are
+#' write, and the M-step honors a phi1 coefficient's bounds, so both are
 #' left out of the warning.
 #'
 #' @param ui rxode2 ui
