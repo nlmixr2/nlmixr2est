@@ -1048,6 +1048,18 @@
   sub("^\\|([^|]+)\\|", "\\1", x)
 }
 
+#' A matrix as it is, or repaired by the `|x|` rung of the native covariance
+#' step (`covAccept_()` with no `"+"` rung)
+#' @param x square matrix
+#' @return `covAccept_()`'s list (type `""` as it is, `"|"` for `|x|`: the matrix
+#'   `M` and its factor `U`), or `NULL` when `x` is not finite, is numerically
+#'   rank deficient or cannot be factored
+#' @noRd
+.covAbs <- function(x) {
+  .a <- covAccept_(x, (.Machine$double.eps)^(1 / 3), -1)
+  if (identical(.a$type, "failed")) NULL else .a
+}
+
 #' Set the covariance type based on prior calculated covariances
 #'
 #' Switches a completed fit's covariance to \code{method}.  A previously
