@@ -160,16 +160,18 @@ static bool odeSwapWholeIdent(const std::string &txt, size_t at, size_t e) {
   const bool hi = e >= txt.size() || idc.find(txt[e]) == std::string::npos;
   return lo && hi;
 }
+
 // is txt[at, e) the target of an assignment: first on its statement, then `=` (not `==`)?
 static bool odeSwapAssignTarget(const std::string &txt, size_t at, size_t e) {
   size_t b = at;
   while (b > 0 && (txt[b - 1] == ' ' || txt[b - 1] == '\t')) --b;
   const bool first = b == 0 || txt[b - 1] == '\n' || txt[b - 1] == ';';
-  if (!first) return false;
   size_t f = e;
   while (f < txt.size() && (txt[f] == ' ' || txt[f] == '\t')) ++f;
-  return f < txt.size() && txt[f] == '=' && !(f + 1 < txt.size() && txt[f + 1] == '=');
+  const bool assign = f < txt.size() && txt[f] == '=' && !(f + 1 < txt.size() && txt[f + 1] == '=');
+  return first && assign;
 }
+
 static bool odeSwapTextReads(const std::string &txt, const std::string &nm) {
   if (nm.empty()) return false;
   for (size_t at = txt.find(nm); at != std::string::npos; at = txt.find(nm, at + 1)) {
@@ -351,7 +353,7 @@ static void odeSwapCheckInnerFamilyLayouts() {
 #ifdef RXODE2_PEER_SOLVE_SLOT
 // the model's own function table, by name from its compiled library (trans[14..18]: F, LAG, RATE,
 // DUR, mtime), the way rxode2 resolves the installed model's
-static void odeSwapBindPeer(OdeModelReg &r, SEXP tr, rxSolveF *fns) {
+static void odeSwapRegisterPeer(OdeModelReg &r, SEXP tr, rxSolveF *fns) {
   std::memset(&r.peer, 0, sizeof(r.peer));
   const char *lib = CHAR(STRING_ELT(tr, 0));
   r.peer.fns.f = (t_F) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 14)));
@@ -380,6 +382,19 @@ static void odeSwapRegisterPeerSplit(OdeModelReg &r, const List &mv) {
 }
 #endif
 
+#ifdef RXODE2_SUBJCONST_API
+// the enable function is looked up through R, so here (serial); later
+// solves enable the model from plain C in odeSwapScAttach()
+static void odeSwapRegisterSubjConst(OdeModelReg &r, SEXP trans) {
+  if (r.scN <= 0 || rxSubjConstEnable == NULL) return;
+  r.scEnable = rxSubjConstEnable(trans);
+  r.scMv = Rf_length(trans) > 6 ? CHAR(STRING_ELT(trans, 6)) : "";
+  if (r.scEnable != NULL && !odeSwapScOwn(r, getRxSolve_())) {
+    r.scEnable(-1);
+  }
+}
+#endif
+
 bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   if (fns == NULL) return false;
   if (!odeSwapDeclare(slot, name, obj)) return false;
@@ -394,23 +409,14 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   rxUpdateFuns(as<SEXP>(mv["trans"]), fns);
   _odeReg[slot].fns = fns;
 #ifdef RXODE2_PEER_SOLVE_SLOT
-  odeSwapBindPeer(_odeReg[slot], as<SEXP>(mv["trans"]), fns);
+  odeSwapRegisterPeer(_odeReg[slot], as<SEXP>(mv["trans"]), fns);
   odeSwapRegisterPeerSplit(_odeReg[slot], mv);
 #endif
   odeSwapCheckInnerFamilyLayouts();
   for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) _odeReg[slot].adjLay[i] = -1;
   _odeReg[slot].hasAdj = nmAdjLayout != NULL && nmAdjLayout(mv, 0, _odeReg[slot].adjLay) == 0;
-  // the enable function is looked up through R, so here (serial); later
-  // solves enable the model from plain C in odeSwapScAttach()
 #ifdef RXODE2_SUBJCONST_API
-  if (_odeReg[slot].scN > 0 && rxSubjConstEnable != NULL) {
-    SEXP trans = as<SEXP>(mv["trans"]);
-    _odeReg[slot].scEnable = rxSubjConstEnable(trans);
-    _odeReg[slot].scMv = Rf_length(trans) > 6 ? CHAR(STRING_ELT(trans, 6)) : "";
-    if (_odeReg[slot].scEnable != NULL && !odeSwapScOwn(_odeReg[slot], getRxSolve_())) {
-      _odeReg[slot].scEnable(-1);
-    }
-  }
+  odeSwapRegisterSubjConst(_odeReg[slot], as<SEXP>(mv["trans"]));
 #endif
   return true;
 }

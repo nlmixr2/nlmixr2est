@@ -160,7 +160,8 @@
   .both <- "both bolus and infusion records with an eta in a bioavailability or lag are not covered"
   if (.etaF || .etaLag) {
     if (.ss) {
-      # (rxode2 doses the copies of a split ss BOLUS in the same ss cycle; an ss infusion with such an eta is not served)
+      # (rxode2 doses the copies of a split ss BOLUS in the same ss cycle; an ss infusion with such an eta is
+      # not served)
       if (!.caps[["etaDoseSs"]] || .inf) {
         return("a steady-state dose with an eta in a bioavailability or lag is not covered")
       }
@@ -338,9 +339,10 @@
       .ss <- isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)
       .eta <- any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))
       if (.ss && .eta) {
-        # rxode2 reports `etaRateDurSs` (the tangent copies of the infusion run in the steady-state cycle) and the gradient is right
-        # (1e-8 against Richardson differences of the re-converged objective, pool and peer), but the steady-state solve of such
-        # a model does not give the same result at 1 and at 4 threads (1e-7 .. 1e-6 relative, the forward gradient's 1e-3): stays declined
+        # rxode2 reports `etaRateDurSs` (the tangent copies of the infusion run in the steady-state cycle) and
+        # the gradient is right (1e-8 against Richardson differences of the re-converged objective, pool and
+        # peer), but the steady-state solve of such a model does not give the same result at 1 and at 4
+        # threads (1e-7 .. 1e-6 relative, the forward gradient's 1e-3): stays declined
         "an eta in a modeled rate or duration with steady-state doses is not covered"
       } else if (.ss && !.caps[["rateDurSs"]]) {
         "a modeled rate or duration with steady-state doses is not covered"
@@ -755,10 +757,9 @@
   if (is.null(.ctl) || is.null(.pass)) {
     return(invisible(NULL))
   }
-  # the control of the same call without the flag: every default the flag changed (fast, etaPolish,
-  # the outer optimizer, ...) is what that call would have had.  Only the fields where the two builds
-  # differ are given back, so what the fit changed in its control since (the data facts, the model's
-  # own settings) stays.
+  # the control of the same call without the flag: every default the flag changed (fast, etaPolish, the outer
+  # optimizer, ...) is what that call would have had.  Only the fields where the two builds differ are given
+  # back, so what the fit changed in its control since (the data facts, the model's own settings) stays.
   .quiet <- function(x) suppressWarnings(suppressMessages(x))
   .with <- .quiet(do.call(foceiControl, c(.pass, list(adjointGrad = TRUE))))
   .plain <- .quiet(do.call(foceiControl, .pass))
