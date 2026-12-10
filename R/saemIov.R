@@ -440,22 +440,55 @@ rxUiGet.saemOmegaPool <- function(x, ...) {
 }
 attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
 
-#' The model whose mu-referencing decides two-level IOV
+#' Two-level IOV structure, judged on the model the mu rewrite will leave
 #'
-#' The two-level form only renames the occasion eta, so it can expand a line
-#' the later mu rewrite (`.uiApplyMuRewrite()`) mu-references; the collapsed
-#' form rebuilds the line and needs it mu-referenced as written.
+#' The later mu rewrite (`.uiApplyMuRewrite()`) mu-references forms such as
+#' `tv*exp(eta + iov)`, so both forms read its side-effect-free preview.  The
+#' collapsed form rebuilds the user's line, so its thetas are mapped back to
+#' the names and values the user wrote; the rewrite then mu-references each
+#' rebuilt occasion line (#1818).
 #'
 #' @param ui rxode2 ui
 #' @param data estimation data
 #' @param control saem control
-#' @return the ui to judge
+#' @return the [.saemIovInfo()] result, or a short reason the model is out of
+#'   scope
 #' @noRd
-.saemIovScopeUi <- function(ui, data, control) {
-  if (identical(control$iovMethod, "twoLevel")) {
-    return(.muRewritePreview(ui, "saem", data, control))
+.saemIovScopeInfo <- function(ui, data, control) {
+  .p <- .muRewritePreview(ui, "saem", data, control)
+  .info <- .saemIovInfo(.p, data)
+  if (!identical(control$iovMethod, "collapsed") || !is.list(.info)) {
+    return(.info)
   }
-  ui
+  .why <- .saemIovCollapsedDecline(.p, .info)
+  if (!is.null(.why)) {
+    return(.why)
+  }
+  .saemIovInfoUserThetas(.info, ui)
+}
+
+#' Map a previewed two-level IOV structure back onto the user's thetas
+#'
+#' @param info [.saemIovInfo()] result on the mu-rewrite preview
+#' @param ui the user's rxode2 ui
+#' @return `info` with `theta`, `thetaEst` and `thetaFix` as the user wrote
+#'   them, or a short reason when the theta is not on the occasion eta's line
+#' @noRd
+.saemIovInfoUserThetas <- function(info, ui) {
+  .ini <- ui$iniDf
+  .th <- info$pars$theta
+  .th <- ifelse(.th %in% .ini$name, .th, sub("^rxBoundedTr[.]", "", .th))
+  for (.i in seq_along(.th)) {
+    .li <- .saemIovLineFor(ui, info$pars$eta[.i])
+    if (is.na(.li) || !(.th[.i] %in% all.vars(.saemIovRhs(ui$lstExpr[[.li]])))) {
+      return("collapsed IOV needs the theta on the eta's line")
+    }
+  }
+  .w <- match(.th, .ini$name)
+  info$pars$theta <- .th
+  info$pars$thetaEst <- .ini$est[.w]
+  info$pars$thetaFix <- .ini$fix[.w]
+  info
 }
 
 #' Two-level IOV expansion, as a pre-processing hook
@@ -482,7 +515,7 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
   if (!(identical(.m, "twoLevel") || identical(.m, "collapsed"))) {
     return(NULL)
   }
-  .info <- .saemIovInfo(.saemIovScopeUi(ui, data, control), data)
+  .info <- .saemIovScopeInfo(ui, data, control)
   # a character is a decline; .uiApplyIov() has already fallen back to the
   # shared rewrite for it, so there is nothing left to do here
   if (!is.list(.info)) {
