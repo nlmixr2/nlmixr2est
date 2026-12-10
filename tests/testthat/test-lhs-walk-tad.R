@@ -124,10 +124,21 @@ nmTest({
       list("foceif", foceiControl(print = 0, covMethod = "", maxOuterIterations = 2L, rxControl = .tadRx), "foceif"),
       list(
         "focei",
-        foceiControl(print = 0, covMethod = "", maxOuterIterations = 2L, fast = TRUE, innerHessian = "conditional", rxControl = .tadRx),
+        foceiControl(
+          print = 0,
+          covMethod = "",
+          maxOuterIterations = 2L,
+          fast = TRUE,
+          innerHessian = "conditional",
+          rxControl = .tadRx
+        ),
         "focei conditional"
       ),
-      list("saem", saemControl(print = 0, nBurn = 5, nEm = 5, nmc = 1, seed = 42, covMethod = "", rxControl = .tadRx), "saem")
+      list(
+        "saem",
+        saemControl(print = 0, nBurn = 5, nEm = 5, nmc = 1, seed = 42, covMethod = "", rxControl = .tadRx),
+        "saem"
+      )
     )
     for (.e in .ests) {
       .col <- .tadFit(TRUE, .e[[1]], .e[[2]])
