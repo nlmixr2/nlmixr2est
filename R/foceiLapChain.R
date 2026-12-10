@@ -71,7 +71,8 @@
 #' @param sp result of [.foceiLapSplit()]
 #' @param order 2 or 3
 #' @param toRx symengine to text
-#' @return named character vector of lines, with the output names (`rx_Lp1_i_`, `rx_Lp2_i_j_`, `rx_Lp3_i_j_k_`; the trailing `_` keeps a constant an output column)
+#' @return named character vector of lines, with the output names (`rx_Lp1_i_`, `rx_Lp2_i_j_`,
+#'   `rx_Lp3_i_j_k_`; the trailing `_` keeps a constant an output column)
 #' @noRd
 .foceiLapPartials <- function(sp, order, toRx) {
   .n <- length(sp$syms)
@@ -96,6 +97,8 @@
   }
   .out
 }
+
+.foceiLapPerms3 <- list(c(1L, 2L, 3L), c(1L, 3L, 2L), c(2L, 1L, 3L), c(2L, 3L, 1L), c(3L, 1L, 2L), c(3L, 2L, 1L))
 
 #' The lhs column names of the chain rule: `A` slots of the partials and the u derivatives
 #'
@@ -125,8 +128,9 @@
         for (.k in .j:nA) {
           .nm <- paste0("rx_Lp3_", .i, "_", .j, "_", .k, "_")
           if (.nm %in% lp) {
-            for (.p in list(c(.i, .j, .k), c(.i, .k, .j), c(.j, .i, .k), c(.j, .k, .i), c(.k, .i, .j), c(.k, .j, .i))) {
-              .L3[((.p[1L] - 1L) * nA + .p[2L] - 1L) * nA + .p[3L]] <- .nm
+            for (.p in .foceiLapPerms3) {
+              .t <- c(.i, .j, .k)[.p]
+              .L3[((.t[1L] - 1L) * nA + .t[2L] - 1L) * nA + .t[3L]] <- .nm
             }
           }
         }

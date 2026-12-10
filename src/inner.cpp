@@ -8807,6 +8807,17 @@ static bool outerColsScan(const std::vector<int> &v, int &mx) {
   return true;
 }
 
+// the largest plain column `mx` and the chain-rule tables of an ll() outer model (-1 is a zero,
+// any other entry must be a column) all lie inside the nlhs output columns
+static bool lapColsWithin(const OuterCols &C, int nlhs, int mx) {
+  if (mx < 0 || mx >= nlhs) return false;
+  const std::vector<int> *lt[] = {&C.lap.L1, &C.lap.L2, &C.lap.L3, &C.lap.U1, &C.lap.U2, &C.lap.U3};
+  for (size_t v = 0; v < sizeof(lt) / sizeof(lt[0]); ++v)
+    for (size_t k = 0; k < lt[v]->size(); ++k)
+      if ((*lt[v])[k] >= nlhs) return false;
+  return true;
+}
+
 static bool outerColsWithin(const OuterCols &C, int nlhs) {
   if (nlhs <= 0) return false;
   // predf/rvarf are read unconditionally (lhs[predf], lhs[rvarf]), and both default to
@@ -8823,12 +8834,7 @@ static bool outerColsWithin(const OuterCols &C, int nlhs) {
   for (size_t s = 0; s < C.rsig1.size(); ++s) {
     if (!outerColsScan(C.rsig1[s], mx)) return false;
   }
-  // the chain-rule tables: -1 is a zero, any other entry must be a column
-  const std::vector<int> *lt[] = {&C.lap.L1, &C.lap.L2, &C.lap.L3, &C.lap.U1, &C.lap.U2, &C.lap.U3};
-  for (size_t v = 0; v < sizeof(lt) / sizeof(lt[0]); ++v)
-    for (size_t k = 0; k < lt[v]->size(); ++k)
-      if ((*lt[v])[k] >= nlhs) return false;
-  return mx >= 0 && mx < nlhs;
+  return lapColsWithin(C, nlhs, mx);
 }
 
 // Flatten an R lhs column map into the POD.  Shared by the per-fit cache below and by
@@ -8875,42 +8881,62 @@ static void colsFromList(List cols, OuterCols &C) {
 //   A3_abc = G_i u_i,abc + G_ij (u_i,ab u_j,c + u_i,ac u_j,b + u_i,bc u_j,a) + G_ijk u_i,a u_j,b u_k,c
 // (sums over the arguments) fills the d2 L/(ddir ddir) block of E.A for the pairs (iiF, jjF) and, when
 // the model has it, the d3 L/(deta deta ddir) block E.A3 over the rows (i3, j3, k3).
-static void lapChainRow(const double *lhs, const OuterCols &C, int ko, arma::cube &A, arma::mat *A3) {
-  const LapMap &m = C.lap;
-  const int nA = m.nA, nd = C.nd, ne = m.neta;
-  auto at = [&](int c) { return c < 0 ? 0.0 : lhs[c]; };
-  auto u1 = [&](int i, int a) { return at(m.U1[(size_t)i * nd + a]); };
-  auto u2 = [&](int i, int a, int b) { return at(m.U2[((size_t)i * nd + a) * nd + b]); };
-  auto l2 = [&](int i, int j) { return at(m.L2[(size_t)i * nA + j]); };
-  for (size_t r = 0; r < C.iiF.size(); ++r) {
-    const int a = C.iiF[r], b = C.jjF[r];
+struct LapRow {
+  const double *lhs;
+  const LapMap &m;
+  int nA, nd, ne;
+  double at(int c) const { return c < 0 ? 0.0 : lhs[c]; }
+  double u1(int i, int a) const { return at(m.U1[(size_t)i * nd + a]); }
+  double u2(int i, int a, int b) const { return at(m.U2[((size_t)i * nd + a) * nd + b]); }
+  double l2(int i, int j) const { return at(m.L2[(size_t)i * nA + j]); }
+  double l3(int i, int j, int k) const { return at(m.L3[((size_t)i * nA + j) * nA + k]); }
+  double u3(int i, int a, int b, int c) const { return at(m.U3[(((size_t)i * ne + a) * ne + b) * nd + c]); }
+  // A_ab
+  double a2(int a, int b) const {
     double v = 0.0;
     for (int i = 0; i < nA; ++i) {
       v += at(m.L1[(size_t)i]) * u2(i, a, b);
       const double ua = u1(i, a);
       if (ua != 0.0) for (int j = 0; j < nA; ++j) v += l2(i, j) * ua * u1(j, b);
     }
+    return v;
+  }
+  // A3_abc
+  double a3(int a, int b, int c) const {
+    double v = 0.0;
+    for (int i = 0; i < nA; ++i) {
+      v += at(m.L1[(size_t)i]) * u3(i, a, b, c);
+      for (int j = 0; j < nA; ++j) {
+        v += l2(i, j) * (u2(i, a, b) * u1(j, c) + u2(i, a, c) * u1(j, b) + u2(i, b, c) * u1(j, a));
+        for (int k = 0; k < nA; ++k) v += l3(i, j, k) * u1(i, a) * u1(j, b) * u1(k, c);
+      }
+    }
+    return v;
+  }
+};
+
+static void lapChainRow(const double *lhs, const OuterCols &C, int ko, arma::cube &A, arma::mat *A3) {
+  const LapRow R = {lhs, C.lap, C.lap.nA, C.nd, C.lap.neta};
+  for (size_t r = 0; r < C.iiF.size(); ++r) {
+    const int a = C.iiF[r], b = C.jjF[r];
+    const double v = R.a2(a, b);
     A(ko, a, b) = v; A(ko, b, a) = v;
   }
-  if (!A3 || m.U3.empty()) return;
+  if (!A3 || C.lap.U3.empty()) return;
   static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
   for (size_t r = 0; r < C.i3.size(); ++r) {
     const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
-    const int a = t[0], b = t[1], c = t[2];
-    double v = 0.0;
-    for (int i = 0; i < nA; ++i) {
-      v += at(m.L1[(size_t)i]) * at(m.U3[(((size_t)i * ne + a) * ne + b) * nd + c]);
-      for (int j = 0; j < nA; ++j) {
-        v += l2(i, j) * (u2(i, a, b) * u1(j, c) + u2(i, a, c) * u1(j, b) + u2(i, b, c) * u1(j, a));
-        for (int k = 0; k < nA; ++k)
-          v += at(m.L3[((size_t)i * nA + j) * nA + k]) * u1(i, a) * u1(j, b) * u1(k, c);
-      }
-    }
+    const double v = R.a3(t[0], t[1], t[2]);
     for (int q = 0; q < 6; ++q) {
       const int x = t[pm[q][0]], y = t[pm[q][1]], z = t[pm[q][2]];
-      if (x < ne && y < ne && z < nd) (*A3)(ko, x + ne * (y + ne * z)) = v;
+      if (x < R.ne && y < R.ne && z < R.nd) (*A3)(ko, x + R.ne * (y + R.ne * z)) = v;
     }
   }
+}
+
+// ll() outer model: apply the chain rule to this row when the model carries the tables
+static void lapChainFill(const double *lhs, const OuterCols &C, int ko, arma::cube &A, arma::mat &A3) {
+  if (C.lap.nA > 0) lapChainRow(lhs, C, ko, A, C.hasA3() ? &A3 : nullptr);
 }
 
 // [[Rcpp::export]]
@@ -20279,7 +20305,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
             E.A3(ko, a + neta * (b + neta * c)) = v;
         }
       }
-      if (C.lap.nA > 0) lapChainRow(lhs, C, ko, E.A, C.hasA3() ? &E.A3 : nullptr);
+      lapChainFill(lhs, C, ko, E.A, E.A3);
       if (hasR) {
         E.R[ko] = lhs[rvarf];
         for (int d = 0; d < C.rvar1.size(); ++d) E.aR(ko, d) = lhs[C.rvar1[d]];
