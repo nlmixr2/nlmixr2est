@@ -605,7 +605,9 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
 #' equal-weight average only because the block is compound-symmetric (`1` is an
 #' eigenvector of a CS matrix, so `Gamma^-1 1` is proportional to `1`).  That
 #' argument needs the intercept-only design, so a mu-referenced covariate on the
-#' occasion parameter's theta is out of scope.
+#' occasion parameter's theta is out of scope.  The expansion also rebuilds
+#' only the eta's own line, so the occasion eta may be read nowhere else, and
+#' needs two occasions to split the block into IIV and IOV.
 #'
 #' @param ui rxode2 ui
 #' @param info the result of [.saemIovInfo()]
@@ -614,6 +616,20 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
 .saemIovCollapsedDecline <- function(ui, info) {
   if (!is.list(info)) {
     return(NULL)
+  }
+  if (length(info$levels) < 2L) {
+    return("collapsed IOV needs two or more occasions")
+  }
+  for (.i in seq_len(nrow(info$pars))) {
+    .reads <- vapply(
+      ui$lstExpr,
+      function(l) info$pars$iov[.i] %in% all.vars(l),
+      logical(1)
+    )
+    .li <- .saemIovLineFor(ui, info$pars$eta[.i])
+    if (sum(.reads) != 1L || is.na(.li) || !.reads[.li]) {
+      return("collapsed IOV needs the occasion eta on one line")
+    }
   }
   .cov <- ui$muRefCovariateDataFrame
   if (is.data.frame(.cov) && any(.cov$theta %in% info$pars$theta)) {
