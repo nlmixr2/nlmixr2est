@@ -104,11 +104,8 @@
   ))
 }
 
-# The two routes (tad() in the model, tad as a data column) solve the same ODE but not in the same
-# order of operations, so their answers differ by the solver's own error.  At rxode2's default
-# tolerances that error is 1e-8 to 3e-7 here; at 1e-12 it is 1e-14 (focei, nlm).  The saem fits keep
-# a difference of 1e-7 to 2e-6 that the tolerance does not reduce: a seeded Monte Carlo path
-# amplifies the rounding, so their comparisons use 1e-5.
+# tad() in the model and tad as a data column differ only by solver error, so the
+# routes solve tightly; saem's seeded path amplifies the rounding, so it uses 1e-5.
 .tadRx <- rxode2::rxControl(atol = 1e-12, rtol = 1e-12, maxsteps = 100000L)
 
 .tadFit <- function(data, est, control, eta = TRUE, d = .tadData()) {
