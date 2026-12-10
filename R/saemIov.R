@@ -472,7 +472,7 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
 #' @param info [.saemIovInfo()] result on the mu-rewrite preview
 #' @param ui the user's rxode2 ui
 #' @return `info` with `theta`, `thetaEst` and `thetaFix` as the user wrote
-#'   them, or a short reason when the theta is not on the occasion eta's line
+#'   them, or a short reason when the user's line cannot be expanded
 #' @noRd
 .saemIovInfoUserThetas <- function(info, ui) {
   .ini <- ui$iniDf
@@ -480,8 +480,13 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
   .th <- ifelse(.th %in% .ini$name, .th, sub("^rxBoundedTr[.]", "", .th))
   for (.i in seq_along(.th)) {
     .li <- .saemIovLineFor(ui, info$pars$eta[.i])
-    if (is.na(.li) || !(.th[.i] %in% all.vars(.saemIovRhs(ui$lstExpr[[.li]])))) {
-      return("collapsed IOV needs the theta on the eta's line")
+    .rhs <- if (is.na(.li)) NULL else .saemIovRhs(ui$lstExpr[[.li]])
+    # the expansion drops the occasion eta from a `+` chain of the user's line
+    if (
+      !(.th[.i] %in% all.vars(.rhs)) ||
+        info$pars$iov[.i] %in% all.vars(.saemIovSubst(.rhs, character(0), drop = info$pars$iov[.i]))
+    ) {
+      return("collapsed IOV needs theta, eta and iov on one line")
     }
   }
   .w <- match(.th, .ini$name)

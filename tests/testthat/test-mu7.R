@@ -429,3 +429,19 @@ test_that("mu7 with IOV: saem collapsed IOV is judged on the rewritten model (#1
   expect_false(any(grepl("iovMethod='theta'", .c$runInfo, fixed = TRUE)))
   expect_equal(.c$objf, .b$objf, tolerance = 1e-6)
 })
+
+test_that("mu7 collapsed IOV declines a line the expansion cannot drop the occasion eta from (#1818)", {
+  .d <- nlmixr2data::theo_sd
+  .d$OCC <- ifelse(.d$TIME < 5, 1L, 2L)
+  .ctl <- saemControl(iovMethod = "collapsed")
+  .mod <- function(v) {
+    rxode2::rxUiDecompress(rxode2::rxode2(eval(str2lang(sprintf(
+      "function() {ini({tka <- log(1.5); tcl <- log(2.7); tv <- 30; eta.ka ~ 0.1; eta.cl ~ 0.1; eta.v ~ 0.1; add.sd <- 0.7; iov.v ~ 0.05 | OCC}); model({ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); %s; linCmt() ~ add(add.sd)})}",
+      v
+    )))))
+  }
+  expect_null(.iovNativeDecline(.mod("v <- tv * exp(eta.v + iov.v)"), "saem", .d, .ctl))
+  .why <- .iovNativeDecline(.mod("v <- tv * exp(eta.v) * exp(iov.v)"), "saem", .d, .ctl)
+  expect_equal(.why, "collapsed IOV needs theta, eta and iov on one line")
+  expect_lt(nchar(paste0(.why, "; used iovMethod='theta'")), 75L)
+})
