@@ -13490,6 +13490,20 @@ static bool foceiCovTypeAnalytic(Environment e) {
   return _ctl.containsElementNamed("covType") && as<std::string>(_ctl["covType"]) == "analytic";
 }
 
+// The full R (finite-difference or analytic) as the native step would repair it
+// (covAccept()): list(cov = inverse of the repaired R, type = "r+" or "|r|"), dimnamed
+// like R; NULL when R needs no repair or cannot be repaired.
+//[[Rcpp::export]]
+RObject covFullRepair_(NumericMatrix R, double cholSEtol, double cholAccept) {
+  arma::mat U, cov;
+  int rc = covAccept(as<arma::mat>(R), cholSEtol, cholAccept, U);
+  if (rc < 2) return R_NilValue;
+  foceiCholInv(U, cov, "full Hessian (R)");
+  NumericMatrix covRep = wrap(cov);
+  covRep.attr("dimnames") = R.attr("dimnames");
+  return List::create(_["cov"] = covRep, _["type"] = rc == 2 ? "r+" : "|r|");
+}
+
 // covType="analytic": the exact analytic observed-information R-matrix while the
 // optimizer is live; `.foceiCalcRanalytic` returns the npars x npars R or NULL.
 // Returns 1 when R.0 is installed, 0 when the step must be abandoned (covMethod
@@ -13504,6 +13518,11 @@ static int foceiCalcRAnalytic(Environment e) {
     arma::mat H0 = as<arma::mat>(res);
     e["R.0"] = wrap(H0);
     foceiCovChol(e, H0, "R");
+    // the full information repaired by the same rule, for a native "r+" / "|r|"
+    if (e.exists(".analyticRfull")) {
+      e[".analyticRepair"] = covFullRepair_(as<NumericMatrix>(e[".analyticRfull"]),
+                                            op_focei.cholSEtol, op_focei.cholAccept);
+    }
     // the augmented sensitivity solves replaced the fit's global solve; restore it
     // so foceiFinalizeTables (llikObs, tolFactor) reads the fit, not the last
     // subject.  If the restore fails the global solve is unusable -> abort the cov
@@ -14063,12 +14082,12 @@ static bool foceiThetaFromStore(Environment e, const arma::vec &theta) {
 static int foceiCovSelect(Environment e, int req, int rState, int sState,
                           const std::string &rstr, const std::string &sstr,
                           bool checkSandwich, bool sHasZero,
-                          const std::vector<std::string> &fallback) {
+                          const std::vector<std::string> &fallback, bool analyticR) {
   Environment nlmixr2 = Environment::namespace_env("nlmixr2est");
   Function sel = as<Function>(nlmixr2[".covSelectFocei"]);
   CharacterVector fb(fallback.begin(), fallback.end());
   List r = sel(e, req, rState, sState, rstr, sstr, checkSandwich, sHasZero, op_focei.covSmall, fb,
-               getRxNsub(rx));
+               getRxNsub(rx), analyticR);
   return as<int>(r["slot"]);
 }
 
@@ -14453,7 +14472,7 @@ NumericMatrix foceiCalcCov(Environment e){
         op_focei.cur=op_focei.totTick;
         op_focei.curTick = par_progress(op_focei.cur, op_focei.totTick, op_focei.curTick, 1, op_focei.t0, 0);
         int slot = foceiCovSelect(e, req, rState, sState, rstr, sstr, checkSandwich, sHasZero,
-                                  fallback);
+                                  fallback, analyticR);
         if (e.exists(".covSinv")) e.remove(".covSinv");
         if (slot == 0) {
           e["covMethod"] = CharacterVector::create("failed");
@@ -15189,19 +15208,6 @@ static bool foceiFdFullFromStore(Environment e, bool needS, FdFullResult &res) {
   return true;
 }
 
-// The full R as the native step would repair it (covAccept()): list(cov = inverse of the
-// repaired R, type = "r+" or "|r|"), dimnamed like R; NULL when R needs no repair or
-// cannot be repaired.
-//[[Rcpp::export]]
-RObject covFdFullRepair_(NumericMatrix R, double cholSEtol, double cholAccept) {
-  arma::mat U, cov;
-  int rc = covAccept(as<arma::mat>(R), cholSEtol, cholAccept, U);
-  if (rc < 2) return R_NilValue;
-  foceiCholInv(U, cov, "full Hessian (R)");
-  NumericMatrix covRep = wrap(cov);
-  covRep.attr("dimnames") = R.attr("dimnames");
-  return List::create(_["cov"] = covRep, _["type"] = rc == 2 ? "r+" : "|r|");
-}
 
 // Install the full stage for .foceiInstallFdFullCov: the natural cov solve(R) as
 // e[".fdFullCov"], its repair as e[".fdFullRepair"] and S as e[".fdFullS"].
@@ -15216,7 +15222,7 @@ static bool foceiFdFullStash(Environment e, const FdFullResult &res) {
   Rout.attr("dimnames") = List::create(res.nm, res.nm);
   e[".fdFullR"] = Rout;
   // R repaired as the native step repairs its own, for a native "r+" / "|r|"
-  e[".fdFullRepair"] = covFdFullRepair_(Rout, op_focei.cholSEtol, op_focei.cholAccept);
+  e[".fdFullRepair"] = covFullRepair_(Rout, op_focei.cholSEtol, op_focei.cholAccept);
   e[".fdFullH"] = NumericVector(res.h.begin(), res.h.end());
   e[".fdFullX0"] = NumericVector(res.x0.begin(), res.x0.end());
   // how a hint served, for the fit's record (.covPrecursorRecord)
@@ -17196,6 +17202,15 @@ static void foceiFitSetupScale(const CharacterVector &thetaNames,
   op_focei.scale.showOfv       = 1;
 }
 
+// impOuter() runs the covMethod="imp" covariance; book it as covariance, not
+// optimize (#1697).  Returns the seconds moved.
+static double foceiTakeImpCovTime(Environment e, bool doPredOnly) {
+  if (doPredOnly || !op_focei.isImpmap || !e.exists("impCovTime")) return 0.0;
+  double impCovTime = as<double>(e["impCovTime"]);
+  e["optimTime"] = std::max(0.0, as<double>(e["optimTime"]) - impCovTime);
+  return impCovTime;
+}
+
 //' Fit/Evaluate FOCEi
 //'
 //' This shouldn't be called directly.
@@ -17751,6 +17766,7 @@ Environment foceiFitCpp_(Environment e){
     }
   }
   e["optimTime"] = foceiElapsedSeconds(wallT0);
+  const double impCovTime = foceiTakeImpCovTime(e, doPredOnly);
   // by parameter again; a parameter the optimizer does not move has none
   NumericVector scaleSave(op_focei.ntheta+op_focei.omegan, NA_REAL);
   for (unsigned int k = op_focei.npars; k--;){
@@ -17875,7 +17891,7 @@ Environment foceiFitCpp_(Environment e){
   gillRetC.attr("levels") = gillLvl;
   gillRetC.attr("class") = "factor";
   e["gillRetC"] = gillRetC;
-  e["covTime"] = foceiElapsedSeconds(wallT0);
+  e["covTime"] = foceiElapsedSeconds(wallT0) + impCovTime;
   List timeDf = List::create(_["setup"]=as<double>(e["setupTime"]),
                              _["optimize"]=as<double>(e["optimTime"]),
                              _["covariance"]=as<double>(e["covTime"]));
