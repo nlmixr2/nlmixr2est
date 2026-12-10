@@ -20473,7 +20473,10 @@ static bool outerRescueNonFinite(int slot, rxSolveF *fns, rx_solving_options *op
     setIndSolve(ind, -1);
     if (_o.resetBadSolveEachRetry) resetOpBadSolve(op);
     iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
-    odeSwapSolveInd(slot, _rxId);
+    {
+      OdeSwapCmtScope cmtGuard(slot, op, ind);   // the solve's output function reads the endpoint column
+      odeSwapSolveInd(slot, _rxId);
+    }
     double *_s0 = getIndSolve(ind);
     if (getOpNeq(op) > 0 && ISNA(_s0[0])) continue;   // nothing usable to read back
     fin = fillFromSolve();
@@ -20582,8 +20585,12 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     {
       FoceiOuterRetryHooks _ohk;
       int &_perN = outerRetryCounter(id);
-      odeSwapSolveRetry(op, ind, _perN, [&]{ odeSwapSolveInd(slot, _rxId); },
-                        foceiOuterRetryOpts(), _ohk);
+      odeSwapSolveRetry(op, ind, _perN, [&]{
+        // rxode2 runs this model's own output function on every record of the solve: the endpoint (CMT)
+        // column of the pooled table in this model's basis, as outerReadE() reads it
+        OdeSwapCmtScope cmtGuard(slot, op, ind);
+        odeSwapSolveInd(slot, _rxId);
+      }, foceiOuterRetryOpts(), _ohk);
     }
     double *solve0 = getIndSolve(ind);
     // Count the observations BEFORE the bad-solve exit.  A flagged subject still needs
