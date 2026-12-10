@@ -44,6 +44,6 @@ nmTest({
     .fa <- .fit(TRUE)
     .ff <- .fit(FALSE)
     expect_true(.fa$env$nAdjSeeded > 0)
-    expect_lt(abs(.fa$objf - .ff$objf), 1e-2)   # absolute; the plain objective stalls 0.64 high
+    expect_lt(abs(.fa$objf - .ff$objf), 1e-2) # absolute; the plain objective stalls 0.64 high
   })
 })
