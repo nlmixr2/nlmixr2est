@@ -215,6 +215,46 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// foceiJetEval_
+Rcpp::NumericVector foceiJetEval_(Rcpp::IntegerVector op, Rcpp::IntegerVector a, Rcpp::IntegerVector b, Rcpp::NumericVector cst, int nIn, Rcpp::IntegerVector out, Rcpp::NumericVector X, int q, int nPts, Rcpp::IntegerVector guards, int nThreads);
+RcppExport SEXP _nlmixr2est_foceiJetEval_(SEXP opSEXP, SEXP aSEXP, SEXP bSEXP, SEXP cstSEXP, SEXP nInSEXP, SEXP outSEXP, SEXP XSEXP, SEXP qSEXP, SEXP nPtsSEXP, SEXP guardsSEXP, SEXP nThreadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type op(opSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type a(aSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type b(bSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type cst(cstSEXP);
+    Rcpp::traits::input_parameter< int >::type nIn(nInSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type out(outSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type X(XSEXP);
+    Rcpp::traits::input_parameter< int >::type q(qSEXP);
+    Rcpp::traits::input_parameter< int >::type nPts(nPtsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type guards(guardsSEXP);
+    Rcpp::traits::input_parameter< int >::type nThreads(nThreadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(foceiJetEval_(op, a, b, cst, nIn, out, X, q, nPts, guards, nThreads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// foceiJetEvalPlain_
+Rcpp::NumericVector foceiJetEvalPlain_(Rcpp::IntegerVector op, Rcpp::IntegerVector a, Rcpp::IntegerVector b, Rcpp::NumericVector cst, int nIn, Rcpp::IntegerVector out, Rcpp::NumericVector X, int nPts, Rcpp::IntegerVector guards);
+RcppExport SEXP _nlmixr2est_foceiJetEvalPlain_(SEXP opSEXP, SEXP aSEXP, SEXP bSEXP, SEXP cstSEXP, SEXP nInSEXP, SEXP outSEXP, SEXP XSEXP, SEXP nPtsSEXP, SEXP guardsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type op(opSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type a(aSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type b(bSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type cst(cstSEXP);
+    Rcpp::traits::input_parameter< int >::type nIn(nInSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type out(outSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type X(XSEXP);
+    Rcpp::traits::input_parameter< int >::type nPts(nPtsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type guards(guardsSEXP);
+    rcpp_result_gen = Rcpp::wrap(foceiJetEvalPlain_(op, a, b, cst, nIn, out, X, nPts, guards));
+    return rcpp_result_gen;
+END_RCPP
+}
 // impSirIndex_
 IntegerVector impSirIndex_(NumericVector zk, int sirN, double u0);
 RcppExport SEXP _nlmixr2est_impSirIndex_(SEXP zkSEXP, SEXP sirNSEXP, SEXP u0SEXP) {
