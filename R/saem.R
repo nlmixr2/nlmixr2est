@@ -2317,6 +2317,12 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 .saemFamilyFit <- function(env, ...) {
   .ui <- env$ui
   .control <- .ui$control
+  # a negative sigma in a hand-written ll() must score NaN, not a safe-log reward (#1812)
+  .rxc <- .npSafeLogDomain(.control$rxControl, .ui)
+  if (!identical(.rxc$safeLog, .control$rxControl$safeLog)) {
+    .control$rxControl <- .rxc
+    rxode2::rxAssignControlValue(.ui, "rxControl", .rxc)
+  }
   .data <- env$data
   .ret <- new.env(parent = emptyenv())
   .ret$table <- env$table

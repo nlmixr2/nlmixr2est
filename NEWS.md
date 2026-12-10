@@ -53,6 +53,11 @@
   the fit silently used a finite-difference gradient: such fits are now 15 to
   80 times faster per gradient.
 
+- SAEM on a hand-written `ll()` likelihood no longer drives a residual sd
+  negative (`add.sd = -25.5` on theophylline, #1812).  rxode2's default safe
+  `log()` scored a negative sd as about +36 per observation; SAEM now solves
+  general likelihoods with `safeLog = 2`, as npag/npb do, so it scores `NaN`.
+
 ## Changed defaults
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now
