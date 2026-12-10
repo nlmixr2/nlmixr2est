@@ -178,6 +178,17 @@
           .a
         }
       }
+      # the sweep Hessian: the model's own (an ll() fit, or an adjointGrad fit's forward model of the minimal grid)
+      .sw <- tryCatch(
+        if (.isLL) {
+          .foceiLapSweepSetup(.fm)
+        } else if (!is.null(am$adj)) {
+          .foceiAdjointSweepSetup(.fm, ui, .sgK)
+        } else {
+          .foceiHessianSweepSetup(am)
+        },
+        error = function(e) NULL
+      )
       c(
         list(
           cols = .cols,
@@ -218,8 +229,8 @@
           parNames = .kernelNames[.gMap + 1L]
         ),
         .adjList,
-        list(hsMinimal = isTRUE(am$minimal)),
-        tryCatch(if (.isLL) .foceiLapSweepSetup(.fm) else .foceiHessianSweepSetup(am), error = function(e) NULL)
+        list(hsMinimal = isTRUE(am$minimal) || !is.null(.sw$hsCols)),
+        .sw
       )
     },
     error = function(e) NULL

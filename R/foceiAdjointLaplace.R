@@ -864,8 +864,11 @@ NULL
 rxUiGet.foceiOuterSweep <- function(x, ...) {
   .ui <- x[[1]]
   .caller <- .analyticGradCaller(.ui)
-  if (is.na(.caller) || !.foceiLLGradInScope(.ui, .caller)) {
+  if (is.na(.caller)) {
     return(NULL)
+  }
+  if (!.foceiLLGradInScope(.ui, .caller)) {
+    return(.foceiAdjointSweepModel(.ui, .caller))
   }
   .dir <- .foceiOuterDirsLL(.ui)
   .plan <- .foceiHessianSweepPlan(.ui, .caller, .dir)
@@ -891,6 +894,42 @@ rxUiGet.foceiOuterSweep <- function(x, ...) {
   .am
 }
 attr(rxUiGet.foceiOuterSweep, "rstudio") <- emptyenv()
+
+#' The sweep Hessian's model of an adjointGrad FOCE/FOCEI fit
+#'
+#' The adjoint gradient's model carries the eta directions only, so the sweep runs on the forward model of the
+#' minimal second-order grid, in a slot of its own.  Built only when the fit asks for the Hessian
+#' (`.foceiHessianSweepPlan()`) and the adjoint gradient is in use.
+#' @param ui model UI
+#' @param caller `.analyticGradCaller(ui)`
+#' @return the model list, or `NULL` (the reason is said once)
+#' @noRd
+.foceiAdjointSweepModel <- function(ui, caller) {
+  .dir <- .foceiOuterDirSet(ui, caller)
+  .plan <- .foceiHessianSweepPlan(ui, caller)
+  if (!.plan$ask || is.null(.dir) || is.null(.foceiAdjointSplit(ui, .dir))) {
+    return(NULL)
+  }
+  .covScaled <- length(.dir$covScaled) > 0L
+  .why <- .plan$why
+  if (is.null(.why) && (.covScaled || as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L)) {
+    .why <- "a covariate coefficient in closed form or adaptive quadrature is not covered with adjointGrad"
+  }
+  .am <- NULL
+  if (is.null(.why)) {
+    .am <- .foceiAnalyticAugModelDirs(ui, .dir$dirs, minimal = TRUE)
+    .why <- if (is.null(.am) || is.null(.am$hs)) {
+      "the sweep model did not build"
+    } else if (is.null(.foceiHessianSweepSetup(.am))) {
+      "the sweep model's companion did not load"
+    }
+  }
+  if (!is.null(.why)) {
+    .foceiHessianSweepSay(ui, .why, "the quasi-Newton approximation")
+    return(NULL)
+  }
+  .am
+}
 
 #' The Laplace sweep model's part of the pooled gradient setup
 #' @param fm the fit's model bundle, as loaded (reading `ui$foceiModel` here would load every model of the bundle
@@ -919,4 +958,24 @@ attr(rxUiGet.foceiOuterSweep, "rstudio") <- emptyenv()
       lsScale = .am$lap$scale
     )
   )
+}
+
+#' The adjointGrad FOCE/FOCEI sweep model's part of the pooled gradient setup
+#' @param fm the fit's model bundle, as loaded
+#' @param ui model UI
+#' @param sgK the kernel's sigma names
+#' @return list for the C++ loader (`hsCols`, `hsSigCol` and the sweep tables), or NULL
+#' @noRd
+.foceiAdjointSweepSetup <- function(fm, ui, sgK) {
+  if (!inherits(fm$outerSweep, "rxode2") || is.null(fm$outerSweepMeta)) {
+    return(NULL)
+  }
+  .am <- c(list(augMod = fm$outerSweep, comp = fm$outerSweepComp), fm$outerSweepMeta)
+  .hs <- .foceiHessianSweepSetup(.am)
+  .sig <- match(ui$iniDf$ntheta[match(sgK, ui$iniDf$name)], .am$sigTh)
+  .cols <- tryCatch(.vaeOuterCols(.am), error = function(e) NULL)
+  if (is.null(.hs) || is.null(.cols) || anyNA(.sig)) {
+    return(NULL)
+  }
+  c(.hs, list(hsCols = .cols, hsSigCol = as.integer(.sig)))
 }
