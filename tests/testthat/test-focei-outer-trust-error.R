@@ -39,4 +39,12 @@ nmTest({
     }
     expect_error(.run(.gr, .bad), "the objective broke")
   })
+
+  test_that("an adjoint refusal in the gradient is raised again, not swallowed", {
+    skip_if_not_installed("RcppTrust")
+    .bad <- function(x) stop("adjointGrad: the adjoint gradient was refused for subject(s) no. 1, 2", call. = FALSE)
+    expect_error(.run(.bad), "the adjoint gradient was refused")
+    expect_true(.foceiAdjointRefusedMsg("adjointGrad: the adjoint gradient was refused"))
+    expect_false(.foceiAdjointRefusedMsg("something else"))
+  })
 })
