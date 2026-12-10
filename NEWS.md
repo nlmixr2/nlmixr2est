@@ -583,6 +583,7 @@
 
 ## Bug fixes
 
+- The `|r|` covariance repair uses the eigendecomposition of R instead of `sqrtm(R %*% R)`, which squared its condition number and failed on flat directions, and an analytic-covariance request whose R is not usable is named in the message (#1702).
 - `covFull = TRUE` repairs an indefinite full R the way the native theta step does, so the reported covariance no longer depends on the sign of a noise-level eigenvalue (#1698).
 
 - The persisted FOCEi model cache (`rxCreateCache()`) is now also keyed on the
