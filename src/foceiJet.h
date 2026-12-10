@@ -194,6 +194,11 @@ struct JetEval {
 #endif
     for (; i < S; i++) o[i] = x[i];
   }
+  static inline bool lanesZero(const double *u) {
+    double s = 0.0;
+    for (int i = 1; i < S; i++) s += u[i] * u[i];
+    return s == 0.0;
+  }
   // out = (g0, g1 u_a, g1 Lu + g2 sum u_a^2)
   static inline void un(double *o, const double *u, double g0, double g1, double g2) {
     double d = dot(u, u);
@@ -251,7 +256,7 @@ struct JetEval {
           double p2 = jetIpow(xv, n2 - 2), p1, p0;
           if (xv != 0.0) { p1 = p2 * xv; p0 = p1 * xv; }
           else { p1 = jetIpow(xv, n2 - 1); p0 = jetIpow(xv, n2); }
-          un(o, x, p0, n2 * p1, (double)n2 * (n2 - 1) * p2);
+          un(o, x, p0, n2 * p1, (n2 == 1 || n2 == 0) ? 0.0 : (double)n2 * (n2 - 1) * p2);
         }
       } break;
       case JOP_POWR: {
@@ -259,7 +264,7 @@ struct JetEval {
         double xv = jetPowBase(x[0], e, g);
         double p0 = std::pow(xv, e), p1, p2;
         if (xv != 0.0 && std::isfinite(p0)) { p1 = p0 / xv; p2 = p1 / xv; }
-        else { p1 = std::pow(xv, e - 1.0); p2 = std::pow(xv, e - 2.0); }
+        else { p1 = std::pow(jetPowBase(xv, e - 1.0, g), e - 1.0); p2 = std::pow(jetPowBase(xv, e - 2.0, g), e - 2.0); }   // the guards of the derivative's own powers
         un(o, x, p0, e * p1, e * (e - 1.0) * p2);
       } break;
       case JOP_EXP: {
@@ -272,12 +277,16 @@ struct JetEval {
         double xv = jetLogArg(x[0], g), r = 1.0 / xv;
         un(o, x, std::log(xv), r, -r * r);
       } break;
-      case JOP_SQRT: { double s = std::sqrt(x[0]), r = 0.5 / s; un(o, x, s, r, -0.5 * r / x[0]); } break;
+      case JOP_SQRT: { double s = std::sqrt(x[0]), r = 0.5 / jetDiv0(s, g); un(o, x, s, r, -0.5 * r / jetDiv0(x[0], g)); } break;
       case JOP_ABS: { double s = x[0] > 0 ? 1.0 : (x[0] < 0 ? -1.0 : 0.0); un(o, x, std::fabs(x[0]), s, 0.0); } break;
-      case JOP_LGAMMA: un(o, x, Rf_lgammafn(x[0]), Rf_digamma(x[0]), Rf_trigamma(x[0])); break;
+      case JOP_LGAMMA:   // an argument without lanes (the data) needs the value only, not its two derivatives
+        if (lanesZero(x)) { for (int i = 1; i < S; i++) o[i] = 0.0; o[0] = Rf_lgammafn(x[0]); }
+        else un(o, x, Rf_lgammafn(x[0]), Rf_digamma(x[0]), Rf_trigamma(x[0]));
+        break;
       case JOP_PSI: {
         int n2 = pb[k];
-        un(o, x, Rf_psigamma(x[0], n2), Rf_psigamma(x[0], n2 + 1), Rf_psigamma(x[0], n2 + 2));
+        if (lanesZero(x)) { for (int i = 1; i < S; i++) o[i] = 0.0; o[0] = Rf_psigamma(x[0], n2); }
+        else un(o, x, Rf_psigamma(x[0], n2), Rf_psigamma(x[0], n2 + 1), Rf_psigamma(x[0], n2 + 2));
       } break;
       case JOP_EXPIT: { double s = 1.0 / (1.0 + std::exp(-x[0])), g1 = s * (1.0 - s); un(o, x, s, g1, g1 * (1.0 - 2.0 * s)); } break;
       case JOP_LOGIT: {

@@ -1621,15 +1621,14 @@ BEGIN_RCPP
 END_RCPP
 }
 // odeSwapPlanFor_
-List odeSwapPlanFor_(IntegerVector neq, IntegerVector nlhs, IntegerVector adj);
-RcppExport SEXP _nlmixr2est_odeSwapPlanFor_(SEXP neqSEXP, SEXP nlhsSEXP, SEXP adjSEXP) {
+List odeSwapPlanFor_(IntegerVector neq, IntegerVector nlhs);
+RcppExport SEXP _nlmixr2est_odeSwapPlanFor_(SEXP neqSEXP, SEXP nlhsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< IntegerVector >::type neq(neqSEXP);
     Rcpp::traits::input_parameter< IntegerVector >::type nlhs(nlhsSEXP);
-    Rcpp::traits::input_parameter< IntegerVector >::type adj(adjSEXP);
-    rcpp_result_gen = Rcpp::wrap(odeSwapPlanFor_(neq, nlhs, adj));
+    rcpp_result_gen = Rcpp::wrap(odeSwapPlanFor_(neq, nlhs));
     return rcpp_result_gen;
 END_RCPP
 }

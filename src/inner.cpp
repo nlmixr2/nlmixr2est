@@ -9150,7 +9150,7 @@ static void colsFromList(List cols, OuterCols &C) {
 // -- can install a setup without a fit env to hang it on.
 // A compiled companion's dydt, resolved by name from its `trans` vector and bound to the solve
 // (its assignFuns); nullptr when it is not there
-t_dydt lapJetLoad(const List &l);   // foceiJet.cpp: the companion on jets
+t_dydt lapJetLoad(const List &l, bool hess);   // foceiJet.cpp: the companion on jets (hess: the sweep Hessian's)
 int lapJetNVal(t_dydt companion);    // its value outputs (0: none; the companion in use must be the jets')
 void lapJetObs(int id, double t, const double *y, double *out, bool kappa);
 static t_dydt companionDydt(const CharacterVector &tr) {
@@ -9186,7 +9186,8 @@ static void loadGradPooledSetupLs(List st, FoceiGradPooledSetup &G) {
 // The sweep Hessian's companion model (hsTrans), when rxode2 has the engine entry points
 static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
   if (!st.containsElementNamed("hsTrans") || !nmAdjSweepEngineOk()) return;
-  G.hsFn = companionDydt(as<CharacterVector>(st["hsTrans"]));
+  const bool hsJet = st.containsElementNamed("hsJet") && !Rf_isNull((SEXP) st["hsJet"]);
+  G.hsFn = hsJet ? lapJetLoad(as<List>(st["hsJet"]), true) : companionDydt(as<CharacterVector>(st["hsTrans"]));
   G.hsN = as<int>(st["hsN"]); G.hsNz = as<int>(st["hsNz"]); G.hsNeq = as<int>(st["hsNeq"]);
   G.hsRow = _ivFrom(st["hsRow"]); G.hsCol = _ivFrom(st["hsCol"]); G.hsVal = _ivFrom(st["hsVal"]);
   G.hsH2 = _ivFrom(st["hsH2"]); G.hsDim = _ivFrom(st["hsDim"]); G.hsTan = _ivFrom(st["hsTan"]);
@@ -9218,7 +9219,8 @@ static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
   G.adjType = _ivFrom(st["adjType"]); G.adjSrc = _ivFrom(st["adjSrc"]); G.adjScale = _ivFrom(st["adjScale"]);
   G.adjNbase = as<int>(st["adjNbase"]); G.adjNout = as<int>(st["adjNout"]); G.adjNp = as<int>(st["adjNp"]);
   G.adjMethod = as<int>(st["adjMethod"]);
-  G.adjJacFn = Rf_isNull((SEXP) st["adjJet"]) ? companionDydt(as<CharacterVector>(st["adjTrans"])) : lapJetLoad(as<List>(st["adjJet"]));
+  G.adjJacFn = Rf_isNull((SEXP) st["adjJet"]) ? companionDydt(as<CharacterVector>(st["adjTrans"])) :
+    lapJetLoad(as<List>(st["adjJet"]), false);
   G.adjJacN = as<int>(st["adjN"]);
   G.adjJacRow = _ivFrom(st["adjJacRow"]); G.adjJacCol = _ivFrom(st["adjJacCol"]); G.adjJacVal = _ivFrom(st["adjJacVal"]);
   G.adjH2 = _ivFrom(st["adjH2"]); G.adjH2Dim = _ivFrom(st["adjH2Dim"]);
@@ -22369,6 +22371,16 @@ static std::vector<int> adjChkReadStat(int nsub, const std::vector<std::pair<int
 // reversal that verifies), up to adjChkRungs times by adjChkFactor; what still fails is left to the caller
 // (FOCEI: the per-subject finite difference; Laplace / AGQ: the whole-fit restart)
 template <typename Sub>
+static void adjChkReset(int nsub, const std::vector<char> &redo, std::vector<VaeOuterE> &Es, std::vector<Sub> &S,
+                        std::vector<char> &pre, std::vector<int> &ok, bool keepCHi) {
+  for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
+    ok[(size_t)i] = 0; pre[(size_t)i] = 0; Es[(size_t)i] = VaeOuterE();
+    Sub fresh;
+    if (keepCHi) { fresh.C = S[(size_t)i].C; fresh.Hi = S[(size_t)i].Hi; }   // Laplace: set before the solve
+    S[(size_t)i] = fresh;
+  }
+}
+template <typename Sub>
 static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                          int cores, rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
                          std::vector<Sub> &S, std::vector<char> &pre, std::vector<int> &ok,
@@ -22383,12 +22395,7 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
     for (int i = 0; i < nsub; ++i) { redo[(size_t)i] = st[(size_t)i] == 2; k += redo[(size_t)i]; }
     if (k == 0 || r0 / (fac * adjChkFactor) < adjChkRtolFloor) break;
     fac *= adjChkFactor;
-    for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
-      ok[(size_t)i] = 0; pre[(size_t)i] = 0; Es[(size_t)i] = VaeOuterE();
-      Sub fresh;
-      if (priv != nullptr) { fresh.C = S[(size_t)i].C; fresh.Hi = S[(size_t)i].Hi; }   // Laplace: set before the solve
-      S[(size_t)i] = fresh;
-    }
+    adjChkReset(nsub, redo, Es, S, pre, ok, priv != nullptr);
     rxSetSolveAtolRtol(a0 / fac, r0 / fac);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, &redo, priv);
     rxSetSolveAtolRtol(a0, r0);
@@ -32777,6 +32784,17 @@ static bool lsSeedObs(int cSub, int nobs, int ng, int nDir, int nOut, const arma
   }
   return true;
 }
+// The a_k sets' vectors on the model states are not swept: with the weights W = Hn^-1 / 2 the kappa set's vectors on
+// the tangent blocks are 2 sum_l W_kl mu_l (mu_l the a_l set's), so mu_k is their combination with Hn (as lapSeedObs)
+static void lsRowsFromKappa(const FoceiGradPooledSetup &G, int cSub, const LsCtx &X) {
+  const int ne = G.neta;
+  if (nmAdjXComb == NULL || G.hsBlk.empty() || G.lsCens >= 0 || !adjLapRho()) return;
+  const arma::mat &C = (*X.S)[(size_t)cSub].C;
+  if ((int)C.n_rows != ne || !C.is_finite()) return;
+  std::vector<double> cf((size_t)ne * ne);
+  for (int k = 0; k < ne; ++k) for (int l = 0; l < ne; ++l) cf[(size_t)k * ne + l] = C(k, l);
+  nmAdjXComb(ne, ne + 1, ne, cf.data());
+}
 // lsCb0's pass 0: read the subject back and seed its K sets
 static int lsCb0Seed(int cSub, int nobs, double *outSeed, int *pairSet, const LsCtx &X) {
   const FoceiGradPooledSetup &G = *X.G;
@@ -32799,6 +32817,7 @@ static int lsCb0Seed(int cSub, int nobs, double *outSeed, int *pairSet, const Ls
   if (!lsSeedObs(cSub, nobs, ng, nDir, nOut, cz, flat, X, outSeed, T)) return -1;
   if (!T.is_finite()) return -1;
   *pairSet = -2;   // a pair row for every set
+  lsRowsFromKappa(G, cSub, X);
   return K;
 }
 static int lsCb0(int cSub, int pass, int nPrev, const double *pair, int nobs, double *outSeed, int *pairSet,
@@ -32934,6 +32953,9 @@ static void lapInfoSolveOnce(const FoceiGradPooledSetup &g, const std::vector<do
   nmAdjJacSet(g.hsFn, g.hsN, (int)g.hsRow.size(), g.hsRow.data(), g.hsCol.data());
   nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], g.hsDim[3]);
   nmAdjPairSet(g.hsTan.data(), w.par.data(), NULL, nDir, nz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
+  // (an engine with the sweep on the model states' adjoints: one factorization of f_x, equal block vectors swept once)
+  if (nmAdjXComb != NULL && !g.hsBlk.empty())
+    nmAdjPairSet(g.hsBlk.data(), NULL, NULL, (int)(g.hsBlk.size() / (size_t)nz), nz, nz, 0, g.hsDim[2], 3);
   nmAdjLayoutSwap(op, reg.lay);   // liblsoda with its steps recorded; every state of the solve is a base state
   w.Es.assign((size_t)ns, VaeOuterE());
   outerSolveFill(odeSlotOuterCov, &rxOuterCov, theta, eta, g.lsCols, cores, op, ns, ne, w.Es, -1, &w.pre, nullptr, &w.W);

@@ -486,12 +486,17 @@
 #' @param st,eta,cs the model's states, its etas, the sweep's quadrature parameters
 #' @param params parameters of the contracted model
 #' @param wNames the weight parameters
+#' @param dirs the sweep Hessian's companion (`NULL`: the gradient's): its directions (etas, then thetas).  The second
+#'   table then holds the second derivatives over (base states, directions) of the equations, of the outputs and of the
+#'   initial values, and the outputs' gradients over the base states, in the rows `.rxAdjointHvpText()` gives them;
+#'   every one is a lane of a second derivative F_vw (v, w a state or a direction)
 #' @param vals list of expressions (symengine) whose own jets the callback reads at the observations: the log-density
-#'   (not with censoring); the list `jet` has their slots in `val`
+#'   (not with censoring or `dirs`); the list `jet` has their slots in `val`
 #' @return the companion's tables (`row`, `col`, `val`, `h2`, `h2dim`, as rxode2's `jacComp`) with the list in `jet`, or
 #'   `NULL` with the reason in `.foceiAnalyticWhy$detail`
 #' @noRd
-.foceiLapJetComp <- function(f, ic, mods, outs, base, st, eta, cs, params, wNames, vals = list()) {
+.foceiLapJetComp <- function(f, ic, mods, outs, base, st, eta, cs, params, wNames, dirs = NULL,
+                          vals = list()) {
   .q <- length(eta)
   if (.q > 8L) {
     return(.foceiAnalyticNote("the jet evaluator covers up to 8 etas"))
@@ -505,9 +510,12 @@
     1L
   .vars <- c(st, cs)
   .txt <- character(0)
+  .hess <- !is.null(dirs)
+  .nOut <- if (.hess) length(unlist(lapply(outs, `[`, c("v", "d", "l")))) else 0L
+  .nbH <- if (.hess) .nB else 0L
   # the slots of the first derivatives of `ex`: one line each; `lanes`: the etas it moves along, itself or
   # through a state's sensitivity
-  .first <- function(ex, v) {
+  .first <- function(ex, v, keep = TRUE) {
     .r <- list()
     if (is.null(ex)) {
       return(.r)
@@ -519,14 +527,57 @@
       if (.t %in% c("0", "0.0", "")) {
         next
       }
-      if (!.t %in% .txt) {
+      if (keep && !.t %in% .txt) {
         .txt <<- c(.txt, .t)
       }
       .a <- all.vars(str2lang(.t))
       .x <- .ixS[1L + seq_len(.q), st %in% .a, drop = FALSE]
-      .r[[length(.r) + 1L]] <- list(v = .v, o = match(.t, .txt), lanes = eta %in% .a | rowSums(!is.na(.x)) > 0)
+      .r[[length(.r) + 1L]] <- list(v = .v, o = match(.t, .txt), lanes = eta %in% .a | rowSums(!is.na(.x)) > 0, ex = .d)
     }
     .r
+  }
+  # an entry: table (0 Jacobian, 1 to 4 dose and initial-value rows, 5 rows read at observations and at the window's
+  # start, 6 the equations' second derivatives), row, column(s), slot, kind, k
+  .put <- function(tab, row, u, r, o, kind, k = 0L) {
+    if (!anyNA(c(row, u, r)) && row >= 0L) {
+      .ent[[length(.ent) + 1L]] <<- c(tab, row, min(u, r), o, kind, k, max(u, r))
+    }
+  }
+  # the second derivatives of one function over `v`; `rows` as in .rowsOf.  Row S_k holds the derivative of F_vw along
+  # eta_k and F_vw itself at (S_vk, w); row sigma holds L F_vw, F_vw at (sigma_v, w), 2 sum_l W_kl D_l F_vw at (S_vk, w)
+  # and 2 W_kl F_vw at (S_vk, S_wl)
+  .second <- function(tab, ex, v, rows) {
+    .id <- function(.v) if (.v %in% st) .ixS[, match(.v, st)] else c(.nB + match(.v, dirs) - 1L, rep(NA, .q + 1L))
+    for (.x in .first(ex, v, FALSE)) {
+      for (.y in .first(.x$ex, v[match(.x$v, v):length(v)])) {
+        .u <- .id(.x$v)
+        .r <- .id(.y$v)
+        .sides <- if (.x$v == .y$v) list(list(.u, .r)) else list(list(.u, .r), list(.r, .u))
+        .put(tab, rows[1L], .u[1L], .r[1L], .y$o, 0L)
+        .w <- rows[.q + 2L]
+        for (.k in seq_len(.q)) {
+          if (.y$lanes[.k]) {
+            .put(tab, rows[1L + .k], .u[1L], .r[1L], .y$o, 1L, .k - 1L)
+          }
+          for (.s in .sides) {
+            .put(tab, rows[1L + .k], .s[[1L]][1L + .k], .s[[2L]][1L], .y$o, 0L)
+            if (any(.y$lanes)) {
+              .put(tab, .w, .s[[1L]][1L + .k], .s[[2L]][1L], .y$o, 2L, .k - 1L)
+            }
+          }
+          for (.l in if (.x$v == .y$v) .k:.q else seq_len(.q)) {
+            .a <- max(.k, .l)
+            .put(tab, .w, .u[1L + .k], .r[1L + .l], .y$o, 4L, (.a * (.a - 1L)) %/% 2L + min(.k, .l) - 1L)
+          }
+        }
+        if (any(.y$lanes)) {
+          .put(tab, .w, .u[1L], .r[1L], .y$o, 3L)
+        }
+        for (.s in .sides) {
+          .put(tab, .w, .s[[1L]][.q + 2L], .s[[2L]][1L], .y$o, 0L)
+        }
+      }
+    }
   }
   .ent <- list()
   # entries of one function: `rows` = the rows of its value, eta derivatives and W-contraction (-1: none)
@@ -534,9 +585,7 @@
     for (.x in fv) {
       .j <- match(.x$v, st)
       .add <- function(row, col, kind, k = 0L) {
-        if (!is.na(row) && row >= 0L && !is.na(col)) {
-          .ent[[length(.ent) + 1L]] <<- c(tab, row, col, .x$o, kind, k)
-        }
+        .put(tab, row, col, col, .x$o, kind, k)
       }
       .k <- which(.x$lanes)
       .any <- length(.k) > 0L
@@ -566,11 +615,22 @@
       }
     }
   }
+  for (.x in if (.hess) st[!vapply(ic[st], is.null, NA)]) {
+    .d <- ic[[.x]]
+    if (any(all.vars(str2lang(.foceiUnbracket(rxode2::rxFromSE(.d)))) %in% st)) {
+      return(.foceiAnalyticNote("an initial value that reads a state is not in the jet companion"))
+    }
+  }
   for (.i in seq_along(st)) {
     .rowsOf(0L, .first(f[[st[.i]]], .vars), .ixS[, .i])
   }
+  if (.hess) {
+    for (.x in st) {
+      .second(6L, f[[.x]], c(st, dirs), .ixS[, match(.x, st)])
+    }
+  }
   # dose and initial-condition rows: kinds 0 f, 1 lag, 2 rate (1 / dur), 3 initial value; parameters alone
-  for (.i in seq_along(st)) {
+  for (.i in if (.hess) integer(0) else seq_along(st)) {
     .x <- st[.i]
     .m <- list(mods$f[[.x]], mods$lag[[.x]], mods$rate[[.x]])
     if (is.null(.m[[3L]]) && !is.null(mods$dur[[.x]])) {
@@ -588,9 +648,17 @@
     }
   }
   .nFirst <- length(.txt)
-  .nEnt <- length(.ent)
   for (.o in outs) {
-    .rowsOf(5L, .first(.o$ex, .vars), c(.o$v, .o$d, .o$l) - 1L)
+    .rw <- .nbH + c(.o$v, .o$d, .o$l) - 1L
+    if (.hess) {
+      .second(5L, .o$ex, c(st, dirs), .rw)
+    }
+    .rowsOf(5L, .first(.o$ex, .vars), .nbH + .nOut + .rw)
+  }
+  if (.hess) {
+    for (.x in names(ic)) {
+      .second(5L, ic[[.x]], dirs, .nB + .nOut + .ixS[, match(.x, st)])
+    }
   }
   .vi <- vapply(
     vals,
@@ -631,23 +699,23 @@
   .val[!.isJ] <- match(.hid[!.isJ], .uh) - 1L
   .dst <- .nB + ifelse(.isJ, 0L, length(.uj)) + .val
   .one <- !duplicated(.dst)
-  .ung <- .one & .e[, 1L] < 5L
+  .ung <- .one & .e[, 1L] != 5L
   # the second table by row: an output's row is its position, a first derivative repeats its variable
   .h <- .e[!.isJ, , drop = FALSE]
-  .out <- .h[, 1L] == 5L
+  .out <- .h[, 1L] >= 5L
   .doseRow <- get(".rxAdjDoseRow", envir = asNamespace("rxode2"))
   .h <- rbind(
     ifelse(.out, .h[, 2L], .doseRow + .h[, 1L] - 1L),
     ifelse(.out, .h[, 3L], .h[, 2L]),
-    .h[, 3L],
+    .h[, 7L],
     .val[!.isJ]
   )
   list(
     row = .e[.isJ, 2L],
     col = .e[.isJ, 3L],
     val = .val[.isJ],
-    h2 = as.integer(.h[, order(.h[1L, ]), drop = FALSE]),
-    h2dim = c(0L, 0L, 0L),
+    h2 = as.integer(.h[, if (.hess) order(.h[1L, ], .h[2L, ], .h[3L, ]) else order(.h[1L, ]), drop = FALSE]),
+    h2dim = as.integer(c(.nbH, length(dirs), .nOut)),
     # which blocks of the second table the model has: 1 bioavailability, 2 lag, 4 rate / duration, 8 initial values
     mask = sum(
       c(1L, 2L, 4L, 8L)[c(
@@ -675,7 +743,7 @@
       plainN = .plain,
       late = .plain %in% .late,
       val = as.integer(.prog$out[.vi]),
-      gate = if (any(.out)) as.integer(min(.dst[.e[, 1L] == 5L])) else -1L,
+      gate = if (any(.e[, 1L] == 5L)) as.integer(min(.dst[.e[, 1L] == 5L])) else -1L,
       nEntEq = sum(.ung),
       dst = as.integer(c(.dst[.ung], .dst[.one & !.ung])),
       slot = as.integer(.prog$out[c(.e[.ung, 4L], .e[.one & !.ung, 4L])]),

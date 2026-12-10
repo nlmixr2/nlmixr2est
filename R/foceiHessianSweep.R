@@ -138,6 +138,8 @@
 #'   (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), or `NA` (not known)
 #' @param extra further base states after z (the Laplace sweep's contracted states sigma)
 #' @param outs the seeded outputs (`NULL`: f, R and their eta derivatives)
+#' @param jet `function(base)` giving the companion as a list evaluated on jets (`.foceiLapJetComp()`, `dirs`), or
+#'   `NULL`: the model is expanded and the companion compiled
 #' @return list, or NULL when the sweep does not apply
 #' @noRd
 .foceiHessianSweepBody <- function(
@@ -149,7 +151,8 @@
   sigTh,
   doses = NA_character_,
   extra = character(0),
-  outs = NULL
+  outs = NULL,
+  jet = NULL
 ) {
   .lines <- strsplit(.foceiUnbracket(modTxt), "\n", fixed = TRUE)[[1]]
   .eta <- mfDirs[startsWith(mfDirs, "ETA_")]
@@ -164,6 +167,26 @@
   .zx <- c(rep(st, 1L + length(.eta)), extra)[.zn %in% .ode]
   .ze <- c(rep("", length(st)), rep(.eta, each = length(st)), rep("", length(extra)))[.zn %in% .ode]
   .zn <- .zn[.zn %in% .ode]
+  if (!is.null(jet)) {
+    .jc <- jet(unname(.ren[.zn]))
+    if (is.null(.jc)) {
+      return(NULL)
+    }
+    return(list(
+      jet = .jc$jet,
+      row = .jc$row,
+      col = .jc$col,
+      val = .jc$val,
+      h2 = .jc$h2,
+      dim = c(.jc$h2dim, 0L),
+      z = .zn,
+      zx = .zx,
+      ze = .ze,
+      mfDirs = mfDirs,
+      nsig = 0L,
+      dirSrc = match(fDirs, mfDirs) - 1L
+    ))
+  }
   .rev <- c(.lines[.ode %in% .zn], .lines[.isDose], .lines[.ic %in% .zn])
   .outRhs <- function(.nm) {
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines, value = TRUE)
@@ -266,7 +289,12 @@
   if (!identical(.fst[seq_len(.nz)], .h$z)) {
     return(NULL)
   }
-  .comp <- .foceiHessianSweepCompanion(am, .h$text)
+  .jet <- if (!is.null(.h$jet)) .foceiLapJetBind(.h$jet, rxode2::rxModelVars(am$augMod)$params)
+  .comp <- if (!is.null(.jet)) {
+    list(trans = "", n = .jet$n)
+  } else if (!is.null(.h$text)) {
+    .foceiHessianSweepCompanion(am, .h$text)
+  }
   if (is.null(.comp)) {
     return(NULL)
   }
@@ -290,15 +318,20 @@
   # engine's sweep on adjoints of the model states alone: entry = the base state (0-based) that is the block's copy
   # of base state c, else -1
   .zeU <- unique(.h$ze[nzchar(.h$ze)])
-  .blk <- matrix(-1L, length(.zeU), .nz)
-  for (.b in seq_along(.zeU)) {
-    for (.c in which(!nzchar(.h$ze))) {
+  # (the Laplace sweep's contracted states sigma are one more such block)
+  .sg <- !nzchar(.h$ze) & startsWith(.h$zx, "rx_sg_") & sub("^rx_sg_", "", .h$zx) %in% .h$zx
+  .blk <- matrix(-1L, length(.zeU) + any(.sg), .nz)
+  for (.c in which(!nzchar(.h$ze) & !.sg)) {
+    for (.b in seq_along(.zeU)) {
       .t <- which(.h$zx == .h$zx[.c] & .h$ze == .zeU[.b])
       if (length(.t) == 1L) .blk[.b, .c] <- .t - 1L
     }
+    .t <- which(.sg & .h$zx == paste0("rx_sg_", .h$zx[.c]))
+    if (length(.t) == 1L) .blk[nrow(.blk), .c] <- .t - 1L
   }
   list(
     hsTrans = .comp$trans,
+    hsJet = .jet,
     hsN = .comp$n,
     hsRow = as.integer(.h$row),
     hsCol = as.integer(.h$col),

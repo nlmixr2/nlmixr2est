@@ -85,7 +85,8 @@ nmTest({
         }
       )
     })
-    list(h = .st$h, fd = .st$fd, f = .st$f, n = .fit$env$nLapInfoSweep, msg = .msg)
+    .neq <- .fit$env$.foceiGradPooledSetup$hsNeq
+    list(h = .st$h, fd = .st$fd, f = .st$f, n = .fit$env$nLapInfoSweep, neq = .neq, msg = .msg)
   }
   .rel <- function(x, ref) max(abs(x - ref)) / max(abs(ref))
 
@@ -113,6 +114,8 @@ nmTest({
     .on <- .lapSweepProbe(one, nlmixr2data::theo_sd)
     expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
     expect_gte(.on$n, 1L)
+    # x, S, sigma (2 + 4 + 2) and their tangents along two etas and tka (2, 6 + 4, 6); add.sd, which no ODE reads: none
+    expect_equal(.on$neq, 26L)
     # (the difference is the finite-difference reference's own error: its asymmetry is of the same size)
     expect_lt(.rel(.on$h, .on$fd), 1e-5)
     expect_equal(.on$h, t(.on$h), tolerance = 1e-12)
