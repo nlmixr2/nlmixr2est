@@ -24544,9 +24544,11 @@ static void adjChkUpdateStat(const std::vector<int> &cur, const std::vector<char
   }
 }
 // the first check's status counts; a subject whose first recorded solve died has no pieces (ok = 0) and no check
-// status: a failed subject like the others
-static void adjChkCountFirst(int nsub, const std::vector<int> &ok, std::vector<int> &st) {
-  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 0 && !ok[(size_t)i]) st[(size_t)i] = 3;
+// status: a failed subject like the others (Laplace, `lap`: not one the objective penalized, which has no pieces on
+// purpose)
+static void adjChkCountFirst(int nsub, const std::vector<int> &ok, std::vector<int> &st, bool lap) {
+  for (int i = 0; i < nsub; ++i)
+    if (st[(size_t)i] == 0 && !ok[(size_t)i] && !(lap && lapPenalized(i))) st[(size_t)i] = 3;
   for (int i = 0; i < nsub; ++i) {
     if (st[(size_t)i] > 0) op_focei.nAdjChkNeed++;
     if (st[(size_t)i] == 1) op_focei.nAdjChkVerified++;
@@ -24567,7 +24569,7 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
                          const arma::mat *priv) {
   const std::vector<std::pair<int, int> > force = adjChkForce();
   std::vector<int> st = adjChkReadStat(nsub, force, 0, nullptr, ok);
-  adjChkCountFirst(nsub, ok, st);
+  adjChkCountFirst(nsub, ok, st, priv != nullptr);
   double a0 = NA_REAL, r0 = NA_REAL;
   rxGetSolveAtolRtol(&a0, &r0);
   std::vector<char> redo((size_t)nsub, 0);
