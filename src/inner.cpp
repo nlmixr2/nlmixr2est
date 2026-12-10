@@ -8919,14 +8919,14 @@ static double lapChainA3(const LapRow &R, int a, int b, int c) {
     if (uabc != 0.0) v += R.l1(i) * uabc;
     const double uab = R.u2(i, a, b), uac = R.u2(i, a, c), ubc = R.u2(i, b, c), ua = R.u1(i, a);
     for (int j = 0; j < R.nA; ++j) {
-      const double s = uab * R.u1(j, c) + uac * R.u1(j, b) + ubc * R.u1(j, a);
-      if (s != 0.0) v += R.l2(i, j) * s;
-      if (ua == 0.0) continue;
-      const double uaub = ua * R.u1(j, b);
-      if (uaub == 0.0) continue;
+      const double ujc = R.u1(j, c), ujb = R.u1(j, b), uja = R.u1(j, a);
+      const bool p1 = uab != 0.0 && ujc != 0.0, p2 = uac != 0.0 && ujb != 0.0, p3 = ubc != 0.0 && uja != 0.0;
+      if (p1 || p2 || p3)
+        v += R.l2(i, j) * ((p1 ? uab * ujc : 0.0) + (p2 ? uac * ujb : 0.0) + (p3 ? ubc * uja : 0.0));
+      if (ua == 0.0 || ujb == 0.0) continue;
       for (int k = 0; k < R.nA; ++k) {
         const double uc = R.u1(k, c);
-        if (uc != 0.0) v += R.l3(i, j, k) * uaub * uc;
+        if (uc != 0.0) v += R.l3(i, j, k) * ua * ujb * uc;
       }
     }
   }
