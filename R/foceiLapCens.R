@@ -92,10 +92,13 @@
 #' @param sp result of [.foceiLapSplit()] or `NULL`
 #' @param ui rxode2 ui
 #' @param s symengine environment of the outer model
+#' @param act names of the states and of the direction symbols
 #' @return `sp`, with `cens` the indices of the two arguments and `censAux` the named value
-#'   columns when they were added
+#'   columns when they were added.  A df or transform that moves with a state or direction is not
+#'   a plain value, so then no censoring arguments are added and the fit takes the
+#'   finite-difference gradient.
 #' @noRd
-.foceiLapCensNodes <- function(sp, ui, s) {
+.foceiLapCensNodes <- function(sp, ui, s, act = character(0)) {
   if (is.null(sp) || !.foceiLapCensOn(ui) || !exists("rx_pred_f_", envir = s) || !exists("rx_rll_", envir = s)) {
     return(sp)
   }
@@ -113,6 +116,14 @@
       rx_chi_ = .g("rx_hi_", 1),
       rx_cnu_ = .foceiLapCensNuSym(.foceiLapCensNu(ui), ui, s)
     )
+    .moves <- vapply(
+      .aux,
+      function(.e) any(vapply(symengine::free_symbols(.e), symengine::get_str, "") %in% act),
+      logical(1)
+    )
+    if (any(.moves)) {
+      return(sp)
+    }
     sp$censAux <- .aux
   }
   sp$nodes <- c(sp$nodes, list(.f, .sd^2))

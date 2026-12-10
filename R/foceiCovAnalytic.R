@@ -2570,7 +2570,7 @@
       if (isTRUE(third) && order >= 2L && is.null(.lcc) && .ne > 0L && all(startsWith(dirs[seq_len(.ne)], "ETA_"))) {
         .lapU <- tryCatch(
           {
-            .sp <- .foceiLapCensNodes(.foceiLapSplit(.pred, c(.st, dirs)), ui, .s)
+            .sp <- .foceiLapCensNodes(.foceiLapSplit(.pred, c(.st, dirs)), ui, .s, c(.st, dirs))
             for (.cd in if (is.null(.sp)) character(0) else .covDirs) {
               .m <- .covMap[[.cd]]
               .sc <- if (!is.null(.m$scaleSE)) .m$scaleSE else symengine::S(.m$scale)
