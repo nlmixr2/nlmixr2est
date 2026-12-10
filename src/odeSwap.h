@@ -168,18 +168,9 @@ bool odeSwapAnyNdiffSet();       // true if any registered slot declared an ndif
 // (inner reading the outer model's table: 63 - 2 = 61, matching no endpoint) and
 // its rx_pred_/rx_r_/d(f)/d(eta)/rx_yj_ all silently evaluate to 0.
 //
-// odeSwapCmtDelta(slot) is how much the pooled table's raw CMT is off for that
-// slot: 0 unless a LARGER peer sized the pool and the two disagree.
-//
-// It is NOT applied anywhere yet.  Everything it needs is already available --
-// nSens comes straight from rxModelVars(obj)$sens, recorded at declare time -- so
-// this is purely ours to finish; nothing is required from rxode2.  What is not
-// simple is WHERE to apply it: rxode2 delivers CMT as a COVARIATE (op->cmtCov,
-// rxData.cpp) and refreshes it from the covariate arrays at the top of calc_lhs,
-// so writing ind->par_ptr beforehand is overwritten before the model reads it
-// (measured).  The interception point has to be the covariate column, for the
-// duration of a pooled solve.  Until that is built, multi-endpoint models simply
-// do not pool -- see the outerPoolOk gate in R/focei.R.
+// OdeSwapCmtScope below re-writes the rows for the reading model: in the covariate
+// column, because rxode2 delivers CMT as a covariate (op->cmtCov) and refreshes it at
+// the top of calc_lhs, so a value written to ind->par_ptr would be overwritten.
 //
 // NOTE the _CMT normalization itself is CORRECT and must not be "fixed" upstream:
 // it is what makes a model solved against its OWN translated table read the right
@@ -187,31 +178,30 @@ bool odeSwapAnyNdiffSet();       // true if any registered slot declared an ndif
 // What is unsupported is running several peers of different sensitivity depth over
 // ONE table -- that is the pool's own doing, so the rebase belongs here and applies
 // to pooled solves only.
-int  odeSwapCmtDelta(int slot);
 
 // RAII: re-base one subject's CMT covariate column for the duration of a pooled
 // solve/read with `slot`'s model, and restore it on every exit path.
 //
-// Only ENDPOINT rows are touched -- those whose |CMT| exceeds the physical
-// compartment count, which is the same `baseSize` rxode2's _CMT macro tests
-// against and is identical across peers (they share one user model).  Dose rows
-// (CMT <= nPhys) must NOT be shifted: the macro leaves them alone, so rebasing
-// them would send a dose into a different compartment.
+// A model's _CMT macro takes a raw CMT up to its base states (neq - nSens) as the
+// compartment itself and subtracts its nSens above them.  Both numbers differ between
+// the models of a fit: more sensitivity states, or extra base states (the contracted
+// Laplace adjoint and its sweep).  So a row is read with the POOL model's two numbers
+// and written with the reading model's.
 //
-// A no-op unless a larger peer sized the pool (odeSwapCmtDelta == 0), so plain
-// single-model fits and every standalone solve pay nothing.
+// A no-op for the model that sized the pool and for one with the same two numbers, so
+// plain single-model fits and every standalone solve pay nothing.
 struct OdeSwapCmtScope {
   OdeSwapCmtScope(int slot, rx_solving_options *op, rx_solving_options_ind *ind);
   ~OdeSwapCmtScope();
   OdeSwapCmtScope(const OdeSwapCmtScope &) = delete;
   OdeSwapCmtScope &operator=(const OdeSwapCmtScope &) = delete;
-  bool active() const { return _delta != 0; }
+  bool active() const { return _on; }
 private:
   rx_solving_options *_op = NULL;
   rx_solving_options_ind *_ind = NULL;
-  int _delta = 0;
-  int _nPhys = 0;
-  void shift(int by);
+  bool _on = false;
+  int _poolBase = 0, _poolSens = 0, _slotBase = 0, _slotSens = 0;   // rxode2's own _CMT thresholds and offsets
+  void shift();
   void unshift();                                  // restore what shift() overwrote
   std::vector<std::pair<int,int> > _saved;         // (row, pool-basis CMT) shift() wrote
 };
