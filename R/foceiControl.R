@@ -1415,7 +1415,7 @@
 #'   difference.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
 #'   subjects declined.
 #'   The objective is evaluated with the first-order mode correction (the
-#'   Lagrangian at the computed mode, `lik += 0.5 * u' lp`: the log-determinant's
+#'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 #'   first-order error in the inner mode is cancelled with the multiplier of the
 #'   last gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it off).
 #'

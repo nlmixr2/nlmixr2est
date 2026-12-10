@@ -1598,7 +1598,7 @@ fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 tighter tolerance, and only one that still fails takes the finite
 difference.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
 subjects declined.  The objective is evaluated with the first-order mode correction (the
-Lagrangian at the computed mode, \code{lik += 0.5 * u' lp}: the log-determinant's
+Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 first-order error in the inner mode is cancelled with the multiplier of the
 last gradient call; \code{options(nlmixr2est.objLagrangian = FALSE)} turns it off).}
 }
