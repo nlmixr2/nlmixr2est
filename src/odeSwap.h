@@ -46,7 +46,8 @@ enum OdeSwapSlot {
   odeSlotOuterNode,   // rxOuterNode:    same directions at order 1, for AGQ nodes
   odeSlotOuterCov,    // rxOuterCov:     covariance model over its own direction set
   odeSlotTable,       // rxTablePred:    post-fit table predOnly model (tablePool.cpp)
-  odeSlotLapH,        // rxLapH:         first-order inner system swept once for the Laplace objective's H (laplaceAdjointH)
+  odeSlotLapH,        // rxLapH:         first-order inner system swept once for the Laplace objective's H
+                      //                 (laplaceAdjointH)
   odeSlotN
 };
 

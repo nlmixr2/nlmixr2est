@@ -80,6 +80,7 @@ NULL
 
 #' First reason of one stage of the Laplace decline table
 #' @param stage `"control"` or `"text"`
+#' @param skip names of checks left out (the objective's Hessian sweep forms an eta in a dosing modifier itself)
 #' @param x the stage's input
 #' @param skip names of checks left out (the sweep Hessian's plan: `"trustHessian"`, and `"etaPolish"`: the matrix
 #'   is evaluated at the objective's modes, polished or not)

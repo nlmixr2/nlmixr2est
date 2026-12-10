@@ -5073,7 +5073,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
       c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)))
     },
     # the objective's Hessian from one sweep replaces the second-order inner model in the bundle
-    if (.foceiLapHOn()) "laplaceAdjointH",
+    if (.foceiLapHOn()) c("laplaceAdjointH", .foceiHessianSweepDoses(.ui)),
     if (!.foceiLapJetOn()) "laplaceNoJet",
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
@@ -6686,6 +6686,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## injection is compartment-count guarded, so the smaller pred model solved in
   ## the same loop skips it safely.  Reset on exit.
   .eventSens <- tryCatch(.ret$control$eventSens, error = function(e) "jump")
+  ## laplaceAdjointH: the sweep model of the Llik build, when there is one, is the one that reads the pool's parameters
+  ## in the order of the inner model the core registers (innerLlik); its companion tables are the other build's
+  if (.foceiLapHOn() && exists("model", .ret) && !is.null(.ret$model$lapHModLlik) && !is.null(.ret$model$lapH)) {
+    .ret$model$lapHMod <- .ret$model$lapHModLlik
+  }
   ## laplaceAdjointH: the sweep model's companion tables for the core (NULL clears what an earlier fit left)
   if (.foceiLapHOn() && exists("model", .ret) && !is.null(.ret$model$lapHWhy)) {
     .foceiLapHSay(.ret$model$lapHWhy)
