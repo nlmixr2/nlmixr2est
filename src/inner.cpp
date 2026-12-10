@@ -21415,8 +21415,11 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
     for (int l = 0; l < neta && eta3; ++l) eta3 = dir3[(size_t)l] != 0;
   }
   std::vector<VaeOuterE> Es((size_t)nsub);
-  std::vector<char> pen((size_t)nsub, 0);       // penalized by the objective: no term in the gradient
-  for (int i = 0; i < nsub; ++i) pen[(size_t)i] = foceiSubjectPenalized(i) ? 1 : 0;
+  // penalized by the objective: no term in the gradient.  lik[0] describes the objective's
+  // point only; a caller-supplied point (foceiGradPooledDirect_) keeps every subject.
+  std::vector<char> pen((size_t)nsub, 0);
+  if (gradInnerScore)
+    for (int i = 0; i < nsub; ++i) pen[(size_t)i] = foceiSubjectPenalized(i) ? 1 : 0;
   // tr(Hi dH) along the eta shift sh plus (s >= 0) the direction s itself:
   // dH_lm = -sum_o [A3(l,m,s) + sum_r A3(l,m,r) sh_r]
   auto trDH = [&](int i, const arma::vec &sh, int s) {
