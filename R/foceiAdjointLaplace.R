@@ -442,11 +442,12 @@ NULL
 #'     D_d LF = sum_v (L F_v V_vd + F_v D_d sigma_v + 2 sum_k D_k F_v sum_l W_kl V_v,ld)     (d3)
 #' @param st,eta,dirs,wNames as in `.foceiLapSweepModel()`
 #' @param state `function(x, d[, k])`: the name of the tangent of state x along d (and eta k), `"0"` when pruned
-#' @return the four functions, and `lines()`: the intermediate lines they need
+#' @return the four functions, `val` (the expression itself), and `lines()`: the intermediate lines they need, `ex` the
+#'   model's expressions and their derivatives (their common subexpressions are still to be shared) and then `sum`
 #' @noRd
 .foceiLapChain <- function(st, eta, dirs, wNames, state) {
   .vars <- c(st, dirs)
-  .txt <- character(0)
+  .raw <- .txt <- character(0)
   .kids <- new.env(parent = emptyenv())
   .let <- function(.t) {
     if (grepl("^([A-Za-z_][A-Za-z0-9_.]*|[0-9.]+)$", .t)) {
@@ -456,6 +457,13 @@ NULL
       .txt <<- c(.txt, .t)
     }
     sprintf("rx_tc_%d_", match(.t, .txt))
+  }
+  .ofModel <- function(.t) {
+    .t <- .foceiUnbracket(.t)
+    if (!.t %in% .raw) {
+      .raw <<- c(.raw, .t)
+    }
+    sprintf("rx_td_%d_", match(.t, .raw))
   }
   .sum <- function(.t) {
     .t <- unlist(.t)
@@ -478,9 +486,9 @@ NULL
       .r <- list()
       for (.u in .vars) {
         .d <- symengine::D(.ex, symengine::S(.u)) # (rxFromSE() evaluates no call)
-        .t <- .foceiUnbracket(rxode2::rxFromSE(.d))
+        .t <- rxode2::rxFromSE(.d)
         if (!.t %in% c("0", "0.0", "")) {
-          .r[[.u]] <- list(v = .u, ex = .d, t = .let(.t))
+          .r[[.u]] <- list(v = .u, ex = .d, t = if (grepl("^[0-9.]+$", .t)) .t else .ofModel(.t))
         }
       }
       .kids[[.key]] <- .r
@@ -535,7 +543,11 @@ NULL
     d2 = .d2,
     con = .con,
     d3 = .d3,
-    lines = function() if (length(.txt)) sprintf("rx_tc_%d_~%s", seq_along(.txt), .txt) else character(0)
+    val = function(.ex) .ofModel(rxode2::rxFromSE(.ex)),
+    lines = function() {
+      .ln <- function(.p, .t) if (length(.t)) sprintf("rx_%s_%d_~%s", .p, seq_along(.t), .t) else character(0)
+      list(ex = .ln("td", .raw), sum = .ln("tc", .txt))
+    }
   )
 }
 
@@ -633,6 +645,7 @@ NULL
     .t3 <- character(0)
     for (.x in .st) {
       .f <- sgSe[[.x]]
+      .set(.x, function() .w$val(.f))
       .set(paste0("rx_sg_", .x), function() .w$con(.f))
       for (.d in .dirs) {
         .set(.sens(.x, .d), function() .w$d1(.f, .d))
@@ -648,7 +661,7 @@ NULL
     # side by side)
     .of <- function(.ex, .nm) {
       .o <- c(
-        lapply(.ex, .toRx),
+        lapply(.ex, .w$val),
         lapply(.ex, function(.e) vapply(.eta, function(.k) .w$d1(.e, .k), "")),
         lapply(.ex, .w$con)
       )
@@ -671,6 +684,13 @@ NULL
     eLines <- .all
     .t1 <- .t2 <- character(0)
     .tmp <- .w$lines()
+    if (isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE))) {
+      .tmp$ex <- tryCatch(
+        rxode2::rxOptExpr(paste(.tmp$ex, collapse = "\n"), "Laplace sweep model", parallel = .optExprCores(ui)),
+        error = function(e) .tmp$ex
+      )
+    }
+    .tmp <- unlist(.tmp)
   }
   .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
   # a censored fit: the tangents of the censored density's arguments (their second derivatives in those arguments
@@ -704,7 +724,7 @@ NULL
     return(.foceiAnalyticNote("the sweep model's companion did not build"))
   }
   .modTxt <- .body
-  if (isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE))) {
+  if (is.null(jet) && isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE))) {
     .modTxt <- tryCatch(
       rxode2::rxOptExpr(.modTxt, "Laplace sweep model", parallel = .optExprCores(ui)),
       error = function(e) .modTxt
