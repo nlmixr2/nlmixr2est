@@ -20,6 +20,10 @@
 
 ## Bug fixes
 
+- With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
+  fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
+  `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
+  and `lbfgsb3c` do.
 - With `fast = TRUE`, the gradient of a Laplace fit with `ll()` endpoints no longer adds the terms of a
   subject the objective penalizes (inner Hessian not positive definite); that subject is a constant
   of the objective, so the gradient now matches the objective's finite difference.
