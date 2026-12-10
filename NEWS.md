@@ -11,6 +11,10 @@
 
 ## Performance
 
+- The forward analytic gradient of `ll()` / Laplace fits (`fast = TRUE`) of a model with a random effect in an initial
+  value now carries the third-order eta block as well, so the derivative of the inner Hessian is exact instead of
+  differenced.
+
 - The forward analytic gradient of `ll()` / Laplace fits (`fast = TRUE`) no longer compiles the
   second- and third-order derivatives of the log-density as expanded output lines.  The outer
   model carries the few arguments of the log-density (prediction and scale of a Gaussian
