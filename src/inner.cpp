@@ -22244,14 +22244,30 @@ static std::vector<int> adjChkReadStat(int nsub, const std::vector<std::pair<int
 // A subject that failed the check is solved again at a tighter tolerance (the same solver: fewer unresolved steps, so a
 // reversal that verifies), up to adjChkRungs times by adjChkFactor; what still fails is left to the caller
 // (FOCEI: the per-subject finite difference; Laplace / AGQ: the whole-fit restart)
+// the subjects a ladder rung re-solves, cleared for the solve; their count
 template <typename Sub>
-static void adjChkReset(int nsub, const std::vector<char> &redo, std::vector<VaeOuterE> &Es, std::vector<Sub> &S,
-                        std::vector<char> &pre, std::vector<int> &ok, bool keepCHi) {
-  for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
+static int adjChkRungReset(int nsub, const std::vector<int> &st, std::vector<char> &redo, std::vector<int> &ok,
+                           std::vector<char> &pre, std::vector<VaeOuterE> &Es, std::vector<Sub> &S, bool keepH) {
+  int k = 0;
+  for (int i = 0; i < nsub; ++i) {
+    redo[(size_t)i] = st[(size_t)i] == 2;
+    if (!redo[(size_t)i]) continue;
+    k++;
     ok[(size_t)i] = 0; pre[(size_t)i] = 0; Es[(size_t)i] = VaeOuterE();
     Sub fresh;
-    if (keepCHi) { fresh.C = S[(size_t)i].C; fresh.Hi = S[(size_t)i].Hi; }   // Laplace: set before the solve
+    if (keepH) { fresh.C = S[(size_t)i].C; fresh.Hi = S[(size_t)i].Hi; }   // Laplace: set before the solve
     S[(size_t)i] = fresh;
+  }
+  return k;
+}
+// a re-solve that died (no seed callback ran, so the subject has no pieces: ok = 0) or whose pieces were refused is a failed
+// subject whatever status the engine kept for it (a solve error leaves it 0): 3, which the ladder does not repeat
+static void adjChkRungStat(int nsub, const std::vector<char> &redo, const std::vector<int> &ok,
+                           const std::vector<int> &cur, std::vector<int> &st) {
+  for (int i = 0; i < nsub; ++i) {
+    if (!redo[(size_t)i]) continue;
+    st[(size_t)i] = (!ok[(size_t)i] && cur[(size_t)i] != 2) ? 3 : cur[(size_t)i];
+    if (st[(size_t)i] != 2 && st[(size_t)i] != 3) op_focei.nAdjChkRetight++;
   }
 }
 template <typename Sub>
@@ -22262,24 +22278,17 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
                          const arma::mat *priv) {
   double a0 = NA_REAL, r0 = NA_REAL;
   rxGetSolveAtolRtol(&a0, &r0);
+  if (!R_FINITE(a0) || !R_FINITE(r0)) return;
   std::vector<char> redo((size_t)nsub, 0);
   double fac = 1.0;
-  for (int rung = 1; rung <= adjChkRungs && R_FINITE(a0) && R_FINITE(r0); ++rung) {
-    int k = 0;
-    for (int i = 0; i < nsub; ++i) { redo[(size_t)i] = st[(size_t)i] == 2; k += redo[(size_t)i]; }
-    if (k == 0 || r0 / (fac * adjChkFactor) < adjChkRtolFloor) break;
+  for (int rung = 1; rung <= adjChkRungs; ++rung) {
+    if (r0 / (fac * adjChkFactor) < adjChkRtolFloor) break;
+    if (adjChkRungReset(nsub, st, redo, ok, pre, Es, S, priv != nullptr) == 0) break;
     fac *= adjChkFactor;
-    adjChkReset(nsub, redo, Es, S, pre, ok, priv != nullptr);
     rxSetSolveAtolRtol(a0 / fac, r0 / fac);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, &redo, priv);
     rxSetSolveAtolRtol(a0, r0);
-    const std::vector<int> cur = adjChkReadStat(nsub, force, rung, &redo, ok);
-    for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
-      // a re-solve that died (no seed callback ran, so the subject has no pieces: ok = 0) or whose pieces were refused is a failed
-      // subject whatever status the engine kept for it (a solve error leaves it 0): 3, which the ladder does not repeat
-      st[(size_t)i] = (!ok[(size_t)i] && cur[(size_t)i] != 2) ? 3 : cur[(size_t)i];
-      if (st[(size_t)i] != 2 && st[(size_t)i] != 3) op_focei.nAdjChkRetight++;
-    }
+    adjChkRungStat(nsub, redo, ok, adjChkReadStat(nsub, force, rung, &redo, ok), st);
   }
 }
 // rxode2's reversal check of an adjoint solve, for every route that sweeps one (FOCEI / FOCE, Laplace, AGQ): armed before the
@@ -23582,6 +23591,15 @@ static void adjCbReadPop(int nPrev, const double *grad, int neta, int nAdj, int 
   S.dSth.set_size(neta, nAdj);
   for (int l = 0; l < neta; ++l) for (int r = 0; r < nAdj; ++r) S.dSth(l, r) = grad[(size_t)(1 + l) * np + r];
 }
+// lambda = H^-1 u = mu - 2 H^-1 G, G the inner score at ehat (Omega^-1 eta + the observations' rho_f a + rho_R aR;
+// FOCE: R frozen, no aR term)
+static void adjCbLam(const arma::mat &H, const arma::vec &ehat, const arma::mat &Oi, const VaeOuterE &E, bool foce,
+                     AdjSub &S) {
+  arma::vec Gs = Oi * ehat + E.a.t() * S.K.rf;
+  if (!foce) Gs += E.aR.t() * S.K.rR;
+  arma::vec x;
+  if (Gs.is_finite() && arma::solve(x, H, Gs) && x.is_finite()) S.lam = S.K.mu - 2.0 * x;
+}
 // pass 1 of a mode with H sets (eta, AGQ H, AGQ H + A): the exact Hessian, then A's or the mode's quadratures
 static void adjCbQuadH(int cSub, const arma::mat &Q, int nAdj, int neta, const AdjCtx &X, AdjSub &S, int &ok) {
   const AdjMode &M = X.mode;
@@ -23598,14 +23616,7 @@ static void adjCbQuadH(int cSub, const arma::mat &Q, int nAdj, int neta, const A
   const arma::vec rhs = Q.row(neta).cols(nAdj, nAdj + neta - 1).t() + 2.0 * (*X.Oi) * ehat;
   if (!foceiAdjMu(S.K, E.a, E.aR, H, rhs, S.floored, M.foce, M.foce && M.E0 != nullptr, M.live)) return;
   S.lam.reset();
-  if (_lagMode > 0 && !M.live) {
-    // lambda = H^-1 u = mu - 2 H^-1 G, G the inner score at ehat (Omega^-1 eta + the observations' rho_f a + rho_R aR;
-    // FOCE: R frozen, no aR term)
-    arma::vec Gs = *X.Oi * ehat + E.a.t() * S.K.rf;
-    if (!M.foce) Gs += E.aR.t() * S.K.rR;
-    arma::vec x;
-    if (Gs.is_finite() && arma::solve(x, H, Gs) && x.is_finite()) S.lam = S.K.mu - 2.0 * x;
-  }
+  if (_lagMode > 0 && !M.live) adjCbLam(H, ehat, *X.Oi, E, M.foce, S);
   // the swept thetas: A's quadratures less mu_l times the H sets'
   S.out.assign((size_t)nAdj, 0.0);
   for (int r = 0; r < nAdj; ++r) S.out[(size_t)r] = Q(neta, r) - arma::dot(S.K.mu, Q.col(r).head(neta));
@@ -23645,6 +23656,18 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
     return adjCb0(cSub, pass, nPrev, grad, nobs, nBase, np, outSeed, X);
   });
 }
+// the plain node model carries no tangent states: rxode2 says per subject whether the solve needed the check (3) or failed it
+static void adjNodeChkStat(int nsub, bool chkOn, const std::vector<int> &ok, std::vector<int> &chkStat) {
+  chkStat.assign((size_t)nsub, 0);
+  // (NLMIXR2EST_AGQ_SKIPSTAT: TEST HOOK, the mutation of this read)
+  if (nmAdjCheckStat == NULL || chkOn || getenv("NLMIXR2EST_AGQ_SKIPSTAT") != NULL) return;
+  nmAdjCheckStat(nsub, chkStat.data());
+  // a node whose solve died, or whose pieces were refused, has no pieces (ok = 0) and no status: a failed subject like the checked
+  // route's (3), so it too is solved again on the checked model, where the ladder counts and names it if it fails there.  The AGQ
+  // callbacks skip no subject on purpose (an undefined determinant Hessian declines the gradient instead), so ok = 0 is never benign.
+  for (int i = 0; i < nsub; ++i)
+    if (chkStat[(size_t)i] == 0 && !ok[(size_t)i]) chkStat[(size_t)i] = 3;
+}
 // THE engine call of the adjoint route (the seeded sweep): the subjects' forward solves of the adjoint model at
 // (theta, ebes) with the user's solver, and between each forward solve and its backward sweep adjCb, which reads
 // the outputs, hands the engine its seed sets and takes the quadratures of every set.
@@ -23676,19 +23699,7 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   // rxode2's check of the reversal: with the tangent map a subject that needs it is verified (else it comes back refused)
   const bool chkOn = adjChkArm(G);
   outerSolveFill(slot, fns, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, nullptr, priv);
-  // the plain node model carries no tangent states: rxode2 says per subject whether the solve needed the check (3) or failed it
-  if (chkStat != nullptr) {
-    chkStat->assign((size_t)nsub, 0);
-    // (NLMIXR2EST_AGQ_SKIPSTAT: TEST HOOK, the mutation of this read)
-    if (nmAdjCheckStat != NULL && !chkOn && getenv("NLMIXR2EST_AGQ_SKIPSTAT") == NULL) {
-      nmAdjCheckStat(nsub, chkStat->data());
-      // a node whose solve died, or whose pieces were refused, has no pieces (ok = 0) and no status: a failed subject like the checked
-      // route's (3), so it too is solved again on the checked model, where the ladder counts and names it if it fails there.  The AGQ
-      // callbacks skip no subject on purpose (an undefined determinant Hessian declines the gradient instead), so ok = 0 is never benign.
-      for (int i = 0; i < nsub; ++i)
-        if ((*chkStat)[(size_t)i] == 0 && !ok[(size_t)i]) (*chkStat)[(size_t)i] = 3;
-    }
-  }
+  if (chkStat != nullptr) adjNodeChkStat(nsub, chkOn, ok, *chkStat);
   if (chkOn) adjChkRun(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok, priv);
   int n = 0;
   for (int i = 0; i < nsub; ++i) {

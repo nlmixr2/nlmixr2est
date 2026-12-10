@@ -121,8 +121,9 @@
         .amA <- tryCatch(
           {
             .fmA <- if (is.null(e$model)) ui$foceiModel else e$model
-            if (inherits(.fmA$outerNode, "rxode2") && !is.null(.fmA$outerNodeMeta) &&
-              isTRUE(.fmA$outerNodeMeta$adj$plain)) {
+            if (
+              inherits(.fmA$outerNode, "rxode2") && !is.null(.fmA$outerNodeMeta) && isTRUE(.fmA$outerNodeMeta$adj$plain)
+            ) {
               c(list(augMod = .fmA$outerNode), .fmA$outerNodeMeta)
             }
           },
@@ -990,8 +991,15 @@
       return(NULL)
     }
     return(list(
-      predf = .predf, f1 = .e, f2 = .e, iiF = .e, jjF = .e, fDirIdx = .e, nd = length(am$dirs),
-      hasR = FALSE, hasT = FALSE
+      predf = .predf,
+      f1 = .e,
+      f2 = .e,
+      iiF = .e,
+      jjF = .e,
+      fDirIdx = .e,
+      nd = length(am$dirs),
+      hasR = FALSE,
+      hasT = FALSE
     ))
   }
   .rvarf <- .ix("rx_rvarf_")
@@ -1003,10 +1011,25 @@
     return(NULL)
   }
   list(
-    predf = .predf, f1 = .e, f2 = .e, iiF = .e, jjF = .e, fDirIdx = .e, nd = length(am$dirs),
-    hasR = TRUE, hasT = FALSE, rvarf = .rvarf, rvar1 = .e, rvar2 = .e, ii = .e, jj = .e,
-    rsig = if (is.null(.rsig)) .e else .rsig, rsig2 = .e,
-    rsig1 = lapply(seq_along(.cm$rsig), function(.i) .e), sigA = .e, sigB = .e
+    predf = .predf,
+    f1 = .e,
+    f2 = .e,
+    iiF = .e,
+    jjF = .e,
+    fDirIdx = .e,
+    nd = length(am$dirs),
+    hasR = TRUE,
+    hasT = FALSE,
+    rvarf = .rvarf,
+    rvar1 = .e,
+    rvar2 = .e,
+    ii = .e,
+    jj = .e,
+    rsig = if (is.null(.rsig)) .e else .rsig,
+    rsig2 = .e,
+    rsig1 = lapply(seq_along(.cm$rsig), function(.i) .e),
+    sigA = .e,
+    sigB = .e
   )
 }
 
