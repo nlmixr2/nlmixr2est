@@ -9299,6 +9299,13 @@ static void loadGradPooledSetupLs(List st, FoceiGradPooledSetup &G) {
   G.lsOn = G.lsKap >= 0 && (int)G.lsType.size() == G.nth && G.hsDim[3] == 0 &&
     G.hsDim[2] == (G.lsCens >= 0 && G.lsCt >= 0 ? 3 * G.neta + 6 : G.neta + 2);
 }
+// The columns of a sweep model of its own (a FOCE/FOCEI fit whose gradient is the adjoint's)
+static void loadGradPooledSetupHsCols(List st, FoceiGradPooledSetup &G) {
+  if (G.isLL || G.hsFn == nullptr || !st.containsElementNamed("hsCols")) return;
+  colsFromList(as<List>(st["hsCols"]), G.hsCols);
+  G.hsSigCol = _ivFrom(st["hsSigCol"]);
+  G.hsOwn = true;
+}
 // The sweep Hessian's companion model (hsTrans), when rxode2 has the engine entry points
 static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
   if (!st.containsElementNamed("hsTrans") || !nmAdjSweepEngineOk()) return;
@@ -9313,11 +9320,7 @@ static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
   // (rxode2 forms their terms)
   if (G.hsDim.size() != 4 || (G.hsDim[3] != 0 && G.hsDim[3] != 2 && G.hsDim[3] != 3)) G.hsFn = nullptr;
   if (G.isLL && G.hsFn != nullptr && st.containsElementNamed("lsCols")) loadGradPooledSetupLs(st, G);
-  if (!G.isLL && G.hsFn != nullptr && st.containsElementNamed("hsCols")) {
-    colsFromList(as<List>(st["hsCols"]), G.hsCols);
-    G.hsSigCol = _ivFrom(st["hsSigCol"]);
-    G.hsOwn = true;
-  }
+  loadGradPooledSetupHsCols(st, G);
 }
 // The adjoint gradient's optional tangent check (adjChkTan/adjChkPar)
 static void loadGradPooledSetupAdjChk(List st, FoceiGradPooledSetup &G) {
