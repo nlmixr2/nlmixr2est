@@ -113,10 +113,35 @@
   .ret
 }
 
+#' Thetas informing the likelihood of one `ll()` endpoint
+#'
+#' A linCmt()/ODE state hides the assignments that feed it, so every variable
+#' read by a structural line before the endpoint (one not feeding the `ll()`
+#' expression directly, or a `d/dt()`-style line) counts as a prediction
+#' dependency; only thetas reaching the likelihood outside the structural
+#' model (a residual scale, say) remain as likelihood thetas.
+#'
+#' @inheritParams .saemEndpointCandidates
+#' @return list with `resid`, `predDeps`, `skip` and `argRange`
+#' @noRd
+.saemLlEndpointCandidates <- function(ui, i, lines, lhs) {
+  .pred <- ui$predDf
+  .idx <- .pred$line[i]
+  .rhs <- sub("^[^~]*~", "", lines[.idx])
+  .resid <- .rxMtimeDeps(lines, lhs, .idx, .rhs)
+  .predDeps <- .rxMtimeDeps(lines, lhs, .idx, paste(.pred$var[i]))
+  # error lines are masked to NA in lhs; skip every endpoint line
+  .struct <- setdiff(which(seq_along(lines) < .idx & (is.na(lhs) | !(lhs %in% .resid))), .pred$line)
+  for (.s in .struct) {
+    .predDeps <- c(.predDeps, .rxMtimeDeps(lines, lhs, .s, sub("^[^=~]*(<-|=|~)", "", lines[.s])))
+  }
+  list(resid = .resid, predDeps = unique(.predDeps), skip = character(0), argRange = list())
+}
+
 #' Thetas informing each likelihood endpoint of a model
 #'
 #' @param ui rxode2 ui
-#' @return list with `resid`, `predDeps`, `skip`, `argRange` and `ll`
+#' @return list with `resid`, `predDeps`, `skip` and `argRange`
 #' @noRd
 .saemLikelihoodCandidates <- function(ui) {
   .pred <- ui$predDf
@@ -125,19 +150,17 @@
   # an error model `cp ~ add(a)` is not an assignment to cp; treating it as one
   # pulls one endpoint's residual thetas into a later endpoint's prediction
   .lhs[.pred$line] <- NA_character_
-  .all <- list(resid = character(0), predDeps = character(0), skip = character(0), argRange = list(), ll = character(0))
+  .all <- list(resid = character(0), predDeps = character(0), skip = character(0), argRange = list())
   for (i in seq_along(.pred$cond)) {
     .dist <- paste(.pred$distribution[i])
     if (.dist == "ordinal") {
       next
     }
-    if (.dist == "LL") {
-      # ll() has no separate prediction, and a linCmt()/ODE state hides the
-      # assignments behind it, so every theta in the model informs it
-      .all$ll <- unlist(lapply(ui$lstExpr, all.vars))
-      next
+    .one <- if (.dist == "LL") {
+      .saemLlEndpointCandidates(ui, i, .lines, .lhs)
+    } else {
+      .saemEndpointCandidates(ui, i, .lines, .lhs)
     }
-    .one <- .saemEndpointCandidates(ui, i, .lines, .lhs)
     for (.n in c("resid", "predDeps", "skip", "argRange")) {
       .all[[.n]] <- c(.all[[.n]], .one[[.n]])
     }
@@ -168,7 +191,7 @@
   # a covariate coefficient on a theta with an eta is estimated by saem's regression
   .cov <- ui$muRefCovariateDataFrame
   .covOnEta <- .cov$covariateParameter[.cov$theta %in% ui$muRefDataFrame$theta]
-  .keep <- c(setdiff(.cand$resid, .cand$predDeps), .cand$ll)
+  .keep <- setdiff(.cand$resid, .cand$predDeps)
   .thetas <- setdiff(intersect(unique(.keep), .est), c(ui$muRefDataFrame$theta, .covOnEta, .cand$skip))
   if (length(.thetas) == 0L) {
     return(.empty)
