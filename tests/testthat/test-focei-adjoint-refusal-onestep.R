@@ -138,8 +138,17 @@ nmTest({
     }
     .failed <- if (is.null(.n)) 0L else .n[["failed"]]
     .info <- paste0(
-      method, ", maxsteps ", ms, ": error ", signif(.err, 3), ", restart messages ", .again, ", failed subjects ",
-      .failed, ", named ", length(.named)
+      method,
+      ", maxsteps ",
+      ms,
+      ": error ",
+      signif(.err, 3),
+      ", restart messages ",
+      .again,
+      ", failed subjects ",
+      .failed,
+      ", named ",
+      length(.named)
     )
     expect_lte(.again, 1L, label = .info)
     expect_true(.fin, info = .info)
@@ -165,30 +174,48 @@ nmTest({
   for (.method in c("dop853", "ros4")) {
     local({
       .method <- .method
-      test_that(paste0(
-        .method,
-        ": a solve that runs out of steps gives the right gradient or an announced one; every dead subject is counted and named"
-      ), {
-        .skipM(.method)
-        .ref <- .one(.method, FALSE, 50000L)
-        # the step counts of the plain solve: the ten short subjects, then all twelve
-        .m0 <- .stepsNeeded(.method, .d[.d$ID > 2L, ])
-        .m1 <- .stepsNeeded(.method, .d)
-        expect_gt(.m1, 2L * .m0)
-        expect_lt(.m1, 20000L)
-        # from a little below the short subjects' count to the long subjects' (the two long subjects die first), every
-        # value visited is checked
-        .ms <- unique(as.integer(c(.m0 - 1L, .m0, round(.m0 + (.m1 - .m0) * c(0.05, 0.3, 0.6, 0.9)), .m1 - 1L, .m1, .m1 + 8L)))
-        .got <- lapply(.ms, function(.k) .check(.method, .k, .ref))
-        .res <- do.call(rbind, lapply(.got, function(.x) data.frame(again = .x$again, failed = .x$failed, stopped = isTRUE(.x$stopped))))
-        # the range reaches fits that keep the adjoint gradient
-        expect_true(any(.res$again == 0L & !.res$stopped), info = "some maxsteps keeps the adjoint gradient")
-        # the long subjects die before the short ones: some maxsteps has dead subjects, counted and named, or a restart said so
-        expect_true(any(.res$failed > 0L | .res$again > 0L), info = paste0("some maxsteps kills a subject with ", .method))
-        # ros4: the two long subjects die in the recorded adjoint solve alone (the objective's solve passes): each is counted,
-        # named and differenced, the other ten keep the adjoint gradient
-        if (.method == "ros4") expect_true(any(.res$failed > 0L & .res$again == 0L), info = "ros4: dead subjects differenced")
-      })
+      test_that(
+        paste0(
+          .method,
+          ": a solve that runs out of steps gives the right gradient or an announced one; every dead subject is counted and named"
+        ),
+        {
+          .skipM(.method)
+          .ref <- .one(.method, FALSE, 50000L)
+          # the step counts of the plain solve: the ten short subjects, then all twelve
+          .m0 <- .stepsNeeded(.method, .d[.d$ID > 2L, ])
+          .m1 <- .stepsNeeded(.method, .d)
+          expect_gt(.m1, 2L * .m0)
+          expect_lt(.m1, 20000L)
+          # from a little below the short subjects' count to the long subjects' (the two long subjects die first), every
+          # value visited is checked
+          .ms <- unique(as.integer(c(
+            .m0 - 1L,
+            .m0,
+            round(.m0 + (.m1 - .m0) * c(0.05, 0.3, 0.6, 0.9)),
+            .m1 - 1L,
+            .m1,
+            .m1 + 8L
+          )))
+          .got <- lapply(.ms, function(.k) .check(.method, .k, .ref))
+          .res <- do.call(
+            rbind,
+            lapply(.got, function(.x) data.frame(again = .x$again, failed = .x$failed, stopped = isTRUE(.x$stopped)))
+          )
+          # the range reaches fits that keep the adjoint gradient
+          expect_true(any(.res$again == 0L & !.res$stopped), info = "some maxsteps keeps the adjoint gradient")
+          # the long subjects die before the short ones: some maxsteps has dead subjects, counted and named, or a restart said so
+          expect_true(
+            any(.res$failed > 0L | .res$again > 0L),
+            info = paste0("some maxsteps kills a subject with ", .method)
+          )
+          # ros4: the two long subjects die in the recorded adjoint solve alone (the objective's solve passes): each is counted,
+          # named and differenced, the other ten keep the adjoint gradient
+          if (.method == "ros4") {
+            expect_true(any(.res$failed > 0L & .res$again == 0L), info = "ros4: dead subjects differenced")
+          }
+        }
+      )
     })
   }
 })
