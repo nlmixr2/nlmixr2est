@@ -235,6 +235,11 @@
   the k-th EM iteration takes the step `1/(k + 1)^emStepExp` (`1/k^emStepExp`
   with `nBurn = 0`).  The default 1 keeps the previous schedule; Monolix uses
   0.7.
+- The imp covariance (`covMethod = "imp"`, the `imp`/`impmap` default) no
+  longer solves the model at the finite-difference points that move a theta
+  and an Omega parameter: Omega enters only the eta prior, so each such point
+  reuses its theta's diagonal leg.  The standard errors are unchanged; on a
+  7-parameter `imp` fit the whole fit took 42 s instead of 79 s (#1696).
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
@@ -666,6 +671,9 @@
 
 ## Bug fixes
 
+- Closed-form `dnorm()`/`dt()`/`dcauchy()` endpoints keep the grouping of a compound argument, so `ar() + dnorm()` no longer runs to `ar1.cor = 1` (#1716).
+- A failed ODE solve at an n1qn1 line-search trial point in the inner eta optimisation is a barrier, not the end of the subject's optimisation, so the empirical Bayes estimate no longer stops short of the mode on stiff trial etas (#1715).
+- The `|r|` covariance repair uses the eigendecomposition of R instead of `sqrtm(R %*% R)`, which squared its condition number and failed on flat directions, and an analytic-covariance request whose R is not usable is named in the message (#1702).
 - `covFull = TRUE` repairs an indefinite full R the way the native theta step does, so the reported covariance no longer depends on the sign of a noise-level eigenvalue (#1698).
 
 - The persisted FOCEi model cache (`rxCreateCache()`) is now also keyed on the
@@ -840,6 +848,10 @@
   the package is unloaded (#1502).
 
 ### Covariance
+
+- `est = "imp"`, `"impmap"` and `"qrpem"` with `covMethod = "imp"` now report the
+  covariance's time under `fit$time$covariance`; it was counted as `optimize`
+  time, leaving `covariance` at 0 s (#1697).
 
 - `est = "saem"` with `covMethod = "sa"` now reports its covariance phase under
   `fit$time$covariance`; it was counted as `saem` time, leaving `covariance`

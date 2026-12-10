@@ -1727,6 +1727,15 @@ rxGetDistributionFoceiLines <- function(line) {
     if (.fn != as.character(.l[[3]][[1]])) {
       .a <- .a[-1] # llikX*(i, ...)
     }
+    # parenthesize compound arguments: the model text is parsed again, and `x - (f + e)`
+    # or `y / (s1 * s2)` must not lose its grouping
+    .a <- lapply(.a, function(.x) {
+      if (is.call(.x) && !identical(.x[[1]], quote(`(`))) {
+        call("(", .x)
+      } else {
+        .x
+      }
+    })
     names(.a) <- c("x", "a", "b", "c")[seq_along(.a)]
     bquote(rx_pred_ ~ .(do.call(substitute, list(.form, .a))))
   })
@@ -5225,28 +5234,21 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
 
 #' A nearly singular omega, corrected when the correction is small
 #'
-#' The rule FOCEi's covariance step uses for "r+": Schnabel-Eskow's modified
-#' Cholesky factorization (`cholSE()`) adds `E` to the diagonal, and the
-#' correction is accepted when every `E` is within `cholAccept`.
+#' The "+" rung of FOCEi's covariance step (`covAccept_()`): Schnabel-Eskow's
+#' modified Cholesky factorization adds `E` to the diagonal, accepted when every
+#' `E` is within `cholAccept`.
 #'
 #' @param om omega matrix that is not positive definite
 #' @param cholAccept largest diagonal correction accepted
 #' @return `om + diag(E)`, or `NULL` when it needs a larger correction
 #' @noRd
 .foceiOmegaNearPd <- function(om, cholAccept) {
-  if (!all(is.finite(om))) {
-    return(NULL)
-  }
-  .u <- tryCatch(cholSE(om), error = function(e) NULL)
-  if (is.null(.u) || !all(is.finite(.u))) {
-    return(NULL)
-  }
-  .e <- diag(crossprod(.u)) - diag(om)
-  if (!all(is.finite(.e)) || any(.e > cholAccept)) {
+  .a <- covAccept_(om, (.Machine$double.eps)^(1 / 3), cholAccept)
+  if (!identical(.a$type, "+")) {
     return(NULL)
   }
   .ret <- om
-  diag(.ret) <- diag(om) + pmax(.e, 0)
+  diag(.ret) <- diag(om) + pmax(.a$E, 0)
   if (inherits(try(chol(.ret), silent = TRUE), "try-error")) {
     return(NULL)
   }
@@ -7452,7 +7454,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     if (is.environment(.ret) && !is.null(.control) && is.null(get0("control", envir = .ret, inherits = FALSE))) {
       assign("control", .control, envir = .ret)
     }
-    .foceiInstallAnalyticCov(.ret)
+    .anRepaired <- .foceiInstallAnalyticCov(.ret)
     # before the full shapes replace covR/covS/covRS
     .foceiCacheThetaCov(.ret, .control)
     # Installing the FD-full covariance replaces $cov with a matrix spanning
@@ -7468,7 +7470,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # rotate the mixture block before .updateParFixed() derives SEs from it
     .mixInstallProbScaleCov(.ret)
     .updateParFixed(.ret)
-    if (isTRUE(.fdFullInstalled)) {
+    # an analytic covariance that replaced a repaired R: the native SEs were the repaired R's
+    if (isTRUE(.fdFullInstalled) || isTRUE(.anRepaired)) {
       .updateParFixedRefreshSeFromCov(.ret, .ret$cov)
     }
     if (!exists("table", .ret)) {
