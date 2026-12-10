@@ -44,7 +44,7 @@ bool cholSE0(arma::mat &Ao, arma::mat &E, arma::mat A, double tol);
 int covAcceptRule(const arma::mat &M0, bool pd, const arma::vec &E, arma::mat &U,
                   double cholAccept, arma::mat *Mabs = nullptr);
 int covAccept(const arma::mat &M0, double cholSEtol, double cholAccept, arma::mat &U,
-              arma::mat *Mabs = nullptr);
+              arma::mat *Mabs = nullptr, arma::vec *Eout = nullptr);
 
 using namespace arma;
 using namespace Rcpp;
