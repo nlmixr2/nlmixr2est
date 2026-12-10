@@ -639,8 +639,9 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   for (.i in seq_len(nrow(info$pars))) {
     .iov <- info$pars$iov[.i]
     .li <- .saemIovLineFor(ui, info$pars$eta[.i])
-    if (is.na(.li) || .mu5Count(ui$lstExpr, .iov) != 1L || .mu5Count(ui$lstExpr[.li], .iov) != 1L) {
-      return("collapsed IOV needs the occasion eta read once")
+    .both <- c(info$pars$eta[.i], .iov)
+    if (is.na(.li) || any(.mu5Count(ui$lstExpr, .both) != 1L) || any(.mu5Count(ui$lstExpr[.li], .both) != 1L)) {
+      return("collapsed IOV needs its etas read once")
     }
     # one eta per rebuilt line, or the pool detector cannot see the block
     if (length(setdiff(intersect(all.vars(.saemIovRhs(ui$lstExpr[[.li]])), .etas), c(info$pars$eta[.i], .iov))) > 0L) {

@@ -412,7 +412,7 @@ test_that("collapsed IOV declines one occasion and an occasion eta read twice (#
   # nolint end
   # only the eta's own line is rebuilt per occasion
   .why <- .iovNativeDecline(rxode2::rxUiDecompress(.twice()), "saem", .d, .ctl)
-  expect_equal(.why, "collapsed IOV needs the occasion eta read once")
+  expect_equal(.why, "collapsed IOV needs its etas read once")
   expect_lt(nchar(paste0(.why, "; used iovMethod='theta'")), 75L)
   # ... and once on it
   .ui2 <- rxode2::rxUiDecompress(.twoLevelModel())
@@ -424,7 +424,18 @@ test_that("collapsed IOV declines one occasion and an occasion eta read twice (#
         l
       }
     })
-  expect_equal(.iovNativeDecline(.ui2, "saem", .d, .ctl), "collapsed IOV needs the occasion eta read once")
+  expect_equal(.iovNativeDecline(.ui2, "saem", .d, .ctl), "collapsed IOV needs its etas read once")
+  # ... and so is the IIV eta, which the expansion replaces per occasion
+  .ui7 <- rxode2::rxUiDecompress(.twoLevelModel())
+  rxode2::model(.ui7) <- lapply(.ui7$lstExpr, function(l) {
+    if (identical(l, quote(cl <- exp(tcl + eta.cl + iov.cl)))) {
+      quote(cl <- exp(tcl + eta.cl + iov.cl) * (1 + eta.cl^2))
+    } else {
+      l
+    }
+  })
+  .why <- .iovNativeDecline(.ui7, "saem", .d, .ctl)
+  expect_true(is.character(.why))
   # the block replaces the IIV eta, so it cannot keep a correlation
   .ui3 <- rxode2::rxUiDecompress(.twoLevelModel())
   .ui3 <- suppressMessages(rxode2::ini(.ui3, eta.cl + eta.v ~ c(0.3, 0.01, 0.1)))
