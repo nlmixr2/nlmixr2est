@@ -222,6 +222,15 @@ vaeOuterSolve_ <- function(thVals, ebes, cols, cores, tol = NA_real_) {
     .Call(`_nlmixr2est_vaeOuterSolve_`, thVals, ebes, cols, cores, tol)
 }
 
+#' Load (or clear) the companion tables of the Laplace objective's inner Hessian sweep
+#' @param st list from `.foceiLapHSetup()`, or `NULL` to clear
+#' @return `TRUE` when the sweep is loaded
+#' @keywords internal
+#' @noRd
+foceiLapHLoad_ <- function(stN) {
+    .Call(`_nlmixr2est_foceiLapHLoad_`, stN)
+}
+
 #' Analytic outer gradient at a caller-supplied theta / eta / omega
 #'
 #' The same C++ core the fit's own gradient uses (`gradPooledCore`), but with the point
