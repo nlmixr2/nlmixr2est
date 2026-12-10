@@ -47,7 +47,8 @@ struct OdeModelReg {
   // trailing parameters of this model alone (rx_lw_*: the per-subject weights of the contracted Laplace adjoint
   // model): not part of the pool's layout, read from the private copy OdeSwapParScope gives a subject
   int nPriv = 0;
-  // parNameRead[i]: the compiled text reads parameter i (a name only DECLARED, e.g. a constant folded to a literal, is not read)
+  // parNameRead[i]: the compiled text reads parameter i (a name only DECLARED, e.g. a constant folded to a literal, is
+  // not read)
   std::vector<char> parRead;
   // Endpoint (CMT) rebasing -- see odeSwapCmtRebase().  rxode2 compiles each
   // model's endpoint switch against the USER compartment numbering and emits
@@ -151,9 +152,9 @@ static void odeSwapModelsInit() {
 
 static inline bool odeSlotOk(int slot) { return slot >= 0 && slot < odeSlotN; }
 
-// does the model text READ the name: use it as a whole identifier (not as a part of a longer one) other than as the target of
-// an assignment (`ke0=2000;` makes the parameter slot of ke0 dead: the model never reads what the vector holds)?
-// is txt[at, e) a whole identifier (not part of a longer one)?
+// does the model text READ the name: use it as a whole identifier (not as a part of a longer one) other than as the
+// target of an assignment (`ke0=2000;` makes the parameter slot of ke0 dead: the model never reads what the vector
+// holds)? is txt[at, e) a whole identifier (not part of a longer one)?
 static bool odeSwapWholeIdent(const std::string &txt, size_t at, size_t e) {
   const std::string idc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.";
   const bool lo = at == 0 || idc.find(txt[at - 1]) == std::string::npos;
@@ -302,9 +303,9 @@ static std::string odeSwapCanonPar(const std::string &s);
 // models read their parameters by position from a vector laid out in ITS order: finite, wrong values (a t endpoint's
 // nu, DV and CMT read from the wrong slots gave an objective shifted by a constant per observation).  Nothing else
 // checks that, so a fit whose pool is sized by another model must have these layouts match it, name for name (as a
-// prefix), or it stops here.
-// "" when a model that reads `mine` (position i of its parameter vector) can be solved from a vector laid out as `pool`;
-// else what is wrong: a parameter the text reads at another position, or one the text reads that the pool does not have
+// prefix), or it stops here. "" when a model that reads `mine` (position i of its parameter vector) can be solved from
+// a vector laid out as `pool`; else what is wrong: a parameter the text reads at another position, or one the text
+// reads that the pool does not have
 static std::string odeSwapPoolLayoutProblem(const std::vector<std::string> &mine, const std::vector<char> &reads,
                                             const std::vector<std::string> &pool) {
   for (size_t i = 0; i < mine.size(); ++i) {
@@ -312,11 +313,14 @@ static std::string odeSwapPoolLayoutProblem(const std::vector<std::string> &mine
     for (size_t j = 0; j < pool.size(); ++j) {
       if (odeSwapCanonPar(mine[i]) != odeSwapCanonPar(pool[j])) continue;
       found = true;
-      if (i != j && (i >= reads.size() || reads[i])) return "'" + mine[i] + "' sits at another position of the pool's vector: its value would be read from the wrong place";
+      if (i != j && (i >= reads.size() || reads[i]))
+        return "'" + mine[i] + "' sits at another position of the pool's vector: its value would be read from the "
+               "wrong place";
       break;
     }
     if (!found && (i >= reads.size() || reads[i]))
-      return "'" + mine[i] + "' is not a parameter of the pool model: its value would be read past (or from a neighbour in) the subject's slice";
+      return "'" + mine[i] + "' is not a parameter of the pool model: its value would be read past (or from a "
+             "neighbour in) the subject's slice";
   }
   return "";
 }
@@ -336,15 +340,18 @@ static void odeSwapCheckInnerFamilyLayouts() {
   for (size_t k = 0; k < sizeof(fam) / sizeof(fam[0]); ++k) {
     const int s = fam[k];
     if (s == p.poolSlot || !_odeReg[s].loaded) continue;
-    // a parameter at ANOTHER position of the pool model is read from the wrong place; one the pool model does not have at
-    // all is read past (or from a neighbour's place in) the subject's slice when the model's text reads it.  A name that is only
-    // DECLARED (a constant folded to a literal in the compiled text) is read by nothing.
-    const std::string bad = odeSwapPoolLayoutProblem(_odeReg[s].parNames, _odeReg[s].parRead, _odeReg[p.poolSlot].parNames);
+    // a parameter at ANOTHER position of the pool model is read from the wrong place; one the pool model does not have
+    // at all is read past (or from a neighbour's place in) the subject's slice when the model's text reads it.  A name
+    // that is only DECLARED (a constant folded to a literal in the compiled text) is read by nothing.
+    const std::string bad =
+      odeSwapPoolLayoutProblem(_odeReg[s].parNames, _odeReg[s].parRead, _odeReg[p.poolSlot].parNames);
     if (bad.empty()) continue;
     std::string a, b;
     for (size_t i = 0; i < _odeReg[s].parNames.size(); ++i) a += (i ? ", " : "") + _odeReg[s].parNames[i];
-    for (size_t i = 0; i < _odeReg[p.poolSlot].parNames.size(); ++i) b += (i ? ", " : "") + _odeReg[p.poolSlot].parNames[i];
-    Rcpp::stop("the solve pool is sized by the model in slot %d whose parameters are (%s), but the model in slot %d reads "
+    for (size_t i = 0; i < _odeReg[p.poolSlot].parNames.size(); ++i)
+      b += (i ? ", " : "") + _odeReg[p.poolSlot].parNames[i];
+    Rcpp::stop("the solve pool is sized by the model in slot %d whose parameters are (%s), but the model in slot %d "
+               "reads "
                "them in the order (%s): %s (a wrong objective); this fit stops",
                p.poolSlot, b.c_str(), s, a.c_str(), bad.c_str());
   }
