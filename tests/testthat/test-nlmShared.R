@@ -228,8 +228,45 @@ test_that("covAccept_() takes every branch of the covariance acceptance rule", {
   expect_equal(crossprod(.a$U), .a$M)
   .p <- covAccept_(matrix(c(1, 1, 1, 1 - 1e-8), 2), .tol, 1e-3)
   expect_identical(.p$M, matrix(c(1, 1, 1, 1 - 1e-8), 2))
+  # an information matrix with a flat direction (eigenvalues 2e3 .. 1e-5 and -2e-7, as a FOCEI tmdd R):
+  # the "|" rung factors |A| from the eigendecomposition, which squaring A (sqrtm(A %*% A)) could not
+  set.seed(1)
+  .q <- qr.Q(qr(matrix(rnorm(36), 6)))
+  .flat <- .q %*% diag(c(1913, 370, 323, 158, 1e-5, -2.3e-7)) %*% t(.q)
+  .f <- covAccept_(.flat, .tol, 1e-12)
+  expect_identical(.f$type, "|")
+  expect_equal(crossprod(.f$U), .f$M)
+  expect_equal(.f$M, .q %*% diag(c(1913, 370, 323, 158, 1e-5, 2.3e-7)) %*% t(.q))
+  # the flat direction itself, which the whole-matrix tolerance would not see
+  expect_equal(min(eigen(.f$M, symmetric = TRUE, only.values = TRUE)$values), 2.3e-7, tolerance = 1e-3)
   # cholAccept bounds the "+" correction; past it the matrix is "|"
   .small <- diag(c(1, -1e-6))
   expect_identical(covAccept_(.small, .tol, 1e-3)$type, "+")
   expect_identical(covAccept_(.small, .tol, 1e-9)$type, "|")
+  # E is the "+" correction: A + diag(E) is what U factors
+  .p <- covAccept_(.small, .tol, 1e-3)
+  expect_equal(crossprod(.p$U), .small + diag(.p$E))
+  # a negative cholAccept has no "+" rung (SAEM, imp): as it is or |A|
+  expect_identical(covAccept_(.small, .tol, -1)$type, "|")
+  expect_identical(covAccept_(diag(2), .tol, -1)$type, "")
+  expect_identical(covAccept_(matrix(c(1, 1, 1, 1), 2), .tol, -1)$type, "failed")
+  # the matrix keeps its dimnames, repaired or not
+  .dn <- list(c("a", "b"), c("a", "b"))
+  expect_identical(dimnames(covAccept_(matrix(c(1, 0, 0, -1), 2, dimnames = .dn), .tol, 1e-3)$M), .dn)
+  expect_identical(dimnames(covAccept_(diag(2) |> `dimnames<-`(.dn), .tol, 1e-3)$M), .dn)
+})
+
+test_that("the SAEM, imp and omega repairs are covAccept_()'s rungs", {
+  .tol <- .Machine$double.eps^(1 / 3)
+  .bad <- matrix(c(1, 2, 2, 1), 2)
+  expect_identical(.saemCovRepair(.bad)$mat, covAccept_(.bad, .tol, -1)$M)
+  expect_equal(.impCovRepair(.bad), solve(covAccept_(.bad, .tol, -1)$M))
+  # a numerically singular information has no |A|
+  expect_null(.saemCovRepair(matrix(c(1, 1, 1, 1), 2)))
+  expect_null(.impCovRepair(matrix(c(1, 1, 1, 1), 2)))
+  # the omega correction is the "+" rung's E, and nothing past cholAccept
+  .om <- matrix(c(1, 1, 1, 1 - 1e-8), 2)
+  .a <- covAccept_(.om, .tol, 1e-3)
+  expect_equal(.foceiOmegaNearPd(.om, 1e-3), .om + diag(.a$E))
+  expect_null(.foceiOmegaNearPd(diag(c(1, -1)), 1e-3))
 })
