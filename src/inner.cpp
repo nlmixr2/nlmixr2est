@@ -20396,6 +20396,12 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
                               const arma::mat &ebes, const OuterCols &C, rx_solving_options *op,
                               int neta, int id, VaeOuterE &E, const std::vector<char> *pre,
                               const std::vector<int> &failIds);
+static inline int outerSolveFillId(int subject, int i, int nsub) {
+  return subject >= 0 ? subject : (nmOrdId(rx, i, nsub) - 1);
+}
+static inline bool outerSolveFillWanted(const std::vector<char> *only, int subject, int id) {
+  return only == nullptr || subject >= 0 || (*only)[(size_t)id];
+}
 // Unpack the augmented model's lhs column map and solve every subject in the shared
 // pool, filling Es.  Split out of vaeOuterSolve_ so the gradient assembly can consume
 // these structures in C++ without a round trip through R (Phase 8E) -- the ndir^2
@@ -20432,13 +20438,14 @@ static void outerSolveFill(int slot, rxSolveF *fns,
   // the pair of them (this and NLMIXR2EST_OUTER_FD_SKIP).  Both can go once the path has been
   // exercised another way -- the test file goes with them.
   const std::vector<int> _failIds = outerFailIds();
+  const int nLoop = subject < 0 ? nsub : 1;
   if (doParallel) { sortIds(rx, 2); _innerParallel.store(1, std::memory_order_release); }
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(cores) schedule(dynamic) if(doParallel)
 #endif
-  for (int i = 0; i < (subject < 0 ? nsub : 1); ++i) {
-    int id = subject >= 0 ? subject : (nmOrdId(rx, i, nsub) - 1);
-    if (only != nullptr && subject < 0 && !(*only)[(size_t)id]) continue;   // the subjects of a re-solve only
+  for (int i = 0; i < nLoop; ++i) {
+    const int id = outerSolveFillId(subject, i, nsub);
+    if (!outerSolveFillWanted(only, subject, id)) continue;   // the subjects of a re-solve only
     OuterSolveThreadId _tid(doParallel);
     outerSolveFillOne(slot, fns, thVals, ebes, C, op, neta, id, Es[subject >= 0 ? 0 : (size_t)id], pre, _failIds);
   }
@@ -22589,6 +22596,28 @@ static void adjEtaPSigOmCols(const FoceiGradPooledSetup &G, const AdjSub &S, con
   }
   for (int k = 0; k < nom; ++k) D.col(nth + nsg + k) = dOiEst.slice(k) * ehat;
 }
+// The theta columns of dS/dp: mu-referenced, swept and covariate-scaled thetas.
+static void adjEtaPThetaCols(const FoceiGradPooledSetup &G, const AdjSub &S, const AdjSub *pop,
+                             const VaeOuterE &R0, bool frozen, const arma::mat &H,
+                             const arma::mat &Oi, arma::mat &D) {
+  const int neta = G.neta, nth = G.nth;
+  // a mu-referenced theta moves the score as its eta does, and the frozen R0 as R0's eta sensitivity
+  auto muCol = [&](int k) {
+    arma::vec d = H.col(k) - Oi.col(k);
+    if (frozen) d += S.Ra.t() * R0.aR.col(k);
+    return d;
+  };
+  int rank = 0;
+  for (int p = 0; p < nth; ++p) {
+    if (G.adjType[(size_t)p] == 0) D.col(p) = muCol(G.adjSrc[(size_t)p] - 1);
+    else if (G.adjType[(size_t)p] == 1) adjEtaPSweptCol(S, pop, frozen, neta, rank++, D, p);
+  }
+  for (int p = 0; p < nth; ++p)
+    if (G.adjType[(size_t)p] == 2) {
+      const int s = G.adjSrc[(size_t)p];
+      D.col(p) = S.csVal[(size_t)p] * (s > 0 ? muCol(s - 1) : arma::vec(D.col(-s - 1)));
+    }
+}
 static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const AdjSub *pop, const VaeOuterE &E,
                            const VaeOuterE &R0, bool foce, bool live,
                            const arma::vec &ehat, const arma::mat &Oi, const arma::cube &dOiEst,
@@ -22600,24 +22629,9 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
   const arma::mat &H = S.C;
   const bool frozen = foce && !live;
   if (frozen && ((int)S.Ra.n_cols != neta || S.Ra.n_rows != R0.aR.n_rows)) return;
-  // a mu-referenced theta moves the score as its eta does, and the frozen R0 as R0's eta sensitivity
-  auto muCol = [&](int k) {
-    arma::vec d = H.col(k) - Oi.col(k);
-    if (frozen) d += S.Ra.t() * R0.aR.col(k);
-    return d;
-  };
   arma::mat D(neta, np);   // dS/dp, every column; one factorization of H serves them all
   D.fill(arma::datum::nan);
-  int rank = 0;
-  for (int p = 0; p < nth; ++p) {
-    if (G.adjType[(size_t)p] == 0) D.col(p) = muCol(G.adjSrc[(size_t)p] - 1);
-    else if (G.adjType[(size_t)p] == 1) adjEtaPSweptCol(S, pop, frozen, neta, rank++, D, p);
-  }
-  for (int p = 0; p < nth; ++p)
-    if (G.adjType[(size_t)p] == 2) {
-      const int s = G.adjSrc[(size_t)p];
-      D.col(p) = S.csVal[(size_t)p] * (s > 0 ? muCol(s - 1) : arma::vec(D.col(-s - 1)));
-    }
+  adjEtaPThetaCols(G, S, pop, R0, frozen, H, Oi, D);
   adjEtaPSigOmCols(G, S, E, R0, foce, frozen, ehat, dOiEst, sigCol, D);
   arma::mat Hi;
   if (!arma::inv(Hi, H) || !Hi.is_finite()) return;
@@ -31434,6 +31448,14 @@ static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup
   if (frozen && !sweep && !model.population(population)) return false;
   return sweepOn || foceiHessianThird(d.step,d.eta,g,base,foce,solve,third,thirdR);
 }
+// Omega^-1 derivatives on the natural scale when the call asks for it.
+static bool foceiHessianOmegaFor(const FoceiHessianCall &d, arma::cube &doi, arma::cube &d2oi, arma::mat &d2ld) {
+  return d.nat ? foceiHessianOmegaNat(*d.nat,doi,d2oi,d2ld) : foceiHessianOmega(doi,d2oi,d2ld);
+}
+static bool foceiHessianAddSubjects(FoceiHessianSubjects &subjects, int ns, arma::mat &information) {
+  for (int id = 0; id < ns; ++id) if (!subjects.add(id,information)) return false;
+  return true;
+}
 static void foceiHessianAssemble(void *ptr) {
   auto &d = *static_cast<FoceiHessianCall*>(ptr);
   d.status = -4;
@@ -31445,7 +31467,7 @@ static void foceiHessianAssemble(void *ptr) {
     if (!foceiHessianLayoutValid(g)) return;
     arma::cube doi, d2oi;
     arma::mat d2ld;
-    if (!(d.nat ? foceiHessianOmegaNat(*d.nat,doi,d2oi,d2ld) : foceiHessianOmega(doi,d2oi,d2ld))) return;
+    if (!foceiHessianOmegaFor(d,doi,d2oi,d2ld)) return;
     std::vector<double> theta(op_focei.fullTheta,op_focei.fullTheta+op_focei.ntheta);
     FoceiHessianModel model{*d.probes,g,theta,frozen,getOpCores(getSolvingOptions(rx))};
     std::vector<VaeOuterE> base(ns);
@@ -31461,7 +31483,7 @@ static void foceiHessianAssemble(void *ptr) {
     arma::mat information(np,np,arma::fill::zeros);
     FoceiHessianSubjects subjects{d,g,base,population,third,thirdR,doi,d2oi,d2ld,dirs,theta,sweep ? &corr : nullptr,sweep && frozen ? &corr0 : nullptr};
     subjects.sweepAgq = sweepAgq;
-    for (int id = 0; id < ns; ++id) if (!subjects.add(id,information)) return;
+    if (!foceiHessianAddSubjects(subjects,ns,information)) return;
     foceiHessianFinish(d,g,information);
   } catch (...) { d.status = -3; }
 }
