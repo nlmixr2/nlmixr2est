@@ -509,14 +509,15 @@
 #' Write each fixed `mtime()` variable as its value in the text the adjoint expands
 #'
 #' The variable is defined by the `mtime()` line of the model's prologue, which neither the expansion nor its
-#' companion sees; its value (constants and covariates only, a moving one is declined) is read directly.
+#' companion sees; its value (constants and covariates only, a moving one is declined) is read directly.  The
+#' last declaration goes first: one may read an earlier one, whose own pass then expands it.
 #' @param modTxt augmented-model body
 #' @param mtime the model's generated `mtime()` lines
 #' @return `modTxt` with each mtime variable replaced by its parenthesized value
 #' @noRd
 .foceiAdjointMtimeInline <- function(modTxt, mtime) {
   .re <- "^\\s*mtime\\(\\s*([A-Za-z._][A-Za-z0-9._]*)\\s*\\)\\s*[~=]\\s*(.*?);?\\s*$"
-  for (.l in grep(.re, .foceiUnbracket(mtime), value = TRUE, perl = TRUE)) {
+  for (.l in rev(grep(.re, .foceiUnbracket(mtime), value = TRUE, perl = TRUE))) {
     .v <- gsub(".", "\\.", sub(.re, "\\1", .l, perl = TRUE), fixed = TRUE)
     modTxt <- gsub(
       paste0("(?<![A-Za-z0-9_.])", .v, "(?![A-Za-z0-9_.])"),

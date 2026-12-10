@@ -106,6 +106,16 @@ nmTest({
     .check(.mR, .sim(.mR, dcmt = "center"))
   })
 
+  test_that("a fixed mtime() is read as its value in the expanded text, chained ones too (#1877)", {
+    expect_identical(
+      .foceiAdjointMtimeInline(
+        "d/dt(x)=-k*(1+(t>t2))*x\nd/dt(y)=-(t>t1)*y+t1.b",
+        c("mtime(t1)~3", "mtime(t2)~t1+tsw")
+      ),
+      "d/dt(x)=-k*(1+(t>((3)+tsw)))*x\nd/dt(y)=-(t>(3))*y+t1.b"
+    )
+  })
+
   test_that("a fixed mtime(), from a constant or a covariate, is covered (#1877)", {
     .skipDisc()
     .mt <- function(tsw) {
