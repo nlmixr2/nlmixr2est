@@ -303,6 +303,19 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// foceiLagProbe_
+List foceiLagProbe_(NumericVector eta, int id, int mode);
+RcppExport SEXP _nlmixr2est_foceiLagProbe_(SEXP etaSEXP, SEXP idSEXP, SEXP modeSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericVector >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< int >::type id(idSEXP);
+    Rcpp::traits::input_parameter< int >::type mode(modeSEXP);
+    rcpp_result_gen = Rcpp::wrap(foceiLagProbe_(eta, id, mode));
+    return rcpp_result_gen;
+END_RCPP
+}
 // nTrustInnerGet
 int nTrustInnerGet();
 RcppExport SEXP _nlmixr2est_nTrustInnerGet() {
