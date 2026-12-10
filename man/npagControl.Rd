@@ -100,8 +100,9 @@ exact theta sensitivities (event jump sensitivities for
 them; `"bobyqa"` optimizes them with the residual thetas on the
 extended-least-squares objective, re-deriving the posterior-mean etas at
 each candidate.  A `mix()` model's component parameters take the Newton
-step too (its proportions keep their own update); models without theta
-sensitivities use `"bobyqa"`.}
+step too (its proportions keep their own update); models where a
+regressor has no theta sensitivity (e.g. a mu-referenced covariate
+coefficient) use `"bobyqa"`.}
 
 \item{gamma, df}{Declared only so they are REJECTED rather than partially
 matched.  `gamma` is a prefix of `gammaOptimize`, so without an explicit

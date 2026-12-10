@@ -17014,21 +17014,23 @@ static void impThetaAccumObs(const impThetaSensData &c, int k, int jo,
 // Cheap arithmetic half of the theta score: accumulate the IS-weighted score `g`
 // and Gauss-Newton Hessian `H` from a subject's collected per-sample sensitivity
 // outputs, in the original (sample, obs) order.  g/H must be pre-sized (nSens).
-void impThetaAccumOne(const impThetaSensData& c, const arma::vec& zk,
-                      arma::vec& g, arma::mat& H) {
+// One sample's (k) weighted contribution; see impThetaAccumOne.
+static void impThetaAccumSample(const impThetaSensData& c, int k, double w,
+                                arma::vec& g, arma::mat& H) {
   int nSens = op_focei.impThetaSensIdx.size();
-  if (nSens == 0 || c.nobs == 0) return;
-  int nobs = c.nobs;
-  int nsamp = (int)c.sampleOk.size();
-  const bool hasDvSens = ((int)c.ddvmat.n_rows == nobs &&
+  if (nSens == 0 || c.nobs == 0 || !c.sampleOk[k]) return;
+  const bool hasDvSens = ((int)c.ddvmat.n_rows == c.nobs &&
                           (int)c.ddvmat.n_cols == nSens);
   const arma::rowvec zeroDir(nSens, arma::fill::zeros);
-  for (int k = 0; k < nsamp; ++k) {
-    if (!c.sampleOk[k]) continue;
-    for (int jo = 0; jo < nobs; ++jo) {
-      impThetaAccumObs(c, k, jo, hasDvSens, zeroDir, zk[k], g, H);
-    }
+  for (int jo = 0; jo < c.nobs; ++jo) {
+    impThetaAccumObs(c, k, jo, hasDvSens, zeroDir, w, g, H);
   }
+}
+
+void impThetaAccumOne(const impThetaSensData& c, const arma::vec& zk,
+                      arma::vec& g, arma::mat& H) {
+  const int nsamp = (int)c.sampleOk.size();
+  for (int k = 0; k < nsamp; ++k) impThetaAccumSample(c, k, zk[k], g, H);
 }
 
 void impThetaScore(int id, const arma::mat& S, const arma::vec& zk,
@@ -23185,30 +23187,37 @@ static void npLogPsi(const arma::mat& etaPoints, int cores, arma::mat& lpsi) {
     }
 }
 
-// Marginal log-likelihood sum_i log sum_{k,m} w_k mixProb_m p(y_i | point k, m);
-// resp (if given) receives the posterior responsibilities over (k, m).
-double npPosteriorCube(const arma::mat& support, const arma::vec& w, int cores,
-                       arma::cube* resp) {
-  arma::cube lp;
-  npCondLikCube(support, cores, lp);
+// Marginal log-likelihood sum_i log sum_{k,m} w_k mixProb_m p(y_i | point k, m)
+// from lp(i, k, m) = log p(y_i | point k, m); resp (if given) receives the
+// posterior responsibilities over (k, m).  mixProb is read only when nMix > 1.
+double npPosteriorFromLp(const arma::cube& lp, const arma::vec& w, const double* mixProb,
+                         arma::cube* resp) {
   const int nsub = (int)lp.n_rows, K = (int)lp.n_cols, nMix = (int)lp.n_slices;
   std::vector<double> wt((size_t)K * nMix), v((size_t)K * nMix), r((size_t)K * nMix);
   for (int m = 0; m < nMix; ++m)
     for (int k = 0; k < K; ++k)
-      wt[(size_t)m * K + k] = w[k] * (nMix == 1 ? 1.0 : op_focei.mixProb[m]);
+      wt[(size_t)m * K + k] = w[k] * (nMix == 1 ? 1.0 : mixProb[m]);
   if (resp != nullptr) resp->zeros(nsub, K, nMix);
   double ll = 0.0;
   for (int i = 0; i < nsub; ++i) {
     for (int m = 0; m < nMix; ++m)
       for (int k = 0; k < K; ++k) v[(size_t)m * K + k] = lp(i, k, m);
     double li = rxLogSumExpMix(v.data(), wt.data(), K * nMix, resp ? r.data() : NULL);
-    if (!std::isfinite(li)) return R_NegInf;
+    // a subject without density makes ll -Inf but keeps the others' resp
+    if (!std::isfinite(li)) { ll = R_NegInf; continue; }
     ll += li;
     if (resp != nullptr)
       for (int m = 0; m < nMix; ++m)
         for (int k = 0; k < K; ++k) (*resp)(i, k, m) = r[(size_t)m * K + k];
   }
   return ll;
+}
+
+double npPosteriorCube(const arma::mat& support, const arma::vec& w, int cores,
+                       arma::cube* resp) {
+  arma::cube lp;
+  npCondLikCube(support, cores, lp);
+  return npPosteriorFromLp(lp, w, op_focei.mixProb, resp);
 }
 
 // Floor each mixture proportion at 1e-4, renormalize and install via mlogit.
@@ -24117,6 +24126,7 @@ void npThetaSensScore(const arma::mat &support, const arma::cube &resp, int core
   std::vector<std::vector<impThetaSensData> > coll(nsub, std::vector<impThetaSensData>(nMix));
   std::vector<std::vector<arma::vec> > zks(nsub, std::vector<arma::vec>(nMix));
   {
+    // a subject's components share its solve rows, so they stay on one thread
     impThetaSensForEachSubject(nsub, cores, doParallel, [&](int i) {
       double rMax = 0.0;
       for (int m = 0; m < nMix; ++m) rMax = std::max(rMax, resp.slice(m).row(i).max());
@@ -24144,10 +24154,9 @@ void npThetaSensScore(const arma::mat &support, const arma::cube &resp, int core
     for (int m = 0; m < nMix; ++m) {
       const int nk = (int)zks[i][m].n_elem;
       for (int k = 0; k < nk; ++k) {
-        arma::vec e(nk, arma::fill::zeros); e[k] = 1.0;
         arma::vec gk(nSens, arma::fill::zeros);
         arma::mat Hk(nSens, nSens, arma::fill::zeros);
-        impThetaAccumOne(coll[i][m], e, gk, Hk);
+        impThetaAccumSample(coll[i][m], k, 1.0, gk, Hk);
         double z = zks[i][m][k] / tot;
         gi += z * gk;
         H += z * Hk;

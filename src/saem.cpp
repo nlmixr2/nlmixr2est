@@ -1724,8 +1724,8 @@ public:
                         nonMuThetaTol, 1.0, 2.0, 0.5,
                     &iconv, &it, &nfcall, &ynewlo, xm.data(), &iprint);
         } else {
-          // newuoa spends npt = 2n+1 evaluations on its first quadratic model;
-          // give it 20 per free coordinate beyond that floor to optimize with
+          // newuoa's first model takes npt = 2n+1 evaluations; the budget is
+          // at least 20n in total (saemQuadEvalMin)
           int npt = 2*nFree + 1;
           gPhi0RefEvalMax = std::max(gPhi0RefEvalMax, saemQuadEvalMin(nFree));
           std::vector<double> parFree((size_t)nFree);

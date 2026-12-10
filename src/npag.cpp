@@ -128,26 +128,43 @@ static std::vector<T> npPick(const std::vector<T>& v, const std::vector<int>& at
   for (int j : at) if (j < (int)v.size()) out.push_back(v[j]);
   return out;
 }
-// Newton iterations on the thetas regIdx (regressors and scored residual thetas)
-// against the marginal likelihood with the support and weights held, from the
-// exact theta sensitivities (event jump sensitivities included).  Each step is
-// clamped to the bounds and halved until the likelihood does not decrease.
-// False when one has no sensitivity column (the caller then uses bobyqa).
+
+// Puts the thetas idx back at th0 on scope exit unless kept (a throw included).
+struct NpThetaRestore {
+  const std::vector<int>& idx;
+  std::vector<double> th0;
+  bool keep = false;
+  explicit NpThetaRestore(const std::vector<int>& i) : idx(i), th0(i.size()) {
+    for (size_t j = 0; j < idx.size(); ++j) th0[j] = impGetFullThetaVal(idx[j]);
+  }
+  ~NpThetaRestore() {
+    if (!keep) for (size_t j = 0; j < idx.size(); ++j) impSetThetaAll(idx[j], th0[j]);
+  }
+};
+
+// Turns the Newton route off for a nested call, back on at scope exit.
+struct NpRegNewtonOff {
+  NpRegNewtonOff() { gNpRegNewton = false; }
+  ~NpRegNewtonOff() { gNpRegNewton = true; }
+};
+
+// Newton iterations on the thetas regIdx (regressors and scored residual thetas,
+// all with sensitivity columns) against the marginal likelihood with the support
+// and weights held, from the exact theta sensitivities (event jump sensitivities
+// included).  Each step is clamped to the bounds and halved until the likelihood
+// does not decrease.  False when the starting likelihood is not finite (the
+// caller then uses bobyqa).
 static bool npRegressNewton(const arma::mat& support, const arma::vec& w, int cores,
                             const std::vector<int>& regIdx,
                             const std::vector<double>& lo, const std::vector<double>& hi) {
   const int nr = (int)regIdx.size();
   std::vector<int> sensIdx = impThetaSensIdxVec();
-  std::vector<int> pos(nr, -1);
-  for (int j = 0; j < nr; ++j)
-    for (int s = 0; s < (int)sensIdx.size(); ++s)
-      if (sensIdx[s] == regIdx[j]) pos[j] = s;
-  for (int j = 0; j < nr; ++j) if (pos[j] < 0) return false;
   arma::uvec upos(nr);
-  for (int j = 0; j < nr; ++j) upos[j] = (arma::uword)pos[j];
+  for (int j = 0; j < nr; ++j)
+    upos[j] = std::find(sensIdx.begin(), sensIdx.end(), regIdx[j]) - sensIdx.begin();
   arma::cube resp;
   double ll = npPosteriorCube(support, w, cores, &resp);
-  if (!std::isfinite(ll)) return true;
+  if (!std::isfinite(ll)) return false;
   for (int it = 0; it < gNpRegMaxIt; ++it) {
     arma::vec g; arma::mat H;
     npThetaSensScore(support, resp, cores, g, H);
@@ -164,12 +181,11 @@ static bool npRegressNewton(const arma::mat& support, const arma::vec& w, int co
       lm = (lm == 0.0) ? 1e-6 * std::max(1.0, arma::max(arma::abs(Hr.diag()))) : lm * 100.0;
     }
     if (!ok) break;
-    std::vector<double> th0(nr);
-    for (int j = 0; j < nr; ++j) th0[j] = impGetFullThetaVal(regIdx[j]);
-    bool accepted = false;
+    NpThetaRestore start(regIdx);
+    const std::vector<double>& th0 = start.th0;
     double ll1 = R_NegInf, rel = 0.0;
     arma::cube resp1;
-    for (double h = 1.0; h > 1e-3; h *= 0.5) {
+    for (double h = 1.0; h > 1e-3 && !start.keep; h *= 0.5) {
       rel = 0.0;
       for (int j = 0; j < nr; ++j) {
         double v = th0[j] + h * step[j];
@@ -179,12 +195,9 @@ static bool npRegressNewton(const arma::mat& support, const arma::vec& w, int co
         impSetThetaAll(regIdx[j], v);
       }
       ll1 = npPosteriorCube(support, w, cores, &resp1);
-      if (std::isfinite(ll1) && ll1 >= ll - 1e-10 * std::fabs(ll)) { accepted = true; break; }
+      start.keep = std::isfinite(ll1) && ll1 >= ll - 1e-10 * std::fabs(ll);
     }
-    if (!accepted) {
-      for (int j = 0; j < nr; ++j) impSetThetaAll(regIdx[j], th0[j]);
-      break;
-    }
+    if (!start.keep) break;
     gNpRegNewtonSteps++;
     double dll = ll1 - ll;
     ll = ll1;
@@ -250,13 +263,11 @@ double npOptimizeResid(const arma::mat& support, const arma::vec& weights,
       if (onEls.empty()) return npResidELS(npPosteriorEta(support, weights, cores));
       // a mixture's posterior etas move with the residual scale: re-derive them
       // (Newton route off, so the call does not re-enter this branch)
-      gNpRegNewton = false;
-      double v = npOptimizeResid(support, weights, npPick(idx, onEls), npPick(kind, onEls),
+      NpRegNewtonOff off;
+      return npOptimizeResid(support, weights, npPick(idx, onEls), npPick(kind, onEls),
                                  cores, npPick(lower, onEls), npPick(upper, onEls), freeze,
                                  obsEndpoint, npPick(optEnd, onEls), npPick(optProp, onEls),
                                  impNmix() > 1, rhoend);
-      gNpRegNewton = true;
-      return v;
     }
   }
   gNpOptIdx = idx; gNpOptKind = kind;
@@ -1059,3 +1070,27 @@ Rcpp::List npCondense_(arma::vec lambda, arma::mat psi, double ratio = 1e-3,
 
 //[[Rcpp::export]]
 int npRegressNewtonN_() { return gNpRegNewtonSteps; }
+
+// Test hook: marginal log-likelihood and posterior responsibilities from a
+// conditional log-likelihood cube lp(i, k, m) and mixture proportions mixProb.
+//[[Rcpp::export]]
+Rcpp::List npPosteriorFromLp_(arma::cube lp, arma::vec w, Rcpp::NumericVector mixProb) {
+  arma::cube resp;
+  double ll = npPosteriorFromLp(lp, w, mixProb.begin(), &resp);
+  return Rcpp::List::create(Rcpp::Named("ll") = ll, Rcpp::Named("resp") = resp);
+}
+
+// Test hook on a set-up inner problem: sets the scored thetas (0-based idx) to
+// val, then returns the marginal log-likelihood and its theta score there.
+//[[Rcpp::export]]
+Rcpp::List npThetaSensScore_(arma::mat support, arma::vec w, Rcpp::IntegerVector idx,
+                             Rcpp::NumericVector val, int cores) {
+  for (int j = 0; j < idx.size(); ++j) impSetThetaAll(idx[j], val[j]);
+  arma::cube resp;
+  double ll = npPosteriorCube(support, w, cores, &resp);
+  arma::vec g; arma::mat H;
+  npThetaSensScore(support, resp, cores, g, H);
+  std::vector<int> sensIdx = impThetaSensIdxVec();
+  return Rcpp::List::create(Rcpp::Named("ll") = ll, Rcpp::Named("g") = g,
+                            Rcpp::Named("H") = H, Rcpp::Named("idx") = sensIdx);
+}

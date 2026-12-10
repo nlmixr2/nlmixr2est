@@ -529,3 +529,34 @@ test_that("the nelder-mead non-mu theta budget is per free non-mu theta", {
   expect_identical(.b[["max"]], 14)
   expect_lte(.b[["n"]], 14)
 })
+
+test_that("newuoa gets at least 20 evaluations per free non-mu theta", {
+  skip_on_cran()
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  suppressWarnings(nlmixr2(
+    .mod,
+    nlmixr2data::theo_sd,
+    est = "saem",
+    control = saemControl(
+      nBurn = 3,
+      nEm = 3,
+      print = 0,
+      calcTables = FALSE,
+      covMethod = "",
+      seed = 1042,
+      nonMuThetaOpt = "newuoa",
+      nonMuThetaMaxEval = 7L
+    )
+  ))
+  expect_identical(saemPhi0RefBudget_()[["max"]], 40)
+})

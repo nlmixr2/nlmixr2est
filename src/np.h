@@ -126,6 +126,8 @@ double npOptimizeResid(const arma::mat& support, const arma::vec& weights,
 // Nonparametric adaptive-grid EM driver; called from foceiFitCpp_ when
 // est=="npag" (in place of foceiOuter).
 void npCondLikCube(const arma::mat& etaPoints, int cores, arma::cube& lp);
+double npPosteriorFromLp(const arma::cube& lp, const arma::vec& w, const double* mixProb,
+                         arma::cube* resp);
 double npPosteriorCube(const arma::mat& support, const arma::vec& w, int cores,
                        arma::cube* resp);
 void npThetaSensScore(const arma::mat& support, const arma::cube& resp, int cores,

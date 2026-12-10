@@ -656,6 +656,14 @@ npRegressNewtonN_ <- function() {
     .Call(`_nlmixr2est_npRegressNewtonN_`)
 }
 
+npPosteriorFromLp_ <- function(lp, w, mixProb) {
+    .Call(`_nlmixr2est_npPosteriorFromLp_`, lp, w, mixProb)
+}
+
+npThetaSensScore_ <- function(support, w, idx, val, cores) {
+    .Call(`_nlmixr2est_npThetaSensScore_`, support, w, idx, val, cores)
+}
+
 odeSwapRetryTest_ <- function(nFail, maxOdeRecalc, stickyRecalcN, odeRecalcFactor, relaxMode, sticky0, restoreTolOnSuccess) {
     .Call(`_nlmixr2est_odeSwapRetryTest_`, nFail, maxOdeRecalc, stickyRecalcN, odeRecalcFactor, relaxMode, sticky0, restoreTolOnSuccess)
 }

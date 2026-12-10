@@ -66,14 +66,97 @@ nmTest({
         cp <- center / v; cp ~ add(add.sd) })
     }
     .ctl <- function(opt) {
-      npagControl(points = 32L, cycles = 5L, seed = 1L, gammaOptimize = FALSE, calcTables = FALSE, nonMuThetaOpt = opt)
+      npagControl(points = 32L, cycles = 10L, seed = 1L, gammaOptimize = FALSE, calcTables = FALSE, nonMuThetaOpt = opt)
     }
     fN <- nlmixr2(.mixMod, nlmixr2data::theo_sd, est = "npag", control = .ctl("newton"))
     expect_gt(npRegressNewtonN_(), 0L)
     expect_false(isTRUE(all.equal(fN$theta[["tcl1"]], log(2))))
     fB <- nlmixr2(.mixMod, nlmixr2data::theo_sd, est = "npag", control = .ctl("bobyqa"))
     expect_true(is.finite(fN$objf))
-    expect_lt(fN$objf, fB$objf + 10)
+    expect_lt(fN$objf, fB$objf)
+    fNb <- nlmixr2(
+      .mixMod,
+      nlmixr2data::theo_sd,
+      est = "npb",
+      control = npbControl(points = 10L, burnin = 20L, nsamp = 10L, seed = 1L, calcTables = FALSE)
+    )
+    expect_gt(npRegressNewtonN_(), 0L)
+    expect_true(is.finite(fNb$objf))
+  })
+
+  test_that("npag residOptimize='final' moves the lag regressor with Newton steps", {
+    fN <- nlmixr2(
+      .mod,
+      .dat,
+      est = "npag",
+      control = npagControl(points = 128L, cycles = 20L, seed = 1L, calcTables = FALSE, residOptimize = "final")
+    )
+    expect_gt(npRegressNewtonN_(), 0L)
+    expect_lt(abs(fN$theta[["tlag"]] - log(0.6)), 0.1)
+  })
+
+  test_that("the npag/npb theta score matches central differences", {
+    ui <- rxode2::assertRxUi(.mod)
+    ctl <- emviControl(rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10))
+    N <- length(unique(.dat$id))
+    .adviInnerSetup(ui, .dat, matrix(0, N, 2L), ctl)
+    on.exit(.adviInnerFree(), add = TRUE)
+    support <- as.matrix(expand.grid(c(-0.3, 0, 0.3), c(-0.2, 0.2)))
+    w <- rep(1 / nrow(support), nrow(support))
+    th <- ui$iniDf[!is.na(ui$iniDf$ntheta), ]
+    th <- setNames(th$est[order(th$ntheta)], th$name[order(th$ntheta)])
+    idx <- as.integer(.impmapEstTheta(ui)$all - 1L)
+    val <- th[idx + 1L]
+    a <- npThetaSensScore_(support, w, idx, val, 1L)
+    expect_equal(a$idx, idx)
+    h <- 1e-5
+    for (p in seq_along(idx)) {
+      vp <- val
+      vm <- val
+      vp[p] <- vp[p] + h
+      vm[p] <- vm[p] - h
+      fd <- (npThetaSensScore_(support, w, idx, vp, 1L)$ll -
+        npThetaSensScore_(support, w, idx, vm, 1L)$ll) /
+        (2 * h)
+      expect_equal(a$g[p], fd, tolerance = 1e-3, label = names(val)[p])
+    }
+    expect_gt(abs(a$g[match("tlag", names(val))]), 1)
+  })
+
+  test_that("a subject without density keeps the other subjects' responsibilities", {
+    lp <- array(log(c(0.2, 0.5, 0.1, 0.4, 0.3, 0.6)), c(3L, 2L, 1L))
+    lp[2, , 1] <- -Inf
+    r <- npPosteriorFromLp_(lp, c(0.5, 0.5), 1)
+    expect_equal(r$ll, -Inf)
+    expect_equal(rowSums(r$resp[,, 1]), c(1, 0, 1))
+    expect_equal(r$resp[3, , 1], c(0.1, 0.6) / 0.7)
+  })
+
+  test_that("npag steps a mu-referenced covariate coefficient with Newton", {
+    .covMod <- function() {
+      ini({
+        tka <- log(1.5); tcl <- log(2.7); tv <- log(32); wtcl <- 0.01
+        eta.cl ~ 0.1; eta.v ~ 0.1; add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + wtcl * WT + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v; cp ~ add(add.sd)
+      })
+    }
+    ui <- rxode2::assertRxUi(.covMod)
+    expect_true(all(.npRegressTheta(ui) %in% .impmapEstTheta(ui)$all))
+    f <- nlmixr2(
+      .covMod,
+      nlmixr2data::theo_sd,
+      est = "npag",
+      control = npagControl(points = 32L, cycles = 3L, seed = 1L, calcTables = FALSE)
+    )
+    expect_true(isTRUE(f$control$npRegressNewton))
+    expect_gt(npRegressNewtonN_(), 0L)
+    expect_false(isTRUE(all.equal(f$theta[["wtcl"]], 0.01)))
   })
 
   test_that("npagControl/npbControl validate nonMuThetaOpt", {

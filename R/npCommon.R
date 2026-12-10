@@ -266,9 +266,12 @@
   # where the log-domain request has to be made (see .npSafeLogDomain).
   .control$rxControl <- .npSafeLogDomain(.control$rxControl, ui)
   # regressors take Newton steps from exact theta sensitivities; mixture
-  # proportions keep their own EM (npag) / Gibbs (npb) update
+  # proportions keep their own EM (npag) / Gibbs (npb) update.  Every regressor
+  # needs a sensitivity column (mu-ref covariate coefficients have none)
+  .regressTheta <- .npRegressTheta(ui)
   .control$npRegressNewton <- identical(.control$nonMuThetaOpt, "newton") &&
-    length(.npRegressTheta(ui)) > 0L
+    length(.regressTheta) > 0L &&
+    all(.regressTheta %in% .impmapEstTheta(ui)$all)
   rxode2::rxAssignControlValue(ui, "npRegressNewton", .control$npRegressNewton)
   # the theta columns ride the inner model (#958) only when the Newton step reads
   # them; otherwise every Psi build would solve sensitivity states nobody reads
