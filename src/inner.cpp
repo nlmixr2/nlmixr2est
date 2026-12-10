@@ -23675,13 +23675,14 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   if (chkStat != nullptr) {
     chkStat->assign((size_t)nsub, 0);
     // (NLMIXR2EST_AGQ_SKIPSTAT: TEST HOOK, the mutation of this read)
-    if (nmAdjCheckStat != NULL && !chkOn && getenv("NLMIXR2EST_AGQ_SKIPSTAT") == NULL) nmAdjCheckStat(nsub, chkStat->data());
-    // a node whose solve died, or whose pieces were refused, has no pieces (ok = 0) and no status: a failed subject like the checked
-    // route's (3), so it too is solved again on the checked model, where the ladder counts and names it if it fails there.  The AGQ
-    // callbacks skip no subject on purpose (an undefined determinant Hessian declines the gradient instead), so ok = 0 is never benign.
-    if (!chkOn)
+    if (nmAdjCheckStat != NULL && !chkOn && getenv("NLMIXR2EST_AGQ_SKIPSTAT") == NULL) {
+      nmAdjCheckStat(nsub, chkStat->data());
+      // a node whose solve died, or whose pieces were refused, has no pieces (ok = 0) and no status: a failed subject like the checked
+      // route's (3), so it too is solved again on the checked model, where the ladder counts and names it if it fails there.  The AGQ
+      // callbacks skip no subject on purpose (an undefined determinant Hessian declines the gradient instead), so ok = 0 is never benign.
       for (int i = 0; i < nsub; ++i)
         if ((*chkStat)[(size_t)i] == 0 && !ok[(size_t)i]) (*chkStat)[(size_t)i] = 3;
+    }
   }
   if (chkOn) adjChkRun(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok, priv);
   int n = 0;
