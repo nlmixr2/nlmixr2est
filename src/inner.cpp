@@ -22655,6 +22655,28 @@ static void adjEtaPSigOmCols(const FoceiGradPooledSetup &G, const AdjSub &S, con
   }
   for (int k = 0; k < nom; ++k) D.col(nth + nsg + k) = dOiEst.slice(k) * ehat;
 }
+// the theta columns of dS/dp
+static void adjEtaPThetaCols(const FoceiGradPooledSetup &G, const AdjSub &S, const AdjSub *pop, const VaeOuterE &R0,
+                             bool frozen, const arma::mat &Oi, arma::mat &D) {
+  const int neta = G.neta, nth = G.nth;
+  const arma::mat &H = S.C;
+  // a mu-referenced theta moves the score as its eta does, and the frozen R0 as R0's eta sensitivity
+  auto muCol = [&](int k) {
+    arma::vec d = H.col(k) - Oi.col(k);
+    if (frozen) d += S.Ra.t() * R0.aR.col(k);
+    return d;
+  };
+  int rank = 0;
+  for (int p = 0; p < nth; ++p) {
+    if (G.adjType[(size_t)p] == 0) D.col(p) = muCol(G.adjSrc[(size_t)p] - 1);
+    else if (G.adjType[(size_t)p] == 1) adjEtaPSweptCol(S, pop, frozen, neta, rank++, D, p);
+  }
+  for (int p = 0; p < nth; ++p)
+    if (G.adjType[(size_t)p] == 2) {
+      const int s = G.adjSrc[(size_t)p];
+      D.col(p) = S.csVal[(size_t)p] * (s > 0 ? muCol(s - 1) : arma::vec(D.col(-s - 1)));
+    }
+}
 static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const AdjSub *pop, const VaeOuterE &E,
                            const VaeOuterE &R0, bool foce, bool live,
                            const arma::vec &ehat, const arma::mat &Oi, const arma::cube &dOiEst,
@@ -22666,24 +22688,9 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
   const arma::mat &H = S.C;
   const bool frozen = foce && !live;
   if (frozen && ((int)S.Ra.n_cols != neta || S.Ra.n_rows != R0.aR.n_rows)) return;
-  // a mu-referenced theta moves the score as its eta does, and the frozen R0 as R0's eta sensitivity
-  auto muCol = [&](int k) {
-    arma::vec d = H.col(k) - Oi.col(k);
-    if (frozen) d += S.Ra.t() * R0.aR.col(k);
-    return d;
-  };
   arma::mat D(neta, np);   // dS/dp, every column; one factorization of H serves them all
   D.fill(arma::datum::nan);
-  int rank = 0;
-  for (int p = 0; p < nth; ++p) {
-    if (G.adjType[(size_t)p] == 0) D.col(p) = muCol(G.adjSrc[(size_t)p] - 1);
-    else if (G.adjType[(size_t)p] == 1) adjEtaPSweptCol(S, pop, frozen, neta, rank++, D, p);
-  }
-  for (int p = 0; p < nth; ++p)
-    if (G.adjType[(size_t)p] == 2) {
-      const int s = G.adjSrc[(size_t)p];
-      D.col(p) = S.csVal[(size_t)p] * (s > 0 ? muCol(s - 1) : arma::vec(D.col(-s - 1)));
-    }
+  adjEtaPThetaCols(G, S, pop, R0, frozen, Oi, D);
   adjEtaPSigOmCols(G, S, E, R0, foce, frozen, ehat, dOiEst, sigCol, D);
   arma::mat Hi;
   if (!arma::inv(Hi, H) || !Hi.is_finite()) return;
@@ -31570,10 +31577,7 @@ static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup
   if (frozen && !sweep && !model.population(population)) return false;
   return sweepOn || foceiHessianThird(d.step,d.eta,g,base,foce,solve,third,thirdR);
 }
-static void foceiHessianAssemble(void *ptr) {
-  auto &d = *static_cast<FoceiHessianCall*>(ptr);
-  d.status = -4;
-  try {
+static void foceiHessianAssembleRun(FoceiHessianCall &d) {
     const auto &g = _gradPooled;
     int ns = getRxNsub(rx), np = g.nth+g.nsg+g.nom;
     bool foce = g.interaction == 0;
@@ -31599,6 +31603,12 @@ static void foceiHessianAssemble(void *ptr) {
     subjects.sweepAgq = sweepAgq;
     for (int id = 0; id < ns; ++id) if (!subjects.add(id,information)) return;
     foceiHessianFinish(d,g,information);
+}
+static void foceiHessianAssemble(void *ptr) {
+  auto &d = *static_cast<FoceiHessianCall*>(ptr);
+  d.status = -4;
+  try {
+    foceiHessianAssembleRun(d);
   } catch (...) { d.status = -3; }
 }
 

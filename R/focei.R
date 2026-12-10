@@ -4414,8 +4414,9 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # adjointGrad: the node slot holds the forward model instead, for the subjects rxode2 refuses at run time.
   # Not with several endpoints: a larger forward model would size the pool the adjoint solves run in, and the
   # endpoint (CMT) basis of a pooled table is that of the model that sized it (see odeSwapCmtDelta).  Nor with a modeled
-  # dosing modifier (f, alag, rate, dur) or an eta in an initial condition: the adjoint model must size the pool itself; as a peer of a larger model it reads
-  # its dose tangents through the wrong lhs row (a wrong gradient, and a write past the solve's state buffer on some engines)
+  # dosing modifier (f, alag, rate, dur) or an eta in an initial condition: the adjoint model must size the pool
+  # itself; as a peer of a larger model it reads its dose tangents through the wrong lhs row (a wrong gradient, and a
+  # write past the solve's state buffer on some engines)
   .nodeAm <- tryCatch(
     if (!is.null(.outerAm$adj)) {
       if (nrow(ui$predDf) <= 1L && !isTRUE(.outerAm$adj$modifierPeer)) .foceiAdjointForwardModel(ui)
@@ -4741,7 +4742,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## model) gets its own sensitivity direction, so the augmented outer model changes.
   ## Version 15: the fast gradient's augmented model integrates only the eta x direction second-order rows.
   ## Version 16: the augmented models declare the inner linCmt() carry states (#1583).
-  ## Version 17: an adjoint fit with a modeled dosing modifier or an eta in an initial condition keeps no forward fallback model.
+  ## Version 17: an adjoint fit with a modeled dosing modifier or an eta in an initial condition keeps no
+  ## forward fallback model.
   .cacheFormat <- 17L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a

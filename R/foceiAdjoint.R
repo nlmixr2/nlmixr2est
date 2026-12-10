@@ -28,8 +28,8 @@
 #' doses, a lag with additional doses, and an eta in a modeled rate or duration of an infusion; the decline rows
 #' below keep those fits on the forward gradient.  An rxode2 that fixes one of them reports it as `TRUE` in
 #' `rxode2::.rxAdjointDoseFixes()` (a named logical with any of `ss2`, `lagSs`, `lagAddl`, `rateDurSs`,
-#' `etaRateDur`, `etaDoseSs`), and that row stops declining without any change here.  `options(nlmixr2est.adjointDoseCaps)`
-#' (a named logical) overrides it, for tests.
+#' `etaRateDur`, `etaDoseSs`), and that row stops declining without any change here.
+#' `options(nlmixr2est.adjointDoseCaps)` (a named logical) overrides it, for tests.
 #' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`
 #' @noRd
 .foceiAdjointDoseCaps <- function() {
@@ -616,9 +616,9 @@
   if (is.null(.ctl) || is.null(.pass)) {
     return(invisible(NULL))
   }
-  # the control of the same call without the flag: every default the flag changed (fast, etaPolish, the outer optimizer, ...)
-  # is what that call would have had.  Only the fields where the two builds differ are given back, so what the fit changed
-  # in its control since (the data facts, the model's own settings) stays.
+  # the control of the same call without the flag: every default the flag changed (fast, etaPolish, the outer
+  # optimizer, ...) is what that call would have had.  Only the fields where the two builds differ are given back,
+  # so what the fit changed in its control since (the data facts, the model's own settings) stays.
   .quiet <- function(x) suppressWarnings(suppressMessages(x))
   .with <- .quiet(do.call(foceiControl, c(.pass, list(adjointGrad = TRUE))))
   .plain <- .quiet(do.call(foceiControl, .pass))
