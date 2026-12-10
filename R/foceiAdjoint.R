@@ -28,10 +28,10 @@
 #' doses, a lag with additional doses, and an eta in a modeled rate or duration of an infusion; the decline rows
 #' below keep those fits on the forward gradient.  An rxode2 that fixes one of them reports it as `TRUE` in
 #' `rxode2::.rxAdjointDoseFixes()` (a named logical with any of `ss2`, `lagSs`, `lagAddl`, `rateDurSs`,
-#' `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`, `etaFixedRateF`, `etaFRateDur`), and that row stops declining without any change here.  `options(nlmixr2est.adjointDoseCaps)`
+#' `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`), and that row stops declining without any change here.  `options(nlmixr2est.adjointDoseCaps)`
 #' (a named logical) overrides it, for tests.
 #' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`,
-#'   `etaFixedRateF`, `etaFRateDur`
+#'   `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`
 #' @noRd
 .foceiAdjointDoseCaps <- function() {
   .k <- c(
@@ -44,7 +44,9 @@
     "etaLagInf",
     "etaRateDurSs",
     "etaFixedRateF",
-    "etaFRateDur"
+    "etaFRateDur",
+    "etaLagInfRetrans",
+    "etaFRateDurTied"
   )
   .r <- stats::setNames(rep(FALSE, length(.k)), .k)
   .f <- .nmRxFun(".rxAdjointDoseFixes")
@@ -79,7 +81,6 @@
   .f$addl <- is.null(.rd) ||
     ("ADDL" %in% names(.rd) && any(suppressWarnings(as.numeric(.rd[["ADDL"]])) > 0, na.rm = TRUE))
   .f$dose <- .foceiAdjointDoseKinds(data)
-  .f$hess <- as.character(rxode2::rxGetControl(ui, "innerHessian", "focei"))[1L]
   .f
 }
 
@@ -122,7 +123,7 @@
 #' without an eta in the rate or duration), `etaRateDurSs` (an eta in a modeled rate or duration of a steady-state
 #' infusion: reported by rxode2 and right, but not read: its steady-state solve is not thread-invariant).  What the engine does not serve stays declined: a lag with a modeled rate or duration, a lag with
 #' an eta in `f()` of an infusion, a steady-state infusion with an eta in `f()` / `alag()`, `SS = 2` with an eta in a
-#' modeled rate or duration (the tangent's own steady state is not the record's), bolus and infusion records
+#' modeled rate or duration (rxode2's tangent states are right there, its seeded sweep refuses the record), bolus and infusion records
 #' together.
 #' @param facts `.foceiAdjointFacts()`
 #' @param dose dosing-modifier lines (without them an eta in `f()` / `alag()` is assumed)
@@ -149,7 +150,6 @@
   .inf <- isTRUE(.k$infRate) || isTRUE(.k$infDur)
   .fixedRate <- isTRUE(.k$infFixed) || (is.null(.k$infFixed) && isTRUE(.k$infRate))
   .modelRate <- isTRUE(.k$infModel) || (is.null(.k$infModel) && isTRUE(.k$infRate))
-  .peer <- identical(facts$hess, "conditional")
   .both <- "both bolus and infusion records with an eta in a bioavailability or lag are not covered"
   if (.etaF || .etaLag) {
     if (.ss) {
@@ -169,21 +169,13 @@
       if (.modelRate) {
         return("a lag with a modeled rate or duration of an infusion is not covered")
       }
-      if (!.caps[["etaLagInf"]]) {
+      if (!.caps[["etaLagInf"]] || !.caps[["etaLagInfRetrans"]]) {
         return("an eta in the lag of an infusion is not covered")
-      }
-      if (!.peer) {
-        # (measured against Richardson differences of the re-converged objective: the forward gradient is right, the
-        # adjoint model that sizes the pool is off by 5e-4 .. 5e-2; as a peer of the exact-Hessian pool it is right)
-        return("an eta in the lag of an infusion with the adjoint model sizing the solve pool is not covered")
       }
     }
     if (.etaF) {
-      if (.etaR && .peer) {
-        # (measured: the peer's gradient is off by 6e-2 when f() and the rate or duration read different etas)
-        return(
-          "an eta in the bioavailability and another in the rate or duration of an infusion with innerHessian = \"conditional\" is not covered"
-        )
+      if (.etaR && !.caps[["etaFRateDurTied"]]) {
+        return("an eta in the bioavailability and another in the rate or duration of an infusion is not covered")
       }
       if (.fixedRate && !.caps[["etaFixedRateF"]]) {
         return("an eta in the bioavailability of a fixed-rate infusion is not covered")
