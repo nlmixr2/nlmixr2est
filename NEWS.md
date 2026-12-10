@@ -11,6 +11,9 @@
 
 ## Performance
 
+- FOCEI and Laplace with an analytic gradient: a subject whose mode is past the standardized-eta bound (`resetEtaP`) also
+  starts its inner optimization from the mode extrapolated with d eta-hat / d theta, when that step is itself in bound.
+
 - Laplace objective (`est = "laplace"`): fewer solves per evaluation.  With `adjointGrad = TRUE` the inner optimization
   starts from the mode extrapolated with the gradient's d eta-hat / d theta and from the subject's exact inner Hessian of
   the last evaluation, so the second-order inner model is solved once per subject, at the mode, instead of twice.  An

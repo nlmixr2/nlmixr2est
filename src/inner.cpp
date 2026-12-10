@@ -1812,6 +1812,15 @@ static inline bool etaInBound(double *eta) {
   }
   return true;
 }
+// Whether the extrapolated start is used: it is in bound, or the mode it starts from is past the bound already (a
+// subject in the tail of Omega) and the step away from that mode is itself in bound.  The reset still competes with it.
+static inline bool etaWarmOk(double *etaNew, double *etaBase) {
+  if (etaInBound(etaNew)) return true;
+  if (etaInBound(etaBase)) return false;
+  std::vector<double> step(etaNew, etaNew + op_focei.neta);
+  for (int j = 0; j < op_focei.neta; j++) step[j] -= etaBase[j];
+  return etaInBound(&step[0]);
+}
 
 focei_ind *inds_focei = NULL;
 // Number of focei_ind slots inds_focei currently holds.  Any loop over
@@ -5414,10 +5423,11 @@ static inline int innerOpt1(int id, int likId) {
           etaNew[j] += etaP_i[(size_t)j + (size_t)op_focei.neta * k] * dth;
       }
       if (op_focei.mceta == -2) {
-        // etaNew in bound -> start there (warmZm re-seeds the Hessian at etaNew);
+        // etaNew in bound, or a small step from an eta*_s past it (etaWarmOk)
+        // -> start there (warmZm re-seeds the Hessian at etaNew);
         // else keep eta*_s -- the standardized-eta reset below zeros it when eta*_s
         // is itself out of bound (the "both out of bound -> reset to zero" case).
-        if (etaInBound(&etaNew[0])) {
+        if (etaWarmOk(&etaNew[0], &fInd->eta[0])) {
           std::copy(etaNew.begin(), etaNew.end(), &fInd->eta[0]);
         }
       } else {
