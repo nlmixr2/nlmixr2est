@@ -79,19 +79,20 @@
   .n <- length(sp$syms)
   .D <- function(.e, .i) symengine::D(.e, symengine::S(sp$syms[.i]))
   .out <- character(0)
-  .add <- function(.nm, .e) {
+  .add <- function(.o, .nm, .e) {
     .t <- toRx(.e)
-    if (!identical(.t, "0")) .out[[.nm]] <<- .t
+    if (!identical(.t, "0")) .o[[.nm]] <- .t
+    .o
   }
   for (.i in seq_len(.n)) {
     .d1 <- .D(sp$G, .i)
-    .add(paste0("rx_Lp1_", .i, "_"), .d1)
+    .out <- .add(.out, paste0("rx_Lp1_", .i, "_"), .d1)
     for (.j in .i:.n) {
       .d2 <- .D(.d1, .j)
-      .add(paste0("rx_Lp2_", .i, "_", .j, "_"), .d2)
+      .out <- .add(.out, paste0("rx_Lp2_", .i, "_", .j, "_"), .d2)
       if (order >= 3L) {
         for (.k in .j:.n) {
-          .add(paste0("rx_Lp3_", .i, "_", .j, "_", .k, "_"), .D(.d2, .k))
+          .out <- .add(.out, paste0("rx_Lp3_", .i, "_", .j, "_", .k, "_"), .D(.d2, .k))
         }
       }
     }
