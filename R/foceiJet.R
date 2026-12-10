@@ -1,5 +1,5 @@
 # Operation list for the jet evaluator (src/foceiJet.h; design: LAPLACE-COST.md, sections 1 and 6, step 2).
-# Nothing in the estimation calls this yet.
+# The Laplace adjoint gradient's Jacobian companion is such a list (.foceiLapJetComp()).
 
 # Codes of src/foceiJet.h (enum JetOp), in the same order: the operations, the same on plain operands (derivative
 # lanes all zero, only the value is computed), and the arithmetic with one plain operand
@@ -63,6 +63,19 @@
   M_LN2 = log(2),
   M_LN10 = log(10),
   M_SQRT2 = sqrt(2),
+  M_SQRT1_2 = sqrt(0.5),
+  M_SQRT_3 = sqrt(3),
+  M_2PI = 2 * pi,
+  M_PI_2 = pi / 2,
+  M_PI_4 = pi / 4,
+  M_1_PI = 1 / pi,
+  M_2_PI = 2 / pi,
+  M_2_SQRTPI = 2 / sqrt(pi),
+  M_SQRT_2dPI = sqrt(2 / pi),
+  M_1_SQRT_2PI = 1 / sqrt(2 * pi),
+  M_LN_2PI = log(2 * pi),
+  M_LN_SQRT_PI = log(sqrt(pi)),
+  M_LN_SQRT_2PI = log(sqrt(2 * pi)),
   "TRUE" = 1,
   "FALSE" = 0
 )
@@ -275,7 +288,7 @@
     if (f == "!") {
       return(emit("not", ev(args[[1]])))
     }
-    if (f == "^") {
+    if (f %in% c("^", "Rx_pow", "Rx_pow_di")) {
       return(power(ev(args[[1]]), ev(args[[2]])))
     }
     if (f %in% names(.foceiJetCmp)) {
@@ -408,4 +421,267 @@
     as.integer(guards)
   )
   matrix(r, length(prog$out), ncol(X), dimnames = list(prog$outputs, NULL))
+}
+
+#' Is the Laplace adjoint gradient's Jacobian companion evaluated on jets?
+#'
+#' `options(nlmixr2est.laplaceJet = FALSE)`: always expand and compile it (the tests compare the two).
+#' @noRd
+.foceiLapJetOn <- function() {
+  isTRUE(getOption("nlmixr2est.laplaceJet", TRUE)) && !is.null(.nmRxFun(".rxAdjointHoist"))
+}
+
+#' Order an operation list in three groups: of parameters alone, read by the first outputs, the rest
+#'
+#' @param prog list of `.foceiJetCompile()`
+#' @param late names of the inputs that change within a parameter vector (states, time, `DV`, `CMT`)
+#' @param nFirst the first `nFirst` outputs are read by every call, the others on request
+#' @return `prog` with its slots renumbered and the group ends `nPre`, `nEq` (operation counts)
+#' @noRd
+.foceiJetOrder <- function(prog, late, nFirst) {
+  .n <- length(prog$op)
+  .b0 <- prog$nIn + length(prog$const)
+  .code <- .foceiJetOps[prog$op + 1L]
+  .slotB <- !(.code %in% c(.foceiJetUnary, paste0("p_", .foceiJetUnary)))
+  .late <- c(prog$inputs %in% late, logical(length(prog$const) + .n))
+  for (.k in seq_len(.n)) {
+    .late[.b0 + .k] <- .late[prog$a[.k] + 1L] || (.slotB[.k] && .late[prog$b[.k] + 1L])
+  }
+  .need <- logical(.b0 + .n)
+  .need[prog$out[seq_len(nFirst)] + 1L] <- TRUE
+  for (.k in rev(seq_len(.n))) {
+    if (.need[.b0 + .k]) {
+      .need[prog$a[.k] + 1L] <- TRUE
+      if (.slotB[.k]) .need[prog$b[.k] + 1L] <- TRUE
+    }
+  }
+  .i <- .b0 + seq_len(.n)
+  .grp <- ifelse(!.late[.i], 1L, ifelse(.need[.i], 2L, 3L))
+  .ord <- order(.grp, seq_len(.n))
+  .map <- c(seq_len(.b0), .b0 + order(.ord)) - 1L
+  prog$a <- .map[prog$a + 1L][.ord]
+  prog$b <- ifelse(.slotB, .map[ifelse(.slotB, prog$b, 0L) + 1L], prog$b)[.ord]
+  prog$op <- prog$op[.ord]
+  prog$out <- .map[prog$out + 1L]
+  prog$nPre <- sum(.grp == 1L)
+  prog$nEq <- sum(.grp <= 2L)
+  prog
+}
+
+#' The Jacobian companion of the contracted Laplace model as an operation list, evaluated on jets
+#'
+#' The companion of E = (x, S = dx/deta, sigma) holds derivatives of f, of the outputs and of the initial values up to
+#' the third order.  All of them are lanes of the FIRST derivatives F_v (v a state or a swept parameter) along the
+#' solution's own jets: the row of x has F_v, the row of S_k its derivative along eta_k, the row of sigma its weighted
+#' second derivative.  Only the F_v are differentiated; `lapJetDydt()` (src/foceiJet.cpp) forms the entries.
+#' @param f,ic,mods named lists by state (symengine): equations; initial values; dosing modifiers by kind (`f`, `lag`,
+#'   `rate`, `dur`)
+#' @param outs list of outputs, each `list(ex, v, d, l)`: the expression and the positions (from 1) of its value, its
+#'   eta derivatives and its W-contraction among the seeded outputs
+#' @param base the contracted model's states, in order
+#' @param st,eta,cs the model's states, its etas, the sweep's quadrature parameters
+#' @param params parameters of the contracted model
+#' @param wNames the weight parameters
+#' @return the companion's tables (`row`, `col`, `val`, `h2`, `h2dim`, as rxode2's `jacComp`) with the list in `jet`, or
+#'   `NULL` with the reason in `.foceiAnalyticWhy$detail`
+#' @noRd
+.foceiLapJetComp <- function(f, ic, mods, outs, base, st, eta, cs, params, wNames) {
+  .q <- length(eta)
+  if (.q > 8L) {
+    return(.foceiAnalyticNote("the jet evaluator covers up to 8 etas"))
+  }
+  .nB <- length(base)
+  .ixS <- rbind(
+    match(st, base),
+    matrix(vapply(eta, function(.p) match(paste0("rx_as_", st, "_", .p), base), integer(length(st))), .q, byrow = TRUE),
+    match(paste0("rx_sg_", st), base)
+  ) -
+    1L
+  .vars <- c(st, cs)
+  .txt <- character(0)
+  # the slots of the first derivatives of `ex`: one line each; `lanes`: the etas it moves along, itself or
+  # through a state's sensitivity
+  .first <- function(ex, v) {
+    .r <- list()
+    if (is.null(ex)) {
+      return(.r)
+    }
+    .ex <- symengine::S(ex)
+    for (.v in v) {
+      .d <- symengine::D(.ex, symengine::S(.v)) # (rxFromSE() evaluates no call)
+      .t <- .foceiUnbracket(rxode2::rxFromSE(.d))
+      if (.t %in% c("0", "0.0", "")) {
+        next
+      }
+      if (!.t %in% .txt) {
+        .txt <<- c(.txt, .t)
+      }
+      .a <- all.vars(str2lang(.t))
+      .x <- .ixS[1L + seq_len(.q), st %in% .a, drop = FALSE]
+      .r[[length(.r) + 1L]] <- list(v = .v, o = match(.t, .txt), lanes = eta %in% .a | rowSums(!is.na(.x)) > 0)
+    }
+    .r
+  }
+  .ent <- list()
+  # entries of one function: `rows` = the rows of its value, eta derivatives and W-contraction (-1: none)
+  .rowsOf <- function(tab, fv, rows) {
+    for (.x in fv) {
+      .j <- match(.x$v, st)
+      .add <- function(row, col, kind, k = 0L) {
+        if (!is.na(row) && row >= 0L && !is.na(col)) {
+          .ent[[length(.ent) + 1L]] <<- c(tab, row, col, .x$o, kind, k)
+        }
+      }
+      .k <- which(.x$lanes)
+      .any <- length(.k) > 0L
+      if (is.na(.j)) {
+        .p <- .nB + match(.x$v, cs) - 1L
+        .add(rows[1L], .p, 0L)
+        for (.l in .k) {
+          .add(rows[1L + .l], .p, 1L, .l - 1L)
+        }
+        if (.any) {
+          .add(rows[.q + 2L], .p, 3L)
+        }
+        next
+      }
+      .c <- .ixS[, .j]
+      for (.l in seq_len(.q + 2L)) {
+        .add(rows[.l], .c[.l], 0L)
+      }
+      for (.l in .k) {
+        .add(rows[1L + .l], .c[1L], 1L, .l - 1L)
+      }
+      if (.any) {
+        for (.l in seq_len(.q)) {
+          .add(rows[.q + 2L], .c[1L + .l], 2L, .l - 1L)
+        }
+        .add(rows[.q + 2L], .c[1L], 3L)
+      }
+    }
+  }
+  for (.i in seq_along(st)) {
+    .rowsOf(0L, .first(f[[st[.i]]], .vars), .ixS[, .i])
+  }
+  # dose and initial-condition rows: kinds 0 f, 1 lag, 2 rate (1 / dur), 3 initial value; parameters alone
+  for (.i in seq_along(st)) {
+    .x <- st[.i]
+    .m <- list(mods$f[[.x]], mods$lag[[.x]], mods$rate[[.x]])
+    if (is.null(.m[[3L]]) && !is.null(mods$dur[[.x]])) {
+      .m[[3L]] <- 1 / symengine::S(mods$dur[[.x]])
+    }
+    for (.kd in seq_along(.m)) {
+      .rowsOf(.kd, .first(.m[[.kd]], cs), c(.ixS[1L, .i], rep(-1L, .q + 1L)))
+    }
+    if (!is.null(ic[[.x]])) {
+      .d <- ic[[.x]]
+      if (any(all.vars(str2lang(.foceiUnbracket(rxode2::rxFromSE(.d)))) %in% st)) {
+        return(.foceiAnalyticNote("an initial value that reads a state is not in the jet companion"))
+      }
+      .rowsOf(4L, .first(ic[[.x]], cs), .ixS[, .i])
+    }
+  }
+  .nFirst <- length(.txt)
+  .nEnt <- length(.ent)
+  for (.o in outs) {
+    .rowsOf(5L, .first(.o$ex, .vars), c(.o$v, .o$d, .o$l) - 1L)
+  }
+  .e <- do.call(rbind, .ent)
+  if (is.null(.e) || !any(.e[, 1L] == 0L)) {
+    return(.foceiAnalyticNote("the jet companion has no Jacobian entry"))
+  }
+  .nm <- sprintf("rx_jt_%d_", seq_along(.txt))
+  .lines <- paste0(.nm, "=", .txt)
+  .opt <- tryCatch(rxode2::rxOptExpr(paste(.lines, collapse = "\n"), "Laplace jet list"), error = function(e) .lines)
+  .late <- c("t", "time", "DV", "CMT")
+  .plain <- setdiff(unique(unlist(lapply(.txt, function(.t) all.vars(str2lang(.t))))), c(st, eta))
+  .plain <- .plain[.plain %in% c(params, "t", "time")]
+  .in <- c(st, eta, .plain)
+  .prog <- .foceiJetCompile(.opt, .in, .nm, .plain)
+  if (is.null(.prog)) {
+    return(NULL)
+  }
+  .prog <- .foceiJetOrder(.prog, c(st, .late), .nFirst)
+  # the companion's states: the base states, one per distinct Jacobian value, one per distinct value of the second
+  # table (the rows every call reads first)
+  .id <- paste(.e[, 4L], .e[, 5L], .e[, 6L])
+  .isJ <- .e[, 1L] == 0L
+  .val <- integer(nrow(.e))
+  .uj <- unique(.id[.isJ])
+  .hid <- paste(.e[, 1L] == 5L, .id)
+  .uh <- unique(.hid[!.isJ])
+  .val[.isJ] <- match(.id[.isJ], .uj) - 1L
+  .val[!.isJ] <- match(.hid[!.isJ], .uh) - 1L
+  .dst <- .nB + ifelse(.isJ, 0L, length(.uj)) + .val
+  .one <- !duplicated(.dst)
+  .ung <- .one & .e[, 1L] < 5L
+  # the second table by row: an output's row is its position, a first derivative repeats its variable
+  .h <- .e[!.isJ, , drop = FALSE]
+  .out <- .h[, 1L] == 5L
+  .doseRow <- get(".rxAdjDoseRow", envir = asNamespace("rxode2"))
+  .h <- rbind(
+    ifelse(.out, .h[, 2L], .doseRow + .h[, 1L] - 1L),
+    ifelse(.out, .h[, 3L], .h[, 2L]),
+    .h[, 3L],
+    .val[!.isJ]
+  )
+  list(
+    row = .e[.isJ, 2L],
+    col = .e[.isJ, 3L],
+    val = .val[.isJ],
+    h2 = as.integer(.h[, order(.h[1L, ]), drop = FALSE]),
+    h2dim = c(0L, 0L, 0L),
+    # which blocks of the second table the model has: 1 bioavailability, 2 lag, 4 rate / duration, 8 initial values
+    mask = sum(
+      c(1L, 2L, 4L, 8L)[c(
+        any(.e[, 1L] == 1L),
+        !all(vapply(mods$lag, is.null, NA)),
+        !all(vapply(c(mods$rate, mods$dur), is.null, NA)),
+        any(.e[, 1L] == 4L)
+      )]
+    ),
+    jet = list(
+      q = .q,
+      nB = .nB,
+      n = .nB + length(.uj) + length(.uh),
+      nIn = .prog$nIn,
+      op = .prog$op,
+      a = .prog$a,
+      b = .prog$b,
+      const = .prog$const,
+      out = .prog$out,
+      nPre = .prog$nPre,
+      nEq = .prog$nEq,
+      xS = as.integer(ifelse(is.na(.ixS), -1L, .ixS)),
+      etaN = eta,
+      wtN = wNames,
+      plainN = .plain,
+      late = .plain %in% .late,
+      gate = if (any(.out)) as.integer(min(.dst[.e[, 1L] == 5L])) else -1L,
+      nEntEq = sum(.ung),
+      dst = as.integer(c(.dst[.ung], .dst[.one & !.ung])),
+      slot = as.integer(.prog$out[c(.e[.ung, 4L], .e[.one & !.ung, 4L])]),
+      kind = as.integer(c(.e[.ung, 5L], .e[.one & !.ung, 5L])),
+      k = as.integer(c(.e[.ung, 6L], .e[.one & !.ung, 6L]))
+    )
+  )
+}
+
+#' The parameter positions of a jet companion's list in the model it stands beside
+#' @param jet `jet` of `.foceiLapJetComp()`
+#' @param params the model's parameters, in order
+#' @return the list for `lapJetLoad()`, or `NULL` when the model lacks one of them
+#' @noRd
+.foceiLapJetBind <- function(jet, params) {
+  .time <- jet$plainN %in% c("t", "time")
+  .pos <- match(jet$plainN, params) - 1L
+  .pos[.time] <- -1L
+  .slot <- length(jet$xS) / (jet$q + 2L) + jet$q + seq_along(jet$plainN) - 1L
+  jet$eta <- match(jet$etaN, params) - 1L
+  jet$wt <- match(jet$wtN, params) - 1L
+  jet$cIn <- as.integer(.slot[!jet$late])
+  jet$cPar <- .pos[!jet$late]
+  jet$vIn <- as.integer(.slot[jet$late])
+  jet$vPar <- .pos[jet$late]
+  if (anyNA(c(jet$eta, jet$wt, .pos))) NULL else jet
 }

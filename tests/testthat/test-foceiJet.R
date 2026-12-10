@@ -326,3 +326,18 @@ test_that("what the list does not cover is declined by name", {
   expect_match(why("u = x + w"), "undefined variable 'w'")
   expect_null(.foceiAnalyticNote(NULL))
 })
+
+test_that("the list in three groups gives the same values", {
+  .txt <- "e~exp(p+h)\nu=e*x\nv=e/(1+d)\nw=log(x)*d+e"
+  .p <- .foceiJetCompile(.txt, c("x", "h", "p", "d"), c("u", "v", "w"), plain = c("p", "d"))
+  .o <- .foceiJetOrder(.p, c("x", "d"), 1L)
+  # exp(p + h) reads parameters alone; u is read by every call
+  expect_equal(.o$nPre, 2L)
+  expect_equal(.o$nEq, 3L)
+  .X <- array(0, c(3L, 4L, 1L))
+  .X[, , 1] <- cbind(c(1.5, 0.3, 0.2), c(0.1, 1, 0), c(0.4, 0, 0), c(2, 0, 0))
+  expect_identical(.foceiJetEval(.o, .X), .foceiJetEval(.p, .X))
+  # rxode2's power functions and constants
+  .q <- .foceiJetCompile("u=Rx_pow_di(x,2)+M_2PI*Rx_pow(x,0.5)", "x")
+  expect_equal(.foceiJetEval(.q, array(c(4, 1, 0), c(3L, 1L, 1L)))[, 1, 1], c(16 + 4 * pi, 8 + pi / 2, 2 - pi / 16))
+})

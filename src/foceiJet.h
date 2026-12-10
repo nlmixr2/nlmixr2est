@@ -207,11 +207,11 @@ struct JetEval {
     o[Q + 1] += 2.0 * d;
     o[0] = xv * yv;
   }
-  static void run(const JetProg &p, double *w, const JetGuards &g) {
+  // operations k0 .. n - 1
+  static void run(const JetProg &p, double *w, const JetGuards &g, int k0, int n) {
     const int *op = p.op.data(), *pa = p.a.data(), *pb = p.b.data();
-    double *o = w + (size_t)(p.nIn + p.nC) * S;
-    const int n = p.nOps;
-    for (int k = 0; k < n; k++, o += S) {
+    double *o = w + (size_t)(p.nIn + p.nC + k0) * S;
+    for (int k = k0; k < n; k++, o += S) {
       const double *x = w + (size_t)pa[k] * S;
       switch (op[k]) {
       case JOP_ADD: add(o, x, w + (size_t)pb[k] * S); break;
@@ -332,17 +332,19 @@ static inline void jetInitWorkPlain(const JetProg &p, double *w) {
   for (int i = 0; i < p.nC; i++) w[p.nIn + i] = p.c[i];
 }
 
-// Dispatch on q once per list evaluation. Returns false when q is not covered (1 to 8).
-static inline bool jetEvalRun(const JetProg &p, double *w, int q, const JetGuards &g) {
+// Dispatch on q once per list evaluation (operations k0 .. k1 - 1; k1 < 0: to the end). Returns false when q is not
+// covered (1 to 8).
+static inline bool jetEvalRun(const JetProg &p, double *w, int q, const JetGuards &g, int k0 = 0, int k1 = -1) {
+  if (k1 < 0) k1 = p.nOps;
   switch (q) {
-  case 1: JetEval<1>::run(p, w, g); return true;
-  case 2: JetEval<2>::run(p, w, g); return true;
-  case 3: JetEval<3>::run(p, w, g); return true;
-  case 4: JetEval<4>::run(p, w, g); return true;
-  case 5: JetEval<5>::run(p, w, g); return true;
-  case 6: JetEval<6>::run(p, w, g); return true;
-  case 7: JetEval<7>::run(p, w, g); return true;
-  case 8: JetEval<8>::run(p, w, g); return true;
+  case 1: JetEval<1>::run(p, w, g, k0, k1); return true;
+  case 2: JetEval<2>::run(p, w, g, k0, k1); return true;
+  case 3: JetEval<3>::run(p, w, g, k0, k1); return true;
+  case 4: JetEval<4>::run(p, w, g, k0, k1); return true;
+  case 5: JetEval<5>::run(p, w, g, k0, k1); return true;
+  case 6: JetEval<6>::run(p, w, g, k0, k1); return true;
+  case 7: JetEval<7>::run(p, w, g, k0, k1); return true;
+  case 8: JetEval<8>::run(p, w, g, k0, k1); return true;
   default: return false;
   }
 }

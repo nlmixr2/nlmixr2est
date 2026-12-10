@@ -319,6 +319,29 @@ NULL
       .cSe
     ))
   }
+  # the companion as a list of first derivatives evaluated on jets; NULL (a construct the list does not cover):
+  # expanded and compiled
+  .jet <- function(base, params) {
+    .ini <- lapply(stats::setNames(.st, .st), function(.x) get0(paste0("rx_", .x, "_ini_0__"), .s))
+    .mod <- lapply(c(f = "f", lag = "lag", rate = "rate", dur = "dur"), function(.k) {
+      lapply(stats::setNames(.st, .st), function(.x) get0(paste0("rx_", .k, "_", .x, "_"), .s))
+    })
+    .o <- list(list(ex = .pred, v = 1L, d = 1L + seq_len(.q), l = .q + 2L))
+    if (!is.null(.cSe)) {
+      .c <- .q + 4L
+      .o <- c(
+        .o,
+        list(list(ex = .pf, v = .c - 1L, d = .c + seq_len(.q), l = .c + 2L * .q + 1L)),
+        list(list(ex = .rr, v = .c, d = .c + .q + seq_len(.q), l = .c + 2L * .q + 2L))
+      )
+    }
+    .f <- lapply(stats::setNames(.st, .st), function(.x) get(paste0("rx__d_dt_", .x, "__"), .s))
+    .r <- .foceiLapJetComp(.f, .ini, .mod, .o, base, .st, .eta, c(split$adjTheta, .eta), params, .wNames)
+    if (is.null(.r)) {
+      .foceiAnalyticNote(NULL)
+    }
+    .r
+  }
   .adj <- .foceiAdjointBody(
     paste(c(.baseOde, .dose, .s1, .sgOde, .icL, paste0(names(.outs), "=", .outs)), collapse = "\n"),
     .st,
@@ -326,14 +349,17 @@ NULL
     .dose,
     .pastLines,
     split,
-    outs = names(.outs)
+    outs = names(.outs),
+    jet = if (.foceiLapJetOn()) .jet
   )
   if (is.character(.adj)) {
     return(.foceiAnalyticNote(.adj))
   }
   # (a closed-form density reads `pi` as a parameter the second-order inner model does not have: the constant)
   .piK <- function(.t) gsub("(?<![A-Za-z0-9_.])pi(?![A-Za-z0-9_.(])", "M_PI", .t, perl = TRUE)
-  .adj$jacComp$text <- .piK(.adj$jacComp$text)
+  if (!is.null(.adj$jacComp$text)) {
+    .adj$jacComp$text <- .piK(.adj$jacComp$text)
+  }
   .txt <- .piK(.adj$text)
   .cores <- .optExprCores(ui)
   .modTxt <- .txt

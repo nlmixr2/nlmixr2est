@@ -4784,7 +4784,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 16: the augmented models declare the inner linCmt() carry states (#1583).
   ## Version 18: the adjoint and one-sweep Hessian set-ups carry the blocks of their base states, and the tangent states'
   ## dosing modifiers for the translation of the event table (17 is used by another branch).
-  .cacheFormat <- 18L
+  ## Version 19: the Laplace adjoint's companion is an operation list evaluated on jets.
+  .cacheFormat <- 19L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -4851,6 +4852,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     },
     # the objective's Hessian from one sweep replaces the second-order inner model in the bundle
     if (.foceiLapHOn()) "laplaceAdjointH",
+    if (!.foceiLapJetOn()) "laplaceNoJet",
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
     .dirMap,
