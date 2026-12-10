@@ -20,6 +20,11 @@
 
 ## Bug fixes
 
+- With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
+  fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
+  `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
+  and `lbfgsb3c` do.
+
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
   the sensitivity carry for that covariate.  The unneeded carry columns made the
