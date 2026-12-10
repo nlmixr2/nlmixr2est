@@ -11,6 +11,11 @@
 
 ## Performance
 
+- The forward analytic gradient of `ll()` / Laplace fits (`fast = TRUE`) takes one solve of the outer model: it reuses the
+  modes of the objective just evaluated, and a model with a random effect in an initial value has an exact derivative of
+  the inner Hessian.  A gradient call costs about as much as FOCEI's (7 times less than before on theophylline and on a
+  two-endpoint warfarin model).
+
 - The forward analytic gradient of `ll()` / Laplace fits (`fast = TRUE`) no longer compiles the
   second- and third-order derivatives of the log-density as expanded output lines.  The outer
   model carries the few arguments of the log-density (prediction and scale of a Gaussian
