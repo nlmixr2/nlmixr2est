@@ -9129,7 +9129,8 @@ NumericVector foceiLapCensPartials(double cens, double dv, double lim, double f,
   const double lhs[7] = {f, r, yj, lambda, low, hi, nu};
   LapMap m;
   m.censAux = {2, 3, 4, 5, 6};
-  if (!lapCensAuxPartials(lhs, m, cens, dv, lim, f, r, out.begin())) std::fill(out.begin(), out.end(), NA_REAL);
+  if (!lapCensAuxPartials(lhs, m, cens, dv, lim, f, r, out.begin()))
+    std::fill(out.begin(), out.end(), NA_REAL);
   return out;
 }
 
