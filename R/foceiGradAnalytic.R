@@ -171,6 +171,15 @@
       })
       # adjointGrad: the engine's columns and companion
       .adjList <- if (!is.null(am$adj)) .foceiAdjointSetup(am, ui)
+      # the sweep Hessian: the model's own, or an adjointGrad fit's forward model of the minimal grid
+      .sw <- tryCatch(
+        if (!is.null(am$adj)) {
+          .foceiAdjointSweepSetup(.fm, ui, .sgK)
+        } else {
+          .foceiHessianSweepSetup(am)
+        },
+        error = function(e) NULL
+      )
       c(
         list(
           cols = .cols,
@@ -211,8 +220,8 @@
           parNames = .kernelNames[.gMap + 1L]
         ),
         .adjList,
-        list(hsMinimal = isTRUE(am$minimal)),
-        tryCatch(.foceiHessianSweepSetup(am), error = function(e) NULL)
+        list(hsMinimal = isTRUE(am$minimal) || !is.null(.sw$hsCols)),
+        .sw
       )
     },
     error = function(e) NULL

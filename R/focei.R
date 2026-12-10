@@ -4881,6 +4881,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
   .nodeAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuterNode(list(ui)), error = function(e) NULL)
+  # adjointGrad fit that asks for the sweep Hessian: the sweep runs on the forward minimal model of its own
+  .sweepAm <- if (.skipOuter) NULL else tryCatch(.foceiAdjointSweepModel(ui), error = function(e) NULL)
   if (!is.null(.undoOuter)) {
     .undoOuter()
   }
@@ -4952,6 +4954,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     # top level so the rxLoad reloads it, metadata separately.
     outerNode = if (is.null(.nodeAm)) NULL else .nodeAm$augMod,
     outerNodeMeta = if (is.null(.nodeAm)) NULL else .nodeAm[setdiff(names(.nodeAm), "augMod")],
+    outerSweep = if (is.null(.sweepAm)) NULL else .sweepAm$augMod,
+    outerSweepMeta = if (is.null(.sweepAm)) NULL else .sweepAm[setdiff(names(.sweepAm), "augMod")],
     predNoLhs = .toRx(
       pred.opt,
       role = "rxPredNoLhs",

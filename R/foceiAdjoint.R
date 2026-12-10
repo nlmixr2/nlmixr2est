@@ -916,3 +916,61 @@
   # records for the model that solves them, whichever model sizes the pool)
   paste(c(mod, sprintf("d/dt(%s)=0", .ds$states[-seq_along(.st)]), .ds$props, .ds$line, cmt), collapse = "\n")
 }
+
+#' The sweep Hessian's model of an adjointGrad FOCE/FOCEI fit
+#'
+#' The adjoint gradient's model carries the eta directions only, so the sweep runs on the forward model of the
+#' minimal second-order grid, in a slot of its own.  Built only when the fit asks for the Hessian
+#' (`.foceiHessianSweepPlan()`) and the adjoint gradient is in use.
+#' @param ui model UI
+#' @return the model list (`augMod` and its metadata), or `NULL` (the reason is said once)
+#' @noRd
+.foceiAdjointSweepModel <- function(ui) {
+  .caller <- .analyticGradCaller(ui)
+  if (is.na(.caller) || .foceiLLGradInScope(ui, .caller)) {
+    return(NULL)
+  }
+  .dir <- .foceiOuterDirSet(ui, .caller)
+  .plan <- .foceiHessianSweepPlan(ui, .caller)
+  if (!.plan$ask || is.null(.dir) || is.null(.foceiAdjointSplit(ui, .dir))) {
+    return(NULL)
+  }
+  .why <- .plan$why
+  if (is.null(.why) && (length(.dir$covScaled) > 0L || as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L)) {
+    .why <- "a covariate coefficient in closed form or adaptive quadrature is not covered with adjointGrad"
+  }
+  .am <- NULL
+  if (is.null(.why)) {
+    .am <- .foceiAnalyticAugModelDirs(ui, .dir$dirs, minimal = TRUE)
+    .why <- if (is.null(.am) || is.null(.am$hs)) {
+      "the sweep model did not build"
+    } else if (is.null(.foceiHessianSweepSetup(.am))) {
+      "the sweep model's companion did not load"
+    }
+  }
+  if (!is.null(.why)) {
+    .foceiHessianSweepSay(ui, .why)
+    return(NULL)
+  }
+  .am
+}
+
+#' The adjointGrad FOCE/FOCEI sweep model's part of the pooled gradient setup
+#' @param fm the fit's model bundle, as loaded
+#' @param ui model UI
+#' @param sgK the kernel's sigma names
+#' @return list for the C++ loader (`hsCols`, `hsSigCol` and the sweep tables), or NULL
+#' @noRd
+.foceiAdjointSweepSetup <- function(fm, ui, sgK) {
+  if (!inherits(fm$outerSweep, "rxode2") || is.null(fm$outerSweepMeta)) {
+    return(NULL)
+  }
+  .am <- c(list(augMod = fm$outerSweep), fm$outerSweepMeta)
+  .hs <- .foceiHessianSweepSetup(.am)
+  .sig <- match(ui$iniDf$ntheta[match(sgK, ui$iniDf$name)], .am$sigTh)
+  .cols <- tryCatch(.vaeOuterCols(.am), error = function(e) NULL)
+  if (is.null(.hs) || is.null(.cols) || anyNA(.sig)) {
+    return(NULL)
+  }
+  c(.hs, list(hsCols = .cols, hsSigCol = as.integer(.sig)))
+}
