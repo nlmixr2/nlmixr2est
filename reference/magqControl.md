@@ -369,7 +369,7 @@ magqControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5e10c2047ef8>
+#> <bytecode: 0x56100a538e30>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
