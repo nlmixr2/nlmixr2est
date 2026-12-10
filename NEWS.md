@@ -20,6 +20,10 @@
 
 ## Bug fixes
 
+- FOCEi now includes the gradient of an eta inside a `linCmt()` initial
+  amount (`central(0) <- c0 * v`), which was missing, so such fits match the
+  equivalent ODE model.  `fast = TRUE` falls back to the finite-difference
+  outer gradient for these models (nlmixr2/rxode2#1843).
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
   the sensitivity carry for that covariate.  The unneeded carry columns made the
