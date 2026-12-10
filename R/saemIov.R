@@ -482,9 +482,10 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
     .li <- .saemIovLineFor(ui, info$pars$eta[.i])
     .rhs <- if (is.na(.li)) NULL else .saemIovRhs(ui$lstExpr[[.li]])
     # the expansion drops the occasion eta from a `+` chain of the user's line
+    .iov <- info$pars$iov[.i]
     if (
-      !(.th[.i] %in% all.vars(.rhs)) ||
-        info$pars$iov[.i] %in% all.vars(.saemIovSubst(.rhs, character(0), drop = info$pars$iov[.i]))
+      !all(c(.th[.i], .iov) %in% all.vars(.rhs)) ||
+        .iov %in% all.vars(.saemIovSubst(.rhs, character(0), drop = .iov))
     ) {
       return("collapsed IOV needs theta, eta and iov on one line")
     }
