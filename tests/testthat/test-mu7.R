@@ -418,4 +418,14 @@ test_that("mu7 with IOV: saem collapsed IOV is judged on the rewritten model (#1
   expect_equal(.a$omega, .b$omega, tolerance = 1e-6)
   expect_equal(.a$IPRED, .b$IPRED, tolerance = 1e-6)
   expect_equal(.a$iov, .b$iov, tolerance = 1e-6)
+  # a declared positive bound is the user's, not forced by the rewrite
+  .c <- suppressMessages(suppressWarnings(nlmixr2(
+    .mod("tv <- c(0, 30)", "v <- tv * exp(eta.v + iov.v)"),
+    .d,
+    "saem",
+    .ctl
+  )))
+  expect_false(any(grepl("forces 'tv'", .c$runInfo, fixed = TRUE)))
+  expect_false(any(grepl("iovMethod='theta'", .c$runInfo, fixed = TRUE)))
+  expect_equal(.c$objf, .b$objf, tolerance = 1e-6)
 })
