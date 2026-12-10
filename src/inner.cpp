@@ -9140,7 +9140,7 @@ static void colsFromList(List cols, OuterCols &C) {
 // -- can install a setup without a fit env to hang it on.
 // A compiled companion's dydt, resolved by name from its `trans` vector and bound to the solve
 // (its assignFuns); nullptr when it is not there
-t_dydt lapJetLoad(const List &l);   // foceiJet.cpp: the companion on jets
+t_dydt lapJetLoad(const List &l, bool hess);   // foceiJet.cpp: the companion on jets (hess: the sweep Hessian's)
 static t_dydt companionDydt(const CharacterVector &tr) {
   if (tr.size() < 20) return nullptr;
   const char *lib = CHAR(STRING_ELT(tr, 0));
@@ -9174,7 +9174,8 @@ static void loadGradPooledSetupLs(List st, FoceiGradPooledSetup &G) {
 // The sweep Hessian's companion model (hsTrans), when rxode2 has the engine entry points
 static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
   if (!st.containsElementNamed("hsTrans") || !nmAdjSweepEngineOk()) return;
-  G.hsFn = companionDydt(as<CharacterVector>(st["hsTrans"]));
+  const bool hsJet = st.containsElementNamed("hsJet") && !Rf_isNull((SEXP) st["hsJet"]);
+  G.hsFn = hsJet ? lapJetLoad(as<List>(st["hsJet"]), true) : companionDydt(as<CharacterVector>(st["hsTrans"]));
   G.hsN = as<int>(st["hsN"]); G.hsNz = as<int>(st["hsNz"]); G.hsNeq = as<int>(st["hsNeq"]);
   G.hsRow = _ivFrom(st["hsRow"]); G.hsCol = _ivFrom(st["hsCol"]); G.hsVal = _ivFrom(st["hsVal"]);
   G.hsH2 = _ivFrom(st["hsH2"]); G.hsDim = _ivFrom(st["hsDim"]); G.hsTan = _ivFrom(st["hsTan"]);
@@ -9206,7 +9207,8 @@ static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
   G.adjType = _ivFrom(st["adjType"]); G.adjSrc = _ivFrom(st["adjSrc"]); G.adjScale = _ivFrom(st["adjScale"]);
   G.adjNbase = as<int>(st["adjNbase"]); G.adjNout = as<int>(st["adjNout"]); G.adjNp = as<int>(st["adjNp"]);
   G.adjMethod = as<int>(st["adjMethod"]);
-  G.adjJacFn = Rf_isNull((SEXP) st["adjJet"]) ? companionDydt(as<CharacterVector>(st["adjTrans"])) : lapJetLoad(as<List>(st["adjJet"]));
+  G.adjJacFn = Rf_isNull((SEXP) st["adjJet"]) ? companionDydt(as<CharacterVector>(st["adjTrans"])) :
+    lapJetLoad(as<List>(st["adjJet"]), false);
   G.adjJacN = as<int>(st["adjN"]);
   G.adjJacRow = _ivFrom(st["adjJacRow"]); G.adjJacCol = _ivFrom(st["adjJacCol"]); G.adjJacVal = _ivFrom(st["adjJacVal"]);
   G.adjH2 = _ivFrom(st["adjH2"]); G.adjH2Dim = _ivFrom(st["adjH2Dim"]);

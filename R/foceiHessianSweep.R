@@ -138,6 +138,8 @@
 #'   (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), or `NA` (not known)
 #' @param extra further base states after z (the Laplace sweep's contracted states sigma)
 #' @param outs the seeded outputs (`NULL`: f, R and their eta derivatives)
+#' @param jet `function(base)` giving the companion as a list evaluated on jets (`.foceiLapJetComp()`, `dirs`), or
+#'   `NULL`; when it returns `NULL` the model is expanded and the companion compiled
 #' @return list, or NULL when the sweep does not apply
 #' @noRd
 .foceiHessianSweepBody <- function(
@@ -149,7 +151,8 @@
   sigTh,
   doses = NA_character_,
   extra = character(0),
-  outs = NULL
+  outs = NULL,
+  jet = NULL
 ) {
   .lines <- strsplit(.foceiUnbracket(modTxt), "\n", fixed = TRUE)[[1]]
   .eta <- mfDirs[startsWith(mfDirs, "ETA_")]
@@ -164,6 +167,23 @@
   .zx <- c(rep(st, 1L + length(.eta)), extra)[.zn %in% .ode]
   .ze <- c(rep("", length(st)), rep(.eta, each = length(st)), rep("", length(extra)))[.zn %in% .ode]
   .zn <- .zn[.zn %in% .ode]
+  .jc <- if (!is.null(jet)) jet(unname(.ren[.zn]))
+  if (!is.null(.jc)) {
+    return(list(
+      jet = .jc$jet,
+      row = .jc$row,
+      col = .jc$col,
+      val = .jc$val,
+      h2 = .jc$h2,
+      dim = c(.jc$h2dim, 0L),
+      z = .zn,
+      zx = .zx,
+      ze = .ze,
+      mfDirs = mfDirs,
+      nsig = 0L,
+      dirSrc = match(fDirs, mfDirs) - 1L
+    ))
+  }
   .rev <- c(.lines[.ode %in% .zn], .lines[.isDose], .lines[.ic %in% .zn])
   .outRhs <- function(.nm) {
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines, value = TRUE)
@@ -266,7 +286,12 @@
   if (!identical(.fst[seq_len(.nz)], .h$z)) {
     return(NULL)
   }
-  .comp <- .foceiHessianSweepCompanion(am, .h$text)
+  .jet <- if (!is.null(.h$jet)) .foceiLapJetBind(.h$jet, rxode2::rxModelVars(am$augMod)$params)
+  .comp <- if (!is.null(.jet)) {
+    list(trans = "", n = .jet$n)
+  } else if (!is.null(.h$text)) {
+    .foceiHessianSweepCompanion(am, .h$text)
+  }
   if (is.null(.comp)) {
     return(NULL)
   }
@@ -299,6 +324,7 @@
   }
   list(
     hsTrans = .comp$trans,
+    hsJet = .jet,
     hsN = .comp$n,
     hsRow = as.integer(.h$row),
     hsCol = as.integer(.h$col),

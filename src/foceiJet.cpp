@@ -107,6 +107,8 @@ Rcpp::NumericVector foceiJetEvalPlain_(Rcpp::IntegerVector op, Rcpp::IntegerVect
 //   1 D(k)  sum_a (B^-1)_ak lane_a       rows S_k
 //   2 C(k)  2 sum_a B_ka lane_a          row sigma, columns S_k
 //   3 L     the L lane                   row sigma, columns x and the parameters
+//   4 W(k)  2 W_kl F_vw                  row sigma, columns S_k and S_l (the sweep Hessian's companion; k: the weight)
+// The sweep Hessian's companion (lapHessJetDydt()) has in addition such lanes of the second derivatives F_vw.
 // The operations are in three groups: of parameters alone (once per parameter vector), read by every call, and read
 // at the observations only (the gate state, as in the compiled companion).
 struct LapJetEnt { int dst, slot, kind, k; };
@@ -119,7 +121,7 @@ struct LapJet {
   std::vector<int> vIn, vPar;            // the others (DV, CMT); position -1: time
   std::vector<LapJetEnt> entC, ent;      // entries of parameters alone (formed with them); the others
   int nEntEq = 0;                        // of `ent`: those every call reads, the rest are gated
-  int kb[2][5] = {};                     // `ent` sorted by kind within each of its two parts: the part's kind runs
+  int kb[2][6] = {};                     // `ent` sorted by kind within each of its two parts: the part's kind runs
   std::vector<int> gi;                   // the positions the parameters-alone check reads, sorted (eta, weights, plain constants)
   std::vector<int> runStart, runLen;     // `gi` as runs of consecutive positions
   std::vector<char> inC;                 // by position: a plain constant input (a covariate there changes with time)
@@ -127,40 +129,43 @@ struct LapJet {
   bool hasV = false;                     // some input reads a data column (DV, CMT)
 };
 struct LapJetWork {
-  std::vector<double> w, par, B, Bi;
+  std::vector<double> w, par, B, Bi, W2;   // W2: 2 W_kl
   std::vector<double> dy;                // the companion's states with the entries of parameters alone filled in
   bool ok = false;                       // W has a Cholesky factor
   bool zw = false;                       // W = 0 (a sweep without weights): directions B = I, the W entries are 0
 };
 typedef void (*lapJetUpd_t)(double t, unsigned int id, rx_solve *rx, int idx);
-static LapJet _lapJet;
+// two lists: 0 the gradient's companion, 1 the sweep Hessian's
+static LapJet _lapJet[2];
 static lapJetUpd_t _lapJetUpd = nullptr;
 // one work set per thread, allocated at its first call after a load (plain pointers: no thread-exit destructor)
-static std::vector<std::unique_ptr<LapJetWork>> _lapJetPool;
+static std::vector<std::unique_ptr<LapJetWork>> _lapJetPool[2];
 static std::mutex _lapJetMutex;
-static int _lapJetGen = 0;
-static thread_local LapJetWork *_lapJetMine = nullptr;
-static thread_local int _lapJetMineGen = -1;
+static int _lapJetGen[2] = {0, 0};
+static thread_local LapJetWork *_lapJetMine[2] = {nullptr, nullptr};
+static thread_local int _lapJetMineGen[2] = {-1, -1};
 
-static LapJetWork &lapJetWork(const LapJet &J) {
-  if (_lapJetMineGen != _lapJetGen) {
+static LapJetWork &lapJetWork(const LapJet &J, int which) {
+  if (_lapJetMineGen[which] != _lapJetGen[which]) {
     std::unique_ptr<LapJetWork> k(new LapJetWork());
     k->w.resize((size_t)J.p.nSlots() * (J.q + 2));
     jetInitWork(J.p, k->w.data(), J.q);
     k->B.assign((size_t)J.q * J.q, 0.0);
     k->Bi = k->B;
+    k->W2.assign(J.wt.size(), 0.0);
     k->dy.assign((size_t)J.n, 0.0);
     std::lock_guard<std::mutex> lock(_lapJetMutex);
-    _lapJetMine = k.get(); _lapJetMineGen = _lapJetGen;
-    _lapJetPool.push_back(std::move(k));
+    _lapJetMine[which] = k.get(); _lapJetMineGen[which] = _lapJetGen[which];
+    _lapJetPool[which].push_back(std::move(k));
   }
-  return *_lapJetMine;
+  return *_lapJetMine[which];
 }
 // W = B B' (B lower triangular) from the weights W_kl (k <= l, l outer), and B^-1
 static bool lapJetFactor(const LapJet &J, const double *pp, LapJetWork &K) {
   const int q = J.q;
   double *B = K.B.data(), *Bi = K.Bi.data();
   K.zw = true;
+  for (size_t i = 0; i < J.wt.size(); ++i) K.W2[i] = 2.0 * pp[J.wt[i]];
   for (size_t i = 0; i < J.wt.size() && K.zw; ++i) K.zw = pp[J.wt[i]] == 0.0;
   if (K.zw) {   // no weights (the inner Hessian's own sweep): D(k) along the unit directions, C and L are 0
     for (int r = 0; r < q; ++r) for (int c = 0; c < q; ++c) B[r * q + c] = Bi[r * q + c] = r == c ? 1.0 : 0.0;
@@ -179,13 +184,15 @@ static bool lapJetFactor(const LapJet &J, const double *pp, LapJetWork &K) {
   }
   return true;
 }
-static inline double lapJetEntry(const LapJetEnt &e, const double *u, int q, const double *B, const double *Bi, bool zw) {
+static inline double lapJetEntry(const LapJetEnt &e, const double *u, int q, const double *B, const double *Bi,
+                                 const double *W2, bool zw) {
   double s = 0;
   if (zw && e.kind >= 2) return 0.0;
   switch (e.kind) {
   case 0: return u[0];
   case 1: for (int a = e.k; a < q; ++a) s += Bi[a * q + e.k] * u[1 + a]; return s;
   case 2: for (int a = 0; a <= e.k; ++a) s += B[e.k * q + a] * u[1 + a]; return 2.0 * s;
+  case 4: return W2[e.k] * u[0];
   default: return u[q + 1];
   }
 }
@@ -214,7 +221,8 @@ static void lapJetPars(const LapJet &J, const double *pp, const JetGuards &g, La
   (void)nW;
   for (size_t i = 0; i < nC; ++i) K.w[J.cIn[i] * S] = pp[J.cPar[i]];
   jetEvalRun(J.p, K.w.data(), J.q, g, 0, J.nPre);
-  for (const LapJetEnt &e : J.entC) K.dy[e.dst] = lapJetEntry(e, &K.w[e.slot * S], J.q, K.B.data(), K.Bi.data(), K.zw);
+  for (const LapJetEnt &e : J.entC)
+    K.dy[e.dst] = lapJetEntry(e, &K.w[e.slot * S], J.q, K.B.data(), K.Bi.data(), K.W2.data(), K.zw);
 }
 // the entries of one part: the values, then the others by kind (q known at compile time)
 template <int Q>
@@ -228,19 +236,22 @@ static inline double lapJetEntryQ(const LapJetEnt &e, const double *u, const dou
   }
 }
 template <int Q>
-static inline void lapJetEntries(const LapJet &J, int part, const double *w, const double *B, const double *Bi, bool zw, double *dy) {
+static inline void lapJetEntries(const LapJet &J, int part, const LapJetWork &K, double *dy) {
   constexpr size_t S = (size_t)Q + 2;
   const LapJetEnt *e = J.ent.data();
   const int *kb = J.kb[part];
+  const double *w = K.w.data(), *B = K.B.data(), *Bi = K.Bi.data(), *W2 = K.W2.data();
+  const bool zw = K.zw;
   for (int i = kb[0]; i < kb[1]; ++i) dy[e[i].dst] = w[(size_t)e[i].slot * S];
   for (int i = kb[1]; i < kb[4]; ++i) dy[e[i].dst] = lapJetEntryQ<Q>(e[i], w + (size_t)e[i].slot * S, B, Bi, zw);
+  for (int i = kb[4]; i < kb[5]; ++i) dy[e[i].dst] = W2[e[i].k] * w[(size_t)e[i].slot * S];
 }
 template <int Q>
-static void lapJetDydtQ(int *neq, double t, double *y, double *dy) {
-  const LapJet &J = _lapJet;
+static void lapJetDydtQ(int which, int *neq, double t, double *y, double *dy) {
+  const LapJet &J = _lapJet[which];
   rx_solve *rx = getRxSolve_();
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, neq[1]);
-  LapJetWork &K = lapJetWork(J);
+  LapJetWork &K = lapJetWork(J, which);
   const bool all = J.gate < 0 || y[J.gate] > 0.5;
   // the covariates (record data, DV and CMT among them) are interpolated when something reads them: a plain input that
   // is a covariate, a data column read by every call, or any of them at an observation
@@ -258,7 +269,7 @@ static void lapJetDydtQ(int *neq, double t, double *y, double *dy) {
   constexpr int q = Q;
   constexpr size_t S = (size_t)Q + 2;
   double *w = K.w.data();
-  const double *B = K.B.data(), *Bi = K.Bi.data();
+  const double *B = K.B.data();
   for (size_t j = 0; j < J.xS.size() / S; ++j) {
     const int *b = &J.xS[j * S];
     double *u = w + j * S;
@@ -272,24 +283,27 @@ static void lapJetDydtQ(int *neq, double t, double *y, double *dy) {
   }
   for (size_t i = 0; i < J.vIn.size(); ++i) w[J.vIn[i] * S] = J.vPar[i] < 0 ? t + ind->curShift : ind->par_ptr[J.vPar[i]];
   JetEval<Q>::run(J.p, w, g, J.nPre, all ? J.p.nOps : J.nEq);
-  lapJetEntries<Q>(J, 0, w, B, Bi, K.zw, dy);
-  if (all) lapJetEntries<Q>(J, 1, w, B, Bi, K.zw, dy);
+  lapJetEntries<Q>(J, 0, K, dy);
+  if (all) lapJetEntries<Q>(J, 1, K, dy);
 }
-static void lapJetDydt(int *neq, double t, double *y, double *dy) {
-  switch (_lapJet.q) {
-  case 1: lapJetDydtQ<1>(neq, t, y, dy); break;
-  case 2: lapJetDydtQ<2>(neq, t, y, dy); break;
-  case 3: lapJetDydtQ<3>(neq, t, y, dy); break;
-  case 4: lapJetDydtQ<4>(neq, t, y, dy); break;
-  case 5: lapJetDydtQ<5>(neq, t, y, dy); break;
-  case 6: lapJetDydtQ<6>(neq, t, y, dy); break;
-  case 7: lapJetDydtQ<7>(neq, t, y, dy); break;
-  default: lapJetDydtQ<8>(neq, t, y, dy); break;
+static void lapJetDydtAny(int which, int *neq, double t, double *y, double *dy) {
+  switch (_lapJet[which].q) {
+  case 1: lapJetDydtQ<1>(which, neq, t, y, dy); break;
+  case 2: lapJetDydtQ<2>(which, neq, t, y, dy); break;
+  case 3: lapJetDydtQ<3>(which, neq, t, y, dy); break;
+  case 4: lapJetDydtQ<4>(which, neq, t, y, dy); break;
+  case 5: lapJetDydtQ<5>(which, neq, t, y, dy); break;
+  case 6: lapJetDydtQ<6>(which, neq, t, y, dy); break;
+  case 7: lapJetDydtQ<7>(which, neq, t, y, dy); break;
+  default: lapJetDydtQ<8>(which, neq, t, y, dy); break;
   }
 }
+static void lapJetDydt(int *neq, double t, double *y, double *dy) { lapJetDydtAny(0, neq, t, y, dy); }
+static void lapHessJetDydt(int *neq, double t, double *y, double *dy) { lapJetDydtAny(1, neq, t, y, dy); }
 // Load the list of .foceiLapJetComp() (slots and positions from 0); the companion's dydt, or NULL when this rxode2
 // does not export the parameter update
-t_dydt lapJetLoad(const Rcpp::List &l) {
+t_dydt lapJetLoad(const Rcpp::List &l, bool hess) {
+  const int which = hess ? 1 : 0;
   auto iv = [&](const char *nm) { return Rcpp::as<std::vector<int>>(l[nm]); };
   if (_lapJetUpd == nullptr) _lapJetUpd = (lapJetUpd_t) R_GetCCallable("rxode2", "_update_par_ptr");
   if (_lapJetUpd == nullptr) return nullptr;
@@ -303,6 +317,7 @@ t_dydt lapJetLoad(const Rcpp::List &l) {
   const size_t nEq = Rcpp::as<int>(l["nEntEq"]);
   for (size_t i = 0; i < dst.size(); ++i) {
     if (dst[i] < J.nB || dst[i] >= J.n || slot[i] < 0 || slot[i] >= J.p.nSlots()) Rcpp::stop("jet companion: entry out of range");
+    if (kind[i] == 4 && (k[i] < 0 || k[i] >= (int)J.wt.size())) Rcpp::stop("jet companion: weight out of range");
     const bool cst = slot[i] >= J.p.nIn && slot[i] < J.p.nIn + J.p.nC + J.nPre;
     (cst ? J.entC : J.ent).push_back({dst[i], slot[i], kind[i], k[i]});
     if (!cst && i < nEq) J.nEntEq++;
@@ -337,12 +352,12 @@ t_dydt lapJetLoad(const Rcpp::List &l) {
   for (int part = 0; part < 2; ++part) {
     const int lo = part == 0 ? 0 : (int)nEntEqC, hi = part == 0 ? (int)nEntEqC : (int)J.ent.size();
     int pos = lo;
-    for (int kd = 0; kd < 4; ++kd) { J.kb[part][kd] = pos; while (pos < hi && J.ent[(size_t)pos].kind == kd) ++pos; }
-    J.kb[part][4] = pos;
+    for (int kd = 0; kd < 5; ++kd) { J.kb[part][kd] = pos; while (pos < hi && J.ent[(size_t)pos].kind == kd) ++pos; }
+    J.kb[part][5] = pos;
     if (pos != hi) Rcpp::stop("jet companion: entry kind out of range");
   }
-  _lapJet = J;
-  _lapJetPool.clear();
-  _lapJetGen++;
-  return &lapJetDydt;
+  _lapJet[which] = J;
+  _lapJetPool[which].clear();
+  _lapJetGen[which]++;
+  return hess ? &lapHessJetDydt : &lapJetDydt;
 }

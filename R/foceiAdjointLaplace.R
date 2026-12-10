@@ -304,24 +304,9 @@ NULL
     )
     .outs <- c(.outs, vapply(.cSe, .toRx, ""))
   }
-  if (sweep) {
-    return(.foceiLapSweepModel(
-      ui,
-      .s,
-      split,
-      .key,
-      c(.baseOde, .dose, .s1, .sgOde),
-      .icL,
-      .outs,
-      .wNames,
-      .sgSe,
-      .icSe,
-      .cSe
-    ))
-  }
   # the companion as a list of first derivatives evaluated on jets; NULL (a construct the list does not cover):
   # expanded and compiled
-  .jet <- function(base, params) {
+  .jet <- function(base, params, dirs = NULL) {
     .ini <- lapply(stats::setNames(.st, .st), function(.x) get0(paste0("rx_", .x, "_ini_0__"), .s))
     .mod <- lapply(c(f = "f", lag = "lag", rate = "rate", dur = "dur"), function(.k) {
       lapply(stats::setNames(.st, .st), function(.x) get0(paste0("rx_", .k, "_", .x, "_"), .s))
@@ -336,11 +321,28 @@ NULL
       )
     }
     .f <- lapply(stats::setNames(.st, .st), function(.x) get(paste0("rx__d_dt_", .x, "__"), .s))
-    .r <- .foceiLapJetComp(.f, .ini, .mod, .o, base, .st, .eta, c(split$adjTheta, .eta), params, .wNames)
+    .cs <- if (is.null(dirs)) c(split$adjTheta, .eta)
+    .r <- .foceiLapJetComp(.f, .ini, .mod, .o, base, .st, .eta, .cs, params, .wNames, dirs)
     if (is.null(.r)) {
       .foceiAnalyticNote(NULL)
     }
     .r
+  }
+  if (sweep) {
+    return(.foceiLapSweepModel(
+      ui,
+      .s,
+      split,
+      .key,
+      c(.baseOde, .dose, .s1, .sgOde),
+      .icL,
+      .outs,
+      .wNames,
+      .sgSe,
+      .icSe,
+      .cSe,
+      if (.foceiLapJetOn()) .jet
+    ))
   }
   .adj <- .foceiAdjointBody(
     paste(c(.baseOde, .dose, .s1, .sgOde, .icL, paste0(names(.outs), "=", .outs)), collapse = "\n"),
@@ -433,9 +435,11 @@ NULL
 #' @param outs named outputs (L, a_k, kappa)
 #' @param wNames the weight parameters
 #' @param sgSe,icSe sigma's equations and initial values by state (symengine)
+#' @param cSe the censored density's arguments (symengine), or `NULL`
+#' @param jet `function(base, params, dirs)` building the companion as a list evaluated on jets, or `NULL`
 #' @return the model list, or `NULL` with the reason in `.foceiAnalyticWhy$detail`
 #' @noRd
-.foceiLapSweepModel <- function(ui, s, split, key, eLines, icL, outs, wNames, sgSe, icSe, cSe = NULL) {
+.foceiLapSweepModel <- function(ui, s, split, key, eLines, icL, outs, wNames, sgSe, icSe, cSe = NULL, jet = NULL) {
   .st <- rxode2::rxStateOde(s)
   .eta <- split$dirs
   .dirs <- c(.eta, split$adjTheta)
@@ -512,7 +516,8 @@ NULL
       integer(0),
       .foceiHessianSweepDoses(ui),
       extra = .sg,
-      outs = names(outs)
+      outs = names(outs),
+      jet = if (!is.null(jet)) function(.b) jet(.b, rxode2::rxModelVars(.body)$params, .dirs)
     ),
     error = function(e) NULL
   )
