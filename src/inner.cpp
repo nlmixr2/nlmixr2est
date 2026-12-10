@@ -4691,11 +4691,18 @@ static int _lagMode = 0;
 static bool _lagAuto = false;          // option unset: the multiplier is stored only where the correction applies
 static std::vector<double> _lagU;      // nsub x neta, row i = u of subject i
 static std::vector<char> _lagHave;
+static std::vector<double> _lagCorr;   // the correction 0.5 u' lp the last objective evaluation of each subject added to its lik
 static void lagReserve(int nsub, int neta) {
   if (_lagU.size() != (size_t)nsub * (size_t)neta) {
     _lagU.assign((size_t)nsub * (size_t)neta, 0.0);
     _lagHave.assign((size_t)nsub, 0);
   }
+  if (_lagCorr.size() != (size_t)nsub) _lagCorr.assign((size_t)nsub, 0.0);
+}
+// no multiplier is in use: the objective is the plain one until the next gradient call stores them again
+static void lagClear() {
+  std::fill(_lagHave.begin(), _lagHave.end(), (char)0);
+  std::fill(_lagCorr.begin(), _lagCorr.end(), 0.0);
 }
 static void lagStore(int i, const arma::vec &u) {
   if ((int)u.n_elem != (int)op_focei.neta || !u.is_finite() || (size_t)(i + 1) * u.n_elem > _lagU.size()) return;
@@ -4705,6 +4712,7 @@ static void lagStore(int i, const arma::vec &u) {
 
 double LikInner2(double *eta, int likId, int id) {
   focei_ind *fInd = &(inds_focei[id]);
+  if (likId == 0 && (size_t)id < _lagCorr.size()) _lagCorr[(size_t)id] = 0.0;
   if (!refineFocePlusEta(eta,id)) {
     fInd->lik[likId] = NA_REAL;
     return NA_REAL;
@@ -4880,7 +4888,10 @@ double LikInner2(double *eta, int likId, int id) {
         if ((size_t)(id + 1) * op_focei.neta <= _lagU.size() && _lagHave[(size_t)id])
           corr = 0.5 * arma::dot(arma::vec(&_lagU[(size_t)id * op_focei.neta], op_focei.neta), lagLp);
       }
-      if (R_FINITE(corr)) lik += corr;
+      if (R_FINITE(corr)) {
+        lik += corr;
+        if ((size_t)id < _lagCorr.size()) _lagCorr[(size_t)id] = corr;
+      }
     }
   }
   lik += fInd->tbsLik;
@@ -8274,10 +8285,16 @@ static inline double foceiOfv0Impl(double *theta){
       ret=5e100;
     }
   }
+  // the control decisions that follow an evaluation (derivative switch, theta check, best point) see the plain objective: the
+  // multiplier's correction (objective = -2 lik, so plain = corrected + 2 sum corr) moves the value, never the path of the fit
+  double lagAdj = 0.0;
+  for (size_t i = 0; i < _lagCorr.size(); ++i) lagAdj += _lagCorr[i];
+  lagAdj *= 2.0;
   if (op_focei.scaleObjective == 2){
     ret = ret / op_focei.initObjective * op_focei.scaleObjectiveTo;
+    lagAdj *= op_focei.scaleObjectiveTo / op_focei.initObjective;
   }
-  foceiOfvBook(theta, ret);
+  foceiOfvBook(theta, R_FINITE(ret) ? ret + lagAdj : ret);
   return ret;
 }
 
@@ -9407,6 +9424,9 @@ void numericGrad(double *theta, double *g){
     op_focei.calcGrad=0;
     return;
   }
+  // the gradient is the finite difference of the objective: every evaluation in it is the plain one (a multiplier of an
+  // earlier call would correct some of the legs and not the base)
+  lagClear();
   if (op_foceiUseAnalyticGrad) op_focei.nFDGradFast++;
   numericGradMix(theta, g);
   if (op_focei.shi21maxOuter != 0 && op_focei.nF == 1) {
