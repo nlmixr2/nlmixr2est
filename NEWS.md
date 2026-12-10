@@ -73,9 +73,9 @@
 
 - `saemControl(iovMethod = "collapsed")` now falls back to
   `iovMethod = "theta"` where it used to fail or misread a variance: data with
-  a single occasion; an occasion eta read more than once, or two on one
-  parameter; a fixed IIV or occasion variance; an IIV eta correlated with
-  another; or another eta on the parameter's line.
+  a single occasion; an IIV or occasion eta read more than once; two occasion
+  etas on one parameter; a fixed IIV or occasion variance; an IIV eta
+  correlated with another; or another eta on the parameter's line.
 
 - `saemControl(iovMethod = "collapsed")` now writes the per-occasion lines where
   the user's line was, so a parameter that reads an earlier line (e.g.
