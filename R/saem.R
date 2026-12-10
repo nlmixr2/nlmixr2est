@@ -1981,9 +1981,8 @@
 #' Factor a SAEM covariance or information matrix, repairing one that is not
 #' positive definite
 #'
-#' `chol()`, else the repair `sqrtm(x %*% t(x))`.  Neither counts unless it is
-#' finite: `chol()` hands back NaN for a NaN input, instead of an error.  The
-#' repair is only tried for a finite matrix, which is all `sqrtm()` accepts.
+#' `chol()`, else the `|x|` rung of the native covariance step (`covAccept_()`),
+#' which refuses a non-finite or numerically rank-deficient matrix.
 #' @param x square matrix
 #' @param partial factor only its identified (finite-diagonal) submatrix, see
 #'   `.nlmixr2CholPartial()`
@@ -1995,14 +1994,11 @@
   if (!inherits(.ch, "try-error") && all(is.finite(.ch))) {
     return(list(mat = x, sqrtm = FALSE))
   }
-  if (!all(is.finite(x))) {
+  .a <- .covAbs(x)
+  if (is.null(.a)) {
     return(NULL)
   }
-  .s <- tryCatch(sqrtm(x %*% t(x)), error = function(e) NULL)
-  if (is.null(.s) || !all(is.finite(.s))) {
-    return(NULL)
-  }
-  list(mat = .s, sqrtm = TRUE)
+  list(mat = .a$M, sqrtm = !identical(.a$type, ""))
 }
 
 
