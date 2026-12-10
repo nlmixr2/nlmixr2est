@@ -109,8 +109,11 @@ nmTest({
 
   test_that("laplace, agq, imp and npag fit a model with only IOV", {
     # laplace and agq are deterministic, as focei is; imp samples and npag
-    # places support points, so they are held to the fit's shape
-    .want <- c(laplace = 193.607959, agq = 194.033970, imp = NA, npag = NA)
+    # places support points, so they are held to the fit's shape.  laplace now polishes
+    # the inner mode of a subject whose inner Hessian is nearly singular (#1703; the IOV-only
+    # model's is), so its objective is no longer focei's 193.607959: 194.028971 at
+    # atol = rtol = 1e-10, 194.03 at the defaults, next to agq's 194.0354.
+    .want <- c(laplace = 194.028971, agq = 194.033970, imp = NA, npag = NA)
     for (.est in names(.want)) {
       .fit <- suppressWarnings(suppressMessages(nlmixr2(
         .iovOnlyFitMod,
