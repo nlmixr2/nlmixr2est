@@ -606,7 +606,7 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
 #' eigenvector of a CS matrix, so `Gamma^-1 1` is proportional to `1`).  That
 #' argument needs the intercept-only design, so a mu-referenced covariate on the
 #' occasion parameter's theta is out of scope.  The expansion also rebuilds
-#' only the eta's own line, so the occasion eta may be read nowhere else, and
+#' only the eta's own line, so the occasion eta must be read once, there, and
 #' needs two occasions to split the block into IIV and IOV.
 #'
 #' @param ui rxode2 ui
@@ -621,14 +621,10 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
     return("collapsed IOV needs two or more occasions")
   }
   for (.i in seq_len(nrow(info$pars))) {
-    .reads <- vapply(
-      ui$lstExpr,
-      function(l) info$pars$iov[.i] %in% all.vars(l),
-      logical(1)
-    )
+    .iov <- info$pars$iov[.i]
     .li <- .saemIovLineFor(ui, info$pars$eta[.i])
-    if (sum(.reads) != 1L || is.na(.li) || !.reads[.li]) {
-      return("collapsed IOV needs the occasion eta on one line")
+    if (is.na(.li) || .mu5Count(ui$lstExpr, .iov) != 1L || .mu5Count(ui$lstExpr[.li], .iov) != 1L) {
+      return("collapsed IOV needs the occasion eta read once")
     }
   }
   .cov <- ui$muRefCovariateDataFrame
