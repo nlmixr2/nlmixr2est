@@ -47,7 +47,8 @@ struct OdeModelReg {
   // trailing parameters of this model alone (rx_lw_*: the per-subject weights of the contracted Laplace adjoint
   // model): not part of the pool's layout, read from the private copy OdeSwapParScope gives a subject
   int nPriv = 0;
-  // parNameRead[i]: the compiled text reads parameter i (a name only DECLARED, e.g. a constant folded to a literal, is not read)
+  // parNameRead[i]: the compiled text reads parameter i (a name only DECLARED, e.g. a constant folded to a literal, is
+  // not read)
   std::vector<char> parRead;
   // Endpoint (CMT) rebasing -- see odeSwapCmtRebase().  rxode2 compiles each
   // model's endpoint switch against the USER compartment numbering and emits
@@ -149,16 +150,13 @@ static void odeSwapModelsInit() {
 
 static inline bool odeSlotOk(int slot) { return slot >= 0 && slot < odeSlotN; }
 
-// does the model text READ the name: use it as a whole identifier (not as a part of a longer one) other than as the target of
-// an assignment (`ke0=2000;` makes the parameter slot of ke0 dead: the model never reads what the vector holds)?
-static bool odeSwapIsIdChar(char c) {
-  static const std::string idc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.";
-  return idc.find(c) != std::string::npos;
-}
-// is txt[at, e) a whole identifier?
-static bool odeSwapWholeId(const std::string &txt, size_t at, size_t e) {
-  const bool lo = at == 0 || !odeSwapIsIdChar(txt[at - 1]);
-  const bool hi = e >= txt.size() || !odeSwapIsIdChar(txt[e]);
+// does the model text READ the name: use it as a whole identifier (not as a part of a longer one) other than as the
+// target of an assignment (`ke0=2000;` makes the parameter slot of ke0 dead: the model never reads what the vector
+// holds)? is txt[at, e) a whole identifier (not part of a longer one)?
+static bool odeSwapWholeIdent(const std::string &txt, size_t at, size_t e) {
+  const std::string idc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.";
+  const bool lo = at == 0 || idc.find(txt[at - 1]) == std::string::npos;
+  const bool hi = e >= txt.size() || idc.find(txt[e]) == std::string::npos;
   return lo && hi;
 }
 
@@ -177,13 +175,37 @@ static bool odeSwapTextReads(const std::string &txt, const std::string &nm) {
   if (nm.empty()) return false;
   for (size_t at = txt.find(nm); at != std::string::npos; at = txt.find(nm, at + 1)) {
     const size_t e = at + nm.size();
-    if (odeSwapWholeId(txt, at, e) && !odeSwapAssignTarget(txt, at, e)) return true;
+    if (odeSwapWholeIdent(txt, at, e) && !odeSwapAssignTarget(txt, at, e)) return true;
   }
   return false;
 }
 
 //[[Rcpp::export]]
 bool nmTextReads(std::string txt, std::string nm) { return odeSwapTextReads(txt, nm); }
+
+// the number of tangent states rx_as_* of the model
+static int odeSwapCountTan(const List &mv) {
+  int nTan = 0;
+  CharacterVector st = as<CharacterVector>(mv["state"]);
+  for (int i = 0; i < st.size(); ++i)
+    if (std::strncmp(CHAR(STRING_ELT(st, i)), "rx_as_", 6) == 0) nTan++;
+  return nTan;
+}
+// which of the model's parameters its text reads (a constant folded to a literal is declared but read by nothing)
+static void odeSwapReadPars(OdeModelReg &m, const List &mv) {
+  m.nPriv = 0;
+  while (m.nPriv < m.npars && m.parNames[(size_t)(m.npars - 1 - m.nPriv)].compare(0, 6, "rx_lw_") == 0) m.nPriv++;
+  m.parRead.assign(m.parNames.size(), 1);
+  if (mv.containsElementNamed("model")) {
+    CharacterVector mdl = as<CharacterVector>(mv["model"]);
+    CharacterVector mn = mdl.names();
+    for (int k = 0; k < mdl.size() && !mn.isNULL(); ++k) {
+      if (as<std::string>(mn[k]) != "normModel") continue;
+      const std::string txt = as<std::string>(mdl[k]);
+      for (size_t i = 0; i < m.parNames.size(); ++i) m.parRead[i] = odeSwapTextReads(txt, m.parNames[i]) ? 1 : 0;
+    }
+  }
+}
 
 bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   if (!odeSlotOk(slot)) return false;
@@ -209,12 +231,7 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
     as<CharacterVector>(mv["sens"]).size() : 0;
   // the adjoint model's tangent states (rx_as_*) are base states for rxode2 (nSens stays 0, the
   // endpoint compartments are numbered against that) but not physical compartments
-  m.nTan = 0;
-  {
-    CharacterVector st = as<CharacterVector>(mv["state"]);
-    for (int i = 0; i < st.size(); ++i)
-      if (std::strncmp(CHAR(STRING_ELT(st, i)), "rx_as_", 6) == 0) m.nTan++;
-  }
+  m.nTan = odeSwapCountTan(mv);
   // linCmtB() Jacobian-cache flag (see the struct comment).  named lookup
   // ("ndiff", not a positional RxMvFlag_ndiff index) so this tracks whatever
   // rxode2 calls the element; absent entirely on an older rxode2 or a model
@@ -247,18 +264,7 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
       m.parNames[(size_t)i] = as<std::string>(pars[i]);
     }
   }
-  m.nPriv = 0;
-  while (m.nPriv < m.npars && m.parNames[(size_t)(m.npars - 1 - m.nPriv)].compare(0, 6, "rx_lw_") == 0) m.nPriv++;
-  m.parRead.assign(m.parNames.size(), 1);
-  if (mv.containsElementNamed("model")) {
-    CharacterVector mdl = as<CharacterVector>(mv["model"]);
-    CharacterVector mn = mdl.names();
-    for (int k = 0; k < mdl.size() && !mn.isNULL(); ++k) {
-      if (as<std::string>(mn[k]) != "normModel") continue;
-      const std::string txt = as<std::string>(mdl[k]);
-      for (size_t i = 0; i < m.parNames.size(); ++i) m.parRead[i] = odeSwapTextReads(txt, m.parNames[i]) ? 1 : 0;
-    }
-  }
+  odeSwapReadPars(m, mv);
   // Record only WHETHER this model carries event ("jump") sensitivities.  The
   // shape itself is installed through rxode2's R entry point, which derives the
   // dims from the model, so the registry does not need to duplicate them --
@@ -300,9 +306,9 @@ static std::string odeSwapCanonPar(const std::string &s);
 // models read their parameters by position from a vector laid out in ITS order: finite, wrong values (a t endpoint's
 // nu, DV and CMT read from the wrong slots gave an objective shifted by a constant per observation).  Nothing else
 // checks that, so a fit whose pool is sized by another model must have these layouts match it, name for name (as a
-// prefix), or it stops here.
-// "" when a model that reads `mine` (position i of its parameter vector) can be solved from a vector laid out as `pool`;
-// else what is wrong: a parameter the text reads at another position, or one the text reads that the pool does not have
+// prefix), or it stops here. "" when a model that reads `mine` (position i of its parameter vector) can be solved from
+// a vector laid out as `pool`; else what is wrong: a parameter the text reads at another position, or one the text
+// reads that the pool does not have
 static std::string odeSwapPoolLayoutProblem(const std::vector<std::string> &mine, const std::vector<char> &reads,
                                             const std::vector<std::string> &pool) {
   for (size_t i = 0; i < mine.size(); ++i) {
@@ -310,11 +316,14 @@ static std::string odeSwapPoolLayoutProblem(const std::vector<std::string> &mine
     for (size_t j = 0; j < pool.size(); ++j) {
       if (odeSwapCanonPar(mine[i]) != odeSwapCanonPar(pool[j])) continue;
       found = true;
-      if (i != j && (i >= reads.size() || reads[i])) return "'" + mine[i] + "' sits at another position of the pool's vector: its value would be read from the wrong place";
+      if (i != j && (i >= reads.size() || reads[i]))
+        return "'" + mine[i] + "' sits at another position of the pool's vector: its value would be read from the "
+               "wrong place";
       break;
     }
     if (!found && (i >= reads.size() || reads[i]))
-      return "'" + mine[i] + "' is not a parameter of the pool model: its value would be read past (or from a neighbour in) the subject's slice";
+      return "'" + mine[i] + "' is not a parameter of the pool model: its value would be read past (or from a "
+             "neighbour in) the subject's slice";
   }
   return "";
 }
@@ -334,15 +343,18 @@ static void odeSwapCheckInnerFamilyLayouts() {
   for (size_t k = 0; k < sizeof(fam) / sizeof(fam[0]); ++k) {
     const int s = fam[k];
     if (s == p.poolSlot || !_odeReg[s].loaded) continue;
-    // a parameter at ANOTHER position of the pool model is read from the wrong place; one the pool model does not have at
-    // all is read past (or from a neighbour's place in) the subject's slice when the model's text reads it.  A name that is only
-    // DECLARED (a constant folded to a literal in the compiled text) is read by nothing.
-    const std::string bad = odeSwapPoolLayoutProblem(_odeReg[s].parNames, _odeReg[s].parRead, _odeReg[p.poolSlot].parNames);
+    // a parameter at ANOTHER position of the pool model is read from the wrong place; one the pool model does not have
+    // at all is read past (or from a neighbour's place in) the subject's slice when the model's text reads it.  A name
+    // that is only DECLARED (a constant folded to a literal in the compiled text) is read by nothing.
+    const std::string bad =
+      odeSwapPoolLayoutProblem(_odeReg[s].parNames, _odeReg[s].parRead, _odeReg[p.poolSlot].parNames);
     if (bad.empty()) continue;
     std::string a, b;
     for (size_t i = 0; i < _odeReg[s].parNames.size(); ++i) a += (i ? ", " : "") + _odeReg[s].parNames[i];
-    for (size_t i = 0; i < _odeReg[p.poolSlot].parNames.size(); ++i) b += (i ? ", " : "") + _odeReg[p.poolSlot].parNames[i];
-    Rcpp::stop("the solve pool is sized by the model in slot %d whose parameters are (%s), but the model in slot %d reads "
+    for (size_t i = 0; i < _odeReg[p.poolSlot].parNames.size(); ++i)
+      b += (i ? ", " : "") + _odeReg[p.poolSlot].parNames[i];
+    Rcpp::stop("the solve pool is sized by the model in slot %d whose parameters are (%s), but the model in slot %d "
+               "reads "
                "them in the order (%s): %s (a wrong objective); this fit stops",
                p.poolSlot, b.c_str(), s, a.c_str(), bad.c_str());
   }

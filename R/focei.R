@@ -1046,8 +1046,10 @@ is.latex <- function() {
 
 #' Say that the outer trust run ended on an error of the objective, gradient or Hessian
 #'
-#' A refusal of the adjoint gradient is raised again as it is, so the fit starts again on the forward gradient
-#' (the restart that follows `.foceiFitInternal()`); any other error is a warning that names it.
+#' The error is raised again as it is, as `nlminb`, `bobyqa` and `lbfgsb3c` do when their objective fails, so the
+#' fit stops and says why instead of ending at its current point as if the iterations had run out.  A refusal of the
+#' adjoint gradient is one of them: the fit then starts again on the forward gradient (the restart that follows
+#' `.foceiFitInternal()`).
 #' @param state `.trustOuterState()` output
 #' @return `NULL`, invisibly
 #' @noRd
@@ -1056,15 +1058,7 @@ is.latex <- function() {
   if (is.null(.e)) {
     return(invisible(NULL))
   }
-  if (.foceiAdjointRefusedMsg(conditionMessage(.e))) {
-    stop(.e)
-  }
-  warning(
-    "outer trust stopped on an error of the objective, gradient or Hessian: ",
-    conditionMessage(.e),
-    call. = FALSE
-  )
-  invisible(NULL)
+  stop(.e)
 }
 
 #' The value/gradient/Hessian function `RcppTrust::trust()` calls
