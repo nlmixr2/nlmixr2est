@@ -58,13 +58,46 @@
   .ret
 }
 
+#' Names read by the structural model
+#'
+#' A variable is likelihood-only when every line reading it is an endpoint or
+#' assigns another likelihood-only variable.  Every other line is structural,
+#' including an unread assignment (`ka <- exp(tka)` feeds `linCmt()` by name).
+#'
+#' @param ui rxode2 ui
+#' @param lhs `.rxLineLhs()` of the model lines, endpoint lines masked to `NA`
+#' @return names read by structural lines
+#' @noRd
+.saemStructuralNames <- function(ui, lhs) {
+  .end <- ui$predDf$line
+  .uses <- lapply(ui$lstExpr, function(e) {
+    if (is.call(e) && length(e) == 3L && as.character(e[[1]]) %in% c("<-", "=", "~")) all.vars(e[[3]]) else all.vars(e)
+  })
+  .lik <- unique(lhs[!is.na(lhs)])
+  repeat {
+    .ok <- vapply(
+      .lik,
+      function(v) {
+        .k <- which(vapply(.uses, function(u) v %in% u, logical(1)))
+        length(.k) > 0L && all(.k %in% .end | lhs[.k] %in% .lik)
+      },
+      logical(1)
+    )
+    if (all(.ok)) {
+      break
+    }
+    .lik <- .lik[.ok]
+  }
+  .struct <- setdiff(which(is.na(lhs) | !(lhs %in% .lik)), .end)
+  unique(unlist(.uses[.struct]))
+}
+
 #' Thetas informing the likelihood of one `ll()` endpoint
 #'
-#' A linCmt()/ODE state hides the assignments that feed it, so every variable
-#' read by a structural line before the endpoint (one not feeding the `ll()`
-#' expression directly, or a `d/dt()`-style line) counts as a prediction
-#' dependency; only thetas reaching the likelihood outside the structural
-#' model (a residual scale, say) remain as likelihood thetas.
+#' A linCmt()/ODE state hides the assignments that feed it, so every name the
+#' structural model reads (`.saemStructuralNames()`) counts as a prediction
+#' dependency; only thetas reaching the likelihood outside it (a residual
+#' scale, say) remain as likelihood thetas.
 #'
 #' @inheritParams .saemEndpointCandidates
 #' @return list with `resid`, `predDeps`, `skip` and `argRange`
@@ -72,14 +105,8 @@
 .saemLlEndpointCandidates <- function(ui, i, lines, lhs) {
   .pred <- ui$predDf
   .idx <- .pred$line[i]
-  .rhs <- sub("^[^~]*~", "", lines[.idx])
-  .resid <- .rxMtimeDeps(lines, lhs, .idx, .rhs)
-  .predDeps <- .rxMtimeDeps(lines, lhs, .idx, paste(.pred$var[i]))
-  # error lines are masked to NA in lhs; skip every endpoint line
-  .struct <- setdiff(which(seq_along(lines) < .idx & (is.na(lhs) | !(lhs %in% .resid))), .pred$line)
-  for (.s in .struct) {
-    .predDeps <- c(.predDeps, .rxMtimeDeps(lines, lhs, .s, sub("^[^=~]*(<-|=|~)", "", lines[.s])))
-  }
+  .resid <- .rxMtimeDeps(lines, lhs, .idx, sub("^[^~]*~", "", lines[.idx]))
+  .predDeps <- c(.rxMtimeDeps(lines, lhs, .idx, paste(.pred$var[i])), .saemStructuralNames(ui, lhs))
   list(resid = .resid, predDeps = unique(.predDeps), skip = character(0), argRange = list())
 }
 
