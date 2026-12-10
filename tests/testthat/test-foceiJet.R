@@ -375,3 +375,10 @@ test_that("one lane of jets gives the Hessian of the log-density from the first 
   expect_equal(.d2, .H(2, 2), tolerance = 1e-12)
   expect_equal((.pass(c(1, 1)) - .d1 - .d2) / 2, .H(1, 2), tolerance = 1e-12)
 })
+
+test_that("lgamma1p(x) is lgamma(1 + x)", {
+  .p <- .foceiJetCompile("u=lgamma1p(x)", "x")
+  .q <- .foceiJetCompile("u=lgamma(1+x)", "x")
+  .X <- array(c(2.5, 0.3, 0.2), c(3L, 1L, 1L))
+  expect_identical(.foceiJetEval(.p, .X), .foceiJetEval(.q, .X))
+})

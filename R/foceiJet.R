@@ -301,6 +301,10 @@
     if (f == "sqrt") {
       return(emit("sqrt", ev(args[[1]])))
     }
+    if (f == "lgamma1p" && length(args) == 1) {
+      # (rxode2 writes lgamma(x + 1) so)
+      return(node("lgamma", node("add", const(1), ev(args[[1]]))))
+    }
     if (f == "digamma" || f == "trigamma") {
       return(emit("psi", ev(args[[1]]), as.integer(f == "trigamma")))
     }
