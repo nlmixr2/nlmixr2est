@@ -63,6 +63,7 @@ extern SEXP _nlmixr2est_foceiLikDims_(void);
 extern SEXP _nlmixr2est_foceiLikNMix_(void);
 extern SEXP _nlmixr2est_foceiLikIterPrintStart_(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_foceiLikIterPrintEnd_(void);
+extern SEXP _nlmixr2est_foceiLagProbe_(SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_foceiLikRowTick_(SEXP, SEXP);
 extern SEXP _nlmixr2est_foceiLikSetThetaC_(SEXP);
 extern SEXP _nlmixr2est_foceiLikSetOmegaInvC_(SEXP);
@@ -77,7 +78,7 @@ extern SEXP _nlmixr2est_tablePoolSolve_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP
 extern SEXP _nlmixr2est_tablePoolHasRxWalk_(void);
 extern SEXP _nlmixr2est_tablePoolLevels_(SEXP);
 extern SEXP _nlmixr2est_odeSwapEsNoteInstalled_(SEXP);
-extern SEXP _nlmixr2est_odeSwapPlanFor_(SEXP, SEXP);
+extern SEXP _nlmixr2est_odeSwapPlanFor_(SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_odeSwapParLayoutFor_(SEXP, SEXP);
 extern SEXP _nlmixr2est_odeSwapRetryTest_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_nmPoolLayoutProblem(SEXP, SEXP, SEXP);
@@ -93,7 +94,7 @@ SEXP _nlmixr2est_likInner(SEXP, SEXP);
 SEXP _nlmixr2est_cholSE_(SEXP, SEXP);
 SEXP _nlmixr2est_cholSEpd_(SEXP, SEXP);
 SEXP _nlmixr2est_covAccept_(SEXP, SEXP, SEXP);
-SEXP _nlmixr2est_covFdFullRepair_(SEXP, SEXP, SEXP);
+SEXP _nlmixr2est_covFullRepair_(SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_covProbeSolveTolSet_(void);
 SEXP _nlmixr2est_covProbeSolveTolRestore_(SEXP);
 SEXP _nlmixr2est_shi21CentralWrap(SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -310,6 +311,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_foceiLikNMix_", (DL_FUNC) &_nlmixr2est_foceiLikNMix_, 0},
   {"_nlmixr2est_foceiLikIterPrintStart_", (DL_FUNC) &_nlmixr2est_foceiLikIterPrintStart_, 5},
   {"_nlmixr2est_foceiLikIterPrintEnd_", (DL_FUNC) &_nlmixr2est_foceiLikIterPrintEnd_, 0},
+  {"_nlmixr2est_foceiLagProbe_", (DL_FUNC) &_nlmixr2est_foceiLagProbe_, 3},
   {"_nlmixr2est_foceiLikRowTick_", (DL_FUNC) &_nlmixr2est_foceiLikRowTick_, 2},
   {"_nlmixr2est_foceiLikSetThetaC_", (DL_FUNC) &_nlmixr2est_foceiLikSetThetaC_, 1},
   {"_nlmixr2est_foceiLikSetOmegaInvC_", (DL_FUNC) &_nlmixr2est_foceiLikSetOmegaInvC_, 1},
@@ -324,7 +326,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_tablePoolHasRxWalk_", (DL_FUNC) &_nlmixr2est_tablePoolHasRxWalk_, 0},
   {"_nlmixr2est_tablePoolLevels_", (DL_FUNC) &_nlmixr2est_tablePoolLevels_, 1},
   {"_nlmixr2est_odeSwapEsNoteInstalled_", (DL_FUNC) &_nlmixr2est_odeSwapEsNoteInstalled_, 1},
-  {"_nlmixr2est_odeSwapPlanFor_", (DL_FUNC) &_nlmixr2est_odeSwapPlanFor_, 2},
+  {"_nlmixr2est_odeSwapPlanFor_", (DL_FUNC) &_nlmixr2est_odeSwapPlanFor_, 3},
   {"_nlmixr2est_odeSwapParLayoutFor_", (DL_FUNC) &_nlmixr2est_odeSwapParLayoutFor_, 2},
   {"_nlmixr2est_odeSwapRetryTest_", (DL_FUNC) &_nlmixr2est_odeSwapRetryTest_, 7},
   {"_nlmixr2est_nmPoolLayoutProblem", (DL_FUNC) &_nlmixr2est_nmPoolLayoutProblem, 3},
@@ -384,7 +386,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_cholSE_", (DL_FUNC) &_nlmixr2est_cholSE_, 2},
   {"_nlmixr2est_cholSEpd_", (DL_FUNC) &_nlmixr2est_cholSEpd_, 2},
   {"_nlmixr2est_covAccept_", (DL_FUNC) &_nlmixr2est_covAccept_, 3},
-  {"_nlmixr2est_covFdFullRepair_", (DL_FUNC) &_nlmixr2est_covFdFullRepair_, 3},
+  {"_nlmixr2est_covFullRepair_", (DL_FUNC) &_nlmixr2est_covFullRepair_, 3},
   {"_nlmixr2est_covProbeSolveTolSet_", (DL_FUNC) &_nlmixr2est_covProbeSolveTolSet_, 0},
   {"_nlmixr2est_covProbeSolveTolRestore_", (DL_FUNC) &_nlmixr2est_covProbeSolveTolRestore_, 1},
   {"_nlmixr2est_shi21CentralWrap", (DL_FUNC) &_nlmixr2est_shi21CentralWrap, 5},

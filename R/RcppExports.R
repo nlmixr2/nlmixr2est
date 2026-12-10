@@ -71,6 +71,10 @@ likInner <- function(eta, id = 1L) {
     .Call(`_nlmixr2est_likInner`, eta, id)
 }
 
+.foceiLagProbe <- function(eta, id, mode) {
+    .Call(`_nlmixr2est_foceiLagProbe_`, eta, id, mode)
+}
+
 .nTrustInner <- function() {
     .Call(`_nlmixr2est_nTrustInnerGet`)
 }
@@ -172,6 +176,10 @@ shi21HessianWrap <- function(grad, x, gr0, central, hh, maxiter) {
     .Call(`_nlmixr2est_shi21HessianWrap`, grad, x, gr0, central, hh, maxiter)
 }
 
+covFullRepair_ <- function(R, cholSEtol, cholAccept) {
+    .Call(`_nlmixr2est_covFullRepair_`, R, cholSEtol, cholAccept)
+}
+
 #' Return the square root of general square matrix A
 #'
 #' @param m Matrix to take the square root of.
@@ -182,10 +190,6 @@ shi21HessianWrap <- function(grad, x, gr0, central, hh, maxiter) {
 #' @export
 sqrtm <- function(m) {
     .Call(`_nlmixr2est_sqrtm`, m)
-}
-
-covFdFullRepair_ <- function(R, cholSEtol, cholAccept) {
-    .Call(`_nlmixr2est_covFdFullRepair_`, R, cholSEtol, cholAccept)
 }
 
 #' Fit/Evaluate FOCEi
