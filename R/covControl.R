@@ -182,11 +182,16 @@ rxUiDeparse.saControl <- function(object, var) .deparseControl(object, var, saCo
 #' @examples
 #' impCovControl(isample = 1000)
 #' @export
-impCovControl <- function(nIter = 1L, isample = 300L, impSeed = 42L) {
+impCovControl <- function(nIter = 1L, isample = 300L, impSeed = 42L, covCrossLegs = 2L) {
   checkmate::assertIntegerish(nIter, lower = 0, len = 1, any.missing = FALSE)
   checkmate::assertIntegerish(isample, lower = 1, min.len = 1, any.missing = FALSE)
   checkmate::assertIntegerish(impSeed, len = 1, any.missing = FALSE)
-  .ret <- list(nIter = as.integer(nIter), isample = as.integer(isample), impSeed = as.integer(impSeed))
+  .ret <- list(
+    nIter = as.integer(nIter),
+    isample = as.integer(isample),
+    impSeed = as.integer(impSeed),
+    covCrossLegs = .covCrossLegsArg(covCrossLegs)
+  )
   class(.ret) <- "impCovControl"
   .ret
 }

@@ -30,6 +30,7 @@ impmapControl(
   impSeed = 42L,
   covMethod = c("imp", "analytic", "r,s", "r", "s", "sa", ""),
   covNewtonWarn = 1,
+  covCrossLegs = 2L,
   qr = FALSE,
   qrShift = TRUE,
   qrRefresh = TRUE,
@@ -485,6 +486,11 @@ covariance step.}
 FOCEi objective at the estimate, `0.5 * g' H^-1 g` in OFV units, exceeds
 this value: the standard errors then belong to no optimum.  The value is
 kept as `fit$covNewtonDecrement`.  Use `NA` or `Inf` to skip it.}
+
+\item{covCrossLegs}{Points the `covMethod = "imp"` finite-difference
+Hessian takes for each theta-theta cross term: `2` (default; the (+,+) and
+(-,-) corners with the diagonal legs) or `4` (all four corners).  A
+`covFallback` to `"imp"` uses the [impCovControl()] defaults instead.}
 
 \item{qr}{When `TRUE`, draw quasi-random (Sobol low-discrepancy) importance
 samples instead of pseudo-random Gaussian samples (QRPEM, Leary &
