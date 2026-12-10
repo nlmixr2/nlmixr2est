@@ -22245,6 +22245,16 @@ static std::vector<int> adjChkReadStat(int nsub, const std::vector<std::pair<int
 // reversal that verifies), up to adjChkRungs times by adjChkFactor; what still fails is left to the caller
 // (FOCEI: the per-subject finite difference; Laplace / AGQ: the whole-fit restart)
 template <typename Sub>
+static void adjChkReset(int nsub, const std::vector<char> &redo, std::vector<VaeOuterE> &Es, std::vector<Sub> &S,
+                        std::vector<char> &pre, std::vector<int> &ok, bool keepCHi) {
+  for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
+    ok[(size_t)i] = 0; pre[(size_t)i] = 0; Es[(size_t)i] = VaeOuterE();
+    Sub fresh;
+    if (keepCHi) { fresh.C = S[(size_t)i].C; fresh.Hi = S[(size_t)i].Hi; }   // Laplace: set before the solve
+    S[(size_t)i] = fresh;
+  }
+}
+template <typename Sub>
 static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                          int cores, rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
                          std::vector<Sub> &S, std::vector<char> &pre, std::vector<int> &ok,
@@ -22259,12 +22269,7 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
     for (int i = 0; i < nsub; ++i) { redo[(size_t)i] = st[(size_t)i] == 2; k += redo[(size_t)i]; }
     if (k == 0 || r0 / (fac * adjChkFactor) < adjChkRtolFloor) break;
     fac *= adjChkFactor;
-    for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
-      ok[(size_t)i] = 0; pre[(size_t)i] = 0; Es[(size_t)i] = VaeOuterE();
-      Sub fresh;
-      if (priv != nullptr) { fresh.C = S[(size_t)i].C; fresh.Hi = S[(size_t)i].Hi; }   // Laplace: set before the solve
-      S[(size_t)i] = fresh;
-    }
+    adjChkReset(nsub, redo, Es, S, pre, ok, priv != nullptr);
     rxSetSolveAtolRtol(a0 / fac, r0 / fac);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, &redo, priv);
     rxSetSolveAtolRtol(a0, r0);

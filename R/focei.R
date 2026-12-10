@@ -4740,9 +4740,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 13: the ll() outer model carries the 3rd-order eta block (exact dH/dX).
   ## Version 14: a mu-ref theta also occurring elsewhere (e.g. in the residual
   ## model) gets its own sensitivity direction, so the augmented outer model changes.
-  ## Version 15: the augmented models declare the inner linCmt() carry states (#1583).
-  ## Version 16: the fast gradient's augmented model integrates only the eta x direction second-order rows.
-  .cacheFormat <- 16L
+  ## Version 15: the fast gradient's augmented model integrates only the eta x direction second-order rows.
+  ## Version 16: the augmented models declare the inner linCmt() carry states (#1583).
+  ## Version 17: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
+  .cacheFormat <- 17L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.

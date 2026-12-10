@@ -28,6 +28,8 @@ struct OdeModelReg {
   // functions, passed to rxode2's ind_solve_peer(): the solve's own table is the pool model's
 #ifdef RXODE2_PEER_SOLVE_SLOT
   rx_peer_fns peer;
+  // the model's splitBolus() targets (peer.splitBolus points here)
+  std::vector<int> splitBolus;
 #endif
   bool peerOk = false;
   const char *name = NULL;
@@ -156,16 +158,18 @@ static bool odeSwapWholeIdent(const std::string &txt, size_t at, size_t e) {
   const bool hi = e >= txt.size() || idc.find(txt[e]) == std::string::npos;
   return lo && hi;
 }
+
 // is txt[at, e) the target of an assignment: first on its statement, then `=` (not `==`)?
 static bool odeSwapAssignTarget(const std::string &txt, size_t at, size_t e) {
   size_t b = at;
   while (b > 0 && (txt[b - 1] == ' ' || txt[b - 1] == '\t')) --b;
   const bool first = b == 0 || txt[b - 1] == '\n' || txt[b - 1] == ';';
-  if (!first) return false;
   size_t f = e;
   while (f < txt.size() && (txt[f] == ' ' || txt[f] == '\t')) ++f;
-  return f < txt.size() && txt[f] == '=' && !(f + 1 < txt.size() && txt[f + 1] == '=');
+  const bool assign = f < txt.size() && txt[f] == '=' && !(f + 1 < txt.size() && txt[f + 1] == '=');
+  return first && assign;
 }
+
 static bool odeSwapTextReads(const std::string &txt, const std::string &nm) {
   if (nm.empty()) return false;
   for (size_t at = txt.find(nm); at != std::string::npos; at = txt.find(nm, at + 1)) {
@@ -344,7 +348,7 @@ static void odeSwapCheckInnerFamilyLayouts() {
 #ifdef RXODE2_PEER_SOLVE_SLOT
 // the model's own function table, by name from its compiled library (trans[14..18]: F, LAG, RATE,
 // DUR, mtime), the way rxode2 resolves the installed model's
-static void odeSwapBindPeer(OdeModelReg &r, SEXP tr, rxSolveF *fns) {
+static void odeSwapRegisterPeer(OdeModelReg &r, SEXP tr, rxSolveF *fns) {
   std::memset(&r.peer, 0, sizeof(r.peer));
   const char *lib = CHAR(STRING_ELT(tr, 0));
   r.peer.fns.f = (t_F) R_GetCCallable(lib, CHAR(STRING_ELT(tr, 14)));
@@ -358,6 +362,31 @@ static void odeSwapBindPeer(OdeModelReg &r, SEXP tr, rxSolveF *fns) {
   r.peer.nlhs = r.nlhs;
   r.peerOk = ind_solve_peer != NULL && r.peer.fns.f != NULL && r.peer.fns.lag != NULL &&
     r.peer.fns.dur != NULL && r.peer.calc_lhs != NULL;
+}
+
+// its own splitBolus() targets (the tangent compartments of an adjoint model): a steady-state dose finds its tangent
+// doses by them
+static void odeSwapRegisterPeerSplit(OdeModelReg &r, const List &mv) {
+  r.splitBolus.clear();
+  if (mv.containsElementNamed("splitBolus")) {
+    IntegerVector sb = as<IntegerVector>(mv["splitBolus"]);
+    r.splitBolus.assign(sb.begin(), sb.end());
+  }
+  r.peer.splitBolus = r.splitBolus.empty() ? NULL : r.splitBolus.data();
+  r.peer.splitBolusN = (int)r.splitBolus.size();
+}
+#endif
+
+#ifdef RXODE2_SUBJCONST_API
+// the enable function is looked up through R, so here (serial); later
+// solves enable the model from plain C in odeSwapScAttach()
+static void odeSwapRegisterSubjConst(OdeModelReg &r, SEXP trans) {
+  if (r.scN <= 0 || rxSubjConstEnable == NULL) return;
+  r.scEnable = rxSubjConstEnable(trans);
+  r.scMv = Rf_length(trans) > 6 ? CHAR(STRING_ELT(trans, 6)) : "";
+  if (r.scEnable != NULL && !odeSwapScOwn(r, getRxSolve_())) {
+    r.scEnable(-1);
+  }
 }
 #endif
 
@@ -375,22 +404,14 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   rxUpdateFuns(as<SEXP>(mv["trans"]), fns);
   _odeReg[slot].fns = fns;
 #ifdef RXODE2_PEER_SOLVE_SLOT
-  odeSwapBindPeer(_odeReg[slot], as<SEXP>(mv["trans"]), fns);
+  odeSwapRegisterPeer(_odeReg[slot], as<SEXP>(mv["trans"]), fns);
+  odeSwapRegisterPeerSplit(_odeReg[slot], mv);
 #endif
   odeSwapCheckInnerFamilyLayouts();
   for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) _odeReg[slot].adjLay[i] = -1;
   _odeReg[slot].hasAdj = nmAdjLayout != NULL && nmAdjLayout(mv, 0, _odeReg[slot].adjLay) == 0;
-  // the enable function is looked up through R, so here (serial); later
-  // solves enable the model from plain C in odeSwapScAttach()
 #ifdef RXODE2_SUBJCONST_API
-  if (_odeReg[slot].scN > 0 && rxSubjConstEnable != NULL) {
-    SEXP trans = as<SEXP>(mv["trans"]);
-    _odeReg[slot].scEnable = rxSubjConstEnable(trans);
-    _odeReg[slot].scMv = Rf_length(trans) > 6 ? CHAR(STRING_ELT(trans, 6)) : "";
-    if (_odeReg[slot].scEnable != NULL && !odeSwapScOwn(_odeReg[slot], getRxSolve_())) {
-      _odeReg[slot].scEnable(-1);
-    }
-  }
+  odeSwapRegisterSubjConst(_odeReg[slot], as<SEXP>(mv["trans"]));
 #endif
   return true;
 }
@@ -1034,24 +1055,17 @@ int odeSwapLhsIndex(int slot, const char *nm) {
 // most: rxode2 runs the POOL model's calc_lhs on every record of every pooled solve
 // (updateSolve, the evid_() firing point), so a wide augmented pool model made each
 // inner solve pay for it.  A wider peer is read through the private lhs buffer.
-// EXCEPT the augmented outer models (`adj[i]`: the adjoint, the sweep and the forward outer
-// model): the seeded sweep and the engine's dose tangents read their outputs from the pool's own
-// lhs, so on a tie in neq the widest of them sizes the pool (the sweep Hessian reported status -4,
-// and the adjoint gradient of a model with an eta in a dosing modifier, an initial condition or
-// several endpoints was wrong, when the inner model sized it).
-//
 // A slot counts as loaded iff neq > 0 OR nlhs > 0.  neq alone is not enough: a
 // solved-form (linCmt) or purely algebraic model has zero ODE states but real
 // lhs outputs, and skipping it would under-report maxNlhs and silently drop the
 // scratch buffer it needs.
-OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &nlhs, const std::vector<int> &adj) {
+OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &nlhs) {
   OdePoolPlan p;
   size_t n = std::min(neq.size(), nlhs.size());
   for (size_t i = 0; i < n; ++i) {
     if (neq[i] <= 0 && nlhs[i] <= 0) continue;
     p.nLoaded++;
-    const bool wideAdj = i < adj.size() && adj[i] != 0 && neq[i] == p.poolNeq && nlhs[i] > p.poolNlhs;
-    if (p.poolSlot < 0 || neq[i] > p.poolNeq || wideAdj) {
+    if (p.poolSlot < 0 || neq[i] > p.poolNeq) {
       p.poolSlot = (int)i; p.poolNeq = neq[i]; p.poolNlhs = nlhs[i];
     }
     if (p.maxNlhsSlot < 0 || nlhs[i] > p.maxNlhs) {
@@ -1072,14 +1086,13 @@ OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &
 
 const OdePoolPlan &odeSwapPlan() {
   if (_odePlanStale) {
-    std::vector<int> neq((size_t)odeSlotN, 0), nlhs((size_t)odeSlotN, 0), adj((size_t)odeSlotN, 0);
+    std::vector<int> neq((size_t)odeSlotN, 0), nlhs((size_t)odeSlotN, 0);
     for (int s = 0; s < odeSlotN; ++s) {
       if (!_odeReg[s].loaded) continue;
       neq[(size_t)s] = _odeReg[s].neq;
       nlhs[(size_t)s] = _odeReg[s].nlhs;
-      adj[(size_t)s] = (s == odeSlotOuter || s == odeSlotOuterNode || s == odeSlotOuterCov) ? 1 : 0;
     }
-    _odePlan = odeSwapPlanFor(neq, nlhs, adj);
+    _odePlan = odeSwapPlanFor(neq, nlhs);
     _odePlanStale = false;
   }
   return _odePlan;
@@ -1525,9 +1538,9 @@ List odeSwapRetryTest_(int nFail, int maxOdeRecalc, int stickyRecalcN,
 }
 
 //[[Rcpp::export]]
-List odeSwapPlanFor_(IntegerVector neq, IntegerVector nlhs, IntegerVector adj) {
-  std::vector<int> a(neq.begin(), neq.end()), b(nlhs.begin(), nlhs.end()), c(adj.begin(), adj.end());
-  OdePoolPlan p = odeSwapPlanFor(a, b, c);
+List odeSwapPlanFor_(IntegerVector neq, IntegerVector nlhs) {
+  std::vector<int> a(neq.begin(), neq.end()), b(nlhs.begin(), nlhs.end());
+  OdePoolPlan p = odeSwapPlanFor(a, b);
   return List::create(_["poolSlot"] = p.poolSlot, _["poolNeq"] = p.poolNeq,
                       _["poolNlhs"] = p.poolNlhs, _["maxNlhs"] = p.maxNlhs,
                       _["maxNlhsSlot"] = p.maxNlhsSlot,

@@ -1,0 +1,273 @@
+nmTest({
+  # adjointGrad = TRUE with an eta in f() or alag() of an infusion, behind the capability names rxode2's
+  # .rxAdjointDoseFixes() reports (etaFixedRateF, etaFRateDur, etaLagInf).  Each served case: the adjoint gradient equals
+  # the forward analytic one (solver 1e-10, sigdig 12) with the adjoint model the pool and as a peer of the exact-Hessian
+  # pool (innerHessian = "conditional"), 1 and 4 threads identical, and the forward gradient equals Richardson differences
+  # of the re-converged objective.  An eta in the lag of an infusion and an eta in f() next to another in the rate or duration are served
+  # whichever model sizes the pool.
+  .skipDisc <- function() {
+    skip_on_cran()
+    skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
+    skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
+    skip_if_not(!is.null(.nmRxFun(".rxAdjointDoseTangents")), "this rxode2 does not jump the tangents at a dose")
+    .h <- system.file("include", "rxode2ptr.h", package = "rxode2")
+    skip_if_not(
+      nzchar(.h) && any(grepl("ind_solve_peer", readLines(.h, warn = FALSE), fixed = TRUE)),
+      "this rxode2 has no peer solve (ind_solve_peer)"
+    )
+  }
+  .mod <- function(dose, th, eta) {
+    .v <- c(tcl = -1, tv = 1.5, th)
+    .src <- c(
+      sprintf(
+        "ini({ %s })",
+        paste(c(sprintf("%s <- %.15g", names(.v), .v), eta, "add.sd <- 0.2", "prop.sd <- 0.1"), collapse = "; ")
+      ),
+      "model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)",
+      sprintf("  %s", dose),
+      "  d/dt(center) <- -cl / v * center",
+      "  cp <- center / v; cp ~ add(add.sd) + prop(prop.sd) })"
+    )
+    eval(parse(text = paste0("function() {\n", paste(.src, collapse = "\n"), "\n}")))
+  }
+  .sim <- function(mod, ev, n = 8L, tobs = c(0.25, 0.5, 1, 2, 4, 8, 11, 13, 20, 26, 30)) {
+    set.seed(5)
+    .ev2 <- rxode2::et(ev, tobs, cmt = "center")
+    .s <- as.data.frame(suppressWarnings(suppressMessages(rxode2::rxSolve(
+      mod,
+      .ev2,
+      nSub = n,
+      returnType = "data.frame"
+    ))))
+    .idc <- if ("sim.id" %in% names(.s)) "sim.id" else "id"
+    .e <- as.data.frame(ev)
+    .e <- .e[.e$evid != 0, , drop = FALSE]
+    .d <- do.call(
+      rbind,
+      lapply(seq_len(n), function(.i) {
+        .si <- .s[.s[[.idc]] == .i, , drop = FALSE]
+        .r <- data.frame(ID = .i, TIME = .e$time, EVID = 1L, AMT = .e$amt, CMT = "center", DV = NA_real_)
+        for (.n in c("rate", "dur", "ii", "ss", "addl")) {
+          if (.n %in% names(.e)) .r[[toupper(.n)]] <- .e[[.n]]
+        }
+        .o <- data.frame(
+          ID = .i,
+          TIME = .si$time,
+          EVID = 0L,
+          AMT = 0,
+          CMT = "center",
+          DV = pmax(.si$cp + stats::rnorm(nrow(.si), 0, 0.2), 1e-3)
+        )
+        for (.n in setdiff(names(.r), names(.o))) {
+          .o[[.n]] <- 0
+        }
+        rbind(.r[, names(.o)], .o)
+      })
+    )
+    .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+  }
+  .fit <- function(mod, dat, adj, hess = "focei", cores = 1L) {
+    .msg <- character(0)
+    .f <- withCallingHandlers(
+      suppressWarnings(nlmixr2(
+        mod,
+        dat,
+        "focei",
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          adjointGrad = adj,
+          innerHessian = hess,
+          outerOpt = "nlminb",
+          sigdig = 12,
+          maxOuterIterations = 0L,
+          maxInnerIterations = 500L,
+          rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, cores = cores)
+        )
+      )),
+      message = function(m) {
+        .msg <<- c(.msg, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    list(f = .f, msg = .msg)
+  }
+  # Richardson differences of the re-converged objective in one theta
+  .richardson <- function(fit, th) {
+    .t0 <- fit$theta
+    .cd <- function(hs) {
+      .hh <- hs * max(abs(.t0[[th]]), 1)
+      .up <- .dn <- .t0[th]
+      .up[] <- .t0[[th]] + .hh
+      .dn[] <- .t0[[th]] - .hh
+      (nlmixr2ObjGrad(fit, theta = .up)$objective - nlmixr2ObjGrad(fit, theta = .dn)$objective) / (2 * .hh)
+    }
+    (4 * .cd(5e-4) - .cd(1e-3)) / 3
+  }
+  .e0 <- "eta.cl ~ 0.1; eta.v ~ 0.08"
+  .ev <- function(...) rxode2::et(amt = 100, cmt = "center", ...)
+  .served <- function(mod, dat, hess, rich = NULL) {
+    .f0 <- .fit(mod, dat, FALSE, hess)$f
+    .r1 <- .fit(mod, dat, TRUE, hess)
+    .g0 <- .foceiGradDirect(.f0)
+    .g1 <- .foceiGradDirect(.r1$f)
+    expect_gt(.r1$f$env$nAdjSeeded, 0L)
+    expect_false(any(grepl("not covered", .r1$msg)))
+    expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-7)
+    if (!is.null(rich)) {
+      expect_lt(abs(.richardson(.f0, rich) - .g0[[rich]]) / abs(.g0[[rich]]), 1e-6)
+    }
+    expect_identical(.foceiGradDirect(.fit(mod, dat, TRUE, hess, 4L)$f), .g1)
+    invisible(.r1)
+  }
+  .declined <- function(mod, dat, why, hess = "focei") {
+    .r <- .fit(mod, dat, TRUE, hess)
+    expect_equal(sum(grepl(paste0("adjointGrad: ", why), .r$msg, fixed = TRUE)), 1L, info = why)
+    expect_equal(.r$f$env$nAdjSeeded, 0L, info = why)
+  }
+  .cases <- function() {
+    .eF <- paste0(.e0, "; eta.f ~ 0.1")
+    list(
+      fixF = list(.mod("f(center) <- exp(tf + eta.f)", c(tf = -0.2), .eF), .ev(rate = 40), "tf", "etaFixedRateF"),
+      fixDurF = list(.mod("f(center) <- exp(tf + eta.f)", c(tf = -0.2), .eF), .ev(dur = 2), "tf", NULL),
+      mRateF = list(
+        .mod("f(center) <- exp(tf + eta.f); rate(center) <- exp(trate)", c(tf = -0.2, trate = log(40)), .eF),
+        .ev(rate = -1),
+        "tf",
+        "etaFRateDur"
+      ),
+      mDurF = list(
+        .mod("f(center) <- exp(tf + eta.f); dur(center) <- exp(tdur)", c(tf = -0.2, tdur = -2), .eF),
+        .ev(rate = -2),
+        "tf",
+        "etaFRateDur"
+      )
+    )
+  }
+
+  test_that("an eta in f() of a fixed-rate, fixed-duration, modeled-rate and modeled-duration infusion, the adjoint model the pool", {
+    .skipDisc()
+    for (.c in .cases()) {
+      if (!is.null(.c[[4]])) {
+        skip_if_not(.foceiAdjointDoseCaps()[[.c[[4]]]], "this rxode2 does not report the capability")
+      }
+      .served(.c[[1]], .sim(.c[[1]], .c[[2]]), "focei", .c[[3]])
+    }
+  })
+
+  test_that("the same, the adjoint model a peer of the exact-Hessian pool", {
+    .skipDisc()
+    for (.c in .cases()) {
+      if (!is.null(.c[[4]])) {
+        skip_if_not(.foceiAdjointDoseCaps()[[.c[[4]]]], "this rxode2 does not report the capability")
+      }
+      .served(.c[[1]], .sim(.c[[1]], .c[[2]]), "conditional", .c[[3]])
+    }
+  })
+
+  test_that("an eta in f() and another in the rate or duration of an infusion, the adjoint model the pool and a peer", {
+    .skipDisc()
+    skip_if_not(.foceiAdjointDoseCaps()[["etaFRateDur"]], "this rxode2 does not report the capability")
+    skip_if_not(.foceiAdjointDoseCaps()[["etaFRateDurTied"]], "this rxode2 does not report the capability")
+    .mS <- .mod(
+      "f(center) <- exp(tf + eta.f); rate(center) <- exp(trate + eta.r)",
+      c(tf = -0.2, trate = log(40)),
+      paste0(.e0, "; eta.f ~ 0.1; eta.r ~ 0.1")
+    )
+    .d <- .sim(.mS, .ev(rate = -1))
+    .served(.mS, .d, "focei", "tf")
+    .served(.mS, .d, "conditional", "tf")
+  })
+
+  test_that("an eta in the lag of a fixed infusion, the adjoint model the pool and a peer", {
+    .skipDisc()
+    skip_if_not(.foceiAdjointDoseCaps()[["etaLagInf"]], "this rxode2 does not report the capability")
+    skip_if_not(.foceiAdjointDoseCaps()[["etaLagInfRetrans"]], "this rxode2 does not report the capability")
+    .mL <- .mod("alag(center) <- exp(tlag + eta.lag)", c(tlag = -1), paste0(.e0, "; eta.lag ~ 0.1"))
+    for (.e in list(.ev(dur = 2), .ev(rate = 40, ii = 8, addl = 1))) {
+      .d <- .sim(.mL, .e)
+      .served(.mL, .d, "conditional", "tlag")
+      .served(.mL, .d, "focei", "tlag")
+    }
+  })
+
+  test_that("a lag with an eta and a modeled rate, and a steady-state infusion with an eta in f() or the rate, stay declined and named", {
+    .skipDisc()
+    .mL <- .mod(
+      "alag(center) <- exp(tlag + eta.lag); rate(center) <- exp(trate)",
+      c(tlag = -1, trate = log(40)),
+      paste0(.e0, "; eta.lag ~ 0.1")
+    )
+    .declined(.mL, .sim(.mL, .ev(rate = -1)), "a lag with a modeled rate or duration of an infusion is not covered")
+    .mF <- .mod("f(center) <- exp(tf + eta.f)", c(tf = -0.2), paste0(.e0, "; eta.f ~ 0.1"))
+    .declined(
+      .mF,
+      .sim(.mF, .ev(rate = 40, ii = 12, ss = 1)),
+      "a steady-state dose with an eta in a bioavailability or lag is not covered"
+    )
+    .mR <- .mod("rate(center) <- exp(trate + eta.r)", c(trate = log(40)), paste0(.e0, "; eta.r ~ 0.1"))
+    .declined(
+      .mR,
+      .sim(.mR, .ev(rate = -1, ii = 12, ss = 1)),
+      "an eta in a modeled rate or duration with steady-state doses is not covered"
+    )
+  })
+
+  test_that("an older rxode2 (no capability) declines each of these cases, from the dose lines and the data", {
+    .k <- function(dose, d, ss = FALSE, hess = "focei") {
+      .foceiAdjointDoseKind(list(dose = d, ss = ss, anySs = ss, hess = hess), dose)
+    }
+    .none <- function() {
+      c(
+        etaDoseSs = FALSE,
+        etaLagInf = FALSE,
+        etaFixedRateF = FALSE,
+        etaFRateDur = FALSE,
+        etaRateDurSs = FALSE,
+        etaLagInfRetrans = FALSE,
+        etaFRateDurTied = FALSE
+      )
+    }
+    .all <- function() {
+      c(
+        etaDoseSs = TRUE,
+        etaLagInf = TRUE,
+        etaFixedRateF = TRUE,
+        etaFRateDur = TRUE,
+        etaRateDurSs = TRUE,
+        etaLagInfRetrans = TRUE,
+        etaFRateDurTied = TRUE
+      )
+    }
+    .fix <- list(bolus = FALSE, infDur = FALSE, infRate = TRUE, infFixed = TRUE, infModel = FALSE)
+    .mod1 <- list(bolus = FALSE, infDur = FALSE, infRate = TRUE, infFixed = FALSE, infModel = TRUE)
+    .dur <- list(bolus = FALSE, infDur = TRUE, infRate = FALSE, infFixed = FALSE, infModel = FALSE)
+    .fF <- "f(center) <- exp(tf + ETA[3])"
+    .lg <- "alag(center) <- exp(tl + ETA[3])"
+    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = .none)
+    expect_match(.k(.fF, .fix), "fixed-rate infusion is not covered")
+    expect_match(
+      .k(c(.fF, "rate(center) <- exp(a)"), .mod1),
+      "modeled-rate or modeled-duration infusion is not covered"
+    )
+    expect_match(.k(.lg, .dur), "lag of an infusion is not covered")
+    expect_identical(.k(.fF, .dur), "infusion")
+    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = .all)
+    expect_identical(.k(.fF, .fix), "infusion")
+    expect_identical(.k(c(.fF, "rate(center) <- exp(a)"), .mod1), "infusion")
+    expect_identical(.k(.lg, .dur), "infusion")
+    expect_identical(.k(c(.fF, "rate(center) <- exp(a + ETA[4])"), .mod1), "infusion")
+    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = function() {
+      .a <- .all()
+      .a[c("etaLagInfRetrans", "etaFRateDurTied")] <- FALSE
+      .a
+    })
+    expect_match(.k(.lg, .dur), "lag of an infusion is not covered")
+    expect_match(.k(c(.fF, "rate(center) <- exp(a + ETA[4])"), .mod1), "bioavailability and another")
+    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = .all)
+    expect_match(.k(.fF, .fix, ss = TRUE), "steady-state dose with an eta")
+    expect_match(.k(.fF, modifyList(.fix, list(bolus = TRUE))), "both bolus and infusion")
+  })
+})
