@@ -42,6 +42,9 @@ nmTest({
         )
       )))
     }
+    # the plain objective carries the mode's first-order error; the Lagrangian objective
+    # (the default for fast = TRUE with etaPolish = "none") does not, so compare the plain one
+    withr::local_options(nlmixr2est.objLagrangian = FALSE)
     .plain <- .fit()
     .fast <- .fit(fast = TRUE, etaPolish = "none") # the polish moves fast etas to the mode
     # the diagnostic analytic gradient pass (the one that spent the nudge) actually ran
@@ -98,6 +101,9 @@ nmTest({
         )
       )))
     }
+    # the plain objective carries the mode's first-order error; the Lagrangian objective
+    # (the default for fast = TRUE with etaPolish = "none") does not, so compare the plain one
+    withr::local_options(nlmixr2est.objLagrangian = FALSE)
     .plain <- .fit()
     .fast <- .fit(fast = TRUE, etaPolish = "none") # the polish moves fast etas to the mode
     expect_gt(.fast$env$nAnalyticGradDirect, 0)
