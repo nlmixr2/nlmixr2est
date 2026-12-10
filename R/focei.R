@@ -352,13 +352,17 @@ is.latex <- function() {
   .upper <- rep_len(upper, .np)
   .n <- 0L
   .sLast <- rep(1, .np)
-  .was <- NULL
+  # (the recording state to put back, kept in an environment so the release can clear it: the
+  # release runs after every probe and again on exit, and must put the state back only once)
+  .st <- new.env(parent = emptyenv())
+  .st$was <- NULL
   .release <- function() {
     if (is.function(hold)) {
       hold(FALSE)
     }
-    if (!is.null(.was)) {
-      record(.was)
+    if (!is.null(.st$was)) {
+      record(.st$was)
+      .st$was <- NULL
     }
   }
   on.exit(.release(), add = TRUE)
@@ -368,7 +372,7 @@ is.latex <- function() {
       break
     }
     if (is.function(record)) {
-      .was <- record(FALSE)
+      .st$was <- record(FALSE)
     }
     # the probes' centre, evaluated before the hold so the hold puts the
     # inner state back at the point kept
