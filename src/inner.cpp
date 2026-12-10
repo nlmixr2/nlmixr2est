@@ -9003,10 +9003,23 @@ static void lapHArm() {
   if (_gradPooled.ok && (_gradPooled.lapOn || _gradPooled.lsOn) && r != NULL)
     _lapH.size((int)getRxNsub(r), _gradPooled.neta, (int)op_focei.ntheta);
 }
+// rxode2 has the adjoint engine entry points the sweep Hessian needs
+static bool nmAdjSweepEngineOk() {
+  return nmAdjJac2Set != NULL && nmAdjJacSet != NULL && nmAdjPairSet != NULL &&
+    nmAdjSeedKSet != NULL && nmAdjLayoutSwap != NULL;
+}
+// The ll() sweep Hessian's columns (lsCols)
+static void loadGradPooledSetupLs(List st, FoceiGradPooledSetup &G) {
+  colsFromList(as<List>(st["lsCols"]), G.lsCols);
+  G.lsKap = as<int>(st["lsKap"]);
+  G.lsType = _ivFrom(st["lsType"]); G.lsSrc = _ivFrom(st["lsSrc"]); G.lsScale = _ivFrom(st["lsScale"]);
+  if (st.containsElementNamed("lsCens")) { G.lsCens = as<int>(st["lsCens"]); G.lsCt = as<int>(st["lsCt"]); }
+  G.lsOn = G.lsKap >= 0 && (int)G.lsType.size() == G.nth && G.hsDim[3] == 0 &&
+    G.hsDim[2] == (G.lsCens >= 0 && G.lsCt >= 0 ? 3 * G.neta + 6 : G.neta + 2);
+}
 // The sweep Hessian's companion model (hsTrans), when rxode2 has the engine entry points
 static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
-  if (!st.containsElementNamed("hsTrans") || nmAdjJac2Set == NULL || nmAdjJacSet == NULL || nmAdjPairSet == NULL ||
-      nmAdjSeedKSet == NULL || nmAdjLayoutSwap == NULL) return;
+  if (!st.containsElementNamed("hsTrans") || !nmAdjSweepEngineOk()) return;
   G.hsFn = companionDydt(as<CharacterVector>(st["hsTrans"]));
   G.hsN = as<int>(st["hsN"]); G.hsNz = as<int>(st["hsNz"]); G.hsNeq = as<int>(st["hsNeq"]);
   G.hsRow = _ivFrom(st["hsRow"]); G.hsCol = _ivFrom(st["hsCol"]); G.hsVal = _ivFrom(st["hsVal"]);
@@ -9015,19 +9028,26 @@ static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
   // a dosing modifier reads a direction: main's route, but for a bioavailability (2) or lag time (3) on boluses
   // (rxode2 forms their terms)
   if (G.hsDim.size() != 4 || (G.hsDim[3] != 0 && G.hsDim[3] != 2 && G.hsDim[3] != 3)) G.hsFn = nullptr;
-  if (G.isLL && G.hsFn != nullptr && st.containsElementNamed("lsCols")) {
-    colsFromList(as<List>(st["lsCols"]), G.lsCols);
-    G.lsKap = as<int>(st["lsKap"]);
-    G.lsType = _ivFrom(st["lsType"]); G.lsSrc = _ivFrom(st["lsSrc"]); G.lsScale = _ivFrom(st["lsScale"]);
-    if (st.containsElementNamed("lsCens")) { G.lsCens = as<int>(st["lsCens"]); G.lsCt = as<int>(st["lsCt"]); }
-    G.lsOn = G.lsKap >= 0 && (int)G.lsType.size() == G.nth && G.hsDim[3] == 0 &&
-      G.hsDim[2] == (G.lsCens >= 0 && G.lsCt >= 0 ? 3 * G.neta + 6 : G.neta + 2);
+  if (G.isLL && G.hsFn != nullptr && st.containsElementNamed("lsCols")) loadGradPooledSetupLs(st, G);
+}
+// The adjoint gradient's optional tangent check (adjChkTan/adjChkPar)
+static void loadGradPooledSetupAdjChk(List st, FoceiGradPooledSetup &G) {
+  if (!st.containsElementNamed("adjChkTan") || !st.containsElementNamed("adjChkPar")) return;
+  G.adjChkTan = _ivFrom(st["adjChkTan"]); G.adjChkPar = _ivFrom(st["adjChkPar"]);
+  if (G.adjChkPar.empty() || G.adjChkTan.size() != G.adjChkPar.size() * (size_t)G.adjNbase) {
+    G.adjChkTan.clear(); G.adjChkPar.clear();
   }
+}
+// The Laplace objective's adjoint columns (lapKap/lapCens)
+static void loadGradPooledSetupAdjLap(List st, FoceiGradPooledSetup &G) {
+  if (!st.containsElementNamed("lapKap") || Rf_length(st["lapKap"]) != 1) return;
+  G.lapKap = as<int>(st["lapKap"]);
+  if (st.containsElementNamed("lapCens") && Rf_length(st["lapCens"]) == 1) G.lapCens = as<int>(st["lapCens"]);
+  G.lapOn = G.lapKap >= 0 && G.adjNout == (G.lapCens >= 0 ? 3 * G.neta + 6 : G.neta + 2);
 }
 // The adjoint gradient's layout (adjType), when rxode2 has the engine entry points
 static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
-  if (!st.containsElementNamed("adjType") || nmAdjLayout == NULL || nmAdjLayoutSwap == NULL || nmAdjJacSet == NULL ||
-      nmAdjJac2Set == NULL || nmAdjPairSet == NULL || nmAdjSeedKSet == NULL) return;
+  if (!st.containsElementNamed("adjType") || nmAdjLayout == NULL || !nmAdjSweepEngineOk()) return;
   G.adjType = _ivFrom(st["adjType"]); G.adjSrc = _ivFrom(st["adjSrc"]); G.adjScale = _ivFrom(st["adjScale"]);
   G.adjNbase = as<int>(st["adjNbase"]); G.adjNout = as<int>(st["adjNout"]); G.adjNp = as<int>(st["adjNp"]);
   G.adjMethod = as<int>(st["adjMethod"]);
@@ -9035,16 +9055,9 @@ static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
   G.adjJacN = as<int>(st["adjN"]);
   G.adjJacRow = _ivFrom(st["adjJacRow"]); G.adjJacCol = _ivFrom(st["adjJacCol"]); G.adjJacVal = _ivFrom(st["adjJacVal"]);
   G.adjH2 = _ivFrom(st["adjH2"]); G.adjH2Dim = _ivFrom(st["adjH2Dim"]);
-  if (st.containsElementNamed("adjChkTan") && st.containsElementNamed("adjChkPar")) {
-    G.adjChkTan = _ivFrom(st["adjChkTan"]); G.adjChkPar = _ivFrom(st["adjChkPar"]);
-    if (G.adjChkPar.empty() || G.adjChkTan.size() != G.adjChkPar.size() * (size_t)G.adjNbase) { G.adjChkTan.clear(); G.adjChkPar.clear(); }
-  }
+  loadGradPooledSetupAdjChk(st, G);
   G.adjOn = G.adjJacFn != nullptr && !G.adjJacRow.empty() && !G.adjH2.empty() && G.adjH2Dim.size() == 3;
-  if (G.adjOn && st.containsElementNamed("lapKap") && Rf_length(st["lapKap"]) == 1) {
-    G.lapKap = as<int>(st["lapKap"]);
-    if (st.containsElementNamed("lapCens") && Rf_length(st["lapCens"]) == 1) G.lapCens = as<int>(st["lapCens"]);
-    G.lapOn = G.lapKap >= 0 && G.adjNout == (G.lapCens >= 0 ? 3 * G.neta + 6 : G.neta + 2);
-  }
+  if (G.adjOn) loadGradPooledSetupAdjLap(st, G);
 }
 static void loadGradPooledSetupList(List st) {
   _gradPooled.clear();
