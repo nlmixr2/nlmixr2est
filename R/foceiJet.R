@@ -306,6 +306,10 @@
       # (rxode2 writes lgamma(x + 1) so)
       return(node("lgamma", node("add", const(1), ev(args[[1]]))))
     }
+    if (f == "log1p" && length(args) == 1) {
+      # (the t and Cauchy log-densities of rxode2 are written with it)
+      return(node("log", node("add", const(1), ev(args[[1]]))))
+    }
     if (f == "digamma" || f == "trigamma") {
       return(emit("psi", ev(args[[1]]), as.integer(f == "trigamma")))
     }
