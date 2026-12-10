@@ -19,6 +19,7 @@
 #include <boost/math/distributions/chi_squared.hpp>
 #include <boost/math/distributions/gamma.hpp>
 #include <ctime>
+#include <chrono>
 #include <atomic>
 #include "nmMcmcRng.h"
 #include "nmParallel.h"
@@ -2762,7 +2763,10 @@ static void impOuterFinalize(ImpOuterState& st) {
     // the finite differences of the objective run at the covariance probe
     // tolerances, as FOCEi's covariance step does
     ImpCovSolveTolScope _tol;
+    auto covT0 = std::chrono::steady_clock::now();
     impComputeCov(st.e, st.gammaUsed, st.propsUsed, impQrRefreshEnabled() ? st.iterRun - 1 : 0);
+    // reported as fit$time$covariance, not optimize (#1697)
+    st.e["impCovTime"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - covT0).count();
   }
 
   // Clear the multi-endpoint inner neqOverride so it does not leak into a later fit.
@@ -2868,6 +2872,7 @@ static void impOuterStashRun(ImpOuterState& st) {
 void impOuter(Environment e) {
   // Model registration may leave the theta-sensitivity event callbacks installed.
   OdeSwapEsBatch innerEvents(odeSlotInner);
+  if (e.exists("impCovTime")) e.remove("impCovTime");
   ImpOuterState st(e);
   impOuterReadControls(st);
   impOuterInitVectors(st);
