@@ -58,6 +58,12 @@
   `log()` scored a negative sd as about +36 per observation; SAEM now solves
   general likelihoods with `safeLog = 2`, as npag/npb do, so it scores `NaN`.
 
+- SAEM gives a temporary eta only to `ll()` thetas that reach the likelihood
+  outside the structural model (a residual sd, say).  Eta-less structural
+  thetas such as `tka` and `tv` behind `linCmt()` stay on the non-mu theta
+  refinement; their temporary etas had absorbed residual variability, so the
+  fit matches FOCEi again (#1812).
+
 ## Changed defaults
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now
