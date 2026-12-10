@@ -28,11 +28,13 @@
 #' doses, a lag with additional doses, and an eta in a modeled rate or duration of an infusion; the decline rows
 #' below keep those fits on the forward gradient.  An rxode2 that fixes one of them reports it as `TRUE` in
 #' `rxode2::.rxAdjointDoseFixes()` (a named logical with any of `ss2`, `lagSs`, `lagAddl`, `rateDurSs`,
-#' `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`,
-#' `etaFRateDurTied`), and that row stops declining without any change here.
+#' `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`,
+#' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`), and that row stops declining without any
+#' change here.
 #' `options(nlmixr2est.adjointDoseCaps)` (a named logical) overrides it, for tests.
 #' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`, `etaLagInf`,
-#'   `etaRateDurSs`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`
+#'   `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`,
+#'   `etaFRateDurTied`
 #' @noRd
 .foceiAdjointDoseCaps <- function() {
   .k <- c(
@@ -44,6 +46,8 @@
     "etaDoseSs",
     "etaLagInf",
     "etaRateDurSs",
+    "etaRateDurSs2",
+    "ssInfusionThreads",
     "etaFixedRateF",
     "etaFRateDur",
     "etaLagInfRetrans",
@@ -121,6 +125,15 @@
   )
 }
 
+#' Does rxode2's adjoint serve a steady-state infusion with an eta in its modeled rate or duration for these data?
+#' @param caps `.foceiAdjointDoseCaps()`
+#' @param facts `.foceiAdjointFacts()`
+#' @return logical
+#' @noRd
+.foceiAdjointServesEtaRateDurSs <- function(caps, facts) {
+  caps[["ssInfusionThreads"]] && caps[["etaRateDurSs"]] && (!isTRUE(facts$anySs2) || caps[["etaRateDurSs2"]])
+}
+
 #' How the tangent states of an eta in a dose modifier get their dose jump
 #'
 #' Reads the dose lines and the data's dose kinds against what the installed rxode2 reports in
@@ -128,11 +141,11 @@
 #' steady-state bolus), `etaLagInf` (an eta in `alag()` of a fixed infusion), `etaFixedRateF` (an eta in `f()` of a
 #' fixed-rate infusion), `etaFRateDur` (an eta in `f()` of a modeled-rate or modeled-duration infusion, with or
 #' without an eta in the rate or duration), `etaRateDurSs` (an eta in a modeled rate or duration of a steady-state
-#' infusion: reported by rxode2 and right, but not read: its steady-state solve is not thread-invariant).  What the
-#' engine does not serve stays declined: a lag with a modeled rate or duration, a lag with an eta
-#' in `f()` of an infusion, a steady-state infusion with an eta in `f()` / `alag()`, `SS = 2` with an eta in a
-#' modeled rate or duration (rxode2's tangent states are right there, its seeded sweep refuses the record), bolus
-#' and infusion records
+#' infusion; `etaRateDurSs2` for `SS = 2` doses), served only with `ssInfusionThreads` (before it the
+#' steady-state solve of such a model depended on the number of threads).  What the engine does not serve stays
+#' declined: a lag with a modeled rate or duration, a lag with an eta in `f()` of an infusion, a steady-state infusion
+#' with an eta in `f()` / `alag()`,
+#' bolus and infusion records
 #' together.
 #' @param facts `.foceiAdjointFacts()`
 #' @param dose dosing-modifier lines (without them an eta in `f()` / `alag()` is assumed)
@@ -198,7 +211,7 @@
   }
   # an eta only in a modeled rate or duration: the net-zero tangent infusion (and its steady state)
   if (.etaR && isTRUE(.k$infRate) && !isTRUE(.k$bolus)) {
-    if (.ss) {
+    if (.ss && !.foceiAdjointServesEtaRateDurSs(.caps, facts)) {
       return("an eta in a modeled rate or duration with steady-state doses is not covered")
     }
     return("infusion")
@@ -340,11 +353,7 @@
       .caps <- .foceiAdjointDoseCaps()
       .ss <- isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)
       .eta <- any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))
-      if (.ss && .eta) {
-        # rxode2 reports `etaRateDurSs` (the tangent copies of the infusion run in the steady-state cycle) and
-        # the gradient is right (1e-8 against Richardson differences of the re-converged objective, pool and
-        # peer), but the steady-state solve of such a model does not give the same result at 1 and at 4
-        # threads (1e-7 .. 1e-6 relative, the forward gradient's 1e-3): stays declined
+      if (.ss && .eta && !.foceiAdjointServesEtaRateDurSs(.caps, x$facts)) {
         "an eta in a modeled rate or duration with steady-state doses is not covered"
       } else if (.ss && !.caps[["rateDurSs"]]) {
         "a modeled rate or duration with steady-state doses is not covered"

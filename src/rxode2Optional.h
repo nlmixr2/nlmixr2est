@@ -65,17 +65,19 @@ extern "C" {
                                  int nRec, int nh, int nOut, int hess);
   extern nmAdjPairSet_t nmAdjPairSet;
   // liblsodaadj's sweep on adjoints of the model states alone: the model-state vectors of seed sets 0 .. nRow - 1 are
-  // combinations of seed set src's block vectors (rxode2AdjXComb; the slot is nmSlotAdjXComb, one constant to renumber)
+  // combinations of seed set src's block vectors (rxode2AdjXComb; the slot is nmSlotAdjXComb, one constant to
+  // renumber)
   static const int nmSlotAdjXComb = 143;
   typedef void (*nmAdjXComb_t)(int nRow, int src, int nBlk, const double *coef);
   extern nmAdjXComb_t nmAdjXComb;
-  // The a-posteriori check of the liblsodaadj reversal (slots 138, 139): a subject whose reversal passed through steps past the
-  // stability limit of their formula on a mode the error control ignores is only trusted when rxode2's check verified it (the
-  // reversed d x / d eta equals the forward tangents of the same solve).  nmAdjCheckSet() gives rxode2 the tangent map (tan[l + nE * c]
-  // the recorded state holding d x_c / d eta_l, -1 none; par[l] the index of eta_l among the quadrature parameters; nB recorded
-  // states; tan NULL clears it); without it such a subject comes back refused.  nmAdjCheckStat() says how the last seeded solve's subjects
-  // fared: status[i] 0 no check needed, 1 verified, 2 failed, 3 needed it without check information, 4 unverified (check = FALSE);
-  // returns the number that needed it.  Without the slots a subject that needs the check is refused, as before.
+  // The a-posteriori check of the liblsodaadj reversal (slots 138, 139): a subject whose reversal passed through steps
+  // past the stability limit of their formula on a mode the error control ignores is only trusted when rxode2's check
+  // verified it (the reversed d x / d eta equals the forward tangents of the same solve).  nmAdjCheckSet() gives rxode2
+  // the tangent map (tan[l + nE * c] the recorded state holding d x_c / d eta_l, -1 none; par[l] the index of eta_l
+  // among the quadrature parameters; nB recorded states; tan NULL clears it); without it such a subject comes back
+  // refused.  nmAdjCheckStat() says how the last seeded solve's subjects fared: status[i] 0 no check needed, 1
+  // verified, 2 failed, 3 needed it without check information, 4 unverified (check = FALSE); returns the number that
+  // needed it.  Without the slots a subject that needs the check is refused, as before.
   typedef void (*nmAdjCheckSet_t)(const int *tan, const int *par, int nE, int nB);
   extern nmAdjCheckSet_t nmAdjCheckSet;
   typedef int (*nmAdjCheckStat_t)(int nsub, int *status);
