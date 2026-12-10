@@ -8,6 +8,11 @@ nmTest({
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
     skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
     skip_if_not(!is.null(.nmRxFun(".rxAdjointDoseTangents")), "this rxode2 does not jump the tangents at a dose")
+    .h <- system.file("include", "rxode2ptr.h", package = "rxode2")
+    skip_if_not(
+      nzchar(.h) && any(grepl("ind_solve_peer", readLines(.h, warn = FALSE), fixed = TRUE)),
+      "this rxode2 has no peer solve (ind_solve_peer)"
+    )
   }
   .pk <- function(dose, ini, eta = "eta.cl ~ 0.1; eta.v ~ 0.08") {
     .src <- c(
@@ -23,22 +28,44 @@ nmTest({
   .sim <- function(mod, n = 8L, tobs = c(0.25, 0.5, 1, 2, 4, 8, 12, 24)) {
     set.seed(5)
     .ev <- rxode2::et(rxode2::et(amt = 100, cmt = "depot"), tobs, cmt = "center")
-    .s <- as.data.frame(suppressWarnings(suppressMessages(rxode2::rxSolve(mod, .ev, nSub = n, returnType = "data.frame"))))
+    .s <- as.data.frame(suppressWarnings(suppressMessages(rxode2::rxSolve(
+      mod,
+      .ev,
+      nSub = n,
+      returnType = "data.frame"
+    ))))
     .idc <- if ("sim.id" %in% names(.s)) "sim.id" else "id"
-    .d <- do.call(rbind, lapply(seq_len(n), function(.i) {
-      .si <- .s[.s[[.idc]] == .i, , drop = FALSE]
-      rbind(
-        data.frame(ID = .i, TIME = 0, EVID = 1L, AMT = 100, CMT = "depot", DV = NA_real_),
-        data.frame(ID = .i, TIME = .si$time, EVID = 0L, AMT = 0, CMT = "center",
-                   DV = pmax(.si$cp + stats::rnorm(nrow(.si), 0, 0.2), 1e-3))
-      )
-    }))
+    .d <- do.call(
+      rbind,
+      lapply(seq_len(n), function(.i) {
+        .si <- .s[.s[[.idc]] == .i, , drop = FALSE]
+        rbind(
+          data.frame(ID = .i, TIME = 0, EVID = 1L, AMT = 100, CMT = "depot", DV = NA_real_),
+          data.frame(
+            ID = .i,
+            TIME = .si$time,
+            EVID = 0L,
+            AMT = 0,
+            CMT = "center",
+            DV = pmax(.si$cp + stats::rnorm(nrow(.si), 0, 0.2), 1e-3)
+          )
+        )
+      })
+    )
     .d[order(.d$ID, .d$TIME, -.d$EVID), ]
   }
   .ctl <- function(adj, hess) {
     foceiControl(
-      print = 0L, covMethod = "", calcTables = FALSE, fast = TRUE, adjointGrad = adj,
-      innerHessian = hess, outerOpt = "nlminb", sigdig = 8, maxOuterIterations = 0L, maxInnerIterations = 300L,
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = TRUE,
+      adjointGrad = adj,
+      innerHessian = hess,
+      outerOpt = "nlminb",
+      sigdig = 8,
+      maxOuterIterations = 0L,
+      maxInnerIterations = 300L,
       rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12)
     )
   }
@@ -94,7 +121,10 @@ nmTest({
         invokeRestart("muffleMessage")
       }
     )
-    expect_equal(sum(grepl("with innerHessian = \"conditional\" \\(another model sizes the solve pool\\) is not covered", .msg)), 1L)
+    expect_equal(
+      sum(grepl("with innerHessian = \"conditional\" \\(another model sizes the solve pool\\) is not covered", .msg)),
+      1L
+    )
     expect_equal(.f$env$nAdjSeeded, 0L)
   })
 
@@ -119,19 +149,43 @@ nmTest({
     set.seed(5)
     .sm <- rxode2::rxode2("d/dt(depot) = -ka*depot; d/dt(center) = ka*depot - cl/v*center; cc = center/v; d/dt(resp) = kin*(1 - cc/(ic + cc)) - kout*resp; resp(0) = r0")
     .tt <- c(0.5, 1, 2, 4, 8, 12, 24)
-    .dat <- do.call(rbind, lapply(1:6, function(i) {
-      .p <- c(ka = exp(0.3), cl = exp(-1 + rnorm(1, 0, 0.3)), v = exp(1.5), kin = exp(0.5), kout = exp(-0.5), ic = exp(2),
-              r0 = exp(1 + rnorm(1, 0, 0.3)))
-      .s <- as.data.frame(rxode2::rxSolve(.sm, .p, rxode2::et(amt = 100, cmt = "depot") |> rxode2::et(.tt)))
-      .w <- round(runif(15, -1, 1), 2)
-      rbind(
-        data.frame(ID = i, TIME = 0, EVID = 1L, AMT = 100, CMT = "depot", DV = NA_real_, WTT = .w[1]),
-        data.frame(ID = i, TIME = .tt, EVID = 0L, AMT = 0, CMT = "cpc",
-                   DV = pmax(.s$cc * exp(0.3 * .w[2:8]) + rnorm(7, 0, 0.2), 1e-3), WTT = .w[2:8]),
-        data.frame(ID = i, TIME = .tt, EVID = 0L, AMT = 0, CMT = "resp",
-                   DV = pmax(.s$resp + rnorm(7, 0, 0.3), 1e-3), WTT = .w[9:15])
-      )
-    }))
+    .dat <- do.call(
+      rbind,
+      lapply(1:6, function(i) {
+        .p <- c(
+          ka = exp(0.3),
+          cl = exp(-1 + rnorm(1, 0, 0.3)),
+          v = exp(1.5),
+          kin = exp(0.5),
+          kout = exp(-0.5),
+          ic = exp(2),
+          r0 = exp(1 + rnorm(1, 0, 0.3))
+        )
+        .s <- as.data.frame(rxode2::rxSolve(.sm, .p, rxode2::et(amt = 100, cmt = "depot") |> rxode2::et(.tt)))
+        .w <- round(runif(15, -1, 1), 2)
+        rbind(
+          data.frame(ID = i, TIME = 0, EVID = 1L, AMT = 100, CMT = "depot", DV = NA_real_, WTT = .w[1]),
+          data.frame(
+            ID = i,
+            TIME = .tt,
+            EVID = 0L,
+            AMT = 0,
+            CMT = "cpc",
+            DV = pmax(.s$cc * exp(0.3 * .w[2:8]) + rnorm(7, 0, 0.2), 1e-3),
+            WTT = .w[2:8]
+          ),
+          data.frame(
+            ID = i,
+            TIME = .tt,
+            EVID = 0L,
+            AMT = 0,
+            CMT = "resp",
+            DV = pmax(.s$resp + rnorm(7, 0, 0.3), 1e-3),
+            WTT = .w[9:15]
+          )
+        )
+      })
+    )
     .dat <- .dat[order(.dat$ID, .dat$TIME, -.dat$EVID), ]
     .check(.mI, .dat)
   })
