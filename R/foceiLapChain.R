@@ -81,7 +81,9 @@
   .out <- character(0)
   .add <- function(.o, .nm, .e) {
     .t <- toRx(.e)
-    if (!identical(.t, "0")) .o[[.nm]] <- .t
+    if (!identical(.t, "0")) {
+      .o[[.nm]] <- .t
+    }
     .o
   }
   for (.i in seq_len(.n)) {
