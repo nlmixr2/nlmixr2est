@@ -3331,6 +3331,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
     control$rel.tol <- 10^(-control$sigdig)
   }
+  if (isTRUE(control$sensPruneDefault)) {
+    control$sensPrune <- isTRUE(getOption("nlmixr2est.sensPrune", FALSE))
+  }
   if (isTRUE(control$outerOptDefault)) {
     control$outerOpt <- -1L
     control$outerOptFun <- .bobyqa
@@ -4879,7 +4882,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 17: the ll() outer model integrates the third-order eta x eta x dir states once per unordered triple.
   ## Version 18: the ll() outer model carries the log-density arguments u instead of the expanded rx_f2_/rx_f3_ lines,
   ## in the symmetric layout; the minimal grid is left to FOCEI / FOCE.
-  .cacheFormat <- 18L
+  ## Version 19: sensPrune defaults to fast (the pruned inner and outer models are the default).
+  .cacheFormat <- 19L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.

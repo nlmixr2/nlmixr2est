@@ -81,6 +81,7 @@ nmTest({
 
   test_that("a model with a modeled dose parameter keeps the full second-order grid", {
     skip_if_not_installed("symengine")
+    skip_if_no_sens_subset()
     expect_equal(
       length(rxode2::rxState(.mgBuild(.mgDosed, TRUE)$augMod)),
       length(rxode2::rxState(.mgBuild(.mgDosed, FALSE)$augMod))
@@ -124,6 +125,7 @@ nmTest({
 
   test_that("the analytic outer Hessian keeps the full grid, gradient-only optimizers the minimal one", {
     skip_if_not_installed("symengine")
+    skip_if_no_sens_subset()
     .n <- function(.ctl) {
       .ui <- nlmixr2(.mgModel)
       .ui <- rxode2::rxUiDecompress(.ui)
