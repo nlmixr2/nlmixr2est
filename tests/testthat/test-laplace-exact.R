@@ -56,7 +56,8 @@ nmTest({
     .ctl <- list(print = 0L, calcTables = FALSE, covMethod = "", maxOuterIterations = 0L)
     fitL <- .nlmixr(model, d, "laplace", do.call(laplaceControl, .ctl))
     fitF <- .nlmixr(model, d, "focei", do.call(foceiControl, .ctl))
-    expect_true(fitL$control$needOptimHess)
+    # prop() with no zero prediction: the second-order route (no finite-difference Hessian), the same objective
+    expect_equal(fitL$env$nInnerSolves[["hessFd"]], 0L)
     expect_equal(fitL$objf, wang15, tolerance = 1e-4)
     # FOCEi (Wang Eq. 16) is a different objective under proportional error
     expect_gt(abs(fitF$objf - wang15), 0.01)

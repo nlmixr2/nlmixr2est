@@ -163,10 +163,44 @@ nmTest({
     expect_identical(.fit$laplaceControl$detHessian, "focei")
   })
 
-  test_that("an endpoint without an additive part keeps the log-density form (zero predictions)", {
+  test_that("a proportional endpoint takes the second-order route when no prediction is zero, the same objective", {
     skip_on_cran()
     .mod <- rxode2::model(.pkMod, cp ~ prop(prop.sd))
     .d <- .pkData()
+    .ctl <- laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, sigdig = 7)
+    .fit <- .nlmixr(.mod, .d, "laplace", .ctl)
+    .ref <- .nlmixr(rxode2::model(.mod, cp ~ prop(prop.sd) + dnorm()), .d, "laplace", .ctl)
+    expect_equal(.fit$objf, .ref$objf, tolerance = 1e-6)
+    expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
+    expect_equal(.fit$env$nInnerSolves[["hessFd"]], 0L)
+    expect_gt(.ref$env$nInnerSolves[["hessFd"]], 0L)
+  })
+
+  test_that("a proportional endpoint with an observation at a zero prediction keeps the log-density form", {
+    skip_on_cran()
+    .mod <- function() {
+      ini({
+        tka <- log(1)
+        tcl <- log(0.2)
+        tv <- log(10)
+        eta.ka ~ 0.1
+        eta.cl ~ 0.1
+        prop.sd <- 0.15
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ prop(prop.sd)
+      })
+    }
+    .d <- .pkData()
+    .d$AMT[.d$EVID == 1] <- 100
+    .d <- rbind(.d, data.frame(ID = unique(.d$ID), TIME = 0, DV = 0, AMT = 0, EVID = 0))
+    .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
     .fit <- .nlmixr(
       .mod,
       .d,

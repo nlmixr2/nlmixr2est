@@ -14,7 +14,8 @@
 - Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints with an additive part run on FOCEi's inner problem
   and take the objective's Hessian from one solve of the second-order model, instead of two solves per eta of the
   log-density model.  The objective is the same.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`,
-  `matExp()` or mixtures, and endpoints without an additive part, keep the log-density form.
+  `matExp()` or mixtures keep the log-density form, and so do endpoints without an additive part (`prop()`, `pow()`)
+  unless no observation has a zero prediction at the initial estimates (at a zero prediction the two forms differ).
 
 - Laplace objective (`est = "laplace"`, default route): fewer solves per evaluation.  The inner optimization starts from
   the Hessian at the subject's last mode instead of one computed at the starting eta (its solve and finite-difference
