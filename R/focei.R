@@ -3060,10 +3060,14 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     }
     .e
   }
-  .lines <- character(0) # upper triangle i<=j (C++ mirrors H(j,i)=H(i,j))
-  for (.j in seq_len(.neta)) {
-    for (.i in seq_len(.j)) {
-      .lines <- c(.lines, paste0("rx__d2pred_", .i, "_", .j, "__=", .toRx(.g2(.pred, .etaVars[.i], .etaVars[.j]))))
+  # upper triangle i<=j (C++ mirrors H(j,i)=H(i,j)); the chain rule over the arguments of the
+  # log-density when it splits, else the expanded second derivative
+  .lines <- tryCatch(.foceiHdEta2Chain(.pred, .st, .etaVars, .g1, .g2, .toRx), error = function(e) NULL)
+  if (is.null(.lines)) {
+    for (.j in seq_len(.neta)) {
+      for (.i in seq_len(.j)) {
+        .lines <- c(.lines, paste0("rx__d2pred_", .i, "_", .j, "__=", .toRx(.g2(.pred, .etaVars[.i], .etaVars[.j]))))
+      }
     }
   }
   .s$..HdEta2 <- .lines

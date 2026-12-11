@@ -179,3 +179,86 @@
   }
   list(nA = nA, L1 = .L1, L2 = .L2, L3 = .L3, U1 = .U1, U2 = .U2, U3 = .U3, neta = as.integer(neta))
 }
+
+#' Lines of the inner Hessian's `d2(log-density)/d(eta_i)d(eta_j)` by the chain rule over `u`
+#'
+#' The expanded second derivative of a log-density through the states is thousands of characters
+#' per entry; with `L = G(u)` it is `sum_k G_k u_k,ij + sum_kl G_kl u_k,i u_l,j`, where the
+#' derivatives of `u` and the partials of `G` are short.  Every helper line is a suppressed
+#' temporary (`~`); the `rx__d2pred_i_j__` outputs come last, in the order of the plain build.
+#' @param pred symengine log-density
+#' @param st state names
+#' @param etaVars eta symbols
+#' @param g1 function(expr, dir) first derivative through the states
+#' @param g2 function(expr, dir, dir) second derivative through the states
+#' @param toRx symengine to text
+#' @return character vector of lines, or `NULL` when the log-density does not split
+#' @noRd
+.foceiHdEta2Chain <- function(pred, st, etaVars, g1, g2, toRx) {
+  .sp <- .foceiLapSplit(pred, c(st, etaVars))
+  if (is.null(.sp)) {
+    return(NULL)
+  }
+  .na <- length(.sp$syms)
+  if (.na == 1L && identical(symengine::get_str(.sp$G), .sp$syms)) {
+    return(NULL)
+  }
+  .ne <- length(etaVars)
+  .lp <- .foceiLapPartials(.sp, 2L, toRx)
+  .l1 <- paste0("rxh_u", seq_len(.na), "f1_")
+  .l2 <- paste0("rxh_u", seq_len(.na), "f2_")
+  .lines <- c(
+    paste0(.sp$syms, " ~ ", vapply(.sp$nodes, toRx, "")),
+    paste0(sub("^rx_", "rxh_", names(.lp)), " ~ ", .lp)
+  )
+  .d1 <- matrix("0", .na, .ne)
+  .d2 <- array("0", c(.na, .ne, .ne))
+  for (.k in seq_len(.na)) {
+    for (.a in seq_len(.ne)) {
+      .d1[.k, .a] <- toRx(g1(.sp$nodes[[.k]], etaVars[.a]))
+      for (.b in .a:.ne) {
+        .d2[.k, .a, .b] <- .d2[.k, .b, .a] <- toRx(g2(.sp$nodes[[.k]], etaVars[.a], etaVars[.b]))
+      }
+    }
+  }
+  .nm1 <- function(.k, .a) paste0(.l1[.k], .a, "_")
+  .nm2 <- function(.k, .a, .b) paste0(.l2[.k], min(.a, .b), "_", max(.a, .b), "_")
+  .def <- function(.nm, .e) if (length(.nm)) paste0(.nm, " ~ ", .e) else character(0)
+  .lines <- c(
+    .lines,
+    unlist(lapply(seq_len(.na), function(.k) {
+      .z <- which(.d1[.k, ] != "0")
+      c(
+        .def(.nm1(.k, .z)[seq_along(.z)], .d1[.k, .z]),
+        unlist(lapply(seq_len(.ne), function(.a) {
+          .y <- which(.d2[.k, .a, ] != "0" & seq_len(.ne) >= .a)
+          .def(vapply(.y, function(.b) .nm2(.k, .a, .b), ""), .d2[.k, .a, .y])
+        }))
+      )
+    }))
+  )
+  .have <- sub(" ~.*$", "", .lines)
+  for (.j in seq_len(.ne)) {
+    for (.i in seq_len(.j)) {
+      .t <- character(0)
+      for (.k in seq_len(.na)) {
+        .a <- paste0("rxh_Lp1_", .k, "_")
+        if (.a %in% .have && .d2[.k, .i, .j] != "0") {
+          .t <- c(.t, paste0(.a, "*", .nm2(.k, .i, .j)))
+        }
+        for (.l in .k:.na) {
+          .p <- paste0("rxh_Lp2_", .k, "_", .l, "_")
+          .x <- c(
+            if (.d1[.k, .i] != "0" && .d1[.l, .j] != "0") paste0(.nm1(.k, .i), "*", .nm1(.l, .j)),
+            if (.l != .k && .d1[.l, .i] != "0" && .d1[.k, .j] != "0") paste0(.nm1(.l, .i), "*", .nm1(.k, .j))
+          )
+          if ((.p %in% .have) && length(.x)) {
+            .t <- c(.t, paste0(.p, "*(", paste(.x, collapse = "+"), ")"))
+          }
+        }
+      }
+      .lines <- c(.lines, paste0("rx__d2pred_", .i, "_", .j, "__=", if (length(.t)) paste(.t, collapse = "+") else "0"))
+    }
+  }
+  .lines
+}
