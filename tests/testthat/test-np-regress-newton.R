@@ -152,11 +152,33 @@ nmTest({
       .covMod,
       nlmixr2data::theo_sd,
       est = "npag",
-      control = npagControl(points = 32L, cycles = 3L, seed = 1L, calcTables = FALSE)
+      control = npagControl(
+        points = 32L,
+        cycles = 3L,
+        seed = 1L,
+        calcTables = FALSE,
+        rxControl = rxode2::rxControl(cores = 1L)
+      )
     )
     expect_true(isTRUE(f$control$npRegressNewton))
     expect_gt(npRegressNewtonN_(), 0L)
     expect_false(isTRUE(all.equal(f$theta[["wtcl"]], 0.01)))
+    # the post-fit imp covariance reads theta columns that line up
+    expect_equal(f$covMethod, "imp")
+    # the score columns line up with the thetas, so threads do not matter
+    f2 <- nlmixr2(
+      .covMod,
+      nlmixr2data::theo_sd,
+      est = "npag",
+      control = npagControl(
+        points = 32L,
+        cycles = 3L,
+        seed = 1L,
+        calcTables = FALSE,
+        rxControl = rxode2::rxControl(cores = 2L)
+      )
+    )
+    expect_identical(f2$objf, f$objf)
   })
 
   test_that("npagControl/npbControl validate nonMuThetaOpt", {

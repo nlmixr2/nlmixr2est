@@ -37,6 +37,19 @@
   etas at each candidate.  Its residual moment had evaluated every subject as
   the first component, which inflated the residual SD and the objective.
 
+- `est = "imp"`, `"impmap"`, `"qrpem"` and `"its"` now update a mu-referenced
+  covariate coefficient (e.g. `wtcl` in `cl <- exp(tcl + wtcl * WT + eta.cl)`)
+  once per iteration, through the mu regression, as NONMEM's EM methods do.  It
+  also took the structural theta Newton step, so it moved twice per M-step.
+
+- A fit whose theta-sensitivity columns do not line up with the thetas they
+  score now stops with an error; a missing column used to shift every later
+  theta's score onto its neighbour's column.
+
+- npag and npb (and the imp covariance) no longer reuse a cached subject
+  likelihood after a theta changes: `likInner0()` answered an unchanged eta
+  from the previous thetas.
+
 ## Changed defaults
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now

@@ -16301,6 +16301,8 @@ void impSetThetaAll(int idx, double val) {
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
     setIndParPtr(ind, op_focei.thetaTrans[idx], val);
   }
+  // likInner0 answers an unchanged eta from its cache, stale once theta moved
+  for (int id = foceiIndSetupN(rx); id--;) inds_focei[id].setup = 0;
   // A mixture proportion reaches the likelihood ONLY through op_focei.mixProb
   // (the mlogit -> probability map), and nothing on this path refreshes it --
   // updateTheta() is the outer route, which the MC covariance does not take.
@@ -16443,6 +16445,32 @@ int impThetaSensN() { return op_focei.impThetaSensIdx.size(); }
 // them from its own per-sample inner solve instead of the M-step re-solving
 // (see impEStep's harvest path in imp.cpp).
 bool impCombSensEnabled() { return op_focei.combSens; }
+
+// Is sensitivity column s's theta moved by the mu regression (updateMuGroups)?
+bool impSensMuRegressed(int s) {
+  if (s < 0 || s >= (int)op_focei.impThetaSensIdx.size()) return false;
+  int th = op_focei.impThetaSensIdx[s];
+  return op_focei.muModel != 0 && op_focei.muGroupThetaSkip != NULL &&
+    th >= 0 && th < (int)op_focei.ntheta && op_focei.muGroupThetaSkip[th] != 0;
+}
+
+// The theta columns are read at offset + s for impThetaSensIdx[s]: stop if the
+// model's columns are not laid out that way (a missing one shifts every read).
+static void thetaSensCheckCols(int slot) {
+  const char *pre[3] = {"rx__sens_rx_pred__BY_THETA_", "rx__sens_rx_r__BY_THETA_",
+                        "rx__sens_rx_lambda__BY_THETA_"};
+  const int off[3] = {op_focei.thetaSensOffset, op_focei.thetaSensDvOffset,
+                      op_focei.thetaSensLambdaOffset};
+  for (int b = 0; b < 3; ++b) {
+    if (off[b] < 0) continue;
+    for (int s = 0; s < (int)op_focei.impThetaSensIdx.size(); ++s) {
+      std::string nm = pre[b] + std::to_string(op_focei.impThetaSensIdx[s] + 1) + "___";
+      if (odeSwapLhsIndex(slot, nm.c_str()) != off[b] + s) {
+        Rcpp::stop("theta sensitivity column '%s' is missing or out of order", nm);
+      }
+    }
+  }
+}
 
 // Event-sensitivity slot of the theta-sens columns: with #958's combined build
 // they ride the inner model, so the inner shape applies.
@@ -17415,6 +17443,7 @@ Environment foceiFitCpp_(Environment e){
           std::string firstL = "rx__sens_rx_lambda__BY_THETA_" + j0 + "___";
           op_focei.thetaSensLambdaOffset =
             odeSwapLhsIndex(odeSlotInner, firstL.c_str());
+          thetaSensCheckCols(odeSlotInner);
         }
       } else if ((op_focei.isImpmap || op_focei.isAdvi || op_focei.thetaSensLoad) &&
       model.containsElementNamed("thetaSens")) {
@@ -17444,6 +17473,7 @@ Environment foceiFitCpp_(Environment e){
             std::string firstL = "rx__sens_rx_lambda__BY_THETA_" + j0 + "___";
             op_focei.thetaSensLambdaOffset =
               odeSwapLhsIndex(odeSlotThetaSens, firstL.c_str());
+            thetaSensCheckCols(odeSlotThetaSens);
           }
         }
         // The pool is sized for the theta-sensitivity model (the largest); pin the

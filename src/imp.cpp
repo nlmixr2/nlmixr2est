@@ -2363,6 +2363,13 @@ static void impMStepTheta(ImpOuterState& st, int iter) {
   // MAP correction: fold in the ini({}) prior's score/curvature for these
   // thetas, if any (no-op otherwise) -- see impPriorStructThetaCorrect().
   impPriorStructThetaCorrect(st.nsub, g, H);
+  // A mu covariate coefficient takes one step a M-step, the regression's (the
+  // NONMEM EM MU update); hold it out of this Newton step.
+  for (int s = 0; s < st.nSens; ++s) {
+    if (!impSensMuRegressed(s)) continue;
+    g[s] = 0.0;
+    H.row(s).zeros(); H.col(s).zeros(); H(s, s) = 1.0;
+  }
   impMStepThetaStep(g, H);
 }
 
