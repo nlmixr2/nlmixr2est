@@ -2451,7 +2451,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' @noRd
 .saemLambda1BoundNames <- function(ui, timeVarying = character(0), control = NULL) {
   .mu <- ui$muRefDataFrame$theta
-  .cov <- grep("^rxBoundedTr[.]", .mu, value = TRUE)
+  .cov <- intersect(.mu7LogThetas(ui), .mu)
   if (!isFALSE(control$muRefCov)) {
     .cdf <- rxUiGet.saemMuRefCovariateDataFrame(list(ui))
     .keep <- !(.cdf$covariate %in% timeVarying) & .cdf$theta %in% .mu
@@ -2513,7 +2513,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 .saemWarnBounded <- function(ui, timeVarying = character(0), control = NULL) {
   .iniDf <- ui$iniDf
   .iov <- !is.na(.iniDf$ntheta) & !is.na(.iniDf$backTransform) & grepl("^nlmixr2iov", .iniDf$backTransform)
-  # the M-step holds a mu-referenced covariate coefficient inside its bounds
+  # the M-step holds a phi1 coefficient (covariate or mu7 intercept) inside its bounds
   .iov <- .iov | .iniDf$name %in% .saemLambda1BoundNames(ui, timeVarying, control)
   .uiW <- ui
   if (any(.iov)) {

@@ -190,8 +190,8 @@
   `tv` and its standard error back-transformed for the report ("mu7", noted
   as `mu7 item:`; it combines with mu5/mu6 factors on the same line).  The
   bounds pick the sign; with an open bound the start does, and a note says
-  the other sign is excluded.  Finite bounds on both sides of 0 keep the
-  model as written.  The bounds stay in force as `log(bounds)` (or
+  the other sign is excluded.  Finite bounds on both sides of 0, or a start
+  of 0, keep the model as written.  The bounds stay in force as `log(bounds)` (or
   `log(-bounds)`) on the log-scale theta wherever the method enforces bounds
   (`saem` and the focei family); otherwise a note says they are not (#1724).
 - The FOCEi and nlm-family fit setups compile their prediction, inner and

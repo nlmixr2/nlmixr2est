@@ -141,7 +141,8 @@
 #' Sign of a natural-scale typical value, from its bounds and estimate
 #'
 #' Bounds on one side of 0 fix the sign; otherwise an open bound lets the
-#' estimate pick it.  Finite bounds on both sides of 0 cannot be mu-referenced.
+#' estimate pick it.  Finite bounds on both sides of 0, or a zero start (no
+#' sign, no log), keep the model as written.
 #'
 #' @param lower,upper,est the theta's bounds and estimate
 #' @return `1`, `-1`, or `NULL` when refused; attribute `forced` is `TRUE` when
@@ -177,9 +178,7 @@
   if (!bounded) {
     return(c(-Inf, Inf))
   }
-  .b <- suppressWarnings(log(sort(as.numeric(sign) * c(lower, upper))))
-  .b[is.nan(.b)] <- -Inf
-  .b
+  log(pmax(sort(as.numeric(sign) * c(lower, upper)), 0))
 }
 
 #' mu7: a natural-scale typical value, `tv * exp(eta.v)`
@@ -365,6 +364,18 @@
   h$theta %in% ui$muRefCovariateDataFrame$covariateParameter
 }
 
+#' Log-scale thetas of the mu7 rewrites
+#'
+#' @param ui rxode2 ui carrying `boundedTransforms`
+#' @return internal theta names (`rxBoundedTr.tv`)
+#' @noRd
+.mu7LogThetas <- function(ui) {
+  .tr <- tryCatch(ui$boundedTransforms, error = function(e) NULL)
+  as.character(unlist(lapply(.tr, function(tr) {
+    if (tr$type %in% c("log", "nlog")) tr$internalName
+  })))
+}
+
 #' Bounded-transform records of the mu7 rewrites
 #'
 #' The line pairs restore the user's lines after the fit, before the thetas
@@ -445,6 +456,20 @@
   )
 }
 
+#' Does a method hold a mu-referenced theta inside its bounds?
+#'
+#' saem's M-step clamps a phi1 intercept; an "unbounded" method ignores bounds.
+#' `boundedTransform = FALSE` only turns the transform off, so it is not asked.
+#'
+#' @param est estimation method
+#' @param control estimation control
+#' @return logical
+#' @noRd
+.muEnforcesBounds <- function(est, control) {
+  control$boundedTransform <- NULL
+  identical(est, "saem") || !.isUnboundedMethod(est, control)
+}
+
 #' Pre-processing hook: mu-reference covariate forms rxode2 does not
 #'
 #' For a mu-referenced method (`.isMuMethod()`, `muRefCovAlg` not `FALSE`, not
@@ -485,8 +510,7 @@
     datEnv = .mu2CovEnv(ui, data),
     sign7 = .muRewriteSigns(.iniDf, .free),
     rules = list(.muRule6, .muRule7),
-    # saem's M-step clamps a phi1 intercept; an "unbounded" method ignores bounds
-    bounded = identical(est, "saem") || !.isUnboundedMethod(est, control),
+    bounded = .muEnforcesBounds(est, control),
     reject = character(0)
   )
   repeat {
