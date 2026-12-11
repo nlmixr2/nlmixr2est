@@ -200,6 +200,7 @@ test_that("mu5 written as an if/else is read at both covariate levels (#1950)", 
   # equal to 1 + s at the probes only
   expect_null(.mu5Levels(quote(ifelse((SEX == 1), 2 - abs(s - 1), 1)), .ctx))
   expect_null(.mu5Levels(quote(ifelse((SEX == 1), 1 + s + s * (s - 0.13), 1)), .ctx))
+  expect_null(.mu5Levels(quote(ifelse((SEX == 1), 1 + 1 / (1 / s - 1e-13), 1)), .ctx))
 
   .d <- data.frame(ID = 1:4, TIME = 0, DV = 1, SEX = c(0, 1, 0, 1))
   .ifs <- c(
@@ -216,6 +217,10 @@ test_that("mu5 written as an if/else is read at both covariate levels (#1950)", 
     expect_false("f1" %in% unlist(lapply(.r$ui$lstExpr, .muAssigned)), label = .if)
     expect_identical(.r$ui$boundedTransforms[[1]]$type, "log1p")
   }
+  # a branch that also changes the dose keeps its line
+  .m <- rxode2::rxode2(.catCovIfMod("if (SEX == 1) {\nf1 <- 1 + clSex\nf(depot) <- 0.5\n} else {\nf1 <- 1\n}"))
+  .r <- suppressWarnings(.uiApplyMuRewrite(.m, "saem", .d, saemControl()))
+  expect_true(is.null(.r) || "f1" %in% unlist(lapply(.r$ui$lstExpr, .muAssigned)))
 })
 
 test_that("mu5 written as an if/else fits as the arithmetic form does (#1950)", {
