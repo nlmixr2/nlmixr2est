@@ -210,4 +210,84 @@ nmTest({
     expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
     expect_equal(.fit$env$nInnerSolves[["hessFd"]], 0L)
   })
+
+  # two-compartment oral linCmt() model, combined error
+  .linData <- function(wt = FALSE) {
+    set.seed(21)
+    .t <- c(0.37, 0.9, 1.6, 2.7, 4.3, 6.1, 9.2, 14.1)
+    do.call(
+      rbind,
+      lapply(1:8, function(i) {
+        .k <- 0.1 * exp(rnorm(1, 0, 0.3))
+        .cp <- 100 / 20 * exp(-.k * .t) * (1 - exp(-1.2 * .t)) * exp(rnorm(1, 0, 0.1))
+        .d <- rbind(
+          data.frame(ID = i, TIME = 0, DV = NA, AMT = 100, EVID = 1, CMT = 1),
+          data.frame(ID = i, TIME = .t, DV = .cp * (1 + 0.1 * rnorm(8)) + 0.1 * rnorm(8), AMT = 0, EVID = 0, CMT = 1)
+        )
+        if (wt) {
+          .d$WT <- 70 + 3 * i + 0.5 * .d$TIME
+        }
+        .d
+      })
+    )
+  }
+  .linMod <- function() {
+    ini({
+      tka <- log(1)
+      tcl <- log(2)
+      tv <- log(20)
+      tq <- log(3)
+      tvp <- log(30)
+      eta.cl ~ 0.09
+      eta.v ~ 0.04
+      add.sd <- 0.3
+      prop.sd <- 0.1
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      q <- exp(tq)
+      vp <- exp(tvp)
+      cp <- linCmt()
+      cp ~ add(add.sd) + prop(prop.sd)
+    })
+  }
+
+  test_that("a linCmt() model takes the second-order route, the same objective as + dnorm()", {
+    skip_on_cran()
+    .d <- .linData()
+    .ctl <- laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, sigdig = 7)
+    .fit <- .nlmixr(.linMod, .d, "laplace", .ctl)
+    .ref <- .nlmixr(rxode2::model(.linMod, cp ~ add(add.sd) + prop(prop.sd) + dnorm()), .d, "laplace", .ctl)
+    expect_equal(.fit$objf, .ref$objf, tolerance = 1e-6)
+    expect_equal(.fit$eta, .ref$eta, tolerance = 1e-4)
+    expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
+    expect_equal(.fit$env$nInnerSolves[["hessFd"]], 0L)
+    expect_gt(.ref$env$nInnerSolves[["hessFd"]], 0L)
+  })
+
+  test_that("which linCmt() models take the second-order route of a default Laplace fit", {
+    skip_on_cran()
+    .scope <- function(f, d = NULL) nlmixr2est:::.laplaceGaussInScope(rxode2::rxode2(f), laplaceControl(), d)
+    .d <- .linData(TRUE)
+    expect_true(.scope(.linMod, .d))
+    # modeled bioavailability, lag, rate and duration: no second order
+    .lc <- laplaceControl()
+    .u <- rxode2::rxode2(.linMod)
+    expect_false(nlmixr2est:::.laplaceGaussInScope(rxode2::model(.u, f(depot) <- 0.8, append = TRUE), .lc, .d))
+    expect_false(nlmixr2est:::.laplaceGaussInScope(rxode2::model(.u, alag(depot) <- 0.3, append = TRUE), .lc, .d))
+    expect_false(nlmixr2est:::.laplaceGaussInScope(rxode2::model(.u, rate(depot) <- 50, append = TRUE), .lc, .d))
+    expect_false(nlmixr2est:::.laplaceGaussInScope(rxode2::model(.u, dur(depot) <- 2, append = TRUE), .lc, .d))
+    # an ODE state beside linCmt()
+    .mix <- rxode2::model(.u, d / dt(pd) <- -0.1 * pd + cl, append = TRUE)
+    .mix <- rxode2::model(.mix, cp <- linCmt() + 0 * pd)
+    expect_false(nlmixr2est:::.laplaceGaussInScope(.mix, laplaceControl(), .d))
+    # a covariate that changes within a subject (the sensitivity carry), or one that does not
+    .cov <- rxode2::model(.u, cl <- exp(tcl + eta.cl) * (WT / 70)^0.75)
+    expect_false(nlmixr2est:::.laplaceGaussInScope(.cov, .lc, .d))
+    .dc <- .d
+    .dc$WT <- 70 + 3 * .dc$ID
+    expect_true(nlmixr2est:::.laplaceGaussInScope(.cov, .lc, .dc))
+  })
 })
