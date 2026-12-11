@@ -6643,7 +6643,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       .ret$control$zeroGradFirstReset <- TRUE
     }
     .ret$control$nF <- 0
-    .estNew <- .est0 + 0.2 * .n * abs(.est0) * stats::runif(length(.est0)) - 0.1 * .n
+    .estNew <- .est0 + 0.2 * .n * abs(.est0) * rxode2::rxunif(n = length(.est0)) - 0.1 * .n
     .estNew <- vapply(
       seq_along(.est0),
       function(.i) {
