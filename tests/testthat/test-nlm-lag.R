@@ -185,19 +185,27 @@ nmTest({
     expect_equal(.fit$IPRED, .fit$cp, tolerance = 1e-12)
     expect_equal(.fit$IWRES, (.fit$DV - .fit$cp) / .fit$theta[["add.sd"]], tolerance = 1e-12)
     # a mixed-effects fit (the CWRES table); the record before the first
-    # observation is the dose, where c0 is 0
+    # observation is the dose, where c0 is 0.  IPRED comes from the inner model
+    # (with the eta sensitivity states) and the c0 column from the predOnly
+    # model: two solves that agree to the ODE tolerance (2e-5 relative at the
+    # default rtol of 1e-6, 3e-9 at 1e-10), not to rounding.
     .fit <- .nlmixr(
       .lagEtaMod,
       .lagDat,
       est = "focei",
-      control = foceiControl(print = 0L, maxOuterIterations = 0L, covMethod = "")
+      control = foceiControl(
+        print = 0L,
+        maxOuterIterations = 0L,
+        covMethod = "",
+        rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10)
+      )
     )
     .d <- as.data.frame(.fit)
     .prev <- ave(.d$c0, .d$ID, FUN = function(x) c(0, x[-length(x)]))
     .ipred <- (0.5 * .d$c0 + 0.5 * .prev) * exp(.d$eta.f)
-    expect_equal(.d$IPRED, .ipred, tolerance = 1e-12)
-    expect_equal(.d$IWRES, (.d$DV - .ipred) / .fit$theta[["add.sd"]], tolerance = 1e-12)
+    expect_equal(.d$IPRED, .ipred, tolerance = 1e-7)
+    expect_equal(.d$IWRES, (.d$DV - .ipred) / .fit$theta[["add.sd"]], tolerance = 1e-7)
     # c0 does not depend on eta.f
-    expect_equal(.d$PRED, 0.5 * .d$c0 + 0.5 * .prev, tolerance = 1e-12)
+    expect_equal(.d$PRED, 0.5 * .d$c0 + 0.5 * .prev, tolerance = 1e-7)
   })
 })
