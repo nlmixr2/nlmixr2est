@@ -52,7 +52,76 @@
       return(.muFlat(bquote(.(e[[2]])^.(.p[[2]])), !inv))
     }
   }
+  .c <- .muCommon(e)
+  if (!is.null(.c)) {
+    return(c(lapply(.c$common, function(f) list(e = f$e, inv = xor(f$inv, inv))), list(list(e = .c$rest, inv = inv))))
+  }
   list(list(e = e, inv = inv))
+}
+
+#' Factors every branch of an `ifelse()`, or every term of a sum, shares
+#'
+#' symengine loads an if/else as `ifelse()` (or, with an older rxode2, as the
+#' expanded `(cond)*a + (1-(cond))*b`); the typical value is read through it
+#' once the shared factors are taken out.
+#'
+#' @param e expression
+#' @return `list(common=, rest=)`, or `NULL` when nothing is shared
+#' @noRd
+.muCommon <- function(e) {
+  .ife <- is.call(e) && identical(e[[1]], quote(ifelse)) && length(e) == 4L
+  .parts <- if (.ife) {
+    list(e[[3]], e[[4]])
+  } else {
+    lapply(.muTerms(e), function(t) if (t$neg) bquote(-.(t$e)) else t$e)
+  }
+  if (length(.parts) < 2L) {
+    return(NULL)
+  }
+  .key <- function(f) paste0(f$inv, deparse1(f$e))
+  .fac <- lapply(.parts, .muFlat)
+  .common <- list()
+  for (.f in .fac[[1]]) {
+    if (is.numeric(.f$e)) {
+      next
+    }
+    .at <- vapply(.fac, function(fl) match(.key(.f), vapply(fl, .key, character(1)), nomatch = 0L), integer(1))
+    if (all(.at > 0L)) {
+      .common[[length(.common) + 1L]] <- .f
+      .fac <- Map(function(fl, k) fl[-k], .fac, .at)
+    }
+  }
+  if (length(.common) == 0L) {
+    return(NULL)
+  }
+  .side <- function(fl) {
+    .num <- lapply(Filter(function(f) !f$inv, fl), function(f) f$e)
+    .den <- lapply(Filter(function(f) f$inv, fl), function(f) f$e)
+    if (length(.den) == 0L) .muProd(.num) else bquote(.(.muProd(.num)) / .(.muProd(.den)))
+  }
+  .sides <- lapply(.fac, .side)
+  .rest <- if (.ife) {
+    bquote(ifelse(.(e[[2]]), .(.sides[[1]]), .(.sides[[2]])))
+  } else {
+    Reduce(function(a, b) bquote(.(a) + .(b)), .sides)
+  }
+  list(common = .common, rest = .rest)
+}
+
+#' The parameter a model line assigns
+#'
+#' @param e model line: an assignment, or an `if`/`else` assigning one name
+#' @return name, or `NULL`
+#' @noRd
+.muParamName <- function(e) {
+  if (.muIsAssign(e)) {
+    return(if (is.name(e[[2]])) as.character(e[[2]]) else NULL)
+  }
+  if (!is.call(e) || !identical(e[[1]], quote(`if`))) {
+    return(NULL)
+  }
+  .a <- .muAssigned(e)
+  if (length(.a) == 1L) .a else NULL
 }
 
 #' Product of factors
@@ -413,7 +482,13 @@
 #' @return character
 #' @noRd
 .muReads <- function(e) {
-  if (.muIsAssign(e) && is.name(e[[2]])) all.vars(e[[3]]) else all.vars(e)
+  if (.muIsAssign(e)) {
+    return(if (is.name(e[[2]])) all.vars(e[[3]]) else all.vars(e))
+  }
+  if (is.call(e) && (identical(e[[1]], quote(`if`)) || identical(e[[1]], quote(`{`)))) {
+    return(unique(unlist(lapply(as.list(e)[-1], .muReads))))
+  }
+  all.vars(e)
 }
 
 #' Earlier lines a parameter line is assigned from, directly or not
@@ -477,11 +552,10 @@
 #' @return `list(expr=, hits=, drop=)` or `NULL` when no rule applies
 #' @noRd
 .muRewriteLine <- function(i, lstExpr0, lstExpr, ctx) {
-  .line <- lstExpr0[[i]]
-  if (!.muIsAssign(.line) || !is.name(.line[[2]])) {
+  .p <- .muParamName(lstExpr0[[i]])
+  if (is.null(.p)) {
     return(NULL)
   }
-  .p <- as.character(.line[[2]])
   if (sum(vapply(lstExpr0, function(e) .p %in% .muAssigned(e), logical(1))) != 1L) {
     return(NULL)
   }
@@ -523,6 +597,11 @@
   if (length(.hits) == 0L) {
     return(NULL)
   }
+  # a theta also read elsewhere in the value (an if condition, another branch)
+  .names <- unlist(lapply(.fac, function(f) all.names(f$e)))
+  if (any(vapply(.hits, function(h) sum(.names == h$theta) != 1L, logical(1)))) {
+    return(NULL)
+  }
   .lead <- lapply(.hits[.isLead], function(h) h$term)
   .rest <- lapply(.hits[!.isLead], function(h) h$term)
   .exp <- bquote(exp(.(.muSum(c(.lead, .args, .rest)))))
@@ -541,8 +620,7 @@
   if (any(.free %in% .before)) {
     return(NULL)
   }
-  .new <- .line
-  .new[[3]] <- .rhs
+  .new <- bquote(.(as.name(.p)) <- .(.rhs))
   .cur <- lstExpr
   .cur[[i]] <- .new
   .drop <- .muDropDead(i, .cur, .muDeps(i, lstExpr0), ctx$keep)
@@ -618,6 +696,18 @@
   TRUE
 }
 
+#' A model line as text that parses back to it
+#'
+#' Unlike `deparse1()`, keeps a block's statements on their own lines; the
+#' text round trip writes the parentheses a rewritten call implies.
+#'
+#' @param e model line
+#' @return character
+#' @noRd
+.muDeparse <- function(e) {
+  paste(deparse(e, width.cutoff = 500L), collapse = "\n")
+}
+
 #' Rewrite every parameter line of a ui
 #'
 #' Lines are read last to first, so a parameter takes the intermediates only
@@ -644,7 +734,7 @@
     }
     .lstExpr[[.i]] <- .r$expr
     .lstExpr[.r$drop] <- list(NULL)
-    .ch <- list(line = .i, old = vapply(.lstExpr0[c(.r$drop, .i)], deparse1, character(1)))
+    .ch <- list(line = .i, old = vapply(.lstExpr0[c(.r$drop, .i)], .muDeparse, character(1)))
     .chains[[length(.chains) + 1L]] <- .ch
     .hits <- c(.hits, lapply(.r$hits, function(h) c(h, list(chain = length(.chains)))))
   }
@@ -669,7 +759,7 @@
     }
     .iniDf[.w, c("name", "lower", "upper", "est")] <- list(.h$internal, .bnd[1], .bnd[2], .h$initTrans)
   }
-  .model <- str2lang(paste0("model({", paste(vapply(.lstExpr, deparse1, character(1)), collapse = "\n"), "})"))
+  .model <- str2lang(paste0("model({", paste(vapply(.lstExpr, .muDeparse, character(1)), collapse = "\n"), "})"))
   .ini <- as.expression(lotri::as.lotri(.iniDf))
   .ini[[1]] <- quote(`ini`)
   .fun <- .getUiFunFromIniAndModel(ui, .ini, .model)
@@ -861,8 +951,6 @@
   .allThetas <- .iniDf$name[!is.na(.iniDf$ntheta)]
   .free <- .iniDf$name[!is.na(.iniDf$ntheta) & !.iniDf$fix & is.na(.iniDf$err)]
   .free <- .free[!grepl("^rxBoundedTr[.]", .free)]
-  # a theta used anywhere else cannot move into the mu-referenced phi
-  .free <- .free[.mu5Count(ui$lstExpr, .free) == 1L]
   .etas <- .iniDf$name[!is.na(.iniDf$neta1) & .iniDf$neta1 == .iniDf$neta2]
   if (length(.free) == 0L || length(.etas) == 0L) {
     return(NULL)

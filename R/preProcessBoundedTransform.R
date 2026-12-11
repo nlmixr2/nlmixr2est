@@ -335,7 +335,7 @@
   .newLstExpr <- c(.transformExprs, .lstExpr)
 
   # Reconstruct the model
-  .modelStr <- paste0("model({", paste(vapply(.newLstExpr, deparse1, character(1)), collapse = "\n"), "})")
+  .modelStr <- paste0("model({", paste(vapply(.newLstExpr, .muDeparse, character(1)), collapse = "\n"), "})")
   .model <- str2lang(.modelStr)
 
   .ini <- as.expression(lotri::as.lotri(.iniDf))

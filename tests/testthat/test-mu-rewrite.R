@@ -91,10 +91,63 @@ test_that("mu5/mu6/mu7 read a parameter as symengine loads it, dropping its inte
       cov = "b",
       new = "cl <- exp(eta.cl + tcl + nlmixrMuDerCov1 * b)",
       gone = c("tvcl", "wtr")
+    ),
+    # if/else read as symengine loads it, the factors every branch has taken
+    # out (the rest is written as the installed rxode2 prunes it)
+    list(
+      lines = c(
+        "if (SEX == 1) {\ntvcl <- tcl\n} else {\ntvcl <- tcl * 0.8\n}",
+        "cl <- tvcl * exp(eta.cl)",
+        "v <- exp(tv + eta.v)"
+      ),
+      ini = .mrIni(tcl = "tcl <- c(0, 2.7)"),
+      mu = c(rxBoundedTr.tcl = "eta.cl"),
+      cov = character(0),
+      new = character(0),
+      gone = "tvcl"
+    ),
+    # no else: the value before the if is read too
+    list(
+      lines = c(
+        "tvcl <- tcl",
+        "if (SEX == 1) {\ntvcl <- tcl * 0.8\n}",
+        "cl <- tvcl * exp(eta.cl)",
+        "v <- exp(tv + eta.v)"
+      ),
+      ini = .mrIni(tcl = "tcl <- c(0, 2.7)"),
+      mu = c(rxBoundedTr.tcl = "eta.cl"),
+      cov = character(0),
+      new = character(0),
+      gone = "tvcl"
+    ),
+    list(
+      lines = c(
+        "cl <- exp(tcl + eta.cl)",
+        "if (SEX == 1) {\ntvv <- tv * (WT/70)^b\n} else if (SEX == 2) {\ntvv <- 0.9 * tv * (WT/70)^b\n} else {\ntvv <- (WT/70)^b * tv / 2\n}",
+        "v <- tvv * exp(eta.v)"
+      ),
+      ini = .mrIni(tv = "tv <- c(0, 30)", extra = "b <- 0.5"),
+      mu = c(rxBoundedTr.tv = "eta.v"),
+      cov = "b",
+      new = character(0),
+      gone = "tvv"
+    ),
+    # the parameter line itself
+    list(
+      lines = c(
+        "cl <- exp(tcl + eta.cl)",
+        "if (SEX == 1) {\nv <- tv * exp(eta.v)\n} else {\nv <- tv * exp(eta.v) * fsex\n}"
+      ),
+      ini = .mrIni(tv = "tv <- c(0, 30)", extra = "fsex <- 0.8"),
+      mu = c(rxBoundedTr.tv = "eta.v"),
+      cov = character(0),
+      new = character(0),
+      # rxode2 notes that the model as written is not mu-referenced
+      quiet = TRUE
     )
   )
   for (.c in .cases) {
-    .r <- .mrRun(.c$lines, .c$ini)
+    .r <- if (isTRUE(.c$quiet)) suppressWarnings(.mrRun(.c$lines, .c$ini)) else .mrRun(.c$lines, .c$ini)
     .lab <- paste(.c$lines, collapse = "; ")
     for (.th in names(.c$mu)) {
       expect_identical(.r$mu[[.th]], .c$mu[[.th]], label = .lab)
@@ -121,15 +174,24 @@ test_that("a parameter whose intermediates other lines need is left alone", {
   .same(c("cl <- exp(tcl + eta.cl)", "tvv <- tv * (WT/70)^b", "v <- tvv * exp(eta.v)", "vv <- tvv"), .tv)
   # divided by the intermediate
   .same(c("cl <- exp(tcl + eta.cl)", "tvv <- tv * (WT/70)^b", "v <- exp(eta.v) / tvv"), .tv)
-  # assigned in if/else
+  # an intermediate with the typical value read twice: it would be in two places
   .same(
-    c(
-      "if (SEX == 1) {\ntvcl <- tcl\n} else {\ntvcl <- tcl * 0.8\n}",
-      "cl <- tvcl * exp(eta.cl)",
-      "v <- exp(tv + eta.v)"
-    ),
-    .mrIni(tcl = "tcl <- c(0, 2.7)")
+    c("tvcl <- exp(tcl) * (WT/70)^b", "cl <- tvcl * exp(eta.cl)", "clr <- tvcl * 0.1", "v <- exp(tv + eta.v)"),
+    .mrIni(extra = "b <- 0.5")
   )
+  .tcl <- .mrIni(tcl = "tcl <- c(0, 2.7)")
+  .ifs <- c(
+    # a theta in the condition
+    "if (tcl > 1) {\ntvcl <- tcl\n} else {\ntvcl <- tcl * 0.8\n}",
+    # a branch that also assigns a name other lines may read
+    "if (SEX == 1) {\ntvcl <- tcl\nqq <- 1\n} else {\ntvcl <- tcl * 0.8\nqq <- 2\n}"
+  )
+  for (.if in .ifs) {
+    .ln <- c(.if, "cl <- tvcl * exp(eta.cl)", "v <- exp(tv + eta.v)")
+    .r <- .mrRun(.ln, .tcl)
+    expect_false(any(grepl(" item: log(tcl)", .r$notes, fixed = TRUE)), label = .if)
+    expect_true(.r$restored, label = .if)
+  }
   # linCmt() reads cl without naming it
   .same(
     c("cl <- tcl * (WT/70)^b", "v <- cl * exp(eta.v)"),
@@ -169,6 +231,17 @@ test_that("a rewrite that does not give the parameter's loaded value is refused"
   .h5 <- list(list(theta = "s", internal = "rxBoundedTr.s", type = "log1p"))
   expect_true(.muRewriteExact(.old5, .new5, .h5, list(etas = "eta.cl", data = data.frame(SEX = c(0, 1)))))
   expect_false(.muRewriteExact(.old5, .new5, .h5, list(etas = "eta.cl", data = data.frame(SEX = c(0, 2)))))
+})
+
+test_that("the factors every if/else branch shares are read out of it", {
+  # rxode2 with ifelse() pruning, and the expanded blend of an older one
+  .f <- .muFlat(quote(exp(eta.cl) * ifelse((SEX == 1), tcl, 0.8 * tcl)))
+  expect_identical(lapply(.f, `[[`, "e"), list(quote(exp(eta.cl)), quote(tcl), quote(ifelse((SEX == 1), 1, 0.8))))
+  .f <- .muFlat(quote(0.8 * tcl + 0.2 * (SEX == 1) * tcl))
+  expect_identical(vapply(.f, function(f) deparse1(f$e), ""), c("tcl", "0.8 + 0.2 * (SEX == 1)"))
+  .f <- .muFlat(quote(ifelse(c1, tv * w, ifelse(c2, 0.9 * tv * w, tv * w / 2))))
+  expect_identical(lapply(.f, `[[`, "e")[1:2], list(quote(tv), quote(w)))
+  expect_null(.muCommon(quote(1 + s * SEX)))
 })
 
 test_that("a divided power symengine writes as x^(-b) is a divided factor", {
@@ -214,4 +287,41 @@ test_that("a parameter read through intermediates fits mu-referenced; tables rep
   expect_identical(.fs$ui$lstExpr[[3]], str2lang("tvv <- tv * (WT/70)^b"))
   expect_gt(fixef(.fs)[["tv"]], 0)
   expect_equal(.fs$tvv, .tvv(.fs, fixef(.fs)[["tv"]]), tolerance = 1e-6)
+})
+
+test_that("if/else and multi-intermediate chains fit as their mu-referenced forms", {
+  skip_on_cran()
+  .d <- nlmixr2data::theo_sd
+  .d$SEX <- as.integer(.d$ID %% 2)
+  .lines <- function(...) c("ka <- exp(tka + eta.ka)", "cl <- exp(tcl + eta.cl)", ..., "linCmt() ~ add(add.sd)")
+  .ini <- function(tv) .mrIni(tv = tv, extra = "b <- 0.5")
+  .fitIt <- function(lines, ini) {
+    suppressMessages(suppressWarnings(nlmixr2(.muRwModel(lines, ini), .d, "mfocei", mfoceiControl(print = 0))))
+  }
+  .wt <- function(fit) .d$WT[match(fit$ID, .d$ID)]
+  .sex <- function(fit) .d$SEX[match(fit$ID, .d$ID)]
+  .if <- "if (SEX == 1) {\ntvv <- tv * (WT/70)^b\n} else {\ntvv <- tv * 0.8 * (WT/70)^b\n}"
+  .ref <- .fitIt(
+    .lines("v <- exp(tv + eta.v + b * log(WT/70)) * ((SEX == 1) + (1 - (SEX == 1)) * 0.8)"),
+    .ini("tv <- log(30)")
+  )
+  .fit <- .fitIt(.lines(.if, "v <- tvv * exp(eta.v)"), .ini("tv <- c(0, 30)"))
+  expect_true(any(grepl(paste0(.muLabel(7), " item: log(tv)"), .fit$runInfo, fixed = TRUE)))
+  expect_identical(.fit$ui$lstExpr[[3]], str2lang(.if))
+  expect_equal(.fit$objf, .ref$objf, tolerance = 1e-6)
+  expect_equal(fixef(.fit)[["tv"]], exp(fixef(.ref)[["tv"]]), tolerance = 1e-6)
+  .th <- fixef(.fit)
+  expect_equal(
+    .fit$tvv,
+    .th[["tv"]] * (.wt(.fit) / 70)^.th[["b"]] * ifelse(.sex(.fit) == 1, 1, 0.8),
+    tolerance = 1e-6
+  )
+
+  # two intermediates read into the parameter line; the tables report both
+  .ref2 <- .fitIt(.lines("v <- exp(tv + eta.v + b * log(WT/70))"), .ini("tv <- log(30)"))
+  .fit2 <- .fitIt(.lines("a <- tv", "w <- (WT/70)^b", "v <- a * w * exp(eta.v)"), .ini("tv <- c(0, 30)"))
+  expect_equal(.fit2$objf, .ref2$objf, tolerance = 1e-6)
+  .th2 <- fixef(.fit2)
+  expect_equal(.fit2$a, rep(.th2[["tv"]], nrow(.fit2)), tolerance = 1e-6)
+  expect_equal(.fit2$w, (.wt(.fit2) / 70)^.th2[["b"]], tolerance = 1e-6)
 })
