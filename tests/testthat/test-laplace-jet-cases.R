@@ -134,10 +134,12 @@ nmTest({
   test_that("a t (fixed df) and a Cauchy endpoint, an initial value with an eta", {
     .skipAdj()
     .d <- .theo()
-    .expectSame(.both(.mod(err = "cp ~ add(add.sd) + dt(5)"), .d))
+    # the routes end their inner optimisation at slightly different modes: at 1e-10 each is within 1.5e-8 (t) and 5e-9
+    # (initial value) of the gradient at 1e-13, where the routes still differ by up to 4e-9 (limit 5 x measured)
+    .expectSame(.both(.mod(err = "cp ~ add(add.sd) + dt(5)"), .d), 8e-8)
     .expectSame(.both(.mod(err = "cp ~ add(add.sd) + dcauchy()"), .d))
     .ic <- .mod(extra = "tc0 <- -1; eta.c0 ~ 0.1;", ic = "center(0) <- exp(tc0 + eta.c0)")
-    .expectSame(.both(.ic, .d))
+    .expectSame(.both(.ic, .d), 2e-8)
   })
 
   test_that("four threads give the one-thread gradient, jets and compiled alike", {
@@ -204,7 +206,7 @@ nmTest({
   })
   # the one-sweep outer Hessian (control$hessian() of an outerOpt that calls it at the start point): jets against the
   # compiled companion, the same fn() calls on both routes
-  .hess <- function(mod, dat, nocb = FALSE) {
+  .hess <- function(mod, dat, nocb = FALSE, tol = 1e-10) {
     .one <- function(on) {
       withr::local_options(list(nlmixr2est.laplaceJet = on, nlmixr2est.outerHessianSweep = TRUE))
       .st <- new.env()
@@ -214,7 +216,7 @@ nmTest({
         .st$h <- tryCatch(control$hessian(par), error = function(e) conditionMessage(e))
         list(x = par, par = par, convergence = 0L, message = "", objective = 0)
       }
-      .rx <- list(method = "liblsoda", atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
+      .rx <- list(method = "liblsoda", atol = tol, rtol = tol, atolSens = tol, rtolSens = tol)
       if (nocb) {
         .rx$covsInterpolation <- "nocb"
       }
@@ -265,7 +267,8 @@ nmTest({
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     .d <- .theo()
     .d$TV <- .d$WT * (1 + 0.03 * .d$TIME)
-    .expectSameH(.hess(.sink(), .d), 1.3e-7)
+    # at 1e-12: the routes differ by 6e-10 there, by up to 2e-7 (solver noise of one route) at 1e-10
+    .expectSameH(.hess(.sink(), .d, tol = 1e-12), 3e-9)
     # next observation carried backward
     .expectSameH(.hess(.sink(), .d, nocb = TRUE), 1e-7)
     # a bolus into a state that was dosed before (ss = 2)
