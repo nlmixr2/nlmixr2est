@@ -60,7 +60,7 @@ test_that("mu5: a 0/1 multiplicative covariate is mu-referenced by mu methods", 
   .d <- data.frame(ID = 1:4, TIME = 0, DV = 1, SEX = c(0, 1, 0, 1))
   .ctl <- saemControl()
   .mod <- rxode2::rxode2(.catCovMod)
-  .r <- suppressWarnings(.uiApplyMu5(.mod, "saem", .d, .ctl))
+  .r <- suppressWarnings(.uiApplyMuRewrite(.mod, "saem", .d, .ctl))
   expect_type(.r, "list")
   .ui <- .r$ui
   expect_true("rxBoundedTr.clSex" %in% .ui$muRefCovariateDataFrame$covariateParameter)
@@ -70,33 +70,33 @@ test_that("mu5: a 0/1 multiplicative covariate is mu-referenced by mu methods", 
   expect_identical(.tr[[1]]$type, "log1p")
   expect_identical(.tr[[1]]$lineOrig, "cl <- exp(tcl + eta.cl) * (1 + clSex * SEX)")
   expect_warning(
-    .uiApplyMu5(.mod, "saem", .d, .ctl),
-    "'clSex' fit as log(1+clSex), mu-referenced",
+    .uiApplyMuRewrite(.mod, "saem", .d, .ctl),
+    paste0(.muLabel(5), " item: log(1+clSex)"),
     fixed = TRUE
   )
   # every mu-referenced method, not the plain FOCEi family
   for (.est in c("mfocei", "ifocei", "imp", "vae", "nlme")) {
-    expect_type(suppressWarnings(.uiApplyMu5(.mod, .est, .d, list(muRefCovAlg = TRUE))), "list")
+    expect_type(suppressWarnings(.uiApplyMuRewrite(.mod, .est, .d, list(muRefCovAlg = TRUE))), "list")
   }
-  expect_null(.uiApplyMu5(.mod, "mfocei", .d, foceiControl(muModel = "none")))
+  expect_null(.uiApplyMuRewrite(.mod, "mfocei", .d, foceiControl(muModel = "none")))
   # the analytic outer gradient keeps the written form
-  expect_null(.uiApplyMu5(.mod, "mfoceif", .d, foceiControl(fast = TRUE)))
+  expect_null(.uiApplyMuRewrite(.mod, "mfoceif", .d, foceiControl(fast = TRUE)))
   # other methods, the control switch, a non-binary covariate
-  expect_null(.uiApplyMu5(.mod, "focei", .d, .ctl))
-  expect_null(.uiApplyMu5(.mod, "saem", .d, saemControl(muRefCovAlg = FALSE)))
+  expect_null(.uiApplyMuRewrite(.mod, "focei", .d, .ctl))
+  expect_null(.uiApplyMuRewrite(.mod, "saem", .d, saemControl(muRefCovAlg = FALSE)))
   .d2 <- .d
   .d2$SEX <- c(0, 1, 2, 1)
-  expect_null(.uiApplyMu5(.mod, "saem", .d2, .ctl))
+  expect_null(.uiApplyMuRewrite(.mod, "saem", .d2, .ctl))
   # a theta used elsewhere cannot move into the mu-referenced phi
   .m2 <- .mod |> model(v <- exp(tv + eta.v) * (1 + clSex))
-  expect_null(.uiApplyMu5(.m2, "saem", .d, .ctl))
+  expect_null(.uiApplyMuRewrite(.m2, "saem", .d, .ctl))
   # factor order and the covariate written first
   .m3 <- .mod |> model(cl <- (1 + SEX * clSex) * exp(tcl + eta.cl))
-  .r3 <- suppressWarnings(.uiApplyMu5(.m3, "saem", .d, .ctl))
+  .r3 <- suppressWarnings(.uiApplyMuRewrite(.m3, "saem", .d, .ctl))
   expect_true("rxBoundedTr.clSex" %in% .r3$ui$muRefCovariateDataFrame$covariateParameter)
   # runs after the other rewrites, just before the bounded transform
   .h <- preProcessHooks()
-  expect_identical(tail(.h, 2L), c(".uiApplyMu5", ".preProcessBoundedTransform"))
+  expect_identical(tail(.h, 2L), c(".uiApplyMuRewrite", ".preProcessBoundedTransform"))
 })
 
 test_that("log1p back-transform and bounds", {
@@ -115,7 +115,7 @@ test_that("mu5: saem recovers the sign of a multiplicative 0/1 covariate (#1315)
   .fit <- suppressMessages(nlmixr2(.catCovMod, .d, "saem", control = .ctl))
   expect_lt(.fit$theta[["clSex"]], -0.1)
   expect_gt(.fit$theta[["clSex"]], -0.45)
-  expect_true(any(grepl("'clSex' fit as log(1+clSex)", .fit$runInfo, fixed = TRUE)))
+  expect_true(any(grepl(paste0(.muLabel(5), " item: log(1+clSex)"), .fit$runInfo, fixed = TRUE)))
   # the fit reports the model as written
   expect_false("rxBoundedTr.clSex" %in% .fit$iniDf$name)
   expect_true(any(vapply(

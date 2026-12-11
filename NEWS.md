@@ -200,6 +200,9 @@
   it no longer needs are left out of the fit.  Every rewrite is checked to
   give the model's own values, and the tables report the intermediates as
   written (#1724).
+- The mu5 form `(1 + theta*SEX)` (#1315) is now part of the same rewrite
+  engine, so it combines with mu6 and mu7 on one line and is read through
+  intermediates too; it is noted as `mu5 item:` (#1724).
 - The FOCEi and nlm-family fit setups compile their prediction, inner and
   sensitivity models in the background and join them before the fit; the fit
   is unchanged.  This is on by default with an rxode2 whose background

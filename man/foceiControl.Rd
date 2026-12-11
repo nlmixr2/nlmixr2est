@@ -1098,9 +1098,9 @@ be mu-referenced are internally rewritten as mu-referenced
 covariates and restored after optimization. Mirrors
 \code{saemControl(muRefCovAlg=)}/\code{nlmeControl(muRefCovAlg=)};
 for \code{foceiControl()} only takes effect when
-\code{muModel != "none"}.  This includes mu5: a multiplicative 0/1
-covariate effect `exp(tcl + eta.cl) * (1 + clSex*SEX)` is fit as
-`exp(tcl + eta.cl + log(1 + clSex)*SEX)` and `clSex` is reported.}
+\code{muModel != "none"}.  This includes the mu5/mu6/mu7 forms
+(`(1 + clSex*SEX)`, `(WT/70)^clWt` and `tcl*exp(eta.cl)`), see
+\code{saemControl(muRefCovAlg=)}.}
 
 \item{muModelTol}{Convergence tolerance for the mu-referenced-FOCEI-family
 "re-optimize etas, then regress" cycle (\code{muModel != "none"}):
