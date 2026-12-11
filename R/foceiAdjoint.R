@@ -761,10 +761,15 @@
 #' The lhs column of every covariate scale, the structural thetas' types and the compiled companion with
 #' its tables.
 #' @param am augmented model (`augMod`, `adj`)
+#' @param ui model UI (the data's facts)
 #' @return list for the C++ loader, or NULL when the companion does not build
 #' @noRd
-.foceiAdjointSetup <- function(am) {
+.foceiAdjointSetup <- function(am, ui = NULL) {
   .a <- am$adj
+  # a steady-state dose with a modeled rate() / dur(): rxode2 refuses a subject whose infusion is as long as the
+  # interval (or longer), and the finite difference that takes over for a refused subject is not exact there
+  .fa <- if (!is.null(ui)) rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
+  .ssMod <- (isTRUE(.fa$ss) || isTRUE(.fa$anySs)) && isTRUE(.fa$dose$infModel)
   .lhs <- rxode2::rxModelVars(am$augMod)$lhs
   .cs <- rep(NA_integer_, length(.a$type))
   .cs[.a$type == 2L] <- match(.a$cs, .lhs)
@@ -794,7 +799,8 @@
     adjJacVal = as.integer(.a$jacComp$val),
     adjH2 = as.integer(.a$jacComp$h2),
     adjH2Dim = as.integer(.a$jacComp$h2dim),
-    adjMethod = as.integer(rxode2::odeMethodToInt(NULL)[[.a$engine]])
+    adjMethod = as.integer(rxode2::odeMethodToInt(NULL)[[.a$engine]]),
+    adjRefuseAll = as.integer(.ssMod)
   )
 }
 
