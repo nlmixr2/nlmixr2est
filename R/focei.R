@@ -178,13 +178,16 @@ is.latex <- function() {
   .upper <- rep_len(upper, .np)
   .steps <- ctl$rhobeg * 10^-(1:4)
   .cost <- 2L * .np + length(.steps)
-  .was <- NULL
+  # the recording state to put back, cleared once restored so the release on exit is a no-op
+  .held <- new.env(parent = emptyenv())
+  .held$was <- NULL
   .release <- function() {
     if (is.function(hold)) {
       hold(FALSE)
     }
-    if (!is.null(.was)) {
-      record(.was)
+    if (!is.null(.held$was)) {
+      record(.held$was)
+      .held$was <- NULL
     }
   }
   on.exit(.release(), add = TRUE)
@@ -200,7 +203,7 @@ is.latex <- function() {
       hold(TRUE)
     }
     if (is.function(record)) {
-      .was <- record(FALSE)
+      .held$was <- record(FALSE)
     }
     .x <- ret$par
     .h <- ctl$rhobeg / 100
@@ -352,13 +355,17 @@ is.latex <- function() {
   .upper <- rep_len(upper, .np)
   .n <- 0L
   .sLast <- rep(1, .np)
-  .was <- NULL
+  # (the recording state to put back, kept in an environment so the release can clear it: the
+  # release runs after every probe and again on exit, and must put the state back only once)
+  .st <- new.env(parent = emptyenv())
+  .st$was <- NULL
   .release <- function() {
     if (is.function(hold)) {
       hold(FALSE)
     }
-    if (!is.null(.was)) {
-      record(.was)
+    if (!is.null(.st$was)) {
+      record(.st$was)
+      .st$was <- NULL
     }
   }
   on.exit(.release(), add = TRUE)
@@ -368,7 +375,7 @@ is.latex <- function() {
       break
     }
     if (is.function(record)) {
-      .was <- record(FALSE)
+      .st$was <- record(FALSE)
     }
     # the probes' centre, evaluated before the hold so the hold puts the
     # inner state back at the point kept
@@ -6768,7 +6775,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       .ret$control$zeroGradFirstReset <- TRUE
     }
     .ret$control$nF <- 0
-    .estNew <- .est0 + 0.2 * .n * abs(.est0) * stats::runif(length(.est0)) - 0.1 * .n
+    .estNew <- .est0 + 0.2 * .n * abs(.est0) * rxode2::rxunif(n = length(.est0)) - 0.1 * .n
     .estNew <- vapply(
       seq_along(.est0),
       function(.i) {

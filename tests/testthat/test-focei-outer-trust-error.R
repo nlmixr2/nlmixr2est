@@ -5,7 +5,7 @@ nmTest({
   .fn <- function(x) sum((x - c(1, -2))^2)
   .gr <- function(x) 2 * (x - c(1, -2))
   .run <- function(gr, fn = .fn) {
-    nlmixr2est:::.trustOuter(c(0, 0), fn, gr, control = list(outerTrustHessian = "bfgs", maxOuterIterations = 100L))
+    .trustOuter(c(0, 0), fn, gr, control = list(outerTrustHessian = "bfgs", maxOuterIterations = 100L))
   }
 
   test_that("the outer trust run reaches the optimum with a working gradient and says nothing", {
