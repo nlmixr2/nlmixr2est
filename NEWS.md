@@ -219,13 +219,14 @@
   `impmapControl(covCrossLegs = 4)` (or `impCovControl(covCrossLegs = 4)` for
   `setCov(fit, "imp")`) restores the four-point form (#1696).
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
-  FALSE)`) leaves structurally zero sensitivity states, such as the depot's
+  fast)`, so on for `fast = TRUE`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
   FOCEi-family fit.  The objective and gradients are unchanged to solver
   tolerance.  It needs an rxode2 whose `.rxSens()` has `prune=` and has no
   effect otherwise; `matExp()`/`indLin()`, `linCmt()` and lag-variable models,
   data with replace/multiply events or a compartment turned off, and fits with
-  an estimation interceptor stay unpruned.
+  an estimation interceptor stay unpruned.  The third-order states of the
+  Laplace `ll()` outer model are pruned too (warfarin PK/PD: 180 to 78 states).
 
 - New `foceiControl(etaPolish = getOption("nlmixr2est.etaPolish", "none"))`
   for `fast = TRUE` fits.  The analytic outer gradient is exact only at the eta
