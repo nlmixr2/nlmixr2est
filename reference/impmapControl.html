@@ -97,7 +97,7 @@ score and Gauss-Newton information built from the analytic `d(f)/d(theta)` and
 <span>  sir <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  sirSample <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  muModel <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"lin"</span>, <span class="st">"none"</span><span class="op">)</span>,</span>
-<span>  combSens <span class="op">=</span> <span class="cn">TRUE</span></span>
+<span>  combSens <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -632,19 +632,13 @@ uses `sirSample` equal-weight resampled points per subject instead of all
 
 
 <dt id="arg-combsens">combSens<a class="anchor" aria-label="anchor" href="#arg-combsens"></a></dt>
-<dd><p>When `TRUE` (the default) and there are non-mu (structural
-or residual-error) thetas to estimate, carry their sensitivity columns on
-the INNER model itself (the combined eta+theta sensitivity build, #958)
-instead of compiling and solving a separate, dedicated model for them.
-With `sir=FALSE` (the default) the E-step's own per-sample inner solve
-then supplies the M-step's Newton step directly, with no second solve –
-roughly halving the ODE solving the theta-sensitivity Newton step costs.
-Set `FALSE` to use the older two-model path instead. (Earlier versions
-shipped `FALSE` as the default: on a `linCmt()` model with a single
-non-mu structural theta, `combSens=TRUE`/`FALSE` measurably disagreed –
-not `combSens` moving the answer, but an unrelated pre-existing bug in
-how the shared solve pool swapped between peer models, since fixed. The
-two now agree on every fixture measured, so `TRUE` is the default.)</p></dd>
+<dd><p>Where the sensitivity columns of the non-mu (structural or
+residual-error) thetas live.  `TRUE` carries them on the inner model (the
+combined eta+theta build, #958); `FALSE` uses a separate model without
+eta sensitivities, which the E-step solves once per sample for both the
+weight and the M-step's Newton step (#1704).  `NULL` (the default) uses
+`FALSE` when every endpoint is an untransformed Gaussian, otherwise
+`TRUE`.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -951,7 +945,7 @@ two now agree on every fixture measured, so `TRUE` is the default.)</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     .ret$value &lt;- .ret$fval</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     .ret</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> }</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;bytecode: 0x5b4ca3417768&gt;</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;bytecode: 0x560d7f54ea40&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;environment: namespace:nlmixr2est&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $rhobeg</span>
@@ -1980,9 +1974,6 @@ two now agree on every fixture measured, so `TRUE` is the default.)</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $sirSample</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 30</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> $combSens</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] TRUE</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $covNewtonWarn</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 1</span>
