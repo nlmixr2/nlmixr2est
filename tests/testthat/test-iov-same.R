@@ -231,7 +231,8 @@ test_that("every method that would drop a same() tie refuses the model", {
   )
   .refused <- .ests[!vapply(.ests, .isSameBlockMethod, logical(1), USE.NAMES = FALSE)]
   # measured on a same() model: nlme drops the tie; saem and the imp, qrpem and
-  # npag families crash on it; the optimizers refuse any eta
+  # npag families crash on it; its runs the impmap kernel and updates each omega cell in
+  # closed form; the optimizers refuse any eta
   expect_identical(
     sort(.refused),
     sort(c(
@@ -239,6 +240,7 @@ test_that("every method that would drop a same() tie refuses the model", {
       "saem",
       "imp",
       "impmap",
+      "its",
       "qrpem",
       "npag",
       "npb",
