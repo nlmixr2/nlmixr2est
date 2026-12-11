@@ -49,6 +49,7 @@ bool impAutoEnabled();    // AUTO=1 equivalent: per-subject df / isample / iacce
 bool impAutoNonNormal();  // model not transformably normal (tutorial's "categorical" trigger)
 bool impAutoNonmemSparse(); // apply the tutorial's nobs<neta df trigger unconditionally
 int  impAutoDfPatience();   // non-improving iterations tolerated before withdrawing df
+int  impCovCrossLegs();     // points per theta-theta cross term of the cov Hessian (2 or 4)
 bool impGammaIndividual();// TRUE for gammaMethod="individual" (per-subject NONMEM gamma_i)
 bool impGammaRuleTarget();// TRUE for gammaRule="target" (two-sided xi -> iaccept)
 double impIscaleMin();    // lower bound for the adapted gamma
@@ -87,7 +88,15 @@ bool impGetHessian(int id, arma::mat& H);
 
 // Joint log-density log(pi_i(eta)) = log(l(y_i|phi,theta) * h(eta|Omega)) at an
 // arbitrary eta for subject `id` (the importance-sampling weight numerator).
-double impEvalJointLik(const arma::vec& eta, int id);
+// `mode` picks the model solved: the inner model (impLikFull), the pred-only
+// model (impLikPred, nothing reads the solve afterwards) or the theta-sensitivity
+// model (impLikThetaSens, the E-step harvest reads it).
+enum { impLikFull = 0, impLikPred = 1, impLikThetaSens = 2 };
+double impEvalJointLik(const arma::vec& eta, int id, int mode = impLikFull);
+
+// Whether impLikThetaSens can be used: the separate theta-sensitivity model is
+// loaded and the density needs nothing only the inner model has.
+bool impThetaSensDensityOk();
 
 // Accumulate subject `id`'s IS-weighted score (into `g`, length nSens) and
 // Gauss-Newton Hessian (into `H`, nSens x nSens) for the non-mu structural

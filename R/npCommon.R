@@ -497,7 +497,8 @@
   "qrRefresh",
   "qrScramble",
   "sir",
-  "sirSample"
+  "sirSample",
+  "covCrossLegs"
 )
 
 # Inert too, but with a real np counterpart worth naming.  npag has no seed of
