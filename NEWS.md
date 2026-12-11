@@ -20,6 +20,12 @@
 
 ## Bug fixes
 
+- `est = "saem"` with a finite bound on a mu-referenced typical value (such as
+  `tcl`) at the default `boundedTransform = TRUE` gave wrong estimates from the
+  first iteration: the transform hid the theta from the mu-referenced
+  regression.  The closed-form M-step now holds the typical value inside its
+  bounds, as it does for a covariate coefficient (#1797).
+
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
