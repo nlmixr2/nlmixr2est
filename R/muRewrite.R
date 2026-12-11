@@ -1,7 +1,7 @@
 # Rewrites of a parameter line into a mu-referenced exp(), as in
 # `exp(tcl + eta.cl) * (WT/70)^b` -> `exp(tcl + eta.cl + b*log(WT/70))` (mu6)
-# and `tv * exp(eta.v)` -> `exp(log(tv) + eta.v)` (mu7, #1724).  A parameter
-# is read as symengine loads the
+# and `tv * exp(eta.v)` -> `exp(log(tv) + eta.v)` (mu7, #1724), along with
+# `(1 + theta*SEX)` (mu5, #1315).  A parameter is read as symengine loads the
 # model (through its intermediates and if/else); its factors are flattened
 # (`*`, `/`, parentheses), its exp() factors merged, and each rule moves the
 # factors it recognizes into the exponent.  The intermediates it no longer
@@ -221,6 +221,35 @@
     lead = TRUE,
     sign = .sgn,
     note = paste0(.muLabel(7), " item: log(", if (.sgn < 0) "-", .th, ")")
+  )
+}
+
+#' mu5: a multiplicative 0/1 covariate effect, `(1 + theta*SEX)`
+#'
+#' For a 0/1 covariate `1 + theta*SEX == exp(log(1 + theta)*SEX)`; the theta is
+#' fit as `rxBoundedTr.theta = log(1 + theta)` (#1315).
+#'
+#' @param f factor from `.muFlat()`
+#' @param ctx rewrite context
+#' @return `list(theta=, term=, ...)` or `NULL`
+#' @noRd
+.muRule5 <- function(f, ctx) {
+  if (f$inv) {
+    return(NULL)
+  }
+  .m <- .mu5Match(f$e, ctx$thetas, ctx$binCovs)
+  if (is.null(.m) || !(ctx$est[[.m[["theta"]]]] > -1)) {
+    return(NULL)
+  }
+  .th <- .m[["theta"]]
+  .in <- paste0("rxBoundedTr.", .th)
+  list(
+    theta = .th,
+    internal = .in,
+    type = "log1p",
+    initTrans = log1p(ctx$est[[.th]]),
+    term = bquote(.(as.name(.in)) * .(as.name(.m[["cov"]]))),
+    note = paste0(.muLabel(5), " item: log(1+", .th, ")")
   )
 }
 
@@ -553,11 +582,15 @@
     if (is.null(.th)) {
       .th <- 0.5
     }
-    if (!is.null(.h$internal)) {
+    if (identical(.h$type, "log1p")) {
+      .th <- 0.1 + 0.01 * .k
+    } else if (!is.null(.h$internal)) {
       .th <- .h$sign * abs(.th)
-      .val[[.h$internal]] <- log(.h$sign * .th)
     }
     .val[[.h$theta]] <- .th
+    if (!is.null(.h$internal)) {
+      .val[[.h$internal]] <- if (identical(.h$type, "log1p")) log1p(.th) else log(.h$sign * .th)
+    }
   }
   .cov <- intersect(.vars, names(ctx$data))
   .rows <- which(stats::complete.cases(ctx$data[, .cov, drop = FALSE]))
@@ -629,7 +662,11 @@
       next
     }
     .w <- which(.iniDf$name == .h$theta)
-    .bnd <- .muNatLogBounds(.iniDf$lower[.w], .iniDf$upper[.w], .h$sign, ctx$bounded)
+    .bnd <- if (identical(.h$type, "log1p")) {
+      c(-Inf, Inf)
+    } else {
+      .muNatLogBounds(.iniDf$lower[.w], .iniDf$upper[.w], .h$sign, ctx$bounded)
+    }
     .iniDf[.w, c("name", "lower", "upper", "est")] <- list(.h$internal, .bnd[1], .bnd[2], .h$initTrans)
   }
   .model <- str2lang(paste0("model({", paste(vapply(.lstExpr, deparse1, character(1)), collapse = "\n"), "})"))
@@ -689,7 +726,7 @@
   })))
 }
 
-#' Bounded-transform records of the mu7 rewrites
+#' Bounded-transform records of the mu5/mu7 rewrites
 #'
 #' The line pairs (a rewritten parameter line and the user's lines it
 #' replaces, on its first transform) restore the user's lines after the fit,
@@ -723,7 +760,8 @@
       initTrans = .h$initTrans,
       initOrig = .iniDf$est[.w],
       forced = isTRUE(.h$forced),
-      enforced = ctx$bounded,
+      # only a mu7 typical value keeps its (log) bounds
+      enforced = ctx$bounded && !identical(.h$type, "log1p"),
       # strings: the ui writes its meta into fun(), which would evaluate a call
       lineOrig = if (.first) paste(.ch$old, collapse = "\n") else character(0),
       lineNew = if (.first) deparse1(newUi$lstExpr[[.ch$at]]) else character(0)
@@ -750,6 +788,7 @@
     }
     .loose <- switch(
       .tr$type,
+      log1p = .tr$lower > -1 || is.finite(.tr$upper),
       nlog = .tr$upper < 0 || is.finite(.tr$lower),
       .tr$lower > 0 || is.finite(.tr$upper)
     )
@@ -833,8 +872,9 @@
     datEnv = .mu2CovEnv(ui, data),
     data = data,
     est = stats::setNames(.iniDf$est, .iniDf$name),
+    binCovs = Filter(function(cv) .mu5IsBinary(data, cv), ui$allCovs),
     sign7 = .muRewriteSigns(.iniDf, .free),
-    rules = list(.muRule6, .muRule7),
+    rules = list(.muRule5, .muRule6, .muRule7),
     read = .muSeReader(ui),
     # linCmt() reads cl, v, ... without naming them; unknown -> drop nothing
     keep = .muRewriteKeep(ui),
