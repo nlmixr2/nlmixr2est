@@ -66,7 +66,7 @@ nmTest({
     .nm <- length(rxode2::rxState(.min$augMod))
     # 2 base states, d model directions of which e = 2 are etas
     .d <- length(.foceiOuterDirs(nlmixr2(.mgModel))$dirs)
-    expect_equal(.n, 2L * (1L + .d + .d^2))
+    expect_equal(.n, 2L * (1L + .d + .d * (.d + 1L) / 2L)) # each unordered pair once
     expect_equal(.nm, 2L * (1L + .d + 3L + (.d - 2L) * 2L))
     .a <- .mgCols(.full)
     .b <- .mgCols(.min)
