@@ -123,8 +123,9 @@ nmTest({
     expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
     expect_gte(.on$n, 1L)
     # x, S, sigma (2 + 4 + 2) and their tangents along two etas and tka; add.sd, which no ODE reads: none.  The
-    # tangents that are always zero (sensPrune) are no states: 19 of the 26
-    expect_equal(.on$neq, 19L)
+    # tangents that are always zero (sensPrune) are no states, nor are sigma of the depot, which no eta moves, and its
+    # three tangents: 15 of the 26
+    expect_equal(.on$neq, 15L)
     # (the difference is the finite-difference reference's own error: its asymmetry is of the same size)
     expect_lt(.rel(.on$h, .on$fd), 1e-5)
     expect_equal(.on$h, t(.on$h), tolerance = 1e-12)
