@@ -1,8 +1,8 @@
 # Every estimator that takes IOV fits a model whose only random effect is an
 # occasion one, in each IOV expansion.  The model is an ODE model: occ steps
 # within a subject, and how linCmt() reads a covariate over an interval
-# depends on the rxode2 version.  The objectives move by ~1e-5 relative
-# between platforms (CI vs a local build), so they are pinned to 1e-4.
+# depends on the rxode2 version.  The deterministic objectives move by ~1e-5
+# relative between platforms (CI vs a local build), so they are pinned to 1e-4.
 .iovOnlyFitMod <- function() {
   ini({
     tka <- 0.45
@@ -27,6 +27,11 @@
   .d$occ <- ifelse(.d$TIME < 6, 1L, 2L)
   .d
 }
+
+# saem's objective is a Monte Carlo result (200.9 to 202.3 over ten seeds), so
+# it is held to the band those seeds span rather than to one seed's value.
+.iovOnlySaemObjf <- 201.7
+.iovOnlySaemTol <- 5e-3
 
 # what an IOV-only fit keeps: no subject-level eta, and the occasion
 # estimates by subject and occasion
@@ -64,22 +69,29 @@ nmTest({
     .fit <- suppressWarnings(suppressMessages(
       nlmixr2(.iovOnlyFitMod, .iovOnlyFitData(), "saem", control = list(print = 0, covMethod = ""))
     ))
-    expect_equal(suppressMessages(.fit$objf), 200.157445, tolerance = 1e-4)
+    expect_equal(suppressMessages(.fit$objf), .iovOnlySaemObjf, tolerance = .iovOnlySaemTol)
     expect_identical(.fit$ofvType, "gauss3_1.6")
     .iovOnlyFitShape(.fit, "saem")
   })
 
   test_that("saem's two-level IOV methods fall back to the theta expansion", {
     # two-level and collapsed IOV ride on a subject-level eta of the same
-    # parameter, which an IOV-only model does not have
-    for (.m in c("twoLevel", "collapsed", "theta")) {
+    # parameter, which an IOV-only model does not have, so they give theta's fit
+    .theta <- NULL
+    for (.m in c("theta", "twoLevel", "collapsed")) {
       .fit <- suppressWarnings(suppressMessages(nlmixr2(
         .iovOnlyFitMod,
         .iovOnlyFitData(),
         "saem",
         control = list(print = 0, covMethod = "", iovMethod = .m)
       )))
-      expect_equal(suppressMessages(.fit$objf), 200.157445, tolerance = 1e-4, label = .m)
+      expect_equal(suppressMessages(.fit$objf), .iovOnlySaemObjf, tolerance = .iovOnlySaemTol, label = .m)
+      if (is.null(.theta)) {
+        .theta <- .fit
+      } else {
+        expect_equal(.fit$objf, .theta$objf, tolerance = 1e-10, label = .m)
+        expect_equal(.fit$theta, .theta$theta, tolerance = 1e-10, label = .m)
+      }
       expect_identical(
         any(grepl("used iovMethod='theta'", .fit$runInfo, fixed = TRUE)),
         .m != "theta",
@@ -109,8 +121,10 @@ nmTest({
 
   test_that("laplace, agq, imp and npag fit a model with only IOV", {
     # laplace and agq are deterministic, as focei is; imp samples and npag
-    # places support points, so they are held to the fit's shape
-    .want <- c(laplace = 193.607959, agq = 194.033970, imp = NA, npag = NA)
+    # places support points, so they are held to the fit's shape.  laplace polishes
+    # the inner mode of a nearly singular inner Hessian (#1703), so it sits by agq,
+    # not at focei's objective.
+    .want <- c(laplace = 194.028971, agq = 194.033970, imp = NA, npag = NA)
     for (.est in names(.want)) {
       .fit <- suppressWarnings(suppressMessages(nlmixr2(
         .iovOnlyFitMod,
