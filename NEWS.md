@@ -53,6 +53,16 @@
   the fit silently used a finite-difference gradient: such fits are now 15 to
   80 times faster per gradient.
 
+- The censored values a table imputes (`tableControl(censMethod = "tnorm")`, the
+  default) were drawn with standard deviation `sqrt(sd)` instead of `sd`: too wide
+  when the residual sd is below 1, too narrow above it (#1937).  They are now drawn
+  with the residual sd, from `tableControl(seed=)`'s threefry seeds, so a censored
+  table no longer depends on R's random number state.
+
+- A pooled table (#1356) now leaves rxode2's and R's random number state where the
+  `rxSolve()` route does, however many seeds one solve takes, so later draws do not
+  depend on which route made the table.
+
 ## Changed defaults
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now

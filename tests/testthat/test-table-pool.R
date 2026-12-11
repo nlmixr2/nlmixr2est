@@ -178,8 +178,8 @@ nmTest({
     .unseeded(list(nlmixr2.tableFailAtol = .fit$atol[1]))
     .failMethod <- list(nlmixr2.tableFailMethods = .residOdeMethodName(.fit$methodOde))
     .unseeded(.failMethod)
-    # seeded rxode2: the censored DV draws come from its threefry seeds alone,
-    # on either route; R's RNG is neither read nor moved
+    # seeded rxode2: the censored DV draws come from tableControl(seed=)'s
+    # threefry seeds alone, on either route; R's RNG is neither read nor moved
     .seeded <- function(pool, rxSeed, rSeed) {
       rxode2::rxSetSeed(rxSeed)
       withr::with_seed(rSeed, {
@@ -197,7 +197,7 @@ nmTest({
     expect_equal(.seeded(FALSE, 7L, 2), .s, tolerance = 0)
     .cens <- .s$CENS != 0
     expect_true(any(.cens))
-    expect_false(isTRUE(all.equal(.seeded(TRUE, 8L, 1)$DV[.cens], .s$DV[.cens])))
+    expect_equal(.seeded(TRUE, 8L, 1), .s, tolerance = 0)
     rxode2::rxSetSeed(.rxSeed)
     withr::with_options(.failMethod, .poolExpect(.fit))
 

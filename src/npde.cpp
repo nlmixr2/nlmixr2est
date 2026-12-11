@@ -265,8 +265,8 @@ static inline void calculateNPDEfromPD(calcNpdeInfoId &ret, unsigned int &K, boo
   }
 }
 
-// Gibbs sweeps used when a subject has two or more censored observations
-#define NPDE_CENS_SWEEPS 50
+// Gibbs sweeps used when a subject has two or more censored observations:
+// NPDE_CENS_SWEEPS (censResid.h)
 
 // Censoring interval of a row on the transformed scale; its DV is the LOQ.
 static inline void npdeCensBounds(int cens, double dvt, double limit, double lambda,
