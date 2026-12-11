@@ -78,6 +78,13 @@
   the EM phase, the covariance and everything after.  This cut the burn-in
   time of a 120-subject ODE model by about a third; `burnRtol = NULL`
   restores the previous behavior (#1608).
+
+- `impmapControl(combSens=)` (and so `impControl()`) now defaults to `NULL`:
+  a model whose endpoints are all untransformed Gaussians uses the separate
+  theta-sensitivity model, which the E-step solves once per sample without
+  the eta sensitivities (#1704); other models keep the combined build
+  (`combSens = TRUE`, the previous default).
+
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
   approximation NONMEM uses for `METHOD=COND LAPLACE INTERACTION` (Wang 2007,
   J Pharmacokinet Pharmacodyn 34:575, Eq. 15): the inner Hessian and the
@@ -207,8 +214,7 @@
   per-subject scores.  A fit the sweep does not cover, or a run-time refusal, keeps the covariance it had
   and says so once; `fit$env$covRSweep` is `TRUE` and `fit$env$covRSource` is `"sweep"` when it served.
 
-- The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid; a model with a modeled `f()`/`alag()`/`rate()`/`dur()` keeps the full grid too, and so does a fit whose outer optimizer needs the analytic outer Hessian (`outerOpt = "trust"` with `outerTrustHessian = "auto"`/`"analytic"`, the default for fast FOCEI, `"nlminb"` with `"analytic"` only, or any custom `outerOpt` function), because that Hessian reads the theta-theta rows; the smaller grid therefore serves the gradient-only optimizers (e.g. `outerOpt = "lbfgsb3c"`, `"nlminb"` with its default BFGS curvature, or `outerTrustHessian = "bfgs"`/`"fd"`).
-
+- The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid; a model with a modeled `f()`/`alag()`/`rate()`/`dur()` keeps the full grid too, and so does a fit whose outer optimizer needs the analytic outer Hessian (`outerOpt = "trust"` with `outerTrustHessian = "auto"`/`"analytic"`, the default for fast FOCEI, `"nlminb"` with `"analytic"`, or a custom optimizer function), because that Hessian reads the theta-theta rows; the smaller grid therefore serves the gradient-only optimizers (e.g. `outerOpt = "lbfgsb3c"`, `"nlminb"`, or `outerTrustHessian = "bfgs"`/`"fd"`).
 - `saemControl(nmc = "auto")` is the new default and picks the number of
   chains from the data: 3 for 25 subjects or fewer, sparse sampling
   (`rxode2::rxSparseRich()`, sparsest endpoint), `mix()` models or residual
@@ -278,8 +284,14 @@
   and an Omega parameter: Omega enters only the eta prior, so each such point
   reuses its theta's diagonal leg.  The standard errors are unchanged; on a
   7-parameter `imp` fit the whole fit took 42 s instead of 79 s (#1696).
+- The imp covariance's finite-difference Hessian now takes each theta-theta
+  cross term from two new points (the (+,+) and (-,-) corners and the diagonal
+  legs) instead of four.  At the stencil's step this is as accurate as the
+  four-point form; standard errors move by less than 1%.
+  `impmapControl(covCrossLegs = 4)` (or `impCovControl(covCrossLegs = 4)` for
+  `setCov(fit, "imp")`) restores the four-point form (#1696).
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
-  FALSE)`) leaves structurally zero sensitivity states, such as the depot's
+  fast)`, so on for `fast = TRUE`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
   FOCEi-family fit.  The objective and gradients are unchanged to solver
   tolerance.  It needs an rxode2 whose `.rxSens()` has `prune=` and has no
@@ -706,6 +718,16 @@
   `nlme::varExp()`.  Residual errors nlme cannot fit (an eta, a
   model-calculated variable, a combined error) are refused with a message
   saying what is unsupported, instead of the old misleading one (#1464).
+
+- `est = "imp"`/`"impmap"` (and `qrpem`) now solve an importance weight whose
+  solve nothing else reads -- the proposal center, a sample when the M-step
+  does not harvest from it, and the covariance step's reweighting -- with the
+  pred-only model instead of the inner model with its eta sensitivities
+  (ODE models only; `linCmt()` models keep the inner model).
+  With `combSens = FALSE`, the E-step now solves each sample once with the
+  separate theta-sensitivity model, whose solve gives both the weight and the
+  M-step's theta sensitivities, instead of solving the inner model for the
+  weight and the theta-sensitivity model again in the M-step (#1704).
 
 ## Bug fixes
 

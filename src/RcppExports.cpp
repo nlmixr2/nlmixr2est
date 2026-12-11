@@ -2016,6 +2016,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// tablePoolSeedAdvance_
+void tablePoolSeedAdvance_(int nsolve, int step);
+RcppExport SEXP _nlmixr2est_tablePoolSeedAdvance_(SEXP nsolveSEXP, SEXP stepSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type nsolve(nsolveSEXP);
+    Rcpp::traits::input_parameter< int >::type step(stepSEXP);
+    tablePoolSeedAdvance_(nsolve, step);
+    return R_NilValue;
+END_RCPP
+}
 // tablePoolHasRxWalk_
 bool tablePoolHasRxWalk_();
 RcppExport SEXP _nlmixr2est_tablePoolHasRxWalk_() {

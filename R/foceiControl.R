@@ -114,6 +114,8 @@
   "outerOptDefault",
   # TRUE when rel.tol was defaulted, so it follows fast=TRUE
   "relTolDefault",
+  # TRUE when sensPrune was defaulted, so it follows fast
+  "sensPruneDefault",
   # the built rx_prior_spec_t* external pointer
   # (.nlmixr2BuildPriorSpec(), R/priors.R); not a formal
   # argument, not deparseable/comparable, and rebuilt fresh
@@ -374,7 +376,7 @@
 #'   sensitivity models leave out structurally zero sensitivity states (zero
 #'   initial value, no direct parameter term and depending only on other zero
 #'   states), for example the depot's sensitivity to clearance.  The default is
-#'   \code{getOption("nlmixr2est.sensPrune", FALSE)}.  It needs an rxode2 whose
+#'   \code{getOption("nlmixr2est.sensPrune", fast)}, so the fast gradient prunes.  It needs an rxode2 whose
 #'   \code{.rxSens()} has \code{prune=}; otherwise it has no effect.
 #'   \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
 #'   data with replace/multiply events or a compartment turned off, and fits with a
@@ -1574,7 +1576,7 @@ foceiControl <- function(
   corWarn = 0.95,
   covFull = TRUE, #
   fast = FALSE, #
-  sensPrune = getOption("nlmixr2est.sensPrune", FALSE),
+  sensPrune = getOption("nlmixr2est.sensPrune", fast),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"), #
   fdOutlierZ = 3.5, #
   fdOutlierScale = TRUE, #
@@ -1818,6 +1820,8 @@ foceiControl <- function(
     etaPolish <- "none"
   }
   checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
+  # a defaulted sensPrune follows the final fast (a rebuilt control, the derivative-free downgrade)
+  .sensPruneDefault <- missing(sensPrune) || isTRUE(list(...)$sensPruneDefault)
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
   .relTolDefault <- is.null(rel.tol) || isTRUE(list(...)$relTolDefault)
   if (.relTolDefault) {
@@ -2230,6 +2234,10 @@ foceiControl <- function(
       call. = FALSE
     )
     fast <- FALSE
+  }
+  if (.sensPruneDefault) {
+    sensPrune <- getOption("nlmixr2est.sensPrune", isTRUE(fast))
+    checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
   }
   if (checkmate::testIntegerish(innerOpt, lower = 1, upper = 6, len = 1)) {
     innerOpt <- as.integer(innerOpt)
@@ -2693,6 +2701,7 @@ foceiControl <- function(
     outerOptTxt = .outerOptTxt,
     outerOptDefault = .outerOptDefault,
     relTolDefault = .relTolDefault,
+    sensPruneDefault = .sensPruneDefault,
     rmatNorm = rmatNorm,
     rmatNormLlik = rmatNormLlik,
     smatNorm = smatNorm,
@@ -2908,6 +2917,9 @@ foceiControl <- function(
   # a defaulted rel.tol is rebuilt from sigdig and fast
   if (isTRUE(object$relTolDefault)) {
     .w <- setdiff(.w, which(names(.ret) == "rel.tol"))
+  }
+  if (isTRUE(object$sensPruneDefault)) {
+    .w <- setdiff(.w, which(names(.ret) == "sensPrune"))
   }
   # print is kept only as iterPrintControl, which is otherwise internal
   if (!identical(object$iterPrintControl, .ret$iterPrintControl)) {

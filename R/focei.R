@@ -3384,6 +3384,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
     control$rel.tol <- 10^(-control$sigdig)
   }
+  if (isTRUE(control$sensPruneDefault)) {
+    control$sensPrune <- isTRUE(getOption("nlmixr2est.sensPrune", FALSE))
+  }
   if (isTRUE(control$outerOptDefault)) {
     control$outerOpt <- -1L
     control$outerOptFun <- .bobyqa
@@ -5012,7 +5015,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 18: the adjoint and one-sweep Hessian set-ups carry the blocks of their base states, and the
   ## tangent states' dosing modifiers for the translation of the event table (17 is used by another branch).
   ## Version 19: the Laplace adjoint's companion is an operation list evaluated on jets.
-  .cacheFormat <- 20L
+  ## Version 21: sensPrune defaults to fast (the pruned inner model is the default).
+  .cacheFormat <- 21L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -7004,7 +7008,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       .ret$control$zeroGradFirstReset <- TRUE
     }
     .ret$control$nF <- 0
-    .estNew <- .est0 + 0.2 * .n * abs(.est0) * stats::runif(length(.est0)) - 0.1 * .n
+    .estNew <- .est0 + 0.2 * .n * abs(.est0) * rxode2::rxunif(n = length(.est0)) - 0.1 * .n
     .estNew <- vapply(
       seq_along(.est0),
       function(.i) {
