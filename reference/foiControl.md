@@ -346,7 +346,7 @@ foiControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x56100a538e30>
+#> <bytecode: 0x5b4ca3417768>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg

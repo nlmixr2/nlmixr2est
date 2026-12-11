@@ -89,6 +89,7 @@ score and Gauss-Newton information built from the analytic `d(f)/d(theta)` and
 <span>  impSeed <span class="op">=</span> <span class="fl">42L</span>,</span>
 <span>  covMethod <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"imp"</span>, <span class="st">"analytic"</span>, <span class="st">"r,s"</span>, <span class="st">"r"</span>, <span class="st">"s"</span>, <span class="st">"sa"</span>, <span class="st">""</span><span class="op">)</span>,</span>
 <span>  covNewtonWarn <span class="op">=</span> <span class="fl">1</span>,</span>
+<span>  covCrossLegs <span class="op">=</span> <span class="fl">2L</span>,</span>
 <span>  qr <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  qrShift <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  qrRefresh <span class="op">=</span> <span class="cn">TRUE</span>,</span>
@@ -545,6 +546,13 @@ this value: the standard errors then belong to no optimum.  The value is
 kept as `fit$covNewtonDecrement`.  Use `NA` or `Inf` to skip it.</p></dd>
 
 
+<dt id="arg-covcrosslegs">covCrossLegs<a class="anchor" aria-label="anchor" href="#arg-covcrosslegs"></a></dt>
+<dd><p>Points the `covMethod = "imp"` finite-difference
+Hessian takes for each theta-theta cross term: `2` (default; the (+,+) and
+(-,-) corners with the diagonal legs) or `4` (all four corners).  A
+`covFallback` to `"imp"` uses the [impCovControl()] defaults instead.</p></dd>
+
+
 <dt id="arg-qr">qr<a class="anchor" aria-label="anchor" href="#arg-qr"></a></dt>
 <dd><p>When `TRUE`, draw quasi-random (Sobol low-discrepancy) importance
 samples instead of pseudo-random Gaussian samples (QRPEM, Leary &amp;
@@ -943,7 +951,7 @@ two now agree on every fixture measured, so `TRUE` is the default.)</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     .ret$value &lt;- .ret$fval</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     .ret</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> }</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;bytecode: 0x56100a538e30&gt;</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;bytecode: 0x5b4ca3417768&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;environment: namespace:nlmixr2est&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $rhobeg</span>
@@ -1978,6 +1986,9 @@ two now agree on every fixture measured, so `TRUE` is the default.)</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $covNewtonWarn</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 1</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> $covCrossLegs</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 2</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> attr(,"class")</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "impmapControl"</span>

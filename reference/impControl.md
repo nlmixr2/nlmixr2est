@@ -322,7 +322,7 @@ impControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x56100a538e30>
+#> <bytecode: 0x5b4ca3417768>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1357,6 +1357,9 @@ impControl()
 #> 
 #> $covNewtonWarn
 #> [1] 1
+#> 
+#> $covCrossLegs
+#> [1] 2
 #> 
 #> attr(,"class")
 #> [1] "impmapControl"

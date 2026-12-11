@@ -38,6 +38,7 @@ impmapControl(
   impSeed = 42L,
   covMethod = c("imp", "analytic", "r,s", "r", "s", "sa", ""),
   covNewtonWarn = 1,
+  covCrossLegs = 2L,
   qr = FALSE,
   qrShift = TRUE,
   qrRefresh = TRUE,
@@ -569,6 +570,14 @@ impmapControl(
   is kept as \`fit\$covNewtonDecrement\`. Use \`NA\` or \`Inf\` to skip
   it.
 
+- covCrossLegs:
+
+  Points the \`covMethod = "imp"\` finite-difference Hessian takes for
+  each theta-theta cross term: \`2\` (default; the (+,+) and (-,-)
+  corners with the diagonal legs) or \`4\` (all four corners). A
+  \`covFallback\` to \`"imp"\` uses the \[impCovControl()\] defaults
+  instead.
+
 - qr:
 
   When \`TRUE\`, draw quasi-random (Sobol low-discrepancy) importance
@@ -982,7 +991,7 @@ impmapControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x56100a538e30>
+#> <bytecode: 0x5b4ca3417768>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -2017,6 +2026,9 @@ impmapControl()
 #> 
 #> $covNewtonWarn
 #> [1] 1
+#> 
+#> $covCrossLegs
+#> [1] 2
 #> 
 #> attr(,"class")
 #> [1] "impmapControl"

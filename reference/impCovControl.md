@@ -7,7 +7,7 @@ never updated and the covariance is the one at those estimates.
 ## Usage
 
 ``` r
-impCovControl(nIter = 1L, isample = 300L, impSeed = 42L)
+impCovControl(nIter = 1L, isample = 300L, impSeed = 42L, covCrossLegs = 2L)
 ```
 
 ## Arguments
@@ -37,6 +37,14 @@ impCovControl(nIter = 1L, isample = 300L, impSeed = 42L)
   Base seed for the per-subject thread-safe (threefry) RNG streams;
   results are reproducible and independent of the thread count.
 
+- covCrossLegs:
+
+  Points the \`covMethod = "imp"\` finite-difference Hessian takes for
+  each theta-theta cross term: \`2\` (default; the (+,+) and (-,-)
+  corners with the diagonal legs) or \`4\` (all four corners). A
+  \`covFallback\` to \`"imp"\` uses the \[impCovControl()\] defaults
+  instead.
+
 ## Value
 
 `impCovControl` object
@@ -62,6 +70,9 @@ impCovControl(isample = 1000)
 #> 
 #> $impSeed
 #> [1] 42
+#> 
+#> $covCrossLegs
+#> [1] 2
 #> 
 #> attr(,"class")
 #> [1] "impCovControl"

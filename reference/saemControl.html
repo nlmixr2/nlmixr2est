@@ -263,9 +263,12 @@ tables are not limited.  `NULL` (default) sets no limit.</p></dd>
 
 <dt id="arg-nmc">nmc<a class="anchor" aria-label="anchor" href="#arg-nmc"></a></dt>
 <dd><p>Number of Markov Chains.  The default <code>"auto"</code> uses 3
-chains for 25 subjects or fewer (or when residual parameters are
-sampled through temporary etas), 1 for 50 subjects or more whose
-median number of observations is 6 or more, and 2 otherwise.  More
+chains for 25 subjects or fewer, sparse sampling (see
+<code><a href="https://nlmixr2.github.io/rxode2/reference/rxSparseRich.html" class="external-link">rxode2::rxSparseRich()</a></code>; the sparsest endpoint decides), a
+<code>mix()</code> model or residual parameters sampled through temporary
+etas, 1 for 50 or more richly sampled subjects, and 2 otherwise.
+<code>"monolix"</code> uses Monolix's automatic rule, <code>ceiling(50 / N)</code>
+chains for <code>N</code> subjects.  A number fixes the chain count.  More
 chains make the MC integration more accurate at the cost of more
 computation.  In Monolix this is equivalent to <code>L</code>.</p></dd>
 

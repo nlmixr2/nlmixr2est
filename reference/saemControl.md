@@ -219,11 +219,14 @@ saemControl(
 - nmc:
 
   Number of Markov Chains. The default `"auto"` uses 3 chains for 25
-  subjects or fewer (or when residual parameters are sampled through
-  temporary etas), 1 for 50 subjects or more whose median number of
-  observations is 6 or more, and 2 otherwise. More chains make the MC
-  integration more accurate at the cost of more computation. In Monolix
-  this is equivalent to `L`.
+  subjects or fewer, sparse sampling (see
+  [`rxode2::rxSparseRich()`](https://nlmixr2.github.io/rxode2/reference/rxSparseRich.html);
+  the sparsest endpoint decides), a `mix()` model or residual parameters
+  sampled through temporary etas, 1 for 50 or more richly sampled
+  subjects, and 2 otherwise. `"monolix"` uses Monolix's automatic rule,
+  `ceiling(50 / N)` chains for `N` subjects. A number fixes the chain
+  count. More chains make the MC integration more accurate at the cost
+  of more computation. In Monolix this is equivalent to `L`.
 
 - nu:
 

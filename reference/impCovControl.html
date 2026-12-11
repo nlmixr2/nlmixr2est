@@ -51,7 +51,7 @@ updated and the covariance is the one at those estimates.</p>
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">impCovControl</span><span class="op">(</span>nIter <span class="op">=</span> <span class="fl">1L</span>, isample <span class="op">=</span> <span class="fl">300L</span>, impSeed <span class="op">=</span> <span class="fl">42L</span><span class="op">)</span></span></code></pre></div>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">impCovControl</span><span class="op">(</span>nIter <span class="op">=</span> <span class="fl">1L</span>, isample <span class="op">=</span> <span class="fl">300L</span>, impSeed <span class="op">=</span> <span class="fl">42L</span>, covCrossLegs <span class="op">=</span> <span class="fl">2L</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -81,6 +81,13 @@ E-step)</p></dd>
 <dd><p>Base seed for the per-subject thread-safe (threefry) RNG
 streams; results are reproducible and independent of the thread count.</p></dd>
 
+
+<dt id="arg-covcrosslegs">covCrossLegs<a class="anchor" aria-label="anchor" href="#arg-covcrosslegs"></a></dt>
+<dd><p>Points the `covMethod = "imp"` finite-difference
+Hessian takes for each theta-theta cross term: `2` (default; the (+,+) and
+(-,-) corners with the diagonal legs) or `4` (all four corners).  A
+`covFallback` to `"imp"` uses the [impCovControl()] defaults instead.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -106,6 +113,9 @@ streams; results are reproducible and independent of the thread count.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $impSeed</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 42</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> $covCrossLegs</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 2</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> attr(,"class")</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "impCovControl"</span>

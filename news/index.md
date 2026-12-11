@@ -206,6 +206,15 @@
   unchanged; on a 7-parameter `imp` fit the whole fit took 42 s instead
   of 79 s ([\#1696](https://github.com/nlmixr2/nlmixr2est/issues/1696)).
 
+- The imp covariance’s finite-difference Hessian now takes each
+  theta-theta cross term from two new points (the (+,+) and (-,-)
+  corners and the diagonal legs) instead of four. At the stencil’s step
+  this is as accurate as the four-point form; standard errors move by
+  less than 1%. `impmapControl(covCrossLegs = 4)` (or
+  `impCovControl(covCrossLegs = 4)` for `setCov(fit, "imp")`) restores
+  the four-point form
+  ([\#1696](https://github.com/nlmixr2/nlmixr2est/issues/1696)).
+
 - `foceiControl(sensPrune = TRUE)` (default
   `getOption("nlmixr2est.sensPrune", FALSE)`) leaves structurally zero
   sensitivity states, such as the depot’s sensitivity to clearance, out
