@@ -636,10 +636,9 @@ nmTest({
     expect_gt(sum(.gt == "Analytic Gradient"), 0)
     expect_equal(sum(.gt %in% c("Gill83 Gradient", "Mixed Gradient", "Forward Difference", "Central Difference")), 0)
     expect_match(fF$extra, "grad: analytic")
-    # ... with the omega derivatives from the native Cholesky map, verified against
-    # the rxSymInvChol handle on first use (-1 would be the handle fallback)
+    # ... with the omega derivatives from the closed-form omega map
     expect_identical(fF$env$omegaGradFast, 1L)
-    # the rxSymInvChol handle fallback: still analytic, same fit
+    # the objective through the rxSymInvChol handle: the gradient still reads the map, same fit
     fH <- withr::with_envvar(
       c(NLMIXR2_NO_FAST_OMEGA = "1"),
       suppressMessages(nlmixr2(
@@ -649,7 +648,7 @@ nmTest({
         foceiControl(print = 0L, covMethod = "", sigdig = 5, fast = TRUE)
       ))
     )
-    expect_false(identical(fH$env$omegaGradFast, 1L))
+    expect_identical(fH$env$omegaGradFast, 1L)
     expect_gt(sum(fH$parHistData$type == "Analytic Gradient"), 0)
     expect_equal(fH$objf, fF$objf, tolerance = 1e-4)
     expect_equal(unname(fixef(fH)), unname(fixef(fF)), tolerance = 1e-3)

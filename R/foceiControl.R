@@ -58,6 +58,8 @@
   "predNeq",
   "nfixed",
   "nomega",
+  "omegaPattern",
+  "omegaSame",
   "neta",
   "ntheta",
   "nF",

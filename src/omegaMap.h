@@ -18,9 +18,9 @@ struct OmegaMap {
 struct OmegaInvOut {
   arma::mat U, Oi;                 // upper factor and Omega^-1
   double ld5 = 0.0, ld = 0.0;      // 0.5 log|Omega^-1| and log|Omega^-1|
-  std::vector<arma::mat> dOi;      // d Omega^-1 / d theta_k          (order >= 1)
+  arma::cube dOi;                  // d Omega^-1 / d theta_k, slice k  (order >= 1)
   arma::vec tr28;                  // 0.5 tr(dOi_k Omega) = d ld5/d theta_k (order >= 1)
-  std::vector<arma::mat> d2Oi;     // [k * ntheta + l]               (order 2)
+  arma::cube d2Oi;                 // slice k * ntheta + l             (order 2)
   arma::mat d2ld5;                 // d2 ld5 / d theta_k d theta_l   (order 2)
 };
 
