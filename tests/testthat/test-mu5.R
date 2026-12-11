@@ -197,6 +197,9 @@ test_that("mu5 written as an if/else is read at both covariate levels (#1950)", 
   expect_null(.mu5Levels(quote(ifelse((SEX == 1), 1 + s, 0.5)), .ctx))
   expect_null(.mu5Levels(quote(ifelse((SEX == 1), 1 + s, 1 + tcl)), .ctx))
   expect_null(.mu5Levels(quote(ifelse((WT > 70), 1 + s, 1)), .ctx))
+  # equal to 1 + s at the probes only
+  expect_null(.mu5Levels(quote(ifelse((SEX == 1), 2 - abs(s - 1), 1)), .ctx))
+  expect_null(.mu5Levels(quote(ifelse((SEX == 1), 1 + s + s * (s - 0.13), 1)), .ctx))
 
   .d <- data.frame(ID = 1:4, TIME = 0, DV = 1, SEX = c(0, 1, 0, 1))
   .ifs <- c(
