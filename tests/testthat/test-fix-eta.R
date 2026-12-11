@@ -29,6 +29,7 @@ nmTest({
 
     f <- .nlmixr(one.cmt, nlmixr2data::theo_sd, "saem", control = saemControlFast)
     expect_equal(names(f$eta), c("ID", "eta.ka", "eta.cl", "eta.v"))
-    expect_equal(names(f$parHist), c("iter", "tka", "tcl", "tv", "V(eta.v)", "V(eta.cl)", "add.sd"))
+    # the bounded tcl keeps its eta (#1797), so the order is the one without boundedTransform
+    expect_equal(names(f$parHist), c("iter", "tka", "tcl", "tv", "V(eta.cl)", "V(eta.v)", "add.sd"))
   })
 })
