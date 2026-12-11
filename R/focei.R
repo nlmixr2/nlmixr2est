@@ -2410,13 +2410,18 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @param s symengine env from `rxUiGet.loadPruneSens()`
 #' @param ... passed to `rxode2::.rxSens()`
 #' @param prune pruning (default: the env's decision)
+#' @param symmetric store each unordered second-order pair once (only when this rxode2 can)
 #' @noRd
-.nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune)) {
-  if ("prune" %in% names(formals(rxode2::.rxSens))) {
-    rxode2::.rxSens(s, ..., prune = prune)
-  } else {
-    rxode2::.rxSens(s, ...)
+.nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune), symmetric = FALSE) {
+  .f <- names(formals(rxode2::.rxSens))
+  .a <- list(s, ...)
+  if ("prune" %in% .f) {
+    .a$prune <- prune
   }
+  if (isTRUE(symmetric) && "symmetric" %in% .f) {
+    .a$symmetric <- TRUE
+  }
+  do.call(rxode2::.rxSens, .a)
 }
 
 #' Symbol of a sensitivity state, `S(0)` when pruned
@@ -4931,7 +4936,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 19: sensPrune defaults to fast (the pruned inner and outer models are the default).
   ## Version 20: the ll() outer model writes the log-density as a sum over the endpoints, with the endpoints'
   ## predictions as its arguments u, where every endpoint is a state times a state-free factor.
-  .cacheFormat <- 20L
+  ## Version 21: the full-grid outer model stores each second-order pair once (symmetric layout).
+  .cacheFormat <- 21L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.

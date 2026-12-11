@@ -2329,6 +2329,25 @@
 .foceiAnalyticDoseVars <- function(.s) {
   grep("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = .s, all.names = TRUE), value = TRUE)
 }
+#' Can the 2nd-order sensitivities use rxode2's symmetric (unordered pair) layout?
+#'
+#' Not with a modeled f()/alag()/rate()/dur() or an mtime(): their event jumps index the
+#' full ordered pair grid, so a symmetric build integrates wrong 2nd-order states.
+#' @param .s pruned sensitivity environment
+#' @return logical
+#' @noRd
+.foceiAnalyticSymOk <- function(.s) {
+  # ..mtime also carries rx_time_pk and fixed time switches, which are not jumps
+  length(.foceiAnalyticDoseVars(.s)) == 0L &&
+    !any(grepl("^mtime\\(", get0("..mtime", envir = .s, inherits = FALSE))) &&
+    !any(vapply(
+      c("..mtimeOrd", "..mtimeVars", "..eventVars"),
+      function(.v) {
+        length(get0(.v, envir = .s, inherits = FALSE)) > 0L
+      },
+      logical(1)
+    ))
+}
 #' @param order sensitivity tier: 2 (default) emits the 1st and 2nd-order chains; 1 emits
 #'   the 1st-order chain only, for a consumer needing just a/aR (the AGQ quadrature nodes
 #'   never read A/AR/RsigDir).  With `order = 1` the reader zero-fills A/AR naturally:
@@ -2455,11 +2474,23 @@
         minimal <- FALSE
       }
       .etaM <- .e3t
-      # stored name of the 2nd-order pair (a, b) of the minimal grid: a theta first, the etas in order
+      # the full grid (not the minimal one, not ll()) reads each unordered pair once (i before j), so the
+      # symmetric layout stores each pair once; not with event jumps (.foceiAnalyticSymOk)
+      .symF <- !minimal &&
+        !isTRUE(third) &&
+        order >= 2L &&
+        "symmetric" %in% names(formals(rxode2::.rxSens)) &&
+        .foceiAnalyticSymOk(.s)
+      # stored name of the 2nd-order pair (a, b): the minimal grid keeps a theta first, the etas in order;
+      # the symmetric full grid keeps the directions in the order of .tDirs
       .pair2 <- function(.d) {
-        if (minimal && length(.d) == 2L) {
-          .ie <- startsWith(.d, "ETA_")
-          if ((.ie[1L] && !.ie[2L]) || (all(.ie) && match(.d[1L], .etaM) > match(.d[2L], .etaM))) .d <- rev(.d)
+        if (length(.d) == 2L) {
+          if (.symF && match(.d[1L], .tDirs) > match(.d[2L], .tDirs)) {
+            .d <- rev(.d)
+          } else if (minimal) {
+            .ie <- startsWith(.d, "ETA_")
+            if ((.ie[1L] && !.ie[2L]) || (all(.ie) && match(.d[1L], .etaM) > match(.d[2L], .etaM))) .d <- rev(.d)
+          }
         }
         .d
       }
@@ -2498,7 +2529,7 @@
             stop("no symmetric sensitivity state for two non-eta directions", call. = FALSE)
           }
           .d <- c(.d[!.ie], .d[.ie][order(match(.d[.ie], .e3t))])
-        } else if (minimal) {
+        } else {
           .d <- .pair2(.d)
         }
         paste0("rx__sens_", .j, "_BY_", paste(.d, collapse = "_BY_"), "__")
@@ -2649,7 +2680,7 @@
         # (eta-eta once, theta-eta once) instead of the full ordered d x d grid
         .nmRxSens(.s, c(.etaM, setdiff(.tDirs, .etaM)), .etaM, symmetric = TRUE)
       } else {
-        .nmRxSens(.s, .tDirs, .tDirs)
+        .nmRxSens(.s, .tDirs, .tDirs, symmetric = .symF)
       }
       # f2_i_j == f2_j_i, so only the i<=j triangle is differentiated/compiled (~2x off
       # the dominant model-build cost); the reader mirrors A[,i,j]=A[,j,i].
