@@ -519,10 +519,15 @@ NULL
     .t <- .t[.t != "0"]
     if (length(.t)) paste(.t, collapse = "+") else "0"
   }
+  # the factors are read last to first and the first zero ends it: a derivative that meets a zero factor is no line
   .mul <- function(...) {
-    .a <- c(...)
-    if (any(.a == "0")) {
-      return("0")
+    .a <- character(0)
+    for (.i in rev(seq_len(...length()))) {
+      .f <- ...elt(.i)
+      if (.f == "0") {
+        return("0")
+      }
+      .a <- c(.f, .a)
     }
     .a <- .a[.a != "1"]
     if (length(.a)) paste0("(", .a, ")", collapse = "*") else "1"
@@ -537,13 +542,15 @@ NULL
         .d <- symengine::D(.ex, symengine::S(.u)) # (rxFromSE() evaluates no call)
         .t <- rxode2::rxFromSE(.d)
         if (!.t %in% c("0", "0.0", "")) {
-          .r[[.u]] <- list(v = .u, ex = .d, t = if (grepl("^[0-9.]+$", .t)) .t else .ofModel(.t))
+          .r[[.u]] <- list(v = .u, ex = .d, t = .t)
         }
       }
       .kids[[.key]] <- .r
     }
     .r[names(.r) %in% .v]
   }
+  # the derivative's text, a line of the model unless a number
+  .T <- function(.x) if (grepl("^[0-9.]+$", .x$t)) .x$t else .ofModel(.x$t)
   .V <- function(.v, .d) {
     if (.v %in% st) {
       state(.v, .d)
@@ -571,16 +578,16 @@ NULL
   .q <- seq_along(eta)
   .WV <- function(.k, .g) .let(.sum(lapply(.q, function(.l) .mul(.W(.k, .l), .g(eta[.l])))))
   .M <- function(.v, .w) .let(.sum(lapply(.q, function(.k) .mul(.V(.v, eta[.k]), .WV(.k, function(.e) .V(.w, .e))))))
-  .d1 <- function(.ex, .d) .sum(lapply(.kid(.ex), function(.x) .mul(.x$t, .V(.x$v, .d))))
+  .d1 <- function(.ex, .d) .sum(lapply(.kid(.ex), function(.x) .mul(.T(.x), .V(.x$v, .d))))
   .con <- function(.ex) {
     .sum(lapply(.kid(.ex), function(.x) {
       .i <- match(.x$v, .vars)
       c(
-        .mul(.x$t, .VL(.x$v)),
+        .mul(.T(.x), .VL(.x$v)),
         vapply(
           .kid(.x$ex, .vars[.i:length(.vars)]),
           function(.y) {
-            .mul(if (.y$v == .x$v) "1" else "2", .y$t, .M(.x$v, .y$v))
+            .mul(if (.y$v == .x$v) "1" else "2", .T(.y), .M(.x$v, .y$v))
           },
           ""
         )
@@ -590,7 +597,7 @@ NULL
   .d2 <- function(.ex, .k, .d) {
     .sum(lapply(.kid(.ex), function(.x) {
       .a <- .V(.x$v, .d)
-      c(if (.a != "0") .mul(.let(.d1(.x$ex, .k)), .a), .mul(.x$t, .V2(.x$v, .k, .d)))
+      c(if (.a != "0") .mul(.let(.d1(.x$ex, .k)), .a), .mul(.T(.x), .V2(.x$v, .k, .d)))
     }))
   }
   .d3 <- function(.ex, .d) {
@@ -598,7 +605,7 @@ NULL
       .a <- .V(.x$v, .d)
       c(
         if (.a != "0") .mul(.let(.con(.x$ex)), .a),
-        .mul(.x$t, .VL(.x$v, .d)),
+        .mul(.T(.x), .VL(.x$v, .d)),
         if (.x$v %in% st) {
           vapply(
             .q,
