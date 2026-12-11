@@ -127,6 +127,9 @@
     for (.i in seq_along(.fa)) {
       .G <- symengine::subs(.G, .fa[[.i]], symengine::S(.hid[.i]))
     }
+    if (length(.fa) && !.foceiLapScaleInv(.G, .s, .hid)) {
+      return(NULL)
+    }
     .ah <- .a
     for (.i in seq_along(.fa)) {
       .ah <- symengine::subs(.ah, .fa[[.i]], symengine::S(.hid[.i]))
@@ -152,20 +155,11 @@
   list(nodes = .nodes[.in], syms = .syms[.in], G = .G)
 }
 
-#' Write the log-density as a sum over the endpoints, each with only its own arguments
-#'
-#' `G` selects its endpoint with `rxEq(CMT, c)` indicators inside blended expressions.  With
-#' the endpoints' compartments `cmts`, `G_k` is `G` with the indicator of endpoint `k` set to 1 and
-#' the others to 0, and the result is `sum_k rxEq(CMT, c_k) * G_k`: the same value on the rows of
-#' the endpoints, and the partials of every `G_k` involve one endpoint's arguments only.
-#' @param G symengine log-density in the arguments
-#' @param cmts compartment number of each endpoint
-#' @return `G`, or its sum form when every indicator is one of `cmts`
+#' The distinct `rxEq(...)` indicator terms of a log-density
+#' @param G symengine expression
+#' @return list of symengine expressions
 #' @noRd
-.foceiLapByEndpoint <- function(G, cmts) {
-  if (length(cmts) < 1L) {
-    return(G)
-  }
+.foceiLapIndicators <- function(G) {
   .walk <- function(.e) {
     .t <- symengine::get_type(.e)
     if (.t == "FunctionSymbol" && startsWith(symengine::get_str(.e), "rxEq(")) {
@@ -177,12 +171,84 @@
     unlist(lapply(symengine::get_args(.e), .walk), recursive = FALSE)
   }
   .eq <- .walk(G)
-  .eq <- .eq[!duplicated(vapply(.eq, symengine::get_str, ""))]
+  .eq[!duplicated(vapply(.eq, symengine::get_str, ""))]
+}
+
+#' Does `G` read the state `s` only through the product `s * prod(hid)`?
+#'
+#' The second level replaces `s` by `u / a`.  That is only safe when every `a` that `G` reads comes with `s`
+#' (the factors of `a` hidden behind the symbols `hid`): otherwise the lines divide by `a`, which is `NA` for a
+#' subject or a row where `a` is 0 (a covariate switch, an if/else).  `G(s / t, hid * t)` must equal `G(s, hid)`,
+#' checked at fixed numbers on the rows of every endpoint.
+#' @param G symengine log-density with the factors of `a` hidden
+#' @param s state name
+#' @param hid names of the hidden factors
+#' @return `TRUE` when the invariance holds for every factor, `FALSE` otherwise (also when it cannot be evaluated)
+#' @noRd
+.foceiLapScaleInv <- function(G, s, hid) {
+  .ev <- function(.e, .v) {
+    for (.n in names(.v)) {
+      .e <- symengine::subs(.e, symengine::S(.n), symengine::S(.v[[.n]]))
+    }
+    suppressWarnings(as.numeric(symengine::get_str(symengine::expand(.e))))
+  }
+  .eq <- .foceiLapIndicators(G)
+  .cm <- suppressWarnings(as.numeric(vapply(.eq, function(.e) symengine::get_str(symengine::get_args(.e)[[2L]]), "")))
+  .rows <- if (length(.eq)) unique(.cm) else NA_real_
+  .sy <- vapply(symengine::free_symbols(G), symengine::get_str, "")
+  for (.pt in 1:2) {
+    .v <- as.list(0.55 + 0.9 * ((seq_along(.sy) * 0.6180339887 * .pt) %% 1))
+    names(.v) <- .sy
+    for (.r in .rows) {
+      .g <- G
+      for (.i in seq_along(.eq)) {
+        .g <- symengine::subs(.g, .eq[[.i]], symengine::S(as.numeric(isTRUE(.cm[.i] == .r))))
+      }
+      .e0 <- .ev(.g, .v)
+      for (.h in hid) {
+        .g1 <- symengine::subs(.g, symengine::S(s), symengine::S(s) / symengine::S(1.7))
+        .g1 <- symengine::subs(.g1, symengine::S(.h), symengine::S(.h) * symengine::S(1.7))
+        .e1 <- .ev(.g1, .v)
+        if (is.na(.e0) || is.na(.e1) || abs(.e1 - .e0) > 1e-8 * (1 + abs(.e0))) {
+          return(FALSE)
+        }
+      }
+    }
+  }
+  TRUE
+}
+
+#' Write the log-density as a sum over the endpoints, each with only its own arguments
+#'
+#' `G` selects its endpoint with `rxEq(CMT, c)` indicators inside blended expressions.  With
+#' the endpoints' compartments `cmts`, `G_k` is `G` with the indicator of endpoint `k` set to 1 and
+#' the others to 0, and the result is `sum_k rxEq(CMT, c_k) * G_k`: the same value on the rows of
+#' the endpoints, and the partials of every `G_k` involve one endpoint's arguments only.
+#' @param G symengine log-density in the arguments
+#' @param cmts compartment number of each endpoint
+#' @return `G`, or its sum form when every endpoint has its own indicator in `G` and every indicator is one
+#'   of `cmts`
+#' @noRd
+.foceiLapByEndpoint <- function(G, cmts) {
+  if (length(cmts) < 1L) {
+    return(G)
+  }
+  .eq <- .foceiLapIndicators(G)
   if (!length(.eq)) {
     return(G)
   }
   .num <- vapply(.eq, function(.e) suppressWarnings(as.numeric(symengine::get_str(symengine::get_args(.e)[[2L]]))), 0)
-  if (anyNA(.num) || !all(.num %in% cmts) || anyDuplicated(cmts)) {
+  .cmtArg <- vapply(.eq, function(.e) symengine::get_str(symengine::get_args(.e)[[1L]]), "")
+  # every endpoint needs an indicator of its own (one without would be added on the rows of the others),
+  # and every indicator must read CMT and name one of the endpoints
+  if (
+    anyNA(.num) ||
+      !all(.cmtArg == "CMT") ||
+      !all(.num %in% cmts) ||
+      !all(cmts %in% .num) ||
+      anyDuplicated(cmts) ||
+      anyDuplicated(.num)
+  ) {
     return(G)
   }
   .sum <- symengine::S(0)
@@ -191,8 +257,7 @@
     for (.i in seq_along(.eq)) {
       .g <- symengine::subs(.g, .eq[[.i]], symengine::S(as.numeric(.num[.i] == cmts[.k])))
     }
-    .m <- .eq[which(.num == cmts[.k])]
-    .sum <- .sum + (if (length(.m)) .m[[1L]] else symengine::S(1)) * .g
+    .sum <- .sum + .eq[[which(.num == cmts[.k])]] * .g
   }
   .sum
 }
