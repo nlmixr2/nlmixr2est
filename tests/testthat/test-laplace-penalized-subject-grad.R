@@ -1,7 +1,7 @@
 nmTest({
   # A subject the objective penalizes (its likelihood is not finite: the inner Hessian is not
   # positive definite) enters the objective as a constant, so the analytic outer gradient has no
-  # term for it.  Poorly started two-endpoint model: subject 1 is penalized, subject 4 is not.
+  # term for it.  Two-endpoint model: subject 1 is penalized (a record with likelihood 0), subject 4 is not.
   test_that("Laplace analytic gradient leaves out a subject the objective penalizes", {
     skip_if_not_installed("nlmixr2data")
     one <- function() {
@@ -25,11 +25,14 @@ nmTest({
         d/dt(center) <- ka * depot - cl / v * center
         cp <- center / v
         pca <- emax * cp / (ec50 + cp)
-        ll(cp) ~ -0.5 * log(2 * pi) - log(add.pk) - 0.5 * ((DV - cp) / add.pk)^2
+        ll(cp) ~ -0.5 * log(2 * pi) - log(add.pk) - 0.5 * ((DV - cp) / add.pk)^2 + log(1 - bad)
         ll(pca) ~ -0.5 * log(2 * pi) - log(add.pd) - 0.5 * ((DV - pca) / add.pd)^2
       })
     }
     .w <- nlmixr2data::warfarin
+    # one record of subject 1 has a likelihood of 0: -Inf, a penalized subject
+    .w$bad <- 0
+    .w$bad[which(.w$id == 1 & .w$dvid == "cp")[3]] <- 1
     .tol <- 1e-10
     .probe <- function(dat, pts = NULL) {
       .st <- new.env()
