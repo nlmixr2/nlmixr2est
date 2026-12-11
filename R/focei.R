@@ -2551,7 +2551,48 @@ attr(rxUiGet.loadPrune, "rstudio") <- emptyenv()
   .rawTxt <- rxode2::rxModelVars(rxui)$model["normModel"]
   .code0 <- rxode2::rxSensMatExp(model = .rawTxt, calcSens = unname(.nat))
   .code1 <- .rxRenameTokens(.code0, unname(.nat), etaVars)
-  .lines <- strsplit(.code1, "\n")[[1]]
+  .blk <- .matExpNativeSensBlock(s, .code1, stateVars)
+  .lines <- .blk$lines
+  .dropFromPreLhs <- .blk$drop
+  # The renamed ETA_#_/THETA_#_ tokens are free symbols until mapped back to
+  # the real indexed input -- .preLhs already binds the NATURAL name (e.g.
+  # "eta.ka~ETA[1]"), but nothing binds the bare "ETA_1_" token substituted
+  # in above, so it would otherwise reach the solver as an undefined free
+  # parameter ("required for solving: ETA_1_").
+  .bracketDefs <- vapply(
+    etaVars,
+    function(.tok) {
+      .m <- regmatches(.tok, regexec("^(THETA|ETA)_([0-9]+)_$", .tok))[[1]]
+      paste0(.tok, "~", .m[2], "[", .m[3], "]")
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+  s$..ddt <- paste(c(.bracketDefs, .lines), collapse = "\n")
+  s$..sens <- character(0)
+  for (.st in stateVars) {
+    for (.p in etaVars) {
+      .nm <- paste0("rx__sens_", .st, "_BY_", .p, "__")
+      if (!exists(.nm, envir = s, inherits = FALSE)) {
+        assign(.nm, symengine::Symbol(.nm), envir = s)
+      }
+    }
+  }
+  s$..matExpNative <- TRUE
+  s$..matExpNativeDropLhs <- .dropFromPreLhs
+  s
+}
+
+#' Filter rxode2::rxSensMatExp() output into a matExp-native sensitivity block
+#'
+#' @param s symengine environment of the model
+#' @param code `rxode2::rxSensMatExp()` text
+#' @param stateVars character vector of the model's ORIGINAL ODE state names
+#' @return list(lines = block lines, drop = rate-constant names the caller
+#'   must drop from its suppressed lhs lines)
+#' @noRd
+.matExpNativeSensBlock <- function(s, code, stateVars) {
+  .lines <- strsplit(code, "\n")[[1]]
   .knownLhs <- character(0)
   if (!is.null(s$..lhs)) {
     .knownLhs <- sub("^([^=~]+)[=~].*", "\\1", s$..lhs)
@@ -2624,33 +2665,7 @@ attr(rxUiGet.loadPrune, "rstudio") <- emptyenv()
   if (length(.matExpAt) == 1L) {
     .lines <- append(.lines, .origCmt, after = .matExpAt)
   }
-  # The renamed ETA_#_/THETA_#_ tokens are free symbols until mapped back to
-  # the real indexed input -- .preLhs already binds the NATURAL name (e.g.
-  # "eta.ka~ETA[1]"), but nothing binds the bare "ETA_1_" token substituted
-  # in above, so it would otherwise reach the solver as an undefined free
-  # parameter ("required for solving: ETA_1_").
-  .bracketDefs <- vapply(
-    etaVars,
-    function(.tok) {
-      .m <- regmatches(.tok, regexec("^(THETA|ETA)_([0-9]+)_$", .tok))[[1]]
-      paste0(.tok, "~", .m[2], "[", .m[3], "]")
-    },
-    character(1),
-    USE.NAMES = FALSE
-  )
-  s$..ddt <- paste(c(.bracketDefs, .lines), collapse = "\n")
-  s$..sens <- character(0)
-  for (.st in stateVars) {
-    for (.p in etaVars) {
-      .nm <- paste0("rx__sens_", .st, "_BY_", .p, "__")
-      if (!exists(.nm, envir = s, inherits = FALSE)) {
-        assign(.nm, symengine::Symbol(.nm), envir = s)
-      }
-    }
-  }
-  s$..matExpNative <- TRUE
-  s$..matExpNativeDropLhs <- .dropFromPreLhs
-  s
+  list(lines = .lines, drop = .dropFromPreLhs)
 }
 
 #' Drop names from a `.lhs`-style vector that a matExp-native `..ddt` (#860)
