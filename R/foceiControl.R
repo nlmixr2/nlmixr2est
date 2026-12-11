@@ -2977,6 +2977,11 @@ foceiControl <- function(
       paste0(x, " = ", .deparseValue(object[[x]]))
     }
   }
+  # the arguments of an adjointGrad = TRUE call as passed (a declined fit is rebuilt from them): the
+  # deparsed call lists fast and etaPolish explicitly, so it must carry the original list too
+  if (!is.null(object$adjointPassed)) {
+    extra <- c(extra, paste0("adjointPassed = ", deparse1(object$adjointPassed)))
+  }
   .retD <- c(vapply(.n, .tok, character(1)), .outerOpt, extra)
   .retD <- .retD[nzchar(.retD)]
   .ret <- str2lang(paste(var, " <- ", type, "(", paste(.retD, collapse = ", "), ")"))

@@ -21,7 +21,7 @@ nmTest({
     for (.n in names(.foceiLlikForms)) {
       .c <- .cases[[.n]]
       .ref <- do.call(getExportedValue("rxode2", .n), unname(.c))$fx
-      expect_equal(eval(.foceiLlikForms[[.n]], .c), .ref, tolerance = 1e-12, info = .n)
+      expect_equal(eval(.foceiLlikForms[[.n]], c(.c, list(M_PI = pi))), .ref, tolerance = 1e-12, info = .n)
     }
   })
 
