@@ -31,8 +31,8 @@ test_that("mu6: power-law covariates outside exp() are mu-referenced", {
     c("cl <- exp(tcl + eta.cl) * (WT/70)^b * (1 + 0.1*(AGE-40))", "(WT/70)^b"),
     # time-varying covariate
     c("cl <- exp(tcl + eta.cl) * (WTTV/70)^b", "(WTTV/70)^b"),
-    # a base computed in the model (mu3, by symengine)
-    c("wtr <- WT/70\ncl <- exp(tcl + eta.cl) * wtr^b", "wtr^b")
+    # a base computed in the model, read as symengine loads it
+    c("wtr <- WT/70\ncl <- exp(tcl + eta.cl) * wtr^b", "(WT/70)^b")
   )
   for (.c in .ok) {
     .r <- .muRwRun(.muRwModel(.mu6Lines(.c[1]), .mu6Ini))

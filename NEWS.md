@@ -194,6 +194,12 @@
   of 0, keep the model as written.  The bounds stay in force as `log(bounds)` (or
   `log(-bounds)`) on the log-scale theta wherever the method enforces bounds
   (`saem` and the focei family); otherwise a note says they are not (#1724).
+- The mu6 and mu7 forms are also found when the parameter is built over
+  several lines, as in `tvv <- tv * (WT/70)^b` then `v <- tvv * exp(eta.v)`:
+  the parameter is read as symengine loads the model, and the intermediates
+  it no longer needs are left out of the fit.  Every rewrite is checked to
+  give the model's own values, and the tables report the intermediates as
+  written (#1724).
 - The FOCEi and nlm-family fit setups compile their prediction, inner and
   sensitivity models in the background and join them before the fit; the fit
   is unchanged.  This is on by default with an rxode2 whose background
