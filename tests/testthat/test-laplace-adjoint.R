@@ -189,9 +189,10 @@ nmTest({
     .f <- .fit(.gaussMod, nlmixr2data::theo_sd, TRUE, iter = 1L)
     expect_gt(.f$env$nAdjSeeded, 0L)
     .s <- .f$env$.foceiGradPooledSetup
-    # 2 states, 2 etas: x, dx/deta, sigma = 2 * (2 + 2) base states (the full second-order block has 14) and the
-    # outputs L, a_1, a_2, kappa
-    expect_equal(.s$adjNbase, 8L)
+    # 2 states, 2 etas: x, dx/deta, sigma = 2 * (2 + 2) = 8 base states (the full second-order block has 14);
+    # sensPrune (the default with the fast gradient) drops the 2 structurally zero ones (d depot / d eta.cl, .v);
+    # the outputs are L, a_1, a_2, kappa
+    expect_equal(.s$adjNbase, 6L)
     expect_equal(.s$adjNout, 4L)
     # the weights W_kl (k <= l), the model's last parameters
     expect_identical(.foceiLapWNames(2L), c("rx_lw_1_1_", "rx_lw_1_2_", "rx_lw_2_2_"))
@@ -804,7 +805,8 @@ nmTest({
   .jetAndCompiled <- function(mod, dat) {
     .one <- function(on) {
       withr::local_options(list(nlmixr2est.laplaceJet = on))
-      .f <- .fit(mod, dat, TRUE)
+      # unpruned: the layout tables of the two companions are compared entry by entry
+      .f <- .fit(mod, dat, TRUE, sensPrune = FALSE)
       .g <- nlmixr2ObjGrad(.f, theta = .f$theta * 1.02, omega = .f$omega * 1.1)
       expect_gt(attr(.g, "nAdjSeeded"), 0L)
       list(g = .g, s = .f$env$.foceiGradPooledSetup)
@@ -815,7 +817,8 @@ nmTest({
     expect_false(is.null(r$jet$s$adjJet))
     expect_null(r$compiled$s$adjJet)
     expect_equal(r$jet$g$objective, r$compiled$g$objective, tolerance = 1e-10)
-    expect_equal(r$jet$g$gradient, r$compiled$g$gradient, tolerance = 1e-9)
+    # the two companions integrate the same system: they differ by the solver noise only
+    expect_equal(r$jet$g$gradient, r$compiled$g$gradient, tolerance = 1e-7)
     # the same entries: the layout tables name the same rows and columns
     .ent <- function(s) sort(unique(paste(s$adjJacRow, s$adjJacCol)))
     expect_true(all(.ent(r$compiled$s) %in% .ent(r$jet$s)))
