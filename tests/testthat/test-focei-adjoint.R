@@ -97,7 +97,8 @@ nmTest({
     .am1 <- rxUiGet.foceiOuter(list(.f1$ui))
     .am0 <- rxUiGet.foceiOuter(list(.f0$ui))
     expect_false(is.null(.am1$adj))
-    expect_length(rxode2::rxModelVars(.am1$augMod)$state, 2L * (2L + 1L))
+    # sensPrune (the default with the fast gradient) drops the two structurally zero sensitivities of the depot
+    expect_length(rxode2::rxModelVars(.am1$augMod)$state, 2L * (2L + 1L) - 2L)
     expect_gt(length(rxode2::rxModelVars(.am0$augMod)$state), 2L * (2L + 1L))
   })
 
