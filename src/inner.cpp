@@ -9050,25 +9050,43 @@ static void lapChainFill(const double *lhs, const OuterCols &C, int ko, arma::cu
   if (C.lap.nA > 0) lapChainRow(lhs, C, ko, A, C.hasA3() ? &A3 : nullptr);
 }
 
-// Validate the R-supplied tables of foceiLapChain before any of them indexes a row.
-static void lapChainCheck(const OuterCols &C, int ncol) {
+// True when every entry of v lies in [0, hi).
+static bool lapChainInRange(const std::vector<int> &v, int hi) {
+  for (int x : v) if (x < 0 || x >= hi) return false;
+  return true;
+}
+
+// A third-order table is optional: empty, or exactly n entries.
+static bool lapChainOptSize(const std::vector<int> &v, size_t n) {
+  return v.empty() || v.size() == n;
+}
+
+static void lapChainCheckSizes(const OuterCols &C) {
   const LapMap &m = C.lap;
   const size_t nA = (size_t)m.nA, nd = (size_t)C.nd, ne = (size_t)m.neta;
   if (m.nA < 0 || C.nd < 0 || m.neta < 0 || ne > nd) Rcpp::stop("foceiLapChain: bad dimensions");
-  if (m.L1.size() != nA || m.L2.size() != nA * nA || m.U1.size() != nA * nd || m.U2.size() != nA * nd * nd ||
-      (!m.L3.empty() && m.L3.size() != nA * nA * nA) || (!m.U3.empty() && m.U3.size() != nA * ne * ne * nd))
-    Rcpp::stop("foceiLapChain: table sizes do not match nA/nd/neta");
+  const bool ok = m.L1.size() == nA && m.L2.size() == nA * nA && m.U1.size() == nA * nd &&
+    m.U2.size() == nA * nd * nd && lapChainOptSize(m.L3, nA * nA * nA) && lapChainOptSize(m.U3, nA * ne * ne * nd);
+  if (!ok) Rcpp::stop("foceiLapChain: table sizes do not match nA/nd/neta");
+}
+
+static void lapChainCheckIndices(const OuterCols &C) {
+  if (C.iiF.size() != C.jjF.size() || C.i3.size() != C.j3.size() || C.i3.size() != C.k3.size())
+    Rcpp::stop("foceiLapChain: index vectors differ in length");
+  if (!lapChainInRange(C.iiF, C.nd) || !lapChainInRange(C.jjF, C.nd))
+    Rcpp::stop("foceiLapChain: direction index out of range");
+  if (!lapChainInRange(C.i3, C.lap.neta) || !lapChainInRange(C.j3, C.lap.neta) || !lapChainInRange(C.k3, C.nd))
+    Rcpp::stop("foceiLapChain: third-order index out of range");
+}
+
+// Validate the R-supplied tables of foceiLapChain before any of them indexes a row.
+static void lapChainCheck(const OuterCols &C, int ncol) {
+  lapChainCheckSizes(C);
+  const LapMap &m = C.lap;
   const std::vector<int> *tabs[] = {&m.L1, &m.L2, &m.L3, &m.U1, &m.U2, &m.U3};
   for (const std::vector<int> *t : tabs)
     for (int c : *t) if (c >= ncol) Rcpp::stop("foceiLapChain: column index out of range");
-  if (C.iiF.size() != C.jjF.size() || C.i3.size() != C.j3.size() || C.i3.size() != C.k3.size())
-    Rcpp::stop("foceiLapChain: index vectors differ in length");
-  for (size_t r = 0; r < C.iiF.size(); ++r)
-    if (C.iiF[r] < 0 || C.jjF[r] < 0 || C.iiF[r] >= C.nd || C.jjF[r] >= C.nd)
-      Rcpp::stop("foceiLapChain: direction index out of range");
-  for (size_t r = 0; r < C.i3.size(); ++r)
-    if (C.i3[r] < 0 || C.j3[r] < 0 || C.k3[r] < 0 || C.i3[r] >= m.neta || C.j3[r] >= m.neta || C.k3[r] >= C.nd)
-      Rcpp::stop("foceiLapChain: third-order index out of range");
+  lapChainCheckIndices(C);
 }
 
 // [[Rcpp::export]]
