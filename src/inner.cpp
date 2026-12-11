@@ -18318,6 +18318,7 @@ RObject vaeInnerSetup_(Environment e) {
       std::string firstL = "rx__sens_rx_lambda__BY_THETA_" + j0 + "___";
       op_focei.thetaSensLambdaOffset =
         odeSwapLhsIndex(odeSlotInner, firstL.c_str());
+      thetaSensCheckCols(odeSlotInner);
     }
   } else if ((op_focei.isImpmap || op_focei.isAdvi || op_focei.thetaSensLoad) &&
       model.containsElementNamed("thetaSens")) {
@@ -18340,6 +18341,7 @@ RObject vaeInnerSetup_(Environment e) {
         std::string firstL = "rx__sens_rx_lambda__BY_THETA_" + j0 + "___";
         op_focei.thetaSensLambdaOffset =
           odeSwapLhsIndex(odeSlotThetaSens, firstL.c_str());
+        thetaSensCheckCols(odeSlotThetaSens);
       }
     }
     if (op_focei.thetaSensOffset >= 0 && op_focei.innerNeq > 0) {

@@ -13,6 +13,7 @@
 // Module M4: the EM iteration -- {re-MAP, E-step, M-step} for nIter steps, where
 // the M-step updates the mu-referenced thetas and Omega from the weighted
 // conditional moments, then finalizes the fit at the converged estimates.
+#include <algorithm>
 #include <RcppArmadillo.h>
 #include <rxode2ptr.h>
 #include <boost/random/sobol.hpp>
@@ -2407,12 +2408,25 @@ static void impMStepTheta(ImpOuterState& st, int iter) {
   // MAP correction: fold in the ini({}) prior's score/curvature for these
   // thetas, if any (no-op otherwise) -- see impPriorStructThetaCorrect().
   impPriorStructThetaCorrect(st.nsub, g, H);
-  // A mu covariate coefficient takes one step a M-step, the regression's (the
-  // NONMEM EM MU update); hold it out of this Newton step.
+  // A mu covariate coefficient takes one step per M-step, the regression's
+  // (the NONMEM EM MU update); hold it out of this Newton step.  The pinned
+  // diagonal takes the free block's scale so it does not sway the rcond gate.
+  std::vector<int> held;
   for (int s = 0; s < st.nSens; ++s) {
-    if (!impSensMuRegressed(s)) continue;
-    g[s] = 0.0;
-    H.row(s).zeros(); H.col(s).zeros(); H(s, s) = 1.0;
+    if (impSensMuRegressed(s)) held.push_back(s);
+  }
+  if (!held.empty()) {
+    double pin = 0.0;
+    for (int s = 0; s < st.nSens; ++s) {
+      if (std::find(held.begin(), held.end(), s) == held.end()) {
+        pin = std::max(pin, std::fabs(H(s, s)));
+      }
+    }
+    if (!(pin > 0.0) || !std::isfinite(pin)) pin = 1.0;
+    for (int s : held) {
+      g[s] = 0.0;
+      H.row(s).zeros(); H.col(s).zeros(); H(s, s) = pin;
+    }
   }
   impMStepThetaStep(g, H);
 }
