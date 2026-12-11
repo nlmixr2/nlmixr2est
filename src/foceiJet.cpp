@@ -324,6 +324,9 @@ static bool lapJetNotFinite(const double *v, const double *ref, int n) {
     if (!R_FINITE(v[k]) || (ref != nullptr && v[k] != ref[k])) return true;
   return false;
 }
+// (set by every lapJetObs: the observation just read is a constant of the objective; read by the read-back)
+static thread_local bool _lapJetLastFlat = false;
+bool lapJetLastFlat() { return _lapJetLastFlat; }
 void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
   const LapJet &J = _lapJet[0];
   const int q = J.q;
@@ -386,6 +389,7 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
   };
   run(nullptr, false, JetGuards{g.safeLog, g.safeZero, g.safePow, &hit});
   const bool flat = flatOf();
+  _lapJetLastFlat = flat;
   for (size_t v = 0; v < J.val.size(); ++v) {
     const double *u = w + (size_t)J.val[v] * S;
     double *o = out + v * S;
