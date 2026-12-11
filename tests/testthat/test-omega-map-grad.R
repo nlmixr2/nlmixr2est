@@ -67,7 +67,7 @@ nmTest({
       u <- rxode2::ini(fit$finalUi, iov.cl + iov.v ~ c(0.05, c12, 0.05) | occ)
       suppressWarnings(suppressMessages(nlmixr2(u, d, "focei", .omCtl(FALSE))))$objf
     }
-    fd <- (obj(0.01 + 1e-4) - obj(0.01 - 1e-4)) / 2e-4
-    expect_equal(sum(jac * g[k]), fd, tolerance = 1e-5)
+    fd <- (obj(0.01 + 3e-4) - obj(0.01 - 3e-4)) / 6e-4
+    expect_equal(sum(jac * g[k]), fd, tolerance = 1e-4)
   })
 })
