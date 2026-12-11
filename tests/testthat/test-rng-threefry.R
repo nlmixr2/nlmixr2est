@@ -75,21 +75,94 @@ nmTest({
   test_that("package C/C++ code calls no R RNG draw or RNG state function", {
     .dir <- .rngPkgDir("src")
     skip_if(is.null(.dir), "package src/ sources not available")
-    .re <- paste0(
-      "\\bR::r[a-z]+\\s*\\(|\\bRf_r[a-z]+\\s*\\(|\\bRcpp::r[a-z]+\\s*\\(|",
-      "\\b(unif_rand|norm_rand|exp_rand|GetRNGstate|PutRNGstate)\\s*\\("
+    .draws <- c(
+      "rnorm",
+      "runif",
+      "rbinom",
+      "rpois",
+      "rgamma",
+      "rbeta",
+      "rexp",
+      "rchisq",
+      "rlnorm",
+      "rweibull",
+      "rlogis",
+      "rcauchy",
+      "rgeom",
+      "rnbinom",
+      "rhyper",
+      "rmultinom",
+      "rsignrank",
+      "rwilcox",
+      "sample"
     )
-    .files <- list.files(.dir, pattern = "[.](c|cc|cpp|h|hpp)$", full.names = TRUE)
-    .files <- .files[!grepl("RcppExports", .files)]
-    .hits <- unlist(lapply(.files, function(f) {
+    .alt <- paste(.draws, collapse = "|")
+    # a draw through R's or Rcpp's API, Rcpp sugar called bare (using namespace
+    # Rcpp; rt and rf are common variable names, so only qualified), an RNG
+    # state function, or an Rcpp RNGScope (GetRNGstate()/PutRNGstate())
+    .reCall <- paste0(
+      "\\bR::r[a-z]+\\s*\\(|\\bRf_r[a-z]+\\s*\\(|\\bRcpp::r[a-z]+\\s*\\(|",
+      "(?<![\\w:.>])(",
+      .alt,
+      ")\\s*\\(|",
+      "\\b(unif_rand|norm_rand|exp_rand|GetRNGstate|PutRNGstate|RNGScope)\\b"
+    )
+    # an R RNG function reached by name from C++: Function("runif"),
+    # Rf_install("rnorm"), env["sample"] (not Rcpp's named argument _["..."])
+    .reName <- paste0(
+      "\\b(Function(\\s+\\w+)?|Rf_install|install|Rf_findFun|findFun)\\s*\\(\\s*\"(",
+      .alt,
+      "|set\\.seed|RNGkind)\"|",
+      "(?<!\\b_)\\[\\s*\"(",
+      .alt,
+      "|set\\.seed|RNGkind)\"\\s*\\]"
+    )
+    .scanC <- function(f) {
       .txt <- paste(readLines(f, warn = FALSE), collapse = "\n")
-      # drop comments, keeping line breaks so line numbers stay right
-      .txt <- gsub("/\\*.*?\\*/", "", .txt, perl = TRUE)
+      # drop comments, keeping their line breaks so line numbers stay right
+      .m <- gregexpr("(?s)/\\*.*?\\*/", .txt, perl = TRUE)
+      regmatches(.txt, .m) <- lapply(regmatches(.txt, .m), function(x) {
+        gsub("[^\n]", "", x)
+      })
       .lines <- sub("//.*$", "", strsplit(.txt, "\n", fixed = TRUE)[[1]])
-      .w <- grep(.re, .lines, perl = TRUE)
+      # calls are looked for outside string literals, names inside them
+      .code <- gsub("\"(\\\\.|[^\"\\\\])*\"", "\"\"", .lines, perl = TRUE)
+      .w <- sort(unique(c(
+        grep(.reCall, .code, perl = TRUE),
+        grep(.reName, .lines, perl = TRUE)
+      )))
       if (length(.w)) sprintf("%s:%d %s", basename(f), .w, trimws(.lines[.w]))
-    }))
+    }
+    .files <- list.files(.dir, pattern = "[.](c|cc|cpp|h|hpp)$", full.names = TRUE)
+    # Rcpp's generated exports carry an RNGScope each
+    .files <- .files[!grepl("RcppExports", .files)]
+    .hits <- unlist(lapply(.files, .scanC))
     expect_identical(.hits, NULL)
+    # the scan sees every form above, and none of the look-alikes
+    .tmp <- withr::local_tempfile(fileext = ".cpp")
+    writeLines(
+      c(
+        "/* runif(1)",
+        "   rnorm(1) */",
+        "double a = R::rnorm(0.0, 1.0);",
+        "double b = Rf_runif(0.0, 1.0);",
+        "NumericVector c = Rcpp::rnorm(3);",
+        "NumericVector d = runif(1, 1.0, 2.0);",
+        "IntegerVector e = sample(10, 2);",
+        "double g = unif_rand();",
+        "GetRNGstate();",
+        "Rcpp::RNGScope scope;",
+        "Function h(\"rnorm\");",
+        "SEXP i = Rf_install(\"sample\");",
+        "Function j = env[\"runif\"];",
+        "double k = rt(o, t) + rf(1); // runif(1)",
+        "stop(\"a sample (%d) of runif(\");",
+        "List l = List::create(_[\"sample\"] = 1);",
+        "double m = rxUnifEng(0.0, 1.0) + x.rnorm(1);"
+      ),
+      .tmp
+    )
+    expect_equal(sub(" .*", "", .scanC(.tmp)), sprintf("%s:%d", basename(.tmp), 3:13))
   })
 
   test_that("threefry draw sites leave R's RNG untouched once rxode2 is seeded", {
