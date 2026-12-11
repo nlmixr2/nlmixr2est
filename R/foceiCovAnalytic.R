@@ -4409,6 +4409,28 @@
   TRUE
 }
 
+# rxSolve() of an augmented model leaves its (wider) event-sensitivity shape installed;
+# .foceiAnalyticRxSolve() puts back the shape that was live on entry.
+.foceiEsShapeSave <- function() {
+  tryCatch(get(".rxEventSensShapeSave", envir = asNamespace("rxode2"))(), error = function(e) NULL)
+}
+
+.foceiEsShapeRestore <- function(buf) {
+  # .rxEventSensShapeRestore() returns NULL on success and errors on a foreign buffer
+  .ok <- !is.null(buf) &&
+    tryCatch(
+      {
+        get(".rxEventSensShapeRestore", envir = asNamespace("rxode2"))(buf)
+        TRUE
+      },
+      error = function(e) FALSE
+    )
+  if (!.ok) {
+    tryCatch(rxode2::rxEventSensDeactivate(), error = function(e) NULL)
+  }
+  invisible(.ok)
+}
+
 #' Solve an augmented sensitivity model at its observation (EVID 0) records
 #'
 #' The one rxSolve() of an augmented model, for a subject ([.foceiAnalyticSolveFA]) or
@@ -4422,6 +4444,8 @@
 #' @noRd
 .foceiAnalyticRxSolve <- function(aug, params, ev, tol) {
   .foceiAnalyticNote(NULL)
+  .esKeep <- .foceiEsShapeSave()
+  on.exit(.foceiEsShapeRestore(.esKeep), add = TRUE)
   # DDE: force pure dop853 (dense, no Jacobian).  Its 8th-order dense history reproduces the
   # delayed sensitivity solve exactly and needs no Jacobian, so it sidesteps the composite/ros4
   # on-the-fly Jacobian generation for this THETA/ETA-named augmented model.
