@@ -30,6 +30,7 @@ impmapControl(
   impSeed = 42L,
   covMethod = c("imp", "analytic", "r,s", "r", "s", "sa", ""),
   covNewtonWarn = 1,
+  covCrossLegs = 2L,
   qr = FALSE,
   qrShift = TRUE,
   qrRefresh = TRUE,
@@ -37,7 +38,7 @@ impmapControl(
   sir = FALSE,
   sirSample = NULL,
   muModel = c("lin", "none"),
-  combSens = TRUE
+  combSens = NULL
 )
 }
 \arguments{
@@ -486,6 +487,11 @@ FOCEi objective at the estimate, `0.5 * g' H^-1 g` in OFV units, exceeds
 this value: the standard errors then belong to no optimum.  The value is
 kept as `fit$covNewtonDecrement`.  Use `NA` or `Inf` to skip it.}
 
+\item{covCrossLegs}{Points the `covMethod = "imp"` finite-difference
+Hessian takes for each theta-theta cross term: `2` (default; the (+,+) and
+(-,-) corners with the diagonal legs) or `4` (all four corners).  A
+`covFallback` to `"imp"` uses the [impCovControl()] defaults instead.}
+
 \item{qr}{When `TRUE`, draw quasi-random (Sobol low-discrepancy) importance
 samples instead of pseudo-random Gaussian samples (QRPEM, Leary &
 Dunlavey PAGE 2012); the E-step integrals converge at O(1/N) instead of
@@ -558,19 +564,13 @@ uses `sirSample` equal-weight resampled points per subject instead of all
 \item{muModel}{Mu-referencing variant for the MAP inner problem; for
 `impmapControl()` this is always `"lin"` and cannot be changed.}
 
-\item{combSens}{When `TRUE` (the default) and there are non-mu (structural
-or residual-error) thetas to estimate, carry their sensitivity columns on
-the INNER model itself (the combined eta+theta sensitivity build, #958)
-instead of compiling and solving a separate, dedicated model for them.
-With `sir=FALSE` (the default) the E-step's own per-sample inner solve
-then supplies the M-step's Newton step directly, with no second solve --
-roughly halving the ODE solving the theta-sensitivity Newton step costs.
-Set `FALSE` to use the older two-model path instead. (Earlier versions
-shipped `FALSE` as the default: on a `linCmt()` model with a single
-non-mu structural theta, `combSens=TRUE`/`FALSE` measurably disagreed --
-not `combSens` moving the answer, but an unrelated pre-existing bug in
-how the shared solve pool swapped between peer models, since fixed. The
-two now agree on every fixture measured, so `TRUE` is the default.)}
+\item{combSens}{Where the sensitivity columns of the non-mu (structural or
+residual-error) thetas live.  `TRUE` carries them on the inner model (the
+combined eta+theta build, #958); `FALSE` uses a separate model without
+eta sensitivities, which the E-step solves once per sample for both the
+weight and the M-step's Newton step (#1704).  `NULL` (the default) uses
+`FALSE` when every endpoint is an untransformed Gaussian, otherwise
+`TRUE`.}
 }
 \value{
 impmapControl object
