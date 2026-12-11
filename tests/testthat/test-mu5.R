@@ -221,6 +221,16 @@ test_that("mu5 written as an if/else is read at both covariate levels (#1950)", 
   .m <- rxode2::rxode2(.catCovIfMod("if (SEX == 1) {\nf1 <- 1 + clSex\nf(depot) <- 0.5\n} else {\nf1 <- 1\n}"))
   .r <- suppressWarnings(.uiApplyMuRewrite(.m, "saem", .d, saemControl()))
   expect_true(is.null(.r) || "f1" %in% unlist(lapply(.r$ui$lstExpr, .muAssigned)))
+  .f <- .catCovMod
+  body(.f)[[3]][[2]][[2]] <- quote(if (SEX == 1) {
+    cl <- exp(tcl + eta.cl) * (1 + clSex)
+    f(depot) <- 0.5
+  } else {
+    cl <- exp(tcl + eta.cl)
+  })
+  expect_null(.muParamName(body(.f)[[3]][[2]][[2]]))
+  .r <- suppressWarnings(.uiApplyMuRewrite(rxode2::rxode2(.f), "saem", .d, saemControl()))
+  expect_null(.r)
 })
 
 test_that("mu5 written as an if/else fits as the arithmetic form does (#1950)", {

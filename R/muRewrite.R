@@ -117,7 +117,7 @@
   if (.muIsAssign(e)) {
     return(if (is.name(e[[2]])) as.character(e[[2]]) else NULL)
   }
-  if (!is.call(e) || !identical(e[[1]], quote(`if`))) {
+  if (!is.call(e) || !identical(e[[1]], quote(`if`)) || .muAssignsOther(e)) {
     return(NULL)
   }
   .a <- .muAssigned(e)
