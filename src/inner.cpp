@@ -3214,9 +3214,8 @@ struct LikInner0DensityOnly {
 // Whether this likInner0() call may skip the eta sensitivities.  It may not when
 // the density itself reads them (FO, an external contributor) or reads columns
 // only the inner model has (the llik-forced censoring columns, #992), nor for
-// a linCmt() model's pred model: its linCmt() states differ from the inner
-// model's layout that rxode2's solve options carry, so its solve is refused.
-// The theta-sens model carries linCmt() sensitivities and solves (#1941).
+// a linCmt() model: the pred (or theta-sens) model's linCmt() states differ from
+// the inner model's layout that rxode2's solve options carry, so its solve is refused.
 // Density-only likInner0() solves (odeSwapInfo_()$likDensityOnlyN).
 static std::atomic<int> _likDensityOnlyN(0);
 int likDensityOnlyN() { return _likDensityOnlyN.load(std::memory_order_relaxed); }
@@ -3227,14 +3226,16 @@ static inline bool likDensityBaseOk() {
 }
 
 // Whether the E-step can take its weights and its theta-sensitivity harvest from one
-// solve of the separate theta-sensitivity model (not loaded under combSens).
+// solve of the separate theta-sensitivity model (not loaded under combSens).  Not
+// for linCmt(): its parallel E-step harvest depends on the thread count (#1941).
 bool impThetaSensDensityOk() {
   // FOCE "nonmem" solves the inner model for its eta=0 R inside the E-step
   return likDensityBaseOk() && !op_focei.combSens && op_focei.impThetaSensDensity &&
     !(op_focei.interaction == 0 && op_focei.foceType == 0) &&
     op_focei.impThetaSensIdx.size() > 0 && odeSwapLoaded(odeSlotThetaSens) &&
     rxThetaSens.calc_lhs != NULL && op_focei.thetaSensPredOffset >= 0 &&
-    op_focei.thetaSensROffset >= 0 && op_focei.thetaSensNlhs > 0;
+    op_focei.thetaSensROffset >= 0 && op_focei.thetaSensNlhs > 0 &&
+    !odeSwapSlotLinCmt(odeSlotThetaSens);
 }
 
 // The density-only mode this likInner0() call runs in (impLikFull: none).

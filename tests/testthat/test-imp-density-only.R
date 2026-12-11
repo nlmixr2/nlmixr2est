@@ -99,13 +99,12 @@ nmTest({
     .n0 <- .densityN()
     rxode2::rxSetSeed(42)
     # the pred model carries fewer linCmt() states than the inner model, so
-    # its solve was refused and the covariance step aborted the fit.
-    # combSens = TRUE: with FALSE the weights come from the theta-sens model
+    # its solve was refused and the covariance step aborted the fit
     .f <- suppressWarnings(suppressMessages(nlmixr2(
       .lin,
       nlmixr2data::theo_sd,
       "impmap",
-      impmapControl(print = 0L, nIter = 3L, isample = 50L, auto = FALSE, combSens = TRUE)
+      impmapControl(print = 0L, nIter = 3L, isample = 50L, auto = FALSE)
     )))
     expect_true(is.finite(as.numeric(.f$objf)))
     expect_true(all(is.finite(diag(.f$cov))))
