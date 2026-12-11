@@ -178,13 +178,16 @@ is.latex <- function() {
   .upper <- rep_len(upper, .np)
   .steps <- ctl$rhobeg * 10^-(1:4)
   .cost <- 2L * .np + length(.steps)
-  .was <- NULL
+  # the recording state to put back, cleared once restored so the release on exit is a no-op
+  .held <- new.env(parent = emptyenv())
+  .held$was <- NULL
   .release <- function() {
     if (is.function(hold)) {
       hold(FALSE)
     }
-    if (!is.null(.was)) {
-      record(.was)
+    if (!is.null(.held$was)) {
+      record(.held$was)
+      .held$was <- NULL
     }
   }
   on.exit(.release(), add = TRUE)
@@ -200,7 +203,7 @@ is.latex <- function() {
       hold(TRUE)
     }
     if (is.function(record)) {
-      .was <- record(FALSE)
+      .held$was <- record(FALSE)
     }
     .x <- ret$par
     .h <- ctl$rhobeg / 100
@@ -352,13 +355,17 @@ is.latex <- function() {
   .upper <- rep_len(upper, .np)
   .n <- 0L
   .sLast <- rep(1, .np)
-  .was <- NULL
+  # (the recording state to put back, kept in an environment so the release can clear it: the
+  # release runs after every probe and again on exit, and must put the state back only once)
+  .st <- new.env(parent = emptyenv())
+  .st$was <- NULL
   .release <- function() {
     if (is.function(hold)) {
       hold(FALSE)
     }
-    if (!is.null(.was)) {
-      record(.was)
+    if (!is.null(.st$was)) {
+      record(.st$was)
+      .st$was <- NULL
     }
   }
   on.exit(.release(), add = TRUE)
@@ -368,7 +375,7 @@ is.latex <- function() {
       break
     }
     if (is.function(record)) {
-      .was <- record(FALSE)
+      .st$was <- record(FALSE)
     }
     # the probes' centre, evaluated before the hold so the hold puts the
     # inner state back at the point kept
@@ -781,15 +788,17 @@ is.latex <- function() {
       ),
       # a hold is signalled by a condition raised from objfun, which trust
       # reports as an error in the call; that is control flow, not a run note
+      # (an error kept by `.trustOuterGuard()` is reported by `.trustOuterRaise()` instead)
       warning = function(w) {
         if (
-          state$snapPending &&
+          (state$snapPending || !is.null(state$error)) &&
             grepl("call to objfun", conditionMessage(w), fixed = TRUE)
         ) {
           invokeRestart("muffleWarning")
         }
       }
     )
+    .trustOuterRaise(state)
     .used <- .used + .ret$iterations
     .left <- .left - .ret$iterations
     if (state$snapPending) {
@@ -1017,7 +1026,44 @@ is.latex <- function() {
   .s$snapPending <- FALSE
   .s$snapNew <- rep(FALSE, length(lower))
   .s$activeChanges <- 0L
+  .s$error <- NULL
   .s
+}
+
+#' Keep an error raised by the outer objective, gradient or Hessian
+#'
+#' `RcppTrust::trust()` catches an error raised inside its objective function and returns as if the
+#' iterations had run out, so the fit looked like it had stopped after one evaluation and nothing said why.
+#' The error is stopped here again (trust still ends) after it is stored, and `.trustOuterRun()` reports it.
+#' @param expr the call of the objective, gradient or curvature
+#' @param state `.trustOuterState()` output
+#' @return the value of `expr`
+#' @noRd
+.trustOuterGuard <- function(expr, state) {
+  tryCatch(
+    expr,
+    error = function(e) {
+      if (is.null(state$error)) {
+        state$error <- e
+      }
+      stop(e)
+    }
+  )
+}
+
+#' Say that the outer trust run ended on an error of the objective, gradient or Hessian
+#'
+#' The error is raised again as it is, as `nlminb`, `bobyqa` and `lbfgsb3c` do when their objective fails, so the
+#' fit stops and says why instead of ending at its current point as if the iterations had run out.
+#' @param state `.trustOuterState()` output
+#' @return `NULL`, invisibly
+#' @noRd
+.trustOuterRaise <- function(state) {
+  .e <- state$error
+  if (is.null(.e)) {
+    return(invisible(NULL))
+  }
+  stop(.e)
 }
 
 #' The value/gradient/Hessian function `RcppTrust::trust()` calls
@@ -1086,7 +1132,7 @@ is.latex <- function() {
       # a (re)start at the incumbent: already known
       return(list(value = .inc$value, gradient = .inc$gm, hessian = .inc$hm))
     }
-    .v <- fn(x)
+    .v <- .trustOuterGuard(fn(x), state)
     if (!is.finite(.v)) {
       return(.reject)
     }
@@ -1094,11 +1140,11 @@ is.latex <- function() {
       # cannot be accepted: value only
       return(list(value = .v, gradient = .inc$gm, hessian = .inc$hm))
     }
-    .g <- gr(x)
+    .g <- .trustOuterGuard(gr(x), state)
     if (length(.g) != .n || !all(is.finite(.g))) {
       return(.reject)
     }
-    .h <- curvature$hessian(x, .g)
+    .h <- .trustOuterGuard(curvature$hessian(x, .g), state)
     if (is.null(.h) || !all(is.finite(.h))) {
       return(.reject)
     }
@@ -6652,7 +6698,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       .ret$control$zeroGradFirstReset <- TRUE
     }
     .ret$control$nF <- 0
-    .estNew <- .est0 + 0.2 * .n * abs(.est0) * stats::runif(length(.est0)) - 0.1 * .n
+    .estNew <- .est0 + 0.2 * .n * abs(.est0) * rxode2::rxunif(n = length(.est0)) - 0.1 * .n
     .estNew <- vapply(
       seq_along(.est0),
       function(.i) {
