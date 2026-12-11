@@ -2,6 +2,10 @@
 
 ## New features
 
+- A free diagonal omega that ends on its upper search bound (`foceiControl(diagOmegaBoundUpper = 5)`,
+  start value x 5) is now named in `$runInfo` ("omega at upper bound"), as the lower bound
+  already was.  Without it, FOCE fits whose objective keeps falling as a variance grows stopped
+  there with only the optimizer's "relative convergence" message.  `omegaCollapseWarn = NA` disables it.
 - Laplace/AGQ fits that use the exact inner Hessian now warn, once at the final
   estimates, naming the subjects whose `-H_i` is indefinite or has
   `lambda_min / lambda_max < 1e-8`.  There the objective is ill-posed

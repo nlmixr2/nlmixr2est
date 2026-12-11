@@ -1182,7 +1182,7 @@
 #'
 #' @param omegaCollapseWarn Warn (in `$runInfo`) when a free diagonal omega
 #'   ends below this fraction of its initial estimate, or at its
-#'   `diagOmegaBoundLower` bound.  Use `NA` or `0` to disable.
+#'   `diagOmegaBoundLower` or `diagOmegaBoundUpper` bound.  Use `NA` or `0` to disable.
 #'
 #' @param collapseProbe When `TRUE`, an omega flagged by `omegaCollapseWarn`
 #'   is raised back to its initial estimate and the problem re-fit from there;

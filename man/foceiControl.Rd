@@ -1595,7 +1595,7 @@ skips the final back-transform.}
 
 \item{omegaCollapseWarn}{Warn (in `$runInfo`) when a free diagonal omega
 ends below this fraction of its initial estimate, or at its
-`diagOmegaBoundLower` bound.  Use `NA` or `0` to disable.}
+`diagOmegaBoundLower` or `diagOmegaBoundUpper` bound.  Use `NA` or `0` to disable.}
 
 \item{thetaBoundWarn}{Warn (in `$runInfo`) when an estimated theta ends
 within this tolerance of a finite `lower`/`upper` bound, relative to the

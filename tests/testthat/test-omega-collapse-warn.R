@@ -3,20 +3,20 @@ test_that("collapsed and bound-pinned omegas are named", {
   .final <- c(eta.cl = 0.08, eta.v = 0.0055, eta.ka = 0.005)
   expect_identical(
     .omegaCollapsed(.ini, .final, 1e-3),
-    list(collapsed = "eta.v", bound = character(0))
+    list(collapsed = "eta.v", bound = character(0), upper = character(0))
   )
   expect_identical(
     .omegaCollapsed(.ini, .final, 1e-3, 100),
-    list(collapsed = "eta.v", bound = "eta.ka")
+    list(collapsed = "eta.v", bound = "eta.ka", upper = character(0))
   )
   # a legitimately small omega near its start is left alone
   expect_identical(
     .omegaCollapsed(c(eta.cl = 0.01), c(eta.cl = 0.008), 1e-3, 100),
-    list(collapsed = character(0), bound = character(0))
+    list(collapsed = character(0), bound = character(0), upper = character(0))
   )
   expect_identical(
     .omegaCollapsed(.ini, .final, NA_real_, 100),
-    list(collapsed = character(0), bound = character(0))
+    list(collapsed = character(0), bound = character(0), upper = character(0))
   )
   # etas missing from either side are ignored
   expect_identical(
@@ -132,7 +132,7 @@ test_that("a block omega is checked on the parameters FOCEi bounds", {
   expect_identical(.omegaCollapseAtBound(.om0, .om, 100)$at, "eta.a")
   expect_identical(
     .omegaCollapsed(diag(.om0), diag(.om), 1e-3, 100, .om0, .om),
-    list(collapsed = character(0), bound = "eta.a")
+    list(collapsed = character(0), bound = "eta.a", upper = character(0))
   )
   expect_identical(.omegaCollapsed(diag(.om0), diag(.om), 1e-3, 100)$bound, character(0))
   # an unrelated eta on a very different scale does not change the result
@@ -188,4 +188,18 @@ test_that("a block omega is checked on the parameters FOCEi bounds", {
   .il <- diag(3) != 0
   .il[1, 3] <- .il[3, 1] <- TRUE
   expect_identical(.omegaNzBlocks(.il), list(c(1L, 3L), 2L))
+})
+
+test_that("omegas pinned on the upper bound are named", {
+  .ini <- c(eta.cl = 0.1, eta.v = 0.3, eta.ka = 0.5)
+  .final <- c(eta.cl = 0.5, eta.v = 0.31, eta.ka = 2)
+  expect_identical(.omegaCollapsed(.ini, .final, 1e-3, 100)$upper, character(0))
+  expect_identical(.omegaCollapsed(.ini, .final, 1e-3, boundUpper = 5)$upper, "eta.cl")
+  .om0 <- diag(c(eta.cl = 0.1, eta.v = 0.3))
+  dimnames(.om0) <- list(c("eta.cl", "eta.v"), c("eta.cl", "eta.v"))
+  .om <- .om0
+  .om[1, 1] <- 0.5
+  expect_identical(.omegaCollapseAtBound(.om0, .om, 5, upper = TRUE)$at, "eta.cl")
+  expect_identical(.omegaCollapsed(diag(.om0), diag(.om), 1e-3, omega0 = .om0, omega = .om, boundUpper = 5)$upper, "eta.cl")
+  expect_match(.omegaCollapseWarnMsg("eta.cl", 5, bound = TRUE, upper = TRUE), "omega at upper bound (initial x 5", fixed = TRUE)
 })
