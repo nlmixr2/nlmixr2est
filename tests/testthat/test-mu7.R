@@ -34,6 +34,20 @@ test_that("mu7: the sign of a typical value comes from its bounds and start", {
   expect_null(.muNatSign(-100, 100, 30))
   expect_null(.muNatSign(-1, 1, -0.5))
   expect_null(.muNatSign(-Inf, Inf, 0))
+  expect_null(.muNatSign(0, Inf, 0))
+  expect_null(.muNatSign(-Inf, 0, 0))
+})
+
+test_that("mu7: the bounds carry over to the log scale", {
+  expect_equal(.muNatLogBounds(0, Inf, 1, TRUE), c(-Inf, Inf))
+  expect_equal(.muNatLogBounds(2, 100, 1, TRUE), log(c(2, 100)))
+  expect_equal(.muNatLogBounds(-100, 0, -1, TRUE), c(-Inf, log(100)))
+  expect_equal(.muNatLogBounds(-100, -2, -1, TRUE), log(c(2, 100)))
+  # an open bound with the sign forced by the start
+  expect_equal(.muNatLogBounds(-Inf, 100, structure(1, forced = TRUE), TRUE), c(-Inf, log(100)))
+  expect_equal(.muNatLogBounds(-100, Inf, structure(-1, forced = TRUE), TRUE), c(-Inf, log(100)))
+  # a method that ignores bounds
+  expect_equal(.muNatLogBounds(2, 100, 1, FALSE), c(-Inf, Inf))
 })
 
 test_that("mu7: the log transforms back-transform and carry the delta-method Jacobian", {
@@ -116,6 +130,20 @@ test_that("mu7: natural-scale typical values are mu-referenced, with notes from 
       line = "v <- exp(rxBoundedTr.tv + eta.v)",
       notes = .mu7Item("log(tv)"),
       bnd = log(c(2, 100))
+    ),
+    list(
+      v = "v <- tv * exp(eta.v)",
+      tv = "tv <- c(-100, -30, 0)",
+      line = "v <- -exp(rxBoundedTr.tv + eta.v)",
+      notes = .mu7Item("log(-tv)"),
+      bnd = c(-Inf, log(100))
+    ),
+    list(
+      v = "v <- tv * exp(eta.v)",
+      tv = "tv <- c(-100, -30, Inf)",
+      line = "v <- -exp(rxBoundedTr.tv + eta.v)",
+      notes = c(.mu7Item("log(-tv)"), "mu-referencing forces 'tv' to be negative"),
+      bnd = c(-Inf, log(100))
     )
   )
   for (.c in .cases) {
@@ -147,6 +175,14 @@ test_that("mu7: bounds a method does not enforce stay open, with a note", {
   .w <- .r$ui$iniDf$name == "rxBoundedTr.tv"
   expect_equal(c(.r$ui$iniDf$lower[.w], .r$ui$iniDf$upper[.w]), c(-Inf, Inf))
   expect_true(.r$restored)
+  # turning the transform off does not make the optimizer honor bounds
+  .r <- .mu7Run(
+    "v <- tv * exp(eta.v)",
+    "tv <- c(2, 30, 100)",
+    est = "mfocei",
+    control = mfoceiControl(print = 0, outerOpt = "uobyqa", boundedTransform = FALSE)
+  )
+  expect_true("bounds of 'tv' not enforced when mu-referenced" %in% .r$notes)
 })
 
 test_that("mu7: the log bounds hold the typical value in saem and mfocei", {
@@ -160,6 +196,8 @@ test_that("mu7: the log bounds hold the typical value in saem and mfocei", {
     ))
     expect_equal(fixef(.fit)[["tv"]], 40, tolerance = 1e-4, label = .est)
     expect_false(any(grepl("not enforced", .fit$runInfo, fixed = TRUE)), label = .est)
+    # saem's M-step holds the bound, so it is not reported as ignored
+    expect_false(any(grepl("ignored in 'saem'", .fit$runInfo, fixed = TRUE)), label = .est)
     .fit <- suppressMessages(suppressWarnings(
       nlmixr2(
         .muRwModel(.mu7Lines("v <- -tv * exp(eta.v)"), .mu7Ini("tv <- c(-100, -50, -40)")),
@@ -208,6 +246,9 @@ test_that("mu7: forms that are not exact or not mu-referenced are left alone", {
   .same("v <- tv / exp(eta.v)")
   # fixed
   .same("v <- tv * exp(eta.v)", "tv <- fix(30)")
+  # a zero start has no sign and no log
+  .same("v <- tv * exp(eta.v)", "tv <- 0")
+  .same("v <- tv * exp(eta.v)", "tv <- c(-Inf, 0, Inf)")
   # non-mu method, muRefCovAlg = FALSE, fast = TRUE
   .same("v <- tv * exp(eta.v)", est = "focei", control = foceiControl(print = 0))
   .same("v <- tv * exp(eta.v)", control = saemControl(print = 0, muRefCovAlg = FALSE))
