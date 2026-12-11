@@ -145,6 +145,7 @@ nmTest({
         eta.v ~ 0.1
         a1.sd <- 0.8
         p.sd <- 0.2
+        p2.sd <- 0.1
       })
       model({
         ka <- exp(tka)
@@ -153,9 +154,10 @@ nmTest({
         d/dt(depot) <- -ka * depot
         d/dt(center) <- ka * depot - cl / v * center
         cp <- center / v
-        cq <- center * 0.5
+        d/dt(eff) <- 0.1 * (1 - cp / (cp + 2)) - 0.1 * eff
+        eff(0) <- 1
         cp ~ add(a1.sd) | cpA
-        cq ~ prop(p.sd) | effB
+        eff ~ add(p.sd) + prop(p2.sd) | effB
       })
     }
     ctl <- laplaceControl(
@@ -166,13 +168,17 @@ nmTest({
       maxOuterIterations = 0L,
       rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
     )
-    clean <- function() unlink(list.files(rxode2::rxTempDir(), "^focei-.*[.]rds$", full.names = TRUE))
+    clean <- function() {
+      unlink(list.files(rxode2::rxTempDir(), "^focei-.*[.]rds$", full.names = TRUE))
+      .c <- nlmixr2est:::.foceiAnalyticAugCache
+      rm(list = ls(.c, all.names = TRUE), envir = .c)
+    }
     fit <- function() suppressMessages(suppressWarnings(nlmixr2(mod, dat, "laplace", ctl)))
-    txt <- function(f) as.character(f$env$foceiModel$innerHess2$model)
+    txt <- function(f) rxode2::rxNorm(f$env$foceiModel$outer)
     clean()
     split <- fit()
     clean()
-    local_mocked_bindings(.foceiEndpointPreds = function(ui, s) NULL)
+    local_mocked_bindings(.foceiEndpointPreds = function(ui, s) NULL, .package = "nlmixr2est")
     plain <- fit()
     clean()
     # the model text changed (the split is used) ...
