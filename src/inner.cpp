@@ -17893,17 +17893,6 @@ static double foceiTakeImpCovTime(Environment e, bool doPredOnly) {
   return impCovTime;
 }
 
-//' Fit/Evaluate FOCEi
-//'
-//' This shouldn't be called directly.
-//'
-//' @param e Environment
-//'
-//' @return A focei fit object
-//'
-//' @keywords internal
-//' @export
-//[[Rcpp::export]]
 // options(nlmixr2est.objLagrangian = NULL (default: on where it applies) | FALSE | TRUE | 1 | 2): the objective as the
 // Lagrangian at the computed mode.  Default ("auto"): on once the adjoint route or a forward gradient without the eta
 // polish has stored a multiplier; a forward route with the exact-Hessian polish never stores one, so it stays plain.
@@ -17927,6 +17916,18 @@ static void lapHRegister(const List &model) {
   RObject lh = model["lapHMod"];
   odeSwapRegister(odeSlotLapH, "laph", lh, &rxLapH);
 }
+
+//' Fit/Evaluate FOCEi
+//'
+//' This shouldn't be called directly.
+//'
+//' @param e Environment
+//'
+//' @return A focei fit object
+//'
+//' @keywords internal
+//' @export
+//[[Rcpp::export]]
 Environment foceiFitCpp_(Environment e){
   focei_wall_clock::time_point wallT0 = focei_wall_clock::now();
   _foceiProgInPlace = nmProgressInPlace();
