@@ -53,6 +53,11 @@
   the fit silently used a finite-difference gradient: such fits are now 15 to
   80 times faster per gradient.
 
+- `est = "imp"`/`"impmap"` with `combSens = FALSE` (the default for Gaussian
+  endpoints) on a `linCmt()` model again takes the E-step weights and the
+  theta-sensitivity harvest from one theta-sensitivity solve, instead of
+  solving every sample again in the M-step (#1941).
+
 ## Changed defaults
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now
