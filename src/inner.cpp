@@ -1817,7 +1817,7 @@ struct SolvePurposeScope {
 // per subject: the inner Hessian at the mode of the last objective evaluation, n1qn1's seed for the next one
 static std::vector<arma::mat> _hSeedKept;
 static void hSeedKeep(int likId, int id, const mat &H) {
-  if (likId == 0 && !op_focei.calcGrad && id >= 0 && (size_t)id < _hSeedKept.size()) _hSeedKept[id] = H;
+  if (likId == 0 && id >= 0 && (size_t)id < _hSeedKept.size()) _hSeedKept[id] = H;
 }
 
 static void solveCountsReset() {
@@ -4645,6 +4645,11 @@ static bool refineFocePlusEta(double *eta, int id) {
   }
 }
 
+// the base point's (the final objective's) and the fit's own evaluations; not a derivative leg or a covariance probe
+static void hSeedKeepBase(int likId, int id, const mat &H) {
+  if (_finalObfCalc || (!op_focei.calcGrad && !_covEtaStartOn)) hSeedKeep(likId, id, H);
+}
+
 double LikInner2(double *eta, int likId, int id) {
   focei_ind *fInd = &(inds_focei[id]);
   if (!refineFocePlusEta(eta,id)) {
@@ -4680,9 +4685,8 @@ double LikInner2(double *eta, int likId, int id) {
     if (_finalObfCalc) {
       std::copy(H.begin(), H.end(),
                 op_focei.gH + id*op_focei.neta*op_focei.neta);
-    } else {
-      hSeedKeep(likId, id, H);
     }
+    hSeedKeepBase(likId, id, H);
     // - sum(log(H.diag()));
     double logH0diag = 0.0;
     for (unsigned int j = H0.n_rows; j--;){
@@ -4842,13 +4846,42 @@ static bool evaluateInner(double *eta, int id, FoceiInnerResult &result, mat &H,
 }
 
 // n1qn1's starting matrix from the subject's Hessian at the mode of the last objective evaluation (an earlier theta:
-// it only seeds the quasi-Newton update), without a solve.  Not for the final objective, a derivative leg or the
-// covariance step: those keep the fresh seed.
+// it only seeds the quasi-Newton update), without a solve.  The covariance step and its derivative legs start from
+// the Hessian of the base point (the final objective's); only the final objective itself keeps the fresh seed.
 static bool warmZmKept(int id, mat &H) {
-  if (op_focei.calcGrad || _finalObfCalc || _covEtaStartOn || id < 0 || (size_t)id >= _hSeedKept.size()) return false;
+  if (_finalObfCalc || id < 0 || (size_t)id >= _hSeedKept.size()) return false;
   if (op_focei.conditionalHessianRequested || _hSeedKept[id].n_rows != (arma::uword)op_focei.neta) return false;
   H = _hSeedKept[id];
   return H.is_finite();
+}
+
+// A covariance step's leg (or derivative leg) starts at the base point's mode and n1qn1 stops once the score is a
+// fixed fraction of the (already small) start score, so the leg's inner mode keeps an error that the difference
+// reads.  One Newton step with the base point's stored Hessian costs one solve and cuts the score further; it is
+// kept only when the score falls.
+void innerCost(int *ind, int *n, double *x, double *f, double *g, int *ti, float *tr, double *td, int *id);
+static double sumSq(const double *v, int n) {
+  double s = 0.0;
+  for (int i = 0; i < n; ++i) s += v[i] * v[i];
+  return s;
+}
+static void legPolish(int id, int n, double *x, double *f, double *g) {
+  mat H;
+  focei_ind *fInd = &(inds_focei[id]);
+  if (!(op_focei.calcGrad || _covEtaStartOn) || _finalObfCalc || fInd->badSolve != 0) return;
+  if (!R_FINITE(*f) || !warmZmKept(id, H)) return;
+  vec step(n);
+  if (!solve(step, H, vec(g, n, false), solve_opts::no_approx)) return;
+  std::vector<double> xn(x, x + n), gn(g, g + n);
+  for (int i = 0; i < n; ++i) xn[i] -= step[i];
+  int ind = 4, izs = 0, idl = id;
+  float rzs = 0.0f;
+  double fn = 0.0, dzs = 0.0;
+  innerCost(&ind, &n, xn.data(), &fn, gn.data(), &izs, &rzs, &dzs, &idl);
+  if (!R_FINITE(fn) || fInd->badSolve == 1 || !(sumSq(gn.data(), n) < sumSq(g, n))) return;
+  std::copy(xn.begin(), xn.end(), x);
+  std::copy(gn.begin(), gn.end(), g);
+  *f = fn;
 }
 
 // n1qn1 uses this Hessian only as its starting seed.
@@ -5587,6 +5620,7 @@ static inline int innerOpt1(int id, int likId) {
       if (_lastStart && candEta.empty()) return 0;
       continue;
     }
+    legPolish(id, npar, fInd->x, &f, fInd->g);
     keepBest(); keepCand(fInd->badSolve == 0);
     nF = fInd->nInnerF-nF;
     // REprintf("innerCost id: %d, fInd->nInnerF: %d", id, fInd->nInnerF);
