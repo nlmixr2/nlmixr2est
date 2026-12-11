@@ -1,7 +1,7 @@
 # Rewrites of a parameter line into a mu-referenced exp(), as in
 # `exp(tcl + eta.cl) * (WT/70)^b` -> `exp(tcl + eta.cl + b*log(WT/70))` (mu6)
 # and `tv * exp(eta.v)` -> `exp(log(tv) + eta.v)` (mu7, #1724), along with
-# `(1 + theta*SEX)` (mu5, #1315).  A parameter is read as symengine loads the
+# `(1 + theta*SEX)` (mu5, #1315; also as an if/else, #1950).  A parameter is read as symengine loads the
 # model (through its intermediates and if/else); its factors are flattened
 # (`*`, `/`, parentheses), its exp() factors merged, and each rule moves the
 # factors it recognizes into the exponent.  The intermediates it no longer
@@ -307,6 +307,11 @@
     return(NULL)
   }
   .m <- .mu5Match(f$e, ctx$thetas, ctx$binCovs)
+  .cov <- if (is.null(.m)) NULL else as.name(.m[["cov"]])
+  if (is.null(.m)) {
+    .m <- .mu5Levels(f$e, ctx)
+    .cov <- .m$cov
+  }
   if (is.null(.m) || !(ctx$est[[.m[["theta"]]]] > -1)) {
     return(NULL)
   }
@@ -317,9 +322,48 @@
     internal = .in,
     type = "log1p",
     initTrans = log1p(ctx$est[[.th]]),
-    term = bquote(.(as.name(.in)) * .(as.name(.m[["cov"]]))),
+    term = bquote(.(as.name(.in)) * .(.cov)),
     note = paste0(.muLabel(5), " item: log(1+", .th, ")")
   )
+}
+
+#' mu5 written as an if/else: `1` at one level of a 0/1 covariate, `1 + theta`
+#' at the other
+#'
+#' symengine loads `if (SEX == 1) f <- 1 + s else f <- 1` as an `ifelse()` or
+#' as the blend `(1 + s)*(SEX == 1) + (1 - (SEX == 1))`; either is read by its
+#' values at both levels.
+#'
+#' @param e factor
+#' @param ctx rewrite context
+#' @return `list(theta=, cov=)`, `cov` the covariate expression multiplying the
+#'   theta (`SEX` or `(1 - SEX)`), or `NULL`
+#' @noRd
+.mu5Levels <- function(e, ctx) {
+  .v <- all.vars(e)
+  .th <- intersect(.v, ctx$thetas)
+  .cv <- intersect(.v, ctx$binCovs)
+  if (length(.v) != 2L || length(.th) != 1L || length(.cv) != 1L) {
+    return(NULL)
+  }
+  .at <- function(cv, th) {
+    .env <- new.env(parent = mu2env)
+    assign(.cv, cv, envir = .env)
+    assign(.th, th, envir = .env)
+    .r <- tryCatch(as.numeric(eval(e, .env)), error = function(e) NA_real_)
+    if (length(.r) == 1L) .r else NA_real_
+  }
+  .s <- c(0.13, -0.27, 0.71)
+  .lev <- vapply(.s, function(th) c(.at(0, th), .at(1, th)), numeric(2))
+  .is <- function(x, y) all(is.finite(x)) && all(abs(x - y) < 1e-12)
+  .cov <- as.name(.cv)
+  if (.is(.lev[1, ], 1) && .is(.lev[2, ], 1 + .s)) {
+    return(list(theta = .th, cov = .cov))
+  }
+  if (.is(.lev[1, ], 1 + .s) && .is(.lev[2, ], 1)) {
+    return(list(theta = .th, cov = bquote((1 - .(.cov)))))
+  }
+  NULL
 }
 
 #' Does an exp() argument hold its own typical value?

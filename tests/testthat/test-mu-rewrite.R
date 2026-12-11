@@ -106,6 +106,19 @@ test_that("mu5/mu6/mu7 read a parameter as symengine loads it, dropping its inte
       new = character(0),
       gone = "tvcl"
     ),
+    # mu5 written as an if/else (#1950), with a mu7 typical value
+    list(
+      lines = c(
+        "if (SEX == 1) f1 <- 1 + s else f1 <- 1",
+        "cl <- tcl * f1 * exp(eta.cl)",
+        "v <- exp(tv + eta.v)"
+      ),
+      ini = .mrIni(tcl = "tcl <- c(0, 2.7)", extra = "s <- 0.1"),
+      mu = c(rxBoundedTr.tcl = "eta.cl"),
+      cov = "rxBoundedTr.s",
+      new = "cl <- exp(rxBoundedTr.tcl + eta.cl + rxBoundedTr.s * SEX)",
+      gone = "f1"
+    ),
     # no else: the value before the if is read too
     list(
       lines = c(
