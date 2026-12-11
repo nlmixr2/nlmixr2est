@@ -228,6 +228,8 @@
     mapIter = 0L,
     isample = control$isample,
     impSeed = control$impSeed,
+    # an impCovControl() saved before covCrossLegs existed takes its default
+    covCrossLegs = if (is.null(control$covCrossLegs)) 2L else control$covCrossLegs,
     sirSample = .sir,
     covMethod = "imp",
     calcTables = FALSE,
