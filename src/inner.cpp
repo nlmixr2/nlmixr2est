@@ -23188,6 +23188,9 @@ static bool adjNewtonKept(bool isFoce, const AdjKeep &adjKeep, int nsub, const s
     kept = foceSkip[(size_t)i] || arma::approx_equal(foceEta.row(i), adjKeep.eta.row(i), "absdiff", 0.0);
   return kept;
 }
+static bool adjRefusedTooMany(const FoceiGradPooledSetup &G, int n, int nsub) {
+  return n * 4 > nsub || (n > 0 && G.adjRefuseAll);
+}
 // a subject the engine refused (in any of the solves) has no adjoint pieces: it is flagged and takes the
 // per-subject finite difference of a failed subject below, the other subjects keep the adjoint gradient.  The site
 // to decline at (0: none)
@@ -23198,10 +23201,10 @@ static int adjRefusedFlag(const FoceiGradPooledSetup &G, bool needE0, int nsub, 
   for (int i = 0; i < nsub; ++i) if (needE0 && G.adjNp > neta && !Epop[(size_t)i].ok) Es[(size_t)i].ok = false;
   int n = 0;
   for (int i = 0; i < nsub; ++i) if (foceSkip[(size_t)i] || !Es[(size_t)i].ok) n++;
-  // the forward analytic gradient serves them (gradDirectAdjFwd); without that model most subjects refused
-  // means the model is not for this route, and the fit goes forward (as at any other decline); so does any refused
-  // subject of a modeled rate or duration at a steady state: the finite difference of its subject is not exact either
-  if (!_gradPooledFwd.ok && (n * 4 > nsub || (n > 0 && G.adjRefuseAll))) { op_focei.adjRefusedSubjects = n; site = 33; }
+  // the forward analytic gradient serves them (gradDirectAdjFwd); without that model the fit goes forward (as at any
+  // other decline) when most subjects are refused, or any subject of a modeled rate or duration at a steady state
+  // (the finite difference of its subject is not exact either)
+  if (!_gradPooledFwd.ok && adjRefusedTooMany(G, n, nsub)) { op_focei.adjRefusedSubjects = n; site = 33; }
   else if (n > 0 && !op_focei.warnedAdjRefused) {
     op_focei.warnedAdjRefused = 1;
     Rcpp::message(Rcpp::CharacterVector::create(
