@@ -4,8 +4,13 @@
 nmTest({
   .omCtl <- function(fast) {
     foceiControl(
-      print = 0L, covMethod = "", fast = fast, sigdig = 10, maxOuterIterations = 0L,
-      maxInnerIterations = 500L, calcTables = FALSE,
+      print = 0L,
+      covMethod = "",
+      fast = fast,
+      sigdig = 10,
+      maxOuterIterations = 0L,
+      maxInnerIterations = 500L,
+      calcTables = FALSE,
       rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12, cores = 1L)
     )
   }
@@ -14,16 +19,22 @@ nmTest({
     .cl <- if (iov) "tcl + eta.cl + iov.cl" else "tcl + eta.cl"
     .v <- if (iov) "tv + eta.v + iov.v" else "tv + eta.v"
     .ka <- if (iov) "tka" else "tka + eta.ka"
-    eval(parse(text = sprintf(
-      "function() {
+    eval(parse(
+      text = sprintf(
+        "function() {
         ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; add.sd <- 0.7; %s })
         model({
           ka <- exp(%s); cl <- exp(%s); v <- exp(%s)
           d/dt(depot) <- -ka*depot; d/dt(center) <- ka*depot - cl/v*center
           cp <- center/v; cp ~ add(add.sd)
         })
-      }", .eta, .ka, .cl, .v
-    )))
+      }",
+        .eta,
+        .ka,
+        .cl,
+        .v
+      )
+    ))
   }
 
   test_that("a zero inside an omega block takes the analytic gradient (central differences)", {

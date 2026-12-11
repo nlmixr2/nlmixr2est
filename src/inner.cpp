@@ -2082,6 +2082,16 @@ static void foceiOmegaMapSet(const arma::mat &pattern, const arma::ivec &same, c
   _omMap = omegaMapBuild(pattern, same, xf == "log" ? OMEGA_XF_LOG : xf == "identity" ? OMEGA_XF_ID : OMEGA_XF_SQRT);
 }
 
+// The map of a new problem: pattern and sharing from the control (else the omega the handle was made from).
+static void foceiOmegaMapSetup(const List &foceiO) {
+  _omMap = OmegaMap();
+  if (op_focei.neta == 0) return;
+  const bool pat = foceiO.containsElementNamed("omegaPattern"), same = foceiO.containsElementNamed("omegaSame");
+  foceiOmegaMapSet(pat ? as<arma::mat>(foceiO["omegaPattern"]) : getOmegaMat(),
+                   same ? as<arma::ivec>(foceiO["omegaSame"]) : arma::ivec(),
+                   foceiO.containsElementNamed("diagXform") ? as<std::string>(foceiO["diagXform"]) : "sqrt");
+}
+
 // Under the fast path updateTheta() no longer pushes the tail into the
 // _rxInv env each evaluation, so any argument-less env read (the "omega"
 // matrix, the d(omegaInv) lists, ...) must sync the env itself first.
@@ -10909,13 +10919,7 @@ NumericVector foceiSetup_(const RObject &obj,
       _rxInv = as<List>(rxInv);
     }
   }
-  _omMap = OmegaMap();
-  if (op_focei.neta != 0) {
-    const bool hasPat = foceiO.containsElementNamed("omegaPattern");
-    foceiOmegaMapSet(hasPat ? as<arma::mat>(foceiO["omegaPattern"]) : getOmegaMat(),
-                     foceiO.containsElementNamed("omegaSame") ? as<arma::ivec>(foceiO["omegaSame"]) : arma::ivec(),
-                     foceiO.containsElementNamed("diagXform") ? as<std::string>(foceiO["diagXform"]) : "sqrt");
-  }
+  foceiOmegaMapSetup(foceiO);
   op_focei.omegan = (unsigned int)as<int>(foceiO["nomega"]);
   op_focei.ntheta = (unsigned int)as<int>(foceiO["ntheta"]);
   // op_focei.ntheta = op_focei.ntheta;
