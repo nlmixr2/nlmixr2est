@@ -842,7 +842,8 @@
 #' @param data estimation data
 #' @param control estimation control
 #' @return `NULL` when nothing changes, else list(ui = decompressed user ui, r =
-#'   `.muRewriteUi()` result, conv = its unrecorded conversion)
+#'   `.muRewriteUi()` result, conv = its unrecorded conversion, ctx = rewrite
+#'   context)
 #' @noRd
 .muRewritePlan <- function(ui, est, data, control) {
   if (!.isMuMethod(est, control) || isFALSE(control$muRefCovAlg) || isTRUE(control$fast)) {
@@ -894,7 +895,7 @@
     }
     .ctx$reject <- c(.ctx$reject, .bad)
   }
-  list(ui = ui, r = .r, conv = .conv)
+  list(ui = ui, r = .r, conv = .conv, ctx = .ctx)
 }
 
 #' The model as `.uiApplyMuRewrite()` would leave it, recording nothing
@@ -920,7 +921,7 @@
   ui <- .p$ui
   .r <- .p$r
   .conv <- .muRewriteConvert(.r$ui, data, record = TRUE)
-  .tr <- .muRewriteTransforms(.r$hits, .r$chains, ui, .conv$ui, .ctx)
+  .tr <- .muRewriteTransforms(.r$hits, .r$chains, ui, .conv$ui, .p$ctx)
   # a chain with a transform comes back with it; the others with the mu2 columns
   .trChains <- unlist(lapply(.r$hits, function(h) if (is.null(h$internal)) NULL else h$chain))
   for (.c in setdiff(seq_along(.r$chains), .trChains)) {
