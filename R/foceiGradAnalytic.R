@@ -158,8 +158,9 @@
       ## first).  sigCol is the rsig column of each kernel sigma slot.
       .sigCol <- match(ui$iniDf$ntheta[match(.sgK, ui$iniDf$name)], am$sigTh)
       ## a covariate coefficient in closed form: its kernel row (its eta's) times the subject's
-      ## rx_cs_ column (gScale pairs: kernel slot, cs column)
-      .csCol <- match(ui$iniDf$ntheta[match(st$dir$covScaled, ui$iniDf$name)], am$csTh)
+      ## rx_cs_ column (gScale pairs: kernel slot, cs column); the adjoint engine scales them itself
+      .covScaled <- if (is.null(am$adj)) st$dir$covScaled else character(0)
+      .csCol <- match(ui$iniDf$ntheta[match(.covScaled, ui$iniDf$name)], am$csTh)
       if (anyNA(.sigCol) || anyNA(.csCol)) {
         return(NULL)
       }
@@ -188,7 +189,7 @@
             length(st$dir$thStruct) + length(st$ef$sgName) + seq_along(st$dir$rOnly) - 1L,
             match(st$dir$rOnly, st$dir$thStruct) - 1L
           )),
-          gScale = as.integer(rbind(match(st$dir$covScaled, st$dir$thStruct) - 1L, .csCol - 1L)),
+          gScale = as.integer(rbind(match(.covScaled, st$dir$thStruct) - 1L, .csCol - 1L)),
           nom = as.integer(length(st$dOiEst)),
           dirTh = as.integer(st$dir$dirTh),
           sigCol = as.integer(.sigCol),

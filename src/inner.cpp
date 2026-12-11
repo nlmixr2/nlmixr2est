@@ -4713,6 +4713,11 @@ static void lagClear() {
   std::fill(_lagHave.begin(), _lagHave.end(), (char)0);
   std::fill(_lagCorr.begin(), _lagCorr.end(), 0.0);
 }
+// subject i takes the plain objective (no multiplier of an earlier call), e.g. a subject left to the finite difference
+static void lagDrop(int i) {
+  if ((size_t)i < _lagHave.size()) _lagHave[(size_t)i] = 0;
+  if ((size_t)i < _lagCorr.size()) _lagCorr[(size_t)i] = 0.0;
+}
 static void lagStore(int i, const arma::vec &u) {
   if ((int)u.n_elem != (int)op_focei.neta || !u.is_finite() || (size_t)(i + 1) * u.n_elem > _lagU.size()) return;
   std::copy(u.begin(), u.end(), &_lagU[(size_t)i * u.n_elem]);
@@ -20826,13 +20831,22 @@ static std::vector<int> outerFailIds() {
   return ids;
 }
 
+// the subject's observation (evid == 0) count
+static int outerIndNobs(rx_solving_options_ind *ind) {
+  int nobs = 0;
+  for (int q = 0; q < getIndNallTimes(ind); ++q)
+    if (getIndEvid(ind, getIndIx(ind, q)) == 0) nobs++;
+  return nobs;
+}
+
 // outerSolveFill's rung 2b: re-solve a subject whose read was non-finite at looser
 // tolerances, on the same ladder and per-subject counter as a failed solve.
 static bool outerRescueNonFinite(int slot, rxSolveF *fns, rx_solving_options *op,
                                  rx_solving_options_ind *ind, int id, int _rxId,
                                  const std::function<bool()> &fillFromSolve) {
   const OdeRetryOpts _o = foceiOuterRetryOpts();
-  int &_perN2 = outerRetryCounter(id);
+  int &_perN2 = (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
+    op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
   const double _tol0 = getIndTolFactor(ind);
   bool fin = false;
   for (int _j = 0; !fin && _perN2 <= _o.stickyRecalcN && _j < _o.maxOdeRecalc; ++_j) {
@@ -20863,7 +20877,7 @@ static bool outerRescueNonFinite(int slot, rxSolveF *fns, rx_solving_options *op
 static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double> &thVals,
                               const arma::mat &ebes, const OuterCols &C, rx_solving_options *op,
                               int neta, int id, VaeOuterE &E, const std::vector<char> *pre,
-                              const std::vector<int> &failIds);
+                              const std::vector<int> &failIds, const arma::mat *privPar);
 // Unpack the augmented model's lhs column map and solve every subject in the shared
 // pool, filling Es.  Split out of vaeOuterSolve_ so the gradient assembly can consume
 // these structures in C++ without a round trip through R (Phase 8E) -- the ndir^2
@@ -20909,7 +20923,8 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     int id = subject >= 0 ? subject : (nmOrdId(rx, i, nsub) - 1);
     if (only != nullptr && subject < 0 && !(*only)[(size_t)id]) continue;   // the subjects of a re-solve only
     OuterSolveThreadId _tid(doParallel);
-    outerSolveFillOne(slot, fns, thVals, ebes, C, op, neta, id, Es[subject >= 0 ? 0 : (size_t)id], pre, _failIds);
+    outerSolveFillOne(slot, fns, thVals, ebes, C, op, neta, id, Es[subject >= 0 ? 0 : (size_t)id], pre, _failIds,
+                      privPar);
   }
   if (doParallel) { _innerParallel.store(0, std::memory_order_release); sortIds(rx, 0); }
   // Counted HERE, at the pooled solve itself, not at the R-facing wrapper.  It used to
@@ -20928,7 +20943,7 @@ static void outerPrivSet(OdeSwapParScope &scope, const arma::mat *privPar, int i
 static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double> &thVals,
                               const arma::mat &ebes, const OuterCols &C, rx_solving_options *op,
                               int neta, int id, VaeOuterE &E, const std::vector<char> *pre,
-                              const std::vector<int> &failIds) {
+                              const std::vector<int> &failIds, const arma::mat *privPar) {
     int _rxId = getRxId(id);
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, _rxId);
     // theta + eta into this subject's par_ptr (shared positional layout)
@@ -22725,6 +22740,7 @@ static bool lapAdjSubjects(const FoceiGradPooledSetup &G, const arma::mat &ebes,
   if (lagOn) lagReserve(nsub, G.neta);
   for (int i = 0; i < nsub; ++i) {
     if (!Es[(size_t)i].ok) {   // its column comes from the finite difference; no eta predictor
+      if (lagOn) lagDrop(i);   // its finite difference sees the plain objective in every leg
       if (gradWantEtaP) etaPCov.slice(i).fill(arma::datum::nan);
       continue;
     }
@@ -22768,6 +22784,7 @@ static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> 
   _gradIndKer = gInd;
   return gOut.is_finite() || declineHere(37);
 }
+
 // Per-subject dH/dX for one outer direction by central difference of the inner Hessian.
 // A theta that moves by value (kk >= 0) can have a large 3rd derivative of H (a residual
 // scale such as prop.sd: H ~ theta^-2), which biases the 2-point difference by O(hFD^2),
@@ -23675,25 +23692,6 @@ static arma::vec adjSigmaDs(const AdjSub &S, const VaeOuterE &E, int neta, int c
       dS[l] += S.K.rfR[o] * E.a(o, l) * E.Rsig(o, c) + S.K.rRR[o] * E.aR(o, l) * E.Rsig(o, c) +
         S.K.rR[o] * E.RsigDir(o, l, c);
   return dS;
-}
-// The theta columns of adjSubjectEtaP: `col(p, dS)` stores one column from its dS/dp
-static void adjEtaPThetas(const FoceiGradPooledSetup &G, const AdjSub &S, const arma::mat &H, const arma::mat &Oi,
-                          const std::function<void(int, const arma::vec &)> &col, arma::mat &etaP) {
-  const int neta = G.neta, nth = G.nth;
-  int rank = 0;
-  for (int p = 0; p < nth; ++p) {
-    if (G.adjType[(size_t)p] == 0) { const int k = G.adjSrc[(size_t)p] - 1; col(p, H.col(k) - Oi.col(k)); }
-    else if (G.adjType[(size_t)p] == 1) {
-      if ((int)S.dSth.n_cols > rank && (int)S.dSth.n_rows == neta) col(p, S.dSth.col(rank));
-      rank++;
-    }
-  }
-  for (int p = 0; p < nth; ++p)
-    if (G.adjType[(size_t)p] == 2) {
-      const int s = G.adjSrc[(size_t)p];
-      if (s > 0) col(p, S.csVal[(size_t)p] * (H.col(s - 1) - Oi.col(s - 1)));
-      else etaP.col(p) = S.csVal[(size_t)p] * etaP.col(-s - 1);
-    }
 }
 // d eta-hat / d p = -H^-1 dS/dp at the mode (S the inner score, H its Jacobian S.C), column by column in the
 // kernel's parameter order: the Eq-48 warm start of the next inner solve reads it.  FOCE: the score has no dR/deta

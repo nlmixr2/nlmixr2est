@@ -1585,8 +1585,8 @@ does not cover (another solver, an eta in a bioavailability or lag of a
 steady-state, rate-infusion or mixed bolus/infusion record, `SS = 2`, a
 lag time with steady-state or `ADDL` doses, a modeled rate or duration with
 steady-state doses or an eta, replace/multiply records,
-`linCmt()`, `delay()`, AGQ or
-`ll()` endpoints, an analytic outer Hessian, ...) says so once and keeps
+`linCmt()`, `delay()`, AGQ, an
+analytic outer Hessian, ...) says so once and keeps
 the forward gradient.  A subject rxode2 declines at run time is said once
 and takes the per-subject finite difference of a failed subject while
 the others keep the adjoint gradient (the fit starts again on the forward

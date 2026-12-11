@@ -2413,7 +2413,8 @@
       )
       .covDirs <- names(.covMap)
       # covariate coefficients the gradient takes in closed form: only their per-subject scale
-      .csMap <- .foceiMuRefCovScale(ui)
+      # (an adjoint expansion emits its own scales, rx_cs_<p>_ of .foceiAdjointBody())
+      .csMap <- if (is.null(adj)) .foceiMuRefCovScale(ui) else list()
       .csMap <- .csMap[!(names(.csMap) %in% dirs) & vapply(.csMap, function(.m) .m$etaDir %in% dirs, logical(1))]
       .csTh <- as.integer(gsub("\\D", "", names(.csMap)))
       .mfDirs <- .fDirs[!(.fDirs %in% .covDirs)] # directions that get integrated state sensitivities

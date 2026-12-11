@@ -41,14 +41,6 @@ NULL
     },
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
-    # with the adjoint model built for them the objective of a t or cauchy endpoint changes (objf 181.77 -> -419.97
-    # on the theophylline t(5) fit: the closed-form llik build the model is made from is not the density the
-    # objective uses)
-    tCauchy = function(x) {
-      if (any(as.character(x$ui$predDfFocei$distribution) %in% c("t", "cauchy"))) {
-        "a t or cauchy endpoint is not covered"
-      }
-    },
     events = function(x) {
       if (isTRUE(x$facts$evBad)) {
         "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
