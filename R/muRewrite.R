@@ -334,7 +334,8 @@
 #' as the blend `(1 + s)*(SEX == 1) + (1 - (SEX == 1))`; either is read by its
 #' values at both levels.  Only arithmetic and comparisons, with the theta read
 #' once, are taken: at each level that is a ratio of linear functions of the
-#' theta, so equal to `1 + theta` at three values means equal everywhere.
+#' theta, so equal to `1 + theta` at three values means equal everywhere
+#' (more are probed against a near pole).
 #'
 #' @param e factor
 #' @param ctx rewrite context
@@ -360,9 +361,9 @@
     .r <- tryCatch(as.numeric(eval(e, .env)), error = function(e) NA_real_)
     if (length(.r) == 1L) .r else NA_real_
   }
-  .s <- c(0.13, -0.27, 0.71)
+  .s <- c(-0.9, -0.27, 0.13, 0.71, 7.3, 113)
   .lev <- vapply(.s, function(th) c(.at(0, th), .at(1, th)), numeric(2))
-  .is <- function(x, y) all(is.finite(x)) && all(abs(x - y) < 1e-12)
+  .is <- function(x, y) all(is.finite(x)) && all(abs(x - y) < 1e-12 * pmax(1, abs(y)))
   .cov <- as.name(.cv)
   if (.is(.lev[1, ], 1) && .is(.lev[2, ], 1 + .s)) {
     return(list(theta = .th, cov = .cov))
@@ -527,6 +528,18 @@
   unique(c(.r, unlist(lapply(as.list(e)[-1], .muAssigned))))
 }
 
+#' Does a model line assign anything but a name (`f(depot)`, `d/dt(x)`)?
+#'
+#' @param e model line
+#' @return logical
+#' @noRd
+.muAssignsOther <- function(e) {
+  if (!is.call(e)) {
+    return(FALSE)
+  }
+  (.muIsAssign(e) && !is.name(e[[2]])) || any(vapply(as.list(e)[-1], .muAssignsOther, logical(1)))
+}
+
 #' Names a model line reads
 #'
 #' @param e model line
@@ -579,7 +592,7 @@
     for (.j in setdiff(.live[.live < i], .drop)) {
       .a <- .muAssigned(lstExpr[[.j]])
       .others <- unlist(.reads[setdiff(.live, c(.drop, .j))])
-      if (length(.a) > 0L && all(.a %in% deps) && !any(.a %in% c(.others, keep))) {
+      if (length(.a) > 0L && all(.a %in% deps) && !any(.a %in% c(.others, keep)) && !.muAssignsOther(lstExpr[[.j]])) {
         .new <- c(.new, .j)
       }
     }
