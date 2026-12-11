@@ -149,6 +149,9 @@ private:
   OdeSwapAdjScope(const OdeSwapAdjScope &);
   OdeSwapAdjScope &operator=(const OdeSwapAdjScope &);
 };
+// Whether this slot's event-sensitivity shape is the live one (an OdeSwapEsBatch
+// for a slot already live does not arm, but its solves are still bound).
+bool odeSwapEsSlotLive(int slot);
 // Does this slot carry event sensitivities at all?  (false for rxPred.)
 bool odeSwapHasEs(int slot);
 
@@ -252,6 +255,7 @@ static inline void odeLhs(rxSolveF &f, int id, double t, double *st, double *lhs
 }
 int odeSwapNdiffHess();
 bool odeSwapSlotNdiffHess(int slot);
+bool odeSwapSlotLinCmt(int slot);
 
 
 // ---- the pool decision --------------------------------------------------
