@@ -677,6 +677,12 @@
   .free <- setdiff(seq_len(nphi), i0[hold.i0 + 1L])
   .mat2 <- matrix(0, nrow(phiM), ncol(phiM))
   .mat2[, .free] <- rxode2::rxnorm(n = nrow(phiM) * length(.free))
+  # a general likelihood starts the phi0 columns at their thetas: the draw's
+  # variance is an arbitrary 1 and, for example, g in exp(g * time) overflows
+  # the likelihood, which then drags the phi1 chains far off (tte())
+  if (distribution == 4L) {
+    .mat2[, i0] <- 0
+  }
   .ue <- .ue[rep(1:N, nmc), , drop = FALSE] * 1.0
   .mat2 <- .mat2 * .ue
   phiM <- phiM + .mat2 %*% .tmp
@@ -712,6 +718,12 @@
     if (niter_phi0 >= .nBurn) {
       niter_phi0 <- niter_phi0 + mcmc$niter[1] - .nBurn
     }
+  }
+  # a general likelihood refines its eta-less thetas by their likelihood from
+  # niter_phi0 on, which must lie in the burn-in: in the EM phase the step is
+  # too small to move them (tte() with a time slope stopped far from the ML)
+  if (distribution == 4L) {
+    niter_phi0 <- min(niter_phi0, round(.nBurn / 2))
   }
   nb_sa <- round(.nBurn * perSa)
   nb_correl <- round(.nBurn * perNoCor)

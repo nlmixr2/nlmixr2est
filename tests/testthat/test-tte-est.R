@@ -131,6 +131,67 @@ nmTest({
     expect_equal(unname(.fit$omega[1, 1]), exp(.o[2]), tolerance = 0.25)
   })
 
+  test_that("saem starts a tte() time-slope parameter without an eta at its theta", {
+    skip_on_cran()
+    # hazard lam * exp(g * time): g has no eta, so it was started at a draw of
+    # variance 1, the likelihood overflowed and llam ran off (omega 26)
+    .mod <- function() {
+      ini({
+        llam <- log(0.05)
+        g <- 0.05
+        eta.lam ~ 0.3
+      })
+      model({
+        lam <- exp(llam + eta.lam)
+        haz <- lam * exp(g * time)
+        ev ~ tte(haz)
+      })
+    }
+    # data simulated in plain R, so they do not depend on the rxode2 engine
+    .d <- withr::with_seed(23, {
+      .rows <- lapply(1:300, function(i) {
+        .lam <- exp(log(0.05) + stats::rnorm(1, 0, sqrt(0.3)))
+        .g <- 0.055
+        .t <- numeric(0)
+        .h <- 0
+        repeat {
+          .h <- .h + stats::rexp(1)
+          .tt <- log(1 + .h * .g / .lam) / .g
+          if (.tt >= 30) break
+          .t <- c(.t, .tt)
+        }
+        data.frame(id = i, time = c(0, .t, 30), dv = c(0, rep(1, length(.t)), 0))
+      })
+      do.call(rbind, .rows)
+    })
+    # exact marginal maximum likelihood (Gauss-Hermite over the eta)
+    .ev <- split(.d$time[.d$dv == 1], factor(.d$id[.d$dv == 1], levels = unique(.d$id)))
+    .end <- tapply(.d$time, .d$id, max)
+    .J <- matrix(0, 40, 40)
+    for (.i in 1:39) {
+      .J[.i, .i + 1] <- .J[.i + 1, .i] <- sqrt(.i)
+    }
+    .e <- eigen(.J, symmetric = TRUE)
+    .nll <- function(p) {
+      -sum(vapply(
+        seq_along(.end),
+        function(i) {
+          .t <- .ev[[names(.end)[i]]]
+          .lam <- exp(p[1] + .e$values * exp(p[3] / 2))
+          .l <- vapply(.lam, function(L) sum(log(L) + p[2] * .t) - L / p[2] * (exp(p[2] * .end[i]) - 1), numeric(1))
+          max(.l) + log(sum(.e$vectors[1, ]^2 * exp(.l - max(.l))))
+        },
+        numeric(1)
+      ))
+    }
+    .o <- stats::optim(c(log(0.05), 0.05, log(0.3)), .nll, method = "BFGS")$par
+    .fit <- suppressMessages(.nlmixr(.mod, .d, est = "saem", saemControl(print = 0)))
+    # the first iteration stays at the start instead of jumping to llam -6.5
+    expect_lt(.fit$parHist[1, "V(eta.lam)"], 2)
+    expect_equal(unname(.fit$theta[c("llam", "g")]), .o[1:2], tolerance = 0.05)
+    expect_equal(unname(.fit$omega[1, 1]), exp(.o[3]), tolerance = 0.15)
+  })
+
   test_that("tte() endpoint data are checked", {
     .mod <- function() {
       ini({
