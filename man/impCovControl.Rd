@@ -4,7 +4,7 @@
 \alias{impCovControl}
 \title{Options for the importance-sampling covariance in setCov()}
 \usage{
-impCovControl(nIter = 1L, isample = 300L, impSeed = 42L)
+impCovControl(nIter = 1L, isample = 300L, impSeed = 42L, covCrossLegs = 2L)
 }
 \arguments{
 \item{nIter}{frozen EM iterations: E-steps at the fit's estimates, with the
@@ -25,6 +25,11 @@ E-step)}
 
 \item{impSeed}{Base seed for the per-subject thread-safe (threefry) RNG
 streams; results are reproducible and independent of the thread count.}
+
+\item{covCrossLegs}{Points the `covMethod = "imp"` finite-difference
+Hessian takes for each theta-theta cross term: `2` (default; the (+,+) and
+(-,-) corners with the diagonal legs) or `4` (all four corners).  A
+`covFallback` to `"imp"` uses the [impCovControl()] defaults instead.}
 }
 \value{
 \code{impCovControl} object
