@@ -332,7 +332,9 @@
 #'
 #' symengine loads `if (SEX == 1) f <- 1 + s else f <- 1` as an `ifelse()` or
 #' as the blend `(1 + s)*(SEX == 1) + (1 - (SEX == 1))`; either is read by its
-#' values at both levels.
+#' values at both levels.  Only arithmetic and comparisons, with the theta read
+#' once, are taken: at each level that is a ratio of linear functions of the
+#' theta, so equal to `1 + theta` at three values means equal everywhere.
 #'
 #' @param e factor
 #' @param ctx rewrite context
@@ -344,6 +346,11 @@
   .th <- intersect(.v, ctx$thetas)
   .cv <- intersect(.v, ctx$binCovs)
   if (length(.v) != 2L || length(.th) != 1L || length(.cv) != 1L) {
+    return(NULL)
+  }
+  .ops <- c("+", "-", "*", "/", "(", "ifelse", "==", "!=", "<", ">", "<=", ">=", "&", "|", "!")
+  .n <- all.names(e)
+  if (sum(.n == .th) != 1L || !all(.n %in% c(.ops, .v))) {
     return(NULL)
   }
   .at <- function(cv, th) {
