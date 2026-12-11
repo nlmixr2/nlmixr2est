@@ -24,7 +24,7 @@ cases <- list(
 )
 xfCode <- c(sqrt = 1L, log = 2L, identity = 3L)
 .omega <- function(m, xf, theta = numeric(0), same = integer(0), order = 1L) {
-  nlmixr2est:::omegaMapTest_(unname(unclass(m)), as.integer(same), xfCode[[xf]], theta, order)
+  nlmixr2est:::omegaMapDerivs_(unname(unclass(m)), as.integer(same), xfCode[[xf]], theta, order)
 }
 # the matrix with the zero inside a block filled: the same map
 .filled <- function(m) {

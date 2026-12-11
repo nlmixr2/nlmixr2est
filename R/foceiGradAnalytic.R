@@ -979,7 +979,7 @@ rxUiGet.foceiOuterNode <- function(x, ...) {
 attr(rxUiGet.foceiOuterNode, "rstudio") <- emptyenv()
 
 #' Estimation-scale (Cholesky) Omega-inverse derivatives for the outer gradient's
-#' Omega block, from the closed-form map (`omegaMapTest_()`, src/omegaMap.cpp) at `Om`.
+#' Omega block, from the closed-form map (`omegaMapDerivs_()`, src/omegaMap.cpp) at `Om`.
 #' Returns `list(dOi = list(dOmega^{-1}/d theta_omega_k), tr28 = 0.5 *
 #' tr(dOmega^{-1}_k Omega), names = <omega parameter names>)`, or `NULL`.
 #' A zero inside a block is a free cell of the dense block; repeated (`same()`)
@@ -992,7 +992,7 @@ attr(rxUiGet.foceiOuterNode, "rstudio") <- emptyenv()
       .Om <- as.matrix(Om)
       .same <- ui$omegaSameMap
       .same <- if (length(.same) == nrow(.Om)) as.integer(.same) else integer(0)
-      .map <- omegaMapTest_(.Om, .same, .xf, numeric(0), 0L)$map
+      .map <- omegaMapDerivs_(.Om, .same, .xf, numeric(0), 0L)$map
       # Omega^-1 is block diagonal, so chol(Omega^-1) holds each block's own factor
       .u <- chol(solve(.Om))
       .first <- !duplicated(.map$k)
@@ -1001,7 +1001,7 @@ attr(rxUiGet.foceiOuterNode, "rstudio") <- emptyenv()
       .d <- .map$xf[.first]
       .th[.map$k[.first][.d == 1L] + 1L] <- sqrt(.th[.map$k[.first][.d == 1L] + 1L])
       .th[.map$k[.first][.d == 2L] + 1L] <- log(.th[.map$k[.first][.d == 2L] + 1L])
-      .r <- omegaMapTest_(.Om, .same, .xf, .th, 1L)
+      .r <- omegaMapDerivs_(.Om, .same, .xf, .th, 1L)
       list(dOi = .r$dOi, tr28 = as.numeric(.r$tr28), names = paste0("om.chol.", seq_along(.r$dOi)))
     },
     error = function(e) NULL

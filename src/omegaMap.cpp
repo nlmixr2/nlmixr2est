@@ -114,7 +114,7 @@ OmegaInvOut omegaInvCompute(const OmegaMap &m, const arma::vec &theta, int order
 
 // For the tests only: the map and every quantity as R objects.  xf: 1 sqrt, 2 log, 3 identity.
 //[[Rcpp::export]]
-Rcpp::List omegaMapTest_(const arma::mat &pattern, const arma::ivec &same, int xf, const arma::vec &theta,
+Rcpp::List omegaMapDerivs_(const arma::mat &pattern, const arma::ivec &same, int xf, const arma::vec &theta,
                          int order) {
   const OmegaMap m = omegaMapBuild(pattern, same, xf == 3 ? 0 : xf);
   Rcpp::List ret = Rcpp::List::create(
