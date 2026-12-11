@@ -11,10 +11,28 @@
 #' @param act names of the states and of the direction symbols
 #' @param data names of the observation symbols
 #' @param maxA most arguments accepted
+#' @param preds optional list of symengine predictions, one per endpoint (second level, see
+#'   [.foceiLapSplitPreds()]); they become the arguments when every one of them applies
+#' @param states state names (needed with `preds`)
+#' @param cmts compartment number of each endpoint, for `preds`
 #' @return list(nodes, syms, G) or `NULL` when the log-density does not split
 #' @noRd
-.foceiLapSplit <- function(pred, act, data = c("DV", "CENS", "LIMIT", "cens", "limit"), maxA = 5L) {
+.foceiLapSplit <- function(
+  pred,
+  act,
+  data = c("DV", "CENS", "LIMIT", "cens", "limit"),
+  maxA = 5L,
+  preds = NULL,
+  states = character(0),
+  cmts = NULL
+) {
   .L <- symengine::S(pred)
+  if (length(preds)) {
+    .r <- .foceiLapSplitPreds(.L, preds, states, act, cmts)
+    if (!is.null(.r)) {
+      return(.r)
+    }
+  }
   .sy <- function(.e) vapply(symengine::free_symbols(.e), symengine::get_str, "")
   .str <- function(.e) symengine::get_str(.e)
   .active <- function(.e) any(.sy(.e) %in% act)
@@ -65,6 +83,154 @@
     .syms <- .syms[.in]
   }
   list(nodes = .U, syms = .syms, G = .G)
+}
+
+#' Second level of the split: the endpoints' predictions are the arguments of G
+#'
+#' Every endpoint's prediction `f_k` (what the CMT indicator multiplies) must be a single state
+#' times a factor free of states, `f_k = a_k * s_k`, and no two endpoints may share a state.  The
+#' state is then replaced by `u_k / a_k` in the log-density, so the derivatives of `f_k` through the
+#' states are written once and the partials of G are short.  The rule is exact whatever `f_k`
+#' stands for; it only needs `G` to read no state, eta or theta of `act` outside `u` (otherwise
+#' `NULL` and the caller keeps the plain split).
+#' @param L symengine log-density
+#' @param preds list of symengine predictions, one per endpoint
+#' @param states state names
+#' @param act names of the states and of the direction symbols
+#' @param cmts compartment (dvid) number of each endpoint, or `NULL`
+#' @return list(nodes, syms, G) or `NULL`
+#' @noRd
+.foceiLapSplitPreds <- function(L, preds, states, act, cmts = NULL) {
+  .sy <- function(.e) vapply(symengine::free_symbols(.e), symengine::get_str, "")
+  .syms <- paste0("rx_u", seq_along(preds), "_")
+  .G <- L
+  .used <- character(0)
+  for (.k in seq_along(preds)) {
+    .f <- preds[[.k]]
+    .s <- intersect(.sy(.f), states)
+    if (length(.s) != 1L || .s %in% .used) {
+      return(NULL)
+    }
+    .a <- symengine::D(.f, symengine::S(.s))
+    if (any(.sy(.a) %in% states) || identical(symengine::get_str(.a), "0")) {
+      return(NULL)
+    }
+    if (!identical(symengine::get_str(symengine::expand(.f - .a * symengine::S(.s))), "0")) {
+      return(NULL)
+    }
+    .used <- c(.used, .s)
+    # the factors of a_k are hidden behind symbols while s_k is replaced, so that a_k * (u / a_k)
+    # cancels exactly (symengine does not merge exp(x) * exp(-x) when the exponents are sums)
+    .fa <- if (symengine::get_type(.a) == "Mul") as.list(symengine::get_args(.a)) else list(.a)
+    .fa <- Filter(function(.x) length(.sy(.x)) > 0L, .fa)
+    .hid <- paste0("rx_hid", .k, "_", seq_along(.fa), "_")
+    for (.i in seq_along(.fa)) {
+      .G <- symengine::subs(.G, .fa[[.i]], symengine::S(.hid[.i]))
+    }
+    .ah <- .a
+    for (.i in seq_along(.fa)) {
+      .ah <- symengine::subs(.ah, .fa[[.i]], symengine::S(.hid[.i]))
+    }
+    .G <- symengine::subs(.G, symengine::S(.s), symengine::S(.syms[.k]) / .ah)
+    for (.i in seq_along(.fa)) {
+      .G <- symengine::subs(.G, symengine::S(.hid[.i]), .fa[[.i]])
+    }
+  }
+  # a direction symbol G still reads (a residual-error theta) is a trivial argument of its own
+  .rest <- intersect(act, .sy(.G))
+  if (any(.rest %in% states)) {
+    return(NULL)
+  }
+  .nodes <- preds
+  for (.r in .rest) {
+    .syms <- c(.syms, paste0("rx_u", length(.syms) + 1L, "_"))
+    .nodes <- c(.nodes, list(symengine::S(.r)))
+    .G <- symengine::subs(.G, symengine::S(.r), symengine::S(.syms[length(.syms)]))
+  }
+  .G <- .foceiLapByEndpoint(.G, cmts)
+  .in <- .syms %in% .sy(.G)
+  list(nodes = .nodes[.in], syms = .syms[.in], G = .G)
+}
+
+#' Write the log-density as a sum over the endpoints, each with only its own arguments
+#'
+#' `G` selects its endpoint with `rxEq(CMT, c)` indicators inside blended expressions.  With
+#' the endpoints' compartments `cmts`, `G_k` is `G` with the indicator of endpoint `k` set to 1 and
+#' the others to 0, and the result is `sum_k rxEq(CMT, c_k) * G_k`: the same value on the rows of
+#' the endpoints, and the partials of every `G_k` involve one endpoint's arguments only.
+#' @param G symengine log-density in the arguments
+#' @param cmts compartment number of each endpoint
+#' @return `G`, or its sum form when every indicator is one of `cmts`
+#' @noRd
+.foceiLapByEndpoint <- function(G, cmts) {
+  if (length(cmts) < 1L) {
+    return(G)
+  }
+  .walk <- function(.e) {
+    .t <- symengine::get_type(.e)
+    if (.t == "FunctionSymbol" && startsWith(symengine::get_str(.e), "rxEq(")) {
+      return(list(.e))
+    }
+    if (.t %in% c("Symbol", "Integer", "RealDouble", "Rational", "Constant")) {
+      return(list())
+    }
+    unlist(lapply(symengine::get_args(.e), .walk), recursive = FALSE)
+  }
+  .eq <- .walk(G)
+  .eq <- .eq[!duplicated(vapply(.eq, symengine::get_str, ""))]
+  if (!length(.eq)) {
+    return(G)
+  }
+  .num <- vapply(.eq, function(.e) suppressWarnings(as.numeric(symengine::get_str(symengine::get_args(.e)[[2L]]))), 0)
+  if (anyNA(.num) || !all(.num %in% cmts) || anyDuplicated(cmts)) {
+    return(G)
+  }
+  .sum <- symengine::S(0)
+  for (.k in seq_along(cmts)) {
+    .g <- G
+    for (.i in seq_along(.eq)) {
+      .g <- symengine::subs(.g, .eq[[.i]], symengine::S(as.numeric(.num[.i] == cmts[.k])))
+    }
+    .m <- .eq[which(.num == cmts[.k])]
+    .sum <- .sum + (if (length(.m)) .m[[1L]] else symengine::S(1)) * .g
+  }
+  .sum
+}
+
+#' The endpoints' predictions as symengine expressions (one per endpoint of the model)
+#'
+#' Read from the endpoint list of the model (`ui$predDfFocei`, variable `var` of each row) in the
+#' symengine environment `s`.  Empty (no second level) unless every endpoint is untransformed.
+#' @param ui model UI
+#' @param s symengine environment of the model
+#' @return list of symengine expressions, or `NULL`
+#' @noRd
+.foceiEndpointPreds <- function(ui, s) {
+  tryCatch(
+    {
+      .d <- ui$predDfFocei
+      if (!nrow(.d) || any(as.character(.d$transform) != "untransformed")) {
+        return(NULL)
+      }
+      .p <- lapply(as.character(.d$var), function(.v) symengine::S(get(.v, envir = s)))
+      if (any(vapply(.p, function(.x) !inherits(.x, "Basic"), logical(1)))) NULL else .p
+    },
+    error = function(e) NULL
+  )
+}
+
+#' The compartment numbers of the endpoints (`ui$predDfFocei$cmt`), or `NULL`
+#' @param ui model UI
+#' @return numeric vector
+#' @noRd
+.foceiEndpointCmts <- function(ui) {
+  tryCatch(
+    {
+      .c <- suppressWarnings(as.numeric(as.character(ui$predDfFocei$cmt)))
+      if (anyNA(.c)) NULL else .c
+    },
+    error = function(e) NULL
+  )
 }
 
 #' Partials of `G` in its arguments to order `order`, as rx text
