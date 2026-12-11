@@ -11,6 +11,8 @@ nmTest({
       for (.n in c("isample", "df", "auto", "iaccept", "qr", "sir", "iscaleMin", "autoDfPatience", "mapIter")) {
         expect_error(do.call(.ctl, setNames(list(1), .n)), regexp = .n, info = paste(.e, .n))
       }
+      # the deferred imp covariance runs with impCovControl() defaults
+      expect_error(.ctl(covCrossLegs = 4), regexp = "covCrossLegs", info = .e)
     }
   })
 
