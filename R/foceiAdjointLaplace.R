@@ -488,8 +488,8 @@ NULL
 #'     L F    = sum_v F_v sigma_v + sum_vw F_vw M_vw,  M_vw = sum_kl W_kl V_vk V_wl          (con)
 #'     D_d LF = sum_v (L F_v V_vd + F_v D_d sigma_v + 2 sum_k D_k F_v sum_l W_kl V_v,ld)     (d3)
 #' @param st,eta,dirs,wNames as in `.foceiLapSweepModel()`
-#' @param state `function(x, d[, k])`: the name of the tangent of state x (or sigma's `rx_sg_x`) along d (and eta k),
-#'   `"0"` when it is no state
+#' @param state `function(x, d[, k])`: the name of the tangent of state x (or sigma's `rx_sg_x`) along d (and eta k;
+#'   `d = NULL`: of sigma itself), `"0"` when it is no state
 #' @return the four functions, `val` (the expression itself), and `lines()`: the intermediate lines they need, `ex` the
 #'   model's expressions and their derivatives (their common subexpressions are still to be shared) and then `sum`
 #' @noRd
@@ -562,14 +562,7 @@ NULL
   }
   .V2 <- function(.v, .k, .d) if (.v %in% st) state(.v, .d, .k) else "0"
   .VL <- function(.v, .d = NULL) {
-    .n <- paste0("rx_sg_", .v)
-    if (!.v %in% st) {
-      "0"
-    } else if (is.null(.d)) {
-      .n
-    } else {
-      state(.n, .d)
-    }
+    if (.v %in% st) state(paste0("rx_sg_", .v), .d) else "0"
   }
   .W <- function(.k, .l) {
     .a <- max(.k, .l)
@@ -680,7 +673,27 @@ NULL
     grep("^\\s*d/dt\\(", unlist(strsplit(c(.t1, .t2), "\n")), value = TRUE)
   )
   .first <- function(.x, .d) as.vector(outer(.x, .d, function(.a, .b) sprintf("rx__sens_%s_BY_%s__", .a, .b)))
-  .has <- c(.has, .first(.st, .eta), .first(.sg, .sDirs))
+  .has <- c(.has, .first(.st, .eta))
+  .sgT <- expand.grid(x = .st, d = .sDirs, stringsAsFactors = FALSE)
+  if (!is.null(jet)) {
+    # sigma_x = sum_kl W_kl d2x/deta_k deta_l is zero, and no state, where no eta pair moves x; so is its tangent along
+    # a direction that does not move x
+    .moves <- function(...) any(setdiff(.sens(...), s$..sensZero) %in% .has)
+    .on <- .st[vapply(.st, function(.x) any(outer(.eta, .eta, Vectorize(function(.k, .l) .moves(.x, .k, .l)))), NA)]
+    .sgT <- .sgT[
+      .sgT$x %in% .on & vapply(seq_len(nrow(.sgT)), function(.i) .moves(.sgT$x[.i], .sgT$d[.i]), NA),
+      ,
+      drop = FALSE
+    ]
+    .off <- sprintf("^\\s*(d/dt\\()?%s(\\(0)?\\)\\s*=", setdiff(.sg, paste0("rx_sg_", .on)))
+    for (.o in .off) {
+      eLines <- grep(.o, eLines, value = TRUE, invert = TRUE)
+      icL <- grep(.o, icL, value = TRUE, invert = TRUE)
+    }
+    .sg <- paste0("rx_sg_", .on)
+  }
+  .sgT$n <- sprintf("rx__sens_rx_sg_%s_BY_%s__", .sgT$x, .sgT$d)
+  .has <- c(.has, .sg, .sgT$n)
   .sym <- function(.n) {
     .n <- .n[.n %in% .has][1L]
     if (is.na(.n) || .n %in% s$..sensZero) symengine::S(0) else symengine::Symbol(.n)
@@ -691,8 +704,8 @@ NULL
     rxode2::rxFromSE(.l)
   }
   .icT <- function(.d) {
-    .ic <- vapply(icSe, function(.x) .toRx(.Dn(.x, .d)), "")
-    sprintf("%s(0)=%s", .sens(paste0("rx_sg_", names(icSe)), .d), .ic)[.ic != "0"]
+    .ic <- vapply(icSe[names(icSe) %in% .sgT$x[.sgT$d == .d]], function(.x) .toRx(.Dn(.x, .d)), "")
+    sprintf("%s(0)=%s", .sens(paste0("rx_sg_", names(.ic)), .d), .ic)[.ic != "0"]
   }
   .ct <- character(0)
   .tmp <- character(0)
@@ -721,7 +734,7 @@ NULL
     .ct <- unlist(lapply(cSe, function(.g) vapply(.dirs, function(.d) .tan(.g, .d), "")))
   } else {
     .w <- .foceiLapChain(.st, .eta, .dirs, wNames, function(.x, .d, .k = NULL) {
-      .toRx(.sym(c(.sens(.x, .d, .k), .sens(.x, .k, .d))))
+      .toRx(.sym(if (is.null(.d)) .x else c(.sens(.x, .d, .k), .sens(.x, .k, .d))))
     })
     .acc <- new.env(parent = emptyenv()) # what the helpers below collect
     .acc$.all <- unlist(strsplit(c(eLines, .t1, .t2), "\n"))
@@ -742,7 +755,8 @@ NULL
       }
     }
     for (.d in .sDirs) {
-      .t3 <- c(.t3, sprintf("d/dt(%s)=%s", .sens(.sg, .d), vapply(sgSe, .w$d3, "", .d)), .icT(.d))
+      .x <- .sgT[.sgT$d == .d, , drop = FALSE]
+      .t3 <- c(.t3, sprintf("d/dt(%s)=%s", .x$n, vapply(sgSe[.x$x], .w$d3, "", .d)), .icT(.d))
     }
     # outputs: per expression its value, eta derivatives and W-contraction (the censored density's two arguments
     # side by side)
