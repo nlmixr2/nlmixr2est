@@ -103,42 +103,23 @@
 .foceiLapSplitPreds <- function(L, preds, states, act, cmts = NULL) {
   .sy <- function(.e) vapply(symengine::free_symbols(.e), symengine::get_str, "")
   .syms <- paste0("rx_u", seq_along(preds), "_")
-  .G <- L
-  .used <- character(0)
-  for (.k in seq_along(preds)) {
-    .f <- preds[[.k]]
-    .s <- intersect(.sy(.f), states)
-    if (length(.s) != 1L || .s %in% .used) {
-      return(NULL)
-    }
-    .a <- symengine::D(.f, symengine::S(.s))
-    if (any(.sy(.a) %in% states) || identical(symengine::get_str(.a), "0")) {
-      return(NULL)
-    }
-    if (!identical(symengine::get_str(symengine::expand(.f - .a * symengine::S(.s))), "0")) {
-      return(NULL)
-    }
-    .used <- c(.used, .s)
-    # the factors of a_k are hidden behind symbols while s_k is replaced, so that a_k * (u / a_k)
-    # cancels exactly (symengine does not merge exp(x) * exp(-x) when the exponents are sums)
-    .fa <- if (symengine::get_type(.a) == "Mul") as.list(symengine::get_args(.a)) else list(.a)
-    .fa <- Filter(function(.x) length(.sy(.x)) > 0L, .fa)
-    .hid <- paste0("rx_hid", .k, "_", seq_along(.fa), "_")
-    for (.i in seq_along(.fa)) {
-      .G <- symengine::subs(.G, .fa[[.i]], symengine::S(.hid[.i]))
-    }
-    if (length(.fa) && !.foceiLapScaleInv(.G, .s, .hid)) {
-      return(NULL)
-    }
-    .ah <- .a
-    for (.i in seq_along(.fa)) {
-      .ah <- symengine::subs(.ah, .fa[[.i]], symengine::S(.hid[.i]))
-    }
-    .G <- symengine::subs(.G, symengine::S(.s), symengine::S(.syms[.k]) / .ah)
-    for (.i in seq_along(.fa)) {
-      .G <- symengine::subs(.G, symengine::S(.hid[.i]), .fa[[.i]])
-    }
+  .own <- vapply(preds, function(.f) paste(intersect(.sy(.f), states), collapse = ","), "")
+  # endpoints that read the same state are written one at a time, each from its own part of L
+  .share <- anyDuplicated(.own) > 0L
+  .parts <- if (.share) .foceiLapEndpointParts(L, cmts) else NULL
+  if (.share && (is.null(.parts) || length(.parts$g) != length(preds))) {
+    return(NULL)
   }
+  .G <- if (.share) .parts$g else list(L)
+  for (.k in seq_along(preds)) {
+    .i <- if (.share) .k else 1L
+    .g <- .foceiLapSubPred(.G[[.i]], preds[[.k]], states, .syms[.k], .k, .sy)
+    if (is.null(.g)) {
+      return(NULL)
+    }
+    .G[[.i]] <- .g
+  }
+  .G <- if (.share) .foceiLapSumParts(.parts, .G) else .G[[1L]]
   # a direction symbol G still reads (a residual-error theta) is a trivial argument of its own
   .rest <- intersect(act, .sy(.G))
   if (any(.rest %in% states)) {
@@ -150,9 +131,57 @@
     .nodes <- c(.nodes, list(symengine::S(.r)))
     .G <- symengine::subs(.G, symengine::S(.r), symengine::S(.syms[length(.syms)]))
   }
-  .G <- .foceiLapByEndpoint(.G, cmts)
+  if (!.share) {
+    .G <- .foceiLapByEndpoint(.G, cmts)
+  }
   .in <- .syms %in% .sy(.G)
   list(nodes = .nodes[.in], syms = .syms[.in], G = .G)
+}
+
+#' Replace the state of one endpoint's prediction in a log-density by the argument `u`
+#'
+#' `f = a * s` for a state `s` and a factor `a` free of states; `s` becomes `u / a` in `G` (see
+#' [.foceiLapSplitPreds()]).
+#' @param G symengine log-density (or its part for the endpoint)
+#' @param f symengine prediction of the endpoint
+#' @param states state names
+#' @param sym name of the argument
+#' @param k endpoint number (names the hidden factors)
+#' @param sy function giving the symbol names of an expression
+#' @return `G` with `s` replaced, or `NULL` when the endpoint does not have this form
+#' @noRd
+.foceiLapSubPred <- function(G, f, states, sym, k, sy) {
+  .s <- intersect(sy(f), states)
+  if (length(.s) != 1L) {
+    return(NULL)
+  }
+  .a <- symengine::D(f, symengine::S(.s))
+  if (any(sy(.a) %in% states) || identical(symengine::get_str(.a), "0")) {
+    return(NULL)
+  }
+  if (!identical(symengine::get_str(symengine::expand(f - .a * symengine::S(.s))), "0")) {
+    return(NULL)
+  }
+  # the factors of a are hidden behind symbols while s is replaced, so that a * (u / a)
+  # cancels exactly (symengine does not merge exp(x) * exp(-x) when the exponents are sums)
+  .fa <- if (symengine::get_type(.a) == "Mul") as.list(symengine::get_args(.a)) else list(.a)
+  .fa <- Filter(function(.x) length(sy(.x)) > 0L, .fa)
+  .hid <- paste0("rx_hid", k, "_", seq_along(.fa), "_")
+  for (.i in seq_along(.fa)) {
+    G <- symengine::subs(G, .fa[[.i]], symengine::S(.hid[.i]))
+  }
+  if (length(.fa) && !.foceiLapScaleInv(G, .s, .hid)) {
+    return(NULL)
+  }
+  .ah <- .a
+  for (.i in seq_along(.fa)) {
+    .ah <- symengine::subs(.ah, .fa[[.i]], symengine::S(.hid[.i]))
+  }
+  G <- symengine::subs(G, symengine::S(.s), symengine::S(sym) / .ah)
+  for (.i in seq_along(.fa)) {
+    G <- symengine::subs(G, symengine::S(.hid[.i]), .fa[[.i]])
+  }
+  G
 }
 
 #' The distinct `rxEq(...)` indicator terms of a log-density
@@ -237,12 +266,25 @@
 #'   of `cmts`
 #' @noRd
 .foceiLapByEndpoint <- function(G, cmts) {
-  if (length(cmts) < 1L) {
+  .p <- .foceiLapEndpointParts(G, cmts)
+  if (is.null(.p)) {
     return(G)
+  }
+  .foceiLapSumParts(.p, .p$g)
+}
+
+#' The parts `G_k` of a log-density, one per endpoint (see [.foceiLapByEndpoint()])
+#' @param G symengine log-density
+#' @param cmts compartment number of each endpoint
+#' @return list(eq, g): the indicator and the part of each endpoint (in the order of `cmts`), or `NULL`
+#' @noRd
+.foceiLapEndpointParts <- function(G, cmts) {
+  if (length(cmts) < 1L) {
+    return(NULL)
   }
   .eq <- .foceiLapIndicators(G)
   if (!length(.eq)) {
-    return(G)
+    return(NULL)
   }
   .num <- vapply(.eq, function(.e) suppressWarnings(as.numeric(symengine::get_str(symengine::get_args(.e)[[2L]]))), 0)
   .cmtArg <- vapply(.eq, function(.e) symengine::get_str(symengine::get_args(.e)[[1L]]), "")
@@ -256,15 +298,27 @@
       anyDuplicated(cmts) ||
       anyDuplicated(.num)
   ) {
-    return(G)
+    return(NULL)
   }
-  .sum <- symengine::S(0)
-  for (.k in seq_along(cmts)) {
-    .g <- G
+  .g <- lapply(seq_along(cmts), function(.k) {
+    .x <- G
     for (.i in seq_along(.eq)) {
-      .g <- symengine::subs(.g, .eq[[.i]], symengine::S(as.numeric(.num[.i] == cmts[.k])))
+      .x <- symengine::subs(.x, .eq[[.i]], symengine::S(as.numeric(.num[.i] == cmts[.k])))
     }
-    .sum <- .sum + .eq[[which(.num == cmts[.k])]] * .g
+    .x
+  })
+  list(eq = lapply(cmts, function(.c) .eq[[which(.num == .c)]]), g = .g)
+}
+
+#' `sum_k rxEq(CMT, c_k) * G_k` from the parts of [.foceiLapEndpointParts()]
+#' @param parts result of [.foceiLapEndpointParts()]
+#' @param g the (changed) part of each endpoint
+#' @return symengine expression
+#' @noRd
+.foceiLapSumParts <- function(parts, g) {
+  .sum <- symengine::S(0)
+  for (.k in seq_along(g)) {
+    .sum <- .sum + parts$eq[[.k]] * g[[.k]]
   }
   .sum
 }

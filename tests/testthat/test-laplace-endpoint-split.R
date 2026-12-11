@@ -78,6 +78,37 @@ nmTest({
     }
   })
 
+  test_that("endpoints on one state: each part takes its own argument, the values and chains are unchanged", {
+    Ls <- S(paste0(
+      "rxEq(CMT, 4)*(DV - s1/v)^2/sa^2 + rxEq(CMT, 5)*(DV - 0.5*s1)^2/(pr*0.5*s1)^2 + ",
+      "rxEq(CMT, 6)*(DV - s2)^2/sb^2"
+    ))
+    ps <- list(S("s1/v"), S("0.5*s1"), S("s2"))
+    as <- c("s1", "s2", "ETA_1_", "v", "sa", "sb", "pr")
+    ss <- nlmixr2est:::.foceiLapSplit(symengine::get_str(Ls), as, preds = ps, states = c("s1", "s2"), cmts = 4:6)
+    vs <- list(DV = 1.3, s1 = 0.7, s2 = 2.1, ETA_1_ = 0.2, v = 1.5, sa = 0.5, sb = 0.8, pr = 0.3)
+    us <- setNames(lapply(ss$nodes, num, v = vs), ss$syms)
+    expect_false(is.null(ss))
+    expect_equal(ss$syms[1:3], c("rx_u1_", "rx_u2_", "rx_u3_"))
+    for (.c in 4:6) {
+      expect_equal(num(row(ss$G, .c, 4:6), c(vs, us)), num(row(Ls, .c, 4:6), vs), tolerance = 1e-12)
+    }
+    # the chain: dL/ds1 on the rows of each endpoint on s1 = dG/du_k * df_k/ds1
+    for (.k in 1:2) {
+      .dl <- symengine::D(row(Ls, .k + 3, 4:6), S("s1"))
+      .dg <- symengine::D(row(ss$G, .k + 3, 4:6), S(paste0("rx_u", .k, "_"))) * symengine::D(ps[[.k]], S("s1"))
+      expect_equal(num(.dg, c(vs, us)), num(.dl, vs), tolerance = 1e-10)
+    }
+    # no indicators to separate the endpoints: still declined
+    expect_null(nlmixr2est:::.foceiLapSplitPreds(
+      S("(DV - s1)^2 + (DV - 2*s1)^2"),
+      ps[1:2],
+      "s1",
+      c("s1", "ETA_1_"),
+      4:5
+    ))
+  })
+
   test_that("the rule is not taken where it does not hold (the earlier split is used)", {
     # an endpoint with an indicator in G only for the other endpoint: no sum form (it would add the
     # first endpoint's term on the rows of the second)
