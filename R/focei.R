@@ -5023,7 +5023,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## tangent states' dosing modifiers for the translation of the event table (17 is used by another branch).
   ## Version 19: the Laplace adjoint's companion is an operation list evaluated on jets.
   ## Version 21: sensPrune defaults to fast (the pruned inner model is the default).
-  .cacheFormat <- 21L
+  ## Version 22: the merge of the one-pass blocks, the sweep Hessian and the penalized-subject gradient (20 is used by
+  ## another branch).
+  .cacheFormat <- 22L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
