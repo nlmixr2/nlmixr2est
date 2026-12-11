@@ -125,8 +125,12 @@ nmTest({
 
   test_that("a gradient component the column does not touch leaves its step alone (#1188)", {
     skip_on_cran()
-    # g_c does not depend on a, so its third difference along a is roundoff; the
-    # legacy ratio let it pin the search ratio near 0 and cap a's step at hMax.
+    # g_c depends on a only through a tiny cubic term, so its third difference
+    # along a is far below the noise bound (r << 1) but not zero: the legacy
+    # ratio let it pin the search ratio near 0 and cap a's step at hMax.  The
+    # term has to be there: without it that difference is one ulp of roundoff
+    # on one platform and exactly 0 on another, and a zero is left out of the
+    # legacy mean, so the old rule is only wrong where the roundoff is not 0.
     .mod <- function() {
       ini({
         a <- 0.3
@@ -135,7 +139,7 @@ nmTest({
       })
       model({
         v <- a + b * time
-        ll(bin) ~ DV * v - log(1 + exp(v)) - exp(4 * a) - 0.1 * exp(0.5 * b) - 0.5 * c^2 + 0.01 * c^4
+        ll(bin) ~ DV * v - log(1 + exp(v)) - exp(4 * a) - 0.1 * exp(0.5 * b) - 0.5 * c^2 + 0.01 * c^4 + 1e-7 * c * a^3
       })
     }
     .d <- data.frame(ID = 1L, TIME = seq(0.1, 10, length.out = 20), AMT = 0, EVID = 0L)
