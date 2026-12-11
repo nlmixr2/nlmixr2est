@@ -3725,7 +3725,8 @@ double likInner0(double *eta, int id) {
           _splitYj(&yj, &dist,  &yj0);
           if (dist != rxDistributionNorm) anyNonNormal = 1;
 
-          f = rowF; // TBS is performed in the rxode2 rx_pred_ statement. This allows derivatives of TBS to be propagated
+          // TBS is performed in the rxode2 rx_pred_ statement. This allows derivatives of TBS to be propagated
+          f = rowF;
           dv = tbs(dv0);
           if (ISNA(f) || std::isnan(f) || std::isinf(f)) {
             return likInner0Fail(fInd);
