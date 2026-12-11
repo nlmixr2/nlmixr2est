@@ -813,7 +813,7 @@ struct focei_options {
   // the tolerance factor the outer solves of each subject start at: kept apart from the factor
   // of the inner problem (the objective), so that a gradient call cannot change the objective
   std::vector<double> outerTolFactorPer;
-  int outerFdFitTol = 0;   // the per-subject finite difference runs at the fit's own ODE tolerance, not the tighter probe one
+  int outerFdFitTol = 0;   // the per-subject finite difference runs at the fit's own ODE tolerance (not the probe's)
   bool indTolRelax;
 
   int nsim;
