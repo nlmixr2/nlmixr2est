@@ -1,6 +1,6 @@
 # The outer gradient reads Omega^-1 and its derivatives from the closed-form omega map only
-# (src/omegaMap.cpp): a zero inside a block and an IOV block (BLOCK SAME) take the analytic
-# gradient, equal to central differences of the objective.
+# (src/omegaMap.cpp): a zero inside a block, an IOV block (BLOCK SAME) and many etas take the
+# analytic gradient, equal to central differences of the objective.
 nmTest({
   .omCtl <- function(fast) {
     foceiControl(
@@ -80,5 +80,64 @@ nmTest({
     }
     fd <- (obj(0.01 + 3e-4) - obj(0.01 - 3e-4)) / 6e-4
     expect_equal(sum(jac * g[k]), fd, tolerance = 1e-4)
+  })
+
+  # 3 identifiable etas plus (n - 3) nuisance etas on ka/cl/v, with a WT slope on cl
+  .omMany <- function(n) {
+    ex <- if (n > 3) paste0("eta.x", seq_len(n - 3)) else character()
+    tgt <- c("ka", "cl", "v")
+    sm <- function(t) {
+      k <- ex[(seq_along(ex) - 1) %% 3 + 1 == match(t, tgt)]
+      paste0(t, " <- ", t, "B", if (length(k)) paste0(" * exp(", paste(k, collapse = " + "), ")"))
+    }
+    eval(parse(
+      text = sprintf(
+        "function() {
+        ini({ tka <- 0.2; tcl <- 1.2; tv <- 3.2; wtcl <- 0.1; eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
+          %s add.sd <- 0.9 })
+        model({
+          kaB <- exp(tka + eta.ka); clB <- exp(tcl + wtcl*(WT-70)/70 + eta.cl); vB <- exp(tv + eta.v)
+          %s; %s; %s
+          d/dt(depot) <- -ka*depot; d/dt(center) <- ka*depot - cl/v*center
+          cp <- center/v; cp ~ add(add.sd)
+        })
+      }",
+        paste(vapply(ex, function(e) paste0(e, " ~ 0.05\n"), ""), collapse = " "),
+        sm("ka"),
+        sm("cl"),
+        sm("v")
+      )
+    ))
+  }
+
+  test_that("the analytic gradient and covariance with 3 and 8 etas match differences of the objective", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    d <- nlmixr2data::theo_sd
+    for (n in c(3L, 8L)) {
+      fit <- suppressWarnings(suppressMessages(nlmixr2(.omMany(n), d, "focei", .omCtl(TRUE))))
+      expect_gt(fit$env$nAnalyticGradDirect, 0L)
+      g <- nlmixr2est:::.foceiGradDirect(fit)
+      om <- fit$omega
+      nm <- rownames(om)
+      for (i in seq_len(n)) {
+        h <- 1e-4
+        obj <- function(s) {
+          o <- om
+          o[i, i] <- om[i, i] + s
+          nlmixr2ObjGrad(fit, omega = o)$objective
+        }
+        expect_equal(unname(nlmixr2ObjGrad(fit)$gradient[nm[i]]), (obj(h) - obj(-h)) / (2 * h), tolerance = 1e-5)
+      }
+      # at the optimum the analytic covariance is the inverse Hessian that covMethod = "r" differences
+      cv <- function(m) {
+        ctl <- .omCtl(TRUE)
+        ctl$covMethod <- m
+        ctl$maxOuterIterations <- 500L
+        .f <- suppressWarnings(suppressMessages(nlmixr2(.omMany(n), d, "focei", ctl)))
+        .f$cov[seq_len(5L), seq_len(5L)]
+      }
+      expect_equal(cv("analytic"), cv("r"), tolerance = 0.05)
+    }
   })
 })
