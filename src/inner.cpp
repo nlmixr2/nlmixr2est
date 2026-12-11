@@ -820,7 +820,7 @@ struct focei_options {
   // the tolerance factor the outer solves of each subject start at: kept apart from the factor
   // of the inner problem (the objective), so that a gradient call cannot change the objective
   std::vector<double> outerTolFactorPer;
-  int outerFdFitTol = 0;   // the per-subject finite difference runs at the fit's own ODE tolerance, not the tighter probe one
+  int outerFdFitTol = 0;   // the per-subject finite difference runs at the fit's own ODE tolerance (not the probe's)
   bool indTolRelax;
 
   int nsim;
@@ -14119,34 +14119,36 @@ static int covAnalyticFallbackSlot(Environment e, std::string &rung) {
   }
   return 0;
 }
-static int foceiCalcRAnalytic(Environment e) {
-  rx = getRxSolve_();
-  // The augmented solves (and the rebuild of the fit's solve) install their own
-  // event-sensitivity shape, whose dydt is wider than the fit's compacted layout.
-  // Put back the shape that was live on entry for the finite-difference steps after.
-  struct EsShapeKeep {
-    std::vector<char> buf;
-    EsShapeKeep() {
-      int sz = rxode2EventSensShapeSize();
-      if (sz > 0) {
-        buf.resize((size_t)sz);
-        if (!rxode2EventSensShapeSave(buf.data(), sz)) buf.clear();
-      }
-    }
-    ~EsShapeKeep() {
-      if (buf.empty() || !rxode2EventSensShapeRestore(buf.data(), (int)buf.size())) rxode2EventSensDeactivate();
-    }
-  } esKeep;
-  std::string rung;
-  // options(nlmixr2est.outerHessianSweep = TRUE) and a fit with the sweep model: the full stage takes R from
-  // the one sweep (finite-difference "r,s" sandwich shape), so the augmented solves are not run
-  if (op_focei.covFull && foceiCovSweepAsked() && foceiHessianSweepOn(_gradPooled)) {
-    int slot = covAnalyticFallbackSlot(e, rung);
-    if (slot != 0) {
-      op_focei.covMethod = slot;
-      return -1;
+// The augmented solves (and the rebuild of the fit's solve) install their own
+// event-sensitivity shape, whose dydt is wider than the fit's compacted layout.
+// Put back the shape that was live on entry for the finite-difference steps after.
+struct EsShapeKeep {
+  std::vector<char> buf;
+  EsShapeKeep() {
+    int sz = rxode2EventSensShapeSize();
+    if (sz > 0) {
+      buf.resize((size_t)sz);
+      if (!rxode2EventSensShapeSave(buf.data(), sz)) buf.clear();
     }
   }
+  ~EsShapeKeep() {
+    if (buf.empty() || !rxode2EventSensShapeRestore(buf.data(), (int)buf.size())) rxode2EventSensDeactivate();
+  }
+};
+// options(nlmixr2est.outerHessianSweep = TRUE) and a fit with the sweep model: the full stage takes R from
+// the one sweep (finite-difference "r,s" sandwich shape), so the augmented solves are not run
+static bool covSweepTakesR(Environment e, std::string &rung) {
+  if (!op_focei.covFull || !foceiCovSweepAsked() || !foceiHessianSweepOn(_gradPooled)) return false;
+  int slot = covAnalyticFallbackSlot(e, rung);
+  if (slot == 0) return false;
+  op_focei.covMethod = slot;
+  return true;
+}
+static int foceiCalcRAnalytic(Environment e) {
+  rx = getRxSolve_();
+  EsShapeKeep esKeep;
+  std::string rung;
+  if (covSweepTakesR(e, rung)) return -1;
   Environment nlmixr2est = Environment::namespace_env("nlmixr2est");
   Function af = as<Function>(nlmixr2est[".foceiCalcRanalytic"]);
   RObject res = af(e);
@@ -24774,6 +24776,26 @@ static bool gradDirectFdNotFinite(const NumericMatrix &fdg, int npAll) {
   return false;
 }
 
+static NumericMatrix gradDirectFdLegs(const IntegerVector &fids, int npAll) {
+  // The legs run at the tighter probe tolerance.  A leg that did not solve, or that only solved
+  // after its tolerance was loosened (its two legs would then differ in tolerance), is no
+  // difference of one function: the subject is differenced again at the fit's own tolerance,
+  // and what still has no finite difference declines the gradient below.
+  const int fdRelaxed0 = op_focei.reducedTol2.exchange(0, std::memory_order_relaxed);
+  NumericMatrix fdg = foceiOuterFdInd_(fids, gradDirectFdRef(npAll));
+  // (the adjoint route's difference already runs at the fit's own tolerance)
+  if (!op_focei.outerFdFitTol &&
+      (gradDirectFdNotFinite(fdg, npAll) || op_focei.reducedTol2.exchange(0, std::memory_order_relaxed))) {
+    // the first difference is discarded, so only the re-run's relaxation is kept in the flag
+    ScopedRestore<int> _fitTol(op_focei.outerFdFitTol);
+    op_focei.outerFdFitTol = 1;
+    op_focei.reducedTol2.store(0, std::memory_order_relaxed);
+    fdg = foceiOuterFdInd_(fids, gradDirectFdRef(npAll));
+  }
+  if (fdRelaxed0) op_focei.reducedTol2.store(1, std::memory_order_relaxed);
+  return fdg;
+}
+
 static bool gradDirectFoldFd(int npars, arma::vec &gp, arma::mat &gInd) {
   if (op_focei.outerFdIds.empty()) return true;
   // TEST HOOK (removable): flag the subjects but do NOT add their finite difference, leaving
@@ -24792,22 +24814,7 @@ static bool gradDirectFoldFd(int npars, arma::vec &gp, arma::mat &gInd) {
   const int npAll = (int)foceiOuterFdN();
   IntegerVector fids((R_xlen_t)nFd);
   for (int k = 0; k < nFd; ++k) fids[(R_xlen_t)k] = op_focei.outerFdIds[(size_t)k];
-  // The legs run at the tighter probe tolerance.  A leg that did not solve, or that only solved
-  // after its tolerance was loosened (its two legs would then differ in tolerance), is no
-  // difference of one function: the subject is differenced again at the fit's own tolerance,
-  // and what still has no finite difference declines the gradient below.
-  const int fdRelaxed0 = op_focei.reducedTol2.exchange(0, std::memory_order_relaxed);
-  NumericMatrix fdg = foceiOuterFdInd_(fids, gradDirectFdRef(npAll));
-  // (the adjoint route's difference already runs at the fit's own tolerance)
-  const bool fdBad = gradDirectFdNotFinite(fdg, npAll) || op_focei.reducedTol2.exchange(0, std::memory_order_relaxed);
-  if (!op_focei.outerFdFitTol && fdBad) {
-    // the first difference is discarded, so only the re-run's relaxation is kept in the flag
-    ScopedRestore<int> _fitTol(op_focei.outerFdFitTol);
-    op_focei.outerFdFitTol = 1;
-    op_focei.reducedTol2.store(0, std::memory_order_relaxed);
-    fdg = foceiOuterFdInd_(fids, gradDirectFdRef(npAll));
-  }
-  if (fdRelaxed0) op_focei.reducedTol2.store(1, std::memory_order_relaxed);
+  NumericMatrix fdg = gradDirectFdLegs(fids, npAll);
   op_focei.outerFdFitTol = 0;
   const bool fdOk = fdg.nrow() == nFd && fdg.ncol() == npAll;
   if (!fdOk || !gradDirectFdAdd(fdg, nFd, npAll, npars, gp, gInd)) {
