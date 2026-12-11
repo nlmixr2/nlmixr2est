@@ -13,7 +13,8 @@
 
 - Laplace objective (`est = "laplace"`, default route): fewer solves per evaluation.  The inner optimization starts from
   the Hessian at the subject's last mode instead of one computed at the starting eta (its solve and finite-difference
-  legs); the final objective, derivative legs and covariance step keep the fresh one.  A fit whose observations never
+  legs).  The steps of the covariance start from the Hessian at the estimates and end with one Newton step, which takes
+  a third off that step's time without a loss of accuracy; the final objective keeps the fresh one.  A fit whose observations never
   read the eta = 0 residual variance no longer solves the model at eta = 0.  `fit$env$nInnerSolves` counts the subject
   solves by purpose.
 
