@@ -839,6 +839,10 @@ tablePoolLevels_ <- function(names) {
     .Call(`_nlmixr2est_tablePoolLevels_`, names)
 }
 
+tablePoolSeedAdvance_ <- function(nsolve, step) {
+    invisible(.Call(`_nlmixr2est_tablePoolSeedAdvance_`, nsolve, step))
+}
+
 tablePoolHasRxWalk_ <- function() {
     .Call(`_nlmixr2est_tablePoolHasRxWalk_`)
 }
