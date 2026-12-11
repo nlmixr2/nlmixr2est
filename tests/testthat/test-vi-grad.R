@@ -291,4 +291,48 @@ nmTest({
       expect_true(relOk(a$gTheta[p], gfd))
     }
   })
+
+  test_that("emvi/fbvi gTheta carries event jump sensitivities (alag, F)", {
+    ## non-mu lag/F thetas: their d(f)/d(theta) exists only as rxode2 event jump
+    ## sensitivities, which the theta-sens solve must run under its own shape
+    mod <- function() {
+      ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; tlag <- log(0.2); tf <- 0.2
+        eta.cl ~ 0.3; add.err <- 0.6 })
+      model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+        d/dt(depot) = -ka * depot; d/dt(central) = ka * depot - cl / v * central
+        lag(depot) <- exp(tlag); f(depot) <- expit(tf)
+        cp <- central / v; cp ~ add(add.err) })
+    }
+    ui <- rxode2::assertRxUi(mod)
+    ctl <- emviControl(rxControl = rxode2::rxControl(atol = 1e-8, rtol = 1e-8))
+    dat <- nlmixr2data::theo_sd
+    prep <- .adviDataPrep(ui, dat)
+    N <- prep$N
+    muRefIdx <- as.integer(prep$muRefThetaIdx)
+    .testSeed(5)
+    mu <- matrix(rnorm(N, 0, 0.2), N, 1L)
+    omega <- matrix(rnorm(N, -0.7, 0.1), N, 1L)
+    Lp <- exp(omega)
+    theta <- prep$theta
+    lpo <- log(prep$omega)
+    eps <- matrix(rnorm(N), N, 1L)
+    .adviInnerSetup(ui, dat, mu, ctl)
+    on.exit(.adviInnerFree(), add = TRUE)
+    h <- 1e-4
+    relOk <- function(x, fd) abs(x - fd) < 2e-3 * (1 + abs(x))
+    fd1 <- function(f, p) {
+      tp <- theta
+      tm <- theta
+      tp[p] <- tp[p] + h
+      tm[p] <- tm[p] - h
+      (f(tp) - f(tm)) / (2 * h)
+    }
+    aMf <- adviElboGrad_(mu, omega, theta, lpo, eps, muRefIdx)
+    aFr <- adviElboGradFR_(mu, Lp, theta, lpo, eps, muRefIdx)
+    for (p in match(c("tlag", "tf"), prep$thetaRealNames)) {
+      expect_true(abs(aMf$gTheta[p]) > 1)
+      expect_true(relOk(aMf$gTheta[p], fd1(function(z) adviElboGrad_(mu, omega, z, lpo, eps, muRefIdx)$elbo, p)))
+      expect_true(relOk(aFr$gTheta[p], fd1(function(z) adviElboGradFR_(mu, Lp, z, lpo, eps, muRefIdx)$elbo, p)))
+    }
+  })
 })

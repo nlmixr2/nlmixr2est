@@ -165,3 +165,398 @@ test_that("the multivariate nonMuThetaOpt= optimizers refine the non-mu thetas",
   # nelder-mead and newuoa are distinct optimizers under the same budget
   expect_false(isTRUE(all.equal(fixef(.fitNm), fixef(.fitNu), tolerance = 1e-8)))
 })
+
+test_that("saemControl() defaults the non-mu theta regression to newton", {
+  .c <- saemControl()
+  expect_identical(.c$nonMuThetaOpt, "newton")
+  expect_identical(.c$nonMuThetaMaxEval, 20L)
+  expect_equal(.c$nonMuThetaTol, 1e-4)
+  expect_identical(.c$nonMuThetaStart, "all")
+  expect_identical(saemControl(nonMuThetaStart = "half")$nonMuThetaStart, "half")
+  expect_error(saemControl(nonMuThetaStart = "em"))
+  .e <- rxode2::rxUiDeparse(saemControl(nonMuThetaStart = "half"), "ctl")
+  expect_identical(eval(.e[[3]])$nonMuThetaStart, "half")
+})
+
+test_that("nelder-mead's absolute tolerance is absolute where the relative one is not", {
+  # the objective sits at 1000, so a relative 1e-3 accepts a simplex spread near 1
+  .rel <- saemNelderTest(1e-3, FALSE)
+  .abs <- saemNelderTest(1e-3, TRUE)
+  expect_gt(.rel[["f"]] - 1000, 0.1)
+  expect_lt(.abs[["f"]] - 1000, 1e-2)
+  expect_gt(.rel[["f"]] - 1000, .abs[["f"]] - 1000)
+  expect_gt(.abs[["nfcall"]], .rel[["nfcall"]])
+})
+
+test_that("nonMuThetaStart: 'all' refines phi0 from the first iteration, 'half' only from niter/2", {
+  skip_on_cran()
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  .tka <- function(start) {
+    .f <- suppressWarnings(nlmixr2(
+      .mod,
+      nlmixr2data::theo_sd,
+      est = "saem",
+      control = saemControl(
+        nBurn = 20,
+        nEm = 20,
+        print = 0,
+        calcTables = FALSE,
+        covMethod = "",
+        seed = 1042,
+        nonMuThetaStart = start
+      )
+    ))
+    .f$parHistData$tka
+  }
+  .all <- .tka("all")
+  .half <- .tka("half")
+  # both start from the same stochastic burn-in draws; only "all" regresses in the
+  # first half, so the trajectories part from the first iteration
+  expect_false(isTRUE(all.equal(.all[1:5], .half[1:5])))
+  expect_length(.all, 40L)
+})
+
+test_that("saemControl() accepts nonMuThetaOpt='newton'", {
+  expect_identical(saemControl(nonMuThetaOpt = "newton")$nonMuThetaOpt, "newton")
+  expect_error(saemControl(nonMuThetaOpt = "newtonRaphson"))
+})
+
+test_that("the newton saem model outputs exact d(rx_pred_)/d(phi0) for ODE and linCmt()", {
+  skip_on_cran()
+  .lin <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  .ode <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  .ev <- rxode2::et(amt = 320)
+  .ev <- rxode2::et(.ev, c(0.5, 1, 2, 4, 8, 12, 24))
+  .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
+  for (.m in list(.lin, .ode)) {
+    .ui <- rxode2::rxode2(.m)
+    .txt <- suppressMessages(.saemModelText(list(.ui), sensPars = c("tka", "tv")))
+    expect_true(grepl("rx_dpred_1_", .txt, fixed = TRUE))
+    expect_true(grepl("rx_dpred_2_", .txt, fixed = TRUE))
+    .mod <- suppressMessages(rxode2::rxode2(.txt))
+    expect_identical(rxode2::rxParam(.mod)[1:3], c("tka", "tcl", "tv"))
+    .s <- rxode2::rxSolve(.mod, .p, .ev, rtol = 1e-12, atol = 1e-12)
+    for (.k in 1:2) {
+      .nm <- c("tka", "tv")[.k]
+      .h <- 1e-5
+      .pu <- .p
+      .pu[.nm] <- .pu[.nm] + .h
+      .pd <- .p
+      .pd[.nm] <- .pd[.nm] - .h
+      .up <- rxode2::rxSolve(.mod, .pu, .ev, rtol = 1e-12, atol = 1e-12)$rx_pred_
+      .dn <- rxode2::rxSolve(.mod, .pd, .ev, rtol = 1e-12, atol = 1e-12)$rx_pred_
+      .fd <- (.up - .dn) / (2 * .h)
+      expect_equal(.s[[paste0("rx_dpred_", .k, "_")]], .fd, tolerance = 1e-5)
+    }
+  }
+})
+
+test_that("nonMuThetaOpt='newton' refines the non-mu thetas like nelder-mead", {
+  skip_on_cran()
+  .mod <- function() {
+    ini({
+      tka <- log(1.57)
+      tcl <- log(2.72)
+      tv <- log(31.5)
+      eta.cl ~ 0.3
+      prop.sd <- 0.1
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ prop(prop.sd)
+    })
+  }
+  .fit <- function(opt) {
+    nlmixr2(
+      .mod,
+      nlmixr2data::theo_sd,
+      est = "saem",
+      control = saemControl(
+        nBurn = 100,
+        nEm = 100,
+        print = 0,
+        calcTables = FALSE,
+        covMethod = "",
+        seed = 1042,
+        nonMuThetaOpt = opt
+      )
+    )
+  }
+  .fitNm <- suppressWarnings(.fit("nelderMead"))
+  .n0 <- saemPhi0NewtonN_()
+  .fitNt <- suppressWarnings(.fit("newton"))
+  .n <- saemPhi0NewtonN_() - .n0
+  # the newton step ran (and was accepted) on most of the 200 iterations
+  expect_gt(.n[["step"]], 100)
+  expect_true(any(grepl("numerical (newton): tka, tv", .fitNt$runInfo, fixed = TRUE)))
+  expect_true(all(is.finite(fixef(.fitNt))))
+  expect_false(isTRUE(all.equal(fixef(.fitNt), fixef(.fitNm), tolerance = 1e-8)))
+  expect_equal(fixef(.fitNt)[["tka"]], fixef(.fitNm)[["tka"]], tolerance = 0.05)
+  expect_equal(fixef(.fitNt)[["tv"]], fixef(.fitNm)[["tv"]], tolerance = 0.05)
+})
+
+test_that("nonMuThetaOpt='newton' uses the fallback refinement when the fit has no exact step", {
+  skip_on_cran()
+  skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
+  # the pooled general-likelihood phi1 step gives the likelihood theta a
+  # temporary eta, so there is no phi0 to differentiate
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45
+      eta.cl ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      linCmt() ~ add(add.sd) + dnorm()
+    })
+  }
+  .fit <- function(opt) {
+    nlmixr2(
+      .mod,
+      nlmixr2data::theo_sd,
+      est = "saem",
+      control = saemControl(
+        nBurn = 20,
+        nEm = 20,
+        print = 0,
+        calcTables = FALSE,
+        covMethod = "",
+        seed = 1042,
+        nonMuThetaOpt = opt
+      )
+    )
+  }
+  .fitNm <- suppressWarnings(.fit("nelderMead"))
+  .fitNt <- suppressWarnings(.fit("newton"))
+  expect_false(any(grepl("(newton)", .fitNt$runInfo, fixed = TRUE)))
+  expect_equal(fixef(.fitNt), fixef(.fitNm))
+})
+
+# Arm the score check, run a short newton fit, return list(fit, grad, fd)
+.newtonScoreCheck <- function(mod, data) {
+  saemPhi0NewtonCheck_(TRUE)
+  on.exit(saemPhi0NewtonCheck_(FALSE))
+  .fit <- suppressWarnings(nlmixr2(
+    mod,
+    data,
+    est = "saem",
+    control = saemControl(
+      nBurn = 2,
+      nEm = 2,
+      print = 0,
+      calcTables = FALSE,
+      covMethod = "",
+      seed = 1042,
+      nonMuThetaOpt = "newton",
+      rxControl = rxode2::rxControl(rtol = 1e-10, atol = 1e-10)
+    )
+  ))
+  c(list(fit = .fit), saemPhi0NewtonCheck_(FALSE))
+}
+
+test_that("the newton score of dose-event thetas (alag, F) matches finite differences", {
+  skip_on_cran()
+  # these sensitivities come from rxode2's event jumps, installed for the fit
+  .mod <- function() {
+    ini({
+      tka <- log(1.57); tcl <- log(2.72); tv <- log(31.5); tlag <- log(0.2); tf <- 0
+      eta.cl ~ 0.3
+      prop.sd <- 0.1
+    })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      alag(depot) <- exp(tlag)
+      f(depot) <- exp(tf)
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ prop(prop.sd)
+    })
+  }
+  .r <- .newtonScoreCheck(.mod, nlmixr2data::theo_sd)
+  expect_true(any(grepl("numerical (newton): tka, tv, tlag, tf", .r$fit$runInfo, fixed = TRUE)))
+  expect_length(.r$grad, 4L)
+  expect_true(all(abs(.r$grad) > 1))
+  expect_equal(.r$grad, .r$fd, tolerance = 1e-2)
+})
+
+test_that("the newton score of a multi-endpoint lnorm model matches finite differences", {
+  skip_on_cran()
+  .mod <- function() {
+    ini({
+      tka <- log(1); tcl <- log(0.13); tv <- log(8); te0 <- log(100); tec50 <- log(1.5)
+      eta.cl ~ 0.1; eta.v ~ 0.1; eta.e0 ~ 0.05
+      lsd <- 0.2; pca.sd <- 3
+    })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+      e0 <- exp(te0 + eta.e0); ec50 <- exp(tec50)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      pca <- e0 * (1 - cp / (ec50 + cp))
+      cp ~ lnorm(lsd)
+      pca ~ add(pca.sd)
+    })
+  }
+  .w <- nlmixr2data::warfarin
+  .w <- .w[.w$id %in% unique(.w$id)[1:12], ]
+  .r <- .newtonScoreCheck(.mod, .w)
+  expect_true(any(grepl("numerical (newton): tka, tec50", .r$fit$runInfo, fixed = TRUE)))
+  expect_length(.r$grad, 2L)
+  expect_equal(.r$grad, .r$fd, tolerance = 1e-3)
+})
+
+test_that("nonMuThetaOpt='newton' is skipped when there is no non-mu theta to step", {
+  skip_on_cran()
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- fix(3.45)
+      eta.ka ~ 0.3; eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  .fit <- function(...) {
+    suppressWarnings(nlmixr2(
+      .mod,
+      nlmixr2data::theo_sd,
+      est = "saem",
+      control = saemControl(
+        nBurn = 5,
+        nEm = 5,
+        print = 0,
+        calcTables = FALSE,
+        covMethod = "",
+        seed = 1042,
+        nonMuThetaOpt = "newton",
+        ...
+      )
+    ))
+  }
+  expect_false(any(grepl("(newton)", .fit()$runInfo, fixed = TRUE)))
+  .mod2 <- .mod |> ini(tv = unfix(3.45))
+  .fitEta <- suppressWarnings(nlmixr2(
+    .mod2,
+    nlmixr2data::theo_sd,
+    est = "saem",
+    control = saemControl(
+      nBurn = 5,
+      nEm = 5,
+      print = 0,
+      calcTables = FALSE,
+      covMethod = "",
+      seed = 1042,
+      nonMuThetaOpt = "newton",
+      nonMuTheta = "eta"
+    )
+  ))
+  expect_false(any(grepl("(newton)", .fitEta$runInfo, fixed = TRUE)))
+})
+
+test_that("the nelder-mead non-mu theta budget is per free non-mu theta", {
+  skip_on_cran()
+  expect_error(saemControl(nonMuThetaMaxEval = 0))
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  suppressWarnings(nlmixr2(
+    .mod,
+    nlmixr2data::theo_sd,
+    est = "saem",
+    control = saemControl(
+      nBurn = 3,
+      nEm = 3,
+      print = 0,
+      calcTables = FALSE,
+      covMethod = "",
+      seed = 1042,
+      nonMuThetaOpt = "nelderMead",
+      nonMuThetaMaxEval = 7L
+    )
+  ))
+  .b <- saemPhi0RefBudget_()
+  expect_identical(.b[["max"]], 14)
+  expect_lte(.b[["n"]], 14)
+})
+
+test_that("newuoa gets at least 20 evaluations per free non-mu theta", {
+  skip_on_cran()
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  suppressWarnings(nlmixr2(
+    .mod,
+    nlmixr2data::theo_sd,
+    est = "saem",
+    control = saemControl(
+      nBurn = 3,
+      nEm = 3,
+      print = 0,
+      calcTables = FALSE,
+      covMethod = "",
+      seed = 1042,
+      nonMuThetaOpt = "newuoa",
+      nonMuThetaMaxEval = 7L
+    )
+  ))
+  expect_identical(saemPhi0RefBudget_()[["max"]], 40)
+})

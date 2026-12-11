@@ -251,6 +251,7 @@
       .model$saemPhi1DvColHess2 <- as.integer(.p1$dvColHess2)
     }
   }
+  .model <- .saemNewtonAttach(ui, .model, .censOut)
   if (.censOut > 0L) {
     .lhs <- rxode2::rxModelVars(attr(.model$saem_mod, "rx"))$lhs
     .ix <- match(c("rx_cx_", "rx_cmu_", "rx_csd_", "rx_cnu_", "rx_clim_"), .lhs) - 1L
@@ -369,17 +370,22 @@
       # cost controls for that refinement; it re-solves the ODE per objective
       # evaluation, so it is the dominant per-iteration cost for a model whose
       # non-mu thetas are structural
+      # "newton" falls back to nelderMead when the exact model could not be built
       .cfg$nonMuThetaOptType <- as.integer(
         match(
-          rxode2::rxGetControl(ui, "nonMuThetaOpt", "newuoa"),
-          c("optimize", "nelderMead", "newuoa"),
+          rxode2::rxGetControl(ui, "nonMuThetaOpt", "newton"),
+          c("optimize", "nelderMead", "newuoa", "newton"),
           nomatch = 1L
         ) -
           1L
       )
+      if (.cfg$nonMuThetaOptType == 3L && is.null(.model$saemNewtonRx)) {
+        .cfg$nonMuThetaOptType <- 1L
+      }
       .cfg$nonMuThetaSweeps <- as.integer(rxode2::rxGetControl(ui, "nonMuThetaSweeps", 2L))
-      .cfg$nonMuThetaMaxEval <- as.integer(rxode2::rxGetControl(ui, "nonMuThetaMaxEval", 25L))
-      .cfg$nonMuThetaTol <- as.numeric(rxode2::rxGetControl(ui, "nonMuThetaTol", .Machine$double.eps^0.25))
+      .cfg$nonMuThetaMaxEval <- as.integer(rxode2::rxGetControl(ui, "nonMuThetaMaxEval", 20L))
+      .cfg$nonMuThetaTol <- as.numeric(rxode2::rxGetControl(ui, "nonMuThetaTol", 1e-4))
+      .cfg$nonMuThetaStart <- as.integer(identical(rxode2::rxGetControl(ui, "nonMuThetaStart", "all"), "half"))
       .cfg$nonMuThetaEvery <- as.integer(rxode2::rxGetControl(ui, "nonMuThetaEvery", 1L))
       # windowed early stop of the EM phase (src/saemAutoStop.h)
       .cfg$autoStop <- as.integer(isTRUE(rxode2::rxGetControl(ui, "autoStop", FALSE)))
@@ -492,7 +498,7 @@
       warning(.mstepNote, call. = FALSE)
     }
     .saemRes <- nlmixrWithTiming("saem", {
-      .r <- .model$saem_mod(.cfg)
+      .r <- .saemNewtonWithEventSens(.model$saemNewtonRx, .model$saem_mod(.cfg))
       # the kernel runs the covMethod="sa" phase; report it as covariance
       .nlmixrSplitTiming("covariance", .r$saCovTime)
       .r

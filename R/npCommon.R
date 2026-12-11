@@ -222,6 +222,20 @@
   as.integer(.end)
 }
 
+# 1-based (ntheta order) structural "regressor" thetas: non-mu, non-fixed, no eta.
+# Includes a mix() model's component parameters (the conditional likelihood
+# marginalizes over components); only the mixture proportions are excluded.
+#' @noRd
+.npRegressTheta <- function(ui) {
+  .th <- ui$iniDf[!is.na(ui$iniDf$ntheta), , drop = FALSE]
+  .thOrd <- .th[order(.th$ntheta), , drop = FALSE]
+  .isFix <- !is.na(.thOrd$fix) & .thOrd$fix
+  .sharedMu <- setdiff(.muRefSharedMu(ui), nlmixr2global$npMuExpandPairs$theta)
+  .isMuRef <- .thOrd$name %in% setdiff(ui$muRefDataFrame$theta, .sharedMu)
+  .isMixP <- .thOrd$name %in% ui$mixProbs
+  which(is.na(.thOrd$err) & !.isFix & !.isMuRef & !.isMixP)
+}
+
 # Fit driver for the nonparametric engines.  Turns off the FOCEI outer optimizer
 # (npagOuter/npbOuter drive the cycle), builds the 0-based mu index maps that the
 # finalization (impMuInterceptStep) reuses, and -- unlike .impmapFamilyFit --
@@ -251,6 +265,18 @@
   # This is the control that reaches foceiFitCpp_ -> foceiSetup_ -> rxSolve_, so it is
   # where the log-domain request has to be made (see .npSafeLogDomain).
   .control$rxControl <- .npSafeLogDomain(.control$rxControl, ui)
+  # regressors take Newton steps from exact theta sensitivities; mixture
+  # proportions keep their own EM (npag) / Gibbs (npb) update.  Every regressor
+  # needs a sensitivity column (mu-ref covariate coefficients have none)
+  .regressTheta <- .npRegressTheta(ui)
+  .control$npRegressNewton <- identical(.control$nonMuThetaOpt, "newton") &&
+    length(.regressTheta) > 0L &&
+    all(.regressTheta %in% .impmapEstTheta(ui)$all)
+  rxode2::rxAssignControlValue(ui, "npRegressNewton", .control$npRegressNewton)
+  # the theta columns ride the inner model (#958) only when the Newton step reads
+  # them; otherwise every Psi build would solve sensitivity states nobody reads
+  .control$combSens <- isTRUE(.control$npRegressNewton)
+  rxode2::rxAssignControlValue(ui, "combSens", .control$combSens)
   .env <- ui$foceiOptEnv # builds foceiMuGroupTheta (covariate mu-groups)
   .iniDf <- ui$iniDf
   .th <- .iniDf[!is.na(.iniDf$ntheta), ]
@@ -278,7 +304,11 @@
   # their etas keep the support mean at finalization (no theta absorbs it)
   .keepMean <- .muEtaIdx[!is.na(.muEtaIdx) & .mr$theta %in% .sharedMu]
   .control$npKeepMeanEtaIdx <- as.integer(unique(.keepMean))
-  .control$impThetaSensIdx <- integer(0) # no sensitivity model for npag/npb
+  .control$impThetaSensIdx <- if (isTRUE(.control$npRegressNewton)) {
+    as.integer(.impmapEstTheta(ui)$all - 1L)
+  } else {
+    integer(0)
+  }
   .etaOrd <- .etaRows[order(.etaRows$neta1), ]
   .control$impOmegaFixedEta <- as.integer(which(isTRUE(.etaOrd$fix) | .etaOrd$fix) - 1L)
   # 0-based theta indices of the variance-scale residual parameters (add/prop/
@@ -377,16 +407,7 @@
   # whole support (a structural shift is not identified by the residual ELS step at
   # fixed etas), re-solving the ODE per candidate.  Kept SEPARATE from the residual
   # (ELS) set -- mixing the two objectives mis-identifies both.
-  .isMuRef <- .thOrd$name %in% setdiff(.mr$theta, .sharedMu)
-  .isMixP <- .thOrd$name %in% .mixNames
-  # A non-mu, non-fixed structural fixed-effect theta (err==NA, no eta) is optimized as
-  # a "regressor".  This INCLUDES a mix() model's structural component parameters (e.g.
-  # the per-component typical clearance): the residual/regressor objective is the exact
-  # conditional likelihood, which for a mixture marginalizes over the components with the
-  # held proportions (NONMEM7 eq 1.182), so moving a component parameter changes that
-  # component's fit and the mixture likelihood -- the components are estimated, not held.
-  # Only the mixture PROPORTIONS are excluded (they move in the proportion update step).
-  .regress <- which(is.na(.thOrd$err) & !.isFix & !.isMuRef & !.isMixP)
+  .regress <- .npRegressTheta(ui)
   if (length(.regress) > 0L) {
     .control$npRegressIdx <- as.integer(.regress - 1L)
     .control$npRegressLower <- as.numeric(.thOrd$lower[.regress])
@@ -700,7 +721,8 @@
     nsamp = 500L,
     nchains = 1L,
     propSd = 0.2,
-    seed = 42L
+    seed = 42L,
+    nonMuThetaOpt = "newton"
   )
   for (.n in names(.np)) {
     if (!is.null(.in[[.n]])) .np[[.n]] <- .in[[.n]]
@@ -727,6 +749,7 @@
   .ctl$nchains <- as.integer(.np$nchains)
   .ctl$propSd <- as.numeric(.np$propSd)
   .ctl$seed <- as.integer(.np$seed)
+  .ctl$nonMuThetaOpt <- match.arg(.np$nonMuThetaOpt, eval(formals(npagControl)$nonMuThetaOpt))
   .ctl
 }
 

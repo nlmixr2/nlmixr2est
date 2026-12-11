@@ -89,7 +89,7 @@ void npbOuter(Environment e) {
   int seed = as<int>(control["npSeed"]);
   int nchains = control.containsElementNamed("nchains") ? as<int>(control["nchains"]) : 1;
   if (nchains < 1) nchains = 1;
-  int cores = impCores();
+  int cores = npRegressNewtonSet(control, impCores());
 
   int nsub = impNsub();
   int neta = impNeta();

@@ -1513,6 +1513,44 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// npRegressNewtonN_
+int npRegressNewtonN_();
+RcppExport SEXP _nlmixr2est_npRegressNewtonN_() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(npRegressNewtonN_());
+    return rcpp_result_gen;
+END_RCPP
+}
+// npPosteriorFromLp_
+Rcpp::List npPosteriorFromLp_(arma::cube lp, arma::vec w, Rcpp::NumericVector mixProb);
+RcppExport SEXP _nlmixr2est_npPosteriorFromLp_(SEXP lpSEXP, SEXP wSEXP, SEXP mixProbSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< arma::cube >::type lp(lpSEXP);
+    Rcpp::traits::input_parameter< arma::vec >::type w(wSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type mixProb(mixProbSEXP);
+    rcpp_result_gen = Rcpp::wrap(npPosteriorFromLp_(lp, w, mixProb));
+    return rcpp_result_gen;
+END_RCPP
+}
+// npThetaSensScore_
+Rcpp::List npThetaSensScore_(arma::mat support, arma::vec w, Rcpp::IntegerVector idx, Rcpp::NumericVector val, int cores);
+RcppExport SEXP _nlmixr2est_npThetaSensScore_(SEXP supportSEXP, SEXP wSEXP, SEXP idxSEXP, SEXP valSEXP, SEXP coresSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< arma::mat >::type support(supportSEXP);
+    Rcpp::traits::input_parameter< arma::vec >::type w(wSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type idx(idxSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type val(valSEXP);
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    rcpp_result_gen = Rcpp::wrap(npThetaSensScore_(support, w, idx, val, cores));
+    return rcpp_result_gen;
+END_RCPP
+}
 // odeSwapRetryTest_
 List odeSwapRetryTest_(int nFail, int maxOdeRecalc, int stickyRecalcN, double odeRecalcFactor, int relaxMode, int sticky0, bool restoreTolOnSuccess);
 RcppExport SEXP _nlmixr2est_odeSwapRetryTest_(SEXP nFailSEXP, SEXP maxOdeRecalcSEXP, SEXP stickyRecalcNSEXP, SEXP odeRecalcFactorSEXP, SEXP relaxModeSEXP, SEXP sticky0SEXP, SEXP restoreTolOnSuccessSEXP) {
@@ -1621,6 +1659,37 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// saemPhi0RefBudget_
+Rcpp::NumericVector saemPhi0RefBudget_();
+RcppExport SEXP _nlmixr2est_saemPhi0RefBudget_() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(saemPhi0RefBudget_());
+    return rcpp_result_gen;
+END_RCPP
+}
+// saemPhi0NewtonCheck_
+Rcpp::List saemPhi0NewtonCheck_(bool on);
+RcppExport SEXP _nlmixr2est_saemPhi0NewtonCheck_(SEXP onSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< bool >::type on(onSEXP);
+    rcpp_result_gen = Rcpp::wrap(saemPhi0NewtonCheck_(on));
+    return rcpp_result_gen;
+END_RCPP
+}
+// saemPhi0NewtonN_
+Rcpp::NumericVector saemPhi0NewtonN_();
+RcppExport SEXP _nlmixr2est_saemPhi0NewtonN_() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(saemPhi0NewtonN_());
+    return rcpp_result_gen;
+END_RCPP
+}
 // saemGainFrozenSkipN_
 Rcpp::NumericVector saemGainFrozenSkipN_();
 RcppExport SEXP _nlmixr2est_saemGainFrozenSkipN_() {
@@ -1702,6 +1771,18 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< SEXP >::type inC(inCSEXP);
     Rcpp::traits::input_parameter< SEXP >::type inAddProp(inAddPropSEXP);
     rcpp_result_gen = Rcpp::wrap(saemFormGTest(inA, inB, inFt, inC, inAddProp));
+    return rcpp_result_gen;
+END_RCPP
+}
+// saemNelderTest
+SEXP saemNelderTest(SEXP inTol, SEXP inAbs);
+RcppExport SEXP _nlmixr2est_saemNelderTest(SEXP inTolSEXP, SEXP inAbsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type inTol(inTolSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type inAbs(inAbsSEXP);
+    rcpp_result_gen = Rcpp::wrap(saemNelderTest(inTol, inAbs));
     return rcpp_result_gen;
 END_RCPP
 }
