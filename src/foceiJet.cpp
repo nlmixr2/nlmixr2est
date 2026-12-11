@@ -249,6 +249,35 @@ static inline void lapJetEntries(const LapJet &J, int part, const LapJetWork &K,
   for (int i = kb[1]; i < kb[4]; ++i) dy[e[i].dst] = lapJetEntryQ<Q>(e[i], w + (size_t)e[i].slot * S, B, Bi, zw);
   for (int i = kb[4]; i < kb[5]; ++i) dy[e[i].dst] = W2[e[i].k] * w[(size_t)e[i].slot * S];
 }
+// the covariates (record data, DV and CMT among them) are interpolated when something reads them: a plain input that
+// is a covariate, a data column read by every call, or any of them at an observation
+static inline bool lapJetNeedUpd(const LapJet &J, const rx_solve *rx, bool all) {
+  if (J.vNeed || (all && J.hasV)) return true;
+  if (!rx->op->do_par_cov) return false;
+  const rx_solving_options *op = rx->op;
+  for (int k = 0; k < op->ncov; ++k) {
+    const int pos = op->par_cov[k] - 1;
+    if (pos >= 0 && pos < (int)J.inC.size() && J.inC[pos]) return true;
+  }
+  return false;
+}
+// lane a of the state jets along column a of B
+template <int Q>
+static inline void lapJetStatesQ(const LapJet &J, const double *B, const double *y, const rx_solving_options_ind *ind,
+                                 double *w) {
+  constexpr size_t S = (size_t)Q + 2;
+  auto rd = [&](int i) { return i < 0 ? 0.0 : y[i] * ind->on[i]; };
+  for (size_t j = 0; j < J.xS.size() / S; ++j) {
+    const int *b = &J.xS[j * S];
+    double *u = w + j * S;
+    u[0] = rd(b[0]); u[Q + 1] = rd(b[Q + 1]);
+    for (int a = 0; a < Q; ++a) u[1 + a] = 0.0;
+    for (int k = 0; k < Q; ++k) {
+      const double s = rd(b[1 + k]);
+      for (int a = 0; a <= k; ++a) u[1 + a] += B[k * Q + a] * s;
+    }
+  }
+}
 template <int Q>
 static void lapJetDydtQ(int which, int *neq, double t, double *y, double *dy) {
   const LapJet &J = _lapJet[which];
@@ -256,34 +285,15 @@ static void lapJetDydtQ(int which, int *neq, double t, double *y, double *dy) {
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, neq[1]);
   LapJetWork &K = lapJetWork(J, which);
   const bool all = J.gate < 0 || y[J.gate] > 0.5;
-  // the covariates (record data, DV and CMT among them) are interpolated when something reads them: a plain input that
-  // is a covariate, a data column read by every call, or any of them at an observation
-  bool upd = J.vNeed || (all && J.hasV);
-  if (!upd && rx->op->do_par_cov) {
-    const rx_solving_options *op = rx->op;
-    for (int k = 0; k < op->ncov && !upd; ++k) { const int pos = op->par_cov[k] - 1; upd = pos >= 0 && pos < (int)J.inC.size() && J.inC[pos]; }
-  }
-  if (upd) _lapJetUpd(t + ind->curShift, (unsigned int)neq[1], rx, ind->idx);
+  if (lapJetNeedUpd(J, rx, all)) _lapJetUpd(t + ind->curShift, (unsigned int)neq[1], rx, ind->idx);
   const JetGuards g{rx->safeLog, rx->safeZero, rx->safePow};
   lapJetPars(J, ind->par_ptr, g, K);
   if (!K.ok) { std::fill(dy, dy + J.n, R_NaN); return; }
   // the states past the gate (outputs) are read only at observations: the engine does not read them otherwise
   std::memcpy(dy, K.dy.data(), sizeof(double) * (size_t)(all || J.gate < 0 ? J.n : J.gate));
-  constexpr int q = Q;
   constexpr size_t S = (size_t)Q + 2;
   double *w = K.w.data();
-  const double *B = K.B.data();
-  for (size_t j = 0; j < J.xS.size() / S; ++j) {
-    const int *b = &J.xS[j * S];
-    double *u = w + j * S;
-    auto rd = [&](int i) { return i < 0 ? 0.0 : y[i] * ind->on[i]; };
-    u[0] = rd(b[0]); u[q + 1] = rd(b[q + 1]);
-    for (int a = 0; a < q; ++a) u[1 + a] = 0.0;
-    for (int k = 0; k < q; ++k) {
-      const double s = rd(b[1 + k]);
-      for (int a = 0; a <= k; ++a) u[1 + a] += B[k * q + a] * s;
-    }
-  }
+  lapJetStatesQ<Q>(J, K.B.data(), y, ind, w);
   for (size_t i = 0; i < J.vIn.size(); ++i) w[J.vIn[i] * S] = J.vPar[i] < 0 ? t + ind->curShift : ind->par_ptr[J.vPar[i]];
   JetEval<Q>::run(J.p, w, g, J.nPre, all ? J.p.nOps : J.nEq);
   lapJetEntries<Q>(J, 0, K, dy);
@@ -538,9 +548,8 @@ bool hessJetLoad(const Rcpp::List &l) {
   return true;
 }
 // d2[r], r = 0 .. q (q + 1) / 2 - 1 in the order of rx__d2pred_: eta j outer, i <= j inner
-void hessJetObs(int id, double t, const double *y, double *d2) {
-  const HessJet &J = _hessJet;
-  const int q = J.q, nS = J.nS;
+// this thread's work array, allocated at its first call after a load
+static double *hessJetWork(const HessJet &J) {
   if (_hessMineGen != _hessGen) {
     std::unique_ptr<std::vector<double>> k(new std::vector<double>((size_t)J.p.nSlots() * 3));
     jetInitWork(J.p, k->data(), 1);
@@ -548,7 +557,19 @@ void hessJetObs(int id, double t, const double *y, double *d2) {
     _hessMine = k.get(); _hessMineGen = _hessGen;
     _hessPool.push_back(std::move(k));
   }
-  double *w = _hessMine->data();
+  return _hessMine->data();
+}
+// an observation the protected arithmetic cannot differentiate (a zero prediction under a proportional sd) is a
+// constant of the objective: its curvature is zero.  Not when a state it reads is not a number.
+static void hessJetZeroFlat(const HessJet &J, const double *y, double *d2) {
+  for (size_t k = 0; k < J.xS.size(); ++k)
+    if (J.xS[k] >= 0 && !R_FINITE(y[J.xS[k]])) return;
+  for (int k = 0; k < J.q * (J.q + 1) / 2; ++k) if (!R_FINITE(d2[k])) d2[k] = 0.0;
+}
+void hessJetObs(int id, double t, const double *y, double *d2) {
+  const HessJet &J = _hessJet;
+  const int q = J.q, nS = J.nS;
+  double *w = hessJetWork(J);
   rx_solve *rx = getRxSolve_();
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, id);
   _lapJetUpd(t, (unsigned int)id, rx, ind->idx);
@@ -586,9 +607,5 @@ void hessJetObs(int id, double t, const double *y, double *d2) {
   int r = 0;
   for (int j = 0; j < q; ++j)
     for (int i = 0; i <= j; ++i) d2[r++] = i == j ? dg[(size_t)i] : 0.5 * (pass(i, j) - dg[(size_t)i] - dg[(size_t)j]);
-  // an observation the protected arithmetic cannot differentiate (a zero prediction under a proportional sd) is a
-  // constant of the objective: its curvature is zero.  Not when a state it reads is not a number.
-  bool fin = true;
-  for (size_t k = 0; k < J.xS.size() && fin; ++k) fin = J.xS[k] < 0 || R_FINITE(y[J.xS[k]]);
-  if (fin) for (int k = 0; k < q * (q + 1) / 2; ++k) if (!R_FINITE(d2[k])) d2[k] = 0.0;
+  hessJetZeroFlat(J, y, d2);
 }
