@@ -4929,7 +4929,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 18: the ll() outer model carries the log-density arguments u instead of the expanded rx_f2_/rx_f3_ lines,
   ## in the symmetric layout; the minimal grid is left to FOCEI / FOCE.
   ## Version 19: sensPrune defaults to fast (the pruned inner and outer models are the default).
-  .cacheFormat <- 19L
+  ## Version 20: the ll() outer model writes the log-density as a sum over the endpoints, with the endpoints'
+  ## predictions as its arguments u, where every endpoint is a state times a state-free factor.
+  .cacheFormat <- 20L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
