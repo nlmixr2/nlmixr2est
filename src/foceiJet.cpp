@@ -122,6 +122,8 @@ struct LapJet {
   std::vector<LapJetEnt> entC, ent;      // entries of parameters alone (formed with them); the others
   int nEntEq = 0;                        // of `ent`: those every call reads, the rest are gated
   std::vector<int> val;                  // slots of the values the callback reads at the observations (L)
+  std::vector<int> live;                 // the operations those values need, in order; liveB: the first one past nPre
+  int liveB = 0;
   int kb[2][6] = {};                     // `ent` sorted by kind within each of its two parts: the part's kind runs
   std::vector<int> gi;                   // the positions the parameters-alone check reads, sorted (eta, weights, plain constants)
   std::vector<int> runStart, runLen;     // `gi` as runs of consecutive positions
@@ -327,6 +329,23 @@ static bool lapJetNotFinite(const double *v, const double *ref, int n) {
 // (set by every lapJetObs: the observation just read is a constant of the objective; read by the read-back)
 static thread_local bool _lapJetLastFlat = false;
 bool lapJetLastFlat() { return _lapJetLastFlat; }
+// the etas along the unit directions
+static void lapJetUnitEta(const LapJet &J, double *w, const double *pp) {
+  const size_t S = (size_t)J.q + 2, e0 = J.xS.size() / S;
+  for (int k = 0; k < J.q; ++k) {
+    double *u = w + (e0 + k) * S;
+    u[0] = pp[J.eta[k]];
+    for (int a = 0; a < J.q; ++a) u[1 + a] = a == k ? 1.0 : 0.0;
+  }
+}
+// kappa: L of the values (0 for a constant observation, or a non-finite one of a finite prediction)
+static void lapJetKappaOut(const LapJet &J, const double *w, bool fin, bool flat, double *out) {
+  const size_t S = (size_t)J.q + 2;
+  for (size_t v = 0; v < J.val.size(); ++v) {
+    const double L = w[(size_t)J.val[v] * S + J.q + 1];
+    out[v * S + J.q + 1] = (flat && v == 0) || (fin && !R_FINITE(L)) ? 0.0 : L;
+  }
+}
 void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
   const LapJet &J = _lapJet[0];
   const int q = J.q;
@@ -350,7 +369,8 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
   for (size_t i = 0; i < J.vIn.size(); ++i) w[J.vIn[i] * S] = J.vPar[i] < 0 ? t : pp[J.vPar[i]];
   auto rd = [&](int i) { return i < 0 ? 0.0 : y[i] * ind->on[i]; };
   // lane a of the states and etas along column a of B (B = null: the unit directions)
-  auto run = [&](const double *B, bool sig, const JetGuards &gd) {
+  // (B: the work array of the parameters, whose operations of parameters alone were done along B: only the rest runs)
+  auto run = [&](double *w, const double *B, bool sig, const JetGuards &gd) {
     for (size_t j = 0; j < e0; ++j) {
       const int *b = &J.xS[j * S];
       double *u = w + j * S;
@@ -362,12 +382,8 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
         else for (int a = 0; a <= k; ++a) u[1 + a] += B[k * q + a] * s;
       }
     }
-    for (int k = 0; k < q; ++k) {
-      double *u = w + (e0 + k) * S;
-      u[0] = pp[J.eta[k]];
-      for (int a = 0; a < q; ++a) u[1 + a] = B == nullptr ? (a == k ? 1.0 : 0.0) : B[k * q + a];
-    }
-    jetEvalRun(J.p, w, q, gd, 0, J.p.nOps);
+    if (B == nullptr) lapJetUnitEta(J, w, pp);
+    jetEvalRun(J.p, w, q, gd, B ? J.liveB : 0, (int)J.live.size(), J.live.data());
   };
   bool fin = true;
   for (size_t k = 0; k < J.xS.size() && fin; ++k) fin = J.xS[k] < 0 || R_FINITE(y[J.xS[k]]);
@@ -382,12 +398,12 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
     if (!hit) return lapJetNotFinite(lv, nullptr, q + 1);
     double kept[9];
     std::copy(lv, lv + q + 1, kept);
-    run(nullptr, false, JetGuards{0, 0, 0});
+    run(w, nullptr, false, JetGuards{0, 0, 0});
     const bool fl = lapJetNotFinite(lv, kept, q + 1);   // (L and its a_k, as lapFlatObs reads them)
-    run(nullptr, false, g);
+    run(w, nullptr, false, g);
     return fl;
   };
-  run(nullptr, false, JetGuards{g.safeLog, g.safeZero, g.safePow, &hit});
+  run(w, nullptr, false, JetGuards{g.safeLog, g.safeZero, g.safePow, &hit});
   const bool flat = flatOf();
   _lapJetLastFlat = flat;
   for (size_t v = 0; v < J.val.size(); ++v) {
@@ -404,8 +420,23 @@ void lapJetObs(int id, double t, const double *y, double *out, bool kappa) {
     for (size_t v = 0; v < J.val.size(); ++v) out[v * S + q + 1] = R_NaN;
     return;
   }
-  run(K.B.data(), true, g);
-  for (size_t v = 0; v < J.val.size(); ++v) out[v * S + q + 1] = flat && v == 0 || (fin && !R_FINITE(w[(size_t)J.val[v] * S + q + 1])) ? 0.0 : w[(size_t)J.val[v] * S + q + 1];
+  double *wk = K.w.data();
+  for (size_t i = 0; i < J.vIn.size(); ++i) wk[J.vIn[i] * S] = J.vPar[i] < 0 ? t : pp[J.vPar[i]];
+  run(wk, K.B.data(), true, g);
+  lapJetKappaOut(J, wk, fin, flat, out);
+}
+// the operations the observation's values need (the rest, the differential equations among them, is not run there)
+static void lapJetLive(LapJet &J) {
+  std::vector<char> need((size_t)J.p.nSlots(), 0);
+  const int b0 = J.p.nIn + J.p.nC;
+  for (int v : J.val) need[(size_t)v] = 1;
+  for (int o = J.p.nOps - 1; o >= 0; --o) {
+    if (!need[(size_t)(b0 + o)]) continue;
+    need[(size_t)J.p.a[o]] = 1;
+    if (jetOpTakesSlotB(J.p.op[o])) need[(size_t)J.p.b[o]] = 1;
+  }
+  for (int o = 0; o < J.p.nOps; ++o) if (need[(size_t)(b0 + o)]) J.live.push_back(o);
+  J.liveB = (int)(std::lower_bound(J.live.begin(), J.live.end(), J.nPre) - J.live.begin());
 }
 // Load the list of .foceiLapJetComp() (slots and positions from 0); the companion's dydt, or NULL when this rxode2
 // does not export the parameter update
@@ -431,6 +462,7 @@ t_dydt lapJetLoad(const Rcpp::List &l, bool hess) {
   }
   for (int v : J.val) if (v < 0 || v >= J.p.nSlots()) Rcpp::stop("jet companion: value slot out of range");
   if (J.q < 1 || J.q > 8) Rcpp::stop("jet companion: 1 to 8 etas");
+  lapJetLive(J);
   // the parameters-alone check reads these positions, in this order
   for (int e : J.eta) J.gi.push_back(e);
   for (int e : J.wt) J.gi.push_back(e);

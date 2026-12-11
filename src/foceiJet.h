@@ -220,11 +220,22 @@ struct JetEval {
     o[Q + 1] += 2.0 * d;
     o[0] = xv * yv;
   }
-  // operations k0 .. n - 1
-  static void run(const JetProg &p, double *w, const JetGuards &g, int k0, int n) {
+  static inline void powr(double *o, const double *x, double e, const JetGuards &g) {
+    double xv = jetPowBase(x[0], e, g);
+    double p0 = std::pow(xv, e), p1, p2;
+    if (xv != 0.0 && std::isfinite(p0)) { p1 = p0 / xv; p2 = p1 / xv; }
+    else {   // the guards of the derivative's own powers
+      p1 = std::pow(jetPowBase(xv, e - 1.0, g), e - 1.0);
+      p2 = std::pow(jetPowBase(xv, e - 2.0, g), e - 2.0);
+    }
+    un(o, x, p0, e * p1, e * (e - 1.0) * p2);
+  }
+  // operations k0 .. n - 1 (or, with idx, the operations idx[k0] .. idx[n - 1])
+  static void run(const JetProg &p, double *w, const JetGuards &g, int k0, int n, const int *idx = nullptr) {
     const int *op = p.op.data(), *pa = p.a.data(), *pb = p.b.data();
-    double *o = w + (size_t)(p.nIn + p.nC + k0) * S;
-    for (int k = k0; k < n; k++, o += S) {
+    for (int i = k0; i < n; i++) {
+      const int k = idx ? idx[i] : i;
+      double *o = w + (size_t)(p.nIn + p.nC + k) * S;
       const double *x = w + (size_t)pa[k] * S;
       switch (op[k]) {
       case JOP_ADD: add(o, x, w + (size_t)pb[k] * S); break;
@@ -267,14 +278,7 @@ struct JetEval {
           un(o, x, p0, n2 * p1, (n2 == 1 || n2 == 0) ? 0.0 : (double)n2 * (n2 - 1) * p2);
         }
       } break;
-      case JOP_POWR: {
-        double e = w[(size_t)pb[k] * S];
-        double xv = jetPowBase(x[0], e, g);
-        double p0 = std::pow(xv, e), p1, p2;
-        if (xv != 0.0 && std::isfinite(p0)) { p1 = p0 / xv; p2 = p1 / xv; }
-        else { p1 = std::pow(jetPowBase(xv, e - 1.0, g), e - 1.0); p2 = std::pow(jetPowBase(xv, e - 2.0, g), e - 2.0); }   // the guards of the derivative's own powers
-        un(o, x, p0, e * p1, e * (e - 1.0) * p2);
-      } break;
+      case JOP_POWR: powr(o, x, w[(size_t)pb[k] * S], g); break;
       case JOP_EXP: {
         double e = std::exp(x[0]), d = dot(x, x);
         scale(o, x, e);
@@ -351,17 +355,18 @@ static inline void jetInitWorkPlain(const JetProg &p, double *w) {
 
 // Dispatch on q once per list evaluation (operations k0 .. k1 - 1; k1 < 0: to the end). Returns false when q is not
 // covered (1 to 8).
-static inline bool jetEvalRun(const JetProg &p, double *w, int q, const JetGuards &g, int k0 = 0, int k1 = -1) {
+static inline bool jetEvalRun(const JetProg &p, double *w, int q, const JetGuards &g, int k0 = 0, int k1 = -1,
+                               const int *idx = nullptr) {
   if (k1 < 0) k1 = p.nOps;
   switch (q) {
-  case 1: JetEval<1>::run(p, w, g, k0, k1); return true;
-  case 2: JetEval<2>::run(p, w, g, k0, k1); return true;
-  case 3: JetEval<3>::run(p, w, g, k0, k1); return true;
-  case 4: JetEval<4>::run(p, w, g, k0, k1); return true;
-  case 5: JetEval<5>::run(p, w, g, k0, k1); return true;
-  case 6: JetEval<6>::run(p, w, g, k0, k1); return true;
-  case 7: JetEval<7>::run(p, w, g, k0, k1); return true;
-  case 8: JetEval<8>::run(p, w, g, k0, k1); return true;
+  case 1: JetEval<1>::run(p, w, g, k0, k1, idx); return true;
+  case 2: JetEval<2>::run(p, w, g, k0, k1, idx); return true;
+  case 3: JetEval<3>::run(p, w, g, k0, k1, idx); return true;
+  case 4: JetEval<4>::run(p, w, g, k0, k1, idx); return true;
+  case 5: JetEval<5>::run(p, w, g, k0, k1, idx); return true;
+  case 6: JetEval<6>::run(p, w, g, k0, k1, idx); return true;
+  case 7: JetEval<7>::run(p, w, g, k0, k1, idx); return true;
+  case 8: JetEval<8>::run(p, w, g, k0, k1, idx); return true;
   default: return false;
   }
 }
