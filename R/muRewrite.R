@@ -1,10 +1,12 @@
 # Rewrites of a parameter line into a mu-referenced exp(), as in
 # `exp(tcl + eta.cl) * (WT/70)^b` -> `exp(tcl + eta.cl + b*log(WT/70))` (mu6)
-# and `tv * exp(eta.v)` -> `exp(log(tv) + eta.v)` (mu7, #1724).  The line's
-# factors are flattened (`*`, `/`, parentheses), its exp() factors merged, and
-# each rule moves the factors it recognizes into the exponent.  A rewrite is
-# kept only when rxode2 then classifies the theta as mu-referenced; the user's
-# lines are put back after the fit.
+# and `tv * exp(eta.v)` -> `exp(log(tv) + eta.v)` (mu7, #1724).  A parameter
+# is read as symengine loads the
+# model (through its intermediates and if/else); its factors are flattened
+# (`*`, `/`, parentheses), its exp() factors merged, and each rule moves the
+# factors it recognizes into the exponent.  The intermediates it no longer
+# needs are dropped.  A rewrite is kept only when rxode2 then classifies the
+# theta as mu-referenced; the user's lines are put back after the fit.
 
 #' Label of a mu-reference type, as the mu2/mu3/mu4 notes write it
 #'
@@ -39,6 +41,16 @@
   }
   if (is.call(e) && length(e) == 2L && identical(e[[1]], quote(`-`))) {
     return(c(list(list(e = -1, inv = FALSE)), .muFlat(e[[2]], inv)))
+  }
+  # symengine writes a divided power as x^(-b)
+  if (is.call(e) && length(e) == 3L && identical(e[[1]], quote(`^`))) {
+    .p <- e[[3]]
+    while (is.call(.p) && identical(.p[[1]], quote(`(`))) {
+      .p <- .p[[2]]
+    }
+    if (is.call(.p) && length(.p) == 2L && identical(.p[[1]], quote(`-`))) {
+      return(.muFlat(bquote(.(e[[2]])^.(.p[[2]])), !inv))
+    }
   }
   list(list(e = e, inv = inv))
 }
@@ -134,7 +146,7 @@
   list(
     theta = .th,
     term = bquote(.(as.name(.th)) * log(.(.base))),
-    note = paste0(.muLabel(6), " item: ", deparse1(if (f$inv) bquote(1 / .(.e)) else .e))
+    note = paste0(.muLabel(6), " item: ", deparse1(.muNoteText(if (f$inv) bquote(1 / .(.e)) else .e)))
   )
 }
 
@@ -202,6 +214,9 @@
   list(
     theta = .th,
     internal = paste0("rxBoundedTr.", .th),
+    type = if (.sgn < 0) "nlog" else "log",
+    initTrans = log(.sgn * ctx$est[[.th]]),
+    forced = isTRUE(attr(.sgn, "forced")),
     term = as.name(paste0("rxBoundedTr.", .th)),
     lead = TRUE,
     sign = .sgn,
@@ -230,17 +245,222 @@
   ))
 }
 
-#' Rewrite one model line
+#' A parameter's value as the estimation loads the model
 #'
-#' @param expr model line
-#' @param ctx rewrite context
-#' @return `list(expr=, hits=)` or `NULL` when no rule applies
+#' The model is loaded into symengine once (`ui$loadPrune`, if/else pruned),
+#' which reads a parameter through every line it is assigned from; `THETA[n]`
+#' and `ETA[n]` are named back from the ini block.
+#'
+#' @param ui rxode2 ui
+#' @return function of a parameter name giving its loaded right-hand side, or
+#'   `NULL`
 #' @noRd
-.muRewriteLine <- function(expr, ctx) {
-  if (!is.call(expr) || !(identical(expr[[1]], quote(`<-`)) || identical(expr[[1]], quote(`=`)))) {
+.muSeReader <- function(ui) {
+  .iniDf <- ui$iniDf
+  .wt <- !is.na(.iniDf$ntheta)
+  .theta <- stats::setNames(.iniDf$name[.wt], .iniDf$ntheta[.wt])
+  .we <- !is.na(.iniDf$neta1) & .iniDf$neta1 == .iniDf$neta2
+  .eta <- stats::setNames(.iniDf$name[.we], .iniDf$neta1[.we])
+  .named <- function(e) {
+    if (!is.call(e)) {
+      return(e)
+    }
+    if (identical(e[[1]], quote(`[`)) && length(e) == 3L && is.name(e[[2]])) {
+      .m <- switch(as.character(e[[2]]), THETA = .theta, ETA = .eta, NULL)
+      .n <- if (is.null(.m)) NA_character_ else .m[as.character(e[[3]])]
+      if (!is.na(.n)) {
+        return(as.name(.n))
+      }
+    }
+    for (.k in seq_along(e)[-1]) {
+      e[[.k]] <- .named(e[[.k]])
+    }
+    e
+  }
+  .cache <- new.env(parent = emptyenv())
+  function(name) {
+    if (is.null(.cache$s)) {
+      .cache$s <- tryCatch(suppressMessages(ui$loadPrune), error = function(e) FALSE)
+    }
+    .s <- .cache$s
+    if (isFALSE(.s)) {
+      return(NULL)
+    }
+    .v <- get0(name, envir = .s, inherits = FALSE)
+    if (!inherits(.v, "Basic")) {
+      return(NULL)
+    }
+    tryCatch(.named(str2lang(rxode2::rxFromSE(.v))), error = function(e) NULL)
+  }
+}
+
+#' Model variables `linCmt()` reads without naming them
+#'
+#' @param ui rxode2 ui
+#' @return names read by the expanded `linCmtA()`/`linCmtB()` call, or `NULL`
+#'   when they cannot be told
+#' @noRd
+.muLinCmtReads <- function(ui) {
+  if (!any(vapply(ui$lstExpr, function(e) "linCmt" %in% all.names(e), logical(1)))) {
+    return(character(0))
+  }
+  .vars <- function(e) {
+    if (!is.call(e)) {
+      return(character(0))
+    }
+    if (identical(e[[1]], quote(linCmtA)) || identical(e[[1]], quote(linCmtB))) {
+      return(all.vars(e))
+    }
+    unlist(lapply(as.list(e)[-1], .vars))
+  }
+  tryCatch(
+    unique(.vars(str2lang(paste0("{\n", rxode2::rxGetLin(rxode2::rxNorm(ui$mv0)), "\n}")))),
+    error = function(e) NULL
+  )
+}
+
+#' Names a rewrite never drops
+#'
+#' @param ui rxode2 ui
+#' @return what `linCmt()` reads, or every assigned name when that is unknown
+#' @noRd
+.muRewriteKeep <- function(ui) {
+  .lc <- .muLinCmtReads(ui)
+  if (is.null(.lc)) unique(unlist(lapply(ui$lstExpr, .muAssigned))) else .lc
+}
+
+#' A loaded expression as the user would write it
+#'
+#' symengine writes `WT/70` as `0.0142857142857143*WT`; a factor whose
+#' reciprocal is a whole number goes back to a division.
+#'
+#' @param e expression
+#' @return expression
+#' @noRd
+.muNoteText <- function(e) {
+  if (!is.call(e)) {
+    return(e)
+  }
+  e[-1] <- lapply(as.list(e)[-1], .muNoteText)
+  if (identical(e[[1]], quote(`*`)) && length(e) == 3L) {
+    for (.k in 2:3) {
+      .c <- e[[.k]]
+      if (is.numeric(.c) && length(.c) == 1L && .c > 0 && .c < 1) {
+        .d <- round(1 / .c)
+        if (abs(1 / .c - .d) < 1e-9 * .d) {
+          return(bquote(.(e[[5L - .k]]) / .(.d)))
+        }
+      }
+    }
+  }
+  e
+}
+
+#' Is a model line a plain assignment?
+#'
+#' @param e model line
+#' @return logical
+#' @noRd
+.muIsAssign <- function(e) {
+  is.call(e) && length(e) == 3L && (identical(e[[1]], quote(`<-`)) || identical(e[[1]], quote(`=`)))
+}
+
+#' Names a model line assigns (inside `if`/`else` too)
+#'
+#' @param e model line
+#' @return character
+#' @noRd
+.muAssigned <- function(e) {
+  if (!is.call(e)) {
+    return(character(0))
+  }
+  .r <- if (.muIsAssign(e) && is.name(e[[2]])) as.character(e[[2]]) else character(0)
+  unique(c(.r, unlist(lapply(as.list(e)[-1], .muAssigned))))
+}
+
+#' Names a model line reads
+#'
+#' @param e model line
+#' @return character
+#' @noRd
+.muReads <- function(e) {
+  if (.muIsAssign(e) && is.name(e[[2]])) all.vars(e[[3]]) else all.vars(e)
+}
+
+#' Earlier lines a parameter line is assigned from, directly or not
+#'
+#' @param i parameter line
+#' @param lstExpr model lines
+#' @return names the line depends on
+#' @noRd
+.muDeps <- function(i, lstExpr) {
+  .need <- .muReads(lstExpr[[i]])
+  for (.j in rev(seq_len(i - 1L))) {
+    if (any(.muAssigned(lstExpr[[.j]]) %in% .need)) {
+      .need <- union(.need, .muReads(lstExpr[[.j]]))
+    }
+  }
+  .need
+}
+
+#' Earlier lines a rewritten parameter line no longer needs
+#'
+#' A line goes when everything it assigns fed the parameter and nothing else
+#' reads it any more.
+#'
+#' @param i parameter line
+#' @param lstExpr model lines, the parameter line rewritten (`NULL` for a
+#'   dropped line)
+#' @param deps `.muDeps()` of the user's parameter line
+#' @param keep names never dropped (read by `linCmt()`)
+#' @return indices of the lines to drop
+#' @noRd
+.muDropDead <- function(i, lstExpr, deps, keep) {
+  .live <- which(!vapply(lstExpr, is.null, logical(1)))
+  .reads <- lapply(lstExpr, function(e) if (is.null(e)) character(0) else .muReads(e))
+  .drop <- integer(0)
+  repeat {
+    .new <- integer(0)
+    for (.j in setdiff(.live[.live < i], .drop)) {
+      .a <- .muAssigned(lstExpr[[.j]])
+      .others <- unlist(.reads[setdiff(.live, c(.drop, .j))])
+      if (length(.a) > 0L && all(.a %in% deps) && !any(.a %in% c(.others, keep))) {
+        .new <- c(.new, .j)
+      }
+    }
+    if (length(.new) == 0L) {
+      return(sort(.drop))
+    }
+    .drop <- c(.drop, .new)
+  }
+}
+
+#' Rewrite one parameter line
+#'
+#' The line is read as the estimation loads it (`.muSeReader()`) and replaced
+#' by its mu-referenced form; the earlier lines it no longer needs are dropped
+#' and come back with it after the fit.
+#'
+#' @param i parameter line
+#' @param lstExpr0 user's model lines
+#' @param lstExpr current model lines (`NULL` for a dropped line)
+#' @param ctx rewrite context
+#' @return `list(expr=, hits=, drop=)` or `NULL` when no rule applies
+#' @noRd
+.muRewriteLine <- function(i, lstExpr0, lstExpr, ctx) {
+  .line <- lstExpr0[[i]]
+  if (!.muIsAssign(.line) || !is.name(.line[[2]])) {
     return(NULL)
   }
-  .fac <- .muFlat(expr[[3]])
+  .p <- as.character(.line[[2]])
+  if (sum(vapply(lstExpr0, function(e) .p %in% .muAssigned(e), logical(1))) != 1L) {
+    return(NULL)
+  }
+  .val <- ctx$read(.p)
+  if (is.null(.val)) {
+    return(NULL)
+  }
+  .fac <- .muFlat(.val)
   .isExp <- vapply(
     .fac,
     function(f) !f$inv && is.call(f$e) && identical(f$e[[1]], quote(exp)) && length(f$e) == 2L,
@@ -281,34 +501,128 @@
     .exp <- bquote(-.(.exp))
   }
   .keep <- .fac[!.isExp & !.used]
-  .num <- .muProd(c(list(.exp), lapply(Filter(function(f) !f$inv, .keep), function(f) f$e)))
+  .num <- c(list(.exp), lapply(Filter(function(f) !f$inv, .keep), function(f) f$e))
   .den <- lapply(Filter(function(f) f$inv, .keep), function(f) f$e)
-  .new <- expr
-  .new[[3]] <- if (length(.den) == 0L) .num else bquote(.(.num) / .(.muProd(.den)))
-  list(expr = .new, hits = .hits)
+  .rhs <- if (length(.den) == 0L) .muProd(.num) else bquote(.(.muProd(.num)) / .(.muProd(.den)))
+  # the loaded value reads data columns: the model must not assign over them
+  # before the parameter line
+  .internal <- vapply(.hits, function(h) if (is.null(h$internal)) "" else h$internal, character(1))
+  .free <- setdiff(all.vars(.rhs), c(ctx$allThetas, ctx$etas, .internal))
+  .before <- unique(unlist(lapply(lstExpr0[seq_len(i - 1L)], .muAssigned)))
+  if (any(.free %in% .before)) {
+    return(NULL)
+  }
+  .new <- .line
+  .new[[3]] <- .rhs
+  .cur <- lstExpr
+  .cur[[i]] <- .new
+  .drop <- .muDropDead(i, .cur, .muDeps(i, lstExpr0), ctx$keep)
+  .cur[.drop] <- list(NULL)
+  # a theta moved into the exponent must not be read anywhere else
+  .rest <- unlist(lapply(.cur[-i], function(e) if (is.null(e)) NULL else all.vars(e)))
+  if (any(vapply(.hits, function(h) h$theta %in% .rest, logical(1)))) {
+    return(NULL)
+  }
+  if (!.muRewriteExact(.val, .rhs, .hits, ctx)) {
+    return(NULL)
+  }
+  list(expr = .new, hits = .hits, drop = .drop)
 }
 
-#' Rewrite every line of a ui
+#' Does a rewrite give the parameter its loaded value?
+#'
+#' Both are evaluated at data rows and fixed parameter values (transformed
+#' thetas at their internal value); a rewrite that is not exact is refused.
+#'
+#' @param old loaded right-hand side
+#' @param new rewritten right-hand side
+#' @param hits rule hits
+#' @param ctx rewrite context
+#' @return logical
+#' @noRd
+.muRewriteExact <- function(old, new, hits, ctx) {
+  .vars <- unique(c(all.vars(old), all.vars(new)))
+  .val <- list()
+  .k <- 0L
+  for (.v in .vars) {
+    .k <- .k + 1L
+    .val[[.v]] <- if (.v %in% ctx$etas) 0.05 * .k else 0.4 + 0.1 * .k
+  }
+  for (.h in hits) {
+    .th <- .val[[.h$theta]]
+    if (is.null(.th)) {
+      .th <- 0.5
+    }
+    if (!is.null(.h$internal)) {
+      .th <- .h$sign * abs(.th)
+      .val[[.h$internal]] <- log(.h$sign * .th)
+    }
+    .val[[.h$theta]] <- .th
+  }
+  .cov <- intersect(.vars, names(ctx$data))
+  .rows <- which(stats::complete.cases(ctx$data[, .cov, drop = FALSE]))
+  .rows <- unique(.rows[round(seq(1, length(.rows), length.out = min(5L, length(.rows))))])
+  if (length(.cov) > 0L && length(.rows) == 0L) {
+    return(FALSE)
+  }
+  .run <- function(e, row) {
+    .env <- new.env(parent = mu2env)
+    for (.v in names(.val)) {
+      assign(.v, .val[[.v]], envir = .env)
+    }
+    for (.c in .cov) {
+      assign(.c, ctx$data[[.c]][row], envir = .env)
+    }
+    eval(e, .env)
+  }
+  for (.row in if (length(.rows) == 0L) 1L else .rows) {
+    .a <- tryCatch(.run(old, .row), error = function(e) NA_real_)
+    .b <- tryCatch(.run(new, .row), error = function(e) NA_real_)
+    if (!is.finite(.a) || !is.finite(.b) || abs(.a - .b) > 1e-8 * max(1, abs(.a))) {
+      return(FALSE)
+    }
+  }
+  TRUE
+}
+
+#' Rewrite every parameter line of a ui
+#'
+#' Lines are read last to first, so a parameter takes the intermediates only
+#' it reads with it.
 #'
 #' @param ui rxode2 ui
 #' @param ctx rewrite context
-#' @return `list(ui=, lines=, hits=)` (each hit carries its `line`) or `NULL`
+#' @return `list(ui=, chains=, hits=)` or `NULL`; a chain is
+#'   `list(line=, old=, at=)`: the parameter line, the user's lines it
+#'   replaces (dropped lines first) and its index in the rewritten model
 #' @noRd
 .muRewriteUi <- function(ui, ctx) {
-  .lstExpr <- ui$lstExpr
-  .lines <- integer(0)
+  .lstExpr0 <- ui$lstExpr
+  .lstExpr <- .lstExpr0
+  .chains <- list()
   .hits <- list()
-  for (.i in seq_along(.lstExpr)) {
-    .r <- .muRewriteLine(.lstExpr[[.i]], ctx)
-    if (!is.null(.r)) {
-      .lstExpr[[.i]] <- .r$expr
-      .lines <- c(.lines, .i)
-      .hits <- c(.hits, lapply(.r$hits, function(h) c(h, list(line = .i))))
+  for (.i in rev(seq_along(.lstExpr0))) {
+    if (is.null(.lstExpr[[.i]])) {
+      next
     }
+    .r <- .muRewriteLine(.i, .lstExpr0, .lstExpr, ctx)
+    if (is.null(.r)) {
+      next
+    }
+    .lstExpr[[.i]] <- .r$expr
+    .lstExpr[.r$drop] <- list(NULL)
+    .ch <- list(line = .i, old = vapply(.lstExpr0[c(.r$drop, .i)], deparse1, character(1)))
+    .chains[[length(.chains) + 1L]] <- .ch
+    .hits <- c(.hits, lapply(.r$hits, function(h) c(h, list(chain = length(.chains)))))
   }
   if (length(.hits) == 0L) {
     return(NULL)
   }
+  .live <- !vapply(.lstExpr, is.null, logical(1))
+  for (.c in seq_along(.chains)) {
+    .chains[[.c]]$at <- sum(.live[seq_len(.chains[[.c]]$line)])
+  }
+  .lstExpr <- .lstExpr[.live]
   .iniDf <- ui$iniDf
   for (.h in .hits) {
     if (is.null(.h$internal)) {
@@ -316,8 +630,7 @@
     }
     .w <- which(.iniDf$name == .h$theta)
     .bnd <- .muNatLogBounds(.iniDf$lower[.w], .iniDf$upper[.w], .h$sign, ctx$bounded)
-    .iniDf[.w, c("name", "lower", "upper", "est")] <-
-      list(.h$internal, .bnd[1], .bnd[2], log(.h$sign * .iniDf$est[.w]))
+    .iniDf[.w, c("name", "lower", "upper", "est")] <- list(.h$internal, .bnd[1], .bnd[2], .h$initTrans)
   }
   .model <- str2lang(paste0("model({", paste(vapply(.lstExpr, deparse1, character(1)), collapse = "\n"), "})"))
   .ini <- as.expression(lotri::as.lotri(.iniDf))
@@ -326,7 +639,7 @@
   .newUi <- rxode2::rxUiDecompress(suppressMessages(suppressWarnings(.fun())))
   assign("modelName", ui$modelName, envir = .newUi)
   .newUi$boundedTransforms <- ui$boundedTransforms
-  list(ui = .newUi, lines = .lines, hits = .hits)
+  list(ui = .newUi, chains = .chains, hits = .hits)
 }
 
 #' Convert the new covariate expressions to data columns (as mu2 does)
@@ -361,7 +674,7 @@
   if (isTRUE(h$lead)) {
     return(h$internal %in% ui$muRefDataFrame$theta)
   }
-  h$theta %in% ui$muRefCovariateDataFrame$covariateParameter
+  (if (is.null(h$internal)) h$theta else h$internal) %in% ui$muRefCovariateDataFrame$covariateParameter
 }
 
 #' Log-scale thetas of the mu7 rewrites
@@ -378,36 +691,42 @@
 
 #' Bounded-transform records of the mu7 rewrites
 #'
-#' The line pairs restore the user's lines after the fit, before the thetas
-#' are renamed back.
+#' The line pairs (a rewritten parameter line and the user's lines it
+#' replaces, on its first transform) restore the user's lines after the fit,
+#' before the thetas are renamed back.
 #'
 #' @param hits accepted rule hits
+#' @param chains `.muRewriteUi()` chains
 #' @param ui user ui
 #' @param newUi rewritten (and converted) ui
 #' @param ctx rewrite context
 #' @return list of transforms
 #' @noRd
-.muRewriteTransforms <- function(hits, ui, newUi, ctx) {
+.muRewriteTransforms <- function(hits, chains, ui, newUi, ctx) {
   .iniDf <- ui$iniDf
   .ret <- list()
+  .done <- integer(0)
   for (.h in hits) {
     if (is.null(.h$internal)) {
       next
     }
     .w <- which(.iniDf$name == .h$theta)
+    .first <- !(.h$chain %in% .done)
+    .done <- c(.done, .h$chain)
+    .ch <- chains[[.h$chain]]
     .ret[[length(.ret) + 1L]] <- list(
       name = .h$theta,
       internalName = .h$internal,
-      type = if (.h$sign < 0) "nlog" else "log",
+      type = .h$type,
       lower = .iniDf$lower[.w],
       upper = .iniDf$upper[.w],
-      initTrans = log(.h$sign * .iniDf$est[.w]),
+      initTrans = .h$initTrans,
       initOrig = .iniDf$est[.w],
-      forced = isTRUE(attr(.h$sign, "forced")),
+      forced = isTRUE(.h$forced),
       enforced = ctx$bounded,
       # strings: the ui writes its meta into fun(), which would evaluate a call
-      lineOrig = deparse1(ui$lstExpr[[.h$line]]),
-      lineNew = deparse1(newUi$lstExpr[[.h$line]])
+      lineOrig = if (.first) paste(.ch$old, collapse = "\n") else character(0),
+      lineNew = if (.first) deparse1(newUi$lstExpr[[.ch$at]]) else character(0)
     )
   }
   .ret
@@ -429,7 +748,11 @@
         sprintf("mu-referencing forces '%s' to be %s", .tr$name, if (.neg) "negative" else "positive")
       )
     }
-    .loose <- if (.neg) .tr$upper < 0 || is.finite(.tr$lower) else .tr$lower > 0 || is.finite(.tr$upper)
+    .loose <- switch(
+      .tr$type,
+      nlog = .tr$upper < 0 || is.finite(.tr$lower),
+      .tr$lower > 0 || is.finite(.tr$upper)
+    )
     .loose <- .loose && !isTRUE(.tr$enforced)
     if (.loose) {
       .notes <- c(.notes, sprintf("bounds of '%s' not enforced when mu-referenced", .tr$name))
@@ -508,8 +831,13 @@
     allThetas = .allThetas,
     etas = .etas,
     datEnv = .mu2CovEnv(ui, data),
+    data = data,
+    est = stats::setNames(.iniDf$est, .iniDf$name),
     sign7 = .muRewriteSigns(.iniDf, .free),
     rules = list(.muRule6, .muRule7),
+    read = .muSeReader(ui),
+    # linCmt() reads cl, v, ... without naming them; unknown -> drop nothing
+    keep = .muRewriteKeep(ui),
     bounded = .muEnforcesBounds(est, control),
     reject = character(0)
   )
@@ -526,13 +854,14 @@
     .ctx$reject <- c(.ctx$reject, .bad)
   }
   .conv <- .muRewriteConvert(.r$ui, data, record = TRUE)
-  .tr <- .muRewriteTransforms(.r$hits, ui, .conv$ui, .ctx)
-  # a line with a transform comes back with it; the others with the mu2 columns
-  .trLines <- unlist(lapply(.r$hits, function(h) if (is.null(h$internal)) NULL else h$line))
-  for (.i in setdiff(.r$lines, .trLines)) {
+  .tr <- .muRewriteTransforms(.r$hits, .r$chains, ui, .conv$ui, .ctx)
+  # a chain with a transform comes back with it; the others with the mu2 columns
+  .trChains <- unlist(lapply(.r$hits, function(h) if (is.null(h$internal)) NULL else h$chain))
+  for (.c in setdiff(seq_along(.r$chains), .trChains)) {
+    .ch <- .r$chains[[.c]]
     .muRefTrans$cur[[length(.muRefTrans$cur) + 1L]] <- list(
-      lineOld = deparse1(ui$lstExpr[[.i]]),
-      lineNew = deparse1(.conv$ui$lstExpr[[.i]])
+      lineOld = paste(.ch$old, collapse = "\n"),
+      lineNew = deparse1(.conv$ui$lstExpr[[.ch$at]])
     )
   }
   .conv$ui$boundedTransforms <- c(ui$boundedTransforms, .tr)
@@ -545,22 +874,62 @@
   list(ui = .conv$ui, data = .conv$data)
 }
 
+#' Put the rewritten lines without a transform back before the fit's tables
+#'
+#' Read through an intermediate, a rewrite moves the eta onto that line; the
+#' tables must report the user's lines.  The bounded transform runs first.
+#'
+#' @param env fit environment
+#' @return nothing
+#' @noRd
+.postEstimationMuRewrite <- function(env) {
+  .lines <- Filter(function(x) !is.null(x$lineNew), .muRefTrans$cur)
+  if (length(.lines) == 0L || is.null(env$ui)) {
+    return(invisible())
+  }
+  .ui <- rxode2::rxUiDecompress(env$ui)
+  .model0 <- rxode2::as.model(.ui)
+  .model <- .model0
+  for (.cur in rev(.lines)) {
+    .model <- .muLineRestore(.model, .cur$lineNew, .cur$lineOld)
+  }
+  if (identical(.model, .model0)) {
+    return(invisible())
+  }
+  suppressMessages(rxode2::model(.ui) <- .model)
+  assign("ui", .ui, envir = env)
+  .mu2FitModelsReset(env)
+  .mu2FitDataReset(env)
+  invisible()
+}
+
 #' Put a rewritten model line back
 #'
 #' @param model `model({...})` call
 #' @param lineNew deparsed rewritten line
-#' @param lineOld deparsed user line
+#' @param lineOld the deparsed user lines it replaces, newline separated
 #' @return model call
 #' @noRd
 .muLineRestore <- function(model, lineNew, lineOld) {
-  .body <- model[[2]]
-  for (.k in seq_along(.body)[-1]) {
-    if (identical(deparse1(.body[[.k]]), lineNew)) {
-      .body[[.k]] <- str2lang(lineOld)
-    }
-  }
-  model[[2]] <- .body
+  .body <- as.list(model[[2]])
+  model[[2]] <- as.call(c(.body[1], .muLinesRestore(.body[-1], lineNew, lineOld)))
   model
 }
 
+#' Put a rewritten line back in a list of model lines
+#'
+#' @param lstExpr model lines
+#' @param lineNew deparsed rewritten line
+#' @param lineOld the deparsed user lines it replaces, newline separated
+#' @return model lines
+#' @noRd
+.muLinesRestore <- function(lstExpr, lineNew, lineOld) {
+  .old <- as.list(parse(text = lineOld, keep.source = FALSE))
+  unlist(
+    lapply(lstExpr, function(e) if (identical(deparse1(e), lineNew)) .old else list(e)),
+    recursive = FALSE
+  )
+}
+
 preProcessHooksAdd(".uiApplyMuRewrite", .uiApplyMuRewrite)
+preFinalParTableHooksAdd(".postEstimationMuRewrite", .postEstimationMuRewrite)

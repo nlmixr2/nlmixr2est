@@ -94,13 +94,13 @@ test_that("mu7: natural-scale typical values are mu-referenced, with notes from 
     list(
       v = "v <- tv * exp(eta.v) * WT/70",
       tv = "tv <- c(0, 30)",
-      line = "v <- exp(rxBoundedTr.tv + eta.v) * WT/70",
+      line = "v <- exp(rxBoundedTr.tv + eta.v) * 0.0142857142857143 * WT",
       notes = .mu7Item("log(tv)")
     ),
     list(
       v = "v <- tv * exp(eta.v + b*WT)",
       tv = "tv <- c(0, 30)",
-      line = "v <- exp(rxBoundedTr.tv + eta.v + b * WT)",
+      line = "v <- exp(rxBoundedTr.tv + eta.v + WT * b)",
       notes = .mu7Item("log(tv)"),
       extra = "b <- 0.01"
     ),

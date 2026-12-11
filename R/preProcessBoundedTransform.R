@@ -733,8 +733,8 @@
     if (is.null(.tr$lineNew)) {
       next
     }
-    for (.i in seq_along(.lstExpr)) {
-      if (identical(deparse1(.lstExpr[[.i]]), .tr$lineNew)) .lstExpr[[.i]] <- str2lang(.tr$lineOrig)
+    for (.j in seq_along(.tr$lineNew)) {
+      .lstExpr <- .muLinesRestore(.lstExpr, .tr$lineNew[[.j]], .tr$lineOrig[[.j]])
     }
   }
   .model <- rxode2::as.model(.lstExpr)
