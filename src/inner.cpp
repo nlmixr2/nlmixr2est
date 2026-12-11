@@ -23152,15 +23152,10 @@ static void lapHSolveSet(int cs, rx_solving_options *op, int nsub, int neta, con
                          const arma::mat &ebes, const std::vector<char> *only) {
   const bool doParallel = (cs > 1) && solveMethodThreadSafe(op);
   if (doParallel) { sortIds(rx, 2); _innerParallel.store(1, std::memory_order_release); }
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(cs) schedule(dynamic) if(doParallel)
-#endif
-  for (int i = 0; i < nsub; ++i) {
-    const int id = nmOrdId(rx, i, nsub) - 1;
-    if (only != nullptr && !(*only)[(size_t)id]) continue;
-    OuterSolveThreadId _tid(doParallel);
+  nmForEachSubject(rx, nsub, cs, doParallel, [&](int id) {
+    if (only != nullptr && !(*only)[(size_t)id]) return;
     lapHSolveOne(thVals, ebes, op, neta, id);
-  }
+  });
   if (doParallel) { _innerParallel.store(0, std::memory_order_release); sortIds(rx, 0); }
 }
 // All subjects: Q[i] the pair quadratures (a <= b, row-major) and ok[i]; 0 when the sweep ran
