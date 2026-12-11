@@ -30,10 +30,12 @@ nmTest({
     })
   }
   ## same model through linCmt(): no symbolic state sensitivities -> out of scope
+  # a modeled f() keeps linCmt() out of analytic scope whatever rxode2lincmt is installed
   .linMod <- function() {
     ini({ tka <- 0.45; tcl <- 1; tv <- c(2, 3.45, 5); add.sd <- c(0, 0.7, 5)
       eta.ka ~ 0.6; eta.cl ~ 0.3 })
     model({ ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      f(depot) <- 1
       linCmt() ~ add(add.sd) })
   }
 
@@ -67,7 +69,7 @@ nmTest({
     expect_true(.analyticGradAllowsBoundedTr(ui2, "vae"))
   })
 
-  test_that("scope probe accepts an ODE model and rejects linCmt()", {
+  test_that("scope probe accepts an ODE model and rejects linCmt() with a modeled f()", {
     expect_true(.vaeGradInScope(rxode2::assertRxUi(.odeMod())))
     expect_false(.vaeGradInScope(rxode2::assertRxUi(.linMod())))
   })
