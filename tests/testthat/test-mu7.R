@@ -137,8 +137,10 @@ test_that("mu7: natural-scale typical values are mu-referenced, with notes from 
 test_that("mu7: bounds a method does not enforce stay open, with a note", {
   skip_on_cran()
   .r <- .mu7Run(
-    "v <- tv * exp(eta.v)", "tv <- c(2, 30, 100)",
-    est = "mfocei", control = mfoceiControl(print = 0, outerOpt = "uobyqa")
+    "v <- tv * exp(eta.v)",
+    "tv <- c(2, 30, 100)",
+    est = "mfocei",
+    control = mfoceiControl(print = 0, outerOpt = "uobyqa")
   )
   expect_identical(.r$mu[["rxBoundedTr.tv"]], "eta.v")
   expect_setequal(.r$notes, c(.mu7Item("log(tv)"), "bounds of 'tv' not enforced when mu-referenced"))
@@ -161,7 +163,9 @@ test_that("mu7: the log bounds hold the typical value in saem and mfocei", {
     .fit <- suppressMessages(suppressWarnings(
       nlmixr2(
         .muRwModel(.mu7Lines("v <- -tv * exp(eta.v)"), .mu7Ini("tv <- c(-100, -50, -40)")),
-        .d, .est, .ctl[[.est]]
+        .d,
+        .est,
+        .ctl[[.est]]
       )
     ))
     expect_equal(fixef(.fit)[["tv"]], -40, tolerance = 1e-4, label = .est)
