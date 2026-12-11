@@ -69,14 +69,14 @@ nmTest({
       set.seed(1)
       .out <- NULL
       for (.id in c(1L, 4L, 9L)) {
-        .p0 <- nlmixr2est:::.foceiLagProbe(numeric(0), .id, 0L)
+        .p0 <- .foceiLagProbe(numeric(0), .id, 0L)
         .st <- .p0$eta
         for (.d in c(1e-3, 1e-4)) {
           .dir <- rnorm(length(.st))
           .dir <- .dir / sqrt(sum(.dir^2))
           .e <- .st + .d * .dir
-          .pl <- nlmixr2est:::.foceiLagProbe(.e, .id, 0L)$obj - .p0$obj
-          .lg <- nlmixr2est:::.foceiLagProbe(.e, .id, 1L)$obj - .p0$obj
+          .pl <- .foceiLagProbe(.e, .id, 0L)$obj - .p0$obj
+          .lg <- .foceiLagProbe(.e, .id, 1L)$obj - .p0$obj
           .out <- rbind(.out, c(.d, .pl, .lg))
         }
       }
@@ -124,22 +124,41 @@ nmTest({
     }
     .res <- NULL
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
-      fn(par); fn(par); gr(par); fn(par)
+      fn(par)
+      fn(par)
+      gr(par)
+      fn(par)
       set.seed(1)
       .out <- NULL
       for (.id in c(1L, 4L, 9L)) {
-        .p0 <- nlmixr2est:::.foceiLagProbe(numeric(0), .id, 0L)
+        .p0 <- .foceiLagProbe(numeric(0), .id, 0L)
         .st <- .p0$eta
-        .dir <- rnorm(length(.st)); .dir <- .dir / sqrt(sum(.dir^2))
-        .e <- .st + 1e-6 * .dir   # this data's inner Hessian is large (~5e3): delta^2 H is below the first-order term only for delta <= 1e-5
-        .out <- rbind(.out, c(nlmixr2est:::.foceiLagProbe(.e, .id, 0L)$obj - .p0$obj, nlmixr2est:::.foceiLagProbe(.e, .id, 1L)$obj - .p0$obj))
+        .dir <- rnorm(length(.st))
+        .dir <- .dir / sqrt(sum(.dir^2))
+        .e <- .st + 1e-6 * .dir # this data's inner Hessian is large (~5e3): delta^2 H is below the first-order term only for delta <= 1e-5
+        .out <- rbind(
+          .out,
+          c(
+            .foceiLagProbe(.e, .id, 0L)$obj - .p0$obj,
+            .foceiLagProbe(.e, .id, 1L)$obj - .p0$obj
+          )
+        )
       }
       .res <<- .out
       list(x = par, convergence = 0L, message = "probe")
     }
     withr::local_options(list(nlmixr2est.objLagrangian = TRUE))
-    .c <- laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, fast = TRUE, adjointGrad = TRUE, sigdig = 9, outerOpt = .hook,
-      maxInnerIterations = 300L, rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10))
+    .c <- laplaceControl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = TRUE,
+      adjointGrad = TRUE,
+      sigdig = 9,
+      outerOpt = .hook,
+      maxInnerIterations = 300L,
+      rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
+    )
     suppressMessages(suppressWarnings(try(nlmixr2(.lmod, .data(), "laplace", .c), silent = TRUE)))
     expect_false(is.null(.res))
     expect_lt(median(abs(.res[, 2])), 0.1 * median(abs(.res[, 1])))
@@ -206,7 +225,7 @@ nmTest({
       withr::local_options(list(nlmixr2est.objLagrangian = lag))
       .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
         control$hessian <- NULL
-        nlmixr2est:::.nlminb(par, fn, gr, lower, upper, control)
+        .nlminb(par, fn, gr, lower, upper, control)
       }
       .c <- foceiControl(
         print = 0L,
