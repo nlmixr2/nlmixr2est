@@ -784,6 +784,10 @@ struct focei_options {
   // per-subject retry counters, sized at setup; the outer solve is parallel over
   // subjects, so this must not be one shared int
   std::vector<int> outerStickyRecalcN2Per;
+  // the tolerance factor the outer solves of each subject start at: kept apart from the factor
+  // of the inner problem (the objective), so that a gradient call cannot change the objective
+  std::vector<double> outerTolFactorPer;
+  int outerFdFitTol = 0;   // the per-subject finite difference runs at the fit's own ODE tolerance, not the tighter probe one
   bool indTolRelax;
 
   int nsim;
@@ -1686,10 +1690,6 @@ struct focei_ind {
   int doFD=0;
   int doEtaNudge;
   int badSolve=0;
-  // 1 when the LAST objective evaluation (foceiLik0) replaced this subject's contribution by the
-  // badSolveObjfAdj constant.  A constant has no gradient: the analytic outer gradient reads
-  // this so it drops the subject instead of differentiating a likelihood the objective did not use.
-  int objPenal=0;
   bool innerFOk=false;   // this n1qn1 run has evaluated a finite objective (innerCost)
   double innerFMax=0.0;  // largest finite objective of this run; the trial barrier sits above it
   // Per-subject tolerance-loosening retry count in likInner0's inner-retry loop;
@@ -2575,6 +2575,15 @@ static inline OdeRetryOpts foceiOuterRetryOpts() {
   // global atolRtolFactor_ would race on rxode2's shared grtol2/gatol2 arrays
   o.relaxMode = odeRelaxInd;
   return o;
+}
+
+// A new outer solve starts its retry count again unless the subject used up its sticky
+// budget (its loosened tolerance is then kept and the solve starts there), as likInner0 does
+// for the inner solve.  Without it the retries of every call were added up: a subject that
+// needs the same few retries each call ran out of budget in the middle of the ladder of a
+// later call and stayed at a tolerance too tight for its solve.
+static inline void foceiOuterStickyStart(int &perN) {
+  if (perN <= op_focei.outerStickyRecalcN) perN = 0;
 }
 
 static inline OdeRetryOpts foceiRetryOpts(int relaxMode) {
@@ -7290,8 +7299,6 @@ static double foceiLik0Mix(int &nBad) {
         fInd->mixest[0] = mn + 1;
       }
     }
-    for (unsigned int mn = 0; mn < op_focei.mixIdxN + 1; mn++)
-      inds_focei[id + mn*getRxNsub(rx)].objPenal = allZero ? 1 : 0;
     if (allZero) {
       cur = -op_focei.badSolveObjfAdj;
       nBad++;
@@ -7356,10 +7363,8 @@ static inline double foceiLik0(double *theta) {
     for (int id=getRxNsub(rx); id--;){
       focei_ind *fInd = &(inds_focei[id]);
       cur = fInd->lik[0];
-      fInd->objPenal = 0;
       if (ISNA(cur) || std::isinf(cur) || std::isnan(cur)) {
         cur = -op_focei.badSolveObjfAdj;
-        fInd->objPenal = 1;
         foceiLik0NBad++;
       }
       lik += cur;
@@ -7375,18 +7380,6 @@ static inline double foceiLik0(double *theta) {
   return lik;
 }
 
-// The subjects whose contribution to the LAST objective was the badSolveObjfAdj constant
-// (foceiLik0 sets objPenal).  A constant has zero gradient, so the analytic outer gradient
-// drops them: it must be the gradient of the objective as evaluated, not of the likelihood
-// the objective replaced.  Returns how many; flags[i] = 1 for each.
-static int foceiObjPenalSubjects(int nsub, std::vector<char> &flags) {
-  flags.assign((size_t)(nsub > 0 ? nsub : 0), 0);
-  if (inds_focei == NULL) return 0;
-  int n = 0;
-  for (int i = 0; i < nsub; ++i)
-    if (inds_focei[i].objPenal == 1) { flags[(size_t)i] = 1; n++; }
-  return n;
-}
 
 // True if any term in the spec references an omega element (etaIdx[k] != 0
 // for some member).  FOCEi's shared C++ objective has no live Omega to read
@@ -9079,18 +9072,6 @@ static bool analyticOuterGrad(double *theta, double *g) {
     int _nw = op_focei.nDeclineNewton, _n0 = op_focei.nDeclineE0;
     if (analyticOuterGradDirect(theta, g)) {
       op_focei.nAnalyticGradDirect++;
-      std::vector<char> _penal;
-      const int _nPenal = foceiObjPenalSubjects((int)getRxNsub(rx), _penal);
-      if (_nPenal > 0) {
-        op_focei.nPenalSubjGrad += _nPenal;
-        if (!op_focei.warnedPenalSubj) {
-          op_focei.warnedPenalSubj = 1;
-          Rf_warning("%d subject(s) have a non-finite likelihood and enter the objective as the "
-                     "badSolveObjfAdj penalty constant; the analytic gradient treats them as constants "
-                     "(zero gradient). The fit is degenerate: check the model, the data and the "
-                     "initial estimates", _nPenal);
-        }
-      }
       return true;
     }
     // Declined.  If neither of the two attributed reasons fired, it was something else.
@@ -10089,6 +10070,25 @@ struct OdeSolveTolGuard {
 // fit's values are captured on the first call, before anything on this path can have
 // moved them.
 struct OdeFitTolGuard {
+  // rxSetSolveAtolRtol puts every subject's tolerance factor back to 1.  The factor of a
+  // subject that used up its sticky budget is meant to stay for the rest of the fit, so it is
+  // put back after each reset (the covariance step's solves still start from 1).
+  struct KeepTolFactors {
+    std::vector<double> tf;
+    KeepTolFactors() {
+      if (covKeep) return;
+      rx_solve *r = getRxSolve_();
+      if (r == NULL) return;
+      tf.resize((size_t)getRxNsub(r));
+      for (size_t i = 0; i < tf.size(); ++i) tf[i] = getIndTolFactor(getSolvingOptionsInd(r, (int)i));
+    }
+    ~KeepTolFactors() {
+      rx_solve *r = getRxSolve_();
+      if (r == NULL) return;
+      for (size_t i = 0; i < tf.size() && i < (size_t)getRxNsub(r); ++i)
+        setIndTolFactor(getSolvingOptionsInd(r, (int)i), tf[i]);
+    }
+  };
   // TRUE while the covariance's gradient evaluates: its solves keep the covariance step's
   // (tightened) tolerance, but never tighter than the fit's or 1e-9, instead of the fit's
   // alone, which a finite difference of gradients would otherwise differentiate the noise of
@@ -10104,10 +10104,37 @@ struct OdeFitTolGuard {
       atol = std::max(savAtol, std::min(atol, 1e-9));
       rtol = std::max(savRtol, std::min(rtol, 1e-9));
     }
+    KeepTolFactors keep;
     rxSetSolveAtolRtol(atol, rtol);
     active = true;
   }
-  ~OdeFitTolGuard() { if (active) rxSetSolveAtolRtol(savAtol, savRtol); }
+  ~OdeFitTolGuard() {
+    if (!active) return;
+    KeepTolFactors keep;
+    rxSetSolveAtolRtol(savAtol, savRtol);
+  }
+};
+
+// The outer solves of a subject run at their own tolerance factor, not the inner problem's:
+// the factor a gradient solve loosened would otherwise leak into the next objective (which
+// then differs from one made without the gradient call), and one the inner problem had
+// loosened would start the gradient there.  The inner factor is put back on leaving.  (The
+// covariance step keeps starting its solves from the factor they have.)
+struct OuterTolScope {
+  rx_solving_options_ind *ind;
+  double inner;
+  double *own;
+  OuterTolScope(rx_solving_options_ind *ind_, int id) : ind(ind_), inner(getIndTolFactor(ind_)), own(NULL) {
+    if (!OdeFitTolGuard::covKeep && id >= 0 && id < (int)op_focei.outerTolFactorPer.size()) {
+      own = &op_focei.outerTolFactorPer[(size_t)id];
+      setIndTolFactor(ind, *own);
+    }
+  }
+  ~OuterTolScope() {
+    if (own == NULL) return;
+    *own = getIndTolFactor(ind);
+    setIndTolFactor(ind, inner);
+  }
 };
 
 // Tolerances of the covariance step's finite-difference probes.  Each probe differences
@@ -11188,6 +11215,7 @@ NumericVector foceiSetup_(const RObject &obj,
     covFitSolveLost_ = false;
     // per-subject outer-retry counters, now that nsub is known
     op_focei.outerStickyRecalcN2Per.assign((size_t)getRxNsub(rx), 0);
+    op_focei.outerTolFactorPer.assign((size_t)getRxNsub(rx), 1.0);
     if (op_focei.neta == 0) foceiSetupNoEta_();
     else foceiSetupEta_(etaMat0);
   }
@@ -13643,6 +13671,22 @@ RObject covFullRepair_(NumericMatrix R, double cholSEtol, double cholAccept) {
 // finite-difference sandwich.
 static int foceiCalcRAnalytic(Environment e) {
   rx = getRxSolve_();
+  // The augmented solves (and the rebuild of the fit's solve) install their own
+  // event-sensitivity shape, whose dydt is wider than the fit's compacted layout.
+  // Put back the shape that was live on entry for the finite-difference steps after.
+  struct EsShapeKeep {
+    std::vector<char> buf;
+    EsShapeKeep() {
+      int sz = rxode2EventSensShapeSize();
+      if (sz > 0) {
+        buf.resize((size_t)sz);
+        if (!rxode2EventSensShapeSave(buf.data(), sz)) buf.clear();
+      }
+    }
+    ~EsShapeKeep() {
+      if (buf.empty() || !rxode2EventSensShapeRestore(buf.data(), (int)buf.size())) rxode2EventSensDeactivate();
+    }
+  } esKeep;
   Environment nlmixr2est = Environment::namespace_env("nlmixr2est");
   Function af = as<Function>(nlmixr2est[".foceiCalcRanalytic"]);
   RObject res = af(e);
@@ -16033,8 +16077,6 @@ void foceiFinalizeTables(Environment e){
         // whole evaluation declining to a finite-difference gradient -- is what
         // nAnalyticGradDirect == 0 shows, and the two used to be indistinguishable.
         e["nOuterFdInd"] = IntegerVector::create(op_focei.nOuterFdInd);
-        // Subject-gradients the analytic gradient dropped because the objective used the
-        // badSolveObjfAdj penalty constant for that subject (summed over gradient evaluations).
         e["nPenalSubjGrad"] = IntegerVector::create(op_focei.nPenalSubjGrad);
         e["nOuterSolveRelaxed"] = IntegerVector::create(op_focei.nOuterSolveRelaxed);
         e["nGradDecline"] = IntegerVector::create(
@@ -19551,8 +19593,7 @@ static void foceiFdOmegaSteps(NumericMatrix out, NumericMatrix hOut,
     // plain zero, which a true zero derivative is indistinguishable from, so that case
     // is caught on the legs instead and left NA.
     for (size_t r = 0; r < _fdOmIds.size(); ++r) {
-      if (!R_finite(up[r]) && !R_finite(dn[r])) continue;
-      if (!R_finite(up[r]) || !R_finite(dn[r])) op_focei.mixDeriv = 1;
+      if (!R_finite(up[r]) || !R_finite(dn[r])) continue;   // NA, as for theta
       arma::vec grPH(1), grMH(1), f0i(1);
       grPH(0) = up[r]; grMH(0) = dn[r]; f0i(0) = f0Ind[r];
       arma::vec g = calcGradCentral(grMH, f0i, grPH, h);
@@ -19814,8 +19855,10 @@ static NumericMatrix foceiOuterFdIndCore(IntegerVector ids0, NumericMatrix analy
   // Finite differences amplify ODE error; reuse the covariance probe tolerances.
   struct ProbeTolGuard {
     double saved[2];
-    ProbeTolGuard() { covProbeSolveTolPush(saved); }
-    ~ProbeTolGuard() { covProbeSolveTolPop(saved); }
+    bool on;
+    // rxSetSolveAtolRtol puts every subject's tolerance factor back to 1; the subjects keep theirs
+    ProbeTolGuard() : on(!op_focei.outerFdFitTol) { if (on) { OdeFitTolGuard::KeepTolFactors keep; covProbeSolveTolPush(saved); } }
+    ~ProbeTolGuard() { if (on) { OdeFitTolGuard::KeepTolFactors keep; covProbeSolveTolPop(saved); } }
   } probeTolGuard;
   // The caller's Omega, if it brought one, for the whole theta phase.  Cleared on every exit
   // so a later FOCEi-entry difference cannot inherit it.
@@ -20009,11 +20052,9 @@ static NumericMatrix foceiOuterFdIndCore(IntegerVector ids0, NumericMatrix analy
         for (size_t q = 0; q < _fdThIds.size(); ++q) {
           const double h = hPer[q];
           if (!(h > 0.0)) continue;
-          if (!R_finite(up[q]) && !R_finite(dn[q])) continue;
-          // calcGradCentral silently degrades to a one-sided difference when a leg did not
-          // solve; numericGrad records every such degradation in mixDeriv, and it is reported
-          // to the user, so record it here too.
-          if (!R_finite(up[q]) || !R_finite(dn[q])) op_focei.mixDeriv = 1;
+          // a leg that did not solve leaves the difference NA: the caller repeats it at the fit's
+          // tolerance or declines the gradient, and no one-sided difference enters it unannounced
+          if (!R_finite(up[q]) || !R_finite(dn[q])) continue;
           arma::vec grPH(1), grMH(1), fb(1);
           grPH(0) = up[q]; grMH(0) = dn[q]; fb(0) = f0Ind[q];
           arma::vec g = calcGradCentral(grMH, fb, grPH, h);
@@ -20249,6 +20290,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // getPopR); this one did not.
     setIndSolve(ind, -1);
     iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
+    OuterTolScope _outerTol(ind, id);
     // Loosen THIS subject's tolerance and retry rather than failing it straight
     // to the caller's finite-difference fallback: a solve that succeeds at a
     // looser tolerance still yields an analytic gradient, which is expected to
@@ -20258,6 +20300,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
       FoceiOuterRetryHooks _ohk;
       int &_perN = (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
         op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
+      foceiOuterStickyStart(_perN);
       odeSwapSolveRetry(op, ind, _perN, [&]{ odeSwapSolveInd(slot, _rxId); },
                         foceiOuterRetryOpts(), _ohk);
     }
@@ -21326,6 +21369,22 @@ static void innerEtaPolish() {
 }
 
 
+// the eta block of each subject's rx_f2_ cube; a skipped subject has none and gets zeros
+static bool llHblockFromEs(const std::vector<VaeOuterE> &Es, const std::vector<char> &skip,
+                           int neta, std::vector<arma::mat> &Hb) {
+  for (size_t i = 0; i < Es.size(); ++i) {
+    arma::mat H(neta, neta, arma::fill::zeros);
+    if (!skip[i]) {
+      if (!Es[i].ok) return false;
+      for (int l = 0; l < neta; ++l)
+        for (int m = 0; m < neta; ++m) H(l, m) = -arma::accu(Es[i].A.slice(m).col(l));
+      if (!H.is_finite()) return false;
+    }
+    Hb[i] = H;
+  }
+  return true;
+}
+
 // ---- ll() / generalized likelihood -------------------------------------------------
 //
 // Per-subject eta-eta block of the log-density's second derivative,
@@ -21344,17 +21403,7 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
   if (!useHess2) {
     std::vector<VaeOuterE> Es((size_t)nsub);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es);
-    for (int i = 0; i < nsub; ++i) {
-      const VaeOuterE &E = Es[(size_t)i];
-      if (skip[(size_t)i]) { Hb[(size_t)i] = arma::mat(neta, neta, arma::fill::zeros); continue; }
-      if (!E.ok) return false;
-      arma::mat H(neta, neta, arma::fill::zeros);
-      for (int l = 0; l < neta; ++l)
-        for (int m = 0; m < neta; ++m) H(l, m) = -arma::accu(E.A.slice(m).col(l));
-      if (!H.is_finite()) return false;
-      Hb[(size_t)i] = H;
-    }
-    return true;
+    return llHblockFromEs(Es, skip, neta, Hb);
   }
   if (op_focei.predHess2Offset < 0 || rxHess2.calc_lhs == NULL) return false;
   const int poff = op_focei.predHess2Offset;
@@ -21363,7 +21412,7 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
   std::vector<int> okv((size_t)nsub, 0);
   if (doParallel) { sortIds(rx, 2); _innerParallel.store(1, std::memory_order_release); }
   nmForEachSubject(rx, nsub, cores, doParallel, [&](int id) {
-    if (skip[(size_t)id]) {   // the objective took the penalty constant: no gradient to carry
+    if (skip[(size_t)id]) {   // a constant of the objective: no gradient to carry
       Hb[(size_t)id] = arma::mat(neta, neta, arma::fill::zeros);
       okv[(size_t)id] = 1;
       return;
@@ -21379,10 +21428,12 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
     OdeSwapScope neqGuard(odeSlotHess2, ind, op);
     setIndSolve(ind, -1);
     iniSubjectE(_rxId, 1, ind, op, rx, rxHess2.update_inis);
+    OuterTolScope _outerTol(ind, id);
     {
       FoceiOuterRetryHooks _ohk;
       int &_perN = (id < (int)op_focei.outerStickyRecalcN2Per.size()) ?
         op_focei.outerStickyRecalcN2Per[(size_t)id] : _outerRetryScratch;
+      foceiOuterStickyStart(_perN);
       odeSwapSolveRetry(op, ind, _perN, [&]{ odeSwapSolveInd(odeSlotHess2, _rxId); },
                         foceiOuterRetryOpts(), _ohk);
     }
@@ -21495,6 +21546,45 @@ static bool llHdiffFill(bool useHess2, const FoceiGradPooledSetup &G,
   return true;
 }
 
+// A subject whose likelihood the objective could not use (not finite: an inner Hessian that is not
+// positive definite, a failed solve) enters the objective as the constant -badSolveObjfAdj
+// (foceiLik0): it does not move with any parameter, so the gradient of the objective has no term for it.
+static inline bool foceiSubjectPenalized(int id) {
+  const double l = inds_focei[id].lik[0];
+  return ISNA(l) || std::isinf(l) || std::isnan(l);
+}
+// Marks the penalized subjects not ok and lists the other failed ones in `flagged`; true if any
+// subject is skipped.
+static bool foceiFlagSubjects(const std::vector<char> &pen, std::vector<VaeOuterE> &Es,
+                              std::vector<int> &flagged) {
+  bool any = false;
+  for (size_t i = 0; i < Es.size(); ++i) {
+    if (pen[i]) Es[i].ok = false;
+    if (Es[i].ok) continue;
+    any = true;
+    if (!pen[i]) flagged.push_back((int)i);
+  }
+  return any;
+}
+// flags the penalized subjects, counts them (fit$env$nPenalSubjGrad) and warns once
+// (a caller-supplied point, gradInnerScore off, keeps every subject: lik[0] is the objective's point only)
+static void foceiPenalSubjects(int nsub, std::vector<char> &pen) {
+  pen.assign((size_t)nsub, 0);
+  if (!gradInnerScore) return;
+  int n = 0;
+  for (int i = 0; i < nsub; ++i) {
+    pen[(size_t)i] = foceiSubjectPenalized(i) ? 1 : 0;
+    n += pen[(size_t)i];
+  }
+  if (n == 0) return;
+  op_focei.nPenalSubjGrad += n;
+  if (op_focei.warnedPenalSubj) return;
+  op_focei.warnedPenalSubj = 1;
+  Rf_warning("%d subject(s) have a non-finite likelihood and enter the objective as the "
+             "badSolveObjfAdj penalty constant; the analytic gradient treats them as constants "
+             "(zero gradient). The fit is degenerate: check the model, the data and the "
+             "initial estimates", n);
+}
 static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
                              const std::vector<double> &thVals, const arma::mat &ebesIn,
                              const arma::mat &Oi, const arma::cube &dOiEst,
@@ -21554,11 +21644,10 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
     for (int l = 0; l < neta && eta3; ++l) eta3 = dir3[(size_t)l] != 0;
   }
   std::vector<VaeOuterE> Es((size_t)nsub);
-  // Subjects the OBJECTIVE replaced by the badSolveObjfAdj constant: a constant has no
-  // gradient, so they are skipped throughout (zero column, zero Hi/s/etaP) instead of
-  // declining the evaluation on a non-finite or failed solve.
-  std::vector<char> penal;
-  foceiObjPenalSubjects(nsub, penal);
+  // penalized by the objective: no term in the gradient.  lik[0] describes the objective's
+  // point only; a caller-supplied point (foceiGradPooledDirect_) keeps every subject.
+  std::vector<char> pen;
+  foceiPenalSubjects(nsub, pen);
   // tr(Hi dH) along the eta shift sh plus (s >= 0) the direction s itself:
   // dH_lm = -sum_o [A3(l,m,s) + sum_r A3(l,m,r) sh_r]
   auto trDH = [&](int i, const arma::vec &sh, int s) {
@@ -21578,7 +21667,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
     OdeSwapEsBatch _esBatch(odeSlotOuter);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es);
     for (int i = 0; i < nsub; ++i) {
-      if (penal[(size_t)i]) { Hi[(size_t)i].zeros(neta, neta); continue; }
+      if (pen[(size_t)i]) { Hi[(size_t)i].zeros(neta, neta); continue; }   // a constant of the objective
       if (!llSubjectHiScore(Es[(size_t)i], Oi, ebes, i, neta, Hi[(size_t)i], Sres))
         return false;
       if (eta3) eta3 = (int)Es[(size_t)i].A3.n_cols == neta * neta * G.nd &&
@@ -21591,7 +21680,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
       exactP[(size_t)p] = eta3 && (isMu || dir3[(size_t)s]);
       arma::mat ep = ebes, em = ebes;
       for (int i = 0; i < nsub; ++i) {
-        if (penal[(size_t)i]) continue;         // gInd(p, i) stays 0
+        if (pen[(size_t)i]) continue;
         const VaeOuterE &E = Es[(size_t)i];
         gInd(p, i) = -2.0 * arma::accu(E.a.col(s));
         arma::vec d2((unsigned int)neta);
@@ -21614,7 +21703,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
     const arma::mat &dOi = dOiEst.slice(k);
     arma::mat ep = ebes, em = ebes;
     for (int i = 0; i < nsub; ++i) {
-      if (penal[(size_t)i]) continue;
+      if (pen[(size_t)i]) continue;
       arma::vec eta = ebes.row(i).t();
       gInd(nth + k, i) = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * tr28[k];
       arma::vec etaP = Hi[(size_t)i] * (-(dOi * eta));   // dEta/dOmega_k
@@ -21653,10 +21742,10 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
         }
       }
       if (!llHdiffFill(useHess2, G, thVals, thp, thm, kk, hFD, ebP[(size_t)p], ebM[(size_t)p],
-                       ebes, cores, op, nsub, neta, dHs, penal))
+                       ebes, cores, op, nsub, neta, dHs, pen))
         return false;
       for (int i = 0; i < nsub; ++i) {
-        if (penal[(size_t)i]) continue;
+        if (pen[(size_t)i]) continue;
         arma::mat dH = dHs[(size_t)i];
         if (p >= nth) dH += dOiEst.slice(p - nth);
         if (!dH.is_finite()) return false;
@@ -21947,6 +22036,7 @@ struct FoceiHessianProbes {
   std::vector<std::unique_ptr<EtaRestoreGuard>> etas;
   std::vector<double> tolerance;
   std::vector<int> retries = op_focei.outerStickyRecalcN2Per;
+  std::vector<double> outerTol = op_focei.outerTolFactorPer;
   FoceiHessianProbes() {
     for (int id = 0; id < getRxNsub(rx); ++id) {
       etas.emplace_back(new EtaRestoreGuard(id));
@@ -21955,6 +22045,7 @@ struct FoceiHessianProbes {
   }
   void reset() {
     op_focei.outerStickyRecalcN2Per = retries;
+    op_focei.outerTolFactorPer = outerTol;
     for (int id = 0; id < (int)tolerance.size(); ++id) {
       auto *ind = getSolvingOptionsInd(rx,getRxId(id));
       setIndTolFactor(ind,tolerance[id]);
@@ -22214,19 +22305,13 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // Swap the pool outer -> inner for the failed subjects.  The augmented solve ran under
   // the OUTER event-sensitivity shape; the difference needs the INNER problem, and the
   // shape is a process global, so the outer batch closes first.
-  // A subject the OBJECTIVE replaced by the badSolveObjfAdj constant has no gradient: it is
-  // skipped like a flagged subject (zero column, zero etaP) but NOT finite-differenced -- the
-  // difference would be of the likelihood the objective did not use.
-  std::vector<char> penal;
-  foceiObjPenalSubjects(nsub, penal);
-  for (int i = 0; i < nsub; ++i) if (penal[(size_t)i]) Es[(size_t)i].ok = false;
+  // A subject the objective replaced by the penalty constant has no gradient: it is skipped like
+  // a flagged one (zero column, zero etaP) but not finite-differenced (that would difference a
+  // likelihood the objective did not use).
+  std::vector<char> pen;
+  foceiPenalSubjects(nsub, pen);
   std::vector<int> flagged;
-  bool anySkipped = false;
-  for (int i = 0; i < nsub; ++i) {
-    if (Es[(size_t)i].ok) continue;
-    anySkipped = true;
-    if (!penal[(size_t)i]) flagged.push_back(i);
-  }
+  const bool anySkipped = foceiFlagSubjects(pen, Es, flagged);
   // AGQ cannot use the per-individual finite difference at all: a flagged subject has no
   // Ht, so the whole evaluation declines below.  Bail before running that pass rather
   // than paying for it and discarding the result.
@@ -22620,6 +22705,17 @@ static bool gradDirectFdAdd(NumericMatrix fdg, int nFd, int npAll, int npars,
   return true;
 }
 
+// a difference the gradient needs (an estimated parameter's column) that is not finite
+static bool gradDirectFdNotFinite(const NumericMatrix &fdg, int npAll) {
+  if (fdg.ncol() != npAll) return false;
+  for (int i = 0; i < (int)op_focei.npars; ++i) {
+    const int jf = op_focei.fixedTrans[i];
+    if (jf < 0 || jf >= npAll) continue;
+    for (int k = 0; k < fdg.nrow(); ++k) if (!R_finite(fdg(k, jf))) return true;
+  }
+  return false;
+}
+
 static bool gradDirectFoldFd(int npars, arma::vec &gp, arma::mat &gInd) {
   if (op_focei.outerFdIds.empty()) return true;
   // TEST HOOK (removable): flag the subjects but do NOT add their finite difference, leaving
@@ -22638,7 +22734,20 @@ static bool gradDirectFoldFd(int npars, arma::vec &gp, arma::mat &gInd) {
   const int npAll = (int)foceiOuterFdN();
   IntegerVector fids((R_xlen_t)nFd);
   for (int k = 0; k < nFd; ++k) fids[(R_xlen_t)k] = op_focei.outerFdIds[(size_t)k];
+  // The legs run at the tighter probe tolerance.  A leg that did not solve, or that only solved
+  // after its tolerance was loosened (its two legs would then differ in tolerance), is no
+  // difference of one function: the subject is differenced again at the fit's own tolerance,
+  // and what still has no finite difference declines the gradient below.
+  const int fdRelaxed0 = op_focei.reducedTol2.exchange(0, std::memory_order_relaxed);
   NumericMatrix fdg = foceiOuterFdInd_(fids, gradDirectFdRef(npAll));
+  if (gradDirectFdNotFinite(fdg, npAll) || op_focei.reducedTol2.exchange(0, std::memory_order_relaxed)) {
+    // the first difference is discarded, so only the re-run's relaxation is kept in the flag
+    ScopedRestore<int> _fitTol(op_focei.outerFdFitTol);
+    op_focei.outerFdFitTol = 1;
+    op_focei.reducedTol2.store(0, std::memory_order_relaxed);
+    fdg = foceiOuterFdInd_(fids, gradDirectFdRef(npAll));
+  }
+  if (fdRelaxed0) op_focei.reducedTol2.store(1, std::memory_order_relaxed);
   if (fdg.nrow() != nFd || fdg.ncol() != npAll) return declineHere(115);
   if (!gradDirectFdAdd(fdg, nFd, npAll, npars, gp, gInd)) return false;
   op_focei.curAnalyticFd = 1;
