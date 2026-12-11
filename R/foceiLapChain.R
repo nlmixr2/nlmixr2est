@@ -190,7 +190,14 @@
     for (.n in names(.v)) {
       .e <- symengine::subs(.e, symengine::S(.n), symengine::S(.v[[.n]]))
     }
-    suppressWarnings(as.numeric(symengine::get_str(symengine::expand(.e))))
+    # a negative base to a real power leaves a rounding-size imaginary part (evalf then refuses)
+    .t <- tryCatch(symengine::get_str(symengine::evalf(.e)), error = function(.x) {
+      gsub(" [+-] *[0-9.e+-]+\\*im", "", symengine::get_str(symengine::expand(.e)))
+    })
+    tryCatch(
+      suppressWarnings(as.numeric(eval(parse(text = .t), list(pi = pi), baseenv()))),
+      error = function(.x) NA_real_
+    )
   }
   .eq <- .foceiLapIndicators(G)
   .cm <- suppressWarnings(as.numeric(vapply(.eq, function(.e) symengine::get_str(symengine::get_args(.e)[[2L]]), "")))

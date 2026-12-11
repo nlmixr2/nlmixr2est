@@ -103,6 +103,15 @@ nmTest({
     expect_null(nlmixr2est:::.foceiLapSplitPreds(Lv, list(S("g*s1")), "s1", c("s1", "ETA_1_", "sd"), 4))
     Lw <- S("rxEq(CMT, 4)*((DV - s1)^2/(sd*(1 + 0.1*s1))^2 + log((sd*(1 + 0.1*s1))^2))")
     expect_false(is.null(nlmixr2est:::.foceiLapSplitPreds(Lw, list(S("s1")), "s1", c("s1", "ETA_1_", "sd"), 4)))
+    # real exponents (a negative base gives a complex number) and the constant pi do not stop the rule
+    Lp <- S("rxEq(CMT, 4)*(-0.5*((DV - exp(-ETA_1_)*s1)/sd)^2.0 - 0.5*log(2.0*pi) - log(sd))")
+    expect_false(is.null(nlmixr2est:::.foceiLapSplitPreds(
+      Lp,
+      list(S("exp(-ETA_1_)*s1")),
+      "s1",
+      c("s1", "ETA_1_", "sd"),
+      4
+    )))
     # a residual model reading a state that is not the prediction: G keeps a state, no second level
     expect_null(nlmixr2est:::.foceiLapSplitPreds(S("(DV - s1)^2/(1 + s2)^2"), list(S("s1")), st, c(st, "ETA_1_")))
     # the callers' fall-back: when the second level declines, .foceiLapSplit() gives the earlier split
