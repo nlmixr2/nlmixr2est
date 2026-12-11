@@ -101,19 +101,20 @@ test_that("collapseProbe re-fits a collapsed random-slope omega (#1394)", {
   .ctl <- function(...) foceiControl(print = 0, covMethod = "", calcTables = FALSE, ...)
   # the interior optimum, from the default omega bound
   .ref <- suppressMessages(nlmixr2(.mod, .d, "focei", .ctl()))
-  # without the bound the slope variance collapses toward 0
-  .collapsed <- suppressMessages(nlmixr2(.mod, .d, "focei", .ctl(diagOmegaBoundLower = 1e8)))
+  # the default optimizer finds the interior maximum even without the bound; nlminb without
+  # the bound stops at a collapsed point
+  .collapsed <- suppressMessages(nlmixr2(.mod, .d, "focei", .ctl(diagOmegaBoundLower = 1e8, outerOpt = "nlminb")))
   expect_lt(.collapsed$omega["eta.sl", "eta.sl"], 0.3)
   expect_gt(.collapsed$objective, .ref$objective + 50)
   .probed <- suppressMessages(nlmixr2(
     .mod,
     .d,
     "focei",
-    foceiControl(print = 0, covMethod = "", diagOmegaBoundLower = 1e8, collapseProbe = TRUE)
+    foceiControl(print = 0, covMethod = "", diagOmegaBoundLower = 1e8, collapseProbe = TRUE, outerOpt = "nlminb")
   ))
   expect_lt(abs(.probed$objective - .ref$objective), 1)
   expect_gt(.probed$omega["eta.sl", "eta.sl"], 10)
-  expect_true(any(grepl("^omega collapse probe lowered objective by [0-9.]+: eta.sl$", .probed$runInfo)))
+  expect_true(any(grepl("^omega collapse probe lowered objective by [0-9.]+: eta.int, eta.sl$", .probed$runInfo)))
   expect_false(any(grepl("^omega collapsed", .probed$runInfo)))
   # the kept fit is finished from the re-fit, tables included
   expect_equal(nrow(.probed), nrow(.d))
