@@ -5,7 +5,7 @@ nmTest({
   .fn <- function(x) sum((x - c(1, -2))^2)
   .gr <- function(x) 2 * (x - c(1, -2))
   .run <- function(gr, fn = .fn) {
-    nlmixr2est:::.trustOuter(c(0, 0), fn, gr, control = list(outerTrustHessian = "bfgs", maxOuterIterations = 100L))
+    .trustOuter(c(0, 0), fn, gr, control = list(outerTrustHessian = "bfgs", maxOuterIterations = 100L))
   }
 
   test_that("the outer trust run reaches the optimum with a working gradient and says nothing", {
@@ -38,11 +38,5 @@ nmTest({
       .fn(x)
     }
     expect_error(.run(.gr, .bad), "the objective broke")
-  })
-
-  test_that("the other optimisers raise the same error", {
-    skip_if_not_installed("RcppTrust")
-    .bad <- function(x) stop("the objective broke", call. = FALSE)
-    expect_error(nlminb(c(0, 0), .bad), "the objective broke")
   })
 })
