@@ -183,7 +183,7 @@
         integer(0)
       })
       # adjointGrad: the engine's columns and companion
-      .adjList <- if (!is.null(am$adj)) .foceiAdjointSetup(am)
+      .adjList <- if (!is.null(am$adj)) .foceiAdjointSetup(am, ui)
       c(
         list(
           cols = .cols,
