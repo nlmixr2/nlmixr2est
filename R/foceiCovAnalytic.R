@@ -2597,7 +2597,13 @@
       if (isTRUE(third) && order >= 2L && is.null(.lcc) && .ne > 0L && all(startsWith(dirs[seq_len(.ne)], "ETA_"))) {
         .lapU <- tryCatch(
           {
-            .sp <- .foceiLapSplit(.pred, c(.st, dirs))
+            .sp <- .foceiLapSplit(
+              .pred,
+              c(.st, dirs),
+              preds = .foceiEndpointPreds(ui, .s),
+              states = .st,
+              cmts = .foceiEndpointCmts(ui)
+            )
             for (.cd in if (is.null(.sp)) character(0) else .covDirs) {
               .m <- .covMap[[.cd]]
               .sc <- if (!is.null(.m$scaleSE)) .m$scaleSE else symengine::S(.m$scale)
@@ -2671,10 +2677,15 @@
       }
       # model directions first (they define the columns the covariate columns scale), covariate
       # directions after -- rxode2 evaluates assignments in order.
-      .fL1 <- c(
-        vapply(.mfDirs, function(.p) paste0("rx_f1_", .p, "=", .toRx(.g1(.pred, .p))), character(1)),
-        vapply(.covDirs, function(.cd) .emitScaled1("rx_f1_", "", .cd), character(1))
-      )
+      # (an ll() chain-rule build without covariate directions writes them from the chain below)
+      .fL1 <- if (!is.null(.lapU) && !length(.covDirs)) {
+        character(0)
+      } else {
+        c(
+          vapply(.mfDirs, function(.p) paste0("rx_f1_", .p, "=", .toRx(.g1(.pred, .p))), character(1)),
+          vapply(.covDirs, function(.cd) .emitScaled1("rx_f1_", "", .cd), character(1))
+        )
+      }
       .p2mod <- !(.P2$i %in% .covDirs) & !(.P2$j %in% .covDirs)
       .fL2 <- if (!is.null(.lapU)) {
         character(0)
@@ -2845,6 +2856,30 @@
         .lp <- .foceiLapPartials(.lapU, if (is.null(.P3)) 2L else 3L, .toRx)
         .lapCols <- .foceiLapCols(.nA, dirs, .ne, .P2, .P3, sub("=.*$", "", .lapL), names(.lp), .triv)
         .lapL <- c(.lapL, paste0(names(.lp), "=", .lp))
+        # the first derivative of the log-density is the same chain: sum_k G_k u_k,p (a covariate direction
+        # keeps its scaled line)
+        if (!length(.covDirs)) {
+          .have <- sub("=.*$", "", .lapL)
+          .fL1 <- vapply(
+            .mfDirs,
+            function(.p) {
+              .k <- which(
+                paste0("rx_Lp1_", seq_len(.nA), "_") %in%
+                  names(.lp) &
+                  paste0("rx_u", seq_len(.nA), "f1_", .p) %in% .have
+              )
+              paste0(
+                "rx_f1_",
+                .p,
+                "=",
+                if (length(.k)) paste0("rx_Lp1_", .k, "_*rx_u", .k, "f1_", .p, collapse = "+") else "0"
+              )
+            },
+            character(1)
+          )
+          .lapL <- c(.lapL, .fL1)
+          .fL1 <- character(0)
+        }
       }
       # Variance rx_r_ and its 1st/2nd direction sensitivities.  The `rx_..._` naming
       # matters: rxode2 keeps a constant assignment to an `rx_<name>_` variable as a
