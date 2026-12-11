@@ -111,12 +111,19 @@ nmTest({
   }
   .e0 <- "eta.cl ~ 0.1; eta.v ~ 0.08"
   .ev <- function(...) rxode2::et(amt = 100, cmt = "center", ...)
-  .served <- function(mod, dat, hess, rich = NULL) {
+  # mayRestart: a subject whose modeled infusion is as long as the interval (or longer) at its mode is refused by rxode2
+  # (no term for the overlapping infusions); the fit then starts again on the forward gradient, never on a finite
+  # difference of that subject
+  .served <- function(mod, dat, hess, rich = NULL, mayRestart = FALSE) {
     .f0 <- .fit(mod, dat, FALSE, hess)$f
     .r1 <- .fit(mod, dat, TRUE, hess)
     .g0 <- .foceiGradDirect(.f0)
     .g1 <- .foceiGradDirect(.r1$f)
-    expect_gt(.r1$f$env$nAdjSeeded, 0L)
+    if (mayRestart && isTRUE(.r1$f$env$nAdjSeeded == 0)) {
+      expect_equal(sum(grepl("adjointGrad: rxode2 declined", .r1$msg, fixed = TRUE)), 1L)
+    } else {
+      expect_gt(.r1$f$env$nAdjSeeded, 0L)
+    }
     expect_false(any(grepl("not covered", .r1$msg)))
     expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-7)
     if (!is.null(rich)) {
@@ -262,6 +269,9 @@ nmTest({
     .mD <- .mod("dur(center) <- exp(tdur + eta.d)", c(tdur = 0.2), paste0(.e0, "; eta.d ~ 0.1"))
     .t2 <- c(1, 3, 6.4, 7, 8, 10, 14, 17, 19, 24, 30, 40)
     .tw <- c(0.5, 2, 5, 11, 20, 30, 37, 38.5, 41, 45, 52, 60)
+    # the modeled duration is about 0.7 to 2 h over the subjects: no observation that long after a dose
+    .t2d <- c(0.4, 3, 6.4, 9, 10, 14, 17, 19, 24, 30, 40)
+    .twd <- c(0.4, 3, 5, 11, 20, 30, 36.4, 39, 41, 45, 52, 60)
     .ev2 <- function(r, ...) {
       rxode2::et(amt = 60, cmt = "center", rate = r) |>
         rxode2::et(amt = 100, time = 6, cmt = "center", rate = r, ii = 12, ...)
@@ -272,12 +282,13 @@ nmTest({
     }
     for (.h in c("focei", "conditional")) {
       .served(.mR, .sim(.mR, .ev2(-1, ss = 2), tobs = .t2, seed = 1L), .h, "trate")
-      .served(.mD, .sim(.mD, .ev2(-2, ss = 2), tobs = .t2, seed = 1L), .h, "tcl")
+      # ("conditional": the inner mode of subject 2 has a duration of 45 h, longer than ii)
+      .served(.mD, .sim(.mD, .ev2(-2, ss = 2), tobs = .t2d, seed = 1L), .h, "tcl", mayRestart = .h == "conditional")
     }
     .served(.mR, .sim(.mR, .ev2(-1, ss = 2, addl = 2), tobs = .t2, seed = 1L), "focei", "trate")
     .served(.mR, .sim(.mR, .evw(-1), tobs = .tw, seed = 1L), "focei", "trate")
     .served(.mR, .sim(.mR, .evw(-1), tobs = .tw, seed = 1L), "conditional", "trate")
-    .served(.mD, .sim(.mD, .evw(-2), tobs = .tw, seed = 1L), "focei", "tcl")
+    .served(.mD, .sim(.mD, .evw(-2), tobs = .twd, seed = 1L), "focei", "tcl")
   })
 
   test_that("an older rxode2 (no capability) declines each of these cases, from the dose lines and the data", {
