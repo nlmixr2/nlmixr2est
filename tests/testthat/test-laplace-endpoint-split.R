@@ -62,6 +62,22 @@ nmTest({
     expect_equal(num(.dg, c(vals, u)), num(.dl, vals), tolerance = 1e-10)
   })
 
+  test_that("three endpoints: the sum form equals the log-density on every endpoint's rows", {
+    L3 <- S(paste0(
+      "rxEq(CMT, 4)*(DV - s1/v)^2/sa^2 + rxEq(CMT, 5)*(DV - s2)^2/(pr*s2)^2 + ",
+      "rxEq(CMT, 6)*(DV - exp(-ETA_1_)*s3)^2/sb^2"
+    ))
+    p3 <- list(S("s1/v"), S("s2"), S("exp(-ETA_1_)*s3"))
+    a3 <- c("s1", "s2", "s3", "ETA_1_", "v", "sa", "sb", "pr")
+    s3 <- nlmixr2est:::.foceiLapSplit(symengine::get_str(L3), a3, preds = p3, states = c("s1", "s2", "s3"), cmts = 4:6)
+    v3 <- list(DV = 1.3, s1 = 0.7, s2 = 2.1, s3 = 0.4, ETA_1_ = 0.2, v = 1.5, sa = 0.5, sb = 0.8, pr = 0.3)
+    u3 <- setNames(lapply(s3$nodes, num, v = v3), s3$syms)
+    expect_false(is.null(s3))
+    for (.c in 4:6) {
+      expect_equal(num(row(s3$G, .c, 4:6), c(v3, u3)), num(row(L3, .c, 4:6), v3), tolerance = 1e-12)
+    }
+  })
+
   test_that("the rule is not taken where it does not hold (the earlier split is used)", {
     # an endpoint with an indicator in G only for the other endpoint: no sum form (it would add the
     # first endpoint's term on the rows of the second)
