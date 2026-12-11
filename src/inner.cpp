@@ -9047,6 +9047,7 @@ struct FoceiGradPooledSetup : OuterCols {
   std::vector<int> adjChkTan, adjChkPar;   // rxode2's reversal check: the tangent map (empty: not given)
   int adjNbase = 0, adjNout = 0, adjNp = 0, adjMethod = 0, adjJacN = 0;
   bool adjRefuseAll = false;   // a refused subject sends the fit to the forward gradient (no finite difference)
+  bool adjFwdAsked = false;    // the fit was set up again with the forward model, which a refused subject needs
   t_dydt adjJacFn = nullptr;   // the Jacobian companion
 
   // Sibling augmented model: the order-2 gradient model is `*this`, the order-1 AGQ node
@@ -9187,6 +9188,7 @@ static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
   G.adjNbase = as<int>(st["adjNbase"]); G.adjNout = as<int>(st["adjNout"]); G.adjNp = as<int>(st["adjNp"]);
   G.adjMethod = as<int>(st["adjMethod"]);
   G.adjRefuseAll = st.containsElementNamed("adjRefuseAll") && as<int>(st["adjRefuseAll"]) != 0;
+  G.adjFwdAsked = st.containsElementNamed("adjFwdAsked") && as<int>(st["adjFwdAsked"]) != 0;
   G.adjJacFn = companionDydt(as<CharacterVector>(st["adjTrans"]));
   G.adjJacN = as<int>(st["adjN"]);
   G.adjJacRow = _ivFrom(st["adjJacRow"]); G.adjJacCol = _ivFrom(st["adjJacCol"]);
@@ -9321,6 +9323,9 @@ static inline bool contribDeclineAnalyticGrad(void) {
 // The adjoint solve was refused (a subject rxode2 declined at run time, or no layout): the fit stops here
 // and R runs it again as adjointGrad = FALSE (.foceiAdjointRefused), never on finite differences
 static void adjRefusedStop() {
+  if (_gradPooled.ok && _gradPooled.adjOn && op_focei.adjRefusedSite == 34)
+    stop("adjointGrad: the forward model is needed for %d subject(s) rxode2 declined at run time",
+         op_focei.adjRefusedSubjects);
   if (_gradPooled.ok && _gradPooled.adjOn && op_focei.adjRefusedSite != 0)
     stop("adjointGrad: rxode2 declined %d subject(s) at run time (site #%d%s)", op_focei.adjRefusedSubjects,
          op_focei.adjRefusedSite,
@@ -23191,6 +23196,13 @@ static bool adjNewtonKept(bool isFoce, const AdjKeep &adjKeep, int nsub, const s
 static bool adjRefusedTooMany(const FoceiGradPooledSetup &G, int n, int nsub) {
   return n * 4 > nsub || (n > 0 && G.adjRefuseAll);
 }
+// Refused subjects and no forward model: the decline site (0: none).  The first refusal stops the fit (34), and R
+// sets it up again with the forward model, which no fit builds before one subject needs it.
+static int adjRefusedNoFwd(const FoceiGradPooledSetup &G, int n, int nsub) {
+  if (_gradPooledFwd.ok || n == 0) return 0;
+  if (!G.adjFwdAsked) return 34;
+  return adjRefusedTooMany(G, n, nsub) ? 33 : 0;
+}
 // a subject the engine refused (in any of the solves) has no adjoint pieces: it is flagged and takes the
 // per-subject finite difference of a failed subject below, the other subjects keep the adjoint gradient.  The site
 // to decline at (0: none)
@@ -23204,7 +23216,8 @@ static int adjRefusedFlag(const FoceiGradPooledSetup &G, bool needE0, int nsub, 
   // the forward analytic gradient serves them (gradDirectAdjFwd); without that model the fit goes forward (as at any
   // other decline) when most subjects are refused, or any subject of a modeled rate or duration at a steady state
   // (the finite difference of its subject is not exact either)
-  if (!_gradPooledFwd.ok && adjRefusedTooMany(G, n, nsub)) { op_focei.adjRefusedSubjects = n; site = 33; }
+  site = adjRefusedNoFwd(G, n, nsub);
+  if (site != 0) op_focei.adjRefusedSubjects = n;
   else if (n > 0 && !op_focei.warnedAdjRefused) {
     op_focei.warnedAdjRefused = 1;
     Rcpp::message(Rcpp::CharacterVector::create(

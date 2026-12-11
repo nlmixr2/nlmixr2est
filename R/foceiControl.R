@@ -106,6 +106,8 @@
   "adjointDataFacts",
   # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
   "adjointPassed",
+  # TRUE once a subject rxode2 refused made the adjoint fit build the forward model (set by the fit, kept by a re-fit)
+  "adjointFwd",
   # the inner model's linCmt() carry states, declared by the
   # augmented models too (.foceiLinCmtCarryPad())
   "foceiLinCmtCarryN",
@@ -2805,6 +2807,9 @@ foceiControl <- function(
   }
   if (adjointGrad) {
     .ret$adjointPassed <- .adjointPassed
+  }
+  if (adjointGrad && isTRUE(list(...)$adjointFwd)) {
+    .ret$adjointFwd <- TRUE
   }
   class(.ret) <- "foceiControl"
   .ret
