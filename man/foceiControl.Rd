@@ -33,7 +33,7 @@ foceiControl(
     "r", "s")),
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
-  covGrad = FALSE,
+  covGrad = fast,
   corWarn = 0.95,
   covFull = TRUE,
   fast = FALSE,
@@ -412,9 +412,9 @@ skip measuring the off-diagonals when it agrees to 1\% in each (the record
 says "accepted"); otherwise they are measured as usual ("fell back").
 \code{FALSE} (default) always measures them.}
 
-\item{covGrad}{opt-in (default \code{FALSE}: the covariance of every fit,
-\code{fast = TRUE} included, is unchanged).  When \code{TRUE} on a
-\code{fast = TRUE} fit, the full
+\item{covGrad}{follows \code{fast} (default: \code{TRUE} for
+\code{fast = TRUE}, \code{FALSE} otherwise); \code{TRUE} or \code{FALSE} given
+explicitly is kept.  On a \code{fast = TRUE} fit, the full
 covariance (\code{covFull = TRUE}) takes \code{S} from the exact
 per-subject scores of the analytic gradient and \code{R} (half the Hessian
 of the objective) from central differences (relative step \code{1e-4}) of
@@ -431,8 +431,18 @@ predictor, re-converge the modes at the perturbed points instead.  It changes ho
 \code{fit$env$covRGrad} is \code{TRUE} when it served.  A fit it does not
 cover (\code{fast = FALSE}, \code{covFull = FALSE}, a mixture, a prior or
 a penalty, a subject on the finite-difference gradient, or an asymmetric
-differenced Hessian) says so in one message and takes the usual
-finite-difference covariance.}
+differenced Hessian) takes the usual finite-difference covariance; that is
+silent when \code{covGrad} was not given, and one message when
+\code{covGrad = TRUE} was.
+
+Singular or non-identifiable models: the exact \code{R} and \code{S} can
+differ from the stencil's where the objective is flat, so the covariance
+method that is installed (\code{covMethod = "r,s"} falls back to
+\code{"r"}, \code{"|r|"} and so on) or the standard errors can change.  A model
+with collinear parameters can get no standard errors at all, with a
+message that names the parameters.  The stencil can be the better route
+there: a Poisson Laplace fit gave standard errors of 0.18 / 0.23 / 0.04 with
+the stencil and 5.3 / 5.3 / 1.05 with the exact gradient.  \code{covGrad = FALSE} gives the previous covariance.}
 
 \item{corWarn}{warn when two estimates' correlation is at least this in
 absolute value after the covariance step; \code{NA} or \code{Inf} turns

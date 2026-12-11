@@ -305,16 +305,29 @@
   kept such values.  With an older rxode2 every model computed these lines on
   each call, as before.  Fits were unchanged either way
   (`options(rxode2.subjConst = FALSE)` gives identical results).
-- `foceiControl(covGrad = TRUE)` (opt-in, default `FALSE`): on a `fast = TRUE`
-  fit, the full covariance takes `S` from
+- `foceiControl(covGrad = )` now follows `fast`: `TRUE` for `fast = TRUE`,
+  `FALSE` otherwise (`TRUE` or `FALSE` given explicitly is kept; `fast = FALSE`
+  is unchanged).  On a `fast = TRUE` fit, the full covariance takes `S` from
   the exact per-subject scores of the analytic gradient and `R` from central
   differences of the exact gradient (`2 * npar + 1` gradients instead of the
   objective's `npar^2` stencil).  The gradient at each perturbed point is taken
   at the modes predicted to first order for FOCEI and FOCE, so no inner problem
-  is re-solved there (`fit$env$covRGrad` marks it).  A fit it does not cover says so in one
-  message and takes the finite-difference covariance.  Defaults are unchanged:
-  with `covGrad = FALSE` the covariance of every fit, `fast = TRUE` included,
-  is what it was.
+  is re-solved there (`fit$env$covRGrad` marks it).  The covariance step of a
+  warfarin FOCEI fit falls from 103 to 2.0 s, of a five-state FOCEI fit from 575
+  to 7.8 s, of a warfarin Laplace fit from 213 to 2.7 s; the estimates and
+  objective are the same, the covariances agree to 1e-7 where the stencil is
+  accurate.  A fit it does not cover (a mixture, a prior, a penalty, a subject
+  on the finite-difference gradient, `covFull = FALSE`) takes the
+  finite-difference covariance as before, silently; an explicit
+  `covGrad = TRUE` says so in one message.  **Disadvantage:** for singular or
+  non-identifiable models the installed covariance method or the standard
+  errors can differ from before (`"r,s"` can fall back to `"r"`), and a model
+  with collinear parameters can get no standard errors, with a message that
+  names the parameters.  Known cases: a Poisson Laplace fit (standard errors of
+  0.18 / 0.23 / 0.04 before, 5.3 / 5.3 / 1.05 now: the old route was the better
+  one there), a model whose `f(depot)` is confounded with other parameters, and
+  one with `tcl1` and `tcl2` as two clearances.  `covGrad = FALSE` gives the
+  previous covariance.
 - `nlmixr2ModelAverage()` averages the individual predictions of several
   candidate models (fits or `rxSolve()` tables) with per-model or per-subject
   weights, or with weights computed from the fits (`"aic"`, `"bic"`, or the
