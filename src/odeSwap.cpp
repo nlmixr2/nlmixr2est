@@ -879,6 +879,19 @@ OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &
   return p;
 }
 
+// May the augmented outer model `slot` size the pool?  Every other loaded model reads the pool's
+// parameter vector, so it must find its own parameters at the pool's first positions: a model
+// that carries more parameters (the hidden covariate copies of a time-varying midpoint linCmt()
+// slot) would read past the pool's per-subject slice.
+static bool odeSwapAdjSizesPool(int slot) {
+  const std::vector<std::string> &pool = _odeReg[slot].parNames;
+  for (int s = 0; s < odeSlotN; ++s) {
+    if (s == slot || !_odeReg[s].loaded) continue;
+    if (!odeSwapParLayoutMatch(_odeReg[s].parNames, pool)) return false;
+  }
+  return true;
+}
+
 const OdePoolPlan &odeSwapPlan() {
   if (_odePlanStale) {
     std::vector<int> neq((size_t)odeSlotN, 0), nlhs((size_t)odeSlotN, 0), adj((size_t)odeSlotN, 0);
@@ -886,7 +899,8 @@ const OdePoolPlan &odeSwapPlan() {
       if (!_odeReg[s].loaded) continue;
       neq[(size_t)s] = _odeReg[s].neq;
       nlhs[(size_t)s] = _odeReg[s].nlhs;
-      adj[(size_t)s] = (s == odeSlotOuter || s == odeSlotOuterNode || s == odeSlotOuterCov) ? 1 : 0;
+      const bool outer = s == odeSlotOuter || s == odeSlotOuterNode || s == odeSlotOuterCov;
+      adj[(size_t)s] = (outer && odeSwapAdjSizesPool(s)) ? 1 : 0;
     }
     _odePlan = odeSwapPlanFor(neq, nlhs, adj);
     _odePlanStale = false;
