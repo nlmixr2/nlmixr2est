@@ -199,7 +199,8 @@
   tolerance.  It needs an rxode2 whose `.rxSens()` has `prune=` and has no
   effect otherwise; `matExp()`/`indLin()`, `linCmt()` and lag-variable models,
   data with replace/multiply events or a compartment turned off, and fits with
-  an estimation interceptor stay unpruned.
+  an estimation interceptor stay unpruned.  The third-order states of the
+  Laplace `ll()` outer model are pruned too (warfarin PK/PD: 180 to 78 states).
 
 - New `foceiControl(etaPolish = getOption("nlmixr2est.etaPolish", "none"))`
   for `fast = TRUE` fits.  The analytic outer gradient is exact only at the eta
