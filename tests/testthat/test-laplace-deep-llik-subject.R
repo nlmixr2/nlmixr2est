@@ -34,8 +34,7 @@ nmTest({
     d$dvid <- "cp"
     o <- d[d$evid == 0 & d$time > 0, ]
     o$dvid <- "agt"
-    set.seed(2)
-    o$dv <- 5 + rnorm(nrow(o))
+    o$dv <- 5 + rxode2::rxWithSeed(2, rxode2::rxnorm(n = nrow(o)))
     d <- rbind(d, o)
     d <- d[d$id %in% 1:3, ]
     d[order(d$id, d$time, -d$evid), ]
