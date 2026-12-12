@@ -362,36 +362,53 @@ nmTest({
     # SAEM draw sequentially (one seed per observation and chain row) a fifth,
     # to -4.6970347829.  Holding the fixed tka/tv out of SAEM's phi0 MCMC
     # (#1287) moves it a sixth time, to the value pinned below.
-    .m <- function() {
-      ini({
-        tka <- log(1.2); tcl <- log(0.2); tv <- log(5)
-        eta.cl ~ 0.09; add.sd <- 0.4; ar1.cor <- 0.6
-      })
-      model({
-        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
-        d/dt(depot) <- -ka * depot
-        d/dt(central) <- ka * depot - cl / v * central
-        cp <- central / v
-        cp ~ add(add.sd) + ar(ar1.cor)
-      })
-    }
-    .ev <- rxode2::et(rxode2::et(amt = 100), c(0.5, 1.5, 2.5, 3.5))
-    .sim <- rxode2::rxWithSeed(2026, rxode2::rxSolve(.m, .ev, nSub = 8, returnType = "data.frame", addDosing = TRUE))
-    .idc <- if ("sim.id" %in% names(.sim)) "sim.id" else "id"
-    datAr <- data.frame(
-      ID = .sim[[.idc]],
-      TIME = .sim$time,
-      EVID = ifelse(is.na(.sim$evid), 0, .sim$evid),
-      AMT = ifelse(is.na(.sim$amt), 0, .sim$amt),
-      DV = ifelse(is.na(.sim$evid) | .sim$evid == 0, .sim$sim, NA)
+    # The data is written out, not simulated: rxode2's ar() simulation changed and moved
+    # the pin with no change here (seventh move).  Drawn from .mFix with seed 2026; the last
+    # observation of subjects 1-3 is censored (M3) at its LOQ.
+    .dv <- c(
+      8.7081,
+      15.2544,
+      17.0421,
+      17.8035,
+      8.8258,
+      16.4587,
+      17.8483,
+      17.8035,
+      9.4625,
+      16.9072,
+      18.3619,
+      17.8035,
+      8.7956,
+      15.5363,
+      17.6108,
+      18.2052,
+      8.9381,
+      16.3227,
+      17.8409,
+      17.4746,
+      8.6399,
+      15.8796,
+      17.7081,
+      17.4241,
+      8.9572,
+      16.9061,
+      18.4852,
+      18.3384,
+      9.1998,
+      15.7098,
+      17.4175,
+      17.0500
     )
-    datAr$EVID[datAr$AMT > 0] <- 1
-
-    .obs <- which(datAr$EVID == 0)
-    datAr$cens <- 0L
-    .w <- .obs[datAr$ID[.obs] %in% c(1, 2, 3) & datAr$TIME[.obs] == 3.5]
-    datAr$DV[.w] <- min(datAr$DV[.w]) + 1
-    datAr$cens[.w] <- 1L
+    datAr <- data.frame(
+      ID = rep(1:8, each = 5),
+      TIME = rep(c(0, 0.5, 1.5, 2.5, 3.5), 8),
+      EVID = rep(c(1, 0, 0, 0, 0), 8),
+      AMT = rep(c(100, 0, 0, 0, 0), 8),
+      DV = NA_real_,
+      cens = 0L
+    )
+    datAr$DV[datAr$EVID == 0] <- .dv
+    datAr$cens[datAr$ID %in% 1:3 & datAr$TIME == 3.5] <- 1L
 
     .mFix <- function() {
       ini({
@@ -411,7 +428,7 @@ nmTest({
       nlmixr(.mFix, datAr, "saem", control = saemControl(nBurn = 50, nEm = 0, print = 0, seed = 42))
     ))
     ct(f.saemAr, "M3 censoring")
-    expect_equal(f.saemAr$objf, -4.8120262756, tolerance = 1e-4)
+    expect_equal(f.saemAr$objf, -21.8782534561, tolerance = 1e-4)
     # fixedNoEta = "converge" keeps the earlier sampled-then-fixed behavior
     f.saemArConv <- suppressWarnings(suppressMessages(
       nlmixr(
@@ -427,7 +444,7 @@ nmTest({
         )
       )
     ))
-    expect_equal(f.saemArConv$objf, -4.6970347829, tolerance = 1e-4)
+    expect_equal(f.saemArConv$objf, -20.6750059022, tolerance = 1e-4)
   })
 })
 
