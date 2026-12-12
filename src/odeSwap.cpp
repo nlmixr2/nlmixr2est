@@ -1166,11 +1166,15 @@ double *OdeSwapScope::lhs() const {
   if (opN > want) want = opN;
   _odeScratchUsedN.fetch_add(1, std::memory_order_relaxed);
   double *buf = odeSwapScratch(want).data();
-  if (!linked_ && ind_ != NULL) {
+  // Relink whenever ind->lhs is not the scratch: iniSubjectE() rebinds it to the
+  // thread slice, and each such rebind starts a new walk.
+  if (ind_ != NULL && ind_->lhs != buf) {
+    if (!linked_) {
+      savedLhs_ = ind_->lhs;
+      linked_ = true;
+    }
     std::fill(buf, buf + want, NA_REAL);
-    savedLhs_ = ind_->lhs;
     ind_->lhs = buf;
-    linked_ = true;
   }
   return buf;
 }

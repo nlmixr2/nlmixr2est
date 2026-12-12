@@ -31,7 +31,7 @@ nmTest({
     )
     rxode2::rxWithSeed(3, {
       .o <- .d$EVID == 0
-      .d$DV[.o] <- 4 * exp(-0.15 * .d$TIME[.o]) * exp(rnorm(sum(.o), 0, 0.15))
+      .d$DV[.o] <- 4 * exp(-0.15 * .d$TIME[.o]) * exp(rxode2::rxnorm(0, 0.15, sum(.o)))
     })
     .tight <- rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10, cores = 1L)
     .fit <- function(lin) {

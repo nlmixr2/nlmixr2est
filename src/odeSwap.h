@@ -293,8 +293,9 @@ struct OdeSwapScope {
   // The lhs buffer for a record walk.  A model wider than the pool gets a private
   // scratch, which is not ind->lhs: generated code reads ind->lhs as _PL (the
   // previous record's lhs), so lag() of an lhs variable would read stale values.
-  // The first call therefore also makes the scratch (NA-filled, as at a subject's
-  // start) the subject's ind->lhs until the scope ends.
+  // So it also makes the scratch (NA-filled, as at a subject's start) the subject's
+  // ind->lhs until the scope ends, relinking after each iniSubjectE(); call it
+  // after iniSubjectE(), never before.
   double *lhs() const;
   int neq() const { return neq_; }
   int slot() const { return slot_; }

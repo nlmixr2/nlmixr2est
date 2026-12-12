@@ -20330,7 +20330,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     }
     if (hasT) E.trans.zeros(nobs, 4);
     // OUR lhs buffer, this model's width -- never rxode2's inner-sized slice
-    double *lhs = neqGuard.lhs();   // private buffer, this model's width
+    double *lhs = NULL;   // from neqGuard.lhs(), after each iniSubjectE() below
     // Read the solve table back into E and judge what was read.  A lambda because the
     // non-finite rescue below has to be able to run it again after re-solving; the body is
     // unchanged from when it was straight-line code, and the FIRST call below sits exactly
@@ -20339,6 +20339,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // pooled table -> THIS model's CMT basis (no-op when it is itself the pool)
     OdeSwapCmtScope _cmtScope(slot, op, ind);
     iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
+    lhs = neqGuard.lhs();   // private buffer, this model's width
     int ko = 0;
     LhsWalk lhsWalk;
     for (int q = 0; q < getIndNallTimes(ind) && ko < nobs; ++q) {
@@ -21423,10 +21424,10 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
     double *solve0 = getIndSolve(ind);
     if (getOpNeq(op) > 0 && ISNA(solve0[0])) return;     // okv stays 0 -> decline
     arma::mat H(neta, neta, arma::fill::zeros);
-    double *lhs = neqGuard.lhs();   // private buffer, this model's width
     // pooled table -> hess2's own CMT basis (no-op when it is itself the pool)
     OdeSwapCmtScope _h2Cmt(odeSlotHess2, op, ind);
     iniSubjectE(_rxId, 1, ind, op, rx, rxHess2.update_inis);
+    double *lhs = neqGuard.lhs();   // private buffer, this model's width
     LhsWalk lhsWalk;
     for (int q = 0; q < getIndNallTimes(ind); ++q) {
       setIndIdx(ind, q);
