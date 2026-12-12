@@ -30,7 +30,10 @@ nmTest({
         maxInnerIterations = 500L,
         interaction = est == "focei",
         foce = "nonmem",
-        fast = TRUE
+        fast = TRUE,
+        # a gradient-only outer optimizer: a fit that forms the analytic outer Hessian (outerOpt = "trust", the
+        # default) keeps a direction of its own for each coefficient, so it has no closed-form rows to check
+        outerOpt = "nlminb"
       )
     }
     .fit <- function(ui, est) {
