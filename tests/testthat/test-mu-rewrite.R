@@ -15,7 +15,7 @@
   .muRwRun(.muRwModel(c("ka <- exp(tka + eta.ka)", lines, "linCmt() ~ add(add.sd)"), ini), ...)
 }
 
-test_that("mu6/mu7 read a parameter as symengine loads it, dropping its intermediates", {
+test_that("mu5/mu6/mu7 read a parameter as symengine loads it, dropping its intermediates", {
   skip_on_cran()
   .cases <- list(
     list(
@@ -48,6 +48,22 @@ test_that("mu6/mu7 read a parameter as symengine loads it, dropping its intermed
       mu = c(tcl = "eta.cl"),
       cov = "b",
       new = "cl <- exp(eta.cl + tcl + nlmixrMuDerCov1 * b)",
+      gone = "tvcl"
+    ),
+    list(
+      lines = c("tvcl <- exp(tcl) * (1 + s*SEX)", "cl <- tvcl * exp(eta.cl)", "v <- exp(tv + eta.v)"),
+      ini = .mrIni(extra = "s <- 0.1"),
+      mu = c(tcl = "eta.cl"),
+      cov = "rxBoundedTr.s",
+      new = "cl <- exp(eta.cl + tcl + rxBoundedTr.s * SEX)",
+      gone = "tvcl"
+    ),
+    list(
+      lines = c("tvcl <- tcl * (WT/70)^b * (1 + s*SEX)", "cl <- tvcl * exp(eta.cl) / 2", "v <- exp(tv + eta.v)"),
+      ini = .mrIni(tcl = "tcl <- c(0, 2.7)", extra = c("b <- 0.5", "s <- 0.1")),
+      mu = c(rxBoundedTr.tcl = "eta.cl"),
+      cov = c("rxBoundedTr.s", "b"),
+      new = "cl <- exp(rxBoundedTr.tcl + eta.cl + rxBoundedTr.s * SEX + nlmixrMuDerCov1 * b) * 0.5",
       gone = "tvcl"
     ),
     list(
@@ -147,6 +163,12 @@ test_that("a rewrite that does not give the parameter's loaded value is refused"
   .old <- quote(tv * (WT / 70)^b * exp(eta.v))
   expect_true(.muRewriteExact(.old, quote(exp(rxBoundedTr.tv + eta.v + b * log(WT / 70))), .hits, .ctx))
   expect_false(.muRewriteExact(.old, quote(exp(rxBoundedTr.tv + eta.v - b * log(WT / 70))), .hits, .ctx))
+  # a mu5 rewrite holds only for a 0/1 covariate
+  .old5 <- quote(exp(tcl + eta.cl) * (1 + s * SEX))
+  .new5 <- quote(exp(tcl + eta.cl + rxBoundedTr.s * SEX))
+  .h5 <- list(list(theta = "s", internal = "rxBoundedTr.s", type = "log1p"))
+  expect_true(.muRewriteExact(.old5, .new5, .h5, list(etas = "eta.cl", data = data.frame(SEX = c(0, 1)))))
+  expect_false(.muRewriteExact(.old5, .new5, .h5, list(etas = "eta.cl", data = data.frame(SEX = c(0, 2)))))
 })
 
 test_that("a divided power symengine writes as x^(-b) is a divided factor", {
