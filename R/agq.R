@@ -229,7 +229,7 @@ getValidNlmixrCtl.agq <- function(control) {
   .getValidCtl(
     control,
     "agqControl",
-    convert = c("foceiControl", "foceControl", "foControl", "foiControl"),
+    convert = c("foceiControl", "foceControl", "laplaceControl", "foControl", "foiControl"),
     convertFun = .foceiFamilyControlAs
   )
 }
