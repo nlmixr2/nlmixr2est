@@ -122,6 +122,12 @@
 
 ## New features
 
+- The analytic covariance (`covMethod = "analytic"`), conditional-Hessian and AGQ Hessian
+  sensitivity models now store each second-order pair once, which is the half the
+  reader mirrors anyway (warf3: 219 to 135 states, theo: 26 to 20).  Covariances
+  and objectives are unchanged; a model with a modeled `f()`, `alag()`, `rate()`,
+  `dur()` or an `mtime()` keeps the full grid.  Needs a rxode2 with `.rxSens(symmetric = TRUE)`;
+  older rxode2 builds the full grid as before.
 - The FOCEI-family analytic outer gradient (forward, discrete and adjoint
   routes) no longer builds the second derivatives of the inverse Omega, which
   it discarded: they cost O(no^2 neta^3) per gradient call (185 of 341 M

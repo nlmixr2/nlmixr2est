@@ -2301,6 +2301,25 @@
 .foceiAnalyticDoseVars <- function(.s) {
   grep("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = .s, all.names = TRUE), value = TRUE)
 }
+#' Can the 2nd-order sensitivities use rxode2's symmetric (unordered pair) layout?
+#'
+#' Not with a modeled f()/alag()/rate()/dur() or an mtime(): their event jumps index the
+#' full ordered pair grid, so a symmetric build integrates wrong 2nd-order states.
+#' @param .s pruned sensitivity environment
+#' @return logical
+#' @noRd
+.foceiAnalyticSymOk <- function(.s) {
+  # ..mtime also carries rx_time_pk and fixed time switches, which are not jumps
+  length(.foceiAnalyticDoseVars(.s)) == 0L &&
+    !any(grepl("^mtime\\(", get0("..mtime", envir = .s, inherits = FALSE))) &&
+    !any(vapply(
+      c("..mtimeOrd", "..mtimeVars", "..eventVars"),
+      function(.v) {
+        length(get0(.v, envir = .s, inherits = FALSE)) > 0L
+      },
+      logical(1)
+    ))
+}
 #' @param order sensitivity tier: 2 (default) emits the 1st and 2nd-order chains; 1 emits
 #'   the 1st-order chain only, for a consumer needing just a/aR (the AGQ quadrature nodes
 #'   never read A/AR/RsigDir).  With `order = 1` the reader zero-fills A/AR naturally:
@@ -2406,7 +2425,14 @@
       }
       # 2nd order (model f-directions only): the expensive expansion.  order = 1 skips it
       # entirely -- no 2nd-order state-sensitivity compartments, no f2/rvar2 chains.
-      .s2 <- if (order >= 2L) .nmRxSens(.s, .mfDirs, .mfDirs) else character(0)
+      # the pair lists below read each unordered pair once (i before j), so the symmetric layout stores each pair once.
+      # Not for the third-order build (its 3rd-order states read the full pair grid)
+      # or event jumps (.foceiAnalyticSymOk).
+      .s2 <- if (order >= 2L) {
+        .nmRxSens(.s, .mfDirs, .mfDirs, symmetric = !isTRUE(third) && .foceiAnalyticSymOk(.s))
+      } else {
+        character(0)
+      }
       .pred <- get("rx_pred_", .s)
       # residual variance rx_r_ (any structure) with its own 1st/2nd sensitivity chains,
       # exactly like the prediction -- so R and dR/ddir, d2R/ddir2 come from the SOLVE
