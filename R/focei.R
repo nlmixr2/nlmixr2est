@@ -968,7 +968,7 @@ is.latex <- function() {
       .h <- tryCatch(control$hessian(x, relStep = relStep), error = function(e) {
         .state$fallback <- TRUE
         .state$method <- "bfgs"
-        warning("analytic outer Hessian unavailable; trust continues with BFGS", call. = FALSE)
+        warning(sprintf("%s; trust continues with BFGS for the rest of the fit", conditionMessage(e)), call. = FALSE)
         NULL
       })
     } else if (.state$method == "fd") {
@@ -1054,7 +1054,9 @@ is.latex <- function() {
 #' Say that the outer trust run ended on an error of the objective, gradient or Hessian
 #'
 #' The error is raised again as it is, as `nlminb`, `bobyqa` and `lbfgsb3c` do when their objective fails, so the
-#' fit stops and says why instead of ending at its current point as if the iterations had run out.
+#' fit stops and says why instead of ending at its current point as if the iterations had run out.  A refusal of the
+#' adjoint gradient is one of them: the fit then starts again on the forward gradient (the restart that follows
+#' `.foceiFitInternal()`).
 #' @param state `.trustOuterState()` output
 #' @return `NULL`, invisibly
 #' @noRd
@@ -4454,13 +4456,47 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # Augmented outer-gradient model (fast=TRUE): built here, once, with the compiled
   # rxode2 model at top level (`outer`) so rxUiGet.foceiModel's rxLoad reloads
   # it; the direction metadata travels separately in `outerMeta`.
+  # (the parameter order of the model that sizes the solve pool: a model with private trailing parameters, the
+  # Laplace adjoint model, declares its shared ones in this order)
+  # (a model without etas has no inner model: its table build has nothing to hand over)
+  # (every peer model reads its parameters by position from the pool's vector: the pool model declares each one a peer's
+  # text reads, so a peer's DV, CMT or covariate is not read past the subject's slice)
+  nlmixr2global$foceiPoolParams <- .poolParams <- .foceiPoolParams(
+    if (is.null(innerHess2)) inner else innerHess2,
+    inner,
+    .predOnly,
+    # (a t / cauchy / dnorm endpoint also has the closed-form peers, built after this model: they read DV)
+    extra = if (any(ui$predDfFocei$distribution %in% c("t", "cauchy", "dnorm"))) "DV"
+  )
   .outerAm <- tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
+  nlmixr2global$foceiPoolParams <- NULL
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
   .nodeAm <- tryCatch(rxUiGet.foceiOuterNode(list(ui)), error = function(e) NULL)
+  # options(nlmixr2est.laplaceAdjointH = TRUE): the objective's inner Hessian from one adjoint
+  # sweep over the first-order system; its model takes the place of the second-order inner
+  # model (slot rxHess2), which is then not built
+  .lapH <- NULL
+  .lapHWhy <- NULL
+  if (.foceiLapHOn() && .foceiLapAdjScope(ui)) {
+    nlmixr2global$foceiPoolParams <- .poolParams
+    .pad <- !is.null(.outerAm) && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))
+    .padTo <- if (.pad) length(rxode2::rxModelVars(.outerAm$augMod)$state) + 1L else 0L
+    .padLhs <- if (.pad) length(rxode2::rxModelVars(.outerAm$augMod)$lhs) else 0L
+    .lapH <- tryCatch(.foceiLapHBuild(ui, .padTo, .padLhs), error = function(e) .foceiAnalyticNote(conditionMessage(e)))
+    nlmixr2global$foceiPoolParams <- NULL
+    if (is.null(.lapH)) {
+      .lapHWhy <- .foceiAnalyticWhy$detail
+      if (is.null(.lapHWhy)) .lapHWhy <- "the sweep model did not build"
+    }
+  }
   .ret <- list(
     inner = inner,
-    innerHess2 = innerHess2,
+    # (an adjoint fit keeps no second-order model then: nothing reads it, and the sweep model sizes the pool)
+    innerHess2 = if (!is.null(.lapH) && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) NULL else innerHess2,
+    lapHMod = .lapH$augMod,
+    lapH = .lapH$meta,
+    lapHWhy = .lapHWhy,
     innerOeta = innerOeta,
     predOnly = .predOnly,
     extra.pars = s$..extraPars,
@@ -4773,8 +4809,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 13: the ll() outer model carries the 3rd-order eta block (exact dH/dX).
   ## Version 14: a mu-ref theta also occurring elsewhere (e.g. in the residual
   ## model) gets its own sensitivity direction, so the augmented outer model changes.
-  ## Version 15: the augmented models declare the inner linCmt() carry states (#1583).
-  .cacheFormat <- 15L
+  ## Version 15: the fast gradient's augmented model integrates only the eta x direction second-order rows.
+  ## Version 16: the augmented models declare the inner linCmt() carry states (#1583).
+  ## Version 17: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
+  .cacheFormat <- 17L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -4818,12 +4856,27 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .fast,
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
+    # a fit that reads the analytic outer Hessian needs the full second-order grid, a
+    # gradient-only fit the minimal one: the two must not share a cached model
+    if (.foceiOuterWantsHessian(.ui)) "outerHessianFullGrid",
     .foceType,
     .agqNodes,
     .constCovs,
     .foceiSigmaSkip(.ui),
     # extended mu-referencing: the toggle and which thetas are fixed decide the reuse
     .foceiMuRefExt(.ui),
+    # the sweep Hessian's decision (whether it was asked for, and why it cannot serve the fit): it
+    # decides the outer model's grid and companion (rxUiGet.foceiOuter)
+    {
+      .plan <- .foceiHessianSweepPlan(.ui)
+      c(.plan$ask, .plan$why)
+    },
+    # the adjoint route builds another outer model, from the data facts
+    if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
+      c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)))
+    },
+    # the objective's Hessian from one sweep replaces the second-order inner model in the bundle
+    if (.foceiLapHOn()) c("laplaceAdjointH", .foceiHessianSweepDoses(.ui)),
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
     .dirMap,
@@ -6213,7 +6266,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## once here and $dataSav holds the split events for every estimation method.
   ## That is why no generated model re-emits splitBolus() -- a generated model
   ## that declares it splits the already-split doses a second time.
-  .mod <- rxode2::rxModelVars(paste0(ui$mv0$model["normModel"], "\n", .foceiToCmtLinesAndDvid(ui)))
+  .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(ui$mv0$model["normModel"], .foceiToCmtLinesAndDvid(ui), env))
   .strCmpP <- .mod$strCmpParams
   .strCmpPNames <- tolower(names(.strCmpP))
   .lvls <- NULL
@@ -6410,6 +6463,34 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## injection is compartment-count guarded, so the smaller pred model solved in
   ## the same loop skips it safely.  Reset on exit.
   .eventSens <- tryCatch(.ret$control$eventSens, error = function(e) "jump")
+  ## laplaceAdjointH: the sweep model of the Llik build, when there is one, is the one that reads the pool's parameters
+  ## in the order of the inner model the core registers (innerLlik); its companion tables are the other build's
+  if (.foceiLapHOn() && exists("model", .ret) && !is.null(.ret$model$lapHModLlik) && !is.null(.ret$model$lapH)) {
+    .ret$model$lapHMod <- .ret$model$lapHModLlik
+  }
+  ## laplaceAdjointH: the sweep model's companion tables for the core (NULL clears what an earlier fit left)
+  if (.foceiLapHOn() && exists("model", .ret) && !is.null(.ret$model$lapHWhy)) {
+    .foceiLapHSay(.ret$model$lapHWhy)
+  }
+  foceiLapHLoad_(
+    if (exists("model", .ret) && !is.null(.ret$model$lapH) && !is.null(.ret$model$lapHMod)) {
+      tryCatch(.foceiLapHSetup(.ret$model$lapH, .ret$model$lapHMod), error = function(e) NULL)
+    }
+  )
+  ## adjointGrad: the second-order inner model of the SAME family as the inner model the core registers (the
+  ## closed-form one of a t / cauchy / dnorm endpoint).  The core takes `innerLlik` but the plain `innerHess2`, which
+  ## lacks a parameter the closed-form inner model reads (`pi`); it sizes the solve pool as soon as the outer model
+  ## is the small adjoint model, and the inner model then reads `pi` past the subject's parameter slice: the
+  ## objective of a t / cauchy endpoint changed with the flag (181.77 -> -419.97 on the theophylline t(5) fit).
+  if (
+    exists("model", .ret) &&
+      isTRUE(.ret$control$adjointGrad) &&
+      is.null(.ret$model$lapH) &&
+      !is.null(.ret$model$innerLlik) &&
+      !is.null(.ret$model$innerHess2Llik)
+  ) {
+    .ret$model$innerHess2 <- .ret$model$innerHess2Llik
+  }
   ## the model the C++ core registers as the inner slot: innerLlik when present
   ## (an ll() fit), else inner.  Installing another model's shape under the inner
   ## role lets the inner solves compact to a width its dydt overruns.
@@ -6673,7 +6754,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .est0 <- .ret$thetaIni
   lower <- .ret$lower
   upper <- .ret$upper
-  while (inherits(.ret0, "try-error") && control$maxOuterIterations != 0 && .n <= control$nRetries) {
+  # (a subject rxode2 declined in the adjoint solve is not retried: the fit reruns on the forward gradient)
+  while (
+    inherits(.ret0, "try-error") &&
+      !.foceiAdjointRefused(.ret0) &&
+      control$maxOuterIterations != 0 &&
+      .n <= control$nRetries
+  ) {
     .draw <- TRUE
     if (isFALSE(control$zeroGradFirstReset) && grepl("bobyqa", attr(.ret0, "condition")$message)) {
       message("Changing to \"bobyqa\"")
@@ -6852,10 +6939,15 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # UNCENSORED log-density -- describes it.  gradPooledCoreLL refuses such a
     # fit at run time already; downgrading here takes the inner Hessian down
     # with it and says why.
+    # (adjointGrad on a censored Gaussian endpoint keeps `fast`: the Laplace adjoint seeds the censored density
+    # itself, and the core takes the finite-difference inner Hessian for such data either way)
+    .censAdj <- isTRUE(.control$adjointGrad) &&
+      all(.ui$predDfFocei$distribution %in% c("norm", "dnorm")) &&
+      all(.ui$predDfFocei$transform == "untransformed")
     if (
       isTRUE(.control$fast) &&
         (!.foceiLLGradInScope(.ui) ||
-          .nlmixrDataHasCens(env$data))
+          (.nlmixrDataHasCens(env$data) && !.censAdj))
     ) {
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")
       .control <- .foceiDowngradeFast(.control)
@@ -7177,6 +7269,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       }
     }
   })
+  .foceiHessianSweepPrepare(ui, env$data)
+  .foceiAdjointPrepare(ui, env$data)
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE)) && !.foceiSensPruneData(env$data)) {
     rxode2::rxAssignControlValue(ui, "sensPrune", FALSE)
@@ -7322,16 +7416,39 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # a fit is reproducible and never advances/leaks the global seed onto a
   # following fit or estimation method.
   .foceiSeed <- rxode2::rxGetControl(ui, "seed", 42L)
+  # the model of an adjointGrad fit declined at build time: the fit starts again as the same call without the flag
+  # (the fit of the forward model is not the plain fit: its control was defaulted by the flag)
+  if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(.env$model$outerMeta$adj)) {
+    .foceiAdjointSay(
+      if (is.null(.env$model$outerMeta$adjWhy)) "the adjoint model did not build" else .env$model$outerMeta$adjWhy
+    )
+    .foceiAdjointUndo(ui)
+    return(.foceiFamilyReturn(env, ui, ..., method = method, est = est))
+  }
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
   .ret0 <- rxode2::rxWithSeed(.foceiSeed, rxseed = .foceiSeed, {
     .fit0 <- if (getOption("nlmixr2.retryFocei", TRUE)) {
-      try(.foceiFitInternal(.env))
+      # (silent: a refused adjoint solve is said once below, and any other error is re-raised with its message)
+      try(.foceiFitInternal(.env), silent = TRUE)
     } else {
-      .foceiFitInternal(.env)
+      # (an adjoint refusal is a restart whatever nlmixr2.retryFocei says; every other error stays an error)
+      tryCatch(
+        .foceiFitInternal(.env),
+        error = function(e) {
+          .x <- structure(conditionMessage(e), class = "try-error", condition = e)
+          if (.foceiAdjointRefused(.x)) .x else stop(e)
+        }
+      )
     }
     .fit0 <- .nlmixrFoceiRestartIfNeeded(.fit0, .env, .control)
     .foceiCollapseProbe(.fit0, .probeSnap, ui, .control)
   })
+  if (inherits(.ret0, "try-error") && .foceiAdjointRefused(.ret0)) {
+    # rxode2 declined a subject of the adjoint solve at run time: the whole fit runs on the forward gradient
+    .foceiAdjointSay(paste0(sub("^adjointGrad: ", "", attr(.ret0, "condition")$message), ", the fit starts again"))
+    .foceiAdjointUndo(ui)
+    return(.foceiFamilyReturn(env, ui, ..., method = method, est = est))
+  }
   if (inherits(.ret0, "try-error")) {
     stop("Could not fit data\n  ", attr(.ret0, "condition")$message, call. = FALSE)
   }
@@ -7405,6 +7522,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # that are not sqrt(diag(fit$cov)), and a setCov() round trip then silently
     # changes them (nlmixr2extra#125).
     .foceiCovGradNote(.ret, .control)
+    .foceiCovSweepNote(.ret, .control)
     .fdFullInstalled <- .foceiInstallFdFullCov(.ret)
     .foceiWarnConditionalCov(.ret, .control)
     # both installers replace $cov with a matrix on the mlogit estimation scale;

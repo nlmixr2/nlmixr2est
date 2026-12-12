@@ -71,6 +71,10 @@ likInner <- function(eta, id = 1L) {
     .Call(`_nlmixr2est_likInner`, eta, id)
 }
 
+.foceiLagProbe <- function(eta, id, mode) {
+    .Call(`_nlmixr2est_foceiLagProbe_`, eta, id, mode)
+}
+
 .nTrustInner <- function() {
     .Call(`_nlmixr2est_nTrustInnerGet`)
 }
@@ -216,6 +220,15 @@ vaeInnerLik <- function(etaMat, cores, grad = FALSE, preds = FALSE) {
 
 vaeOuterSolve_ <- function(thVals, ebes, cols, cores, tol = NA_real_) {
     .Call(`_nlmixr2est_vaeOuterSolve_`, thVals, ebes, cols, cores, tol)
+}
+
+#' Load (or clear) the companion tables of the Laplace objective's inner Hessian sweep
+#' @param st list from `.foceiLapHSetup()`, or `NULL` to clear
+#' @return `TRUE` when the sweep is loaded
+#' @keywords internal
+#' @noRd
+foceiLapHLoad_ <- function(stN) {
+    .Call(`_nlmixr2est_foceiLapHLoad_`, stN)
 }
 
 #' Analytic outer gradient at a caller-supplied theta / eta / omega
@@ -650,6 +663,14 @@ npSobolGrid_ <- function(n, lower, upper) {
 #' @export
 npCondense_ <- function(lambda, psi, ratio = 1e-3, tol = 1e-8) {
     .Call(`_nlmixr2est_npCondense_`, lambda, psi, ratio, tol)
+}
+
+nmTextReads <- function(txt, nm) {
+    .Call(`_nlmixr2est_nmTextReads`, txt, nm)
+}
+
+nmPoolLayoutProblem <- function(mine, reads, pool) {
+    .Call(`_nlmixr2est_nmPoolLayoutProblem`, mine, reads, pool)
 }
 
 odeSwapRetryTest_ <- function(nFail, maxOdeRecalc, stickyRecalcN, odeRecalcFactor, relaxMode, sticky0, restoreTolOnSuccess) {
