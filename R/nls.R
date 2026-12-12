@@ -191,7 +191,7 @@ nlsControl <- function(
   }
   if (is.null(rxControl)) {
     if (!is.null(sigdig)) {
-      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = sigdig), sigdig)
+      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = .sigdigTol(sigdig)), sigdig)
     } else {
       rxControl <- rxode2::rxControl(atol = 1e-4, rtol = 1e-4)
     }

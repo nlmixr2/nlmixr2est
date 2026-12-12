@@ -68,15 +68,20 @@
   ODE tolerance of `1e-4` (`saemControl(burnRtol = 1e-4)`, absolute tolerance
   loosened by the same factor) and returns to the `rxControl()` tolerance for
   the EM phase, the covariance and everything after.  This cut the burn-in
-  time of a 120-subject ODE model by about a third; `burnRtol = NULL`
-  restores the previous behavior (#1608).
-
+  time of a 120-subject ODE model by about a third.  The burn-in tolerance
+  follows `saemControl(sigdig=)` as `10^(-sigdig - 1)` when `sigdig` is set,
+  and is always at least 10 times the main `rtol`, so the burn-in solves
+  looser than the EM phase; `burnRtol = NULL` restores the previous behavior
+  (#1608).
+- Every tolerance derived from `sigdig` (ODE `rtol`/`atol`, optimizer
+  convergence tolerances) now floors `sigdig` at 2, so a smaller `sigdig` is
+  solved and optimized as `sigdig = 2` instead of failing rxode2's own
+  `sigdig >= 2` check.
 - `impmapControl(combSens=)` (and so `impControl()`) now defaults to `NULL`:
   a model whose endpoints are all untransformed Gaussians uses the separate
   theta-sensitivity model, which the E-step solves once per sample without
   the eta sensitivities (#1704); other models keep the combined build
   (`combSens = TRUE`, the previous default).
-
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
   approximation NONMEM uses for `METHOD=COND LAPLACE INTERACTION` (Wang 2007,
   J Pharmacokinet Pharmacodyn 34:575, Eq. 15): the inner Hessian and the

@@ -206,6 +206,25 @@ getValidNlmixrCtl.default <- function(control) {
   idx[[choice]]
 }
 
+#' Smallest `sigdig` a derived tolerance uses
+#'
+#' A smaller `sigdig` would loosen the ODE and optimizer tolerances past what a
+#' fit can still converge with, so every `sigdig`-derived tolerance floors it here.
+#' @noRd
+.sigdigTolMin <- 2
+
+#' `sigdig` floored at `.sigdigTolMin` for deriving a tolerance
+#'
+#' @param sigdig optimization significant digits (`NULL` and `NA` pass through)
+#' @return the significant digits the tolerance is derived from
+#' @noRd
+.sigdigTol <- function(sigdig) {
+  if (is.null(sigdig)) {
+    return(NULL)
+  }
+  pmax(sigdig, .sigdigTolMin)
+}
+
 #' Optimizer convergence tolerance derived from `sigdig`
 #'
 #' `10^(-sigdig)`, the `sqrt()` of the ODE `rtol` that `sigdig` sets, so the
@@ -214,7 +233,7 @@ getValidNlmixrCtl.default <- function(control) {
 #' @param sigdig optimization significant digits
 #' @return the tolerance
 #' @noRd
-.sigdigOptTol <- function(sigdig) 10^(-sigdig)
+.sigdigOptTol <- function(sigdig) 10^(-.sigdigTol(sigdig))
 
 #' L-BFGS-B `factr` derived from `sigdig`
 #'
@@ -225,7 +244,7 @@ getValidNlmixrCtl.default <- function(control) {
 #' @return the `factr` value (`10^(-sigdig-2) / .Machine$double.eps`)
 #' @noRd
 .sigdigFactr <- function(sigdig, floor = 1) {
-  max(10^(-sigdig - 2) / .Machine$double.eps, floor)
+  max(10^(-.sigdigTol(sigdig) - 2) / .Machine$double.eps, floor)
 }
 
 #' Scale a tuned default tolerance by `sigdig` around `sigdig = 4`
@@ -243,7 +262,7 @@ getValidNlmixrCtl.default <- function(control) {
 #' @param sigdig optimization significant digits
 #' @return the scaled tolerance
 #' @noRd
-.sigdigScale <- function(default, sigdig) default * 10^(4 - sigdig)
+.sigdigScale <- function(default, sigdig) default * 10^(4 - .sigdigTol(sigdig))
 
 #' Set one tolerance field of an `rxControl`, unless the user supplied it
 #'
@@ -280,7 +299,7 @@ getValidNlmixrCtl.default <- function(control) {
   if (is.null(sigdig) || is.null(rxControl)) {
     return(rxControl)
   }
-  .rtol <- max(10^(-2 * sigdig), 1e-12)
+  .rtol <- max(10^(-2 * .sigdigTol(sigdig)), 1e-12)
   .atol <- 1e-2 * .rtol
   # only set a tolerance the user did not pass explicitly (skip).  Sensitivity
   # solves match the main solve: the outer gradient and covariance are built from
