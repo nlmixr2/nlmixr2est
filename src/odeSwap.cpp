@@ -1152,6 +1152,7 @@ OdeSwapScope::OdeSwapScope(int slot, rx_solving_options_ind *ind, rx_solving_opt
 }
 
 OdeSwapScope::~OdeSwapScope() {
+  if (linked_ && ind_ != NULL) ind_->lhs = savedLhs_;
   if (armed_ && ind_ != NULL) setIndNeqOverride(ind_, saved_);
 }
 
@@ -1164,7 +1165,18 @@ double *OdeSwapScope::lhs() const {
   int opN = (op_ != NULL) ? getOpNlhs(op_) : 0;
   if (opN > want) want = opN;
   _odeScratchUsedN.fetch_add(1, std::memory_order_relaxed);
-  return odeSwapScratch(want).data();
+  double *buf = odeSwapScratch(want).data();
+  // Relink whenever ind->lhs is not the scratch: iniSubjectE() rebinds it to the
+  // thread slice, and each such rebind starts a new walk.
+  if (ind_ != NULL && ind_->lhs != buf) {
+    if (!linked_) {
+      savedLhs_ = ind_->lhs;
+      linked_ = true;
+    }
+    std::fill(buf, buf + want, NA_REAL);
+    ind_->lhs = buf;
+  }
+  return buf;
 }
 
 // ---- persistent pin ------------------------------------------------------
