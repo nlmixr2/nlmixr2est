@@ -120,6 +120,8 @@
   `outerOpt = "trust"`, which uses the analytical outer Hessian.  A fit that
   falls back to `fast = FALSE` (e.g. `linCmt()`) still uses `bobyqa`.
 
+- FOCE `"nonmem"` with `fast = TRUE` and `etaPolish = "none"`: the eta Newton stops at the solve's noise floor instead of backtracking on solves that can no longer reduce the score, as the default `etaPolish = "newton"` already did, which removes most of its population solves (#1804).
+
 ## New features
 
 - The FOCEI-family analytic outer gradient (forward, discrete and adjoint
