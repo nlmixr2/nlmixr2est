@@ -11,26 +11,17 @@
 #if defined(__cplusplus)
 
 #include <rxode2ptr.h>
+#include "nmMcmcRng.h"
+#include "nmSeqSeed.h"
+#include "truncNorm.h"
 
-static inline double truncnorm(double mean, double sd, double low, double hi){
-  if (R_finite(mean) && R_finite(sd)) {
-    NumericMatrix sigma(1,1);
-    sigma(0,0)=sd;
-    SEXP ret = _rxode2_rxRmvnSEXP_(wrap(IntegerVector::create(1)),
-                                   wrap(NumericVector::create(mean)),
-                                   wrap(sigma),
-                                   wrap(NumericVector::create(low)),
-                                   wrap(NumericVector::create(hi)),
-                                   wrap(IntegerVector::create(1)),
-                                   wrap(LogicalVector::create(false)),
-                                   wrap(LogicalVector::create(false)),
-                                   wrap(NumericVector::create(0.4)),
-                                   wrap(NumericVector::create(2.05)),
-                                   wrap(NumericVector::create(1e-10)),
-                                   wrap(IntegerVector::create(100)));
-    return REAL(ret)[0];
-  }
-  return NA_REAL;
+// Gibbs sweeps of npde's censored imputation (npde.cpp), which owns the table
+// seeds [seed, seed + nObs * (1 + 2 * NPDE_CENS_SWEEPS))
+#define NPDE_CENS_SWEEPS 50
+
+// Seed offset of the residual tables' censored-DV draws: the block after npde's
+static inline uint64_t censResidSeedOffset(uint64_t nObs) {
+  return nObs * (1 + 2 * (uint64_t)NPDE_CENS_SWEEPS);
 }
 
 bool censTruncatedMvnReturnInterestingLimits(arma::vec& dv, arma::vec& dvt,
@@ -41,7 +32,18 @@ bool censTruncatedMvnReturnInterestingLimits(arma::vec& dv, arma::vec& dvt,
                                              arma::vec &lowerLim, arma::vec &upperLim, arma::vec &ri,
                                              bool &doSim, int& censMethod,
                                              arma::uvec &normRelated, arma::uvec &normIdx,
-                                             arma::uvec &nonNormIdx);
+                                             arma::uvec &nonNormIdx, int seed);
+
+// tableControl(seed=) from a residual calculation's options
+static inline int censResidSeed(Rcpp::List &opt) {
+  if (opt.containsElementNamed("seed")) {
+    Rcpp::RObject tmp = opt["seed"];
+    if (TYPEOF(tmp) == INTSXP || TYPEOF(tmp) == REALSXP) {
+      return Rcpp::as<int>(tmp);
+    }
+  }
+  return 1009;
+}
 
 #endif
 

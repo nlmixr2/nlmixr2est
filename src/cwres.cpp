@@ -171,7 +171,7 @@ extern "C" SEXP _nlmixr2est_cwresCalc(SEXP ipredPredListSEXP, SEXP omegaMatSEXP,
                                                                    lambda, yj, low, hi,
                                                                    lowerLim, upperLim,
                                                                    riv, doSim, censMethod,
-                                                                   normRelated, normIdx, nonNormIdx);
+                                                                   normRelated, normIdx, nonNormIdx, censResidSeed(opt));
   int ncalc2 = sum(normRelated); // This is the true cwres calculations
   arma::Col<int> ID(INTEGER(predL[0]), ncalc, false, true);
 
