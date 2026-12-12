@@ -120,6 +120,8 @@
   `outerOpt = "trust"`, which uses the analytical outer Hessian.  A fit that
   falls back to `fast = FALSE` (e.g. `linCmt()`) still uses `bobyqa`.
 
+- FOCE gradient with `fast = TRUE`: the sensitivity model is no longer solved twice at the same etas when the eta Newton step leaves them unchanged; a gradient call is about 2x faster, with a bit-identical gradient (#1800).
+
 ## New features
 
 - The FOCEI-family analytic outer gradient (forward, discrete and adjoint
