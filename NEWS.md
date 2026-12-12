@@ -172,7 +172,8 @@
   is what it was.
 - `nlmixr2ModelAverage()` averages the individual predictions of several
   candidate models (fits or `rxSolve()` tables) with per-model or per-subject
-  weights; non-numeric columns that differ between models are dropped with a
+  weights, or with weights computed from the fits (`"aic"`, `"bic"`, or the
+  per-subject objective contributions with `"obji"`); non-numeric columns that differ between models are dropped with a
   message instead of erroring (#1735).
 - The FOCEi and nlm-family fit setups compile their prediction, inner and
   sensitivity models in the background and join them before the fit; the fit

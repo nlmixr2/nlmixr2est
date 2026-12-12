@@ -115,3 +115,54 @@ test_that(".modelAverageNames fills missing labels and makes them unique", {
   expect_identical(.modelAverageNames(x), c("a", "model2", "model3"))
   expect_identical(.modelAverageNames(list(a = 1, a = 2)), c("a", "a.1"))
 })
+
+test_that("nlmixr2ModelAverage derives weights from fits", {
+  skip_on_cran()
+  m1 <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  m2 <- m1 |> model(linCmt() ~ prop(prop.sd)) |> ini(prop.sd = 0.1)
+  d <- nlmixr2data::theo_sd
+  f1 <- nlmixr2(m1, d, est = "focei", control = foceiControl(print = 0))
+  f2 <- nlmixr2(m2, d, est = "focei", control = foceiControl(print = 0))
+  ic <- function(x) exp(-0.5 * (x - min(x)))
+
+  avg <- suppressMessages(nlmixr2ModelAverage(list(add = f1, prop = f2), "aic"))
+  w <- ic(c(AIC(f1), AIC(f2)))
+  w <- w / sum(w)
+  expect_equal(avg$IPRED, w[1] * f1$IPRED + w[2] * f2$IPRED)
+  expect_equal(avg$PRED, w[1] * f1$PRED + w[2] * f2$PRED)
+  expect_identical(avg$DV, f1$DV)
+
+  avg <- suppressMessages(nlmixr2ModelAverage(list(f1, f2), "bic"))
+  w <- ic(c(BIC(f1), BIC(f2)))
+  expect_equal(unname(attr(avg, "weights")[1, ]), w / sum(w))
+
+  avg <- suppressMessages(nlmixr2ModelAverage(list(f1, f2), "obji"))
+  o <- cbind(f1$etaObf$OBJI, f2$etaObf$OBJI)
+  w <- t(apply(o, 1, ic))
+  w <- w / rowSums(w)
+  expect_equal(unname(attr(avg, "weights")), w)
+  wRow <- w[match(as.character(f1$ID), as.character(f1$etaObf$ID)), ]
+  expect_equal(avg$IPRED, wRow[, 1] * f1$IPRED + wRow[, 2] * f2$IPRED)
+
+  expect_error(nlmixr2ModelAverage(list(f1, as.data.frame(f2)), "aic"), "model 2")
+  # as for SAEM fits, which carry no OBJI (mutates f2's environment)
+  eo <- f2$etaObf
+  eo$OBJI <- NA_real_
+  assign("etaObf", eo, envir = f2$env)
+  expect_error(nlmixr2ModelAverage(list(f1, f2), "obji"), "model 2 has no individual")
+})
