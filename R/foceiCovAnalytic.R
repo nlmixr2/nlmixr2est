@@ -2294,6 +2294,34 @@
     logical(1)
   ))
 }
+# Is the model one whose state sensitivities carry more than the right-hand sides, initial values and
+# dosing modifiers: a delay(), mtime(), an event-time variable or matExp()/indLin()?
+.foceiSensExotic <- function(s) {
+  if (length(s$..delayedStates) || length(s$..mtimeOrd) || length(s$..mtimeVars) || length(s$..eventVars)) {
+    return(TRUE)
+  }
+  .mv <- tryCatch(rxode2::rxModelVars(s), error = function(e) NULL)
+  is.null(.mv) || (is.list(.mv$indLin) && length(.mv$indLin) == 4L)
+}
+# The directions among `dirs` that move a state: those some right-hand side, initial value or dosing
+# modifier reads.  The others (a residual-error parameter) have no state sensitivity at all.  All of `dirs`
+# when that cannot be told (linCmt(), a delay() and the like) or when no direction moves a state.
+.foceiStateDirs <- function(ui, s, st, dirs) {
+  if (!length(dirs) || !length(st) || .foceiUsesLinCmt(ui) || .foceiSensExotic(s)) {
+    return(dirs)
+  }
+  .nm <- c(paste0("rx__d_dt_", st, "__"), paste0("rx_", st, "_ini_0__"), .foceiAnalyticDoseVars(s))
+  .nm <- .nm[vapply(.nm, exists, logical(1), envir = s, inherits = FALSE)]
+  .v <- tryCatch(
+    unique(unlist(lapply(.nm, function(.n) {
+      .e <- get(.n, envir = s) # rxFromSE() is NSE: hand it a plain variable
+      .foceiSensVars(.e)
+    }))),
+    error = function(e) NULL
+  )
+  .k <- dirs[dirs %in% .v]
+  if (is.null(.v) || !length(.k)) dirs else .k
+}
 #' Dosing-modifier variables (`rx_<f|lag|alag|rate|dur>_<state>_`) of a pruned sensitivity env.
 #' @param .s pruned sensitivity environment
 #' @return character vector of variable names
@@ -2392,7 +2420,12 @@
       .csMap <- .csMap[!(names(.csMap) %in% dirs) & vapply(.csMap, function(.m) .m$etaDir %in% dirs, logical(1))]
       .csTh <- as.integer(gsub("\\D", "", names(.csMap)))
       .mfDirs <- .fDirs[!(.fDirs %in% .covDirs)] # directions that get integrated state sensitivities
-      rxode2::.rxJacobian(.s, c(.st, .mfDirs))
+      # ll() route: a direction no right-hand side, initial value or dosing modifier reads (a residual-error
+      # parameter) moves no state, so it gets no state-sensitivity compartment at all; its columns come from
+      # the log-density alone.  .tDirs are the directions that do move a state.
+      .tDirs <- if (isTRUE(third) && order >= 2L) .foceiStateDirs(ui, .s, .st, .mfDirs) else .mfDirs
+      .e3t <- .tDirs[startsWith(.tDirs, "ETA_")]
+      rxode2::.rxJacobian(.s, c(.st, .tDirs))
       # 1st-order sensitivities are already expanded for the gradient (free); if
       # unavailable the model is not differentiable, so bail before the 2nd-order build.
       # Gated on there being STATES to expand: a purely algebraic model (no d/dt(), e.g. a
@@ -2400,13 +2433,10 @@
       # .g1/.g2 below reduce to plain symbolic derivatives when .st is empty, which is exactly
       # right.  Bailing on the empty expansion made every such model fall back to finite
       # differences.
-      .s1 <- .nmRxSens(.s, .mfDirs)
+      .s1 <- .nmRxSens(.s, .tDirs)
       if (length(.st) > 0L && length(.s1) == 0L) {
         return(.foceiAnalyticNote("no state sensitivities"))
       }
-      # 2nd order (model f-directions only): the expensive expansion.  order = 1 skips it
-      # entirely -- no 2nd-order state-sensitivity compartments, no f2/rvar2 chains.
-      .s2 <- if (order >= 2L) .nmRxSens(.s, .mfDirs, .mfDirs) else character(0)
       .pred <- get("rx_pred_", .s)
       # residual variance rx_r_ (any structure) with its own 1st/2nd sensitivity chains,
       # exactly like the prediction -- so R and dR/ddir, d2R/ddir2 come from the SOLVE
@@ -2430,7 +2460,27 @@
       # literal symbol `.l` into the model text (#1115).  `S()` is idempotent on
       # a Basic, so this is a no-op for every expression that already worked.
       .Dn <- function(.e, .v) symengine::D(symengine::S(.e), symengine::S(.v))
-      .sn1 <- function(.j, ...) .nmSensSym(.s, paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))
+      # Name of a sensitivity state.  A direction that moves no state has none (zero).  In the symmetric
+      # layout (.symL) each unordered set of directions is one state: a direction that is not an eta first,
+      # then the etas in order (a theta-theta pair has no state and is never asked for).
+      .symL <- FALSE
+      .sS <- function(.j, ...) {
+        .d <- c(...)
+        if (.symL && length(.d) > 1L) {
+          .ie <- .d %in% .e3t
+          if (sum(!.ie) > 1L) {
+            stop("no symmetric sensitivity state for two non-eta directions", call. = FALSE)
+          }
+          .d <- c(.d[!.ie], .d[.ie][order(match(.d[.ie], .e3t))])
+        }
+        paste0("rx__sens_", .j, "_BY_", paste(.d, collapse = "_BY_"), "__")
+      }
+      .sn1 <- function(.j, ...) {
+        if (!all(c(...) %in% .tDirs)) {
+          return(symengine::S(0))
+        }
+        .nmSensSym(.s, .sS(.j, ...))
+      }
       # `rxFromSE()` is non-standard-evaluating: handed an argument whose promise
       # errors, it deparses the symbol instead of raising, which silently writes
       # `.l` into the model.  Force it here so a failure upstream is loud.
@@ -2443,7 +2493,7 @@
       # covariate direction's columns are emitted by scaling below, not via .g1/.g2).
       .g1 <- function(.ex, .p) {
         .e <- .Dn(.ex, .p)
-        if (.p %in% .mfDirs) {
+        if (.p %in% .tDirs) {
           for (.j in .st) {
             .e <- .e + .Dn(.ex, .j) * .sn1(.j, .p)
           }
@@ -2454,13 +2504,13 @@
       .g2 <- function(.ex, .p, .q) {
         .gq <- .g1(.ex, .q)
         .e <- .Dn(.gq, .p)
-        if (.p %in% .mfDirs) {
+        if (.p %in% .tDirs) {
           for (.k in .st) {
             .e <- .e + .Dn(.gq, .k) * .sn1(.k, .p)
           }
           if (!is.null(.lcc)) .e <- .e + .Dn(.gq, .lcc$conc) * symengine::S(.lcc$c1[[.p]])
         }
-        if (.p %in% .mfDirs && .q %in% .mfDirs) {
+        if (.p %in% .tDirs && .q %in% .tDirs) {
           for (.j in .st) {
             .e <- .e + .Dn(.ex, .j) * .sn1(.j, .p, .q)
           }
@@ -2509,6 +2559,60 @@
           .foceiMuRefExtCurvTerm(.covMap, .i, .j, sub("2_$", "1_", .pre))
         )
       }
+      # ll() endpoint (third): the log-density L = G(u) is carried as its few arguments u with their
+      # derivatives to order 3 and the partials of G; C++ (`foceiLapChain`) forms the order-2 and
+      # order-3 derivatives of L by the chain rule.  Declined (old expanded rx_f2_/rx_f3_ lines) for a
+      # linCmt() carry, a log-density that does not split, or a covariate-reuse direction on which a
+      # u does not follow its eta's column.
+      .lapU <- NULL
+      .ne <- sum(startsWith(dirs, "ETA_"))
+      if (isTRUE(third) && order >= 2L && is.null(.lcc) && .ne > 0L && all(startsWith(dirs[seq_len(.ne)], "ETA_"))) {
+        .lapU <- tryCatch(
+          {
+            .sp <- .foceiLapSplit(.pred, c(.st, dirs))
+            for (.cd in if (is.null(.sp)) character(0) else .covDirs) {
+              .m <- .covMap[[.cd]]
+              .sc <- if (!is.null(.m$scaleSE)) .m$scaleSE else symengine::S(.m$scale)
+              for (.nd in .sp$nodes) {
+                .dd <- symengine::expand(.Dn(.nd, .cd) - .sc * .Dn(.nd, .m$etaDir))
+                if (!.rxFoceiCarryIsZero(.dd)) {
+                  .sp <- NULL
+                }
+                if (is.null(.sp)) break
+              }
+              if (is.null(.sp)) break
+            }
+            .sp
+          },
+          error = function(e) NULL
+        )
+      }
+      # Symmetric layout of the ll() chain-rule route: the gradient reads x, x_a for every state direction,
+      # x_ab for (eta, any direction) and x_abc for (eta, eta, any direction), each unordered index once.  Taken
+      # when the build has none of the following, which keep the full ordered layout: a modeled dosing
+      # parameter (f/alag/rate/dur: their jump sensitivities address the ordered layout), a linCmt()
+      # carry, a delay(), mtime() or event-time variable, matExp()/indLin(), and a log-density that does not split.
+      .symL <- !is.null(.lapU) &&
+        order >= 2L &&
+        length(.e3t) > 0L &&
+        length(.st) > 0L &&
+        is.null(.lcc) &&
+        !.foceiUsesLinCmt(ui) &&
+        !length(.foceiAnalyticDoseVars(.s)) &&
+        !.foceiSensExotic(.s)
+      # the ll() route reads no variance chain (rx_pred_ is the log-density), so it is not built
+      if (.symL) {
+        .rvar <- NULL
+      }
+      # 2nd order (model f-directions only): the expensive expansion.  order = 1 skips it
+      # entirely -- no 2nd-order state-sensitivity compartments, no f2/rvar2 chains.
+      .s2 <- if (order < 2L) {
+        character(0)
+      } else if (.symL) {
+        .nmRxSens(.s, .tDirs, .e3t, symmetric = TRUE)
+      } else {
+        .nmRxSens(.s, .tDirs, .tDirs)
+      }
       # f2_i_j == f2_j_i, so only the i<=j triangle is differentiated/compiled (~2x off
       # the dominant model-build cost); the reader mirrors A[,i,j]=A[,j,i].
       .P2 <- expand.grid(i = .fDirs, j = .fDirs, stringsAsFactors = FALSE) # prediction f2: f-directions only
@@ -2521,6 +2625,14 @@
         .P2 <- .P2[0L, , drop = FALSE]
         .P2r <- .P2r[0L, , drop = FALSE]
       }
+      # symmetric layout: only the pairs with an eta (a covariate direction counts as its eta) are needed;
+      # a (theta, theta) pair has no state and no consumer
+      if (.symL) {
+        .effD <- function(.d) {
+          vapply(.d, function(.x) if (is.null(.covMap[[.x]])) .x else .covMap[[.x]]$etaDir, "")
+        }
+        .P2 <- .P2[startsWith(.effD(.P2$i), "ETA_") | startsWith(.effD(.P2$j), "ETA_"), , drop = FALSE]
+      }
       # model directions first (they define the columns the covariate columns scale), covariate
       # directions after -- rxode2 evaluates assignments in order.
       .fL1 <- c(
@@ -2528,14 +2640,18 @@
         vapply(.covDirs, function(.cd) .emitScaled1("rx_f1_", "", .cd), character(1))
       )
       .p2mod <- !(.P2$i %in% .covDirs) & !(.P2$j %in% .covDirs)
-      .fL2 <- c(
-        vapply(
-          which(.p2mod),
-          function(.r) .emitPair("rx_f2_", .P2$i[.r], .P2$j[.r], function(.a, .b) .toRx(.g2(.pred, .a, .b)), .fDirs),
-          character(1)
-        ),
-        vapply(which(!.p2mod), function(.r) .emitPair("rx_f2_", .P2$i[.r], .P2$j[.r], NULL, .fDirs), character(1))
-      )
+      .fL2 <- if (!is.null(.lapU)) {
+        character(0)
+      } else {
+        c(
+          vapply(
+            which(.p2mod),
+            function(.r) .emitPair("rx_f2_", .P2$i[.r], .P2$j[.r], function(.a, .b) .toRx(.g2(.pred, .a, .b)), .fDirs),
+            character(1)
+          ),
+          vapply(which(!.p2mod), function(.r) .emitPair("rx_f2_", .P2$i[.r], .P2$j[.r], NULL, .fDirs), character(1))
+        )
+      }
       # The forward ll() gradient's exact dH/dX: the 3rd-order block d3 ll/(deta deta ddir)
       # through forward 3rd-order (eta, eta, dir) states.  Left out (dH/dX is then differenced)
       # when an eta or an alag() direction sits in a dosing modifier (the dose jumps of the
@@ -2553,46 +2669,59 @@
           !.foceiIcDependsOn(.s, .st, .mfDirs)
       ) {
         .k3 <- c(.e3, setdiff(.mfDirs, .e3))
-        .s3 <- rxode2::.rxSens(.s, .e3, .e3, .k3)
+        .s3 <- if (!length(.e3t)) {
+          character(0)
+        } else if (.symL) {
+          rxode2::.rxSens(.s, .tDirs, .e3t, .e3t, symmetric = TRUE)
+        } else {
+          rxode2::.rxSens(.s, .e3t, .e3t, c(.e3t, setdiff(.tDirs, .e3t)))
+        }
         .P3 <- expand.grid(i = .e3, j = .e3, k = .k3, stringsAsFactors = FALSE)
         .o3 <- function(.v) match(.v, .k3)
         .P3 <- .P3[.o3(.P3$i) <= .o3(.P3$j) & .o3(.P3$j) <= .o3(.P3$k), , drop = FALSE]
-        .sS <- function(...) paste0("rx__sens_", paste(c(...), collapse = "_BY_"), "__")
         .g3 <- function(.ex, .p, .q, .r) {
           .e2 <- .g2(.ex, .p, .q)
           .e <- .Dn(.e2, .r)
           for (.j in .st) {
             .e <- .e + .Dn(.e2, .j) * .sn1(.j, .r)
-            for (.a in .e3) {
+            for (.a in .e3t) {
               .e <- .e + .Dn(.e2, .sS(.j, .a)) * .sn1(.j, .a, .r)
-              for (.b in .e3) {
+              for (.b in .e3t) {
+                # symmetric layout: x_ab is one state, counted once
+                if (.symL && match(.b, .e3t) < match(.a, .e3t)) {
+                  next
+                }
                 .e <- .e + .Dn(.e2, .sS(.j, .a, .b)) * .sn1(.j, .a, .b, .r)
               }
             }
           }
           .e
         }
-        .f3L <- vapply(
-          seq_len(nrow(.P3)),
-          function(.r) {
-            sprintf(
-              "rx_f3_%s_%s_%s=%s",
-              .P3$i[.r],
-              .P3$j[.r],
-              .P3$k[.r],
-              .toRx(.g3(.pred, .P3$i[.r], .P3$j[.r], .P3$k[.r]))
-            )
-          },
-          character(1)
-        )
+        .f3L <- if (is.null(.lapU)) {
+          vapply(
+            seq_len(nrow(.P3)),
+            function(.r) {
+              sprintf(
+                "rx_f3_%s_%s_%s=%s",
+                .P3$i[.r],
+                .P3$j[.r],
+                .P3$k[.r],
+                .toRx(.g3(.pred, .P3$i[.r], .P3$j[.r], .P3$k[.r]))
+              )
+            },
+            character(1)
+          )
+        } else {
+          character(0)
+        }
+        .nP3m <- nrow(.P3)
         # a covariate-reuse direction's d3 ll/(deta deta dcov) is its eta's column times the
         # covariate (as .emitPair at 2nd order), after the columns it reads
         .cv3 <- .covDirs[vapply(.covDirs, function(.cd) .covMap[[.cd]]$etaDir %in% .e3, logical(1))]
         if (length(.cv3)) {
           .Pc <- expand.grid(i = .e3, j = .e3, k = .cv3, stringsAsFactors = FALSE)
           .Pc <- .Pc[.o3(.Pc$i) <= .o3(.Pc$j), , drop = FALSE]
-          .f3L <- c(
-            .f3L,
+          .cv3L <- function(.pre) {
             vapply(
               seq_len(nrow(.Pc)),
               function(.r) {
@@ -2600,11 +2729,13 @@
                 .t <- c(.Pc$i[.r], .Pc$j[.r], .m$etaDir)
                 .t <- .t[order(.o3(.t))]
                 sprintf(
-                  "rx_f3_%s_%s_%s=(%s)*rx_f3_%s_%s_%s",
+                  "%s%s_%s_%s=(%s)*%s%s_%s_%s",
+                  .pre,
                   .Pc$i[.r],
                   .Pc$j[.r],
                   .Pc$k[.r],
                   .m$scale,
+                  .pre,
                   .t[1L],
                   .t[2L],
                   .t[3L]
@@ -2612,9 +2743,72 @@
               },
               character(1)
             )
-          )
+          }
+          if (is.null(.lapU)) {
+            .f3L <- c(.f3L, .cv3L("rx_f3_"))
+          }
           .P3 <- rbind(.P3, .Pc)
         }
+      }
+      # The chain-rule inputs of an ll() endpoint (see .lapU): u, its derivatives, the partials of G.
+      .lapL <- character(0)
+      .lapCols <- NULL
+      if (!is.null(.lapU)) {
+        .nA <- length(.lapU$syms)
+        .triv <- vapply(
+          .lapU$nodes,
+          function(.n) symengine::get_type(.n) == "Symbol" && symengine::get_str(.n) %in% dirs,
+          logical(1)
+        )
+        .p2m <- !(.P2$i %in% .covDirs) & !(.P2$j %in% .covDirs)
+        for (.i in seq_len(.nA)) {
+          .nd <- .lapU$nodes[[.i]]
+          .lapL <- c(.lapL, paste0(.lapU$syms[.i], " ~ ", .toRx(.nd)))
+          .p1 <- paste0("rx_u", .i, "f1_")
+          if (.triv[.i]) {
+            .lapL <- c(.lapL, paste0(.p1, symengine::get_str(.nd), "=1"))
+            next
+          }
+          .p2 <- paste0("rx_u", .i, "f2_")
+          .lapL <- c(
+            .lapL,
+            vapply(.mfDirs, function(.p) paste0(.p1, .p, "=", .toRx(.g1(.nd, .p))), character(1)),
+            vapply(.covDirs, function(.cd) .emitScaled1(.p1, "", .cd), character(1)),
+            vapply(
+              which(.p2m),
+              function(.r) .emitPair(.p2, .P2$i[.r], .P2$j[.r], function(.a, .b) .toRx(.g2(.nd, .a, .b)), .fDirs),
+              character(1)
+            ),
+            vapply(which(!.p2m), function(.r) .emitPair(.p2, .P2$i[.r], .P2$j[.r], NULL, .fDirs), character(1))
+          )
+          if (!is.null(.P3)) {
+            .lapL <- c(
+              .lapL,
+              vapply(
+                seq_len(.nP3m),
+                function(.r) {
+                  sprintf(
+                    "rx_u%df3_%s_%s_%s=%s",
+                    .i,
+                    .P3$i[.r],
+                    .P3$j[.r],
+                    .P3$k[.r],
+                    .toRx(.g3(.nd, .P3$i[.r], .P3$j[.r], .P3$k[.r]))
+                  )
+                },
+                character(1)
+              ),
+              if (length(.cv3)) .cv3L(paste0("rx_u", .i, "f3_"))
+            )
+          }
+        }
+        # a zero derivative is no column (the tables read it as zero); covariate-reuse lines read their eta's column
+        if (!length(.covDirs)) {
+          .lapL <- .lapL[!grepl("^rx_u[0-9]+f[123]_.*=0$", .lapL)]
+        }
+        .lp <- .foceiLapPartials(.lapU, if (is.null(.P3)) 2L else 3L, .toRx)
+        .lapCols <- .foceiLapCols(.nA, dirs, .ne, .P2, .P3, sub("=.*$", "", .lapL), names(.lp), .triv)
+        .lapL <- c(.lapL, paste0(names(.lp), "=", .lp))
       }
       # Variance rx_r_ and its 1st/2nd direction sensitivities.  The `rx_..._` naming
       # matters: rxode2 keeps a constant assignment to an `rx_<name>_` variable as a
@@ -2761,17 +2955,17 @@
         # only model directions have sensitivity compartments (covariate directions are emitted by
         # scaling, so their IC contribution is already in the scaled eta columns -- emitting a
         # phantom rx__sens_..._BY_<covDir>_(0)= for a non-existent compartment would break the model).
-        for (.p in .mfDirs) {
+        for (.p in .tDirs) {
           .icL <- c(.icL, .emitIc(paste0("rx__sens_", .x, "_BY_", .p, "__"), .Dn(.ic, .p)))
         }
         .p2m <- which(!(.P2$i %in% .covDirs) & !(.P2$j %in% .covDirs))
         for (.r in .p2m) {
+          if (!all(c(.P2$i[.r], .P2$j[.r]) %in% .tDirs) || (.symL && !any(c(.P2$i[.r], .P2$j[.r]) %in% .e3t))) {
+            next
+          }
           .icL <- c(
             .icL,
-            .emitIc(
-              paste0("rx__sens_", .x, "_BY_", .P2$i[.r], "_BY_", .P2$j[.r], "__"),
-              .Dn(.Dn(.ic, .P2$i[.r]), .P2$j[.r])
-            )
+            .emitIc(.sS(.x, .P2$i[.r], .P2$j[.r]), .Dn(.Dn(.ic, .P2$i[.r]), .P2$j[.r]))
           )
         }
       }
@@ -2816,6 +3010,7 @@
           .fL1,
           .fL2,
           .f3L,
+          .lapL,
           .rvarL,
           .sigL,
           .tvarL,
@@ -2888,15 +3083,17 @@
         csTh = .csTh,
         hasTrans = .hasTrans,
         cols = c(
-          .foceiAnalyticCols(dirs, .fDirs, .P2, .P2r, .sigTh, .csTh),
+          within(
+            .foceiAnalyticCols(dirs, .fDirs, .P2, .P2r, .sigTh, .csTh),
+            if (!is.null(.lapCols)) f2 <- character(0)
+          ),
           if (!is.null(.P3)) {
-            list(
-              f3 = paste0("rx_f3_", .P3$i, "_", .P3$j, "_", .P3$k),
-              i3 = match(.P3$i, dirs),
-              j3 = match(.P3$j, dirs),
-              k3 = match(.P3$k, dirs)
+            c(
+              if (is.null(.lapCols)) list(f3 = paste0("rx_f3_", .P3$i, "_", .P3$j, "_", .P3$k)),
+              list(i3 = match(.P3$i, dirs), j3 = match(.P3$j, dirs), k3 = match(.P3$k, dirs))
             )
-          }
+          },
+          if (!is.null(.lapCols)) list(lap = .lapCols)
         ),
         cores = .cores,
         key = .key
