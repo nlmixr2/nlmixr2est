@@ -1239,6 +1239,11 @@
       if (!.hasRxSens()) {
         return(.foceiAnalyticFallback("an rxode2 without symbolic sensitivities"))
       }
+      # its pooled solve integrates the registered outer model, an adjoint expansion in an
+      # adjointGrad fit, with a different column layout
+      if (!is.null(tryCatch(e$model$outerMeta$adj, error = function(err) NULL))) {
+        return(.foceiAnalyticFallback("the adjoint gradient"))
+      }
       # bounded thetas are estimated on a transformed scale and the pre-final Jacobian
       # hook corrects env$cov to the natural scale; an analytic install would overwrite
       # that with the internal-scale cov -> bow out to the (Jacobian-correct) FD path.
@@ -2247,6 +2252,11 @@
 #' @return named list `THETA_n_ -> list(etaDir, scale)` (empty when none)
 #' @noRd
 .foceiMuRefCovScale <- function(ui) {
+  # a fit that forms the analytic outer Hessian keeps a direction of its own for each coefficient: the Hessian reads the
+  # coefficient's second-order rows, which the closed-form row does not carry
+  if (isTRUE(.foceiOuterWantsHessian(ui))) {
+    return(list())
+  }
   .ini <- ui$iniDf
   .neta <- sum(!is.na(.ini$neta1) & .ini$neta1 == .ini$neta2)
   .cand <- c(paste0("ETA_", seq_len(.neta), "_"), paste0("THETA_", .ini$ntheta[!is.na(.ini$ntheta)], "_"))
@@ -2307,8 +2317,18 @@
 #'   `P2`/`P2r` are empty, so `cols$f2`/`cols$rvar2` are `character(0)` and the A/AR fill
 #'   loops never execute.
 #' @noRd
-.foceiAnalyticAugModelDirs <- function(ui, dirs, order = 2L, third = FALSE, llik = .foceiOuterLlik(ui)) {
+.foceiAnalyticAugModelDirs <- function(
+  ui,
+  dirs,
+  order = 2L,
+  third = FALSE,
+  llik = .foceiOuterLlik(ui),
+  minimal = FALSE,
+  adj = NULL
+) {
   order <- as.integer(order)
+  minimal <- isTRUE(minimal) && order >= 2L && !isTRUE(third) && "symmetric" %in% names(formals(rxode2::.rxSens))
+  .minAsked <- minimal
   .key <- tryCatch(
     paste0(
       rxUiGet.foceiModelDigest(list(ui)),
@@ -2326,7 +2346,12 @@
       "|lcn",
       rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L),
       if (isTRUE(third) && order >= 2L) "|f3",
-      if (isTRUE(llik)) "|llk"
+      if (isTRUE(llik)) "|llk",
+      if (minimal) "|min",
+      if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
+      if (!is.null(adj)) {
+        paste(c("|adj", adj$adjTheta, adj$type, adj$scale, unlist(adj$facts), adj$focei), collapse = ",")
+      }
     ),
     error = function(e) NULL
   )
@@ -2388,7 +2413,8 @@
       )
       .covDirs <- names(.covMap)
       # covariate coefficients the gradient takes in closed form: only their per-subject scale
-      .csMap <- .foceiMuRefCovScale(ui)
+      # (an adjoint expansion emits its own scales, rx_cs_<p>_ of .foceiAdjointBody())
+      .csMap <- if (is.null(adj)) .foceiMuRefCovScale(ui) else list()
       .csMap <- .csMap[!(names(.csMap) %in% dirs) & vapply(.csMap, function(.m) .m$etaDir %in% dirs, logical(1))]
       .csTh <- as.integer(gsub("\\D", "", names(.csMap)))
       .mfDirs <- .fDirs[!(.fDirs %in% .covDirs)] # directions that get integrated state sensitivities
@@ -2401,12 +2427,36 @@
       # right.  Bailing on the empty expansion made every such model fall back to finite
       # differences.
       .s1 <- .nmRxSens(.s, .mfDirs)
-      if (length(.st) > 0L && length(.s1) == 0L) {
+      # (sensPrune leaves every state out when none of them depends on the directions: that expansion is
+      # empty by design, and the symbolic derivatives below are then exact)
+      if (length(.st) > 0L && length(.s1) == 0L && !(isTRUE(.s$..nmSensPrune) && length(.s$..sensZero) > 0L)) {
         return(.foceiAnalyticNote("no state sensitivities"))
       }
       # 2nd order (model f-directions only): the expensive expansion.  order = 1 skips it
       # entirely -- no 2nd-order state-sensitivity compartments, no f2/rvar2 chains.
-      .s2 <- if (order >= 2L) .nmRxSens(.s, .mfDirs, .mfDirs) else character(0)
+      # modeled f()/alag()/rate()/dur(): rxode2's dose jumps index the full ordered pair grid
+      .dosed <- length(.foceiAnalyticDoseVars(.s)) > 0L
+      if (.dosed) {
+        minimal <- FALSE
+      }
+      .etaM <- .mfDirs[startsWith(.mfDirs, "ETA_")]
+      # minimal grid: the gradient kernel reads only S_eta,dir, so integrate the eta x dir pairs
+      # (eta-eta once, theta-eta once) instead of the full ordered d x d grid
+      .s2 <- if (order < 2L) {
+        character(0)
+      } else if (minimal) {
+        .nmRxSens(.s, c(.etaM, setdiff(.mfDirs, .etaM)), .etaM, symmetric = TRUE)
+      } else {
+        .nmRxSens(.s, .mfDirs, .mfDirs)
+      }
+      # stored name of the 2nd-order pair (a, b): (eta, eta) with the earlier eta first, (theta, eta)
+      .pair2 <- function(.d) {
+        if (minimal && length(.d) == 2L) {
+          .ie <- startsWith(.d, "ETA_")
+          if ((.ie[1L] && !.ie[2L]) || (all(.ie) && match(.d[1L], .etaM) > match(.d[2L], .etaM))) .d <- rev(.d)
+        }
+        .d
+      }
       .pred <- get("rx_pred_", .s)
       # residual variance rx_r_ (any structure) with its own 1st/2nd sensitivity chains,
       # exactly like the prediction -- so R and dR/ddir, d2R/ddir2 come from the SOLVE
@@ -2430,7 +2480,9 @@
       # literal symbol `.l` into the model text (#1115).  `S()` is idempotent on
       # a Basic, so this is a no-op for every expression that already worked.
       .Dn <- function(.e, .v) symengine::D(symengine::S(.e), symengine::S(.v))
-      .sn1 <- function(.j, ...) .nmSensSym(.s, paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))
+      .sn1 <- function(.j, ...) {
+        .nmSensSym(.s, paste0("rx__sens_", .j, "_BY_", paste(.pair2(c(...)), collapse = "_BY_"), "__"))
+      }
       # `rxFromSE()` is non-standard-evaluating: handed an argument whose promise
       # errors, it deparses the symbol instead of raising, which silently writes
       # `.l` into the model.  Force it here so a failure upstream is loud.
@@ -2521,6 +2573,11 @@
         .P2 <- .P2[0L, , drop = FALSE]
         .P2r <- .P2r[0L, , drop = FALSE]
       }
+      if (minimal) {
+        # only pairs with an eta are integrated/read; the reader zero-fills the rest
+        .P2 <- .P2[startsWith(.P2$i, "ETA_") | startsWith(.P2$j, "ETA_"), , drop = FALSE]
+        .P2r <- .P2r[startsWith(.P2r$i, "ETA_") | startsWith(.P2r$j, "ETA_"), , drop = FALSE]
+      }
       # model directions first (they define the columns the covariate columns scale), covariate
       # directions after -- rxode2 evaluates assignments in order.
       .fL1 <- c(
@@ -2553,7 +2610,7 @@
           !.foceiIcDependsOn(.s, .st, .mfDirs)
       ) {
         .k3 <- c(.e3, setdiff(.mfDirs, .e3))
-        .s3 <- rxode2::.rxSens(.s, .e3, .e3, .k3)
+        .s3 <- .nmRxSens(.s, .e3, .e3, .k3, prune = FALSE)
         .P3 <- expand.grid(i = .e3, j = .e3, k = .k3, stringsAsFactors = FALSE)
         .o3 <- function(.v) match(.v, .k3)
         .P3 <- .P3[.o3(.P3$i) <= .o3(.P3$j) & .o3(.P3$j) <= .o3(.P3$k), , drop = FALSE]
@@ -2769,7 +2826,7 @@
           .icL <- c(
             .icL,
             .emitIc(
-              paste0("rx__sens_", .x, "_BY_", .P2$i[.r], "_BY_", .P2$j[.r], "__"),
+              paste0("rx__sens_", .x, "_BY_", paste(.pair2(c(.P2$i[.r], .P2$j[.r])), collapse = "_BY_"), "__"),
               .Dn(.Dn(.ic, .P2$i[.r]), .P2$j[.r])
             )
           )
@@ -2823,6 +2880,24 @@
         ),
         collapse = "\n"
       )
+      # the sweep Hessian's companion of the minimal model
+      # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
+      .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
+        tryCatch(
+          .foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh, .foceiHessianSweepDoses(ui)),
+          error = function(e) NULL
+        )
+      }
+      # adjointGrad: the first-order model becomes its adjoint expansion
+      .adj <- NULL
+      if (!is.null(adj)) {
+        .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, .dose, .pastLines, adj)
+        if (is.character(.adj)) {
+          return(.foceiAnalyticNote(.adj))
+        }
+        .modTxt <- .adj$text
+        .adj$text <- NULL
+      }
       .modTxt <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", .modTxt)
       .modTxt <- gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .modTxt)
       # Optimize common subexpressions exactly once: the augmented text is built from
@@ -2868,15 +2943,26 @@
       .mtime <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .mtimeLinesStr(.s)))
       .cmtPre <- .addPreModelLines(.cmtPre, ui$interpLinesStr, .mtime)
       .modTxt <- paste(c(.param, .cmtPre, .modTxt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n")
+      # (the forward model too: it can size the pool, and the peers it declares less than read by position)
+      .modTxt <- .foceiPoolParamLine(.modTxt)
       # no splitBolus() in the augmented model -- it translates the already-split
       # dataSav, so declaring it would split the doses twice (.foceiPreProcessData)
       # eventSens="jump" attaches rxode2's analytic event/dosing-parameter sensitivities
       # (forward variational jumps at dose times) for the sensitivity compartments.  `cols`
       # precomputes solve-output column names/index maps; `cores` carries the fit's rxControl thread
       # count so the batched solves run parallel; `key` seeds the per-fit event-table reuse cache.
-      list(
+      # the adjoint expansion is megabytes of straight-line C: gcc -O3 needs 15-25 minutes and GBs on it, -O1 a
+      # fraction, and the solve is as fast
+      .augMod <- local({
+        if (!is.null(.adj)) {
+          .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
+          on.exit(options(.oO))
+        }
         # joined here so a failed background build takes this tryCatch's fallback
-        augMod = .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui)),
+        .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
+      })
+      list(
+        augMod = .augMod,
         dirs = dirs,
         ndir = length(dirs),
         fDirs = .fDirs,
@@ -2899,7 +2985,10 @@
           }
         ),
         cores = .cores,
-        key = .key
+        key = .key,
+        minimal = minimal,
+        adj = .adj,
+        hs = .hs
       )
     },
     error = function(e) .foceiAnalyticNote(conditionMessage(e))

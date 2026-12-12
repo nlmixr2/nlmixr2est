@@ -102,6 +102,10 @@
   # for the analytic covariate-coefficient reuse; internal so
   # a built control round-trips (e.g. posthoc re-validation).
   "foceiConstCovs",
+  # what the data say the adjoint gradient needs (.foceiAdjointFacts())
+  "adjointDataFacts",
+  # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
+  "adjointPassed",
   # the inner model's linCmt() carry states, declared by the
   # augmented models too (.foceiLinCmtCarryPad())
   "foceiLinCmtCarryN",
@@ -110,6 +114,8 @@
   "outerOptDefault",
   # TRUE when rel.tol was defaulted, so it follows fast=TRUE
   "relTolDefault",
+  # TRUE when sensPrune was defaulted, so it follows fast
+  "sensPruneDefault",
   # the built rx_prior_spec_t* external pointer
   # (.nlmixr2BuildPriorSpec(), R/priors.R); not a formal
   # argument, not deparseable/comparable, and rebuilt fresh
@@ -370,7 +376,7 @@
 #'   sensitivity models leave out structurally zero sensitivity states (zero
 #'   initial value, no direct parameter term and depending only on other zero
 #'   states), for example the depot's sensitivity to clearance.  The default is
-#'   \code{getOption("nlmixr2est.sensPrune", FALSE)}.  It needs an rxode2 whose
+#'   \code{getOption("nlmixr2est.sensPrune", fast)}, so the fast gradient prunes.  It needs an rxode2 whose
 #'   \code{.rxSens()} has \code{prune=}; otherwise it has no effect.
 #'   \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
 #'   data with replace/multiply events or a compartment turned off, and fits with a
@@ -1381,6 +1387,51 @@
 #' @param atolCheck When `TRUE` (default), warn before estimating an ODE
 #'   model when an uncensored observation is within `1e3 * atol` of zero.
 #'
+#' @param adjointGrad When `TRUE`, the analytic gradient of FOCE/FOCEI is
+#'   formed with rxode2's discrete adjoint instead of forward sensitivities in
+#'   the structural parameters (`fast = TRUE` and `etaPolish = "none"` unless
+#'   given; the default outer optimizer is then `"nlminb"`).  The model is
+#'   solved once by liblsoda for the states and their random-effect sensitivities
+#'   with the steps recorded; one backward sweep over exactly those steps (the
+#'   reversal of the solver's own steps) gives the exact inner Hessian, the
+#'   log-determinant derivative and the gradient of the structural parameters
+#'   that have no random effect (mu-referenced parameters and covariate
+#'   coefficients need none).  The gradient is the forward one up to the solver
+#'   tolerance; it pays off for models with about five or more states and
+#'   several structural parameters without a random effect.  A fit the route
+#'   does not cover (another solver, an eta in a bioavailability or lag of a
+#'   steady-state, rate-infusion or mixed bolus/infusion record, `SS = 2`, a
+#'   lag time with steady-state or `ADDL` doses, a modeled rate or duration with
+#'   steady-state doses or an eta, replace/multiply records,
+#'   `linCmt()`, `delay()`, AGQ, an
+#'   analytic outer Hessian, ...) says so once and keeps
+#'   the forward gradient.  A subject rxode2 declines at run time is said once
+#'   and takes the per-subject finite difference of a failed subject while
+#'   the others keep the adjoint gradient (the fit starts again on the forward
+#'   gradient when more than a quarter of the subjects are declined).  A subject
+#'   whose reversal passes through steps past the stability limit of their
+#'   formula is verified by rxode2's per-subject check (the reversed
+#'   `d x / d eta` against the forward tangents of the same solve); one that
+#'   fails it is solved again by the same solver at 10, 100, ... up to 100000 times
+#'   tighter tolerance, and only one that still fails takes the finite
+#'   difference.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
+#'   subjects declined.
+#'   With `est = "laplace"` or an `ll()` endpoint the exact Laplace gradient is
+#'   formed the same way: the log-density is the model output, the adjoint
+#'   model carries one contracted second-order state per state (weighted by the
+#'   inverse of the inner Hessian the objective computed), and one solve and one
+#'   sweep give the log-determinant derivative and the gradient of every
+#'   structural parameter.  The per-subject reversal check, the tolerance ladder
+#'   and the per-subject finite difference above are the same there.  Censored
+#'   observations of a Gaussian endpoint are covered.  Censored `t` / `cauchy`
+#'   or transformed endpoints, an eta in a modeled bioavailability, lag, rate
+#'   or duration, steady-state doses the engine does not cross and `linCmt()`
+#'   keep the forward gradient there.
+#'   The objective is evaluated with the first-order mode correction (the
+#'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
+#'   first-order error in the inner mode is cancelled with the multiplier of the
+#'   last gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it off).
+#'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
 #'   (Gauss-Legendre, `nAGQ` nodes per eta over `agqNsd` conditional
@@ -1525,7 +1576,7 @@ foceiControl <- function(
   corWarn = 0.95,
   covFull = TRUE, #
   fast = FALSE, #
-  sensPrune = getOption("nlmixr2est.sensPrune", FALSE),
+  sensPrune = getOption("nlmixr2est.sensPrune", fast),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"), #
   fdOutlierZ = 3.5, #
   fdOutlierScale = TRUE, #
@@ -1741,13 +1792,36 @@ foceiControl <- function(
   zeroGradWarn = TRUE,
   sigmaSkip = TRUE,
   muRefExt = TRUE,
-  atolCheck = TRUE
+  atolCheck = TRUE,
+  adjointGrad = FALSE
 ) {
   #
   ## sensMethod: forward (variational) ODE parameter sensitivities.
   sensMethod <- match.arg(sensMethod)
   linCmtSensCarry <- match.arg(linCmtSensCarry)
+  checkmate::assertLogical(adjointGrad, any.missing = FALSE, len = 1)
+  # what the caller passed, as it was passed: a decline of the adjoint route rebuilds the control of the same call
+  # without the flag (.foceiAdjointUndo()), so the flag leaves no trace in a declined fit
+  .adjointPassed <- list(...)$adjointPassed
+  if (adjointGrad && is.null(.adjointPassed)) {
+    .adjointPassed <- list()
+    for (.n in setdiff(names(formals(foceiControl)), c("...", "adjointGrad"))) {
+      if (!eval(call("missing", as.name(.n)))) {
+        .adjointPassed[.n] <- list(get(.n))
+      }
+    }
+    .adjointPassed <- c(.adjointPassed, list(...))
+  }
+  # the adjoint gradient is the analytic gradient (fast = TRUE) at the inner optimizer's own etas
+  if (adjointGrad && missing(fast)) {
+    fast <- TRUE
+  }
+  if (adjointGrad && missing(etaPolish)) {
+    etaPolish <- "none"
+  }
   checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
+  # a defaulted sensPrune follows the final fast (a rebuilt control, the derivative-free downgrade)
+  .sensPruneDefault <- missing(sensPrune) || isTRUE(list(...)$sensPruneDefault)
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
   .relTolDefault <- is.null(rel.tol) || isTRUE(list(...)$relTolDefault)
   if (.relTolDefault) {
@@ -2090,7 +2164,8 @@ foceiControl <- function(
   } else if (rxode2::rxIs(outerOpt, "character")) {
     # Default outer optimizer (when the user did not specify one): trust for
     # fast FOCEi (it uses the analytic outer Hessian), nlminb for the other
-    # analytic-gradient ("fast") methods, bobyqa for the ordinary methods.
+    # analytic-gradient ("fast") methods and for adjointGrad (no adjoint outer
+    # Hessian), bobyqa for the ordinary methods.
     # An explicit outerOpt (a single string) skips this; outerOptDefault
     # records that the default was taken so a *f wrapper (.foceiFastCtl) can
     # re-default a round-tripped control under fast=TRUE, and a fit downgraded
@@ -2098,7 +2173,7 @@ foceiControl <- function(
     if (missing(outerOpt)) {
       outerOpt <- if (!isTRUE(fast)) {
         "bobyqa"
-      } else if (isTRUE(as.logical(interaction)) && isTRUE(nAGQ == 0)) {
+      } else if (isTRUE(as.logical(interaction)) && isTRUE(nAGQ == 0) && !adjointGrad) {
         "trust"
       } else {
         "nlminb"
@@ -2159,6 +2234,10 @@ foceiControl <- function(
       call. = FALSE
     )
     fast <- FALSE
+  }
+  if (.sensPruneDefault) {
+    sensPrune <- getOption("nlmixr2est.sensPrune", isTRUE(fast))
+    checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
   }
   if (checkmate::testIntegerish(innerOpt, lower = 1, upper = 6, len = 1)) {
     innerOpt <- as.integer(innerOpt)
@@ -2622,6 +2701,7 @@ foceiControl <- function(
     outerOptTxt = .outerOptTxt,
     outerOptDefault = .outerOptDefault,
     relTolDefault = .relTolDefault,
+    sensPruneDefault = .sensPruneDefault,
     rmatNorm = rmatNorm,
     rmatNormLlik = rmatNormLlik,
     smatNorm = smatNorm,
@@ -2705,6 +2785,7 @@ foceiControl <- function(
     sigmaSkip = sigmaSkip,
     muRefExt = muRefExt,
     atolCheck = atolCheck,
+    adjointGrad = adjointGrad,
     zeroTheta = zeroTheta,
     zeroThetaStep = as.double(zeroThetaStep)
   )
@@ -2737,6 +2818,9 @@ foceiControl <- function(
     }
     checkmate::assertMatrix(etaMat, mode = "double", any.missing = FALSE, min.rows = 1, min.cols = 1)
     .ret$etaMat <- etaMat
+  }
+  if (adjointGrad) {
+    .ret$adjointPassed <- .adjointPassed
   }
   class(.ret) <- "foceiControl"
   .ret
@@ -2834,6 +2918,9 @@ foceiControl <- function(
   if (isTRUE(object$relTolDefault)) {
     .w <- setdiff(.w, which(names(.ret) == "rel.tol"))
   }
+  if (isTRUE(object$sensPruneDefault)) {
+    .w <- setdiff(.w, which(names(.ret) == "sensPrune"))
+  }
   # print is kept only as iterPrintControl, which is otherwise internal
   if (!identical(object$iterPrintControl, .ret$iterPrintControl)) {
     .w <- union(.w, which(names(.ret) == "iterPrintControl"))
@@ -2889,6 +2976,11 @@ foceiControl <- function(
     } else {
       paste0(x, " = ", .deparseValue(object[[x]]))
     }
+  }
+  # the arguments of an adjointGrad = TRUE call as passed (a declined fit is rebuilt from them): the
+  # deparsed call lists fast and etaPolish explicitly, so it must carry the original list too
+  if (!is.null(object$adjointPassed)) {
+    extra <- c(extra, paste0("adjointPassed = ", deparse1(object$adjointPassed)))
   }
   .retD <- c(vapply(.n, .tok, character(1)), .outerOpt, extra)
   .retD <- .retD[nzchar(.retD)]
