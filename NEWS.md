@@ -120,6 +120,8 @@
   `outerOpt = "trust"`, which uses the analytical outer Hessian.  A fit that
   falls back to `fast = FALSE` (e.g. `linCmt()`) still uses `bobyqa`.
 
+- The FOCE and `ll()` Laplace analytic outer gradient reuses the objective point's converged inner problem, as FOCEi does, instead of solving the inner problem a second time at every gradient call; a FOCE gradient call is up to 2x faster (#1725).
+
 ## New features
 
 - The FOCEI-family analytic outer gradient (forward, discrete and adjoint
