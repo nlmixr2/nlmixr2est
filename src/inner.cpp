@@ -7,6 +7,7 @@
 #include <lbfgsb3ptr.h>
 #include "lbfgsbTask.h"
 #include "censEst.h"
+#include "censTaylor.h"
 #include "nearPD.h"
 #include "shi21.h"
 #include "fdHess.h"
@@ -25,6 +26,7 @@
 #include <cstdlib>
 #include <map>
 #include <functional>
+#include <initializer_list>
 #include "odeSwap.h"
 #include "nmParallel.h"
 #include "imp.h"
@@ -8815,7 +8817,21 @@ void impSetInnerNeqOverride();     // defined below; re-pins the inner neqOverri
 // The map also says what the model HAS: an order-1 model has no f2/rvar2/rsig2 columns,
 // so the 2nd-order reads and allocations fall out of the empty vectors on their own and
 // need no separate "what to read" flag.
+// The chain-rule tables of an ll() outer model (R/foceiLapChain.R): lhs positions of the partials of the
+// log-density G in its nA arguments u (L1, L2, L3, symmetric) and of the derivatives of u along the nd
+// directions (U1[i,d], U2[i,a,b], U3[i,a,b,c] with a, b among the neta etas); -1 is a zero.
+// `cens` holds the value columns of the last two arguments, the prediction and the variance a
+// censored row's log-density reads (empty when the data is not censored).  `censAux`, when the
+// endpoints are not all untransformed Gaussians, holds the row's endpoint code, transform lambda,
+// low, high and t degrees of freedom; the prediction argument is then the raw one.
+struct LapMap {
+  int nA = 0, neta = 0;
+  std::vector<int> L1, L2, L3, U1, U2, U3, cens, censAux;
+};
 struct OuterCols {
+  LapMap lap;
+  bool hasF2() const { return !f2.empty() || lap.nA > 0; }
+  bool hasA3() const { return !f3.empty() || !lap.U3.empty(); }
   int nd = 0;
   bool hasR = false, hasT = false;
   int predf = -1, rvarf = -1, nsig = 0;
@@ -8902,6 +8918,18 @@ static bool outerColsScan(const std::vector<int> &v, int &mx) {
   return true;
 }
 
+// the largest plain column `mx` and the chain-rule tables of an ll() outer model (-1 is a zero,
+// any other entry must be a column) all lie inside the nlhs output columns
+static bool lapColsWithin(const OuterCols &C, int nlhs, int mx) {
+  if (mx < 0 || mx >= nlhs) return false;
+  const std::vector<int> *lt[] = {&C.lap.L1, &C.lap.L2, &C.lap.L3, &C.lap.U1, &C.lap.U2, &C.lap.U3,
+                                  &C.lap.cens};
+  for (size_t v = 0; v < sizeof(lt) / sizeof(lt[0]); ++v)
+    for (size_t k = 0; k < lt[v]->size(); ++k)
+      if ((*lt[v])[k] >= nlhs) return false;
+  return true;
+}
+
 static bool outerColsWithin(const OuterCols &C, int nlhs) {
   if (nlhs <= 0) return false;
   // predf/rvarf are read unconditionally (lhs[predf], lhs[rvarf]), and both default to
@@ -8918,7 +8946,7 @@ static bool outerColsWithin(const OuterCols &C, int nlhs) {
   for (size_t s = 0; s < C.rsig1.size(); ++s) {
     if (!outerColsScan(C.rsig1[s], mx)) return false;
   }
-  return mx >= 0 && mx < nlhs;
+  return lapColsWithin(C, nlhs, mx);
 }
 
 // Flatten an R lhs column map into the POD.  Shared by the per-fit cache below and by
@@ -8933,6 +8961,16 @@ static void colsFromList(List cols, OuterCols &C) {
   if (cols.containsElementNamed("f3")) {
     C.f3 = _ivFrom(cols["f3"]);
     C.i3 = _ivFrom(cols["i3"]); C.j3 = _ivFrom(cols["j3"]); C.k3 = _ivFrom(cols["k3"]);
+  }
+  if (cols.containsElementNamed("lap")) {
+    List l = as<List>(cols["lap"]);
+    C.lap.nA = as<int>(l["nA"]); C.lap.neta = as<int>(l["neta"]);
+    C.lap.L1 = _ivFrom(l["L1"]); C.lap.L2 = _ivFrom(l["L2"]); C.lap.L3 = _ivFrom(l["L3"]);
+    C.lap.U1 = _ivFrom(l["U1"]); C.lap.U2 = _ivFrom(l["U2"]); C.lap.U3 = _ivFrom(l["U3"]);
+    if (l.containsElementNamed("cens")) C.lap.cens = _ivFrom(l["cens"]);
+    if (!C.lap.U3.empty() && cols.containsElementNamed("i3")) {
+      C.i3 = _ivFrom(cols["i3"]); C.j3 = _ivFrom(cols["j3"]); C.k3 = _ivFrom(cols["k3"]);
+    }
   }
   if (C.hasR) {
     C.rvarf = as<int>(cols["rvarf"]);
@@ -8949,6 +8987,172 @@ static void colsFromList(List cols, OuterCols &C) {
   }
   if (C.hasT) C.tr = _ivFrom(cols["trans"]);
   if (cols.containsElementNamed("cs")) C.cs = _ivFrom(cols["cs"]);
+}
+
+// The chain rule of an ll() outer model for ONE observation (`lhs` = its output row): with L = G(u),
+//   A_ab   = G_i u_i,ab + G_ij u_i,a u_j,b
+//   A3_abc = G_i u_i,abc + G_ij (u_i,ab u_j,c + u_i,ac u_j,b + u_i,bc u_j,a) + G_ijk u_i,a u_j,b u_k,c
+// (sums over the arguments) fills the d2 L/(ddir ddir) block of E.A for the pairs (iiF, jjF) and, when
+// the model has it, the d3 L/(deta deta ddir) block E.A3 over the rows (i3, j3, k3).
+// A censored row (`cg` set) takes its partials from `cg` instead: the censored log-density's partials
+// in (f, R), order f, R, ff, fR, RR, fff, ffR, fRR, RRR, on the last two arguments; G is not read.
+struct LapRow {
+  const double *lhs;
+  const LapMap &m;
+  int nA, nd, ne;
+  const double *cg = nullptr;
+  LapRow(const double *l, const OuterCols &C) : lhs(l), m(C.lap), nA(C.lap.nA), nd(C.nd), ne(C.lap.neta) {}
+  double at(int c) const { return c < 0 ? 0.0 : lhs[c]; }
+  double u1(int i, int a) const { return at(m.U1[(size_t)i * nd + a]); }
+  double u2(int i, int a, int b) const { return at(m.U2[((size_t)i * nd + a) * nd + b]); }
+  double u3(int i, int a, int b, int c) const { return at(m.U3[(((size_t)i * ne + a) * ne + b) * nd + c]); }
+  // number of R arguments among the indices, or -1 when one is not a censoring argument
+  int nR(std::initializer_list<int> ix) const {
+    int n = 0;
+    for (int i : ix) {
+      if (i < nA - 2) return -1;
+      n += (i == nA - 1);
+    }
+    return n;
+  }
+  double l1(int i) const {
+    if (!cg) return at(m.L1[(size_t)i]);
+    const int n = nR({i});
+    return n < 0 ? 0.0 : cg[n];
+  }
+  double l2(int i, int j) const {
+    if (!cg) return at(m.L2[(size_t)i * nA + j]);
+    const int n = nR({i, j});
+    return n < 0 ? 0.0 : cg[2 + n];
+  }
+  double l3(int i, int j, int k) const {
+    if (!cg) return at(m.L3[((size_t)i * nA + j) * nA + k]);
+    const int n = nR({i, j, k});
+    return n < 0 ? 0.0 : cg[5 + n];
+  }
+};
+
+static double lapChainA2(const LapRow &R, int a, int b) {
+  double v = 0.0;
+  for (int i = 0; i < R.nA; ++i) {
+    v += R.l1(i) * R.u2(i, a, b);
+    const double ua = R.u1(i, a);
+    if (ua != 0.0) for (int j = 0; j < R.nA; ++j) v += R.l2(i, j) * ua * R.u1(j, b);
+  }
+  return v;
+}
+
+static double lapChainA3(const LapRow &R, int a, int b, int c) {
+  double v = 0.0;
+  for (int i = 0; i < R.nA; ++i) {
+    v += R.l1(i) * R.u3(i, a, b, c);
+    for (int j = 0; j < R.nA; ++j) {
+      v += R.l2(i, j) * (R.u2(i, a, b) * R.u1(j, c) + R.u2(i, a, c) * R.u1(j, b) + R.u2(i, b, c) * R.u1(j, a));
+      for (int k = 0; k < R.nA; ++k)
+        v += R.l3(i, j, k) * R.u1(i, a) * R.u1(j, b) * R.u1(k, c);
+    }
+  }
+  return v;
+}
+
+static void lapChainRow(const LapRow &R, const OuterCols &C, int ko, arma::cube &A, arma::mat *A3) {
+  for (size_t r = 0; r < C.iiF.size(); ++r) {
+    const int a = C.iiF[r], b = C.jjF[r];
+    const double v = lapChainA2(R, a, b);
+    A(ko, a, b) = v; A(ko, b, a) = v;
+  }
+  if (!A3 || C.lap.U3.empty()) return;
+  static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
+  for (size_t r = 0; r < C.i3.size(); ++r) {
+    const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
+    const double v = lapChainA3(R, t[0], t[1], t[2]);
+    for (int q = 0; q < 6; ++q) {
+      const int x = t[pm[q][0]], y = t[pm[q][1]], z = t[pm[q][2]];
+      if (x < R.ne && y < R.ne && z < R.nd) (*A3)(ko, x + R.ne * (y + R.ne * z)) = v;
+    }
+  }
+}
+
+// ll() outer model: apply the chain rule to this row when the model carries the tables
+static void lapChainFill(const double *lhs, const OuterCols &C, int ko, arma::cube &A, arma::mat &A3) {
+  if (C.lap.nA > 0) lapChainRow(LapRow(lhs, C), C, ko, A, C.hasA3() ? &A3 : nullptr);
+}
+
+// The censored partials of a row whose endpoint code rides along (censAux): the endpoint's transform
+// applied to the raw prediction, the observation and the limit, then the censored normal or t
+// log-density (likInner0's focei_tCensLl).  False leaves the row uncensored, as likInner0 scores it:
+// a distribution without a censored form, a t endpoint without its df, a prediction outside the
+// transform's domain.
+static bool lapCensAuxPartials(const double *lhs, const LapMap &m, double cens, double dv, double lim,
+                               double f, double r, double *cg) {
+  if (m.censAux.size() != 5) return false;
+  const int yj = (int)lhs[m.censAux[0]];
+  const double lam = lhs[m.censAux[1]], lo = lhs[m.censAux[2]], hi = lhs[m.censAux[3]];
+  int yj0 = yj, dist = 0, trans = 0;
+  _splitYj(&yj0, &dist, &trans);
+  double nu = 0.0;
+  if (dist == rxDistributionT || dist == rxDistributionCauchy) {
+    nu = lhs[m.censAux[4]];
+    if (!R_FINITE(nu) || nu <= 0.0) return false;
+  } else if (dist != rxDistributionNorm && dist != rxDistributionDnorm) {
+    return false;
+  }
+  double tb[4];
+  if (!censTbs3(f, lam, trans, lo, hi, tb) || !R_FINITE(tb[0])) return false;
+  const double dvT = _powerD(dv, lam, yj, lo, hi);
+  const double limT = R_FINITE(lim) ? _powerD(lim, lam, yj, lo, hi) : lim;
+  return censTaylorPartials(cens, dvT, limT, tb, r, nu, cg);
+}
+
+// A censored (M2/M3/M4) row of an ll() outer model: its log-density is the censored normal one in
+// the prediction f and variance R (likInner0's doCensNormal1), so its first, second and third
+// derivatives replace the row's a, A and A3.  A non-positive R is scored uncensored, as likInner0 does.
+static void lapCensFill(const double *lhs, const OuterCols &C, int ko, double cens, double dv,
+                        double lim, arma::mat &a, arma::cube &A, arma::mat &A3) {
+  if (C.lap.cens.size() != 2) return;
+  const double f = lhs[C.lap.cens[0]], r = lhs[C.lap.cens[1]];
+  if (!R_FINITE(r) || r <= 0.0) return;
+  double cg[9] = {0.0};
+  censNormalPartials(cens, dv, lim, f, r, 3, cg);
+  for (int q = 0; q < 9; ++q) cg[q] = -cg[q];   // partials of -logLik -> of logLik
+  LapRow R(lhs, C);
+  R.cg = cg;
+  for (int d = 0; d < C.nd; ++d) a(ko, d) = R.l1(R.nA - 2) * R.u1(R.nA - 2, d) + R.l1(R.nA - 1) * R.u1(R.nA - 1, d);
+  lapChainRow(R, C, ko, A, C.hasA3() ? &A3 : nullptr);
+}
+
+// The censored partials lapCensFill uses for a row with endpoint code yj (tests)
+// [[Rcpp::export]]
+NumericVector foceiLapCensPartials(double cens, double dv, double lim, double f, double r, double yj,
+                                   double lambda, double low, double hi, double nu) {
+  NumericVector out(9);
+  const double lhs[7] = {f, r, yj, lambda, low, hi, nu};
+  LapMap m;
+  m.censAux = {2, 3, 4, 5, 6};
+  if (!lapCensAuxPartials(lhs, m, cens, dv, lim, f, r, out.begin()))
+    std::fill(out.begin(), out.end(), NA_REAL);
+  return out;
+}
+
+// [[Rcpp::export]]
+List foceiLapChain(const arma::mat &M, List lap, IntegerVector iiF, IntegerVector jjF, int nd,
+                   IntegerVector i3, IntegerVector j3, IntegerVector k3) {
+  OuterCols C;
+  C.nd = nd;
+  C.lap.nA = as<int>(lap["nA"]); C.lap.neta = as<int>(lap["neta"]);
+  C.lap.L1 = _ivFrom(lap["L1"]); C.lap.L2 = _ivFrom(lap["L2"]); C.lap.L3 = _ivFrom(lap["L3"]);
+  C.lap.U1 = _ivFrom(lap["U1"]); C.lap.U2 = _ivFrom(lap["U2"]); C.lap.U3 = _ivFrom(lap["U3"]);
+  C.iiF = _ivFrom(iiF); C.jjF = _ivFrom(jjF);
+  C.i3 = _ivFrom(i3); C.j3 = _ivFrom(j3); C.k3 = _ivFrom(k3);
+  const arma::uword n = M.n_rows, ne = (arma::uword)C.lap.neta;
+  arma::cube A(n, (arma::uword)nd, (arma::uword)nd, arma::fill::zeros);
+  arma::mat A3(n, ne * ne * (arma::uword)nd, arma::fill::zeros);
+  std::vector<double> row((size_t)M.n_cols);
+  for (arma::uword k = 0; k < n; ++k) {
+    for (arma::uword c = 0; c < M.n_cols; ++c) row[(size_t)c] = M(k, c);
+    lapChainRow(LapRow(row.data(), C), C, (int)k, A, &A3);
+  }
+  return List::create(_["A"] = A, _["A3"] = A3);
 }
 
 // Read the per-fit setup from the list .foceiGradPooledSetup() builds.  Split out of the
@@ -17652,9 +17856,8 @@ Environment foceiFitCpp_(Environment e){
           // the M2/M3/M4 correction is armed (predFOffset >= 0, #992) that curvature is
           // stale for those rows.  Disarm the exact-Hessian branch and let
           // calcEtaHessian fall back to the Shi21 finite difference of the inner
-          // gradient, which does carry the correction.  (gradPooledCoreLL already
-          // refuses a censored fit outright, so the analytic outer gradient is
-          // unaffected.)
+          // gradient, which does carry the correction.  (gradPooledCoreLL takes a
+          // censored row from the outer model's censoring arguments, never innerHess2.)
           if (op_focei.predFOffset >= 0 &&
               (hasRxCens(getRxSolve_()) || hasRxLimit(getRxSolve_()))) {
             op_focei.predHess2Offset = -1;
@@ -20320,7 +20523,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // (nobs, nd, nd) of zeros.  Skipping the allocation only becomes safe once no R
     // caller reads these (8F.6); the AGQ node solve is the one that would benefit.
     E.f.set_size(nobs); E.a.zeros(nobs, nd); E.A.zeros(nobs, nd, nd);
-    if (!C.f3.empty()) E.A3.zeros(nobs, (arma::uword)neta * neta * nd);
+    if (C.hasA3()) E.A3.zeros(nobs, (arma::uword)neta * neta * nd);
     if (hasR) {
       E.R.set_size(nobs); E.aR.zeros(nobs, nd); E.AR.zeros(nobs, nd, nd);
       if (nsig > 0) {
@@ -20368,6 +20571,14 @@ static void outerSolveFill(int slot, rxSolveF *fns,
           if (a < neta && b < neta && c < nd)
             E.A3(ko, a + neta * (b + neta * c)) = v;
         }
+      }
+      lapChainFill(lhs, C, ko, E.A, E.A3);
+      if (!C.lap.cens.empty()) {
+        const int cens = hasRxCens(rx) ? getIndCens(ind, kk) : 0;
+        double lim = hasRxLimit(rx) ? getIndLimit(ind, kk) : R_NegInf;
+        if (ISNA(lim)) lim = R_NegInf;
+        if (cens != 0 || R_FINITE(lim))
+          lapCensFill(lhs, C, ko, (double)cens, getIndDv(ind, kk), lim, E.a, E.A, E.A3);
       }
       if (hasR) {
         E.R[ko] = lhs[rvarf];
@@ -21156,7 +21367,7 @@ static void etaModePolish(const FoceiGradPooledSetup &G, const std::vector<doubl
   const double convTol = G.ebeTol;
   // exact H only: the model must carry the eta x eta second-order block (f2, and rvar2 when
   // R has eta derivatives)
-  if (G.f2.empty() || (!G.rvar1.empty() && G.rvar2.empty())) return;
+  if (!G.hasF2() || (!G.rvar1.empty() && G.rvar2.empty())) return;
   const bool hasCens = hasRxCens(rx), hasLimit = hasRxLimit(rx);
   std::vector<char> active((size_t)nsub, 1);
   std::vector<double> bestS((size_t)nsub, R_PosInf);
@@ -21555,9 +21766,10 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   if (!outerColsWithin(G, odeSwapNlhs(odeSlotOuter))) return false;
   const int nsub = (int)getRxNsub(rx);
   if ((int)ebesIn.n_rows != nsub || (int)ebesIn.n_cols != neta) return false;
-  // Censored (M2/M3/M4) observations enter an ll() objective as -logPhi, a contribution
-  // the log-density augmented model does not carry.  Mirror the R gate.
-  if (hasRxCens(rx) || hasRxLimit(rx)) return false;
+  // Censored (M2/M3/M4) observations enter an ll() objective as -logPhi: only an outer model
+  // that carries their prediction and variance (lap.cens) can differentiate them.
+  const bool censData = hasRxCens(rx) || hasRxLimit(rx);
+  if (censData && G.lap.cens.size() != 2) return false;
   // the Laplace mode: polished inside the inner (innerEtaPolish), so the objective was
   // evaluated at these same etas
   const arma::mat &ebes = ebesIn;
@@ -21567,7 +21779,8 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
 
   // Prefer the eta-only 2nd-order model for the 2*(nth+nom) perturbation solves; fall
   // back to the full augmented model when it is unavailable or cannot pool.
-  const bool useHess2 = (op_focei.predHess2Offset >= 0) && (rxHess2.calc_lhs != NULL) &&
+  // innerHess2 carries the uncensored log-density, so censored data keeps the outer model.
+  const bool useHess2 = !censData && (op_focei.predHess2Offset >= 0) && (rxHess2.calc_lhs != NULL) &&
     odeSwapLoaded(odeSlotHess2) && (odeSwapCanPool(odeSlotHess2) == odeDenyNone) &&
     odeSwapCheckLhsWidth(odeSlotHess2, &rxHess2, rx, op);
 
@@ -21586,7 +21799,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   // (omega and mu-theta rows move only the eta); a non-mu theta needs its own direction.
   // A parameter it does not cover keeps the central difference below.
   std::vector<char> dir3((size_t)G.nd, 0), exactP((size_t)(nth + nom), 0);
-  bool eta3 = !G.f3.empty();
+  bool eta3 = G.hasA3();
   if (eta3) {
     for (size_t r = 0; r < G.k3.size(); ++r) {
       const int t[3] = {G.i3[r], G.j3[r], G.k3[r]};

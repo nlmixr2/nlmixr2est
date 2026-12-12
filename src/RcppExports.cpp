@@ -346,6 +346,44 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// foceiLapCensPartials
+NumericVector foceiLapCensPartials(double cens, double dv, double lim, double f, double r, double yj, double lambda, double low, double hi, double nu);
+RcppExport SEXP _nlmixr2est_foceiLapCensPartials(SEXP censSEXP, SEXP dvSEXP, SEXP limSEXP, SEXP fSEXP, SEXP rSEXP, SEXP yjSEXP, SEXP lambdaSEXP, SEXP lowSEXP, SEXP hiSEXP, SEXP nuSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< double >::type cens(censSEXP);
+    Rcpp::traits::input_parameter< double >::type dv(dvSEXP);
+    Rcpp::traits::input_parameter< double >::type lim(limSEXP);
+    Rcpp::traits::input_parameter< double >::type f(fSEXP);
+    Rcpp::traits::input_parameter< double >::type r(rSEXP);
+    Rcpp::traits::input_parameter< double >::type yj(yjSEXP);
+    Rcpp::traits::input_parameter< double >::type lambda(lambdaSEXP);
+    Rcpp::traits::input_parameter< double >::type low(lowSEXP);
+    Rcpp::traits::input_parameter< double >::type hi(hiSEXP);
+    Rcpp::traits::input_parameter< double >::type nu(nuSEXP);
+    rcpp_result_gen = Rcpp::wrap(foceiLapCensPartials(cens, dv, lim, f, r, yj, lambda, low, hi, nu));
+    return rcpp_result_gen;
+END_RCPP
+}
+// foceiLapChain
+List foceiLapChain(const arma::mat& M, List lap, IntegerVector iiF, IntegerVector jjF, int nd, IntegerVector i3, IntegerVector j3, IntegerVector k3);
+RcppExport SEXP _nlmixr2est_foceiLapChain(SEXP MSEXP, SEXP lapSEXP, SEXP iiFSEXP, SEXP jjFSEXP, SEXP ndSEXP, SEXP i3SEXP, SEXP j3SEXP, SEXP k3SEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type M(MSEXP);
+    Rcpp::traits::input_parameter< List >::type lap(lapSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type iiF(iiFSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type jjF(jjFSEXP);
+    Rcpp::traits::input_parameter< int >::type nd(ndSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type i3(i3SEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type j3(j3SEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type k3(k3SEXP);
+    rcpp_result_gen = Rcpp::wrap(foceiLapChain(M, lap, iiF, jjF, nd, i3, j3, k3));
+    return rcpp_result_gen;
+END_RCPP
+}
 // foceiGradPooledSetupLoad_
 bool foceiGradPooledSetupLoad_(List st);
 RcppExport SEXP _nlmixr2est_foceiGradPooledSetupLoad_(SEXP stSEXP) {
