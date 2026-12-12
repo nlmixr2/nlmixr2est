@@ -72,15 +72,16 @@ NULL
 
 #' Why censored observations keep the Laplace adjoint off, or `NULL`
 #'
-#' A censored row of a Gaussian endpoint (any transform) is scored by the censored normal density on the
-#' transformed scale; the objective scores censored rows of the other ll() endpoints by their own density.
+#' A censored row of a Gaussian, t or cauchy endpoint (any transform) is scored by the censored normal or t density
+#' on the transformed scale; the objective scores censored rows of the other ll() endpoints by their own density.
+#' The censored t density is seeded for a constant nu only (`dt(5)` fixes it; `nu <- 5` estimates it).
 #' @param ui model UI
 #' @return character(1) or `NULL`
 #' @noRd
 .foceiLapAdjCensWhy <- function(ui) {
-  .d <- as.character(ui$predDfFocei$distribution)
-  if (any(.d %in% c("t", "cauchy"))) {
-    return("censored observations (CENS / LIMIT) of a t or cauchy endpoint are not covered")
+  .ini <- ui$iniDf
+  if (any(ui$predDfFocei$distribution == "t") && any(.ini$err %in% "t" & !.ini$fix)) {
+    return("censored observations (CENS / LIMIT) of a t endpoint with an estimated nu are not covered")
   }
   NULL
 }
@@ -310,16 +311,20 @@ NULL
   if (isTRUE(split$facts$cens)) {
     # censored observations: the transformed prediction, the variance, their eta derivatives and their
     # W-contractions (the censored density's arguments) are outputs too, then the row's transform, which the
-    # censored density applies to DV and LIMIT.  A row with no positive variance (an endpoint without one, as
-    # ll()) is scored by its own density, as the objective scores it.
+    # censored density applies to DV and LIMIT, and the t degrees of freedom.  A row with no positive variance (an
+    # endpoint without one, as ll()) is scored by its own density, as the objective scores it.
     .pf <- .foceiLapCensPred(.s)
     .rr <- get0("rx_r_", envir = .s, inherits = FALSE)
     if (is.null(.pf) || is.null(.rr)) {
       .pf <- .rr <- symengine::S(0)
     }
     .rr <- symengine::S(.rr)
+    .nu <- get0("rx_nu_", envir = .s, inherits = FALSE)
+    if (!is.null(.nu) && any(.rxFoceiCarryFreeSyms(symengine::S(.nu)) %in% c(.eta, split$adjTheta))) {
+      return(.foceiAnalyticNote("censored observations of a t endpoint with an estimated nu are not covered"))
+    }
     .tbs <- vapply(
-      c("rx_yj_", "rx_lambda_", "rx_low_", "rx_hi_"),
+      c("rx_yj_", "rx_lambda_", "rx_low_", "rx_hi_", "rx_nu_"),
       function(.v) {
         .e <- get0(.v, envir = .s, inherits = FALSE)
         if (is.null(.e)) "0" else .toRx(symengine::S(.e))
@@ -334,7 +339,7 @@ NULL
       setNames(vapply(.eta, function(.p) .toRx(.g1(.rr, .p)), ""), paste0("rx_cr1_", .eta)),
       rx_ckf_ = .toRx(.con(.pf, function(.p, .r) .g2n(.pf, .p, .r))),
       rx_ckr_ = .toRx(.con(.rr, function(.p, .r) .g2n(.rr, .p, .r))),
-      setNames(.tbs, c("rx_cyj_", "rx_clam_", "rx_clo_", "rx_chi_"))
+      setNames(.tbs, c("rx_cyj_", "rx_clam_", "rx_clo_", "rx_chi_", "rx_cnu_"))
     )
   }
   .adj <- .foceiAdjointBody(

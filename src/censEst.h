@@ -781,6 +781,203 @@ static inline void censNormalDvPartials(double cens, double limDv, double lim,
   *rhoDv = rd;
   *rhoLim = rl;
 }
+
+// Partials of the censored Student-t objective rho = -logLik-per-obs (doCensT1(), transformed scale) in the
+// prediction f and the variance r, up to the third order, for M2/M3/M4: out[0..8] = rho_f, rho_r, rho_ff, rho_fr,
+// rho_rr, rho_fff, rho_ffr, rho_frr, rho_rrr (censNormalPartials()'s layout).  nu is a constant.
+//
+// Formed by forward propagation of third-order jets in (f, r): z = c (a - f) / sqrt(r) is a jet, and the log
+// probabilities are univariate (log T(z)) or bivariate (log(T(z1) - T(z2)), M4) functions of it whose z
+// derivatives need only the density: d/dz log T = p / T, and p' / p = -(nu + 1) z / (nu + z^2).
+
+// a jet: value, gradient, Hessian and third derivative tensor in (f, r)
+struct CensJet {
+  double v = 0.0, g[2] = {0.0, 0.0}, h[2][2] = {{0.0, 0.0}, {0.0, 0.0}};
+  double t[2][2][2] = {{{0.0, 0.0}, {0.0, 0.0}}, {{0.0, 0.0}, {0.0, 0.0}}};
+};
+
+static inline CensJet censJetVar(double v, int i) {
+  CensJet x;
+  x.v = v;
+  x.g[i] = 1.0;
+  return x;
+}
+
+static inline CensJet censJetAxpy(double a, const CensJet &x, double b, const CensJet &y) {
+  CensJet o;
+  o.v = a * x.v + b * y.v;
+  for (int i = 0; i < 2; ++i) {
+    o.g[i] = a * x.g[i] + b * y.g[i];
+    for (int j = 0; j < 2; ++j) {
+      o.h[i][j] = a * x.h[i][j] + b * y.h[i][j];
+      for (int k = 0; k < 2; ++k) o.t[i][j][k] = a * x.t[i][j][k] + b * y.t[i][j][k];
+    }
+  }
+  return o;
+}
+
+static inline CensJet censJetMul(const CensJet &x, const CensJet &y) {
+  CensJet o;
+  o.v = x.v * y.v;
+  for (int i = 0; i < 2; ++i) {
+    o.g[i] = x.g[i] * y.v + x.v * y.g[i];
+    for (int j = 0; j < 2; ++j) {
+      o.h[i][j] = x.h[i][j] * y.v + x.g[i] * y.g[j] + x.g[j] * y.g[i] + x.v * y.h[i][j];
+      for (int k = 0; k < 2; ++k) {
+        o.t[i][j][k] = x.t[i][j][k] * y.v + x.v * y.t[i][j][k] +
+          x.h[i][j] * y.g[k] + x.h[i][k] * y.g[j] + x.h[j][k] * y.g[i] +
+          x.g[i] * y.h[j][k] + x.g[j] * y.h[i][k] + x.g[k] * y.h[i][j];
+      }
+    }
+  }
+  return o;
+}
+
+// phi(x) for a scalar function with derivatives d[0..3] at x.v (Faa di Bruno)
+static inline CensJet censJetApply(const CensJet &x, const double *d) {
+  CensJet o;
+  o.v = d[0];
+  for (int i = 0; i < 2; ++i) {
+    o.g[i] = d[1] * x.g[i];
+    for (int j = 0; j < 2; ++j) {
+      o.h[i][j] = d[2] * x.g[i] * x.g[j] + d[1] * x.h[i][j];
+      for (int k = 0; k < 2; ++k) {
+        o.t[i][j][k] = d[3] * x.g[i] * x.g[j] * x.g[k] +
+          d[2] * (x.h[i][j] * x.g[k] + x.h[i][k] * x.g[j] + x.h[j][k] * x.g[i]) + d[1] * x.t[i][j][k];
+      }
+    }
+  }
+  return o;
+}
+
+// G(x, y) with value G[0], gradient G[1..2] (x, y), Hessian G[3..5] (xx, xy, yy), third G[6..9] (xxx, xxy, xyy, yyy)
+static inline CensJet censJetApply2(const CensJet &x, const CensJet &y, const double *G) {
+  const CensJet *u[2] = {&x, &y};
+  const double G2[2][2] = {{G[3], G[4]}, {G[4], G[5]}};
+  double G3[2][2][2];
+  for (int a = 0; a < 2; ++a)
+    for (int b = 0; b < 2; ++b)
+      for (int c = 0; c < 2; ++c) G3[a][b][c] = G[6 + a + b + c];
+  CensJet o;
+  o.v = G[0];
+  for (int i = 0; i < 2; ++i) {
+    for (int a = 0; a < 2; ++a) o.g[i] += G[1 + a] * u[a]->g[i];
+    for (int j = 0; j < 2; ++j) {
+      for (int a = 0; a < 2; ++a) {
+        o.h[i][j] += G[1 + a] * u[a]->h[i][j];
+        for (int b = 0; b < 2; ++b) o.h[i][j] += G2[a][b] * u[a]->g[i] * u[b]->g[j];
+      }
+      for (int k = 0; k < 2; ++k) {
+        double s = 0.0;
+        for (int a = 0; a < 2; ++a) {
+          s += G[1 + a] * u[a]->t[i][j][k];
+          for (int b = 0; b < 2; ++b) {
+            s += G2[a][b] * (u[a]->h[i][j] * u[b]->g[k] + u[a]->h[i][k] * u[b]->g[j] + u[a]->h[j][k] * u[b]->g[i]);
+            for (int c = 0; c < 2; ++c) s += G3[a][b][c] * u[a]->g[i] * u[b]->g[j] * u[c]->g[k];
+          }
+        }
+        o.t[i][j][k] = s;
+      }
+    }
+  }
+  return o;
+}
+
+// d log p / dz and its derivative for the t density
+static inline void censTScore(double z, double nu, double *s, double *s1) {
+  const double q = nu + z * z;
+  *s = -(nu + 1.0) * z / q;
+  *s1 = -(nu + 1.0) * (nu - z * z) / (q * q);
+}
+
+// log T(z) and its z derivatives up to the third order
+static inline void censTLogCdf(double z, double nu, double *d) {
+  const double lT = R::pt(z, nu, 1, 1);
+  const double hz = exp(R::dt(z, nu, 1) - lT);
+  double s, s1;
+  censTScore(z, nu, &s, &s1);
+  d[0] = lT;
+  d[1] = hz;
+  d[2] = hz * (s - hz);
+  d[3] = d[2] * (s - hz) + hz * (s1 - d[2]);
+}
+
+// log(T(z1) - T(z2)), z1 > z2, and its partials (censJetApply2's layout)
+static inline void censTLogDiff(double z1, double z2, double nu, double *G) {
+  const double lD = logspace_sub(R::pt(z1, nu, 1, 1), R::pt(z2, nu, 1, 1));
+  const double u1 = exp(R::dt(z1, nu, 1) - lD), u2 = -exp(R::dt(z2, nu, 1) - lD);
+  double s1, s1p, s2, s2p;
+  censTScore(z1, nu, &s1, &s1p);
+  censTScore(z2, nu, &s2, &s2p);
+  const double g11 = u1 * (s1 - u1), g12 = -u1 * u2, g22 = u2 * (s2 - u2);
+  G[0] = lD;
+  G[1] = u1;
+  G[2] = u2;
+  G[3] = g11;
+  G[4] = g12;
+  G[5] = g22;
+  G[6] = g11 * (s1 - u1) + u1 * (s1p - g11);
+  G[7] = g12 * (s1 - 2.0 * u1);
+  G[8] = g12 * (s2 - 2.0 * u2);
+  G[9] = g22 * (s2 - u2) + u2 * (s2p - g22);
+}
+
+// c (a - f) / sqrt(r) as a jet in (f, r), given s = r^-1/2 as a jet
+static inline CensJet censTZ(double c, double a, const CensJet &f, const CensJet &s) {
+  CensJet e = censJetAxpy(-c, f, 0.0, f);
+  e.v += c * a;
+  return censJetMul(e, s);
+}
+
+static inline void censTPartials(double cens, double limDv, double lim, double f0, double r0, double nu,
+                                 double *out) {
+  const CensJet f = censJetVar(f0, 0), r = censJetVar(r0, 1);
+  const double sd = sqrt(r0);
+  const double dS[4] = {1.0 / sd, -0.5 / (sd * r0), 0.75 / (sd * r0 * r0), -1.875 / (sd * r0 * r0 * r0)};
+  const CensJet s = censJetApply(r, dS);   // r^-1/2
+  CensJet rho;
+  if (isM2(cens, lim)) {
+    // -ll + log P(other side of lim): the t log-density of the observation plus the tail
+    const CensJet e = censTZ(1.0, limDv, f, s);   // (dv - f) / sd
+    double dL[4];
+    // -ll = (nu + 1) / 2 log(1 + e^2 / nu) + log(sd) (+ a constant)
+    dL[0] = 0.5 * (nu + 1.0) * log1p(e.v * e.v / nu);
+    dL[1] = (nu + 1.0) * e.v / (nu + e.v * e.v);
+    dL[2] = (nu + 1.0) * (nu - e.v * e.v) / ((nu + e.v * e.v) * (nu + e.v * e.v));
+    dL[3] = 2.0 * (nu + 1.0) * e.v * (e.v * e.v - 3.0 * nu) /
+      ((nu + e.v * e.v) * (nu + e.v * e.v) * (nu + e.v * e.v));
+    const double dLr[4] = {0.5 * log(r0), 0.5 / r0, -0.5 / (r0 * r0), 1.0 / (r0 * r0 * r0)};
+    const CensJet w = censTZ(-m2Sign(limDv, lim), lim, f, s);   // T(w) = P(the other side)
+    double dT[4];
+    censTLogCdf(w.v, nu, dT);
+    rho = censJetAxpy(1.0, censJetApply(e, dL), 1.0, censJetApply(r, dLr));
+    rho = censJetAxpy(1.0, rho, 1.0, censJetApply(w, dT));
+  } else if (hasFiniteLimit(lim)) {
+    // M4: -(log(T(z1) - T(z2)) - log T(-z2))
+    const CensJet z1 = censTZ(cens, limDv, f, s), z2 = censTZ(cens, lim, f, s);
+    double G[10], dT[4];
+    censTLogDiff(z1.v, z2.v, nu, G);
+    const CensJet mz2 = censJetAxpy(-1.0, z2, 0.0, z2);
+    censTLogCdf(mz2.v, nu, dT);
+    rho = censJetAxpy(-1.0, censJetApply2(z1, z2, G), 1.0, censJetApply(mz2, dT));
+  } else {
+    // M3: -log T(z)
+    const CensJet z = censTZ(cens, limDv, f, s);
+    double dT[4];
+    censTLogCdf(z.v, nu, dT);
+    rho = censJetAxpy(-1.0, censJetApply(z, dT), 0.0, z);
+  }
+  out[0] = rho.g[0];
+  out[1] = rho.g[1];
+  out[2] = rho.h[0][0];
+  out[3] = rho.h[0][1];
+  out[4] = rho.h[1][1];
+  out[5] = rho.t[0][0][0];
+  out[6] = rho.t[0][0][1];
+  out[7] = rho.t[0][1][1];
+  out[8] = rho.t[1][1][1];
+}
+
 #undef hasFiniteLimit
 #undef isM2
 #undef m2Sign

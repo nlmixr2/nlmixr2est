@@ -292,7 +292,7 @@ nmTest({
   # reference is a finite difference of the objective
   # the fit's own gradient at the start against a Richardson difference of its objective, the route ran, and the
   # objective with the flag off
-  .censFdCheck <- function(mod, dat) {
+  .censFdCheck <- function(mod, dat, tolerance = 1e-5) {
     .st <- new.env()
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       .st$f <- fn(par)
@@ -320,7 +320,7 @@ nmTest({
     expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 0L)
     expect_gt(.r$fit$env$nAdjSeeded, 0L)
     expect_true(length(.st$g) > 0L && all(is.finite(.st$g)))
-    expect_equal(.st$g, .st$fd, tolerance = 1e-5)
+    expect_equal(.st$g, .st$fd, tolerance = tolerance)
     expect_equal(.st$f, .fit(mod, dat, FALSE)$objf, tolerance = 1e-6)
   }
   # theophylline with the observations below 1.5 censored (M3: CENS = 1, DV = the limit)
@@ -361,6 +361,78 @@ nmTest({
     .skipAdj()
     .censFdCheck(.errMod("lnorm(add.sd)"), .censData())
     .censFdCheck(.errMod("add(add.sd) + boxCox(lam)", "; lam <- fix(0.5)"), .censData(limit = 0.01))
+  })
+
+  # a t or cauchy endpoint with a constant nu: the censored t density (doCensT1) to the third order (#1875).  The
+  # objective's inner Hessian of such data is a finite difference whose error, for heavy tails, moves its slope by
+  # about 1e-4 (central against forward differences), hence the reference's tolerance
+  test_that("censored observations of a t or cauchy endpoint (M2, M3, M4): gradient equal to finite differences", {
+    .skipAdj()
+    .tol <- 1e-3
+    .tMod <- .errMod("add(add.sd) + dt(nu)", "; nu <- fix(5)")
+    .censFdCheck(.tMod, .censData(), tolerance = .tol)
+    .censFdCheck(.errMod("add(add.sd) + dcauchy()"), .censData(), tolerance = .tol)
+    .censFdCheck(.errMod("lnorm(add.sd) + dt(nu)", "; nu <- fix(5)"), .censData(limit = 0.01), tolerance = .tol)
+    # M2: the observations above 1.5, LIMIT = 1.5
+    .d <- nlmixr2data::theo_sd
+    .d <- .d[!(.d$EVID == 0 & (.d$TIME == 0 | .d$DV < 1.5)), ]
+    .d$LIMIT <- ifelse(.d$EVID == 0, 1.5, NA_real_)
+    .censFdCheck(.tMod, .d, tolerance = .tol)
+  })
+
+  # two endpoints: the transform and nu switch with the row's endpoint; upper (CENS = -1) and lower limits
+  test_that("censored rows of a t endpoint next to a count endpoint (CENS = 1 and -1): gradient equal to finite differences", {
+    .skipAdj()
+    .two <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tb <- 1.5
+        ts <- 0.1
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        eta.b ~ 0.1
+        add.sd <- 0.7
+        nu <- fix(5)
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        lam <- exp(tb + eta.b - ts * cp)
+        cp ~ add(add.sd) + dt(nu)
+        cnt ~ dpois(lam) | cnt
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    names(.d) <- tolower(names(.d))
+    .d <- .d[!(.d$evid == 0 & .d$time == 0), ]
+    .d$cmt <- NULL
+    .d$dvid <- "cp"
+    .d$cens <- 0L
+    .lo <- .d$evid == 0 & .d$dv < 1.5
+    .hi <- .d$evid == 0 & .d$dv > 9
+    .d$cens[.lo] <- 1L
+    .d$dv[.lo] <- 1.5
+    .d$cens[.hi] <- -1L
+    .d$dv[.hi] <- 9
+    .o <- .d[.d$evid == 0, ]
+    .o$dvid <- "cnt"
+    .o$cens <- 0L
+    .o$dv <- qpois(0.3 + 0.04 * ((seq_len(nrow(.o)) * 7) %% 10), exp(1.5 - 0.1 * .o$dv))
+    .d <- rbind(.d, .o)
+    .d <- .d[order(.d$id, .d$time, -.d$evid), ]
+    .censFdCheck(.two, .d, tolerance = 1e-3)
+  })
+
+  test_that("censored observations of a t endpoint with an estimated nu keep the forward gradient, said once", {
+    .skipAdj()
+    .r <- .fitMsg(.errMod("add(add.sd) + dt(nu)", "; nu <- 5"), .censData(), .ctl(TRUE))
+    expect_length(grep("estimated nu are not covered", .r$msg, value = TRUE, fixed = TRUE), 1L)
   })
 
   # censored rows of an ll() endpoint are scored by its own density, as the objective scores them
@@ -588,8 +660,11 @@ nmTest({
     }
     .x$facts$anySs2 <- FALSE
     .x$facts$cens <- TRUE
-    .x$ui <- list(predDfFocei = data.frame(distribution = "t", transform = "untransformed"))
-    expect_match(.foceiLapAdjTable$control$censoring(.x), "censored", fixed = TRUE)
+    .ini <- data.frame(name = c("add.sd", "nu"), err = c("add", "t"), fix = c(FALSE, FALSE))
+    .x$ui <- list(predDfFocei = data.frame(distribution = "t", transform = "untransformed"), iniDf = .ini)
+    expect_match(.foceiLapAdjTable$control$censoring(.x), "estimated nu", fixed = TRUE)
+    .x$ui$iniDf$fix[2] <- TRUE
+    expect_null(.foceiLapAdjTable$control$censoring(.x))
     .x$ui <- list(predDfFocei = data.frame(distribution = "dnorm", transform = "untransformed"))
     expect_null(.foceiLapAdjTable$control$censoring(.x))
     .x$ui <- list(predDfFocei = data.frame(distribution = c("dnorm", "pois"), transform = c("lnorm", "untransformed")))
