@@ -2411,12 +2411,16 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @param ... passed to `rxode2::.rxSens()`
 #' @param prune pruning (default: the env's decision)
 #' @noRd
-.nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune)) {
-  if ("prune" %in% names(formals(rxode2::.rxSens))) {
-    rxode2::.rxSens(s, ..., prune = prune)
-  } else {
-    rxode2::.rxSens(s, ...)
+.nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune), share = FALSE) {
+  .f <- names(formals(rxode2::.rxSens))
+  .a <- list(s, ...)
+  if ("prune" %in% .f) {
+    .a$prune <- prune
   }
+  if (isTRUE(share) && "share" %in% .f) {
+    .a$share <- TRUE
+  }
+  do.call(rxode2::.rxSens, .a)
 }
 
 #' Symbol of a sensitivity state, `S(0)` when pruned
@@ -4818,6 +4822,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .fast,
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
+    # the forward outer model text is written shared (a different compiled model)
+    if (.fast && .foceiOuterShare()) "outerShare",
     .foceType,
     .agqNodes,
     .constCovs,
