@@ -216,6 +216,11 @@
 #'   information; a larger value gives a less noisy covariance.  Ignored by other
 #'   covariance methods.
 #'
+#' @param nmcCov Number of Markov chains in the \code{covMethod="sa"} covariance
+#'   phase.  \code{0} (default) keeps the \code{nmc} estimation chains; a larger
+#'   value adds chains for that phase only, started from the estimation chains.
+#'   Not used by mixture or general-likelihood models.
+#'
 #' @param logLik boolean indicating that log-likelihood should be
 #'     calculate by Gaussian quadrature.
 #'
@@ -579,6 +584,7 @@ saemControl <- function(
   covFull = TRUE,
   covNewtonWarn = 1,
   nSaCov = 500L,
+  nmcCov = 0L,
   calcTables = TRUE,
   logLik = FALSE,
   nnodesGq = 3,
@@ -658,6 +664,7 @@ saemControl <- function(
   iovMethod <- match.arg(iovMethod)
   checkmate::assertIntegerish(seed, any.missing = FALSE, len = 1)
   checkmate::assertIntegerish(nSaCov, lower = 1, len = 1, any.missing = FALSE)
+  checkmate::assertIntegerish(nmcCov, lower = 0, len = 1, any.missing = FALSE)
   if (!is.null(.xtra$mcmc)) {
     #mcmc = list(niter = c(nBurn, nEm), nmc = nmc, nu = nu),
     checkmate::assertIntegerish(.xtra$mcmc$niter, len = 2, lower = 0, any.missing = FALSE, .var.name = "mcmc$niter")
@@ -927,6 +934,7 @@ saemControl <- function(
     covFull = covFull,
     covNewtonWarn = .covNewtonWarnArg(covNewtonWarn),
     nSaCov = as.integer(nSaCov),
+    nmcCov = as.integer(nmcCov),
     logLik = logLik,
     calcTables = calcTables,
     muRefCov = muRefCov,

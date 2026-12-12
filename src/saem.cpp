@@ -4,6 +4,7 @@
 #include <thread>
 #include <chrono>
 #include <vector>
+#include <climits>
 #include <algorithm>
 #include <functional>
 #include <R_ext/Rdynload.h>
@@ -745,16 +746,23 @@ struct saemSeedLayout {
   uint64_t nuMass = 0; // mass-matrix kernel steps, phi1 block only, after kernel 1
   uint64_t nComp = 1, nM = 0, nmc = 0, ntotal = 0;
   uint64_t nuFirst = 20; // kernel-step multiplier at kiter 0
+  // saemControl(nmcCov=): from iteration covStart (>= 1) on, nmcCov chains
+  int covStart = INT_MAX;
+  uint64_t nMCov = 0, nmcCov = 0;
+  uint64_t nMAt(int kiter) const { return kiter >= covStart ? nMCov : nM; }
+  uint64_t nmcAt(int kiter) const { return kiter >= covStart ? nmcCov : nmc; }
   // MCMC steps per component; nu is nuFirst x at kiter 0
   uint64_t steps(int kiter) const {
     uint64_t f = kiter == 0 ? nuFirst : 1u;
     return f * (2u * (nu[0] + nu[1]) + nu[2] * (nphi[0] + nphi[1]) + nuMass);
   }
   uint64_t stride(int kiter) const {
-    return nComp * (steps(kiter) * nM + nmc * ntotal);
+    return nComp * (steps(kiter) * nMAt(kiter) + nmcAt(kiter) * ntotal);
   }
   uint64_t iterBase(int kiter) const {
-    return kiter == 0 ? 0u : stride(0) + (uint64_t)(kiter - 1) * stride(1);
+    if (kiter == 0) return 0u;
+    if (kiter <= covStart) return stride(0) + (uint64_t)(kiter - 1) * stride(1);
+    return iterBase(covStart) + (uint64_t)(kiter - covStart) * stride(covStart);
   }
   // first seed of a step; block 0 is phi1, 1 is phi0
   uint64_t step(int kiter, int comp, int block, int method, int u, int k1) const {
@@ -766,12 +774,12 @@ struct saemSeedLayout {
     else if (method == 4) s += f * nu[0] + (uint64_t)u;
     else if (method == 2) s += f * (nu[0] + mb) + (uint64_t)u;
     else s += f * (nu[0] + mb + nu[1]) + (uint64_t)u * nphi[block] + (uint64_t)k1;
-    return iterBase(kiter) + s * nM;
+    return iterBase(kiter) + s * nMAt(kiter);
   }
   // first seed of chain k's observations
   uint64_t cens(int kiter, int comp, int k) const {
-    return iterBase(kiter) + nComp * steps(kiter) * nM +
-      ((uint64_t)comp * nmc + (uint64_t)k) * ntotal;
+    return iterBase(kiter) + nComp * steps(kiter) * nMAt(kiter) +
+      ((uint64_t)comp * nmcAt(kiter) + (uint64_t)k) * ntotal;
   }
 };
 
@@ -880,6 +888,9 @@ static inline double saemGenLikCens(const double *lhs, double cens, double lim, 
 }
 
 // class def starts
+void setupRx(List &opt, SEXP evtIn, int nmc, int N);
+static inline void saemSetLhsInis();
+
 class SAEM {
   typedef mat (*user_funct) (const mat&, const mat&, const List&);
 
@@ -3069,6 +3080,10 @@ public:
     // information decoupled from the cooling schedule (cf. Monolix "stochastic
     // approximation" standard errors; Kuhn & Lavielle 2005).  nSaCov==0 is a no-op.
     nSaCov = x.containsElementNamed("nSaCov") ? as<int>(x["nSaCov"]) : 0;
+    nmcEst = nmc;
+    nmcCov = x.containsElementNamed("nmcCov") ? as<int>(x["nmcCov"]) : 0;
+    _setupOpt = as<List>(x["opt"]);
+    _setupEvt = x["evt"];
     emStepExp = x.containsElementNamed("emStepExp") ? as<double>(x["emStepExp"]) : 1.0;
     autoStopOn = x.containsElementNamed("autoStop") && as<int>(x["autoStop"]) != 0;
     saCovStopOn = nSaCov > 0 && x.containsElementNamed("saCovAutoStop") &&
@@ -3684,6 +3699,65 @@ public:
     _burnTolRefreshN++;
   }
 
+  // rebuild the rxode2 solve for nNew chains; chain c of a subject keeps the
+  // tolFactor of chain c % nmc
+  void resetupChains(int nNew) {
+    const int nOld = nmc;
+    std::vector<double> tf((size_t)N * nOld);
+    for (int r = 0; r < N * nOld; ++r) tf[r] = getIndTolFactor(getSolvingOptionsInd(_rx, r));
+    setupRx(_setupOpt, _setupEvt, nNew, N);
+    saemSetLhsInis();
+    _rx = getRxSolve_();
+    for (int r = 0; r < N * nNew; ++r) {
+      setIndTolFactor(getSolvingOptionsInd(_rx, r), tf[(size_t)((r / N) % nOld) * N + r % N]);
+    }
+    nmSeqSeedStart(saemSeed, _seedReserved);
+    nmc = nNew;
+    nM = N * nNew;
+    mx.nM = nM;
+    DYF = zeros<mat>(mlen, nM);
+    phi.set_size(N, nphi, nmc);
+  }
+
+  void refreshFsave() {
+    mat fr = user_fn(phiM, evt, optM);
+    fsave = fr.col(0);
+    cens = fr.col(1);
+    limit = fr.col(2);
+  }
+
+  // enter the SA covariance phase with nmcCov chains; chain c starts at chain c % nmc
+  void growChains() {
+    const int nOld = nmc, nNew = nmcCov;
+    uvec r(N * nNew);
+    for (int i = 0; i < N * nNew; ++i) r(i) = (uword)(((i / N) % nOld) * N + i % N);
+    _ixIdMEst = ix_idM;
+    _ueEst = current_saem_state->_saemUE;
+    phiM = mat(phiM.rows(r));
+    current_saem_state->_saemUE = mat(_ueEst.rows(r));
+    const uword nObs = _ixIdMEst(N - 1, 1) + 1;  // observations of one chain
+    ix_idM.set_size(N * nNew, 2);
+    for (int c = 0; c < nNew; ++c) {
+      for (int i = 0; i < N; ++i) {
+        ix_idM(c * N + i, 0) = _ixIdMEst(i, 0) + (uword)c * nObs;
+        ix_idM(c * N + i, 1) = _ixIdMEst(i, 1) + (uword)c * nObs;
+      }
+    }
+    resetupChains(nNew);
+    refreshFsave();
+    chainsGrown = true;
+  }
+
+  // back to the estimation chains, at the snapshot taken entering the phase
+  void shrinkChains() {
+    phiM = _savPhiM;
+    ix_idM = _ixIdMEst;
+    current_saem_state->_saemUE = _ueEst;
+    resetupChains(nmcEst);
+    refreshFsave();
+    chainsGrown = false;
+  }
+
   void saem_fit() {
     _seedLayout.nu[0] = (uint64_t)nu(0);
     _seedLayout.nu[1] = (uint64_t)nu(1);
@@ -3697,7 +3771,16 @@ public:
     _seedLayout.nmc = (uint64_t)nmc;
     _seedLayout.ntotal = (uint64_t)ntotal;
     // the draws own every iteration's seeds; the solves take the sequence after
+    // mixtures carry per-component chain state, and a pooled general-likelihood
+    // solve registers peers sized to the chains; both keep nmc
+    if (nmcCov <= nmc || nSaCov <= 0 || niter <= 0 || nMix > 1 || _saemPhi1PoolActive) nmcCov = 0;
+    if (nmcCov > 0) {
+      _seedLayout.covStart = niter;
+      _seedLayout.nMCov = (uint64_t)N * (uint64_t)nmcCov;
+      _seedLayout.nmcCov = (uint64_t)nmcCov;
+    }
     const uint64_t seedReserved = _seedLayout.iterBase(niter + nSaCov);
+    _seedReserved = seedReserved;
     if (seedReserved > 0xFFFFFFFFull) {
       Rcpp::warning("random draws exceed the seed range; some seeds repeat");
     }
@@ -3795,7 +3878,9 @@ public:
         }
       }
     }
-    if (nSaCov > 0) { HaSa = zeros<mat>(nb_param, nb_param); covCount = 0; }
+    if (nSaCov > 0) {
+      HaSa = zeros<mat>(nb_param, nb_param); HaSaG = HaSa; covD1 = zeros<vec>(nb_param); covCount = 0;
+    }
     // the stop window only sees the EM phase, after the phi0 variance starts
     // annealing and (msaem) the split-ETA separation phase ends
     autoStopIter = -1;
@@ -3834,6 +3919,11 @@ public:
         _savMprior_phi0 = mprior_phi0; _savAres = ares; _savBres = bres; _savCres = cres;
         _savLres = lres; _savVcsig2 = vcsig2; _savPhiM = phiM; _savHa = Ha;
         if (nMix > 1) { _savMixProb = mixProb; _savMixWeights = mixWeights; }
+        if (nmcCov > 0) {
+          // a plateau/stop request may have moved niter since the seed layout was set
+          _seedLayout.covStart = niter;
+          growChains();
+        }
       }
       // End of burn-in: re-decide which etas the data informs, now that theta and Omega
       // have moved off the initial estimates the first test was run at.
@@ -5731,7 +5821,12 @@ public:
         unsigned int cc = kiter - (unsigned int)niter;
         if (cc >= (unsigned int)(0.1 * nSaCov)) {
           covCount++;
-          HaSa += (DDa - HaSa) / (double)covCount;
+          // Louis' E[S]E[S]' from the score averaged over iterations, not one
+          // iteration's chain mean (biased by Var(S)/nmc; Kuhn & Lavielle 2005)
+          vec d1m = D1 / nmc;
+          covD1 += (d1m - covD1) / (double)covCount;
+          HaSaG += ((DDa - d1m * d1m.t()) - HaSaG) / (double)covCount;
+          HaSa = HaSaG + covD1 * covD1.t();
           // the same stop window on the running FIM diagonal ends the phase early
           if (saCovStopOn && kiter + 1 < (unsigned int)(niter + nSaCov) &&
               _saCovStop.push(vec(HaSa.diag()))) {
@@ -5884,6 +5979,7 @@ public:
       // above; nothing is recorded to par_hist and no printing happens.
       if (saCovStopIter > 0) break;
     }//kiter
+    if (chainsGrown) shrinkChains();
     if (nSaCov > 0) {
       saCovTime = std::chrono::duration<double>(std::chrono::steady_clock::now() - saCovT0).count();
     }
@@ -6105,8 +6201,18 @@ private:
 
   // SA (stochastic-approximation) covariance phase
   int nSaCov;
+  // saemControl(nmcCov=): chains of the SA covariance phase, when more than nmc
+  int nmcCov = 0, nmcEst = 0;
+  bool chainsGrown = false;
+  umat _ixIdMEst;
+  mat _ueEst;
+  List _setupOpt;
+  RObject _setupEvt;
+  uint64_t _seedReserved = 0;
   mat HaSa;                      // converged Louis FIM (nb_param x nb_param) at theta_hat
   int covCount;                  // averaged cov-phase iterations
+  mat HaSaG;                     // cov-phase average of DDa without its score outer product
+  vec covD1;                     // cov-phase average of the chain-mean score
   // saved converged state, restored after the cov phase so the fit is unperturbed
   vec _savPlambda, _savAres, _savBres, _savCres, _savLres, _savVcsig2, _savMixProb;
   mat _savGamma2_phi1, _savGamma2_phi0, _savGamma2_phi1Report, _savMprior_phi1, _savMprior_phi0, _savPhiM, _savHa, _savMixWeights;
@@ -7568,7 +7674,7 @@ static void seedLayoutPushBlock(const saemSeedLayout &L, int kiter, int comp, in
     const uint64_t nu = m == 4 ? (block == 0 ? L.nuMass : 0u) : L.nu[m - 1];
     for (uint64_t u = 0; u < f * nu; ++u) {
       for (int k1 = 0; k1 < nk1; ++k1) {
-        seedLayoutPush(L.step(kiter, comp, block, m, (int)u, k1), L.nM, out);
+        seedLayoutPush(L.step(kiter, comp, block, m, (int)u, k1), L.nMAt(kiter), out);
       }
     }
   }
@@ -7577,7 +7683,7 @@ static void seedLayoutPushBlock(const saemSeedLayout &L, int kiter, int comp, in
 // One iteration's censored-value offsets, in the kernel's order.
 static void seedLayoutPushCens(const saemSeedLayout &L, int kiter, std::vector<double> &out) {
   for (uint64_t c = 0; c < L.nComp; ++c) {
-    for (uint64_t k = 0; k < L.nmc; ++k) {
+    for (uint64_t k = 0; k < L.nmcAt(kiter); ++k) {
       seedLayoutPush(L.cens(kiter, (int)c, (int)k), L.ntotal, out);
     }
   }
@@ -7587,7 +7693,8 @@ static void seedLayoutPushCens(const saemSeedLayout &L, int kiter, std::vector<d
 //[[Rcpp::export]]
 Rcpp::NumericVector saemSeedLayoutTest_(Rcpp::IntegerVector nu, int nphi1, int nphi0,
                                         int nMix, int nM, int nmc, int ntotal,
-                                        int niter, int nuFirst, int nuMass) {
+                                        int niter, int nuFirst, int nuMass,
+                                        int covStart, int nmcCov) {
   saemSeedLayout L;
   for (int j = 0; j < 3; ++j) L.nu[j] = (uint64_t)nu[j];
   L.nuFirst = (uint64_t)nuFirst;
@@ -7598,6 +7705,11 @@ Rcpp::NumericVector saemSeedLayoutTest_(Rcpp::IntegerVector nu, int nphi1, int n
   L.nM = (uint64_t)nM;
   L.nmc = (uint64_t)nmc;
   L.ntotal = (uint64_t)ntotal;
+  if (nmcCov > 0) {
+    L.covStart = covStart;
+    L.nmcCov = (uint64_t)nmcCov;
+    L.nMCov = (uint64_t)(nM / nmc) * (uint64_t)nmcCov;
+  }
   std::vector<double> out;
   for (int kiter = 0; kiter < niter; ++kiter) {
     for (int c = 0; c < (int)L.nComp; ++c) {

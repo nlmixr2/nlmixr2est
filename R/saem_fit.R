@@ -212,6 +212,7 @@
   indTolRelax = TRUE,
   propZero = c("focei", "legacy"),
   nSaCov = 0L,
+  nmcCov = 0L,
   nres,
   perSa = 0.75,
   perNoCor = 0.75,
@@ -765,6 +766,7 @@
     rwOmega = as.integer(identical(mcmc$proposal, "omega")),
     coef_sa = .95,
     nSaCov = nSaCov,
+    nmcCov = as.integer(nmcCov),
     # the SA gains are computed in the kernel (src/saem.cpp saemGains())
     mixProbStepExp = mixProbStepExp,
     emStepExp = emStepExp,

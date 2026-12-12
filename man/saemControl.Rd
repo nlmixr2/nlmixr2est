@@ -41,6 +41,7 @@ saemControl(
   covFull = TRUE,
   covNewtonWarn = 1,
   nSaCov = 500L,
+  nmcCov = 0L,
   calcTables = TRUE,
   logLik = FALSE,
   nnodesGq = 3,
@@ -337,6 +338,11 @@ iterations run at the converged estimate (parameters frozen) and only
 resimulate the individual parameters to build the observed Fisher
 information; a larger value gives a less noisy covariance.  Ignored by other
 covariance methods.}
+
+\item{nmcCov}{Number of Markov chains in the \code{covMethod="sa"} covariance
+phase.  \code{0} (default) keeps the \code{nmc} estimation chains; a larger
+value adds chains for that phase only, started from the estimation chains.
+Not used by mixture or general-likelihood models.}
 
 \item{calcTables}{This boolean is to determine if the foceiFit
 will calculate tables. By default this is \code{TRUE}}
