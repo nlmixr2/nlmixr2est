@@ -11,6 +11,13 @@
 
 ## Performance
 
+- FOCE/FOCEI objective as the Lagrangian at the computed mode (`options(nlmixr2est.objLagrangian)`; on by default where a gradient
+  without the exact-Hessian eta polish is used, i.e. `adjointGrad = TRUE` and `fast = TRUE` with `etaPolish = "none"`).  A
+  computed inner mode eta* + delta leaves the log-determinant term a first-order error (d pi / d eta) delta, the start-dependent
+  objective noise that stopped gradient-only (`nlminb`) fits with "false convergence"; subtracting lambda' S (S the inner score,
+  lambda the multiplier the gradient already computes, from the last gradient call) makes the error second order, so
+  the inner tolerance no longer needs tightening.  `FALSE` forces the plain objective.
+
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
   direction stride to the number of directions, rounded up to a power of two,
   instead of the default 16, which zeroed several thousand doubles per record
@@ -122,6 +129,117 @@
 
 ## New features
 
+- `foceiControl(adjointGrad = TRUE)` forms the analytic gradient of FOCEi and
+  FOCE with rxode2's discrete adjoint instead of forward sensitivities in the
+  structural parameters (it implies `fast = TRUE`, `etaPolish = "none"` and the
+  `"nlminb"` outer optimizer unless given).  liblsoda solves the states and
+  their random-effect sensitivities once with its steps recorded, and one
+  backward sweep over exactly those steps gives the exact inner Hessian, the
+  log-determinant derivative and the gradient of the structural parameters that
+  have no random effect; mu-referenced parameters and covariate coefficients
+  follow from the adjoint vector alone.  The gradient equals the forward one up
+  to the solver tolerance; it pays off from about five states with several
+  non-mu-referenced parameters, and is not faster on small models.  Modeled
+  bioavailability, lag, rate and duration (an eta in a bioavailability or lag
+  for bolus and data-duration infusion records without steady state; no eta in
+  the rate or duration of an infusion), steady-state doses (`SS = 1`), several
+  endpoints, an eta in an initial condition and FOCE+ are covered.  A fit the
+  route does not cover (another solver, `SS = 2`, a lag time with steady-state
+  or additional (`ADDL`) doses, a modeled rate or duration with steady-state
+  doses, replace/multiply records, `linCmt()`, `delay()`, ...) says why once and runs on the forward gradient;
+  an rxode2 that reports the dose cases fixed (`rxode2:::.rxAdjointDoseFixes()`) covers `SS = 2`, a
+  lag time with steady-state or `ADDL` doses and a modeled rate or duration with
+  steady-state doses (without an eta) too.  A subject
+  rxode2 declines
+  at run time is said once and takes the per-subject finite difference of a
+  failed subject (as on the forward route) while the other subjects keep the
+  adjoint gradient; when more than a quarter of the subjects are declined the
+  fit starts again on the forward gradient.  Nothing changes for a fit that does
+  not set the option.  The warm start of the inner optimizer gets the true
+  `d eta-hat / d theta` of the adjoint route.  Needs an rxode2 with the
+  discrete adjoint (rxode2 #2172, #2174, #2176, #2177).  A subject whose
+  reversal passes through liblsoda steps past the stability limit of their
+  formula (very fast absorption, a very stiff effect compartment, loose
+  tolerances) is verified by rxode2's per-subject check, which compares the
+  reversed `d x / d eta` with the forward tangents the same solve carries
+  (needs rxode2's check slots; `options(nlmixr2est.adjointCheck = FALSE)`
+  switches it off).  A subject that fails the check is solved again with the
+  same solver at 10, 100, ... up to 100000 times tighter tolerance; only one that
+  still fails takes the per-subject finite difference.  The counts are said
+  once per fit (`fit$env$nAdjCheck`).  Without the check slots such a subject
+  is declined as before.
+
+- With an rxode2 that has the one-pass adjoint sweep, the adjoint gradients and the one-sweep outer Hessian declare which
+  states of their models repeat the layout of the model's own states, so rxode2 sweeps adjoints of the model states only.
+  On five models the adjoint solve needs 17 to 45 percent fewer instructions.  An older rxode2 works as before.
+
+- `foceiControl(adjointGrad = TRUE)` also forms the exact Laplace gradient of `est = "laplace"` fits and of explicit `ll()`
+  endpoints from the discrete adjoint.  The log-density is the model output; the adjoint model is
+  the FOCEi one plus one contracted second-order state per state (`sum W d2x/deta2`, with `W = -H^-1/2` from the inner
+  Hessian the objective evaluation at the same parameters computed), and one solve and one backward sweep give the
+  log-determinant derivative and the gradient of every structural parameter (residual and distribution parameters
+  included).  The eta predictor of the warm start is the true `d eta-hat / d theta`.  The per-subject reversal check,
+  its tolerance ladder and the per-subject finite difference of a subject that still fails are those of the FOCEI
+  route (one implementation).  An observation at a zero prediction under a proportional error is a constant of the
+  objective and is left out of the gradient.  Censored observations (CENS / LIMIT) of a Gaussian endpoint are covered (the
+  censored normal density is seeded with its partials up to the third order).  An eta in a modeled bioavailability,
+  lag, rate or duration, steady-state doses the engine does not cross, censored `t` / `cauchy` or transformed
+  endpoints, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
+  and say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
+  objective.
+
+- `agqControl(adjointGrad = TRUE)` (or `foceiControl(nAGQ = k, adjointGrad = TRUE)`) forms the
+  gradient of the adaptive-quadrature objective (`nAGQ > 1`, Gaussian endpoints without
+  censoring, liblsoda) from rxode2's discrete adjoint, on top of the Laplace adjoint gradient.  Every
+  quadrature node trajectory gets one backward sweep, the dependence of the node placement (the Cholesky
+  factor of the determinant Hessian) on the parameters is one more seed set at the mode, and the mode
+  enters through the same adjoint vector as in FOCEi.  The gradient equals the forward AGQ gradient up to
+  the solver tolerance (2.5e-11 to 1.6e-8 at tolerance 1e-10).  It is exact but 1.1 to 3 times slower per
+  gradient than the forward AGQ gradient on the models tried (the node solves carry the random-effect
+  sensitivities too); it comes closer the more parameters have no random effect.  The route is opt-in and
+  the forward gradient stays the default.  `nAGQ = 1` is the Laplace route above; censored data, `agqCenter` other than
+  `"mode"`, a finite `agqLow` / `agqHi` and `cholSEOpt = TRUE` say why once and keep the forward gradient (finite
+  differences for an `ll()` endpoint, which has no forward analytic gradient for `nAGQ > 1`).  A subject refused or not
+  verified by the per-subject check in one of the solves makes the fit start again on the forward gradient, said once.
+
+- `agqControl(adjointGrad = TRUE)` also covers `ll()` endpoints (including est = "agq" on a Gaussian endpoint written as
+  `ll()`), where the forward route has no analytic gradient for `nAGQ > 1`: that fit used a finite-difference gradient,
+  2 to 10 seconds per gradient on the models measured and 4e-3 off the true gradient.  The adjoint gradient reuses the
+  second-order eta model and the backward sweep of the Laplace adjoint: every quadrature node trajectory gets one
+  first-order sweep weighted by the node's softmax weight, and the contraction with the exact inner Hessian is the
+  Laplace one with the inverse Hessian replaced by the fixed matrix of the quadrature.  The gradient agrees with the finite
+  differences of the AGQ objective to 1e-8 (Poisson, Bernoulli) and 1e-6 (a Gaussian endpoint written as `ll()`; the
+  finite differences are the limit there) and is about 10 times faster per gradient than the finite-difference one.
+  Whatever it does not cover (`agqCenter` other than "mode", finite `agqLow` / `agqHi`, `cholSEOpt`, censored data, another
+  solver, `etaPolish` other than "none", ...) is said once at set-up and the fit keeps the finite-difference gradient.
+
+- With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
+  `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit, or of an AGQ fit (`nAGQ > 1` with interaction: one seeded sweep per quadrature node
+  and one at the mode) or a fit with `innerHessian = "conditional"` (liblsoda) from one seeded reverse sweep over the
+  recorded steps of one solve of the minimal second-order model, with rxode2's pair quadratures, instead of
+  finite differences of the third-order sensitivities over extra solves of the full second-order model.
+  Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
+  once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
+  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction or with a clamped grid, another solver, a `linCmt()` model, compartment-off or EVID 7 records, a dosing modifier that
+  reads an eta or a structural theta together with steady-state doses, multiply records or equations that read
+  time, an rxode2 without the pair quadratures) says why once and keeps the full grid and the existing Hessian.
+  With an rxode2 whose pair rows cross event records (nlmixr2/rxode2#2180) the sweep also serves data with
+  steady-state doses (`ss = 1` and `ss = 2`, boluses and infusions, any number per subject), replace and multiply records,
+  EVID 2, missing-DV and MDV = 1 records, and models whose bioavailability, lag time, rate or duration reads an
+  eta (boluses and infusions; such a model keeps the full second-order grid and the sweep runs on it).  If the engine refuses a subject at run time, the Hessian call fails with the
+  reason and `trust` continues with its BFGS update for the rest of the fit (a warning names the reason).
+  The Hessian call does not re-evaluate the objective when it is asked at the theta of the last objective
+  evaluation: the EBEs of that evaluation are reused (the removed inner solves are about half the time of a call
+  on a 5-state, 4-eta model).  Only the sweep route does this; without the option the Hessian is formed as before.
+  The covariance step takes its R matrix from the same sweep, for FOCEI, both FOCE variants and AGQ: one
+  forward-minimal solve and one backward sweep at the final estimates, with the Omega elements on the natural
+  scale, in place of the `2 * npar + 1` exact gradients of `covGrad = TRUE`, the `npar^2` objective stencil
+  of the default, or the `1 + 2q` augmented solves of `covMethod = "analytic"`; S comes from the exact
+  per-subject scores.  A fit the sweep does not cover, or a run-time refusal, keeps the covariance it had
+  and says so once; `fit$env$covRSweep` is `TRUE` and `fit$env$covRSource` is `"sweep"` when it served.
+
+- The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid; a model with a modeled `f()`/`alag()`/`rate()`/`dur()` keeps the full grid too, and so does a fit whose outer optimizer needs the analytic outer Hessian (`outerOpt = "trust"` with `outerTrustHessian = "auto"`/`"analytic"`, the default for fast FOCEI, `"nlminb"` with `"analytic"` only, or any custom `outerOpt` function), because that Hessian reads the theta-theta rows; the smaller grid therefore serves the gradient-only optimizers (e.g. `outerOpt = "lbfgsb3c"`, `"nlminb"` with its default BFGS curvature, or `outerTrustHessian = "bfgs"`/`"fd"`).
+
 - The FOCEI-family analytic outer gradient (forward, discrete and adjoint
   routes) no longer builds the second derivatives of the inverse Omega, which
   it discarded: they cost O(no^2 neta^3) per gradient call (185 of 341 M
@@ -147,6 +265,7 @@
   (`log(WT / 70)`), so it no longer needs a sensitivity direction (adjoint: no
   sweep).  Time-varying covariates keep their direction.  The analytic outer
   Hessian is not offered for such a fit.
+
 - `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV or AGQ
   assembles the observed information in the C++ (f, R) kernel instead of the
   per-subject R code, and the third-order eta terms take one central difference
