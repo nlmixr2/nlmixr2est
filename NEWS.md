@@ -122,6 +122,7 @@
 
 ## New features
 
+- The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid.  Models with a modeled `f()`/`alag()`/`rate()`/`dur()` use it too (needs nlmixr2/rxode2#2168); a layout rxode2 refuses keeps the full grid. Whatever the layout, a fit whose outer optimizer needs the analytic outer Hessian (`outerOpt = "trust"` with `outerTrustHessian = "auto"`/`"analytic"`, the default for fast FOCEI, or `"nlminb"` with `outerTrustHessian = "analytic"`) keeps the full grid, because that Hessian reads the theta-theta rows; the smaller grid therefore serves the gradient-only optimizers (e.g. `outerOpt = "lbfgsb3c"`, `"nlminb"` (default curvature), or `outerTrustHessian = "bfgs"`/`"fd"`; a custom `outerOpt` function always keeps the full grid).
 - The FOCEI-family analytic outer gradient (forward, discrete and adjoint
   routes) no longer builds the second derivatives of the inverse Omega, which
   it discarded: they cost O(no^2 neta^3) per gradient call (185 of 341 M
