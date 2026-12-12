@@ -3427,6 +3427,21 @@ static inline int likInner0ScopedRetry(rx_solving_options *op, rx_solving_option
   return j;
 }
 
+// The inner-model solve.  A trial point's retry must not loosen the tolerances
+// the rest of the fit solves at (#1940), so it is scoped to the subject.
+static inline int likInner0InnerSolve(rx_solving_options *op, rx_solving_options_ind *ind,
+                                      focei_ind *fInd, int rxId) {
+  if (_likInner0TrialDepth.load(std::memory_order_relaxed) > 0) {
+    int j = likInner0ScopedRetry(op, ind, odeSlotInner, rxId);
+    if (j > 0) _likTrialRelaxN.fetch_add(1, std::memory_order_relaxed);
+    return j;
+  }
+  FoceiRetryHooks hk;
+  return odeSwapSolveRetry(op, ind, fInd->stickyRecalcN2,
+                           [&]{ odeSwapSolveInd(odeSlotInner, rxId); },
+                           foceiRetryOpts(odeRelaxGlobal), hk);
+}
+
 static inline bool likDensityBaseOk() {
   return op_focei.fo == 0 && op_focei.neta > 0 && op_focei.predFOffset < 0 &&
     _nlmixrNContrib == 0 && !op_focei.freezeOde;
@@ -3547,16 +3562,7 @@ double likInner0(double *eta, int id) {
       _likDensityOnlyN.fetch_add(1, std::memory_order_relaxed);
     } else if (fInd->doFD == 0) {
       neqGuard.reset(new OdeSwapScope(odeSlotInner, ind, op));
-      if (_likInner0TrialDepth.load(std::memory_order_relaxed) > 0) {
-        // a trial point: its retry must not loosen the shared tolerances (#1940)
-        j = likInner0ScopedRetry(op, ind, odeSlotInner, _rxId);
-        if (j > 0) _likTrialRelaxN.fetch_add(1, std::memory_order_relaxed);
-      } else {
-        FoceiRetryHooks _hk;
-        j = odeSwapSolveRetry(op, ind, fInd->stickyRecalcN2,
-                              [&]{ odeSwapSolveInd(odeSlotInner, _rxId); },
-                              foceiRetryOpts(odeRelaxGlobal), _hk);
-      }
+      j = likInner0InnerSolve(op, ind, fInd, _rxId);
     } else {
       // Inner sensitivity solve failed; fall back to perturbing the simpler
       // prediction model, keeping the neq override alive through likInner0's
