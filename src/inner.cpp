@@ -3418,13 +3418,14 @@ int likTrialRelaxN() { return _likTrialRelaxN.load(std::memory_order_relaxed); }
 // putting the factor back afterwards: the loosening ends with this solve.
 static inline int likInner0ScopedRetry(rx_solving_options *op, rx_solving_options_ind *ind,
                                        int slot, int rxId) {
+  struct TolRestore {
+    rx_solving_options_ind *ind; double tol0;
+    ~TolRestore() { setIndTolFactor(ind, tol0); }
+  } restore{ind, getIndTolFactor(ind)};
   DensityRetryHooks hk;
-  const double tol0 = getIndTolFactor(ind);
   int sticky = 0;
-  int j = odeSwapSolveRetry(op, ind, sticky, [&]{ odeSwapSolveInd(slot, rxId); },
-                            foceiRetryOpts(odeRelaxInd), hk);
-  setIndTolFactor(ind, tol0);
-  return j;
+  return odeSwapSolveRetry(op, ind, sticky, [&]{ odeSwapSolveInd(slot, rxId); },
+                           foceiRetryOpts(odeRelaxInd), hk);
 }
 
 // The inner-model solve.  A trial point's retry must not loosen the tolerances
@@ -25781,11 +25782,13 @@ NumericMatrix npBuildPsi(NumericMatrix etaPoints, int cores) {
 //' @param etaPoints support points, one per row
 //' @param cores number of OpenMP threads
 //' @param trial build inside a `LikInner0TrialScope`
-//' @return list with `psi`, rxode2's live `atol`/`rtol` and each subject's
-//'   `tolFactor`
+//' @return list with `psi`, rxode2's live `atol0`/`rtol0` before the build and
+//'   `atol`/`rtol` after it, and each subject's `tolFactor`
 //' @noRd
 // [[Rcpp::export]]
 List npBuildPsiTrial_(NumericMatrix etaPoints, int cores, bool trial) {
+  double atol0 = NA_REAL, rtol0 = NA_REAL;
+  rxGetSolveAtolRtol(&atol0, &rtol0);
   std::unique_ptr<LikInner0TrialScope> scope;
   if (trial) scope.reset(new LikInner0TrialScope());
   NumericMatrix psi = npBuildPsi(etaPoints, cores);
@@ -25796,8 +25799,8 @@ List npBuildPsiTrial_(NumericMatrix etaPoints, int cores, bool trial) {
   int nsub = (int)getRxNsub(rx);
   NumericVector tolFactor(nsub);
   for (int i = 0; i < nsub; ++i) tolFactor[i] = getIndTolFactor(getSolvingOptionsInd(rx, i));
-  return List::create(_["psi"] = psi, _["atol"] = atol, _["rtol"] = rtol,
-                      _["tolFactor"] = tolFactor);
+  return List::create(_["psi"] = psi, _["atol0"] = atol0, _["rtol0"] = rtol0,
+                      _["atol"] = atol, _["rtol"] = rtol, _["tolFactor"] = tolFactor);
 }
 
 // ===========================================================================
