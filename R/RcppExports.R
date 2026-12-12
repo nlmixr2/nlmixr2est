@@ -726,6 +726,10 @@ odeSwapEsNoteInstalled_ <- function(slot) {
     .Call(`_nlmixr2est_odeSwapEsNoteInstalled_`, slot)
 }
 
+odeSwapRequirePeers_ <- function() {
+    .Call(`_nlmixr2est_odeSwapRequirePeers_`)
+}
+
 odeSwapInfo_ <- function() {
     .Call(`_nlmixr2est_odeSwapInfo_`)
 }

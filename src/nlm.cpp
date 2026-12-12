@@ -273,6 +273,7 @@ RObject nlmSetup(Environment e) {
                    e["data"],//const RObject &events =
                    R_NilValue, // inits
                    1);//const int setupOnly = 0
+  odeSwapRequirePeers();
   rx = getRxSolve_();
   nlmOp.nsub = (unsigned int)getRxNsub(rx);
   // Size the per-subject inner-retry counter now that `rx` is valid.

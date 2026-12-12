@@ -287,6 +287,7 @@ extern "C" {
   nmAdjSeedKSet_t nmAdjSeedKSet = NULL;
   nmAdjCheckSet_t nmAdjCheckSet = NULL;
   nmAdjCheckStat_t nmAdjCheckStat = NULL;
+  nmPeerSolvable_t nmPeerSolvable = NULL;
   nmHandleTlast_t nmHandleTlast = NULL;
   rx_solve *nmRxGlobal = NULL;
 
@@ -323,6 +324,8 @@ extern "C" {
     {"adjJac2Set", 136, "rxode2AdjJac2Set", (DL_FUNC *) &nmAdjJac2Set},
     {"adjCheckSet", 138, "rxode2AdjCheckSet", (DL_FUNC *) &nmAdjCheckSet},
     {"adjCheckStat", 139, "rxode2AdjCheckStat", (DL_FUNC *) &nmAdjCheckStat},
+    // remove with test-dependency-workarounds.R's slot-146 block
+    {"peerSolvable", 146, "rxPeerSolvable", (DL_FUNC *) &nmPeerSolvable},
   };
   static const int rxode2OptionalN =
     (int)(sizeof(rxode2OptionalSlots) / sizeof(rxode2OptionalSlots[0]));
@@ -18895,6 +18898,7 @@ Environment foceiFitCpp_(Environment e){
           }
         }
       }
+      odeSwapRequirePeers();
       // Now setup which ETAs need a finite difference
       if (model.containsElementNamed("eventEta")) {
         IntegerVector eventEta = model["eventEta"];
@@ -19560,6 +19564,7 @@ RObject vaeInnerSetup_(Environment e) {
       if (op_focei.innerNeq > 0) impSetInnerNeqOverride();
     }
   }
+  odeSwapRequirePeers();
   // Drop EVERY advi run static before installing this run's, so a direct
   // adviElboGrad_/adviElboGradFR_ call (what the FD tests use), or any fit that
   // follows another in the same session, cannot inherit the previous run's
