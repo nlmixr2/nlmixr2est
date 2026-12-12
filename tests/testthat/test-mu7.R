@@ -347,3 +347,49 @@ test_that("tables of a transformed fit report the model as written", {
     expect_equal(.fit$v, .th[["tv"]] * exp(.eta$eta.v) * (.wt / 70)^.th[["b"]], tolerance = 1e-6, label = .est)
   }
 })
+
+test_that("mu7 with IOV: linCmt() tables, and saem keeps its two-level IOV", {
+  skip_on_cran()
+  .d <- nlmixr2data::theo_sd
+  .d$OCC <- ifelse(.d$TIME < 5, 1L, 2L)
+  .ini <- function(tv) {
+    sprintf(
+      "tka <- log(1.5); tcl <- log(2.7); %s; b <- 0.5; eta.ka ~ 0.1; eta.cl ~ 0.1; eta.v ~ 0.1; add.sd <- 0.7; iov.v ~ 0.05 | OCC",
+      tv
+    )
+  }
+  .mod <- function(tv, v) {
+    eval(str2lang(sprintf(
+      "function() {ini({%s}); model({ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); %s; linCmt() ~ add(add.sd)})}",
+      .ini(tv),
+      v
+    )))
+  }
+  .nat <- .mod("tv <- 30", "v <- tv * exp(eta.v + iov.v) * (WT/70)^b")
+  .mu <- .mod("tv <- log(30)", "v <- exp(tv + eta.v + iov.v + b * log(WT/70))")
+  .wt <- function(fit) .d$WT[match(fit$ID, .d$ID)]
+  for (.est in c("mfocei", "saem")) {
+    .ctl <- if (.est == "saem") {
+      saemControl(print = 0, nBurn = 50, nEm = 50, iovMethod = "twoLevel", seed = 42)
+    } else {
+      mfoceiControl(print = 0)
+    }
+    .a <- suppressMessages(suppressWarnings(nlmixr2(.nat, .d, .est, .ctl)))
+    .b <- suppressMessages(suppressWarnings(nlmixr2(.mu, .d, .est, .ctl)))
+    expect_false(any(grepl("iovMethod='theta'", .a$runInfo, fixed = TRUE)), label = .est)
+    expect_true(.mu7Item("log(tv)") %in% .a$runInfo, label = .est)
+    expect_equal(.a$objf, .b$objf, tolerance = 1e-6, label = .est)
+    .th <- fixef(.a)
+    .thB <- fixef(.b)
+    expect_equal(.th[["tv"]], exp(.thB[["tv"]]), tolerance = 1e-6, label = .est)
+    expect_equal(.th[["b"]], .thB[["b"]], tolerance = 1e-6, label = .est)
+    expect_false(anyNA(.a$IPRED), label = .est)
+    expect_equal(.a$IPRED, .b$IPRED, tolerance = 1e-6, label = .est)
+    expect_equal(
+      .a$v,
+      .th[["tv"]] * exp(.a$eta.v + .a$iov.v) * (.wt(.a) / 70)^.th[["b"]],
+      tolerance = 1e-6,
+      label = .est
+    )
+  }
+})

@@ -142,7 +142,9 @@
     )
     .lines <- c(
       .lines,
-      paste0(.lag, "~lag0(", .copy, ")"),
+      # a subject's first record ends an empty interval: its own value keeps
+      # the carry finite where lag0() would give 0 (e.g. v = tv*WT)
+      paste0(.lag, "~(t>first(t))*lag0(", .copy, ")+(t<=first(t))*", .copy),
       switch(
         interp[[.c]],
         locf = paste0(.int, "~", .lag),
