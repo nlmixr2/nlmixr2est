@@ -980,6 +980,8 @@ struct focei_options {
   int warnedAnalyticFallback = 0; // one-time FD-fallback warning latch
   int warnedResetNoProgress = 0; // one-time "reset back to its bound" warning latch
   int warnedContribFallback = 0;  // one-time #1051 contributor FD-fallback latch
+  int warnedPenalSubj = 0;        // one-time latch: subjects at the penalty constant in the analytic gradient
+  int nPenalSubjGrad = 0;         // subject-gradients dropped because the objective used the penalty constant
   double cholSEtol;
   double hessEps;
   // The FIT's ODE tolerances, captured the first time the analytic gradient runs.
@@ -12919,6 +12921,8 @@ Environment foceiOuter(Environment e){
   op_focei.warnedAnalyticFallback=0;
   op_focei.warnedResetNoProgress=0;
   op_focei.warnedContribFallback=0;
+  op_focei.warnedPenalSubj=0;
+  op_focei.nPenalSubjGrad=0;
   // The analytic-gradient setup from the start: the in-inner eta polish (innerEtaPolish)
   // then acts on every objective of this fit -- the start, the optimizer's, the final one --
   // not only on the evaluations inside gradient callbacks.
@@ -16073,6 +16077,7 @@ void foceiFinalizeTables(Environment e){
         // whole evaluation declining to a finite-difference gradient -- is what
         // nAnalyticGradDirect == 0 shows, and the two used to be indistinguishable.
         e["nOuterFdInd"] = IntegerVector::create(op_focei.nOuterFdInd);
+        e["nPenalSubjGrad"] = IntegerVector::create(op_focei.nPenalSubjGrad);
         e["nOuterSolveRelaxed"] = IntegerVector::create(op_focei.nOuterSolveRelaxed);
         e["nGradDecline"] = IntegerVector::create(
           _["newton"] = op_focei.nDeclineNewton,
@@ -21364,6 +21369,22 @@ static void innerEtaPolish() {
 }
 
 
+// the eta block of each subject's rx_f2_ cube; a skipped subject has none and gets zeros
+static bool llHblockFromEs(const std::vector<VaeOuterE> &Es, const std::vector<char> &skip,
+                           int neta, std::vector<arma::mat> &Hb) {
+  for (size_t i = 0; i < Es.size(); ++i) {
+    arma::mat H(neta, neta, arma::fill::zeros);
+    if (!skip[i]) {
+      if (!Es[i].ok) return false;
+      for (int l = 0; l < neta; ++l)
+        for (int m = 0; m < neta; ++m) H(l, m) = -arma::accu(Es[i].A.slice(m).col(l));
+      if (!H.is_finite()) return false;
+    }
+    Hb[i] = H;
+  }
+  return true;
+}
+
 // ---- ll() / generalized likelihood -------------------------------------------------
 //
 // Per-subject eta-eta block of the log-density's second derivative,
@@ -21377,21 +21398,12 @@ static void innerEtaPolish() {
 static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
                          const std::vector<double> &thVals, const arma::mat &ebes,
                          int cores, rx_solving_options *op, int nsub, int neta,
-                         std::vector<arma::mat> &Hb) {
+                         std::vector<arma::mat> &Hb, const std::vector<char> &skip) {
   Hb.assign((size_t)nsub, arma::mat());
   if (!useHess2) {
     std::vector<VaeOuterE> Es((size_t)nsub);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es);
-    for (int i = 0; i < nsub; ++i) {
-      const VaeOuterE &E = Es[(size_t)i];
-      if (!E.ok) return false;
-      arma::mat H(neta, neta, arma::fill::zeros);
-      for (int l = 0; l < neta; ++l)
-        for (int m = 0; m < neta; ++m) H(l, m) = -arma::accu(E.A.slice(m).col(l));
-      if (!H.is_finite()) return false;
-      Hb[(size_t)i] = H;
-    }
-    return true;
+    return llHblockFromEs(Es, skip, neta, Hb);
   }
   if (op_focei.predHess2Offset < 0 || rxHess2.calc_lhs == NULL) return false;
   const int poff = op_focei.predHess2Offset;
@@ -21400,6 +21412,11 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
   std::vector<int> okv((size_t)nsub, 0);
   if (doParallel) { sortIds(rx, 2); _innerParallel.store(1, std::memory_order_release); }
   nmForEachSubject(rx, nsub, cores, doParallel, [&](int id) {
+    if (skip[(size_t)id]) {   // a constant of the objective: no gradient to carry
+      Hb[(size_t)id] = arma::mat(neta, neta, arma::fill::zeros);
+      okv[(size_t)id] = 1;
+      return;
+    }
     int _rxId = getRxId(id);
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, _rxId);
     // innerHess2 is a peer of the INNER model, so theta/eta go in through the same
@@ -21507,18 +21524,18 @@ static bool llHdiffFill(bool useHess2, const FoceiGradPooledSetup &G,
                         const std::vector<double> &thm, int kk, double hFD,
                         const arma::mat &ebP, const arma::mat &ebM, const arma::mat &ebes,
                         int cores, rx_solving_options *op, int nsub, int neta,
-                        std::vector<arma::mat> &dH) {
+                        std::vector<arma::mat> &dH, const std::vector<char> &skip) {
   std::vector<arma::mat> Hp, Hm, Hp2, Hm2;
-  if (!llHblockFill(useHess2, G, thp, ebP, cores, op, nsub, neta, Hp) ||
-      !llHblockFill(useHess2, G, thm, ebM, cores, op, nsub, neta, Hm))
+  if (!llHblockFill(useHess2, G, thp, ebP, cores, op, nsub, neta, Hp, skip) ||
+      !llHblockFill(useHess2, G, thm, ebM, cores, op, nsub, neta, Hm, skip))
     return false;
   const bool four = kk >= 0 && std::fabs(thVals[(size_t)kk]) >= 4.0 * hFD;
   if (four) {
     std::vector<double> th2p = thVals, th2m = thVals;
     th2p[(size_t)kk] += 2.0 * hFD; th2m[(size_t)kk] -= 2.0 * hFD;
     const arma::mat e2p = 2.0 * ebP - ebes, e2m = 2.0 * ebM - ebes;
-    if (!llHblockFill(useHess2, G, th2p, e2p, cores, op, nsub, neta, Hp2) ||
-        !llHblockFill(useHess2, G, th2m, e2m, cores, op, nsub, neta, Hm2))
+    if (!llHblockFill(useHess2, G, th2p, e2p, cores, op, nsub, neta, Hp2, skip) ||
+        !llHblockFill(useHess2, G, th2m, e2m, cores, op, nsub, neta, Hm2, skip))
       return false;
   }
   dH.assign((size_t)nsub, arma::mat());
@@ -21535,6 +21552,38 @@ static bool llHdiffFill(bool useHess2, const FoceiGradPooledSetup &G,
 static inline bool foceiSubjectPenalized(int id) {
   const double l = inds_focei[id].lik[0];
   return ISNA(l) || std::isinf(l) || std::isnan(l);
+}
+// Marks the penalized subjects not ok and lists the other failed ones in `flagged`; true if any
+// subject is skipped.
+static bool foceiFlagSubjects(const std::vector<char> &pen, std::vector<VaeOuterE> &Es,
+                              std::vector<int> &flagged) {
+  bool any = false;
+  for (size_t i = 0; i < Es.size(); ++i) {
+    if (pen[i]) Es[i].ok = false;
+    if (Es[i].ok) continue;
+    any = true;
+    if (!pen[i]) flagged.push_back((int)i);
+  }
+  return any;
+}
+// flags the penalized subjects, counts them (fit$env$nPenalSubjGrad) and warns once
+// (a caller-supplied point, gradInnerScore off, keeps every subject: lik[0] is the objective's point only)
+static void foceiPenalSubjects(int nsub, std::vector<char> &pen) {
+  pen.assign((size_t)nsub, 0);
+  if (!gradInnerScore) return;
+  int n = 0;
+  for (int i = 0; i < nsub; ++i) {
+    pen[(size_t)i] = foceiSubjectPenalized(i) ? 1 : 0;
+    n += pen[(size_t)i];
+  }
+  if (n == 0) return;
+  op_focei.nPenalSubjGrad += n;
+  if (op_focei.warnedPenalSubj) return;
+  op_focei.warnedPenalSubj = 1;
+  Rf_warning("%d subject(s) have a non-finite likelihood and enter the objective as the "
+             "badSolveObjfAdj penalty constant; the analytic gradient treats them as constants "
+             "(zero gradient). The fit is degenerate: check the model, the data and the "
+             "initial estimates", n);
 }
 static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
                              const std::vector<double> &thVals, const arma::mat &ebesIn,
@@ -21597,9 +21646,8 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   std::vector<VaeOuterE> Es((size_t)nsub);
   // penalized by the objective: no term in the gradient.  lik[0] describes the objective's
   // point only; a caller-supplied point (foceiGradPooledDirect_) keeps every subject.
-  std::vector<char> pen((size_t)nsub, 0);
-  if (gradInnerScore)
-    for (int i = 0; i < nsub; ++i) pen[(size_t)i] = foceiSubjectPenalized(i) ? 1 : 0;
+  std::vector<char> pen;
+  foceiPenalSubjects(nsub, pen);
   // tr(Hi dH) along the eta shift sh plus (s >= 0) the direction s itself:
   // dH_lm = -sum_o [A3(l,m,s) + sum_r A3(l,m,r) sh_r]
   auto trDH = [&](int i, const arma::vec &sh, int s) {
@@ -21694,7 +21742,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
         }
       }
       if (!llHdiffFill(useHess2, G, thVals, thp, thm, kk, hFD, ebP[(size_t)p], ebM[(size_t)p],
-                       ebes, cores, op, nsub, neta, dHs))
+                       ebes, cores, op, nsub, neta, dHs, pen))
         return false;
       for (int i = 0; i < nsub; ++i) {
         if (pen[(size_t)i]) continue;
@@ -22257,13 +22305,18 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // Swap the pool outer -> inner for the failed subjects.  The augmented solve ran under
   // the OUTER event-sensitivity shape; the difference needs the INNER problem, and the
   // shape is a process global, so the outer batch closes first.
+  // A subject the objective replaced by the penalty constant has no gradient: it is skipped like
+  // a flagged one (zero column, zero etaP) but not finite-differenced (that would difference a
+  // likelihood the objective did not use).
+  std::vector<char> pen;
+  foceiPenalSubjects(nsub, pen);
   std::vector<int> flagged;
-  for (int i = 0; i < nsub; ++i) if (!Es[(size_t)i].ok) flagged.push_back(i);
+  const bool anySkipped = foceiFlagSubjects(pen, Es, flagged);
   // AGQ cannot use the per-individual finite difference at all: a flagged subject has no
   // Ht, so the whole evaluation declines below.  Bail before running that pass rather
   // than paying for it and discarding the result.
-  if (isAgq && !flagged.empty()) return declineHere(11);
-  if (fullDet && !flagged.empty()) return declineHere(27);
+  if (isAgq && anySkipped) return declineHere(11);
+  if (fullDet && anySkipped) return declineHere(27);
   // The substitution itself is NOT done here.  It needs the INNER event-sensitivity
   // shape while this function runs under the OUTER one, and the shape is a process
   // global that only changes at a batch boundary -- so it runs in analyticOuterGradDirect
