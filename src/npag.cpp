@@ -7,6 +7,7 @@
 #include "np.h"
 #include "npCommon.h"
 #include "minqaC.h"
+#include "likInner0Trial.h"
 #include "imp.h"   // M-step helpers (impSetEta/impSetOmega/impMapPass/...) reused for finalization
 
 using namespace Rcpp;
@@ -80,6 +81,8 @@ namespace {
   const double NP_RESID_PENALTY_ABS = 1e10;
 
   double npResidObjVal(const double *p) {
+    // a candidate the optimizer may reject: its solve retries stay per subject
+    LikInner0TrialScope trial;
     for (size_t j = 0; j < gNpOptIdx.size(); ++j)
       impSetThetaAll(gNpOptIdx[j], npResidVal(p[j], gNpOptKind[j]));
     if (gNpReDerive)

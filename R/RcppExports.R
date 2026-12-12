@@ -260,6 +260,18 @@ npBuildPsi <- function(etaPoints, cores) {
     .Call(`_nlmixr2est_npBuildPsi`, etaPoints, cores)
 }
 
+#' Build Psi, optionally as a trial evaluation, and report the tolerances after
+#'
+#' @param etaPoints support points, one per row
+#' @param cores number of OpenMP threads
+#' @param trial build inside a `LikInner0TrialScope`
+#' @return list with `psi`, rxode2's live `atol`/`rtol` and each subject's
+#'   `tolFactor`
+#' @noRd
+npBuildPsiTrial_ <- function(etaPoints, cores, trial) {
+    .Call(`_nlmixr2est_npBuildPsiTrial_`, etaPoints, cores, trial)
+}
+
 adviThetaSensInfo_ <- function() {
     .Call(`_nlmixr2est_adviThetaSensInfo_`)
 }

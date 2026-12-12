@@ -3220,6 +3220,26 @@ struct LikInner0DensityOnly {
 static std::atomic<int> _likDensityOnlyN(0);
 int likDensityOnlyN() { return _likDensityOnlyN.load(std::memory_order_relaxed); }
 
+static std::atomic<int> _likInner0TrialDepth(0);
+static std::atomic<int> _likTrialRelaxN(0);
+void likInner0TrialBegin() { _likInner0TrialDepth.fetch_add(1, std::memory_order_relaxed); }
+void likInner0TrialEnd() { _likInner0TrialDepth.fetch_sub(1, std::memory_order_relaxed); }
+int likTrialRelaxN() { return _likTrialRelaxN.load(std::memory_order_relaxed); }
+
+// Solve `slot` for one subject, retrying a bad solve with only this subject's
+// tolerance loosened (the global factor races under a subject-parallel loop) and
+// putting the factor back afterwards: the loosening ends with this solve.
+static inline int likInner0ScopedRetry(rx_solving_options *op, rx_solving_options_ind *ind,
+                                       int slot, int rxId) {
+  DensityRetryHooks hk;
+  const double tol0 = getIndTolFactor(ind);
+  int sticky = 0;
+  int j = odeSwapSolveRetry(op, ind, sticky, [&]{ odeSwapSolveInd(slot, rxId); },
+                            foceiRetryOpts(odeRelaxInd), hk);
+  setIndTolFactor(ind, tol0);
+  return j;
+}
+
 static inline bool likDensityBaseOk() {
   return op_focei.fo == 0 && op_focei.neta > 0 && op_focei.predFOffset < 0 &&
     _nlmixrNContrib == 0 && !op_focei.freezeOde;
@@ -3346,21 +3366,21 @@ double likInner0(double *eta, int id) {
       // subject (the global factor races in the parallel E-step) and only for this
       // solve: its own counter, and the subject's factor is put back afterwards.
       neqGuard.reset(new OdeSwapScope(dSlot, ind, op));
-      DensityRetryHooks _hk;
-      const double _tol0 = getIndTolFactor(ind);
-      int _sticky = 0;
-      j = odeSwapSolveRetry(op, ind, _sticky,
-                            [&]{ odeSwapSolveInd(dSlot, _rxId); },
-                            foceiRetryOpts(odeRelaxInd), _hk);
-      setIndTolFactor(ind, _tol0);
+      j = likInner0ScopedRetry(op, ind, dSlot, _rxId);
       predSolve = true;
       _likDensityOnlyN.fetch_add(1, std::memory_order_relaxed);
     } else if (fInd->doFD == 0) {
       neqGuard.reset(new OdeSwapScope(odeSlotInner, ind, op));
-      FoceiRetryHooks _hk;
-      j = odeSwapSolveRetry(op, ind, fInd->stickyRecalcN2,
-                            [&]{ odeSwapSolveInd(odeSlotInner, _rxId); },
-                            foceiRetryOpts(odeRelaxGlobal), _hk);
+      if (_likInner0TrialDepth.load(std::memory_order_relaxed) > 0) {
+        // a trial point: its retry must not loosen the shared tolerances (#1940)
+        j = likInner0ScopedRetry(op, ind, odeSlotInner, _rxId);
+        if (j > 0) _likTrialRelaxN.fetch_add(1, std::memory_order_relaxed);
+      } else {
+        FoceiRetryHooks _hk;
+        j = odeSwapSolveRetry(op, ind, fInd->stickyRecalcN2,
+                              [&]{ odeSwapSolveInd(odeSlotInner, _rxId); },
+                              foceiRetryOpts(odeRelaxGlobal), _hk);
+      }
     } else {
       // Inner sensitivity solve failed; fall back to perturbing the simpler
       // prediction model, keeping the neq override alive through likInner0's
@@ -23726,6 +23746,30 @@ NumericMatrix npBuildPsi(NumericMatrix etaPoints, int cores) {
   NumericMatrix out(psi.n_rows, psi.n_cols);
   std::copy(psi.begin(), psi.end(), out.begin());
   return out;
+}
+
+//' Build Psi, optionally as a trial evaluation, and report the tolerances after
+//'
+//' @param etaPoints support points, one per row
+//' @param cores number of OpenMP threads
+//' @param trial build inside a `LikInner0TrialScope`
+//' @return list with `psi`, rxode2's live `atol`/`rtol` and each subject's
+//'   `tolFactor`
+//' @noRd
+// [[Rcpp::export]]
+List npBuildPsiTrial_(NumericMatrix etaPoints, int cores, bool trial) {
+  std::unique_ptr<LikInner0TrialScope> scope;
+  if (trial) scope.reset(new LikInner0TrialScope());
+  NumericMatrix psi = npBuildPsi(etaPoints, cores);
+  scope.reset();
+  double atol = NA_REAL, rtol = NA_REAL;
+  rxGetSolveAtolRtol(&atol, &rtol);
+  rx = getRxSolve_();
+  int nsub = (int)getRxNsub(rx);
+  NumericVector tolFactor(nsub);
+  for (int i = 0; i < nsub; ++i) tolFactor[i] = getIndTolFactor(getSolvingOptionsInd(rx, i));
+  return List::create(_["psi"] = psi, _["atol"] = atol, _["rtol"] = rtol,
+                      _["tolFactor"] = tolFactor);
 }
 
 // ===========================================================================
