@@ -42,6 +42,8 @@ nmTest({
   .fit <- function(d, est = "laplace", fast = FALSE) {
     .ctl <- if (est == "laplace") {
       laplaceControl(fast = fast, print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L)
+    } else if (est == "agq") {
+      agqControl(nAGQ = 3, print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L)
     } else {
       foceiControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L)
     }
@@ -52,11 +54,20 @@ nmTest({
     skip_on_cran()
     d <- .data()
     sep <- vapply(1:3, function(i) .fit(d[d$id == i, ]), numeric(1))
-    expect_true(all(is.finite(sep)) && all(sep > 1000))
+    # each subject's llik is below -745, where exp() underflows to 0
+    expect_true(all(is.finite(sep)) && all(sep > 2 * 745))
     expect_equal(.fit(d), sum(sep), tolerance = 1e-6)
     expect_equal(.fit(d, fast = TRUE), sum(sep), tolerance = 1e-6)
     # the Laplace and FOCEI objectives differ by the inner Hessian only
     expect_equal(.fit(d, "focei"), sum(sep), tolerance = 1e-3)
+  })
+
+  test_that("AGQ: the quadrature nodes of a very negative llik subject sum on the log scale", {
+    skip_on_cran()
+    d <- .data()
+    sep <- vapply(1:3, function(i) .fit(d[d$id == i, ], "agq"), numeric(1))
+    expect_true(all(is.finite(sep)) && all(sep > 2 * 745))
+    expect_equal(.fit(d, "agq"), sum(sep), tolerance = 1e-6)
   })
 
   test_that("one subject without records of the second endpoint", {
