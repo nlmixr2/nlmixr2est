@@ -102,7 +102,9 @@ nmTest({
     .cor <- "bsvcorr(tcl,tv)"
     .rn <- rownames(fit$parFixedDf)
     expect_identical(.rn[grepl("^bsvcorr\\(", .rn)], .cor)
-    expect_identical(.rn[length(.rn)], .cor)
+    # the correlation row follows the estimated rows; the occasion variance row comes after it
+    expect_identical(.rn[length(.rn) - 1L], .cor)
+    expect_identical(.rn[length(.rn)], "iov.cl")
     expect_identical(rownames(fit$parFixed), .rn)
     .om <- if (is.list(fit$omega)) fit$omega$id else fit$omega
     expect_equal(

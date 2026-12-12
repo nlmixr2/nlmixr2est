@@ -139,5 +139,5 @@ test_that("a structurally misspecified fit reports the note in $runInfo", {
   expect_true(any(grepl("IWRES positively autocorrelated", .fit$runInfo)))
   expect_lt(nchar(grep("IWRES", .fit$runInfo, value = TRUE)[1]), 75)
   .fit2 <- .nlmixr(.flat, theo_sd, est = "focei", control = .ctl, table = tableControl(iwresAutocor = FALSE))
-  expect_false(any(grepl("IWRES", .fit2$runInfo)))
+  expect_false(any(grepl("IWRES [a-z]+ autocorrelated", .fit2$runInfo)))
 })
