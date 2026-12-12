@@ -217,15 +217,19 @@ mu2env$expit <- rxode2::expit
 #'
 #' @param data input dataset
 #' @param ui input ui
+#' @param offset number of `nlmixrMuDerCov#` columns already in `data`
+#' @param note when `FALSE`, no mu2/mu3/mu4 fit note (the caller writes its own)
+#' @param record when `FALSE`, the rewrite is not registered for the restore
 #' @return a list with list(ui=mu referenced ui, data=mu referenced dataset)
 #' @author Matthew L. Fidler
 #' @noRd
-.uiModifyForCovs <- function(ui, data) {
+.uiModifyForCovs <- function(ui, data, offset = 0L, note = TRUE, record = TRUE) {
   .datEnv <- .mu2CovEnv(ui, data)
   .df <- ui$mu2RefCovariateReplaceDataFrame
-  lapply(seq_along(.df$covariate), function(i) {
+  lapply(seq_along(.df$covariate), function(i0) {
+    i <- i0 + offset
     .datEnv$i <- i
-    .r <- .mu2CovValue(.datEnv, .df$covariate[i])
+    .r <- .mu2CovValue(.datEnv, .df$covariate[i0])
     if (is.null(.r)) {
       .txt <- paste0(
         "not ",
@@ -235,21 +239,25 @@ mu2env$expit <- rxode2::expit
         " or ",
         .datEnv$mu4,
         " item: ",
-        .df$covariate[i]
+        .df$covariate[i0]
       )
       .minfo(.txt)
       warning(.txt, call. = FALSE)
       return(invisible())
     }
-    .txt <- paste0(.datEnv[[.r$type]], " item: ", .df$covariate[i])
-    .minfo(.txt)
-    # Will put into the fit information
-    warning(.txt, call. = FALSE)
+    if (note) {
+      .txt <- paste0(.datEnv[[.r$type]], " item: ", .df$covariate[i0])
+      .minfo(.txt)
+      # Will put into the fit information
+      warning(.txt, call. = FALSE)
+    }
     .datEnv$data[[paste0("nlmixrMuDerCov", i)]] <- .r$value
-    .new <- str2lang(paste0("nlmixrMuDerCov", i, "*", .df$covariateParameter[i]))
-    .old <- str2lang(.df$modelExpression[i])
+    .new <- str2lang(paste0("nlmixrMuDerCov", i, "*", .df$covariateParameter[i0]))
+    .old <- str2lang(.df$modelExpression[i0])
     .datEnv$model <- .uiModifyForCovsRep(.datEnv$model, .old, .new)
-    .muRefTrans$cur[[length(.muRefTrans$cur) + 1L]] <- list(old = .old, new = .new)
+    if (record) {
+      .muRefTrans$cur[[length(.muRefTrans$cur) + 1L]] <- list(old = .old, new = .new)
+    }
     invisible()
   })
   ui2 <- ui
@@ -341,8 +349,13 @@ mu2env$expit <- rxode2::expit
 #' @author Matthew L. Fidler
 .uiMu2Restore <- function(ui) {
   .model <- rxode2::as.model(ui)
-  for (.cur in .muRefTrans$cur) {
-    .model <- .uiModifyForCovsRep(.model, .cur$new, .cur$old)
+  # newest first: a mu6/mu7 line rewrite holds earlier mu2 columns
+  for (.cur in rev(.muRefTrans$cur)) {
+    .model <- if (is.null(.cur$lineNew)) {
+      .uiModifyForCovsRep(.model, .cur$new, .cur$old)
+    } else {
+      .muLineRestore(.model, .cur$lineNew, .cur$lineOld)
+    }
   }
   .ui2 <- rxode2::rxUiDecompress(ui)
   if (exists("control", envir = .ui2)) {
