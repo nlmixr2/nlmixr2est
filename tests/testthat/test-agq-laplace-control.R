@@ -34,7 +34,9 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .fit <- suppressMessages(nlmixr(
-      .agq_ctl_mod, nlmixr2data::theo_sd, est = "agq",
+      .agq_ctl_mod,
+      nlmixr2data::theo_sd,
+      est = "agq",
       control = laplaceControl(nAGQ = 3, maxOuterIterations = 0, print = 0)
     ))
     expect_s3_class(.fit$control, "agqControl")
