@@ -175,6 +175,9 @@
   weights, or with weights computed from the fits (`"aic"`, `"bic"`, or the
   per-subject objective contributions with `"obji"`); non-numeric columns that differ between models are dropped with a
   message instead of erroring (#1735).
+- `nlmixr2ModelAverageModel()` combines candidate fits into one rxode2
+  simulation model that switches between them with the `nlmixr2Model`
+  parameter (#1735).
 - The FOCEi and nlm-family fit setups compile their prediction, inner and
   sensitivity models in the background and join them before the fit; the fit
   is unchanged.  This is on by default with an rxode2 whose background
