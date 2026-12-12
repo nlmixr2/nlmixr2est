@@ -8922,7 +8922,7 @@ static bool lapColsWithin(const OuterCols &C, int nlhs, int mx) {
   const std::vector<int> *lt[] = {&C.lap.L1, &C.lap.L2, &C.lap.L3, &C.lap.U1, &C.lap.U2, &C.lap.U3};
   for (size_t v = 0; v < sizeof(lt) / sizeof(lt[0]); ++v)
     for (size_t k = 0; k < lt[v]->size(); ++k)
-      if ((*lt[v])[k] >= nlhs) return false;
+      if ((*lt[v])[k] < -1 || (*lt[v])[k] >= nlhs) return false;
   return true;
 }
 
@@ -9088,7 +9088,7 @@ static void lapChainCheckSizes(const OuterCols &C) {
 static void lapChainCheckColumns(const LapMap &m, int ncol) {
   const std::vector<int> *tabs[] = {&m.L1, &m.L2, &m.L3, &m.U1, &m.U2, &m.U3};
   for (const std::vector<int> *t : tabs)
-    for (int c : *t) if (c >= ncol) Rcpp::stop("foceiLapChain: column index out of range");
+    for (int c : *t) if (c < -1 || c >= ncol) Rcpp::stop("foceiLapChain: column index out of range");
 }
 
 static void lapChainCheckDirections(const OuterCols &C) {
@@ -20424,6 +20424,8 @@ static void outerSolveFill(int slot, rxSolveF *fns,
   const int nd = C.nd, predf = C.predf, rvarf = C.rvarf, nsig = C.nsig;
   const bool hasR = C.hasR, hasT = C.hasT;
   if (fns == NULL || fns->calc_lhs == NULL) return;   // Es stay ok=false
+  // the chain rule strides E.A3 by its own neta; E.A3 is sized with the caller's
+  if (C.lap.nA > 0 && C.lap.neta != neta) return;
   cores = min2(cores, getOpCores(op));
   const bool doParallel = subject < 0 && (cores > 1) && solveMethodThreadSafe(op);
   // TEST HOOK (removable): force these subjects' augmented solves to count as failed, so the
