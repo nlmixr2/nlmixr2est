@@ -87,6 +87,10 @@ likInner <- function(eta, id = 1L) {
     .Call(`_nlmixr2est_foceiCalcGradGet`)
 }
 
+.foceiOuterDeclined <- function() {
+    .Call(`_nlmixr2est_foceiOuterDeclinedGet`)
+}
+
 #' Install the pooled analytic-gradient setup for a non-focei caller
 #'
 #' `est="vae"` with `nonMuTheta="grad"` evaluates the analytic outer gradient once per

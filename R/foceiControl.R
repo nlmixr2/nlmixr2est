@@ -52,6 +52,8 @@
   "resetThetaFinalSize",
   "outerOptFun",
   "outerOptTxt",
+  "outerOptGradient",
+  "outerOptBounded",
   "skipCov",
   "foceiMuRef",
   "foceiMuCovEta",
@@ -674,7 +676,15 @@
 #'   curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 #'   (\pkg{RcppTrust}) built on that same Hessian; see
 #'   \code{outerTrustHessian}; it is the default for fast FOCEi.  A parameter
-#'   whose steps keep leaving the box is held on its bound.
+#'   whose steps keep leaving the box is held on its bound.  Other optimizers
+#'   can be added with [foceiOuterOptRegister()]; \code{outerOpt} may also be
+#'   an optimizer function itself.
+#'
+#' @param outerOptFallback Bounded derivative-free outer optimizer (a registered name)
+#'   that replaces a gradient-based \code{outerOpt} when \code{fast=TRUE} and
+#'   the first outer gradient is not analytic: a finite-difference gradient of
+#'   the inner problem's noisy objective can stop a gradient-based optimizer
+#'   early.  \code{"none"} keeps \code{outerOpt}.
 #'
 #' @param outerTrustHessian Curvature source for \code{outerOpt="trust"} or \code{"nlminb"}.
 #'   For \code{"nlminb"}, \code{"auto"} and \code{"bfgs"} leave curvature to
@@ -1601,6 +1611,7 @@ foceiControl <- function(
     "newuoa",
     "trust"
   ), #
+  outerOptFallback = "bobyqa",
   innerOpt = c("auto", "trust", "n1qn1", "lbfgsb3c", "steihaug", "newuoa"), #
   innerHessian = c("focei", "conditional"), #
   detHessian = c("focei", "conditional"), #
@@ -2081,6 +2092,23 @@ foceiControl <- function(
   }
   .outerOptDefault <- isTRUE(.xtra$outerOptDefault)
   outerOptFun <- NULL
+  # NA: an unregistered optimizer function, never replaced or downgraded
+  outerOptGradient <- .xtra$outerOptGradient
+  outerOptBounded <- .xtra$outerOptBounded
+  if (is.null(outerOptGradient) || is.null(outerOptBounded)) {
+    # a control built before the flags existed: take them from the registry
+    .e <- if (is.character(.xtra$outerOptTxt)) {
+      get0(.xtra$outerOptTxt, envir = .foceiOuterOptRegistry(), inherits = FALSE)
+    }
+    if (is.null(outerOptGradient)) {
+      outerOptGradient <- if (is.null(.e)) NA else .e$gradient
+    }
+    if (is.null(outerOptBounded)) outerOptBounded <- if (is.null(.e)) NA else .e$bounded
+  }
+  if (is.null(.xtra$outerOptFun) && checkmate::testIntegerish(outerOpt, lower = 0, upper = 1, len = 1)) {
+    # the C++ optimizers' index, as a built control stores it
+    outerOpt <- c("L-BFGS-B", "lbfgsb3c")[as.integer(outerOpt) + 1L]
+  }
   if (!is.null(.xtra$outerOptFun)) {
     outerOptFun <- .xtra$outerOptFun
     # a converted control can carry outerOptFun without outerOpt (both -1L)
@@ -2105,53 +2133,30 @@ foceiControl <- function(
       }
       .outerOptDefault <- TRUE
     }
-    outerOpt <- match.arg(outerOpt)
-    .outerOptTxt <- outerOpt
-    if (outerOpt == "bobyqa") {
-      outerOptFun <- .bobyqa
-      outerOpt <- -1L
-    } else if (outerOpt == "nlminb") {
-      outerOptFun <- .nlminb
-      outerOpt <- -1L
-    } else if (outerOpt == "mma") {
-      outerOptFun <- .nloptr
-      outerOpt <- -1L
-    } else if (outerOpt == "slsqp") {
-      outerOptFun <- .slsqp
-      outerOpt <- -1L
-    } else if (outerOpt == "lbfgsbLG") {
-      outerOptFun <- .lbfgsbLG
-      outerOpt <- -1L
-    } else if (outerOpt == "uobyqa") {
-      rxode2::rxReq("minqa")
-      outerOptFun <- .uobyqa
-      outerOpt <- -1L
-    } else if (outerOpt == "newuoa") {
-      outerOptFun <- .newuoa
-      outerOpt <- -1L
-    } else if (outerOpt == "trust") {
-      rxode2::rxReq("RcppTrust")
-      outerOptFun <- .trustOuter
-      outerOpt <- -1L
-    } else {
-      if (checkmate::testIntegerish(outerOpt, lower = 0, upper = 1, len = 1)) {
-        outerOpt <- as.integer(outerOpt)
-      } else {
-        .outerOptIdx <- c("L-BFGS-B" = 0L, "lbfgsb3c" = 1L)
-        outerOpt <- .outerOptIdx[outerOpt]
-        if (outerOpt == 1L) {
-          rxode2::rxReq("lbfgsb3c")
-        }
-      }
-      outerOptFun <- NULL
-    }
+    .ent <- .foceiOuterOptGet(match.arg(outerOpt, .foceiOuterOptNames()))
+    .outerOptTxt <- .ent$name
+    outerOptFun <- .ent$fun
+    outerOptGradient <- .ent$gradient
+    outerOptBounded <- .ent$bounded
+    outerOpt <- .ent$cpp
   } else if (is(outerOpt, "function")) {
     outerOptFun <- outerOpt
     outerOpt <- -1L
+    .outerOptTxt <- "custom"
+    outerOptGradient <- NA
+    outerOptBounded <- NA
   }
   # A derivative-free outer optimizer never consumes the analytic 'fast' gradient,
   # so computing it is wasted work: downgrade to fast=FALSE with a warning.
-  if (isTRUE(fast) && .outerOptTxt %in% c("bobyqa", "uobyqa", "newuoa")) {
+  checkmate::assertString(outerOptFallback, min.chars = 1)
+  if (
+    outerOptFallback != "none" &&
+      (!isFALSE(.foceiOuterOptGet(outerOptFallback)$gradient) ||
+        .foceiOuterOptUnbounded(outerOptFallback))
+  ) {
+    stop("'outerOptFallback' must be a bounded derivative-free outer optimizer or \"none\"", call. = FALSE)
+  }
+  if (isTRUE(fast) && isFALSE(outerOptGradient)) {
     warning(
       "outerOpt='",
       .outerOptTxt,
@@ -2620,6 +2625,9 @@ foceiControl <- function(
     scaleCmax = as.double(scaleCmax),
     scaleC0 = as.double(scaleC0),
     outerOptTxt = .outerOptTxt,
+    outerOptGradient = outerOptGradient,
+    outerOptBounded = outerOptBounded,
+    outerOptFallback = outerOptFallback,
     outerOptDefault = .outerOptDefault,
     relTolDefault = .relTolDefault,
     rmatNorm = rmatNorm,

@@ -3374,9 +3374,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     control$rel.tol <- 10^(-control$sigdig)
   }
   if (isTRUE(control$outerOptDefault)) {
-    control$outerOpt <- -1L
-    control$outerOptFun <- .bobyqa
-    control$outerOptTxt <- "bobyqa"
+    control <- .foceiOuterOptSet(control, "bobyqa")
   }
   control
 }
@@ -6528,9 +6526,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
         } else if (this.env$zeroGrad && isTRUE(.ret$control$zeroGradBobyqa)) {
           message("Theta reset (zero/bad gradient values); Switch to bobyqa")
           warning("Theta reset (zero/bad gradient values); Switch to bobyqa")
-          .ret$control$outerOptFun <- .bobyqa
-          .ret$control$outerOpt <- -1L
-          .ret$control$outerOptTxt <- "bobyqa"
+          .ret$control <- .foceiOuterOptSet(.ret$control, "bobyqa")
         } else {
           message("Theta reset (ETA drift)")
           warning("Theta reset (ETA drift)")
@@ -6677,9 +6673,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .draw <- TRUE
     if (isFALSE(control$zeroGradFirstReset) && grepl("bobyqa", attr(.ret0, "condition")$message)) {
       message("Changing to \"bobyqa\"")
-      .ret$control$outerOpt <- -1L
-      .ret$control$outerOptFun <- .bobyqa
-      .ret$control$outerOptTxt <- "bobyqa"
+      .ret$control <- .foceiOuterOptSet(.ret$control, "bobyqa")
       .draw <- FALSE
     }
     ## Maybe change scale?
@@ -6823,6 +6817,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .control$outerOptFun <- .optimize
     .control$normType <- 6L # "constant"
     .control$outerOptTxt <- "stats::optimize"
+    # internal and one-dimensional: never downgrades fast on a round trip
+    .control$outerOptGradient <- NA
+    .control$outerOptBounded <- TRUE
   }
   .foceiAssertInnerLbfgsb3c(.control$innerOpt)
   .optimHess <- any(.ui$predDfFocei$distribution != "norm")

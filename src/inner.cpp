@@ -960,6 +960,13 @@ struct focei_options {
   int fdRichardsonR = 2;     // Richardson depth
   double fdRichardsonV = 2.0;// Richardson step-shrink ratio
   int curAnalytic = 0;      // this gradient came from the analytic ("fast") path
+  // A gradient-based outer optimizer under fast=TRUE is watched: when its first
+  // gradient is not analytic it is ended and the fallback optimizer runs instead.
+  int outerWatch = 0;
+  int outerSeenGrad = 0;
+  int outerDeclined = 0;
+  int outerTransient = 0;   // gradients refused for a reason tied to that theta, finite-differenced instead
+  std::string outerFallback;
   int nAnalyticGrad = 0;    // # outer gradients from the analytic path
   // # of those that came from the ALL-C++ direct path.  Separate from nAnalyticGrad
   // because until the R gradient route is deleted (8F.6) both are "analytic", and a
@@ -1187,6 +1194,7 @@ struct focei_options {
   std::vector<double> etaPBase; // [nsub * neta] EBEs at that same gradient point
   int etaPValid = 0;
   int lastDeclineSite = 0;  // gradPooledCore refusal site (see declineHere)
+  int firstDeclineSite = 0; // the FIRST refusal of this gradient evaluation (lastDeclineSite is overwritten by the caller's own)
   size_t getaPn = 0;         // allocated element count (realloc guard)
 
   // Pre-drawn ETA samples for mceta >= 1 (neta x (mceta-1) x nsub); filled
@@ -7953,6 +7961,12 @@ int foceiCalcGradGet() {
   return op_focei.calcGrad;
 }
 
+// Was the outer optimizer just ended because its first gradient was not analytic?
+//[[Rcpp::export(".foceiOuterDeclined")]]
+bool foceiOuterDeclinedGet() {
+  return op_focei.outerDeclined != 0;
+}
+
 // Whether the covariance step may reuse objective evaluations it already made (the
 // environment variable NLMIXR2EST_COV_NO_REUSE turns it off, so tests can show the
 // reuse gives the numbers a recomputation does).
@@ -9036,15 +9050,37 @@ static inline bool declineHere(int site);
 
 // #1051 refusal: record the site, and say why once per fit.
 static inline bool contribDeclineAnalyticGrad(void) {
-  if (!op_focei.warnedContribFallback) {
+  if (!op_focei.warnedContribFallback &&
+      !(op_focei.outerWatch && !op_focei.outerSeenGrad)) {
     op_focei.warnedContribFallback = 1;
     Rf_warning("analytic gradient off: external likelihood contribution");
   }
   return declineHere(119);
 }
 
+// Whether a refusal says something about THIS theta rather than about the model.  The
+// structural ones (setup, shape, pool, prior, external contribution, ...) are the same at
+// every theta, so a fast fit that meets one at its first gradient will never get an analytic
+// gradient and moves to the fallback optimizer.  These are properties of the current point
+// -- a subject whose finite-difference leg or inner problem fails here, a Hessian that is not
+// positive definite here, a non-finite sum -- and the next gradient, at another theta, may
+// well be analytic, so they must not decide the optimizer.
+static bool declineIsTransient(int site) {
+  switch (site) {
+  case 10: case 11:                                   // eta Newton failed; AGQ subject flagged
+  case 17: case 18: case 19: case 20: case 22:        // AGQ Hessian / node subject not usable
+  case 23:                                            // non-finite gradient
+  case 27: case 28: case 29: case 30:                 // conditional-Hessian flagged / non-finite
+  case 109: case 112: case 114: case 115: case 116:   // a throw; non-finite or missing FD column
+    return true;
+  default:
+    return false;                                     // unknown (0) is treated as structural
+  }
+}
+
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
+  op_focei.firstDeclineSite = 0;
   op_focei.calcGrad = 1;
   // The setup identifies FOCE even when its runtime interaction flag is true.
   if (_gradPooled.ok && _gradPooled.interaction != 0 && !op_focei.fo) foceiLik0At(theta);
@@ -9082,7 +9118,8 @@ static bool analyticOuterGrad(double *theta, double *g) {
   // had to be kept in step by hand, and it forced etaObf/omega/.gradTheta to be rebuilt
   // as R objects on EVERY gradient evaluation).  A decline now goes straight to the
   // ordinary finite-difference gradient, which is correct -- just slower.
-  if (!op_focei.warnedAnalyticFallback) {
+  if (!op_focei.warnedAnalyticFallback &&
+      !(op_focei.outerWatch && !op_focei.outerSeenGrad && !declineIsTransient(op_focei.firstDeclineSite))) {
     op_focei.warnedAnalyticFallback = 1;
     Rf_warning("analytic outer gradient declined; used finite differences");
   }
@@ -9098,7 +9135,9 @@ void numericGrad(double *theta, double *g){
   op_focei.reducedTol2=0;
   op_focei.curGill=0;
   op_focei.curAnalytic=0;
+  if (op_focei.outerDeclined) throw nmOuterDeclined();
   if (analyticOuterGrad(theta, g)) {
+    if (op_focei.outerWatch) op_focei.outerSeenGrad = 1;
     op_focei.curAnalytic=1;
     op_focei.nAnalyticGrad++;
     // The safety nets the finite-difference branches below apply, which this route used to
@@ -9136,6 +9175,20 @@ void numericGrad(double *theta, double *g){
     op_focei.calcGrad=0;
     return;
   }
+  if (op_focei.outerWatch && !op_focei.outerSeenGrad &&
+      (!declineIsTransient(op_focei.firstDeclineSite) || op_focei.outerTransient >= 1)) {
+    // the optimizer is switched: no finite difference runs (it would move scaleC,
+    // zeroGrad and the etas the fallback starts from).  A refusal that belongs to this
+    // theta alone (poor starting values) does not switch on its first occurrence: that
+    // gradient is finite-differenced as on main, and the watch stays open.  The next
+    // refusal, of any kind, switches; an analytic gradient ends the watch.
+    op_focei.outerSeenGrad = 1;
+    op_focei.outerDeclined = 1;
+    // analyticOuterGrad set it for its own objective; the fallback's must run with it off
+    op_focei.calcGrad = 0;
+    throw nmOuterDeclined();
+  }
+  if (op_focei.outerWatch && !op_focei.outerSeenGrad) op_focei.outerTransient++;
   if (op_foceiUseAnalyticGrad) op_focei.nFDGradFast++;
   numericGradMix(theta, g);
   if (op_focei.shi21maxOuter != 0 && op_focei.nF == 1) {
@@ -11549,6 +11602,17 @@ NumericVector foceiSetup_(const RObject &obj,
 
   // Outer options
   op_focei.outerOpt =as<int>(foceiO["outerOpt"]);
+  op_focei.outerFallback.clear();
+  if (foceiO.containsElementNamed("outerOptGradient") &&
+      foceiO.containsElementNamed("outerOptFallback")) {
+    RObject gr0 = foceiO["outerOptGradient"];
+    RObject fb0 = foceiO["outerOptFallback"];
+    if (TYPEOF(gr0) == LGLSXP && Rf_length(gr0) == 1 &&
+        LOGICAL(gr0)[0] == TRUE && TYPEOF(fb0) == STRSXP && Rf_length(fb0) == 1) {
+      op_focei.outerFallback = as<std::string>(fb0);
+      if (op_focei.outerFallback == "none") op_focei.outerFallback.clear();
+    }
+  }
   // lbfgsb options
   op_focei.factr    = as<double>(foceiO["lbfgsFactr"]);
   op_focei.pgtol    = as<double>(foceiO["lbfgsPgtol"]);
@@ -12332,6 +12396,8 @@ static std::vector<double> _stopBestX;
 
 extern "C" double foceiOfvOptim(int n, double *x, void *ex){
   if (foceiOuterActive && nmStopFileRequested()) throw nmStopRequest();
+  // an optimizer that caught the decline must not keep running
+  if (op_focei.outerDeclined) throw nmOuterDeclined();
   double ret = foceiOfv0(x);
   ++op_focei.nF;
   if (foceiOuterActive && R_FINITE(ret) && ret < _stopBestF) {
@@ -12623,6 +12689,8 @@ void foceiLbfgsb3(Environment e){
                op_focei.abstol, op_focei.reltol, g.begin());
   } catch (nmStopRequest&) {
     foceiStopBestX(x.begin());
+  } catch (nmOuterDeclined&) {
+    return;
   }
   // Recalculate OFV in case the last calculated OFV isn't at the minimum....
   // Otherwise ETAs may be off
@@ -12651,6 +12719,8 @@ void foceiLbfgsb(Environment e){
              op_focei.maxOuterIterations, msg, 0, op_focei.maxOuterIterations+1);
   } catch (nmStopRequest&) {
     foceiStopBestX(x.begin());
+  } catch (nmOuterDeclined&) {
+    return;
   }
   // Recalculate OFV in case the last calculated OFV isn't at the minimum....
   // Otherwise ETAs may be off
@@ -12662,7 +12732,7 @@ void foceiLbfgsb(Environment e){
   foceiStopMessage(e);
 }
 
-void foceiCustomFun(Environment e){
+void foceiCustomFun(Environment e, RObject optFun = R_NilValue){
   NumericVector x(op_focei.npars);
   NumericVector lower(op_focei.npars);
   NumericVector upper(op_focei.npars);
@@ -12677,13 +12747,14 @@ void foceiCustomFun(Environment e){
   ctl["hessian"] = nlmixr2["foceiOuterH"];
   ctl["outerRecord"] = nlmixr2[".foceiOuterRecord"];
   ctl["outerHold"] = nlmixr2[".foceiOuterHold"];
-  Function opt = as<Function>(ctl["outerOptFun"]);
+  Function opt = as<Function>(optFun.isNULL() ? RObject(ctl["outerOptFun"]) : optFun);
   // .foceiOuterOpt() returns NULL when a stop request ended the search
   Function optStop = as<Function>(nlmixr2[".foceiOuterOpt"]);
   //.bobyqa <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...)
   RObject ret0 = optStop(opt, _["par"]=x, _["fn"]=f, _["gr"]=g, _["lower"]=lower,
                          _["upper"]=upper,_["control"]=ctl);
   foceiOuterHold_(false);
+  if (op_focei.outerDeclined) return;
   List ret;
   if (ret0.isNULL()) {
     ret = List::create(_["x"]=clone(x), _["convergence"]=1);
@@ -12863,7 +12934,14 @@ Environment foceiOuter(Environment e){
   struct ActiveScope {
     bool previous = foceiOuterActive;
     ActiveScope() { foceiOuterActive = true; }
-    ~ActiveScope() { foceiOuterActive = previous; }
+    ~ActiveScope() {
+      foceiOuterActive = previous;
+      // also on an error, so a later fit's gradients are neither watched nor analytic
+      op_focei.outerWatch = 0;
+      op_focei.outerDeclined = 0;
+      op_foceiUseAnalyticGrad = false;
+      op_focei.calcGrad = 0;
+    }
   } activeScope;
   op_focei.nF=0;
   op_focei.nG=0;
@@ -12954,15 +13032,49 @@ Environment foceiOuter(Environment e){
     // this every gradient evaluation runs without touching R.
     loadGradPooledSetup(e);
     if (op_focei.freezeFlatTheta) foceiFreezeFlatTheta(e);
-    switch(op_focei.outerOpt){
-    case 0:
-      foceiLbfgsb(e);
-      break;
-    case 1:
-      foceiLbfgsb3(e);
-      break;
-    case -1:
-      foceiCustomFun(e);
+    op_focei.outerSeenGrad = 0;
+    op_focei.outerDeclined = 0;
+    op_focei.outerTransient = 0;
+    // A restart of a fit that already switched runs the fallback directly; the
+    // control is left as given, so it still round-trips.
+    const bool _fbDone = e.exists("outerOptFallbackUsed");
+    op_focei.outerWatch = (op_focei.fast != 0 && !op_focei.outerFallback.empty() && !_fbDone);
+    std::vector<double> _x0(op_focei.npars);
+    foceiOuterStart(_x0.data());
+    Function loadNs("loadNamespace", R_BaseNamespace);
+    Environment ns = loadNs("nlmixr2est");
+    Function fallbackFun = as<Function>(ns[".foceiOuterOptFallback"]);
+    if (_fbDone) {
+      foceiCustomFun(e, fallbackFun(as<std::string>(e["outerOptFallbackUsed"]), false));
+    } else {
+      switch(op_focei.outerOpt){
+      case 0:
+        foceiLbfgsb(e);
+        break;
+      case 1:
+        foceiLbfgsb3(e);
+        break;
+      case -1:
+        foceiCustomFun(e);
+      }
+    }
+    op_focei.outerWatch = 0;
+    if (op_focei.outerDeclined) {
+      // cleared first so an error in the fallback is reported, not taken for the decline
+      op_focei.outerDeclined = 0;
+      RObject fb = fallbackFun(op_focei.outerFallback, true);
+      e["outerOptFallbackUsed"] = op_focei.outerFallback;
+      op_focei.recordOuter = true;
+      // from the start the declined optimizer had, with no solve cached from its gradient
+      updateTheta(_x0.data());
+      rx = getRxSolve_();
+      const int _ns = (rx == NULL || inds_focei == NULL || getRxNsub(rx) <= 0) ? 0 : nIndsFocei;
+      for (int _i = 0; _i < _ns; ++_i) {
+        inds_focei[_i].setup = 0;
+        rx_solving_options_ind *_ind = getSolvingOptionsInd(rx, getRxId(_i));
+        if (_ind != NULL) setIndSolve(_ind, -1);
+      }
+      foceiCustomFun(e, fb);
     }
     op_foceiUseAnalyticGrad = false;
   } else {
@@ -16060,6 +16172,9 @@ void foceiFinalizeTables(Environment e){
       // gradient, the finite-difference gradient, or a mix (per-iteration solve
       // fallbacks); plus the mu-referenced regression variant when active.
       std::string _details = as<std::string>(ctl["outerOptTxt"]);
+      if (e.exists("outerOptFallbackUsed")) {
+        _details = as<std::string>(e["outerOptFallbackUsed"]) + " after " + _details;
+      }
       // Not gated on maxOuterIterations: a posthoc (0-iteration) fast fit evaluates the
       // analytic gradient once at the reported estimates, and these counters plus
       // .gradDirectFirst are how a caller sees WHICH route produced it.
@@ -21728,6 +21843,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
 // afterwards, and printed when NLMIXR2EST_GRAD_DECLINE is set.
 static inline bool declineHere(int site) {
   op_focei.lastDeclineSite = site;
+  if (op_focei.firstDeclineSite == 0) op_focei.firstDeclineSite = site;
   static int _dbg = -1;
   if (_dbg < 0) { const char *e = getenv("NLMIXR2EST_GRAD_DECLINE"); _dbg = (e && e[0] && e[0] != '0'); }
   if (_dbg) REprintf("[gradDecline] gradPooledCore site #%d\n", site);

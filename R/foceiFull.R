@@ -33,6 +33,8 @@
     .l$outerOpt <- NULL
     .l$outerOptTxt <- NULL
     .l$outerOptFun <- NULL
+    .l$outerOptGradient <- NULL
+    .l$outerOptBounded <- NULL
     .l$outerOptDefault <- NULL
   }
   .l$fast <- TRUE

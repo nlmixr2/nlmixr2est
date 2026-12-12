@@ -2,7 +2,10 @@
   if (is.null(control) || is.null(control$outerOpt)) {
     return(FALSE)
   }
-  control$outerOptTxt %in% c("uobyqa", "newuoa")
+  if (!is.null(control$outerOptBounded)) {
+    return(isFALSE(control$outerOptBounded))
+  }
+  .foceiOuterOptUnbounded(control$outerOptTxt)
 }
 
 #' Get the adaptive Gauss-Hermite quadrature points and weights

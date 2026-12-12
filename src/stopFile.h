@@ -20,4 +20,10 @@ struct nmStopRequest : public std::exception {
   const char *what() const noexcept override { return "stopped early by user request"; }
 };
 
+// Thrown out of the outer gradient when a watched gradient-based optimizer's first
+// gradient was not analytic; the fallback optimizer then runs instead.
+struct nmOuterDeclined : public std::exception {
+  const char *what() const noexcept override { return "analytic outer gradient declined"; }
+};
+
 #endif
