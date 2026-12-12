@@ -3113,6 +3113,11 @@ public:
       mixProb.clear();
     }
 
+    // mixtures keep per-component chains and a tiled mixest: no chain switch
+    nmcEm = x.containsElementNamed("nmcEm") ? as<int>(x["nmcEm"]) : nmc;
+    if (nmcEm < 1 || nmcEm > nmc || nMix > 1 || nPhase1 < 0) nmcEm = nmc;
+    nmcHist = (nmcEm < nmc && nPhase1 < niter) ? nmcEm : nmc;
+
     opt = as<List>(x["opt"]);                                      //CHECKME
     optM = as<List>(x["optM"]);                                    //CHECKME
 
@@ -3707,8 +3712,8 @@ public:
     double xmax = 1e300;
     _warnAtolRtol = false;
     // kept in memory, not a temp file: cluster temp cleaners deleted it mid-fit (#1276)
-    phiMHist = NumericVector((R_xlen_t)niter * N * nmc * nphi);
-    phiMHist.attr("dim") = IntegerVector::create(N, nmc, niter, nphi);
+    phiMHist = NumericVector((R_xlen_t)niter * N * nmcHist * nphi);
+    phiMHist.attr("dim") = IntegerVector::create(N, nmcHist, niter, nphi);
 
     if (DEBUG>0) {
       RSprintf("initialization successful\n");
@@ -3811,6 +3816,7 @@ public:
       ~_BurnTolGuard() { saemSetBaseTolFactor(1.0); }
     } _burnTolGuard;
     for (unsigned int kiter=0; kiter<(unsigned int)(niter + nSaCov); kiter++) {
+      if (nmcEm < nmc && kiter == (unsigned int)nPhase1) nmcShrink();
       burnTolSwitch(kiter);
       saemGains(kiter);
       // entering the SA covariance phase: snapshot the converged estimate so it can be
@@ -5984,6 +5990,8 @@ private:
   vec minv;
   int nmc;
   int nM;
+  int nmcEm;   // chains kept from the EM phase on (saemControl(nmcEm=))
+  int nmcHist; // chains phiMHist records per iteration
 
   int ntotal, N, mlen;
   vec y, ys;    //ys is y sorted by endpnt
@@ -6295,13 +6303,13 @@ private:
   void autoStopTrim() {
     const uword ks = (uword)autoStopIter, ni = (uword)niter;
     if (par_hist.n_rows > ks) par_hist.shed_rows(ks, par_hist.n_rows - 1);
-    const uword nr = (uword)N * nmc;
+    const uword nr = (uword)N * nmcHist;
     if (nr > 0 && nphi > 0 && (uword)phiMHist.size() == nr * ni * nphi) {
       mat h(phiMHist.begin(), nr * ni, nphi, false, true);
       mat hk = h.rows(0, nr * ks - 1);
       NumericVector out((R_xlen_t)hk.n_elem);
       std::copy(hk.begin(), hk.end(), out.begin());
-      out.attr("dim") = IntegerVector::create(N, nmc, (int)ks, nphi);
+      out.attr("dim") = IntegerVector::create(N, nmcHist, (int)ks, nphi);
       phiMHist = out;
     }
     const uword nTot = ni + (uword)nSaCov;
@@ -6312,9 +6320,28 @@ private:
   }
 
   void savePhiM(unsigned int kiter, const mat &m) {
-    const uword nr = (uword)N * nmc;
+    const uword nr = (uword)N * nmcHist;
     mat h(phiMHist.begin(), nr * niter, nphi, false, true);
-    h.rows(kiter * nr, (kiter + 1) * nr - 1) = m;
+    h.rows(kiter * nr, (kiter + 1) * nr - 1) = m.rows(0, nr - 1);
+  }
+
+  // Enter the EM phase with the first nmcEm chains (saemControl(nmcEm=)).  The
+  // SA statistics are per-chain averages, so they carry over unchanged; the
+  // seed layout keeps the burn-in's chain count, so every draw keeps its seed.
+  void nmcShrink() {
+    const uword nr = (uword)N * nmcEm, no = (uword)ntotal * nmcEm;
+    phiM = mat(phiM.rows(0, nr - 1));
+    fsave = vec(fsave.head(no));
+    cens = vec(cens.head(no));
+    limit = vec(limit.head(no));
+    ix_idM = umat(ix_idM.rows(0, nr - 1));
+    mat &ue = current_saem_state->_saemUE;
+    if (ue.n_rows > nr) ue = mat(ue.rows(0, nr - 1));
+    nmc = nmcEm;
+    nM = (int)nr;
+    mx.nM = nM;
+    DYF.zeros(mlen, nM);
+    phi.set_size(N, nphi, nmc);
   }
 
   int plateauStop = 0;
@@ -6347,12 +6374,12 @@ private:
   void truncateHistory(unsigned int nStop) {
     if (nStop >= (unsigned int)niter) return;
     par_hist = par_hist.rows(0, nStop - 1);
-    const uword nr = (uword)N * nmc;
+    const uword nr = (uword)N * nmcHist;
     mat h(phiMHist.begin(), nr * niter, nphi, false, true);
     NumericVector out((R_xlen_t)nStop * nr * nphi);
     mat o(out.begin(), nr * nStop, nphi, false, true);
     o = h.rows(0, nr * nStop - 1);
-    out.attr("dim") = IntegerVector::create(N, nmc, (int)nStop, nphi);
+    out.attr("dim") = IntegerVector::create(N, nmcHist, (int)nStop, nphi);
     phiMHist = out;
     // keep the traces sized for the new total so mcmcCloseIter does not reset them
     auto cut = [&](mat &m) {
@@ -7863,10 +7890,31 @@ static void saemSetIndPars(const mat &_phi, const List &_opt) {
   }
 }
 
+// Solve only the first nInd rows (the active chains, saemControl(nmcEm=));
+// par_solve() would solve every allocated chain.  Each row's model draws are
+// seeded as par_solve() seeds them, from nInd seeds reserved here.
+static void saemSolveIndividualsNative(int nInd) {
+  rx_solving_options *op = getSolvingOptions(_rx);
+  int cores = getOpCores(op);
+  bool doParallel = (cores > 1) && solveMethodThreadSafe(op);
+  const uint32_t seed0 = getRxSeed1(nInd);
+  nmForEachSubject(_rx, nInd, cores, doParallel, [&](int i) {
+    rx_solving_options_ind *ind = getSolvingOptionsInd(_rx, i);
+    setSeedEng1(seed0 + (uint32_t)i);
+    setIndSolve(ind, -1);
+    odeSwapUseCacheFns(&rxInner, ind);
+    ind_solve(_rx, (unsigned int)i, rxInner.dydt_liblsoda, rxInner.dydt_lsoda_dum,
+              rxInner.jdum_lsoda, rxInner.dydt, rxInner.update_inis,
+              rxInner.global_jt);
+  });
+}
+
 static void saemSolveAll(int _Nnlmixr2) {
   // a general-lik fit whose phi1 map resolved solves through odeSlotPred
   if (_saemPhi1PoolActive) {
     saemSolveIndividualsPooled(_Nnlmixr2);
+  } else if ((int64_t)_Nnlmixr2 < (int64_t)getRxNsub(_rx) * (int64_t)getRxNsim(_rx)) {
+    saemSolveIndividualsNative(_Nnlmixr2);
   } else {
     par_solve(_rx);
   }
@@ -7988,6 +8036,8 @@ mat user_function(const mat &_phi, const mat &_evt, const List &_opt) {
   } else {
     saemReadRowsNative(g, elt, hasNan, _Nnlmixr2);
   }
+  // fewer rows than allocated chains (nmcEm): return only the rows read
+  if (elt > 0 && (uword)elt < g.n_rows) g.shed_rows((uword)elt, g.n_rows - 1);
   if (solveMethodThreadSafe(op)) { // liblsoda
     // Order by the overall solve time
     // Should it be done every time? Every x times?

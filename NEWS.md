@@ -184,6 +184,10 @@
   zero-variance and uninformative ETAs; `fit$etaBarSignificant` is `TRUE` when
   any p-value is below 0.05, and the fit notes those ETAs in `$runInfo`
   (#1733).
+- `saemControl(nmcEm =)` sets how many of the `nmc` MCMC chains the EM phase
+  keeps: the burn-in runs all `nmc` chains, then SAEM continues with the
+  first `nmcEm` and solves only those.  The default (`NULL`) keeps `nmc`
+  (#1762).
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:

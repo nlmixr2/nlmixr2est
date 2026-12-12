@@ -181,7 +181,10 @@ test_that(".saemWarmCfg() installs a chain state of the right shape, its statist
   expect_identical(.saemWarmCfg(.cfg, list(phiM = .ph, mpostPhi = .mp))$mpost_phi, .mp)
   expect_null(.saemWarmCfg(.cfg, list(phiM = .ph, mpostPhi = .mp[, 1:2]))$mpost_phi)
   expect_identical(.saemWarmCfg(.cfg, NULL), .cfg)
-  expect_identical(.saemWarmCfg(.cfg, list(phiM = .ph[1:4, ])), .cfg)
+  # a state with fewer chains (nmcEm) fills the extra chains with copies
+  expect_identical(.saemWarmCfg(.cfg, list(phiM = .ph[1:4, ]))$phiM, .ph[c(1:4, 1:2), ])
+  expect_identical(.saemWarmCfg(.cfg, list(phiM = .ph[1:5, ])), .cfg)
+  expect_identical(.saemWarmCfg(.cfg, list(phiM = rbind(.ph, .ph))), .cfg)
   .mix <- modifyList(.cfg, list(nMix = 2L))
   expect_identical(.saemWarmCfg(.mix, list(phiM = .ph)), .mix)
 })
