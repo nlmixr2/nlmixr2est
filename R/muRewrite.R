@@ -887,11 +887,32 @@
       .notes <- c(.notes, sprintf("bounds of '%s' not enforced when mu-referenced", .tr$name))
     }
   }
-  for (.n in .notes) {
+  for (.n in unique(.muIovCollapsedNames(.notes))) {
     .minfo(.n)
     warning(.n, call. = FALSE)
   }
   invisible()
+}
+
+#' Name collapsed IOV's per-occasion thetas as the user's theta in notes
+#'
+#' The collapsed expansion (`.saemIovExpandUiCollapsed()`) fits one
+#' `rx.<theta>.<level>` theta per occasion, which the rewrite then sees.
+#'
+#' @param notes character notes
+#' @return the notes with each `rx.<theta>.<level>` read as `<theta>`
+#' @noRd
+.muIovCollapsedNames <- function(notes) {
+  .info <- .uiIovEnv$iovCollapsed
+  if (is.null(.info)) {
+    return(notes)
+  }
+  for (.t in as.character(.info$pars$theta)) {
+    .rx <- gsub(".", "[.]", paste0("rx.", .t, "."), fixed = TRUE)
+    .re <- paste0("(?<![[:alnum:]._])", .rx, "(", paste(.info$levels, collapse = "|"), ")(?![[:alnum:]._])")
+    notes <- gsub(.re, .t, notes, perl = TRUE)
+  }
+  notes
 }
 
 #' Signs of the candidate mu7 typical values
@@ -984,16 +1005,6 @@
     .ctx$reject <- c(.ctx$reject, .bad)
   }
   list(ui = ui, r = .r, conv = .conv, ctx = .ctx)
-}
-
-#' The model as `.uiApplyMuRewrite()` would leave it, recording nothing
-#'
-#' @inheritParams .muRewritePlan
-#' @return the rewritten ui, or `ui` when nothing changes
-#' @noRd
-.muRewritePreview <- function(ui, est, data, control) {
-  .p <- .muRewritePlan(ui, est, data, control)
-  if (is.null(.p)) ui else .p$r$ui
 }
 
 #' Pre-processing hook: mu-reference covariate forms rxode2 does not

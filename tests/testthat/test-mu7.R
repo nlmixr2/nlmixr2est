@@ -393,3 +393,62 @@ test_that("mu7 with IOV: linCmt() tables, and saem keeps its two-level IOV", {
     )
   }
 })
+
+test_that("mu7 with IOV: saem collapsed IOV is judged on the rewritten model (#1818)", {
+  skip_on_cran()
+  .d <- nlmixr2data::theo_sd
+  .d$OCC <- ifelse(.d$TIME < 5, 1L, 2L)
+  .mod <- function(tv, v) {
+    eval(str2lang(sprintf(
+      "function() {ini({tka <- log(1.5); tcl <- log(2.7); %s; eta.ka ~ 0.1; eta.cl ~ 0.1; eta.v ~ 0.1; add.sd <- 0.7; iov.v ~ 0.05 | OCC}); model({ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); %s; linCmt() ~ add(add.sd)})}",
+      tv,
+      v
+    )))
+  }
+  .nat <- .mod("tv <- 30", "v <- tv * exp(eta.v + iov.v)")
+  .mu <- .mod("tv <- log(30)", "v <- exp(tv + eta.v + iov.v)")
+  .ctl <- saemControl(print = 0, nBurn = 50, nEm = 50, iovMethod = "collapsed", seed = 42)
+  .a <- suppressMessages(suppressWarnings(nlmixr2(.nat, .d, "saem", .ctl)))
+  .b <- suppressMessages(suppressWarnings(nlmixr2(.mu, .d, "saem", .ctl)))
+  expect_false(any(grepl("iovMethod='theta'", .a$runInfo, fixed = TRUE)))
+  expect_true(.mu7Item("log(tv)") %in% .a$runInfo)
+  expect_false(any(grepl("log(rx.tv.", .a$runInfo, fixed = TRUE)))
+  expect_equal(.a$objf, .b$objf, tolerance = 1e-6)
+  expect_equal(fixef(.a)[["tv"]], exp(fixef(.b)[["tv"]]), tolerance = 1e-6)
+  expect_equal(.a$omega, .b$omega, tolerance = 1e-6)
+  expect_equal(.a$IPRED, .b$IPRED, tolerance = 1e-6)
+  expect_equal(.a$iov, .b$iov, tolerance = 1e-6)
+  # a declared positive bound is the user's, not forced by the rewrite
+  .c <- suppressMessages(suppressWarnings(nlmixr2(
+    .mod("tv <- c(0, 30)", "v <- tv * exp(eta.v + iov.v)"),
+    .d,
+    "saem",
+    .ctl
+  )))
+  expect_false(any(grepl("forces 'tv'", .c$runInfo, fixed = TRUE)))
+  expect_false(any(grepl("iovMethod='theta'", .c$runInfo, fixed = TRUE)))
+  expect_equal(.c$objf, .b$objf, tolerance = 1e-6)
+})
+
+test_that("mu7 collapsed IOV declines a line the expansion cannot drop the occasion eta from (#1818)", {
+  .d <- nlmixr2data::theo_sd
+  .d$OCC <- ifelse(.d$TIME < 5, 1L, 2L)
+  .ctl <- saemControl(iovMethod = "collapsed")
+  .mod <- function(v, extra = "") {
+    rxode2::rxUiDecompress(rxode2::rxode2(eval(str2lang(sprintf(
+      "function() {ini({tka <- log(1.5); tcl <- log(2.7); tv <- 30; %seta.ka ~ 0.1; eta.cl ~ 0.1; eta.v ~ 0.1; add.sd <- 0.7; iov.v ~ 0.05 | OCC}); model({ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); %s; linCmt() ~ add(add.sd)})}",
+      extra,
+      v
+    )))))
+  }
+  expect_null(.iovNativeDecline(.mod("v <- tv * exp(eta.v + iov.v)"), "saem", .d, .ctl))
+  .why <- .iovNativeDecline(.mod("v <- tv * exp(eta.v) * exp(iov.v)"), "saem", .d, .ctl)
+  expect_equal(.why, "collapsed IOV needs theta, eta and iov on one line")
+  expect_lt(nchar(paste0(.why, "; used iovMethod='theta'")), 75L)
+  # the occasion eta read through an intermediate is not on the eta's line
+  .why <- .iovNativeDecline(.mod("f <- exp(iov.v); v <- tv * exp(eta.v) * f"), "saem", .d, .ctl)
+  expect_equal(.why, "collapsed IOV needs theta, eta and iov on one line")
+  # a mu6 covariate the rewrite adds on the same theta
+  .why <- .iovNativeDecline(.mod("v <- tv * exp(eta.v + iov.v) * (WT/70)^wt", "wt <- 0.75; "), "saem", .d, .ctl)
+  expect_equal(.why, "collapsed IOV cannot do a covariate on that theta")
+})
