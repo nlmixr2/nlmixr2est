@@ -1522,6 +1522,8 @@
   transform; it used the first subject's rows for every subject.
 ### Tables
 
+- The `IWRES` column of `fit$shrink` reported a `p-value` above 1 for a
+  positive mean; it is now the two-sided t-test, as for the ETAs (#1728).
 - `tidy()` fixed-effect `p.value`s are now two-sided t-test p-values; they
   were the one-sided upper tail, so a negative estimate reported a p-value
   near 1 (#1593).
