@@ -7423,9 +7423,8 @@ private:
         };
         for (int pass = 0; pass < (round == 0 ? 2 : 1); pass++) {
           for (size_t si = (round == 0 ? 0 : 2); si < steps.size(); si++) {
-            // axis sweeps alone stall on the correlated ka/cl/v ridge (a subject's
-            // clearance mode sat at a third of its value), so each sweep is followed
-            // by a Hooke-Jeeves pattern move along the sweep's net displacement
+            // axis sweeps alone stall on a ridge of correlated etas, so each sweep is
+            // followed by a Hooke-Jeeves pattern move along its net displacement
             for (int sweep = 0; sweep < 10; sweep++) {
               mat start = cur;
               if (!axisSweep(si)) break;
