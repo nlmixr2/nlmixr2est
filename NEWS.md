@@ -832,7 +832,9 @@
 - An `"imp"` covariance computed after the fit (`foceiControl(covMethod =
   "imp")`, or `"imp"` listed in `covFallback`) can now be tuned with
   `foceiControl(covImpControl = impCovControl(...))`, and `saemControl(covMethod
-  = "imp")` with `saemControl(covImpControl=)`; it always used the
+  = "imp")` with `saemControl(covImpControl=)`.  `est = "npag"`/`"npb"`
+  take the same option for their deferred `"imp"` covariance, and their
+  `isample`/`impSeed` errors point to it.  These always used the
   `impCovControl()` defaults (#1708).
 
 - `est = "saem"` with `covMethod = "sa"` now reports its covariance phase under

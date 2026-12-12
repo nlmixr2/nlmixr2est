@@ -114,7 +114,8 @@
 #'   the rest configure a proposal density that a nonparametric engine never
 #'   builds, so passing one is an error rather than a silent no-op.  Where an np
 #'   control does the job the message names it (`nIter` -> `cycles`,
-#'   `ctol` -> `rhoend`).
+#'   `ctol` -> `rhoend`).  The deferred \code{"imp"} covariance is tuned with
+#'   `covImpControl = impCovControl(...)`.
 #'
 #'   Note `gamma` is NOT `gammaOptimize`: `gamma` is impmap's proposal-variance
 #'   inflation (NONMEM `ISCALE`), while `gammaOptimize` is a global assay-error
