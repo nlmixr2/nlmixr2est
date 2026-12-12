@@ -21497,6 +21497,199 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
   return true;
 }
 
+// Whether the model and solve support the ll() gradient: no variance model or lambda, a
+// poolable outer model of the installed width, and nothing censored.  Sets op and nsub.
+static bool llGradSetupOk(const FoceiGradPooledSetup &G, rx_solving_options *&op) {
+  if (G.nsg != 0) return false;                 // an ll() endpoint has no variance model
+  if (G.nLam != 0) return false;                // nor an estimated DV-transform lambda
+  if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return false;
+  if (op_focei.vaeOuterNlhs <= 0 || rxVaeOuter.calc_lhs == NULL) return false;
+  if ((int)G.thPos.size() != G.nth || (int)G.dirTh.size() != G.nth) return false;
+  rx = getRxSolve_();
+  if (rx == NULL) return false;
+  op = getSolvingOptions(rx);
+  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op)) return false;
+  // ... and the installed column map must name columns that model actually has
+  return outerColsWithin(G, odeSwapNlhs(odeSlotOuter));
+}
+
+// Whether the subjects' etas match the solve and no observation is censored: M2/M3/M4
+// enter an ll() objective as -logPhi, which the log-density augmented model does not carry.
+static bool llGradDataOk(const arma::mat &ebes, int neta, int &nsub) {
+  nsub = (int)getRxNsub(rx);
+  if ((int)ebes.n_rows != nsub || (int)ebes.n_cols != neta) return false;
+  return !hasRxCens(rx) && !hasRxLimit(rx);
+}
+
+// Whether the eta-only 2nd-order model can serve the perturbation solves.
+static bool llGradUseHess2(rx_solving_options *op) {
+  return (op_focei.predHess2Offset >= 0) && (rxHess2.calc_lhs != NULL) &&
+    odeSwapLoaded(odeSlotHess2) && (odeSwapCanPool(odeSlotHess2) == odeDenyNone) &&
+    odeSwapCheckLhsWidth(odeSlotHess2, &rxHess2, rx, op);
+}
+
+// The directions the outer model's 3rd-order block d3 ll/(deta deta ddir) (rx_f3_
+// columns) covers, in dir3; true when it has one covering every eta direction.
+static bool llGradDir3(const FoceiGradPooledSetup &G, int neta, std::vector<char> &dir3) {
+  dir3.assign((size_t)G.nd, 0);
+  if (G.f3.empty()) return false;
+  for (size_t r = 0; r < G.k3.size(); ++r) {
+    const int t[3] = {G.i3[r], G.j3[r], G.k3[r]};
+    for (int q = 0; q < 3; ++q) if (t[q] >= 0 && t[q] < G.nd) dir3[(size_t)t[q]] = 1;
+  }
+  for (int l = 0; l < neta; ++l) if (!dir3[(size_t)l]) return false;
+  return true;
+}
+
+// A subject whose likelihood the objective could not use (not finite: an inner Hessian that is not
+// positive definite, a failed solve) enters the objective as the constant -badSolveObjfAdj
+// (foceiLik0): it does not move with any parameter, so the gradient of the objective has no term for it.
+static inline bool foceiSubjectPenalized(int id) {
+  const double l = inds_focei[id].lik[0];
+  return ISNA(l) || std::isinf(l) || std::isnan(l);
+}
+
+// The state gradPooledCoreLL's stages share.
+struct LlGradCtx {
+  const FoceiGradPooledSetup &G;
+  const std::vector<double> &thVals;
+  const arma::mat &ebes, &Oi;
+  const arma::cube &dOiEst;
+  const arma::vec &tr28;
+  int neta, nth, nom, nsub, cores;
+  rx_solving_options *op;
+  double hFD;
+  bool eta3;
+  std::vector<VaeOuterE> Es;
+  std::vector<arma::mat> Hi;
+  arma::mat gInd;                               // per-subject terms, for the per-subject split
+  std::vector<arma::mat> ebP, ebM;              // perturbation etas, (+,-) per parameter
+  arma::mat Sres;                               // s_i of the eta-stationarity term
+  arma::cube etaPCov;                           // d eta-hat / d (theta, omega), for the covariance
+  std::vector<char> dir3, exactP;
+  // penalized by the objective: no term in the gradient.  lik[0] describes the objective's
+  // point only; a caller-supplied point (foceiGradPooledDirect_) keeps every subject.
+  std::vector<char> pen;
+  LlGradCtx(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
+            const arma::mat &ebes, const arma::mat &Oi, const arma::cube &dOiEst,
+            const arma::vec &tr28, int nsub, int cores, rx_solving_options *op)
+    : G(G), thVals(thVals), ebes(ebes), Oi(Oi), dOiEst(dOiEst), tr28(tr28),
+      neta(G.neta), nth(G.nth), nom(G.nom), nsub(nsub), cores(cores), op(op),
+      hFD(1e-4), eta3(false), Es((size_t)nsub), Hi((size_t)nsub),
+      gInd((unsigned int)(G.nth + G.nom), (unsigned int)nsub, arma::fill::zeros),
+      ebP((size_t)(G.nth + G.nom)), ebM((size_t)(G.nth + G.nom)),
+      Sres((unsigned int)G.neta, (unsigned int)nsub, arma::fill::zeros),
+      exactP((size_t)(G.nth + G.nom), 0), pen((size_t)nsub, 0) {
+    if (gradWantEtaP) etaPCov.zeros(neta, nth + nom, nsub);
+    if (gradInnerScore)
+      for (int i = 0; i < nsub; ++i) pen[(size_t)i] = foceiSubjectPenalized(i) ? 1 : 0;
+  }
+};
+
+// tr(Hi dH) along the eta shift sh plus (s >= 0) the direction s itself:
+// dH_lm = -sum_o [A3(l,m,s) + sum_r A3(l,m,r) sh_r]
+static double llGradTrDH(const LlGradCtx &c, int i, const arma::vec &sh, int s) {
+  const arma::mat &A3 = c.Es[(size_t)i].A3;
+  const int neta = c.neta;
+  double tr = 0.0;
+  for (int l = 0; l < neta; ++l)
+    for (int m = 0; m < neta; ++m) {
+      double acc = 0.0;
+      for (int r = 0; r < neta; ++r)
+        if (sh[r] != 0.0) acc += sh[r] * arma::accu(A3.col(l + neta * (m + neta * r)));
+      if (s >= 0) acc += arma::accu(A3.col(l + neta * (m + neta * s)));
+      tr -= c.Hi[(size_t)i](l, m) * acc;
+    }
+  return tr;
+}
+
+// Each subject's Hi and score from the outer solve; eta3 drops when a subject's 3rd-order
+// block is missing or not finite.
+static bool llGradSubjects(LlGradCtx &c) {
+  for (int i = 0; i < c.nsub; ++i) {
+    if (c.pen[(size_t)i]) { c.Hi[(size_t)i].zeros(c.neta, c.neta); continue; }   // a constant of the objective
+    const VaeOuterE &E = c.Es[(size_t)i];
+    if (!llSubjectHiScore(E, c.Oi, c.ebes, i, c.neta, c.Hi[(size_t)i], c.Sres)) return false;
+    if (c.eta3) c.eta3 = (int)E.A3.n_cols == c.neta * c.neta * c.G.nd && E.A3.is_finite();
+  }
+  return true;
+}
+
+// Theta p's terms for subject i (direction s), and its perturbation etas when dH/dX is
+// not exact.
+static void llGradThetaSubject(LlGradCtx &c, int p, int s, bool isMu, int i,
+                               arma::mat &ep, arma::mat &em) {
+  const VaeOuterE &E = c.Es[(size_t)i];
+  c.gInd(p, i) = -2.0 * arma::accu(E.a.col(s));
+  arma::vec d2((unsigned int)c.neta);
+  for (int l = 0; l < c.neta; ++l) d2[l] = arma::accu(E.A.slice(s).col(l));
+  arma::vec sh = c.Hi[(size_t)i] * d2;          // dEta/dX
+  if (gradWantEtaP) c.etaPCov.slice(i).col(p) = sh;
+  c.gInd(p, i) += 2.0 * arma::dot(c.Sres.col(i), sh);
+  if (isMu) sh[s] += 1.0;
+  if (c.exactP[(size_t)p]) {
+    c.gInd(p, i) += llGradTrDH(c, i, sh, isMu ? -1 : s);
+    return;
+  }
+  ep.row(i) = c.ebes.row(i) + c.hFD * sh.t();
+  em.row(i) = c.ebes.row(i) - c.hFD * sh.t();
+}
+
+// The theta rows of gInd, with the perturbation etas of those dH/dX is not exact for.
+static bool llGradThetas(LlGradCtx &c) {
+  for (int p = 0; p < c.nth; ++p) {
+    const int s = c.G.dirTh[(size_t)p] - 1;     // 1-based direction index
+    if (s < 0 || s >= c.G.nd) return false;
+    const bool isMu = (s < c.neta);             // directions 1..neta ARE the etas
+    c.exactP[(size_t)p] = c.eta3 && (isMu || c.dir3[(size_t)s]);
+    arma::mat ep = c.ebes, em = c.ebes;
+    for (int i = 0; i < c.nsub; ++i)
+      if (!c.pen[(size_t)i]) llGradThetaSubject(c, p, s, isMu, i, ep, em);
+    c.ebP[(size_t)p] = ep; c.ebM[(size_t)p] = em;
+  }
+  return true;
+}
+
+// The omega rows of gInd, with their perturbation etas when dH/dX is not exact.
+static void llGradOmegas(LlGradCtx &c) {
+  for (int k = 0; k < c.nom; ++k) {
+    const int p = c.nth + k;
+    const arma::mat &dOi = c.dOiEst.slice(k);
+    arma::mat ep = c.ebes, em = c.ebes;
+    for (int i = 0; i < c.nsub; ++i) {
+      if (c.pen[(size_t)i]) continue;
+      arma::vec eta = c.ebes.row(i).t();
+      c.gInd(p, i) = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * c.tr28[k];
+      arma::vec etaP = c.Hi[(size_t)i] * (-(dOi * eta));   // dEta/dOmega_k
+      if (gradWantEtaP) c.etaPCov.slice(i).col(p) = etaP;
+      c.gInd(p, i) += 2.0 * arma::dot(c.Sres.col(i), etaP);
+      if (c.eta3) {
+        c.gInd(p, i) += llGradTrDH(c, i, etaP, -1) + arma::accu(c.Hi[(size_t)i] % dOi);
+        continue;
+      }
+      ep.row(i) = c.ebes.row(i) + c.hFD * etaP.t();
+      em.row(i) = c.ebes.row(i) - c.hFD * etaP.t();
+    }
+    c.ebP[(size_t)p] = ep; c.ebM[(size_t)p] = em;
+    c.exactP[(size_t)p] = c.eta3;
+  }
+}
+
+// The thetas of parameter p's (+,-) perturbation solves: a non-mu theta moves its VALUE;
+// a mu-referenced one (and every omega) holds the theta and moves only the eta.
+static bool llGradFdThetas(const LlGradCtx &c, int p, std::vector<double> &thp,
+                           std::vector<double> &thm, int &kk) {
+  thp = c.thVals; thm = c.thVals;
+  kk = -1;
+  if (p >= c.nth) return true;
+  const int s = c.G.dirTh[(size_t)p] - 1;
+  if (s < c.neta) return true;
+  kk = c.G.thPos[(size_t)p] - 1;                // ntheta position, not the direction index
+  if (kk < 0 || kk >= (int)c.thVals.size()) return false;
+  thp[(size_t)kk] += c.hFD; thm[(size_t)kk] -= c.hFD;
+  return true;
+}
+
 // Per-subject dH/dX for one outer direction by central difference of the inner Hessian.
 // A theta that moves by value (kk >= 0) can have a large 3rd derivative of H (a residual
 // scale such as prop.sd: H ~ theta^-2), which biases the 2-point difference by O(hFD^2),
@@ -21529,186 +21722,68 @@ static bool llHdiffFill(bool useHess2, const FoceiGradPooledSetup &G,
   return true;
 }
 
-// A subject whose likelihood the objective could not use (not finite: an inner Hessian that is not
-// positive definite, a failed solve) enters the objective as the constant -badSolveObjfAdj
-// (foceiLik0): it does not move with any parameter, so the gradient of the objective has no term for it.
-static inline bool foceiSubjectPenalized(int id) {
-  const double l = inds_focei[id].lik[0];
-  return ISNA(l) || std::isinf(l) || std::isnan(l);
+// tr(Hi dH/dX) by central difference of the 2nd-order block, for every parameter the
+// 3rd-order block did not cover.
+static bool llGradFd(LlGradCtx &c, bool useHess2) {
+  std::vector<arma::mat> dHs;
+  std::vector<double> thp, thm;
+  int kk = -1;
+  for (int p = 0; p < c.nth + c.nom; ++p) {
+    if (c.exactP[(size_t)p]) continue;          // dH/dX came from the 3rd-order block
+    if (!llGradFdThetas(c, p, thp, thm, kk)) return false;
+    if (!llHdiffFill(useHess2, c.G, c.thVals, thp, thm, kk, c.hFD, c.ebP[(size_t)p],
+                     c.ebM[(size_t)p], c.ebes, c.cores, c.op, c.nsub, c.neta, dHs))
+      return false;
+    for (int i = 0; i < c.nsub; ++i) {
+      if (c.pen[(size_t)i]) continue;
+      arma::mat dH = dHs[(size_t)i];
+      if (p >= c.nth) dH += c.dOiEst.slice(p - c.nth);
+      if (!dH.is_finite()) return false;
+      c.gInd(p, i) += arma::accu(c.Hi[(size_t)i] % dH);
+    }
+  }
+  return true;
 }
+
 static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
                              const std::vector<double> &thVals, const arma::mat &ebesIn,
                              const arma::mat &Oi, const arma::cube &dOiEst,
                              const arma::vec &tr28, int cores,
                              arma::vec &gOut, arma::cube &etaPOut) {
-  const int neta = G.neta, nth = G.nth, nom = G.nom;
-  if (G.nsg != 0) return false;                 // an ll() endpoint has no variance model
-  if (G.nLam != 0) return false;                // nor an estimated DV-transform lambda
-  if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return false;
-  if (op_focei.vaeOuterNlhs <= 0 || rxVaeOuter.calc_lhs == NULL) return false;
-  if ((int)G.thPos.size() != nth || (int)G.dirTh.size() != nth) return false;
-  rx = getRxSolve_();
-  if (rx == NULL) return false;
-  rx_solving_options *op = getSolvingOptions(rx);
-  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op)) return false;
-  // ... and the installed column map must name columns that model actually has
-  if (!outerColsWithin(G, odeSwapNlhs(odeSlotOuter))) return false;
-  const int nsub = (int)getRxNsub(rx);
-  if ((int)ebesIn.n_rows != nsub || (int)ebesIn.n_cols != neta) return false;
-  // Censored (M2/M3/M4) observations enter an ll() objective as -logPhi, a contribution
-  // the log-density augmented model does not carry.  Mirror the R gate.
-  if (hasRxCens(rx) || hasRxLimit(rx)) return false;
+  rx_solving_options *op = NULL;
+  int nsub = 0;
+  if (!llGradSetupOk(G, op) || !llGradDataOk(ebesIn, G.neta, nsub)) return false;
   // the Laplace mode: polished inside the inner (innerEtaPolish), so the objective was
   // evaluated at these same etas
-  const arma::mat &ebes = ebesIn;
-  _gradEtaHat = ebes;
-  const double hFD = 1e-4;
+  _gradEtaHat = ebesIn;
   _gradIndKer.reset();
-
   // Prefer the eta-only 2nd-order model for the 2*(nth+nom) perturbation solves; fall
   // back to the full augmented model when it is unavailable or cannot pool.
-  const bool useHess2 = (op_focei.predHess2Offset >= 0) && (rxHess2.calc_lhs != NULL) &&
-    odeSwapLoaded(odeSlotHess2) && (odeSwapCanPool(odeSlotHess2) == odeDenyNone) &&
-    odeSwapCheckLhsWidth(odeSlotHess2, &rxHess2, rx, op);
-
+  const bool useHess2 = llGradUseHess2(op);
   OdeFitTolGuard _tolGuard;                     // the fit's tolerance, reset for this solve
-  std::vector<arma::mat> Hi((size_t)nsub);
-  // the same terms per subject, for the per-subject split
-  arma::mat gInd((unsigned int)(nth + nom), (unsigned int)nsub, arma::fill::zeros);
-  // Perturbation eta matrices, in the same (+,-) pair order the assembly reads them back.
-  std::vector<arma::mat> ebP((size_t)(nth + nom)), ebM((size_t)(nth + nom));
-  // s_i of the eta-stationarity term, one column per subject
-  arma::mat Sres((unsigned int)neta, (unsigned int)nsub, arma::fill::zeros);
-  arma::cube etaPCov;                           // d eta-hat / d (theta, omega), for the covariance
-  if (gradWantEtaP) etaPCov.zeros(neta, nth + nom, nsub);
-  // dH/dX from the outer model's 3rd-order block d3 ll/(deta deta ddir) (rx_f3_ columns)
-  // when it has one: exact, no perturbation solve.  Every eta direction must be covered
-  // (omega and mu-theta rows move only the eta); a non-mu theta needs its own direction.
-  // A parameter it does not cover keeps the central difference below.
-  std::vector<char> dir3((size_t)G.nd, 0), exactP((size_t)(nth + nom), 0);
-  bool eta3 = !G.f3.empty();
-  if (eta3) {
-    for (size_t r = 0; r < G.k3.size(); ++r) {
-      const int t[3] = {G.i3[r], G.j3[r], G.k3[r]};
-      for (int q = 0; q < 3; ++q) if (t[q] >= 0 && t[q] < G.nd) dir3[(size_t)t[q]] = 1;
-    }
-    for (int l = 0; l < neta && eta3; ++l) eta3 = dir3[(size_t)l] != 0;
-  }
-  std::vector<VaeOuterE> Es((size_t)nsub);
-  // penalized by the objective: no term in the gradient.  lik[0] describes the objective's
-  // point only; a caller-supplied point (foceiGradPooledDirect_) keeps every subject.
-  std::vector<char> pen((size_t)nsub, 0);
-  if (gradInnerScore)
-    for (int i = 0; i < nsub; ++i) pen[(size_t)i] = foceiSubjectPenalized(i) ? 1 : 0;
-  // tr(Hi dH) along the eta shift sh plus (s >= 0) the direction s itself:
-  // dH_lm = -sum_o [A3(l,m,s) + sum_r A3(l,m,r) sh_r]
-  auto trDH = [&](int i, const arma::vec &sh, int s) {
-    const arma::mat &A3 = Es[(size_t)i].A3;
-    double tr = 0.0;
-    for (int l = 0; l < neta; ++l)
-      for (int m = 0; m < neta; ++m) {
-        double acc = 0.0;
-        for (int r = 0; r < neta; ++r)
-          if (sh[r] != 0.0) acc += sh[r] * arma::accu(A3.col(l + neta * (m + neta * r)));
-        if (s >= 0) acc += arma::accu(A3.col(l + neta * (m + neta * s)));
-        tr -= Hi[(size_t)i](l, m) * acc;
-      }
-    return tr;
-  };
+  LlGradCtx c(G, thVals, ebesIn, Oi, dOiEst, tr28, nsub, cores, op);
+  // dH/dX from the 3rd-order block when it covers every eta direction (omega and mu-theta
+  // rows move only the eta); a non-mu theta needs its own direction, and a parameter it
+  // does not cover keeps the central difference.
+  c.eta3 = llGradDir3(G, c.neta, c.dir3);
   {
     OdeSwapEsBatch _esBatch(odeSlotOuter);
-    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es);
-    for (int i = 0; i < nsub; ++i) {
-      if (pen[(size_t)i]) { Hi[(size_t)i].zeros(neta, neta); continue; }   // a constant of the objective
-      if (!llSubjectHiScore(Es[(size_t)i], Oi, ebes, i, neta, Hi[(size_t)i], Sres))
-        return false;
-      if (eta3) eta3 = (int)Es[(size_t)i].A3.n_cols == neta * neta * G.nd &&
-             Es[(size_t)i].A3.is_finite();
-    }
-    for (int p = 0; p < nth; ++p) {
-      const int s = G.dirTh[(size_t)p] - 1;     // 1-based direction index
-      if (s < 0 || s >= G.nd) return false;
-      const bool isMu = (s < neta);             // directions 1..neta ARE the etas
-      exactP[(size_t)p] = eta3 && (isMu || dir3[(size_t)s]);
-      arma::mat ep = ebes, em = ebes;
-      for (int i = 0; i < nsub; ++i) {
-        if (pen[(size_t)i]) continue;
-        const VaeOuterE &E = Es[(size_t)i];
-        gInd(p, i) = -2.0 * arma::accu(E.a.col(s));
-        arma::vec d2((unsigned int)neta);
-        for (int l = 0; l < neta; ++l) d2[l] = arma::accu(E.A.slice(s).col(l));
-        arma::vec sh = Hi[(size_t)i] * d2;      // dEta/dX
-        if (gradWantEtaP) etaPCov.slice(i).col(p) = sh;
-        gInd(p, i) += 2.0 * arma::dot(Sres.col(i), sh);
-        if (isMu) sh[s] += 1.0;
-        if (exactP[(size_t)p]) {
-          gInd(p, i) += trDH(i, sh, isMu ? -1 : s);
-          continue;
-        }
-        ep.row(i) = ebes.row(i) + hFD * sh.t();
-        em.row(i) = ebes.row(i) - hFD * sh.t();
-      }
-      ebP[(size_t)p] = ep; ebM[(size_t)p] = em;
-    }
+    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, c.ebes, G, cores, op, nsub, c.neta, c.Es);
+    if (!llGradSubjects(c) || !llGradThetas(c)) return false;
   }
-  for (int k = 0; k < nom; ++k) {
-    const arma::mat &dOi = dOiEst.slice(k);
-    arma::mat ep = ebes, em = ebes;
-    for (int i = 0; i < nsub; ++i) {
-      if (pen[(size_t)i]) continue;
-      arma::vec eta = ebes.row(i).t();
-      gInd(nth + k, i) = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * tr28[k];
-      arma::vec etaP = Hi[(size_t)i] * (-(dOi * eta));   // dEta/dOmega_k
-      if (gradWantEtaP) etaPCov.slice(i).col(nth + k) = etaP;
-      gInd(nth + k, i) += 2.0 * arma::dot(Sres.col(i), etaP);
-      if (eta3) {
-        gInd(nth + k, i) += trDH(i, etaP, -1) + arma::accu(Hi[(size_t)i] % dOi);
-        continue;
-      }
-      ep.row(i) = ebes.row(i) + hFD * etaP.t();
-      em.row(i) = ebes.row(i) - hFD * etaP.t();
-    }
-    ebP[(size_t)(nth + k)] = ep; ebM[(size_t)(nth + k)] = em;
-    exactP[(size_t)(nth + k)] = eta3;
-  }
-
+  llGradOmegas(c);
   // The perturbation solves.  innerHess2 has its OWN event-sensitivity role, so it gets
   // its own batch -- opened here, outside llHblockFill's OpenMP region, because the shape
   // is a process global (see the AGQ node batch for what solving under the wrong one
   // does).  When falling back to the augmented model the outer batch is what is wanted.
   {
     OdeSwapEsBatch _cfgBatch(useHess2 ? odeSlotHess2 : odeSlotOuter);
-    std::vector<arma::mat> dHs;
-    for (int p = 0; p < nth + nom; ++p) {
-      if (exactP[(size_t)p]) continue;          // dH/dX came from the 3rd-order block
-      // A non-mu theta moves its VALUE; a mu-referenced one (and every omega) holds the
-      // theta and moves only the eta, which is why thp/thm are per-parameter.
-      std::vector<double> thp = thVals, thm = thVals;
-      int kk = -1;
-      if (p < nth) {
-        const int s = G.dirTh[(size_t)p] - 1;
-        if (s >= neta) {
-          kk = G.thPos[(size_t)p] - 1;          // ntheta position, not the direction index
-          if (kk < 0 || kk >= (int)thVals.size()) return false;
-          thp[(size_t)kk] += hFD; thm[(size_t)kk] -= hFD;
-        }
-      }
-      if (!llHdiffFill(useHess2, G, thVals, thp, thm, kk, hFD, ebP[(size_t)p], ebM[(size_t)p],
-                       ebes, cores, op, nsub, neta, dHs))
-        return false;
-      for (int i = 0; i < nsub; ++i) {
-        if (pen[(size_t)i]) continue;
-        arma::mat dH = dHs[(size_t)i];
-        if (p >= nth) dH += dOiEst.slice(p - nth);
-        if (!dH.is_finite()) return false;
-        gInd(p, i) += arma::accu(Hi[(size_t)i] % dH);
-      }
-    }
+    if (!llGradFd(c, useHess2)) return false;
   }
-  gOut = arma::sum(gInd, 1);
-  etaPOut = etaPCov;                            // ll(): no etaP -> no Eq-48 warm start (empty unless asked)
+  gOut = arma::sum(c.gInd, 1);
+  etaPOut = c.etaPCov;                          // ll(): no etaP -> no Eq-48 warm start (empty unless asked)
   if (!gOut.is_finite()) return false;
-  _gradIndKer = gInd;
+  _gradIndKer = c.gInd;
   return true;
 }
 
@@ -28573,6 +28648,13 @@ static arma::mat vaePenOmegaMoments(const arma::mat &S, const arma::vec &omegaCu
   return Sm;
 }
 
+// The free (not fixed, positive) diagonal entries of omegaCur, as (row, column) pairs.
+static void vaePenFreeDiag(const arma::vec &omegaCur, const LogicalVector &omegaFix,
+                           std::vector<arma::uword> &fr, std::vector<arma::uword> &fc) {
+  for (arma::uword k = 0; k < omegaCur.n_elem; ++k)
+    if (!omegaFix[k] && omegaCur[k] > 0) { fr.push_back(k); fc.push_back(k); }
+}
+
 // Penalize the vae omega M-step update omegaCur (fixed dims held).
 // dev: N x zDim posterior means minus their centers (cross moments off the diagonal)
 // omegaRaw: the posterior second moments before fixed variances were restored
@@ -28586,12 +28668,12 @@ static bool vaePenOmegaCur(arma::vec &omegaCur, const arma::vec &omegaRaw,
   if (nlmixrPenNPop() == 0) return false;
   arma::mat S = vaePenOmegaWith(omegaCur);
   std::vector<arma::uword> fr, fc;
-  for (arma::uword k = 0; k < omegaCur.n_elem; ++k)
-    if (!omegaFix[k] && omegaCur[k] > 0) { fr.push_back(k); fc.push_back(k); }
+  vaePenFreeDiag(omegaCur, omegaFix, fr, fc);
   const bool off = offT != NULL && offFree != NULL && offT->n_rows == S.n_rows &&
     offFree->n_rows == S.n_rows;
   arma::mat Sm = vaePenOmegaMoments(S, omegaCur, omegaRaw, dev, N, offT, off);
-  if (off && !holdOff) {
+  const bool penOff = off && !holdOff;
+  if (penOff) {
     penOmegaAddFreeOff(S, Sm, [&](arma::uword i, arma::uword j) {
       return (*offFree)(i, j) != 0;
     }, fr, fc);
@@ -28602,7 +28684,7 @@ static bool vaePenOmegaCur(arma::vec &omegaCur, const arma::vec &omegaRaw,
         return nlmixrPenPopAll(nt, th.memptr(), (int)G.n_rows, G.memptr(), N, NULL, NULL);
       })) return false;
   omegaCur = S.diag();
-  return off && !holdOff && penOmegaPutOff(S, fr, fc, *offT);
+  return penOff && penOmegaPutOff(S, fr, fc, *offT);
 }
 
 static double gVaeFreezeObj(const double *p) {
