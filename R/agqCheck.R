@@ -50,7 +50,7 @@
   .foceiObjGradRefit(
     fit,
     .uiPinTheta(.ui, fit),
-    update = list(nAGQ = as.integer(nAGQ), agqCheck = FALSE, print = 0L, compress = FALSE)
+    update = list(nAGQ = as.integer(nAGQ), agqCheck = FALSE, agqRefine = FALSE, print = 0L, compress = FALSE)
   )
 }
 
@@ -155,4 +155,79 @@
     warning(.msg, call. = FALSE)
   }
   invisible(.diff)
+}
+
+#' The `nAGQ` an `agqRefine` fit should be re-fit with
+#'
+#' @param control the fit's control
+#' @param check the fit's `$agqCheck`, or `NULL`
+#' @param neta number of etas
+#' @return list(nAGQ, msg): the next `nAGQ` (`NA` for none) and a `$runInfo`
+#'   note explaining a refinement that was needed but not done (or `NULL`)
+#' @noRd
+.agqRefineNext <- function(control, check, neta) {
+  .none <- list(nAGQ = NA_integer_, msg = NULL)
+  if (!isTRUE(control$agqRefine) || !is.data.frame(check) || nrow(check) != 2L) {
+    return(.none)
+  }
+  .d <- check$difference[2]
+  if (is.finite(.d) && abs(.d) <= control$agqCheckTol) {
+    return(.none)
+  }
+  if (!isTRUE(neta == 1L)) {
+    return(list(nAGQ = NA_integer_, msg = "agqRefine skipped: only single-eta models are refined"))
+  }
+  .n <- as.integer(check$nAGQ[2])
+  if (.n > control$agqRefineMax) {
+    return(list(nAGQ = NA_integer_, msg = sprintf("agqRefine stopped: nAGQ=%d exceeds agqRefineMax", .n)))
+  }
+  list(nAGQ = .n, msg = NULL)
+}
+
+#' Re-fit an `agqRefine` fit with a finer quadrature until `agqCheck` passes
+#'
+#' The re-fit starts from the fit's estimates and EBEs and is itself refined,
+#' so the returned fit is the first that passes (or the last allowed).
+#' @param fit the finalized fit
+#' @return the fit to return
+#' @noRd
+.agqRefine <- function(fit) {
+  if (!inherits(fit, "nlmixr2FitCore")) {
+    return(fit)
+  }
+  .env <- if (is.environment(fit)) fit else fit$env
+  .ctl <- tryCatch(fit$control, error = function(e) NULL)
+  if (!is.list(.ctl) || !isTRUE(.ctl$agqRefine) || !identical(.env$est, "agq")) {
+    return(fit)
+  }
+  .neta <- .agqCheckNeta(fit)
+  .next <- .agqRefineNext(.ctl, get0("agqCheck", envir = .env, inherits = FALSE), .neta)
+  if (!is.null(.next$msg)) {
+    .nlmixr2EstSetRunInfo(fit, c(fit$runInfo, .next$msg))
+  }
+  if (is.na(.next$nAGQ)) {
+    return(fit)
+  }
+  .from <- as.integer(.ctl$nAGQ)
+  .ctl$nAGQ <- .next$nAGQ
+  .ctl$etaMat <- .fitEtaMat(fit)
+  .minfo(sprintf("agqRefine: re-fitting with nAGQ=%d", .next$nAGQ))
+  .fit2 <- tryCatch(
+    nlmixr2(
+      fit,
+      nlme::getData(fit),
+      "agq",
+      control = .ctl,
+      table = NULL,
+      likPenalty = .likPenaltyRefitSpecs(fit)
+    ),
+    error = function(e) NULL
+  )
+  if (!inherits(.fit2, "nlmixr2FitCore")) {
+    .nlmixr2EstSetRunInfo(fit, c(fit$runInfo, sprintf("agqRefine failed at nAGQ=%d", .next$nAGQ)))
+    return(fit)
+  }
+  .msg <- sprintf("agqRefine: nAGQ raised from %d to %d", .from, .next$nAGQ)
+  .nlmixr2EstSetRunInfo(.fit2, c(.msg, .fit2$runInfo))
+  .fit2
 }

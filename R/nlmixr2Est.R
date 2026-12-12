@@ -469,6 +469,7 @@ nlmixr2Est0 <- function(env, ...) {
     if (.tablesDroppedGet(.ret)) {
       warning("tables step failed, fit has no tables (see $runInfo)", call. = FALSE)
     }
+    .ret <- .agqRefine(.ret)
   }
   .ret
 }

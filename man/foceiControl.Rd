@@ -215,6 +215,8 @@ foceiControl(
   agqCenter = c("mode", "start", "prior"),
   agqCheck = FALSE,
   agqCheckTol = 0.1,
+  agqRefine = FALSE,
+  agqRefineMax = 9L,
   sensMethod = c("default", "forward"),
   linCmtSensCarry = c("auto", "none"),
   zeroTheta = 0.001,
@@ -1520,6 +1522,14 @@ for `agqRule="stieltjes"` and when the finer grid has more than 1e4
 nodes, and skipped for fits with `maxOuterIterations = 0`.}
 
 \item{agqCheckTol}{The objective change that `agqCheck` reports.}
+
+\item{agqRefine}{When `TRUE` (implies `agqCheck = TRUE`), a single-eta
+`est="agq"` fit whose objective moves by more than `agqCheckTol` is
+re-fit from its estimates with `nAGQ + 2`, repeated until the check
+passes or `nAGQ` would exceed `agqRefineMax`.  Each step is noted in
+`$runInfo`.}
+
+\item{agqRefineMax}{The largest `nAGQ` that `agqRefine` re-fits with.}
 
 \item{sensMethod}{Method used to compute the ODE parameter sensitivities.
 `"forward"` uses the classic variational (forward) sensitivity ODEs;

@@ -1409,6 +1409,14 @@
 #'
 #' @param agqCheckTol The objective change that `agqCheck` reports.
 #'
+#' @param agqRefine When `TRUE` (implies `agqCheck = TRUE`), a single-eta
+#'   `est="agq"` fit whose objective moves by more than `agqCheckTol` is
+#'   re-fit from its estimates with `nAGQ + 2`, repeated until the check
+#'   passes or `nAGQ` would exceed `agqRefineMax`.  Each step is noted in
+#'   `$runInfo`.
+#'
+#' @param agqRefineMax The largest `nAGQ` that `agqRefine` re-fits with.
+#'
 #' @param agqNsd Half-width, in conditional standard deviations, of the
 #'   `agqRule="legendre"` integration box.
 #'
@@ -1743,6 +1751,8 @@ foceiControl <- function(
   agqCenter = c("mode", "start", "prior"),
   agqCheck = FALSE,
   agqCheckTol = 0.1,
+  agqRefine = FALSE,
+  agqRefineMax = 9L,
   sensMethod = c("default", "forward"),
   linCmtSensCarry = c("auto", "none"),
   zeroTheta = 0.001,
@@ -2463,6 +2473,10 @@ foceiControl <- function(
   agqCenter <- match.arg(agqCenter)
   checkmate::assertFlag(agqCheck)
   checkmate::assertNumber(agqCheckTol, lower = 0, finite = TRUE)
+  checkmate::assertFlag(agqRefine)
+  checkmate::assertIntegerish(agqRefineMax, lower = 1, len = 1, any.missing = FALSE)
+  # refinement is driven by the check
+  agqCheck <- agqCheck || agqRefine
   checkmate::assertNumber(agqNsd, lower = 0, finite = TRUE)
   if (agqNsd <= 0) {
     stop("'agqNsd' must be positive", call. = FALSE)
@@ -2715,6 +2729,8 @@ foceiControl <- function(
     agqCenter = agqCenter,
     agqCheck = agqCheck,
     agqCheckTol = as.double(agqCheckTol),
+    agqRefine = agqRefine,
+    agqRefineMax = as.integer(agqRefineMax),
     sensMethod = sensMethod,
     linCmtSensCarry = linCmtSensCarry,
     boundedTransform = boundedTransform,
