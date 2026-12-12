@@ -829,6 +829,10 @@
   covariance's time under `fit$time$covariance`; it was counted as `optimize`
   time, leaving `covariance` at 0 s (#1697).
 
+- An `"imp"` covariance computed after the fit (`foceiControl(covMethod =
+  "imp")`, or `"imp"` listed in `covFallback`) can now be tuned with
+  `foceiControl(covImpControl = impCovControl(...))`; it always used the
+  `impCovControl()` defaults (#1708).
 
 - `est = "saem"` with `covMethod = "sa"` now reports its covariance phase under
   `fit$time$covariance`; it was counted as `saem` time, leaving `covariance`

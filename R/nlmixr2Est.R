@@ -549,13 +549,15 @@ nlmixr2Est0 <- function(env, ...) {
     if (!.installed) {
       .rEnv <- if (is.environment(ret)) ret else tryCatch(ret$env, error = function(e) NULL)
       if (is.environment(.rEnv)) {
-        .r <- tryCatch(.covRecompute(ret, .def), error = function(e) NULL)
+        .cc <- if (identical(.def, "imp")) .covImpControlOf(ret) else NULL
+        .r <- tryCatch(.covRecompute(ret, .def, .cc), error = function(e) NULL)
         # warns when nothing was installed or the nested fit fell back to
         # another covariance
         try(.covInstallResult(.rEnv, .r, warn = TRUE, what = .def), silent = TRUE)
         if (.covSameName(.def, .rEnv$covMethod)) {
+          .opt <- if (is.null(.cc)) .covOptionsDefault(.rEnv, .def) else .covOptionsResolve(.rEnv, .cc)
           for (.n in unique(c(.def, .rEnv$covMethod))) {
-            .covOptionsSet(.rEnv, .n, .covOptionsDefault(.rEnv, .def))
+            .covOptionsSet(.rEnv, .n, .opt)
           }
         }
       }
