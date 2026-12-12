@@ -7397,25 +7397,45 @@ private:
       for (int mHyp = 0; mHyp < nMix; mHyp++) {
         mat &cur = mode(mHyp);
         vec curL = jointLoss(cur, mHyp, nullptr);
+        // one axis sweep at step size si: returns true when any row moved
+        auto axisSweep = [&](size_t si) -> bool {
+          bool any = false;
+          for (int c = 0; c < nphi1; c++) {
+            if (sdCol(c) <= 0) continue;
+            uvec colIx(1); colIx(0) = i1(c);
+            for (int rep = 0; rep < 3; rep++) {
+              bool moved = false;
+              for (int dir = -1; dir <= 1; dir += 2) {
+                mat cand = cur;
+                cand.col(i1(c)) += dir * steps[si] * sdCol(c);
+                vec candL = jointLoss(cand, mHyp, nullptr);
+                uvec better = find(candL < curL);
+                if (better.n_elem == 0) continue;
+                moved = true;
+                cur.submat(better, colIx) = cand.submat(better, colIx);
+                curL(better) = candL(better);
+              }
+              if (!moved) break;
+              any = true;
+            }
+          }
+          return any;
+        };
         for (int pass = 0; pass < (round == 0 ? 2 : 1); pass++) {
           for (size_t si = (round == 0 ? 0 : 2); si < steps.size(); si++) {
-            for (int c = 0; c < nphi1; c++) {
-              if (sdCol(c) <= 0) continue;
-              uvec colIx(1); colIx(0) = i1(c);
-              for (int rep = 0; rep < 3; rep++) {
-                bool moved = false;
-                for (int dir = -1; dir <= 1; dir += 2) {
-                  mat cand = cur;
-                  cand.col(i1(c)) += dir * steps[si] * sdCol(c);
-                  vec candL = jointLoss(cand, mHyp, nullptr);
-                  uvec better = find(candL < curL);
-                  if (better.n_elem == 0) continue;
-                  moved = true;
-                  cur.submat(better, colIx) = cand.submat(better, colIx);
-                  curL(better) = candL(better);
-                }
-                if (!moved) break;
-              }
+            // axis sweeps alone stall on the correlated ka/cl/v ridge (a subject's
+            // clearance mode sat at a third of its value), so each sweep is followed
+            // by a Hooke-Jeeves pattern move along the sweep's net displacement
+            for (int sweep = 0; sweep < 10; sweep++) {
+              mat start = cur;
+              if (!axisSweep(si)) break;
+              mat cand = cur;
+              cand.cols(i1) += cur.cols(i1) - start.cols(i1);
+              vec candL = jointLoss(cand, mHyp, nullptr);
+              uvec better = find(candL < curL);
+              if (better.n_elem == 0) continue;
+              cur.rows(better) = cand.rows(better);
+              curL(better) = candL(better);
             }
           }
         }
