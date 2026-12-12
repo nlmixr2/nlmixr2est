@@ -38,8 +38,7 @@ nmTest({
   .ev <- rxode2::et(.ev, id = 1:8)
   # the individual parameters are kept in the data, so the "truth" below is the
   # model of the fit (no etas) at its estimates, and only the data come from them
-  withr::with_seed(42, {
-    rxode2::rxSetSeed(42)
+  rxode2::rxWithSeed(42, {
     .s <- rxode2::rxSolve(
       .sim,
       .th,
@@ -49,8 +48,8 @@ nmTest({
       returnType = "data.frame"
     )
     .obs <- rbind(
-      data.frame(id = .s$id, time = .s$time, dv = .s$C2 * (1 + 0.1 * stats::rnorm(nrow(.s))), cmt = "C2"),
-      data.frame(id = .s$id, time = .s$time, dv = .s$eff + 0.3 * stats::rnorm(nrow(.s)), cmt = "eff")
+      data.frame(id = .s$id, time = .s$time, dv = .s$C2 * (1 + 0.1 * rxode2::rxnorm(0, 1, nrow(.s))), cmt = "C2"),
+      data.frame(id = .s$id, time = .s$time, dv = .s$eff + 0.3 * rxode2::rxnorm(0, 1, nrow(.s)), cmt = "eff")
     )
   })
   .obs$amt <- NA_real_
@@ -89,7 +88,10 @@ nmTest({
   for (.st in c("fun", "grad", "hessian")) {
     # nlm's first step is long (stepmax is large): it ends where the solve may fail
     test_that(paste0("nlm solveType = '", .st, "': a failed solve is not an improvement"), {
-      expect_true(is.finite(.nlmFit(.st)$objDf$OBJF))
+      .fit <- .nlmFit(.st)
+      expect_true(is.finite(.fit$objDf$OBJF))
+      # the step does reach a failed solve (the hessian route steps elsewhere)
+      if (.st != "hessian") expect_true(any(grepl("1e10", .fit$runInfo, fixed = TRUE)))
     })
     # a bounded step stays where the model solves: OBJF is the hand -2LL
     test_that(paste0("nlm solveType = '", .st, "': two endpoints with an effect compartment"), {
