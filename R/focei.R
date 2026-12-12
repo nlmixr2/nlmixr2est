@@ -1748,6 +1748,43 @@ rxGetDistributionFoceiLines <- function(line) {
   "weibull"
 )
 
+#' FOCEi's zero rule (src/inner.cpp) on a generated residual SD or variance
+#'
+#' A residual variance `<= 0` is taken as 1 and a tiny one floored at
+#' `.foceiRFloor`, as FOCEi does with `rx_r_` (#1625).  Inserted after each
+#' `rx_rll_ ~ <sd>` line (and, for `var = "rx_r_"`, after `rx_r_ ~ <variance>`),
+#' unless the control asks for `propZero = "legacy"`.
+#' @param lines one endpoint's quoted lines
+#' @param env the model's UI (for its control)
+#' @param var the variable to guard, `"rx_rll_"` (an SD) or `"rx_r_"` (a variance)
+#' @return the lines with the guard added
+#' @noRd
+.foceiZeroGuard <- function(lines, env, var = "rx_rll_") {
+  if (!is.list(lines) || identical(rxode2::rxGetControl(env, "propZero", "focei"), "legacy")) {
+    return(lines)
+  }
+  .v <- as.name(var)
+  .floor <- if (var == "rx_rll_") sqrt(.foceiRFloor) else .foceiRFloor
+  # rxode2 differentiates a comparison as a tanh step of width ~1/10; scaling its
+  # argument by 1e30 narrows that to the threshold itself, so the guard leaves
+  # every other row's gradient exact
+  .guard <- bquote(
+    if (.(.v) * 1e30 <= 0) {
+      .(.v) ~ 1
+    } else if (.(.v) * 1e30 < .(.floor * 1e30)) {
+      .(.v) ~ .(.floor)
+    }
+  )
+  .out <- vector("list", 0)
+  for (.l in lines) {
+    .out[[length(.out) + 1L]] <- .l
+    if (is.call(.l) && identical(.l[[1]], quote(`~`)) && identical(.l[[2]], .v) && !is.numeric(.l[[3]])) {
+      .out[[length(.out) + 1L]] <- .guard
+    }
+  }
+  .out
+}
+
 #' Closed-form log-density for an llik*() endpoint (#1496)
 #'
 #' Active in the llik builds (and under `.foceiWithLlik()`): `rx_pred_ ~ llikT(...)`
@@ -1827,12 +1864,15 @@ rxGetDistributionFoceiLines.norm <- function(line) {
   pred1 <- line[[2]]
   .errNum <- line[[3]]
   if (rxode2hasLlik()) {
-    rxode2::.handleSingleErrTypeNormOrTFoceiBase(
-      env,
-      pred1,
-      .errNum,
-      rxPredLlik = .getRxPredLlikOption(),
-      arNorm = .getRxArNormOption()
+    .foceiZeroGuard(
+      rxode2::.handleSingleErrTypeNormOrTFoceiBase(
+        env,
+        pred1,
+        .errNum,
+        rxPredLlik = .getRxPredLlikOption(),
+        arNorm = .getRxArNormOption()
+      ),
+      env
     )
   } else {
     rxode2::.handleSingleErrTypeNormOrTFoceiBase(env, pred1)
@@ -1845,9 +1885,10 @@ rxGetDistributionFoceiLines.t <- function(line) {
     env <- line[[1]]
     pred1 <- line[[2]]
     .errNum <- line[[3]]
-    .foceiLlikExplicit(.fixCensRNuLine(
-      rxode2::.handleSingleErrTypeNormOrTFoceiBase(env, pred1, .errNum, rxPredLlik = .getRxPredLlikOption())
-    ))
+    .foceiLlikExplicit(.fixCensRNuLine(.foceiZeroGuard(
+      rxode2::.handleSingleErrTypeNormOrTFoceiBase(env, pred1, .errNum, rxPredLlik = .getRxPredLlikOption()),
+      env
+    )))
   } else {
     stop("t is not supported", call. = FALSE)
   }
@@ -1859,9 +1900,10 @@ rxGetDistributionFoceiLines.cauchy <- function(line) {
     env <- line[[1]]
     pred1 <- line[[2]]
     .errNum <- line[[3]]
-    .foceiLlikExplicit(.fixCensRNuLine(
-      rxode2::.handleSingleErrTypeNormOrTFoceiBase(env, pred1, .errNum, rxPredLlik = .getRxPredLlikOption())
-    ))
+    .foceiLlikExplicit(.fixCensRNuLine(.foceiZeroGuard(
+      rxode2::.handleSingleErrTypeNormOrTFoceiBase(env, pred1, .errNum, rxPredLlik = .getRxPredLlikOption()),
+      env
+    )))
   } else {
     stop("t is not supported", call. = FALSE)
   }
@@ -1873,9 +1915,10 @@ rxGetDistributionFoceiLines.default <- function(line) {
     env <- line[[1]]
     pred1 <- line[[2]]
     .errNum <- line[[3]]
-    .foceiLlikExplicit(.fixCensRNuLine(
-      rxode2::.handleSingleErrTypeNormOrTFoceiBase(env, pred1, .errNum, rxPredLlik = .getRxPredLlikOption())
-    ))
+    .foceiLlikExplicit(.fixCensRNuLine(.foceiZeroGuard(
+      rxode2::.handleSingleErrTypeNormOrTFoceiBase(env, pred1, .errNum, rxPredLlik = .getRxPredLlikOption()),
+      env
+    )))
   } else {
     stop("unknown distribution", call. = FALSE)
   }
@@ -7760,6 +7803,7 @@ attr(nlmixr2Est.output, "nlmixr2Priors") <- "all"
     sumProd = control$sumProd,
     optExpression = control$optExpression,
     addProp = control$addProp,
+    propZero = control$propZero,
     calcTables = control$calcTables,
     compress = control$compress,
     ci = control$ci,

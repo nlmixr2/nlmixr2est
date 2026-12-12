@@ -1025,6 +1025,12 @@
   left the block singular and the SEs missing.  A `boxCox()`/`yeoJohnson()`
   lambda or `ar()` correlation is no longer treated as an additive SD and is
   left out of the residual block (#1632).
+- `est = "nls"` divided a residual by a variance of 0 (a proportional error
+  at a zero prediction), which wrecked the fit.  `nls`, the nlm family and the
+  `dnorm()`/`t()`/`cauchy()` endpoints of the FOCEi family now take a residual
+  variance of 0 as 1 and floor a tiny one, as the FOCEi likelihood does; the
+  nlm family uses FOCEi's closed-form normal log-density to do so.  Every
+  estimation control takes `propZero = "legacy"` for the old handling (#1625).
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of

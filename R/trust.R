@@ -175,6 +175,7 @@ trustControl <- function(
   literalFix = TRUE,
   literalFixRes = TRUE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   eventSens = c("jump", "fd"),
   calcTables = TRUE,
   compress = FALSE,
@@ -354,6 +355,7 @@ trustControl <- function(
     scaleTo = scaleTo,
 
     addProp = match.arg(addProp),
+    propZero = match.arg(propZero),
     eventSens = match.arg(eventSens),
     calcTables = calcTables,
     compress = compress,

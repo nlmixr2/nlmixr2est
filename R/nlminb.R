@@ -127,6 +127,7 @@ nlminbControl <- function(
   gradTo = 1.0,
 
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   eventSens = c("jump", "fd"),
   sensMethod = c("default", "forward"),
   calcTables = TRUE,
@@ -306,6 +307,7 @@ nlminbControl <- function(
     rxControl = rxControl,
     returnNlminb = returnNlminb,
     addProp = match.arg(addProp),
+    propZero = match.arg(propZero),
     eventSens = match.arg(eventSens),
     sensMethod = match.arg(sensMethod),
     calcTables = calcTables,

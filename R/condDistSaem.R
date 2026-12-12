@@ -84,7 +84,7 @@
   .ctl <- if (.isSaem) {
     fit$saemControl
   } else {
-    saemControl(seed = seed, addProp = .lik$addProp, rxControl = .lik$rxControl)
+    saemControl(seed = seed, addProp = .lik$addProp, propZero = .lik$propZero, rxControl = .lik$rxControl)
   }
   .nmc <- if (.isSaem) fit$saemNmc else .saemNmc(.ctl$mcmc$nmc, as.vector(table(fit$ID)))
   .ctl$mcmc$nmc <- .nmc
