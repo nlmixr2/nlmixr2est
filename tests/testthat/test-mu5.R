@@ -167,3 +167,87 @@ test_that("mu5 is reported on the natural scale by the other mu methods", {
   # vae assembles its own output
   .chk(suppressMessages(nlmixr2(.catCovMod, .d, "vae", control = vaeControl(print = 0))))
 })
+
+.catCovIfMod <- function(ifLine) {
+  .f <- .catCovMod
+  body(.f)[[3]][[2]] <- bquote({
+    .(str2lang(ifLine))
+    cl <- exp(tcl + eta.cl) * f1
+    v <- exp(tv + eta.v)
+    ka <- exp(tka + eta.ka)
+    linCmt() ~ prop(propSd)
+  })
+  .f
+}
+
+test_that("mu5 written as an if/else is read at both covariate levels (#1950)", {
+  .ctx <- list(thetas = c("s", "tcl"), binCovs = "SEX")
+  # the blend an older rxode2 loads, and the ifelse() of a newer one
+  expect_identical(
+    .mu5Levels(quote((1 + s) * (SEX == 1) + (1 - (SEX == 1))), .ctx),
+    list(theta = "s", cov = quote(SEX))
+  )
+  expect_identical(.mu5Levels(quote(ifelse((SEX == 1), 1 + s, 1)), .ctx), list(theta = "s", cov = quote(SEX)))
+  expect_identical(
+    .mu5Levels(quote(ifelse((SEX == 1), 1, 1 + s)), .ctx),
+    list(theta = "s", cov = quote((1 - SEX)))
+  )
+  # not 1 at one level and 1 + theta at the other
+  expect_null(.mu5Levels(quote(ifelse((SEX == 1), 1 + 2 * s, 1)), .ctx))
+  expect_null(.mu5Levels(quote(ifelse((SEX == 1), 1 + s, 0.5)), .ctx))
+  expect_null(.mu5Levels(quote(ifelse((SEX == 1), 1 + s, 1 + tcl)), .ctx))
+  expect_null(.mu5Levels(quote(ifelse((WT > 70), 1 + s, 1)), .ctx))
+  # equal to 1 + s at the probes only
+  expect_null(.mu5Levels(quote(ifelse((SEX == 1), 2 - abs(s - 1), 1)), .ctx))
+  expect_null(.mu5Levels(quote(ifelse((SEX == 1), 1 + s + s * (s - 0.13), 1)), .ctx))
+  expect_null(.mu5Levels(quote(ifelse((SEX == 1), 1 + 1 / (1 / s - 1e-13), 1)), .ctx))
+
+  .d <- data.frame(ID = 1:4, TIME = 0, DV = 1, SEX = c(0, 1, 0, 1))
+  .ifs <- c(
+    "if (SEX == 1) f1 <- 1 + clSex else f1 <- 1",
+    "if (SEX == 0) f1 <- 1 else f1 <- 1 + clSex",
+    # the theta multiplies 1 - SEX
+    "if (SEX == 1) f1 <- 1 else f1 <- 1 + clSex"
+  )
+  for (.if in .ifs) {
+    .m <- rxode2::rxode2(.catCovIfMod(.if))
+    .r <- suppressWarnings(.uiApplyMuRewrite(.m, "saem", .d, saemControl()))
+    expect_type(.r, "list")
+    expect_true("rxBoundedTr.clSex" %in% .r$ui$muRefCovariateDataFrame$covariateParameter, label = .if)
+    expect_false("f1" %in% unlist(lapply(.r$ui$lstExpr, .muAssigned)), label = .if)
+    expect_identical(.r$ui$boundedTransforms[[1]]$type, "log1p")
+  }
+  # a branch that also changes the dose keeps its line
+  .m <- rxode2::rxode2(.catCovIfMod("if (SEX == 1) {\nf1 <- 1 + clSex\nf(depot) <- 0.5\n} else {\nf1 <- 1\n}"))
+  .r <- suppressWarnings(.uiApplyMuRewrite(.m, "saem", .d, saemControl()))
+  expect_true(is.null(.r) || "f1" %in% unlist(lapply(.r$ui$lstExpr, .muAssigned)))
+  .f <- .catCovMod
+  body(.f)[[3]][[2]][[2]] <- quote(if (SEX == 1) {
+    cl <- exp(tcl + eta.cl) * (1 + clSex)
+    f(depot) <- 0.5
+  } else {
+    cl <- exp(tcl + eta.cl)
+  })
+  expect_null(.muParamName(body(.f)[[3]][[2]][[2]]))
+  .r <- suppressWarnings(.uiApplyMuRewrite(rxode2::rxode2(.f), "saem", .d, saemControl()))
+  expect_null(.r)
+})
+
+test_that("mu5 written as an if/else fits as the arithmetic form does (#1950)", {
+  skip_on_cran()
+  .d <- .catCovData()
+  .ctl <- saemControl(print = 0, nBurn = 50, nEm = 50, seed = 1950)
+  .fit <- suppressMessages(nlmixr2(.catCovMod, .d, "saem", control = .ctl))
+  .fitIf <- suppressMessages(nlmixr2(
+    .catCovIfMod("if (SEX == 1) f1 <- 1 + clSex else f1 <- 1"),
+    .d,
+    "saem",
+    control = .ctl
+  ))
+  expect_true(any(grepl(paste0(.muLabel(5), " item: log(1+clSex)"), .fitIf$runInfo, fixed = TRUE)))
+  expect_equal(.fitIf$theta, .fit$theta, tolerance = 1e-6)
+  expect_equal(.fitIf$objf, .fit$objf, tolerance = 1e-6)
+  # the fit reports the model as written
+  expect_false("rxBoundedTr.clSex" %in% .fitIf$iniDf$name)
+  expect_true("f1" %in% unlist(lapply(.fitIf$ui$lstExpr, .muAssigned)))
+})

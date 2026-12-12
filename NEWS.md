@@ -220,6 +220,9 @@
   with no `else`, and the parameter line itself in an `if`) is read as
   symengine loads it, with the factors every branch shares taken out, so
   the typical value is mu-referenced instead of left as written (#1724).
+- A mu5 covariate effect written as an `if`/`else` on a 0/1 covariate, as in
+  `if (SEX == 1) f1 <- 1 + s else f1 <- 1`, is now recognized and
+  mu-referenced like `(1 + s*SEX)` (#1950).
 - The FOCEi and nlm-family fit setups compile their prediction, inner and
   sensitivity models in the background and join them before the fit; the fit
   is unchanged.  This is on by default with an rxode2 whose background
