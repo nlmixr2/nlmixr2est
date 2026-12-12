@@ -184,6 +184,12 @@
   zero-variance and uninformative ETAs; `fit$etaBarSignificant` is `TRUE` when
   any p-value is below 0.05, and the fit notes those ETAs in `$runInfo`
   (#1733).
+- `fit$shrink` has two new rows, `ebv var shrinkage (%)` and
+  `ebv sd shrinkage (%)`: eta shrinkage from each subject's conditional
+  variance (`fit$phiC`, the inverse inner Hessian at the EBE),
+  `100 * mean(phiC[j, j]) / omega[j, j]`, which does not depend on the spread
+  of the EBEs.  They are `NA` for fits without `phiC`, mixture models and
+  occasion (IOV) etas; the existing rows are unchanged (#1734).
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:
