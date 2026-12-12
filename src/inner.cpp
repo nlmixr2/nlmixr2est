@@ -3226,7 +3226,8 @@ static inline bool likDensityBaseOk() {
 }
 
 // Whether the E-step can take its weights and its theta-sensitivity harvest from one
-// solve of the separate theta-sensitivity model (not loaded under combSens).
+// solve of the separate theta-sensitivity model (not loaded under combSens).  Not
+// for linCmt(): its parallel E-step harvest depends on the thread count (#1941).
 bool impThetaSensDensityOk() {
   // FOCE "nonmem" solves the inner model for its eta=0 R inside the E-step
   return likDensityBaseOk() && !op_focei.combSens && op_focei.impThetaSensDensity &&
