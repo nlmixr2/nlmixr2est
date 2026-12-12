@@ -8923,7 +8923,7 @@ static bool outerColsScan(const std::vector<int> &v, int &mx) {
 static bool lapColsWithin(const OuterCols &C, int nlhs, int mx) {
   if (mx < 0 || mx >= nlhs) return false;
   const std::vector<int> *lt[] = {&C.lap.L1, &C.lap.L2, &C.lap.L3, &C.lap.U1, &C.lap.U2, &C.lap.U3,
-                                  &C.lap.cens};
+                                  &C.lap.cens, &C.lap.censAux};
   for (size_t v = 0; v < sizeof(lt) / sizeof(lt[0]); ++v)
     for (size_t k = 0; k < lt[v]->size(); ++k)
       if ((*lt[v])[k] >= nlhs) return false;
@@ -8968,6 +8968,7 @@ static void colsFromList(List cols, OuterCols &C) {
     C.lap.L1 = _ivFrom(l["L1"]); C.lap.L2 = _ivFrom(l["L2"]); C.lap.L3 = _ivFrom(l["L3"]);
     C.lap.U1 = _ivFrom(l["U1"]); C.lap.U2 = _ivFrom(l["U2"]); C.lap.U3 = _ivFrom(l["U3"]);
     if (l.containsElementNamed("cens")) C.lap.cens = _ivFrom(l["cens"]);
+    if (l.containsElementNamed("censAux")) C.lap.censAux = _ivFrom(l["censAux"]);
     if (!C.lap.U3.empty() && cols.containsElementNamed("i3")) {
       C.i3 = _ivFrom(cols["i3"]); C.j3 = _ivFrom(cols["j3"]); C.k3 = _ivFrom(cols["k3"]);
     }
@@ -9104,16 +9105,21 @@ static bool lapCensAuxPartials(const double *lhs, const LapMap &m, double cens, 
   return censTaylorPartials(cens, dvT, limT, tb, r, nu, cg);
 }
 
-// A censored (M2/M3/M4) row of an ll() outer model: its log-density is the censored normal one in
-// the prediction f and variance R (likInner0's doCensNormal1), so its first, second and third
-// derivatives replace the row's a, A and A3.  A non-positive R is scored uncensored, as likInner0 does.
+// A censored (M2/M3/M4) row of an ll() outer model: its log-density is the censored normal (or t)
+// one in the prediction f and variance R (likInner0's doCensNormal1/doCensT1), so its first, second
+// and third derivatives replace the row's a, A and A3.  A non-positive R is scored uncensored, as
+// likInner0 does.
 static void lapCensFill(const double *lhs, const OuterCols &C, int ko, double cens, double dv,
                         double lim, arma::mat &a, arma::cube &A, arma::mat &A3) {
   if (C.lap.cens.size() != 2) return;
   const double f = lhs[C.lap.cens[0]], r = lhs[C.lap.cens[1]];
   if (!R_FINITE(r) || r <= 0.0) return;
   double cg[9] = {0.0};
-  censNormalPartials(cens, dv, lim, f, r, 3, cg);
+  if (C.lap.censAux.empty()) {
+    censNormalPartials(cens, dv, lim, f, r, 3, cg);
+  } else if (!lapCensAuxPartials(lhs, C.lap, cens, dv, lim, f, r, cg)) {
+    return;
+  }
   for (int q = 0; q < 9; ++q) cg[q] = -cg[q];   // partials of -logLik -> of logLik
   LapRow R(lhs, C);
   R.cg = cg;

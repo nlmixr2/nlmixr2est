@@ -87,6 +87,12 @@
       if (is.null(.o$lap$cens) || any(.o$lap$cens < 0L)) {
         return(NULL)
       }
+      if (length(.cm$lap$censAux)) {
+        .o$lap$censAux <- .lp(.cm$lap$censAux)
+        if (is.null(.o$lap$censAux) || any(.o$lap$censAux < 0L)) {
+          return(NULL)
+        }
+      }
     }
     .o$i3 <- as.integer(.cm$i3 - 1L)
     .o$j3 <- as.integer(.cm$j3 - 1L)
