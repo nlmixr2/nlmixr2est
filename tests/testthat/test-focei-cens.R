@@ -156,6 +156,21 @@ nmTest({
     expect_equal(as.numeric(f.saemL4$theta[["prop.sd"]]), as.numeric(f.foceiL4$theta[["prop.sd"]]), tolerance = 0.15)
   })
 
+  test_that("saem keeps an M4 row's LIMIT when the kernel translates the data again", {
+    # The kernel's data had no DV, so etTrans() swapped DV = 0 with a positive LIMIT and
+    # every M4 row was fitted with LIMIT = 0 whatever the data said.
+    datL <- rbind(dat[, names(dat) != "Y"], data.frame(ID = 1:10, Time = 1.5, DV = 3))
+    datL$cens <- ifelse(datL$Time == 1.5, 1, 0)
+    datL <- datL[order(datL$ID, datL$Time), ]
+    .fit <- function(lim) {
+      datL$limit <- ifelse(datL$cens == 1, lim, NA)
+      suppressMessages(suppressWarnings(
+        nlmixr(f, datL, "saem", control = saemControl(print = 0, nBurn = 50, nEm = 50, seed = 42))
+      ))
+    }
+    expect_false(isTRUE(all.equal(.fit(1)$objf, .fit(2.5)$objf)))
+  })
+
   test_that("saem mixture model with censored data fits (#916 coverage)", {
     # augmentCensY()/applyCensLoss() are also threaded through the nMix>1
     # ("parallel"/soft-EM) mixture branch (cens_mix/limit_mix), a different
