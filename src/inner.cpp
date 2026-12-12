@@ -22518,16 +22518,10 @@ static bool gradDirectEbes(int nsub, int neta, arma::mat &ebes) {
   return true;
 }
 
-// The verified native Cholesky map also supplies its second derivatives.
-static bool foceiHessianOmega(arma::cube &dOi, arma::cube &d2Oi, arma::mat &d2LD) {
-  int ne = _gradPooled.neta, no = _gradPooled.nom;
-  if (_omFastState != 1 || no != (int)op_focei.omegan) return false;
-  const arma::mat &u = op_focei.cholOmegaInv;
-  arma::mat omega;
-  if (!arma::inv_sympd(omega,op_focei.omegaInv)) return false;
-  std::vector<arma::mat> du(no), ddu(no);
-  dOi.zeros(ne,ne,std::max(no,1)); d2Oi.zeros(ne,ne,std::max(no*no,1));
-  d2LD.zeros(no,no);
+// First derivatives of Omega^-1 (dOi) plus the Cholesky factor's first/second element
+// derivatives (du, ddu) from the native Cholesky map.
+static void foceiOmegaFirstDerivs(int ne, int no, const arma::mat &u, std::vector<arma::mat> &du,
+                                  std::vector<arma::mat> &ddu, arma::cube &dOi) {
   for (int k = 0; k < no; ++k) {
     double x = op_focei.fullTheta[op_focei.ntheta+k], first = 1, second = 0;
     if (_omFastXf[k] == 1) { first = 2*x; second = 2; }
@@ -22537,6 +22531,22 @@ static bool foceiHessianOmega(arma::cube &dOi, arma::cube &d2Oi, arma::mat &d2LD
     ddu[k](_omFastRow[k],_omFastCol[k]) = second;
     dOi.slice(k) = du[k].t()*u+u.t()*du[k];
   }
+}
+
+// The verified native Cholesky map also supplies its second derivatives; wantSecond = false
+// stops after the first (the gradient's), the second derivatives cost O(no^2 neta^3).
+static bool foceiHessianOmega(arma::cube &dOi, arma::cube &d2Oi, arma::mat &d2LD,
+                              bool wantSecond = true) {
+  int ne = _gradPooled.neta, no = _gradPooled.nom;
+  if (_omFastState != 1 || no != (int)op_focei.omegan) return false;
+  const arma::mat &u = op_focei.cholOmegaInv;
+  arma::mat omega;
+  if (!arma::inv_sympd(omega,op_focei.omegaInv)) return false;
+  std::vector<arma::mat> du(no), ddu(no);
+  dOi.zeros(ne,ne,std::max(no,1));
+  foceiOmegaFirstDerivs(ne, no, u, du, ddu, dOi);
+  if (!wantSecond) return dOi.is_finite();
+  d2Oi.zeros(ne,ne,std::max(no*no,1)); d2LD.zeros(no,no);
   for (int k = 0; k < no; ++k) for (int l = 0; l < no; ++l) {
     arma::mat second = du[k].t()*du[l]+du[l].t()*du[k];
     if (k == l) second += ddu[k].t()*u+u.t()*ddu[k];
@@ -22553,7 +22563,7 @@ static bool foceiHessianOmega(arma::cube &dOi, arma::cube &d2Oi, arma::mat &d2LD
 static bool gradDirectOmegaFast(int neta, int nom, arma::mat &Oi, arma::cube &dOiEst, arma::vec &tr28) {
   if (_gradPooled.neta != neta || _gradPooled.nom != nom) return false;
   arma::cube d2Oi; arma::mat d2LD, omega;
-  if (!foceiHessianOmega(dOiEst, d2Oi, d2LD)) return false;
+  if (!foceiHessianOmega(dOiEst, d2Oi, d2LD, false)) return false;
   Oi = op_focei.omegaInv;
   if (!arma::inv_sympd(omega, Oi)) return false;
   tr28.zeros(nom > 0 ? nom : 0);
