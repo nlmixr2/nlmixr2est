@@ -1678,5 +1678,6 @@ List odeSwapInfo_() {
     _["pinDeny"] = (double)odeSwapPinDeny(),
     _["impThetaSensHarvestN"] = (double)impThetaSensHarvestN(),
     _["likDensityOnlyN"] = (double)likDensityOnlyN(),
+    _["likTrialRelaxN"] = (double)likTrialRelaxN(),
     _["tablePoolSolveN"] = (double)tablePoolSolveN());
 }
