@@ -184,6 +184,11 @@
   zero-variance and uninformative ETAs; `fit$etaBarSignificant` is `TRUE` when
   any p-value is below 0.05, and the fit notes those ETAs in `$runInfo`
   (#1733).
+- `agqControl(agqCheck = TRUE)` re-evaluates an `est = "agq"` objective at
+  the final estimates with `nAGQ` and `nAGQ + 2` nodes, without
+  re-optimizing, and notes in `$runInfo` a change above `agqCheckTol`.  The
+  comparison is kept as `fit$agqCheck` and the per-subject contributions as
+  `fit$agqCheckInd` (#1745).
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:

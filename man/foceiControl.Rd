@@ -213,6 +213,8 @@ foceiControl(
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
   agqCenter = c("mode", "start", "prior"),
+  agqCheck = FALSE,
+  agqCheckTol = 0.1,
   sensMethod = c("default", "forward"),
   linCmtSensCarry = c("auto", "none"),
   zeroTheta = 0.001,
@@ -1508,6 +1510,16 @@ stage of NONMEM's `STIELTJES`).
 `"prior"` uses one grid on `N(0, Omega)` for every subject, which needs
 a fine grid when the data are informative.  Only `"mode"` has an
 analytic gradient and covariance.}
+
+\item{agqCheck}{When `TRUE`, an `est="agq"` fit's objective is
+re-evaluated at the final estimates with `nAGQ` and `nAGQ + 2` nodes
+per eta, without re-optimizing, and `$runInfo` notes a change larger
+than `agqCheckTol`.  The result is kept as `fit$agqCheck` and the
+per-subject contributions as `fit$agqCheckInd`.  Skipped (with a note)
+for `agqRule="stieltjes"` and when the finer grid has more than 1e4
+nodes, and skipped for fits with `maxOuterIterations = 0`.}
+
+\item{agqCheckTol}{The objective change that `agqCheck` reports.}
 
 \item{sensMethod}{Method used to compute the ODE parameter sensitivities.
 `"forward"` uses the classic variational (forward) sensitivity ODEs;
