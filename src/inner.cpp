@@ -428,10 +428,7 @@ void restoreFromEnvironment(Environment e);
 #define getOmegaInv() (as<arma::mat>(rxode2::rxSymInvCholEnvCalculate(_rxInv, "omegaInv", R_NilValue)))
 #define getOmegaDet() (as<double>(rxode2::rxSymInvCholEnvCalculate(_rxInv, "log.det.OMGAinv.5", R_NilValue)))
 #define getOmegaN() as<int>(rxode2::rxSymInvCholEnvCalculate(_rxInv, "ntheta", R_NilValue))
-// Estimation-scale Omega derivatives, from the SAME _rxInv handle the inner problem
-// already uses -- d.omegaInv is the list of dOmega^-1/d(chol theta_k) and tr.28 the
-// 0.5*tr(dOmega^-1_k Omega) terms.  Reused rather than recomputed so the outer gradient
-// needs nothing from R per call.
+// d.omegaInv: dOmega^-1/d(chol theta_k) from the _rxInv handle (the outer gradient uses src/omegaMap.cpp).
 #define getDOmegaInvL() (as<List>(rxode2::rxSymInvCholEnvCalculate(_rxInv, "d.omegaInv", R_NilValue)))
 #define getOmegaTheta() as<NumericVector>(rxode2::rxSymInvCholEnvCalculate(_rxInv, "theta", R_NilValue));
 #define setOmegaTheta(x) rxode2::rxSymInvCholEnvCalculate(_rxInv, "theta", x)
@@ -7550,8 +7547,7 @@ static void foceiOmegaChainAdd(int npars, arma::vec &gp, const arma::mat &Abar, 
 
 // -2*d(log p(theta))/d(theta_k), theta_k the k-th ESTIMATION-SCALE omega
 // parameter (fullTheta[ntheta+k], the same "chol theta" _rxInv's own
-// d.omegaInv/tr.28 are indexed by -- see the getDOmegaInvL()/getTr28V()
-// comment above), folded into gp the same way foceiPriorGradAdd() folds in
+// d.omegaInv/tr.28 are indexed by), folded into gp the same way foceiPriorGradAdd() folds in
 // the theta portion.  Oi/dOiEst are analyticOuterGradDirect()'s own
 // omegaInv/d(Omega^-1)/d(theta_k) (gradDirectOmega()) -- reused rather than
 // refetched, since they are exactly what this needs too.
@@ -22488,7 +22484,10 @@ static bool foceiOmegaMapEval(int order, OmegaInvOut &o) {
   const int no = (int)_omMap.ntheta;
   if (_omMap.d != (int)op_focei.neta || no != (int)op_focei.omegan) return false;
   o = omegaInvCompute(_omMap, arma::vec(&op_focei.fullTheta[0] + op_focei.ntheta, no), order);
-  return o.Oi.is_finite() && o.U.is_finite();
+  if (!o.Oi.is_finite() || !o.U.is_finite()) return false;
+  // the objective's Omega^-1 must be the map's, or the derivatives belong to another parameterization
+  const arma::mat &oi = op_focei.omegaInv;
+  return oi.n_rows == o.Oi.n_rows && oi.n_cols == o.Oi.n_cols && arma::approx_equal(o.Oi, oi, "both", 1e-8, 1e-8);
 }
 
 // First and second derivatives of Omega^-1 and the second derivative of -log|Omega^-1| (covariance step).
