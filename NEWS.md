@@ -20,6 +20,11 @@
 
 ## Bug fixes
 
+- The analytic outer gradient and the analytic covariance step take Omega^-1 and its derivatives from one
+  closed-form map (`src/omegaMap.cpp`) and no longer from rxode2's `rxSymInvCholCreate()` handle.  A zero inside
+  an Omega block and an IOV block (`BLOCK SAME`) now get the analytic gradient instead of finite differences or
+  the handle; the gradients are identical to the previous ones.
+
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`

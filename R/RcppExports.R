@@ -686,6 +686,10 @@ odeSwapInfo_ <- function() {
     .Call(`_nlmixr2est_odeSwapInfo_`)
 }
 
+omegaMapDerivs_ <- function(pattern, same, xf, theta, order) {
+    .Call(`_nlmixr2est_omegaMapDerivs_`, pattern, same, xf, theta, order)
+}
+
 #' Get the ODE states of a model (rxode2 v3/v4 compatible)
 #'
 #' Calls \code{rxode2::rxState()} (or \code{rxode2::rxStateOde()} with

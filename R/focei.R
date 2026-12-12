@@ -5523,6 +5523,9 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
     .omdf$upper <- with(.omdf, ifelse(upper == m, Inf, upper))
     .omdf$upper <- with(.omdf, ifelse(!diag, Inf, upper))
     rxode2::rxAssignControlValue(ui, "nomega", length(.omdf$lower))
+    # the pattern and repeated-block map of the closed-form omega map (src/omegaMap.cpp)
+    rxode2::rxAssignControlValue(ui, "omegaPattern", .om0)
+    rxode2::rxAssignControlValue(ui, "omegaSame", as.integer(.sameMap))
     # `sum(.omdf$diag)` counts diagonal omega PARAMETERS, which is no longer
     # the number of etas once a `same()` block shares its master's.
     # `op_focei.neta` is checked against the model's eta count, so take it

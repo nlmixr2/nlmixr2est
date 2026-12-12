@@ -105,6 +105,7 @@ SEXP _nlmixr2est_foceiOuterF(SEXP);
 SEXP _nlmixr2est_nmStopFileSet_(SEXP);
 SEXP _nlmixr2est_nmStopFileGet_(void);
 SEXP _nlmixr2est_nmStopFilePoll_(void);
+SEXP _nlmixr2est_omegaMapDerivs_(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_nmStopFileRequested_(void);
 SEXP _nlmixr2est_nmStopFileStopped_(void);
 SEXP _nlmixr2est_nmStopTimeSet_(SEXP);
@@ -402,6 +403,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_nmStopTimedOut_", (DL_FUNC) &_nlmixr2est_nmStopTimedOut_, 0},
   {"_nlmixr2est_nmStopMessage_", (DL_FUNC) &_nlmixr2est_nmStopMessage_, 0},
   {"_nlmixr2est_nmStopFileConsume_", (DL_FUNC) &_nlmixr2est_nmStopFileConsume_, 0},
+  {"_nlmixr2est_omegaMapDerivs_", (DL_FUNC) &_nlmixr2est_omegaMapDerivs_, 5},
   {"_nlmixr2est_nlmStopOn_", (DL_FUNC) &_nlmixr2est_nlmStopOn_, 1},
   {"_nlmixr2est_nlmStopBest_", (DL_FUNC) &_nlmixr2est_nlmStopBest_, 0},
   {"_nlmixr2est_foceiOuterRecord_", (DL_FUNC) &_nlmixr2est_foceiOuterRecord_, 1},
