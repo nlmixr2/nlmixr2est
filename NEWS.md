@@ -53,6 +53,10 @@
   failed when the model read a covariate that only the mu-referenced
   model's data had replaced.
 
+- A bounded theta in a model with an `if`/`else` block of more than one
+  statement no longer fails to parse when the bounded transform rewrites the
+  model.
+
 - A `linCmt()` model with occasion variability (IOV) and a covariate outside
   `exp()` (e.g. `v <- tv * exp(eta.v + iov.v) * (WT / 70)^b`) no longer fails
   to solve: the sensitivity carry read the covariate as 0 at each subject's
@@ -212,6 +216,10 @@
 - The mu5 form `(1 + theta*SEX)` (#1315) is now part of the same rewrite
   engine, so it combines with mu6 and mu7 on one line and is read through
   intermediates too; it is noted as `mu5 item:` (#1724).
+- A parameter assigned through an `if`/`else` (including `else if`, an `if`
+  with no `else`, and the parameter line itself in an `if`) is read as
+  symengine loads it, with the factors every branch shares taken out, so
+  the typical value is mu-referenced instead of left as written (#1724).
 - The FOCEi and nlm-family fit setups compile their prediction, inner and
   sensitivity models in the background and join them before the fit; the fit
   is unchanged.  This is on by default with an rxode2 whose background
