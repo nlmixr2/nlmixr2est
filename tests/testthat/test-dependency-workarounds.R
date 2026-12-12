@@ -272,7 +272,7 @@ test_that("the carry-cap probe gives 8 when rxode2's count fails or is no count"
   "and this block; if no entry is left, also the rest of the rxode2Optional machinery:",
   "src/rxode2Optional.h (and its entry in src/Makevars.in HEADERS), iniRxode2Optional() and rxode2Optional() in src/inner.cpp,",
   "their registration in src/init.c, .rxode2Optional() in R/zzz.R (and its uses in",
-  "R/tablePool.R and test-table-pool.R) and its tests in test-lhs-walk-newind.R"
+  "R/tablePool.R, R/foceiHessianSweep.R, R/foceiAdjoint.R and test-table-pool.R, test-focei-adjoint-check.R, test-focei-adjoint-check-seeds.R, test-laplace-adjoint.R, test-focei-adjoint-refusal.R) and its tests in test-lhs-walk-newind.R"
 )
 
 # The slot-104 block's warning for the installed rxode2
@@ -375,6 +375,33 @@ test_that("slot-113 work-around: rxode2's rxDfSolveRefused()", {
     warning(.w, call. = FALSE)
   }
   succeed()
+})
+
+.depSlot123Remove <- paste(
+  "rxode2's discrete adjoint (slots 122, 123, 128, 129, 135, 136, 138, 139): remove the nmAdj* entries from",
+  "src/rxode2Optional.h and their rows of rxode2OptionalSlots in src/inner.cpp; the pointer",
+  "checks in foceiHessianSweepOn() and loadGradPooledSetupList() (src/inner.cpp); the layout swap in",
+  "src/odeSwap.cpp; .foceiHessianSweep() (R/foceiHessianSweep.R), .foceiAdjointRxOk() (R/foceiAdjoint.R),",
+  "the adj rows in test-lhs-walk-newind.R; and this block"
+)
+
+# The slot-123 block's warning for the installed rxode2
+.depSlot123Warning <- function(present = .rxode2Optional()[["adjSeedKSet"]]) {
+  .depWorkaroundWarning(.rxode2Version(), "5.1.8.9000", .depSlot123Remove, present = present)
+}
+
+.depBlocks$slot123 <- list(
+  remove = .depSlot123Remove,
+  anchor = "rxode2Optional.h",
+  symbols = c("nmAdjSeedKSet", "nmAdjLayoutSwap")
+)
+
+test_that("slot-123 work-around: warns only for a release with the adjoint entries", {
+  local_mocked_bindings(.rxode2Version = .depVersion519)
+  expect_null(.depSlot123Warning(present = FALSE))
+  expect_match(.depSlot123Warning(present = TRUE), "rxode2 5.1.9 is a release after 5.1.8.9000", fixed = TRUE)
+  local_mocked_bindings(.rxode2Version = .depVersionDev)
+  expect_null(.depSlot123Warning(present = TRUE))
 })
 
 # after every block has added its row
