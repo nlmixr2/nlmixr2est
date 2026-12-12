@@ -3412,14 +3412,33 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 
 #' A `linCmt()` model the installed rxode2 cannot differentiate twice
 #'
-#' A modeled bioavailability counts too: `f()` is not a `linCmtB()` argument,
-#' so its second derivatives would read a finite 0 instead of falling back.
+#' A modeled bioavailability or initial amount counts too: neither `f()` nor
+#' `cmt(0)` is a `linCmtB()` argument, so their second derivatives would read a
+#' finite 0 instead of falling back.
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
 .foceiLinCmtNoSecondOrder <- function(ui) {
   .foceiUsesLinCmt(ui) &&
-    (!.foceiLinCmtHasSecondOrder() || .foceiLinCmtDoseModeled(ui, "f"))
+    (!.foceiLinCmtHasSecondOrder() ||
+      .foceiLinCmtDoseModeled(ui, "f") ||
+      .foceiLinCmtIniModeled(ui))
+}
+
+#' Does a `linCmt()` model set an initial amount, `cmt(0)`, on a `linCmt()`
+#' compartment?
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiLinCmtIniModeled <- function(ui) {
+  .lin <- tryCatch(rxode2::.rxLinCmt(ui), error = function(e) character(0))
+  .lin <- grep("^rx__sens_", .lin, value = TRUE, invert = TRUE)
+  if (length(.lin) == 0L) {
+    return(FALSE)
+  }
+  .txt <- tryCatch(rxode2::rxModelVars(ui)$model[["normModel"]], error = function(e) "")
+  .re <- paste0("^(", paste(.lin, collapse = "|"), ")[(]0[)]")
+  any(grepl(.re, strsplit(.txt, "\n", fixed = TRUE)[[1]]))
 }
 
 #' Can the installed rxode2lincmt switch its second-order steps per thread?

@@ -20,6 +20,10 @@
 
 ## Bug fixes
 
+- FOCEi now includes the gradient of an eta inside a `linCmt()` initial
+  amount (`central(0) <- c0 * v`), which was missing, so such fits match the
+  equivalent ODE model.  `fast = TRUE` falls back to the finite-difference
+  outer gradient for these models (nlmixr2/rxode2#1843).
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
