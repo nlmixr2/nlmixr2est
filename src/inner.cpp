@@ -4607,6 +4607,49 @@ static bool refineFocePlusEta(double *eta, int id) {
   }
 }
 
+// Newton polish of one subject's inner mode, by the conditioning of its Hessian.  n1qn1 stops on a
+// coordinate-step test, which says nothing about the objective: the Laplace objective is 2 f + log det H
+// and, at a mode known to delta = H^-1 g, log det H is off by about (d log det H / d eta) delta ~
+// |delta| / lambda_min.  Take exact-Hessian Newton steps while |H^-1 g| / lambda_min exceeds the
+// objective tolerance (10^-sigdig); a subject that passes the test is not touched.  A step is kept
+// when it shrinks the Newton step, so noise in the solve cannot make it walk away.  H, H0 and lik are
+// updated at the polished eta.
+static void etaNewtonPolish(double *eta, int id, focei_ind *fInd, rx_solving_options_ind *ind,
+                            int likId, mat &H, mat &H0, double &lik) {
+  const int neta = op_focei.neta;
+  // below 1e-4 the Hessian's own finite-difference noise (a few 1e-4 of the objective) decides, not the mode
+  const double tol = std::max(op_focei.epsilon, 1e-4);
+  arma::vec ev;
+  if (!R_FINITE(tol) || tol <= 0.0) return;
+  for (int it = 0; it < 4; ++it) {
+    arma::vec g(fInd->lp, neta), s;
+    if (!g.is_finite() || !arma::eig_sym(ev, H) || !(ev.min() > 0.0) ||
+        !arma::solve(s, H, g, arma::solve_opts::no_approx)) return;
+    const double nrm = arma::norm(s, 2);
+    if (!(nrm / ev.min() > tol)) return;
+    arma::vec etaNew = arma::vec(eta, neta) - s;
+    arma::vec etaOld(eta, neta);
+    double f1 = likInner0(etaNew.memptr(), id);
+    arma::vec s1;
+    mat Ht = H;
+    if (!R_FINITE(f1) || !arma::solve(s1, Ht, arma::vec(fInd->lp, neta), arma::solve_opts::no_approx) ||
+        !(arma::norm(s1, 2) < nrm)) {
+      likInner0(etaOld.memptr(), id);   // put the solve state back at the unpolished eta
+      return;
+    }
+    std::copy(etaNew.begin(), etaNew.end(), eta);
+    mat Hn(neta, neta, fill::zeros), Hn0(neta, neta, fill::zeros);
+    if (!calcEtaHessian(eta, likId, id, fInd, ind, Hn, Hn0)) {
+      std::copy(etaOld.begin(), etaOld.end(), eta);
+      likInner0(eta, id);
+      return;
+    }
+    H = Hn;
+    H0 = Hn0;
+    lik = -f1;
+  }
+}
+
 double LikInner2(double *eta, int likId, int id) {
   focei_ind *fInd = &(inds_focei[id]);
   if (!refineFocePlusEta(eta,id)) {
@@ -4638,6 +4681,13 @@ double LikInner2(double *eta, int likId, int id) {
 
     if (!calcEtaHessian(eta, likId, id, fInd, ind, H, H0)) {
       return NA_REAL;
+    }
+    // A subject whose inner Hessian is nearly singular carries an objective error of about
+    // |H^-1 g| / lambda_min (log det H moves with the mode as 1/lambda), however small the
+    // inner optimizer's own stopping test was.
+    if (_aqn <= 1 && likId == 0 && eta == fInd->eta && op_focei.needOptimHess &&
+        op_focei.maxInnerIterations > 0) {
+      etaNewtonPolish(eta, id, fInd, ind, likId, H, H0, lik);
     }
     if (_finalObfCalc) {
       std::copy(H.begin(), H.end(),
