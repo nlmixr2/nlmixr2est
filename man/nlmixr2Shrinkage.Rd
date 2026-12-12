@@ -22,16 +22,17 @@ divisor, \eqn{s^2 = \frac{1}{n-1}\sum_i (\eta_i - \bar\eta)^2}
 \item \verb{sd shrinkage (\%)}: \eqn{(1 - s/\omega) \times 100}
 \item \verb{t statistic}, \code{p-value}: the t-test of a zero ETA mean,
 \eqn{t = \bar\eta\sqrt{n}/s} on \eqn{n-1} degrees of freedom
+\item \verb{sd shrinkage (uncentered, \%)}: the root-mean-square form
+\eqn{(1 - \sqrt{\frac{1}{n}\sum_i \eta_i^2}/\omega) \times 100}
 \item \verb{Shapiro-Wilk W}, \verb{Shapiro-Wilk p-value}: the normality test of the
 estimates (see \code{fit$etaNormality})
 }
 
-The shrinkage rows are therefore centred: they measure the spread of the
-EBEs about their own mean, not about zero.  When the EBE mean is 0 this
-differs from the uncentred root-mean-square form
-\eqn{1 - \sqrt{\frac{1}{n}\sum_i \eta_i^2}/\omega} used by some other
-tools only through the \eqn{n-1} versus \eqn{n} divisor; when the mean is
-far from 0 the two can differ greatly, and the
+The \code{var} and \code{sd} shrinkage rows are therefore centred: they measure the
+spread of the EBEs about their own mean, not about zero.  When the EBE
+mean is 0 they differ from the uncentred \verb{sd shrinkage (uncentered, \%)}
+row used by some other tools only through the \eqn{n-1} versus \eqn{n}
+divisor; when the mean is far from 0 the two can differ greatly, and the
 \verb{t statistic}/\code{p-value} rows flag that case.
 
 The \code{IWRES} column applies the same formulas to the individual weighted

@@ -17,15 +17,16 @@
 #' - `sd shrinkage (%)`: \eqn{(1 - s/\omega) \times 100}
 #' - `t statistic`, `p-value`: the t-test of a zero ETA mean,
 #'   \eqn{t = \bar\eta\sqrt{n}/s} on \eqn{n-1} degrees of freedom
+#' - `sd shrinkage (uncentered, %)`: the root-mean-square form
+#'   \eqn{(1 - \sqrt{\frac{1}{n}\sum_i \eta_i^2}/\omega) \times 100}
 #' - `Shapiro-Wilk W`, `Shapiro-Wilk p-value`: the normality test of the
 #'   estimates (see `fit$etaNormality`)
 #'
-#' The shrinkage rows are therefore centred: they measure the spread of the
-#' EBEs about their own mean, not about zero.  When the EBE mean is 0 this
-#' differs from the uncentred root-mean-square form
-#' \eqn{1 - \sqrt{\frac{1}{n}\sum_i \eta_i^2}/\omega} used by some other
-#' tools only through the \eqn{n-1} versus \eqn{n} divisor; when the mean is
-#' far from 0 the two can differ greatly, and the
+#' The `var` and `sd` shrinkage rows are therefore centred: they measure the
+#' spread of the EBEs about their own mean, not about zero.  When the EBE
+#' mean is 0 they differ from the uncentred `sd shrinkage (uncentered, %)`
+#' row used by some other tools only through the \eqn{n-1} versus \eqn{n}
+#' divisor; when the mean is far from 0 the two can differ greatly, and the
 #' `t statistic`/`p-value` rows flag that case.
 #'
 #' The `IWRES` column applies the same formulas to the individual weighted

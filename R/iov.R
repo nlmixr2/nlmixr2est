@@ -1339,6 +1339,11 @@ nlmixr2iovVarSd <- function(val) {
             .sd <- sqrt(.var)
 
             .tv <- .mean * sqrt(.nid * .nv) / .sd
+            # uncentred: mean(eta^2) pooled over the occasions
+            .ms <- sum(.curd["mean", ]^2) / .nv
+            if (.nid > 1) {
+              .ms <- .ms + sum(.curd["var", ] * (.nid - 1) / .nid) / .nv
+            }
 
             .curi <- data.frame(
               v = c(
@@ -1350,7 +1355,8 @@ nlmixr2iovVarSd <- function(val) {
                 (1 - .var / .est[d]) * 100, # var shrinkage
                 (1 - sqrt(.var) / sqrt(.est[d])) * 100, # sd shrinkage
                 .tv,
-                2 * stats::pt(-abs(.tv), df = (.nid * .nv) - 1)
+                2 * stats::pt(-abs(.tv), df = (.nid * .nv) - 1),
+                (1 - sqrt(.ms / .est[d])) * 100 # uncentred sd shrinkage
               ),
               row.names = row.names(.curd)
             )

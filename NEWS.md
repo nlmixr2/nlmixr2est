@@ -184,6 +184,9 @@
   zero-variance and uninformative ETAs; `fit$etaBarSignificant` is `TRUE` when
   any p-value is below 0.05, and the fit notes those ETAs in `$runInfo`
   (#1733).
+- `fit$shrink` has a new `sd shrinkage (uncentered, %)` row, the
+  root-mean-square form `(1 - sqrt(mean(eta^2)/omega)) * 100` that some other
+  tools report; the existing centred rows are unchanged (#1728).
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:
