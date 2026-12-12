@@ -539,6 +539,19 @@ static inline NlmCensObs nlmCensObs(rx_solving_options_ind *ind, int kk, int nuO
   return c;
 }
 
+// A failed solve (a NA/NaN prediction) scores this much, not 0: the objective is
+// a sum of -LL (or squared residuals), so 0 beat every real value and the line
+// search walked into points where the ODE cannot be solved.
+static const double nlmNaObjective = 1e10;
+
+// x is the objective value (NA or NaN) or a gradient entry (NA only: a NaN one
+// is resolved with finite differences)
+static inline void nlmFixNa(double &x, bool objective) {
+  if (!ISNA(x) && !(objective && std::isnan(x))) return;
+  x = objective ? nlmNaObjective : 0.0;
+  nlmOp.naZero.store(1, std::memory_order_relaxed);
+}
+
 // Solve prediction
 void nlmSolveFid(double *retD, int nobs, arma::vec &theta, int id) {
   arma::vec ret(retD, nobs, false, true);
@@ -579,10 +592,7 @@ void nlmSolveFid(double *retD, int nobs, arma::vec &theta, int id) {
       lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, id, curT, getOpIndSolve(op, ind, j), lhs);
       int po = nlmOp.predOffset; // rx_pred_ index (intermediates may precede it)
-      if (ISNA(lhs[po])) {
-        nlmOp.naZero.store(1, std::memory_order_relaxed);
-        lhs[po] = 0.0;
-      }
+      nlmFixNa(lhs[po], true);
       double val = lhs[po];
       NlmCensObs censObs = nlmCensObs(ind, kk, nlmOp.predNuOffset);
       if (censObs.on) val = censObs.negLL(val, lhs[po + 1], lhs[po + 2], lhs, nlmOp.predNuOffset);
@@ -741,10 +751,7 @@ arma::mat nlmSolveGradId(arma::vec &theta, int id) {
       // and columns 1..ntheta are the theta gradients (offset only the lhs read).
       int go = nlmOp.gradOffset;
       for (int kk = 0; kk <= (int)nlmOp.ntheta; ++kk) {
-        if (ISNA(lhs[go + kk])) {
-          lhs[go + kk] = 0.0;
-          nlmOp.naZero.store(1, std::memory_order_relaxed);
-        }
+        nlmFixNa(lhs[go + kk], kk == 0);
         if (kk == 0) {
           double val = lhs[go];
           if (censObs.on) {
@@ -1512,7 +1519,7 @@ RObject nlmWarnings() {
     warning(_("NaN symbolic gradients were resolved with finite differences"));
   }
   if (nlmOp.naZero.load(std::memory_order_relaxed)) {
-    warning(_("solved items that were NaN/NA were replaced with 0.0"));
+    warning(_("solved items that were NaN/NA were replaced with a large objective value (1e10)"));
   }
   if (nlmOp.reducedTol){
     if (nlmOp.stickyTol){

@@ -20,6 +20,11 @@
 
 ## Bug fixes
 
+- `est = "nlm"` (and `est = "nls"`): a point where the ODE solve fails scored 0,
+  which beats every real objective value, so the optimizer could accept it.  A
+  two-endpoint PK/PD model stopped with "the ODE solve failed for every subject at
+  the initial estimates" for that reason.  Such a point now scores a large value.
+
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
