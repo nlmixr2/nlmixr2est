@@ -126,6 +126,11 @@
   family by name, saying whether it uses the gradient, so
   `foceiControl(outerOpt = "<name>")` can use it.  The built-in optimizers are
   registered the same way; the extending vignette shows how.
+- The FOCEI-family analytic outer gradient (forward, discrete and adjoint
+  routes) no longer builds the second derivatives of the inverse Omega, which
+  it discarded: they cost O(no^2 neta^3) per gradient call (185 of 341 M
+  instructions at 16 etas).  The covariance step still computes them.  Results
+  are unchanged.
 - `saemControl(nmc = "auto")` is the new default and picks the number of
   chains from the data: 3 for 25 subjects or fewer, sparse sampling
   (`rxode2::rxSparseRich()`, sparsest endpoint), `mix()` models or residual
