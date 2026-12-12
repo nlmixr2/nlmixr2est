@@ -781,7 +781,7 @@
   if (rxode2::rxGetControl(.ui, returnFlag, FALSE)) {
     return(.ret[[method]])
   }
-  .ret$message <- if (isTRUE(.ret[[method]]$nlmStopped)) {
+  .ret$message <- if (.nlmStopped(.ret[[method]])) {
     .nmStopMessage()
   } else {
     message(.ret[[method]])
