@@ -53,6 +53,12 @@
   the fit silently used a finite-difference gradient: such fits are now 15 to
   80 times faster per gradient.
 
+- A FOCEi-family `linCmt()` fit with theta-method IOV and a covariate power on
+  a volume (e.g. `v <- exp(tv + eta.v + iov.v) * (WT / 70)^b`) no longer fails
+  with "the ODE solve failed for every subject", and no longer gives an NA
+  table IPRED.  The sensitivity carry read the covariate as 0 at each
+  subject's first record (#1819).
+
 ## Changed defaults
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now

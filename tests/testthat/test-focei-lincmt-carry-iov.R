@@ -405,3 +405,53 @@ test_that("occasion etas within the loaded rxode2's carry columns are all carrie
   .ode <- .carryIovFit(.carryIovOde, .d)
   expect_equal(.fit$objf, .ode$objf, tolerance = 1e-6)
 })
+
+# occasions in v's slot with a covariate power: lag0()'s 0 at a subject's first
+# record made v zero there and every subject's advance fail (#1819)
+.carryIovVWt <- function(ode) {
+  .f <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      bwt <- 0.75
+      add.sd <- 0.7
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      iov.v ~ 0.04 | occ
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v + iov.v) * (wt / 70)^bwt
+      cp <- linCmt()
+      cp ~ add(add.sd)
+    })
+  }
+  .ui <- suppressMessages(nlmixr2est::nlmixr2(.f))
+  if (ode) rxode2::linToOde(.ui) else .ui
+}
+
+test_that("occasions in v's slot with a covariate power fit as the ODE twin (#1819)", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  skip_if_not(.rxFoceiLinCmtIntervalCovs(), "rxode2 advances linCmt() with the end record's covariates")
+  .d <- .carryIovDat()
+  .lin <- .carryIovVWt(FALSE)
+  .ode <- .carryIovVWt(TRUE)
+  for (.i in c("locf", "midpoint")) {
+    .fl <- .carryIovFit(.lin, .d, interp = .i)
+    .fo <- .carryIovFit(.ode, .d, interp = .i)
+    expect_true(grepl("rx_lcLag_wt_", .carryIovInnerTxt(.fl), fixed = TRUE), label = .i)
+    expect_equal(.fl$objf, .fo$objf, tolerance = 1e-6, label = .i)
+    expect_equal(.fl$etaObf$OBJI, .fo$etaObf$OBJI, tolerance = 1e-6, label = .i)
+  }
+  .fit <- suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
+    .lin,
+    .d,
+    "focei",
+    control = nlmixr2est::foceiControl(print = 0L, maxOuterIterations = 0L, covMethod = "")
+  )))
+  expect_true(all(is.finite(.fit$IPRED)))
+})
