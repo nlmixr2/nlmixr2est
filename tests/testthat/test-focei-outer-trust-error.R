@@ -39,4 +39,10 @@ nmTest({
     }
     expect_error(.run(.gr, .bad), "the objective broke")
   })
+
+  test_that("the other optimizers raise the same error", {
+    skip_if_not_installed("RcppTrust")
+    .bad <- function(x) stop("the objective broke", call. = FALSE)
+    expect_error(nlminb(c(0, 0), .bad), "the objective broke")
+  })
 })

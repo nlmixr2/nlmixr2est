@@ -44,6 +44,39 @@ extern "C" {
   typedef int (*nmDfSolveRefused_t)(rx_solve *rx);
   extern nmDfSolveRefused_t nmDfSolveRefused;
 
+  // rxode2's discrete adjoint (slots 122, 123, 128, 129, 135, 137): the seeded reverse sweep over a solve's recorded
+  // steps with pair quadratures, as the sweep Hessian (R/foceiHessianSweep.R) and the adjoint gradient
+  // (R/foceiAdjoint.R) use it; slot 122 is a model's adjoint layout
+  typedef int (*nmAdjLayout_t)(SEXP mv, int method, int *lay);
+  extern nmAdjLayout_t nmAdjLayout;
+  typedef void (*nmAdjLayoutSwap_t)(rx_solving_options *op, int *lay);
+  extern nmAdjLayoutSwap_t nmAdjLayoutSwap;
+  typedef void (*nmAdjJacSet_t)(t_dydt fn, int nComp, int nz, const int *row, const int *col);
+  extern nmAdjJacSet_t nmAdjJacSet;
+  typedef void (*nmAdjJac2Set_t)(const int *val, int nH, const int *h2, int nb, int nh, int nOut, int dep);
+  extern nmAdjJac2Set_t nmAdjJac2Set;
+  typedef int (*nmAdjSeedKFn_t)(int cSub, int pass, int nPrev, const double *grad, const double *pair,
+                                const double *pairOut, int nObs, const double *tObs, const double *zObs,
+                                int neq, int nBase, int np, double *cover, double *outSeed,
+                                int *pairSet, void *ctx);
+  typedef void (*nmAdjSeedKSet_t)(nmAdjSeedKFn_t fn, void *ctx, int kMax);
+  extern nmAdjSeedKSet_t nmAdjSeedKSet;
+  typedef void (*nmAdjPairSet_t)(const int *tan, const int *par, const int *kind, int nDir, int nBase,
+                                 int nRec, int nh, int nOut, int hess);
+  extern nmAdjPairSet_t nmAdjPairSet;
+  // The a-posteriori check of the liblsodaadj reversal (slots 138, 139): a subject whose reversal passed through steps
+  // past the stability limit of their formula on a mode the error control ignores is only trusted when rxode2's check
+  // verified it (the reversed d x / d eta equals the forward tangents of the same solve).  nmAdjCheckSet() gives rxode2
+  // the tangent map (tan[l + nE * c] the recorded state holding d x_c / d eta_l, -1 none; par[l] the index of eta_l
+  // among the quadrature parameters; nB recorded states; tan NULL clears it); without it such a subject comes back
+  // refused.  nmAdjCheckStat() says how the last seeded solve's subjects fared: status[i] 0 no check needed, 1
+  // verified, 2 failed, 3 needed it without check information, 4 unverified (check = FALSE); returns the number that
+  // needed it.  Without the slots a subject that needs the check is refused, as before.
+  typedef void (*nmAdjCheckSet_t)(const int *tan, const int *par, int nE, int nB);
+  extern nmAdjCheckSet_t nmAdjCheckSet;
+  typedef int (*nmAdjCheckStat_t)(int nsub, int *status);
+  extern nmAdjCheckStat_t nmAdjCheckStat;
+
 // rxode2.h's RXDF_* codes, for an rxode2 whose headers predate them (the
 // slots above are then NULL and never called)
 #ifndef RXDF_OUT_N
