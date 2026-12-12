@@ -103,6 +103,7 @@ saemControl(
   burnRtol = 1e-04,
   etaMat = NULL,
   ...,
+  covImpControl = NULL,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
   condWarn = 1000
@@ -778,6 +779,10 @@ order (or IDs as row names).  Columns are matched by eta name when named.  `NULL
 starts the chains from random draws around the population mean.}
 
 \item{...}{Other arguments to control SAEM.}
+
+\item{covImpControl}{\code{impCovControl()} options for the \code{"imp"}
+covariance computed after the fit with \code{covMethod = "imp"};
+\code{NULL} (default) uses \code{impCovControl()} defaults.}
 
 \item{corWarn}{warn when two estimates' correlation is at least this in
 absolute value after the covariance step; \code{NA} or \code{Inf} turns
