@@ -38,10 +38,12 @@
   } else {
     character(0)
   }
+  # a mu7 log typical value keeps its log bounds for the method to enforce
+  .mu7 <- .mu7LogThetas(ui)
   .transforms <- list()
   for (i in seq_len(nrow(.thetaDf))) {
     .name <- .thetaDf$name[i]
-    if (.name %in% .saemCov) {
+    if (.name %in% c(.saemCov, .mu7)) {
       next
     }
     .lo <- .thetaDf$lower[i]
@@ -241,21 +243,23 @@
     "lower_exp" = tr$lower + exp(val),
     "upper_exp" = tr$upper - exp(val),
     "log1p" = expm1(val),
+    "log" = exp(val),
+    "nlog" = -exp(val),
     val
   )
 }
 
 #' Bounds to restore on a back-transformed theta
 #'
-#' The mu5 (mu-referenced) `log(1+theta)` does not enforce the user's bounds, so
-#' they are widened to hold the estimate.
+#' The mu-referenced `log(1+theta)` (mu5) and `log(theta)`/`log(-theta)` do not
+#' enforce the user's bounds, so they are widened to hold the estimate.
 #'
 #' @param tr transform specification
 #' @param nat natural-scale estimate
 #' @return `c(lower, upper)`
 #' @noRd
 .boundedTransformBounds <- function(tr, nat) {
-  if (identical(tr$type, "log1p") && is.finite(nat)) {
+  if (tr$type %in% c("log1p", "log", "nlog") && is.finite(nat)) {
     return(c(min(tr$lower, nat), max(tr$upper, nat)))
   }
   c(tr$lower, tr$upper)
@@ -581,6 +585,9 @@
     "lower_exp" = natVal - tr$lower,
     "upper_exp" = -(tr$upper - natVal),
     "log1p" = 1 + natVal,
+    "log" = natVal,
+    # d(-exp(x))/dx = -exp(x)
+    "nlog" = natVal,
     1.0
   )
 }
@@ -720,13 +727,14 @@
     ui$lstExpr[[i]]
   })
 
-  # lines a transform rewrote (mu5) go back
-  for (.tr in transforms) {
+  # lines a transform rewrote (mu5, log typical values) go back, newest first:
+  # one line can hold both rewrites
+  for (.tr in rev(transforms)) {
     if (is.null(.tr$lineNew)) {
       next
     }
-    for (.i in seq_along(.lstExpr)) {
-      if (identical(deparse1(.lstExpr[[.i]]), .tr$lineNew)) .lstExpr[[.i]] <- str2lang(.tr$lineOrig)
+    for (.j in seq_along(.tr$lineNew)) {
+      .lstExpr <- .muLinesRestore(.lstExpr, .tr$lineNew[[.j]], .tr$lineOrig[[.j]])
     }
   }
   .model <- rxode2::as.model(.lstExpr)
@@ -831,6 +839,9 @@
   }
 
   .postEstimationBoundedTransformUi(env, .transforms, .ui)
+  # the tables solve the models with the natural-scale thetas
+  .mu2FitModelsReset(env)
+  .mu2FitDataReset(env)
 
   .newUi <- env$ui
   .xform <- .iterPrintXParFromUi(.newUi)
