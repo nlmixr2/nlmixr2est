@@ -2,7 +2,7 @@
 # user's nAGQ and tolerances used to be silently replaced by the defaults.
 
 nmTest({
-  .agq_ctl_mod <- function() {
+  .agqCtlMod <- function() {
     ini({
       tcl <- log(2.7); tv <- log(31.5)
       eta.cl ~ 0.3
@@ -17,14 +17,14 @@ nmTest({
   }
 
   test_that("est='agq' keeps the settings of a laplaceControl", {
-    .c <- getValidNlmixrControl(laplaceControl(nAGQ = 3, maxOuterIterations = 0), "agq")
+    .c <- suppressMessages(getValidNlmixrControl(laplaceControl(nAGQ = 3, maxOuterIterations = 0), "agq"))
     expect_s3_class(.c, "agqControl")
     expect_equal(.c$nAGQ, 3)
     expect_equal(.c$maxOuterIterations, 0)
   })
 
   test_that("est='laplace' keeps the settings of an agqControl", {
-    .c <- getValidNlmixrControl(agqControl(nAGQ = 3, maxOuterIterations = 0), "laplace")
+    .c <- suppressMessages(getValidNlmixrControl(agqControl(nAGQ = 3, maxOuterIterations = 0), "laplace"))
     expect_s3_class(.c, "laplaceControl")
     expect_equal(.c$nAGQ, 3)
     expect_equal(.c$maxOuterIterations, 0)
@@ -34,7 +34,7 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .fit <- suppressMessages(nlmixr(
-      .agq_ctl_mod,
+      .agqCtlMod,
       nlmixr2data::theo_sd,
       est = "agq",
       control = laplaceControl(nAGQ = 3, maxOuterIterations = 0, print = 0)
