@@ -11,6 +11,13 @@
 
 ## Performance
 
+- FOCE/FOCEI objective as the Lagrangian at the computed mode (`options(nlmixr2est.objLagrangian)`; on by default where a gradient
+  without the exact-Hessian eta polish is used, i.e. `adjointGrad = TRUE` and `fast = TRUE` with `etaPolish = "none"`).  A
+  computed inner mode eta* + delta leaves the log-determinant term a first-order error (d pi / d eta) delta, the start-dependent
+  objective noise that stopped gradient-only (`nlminb`) fits with "false convergence"; subtracting lambda' S (S the inner score,
+  lambda the multiplier the gradient already computes, from the last gradient call) makes the error second order, so
+  the inner tolerance no longer needs tightening.  `FALSE` forces the plain objective.
+
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
   direction stride to the number of directions, rounded up to a power of two,
   instead of the default 16, which zeroed several thousand doubles per record
@@ -122,6 +129,76 @@
 
 ## New features
 
+- `foceiControl(adjointGrad = TRUE)` forms the analytic gradient of FOCEi and
+  FOCE with rxode2's discrete adjoint instead of forward sensitivities in the
+  structural parameters (it implies `fast = TRUE`, `etaPolish = "none"` and the
+  `"nlminb"` outer optimizer unless given).  liblsoda solves the states and
+  their random-effect sensitivities once with its steps recorded, and one
+  backward sweep over exactly those steps gives the exact inner Hessian, the
+  log-determinant derivative and the gradient of the structural parameters that
+  have no random effect; mu-referenced parameters and covariate coefficients
+  follow from the adjoint vector alone.  The gradient equals the forward one up
+  to the solver tolerance; it pays off from about five states with several
+  non-mu-referenced parameters, and is not faster on small models.  Modeled
+  bioavailability, lag, rate and duration (an eta in a bioavailability or lag
+  for bolus and data-duration infusion records without steady state; no eta in
+  the rate or duration of an infusion), steady-state doses (`SS = 1`), several
+  endpoints, an eta in an initial condition, a fixed `mtime()` (constants or
+  subject-constant covariates) and FOCE+ are covered.  A fit the
+  route does not cover (another solver, `SS = 2`, a lag time with steady-state
+  or additional (`ADDL`) doses, a modeled rate or duration with steady-state
+  doses, replace/multiply records, `linCmt()`, `delay()`, an `mtime()` or time
+  switch that moves with a parameter (#1877), AGQ, `ll()`
+  endpoints, ...) says why once and runs on the forward gradient; an rxode2 that
+  reports the dose cases fixed (`rxode2:::.rxAdjointDoseFixes()`) covers `SS = 2`, a
+  lag time with steady-state or `ADDL` doses and a modeled rate or duration with
+  steady-state doses (without an eta) too.  A subject
+  rxode2 declines
+  at run time is said once and takes the per-subject finite difference of a
+  failed subject (as on the forward route) while the other subjects keep the
+  adjoint gradient; when more than a quarter of the subjects are declined the
+  fit starts again on the forward gradient.  Nothing changes for a fit that does
+  not set the option.  The warm start of the inner optimizer gets the true
+  `d eta-hat / d theta` of the adjoint route.  Needs an rxode2 with the
+  discrete adjoint (rxode2 #2172, #2174, #2176, #2177).  A subject whose
+  reversal passes through liblsoda steps past the stability limit of their
+  formula (very fast absorption, a very stiff effect compartment, loose
+  tolerances) is verified by rxode2's per-subject check, which compares the
+  reversed `d x / d eta` with the forward tangents the same solve carries
+  (needs rxode2's check slots; `options(nlmixr2est.adjointCheck = FALSE)`
+  switches it off).  A subject that fails the check is solved again with the
+  same solver at 10, 100, ... up to 100000 times tighter tolerance; only one that
+  still fails takes the per-subject finite difference.  The counts are said
+  once per fit (`fit$env$nAdjCheck`).  Without the check slots such a subject
+  is declined as before.
+
+- With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
+  `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit, or of an AGQ fit (`nAGQ > 1` with interaction: one seeded sweep per quadrature node
+  and one at the mode) or a fit with `innerHessian = "conditional"` (liblsoda) from one seeded reverse sweep over the
+  recorded steps of one solve of the minimal second-order model, with rxode2's pair quadratures, instead of
+  finite differences of the third-order sensitivities over extra solves of the full second-order model.
+  Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
+  once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
+  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction or with a clamped grid, another solver, a `linCmt()` model, compartment-off or EVID 7 records, a dosing modifier that
+  reads an eta or a structural theta together with steady-state doses, multiply records or equations that read
+  time, an rxode2 without the pair quadratures) says why once and keeps the full grid and the existing Hessian.
+  With an rxode2 whose pair rows cross event records (nlmixr2/rxode2#2180) the sweep also serves data with
+  steady-state doses (`ss = 1` and `ss = 2`, boluses and infusions, any number per subject), replace and multiply records,
+  EVID 2, missing-DV and MDV = 1 records, and models whose bioavailability, lag time, rate or duration reads an
+  eta (boluses and infusions; such a model keeps the full second-order grid and the sweep runs on it).  If the engine refuses a subject at run time, the Hessian call fails with the
+  reason and `trust` continues with its BFGS update for the rest of the fit (a warning names the reason).
+  The Hessian call does not re-evaluate the objective when it is asked at the theta of the last objective
+  evaluation: the EBEs of that evaluation are reused (the removed inner solves are about half the time of a call
+  on a 5-state, 4-eta model).  Only the sweep route does this; without the option the Hessian is formed as before.
+  The covariance step takes its R matrix from the same sweep, for FOCEI, both FOCE variants and AGQ: one
+  forward-minimal solve and one backward sweep at the final estimates, with the Omega elements on the natural
+  scale, in place of the `2 * npar + 1` exact gradients of `covGrad = TRUE`, the `npar^2` objective stencil
+  of the default, or the `1 + 2q` augmented solves of `covMethod = "analytic"`; S comes from the exact
+  per-subject scores.  A fit the sweep does not cover, or a run-time refusal, keeps the covariance it had
+  and says so once; `fit$env$covRSweep` is `TRUE` and `fit$env$covRSource` is `"sweep"` when it served.
+
+- The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid; a model with a modeled `f()`/`alag()`/`rate()`/`dur()` keeps the full grid too, and so does a fit whose outer optimizer needs the analytic outer Hessian (`outerOpt = "trust"` with `outerTrustHessian = "auto"`/`"analytic"`, the default for fast FOCEI, `"nlminb"` with `"analytic"` only, or any custom `outerOpt` function), because that Hessian reads the theta-theta rows; the smaller grid therefore serves the gradient-only optimizers (e.g. `outerOpt = "lbfgsb3c"`, `"nlminb"` with its default BFGS curvature, or `outerTrustHessian = "bfgs"`/`"fd"`).
+
 - The FOCEI-family analytic outer gradient (forward, discrete and adjoint
   routes) no longer builds the second derivatives of the inverse Omega, which
   it discarded: they cost O(no^2 neta^3) per gradient call (185 of 341 M
@@ -135,6 +212,7 @@
   faster.  `nmc = 3` restores the old behavior and `nmc = "monolix"` uses
   Monolix's rule, `ceiling(50 / N)` chains.  `fit$saemNmc` reports the number
   of chains the fit ran (#1607).
+
 - The analytic outer gradient and `covMethod = "analytic"` covariance now handle
   a structural parameter that is the mu-reference of more than one random effect
   (one typical value entering two parameters, each with its own eta), which

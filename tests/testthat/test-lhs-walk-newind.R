@@ -68,7 +68,15 @@ test_that(".rxode2Optional() reports each entry from rxode2's pointer table", {
     dfKeepRow = list(110L, "rxode2rxDfKeepRow"),
     dfKeepCols = list(111L, "rxode2rxDfKeepCols"),
     dfLevels = list(112L, "rxode2getDfLevels"),
-    dfSolveRefused = list(113L, "rxode2rxDfSolveRefused")
+    dfSolveRefused = list(113L, "rxode2rxDfSolveRefused"),
+    adjLayout = list(122L, "rxode2AdjLayout"),
+    adjLayoutSwap = list(123L, "rxode2AdjLayoutSwap"),
+    adjSeedKSet = list(128L, "rxode2AdjSeedKSet"),
+    adjPairSet = list(129L, "rxode2AdjPairSet"),
+    adjJacSet = list(137L, "rxode2AdjJacSet"),
+    adjJac2Set = list(135L, "rxode2AdjJac2Set"),
+    adjCheckSet = list(138L, "rxode2AdjCheckSet"),
+    adjCheckStat = list(139L, "rxode2AdjCheckStat")
   )
   .in <- function(p) {
     vapply(.slots, function(s) length(p) > s[[1]] && names(p)[s[[1]] + 1L] == s[[2]], logical(1))
