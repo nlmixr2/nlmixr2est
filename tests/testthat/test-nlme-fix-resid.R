@@ -6,7 +6,7 @@ nmTest({
     .d
   }
 
-  .nlmeFixFit <- function(ini, err, addProp = "combined2") {
+  .nlmeFixFit <- function(ini, err, addProp = "combined2", sigma = 0) {
     .f <- eval(parse(
       text = sprintf(
         "function() { ini({tke <- 0.5; eta.ke ~ 0.04; %s}); model({ke <- tke * exp(eta.ke); ipre <- 10 * exp(-ke * t); ipre ~ %s}) }",
@@ -18,7 +18,7 @@ nmTest({
       .f,
       .nlmeFixDat(),
       "nlme",
-      control = nlmeControl(verbose = FALSE, addProp = addProp),
+      control = nlmeControl(verbose = FALSE, addProp = addProp, sigma = sigma),
       table = tableControl(cwres = FALSE, npde = FALSE)
     )
   }
@@ -33,6 +33,9 @@ nmTest({
   test_that("a fixed part of a combined residual stays fixed under nlme (issue 1579)", {
     .ini <- "add.sd <- fix(0.7); prop.sd <- 0.2"
     .f <- .nlmeFixFit(.ini, "add(add.sd) + prop(prop.sd)")
+    expect_equal(.f$theta[["add.sd"]], 0.7)
+    # a non-unit sigma must not scale the fixed combined2 coefficient
+    .f <- .nlmeFixFit(.ini, "add(add.sd) + prop(prop.sd)", sigma = 2)
     expect_equal(.f$theta[["add.sd"]], 0.7)
     # combined1: sigma is the prop.sd, so both fixed or prop.sd alone
     .f <- .nlmeFixFit(.ini, "add(add.sd) + prop(prop.sd)", "combined1") |>

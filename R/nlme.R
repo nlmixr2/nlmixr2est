@@ -359,7 +359,11 @@ nlmeControl <- nlmixr2NlmeControl
     }
     # sigma, const and prop of varConstProp are not separately identifiable;
     # as nlme recommends, fix sigma at 1 so const and prop are the sds
-    if (inherits(.weights, "varConstProp") && isTRUE(.ctl$sigma == 0)) {
+    # a fixed coefficient is the sd only when sigma is 1, so it overrides one
+    if (
+      inherits(.weights, "varConstProp") &&
+        (isTRUE(.ctl$sigma == 0) || length(.rf$fixed) > 0L)
+    ) {
       .ctl$sigma <- 1
     }
   } else {
