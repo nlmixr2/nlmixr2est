@@ -133,6 +133,22 @@ private:
   OdeSwapEsBatch(const OdeSwapEsBatch &);
   OdeSwapEsBatch &operator=(const OdeSwapEsBatch &);
 };
+// Installs a slot's adjoint layout (rxode2AdjLayout) in op for the scope and restores the previous
+// layout on exit; a no-op for a slot without an adjoint expansion.
+#define ODESWAP_ADJ_LAY_N 16
+#define ODESWAP_ADJ_LAY_METHOD 14
+struct OdeSwapAdjScope {
+  // method: the solver code the engine runs (0: the fit's own)
+  OdeSwapAdjScope(int slot, rx_solving_options *op, int method = 0);
+  ~OdeSwapAdjScope();
+  bool on() const { return on_; }
+private:
+  rx_solving_options *op_;
+  bool on_;
+  int lay_[ODESWAP_ADJ_LAY_N];
+  OdeSwapAdjScope(const OdeSwapAdjScope &);
+  OdeSwapAdjScope &operator=(const OdeSwapAdjScope &);
+};
 // Whether this slot's event-sensitivity shape is the live one (an OdeSwapEsBatch
 // for a slot already live does not arm, but its solves are still bound).
 bool odeSwapEsSlotLive(int slot);
@@ -155,18 +171,9 @@ bool odeSwapAnyNdiffSet();       // true if any registered slot declared an ndif
 // (inner reading the outer model's table: 63 - 2 = 61, matching no endpoint) and
 // its rx_pred_/rx_r_/d(f)/d(eta)/rx_yj_ all silently evaluate to 0.
 //
-// odeSwapCmtDelta(slot) is how much the pooled table's raw CMT is off for that
-// slot: 0 unless a LARGER peer sized the pool and the two disagree.
-//
-// It is NOT applied anywhere yet.  Everything it needs is already available --
-// nSens comes straight from rxModelVars(obj)$sens, recorded at declare time -- so
-// this is purely ours to finish; nothing is required from rxode2.  What is not
-// simple is WHERE to apply it: rxode2 delivers CMT as a COVARIATE (op->cmtCov,
-// rxData.cpp) and refreshes it from the covariate arrays at the top of calc_lhs,
-// so writing ind->par_ptr beforehand is overwritten before the model reads it
-// (measured).  The interception point has to be the covariate column, for the
-// duration of a pooled solve.  Until that is built, multi-endpoint models simply
-// do not pool -- see the outerPoolOk gate in R/focei.R.
+// OdeSwapCmtScope below re-writes the rows for the reading model: in the covariate
+// column, because rxode2 delivers CMT as a covariate (op->cmtCov) and refreshes it at
+// the top of calc_lhs, so a value written to ind->par_ptr would be overwritten.
 //
 // NOTE the _CMT normalization itself is CORRECT and must not be "fixed" upstream:
 // it is what makes a model solved against its OWN translated table read the right
@@ -174,35 +181,57 @@ bool odeSwapAnyNdiffSet();       // true if any registered slot declared an ndif
 // What is unsupported is running several peers of different sensitivity depth over
 // ONE table -- that is the pool's own doing, so the rebase belongs here and applies
 // to pooled solves only.
-int  odeSwapCmtDelta(int slot);
 
 // RAII: re-base one subject's CMT covariate column for the duration of a pooled
 // solve/read with `slot`'s model, and restore it on every exit path.
 //
-// Only ENDPOINT rows are touched -- those whose |CMT| exceeds the physical
-// compartment count, which is the same `baseSize` rxode2's _CMT macro tests
-// against and is identical across peers (they share one user model).  Dose rows
-// (CMT <= nPhys) must NOT be shifted: the macro leaves them alone, so rebasing
-// them would send a dose into a different compartment.
+// A model's _CMT macro takes a raw CMT up to its base states (neq - nSens) as the
+// compartment itself and subtracts its nSens above them.  Both numbers differ between
+// the models of a fit: more sensitivity states, or extra base states (the contracted
+// Laplace adjoint and its sweep).  So a row is read with the POOL model's two numbers
+// and written with the reading model's.
 //
-// A no-op unless a larger peer sized the pool (odeSwapCmtDelta == 0), so plain
-// single-model fits and every standalone solve pay nothing.
+// A no-op for the model that sized the pool and for one with the same two numbers, so
+// plain single-model fits and every standalone solve pay nothing.
 struct OdeSwapCmtScope {
   OdeSwapCmtScope(int slot, rx_solving_options *op, rx_solving_options_ind *ind);
   ~OdeSwapCmtScope();
   OdeSwapCmtScope(const OdeSwapCmtScope &) = delete;
   OdeSwapCmtScope &operator=(const OdeSwapCmtScope &) = delete;
-  bool active() const { return _delta != 0; }
+  bool active() const { return _on; }
 private:
   rx_solving_options *_op = NULL;
   rx_solving_options_ind *_ind = NULL;
-  int _delta = 0;
-  int _nPhys = 0;
-  void shift(int by);
+  bool _on = false;
+  int _poolBase = 0, _poolSens = 0, _slotBase = 0, _slotSens = 0;   // rxode2's own _CMT thresholds and offsets
+  void shift();
   void unshift();                                  // restore what shift() overwrote
   std::vector<std::pair<int,int> > _saved;         // (row, pool-basis CMT) shift() wrote
 };
 SEXP odeSwapModelSEXP(int slot); // R_NilValue when unloaded
+
+// Private trailing parameters of a pooled model.
+//
+// A subject's par_ptr is a slice of one block with the POOL model's stride, so a peer may only read the pool's
+// parameters.  A model whose LAST parameters are its own per-subject inputs (named rx_lw_*: the weights W_kl of the
+// contracted Laplace adjoint model) reads them from a private copy instead: OdeSwapParScope points the subject's
+// par_ptr at a buffer holding the pool's parameters followed by the private ones (zero until set, at index
+// pool npars + k) for as long as it lives, and puts the subject's own slice back on every exit path.
+// A no-op for a slot without private parameters.
+int odeSwapNPrivPars(int slot);
+struct OdeSwapParScope {
+  OdeSwapParScope(int slot, rx_solve *rx, rx_solving_options_ind *ind);
+  ~OdeSwapParScope();
+  OdeSwapParScope(const OdeSwapParScope &) = delete;
+  OdeSwapParScope &operator=(const OdeSwapParScope &) = delete;
+  bool active() const { return ind_ != NULL; }
+  void set(int k, double v) { if (ind_ != NULL) buf_[(size_t)(nShared_ + k)] = v; }
+private:
+  rx_solving_options_ind *ind_ = NULL;
+  double *saved_ = NULL;
+  int nShared_ = 0;
+  std::vector<double> buf_;
+};
 
 // 0-based index of an lhs output in this model, or -1 when absent.  Replaces the
 // hand-rolled "scan mvts$lhs for this name" loops.
