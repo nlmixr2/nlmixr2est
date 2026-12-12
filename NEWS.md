@@ -20,6 +20,12 @@
 
 ## Bug fixes
 
+- An `lnorm()` or `boxCox()` endpoint with a `dnorm()`, `dt()` or `dcauchy()`
+  likelihood now stops before fitting when it has uncensored observations with
+  `DV <= 0`, e.g. `9 DV <= 0 on lnorm endpoint 'cp' with a t likelihood; drop
+  or censor them`.  The clamped `log(DV)` lowered the objective, and FOCEi's
+  `fast = TRUE` and `fast = FALSE` routes clamped it differently; a normal
+  likelihood keeps the #1510 warning (#1636).
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`

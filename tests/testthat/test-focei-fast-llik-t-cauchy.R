@@ -27,10 +27,13 @@ nmTest({
     f
   }
   .fit <- function(m, est, fast, ...) {
+    # a boxCox endpoint with a t likelihood refuses DV <= 0 (#1636)
+    .theo <- nlmixr2data::theo_sd
+    .theo <- .theo[.theo$EVID != 0 | .theo$DV > 0, ]
     ctl <- if (est == "laplace") laplaceControl else foceiControl
     suppressMessages(suppressWarnings(nlmixr2(
       m,
-      nlmixr2data::theo_sd,
+      .theo,
       est,
       ctl(print = 0L, covMethod = "", calcTables = FALSE, fast = fast, ...)
     )))
