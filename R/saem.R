@@ -2435,7 +2435,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
   tryCatch(.nlmixrTimeVaryingCovariates(data, ui, .rx), error = function(e) character(0))
 }
 
-#' Bounded mu-referenced covariate coefficients of a saem model
+#' Bounded mu-referenced typical values and covariate coefficients of a saem model
 #'
 #' Only a coefficient in the closed-form (phi1) M-step: its theta has an eta,
 #' its covariate is not time-varying (`.nlmixrSetMuRefTimeVarying()`) and
@@ -2444,16 +2444,19 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' @param ui rxode2 ui
 #' @param timeVarying time-varying covariates (`.saemTimeVaryingCovs()`)
 #' @param control saem control; needed before it is attached to `ui`
-#' @return names of the covariate coefficients with a finite bound
+#' @return names of the thetas with a finite bound
 #' @noRd
 .saemLambda1BoundNames <- function(ui, timeVarying = character(0), control = NULL) {
-  if (isFALSE(control$muRefCov)) {
-    return(character(0))
-  }
-  .cov <- rxUiGet.saemMuRefCovariateDataFrame(list(ui))
-  .keep <- !(.cov$covariate %in% timeVarying) & .cov$theta %in% ui$muRefDataFrame$theta
-  .cov <- .cov$covariateParameter[.keep]
   .iniDf <- ui$iniDf
+  # a mu-referenced typical value (the intercept) is a phi1 coefficient too (#1797)
+  .int <- .iniDf$name[!is.na(.iniDf$ntheta) & !.iniDf$fix & .iniDf$name %in% ui$muRefDataFrame$theta]
+  .cov <- character(0)
+  if (!isFALSE(control$muRefCov)) {
+    .df <- rxUiGet.saemMuRefCovariateDataFrame(list(ui))
+    .keep <- !(.df$covariate %in% timeVarying) & .df$theta %in% ui$muRefDataFrame$theta
+    .cov <- .df$covariateParameter[.keep]
+  }
+  .cov <- c(.int, .cov)
   .w <- match(.cov, .iniDf$name)
   .cov[is.finite(.iniDf$lower[.w]) | is.finite(.iniDf$upper[.w])]
 }
@@ -2461,8 +2464,8 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' Bounds of each phi1 coefficient (`Plambda1`) in kernel order
 #'
 #' `Plambda1` runs over the phi1 columns, each its intercept then its covariate
-#' coefficients in `saemCovars` order (`R/saem_fit.R`).  Only the covariate
-#' coefficients carry bounds: a bounded intercept is transformed instead.
+#' coefficients in `saemCovars` order (`R/saem_fit.R`).  The intercepts of
+#' mu-referenced thetas and the covariate coefficients carry bounds.
 #'
 #' @param ui rxode2 ui
 #' @param cfg `.configsaem()` configuration (0-based `i1`)
