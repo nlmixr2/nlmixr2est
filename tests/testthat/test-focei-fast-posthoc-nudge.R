@@ -99,7 +99,9 @@ nmTest({
       )))
     }
     .plain <- .fit()
-    .fast <- .fit(fast = TRUE, etaPolish = "none") # the polish moves fast etas to the mode
+    # sensPrune = FALSE keeps the state layout of the plain fit: a pruned layout integrates fewer states, so the
+    # solver takes other steps and the two fits agree only to the solver tolerance (1e-6 here)
+    .fast <- .fit(fast = TRUE, etaPolish = "none", sensPrune = FALSE) # the polish moves fast etas to the mode
     expect_gt(.fast$env$nAnalyticGradDirect, 0)
     expect_equal(.fast$objf, .plain$objf, tolerance = 1e-8)
     expect_equal(

@@ -2410,13 +2410,18 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @param s symengine env from `rxUiGet.loadPruneSens()`
 #' @param ... passed to `rxode2::.rxSens()`
 #' @param prune pruning (default: the env's decision)
+#' @param symmetric store each unordered second-order pair once (only when this rxode2 can)
 #' @noRd
-.nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune)) {
-  if ("prune" %in% names(formals(rxode2::.rxSens))) {
-    rxode2::.rxSens(s, ..., prune = prune)
-  } else {
-    rxode2::.rxSens(s, ...)
+.nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune), symmetric = FALSE) {
+  .f <- names(formals(rxode2::.rxSens))
+  .a <- list(s, ...)
+  if ("prune" %in% .f) {
+    .a$prune <- prune
   }
+  if (isTRUE(symmetric) && "symmetric" %in% .f) {
+    .a$symmetric <- TRUE
+  }
+  do.call(rxode2::.rxSens, .a)
 }
 
 #' Symbol of a sensitivity state, `S(0)` when pruned
@@ -3106,10 +3111,14 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     }
     .e
   }
-  .lines <- character(0) # upper triangle i<=j (C++ mirrors H(j,i)=H(i,j))
-  for (.j in seq_len(.neta)) {
-    for (.i in seq_len(.j)) {
-      .lines <- c(.lines, paste0("rx__d2pred_", .i, "_", .j, "__=", .toRx(.g2(.pred, .etaVars[.i], .etaVars[.j]))))
+  # upper triangle i<=j (C++ mirrors H(j,i)=H(i,j)); the chain rule over the arguments of the
+  # log-density when it splits, else the expanded second derivative
+  .lines <- tryCatch(.foceiHdEta2Chain(.pred, .st, .etaVars, .g1, .g2, .toRx), error = function(e) NULL)
+  if (is.null(.lines)) {
+    for (.j in seq_len(.neta)) {
+      for (.i in seq_len(.j)) {
+        .lines <- c(.lines, paste0("rx__d2pred_", .i, "_", .j, "__=", .toRx(.g2(.pred, .etaVars[.i], .etaVars[.j]))))
+      }
     }
   }
   .s$..HdEta2 <- .lines
@@ -3372,6 +3381,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   control$fast <- FALSE
   if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
     control$rel.tol <- 10^(-control$sigdig)
+  }
+  if (isTRUE(control$sensPruneDefault)) {
+    control$sensPrune <- isTRUE(getOption("nlmixr2est.sensPrune", FALSE))
   }
   if (isTRUE(control$outerOptDefault)) {
     control$outerOpt <- -1L
@@ -4260,9 +4272,14 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   }
 }
 
-.innerInternal <- function(ui, s) {
-  ## Interpolation is carried into the generated models, splitBolus() is not:
-  ## these models solve the pre-split $dataSav (see .foceiPreProcessData()).
+#' Set the prologue (param(), cmt(), mtime(), dvid()) the generated models are written with
+#'
+#' DV joins the param() of a closed-form log-density build (`nlmixr2global$rxPredLlik`).
+#' @param ui rxode2 ui
+#' @param s focei environment
+#' @return nothing: sets `nlmixr2global$toRxParam` and `nlmixr2global$toRxDvidCmt`
+#' @noRd
+.foceiRxPrologue <- function(ui, s) {
   .cmt <- ui$foceiCmtPreModel
   # mtime() declarations are re-emitted into every generated model (#919); rxS()
   # keeps only the variable name, so without this the modeled times silently
@@ -4293,6 +4310,23 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
       "\n"
     )
   nlmixr2global$toRxDvidCmt <- .foceiToCmtLinesAndDvid(ui)
+}
+
+#' Build the models of a focei bundle
+#'
+#' @param ui rxode2 ui
+#' @param s focei environment (see `rxUiGet.foceiEnv()`)
+#' @param skip models to leave out: any of `"predNoLhs"`, `"predOnly"`,
+#'   `"innerHess2"`, `"outer"`.  `"predOnly"` is only left out when the
+#'   bundle has an inner model (without one it is the model the fit solves).
+#' @param plainOuter `NULL`, or a function that switches the build's settings to the plain (not closed-form) ones and
+#'   returns the function that undoes it: the outer-gradient models are built under them (see `.foceiLlikSet()`)
+#' @return `foceiModelList`
+#' @noRd
+.innerInternal <- function(ui, s, skip = character(), plainOuter = NULL) {
+  ## Interpolation is carried into the generated models, splitBolus() is not:
+  ## these models solve the pre-split $dataSav (see .foceiPreProcessData()).
+  .foceiRxPrologue(ui, s)
   if (exists("..maxTheta", s)) {
     .eventTheta <- rep(0L, s$..maxTheta)
   } else {
@@ -4379,7 +4413,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   inner <- .toRx(s$..inner, "compiling inner model...", eventSens = .compileEventSens, role = "rxInner", ui = ui)
   .foceiNoteLinCmtCarryN(ui, inner)
   # fast=TRUE ll(): the separate 2nd-order inner model (exact-Hessian re-solve at eta*).
-  innerHess2 <- if (!is.null(s$..innerHess2)) {
+  innerHess2 <- if (!is.null(s$..innerHess2) && !("innerHess2" %in% skip)) {
     .toRx(s$..innerHess2, "compiling inner Hessian model...", eventSens = .compileEventSens, role = "rxHess2", ui = ui)
   } else {
     NULL
@@ -4400,7 +4434,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     .optExpression <- FALSE
   }
   .predMinusDv <- rxode2::rxGetControl(ui, "predMinusDv", TRUE)
-  if (!is.null(inner)) {
+  .skipPredNoLhs <- "predNoLhs" %in% skip
+  if (!is.null(inner) && !.skipPredNoLhs) {
     if (.sumProd) {
       .malert("stabilizing round off errors in FD model...")
       s$..pred.nolhs <- rxode2::rxSumProdModel(s$..pred.nolhs)
@@ -4431,7 +4466,9 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # there would trigger a double-optimisation conflict.
   .mixProbs <- try(ui$mixProbs, silent = TRUE)
   .hasMix <- !inherits(.mixProbs, "try-error") && length(.mixProbs) > 0L
-  .predOnly <- if (.hasMix) {
+  .predOnly <- if ("predOnly" %in% skip && !is.null(inner)) {
+    NULL
+  } else if (.hasMix) {
     # the prologue declares the interpolation, so the pruned text's own
     # declarations go
     .prunedStr <- .dropInterpLines(
@@ -4454,10 +4491,15 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # Augmented outer-gradient model (fast=TRUE): built here, once, with the compiled
   # rxode2 model at top level (`outer`) so rxUiGet.foceiModel's rxLoad reloads
   # it; the direction metadata travels separately in `outerMeta`.
-  .outerAm <- tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
+  .undoOuter <- if (!is.null(plainOuter)) plainOuter()
+  .skipOuter <- "outer" %in% skip
+  .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
-  .nodeAm <- tryCatch(rxUiGet.foceiOuterNode(list(ui)), error = function(e) NULL)
+  .nodeAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuterNode(list(ui)), error = function(e) NULL)
+  if (!is.null(.undoOuter)) {
+    .undoOuter()
+  }
   .ret <- list(
     inner = inner,
     innerHess2 = innerHess2,
@@ -4474,7 +4516,9 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     # model that declares 29 lhs whose calc_lhs computes only 4, which drops the
     # analytic gradient for a whole fit.  Event sensitivities stay ON for every
     # sensitivity (inner/outer) model so only one variant per text is ever built.
-    outer = if (is.null(.outerAm)) {
+    outer = if (.skipOuter) {
+      NULL
+    } else if (is.null(.outerAm)) {
       .toRx(s$..outer, "compiling outer model...", eventSens = "jump", role = "rxOuterFb", ui = ui)
     } else {
       .outerAm$augMod
@@ -4549,8 +4593,190 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   .ret
 }
 
+#' Models of the Llik set that a fit never solves
+#'
+#' The closed-form log-density (Llik) set is built next to the plain one for
+#' dnorm / t / cauchy endpoints.  The core solves `innerLlik` and
+#' `predNoLhsLlik`; these three are read by no one in a fit, so they are built
+#' when asked for (`bundle$predOnlyLlik`, `bundle$innerHess2Llik`,
+#' `bundle$outerLlik`) and not before.  `predOnlyLlik` is still built with the
+#' bundle when there is no inner model (a population-only fit solves it).
+#' @noRd
+.foceiLazyLlikNames <- c("predOnlyLlik", "innerHess2Llik", "outerLlik", "outerNodeLlik")
+
+#' Models of the plain set that a fit of a dnorm / t / cauchy endpoint never solves
+#'
+#' Such a fit solves the closed-form set (`innerLlik`, `predNoLhsLlik`, the second-order and outer models), so
+#' the plain `inner`, `predOnly` and `innerOeta` are built when asked for (a table, a fallback), and
+#' the bundle carries them as `NULL` until then.
+#' @noRd
+.foceiLazyPlainNames <- c("inner", "predOnly", "innerOeta")
+
+#' The inner model a bundle's fit takes its facts from (state count, delay, matrix exponential)
+#'
+#' The plain one, or the closed-form one when the bundle leaves the plain one to be built on request.
+#' @param model `foceiModelList`
+#' @return rxode2 model or `NULL`
+#' @noRd
+.foceiModelInner <- function(model) {
+  .ret <- .subset2(model, "inner")
+  if (is.null(.ret)) .subset2(model, "innerLlik") else .ret
+}
+
+#' Does the model list carry a way to build its lazy Llik models?
+#' @param kind `"focei"`, `"foce"` or `"ebe"`
+#' @param x rxode2 ui wrapped as `rxUiGet` receives it
+#' @param plain does the bundle leave the plain models (`.foceiLazyPlainNames`) to be built on request?
+#' @return the build recipe, attached as attribute `nlmixr2estLazy`
+#' @noRd
+.foceiLazySpec <- function(kind, x, plain = FALSE) {
+  # a copy of the ui as the build sees it: the fit takes its control (fast, ...) off the ui when it ends
+  .ui <- x[[1]]
+  if (is.environment(.ui)) {
+    .e <- list2env(as.list.environment(.ui, all.names = TRUE), parent = parent.env(.ui))
+    attributes(.e) <- attributes(.ui)
+    x[[1]] <- .e
+  }
+  list(kind = kind, x = x, env = new.env(parent = emptyenv()), plain = plain)
+}
+
+#' The plain models of a bundle, built on request
+#' @param x rxode2 ui wrapped as `rxUiGet` receives it
+#' @param envFun function that builds the focei environment
+#' @return named list: `inner`, `predOnly`, `innerOeta`
+#' @noRd
+.foceiPlainSet <- function(x, envFun) {
+  .ui <- x[[1]]
+  .n <- c("rxPredLlik", "rxArNorm", "rxLlikExplicit", "rxCensNuFix")
+  .o <- mget(.n, envir = nlmixr2global, ifnotfound = list(NULL))
+  on.exit(list2env(.o, envir = nlmixr2global))
+  nlmixr2global$rxPredLlik <- FALSE
+  nlmixr2global$rxArNorm <- TRUE
+  nlmixr2global$rxCensNuFix <- FALSE
+  if (any(.ui$predDfFocei$distribution %in% .foceiLlikClosedDists)) {
+    nlmixr2global$rxLlikExplicit <- TRUE
+  }
+  .s <- envFun(x)
+  .ret <- .innerInternal(.ui, .s, skip = c("predNoLhs", "outer", "innerHess2"))
+  unclass(.ret)[.foceiLazyPlainNames]
+}
+
+.foceiLazyBuild <- function(spec, name) {
+  if (exists(name, envir = spec$env, inherits = FALSE)) {
+    return(get(name, envir = spec$env, inherits = FALSE))
+  }
+  .envFun <- switch(spec$kind, focei = rxUiGet.foceiEnv, foce = rxUiGet.foceEnv, ebe = rxUiGet.getEBEEnv)
+  .set <- if (name %in% .foceiLazyPlainNames) {
+    .foceiPlainSet(spec$x, .envFun)
+  } else {
+    .foceiLlikSet(spec$x, .envFun, skip = character())
+  }
+  for (.n in names(.set)) {
+    assign(.n, .set[[.n]], envir = spec$env)
+  }
+  .ret <- if (exists(name, envir = spec$env, inherits = FALSE)) get(name, envir = spec$env, inherits = FALSE)
+  if (is.null(.ret)) {
+    assign(name, NULL, envir = spec$env)
+  }
+  .ret
+}
+
 #' @export
-rxUiGet.focei <- function(x, ...) {
+`$.foceiModelList` <- function(x, name) {
+  .ret <- .subset2(x, name, exact = FALSE)
+  if (is.null(.ret) && name %in% c(.foceiLazyLlikNames, .foceiLazyPlainNames)) {
+    .spec <- attr(x, "nlmixr2estLazy", exact = TRUE)
+    if (!is.null(.spec) && (name %in% .foceiLazyLlikNames || isTRUE(.spec$plain))) {
+      return(.foceiLazyBuild(.spec, name))
+    }
+  }
+  .ret
+}
+
+#' @export
+`[[.foceiModelList` <- function(x, i, ..., exact = TRUE) {
+  .ret <- .subset2(x, i, exact = exact)
+  if (is.null(.ret) && is.character(i) && length(i) == 1L && i %in% c(.foceiLazyLlikNames, .foceiLazyPlainNames)) {
+    .spec <- attr(x, "nlmixr2estLazy", exact = TRUE)
+    if (!is.null(.spec) && (i %in% .foceiLazyLlikNames || isTRUE(.spec$plain))) {
+      return(.foceiLazyBuild(.spec, i))
+    }
+  }
+  .ret
+}
+
+#' The closed-form log-density (Llik) set of a focei bundle
+#'
+#' @param x rxode2 ui wrapped as `rxUiGet` receives it
+#' @param envFun function that builds the focei environment
+#' @param ... passed to `envFun`
+#' @param skip see `.innerInternal()`
+#' @param plainOuter build the outer-gradient models (not skipped by `skip`) under the settings of the plain build
+#'   rather than the closed-form ones, and give back the whole bundle `.innerInternal()` made (the closed-form models
+#'   under the plain names) instead of the models renamed with `Llik`
+#' @return named list of compiled models, names suffixed with `Llik`
+#' @noRd
+.foceiLlikSet <- function(x, envFun, ..., skip = c("predOnly", "innerHess2", "outer"), plainOuter = FALSE) {
+  .ui <- x[[1]]
+  .o <- list(
+    nlmixr2global$rxPredLlik,
+    nlmixr2global$rxLlikExplicit,
+    nlmixr2global$rxArNorm,
+    nlmixr2global$rxCensNuFix
+  )
+  on.exit({
+    nlmixr2global$rxPredLlik <- .o[[1]]
+    nlmixr2global$rxLlikExplicit <- .o[[2]]
+    nlmixr2global$rxArNorm <- .o[[3]]
+    nlmixr2global$rxCensNuFix <- .o[[4]]
+  })
+  nlmixr2global$rxPredLlik <- TRUE
+  # closed-form log-density, as fast = TRUE uses; cheaper than the llik*() C calls
+  nlmixr2global$rxLlikExplicit <- TRUE
+  nlmixr2global$rxArNorm <- FALSE
+  # expose the censoring inputs (a real rx_r_, plus rx_nu_) that the
+  # llik-forced endpoint otherwise hides inside its scalar log-density
+  # (.fixCensRNuLine, #992)
+  nlmixr2global$rxCensNuFix <- TRUE
+  .s <- envFun(x, ...)
+  .plain <- if (plainOuter) {
+    function() {
+      .n <- c("rxPredLlik", "rxLlikExplicit", "rxArNorm", "rxCensNuFix", "toRxParam", "toRxDvidCmt")
+      .cur <- mget(.n, envir = nlmixr2global, ifnotfound = list(NULL))
+      nlmixr2global$rxPredLlik <- .o[[1]]
+      nlmixr2global$rxLlikExplicit <- .o[[2]]
+      nlmixr2global$rxArNorm <- .o[[3]]
+      nlmixr2global$rxCensNuFix <- .o[[4]]
+      .foceiRxPrologue(.ui, .s)
+      function() list2env(.cur, envir = nlmixr2global)
+    }
+  }
+  .s2 <- .innerInternal(.ui, .s, skip = skip, plainOuter = .plain)
+  if (plainOuter) {
+    return(.s2)
+  }
+  .w <- vapply(
+    seq_along(.s2),
+    function(i) {
+      inherits(.s2[[i]], "rxode2")
+    },
+    logical(1),
+    USE.NAMES = FALSE
+  )
+  .s2 <- .s2[.w]
+  names(.s2) <- paste0(names(.s2), "Llik")
+  unclass(.s2)
+}
+
+#' Shared body of `rxUiGet.focei()`, `rxUiGet.foce()` and `rxUiGet.ebe()`
+#'
+#' A dnorm, t or cauchy endpoint also gets the closed-form log-density (Llik)
+#' set; the core solves its `innerLlik` and `predNoLhsLlik` in place of the plain
+#' ones.  The plain `predNoLhs` is never solved when `predNoLhsLlik` exists (only
+#' its state count is read, which is the same), so it is not compiled twice: the
+#' slot holds the Llik model.
+#' @noRd
+.foceiModelListBuild <- function(x, envFun, kind, ...) {
   .ui <- x[[1]]
   # For t/cauchy/dnorm, predOnly model
   nlmixr2global$rxPredLlik <- FALSE
@@ -4567,129 +4793,58 @@ rxUiGet.focei <- function(x, ...) {
     nlmixr2global$rxLlikExplicit <- TRUE
     on.exit(nlmixr2global$rxLlikExplicit <- FALSE, add = TRUE)
   }
-  .s <- rxUiGet.foceiEnv(x, ...)
-  .ret <- .innerInternal(.ui, .s)
-  if (any(.predDf$distribution %in% c("t", "cauchy", "dnorm"))) {
-    nlmixr2global$rxPredLlik <- TRUE
-    # closed-form log-density, as fast = TRUE uses; cheaper than the llik*() C calls
-    nlmixr2global$rxLlikExplicit <- TRUE
-    on.exit(nlmixr2global$rxLlikExplicit <- FALSE, add = TRUE)
-    nlmixr2global$rxArNorm <- FALSE
-    # expose the censoring inputs (a real rx_r_, plus rx_nu_) that the
-    # llik-forced endpoint otherwise hides inside its scalar log-density
-    # (.fixCensRNuLine, #992)
-    nlmixr2global$rxCensNuFix <- TRUE
-    .s <- rxUiGet.foceiEnv(x, ...)
-    .s2 <- .innerInternal(.ui, .s)
-    .w <- vapply(
-      seq_along(.s2),
-      function(i) {
-        inherits(.s2[[i]], "rxode2")
-      },
-      logical(1),
-      USE.NAMES = FALSE
-    )
-    .s2 <- .s2[.w]
-    names(.s2) <- paste0(names(.s2), "Llik")
+  .llik <- any(.predDf$distribution %in% c("t", "cauchy", "dnorm"))
+  # a fit solves the closed-form set alone: the plain models wait until asked for (`.foceiLazyPlainNames`)
+  if (.llik && kind != "ebe") {
+    .f <- .foceiLlikSet(x, envFun, ..., skip = "predOnly", plainOuter = TRUE)
+    if (!is.null(.f$inner) && !is.null(.f$predNoLhs)) {
+      .cls <- class(.f)
+      .ret <- unclass(.f)
+      .l <- c(inner = "innerLlik", predNoLhs = "predNoLhsLlik")
+      .ret <- c(.ret, setNames(.ret[names(.l)], .l)[!vapply(.ret[names(.l)], is.null, NA)])
+      .ret[.foceiLazyPlainNames] <- list(NULL)
+      class(.ret) <- .cls
+      attr(.ret, "nlmixr2estLazy") <- .foceiLazySpec(kind, x, plain = TRUE)
+      attr(.ret, "nlmixr2estLazyPlain") <- TRUE
+      return(.ret)
+    }
+  }
+  .s <- envFun(x, ...)
+  .ret <- .innerInternal(.ui, .s, skip = if (.llik) "predNoLhs" else character())
+  if (.llik) {
+    .s2 <- .foceiLlikSet(x, envFun, ...)
     .cls <- class(.ret)
-    .ret <- c(.ret, .s2)
+    if (is.null(.ret$predNoLhs)) {
+      if (!is.null(.s2$predNoLhsLlik)) {
+        .ret["predNoLhs"] <- list(.s2$predNoLhsLlik)
+      } else if (!is.null(.ret$inner)) {
+        # no Llik inner model to pair with: build the plain one after all
+        .s <- envFun(x, ...)
+        .ret <- .innerInternal(.ui, .s)
+      }
+    }
+    .ret <- c(unclass(.ret), .s2)
     class(.ret) <- .cls
+    attr(.ret, "nlmixr2estLazy") <- .foceiLazySpec(kind, x)
   }
   .ret
+}
+
+#' @export
+rxUiGet.focei <- function(x, ...) {
+  .foceiModelListBuild(x, rxUiGet.foceiEnv, "focei", ...)
 }
 # attr(rxUiGet.focei, "desc") <- "Get the FOCEi foceiModelList object"
 
 #' @export
 rxUiGet.foce <- function(x, ...) {
-  .ui <- x[[1]]
-  nlmixr2global$rxPredLlik <- FALSE
-  nlmixr2global$rxArNorm <- TRUE
-  on.exit({
-    nlmixr2global$rxPredLlik <- FALSE
-    nlmixr2global$rxArNorm <- FALSE
-    nlmixr2global$rxCensNuFix <- FALSE
-  })
-  .predDf <- .ui$predDfFocei
-  if (any(.predDf$distribution %in% .foceiLlikClosedDists)) {
-    nlmixr2global$rxLlikExplicit <- TRUE
-    on.exit(nlmixr2global$rxLlikExplicit <- FALSE, add = TRUE)
-  }
-  .s <- rxUiGet.foceEnv(x, ...)
-  .ret <- .innerInternal(.ui, .s)
-  if (any(.predDf$distribution %in% c("t", "cauchy", "dnorm"))) {
-    nlmixr2global$rxPredLlik <- TRUE
-    # closed-form log-density, as fast = TRUE uses; cheaper than the llik*() C calls
-    nlmixr2global$rxLlikExplicit <- TRUE
-    on.exit(nlmixr2global$rxLlikExplicit <- FALSE, add = TRUE)
-    nlmixr2global$rxArNorm <- FALSE
-    # expose the censoring inputs (a real rx_r_, plus rx_nu_) that the
-    # llik-forced endpoint otherwise hides inside its scalar log-density
-    # (.fixCensRNuLine, #992)
-    nlmixr2global$rxCensNuFix <- TRUE
-    .s <- rxUiGet.foceEnv(x, ...)
-    .s2 <- .innerInternal(.ui, .s)
-    .w <- vapply(
-      seq_along(.s2),
-      function(i) {
-        inherits(.s2[[i]], "rxode2")
-      },
-      logical(1),
-      USE.NAMES = FALSE
-    )
-    .s2 <- .s2[.w]
-    names(.s2) <- paste0(names(.s2), "Llik")
-    .cls <- class(.ret)
-    .ret <- c(.ret, .s2)
-    class(.ret) <- .cls
-  }
-  .ret
+  .foceiModelListBuild(x, rxUiGet.foceEnv, "foce", ...)
 }
 # attr(rxUiGet.foce, "desc") <- "Get the FOCE foceiModelList object"
 
 #' @export
 rxUiGet.ebe <- function(x, ...) {
-  .ui <- x[[1]]
-  nlmixr2global$rxPredLlik <- FALSE
-  nlmixr2global$rxArNorm <- TRUE
-  on.exit({
-    nlmixr2global$rxPredLlik <- FALSE
-    nlmixr2global$rxArNorm <- FALSE
-    nlmixr2global$rxCensNuFix <- FALSE
-  })
-  .predDf <- .ui$predDfFocei
-  if (any(.predDf$distribution %in% .foceiLlikClosedDists)) {
-    nlmixr2global$rxLlikExplicit <- TRUE
-    on.exit(nlmixr2global$rxLlikExplicit <- FALSE, add = TRUE)
-  }
-  .s <- rxUiGet.getEBEEnv(x, ...)
-  .ret <- .innerInternal(.ui, .s)
-  if (any(.predDf$distribution %in% c("t", "cauchy", "dnorm"))) {
-    nlmixr2global$rxPredLlik <- TRUE
-    # closed-form log-density, as fast = TRUE uses; cheaper than the llik*() C calls
-    nlmixr2global$rxLlikExplicit <- TRUE
-    on.exit(nlmixr2global$rxLlikExplicit <- FALSE, add = TRUE)
-    nlmixr2global$rxArNorm <- FALSE
-    # expose the censoring inputs (a real rx_r_, plus rx_nu_) that the
-    # llik-forced endpoint otherwise hides inside its scalar log-density
-    # (.fixCensRNuLine, #992)
-    nlmixr2global$rxCensNuFix <- TRUE
-    .s <- rxUiGet.getEBEEnv(x, ...)
-    .s2 <- .innerInternal(.ui, .s)
-    .w <- vapply(
-      seq_along(.s2),
-      function(i) {
-        inherits(.s2[[i]], "rxode2")
-      },
-      logical(1),
-      USE.NAMES = FALSE
-    )
-    .s2 <- .s2[.w]
-    names(.s2) <- paste0(names(.s2), "Llik")
-    .cls <- class(.ret)
-    .ret <- c(.ret, .s2)
-    class(.ret) <- .cls
-  }
-  .ret
+  .foceiModelListBuild(x, rxUiGet.getEBEEnv, "ebe", ...)
 }
 # attr(rxUiGet.ebe, "desc") <- "Get the EBE foceiModelList object"
 
@@ -4774,7 +4929,15 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 14: a mu-ref theta also occurring elsewhere (e.g. in the residual
   ## model) gets its own sensitivity direction, so the augmented outer model changes.
   ## Version 15: the augmented models declare the inner linCmt() carry states (#1583).
-  .cacheFormat <- 15L
+  ## Version 16: the fast gradient's augmented model integrates only the eta x direction second-order rows.
+  ## Version 17: the ll() outer model integrates the third-order eta x eta x dir states once per unordered triple.
+  ## Version 18: the ll() outer model carries the log-density arguments u instead of the expanded rx_f2_/rx_f3_ lines,
+  ## in the symmetric layout; the minimal grid is left to FOCEI / FOCE.
+  ## Version 19: sensPrune defaults to fast (the pruned inner and outer models are the default).
+  ## Version 20: the ll() outer model writes the log-density as a sum over the endpoints, with the endpoints'
+  ## predictions as its arguments u, where every endpoint is a state times a state-free factor.
+  ## Version 21: the full-grid outer model stores each second-order pair once (symmetric layout).
+  .cacheFormat <- 21L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -4818,6 +4981,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .fast,
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
+    # a fit that reads the analytic outer Hessian needs the full second-order grid, a
+    # gradient-only fit the minimal one: the two must not share a cached model
+    if (.foceiOuterWantsHessian(.ui)) "outerHessianFullGrid",
     .foceType,
     .agqNodes,
     .constCovs,
@@ -4912,6 +5078,21 @@ attr(rxUiGet.foceiModelCache, "rstudio") <- "file"
   el
 }
 
+#' Which bundle builder a ui uses
+#' @param ui rxode2 ui
+#' @return `"ebe"`, `"focei"` or `"foce"`
+#' @noRd
+.foceiModelKind <- function(ui) {
+  .iniDf <- get("iniDf", ui)
+  if (all(is.na(.iniDf$neta1))) {
+    "ebe"
+  } else if (rxode2::rxGetControl(ui, "interaction", 1L)) {
+    "focei"
+  } else {
+    "foce"
+  }
+}
+
 #' @export
 rxUiGet.foceiModel <- function(x, ...) {
   .cacheFile <- rxUiGet.foceiModelCache(x, ...)
@@ -4922,7 +5103,15 @@ rxUiGet.foceiModel <- function(x, ...) {
       lapply(.ret, .foceiModelCacheInflate),
       cores = .nlmixr2estCompileCores(x[[1]])
     )
-    .foceiNoteLinCmtCarryN(x[[1]], .ret$inner)
+    .foceiNoteLinCmtCarryN(x[[1]], .foceiModelInner(.ret))
+    # the Llik models that are built on request
+    if (!is.null(.ret$innerLlik)) {
+      attr(.ret, "nlmixr2estLazy") <- .foceiLazySpec(
+        .foceiModelKind(x[[1]]),
+        x,
+        plain = isTRUE(attr(.ret, "nlmixr2estLazyPlain", exact = TRUE))
+      )
+    }
     # the build's carry-cap warnings, which a cached bundle skips
     for (.w in attr(.ret, "carryCapWarnings")) {
       warning(.w, call. = FALSE)
@@ -4947,6 +5136,7 @@ rxUiGet.foceiModel <- function(x, ...) {
   )
   attr(.ret, "carryCapWarnings") <- nlmixr2global$carryCapWarnings
   .store <- .ret
+  attr(.store, "nlmixr2estLazy") <- NULL
   .store[] <- lapply(.store, .foceiModelCacheDeflate)
   saveRDS(.store, .cacheFile)
   .ret
@@ -5080,8 +5270,9 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
 #' @noRd
 .foceiOptEnvAssignTol <- function(ui, env) {
   # only the inner (sensitivity) model refuses an adjoint method
+  .inner <- .foceiModelInner(env$model)
   .adjFrom <- NULL
-  if (!is.null(env$model$inner)) {
+  if (!is.null(.inner)) {
     .rxControl0 <- rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())
     .rxControl1 <- .rxControlAdjointForward(.rxControl0)
     if (!identical(.rxControl1$method, .rxControl0$method)) {
@@ -5091,8 +5282,8 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
   }
   .len <- length(env$model$predNoLhs$state)
   rxode2::rxAssignControlValue(ui, "predNeq", .len)
-  if (!is.null(env$model$inner)) {
-    .len0 <- length(env$model$inner$state)
+  if (!is.null(.inner)) {
+    .len0 <- length(.inner$state)
     .len2 <- .len0 - .len
     if (.len2 > 0) {
       .env <- nlmixr2global$nlmixrEvalEnv$envir
@@ -5105,8 +5296,8 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
     }
   }
   if (
-    !is.null(env$model$inner) &&
-      isTRUE(rxode2::rxModelVars(env$model$inner)$flags[["hasDelay"]] == 1L)
+    !is.null(.inner) &&
+      isTRUE(rxode2::rxModelVars(.inner)$flags[["hasDelay"]] == 1L)
   ) {
     .rxControl2 <- rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())
     # foceiFitCpp_ bypasses rxSolve()'s hasDelay enforcement; only dense dop853
@@ -5138,18 +5329,18 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
   # their post-dose values, and the EBE inner Newton optimizer reads a
   # frozen (zero) gradient and never moves eta.
   if (
-    !is.null(env$model$inner) &&
-      is.list(rxode2::rxModelVars(env$model$inner)$indLin) &&
-      length(rxode2::rxModelVars(env$model$inner)$indLin) == 4L
+    !is.null(.inner) &&
+      is.list(rxode2::rxModelVars(.inner)$indLin) &&
+      length(rxode2::rxModelVars(.inner)$indLin) == 4L
   ) {
     .rxControl3 <- rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())
     if (!isTRUE(unname(.rxControl3$method) == 3L)) {
       .rxControl3$method <- 3L
       rxode2::rxAssignControlValue(ui, "rxControl", .rxControl3)
     }
-  } else if (!is.null(env$model$inner)) {
+  } else if (!is.null(.inner)) {
     .indLinOdeCheck(
-      rxode2::rxModelVars(env$model$inner),
+      rxode2::rxModelVars(.inner),
       rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())$method
     )
   }

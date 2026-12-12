@@ -157,7 +157,9 @@ nmTest({
     .d$PMA <- 30 + 3 * .d$ID
     .d$WT <- 70 + 10 * sin(.d$ID)
     # maturation pair (cross curvature) with proportional error (variance columns)
-    .cols <- .extCompare(.extMod(.mat, .matIni, err = "prop(prop.sd)"), .d, nStates = c(26L, 62L))
+    # the full grid stores each second-order pair once (#1802): 20 / 42 states where it stored 26 / 62.  Every
+    # column of the solve is the same as the earlier layout's (checked to the last digit against the 26 / 62 build)
+    .cols <- .extCompare(.extMod(.mat, .matIni, err = "prop(prop.sd)"), .d, nStates = c(20L, 42L))
     expect_true("rx_f2_THETA_4__THETA_5_" %in% .cols)
     expect_true(any(grepl("^rx_rvar2_.*THETA_4_", .cols)))
     # natural-scale typical value: c = 1/tcl, self curvature

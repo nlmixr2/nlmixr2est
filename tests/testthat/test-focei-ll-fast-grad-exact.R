@@ -164,17 +164,52 @@ nmTest({
     skip_on_cran()
     o <- .outer(mCov)
     expect_false(is.null(o))
-    expect_gt(length(o$cols$f3), 0L)
-    expect_true(all(o$cols$f3 %in% rxode2::rxModelVars(o$augMod)$lhs))
-    expect_true(all(c("rx_f3_ETA_1__ETA_1__ETA_1_", "rx_f3_ETA_1__ETA_1__THETA_1_") %in% o$cols$f3))
+    # the chain-rule layout: the outer model carries the third-order eta block as x_abc states of the arguments u
+    expect_false(is.null(o$cols$lap))
+    .u3 <- o$cols$lap$U3
+    expect_gt(sum(nzchar(.u3)), 0L)
+    expect_true(all(.u3[nzchar(.u3)] %in% rxode2::rxModelVars(o$augMod)$lhs))
+    expect_true(any(grepl("^rx_u[0-9]+f3_ETA_1__ETA_1__", .u3)))
     # an eta in f(): no 3rd-order dose jumps, dH/dX stays a difference of the 2nd-order block
     o <- .outer(mFmod)
     expect_false(is.null(o))
     expect_null(o$cols$f3)
+    expect_null(o$cols$i3)
+    expect_true(is.null(o$cols$lap) || !any(nzchar(o$cols$lap$U3)))
   })
   test_that("an eta in a dosing modifier keeps an analytic gradient (dH/dX differenced)", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .fdCheck(.fitTight(mFmod), c("tka", "tcl", "tv", "tf", "add.sd"), 1e-3)
+  })
+  # an eta in an initial value: the third-order eta block is carried as well, dH/dX exact
+  mIc <- function() {
+    ini({
+      tka <- log(1.5)
+      tcl <- log(2.7)
+      tv <- log(31.5)
+      tc0 <- log(0.5)
+      eta.cl ~ 0.3
+      eta.c0 ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      center(0) <- exp(tc0 + eta.c0)
+      cp <- center / v
+      ll(err) ~ -0.5 * log(2 * pi) - log(add.sd) - 0.5 * ((DV - cp) / add.sd)^2
+    })
+  }
+  test_that("an eta in an initial value keeps the third-order block and an exact gradient", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    o <- .outer(mIc)
+    expect_false(is.null(o))
+    expect_gt(sum(nzchar(o$cols$lap$U3)), 0L)
+    .fdCheck(.fitTight(mIc), c("tka", "tcl", "tv", "tc0", "add.sd"), 1e-4)
   })
 })

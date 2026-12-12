@@ -372,6 +372,24 @@
   }
   .M1 <- as.matrix(.sol[, .cm$f1, drop = FALSE])
   .M2 <- as.matrix(.sol[, .cm$f2, drop = FALSE])
+  # an ll() outer model carries log-density arguments: the order-2 block of the log-density by the chain rule
+  .AL <- NULL
+  if (!is.null(.cm$lap)) {
+    .oc <- tryCatch(.vaeOuterCols(am), error = function(e) NULL)
+    if (is.null(.oc) || is.null(.oc$lap)) {
+      return(.foceiAnalyticNote("the augmented solve lacks the chain-rule columns"))
+    }
+    .AL <- foceiLapChain(
+      as.matrix(.sol[, as.character(rxode2::rxModelVars(am$augMod)$lhs), drop = FALSE]),
+      .oc$lap,
+      .oc$iiF,
+      .oc$jjF,
+      length(dirs),
+      .oc$i3,
+      .oc$j3,
+      .oc$k3
+    )$A
+  }
   .fp <- .sol$rx_predf_
   .tm <- .sol$time
   if (.hasR) {
@@ -408,10 +426,13 @@
     a <- matrix(0, no, nd)
     a[, .cm$fDirIdx] <- .M1[.keep, , drop = FALSE]
     A <- array(0, c(no, nd, nd))
-    for (r in seq_len(np2)) {
+    for (r in seq_len(if (is.null(.AL)) np2 else 0L)) {
       .v <- .M2[.keep, r]
       A[, .cm$iiF[r], .cm$jjF[r]] <- .v
       A[, .cm$jjF[r], .cm$iiF[r]] <- .v
+    }
+    if (!is.null(.AL)) {
+      A <- .AL[.keep, , , drop = FALSE]
     }
     .E <- list(f = .fp[.keep], a = a, A = A)
     if (.hasR) {
@@ -902,6 +923,17 @@
   .d
 }
 
+# Does the outer optimizer ask for the analytic outer Hessian (theta-theta second-order rows)?
+.foceiOuterWantsHessian <- function(ui) {
+  .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
+  .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
+  # nlminb leaves "auto" to its BFGS approximation (see .nlminb()), "fd" differences the
+  # gradient; a custom optimizer is handed control$hessian whatever outerTrustHessian says
+  isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
+    (.opt == "custom" ||
+      (.opt %in% c("trust", "nlminb") && (is.null(.cur) || .cur == "analytic" || (.cur == "auto" && .opt == "trust"))))
+}
+
 # Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +
 # `P2`) for a UI.  This is the persistent `..outer` sibling of the inner model:
 # it depends only on the model + direction set (NOT theta/eta/omega), so it is
@@ -927,7 +959,16 @@ rxUiGet.foceiOuter <- function(x, ...) {
     return(NULL)
   }
   # an ll() endpoint's outer model also carries the 3rd-order eta block
-  .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .foceiLLGradInScope(.ui, .caller))
+  .third <- .foceiLLGradInScope(.ui, .caller)
+  # the gradient reads only S_eta,dir: build the minimal second-order grid unless a consumer
+  # reads theta-theta curvature (conditional Hessians, the VAE, or the analytic outer Hessian of
+  # outerOpt = "trust"/"nlminb"/a custom function; ll() has no analytic outer Hessian)
+  .min <- identical(.caller, "focei") &&
+    !.third &&
+    !.foceiOuterWantsHessian(.ui) &&
+    !identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") &&
+    !identical(rxode2::rxGetControl(.ui, "detHessian", "focei"), "conditional")
+  .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = .min)
 }
 attr(rxUiGet.foceiOuter, "rstudio") <- emptyenv()
 

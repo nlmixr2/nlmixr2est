@@ -961,6 +961,7 @@ struct focei_options {
   double fdRichardsonV = 2.0;// Richardson step-shrink ratio
   int curAnalytic = 0;      // this gradient came from the analytic ("fast") path
   int nAnalyticGrad = 0;    // # outer gradients from the analytic path
+  int nGradObjReused = 0;   // # of those that reused the objective evaluated at the same theta
   // # of those that came from the ALL-C++ direct path.  Separate from nAnalyticGrad
   // because until the R gradient route is deleted (8F.6) both are "analytic", and a
   // silent fallback to R would otherwise be indistinguishable from success.
@@ -8699,12 +8700,14 @@ struct FoceiHessObj : FdHessObj {
 // objective there, as a derivative leg, unless the last evaluation already was at theta.
 // A finite-difference leg evaluates at a perturbed theta and leaves its own, and what
 // reads them as the base point's (mixGrad, foceiS) would otherwise mix the two points.
-static void foceiLik0At(double *theta) {
+// Returns true when it had to evaluate.
+static bool foceiLik0At(double *theta) {
   if (_foceiLik0Theta.size() == (size_t)op_focei.npars &&
-      std::equal(theta, theta + op_focei.npars, _foceiLik0Theta.begin())) return;
+      std::equal(theta, theta + op_focei.npars, _foceiLik0Theta.begin())) return false;
   ScopedRestore<int> calcGrad(op_focei.calcGrad);
   op_focei.calcGrad = 1;
   foceiOfv0(theta);
+  return true;
 }
 
 static inline bool foceiIsMixPar(int cpar) {
@@ -8815,7 +8818,17 @@ void impSetInnerNeqOverride();     // defined below; re-pins the inner neqOverri
 // The map also says what the model HAS: an order-1 model has no f2/rvar2/rsig2 columns,
 // so the 2nd-order reads and allocations fall out of the empty vectors on their own and
 // need no separate "what to read" flag.
+// The chain-rule tables of an ll() outer model (R/foceiLapChain.R): lhs positions of the partials of the
+// log-density G in its nA arguments u (L1, L2, L3, symmetric) and of the derivatives of u along the nd
+// directions (U1[i,d], U2[i,a,b], U3[i,a,b,c] with a, b among the neta etas); -1 is a zero.
+struct LapMap {
+  int nA = 0, neta = 0;
+  std::vector<int> L1, L2, L3, U1, U2, U3;
+};
 struct OuterCols {
+  LapMap lap;
+  bool hasF2() const { return !f2.empty() || lap.nA > 0; }
+  bool hasA3() const { return !f3.empty() || !lap.U3.empty(); }
   int nd = 0;
   bool hasR = false, hasT = false;
   int predf = -1, rvarf = -1, nsig = 0;
@@ -8902,6 +8915,17 @@ static bool outerColsScan(const std::vector<int> &v, int &mx) {
   return true;
 }
 
+// the largest plain column `mx` and the chain-rule tables of an ll() outer model (-1 is a zero,
+// any other entry must be a column) all lie inside the nlhs output columns
+static bool lapColsWithin(const OuterCols &C, int nlhs, int mx) {
+  if (mx < 0 || mx >= nlhs) return false;
+  const std::vector<int> *lt[] = {&C.lap.L1, &C.lap.L2, &C.lap.L3, &C.lap.U1, &C.lap.U2, &C.lap.U3};
+  for (size_t v = 0; v < sizeof(lt) / sizeof(lt[0]); ++v)
+    for (size_t k = 0; k < lt[v]->size(); ++k)
+      if ((*lt[v])[k] >= nlhs) return false;
+  return true;
+}
+
 static bool outerColsWithin(const OuterCols &C, int nlhs) {
   if (nlhs <= 0) return false;
   // predf/rvarf are read unconditionally (lhs[predf], lhs[rvarf]), and both default to
@@ -8918,7 +8942,7 @@ static bool outerColsWithin(const OuterCols &C, int nlhs) {
   for (size_t s = 0; s < C.rsig1.size(); ++s) {
     if (!outerColsScan(C.rsig1[s], mx)) return false;
   }
-  return mx >= 0 && mx < nlhs;
+  return lapColsWithin(C, nlhs, mx);
 }
 
 // Flatten an R lhs column map into the POD.  Shared by the per-fit cache below and by
@@ -8933,6 +8957,15 @@ static void colsFromList(List cols, OuterCols &C) {
   if (cols.containsElementNamed("f3")) {
     C.f3 = _ivFrom(cols["f3"]);
     C.i3 = _ivFrom(cols["i3"]); C.j3 = _ivFrom(cols["j3"]); C.k3 = _ivFrom(cols["k3"]);
+  }
+  if (cols.containsElementNamed("lap")) {
+    List l = as<List>(cols["lap"]);
+    C.lap.nA = as<int>(l["nA"]); C.lap.neta = as<int>(l["neta"]);
+    C.lap.L1 = _ivFrom(l["L1"]); C.lap.L2 = _ivFrom(l["L2"]); C.lap.L3 = _ivFrom(l["L3"]);
+    C.lap.U1 = _ivFrom(l["U1"]); C.lap.U2 = _ivFrom(l["U2"]); C.lap.U3 = _ivFrom(l["U3"]);
+    if (!C.lap.U3.empty() && cols.containsElementNamed("i3")) {
+      C.i3 = _ivFrom(cols["i3"]); C.j3 = _ivFrom(cols["j3"]); C.k3 = _ivFrom(cols["k3"]);
+    }
   }
   if (C.hasR) {
     C.rvarf = as<int>(cols["rvarf"]);
@@ -8949,6 +8982,157 @@ static void colsFromList(List cols, OuterCols &C) {
   }
   if (C.hasT) C.tr = _ivFrom(cols["trans"]);
   if (cols.containsElementNamed("cs")) C.cs = _ivFrom(cols["cs"]);
+}
+
+// The chain rule of an ll() outer model for ONE observation (`lhs` = its output row): with L = G(u),
+//   A_ab   = G_i u_i,ab + G_ij u_i,a u_j,b
+//   A3_abc = G_i u_i,abc + G_ij (u_i,ab u_j,c + u_i,ac u_j,b + u_i,bc u_j,a) + G_ijk u_i,a u_j,b u_k,c
+// (sums over the arguments) fills the d2 L/(ddir ddir) block of E.A for the pairs (iiF, jjF) and, when
+// the model has it, the d3 L/(deta deta ddir) block E.A3 over the rows (i3, j3, k3).
+struct LapRow {
+  const double *lhs;
+  const LapMap &m;
+  int nA, nd, ne;
+  LapRow(const double *l, const OuterCols &C) : lhs(l), m(C.lap), nA(C.lap.nA), nd(C.nd), ne(C.lap.neta) {}
+  double at(int c) const { return c < 0 ? 0.0 : lhs[c]; }
+  double u1(int i, int a) const { return at(m.U1[(size_t)i * nd + a]); }
+  double u2(int i, int a, int b) const { return at(m.U2[((size_t)i * nd + a) * nd + b]); }
+  double u3(int i, int a, int b, int c) const { return at(m.U3[(((size_t)i * ne + a) * ne + b) * nd + c]); }
+  double l1(int i) const { return at(m.L1[(size_t)i]); }
+  double l2(int i, int j) const { return at(m.L2[(size_t)i * nA + j]); }
+  double l3(int i, int j, int k) const { return at(m.L3[((size_t)i * nA + j) * nA + k]); }
+};
+
+// Structural zeros of u are skipped, so a non-finite partial of an argument that does not move
+// along a direction contributes nothing instead of NaN.
+static double lapChainA2(const LapRow &R, int a, int b) {
+  double v = 0.0;
+  for (int i = 0; i < R.nA; ++i) {
+    const double uab = R.u2(i, a, b);
+    if (uab != 0.0) v += R.l1(i) * uab;
+    const double ua = R.u1(i, a);
+    if (ua == 0.0) continue;
+    for (int j = 0; j < R.nA; ++j) {
+      const double ub = R.u1(j, b);
+      if (ub != 0.0) v += R.l2(i, j) * ua * ub;
+    }
+  }
+  return v;
+}
+
+// The terms of A3 for one pair (i, j) of arguments; uab, uac, ubc = u_i,ab / u_i,ac / u_i,bc, ua = u_i,a.
+struct LapA3Pair {
+  double uab, uac, ubc, ua;
+};
+
+static double lapChainA3Pair(const LapRow &R, int i, int j, int a, int b, int c, const LapA3Pair &P) {
+  double v = 0.0;
+  const double ujc = R.u1(j, c), ujb = R.u1(j, b), uja = R.u1(j, a);
+  const bool p1 = P.uab != 0.0 && ujc != 0.0, p2 = P.uac != 0.0 && ujb != 0.0, p3 = P.ubc != 0.0 && uja != 0.0;
+  if (p1 || p2 || p3)
+    v += R.l2(i, j) * ((p1 ? P.uab * ujc : 0.0) + (p2 ? P.uac * ujb : 0.0) + (p3 ? P.ubc * uja : 0.0));
+  if (P.ua == 0.0 || ujb == 0.0) return v;
+  for (int k = 0; k < R.nA; ++k) {
+    const double uc = R.u1(k, c);
+    if (uc != 0.0) v += R.l3(i, j, k) * P.ua * ujb * uc;
+  }
+  return v;
+}
+
+static double lapChainA3(const LapRow &R, int a, int b, int c) {
+  double v = 0.0;
+  for (int i = 0; i < R.nA; ++i) {
+    const double uabc = R.u3(i, a, b, c);
+    if (uabc != 0.0) v += R.l1(i) * uabc;
+    const LapA3Pair P = {R.u2(i, a, b), R.u2(i, a, c), R.u2(i, b, c), R.u1(i, a)};
+    for (int j = 0; j < R.nA; ++j) v += lapChainA3Pair(R, i, j, a, b, c, P);
+  }
+  return v;
+}
+
+static void lapChainRow(const double *lhs, const OuterCols &C, int ko, arma::cube &A, arma::mat *A3) {
+  const LapRow R(lhs, C);
+  for (size_t r = 0; r < C.iiF.size(); ++r) {
+    const int a = C.iiF[r], b = C.jjF[r];
+    const double v = lapChainA2(R, a, b);
+    A(ko, a, b) = v; A(ko, b, a) = v;
+  }
+  if (!A3 || C.lap.U3.empty()) return;
+  static const int pm[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
+  const int ne = R.ne, nd = R.nd;
+  for (size_t r = 0; r < C.i3.size(); ++r) {
+    const int t[3] = {C.i3[r], C.j3[r], C.k3[r]};
+    const double v = lapChainA3(R, t[0], t[1], t[2]);
+    for (int q = 0; q < 6; ++q) {
+      const int x = t[pm[q][0]], y = t[pm[q][1]], z = t[pm[q][2]];
+      if (x < R.ne && y < R.ne && z < R.nd) (*A3)(ko, x + R.ne * (y + R.ne * z)) = v;
+    }
+  }
+}
+
+// ll() outer model: apply the chain rule to this row when the model carries the tables
+static void lapChainFill(const double *lhs, const OuterCols &C, int ko, arma::cube &A, arma::mat &A3) {
+  if (C.lap.nA > 0) lapChainRow(lhs, C, ko, A, C.hasA3() ? &A3 : nullptr);
+}
+
+// Validate the R-supplied tables of foceiLapChain before any of them indexes a row.
+static void lapChainCheckSizes(const OuterCols &C) {
+  const LapMap &m = C.lap;
+  const size_t nA = (size_t)m.nA, nd = (size_t)C.nd, ne = (size_t)m.neta;
+  if (m.nA < 0 || C.nd < 0 || m.neta < 0 || ne > nd) Rcpp::stop("foceiLapChain: bad dimensions");
+  if (m.L1.size() != nA || m.L2.size() != nA * nA || m.U1.size() != nA * nd || m.U2.size() != nA * nd * nd ||
+      (!m.L3.empty() && m.L3.size() != nA * nA * nA) || (!m.U3.empty() && m.U3.size() != nA * ne * ne * nd))
+    Rcpp::stop("foceiLapChain: table sizes do not match nA/nd/neta");
+}
+
+static void lapChainCheckColumns(const LapMap &m, int ncol) {
+  const std::vector<int> *tabs[] = {&m.L1, &m.L2, &m.L3, &m.U1, &m.U2, &m.U3};
+  for (const std::vector<int> *t : tabs)
+    for (int c : *t) if (c >= ncol) Rcpp::stop("foceiLapChain: column index out of range");
+}
+
+static void lapChainCheckDirections(const OuterCols &C) {
+  if (C.iiF.size() != C.jjF.size() || C.i3.size() != C.j3.size() || C.i3.size() != C.k3.size())
+    Rcpp::stop("foceiLapChain: index vectors differ in length");
+  for (size_t r = 0; r < C.iiF.size(); ++r)
+    if (C.iiF[r] < 0 || C.jjF[r] < 0 || C.iiF[r] >= C.nd || C.jjF[r] >= C.nd)
+      Rcpp::stop("foceiLapChain: direction index out of range");
+}
+
+static void lapChainCheckThird(const OuterCols &C) {
+  const LapMap &m = C.lap;
+  for (size_t r = 0; r < C.i3.size(); ++r)
+    if (C.i3[r] < 0 || C.j3[r] < 0 || C.k3[r] < 0 || C.i3[r] >= m.neta || C.j3[r] >= m.neta || C.k3[r] >= C.nd)
+      Rcpp::stop("foceiLapChain: third-order index out of range");
+}
+
+static void lapChainCheck(const OuterCols &C, int ncol) {
+  lapChainCheckSizes(C);
+  lapChainCheckColumns(C.lap, ncol);
+  lapChainCheckDirections(C);
+  lapChainCheckThird(C);
+}
+
+// [[Rcpp::export]]
+List foceiLapChain(const arma::mat &M, List lap, IntegerVector iiF, IntegerVector jjF, int nd,
+                   IntegerVector i3, IntegerVector j3, IntegerVector k3) {
+  OuterCols C;
+  C.nd = nd;
+  C.lap.nA = as<int>(lap["nA"]); C.lap.neta = as<int>(lap["neta"]);
+  C.lap.L1 = _ivFrom(lap["L1"]); C.lap.L2 = _ivFrom(lap["L2"]); C.lap.L3 = _ivFrom(lap["L3"]);
+  C.lap.U1 = _ivFrom(lap["U1"]); C.lap.U2 = _ivFrom(lap["U2"]); C.lap.U3 = _ivFrom(lap["U3"]);
+  C.iiF = _ivFrom(iiF); C.jjF = _ivFrom(jjF);
+  C.i3 = _ivFrom(i3); C.j3 = _ivFrom(j3); C.k3 = _ivFrom(k3);
+  lapChainCheck(C, (int)M.n_cols);
+  const arma::uword n = M.n_rows, ne = (arma::uword)C.lap.neta;
+  arma::cube A(n, (arma::uword)nd, (arma::uword)nd, arma::fill::zeros);
+  arma::mat A3(n, ne * ne * (arma::uword)nd, arma::fill::zeros);
+  std::vector<double> row((size_t)M.n_cols);
+  for (arma::uword k = 0; k < n; ++k) {
+    for (arma::uword c = 0; c < M.n_cols; ++c) row[(size_t)c] = M(k, c);
+    lapChainRow(row.data(), C, (int)k, A, &A3);
+  }
+  return List::create(_["A"] = A, _["A3"] = A3);
 }
 
 // Read the per-fit setup from the list .foceiGradPooledSetup() builds.  Split out of the
@@ -9043,12 +9227,21 @@ static inline bool contribDeclineAnalyticGrad(void) {
   return declineHere(119);
 }
 
+// Does the analytic gradient start from the objective's evaluation at this theta?
+static bool gradReusesObjective() {
+  return _gradPooled.ok && !op_focei.fo &&
+    (_gradPooled.interaction != 0 || (_gradPooled.isLL && _gradPooled.nAGQ <= 1));
+}
+
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
   op_focei.calcGrad = 1;
   // The setup identifies FOCE even when its runtime interaction flag is true.
-  if (_gradPooled.ok && _gradPooled.interaction != 0 && !op_focei.fo) foceiLik0At(theta);
-  else foceiOfv0(theta);
+  // An ll() endpoint (without quadrature) reports interaction = 0 like FOCE but has no
+  // frozen-R0 path, so it reuses the objective's evaluation at this theta too.
+  if (gradReusesObjective()) {
+    if (!foceiLik0At(theta)) op_focei.nGradObjReused++;
+  } else foceiOfv0(theta);
   // #1051: an external likelihood contribution that changes the objective is
   // invisible to the kernel below -- the objective is right, the theta direction
   // is not, so the fit converges to a non-stationary point and reports success.
@@ -12876,6 +13069,7 @@ Environment foceiOuter(Environment e){
   op_focei.finalBestGap = NA_REAL;
   op_focei.curAnalytic=0;
   op_focei.nAnalyticGrad=0;
+  op_focei.nGradObjReused=0;
   op_focei.nAnalyticGradDirect=0;
   mcetaCounterReset();
   op_focei.nMcetaZero.store(0, std::memory_order_relaxed);
@@ -16067,6 +16261,7 @@ void foceiFinalizeTables(Environment e){
         // Counts, for tests that must show WHICH route produced the gradient rather
         // than only that the numbers were right (a silent fallback looks identical).
         e["nAnalyticGrad"] = IntegerVector::create(op_focei.nAnalyticGrad);
+        e["nGradObjReused"] = IntegerVector::create(op_focei.nGradObjReused);
         e["nAnalyticGradDirect"] = IntegerVector::create(op_focei.nAnalyticGradDirect);
         // Per-subject finite-difference substitutions applied over the fit.  Nonzero
         // means the analytic gradient SURVIVED a failed subject; the alternative -- the
@@ -20320,7 +20515,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     // (nobs, nd, nd) of zeros.  Skipping the allocation only becomes safe once no R
     // caller reads these (8F.6); the AGQ node solve is the one that would benefit.
     E.f.set_size(nobs); E.a.zeros(nobs, nd); E.A.zeros(nobs, nd, nd);
-    if (!C.f3.empty()) E.A3.zeros(nobs, (arma::uword)neta * neta * nd);
+    if (C.hasA3()) E.A3.zeros(nobs, (arma::uword)neta * neta * nd);
     if (hasR) {
       E.R.set_size(nobs); E.aR.zeros(nobs, nd); E.AR.zeros(nobs, nd, nd);
       if (nsig > 0) {
@@ -20369,6 +20564,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
             E.A3(ko, a + neta * (b + neta * c)) = v;
         }
       }
+      lapChainFill(lhs, C, ko, E.A, E.A3);
       if (hasR) {
         E.R[ko] = lhs[rvarf];
         for (int d = 0; d < C.rvar1.size(); ++d) E.aR(ko, d) = lhs[C.rvar1[d]];
@@ -21156,7 +21352,7 @@ static void etaModePolish(const FoceiGradPooledSetup &G, const std::vector<doubl
   const double convTol = G.ebeTol;
   // exact H only: the model must carry the eta x eta second-order block (f2, and rvar2 when
   // R has eta derivatives)
-  if (G.f2.empty() || (!G.rvar1.empty() && G.rvar2.empty())) return;
+  if (!G.hasF2() || (!G.rvar1.empty() && G.rvar2.empty())) return;
   const bool hasCens = hasRxCens(rx), hasLimit = hasRxLimit(rx);
   std::vector<char> active((size_t)nsub, 1);
   std::vector<double> bestS((size_t)nsub, R_PosInf);
@@ -21586,7 +21782,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   // (omega and mu-theta rows move only the eta); a non-mu theta needs its own direction.
   // A parameter it does not cover keeps the central difference below.
   std::vector<char> dir3((size_t)G.nd, 0), exactP((size_t)(nth + nom), 0);
-  bool eta3 = !G.f3.empty();
+  bool eta3 = G.hasA3();
   if (eta3) {
     for (size_t r = 0; r < G.k3.size(); ++r) {
       const int t[3] = {G.i3[r], G.j3[r], G.k3[r]};
@@ -30581,7 +30777,10 @@ static bool foceiHessianSensitivitySupport(int n) {
   const auto &g = _gradPooled;
   return op_foceiUseAnalyticGrad && g.ok && !g.isLL && g.neta > 0 &&
     g.neta == op_focei.neta && (int)g.gMap.size() == n && !g.nLam && g.gFold.empty() && g.gScale.empty() &&
-    g.hasR && !g.f2.empty() && !g.rvar2.empty();
+    g.hasR && !g.f2.empty() && !g.rvar2.empty() &&
+    // the minimal grid leaves the theta-theta rows out; the Hessian reads them
+    g.f2.size() == g.f1.size() * (g.f1.size() + 1) / 2 &&
+    (int)g.rvar2.size() == g.nd * (g.nd + 1) / 2;
 }
 
 static bool foceiHessianObjectiveSupport() {
