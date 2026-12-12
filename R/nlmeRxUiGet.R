@@ -288,6 +288,65 @@ rxUiGet.nlmeFixedFormula <- function(x, ...) {
 #attr(rxUiGet.nlmeStart, "desc") <- "nlme starting estimates for fixed effects"
 attr(rxUiGet.nlmeFixedFormula, "rstudio") <- tka + tcl ~ 1
 
+#' Fixed residual-error parameters in the form nlme takes them
+#'
+#' nlme fixes the residual sd `sigma` with `nlmeControl(sigma=)` and the
+#' coefficients of its variance function with `fixed=`.  `sd = sigma * (const
+#' + |f|^power)` (combined1) cannot hold `add.sd` alone fixed, because `const`
+#' is `add.sd / sigma`; that refuses with an error.
+#'
+#' @param ui rxode2 ui
+#' @return list with `sigma` (0 when estimated) and `fixed`, the named list of
+#'   fixed variance function coefficients (`const`, `prop`, `power`)
+#' @noRd
+.nlmeResidFixed <- function(ui) {
+  .iniDf <- ui$iniDf
+  .fx <- function(e) {
+    .w <- which(.iniDf$err == e & .iniDf$fix)
+    if (length(.w) == 1L) .iniDf$est[.w] else NULL
+  }
+  .errType <- ui$predDf$errType
+  .add <- .fx("add")
+  .ret <- list(sigma = 0, fixed = list())
+  if (.errType == "add") {
+    .ret$sigma <- if (is.null(.add)) 0 else .add
+    return(.ret)
+  }
+  .pw <- .fx("pow2")
+  if (.errType == "prop") {
+    .ret$sigma <- if (is.null(.fx("prop"))) 0 else .fx("prop")
+    return(.ret)
+  }
+  if (.errType == "pow") {
+    .ret$sigma <- if (is.null(.fx("pow"))) 0 else .fx("pow")
+    .ret$fixed <- c(list(), power = .pw)
+    return(.ret)
+  }
+  .addProp <- ui$predDf$addProp
+  if (.addProp == "default") {
+    .addProp <- rxode2::rxGetControl(ui, "addProp", "combined2")
+  }
+  if (.addProp == "combined2") {
+    # varConstProp: sigma is 1, const and prop are the sds
+    .ret$sigma <- 0
+    .ret$fixed <- c(list(), const = .add, prop = .fx("prop"))
+    return(.ret)
+  }
+  .s <- if (.errType == "add + prop") .fx("prop") else .fx("pow")
+  if (!is.null(.add) && is.null(.s)) {
+    stop(
+      "nlme cannot fix '",
+      .iniDf$name[which(.iniDf$err == "add")],
+      "' unless the scale of the other error term is fixed too (combined1); ",
+      "fix both, use addProp = \"combined2\", or use est=\"focei\", \"saem\" or \"imp\"",
+      call. = FALSE
+    )
+  }
+  .ret$sigma <- if (is.null(.s)) 0 else .s
+  .ret$fixed <- c(list(), const = if (!is.null(.add)) .add / .s, power = .pw)
+  .ret
+}
+
 #' @export
 rxUiGet.nlmeWeights <- function(x, ...) {
   .ui <- x[[1]]
@@ -302,10 +361,11 @@ rxUiGet.nlmeWeights <- function(x, ...) {
     stop("the nlme weights of this residual error depend on the data", call. = FALSE)
   }
   .errType <- .predDf$errType
+  .fx <- .nlmeResidFixed(.ui)$fixed
   if (.errType == "prop") {
     return(nlme::varPower(fixed = list(power = 1)))
   } else if (.errType == "pow") {
-    return(nlme::varPower())
+    return(nlme::varPower(fixed = if (length(.fx) > 0L) .fx))
   } else if (.errType == "add") {
     return(NULL)
   }
@@ -315,9 +375,9 @@ rxUiGet.nlmeWeights <- function(x, ...) {
   }
   if (.addProp == "combined1") {
     if (.errType == "add + prop") {
-      return(nlme::varConstPower(fixed = list(power = 1)))
+      return(nlme::varConstPower(fixed = c(list(power = 1), .fx[names(.fx) != "power"])))
     } else {
-      return(nlme::varConstPower())
+      return(nlme::varConstPower(fixed = if (length(.fx) > 0L) .fx))
     }
   } else {
     if (.errType == "add + prop") {
@@ -325,7 +385,7 @@ rxUiGet.nlmeWeights <- function(x, ...) {
       .iniDf <- .ui$iniDf
       .add <- .iniDf$est[which(.iniDf$err == "add")]
       .prop <- .iniDf$est[which(.iniDf$err == "prop")]
-      return(nlme::varConstProp(const = .add, prop = .prop))
+      return(nlme::varConstProp(const = .add, prop = .prop, fixed = if (length(.fx) > 0L) .fx))
     } else {
       stop("add+prop combined2 does not support nlme power currently", call. = FALSE)
     }
