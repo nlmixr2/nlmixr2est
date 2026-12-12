@@ -1776,6 +1776,10 @@
 
 ### Documentation
 
+- New `?nlmixr2Shrinkage` documents the rows of `fit$shrink`: its
+  shrinkage is centred on the ETA mean with an `n-1` divisor, which differs
+  from an uncentred root-mean-square form when the ETA mean is far from 0
+  (#1728).
 - `?foceiControl` now says that the ODE solver sets the FOCEi objective's
   noise floor at fixed parameters, and that `rxControl(method = "dop853")`
   gives a much smoother objective for a non-stiff model (#1278).
