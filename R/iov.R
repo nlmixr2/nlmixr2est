@@ -1278,6 +1278,11 @@ nlmixr2iovVarSd <- function(val) {
 
       .nid <- length(ret$env$eta$ID)
 
+      # the shared rewrite's occasion etas are unit-variance, so they have to be
+      # rescaled by the fitted SD; the two-level ones already carry c_ik
+      .sdIov <- if (is.null(.uiIovEnv$iovTwoLevel)) sqrt(.est) else NULL
+      .omegaModeFin <- function(d) !is.null(.uiIovEnv$iovMaster[[d]])
+
       ## The per-occasion columns of an occasion parameter `d` are named
       ## `rx.<d>.<occ>`.  A SUBSTRING match also picks up `rx.<d>2.<occ>`
       ## whenever one parameter's name is a prefix of another's
@@ -1319,6 +1324,12 @@ nlmixr2iovVarSd <- function(val) {
             }
             ## nocov end
             .curd <- .shrinkN[, .w, drop = FALSE]
+            # put unit-variance occasion etas back on the eta scale, as $iov is;
+            # the shrinkage, t and shape rows are scale-free
+            if (!is.null(.sdIov) && !.omegaModeFin(d)) {
+              .sc <- c(mean = 1, var = 2, sd = 1)
+              .curd[names(.sc), ] <- .curd[names(.sc), ] * .sdIov[[d]]^.sc
+            }
 
             # combine per-level mean/var/skewness/kurtosis by averaging
             .nv <- length(.curd["var", ])
@@ -1363,12 +1374,7 @@ nlmixr2iovVarSd <- function(val) {
       .w <- which(names(.iov) %in% c(.uiIovEnv$iovDrop, "ID"))
       .iov <- .iov[, .w]
 
-      # the shared rewrite's occasion etas are unit-variance, so they have to be
-      # rescaled by the fitted SD; the two-level ones already carry c_ik
-      .sdIov <- if (is.null(.uiIovEnv$iovTwoLevel)) sqrt(.est) else NULL
-
       .dt <- NULL
-      .omegaModeFin <- function(d) !is.null(.uiIovEnv$iovMaster[[d]])
       .iov <- lapply(.n, function(var) {
         .cur <- .omega[[var]]
         .dn <- dimnames(.cur)[[1]]
