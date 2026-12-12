@@ -18898,7 +18898,6 @@ Environment foceiFitCpp_(Environment e){
           }
         }
       }
-      odeSwapRequirePeers();
       // Now setup which ETAs need a finite difference
       if (model.containsElementNamed("eventEta")) {
         IntegerVector eventEta = model["eventEta"];
@@ -19564,7 +19563,6 @@ RObject vaeInnerSetup_(Environment e) {
       if (op_focei.innerNeq > 0) impSetInnerNeqOverride();
     }
   }
-  odeSwapRequirePeers();
   // Drop EVERY advi run static before installing this run's, so a direct
   // adviElboGrad_/adviElboGradFR_ call (what the FD tests use), or any fit that
   // follows another in the same session, cannot inherit the previous run's

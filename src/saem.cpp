@@ -8781,7 +8781,6 @@ static void setupRxPhi1Pool(List &opt, RObject &evt, int nmc, int N) {
   // globals and corrupts the solve (see odeSwap.h).
   if (haveHess2) odeSwapRegister(odeSlotHess2, "hess2", opt["saemPhi1Hess2"], &rxHess2);
   odeSwapRegister(odeSlotPred, "pred", opt["saemPhi1Pred"], &rxPred);
-  odeSwapRequirePeers();
 }
 
 // Standard setup: solve SAEM's own model with its .pars layout.

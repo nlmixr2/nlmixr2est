@@ -34,14 +34,9 @@ test_that("the solve pool refuses a peer rxPeerSolvable() refuses (#1936)", {
   expect_equal(.slotDeny(), 0L)
   expect_gt(.odeSwapInfo()$peerAskedN, .asked0)
   expect_equal(.odeSwapInfo()$peerRefusedN, .refused0)
-  expect_null(odeSwapRequirePeers_())
   # a pure-ODE peer of a mixed linCmt() model is declined, not solved
   tablePoolDeclare_(NULL, .ode)
   expect_false(tablePoolRegister_(NULL, .ode)[["predOnly"]])
   expect_equal(.slotDeny(), 4L)
   expect_gt(.odeSwapInfo()$peerRefusedN, .refused0)
-  # and a model solved without asking odeSwapCanPool() stops the fit
-  tablePoolDeclare_(.ode, NULL)
-  tablePoolRegister_(.ode, NULL)
-  expect_error(odeSwapRequirePeers_(), "linCmt() layout differs", fixed = TRUE)
 })

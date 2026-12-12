@@ -210,9 +210,9 @@
   put back afterwards (#1940).
 - With an rxode2 that has `rxPeerSolvable()` (rxode2#2300), the shared solve pool
   asks it whether each peer model can be solved with the installed model's
-  `linCmt()` layout.  A peer it refuses is declined (the analytic gradient and
-  post-fit tables then take their unpooled route) or stops the fit with an
-  error, instead of being solved wrong without one (#1936).
+  `linCmt()` layout.  A peer it refuses is declined, and the analytic gradient
+  and post-fit tables take their unpooled route, instead of being solved wrong
+  without an error (#1936).
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`

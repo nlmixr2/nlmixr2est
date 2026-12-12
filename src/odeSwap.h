@@ -275,10 +275,6 @@ int odeSwapCanPool(int slot);   // OdeSwapDeny reason code
 // Can rxode2 solve this slot as a peer of the live solve (rxPeerSolvable(),
 // rxode2#2300)?  Serial only; true when the installed rxode2 cannot say.
 bool odeSwapPeerOk(int slot);
-// Stops unless every loaded slot that is solved without odeSwapCanPool()
-// (inner, pred, thetaSens, hess2) passes odeSwapPeerOk(); call once the pool
-// is built.
-void odeSwapRequirePeers();
 long odeSwapPeerAskedN();
 long odeSwapPeerRefusedN();
 

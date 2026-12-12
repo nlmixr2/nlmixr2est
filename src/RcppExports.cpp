@@ -1682,16 +1682,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// odeSwapRequirePeers_
-RObject odeSwapRequirePeers_();
-RcppExport SEXP _nlmixr2est_odeSwapRequirePeers_() {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    rcpp_result_gen = Rcpp::wrap(odeSwapRequirePeers_());
-    return rcpp_result_gen;
-END_RCPP
-}
 // odeSwapInfo_
 List odeSwapInfo_();
 RcppExport SEXP _nlmixr2est_odeSwapInfo_() {

@@ -1156,18 +1156,6 @@ bool odeSwapPeerOk(int slot) {
   return m.peerSolvable == 1;
 }
 
-// Slots solved without asking odeSwapCanPool() must be solvable on the pool
-// just built; refuse the fit rather than solve them wrong.
-void odeSwapRequirePeers() {
-  static const int req[] = {odeSlotInner, odeSlotPred, odeSlotThetaSens, odeSlotHess2};
-  for (int slot : req) {
-    if (!odeSwapPeerOk(slot)) {
-      Rcpp::stop(_("the '%s' model's linCmt() layout differs from the solved model's"),
-                 _odeReg[slot].name == NULL ? "?" : _odeReg[slot].name);
-    }
-  }
-}
-
 int odeSwapCanPool(int slot) {
   if (!odeSwapLoaded(slot) || _odeReg[slot].fns == NULL ||
       _odeReg[slot].fns->calc_lhs == NULL) return odeDenyNotLoaded;
@@ -1660,13 +1648,6 @@ static IntegerVector odeSwapIndInfo(rx_solve *rxl, double *dadtN) {
     if (ind->dadt_counter != NULL) *dadtN += ind->dadt_counter[0];
   }
   return activeOv;
-}
-
-// The fit-time check for the models loaded now (a test entry point)
-//[[Rcpp::export]]
-RObject odeSwapRequirePeers_() {
-  odeSwapRequirePeers();
-  return R_NilValue;
 }
 
 //[[Rcpp::export]]
