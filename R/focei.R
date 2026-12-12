@@ -3196,9 +3196,11 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return `.s` with `..HdEta2`, or NULL when out of scope (the finite
 #'   difference stays)
 #' @noRd
-.foceiAddHdEta2Carry <- function(.s) {
+.foceiAddHdEta2Carry <- function(.s, conditional = FALSE) {
   .pc <- .rxFoceiCarryPredCall(.s)
-  if (is.null(.pc) || .pc$bare) {
+  # a bare `linCmtB()` prediction is a Gaussian endpoint: only the conditional
+  # Hessian (Gauss-Newton plus the second-order terms) reads its second order
+  if (is.null(.pc) || (.pc$bare && !conditional)) {
     return(NULL)
   }
   .neta <- .s$..maxEta
@@ -3218,6 +3220,13 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   }
   .lines <- .foceiEcCarryLines(.g, .txt, .neta, .E)
   .s$..HdEta2 <- c(.lines, .foceiEcD2PredLines(.pc$predSym, .eta))
+  if (conditional) {
+    .s$..RdEta2 <- .foceiEcD2PredLines(
+      symengine::subs(get("rx_r_", envir = .s), .pc$call, symengine::S("rx_lcConc_")),
+      .eta,
+      "rx__d2r_"
+    )
+  }
   .s
 }
 
@@ -3384,9 +3393,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' Outer chain rule of the `ll()` expression around the carried concentration
 #' @param P symengine `ll()` expression in `rx_lcConc_`
 #' @param eta eta symbol names
+#' @param prefix name prefix of the lines (`rx__d2r_` for the variance)
 #' @return character `rx__d2pred_i_j__` lines
 #' @noRd
-.foceiEcD2PredLines <- function(P, eta) {
+.foceiEcD2PredLines <- function(P, eta, prefix = "rx__d2pred_") {
   .neta <- length(eta)
   .C <- symengine::S("rx_lcConc_")
   .PC <- symengine::D(P, .C)
@@ -3403,7 +3413,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         symengine::D(.PC, symengine::S(eta[.i])) * .Ca[[.j]] +
         symengine::D(.PC, symengine::S(eta[.j])) * .Ca[[.i]] +
         symengine::D(symengine::D(P, symengine::S(eta[.i])), symengine::S(eta[.j]))
-      .lines <- c(.lines, paste0("rx__d2pred_", .i, "_", .j, "__=", .foceiEcSe(.e)))
+      .lines <- c(.lines, paste0(prefix, .i, "_", .j, "__=", .foceiEcSe(.e)))
     }
   }
   .lines
@@ -3556,25 +3566,32 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return `.s`, with `..HdEta2` when the carry applies
 #' @noRd
 .foceiMaybeAddHdEta2Carry <- function(ui, .s, conditional) {
-  if (conditional) {
-    stop("Conditional inner Hessian does not support this sensitivity carry", call. = FALSE)
+  .ll <- .foceiLLGradInScope(ui)
+  if (conditional && .ll) {
+    stop("Conditional inner Hessian requires Gaussian endpoints", call. = FALSE)
   }
   .pairs <- .s$..linCmtCarryPairs
   .jump <- any(!is.na(.pairs$fD)) || any(!is.na(.pairs$lagD))
   # the -32 advance steps covariates locf/nocb only; midpoint reads NA
   .interp <- .rxFoceiLinCmtCarryInterp(ui, ui$allCovs)
+  .r <- NULL
   if (
-    .jump ||
-      !all(.interp %in% c("locf", "nocb")) ||
-      !.foceiLinCmtHasSecondOrder() ||
-      !isTRUE(as.logical(rxode2::rxGetControl(ui, "fast", FALSE))) ||
-      !.foceiLLGradInScope(ui)
+    !.jump &&
+      all(.interp %in% c("locf", "nocb")) &&
+      .foceiLinCmtHasSecondOrder() &&
+      isTRUE(as.logical(rxode2::rxGetControl(ui, "fast", FALSE))) &&
+      (.ll || conditional)
   ) {
-    return(.s)
+    .malert("calculate d2(f)/d(eta) through the linCmt() eta-space carry")
+    .r <- tryCatch(.foceiAddHdEta2Carry(.s, conditional), error = function(e) NULL)
   }
-  .malert("calculate d2(f)/d(eta) through the linCmt() eta-space carry")
-  .r <- tryCatch(.foceiAddHdEta2Carry(.s), error = function(e) NULL)
-  if (is.null(.r)) .s else .r
+  if (!is.null(.r)) {
+    return(.r)
+  }
+  if (conditional) {
+    stop("Conditional inner Hessian does not support this sensitivity carry", call. = FALSE)
+  }
+  .s
 }
 
 #' Add the second-order eta expansion ([.foceiAddHdEta2]) to an inner-model symengine env
@@ -6820,9 +6837,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' Models without `linCmt()` always can.  A `linCmt()` model needs the
 #' second-order reads (`.foceiLinCmtNoSecondOrder()`), no modeled lag, rate or
 #' duration (`.foceiLinCmtModeledDoseTiming()`), no ODE state beside the
-#' `linCmt()` ones (the mixed models stay on the log-density form), and no
-#' covariate that changes within a subject: the full conditional Hessian has no
-#' sensitivity carry for it (`.foceiMaybeAddHdEta2Carry()`).
+#' `linCmt()` ones (the mixed models stay on the log-density form), and, for a
+#' covariate that changes within a subject, a `locf` or `nocb` interpolation:
+#' the second-order sensitivity carry (`.foceiMaybeAddHdEta2Carry()`) steps no
+#' other.
 #' @param ui rxode2 ui
 #' @param data the fit's data
 #' @return logical
@@ -6836,7 +6854,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     !.foceiLinCmtModeledDoseTiming(ui) &&
     !is.na(.nLin) &&
     length(rxode2::rxModelVars(ui)$state) <= .nLin &&
-    !.laplaceCovVaries(ui, data)
+    (!.laplaceCovVaries(ui, data) ||
+      all(.rxFoceiLinCmtCarryInterp(ui, ui$allCovs) %in% c("locf", "nocb")))
 }
 
 #' Does a model covariate change within a subject of the data?
