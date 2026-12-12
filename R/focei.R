@@ -968,7 +968,7 @@ is.latex <- function() {
       .h <- tryCatch(control$hessian(x, relStep = relStep), error = function(e) {
         .state$fallback <- TRUE
         .state$method <- "bfgs"
-        warning("analytic outer Hessian unavailable; trust continues with BFGS", call. = FALSE)
+        warning(sprintf("%s; trust continues with BFGS for the rest of the fit", conditionMessage(e)), call. = FALSE)
         NULL
       })
     } else if (.state$method == "fd") {
@@ -4773,8 +4773,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 13: the ll() outer model carries the 3rd-order eta block (exact dH/dX).
   ## Version 14: a mu-ref theta also occurring elsewhere (e.g. in the residual
   ## model) gets its own sensitivity direction, so the augmented outer model changes.
-  ## Version 15: the augmented models declare the inner linCmt() carry states (#1583).
-  .cacheFormat <- 15L
+  ## Version 15: the fast gradient's augmented model integrates only the eta x direction second-order rows.
+  ## Version 16: the augmented models declare the inner linCmt() carry states (#1583).
+  .cacheFormat <- 16L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -4818,12 +4819,21 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .fast,
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
+    # a fit that reads the analytic outer Hessian needs the full second-order grid, a
+    # gradient-only fit the minimal one: the two must not share a cached model
+    if (.foceiOuterWantsHessian(.ui)) "outerHessianFullGrid",
     .foceType,
     .agqNodes,
     .constCovs,
     .foceiSigmaSkip(.ui),
     # extended mu-referencing: the toggle and which thetas are fixed decide the reuse
     .foceiMuRefExt(.ui),
+    # the sweep Hessian's decision (whether it was asked for, and why it cannot serve the fit): it
+    # decides the outer model's grid and companion (rxUiGet.foceiOuter)
+    {
+      .plan <- .foceiHessianSweepPlan(.ui)
+      c(.plan$ask, .plan$why)
+    },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
     .dirMap,
@@ -7177,6 +7187,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       }
     }
   })
+  .foceiHessianSweepPrepare(ui, env$data)
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE)) && !.foceiSensPruneData(env$data)) {
     rxode2::rxAssignControlValue(ui, "sensPrune", FALSE)
@@ -7405,6 +7416,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # that are not sqrt(diag(fit$cov)), and a setCov() round trip then silently
     # changes them (nlmixr2extra#125).
     .foceiCovGradNote(.ret, .control)
+    .foceiCovSweepNote(.ret, .control)
     .fdFullInstalled <- .foceiInstallFdFullCov(.ret)
     .foceiWarnConditionalCov(.ret, .control)
     # both installers replace $cov with a matrix on the mlogit estimation scale;

@@ -843,18 +843,24 @@ int odeSwapLhsIndex(int slot, const char *nm) {
 // most: rxode2 runs the POOL model's calc_lhs on every record of every pooled solve
 // (updateSolve, the evid_() firing point), so a wide augmented pool model made each
 // inner solve pay for it.  A wider peer is read through the private lhs buffer.
+// EXCEPT the augmented outer models (`adj[i]`: the adjoint, the sweep and the forward outer
+// model): the seeded sweep and the engine's dose tangents read their outputs from the pool's own
+// lhs, so on a tie in neq the widest of them sizes the pool (the sweep Hessian reported status -4,
+// and the adjoint gradient of a model with an eta in a dosing modifier, an initial condition or
+// several endpoints was wrong, when the inner model sized it).
 //
 // A slot counts as loaded iff neq > 0 OR nlhs > 0.  neq alone is not enough: a
 // solved-form (linCmt) or purely algebraic model has zero ODE states but real
 // lhs outputs, and skipping it would under-report maxNlhs and silently drop the
 // scratch buffer it needs.
-OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &nlhs) {
+OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &nlhs, const std::vector<int> &adj) {
   OdePoolPlan p;
   size_t n = std::min(neq.size(), nlhs.size());
   for (size_t i = 0; i < n; ++i) {
     if (neq[i] <= 0 && nlhs[i] <= 0) continue;
     p.nLoaded++;
-    if (p.poolSlot < 0 || neq[i] > p.poolNeq) {
+    const bool wideAdj = i < adj.size() && adj[i] != 0 && neq[i] == p.poolNeq && nlhs[i] > p.poolNlhs;
+    if (p.poolSlot < 0 || neq[i] > p.poolNeq || wideAdj) {
       p.poolSlot = (int)i; p.poolNeq = neq[i]; p.poolNlhs = nlhs[i];
     }
     if (p.maxNlhsSlot < 0 || nlhs[i] > p.maxNlhs) {
@@ -873,15 +879,30 @@ OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &
   return p;
 }
 
+// May the augmented outer model `slot` size the pool?  Every other loaded model reads the pool's
+// parameter vector, so it must find its own parameters at the pool's first positions: a model
+// that carries more parameters (the hidden covariate copies of a time-varying midpoint linCmt()
+// slot) would read past the pool's per-subject slice.
+static bool odeSwapAdjSizesPool(int slot) {
+  const std::vector<std::string> &pool = _odeReg[slot].parNames;
+  for (int s = 0; s < odeSlotN; ++s) {
+    if (s == slot || !_odeReg[s].loaded) continue;
+    if (!odeSwapParLayoutMatch(_odeReg[s].parNames, pool)) return false;
+  }
+  return true;
+}
+
 const OdePoolPlan &odeSwapPlan() {
   if (_odePlanStale) {
-    std::vector<int> neq((size_t)odeSlotN, 0), nlhs((size_t)odeSlotN, 0);
+    std::vector<int> neq((size_t)odeSlotN, 0), nlhs((size_t)odeSlotN, 0), adj((size_t)odeSlotN, 0);
     for (int s = 0; s < odeSlotN; ++s) {
       if (!_odeReg[s].loaded) continue;
       neq[(size_t)s] = _odeReg[s].neq;
       nlhs[(size_t)s] = _odeReg[s].nlhs;
+      const bool outer = s == odeSlotOuter || s == odeSlotOuterNode || s == odeSlotOuterCov;
+      adj[(size_t)s] = (outer && odeSwapAdjSizesPool(s)) ? 1 : 0;
     }
-    _odePlan = odeSwapPlanFor(neq, nlhs);
+    _odePlan = odeSwapPlanFor(neq, nlhs, adj);
     _odePlanStale = false;
   }
   return _odePlan;
@@ -1323,9 +1344,9 @@ List odeSwapRetryTest_(int nFail, int maxOdeRecalc, int stickyRecalcN,
 }
 
 //[[Rcpp::export]]
-List odeSwapPlanFor_(IntegerVector neq, IntegerVector nlhs) {
-  std::vector<int> a(neq.begin(), neq.end()), b(nlhs.begin(), nlhs.end());
-  OdePoolPlan p = odeSwapPlanFor(a, b);
+List odeSwapPlanFor_(IntegerVector neq, IntegerVector nlhs, IntegerVector adj) {
+  std::vector<int> a(neq.begin(), neq.end()), b(nlhs.begin(), nlhs.end()), c(adj.begin(), adj.end());
+  OdePoolPlan p = odeSwapPlanFor(a, b, c);
   return List::create(_["poolSlot"] = p.poolSlot, _["poolNeq"] = p.poolNeq,
                       _["poolNlhs"] = p.poolNlhs, _["maxNlhs"] = p.maxNlhs,
                       _["maxNlhsSlot"] = p.maxNlhsSlot,

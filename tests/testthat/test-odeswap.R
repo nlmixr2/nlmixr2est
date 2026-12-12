@@ -33,6 +33,16 @@ nmTest({
     expect_identical(p$scratchNlhs, 20L)
     expect_false(p$overrideNeeded)
 
+    # ... except an adjoint model (its outputs are read from the pool's own lhs): on a tie the wider one sizes the pool
+    p <- .odeSwapPlanFor(c(10L, 10L), c(4L, 20L), c(0L, 1L))
+    expect_identical(p$poolSlot, 1L)
+    expect_identical(p$scratchNlhs, 0L)
+    p <- .odeSwapPlanFor(c(10L, 10L), c(20L, 4L), c(0L, 1L))
+    expect_identical(p$poolSlot, 0L)
+    # an adjoint model with fewer states never sizes it
+    p <- .odeSwapPlanFor(c(12L, 10L), c(4L, 20L), c(0L, 1L))
+    expect_identical(p$poolSlot, 0L)
+
     # fully tied -> lowest slot, so the choice never depends on source order
     p <- .odeSwapPlanFor(c(10L, 10L), c(7L, 7L))
     expect_identical(p$poolSlot, 0L)
@@ -374,5 +384,62 @@ nmTest({
     ## returns the RIGHT numbers, not merely some numbers) is covered by the
     ## central-difference assertions in test-focei-fast-grad.R; what belongs HERE is that
     ## the pool was used at all, which pooledSolveN above asserts.
+  })
+
+  test_that("a time-varying midpoint linCmt() fit: the outer model does not size the pool", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder())
+    # the inner model reads the hidden midpoint copies of the covariate (more parameters than the
+    # outer model has); with the outer model sizing the pool it read past the pool's parameter
+    # vector and the EBEs of three subjects stayed at zero (objective 773 for 538)
+    .f <- function() {
+      ini({
+        tka <- log(1.2); tcl <- log(2); tv <- log(20)
+        eta.cl ~ 0.09; eta.v ~ 0.04
+        lsd <- log(0.15)
+      })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl) * (wt / 70)^0.75; v <- exp(tv + eta.v); sd <- exp(lsd)
+        cp <- linCmt()
+        ll(err) ~ -0.5 * log(2 * pi) - log(sd * cp) - 0.5 * ((DV - cp) / (sd * cp))^2
+      })
+    }
+    set.seed(7)
+    d <- do.call(
+      rbind,
+      lapply(1:6, function(i) {
+        tt <- c(0, 0.5, 1, 2, 4, 6, 8, 12, 12, 14, 16, 20, 24, 36)
+        ev <- c(1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)
+        w0 <- runif(1, 50, 90)
+        data.frame(
+          ID = i,
+          TIME = tt,
+          EVID = ev,
+          AMT = ifelse(ev == 1, 100, 0),
+          CMT = ifelse(ev == 1, 1, 2),
+          wt = ifelse(tt < 8, w0, w0 * 1.3),
+          DV = ifelse(ev == 0, 3 * exp(-0.1 * tt) * exp(rnorm(length(tt), 0, 0.2)), 0)
+        )
+      })
+    )
+    .ctl <- function(fast) {
+      foceiControl(
+        fast = fast,
+        print = 0L,
+        covMethod = "",
+        maxOuterIterations = 0L,
+        rxControl = rxode2::rxControl(
+          covsInterpolation = "midpoint",
+          cores = 1L,
+          atol = 1e-10,
+          rtol = 1e-10,
+          atolSens = 1e-10,
+          rtolSens = 1e-10
+        )
+      )
+    }
+    fFast <- suppressMessages(suppressWarnings(nlmixr2(.f, d, "focei", .ctl(TRUE))))
+    fFd <- suppressMessages(suppressWarnings(nlmixr2(.f, d, "focei", .ctl(FALSE))))
+    expect_lt(abs(fFast$objf - fFd$objf), 0.01)
   })
 })
