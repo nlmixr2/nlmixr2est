@@ -2438,8 +2438,8 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' Bounded mu-referenced typical values and covariate coefficients of a saem model
 #'
 #' Only a coefficient in the closed-form (phi1) M-step: its theta has an eta,
-#' its covariate is not time-varying (`.nlmixrSetMuRefTimeVarying()`) and
-#' mu-referenced covariates are on (`muRefCov`).
+#' and a covariate coefficient's covariate is not time-varying
+#' (`.nlmixrSetMuRefTimeVarying()`) with mu-referenced covariates on (`muRefCov`).
 #'
 #' @param ui rxode2 ui
 #' @param timeVarying time-varying covariates (`.saemTimeVaryingCovs()`)
@@ -2500,7 +2500,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' Warn about the bounds saem ignores
 #'
 #' The IOV rewrite's magnitude thetas carry a lower bound the user did not
-#' write, and the M-step honors a covariate coefficient's bounds, so both are
+#' write, and the M-step honors a mu-referenced theta's bounds, so both are
 #' left out of the warning.
 #'
 #' @param ui rxode2 ui
@@ -2511,7 +2511,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 .saemWarnBounded <- function(ui, timeVarying = character(0), control = NULL) {
   .iniDf <- ui$iniDf
   .iov <- !is.na(.iniDf$ntheta) & !is.na(.iniDf$backTransform) & grepl("^nlmixr2iov", .iniDf$backTransform)
-  # the M-step holds a mu-referenced covariate coefficient inside its bounds
+  # the M-step holds a mu-referenced typical value or covariate coefficient inside its bounds
   .iov <- .iov | .iniDf$name %in% .saemLambda1BoundNames(ui, timeVarying, control)
   .uiW <- ui
   if (any(.iov)) {
