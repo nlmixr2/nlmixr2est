@@ -1152,6 +1152,7 @@ OdeSwapScope::OdeSwapScope(int slot, rx_solving_options_ind *ind, rx_solving_opt
 }
 
 OdeSwapScope::~OdeSwapScope() {
+  if (linked_ && ind_ != NULL) ind_->lhs = savedLhs_;
   if (armed_ && ind_ != NULL) setIndNeqOverride(ind_, saved_);
 }
 
@@ -1164,7 +1165,14 @@ double *OdeSwapScope::lhs() const {
   int opN = (op_ != NULL) ? getOpNlhs(op_) : 0;
   if (opN > want) want = opN;
   _odeScratchUsedN.fetch_add(1, std::memory_order_relaxed);
-  return odeSwapScratch(want).data();
+  double *buf = odeSwapScratch(want).data();
+  if (!linked_ && ind_ != NULL) {
+    std::fill(buf, buf + want, NA_REAL);
+    savedLhs_ = ind_->lhs;
+    ind_->lhs = buf;
+    linked_ = true;
+  }
+  return buf;
 }
 
 // ---- persistent pin ------------------------------------------------------
