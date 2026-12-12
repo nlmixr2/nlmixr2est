@@ -728,6 +728,9 @@ fbviControl()
 #> $lsodaSensBlock
 #> [1] FALSE
 #> 
+#> $band
+#> [1] "auto"
+#> 
 #> attr(,"class")
 #> [1] "rxControl"
 #> 

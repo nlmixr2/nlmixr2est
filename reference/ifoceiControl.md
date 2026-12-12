@@ -358,7 +358,7 @@ ifoceiControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x557f12de4278>
+#> <bytecode: 0x5678796575c0>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1197,6 +1197,9 @@ ifoceiControl()
 #> 
 #> $lsodaSensBlock
 #> [1] FALSE
+#> 
+#> $band
+#> [1] "auto"
 #> 
 #> attr(,"class")
 #> [1] "rxControl"

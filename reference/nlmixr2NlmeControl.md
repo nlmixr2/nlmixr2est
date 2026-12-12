@@ -1013,6 +1013,9 @@ nlmeControl()
 #> $lsodaSensBlock
 #> [1] FALSE
 #> 
+#> $band
+#> [1] "auto"
+#> 
 #> attr(,"class")
 #> [1] "rxControl"
 #> 
@@ -1645,6 +1648,9 @@ nlmixr2NlmeControl()
 #> 
 #> $lsodaSensBlock
 #> [1] FALSE
+#> 
+#> $band
+#> [1] "auto"
 #> 
 #> attr(,"class")
 #> [1] "rxControl"
