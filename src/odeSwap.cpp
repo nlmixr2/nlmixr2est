@@ -142,25 +142,25 @@ static SEXP _odeMv = R_NilValue;
 // how the batches installed a shape: from the registry (C) or through R
 static long _odeEsInstallC = 0, _odeEsInstallR = 0;
 
+// a preserved per-slot list, made on first use
+static void odeSwapSlotListInit(SEXP *lst) {
+  if (*lst != R_NilValue) return;
+  SEXP v = PROTECT(Rf_allocVector(VECSXP, odeSlotN));
+  R_PreserveObject(v);
+  UNPROTECT(1);
+  *lst = v;
+}
+
 static void odeSwapModelsInit() {
-  if (_odeModels == R_NilValue) {
-    SEXP v = PROTECT(Rf_allocVector(VECSXP, odeSlotN));
-    R_PreserveObject(v);
-    UNPROTECT(1);
-    _odeModels = v;
-  }
-  if (_odeTrans == R_NilValue) {
-    SEXP t = PROTECT(Rf_allocVector(VECSXP, odeSlotN));
-    R_PreserveObject(t);
-    UNPROTECT(1);
-    _odeTrans = t;
-  }
-  if (_odeMv == R_NilValue) {
-    SEXP v = PROTECT(Rf_allocVector(VECSXP, odeSlotN));
-    R_PreserveObject(v);
-    UNPROTECT(1);
-    _odeMv = v;
-  }
+  odeSwapSlotListInit(&_odeModels);
+  odeSwapSlotListInit(&_odeTrans);
+  odeSwapSlotListInit(&_odeMv);
+}
+
+static void odeSwapSlotListFree(SEXP *lst) {
+  if (*lst == R_NilValue) return;
+  R_ReleaseObject(*lst);
+  *lst = R_NilValue;
 }
 
 static inline bool odeSlotOk(int slot) { return slot >= 0 && slot < odeSlotN; }
@@ -648,18 +648,9 @@ void odeSwapClear(int slot) {
 
 void odeSwapClearAll() {
   for (int s = 0; s < odeSlotN; ++s) odeSwapClear(s);
-  if (_odeModels != R_NilValue) {
-    R_ReleaseObject(_odeModels);
-    _odeModels = R_NilValue;
-  }
-  if (_odeTrans != R_NilValue) {
-    R_ReleaseObject(_odeTrans);
-    _odeTrans = R_NilValue;
-  }
-  if (_odeMv != R_NilValue) {
-    R_ReleaseObject(_odeMv);
-    _odeMv = R_NilValue;
-  }
+  odeSwapSlotListFree(&_odeModels);
+  odeSwapSlotListFree(&_odeTrans);
+  odeSwapSlotListFree(&_odeMv);
   _odePlan = OdePoolPlan();
   _odePlanStale = true;
 }
