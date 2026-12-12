@@ -19,7 +19,16 @@ rho <- list(
 )
 specs2 <- list(f = "f", r = "r", ff = c("f", "f"), fr = c("f", "r"), rr = c("r", "r"))
 specs3 <- list(fff = c("f", "f", "f"), ffr = c("f", "f", "r"), frr = c("f", "r", "r"), rrr = c("r", "r", "r"))
+# the fourth order (censNormalPartials4: the second derivative of the Laplace log-determinant's seeds)
+specs4 <- list(
+  ffff = c("f", "f", "f", "f"),
+  fffr = c("f", "f", "f", "r"),
+  ffrr = c("f", "f", "r", "r"),
+  frrr = c("f", "r", "r", "r"),
+  rrrr = c("r", "r", "r", "r")
+)
 idx <- c(f = 0, r = 1, ff = 2, fr = 3, rr = 4, fff = 5, ffr = 6, frr = 7, rrr = 8)
+idx <- c(idx, ffff = 0, fffr = 1, ffrr = 2, frrr = 3, rrrr = 4)
 partial <- function(e, sp) {
   for (v in sp) {
     e <- d(e, v)
@@ -138,6 +147,12 @@ B <- list(
   M32 = genBlock("M3", specs2, "    "),
   M33 = genBlock("M3", specs3, "      ")
 )
+B4 <- list(
+  M2l = genBlock("M2l", specs4, "      "),
+  M2g = genBlock("M2g", specs4, "      "),
+  M4 = genBlock("M4", specs4, "    "),
+  M3 = genBlock("M3", specs4, "    ")
+)
 con <- file("censPartials_gen.c", "w")
 wl <- function(...) writeLines(paste0(...), con)
 wl("// GENERATED -- censored rho(f,r) partials; out[0..8]=rho_{f,r,ff,fr,rr,fff,ffr,frr,rrr}; rho=-logLik")
@@ -167,6 +182,22 @@ wl(B$M32)
 wl("    if (order >= 3) {")
 wl(B$M33)
 wl("    }")
+wl("  }")
+wl("}")
+wl("// GENERATED -- the fourth order: out[0..4]=rho_{ffff,fffr,ffrr,frrr,rrrr}")
+wl("static inline void censNormalPartials4(double cens, double limDv, double lim, double f, double r, double* out) {")
+wl("  double dv = limDv;")
+wl("  int hasFin = (R_FINITE(lim) && !ISNA(lim));")
+wl("  if (cens == 0.0 && hasFin) {            // M2")
+wl("    if (lim <= dv) {")
+wl(B4$M2l)
+wl("    } else {")
+wl(B4$M2g)
+wl("    }")
+wl("  } else if (hasFin) {                    // M4")
+wl(B4$M4)
+wl("  } else {                                // M3")
+wl(B4$M3)
 wl("  }")
 wl("}")
 close(con)

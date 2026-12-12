@@ -303,6 +303,19 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// foceiLagProbe_
+List foceiLagProbe_(NumericVector eta, int id, int mode);
+RcppExport SEXP _nlmixr2est_foceiLagProbe_(SEXP etaSEXP, SEXP idSEXP, SEXP modeSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericVector >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< int >::type id(idSEXP);
+    Rcpp::traits::input_parameter< int >::type mode(modeSEXP);
+    rcpp_result_gen = Rcpp::wrap(foceiLagProbe_(eta, id, mode));
+    return rcpp_result_gen;
+END_RCPP
+}
 // nTrustInnerGet
 int nTrustInnerGet();
 RcppExport SEXP _nlmixr2est_nTrustInnerGet() {
@@ -1510,6 +1523,31 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type ratio(ratioSEXP);
     Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
     rcpp_result_gen = Rcpp::wrap(npCondense_(lambda, psi, ratio, tol));
+    return rcpp_result_gen;
+END_RCPP
+}
+// nmTextReads
+bool nmTextReads(std::string txt, std::string nm);
+RcppExport SEXP _nlmixr2est_nmTextReads(SEXP txtSEXP, SEXP nmSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< std::string >::type txt(txtSEXP);
+    Rcpp::traits::input_parameter< std::string >::type nm(nmSEXP);
+    rcpp_result_gen = Rcpp::wrap(nmTextReads(txt, nm));
+    return rcpp_result_gen;
+END_RCPP
+}
+// nmPoolLayoutProblem
+std::string nmPoolLayoutProblem(CharacterVector mine, LogicalVector reads, CharacterVector pool);
+RcppExport SEXP _nlmixr2est_nmPoolLayoutProblem(SEXP mineSEXP, SEXP readsSEXP, SEXP poolSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< CharacterVector >::type mine(mineSEXP);
+    Rcpp::traits::input_parameter< LogicalVector >::type reads(readsSEXP);
+    Rcpp::traits::input_parameter< CharacterVector >::type pool(poolSEXP);
+    rcpp_result_gen = Rcpp::wrap(nmPoolLayoutProblem(mine, reads, pool));
     return rcpp_result_gen;
 END_RCPP
 }

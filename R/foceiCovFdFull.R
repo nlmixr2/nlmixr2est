@@ -329,3 +329,57 @@
   message("covGrad: not used, ", .why, "; using the finite-difference covariance")
   invisible(TRUE)
 }
+
+#' Say once when the covariance's R from the sweep was asked for and did not serve
+#'
+#' `options(nlmixr2est.outerHessianSweep = TRUE)` takes the covariance's R from the one-sweep exact
+#' Hessian (`fit$env$covRSweep` is `TRUE` when it served, and `fit$env$covRSource` names the route);
+#' a fit the sweep does not cover, or a run-time refusal, keeps the covariance routes it had.
+#' @param .ret focei fit environment
+#' @param .control the fit's `foceiControl()`
+#' @return invisibly the route name: `"sweep"`, or `"gradient"` / `"finite-difference"` / `"analytic"`
+#' @noRd
+.foceiCovSweepNote <- function(.ret, .control) {
+  .src <- if (identical(.control$covType, "analytic") && exists(".analyticCov", envir = .ret, inherits = FALSE)) {
+    "analytic"
+  } else if (isTRUE(.ret$covRGrad)) {
+    "gradient"
+  } else {
+    "finite-difference"
+  }
+  if (!isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE))) {
+    return(invisible(.src))
+  }
+  if (isTRUE(.ret$covRSweep)) {
+    .src <- "sweep"
+    # the exact information of parameters that are not separately identified is singular: say so (a
+    # finite-difference R hides it in its noise).  Condition number of R scaled to a unit diagonal, threshold 1e8
+    .R <- get0("R", envir = .ret, inherits = FALSE)
+    .d <- if (is.matrix(.R) && all(is.finite(.R)) && all(diag(.R) > 0)) 1 / sqrt(diag(.R))
+    .k <- if (!is.null(.d)) {
+      tryCatch(kappa(.R * tcrossprod(.d), exact = TRUE), error = function(e) NA_real_)
+    } else {
+      NA_real_
+    }
+    if (is.finite(.k) && .k > 1e8) {
+      message(sprintf(
+        paste0(
+          "covariance R from the sweep: numerically singular (condition number %.1e of the scaled matrix, above 1e8); ",
+          "a combination of parameters is not identified and its standard errors are not meaningful"
+        ),
+        .k
+      ))
+    }
+  } else if (!(is.numeric(.control$covMethod) && identical(as.integer(.control$covMethod), 0L))) {
+    .why <- get0("covSweepWhy", envir = .ret, inherits = FALSE)
+    if (is.null(.why)) {
+      .why <- tryCatch(.foceiHessianSweepPlan(.ret$ui)$why, error = function(e) NULL)
+    }
+    if (is.null(.why)) {
+      .why <- "the fit is outside its scope"
+    }
+    message("covariance R from the sweep: not used, ", .why, "; using the ", .src, " covariance")
+  }
+  assign("covRSource", .src, envir = .ret)
+  invisible(.src)
+}
