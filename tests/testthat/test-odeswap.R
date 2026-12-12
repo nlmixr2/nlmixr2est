@@ -375,4 +375,119 @@ nmTest({
     ## central-difference assertions in test-focei-fast-grad.R; what belongs HERE is that
     ## the pool was used at all, which pooledSolveN above asserts.
   })
+  test_that("the pool layout check: a parameter at another position or one the text reads that the pool lacks stops the fit", {
+    .chk <- function(mine, reads, pool) nlmixr2est:::nmPoolLayoutProblem(mine, reads, pool)
+    .pool <- c("THETA[1]", "THETA[2]", "ETA[1]")
+    # the same layout, or a prefix of the pool's
+    expect_identical(.chk(.pool, rep(TRUE, 3), .pool), "")
+    expect_identical(.chk(.pool[1:2], rep(TRUE, 2), .pool), "")
+    # another position
+    expect_match(.chk(c("THETA[2]", "THETA[1]", "ETA[1]"), rep(TRUE, 3), .pool), "another position")
+    # a name that is only declared, at another position, is read by nothing
+    expect_identical(.chk(c("THETA[2]", "THETA[1]", "ETA[1]"), c(FALSE, FALSE, TRUE), .pool), "")
+    # the pool model's THETA_1_ spelling is the same parameter
+    expect_identical(.chk(.pool, rep(TRUE, 3), c("THETA_1_", "THETA_2_", "ETA_1_")), "")
+    # a parameter the text reads that the pool does not have: read past the slice (its position holds a neighbour's value)
+    expect_match(.chk(c(.pool, "ke0"), rep(TRUE, 4), .pool), "'ke0' is not a parameter of the pool model")
+    # one that is only declared (a constant folded to a literal in the compiled text) is read by nothing
+    expect_identical(.chk(c(.pool, "ke0"), c(TRUE, TRUE, TRUE, FALSE), .pool), "")
+  })
+
+  test_that("a parameter an inner-family model declares but its compiled text only assigns is not read", {
+    skip_on_cran()
+    # the stiff effect-compartment model of test-focei-adjoint-check.R: ke0 is a constant the compiled text folds to 2000
+    .m <- function() {
+      ini({
+        tka <- log(1.5)
+        tcl <- log(2.7)
+        tv <- log(31.5)
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+        prop.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        ke0 <- 2000
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        d/dt(ce) <- ke0 * (center / v - ce)
+        ce ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .ui <- rxode2::rxode2(.m)
+    .mv <- rxode2::rxModelVars(.ui$foceiModel$predOnly)
+    .txt <- .mv$model[["normModel"]]
+    .read <- vapply(.mv$params, function(.p) nlmixr2est:::nmTextReads(.txt, .p), logical(1))
+    # ke0 is declared but only ever assigned (`ke0=2000;`): the model reads no value of the vector for it
+    expect_true("ke0" %in% .mv$params)
+    expect_match(.txt, "ke0=2000", fixed = TRUE)
+    expect_false(.read[["ke0"]])
+    expect_true(all(.read[setdiff(.mv$params, "ke0")]))
+    # a read after the assignment, or inside a longer expression, counts; a longer name does not
+    expect_false(nlmixr2est:::nmTextReads("x=1;ke0=2;y=ke00+1;", "ke0"))
+    expect_true(nlmixr2est:::nmTextReads("ke0=2;y=ke0+1;", "ke0"))
+    expect_true(nlmixr2est:::nmTextReads("y=ke0;ke0=2;", "ke0"))
+    expect_true(nlmixr2est:::nmTextReads("ke0=ke0+1;", "ke0"))
+    expect_true(nlmixr2est:::nmTextReads("if(ke0==1)y=2;", "ke0"))
+  })
+
+  test_that("a time-varying midpoint linCmt() fit: the outer model does not size the pool", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder())
+    # the inner model reads the hidden midpoint copies of the covariate (more parameters than the
+    # outer model has); with the outer model sizing the pool it read past the pool's parameter
+    # vector and the EBEs of three subjects stayed at zero (objective 773 for 538)
+    .f <- function() {
+      ini({
+        tka <- log(1.2); tcl <- log(2); tv <- log(20)
+        eta.cl ~ 0.09; eta.v ~ 0.04
+        lsd <- log(0.15)
+      })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl) * (wt / 70)^0.75; v <- exp(tv + eta.v); sd <- exp(lsd)
+        cp <- linCmt()
+        ll(err) ~ -0.5 * log(2 * pi) - log(sd * cp) - 0.5 * ((DV - cp) / (sd * cp))^2
+      })
+    }
+    set.seed(7)
+    d <- do.call(
+      rbind,
+      lapply(1:6, function(i) {
+        tt <- c(0, 0.5, 1, 2, 4, 6, 8, 12, 12, 14, 16, 20, 24, 36)
+        ev <- c(1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)
+        w0 <- runif(1, 50, 90)
+        data.frame(
+          ID = i,
+          TIME = tt,
+          EVID = ev,
+          AMT = ifelse(ev == 1, 100, 0),
+          CMT = ifelse(ev == 1, 1, 2),
+          wt = ifelse(tt < 8, w0, w0 * 1.3),
+          DV = ifelse(ev == 0, 3 * exp(-0.1 * tt) * exp(rnorm(length(tt), 0, 0.2)), 0)
+        )
+      })
+    )
+    .ctl <- function(fast) {
+      foceiControl(
+        fast = fast,
+        print = 0L,
+        covMethod = "",
+        maxOuterIterations = 0L,
+        rxControl = rxode2::rxControl(
+          covsInterpolation = "midpoint",
+          cores = 1L,
+          atol = 1e-10,
+          rtol = 1e-10,
+          atolSens = 1e-10,
+          rtolSens = 1e-10
+        )
+      )
+    }
+    fFast <- suppressMessages(suppressWarnings(nlmixr2(.f, d, "focei", .ctl(TRUE))))
+    fFd <- suppressMessages(suppressWarnings(nlmixr2(.f, d, "focei", .ctl(FALSE))))
+    expect_lt(abs(fFast$objf - fFd$objf), 0.01)
+  })
 })

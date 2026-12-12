@@ -1,0 +1,194 @@
+nmTest({
+  # adjointGrad = TRUE with an eta in a modeled bioavailability or lag: the tangent states of the eta
+  # sensitivities get the dose jump (rxode2::.rxAdjointDoseTangents()), so the gradient is served by the
+  # adjoint and equals the forward analytic gradient.
+  .skipDisc <- function() {
+    skip_on_cran()
+    skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
+    skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
+    skip_if_not(!is.null(.nmRxFun(".rxAdjointDoseTangents")), "this rxode2 does not jump the tangents at a dose")
+  }
+  .pk <- function(dose, ini, eta = "eta.cl ~ 0.1; eta.v ~ 0.08") {
+    .src <- c(
+      sprintf("ini({ tka <- 0.3; tcl <- -1; tv <- 1.5; %s; %s; add.sd <- 0.2; prop.sd <- 0.1 })", ini, eta),
+      "model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)",
+      sprintf("  %s", dose),
+      "  d/dt(depot) <- -ka * depot",
+      "  d/dt(center) <- ka * depot - cl / v * center",
+      "  cp <- center / v; cp ~ add(add.sd) + prop(prop.sd) })"
+    )
+    eval(parse(text = paste0("function() {\n", paste(.src, collapse = "\n"), "\n}")))
+  }
+  .sim <- function(mod, dcmt = "depot", n = 8L, dose = NULL, tobs = c(0.25, 0.5, 1, 2, 4, 8, 12, 24)) {
+    set.seed(5)
+    .ev <- if (is.null(dose)) rxode2::et(amt = 100, cmt = dcmt) else dose
+    .ev <- rxode2::et(.ev, tobs, cmt = "center")
+    .s <- as.data.frame(suppressWarnings(suppressMessages(rxode2::rxSolve(
+      mod,
+      .ev,
+      nSub = n,
+      returnType = "data.frame"
+    ))))
+    .idc <- if ("sim.id" %in% names(.s)) "sim.id" else "id"
+    .d <- do.call(
+      rbind,
+      lapply(seq_len(n), function(.i) {
+        .si <- .s[.s[[.idc]] == .i, , drop = FALSE]
+        .e <- as.data.frame(.ev)
+        .e <- .e[.e$evid != 0, , drop = FALSE]
+        .r <- data.frame(ID = .i, TIME = .e$time, EVID = 1L, AMT = .e$amt, CMT = dcmt, DV = NA_real_)
+        if ("rate" %in% names(.e)) {
+          .r$RATE <- .e$rate
+        }
+        if ("dur" %in% names(.e)) {
+          .r$DUR <- .e$dur
+        }
+        .o <- data.frame(
+          ID = .i,
+          TIME = .si$time,
+          EVID = 0L,
+          AMT = 0,
+          CMT = "center",
+          DV = pmax(.si$cp + stats::rnorm(nrow(.si), 0, 0.2), 1e-3)
+        )
+        if ("RATE" %in% names(.r)) {
+          .o$RATE <- 0
+        }
+        if ("DUR" %in% names(.r)) {
+          .o$DUR <- 0
+        }
+        rbind(.r, .o)
+      })
+    )
+    .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+  }
+  .ctl <- function(adj, it = 0L, sigdig = 8) {
+    foceiControl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = TRUE,
+      adjointGrad = adj,
+      outerOpt = "nlminb",
+      sigdig = sigdig,
+      maxOuterIterations = it,
+      maxInnerIterations = 300L,
+      rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12)
+    )
+  }
+  .fit <- function(mod, dat, adj, ...) suppressMessages(suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(adj, ...))))
+  .check <- function(mod, dat) {
+    .f0 <- .fit(mod, dat, FALSE)
+    .f1 <- .fit(mod, dat, TRUE)
+    .g0 <- .foceiGradDirect(.f0)
+    .g1 <- .foceiGradDirect(.f1)
+    expect_false(is.null(.g1))
+    expect_gt(.f1$env$nAdjSeeded, 0L)
+    expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-7)
+    expect_equal(.f1$objf, .f0$objf, tolerance = 1e-7)
+    expect_equal(as.matrix(.f1$etaMat), as.matrix(.f0$etaMat), tolerance = 1e-6, ignore_attr = TRUE)
+    .f1
+  }
+
+  test_that("an eta in the bioavailability, the lag and both is served by the adjoint", {
+    .skipDisc()
+    .mF <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", "tf <- 0.4", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1")
+    .mL <- .pk("alag(depot) <- exp(tlag + eta.lag)", "tlag <- -1", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.lag ~ 0.1")
+    .mB <- .pk(
+      "f(depot) <- 1 / (1 + exp(-(tf + eta.f))); alag(depot) <- exp(tlag + eta.lag)",
+      "tf <- 0.4; tlag <- -1",
+      "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1; eta.lag ~ 0.1"
+    )
+    .check(.mF, .sim(.mF))
+    .check(.mL, .sim(.mL))
+    .check(.mB, .sim(.mB))
+  })
+
+  test_that("a repeated bolus and an infusion of a data duration", {
+    .skipDisc()
+    .mB <- .pk(
+      "f(depot) <- 1 / (1 + exp(-(tf + eta.f))); alag(depot) <- exp(tlag + eta.lag)",
+      "tf <- 0.4; tlag <- -1",
+      "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1; eta.lag ~ 0.1"
+    )
+    .check(
+      .mB,
+      .sim(
+        .mB,
+        dose = rxode2::et(amt = 100, cmt = "depot", ii = 8, addl = 2),
+        tobs = c(0.25, 1, 2, 4, 8, 9, 12, 16, 20, 30)
+      )
+    )
+    .mI <- function() {
+      ini({ tcl <- -1; tv <- 1.5; tf <- -0.2; eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1; add.sd <- 0.2; prop.sd <- 0.1 })
+      model({
+        cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        d/dt(center) <- -cl / v * center
+        f(center) <- exp(tf + eta.f)
+        cp <- center / v; cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .d <- .sim(.mI, dcmt = "center", dose = rxode2::et(amt = 100, cmt = "center", dur = 2))
+    .check(.mI, .d)
+  })
+
+  test_that("a fit with an eta in the bioavailability and lag converges the same way", {
+    .skipDisc()
+    .mB <- .pk(
+      "f(depot) <- 1 / (1 + exp(-(tf + eta.f))); alag(depot) <- exp(tlag + eta.lag)",
+      "tf <- 0.4; tlag <- -1",
+      "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1; eta.lag ~ 0.1"
+    )
+    .d <- .sim(.mB, n = 10L)
+    .f0 <- .fit(.mB, .d, FALSE, it = 100L, sigdig = 3)
+    .f1 <- .fit(.mB, .d, TRUE, it = 100L, sigdig = 3)
+    expect_gt(.f1$env$nAdjSeeded, 0L)
+    expect_equal(.f1$objf, .f0$objf, tolerance = 5e-3)
+  })
+
+  test_that("steady state, a rate infusion and a mixed record set with such an eta are declined and named", {
+    .skipDisc()
+    .mF <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", "tf <- 0.4", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1")
+    .d <- .sim(.mF)
+    .d$SS <- 0L
+    .d$II <- 0
+    .d$RATE <- ifelse(.d$EVID == 1L, 50, 0) # (a steady-state infusion stays declined whatever the engine reports)
+    .d$SS[.d$EVID == 1L] <- 1L
+    .d$II[.d$EVID == 1L] <- 24
+    .msg <- character(0)
+    .f <- withCallingHandlers(
+      suppressWarnings(nlmixr2(.mF, .d, "focei", .ctl(TRUE))),
+      message = function(m) {
+        .msg <<- c(.msg, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    expect_equal(
+      sum(grepl("adjointGrad: a steady-state dose with an eta in a bioavailability or lag is not covered", .msg)),
+      1L
+    )
+    expect_equal(.f$env$nAdjSeeded, 0L)
+  })
+
+  test_that("a steady-state bolus with an eta in the bioavailability is covered with rxode2's etaDoseSs, declined and named without", {
+    .skipDisc()
+    .mF <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", "tf <- 0.4", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1")
+    .d <- .sim(.mF)
+    .d$SS <- ifelse(.d$EVID == 1L, 1L, 0L)
+    .d$II <- ifelse(.d$EVID == 1L, 24, 0)
+    if (.foceiAdjointDoseCaps()[["etaDoseSs"]]) {
+      .check(.mF, .d)
+    } else {
+      .msg <- character(0)
+      .f <- withCallingHandlers(
+        suppressWarnings(nlmixr2(.mF, .d, "focei", .ctl(TRUE))),
+        message = function(m) {
+          .msg <<- c(.msg, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+      expect_equal(sum(grepl("a steady-state dose with an eta in a bioavailability or lag is not covered", .msg)), 1L)
+      expect_equal(.f$env$nAdjSeeded, 0L)
+    }
+  })
+})
