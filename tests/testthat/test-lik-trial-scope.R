@@ -29,30 +29,31 @@ nmTest({
     # a step budget too small for any subject, so every solve fails and retries
     pts <- rbind(c(0, 0, 0), c(8, 0, 6))
 
-    .psiAfter <- function(trial, cores = 1L) {
+    .psiAfter <- function(cores) {
       ctl <- npagControl(
         rxControl = rxode2::rxControl(maxsteps = 40L, cores = cores)
       )
       .npInnerSetup(ui, dat, matrix(0, N, 3L), ctl)
       on.exit(.npInnerFree())
       n0 <- .odeSwapInfo()$likTrialRelaxN
-      r <- npBuildPsiTrial_(pts, cores, trial)
-      r$trialRelaxN <- .odeSwapInfo()$likTrialRelaxN - n0
-      r
+      base <- npBuildPsiTrial_(pts, cores, FALSE)
+      n1 <- .odeSwapInfo()$likTrialRelaxN
+      trial <- npBuildPsiTrial_(pts, cores, TRUE)
+      trial$trialRelaxN <- .odeSwapInfo()$likTrialRelaxN - n1
+      base$trialRelaxN <- n1 - n0
+      list(base = base, trial = trial)
     }
 
-    base <- .psiAfter(FALSE)
-    # outside the scope the failed solves leave every subject loosened
-    expect_true(all(base$tolFactor > 1))
-    expect_equal(base$trialRelaxN, 0)
-
-    # inside it the same retries ran, and the tolerances were put back, also
-    # when the subjects are solved on OpenMP workers
     for (cores in c(1L, 2L)) {
-      trial <- .psiAfter(TRUE, cores)
-      expect_gt(trial$trialRelaxN, 0)
-      expect_equal(trial$tolFactor, rep(1, N))
-      expect_equal(c(trial$atol, trial$rtol), c(trial$atol0, trial$rtol0))
+      r <- .psiAfter(cores)
+      # outside the scope the failed solves leave every subject loosened
+      expect_true(all(r$base$tolFactor > 1))
+      expect_equal(r$base$trialRelaxN, 0)
+      # inside it the same retries ran, from the loosened factors, and each
+      # subject's factor was put back as it was, also on OpenMP workers
+      expect_gt(r$trial$trialRelaxN, 0)
+      expect_equal(r$trial$tolFactor, r$base$tolFactor)
+      expect_equal(c(r$trial$atol, r$trial$rtol), c(r$trial$atol0, r$trial$rtol0))
     }
   })
 })

@@ -1679,5 +1679,6 @@ List odeSwapInfo_() {
     _["impThetaSensHarvestN"] = (double)impThetaSensHarvestN(),
     _["likDensityOnlyN"] = (double)likDensityOnlyN(),
     _["likTrialRelaxN"] = (double)likTrialRelaxN(),
+    _["likTrialScopeN"] = (double)likTrialScopeN(),
     _["tablePoolSolveN"] = (double)tablePoolSolveN());
 }

@@ -3409,9 +3409,14 @@ int likDensityOnlyN() { return _likDensityOnlyN.load(std::memory_order_relaxed);
 
 static std::atomic<int> _likInner0TrialDepth(0);
 static std::atomic<int> _likTrialRelaxN(0);
-void likInner0TrialBegin() { _likInner0TrialDepth.fetch_add(1, std::memory_order_relaxed); }
+static std::atomic<int> _likTrialScopeN(0);
+void likInner0TrialBegin() {
+  _likInner0TrialDepth.fetch_add(1, std::memory_order_relaxed);
+  _likTrialScopeN.fetch_add(1, std::memory_order_relaxed);
+}
 void likInner0TrialEnd() { _likInner0TrialDepth.fetch_sub(1, std::memory_order_relaxed); }
 int likTrialRelaxN() { return _likTrialRelaxN.load(std::memory_order_relaxed); }
+int likTrialScopeN() { return _likTrialScopeN.load(std::memory_order_relaxed); }
 
 // Solve `slot` for one subject, retrying a bad solve with only this subject's
 // tolerance loosened (the global factor races under a subject-parallel loop) and

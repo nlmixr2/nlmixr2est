@@ -15,5 +15,7 @@ struct LikInner0TrialScope {
 };
 // Trial-scoped likInner0() solves that needed a retry (odeSwapInfo_()$likTrialRelaxN).
 int likTrialRelaxN();
+// Trial scopes opened (odeSwapInfo_()$likTrialScopeN).
+int likTrialScopeN();
 
 #endif
