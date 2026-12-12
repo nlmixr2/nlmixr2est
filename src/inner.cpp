@@ -857,6 +857,9 @@ struct focei_options {
   mat omega;
   mat omegaInv;
   mat cholOmegaInv;
+  // foceiControl(etaPriorWeight=): omegaInv holds W Omega^-1 W, W = diag(sqrt(w))
+  arma::vec etaPriorW;
+  bool etaPriorWOn = false;
   // ini({}) prior spec (nlmixr2/rxode2#1270, nlmixr2/nlmixr2est#929/#931):
   // built once by .nlmixr2BuildPriorSpec() (R/priors.R), NULL for a model
   // with no prior.  Owned by the R external pointer object living at
@@ -2192,12 +2195,46 @@ static void foceiOmegaFastTry(const double *omBlock) {
   if (foceiOmegaFastVerify(t0)) _omFastState = 1;
 }
 
+// Weight the inner eta prior: omegaInv -> W Omega^-1 W (only cholOmegaInv and
+// the log-determinant keep the population Omega).
+static inline void foceiEtaPriorWApply() {
+  if (!op_focei.etaPriorWOn || op_focei.omegaInv.n_rows != op_focei.etaPriorW.n_elem) return;
+  op_focei.omegaInv = op_focei.omegaInv % (op_focei.etaPriorW * op_focei.etaPriorW.t());
+}
+
+// Read etaPriorWeight, recycling a scalar to every eta; false when absent.
+static bool foceiEtaPriorWRead(List &foceiO, arma::vec &w) {
+  if (op_focei.neta == 0 || !foceiO.containsElementNamed("etaPriorWeight") ||
+      Rf_isNull(foceiO["etaPriorWeight"])) return false;
+  w = as<arma::vec>(foceiO["etaPriorWeight"]);
+  if (w.n_elem == 1 && op_focei.neta > 1) w = arma::vec(op_focei.neta, arma::fill::value(w[0]));
+  return true;
+}
+
+// foceiControl(etaPriorWeight=): NULL or all ones leaves the prior untouched.
+static void foceiEtaPriorWSetup(List &foceiO) {
+  op_focei.etaPriorWOn = false;
+  op_focei.etaPriorW.reset();
+  arma::vec w;
+  if (!foceiEtaPriorWRead(foceiO, w) || arma::all(w == 1.0)) return;
+  if (w.n_elem != op_focei.neta) {
+    Rcpp::stop("'etaPriorWeight' needs %d values (one per eta), not %d",
+               (int)op_focei.neta, (int)w.n_elem);
+  }
+  if (op_focei.maxOuterIterations > 0) {
+    Rcpp::stop("'etaPriorWeight' only applies without outer iterations (est=\"posthoc\")");
+  }
+  op_focei.etaPriorW = arma::sqrt(w); // W = diag(sqrt(w))
+  op_focei.etaPriorWOn = true;
+}
+
 static void foceiOmegaFromTheta(const double *omBlock) {
   if (op_focei.omegan == 0) return;
   if (getenv("NLMIXR2_NO_FAST_OMEGA") == NULL && op_focei.fo != 1) {
     if (_omFastState == 0) foceiOmegaFastTry(omBlock);
     if (_omFastState == 1) {
       foceiOmegaFastCompute(omBlock);
+      foceiEtaPriorWApply();
       return;
     }
   }
@@ -2210,6 +2247,7 @@ static void foceiOmegaFromTheta(const double *omBlock) {
     op_focei.omegaInv = getOmegaInv();
     op_focei.cholOmegaInv = getCholOmegaInv();
     op_focei.logDetOmegaInv5 = getOmegaDet();
+    foceiEtaPriorWApply();
   }
 }
 
@@ -4666,7 +4704,9 @@ double LikInner2(double *eta, int likId, int id) {
         arma::mat U;
         if (!arma::chol(U, curOmegaInv())) return NA_REAL;
         S = arma::inv(arma::trimatu(U));
-        logDetS = -curLogDetOmegaInv5();
+        // a weighted prior (etaPriorWeight) is not the Omega the log-det holds
+        logDetS = op_focei.etaPriorWOn ? -arma::sum(arma::log(U.diag())) :
+          -curLogDetOmegaInv5();
       } else {
         if (id >= (int)_aqStartSet.size()) return NA_REAL;
         double *cs = &_aqStartCenter[(size_t)id*ne];
@@ -7081,6 +7121,7 @@ void innerOpt() {
     foceiOmegaEnvSyncFromTail(); // fast omega path leaves the env theta stale
     op_focei.omegaInv=getOmegaInv();
     op_focei.logDetOmegaInv5 = getOmegaDet();
+    foceiEtaPriorWApply();
     if (innerOptTrustFamily(op_focei.innerOpt)) {
       // trust-region parscale needs Omega (not just its inverse) refreshed on
       // the same cadence as omegaInv -- op_focei.omega is otherwise only kept
@@ -7449,6 +7490,10 @@ static bool foceiCurrentOmega(arma::mat &Omega) {
     Omega = arma::inv_sympd(op_focei.omegaInv);
   } catch (...) {
     return false;
+  }
+  if (op_focei.etaPriorWOn && Omega.n_rows == op_focei.etaPriorW.n_elem) {
+    // inv(W Oi W) = W^-1 Omega W^-1
+    Omega = Omega % (op_focei.etaPriorW * op_focei.etaPriorW.t());
   }
   return true;
 }
@@ -11323,6 +11368,7 @@ NumericVector foceiSetup_(const RObject &obj,
     as<int>(foceiO["etaRestart"]) : 0;
   op_focei.finalEtaTol = foceiO.containsElementNamed("finalEtaTol") ?
     as<double>(foceiO["finalEtaTol"]) : R_PosInf;
+  foceiEtaPriorWSetup(foceiO);
   op_focei.aboveStartTol = foceiO.containsElementNamed("aboveStartTol") ?
     as<double>(foceiO["aboveStartTol"]) : 0.01;
   foceiEbeCheckSetup(foceiO);
@@ -28563,6 +28609,13 @@ static arma::mat vaePenOmegaWith(const arma::vec &omegaV) {
   return om;
 }
 
+// free (unfixed, positive) diagonal entries of the vae omega
+static void vaePenFreeDiag(const arma::vec &omegaCur, const LogicalVector &omegaFix,
+                           std::vector<arma::uword> &fr, std::vector<arma::uword> &fc) {
+  for (arma::uword k = 0; k < omegaCur.n_elem; ++k)
+    if (!omegaFix[k] && omegaCur[k] > 0) { fr.push_back(k); fc.push_back(k); }
+}
+
 // the second-moment matrix the vae omega M-step penalty is fit to
 static arma::mat vaePenOmegaMoments(const arma::mat &S, const arma::vec &omegaCur,
                                     const arma::vec &omegaRaw, const arma::mat &dev,
@@ -28586,8 +28639,7 @@ static bool vaePenOmegaCur(arma::vec &omegaCur, const arma::vec &omegaRaw,
   if (nlmixrPenNPop() == 0) return false;
   arma::mat S = vaePenOmegaWith(omegaCur);
   std::vector<arma::uword> fr, fc;
-  for (arma::uword k = 0; k < omegaCur.n_elem; ++k)
-    if (!omegaFix[k] && omegaCur[k] > 0) { fr.push_back(k); fc.push_back(k); }
+  vaePenFreeDiag(omegaCur, omegaFix, fr, fc);
   const bool off = offT != NULL && offFree != NULL && offT->n_rows == S.n_rows &&
     offFree->n_rows == S.n_rows;
   arma::mat Sm = vaePenOmegaMoments(S, omegaCur, omegaRaw, dev, N, offT, off);
