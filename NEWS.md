@@ -20,6 +20,10 @@
 
 ## Bug fixes
 
+- `est = "laplace"` and `est = "agq"`: a subject whose log-likelihood is below about -745 no longer counts as a failed
+  solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
+  message, or the fit stopped with "the ODE solve failed for every subject" when all subjects were like this.
+
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
