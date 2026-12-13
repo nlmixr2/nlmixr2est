@@ -142,6 +142,7 @@ nmTest({
 
   test_that("AGQ (nAGQ > 1) uses the same minimal second-order grid as nAGQ = 1", {
     skip_if_not_installed("symengine")
+    skip_if_no_sens_subset()
     skip_on_cran()
     .a3 <- .mgOuter(.mgModel, 3L)
     expect_false(is.null(.a3))
@@ -152,6 +153,7 @@ nmTest({
 
   test_that("AGQ with the analytic outer Hessian (outerOpt = \"trust\") keeps the full second-order grid", {
     skip_if_not_installed("symengine")
+    skip_if_no_sens_subset()
     skip_on_cran()
     expect_gt(
       length(rxode2::rxState(.mgOuter(.mgModel, 3L, "trust")$augMod)),
