@@ -7712,7 +7712,7 @@ private:
     current_saem_state->_saemMixest = 0;
     // an undefined loss must lose the argmin, not win it by comparing false
     vec L = sum(DYFhyp, 0).t();
-    L.elem(find_nonfinite(L)).fill(1e300);
+    L.elem(find_nonfinite(L)).fill(datum::inf);
     return L;
   }
 
