@@ -580,31 +580,10 @@ nmTest({
   # subjects' terms and is off)
   test_that("a subject the objective penalizes (non-zero observation at a zero prediction) has a zero gradient", {
     .skipAdj()
-    .st <- new.env()
-    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
-      .st$g <- as.numeric(gr(par))
-      .st$fd <- vapply(
-        seq_along(par),
-        function(.i) {
-          .D <- vapply(
-            c(2e-3, 1e-3),
-            function(.h) {
-              .e <- numeric(length(par))
-              .e[.i] <- .h * max(abs(par[.i]), 0.1)
-              (fn(par + .e) - fn(par - .e)) / (2 * .e[.i])
-            },
-            numeric(1)
-          )
-          (4 * .D[2] - .D[1]) / 3
-        },
-        numeric(1)
-      )
-      list(x = par, convergence = 0L, message = "probe")
-    }
-    .r <- .fitMsg(.prop, nlmixr2data::theo_sd, .ctl(TRUE, outerOpt = .hook))
+    .r <- .probe(.prop, nlmixr2data::theo_sd, TRUE)
     expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 0L)
     expect_gt(.r$fit$env$nAdjSeeded, 0L)
-    expect_equal(.st$g, .st$fd, tolerance = 1e-3)
+    expect_equal(.r$g, .r$fd, tolerance = 1e-3)
   })
 
   # Written as ll(), the generated second derivative of the density leaves a protected 0 / 0 in the objective's own
