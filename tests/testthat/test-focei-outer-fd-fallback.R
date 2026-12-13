@@ -695,6 +695,8 @@ nmTest({
     e0 <- .fbRefitEnv(fit, ids)
     expect_gt(as.integer(e0$nOuterFdInd), 0L)
     expect_equal(as.integer(e0$nOuterFdFitTol), 0L)
+    gProbe <- e0$.gradDirectFirst
+    expect_equal(length(gProbe), np)
 
     for (leg in c("fail", "relax")) {
       e1 <- .fbRefitEnv(fit, ids, leg)
@@ -705,6 +707,9 @@ nmTest({
       g1 <- e1$.gradDirectFirst
       expect_equal(length(g1), np)
       expect_true(all(is.finite(g1)))
+      # taken at a different (the fit's) tolerance: a retry still at the probe tolerance
+      # would reproduce the probe-tolerance gradient exactly
+      expect_false(isTRUE(all.equal(g1, gProbe, tolerance = 1e-12)))
       # the substituted contribution is still the flagged subjects' slope
       fd <- g1 - unname(gSkip)
       relL2 <- sqrt(sum((fd - an)^2)) / sqrt(sum(an^2))
