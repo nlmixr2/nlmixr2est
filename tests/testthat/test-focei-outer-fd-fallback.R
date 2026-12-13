@@ -26,6 +26,7 @@ nmTest({
   .fbClearHooks <- function() {
     Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
     Sys.unsetenv("NLMIXR2EST_OUTER_FD_SKIP")
+    Sys.unsetenv("NLMIXR2EST_OUTER_FD_LEG_FAIL")
   }
 
   .fbModel <- function() {
@@ -648,5 +649,75 @@ nmTest({
       cOn[["params"]] == cOff[["params"]] &&
         cOn[["slopes"]] == cOff[["slopes"]]
     )
+  })
+
+  # Re-enter the fit at its converged point (as .foceiGradDirect does) and keep the env,
+  # which holds the counters that show which route produced the gradient.
+  .fbRefitEnv <- function(fit, ids, leg = NULL) {
+    .fbClearHooks()
+    on.exit(.fbClearHooks(), add = TRUE)
+    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = paste(ids, collapse = ","))
+    if (!is.null(leg)) {
+      Sys.setenv(NLMIXR2EST_OUTER_FD_LEG_FAIL = leg)
+    }
+    .ctl <- fit$foceiControl
+    .ctl$maxInnerIterations <- 0L
+    .ctl$maxOuterIterations <- 0L
+    .ctl$calcTables <- FALSE
+    .ctl$covMethod <- 0L
+    .ctl$etaMat <- .fitEtaMat(fit)
+    .f2 <- suppressMessages(suppressWarnings(
+      nlmixr2(.uiPinTheta(fit$ui, fit), getData(fit), "focei", control = .ctl)
+    ))
+    .f2$env
+  }
+
+  test_that("a failed or loosened FD leg is differenced again at the fit tolerance (#1887)", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .fbClearHooks()
+    on.exit(.fbClearHooks(), add = TRUE)
+
+    fit <- suppressMessages(suppressWarnings(nlmixr2(
+      .fbModel,
+      nlmixr2data::theo_sd,
+      "focei",
+      foceiControl(print = 0L, covMethod = "", fast = TRUE, sigdig = 3, calcTables = FALSE, maxOuterIterations = 3L)
+    )))
+    ids <- c(2L, 7L)
+    gRef <- .fbGrad(fit)
+    np <- length(gRef)
+    expect_equal(np, 7L)
+    gSkip <- .fbGrad(fit, ids, skip = TRUE)
+    an <- gRef - gSkip
+
+    # Without a bad leg the difference stays at the probe tolerance.
+    e0 <- .fbRefitEnv(fit, ids)
+    expect_gt(as.integer(e0$nOuterFdInd), 0L)
+    expect_equal(as.integer(e0$nOuterFdFitTol), 0L)
+
+    for (leg in c("fail", "relax")) {
+      e1 <- .fbRefitEnv(fit, ids, leg)
+      # re-run at the fit tolerance, and the result folded into the analytic gradient
+      expect_equal(as.integer(e1$nOuterFdFitTol), length(ids))
+      expect_equal(as.integer(e1$nOuterFdInd), length(ids))
+      expect_gt(as.integer(e1$nAnalyticGradDirect), 0L)
+      g1 <- e1$.gradDirectFirst
+      expect_equal(length(g1), np)
+      expect_true(all(is.finite(g1)))
+      # the substituted contribution is still the flagged subjects' slope
+      fd <- g1 - unname(gSkip)
+      relL2 <- sqrt(sum((fd - an)^2)) / sqrt(sum(an^2))
+      expect_lt(relL2, 0.05)
+    }
+
+    # Still no finite difference at the fit tolerance: the gradient declines.
+    e2 <- .fbRefitEnv(fit, ids, "always")
+    expect_equal(as.integer(e2$nOuterFdFitTol), length(ids))
+    expect_equal(as.integer(e2$nOuterFdInd), 0L)
+    expect_false(exists(".gradDirectFirst", envir = e2, inherits = FALSE))
+    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "2,7", NLMIXR2EST_OUTER_FD_LEG_FAIL = "always")
+    expect_null(.foceiGradDirect(fit))
+    .fbClearHooks()
   })
 })
