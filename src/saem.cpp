@@ -7689,24 +7689,18 @@ private:
         applyCensLoss(DYFhyp, _scratch_indio, censk, yt, _scratch_limitT,
                       _scratch_ftAr, _scratch_gAr);
       }
-    } else if (distribution == 2) {
+    } else {
       for (int k = 0; k < nmc; k++) {
         vec fk = fHyp.subvec(k * ntotal, (k + 1) * ntotal - 1);
         uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
-        DYFhyp(indio_k) = -y % log(fk) + fk;
-      }
-    } else if (distribution == 3) {
-      for (int k = 0; k < nmc; k++) {
-        vec fk = fHyp.subvec(k * ntotal, (k + 1) * ntotal - 1);
-        uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
-        DYFhyp(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
-      }
-    } else if (distribution == 4) {
-      // general likelihood: the prediction column is the per-observation loglik
-      for (int k = 0; k < nmc; k++) {
-        vec fk = fHyp.subvec(k * ntotal, (k + 1) * ntotal - 1);
-        uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
-        DYFhyp(indio_k) = -fk;
+        if (distribution == 2) {
+          DYFhyp(indio_k) = -y % log(fk) + fk;
+        } else if (distribution == 3) {
+          DYFhyp(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
+        } else if (distribution == 4) {
+          // general likelihood: the prediction column is the per-observation loglik
+          DYFhyp(indio_k) = -fk;
+        }
       }
     }
     current_saem_state->_saemMixest = 0;
