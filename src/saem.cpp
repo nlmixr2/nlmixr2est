@@ -7710,7 +7710,10 @@ private:
       }
     }
     current_saem_state->_saemMixest = 0;
-    return sum(DYFhyp, 0).t();
+    // an undefined loss must lose the argmin, not win it by comparing false
+    vec L = sum(DYFhyp, 0).t();
+    L.elem(find_nonfinite(L)).fill(1e300);
+    return L;
   }
 
   // Model-aware naive classification, used for MSAEM's stratified init (once
