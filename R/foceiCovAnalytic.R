@@ -2322,6 +2322,15 @@
   .k <- dirs[dirs %in% .v]
   if (is.null(.v) || !length(.k)) dirs else .k
 }
+# Does the installed rxode2 address a symmetric second-order grid in its dose jumps?
+.foceiSymDoseOk <- function() {
+  is.function(tryCatch(utils::getFromNamespace(".rxEventSensSymLayout", "rxode2"), error = function(e) NULL))
+}
+# Does rxode2 accept the model's second-order layout with its modeled dose parameters?
+.foceiSymGuardOk <- function(model) {
+  .g <- tryCatch(utils::getFromNamespace(".rxSensSymmetricGuard", "rxode2"), error = function(e) NULL)
+  is.function(.g) && !inherits(try(.g(model), silent = TRUE), "try-error")
+}
 #' Dosing-modifier variables (`rx_<f|lag|alag|rate|dur>_<state>_`) of a pruned sensitivity env.
 #' @param .s pruned sensitivity environment
 #' @return character vector of variable names
@@ -2329,14 +2338,45 @@
 .foceiAnalyticDoseVars <- function(.s) {
   grep("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = .s, all.names = TRUE), value = TRUE)
 }
+#' Can the 2nd-order sensitivities use rxode2's symmetric (unordered pair) layout?
+#'
+#' Not with a modeled f()/alag()/rate()/dur() or an mtime(): their event jumps index the
+#' full ordered pair grid, so a symmetric build integrates wrong 2nd-order states.
+#' @param .s pruned sensitivity environment
+#' @return logical
+#' @noRd
+.foceiAnalyticSymOk <- function(.s) {
+  # ..mtime also carries rx_time_pk and fixed time switches, which are not jumps
+  length(.foceiAnalyticDoseVars(.s)) == 0L &&
+    !any(grepl("^mtime\\(", get0("..mtime", envir = .s, inherits = FALSE))) &&
+    !any(vapply(
+      c("..mtimeOrd", "..mtimeVars", "..eventVars"),
+      function(.v) {
+        length(get0(.v, envir = .s, inherits = FALSE)) > 0L
+      },
+      logical(1)
+    ))
+}
 #' @param order sensitivity tier: 2 (default) emits the 1st and 2nd-order chains; 1 emits
 #'   the 1st-order chain only, for a consumer needing just a/aR (the AGQ quadrature nodes
 #'   never read A/AR/RsigDir).  With `order = 1` the reader zero-fills A/AR naturally:
 #'   `P2`/`P2r` are empty, so `cols$f2`/`cols$rvar2` are `character(0)` and the A/AR fill
 #'   loops never execute.
 #' @noRd
-.foceiAnalyticAugModelDirs <- function(ui, dirs, order = 2L, third = FALSE, llik = .foceiOuterLlik(ui)) {
+.foceiAnalyticAugModelDirs <- function(
+  ui,
+  dirs,
+  order = 2L,
+  third = FALSE,
+  llik = .foceiOuterLlik(ui),
+  minimal = FALSE
+) {
   order <- as.integer(order)
+  minimal <- isTRUE(minimal) &&
+    order >= 2L &&
+    "symmetric" %in% names(formals(rxode2::.rxSens)) &&
+    (!isTRUE(third) ||
+      is.function(get0(".rxSensSymGrid3", asNamespace("rxode2"))))
   .key <- tryCatch(
     paste0(
       rxUiGet.foceiModelDigest(list(ui)),
@@ -2354,7 +2394,8 @@
       "|lcn",
       rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L),
       if (isTRUE(third) && order >= 2L) "|f3",
-      if (isTRUE(llik)) "|llk"
+      if (isTRUE(llik)) "|llk",
+      if (minimal) "|min"
     ),
     error = function(e) NULL
   )
@@ -2437,6 +2478,24 @@
       if (length(.st) > 0L && length(.s1) == 0L) {
         return(.foceiAnalyticNote("no state sensitivities"))
       }
+      # modeled f()/alag()/rate()/dur(): the dose jumps need rxode2 to know the pair layout
+      .dosed <- length(.foceiAnalyticDoseVars(.s)) > 0L
+      if (.dosed && minimal && !.foceiSymDoseOk()) {
+        minimal <- FALSE
+      }
+      .etaM <- .mfDirs[startsWith(.mfDirs, "ETA_")]
+      # stored name of the 2nd-order pair (a, b): (eta, eta) with the earlier eta first, (theta, eta);
+      # of the 3rd-order triple: (theta, eta, eta) with the etas ordered, or three etas ordered
+      .pair2 <- function(.d) {
+        if (minimal && length(.d) == 2L) {
+          .ie <- startsWith(.d, "ETA_")
+          if ((.ie[1L] && !.ie[2L]) || (all(.ie) && match(.d[1L], .etaM) > match(.d[2L], .etaM))) .d <- rev(.d)
+        } else if (minimal && length(.d) == 3L) {
+          .ie <- startsWith(.d, "ETA_")
+          .d <- c(.d[!.ie], .d[.ie][order(match(.d[.ie], .etaM))])
+        }
+        .d
+      }
       .pred <- get("rx_pred_", .s)
       # residual variance rx_r_ (any structure) with its own 1st/2nd sensitivity chains,
       # exactly like the prediction -- so R and dR/ddir, d2R/ddir2 come from the SOLVE
@@ -2462,7 +2521,8 @@
       .Dn <- function(.e, .v) symengine::D(symengine::S(.e), symengine::S(.v))
       # Name of a sensitivity state.  A direction that moves no state has none (zero).  In the symmetric
       # layout (.symL) each unordered set of directions is one state: a direction that is not an eta first,
-      # then the etas in order (a theta-theta pair has no state and is never asked for).
+      # then the etas in order (a theta-theta pair has no state and is never asked for).  The minimal
+      # grid names its states with .pair2.
       .symL <- FALSE
       .sS <- function(.j, ...) {
         .d <- c(...)
@@ -2472,6 +2532,8 @@
             stop("no symmetric sensitivity state for two non-eta directions", call. = FALSE)
           }
           .d <- c(.d[!.ie], .d[.ie][order(match(.d[.ie], .e3t))])
+        } else {
+          .d <- .pair2(.d)
         }
         paste0("rx__sens_", .j, "_BY_", paste(.d, collapse = "_BY_"), "__")
       }
@@ -2610,8 +2672,15 @@
         character(0)
       } else if (.symL) {
         .nmRxSens(.s, .tDirs, .e3t, symmetric = TRUE)
+      } else if (minimal) {
+        # minimal grid: the gradient kernel reads only S_eta,dir, so integrate the eta x dir pairs
+        # (eta-eta once, theta-eta once) instead of the full ordered d x d grid
+        .nmRxSens(.s, c(.e3t, setdiff(.tDirs, .e3t)), .e3t, symmetric = TRUE)
       } else {
-        .nmRxSens(.s, .tDirs, .tDirs)
+        # the pair lists below read each unordered pair once (i before j), so the symmetric layout
+        # stores each pair once.  Not for the third-order build (its 3rd-order states read the
+        # full pair grid) or event jumps (.foceiAnalyticSymOk).
+        .nmRxSens(.s, .tDirs, .tDirs, symmetric = !isTRUE(third) && .foceiAnalyticSymOk(.s))
       }
       # f2_i_j == f2_j_i, so only the i<=j triangle is differentiated/compiled (~2x off
       # the dominant model-build cost); the reader mirrors A[,i,j]=A[,j,i].
@@ -2625,13 +2694,19 @@
         .P2 <- .P2[0L, , drop = FALSE]
         .P2r <- .P2r[0L, , drop = FALSE]
       }
-      # symmetric layout: only the pairs with an eta (a covariate direction counts as its eta) are needed;
-      # a (theta, theta) pair has no state and no consumer
-      if (.symL) {
+      # symmetric layout / minimal grid: only the pairs with an eta are integrated/read (on the ll() route a
+      # covariate direction counts as its eta); the reader zero-fills the rest
+      if (.symL || minimal) {
         .effD <- function(.d) {
+          if (is.null(.lapU)) {
+            return(.d)
+          }
           vapply(.d, function(.x) if (is.null(.covMap[[.x]])) .x else .covMap[[.x]]$etaDir, "")
         }
         .P2 <- .P2[startsWith(.effD(.P2$i), "ETA_") | startsWith(.effD(.P2$j), "ETA_"), , drop = FALSE]
+      }
+      if (minimal) {
+        .P2r <- .P2r[startsWith(.P2r$i, "ETA_") | startsWith(.P2r$j, "ETA_"), , drop = FALSE]
       }
       # model directions first (they define the columns the covariate columns scale), covariate
       # directions after -- rxode2 evaluates assignments in order.
@@ -2673,6 +2748,8 @@
           character(0)
         } else if (.symL) {
           rxode2::.rxSens(.s, .tDirs, .e3t, .e3t, symmetric = TRUE)
+        } else if (minimal) {
+          rxode2::.rxSens(.s, c(.e3t, setdiff(.tDirs, .e3t)), .e3t, .e3t, symmetric = TRUE)
         } else {
           rxode2::.rxSens(.s, .e3t, .e3t, c(.e3t, setdiff(.tDirs, .e3t)))
         }
@@ -2687,8 +2764,8 @@
             for (.a in .e3t) {
               .e <- .e + .Dn(.e2, .sS(.j, .a)) * .sn1(.j, .a, .r)
               for (.b in .e3t) {
-                # symmetric layout: x_ab is one state, counted once
-                if (.symL && match(.b, .e3t) < match(.a, .e3t)) {
+                # symmetric layout / minimal grid: x_ab is one state, counted once
+                if ((.symL || minimal) && match(.b, .e3t) < match(.a, .e3t)) {
                   next
                 }
                 .e <- .e + .Dn(.e2, .sS(.j, .a, .b)) * .sn1(.j, .a, .b, .r)
@@ -3069,9 +3146,14 @@
       # (forward variational jumps at dose times) for the sensitivity compartments.  `cols`
       # precomputes solve-output column names/index maps; `cores` carries the fit's rxControl thread
       # count so the batched solves run parallel; `key` seeds the per-fit event-table reuse cache.
+      .augMod <- .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
+      # a layout rxode2's dose jumps refuse: use the full grid instead
+      if (minimal && .dosed && !.foceiSymGuardOk(.augMod)) {
+        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE))
+      }
       list(
         # joined here so a failed background build takes this tryCatch's fallback
-        augMod = .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui)),
+        augMod = .augMod,
         dirs = dirs,
         ndir = length(dirs),
         fDirs = .fDirs,

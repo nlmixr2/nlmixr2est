@@ -87,6 +87,10 @@ likInner <- function(eta, id = 1L) {
     .Call(`_nlmixr2est_foceiCalcGradGet`)
 }
 
+.foceiOuterDeclined <- function() {
+    .Call(`_nlmixr2est_foceiOuterDeclinedGet`)
+}
+
 foceiLapChain <- function(M, lap, iiF, jjF, nd, i3, j3, k3) {
     .Call(`_nlmixr2est_foceiLapChain`, M, lap, iiF, jjF, nd, i3, j3, k3)
 }
@@ -755,8 +759,8 @@ saemGainFrozenSkipN_ <- function() {
     .Call(`_nlmixr2est_saemGainFrozenSkipN_`)
 }
 
-saemSeedLayoutTest_ <- function(nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter, nuFirst, nuMass) {
-    .Call(`_nlmixr2est_saemSeedLayoutTest_`, nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter, nuFirst, nuMass)
+saemSeedLayoutTest_ <- function(nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter, nuFirst, nuMass, covStart, nmcCov) {
+    .Call(`_nlmixr2est_saemSeedLayoutTest_`, nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter, nuFirst, nuMass, covStart, nmcCov)
 }
 
 saemAutoStopTest_ <- function(trajR, window, consec, rtol, atol) {

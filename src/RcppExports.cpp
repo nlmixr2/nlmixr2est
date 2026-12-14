@@ -346,6 +346,16 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// foceiOuterDeclinedGet
+bool foceiOuterDeclinedGet();
+RcppExport SEXP _nlmixr2est_foceiOuterDeclinedGet() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(foceiOuterDeclinedGet());
+    return rcpp_result_gen;
+END_RCPP
+}
 // foceiLapChain
 List foceiLapChain(const arma::mat& M, List lap, IntegerVector iiF, IntegerVector jjF, int nd, IntegerVector i3, IntegerVector j3, IntegerVector k3);
 RcppExport SEXP _nlmixr2est_foceiLapChain(SEXP MSEXP, SEXP lapSEXP, SEXP iiFSEXP, SEXP jjFSEXP, SEXP ndSEXP, SEXP i3SEXP, SEXP j3SEXP, SEXP k3SEXP) {
@@ -1719,8 +1729,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // saemSeedLayoutTest_
-Rcpp::NumericVector saemSeedLayoutTest_(Rcpp::IntegerVector nu, int nphi1, int nphi0, int nMix, int nM, int nmc, int ntotal, int niter, int nuFirst, int nuMass);
-RcppExport SEXP _nlmixr2est_saemSeedLayoutTest_(SEXP nuSEXP, SEXP nphi1SEXP, SEXP nphi0SEXP, SEXP nMixSEXP, SEXP nMSEXP, SEXP nmcSEXP, SEXP ntotalSEXP, SEXP niterSEXP, SEXP nuFirstSEXP, SEXP nuMassSEXP) {
+Rcpp::NumericVector saemSeedLayoutTest_(Rcpp::IntegerVector nu, int nphi1, int nphi0, int nMix, int nM, int nmc, int ntotal, int niter, int nuFirst, int nuMass, int covStart, int nmcCov);
+RcppExport SEXP _nlmixr2est_saemSeedLayoutTest_(SEXP nuSEXP, SEXP nphi1SEXP, SEXP nphi0SEXP, SEXP nMixSEXP, SEXP nMSEXP, SEXP nmcSEXP, SEXP ntotalSEXP, SEXP niterSEXP, SEXP nuFirstSEXP, SEXP nuMassSEXP, SEXP covStartSEXP, SEXP nmcCovSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -1734,7 +1744,9 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type niter(niterSEXP);
     Rcpp::traits::input_parameter< int >::type nuFirst(nuFirstSEXP);
     Rcpp::traits::input_parameter< int >::type nuMass(nuMassSEXP);
-    rcpp_result_gen = Rcpp::wrap(saemSeedLayoutTest_(nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter, nuFirst, nuMass));
+    Rcpp::traits::input_parameter< int >::type covStart(covStartSEXP);
+    Rcpp::traits::input_parameter< int >::type nmcCov(nmcCovSEXP);
+    rcpp_result_gen = Rcpp::wrap(saemSeedLayoutTest_(nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter, nuFirst, nuMass, covStart, nmcCov));
     return rcpp_result_gen;
 END_RCPP
 }
