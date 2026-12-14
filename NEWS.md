@@ -196,10 +196,23 @@
   `outerOpt = "trust"`, which uses the analytical outer Hessian.  A fit that
   falls back to `fast = FALSE` (e.g. `linCmt()`) still uses `bobyqa`.
 
+- FOCE gradient with `fast = TRUE`: the sensitivity model is no longer solved twice at the same etas when the eta Newton step leaves them unchanged; a gradient call is about 2x faster, with a bit-identical gradient (#1800).
+
 - The FOCE and `ll()` Laplace analytic outer gradient reuses the objective point's converged inner problem, as FOCEi does, instead of solving the inner problem a second time at every gradient call; a FOCE gradient call is up to 2x faster (#1725).
 
 ## New features
 
+- The analytic covariance (`covMethod = "analytic"`), conditional-Hessian and AGQ Hessian
+  sensitivity models now store each second-order pair once, which is the half the
+  reader mirrors anyway (warf3: 219 to 135 states, theo: 26 to 20).  Covariances
+  and objectives are unchanged; a model with a modeled `f()`, `alag()`, `rate()`,
+  `dur()` or an `mtime()` keeps the full grid.  Needs a rxode2 with `.rxSens(symmetric = TRUE)`;
+  older rxode2 builds the full grid as before.
+- `foceiOuterOptRegister()` registers an outer optimizer for the FOCEi
+  family by name, saying whether it uses the gradient, so
+  `foceiControl(outerOpt = "<name>")` can use it.  The built-in optimizers are
+  registered the same way; the extending vignette shows how.
+- The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid; a model with a modeled `f()`/`alag()`/`rate()`/`dur()` keeps the full grid too, and so does a fit whose outer optimizer needs the analytic outer Hessian (`outerOpt = "trust"` with `outerTrustHessian = "auto"`/`"analytic"`, the default for fast FOCEI, `"nlminb"` with `"analytic"`, or a custom optimizer function), because that Hessian reads the theta-theta rows; the smaller grid therefore serves the gradient-only optimizers (e.g. `outerOpt = "lbfgsb3c"`, `"nlminb"`, or `outerTrustHessian = "bfgs"`/`"fd"`).
 - `foceiControl(etaPriorWeight=)` weights the random-effect prior of the
   individual objective for `est = "posthoc"`: a scalar, or one value per eta,
   giving the prior `eta' W Omega^-1 W eta` with `W = diag(sqrt(w))`.  Weights
@@ -827,9 +840,22 @@
 
 ## Bug fixes
 
+- A `fast = TRUE` fit with a gradient-based outer optimizer (`trust`,
+  `nlminb`, `lbfgsb3c`, `L-BFGS-B`, ...) whose first outer gradient is not
+  analytic now restarts with `foceiControl(outerOptFallback = "bobyqa")`.  The
+  finite-difference gradient of the noisy objective stopped the optimizer
+  early at a point that was not stationary, with `convergence = 0`.
+  A refusal that belongs to the starting values (for example a subject whose
+  finite difference is not finite there) is finite-differenced once, as before;
+  the optimizer is switched only when the next gradient is refused as well or
+  the refusal is a property of the model.
+
 - Closed-form `dnorm()`/`dt()`/`dcauchy()` endpoints keep the grouping of a compound argument, so `ar() + dnorm()` no longer runs to `ar1.cor = 1` (#1716).
+
 - A failed ODE solve at an n1qn1 line-search trial point in the inner eta optimisation is a barrier, not the end of the subject's optimisation, so the empirical Bayes estimate no longer stops short of the mode on stiff trial etas (#1715).
+
 - The `|r|` covariance repair uses the eigendecomposition of R instead of `sqrtm(R %*% R)`, which squared its condition number and failed on flat directions, and an analytic-covariance request whose R is not usable is named in the message (#1702).
+
 - `covFull = TRUE` repairs an indefinite full R the way the native theta step does, so the reported covariance no longer depends on the sign of a noise-level eigenvalue (#1698).
 
 - The persisted FOCEi model cache (`rxCreateCache()`) is now also keyed on the
@@ -1210,6 +1236,12 @@
   left the block singular and the SEs missing.  A `boxCox()`/`yeoJohnson()`
   lambda or `ar()` correlation is no longer treated as an additive SD and is
   left out of the residual block (#1632).
+- `est = "nls"` divided a residual by a variance of 0 (a proportional error
+  at a zero prediction), which wrecked the fit.  `nls`, the nlm family and the
+  `dnorm()`/`t()`/`cauchy()` endpoints of the FOCEi family now take a residual
+  variance of 0 as 1 and floor a tiny one, as the FOCEi likelihood does; the
+  nlm family uses FOCEi's closed-form normal log-density to do so.  Every
+  estimation control takes `propZero = "legacy"` for the old handling (#1625).
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of
