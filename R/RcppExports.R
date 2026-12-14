@@ -91,6 +91,10 @@ likInner <- function(eta, id = 1L) {
     .Call(`_nlmixr2est_foceiCalcGradGet`)
 }
 
+.foceiOuterDeclined <- function() {
+    .Call(`_nlmixr2est_foceiOuterDeclinedGet`)
+}
+
 #' Install the pooled analytic-gradient setup for a non-focei caller
 #'
 #' `est="vae"` with `nonMuTheta="grad"` evaluates the analytic outer gradient once per
@@ -763,8 +767,8 @@ saemGainFrozenSkipN_ <- function() {
     .Call(`_nlmixr2est_saemGainFrozenSkipN_`)
 }
 
-saemSeedLayoutTest_ <- function(nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter, nuFirst, nuMass) {
-    .Call(`_nlmixr2est_saemSeedLayoutTest_`, nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter, nuFirst, nuMass)
+saemSeedLayoutTest_ <- function(nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter, nuFirst, nuMass, covStart, nmcCov) {
+    .Call(`_nlmixr2est_saemSeedLayoutTest_`, nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter, nuFirst, nuMass, covStart, nmcCov)
 }
 
 saemAutoStopTest_ <- function(trajR, window, consec, rtol, atol) {
