@@ -7268,6 +7268,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (is.null(.priorMethod)) {
     .priorMethod <- "auto"
   }
+  # under an outer saem fit the prior already rides the likelihood penalty
+  if (.likPenaltyPriorActive()) {
+    .priorMethod <- "none"
+  }
   .control["priorSpec"] <- list(.nlmixr2BuildPriorSpec(.ui, method = .priorMethod))
   if (!is.null(.control$priorSpec)) {
     # FOCEi's shared C++ kernel evaluates a prior on a population parameter
