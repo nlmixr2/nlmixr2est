@@ -2311,6 +2311,25 @@
 .foceiAnalyticDoseVars <- function(.s) {
   grep("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = .s, all.names = TRUE), value = TRUE)
 }
+#' Can the 2nd-order sensitivities use rxode2's symmetric (unordered pair) layout?
+#'
+#' Not with a modeled f()/alag()/rate()/dur() or an mtime(): their event jumps index the
+#' full ordered pair grid, so a symmetric build integrates wrong 2nd-order states.
+#' @param .s pruned sensitivity environment
+#' @return logical
+#' @noRd
+.foceiAnalyticSymOk <- function(.s) {
+  # ..mtime also carries rx_time_pk and fixed time switches, which are not jumps
+  length(.foceiAnalyticDoseVars(.s)) == 0L &&
+    !any(grepl("^mtime\\(", get0("..mtime", envir = .s, inherits = FALSE))) &&
+    !any(vapply(
+      c("..mtimeOrd", "..mtimeVars", "..eventVars"),
+      function(.v) {
+        length(get0(.v, envir = .s, inherits = FALSE)) > 0L
+      },
+      logical(1)
+    ))
+}
 #' @param order sensitivity tier: 2 (default) emits the 1st and 2nd-order chains; 1 emits
 #'   the 1st-order chain only, for a consumer needing just a/aR (the AGQ quadrature nodes
 #'   never read A/AR/RsigDir).  With `order = 1` the reader zero-fills A/AR naturally:
@@ -2327,7 +2346,11 @@
   adj = NULL
 ) {
   order <- as.integer(order)
-  minimal <- isTRUE(minimal) && order >= 2L && !isTRUE(third) && "symmetric" %in% names(formals(rxode2::.rxSens))
+  minimal <- isTRUE(minimal) &&
+    order >= 2L &&
+    "symmetric" %in% names(formals(rxode2::.rxSens)) &&
+    (!isTRUE(third) ||
+      is.function(get0(".rxSensSymGrid3", asNamespace("rxode2"))))
   .minAsked <- minimal
   .key <- tryCatch(
     paste0(
@@ -2445,13 +2468,20 @@
       } else if (minimal) {
         .nmRxSens(.s, c(.etaM, setdiff(.mfDirs, .etaM)), .etaM, symmetric = TRUE)
       } else {
-        .nmRxSens(.s, .mfDirs, .mfDirs)
+        # the pair lists below read each unordered pair once (i before j), so the symmetric layout
+        # stores each pair once.  Not for the third-order build (its 3rd-order states read the
+        # full pair grid) or event jumps (.foceiAnalyticSymOk).
+        .nmRxSens(.s, .mfDirs, .mfDirs, symmetric = !isTRUE(third) && .foceiAnalyticSymOk(.s))
       }
-      # stored name of the 2nd-order pair (a, b): (eta, eta) with the earlier eta first, (theta, eta)
+      # stored name of the 2nd-order pair (a, b): (eta, eta) with the earlier eta first, (theta, eta);
+      # of the 3rd-order triple: (theta, eta, eta) with the etas ordered, or three etas ordered
       .pair2 <- function(.d) {
         if (minimal && length(.d) == 2L) {
           .ie <- startsWith(.d, "ETA_")
           if ((.ie[1L] && !.ie[2L]) || (all(.ie) && match(.d[1L], .etaM) > match(.d[2L], .etaM))) .d <- rev(.d)
+        } else if (minimal && length(.d) == 3L) {
+          .ie <- startsWith(.d, "ETA_")
+          .d <- c(.d[!.ie], .d[.ie][order(match(.d[.ie], .etaM))])
         }
         .d
       }
@@ -2608,7 +2638,11 @@
           !.foceiIcDependsOn(.s, .st, .mfDirs)
       ) {
         .k3 <- c(.e3, setdiff(.mfDirs, .e3))
-        .s3 <- rxode2::.rxSens(.s, .e3, .e3, .k3)
+        .s3 <- if (minimal) {
+          rxode2::.rxSens(.s, .k3, .e3, .e3, symmetric = TRUE)
+        } else {
+          rxode2::.rxSens(.s, .e3, .e3, .k3)
+        }
         .P3 <- expand.grid(i = .e3, j = .e3, k = .k3, stringsAsFactors = FALSE)
         .o3 <- function(.v) match(.v, .k3)
         .P3 <- .P3[.o3(.P3$i) <= .o3(.P3$j) & .o3(.P3$j) <= .o3(.P3$k), , drop = FALSE]
@@ -2880,7 +2914,7 @@
       )
       # the sweep Hessian's companion of the minimal model
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
-      .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
+      .hs <- if (!isTRUE(third) && (minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
         tryCatch(
           .foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh, .foceiHessianSweepDoses(ui)),
           error = function(e) NULL

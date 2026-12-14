@@ -35,6 +35,7 @@ emviControl(
   literalFix = TRUE,
   literalFixRes = TRUE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   calcTables = TRUE,
   compress = FALSE,
   adjObf = TRUE,
@@ -289,6 +290,12 @@ or `"combined2"`, where variances add:
 \deqn{y = f + \sqrt{a^2 + b^2\times f^{2\times c}} \times \varepsilon}{y = f + sqrt(a^2 + b^2*(f^c)^2)*err}.
 Here y = observed, f = predicted, a = additive sd, b = proportional/power
 sd, c = power exponent (1 in the proportional case).}
+
+\item{propZero}{How a residual error that scales the prediction treats a
+prediction of exactly 0.  `"focei"` (default) uses the prediction as is,
+as every other estimation method does: a residual variance of 0 is taken
+as 1 and a tiny one is floored.  `"legacy"` is the rule of earlier versions,
+which takes a zero prediction as 1 in the proportional term.}
 
 \item{calcTables}{This boolean is to determine if the foceiFit
 will calculate tables. By default this is \code{TRUE}}
