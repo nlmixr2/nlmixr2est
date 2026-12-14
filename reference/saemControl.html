@@ -147,7 +147,8 @@
 <span>  <span class="va">...</span>,</span>
 <span>  corWarn <span class="op">=</span> <span class="fl">0.95</span>,</span>
 <span>  thetaBoundWarn <span class="op">=</span> <span class="fl">1e-04</span>,</span>
-<span>  condWarn <span class="op">=</span> <span class="fl">1000</span></span>
+<span>  condWarn <span class="op">=</span> <span class="fl">1000</span>,</span>
+<span>  nmcEm <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -1016,6 +1017,13 @@ and the initial estimate's distance from it).  Use `NA` or `0` to disable.</p></
 <dd><p>warn when the condition number of the covariance's
 correlation matrix exceeds this; <code>NA</code> or <code>Inf</code> turns the
 warning off.</p></dd>
+
+
+<dt id="arg-nmcem">nmcEm<a class="anchor" aria-label="anchor" href="#arg-nmcem"></a></dt>
+<dd><p>Number of Markov chains kept after the burn-in: the burn-in
+runs `nmc` chains, then the EM phase and any `"sa"` covariance phase
+keep the first `nmcEm`.  `NULL` (default) keeps `nmc`.  Must not
+exceed `nmc`; ignored for mixture models.</p></dd>
 
 </dl></div>
     <div class="section level2">

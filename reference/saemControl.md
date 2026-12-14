@@ -107,7 +107,8 @@ saemControl(
   ...,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
-  condWarn = 1000
+  condWarn = 1000,
+  nmcEm = NULL
 )
 ```
 
@@ -1003,6 +1004,13 @@ saemControl(
 
   warn when the condition number of the covariance's correlation matrix
   exceeds this; `NA` or `Inf` turns the warning off.
+
+- nmcEm:
+
+  Number of Markov chains kept after the burn-in: the burn-in runs
+  \`nmc\` chains, then the EM phase and any \`"sa"\` covariance phase
+  keep the first \`nmcEm\`. \`NULL\` (default) keeps \`nmc\`. Must not
+  exceed \`nmc\`; ignored for mixture models.
 
 ## Value
 

@@ -533,9 +533,9 @@ fit2
 #> ── Time (sec value$time): ──
 #> 
 #>             setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.1471383 0.2474822 1.9129e-05      0.067        0.01 0.027    0.001
-#>              other
-#> elapsed 0.09736031
+#> elapsed 0.1340347 0.2091467 1.9438e-05      0.079       0.008 0.025    0.001
+#>             other
+#> elapsed 0.0887992
 #> 
 #> ── (value$parFixed or value$parFixedDf): ──
 #> 
