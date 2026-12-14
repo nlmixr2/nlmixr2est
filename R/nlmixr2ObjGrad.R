@@ -238,6 +238,11 @@ nlmixr2ObjGrad <- function(
       } else {
         0L
       }
+      .nReuseNewton <- if (exists("nGradReuseNewton", .src, inherits = FALSE)) {
+        as.integer(get("nGradReuseNewton", .src))
+      } else {
+        0L
+      }
       .gInd <- NULL
       if (!is.null(.g) && exists(".gradDirectFirstInd", .src, inherits = FALSE)) {
         .gInd <- t(get(".gradDirectFirstInd", .src))
@@ -252,6 +257,7 @@ nlmixr2ObjGrad <- function(
         objective = .f2$objective,
         gradient = .g,
         nAnalyticGradDirect = .nDirect,
+        nGradReuseNewton = .nReuseNewton,
         gradInd = .gInd,
         etaObf = .etaObf
       )
