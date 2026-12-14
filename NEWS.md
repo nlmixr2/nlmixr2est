@@ -84,6 +84,10 @@
   sensitivities usually make its Jacobian too wide for a band; its pred peer
   takes one.  It needs an rxode2 whose band detection reads `~` assignments;
   with an older one no band is registered.
+- The nlm-family, `saem`, `vae`/`advi`/nonparametric and post-fit table solve
+  pools register their models' Jacobian bands the same way, so a banded
+  `saem` or nlm-family fit of a large, narrow ODE system needs fewer `d/dt()`
+  calls.
 
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
   direction stride to the number of directions, rounded up to a power of two,
