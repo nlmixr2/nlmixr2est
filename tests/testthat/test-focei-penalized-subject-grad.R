@@ -77,6 +77,42 @@ nmTest({
     expect_equal(unname(g$gradient[names(th)]), unname(fd), tolerance = 1e-5 * max(abs(fd)))
   })
 
+  test_that("penalty-constant subjects are skipped in the differenced ll() Hessian blocks", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # a modeled alag() leaves out the 3rd-order block, so dH/dX is differenced (llHdiffFill)
+    .lagModel <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45; wtcl <- 0.3; tlag <- -1.5
+        eta.cl ~ 0.3; eta.v ~ 0.1
+        prop.sd <- 0.2
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + wtcl * log(WT / 70))
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        alag(depot) <- exp(tlag)
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ prop(prop.sd)
+      })
+    }
+    fit <- suppressMessages(suppressWarnings(nlmixr2(
+      .lagModel,
+      nlmixr2data::theo_sd,
+      "laplace",
+      .pgCtl(maxOuterIterations = 0L)
+    )))
+    # counted only when the analytic gradient succeeded
+    expect_gt(fit$env$nAnalyticGradDirect, 0L)
+    expect_equal(fit$env$nPenalSubjGrad, 3L)
+    g <- nlmixr2ObjGrad(fit)
+    th <- fit$theta[names(g$gradient)[names(g$gradient) %in% names(fit$theta)]]
+    fd <- .pgFd(fit, th)
+    expect_equal(unname(g$gradient[names(th)]), unname(fd), tolerance = 1e-5 * max(abs(fd)))
+  })
+
   test_that("the analytic gradient warns once when subjects are penalty constants", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
