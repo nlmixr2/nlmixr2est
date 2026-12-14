@@ -21,6 +21,7 @@ npbControl(
   muExpand = FALSE,
   cores = NULL,
   rhoend = 1e-04,
+  nonMuThetaOpt = c("newton", "bobyqa"),
   gamma,
   df,
   ...
@@ -106,6 +107,20 @@ npbControl(
   matching the optimizer convergence tolerance \`10^(-sigdig)\` at
   \`sigdig = 4\` (npb has no \`sigdig\`, so this is not derived from
   it).
+
+- nonMuThetaOpt:
+
+  How the structural "regressor" thetas (non-mu, no eta) are fit against
+  the marginal likelihood with the support held. \`"newton"\` (default)
+  takes one step-halved Newton step per cycle from exact theta
+  sensitivities (event jump sensitivities for
+  \`alag\`/\`F\`/\`rate\`/\`dur\`), together with the residual thetas
+  that have them; \`"bobyqa"\` optimizes them with the residual thetas
+  on the extended-least-squares objective, re-deriving the
+  posterior-mean etas at each candidate. A \`mix()\` model's component
+  parameters take the Newton step too (its proportions keep their own
+  update); models where a regressor has no theta sensitivity (e.g. a
+  mu-referenced covariate coefficient) use \`"bobyqa"\`.
 
 - gamma, df:
 
@@ -434,7 +449,7 @@ npbControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5678796575c0>
+#> <bytecode: 0x58ff5cba9208>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1277,6 +1292,9 @@ npbControl()
 #> $band
 #> [1] "auto"
 #> 
+#> $ssReset
+#> [1] FALSE
+#> 
 #> attr(,"class")
 #> [1] "rxControl"
 #> attr(,"nlmixr2estSigdigTol")
@@ -1493,6 +1511,9 @@ npbControl()
 #> 
 #> $muExpand
 #> [1] FALSE
+#> 
+#> $nonMuThetaOpt
+#> [1] "newton"
 #> 
 #> $alpha
 #> [1] 1

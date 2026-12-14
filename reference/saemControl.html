@@ -125,10 +125,11 @@
 <span>  mixProbPriorN <span class="op">=</span> <span class="fl">20</span>,</span>
 <span>  mixSampleMethod <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"parallel"</span>, <span class="st">"msaem"</span><span class="op">)</span>,</span>
 <span>  nonMuTheta <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"regress"</span>, <span class="st">"eta"</span><span class="op">)</span>,</span>
-<span>  nonMuThetaOpt <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"newuoa"</span>, <span class="st">"optimize"</span>, <span class="st">"nelderMead"</span><span class="op">)</span>,</span>
+<span>  nonMuThetaOpt <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"newton"</span>, <span class="st">"nelderMead"</span>, <span class="st">"newuoa"</span>, <span class="st">"optimize"</span><span class="op">)</span>,</span>
 <span>  nonMuThetaSweeps <span class="op">=</span> <span class="fl">2L</span>,</span>
-<span>  nonMuThetaMaxEval <span class="op">=</span> <span class="fl">25L</span>,</span>
-<span>  nonMuThetaTol <span class="op">=</span> <span class="va">.Machine</span><span class="op">$</span><span class="va">double.eps</span><span class="op">^</span><span class="fl">0.25</span>,</span>
+<span>  nonMuThetaMaxEval <span class="op">=</span> <span class="fl">20L</span>,</span>
+<span>  nonMuThetaTol <span class="op">=</span> <span class="fl">1e-04</span>,</span>
+<span>  nonMuThetaStart <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"all"</span>, <span class="st">"half"</span><span class="op">)</span>,</span>
 <span>  nonMuThetaEvery <span class="op">=</span> <span class="fl">1L</span>,</span>
 <span>  muNonCentered <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  omegaNonCentered <span class="op">=</span> <span class="cn">FALSE</span>,</span>
@@ -830,14 +831,17 @@ the estimate more and need more `nBurn`/`nEm`. Default 20.</p></dd>
 
 <dt id="arg-nonmuthetaopt">nonMuThetaOpt<a class="anchor" aria-label="anchor" href="#arg-nonmuthetaopt"></a></dt>
 <dd><p>Optimizer for the `nonMuTheta="regress"` refinement.
-`"newuoa"` (default) and `"nelderMead"` each run one clamped multivariate
-optimization over all free `phi0` coordinates under the `nonMuThetaMaxEval`
-evaluation budget; `"optimize"` is the historic coordinate descent with R's
-golden-section `optimize()`.  When the non-mu thetas drive the ODE, every
-objective evaluation is a full re-solve, so this refinement can dominate the
-run time; the multivariate options spend a much smaller fixed budget and
-account for the coupling between coordinates that coordinate descent cannot
-see.</p></dd>
+`"newton"` (default) takes one step-halved Newton step from exact
+sensitivities of the model (Gauss-Newton information for Gaussian
+endpoints, BHHH for general likelihoods); models it cannot differentiate
+use `"nelderMead"` (bobyqa for general-likelihood fits) instead, as the
+fit's M-step note in `$runInfo` reports.  `"nelderMead"` (Monolix's
+derivative-free search and settings) and `"newuoa"` each run one
+optimization over all free `phi0`
+coordinates under the `nonMuThetaMaxEval` budget, so they move `phi0`
+toward the optimum rather than reaching it; `"newuoa"` needs at least two
+free coordinates, otherwise `"optimize"` is used.  `"optimize"` is
+coordinate descent with R's golden-section `optimize()`.</p></dd>
 
 
 <dt id="arg-nonmuthetasweeps">nonMuThetaSweeps<a class="anchor" aria-label="anchor" href="#arg-nonmuthetasweeps"></a></dt>
@@ -846,17 +850,25 @@ for `nonMuThetaOpt="optimize"` (default 2).</p></dd>
 
 
 <dt id="arg-nonmuthetamaxeval">nonMuThetaMaxEval<a class="anchor" aria-label="anchor" href="#arg-nonmuthetamaxeval"></a></dt>
-<dd><p>Objective-evaluation budget of one refinement for
-`nonMuThetaOpt="newuoa"` or `"nelderMead"` (default 25); 0 means ten
-evaluations per free non-mu theta instead.  `"newuoa"` needs `2n+3`
-evaluations to build its first quadratic model, and is raised to that when
-the budget is smaller.</p></dd>
+<dd><p>Objective-evaluation budget of one refinement per
+free non-mu theta (default 20, Monolix's 20 x number of parameters), used
+by `nonMuThetaOpt="nelderMead"`, `"newuoa"` and the general-likelihood
+bobyqa refinement.  `newuoa` and bobyqa spend `2n+1` evaluations on their
+first quadratic model, so their budget is never below 20 per free non-mu
+theta.  For `"newton"` it caps the step-halving evaluations.</p></dd>
 
 
 <dt id="arg-nonmuthetatol">nonMuThetaTol<a class="anchor" aria-label="anchor" href="#arg-nonmuthetatol"></a></dt>
 <dd><p>Convergence tolerance of the `nonMuTheta="regress"`
-refinement (`newuoa`'s `rhoend`, the nelder-mead relative objective
-tolerance, or the `optimize()` `tol`).</p></dd>
+refinement (default `1e-4`): the absolute objective tolerance of
+`"nelderMead"`, `newuoa`'s `rhoend`, or the `optimize()` `tol`.</p></dd>
+
+
+<dt id="arg-nonmuthetastart">nonMuThetaStart<a class="anchor" aria-label="anchor" href="#arg-nonmuthetastart"></a></dt>
+<dd><p>When the `nonMuTheta="regress"` refinement starts:
+`"all"` (default) refines from the first iteration, in every phase;
+`"half"` starts at half of `nBurn + nEm`, as before, with `phi0` updated
+stochastically until then.</p></dd>
 
 
 <dt id="arg-nonmuthetaevery">nonMuThetaEvery<a class="anchor" aria-label="anchor" href="#arg-nonmuthetaevery"></a></dt>
@@ -893,7 +905,8 @@ approximation gain is 1, so the estimation phase is plain SAEM).</p></dd>
 <dt id="arg-phi-thetamaxeval">phi1ThetaMaxEval<a class="anchor" aria-label="anchor" href="#arg-phi-thetamaxeval"></a></dt>
 <dd><p>Objective-evaluation budget (bobyqa's `maxfun`) of
 one general-likelihood phi1 (mu-referenced theta) refinement (default
-50). Applies only when the fit has a general-likelihood (`ll()`/`t()`/
+50, and never below 20 per free coordinate). Applies only when the fit
+has a general-likelihood (`ll()`/`t()`/
 `cauchy()`) endpoint; ignored otherwise. Each evaluation solves the
 FOCEi-style phi1-inner sensitivity model across every chain-replicated
 row, so it is the dominant per-iteration cost while this refinement is

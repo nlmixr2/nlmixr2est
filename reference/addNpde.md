@@ -104,6 +104,13 @@ f <- nlmixr2(one.cmt, theo_sd, "saem")
 #> ✔ done
 #>  
 #>  
+#> → loading into symengine environment...
+#> → pruning branches (`if`/`else`) of saem model...
+#> ✔ done
+#> → finding duplicate expressions in saem model...
+#> ✔ done
+#>  
+#>  
 #> ℹ calculate uninformed etas
 #> ℹ done
 #> Calculating covariance matrix
@@ -120,8 +127,8 @@ f <- nlmixr2(one.cmt, theo_sd, "saem")
 #> → Calculating residuals/tables
 #> ✔ done
 #> → compress origData in nlmixr2 object, save 6584
-#> → compress parHistData in nlmixr2 object, save 9560
-#> → compress phiM in nlmixr2 object, save 64160
+#> → compress parHistData in nlmixr2 object, save 9376
+#> → compress phiM in nlmixr2 object, save 56888
 
 # even though you may have forgotten to add the NPDE, you can add it to the data.frame:
 

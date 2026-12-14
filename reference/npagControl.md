@@ -18,6 +18,7 @@ npagControl(
   dfScan = -1L,
   cores = NULL,
   rhoend = 1e-04,
+  nonMuThetaOpt = c("newton", "bobyqa"),
   gamma,
   df,
   ...
@@ -75,17 +76,13 @@ npagControl(
   how to estimate non-mu structural fixed-effect parameters (a theta
   with no eta, e.g. \`ke \<- exp(tke)\`; npag's grid otherwise covers
   only mu-referenced and residual/likelihood parameters). \`FALSE\`
-  (default) optimizes them directly as "regressors" in the residual step
-  – \`bobyqa\` moves them alongside the residual parameters, re-deriving
-  the posterior-mean etas each candidate (so the eta grid cannot
-  stale-absorb the structural shift) – which identifies them well (e.g.
-  recovering a clearance from a poor start). Not available for mix()
-  models (the ELS step is not mixture-aware; component parameters are
-  held). \`TRUE\` instead uses the saem-style mu-expansion: inject a
-  pseudo-eta (\`ke \<- exp(tke + eta.tke)\`), grid-estimate, and recover
-  it as a fixed effect at finalization (support-mean folded into the
-  theta, injected random effect collapsed). The regressor default
-  usually identifies these parameters more sharply than the grid.
+  (default) estimates them directly as "regressors" (see
+  \`nonMuThetaOpt\`). \`TRUE\` instead uses the saem-style mu-expansion:
+  inject a pseudo-eta (\`ke \<- exp(tke + eta.tke)\`), grid-estimate,
+  and recover it as a fixed effect at finalization (support-mean folded
+  into the theta, injected random effect collapsed). The regressor
+  default usually identifies these parameters more sharply than the
+  grid.
 
 - gridWidth:
 
@@ -127,6 +124,20 @@ npagControl(
   \`1e-4\`, matching the optimizer convergence tolerance
   \`10^(-sigdig)\` at \`sigdig = 4\` (npag has no \`sigdig\`, so this is
   not derived from it).
+
+- nonMuThetaOpt:
+
+  How the structural "regressor" thetas (non-mu, no eta) are fit against
+  the marginal likelihood with the support held. \`"newton"\` (default)
+  takes one step-halved Newton step per cycle from exact theta
+  sensitivities (event jump sensitivities for
+  \`alag\`/\`F\`/\`rate\`/\`dur\`), together with the residual thetas
+  that have them; \`"bobyqa"\` optimizes them with the residual thetas
+  on the extended-least-squares objective, re-deriving the
+  posterior-mean etas at each candidate. A \`mix()\` model's component
+  parameters take the Newton step too (its proportions keep their own
+  update); models where a regressor has no theta sensitivity (e.g. a
+  mu-referenced covariate coefficient) use \`"bobyqa"\`.
 
 - gamma, df:
 
@@ -480,7 +491,7 @@ npagControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5678796575c0>
+#> <bytecode: 0x58ff5cba9208>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1323,6 +1334,9 @@ npagControl()
 #> $band
 #> [1] "auto"
 #> 
+#> $ssReset
+#> [1] FALSE
+#> 
 #> attr(,"class")
 #> [1] "rxControl"
 #> attr(,"nlmixr2estSigdigTol")
@@ -1542,6 +1556,9 @@ npagControl()
 #> 
 #> $muExpand
 #> [1] FALSE
+#> 
+#> $nonMuThetaOpt
+#> [1] "newton"
 #> 
 #> $gridWidth
 #> [1] 4

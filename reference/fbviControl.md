@@ -731,6 +731,9 @@ fbviControl()
 #> $band
 #> [1] "auto"
 #> 
+#> $ssReset
+#> [1] FALSE
+#> 
 #> attr(,"class")
 #> [1] "rxControl"
 #> 

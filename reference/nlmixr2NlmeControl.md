@@ -1016,6 +1016,9 @@ nlmeControl()
 #> $band
 #> [1] "auto"
 #> 
+#> $ssReset
+#> [1] FALSE
+#> 
 #> attr(,"class")
 #> [1] "rxControl"
 #> 
@@ -1651,6 +1654,9 @@ nlmixr2NlmeControl()
 #> 
 #> $band
 #> [1] "auto"
+#> 
+#> $ssReset
+#> [1] FALSE
 #> 
 #> attr(,"class")
 #> [1] "rxControl"

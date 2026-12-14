@@ -346,7 +346,7 @@ focepControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5678796575c0>
+#> <bytecode: 0x58ff5cba9208>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1188,6 +1188,9 @@ focepControl()
 #> 
 #> $band
 #> [1] "auto"
+#> 
+#> $ssReset
+#> [1] FALSE
 #> 
 #> attr(,"class")
 #> [1] "rxControl"

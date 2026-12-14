@@ -62,6 +62,7 @@ support-point knobs are added in a later milestone.</p>
 <span>  dfScan <span class="op">=</span> <span class="op">-</span><span class="fl">1L</span>,</span>
 <span>  cores <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  rhoend <span class="op">=</span> <span class="fl">1e-04</span>,</span>
+<span>  nonMuThetaOpt <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"newton"</span>, <span class="st">"bobyqa"</span><span class="op">)</span>,</span>
 <span>  <span class="va">gamma</span>,</span>
 <span>  <span class="va">df</span>,</span>
 <span>  <span class="va">...</span></span>
@@ -116,12 +117,8 @@ nonparametric MLE (D(F) ~ 0) for the fitted residual.</p></dd>
 <dt id="arg-muexpand">muExpand<a class="anchor" aria-label="anchor" href="#arg-muexpand"></a></dt>
 <dd><p>how to estimate non-mu structural fixed-effect parameters (a
 theta with no eta, e.g. `ke &lt;- exp(tke)`; npag's grid otherwise covers only
-mu-referenced and residual/likelihood parameters).  `FALSE` (default) optimizes
-them directly as "regressors" in the residual step – `bobyqa` moves them alongside
-the residual parameters, re-deriving the posterior-mean etas each candidate (so the
-eta grid cannot stale-absorb the structural shift) – which identifies them well
-(e.g. recovering a clearance from a poor start).  Not available for mix() models
-(the ELS step is not mixture-aware; component parameters are held).  `TRUE`
+mu-referenced and residual/likelihood parameters).  `FALSE` (default) estimates
+them directly as "regressors" (see `nonMuThetaOpt`).  `TRUE`
 instead uses the saem-style mu-expansion: inject a pseudo-eta
 (`ke &lt;- exp(tke + eta.tke)`), grid-estimate, and recover it as a fixed effect at
 finalization (support-mean folded into the theta, injected random effect
@@ -164,6 +161,20 @@ likelihood solves.  `NULL` (default) uses the current `rxode2` thread count
 `bobyqa` that fits the residual-error thetas each cycle.  A fixed default of
 `1e-4`, matching the optimizer convergence tolerance `10^(-sigdig)` at
 `sigdig = 4` (npag has no `sigdig`, so this is not derived from it).</p></dd>
+
+
+<dt id="arg-nonmuthetaopt">nonMuThetaOpt<a class="anchor" aria-label="anchor" href="#arg-nonmuthetaopt"></a></dt>
+<dd><p>How the structural "regressor" thetas (non-mu, no eta)
+are fit against the marginal likelihood with the support held.
+`"newton"` (default) takes one step-halved Newton step per cycle from
+exact theta sensitivities (event jump sensitivities for
+`alag`/`F`/`rate`/`dur`), together with the residual thetas that have
+them; `"bobyqa"` optimizes them with the residual thetas on the
+extended-least-squares objective, re-deriving the posterior-mean etas at
+each candidate.  A `mix()` model's component parameters take the Newton
+step too (its proportions keep their own update); models where a
+regressor has no theta sensitivity (e.g. a mu-referenced covariate
+coefficient) use `"bobyqa"`.</p></dd>
 
 
 <dt id="arg-gamma-df">gamma, df<a class="anchor" aria-label="anchor" href="#arg-gamma-df"></a></dt>
@@ -513,7 +524,7 @@ values if a fixed error model is desired.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     .ret$value &lt;- .ret$fval</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     .ret</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> }</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;bytecode: 0x5678796575c0&gt;</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;bytecode: 0x58ff5cba9208&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;environment: namespace:nlmixr2est&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $rhobeg</span>
@@ -1356,6 +1367,9 @@ values if a fixed error model is desired.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $band</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "auto"</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> $ssReset</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> attr(,"class")</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "rxControl"</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> attr(,"nlmixr2estSigdigTol")</span>
@@ -1575,6 +1589,9 @@ values if a fixed error model is desired.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $muExpand</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> $nonMuThetaOpt</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "newton"</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $gridWidth</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 4</span>

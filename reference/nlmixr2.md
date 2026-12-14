@@ -773,6 +773,13 @@ fitS <- nlmixr(one.cmt, theo_sd, "saem")
 #> ✔ done
 #>  
 #>  
+#> → loading into symengine environment...
+#> → pruning branches (`if`/`else`) of saem model...
+#> ✔ done
+#> → finding duplicate expressions in saem model...
+#> ✔ done
+#>  
+#>  
 #> ℹ calculate uninformed etas
 #> ℹ done
 #> Calculating covariance matrix
@@ -789,8 +796,8 @@ fitS <- nlmixr(one.cmt, theo_sd, "saem")
 #> → Calculating residuals/tables
 #> ✔ done
 #> → compress origData in nlmixr2 object, save 6584
-#> → compress parHistData in nlmixr2 object, save 9824
-#> → compress phiM in nlmixr2 object, save 56760
+#> → compress parHistData in nlmixr2 object, save 9640
+#> → compress phiM in nlmixr2 object, save 54256
 
 # }
 ```

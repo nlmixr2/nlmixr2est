@@ -65,6 +65,7 @@ are added in a later milestone.</p>
 <span>  muExpand <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  cores <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  rhoend <span class="op">=</span> <span class="fl">1e-04</span>,</span>
+<span>  nonMuThetaOpt <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"newton"</span>, <span class="st">"bobyqa"</span><span class="op">)</span>,</span>
 <span>  <span class="va">gamma</span>,</span>
 <span>  <span class="va">df</span>,</span>
 <span>  <span class="va">...</span></span>
@@ -147,6 +148,20 @@ bit-for-bit identical regardless of the thread count.</p></dd>
 `bobyqa` that fits the residual-error thetas.  A fixed default of `1e-4`,
 matching the optimizer convergence tolerance `10^(-sigdig)` at
 `sigdig = 4` (npb has no `sigdig`, so this is not derived from it).</p></dd>
+
+
+<dt id="arg-nonmuthetaopt">nonMuThetaOpt<a class="anchor" aria-label="anchor" href="#arg-nonmuthetaopt"></a></dt>
+<dd><p>How the structural "regressor" thetas (non-mu, no eta)
+are fit against the marginal likelihood with the support held.
+`"newton"` (default) takes one step-halved Newton step per cycle from
+exact theta sensitivities (event jump sensitivities for
+`alag`/`F`/`rate`/`dur`), together with the residual thetas that have
+them; `"bobyqa"` optimizes them with the residual thetas on the
+extended-least-squares objective, re-deriving the posterior-mean etas at
+each candidate.  A `mix()` model's component parameters take the Newton
+step too (its proportions keep their own update); models where a
+regressor has no theta sensitivity (e.g. a mu-referenced covariate
+coefficient) use `"bobyqa"`.</p></dd>
 
 
 <dt id="arg-gamma-df">gamma, df<a class="anchor" aria-label="anchor" href="#arg-gamma-df"></a></dt>
@@ -476,7 +491,7 @@ or to Pmetrics NPAG.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     .ret$value &lt;- .ret$fval</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     .ret</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> }</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;bytecode: 0x5678796575c0&gt;</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;bytecode: 0x58ff5cba9208&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;environment: namespace:nlmixr2est&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $rhobeg</span>
@@ -1319,6 +1334,9 @@ or to Pmetrics NPAG.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $band</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "auto"</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> $ssReset</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> attr(,"class")</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "rxControl"</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> attr(,"nlmixr2estSigdigTol")</span>
@@ -1535,6 +1553,9 @@ or to Pmetrics NPAG.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $muExpand</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> $nonMuThetaOpt</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "newton"</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $alpha</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 1</span>
