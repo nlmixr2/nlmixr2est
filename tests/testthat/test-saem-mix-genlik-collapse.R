@@ -5,15 +5,21 @@ nmTest({
       .n <- 40
       .cl <- ifelse(rxode2::rxbinom(1, 0.5, n = .n) == 1, 1.2, 6.0) * exp(rxode2::rxnorm(0, 0.2, .n))
       .t <- c(0.5, 1, 2, 4, 8, 12, 24)
-      .d <- do.call(rbind, lapply(seq_len(.n), function(i) {
-        .k <- .cl[i] / 24
-        .cp <- 100 * 1.5 / (24 * (1.5 - .k)) * (exp(-.k * .t) - exp(-1.5 * .t)) +
-          rxode2::rxnorm(0, 0.1, length(.t))
-        data.frame(
-          ID = i, TIME = c(0, .t), AMT = c(100, rep(0, 7)), EVID = c(1, rep(0, 7)),
-          DV = c(0, .cp), CMT = c(1, rep(2, 7))
-        )
-      }))
+      .d <- do.call(
+        rbind,
+        lapply(seq_len(.n), function(i) {
+          .k <- .cl[i] / 24
+          .cp <- 100 * 1.5 / (24 * (1.5 - .k)) * (exp(-.k * .t) - exp(-1.5 * .t)) + rxode2::rxnorm(0, 0.1, length(.t))
+          data.frame(
+            ID = i,
+            TIME = c(0, .t),
+            AMT = c(100, rep(0, 7)),
+            EVID = c(1, rep(0, 7)),
+            DV = c(0, .cp),
+            CMT = c(1, rep(2, 7))
+          )
+        })
+      )
     })
     .mod <- function() {
       ini({
@@ -37,7 +43,9 @@ nmTest({
       })
     }
     .fit <- suppressMessages(suppressWarnings(nlmixr2(
-      .mod, .d, "saem",
+      .mod,
+      .d,
+      "saem",
       control = saemControl(print = 0, seed = 99, calcTables = FALSE, covMethod = "")
     )))
     # the components may swap labels
