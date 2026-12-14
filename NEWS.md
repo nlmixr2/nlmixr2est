@@ -174,6 +174,13 @@
 
 ## New features
 
+- `foceiControl(etaPriorWeight=)` weights the random-effect prior of the
+  individual objective for `est = "posthoc"`: a scalar, or one value per eta,
+  giving the prior `eta' W Omega^-1 W eta` with `W = diag(sqrt(w))`.  Weights
+  below 1 loosen the prior and above 1 tighten it; the default `1` is
+  unchanged.  A fit with outer iterations refuses weights other than 1
+  (#1736).
+
 - `est = "saem"` now refines its non-mu-referenced thetas by default with
   one step-halved Newton step per iteration from exact sensitivities of the
   saem model (`saemControl(nonMuThetaOpt = "newton")`; Gauss-Newton
@@ -209,6 +216,7 @@
   it discarded: they cost O(no^2 neta^3) per gradient call (185 of 341 M
   instructions at 16 etas).  The covariance step still computes them.  Results
   are unchanged.
+
 - `saemControl(nmc = "auto")` is the new default and picks the number of
   chains from the data: 3 for 25 subjects or fewer, sparse sampling
   (`rxode2::rxSparseRich()`, sparsest endpoint), `mix()` models or residual
@@ -230,6 +238,7 @@
   (`log(WT / 70)`), so it no longer needs a sensitivity direction (adjoint: no
   sweep).  Time-varying covariates keep their direction.  The analytic outer
   Hessian is not offered for such a fit.
+
 - `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV or AGQ
   assembles the observed information in the C++ (f, R) kernel instead of the
   per-subject R code, and the third-order eta terms take one central difference
@@ -253,6 +262,17 @@
   message and takes the finite-difference covariance.  Defaults are unchanged:
   with `covGrad = FALSE` the covariance of every fit, `fast = TRUE` included,
   is what it was.
+- `nlmixr2ModelAverage()` averages the individual predictions of several
+  candidate models (fits or `rxSolve()` tables) with per-model or per-subject
+  weights, or with weights computed from the fits (`"aic"`, `"bic"`, or the
+  per-subject objective contributions with `"obji"`); non-numeric columns that differ between models are dropped with a
+  message instead of erroring (#1735).
+- `nlmixr2ModelAverageModel()` combines candidate fits into one rxode2
+  simulation model that switches between them with the `nlmixr2Model`
+  parameter (#1735).
+- `nlmixr2ModelAverageSim()` simulates a new scenario from a model average:
+  each subject's model is drawn with its weight and returned in the `model`
+  column, with that model's `pred`, `ipred` and `sim` (#1735).
 - The FOCEi and nlm-family fit setups compile their prediction, inner and
   sensitivity models in the background and join them before the fit; the fit
   is unchanged.  This is on by default with an rxode2 whose background
@@ -279,6 +299,15 @@
   `addCondDist()` reuses; not IOV fits).  The rows are `NA` for fits with
   neither, mixture models and occasion (IOV) etas; the existing rows are
   unchanged (#1734).
+  of the EBEs.  They are `NA` for fits without `phiC`, mixture models and
+  occasion (IOV) etas; the existing rows are unchanged (#1734).
+- `agqControl(agqCheck = TRUE)` re-evaluates an `est = "agq"` objective at
+  the final estimates with `nAGQ` and `nAGQ + 2` nodes, without
+  re-optimizing, and notes in `$runInfo` a change above `agqCheckTol`.  The
+  comparison is kept as `fit$agqCheck` and the per-subject contributions as
+  `fit$agqCheckInd` (#1745).  With `agqRefine = TRUE`, a single-eta fit is
+  re-fit from its estimates with `nAGQ + 2` until the check passes or
+  `nAGQ` would exceed `agqRefineMax`.
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:
@@ -1578,6 +1607,15 @@
   longer leaves R's error handling broken.  The error passed through R's own
   frames while it unwound, and the next R error could crash the session; it
   is now held until those frames have returned.
+
+- `addCondDist()` on a SAEM fit that stopped early (autoStop, plateau,
+  `stopFile`, `maxTime`) now draws from the last half of the `nEm`
+  iterations that ran, not of the configured `nEm`, so the draws no longer
+  reach back into burn-in (#1755).
+
+- `etaSamples()` on a SAEM fit with `nBurn = "auto"` now counts the `nEm`
+  iterations from the burn-in the fit used, not from `nBurnMax`, so it reuses
+  the fit's own chains instead of running a new MCMC (#1755).
 
 ### NPDE
 
