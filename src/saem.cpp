@@ -7529,6 +7529,61 @@ private:
     return cls;
   }
 
+  // regress joint loss: hypothesis loss plus the eta prior penalty
+  vec mixJointLoss(const mat &cand, int mHyp, vec *fOut, const mat &priorPhi1,
+                   const mat &igam) {
+    vec L = mixHypRowLoss(cand, mHyp, fOut);
+    if (nphi1 > 0) {
+      mat d = cand.cols(i1) - priorPhi1;
+      L += 0.5 * sum(d % (d * igam), 1);
+    }
+    L.elem(find_nonfinite(L)).fill(1e300);
+    return L;
+  }
+
+  // one axis sweep at the given step (in eta SDs); true when any row moved
+  bool mixAxisSweep(mat &cur, vec &curL, int mHyp, double step, const vec &sdCol,
+                    const mat &priorPhi1, const mat &igam) {
+    bool any = false;
+    for (int c = 0; c < nphi1; c++) {
+      if (sdCol(c) <= 0) continue;
+      uvec colIx(1); colIx(0) = i1(c);
+      for (int rep = 0; rep < 3; rep++) {
+        bool moved = false;
+        for (int dir = -1; dir <= 1; dir += 2) {
+          mat cand = cur;
+          cand.col(i1(c)) += dir * step * sdCol(c);
+          vec candL = mixJointLoss(cand, mHyp, nullptr, priorPhi1, igam);
+          uvec better = find(candL < curL);
+          if (better.n_elem == 0) continue;
+          moved = true;
+          cur.submat(better, colIx) = cand.submat(better, colIx);
+          curL(better) = candL(better);
+        }
+        if (!moved) break;
+        any = true;
+      }
+    }
+    return any;
+  }
+
+  // axis sweeps alone stall on a ridge of correlated etas, so each sweep is
+  // followed by a Hooke-Jeeves pattern move along its net displacement
+  void mixPatternSearch(mat &cur, vec &curL, int mHyp, double step, const vec &sdCol,
+                        const mat &priorPhi1, const mat &igam) {
+    for (int sweep = 0; sweep < 10; sweep++) {
+      mat start = cur;
+      if (!mixAxisSweep(cur, curL, mHyp, step, sdCol, priorPhi1, igam)) break;
+      mat cand = cur;
+      cand.cols(i1) += cur.cols(i1) - start.cols(i1);
+      vec candL = mixJointLoss(cand, mHyp, nullptr, priorPhi1, igam);
+      uvec better = find(candL < curL);
+      if (better.n_elem == 0) continue;
+      cur.rows(better) = cand.rows(better);
+      curL(better) = candL(better);
+    }
+  }
+
   // mixProbMethod="regress" membership (#1296): MAP classification at each
   // subject's own etas.  Judging every hypothesis at the initial draws (and the
   // initial residual) lets whichever hypothesis over-predicts win, so each
@@ -7551,13 +7606,7 @@ private:
       if (std::isfinite(v) && v > 0 && std::isfinite(igam(c, c))) sdCol(c) = std::sqrt(v);
     }
     auto jointLoss = [&](const mat &cand, int mHyp, vec *fOut) -> vec {
-      vec L = mixHypRowLoss(cand, mHyp, fOut);
-      if (nphi1 > 0) {
-        mat d = cand.cols(i1) - priorPhi1;
-        L += 0.5 * sum(d % (d * igam), 1);
-      }
-      L.elem(find_nonfinite(L)).fill(1e300);
-      return L;
+      return mixJointLoss(cand, mHyp, fOut, priorPhi1, igam);
     };
     field<mat> mode(nMix);
     field<vec> fMode(nMix);
@@ -7572,45 +7621,9 @@ private:
       for (int mHyp = 0; mHyp < nMix; mHyp++) {
         mat &cur = mode(mHyp);
         vec curL = jointLoss(cur, mHyp, nullptr);
-        // one axis sweep at step size si: returns true when any row moved
-        auto axisSweep = [&](size_t si) -> bool {
-          bool any = false;
-          for (int c = 0; c < nphi1; c++) {
-            if (sdCol(c) <= 0) continue;
-            uvec colIx(1); colIx(0) = i1(c);
-            for (int rep = 0; rep < 3; rep++) {
-              bool moved = false;
-              for (int dir = -1; dir <= 1; dir += 2) {
-                mat cand = cur;
-                cand.col(i1(c)) += dir * steps[si] * sdCol(c);
-                vec candL = jointLoss(cand, mHyp, nullptr);
-                uvec better = find(candL < curL);
-                if (better.n_elem == 0) continue;
-                moved = true;
-                cur.submat(better, colIx) = cand.submat(better, colIx);
-                curL(better) = candL(better);
-              }
-              if (!moved) break;
-              any = true;
-            }
-          }
-          return any;
-        };
         for (int pass = 0; pass < (round == 0 ? 2 : 1); pass++) {
           for (size_t si = (round == 0 ? 0 : 2); si < steps.size(); si++) {
-            // axis sweeps alone stall on a ridge of correlated etas, so each sweep is
-            // followed by a Hooke-Jeeves pattern move along its net displacement
-            for (int sweep = 0; sweep < 10; sweep++) {
-              mat start = cur;
-              if (!axisSweep(si)) break;
-              mat cand = cur;
-              cand.cols(i1) += cur.cols(i1) - start.cols(i1);
-              vec candL = jointLoss(cand, mHyp, nullptr);
-              uvec better = find(candL < curL);
-              if (better.n_elem == 0) continue;
-              cur.rows(better) = cand.rows(better);
-              curL(better) = candL(better);
-            }
+            mixPatternSearch(cur, curL, mHyp, steps[si], sdCol, priorPhi1, igam);
           }
         }
         // the same residual for every hypothesis this round, so the final
