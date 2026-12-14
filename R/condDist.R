@@ -204,6 +204,7 @@ addCondDist <- function(
     calcTables = FALSE,
     print = 0L,
     addProp = .fc$addProp,
+    propZero = .fc$propZero,
     rxControl = .fc$rxControl,
     impFrozen = TRUE
   )
@@ -227,13 +228,14 @@ addCondDist <- function(
 
 #' The likelihood settings of a fit that a refit at its estimates must keep
 #' @param fit nlmixr2 fit
-#' @return list: `addProp` and `rxControl` (`NULL` for the engine default)
+#' @return list: `addProp`, `propZero` and `rxControl` (`NULL` for the engine default)
 #' @noRd
 .condDistLikControl <- function(fit) {
   .fc <- tryCatch(fit$foceiControl, error = function(e) NULL)
   .addProp <- if (is.list(.fc)) .fc$addProp
   list(
     addProp = if (is.character(.addProp) && length(.addProp) == 1L) .addProp else "combined2",
+    propZero = if (is.list(.fc) && identical(.fc$propZero, "legacy")) "legacy" else "focei",
     rxControl = if (is.list(.fc) && inherits(.fc$rxControl, "rxControl")) .fc$rxControl
   )
 }
