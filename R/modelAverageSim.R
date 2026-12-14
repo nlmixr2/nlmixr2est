@@ -74,10 +74,12 @@ nlmixr2ModelAverageSim <- function(models, events, weights = "aic", nSub = NULL,
   }
   checkmate::assertIntegerish(nSub, lower = 1, len = 1, any.missing = FALSE)
   .run <- function() {
-    .sel <- sample.int(length(.w), nSub, replace = TRUE, prob = .w)
+    # threefry uniforms (not R's RNG) mapped through the weights' CDF
+    .u <- rxode2::rxunif(0, 1, nSub)
+    .sel <- pmin(1L + findInterval(.u, cumsum(.w) / sum(.w)), length(.w))
     .modelAverageSimSolve(.m, events, .sel, nSub, .nId, ...)
   }
-  .ret <- if (is.null(seed)) .run() else rxode2::rxWithSeed(seed, .run())
+  .ret <- if (is.null(seed)) .run() else rxode2::rxWithSeed(seed, .run(), rxseed = seed)
   attr(.ret, "weights") <- .w
   .ret
 }

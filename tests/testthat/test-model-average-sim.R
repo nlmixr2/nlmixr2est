@@ -124,6 +124,13 @@ test_that("nlmixr2ModelAverageSim simulates each subject under its selected mode
 
   s2 <- suppressMessages(nlmixr2ModelAverageSim(fits, ev, weights = c(1, 3), nSub = 200, seed = 7))
   expect_identical(s, s2)
+  # model selection draws from threefry, never R's own RNG (checked before rxWithSeed restores it)
+  rngSame <- rxode2::rxWithSeed(11, rxseed = 11, code = {
+    rng0 <- get0(".Random.seed", envir = globalenv())
+    suppressMessages(nlmixr2ModelAverageSim(fits, ev, weights = c(1, 3), nSub = 20))
+    identical(get0(".Random.seed", envir = globalenv()), rng0)
+  })
+  expect_true(rngSame)
   s0 <- suppressMessages(nlmixr2ModelAverageSim(fits, ev, weights = c(0, 1), nSub = 5, seed = 1))
   expect_true(all(s0$model == "lin"))
 
