@@ -57,8 +57,9 @@
 
 #' Add the EBV shrinkage rows to a shrinkage table
 #'
-#' Only the subject-level etas are filled; IWRES, occasion and
-#' mixture-model columns, and fits without `phiC`, get `NA`.
+#' Only the subject-level etas are filled, from a SAEM fit's chains or else
+#' from `phiC`; IWRES, occasion and mixture-model columns, and fits with
+#' neither, get `NA`.
 #'
 #' @param shrink a fit's shrinkage table, or a list of them (IOV fits)
 #' @param fit fit environment
@@ -82,7 +83,13 @@
     .v <- .shrinkEbvPhiC(get0("phiC", envir = fit, inherits = FALSE))
     .omega <- get0("omega", envir = fit, inherits = FALSE)
     # an IOV fit's Omega is a list by level
-    if (is.list(.omega)) .omega <- .omega$id
+    if (is.list(.omega)) {
+      .omega <- .omega$id
+    }
+    # a SAEM fit's own chains are its conditional distribution; phiC (from a
+    # later addCwres()) is the Laplace approximation at the mode
+    .s <- if (is.matrix(.omega)) .shrinkEbvSaem(fit, .omega)
+    if (!is.null(.s)) .v <- .s
   }
   rbind(shrink, as.data.frame(.shrinkEbv(.v, .omega, names(shrink))))
 }
@@ -100,4 +107,77 @@
     return(FALSE)
   }
   length(tryCatch(rxode2::rxUiDecompress(.ui)$mixProbs, error = function(e) NULL)) > 0L
+}
+
+#' Per-subject conditional variances from a SAEM fit's own chains
+#'
+#' The draws are the chains of the last half of the `nEm` iterations that
+#' ran.  An eta SAEM does not sample for a subject (uninformative)
+#' keeps its prior variance, so it counts as fully shrunk.  The chain
+#' variances are cached in the fit as `shrinkEbvSaem` once the chains exist.
+#' @param fit fit environment
+#' @param omega the fit's Omega (matrix)
+#' @return subjects x etas matrix, or `NULL` when the fit is not SAEM, has
+#'   temporary etas, has no `nEm` chains to use, or is an IOV fit (whose
+#'   chains are of the rewritten model)
+#' @author Matthew L. Fidler
+#' @noRd
+.shrinkEbvSaem <- function(fit, omega) {
+  # temporary etas: the chains also sampled parameters the model holds fixed
+  if (
+    !identical(get0("est", envir = fit, inherits = FALSE), "saem") ||
+      length(get0("saemPseudoEtas", envir = fit, inherits = FALSE)) > 0L
+  ) {
+    return(NULL)
+  }
+  .v <- get0("shrinkEbvSaem", envir = fit, inherits = FALSE)
+  if (is.null(.v)) {
+    .v <- tryCatch(.shrinkEbvSaemChains(fit), error = function(e) NULL)
+    if (is.null(.v)) {
+      return(NULL)
+    }
+    assign("shrinkEbvSaem", .v, envir = fit)
+  }
+  for (.e in intersect(colnames(.v), rownames(omega))) {
+    .v[is.na(.v[, .e]), .e] <- omega[.e, .e]
+  }
+  .v
+}
+
+#' Chain variances behind `.shrinkEbvSaem()`
+#' @param fit fit environment
+#' @return subjects x etas matrix (`NA` where SAEM does not sample the eta),
+#'   or `NULL`
+#' @noRd
+.shrinkEbvSaemChains <- function(fit) {
+  .phiM <- get0("phiM", envir = fit, inherits = FALSE)
+  if (inherits(.phiM, "raw")) {
+    .phiM <- .deserializeRaw(.phiM, rxode2::rxGetSerialType_(.phiM))
+  }
+  .saem <- get0("saem0", envir = fit, inherits = FALSE)
+  .ranef <- get0("ranef", envir = fit, inherits = FALSE)
+  if (!is.array(.phiM) || length(dim(.phiM)) != 4L || is.null(.saem) || !is.data.frame(.ranef)) {
+    return(NULL)
+  }
+  # the burn-in actually used (nBurn = "auto"), else the configured one
+  .nBurn <- attr(.saem, "saem.cfg")$nPhase1
+  if (length(.nBurn) != 1L) {
+    .nBurn <- get0("saemControl", envir = fit, inherits = FALSE)$mcmc$niter[1]
+  }
+  if (length(.nBurn) != 1L || !is.numeric(.nBurn)) {
+    return(NULL)
+  }
+  # an early stop trims phiM, so count the nEm iterations that ran
+  .nit <- (dim(.phiM)[3] - as.integer(.nBurn)) %/% 2L
+  if (.nit < 1L) {
+    return(NULL)
+  }
+  .keep <- dim(.phiM)[3] - rev(seq_len(.nit)) + 1L
+  .etaNames <- setdiff(names(.ranef), "ID")
+  .ui <- rxode2::rxUiDecompress(get("ui", envir = fit, inherits = FALSE))
+  .d <- .condDistSaemDraws(.saem, .phiM, .keep, .ui$saemOmegaTrans, .etaNames)
+  if (is.null(.d) || dim(.d)[3] < 2L) {
+    return(NULL)
+  }
+  matrix(apply(.d, c(1L, 2L), stats::var), ncol = length(.etaNames), dimnames = list(NULL, .etaNames))
 }
