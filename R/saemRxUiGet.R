@@ -107,12 +107,16 @@ rxUiGet.saemFunction <- function(x, ...) {
     .m <- if (missing(b) && !is.null(a$opt$.rx)) a$opt$.rx else .(.mod)
     rxode2::rxLoad(.m)
     rxode2::rxLock(.m)
+    .isFit <- missing(b) && missing(c)
     on.exit({
       rxode2::rxUnlock(.m)
       rxode2::rxAllowUnload(TRUE)
+      if (.isFit) {
+        .odeSwapDadtSnapshot()
+      }
       rxode2::rxSolveFree()
     })
-    if (missing(b) && missing(c)) {
+    if (.isFit) {
       a <- .saemLikPenaltyCfg(
         a,
         .(.ui$saemParamsToEstimate),

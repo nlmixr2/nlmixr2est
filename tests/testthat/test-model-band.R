@@ -63,7 +63,8 @@ nmTest({
     .d
   }
 
-  # a banded fit, then the dense one; with the models each left registered
+  # a banded fit, then the dense one; with the models each left registered and
+  # the estimation pool's d/dt() count (taken before nlm and saem free it)
   .bandFits <- function(est, control, eta = TRUE) {
     .ui <- .bandChain()
     .d <- .bandData(.ui)
@@ -74,8 +75,13 @@ nmTest({
     rm(list = ls(.nlmixr2estBandModels), envir = .nlmixr2estBandModels)
     lapply(c(band = TRUE, dense = FALSE), function(band) {
       .ctl <- control(rxControl = rxode2::rxControl(band = band))
+      nlmixr2global$poolDadtN <- NULL
       .f <- suppressMessages(nlmixr2est::nlmixr2(.ui, .d, est, control = .ctl))
-      list(fit = .f, registered = length(ls(.nlmixr2estBandModels)))
+      list(
+        fit = .f,
+        registered = length(ls(.nlmixr2estBandModels)),
+        dadtN = nlmixr2global$poolDadtN
+      )
     })
   }
 
@@ -90,5 +96,34 @@ nmTest({
     expect_equal(.r$dense$registered, 0L)
     expect_equal(.r$band$fit$objf, .r$dense$fit$objf, tolerance = 1e-4)
     expect_equal(fixef(.r$band$fit), fixef(.r$dense$fit), tolerance = 1e-4)
+  })
+
+  test_that("a banded saem fit matches the dense fit with fewer d/dt() calls", {
+    skip_on_cran()
+    skip_if(is.null(.nlmixr2estSetModelBandFun()), "rxode2 without rxSetModelBand()")
+    .r <- .bandFits("saem", function(...) {
+      saemControl(print = 0, nBurn = 5, nEm = 5, calcTables = FALSE, covMethod = "", ...)
+    })
+    expect_gte(.r$band$registered, 1L)
+    expect_equal(fixef(.r$band$fit), fixef(.r$dense$fit), tolerance = 1e-3)
+    expect_gt(.r$dense$dadtN, 0)
+    expect_lt(.r$band$dadtN, .r$dense$dadtN)
+  })
+
+  test_that("a banded nlm-family fit matches the dense fit with fewer d/dt() calls", {
+    skip_on_cran()
+    skip_if(is.null(.nlmixr2estSetModelBandFun()), "rxode2 without rxSetModelBand()")
+    .r <- .bandFits(
+      "nlminb",
+      function(...) {
+        nlminbControl(print = 0, eval.max = 20, iter.max = 5, covMethod = "", calcTables = FALSE, ...)
+      },
+      eta = FALSE
+    )
+    expect_gte(.r$band$registered, 1L)
+    # ktr is barely identified, so the estimates drift along a flat objective
+    expect_equal(.r$band$fit$objf, .r$dense$fit$objf, tolerance = 1e-4)
+    expect_gt(.r$dense$dadtN, 0)
+    expect_lt(.r$band$dadtN, .r$dense$dadtN)
   })
 })
