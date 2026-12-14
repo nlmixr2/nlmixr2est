@@ -919,9 +919,9 @@
 #'     covariates and restored after optimization. Mirrors
 #'     \code{saemControl(muRefCovAlg=)}/\code{nlmeControl(muRefCovAlg=)};
 #'     for \code{foceiControl()} only takes effect when
-#'     \code{muModel != "none"}.  This includes mu5: a multiplicative 0/1
-#'     covariate effect `exp(tcl + eta.cl) * (1 + clSex*SEX)` is fit as
-#'     `exp(tcl + eta.cl + log(1 + clSex)*SEX)` and `clSex` is reported.
+#'     \code{muModel != "none"}.  This includes the mu5/mu6/mu7 forms
+#'     (`(1 + clSex*SEX)`, `(WT/70)^clWt` and `tcl*exp(eta.cl)`), see
+#'     \code{saemControl(muRefCovAlg=)}.
 #'
 #' @param muModelTol Convergence tolerance for the mu-referenced-FOCEI-family
 #'     "re-optimize etas, then regress" cycle (\code{muModel != "none"}):
@@ -1140,6 +1140,15 @@
 #'   above the objective at the initial estimates by more than this fraction
 #'   of its magnitude (at least 0.1 objective units).  Use `NA` or `Inf` to
 #'   disable.
+#'
+#' @param etaPriorWeight Weight on the random-effect prior of the
+#'   individual (inner) objective: a positive scalar, or one value per eta
+#'   (named by eta, or in omega diagonal order).  The prior becomes
+#'   `eta' W Omega^-1 W eta` with `W = diag(sqrt(etaPriorWeight))`: a scalar
+#'   multiplies the prior term, and the precision between two etas is scaled
+#'   by `sqrt(w_i * w_j)`.  Values below 1 loosen the prior and values above 1
+#'   tighten it; `1` (default) leaves the fit unchanged.  Only for fits without outer iterations (`est = "posthoc"`);
+#'   the reported objective is then not a marginal likelihood.
 #'
 #' @param stopFile Path of a file that, once created, stops the estimation
 #'   gracefully: the run ends at its current state (for FOCEi, the lowest
@@ -1401,6 +1410,24 @@
 #'   `"prior"` uses one grid on `N(0, Omega)` for every subject, which needs
 #'   a fine grid when the data are informative.  Only `"mode"` has an
 #'   analytic gradient and covariance.
+#'
+#' @param agqCheck When `TRUE`, an `est="agq"` fit's objective is
+#'   re-evaluated at the final estimates with `nAGQ` and `nAGQ + 2` nodes
+#'   per eta, without re-optimizing, and `$runInfo` notes a change larger
+#'   than `agqCheckTol`.  The result is kept as `fit$agqCheck` and the
+#'   per-subject contributions as `fit$agqCheckInd`.  Skipped (with a note)
+#'   for `agqRule="stieltjes"` and when the finer grid has more than 1e4
+#'   nodes, and skipped for fits with `maxOuterIterations = 0`.
+#'
+#' @param agqCheckTol The objective change that `agqCheck` reports.
+#'
+#' @param agqRefine When `TRUE` (implies `agqCheck = TRUE`), a single-eta
+#'   `est="agq"` fit whose objective moves by more than `agqCheckTol` is
+#'   re-fit from its estimates with `nAGQ + 2`, repeated until the check
+#'   passes or `nAGQ` would exceed `agqRefineMax`.  Each step is noted in
+#'   `$runInfo`.
+#'
+#' @param agqRefineMax The largest `nAGQ` that `agqRefine` re-fits with.
 #'
 #' @param agqNsd Half-width, in conditional standard deviations, of the
 #'   `agqRule="legendre"` integration box.
@@ -1690,6 +1717,7 @@ foceiControl <- function(
   etaRestart = 4L, #
   finalEtaTol = 1, #
   aboveStartTol = 0.01, #
+  etaPriorWeight = 1, #
   stopFile = NULL, #
   maxTime = NULL, #
   shrinkEtaWarn = 30, #
@@ -1734,6 +1762,10 @@ foceiControl <- function(
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
   agqCenter = c("mode", "start", "prior"),
+  agqCheck = FALSE,
+  agqCheckTol = 0.1,
+  agqRefine = FALSE,
+  agqRefineMax = 9L,
   sensMethod = c("default", "forward"),
   linCmtSensCarry = c("auto", "none"),
   zeroTheta = 0.001,
@@ -2393,6 +2425,7 @@ foceiControl <- function(
   checkmate::assertNumeric(etaNudge2, len = 1, lower = 0, any.missing = FALSE, finite = TRUE)
   checkmate::assertIntegerish(etaRestart, len = 1, lower = 0, any.missing = FALSE)
   checkmate::assertNumber(finalEtaTol, lower = 0)
+  .assertEtaPriorWeight(etaPriorWeight)
   checkmate::assertNumber(aboveStartTol, lower = 0, na.ok = TRUE)
   checkmate::assertString(stopFile, min.chars = 1, null.ok = TRUE)
   checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
@@ -2453,6 +2486,12 @@ foceiControl <- function(
   checkmate::assertNumeric(agqLow, len = 1, any.missing = FALSE)
   agqRule <- match.arg(agqRule)
   agqCenter <- match.arg(agqCenter)
+  checkmate::assertFlag(agqCheck)
+  checkmate::assertNumber(agqCheckTol, lower = 0, finite = TRUE)
+  checkmate::assertFlag(agqRefine)
+  checkmate::assertIntegerish(agqRefineMax, lower = 1, len = 1, any.missing = FALSE)
+  # refinement is driven by the check
+  agqCheck <- agqCheck || agqRefine
   checkmate::assertNumber(agqNsd, lower = 0, finite = TRUE)
   if (agqNsd <= 0) {
     stop("'agqNsd' must be positive", call. = FALSE)
@@ -2644,6 +2683,7 @@ foceiControl <- function(
     etaNudge2 = as.double(etaNudge2),
     etaRestart = as.integer(etaRestart),
     finalEtaTol = as.double(finalEtaTol),
+    etaPriorWeight = etaPriorWeight,
     aboveStartTol = as.double(aboveStartTol),
     stopFile = stopFile,
     maxTime = maxTime,
@@ -2703,6 +2743,10 @@ foceiControl <- function(
     agqNsd = as.double(agqNsd),
     agqGrid = agqGrid,
     agqCenter = agqCenter,
+    agqCheck = agqCheck,
+    agqCheckTol = as.double(agqCheckTol),
+    agqRefine = agqRefine,
+    agqRefineMax = as.integer(agqRefineMax),
     sensMethod = sensMethod,
     linCmtSensCarry = linCmtSensCarry,
     boundedTransform = boundedTransform,
