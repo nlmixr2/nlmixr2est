@@ -29,13 +29,12 @@ nmTest({
     .d <- nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID %in% 1:2, ]
     .ctl <- saemControl(nBurn = 10, nEm = 10, nmc = 1, print = 0, seed = 1L, covMethod = "", calcTables = FALSE)
     .fit <- .nlmixr(.saemWalkLagModel, .d, est = "saem", control = .ctl)
-    # a 10 + 10 iteration seeded draw on two subjects.  The earlier draw (objective 76.38, theta
-    # 1.1188 0.7314 3.4622 -2.0237 0.9495) has the higher FOCEI objective at its estimates
-    # (25.87 against 24.52, same omega), so the new one is not a step back
-    expect_equal(.fit$objf, 26.217462, tolerance = 1e-3)
+    # a 10 + 10 iteration seeded draw on two subjects (newton nonMuThetaOpt default); the
+    # tolerance allows for the platform spread of a short seeded draw
+    expect_equal(.fit$objf, 25.939798, tolerance = 1e-3)
     expect_equal(
       unname(.fit$theta),
-      c(1.335514, 0.709953, 3.478082, -1.771745, 0.975273),
+      c(1.527308, 0.750064, 3.484881, -1.545175, 1.037060),
       tolerance = 1e-3
     )
   })
