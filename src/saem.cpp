@@ -1709,6 +1709,11 @@ public:
     for (unsigned int j = 0; j < fixedIx0.n_elem; ++j) {
       if (fixedIx0(j) < (unsigned int)nphi0) phi0Fix[(size_t)fixedIx0(j)] = true;
     }
+    // a shared-eta mixture component theta follows its eta's recentering
+    // (mixShiftRecenter); re-optimizing it here pulls the components together
+    for (unsigned int o = 0; o < mixOwn0.n_elem; ++o) {
+      if (mixOwn0(o) < (unsigned int)nphi0) phi0Fix[(size_t)mixOwn0(o)] = true;
+    }
     gPhi0FreeIx.clear();
     for (int c = 0; c < nphi0; ++c) {
       if (!phi0Fix[(size_t)c]) gPhi0FreeIx.push_back(c);
@@ -4353,6 +4358,8 @@ public:
               uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
               DYFhyp(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
             }
+          } else if (distribution == 4) {
+            genLikDYF(DYFhyp, fHyp);
           }
           vec U_y_hyp = sum(DYFhyp, 0).t();
           for (int i = 0; i < N; i++) {
@@ -4571,6 +4578,8 @@ public:
               uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
               cur_DYF(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
             }
+          } else if (distribution == 4) {
+            genLikDYF(cur_DYF, f);
           }
 
           vec U_y = sum(cur_DYF, 0).t();
@@ -4917,13 +4926,7 @@ public:
           // either traps the chain there or makes every subsequent acceptance
           // test's deltu meaningless (both sides dominated by the same
           // ~-1e99 sentinel).
-          for (int k = 0; k < nmc; k++) {
-            vec fk = f.subvec(k * ntotal, (k + 1) * ntotal - 1);
-            fk.elem(find(fk >= 1.0e99)).fill(_saemGenLikBadSolvePenalty);
-            fk.elem(find(fk > _saemGenLikCeiling)).fill(_saemGenLikCeiling);
-            uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
-            DYF(indio_k) = -fk;
-          }
+          genLikDYF(DYF, f);
         }
         else {
           RSprintf("unknown distribution (id=%d)\n", distribution);
@@ -6842,6 +6845,18 @@ private:
   // realistic per-observation contribution in either direction.
   static constexpr double _saemGenLikCeiling = 700.0;
   static constexpr double _saemGenLikBadSolvePenalty = -1.0e10;
+
+  // General-likelihood observation loss (-ll per observation) of every chain,
+  // with do_mcmc's case-4 sentinel/ceiling clamp.
+  void genLikDYF(mat &DYF, const vec &f) {
+    for (int k = 0; k < nmc; k++) {
+      vec fk = f.subvec(k * ntotal, (k + 1) * ntotal - 1);
+      fk.elem(find(fk >= 1.0e99)).fill(_saemGenLikBadSolvePenalty);
+      fk.elem(find(fk > _saemGenLikCeiling)).fill(_saemGenLikCeiling);
+      uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
+      DYF(indio_k) = -fk;
+    }
+  }
 
   // Accumulate one proposal block's acceptances.  `acc` holds the accepted ROW
   // indices; phiM stacks the nmc chains, so row r belongs to subject r % N.
