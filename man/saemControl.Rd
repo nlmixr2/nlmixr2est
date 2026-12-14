@@ -84,10 +84,11 @@ saemControl(
   mixProbPriorN = 20,
   mixSampleMethod = c("parallel", "msaem"),
   nonMuTheta = c("regress", "eta"),
-  nonMuThetaOpt = c("newuoa", "optimize", "nelderMead"),
+  nonMuThetaOpt = c("newton", "nelderMead", "newuoa", "optimize"),
   nonMuThetaSweeps = 2L,
-  nonMuThetaMaxEval = 25L,
-  nonMuThetaTol = .Machine$double.eps^0.25,
+  nonMuThetaMaxEval = 20L,
+  nonMuThetaTol = 1e-04,
+  nonMuThetaStart = c("all", "half"),
   nonMuThetaEvery = 1L,
   muNonCentered = FALSE,
   omegaNonCentered = FALSE,
@@ -663,27 +664,36 @@ the estimate more and need more `nBurn`/`nEm`. Default 20.}
     the stochastic `phi0` block).}
 
 \item{nonMuThetaOpt}{Optimizer for the `nonMuTheta="regress"` refinement.
-`"newuoa"` (default) and `"nelderMead"` each run one clamped multivariate
-optimization over all free `phi0` coordinates under the `nonMuThetaMaxEval`
-evaluation budget; `"optimize"` is the historic coordinate descent with R's
-golden-section `optimize()`.  When the non-mu thetas drive the ODE, every
-objective evaluation is a full re-solve, so this refinement can dominate the
-run time; the multivariate options spend a much smaller fixed budget and
-account for the coupling between coordinates that coordinate descent cannot
-see.}
+`"newton"` (default) takes one step-halved Newton step from exact
+sensitivities of the model (Gauss-Newton information for Gaussian
+endpoints, BHHH for general likelihoods); models it cannot differentiate
+use `"nelderMead"` (bobyqa for general-likelihood fits) instead, as the
+fit's M-step note in `$runInfo` reports.  `"nelderMead"` (Monolix's
+derivative-free search and settings) and `"newuoa"` each run one
+optimization over all free `phi0`
+coordinates under the `nonMuThetaMaxEval` budget, so they move `phi0`
+toward the optimum rather than reaching it; `"newuoa"` needs at least two
+free coordinates, otherwise `"optimize"` is used.  `"optimize"` is
+coordinate descent with R's golden-section `optimize()`.}
 
 \item{nonMuThetaSweeps}{Number of coordinate-descent sweeps per refinement
 for `nonMuThetaOpt="optimize"` (default 2).}
 
-\item{nonMuThetaMaxEval}{Objective-evaluation budget of one refinement for
-`nonMuThetaOpt="newuoa"` or `"nelderMead"` (default 25); 0 means ten
-evaluations per free non-mu theta instead.  `"newuoa"` needs `2n+3`
-evaluations to build its first quadratic model, and is raised to that when
-the budget is smaller.}
+\item{nonMuThetaMaxEval}{Objective-evaluation budget of one refinement per
+free non-mu theta (default 20, Monolix's 20 x number of parameters), used
+by `nonMuThetaOpt="nelderMead"`, `"newuoa"` and the general-likelihood
+bobyqa refinement.  `newuoa` and bobyqa spend `2n+1` evaluations on their
+first quadratic model, so their budget is never below 20 per free non-mu
+theta.  For `"newton"` it caps the step-halving evaluations.}
 
 \item{nonMuThetaTol}{Convergence tolerance of the `nonMuTheta="regress"`
-refinement (`newuoa`'s `rhoend`, the nelder-mead relative objective
-tolerance, or the `optimize()` `tol`).}
+refinement (default `1e-4`): the absolute objective tolerance of
+`"nelderMead"`, `newuoa`'s `rhoend`, or the `optimize()` `tol`.}
+
+\item{nonMuThetaStart}{When the `nonMuTheta="regress"` refinement starts:
+`"all"` (default) refines from the first iteration, in every phase;
+`"half"` starts at half of `nBurn + nEm`, as before, with `phi0` updated
+stochastically until then.}
 
 \item{nonMuThetaEvery}{Run the `nonMuTheta="regress"` refinement every
 `nonMuThetaEvery` iterations instead of every iteration (default 1).  In
@@ -710,7 +720,8 @@ approximation gain is 1, so the estimation phase is plain SAEM).}
 
 \item{phi1ThetaMaxEval}{Objective-evaluation budget (bobyqa's `maxfun`) of
 one general-likelihood phi1 (mu-referenced theta) refinement (default
-50). Applies only when the fit has a general-likelihood (`ll()`/`t()`/
+50, and never below 20 per free coordinate). Applies only when the fit
+has a general-likelihood (`ll()`/`t()`/
 `cauchy()`) endpoint; ignored otherwise. Each evaluation solves the
 FOCEi-style phi1-inner sensitivity model across every chain-replicated
 row, so it is the dominant per-iteration cost while this refinement is
