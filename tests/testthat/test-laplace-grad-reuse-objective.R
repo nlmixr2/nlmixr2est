@@ -16,16 +16,19 @@ nmTest({
     })
   }
   .dat <- function() {
-    set.seed(42)
-    do.call(
-      rbind,
-      lapply(seq_len(25), function(i) {
-        x <- rnorm(6)
-        e1 <- rnorm(1, 0, sqrt(0.4))
-        e2 <- rnorm(1, 0, sqrt(0.2))
-        data.frame(ID = i, TIME = seq_len(6), DV = rpois(6, exp(1.2 + e1 + (0.5 + e2) * x)), x = x, EVID = 0)
-      })
-    )
+    rxode2::rxWithSeed(42, {
+      do.call(
+        rbind,
+        lapply(seq_len(25), function(i) {
+          x <- rxode2::rxnorm(n = 6)
+          e1 <- rxode2::rxnorm(0, sqrt(0.4))
+          e2 <- rxode2::rxnorm(0, sqrt(0.2))
+          lam <- exp(1.2 + e1 + (0.5 + e2) * x)
+          dv <- vapply(lam, function(l) as.numeric(rxode2::rxpois(l)), numeric(1))
+          data.frame(ID = i, TIME = seq_len(6), DV = dv, x = x, EVID = 0)
+        })
+      )
+    })
   }
 
   test_that("laplace ll() gradient reuses the objective at the same theta, and only there", {

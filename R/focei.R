@@ -4978,7 +4978,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 20: the ll() outer model writes the log-density as a sum over the endpoints, with the endpoints'
   ## predictions as its arguments u, where every endpoint is a state times a state-free factor.
   ## Version 21: the full-grid outer model stores each second-order pair once (symmetric layout).
-  .cacheFormat <- 21L
+  ## Version 22: a modeled f()/alag()/rate()/dur() uses the minimal grid (symmetric dose jumps).
+  .cacheFormat <- 22L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
