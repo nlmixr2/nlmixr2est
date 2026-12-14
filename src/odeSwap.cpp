@@ -1630,6 +1630,7 @@ List odeSwapInfo_() {
     rxNdiff = NA_INTEGER;
   rx_solve *rxl = _rxl;
   IntegerVector activeOv(0);
+  double dadtN = 0.0;
   if (rxl != NULL) {
     rx_solving_options *op = getSolvingOptions(rxl);
     if (op != NULL) { opNeq = getOpNeq(op); opNlhs = getOpNlhs(op); }
@@ -1641,6 +1642,7 @@ List odeSwapInfo_() {
       for (int id = 0; id < nsub; ++id) {
         rx_solving_options_ind *ind = getSolvingOptionsInd(rxl, id);
         activeOv[id] = (ind == NULL) ? NA_INTEGER : getIndNeqOverride(ind);
+        if (ind != NULL && ind->dadt_counter != NULL) dadtN += ind->dadt_counter[0];
       }
     }
   }
@@ -1662,6 +1664,9 @@ List odeSwapInfo_() {
     // -1 per subject means "no override in force"; a non -1 left behind after a
     // fit is the leak this component exists to make impossible.
     _["activeOverride"] = activeOv,
+    // d/dt() calls of the live solve since it was built (any model); read
+    // after rxSolveFree() it is garbage, hence .odeSwapDadtSnapshot()
+    _["dadtN"] = dadtN,
     _["overrideArmedN"] = (double)odeSwapOverrideArmedN(),
     _["overrideNeutralizedN"] = (double)odeSwapOverrideNeutralizedN(),
     _["lhsWidthMismatchN"] = (double)odeSwapLhsWidthMismatchN(),
