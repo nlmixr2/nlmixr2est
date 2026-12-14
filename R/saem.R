@@ -645,9 +645,18 @@
 #' @noRd
 .saemWarmCfg <- function(cfg, state) {
   .phiM <- state$phiM
-  if (is.null(.phiM) || !identical(dim(.phiM), dim(cfg$phiM)) || isTRUE(cfg$nMix > 1L)) {
+  if (
+    is.null(.phiM) ||
+      !is.matrix(.phiM) ||
+      ncol(.phiM) != ncol(cfg$phiM) ||
+      nrow(.phiM) %% cfg$N != 0L ||
+      nrow(.phiM) > nrow(cfg$phiM) ||
+      isTRUE(cfg$nMix > 1L)
+  ) {
     return(cfg)
   }
+  # a fit that kept fewer chains (nmcEm) starts the extra chains from copies
+  .phiM <- .phiM[rep_len(seq_len(nrow(.phiM)), nrow(cfg$phiM)), , drop = FALSE]
   .i1 <- cfg$i1 + 1L
   .i0 <- cfg$i0 + 1L
   .mean <- unname(rowsum(.phiM, rep(seq_len(cfg$N), cfg$nmc), reorder = TRUE)) / cfg$nmc
@@ -2447,19 +2456,24 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' and a covariate coefficient's covariate is not time-varying
 #' (`.nlmixrSetMuRefTimeVarying()`) with mu-referenced covariates on (`muRefCov`).
 #'
+#' A mu7 typical value (`rxBoundedTr.tv = log(tv)`) keeps its log bounds as a
+#' phi1 intercept, so it is listed too.
+#'
 #' @param ui rxode2 ui
 #' @param timeVarying time-varying covariates (`.saemTimeVaryingCovs()`)
 #' @param control saem control; needed before it is attached to `ui`
-#' @return names of the thetas with a finite bound
+#' @return names of the phi1 coefficients with a finite bound
 #' @noRd
 .saemLambda1BoundNames <- function(ui, timeVarying = character(0), control = NULL) {
   .iniDf <- ui$iniDf
+  .mu <- ui$muRefDataFrame$theta
   # a mu-referenced typical value (the intercept) is a phi1 coefficient too (#1797)
-  .int <- .iniDf$name[!is.na(.iniDf$ntheta) & !.iniDf$fix & .iniDf$name %in% ui$muRefDataFrame$theta]
+  .int <- .iniDf$name[!is.na(.iniDf$ntheta) & !.iniDf$fix & .iniDf$name %in% .mu]
+  .int <- union(intersect(.mu7LogThetas(ui), .mu), .int)
   .cov <- character(0)
   if (!isFALSE(control$muRefCov)) {
     .df <- rxUiGet.saemMuRefCovariateDataFrame(list(ui))
-    .keep <- !(.df$covariate %in% timeVarying) & .df$theta %in% ui$muRefDataFrame$theta
+    .keep <- !(.df$covariate %in% timeVarying) & .df$theta %in% .mu
     .cov <- .df$covariateParameter[.keep]
   }
   .cov <- c(.int, .cov)
@@ -2471,7 +2485,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #'
 #' `Plambda1` runs over the phi1 columns, each its intercept then its covariate
 #' coefficients in `saemCovars` order (`R/saem_fit.R`).  The intercepts of
-#' mu-referenced thetas and the covariate coefficients carry bounds.
+#' mu-referenced thetas (mu7 included) and the covariate coefficients carry bounds.
 #'
 #' @param ui rxode2 ui
 #' @param cfg `.configsaem()` configuration (0-based `i1`)
@@ -2506,7 +2520,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' Warn about the bounds saem ignores
 #'
 #' The IOV rewrite's magnitude thetas carry a lower bound the user did not
-#' write, and the M-step honors a mu-referenced theta's bounds, so both are
+#' write, and the M-step honors a phi1 coefficient's bounds, so both are
 #' left out of the warning.
 #'
 #' @param ui rxode2 ui
@@ -2517,7 +2531,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 .saemWarnBounded <- function(ui, timeVarying = character(0), control = NULL) {
   .iniDf <- ui$iniDf
   .iov <- !is.na(.iniDf$ntheta) & !is.na(.iniDf$backTransform) & grepl("^nlmixr2iov", .iniDf$backTransform)
-  # the M-step holds a mu-referenced typical value or covariate coefficient inside its bounds
+  # the M-step holds a phi1 coefficient (mu-referenced typical value or covariate) inside its bounds
   .iov <- .iov | .iniDf$name %in% .saemLambda1BoundNames(ui, timeVarying, control)
   .uiW <- ui
   if (any(.iov)) {
@@ -2576,7 +2590,7 @@ attr(nlmixr2Est.saem, "iovPool") <- TRUE
 # Models the two-level handling cannot take; a reason here sends the model back
 # to the shared rewrite (iovMethod="theta") instead of failing.
 attr(nlmixr2Est.saem, "iovNativeScope") <- function(ui, data, control) {
-  .i <- .saemIovInfo(ui, data)
+  .i <- .saemIovInfo(.saemIovScopeUi(ui, data, control), data)
   if (is.character(.i)) {
     return(.i)
   }
