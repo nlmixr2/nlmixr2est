@@ -138,6 +138,11 @@
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
+- SAEM fits of a general-likelihood `mix()` model no longer pull a shared-eta
+  component's theta toward the other components (#1925).  The likelihood
+  non-mu theta step no longer re-optimizes these thetas, which follow their
+  eta's recentering.  The mixture E-step now also scores the general-likelihood
+  observations, which it had left at zero.
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
