@@ -9011,3 +9011,22 @@ SEXP saemBurnTrendTest(SEXP inX, SEXP inNBatch) {
   NumericVector tv(t.begin(), t.end());
   return List::create(_["trend"] = trend, _["t"] = tv);
 }
+
+// Test hook: saem's penalized omega M-step (likPenaltyOmega.h) from the moment
+// S of nsub subjects under the active population penalties, every cell free.
+extern "C" SEXP _nlmixr2est_saemPenOmegaMstepTest(SEXP thetaSxp, SEXP Ssxp, SEXP nsubSxp) {
+BEGIN_RCPP
+  arma::mat S = Rcpp::as<arma::mat>(Ssxp);
+  std::vector<double> th = Rcpp::as<std::vector<double>>(thetaSxp);
+  const double nsub = Rf_asReal(nsubSxp);
+  std::vector<arma::uword> fr, fc;
+  for (arma::uword j = 0; j < S.n_cols; ++j)
+    for (arma::uword i = j; i < S.n_rows; ++i) { fr.push_back(i); fc.push_back(j); }
+  arma::mat G = S;
+  penOmegaMstepCore(G, S, fr, fc, nsub, [&](const arma::mat &Gc) {
+    return nlmixrPenPopAll((int)th.size(), th.empty() ? NULL : th.data(), (int)Gc.n_rows,
+                           Gc.memptr(), (int)nsub, NULL, NULL);
+  });
+  return Rcpp::wrap(G);
+END_RCPP
+}
