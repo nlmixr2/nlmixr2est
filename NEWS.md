@@ -51,6 +51,11 @@
   model's C file drop.  A `linCmt()` carry, or a log-density that does not split, keeps the former
   lines.
 
+- FOCEi-family fits register the Jacobian band of each model in the shared solve
+  pool with `rxode2::rxSetModelBand()` (rxode2 with nlmixr2/rxode2#2305), so
+  `rxControl(band=)` now speeds up the stiff solves during estimation, not only
+  in `rxSolve()`.
+
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
   direction stride to the number of directions, rounded up to a power of two,
   instead of the default 16, which zeroed several thousand doubles per record
