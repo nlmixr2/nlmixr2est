@@ -432,6 +432,27 @@ test_that("covSa*/covImp* options are checked, default as their controls do, and
     }
   }
   expect_identical(foceiControl(covImpIsample = 500)$covImpIsample, 500L)
+  # every option, set away from its default, reaches its covariance control
+  .all <- foceiControl(
+    covSaNBurn = 10L,
+    covSaNEm = 20L,
+    covSaNCov = 30L,
+    covSaSeed = 40L,
+    covSaWarmStart = FALSE,
+    covSaAutoStop = FALSE,
+    covImpNIter = 3L,
+    covImpIsample = 500L,
+    covImpSeed = 7L,
+    covImpCrossLegs = 4L
+  )
+  expect_identical(
+    .covRecomputeControlOf(list(control = .all), "sa"),
+    saControl(nBurn = 10L, nEm = 20L, nSaCov = 30L, seed = 40L, warmStart = FALSE, saCovAutoStop = FALSE)
+  )
+  expect_identical(
+    .covRecomputeControlOf(list(control = .all), "imp"),
+    impCovControl(nIter = 3L, isample = 500L, impSeed = 7L, covCrossLegs = 4L)
+  )
   expect_error(foceiControl(covImpIsample = 0), "covImpIsample")
   expect_error(foceiControl(covImpCrossLegs = 3), "covImpCrossLegs")
   expect_error(foceiControl(covSaWarmStart = "a"), "covSaWarmStart")
