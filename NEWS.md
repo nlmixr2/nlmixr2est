@@ -190,6 +190,7 @@
   `outerOpt = "trust"`, which uses the analytical outer Hessian.  A fit that
   falls back to `fast = FALSE` (e.g. `linCmt()`) still uses `bobyqa`.
 
+- The inner problem keeps its subject-level values (needs an rxode2 that stamps the blocks with the model that filled them): the inner objective evaluation is 14 to 28 % faster for models with such lines, with bit-identical results (#1808).
 - FOCE `"nonmem"` with `fast = TRUE` and `etaPolish = "none"`: the eta Newton stops at the solve's noise floor instead of backtracking on solves that can no longer reduce the score, as the default `etaPolish = "newton"` already did, which removes most of its population solves (#1804).
 
 - FOCE gradient with `fast = TRUE`: the sensitivity model is no longer solved twice at the same etas when the eta Newton step leaves them unchanged; a gradient call is about 2x faster, with a bit-identical gradient (#1800).
