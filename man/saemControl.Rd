@@ -106,7 +106,8 @@ saemControl(
   ...,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
-  condWarn = 1000
+  condWarn = 1000,
+  nmcEm = NULL
 )
 }
 \arguments{
@@ -513,10 +514,18 @@ other input parameter.}
 In general, these covariates should be more accurate since it
 changes the system to a linear compartment model.  Therefore, by default this is `TRUE`.
 
-It also fits a multiplicative 0/1 covariate effect,
-`exp(tcl + eta.cl) * (1 + clSex*SEX)`, as the equivalent mu-referenced
-`exp(tcl + eta.cl + log(1 + clSex)*SEX)` and reports `clSex` (mu5; every
-mu-referenced method).}
+Every mu-referenced method (not with `fast = TRUE`) also fits these forms
+as their mu-referenced equivalents, also when written over several lines,
+and reports the parameters as written:
+
+  * mu5: `exp(tcl + eta.cl) * (1 + clSex*SEX)` (0/1 `SEX`) as
+  `exp(tcl + eta.cl + log(1 + clSex)*SEX)`;
+
+  * mu6: `exp(tcl + eta.cl) * (WT/70)^clWt` as
+  `exp(tcl + eta.cl + clWt*log(WT/70))`;
+
+  * mu7: `tcl * exp(eta.cl)` as `exp(log(tcl) + eta.cl)` (`-exp(log(-tcl) +
+  eta.cl)` when `tcl` is negative; refused when finite bounds straddle 0).}
 
 \item{handleUninformativeEtas}{boolean that tells nlmixr2's saem to
 calculate uninformative etas and handle them specially (default
@@ -805,6 +814,11 @@ and the initial estimate's distance from it).  Use `NA` or `0` to disable.}
 \item{condWarn}{warn when the condition number of the covariance's
 correlation matrix exceeds this; \code{NA} or \code{Inf} turns the
 warning off.}
+
+\item{nmcEm}{Number of Markov chains kept after the burn-in: the burn-in
+runs `nmc` chains, then the EM phase and any `"sa"` covariance phase
+keep the first `nmcEm`.  `NULL` (default) keeps `nmc`.  Must not
+exceed `nmc`; ignored for mixture models.}
 }
 \value{
 List of options to be used in \code{\link{nlmixr2}} fit for
