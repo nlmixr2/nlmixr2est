@@ -267,6 +267,9 @@
   zero-variance and uninformative ETAs; `fit$etaBarSignificant` is `TRUE` when
   any p-value is below 0.05, and the fit notes those ETAs in `$runInfo`
   (#1733).
+- `fit$shrink` has a new `sd shrinkage (uncentered, %)` row, the
+  root-mean-square form `(1 - sqrt(mean(eta^2)/omega)) * 100` that some other
+  tools report; the existing centred rows are unchanged (#1728).
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:
@@ -1602,6 +1605,8 @@
   transform; it used the first subject's rows for every subject.
 ### Tables
 
+- The `IWRES` column of `fit$shrink` reported a `p-value` above 1 for a
+  positive mean; it is now the two-sided t-test, as for the ETAs (#1728).
 - `tidy()` fixed-effect `p.value`s are now two-sided t-test p-values; they
   were the one-sided upper tail, so a negative estimate reported a p-value
   near 1 (#1593).
@@ -1769,6 +1774,10 @@
 
 ### Inter-occasion variability
 
+- The pooled occasion column of an IOV fit's `$shrink` divided the
+  unit-variance occasion etas' variance by the occasion variance, so its
+  shrinkage was wrong (strongly negative for a small variance); the
+  occasion columns' `mean`/`var`/`sd` are now on the scale of `$iov` (#1728).
 - saem's two-level IOV (`iovMethod = "twoLevel"`, `"theta"` and
   `"collapsed"`) no longer shrinks the occasion variance toward zero when
   subjects have different numbers of occasions.  The pooled variance now
@@ -1859,6 +1868,10 @@
 
 ### Documentation
 
+- New `?nlmixr2Shrinkage` documents the rows of `fit$shrink`: its
+  shrinkage is centred on the ETA mean with an `n-1` divisor, which differs
+  from an uncentred root-mean-square form when the ETA mean is far from 0
+  (#1728).
 - `?foceiControl` now says that the ODE solver sets the FOCEi objective's
   noise floor at fixed parameters, and that `rxControl(method = "dop853")`
   gives a much smoother objective for a non-stiff model (#1278).
