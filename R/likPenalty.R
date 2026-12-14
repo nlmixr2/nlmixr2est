@@ -179,7 +179,46 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   .dots <- if (exists(".nlmixr2Dots", envir = env, inherits = FALSE)) {
     env$.nlmixr2Dots$likPenalty
   }
-  c(.likPenaltyAsList(.fromUi), .likPenaltyAsList(.dots))
+  c(.likPenaltyAsList(.fromUi), .likPenaltyAsList(.dots), .likPenaltyPriorSpec(env))
+}
+
+#' The `ini({})` prior as a likelihood penalty
+#'
+#' A method declaring `attr(<method>, "nlmixr2PriorsViaPenalty") <- TRUE`
+#' (saem) takes its prior through the penalty table, so every M-step that
+#' honors a population penalty honors the prior.
+#' @param env estimation environment
+#' @return list with the `"prior"` spec, or `NULL`
+#' @noRd
+.likPenaltyPriorSpec <- function(env) {
+  if (!.likPenaltyPriorViaPenalty(env)) {
+    return(NULL)
+  }
+  .ui <- get("ui", envir = env)
+  .control <- if (exists("control", envir = env, inherits = FALSE)) get("control", envir = env)
+  .method <- .control$priorMethod
+  if (is.null(.method)) {
+    .method <- "auto"
+  }
+  .spec <- .nlmixr2BuildPriorSpec(.ui, .method)
+  if (is.null(.spec)) {
+    return(NULL)
+  }
+  list(nlmixr2LikPenaltySpec("prior", data = .spec, inObjf = TRUE, name = "prior"))
+}
+
+#' Does the dispatched method take `ini({})` priors as a likelihood penalty?
+#' @param env estimation environment
+#' @return logical
+#' @noRd
+.likPenaltyPriorViaPenalty <- function(env) {
+  for (.cls in class(env)) {
+    .fn <- utils::getS3method("nlmixr2Est", .cls, optional = TRUE)
+    if (!is.null(.fn)) {
+      return(isTRUE(attr(.fn, "nlmixr2PriorsViaPenalty")))
+    }
+  }
+  FALSE
 }
 
 .likPenaltyResolvePtr <- function(ptr) {
