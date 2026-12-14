@@ -314,6 +314,27 @@
   `covGrad = FALSE` the covariance of every fit, `fast = TRUE` included,
   is what it was.
 
+- [`nlmixr2ModelAverage()`](https://nlmixr2.github.io/nlmixr2est/reference/nlmixr2ModelAverage.md)
+  averages the individual predictions of several candidate models (fits
+  or
+  [`rxSolve()`](https://nlmixr2.github.io/rxode2/reference/rxSolve.html)
+  tables) with per-model or per-subject weights, or with weights
+  computed from the fits (`"aic"`, `"bic"`, or the per-subject objective
+  contributions with `"obji"`); non-numeric columns that differ between
+  models are dropped with a message instead of erroring
+  ([\#1735](https://github.com/nlmixr2/nlmixr2est/issues/1735)).
+
+- [`nlmixr2ModelAverageModel()`](https://nlmixr2.github.io/nlmixr2est/reference/nlmixr2ModelAverageModel.md)
+  combines candidate fits into one rxode2 simulation model that switches
+  between them with the `nlmixr2Model` parameter
+  ([\#1735](https://github.com/nlmixr2/nlmixr2est/issues/1735)).
+
+- [`nlmixr2ModelAverageSim()`](https://nlmixr2.github.io/nlmixr2est/reference/nlmixr2ModelAverageSim.md)
+  simulates a new scenario from a model average: each subject’s model is
+  drawn with its weight and returned in the `model` column, with that
+  model’s `pred`, `ipred` and `sim`
+  ([\#1735](https://github.com/nlmixr2/nlmixr2est/issues/1735)).
+
 - The FOCEi and nlm-family fit setups compile their prediction, inner
   and sensitivity models in the background and join them before the fit;
   the fit is unchanged. This is on by default with an rxode2 whose

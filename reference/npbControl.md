@@ -449,7 +449,7 @@ npbControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x60539c04aa78>
+#> <bytecode: 0x5b0a09d06428>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg

@@ -371,6 +371,15 @@ plot(fit)
 - [`nlmixr2Logo()`](https://nlmixr2.github.io/nlmixr2est/reference/nlmixr2Logo.md)
   : Messages the nlmixr2 logo...
 
+- [`nlmixr2ModelAverage()`](https://nlmixr2.github.io/nlmixr2est/reference/nlmixr2ModelAverage.md)
+  : Average individual predictions across several candidate models
+
+- [`nlmixr2ModelAverageModel()`](https://nlmixr2.github.io/nlmixr2est/reference/nlmixr2ModelAverageModel.md)
+  : Combine candidate fits into one switched rxode2 simulation model
+
+- [`nlmixr2ModelAverageSim()`](https://nlmixr2.github.io/nlmixr2est/reference/nlmixr2ModelAverageSim.md)
+  : Simulate a new scenario from a model average
+
 - [`nlmixr2NlmeControl()`](https://nlmixr2.github.io/nlmixr2est/reference/nlmixr2NlmeControl.md)
   [`nlmeControl()`](https://nlmixr2.github.io/nlmixr2est/reference/nlmixr2NlmeControl.md)
   : Control Values for nlme Fit with extra options for nlmixr
