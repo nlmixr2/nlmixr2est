@@ -182,9 +182,10 @@ nlmixr2ObjGrad <- function(
 #' @param ui ui with the evaluation point pinned in `iniDf`
 #' @param forceFast turn on `fast=TRUE` for the evaluation
 #' @param reoptimize re-optimize the etas (warm-started at the fit's)
+#' @param update named list of control entries to override
 #' @return list(objective, gradient), or `NULL` if the re-entry failed
 #' @noRd
-.foceiObjGradRefit <- function(fit, ui, forceFast = FALSE, reoptimize = FALSE) {
+.foceiObjGradRefit <- function(fit, ui, forceFast = FALSE, reoptimize = FALSE, update = NULL) {
   tryCatch(
     {
       .env <- if (rxode2::rxIs(fit, "nlmixr2FitData")) fit$env else fit
@@ -200,6 +201,7 @@ nlmixr2ObjGrad <- function(
       .control$calcTables <- FALSE
       .control$covMethod <- 0L
       .control$skipCov <- fit$skipCov
+      .control[names(update)] <- update
       if (forceFast) {
         .control$fast <- TRUE
         # no outer step is taken, but a derivative-free optimizer would revert fast
