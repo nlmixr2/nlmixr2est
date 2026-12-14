@@ -48,7 +48,8 @@ nmTest({
           fast = TRUE,
           maxInnerIterations = 1000L,
           outerOpt = hook,
-          rxControl = rxode2::rxControl(cores = cores)
+          # liblsoda is thread-safe, so cores = 2 takes innerOpt()'s parallel path
+          rxControl = rxode2::rxControl(cores = cores, method = "liblsoda")
         )
       ))
       st
