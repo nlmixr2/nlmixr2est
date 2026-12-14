@@ -1,0 +1,134 @@
+test_that("every model-building control takes propZero = 'focei' or 'legacy' (#1625)", {
+  for (.ctl in list(
+    foceiControl,
+    laplaceControl,
+    foControl,
+    nlmControl,
+    nlminbControl,
+    nlsControl,
+    optimControl,
+    bobyqaControl,
+    newuoaControl,
+    uobyqaControl,
+    n1qn1Control,
+    lbfgsb3cControl,
+    trustControl,
+    vaeControl,
+    emviControl,
+    saemControl
+  )) {
+    expect_equal(.ctl()$propZero, "focei")
+    expect_equal(.ctl(propZero = "legacy")$propZero, "legacy")
+    expect_error(.ctl(propZero = "zero"))
+  }
+})
+
+test_that(".foceiZeroGuard adds FOCEi's zero rule after the residual SD", {
+  .ui <- rxode2::rxUiDecompress(rxode2::rxode2(function() {
+    ini({
+      tcl <- 1
+      prop.sd <- 0.1
+    })
+    model({
+      cl <- exp(tcl)
+      v <- 70
+      linCmt() ~ prop(prop.sd)
+    })
+  }))
+  .lines <- list(quote(rx_rll_ ~ sqrt((rx_pred_f_ * prop.sd)^2)), quote(rx_pred_ ~ llikNorm(DV, rx_pred_, rx_rll_)))
+  .ui$control <- nlmControl()
+  .g <- .foceiZeroGuard(.lines, .ui)
+  expect_length(.g, 3L)
+  expect_true(identical(.g[[2]][[1]], quote(`if`)))
+  # an SD of 0 becomes 1, a tiny one the square root of FOCEi's variance floor
+  .ev <- function(x) {
+    rx_rll_ <- x
+    eval(str2lang(paste(gsub("~", "<-", deparse(.g[[2]])), collapse = "\n")))
+    rx_rll_
+  }
+  expect_equal(.ev(0), 1)
+  expect_equal(.ev(1e-30), sqrt(.foceiRFloor))
+  expect_equal(.ev(0.2), 0.2)
+  # the legacy rule leaves the lines alone, and a constant SD needs no guard
+  .ui$control <- nlmControl(propZero = "legacy")
+  expect_identical(.foceiZeroGuard(.lines, .ui), .lines)
+  .ui$control <- nlmControl()
+  expect_length(.foceiZeroGuard(list(quote(rx_rll_ ~ 1)), .ui), 1L)
+})
+
+nmTest({
+  # pre-dose observations have a prediction of exactly 0, so a prop() error has
+  # residual variance 0 there
+  .testSeed(42)
+  .times <- c(1.5, 2, 4, 8, 12, 24)
+  .d <- do.call(
+    rbind,
+    lapply(1:8, function(i) {
+      .eta <- rnorm(1, 0, 0.3)
+      .f <- 320 / 70 * exp(-exp(log(4) + .eta) / 70 * (.times - 1))
+      rbind(
+        data.frame(ID = i, TIME = 0, DV = 0.1 * i, AMT = 0, EVID = 0),
+        data.frame(ID = i, TIME = 1, DV = NA_real_, AMT = 320, EVID = 1),
+        data.frame(ID = i, TIME = .times, DV = .f * (1 + rnorm(length(.times), 0, 0.1)), AMT = 0, EVID = 0)
+      )
+    })
+  )
+  .pre <- .d$EVID == 0 & .d$TIME == 0
+  .d2 <- .d
+  .d2$DV[.pre] <- 50 * .d2$DV[.pre]
+  .mod <- function() {
+    ini({
+      tcl <- log(4)
+      prop.sd <- 0.1
+    })
+    model({
+      cl <- exp(tcl)
+      v <- 70
+      linCmt() ~ prop(prop.sd)
+    })
+  }
+  # -2LL of the closed-form model with FOCEi's rule (SD 1 at a zero prediction)
+  .obs <- .d[.d$EVID == 0, ]
+  .ref <- function(p) {
+    .f <- ifelse(.obs$TIME < 1, 0, 320 / 70 * exp(-exp(p[1]) / 70 * (.obs$TIME - 1)))
+    .sd <- p[2] * .f
+    .sd[.sd == 0] <- 1
+    sum(log(2 * pi) + 2 * log(.sd) + ((.obs$DV - .f) / .sd)^2)
+  }
+
+  test_that("nlm takes a zero residual variance as 1 with an exact gradient (#1625)", {
+    .fit <- function(propZero) {
+      suppressMessages(nlmixr2(
+        .mod,
+        .d,
+        est = "nlm",
+        control = nlmControl(print = 0, calcTables = FALSE, covMethod = "", propZero = propZero)
+      ))
+    }
+    .f <- .fit("focei")
+    # the guard's comparison must not perturb the gradient: same optimum as the
+    # true -2LL, and as rxode2ll's llikNorm() (which also takes SD 0 as 1)
+    .opt <- stats::optim(c(1.3, 0.2), .ref, method = "L-BFGS-B", lower = c(-Inf, 1e-4), control = list(factr = 1))
+    expect_equal(unname(.f$theta), .opt$par, tolerance = 1e-4)
+    .l <- .fit("legacy")
+    expect_equal(.f$theta, .l$theta, tolerance = 1e-5)
+    expect_equal(.f$objf, .l$objf, tolerance = 1e-5)
+  })
+
+  test_that("nls takes a zero residual variance as 1 (#1625)", {
+    .fit <- function(d, propZero) {
+      suppressMessages(nlmixr2(
+        .mod,
+        d,
+        est = "nls",
+        control = nlsControl(print = 0, calcTables = FALSE, propZero = propZero)
+      ))
+    }
+    .f <- .fit(.d, "focei")
+    expect_true(is.finite(.f$objf))
+    # those rows' variance holds no parameter, so their DV cannot move the fit
+    expect_equal(.fit(.d2, "focei")$theta[["tcl"]], .f$theta[["tcl"]], tolerance = 1e-6)
+    # the legacy rule divided by DBL_EPSILON there, which wrecks the fit
+    expect_gt(.fit(.d, "legacy")$theta[["prop.sd"]], 1e6)
+  })
+})
