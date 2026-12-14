@@ -27,6 +27,9 @@
 - With `fast = TRUE`, the gradient of a Laplace fit with `ll()` endpoints no longer adds the terms of a
   subject the objective penalizes (inner Hessian not positive definite); that subject is a constant
   of the objective, so the gradient now matches the objective's finite difference.
+- `est = "vae"` with `nonMuTheta = "grad"` and `ll()` endpoints now leaves out of its analytic
+  gradient a subject whose inner Hessian is not positive definite at the M-step's point, as the
+  Laplace gradient does, instead of declining the gradient and falling back to bobyqa (#1926).
 - The objective at one parameter vector no longer changes with the calls made before it
   when `rxControl(maxsteps=)` is so low that solves fail and are retried at a looser
   tolerance (it went from 506.75 to 631 after a few gradient calls).  The outer

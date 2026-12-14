@@ -21480,15 +21480,27 @@ static const arma::mat &gradEtaHatRef() { return _gradEtaHat; }
 
 // Subject i's inverse inner Hessian and (unless gradInnerScore is off, when the caller
 // etas are not modes) its inner score s_i into Sres.col(i).  FALSE declines the gradient.
-static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma::mat &ebes,
-                             int i, int neta, arma::mat &hi, arma::mat &Sres) {
-  if (!E.ok) return false;                      // no per-subject FD for ll(): decline whole
+static arma::mat llSubjectH(const VaeOuterE &E, const arma::mat &Oi, int neta) {
   arma::mat H = Oi;
   for (int l = 0; l < neta; ++l)
     for (int m = 0; m < neta; ++m) H(l, m) -= arma::accu(E.A.slice(m).col(l));
+  return H;
+}
+static bool llHPd(const arma::mat &H) {
   arma::vec ev;
-  if (!H.is_finite() || !arma::eig_sym(ev, arma::symmatu(H)) || ev.min() <= 0.0)
-    return false;                               // not PD: the inner mode is not a maximum
+  return H.is_finite() && arma::eig_sym(ev, arma::symmatu(H)) && ev.min() > 0.0;
+}
+// At a caller-supplied point there is no objective value to read, so the penalty is decided
+// there: a solved subject whose inner Hessian is not positive definite has no finite Laplace
+// likelihood.  A failed solve (E.ok false, which covers a non-finite log-density) still declines.
+static bool llSubjectPenalizedAt(const VaeOuterE &E, const arma::mat &Oi, int neta) {
+  return E.ok && !llHPd(llSubjectH(E, Oi, neta));
+}
+static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma::mat &ebes,
+                             int i, int neta, arma::mat &hi, arma::mat &Sres) {
+  if (!E.ok) return false;                      // no per-subject FD for ll(): decline whole
+  const arma::mat H = llSubjectH(E, Oi, neta);
+  if (!llHPd(H)) return false;                  // not PD: the inner mode is not a maximum
   if (!arma::inv_sympd(hi, arma::symmatu(H))) return false;
   if (!gradInnerScore) return true;
   arma::vec sr = Oi * ebes.row(i).t();
@@ -21596,7 +21608,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   }
   std::vector<VaeOuterE> Es((size_t)nsub);
   // penalized by the objective: no term in the gradient.  lik[0] describes the objective's
-  // point only; a caller-supplied point (foceiGradPooledDirect_) keeps every subject.
+  // point only; at a caller-supplied point (foceiGradPooledDirect_) it is decided after the solve.
   std::vector<char> pen((size_t)nsub, 0);
   if (gradInnerScore)
     for (int i = 0; i < nsub; ++i) pen[(size_t)i] = foceiSubjectPenalized(i) ? 1 : 0;
@@ -21619,6 +21631,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
     OdeSwapEsBatch _esBatch(odeSlotOuter);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es);
     for (int i = 0; i < nsub; ++i) {
+      if (!gradInnerScore && llSubjectPenalizedAt(Es[(size_t)i], Oi, neta)) pen[(size_t)i] = 1;
       if (pen[(size_t)i]) { Hi[(size_t)i].zeros(neta, neta); continue; }   // a constant of the objective
       if (!llSubjectHiScore(Es[(size_t)i], Oi, ebes, i, neta, Hi[(size_t)i], Sres))
         return false;

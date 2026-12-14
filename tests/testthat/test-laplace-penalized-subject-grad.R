@@ -2,33 +2,33 @@ nmTest({
   # A subject the objective penalizes (its likelihood is not finite: the inner Hessian is not
   # positive definite) enters the objective as a constant, so the analytic outer gradient has no
   # term for it.  Poorly started two-endpoint model: subject 1 is penalized, subject 4 is not.
+  one <- function() {
+    ini({
+      tka <- 0.5
+      tcl <- -2
+      tv <- 2
+      emax <- 2
+      ec50 <- 1
+      add.pk <- 1
+      add.pd <- 3
+      eta.ka ~ 0.1
+      eta.cl ~ 0.1
+      eta.v ~ 0.05
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      pca <- emax * cp / (ec50 + cp)
+      ll(cp) ~ -0.5 * log(2 * pi) - log(add.pk) - 0.5 * ((DV - cp) / add.pk)^2
+      ll(pca) ~ -0.5 * log(2 * pi) - log(add.pd) - 0.5 * ((DV - pca) / add.pd)^2
+    })
+  }
   test_that("Laplace analytic gradient leaves out a subject the objective penalizes", {
     skip_if_not_installed("nlmixr2data")
-    one <- function() {
-      ini({
-        tka <- 0.5
-        tcl <- -2
-        tv <- 2
-        emax <- 2
-        ec50 <- 1
-        add.pk <- 1
-        add.pd <- 3
-        eta.ka ~ 0.1
-        eta.cl ~ 0.1
-        eta.v ~ 0.05
-      })
-      model({
-        ka <- exp(tka + eta.ka)
-        cl <- exp(tcl + eta.cl)
-        v <- exp(tv + eta.v)
-        d/dt(depot) <- -ka * depot
-        d/dt(center) <- ka * depot - cl / v * center
-        cp <- center / v
-        pca <- emax * cp / (ec50 + cp)
-        ll(cp) ~ -0.5 * log(2 * pi) - log(add.pk) - 0.5 * ((DV - cp) / add.pk)^2
-        ll(pca) ~ -0.5 * log(2 * pi) - log(add.pd) - 0.5 * ((DV - pca) / add.pd)^2
-      })
-    }
     .w <- nlmixr2data::warfarin
     .tol <- 1e-10
     .probe <- function(dat, pts = NULL) {
@@ -83,5 +83,35 @@ nmTest({
     expect_lt(max(abs(.two$g - .fd)) / max(abs(.fd)), 1e-5)
     # ... and it is the gradient of the other subject alone
     expect_lt(max(abs(.two$g - .rest$g)) / max(abs(.rest$g)), 1e-6)
+  })
+
+  # est = "vae", nonMuTheta = "grad" takes the same gradient at a point it supplies, where no
+  # objective value has been cached; the penalty has to be decided at that point (#1926).
+  test_that("pooled direct gradient leaves out a subject penalized at the caller's point", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .w <- nlmixr2data::warfarin
+    .reg <- c("tcl", "tv", "emax", "ec50", "add.pk", "add.pd")
+    .grad <- function(ids) {
+      .d <- .w[.w$id %in% ids, ]
+      .ui <- rxode2::rxUiDecompress(rxode2::assertRxUi(one()))
+      .ctl <- vaeControl(nonMuTheta = "grad", print = 0L, calcTables = FALSE, covariateSelection = FALSE)
+      .prep <- .vaeDataPrep(.ui, .d, .ctl)
+      suppressWarnings(suppressMessages(.vaeInnerSetup(.ui, .d, matrix(0, .prep$N, .prep$zDim), .ctl)))
+      on.exit(.vaeInnerFree(), add = TRUE)
+      on.exit(.vaeGradReset(), add = TRUE)
+      suppressWarnings(suppressMessages(.vaeGradInit(.ui, .d, .reg)))
+      .vaeGradEval(as.numeric(.ui$theta), matrix(0, length(ids), 3L), diag(c(0.1, 0.1, 0.05)))
+    }
+    .two <- .grad(c(1, 4))
+    .rest <- .grad(4)
+    .pen <- .grad(1)
+    # declined before: the penalized subject's inner Hessian is not positive definite
+    expect_length(.two, length(.reg))
+    expect_true(all(is.finite(.two)))
+    # subject 1 alone is a constant of the objective ...
+    expect_equal(.pen, rep(0, length(.reg)))
+    # ... so with subject 4 it is the gradient of subject 4 alone
+    expect_equal(.two, .rest, tolerance = 1e-8)
   })
 })
