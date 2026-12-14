@@ -240,6 +240,11 @@ nlmixr2ObjGrad <- function(
       } else {
         0L
       }
+      .nReuseNewton <- if (exists("nGradReuseNewton", .src, inherits = FALSE)) {
+        as.integer(get("nGradReuseNewton", .src))
+      } else {
+        0L
+      }
       .gInd <- NULL
       if (!is.null(.g) && exists(".gradDirectFirstInd", .src, inherits = FALSE)) {
         .gInd <- t(get(".gradDirectFirstInd", .src))
@@ -256,6 +261,7 @@ nlmixr2ObjGrad <- function(
         nAnalyticGradDirect = .nDirect,
         # gradients the adjoint route (adjointGrad = TRUE) served
         nAdjSeeded = if (exists("nAdjSeeded", .src, inherits = FALSE)) as.integer(get("nAdjSeeded", .src)) else 0L,
+        nGradReuseNewton = .nReuseNewton,
         gradInd = .gInd,
         etaObf = .etaObf
       )
