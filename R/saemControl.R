@@ -78,7 +78,8 @@
 #' @param nmcEm Number of Markov chains kept after the burn-in: the burn-in
 #'     runs `nmc` chains, then the EM phase and any `"sa"` covariance phase
 #'     keep the first `nmcEm`.  `NULL` (default) keeps `nmc`.  Must not
-#'     exceed `nmc`; ignored for mixture models.
+#'     exceed a numeric `nmc`; with `"auto"` or `"monolix"` it is capped at
+#'     the chain count chosen for the data.  Ignored for mixture models.
 #'
 #' @param nu This is a vector of 3 integers. They represent the
 #'     numbers of transitions of the three different kernels used in
