@@ -406,6 +406,17 @@ test_that("a fallback to sa/imp runs with the control's covSa*/covImp* options",
   .calls$ctl <- list()
   expect_true(.covFallbackAfterFit(.fit))
   expect_identical(.calls$ctl, list(imp = impCovControl(), sa = saControl()))
+  # an install that is not the method asked for records no options for it
+  .fit$env$covOptions <- NULL
+  .fit$env$covMethod <- "failed"
+  local_mocked_bindings(
+    .covInstallResult = function(env, r, warn = FALSE, what = r$covMethod) {
+      env$covMethod <- "linFim"
+      TRUE
+    }
+  )
+  expect_true(.covFallbackAfterFit(.fit))
+  expect_null(.fit$env$covOptions)
   # a control saved before the options existed also gets the defaults
   expect_identical(.covRecomputeControlFrom(list(), "sa"), saControl())
   expect_identical(.covRecomputeControlFrom(list(), "imp"), impCovControl())

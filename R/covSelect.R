@@ -398,7 +398,8 @@
     .cc <- .covRecomputeControlFrom(.ctl, .m)
     .r <- tryCatch(.covRecompute(fit, .m, .cc), error = function(e) NULL)
     .ok <- isTRUE(tryCatch(.covInstallResult(.env, .r, warn = TRUE, what = .m), error = function(e) FALSE))
-    if (.ok) {
+    # only a covariance that is the one asked for ran with these options
+    if (.ok && .covSameName(.m, .env$covMethod)) {
       .covOptionsSet(.env, .m, .covOptionsResolve(.env, .cc))
     }
     .covTriedAdd(.acc, .m, if (.ok) "used" else "could not be computed")
