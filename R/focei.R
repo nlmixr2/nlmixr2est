@@ -6796,10 +6796,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #'
 #' @param env Estimation/output environment
 #' @param ... Other arguments
+#' @param noOuter the caller runs no outer iterations whatever the control says
 #' @return nothing, called for side effects
 #' @author Matthew L. Fidler
 #' @noRd
-.foceiFamilyControl <- function(env, ..., type = "foceiControl") {
+.foceiFamilyControl <- function(env, ..., type = "foceiControl", noOuter = FALSE) {
   .ui <- get("ui", envir = env)
   .control <- env$control
   if (is.null(.control)) {
@@ -7002,6 +7003,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       .control$covMethod <- 1L
     }
   }
+  .control <- .foceiEtaPriorWeightControl(.ui, .control, noOuter = noOuter)
   assign("control", .control, envir = .ui)
 }
 
@@ -7538,6 +7540,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
         "y",
         "nmc",
         "niter",
+        "nPhase1",
         "opt",
         "inits",
         "Mcovariables",
@@ -7747,7 +7750,7 @@ nlmixr2Est.output <- function(env, ...) {
     rxode2::assertRxUiTransformNormal(.ui, " for the estimation routine 'output'", .var.name = .ui$modelName)
   }
 
-  .foceiFamilyControl(env, ...)
+  .foceiFamilyControl(env, ..., noOuter = TRUE)
   # The pass evaluates the FOCE objective at the ETAs it is given.  A covariance
   # refit (setCov(), getVarCov()) differentiates the fit's own likelihood
   # instead, so it keeps the control's interaction; it is the caller that asks
