@@ -66,10 +66,10 @@ nmTest({
   # a banded fit, then the dense one; with the models each left registered
   .bandFits <- function(est, control, eta = TRUE) {
     .ui <- .bandChain()
+    .d <- .bandData(.ui)
     if (!eta) {
       .ui <- suppressMessages(.ui |> rxode2::model(ktr <- exp(tktr)))
     }
-    .d <- .bandData(.ui)
     .ui <- .ui |> rxode2::ini(tkel = log(0.3), tv = log(8))
     rm(list = ls(.nlmixr2estBandModels), envir = .nlmixr2estBandModels)
     lapply(c(band = TRUE, dense = FALSE), function(band) {
