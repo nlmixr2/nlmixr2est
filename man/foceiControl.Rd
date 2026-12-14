@@ -92,6 +92,7 @@ foceiControl(
   covTryHarder = FALSE,
   outerOpt = c("bobyqa", "nlminb", "lbfgsb3c", "L-BFGS-B", "mma", "lbfgsbLG", "slsqp",
     "uobyqa", "newuoa", "trust"),
+  outerOptFallback = "bobyqa",
   innerOpt = c("auto", "trust", "n1qn1", "lbfgsb3c", "steihaug", "newuoa"),
   innerHessian = c("focei", "conditional"),
   detHessian = c("focei", "conditional"),
@@ -192,6 +193,7 @@ foceiControl(
   indTolRelax = TRUE,
   gradProgressOfvTime = 10,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   badSolveObjfAdj = 100,
   compress = FALSE,
   rxControl = NULL,
@@ -867,7 +869,15 @@ for supported Gaussian FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients on
 curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 (\pkg{RcppTrust}) built on that same Hessian; see
 \code{outerTrustHessian}; it is the default for fast FOCEi.  A parameter
-whose steps keep leaving the box is held on its bound.}
+whose steps keep leaving the box is held on its bound.  Other optimizers
+can be added with \code{\link[=foceiOuterOptRegister]{foceiOuterOptRegister()}}; \code{outerOpt} may also be
+an optimizer function itself.}
+
+\item{outerOptFallback}{Bounded derivative-free outer optimizer (a registered name)
+that replaces a gradient-based \code{outerOpt} when \code{fast=TRUE} and
+the first outer gradient is not analytic: a finite-difference gradient of
+the inner problem's noisy objective can stop a gradient-based optimizer
+early.  \code{"none"} keeps \code{outerOpt}.}
 
 \item{innerOpt}{optimization method for the inner (per-subject eta)
     problem: `"auto"` (default), `"trust"` (RcppTrust trust-region Newton,
@@ -1393,6 +1403,14 @@ or `"combined2"`, where variances add:
 \deqn{y = f + \sqrt{a^2 + b^2\times f^{2\times c}} \times \varepsilon}{y = f + sqrt(a^2 + b^2*(f^c)^2)*err}.
 Here y = observed, f = predicted, a = additive sd, b = proportional/power
 sd, c = power exponent (1 in the proportional case).}
+
+\item{propZero}{How a residual error that scales the prediction treats a
+prediction of exactly 0.  `"focei"` (default) uses the prediction as is:
+a residual variance of 0 is taken as 1 and a tiny one is floored, as the
+FOCEi likelihood always has, for every endpoint and estimation method.
+`"legacy"` keeps each method's earlier handling (for example a
+`dnorm()` endpoint's unguarded variance, or rxode2ll's `llikNorm()` in
+the nlm family).}
 
 \item{badSolveObjfAdj}{The objective function adjustment when the
 ODE system cannot be solved.  It is based on each individual bad
