@@ -151,6 +151,8 @@ nlmixr2 <- function(
   nmSuppressMsg()
   rxode2::rxSuppressMsg()
   rxode2::rxSolveFree() # rxSolveFree unlocks evaluation environment
+  # set again only by an estimation that snapshots its pool (.odeSwapDadtSnapshot())
+  nlmixr2global$poolDadtN <- NULL
   # Add UDF environment for querying nlmixr2/rxode2 r-based user defined functions
   rxode2::.udfEnvSet(nlmixr2global$nlmixrEvalEnv$envir)
   force(est)
