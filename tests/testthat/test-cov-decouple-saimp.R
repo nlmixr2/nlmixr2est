@@ -50,6 +50,8 @@ nmTest({
     expect_equal(.fi$covMethod, "imp")
     expect_true(.isPdFinite(.fi$cov))
     expect_identical(.fi$env$covOptions$imp, unclass(.ic))
+    # what a covFallback after the fit reads keeps them through finalization
+    expect_identical(.covRecomputeControlFrom(.fi$env$foceiControl, "imp"), .ic)
     # the same options are already installed; the defaults recompute
     .cov <- .fi$cov
     expect_error(setCov(.fi, "imp", control = .ic), "already set")
