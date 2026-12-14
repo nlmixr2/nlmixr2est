@@ -255,6 +255,7 @@ emviControl <- function(
   literalFix = TRUE,
   literalFixRes = TRUE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   calcTables = TRUE,
   compress = FALSE,
   adjObf = TRUE,
@@ -338,6 +339,7 @@ emviControl <- function(
     targets = c("r,s", "r", "s", "vi")
   )
   addProp <- match.arg(addProp)
+  propZero <- match.arg(propZero)
   eventSens <- match.arg(eventSens)
 
   .xtra <- list(...)
@@ -413,6 +415,7 @@ emviControl <- function(
     literalFix = literalFix,
     literalFixRes = literalFixRes,
     addProp = addProp,
+    propZero = propZero,
     calcTables = calcTables,
     compress = compress,
     corWarn = corWarn,
