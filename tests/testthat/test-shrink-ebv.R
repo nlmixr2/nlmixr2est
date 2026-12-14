@@ -73,10 +73,20 @@ test_that("SAEM chain variances: an unsampled subject keeps its prior variance",
   .e$est <- "saem"
   .e$omega <- matrix(0.4, 1, 1, dimnames = list("eta.cl", "eta.cl"))
   .e$shrinkEbvSaem <- matrix(c(0.1, NA, 0.1), ncol = 1, dimnames = list(NULL, "eta.cl"))
-  # phiC is ignored when the chains are there
+  # the chains fill the ebv rows; phiC fills extra rows labeled by its pass
   .e$phiC <- .ebvPhiC(c(0.4, 0.4, 0.4), "eta.cl")
   .s <- .shrinkAddEbv(.ebvShrinkTab(data.frame(eta.cl = c(0.1, -0.3, 0.2)), 0.4), .e)
   expect_equal(.s["ebv var shrinkage (%)", "eta.cl"], 100 * mean(c(0.1, 0.4, 0.1)) / 0.4)
+  expect_equal(.s["ebv focei var shrinkage (%)", "eta.cl"], 100)
+  .e$phiCSource <- "FOCE"
+  .s <- .shrinkAddEbv(.ebvShrinkTab(data.frame(eta.cl = c(0.1, -0.3, 0.2)), 0.4), .e)
+  expect_equal(.s["ebv foce sd shrinkage (%)", "eta.cl"], 100)
+  expect_false(any(grepl("focei", row.names(.s))))
+  # a fit saved without phiCSource: focei rows
+  .e$phiCSource <- NULL
+  .s <- .shrinkAddEbv(.ebvShrinkTab(data.frame(eta.cl = c(0.1, -0.3, 0.2)), 0.4), .e)
+  expect_equal(.s["ebv focei var shrinkage (%)", "eta.cl"], 100)
+  rm("phiCSource", envir = .e)
   # temporary etas: phiC
   .e$saemPseudoEtas <- "rx.eta.tka"
   .s <- .shrinkAddEbv(.ebvShrinkTab(data.frame(eta.cl = c(0.1, -0.3, 0.2)), 0.4), .e)
@@ -97,6 +107,36 @@ test_that("SAEM chain variances: an unsampled subject keeps its prior variance",
   .e$est <- "focei"
   .s <- .shrinkAddEbv(.ebvShrinkTab(data.frame(eta.cl = c(0.1, -0.3, 0.2)), 0.4), .e)
   expect_equal(.s["ebv var shrinkage (%)", "eta.cl"], 100)
+})
+
+test_that("an objective pass adds phiC without replacing the fit's own", {
+  .pass <- function(v) {
+    .n <- new.env(parent = emptyenv())
+    .n$phiC <- .ebvPhiC(v, "eta.cl")
+    .n$phiH <- .n$phiC
+    .n$llikObs <- v
+    list(env = .n)
+  }
+  # no phiC of its own (SAEM): taken, and the pass recorded
+  .e <- new.env(parent = emptyenv())
+  .addFoceiInfoToFit(.e, .pass(0.2), "FOCE")
+  expect_equal(.e$phiC[[1]][1, 1], 0.2)
+  expect_identical(.e$phiCSource, "FOCE")
+  # a later pass replaces an added phiC
+  .addFoceiInfoToFit(.e, .pass(0.3), "FOCEi")
+  expect_equal(.e$phiC[[1]][1, 1], 0.3)
+  expect_identical(.e$phiCSource, "FOCEi")
+  # FO evaluates at eta = 0: never its phiC
+  .addFoceiInfoToFit(.e, .pass(0.9), "FO")
+  expect_equal(.e$phiC[[1]][1, 1], 0.3)
+  expect_equal(.e$llikObs, 0.9)
+  # the fit's own phiC (FOCEi fit) is kept
+  .f <- new.env(parent = emptyenv())
+  .f$phiC <- .ebvPhiC(0.1, "eta.cl")
+  .addFoceiInfoToFit(.f, .pass(0.5), "FOCE")
+  expect_equal(.f$phiC[[1]][1, 1], 0.1)
+  expect_null(.f$phiCSource)
+  expect_equal(.f$llikObs, 0.5)
 })
 
 nmTest({
@@ -164,9 +204,28 @@ nmTest({
     expect_equal(.s["ebv var shrinkage (%)", "eta.v"], .ebvClosed(.fit, 4L), tolerance = 0.05)
     expect_true(is.matrix(.fit$env$shrinkEbvSaem))
     # the same draws addCondDist() takes from the chains
-    .ctl <- .fit$saemControl$mcmc
-    .cd <- addCondDist(.fit, nsamp = .ctl$nmc * (.ctl$niter[2] %/% 2L))
+    # nmc = "auto" is resolved in the fit
+    .cd <- addCondDist(.fit, nsamp = .fit$saemNmc * (.fit$saemControl$mcmc$niter[2] %/% 2L))
     expect_identical(attr(.cd$condDist, "method"), "saem")
     expect_equal(.s["ebv var shrinkage (%)", "eta.v"], .cd$condDistShrinkage[["eta.v"]])
+    expect_false(any(grepl("^ebv foce", row.names(.s))))
+    # addCwres() adds FOCEi rows; linear-Gaussian, so its phiC is exact at any eta
+    .fit <- addCwres(.fit, updateObject = FALSE)
+    expect_identical(.fit$env$phiCSource, "FOCEi")
+    .s2 <- .fit$shrink
+    expect_equal(.s2["ebv focei var shrinkage (%)", "eta.v"], .ebvClosed(.fit, 4L), tolerance = 1e-4)
+    expect_equal(.s2["ebv var shrinkage (%)", "eta.v"], .s["ebv var shrinkage (%)", "eta.v"])
+    expect_identical(tail(row.names(.s2), 2), .shrinkShapiroRows)
+  })
+
+  test_that("setOfv() on a FOCEi fit keeps the fit's own phiC", {
+    .fit <- .ebvLinFit(4L, 0.3, 0.5)
+    # a marker no objective pass reproduces
+    .phiC <- lapply(.fit$env$phiC, function(m) m * 7)
+    assign("phiC", .phiC, envir = .fit$env)
+    .fit <- setOfv(.fit, "fo")
+    .fit <- setOfv(.fit, "foce")
+    expect_identical(.fit$env$phiC, .phiC)
+    expect_false(exists("phiCSource", envir = .fit$env, inherits = FALSE))
   })
 })

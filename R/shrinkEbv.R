@@ -1,5 +1,14 @@
-# row names of the EBV (conditional variance) shrinkage rows added to `$shrink`
-.shrinkEbvRows <- c("ebv var shrinkage (%)", "ebv sd shrinkage (%)")
+#' Row names of EBV (conditional variance) shrinkage rows
+#' @param src source label, or `NULL` for the fit's own conditional variances
+#' @return the var and sd row names
+#' @noRd
+.shrinkEbvRowNames <- function(src = NULL) {
+  .p <- paste(c("ebv", src), collapse = " ")
+  paste(.p, c("var shrinkage (%)", "sd shrinkage (%)"))
+}
+
+# the EBV rows from the fit's own conditional variances
+.shrinkEbvRows <- .shrinkEbvRowNames()
 
 #' EBV shrinkage of each eta from per-subject conditional variances
 #'
@@ -11,12 +20,13 @@
 #'   eta; a non-finite entry is left out of the mean
 #' @param omega the fit's Omega
 #' @param etaNames etas to compute
+#' @param rows the two row names
 #' @return 2 x `length(etaNames)` matrix (`NA` for an eta with no positive
 #'   omega or no subject with a finite conditional variance)
 #' @author Matthew L. Fidler
 #' @noRd
-.shrinkEbv <- function(v, omega, etaNames) {
-  .ret <- matrix(NA_real_, 2L, length(etaNames), dimnames = list(.shrinkEbvRows, etaNames))
+.shrinkEbv <- function(v, omega, etaNames, rows = .shrinkEbvRows) {
+  .ret <- matrix(NA_real_, 2L, length(etaNames), dimnames = list(rows, etaNames))
   if (!is.matrix(v) || !is.matrix(omega)) {
     return(.ret)
   }
@@ -59,7 +69,8 @@
 #'
 #' Only the subject-level etas are filled, from a SAEM fit's chains or else
 #' from `phiC`; IWRES, occasion and mixture-model columns, and fits with
-#' neither, get `NA`.
+#' neither, get `NA`.  A SAEM fit with a `phiC` from `addCwres()` or
+#' `setOfv()` also gets `ebv focei ...` (or `foce`) rows from it.
 #'
 #' @param shrink a fit's shrinkage table, or a list of them (IOV fits)
 #' @param fit fit environment
@@ -79,6 +90,7 @@
   }
   .v <- NULL
   .omega <- NULL
+  .extra <- NULL
   if (is.environment(fit) && !.shrinkEbvMixture(fit)) {
     .v <- .shrinkEbvPhiC(get0("phiC", envir = fit, inherits = FALSE))
     .omega <- get0("omega", envir = fit, inherits = FALSE)
@@ -87,11 +99,19 @@
       .omega <- .omega$id
     }
     # a SAEM fit's own chains are its conditional distribution; phiC (from a
-    # later addCwres()) is the Laplace approximation at the mode
+    # later addCwres()) is the FOCEi approximation at its etas, kept as extra rows
     .s <- if (is.matrix(.omega)) .shrinkEbvSaem(fit, .omega)
-    if (!is.null(.s)) .v <- .s
+    if (!is.null(.s)) {
+      if (!is.null(.v)) {
+        # a fit saved before phiCSource existed took it from addCwres()
+        .src <- tolower(get0("phiCSource", envir = fit, inherits = FALSE))
+        if (length(.src) != 1L) .src <- "focei"
+        .extra <- .shrinkEbv(.v, .omega, names(shrink), .shrinkEbvRowNames(.src))
+      }
+      .v <- .s
+    }
   }
-  rbind(shrink, as.data.frame(.shrinkEbv(.v, .omega, names(shrink))))
+  rbind(shrink, as.data.frame(rbind(.shrinkEbv(.v, .omega, names(shrink)), .extra)))
 }
 
 #' Is a fit a mixture model?

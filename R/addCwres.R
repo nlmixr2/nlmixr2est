@@ -1,15 +1,25 @@
 #' Integrates items like phiC/phiH into focei environment
 #'
+#' `phiC`/`phiH` are copied only from a FOCEi/FOCE pass (an FO pass has its
+#' etas at 0) and never over the fit's own; `phiCSource` records the pass.
+#'
 #' @param env environment where focei information needs to be integrated
 #' @param newFit new fit object with focei information in it.
+#' @param type objective of the pass: "FOCEi", "FOCE" or "FO"
 #' @return Nothing called for side effects
 #' @author Matthew L. Fidler
 #' @noRd
-.addFoceiInfoToFit <- function(env, newFit) {
+.addFoceiInfoToFit <- function(env, newFit, type = "FOCEi") {
+  .phi <- type != "FO" &&
+    (!exists("phiC", envir = env, inherits = FALSE) ||
+      exists("phiCSource", envir = env, inherits = FALSE))
   for (.v in c("phiC", "phiH", "llikObs")) {
-    if (exists(.v, envir = newFit$env, inherits = FALSE)) {
+    if ((.v == "llikObs" || .phi) && exists(.v, envir = newFit$env, inherits = FALSE)) {
       assign(.v, get(.v, envir = newFit$env, inherits = FALSE), envir = env)
     }
+  }
+  if (.phi && exists("phiC", envir = newFit$env, inherits = FALSE)) {
+    assign("phiCSource", type, envir = env)
   }
 }
 
