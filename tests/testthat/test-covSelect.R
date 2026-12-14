@@ -468,14 +468,45 @@ test_that("covSa*/covImp* options are checked, default as their controls do, and
   expect_false(grepl("covImp|covSa", deparse1(rxode2::rxUiDeparse(foceiControl(), "ctl"))))
 })
 
-test_that("saemControl(covImpControl=) is validated and round-trips through rxUiDeparse()", {
-  expect_null(saemControl()$covImpControl)
-  .ctl <- saemControl(covMethod = "imp", covImpControl = impCovControl(isample = 500L))
-  expect_identical(.ctl$covImpControl, impCovControl(isample = 500L))
-  expect_error(saemControl(covImpControl = "a"), "impCovControl")
-  .d <- rxode2::rxUiDeparse(.ctl, "ctl")
-  expect_match(deparse1(.d), "covImpControl = impCovControl(isample = 500L)", fixed = TRUE)
-  expect_identical(eval(.d[[3]])$covImpControl, .ctl$covImpControl)
+test_that("every estimation control takes the same covSa*/covImp* options", {
+  # saem's own "sa" covariance is its covariance phase, so it takes only imp's
+  .ctls <- list(
+    foceiControl = c("sa", "imp"),
+    saemControl = "imp",
+    nlmeControl = c("sa", "imp"),
+    vaeControl = c("sa", "imp")
+  )
+  .set <- list(sa = list(covSaNCov = 50L, covSaWarmStart = FALSE), imp = list(covImpIsample = 500L, covImpSeed = 7L))
+  .want <- list(sa = saControl(nSaCov = 50L, warmStart = FALSE), imp = impCovControl(isample = 500L, impSeed = 7L))
+  for (.f in names(.ctls)) {
+    .fun <- get(.f)
+    .m <- .ctls[[.f]]
+    expect_identical(
+      intersect(names(formals(.fun)), .covRecomputeArgNames()),
+      .covRecomputeArgNames(.m),
+      info = .f
+    )
+    .def <- .fun()
+    for (.mm in .m) {
+      # defaults are the covariance control's own
+      expect_identical(
+        .covRecomputeControlOf(list(control = .def), .mm),
+        do.call(.covRecomputeFun[[.mm]], list()),
+        info = .f
+      )
+    }
+    .ctl <- do.call(.fun, unlist(unname(.set[.m]), recursive = FALSE))
+    for (.mm in .m) {
+      expect_identical(.covRecomputeControlOf(list(control = .ctl), .mm), .want[[.mm]], info = paste(.f, .mm))
+    }
+    # checked by the one helper, naming the option
+    expect_error(.fun(covImpIsample = 0), "covImpIsample", info = .f)
+    # and deparsed
+    .back <- eval(rxode2::rxUiDeparse(.ctl, "ctl")[[3]])
+    for (.n in .covRecomputeArgNames(.m)) {
+      expect_identical(.back[[.n]], .ctl[[.n]], info = paste(.f, .n))
+    }
+  }
 })
 
 test_that("a theta-only \"r,s\" fit keeps its \"r\" and \"s\" covariances to switch to", {

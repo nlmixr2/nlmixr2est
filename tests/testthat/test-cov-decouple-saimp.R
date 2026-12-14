@@ -124,7 +124,15 @@ nmTest({
       .lc,
       .d,
       est = "saem",
-      control = saemControl(print = 0L, nBurn = 100, nEm = 100, covMethod = "imp", covImpControl = .ic)
+      control = saemControl(
+        print = 0L,
+        nBurn = 100,
+        nEm = 100,
+        covMethod = "imp",
+        covImpNIter = 2L,
+        covImpIsample = 600L,
+        covImpSeed = 7L
+      )
     ))
     expect_identical(.covRecomputeSeen$ctl, list(.ic))
     expect_equal(.f2$covMethod, "imp")
@@ -134,6 +142,27 @@ nmTest({
     suppressMessages(setCov(.f2, "imp"))
     expect_identical(.f2$env$covOptions$imp, unclass(impCovControl()))
     expect_false(isTRUE(all.equal(.f2$cov, .cov)))
+  })
+
+  test_that("nlme covMethod='sa' runs with nlmeControl()'s covSa* options", {
+    .sc <- saControl(nBurn = 50L, nEm = 50L, nSaCov = 200L, seed = 5L)
+    .recordCovRecompute()
+    .f <- suppressWarnings(nlmixr2(
+      .lc,
+      .d,
+      est = "nlme",
+      control = nlmeControl(
+        print = 0L,
+        covMethod = "sa",
+        covSaNBurn = 50L,
+        covSaNEm = 50L,
+        covSaNCov = 200L,
+        covSaSeed = 5L
+      )
+    ))
+    expect_identical(.covRecomputeSeen$ctl, list(.sc))
+    expect_equal(.f$covMethod, "sa")
+    expect_identical(.f$env$covOptions$sa, unclass(.sc))
   })
 
   test_that("the sa and imp recomputes run at the fit's estimates without moving them", {

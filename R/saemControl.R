@@ -202,10 +202,6 @@
 #'     \code{"linFim"} to \code{"Ha"}.  A list you give replaces the default: a
 #'     method it does not name has no fallback.
 #'
-#' @param covImpControl \code{impCovControl()} options for the \code{"imp"}
-#'     covariance computed after the fit with \code{covMethod = "imp"};
-#'     \code{NULL} (default) uses \code{impCovControl()} defaults.
-#'
 #' @param covFull Boolean (default \code{TRUE}) indicating the covariance
 #'   should include every estimated population parameter -- the structural and
 #'   residual thetas plus the \code{Omega} variance/covariance elements -- named
@@ -679,7 +675,10 @@ saemControl <- function(
   burnRtol = NA,
   etaMat = NULL,
   ...,
-  covImpControl = NULL,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   corWarn = 0.95,
   thetaBoundWarn = 1e-4,
   condWarn = 1000,
@@ -918,7 +917,9 @@ saemControl <- function(
     methods = c("sa", "fim", "analytic", "linFim", "r,s", "r", "s"),
     targets = c("sa", "fim", "linFim", "Ha")
   )
-  covImpControl <- .covImpControlCheck(covImpControl)
+  # its own "sa" covariance is SAEM's covariance phase (nSaCov, ...), so only
+  # the deferred "imp" has options here
+  .covRe <- .covRecomputeArgs(mget(.covRecomputeArgNames("imp")))
   checkmate::assertLogical(covFull, len = 1, any.missing = FALSE)
 
   # censOption: FOCEI-family censored (M2/M3/M4) 2nd-derivative treatment -- "gauss" (historic
@@ -988,7 +989,6 @@ saemControl <- function(
     covMethod = .covMethod,
     covMethodDeferred = covMethodDeferred,
     covFallback = covFallback,
-    covImpControl = covImpControl,
     covFull = covFull,
     covNewtonWarn = .covNewtonWarnArg(covNewtonWarn),
     nSaCov = as.integer(nSaCov),
@@ -1066,6 +1066,7 @@ saemControl <- function(
     )
     .ret$saemWarmState <- .xtra$saemWarmState
   }
+  .ret <- c(.ret, .covRe)
   class(.ret) <- "saemControl"
   .ret
 }
