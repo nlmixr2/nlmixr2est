@@ -751,6 +751,8 @@
   optM$paramUpdate <- attr(model$saem_mod, "paramUpdate")
   opt$rxControl <- rxControl
   optM$rxControl <- rxControl
+  # setupRx (src/saem.cpp) solves these through rxSolve_() + ind_solve()
+  .nlmixr2estSetModelBand(list(.rx, opt$saemPhi1Hess2, opt$saemPhi1Pred), rxControl)
   cfg <- list(
     rxControl = rxControl,
     ue = .ue,
