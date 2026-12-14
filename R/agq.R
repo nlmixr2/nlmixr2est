@@ -2,7 +2,10 @@
   if (is.null(control) || is.null(control$outerOpt)) {
     return(FALSE)
   }
-  control$outerOptTxt %in% c("uobyqa", "newuoa")
+  if (!is.null(control$outerOptBounded)) {
+    return(isFALSE(control$outerOptBounded))
+  }
+  .foceiOuterOptUnbounded(control$outerOptTxt)
 }
 
 #' Get the adaptive Gauss-Hermite quadrature points and weights
@@ -199,7 +202,11 @@ agqControl <- function(
   agqRule = c("hermite", "legendre", "stieltjes"),
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
-  agqCenter = c("mode", "start", "prior")
+  agqCenter = c("mode", "start", "prior"),
+  agqCheck = FALSE,
+  agqCheckTol = 0.1,
+  agqRefine = FALSE,
+  agqRefineMax = 9L
 ) {
   # interaction forces the calculation of the hessian, which is needed
   # for the adaptive Gaussian quadrature
@@ -213,7 +220,11 @@ agqControl <- function(
     agqRule = agqRule,
     agqNsd = agqNsd,
     agqGrid = agqGrid,
-    agqCenter = agqCenter
+    agqCenter = agqCenter,
+    agqCheck = agqCheck,
+    agqCheckTol = agqCheckTol,
+    agqRefine = agqRefine,
+    agqRefineMax = agqRefineMax
   )
   class(.control) <- "agqControl"
   .control

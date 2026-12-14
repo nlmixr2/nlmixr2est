@@ -857,6 +857,9 @@ struct focei_options {
   mat omega;
   mat omegaInv;
   mat cholOmegaInv;
+  // foceiControl(etaPriorWeight=): omegaInv holds W Omega^-1 W, W = diag(sqrt(w))
+  arma::vec etaPriorW;
+  bool etaPriorWOn = false;
   // ini({}) prior spec (nlmixr2/rxode2#1270, nlmixr2/nlmixr2est#929/#931):
   // built once by .nlmixr2BuildPriorSpec() (R/priors.R), NULL for a model
   // with no prior.  Owned by the R external pointer object living at
@@ -960,12 +963,20 @@ struct focei_options {
   int fdRichardsonR = 2;     // Richardson depth
   double fdRichardsonV = 2.0;// Richardson step-shrink ratio
   int curAnalytic = 0;      // this gradient came from the analytic ("fast") path
+  // A gradient-based outer optimizer under fast=TRUE is watched: when its first
+  // gradient is not analytic it is ended and the fallback optimizer runs instead.
+  int outerWatch = 0;
+  int outerSeenGrad = 0;
+  int outerDeclined = 0;
+  int outerTransient = 0;   // gradients refused for a reason tied to that theta, finite-differenced instead
+  std::string outerFallback;
   int nAnalyticGrad = 0;    // # outer gradients from the analytic path
   // # of those that came from the ALL-C++ direct path.  Separate from nAnalyticGrad
   // because until the R gradient route is deleted (8F.6) both are "analytic", and a
   // silent fallback to R would otherwise be indistinguishable from success.
   int nAnalyticGradDirect = 0;
   int nGradReuseInner = 0;  // # analytic gradients that reused the objective's inner solve
+  int nGradReuseNewton = 0; // # FOCE gradients that reused the eta Newton's last solve
   // The FIRST direct gradient of the fit, on the NATURAL parameter scale (i.e. before
   // scaleAdjustGradScale), together with the theta it was taken at.  Captured so a test can
   // read by .foceiGradDirect(), which re-enters estimation at a fit's converged point
@@ -1188,6 +1199,7 @@ struct focei_options {
   std::vector<double> etaPBase; // [nsub * neta] EBEs at that same gradient point
   int etaPValid = 0;
   int lastDeclineSite = 0;  // gradPooledCore refusal site (see declineHere)
+  int firstDeclineSite = 0; // the FIRST refusal of this gradient evaluation (lastDeclineSite is overwritten by the caller's own)
   size_t getaPn = 0;         // allocated element count (realloc guard)
 
   // Pre-drawn ETA samples for mceta >= 1 (neta x (mceta-1) x nsub); filled
@@ -2193,12 +2205,46 @@ static void foceiOmegaFastTry(const double *omBlock) {
   if (foceiOmegaFastVerify(t0)) _omFastState = 1;
 }
 
+// Weight the inner eta prior: omegaInv -> W Omega^-1 W (only cholOmegaInv and
+// the log-determinant keep the population Omega).
+static inline void foceiEtaPriorWApply() {
+  if (!op_focei.etaPriorWOn || op_focei.omegaInv.n_rows != op_focei.etaPriorW.n_elem) return;
+  op_focei.omegaInv = op_focei.omegaInv % (op_focei.etaPriorW * op_focei.etaPriorW.t());
+}
+
+// Read etaPriorWeight, recycling a scalar to every eta; false when absent.
+static bool foceiEtaPriorWRead(List &foceiO, arma::vec &w) {
+  if (op_focei.neta == 0 || !foceiO.containsElementNamed("etaPriorWeight") ||
+      Rf_isNull(foceiO["etaPriorWeight"])) return false;
+  w = as<arma::vec>(foceiO["etaPriorWeight"]);
+  if (w.n_elem == 1 && op_focei.neta > 1) w = arma::vec(op_focei.neta, arma::fill::value(w[0]));
+  return true;
+}
+
+// foceiControl(etaPriorWeight=): NULL or all ones leaves the prior untouched.
+static void foceiEtaPriorWSetup(List &foceiO) {
+  op_focei.etaPriorWOn = false;
+  op_focei.etaPriorW.reset();
+  arma::vec w;
+  if (!foceiEtaPriorWRead(foceiO, w) || arma::all(w == 1.0)) return;
+  if (w.n_elem != op_focei.neta) {
+    Rcpp::stop("'etaPriorWeight' needs %d values (one per eta), not %d",
+               (int)op_focei.neta, (int)w.n_elem);
+  }
+  if (op_focei.maxOuterIterations > 0) {
+    Rcpp::stop("'etaPriorWeight' only applies without outer iterations (est=\"posthoc\")");
+  }
+  op_focei.etaPriorW = arma::sqrt(w); // W = diag(sqrt(w))
+  op_focei.etaPriorWOn = true;
+}
+
 static void foceiOmegaFromTheta(const double *omBlock) {
   if (op_focei.omegan == 0) return;
   if (getenv("NLMIXR2_NO_FAST_OMEGA") == NULL && op_focei.fo != 1) {
     if (_omFastState == 0) foceiOmegaFastTry(omBlock);
     if (_omFastState == 1) {
       foceiOmegaFastCompute(omBlock);
+      foceiEtaPriorWApply();
       return;
     }
   }
@@ -2211,6 +2257,7 @@ static void foceiOmegaFromTheta(const double *omBlock) {
     op_focei.omegaInv = getOmegaInv();
     op_focei.cholOmegaInv = getCholOmegaInv();
     op_focei.logDetOmegaInv5 = getOmegaDet();
+    foceiEtaPriorWApply();
   }
 }
 
@@ -4667,7 +4714,9 @@ double LikInner2(double *eta, int likId, int id) {
         arma::mat U;
         if (!arma::chol(U, curOmegaInv())) return NA_REAL;
         S = arma::inv(arma::trimatu(U));
-        logDetS = -curLogDetOmegaInv5();
+        // a weighted prior (etaPriorWeight) is not the Omega the log-det holds
+        logDetS = op_focei.etaPriorWOn ? -arma::sum(arma::log(U.diag())) :
+          -curLogDetOmegaInv5();
       } else {
         if (id >= (int)_aqStartSet.size()) return NA_REAL;
         double *cs = &_aqStartCenter[(size_t)id*ne];
@@ -7082,6 +7131,7 @@ void innerOpt() {
     foceiOmegaEnvSyncFromTail(); // fast omega path leaves the env theta stale
     op_focei.omegaInv=getOmegaInv();
     op_focei.logDetOmegaInv5 = getOmegaDet();
+    foceiEtaPriorWApply();
     if (innerOptTrustFamily(op_focei.innerOpt)) {
       // trust-region parscale needs Omega (not just its inverse) refreshed on
       // the same cadence as omegaInv -- op_focei.omega is otherwise only kept
@@ -7450,6 +7500,10 @@ static bool foceiCurrentOmega(arma::mat &Omega) {
     Omega = arma::inv_sympd(op_focei.omegaInv);
   } catch (...) {
     return false;
+  }
+  if (op_focei.etaPriorWOn && Omega.n_rows == op_focei.etaPriorW.n_elem) {
+    // inv(W Oi W) = W^-1 Omega W^-1
+    Omega = Omega % (op_focei.etaPriorW * op_focei.etaPriorW.t());
   }
   return true;
 }
@@ -7952,6 +8006,12 @@ bool foceiFinalOfvWorseR(double initOfv, double finalOfv, double tol = 0.01) {
 //[[Rcpp::export(".foceiCalcGrad")]]
 int foceiCalcGradGet() {
   return op_focei.calcGrad;
+}
+
+// Was the outer optimizer just ended because its first gradient was not analytic?
+//[[Rcpp::export(".foceiOuterDeclined")]]
+bool foceiOuterDeclinedGet() {
+  return op_focei.outerDeclined != 0;
 }
 
 // Whether the covariance step may reuse objective evaluations it already made (the
@@ -9039,11 +9099,32 @@ static inline bool declineHere(int site);
 
 // #1051 refusal: record the site, and say why once per fit.
 static inline bool contribDeclineAnalyticGrad(void) {
-  if (!op_focei.warnedContribFallback) {
+  if (!op_focei.warnedContribFallback &&
+      !(op_focei.outerWatch && !op_focei.outerSeenGrad)) {
     op_focei.warnedContribFallback = 1;
     Rf_warning("analytic gradient off: external likelihood contribution");
   }
   return declineHere(119);
+}
+
+// Whether a refusal says something about THIS theta rather than about the model.  The
+// structural ones (setup, shape, pool, prior, external contribution, ...) are the same at
+// every theta, so a fast fit that meets one at its first gradient will never get an analytic
+// gradient and moves to the fallback optimizer.  These are properties of the current point
+// -- a subject whose finite-difference leg or inner problem fails here, a Hessian that is not
+// positive definite here, a non-finite sum -- and the next gradient, at another theta, may
+// well be analytic, so they must not decide the optimizer.
+static bool declineIsTransient(int site) {
+  switch (site) {
+  case 10: case 11:                                   // eta Newton failed; AGQ subject flagged
+  case 17: case 18: case 19: case 20: case 22:        // AGQ Hessian / node subject not usable
+  case 23:                                            // non-finite gradient
+  case 27: case 28: case 29: case 30:                 // conditional-Hessian flagged / non-finite
+  case 109: case 112: case 114: case 115: case 116:   // a throw; non-finite or missing FD column
+    return true;
+  default:
+    return false;                                     // unknown (0) is treated as structural
+  }
 }
 
 // analyticOuterGradDirect plus its success/decline-reason counters.
@@ -9062,17 +9143,26 @@ static bool analyticOuterGradDirectCounted(double *theta, double *g) {
 
 static void analyticOuterGradWarnDecline() {
   if (op_focei.warnedAnalyticFallback) return;
+  // A structural decline at the first gradient moves a fast fit to the fallback optimizer.
+  if (op_focei.outerWatch && !op_focei.outerSeenGrad &&
+      !declineIsTransient(op_focei.firstDeclineSite)) return;
   op_focei.warnedAnalyticFallback = 1;
   Rf_warning("analytic outer gradient declined; used finite differences");
 }
 
-static bool analyticOuterGrad(double *theta, double *g) {
-  if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
-  op_focei.calcGrad = 1;
+// The objective at theta the gradient kernel reads, reusing the last one when it is there.
+static void analyticOuterGradObjective(double *theta) {
   // The setup identifies FOCE even when its runtime interaction flag is true.
   if (_gradPooled.ok && !op_focei.fo) {
     if (foceiLik0At(theta)) op_focei.nGradReuseInner++;
   } else foceiOfv0(theta);
+}
+
+static bool analyticOuterGrad(double *theta, double *g) {
+  if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
+  op_focei.firstDeclineSite = 0;
+  op_focei.calcGrad = 1;
+  analyticOuterGradObjective(theta);
   // #1051: an external likelihood contribution that changes the objective is
   // invisible to the kernel below -- the objective is right, the theta direction
   // is not, so the fit converges to a non-stationary point and reports success.
@@ -9109,7 +9199,9 @@ void numericGrad(double *theta, double *g){
   op_focei.reducedTol2=0;
   op_focei.curGill=0;
   op_focei.curAnalytic=0;
+  if (op_focei.outerDeclined) throw nmOuterDeclined();
   if (analyticOuterGrad(theta, g)) {
+    if (op_focei.outerWatch) op_focei.outerSeenGrad = 1;
     op_focei.curAnalytic=1;
     op_focei.nAnalyticGrad++;
     // The safety nets the finite-difference branches below apply, which this route used to
@@ -9147,6 +9239,20 @@ void numericGrad(double *theta, double *g){
     op_focei.calcGrad=0;
     return;
   }
+  if (op_focei.outerWatch && !op_focei.outerSeenGrad &&
+      (!declineIsTransient(op_focei.firstDeclineSite) || op_focei.outerTransient >= 1)) {
+    // the optimizer is switched: no finite difference runs (it would move scaleC,
+    // zeroGrad and the etas the fallback starts from).  A refusal that belongs to this
+    // theta alone (poor starting values) does not switch on its first occurrence: that
+    // gradient is finite-differenced as on main, and the watch stays open.  The next
+    // refusal, of any kind, switches; an analytic gradient ends the watch.
+    op_focei.outerSeenGrad = 1;
+    op_focei.outerDeclined = 1;
+    // analyticOuterGrad set it for its own objective; the fallback's must run with it off
+    op_focei.calcGrad = 0;
+    throw nmOuterDeclined();
+  }
+  if (op_focei.outerWatch && !op_focei.outerSeenGrad) op_focei.outerTransient++;
   if (op_foceiUseAnalyticGrad) op_focei.nFDGradFast++;
   numericGradMix(theta, g);
   if (op_focei.shi21maxOuter != 0 && op_focei.nF == 1) {
@@ -11334,6 +11440,7 @@ NumericVector foceiSetup_(const RObject &obj,
     as<int>(foceiO["etaRestart"]) : 0;
   op_focei.finalEtaTol = foceiO.containsElementNamed("finalEtaTol") ?
     as<double>(foceiO["finalEtaTol"]) : R_PosInf;
+  foceiEtaPriorWSetup(foceiO);
   op_focei.aboveStartTol = foceiO.containsElementNamed("aboveStartTol") ?
     as<double>(foceiO["aboveStartTol"]) : 0.01;
   foceiEbeCheckSetup(foceiO);
@@ -11560,6 +11667,17 @@ NumericVector foceiSetup_(const RObject &obj,
 
   // Outer options
   op_focei.outerOpt =as<int>(foceiO["outerOpt"]);
+  op_focei.outerFallback.clear();
+  if (foceiO.containsElementNamed("outerOptGradient") &&
+      foceiO.containsElementNamed("outerOptFallback")) {
+    RObject gr0 = foceiO["outerOptGradient"];
+    RObject fb0 = foceiO["outerOptFallback"];
+    if (TYPEOF(gr0) == LGLSXP && Rf_length(gr0) == 1 &&
+        LOGICAL(gr0)[0] == TRUE && TYPEOF(fb0) == STRSXP && Rf_length(fb0) == 1) {
+      op_focei.outerFallback = as<std::string>(fb0);
+      if (op_focei.outerFallback == "none") op_focei.outerFallback.clear();
+    }
+  }
   // lbfgsb options
   op_focei.factr    = as<double>(foceiO["lbfgsFactr"]);
   op_focei.pgtol    = as<double>(foceiO["lbfgsPgtol"]);
@@ -12343,6 +12461,8 @@ static std::vector<double> _stopBestX;
 
 extern "C" double foceiOfvOptim(int n, double *x, void *ex){
   if (foceiOuterActive && nmStopFileRequested()) throw nmStopRequest();
+  // an optimizer that caught the decline must not keep running
+  if (op_focei.outerDeclined) throw nmOuterDeclined();
   double ret = foceiOfv0(x);
   ++op_focei.nF;
   if (foceiOuterActive && R_FINITE(ret) && ret < _stopBestF) {
@@ -12634,6 +12754,8 @@ void foceiLbfgsb3(Environment e){
                op_focei.abstol, op_focei.reltol, g.begin());
   } catch (nmStopRequest&) {
     foceiStopBestX(x.begin());
+  } catch (nmOuterDeclined&) {
+    return;
   }
   // Recalculate OFV in case the last calculated OFV isn't at the minimum....
   // Otherwise ETAs may be off
@@ -12662,6 +12784,8 @@ void foceiLbfgsb(Environment e){
              op_focei.maxOuterIterations, msg, 0, op_focei.maxOuterIterations+1);
   } catch (nmStopRequest&) {
     foceiStopBestX(x.begin());
+  } catch (nmOuterDeclined&) {
+    return;
   }
   // Recalculate OFV in case the last calculated OFV isn't at the minimum....
   // Otherwise ETAs may be off
@@ -12673,7 +12797,7 @@ void foceiLbfgsb(Environment e){
   foceiStopMessage(e);
 }
 
-void foceiCustomFun(Environment e){
+void foceiCustomFun(Environment e, RObject optFun = R_NilValue){
   NumericVector x(op_focei.npars);
   NumericVector lower(op_focei.npars);
   NumericVector upper(op_focei.npars);
@@ -12688,13 +12812,14 @@ void foceiCustomFun(Environment e){
   ctl["hessian"] = nlmixr2["foceiOuterH"];
   ctl["outerRecord"] = nlmixr2[".foceiOuterRecord"];
   ctl["outerHold"] = nlmixr2[".foceiOuterHold"];
-  Function opt = as<Function>(ctl["outerOptFun"]);
+  Function opt = as<Function>(optFun.isNULL() ? RObject(ctl["outerOptFun"]) : optFun);
   // .foceiOuterOpt() returns NULL when a stop request ended the search
   Function optStop = as<Function>(nlmixr2[".foceiOuterOpt"]);
   //.bobyqa <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...)
   RObject ret0 = optStop(opt, _["par"]=x, _["fn"]=f, _["gr"]=g, _["lower"]=lower,
                          _["upper"]=upper,_["control"]=ctl);
   foceiOuterHold_(false);
+  if (op_focei.outerDeclined) return;
   List ret;
   if (ret0.isNULL()) {
     ret = List::create(_["x"]=clone(x), _["convergence"]=1);
@@ -12874,7 +12999,14 @@ Environment foceiOuter(Environment e){
   struct ActiveScope {
     bool previous = foceiOuterActive;
     ActiveScope() { foceiOuterActive = true; }
-    ~ActiveScope() { foceiOuterActive = previous; }
+    ~ActiveScope() {
+      foceiOuterActive = previous;
+      // also on an error, so a later fit's gradients are neither watched nor analytic
+      op_focei.outerWatch = 0;
+      op_focei.outerDeclined = 0;
+      op_foceiUseAnalyticGrad = false;
+      op_focei.calcGrad = 0;
+    }
   } activeScope;
   op_focei.nF=0;
   op_focei.nG=0;
@@ -12889,6 +13021,7 @@ Environment foceiOuter(Environment e){
   op_focei.nAnalyticGrad=0;
   op_focei.nAnalyticGradDirect=0;
   op_focei.nGradReuseInner=0;
+  op_focei.nGradReuseNewton=0;
   mcetaCounterReset();
   op_focei.nMcetaZero.store(0, std::memory_order_relaxed);
   op_focei.nMcetaSample.store(0, std::memory_order_relaxed);
@@ -12966,15 +13099,49 @@ Environment foceiOuter(Environment e){
     // this every gradient evaluation runs without touching R.
     loadGradPooledSetup(e);
     if (op_focei.freezeFlatTheta) foceiFreezeFlatTheta(e);
-    switch(op_focei.outerOpt){
-    case 0:
-      foceiLbfgsb(e);
-      break;
-    case 1:
-      foceiLbfgsb3(e);
-      break;
-    case -1:
-      foceiCustomFun(e);
+    op_focei.outerSeenGrad = 0;
+    op_focei.outerDeclined = 0;
+    op_focei.outerTransient = 0;
+    // A restart of a fit that already switched runs the fallback directly; the
+    // control is left as given, so it still round-trips.
+    const bool _fbDone = e.exists("outerOptFallbackUsed");
+    op_focei.outerWatch = (op_focei.fast != 0 && !op_focei.outerFallback.empty() && !_fbDone);
+    std::vector<double> _x0(op_focei.npars);
+    foceiOuterStart(_x0.data());
+    Function loadNs("loadNamespace", R_BaseNamespace);
+    Environment ns = loadNs("nlmixr2est");
+    Function fallbackFun = as<Function>(ns[".foceiOuterOptFallback"]);
+    if (_fbDone) {
+      foceiCustomFun(e, fallbackFun(as<std::string>(e["outerOptFallbackUsed"]), false));
+    } else {
+      switch(op_focei.outerOpt){
+      case 0:
+        foceiLbfgsb(e);
+        break;
+      case 1:
+        foceiLbfgsb3(e);
+        break;
+      case -1:
+        foceiCustomFun(e);
+      }
+    }
+    op_focei.outerWatch = 0;
+    if (op_focei.outerDeclined) {
+      // cleared first so an error in the fallback is reported, not taken for the decline
+      op_focei.outerDeclined = 0;
+      RObject fb = fallbackFun(op_focei.outerFallback, true);
+      e["outerOptFallbackUsed"] = op_focei.outerFallback;
+      op_focei.recordOuter = true;
+      // from the start the declined optimizer had, with no solve cached from its gradient
+      updateTheta(_x0.data());
+      rx = getRxSolve_();
+      const int _ns = (rx == NULL || inds_focei == NULL || getRxNsub(rx) <= 0) ? 0 : nIndsFocei;
+      for (int _i = 0; _i < _ns; ++_i) {
+        inds_focei[_i].setup = 0;
+        rx_solving_options_ind *_ind = getSolvingOptionsInd(rx, getRxId(_i));
+        if (_ind != NULL) setIndSolve(_ind, -1);
+      }
+      foceiCustomFun(e, fb);
     }
     op_foceiUseAnalyticGrad = false;
   } else {
@@ -16072,6 +16239,9 @@ void foceiFinalizeTables(Environment e){
       // gradient, the finite-difference gradient, or a mix (per-iteration solve
       // fallbacks); plus the mu-referenced regression variant when active.
       std::string _details = as<std::string>(ctl["outerOptTxt"]);
+      if (e.exists("outerOptFallbackUsed")) {
+        _details = as<std::string>(e["outerOptFallbackUsed"]) + " after " + _details;
+      }
       // Not gated on maxOuterIterations: a posthoc (0-iteration) fast fit evaluates the
       // analytic gradient once at the reported estimates, and these counters plus
       // .gradDirectFirst are how a caller sees WHICH route produced it.
@@ -16081,6 +16251,7 @@ void foceiFinalizeTables(Environment e){
         e["nAnalyticGrad"] = IntegerVector::create(op_focei.nAnalyticGrad);
         e["nAnalyticGradDirect"] = IntegerVector::create(op_focei.nAnalyticGradDirect);
         e["nGradReuseInner"] = IntegerVector::create(op_focei.nGradReuseInner);
+        e["nGradReuseNewton"] = IntegerVector::create(op_focei.nGradReuseNewton);
         // Per-subject finite-difference substitutions applied over the fit.  Nonzero
         // means the analytic gradient SURVIVED a failed subject; the alternative -- the
         // whole evaluation declining to a finite-difference gradient -- is what
@@ -20807,11 +20978,30 @@ static inline double trRadiusNext(double D, double rho, double zn) {
   if (rho < 0.25) return 0.25 * zn;
   return D;
 }
+// The best iterate is inside the loose stationarity band with a decrement below convTol
+static inline bool foceNewtonBestOk(double bestS, double bestLam2, double skipTol,
+                                    double convTol) {
+  return bestS < skipTol && bestLam2 >= 0 && bestLam2 <= convTol;
+}
+
+// Polish modes and "nonmem" stop at the solve's noise floor
+static inline bool foceNewtonFloorStop(bool pol, int foceType) {
+  return pol || foceType == 0;
+}
+
+// Hand the last solve to the caller when it was taken at the etas returned.
+static void foceEbeKeepSolve(std::vector<VaeOuterE> *esKeep, const arma::mat &solvedEta,
+                             const arma::mat &etaOut, std::vector<VaeOuterE> &Es) {
+  if (esKeep == NULL || solvedEta.n_elem != etaOut.n_elem) return;
+  if (arma::all(arma::vectorise(solvedEta == etaOut))) *esKeep = std::move(Es);
+}
+
 static bool foceEbeNewton(const FoceiGradPooledSetup &G,
                           const std::vector<double> &thVals, const arma::mat &ebes,
                           const arma::mat &Oi, const std::vector<VaeOuterE> *E0all,
                           int cores, rx_solving_options *op, int nsub, int neta,
-                          arma::mat &etaOut, std::vector<char> &skip) {
+                          arma::mat &etaOut, std::vector<char> &skip,
+                          std::vector<VaeOuterE> *esKeep = NULL) {
   // Backtracking line search on |S|, arranged to fit the BATCHED solve: each iteration is
   // one population solve, and a subject either accepts a fresh Newton step or halves the
   // one it last took, so a backtrack costs no extra solve of its own.
@@ -20828,9 +21018,10 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
   const int maxit = 100;        // total iterations; backtracks consume them too
   const int maxBack = 8;        // halvings per step, i.e. down to alpha = 1/256
   const double skipTol = G.ebeSkipTol, convTol = G.ebeTol;
-  // etaPolish "none": the first iteration's looser test, no noise-floor stop
+  // etaPolish "none": the first iteration's looser test, and no noise-floor stop for foce+
   // FOCE+ is not polished in the inner (innerEtaPolishGate), so keep its historic tests
   const bool pol = _etaPolish != 0 && G.foceType != 1;
+  const bool floorStop = foceNewtonFloorStop(pol, G.foceType);
   const double tol0 = pol ? convTol : skipTol;
   const bool one = pol && _etaPolish == 2;   // newton1: one capped step, no confirming solve
   const bool fp = (G.foceType == 1) || (E0all == NULL);
@@ -20890,7 +21081,9 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
   arma::mat bestEta = ebes;
   std::vector<double> bestS((size_t)nsub, R_PosInf);
   std::vector<double> bestLam2((size_t)nsub, R_PosInf);
+  arma::mat solvedEta;   // the etas the last solve below was taken at
   for (int it = 0; it <= maxit; ++it) {
+    solvedEta = etaOut;
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, etaOut, G, cores, op, nsub, neta, Es);
     bool any = false;
     for (int i = 0; i < nsub; ++i) {
@@ -20998,18 +21191,19 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
       // the loose stationarity band the first iteration already trusts, and decline only
       // when the mode genuinely was not reached.  The gradient error an off-mode eta
       // causes is S'(deta/dtheta), which sqrt(lam2) bounds in the Hf metric.
-      // Polish modes: Newton converges quadratically near the mode, so once the best
-      // iterate's decrement is below convTol a full step that cuts |S| by less than 4x has
-      // hit the solve's noise floor: halving it cannot help, and each halving costs a
-      // population solve.  Judge it as a stall now (the acceptance below then holds).
-      const bool noiseFloor = pol && haveStep[(size_t)i] && nback[(size_t)i] == 0 &&
-        sMax > 0.25 * prevS[(size_t)i] && bestS[(size_t)i] < skipTol &&
-        bestLam2[(size_t)i] >= 0 && bestLam2[(size_t)i] <= convTol;
+      // Polish modes and "nonmem" (with or without an eta = 0 solve): Newton converges
+      // quadratically near the mode, so once the best iterate's decrement is below convTol a
+      // full step that cuts |S| by less than 4x has hit the solve's noise floor: halving it
+      // cannot help, and each halving costs a population solve.  Judge it as a stall now
+      // (the acceptance below then holds).
+      const bool bestOk = foceNewtonBestOk(bestS[(size_t)i], bestLam2[(size_t)i], skipTol,
+                                           convTol);
+      const bool noiseFloor = floorStop && bestOk && haveStep[(size_t)i] &&
+        nback[(size_t)i] == 0 && sMax > 0.25 * prevS[(size_t)i];
       const bool stalled = (it == maxit) || (backtracking && nback[(size_t)i] >= maxBack) ||
         noiseFloor;
       if (stalled) {
-        if (bestS[(size_t)i] < skipTol && bestLam2[(size_t)i] >= 0 &&
-            bestLam2[(size_t)i] <= convTol) {
+        if (bestOk) {
           etaOut.row(i) = bestEta.row(i);
           active[(size_t)i] = 0;
           op_focei.nNewtonStall++;
@@ -21077,6 +21271,9 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
     if (!any) break;
   }
   for (int i = 0; i < nsub; ++i) if (active[(size_t)i]) skipSub(i);
+  // The last solve is at the etas returned (nobody moved after it, the usual case when the
+  // inner mode already is the frozen-variance mode): the caller's kernel solve would repeat it.
+  foceEbeKeepSolve(esKeep, solvedEta, etaOut, Es);
   for (int i = 0; i < nsub; ++i) if (!skip[(size_t)i]) return true;
   return false;
 }
@@ -21779,6 +21976,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
 // afterwards, and printed when NLMIXR2EST_GRAD_DECLINE is set.
 static inline bool declineHere(int site) {
   op_focei.lastDeclineSite = site;
+  if (op_focei.firstDeclineSite == 0) op_focei.firstDeclineSite = site;
   static int _dbg = -1;
   if (_dbg < 0) { const char *e = getenv("NLMIXR2EST_GRAD_DECLINE"); _dbg = (e && e[0] && e[0] != '0'); }
   if (_dbg) REprintf("[gradDecline] gradPooledCore site #%d\n", site);
@@ -22264,6 +22462,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // FOCE subjects whose frozen variance or mode could not be found; they are
   // finite-differenced below like a subject whose augmented solve failed
   std::vector<char> foceSkip((size_t)nsub, 0);
+  std::vector<VaeOuterE> esNewton;   // the Newton's last solve, when taken at the etas it returns
   const bool needE0 = isFoce && (G.foceType == 0) && G.dependsF0;
   // The inner already polished these etas at this point (innerEtaPolish: FOCE "nonmem"'s
   // frozen-variance Newton, the eta = 0 solve and the subjects it could not solve), and the
@@ -22288,7 +22487,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
     if (isFoce && gradAtPredicted) {
       foceEta = ebes;   // etas predicted from the mode: the kernel's score term carries the rest
     } else if (isFoce && !foceEbeNewton(G, thVals, ebes, Oi, needE0 ? &E0s : NULL,
-                                        cores, op, nsub, neta, foceEta, foceSkip)) {
+                                        cores, op, nsub, neta, foceEta, foceSkip, &esNewton)) {
       op_focei.nDeclineNewton++;
       return declineHere(10);
     }
@@ -22300,7 +22499,10 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   _gradEtaHat = ebesKer;
 
   std::vector<VaeOuterE> Es((size_t)nsub);
-  outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebesUse, G, cores, op, nsub, neta, Es);
+  if ((int)esNewton.size() == nsub) {   // already solved at ebesUse
+    Es = std::move(esNewton);
+    op_focei.nGradReuseNewton++;
+  } else outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebesUse, G, cores, op, nsub, neta, Es);
   if (isFoce) {
     for (int i = 0; i < nsub; ++i) if (foceSkip[(size_t)i]) Es[(size_t)i].ok = false;
   }
@@ -28675,6 +28877,13 @@ static arma::mat vaePenOmegaWith(const arma::vec &omegaV) {
   return om;
 }
 
+// free (unfixed, positive) diagonal entries of the vae omega
+static void vaePenFreeDiag(const arma::vec &omegaCur, const LogicalVector &omegaFix,
+                           std::vector<arma::uword> &fr, std::vector<arma::uword> &fc) {
+  for (arma::uword k = 0; k < omegaCur.n_elem; ++k)
+    if (!omegaFix[k] && omegaCur[k] > 0) { fr.push_back(k); fc.push_back(k); }
+}
+
 // the second-moment matrix the vae omega M-step penalty is fit to
 static arma::mat vaePenOmegaMoments(const arma::mat &S, const arma::vec &omegaCur,
                                     const arma::vec &omegaRaw, const arma::mat &dev,
@@ -28698,8 +28907,7 @@ static bool vaePenOmegaCur(arma::vec &omegaCur, const arma::vec &omegaRaw,
   if (nlmixrPenNPop() == 0) return false;
   arma::mat S = vaePenOmegaWith(omegaCur);
   std::vector<arma::uword> fr, fc;
-  for (arma::uword k = 0; k < omegaCur.n_elem; ++k)
-    if (!omegaFix[k] && omegaCur[k] > 0) { fr.push_back(k); fc.push_back(k); }
+  vaePenFreeDiag(omegaCur, omegaFix, fr, fc);
   const bool off = offT != NULL && offFree != NULL && offT->n_rows == S.n_rows &&
     offFree->n_rows == S.n_rows;
   arma::mat Sm = vaePenOmegaMoments(S, omegaCur, omegaRaw, dev, N, offT, off);
@@ -30693,7 +30901,10 @@ static bool foceiHessianSensitivitySupport(int n) {
   const auto &g = _gradPooled;
   return op_foceiUseAnalyticGrad && g.ok && !g.isLL && g.neta > 0 &&
     g.neta == op_focei.neta && (int)g.gMap.size() == n && !g.nLam && g.gFold.empty() && g.gScale.empty() &&
-    g.hasR && !g.f2.empty() && !g.rvar2.empty();
+    g.hasR && !g.f2.empty() && !g.rvar2.empty() &&
+    // the minimal grid leaves the theta-theta rows out; the Hessian reads them
+    g.f2.size() == g.f1.size() * (g.f1.size() + 1) / 2 &&
+    (int)g.rvar2.size() == g.nd * (g.nd + 1) / 2;
 }
 
 static bool foceiHessianObjectiveSupport() {
