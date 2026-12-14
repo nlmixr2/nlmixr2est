@@ -1748,6 +1748,43 @@ rxGetDistributionFoceiLines <- function(line) {
   "weibull"
 )
 
+#' FOCEi's zero rule (src/inner.cpp) on a generated residual SD or variance
+#'
+#' A residual variance `<= 0` is taken as 1 and a tiny one floored at
+#' `.foceiRFloor`, as FOCEi does with `rx_r_` (#1625).  Inserted after each
+#' `rx_rll_ ~ <sd>` line (and, for `var = "rx_r_"`, after `rx_r_ ~ <variance>`),
+#' unless the control asks for `propZero = "legacy"`.
+#' @param lines one endpoint's quoted lines
+#' @param env the model's UI (for its control)
+#' @param var the variable to guard, `"rx_rll_"` (an SD) or `"rx_r_"` (a variance)
+#' @return the lines with the guard added
+#' @noRd
+.foceiZeroGuard <- function(lines, env, var = "rx_rll_") {
+  if (!is.list(lines) || identical(rxode2::rxGetControl(env, "propZero", "focei"), "legacy")) {
+    return(lines)
+  }
+  .v <- as.name(var)
+  .floor <- if (var == "rx_rll_") sqrt(.foceiRFloor) else .foceiRFloor
+  # rxode2 differentiates a comparison as a tanh step of width ~1/10; scaling its
+  # argument by 1e30 narrows that to the threshold itself, so the guard leaves
+  # every other row's gradient exact
+  .guard <- bquote(
+    if (.(.v) * 1e30 <= 0) {
+      .(.v) ~ 1
+    } else if (.(.v) * 1e30 < .(.floor * 1e30)) {
+      .(.v) ~ .(.floor)
+    }
+  )
+  .out <- vector("list", 0)
+  for (.l in lines) {
+    .out[[length(.out) + 1L]] <- .l
+    if (is.call(.l) && identical(.l[[1]], quote(`~`)) && identical(.l[[2]], .v) && !is.numeric(.l[[3]])) {
+      .out[[length(.out) + 1L]] <- .guard
+    }
+  }
+  .out
+}
+
 #' Closed-form log-density for an llik*() endpoint (#1496)
 #'
 #' Active in the llik builds (and under `.foceiWithLlik()`): `rx_pred_ ~ llikT(...)`
@@ -1827,12 +1864,15 @@ rxGetDistributionFoceiLines.norm <- function(line) {
   pred1 <- line[[2]]
   .errNum <- line[[3]]
   if (rxode2hasLlik()) {
-    rxode2::.handleSingleErrTypeNormOrTFoceiBase(
-      env,
-      pred1,
-      .errNum,
-      rxPredLlik = .getRxPredLlikOption(),
-      arNorm = .getRxArNormOption()
+    .foceiZeroGuard(
+      rxode2::.handleSingleErrTypeNormOrTFoceiBase(
+        env,
+        pred1,
+        .errNum,
+        rxPredLlik = .getRxPredLlikOption(),
+        arNorm = .getRxArNormOption()
+      ),
+      env
     )
   } else {
     rxode2::.handleSingleErrTypeNormOrTFoceiBase(env, pred1)
@@ -1845,9 +1885,10 @@ rxGetDistributionFoceiLines.t <- function(line) {
     env <- line[[1]]
     pred1 <- line[[2]]
     .errNum <- line[[3]]
-    .foceiLlikExplicit(.fixCensRNuLine(
-      rxode2::.handleSingleErrTypeNormOrTFoceiBase(env, pred1, .errNum, rxPredLlik = .getRxPredLlikOption())
-    ))
+    .foceiLlikExplicit(.fixCensRNuLine(.foceiZeroGuard(
+      rxode2::.handleSingleErrTypeNormOrTFoceiBase(env, pred1, .errNum, rxPredLlik = .getRxPredLlikOption()),
+      env
+    )))
   } else {
     stop("t is not supported", call. = FALSE)
   }
@@ -1859,9 +1900,10 @@ rxGetDistributionFoceiLines.cauchy <- function(line) {
     env <- line[[1]]
     pred1 <- line[[2]]
     .errNum <- line[[3]]
-    .foceiLlikExplicit(.fixCensRNuLine(
-      rxode2::.handleSingleErrTypeNormOrTFoceiBase(env, pred1, .errNum, rxPredLlik = .getRxPredLlikOption())
-    ))
+    .foceiLlikExplicit(.fixCensRNuLine(.foceiZeroGuard(
+      rxode2::.handleSingleErrTypeNormOrTFoceiBase(env, pred1, .errNum, rxPredLlik = .getRxPredLlikOption()),
+      env
+    )))
   } else {
     stop("t is not supported", call. = FALSE)
   }
@@ -1873,9 +1915,10 @@ rxGetDistributionFoceiLines.default <- function(line) {
     env <- line[[1]]
     pred1 <- line[[2]]
     .errNum <- line[[3]]
-    .foceiLlikExplicit(.fixCensRNuLine(
-      rxode2::.handleSingleErrTypeNormOrTFoceiBase(env, pred1, .errNum, rxPredLlik = .getRxPredLlikOption())
-    ))
+    .foceiLlikExplicit(.fixCensRNuLine(.foceiZeroGuard(
+      rxode2::.handleSingleErrTypeNormOrTFoceiBase(env, pred1, .errNum, rxPredLlik = .getRxPredLlikOption()),
+      env
+    )))
   } else {
     stop("unknown distribution", call. = FALSE)
   }
@@ -2410,13 +2453,18 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @param s symengine env from `rxUiGet.loadPruneSens()`
 #' @param ... passed to `rxode2::.rxSens()`
 #' @param prune pruning (default: the env's decision)
+#' @param symmetric store each unordered second-order pair once (only when this rxode2 can)
 #' @noRd
-.nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune)) {
-  if ("prune" %in% names(formals(rxode2::.rxSens))) {
-    rxode2::.rxSens(s, ..., prune = prune)
-  } else {
-    rxode2::.rxSens(s, ...)
+.nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune), symmetric = FALSE) {
+  .f <- names(formals(rxode2::.rxSens))
+  .a <- list(s, ...)
+  if ("prune" %in% .f) {
+    .a$prune <- prune
   }
+  if (isTRUE(symmetric) && "symmetric" %in% .f) {
+    .a$symmetric <- TRUE
+  }
+  do.call(rxode2::.rxSens, .a)
 }
 
 #' Symbol of a sensitivity state, `S(0)` when pruned
@@ -3374,9 +3422,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     control$rel.tol <- 10^(-.sigdigTol(control$sigdig))
   }
   if (isTRUE(control$outerOptDefault)) {
-    control$outerOpt <- -1L
-    control$outerOptFun <- .bobyqa
-    control$outerOptTxt <- "bobyqa"
+    control <- .foceiOuterOptSet(control, "bobyqa")
   }
   control
 }
@@ -4775,7 +4821,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## model) gets its own sensitivity direction, so the augmented outer model changes.
   ## Version 15: the fast gradient's augmented model integrates only the eta x direction second-order rows.
   ## Version 16: the augmented models declare the inner linCmt() carry states (#1583).
-  .cacheFormat <- 16L
+  ## Version 17: the ll() outer model integrates the third-order eta x eta x dir states once per unordered triple.
+  .cacheFormat <- 17L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -6538,9 +6585,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
         } else if (this.env$zeroGrad && isTRUE(.ret$control$zeroGradBobyqa)) {
           message("Theta reset (zero/bad gradient values); Switch to bobyqa")
           warning("Theta reset (zero/bad gradient values); Switch to bobyqa")
-          .ret$control$outerOptFun <- .bobyqa
-          .ret$control$outerOpt <- -1L
-          .ret$control$outerOptTxt <- "bobyqa"
+          .ret$control <- .foceiOuterOptSet(.ret$control, "bobyqa")
         } else {
           message("Theta reset (ETA drift)")
           warning("Theta reset (ETA drift)")
@@ -6687,9 +6732,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .draw <- TRUE
     if (isFALSE(control$zeroGradFirstReset) && grepl("bobyqa", attr(.ret0, "condition")$message)) {
       message("Changing to \"bobyqa\"")
-      .ret$control$outerOpt <- -1L
-      .ret$control$outerOptFun <- .bobyqa
-      .ret$control$outerOptTxt <- "bobyqa"
+      .ret$control <- .foceiOuterOptSet(.ret$control, "bobyqa")
       .draw <- FALSE
     }
     ## Maybe change scale?
@@ -6834,6 +6877,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .control$outerOptFun <- .optimize
     .control$normType <- 6L # "constant"
     .control$outerOptTxt <- "stats::optimize"
+    # internal and one-dimensional: never downgrades fast on a round trip
+    .control$outerOptGradient <- NA
+    .control$outerOptBounded <- TRUE
   }
   .foceiAssertInnerLbfgsb3c(.control$innerOpt)
   .optimHess <- any(.ui$predDfFocei$distribution != "norm")
@@ -7775,6 +7821,7 @@ attr(nlmixr2Est.output, "nlmixr2Priors") <- "all"
     sumProd = control$sumProd,
     optExpression = control$optExpression,
     addProp = control$addProp,
+    propZero = control$propZero,
     calcTables = control$calcTables,
     compress = control$compress,
     ci = control$ci,
