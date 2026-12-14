@@ -96,7 +96,6 @@ nmTest({
 
   test_that("fast = TRUE ends where fast = FALSE ends", {
     skip_on_cran()
-    skip_on_ci()
     skip_if_not_installed("nlmixr2data")
     fFast <- suppressMessages(suppressWarnings(nlmixr2(
       .pgModel,

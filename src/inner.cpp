@@ -982,6 +982,7 @@ struct focei_options {
   int warnedContribFallback = 0;  // one-time #1051 contributor FD-fallback latch
   int warnedPenalSubj = 0;        // one-time latch: subjects at the penalty constant in the analytic gradient
   int nPenalSubjGrad = 0;         // subject-gradients dropped because the objective used the penalty constant
+  int curPenalSubj = 0;           // penalty-constant subjects of this evaluation; counted only if it succeeds
   double cholSEtol;
   double hessEps;
   // The FIT's ODE tolerances, captured the first time the analytic gradient runs.
@@ -9068,10 +9069,20 @@ static bool analyticOuterGrad(double *theta, double *g) {
   // point where it records these, and a stale list would finite-difference a subject
   // that solved fine this time.
   op_focei.outerFdIds.clear();
+  op_focei.curPenalSubj = 0;
   {
     int _nw = op_focei.nDeclineNewton, _n0 = op_focei.nDeclineE0;
     if (analyticOuterGradDirect(theta, g)) {
       op_focei.nAnalyticGradDirect++;
+      // warned here, outside the core, so a warning promoted to an error skips no C++ locals
+      if (op_focei.curPenalSubj > 0) {
+        op_focei.nPenalSubjGrad += op_focei.curPenalSubj;
+        if (!op_focei.warnedPenalSubj) {
+          op_focei.warnedPenalSubj = 1;
+          Rf_warning("%d subject(s) at badSolveObjfAdj: zero analytic gradient",
+                     op_focei.curPenalSubj);
+        }
+      }
       return true;
     }
     // Declined.  If neither of the two attributed reasons fired, it was something else.
@@ -21566,24 +21577,19 @@ static bool foceiFlagSubjects(const std::vector<char> &pen, std::vector<VaeOuter
   }
   return any;
 }
-// flags the penalized subjects, counts them (fit$env$nPenalSubjGrad) and warns once
+// flags the penalized subjects; analyticOuterGrad counts them (fit$env$nPenalSubjGrad) and warns
+// once, only when the evaluation succeeds
 // (a caller-supplied point, gradInnerScore off, keeps every subject: lik[0] is the objective's point only)
 static void foceiPenalSubjects(int nsub, std::vector<char> &pen) {
   pen.assign((size_t)nsub, 0);
+  op_focei.curPenalSubj = 0;
   if (!gradInnerScore) return;
   int n = 0;
   for (int i = 0; i < nsub; ++i) {
     pen[(size_t)i] = foceiSubjectPenalized(i) ? 1 : 0;
     n += pen[(size_t)i];
   }
-  if (n == 0) return;
-  op_focei.nPenalSubjGrad += n;
-  if (op_focei.warnedPenalSubj) return;
-  op_focei.warnedPenalSubj = 1;
-  Rf_warning("%d subject(s) have a non-finite likelihood and enter the objective as the "
-             "badSolveObjfAdj penalty constant; the analytic gradient treats them as constants "
-             "(zero gradient). The fit is degenerate: check the model, the data and the "
-             "initial estimates", n);
+  op_focei.curPenalSubj = n;
 }
 static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
                              const std::vector<double> &thVals, const arma::mat &ebesIn,
