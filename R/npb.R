@@ -65,8 +65,9 @@
 #'   scaffolding only.  The importance-sampling controls are **rejected** rather
 #'   than accepted -- see [npagControl()] -- as are `cycles` and `gammaOptimize`,
 #'   which this signature carries but `npb` does not use.  `impSeed` is rejected
-#'   pointing at `seed`.  The deferred \code{"imp"} covariance is tuned with
-#'   `covImpControl = impCovControl(...)`.
+#'   pointing at `seed`.  The \code{"imp"}/\code{"sa"} covariance computed
+#'   after the fit is tuned with the `covImp*`/`covSa*` options of
+#'   [foceiControl()].
 #' @return An `impmapControl` object tagged for the npb engine.
 #' @export
 #' @author Matthew L. Fidler

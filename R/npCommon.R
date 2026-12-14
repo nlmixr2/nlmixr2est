@@ -651,16 +651,18 @@
   stop(paste(c(.msg, .npCovImpHint(.nms)), collapse = "; "), call. = FALSE)
 }
 
-#' Point an importance-sampling option meant for the "imp" covariance at
-#' `covImpControl`
+#' Point an importance-sampling option meant for the "imp" covariance at its
+#' `covImp*` option
 #' @param nms option names the caller asked for
 #' @return the hint, or `character(0)`
 #' @noRd
 .npCovImpHint <- function(nms) {
-  if (!any(c("isample", "impSeed") %in% nms)) {
+  .o <- .covRecomputeOpt$imp
+  .o <- .o[.o %in% nms]
+  if (length(.o) == 0L) {
     return(character(0))
   }
-  "for the \"imp\" covariance use covImpControl = impCovControl()"
+  paste0("for the \"imp\" covariance use ", paste0("'", names(.o), "'", collapse = ", "))
 }
 
 #' Reject inert controls that actually TOOK EFFECT on a built control

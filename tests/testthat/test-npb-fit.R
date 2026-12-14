@@ -46,14 +46,22 @@ nmTest({
     expect_equal(sum(ph$type == "Scaled"), 100L + 100L)
   })
 
-  test_that("est='npb' runs its imp covariance with covImpControl", {
+  test_that("est='npb' runs its imp covariance with the covImp* options", {
     .ic <- impCovControl(nIter = 2L, isample = 600L, impSeed = 7L)
     .recordCovRecompute()
     f <- nlmixr2(
       .npbMod,
       nlmixr2data::theo_sd,
       est = "npb",
-      control = npbControl(points = 20L, burnin = 100L, nsamp = 100L, seed = 42L, covImpControl = .ic)
+      control = npbControl(
+        points = 20L,
+        burnin = 100L,
+        nsamp = 100L,
+        seed = 42L,
+        covImpNIter = 2L,
+        covImpIsample = 600L,
+        covImpSeed = 7L
+      )
     )
     expect_identical(.covRecomputeSeen$ctl, list(.ic))
     expect_equal(f$covMethod, "imp")

@@ -1069,7 +1069,9 @@
   control: `covSaNBurn`, `covSaNEm`, `covSaNCov`, `covSaSeed`,
   `covSaWarmStart` and `covSaAutoStop` set the `saControl()` options, and
   `covImpNIter`, `covImpIsample`, `covImpSeed` and `covImpCrossLegs` the
-  `impCovControl()` ones.  They always used the defaults (#1708).
+  `impCovControl()` ones.  They always used the defaults.  The
+  `isample`/`impSeed`/`covCrossLegs` errors of `est = "npag"`/`"npb"` now name
+  the matching `covImp*` option (#1708).
 
 - A fit with a deferred `"sa"`/`"imp"` covariance (`est = "nlme"` or `"vae"`
   with `covMethod = "sa"`, say) no longer computes it again, and discards it,
