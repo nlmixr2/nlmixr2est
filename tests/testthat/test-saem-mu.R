@@ -35,8 +35,8 @@ nmTest({
       control = saemControl(print = 0, seed = 1234, nBurn = 1, nEm = 1, calcTables = FALSE, covNewtonWarn = NA)
     )
 
-    # true mu expression should not have information in $runInfo
-    expect_true(is.null(fit1$runInfo))
+    # true mu expression should not have mu information in $runInfo (a shrinkage note may be there)
+    expect_false(any(grepl("mu[0-9]* item", fit1$runInfo)))
 
     # mu2-referencing
     theo_sd2 <- nlmixr2data::theo_sd
