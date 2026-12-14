@@ -1611,6 +1611,15 @@
   frames while it unwound, and the next R error could crash the session; it
   is now held until those frames have returned.
 
+- `addCondDist()` on a SAEM fit that stopped early (autoStop, plateau,
+  `stopFile`, `maxTime`) now draws from the last half of the `nEm`
+  iterations that ran, not of the configured `nEm`, so the draws no longer
+  reach back into burn-in (#1755).
+
+- `etaSamples()` on a SAEM fit with `nBurn = "auto"` now counts the `nEm`
+  iterations from the burn-in the fit used, not from `nBurnMax`, so it reuses
+  the fit's own chains instead of running a new MCMC (#1755).
+
 ### NPDE
 
 - NPDE now decorrelate a subject's observations.  The Cholesky route
