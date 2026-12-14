@@ -9111,13 +9111,18 @@ static void analyticOuterGradWarnDecline() {
   Rf_warning("analytic outer gradient declined; used finite differences");
 }
 
-static bool analyticOuterGrad(double *theta, double *g) {
-  if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
-  op_focei.calcGrad = 1;
+// The objective at theta the gradient kernel reads, reusing the last one when it is there.
+static void analyticOuterGradObjective(double *theta) {
   // The setup identifies FOCE even when its runtime interaction flag is true.
   if (_gradPooled.ok && !op_focei.fo) {
     if (foceiLik0At(theta)) op_focei.nGradReuseInner++;
   } else foceiOfv0(theta);
+}
+
+static bool analyticOuterGrad(double *theta, double *g) {
+  if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
+  op_focei.calcGrad = 1;
+  analyticOuterGradObjective(theta);
   // #1051: an external likelihood contribution that changes the objective is
   // invisible to the kernel below -- the objective is right, the theta direction
   // is not, so the fit converges to a non-stationary point and reports success.
@@ -20853,11 +20858,18 @@ static inline double trRadiusNext(double D, double rho, double zn) {
   if (rho < 0.25) return 0.25 * zn;
   return D;
 }
+// Hand the last solve to the caller when it was taken at the etas returned.
+static void foceEbeKeepSolve(std::vector<VaeOuterE> *esKeep, const arma::mat &solvedEta,
+                             const arma::mat &etaOut, std::vector<VaeOuterE> &Es) {
+  if (esKeep == NULL || solvedEta.n_elem != etaOut.n_elem) return;
+  if (arma::all(arma::vectorise(solvedEta == etaOut))) *esKeep = std::move(Es);
+}
 static bool foceEbeNewton(const FoceiGradPooledSetup &G,
                           const std::vector<double> &thVals, const arma::mat &ebes,
                           const arma::mat &Oi, const std::vector<VaeOuterE> *E0all,
                           int cores, rx_solving_options *op, int nsub, int neta,
-                          arma::mat &etaOut, std::vector<char> &skip) {
+                          arma::mat &etaOut, std::vector<char> &skip,
+                          std::vector<VaeOuterE> *esKeep = NULL) {
   // Backtracking line search on |S|, arranged to fit the BATCHED solve: each iteration is
   // one population solve, and a subject either accepts a fresh Newton step or halves the
   // one it last took, so a backtrack costs no extra solve of its own.
@@ -20936,7 +20948,9 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
   arma::mat bestEta = ebes;
   std::vector<double> bestS((size_t)nsub, R_PosInf);
   std::vector<double> bestLam2((size_t)nsub, R_PosInf);
+  arma::mat solvedEta;   // the etas the last solve below was taken at
   for (int it = 0; it <= maxit; ++it) {
+    solvedEta = etaOut;
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, etaOut, G, cores, op, nsub, neta, Es);
     bool any = false;
     for (int i = 0; i < nsub; ++i) {
@@ -21123,6 +21137,9 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
     if (!any) break;
   }
   for (int i = 0; i < nsub; ++i) if (active[(size_t)i]) skipSub(i);
+  // The last solve is at the etas returned (nobody moved after it, the usual case when the
+  // inner mode already is the frozen-variance mode): the caller's kernel solve would repeat it.
+  foceEbeKeepSolve(esKeep, solvedEta, etaOut, Es);
   for (int i = 0; i < nsub; ++i) if (!skip[(size_t)i]) return true;
   return false;
 }
@@ -22310,6 +22327,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // FOCE subjects whose frozen variance or mode could not be found; they are
   // finite-differenced below like a subject whose augmented solve failed
   std::vector<char> foceSkip((size_t)nsub, 0);
+  std::vector<VaeOuterE> esNewton;   // the Newton's last solve, when taken at the etas it returns
   const bool needE0 = isFoce && (G.foceType == 0) && G.dependsF0;
   // The inner already polished these etas at this point (innerEtaPolish: FOCE "nonmem"'s
   // frozen-variance Newton, the eta = 0 solve and the subjects it could not solve), and the
@@ -22334,7 +22352,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
     if (isFoce && gradAtPredicted) {
       foceEta = ebes;   // etas predicted from the mode: the kernel's score term carries the rest
     } else if (isFoce && !foceEbeNewton(G, thVals, ebes, Oi, needE0 ? &E0s : NULL,
-                                        cores, op, nsub, neta, foceEta, foceSkip)) {
+                                        cores, op, nsub, neta, foceEta, foceSkip, &esNewton)) {
       op_focei.nDeclineNewton++;
       return declineHere(10);
     }
@@ -22346,7 +22364,8 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   _gradEtaHat = ebesKer;
 
   std::vector<VaeOuterE> Es((size_t)nsub);
-  outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebesUse, G, cores, op, nsub, neta, Es);
+  if ((int)esNewton.size() == nsub) Es = std::move(esNewton);   // already solved at ebesUse
+  else outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebesUse, G, cores, op, nsub, neta, Es);
   if (isFoce) {
     for (int i = 0; i < nsub; ++i) if (foceSkip[(size_t)i]) Es[(size_t)i].ok = false;
   }
