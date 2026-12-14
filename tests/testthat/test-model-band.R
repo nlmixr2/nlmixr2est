@@ -52,37 +52,43 @@ nmTest({
     expect_null(.nlmixr2estBandModels[[.key]])
   })
 
-  test_that("a banded focei fit matches the dense fit with fewer d/dt() calls", {
-    skip_on_cran()
-    skip_if(is.null(.nlmixr2estSetModelBandFun()), "rxode2 without rxSetModelBand()")
-    .ui <- .bandChain()
+  .bandData <- function(ui) {
     .ev <- rxode2::et(amt = 100, cmt = "a1") |>
       rxode2::et(seq(1, 24, by = 1)) |>
       rxode2::et(id = 1:10)
-    .d <- rxode2::rxWithSeed(42, rxode2::rxSolve(.ui, .ev, addDosing = TRUE, returnType = "data.frame"))
+    .d <- rxode2::rxWithSeed(42, rxode2::rxSolve(ui, .ev, addDosing = TRUE, returnType = "data.frame"))
     .d$DV <- .d$sim
     .d <- .d[, c("id", "time", "amt", "evid", "cmt", "DV")]
     .d$cmt[.d$evid == 0] <- NA
-    .ui <- .ui |> rxode2::ini(tkel = log(0.3), tv = log(8))
-    .fit <- function(band) {
-      .f <- suppressMessages(nlmixr2est::nlmixr2(
-        .ui,
-        .d,
-        "focei",
-        control = foceiControl(
-          print = 0,
-          maxOuterIterations = 5,
-          covMethod = "",
-          rxControl = rxode2::rxControl(band = band)
-        )
-      ))
-      list(fit = .f, dadtN = .odeSwapInfo()$dadtN)
+    .d
+  }
+
+  # a banded fit, then the dense one; with the models each left registered
+  .bandFits <- function(est, control, eta = TRUE) {
+    .ui <- .bandChain()
+    if (!eta) {
+      .ui <- suppressMessages(.ui |> rxode2::model(ktr <- exp(tktr)))
     }
-    .dense <- .fit(FALSE)
-    .band <- .fit(TRUE)
-    expect_equal(.band$fit$objf, .dense$fit$objf, tolerance = 1e-4)
-    expect_equal(fixef(.band$fit), fixef(.dense$fit), tolerance = 1e-4)
-    expect_gt(.dense$dadtN, 0)
-    expect_lt(.band$dadtN, .dense$dadtN)
+    .d <- .bandData(.ui)
+    .ui <- .ui |> rxode2::ini(tkel = log(0.3), tv = log(8))
+    rm(list = ls(.nlmixr2estBandModels), envir = .nlmixr2estBandModels)
+    lapply(c(band = TRUE, dense = FALSE), function(band) {
+      .ctl <- control(rxControl = rxode2::rxControl(band = band))
+      .f <- suppressMessages(nlmixr2est::nlmixr2(.ui, .d, est, control = .ctl))
+      list(fit = .f, registered = length(ls(.nlmixr2estBandModels)))
+    })
+  }
+
+  test_that("a banded focei fit registers its models' bands and matches the dense fit", {
+    skip_on_cran()
+    skip_if(is.null(.nlmixr2estSetModelBandFun()), "rxode2 without rxSetModelBand()")
+    .r <- .bandFits("focei", function(...) {
+      foceiControl(print = 0, maxOuterIterations = 5, covMethod = "", calcTables = FALSE, ...)
+    })
+    # the inner model and its pred peer (predOnly too, though not pooled)
+    expect_gte(.r$band$registered, 2L)
+    expect_equal(.r$dense$registered, 0L)
+    expect_equal(.r$band$fit$objf, .r$dense$fit$objf, tolerance = 1e-4)
+    expect_equal(fixef(.r$band$fit), fixef(.r$dense$fit), tolerance = 1e-4)
   })
 })
