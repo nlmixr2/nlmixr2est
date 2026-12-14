@@ -20,6 +20,9 @@
 
 ## Bug fixes
 
+- A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
+  no longer segfaults when its objective is computed after another fit unloaded the phi1 models; the SAEM
+  solve now loads and locks them (#1938).
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
