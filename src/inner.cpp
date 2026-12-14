@@ -971,6 +971,7 @@ struct focei_options {
   int outerTransient = 0;   // gradients refused for a reason tied to that theta, finite-differenced instead
   std::string outerFallback;
   int nAnalyticGrad = 0;    // # outer gradients from the analytic path
+  int nGradObjReused = 0;   // # of those that reused the objective evaluated at the same theta
   // # of those that came from the ALL-C++ direct path.  Separate from nAnalyticGrad
   // because until the R gradient route is deleted (8F.6) both are "analytic", and a
   // silent fallback to R would otherwise be indistinguishable from success.
@@ -7240,6 +7241,17 @@ void innerOpt() {
     // physical subjects INSIDE each component -- partial parallelism, but
     // mixture-safe. Non-mixture models (nMix == 1) keep the single fully
     // parallel subject loop.
+    // The serial path accumulates the Welford eta mean/variance subject by subject
+    // inside innerOpt1(); the parallel path recomputes them from scratch after the loop.
+    // Start the serial accumulators at zero as well: the stats hold whatever any serial
+    // inner solve outside this loop (e.g. the gradient's) added since the last pass, and
+    // that stale mass made eta1SD (the standardized-eta bound etaInBound() tests the
+    // Eq-48 warm start against) depend on the thread count.
+    if (!_doParallel && op_focei.neta > 0) {
+      std::fill(op_focei.etaM.begin(), op_focei.etaM.end(), 0.0);
+      std::fill(op_focei.etaS.begin(), op_focei.etaS.end(), 0.0);
+      op_focei.n = 0.0;
+    }
     for (int jMix = 0; jMix < nMix; jMix++) {
       nmForEachSubject(rx, nsub_orig, cores, _doParallel,
                        [&](int base) { innerOptId(base + jMix * nsub_orig); },
@@ -9178,8 +9190,10 @@ static void analyticOuterGradWarnDecline() {
 // The objective at theta the gradient kernel reads, reusing the last one when it is there.
 static void analyticOuterGradObjective(double *theta) {
   // The setup identifies FOCE even when its runtime interaction flag is true.
+  bool objReused = false;
   if (_gradPooled.ok && !op_focei.fo) {
-    if (foceiLik0At(theta)) op_focei.nGradReuseInner++;
+    objReused = foceiLik0At(theta);
+    if (objReused) op_focei.nGradReuseInner++;
   } else foceiOfv0(theta);
 }
 
@@ -9206,7 +9220,11 @@ static bool analyticOuterGrad(double *theta, double *g) {
   // point where it records these, and a stale list would finite-difference a subject
   // that solved fine this time.
   op_focei.outerFdIds.clear();
-  if (analyticOuterGradDirectCounted(theta, g)) return true;
+  if (analyticOuterGradDirectCounted(theta, g)) {
+    // Counted only on success: nGradObjReused is a subset of the analytic gradients.
+    if (objReused) op_focei.nGradObjReused++;
+    return true;
+  }
   // Declined.  There is no second, slower attempt: the R gradient implementation this
   // used to fall through to is gone (it was a parallel copy of the same mathematics that
   // had to be kept in step by hand, and it forced etaObf/omega/.gradTheta to be rebuilt
@@ -13045,6 +13063,7 @@ Environment foceiOuter(Environment e){
   op_focei.finalBestGap = NA_REAL;
   op_focei.curAnalytic=0;
   op_focei.nAnalyticGrad=0;
+  op_focei.nGradObjReused=0;
   op_focei.nAnalyticGradDirect=0;
   op_focei.nGradReuseInner=0;
   op_focei.nGradReuseNewton=0;
@@ -16275,6 +16294,7 @@ void foceiFinalizeTables(Environment e){
         // Counts, for tests that must show WHICH route produced the gradient rather
         // than only that the numbers were right (a silent fallback looks identical).
         e["nAnalyticGrad"] = IntegerVector::create(op_focei.nAnalyticGrad);
+        e["nGradObjReused"] = IntegerVector::create(op_focei.nGradObjReused);
         e["nAnalyticGradDirect"] = IntegerVector::create(op_focei.nAnalyticGradDirect);
         e["nGradReuseInner"] = IntegerVector::create(op_focei.nGradReuseInner);
         e["nGradReuseNewton"] = IntegerVector::create(op_focei.nGradReuseNewton);
