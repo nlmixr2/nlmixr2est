@@ -683,7 +683,8 @@ saemControl <- function(
   corWarn = 0.95,
   thetaBoundWarn = 1e-4,
   condWarn = 1000,
-  nmcEm = NULL
+  nmcEm = NULL,
+  priorMethod = c("auto", "general", "nwpri", "tnpri", "none")
 ) {
   # a modeled residual error with an eta raises an unset nu (see .saemAutoNu)
   .nuAuto <- missing(nu)
@@ -888,6 +889,7 @@ saemControl <- function(
     ebeTol <- sqrt(max(rxControl$rtol))
   }
   checkmate::assertNumeric(ebeTol, any.missing = FALSE, len = 1, lower = .Machine$double.eps, finite = TRUE)
+  priorMethod <- match.arg(priorMethod)
   if (length(burnRtol) == 1L && is.na(burnRtol)) {
     # one digit past what the estimates need (1e-4 at the default sigdig = 3)
     burnRtol <- if (!is.null(sigdig) && !is.na(sigdig)) {
@@ -1031,7 +1033,8 @@ saemControl <- function(
     ebe = ebe,
     ebeMaxEval = as.integer(ebeMaxEval),
     ebeTol = ebeTol,
-    burnRtol = burnRtol
+    burnRtol = burnRtol,
+    priorMethod = priorMethod
   )
   etaMat <- .saemEtaMatArg(etaMat)
   if (!is.null(etaMat)) {
