@@ -1071,9 +1071,10 @@
   `covImpNIter`, `covImpIsample`, `covImpSeed` and `covImpCrossLegs` the
   `impCovControl()` ones.  They always used the defaults (#1708).
 
-- A fit with a deferred `"sa"`/`"imp"` covariance (`est = "nlme"` with
-  `covMethod = "sa"`, say) no longer computes it again inside the gradient
-  refit of the post-fit Newton-decrement check (#1708).
+- A fit with a deferred `"sa"`/`"imp"` covariance (`est = "nlme"` or `"vae"`
+  with `covMethod = "sa"`, say) no longer computes it again, and discards it,
+  in the nested passes of the post-fit Newton-decrement check and of the FO
+  objective (#1708).
 
 - `est = "saem"` with `covMethod = "sa"` now reports its covariance phase under
   `fit$time$covariance`; it was counted as `saem` time, leaving `covariance`

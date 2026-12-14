@@ -295,6 +295,16 @@
   .covRecomputeControlFrom(list(), method)
 }
 
+#' A control for a nested pass that computes no covariance, deferred ones included
+#' @param ctl estimation control (or a list of its fields)
+#' @return `ctl` with `covMethod = 0L` and no deferred "sa"/"imp" request
+#' @noRd
+.covNoneControl <- function(ctl) {
+  ctl$covMethod <- 0L
+  ctl$covMethodDeferred <- NA_character_
+  ctl
+}
+
 #' Read the deferred foreign-covariance request ("sa"/"imp") stashed on a fit's
 #' control by the control resolver.
 #' @param fit completed nlmixr2 fit (object or env)
