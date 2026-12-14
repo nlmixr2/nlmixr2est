@@ -100,7 +100,7 @@ nmTest({
 
   test_that("a banded saem fit matches the dense fit with fewer d/dt() calls", {
     skip_on_cran()
-    skip_if(is.null(.nlmixr2estSetModelBandFun()), "rxode2 without rxSetModelBand()")
+    skip_if(is.null(.nlmixr2estSetModelBandFun()), "rxode2 without a usable rxSetModelBand()")
     .r <- .bandFits("saem", function(...) {
       saemControl(print = 0, nBurn = 5, nEm = 5, calcTables = FALSE, covMethod = "", ...)
     })
@@ -112,7 +112,7 @@ nmTest({
 
   test_that("a banded nlm-family fit matches the dense fit with fewer d/dt() calls", {
     skip_on_cran()
-    skip_if(is.null(.nlmixr2estSetModelBandFun()), "rxode2 without rxSetModelBand()")
+    skip_if(is.null(.nlmixr2estSetModelBandFun()), "rxode2 without a usable rxSetModelBand()")
     .r <- .bandFits(
       "nlminb",
       function(...) {
