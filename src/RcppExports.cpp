@@ -3,6 +3,7 @@
 
 #include "../inst/include/nlmixr2est.h"
 #include "../inst/include/nlmixr2est_types.h"
+#include <RcppArmadillo.h>
 #include <RcppEigen.h>
 #include <Rcpp.h>
 #include <string>
@@ -343,6 +344,16 @@ BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     rcpp_result_gen = Rcpp::wrap(foceiCalcGradGet());
+    return rcpp_result_gen;
+END_RCPP
+}
+// foceiOuterDeclinedGet
+bool foceiOuterDeclinedGet();
+RcppExport SEXP _nlmixr2est_foceiOuterDeclinedGet() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(foceiOuterDeclinedGet());
     return rcpp_result_gen;
 END_RCPP
 }
