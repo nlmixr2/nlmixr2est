@@ -295,4 +295,11 @@ nmTest({
     expect_equal(.new["tv", "tv"], 0.01)
     expect_true(all(is.na(.new["tcl", ])))
   })
+
+  test_that("an sa covariance refit keeps the fit's priorMethod (#1988)", {
+    .fit0 <- list(control = list(priorMethod = "none"))
+    expect_equal(.covFitPriorMethod(.fit0), "none")
+    expect_equal(.covFitPriorMethod(list(foceiControl = list(priorMethod = "nwpri"))), "nwpri")
+    expect_equal(.covFitPriorMethod(list()), "auto")
+  })
 })
