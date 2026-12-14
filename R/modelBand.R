@@ -1,9 +1,22 @@
 #' rxode2's `rxSetModelBand()` (nlmixr2/rxode2#2305)
 #'
-#' @return the function, or NULL when the installed rxode2 predates it
+#' Only when rxode2's band detection reads `~` assignments: without that, the
+#' `rx_expr_N ~ ...` lines of every generated model break the dependency chain,
+#' the detected band is too narrow and the stiff solves crawl.
+#' @return the function, or NULL when the installed rxode2 lacks it or detects
+#'   bands without `~` assignments
 #' @noRd
 .nlmixr2estSetModelBandFun <- function() {
-  get0("rxSetModelBand", envir = asNamespace("rxode2"), mode = "function", inherits = FALSE)
+  .fun <- get0("rxSetModelBand", envir = asNamespace("rxode2"), mode = "function", inherits = FALSE)
+  if (is.null(.fun)) {
+    return(NULL)
+  }
+  if (is.null(nlmixr2global$bandTildeOk)) {
+    .defs <- get0(".rxModelDefs", envir = asNamespace("rxode2"), mode = "function", inherits = FALSE)
+    nlmixr2global$bandTildeOk <- !is.null(.defs) &&
+      isTRUE(tryCatch("a" %in% names(.defs("a ~ b\nc = a")), error = function(e) FALSE))
+  }
+  if (nlmixr2global$bandTildeOk) .fun else NULL
 }
 
 .nlmixr2estBandModels <- new.env(parent = emptyenv())

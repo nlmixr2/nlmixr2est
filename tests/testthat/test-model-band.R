@@ -33,14 +33,14 @@ nmTest({
   }
 
   test_that("a model too small for band = 'auto' is never loaded to register one", {
-    skip_if(is.null(.nlmixr2estSetModelBandFun()), "rxode2 without rxSetModelBand()")
+    skip_if(is.null(.nlmixr2estSetModelBandFun()), "rxode2 without a usable rxSetModelBand()")
     .m <- rxode2::rxode2("d/dt(a) = -k*a\nd/dt(b) = k*a - b")
     expect_equal(.nlmixr2estSetModelBand(list(.m, "not a model"), rxode2::rxControl()), 0L)
     expect_equal(.nlmixr2estSetModelBand(list(.m), rxode2::rxControl(band = FALSE)), 0L)
   })
 
   test_that("band = FALSE drops a band an earlier fit registered", {
-    skip_if(is.null(.nlmixr2estSetModelBandFun()), "rxode2 without rxSetModelBand()")
+    skip_if(is.null(.nlmixr2estSetModelBandFun()), "rxode2 without a usable rxSetModelBand()")
     .m <- rxode2::rxode2(paste(
       c("d/dt(a1) = -k*a1", sprintf("d/dt(a%d) = k*(a%d - a%d)", 2:22, 1:21, 2:22)),
       collapse = "\n"
@@ -81,7 +81,7 @@ nmTest({
 
   test_that("a banded focei fit registers its models' bands and matches the dense fit", {
     skip_on_cran()
-    skip_if(is.null(.nlmixr2estSetModelBandFun()), "rxode2 without rxSetModelBand()")
+    skip_if(is.null(.nlmixr2estSetModelBandFun()), "rxode2 without a usable rxSetModelBand()")
     .r <- .bandFits("focei", function(...) {
       foceiControl(print = 0, maxOuterIterations = 5, covMethod = "", calcTables = FALSE, ...)
     })
