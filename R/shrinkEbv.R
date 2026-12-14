@@ -105,7 +105,9 @@
       if (!is.null(.v)) {
         # a fit saved before phiCSource existed took it from addCwres()
         .src <- tolower(get0("phiCSource", envir = fit, inherits = FALSE))
-        if (length(.src) != 1L) .src <- "focei"
+        if (length(.src) != 1L) {
+          .src <- "focei"
+        }
         .extra <- .shrinkEbv(.v, .omega, names(shrink), .shrinkEbvRowNames(.src))
       }
       .v <- .s
