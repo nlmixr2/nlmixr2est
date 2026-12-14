@@ -7060,6 +7060,16 @@ private:
     return std::isfinite(x) ? exp(x) : s0;
   }
 
+  // endpoint b's residual value from resPenSlots() source src
+  double resPenValue(int b, int src) {
+    switch (src) {
+    case 0: return ares(b);
+    case 1: return bres(b);
+    case 2: return cres(b);
+    default: return lres(b);
+    }
+  }
+
   // The residual values the penalty reads after endpoint b's update
   void resPenSync(int b) {
     if (_penResMap.empty() || _penTheta.empty()) return;
@@ -7068,9 +7078,7 @@ private:
     for (int k = 0; k < n; ++k) {
       int r = res_offset[b] + k;
       int t = r < (int)_penResMap.size() ? _penResMap[(size_t)r] : -1;
-      if (t < 0 || t >= (int)_penTheta.size()) continue;
-      double v = src[k] == 0 ? ares(b) : (src[k] == 1 ? bres(b) : (src[k] == 2 ? cres(b) : lres(b)));
-      _penTheta[(size_t)t] = v;
+      if (t >= 0 && t < (int)_penTheta.size()) _penTheta[(size_t)t] = resPenValue(b, src[k]);
     }
   }
 
