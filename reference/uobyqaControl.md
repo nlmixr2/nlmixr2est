@@ -33,6 +33,7 @@ uobyqaControl(
   literalFix = TRUE,
   literalFixRes = TRUE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   calcTables = TRUE,
   compress = FALSE,
   covMethod = c("r", ""),
@@ -223,6 +224,16 @@ uobyqaControl(
   observed, f = predicted, a = additive sd, b = proportional/power sd, c
   = power exponent (1 in the proportional case).
 
+- propZero:
+
+  How a residual error that scales the prediction treats a prediction of
+  exactly 0. \`"focei"\` (default) uses the prediction as is: a residual
+  variance of 0 is taken as 1 and a tiny one is floored, as the FOCEi
+  likelihood always has, for every endpoint and estimation method.
+  \`"legacy"\` keeps each method's earlier handling (for example a
+  \`dnorm()\` endpoint's unguarded variance, or rxode2ll's
+  \`llikNorm()\` in the nlm family).
+
 - calcTables:
 
   This boolean is to determine if the foceiFit will calculate tables. By
@@ -391,9 +402,9 @@ print(fit2)
 #> ── Time (sec $time): ──
 #> 
 #>             setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.1400594 0.1313084 1.8506e-05      0.062       0.009 0.025    0.001
-#>              other
-#> elapsed 0.08761371
+#> elapsed 0.1260593 0.1396778 2.0815e-05      0.061       0.008 0.024    0.001
+#>            other
+#> elapsed 0.100242
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

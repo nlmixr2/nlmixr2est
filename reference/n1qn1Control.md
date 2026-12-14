@@ -34,6 +34,7 @@ n1qn1Control(
   literalFix = TRUE,
   literalFixRes = TRUE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   eventSens = c("jump", "fd"),
   sensMethod = c("default", "forward"),
   calcTables = TRUE,
@@ -223,6 +224,16 @@ n1qn1Control(
   observed, f = predicted, a = additive sd, b = proportional/power sd, c
   = power exponent (1 in the proportional case).
 
+- propZero:
+
+  How a residual error that scales the prediction treats a prediction of
+  exactly 0. \`"focei"\` (default) uses the prediction as is: a residual
+  variance of 0 is taken as 1 and a tiny one is floored, as the FOCEi
+  likelihood always has, for every endpoint and estimation method.
+  \`"legacy"\` keeps each method's earlier handling (for example a
+  \`dnorm()\` endpoint's unguarded variance, or rxode2ll's
+  \`llikNorm()\` in the nlm family).
+
 - eventSens:
 
   Controls how dosing/event-parameter (\`alag\`, \`F\`, \`rate\`,
@@ -401,10 +412,10 @@ print(fit2)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>             setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.1350212 0.1972596 1.8613e-05      0.061       0.008  0.03    0.001
+#>            setup  optimize covariance preprocess postprocess table compress
+#> elapsed 0.121014 0.1973812 1.6287e-05      0.059       0.008 0.032        0
 #>              other
-#> elapsed 0.09770061
+#> elapsed 0.09658856
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

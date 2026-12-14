@@ -93,6 +93,7 @@ foceiControl(
   covTryHarder = FALSE,
   outerOpt = c("bobyqa", "nlminb", "lbfgsb3c", "L-BFGS-B", "mma", "lbfgsbLG", "slsqp",
     "uobyqa", "newuoa", "trust"),
+  outerOptFallback = "bobyqa",
   innerOpt = c("auto", "trust", "n1qn1", "lbfgsb3c", "steihaug", "newuoa"),
   innerHessian = c("focei", "conditional"),
   detHessian = c("focei", "conditional"),
@@ -193,6 +194,7 @@ foceiControl(
   indTolRelax = TRUE,
   gradProgressOfvTime = 10,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   badSolveObjfAdj = 100,
   compress = FALSE,
   rxControl = NULL,
@@ -1026,7 +1028,17 @@ foceiControl(
   curvature is unavailable. `"trust"` is a trust-region Newton method
   (RcppTrust) built on that same Hessian; see `outerTrustHessian`; it is
   the default for fast FOCEi. A parameter whose steps keep leaving the
-  box is held on its bound.
+  box is held on its bound. Other optimizers can be added with
+  [`foceiOuterOptRegister()`](https://nlmixr2.github.io/nlmixr2est/reference/foceiOuterOptRegister.md);
+  `outerOpt` may also be an optimizer function itself.
+
+- outerOptFallback:
+
+  Bounded derivative-free outer optimizer (a registered name) that
+  replaces a gradient-based `outerOpt` when `fast=TRUE` and the first
+  outer gradient is not analytic: a finite-difference gradient of the
+  inner problem's noisy objective can stop a gradient-based optimizer
+  early. `"none"` keeps `outerOpt`.
 
 - innerOpt:
 
@@ -1728,6 +1740,16 @@ foceiControl(
   \sqrt{a^2 + b^2\times f^{2\times c}} \times \varepsilon\$\$. Here y =
   observed, f = predicted, a = additive sd, b = proportional/power sd, c
   = power exponent (1 in the proportional case).
+
+- propZero:
+
+  How a residual error that scales the prediction treats a prediction of
+  exactly 0. \`"focei"\` (default) uses the prediction as is: a residual
+  variance of 0 is taken as 1 and a tiny one is floored, as the FOCEi
+  likelihood always has, for every endpoint and estimation method.
+  \`"legacy"\` keeps each method's earlier handling (for example a
+  \`dnorm()\` endpoint's unguarded variance, or rxode2ll's
+  \`llikNorm()\` in the nlm family).
 
 - badSolveObjfAdj:
 

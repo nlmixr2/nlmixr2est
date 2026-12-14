@@ -47,6 +47,7 @@ nlsControl(
   literalFix = TRUE,
   returnNls = FALSE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   eventSens = c("jump", "fd"),
   linCmtSensCarry = c("auto", "none"),
   calcTables = TRUE,
@@ -349,6 +350,16 @@ nlsControl(
   \sqrt{a^2 + b^2\times f^{2\times c}} \times \varepsilon\$\$. Here y =
   observed, f = predicted, a = additive sd, b = proportional/power sd, c
   = power exponent (1 in the proportional case).
+
+- propZero:
+
+  How a residual error that scales the prediction treats a prediction of
+  exactly 0. \`"focei"\` (default) uses the prediction as is: a residual
+  variance of 0 is taken as 1 and a tiny one is floored, as the FOCEi
+  likelihood always has, for every endpoint and estimation method.
+  \`"legacy"\` keeps each method's earlier handling (for example a
+  \`dnorm()\` endpoint's unguarded variance, or rxode2ll's
+  \`llikNorm()\` in the nlm family).
 
 - eventSens:
 

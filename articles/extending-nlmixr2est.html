@@ -74,7 +74,7 @@
 <p><code>nlmixr2est</code> provides the estimation routines for the
 <code>nlmixr2</code> ecosystem. This vignette is for <strong>package
 developers</strong> who want to plug their own behavior into that
-machinery. There are three extension points, from highest-level to
+machinery. There are four extension points, from highest-level to
 lowest:</p>
 <ol style="list-style-type: decimal">
 <li>
@@ -89,6 +89,10 @@ method transparently does something extra, without a new
 code (C function-pointer linkage), e.g. to add likelihood terms or
 penalties during a fit (see also
 <code><a href="../articles/likelihood-penalties.html">vignette("likelihood-penalties")</a></code>).</li>
+<li>
+<strong>Use your own outer optimizer</strong> for the FOCEi family
+(<code>focei</code>, <code>foce</code>, <code>laplace</code>,
+<code>agq</code>, …) with <code>foceiControl(outerOpt = )</code>.</li>
 </ol>
 <p>The lowest-level solve hooks (injecting parameters or derivative
 forcing into the <code>rxode2</code> solve itself) live in
@@ -275,6 +279,68 @@ and the <code>nlmixr2nn</code> package (<code>src/*Contrib.c</code>) for
 a worked consumer. The mechanism follows <code>rxode2</code>’s
 function-pointer-table convention described in the <code>rxode2</code>
 hooks article.</p>
+</div>
+<div class="section level2">
+<h2 id="using-your-own-outer-optimizer">4. Using your own outer optimizer<a class="anchor" aria-label="anchor" href="#using-your-own-outer-optimizer"></a>
+</h2>
+<p>The FOCEi-family methods minimize the population objective over the
+thetas and omegas (the <em>outer</em> problem) with
+<code>foceiControl(outerOpt = )</code>. Any optimizer with this
+signature can be used:</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="cf">function</span>(par, fn, gr, lower, upper, control, ...)</span></code></pre></div>
+<p>It minimizes <code>fn</code> from <code>par</code> within
+<code>lower</code>/<code>upper</code>; <code>gr</code> is the outer
+gradient (analytic with <code>fast = TRUE</code> when the model allows
+it, else a finite difference) and <code>control</code> is the
+<code><a href="../reference/foceiControl.html">foceiControl()</a></code> list. It returns a list with the final
+parameters <code>x</code> and, optionally, <code>convergence</code> (0
+for success) and <code>message</code>. The parameters are on the
+optimizer’s scaled space, so start, bounds and result all stay on that
+scale.</p>
+<p>The quickest route is to pass the function itself:</p>
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">nm</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">par</span>, <span class="va">fn</span>, <span class="va">gr</span>, <span class="va">lower</span>, <span class="va">upper</span>, <span class="va">control</span>, <span class="va">...</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="va">.r</span> <span class="op">&lt;-</span> <span class="fu">stats</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/r/stats/nlminb.html" class="external-link">nlminb</a></span><span class="op">(</span><span class="va">par</span>, <span class="va">fn</span>, <span class="va">gr</span>, lower <span class="op">=</span> <span class="va">lower</span>, upper <span class="op">=</span> <span class="va">upper</span>,</span>
+<span>                      control <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>iter.max <span class="op">=</span> <span class="va">control</span><span class="op">$</span><span class="va">maxOuterIterations</span><span class="op">)</span><span class="op">)</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>x <span class="op">=</span> <span class="va">.r</span><span class="op">$</span><span class="va">par</span>, convergence <span class="op">=</span> <span class="va">.r</span><span class="op">$</span><span class="va">convergence</span>, message <span class="op">=</span> <span class="va">.r</span><span class="op">$</span><span class="va">message</span><span class="op">)</span></span>
+<span><span class="op">}</span></span>
+<span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/nlmixr2.html">nlmixr2</a></span><span class="op">(</span><span class="va">one.cmt</span>, <span class="va">theo_sd</span>, <span class="st">"focei"</span>, <span class="fu"><a href="../reference/foceiControl.html">foceiControl</a></span><span class="op">(</span>outerOpt <span class="op">=</span> <span class="va">nm</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+<p>A function passed this way is used as given. Registering it with
+<code><a href="../reference/foceiOuterOptRegister.html">foceiOuterOptRegister()</a></code> gives it a name and tells
+<code>nlmixr2est</code> whether it uses the gradient:</p>
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="../reference/foceiOuterOptRegister.html">foceiOuterOptRegister</a></span><span class="op">(</span><span class="st">"myNlminb"</span>, <span class="va">nm</span>, gradient <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/nlmixr2.html">nlmixr2</a></span><span class="op">(</span><span class="va">one.cmt</span>, <span class="va">theo_sd</span>, <span class="st">"focei"</span>,</span>
+<span>               <span class="fu"><a href="../reference/foceiControl.html">foceiControl</a></span><span class="op">(</span>outerOpt <span class="op">=</span> <span class="st">"myNlminb"</span>, fast <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+<p>The <code>gradient</code> flag drives two decisions:</p>
+<ul>
+<li>A <strong>derivative-free</strong> optimizer
+(<code>gradient = FALSE</code>, like the built-in <code>"bobyqa"</code>)
+never reads <code>gr</code>, so <code>fast = TRUE</code> is turned off
+with a warning instead of computing an analytic gradient nobody
+uses.</li>
+<li>A <strong>gradient-based</strong> optimizer
+(<code>gradient = TRUE</code>, like <code>"trust"</code>,
+<code>"nlminb"</code> or <code>"lbfgsb3c"</code>) under
+<code>fast = TRUE</code> is watched at its first gradient. When the
+analytic gradient does not apply to the model, the gradient is a finite
+difference of an objective that carries the inner problem’s noise, which
+can stop a gradient-based optimizer early at a point that is not
+stationary. The fit then restarts with
+<code>foceiControl(outerOptFallback = )</code> (<code>"bobyqa"</code> by
+default; any registered derivative-free optimizer that respects the
+bounds, or <code>"none"</code> to keep <code>outerOpt</code>). The fit’s
+control is left as given; <code>fit$env$outerOptFallbackUsed</code>
+records the switch.</li>
+</ul>
+<p>An optimizer that ignores <code>lower</code>/<code>upper</code> is
+registered with <code>bounded = FALSE</code>: bounded parameters are
+then moved to an unbounded scale before the fit, as for the built-in
+<code>"newuoa"</code>.</p>
+<p>The built-in names (<code>"bobyqa"</code>, <code>"trust"</code>,
+<code>"lbfgsb3c"</code>, …) are registered the same way and cannot be
+replaced. A registration lasts for the R session, so a package that
+provides an optimizer registers it in its <code>.onLoad()</code>.</p>
 </div>
 <div class="section level2">
 <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a>

@@ -49,6 +49,7 @@ nlminbControl(
   scaleTo = 1,
   gradTo = 1,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   eventSens = c("jump", "fd"),
   sensMethod = c("default", "forward"),
   calcTables = TRUE,
@@ -322,6 +323,16 @@ nlminbControl(
   observed, f = predicted, a = additive sd, b = proportional/power sd, c
   = power exponent (1 in the proportional case).
 
+- propZero:
+
+  How a residual error that scales the prediction treats a prediction of
+  exactly 0. \`"focei"\` (default) uses the prediction as is: a residual
+  variance of 0 is taken as 1 and a tiny one is floored, as the FOCEi
+  likelihood always has, for every endpoint and estimation method.
+  \`"legacy"\` keeps each method's earlier handling (for example a
+  \`dnorm()\` endpoint's unguarded variance, or rxode2ll's
+  \`llikNorm()\` in the nlm family).
+
 - eventSens:
 
   Controls how dosing/event-parameter (\`alag\`, \`F\`, \`rate\`,
@@ -495,9 +506,9 @@ print(fit2)
 #> ── Time (sec $time): ──
 #> 
 #>             setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.1280849 0.2193579 1.8143e-05      0.063       0.019 0.026    0.012
+#> elapsed 0.1319744 0.1953273 1.6679e-05      0.067       0.008 0.024    0.012
 #>              other
-#> elapsed 0.08953907
+#> elapsed 0.09068167
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

@@ -163,6 +163,9 @@ fbviControl()
 #> $addProp
 #> [1] "combined2"
 #> 
+#> $propZero
+#> [1] "focei"
+#> 
 #> $calcTables
 #> [1] TRUE
 #> 

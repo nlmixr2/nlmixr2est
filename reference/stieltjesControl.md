@@ -394,7 +394,7 @@ stieltjesControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x55942ff116d8>
+#> <bytecode: 0x5a74a36b1bb0>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -577,6 +577,15 @@ stieltjesControl()
 #> $outerOptTxt
 #> [1] "bobyqa"
 #> 
+#> $outerOptGradient
+#> [1] FALSE
+#> 
+#> $outerOptBounded
+#> [1] TRUE
+#> 
+#> $outerOptFallback
+#> [1] "bobyqa"
+#> 
 #> $outerOptDefault
 #> [1] TRUE
 #> 
@@ -729,6 +738,9 @@ stieltjesControl()
 #> 
 #> $addProp
 #> [1] "combined2"
+#> 
+#> $propZero
+#> [1] "focei"
 #> 
 #> $badSolveObjfAdj
 #> [1] 100
@@ -1663,7 +1675,7 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x55942ff116d8>
+#> <bytecode: 0x5a74a36b1bb0>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1846,6 +1858,15 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #> $outerOptTxt
 #> [1] "bobyqa"
 #> 
+#> $outerOptGradient
+#> [1] FALSE
+#> 
+#> $outerOptBounded
+#> [1] TRUE
+#> 
+#> $outerOptFallback
+#> [1] "bobyqa"
+#> 
 #> $outerOptDefault
 #> [1] TRUE
 #> 
@@ -1998,6 +2019,9 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #> 
 #> $addProp
 #> [1] "combined2"
+#> 
+#> $propZero
+#> [1] "focei"
 #> 
 #> $badSolveObjfAdj
 #> [1] 100

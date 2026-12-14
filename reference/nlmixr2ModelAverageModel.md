@@ -114,7 +114,7 @@ m <- nlmixr2ModelAverageModel(list(add = f1, prop = f2))
 #>  
 #>  
 m$model
-#> rxode2 5.1.8.9000 model named rx_2249608a895444081551d9817c6822cb model (✔ ready). 
+#> rxode2 5.1.8.9000 model named rx_5799d846976ddb2d853e04de802bc4e4 model (✔ ready). 
 #> value$state: depot, central
 #> value$stateExtra: rxLinCmtOde
 #> value$params: nlmixr2Model, tka_m1, tcl_m1, tv_m1, add.sd_m1, eta.cl_m1, rxerr.rxLinCmtOde, tka_m2, tcl_m2, tv_m2, prop.sd_m2, eta.cl_m2

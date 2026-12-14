@@ -120,6 +120,7 @@ the optimizer itself.</p>
 <span>  literalFix <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  literalFixRes <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  addProp <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"combined2"</span>, <span class="st">"combined1"</span><span class="op">)</span>,</span>
+<span>  propZero <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"focei"</span>, <span class="st">"legacy"</span><span class="op">)</span>,</span>
 <span>  eventSens <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"jump"</span>, <span class="st">"fd"</span><span class="op">)</span>,</span>
 <span>  calcTables <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  compress <span class="op">=</span> <span class="cn">FALSE</span>,</span>
@@ -396,6 +397,16 @@ Here y = observed, f = predicted, a = additive sd, b = proportional/power
 sd, c = power exponent (1 in the proportional case).</p></dd>
 
 
+<dt id="arg-propzero">propZero<a class="anchor" aria-label="anchor" href="#arg-propzero"></a></dt>
+<dd><p>How a residual error that scales the prediction treats a
+prediction of exactly 0.  `"focei"` (default) uses the prediction as is:
+a residual variance of 0 is taken as 1 and a tiny one is floored, as the
+FOCEi likelihood always has, for every endpoint and estimation method.
+`"legacy"` keeps each method's earlier handling (for example a
+`dnorm()` endpoint's unguarded variance, or rxode2ll's `llikNorm()` in
+the nlm family).</p></dd>
+
+
 <dt id="arg-eventsens">eventSens<a class="anchor" aria-label="anchor" href="#arg-eventsens"></a></dt>
 <dd><p>Controls how dosing/event-parameter (`alag`, `F`,
 `rate`, `dur`) sensitivities are computed for THETA/ETA gradients:
@@ -574,9 +585,9 @@ warning off.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">── Time (sec </span><span style="color: #0000BB; font-weight: bold;">$time</span><span style="font-weight: bold;">): ──</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             setup  optimize covariance preprocess postprocess table compress</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.1260756 0.2051745 1.8935e-05      0.063       0.008 0.025    0.001</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>            other</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.100731</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.1250686 0.1991023 1.8917e-05      0.062       0.008 0.025    0.001</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>              other</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.08781018</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">── (</span><span style="color: #0000BB; font-weight: bold;">$parFixed</span><span style="font-weight: bold;"> or </span><span style="color: #0000BB; font-weight: bold;">$parFixedDf</span><span style="font-weight: bold;">): ──</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>

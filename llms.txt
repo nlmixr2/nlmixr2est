@@ -251,6 +251,9 @@ plot(fit)
 - [`foceiLikUnload()`](https://nlmixr2.github.io/nlmixr2est/reference/foceiLikUnload.md)
   : Unload the general FOCE-family likelihood from memory
 
+- [`foceiOuterOptRegister()`](https://nlmixr2.github.io/nlmixr2est/reference/foceiOuterOptRegister.md)
+  : Register an outer optimizer for the FOCEi family
+
 - [`focepControl()`](https://nlmixr2.github.io/nlmixr2est/reference/focepControl.md)
   : Control options for the focep (FOCE+) estimation method
 
