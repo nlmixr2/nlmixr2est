@@ -7486,6 +7486,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
         "y",
         "nmc",
         "niter",
+        "nPhase1",
         "opt",
         "inits",
         "Mcovariables",
