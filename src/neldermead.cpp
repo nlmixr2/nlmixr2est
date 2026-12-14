@@ -25,10 +25,12 @@
 typedef void (*fn_ptr) (double *, double *);
 #define MXPAR  45
 
-extern "C" void nelder_fn(fn_ptr func, int n, double *start, double *step,
-			  int itmax, double ftol_rel, double rcoef, double ecoef, double ccoef,
-			  int *iconv, int *it, int *nfcall, double *ynewlo, double *xmin,
-			  int *iprint)
+// ftol_abs > 0 stops when the simplex's highest and lowest objective values are
+// within ftol_abs of each other, in place of the relative ftol_rel test.
+static void nelderCore(fn_ptr func, int n, double *start, double *step,
+                       int itmax, double ftol_rel, double ftol_abs, double rcoef,
+                       double ecoef, double ccoef, int *iconv, int *it, int *nfcall,
+                       double *ynewlo, double *xmin, int *iprint)
 {
   double fval;
   int i, j, k;
@@ -134,7 +136,7 @@ extern "C" void nelder_fn(fn_ptr func, int n, double *start, double *step,
 
     /* convergence checks*/
     dchk = (*ynewlo + dabit) / (ylo + dabit) - 1.;
-    if (fabs(dchk) <= ftol_rel) {
+    if (ftol_abs > 0.0 ? fabs(*ynewlo - ylo) <= ftol_abs : fabs(dchk) <= ftol_rel) {
       *iconv = 1;
       break;
     }
@@ -288,4 +290,24 @@ extern "C" void nelder_fn(fn_ptr func, int n, double *start, double *step,
   R_Free(y);
   
   return;
+}
+
+extern "C" void nelder_fn(fn_ptr func, int n, double *start, double *step,
+			  int itmax, double ftol_rel, double rcoef, double ecoef, double ccoef,
+			  int *iconv, int *it, int *nfcall, double *ynewlo, double *xmin,
+			  int *iprint)
+{
+  nelderCore(func, n, start, step, itmax, ftol_rel, 0.0, rcoef, ecoef, ccoef,
+             iconv, it, nfcall, ynewlo, xmin, iprint);
+}
+
+// nelder_fn with an absolute objective tolerance (and ftol_abs as the relative
+// coordinate-spread tolerance too)
+extern "C" void nelder_fn_abs(fn_ptr func, int n, double *start, double *step,
+                              int itmax, double ftol_abs, double rcoef, double ecoef,
+                              double ccoef, int *iconv, int *it, int *nfcall,
+                              double *ynewlo, double *xmin, int *iprint)
+{
+  nelderCore(func, n, start, step, itmax, ftol_abs, ftol_abs, rcoef, ecoef, ccoef,
+             iconv, it, nfcall, ynewlo, xmin, iprint);
 }
