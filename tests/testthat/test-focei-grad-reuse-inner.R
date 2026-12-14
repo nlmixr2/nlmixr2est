@@ -4,7 +4,7 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     # The gradient after the objective at the same point reuses the converged inner
     # problem; after the objective at another point it solves the inner problem anew.
-    # Both must give the same gradient (to the inner tolerance, here 1e-3 relative), as for FOCEi.
+    # Both must give the same gradient (measured 2e-13 apart; checked to 1e-6), as for FOCEi.
     probe <- new.env()
     hook <- function(par, fn, gr, ...) {
       fn(par)
@@ -49,7 +49,7 @@ nmTest({
       expect_gte(fit$env$nAnalyticGradDirect, 2L, label = paste(est, "analytic gradients"))
       expect_gte(fit$env$nGradReuseInner, 1L, label = paste(est, "reused inner solves"))
       expect_true(all(is.finite(probe$reuse)))
-      expect_equal(probe$reuse, probe$fresh, tolerance = 1e-3, label = paste(est, "reuse"), expected.label = "fresh")
+      expect_equal(probe$reuse, probe$fresh, tolerance = 1e-6, label = paste(est, "reuse"), expected.label = "fresh")
     }
   })
 })
