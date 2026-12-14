@@ -9052,9 +9052,10 @@ static bool analyticOuterGrad(double *theta, double *g) {
   // The setup identifies FOCE even when its runtime interaction flag is true.
   // An ll() endpoint (without quadrature) reports interaction = 0 like FOCE but has no
   // frozen-R0 path, so it reuses the objective's evaluation at this theta too.
+  bool objReused = false;
   if (_gradPooled.ok && !op_focei.fo &&
       (_gradPooled.interaction != 0 || (_gradPooled.isLL && _gradPooled.nAGQ <= 1))) {
-    if (!foceiLik0At(theta)) op_focei.nGradObjReused++;
+    objReused = !foceiLik0At(theta);
   } else foceiOfv0(theta);
   // #1051: an external likelihood contribution that changes the objective is
   // invisible to the kernel below -- the objective is right, the theta direction
@@ -9077,6 +9078,8 @@ static bool analyticOuterGrad(double *theta, double *g) {
     int _nw = op_focei.nDeclineNewton, _n0 = op_focei.nDeclineE0;
     if (analyticOuterGradDirect(theta, g)) {
       op_focei.nAnalyticGradDirect++;
+      // Counted only on success: nGradObjReused is a subset of the analytic gradients.
+      if (objReused) op_focei.nGradObjReused++;
       return true;
     }
     // Declined.  If neither of the two attributed reasons fired, it was something else.
