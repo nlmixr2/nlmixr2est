@@ -31,11 +31,12 @@ nmTest({
     }
     v <- numeric(0)
     opt <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
-      set.seed(11)
+      z <- rxode2::rxWithSeed(11, rxode2::rxnorm(n = 12L * length(par)))
+      z <- matrix(z, nrow = 12L)
       fn(par)
       fn(par)
       for (k in 1:12) {
-        fn(par + 0.02 * rnorm(length(par)) * pmax(abs(par), 0.3))
+        fn(par + 0.02 * z[k, ] * pmax(abs(par), 0.3))
         v <<- c(v, fn(par))
       }
       list(x = par, convergence = 0L, message = "probe")

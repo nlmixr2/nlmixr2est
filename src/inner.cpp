@@ -4612,8 +4612,8 @@ static bool refineFocePlusEta(double *eta, int id) {
 // and, at a mode known to delta = H^-1 g, log det H is off by about (d log det H / d eta) delta ~
 // |delta| / lambda_min.  Take exact-Hessian Newton steps while |H^-1 g| / lambda_min exceeds the
 // objective tolerance (10^-sigdig); a subject that passes the test is not touched.  A step is kept
-// when it shrinks the Newton step, so noise in the solve cannot make it walk away.  H, H0 and lik are
-// updated at the polished eta.
+// when it shrinks the Newton step and does not raise the inner objective, so noise in the solve
+// cannot make it walk away.  H, H0 and lik are updated at the polished eta.
 static void etaNewtonPolish(double *eta, int id, focei_ind *fInd, rx_solving_options_ind *ind,
                             int likId, mat &H, mat &H0, double &lik) {
   const int neta = op_focei.neta;
@@ -4631,8 +4631,9 @@ static void etaNewtonPolish(double *eta, int id, focei_ind *fInd, rx_solving_opt
     arma::vec etaOld(eta, neta);
     double f1 = likInner0(etaNew.memptr(), id);
     arma::vec s1;
-    mat Ht = H;
-    if (!R_FINITE(f1) || !arma::solve(s1, Ht, arma::vec(fInd->lp, neta), arma::solve_opts::no_approx) ||
+    // a step that raises the inner objective (beyond the objective tolerance) leaves the mode
+    if (!R_FINITE(f1) || !(f1 <= -lik + 0.5 * tol) ||
+        !arma::solve(s1, H, arma::vec(fInd->lp, neta), arma::solve_opts::no_approx) ||
         !(arma::norm(s1, 2) < nrm)) {
       likInner0(etaOld.memptr(), id);   // put the solve state back at the unpolished eta
       return;
