@@ -217,15 +217,19 @@ mu2env$expit <- rxode2::expit
 #'
 #' @param data input dataset
 #' @param ui input ui
+#' @param offset number of `nlmixrMuDerCov#` columns already in `data`
+#' @param note when `FALSE`, no mu2/mu3/mu4 fit note (the caller writes its own)
+#' @param record when `FALSE`, the rewrite is not registered for the restore
 #' @return a list with list(ui=mu referenced ui, data=mu referenced dataset)
 #' @author Matthew L. Fidler
 #' @noRd
-.uiModifyForCovs <- function(ui, data) {
+.uiModifyForCovs <- function(ui, data, offset = 0L, note = TRUE, record = TRUE) {
   .datEnv <- .mu2CovEnv(ui, data)
   .df <- ui$mu2RefCovariateReplaceDataFrame
-  lapply(seq_along(.df$covariate), function(i) {
+  lapply(seq_along(.df$covariate), function(i0) {
+    i <- i0 + offset
     .datEnv$i <- i
-    .r <- .mu2CovValue(.datEnv, .df$covariate[i])
+    .r <- .mu2CovValue(.datEnv, .df$covariate[i0])
     if (is.null(.r)) {
       .txt <- paste0(
         "not ",
@@ -235,21 +239,25 @@ mu2env$expit <- rxode2::expit
         " or ",
         .datEnv$mu4,
         " item: ",
-        .df$covariate[i]
+        .df$covariate[i0]
       )
       .minfo(.txt)
       warning(.txt, call. = FALSE)
       return(invisible())
     }
-    .txt <- paste0(.datEnv[[.r$type]], " item: ", .df$covariate[i])
-    .minfo(.txt)
-    # Will put into the fit information
-    warning(.txt, call. = FALSE)
+    if (note) {
+      .txt <- paste0(.datEnv[[.r$type]], " item: ", .df$covariate[i0])
+      .minfo(.txt)
+      # Will put into the fit information
+      warning(.txt, call. = FALSE)
+    }
     .datEnv$data[[paste0("nlmixrMuDerCov", i)]] <- .r$value
-    .new <- str2lang(paste0("nlmixrMuDerCov", i, "*", .df$covariateParameter[i]))
-    .old <- str2lang(.df$modelExpression[i])
+    .new <- str2lang(paste0("nlmixrMuDerCov", i, "*", .df$covariateParameter[i0]))
+    .old <- str2lang(.df$modelExpression[i0])
     .datEnv$model <- .uiModifyForCovsRep(.datEnv$model, .old, .new)
-    .muRefTrans$cur[[length(.muRefTrans$cur) + 1L]] <- list(old = .old, new = .new)
+    if (record) {
+      .muRefTrans$cur[[length(.muRefTrans$cur) + 1L]] <- list(old = .old, new = .new)
+    }
     invisible()
   })
   ui2 <- ui
@@ -341,8 +349,13 @@ mu2env$expit <- rxode2::expit
 #' @author Matthew L. Fidler
 .uiMu2Restore <- function(ui) {
   .model <- rxode2::as.model(ui)
-  for (.cur in .muRefTrans$cur) {
-    .model <- .uiModifyForCovsRep(.model, .cur$new, .cur$old)
+  # newest first: a mu6/mu7 line rewrite holds earlier mu2 columns
+  for (.cur in rev(.muRefTrans$cur)) {
+    .model <- if (is.null(.cur$lineNew)) {
+      .uiModifyForCovsRep(.model, .cur$new, .cur$old)
+    } else {
+      .muLineRestore(.model, .cur$lineNew, .cur$lineOld)
+    }
   }
   .ui2 <- rxode2::rxUiDecompress(ui)
   if (exists("control", envir = .ui2)) {
@@ -375,6 +388,55 @@ mu2env$expit <- rxode2::expit
   invisible()
 }
 
+#' Drop the fit's compiled models so they are rebuilt from its current ui
+#'
+#' The tables solve them with the reported (natural-scale) thetas, so a ui
+#' whose lines were put back needs its models rebuilt (`.mu2FitModels()`).
+#'
+#' @param env fit environment
+#' @return nothing
+#' @noRd
+.mu2FitModelsReset <- function(env) {
+  .models <- intersect(c("foceiModel", "saemModel"), ls(env, all.names = TRUE))
+  rm(list = .models, envir = env)
+  # a fit still holding `model` files it under one of these names later
+  .model <- get0("model", envir = env, inherits = FALSE)
+  .models <- c(
+    .models,
+    if (inherits(.model, "saemModelList")) "saemModel",
+    if (inherits(.model, "foceiModelList")) "foceiModel"
+  )
+  if (length(.models) > 0L) {
+    assign("mu2Models", unique(c(get0("mu2Models", envir = env, inherits = FALSE), .models)), envir = env)
+  }
+  invisible()
+}
+
+#' Rebuild the fit's estimation data when its ui reads a covariate it lacks
+#'
+#' The data kept from the fit carries the `nlmixrMuDerCov#` columns, not
+#' necessarily the covariates the restored lines read.
+#'
+#' @param env fit environment
+#' @return nothing
+#' @noRd
+.mu2FitDataReset <- function(env) {
+  .ds <- get0("dataSav", envir = env, inherits = FALSE)
+  .od <- get0("origData", envir = env, inherits = FALSE)
+  if (!is.data.frame(.ds) || !is.data.frame(.od)) {
+    return(invisible())
+  }
+  .ui <- rxode2::rxUiDecompress(env$ui)
+  .cov <- setdiff(.ui$covariates, names(.ds))
+  if (length(.cov) == 0L || !all(.cov %in% names(.od))) {
+    return(invisible())
+  }
+  .e <- new.env(parent = emptyenv())
+  .foceiPreProcessData(.od, .e, .ui, get0("control", envir = env, inherits = FALSE)$rxControl)
+  assign("dataSav", .e$dataSav, envir = env)
+  invisible()
+}
+
 .uiFinalizeMu2hook <- function(ret) {
   if (length(.muRefTrans$cur) > 0L) {
     if (is.null(ret$ui)) {
@@ -383,11 +445,7 @@ mu2env$expit <- rxode2::expit
     assign("ui", .uiMu2Restore(ret$ui), envir = ret$env)
     # the compiled models read the nlmixrMuDerCov# columns; .mu2FitModels()
     # builds them from the user's model when they are needed
-    .models <- intersect(c("foceiModel", "saemModel"), ls(ret$env, all.names = TRUE))
-    if (length(.models) > 0L) {
-      rm(list = .models, envir = ret$env)
-      assign("mu2Models", .models, envir = ret$env)
-    }
+    .mu2FitModelsReset(ret$env)
     if (inherits(ret, "data.frame")) {
       .w <- which(grepl("nlmixrMuDerCov[0-9]+", names(ret)))
       if (length(.w) > 0L) {
