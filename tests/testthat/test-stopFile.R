@@ -172,6 +172,17 @@ test_that(".nlmStopOpt() passes errors through unless a stop was requested", {
   expect_true(.nmStopFileStopped())
 })
 
+test_that(".nlmStopped() is FALSE for a result that is not a list, such as S4 (#1730)", {
+  expect_true(.nlmStopped(list(par = 1, nlmStopped = TRUE)))
+  expect_false(.nlmStopped(list(par = 1)))
+  expect_false(.nlmStopped(NULL))
+  # an S4 result (babelmixr2's nlmer stores a merMod) has no `$`
+  .s4 <- methods::getClass("numeric")
+  expect_true(isS4(.s4))
+  expect_error(.s4$nlmStopped, "S4")
+  expect_false(.nlmStopped(.s4))
+})
+
 .stopModNlm <- function() {
   ini({
     tka <- 0.45
