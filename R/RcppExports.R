@@ -652,6 +652,18 @@ npCondense_ <- function(lambda, psi, ratio = 1e-3, tol = 1e-8) {
     .Call(`_nlmixr2est_npCondense_`, lambda, psi, ratio, tol)
 }
 
+npRegressNewtonN_ <- function() {
+    .Call(`_nlmixr2est_npRegressNewtonN_`)
+}
+
+npPosteriorFromLp_ <- function(lp, w, mixProb) {
+    .Call(`_nlmixr2est_npPosteriorFromLp_`, lp, w, mixProb)
+}
+
+npThetaSensScore_ <- function(support, w, idx, val, cores) {
+    .Call(`_nlmixr2est_npThetaSensScore_`, support, w, idx, val, cores)
+}
+
 odeSwapRetryTest_ <- function(nFail, maxOdeRecalc, stickyRecalcN, odeRecalcFactor, relaxMode, sticky0, restoreTolOnSuccess) {
     .Call(`_nlmixr2est_odeSwapRetryTest_`, nFail, maxOdeRecalc, stickyRecalcN, odeRecalcFactor, relaxMode, sticky0, restoreTolOnSuccess)
 }
@@ -723,6 +735,18 @@ saemFsaveRefresh_ <- function() {
     .Call(`_nlmixr2est_saemFsaveRefresh_`)
 }
 
+saemPhi0RefBudget_ <- function() {
+    .Call(`_nlmixr2est_saemPhi0RefBudget_`)
+}
+
+saemPhi0NewtonCheck_ <- function(on) {
+    .Call(`_nlmixr2est_saemPhi0NewtonCheck_`, on)
+}
+
+saemPhi0NewtonN_ <- function() {
+    .Call(`_nlmixr2est_saemPhi0NewtonN_`)
+}
+
 saemGainFrozenSkipN_ <- function() {
     .Call(`_nlmixr2est_saemGainFrozenSkipN_`)
 }
@@ -745,6 +769,10 @@ saem_fit <- function(xSEXP) {
 
 saemFormGTest <- function(inA, inB, inFt, inC, inAddProp) {
     .Call(`_nlmixr2est_saemFormGTest`, inA, inB, inFt, inC, inAddProp)
+}
+
+saemNelderTest <- function(inTol, inAbs) {
+    .Call(`_nlmixr2est_saemNelderTest`, inTol, inAbs)
 }
 
 saemGainsTest <- function(inKiter, inNBurn, inNiter, inBurnShift, inMixExp, inEmExp) {
