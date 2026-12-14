@@ -165,6 +165,8 @@ bool impPenOmegaCorrect(arma::mat &Omega, int nsub, const arma::mat &omMask,
 // Whether the combined eta+theta sensitivity build (#958) is loaded -- the
 // INNER model carries the theta columns, so impEStep's harvest path applies.
 bool impCombSensEnabled();
+bool impSensMuRegressed(int s);  // its theta is moved by updateMuGroups
+int impThetaSensEsSlot();   // event-sensitivity slot of the theta-sens columns
 
 // Whether subject id's last impEvalJointLik() call solved the INNER model
 // itself (TRUE) rather than falling back to the pred-model FD path (FALSE, in
