@@ -162,6 +162,7 @@ etaSamples <- function(
       covMethod = "",
       calcTables = FALSE,
       addProp = .fc$addProp,
+      propZero = .fc$propZero,
       rxControl = .fc$rxControl
     )
     .src <- .nativePinnedRefit(fit, "posthoc", .ctl, useEtaMat = TRUE)
@@ -241,7 +242,8 @@ etaSamples <- function(
     .a$data,
     "focei",
     rxControl = .rxc,
-    addProp = .fc$addProp
+    addProp = .fc$addProp,
+    propZero = .fc$propZero
   )))
   on.exit(foceiLikUnload(), add = TRUE)
   .etaNames <- colnames(.lc$eta)
@@ -343,8 +345,11 @@ etaSamples <- function(
     return(NULL)
   }
   .i1 <- (.cfg$i1 + 1L)[.col]
+  # plateauStop can end the EM phase before nEm iterations, and nBurn = "auto"
+  # can end burn-in before the configured nBurnMax
+  .nEm <- .condDistSaemNEm(.phiM, .cfg$nPhase1, .niter[1])
   if (
-    .dim[3] <= .niter[1] ||
+    .nEm < 2L ||
       .dim[3] > sum(.niter) ||
       length(.i1) != neta ||
       .dim[1] != nrow(fit$eta) ||
@@ -352,8 +357,6 @@ etaSamples <- function(
   ) {
     return(NULL)
   }
-  # plateauStop can end the EM phase before nEm iterations
-  .nEm <- .dim[3] - .niter[1]
   .iter <- seq(.dim[3] - .nEm %/% 2L + 1L, .dim[3])
   # pool: chain varies fastest, then iteration
   .pool <- .dim[2] * length(.iter)
