@@ -375,7 +375,9 @@ nmTest({
     .th <- c(0.45, -3.2, -1, log(4), 0.7)
     # d(pred)/d(eta) off the generated inner model, against central differences
     # of the same model's prediction
-    .sens <- function(useMtime, h = 1e-4) {
+    # h = 1e-3: the solves carry 1e-10 of noise, which at h = 1e-4 is divided by 2e-4 (5e-6 here
+    # and on GitHub); the h^2 truncation error at 1e-3 stays below 5e-7
+    .sens <- function(useMtime, h = 1e-3) {
       .inner <- rxode2::rxUiDecompress(.mkSw(useMtime)())$focei$inner
       # loading the declaration as an assignment must not turn the modeled time
       # into an output column: that would shift the positional lhs layout
