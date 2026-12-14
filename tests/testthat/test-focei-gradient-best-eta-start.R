@@ -16,10 +16,11 @@ nmTest({
       f ~ add(addSd)
     })
   }
-  set.seed(1)
   n <- 20
   d <- data.frame(ID = rep(1:n, each = 4), TIME = rep(1:4, n))
-  d$DV <- rep(runif(n, 0.8, 1.2), each = 4) + rnorm(nrow(d), 0, 0.1)
+  d$DV <- rxode2::rxWithSeed(1, {
+    rep(rxode2::rxunif(0.8, 1.2, n), each = 4) + rxode2::rxnorm(0, 0.1, nrow(d))
+  })
 
   test_that("the gradient call at the lowest evaluation starts from its ETAs", {
     skip_on_cran()
@@ -33,7 +34,7 @@ nmTest({
       seen <<- c(seen, fn(par)) # the objective right after it
       list(x = par, convergence = 0L, message = "probe")
     }
-    suppressMessages(nlmixr2(
+    fit <- suppressMessages(nlmixr2(
       bi,
       d,
       "focei",
@@ -47,6 +48,7 @@ nmTest({
         scaleLinear = "inverse"
       )
     ))
+    expect_gt(fit$env$nAnalyticGradDirect, 0)
     expect_equal(length(seen), 2L)
     expect_equal(seen[2], seen[1], tolerance = 1e-6)
   })
@@ -80,7 +82,7 @@ nmTest({
     # a gradient-only quasi-Newton outer search, tight ODE solves and a tight inner tolerance
     gradOnly <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       control$hessian <- NULL
-      nlmixr2est:::.nlminb(par, fn, gr, lower, upper, control)
+      .nlminb(par, fn, gr, lower, upper, control)
     }
     fit <- function(...) {
       suppressMessages(nlmixr2(
@@ -106,6 +108,7 @@ nmTest({
     f <- fit()
     cold <- fit(mceta = 0L)
     # it used to stop at 69.56 with "false convergence" (the cold-start fit reaches 67.74)
+    expect_gt(f$env$nAnalyticGradDirect, 0)
     expect_lt(f$objf, 68)
     expect_equal(f$objf, cold$objf, tolerance = 1e-3)
   })

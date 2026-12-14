@@ -9043,7 +9043,6 @@ static inline bool contribDeclineAnalyticGrad(void) {
   return declineHere(119);
 }
 
-static void finalEtaSet(const double *src, int nsub, int neta);
 // The gradient is asked at the point the outer search holds, which is the lowest evaluation so far whenever
 // the last objective call was a rejected trial.  A subject whose inner problem has a second mode must not
 // restart there from the trial's mode: the gradient solve (and every objective after it) would sit on the
@@ -9056,7 +9055,17 @@ static inline void foceiBestEvalStart(const double *theta) {
   if (nsub <= 0 || nIndsFocei < nsub || _bestEvalEta.size() != (size_t)nsub * op_focei.neta ||
       _bestEvalX.size() != (size_t)op_focei.npars ||
       !std::equal(_bestEvalX.begin(), _bestEvalX.end(), theta)) return;
-  finalEtaSet(&_bestEvalEta[0], nsub, op_focei.neta);
+  // Only the subjects that moved: the others keep their warm inner start.
+  const int neta = op_focei.neta;
+  for (int i = 0; i < nsub; ++i) {
+    focei_ind *fInd = &inds_focei[i];
+    const double *src = &_bestEvalEta[(size_t)i * neta];
+    if (std::equal(src, src + neta, fInd->eta)) continue;
+    std::copy(src, src + neta, fInd->eta);
+    std::fill_n(fInd->oldEta, neta, INNER_ETA_RESET_TO);
+    fInd->mode = 1;
+    fInd->uzm = 1;
+  }
 }
 
 static bool analyticOuterGrad(double *theta, double *g) {
