@@ -146,7 +146,7 @@ SEXP _nlmixr2est_saem_do_pred(SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_saemPhi1RefineN_(void);
 SEXP _nlmixr2est_saemFsaveRefresh_(void);
 SEXP _nlmixr2est_saemGainFrozenSkipN_(void);
-SEXP _nlmixr2est_saemSeedLayoutTest_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP _nlmixr2est_saemSeedLayoutTest_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_saemAutoStopTest_(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_saemPlateauTest_(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_saemFormGTest(SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -228,6 +228,7 @@ SEXP _nlmixr2est_nTrustInnerGet(void);
 SEXP _nlmixr2est_nHessianQNGet(void);
 SEXP _nlmixr2est_foceiFinalOfvWorseR(SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_foceiCalcGradGet(void);
+SEXP _nlmixr2est_foceiOuterDeclinedGet(void);
 
 SEXP _rxode2version4(SEXP);
 SEXP _nlmixr2est_rxode2stateOde(SEXP);
@@ -350,6 +351,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_nHessianQNGet", (DL_FUNC) &_nlmixr2est_nHessianQNGet, 0},
   {"_nlmixr2est_foceiFinalOfvWorseR", (DL_FUNC) &_nlmixr2est_foceiFinalOfvWorseR, 3},
   {"_nlmixr2est_foceiCalcGradGet", (DL_FUNC) &_nlmixr2est_foceiCalcGradGet, 0},
+  {"_nlmixr2est_foceiOuterDeclinedGet", (DL_FUNC) &_nlmixr2est_foceiOuterDeclinedGet, 0},
   {"_nlmixr2est_iniRxodePtrs", (DL_FUNC) &_nlmixr2est_iniRxodePtrs, 1},
   {"_nlmixr2est_iniRxode2Optional", (DL_FUNC) &_nlmixr2est_iniRxode2Optional, 1},
   {"_nlmixr2est_rxode2Optional", (DL_FUNC) &_nlmixr2est_rxode2Optional, 0},
@@ -441,7 +443,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_saemPhi1RefineN_", (DL_FUNC) &_nlmixr2est_saemPhi1RefineN_, 0},
   {"_nlmixr2est_saemFsaveRefresh_", (DL_FUNC) &_nlmixr2est_saemFsaveRefresh_, 0},
   {"_nlmixr2est_saemGainFrozenSkipN_", (DL_FUNC) &_nlmixr2est_saemGainFrozenSkipN_, 0},
-  {"_nlmixr2est_saemSeedLayoutTest_", (DL_FUNC) &_nlmixr2est_saemSeedLayoutTest_, 10},
+  {"_nlmixr2est_saemSeedLayoutTest_", (DL_FUNC) &_nlmixr2est_saemSeedLayoutTest_, 12},
   {"_nlmixr2est_saemAutoStopTest_", (DL_FUNC) &_nlmixr2est_saemAutoStopTest_, 5},
   {"_nlmixr2est_saemPlateauTest_", (DL_FUNC) &_nlmixr2est_saemPlateauTest_, 5},
   {"_nlmixr2est_saemFormGTest", (DL_FUNC) &_nlmixr2est_saemFormGTest, 5},
