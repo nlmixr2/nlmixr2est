@@ -194,6 +194,7 @@
 
 ## New features
 
+- The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid; a model with a modeled `f()`/`alag()`/`rate()`/`dur()` keeps the full grid too, and so does a fit whose outer optimizer needs the analytic outer Hessian (`outerOpt = "trust"` with `outerTrustHessian = "auto"`/`"analytic"`, the default for fast FOCEI, `"nlminb"` with `"analytic"`, or a custom optimizer function), because that Hessian reads the theta-theta rows; the smaller grid therefore serves the gradient-only optimizers (e.g. `outerOpt = "lbfgsb3c"`, `"nlminb"`, or `outerTrustHessian = "bfgs"`/`"fd"`).
 - `foceiControl(etaPriorWeight=)` weights the random-effect prior of the
   individual objective for `est = "posthoc"`: a scalar, or one value per eta,
   giving the prior `eta' W Omega^-1 W eta` with `W = diag(sqrt(w))`.  Weights
