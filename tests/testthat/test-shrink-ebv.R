@@ -1,0 +1,126 @@
+.ebvShrinkTab <- function(etas, omega) {
+  .df <- data.frame(ID = seq_len(nrow(etas)), etas)
+  .pars <- .Call(`_nlmixr2est_nlmixr2Parameters`, c(tv = 1), .df)
+  .om <- diag(omega, ncol(etas))
+  dimnames(.om) <- list(names(etas), names(etas))
+  .Call(`_nlmixr2est_calcShrinkOnly`, .om, .pars$eta.lst, nrow(etas))
+}
+
+.ebvPhiC <- function(v, etaNames) {
+  lapply(v, function(x) {
+    .m <- diag(x, length(etaNames))
+    dimnames(.m) <- list(etaNames, etaNames)
+    .m
+  })
+}
+
+test_that("EBV shrinkage is the mean conditional variance over omega", {
+  .n <- c("eta.cl", "eta.v")
+  .om <- diag(c(0.4, 0.2))
+  dimnames(.om) <- list(.n, .n)
+  .phiC <- .ebvPhiC(c(0.1, 0.2, 0.3), .n)
+  .s <- .shrinkEbv(.shrinkEbvPhiC(.phiC), .om, c(.n, "IWRES"))
+  expect_identical(rownames(.s), .shrinkEbvRows)
+  expect_equal(.s["ebv var shrinkage (%)", "eta.cl"], 100 * 0.2 / 0.4)
+  expect_equal(.s["ebv var shrinkage (%)", "eta.v"], 100)
+  expect_equal(.s["ebv sd shrinkage (%)", "eta.cl"], 100 * (1 - sqrt(0.5)))
+  expect_equal(.s["ebv sd shrinkage (%)", "eta.v"], 100)
+  expect_true(all(is.na(.s[, "IWRES"])))
+  # a conditional variance above omega: sd shrinkage is capped at 100%
+  .s <- .shrinkEbv(.shrinkEbvPhiC(.ebvPhiC(c(0.5, 0.5), .n)), .om, .n)
+  expect_equal(.s["ebv var shrinkage (%)", "eta.cl"], 125)
+  expect_equal(.s["ebv sd shrinkage (%)", "eta.cl"], 100)
+  # a non-invertible subject (NA) is left out of the mean
+  .v <- .shrinkEbvPhiC(c(.ebvPhiC(c(0.1, 0.3), .n), list(NA_real_)))
+  expect_identical(dim(.v), c(3L, 2L))
+  expect_equal(.shrinkEbv(.v, .om, "eta.cl")[1, 1], 100 * 0.2 / 0.4)
+  # one eta: still a subjects x 1 matrix
+  expect_identical(dim(.shrinkEbvPhiC(.ebvPhiC(c(0.1, 0.3), "eta.cl"))), c(2L, 1L))
+  # zero omega, unknown eta and no phiC give NA
+  .om0 <- .om
+  .om0["eta.v", "eta.v"] <- 0
+  expect_true(is.na(.shrinkEbv(.v, .om0, "eta.v")[1, 1]))
+  expect_true(is.na(.shrinkEbv(.v, .om, "eta.ka")[1, 1]))
+  expect_null(.shrinkEbvPhiC(NULL))
+  expect_true(all(is.na(.shrinkEbv(NULL, .om, .n))))
+})
+
+test_that("EBV rows are appended to the shrinkage table, other rows unchanged", {
+  .s <- .ebvShrinkTab(data.frame(eta.cl = c(0.1, -0.3, 0.2, 0.05)), 0.4)
+  .e <- new.env(parent = emptyenv())
+  .e$omega <- matrix(0.4, 1, 1, dimnames = list("eta.cl", "eta.cl"))
+  .e$phiC <- .ebvPhiC(c(0.1, 0.2, 0.3, 0.2), "eta.cl")
+  .r <- .shrinkAddEbv(.s, .e)
+  expect_identical(row.names(.r), c(row.names(.s), .shrinkEbvRows))
+  expect_equal(.r[seq_len(nrow(.s)), ], .s)
+  expect_equal(.r["ebv var shrinkage (%)", "eta.cl"], 50)
+  expect_true(is.na(.r["ebv var shrinkage (%)", "IWRES"]))
+  # adding twice keeps one set of rows
+  expect_identical(.shrinkAddEbv(.r, .e), .r)
+  # no phiC: the rows are NA
+  .r <- .shrinkAddEbv(.s, new.env(parent = emptyenv()))
+  expect_true(all(is.na(.r[.shrinkEbvRows, ])))
+  # IOV: only the subject-level table is filled; Omega is a list by level
+  .e$omega <- list(id = .e$omega, occ = matrix(1, 1, 1, dimnames = list("iov.cl", "iov.cl")))
+  .l <- list(id = .s, occ = .ebvShrinkTab(data.frame(iov.cl = c(0.2, -0.1, 0.4)), 1))
+  .r <- .shrinkAddEbv(.l, .e)
+  expect_equal(.r$id["ebv var shrinkage (%)", "eta.cl"], 50)
+  expect_true(all(is.na(.r$occ[.shrinkEbvRows, ])))
+})
+
+nmTest({
+  # y = tv + eta + eps is linear-Gaussian, so the FOCEi conditional variance
+  # is exact: 1 / (n / sigma^2 + 1 / omega)
+  .ebvLinFit <- function(nobs, omega, sd, nid = 60L) {
+    .lin <- function() {
+      ini({
+        tv <- 1
+        eta.v ~ 0.3
+        add.sd <- 0.5
+      })
+      model({
+        v <- tv + eta.v
+        v ~ add(add.sd)
+      })
+    }
+    .d <- rxode2::rxWithSeed(1734L, {
+      .eta <- stats::rnorm(nid, 0, sqrt(omega))
+      data.frame(
+        ID = rep(seq_len(nid), each = nobs),
+        TIME = rep(seq_len(nobs), nid),
+        DV = 1 + rep(.eta, each = nobs) + stats::rnorm(nid * nobs, 0, sd)
+      )
+    })
+    suppressMessages(suppressWarnings(
+      nlmixr2(.lin, .d, est = "focei", control = foceiControl(print = 0L, covMethod = ""))
+    ))
+  }
+
+  .ebvClosed <- function(fit, nobs) {
+    .om <- fit$omega["eta.v", "eta.v"]
+    .s2 <- fit$theta[["add.sd"]]^2
+    100 * (1 / (nobs / .s2 + 1 / .om)) / .om
+  }
+
+  test_that("EBV shrinkage matches the linear-Gaussian closed form", {
+    .fit <- .ebvLinFit(4L, 0.3, 0.5)
+    .s <- .fit$shrink
+    expect_equal(.s["ebv var shrinkage (%)", "eta.v"], .ebvClosed(.fit, 4L), tolerance = 1e-4)
+    .v <- .s["ebv var shrinkage (%)", "eta.v"]
+    expect_equal(.s["ebv sd shrinkage (%)", "eta.v"], 100 * (1 - sqrt(1 - .v / 100)))
+    expect_true(is.na(.s["ebv var shrinkage (%)", "IWRES"]))
+    # the existing rows are unchanged
+    .stored <- get("shrink", envir = .fit$env, inherits = FALSE)
+    expect_equal(.s[row.names(.stored), ], .stored)
+    expect_identical(tail(row.names(.s), 2), .shrinkShapiroRows)
+  })
+
+  test_that("rich data: both shrinkages near 0; sparse: both large", {
+    .rich <- .ebvLinFit(20L, 0.5, 0.1)$shrink
+    expect_lt(abs(.rich["ebv var shrinkage (%)", "eta.v"]), 2)
+    expect_lt(abs(.rich["var shrinkage (%)", "eta.v"]), 10)
+    .sparse <- .ebvLinFit(2L, 0.1, 1)$shrink
+    expect_gt(.sparse["ebv var shrinkage (%)", "eta.v"], 50)
+    expect_gt(.sparse["var shrinkage (%)", "eta.v"], 50)
+  })
+})
