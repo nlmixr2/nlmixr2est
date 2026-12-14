@@ -88,8 +88,11 @@ attr(rxUiGet.saemCovars, "rstudio") <- "char"
   }
   .peers <- list(opt[["saemPhi1Hess2"]], opt[["saemPhi1Pred"]])
   .peers <- .peers[!vapply(.peers, is.null, logical(1))]
+  # load all before locking any, so a failed load leaves nothing locked
   for (.m in .peers) {
     rxode2::rxLoad(.m)
+  }
+  for (.m in .peers) {
     rxode2::rxLock(.m)
   }
   .peers
@@ -113,7 +116,7 @@ rxUiGet.saemFunctionModPredQuote <- function(x, ...) {
   .fnPred <- bquote(function(a, b, c) {
     rxode2::rxLoad(.(.mod))
     rxode2::rxLock(.(.mod))
-    .peers <- .saemPhi1PeersLoad(c)
+    .peers <- list()
     rxode2::rxAllowUnload(FALSE)
     on.exit({
       .saemPhi1PeersUnlock(.peers)
@@ -121,6 +124,7 @@ rxUiGet.saemFunctionModPredQuote <- function(x, ...) {
       rxode2::rxAllowUnload(TRUE)
       rxode2::rxSolveFree()
     })
+    .peers <- .saemPhi1PeersLoad(c)
     .Call(`_nlmixr2est_saem_do_pred`, a, b, c)
   })
   list(.mod, .fnPred)
