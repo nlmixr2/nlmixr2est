@@ -149,6 +149,13 @@ SEXP _nlmixr2est_saemPlateauTest_(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_saemFormGTest(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_saemBurnTrendTest(SEXP, SEXP);
 SEXP _nlmixr2est_saemGainsTest(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP _nlmixr2est_saemNelderTest(SEXP, SEXP);
+SEXP _nlmixr2est_saemPhi0NewtonN_(void);
+SEXP _nlmixr2est_npRegressNewtonN_(void);
+SEXP _nlmixr2est_npPosteriorFromLp_(SEXP, SEXP, SEXP);
+SEXP _nlmixr2est_npThetaSensScore_(SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP _nlmixr2est_saemPhi0NewtonCheck_(SEXP);
+SEXP _nlmixr2est_saemPhi0RefBudget_(void);
 
 SEXP _nlmixr2est_uninformativeEta(SEXP);
 
@@ -434,6 +441,13 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_saemFormGTest", (DL_FUNC) &_nlmixr2est_saemFormGTest, 5},
   {"_nlmixr2est_saemBurnTrendTest", (DL_FUNC) &_nlmixr2est_saemBurnTrendTest, 2},
   {"_nlmixr2est_saemGainsTest", (DL_FUNC) &_nlmixr2est_saemGainsTest, 6},
+  {"_nlmixr2est_saemNelderTest", (DL_FUNC) &_nlmixr2est_saemNelderTest, 2},
+  {"_nlmixr2est_saemPhi0NewtonN_", (DL_FUNC) &_nlmixr2est_saemPhi0NewtonN_, 0},
+  {"_nlmixr2est_npRegressNewtonN_", (DL_FUNC) &_nlmixr2est_npRegressNewtonN_, 0},
+  {"_nlmixr2est_npPosteriorFromLp_", (DL_FUNC) &_nlmixr2est_npPosteriorFromLp_, 3},
+  {"_nlmixr2est_npThetaSensScore_", (DL_FUNC) &_nlmixr2est_npThetaSensScore_, 5},
+  {"_nlmixr2est_saemPhi0NewtonCheck_", (DL_FUNC) &_nlmixr2est_saemPhi0NewtonCheck_, 1},
+  {"_nlmixr2est_saemPhi0RefBudget_", (DL_FUNC) &_nlmixr2est_saemPhi0RefBudget_, 0},
   {"_nlmixr2est_powerD", (DL_FUNC) &_nlmixr2est_powerD, 5},
   {"_nlmixr2est_powerDLambda", (DL_FUNC) &_nlmixr2est_powerDLambda, 5},
   {"_nlmixr2est_powerDLambda2", (DL_FUNC) &_nlmixr2est_powerDLambda2, 5},
