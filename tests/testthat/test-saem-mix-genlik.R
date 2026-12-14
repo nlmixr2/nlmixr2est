@@ -29,8 +29,9 @@ nmTest({
     skip_on_cran()
     skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
     # the mixture chains were scored against a zero loss, so every proposal
-    # was rejected and nothing moved until the numerical refinement began
-    for (.ctl in list(list(), list(mixSampleMethod = "msaem"))) {
+    # was rejected and nothing moved until the numerical refinement began;
+    # soft EM, so the mixture probability is estimated rather than fixed
+    for (.ctl in list(list(mixProbMethod = "regularized"), list(mixSampleMethod = "msaem"))) {
       .ph <- do.call(.genLikMixFit, .ctl)$parHistData
       .info <- paste(names(.ctl), unlist(.ctl))
       expect_gt(length(unique(.ph[["V(eta.cl)"]][1:5])), 1L, label = .info)
