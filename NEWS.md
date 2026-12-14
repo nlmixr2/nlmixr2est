@@ -105,6 +105,10 @@
   non-mu theta step no longer re-optimizes these thetas, which follow their
   eta's recentering.  The mixture E-step now also scores the general-likelihood
   observations, which it had left at zero.
+- The SAEM linearized-FIM covariance of a `mix()` model now solves each subject
+  under its assigned component.  It ran before the assignment was stored, so a
+  subject kept whichever component its last solve used; a general-likelihood
+  mixture could then report standard errors of about 3e4 for its component thetas.
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
