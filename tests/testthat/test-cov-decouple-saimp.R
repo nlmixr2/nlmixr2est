@@ -37,14 +37,14 @@ nmTest({
     expect_true(.isPdFinite(.fi$cov))
   })
 
-  test_that("focei covMethod='imp' runs with foceiControl(covImpControl=)", {
+  test_that("focei covMethod='sa'/'imp' run with foceiControl()'s covSa*/covImp* options", {
     .ic <- impCovControl(nIter = 2L, isample = 600L, impSeed = 7L)
     .recordCovRecompute()
     .fi <- suppressWarnings(nlmixr2(
       .lc,
       .d,
       est = "focei",
-      control = foceiControl(print = 0L, covMethod = "imp", covImpControl = .ic)
+      control = foceiControl(print = 0L, covMethod = "imp", covImpNIter = 2L, covImpIsample = 600L, covImpSeed = 7L)
     ))
     expect_identical(.covRecomputeSeen$ctl, list(.ic))
     expect_equal(.fi$covMethod, "imp")
@@ -56,6 +56,25 @@ nmTest({
     suppressMessages(setCov(.fi, "imp"))
     expect_identical(.fi$env$covOptions$imp, unclass(impCovControl()))
     expect_false(isTRUE(all.equal(.fi$cov, .cov)))
+
+    .sc <- saControl(nBurn = 50L, nEm = 50L, nSaCov = 200L, seed = 5L)
+    .recordCovRecompute()
+    .fs <- suppressWarnings(nlmixr2(
+      .lc,
+      .d,
+      est = "focei",
+      control = foceiControl(
+        print = 0L,
+        covMethod = "sa",
+        covSaNBurn = 50L,
+        covSaNEm = 50L,
+        covSaNCov = 200L,
+        covSaSeed = 5L
+      )
+    ))
+    expect_identical(.covRecomputeSeen$ctl, list(.sc))
+    expect_equal(.fs$covMethod, "sa")
+    expect_identical(.fs$env$covOptions$sa, unclass(.sc))
   })
 
   # the formatted $parFixed must track the installed cov (issue #816: only

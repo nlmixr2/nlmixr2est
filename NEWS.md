@@ -1064,10 +1064,12 @@
   covariance's time under `fit$time$covariance`; it was counted as `optimize`
   time, leaving `covariance` at 0 s (#1697).
 
-- An `"imp"` covariance computed after the fit (`foceiControl(covMethod =
-  "imp")`, or `"imp"` listed in `covFallback`) can now be tuned with
-  `foceiControl(covImpControl = impCovControl(...))`; it always used the
-  `impCovControl()` defaults (#1708).
+- The `"sa"` and `"imp"` covariances computed after a fit (`covMethod = "sa"`
+  or `"imp"`, or listed in `covFallback`) can now be tuned in the estimation
+  control: `covSaNBurn`, `covSaNEm`, `covSaNCov`, `covSaSeed`,
+  `covSaWarmStart` and `covSaAutoStop` set the `saControl()` options, and
+  `covImpNIter`, `covImpIsample`, `covImpSeed` and `covImpCrossLegs` the
+  `impCovControl()` ones.  They always used the defaults (#1708).
 
 - `est = "saem"` with `covMethod = "sa"` now reports its covariance phase under
   `fit$time$covariance`; it was counted as `saem` time, leaving `covariance`

@@ -365,12 +365,15 @@ test_that("after the fit, a failed covariance falls back to the listed sa/imp in
   expect_identical(foceiControl(covFallback = list(r = c("s", "sa")))$covFallback, list(r = c("s", "sa")))
 })
 
-test_that("a fallback to imp runs with the control's covImpControl", {
+test_that("a fallback to sa/imp runs with the control's covSa*/covImp* options", {
   .fit <- list(env = new.env(parent = emptyenv()))
   .fit$env$foceiControl <- foceiControl(
     covMethod = "r,s",
     covFallback = list("r,s" = c("imp", "sa")),
-    covImpControl = impCovControl(isample = 500L, impSeed = 7L)
+    covImpIsample = 500L,
+    covImpSeed = 7L,
+    covSaNCov = 50L,
+    covSaWarmStart = FALSE
   )
   .fit$env$covMethod <- "failed"
   .calls <- new.env(parent = emptyenv())
@@ -381,6 +384,10 @@ test_that("a fallback to imp runs with the control's covImpControl", {
       list(covMethod = method, control = control)
     },
     .covInstallResult = function(env, r, warn = FALSE, what = r$covMethod) {
+      # imp gives no covariance, so sa is tried next
+      if (identical(what, "imp")) {
+        return(FALSE)
+      }
       .calls$installed <- r
       env$covMethod <- what
       TRUE
@@ -388,31 +395,45 @@ test_that("a fallback to imp runs with the control's covImpControl", {
   )
   expect_true(.covFallbackAfterFit(.fit))
   expect_identical(.calls$ctl$imp, impCovControl(isample = 500L, impSeed = 7L))
-  # the recompute's own result is the one installed
-  expect_identical(.calls$installed, list(covMethod = "imp", control = .calls$ctl$imp))
-  expect_identical(.fit$env$covOptions$imp$isample, 500L)
-  expect_identical(.fit$env$covOptions$imp$impSeed, 7L)
-  # no covImpControl: the defaults
-  .fit$env$foceiControl <- foceiControl(covMethod = "r,s", covFallback = list("r,s" = "imp"))
+  expect_identical(.calls$ctl$sa, saControl(nSaCov = 50L, warmStart = FALSE))
+  # the recompute's own result is the one installed, with its options recorded
+  expect_identical(.calls$installed, list(covMethod = "sa", control = .calls$ctl$sa))
+  expect_identical(.fit$env$covOptions$sa, unclass(saControl(nSaCov = 50L, warmStart = FALSE)))
+  expect_null(.fit$env$covOptions$imp)
+  # none set: the defaults
+  .fit$env$foceiControl <- foceiControl(covMethod = "r,s", covFallback = list("r,s" = c("imp", "sa")))
   .fit$env$covMethod <- "failed"
   .calls$ctl <- list()
   expect_true(.covFallbackAfterFit(.fit))
-  expect_null(.calls$ctl$imp)
+  expect_identical(.calls$ctl, list(imp = impCovControl(), sa = saControl()))
+  # a control saved before the options existed also gets the defaults
+  expect_identical(.covRecomputeControlFrom(list(), "sa"), saControl())
+  expect_identical(.covRecomputeControlFrom(list(), "imp"), impCovControl())
 })
 
-test_that("covImpControl is validated and round-trips through rxUiDeparse()", {
-  expect_null(foceiControl()$covImpControl)
-  .ctl <- foceiControl(covImpControl = impCovControl(isample = 500L))
-  expect_identical(.ctl$covImpControl, impCovControl(isample = 500L))
-  # a plain list of impCovControl() arguments is accepted
-  expect_identical(foceiControl(covImpControl = list(impSeed = 3L))$covImpControl, impCovControl(impSeed = 3L))
-  expect_error(foceiControl(covImpControl = 3), "impCovControl")
-  expect_error(foceiControl(covImpControl = list(isample = 0L)))
-  expect_error(foceiControl(covImpControl = list(foo = 1)))
-  .d <- rxode2::rxUiDeparse(.ctl, "ctl")
-  expect_match(deparse1(.d), "covImpControl = impCovControl(isample = 500L)", fixed = TRUE)
-  expect_identical(eval(.d[[3]])$covImpControl, .ctl$covImpControl)
-  expect_false(grepl("covImpControl", deparse1(rxode2::rxUiDeparse(foceiControl(), "ctl")), fixed = TRUE))
+test_that("covSa*/covImp* options are checked, default as their controls do, and deparse", {
+  .ctl <- foceiControl()
+  for (.m in names(.covRecomputeOpt)) {
+    .o <- .covRecomputeOpt[[.m]]
+    .def <- unclass(do.call(.covRecomputeFun[[.m]], list()))
+    for (.n in names(.o)) {
+      expect_identical(.ctl[[.n]], .def[[.o[[.n]]]], info = .n)
+    }
+  }
+  expect_identical(foceiControl(covImpIsample = 500)$covImpIsample, 500L)
+  expect_error(foceiControl(covImpIsample = 0), "covImpIsample")
+  expect_error(foceiControl(covImpCrossLegs = 3), "covImpCrossLegs")
+  expect_error(foceiControl(covSaWarmStart = "a"), "covSaWarmStart")
+  expect_error(foceiControl(covSaNCov = 0), "covSaNCov")
+  .ctl <- foceiControl(covImpIsample = 500L, covSaNCov = 50L)
+  .d <- deparse1(rxode2::rxUiDeparse(.ctl, "ctl"))
+  expect_match(.d, "covImpIsample", fixed = TRUE)
+  expect_match(.d, "covSaNCov", fixed = TRUE)
+  .back <- eval(rxode2::rxUiDeparse(.ctl, "ctl")[[3]])
+  for (.n in .covRecomputeArgNames()) {
+    expect_identical(.back[[.n]], .ctl[[.n]], info = .n)
+  }
+  expect_false(grepl("covImp|covSa", deparse1(rxode2::rxUiDeparse(foceiControl(), "ctl"))))
 })
 
 test_that("a theta-only \"r,s\" fit keeps its \"r\" and \"s\" covariances to switch to", {
