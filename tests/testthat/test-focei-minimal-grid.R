@@ -86,6 +86,129 @@ nmTest({
       length(rxode2::rxState(.mgBuild(.mgDosed, FALSE)$augMod))
     )
   })
+  .mgLL <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      lsd <- log(0.7)
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      ll(err) ~ -0.5 * log(2 * pi) - lsd - 0.5 * ((DV - cp) / exp(lsd))^2
+    })
+  }
+
+  test_that("an ll() model integrates each unordered third-order triple once", {
+    skip_if_not_installed("symengine")
+    skip_if_no_sens_third()
+    .b <- function(minimal) {
+      .ui <- nlmixr2(.mgLL, control = foceiControl(fast = TRUE))
+      suppressMessages(suppressWarnings(
+        .foceiAnalyticAugModelDirs(.ui, .foceiOuterDirsLL(.ui)$dirs, third = TRUE, minimal = minimal)
+      ))
+    }
+    .full <- .b(FALSE)
+    .min <- .b(TRUE)
+    .d <- length(.foceiOuterDirsLL(nlmixr2(.mgLL, control = foceiControl(fast = TRUE)))$dirs)
+    expect_equal(length(rxode2::rxState(.full$augMod)), 2L * (1L + .d + .d^2 + 4L * .d))
+    # eta-eta once + theta-eta pairs; (eta,eta,eta) once + (eta,eta,theta) once
+    expect_equal(
+      length(rxode2::rxState(.min$augMod)),
+      2L * (1L + .d + (3L + (.d - 2L) * 2L) + (4L + 3L * (.d - 2L)))
+    )
+    .a <- .mgCols(.full)
+    .m <- .mgCols(.min)
+    .sh <- intersect(grep("^rx_f[123]_", names(.m), value = TRUE), names(.a))
+    expect_true(any(grepl("^rx_f3_", .sh)))
+    for (.c in .sh) {
+      expect_equal(.m[[.c]], .a[[.c]], tolerance = 1e-6, label = .c)
+    }
+  })
+
+  # the non-conditional AGQ kernel (foceiGradSubjectAgqFR_) reads the same eta x direction rows
+  .mgOuter <- function(.m, nAGQ, outerOpt = "lbfgsb3c") {
+    .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.m))
+    assign("control", agqControl(fast = TRUE, nAGQ = nAGQ, outerOpt = outerOpt), envir = .ui)
+    suppressMessages(suppressWarnings(rxUiGet.foceiOuter(list(.ui))))
+  }
+
+  test_that("AGQ (nAGQ > 1) uses the same minimal second-order grid as nAGQ = 1", {
+    skip_if_not_installed("symengine")
+    skip_if_no_sens_subset()
+    skip_on_cran()
+    .a3 <- .mgOuter(.mgModel, 3L)
+    expect_false(is.null(.a3))
+    .n <- length(rxode2::rxState(.a3$augMod))
+    expect_equal(.n, length(rxode2::rxState(.mgOuter(.mgModel, 1L)$augMod)))
+    expect_lt(.n, length(rxode2::rxState(.mgBuild(.mgModel, FALSE)$augMod)))
+  })
+
+  test_that("AGQ with the analytic outer Hessian (outerOpt = \"trust\") keeps the full second-order grid", {
+    skip_if_not_installed("symengine")
+    skip_if_no_sens_subset()
+    skip_on_cran()
+    expect_gt(
+      length(rxode2::rxState(.mgOuter(.mgModel, 3L, "trust")$augMod)),
+      length(rxode2::rxState(.mgOuter(.mgModel, 3L)$augMod))
+    )
+  })
+
+  test_that("AGQ with a modeled dose parameter keeps the full second-order grid", {
+    skip_if_not_installed("symengine")
+    skip_on_cran()
+    expect_equal(
+      length(rxode2::rxState(.mgOuter(.mgDosed, 3L)$augMod)),
+      length(rxode2::rxState(.mgBuild(.mgDosed, FALSE)$augMod))
+    )
+  })
+
+  test_that("a model with an mtime() jump gives the same gradient columns on the minimal grid", {
+    skip_if_not_installed("symengine")
+    skip_if_no_sens_subset()
+    # nlmixr2est#1802: the symmetric layout is wrong for an mtime() in the covariance; the eta x direction
+    # rows of the minimal grid are not (checked on this model against the full grid)
+    .mgMtime <- function() {
+      ini({
+        tmt <- 0.5
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.3
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        mtime(t1) <- exp(tmt + eta.ka)
+        cle <- cl
+        if (t >= t1) cle <- 2 * cl
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cle / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    # the gradient reads only the minimal grid's columns: they must equal the full grid's
+    .a <- .mgCols(.mgBuild(.mgMtime, FALSE))
+    .b <- .mgCols(.mgBuild(.mgMtime, TRUE))
+    .sh <- intersect(grep("^rx_(f|rvar)[12]_", names(.b), value = TRUE), names(.a))
+    expect_gt(length(.sh), 0L)
+    for (.c in .sh) {
+      expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-7, label = .c)
+    }
+  })
+
   test_that("the analytic outer Hessian keeps the full grid, gradient-only optimizers the minimal one", {
     skip_if_not_installed("symengine")
     .n <- function(.ctl) {
