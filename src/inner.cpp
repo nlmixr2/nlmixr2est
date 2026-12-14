@@ -965,6 +965,7 @@ struct focei_options {
   // because until the R gradient route is deleted (8F.6) both are "analytic", and a
   // silent fallback to R would otherwise be indistinguishable from success.
   int nAnalyticGradDirect = 0;
+  int nGradReuseInner = 0;  // # analytic gradients that reused the objective's inner solve
   // The FIRST direct gradient of the fit, on the NATURAL parameter scale (i.e. before
   // scaleAdjustGradScale), together with the theta it was taken at.  Captured so a test can
   // read by .foceiGradDirect(), which re-enters estimation at a fit's converged point
@@ -8699,12 +8700,14 @@ struct FoceiHessObj : FdHessObj {
 // objective there, as a derivative leg, unless the last evaluation already was at theta.
 // A finite-difference leg evaluates at a perturbed theta and leaves its own, and what
 // reads them as the base point's (mixGrad, foceiS) would otherwise mix the two points.
-static void foceiLik0At(double *theta) {
+// Returns true when the last evaluation was reused.
+static bool foceiLik0At(double *theta) {
   if (_foceiLik0Theta.size() == (size_t)op_focei.npars &&
-      std::equal(theta, theta + op_focei.npars, _foceiLik0Theta.begin())) return;
+      std::equal(theta, theta + op_focei.npars, _foceiLik0Theta.begin())) return true;
   ScopedRestore<int> calcGrad(op_focei.calcGrad);
   op_focei.calcGrad = 1;
   foceiOfv0(theta);
+  return false;
 }
 
 static inline bool foceiIsMixPar(int cpar) {
@@ -9043,12 +9046,33 @@ static inline bool contribDeclineAnalyticGrad(void) {
   return declineHere(119);
 }
 
+// analyticOuterGradDirect plus its success/decline-reason counters.
+static bool analyticOuterGradDirectCounted(double *theta, double *g) {
+  int _nw = op_focei.nDeclineNewton, _n0 = op_focei.nDeclineE0;
+  if (analyticOuterGradDirect(theta, g)) {
+    op_focei.nAnalyticGradDirect++;
+    return true;
+  }
+  // If neither of the two attributed reasons fired, it was something else.
+  if (_gradPooled.ok && op_focei.nDeclineNewton == _nw && op_focei.nDeclineE0 == _n0) {
+    op_focei.nDeclineOther++;
+  }
+  return false;
+}
+
+static void analyticOuterGradWarnDecline() {
+  if (op_focei.warnedAnalyticFallback) return;
+  op_focei.warnedAnalyticFallback = 1;
+  Rf_warning("analytic outer gradient declined; used finite differences");
+}
+
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
   op_focei.calcGrad = 1;
   // The setup identifies FOCE even when its runtime interaction flag is true.
-  if (_gradPooled.ok && _gradPooled.interaction != 0 && !op_focei.fo) foceiLik0At(theta);
-  else foceiOfv0(theta);
+  if (_gradPooled.ok && !op_focei.fo) {
+    if (foceiLik0At(theta)) op_focei.nGradReuseInner++;
+  } else foceiOfv0(theta);
   // #1051: an external likelihood contribution that changes the objective is
   // invisible to the kernel below -- the objective is right, the theta direction
   // is not, so the fit converges to a non-stationary point and reports success.
@@ -9066,26 +9090,13 @@ static bool analyticOuterGrad(double *theta, double *g) {
   // point where it records these, and a stale list would finite-difference a subject
   // that solved fine this time.
   op_focei.outerFdIds.clear();
-  {
-    int _nw = op_focei.nDeclineNewton, _n0 = op_focei.nDeclineE0;
-    if (analyticOuterGradDirect(theta, g)) {
-      op_focei.nAnalyticGradDirect++;
-      return true;
-    }
-    // Declined.  If neither of the two attributed reasons fired, it was something else.
-    if (_gradPooled.ok && op_focei.nDeclineNewton == _nw && op_focei.nDeclineE0 == _n0) {
-      op_focei.nDeclineOther++;
-    }
-  }
+  if (analyticOuterGradDirectCounted(theta, g)) return true;
   // Declined.  There is no second, slower attempt: the R gradient implementation this
   // used to fall through to is gone (it was a parallel copy of the same mathematics that
   // had to be kept in step by hand, and it forced etaObf/omega/.gradTheta to be rebuilt
   // as R objects on EVERY gradient evaluation).  A decline now goes straight to the
   // ordinary finite-difference gradient, which is correct -- just slower.
-  if (!op_focei.warnedAnalyticFallback) {
-    op_focei.warnedAnalyticFallback = 1;
-    Rf_warning("analytic outer gradient declined; used finite differences");
-  }
+  analyticOuterGradWarnDecline();
   return false;
 }
 
@@ -12877,6 +12888,7 @@ Environment foceiOuter(Environment e){
   op_focei.curAnalytic=0;
   op_focei.nAnalyticGrad=0;
   op_focei.nAnalyticGradDirect=0;
+  op_focei.nGradReuseInner=0;
   mcetaCounterReset();
   op_focei.nMcetaZero.store(0, std::memory_order_relaxed);
   op_focei.nMcetaSample.store(0, std::memory_order_relaxed);
@@ -16068,6 +16080,7 @@ void foceiFinalizeTables(Environment e){
         // than only that the numbers were right (a silent fallback looks identical).
         e["nAnalyticGrad"] = IntegerVector::create(op_focei.nAnalyticGrad);
         e["nAnalyticGradDirect"] = IntegerVector::create(op_focei.nAnalyticGradDirect);
+        e["nGradReuseInner"] = IntegerVector::create(op_focei.nGradReuseInner);
         // Per-subject finite-difference substitutions applied over the fit.  Nonzero
         // means the analytic gradient SURVIVED a failed subject; the alternative -- the
         // whole evaluation declining to a finite-difference gradient -- is what
