@@ -8,7 +8,9 @@ nmTest({
     .txt <- paste0(
       "function() {\n",
       "ini({\n",
-      "tka <- ", tka, "; tcl <- 1; tv <- 3.45\n",
+      "tka <- ",
+      tka,
+      "; tcl <- 1; tv <- 3.45\n",
       if (eta) "eta.ka ~ 0.6\n",
       "eta.cl ~ 0.3; eta.v ~ 0.1\n",
       "add.sd <- 0.7\n",
