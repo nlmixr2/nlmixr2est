@@ -1578,14 +1578,26 @@ public:
       _saemPhi0NewtonCheck = false;
       phi0NewtonCheck(par0, grad);
     }
+    if (!phi0NewtonSolve(H, grad, step)) return;
+    phi0NewtonLineSearch(par0, lo, hi, step, f0, p, xmin);
+  }
+
+  // Newton direction from H step = -grad, with a small ridge when H is singular.
+  static bool phi0NewtonSolve(mat &H, const vec &grad, vec &step) {
     if (!solve(step, H, -grad, solve_opts::likely_sympd + solve_opts::no_approx)) {
       H.diag() += 1e-8 * std::max(1.0, H.diag().max());
-      if (!solve(step, H, -grad, solve_opts::likely_sympd + solve_opts::no_approx)) return;
+      if (!solve(step, H, -grad, solve_opts::likely_sympd + solve_opts::no_approx)) return false;
     }
-    if (!step.is_finite()) return;
-    const int maxEval = nonMuThetaMaxEval;
+    return step.is_finite();
+  }
+
+  // Projected step-halving: accept the first step that lowers the objective.
+  void phi0NewtonLineSearch(const Rcpp::NumericVector &par0, const Rcpp::NumericVector &lo,
+                            const Rcpp::NumericVector &hi, const vec &step, double f0,
+                            std::vector<double> &p, Rcpp::NumericVector &xmin) {
+    const int nF = (int)gPhi0FreeIx.size();
     double t = 1.0;
-    for (int ev = 0; ev < maxEval; ++ev, t *= 0.5) {
+    for (int ev = 0; ev < nonMuThetaMaxEval; ++ev, t *= 0.5) {
       for (int fi = 0; fi < nF; ++fi) {
         const int c = gPhi0FreeIx[(size_t)fi];
         p[c] = std::min(std::max(par0[c] + t * step(fi), lo[c]), hi[c]);
@@ -8367,6 +8379,74 @@ static RObject saemEvtDataFrame(SEXP evt) {
   return saemEvtAddDv(df, nm, Rf_nrows(evt));
 }
 
+static bool saemOptHas(List &opt, const char *name) {
+  return opt.containsElementNamed(name) && !Rf_isNull(opt[name]);
+}
+
+static void saemOptIvec(List &opt, const char *name, arma::ivec &out) {
+  if (saemOptHas(opt, name)) out = as<arma::ivec>(opt[name]);
+}
+
+// Pooled general-likelihood setup: solve through saemPhi1Pred/saemPhi1Hess2.
+static void setupRxPhi1Pool(List &opt, RObject &evt, int nmc, int N) {
+  bool haveHess2 = saemOptHas(opt, "saemPhi1Hess2");
+  if (haveHess2) odeSwapDeclare(odeSlotHess2, "hess2", opt["saemPhi1Hess2"]);
+  odeSwapDeclare(odeSlotPred, "pred", opt["saemPhi1Pred"]);
+  // rxSolve_ on whichever peer has the most states (innerHess2's extra
+  // eta-sensitivity states when it built, else predNoLhs) -- matches the
+  // number-of-ODEs sizing rule odeSwap already uses for neq; both share
+  // the identical THETA[]/ETA[]/DV parameter declaration (verified by
+  // .saemPhi1TargetMap), so either works as the params-matrix source.
+  RObject widePar = haveHess2 ? opt["saemPhi1Hess2"] : opt["saemPhi1Pred"];
+  List odeO = opt["rxControl"];
+  List wideMv = _rxode2_rxModelVars_(widePar);
+  CharacterVector wideParNames = wideMv[RxMv_params];
+  int npars = wideParNames.size();
+  int nrows = N * nmc;
+  NumericMatrix parsM(nrows, npars);
+  // Placeholder only -- every real THETA[k]/ETA[k] value is written fresh
+  // by phi1RowSolve before every solve; DV is a per-observation covariate
+  // the shared event table supplies (rxSolve_ still requires a params-
+  // matrix entry for every declared parameter before it can match evt's
+  // own covariate columns).
+  for (int k = 0; k < nrows; k++)
+    for (int j = 0; j < npars; j++) parsM(k, j) = 1.1;
+  parsM.attr("dimnames") = List::create(R_NilValue, wideParNames);
+  rxode2::rxSolve_(widePar, odeO,
+                   R_NilValue, R_NilValue,
+                   parsM, evt, R_NilValue, 1);
+  // Register AFTER rxSolve_ has sized/built the pool -- registering (which
+  // rxDynLoad's) before it exists rebinds rxode2's event-sensitivity
+  // globals and corrupts the solve (see odeSwap.h).
+  if (haveHess2) odeSwapRegister(odeSlotHess2, "hess2", opt["saemPhi1Hess2"], &rxHess2);
+  odeSwapRegister(odeSlotPred, "pred", opt["saemPhi1Pred"], &rxPred);
+}
+
+// Standard setup: solve SAEM's own model with its .pars layout.
+static void setupRxInner(List &opt, RObject &obj, RObject &evt, int nmc, int N) {
+  if (!Rf_isNull(obj)){
+    RObject pars0 = opt[".pars"];
+    List odeO = opt["rxControl"];
+    if (Rf_isNull(pars0)) {
+      stop("params must be non-nil");
+    }
+    NumericVector parsV = as<NumericVector>(pars0);
+    int npars = parsV.size();
+    int nrows = N * nmc;
+    NumericMatrix parsM(nrows, npars);
+    CharacterVector parsNames = parsV.names();
+    for (int k = 0; k < nrows; k++) {
+      for (int j = 0; j < npars; j++) parsM(k, j) = parsV[j];
+    }
+    parsM.attr("dimnames") = List::create(R_NilValue, parsNames);
+    rxode2::rxSolve_(obj, odeO,
+                     R_NilValue, R_NilValue,
+                     parsM, evt, R_NilValue, 1);
+  } else {
+    stop("cannot find rxode2 model");
+  }
+}
+
 void setupRx(List &opt, SEXP evtIn, int nmc, int N) {
   RObject evt = saemEvtDataFrame(evtIn);
   RObject obj = opt[".rx"];
@@ -8399,72 +8479,15 @@ void setupRx(List &opt, SEXP evtIn, int nmc, int N) {
   _saemGenCensIx.reset();
   _saemPhi0SensIx.reset();
   _saemPhi0SensG.reset();
-  if (opt.containsElementNamed("saemPhi0SensIx") && !Rf_isNull(opt["saemPhi0SensIx"])) {
-    _saemPhi0SensIx = as<arma::ivec>(opt["saemPhi0SensIx"]);
-  }
-  if (opt.containsElementNamed("saemGenCensIx") && !Rf_isNull(opt["saemGenCensIx"])) {
-    _saemGenCensIx = as<arma::ivec>(opt["saemGenCensIx"]);
-  }
-  _saemPhi1PoolActive = opt.containsElementNamed("saemPhi1Pred") &&
-    !Rf_isNull(opt["saemPhi1Pred"]);
+  saemOptIvec(opt, "saemPhi0SensIx", _saemPhi0SensIx);
+  saemOptIvec(opt, "saemGenCensIx", _saemGenCensIx);
+  _saemPhi1PoolActive = saemOptHas(opt, "saemPhi1Pred");
   if (_saemPhi1PoolActive) {
-    bool haveHess2 = opt.containsElementNamed("saemPhi1Hess2") &&
-      !Rf_isNull(opt["saemPhi1Hess2"]);
-    if (haveHess2) odeSwapDeclare(odeSlotHess2, "hess2", opt["saemPhi1Hess2"]);
-    odeSwapDeclare(odeSlotPred, "pred", opt["saemPhi1Pred"]);
-    // rxSolve_ on whichever peer has the most states (innerHess2's extra
-    // eta-sensitivity states when it built, else predNoLhs) -- matches the
-    // number-of-ODEs sizing rule odeSwap already uses for neq; both share
-    // the identical THETA[]/ETA[]/DV parameter declaration (verified by
-    // .saemPhi1TargetMap), so either works as the params-matrix source.
-    RObject widePar = haveHess2 ? opt["saemPhi1Hess2"] : opt["saemPhi1Pred"];
-    List odeO = opt["rxControl"];
-    List wideMv = _rxode2_rxModelVars_(widePar);
-    CharacterVector wideParNames = wideMv[RxMv_params];
-    int npars = wideParNames.size();
-    int nrows = N * nmc;
-    NumericMatrix parsM(nrows, npars);
-    // Placeholder only -- every real THETA[k]/ETA[k] value is written fresh
-    // by phi1RowSolve before every solve; DV is a per-observation covariate
-    // the shared event table supplies (rxSolve_ still requires a params-
-    // matrix entry for every declared parameter before it can match evt's
-    // own covariate columns).
-    for (int k = 0; k < nrows; k++)
-      for (int j = 0; j < npars; j++) parsM(k, j) = 1.1;
-    parsM.attr("dimnames") = List::create(R_NilValue, wideParNames);
-    rxode2::rxSolve_(widePar, odeO,
-                     R_NilValue, R_NilValue,
-                     parsM, evt, R_NilValue, 1);
-    // Register AFTER rxSolve_ has sized/built the pool -- registering (which
-    // rxDynLoad's) before it exists rebinds rxode2's event-sensitivity
-    // globals and corrupts the solve (see odeSwap.h).
-    if (haveHess2) odeSwapRegister(odeSlotHess2, "hess2", opt["saemPhi1Hess2"], &rxHess2);
-    odeSwapRegister(odeSlotPred, "pred", opt["saemPhi1Pred"], &rxPred);
+    setupRxPhi1Pool(opt, evt, nmc, N);
     return;
   }
-
   rxUpdateFuns(mv["trans"], &rxInner);
-  if (!Rf_isNull(obj)){
-    RObject pars0 = opt[".pars"];
-    List odeO = opt["rxControl"];
-    if (Rf_isNull(pars0)) {
-      stop("params must be non-nil");
-    }
-    NumericVector parsV = as<NumericVector>(pars0);
-    int npars = parsV.size();
-    int nrows = N * nmc;
-    NumericMatrix parsM(nrows, npars);
-    CharacterVector parsNames = parsV.names();
-    for (int k = 0; k < nrows; k++) {
-      for (int j = 0; j < npars; j++) parsM(k, j) = parsV[j];
-    }
-    parsM.attr("dimnames") = List::create(R_NilValue, parsNames);
-    rxode2::rxSolve_(obj, odeO,
-                     R_NilValue, R_NilValue,
-                     parsM, evt, R_NilValue, 1);
-  } else {
-    stop("cannot find rxode2 model");
-  }
+  setupRxInner(opt, obj, evt, nmc, N);
 }
 
 // Unused when _saemPhi1PoolActive (user_function's own phi1RowSolve reads
