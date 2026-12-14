@@ -118,6 +118,7 @@ nlmControl <- function(
   literalFix = TRUE,
   literalFixRes = TRUE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   calcTables = TRUE,
   compress = FALSE,
   covMethod = c("r", "nlm", ""),
@@ -300,6 +301,7 @@ nlmControl <- function(
     scaleTo = scaleTo,
     gradTo = gradTo,
     addProp = match.arg(addProp),
+    propZero = match.arg(propZero),
     calcTables = calcTables,
     compress = compress,
     corWarn = corWarn,
@@ -409,8 +411,18 @@ rxUiGet.nlmModel0 <- function(x, ...) {
   on.exit(assign("predDf", .save, envir = .ui), add = TRUE)
   # rx_r_/rx_nu_ for the llik-forced norm/dnorm/t/cauchy path are already
   # fixed at the source (.fixCensRNuLine, R/focei.R) -- see #979.
+  # FOCEi's zero rule needs FOCEi's closed-form log-density: rxode2ll's llikNorm()
+  # takes an SD under sqrt(DBL_EPSILON) as 1 (#1625)
+  .prefix <- .uiGetThetaDropFixed(.ui)
+  if (!identical(rxode2::rxGetControl(.ui, "propZero", "focei"), "legacy")) {
+    .explicit <- nlmixr2global$rxLlikExplicit
+    on.exit(nlmixr2global$rxLlikExplicit <- .explicit, add = TRUE)
+    nlmixr2global$rxLlikExplicit <- TRUE
+    # as in rxUiGet.foceiModel0: a pruned endpoint must not leave rx_rll_ at 0
+    .prefix <- c(.prefix, list(quote(rx_rll_ ~ 1)))
+  }
   .errLines <- rxGetDistributionFoceiLines(.ui)
-  .nlmFamilyModel0(.ui, .errLines, .uiGetThetaDropFixed(.ui), quote(rx_pred_ <- -rx_pred_))
+  .nlmFamilyModel0(.ui, .errLines, .prefix, quote(rx_pred_ <- -rx_pred_))
 }
 attr(rxUiGet.nlmModel0, "rstudio") <- quote(rxModelVar({}))
 
