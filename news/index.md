@@ -369,6 +369,22 @@
   other tools report; the existing centred rows are unchanged
   ([\#1728](https://github.com/nlmixr2/nlmixr2est/issues/1728)).
 
+- `fit$shrink` has two new rows, `ebv var shrinkage (%)` and
+  `ebv sd shrinkage (%)`: eta shrinkage from each subject’s conditional
+  variance (`fit$phiC`, the inverse inner Hessian at the EBE),
+  `100 * mean(phiC[j, j]) / omega[j, j]`, which does not depend on the
+  spread of the EBEs. A SAEM fit takes each subject’s conditional
+  variance from its own MCMC chains over the last half of the `nEm`
+  iterations (the draws
+  [`addCondDist()`](https://nlmixr2.github.io/nlmixr2est/reference/addCondDist.md)
+  reuses; not IOV fits). The rows are `NA` for fits with neither,
+  mixture models and occasion (IOV) etas; the existing rows are
+  unchanged
+  ([\#1734](https://github.com/nlmixr2/nlmixr2est/issues/1734)). of the
+  EBEs. They are `NA` for fits without `phiC`, mixture models and
+  occasion (IOV) etas; the existing rows are unchanged
+  ([\#1734](https://github.com/nlmixr2/nlmixr2est/issues/1734)).
+
 - `agqControl(agqCheck = TRUE)` re-evaluates an `est = "agq"` objective
   at the final estimates with `nAGQ` and `nAGQ + 2` nodes, without
   re-optimizing, and notes in `$runInfo` a change above `agqCheckTol`.
