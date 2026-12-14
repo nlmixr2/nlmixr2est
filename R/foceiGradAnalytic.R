@@ -902,6 +902,17 @@
   .d
 }
 
+# Does the outer optimizer ask for the analytic outer Hessian (theta-theta second-order rows)?
+.foceiOuterWantsHessian <- function(ui) {
+  .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
+  .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
+  # nlminb leaves "auto" to its BFGS approximation (see .nlminb()), "fd" differences the
+  # gradient; a custom optimizer is handed control$hessian whatever outerTrustHessian says
+  isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
+    (.opt == "custom" ||
+      (.opt %in% c("trust", "nlminb") && (is.null(.cur) || .cur == "analytic" || (.cur == "auto" && .opt == "trust"))))
+}
+
 # Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +
 # `P2`) for a UI.  This is the persistent `..outer` sibling of the inner model:
 # it depends only on the model + direction set (NOT theta/eta/omega), so it is
@@ -927,7 +938,17 @@ rxUiGet.foceiOuter <- function(x, ...) {
     return(NULL)
   }
   # an ll() endpoint's outer model also carries the 3rd-order eta block
-  .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .foceiLLGradInScope(.ui, .caller))
+  .ll <- .foceiLLGradInScope(.ui, .caller)
+  # the gradient reads only S_eta,dir: build the minimal second-order grid unless a consumer
+  # reads theta-theta curvature (conditional Hessians, AGQ, ll(), the VAE, or the analytic
+  # outer Hessian of outerOpt = "trust"/"nlminb"/a custom function)
+  .min <- identical(.caller, "focei") &&
+    !.foceiOuterWantsHessian(.ui) &&
+    !.ll &&
+    as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L &&
+    !identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") &&
+    !identical(rxode2::rxGetControl(.ui, "detHessian", "focei"), "conditional")
+  .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .ll, minimal = .min)
 }
 attr(rxUiGet.foceiOuter, "rstudio") <- emptyenv()
 

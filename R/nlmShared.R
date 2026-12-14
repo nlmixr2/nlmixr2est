@@ -623,6 +623,7 @@
     scaleTo = 0,
     calcTables = .ctl$calcTables,
     addProp = .ctl$addProp,
+    propZero = .ctl$propZero,
     interaction = 0L,
     compress = .ctl$compress,
     ci = .ctl$ci,
