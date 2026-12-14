@@ -102,4 +102,42 @@ nmTest({
     expect_lt(abs(.p$theta[["tka"]]), 0.1)
     expect_equal(.p$likPenalty$population, -2 * stats::dnorm(.p$theta[["tka"]], 0, 0.05, log = TRUE), tolerance = 1e-6)
   })
+
+  .resMod <- function(err = "add(add.sd)", ini = "add.sd <- 0.7", prior = "") {
+    .txt <- paste0(
+      "function() {\n",
+      "ini({\n",
+      "tka <- 0.45; tcl <- 1; tv <- 3.45\n",
+      "eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1\n",
+      ini, "\n", prior, "\n",
+      "})\n",
+      "model({\n",
+      "ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)\n",
+      "linCmt() ~ ", err, "\n",
+      "})\n",
+      "}"
+    )
+    rxode2::rxode2(eval(str2lang(.txt)))
+  }
+
+  test_that("an additive residual prior matches the equivalent thetaL2 penalty (#1988)", {
+    skip_on_cran()
+    .p <- .fit(.resMod(prior = "prior(add.sd) ~ dnorm(0.4, 0.02)"), .ctl())
+    .l <- .fit(.resMod(), .ctl(), likPenalty = nlmixr2LikPenaltySpec("thetaL2", "add.sd", c(1 / 0.02^2, 0.4)))
+    .n <- .fit(.resMod(), .ctl())
+    expect_equal(.p$theta, .l$theta, tolerance = 1e-6)
+    expect_lt(.p$theta[["add.sd"]], 0.55)
+    expect_gt(.n$theta[["add.sd"]], 0.65)
+  })
+
+  test_that("a combined residual prior reaches the residual optimizer (#1988)", {
+    skip_on_cran()
+    .err <- "add(add.sd) + prop(prop.sd)"
+    .ini <- "add.sd <- 0.7; prop.sd <- 0.05"
+    .p <- .fit(.resMod(.err, .ini, "prior(prop.sd) ~ dnorm(0.2, 0.01)"), .ctl())
+    .l <- .fit(.resMod(.err, .ini), .ctl(), likPenalty = nlmixr2LikPenaltySpec("thetaL2", "prop.sd", c(1 / 0.01^2, 0.2)))
+    .n <- .fit(.resMod(.err, .ini), .ctl())
+    expect_equal(.p$theta, .l$theta, tolerance = 1e-6)
+    expect_lt(abs(.p$theta[["prop.sd"]] - 0.2), abs(.n$theta[["prop.sd"]] - 0.2))
+  })
 })

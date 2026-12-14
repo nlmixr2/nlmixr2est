@@ -590,10 +590,20 @@ nlmixr2LikPenaltyUdf <- function(spec) {
 #' @param thetaEst ui theta estimates (theta order)
 #' @param omegaTrans saem phi1 slot (1-based) of each ini() eta, NA for none
 #' @param omegaMap `.saemLikPenaltyOmegaMap()` of an IOV rewrite, or `NULL`
+#' @param resNames residual parameter names in `res_offset` order
 #' @return the configuration, with `penMap`/`penTheta0`/`penEtaOrd` (and
-#'   `penOmOrd`/`penOmOff`/`penOmKind` for an IOV rewrite) when penalties are on
+#'   `penOmOrd`/`penOmOff`/`penOmKind` for an IOV rewrite, `penResMap` for the
+#'   residual parameters) when penalties are on
 #' @noRd
-.saemLikPenaltyCfg <- function(a, estNames, thetaNames, thetaEst, omegaTrans = NULL, omegaMap = NULL) {
+.saemLikPenaltyCfg <- function(
+  a,
+  estNames,
+  thetaNames,
+  thetaEst,
+  omegaTrans = NULL,
+  omegaMap = NULL,
+  resNames = NULL
+) {
   if (.likPenaltyInfo()[["n"]] == 0L) {
     return(a)
   }
@@ -606,6 +616,11 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   # several fixed effects may share one theta (collapsed IOV): it reads their mean
   a$penMap <- as.integer(.m)
   a$penTheta0 <- as.double(thetaEst)
+  if (length(resNames) > 0L) {
+    .r <- match(resNames, thetaNames) - 1L
+    .r[is.na(.r)] <- -1L
+    a$penResMap <- as.integer(.r)
+  }
   if (length(omegaTrans) > 0L) {
     .o <- as.integer(omegaTrans) - 1L
     .o[is.na(.o)] <- -1L
