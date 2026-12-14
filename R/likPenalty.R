@@ -207,6 +207,17 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   list(nlmixr2LikPenaltySpec("prior", data = .spec, inObjf = TRUE, name = "prior"))
 }
 
+#' Is an `ini({})` prior active as a likelihood penalty?
+#'
+#' A nested FOCEi (objective, cwres, the Newton-decrement check) then runs
+#' under that penalty and must not build its own prior spec too.
+#' @return logical
+#' @noRd
+.likPenaltyPriorActive <- function() {
+  isTRUE(nlmixr2global$likPenaltyActive) &&
+    any(vapply(nlmixr2global$likPenaltySpecs, function(s) identical(s$ptr, "prior"), logical(1)))
+}
+
 #' The ui whose priors a penalty reads
 #'
 #' saem's IOV rewrites drop the occasion-variance prior but give the penalty
