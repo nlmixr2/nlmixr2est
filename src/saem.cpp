@@ -567,6 +567,47 @@ void objI(double *ab, double *fx) {
   *fx = sum;
 }
 
+// Population likelihood penalty (likPenalty.h) on the residual parameters of
+// the endpoint being optimized: slot kind (0 SD as x^2, 1 power, 2 lambda),
+// slot theta (-1 none), and the theta/omega the penalty is read at.
+static int _saemResPenN = 0;
+static int _saemResPenKind[4] = {0, 0, 0, 0};
+static int _saemResPenTheta[4] = {-1, -1, -1, -1};
+static std::vector<double> _saemResPenTh, _saemResPenOm;
+static int _saemResPenNe = 0, _saemResPenNsub = 0;
+static double _saemResPenScale = 1.0;
+static fn_ptr _saemResPenInner = NULL;
+
+static inline double saemResPenNat(int kind, double x) {
+  if (kind == 1) return toPow(x);
+  if (kind == 2) return toLambda(x);
+  return x * x;
+}
+
+// -2LL-scale penalty with each slot k at natural value nat[k] (skipped if NaN)
+static double saemResPenAt(const double *nat) {
+  std::vector<double> th(_saemResPenTh);
+  for (int k = 0; k < _saemResPenN; ++k) {
+    int t = _saemResPenTheta[k];
+    if (t >= 0 && t < (int)th.size() && !ISNAN(nat[k])) th[(size_t)t] = nat[k];
+  }
+  return nlmixrPenPopAll((int)th.size(), th.data(), _saemResPenNe,
+                         _saemResPenNe > 0 ? _saemResPenOm.data() : NULL,
+                         _saemResPenNsub, NULL, NULL);
+}
+
+// residual objective plus the penalty at the decoded optimizer values
+static void objResPen(double *ab, double *fx) {
+  _saemResPenInner(ab, fx);
+  double nat[4] = {NA_REAL, NA_REAL, NA_REAL, NA_REAL};
+  int curi = 0;
+  for (int k = 0; k < _saemResPenN; ++k) {
+    if (_saemFixedIdx[k] == 1) continue;
+    nat[k] = saemResPenNat(_saemResPenKind[k], ab[curi++]);
+  }
+  *fx += _saemResPenScale * saemResPenAt(nat);
+}
+
 int _saemItmax = 100;
 double _saemTol = 1e-4;
 int _saemType = 1;
@@ -3513,6 +3554,10 @@ public:
         penSyncTheta();
       }
     }
+    if (x.containsElementNamed("penResMap")) {
+      IntegerVector rm = as<IntegerVector>(x["penResMap"]);
+      _penResMap.assign(rm.begin(), rm.end());
+    }
 
     DYF = zeros<mat>(mlen, nM);
     phi.set_size(N, nphi, nmc);
@@ -5435,7 +5480,7 @@ public:
             if (resFixed[offsetR] == 1 && kiter > (unsigned int)(nb_fixResid)) {
               ares(b) = resValue[offsetR];
             } else {
-              ares(b) = sqrt(sig2);
+              ares(b) = resPenClosed(b, nSig2, statrese[b], sqrt(sig2));
             }
           }
           break;
@@ -5445,7 +5490,7 @@ public:
               bres(b) = resValue[offsetR];
             } else {
               if (sig2 == 0) sig2 = 1;
-              bres(b) = sqrt(sig2);
+              bres(b) = resPenClosed(b, nSig2, statrese[b], sqrt(sig2));
             }
           }
           break;
@@ -5499,6 +5544,7 @@ public:
             _saemLow = low(b);
             _saemHi = hi(b);
             _saemFn = obj;
+            resPenWrap(b);
             _saemStep = step;
             _saemStart=start;
             _saemOptOrSkip(n, pxmin, residGainFrozen);
@@ -5580,6 +5626,7 @@ public:
             _saemStep = step;
             _saemStart = start;
             _saemFn = objC;
+            resPenWrap(b);
             _saemOptOrSkip(n, pxmin, residGainFrozen);
             // REprintf("\tares: %f bres: %f cres: %f\n", pxmin[0], pxmin[1], pxmin[2]);
             if (kiter > (unsigned int)(nb_fixResid)) {
@@ -5649,6 +5696,7 @@ public:
             _saemStep = step;
             _saemStart = start;
             _saemFn = objD;
+            resPenWrap(b);
             _saemOptOrSkip(n, pxmin, residGainFrozen);
             if (kiter > (unsigned int)(nb_fixResid)) {
               int curi = 0;
@@ -5713,6 +5761,7 @@ public:
             _saemStep = step;
             _saemStart = start;
             _saemFn = objE;
+            resPenWrap(b);
             _saemOptOrSkip(n, pxmin, residGainFrozen);
             if (kiter > (unsigned int)(nb_fixResid)) {
               int curi = 0;
@@ -5778,6 +5827,7 @@ public:
             _saemStep = step;
             _saemStart = start;
             _saemFn = objF;
+            resPenWrap(b);
             _saemOptOrSkip(n, pxmin, residGainFrozen);
             if (kiter > (unsigned int)(nb_fixResid)) {
               int curi = 0;
@@ -5851,6 +5901,7 @@ public:
             _saemStep = step;
             _saemStart = start;
             _saemFn = objG;
+            resPenWrap(b);
             _saemOptOrSkip(n, pxmin, residGainFrozen);
             if (kiter > (unsigned int)(nb_fixResid)) {
               int curi = 0;
@@ -5929,6 +5980,7 @@ public:
             _saemStep = step;
             _saemStart = start;
             _saemFn = objH;
+            resPenWrap(b);
             _saemOptOrSkip(n, pxmin, residGainFrozen);
             if (kiter > (unsigned int)(nb_fixResid)) {
               int curi = 0;
@@ -6015,6 +6067,7 @@ public:
             _saemStep = step;
             _saemStart = start;
             _saemFn = objI;
+            resPenWrap(b);
             _saemOptOrSkip(n, pxmin, residGainFrozen);
             if (kiter > (unsigned int)(nb_fixResid)) {
               int curi = 0;
@@ -6044,6 +6097,7 @@ public:
           }
           break;
         }
+        resPenSync(b);
         sigma2[b] = sig2;                                          //CHK: sigma2[] use
         if (sigma2[b]>1.0e99) sigma2[b] = 1.0e99;
         if (std::isnan(sigma2[b])) sigma2[b] = 1.0e99;
@@ -6425,6 +6479,8 @@ private:
   // (0 G[o,o]; 1 between-subject G[o,f]; 2 occasion G[o,o] - G[o,f])
   std::vector<int> _penOmOrd, _penOmOff, _penOmKind;
   std::vector<double> _penTheta;
+  // residual slot (res_offset order) -> ui theta (or -1)
+  std::vector<int> _penResMap;
   const mcmcphi *_penMphi1 = NULL;
 
   int nlambda1, nlambda0, nlambda, nb_param;
@@ -6919,6 +6975,77 @@ private:
     for (size_t p = 0; p < _penMap.size(); ++p) {
       int t = _penMap[p];
       if (t >= 0 && t < (int)_penTheta.size()) _penTheta[(size_t)t] = Plambda((arma::uword)p);
+    }
+  }
+
+  // Residual slots of endpoint b in optimizer order: source (0 ares, 1 bres,
+  // 2 cres, 3 lres); returns the slot count.
+  int resPenSlots(int b, int *src) {
+    static const int tab[11][4] = {
+      {-1, -1, -1, -1}, {0, -1, -1, -1}, {1, -1, -1, -1}, {1, 2, -1, -1},
+      {0, 1, -1, -1}, {0, 1, 2, -1}, {0, 3, -1, -1}, {1, 3, -1, -1},
+      {1, 2, 3, -1}, {0, 1, 3, -1}, {0, 1, 2, 3}};
+    int m = res_mod(b);
+    if (m < 1 || m > 10) return 0;
+    int n = 0;
+    for (int k = 0; k < 4 && tab[m][k] >= 0; ++k) src[n++] = tab[m][k];
+    return n;
+  }
+
+  // Point the residual penalty at endpoint b (scale: copies of the data in the
+  // residual objective).  False when no penalty reaches its parameters.
+  bool resPenSetup(int b, double scale) {
+    _saemResPenN = 0;
+    if (_penResMap.empty() || _penTheta.empty() || nlmixrPenNPop() == 0) return false;
+    int src[4];
+    const int n = resPenSlots(b, src);
+    const int off = res_offset[b];
+    bool any = false;
+    for (int k = 0; k < n; ++k) {
+      int t = (off + k) < (int)_penResMap.size() ? _penResMap[(size_t)(off + k)] : -1;
+      _saemResPenTheta[k] = t;
+      _saemResPenKind[k] = src[k] == 2 ? 1 : (src[k] == 3 ? 2 : 0);
+      if (t >= 0) any = true;
+    }
+    if (!any) return false;
+    _saemResPenN = n;
+    _saemResPenTh = _penTheta;
+    _saemResPenNe = penOmega(_saemResPenOm);
+    _saemResPenNsub = N;
+    _saemResPenScale = scale;
+    return true;
+  }
+
+  // Penalize the residual optimizer of endpoint b (its objective sums nmc
+  // copies of the data)
+  void resPenWrap(int b) {
+    if (!resPenSetup(b, (double)nmc)) return;
+    _saemResPenInner = _saemFn;
+    _saemFn = objResPen;
+  }
+
+  // Penalized closed-form add/prop SD: minimizes n*log(s^2) + ssr/s^2 + P(s)
+  double resPenClosed(int b, double n, double ssr, double s0) {
+    if (!resPenSetup(b, 1.0) || _saemResPenTheta[0] < 0 || !(s0 > 0.0) || !(n > 0.0)) return s0;
+    auto f = [&](double x) {
+      double s = exp(x), nat[4] = {s, NA_REAL, NA_REAL, NA_REAL};
+      return 2.0 * n * x + ssr * exp(-2.0 * x) + saemResPenAt(nat);
+    };
+    double x = min1D(f, log(s0), 1e-8);
+    return std::isfinite(x) ? exp(x) : s0;
+  }
+
+  // The residual values the penalty reads after endpoint b's update
+  void resPenSync(int b) {
+    if (_penResMap.empty() || _penTheta.empty()) return;
+    int src[4];
+    const int n = resPenSlots(b, src);
+    for (int k = 0; k < n; ++k) {
+      int r = res_offset[b] + k;
+      int t = r < (int)_penResMap.size() ? _penResMap[(size_t)r] : -1;
+      if (t < 0 || t >= (int)_penTheta.size()) continue;
+      double v = src[k] == 0 ? ares(b) : (src[k] == 1 ? bres(b) : (src[k] == 2 ? cres(b) : lres(b)));
+      _penTheta[(size_t)t] = v;
     }
   }
 

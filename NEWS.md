@@ -7,8 +7,10 @@
   replacing the control by the defaults of `agqControl()`.
 
 - `est="saem"` accepts `ini({})` priors (#1988).  The prior is a population
-  likelihood penalty (`-2 log p`), so the mu-referenced and non-mu M-steps and
-  the objective all honor it, giving a MAP estimate.
+  likelihood penalty (`-2 log p`), so the mu-referenced, non-mu and
+  residual-error M-steps and the objective all honor it, giving a MAP
+  estimate.  A population likelihood penalty on a residual-error parameter
+  now reaches saem's residual M-step too.
   `saemControl(priorMethod=)` picks the omega convention, as
   `foceiControl(priorMethod=)` does.  A prior on an occasion variance is
   still refused.
