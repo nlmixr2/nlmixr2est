@@ -1002,6 +1002,7 @@ struct focei_options {
   int outerTransient = 0;   // gradients refused for a reason tied to that theta, finite-differenced instead
   std::string outerFallback;
   int nAnalyticGrad = 0;    // # outer gradients from the analytic path
+  int nGradObjReused = 0;   // # of those that reused the objective evaluated at the same theta
   // # of those that came from the ALL-C++ direct path.  Separate from nAnalyticGrad
   // because until the R gradient route is deleted (8F.6) both are "analytic", and a
   // silent fallback to R would otherwise be indistinguishable from success.
@@ -9507,20 +9508,24 @@ static void analyticOuterGradWarnDecline() {
   Rf_warning("analytic outer gradient declined; used finite differences");
 }
 
-// The objective at theta the gradient kernel reads, reusing the last one when it is there.
-static void analyticOuterGradObjective(double *theta) {
+// The objective at theta the gradient kernel reads, reusing the last one when it is there;
+// true when it was reused.
+static bool analyticOuterGradObjective(double *theta) {
   // The setup identifies FOCE even when its runtime interaction flag is true.
   // (the Laplace adjoint reads the objective's etas and inner Hessians: nothing to evaluate again at its theta)
+  bool objReused = false;
   if (_gradPooled.ok && !op_focei.fo) {
-    if (foceiLik0At(theta)) op_focei.nGradReuseInner++;
+    objReused = foceiLik0At(theta);
+    if (objReused) op_focei.nGradReuseInner++;
   } else foceiOfv0(theta);
+  return objReused;
 }
 
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
   op_focei.firstDeclineSite = 0;
   op_focei.calcGrad = 1;
-  analyticOuterGradObjective(theta);
+  const bool objReused = analyticOuterGradObjective(theta);
   // #1051: an external likelihood contribution that changes the objective is
   // invisible to the kernel below -- the objective is right, the theta direction
   // is not, so the fit converges to a non-stationary point and reports success.
@@ -9539,7 +9544,11 @@ static bool analyticOuterGrad(double *theta, double *g) {
   // that solved fine this time.
   op_focei.outerFdIds.clear();
   op_focei.adjRefusedSite = 0;
-  if (analyticOuterGradDirectCounted(theta, g)) return true;
+  if (analyticOuterGradDirectCounted(theta, g)) {
+    // Counted only on success: nGradObjReused is a subset of the analytic gradients.
+    if (objReused) op_focei.nGradObjReused++;
+    return true;
+  }
   // Declined.  There is no second, slower attempt: the R gradient implementation this
   // used to fall through to is gone (it was a parallel copy of the same mathematics that
   // had to be kept in step by hand, and it forced etaObf/omega/.gradTheta to be rebuilt
@@ -13382,6 +13391,7 @@ Environment foceiOuter(Environment e){
   op_focei.finalBestGap = NA_REAL;
   op_focei.curAnalytic=0;
   op_focei.nAnalyticGrad=0;
+  op_focei.nGradObjReused=0;
   op_focei.nAnalyticGradDirect=0;
   op_focei.nGradReuseInner=0;
   op_focei.nGradReuseNewton=0;
@@ -16682,6 +16692,7 @@ void foceiFinalizeTables(Environment e){
         // Counts, for tests that must show WHICH route produced the gradient rather
         // than only that the numbers were right (a silent fallback looks identical).
         e["nAnalyticGrad"] = IntegerVector::create(op_focei.nAnalyticGrad);
+        e["nGradObjReused"] = IntegerVector::create(op_focei.nGradObjReused);
         e["nAnalyticGradDirect"] = IntegerVector::create(op_focei.nAnalyticGradDirect);
         e["nGradReuseInner"] = IntegerVector::create(op_focei.nGradReuseInner);
         e["nGradReuseNewton"] = IntegerVector::create(op_focei.nGradReuseNewton);
