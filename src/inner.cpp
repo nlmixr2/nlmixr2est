@@ -28969,13 +28969,6 @@ static arma::mat vaePenOmegaMoments(const arma::mat &S, const arma::vec &omegaCu
   return Sm;
 }
 
-// The free (not fixed, positive) diagonal entries of omegaCur, as (row, column) pairs.
-static void vaePenFreeDiag(const arma::vec &omegaCur, const LogicalVector &omegaFix,
-                           std::vector<arma::uword> &fr, std::vector<arma::uword> &fc) {
-  for (arma::uword k = 0; k < omegaCur.n_elem; ++k)
-    if (!omegaFix[k] && omegaCur[k] > 0) { fr.push_back(k); fc.push_back(k); }
-}
-
 // Penalize the vae omega M-step update omegaCur (fixed dims held).
 // dev: N x zDim posterior means minus their centers (cross moments off the diagonal)
 // omegaRaw: the posterior second moments before fixed variances were restored
