@@ -9,10 +9,11 @@
 #' their own estimates; covariates and compartments are shared by name
 #' (`linCmt()` fits are converted to ODEs with [rxode2::linToOde()]).  Every
 #' branch defines `ipredSim` (the individual prediction) and `sim` (with
-#' residual error); the `rx_model_` output reports the selected model.  Dose by compartment name: compartment numbers follow the
-#' combined state order, which can differ from a single model's.  Each
-#' candidate's `dvid()` numbering refers to its own compartments, so it is
-#' dropped: name a multi-endpoint observation's endpoint in `CMT` instead.
+#' residual error); the `rx_model_` output reports the selected model.
+#' Dose by compartment name: compartment numbers follow the combined state
+#' order, which can differ from a single model's.  Each candidate's
+#' `dvid()` numbering refers to its own compartments, so it is dropped: name a
+#' multi-endpoint observation's endpoint in `CMT` instead.
 #'
 #' @param models list of two or more nlmixr2 fits.  Names, when present,
 #'   label the models.
@@ -159,14 +160,15 @@ nlmixr2ModelAverageModel <- function(models) {
 .modelAverageBlockDiag <- function(mats, unique = FALSE) {
   if (unique) {
     .seen <- character(0)
-    mats <- lapply(mats, function(m) {
-      if (is.null(m)) {
-        return(NULL)
+    for (.k in seq_along(mats)) {
+      .m <- mats[[.k]]
+      if (is.null(.m)) {
+        next
       }
-      .keep <- !(rownames(m) %in% .seen)
-      .seen <<- c(.seen, rownames(m))
-      m[.keep, .keep, drop = FALSE]
-    })
+      .keep <- !(rownames(.m) %in% .seen)
+      .seen <- c(.seen, rownames(.m))
+      mats[[.k]] <- .m[.keep, .keep, drop = FALSE]
+    }
   }
   mats <- mats[!vapply(mats, function(m) is.null(m) || length(m) == 0L, logical(1))]
   if (length(mats) == 0L) {
