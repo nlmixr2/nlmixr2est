@@ -78,6 +78,7 @@ newuoaControl <- function(
   literalFix = TRUE,
   literalFixRes = TRUE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   calcTables = TRUE,
   compress = FALSE,
   covMethod = c("r", ""),
@@ -209,6 +210,7 @@ newuoaControl <- function(
     scaleTo = scaleTo,
 
     addProp = match.arg(addProp),
+    propZero = match.arg(propZero),
     calcTables = calcTables,
     compress = compress,
     corWarn = corWarn,
