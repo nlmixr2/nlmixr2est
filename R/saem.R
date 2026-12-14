@@ -2140,6 +2140,8 @@
     indTolRelax = .saemControl$indTolRelax,
     resetThetaP = 0,
     resetThetaFinalP = 0,
+    # the objective and output passes evaluate the prior saem estimated under
+    priorMethod = if (is.null(.saemControl$priorMethod)) "auto" else .saemControl$priorMethod,
     est = "saem"
   )
   if (exists(".etaMat", envir = env, inherits = FALSE)) {
