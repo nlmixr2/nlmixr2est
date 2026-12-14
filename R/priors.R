@@ -387,7 +387,9 @@
     .iov <- intersect(rxode2::rxUiPriors(ui)$name, ui$iniDf$name[.iovOccRows(ui$iniDf)])
     if (length(.iov) > 0L) {
       stop(
-        "prior on an occasion variance not supported with est=\"", est, "\": ",
+        "prior on an occasion variance not supported with est=\"",
+        est,
+        "\": ",
         paste(.iov, collapse = ", "),
         call. = FALSE
       )
