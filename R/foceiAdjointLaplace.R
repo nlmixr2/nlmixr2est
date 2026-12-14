@@ -41,14 +41,6 @@ NULL
     },
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
-    # with the adjoint model built for them the objective of a t or cauchy endpoint changes (objf 181.77 -> -419.97
-    # on the theophylline t(5) fit: the closed-form llik build the model is made from is not the density the
-    # objective uses)
-    tCauchy = function(x) {
-      if (any(as.character(x$ui$predDfFocei$distribution) %in% c("t", "cauchy"))) {
-        "a t or cauchy endpoint is not covered"
-      }
-    },
     events = function(x) {
       if (isTRUE(x$facts$evBad)) {
         "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
@@ -286,22 +278,25 @@ NULL
     setNames(vapply(.eta, function(.p) .toRx(.g1(.pred, .p)), ""), paste0("rx_f1_", .eta)),
     rx_lkap_ = .toRx(.con(.pred, function(.p, .r) .g2n(.pred, .p, .r)))
   )
-  .base <- sub("^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$", "\\1", .rev[grepl("^\\s*d/dt\\(", .rev)])
-  if (!setequal(.x$st, .base)) {
-    return(.foceiAnalyticNote("adjoint base-state layout mismatch"))
-  }
-  .h <- .x$jacComp$h2
-  if (is.null(.x$jacComp) || is.null(.h) || !length(.h$nb) || !identical(.h$nOutAll, length(.outs))) {
-    return(.foceiAnalyticNote("the adjoint expansion has no output gradients"))
-  }
-  # the a-posteriori check of rxode2's liblsodaadj reversal (as for the FOCEI route): the recorded state holding
-  # d x_c / d eta_l (0-based, -1 when there is none) at [l + nE * c], and the index of eta_l among the quadrature
-  # parameters
-  .nE <- length(.eta)
-  .chkTan <- rep(-1L, .nE * length(.x$st))
-  for (.c in which(.x$st %in% .st)) {
-    .t <- match(paste0("rx_as_", .x$st[.c], "_", .eta), .x$st) - 1L
-    .chkTan[seq_len(.nE) + .nE * (.c - 1L)] <- ifelse(is.na(.t), -1L, .t)
+  if (isTRUE(split$facts$cens)) {
+    # censored observations: the prediction, the variance, their eta derivatives and their W-contractions (the
+    # censored density's arguments) are outputs too
+    .pf <- get0("rx_pred_f_", envir = .s, inherits = FALSE)
+    .rr <- get0("rx_r_", envir = .s, inherits = FALSE)
+    if (is.null(.pf) || is.null(.rr)) {
+      return(.foceiAnalyticNote("censored observations of this endpoint are not covered"))
+    }
+    .pf <- symengine::S(.pf)
+    .rr <- symengine::S(.rr)
+    .outs <- c(
+      .outs,
+      rx_cf_ = .toRx(.pf),
+      rx_cr_ = .toRx(.rr),
+      setNames(vapply(.eta, function(.p) .toRx(.g1(.pf, .p)), ""), paste0("rx_cf1_", .eta)),
+      setNames(vapply(.eta, function(.p) .toRx(.g1(.rr, .p)), ""), paste0("rx_cr1_", .eta)),
+      rx_ckf_ = .toRx(.con(.pf, function(.p, .r) .g2n(.pf, .p, .r))),
+      rx_ckr_ = .toRx(.con(.rr, function(.p, .r) .g2n(.rr, .p, .r)))
+    )
   }
   .adj <- .foceiAdjointBody(
     paste(c(.baseOde, .dose, .s1, .sgOde, .icL, paste0(names(.outs), "=", .outs)), collapse = "\n"),

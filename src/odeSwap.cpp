@@ -44,6 +44,9 @@ struct OdeModelReg {
   // it is about to index into instead of trusting a count.
   int npars = 0;
   std::vector<std::string> parNames;
+  // trailing parameters of this model alone (rx_lw_*: the per-subject weights of the contracted Laplace adjoint
+  // model): not part of the pool's layout, read from the private copy OdeSwapParScope gives a subject
+  int nPriv = 0;
   // parNameRead[i]: the compiled text reads parameter i (a name only DECLARED, e.g. a constant folded to a literal, is
   // not read)
   std::vector<char> parRead;
@@ -196,6 +199,8 @@ static int odeSwapCountTan(const List &mv) {
 }
 // which of the model's parameters its text reads (a constant folded to a literal is declared but read by nothing)
 static void odeSwapReadPars(OdeModelReg &m, const List &mv) {
+  m.nPriv = 0;
+  while (m.nPriv < m.npars && m.parNames[(size_t)(m.npars - 1 - m.nPriv)].compare(0, 6, "rx_lw_") == 0) m.nPriv++;
   m.parRead.assign(m.parNames.size(), 1);
   if (mv.containsElementNamed("model")) {
     CharacterVector mdl = as<CharacterVector>(mv["model"]);
@@ -613,7 +618,7 @@ void odeSwapClear(int slot) {
   std::memset(&m.peer, 0, sizeof(m.peer));
   m.splitBolus.clear();
 #endif
-  m.nSens = 0; m.npars = 0; m.ndiff = 0; m.ndiffSet = false;
+  m.nSens = 0; m.npars = 0; m.nPriv = 0; m.ndiff = 0; m.ndiffSet = false;
   m.esDims = false; m.esNState = m.esNParam = m.esNParam2 = m.esNParam3 = m.esUseCalcJac = 0;
   m.scN = 0; m.scGen = -1; m.scCores = 0; m.scOwn = false; m.scMv.clear();
 #ifdef RXODE2_SUBJCONST_API
@@ -1135,7 +1140,7 @@ int odeSwapCanPool(int slot) {
   // the pool's: a censored fit adds the censored density's arguments to its outputs)
   if (_op == NULL ||
       getOpNeq(_op) < _odeReg[slot].neq ||
-      (getOpNlhs(_op) < _odeReg[slot].nlhs && _odeReg[slot].nPriv == 0)) return odeDenyPoolNotSized;
+      (!odeSwapLhsFits(_op, _odeReg[slot].nlhs) && _odeReg[slot].nPriv == 0)) return odeDenyPoolNotSized;
   return odeDenyNone;
 }
 

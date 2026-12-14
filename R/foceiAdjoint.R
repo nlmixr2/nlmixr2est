@@ -83,6 +83,12 @@
   }
   .cv <- tryCatch(ui$allCovs, error = function(e) character(0))
   .f$tv <- sort(setdiff(.cv, rxode2::rxGetControl(ui, "foceiConstCovs", NULL)))
+  .d <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  if (!is.null(.d)) {
+    names(.d) <- toupper(names(.d))
+    .f$cens <- isTRUE(any(suppressWarnings(as.numeric(.d[["CENS"]])) != 0, na.rm = TRUE)) ||
+      isTRUE(any(is.finite(suppressWarnings(as.numeric(.d[["LIMIT"]])))))
+  }
   # additional doses (ADDL): a lag time with them is declined
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
   if (!is.null(.rd)) {
@@ -106,9 +112,9 @@
 
 #' The dose kinds of the data
 #'
-#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`); `infRate`: infusions of a fixed
-#' (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the translated start
-#' and stop of a split record do not pair again when the pooled solve translates them once more).
+#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`); `infRate`: infusions of a
+#' fixed (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the
+#' translated start and stop of a split record do not pair again when the pooled solve translates them once more).
 #' @param data the fit's data
 #' @return list(bolus, infDur, infRate)
 #' @noRd
@@ -722,9 +728,10 @@
   if (is.null(.x$jacComp) || is.null(.h) || !length(.h$nb) || !identical(.h$nOutAll, length(.outs))) {
     return("the adjoint expansion has no output gradients")
   }
-  # the a-posteriori check of rxode2's liblsodaadj reversal: the recorded state holding
-  # d x_c / d eta_l (0-based, -1 when the tangent was pruned or c is not a model state)
-  # at [l + nE * c], and the index of eta_l among the quadrature parameters
+  # the a-posteriori check of rxode2's liblsodaadj reversal: the recorded state
+  # holding d x_c / d eta_l (0-based, -1 when the tangent was pruned or c is not
+  # a model state) at [l + nE * c], and the index of eta_l among the quadrature
+  # parameters
   .nE <- length(mfDirs)
   .chkTan <- rep(-1L, .nE * length(.x$st))
   for (.c in which(.x$st %in% st)) {

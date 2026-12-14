@@ -116,10 +116,36 @@ nmTest({
   test_that("the Laplace adjoint gradient is the forward Laplace gradient (Gaussian endpoint)", {
     .skipAdj()
     .g <- .grads(.gaussMod, nlmixr2data::theo_sd)
-    expect_gt(.g$f1$env$nAdjSeeded, 0L) # the adjoint route ran (a silent fallback gives the same numbers)
-    expect_gt(attr(.g$adj, "nAnalyticGradDirect"), 0L)
-    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
-    expect_equal(.g$adj$objective, .g$fwd$objective, tolerance = 1e-6)
+    .expectAdjIsFwd(.g)
+  })
+
+  # a covariate coefficient on a mu-referenced parameter (its entry is the covariate times the eta's score) and one
+  # structural parameter without a random effect (a swept quadrature)
+  test_that("the Laplace adjoint gradient is the forward Laplace gradient (covariate coefficient)", {
+    .skipAdj()
+    .covMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        wtcl <- 0.3
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + wtcl * log(WT / 70))
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .g <- .grads(.covMod, nlmixr2data::theo_sd)
+    .expectAdjIsFwd(.g)
+    expect_gt(abs(.g$adj$gradient[["wtcl"]]), 1e-3)
   })
 
   # a t endpoint: the closed-form density reads `pi`; the inner model and the second-order inner model are of one
@@ -707,17 +733,18 @@ nmTest({
     expect_equal(.r$fit$objf, .f0$objf, tolerance = 1e-3)
   })
 
-  test_that("a subject that never verifies makes the fit start again on the forward gradient, once", {
+  test_that("a subject that never verifies takes its finite difference, as on the FOCEI route: no restart", {
     .skipChk()
     on.exit(.setForce(NULL), add = TRUE)
     .d <- nlmixr2data::theo_sd
     .setForce("3:99")
-    # (only the one message: the error of the refused solve is not printed on top of it)
     .err <- utils::capture.output(.r <- .fitMsg(.gaussMod, .d, .ctl(TRUE, iter = 100L)), type = "message")
     .setForce(NULL)
     expect_false(any(grepl("Error in", .err, fixed = TRUE)))
-    expect_equal(sum(grepl("the fit starts again", .r$msg)), 1L)
-    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    expect_equal(sum(grepl("the fit starts again", .r$msg)), 0L)
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    expect_gt(.r$fit$env$nOuterFdInd, 0L)
+    expect_gt(.r$fit$env$nAdjCheck[["failed"]], 0L)
     .f0 <- .fit(.gaussMod, .d, FALSE, iter = 100L)
     expect_equal(.r$fit$objf, .f0$objf, tolerance = 1e-3)
   })
@@ -773,21 +800,15 @@ nmTest({
     expect_identical(.r4$fit$theta, .r1$fit$theta)
   })
 
-  test_that("a subject refused in the solve (the failure hook) makes the fit start again on the forward gradient, once", {
+  test_that("a subject refused in the solve (the failure hook) takes its finite difference: no restart", {
     .skipChk()
     on.exit(Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID"), add = TRUE)
     Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "2")
     .r <- .fitMsg(.gaussMod, nlmixr2data::theo_sd, .ctl(TRUE, iter = 3L))
     Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
-    expect_equal(sum(grepl("the fit starts again", .r$msg)), 1L)
-    expect_equal(.r$fit$env$nAdjSeeded, 0L)
-    # the restart does not depend on options(nlmixr2.retryFocei)
-    withr::local_options(nlmixr2.retryFocei = FALSE)
-    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "2")
-    .r <- .fitMsg(.gaussMod, nlmixr2data::theo_sd, .ctl(TRUE, iter = 3L))
-    Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
-    expect_equal(sum(grepl("the fit starts again", .r$msg)), 1L)
-    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    expect_equal(sum(grepl("the fit starts again", .r$msg)), 0L)
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    expect_gt(.r$fit$env$nOuterFdInd, 0L)
   })
 
   test_that("adjointGrad = TRUE never changes the objective: every error distribution, FOCEI and Laplace", {
