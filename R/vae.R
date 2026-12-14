@@ -499,6 +499,7 @@ vaeControl <- function(
   literalFix = TRUE,
   literalFixRes = TRUE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   calcTables = TRUE,
   compress = FALSE,
   adjObf = TRUE,
@@ -624,6 +625,7 @@ vaeControl <- function(
   objf <- match.arg(objf)
   covMethod <- .covMethodArg(covMethod, match.arg(covMethod))
   addProp <- match.arg(addProp)
+  propZero <- match.arg(propZero)
   eventSens <- match.arg(eventSens)
 
   .xtra <- list(...)
@@ -736,6 +738,7 @@ vaeControl <- function(
     literalFix = literalFix,
     literalFixRes = literalFixRes,
     addProp = addProp,
+    propZero = propZero,
     calcTables = calcTables,
     compress = compress,
     corWarn = corWarn,
