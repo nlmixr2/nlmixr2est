@@ -190,6 +190,7 @@
   `outerOpt = "trust"`, which uses the analytical outer Hessian.  A fit that
   falls back to `fast = FALSE` (e.g. `linCmt()`) still uses `bobyqa`.
 
+- The inner problem keeps its subject-level values (needs an rxode2 that stamps the blocks with the model that filled them): the inner objective evaluation is 14 to 28 % faster for models with such lines, with bit-identical results (#1808).
 - FOCE `"nonmem"` with `fast = TRUE` and `etaPolish = "none"`: the eta Newton stops at the solve's noise floor instead of backtracking on solves that can no longer reduce the score, as the default `etaPolish = "newton"` already did, which removes most of its population solves (#1804).
 
 - FOCE gradient with `fast = TRUE`: the sensitivity model is no longer solved twice at the same etas when the eta Newton step leaves them unchanged; a gradient call is about 2x faster, with a bit-identical gradient (#1800).
@@ -199,6 +200,10 @@
 ## New features
 
 - The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid.  Models with a modeled `f()`/`alag()`/`rate()`/`dur()` use it too (needs nlmixr2/rxode2#2168); a layout rxode2 refuses keeps the full grid. The analytic outer Hessian of `outerOpt = "trust"` (`outerTrustHessian = "auto"`/`"analytic"`, the default for fast FOCEI) or `"nlminb"` (`outerTrustHessian = "analytic"` only; its default curvature is BFGS) reads the theta-theta rows, so a fit that uses it keeps the full grid (for FOCEI/FOCE and AGQ); the smaller grid serves the gradient-only optimizers (e.g. `outerOpt = "lbfgsb3c"`, `"nlminb"` with its default curvature, or `outerTrustHessian = "bfgs"`/`"fd"`; a custom `outerOpt` function always keeps the full grid) and `ll()`, which has no analytic outer Hessian.
+- `saemControl(nmcCov = )` runs the `covMethod = "sa"` covariance phase with
+  more Markov chains than the `nmc` estimation chains; the extra chains start
+  from the estimation chains and the estimate is unchanged.
+- The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid; a model with a modeled `f()`/`alag()`/`rate()`/`dur()` keeps the full grid too. The analytic outer Hessian of `outerOpt = "trust"` (`outerTrustHessian = "auto"`/`"analytic"`, the default for fast FOCEI) or `"nlminb"` (`outerTrustHessian = "analytic"` only; its default curvature is BFGS) reads the theta-theta rows, so a fit that uses it keeps the full grid (for FOCEI/FOCE and AGQ); the smaller grid serves the gradient-only optimizers (e.g. `outerOpt = "lbfgsb3c"`, `"nlminb"` with its default curvature, or `outerTrustHessian = "bfgs"`/`"fd"`; a custom `outerOpt` function always keeps the full grid) and `ll()`, which has no analytic outer Hessian.
 - The same smaller sensitivity grid now serves the fast `ll()` gradient (second order, and the third-order eta x eta x direction block stored once per unordered triple: warf3 ll() 516 to 240 states, about 2.5 times faster gradient) and the fast adaptive Gaussian quadrature gradient (`nAGQ > 1`), with the same gradient to solver tolerance.  The `ll()` case needs the rxode2 change in nlmixr2/rxode2 that stores third-order triples once; without it that model keeps the full grid.
 - The analytic covariance (`covMethod = "analytic"`), conditional-Hessian and AGQ Hessian
   sensitivity models now store each second-order pair once, which is the half the
@@ -1027,6 +1032,16 @@
   the package is unloaded (#1502).
 
 ### Covariance
+
+- `est = "saem"` with `covMethod = "sa"` no longer gives standard errors that
+  are too small with few chains.  The covariance phase took Louis' `E[S]E[S]'`
+  term from each iteration's chain-mean score, which carries an extra
+  `Var(S)/nmc`, so with one chain the missing information cancelled out.  It
+  now uses the score averaged over the phase's iterations (Kuhn & Lavielle
+  2005).  On `theo_sd` with `nmc = 1` the SEs went from 0.88-0.95 to
+  1.00-1.09 times the `covMethod = "linFim"` SEs.  A nearly unidentified
+  parameter can now give an indefinite information matrix, and the fit falls
+  back to `linFim` as for any other failed `sa` covariance.
 
 - `covMethod = "analytic"` no longer corrupts the heap ("free(): invalid next size",
   a crash) when the analytic information is declined and the finite-difference
