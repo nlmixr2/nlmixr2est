@@ -371,7 +371,7 @@ iagqControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5b0a09d06428>
+#> <bytecode: 0x5ccbc8a515c0>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -612,6 +612,9 @@ iagqControl()
 #> [1] 4
 #> 
 #> $finalEtaTol
+#> [1] 1
+#> 
+#> $etaPriorWeight
 #> [1] 1
 #> 
 #> $aboveStartTol
@@ -1301,6 +1304,18 @@ iagqControl()
 #> 
 #> $agqCenter
 #> [1] "mode"
+#> 
+#> $agqCheck
+#> [1] FALSE
+#> 
+#> $agqCheckTol
+#> [1] 0.1
+#> 
+#> $agqRefine
+#> [1] FALSE
+#> 
+#> $agqRefineMax
+#> [1] 9
 #> 
 #> $sensMethod
 #> [1] "default"

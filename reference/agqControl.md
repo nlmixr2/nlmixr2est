@@ -16,7 +16,11 @@ agqControl(
   agqRule = c("hermite", "legendre", "stieltjes"),
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
-  agqCenter = c("mode", "start", "prior")
+  agqCenter = c("mode", "start", "prior"),
+  agqCheck = FALSE,
+  agqCheckTol = 0.1,
+  agqRefine = FALSE,
+  agqRefineMax = 9L
 )
 ```
 
@@ -99,6 +103,32 @@ agqControl(
   stage of NONMEM's \`STIELTJES\`). \`"prior"\` uses one grid on \`N(0,
   Omega)\` for every subject, which needs a fine grid when the data are
   informative. Only \`"mode"\` has an analytic gradient and covariance.
+
+- agqCheck:
+
+  When \`TRUE\`, an \`est="agq"\` fit's objective is re-evaluated at the
+  final estimates with \`nAGQ\` and \`nAGQ + 2\` nodes per eta, without
+  re-optimizing, and \`\$runInfo\` notes a change larger than
+  \`agqCheckTol\`. The result is kept as \`fit\$agqCheck\` and the
+  per-subject contributions as \`fit\$agqCheckInd\`. Skipped (with a
+  note) for \`agqRule="stieltjes"\` and when the finer grid has more
+  than 1e4 nodes, and skipped for fits with \`maxOuterIterations = 0\`.
+
+- agqCheckTol:
+
+  The objective change that \`agqCheck\` reports.
+
+- agqRefine:
+
+  When \`TRUE\` (implies \`agqCheck = TRUE\`), a single-eta
+  \`est="agq"\` fit whose objective moves by more than \`agqCheckTol\`
+  is re-fit from its estimates with \`nAGQ + 2\`, repeated until the
+  check passes or \`nAGQ\` would exceed \`agqRefineMax\`. Each step is
+  noted in \`\$runInfo\`.
+
+- agqRefineMax:
+
+  The largest \`nAGQ\` that \`agqRefine\` re-fits with.
 
 ## Value
 
@@ -406,7 +436,7 @@ agqControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5b0a09d06428>
+#> <bytecode: 0x5ccbc8a515c0>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -647,6 +677,9 @@ agqControl()
 #> [1] 4
 #> 
 #> $finalEtaTol
+#> [1] 1
+#> 
+#> $etaPriorWeight
 #> [1] 1
 #> 
 #> $aboveStartTol
@@ -1336,6 +1369,18 @@ agqControl()
 #> 
 #> $agqCenter
 #> [1] "mode"
+#> 
+#> $agqCheck
+#> [1] FALSE
+#> 
+#> $agqCheckTol
+#> [1] 0.1
+#> 
+#> $agqRefine
+#> [1] FALSE
+#> 
+#> $agqRefineMax
+#> [1] 9
 #> 
 #> $sensMethod
 #> [1] "default"

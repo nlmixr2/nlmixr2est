@@ -170,6 +170,7 @@ foceiControl(
   etaRestart = 4L,
   finalEtaTol = 1,
   aboveStartTol = 0.01,
+  etaPriorWeight = 1,
   stopFile = NULL,
   maxTime = NULL,
   shrinkEtaWarn = 30,
@@ -214,6 +215,10 @@ foceiControl(
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
   agqCenter = c("mode", "start", "prior"),
+  agqCheck = FALSE,
+  agqCheckTol = 0.1,
+  agqRefine = FALSE,
+  agqRefineMax = 9L,
   sensMethod = c("default", "forward"),
   linCmtSensCarry = c("auto", "none"),
   zeroTheta = 0.001,
@@ -1569,6 +1574,18 @@ foceiControl(
   magnitude (at least 0.1 objective units). Use \`NA\` or \`Inf\` to
   disable.
 
+- etaPriorWeight:
+
+  Weight on the random-effect prior of the individual (inner) objective:
+  a positive scalar, or one value per eta (named by eta, or in omega
+  diagonal order). The prior becomes \`eta' W Omega^-1 W eta\` with \`W
+  = diag(sqrt(etaPriorWeight))\`: a scalar multiplies the prior term,
+  and the precision between two etas is scaled by \`sqrt(w_i \* w_j)\`.
+  Values below 1 loosen the prior and values above 1 tighten it; \`1\`
+  (default) leaves the fit unchanged. Only for fits without outer
+  iterations (\`est = "posthoc"\`); the reported objective is then not a
+  marginal likelihood.
+
 - stopFile:
 
   Path of a file that, once created, stops the estimation gracefully:
@@ -1885,6 +1902,32 @@ foceiControl(
   stage of NONMEM's \`STIELTJES\`). \`"prior"\` uses one grid on \`N(0,
   Omega)\` for every subject, which needs a fine grid when the data are
   informative. Only \`"mode"\` has an analytic gradient and covariance.
+
+- agqCheck:
+
+  When \`TRUE\`, an \`est="agq"\` fit's objective is re-evaluated at the
+  final estimates with \`nAGQ\` and \`nAGQ + 2\` nodes per eta, without
+  re-optimizing, and \`\$runInfo\` notes a change larger than
+  \`agqCheckTol\`. The result is kept as \`fit\$agqCheck\` and the
+  per-subject contributions as \`fit\$agqCheckInd\`. Skipped (with a
+  note) for \`agqRule="stieltjes"\` and when the finer grid has more
+  than 1e4 nodes, and skipped for fits with \`maxOuterIterations = 0\`.
+
+- agqCheckTol:
+
+  The objective change that \`agqCheck\` reports.
+
+- agqRefine:
+
+  When \`TRUE\` (implies \`agqCheck = TRUE\`), a single-eta
+  \`est="agq"\` fit whose objective moves by more than \`agqCheckTol\`
+  is re-fit from its estimates with \`nAGQ + 2\`, repeated until the
+  check passes or \`nAGQ\` would exceed \`agqRefineMax\`. Each step is
+  noted in \`\$runInfo\`.
+
+- agqRefineMax:
+
+  The largest \`nAGQ\` that \`agqRefine\` re-fits with.
 
 - sensMethod:
 

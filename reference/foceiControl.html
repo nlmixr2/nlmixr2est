@@ -210,6 +210,7 @@
 <span>  etaRestart <span class="op">=</span> <span class="fl">4L</span>,</span>
 <span>  finalEtaTol <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  aboveStartTol <span class="op">=</span> <span class="fl">0.01</span>,</span>
+<span>  etaPriorWeight <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  stopFile <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  maxTime <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  shrinkEtaWarn <span class="op">=</span> <span class="fl">30</span>,</span>
@@ -254,6 +255,10 @@
 <span>  agqNsd <span class="op">=</span> <span class="fl">3</span>,</span>
 <span>  agqGrid <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>nr <span class="op">=</span> <span class="fl">3</span>, ns <span class="op">=</span> <span class="fl">2</span>, r0 <span class="op">=</span> <span class="fl">0.6</span>, r1 <span class="op">=</span> <span class="fl">0.9</span><span class="op">)</span>,</span>
 <span>  agqCenter <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"mode"</span>, <span class="st">"start"</span>, <span class="st">"prior"</span><span class="op">)</span>,</span>
+<span>  agqCheck <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  agqCheckTol <span class="op">=</span> <span class="fl">0.1</span>,</span>
+<span>  agqRefine <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  agqRefineMax <span class="op">=</span> <span class="fl">9L</span>,</span>
 <span>  sensMethod <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"default"</span>, <span class="st">"forward"</span><span class="op">)</span>,</span>
 <span>  linCmtSensCarry <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"none"</span><span class="op">)</span>,</span>
 <span>  zeroTheta <span class="op">=</span> <span class="fl">0.001</span>,</span>
@@ -1613,6 +1618,17 @@ of its magnitude (at least 0.1 objective units).  Use `NA` or `Inf` to
 disable.</p></dd>
 
 
+<dt id="arg-etapriorweight">etaPriorWeight<a class="anchor" aria-label="anchor" href="#arg-etapriorweight"></a></dt>
+<dd><p>Weight on the random-effect prior of the
+individual (inner) objective: a positive scalar, or one value per eta
+(named by eta, or in omega diagonal order).  The prior becomes
+`eta' W Omega^-1 W eta` with `W = diag(sqrt(etaPriorWeight))`: a scalar
+multiplies the prior term, and the precision between two etas is scaled
+by `sqrt(w_i * w_j)`.  Values below 1 loosen the prior and values above 1
+tighten it; `1` (default) leaves the fit unchanged.  Only for fits without outer iterations (`est = "posthoc"`);
+the reported objective is then not a marginal likelihood.</p></dd>
+
+
 <dt id="arg-stopfile">stopFile<a class="anchor" aria-label="anchor" href="#arg-stopfile"></a></dt>
 <dd><p>Path of a file that, once created, stops the estimation
 gracefully: the run ends at its current state (for FOCEi, the lowest
@@ -1934,6 +1950,32 @@ stage of NONMEM's `STIELTJES`).
 `"prior"` uses one grid on `N(0, Omega)` for every subject, which needs
 a fine grid when the data are informative.  Only `"mode"` has an
 analytic gradient and covariance.</p></dd>
+
+
+<dt id="arg-agqcheck">agqCheck<a class="anchor" aria-label="anchor" href="#arg-agqcheck"></a></dt>
+<dd><p>When `TRUE`, an `est="agq"` fit's objective is
+re-evaluated at the final estimates with `nAGQ` and `nAGQ + 2` nodes
+per eta, without re-optimizing, and `$runInfo` notes a change larger
+than `agqCheckTol`.  The result is kept as `fit$agqCheck` and the
+per-subject contributions as `fit$agqCheckInd`.  Skipped (with a note)
+for `agqRule="stieltjes"` and when the finer grid has more than 1e4
+nodes, and skipped for fits with `maxOuterIterations = 0`.</p></dd>
+
+
+<dt id="arg-agqchecktol">agqCheckTol<a class="anchor" aria-label="anchor" href="#arg-agqchecktol"></a></dt>
+<dd><p>The objective change that `agqCheck` reports.</p></dd>
+
+
+<dt id="arg-agqrefine">agqRefine<a class="anchor" aria-label="anchor" href="#arg-agqrefine"></a></dt>
+<dd><p>When `TRUE` (implies `agqCheck = TRUE`), a single-eta
+`est="agq"` fit whose objective moves by more than `agqCheckTol` is
+re-fit from its estimates with `nAGQ + 2`, repeated until the check
+passes or `nAGQ` would exceed `agqRefineMax`.  Each step is noted in
+`$runInfo`.</p></dd>
+
+
+<dt id="arg-agqrefinemax">agqRefineMax<a class="anchor" aria-label="anchor" href="#arg-agqrefinemax"></a></dt>
+<dd><p>The largest `nAGQ` that `agqRefine` re-fits with.</p></dd>
 
 
 <dt id="arg-sensmethod">sensMethod<a class="anchor" aria-label="anchor" href="#arg-sensmethod"></a></dt>

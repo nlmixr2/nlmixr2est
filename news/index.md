@@ -220,6 +220,14 @@
 
 ### New features
 
+- `foceiControl(etaPriorWeight=)` weights the random-effect prior of the
+  individual objective for `est = "posthoc"`: a scalar, or one value per
+  eta, giving the prior `eta' W Omega^-1 W eta` with
+  `W = diag(sqrt(w))`. Weights below 1 loosen the prior and above 1
+  tighten it; the default `1` is unchanged. A fit with outer iterations
+  refuses weights other than 1
+  ([\#1736](https://github.com/nlmixr2/nlmixr2est/issues/1736)).
+
 - `est = "saem"` now refines its non-mu-referenced thetas by default
   with one step-halved Newton step per iteration from exact
   sensitivities of the saem model
@@ -360,6 +368,16 @@
   root-mean-square form `(1 - sqrt(mean(eta^2)/omega)) * 100` that some
   other tools report; the existing centred rows are unchanged
   ([\#1728](https://github.com/nlmixr2/nlmixr2est/issues/1728)).
+
+- `agqControl(agqCheck = TRUE)` re-evaluates an `est = "agq"` objective
+  at the final estimates with `nAGQ` and `nAGQ + 2` nodes, without
+  re-optimizing, and notes in `$runInfo` a change above `agqCheckTol`.
+  The comparison is kept as `fit$agqCheck` and the per-subject
+  contributions as `fit$agqCheckInd`
+  ([\#1745](https://github.com/nlmixr2/nlmixr2est/issues/1745)). With
+  `agqRefine = TRUE`, a single-eta fit is re-fit from its estimates with
+  `nAGQ + 2` until the check passes or `nAGQ` would exceed
+  `agqRefineMax`.
 
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel
   steps in SAEM’s first iteration, previously hard-coded at 20
@@ -2104,6 +2122,19 @@
   no longer leaves R’s error handling broken. The error passed through
   R’s own frames while it unwound, and the next R error could crash the
   session; it is now held until those frames have returned.
+
+- [`addCondDist()`](https://nlmixr2.github.io/nlmixr2est/reference/addCondDist.md)
+  on a SAEM fit that stopped early (autoStop, plateau, `stopFile`,
+  `maxTime`) now draws from the last half of the `nEm` iterations that
+  ran, not of the configured `nEm`, so the draws no longer reach back
+  into burn-in
+  ([\#1755](https://github.com/nlmixr2/nlmixr2est/issues/1755)).
+
+- [`etaSamples()`](https://nlmixr2.github.io/nlmixr2est/reference/etaSamples.md)
+  on a SAEM fit with `nBurn = "auto"` now counts the `nEm` iterations
+  from the burn-in the fit used, not from `nBurnMax`, so it reuses the
+  fit’s own chains instead of running a new MCMC
+  ([\#1755](https://github.com/nlmixr2/nlmixr2est/issues/1755)).
 
 #### NPDE
 
