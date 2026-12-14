@@ -155,13 +155,19 @@ nmTest({
       "function() {\n",
       "ini({\n",
       "tka <- 0.45; tcl <- 1; tv <- 3.45; add.sd <- 0.7\n",
-      om, "\n",
+      om,
+      "\n",
       if (iov) "eta.v ~ 0.1; iov.cl ~ 0.1 | occ\n",
-      prior, "\n",
+      prior,
+      "\n",
       "})\n",
       "model({\n",
       "ka <- exp(tka + eta.ka)\n",
-      if (iov) "cl <- exp(tcl + eta.cl + iov.cl); v <- exp(tv + eta.v)\n" else "cl <- exp(tcl + eta.cl); v <- exp(tv)\n",
+      if (iov) {
+        "cl <- exp(tcl + eta.cl + iov.cl); v <- exp(tv + eta.v)\n"
+      } else {
+        "cl <- exp(tcl + eta.cl); v <- exp(tv)\n"
+      },
       "linCmt() ~ add(add.sd)\n",
       "})\n",
       "}"
