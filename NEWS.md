@@ -12,8 +12,10 @@
   estimate.  A population likelihood penalty on a residual-error parameter
   now reaches saem's residual M-step too.
   `saemControl(priorMethod=)` picks the omega convention, as
-  `foceiControl(priorMethod=)` does.  A prior on an occasion variance is
-  still refused.
+  `foceiControl(priorMethod=)` does.  Priors on omega (`invWishart()`, or a
+  normal prior on an omega element) reach the omega M-step, including an
+  occasion variance under `iovMethod = "twoLevel"` or `"theta"`;
+  `iovMethod = "collapsed"` refuses priors.
 
 - Laplace/AGQ fits that use the exact inner Hessian now warn, once at the final
   estimates, naming the subjects whose `-H_i` is indefinite or has
