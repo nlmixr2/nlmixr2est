@@ -93,6 +93,7 @@ foceiControl(
   covTryHarder = FALSE,
   outerOpt = c("bobyqa", "nlminb", "lbfgsb3c", "L-BFGS-B", "mma", "lbfgsbLG", "slsqp",
     "uobyqa", "newuoa", "trust"),
+  outerOptFallback = "bobyqa",
   innerOpt = c("auto", "trust", "n1qn1", "lbfgsb3c", "steihaug", "newuoa"),
   innerHessian = c("focei", "conditional"),
   detHessian = c("focei", "conditional"),
@@ -170,6 +171,7 @@ foceiControl(
   etaRestart = 4L,
   finalEtaTol = 1,
   aboveStartTol = 0.01,
+  etaPriorWeight = 1,
   stopFile = NULL,
   maxTime = NULL,
   shrinkEtaWarn = 30,
@@ -192,6 +194,7 @@ foceiControl(
   indTolRelax = TRUE,
   gradProgressOfvTime = 10,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   badSolveObjfAdj = 100,
   compress = FALSE,
   rxControl = NULL,
@@ -214,6 +217,10 @@ foceiControl(
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
   agqCenter = c("mode", "start", "prior"),
+  agqCheck = FALSE,
+  agqCheckTol = 0.1,
+  agqRefine = FALSE,
+  agqRefineMax = 9L,
   sensMethod = c("default", "forward"),
   linCmtSensCarry = c("auto", "none"),
   zeroTheta = 0.001,
@@ -875,7 +882,15 @@ for supported Gaussian FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients on
 curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 (\pkg{RcppTrust}) built on that same Hessian; see
 \code{outerTrustHessian}; it is the default for fast FOCEi.  A parameter
-whose steps keep leaving the box is held on its bound.}
+whose steps keep leaving the box is held on its bound.  Other optimizers
+can be added with \code{\link[=foceiOuterOptRegister]{foceiOuterOptRegister()}}; \code{outerOpt} may also be
+an optimizer function itself.}
+
+\item{outerOptFallback}{Bounded derivative-free outer optimizer (a registered name)
+that replaces a gradient-based \code{outerOpt} when \code{fast=TRUE} and
+the first outer gradient is not analytic: a finite-difference gradient of
+the inner problem's noisy objective can stop a gradient-based optimizer
+early.  \code{"none"} keeps \code{outerOpt}.}
 
 \item{innerOpt}{optimization method for the inner (per-subject eta)
     problem: `"auto"` (default), `"trust"` (RcppTrust trust-region Newton,
@@ -1113,9 +1128,9 @@ be mu-referenced are internally rewritten as mu-referenced
 covariates and restored after optimization. Mirrors
 \code{saemControl(muRefCovAlg=)}/\code{nlmeControl(muRefCovAlg=)};
 for \code{foceiControl()} only takes effect when
-\code{muModel != "none"}.  This includes mu5: a multiplicative 0/1
-covariate effect `exp(tcl + eta.cl) * (1 + clSex*SEX)` is fit as
-`exp(tcl + eta.cl + log(1 + clSex)*SEX)` and `clSex` is reported.}
+\code{muModel != "none"}.  This includes the mu5/mu6/mu7 forms
+(`(1 + clSex*SEX)`, `(WT/70)^clWt` and `tcl*exp(eta.cl)`), see
+\code{saemControl(muRefCovAlg=)}.}
 
 \item{muModelTol}{Convergence tolerance for the mu-referenced-FOCEI-family
 "re-optimize etas, then regress" cycle (\code{muModel != "none"}):
@@ -1289,6 +1304,15 @@ above the objective at the initial estimates by more than this fraction
 of its magnitude (at least 0.1 objective units).  Use `NA` or `Inf` to
 disable.}
 
+\item{etaPriorWeight}{Weight on the random-effect prior of the
+individual (inner) objective: a positive scalar, or one value per eta
+(named by eta, or in omega diagonal order).  The prior becomes
+`eta' W Omega^-1 W eta` with `W = diag(sqrt(etaPriorWeight))`: a scalar
+multiplies the prior term, and the precision between two etas is scaled
+by `sqrt(w_i * w_j)`.  Values below 1 loosen the prior and values above 1
+tighten it; `1` (default) leaves the fit unchanged.  Only for fits without outer iterations (`est = "posthoc"`);
+the reported objective is then not a marginal likelihood.}
+
 \item{stopFile}{Path of a file that, once created, stops the estimation
 gracefully: the run ends at its current state (for FOCEi, the lowest
 objective evaluated so far), removes the file, notes the stop in
@@ -1392,6 +1416,14 @@ or `"combined2"`, where variances add:
 \deqn{y = f + \sqrt{a^2 + b^2\times f^{2\times c}} \times \varepsilon}{y = f + sqrt(a^2 + b^2*(f^c)^2)*err}.
 Here y = observed, f = predicted, a = additive sd, b = proportional/power
 sd, c = power exponent (1 in the proportional case).}
+
+\item{propZero}{How a residual error that scales the prediction treats a
+prediction of exactly 0.  `"focei"` (default) uses the prediction as is:
+a residual variance of 0 is taken as 1 and a tiny one is floored, as the
+FOCEi likelihood always has, for every endpoint and estimation method.
+`"legacy"` keeps each method's earlier handling (for example a
+`dnorm()` endpoint's unguarded variance, or rxode2ll's `llikNorm()` in
+the nlm family).}
 
 \item{badSolveObjfAdj}{The objective function adjustment when the
 ODE system cannot be solved.  It is based on each individual bad
@@ -1523,6 +1555,24 @@ stage of NONMEM's `STIELTJES`).
 `"prior"` uses one grid on `N(0, Omega)` for every subject, which needs
 a fine grid when the data are informative.  Only `"mode"` has an
 analytic gradient and covariance.}
+
+\item{agqCheck}{When `TRUE`, an `est="agq"` fit's objective is
+re-evaluated at the final estimates with `nAGQ` and `nAGQ + 2` nodes
+per eta, without re-optimizing, and `$runInfo` notes a change larger
+than `agqCheckTol`.  The result is kept as `fit$agqCheck` and the
+per-subject contributions as `fit$agqCheckInd`.  Skipped (with a note)
+for `agqRule="stieltjes"` and when the finer grid has more than 1e4
+nodes, and skipped for fits with `maxOuterIterations = 0`.}
+
+\item{agqCheckTol}{The objective change that `agqCheck` reports.}
+
+\item{agqRefine}{When `TRUE` (implies `agqCheck = TRUE`), a single-eta
+`est="agq"` fit whose objective moves by more than `agqCheckTol` is
+re-fit from its estimates with `nAGQ + 2`, repeated until the check
+passes or `nAGQ` would exceed `agqRefineMax`.  Each step is noted in
+`$runInfo`.}
+
+\item{agqRefineMax}{The largest `nAGQ` that `agqRefine` re-fits with.}
 
 \item{sensMethod}{Method used to compute the ODE parameter sensitivities.
 `"forward"` uses the classic variational (forward) sensitivity ODEs;

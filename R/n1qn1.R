@@ -83,6 +83,7 @@ n1qn1Control <- function(
   literalFix = TRUE,
   literalFixRes = TRUE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   eventSens = c("jump", "fd"),
   sensMethod = c("default", "forward"),
   calcTables = TRUE,
@@ -217,6 +218,7 @@ n1qn1Control <- function(
     scaleTo = scaleTo,
 
     addProp = match.arg(addProp),
+    propZero = match.arg(propZero),
     eventSens = match.arg(eventSens),
     sensMethod = match.arg(sensMethod),
     calcTables = calcTables,
