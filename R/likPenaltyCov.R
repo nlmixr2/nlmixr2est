@@ -75,6 +75,69 @@
   .hs
 }
 
+#' The fit's natural-scale thetas and ini()-ordered omega
+#' @param fit the finalized fit
+#' @return list of `theta` (named, theta order), `omega` and `etaNames`, or
+#'   `NULL` when the omega cannot be ordered
+#' @noRd
+.likPenaltyCovPoint <- function(fit) {
+  .iniDf <- fit$iniDf
+  .th <- .iniDf[!is.na(.iniDf$ntheta), , drop = FALSE]
+  .th <- .th[order(.th$ntheta), , drop = FALSE]
+  .theta <- stats::setNames(.th$est, .th$name)
+  .fixef <- tryCatch(fit$theta, error = function(e) NULL)
+  .w <- intersect(names(.fixef), names(.theta))
+  .theta[.w] <- .fixef[.w]
+  .etaNames <- .likPenaltyEtaNames(.iniDf)
+  .om <- tryCatch(.omegaMatrix(fit$omega), error = function(e) NULL)
+  if (!is.matrix(.om) || !all(.etaNames %in% colnames(.om))) {
+    return(NULL)
+  }
+  list(theta = .theta, omega = .om[.etaNames, .etaNames, drop = FALSE], etaNames = .etaNames)
+}
+
+#' A covariance with the prior's curvature added to its information
+#'
+#' Only the finite block is updated; an unidentified (NA) row stays NA.
+#' @param cov named covariance
+#' @param pt `.likPenaltyCovPoint()` of the fit
+#' @return the updated covariance, or `NULL` when the prior does not reach it
+#' @noRd
+.likPenaltyCovPriorAdd <- function(cov, pt) {
+  .ok <- is.finite(diag(cov))
+  .ok <- .ok & apply(is.finite(cov[, .ok, drop = FALSE]), 1L, all)
+  if (!any(.ok)) {
+    return(NULL)
+  }
+  .c <- cov[.ok, .ok, drop = FALSE]
+  .map <- .likPenaltyCovMap(rownames(.c), names(pt$theta), pt$etaNames)
+  .x <- ifelse(
+    !is.na(.map$theta),
+    pt$theta[.map$theta],
+    ifelse(!is.na(.map$i), pt$omega[cbind(.map$i, .map$j)], NA_real_)
+  )
+  .use <- !is.na(.x)
+  if (!any(.use)) {
+    return(NULL)
+  }
+  .map <- lapply(.map, function(v) v[.use])
+  .h <- pmax(1e-3 * sqrt(diag(.c))[.use], 1e-6 * pmax(1, abs(.x[.use])))
+  .hp <- .likPenaltyCovPriorHess(.x[.use], .map, as.double(pt$theta), pt$omega, .h)
+  .info <- tryCatch(solve(.c), error = function(e) NULL)
+  if (is.null(.info) || !all(is.finite(.hp)) || all(.hp == 0)) {
+    return(NULL)
+  }
+  .info[.use, .use] <- .info[.use, .use] + 0.5 * .hp
+  .new <- tryCatch(solve(.info), error = function(e) NULL)
+  if (is.null(.new) || !all(is.finite(diag(.new))) || any(diag(.new) <= 0)) {
+    warning("prior curvature left the covariance not positive definite", call. = FALSE)
+    return(NULL)
+  }
+  .ret <- cov
+  .ret[.ok, .ok] <- (.new + t(.new)) / 2
+  .ret
+}
+
 #' Fold the `ini({})` prior's curvature into a saem fit's covariance
 #'
 #' saem's covariance methods (`"linFim"`, `"fim"`, `"sa"`, ...) are the
@@ -90,7 +153,8 @@
   }
   .fEnv <- if (is.environment(fit)) fit else fit$env
   .cov <- tryCatch(fit$cov, error = function(e) NULL)
-  if (!is.matrix(.cov) || is.null(rownames(.cov)) || !all(is.finite(.cov))) {
+  .pt <- .likPenaltyCovPoint(fit)
+  if (!is.matrix(.cov) || is.null(rownames(.cov)) || is.null(.pt)) {
     return(invisible(FALSE))
   }
   .lab <- tryCatch(as.character(fit$covMethod), error = function(e) "")
@@ -98,49 +162,19 @@
     warning("prior curvature not added to a sandwich covariance", call. = FALSE)
     return(invisible(FALSE))
   }
-  .iniDf <- fit$iniDf
-  .th <- .iniDf[!is.na(.iniDf$ntheta), , drop = FALSE]
-  .th <- .th[order(.th$ntheta), , drop = FALSE]
-  .theta <- stats::setNames(.th$est, .th$name)
-  .fixef <- tryCatch(fit$theta, error = function(e) NULL)
-  .w <- intersect(names(.fixef), names(.theta))
-  .theta[.w] <- .fixef[.w]
-  .etaNames <- .likPenaltyEtaNames(.iniDf)
-  .om <- tryCatch(.omegaMatrix(fit$omega), error = function(e) NULL)
-  if (!is.matrix(.om) || !all(.etaNames %in% colnames(.om))) {
+  .new <- .likPenaltyCovPriorAdd(.cov, .pt)
+  if (is.null(.new)) {
     return(invisible(FALSE))
   }
-  .om <- .om[.etaNames, .etaNames, drop = FALSE]
-  .nm <- rownames(.cov)
-  .map <- .likPenaltyCovMap(.nm, names(.theta), .etaNames)
-  .x <- ifelse(
-    !is.na(.map$theta),
-    .theta[.map$theta],
-    ifelse(!is.na(.map$i), .om[cbind(.map$i, .map$j)], NA_real_)
-  )
-  .use <- !is.na(.x)
-  if (!any(.use)) {
-    return(invisible(FALSE))
-  }
-  .map <- lapply(.map, function(v) v[.use])
-  .h <- pmax(1e-3 * sqrt(diag(.cov))[.use], 1e-6 * pmax(1, abs(.x[.use])))
-  .hp <- .likPenaltyCovPriorHess(.x[.use], .map, as.double(.theta), .om, .h)
-  if (!all(is.finite(.hp)) || all(.hp == 0)) {
-    return(invisible(FALSE))
-  }
-  .info <- tryCatch(solve(.cov), error = function(e) NULL)
-  if (is.null(.info)) {
-    return(invisible(FALSE))
-  }
-  .info[.use, .use] <- .info[.use, .use] + 0.5 * .hp
-  .new <- tryCatch(solve(.info), error = function(e) NULL)
-  if (is.null(.new) || !all(is.finite(diag(.new))) || any(diag(.new) <= 0)) {
-    warning("prior curvature left the covariance not positive definite", call. = FALSE)
-    return(invisible(FALSE))
-  }
-  dimnames(.new) <- dimnames(.cov)
   if (exists("covR", envir = .fEnv, inherits = FALSE)) {
     rm("covR", envir = .fEnv)
   }
-  invisible(isTRUE(.covInstall(.fEnv, .new, .lab, warn = FALSE, stash = FALSE)))
+  if (all(is.finite(.new))) {
+    return(invisible(isTRUE(.covInstall(.fEnv, .new, .lab, warn = FALSE, stash = FALSE))))
+  }
+  # a partial (NA row) covariance: .covInstall() refuses it, as saem's own does not
+  assign("cov", .new, envir = .fEnv)
+  .updateParFixedRefreshSeFromCov(.fEnv, .new)
+  .nlmixr2CovConditionUpdate(.fEnv)
+  invisible(TRUE)
 }
