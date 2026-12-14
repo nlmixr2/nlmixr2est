@@ -5506,7 +5506,7 @@ public:
             if (resFixed[offsetR] == 1 && kiter > (unsigned int)(nb_fixResid)) {
               ares(b) = resValue[offsetR];
             } else {
-              ares(b) = resPenClosed(b, nSig2, statrese[b], sqrt(sig2));
+              ares(b) = resPenClosedSig2(b, nSig2, statrese[b], sig2);
             }
           }
           break;
@@ -5516,7 +5516,7 @@ public:
               bres(b) = resValue[offsetR];
             } else {
               if (sig2 == 0) sig2 = 1;
-              bres(b) = resPenClosed(b, nSig2, statrese[b], sqrt(sig2));
+              bres(b) = resPenClosedSig2(b, nSig2, statrese[b], sig2);
             }
           }
           break;
@@ -7068,6 +7068,14 @@ private:
     case 2: return cres(b);
     default: return lres(b);
     }
+  }
+
+  // resPenClosed() from the variance sig2, which then holds the penalized
+  // variance (the Louis information reads it as sigma2)
+  double resPenClosedSig2(int b, double n, double ssr, double &sig2) {
+    const double s0 = sqrt(sig2), s = resPenClosed(b, n, ssr, s0);
+    if (s != s0) sig2 = s * s;
+    return s;
   }
 
   // The residual values the penalty reads after endpoint b's update
