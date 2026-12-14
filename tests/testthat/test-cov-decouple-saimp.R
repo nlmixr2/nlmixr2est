@@ -54,8 +54,8 @@ nmTest({
     expect_identical(.covRecomputeControlFrom(.fi$env$foceiControl, "imp"), .ic)
     # a refit at the estimates (the objective gradient) does not recompute it
     .recordCovRecompute()
-    .g <- .foceiGradDirect(.fi)
-    expect_true(is.numeric(.g) && length(.g) > 0L)
+    .g <- .foceiObjGradRefit(.fi, .fi$finalUi, forceFast = TRUE)
+    expect_true(is.finite(.g$objective))
     expect_identical(.covRecomputeSeen$ctl, list())
     expect_identical(.covNoneControl(.fi$env$foceiControl)$covMethodDeferred, NA_character_)
     # the same options are already installed; the defaults recompute
