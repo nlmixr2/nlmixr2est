@@ -46,6 +46,26 @@
   not solve is repeated at the fit's tolerance, or the gradient is declined,
   instead of using a one-sided difference.
 
+- The table columns of a fit with a bounded-transformed theta (a bounded
+  theta under `saem`, or a mu5 `(1 + clSex*SEX)` effect) are computed from the
+  model as written; they solved the transformed model with the reported
+  values, e.g. `expit(fr)` for `fr` and `exp(clSex)` for `1 + clSex`, or
+  failed when the model read a covariate that only the mu-referenced
+  model's data had replaced.
+
+- A bounded theta in a model with an `if`/`else` block of more than one
+  statement no longer fails to parse when the bounded transform rewrites the
+  model.
+
+- A `linCmt()` model with occasion variability (IOV) and a covariate outside
+  `exp()` (e.g. `v <- tv * exp(eta.v + iov.v) * (WT / 70)^b`) no longer fails
+  to solve: the sensitivity carry read the covariate as 0 at each subject's
+  first record.  The same model under the mu7 rewrite now has its tables.
+
+- `saemControl(iovMethod = "twoLevel")` is kept for a parameter that the
+  mu5/mu6/mu7 rewrites mu-reference (#1724); it fell back to
+  `iovMethod = "theta"` because the IOV step read the model before the rewrite.
+
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
   the sensitivity carry for that covariate.  The unneeded carry columns made the
@@ -273,6 +293,36 @@
 - `nlmixr2ModelAverageSim()` simulates a new scenario from a model average:
   each subject's model is drawn with its weight and returned in the `model`
   column, with that model's `pred`, `ipred` and `sim` (#1735).
+- A power-law covariate written outside `exp()`, as in
+  `exp(tcl + eta.cl) * (WT/70)^clWt`, `exp(tcl) * exp(eta.cl) / (WT/70)^clWt`
+  or with the base computed in the model, is now fit by every mu-referenced
+  method (except with `fast = TRUE`) as the equivalent
+  `exp(tcl + eta.cl + clWt*log(WT/70))`, so `clWt` is mu-referenced ("mu6",
+  noted as `mu6 item:` in the fit).  The fit reports the model as written
+  (#1724).
+- A natural-scale typical value, as in `v <- tv * exp(eta.v)`, is now fit by
+  every mu-referenced method (except with `fast = TRUE`) as the equivalent
+  `exp(log(tv) + eta.v)`, or `-exp(log(-tv) + eta.v)` for a negative one, with
+  `tv` and its standard error back-transformed for the report ("mu7", noted
+  as `mu7 item:`; it combines with mu5/mu6 factors on the same line).  The
+  bounds pick the sign; with an open bound the start does, and a note says
+  the other sign is excluded.  Finite bounds on both sides of 0, or a start
+  of 0, keep the model as written.  The bounds stay in force as `log(bounds)` (or
+  `log(-bounds)`) on the log-scale theta wherever the method enforces bounds
+  (`saem` and the focei family); otherwise a note says they are not (#1724).
+- The mu6 and mu7 forms are also found when the parameter is built over
+  several lines, as in `tvv <- tv * (WT/70)^b` then `v <- tvv * exp(eta.v)`:
+  the parameter is read as symengine loads the model, and the intermediates
+  it no longer needs are left out of the fit.  Every rewrite is checked to
+  give the model's own values, and the tables report the intermediates as
+  written (#1724).
+- The mu5 form `(1 + theta*SEX)` (#1315) is now part of the same rewrite
+  engine, so it combines with mu6 and mu7 on one line and is read through
+  intermediates too; it is noted as `mu5 item:` (#1724).
+- A parameter assigned through an `if`/`else` (including `else if`, an `if`
+  with no `else`, and the parameter line itself in an `if`) is read as
+  symengine loads it, with the factors every branch shares taken out, so
+  the typical value is mu-referenced instead of left as written (#1724).
 - The FOCEi and nlm-family fit setups compile their prediction, inner and
   sensitivity models in the background and join them before the fit; the fit
   is unchanged.  This is on by default with an rxode2 whose background
