@@ -6,6 +6,13 @@
   tolerances, `maxOuterIterations`, `rxControl`, ...) instead of silently
   replacing the control by the defaults of `agqControl()`.
 
+- `est="saem"` accepts `ini({})` priors (#1988).  The prior is a population
+  likelihood penalty (`-2 log p`), so the mu-referenced and non-mu M-steps and
+  the objective all honor it, giving a MAP estimate.
+  `saemControl(priorMethod=)` picks the omega convention, as
+  `foceiControl(priorMethod=)` does.  A prior on an occasion variance is
+  still refused.
+
 - Laplace/AGQ fits that use the exact inner Hessian now warn, once at the final
   estimates, naming the subjects whose `-H_i` is indefinite or has
   `lambda_min / lambda_max < 1e-8`.  There the objective is ill-posed
