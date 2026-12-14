@@ -66,7 +66,8 @@ this is the solve a <code>10^-sigdig</code> optimizer needs.  The sensitivity
 (<code>atolSens</code>/<code>rtolSens</code>) tolerances match the main solve; the
 steady-state (<code>ssAtol</code>/<code>ssRtol</code>) tolerances run one order looser.
 At the default <code>sigdig = 3</code> this is <code>atol = 1e-8</code>,
-<code>rtol = 1e-6</code>.</p></dd>
+<code>rtol = 1e-6</code>.  Every derived tolerance floors <code>sigdig</code> at 2, so
+a smaller value is solved and optimized as <code>sigdig = 2</code>.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
@@ -374,14 +375,14 @@ is ignored.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     if (isTRUE(control$bobyqaStationary) &amp;&amp; !is.null(.ctl$rhobeg)) {</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         .tol &lt;- if (is.null(control$sigdig)) </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             0.01</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         else 10^(1 - control$sigdig)</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>         else 10^(1 - .sigdigTol(control$sigdig))</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         .ret &lt;- .bobyqaStationary(fn, lower, upper, .ctl, .ret, </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             tol = .tol, record = control$outerRecord, hold = control$outerHold)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     }</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     if (isTRUE(control$scaleAdapt &gt; 0L) &amp;&amp; !is.null(.ctl$rhobeg)) {</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         .tol &lt;- if (is.null(control$sigdig)) </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             0.01</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         else 10^(1 - control$sigdig)</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>         else 10^(1 - .sigdigTol(control$sigdig))</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         .ret &lt;- .bobyqaAdapt(fn, lower, upper, .ctl, .ret, tol = .tol, </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             maxLeg = control$scaleAdapt, record = control$outerRecord, </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             hold = control$outerHold)</span>
@@ -392,7 +393,7 @@ is ignored.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     .ret$value &lt;- .ret$fval</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     .ret</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> }</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;bytecode: 0x58ff5cba9208&gt;</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;bytecode: 0x60539c04aa78&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;environment: namespace:nlmixr2est&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $rhobeg</span>

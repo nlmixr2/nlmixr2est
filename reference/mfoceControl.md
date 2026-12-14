@@ -27,7 +27,9 @@ mfoceControl(
   is the solve a `10^-sigdig` optimizer needs. The sensitivity
   (`atolSens`/`rtolSens`) tolerances match the main solve; the
   steady-state (`ssAtol`/`ssRtol`) tolerances run one order looser. At
-  the default `sigdig = 3` this is `atol = 1e-8`, `rtol = 1e-6`.
+  the default `sigdig = 3` this is `atol = 1e-8`, `rtol = 1e-6`. Every
+  derived tolerance floors `sigdig` at 2, so a smaller value is solved
+  and optimized as `sigdig = 2`.
 
 - ...:
 
@@ -350,14 +352,14 @@ mfoceControl()
 #>     if (isTRUE(control$bobyqaStationary) && !is.null(.ctl$rhobeg)) {
 #>         .tol <- if (is.null(control$sigdig)) 
 #>             0.01
-#>         else 10^(1 - control$sigdig)
+#>         else 10^(1 - .sigdigTol(control$sigdig))
 #>         .ret <- .bobyqaStationary(fn, lower, upper, .ctl, .ret, 
 #>             tol = .tol, record = control$outerRecord, hold = control$outerHold)
 #>     }
 #>     if (isTRUE(control$scaleAdapt > 0L) && !is.null(.ctl$rhobeg)) {
 #>         .tol <- if (is.null(control$sigdig)) 
 #>             0.01
-#>         else 10^(1 - control$sigdig)
+#>         else 10^(1 - .sigdigTol(control$sigdig))
 #>         .ret <- .bobyqaAdapt(fn, lower, upper, .ctl, .ret, tol = .tol, 
 #>             maxLeg = control$scaleAdapt, record = control$outerRecord, 
 #>             hold = control$outerHold)
@@ -368,7 +370,7 @@ mfoceControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x58ff5cba9208>
+#> <bytecode: 0x60539c04aa78>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg

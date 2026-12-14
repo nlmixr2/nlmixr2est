@@ -403,7 +403,9 @@ nlsControl(
   is the solve a `10^-sigdig` optimizer needs. The sensitivity
   (`atolSens`/`rtolSens`) tolerances match the main solve; the
   steady-state (`ssAtol`/`ssRtol`) tolerances run one order looser. At
-  the default `sigdig = 3` this is `atol = 1e-8`, `rtol = 1e-6`.
+  the default `sigdig = 3` this is `atol = 1e-8`, `rtol = 1e-6`. Every
+  derived tolerance floors `sigdig` at 2, so a smaller value is solved
+  and optimized as `sigdig = 2`.
 
 - sigdigTable:
 

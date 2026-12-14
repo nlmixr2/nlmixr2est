@@ -373,14 +373,14 @@ described in Leary &amp; Dunlavey (2012) PAGE 2012, 19(1): 1-6.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     if (isTRUE(control$bobyqaStationary) &amp;&amp; !is.null(.ctl$rhobeg)) {</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         .tol &lt;- if (is.null(control$sigdig)) </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             0.01</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         else 10^(1 - control$sigdig)</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>         else 10^(1 - .sigdigTol(control$sigdig))</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         .ret &lt;- .bobyqaStationary(fn, lower, upper, .ctl, .ret, </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             tol = .tol, record = control$outerRecord, hold = control$outerHold)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     }</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     if (isTRUE(control$scaleAdapt &gt; 0L) &amp;&amp; !is.null(.ctl$rhobeg)) {</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         .tol &lt;- if (is.null(control$sigdig)) </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             0.01</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         else 10^(1 - control$sigdig)</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>         else 10^(1 - .sigdigTol(control$sigdig))</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         .ret &lt;- .bobyqaAdapt(fn, lower, upper, .ctl, .ret, tol = .tol, </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             maxLeg = control$scaleAdapt, record = control$outerRecord, </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             hold = control$outerHold)</span>
@@ -391,7 +391,7 @@ described in Leary &amp; Dunlavey (2012) PAGE 2012, 19(1): 1-6.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     .ret$value &lt;- .ret$fval</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     .ret</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> }</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;bytecode: 0x58ff5cba9208&gt;</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;bytecode: 0x60539c04aa78&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;environment: namespace:nlmixr2est&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $rhobeg</span>

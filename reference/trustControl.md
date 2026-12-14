@@ -386,7 +386,9 @@ trustControl(
   is the solve a `10^-sigdig` optimizer needs. The sensitivity
   (`atolSens`/`rtolSens`) tolerances match the main solve; the
   steady-state (`ssAtol`/`ssRtol`) tolerances run one order looser. At
-  the default `sigdig = 3` this is `atol = 1e-8`, `rtol = 1e-6`.
+  the default `sigdig = 3` this is `atol = 1e-8`, `rtol = 1e-6`. Every
+  derived tolerance floors `sigdig` at 2, so a smaller value is solved
+  and optimized as `sigdig = 2`.
 
 - sigdigTable:
 
@@ -500,10 +502,10 @@ print(fit)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.07230671 0.1217377 1.5864e-05      0.039       0.004 0.014        0
-#>              other
-#> elapsed 0.06393973
+#>             setup  optimize covariance preprocess postprocess table compress
+#> elapsed 0.1209966 0.2001492 1.7703e-05      0.061       0.008 0.024    0.001
+#>             other
+#> elapsed 0.0918365
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

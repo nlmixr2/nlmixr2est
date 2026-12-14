@@ -268,7 +268,9 @@ uobyqaControl(
   is the solve a `10^-sigdig` optimizer needs. The sensitivity
   (`atolSens`/`rtolSens`) tolerances match the main solve; the
   steady-state (`ssAtol`/`ssRtol`) tolerances run one order looser. At
-  the default `sigdig = 3` this is `atol = 1e-8`, `rtol = 1e-6`.
+  the default `sigdig = 3` this is `atol = 1e-8`, `rtol = 1e-6`. Every
+  derived tolerance floors `sigdig` at 2, so a smaller value is solved
+  and optimized as `sigdig = 2`.
 
 - sigdigTable:
 
@@ -388,10 +390,10 @@ print(fit2)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup   optimize covariance preprocess postprocess table compress
-#> elapsed 0.07830672 0.08562707 1.6114e-05      0.041       0.004 0.015    0.001
-#>             other
-#> elapsed 0.0620501
+#>             setup  optimize covariance preprocess postprocess table compress
+#> elapsed 0.1352039 0.1311738 1.3465e-05      0.061       0.009 0.025    0.001
+#>              other
+#> elapsed 0.09160884
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

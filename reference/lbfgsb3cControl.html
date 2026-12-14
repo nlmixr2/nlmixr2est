@@ -351,7 +351,8 @@ this is the solve a <code>10^-sigdig</code> optimizer needs.  The sensitivity
 (<code>atolSens</code>/<code>rtolSens</code>) tolerances match the main solve; the
 steady-state (<code>ssAtol</code>/<code>ssRtol</code>) tolerances run one order looser.
 At the default <code>sigdig = 3</code> this is <code>atol = 1e-8</code>,
-<code>rtol = 1e-6</code>.</p></dd>
+<code>rtol = 1e-6</code>.  Every derived tolerance floors <code>sigdig</code> at 2, so
+a smaller value is solved and optimized as <code>sigdig = 2</code>.</p></dd>
 
 
 <dt id="arg-sigdigtable">sigdigTable<a class="anchor" aria-label="anchor" href="#arg-sigdigtable"></a></dt>
@@ -454,9 +455,9 @@ warning off.</p></dd>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">── Time (sec </span><span style="color: #0000BB; font-weight: bold;">$time</span><span style="font-weight: bold;">): ──</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             setup optimize covariance preprocess postprocess table compress</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.1095339 1.181731 1.6525e-05      0.038       0.006 0.019    0.001</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>              other</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.06171835</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.1553588 1.620917 1.6231e-05      0.066        0.01 0.029    0.001</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>             other</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> elapsed 0.1077079</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="font-weight: bold;">── (</span><span style="color: #0000BB; font-weight: bold;">$parFixed</span><span style="font-weight: bold;"> or </span><span style="color: #0000BB; font-weight: bold;">$parFixedDf</span><span style="font-weight: bold;">): ──</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>

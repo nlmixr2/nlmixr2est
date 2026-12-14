@@ -303,7 +303,9 @@ lbfgsb3cControl(
   is the solve a `10^-sigdig` optimizer needs. The sensitivity
   (`atolSens`/`rtolSens`) tolerances match the main solve; the
   steady-state (`ssAtol`/`ssRtol`) tolerances run one order looser. At
-  the default `sigdig = 3` this is `atol = 1e-8`, `rtol = 1e-6`.
+  the default `sigdig = 3` this is `atol = 1e-8`, `rtol = 1e-6`. Every
+  derived tolerance floors `sigdig` at 2, so a smaller value is solved
+  and optimized as `sigdig = 2`.
 
 - sigdigTable:
 
@@ -405,9 +407,9 @@ print(fit2)
 #> ── Time (sec $time): ──
 #> 
 #>             setup optimize covariance preprocess postprocess table compress
-#> elapsed 0.1095339 1.181731 1.6525e-05      0.038       0.006 0.019    0.001
-#>              other
-#> elapsed 0.06171835
+#> elapsed 0.1553588 1.620917 1.6231e-05      0.066        0.01 0.029    0.001
+#>             other
+#> elapsed 0.1077079
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

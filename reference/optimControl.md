@@ -418,7 +418,9 @@ optimControl(
   is the solve a `10^-sigdig` optimizer needs. The sensitivity
   (`atolSens`/`rtolSens`) tolerances match the main solve; the
   steady-state (`ssAtol`/`ssRtol`) tolerances run one order looser. At
-  the default `sigdig = 3` this is `atol = 1e-8`, `rtol = 1e-6`.
+  the default `sigdig = 3` this is `atol = 1e-8`, `rtol = 1e-6`. Every
+  derived tolerance floors `sigdig` at 2, so a smaller value is solved
+  and optimized as `sigdig = 2`.
 
 - sigdigTable:
 
@@ -530,10 +532,10 @@ fit2
 #> 
 #> ── Time (sec value$time): ──
 #> 
-#>              setup optimize covariance preprocess postprocess table compress
-#> elapsed 0.07227179 0.112798 1.4942e-05      0.046       0.005 0.015    0.001
+#>             setup  optimize covariance preprocess postprocess table compress
+#> elapsed 0.1349981 0.2183755   2.14e-05      0.059       0.009 0.029    0.001
 #>              other
-#> elapsed 0.05091527
+#> elapsed 0.09660493
 #> 
 #> ── (value$parFixed or value$parFixedDf): ──
 #> 

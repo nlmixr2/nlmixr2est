@@ -142,7 +142,7 @@
 <span>  ebe <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"mode"</span>, <span class="st">"saem"</span><span class="op">)</span>,</span>
 <span>  ebeMaxEval <span class="op">=</span> <span class="fl">200L</span>,</span>
 <span>  ebeTol <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  burnRtol <span class="op">=</span> <span class="fl">1e-04</span>,</span>
+<span>  burnRtol <span class="op">=</span> <span class="cn">NA</span>,</span>
 <span>  etaMat <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  <span class="va">...</span>,</span>
 <span>  corWarn <span class="op">=</span> <span class="fl">0.95</span>,</span>
@@ -981,8 +981,11 @@ can resolve a minimum to.</p></dd>
 <dd><p>Relative ODE tolerance of the burn-in (`nBurn`) solves;
 the absolute tolerance is loosened by the same factor.  The EM phase,
 the covariance and everything after run at the `rxControl()` tolerance.
-`NULL` or a value at or below the `rxControl()` `rtol` keeps the burn-in
-at the full tolerance.</p></dd>
+`NA` (default) uses `10^(-sigdig - 1)` (`sigdig` floored at 2, so never
+looser than `1e-3`), or `1e-4` when `sigdig` is unset.  Any value is
+raised to at least `10` times the `rxControl()` `rtol` (capped at
+`0.1`), so the burn-in always solves looser than the EM phase; `NULL` keeps the burn-in at the
+full tolerance.</p></dd>
 
 
 <dt id="arg-etamat">etaMat<a class="anchor" aria-label="anchor" href="#arg-etamat"></a></dt>

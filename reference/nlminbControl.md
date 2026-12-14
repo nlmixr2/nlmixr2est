@@ -389,7 +389,9 @@ nlminbControl(
   is the solve a `10^-sigdig` optimizer needs. The sensitivity
   (`atolSens`/`rtolSens`) tolerances match the main solve; the
   steady-state (`ssAtol`/`ssRtol`) tolerances run one order looser. At
-  the default `sigdig = 3` this is `atol = 1e-8`, `rtol = 1e-6`.
+  the default `sigdig = 3` this is `atol = 1e-8`, `rtol = 1e-6`. Every
+  derived tolerance floors `sigdig` at 2, so a smaller value is solved
+  and optimized as `sigdig = 2`.
 
 - sigdigTable:
 
@@ -492,10 +494,10 @@ print(fit2)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.07332426 0.1134179 1.4402e-05      0.043       0.005 0.014    0.006
+#>             setup  optimize covariance preprocess postprocess table compress
+#> elapsed 0.1399692 0.1957655 1.3686e-05      0.058       0.008 0.025    0.012
 #>              other
-#> elapsed 0.05224342
+#> elapsed 0.08825159
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 
