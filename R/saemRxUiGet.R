@@ -80,33 +80,36 @@ attr(rxUiGet.saemCovars, "rstudio") <- "char"
 #' unloaded peer (#1938).
 #'
 #' @param opt saem `opt` list
-#' @return the locked peer models, to pass to `.saemPhi1PeersUnlock()`
+#' @param locked environment recording each lock as it is taken, for
+#'   `.saemPhi1PeersUnlock()`, so an error or interrupt part way still unlocks
+#' @return nothing, called for side effects
 #' @noRd
-.saemPhi1PeersLoad <- function(opt) {
+.saemPhi1PeersLoad <- function(opt, locked) {
   if (!is.list(opt)) {
-    return(list())
+    return(invisible())
   }
   .peers <- list(opt[["saemPhi1Hess2"]], opt[["saemPhi1Pred"]])
   .peers <- .peers[!vapply(.peers, is.null, logical(1))]
-  # load all before locking any, so a failed load leaves nothing locked
   for (.m in .peers) {
     rxode2::rxLoad(.m)
   }
   for (.m in .peers) {
     rxode2::rxLock(.m)
+    locked$peers <- c(locked$peers, list(.m))
   }
-  .peers
+  invisible()
 }
 
 #' Unlock the peers locked by `.saemPhi1PeersLoad()`
 #'
-#' @param peers list returned by `.saemPhi1PeersLoad()`
+#' @param locked environment passed to `.saemPhi1PeersLoad()`
 #' @return nothing, called for side effects
 #' @noRd
-.saemPhi1PeersUnlock <- function(peers) {
-  for (.m in peers) {
+.saemPhi1PeersUnlock <- function(locked) {
+  for (.m in locked$peers) {
     rxode2::rxUnlock(.m)
   }
+  locked$peers <- NULL
   invisible()
 }
 
@@ -116,15 +119,15 @@ rxUiGet.saemFunctionModPredQuote <- function(x, ...) {
   .fnPred <- bquote(function(a, b, c) {
     rxode2::rxLoad(.(.mod))
     rxode2::rxLock(.(.mod))
-    .peers <- list()
+    .locked <- new.env(parent = emptyenv())
     rxode2::rxAllowUnload(FALSE)
     on.exit({
-      .saemPhi1PeersUnlock(.peers)
+      .saemPhi1PeersUnlock(.locked)
       rxode2::rxUnlock(.(.mod))
       rxode2::rxAllowUnload(TRUE)
       rxode2::rxSolveFree()
     })
-    .peers <- .saemPhi1PeersLoad(c)
+    .saemPhi1PeersLoad(c, .locked)
     .Call(`_nlmixr2est_saem_do_pred`, a, b, c)
   })
   list(.mod, .fnPred)
@@ -157,8 +160,9 @@ rxUiGet.saemFunction <- function(x, ...) {
         .(.ui$saemOmegaTrans),
         .(.saemLikPenaltyOmegaMap(.ui))
       )
-      .peers <- .saemPhi1PeersLoad(a$opt)
-      on.exit(.saemPhi1PeersUnlock(.peers), add = TRUE)
+      .locked <- new.env(parent = emptyenv())
+      on.exit(.saemPhi1PeersUnlock(.locked), add = TRUE)
+      .saemPhi1PeersLoad(a$opt, .locked)
       .ret <- .Call(`_nlmixr2est_saem_fit`, a, PACKAGE = "nlmixr2est")
       attr(.ret, "dopred") <- .(.fnPred)
       return(.ret)
