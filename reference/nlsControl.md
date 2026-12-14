@@ -525,9 +525,12 @@ fit1 <- nlmixr(one.cmt, nlmixr2data::theo_sd, est = "nls", nlsControl(algorithm 
 #>  
 #> ✔ done
 #> → Calculating residuals/tables
+#> → loading into symengine environment...
+#> → pruning branches (`if`/`else`) of full model...
 #> ✔ done
 #> → compress origData in nlmixr2 object, save 6584
 #> → compress parHistData in nlmixr2 object, save 2480
+#> Warning: tables step failed, fit has no tables (see $runInfo)
 
 # Uses port and respect parameter boundaries
 fit2 <- nlmixr(one.cmt, nlmixr2data::theo_sd, est = "nls", nlsControl(algorithm = "port"))
@@ -556,9 +559,12 @@ fit2 <- nlmixr(one.cmt, nlmixr2data::theo_sd, est = "nls", nlsControl(algorithm 
 #>  
 #> ✔ done
 #> → Calculating residuals/tables
+#> → loading into symengine environment...
+#> → pruning branches (`if`/`else`) of full model...
 #> ✔ done
 #> → compress origData in nlmixr2 object, save 6584
 #> → compress parHistData in nlmixr2 object, save 2752
+#> Warning: tables step failed, fit has no tables (see $runInfo)
 
 # You can access the underlying nls object with `$nls`
 fit2$nls

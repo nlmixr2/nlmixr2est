@@ -1328,9 +1328,8 @@ foceiControl(
   restored after optimization. Mirrors
   `saemControl(muRefCovAlg=)`/`nlmeControl(muRefCovAlg=)`; for
   `foceiControl()` only takes effect when `muModel != "none"`. This
-  includes mu5: a multiplicative 0/1 covariate effect \`exp(tcl +
-  eta.cl) \* (1 + clSex\*SEX)\` is fit as \`exp(tcl + eta.cl + log(1 +
-  clSex)\*SEX)\` and \`clSex\` is reported.
+  includes the mu5/mu6/mu7 forms (\`(1 + clSex\*SEX)\`, \`(WT/70)^clWt\`
+  and \`tcl\*exp(eta.cl)\`), see `saemControl(muRefCovAlg=)`.
 
 - muModelTol:
 

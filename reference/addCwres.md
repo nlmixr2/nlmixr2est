@@ -100,6 +100,15 @@ f <- try(nlmixr2(one.cmt, theo_sd, "saem"))
 #>  
 #>  
 #> → Calculating residuals/tables
+#> → loading into symengine environment...
+#> → pruning branches (`if`/`else`) of saem model...
+#> ✔ done
+#> → finding duplicate expressions in saem predOnly model 0...
+#> → finding duplicate expressions in saem predOnly model 1...
+#> → finding duplicate expressions in saem predOnly model 2...
+#> ✔ done
+#>  
+#>  
 #> ✔ done
 #> → compress origData in nlmixr2 object, save 6584
 #> → compress parHistData in nlmixr2 object, save 9376
@@ -113,10 +122,10 @@ print(f)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup   optimize covariance preprocess configure     saem
-#> elapsed 0.08981049 4.9624e-05   1.049141      0.062     0.662 1.152879
+#>             setup   optimize covariance preprocess configure     saem
+#> elapsed 0.1027278 4.2883e-05   2.365119       0.33     0.921 2.629897
 #>         postprocess table compress    other
-#> elapsed       0.928 0.053    0.051 2.576119
+#> elapsed       1.217 1.061     0.08 3.870213
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
@@ -132,21 +141,19 @@ print(f)
 #>   Full BSV covariance ($omega) or correlation ($omegaR; diagonals=SDs) 
 #>   Distribution stats (mean/skewness/kurtosis/p-value) available in $shrink 
 #>   Information about run found ($runInfo):
-#>    • IWRES shrinkage is strongly negative; check the residual model 
 #>    • closed form: tka, tv; numerical (newton): tcl 
-#>    • IWRES positively autocorrelated within subjects: Durbin-Watson 0.26 
 #>   Censoring ($censInformation): No censoring
 #> 
 #> ── Fit Data (object is a modified tibble): ──
 #> # A tibble: 132 × 18
-#>   ID     TIME    DV  PRED    RES IPRED    IRES   IWRES eta.ka eta.cl   eta.v
-#>   <fct> <dbl> <dbl> <dbl>  <dbl> <dbl>   <dbl>   <dbl>  <dbl>  <dbl>   <dbl>
-#> 1 1      0     0.74  0     0.74   0     0.74    1.07   0.0893 -0.454 -0.0859
-#> 2 1      0.25  2.84  3.22 -0.378  3.80 -0.961  -1.38   0.0893 -0.454 -0.0859
-#> 3 1      0.57  6.57  5.61  0.960  6.59 -0.0164 -0.0236 0.0893 -0.454 -0.0859
+#>   ID     TIME    DV  PRED    RES IPRED   IRES  IWRES eta.ka eta.cl   eta.v depot
+#>   <fct> <dbl> <dbl> <dbl>  <dbl> <dbl>  <dbl>  <dbl>  <dbl>  <dbl>   <dbl> <dbl>
+#> 1 1      0     0.74  0     0.74   0     0.74   1.07  0.0893 -0.454 -0.0859  320.
+#> 2 1      0.25  2.84  3.27 -0.434  3.85 -1.01  -1.45  0.0893 -0.454 -0.0859  207.
+#> 3 1      0.57  6.57  5.85  0.716  6.79 -0.216 -0.311 0.0893 -0.454 -0.0859  119.
 #> # ℹ 129 more rows
-#> # ℹ 7 more variables: depot <dbl>, central <dbl>, ka <dbl>, cl <dbl>, v <dbl>,
-#> #   tad <dbl>, dosenum <dbl>
+#> # ℹ 6 more variables: central <dbl>, ka <dbl>, cl <dbl>, v <dbl>, tad <dbl>,
+#> #   dosenum <dbl>
 
 # even though you may have forgotten to add the cwres, you can add it to the data.frame:
 
@@ -185,10 +192,10 @@ if (!inherits(f, "try-error")) {
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup   optimize covariance preprocess configure     saem
-#> elapsed 0.08981049 4.9624e-05   1.049141      0.062     0.662 1.152879
+#>             setup   optimize covariance preprocess configure     saem
+#> elapsed 0.1027278 4.2883e-05   2.365119       0.33     0.921 2.629897
 #>         postprocess table compress    other foceiLik
-#> elapsed       0.928  0.29    0.051 2.576119    0.171
+#> elapsed       1.217 1.458     0.08 3.870213    0.267
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
@@ -204,21 +211,19 @@ if (!inherits(f, "try-error")) {
 #>   Full BSV covariance ($omega) or correlation ($omegaR; diagonals=SDs) 
 #>   Distribution stats (mean/skewness/kurtosis/p-value) available in $shrink 
 #>   Information about run found ($runInfo):
-#>    • IWRES shrinkage is strongly negative; check the residual model 
 #>    • closed form: tka, tv; numerical (newton): tcl 
-#>    • IWRES positively autocorrelated within subjects: Durbin-Watson 0.26 
 #>   Censoring ($censInformation): No censoring
 #> 
 #> ── Fit Data (object is a modified tibble): ──
 #> # A tibble: 132 × 22
-#>   ID     TIME    DV  PRED    RES IPRED    IRES   IWRES eta.ka eta.cl   eta.v
-#>   <fct> <dbl> <dbl> <dbl>  <dbl> <dbl>   <dbl>   <dbl>  <dbl>  <dbl>   <dbl>
-#> 1 1      0     0.74  0     0.74   0     0.74    1.07   0.0893 -0.454 -0.0859
-#> 2 1      0.25  2.84  3.22 -0.378  3.80 -0.961  -1.38   0.0893 -0.454 -0.0859
-#> 3 1      0.57  6.57  5.61  0.960  6.59 -0.0164 -0.0236 0.0893 -0.454 -0.0859
+#>   ID     TIME    DV  PRED    RES IPRED   IRES  IWRES eta.ka eta.cl   eta.v depot
+#>   <fct> <dbl> <dbl> <dbl>  <dbl> <dbl>  <dbl>  <dbl>  <dbl>  <dbl>   <dbl> <dbl>
+#> 1 1      0     0.74  0     0.74   0     0.74   1.07  0.0893 -0.454 -0.0859  320.
+#> 2 1      0.25  2.84  3.27 -0.434  3.85 -1.01  -1.45  0.0893 -0.454 -0.0859  207.
+#> 3 1      0.57  6.57  5.85  0.716  6.79 -0.216 -0.311 0.0893 -0.454 -0.0859  119.
 #> # ℹ 129 more rows
-#> # ℹ 11 more variables: depot <dbl>, central <dbl>, ka <dbl>, cl <dbl>, v <dbl>,
-#> #   tad <dbl>, dosenum <dbl>, WRES <dbl>, CPRED <dbl>, CRES <dbl>, CWRES <dbl>
+#> # ℹ 10 more variables: central <dbl>, ka <dbl>, cl <dbl>, v <dbl>, tad <dbl>,
+#> #   dosenum <dbl>, WRES <dbl>, CPRED <dbl>, CRES <dbl>, CWRES <dbl>
 
 # Note this also adds the FOCEi objective function
 # }

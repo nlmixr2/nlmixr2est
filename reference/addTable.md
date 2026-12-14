@@ -134,10 +134,10 @@ print(f)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup   optimize covariance preprocess configure    saem
-#> elapsed 0.05474326 2.7281e-05   1.056305      0.054     0.126 1.17171
-#>         postprocess compress    other
-#> elapsed       0.173    0.051 0.662214
+#>              setup   optimize covariance preprocess configure     saem
+#> elapsed 0.09239614 3.6258e-05   2.420865       0.34     0.205 2.718149
+#>         postprocess compress     other
+#> elapsed       0.266    0.077 0.9415536
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
@@ -160,6 +160,15 @@ print(f)
 
 f <- addTable(f)
 #> → Calculating residuals/tables
+#> → loading into symengine environment...
+#> → pruning branches (`if`/`else`) of saem model...
+#> ✔ done
+#> → finding duplicate expressions in saem predOnly model 0...
+#> → finding duplicate expressions in saem predOnly model 1...
+#> → finding duplicate expressions in saem predOnly model 2...
+#> ✔ done
+#>  
+#>  
 #> ✔ done
 
 print(f)
@@ -170,10 +179,10 @@ print(f)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup   optimize covariance preprocess configure    saem
-#> elapsed 0.05474326 2.7281e-05   1.056305      0.054     0.126 1.17171
-#>         postprocess compress    other
-#> elapsed       0.173    0.051 0.662214
+#>              setup   optimize covariance preprocess configure     saem
+#> elapsed 0.09239614 3.6258e-05   2.420865       0.34     0.205 2.718149
+#>         postprocess compress     other
+#> elapsed       0.266    0.077 0.9415536
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
@@ -194,14 +203,14 @@ print(f)
 #> 
 #> ── Fit Data (object is a modified tibble): ──
 #> # A tibble: 132 × 18
-#>   ID     TIME    DV  PRED    RES IPRED    IRES   IWRES eta.ka eta.cl   eta.v
-#>   <fct> <dbl> <dbl> <dbl>  <dbl> <dbl>   <dbl>   <dbl>  <dbl>  <dbl>   <dbl>
-#> 1 1      0     0.74  0     0.74   0     0.74    1.07   0.0893 -0.454 -0.0859
-#> 2 1      0.25  2.84  3.22 -0.378  3.80 -0.961  -1.38   0.0893 -0.454 -0.0859
-#> 3 1      0.57  6.57  5.61  0.960  6.59 -0.0164 -0.0236 0.0893 -0.454 -0.0859
+#>   ID     TIME    DV  PRED    RES IPRED   IRES  IWRES eta.ka eta.cl   eta.v depot
+#>   <fct> <dbl> <dbl> <dbl>  <dbl> <dbl>  <dbl>  <dbl>  <dbl>  <dbl>   <dbl> <dbl>
+#> 1 1      0     0.74  0     0.74   0     0.74   1.07  0.0893 -0.454 -0.0859  320.
+#> 2 1      0.25  2.84  3.27 -0.434  3.85 -1.01  -1.45  0.0893 -0.454 -0.0859  207.
+#> 3 1      0.57  6.57  5.85  0.716  6.79 -0.216 -0.311 0.0893 -0.454 -0.0859  119.
 #> # ℹ 129 more rows
-#> # ℹ 7 more variables: depot <dbl>, central <dbl>, ka <dbl>, cl <dbl>, v <dbl>,
-#> #   tad <dbl>, dosenum <dbl>
+#> # ℹ 6 more variables: central <dbl>, ka <dbl>, cl <dbl>, v <dbl>, tad <dbl>,
+#> #   dosenum <dbl>
 
 # }
 ```

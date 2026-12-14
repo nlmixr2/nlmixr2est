@@ -1366,9 +1366,9 @@ be mu-referenced are internally rewritten as mu-referenced
 covariates and restored after optimization. Mirrors
 <code>saemControl(muRefCovAlg=)</code>/<code>nlmeControl(muRefCovAlg=)</code>;
 for <code>foceiControl()</code> only takes effect when
-<code>muModel != "none"</code>.  This includes mu5: a multiplicative 0/1
-covariate effect `exp(tcl + eta.cl) * (1 + clSex*SEX)` is fit as
-`exp(tcl + eta.cl + log(1 + clSex)*SEX)` and `clSex` is reported.</p></dd>
+<code>muModel != "none"</code>.  This includes the mu5/mu6/mu7 forms
+(`(1 + clSex*SEX)`, `(WT/70)^clWt` and `tcl*exp(eta.cl)`), see
+<code>saemControl(muRefCovAlg=)</code>.</p></dd>
 
 
 <dt id="arg-mumodeltol">muModelTol<a class="anchor" aria-label="anchor" href="#arg-mumodeltol"></a></dt>
