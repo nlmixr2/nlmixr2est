@@ -111,6 +111,7 @@ nlsControl <- function(
   literalFix = TRUE,
   returnNls = FALSE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   eventSens = c("jump", "fd"),
   linCmtSensCarry = c("auto", "none"),
   calcTables = TRUE,
@@ -278,6 +279,7 @@ nlsControl <- function(
     rxControl = rxControl,
     returnNls = returnNls,
     addProp = match.arg(addProp),
+    propZero = match.arg(propZero),
     eventSens = match.arg(eventSens),
     calcTables = calcTables,
     compress = compress,
@@ -442,7 +444,7 @@ rxGetDistributionNlsLines.norm <- function(line) {
       )
     }
   }
-  c(.line, .lineExtra)
+  .foceiZeroGuard(c(.line, .lineExtra), env, "rx_r_")
 }
 
 #' @rdname rxGetDistributionNlsLines
