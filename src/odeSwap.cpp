@@ -1596,6 +1596,22 @@ RObject odeSwapEsNoteInstalled_(int slot) {
   return R_NilValue;
 }
 
+// Each subject's neq override, and the d/dt() calls of all subjects in *dadtN
+static IntegerVector odeSwapIndInfo(rx_solve *rxl, double *dadtN) {
+  int nsub = (int)getRxNsub(rxl);
+  IntegerVector activeOv(nsub > 0 ? nsub : 0);
+  for (int id = 0; id < nsub; ++id) {
+    rx_solving_options_ind *ind = getSolvingOptionsInd(rxl, id);
+    if (ind == NULL) {
+      activeOv[id] = NA_INTEGER;
+      continue;
+    }
+    activeOv[id] = getIndNeqOverride(ind);
+    if (ind->dadt_counter != NULL) *dadtN += ind->dadt_counter[0];
+  }
+  return activeOv;
+}
+
 //[[Rcpp::export]]
 List odeSwapInfo_() {
   const OdePoolPlan &p = odeSwapPlan();
@@ -1637,15 +1653,7 @@ List odeSwapInfo_() {
     if (op != NULL) { opNeq = getOpNeq(op); opNlhs = getOpNlhs(op); }
     rxNpars = getRxNpars(rxl);
     rxNdiff = rxl->ndiff;
-    int nsub = (int)getRxNsub(rxl);
-    if (nsub > 0) {
-      activeOv = IntegerVector(nsub);
-      for (int id = 0; id < nsub; ++id) {
-        rx_solving_options_ind *ind = getSolvingOptionsInd(rxl, id);
-        activeOv[id] = (ind == NULL) ? NA_INTEGER : getIndNeqOverride(ind);
-        if (ind != NULL && ind->dadt_counter != NULL) dadtN += ind->dadt_counter[0];
-      }
-    }
+    activeOv = odeSwapIndInfo(rxl, &dadtN);
   }
   return List::create(
     _["models"] = models,
