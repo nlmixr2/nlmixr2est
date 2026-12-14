@@ -97,7 +97,9 @@ test_that("a moderate covariance penalty trades off against the likelihood", {
     # pulled toward the target but held short of it by the likelihood
     expect_lt(.c1, .c0 - 0.01, label = .nm)
     expect_gt(.c1, -0.06, label = .nm)
-    if (.cfg$est == "emvi") expect_lt(abs(.c1 - .cf), 0.01, label = .nm)
+    # emvi is a variational fit: even without the penalty its covariance is 0.009 (mean field) to
+    # 0.012 (full) away from focei's, so the penalized ones are held to the same distance
+    if (.cfg$est == "emvi") expect_lt(abs(.c1 - .cf), 0.02, label = .nm)
   }
 })
 
