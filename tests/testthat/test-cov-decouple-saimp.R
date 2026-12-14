@@ -165,6 +165,30 @@ nmTest({
     expect_identical(.f$env$covOptions$sa, unclass(.sc))
   })
 
+  test_that("vae covMethod='imp' runs with vaeControl()'s covImp* options", {
+    .ic <- impCovControl(isample = 600L, impSeed = 7L)
+    .recordCovRecompute()
+    .f <- suppressWarnings(nlmixr2(
+      .lc,
+      .d,
+      est = "vae",
+      control = vaeControl(
+        itersBurnIn = 80L,
+        klWarmup = 40L,
+        gammaIter = 120L,
+        iters = 160L,
+        hiddenDim = 25L,
+        seed = 1L,
+        covMethod = "imp",
+        covImpIsample = 600L,
+        covImpSeed = 7L
+      )
+    ))
+    expect_identical(.covRecomputeSeen$ctl, list(.ic))
+    expect_equal(.f$covMethod, "imp")
+    expect_identical(.f$env$covOptions$imp, unclass(.ic))
+  })
+
   test_that("the sa and imp recomputes run at the fit's estimates without moving them", {
     # The "sa" engine's nBurn + nEm SAEM iterations and the "imp" engine's EM step
     # start from the pinned estimates and must leave every parameter there, so
