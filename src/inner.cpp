@@ -13927,6 +13927,46 @@ static int covAnalyticFallbackSlot(Environment e, std::string &rung) {
   }
   return 0;
 }
+// options(nlmixr2est.outerHessianSweep = TRUE) and a fit with the sweep model: the full stage takes R from
+// the one sweep (finite-difference "r,s" sandwich shape), so the augmented solves are not run
+static bool foceiCalcRSweepFallback(Environment e) {
+  if (!op_focei.covFull || !foceiCovSweepAsked() || !foceiHessianSweepOn(_gradPooled)) return false;
+  std::string rung;
+  int slot = covAnalyticFallbackSlot(e, rung);
+  if (slot == 0) return false;
+  op_focei.covMethod = slot;
+  return true;
+}
+// analytic declined: the first method covFallback$analytic lists (the finite-difference
+// sandwich "r,s" by default); none listed fails the step.  RSprintf is the visible
+// channel (like "Could not calculate covariance matrix"); a fallback's warning, with the
+// reason, comes from .covSelectFocei(), which also heads e$covTried with it.
+// .foceiCalcRanalytic() leaves the reason both clipped for this line and inside the
+// no-fallback warning, so both stay one line; the full reason is in e$covTried.
+// .foceiCalcRanalytic() sets the reason on every decline, so the sentinel
+// .foceiAnalyticNoReason only stands in for a bug
+static int foceiCalcRAnalyticDecline(Environment e, Environment nlmixr2est) {
+  std::string why = e.exists(".analyticReasonShort")
+                        ? as<std::string>(e[".analyticReasonShort"])
+                        : as<std::string>(nlmixr2est[".foceiAnalyticNoReason"]);
+  std::string rung;
+  int slot = covAnalyticFallbackSlot(e, rung);
+  if (slot == 0) {
+    RSprintf("\rcovType=\"analytic\" not used (%s), and covFallback lists no fallback for it.\n",
+             why.c_str());
+    Function notUsable = as<Function>(nlmixr2est[".covNotUsableMsg"]);
+    std::string w = e.exists(".analyticWarnNoFallback")
+                        ? as<std::string>(e[".analyticWarnNoFallback"])
+                        : as<std::string>(notUsable("analytic", why, "no fallback"));
+    Rf_warning("%s", w.c_str());
+    op_focei.covMethod = 0;
+    return 0;
+  }
+  RSprintf("\rcovType=\"analytic\" not used (%s); using the finite-difference \"%s\" covariance.\n",
+           why.c_str(), rung.c_str());
+  op_focei.covMethod = slot;
+  return -1;
+}
 static int foceiCalcRAnalytic(Environment e) {
   rx = getRxSolve_();
   // The augmented solves (and the rebuild of the fit's solve) install their own
@@ -13945,16 +13985,7 @@ static int foceiCalcRAnalytic(Environment e) {
       if (buf.empty() || !rxode2EventSensShapeRestore(buf.data(), (int)buf.size())) rxode2EventSensDeactivate();
     }
   } esKeep;
-  std::string rung;
-  // options(nlmixr2est.outerHessianSweep = TRUE) and a fit with the sweep model: the full stage takes R from
-  // the one sweep (finite-difference "r,s" sandwich shape), so the augmented solves are not run
-  if (op_focei.covFull && foceiCovSweepAsked() && foceiHessianSweepOn(_gradPooled)) {
-    int slot = covAnalyticFallbackSlot(e, rung);
-    if (slot != 0) {
-      op_focei.covMethod = slot;
-      return -1;
-    }
-  }
+  if (foceiCalcRSweepFallback(e)) return -1;
   Environment nlmixr2est = Environment::namespace_env("nlmixr2est");
   Function af = as<Function>(nlmixr2est[".foceiCalcRanalytic"]);
   RObject res = af(e);
@@ -13987,34 +14018,7 @@ static int foceiCalcRAnalytic(Environment e) {
       return 0;
     }
   }
-  // analytic declined: the first method covFallback$analytic lists (the finite-difference
-  // sandwich "r,s" by default); none listed fails the step.  RSprintf is the visible
-  // channel (like "Could not calculate covariance matrix"); a fallback's warning, with the
-  // reason, comes from .covSelectFocei(), which also heads e$covTried with it.
-  // .foceiCalcRanalytic() leaves the reason both clipped for this line and inside the
-  // no-fallback warning, so both stay one line; the full reason is in e$covTried.
-  // the first finite-difference method listed; "sa"/"imp" come after the fit
-  // .foceiCalcRanalytic() sets the reason on every decline, so the sentinel
-  // .foceiAnalyticNoReason only stands in for a bug
-  std::string why = e.exists(".analyticReasonShort")
-                        ? as<std::string>(e[".analyticReasonShort"])
-                        : as<std::string>(nlmixr2est[".foceiAnalyticNoReason"]);
-  int slot = covAnalyticFallbackSlot(e, rung);
-  if (slot == 0) {
-    RSprintf("\rcovType=\"analytic\" not used (%s), and covFallback lists no fallback for it.\n",
-             why.c_str());
-    Function notUsable = as<Function>(nlmixr2est[".covNotUsableMsg"]);
-    std::string w = e.exists(".analyticWarnNoFallback")
-                        ? as<std::string>(e[".analyticWarnNoFallback"])
-                        : as<std::string>(notUsable("analytic", why, "no fallback"));
-    Rf_warning("%s", w.c_str());
-    op_focei.covMethod = 0;
-    return 0;
-  }
-  RSprintf("\rcovType=\"analytic\" not used (%s); using the finite-difference \"%s\" covariance.\n",
-           why.c_str(), rung.c_str());
-  op_focei.covMethod = slot;
-  return -1;
+  return foceiCalcRAnalyticDecline(e, nlmixr2est);
 }
 
 // The R matrix: the analytic one when asked for (unless already tried), else the

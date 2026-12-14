@@ -860,14 +860,33 @@ int odeSwapLhsIndex(int slot, const char *nm) {
 // solved-form (linCmt) or purely algebraic model has zero ODE states but real
 // lhs outputs, and skipping it would under-report maxNlhs and silently drop the
 // scratch buffer it needs.
+static inline bool odeSwapPlanLoaded(int neq, int nlhs) {
+  return neq > 0 || nlhs > 0;
+}
+
+// Does loaded slot i size the pool (the most states; an adjoint model wins a tie on lhs width)?
+static inline bool odeSwapPlanSizes(const OdePoolPlan &p, size_t i, const std::vector<int> &neq,
+                                    const std::vector<int> &nlhs, const std::vector<int> &adj) {
+  if (p.poolSlot < 0 || neq[i] > p.poolNeq) return true;
+  return i < adj.size() && adj[i] != 0 && neq[i] == p.poolNeq && nlhs[i] > p.poolNlhs;
+}
+
+// a loaded model smaller than the pool (a 0-state one included: rxEffNeq accepts 0) needs the override
+static bool odeSwapPlanOverride(const std::vector<int> &neq, const std::vector<int> &nlhs, size_t n,
+                                int poolNeq) {
+  for (size_t i = 0; i < n; ++i) {
+    if (odeSwapPlanLoaded(neq[i], nlhs[i]) && neq[i] < poolNeq) return true;
+  }
+  return false;
+}
+
 OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &nlhs, const std::vector<int> &adj) {
   OdePoolPlan p;
   size_t n = std::min(neq.size(), nlhs.size());
   for (size_t i = 0; i < n; ++i) {
-    if (neq[i] <= 0 && nlhs[i] <= 0) continue;
+    if (!odeSwapPlanLoaded(neq[i], nlhs[i])) continue;
     p.nLoaded++;
-    const bool wideAdj = i < adj.size() && adj[i] != 0 && neq[i] == p.poolNeq && nlhs[i] > p.poolNlhs;
-    if (p.poolSlot < 0 || neq[i] > p.poolNeq || wideAdj) {
+    if (odeSwapPlanSizes(p, i, neq, nlhs, adj)) {
       p.poolSlot = (int)i; p.poolNeq = neq[i]; p.poolNlhs = nlhs[i];
     }
     if (p.maxNlhsSlot < 0 || nlhs[i] > p.maxNlhs) {
@@ -875,11 +894,7 @@ OdePoolPlan odeSwapPlanFor(const std::vector<int> &neq, const std::vector<int> &
     }
   }
   if (p.poolSlot < 0) return p;
-  for (size_t i = 0; i < n; ++i) {
-    // same loaded predicate as above; a loaded 0-state model still needs the
-    // override to compact the stride (rxEffNeq accepts 0)
-    if ((neq[i] > 0 || nlhs[i] > 0) && neq[i] < p.poolNeq) { p.overrideNeeded = true; break; }
-  }
+  p.overrideNeeded = odeSwapPlanOverride(neq, nlhs, n, p.poolNeq);
   // The widest lhs does not belong to the pool model: rxode2's per-thread slice
   // is only poolNlhs wide, so reads of that model need our own buffer.
   if (p.maxNlhs > p.poolNlhs) p.scratchNlhs = p.maxNlhs;
