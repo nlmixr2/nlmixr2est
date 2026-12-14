@@ -53,8 +53,9 @@
 
 - FOCEi-family fits register the Jacobian band of each model in the shared solve
   pool with `rxode2::rxSetModelBand()` (rxode2 with nlmixr2/rxode2#2305), so
-  `rxControl(band=)` now speeds up the stiff solves during estimation, not only
-  in `rxSolve()`.
+  `rxControl(band=)` reaches the pool's stiff solves during estimation, not only
+  `rxSolve()`.  The inner model's eta sensitivities usually make its Jacobian
+  too wide for a band; its pred peer takes one.
 
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
   direction stride to the number of directions, rounded up to a power of two,
