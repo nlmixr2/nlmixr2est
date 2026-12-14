@@ -42,6 +42,7 @@ nmTest({
     expect_false(is.null(.opt$saemPhi1Hess2))
     expect_false(is.null(.opt$saemPhi1Pred))
     # what the next estimation's rxUnloadAll() does to the unlocked peers
+    rxode2::rxSolveFree()
     rxode2::rxAllowUnload(TRUE)
     rxode2::rxUnloadAll()
     expect_false(rxode2::rxIsLoaded(.opt$saemPhi1Pred))
