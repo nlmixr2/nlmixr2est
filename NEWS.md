@@ -196,6 +196,12 @@
 
 ## New features
 
+- The analytic covariance (`covMethod = "analytic"`), conditional-Hessian and AGQ Hessian
+  sensitivity models now store each second-order pair once, which is the half the
+  reader mirrors anyway (warf3: 219 to 135 states, theo: 26 to 20).  Covariances
+  and objectives are unchanged; a model with a modeled `f()`, `alag()`, `rate()`,
+  `dur()` or an `mtime()` keeps the full grid.  Needs a rxode2 with `.rxSens(symmetric = TRUE)`;
+  older rxode2 builds the full grid as before.
 - `foceiOuterOptRegister()` registers an outer optimizer for the FOCEi
   family by name, saying whether it uses the gradient, so
   `foceiControl(outerOpt = "<name>")` can use it.  The built-in optimizers are
