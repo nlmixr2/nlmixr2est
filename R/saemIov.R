@@ -440,6 +440,24 @@ rxUiGet.saemOmegaPool <- function(x, ...) {
 }
 attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
 
+#' The model whose mu-referencing decides two-level IOV
+#'
+#' The two-level form only renames the occasion eta, so it can expand a line
+#' the later mu rewrite (`.uiApplyMuRewrite()`) mu-references; the collapsed
+#' form rebuilds the line and needs it mu-referenced as written.
+#'
+#' @param ui rxode2 ui
+#' @param data estimation data
+#' @param control saem control
+#' @return the ui to judge
+#' @noRd
+.saemIovScopeUi <- function(ui, data, control) {
+  if (identical(control$iovMethod, "twoLevel")) {
+    return(.muRewritePreview(ui, "saem", data, control))
+  }
+  ui
+}
+
 #' Two-level IOV expansion, as a pre-processing hook
 #'
 #' Runs at the same point in the pipeline as the shared rewrite it replaces --
@@ -464,7 +482,7 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
   if (!(identical(.m, "twoLevel") || identical(.m, "collapsed"))) {
     return(NULL)
   }
-  .info <- .saemIovInfo(ui, data)
+  .info <- .saemIovInfo(.saemIovScopeUi(ui, data, control), data)
   # a character is a decline; .uiApplyIov() has already fallen back to the
   # shared rewrite for it, so there is nothing left to do here
   if (!is.list(.info)) {
