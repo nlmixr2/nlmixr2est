@@ -34,7 +34,8 @@ nmTest({
 
   test_that("generated models do not re-emit splitBolus()", {
     .ui <- .mkSplit(TRUE)()
-    .ui <- rxode2::rxode2(.ui)
+    # the generated models assign into the ui, which a compressed ui does not allow
+    .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.ui))
     expect_true(length(rxode2::rxModelVars(.ui)$splitBolus) > 0L)
     .noSplit <- function(mod) {
       expect_length(rxode2::rxModelVars(mod)$splitBolus, 0L)
