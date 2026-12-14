@@ -273,4 +273,26 @@ nmTest({
       expect_false(any(grepl("non-stationary", .p$runInfo)), label = .cm)
     }
   })
+
+  test_that("the prior's curvature updates the finite block of a partial covariance (#1988)", {
+    .env <- new.env(parent = emptyenv())
+    .env$ui <- .priorMod(sd = "0.02")
+    .env$control <- saemControl()
+    class(.env) <- c("saem", "nlmixr2Est")
+    expect_true(.likPenaltyActivate(.env))
+    withr::defer(.likPenaltyDeactivate())
+    .nm <- c("tka", "tcl", "tv")
+    .cov <- diag(c(0.04, NA, 0.01))
+    .cov[2, ] <- .cov[, 2] <- NA_real_
+    dimnames(.cov) <- list(.nm, .nm)
+    .pt <- list(
+      theta = c(tka = 0.01, tcl = 1, tv = 3.45, add.sd = 0.7),
+      omega = diag(c(0.6, 0.3, 0.1)),
+      etaNames = c("eta.ka", "eta.cl", "eta.v")
+    )
+    .new <- .likPenaltyCovPriorAdd(.cov, .pt)
+    expect_equal(.new["tka", "tka"], 1 / (1 / 0.04 + 1 / 0.02^2), tolerance = 1e-5)
+    expect_equal(.new["tv", "tv"], 0.01)
+    expect_true(all(is.na(.new["tcl", ])))
+  })
 })
