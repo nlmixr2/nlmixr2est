@@ -93,3 +93,15 @@
   .ret$nlmStopped <- TRUE
   .ret
 }
+
+#' Was an nlm-family optimizer result ended by a stop request?
+#'
+#' Only a list result from `.nlmStopOpt()` can be marked `nlmStopped`;
+#' other results, such as the S4 `merMod` babelmixr2's `nlmer` method
+#' stores, are not stopped (#1730).
+#' @param x the optimizer result
+#' @return logical
+#' @noRd
+.nlmStopped <- function(x) {
+  is.list(x) && isTRUE(x[["nlmStopped"]])
+}
