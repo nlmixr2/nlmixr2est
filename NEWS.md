@@ -53,6 +53,29 @@
   the fit silently used a finite-difference gradient: such fits are now 15 to
   80 times faster per gradient.
 
+- `est = "emvi"` and `est = "fbvi"` now move a non-mu theta that enters dose
+  handling (`alag`, `F`, `rate`, `dur`).  Its theta-sensitivity solve ran under
+  the inner model's event jump sensitivities, so its gradient was exactly zero
+  and the theta stayed at its initial estimate.
+
+- `est = "npag"` and `est = "npb"` fits of a `mix()` model now refine a lone
+  residual scale against the mixture likelihood, re-deriving the posterior
+  etas at each candidate.  Its residual moment had evaluated every subject as
+  the first component, which inflated the residual SD and the objective.
+
+- `est = "imp"`, `"impmap"`, `"qrpem"` and `"its"` now update a mu-referenced
+  covariate coefficient (e.g. `wtcl` in `cl <- exp(tcl + wtcl * WT + eta.cl)`)
+  once per iteration, through the mu regression, as NONMEM's EM methods do.  It
+  also took the structural theta Newton step, so it moved twice per M-step.
+
+- A fit whose theta-sensitivity columns do not line up with the thetas they
+  score now stops with an error; a missing column used to shift every later
+  theta's score onto its neighbour's column.
+
+- npag and npb (and the imp covariance) no longer reuse a cached subject
+  likelihood after a theta changes: `likInner0()` answered an unchanged eta
+  from the previous thetas.
+
 ## Changed defaults
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now
@@ -68,15 +91,42 @@
   ODE tolerance of `1e-4` (`saemControl(burnRtol = 1e-4)`, absolute tolerance
   loosened by the same factor) and returns to the `rxControl()` tolerance for
   the EM phase, the covariance and everything after.  This cut the burn-in
+  time of a 120-subject ODE model by about a third.  The burn-in tolerance
+  follows `saemControl(sigdig=)` as `10^(-sigdig - 1)` when `sigdig` is set,
+  and is always at least 10 times the main `rtol`, so the burn-in solves
+  looser than the EM phase; `burnRtol = NULL` restores the previous behavior
+  (#1608).
+- Every tolerance derived from `sigdig` (ODE `rtol`/`atol`, optimizer
+  convergence tolerances) now floors `sigdig` at 2, so a smaller `sigdig` is
+  solved and optimized as `sigdig = 2` instead of failing rxode2's own
+  `sigdig >= 2` check.
   time of a 120-subject ODE model by about a third; `burnRtol = NULL`
   restores the previous behavior (#1608).
+
+- `est = "saem"` now refines its non-mu-referenced thetas (`nonMuTheta =
+  "regress"`) from the first iteration, in every phase
+  (`saemControl(nonMuThetaStart = "all")`), with the exact-sensitivity Newton
+  step described under New features (`nonMuThetaOpt = "newton"`).  Previously
+  the refinement started at half of `nBurn + nEm`, so extending either phase
+  moved its start, and used a 25-evaluation newuoa search.
+  `nonMuThetaOpt = "nelderMead"` is a derivative-free alternative with
+  Monolix's settings (at most 20 evaluations per non-mu theta, stopped at an
+  absolute objective change of `1e-4`).  `nonMuThetaMaxEval` is now a
+  per-parameter budget, and also caps the general-likelihood bobyqa
+  refinement, which previously ran up to 10000 evaluations.  The newuoa and
+  bobyqa searches (non-mu and general-likelihood phi1) get at least 20
+  evaluations per free theta, not just the `2n+3` that builds their first
+  quadratic model.  Fits with a
+  non-mu theta change; `nonMuThetaStart = "half"`, `nonMuThetaOpt = "newuoa"`
+  and `nonMuThetaTol = .Machine$double.eps^0.25` (with `nonMuThetaMaxEval`
+  near 25 divided by the number of free non-mu thetas) approximate the
+  previous fits.
 
 - `impmapControl(combSens=)` (and so `impControl()`) now defaults to `NULL`:
   a model whose endpoints are all untransformed Gaussians uses the separate
   theta-sensitivity model, which the E-step solves once per sample without
   the eta sensitivities (#1704); other models keep the combined build
   (`combSens = TRUE`, the previous default).
-
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
   approximation NONMEM uses for `METHOD=COND LAPLACE INTERACTION` (Wang 2007,
   J Pharmacokinet Pharmacodyn 34:575, Eq. 15): the inner Hessian and the
@@ -120,7 +170,39 @@
   `outerOpt = "trust"`, which uses the analytical outer Hessian.  A fit that
   falls back to `fast = FALSE` (e.g. `linCmt()`) still uses `bobyqa`.
 
+- The FOCE and `ll()` Laplace analytic outer gradient reuses the objective point's converged inner problem, as FOCEi does, instead of solving the inner problem a second time at every gradient call; a FOCE gradient call is up to 2x faster (#1725).
+
 ## New features
+
+- `est = "saem"` now refines its non-mu-referenced thetas by default with
+  one step-halved Newton step per iteration from exact sensitivities of the
+  saem model (`saemControl(nonMuThetaOpt = "newton")`; Gauss-Newton
+  information for Gaussian endpoints, BHHH for general likelihoods, rxode2's
+  event jump sensitivities for `alag`/`F`/`rate`/`dur` thetas) instead of a
+  Nelder-Mead search.  A step usually costs one extra solve plus one
+  objective evaluation rather than up to 20 evaluations per non-mu theta,
+  though every solve of the fit carries the extra sensitivity states.  On
+  seven benchmark models it was faster than Nelder-Mead on six, matched its
+  objective, and avoided the Nelder-Mead failures seen on a lag/bioavailability
+  model.  Models it cannot differentiate (matExp, delay/lag(), censored
+  general likelihoods, mixtures) use `"nelderMead"` (bobyqa for general
+  likelihoods), as the M-step note reports.
+
+- `est = "npag"` and `est = "npb"` now fit their structural "regressor"
+  thetas (non-mu, no eta) with one step-halved Newton step per cycle on the
+  marginal likelihood from exact theta sensitivities, including the event
+  jump sensitivities of `alag`/`F`/`rate`/`dur` thetas, instead of moving
+  them inside the residual bobyqa (`npagControl(nonMuThetaOpt = "newton")`;
+  `"bobyqa"` keeps the previous search).  Residual thetas with sensitivities
+  take the same step, on the marginal likelihood rather than the
+  extended-least-squares plug-in.  A `mix()` model's component thetas take
+  the step with each subject's posterior split over support points and
+  components; the proportions keep their own update.  On four simulated
+  lag-time datasets the fits were about 3 times faster and reached a lower
+  objective on all four (by 50 to 62), with the residual SD closer to the
+  simulated value.
+  Without the Newton step their Psi builds no longer solve theta-sensitivity
+  states nobody reads.
 
 - The FOCEI-family analytic outer gradient (forward, discrete and adjoint
   routes) no longer builds the second derivatives of the inverse Omega, which
@@ -140,6 +222,7 @@
   (one typical value entering two parameters, each with its own eta), which
   previously fell back to finite differences.  The parameter takes its own
   sensitivity direction instead of reusing one eta's.
+
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route) takes a
   mu-referenced covariate coefficient on an eta with a subject-constant
   covariate (`cl <- exp(tcl + wtcl * log(WT / 70) + eta.cl)`) in closed form:
@@ -184,6 +267,9 @@
   zero-variance and uninformative ETAs; `fit$etaBarSignificant` is `TRUE` when
   any p-value is below 0.05, and the fit notes those ETAs in `$runInfo`
   (#1733).
+- `fit$shrink` has a new `sd shrinkage (uncentered, %)` row, the
+  root-mean-square form `(1 - sqrt(mean(eta^2)/omega)) * 100` that some other
+  tools report; the existing centred rows are unchanged (#1728).
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:
@@ -1519,6 +1605,8 @@
   transform; it used the first subject's rows for every subject.
 ### Tables
 
+- The `IWRES` column of `fit$shrink` reported a `p-value` above 1 for a
+  positive mean; it is now the two-sided t-test, as for the ETAs (#1728).
 - `tidy()` fixed-effect `p.value`s are now two-sided t-test p-values; they
   were the one-sided upper tail, so a negative estimate reported a p-value
   near 1 (#1593).
@@ -1686,6 +1774,10 @@
 
 ### Inter-occasion variability
 
+- The pooled occasion column of an IOV fit's `$shrink` divided the
+  unit-variance occasion etas' variance by the occasion variance, so its
+  shrinkage was wrong (strongly negative for a small variance); the
+  occasion columns' `mean`/`var`/`sd` are now on the scale of `$iov` (#1728).
 - saem's two-level IOV (`iovMethod = "twoLevel"`, `"theta"` and
   `"collapsed"`) no longer shrinks the occasion variance toward zero when
   subjects have different numbers of occasions.  The pooled variance now
@@ -1776,6 +1868,10 @@
 
 ### Documentation
 
+- New `?nlmixr2Shrinkage` documents the rows of `fit$shrink`: its
+  shrinkage is centred on the ETA mean with an `n-1` divisor, which differs
+  from an uncentred root-mean-square form when the ETA mean is far from 0
+  (#1728).
 - `?foceiControl` now says that the ODE solver sets the FOCEi objective's
   noise floor at fixed parameters, and that `rxControl(method = "dop853")`
   gives a much smoother objective for a non-stiff model (#1278).
