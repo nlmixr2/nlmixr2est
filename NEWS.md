@@ -174,6 +174,13 @@
 
 ## New features
 
+- `foceiControl(etaPriorWeight=)` weights the random-effect prior of the
+  individual objective for `est = "posthoc"`: a scalar, or one value per eta,
+  giving the prior `eta' W Omega^-1 W eta` with `W = diag(sqrt(w))`.  Weights
+  below 1 loosen the prior and above 1 tighten it; the default `1` is
+  unchanged.  A fit with outer iterations refuses weights other than 1
+  (#1736).
+
 - `est = "saem"` now refines its non-mu-referenced thetas by default with
   one step-halved Newton step per iteration from exact sensitivities of the
   saem model (`saemControl(nonMuThetaOpt = "newton")`; Gauss-Newton
@@ -209,6 +216,7 @@
   it discarded: they cost O(no^2 neta^3) per gradient call (185 of 341 M
   instructions at 16 etas).  The covariance step still computes them.  Results
   are unchanged.
+
 - `saemControl(nmc = "auto")` is the new default and picks the number of
   chains from the data: 3 for 25 subjects or fewer, sparse sampling
   (`rxode2::rxSparseRich()`, sparsest endpoint), `mix()` models or residual
@@ -230,6 +238,7 @@
   (`log(WT / 70)`), so it no longer needs a sensitivity direction (adjoint: no
   sweep).  Time-varying covariates keep their direction.  The analytic outer
   Hessian is not offered for such a fit.
+
 - `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV or AGQ
   assembles the observed information in the C++ (f, R) kernel instead of the
   per-subject R code, and the third-order eta terms take one central difference
