@@ -3057,7 +3057,7 @@ foceiControl <- function(
   # an explicit default is kept: a prior moves only an implicit one (#1989)
   if (
     !identical(covName(object), covName(.ret)) ||
-      (isTRUE(object$covMethodExplicit) && !isTRUE(.ret$covMethodExplicit))
+      (identical(covName(object), "r,s") && isTRUE(object$covMethodExplicit) && !isTRUE(.ret$covMethodExplicit))
   ) {
     .covTok <- paste0("covMethod = ", deparse1(covName(object)))
   }
