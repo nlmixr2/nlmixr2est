@@ -379,6 +379,33 @@ test_that("the collapsed expansion writes phi_ik = mu + b_i + c_ik", {
   expect_equal(rxUiGet.saemOmegaPool(list(.exp)), c(0L, 0L, 1L, 1L))
 })
 
+test_that("collapsed IOV with one observed occasion falls back to two-level (#2005)", {
+  .ctl <- saemControl(iovMethod = "collapsed")
+  .check <- function(.d) {
+    .ui <- rxode2::rxUiDecompress(.twoLevelModel())
+    expect_warning(
+      .r <- .uiApplyIovTwoLevel(.ui, "saem", .d, .ctl),
+      "collapsed IOV needs 2+ observed occasions",
+      fixed = TRUE
+    )
+    .ini <- .r$ui$iniDf
+    # the two-level expansion: the user's tcl/eta.cl kept, no per-occasion thetas
+    expect_true(all(c("tcl", "eta.cl", "rx.iov.cl.1") %in% .ini$name))
+    expect_false(any(grepl("^rx[.]tcl[.]", .ini$name)))
+  }
+  # one occasion level in the data
+  .d <- .twoLevelData()
+  .d$occ <- 1
+  .check(.d)
+  # two levels, but the second only on dose records
+  .d$occ[.d$EVID != 0] <- 2
+  .check(.d)
+  # two observed levels keep the collapsed expansion, with no warning
+  .ui <- rxode2::rxUiDecompress(.twoLevelModel())
+  expect_no_warning(.r <- .uiApplyIovTwoLevel(.ui, "saem", .twoLevelData(), .ctl))
+  expect_true("rx.tcl.1" %in% .r$ui$iniDf$name)
+})
+
 test_that(".saemIovCollapsedParts splits the CS block into Omega and Psi", {
   .nm <- c("rx.eta.cl.1", "rx.eta.cl.2")
   .om <- matrix(c(0.4, 0.3, 0.3, 0.4), 2, dimnames = list(.nm, .nm))

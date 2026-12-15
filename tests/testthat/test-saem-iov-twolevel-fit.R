@@ -223,6 +223,22 @@ test_that("iovMethod='collapsed' imposes both constraints exactly", {
   expect_true(.f$omega$id["eta.cl", "eta.cl"] > 0)
 })
 
+test_that("collapsed IOV on one observed occasion fits as two-level (#2005)", {
+  skip_on_cran()
+  .d <- .twoLevelFitData()
+  .d$occ <- 1
+  .ctl <- function(m) .twoLevelCtl(nBurn = 15, nEm = 15, iovMethod = m)
+  .fc <- suppressWarnings(
+    nlmixr2(.twoLevelFitModel(), .d, est = "saem", control = .ctl("collapsed"))
+  )
+  expect_true(any(grepl("collapsed IOV needs 2+ observed occasions", .fc$runInfo, fixed = TRUE)))
+  .ft <- suppressWarnings(
+    nlmixr2(.twoLevelFitModel(), .d, est = "saem", control = .ctl("twoLevel"))
+  )
+  expect_equal(.fc$omega, .ft$omega)
+  expect_equal(.fc$fixef, .ft$fixef)
+})
+
 test_that("the collapsed and two-level paths do not contaminate each other", {
   skip_on_cran()
   # .uiIovEnv is process-global, and each path installs its own post-fit
