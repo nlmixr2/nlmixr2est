@@ -2133,7 +2133,9 @@
 - After a saem fit with `iovMethod = "collapsed"`, `$parFixed` and
   `$parFixedDf` now report the user's theta (e.g. `tcl`), with the SE of the
   copies' shared mean and the BSV of the restored eta, instead of the internal
-  per-occasion copies `rx.tcl.<k>` (#2007).
+  per-occasion copies `rx.tcl.<k>` (#2007).  `$shrink` likewise reports the
+  restored etas (`id`) and occasion deviations (`occ`) rather than the copies
+  `rx.eta.cl.<k>`, so the theta's `Shrink(SD)%` cell is filled.
 - The pooled occasion column of an IOV fit's `$shrink` divided the
   unit-variance occasion etas' variance by the occasion variance, so its
   shrinkage was wrong (strongly negative for a small variance); the
