@@ -771,7 +771,7 @@ test_that("outerOpt='trust' fits and consumes the analytic outer Hessian", {
   ctl <- function(...) {
     foceiControl(print = 0L, calcTables = FALSE, covMethod = "", outerOpt = "trust", ...)
   }
-  fitA <- .nlmixr(model, d, "focei", ctl(fast = TRUE))
+  fitA <- .nlmixr(model, d, "focei", ctl(fast = TRUE, outerTrustHessian = "analytic"))
   # The counter is what proves the analytic Hessian ran; equal objectives alone
   # cannot tell it from the quasi-Newton fallback.
   expect_gt(fitA$env$optReturn$hessianEvaluations, 0L)
@@ -781,6 +781,11 @@ test_that("outerOpt='trust' fits and consumes the analytic outer Hessian", {
   fitB <- .nlmixr(model, d, "focei", ctl(fast = TRUE, outerTrustHessian = "bfgs"))
   expect_equal(fitB$env$optReturn$hessianEvaluations, 0L)
   expect_equal(fitB$objf, fitA$objf, tolerance = 1e-3)
+
+  # the default ("auto") is the BFGS update: no Hessian is asked for, the same optimum
+  fitD <- .nlmixr(model, d, "focei", ctl(fast = TRUE))
+  expect_equal(fitD$env$optReturn$hessianEvaluations, 0L)
+  expect_equal(fitD$objf, fitA$objf, tolerance = 1e-3)
 
   # ... and it reaches the same optimum as the shipping outer optimizer
   fitN <- .nlmixr(
@@ -854,4 +859,84 @@ test_that("outerOpt='trust' reaches the optimum from a start that floors an omeg
   expect_equal(unname(fitT$omega[1, 1]), 0.6, tolerance = 1e-5)
   expect_identical(fitT$env$optReturn$activeBounds, 5L)
   expect_true(fitT$env$optReturn$converged)
+})
+
+test_that("outerTrustHessian = \"auto\" is the BFGS update, \"analytic\" the exact Hessian", {
+  .fn <- function(x) sum(x^2)
+  .gr <- function(x) 2 * x
+  .box <- c(-Inf, -Inf)
+  .hi <- c(Inf, Inf)
+  .seen <- new.env(parent = emptyenv())
+  .seen$calls <- 0L
+  .hess <- function(x, relStep) {
+    .seen$calls <- .seen$calls + 1L
+    diag(2) * 2
+  }
+  for (.m in c("auto", "bfgs")) {
+    .c <- .trustOuterCurvature(list(outerTrustHessian = .m, fast = TRUE, hessian = .hess), .fn, .gr, 1e-3, .box, .hi)
+    expect_identical(.c$method, "bfgs", info = .m)
+    .c$hessian(c(1, 1), .gr(c(1, 1)))
+    expect_identical(.c$calls, 0L, info = .m)
+  }
+  expect_identical(.seen$calls, 0L)
+  .c <- .trustOuterCurvature(
+    list(outerTrustHessian = "analytic", fast = TRUE, hessian = .hess),
+    .fn,
+    .gr,
+    1e-3,
+    .box,
+    .hi
+  )
+  expect_identical(.c$method, "analytic")
+  expect_equal(.c$hessian(c(1, 1), .gr(c(1, 1))), diag(2) * 2)
+  expect_identical(.seen$calls, 1L)
+  # the one-sweep exact Hessian (opt-in) is cheap: "auto" keeps it
+  withr::local_options(nlmixr2est.outerHessianSweep = TRUE)
+  .c <- .trustOuterCurvature(
+    list(outerTrustHessian = "auto", fast = TRUE, hessian = .hess),
+    .fn,
+    .gr,
+    1e-3,
+    .box,
+    .hi
+  )
+  expect_identical(.c$method, "analytic")
+})
+
+test_that("the end-point check does not call a BFGS run that stopped on a stationary point unconverged", {
+  # a curvature far too small makes g' B^-1 g huge at a point that is stationary: the matrix is wrong, not the point
+  .fn <- function(x) x[1]^2 + 4 * x[2]^2
+  .gr <- function(x) c(2 * x[1], 8 * x[2])
+  .lo <- c(-Inf, -Inf)
+  .hi <- c(Inf, Inf)
+  .run <- function(verify) {
+    .region <- .trustOuterRegion(c(0.3, 0.2), list(outerTrustFterm = 1e-8, outerTrustMterm = 1e-8))
+    .state <- .trustOuterState(.lo, .hi)
+    .state$verify <- verify
+    .cur <- list(hessian = function(x, g) diag(c(1e-3, 1e-3)))
+    .obj <- .trustOuterObjfun(.fn, .gr, .cur, .lo, .hi, .region, .state)
+    .trustOuterRun(.obj, c(0.3, 0.2), .region, 500L, 0L, .state)
+  }
+  .without <- .run(NULL)
+  expect_true(.without$converged)
+  expect_true(.without$underConverged)
+  expect_match(.trustOuterMessage(.without), "stationary")
+  .fd <- .trustOuterFd(.fn, .gr, 1e-3, .lo, .hi)
+  .with <- .run(function(x, g) .fd(x, g))
+  expect_true(.with$converged)
+  expect_false(.with$underConverged)
+  expect_lt(.with$newtonDecrement, 1e-8)
+  expect_match(.trustOuterMessage(.with), "relative convergence")
+  expect_equal(.with$argument, .without$argument)
+
+  # a run that really stopped early is still reported: the exact curvature there says so
+  .region <- .trustOuterRegion(c(0.3, 0.2), list(outerTrustFterm = 1e-8, outerTrustMterm = 1e-8))
+  .state <- .trustOuterState(.lo, .hi)
+  .state$verify <- function(x, g) .trustOuterFd(.fn, .gr, 1e-3, .lo, .hi)(x, g)
+  .cur <- list(hessian = function(x, g) diag(c(2, 8)))
+  .obj <- .trustOuterObjfun(.fn, .gr, .cur, .lo, .hi, .region, .state)
+  .early <- .trustOuterRun(.obj, c(0.3, 0.2), .region, 1L, 0L, .state)
+  expect_false(.early$converged)
+  expect_true(.early$underConverged)
+  expect_match(.trustOuterMessage(.early), "iteration limit")
 })

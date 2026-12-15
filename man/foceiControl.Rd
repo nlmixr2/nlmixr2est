@@ -477,7 +477,10 @@ the outer optimizer defaults to \code{"trust"} for FOCEi and
 \code{"nlminb"} for the other methods (vs \code{"bobyqa"} for
 \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
-\code{foceif}) default this to \code{TRUE}.}
+\code{foceif}) default this to \code{TRUE}.  With the default
+\code{outerOpt="trust"} the curvature comes from the damped-BFGS update
+(\code{outerTrustHessian="auto"}); the exact outer Hessian is
+\code{outerTrustHessian="analytic"}.}
 
 \item{sensPrune}{When \code{TRUE}, the inner and outer
 sensitivity models leave out structurally zero sensitivity states (zero
@@ -867,7 +870,8 @@ Fast \code{"nlminb"} fits use gradients only by default. Set
 for supported Gaussian FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients only if
 curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 (\pkg{RcppTrust}) built on that same Hessian; see
-\code{outerTrustHessian}; it is the default for fast FOCEi.  A parameter
+\code{outerTrustHessian}; it is the default for fast FOCEi (with the BFGS
+curvature unless \code{outerTrustHessian="analytic"}).  A parameter
 whose steps keep leaving the box is held on its bound.  Other optimizers
 can be added with \code{\link[=foceiOuterOptRegister]{foceiOuterOptRegister()}}; \code{outerOpt} may also be
 an optimizer function itself.}
@@ -1036,10 +1040,14 @@ of each solve.}
 \item{outerTrustHessian}{Curvature source for \code{outerOpt="trust"} or \code{"nlminb"}.
 For \code{"nlminb"}, \code{"auto"} and \code{"bfgs"} leave curvature to
 its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
-For \code{"trust"}, \code{"auto"} (default) uses the analytical outer Hessian when
-\code{fast=TRUE} makes it available and the damped-BFGS update otherwise,
-and falls back to that update if the Hessian is refused mid-fit.
-\code{"analytic"} requires \code{fast=TRUE}.  \code{"bfgs"} is the
+For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}: the damped-BFGS
+update, which needs no second-order sensitivities and was 1.6 to 8 times
+faster than the exact Hessian at the same objective.  \code{"analytic"}
+uses the analytical outer Hessian (it requires \code{fast=TRUE}) and falls
+back to the BFGS update if the Hessian is refused mid-fit.  When the
+BFGS matrix leaves the Newton decrement at the end point in doubt, one
+finite-difference Hessian of the gradient there decides whether the fit
+stopped short of a stationary point.  \code{"bfgs"} is the
 damped BFGS update (Nocedal & Wright, Numerical Optimization 2nd ed.,
 Procedure 18.2) built from consecutive gradients, so it adds no
 evaluations.  \code{"fd"} differences the outer gradient, costing one

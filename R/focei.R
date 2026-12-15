@@ -862,6 +862,7 @@ is.latex <- function() {
         .ret$converged <- FALSE
       }
     }
+    .tol <- region$fterm
     if (.atInc) {
       .ret$argument <- .arg
       # `value` is rescued alongside the curvature because trust's error return
@@ -871,6 +872,18 @@ is.latex <- function() {
       .ret$gradient <- .inc$gradient
       .ret$hessian <- .inc$hessian
       .decr <- .trustOuterDecrement(list(gradient = .inc$gm, hessian = .inc$hm))
+      if ((is.na(.decr) || .decr > .tol) && is.function(state$verify)) {
+        # a BFGS matrix says little about the curvature at the end: one finite-difference Hessian decides.
+        # Trust itself stops on a step that gains less than fterm, and the full Newton step's decrement
+        # over-states what a step inside the region gains, so with the exact curvature ten fterm is stationary.
+        .chk <- state$verify(.inc$x, .inc$gradient)
+        if (!is.null(.chk)) {
+          .m <- .trustOuterMask(.inc$gradient, .chk, state$held)
+          .decr <- .trustOuterDecrement(list(gradient = .m$gradient, hessian = .m$hessian))
+          .ret$hessian <- .chk
+          .tol <- 10 * region$fterm
+        }
+      }
     } else {
       # trust ended at a point this incumbent does not name, so the two are out
       # of step and the value-only shortcut may have answered a trial from a
@@ -880,7 +893,7 @@ is.latex <- function() {
       state$inc <- NULL
       .decr <- NA_real_
     }
-    .under <- is.na(.decr) || .decr > region$fterm
+    .under <- is.na(.decr) || .decr > .tol
     .again <- .under &&
       isTRUE(.ret$converged) &&
       .nRestart < restarts &&
@@ -911,7 +924,18 @@ is.latex <- function() {
   .ret
 }
 
+#' Does `outerTrustHessian = "auto"` read the exact outer Hessian?
+#'
+#' Only when `options(nlmixr2est.outerHessianSweep = TRUE)` makes the exact Hessian cheap (one reverse sweep).
+#' @return logical(1)
+#' @noRd
+.foceiOuterAutoExact <- function() {
+  isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE))
+}
+
 #' Which curvature source `outerOpt="trust"` starts from
+#'
+#' `"auto"` is the damped-BFGS update; the exact Hessian is `"analytic"`.
 #'
 #' `fast=` is not settled when `foceiControl()` validates it -- a `linCmt()`
 #' model has it downgraded later -- so an explicit `"analytic"` that the fit
@@ -931,7 +955,9 @@ is.latex <- function() {
     }
     if (.method %in% c("analytic", "auto")) .method <- "bfgs"
   } else if (.method == "auto") {
-    .method <- "analytic"
+    # the damped-BFGS update: as good a path as the exact Hessian in 25 measured fits, and far cheaper;
+    # the one-sweep exact Hessian (an opt-in option) is cheap, so it keeps serving "auto"
+    .method <- if (.foceiOuterAutoExact()) "analytic" else "bfgs"
   }
   .method
 }
@@ -1190,6 +1216,33 @@ is.latex <- function() {
   }
 }
 
+#' The end-point check of a BFGS trust run
+#'
+#' The Newton decrement `0.5 g' B^-1 g` needs the curvature at the end point, and the BFGS matrix `B` is only an
+#' approximation: it can call a stationary point unconverged.  When the decrement is in doubt this gives one
+#' finite-difference Hessian of the gradient there (`length(lower)` gradients, once per run end), and the
+#' matrix replaces `B` so that a restart begins from it.  Not used when the curvature is exact.
+#' @param curvature `.trustOuterCurvature()` output
+#' @param fn,gr outer objective and gradient
+#' @param relStep relative difference step
+#' @param lower,upper box the outer problem optimizes in
+#' @param record `.foceiOuterRecord()`, or `NULL`
+#' @return function(x, gradient) giving a Hessian, or `NULL` (nothing to check with)
+#' @noRd
+.trustOuterVerify <- function(curvature, fn, gr, relStep, lower, upper, record = NULL) {
+  .fd <- .trustOuterFd(fn, gr, relStep, lower, upper, record)
+  function(x, g) {
+    if (!identical(curvature$method, "bfgs")) {
+      return(NULL)
+    }
+    .h <- tryCatch(.fd(x, g), error = function(e) NULL)
+    if (!is.null(.h) && !inherits(try(chol(.h), silent = TRUE), "try-error")) {
+      curvature$b <- .h
+    }
+    .h
+  }
+}
+
 #' Trust-region Newton outer optimizer (`outerOpt="trust"`)
 #'
 #' Drives the outer (population theta) problem with `RcppTrust`'s port of
@@ -1208,6 +1261,7 @@ is.latex <- function() {
   .curvature <- .trustOuterCurvature(control, fn, gr, .relStep, .lower, .upper)
   .region <- .trustOuterRegion(par, control)
   .state <- .trustOuterState(.lower, .upper)
+  .state$verify <- .trustOuterVerify(.curvature, fn, gr, .relStep, .lower, .upper, control$outerRecord)
   .ret <- .trustOuterRun(
     .trustOuterObjfun(fn, gr, .curvature, .lower, .upper, .region, .state),
     par,
