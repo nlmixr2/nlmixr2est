@@ -176,7 +176,7 @@ nmTest({
     expect_gt(.ref$env$nInnerSolves[["hessFd"]], 0L)
   })
 
-  test_that("a proportional endpoint with an observation at a zero prediction takes the second-order route", {
+  test_that("a proportional endpoint with an observation at a zero prediction takes the finite-difference Hessian", {
     skip_on_cran()
     .mod <- function() {
       ini({
@@ -207,8 +207,10 @@ nmTest({
       "laplace",
       laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L)
     )
-    expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
-    expect_equal(.fit$env$nInnerSolves[["hessFd"]], 0L)
+    # the exact partials need a positive variance (conditionalInnerPartials, inner.cpp); at a
+    # zero variance FOCEi's own rule applies and the Hessian falls back to finite differences
+    expect_gt(.fit$env$nInnerSolves[["hessFd"]], 0L)
+    expect_true(is.finite(.fit$objf))
   })
 
   # two-compartment oral linCmt() model, combined error
