@@ -3639,7 +3639,8 @@ public:
       as<int>(x["nonMuThetaSweeps"]) : 2;
     // nonMuThetaStart="half" waits for niter_phi0; "all" refines from the start
     phi0RefineStart = (x.containsElementNamed("nonMuThetaStart") &&
-                       as<int>(x["nonMuThetaStart"]) == 1) ? niter_phi0 : 0;
+                       as<int>(x["nonMuThetaStart"]) == 1) ?
+      (x.containsElementNamed("niter_phi0Refine") ? as<int>(x["niter_phi0Refine"]) : niter_phi0) : 0;
     nonMuThetaEvery = x.containsElementNamed("nonMuThetaEvery") ?
       as<int>(x["nonMuThetaEvery"]) : 1;
     if (nonMuThetaEvery < 1) nonMuThetaEvery = 1;

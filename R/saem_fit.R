@@ -720,10 +720,12 @@
     }
   }
   # a general likelihood refines its eta-less thetas by their likelihood from
-  # niter_phi0 on, which must lie in the burn-in: in the EM phase the step is
-  # too small to move them (tte() with a time slope stopped far from the ML)
+  # niter_phi0Refine on, which must lie in the burn-in: in the EM phase the step
+  # is too small to move them (tte() with a time slope stopped far from the ML);
+  # the phi1 pool step keeps starting at niter_phi0
+  niter_phi0Refine <- niter_phi0
   if (distribution == 4L) {
-    niter_phi0 <- min(niter_phi0, round(.nBurn / 2))
+    niter_phi0Refine <- min(niter_phi0, round(.nBurn / 2))
   }
   nb_sa <- round(.nBurn * perSa)
   nb_correl <- round(.nBurn * perNoCor)
@@ -783,6 +785,7 @@
     nb_fixOmega = nb_fixOmega,
     nb_fixResid = nb_fixResid,
     niter_phi0 = niter_phi0,
+    niter_phi0Refine = niter_phi0Refine,
     nmc = nmc,
     nmcEm = nmcEm,
     coef_phi0 = .9638, # FIXME
