@@ -8366,6 +8366,13 @@ bool impPenOmegaCorrect(arma::mat &Omega, int nsub, const arma::mat &omMask,
   return true;
 }
 
+// -2*log p(theta, Omega) at the current estimates; 0.0 without a prior.  The
+// MC covariance adds it to its objective so the information includes the
+// prior's curvature, as the FOCEi R-matrix does (#1989).
+double impPriorObjTerm() {
+  return foceiPriorObjTerm();
+}
+
 // One-step MAP (Newton/Fisher-scoring) correction for imp/impmap/qrpem's
 // non-mu structural-theta M-step (src/imp.cpp's Newton step on
 // impThetaSensIdx): folds the prior's own score and (finite-differenced)

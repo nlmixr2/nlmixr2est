@@ -7486,6 +7486,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' @return control with `covMethod`/`covType` adjusted
 #' @noRd
 .foceiPriorCovControl <- function(control) {
+  # the imp kernel's own covariance includes the prior (impPriorObjTerm())
+  if (isTRUE(control$impCov)) {
+    return(control)
+  }
   if (identical(control$covType, "analytic")) {
     .minfo("prior distribution(s): analytic covariance does not apply yet -- using covMethod = \"r\"")
     control$covType <- "fd"
