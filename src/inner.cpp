@@ -17974,7 +17974,7 @@ static void lagModeFromOption() {
   } else if ((TYPEOF(lo_) == REALSXP || TYPEOF(lo_) == INTSXP) && Rf_length(lo_) == 1) {
     _lagAuto = false; _lagMode = (int)Rf_asInteger(lo_);
   }
-  _lagU.clear(); _lagHave.clear();
+  _lagU.clear(); _lagHave.clear(); _lagCorr.clear();
 }
 
 //' Fit/Evaluate FOCEi
