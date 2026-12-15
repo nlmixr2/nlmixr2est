@@ -991,3 +991,31 @@ test_that("the end-point check undecides a failed probe but lets a stop request 
   local_mocked_bindings(.nmStopFileRequested = function() TRUE)
   expect_error(.verify(c(1, 1), c(2, 2)), "probe failed")
 })
+
+test_that("the end-point check keeps the BFGS curvature where it cannot difference", {
+  .fn <- function(x) x[1]^2 + 4 * (x[2] - 1)^2
+  # a held coordinate whose gradient is not finite does not void the free block
+  .gr <- function(x) c(2 * x[1], if (x[2] <= 0) NaN else 8 * (x[2] - 1))
+  .cur <- .trustOuterCurvature(list(outerTrustHessian = "bfgs"), .fn, .gr, 1e-3, c(-Inf, 0), c(Inf, 2))
+  .cur$b <- diag(c(1e-3, 5))
+  .verify <- .trustOuterVerify(.cur, .fn, .gr, 1e-3, c(-Inf, 0), c(Inf, 2))
+  expect_equal(.verify(c(1e-5, 0), .gr(c(1e-5, 0)), c(FALSE, TRUE)), diag(c(2, 5)), tolerance = 1e-6)
+
+  # an equal-bound coordinate trust never left has no room for a step: it is not probed either
+  .gr <- function(x) c(2 * x[1], 8 * (x[2] - 1))
+  .cur <- .trustOuterCurvature(list(outerTrustHessian = "bfgs"), .fn, .gr, 1e-3, c(-Inf, 0), c(Inf, 0))
+  .cur$b <- diag(c(1e-3, 5))
+  .verify <- .trustOuterVerify(.cur, .fn, .gr, 1e-3, c(-Inf, 0), c(Inf, 0))
+  expect_equal(.verify(c(1e-5, 0), .gr(c(1e-5, 0)), c(FALSE, FALSE)), diag(c(2, 5)), tolerance = 1e-6)
+
+  # an indefinite difference is reported but does not replace B; the secant pair still restarts here
+  .fn <- function(x) x[1]^2 - x[2]^2
+  .gr <- function(x) c(2 * x[1], -2 * x[2])
+  .cur <- .trustOuterCurvature(list(outerTrustHessian = "bfgs"), .fn, .gr, 1e-3, c(-Inf, -Inf), c(Inf, Inf))
+  .cur$xPrev <- c(9, 9)
+  .cur$gPrev <- .gr(c(9, 9))
+  .verify <- .trustOuterVerify(.cur, .fn, .gr, 1e-3, c(-Inf, -Inf), c(Inf, Inf))
+  expect_equal(.verify(c(0.1, 0.1), .gr(c(0.1, 0.1))), diag(c(2, -2)), tolerance = 1e-6)
+  expect_equal(.cur$b, diag(2))
+  expect_identical(.cur$xPrev, c(0.1, 0.1))
+})

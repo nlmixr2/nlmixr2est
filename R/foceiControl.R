@@ -699,9 +699,9 @@
 #'   to 8 times faster than the exact Hessian at the same objective.  \code{"analytic"}
 #'   uses the analytical outer Hessian (it requires \code{fast=TRUE}) and falls
 #'   back to the BFGS update if the Hessian is refused mid-fit.  When the
-#'   BFGS matrix leaves the Newton decrement at the end point in doubt, one
-#'   finite-difference Hessian of the gradient there decides whether the fit
-#'   stopped short of a stationary point.  \code{"bfgs"} is the
+#'   BFGS matrix leaves the Newton decrement at the end of a converged run in
+#'   doubt, a finite-difference Hessian of the gradient there decides whether
+#'   the fit stopped short of a stationary point (and a restart starts from it).  \code{"bfgs"} is the
 #'   damped BFGS update (Nocedal & Wright, Numerical Optimization 2nd ed.,
 #'   Procedure 18.2) built from consecutive gradients, so it adds no
 #'   evaluations during the run (only the end-point check above).

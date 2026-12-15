@@ -688,11 +688,11 @@ is.latex <- function() {
       fn(.xp)
       .h[, .j] <- (gr(.xp) - g0) / .step
     }
-    if (!all(is.finite(.h))) {
-      return(NULL)
-    }
     if (any(skip)) {
       .h[skip, ] <- 0
+    }
+    if (!all(is.finite(.h))) {
+      return(NULL)
     }
     0.5 * (.h + t(.h))
   }
@@ -870,6 +870,7 @@ is.latex <- function() {
       }
     }
     .tol <- region$fterm
+    .checked <- FALSE
     if (.atInc) {
       .ret$argument <- .arg
       # `value` is rescued alongside the curvature because trust's error return
@@ -880,7 +881,7 @@ is.latex <- function() {
       .ret$hessian <- .inc$hessian
       .decr <- .trustOuterDecrement(list(gradient = .inc$gm, hessian = .inc$hm))
       if ((is.na(.decr) || .decr > .tol) && isTRUE(.ret$converged) && is.function(state$verify)) {
-        # a BFGS matrix says little about the curvature at the end: one finite-difference Hessian decides.
+        # a BFGS matrix says little about the curvature at the end: a finite-difference Hessian decides.
         # Trust itself stops on a step that gains less than fterm, and the full Newton step's decrement
         # over-states what a step inside the region gains, so with the exact curvature ten fterm is stationary.
         .chk <- state$verify(.inc$x, .inc$gradient, state$held)
@@ -892,6 +893,7 @@ is.latex <- function() {
           state$inc$hessian <- .chk
           state$inc$hm <- .m$hessian
           .tol <- 10 * region$fterm
+          .checked <- TRUE
         }
       }
     } else {
@@ -908,7 +910,8 @@ is.latex <- function() {
       isTRUE(.ret$converged) &&
       .nRestart < restarts &&
       .left >= 1L &&
-      max(abs(.ret$argument - .x)) > 0
+      # the same point again only helps with the checked curvature
+      (.checked || max(abs(.ret$argument - .x)) > 0)
     if (!.again) {
       break
     }
@@ -1231,7 +1234,8 @@ is.latex <- function() {
 #' The Newton decrement `0.5 g' B^-1 g` needs the curvature at the end point, and the BFGS matrix `B` is only an
 #' approximation: it can call a stationary point unconverged.  When the decrement is in doubt this gives one
 #' finite-difference Hessian of the gradient there in the free coordinates (one gradient each), which replaces
-#' them in `B` so that a restart begins from it.  Not used when the curvature is exact.
+#' them in `B` so that a restart begins from it.  A coordinate held on a bound, or with no room for a difference
+#' step, keeps its BFGS curvature.  Not used when the curvature is exact.
 #' @param curvature `.trustOuterCurvature()` output
 #' @param fn,gr outer objective and gradient
 #' @param relStep relative difference step
@@ -1250,7 +1254,10 @@ is.latex <- function() {
       hold(TRUE)
       on.exit(hold(FALSE), add = TRUE)
     }
-    .h <- tryCatch(.fd(x, g, held), error = function(e) {
+    # nor is a coordinate with no room for a difference step on either side
+    .s <- relStep * pmax(abs(x), 1.0)
+    .skip <- held | (x + .s > upper & x - .s < lower)
+    .h <- tryCatch(.fd(x, g, .skip), error = function(e) {
       # a stop request or a declined gradient ends the fit (.foceiOuterOpt()); any other failed probe
       # only leaves the check undecided
       if (isTRUE(.nmStopFileRequested()) || isTRUE(.foceiOuterDeclined())) {
@@ -1261,17 +1268,18 @@ is.latex <- function() {
     if (is.null(.h)) {
       return(NULL)
     }
-    # held coordinates were not probed: they keep the BFGS curvature, uncoupled
+    # coordinates not probed keep the BFGS curvature, uncoupled
+    .free <- !.skip
     .b <- curvature$b
-    .b[!held, ] <- 0
-    .b[, !held] <- 0
-    .b[!held, !held] <- .h[!held, !held]
+    .b[.free, ] <- 0
+    .b[, .free] <- 0
+    .b[.free, .free] <- .h[.free, .free]
     if (!inherits(try(chol(.b), silent = TRUE), "try-error")) {
       curvature$b <- .b
-      # the next secant pair starts here, not at a trial the run left behind
-      curvature$xPrev <- x
-      curvature$gPrev <- g
     }
+    # the next secant pair starts here, not at a trial the run left behind
+    curvature$xPrev <- x
+    curvature$gPrev <- g
     .b
   }
 }

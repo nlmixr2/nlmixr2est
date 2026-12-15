@@ -15,7 +15,7 @@
   now uses the damped-BFGS update instead of the analytic outer Hessian at every
   iteration (warfarin PK/PD 139 to 39 s, a 5-state model from more than 30 min to
   509 s; the same objective).  `outerTrustHessian = "analytic"` is
-  unchanged.  The end-point check of the Newton decrement uses one
+  unchanged.  The end-point check of the Newton decrement uses a
   finite-difference Hessian when the BFGS matrix leaves it in doubt, so a
   fit is not reported as stopped short of a stationary point because of the
   approximation.
