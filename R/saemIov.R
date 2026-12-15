@@ -779,10 +779,10 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
 #' @return the rewritten ui
 #' @noRd
 .saemIovExpandUiCollapsed <- function(ui, info) {
-  .ui <- rxode2::rxUiDecompress(ui)
-  # rxUiDecompress is NOT a copy, and this path (unlike the two-level one) does
-  # no rxRename to force a fresh object -- so the assign()s below mutate `ui`
-  # itself.  Snapshot what the finalizer needs as VALUES first.
+  # rxUiDecompress is NOT a copy: work on one, so `ui` stays the user's model
+  # for the prior penalty (.likPenaltyPriorUi()).  The finalizer still takes
+  # the snapshot below as VALUES.
+  .ui <- rxode2::rxUiDecompress(rxode2::.copyUi(ui))
   info$origIniDf <- .ui$iniDf
   info$origLstExpr <- .ui$lstExpr
   .oe <- .ui$iniDf

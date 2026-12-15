@@ -25,11 +25,11 @@
   `saemControl(priorMethod=)` picks the omega convention, as
   `foceiControl(priorMethod=)` does.  Priors on omega (`invWishart()`, or a
   normal prior on an omega element) reach the omega M-step, including an
-  occasion variance under `iovMethod = "twoLevel"` or `"theta"`;
-  `iovMethod = "collapsed"` refuses priors.  The prior's curvature is
-  added to saem's covariance (`"linFim"`, `"fim"`, `"sa"`, ...), so the
-  standard errors are those of the MAP estimate; a sandwich covariance is
-  left as is.
+  occasion variance under every `iovMethod`; under `"collapsed"`, a prior on
+  a theta split per occasion reads the copies' shared mean (#1996).  The
+  prior's curvature is added to saem's covariance (`"linFim"`, `"fim"`,
+  `"sa"`, ...), so the standard errors are those of the MAP estimate; a
+  sandwich covariance is left as is.
 
 - Laplace/AGQ fits that use the exact inner Hessian now warn, once at the final
   estimates, naming the subjects whose `-H_i` is indefinite or has
