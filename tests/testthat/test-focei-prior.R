@@ -316,6 +316,9 @@ nmTest({
     expect_false(foceiControl()$covMethodExplicit)
     expect_true(foceiControl(covMethod = "r,s")$covMethodExplicit)
     expect_true(focepControl(covMethod = "r,s")$covMethodExplicit)
+    expect_false(focepControl()$covMethodExplicit)
+    expect_false(laplaceControl()$covMethodExplicit)
+    expect_false(agqControl()$covMethodExplicit)
     expect_false(do.call(foceiControl, unclass(foceiControl()))$covMethodExplicit)
     expect_true(do.call(foceiControl, unclass(foceiControl(covMethod = "r,s")))$covMethodExplicit)
     expect_equal(
