@@ -926,6 +926,24 @@ static inline double saemGenLikCensD(const double *lhs, double cens, double lim,
 void setupRx(List &opt, SEXP evtIn, int nmc, int N);
 static inline void saemSetLhsInis();
 
+// A penalty theta's value: the mean of the entries mapped to it.  Collapsed
+// IOV maps every per-occasion copy of a mu theta to the one theta it shares.
+struct PenThetaMean {
+  std::vector<double> s;
+  std::vector<int> n;
+  explicit PenThetaMean(size_t nt) : s(nt, 0.0), n(nt, 0) {}
+  void add(int t, double v) {
+    if (t < 0 || (size_t)t >= s.size()) return;
+    s[(size_t)t] += v;
+    ++n[(size_t)t];
+  }
+  void apply(std::vector<double> &th) const {
+    for (size_t t = 0; t < s.size() && t < th.size(); ++t) {
+      if (n[t] > 0) th[t] = s[t] / (double)n[t];
+    }
+  }
+};
+
 class SAEM {
   typedef mat (*user_funct) (const mat&, const mat&, const List&);
 
@@ -1000,14 +1018,15 @@ public:
   double penPhi0(const double *p) {
     if (_penMap.empty() || nlmixrPenNPop() == 0 || nphi0 == 0) return 0.0;
     std::vector<double> th(_penTheta);
+    PenThetaMean acc(th.size());
     const arma::uword nr = MCOV0.n_rows;
     for (int c = 0; c < nphi0; ++c) {
       for (arma::uword k = 0; k < jcov0.n_elem; ++k) {
         if (jcov0(k) != (arma::uword)c * nr) continue;
-        int t = _penMap[(size_t)ilambda0(k)];
-        if (t >= 0) th[(size_t)t] = p[c];
+        acc.add(_penMap[(size_t)ilambda0(k)], p[c]);
       }
     }
+    acc.apply(th);
     std::vector<double> om;
     int ne = penOmega(om);
     double pen = nlmixrPenPopAll((int)th.size(), th.data(), ne, penOmPtr(om, ne), N, NULL, NULL);
@@ -2138,14 +2157,15 @@ public:
   double penPhi1(const double *p) {
     if (_penMap.empty() || nlmixrPenNPop() == 0 || nphi1 == 0) return 0.0;
     std::vector<double> th(_penTheta);
+    PenThetaMean acc(th.size());
     const arma::uword nr = MCOV1.n_rows;
     for (int c = 0; c < nphi1; ++c) {
       for (arma::uword k = 0; k < jcov1.n_elem; ++k) {
         if (jcov1(k) != (arma::uword)c * nr) continue;
-        int t = _penMap[(size_t)ilambda1(k)];
-        if (t >= 0) th[(size_t)t] = p[c];
+        acc.add(_penMap[(size_t)ilambda1(k)], p[c]);
       }
     }
+    acc.apply(th);
     std::vector<double> om;
     int ne = penOmega(om);
     return (double)nmc * nlmixrPenPopAll((int)th.size(), th.data(), ne, penOmPtr(om, ne), N, NULL, NULL);
@@ -6922,10 +6942,9 @@ private:
 
   // --- likelihood penalty (likPenalty.h) ---------------------------------------
   void penSyncTheta() {
-    for (size_t p = 0; p < _penMap.size(); ++p) {
-      int t = _penMap[p];
-      if (t >= 0 && t < (int)_penTheta.size()) _penTheta[(size_t)t] = Plambda((arma::uword)p);
-    }
+    PenThetaMean acc(_penTheta.size());
+    for (size_t p = 0; p < _penMap.size(); ++p) acc.add(_penMap[p], Plambda((arma::uword)p));
+    acc.apply(_penTheta);
   }
 
   // Add the penalties (as a loss, -LL) for each chain row of phiMc: the
@@ -6982,10 +7001,9 @@ private:
     const int nt = (int)th.size();
     const int ne = penOmega(om);
     for (arma::uword ii = 0; ii < U.n_elem; ++ii) {
-      for (int c = 0; c < nphi0; ++c) {
-        int t = tOf[(size_t)c];
-        if (t >= 0 && t < nt) th[(size_t)t] = phiMc(ii, i0((arma::uword)c));
-      }
+      PenThetaMean acc(th.size());
+      for (int c = 0; c < nphi0; ++c) acc.add(tOf[(size_t)c], phiMc(ii, i0((arma::uword)c)));
+      acc.apply(th);
       U(ii) += 0.5 * nlmixrPenPopAll(nt, th.data(), ne, penOmPtr(om, ne), N, NULL, NULL) / (double)N;
     }
   }
@@ -6994,10 +7012,9 @@ private:
   // per b element) is filled when non-NULL.  Returns -2LL-scale penalty.
   double penPopAtBlock(const vec &b, const uvec &ilam, vec *g) {
     std::vector<double> th(_penTheta);
-    for (arma::uword j = 0; j < b.n_elem; ++j) {
-      int t = _penMap[(size_t)ilam(j)];
-      if (t >= 0) th[(size_t)t] = b(j);
-    }
+    PenThetaMean acc(th.size());
+    for (arma::uword j = 0; j < b.n_elem; ++j) acc.add(_penMap[(size_t)ilam(j)], b(j));
+    acc.apply(th);
     const int nt = (int)th.size();
     std::vector<double> gt((size_t)nt, 0.0), om;
     const int ne = penOmega(om);
@@ -7010,7 +7027,7 @@ private:
         int t = _penMap[(size_t)ilam(j)];
         if (t < 0) continue;
         if (ok) {
-          (*g)(j) = gt[(size_t)t];
+          (*g)(j) = gt[(size_t)t] / (double)acc.n[(size_t)t];
         } else {
           double h = 1e-6 * std::max(1.0, std::fabs(b(j)));
           vec bp = b, bm = b;
@@ -7207,10 +7224,9 @@ private:
       double t = penLineSearch(b, f, step, fcur, obj);
       if (t <= 0.0 || norm(t * step) < 1e-10 * (1.0 + norm(b(f)))) break;
     }
-    for (arma::uword j = 0; j < b.n_elem; ++j) {
-      int tt = _penMap[(size_t)ilam(j)];
-      if (tt >= 0) _penTheta[(size_t)tt] = b(j);
-    }
+    PenThetaMean acc(_penTheta.size());
+    for (arma::uword j = 0; j < b.n_elem; ++j) acc.add(_penMap[(size_t)ilam(j)], b(j));
+    acc.apply(_penTheta);
   }
 
   // block entries that are estimated and mapped to a theta

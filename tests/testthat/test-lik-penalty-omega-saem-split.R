@@ -1,5 +1,5 @@
 ## saem's penalized omega M-step on mixture-split and pooled (IOV) eta
-## variances (#1591).
+## variances (#1591), and theta penalties under the collapsed IOV rewrite (#1810).
 
 .likPenSplitData <- function() {
   rxode2::rxWithSeed(42, {
@@ -134,6 +134,57 @@ test_that("saem's collapsed IOV form gives the penalty omega in ini() eta order"
   expect_lt(.c0$omega$id["eta.cl", "eta.cl"], 0.1)
   expect_gt(.c2$omega$id["eta.cl", "eta.cl"], 0.15)
   expect_lt(abs(.c2$omega$occ[1, 1] - .c0$omega$occ[1, 1]), 0.01)
+})
+
+test_that("a theta penalty reaches the collapsed IOV form's shared mean (#1810)", {
+  skip_on_cran()
+  .d <- nlmixr2data::theo_md
+  .d$occ <- 1
+  .d$occ[.d$TIME >= 144] <- 2
+  .fit <- function(m, ...) {
+    .ctl <- saemControl(print = 0L, seed = 42L, calcTables = FALSE, covMethod = "", iovMethod = m)
+    suppressWarnings(nlmixr2(.likPenIovMod, .d, est = "saem", control = .ctl, ...))
+  }
+  # tcl is split into rx.tcl.1/rx.tcl.2; the penalty names the user's theta
+  .pen <- list(nlmixr2LikPenaltySpec("thetaL2", thetas = "tcl", par = c(1000, 2)))
+  .c0 <- .fit("collapsed")
+  .c1 <- .fit("collapsed", likPenalty = .pen)
+  .t1 <- .fit("twoLevel", likPenalty = .pen)
+  expect_lt(.c0$theta[["tcl"]], 1.5)
+  expect_gt(.c1$theta[["tcl"]], 1.9)
+  expect_lt(abs(.c1$theta[["tcl"]] - .t1$theta[["tcl"]]), 0.05)
+  expect_equal(.c1$likPenalty$population, 1000 * (.c1$theta[["tcl"]] - 2)^2, tolerance = 1e-6)
+})
+
+test_that("the collapsed IOV rewrite maps its thetas back to the user's", {
+  .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.likPenIovMod))
+  .old <- .uiIovEnv$iovCollapsed
+  on.exit(.uiIovEnv$iovCollapsed <- .old)
+  .uiIovEnv$iovCollapsed <- NULL
+  expect_identical(.likPenaltyThetaIni(.ui)$name, c("tka", "tcl", "tv", "add.sd"))
+  # a rewritten iniDf: tcl split into two occasion copies
+  .ini <- .ui$iniDf
+  .th <- .ini[!is.na(.ini$ntheta), ]
+  .rw <- .th[.th$name != "tcl", ]
+  .cp <- .th[c(2, 2), ]
+  .cp$name <- c("rx.tcl.1", "rx.tcl.2")
+  .rw <- rbind(.rw, .cp)
+  .rw$ntheta <- seq_len(nrow(.rw))
+  .rwUi <- list(iniDf = rbind(.rw, .ini[is.na(.ini$ntheta), ]))
+  .uiIovEnv$iovCollapsed <- list(
+    pars = data.frame(theta = "tcl", eta = "eta.cl", iov = "iov.cl"),
+    levels = 1:2,
+    origIniDf = .ini
+  )
+  .p <- .likPenaltyThetaIni(.rwUi)
+  expect_identical(.p$name, c("tka", "tcl", "tv", "add.sd"))
+  expect_identical(
+    unname(.p$map[c("rx.tcl.1", "rx.tcl.2", "tv")]),
+    c("tcl", "tcl", "tv")
+  )
+  # process-global state left from another model is not applied
+  .uiIovEnv$iovCollapsed$pars$theta <- "tq"
+  expect_identical(.likPenaltyThetaIni(.rwUi)$name, .rw$name)
 })
 
 test_that("an IOV rewrite's omega reaches the penalty in ini() eta order", {

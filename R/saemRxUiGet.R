@@ -100,8 +100,9 @@ rxUiGet.saemFunction <- function(x, ...) {
   .mod <- rxUiGet.saemFunctionModPredQuote(x, ...)
   .fnPred <- .mod[[2]]
   .mod <- .mod[[1]]
-  .penIni <- .ui$iniDf[!is.na(.ui$iniDf$ntheta), ]
-  .penIni <- .penIni[order(.penIni$ntheta), ]
+  .penIni <- .likPenaltyThetaIni(.ui)
+  .penEst <- .ui$saemParamsToEstimate
+  .penEst <- ifelse(.penEst %in% names(.penIni$map), .penIni$map[.penEst], .penEst)
   .fn <- bquote(function(a, b, c) {
     # the solved model is opt$.rx: the newton variant when the fit uses one
     .m <- if (missing(b) && !is.null(a$opt$.rx)) a$opt$.rx else .(.mod)
@@ -115,7 +116,7 @@ rxUiGet.saemFunction <- function(x, ...) {
     if (missing(b) && missing(c)) {
       a <- .saemLikPenaltyCfg(
         a,
-        .(.ui$saemParamsToEstimate),
+        .(unname(.penEst)),
         .(.penIni$name),
         .(.penIni$est),
         .(.ui$saemOmegaTrans),
