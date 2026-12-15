@@ -16,9 +16,9 @@
   log-density model.  The objective is the same.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`,
   `matExp()` or mixtures, and endpoints without an additive part, keep the log-density form.
 
-- Laplace objective (`est = "laplace"`, default route): fewer solves per evaluation.  The inner optimization starts from
-  the Hessian at the subject's last mode instead of one computed at the starting eta (its solve and finite-difference
-  legs).  The steps of the covariance start from the Hessian at the estimates and end with one Newton step, which takes
+- Fewer solves per objective evaluation when the inner optimizer is `n1qn1` (the default Laplace route and FOCEi
+  alike).  The inner optimization starts from the Hessian at the subject's last mode instead of one computed at the
+  starting eta (its solve and finite-difference legs).  The steps of the covariance start from the Hessian at the estimates and end with one Newton step, which takes
   a third off that step's time without a loss of accuracy; the final objective keeps the fresh one.  A fit whose observations never
   read the eta = 0 residual variance no longer solves the model at eta = 0.  `fit$env$nInnerSolves` counts the subject
   solves by purpose.

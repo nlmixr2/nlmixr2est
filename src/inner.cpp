@@ -4988,7 +4988,8 @@ static void legPolish(int id, int n, double *x, double *f, double *g) {
   float rzs = 0.0f;
   double fn = 0.0, dzs = 0.0;
   innerCost(&ind, &n, xn.data(), &fn, gn.data(), &izs, &rzs, &dzs, &idl);
-  if (!R_FINITE(fn) || fInd->badSolve == 1 || !(sumSq(gn.data(), n) < sumSq(g, n))) return;
+  // a failed solve comes back as innerCostScreenF's finite barrier with a zero gradient: never a better mode
+  if (fn >= 1e30 || !R_FINITE(fn) || fInd->badSolve == 1 || !(sumSq(gn.data(), n) < sumSq(g, n))) return;
   std::copy(xn.begin(), xn.end(), x);
   std::copy(gn.begin(), gn.end(), g);
   *f = fn;

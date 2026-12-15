@@ -1,14 +1,21 @@
 nmTest({
+  # Poisson counts, one eta per subject
+  .poisData <- function(n) {
+    rxode2::rxWithSeed(7, {
+      do.call(
+        rbind,
+        lapply(seq_len(n), function(i) {
+          .lam <- exp(0.5 + 0.1 * (1:6) + rxode2::rxnorm(0, 0.5, n = 1))
+          data.frame(ID = i, TIME = 1:6, DV = vapply(.lam, function(l) rxode2::rxpois(l, n = 1), numeric(1)))
+        })
+      )
+    })
+  }
+
   test_that("a Laplace fit solves no eta = 0 model and seeds the inner optimizer once per subject", {
     skip_on_cran()
-    set.seed(7)
     .n <- 20L
-    .d <- do.call(
-      rbind,
-      lapply(seq_len(.n), function(i) {
-        data.frame(ID = i, TIME = 1:6, DV = rpois(6, exp(0.5 + 0.1 * (1:6) + rnorm(1, 0, 0.5))))
-      })
-    )
+    .d <- .poisData(.n)
     .mod <- function() {
       ini({
         t1 <- 0.3
@@ -37,14 +44,8 @@ nmTest({
 
   test_that("the covariance step seeds its legs from the base Hessian: no fresh seed Hessian, one Hessian per evaluation", {
     skip_on_cran()
-    set.seed(7)
     .n <- 20L
-    .d <- do.call(
-      rbind,
-      lapply(seq_len(.n), function(i) {
-        data.frame(ID = i, TIME = 1:6, DV = rpois(6, exp(0.5 + 0.1 * (1:6) + rnorm(1, 0, 0.5))))
-      })
-    )
+    .d <- .poisData(.n)
     .mod <- function() {
       ini({
         t1 <- 0.3
@@ -75,14 +76,8 @@ nmTest({
 
   test_that("the covariance step's R keeps a non-identifiable direction singular at the default tolerance", {
     skip_on_cran()
-    set.seed(7)
     .n <- 20L
-    .d <- do.call(
-      rbind,
-      lapply(seq_len(.n), function(i) {
-        data.frame(ID = i, TIME = 1:6, DV = rpois(6, exp(0.5 + 0.1 * (1:6) + rnorm(1, 0, 0.5))))
-      })
-    )
+    .d <- .poisData(.n)
     # t2 and t3 only enter as their product: the full R (thetas, then the eta variance) is singular along (0, t2, -t3, 0) at the optimum
     .mod <- function() {
       ini({
@@ -115,18 +110,20 @@ nmTest({
 
   # two etas, one compartment with an ODE, additive + proportional error
   .pkData <- function() {
-    set.seed(11)
     .t <- c(0.5, 1, 2, 4, 8, 12)
-    do.call(
-      rbind,
-      lapply(1:8, function(i) {
-        .f <- 10 * exp(rnorm(1, 0, 0.3)) * exp(-0.2 * exp(rnorm(1, 0, 0.3)) * .t)
-        rbind(
-          data.frame(ID = i, TIME = 0, DV = NA, AMT = 100, EVID = 1),
-          data.frame(ID = i, TIME = .t, DV = .f * (1 + 0.1 * rnorm(6)) + 0.1 * rnorm(6), AMT = 0, EVID = 0)
-        )
-      })
-    )
+    rxode2::rxWithSeed(11, {
+      do.call(
+        rbind,
+        lapply(1:8, function(i) {
+          .f <- 10 * exp(rxode2::rxnorm(0, 0.3, n = 1)) * exp(-0.2 * exp(rxode2::rxnorm(0, 0.3, n = 1)) * .t)
+          .dv <- .f * (1 + 0.1 * rxode2::rxnorm(n = 6)) + 0.1 * rxode2::rxnorm(n = 6)
+          rbind(
+            data.frame(ID = i, TIME = 0, DV = NA, AMT = 100, EVID = 1),
+            data.frame(ID = i, TIME = .t, DV = .dv, AMT = 0, EVID = 0)
+          )
+        })
+      )
+    })
   }
   .pkMod <- function() {
     ini({
@@ -161,6 +158,27 @@ nmTest({
     expect_gt(.ref$env$nInnerSolves[["hessFd"]], 0L)
     # what the user asked for is what the fit reports
     expect_identical(.fit$laplaceControl$detHessian, "focei")
+  })
+
+  test_that("an all-fixed default Laplace fit keeps the interaction its conditional Hessian needs", {
+    skip_on_cran()
+    .d <- .pkData()
+    .ctl <- laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, sigdig = 7)
+    .fixed <- rxode2::ini(
+      .pkMod,
+      tv = fix(log(10)),
+      tk = fix(log(0.2)),
+      add.sd = fix(0.2),
+      prop.sd = fix(0.15),
+      eta.v ~ fix(0.1),
+      eta.k ~ fix(0.1)
+    )
+    .fixedDnorm <- rxode2::model(.fixed, cp ~ add(add.sd) + prop(prop.sd) + dnorm())
+    .fit <- suppressWarnings(.nlmixr(.fixed, .d, "laplace", .ctl))
+    .ref <- suppressWarnings(.nlmixr(.fixedDnorm, .d, "laplace", .ctl))
+    expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
+    expect_equal(.fit$eta, .ref$eta, tolerance = 1e-4)
+    expect_equal(.fit$objf, .ref$objf, tolerance = 1e-6)
   })
 
   test_that("an endpoint without an additive part keeps the log-density form (zero predictions)", {

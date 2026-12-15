@@ -6901,7 +6901,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       .minfo("no population parameters to estimate; changing to a EBE estimation")
       .control$maxOuterIterations <- 0L # no outer optimization
       .control$normType <- 6L # "constant"
-      .control$interaction <- 0L # focei
+      if (!isTRUE(.control$detHessFd)) {
+        # the default Laplace route needs the live variance its conditional Hessian differentiates
+        .control$interaction <- 0L # focei
+      }
       .control$covMethod <- 0L # ""
       warning("no population parameters to estimate; changing to a EBE estimation", call. = FALSE)
     }
