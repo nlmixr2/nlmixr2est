@@ -1047,7 +1047,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .why <- .foceiAdjointWhy$split
   if (!is.null(.adj)) {
     .am <- if (is.null(.dirLL)) {
-      .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj)
+      .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj, unify = nlmixr2global$foceiUnifyInner)
     } else {
       .foceiLapAugModel(.ui, .dir, .adj)
     }

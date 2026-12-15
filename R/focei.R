@@ -4618,6 +4618,24 @@ rxUiGet.getEBEEnv <- function(x, ...) {
 # attr(rxUiGet.getEBEEnv, "desc") <- "Get the EBE environment"
 attr(rxUiGet.getEBEEnv, "rstudio") <- emptyenv()
 
+#' May the inner model and the adjoint gradient's model be ONE compiled model?
+#'
+#' An `adjointGrad` FOCE/FOCEi fit solves the same first-order system (the states and their eta tangents) twice: the
+#' inner model for the objective, and the adjoint model for the gradient's recorded forward solve.  With this on the
+#' inner model is not compiled alone: the adjoint model carries the inner model's outputs as aliases
+#' (`.foceiUnifyAliases()`) and is registered in both slots.
+#' @param ui model UI
+#' @param eventSens event-sensitivity mode the inner model is built with
+#' @return `TRUE` when the inner model is built after the adjoint model
+#' @noRd
+.foceiUnifyInnerOn <- function(ui, eventSens) {
+  isTRUE(getOption("nlmixr2est.adjointUnifyInner", TRUE)) &&
+    identical(eventSens, "jump") &&
+    isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
+    !.foceiLapAdjScope(ui) &&
+    isTRUE(rxode2::rxGetControl(ui, "fast", FALSE))
+}
+
 .toRx <- function(x, msg, eventSens = "fd", role = NULL, ui = NULL) {
   if (is.null(x)) {
     return(NULL)
@@ -4934,8 +4952,26 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   pred.opt <- NULL
   ## Build the inner (sensitivity) model with the requested event-sensitivity
   ## method.  "jump" enables rxode2's analytic dosing-parameter sensitivities.
-  inner <- .toRx(s$..inner, "compiling inner model...", eventSens = .compileEventSens, role = "rxInner", ui = ui)
-  .foceiNoteLinCmtCarryN(ui, inner)
+  .compileInner <- function() {
+    .toRx(s$..inner, "compiling inner model...", eventSens = .compileEventSens, role = "rxInner", ui = ui)
+  }
+  # an adjoint fit compiles ONE model for the objective's inner solves and the gradient's recorded forward solve: the
+  # inner model stays text until the adjoint model is built (it then carries the inner outputs as aliases)
+  .unifyInner <- is.null(innerModel) &&
+    is.null(plainOuter) &&
+    !("outer" %in% skip) &&
+    !is.null(s$..inner) &&
+    .foceiUnifyInnerOn(ui, .compileEventSens)
+  inner <- if (!is.null(innerModel)) {
+    innerModel
+  } else if (.unifyInner) {
+    .nlmixr2estParamDv(paste(nlmixr2global$toRxParam, s$..inner, nlmixr2global$toRxDvidCmt))
+  } else {
+    .compileInner()
+  }
+  if (is.null(innerModel)) {
+    .foceiNoteLinCmtCarryN(ui, inner)
+  }
   # fast=TRUE ll(): the separate 2nd-order inner model (exact-Hessian re-solve at eta*).
   innerHess2 <- if (!is.null(s$..innerHess2) && !("innerHess2" %in% skip)) {
     .toRx(s$..innerHess2, "compiling inner Hessian model...", eventSens = .compileEventSens, role = "rxHess2", ui = ui)
@@ -4974,7 +5010,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     }
     s$..pred.nolhs <- paste(
       c(
-        paste0("params(", paste(inner$params, collapse = ","), ")"),
+        paste0("params(", paste(rxode2::rxModelVars(inner)$params, collapse = ","), ")"),
         s$..pred.nolhs
       ),
       collapse = "\n"
@@ -5032,7 +5068,14 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   .undoOuter <- if (!is.null(plainOuter)) plainOuter()
   # SAEM's phi1 step reads no outer gradient
   .skipOuter <- "outer" %in% skip || identical(.analyticGradCaller(ui), "saem")
+  if (.unifyInner) {
+    nlmixr2global$foceiUnifyInner <- rxode2::rxModelVars(inner)
+  }
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
+  nlmixr2global$foceiUnifyInner <- NULL
+  if (.unifyInner) {
+    inner <- if (isTRUE(.outerAm$innerUnified)) .outerAm$augMod else .compileInner()
+  }
   nlmixr2global$foceiPoolParams <- NULL
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
@@ -5550,7 +5593,13 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     # the adjoint route builds another outer model, from the data facts
     if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
       # (with what rxode2 or the option says the adjoint gets right at doses: the text declines read it)
-      c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)), .foceiAdjointDoseCaps())
+      c(
+        "adjointGrad",
+        unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)),
+        .foceiAdjointDoseCaps(),
+        # (one compiled model for the inner solves and the gradient's recorded solve)
+        if (.foceiUnifyInnerOn(.ui, .eventSens)) "unifyInner"
+      )
     },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
