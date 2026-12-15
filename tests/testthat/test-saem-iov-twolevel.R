@@ -396,7 +396,8 @@ test_that("the collapsed copies keep the theta's bounds for the M-step (#2006)",
   expect_false(any(c("rx.tcl.1", "rx.tcl.2") %in% .tr))
 
   # an unbounded theta gives unbounded copies and nothing to clamp
-  .exp0 <- .saemIovExpandUiCollapsed(rxode2::rxUiDecompress(.twoLevelModel()), .i)
+  .ui0 <- rxode2::rxUiDecompress(.twoLevelModel())
+  .exp0 <- .saemIovExpandUiCollapsed(.ui0, .saemIovInfo(.ui0, .twoLevelData()))
   expect_length(.saemIovCollapsedBoundCopies(.exp0), 0L)
 })
 
