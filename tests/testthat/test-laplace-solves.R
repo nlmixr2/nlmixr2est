@@ -283,9 +283,12 @@ nmTest({
     .mix <- rxode2::model(.u, d / dt(pd) <- -0.1 * pd + cl, append = TRUE)
     .mix <- rxode2::model(.mix, cp <- linCmt() + 0 * pd)
     expect_false(nlmixr2est:::.laplaceGaussInScope(.mix, laplaceControl(), .d))
-    # a covariate that changes within a subject (the sensitivity carry), or one that does not
+    # a covariate that changes within a subject: the sensitivity carry steps locf and nocb only
     .cov <- rxode2::model(.u, cl <- exp(tcl + eta.cl) * (WT / 70)^0.75)
-    expect_false(nlmixr2est:::.laplaceGaussInScope(.cov, .lc, .d))
+    expect_true(nlmixr2est:::.laplaceGaussInScope(.cov, .lc, .d))
+    .lin <- rxode2::model(.cov, linear(WT), append = FALSE)
+    expect_false(nlmixr2est:::.laplaceGaussInScope(.lin, .lc, .d))
+    # one that does not change
     .dc <- .d
     .dc$WT <- 70 + 3 * .dc$ID
     expect_true(nlmixr2est:::.laplaceGaussInScope(.cov, .lc, .dc))
