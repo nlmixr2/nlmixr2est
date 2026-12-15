@@ -225,18 +225,25 @@ test_that("iovMethod='collapsed' imposes both constraints exactly", {
 
 test_that("collapsed IOV on one observed occasion fits as two-level (#2005)", {
   skip_on_cran()
-  .d <- .twoLevelFitData()
-  .d$occ <- 1
   .ctl <- function(m) .twoLevelCtl(nBurn = 15, nEm = 15, iovMethod = m)
-  .fc <- suppressWarnings(
-    nlmixr2(.twoLevelFitModel(), .d, est = "saem", control = .ctl("collapsed"))
-  )
-  expect_true(any(grepl("collapsed IOV needs 2+ observed occasions", .fc$runInfo, fixed = TRUE)))
-  .ft <- suppressWarnings(
-    nlmixr2(.twoLevelFitModel(), .d, est = "saem", control = .ctl("twoLevel"))
-  )
-  expect_equal(.fc$omega, .ft$omega)
-  expect_equal(.fc$fixef, .ft$fixef)
+  .d1 <- .twoLevelFitData()
+  .d1$occ <- 1
+  # a second level only on dose records is still one observed occasion
+  .d2 <- .twoLevelFitData()
+  .d2$occ[.d2$EVID != 0] <- 2
+  .d2$occ[.d2$EVID == 0] <- 1
+  for (.d in list(.d1, .d2)) {
+    .fc <- suppressWarnings(
+      nlmixr2(.twoLevelFitModel(), .d, est = "saem", control = .ctl("collapsed"))
+    )
+    expect_true(any(grepl("collapsed IOV needs 2+ observed occasions", .fc$runInfo, fixed = TRUE)))
+    expect_equal(.fc$control$iovMethod, "twoLevel")
+    .ft <- suppressWarnings(
+      nlmixr2(.twoLevelFitModel(), .d, est = "saem", control = .ctl("twoLevel"))
+    )
+    expect_equal(.fc$omega, .ft$omega)
+    expect_equal(.fc$fixef, .ft$fixef)
+  }
 })
 
 test_that("the collapsed and two-level paths do not contaminate each other", {

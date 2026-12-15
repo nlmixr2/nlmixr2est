@@ -496,6 +496,9 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
       return(list(ui = .saemIovExpandUiCollapsed(ui, .info)))
     }
     warning("collapsed IOV needs 2+ observed occasions; used iovMethod='twoLevel'", call. = FALSE)
+    # the collapsed flag also switches the M-step's shared-mean pooling
+    control$iovMethod <- "twoLevel"
+    return(list(ui = .saemIovExpandUi(ui, .info), control = control))
   }
   list(ui = .saemIovExpandUi(ui, .info))
 }

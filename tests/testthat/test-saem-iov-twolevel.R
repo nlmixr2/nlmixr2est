@@ -392,6 +392,8 @@ test_that("collapsed IOV with one observed occasion falls back to two-level (#20
     # the two-level expansion: the user's tcl/eta.cl kept, no per-occasion thetas
     expect_true(all(c("tcl", "eta.cl", "rx.iov.cl.1") %in% .ini$name))
     expect_false(any(grepl("^rx[.]tcl[.]", .ini$name)))
+    # so the M-step does not pool the occasion means as the collapsed form does
+    expect_equal(.r$control$iovMethod, "twoLevel")
   }
   # one occasion level in the data
   .d <- .twoLevelData()
