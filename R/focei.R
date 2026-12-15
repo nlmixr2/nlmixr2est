@@ -881,6 +881,9 @@ is.latex <- function() {
           .m <- .trustOuterMask(.inc$gradient, .chk, state$held)
           .decr <- .trustOuterDecrement(list(gradient = .m$gradient, hessian = .m$hessian))
           .ret$hessian <- .chk
+          # a restart re-enters at the incumbent, which answers from its cached model
+          state$inc$hessian <- .chk
+          state$inc$hm <- .m$hessian
           .tol <- 10 * region$fterm
         }
       }

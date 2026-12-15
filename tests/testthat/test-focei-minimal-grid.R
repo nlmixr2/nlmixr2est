@@ -199,9 +199,10 @@ nmTest({
   })
 
   # the non-conditional AGQ kernel (foceiGradSubjectAgqFR_) reads the same eta x direction rows
-  .mgOuter <- function(.m, nAGQ, outerOpt = "lbfgsb3c") {
+  .mgOuter <- function(.m, nAGQ, outerOpt = "lbfgsb3c", outerTrustHessian = "auto") {
     .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.m))
-    assign("control", agqControl(fast = TRUE, nAGQ = nAGQ, outerOpt = outerOpt), envir = .ui)
+    .ctl <- agqControl(fast = TRUE, nAGQ = nAGQ, outerOpt = outerOpt, outerTrustHessian = outerTrustHessian)
+    assign("control", .ctl, envir = .ui)
     suppressMessages(suppressWarnings(rxUiGet.foceiOuter(list(.ui))))
   }
 
@@ -221,7 +222,7 @@ nmTest({
     skip_if_no_sens_subset()
     skip_on_cran()
     expect_gt(
-      length(rxode2::rxState(.mgOuter(.mgModel, 3L, "trust")$augMod)),
+      length(rxode2::rxState(.mgOuter(.mgModel, 3L, "trust", "analytic")$augMod)),
       length(rxode2::rxState(.mgOuter(.mgModel, 3L)$augMod))
     )
   })
@@ -285,7 +286,12 @@ nmTest({
     }
     .full <- length(rxode2::rxState(.mgBuild(.mgModel, FALSE)$augMod))
     .min <- length(rxode2::rxState(.mgBuild(.mgModel, TRUE)$augMod))
-    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust")), .full)
+    expect_equal(
+      .n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust", outerTrustHessian = "analytic")),
+      .full
+    )
+    # trust's "auto" curvature is the BFGS update: no second-order theta-theta rows
+    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust")), .min)
     expect_equal(
       .n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "nlminb", outerTrustHessian = "analytic")),
       .full
@@ -314,7 +320,11 @@ nmTest({
     .custom <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       list(x = par, convergence = 0L, message = "custom")
     }
-    expect_true(.w(foceiControl(fast = TRUE, outerOpt = "trust")))
+    expect_false(.w(foceiControl(fast = TRUE, outerOpt = "trust")))
+    withr::with_options(
+      list(nlmixr2est.outerHessianSweep = TRUE),
+      expect_true(.w(foceiControl(fast = TRUE, outerOpt = "trust")))
+    )
     expect_true(.w(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "analytic")))
     expect_true(.w(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "analytic")))
     expect_true(.w(foceiControl(fast = TRUE, outerOpt = .custom, outerTrustHessian = "bfgs")))
@@ -334,7 +344,7 @@ nmTest({
       assign("control", .ctl, envir = .ui)
       rxUiGet.foceiModelDigest(list(.ui))
     }
-    .trust <- .dg(foceiControl(fast = TRUE, outerOpt = "trust"))
+    .trust <- .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "analytic"))
     expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c"))))
     expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))))
     expect_identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "analytic")))
@@ -344,6 +354,10 @@ nmTest({
     )
     expect_identical(
       .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")),
+      .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))
+    )
+    expect_identical(
+      .dg(foceiControl(fast = TRUE, outerOpt = "trust")),
       .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))
     )
   })

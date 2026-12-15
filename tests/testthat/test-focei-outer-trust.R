@@ -909,9 +909,10 @@ test_that("the end-point check does not call a BFGS run that stopped on a statio
   .gr <- function(x) c(2 * x[1], 8 * x[2])
   .lo <- c(-Inf, -Inf)
   .hi <- c(Inf, Inf)
+  .state <- NULL
   .run <- function(verify) {
     .region <- .trustOuterRegion(c(0.3, 0.2), list(outerTrustFterm = 1e-8, outerTrustMterm = 1e-8))
-    .state <- .trustOuterState(.lo, .hi)
+    .state <<- .trustOuterState(.lo, .hi)
     .state$verify <- verify
     .cur <- list(hessian = function(x, g) diag(c(1e-3, 1e-3)))
     .obj <- .trustOuterObjfun(.fn, .gr, .cur, .lo, .hi, .region, .state)
@@ -928,6 +929,9 @@ test_that("the end-point check does not call a BFGS run that stopped on a statio
   expect_lt(.with$newtonDecrement, 1e-8)
   expect_match(.trustOuterMessage(.with), "relative convergence")
   expect_equal(.with$argument, .without$argument)
+  # a restart re-enters at the incumbent and reads its cached model: that must be the checked matrix
+  expect_equal(.state$inc$hessian, diag(c(2, 8)), tolerance = 1e-6)
+  expect_equal(.state$inc$hm, diag(c(2, 8)), tolerance = 1e-6)
 
   # a run that really stopped early is still reported: the exact curvature there says so
   .region <- .trustOuterRegion(c(0.3, 0.2), list(outerTrustFterm = 1e-8, outerTrustMterm = 1e-8))
