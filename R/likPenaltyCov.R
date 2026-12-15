@@ -198,6 +198,14 @@
   }
   .map <- lapply(.map, function(v) v[.use])
   .h <- pmax(1e-3 * sqrt(diag(.c))[.use], 1e-6 * pmax(1, abs(.x[.use])))
+  if (!is.null(.map$grp)) {
+    # a collapsed cell's step must leave Omega and Psi positive
+    for (.g in unique(stats::na.omit(.map$grp))) {
+      .w <- which(.map$grp == .g)
+      .lim <- 0.1 * min(pt$omega[.map$eta[.w[1]], .map$eta[.w[1]]], pt$omega[.map$iov[.w[1]], .map$iov[.w[1]]])
+      if (.lim > 0) .h[.w] <- pmin(.h[.w], .lim)
+    }
+  }
   .hp <- .likPenaltyCovPriorHess(.x[.use], .map, as.double(pt$theta), pt$omega, .h)
   .info <- tryCatch(solve(.c), error = function(e) NULL)
   if (is.null(.info) || !all(is.finite(.hp)) || all(.hp == 0)) {
