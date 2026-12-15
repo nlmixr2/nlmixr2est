@@ -7292,9 +7292,23 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # this way.)
     #
     .control <- .foceiPriorCovControl(.control)
+  } else if (.covMethodPriorMoved(.control)) {
+    # a control a prior fit moved to "r", reused on a model without priors
+    .control$covMethod <- 1L
   }
   .control <- .foceiEtaPriorWeightControl(.ui, .control, noOuter = noOuter)
   assign("control", .control, envir = .ui)
+}
+
+#' Did a prior move this control's default covMethod to "r"?
+#'
+#' @param control FOCEi-family control
+#' @return single logical
+#' @noRd
+.covMethodPriorMoved <- function(control) {
+  identical(control$covMethodExplicit, FALSE) &&
+    identical(as.integer(control$covMethod), 2L) &&
+    !identical(control$covType, "analytic")
 }
 
 #' Covariance method of a fit whose model carries priors

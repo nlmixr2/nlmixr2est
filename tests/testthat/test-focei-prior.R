@@ -341,6 +341,11 @@ nmTest({
     expect_silent(.ctl <- .foceiPriorCovControl(.r))
     expect_equal(.ctl$covMethod, 2L)
     expect_equal(.foceiPriorCovControl(foceiControl(covMethod = ""))$covMethod, 0L)
+    # the moved control rebuilds as the default, which a prior moves again
+    expect_message(.moved <- .foceiPriorCovControl(.def), "S omits the prior")
+    expect_true(.covMethodPriorMoved(.moved))
+    expect_equal(rxode2::rxUiDeparse(.moved, "ctl"), quote(ctl <- foceiControl()))
+    expect_false(.covMethodPriorMoved(.r))
   })
 
   test_that("a covariance requested after a no-covariance prior fit is r (#1989)", {
