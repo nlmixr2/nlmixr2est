@@ -21442,6 +21442,13 @@ static inline double trRadiusNext(double D, double rho, double zn) {
 // The subject's solve state the engine reads back (on/off flags, infusion rates, record index, the event
 // arrays the read-back may grow) is put back after the seed callback re-initialized the subject (iniSubjectE)
 // and walked its records.
+// infDurOn/infDurOnCap came after rxode2 5.1.8 (rxode2 #1568): copied only when the struct has them
+template <class T>
+static inline auto adjIndRestoreInfDur(T *ind, const T &cur, int) -> decltype(ind->infDurOnCap, void()) {
+  ind->infDurOn = cur.infDurOn; ind->infDurOnCap = cur.infDurOnCap;
+}
+template <class T>
+static inline void adjIndRestoreInfDur(T *, const T &, long) {}
 static inline void adjIndRestore(rx_solving_options_ind *ind, const rx_solving_options_ind &saved) {
   const rx_solving_options_ind cur = *ind;
   *ind = saved;
@@ -21450,7 +21457,7 @@ static inline void adjIndRestore(rx_solving_options_ind *ind, const rx_solving_o
   ind->ignoredDoses = cur.ignoredDoses; ind->pendingDoses = cur.pendingDoses;
   ind->extraDoseTimeIdx = cur.extraDoseTimeIdx; ind->extraDoseTime = cur.extraDoseTime;
   ind->extraDoseEvid = cur.extraDoseEvid; ind->extraDoseDose = cur.extraDoseDose;
-  ind->infDurOn = cur.infDurOn; ind->infDurOnCap = cur.infDurOnCap;
+  adjIndRestoreInfDur(ind, cur, 0);
   ind->solve = cur.solve; ind->solveAllocN = cur.solveAllocN;
   ind->indOwnAllocN = cur.indOwnAllocN; ind->idoseOwnAllocN = cur.idoseOwnAllocN;
 }
