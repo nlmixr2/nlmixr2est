@@ -730,6 +730,10 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
       .cur$est <- info$pars$thetaEst[i]
       .cur$fix <- info$pars$thetaFix[i]
       .cur$label <- NA_character_
+      # the template is the first theta's row; a copy reports its own theta's rule
+      if ("backTransform" %in% names(.cur)) {
+        .cur$backTransform <- ui$iniDf$backTransform[ui$iniDf$name == .th][1]
+      }
       .cur$lower <- -Inf
       .cur$upper <- Inf
       .cur$condition <- NA_character_
@@ -970,6 +974,25 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   .th <- intersect(.th, nm)
   c(.th, setdiff(nm, .th))
 }
+#' SEs of collapsed thetas: the delta-method SE of their copies' shared mean
+#'
+#' @param copies named list, theta -> the names of its per-occasion copies
+#' @param cov covariance matrix over the copies
+#' @return named numeric vector, `NA` where `cov` lacks a copy
+#' @noRd
+.saemIovCollapsedSe <- function(copies, cov) {
+  vapply(
+    copies,
+    function(.tn) {
+      if (!is.matrix(cov) || !all(.tn %in% rownames(cov))) {
+        return(NA_real_)
+      }
+      .v <- sum(cov[.tn, .tn, drop = FALSE]) / length(.tn)^2
+      if (is.finite(.v) && .v >= 0) sqrt(.v) else NA_real_
+    },
+    double(1)
+  )
+}
 #' Put a collapsed fit's parameter tables back on the user's theta names
 #'
 #' Each IOV parameter's `rx.<theta>.<k>` rows become one `<theta>` row: the
@@ -990,6 +1013,7 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   .om <- .omegaMatrix(env$ui$omega)
   .ce <- env$ui$muRefCurEval
   .drop <- character(0)
+  .copies <- list()
   for (.i in seq_len(nrow(info$pars))) {
     .th <- info$pars$theta[.i]
     .tn <- intersect(paste0("rx.", .th, ".", info$levels), rownames(.pf))
@@ -1003,11 +1027,8 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
       .lab <- info$origIniDf$label[info$origIniDf$name == .th]
       .row$Parameter <- if (length(.lab) == 1L) .lab else NA_character_
     }
-    .se <- NA_real_
-    if (is.matrix(.cov) && all(.tn %in% rownames(.cov))) {
-      .v <- sum(.cov[.tn, .tn, drop = FALSE]) / length(.tn)^2
-      if (is.finite(.v) && .v >= 0) .se <- sqrt(.v)
-    }
+    .copies[[.th]] <- .tn
+    .se <- .saemIovCollapsedSe(.copies[.th], .cov)[[.th]]
     .row$Estimate <- .e
     .row$SE <- .se
     if ("%RSE" %in% names(.row)) {
@@ -1041,6 +1062,8 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   }
   .pf <- .pf[!(rownames(.pf) %in% .drop), , drop = FALSE]
   env$parFixedDf <- .pf[.saemIovUserOrder(rownames(.pf), info), , drop = FALSE]
+  # `$cov` keeps the copies, so a later setCov() refresh needs this map
+  env$iovCollapsedCopies <- .copies
   # carry a copy's FIXED / fix() decoration over to the restored row
   .chr <- get0("parFixed", envir = env, inherits = FALSE)
   if (is.data.frame(.chr)) {

@@ -379,6 +379,16 @@ test_that("the collapsed expansion writes phi_ik = mu + b_i + c_ik", {
   expect_equal(rxUiGet.saemOmegaPool(list(.exp)), c(0L, 0L, 1L, 1L))
 })
 
+test_that("the collapsed copies carry their own theta's backTransform (#2007)", {
+  .ui <- rxode2::rxUiDecompress(.twoLevelModel())
+  .ini <- .ui$iniDf
+  .ini$backTransform[.ini$name == "tka"] <- "exp"
+  .ui$iniDf <- .ini
+  .exp <- .saemIovExpandUiCollapsed(.ui, .saemIovInfo(.ui, .twoLevelData()))
+  .bt <- .exp$iniDf$backTransform[.exp$iniDf$name %in% c("rx.tcl.1", "rx.tcl.2")]
+  expect_equal(.bt, c(NA_character_, NA_character_))
+})
+
 test_that(".saemIovCollapsedParts splits the CS block into Omega and Psi", {
   .nm <- c("rx.eta.cl.1", "rx.eta.cl.2")
   .om <- matrix(c(0.4, 0.3, 0.3, 0.4), 2, dimnames = list(.nm, .nm))
@@ -447,6 +457,11 @@ test_that(".saemIovRestoreParFixed reports the copies as the user's theta (#2007
   expect_true(is.na(.df["tcl", "Shrink(SD)%"]))
   # the other rows are untouched
   expect_equal(.df[c("tka", "tv", "add.sd"), ], .pf[c("tka", "tv", "add.sd"), ])
+  # a later setCov() refresh reaches the restored row too
+  .updateParFixedRefreshSeFromCov(.env, .cov * 4)
+  expect_equal(.env$parFixedDf["tcl", "SE"], 2 * .se)
+  expect_equal(.env$parFixedDf["tka", "SE"], 0.2)
+  expect_equal(.env$parFixedDf["tcl", "CI Upper"], exp(1.05 + stats::qnorm(0.975) * 2 * .se))
 })
 
 test_that(".saemIovRestoreParFixed keeps the label and FIXED marks, and skips a missing mean (#2007)", {

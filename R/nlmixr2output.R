@@ -590,6 +590,11 @@
   # a two-level IOV row's SE is not a diagonal of `cov`; refresh it last
   on.exit(.iovTwoLevelSe(env), add = TRUE)
   .se <- sqrt(diag(cov))
+  # a collapsed-IOV theta's SE comes from its copies' rows of `cov`
+  .copies <- get0("iovCollapsedCopies", envir = env, inherits = FALSE)
+  if (length(.copies) > 0L) {
+    .se <- c(.se, .saemIovCollapsedSe(.copies, cov))
+  }
   # Resolve ci the way .updateParFixed does -- the fit's control first, then the
   # ui.  The ui's control slot can still hold the default when the fit ran with
   # e.g. saemControl(ci=0.8), and reading only the ui both relabels the column
