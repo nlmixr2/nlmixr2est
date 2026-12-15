@@ -90,6 +90,9 @@
   # foreign covariance ("sa"/"imp") deferred to a post-fit
   # recompute; internal so a built control round-trips.
   "covMethodDeferred",
+  # was covMethod given (TRUE) or left at its default (FALSE)? A prior
+  # moves only the default "r,s" to "r" (#1989)
+  "covMethodExplicit",
   # inner-iteration budget of the covariance step's finite-difference
   # legs when the fit itself does not optimize its ETAs
   # (maxInnerIterations = 0): set by the refits that hold the ETAs
@@ -190,7 +193,9 @@
 #'     gradient cross-products at the empirical Bayes estimates): \code{"r,s"} sandwich
 #'     (\code{solve(R)\%*\%S\%*\%solve(R)}), \code{"r"} Hessian-based
 #'     (\code{solve(R)}), \code{"s"} cross-product-based (\code{solve(S)}), or
-#'     \code{""} to skip the covariance step.  \code{"sa"} (SAEM Louis
+#'     \code{""} to skip the covariance step.  When the model has priors and
+#'     \code{covMethod} is not given, \code{"r"} is used: S has no prior term.
+#'     \code{"sa"} (SAEM Louis
 #'     stochastic-approximation FIM) and \code{"imp"} (importance-sampling
 #'     Monte-Carlo observed information) are also accepted for any method; they
 #'     are computed post-fit at the converged estimates by the decoupled
@@ -2184,6 +2189,10 @@ foceiControl <- function(
   # "sa"/"imp" are foreign to the focei kernel; skip the in-kernel cov step and
   # recompute them post-fit at the converged estimates (see .covRecompute).
   covMethodDeferred <- NA_character_
+  covMethodExplicit <- !missing(covMethod)
+  if (!is.null(list(...)$covMethodExplicit)) {
+    covMethodExplicit <- isTRUE(list(...)$covMethodExplicit)
+  }
   if (checkmate::testIntegerish(covMethod, len = 1, any.missing = FALSE)) {
     covMethod <- .covMethodSlotArg(covMethod)
     .ct <- list(...)$covType
@@ -2648,6 +2657,7 @@ foceiControl <- function(
     covMethod = covMethod,
     covType = covType,
     covMethodDeferred = covMethodDeferred,
+    covMethodExplicit = covMethodExplicit,
     covSolveTol = covSolveTol,
     covFallback = covFallback,
     covPrecursor = covPrecursor,
@@ -3017,7 +3027,11 @@ foceiControl <- function(
   }
   extra <- c(extra, .foceiDeparseResetP(object, .ret, type))
   .covTok <- character(0)
-  if (!identical(covName(object), covName(.ret))) {
+  # an explicit default is kept: a prior moves only an implicit one (#1989)
+  if (
+    !identical(covName(object), covName(.ret)) ||
+      (isTRUE(object$covMethodExplicit) && !isTRUE(.ret$covMethodExplicit))
+  ) {
     .covTok <- paste0("covMethod = ", deparse1(covName(object)))
   }
   .formals <- c(formals(type), formals(impmapControl), formals(foceiControl))

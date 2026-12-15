@@ -658,6 +658,7 @@
       .lst$covMethod <- match.arg(.lst$covMethod, c("analytic", names(.covMethodSlot)))
       .analytic <- identical(.lst$covMethod, "analytic")
       .control$covMethod <- .covMethodSlot[[if (.analytic) "r" else .lst$covMethod]]
+      .control$covMethodExplicit <- TRUE
       # an explicit FD request must not re-run the analytic hook
       .control$covType <- if (.analytic) "analytic" else "fd"
     } else if (inherits(.lst$covMethod, "matrix")) {
