@@ -46,6 +46,10 @@ static inline double penTrNat(int t, double x, double *d) {
   }
   case 2: if (d != NULL) *d = exp(x); return lo + exp(x);
   case 3: if (d != NULL) *d = -exp(x); return hi - exp(x);
+  // mu-rewrite transforms: log(theta), log(-theta), log(1 + theta)
+  case 4: if (d != NULL) *d = exp(x); return exp(x);
+  case 5: if (d != NULL) *d = -exp(x); return -exp(x);
+  case 6: if (d != NULL) *d = exp(x); return expm1(x);
   default: if (d != NULL) *d = 1.0; return x;
   }
 }
@@ -326,7 +330,8 @@ extern "C" SEXP _nlmixr2est_likPenaltyActivate(SEXP ptrs, SEXP sel, SEXP par,
   return Rf_ScalarInteger((int)_penTable.size());
 }
 
-// type: integer per theta (0 none, 1 logit, 2 lower exp, 3 upper exp); an
+// type: integer per theta (0 none, 1 logit, 2 lower exp, 3 upper exp, 4 log,
+// 5 nlog, 6 log1p); an
 // empty vector clears the map
 extern "C" SEXP _nlmixr2est_likPenaltyThetaTr(SEXP type, SEXP lo, SEXP hi) {
   int n = Rf_length(type);
