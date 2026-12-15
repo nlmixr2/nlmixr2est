@@ -17668,6 +17668,8 @@ void impSetOmegaThetaAll(int m, double val) {
   op_focei.omegaInv = getOmegaInv();
   op_focei.cholOmegaInv = getCholOmegaInv();
   op_focei.logDetOmegaInv5 = getOmegaDet();
+  // FO's prior reads op_focei.omega (foceiCurrentOmega())
+  if (op_focei.fo == 1) op_focei.omega = getOmegaMat();
 }
 
 // d(Omega)/d(p_m) for every Omega parameter p_m = fullTheta[ntheta + m] at the

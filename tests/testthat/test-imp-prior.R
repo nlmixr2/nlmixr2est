@@ -237,4 +237,37 @@ nmTest({
     expect_lt(max(abs(.dInfo[-1, -1])), 1e-4)
     expect_lt(max(abs(.dInfo[1, -1])), 1e-4)
   })
+
+  test_that("the imp covariance includes an omega prior's curvature (#1989)", {
+    skip_on_cran()
+    m <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45
+        eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
+        add.sd <- 0.7
+        prior(eta.cl) ~ dnorm(0.3, 0.05)
+      })
+      model({
+        ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    .imp <- function(priorMethod) {
+      suppressWarnings(suppressMessages(nlmixr2(
+        m,
+        nlmixr2data::theo_sd,
+        est = "impmap",
+        control = impmapControl(print = 0L, nIter = 0L, priorMethod = priorMethod)
+      )))
+    }
+    .with <- .imp("auto")
+    .without <- .imp("none")
+    .dInfo <- solve(.with$impCovInternal) - solve(.without$impCovInternal)
+    .nth <- 4L # tka, tcl, tv, add.sd lead the estimation order
+    expect_lt(max(abs(.dInfo[seq_len(.nth), ])), 1e-4)
+    # the prior adds positive curvature on the omega parameters only
+    .om <- .dInfo[-seq_len(.nth), -seq_len(.nth), drop = FALSE]
+    expect_gt(max(diag(.om)), 1)
+    expect_true(all(eigen(.om, symmetric = TRUE, only.values = TRUE)$values > -1e-6))
+  })
 })
