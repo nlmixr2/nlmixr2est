@@ -648,7 +648,21 @@
   if (length(.npbBad)) {
     .msg <- c(.msg, paste0("'", paste(.npbBad, collapse = "', '"), "' is not used by est=\"", engine, "\""))
   }
-  stop(paste(.msg, collapse = "; "), call. = FALSE)
+  stop(paste(c(.msg, .npCovImpHint(.nms)), collapse = "; "), call. = FALSE)
+}
+
+#' Point an importance-sampling option meant for the "imp" covariance at its
+#' `covImp*` option
+#' @param nms option names the caller asked for
+#' @return the hint, or `character(0)`
+#' @noRd
+.npCovImpHint <- function(nms) {
+  .o <- .covRecomputeOpt$imp
+  .o <- .o[.o %in% nms]
+  if (length(.o) == 0L) {
+    return(character(0))
+  }
+  paste0("for the \"imp\" covariance use ", paste0("'", names(.o), "'", collapse = ", "))
 }
 
 #' Reject inert controls that actually TOOK EFFECT on a built control
@@ -681,12 +695,18 @@
     return(invisible(TRUE))
   }
   stop(
-    paste0(
-      "'",
-      paste(.bad, collapse = "', '"),
-      "' configure the importance-sampling proposal, which est=\"",
-      engine,
-      "\" does not build"
+    paste(
+      c(
+        paste0(
+          "'",
+          paste(.bad, collapse = "', '"),
+          "' configure the importance-sampling proposal, which est=\"",
+          engine,
+          "\" does not build"
+        ),
+        .npCovImpHint(.bad)
+      ),
+      collapse = "; "
     ),
     call. = FALSE
   )
