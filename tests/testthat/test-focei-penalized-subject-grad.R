@@ -24,12 +24,14 @@ nmTest({
     })
   }
 
-  .pgCtl <- function(fast = TRUE, ...) {
+  .pgCtl <- function(fast = TRUE, propZero = "legacy", ...) {
     laplaceControl(
       print = 0L,
       covMethod = "",
       calcTables = FALSE,
       fast = fast,
+      # the default zero rule (#1625) gives those subjects variance 1, so none is a penalty constant
+      propZero = propZero,
       sigdig = 4,
       rxControl = rxode2::rxControl(method = "liblsoda", cores = 1L, atol = 1e-12, rtol = 1e-12),
       ...
@@ -201,5 +203,30 @@ nmTest({
     th <- fit$theta[names(g$gradient)[names(g$gradient) %in% names(fit$theta)]]
     fd <- .pgFd(fit, th)
     expect_equal(unname(g$gradient[names(th)]), unname(fd), tolerance = 1e-5 * max(abs(fd)))
+  })
+
+  test_that("with the default zero rule no subject is a penalty constant", {
+    skip_on_cran()
+    skip_on_ci()
+    # building the guarded model takes about 11 minutes (hours without rxode2 #step-derivatives), and a
+    # cached legacy model may be reused for it: open until the model cache keys on propZero
+    skip_if(!nzchar(Sys.getenv("NLMIXR2_SLOW_TESTS")), "set NLMIXR2_SLOW_TESTS to run")
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not_installed("callr")
+    # a fresh process and cache: the model cache does not tell the default zero rule from "legacy",
+    # and the guarded model is slow to build, so no analytic gradient here
+    res <- callr::r(
+      function(model, ctl) {
+        library(nlmixr2est)
+        fit <- suppressMessages(suppressWarnings(nlmixr2(model, nlmixr2data::theo_sd, "laplace", ctl)))
+        g <- nlmixr2ObjGrad(fit, individual = TRUE)
+        list(OBJI = g$individual$OBJI, gradient = g$gradient)
+      },
+      args = list(model = .pgModel, ctl = .pgCtl(fast = FALSE, propZero = "focei", maxOuterIterations = 0L)),
+      libpath = .libPaths(),
+      env = c(callr::rcmd_safe_env(), R_USER_CACHE_DIR = tempfile("pgcache"))
+    )
+    expect_true(all(is.finite(res$OBJI)))
+    expect_true(all(is.finite(res$gradient)))
   })
 })
