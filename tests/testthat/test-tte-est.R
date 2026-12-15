@@ -131,31 +131,29 @@ nmTest({
     expect_equal(unname(.fit$omega[1, 1]), exp(.o[2]), tolerance = 0.25)
   })
 
-  test_that("saem starts a tte() time-slope parameter without an eta at its theta", {
-    skip_on_cran()
-    # hazard lam * exp(g * time): g has no eta, so it was started at a draw of
-    # variance 1, the likelihood overflowed and llam ran off (omega 26)
-    .mod <- function() {
-      ini({
-        llam <- log(0.05)
-        g <- 0.05
-        eta.lam ~ 0.3
-      })
-      model({
-        lam <- exp(llam + eta.lam)
-        haz <- lam * exp(g * time)
-        ev ~ tte(haz)
-      })
-    }
-    # data simulated in plain R, so they do not depend on the rxode2 engine
-    .d <- withr::with_seed(23, {
+  # hazard lam * exp(g * time): g has no eta
+  .tteSlopeMod <- function() {
+    ini({
+      llam <- log(0.05)
+      g <- 0.05
+      eta.lam ~ 0.3
+    })
+    model({
+      lam <- exp(llam + eta.lam)
+      haz <- lam * exp(g * time)
+      ev ~ tte(haz)
+    })
+  }
+  # recurrent events by inverting the cumulative hazard; threefry draws
+  .tteSlopeData <- function() {
+    rxode2::rxWithSeed(23, {
       .rows <- lapply(1:300, function(i) {
-        .lam <- exp(log(0.05) + stats::rnorm(1, 0, sqrt(0.3)))
+        .lam <- exp(log(0.05) + rxode2::rxnorm(0, sqrt(0.3), n = 1))
         .g <- 0.055
         .t <- numeric(0)
         .h <- 0
         repeat {
-          .h <- .h + stats::rexp(1)
+          .h <- .h + rxode2::rxexp(1, n = 1)
           .tt <- log(1 + .h * .g / .lam) / .g
           if (.tt >= 30) {
             break
@@ -166,7 +164,9 @@ nmTest({
       })
       do.call(rbind, .rows)
     })
-    # exact marginal maximum likelihood (Gauss-Hermite over the eta)
+  }
+  # exact marginal maximum likelihood (Gauss-Hermite over the eta)
+  .tteSlopeExact <- function(.d) {
     .ev <- split(.d$time[.d$dv == 1], factor(.d$id[.d$dv == 1], levels = unique(.d$id)))
     .end <- tapply(.d$time, .d$id, max)
     .J <- matrix(0, 40, 40)
@@ -186,10 +186,34 @@ nmTest({
         numeric(1)
       ))
     }
-    .o <- stats::optim(c(log(0.05), 0.05, log(0.3)), .nll, method = "BFGS")$par
-    .fit <- suppressMessages(.nlmixr(.mod, .d, est = "saem", saemControl(print = 0)))
+    stats::optim(c(log(0.05), 0.05, log(0.3)), .nll, method = "BFGS")$par
+  }
+
+  test_that("saem starts a tte() time-slope parameter without an eta at its theta", {
+    skip_on_cran()
+    # g was started at a draw of variance 1, the likelihood overflowed and llam
+    # ran off (omega 26)
+    .d <- .tteSlopeData()
+    .o <- .tteSlopeExact(.d)
+    .fit <- suppressMessages(.nlmixr(.tteSlopeMod, .d, est = "saem", saemControl(print = 0)))
     # the first iteration stays at the start instead of jumping to llam -6.5
     expect_lt(.fit$parHist[1, "V(eta.lam)"], 2)
+    expect_equal(unname(.fit$theta[c("llam", "g")]), .o[1:2], tolerance = 0.05)
+    expect_equal(unname(.fit$omega[1, 1]), exp(.o[3]), tolerance = 0.15)
+  })
+
+  test_that("saem nonMuThetaStart='half' refines a tte() eta-less theta inside the burn-in", {
+    skip_on_cran()
+    # "half" starts the refinement at niter_phi0Refine, which a general
+    # likelihood caps at half the burn-in instead of half of all iterations
+    .d <- .tteSlopeData()
+    .o <- .tteSlopeExact(.d)
+    .fit <- suppressMessages(.nlmixr(
+      .tteSlopeMod,
+      .d,
+      est = "saem",
+      saemControl(print = 0, nonMuThetaStart = "half")
+    ))
     expect_equal(unname(.fit$theta[c("llam", "g")]), .o[1:2], tolerance = 0.05)
     expect_equal(unname(.fit$omega[1, 1]), exp(.o[3]), tolerance = 0.15)
   })
