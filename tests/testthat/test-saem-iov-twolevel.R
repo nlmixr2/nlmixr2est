@@ -379,6 +379,19 @@ test_that("the collapsed expansion writes phi_ik = mu + b_i + c_ik", {
   expect_equal(rxUiGet.saemOmegaPool(list(.exp)), c(0L, 0L, 1L, 1L))
 })
 
+test_that(".saemIovCollapsedSe is the SE of the mean over K copies, per theta (#2007)", {
+  .nm <- c("rx.tcl.1", "rx.tcl.2", "rx.tcl.3", "rx.tv.1", "rx.tv.2", "rx.tv.3")
+  .cov <- matrix(0.001, 6, 6, dimnames = list(.nm, .nm))
+  diag(.cov) <- c(0.004, 0.005, 0.006, 0.01, 0.02, 0.03)
+  .copies <- list(tcl = .nm[1:3], tv = .nm[4:6], tka = "rx.tka.1")
+  .se <- .saemIovCollapsedSe(.copies, .cov)
+  expect_equal(.se[["tcl"]], sqrt(0.015 + 6 * 0.001) / 3)
+  expect_equal(.se[["tv"]], sqrt(0.06 + 6 * 0.001) / 3)
+  # a copy the covariance lacks gives no SE rather than a partial one
+  expect_true(is.na(.se[["tka"]]))
+  expect_true(is.na(.saemIovCollapsedSe(.copies["tcl"], NULL)[["tcl"]]))
+})
+
 test_that("the collapsed copies carry their own theta's backTransform (#2007)", {
   .ui <- rxode2::rxUiDecompress(.twoLevelModel())
   .ini <- .ui$iniDf
