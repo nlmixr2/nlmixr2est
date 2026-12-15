@@ -339,8 +339,12 @@
       if (!isTRUE(rxode2::rxGetControl(x$ui, "fast", FALSE))) "the adjoint gradient needs fast = TRUE"
     },
     trustHessian = function(x) {
+      # main's analytic Hessian needs the full forward grid, unless the sweep Hessian serves the fit
       if (identical(rxode2::rxGetControl(x$ui, "outerTrustHessian", "auto")[1L], "analytic")) {
-        "outerTrustHessian = \"analytic\" is not covered"
+        .p <- .foceiHessianSweepPlan(x$ui)
+        if (!(.foceiHessianSweepOpt(x$ui) && .p$ask && is.null(.p$why))) {
+          "outerTrustHessian = \"analytic\" without the sweep Hessian is not covered"
+        }
       }
     },
     solver = function(x) {
