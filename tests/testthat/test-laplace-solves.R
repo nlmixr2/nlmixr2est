@@ -176,7 +176,7 @@ nmTest({
     expect_gt(.ref$env$nInnerSolves[["hessFd"]], 0L)
   })
 
-  test_that("a proportional endpoint with an observation at a zero prediction keeps the log-density form", {
+  test_that("a proportional endpoint with an observation at a zero prediction takes the second-order route", {
     skip_on_cran()
     .mod <- function() {
       ini({
@@ -207,7 +207,7 @@ nmTest({
       "laplace",
       laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L)
     )
-    expect_equal(.fit$env$nInnerSolves[["hess2"]], 0L)
-    expect_gt(.fit$env$nInnerSolves[["hessFd"]], 0L)
+    expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
+    expect_equal(.fit$env$nInnerSolves[["hessFd"]], 0L)
   })
 })

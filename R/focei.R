@@ -6815,58 +6815,21 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   grid
 }
 
-#' Is the population prediction non-zero at every observation?
-#'
-#' Solves the model at the initial thetas with the etas at zero.  A model or
-#' data this cannot solve counts as "no".
-#' @param ui rxode2 ui
-#' @param data the fit's data
-#' @return logical
-#' @noRd
-.laplaceNoZeroPred <- function(ui, data) {
-  if (is.null(data)) {
-    return(FALSE)
-  }
-  tryCatch(
-    {
-      .df <- ui$iniDf
-      .k <- is.na(.df$neta1) & !is.na(.df$ntheta)
-      .s <- rxode2::rxSolve(
-        ui$simulationModel,
-        stats::setNames(.df$est[.k], .df$name[.k]),
-        data,
-        omega = NULL,
-        sigma = NULL,
-        returnType = "data.frame"
-      )
-      .p <- .s[["ipredSim"]]
-      !is.null(.p) && nrow(.s) > 0L && all(is.finite(.p)) && all(.p != 0)
-    },
-    error = function(e) FALSE
-  )
-}
-
 #' Can a default Laplace fit keep its Gaussian endpoints in (f, R) form?
 #'
 #' The fit is then FOCEi's own inner problem with the full conditional Hessian
 #' in the log-determinant (`detHessian = "conditional"`), which is the same
 #' objective as the log-density (`dnorm()`) form.  The log-density form stays
 #' for the analytic gradient (`fast`), quadrature, and the models whose
-#' second-order ETA sensitivities are not available.  It also stays for an
-#' endpoint without an additive part (`prop()`, `pow()`) unless no observation
-#' has a zero prediction (`.laplaceNoZeroPred()`): at a zero prediction the two
-#' forms treat the zero variance differently (FOCEi's variance 1, a log-density
-#' that is infinite or very large).
+#' second-order ETA sensitivities are not available.
 #' @param ui rxode2 ui
 #' @param control the method's control
-#' @param data the fit's data, to look for zero predictions
 #' @return logical
 #' @noRd
-.laplaceGaussInScope <- function(ui, control, data = NULL) {
+.laplaceGaussInScope <- function(ui, control) {
   .doseProp <- "(^|[^A-Za-z0-9_.])(delay|matExp|indLin)\\("
   !isTRUE(as.logical(control$fast)) &&
     all(ui$predDf$distribution == "norm") &&
-    (all(grepl("add", as.character(ui$predDf$errType))) || .laplaceNoZeroPred(ui, data)) &&
     identical(as.integer(control$nAGQ), 1L) &&
     identical(control$innerHessian, "focei") &&
     identical(control$detHessian, "focei") &&
@@ -6904,7 +6867,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # `+ dnorm()` does) for the exact Laplace Hessian, like rxUiGet.nlmModel0
   # or, when the fit is in scope, by the closed (f, R) form with the Hessian of
   # the second-order model: one solve per subject instead of two per ETA
-  if (identical(type, "laplaceControl") && .laplaceGaussInScope(.ui, .control, env$data)) {
+  if (identical(type, "laplaceControl") && .laplaceGaussInScope(.ui, .control)) {
     .control$interaction <- 1L
     .control$detHessian <- "conditional"
     .control$detHessFd <- TRUE
