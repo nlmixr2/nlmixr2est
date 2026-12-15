@@ -322,6 +322,7 @@
     return(NULL)
   }
   names(.rd) <- toupper(names(.rd))
+  .rd <- tryCatch(.nmWithEvid(.rd), error = function(e) .rd)
   .col <- function(.n) if (.n %in% names(.rd)) suppressWarnings(as.numeric(.rd[[.n]])) else numeric(0)
   .evid <- .col("EVID")
   # classic rxode2 EVIDs (> 100) carry the dose kind in their digits: the 10000s replace (4)

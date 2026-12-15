@@ -622,6 +622,9 @@ void odeSwapClear(int slot) {
   _odeScGen[slot].store(-1);
   m.lhsNames.clear();
   m.parNames.clear();
+  // the adjoint layout and the model facts of an earlier fit do not stay with a cleared slot
+  m.parRead.clear(); m.splitBolus.clear(); m.nTan = 0; m.hasAdj = false;
+  for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) m.adjLay[i] = -1;
   if (_odeModels != R_NilValue) SET_VECTOR_ELT(_odeModels, slot, R_NilValue);
   if (_odeTrans != R_NilValue) SET_VECTOR_ELT(_odeTrans, slot, R_NilValue);
   _odePlanStale = true;

@@ -23510,7 +23510,8 @@ static int adjRefusedFlag(const FoceiGradPooledSetup &G, bool needE0, int nsub, 
   int site = 0;
   for (int i = 0; i < nsub; ++i) if (needE0 && G.adjNp > neta && !Epop[(size_t)i].ok) Es[(size_t)i].ok = false;
   int n = 0;
-  for (int i = 0; i < nsub; ++i) if (foceSkip[(size_t)i] || !Es[(size_t)i].ok) n++;
+  // (a subject FOCE's Newton skipped takes the per-subject finite difference on either route: not rxode2's refusal)
+  for (int i = 0; i < nsub; ++i) if (!foceSkip[(size_t)i] && !Es[(size_t)i].ok) n++;
   // most subjects refused: the model is not for this route, the fit goes forward (as at any other decline)
   // (a modeled rate or duration at a steady state: the finite difference of its subject is not exact either)
   if (n * 4 > nsub || (n > 0 && G.adjRefuseAll)) { op_focei.adjRefusedSubjects = n; site = 33; }

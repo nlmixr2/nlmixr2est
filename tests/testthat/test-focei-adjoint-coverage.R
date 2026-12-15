@@ -123,7 +123,10 @@ nmTest({
       }
     )
     expect_equal(
-      sum(grepl("adjointGrad: an eta in a bioavailability or lag is not covered; using the forward", .msg)),
+      sum(grepl(
+        "adjointGrad: an eta in a bioavailability or lag is not covered; fitting as with adjointGrad = FALSE",
+        .msg
+      )),
       1L
     )
     expect_equal(.f$env$nAdjSeeded, 0L)
@@ -153,7 +156,11 @@ nmTest({
         invokeRestart("muffleMessage")
       }
     )
-    expect_equal(sum(grepl(paste0("adjointGrad: ", why, "; using the forward"), .msg, fixed = TRUE)), 1L, info = why)
+    expect_equal(
+      sum(grepl(paste0("adjointGrad: ", why, "; fitting as with adjointGrad = FALSE"), .msg, fixed = TRUE)),
+      1L,
+      info = why
+    )
     expect_equal(.f$env$nAdjSeeded, 0L, info = why)
   }
 
@@ -451,5 +458,26 @@ nmTest({
     .f1 <- .fit(.m, .d, TRUE)
     expect_equal(.f1$env$nAdjSeeded, 0L)
     expect_equal(.foceiGradDirect(.f1), .foceiGradDirect(.f0), tolerance = 1e-10)
+  })
+
+  test_that("data without an EVID column: the infusions are read from AMT and MDV", {
+    .skipDisc()
+    .m <- function() {
+      ini({ tcl <- -1; tv <- 1.5; tf <- 0.2; eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1; add.sd <- 0.2; prop.sd <- 0.1 })
+      model({
+        cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        f(center) <- exp(tf + eta.f)
+        d/dt(center) <- -cl / v * center
+        cp <- center / v; cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .d <- .sim(.m, dcmt = "center")
+    .d$RATE <- ifelse(.d$EVID == 1L, 50, 0)
+    .noEvid <- .d
+    .noEvid$MDV <- ifelse(.noEvid$EVID == 1L, 1L, 0L)
+    .noEvid$EVID <- NULL
+    .g0 <- .foceiGradDirect(.fit(.m, .noEvid, FALSE))
+    .g1 <- .foceiGradDirect(.fit(.m, .noEvid, TRUE))
+    expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-7)
   })
 })

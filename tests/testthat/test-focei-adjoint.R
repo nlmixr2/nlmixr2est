@@ -131,7 +131,7 @@ nmTest({
       })
     }
     .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L), .dss)
-    expect_equal(sum(grepl("adjointGrad: .* not covered; using the forward analytic gradient", .r$msg)), 1L)
+    expect_equal(sum(grepl("adjointGrad: .* not covered; fitting as with adjointGrad = FALSE", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
     expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
     # another solver, an explicit etaPolish (decided from the control)
@@ -202,7 +202,13 @@ nmTest({
       .real(...)
     })
     .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L))
-    expect_equal(sum(grepl("adjointGrad: rxode2 declined 2 subject\\(s\\) at run time.*forward analytic", .r$msg)), 1L)
+    expect_equal(
+      sum(grepl(
+        "adjointGrad: rxode2 declined 2 subject\\(s\\) at run time.*fitting as with adjointGrad = FALSE",
+        .r$msg
+      )),
+      1L
+    )
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
     expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
   })

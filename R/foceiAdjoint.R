@@ -116,6 +116,8 @@
     return(list(bolus = TRUE, infDur = TRUE, infRate = TRUE, infFixed = TRUE, infModel = TRUE))
   }
   names(.rd) <- toupper(names(.rd))
+  # data without an EVID column: its doses from AMT / MDV, as the fit reads them
+  .rd <- tryCatch(.nmWithEvid(.rd), error = function(e) .rd)
   .col <- function(.n) if (.n %in% names(.rd)) suppressWarnings(as.numeric(.rd[[.n]])) else rep(0, nrow(.rd))
   .evid <- .col("EVID")
   .dose <- !is.na(.evid) & (.evid == 1 | .evid == 4 | .evid > 100) & .col("AMT") != 0
@@ -724,7 +726,8 @@
 #' @return invisibly the message
 #' @noRd
 .foceiAdjointSay <- function(why) {
-  .m <- sprintf("adjointGrad: %s; using the forward analytic gradient (adjointGrad = FALSE)", why)
+  # (the fit of the same call without the flag: the forward analytic gradient only where that call has fast = TRUE)
+  .m <- sprintf("adjointGrad: %s; fitting as with adjointGrad = FALSE", why)
   .minfo(.m)
   invisible(.m)
 }
