@@ -309,6 +309,78 @@ nmTest({
       )
     ))
     expect_false(identical(.fit$foceiControl$covType, "analytic"))
+    expect_equal(.covBaseName(.fit$covMethod), "r")
+  })
+
+  test_that("foceiControl() records whether covMethod was given (#1989)", {
+    expect_false(foceiControl()$covMethodExplicit)
+    expect_true(foceiControl(covMethod = "r,s")$covMethodExplicit)
+    expect_true(focepControl(covMethod = "r,s")$covMethodExplicit)
+    expect_false(do.call(foceiControl, unclass(foceiControl()))$covMethodExplicit)
+    expect_true(do.call(foceiControl, unclass(foceiControl(covMethod = "r,s")))$covMethodExplicit)
+    expect_equal(
+      rxode2::rxUiDeparse(foceiControl(covMethod = "r,s"), "ctl"),
+      quote(ctl <- foceiControl(covMethod = "r,s"))
+    )
+  })
+
+  test_that("a prior moves only the default r,s covariance to r (#1989)", {
+    .def <- foceiControl()
+    expect_message(.ctl <- .foceiPriorCovControl(.def), "S omits the prior")
+    expect_equal(.ctl$covMethod, 2L)
+    .rs <- foceiControl(covMethod = "r,s")
+    expect_warning(.ctl <- .foceiPriorCovControl(.rs), "omits the prior from S")
+    expect_equal(.ctl$covMethod, 1L)
+    .s <- foceiControl(covMethod = "s")
+    expect_warning(.ctl <- .foceiPriorCovControl(.s), "omits the prior from S")
+    expect_equal(.ctl$covMethod, 3L)
+    .r <- foceiControl(covMethod = "r")
+    expect_silent(.ctl <- .foceiPriorCovControl(.r))
+    expect_equal(.ctl$covMethod, 2L)
+    expect_equal(.foceiPriorCovControl(foceiControl(covMethod = ""))$covMethod, 0L)
+  })
+
+  test_that("a prior-carrying fit reports the R^-1 covariance by default (#1989)", {
+    skip_on_cran()
+    .kaPrior <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+        prior(tka) ~ dnorm(0.45, 0.1)
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    # without the absorption phase the prior dominates tka
+    .d <- nlmixr2data::theo_sd
+    .d <- .d[.d$EVID != 0 | .d$TIME >= 3, ]
+    .def <- suppressMessages(nlmixr2(.kaPrior, .d, est = "focei", control = foceiControl(print = 0L)))
+    expect_equal(.covBaseName(.def$covMethod), "r")
+    .fitCov <- function(covMethod) {
+      suppressMessages(nlmixr2(
+        .def$finalUi,
+        .d,
+        est = "focei",
+        control = foceiControl(maxOuterIterations = 0L, print = 0L, covMethod = covMethod)
+      ))
+    }
+    .r <- .fitCov("r")
+    .rs <- suppressWarnings(.fitCov("r,s"))
+    expect_equal(.covBaseName(.r$covMethod), "r")
+    expect_equal(.covBaseName(.rs$covMethod), "r,s")
+    expect_true(any(grepl("omits the prior from S", .rs$runInfo, fixed = TRUE)))
+    expect_equal(sqrt(.def$cov["tka", "tka"]), sqrt(.r$cov["tka", "tka"]), tolerance = 0.05)
+    # the prior adds precision to R but none to S, so r,s understates the SE
+    expect_lt(.rs$cov["tka", "tka"], 0.25 * .r$cov["tka", "tka"])
   })
 
   test_that("a strong theta prior pulls the estimate toward the prior mean (#931)", {
