@@ -3189,7 +3189,7 @@
       # the adjoint expansion is megabytes of straight-line C: gcc -O3 needs 15-25 minutes and GBs on it, -O1 a
       # fraction, and the solve is as fast
       .augMod <- local({
-        if (!is.null(.adj)) {
+        if (!is.null(.adj) || !is.null(.hs)) {
           .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
           on.exit(options(.oO))
         }
