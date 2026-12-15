@@ -343,6 +343,19 @@ nmTest({
     expect_equal(.foceiPriorCovControl(foceiControl(covMethod = ""))$covMethod, 0L)
   })
 
+  test_that("a covariance requested after a no-covariance prior fit is r (#1989)", {
+    skip_on_cran()
+    .fit <- suppressMessages(nlmixr2(
+      .oneCmtPrior,
+      nlmixr2data::theo_sd,
+      est = "focei",
+      control = foceiControl(covMethod = "", maxOuterIterations = 0L, print = 0L)
+    ))
+    expect_null(.fit$cov)
+    suppressWarnings(suppressMessages(getVarCov(.fit)))
+    expect_equal(.covBaseName(.fit$covMethod), "r")
+  })
+
   test_that("a prior-carrying fit reports the R^-1 covariance by default (#1989)", {
     skip_on_cran()
     .kaPrior <- function() {
