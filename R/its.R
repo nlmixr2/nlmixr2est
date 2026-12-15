@@ -138,7 +138,7 @@ getValidNlmixrCtl.its <- function(control) {
     .lst <- unclass(.ctl)
     if (!is.null(attr(.ctl, "class")) && !isTRUE(.lst[["its"]])) {
       # only the foceiControl options are shared with another method
-      .lst <- .lst[intersect(names(.lst), setdiff(names(formals(foceiControl)), "covMethod"))]
+      .lst <- .lst[intersect(names(.lst), c(setdiff(names(formals(foceiControl)), "covMethod"), "covGradDefault"))]
     }
     .lst$est <- NULL
     return(do.call(itsControl, .lst))

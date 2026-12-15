@@ -2917,9 +2917,11 @@ foceiControl <- function(
   if (isTRUE(object$relTolDefault)) {
     .w <- setdiff(.w, which(names(.ret) == "rel.tol"))
   }
-  # a defaulted covGrad follows fast
+  # a defaulted covGrad follows fast; an explicit one is kept, even at the default value
   if (isTRUE(object$covGradDefault)) {
     .w <- setdiff(.w, which(names(.ret) == "covGrad"))
+  } else if (isFALSE(object$covGradDefault)) {
+    .w <- union(.w, which(names(.ret) == "covGrad"))
   }
   # print is kept only as iterPrintControl, which is otherwise internal
   if (!identical(object$iterPrintControl, .ret$iterPrintControl)) {

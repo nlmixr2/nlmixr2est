@@ -79,7 +79,11 @@ nmObjHandleControlObject.stieltjesControl <- function(control, env) {
   .src <- unclass(foceiControl())
   .keep <- vapply(
     names(.l),
-    function(.n) !(.n %in% names(.src)) || !isTRUE(all.equal(.l[[.n]], .src[[.n]])),
+    function(.n) {
+      !(.n %in% names(.src)) ||
+        .n %in% c("covGrad", "covGradDefault") ||
+        !isTRUE(all.equal(.l[[.n]], .src[[.n]]))
+    },
     logical(1)
   )
   do.call(target, .l[.keep])

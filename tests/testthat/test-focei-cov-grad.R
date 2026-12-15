@@ -70,8 +70,32 @@ nmTest({
     expect_equal(rxode2::rxUiDeparse(.f, "ctl"), quote(ctl <- foceiControl(fast = TRUE)))
     expect_equal(
       rxode2::rxUiDeparse(foceiControl(fast = TRUE, covGrad = FALSE), "ctl"),
-      quote(ctl <- foceiControl(fast = TRUE, covGrad = FALSE))
+      quote(ctl <- foceiControl(covGrad = FALSE, fast = TRUE))
     )
+    # an explicit covGrad at the default value is kept too
+    expect_equal(
+      rxode2::rxUiDeparse(foceiControl(covGrad = FALSE), "ctl"),
+      quote(ctl <- foceiControl(covGrad = FALSE))
+    )
+    .t <- suppressWarnings(foceiControl(fast = TRUE, covGrad = TRUE, outerOpt = "bobyqa"))
+    expect_true(.t$covGrad)
+    expect_false(.t$covGradDefault)
+  })
+
+  test_that("a converted control keeps whether covGrad was defaulted", {
+    # defaulted under fast = TRUE: still follows fast after the conversion
+    .a <- .foceiFamilyControlAs(foceControl(fast = TRUE), "foceiControl")
+    expect_true(.a$covGrad)
+    expect_true(.a$covGradDefault)
+    expect_false(.foceiDowngradeFast(.a)$covGrad)
+    # explicit FALSE: kept, and not re-defaulted by an *f method
+    .b <- .foceiFamilyControlAs(foceControl(covGrad = FALSE), "foceiControl")
+    expect_false(.b$covGradDefault)
+    expect_false(.foceiFastCtl(list(.b), foceiControl)$covGrad)
+    .s <- .stieltjesControlAs(foceiControl(fast = TRUE), "stieltjesControl")
+    expect_true(.s$covGradDefault)
+    .i <- getValidNlmixrControl(foceiControl(fast = TRUE), "its")
+    expect_true(isTRUE(.i$covGradDefault))
   })
 
   test_that("covGrad = TRUE on fast fits agrees with the finite-difference covariance", {

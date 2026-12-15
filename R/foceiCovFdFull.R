@@ -301,8 +301,9 @@
 #' Say once when an explicit `covGrad = TRUE` did not serve
 #'
 #' The exact-gradient covariance (`fit$env$covRGrad`) covers a `fast = TRUE`
-#' FOCEI fit with `covFull = TRUE`; any other fit takes the finite-difference
-#' covariance.  A `covGrad` that follows `fast` (the default) stays silent: a
+#' FOCEI, FOCE, exact Laplace or AGQ fit with `covFull = TRUE`; any other fit
+#' takes the finite-difference covariance.  A mu-referenced family fit is
+#' skipped: its covariance is recomputed on the base model afterwards.  A `covGrad` that follows `fast` (the default) stays silent: a
 #' fit the exact gradient does not cover gets the covariance it always had.
 #' Only a `covGrad = TRUE` that was asked for says so.
 #' @param .ret focei fit environment
@@ -311,6 +312,9 @@
 #' @noRd
 .foceiCovGradNote <- function(.ret, .control) {
   if (!isTRUE(.control$covGrad) || isTRUE(.ret$covRGrad) || isTRUE(.control$covGradDefault)) {
+    return(invisible(FALSE))
+  }
+  if (is.character(.control$muModel) && !identical(.control$muModel, "none")) {
     return(invisible(FALSE))
   }
   .cm <- .control$covMethod
