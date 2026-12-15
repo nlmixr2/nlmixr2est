@@ -196,6 +196,20 @@ nmTest({
     expect_equal(sqrt(diag(.s0$cov)), sqrt(diag(.s1$cov)), tolerance = 2e-2)
   })
 
+  test_that("covGrad: held ETAs decline; a covariance refit re-optimizes them and keeps it", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .m <- .covGradModels()$theo
+    .on <- .covGradFit(.m, fast = TRUE)
+    expect_true(isTRUE(.on$env$covRGrad))
+    # maxInnerIterations = 0 holds the ETAs: a conditional covariance, the stencil
+    .held <- .covGradFit(.m, fast = TRUE, maxInnerIterations = 0L, etaMat = .fitEtaMat(.on))
+    expect_false(isTRUE(.held$env$covRGrad))
+    # a refit's legs get covMaxInnerIterations, so the exact gradient still serves
+    .re <- .setCovRefit(.on)
+    expect_true(isTRUE(.re$env$covRGrad))
+  })
+
   test_that("covGrad: a prior and a penalty fall back to the stencil", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
