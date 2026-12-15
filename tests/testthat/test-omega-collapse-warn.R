@@ -219,6 +219,28 @@ test_that("omegas pinned on the upper bound are named", {
   expect_identical(.omegaCollapseAtBound(.om0, .om, 5, upper = TRUE)$at, character(0))
 })
 
+test_that("a block omega is checked against the upper bound on the bounded parameter", {
+  .nm <- c("eta.a", "eta.b")
+  .om0 <- matrix(c(1, 0.5, 0.5, 1), 2, 2, dimnames = list(.nm, .nm))
+  # eta.a's bounded (inverse-Cholesky) parameter at start * 5, while its
+  # marginal variance does not reach 5 x the start
+  .r <- chol(solve(.om0))
+  .r[1, ] <- .r[1, ] / sqrt(5)
+  .om <- solve(crossprod(.r))
+  dimnames(.om) <- list(.nm, .nm)
+  expect_lt(.om["eta.a", "eta.a"], 4.5)
+  expect_identical(.omegaCollapseAtBound(.om0, .om, 5, upper = TRUE)$at, "eta.a")
+  expect_identical(
+    .omegaCollapsed(diag(.om0), diag(.om), 1e-3, omega0 = .om0, omega = .om, boundUpper = 5)$upper,
+    "eta.a"
+  )
+  expect_identical(.omegaCollapsed(diag(.om0), diag(.om), 1e-3, boundUpper = 5)$upper, character(0))
+  # a block that cannot be checked falls back to the marginal ratio only for unblocked etas
+  .bad <- .om
+  .bad[2, 2] <- NA_real_
+  expect_identical(.omegaCollapseAtBound(.om0, .bad, 5, upper = TRUE)$unknown, .nm)
+})
+
 test_that("the omega bounds are only taken from a bounded outer optimizer", {
   .fit <- list(control = list(diagOmegaBoundUpper = 5, diagOmegaBoundLower = 100, outerOptBounded = TRUE))
   expect_identical(.omegaCollapseBoundUpper(.fit), 5)
@@ -265,5 +287,9 @@ test_that("a fit whose omega ends on the upper bound names it in runInfo", {
   # no upper bound: no message
   .fit <- suppressMessages(nlmixr2(.mod, .d, "focei", .ctl(diagOmegaBoundUpper = 1)))
   expect_gt(.fit$omega["eta.sl", "eta.sl"], 10.5)
+  expect_false(any(grepl("upper bound", .fit$runInfo)))
+  # an outer optimizer that ignores bounds: the default bound was never enforced
+  .fit <- suppressMessages(nlmixr2(.mod, .d, "focei", .ctl(outerOpt = "newuoa")))
+  expect_false(.fit$control$outerOptBounded)
   expect_false(any(grepl("upper bound", .fit$runInfo)))
 })
