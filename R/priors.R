@@ -108,6 +108,47 @@
   get(what, envir = .ns)
 }
 
+#' Name of the model to use in a prior-refusal error
+#'
+#' @param ui rxode2 ui
+#' @return the model's name as given to `nlmixr2()`, or `NULL` when unknown
+#' @noRd
+.nlmixr2PriorModelName <- function(ui) {
+  .name <- tryCatch(ui$modelName, error = function(e) NULL)
+  if (!checkmate::testString(.name, min.chars = 1L)) {
+    return(NULL)
+  }
+  .name
+}
+
+#' The model as named in a prior-refusal error
+#'
+#' @param ui rxode2 ui
+#' @return `'name'`, or "the model" when the name is unknown
+#' @noRd
+.nlmixr2PriorModelQuote <- function(ui) {
+  .name <- .nlmixr2PriorModelName(ui)
+  if (is.null(.name)) {
+    return("the model")
+  }
+  paste0("'", .name, "'")
+}
+
+#' Call an rxode2 prior assertion naming the user's model, not `.ui`
+#'
+#' @param f rxode2 assertion
+#' @param ui rxode2 ui
+#' @param extra text appended to the error
+#' @return the value of `f`
+#' @noRd
+.nlmixr2CallPriorAssert <- function(f, ui, extra) {
+  .name <- .nlmixr2PriorModelName(ui)
+  if (is.null(.name)) {
+    .name <- "the model"
+  }
+  f(ui, extra = extra, .var.name = .name)
+}
+
 #' Fallback used when rxode2 predates the prior assertions
 #'
 #' @param ui rxode2 ui
@@ -123,7 +164,8 @@
   .w <- which(!is.na(.iniDf$prior))
   if (length(.w) > 0L) {
     stop(
-      "the model specifies prior distribution(s) on ",
+      .nlmixr2PriorModelQuote(ui),
+      " specifies prior distribution(s) on ",
       paste0("'", .iniDf$name[.w], "'", collapse = ", "),
       ", which this estimation method cannot use",
       extra,
@@ -183,7 +225,8 @@
   .bad <- which(!is.na(.p$neta1))
   if (length(.bad) > 0L) {
     stop(
-      "the model puts a prior on the omega parameter(s) ",
+      .nlmixr2PriorModelQuote(ui),
+      " puts a prior on the omega parameter(s) ",
       paste0("'", .p$name[.bad], "'", collapse = ", "),
       ", which this estimation method cannot use yet",
       extra,
@@ -214,7 +257,7 @@
     if (is.null(.f)) {
       return(invisible(.nlmixr2AssertNoPriorsFallback(.ui, extra = .extra)))
     }
-    .f(.ui, extra = .extra)
+    .nlmixr2CallPriorAssert(.f, .ui, .extra)
   } else if (.support == "theta") {
     .nlmixr2AssertThetaOnlyPriors(.ui, extra = .extra)
   } else if (.support == "general") {
@@ -228,7 +271,7 @@
     if (is.null(.f)) {
       return(invisible())
     }
-    .f(.ui, extra = .extra)
+    .nlmixr2CallPriorAssert(.f, .ui, .extra)
   } else if (.support == "nwpri") {
     ## normal priors and omega degrees of freedom are fine; a normal
     ## prior on the omega values themselves is not
@@ -236,7 +279,7 @@
     if (is.null(.f)) {
       return(invisible())
     }
-    .f(.ui, extra = .extra)
+    .nlmixr2CallPriorAssert(.f, .ui, .extra)
   }
   invisible()
 }

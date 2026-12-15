@@ -157,6 +157,47 @@ nmTest({
     ))
   })
 
+  test_that("a refusal names the user's model, not '.ui' (#1995)", {
+    skip_if_not(.hasPriors())
+    skip_if_not(.hasRxAsserts())
+    withPrior <- function() {
+      ini({
+        tka <- 0.47
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.4
+        eta.cl ~ 0.07
+        eta.v ~ 0.02
+        add.sd <- 0.7
+        prior(tka) ~ dnorm(0.47, 0.2)
+        prior(eta.ka) ~ invWishart(20)
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    for (.est in c("saem", "nlme")) {
+      .err <- tryCatch(
+        suppressMessages(nlmixr2(withPrior, theo_sd, .est)),
+        error = function(e) conditionMessage(e)
+      )
+      expect_match(.err, "'withPrior' specifies prior", fixed = TRUE, info = .est)
+      expect_no_match(.err, ".ui", fixed = TRUE, info = .est)
+    }
+
+    .ui <- .mod("prior(tka) ~ dnorm(0, 10)")
+    .ui <- rxode2::rxUiDecompress(.ui)
+    assign("modelName", "myMod", envir = .ui)
+    expect_error(.nlmixr2AssertPriors(.env("saem", .ui)), "'myMod' specifies", fixed = TRUE)
+    expect_equal(.nlmixr2PriorModelQuote(.ui), "'myMod'")
+    ## an unnamed model falls back to "the model"
+    expect_equal(.nlmixr2PriorModelQuote(list(modelName = NULL)), "the model")
+    expect_equal(.nlmixr2PriorModelQuote(list(modelName = "")), "the model")
+  })
+
   test_that("a theta-only method takes a theta prior but not one on omega", {
     skip_if_not(.hasPriors())
 

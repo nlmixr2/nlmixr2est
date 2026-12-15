@@ -28,6 +28,8 @@
 
 ## Bug fixes
 
+- An error refusing a model's priors named the internal variable `'.ui'`; it now
+  names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - The analytic outer gradient (`fast = TRUE`) now also skips a subject whose solve failed, in the Gaussian and
   the `ll()` core, instead of declining to a finite-difference gradient.  `fit$env$nPenalSubjGrad` counts the
   subject gradients dropped because the objective used the `badSolveObjfAdj` constant, and the fit warns once.
