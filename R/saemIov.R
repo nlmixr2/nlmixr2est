@@ -489,10 +489,9 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
     return(NULL)
   }
   if (identical(.m, "collapsed")) {
-    # one observed level cannot split Omega from Psi (a 1x1 block, or a
-    # column no observation informs)
+    # one observed level cannot split Omega from Psi
     .occ <- data[[.info$occVar]][.nlmixrDataObsRows(data)]
-    if (length(unique(.occ)) >= 2L) {
+    if (length(unique(.occ[!is.na(.occ)])) >= 2L) {
       return(list(ui = .saemIovExpandUiCollapsed(ui, .info)))
     }
     warning("collapsed IOV needs 2+ observed occasions; used iovMethod='twoLevel'", call. = FALSE)

@@ -402,6 +402,9 @@ test_that("collapsed IOV with one observed occasion falls back to two-level (#20
   # two levels, but the second only on dose records
   .d$occ[.d$EVID != 0] <- 2
   .check(.d)
+  # a missing occasion is not a second level
+  .d$occ[which(.d$EVID == 0)[1:5]] <- NA
+  .check(.d)
   # two observed levels keep the collapsed expansion, with no warning
   .ui <- rxode2::rxUiDecompress(.twoLevelModel())
   expect_no_warning(.r <- .uiApplyIovTwoLevel(.ui, "saem", .twoLevelData(), .ctl))
