@@ -4822,7 +4822,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 15: the fast gradient's augmented model integrates only the eta x direction second-order rows.
   ## Version 16: the augmented models declare the inner linCmt() carry states (#1583).
   ## Version 17: the ll() outer model integrates the third-order eta x eta x dir states once per unordered triple.
-  .cacheFormat <- 17L
+  ## Version 18: the key carries propZero (zero-variance guard) and the mu-model gate.
+  .cacheFormat <- 18L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -4877,6 +4878,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .foceiMuRefExt(.ui),
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
+    # the zero-variance guard (.foceiZeroGuard) is added to the model text unless "legacy"
+    paste0("propZero:", rxode2::rxGetControl(.ui, "propZero", "focei")),
+    # the mu-model family switches the matExp()/indLin() forcing path off
+    paste0("muModel:", .foceiIsMuModel(.ui)),
     .dirMap,
     .ui$lstExpr
   ))

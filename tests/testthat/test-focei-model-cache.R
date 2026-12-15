@@ -90,3 +90,58 @@ test_that('the compiled FOCEi cache key follows the outer sensitivity direction 
     rxUiGet.foceiModelDigest(plain)
   )
 })
+
+test_that('two fits in one session each build the model of their own propZero', {
+  skip_on_cran()
+  skip_if_not_installed('callr')
+  # the observation at time 0 has prediction 0, so the proportional variance is 0 for it
+  .run <- function(order) {
+    callr::r(
+      function(order) {
+        library(nlmixr2est)
+        m <- function() {
+          ini({ tv <- 1; prop.sd <- 0.2; eta.v ~ 0.3 })
+          model({ v <- exp(tv + eta.v); f <- v * (time + 1) - v; f ~ prop(prop.sd) })
+        }
+        d <- data.frame(
+          ID = rep(1:3, each = 3), TIME = rep(c(0, 1, 2), 3),
+          DV = c(0, 2.5, 5.2, 0, 2.9, 5.7, 0, 2.6, 5.4), EVID = 0L
+        )
+        vapply(order, function(pz) {
+          ctl <- laplaceControl(
+            print = 0L, covMethod = '', calcTables = FALSE, propZero = pz, maxOuterIterations = 0L,
+            rxControl = rxode2::rxControl(cores = 1L)
+          )
+          f <- suppressMessages(suppressWarnings(nlmixr2(m, d, 'laplace', ctl)))
+          nlmixr2ObjGrad(f, individual = TRUE)$individual$OBJI
+        }, numeric(3))
+      },
+      args = list(order = order),
+      libpath = .libPaths(),
+      env = c(callr::rcmd_safe_env(), R_USER_CACHE_DIR = tempfile('mccache'))
+    )
+  }
+  .a <- .run(c('legacy', 'focei'))
+  .b <- .run(c('focei', 'legacy'))
+  # each rule gives its own per-subject objective, whichever was fit first
+  expect_false(isTRUE(all.equal(unname(.a[, 'legacy']), unname(.a[, 'focei']))))
+  expect_equal(.a[, 'legacy'], .b[, 'legacy'])
+  expect_equal(.a[, 'focei'], .b[, 'focei'])
+})
+
+test_that('the compiled FOCEi cache key follows propZero and the mu-model gate', {
+  model <- function() {
+    ini({ tv <- 1; prop.sd <- 0.2; eta.v ~ 0.3 })
+    model({ f <- exp(tv + eta.v) * time; f ~ prop(prop.sd) })
+  }
+  dig <- function(ctl) {
+    ui <- rxode2::rxUiDecompress(rxode2::rxode2(model))
+    assign('control', ctl, envir = ui)
+    rxUiGet.foceiModelDigest(list(ui))
+  }
+  # the zero-variance guard changes the generated model text, so the two rules cannot share a bundle
+  expect_false(identical(dig(foceiControl(propZero = 'legacy')), dig(foceiControl(propZero = 'focei'))))
+  expect_identical(dig(foceiControl(propZero = 'legacy')), dig(foceiControl(propZero = 'legacy')))
+  # the mu-model family leaves the matExp()/indLin() forcing path
+  expect_false(identical(dig(foceiControl()), dig(ifoceiControl())))
+})
