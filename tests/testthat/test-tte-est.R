@@ -157,7 +157,9 @@ nmTest({
         repeat {
           .h <- .h + stats::rexp(1)
           .tt <- log(1 + .h * .g / .lam) / .g
-          if (.tt >= 30) break
+          if (.tt >= 30) {
+            break
+          }
           .t <- c(.t, .tt)
         }
         data.frame(id = i, time = c(0, .t, 30), dv = c(0, rep(1, length(.t)), 0))
