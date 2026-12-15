@@ -509,8 +509,9 @@ nlmixr2LikPenaltyUdf <- function(spec) {
 #' `rx.<t>.<level>` that share one mean; a penalty still names `t` and reads
 #' that shared mean, so it sees the user's thetas in their ini() order.
 #' @param ui the estimated (possibly rewritten) ui
-#' @return list of `name` and `est` (penalty theta order) and `map`, the
-#'   penalty theta each estimated theta reads, named by the estimated theta
+#' @return list of `name` and `est` (penalty theta order, a bounded theta by
+#'   its `rxBoundedTr.` name) and `map`, the penalty theta each estimated
+#'   theta reads, named by the estimated theta
 #' @noRd
 .likPenaltyThetaIni <- function(ui) {
   .th <- function(iniDf) {
@@ -529,11 +530,17 @@ nlmixr2LikPenaltyUdf <- function(spec) {
     .map[.map %in% paste0("rx.", .t, ".", .col$levels)] <- .t
   }
   .orig <- .th(.col$origIniDf)
+  # the bounded transform runs after the rewrite, so the original names lack it
+  .bare <- function(x) sub("^rxBoundedTr[.]", "", x)
+  .u <- unique(.map)
   # the IOV state is process-global; use it only for the ui it rewrote
-  if (identical(.map, .cur$name) || !setequal(.map, .orig$name)) {
+  if (identical(.map, .cur$name) || !setequal(.bare(.u), .bare(.orig$name))) {
     return(.ret)
   }
-  list(name = .orig$name, est = .orig$est, map = setNames(.map, .cur$name))
+  # the user's order; a bounded theta keeps its estimated (internal) name
+  .name <- .u[match(.bare(.orig$name), .bare(.u))]
+  .est <- vapply(.name, function(n) mean(.cur$est[.map == n]), double(1), USE.NAMES = FALSE)
+  list(name = .name, est = .est, map = setNames(.map, .cur$name))
 }
 
 #' Add the likelihood-penalty theta map to a saem configuration
