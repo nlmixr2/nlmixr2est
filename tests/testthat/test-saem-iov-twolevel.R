@@ -449,6 +449,48 @@ test_that(".saemIovRestoreParFixed reports the copies as the user's theta (#2007
   expect_equal(.df[c("tka", "tv", "add.sd"), ], .pf[c("tka", "tv", "add.sd"), ])
 })
 
+test_that(".saemIovRestoreParFixed keeps the label and FIXED marks, and skips a missing mean (#2007)", {
+  .ui <- rxode2::rxUiDecompress(.twoLevelModel())
+  .ini <- .ui$iniDf
+  .ini$label[.ini$name == "tcl"] <- "Clearance"
+  .rows <- c("tka", "rx.tcl.1", "rx.tcl.2")
+  .pf <- data.frame(
+    Parameter = NA_character_,
+    Estimate = c(0.3, 1.05, 1.05),
+    SE = c(0.1, NA, NA),
+    `%RSE` = NA_real_,
+    `Back-transformed` = c(exp(0.3), exp(1.05), exp(1.05)),
+    `CI Lower` = NA_real_,
+    `CI Upper` = NA_real_,
+    row.names = .rows,
+    check.names = FALSE
+  )
+  .mk <- function() {
+    .env <- new.env(parent = emptyenv())
+    .env$ui <- .ui
+    .env$parFixedDf <- .pf
+    .env$parFixed <- .updateParFixedApplySig(.pf, digits = 3L, ci = 0.95, fixedNames = c("rx.tcl.1", "rx.tcl.2"))
+    .env$control <- list(ci = 0.95, sigdigTable = 3L)
+    .env
+  }
+  .info <- list(
+    levels = c(1, 2),
+    origIniDf = .ini,
+    pars = data.frame(iov = "iov.cl", theta = "tcl", eta = "eta.cl", stringsAsFactors = FALSE)
+  )
+  .env <- .mk()
+  .saemIovRestoreParFixed(.env, .info, list(theta = c(iov.cl = 1.05)))
+  expect_equal(rownames(.env$parFixedDf), c("tka", "tcl"))
+  expect_equal(.env$parFixedDf["tcl", "Parameter"], "Clearance")
+  expect_equal(.env$parFixed["tcl", "SE"], "FIXED")
+  expect_equal(.env$parFixed["tcl", "Parameter"], "Clearance")
+
+  # no shared mean recovered: the copies stay rather than an NA estimate
+  .env <- .mk()
+  .saemIovRestoreParFixed(.env, .info, list(theta = c(iov.cl = NA_real_)))
+  expect_equal(rownames(.env$parFixedDf), .rows)
+})
+
 test_that(".saemIovInfo takes the occasion level from the base condition", {
   # eta.v repeats eta.cl's block at the id level (condition "id:same:eta.cl")
   # nolint start: object_usage_linter. rxode2 ini()/model() are NSE blocks:

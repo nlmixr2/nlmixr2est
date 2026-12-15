@@ -993,12 +993,16 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   for (.i in seq_len(nrow(info$pars))) {
     .th <- info$pars$theta[.i]
     .tn <- intersect(paste0("rx.", .th, ".", info$levels), rownames(.pf))
-    if (length(.tn) == 0L || .th %in% rownames(.pf)) {
+    .e <- parts$theta[[.i]]
+    if (length(.tn) == 0L || .th %in% rownames(.pf) || !is.finite(.e)) {
       next
     }
     .row <- .pf[.tn[1], , drop = FALSE]
     rownames(.row) <- .th
-    .e <- parts$theta[[.i]]
+    if ("Parameter" %in% names(.row)) {
+      .lab <- info$origIniDf$label[info$origIniDf$name == .th]
+      .row$Parameter <- if (length(.lab) == 1L) .lab else NA_character_
+    }
     .se <- NA_real_
     if (is.matrix(.cov) && all(.tn %in% rownames(.cov))) {
       .v <- sum(.cov[.tn, .tn, drop = FALSE]) / length(.tn)^2
@@ -1037,6 +1041,17 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   }
   .pf <- .pf[!(rownames(.pf) %in% .drop), , drop = FALSE]
   env$parFixedDf <- .pf[.saemIovUserOrder(rownames(.pf), info), , drop = FALSE]
+  # carry a copy's FIXED / fix() decoration over to the restored row
+  .chr <- get0("parFixed", envir = env, inherits = FALSE)
+  if (is.data.frame(.chr)) {
+    .rn <- rownames(.chr)
+    for (.th in setdiff(rownames(env$parFixedDf), .rn)) {
+      .w <- which(.rn %in% paste0("rx.", .th, ".", info$levels))
+      if (length(.w) > 0L) .rn[.w[1]] <- .th
+    }
+    rownames(.chr) <- .rn
+    env$parFixed <- .chr
+  }
   .updateParFixedRegenChr(env, .ci)
   invisible()
 }

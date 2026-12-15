@@ -198,7 +198,7 @@ test_that("iovMethod='collapsed' imposes both constraints exactly", {
     .twoLevelFitModel(),
     .d,
     est = "saem",
-    control = .twoLevelCtl(iovMethod = "collapsed")
+    control = .twoLevelCtl(iovMethod = "collapsed", covMethod = "linFim")
   ))
 
   # the fit presents in the user's own parameterization, like every other path
@@ -215,6 +215,15 @@ test_that("iovMethod='collapsed' imposes both constraints exactly", {
   expect_equal(rownames(.f$parFixedDf), names(.f$theta))
   expect_equal(rownames(.f$parFixed), names(.f$theta))
   expect_equal(.f$parFixedDf["tcl", "Estimate"], .f$theta[["tcl"]], ignore_attr = TRUE)
+  # its SE is the delta-method SE of the copies' shared mean
+  .tn <- c("rx.tcl.1", "rx.tcl.2")
+  expect_true(all(.tn %in% rownames(.f$cov)))
+  expect_equal(.f$parFixedDf["tcl", "SE"], sqrt(sum(.f$cov[.tn, .tn])) / 2, ignore_attr = TRUE)
+  expect_equal(
+    .f$parFixedDf["tcl", "BSV(CV%)"],
+    sqrt(exp(.f$omega$id["eta.cl", "eta.cl"]) - 1) * 100,
+    ignore_attr = TRUE
+  )
 
   # for K = 2 the deviations are exactly antisymmetric within a subject,
   # because b_i is defined as the subject's mean over occasions
