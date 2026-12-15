@@ -431,6 +431,35 @@ test_that(".saemIovObsLevels reads occasions as locf() carries them", {
   expect_equal(sort(.saemIovObsLevels(.d, "occ")), c(1, 2))
   .d$occ[3] <- NA
   expect_equal(.saemIovObsLevels(.d, "occ"), 1)
+  # the fill follows TIME, not row order
+  .d <- data.frame(
+    ID = 1,
+    TIME = c(0, 10, 1),
+    EVID = c(0, 1, 0),
+    DV = c(5, NA, 6),
+    AMT = c(0, 100, 0),
+    occ = c(1, 2, NA)
+  )
+  expect_equal(.saemIovObsLevels(.d, "occ"), 1)
+  .d <- data.frame(
+    ID = 1,
+    TIME = c(0, 10, 5),
+    EVID = c(0, 0, 1),
+    DV = c(5, 6, NA),
+    AMT = c(0, 0, 100),
+    occ = c(1, NA, 2)
+  )
+  expect_equal(sort(.saemIovObsLevels(.d, "occ")), c(1, 2))
+  # a lower-case covariate does not stand in for the EVID column
+  .d <- data.frame(
+    ID = 1,
+    TIME = 0:3,
+    EVID = 0,
+    DV = 1:4,
+    evid = c(0, 0, 1, 1),
+    occ = c(1, 1, 2, 2)
+  )
+  expect_equal(sort(.saemIovObsLevels(.d, "occ")), c(1, 2))
 })
 
 test_that(".saemIovCollapsedParts splits the CS block into Omega and Psi", {

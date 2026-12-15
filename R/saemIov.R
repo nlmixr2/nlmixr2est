@@ -461,7 +461,8 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
 #' Occasion levels in force on the records the fit scores
 #'
 #' A missing occasion is filled the way the expansion's `locf()` reads it:
-#' carried forward within the subject (back from its first value before that).
+#' carried forward in time within the subject (back from its first value before
+#' that).
 #'
 #' @param data estimation data
 #' @param occVar name of the occasion variable
@@ -469,15 +470,20 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
 #' @noRd
 .saemIovObsLevels <- function(data, occVar) {
   .d <- as.data.frame(data)
+  # an upper-case column wins over a covariate spelled the same in lower case
+  .d <- .d[, order(names(.d) != toupper(names(.d))), drop = FALSE]
   names(.d) <- toupper(names(.d))
+  .d <- .d[, !duplicated(names(.d)), drop = FALSE]
   .occ <- data[[occVar]]
   .id <- if (is.null(.d[["ID"]])) rep(1L, nrow(.d)) else .d[["ID"]]
-  for (.w in split(seq_along(.occ), .id)) {
-    .k <- .w[!is.na(.occ[.w])]
+  .time <- if (is.null(.d[["TIME"]])) seq_len(nrow(.d)) else .nmAsDouble(.d[["TIME"]])
+  for (.w in split(seq_len(nrow(.d)), .id)) {
+    # in time order, as etTrans() sorts each subject's records
+    .w <- .w[order(.time[.w])]
+    .k <- which(!is.na(.occ[.w]))
     if (length(.k) > 0L) {
-      # index of the last non-missing record at or before each one
-      .i <- pmax(findInterval(.w, .k), 1L)
-      .occ[.w] <- .occ[.k[.i]]
+      # the last non-missing record at or before each one
+      .occ[.w] <- .occ[.w][.k[pmax(findInterval(seq_along(.w), .k), 1L)]]
     }
   }
   .obs <- if (is.null(.d[["DV"]]) || is.null(.d[["TIME"]])) {
