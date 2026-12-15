@@ -232,6 +232,10 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   if (!inherits(.orig, "rxUi") || is.null(.saemLikPenaltyOmegaMap(ui))) {
     return(ui)
   }
+  # no prior to carry: a rewrite that changed the thetas is fine
+  if (length(rxode2::rxUiPriors(.orig)$name) == 0L) {
+    return(ui)
+  }
   .w <- !is.na(.orig$iniDf$ntheta)
   .th <- .orig$iniDf$name[.w][order(.orig$iniDf$ntheta[.w])]
   if (!identical(.th, .likPenaltyThetaIni(ui)$name)) {
