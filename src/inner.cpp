@@ -21795,7 +21795,7 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
 }
 
 // Whether the model and solve support the ll() gradient: no variance model or lambda, a
-// poolable outer model of the installed width, and nothing censored.  Sets op and nsub.
+// poolable outer model of the installed width.  Sets op.
 static bool llGradSetupOk(const FoceiGradPooledSetup &G, rx_solving_options *&op) {
   if (G.nsg != 0) return false;                 // an ll() endpoint has no variance model
   if (G.nLam != 0) return false;                // nor an estimated DV-transform lambda
