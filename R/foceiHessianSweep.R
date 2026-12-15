@@ -115,6 +115,23 @@
 
 #' The sweep's companion of an augmented (minimal) outer model
 #'
+#' Does a covariate direction carry a scale that moves with a theta direction?
+#' @param covMap covariate directions (`.foceiAnalyticCovDirMap()` with the extended mu-referenced ones)
+#' @param fDirs every prediction direction
+#' @return logical
+#' @noRd
+.foceiHessianSweepScaleCurv <- function(covMap, fDirs) {
+  .th <- grep("^THETA_[0-9]+_$", fDirs, value = TRUE)
+  for (.i in names(covMap)) {
+    for (.j in .th) {
+      if (nzchar(.foceiMuRefExtCurvTerm(covMap, .i, .j, "rx_f1_"))) {
+        return(TRUE)
+      }
+    }
+  }
+  FALSE
+}
+
 #' The z part of the model (the states and their eta sensitivities, the leading states of the
 #' solve) with the outputs f, R, df/deta, dR/deta: its Jacobian and the second derivatives over
 #' (z, model directions, residual thetas), as rxode2's Jacobian companion.
@@ -130,6 +147,11 @@
 #' @return list, or NULL when the sweep does not apply
 #' @noRd
 .foceiHessianSweepBody <- function(modTxt, st, mfDirs, fDirs, covMap, sigTh, doses = NA_character_) {
+  # a theta-dependent extended mu-referenced scale adds (dc/dtheta) df/deta to the theta-theta block,
+  # which the scaled sweep directions do not carry: main's exact Hessian serves it
+  if (.foceiHessianSweepScaleCurv(covMap, fDirs)) {
+    return(NULL)
+  }
   .lines <- strsplit(.foceiUnbracket(modTxt), "\n", fixed = TRUE)[[1]]
   .eta <- mfDirs[startsWith(mfDirs, "ETA_")]
   .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")

@@ -785,4 +785,92 @@ nmTest({
     expect_false(identical(.dig(.bolus), .dig(.ss2)))
     expect_identical(.dig(.bolus), .dig(.mk(list(evPairs = TRUE))))
   })
+
+  test_that("the sweep Hessian equals main's with a theta-scaled eta and with a covariate on a variance-only eta", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    skip_on_cran()
+    # cl <- tcl * exp(eta.cl): the extended mu-referenced scale 1/tcl moves with tcl (the sweep declines it)
+    scaled <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 2.7
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- tcl * exp(eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    # eta.sd moves only the variance (df/deta = 0): the covariate's scale comes from dR/deta
+    varOnly <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tsd <- -0.3
+        wsd <- 0.2
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.sd ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        sd <- exp(tsd + eta.sd + wsd * log(WT / 70))
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(sd)
+      })
+    }
+    hess <- function(mod, opt) {
+      .h <- NULL
+      .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+        if (is.null(.h)) {
+          fn(par)
+          gr(par)
+          .h <<- control$hessian(par)
+        }
+        list(x = par, convergence = 0L, message = "probe")
+      }
+      withr::with_options(opt, {
+        suppressMessages(suppressWarnings(nlmixr2(
+          mod,
+          nlmixr2data::theo_sd,
+          "focei",
+          foceiControl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 8L,
+            fast = TRUE,
+            outerOpt = .probe,
+            rxControl = rxode2::rxControl(
+              method = "liblsoda",
+              atol = 1e-11,
+              rtol = 1e-11,
+              atolSens = 1e-11,
+              rtolSens = 1e-11
+            )
+          )
+        )))
+      })
+      .h
+    }
+    for (.m in list(scaled = scaled, varOnly = varOnly)) {
+      .sweep <- hess(.m, list(nlmixr2est.outerHessianSweep = TRUE))
+      .main <- hess(.m, list(nlmixr2est.outerHessianSweep = FALSE))
+      expect_true(is.matrix(.sweep) && all(is.finite(.sweep)))
+      expect_lt(max(abs(.sweep - .main)) / max(abs(.main)), 1e-7)
+    }
+  })
 })

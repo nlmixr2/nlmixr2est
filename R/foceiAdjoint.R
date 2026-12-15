@@ -19,7 +19,8 @@
   all(.rxode2Optional()[.need]) &&
     !is.null(.expand) &&
     all(c("jac", "hvp", "outputs", "hess", "outputs1") %in% names(formals(.expand))) &&
-    !is.null(.nmRxFun(".rxAdjointVjpModel"))
+    !is.null(.nmRxFun(".rxAdjointVjpModel")) &&
+    "liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL))
 }
 
 #' What the installed rxode2's adjoint gets right at doses
@@ -601,7 +602,10 @@
     slots = FALSE,
     vjp = FALSE,
     jac = FALSE,
-    stiff = isTRUE(.nmRxFun(".rxAdjointMethodStiff")("liblsodaadj")),
+    stiff = {
+      .stiff <- .nmRxFun(".rxAdjointMethodStiff")
+      !is.null(.stiff) && isTRUE(.stiff("liblsodaadj"))
+    },
     outputs1 = vapply(.outs, .outRhs, character(1))
   )
   if (!setequal(.x$st, .base)) {

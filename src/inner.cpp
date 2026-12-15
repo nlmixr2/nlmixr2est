@@ -4712,6 +4712,11 @@ static void lagClear() {
   std::fill(_lagHave.begin(), _lagHave.end(), (char)0);
   std::fill(_lagCorr.begin(), _lagCorr.end(), 0.0);
 }
+// a set-up outside foceiFitCpp_ (vae) evaluates the plain objective: nothing of an earlier fit carries over
+static void lagOff() {
+  _lagMode = 0; _lagAuto = false;
+  _lagU.clear(); _lagHave.clear(); _lagCorr.clear();
+}
 static void lagStore(int i, const arma::vec &u) {
   if ((int)u.n_elem != (int)op_focei.neta || !u.is_finite() || (size_t)(i + 1) * u.n_elem > _lagU.size()) return;
   std::copy(u.begin(), u.end(), &_lagU[(size_t)i * u.n_elem]);
@@ -4934,6 +4939,7 @@ double LikInner2(double *eta, int likId, int id) {
 //[[Rcpp::export(".foceiLagProbe")]]
 List foceiLagProbe_(NumericVector eta, int id, int mode) {
   const int i = id - 1, ne = op_focei.neta;
+  if (inds_focei == NULL || rx == NULL || ne <= 0 || i < 0 || i >= getRxNsub(rx)) stop("no fit set up for this subject");
   focei_ind *fInd = &(inds_focei[i]);
   std::vector<double> e((size_t)ne);
   if (eta.size() == ne) std::copy(eta.begin(), eta.end(), e.begin());
@@ -18828,6 +18834,7 @@ RObject vaeInnerSetup_(Environment e) {
   // set before foceiSetup_ -- see the matching note in foceiFitCpp_
   op_focei.innerNeq = (odeSwapNeq(odeSlotInner) < odeSwapPlan().poolNeq) ?
     odeSwapNeq(odeSlotInner) : 0;
+  lagOff();
   NumericVector initPar = foceiSetup_(inner, _dataSav, _thetaIni, _mixIdx, _thetaFixed, _skipCov,
                                       _rxInv, _lower, _upper, _etaMat, _control);
   // predNoLhs -> finite-difference event sensitivities
@@ -21085,7 +21092,9 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     int id = subject >= 0 ? subject : (nmOrdId(rx, i, nsub) - 1);
     if (only != nullptr && subject < 0 && !(*only)[(size_t)id]) continue;   // the subjects of a re-solve only
     OuterSolveThreadId _tid(doParallel);
-    outerSolveFillOne(slot, fns, thVals, ebes, C, op, neta, id, Es[subject >= 0 ? 0 : (size_t)id], pre, _failIds);
+    // one subject: a one-element Es holds it at 0, a full one (the sweep's, seeded by id) at its id
+    outerSolveFillOne(slot, fns, thVals, ebes, C, op, neta, id, Es[(subject >= 0 && Es.size() == 1) ? 0 : (size_t)id],
+                      pre, _failIds);
   }
   if (doParallel) { _innerParallel.store(0, std::memory_order_release); sortIds(rx, 0); }
   // Counted HERE, at the pooled solve itself, not at the R-facing wrapper.  It used to
@@ -23270,9 +23279,13 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
     for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
       ok[(size_t)i] = 0; pre[(size_t)i] = 0; S[(size_t)i] = AdjSub(); Es[(size_t)i] = VaeOuterE();
     }
-    rxSetSolveAtolRtol(a0 / fac, r0 / fac);
-    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, &redo);
-    rxSetSolveAtolRtol(a0, r0);
+    {
+      // rxSetSolveAtolRtol puts every subject's tolerance factor back to 1: the sticky ones are kept
+      OdeFitTolGuard::KeepTolFactors keep;
+      rxSetSolveAtolRtol(a0 / fac, r0 / fac);
+      outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, &redo);
+      rxSetSolveAtolRtol(a0, r0);
+    }
     adjChkUpdateStat(adjChkReadStat(nsub, force, rung, &redo, ok), redo, ok, st);
   }
   adjChkMarkFailed(nsub, st, ok);
@@ -32230,14 +32243,17 @@ static bool foceiHessianSweepOn(const FoceiGradPooledSetup &g) {
     (int)g.hsDirSrc.size() == g.nd && odeSwapNeq(odeSlotOuter) == g.hsNeq;
 }
 // direction s of the layout = scale x sweep direction: a covariate direction is its eta's times the covariate
-static arma::vec hsDirScale(const FoceiGradPooledSetup &g, const arma::mat &a, int ndir) {
+// (from df/d and dR/d together: an eta only in the variance has df/deta = 0)
+static arma::vec hsDirScale(const FoceiGradPooledSetup &g, const arma::mat &a, const arma::mat &aR, int ndir) {
   arma::vec sc(ndir, arma::fill::ones);
+  const bool useR = aR.n_rows == a.n_rows && aR.n_cols == a.n_cols;
   for (int s = 0; s < g.nd; ++s) {
     int m = 0;
     while (g.hsDirSrc[(size_t)m] != g.hsDirSrc[(size_t)s]) ++m;
     if (m == s) continue;   // the first direction of its source is the model's own
-    const double den = arma::dot(a.col(m), a.col(m));
-    sc[s] = den > 0.0 ? arma::dot(a.col(s), a.col(m)) / den : 0.0;
+    double den = arma::dot(a.col(m), a.col(m)), num = arma::dot(a.col(s), a.col(m));
+    if (useR) { den += arma::dot(aR.col(m), aR.col(m)); num += arma::dot(aR.col(s), aR.col(m)); }
+    sc[s] = den > 0.0 ? num / den : 0.0;
   }
   return sc;
 }
@@ -32274,7 +32290,7 @@ static bool hsCorrectionPop(const FoceiGradPooledSetup &g, int id, const std::ve
       " in the backward sweep at eta = 0 (the solve failed or a quadrature was not finite)";
     return false;
   }
-  hsCorrection(corr0, hsDirScale(g, p0.a, (int)src.size()), Q0, src, p0.nobs, nullptr, nullptr, &del, &p0.AR);
+  hsCorrection(corr0, hsDirScale(g, p0.a, p0.aR, (int)src.size()), Q0, src, p0.nobs, nullptr, nullptr, &del, &p0.AR);
   return true;
 }
 // The solve and the sweep: base (expanded, as FoceiHessianModel::solve leaves it) and per subject the correction
@@ -32331,7 +32347,7 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
         " in the backward sweep (the solve failed or a quadrature was not finite)";
       return false;
     }
-    hsCorrection(corr[(size_t)id], hsDirScale(g, e.a, ndir), Q[(size_t)id], src, e.nobs, &gam[(size_t)id], &e.A,
+    hsCorrection(corr[(size_t)id], hsDirScale(g, e.a, e.aR, ndir), Q[(size_t)id], src, e.nobs, &gam[(size_t)id], &e.A,
                  pop != nullptr ? nullptr : &del[(size_t)id], &e.AR);
     if (pop != nullptr && !hsCorrectionPop(g, id, ok2, pre2, (*pop)[(size_t)id], Q0[(size_t)id], src, del[(size_t)id],
                                            corr0[(size_t)id])) return false;
@@ -32379,7 +32395,7 @@ static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::v
       " (the solve failed or a quadrature was not finite)";
     return false;
   }
-  hsCorrection(T, hsDirScale(g, e.a, ndir), Q[(size_t)id], hsSrc(g, nmf, ndir), e.nobs, &gam[(size_t)id], &e.A,
+  hsCorrection(T, hsDirScale(g, e.a, e.aR, ndir), Q[(size_t)id], hsSrc(g, nmf, ndir), e.nobs, &gam[(size_t)id], &e.A,
                &del[(size_t)id], &e.AR);
   Eout = e;
   return true;
