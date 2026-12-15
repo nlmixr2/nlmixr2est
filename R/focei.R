@@ -3034,6 +3034,8 @@ rxUiGet.foceiHdEta <- function(x, ...) {
       character(1)
     )
   }
+  # (the closed-form llik route: the text of all the derivatives on one shared graph, see .foceiShareNew())
+  .shr <- if (is.null(.lag)) .foceiShareNew("rx_expr_e")
   .ret <- apply(.grd, 1, function(x) {
     .l <- x["calc"]
     if (is.null(.lag)) {
@@ -3049,7 +3051,7 @@ rxUiGet.foceiHdEta <- function(x, ...) {
         assign(x["dfe"], .l, envir = .s)
       }
     }
-    .ret <- paste0(x["dfe"], "=", .foceiLagTxt(.lag, .l, x["dfe"]))
+    .ret <- paste0(x["dfe"], "=", .foceiShareTok(.shr, .l, .lag, x["dfe"]))
     if (!is.null(.carryPairs)) {
       .p <- sub("^.*_BY_(ETA_[0-9]+)___$", "\\1_", x["dfe"])
       .w <- which(.carryPairs$eta == .p)
@@ -3088,7 +3090,7 @@ rxUiGet.foceiHdEta <- function(x, ...) {
     # poisoned $/[[ read.
     .ret <- paste0(.ret, .arCorr)
   }
-  .s$..HdEta <- .ret
+  .s$..HdEta <- .foceiShareDone(.shr, .ret)
   .s$..linCmtEtaVars <- .linCmtEtaVars
   .s$..linCmtExtraPred <- .linCmtExtraPred
   .s$..linCmtCarryPairs <- .carryPairs
@@ -3985,6 +3987,56 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return character vector of `rx__sens_rx_r__BY_ETA_n___=` lines
 #' @noRd
 #' @author Matthew L. Fidler
+#' Start the shared text of a set of eta-derivative expressions (the closed-form llik route only)
+#'
+#' The derivatives of a closed-form log-density repeat the same large sub-expressions in every line; written one by
+#' one (`rxode2::rxFromSE()`) the text is many times the size it needs, and every later pass over it (`rxOptExpr()`,
+#' the parser, the C compile) pays for that.  A line holds a token, replaced by `.foceiShareDone()` once all the
+#' expressions are known, written on one graph with their common sub-expressions as temporaries.
+#' @param prefix prefix of the temporaries; `NULL` writes every line on its own, as before
+#' @return an environment, or `NULL` outside the llik route
+#' @noRd
+.foceiShareNew <- function(prefix) {
+  if (!.getRxPredLlikOption()) {
+    return(NULL)
+  }
+  .st <- new.env(parent = emptyenv())
+  .st$ex <- list()
+  .st$prefix <- prefix
+  .st
+}
+
+#' The text of one derivative: its token on the shared route, else `.foceiLagTxt()`
+#' @noRd
+.foceiShareTok <- function(st, d, lag, dfe) {
+  if (is.null(st)) {
+    return(.foceiLagTxt(lag, d, dfe))
+  }
+  st$ex[[length(st$ex) + 1L]] <- d
+  sprintf("@@ES%d@@", length(st$ex))
+}
+
+#' Replace the tokens of `.foceiShareTok()` by the shared text; the temporaries' lines come first
+#' @noRd
+.foceiShareDone <- function(st, lines) {
+  if (is.null(st) || !length(st$ex)) {
+    return(lines)
+  }
+  .m <- regmatches(lines, regexec("@@ES([0-9]+)@@", lines))
+  .id <- suppressWarnings(as.integer(vapply(.m, function(.x) if (length(.x)) .x[2L] else NA_character_, "")))
+  .has <- !is.na(.id)
+  if (!any(.has)) {
+    return(lines)
+  }
+  .sh <- rxode2:::.rxSeShare(st$ex[.id[.has]], st$prefix)
+  lines[.has] <- vapply(
+    seq_along(.sh$text),
+    function(.i) sub(sprintf("@@ES%d@@", .id[.has][.i]), .sh$text[.i], lines[.has][.i], fixed = TRUE),
+    ""
+  )
+  c(.sh$defs, lines)
+}
+
 .foceiREtaLines <- function(.s) {
   .stateVars <- .rxode2stateOdeNoOutput(.s)
   .grd <- rxode2::rxExpandFEta_(.stateVars, .s$..maxEta, FALSE)
@@ -4047,6 +4099,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     if (!.stopped) .nmProgressClose()
   })
   .lag <- .s$..lagEta
+  .shr <- if (is.null(.lag)) .foceiShareNew("rx_expr_r")
   .ret <- apply(.grd, 1, function(x) {
     .l <- x["calc"]
     if (is.null(.lag)) {
@@ -4058,7 +4111,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       .p <- sub("^.*_BY_(ETA_[0-9]+)___$", "\\1_", x["dfe"])
       if (!is.null(.linCmtExtraR[[.p]])) .l <- .l + .linCmtExtraR[[.p]]
     }
-    .ret <- paste0(x["dfe"], "=", .foceiLagTxt(.lag, .l, x["dfe"]))
+    .ret <- paste0(x["dfe"], "=", .foceiShareTok(.shr, .l, .lag, x["dfe"]))
     if (!is.null(.carryR)) {
       .p <- sub("^.*_BY_(ETA_[0-9]+)___$", "\\1_", x["dfe"])
       .w <- which(.s$..linCmtCarryPairs$eta == .p)
@@ -4087,7 +4140,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   })
   rxode2::rxProgressStop()
   .stopped <- TRUE
-  .ret
+  .foceiShareDone(.shr, .ret)
 }
 
 #' @export
