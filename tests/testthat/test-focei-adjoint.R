@@ -246,6 +246,10 @@ nmTest({
     .u2 <- .mk(adjointGrad = TRUE)
     rxode2::rxAssignControlValue(.u2, "adjointDataFacts", list(ss = FALSE))
     expect_false(identical(.dig(.u1), .dig(.u2)))
+    # what the adjoint gets right at doses decides the text declines: a changed capability is another model
+    .on <- withr::with_options(list(nlmixr2est.adjointDoseCaps = c(lagSs = TRUE)), .dig(.u1))
+    .off <- withr::with_options(list(nlmixr2est.adjointDoseCaps = c(lagSs = FALSE)), .dig(.u1))
+    expect_false(identical(.on, .off))
   })
 
   test_that("a declined fit is the fit of the same call without adjointGrad: fast, etaPolish and the outer optimizer are given back", {

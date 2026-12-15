@@ -4887,7 +4887,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     },
     # the adjoint route builds another outer model, from the data facts
     if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
-      c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)))
+      # (with what rxode2 or the option says the adjoint gets right at doses: the text declines read it)
+      c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)), .foceiAdjointDoseCaps())
     },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),

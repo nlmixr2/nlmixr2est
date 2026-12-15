@@ -2382,7 +2382,10 @@
       if (minimal) "|min",
       if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
-        paste(c("|adj", adj$adjTheta, adj$type, adj$scale, unlist(adj$facts), adj$focei), collapse = ",")
+        paste(
+          c("|adj", adj$adjTheta, adj$type, adj$scale, unlist(adj$facts), adj$focei, .foceiAdjointDoseCaps()),
+          collapse = ","
+        )
       }
     ),
     error = function(e) NULL
