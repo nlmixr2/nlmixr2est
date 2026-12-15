@@ -25,11 +25,65 @@
   list(theta = .th, i = .i, j = .j)
 }
 
+#' Place a collapsed IOV fit's covariance parameters
+#'
+#' The collapsed rewrite estimates per-occasion copies `rx.<theta>.<k>` of a
+#' mu theta and a compound-symmetric block over `rx.<eta>.<k>`: `Omega + Psi`
+#' on the diagonal, `Omega` off it.  The prior reads the copies' mean, Omega
+#' (the user's eta) from the off-diagonal and Psi (the occasion eta) from the
+#' diagonal minus the off-diagonal.
+#' @param nm covariance parameter names
+#' @param pt `.likPenaltyCovPoint()` of the fit
+#' @return list of `theta` (index or `NA`), `grp` (block or `NA`), `kind`
+#'   (1 diagonal, 2 off-diagonal), `eta`/`iov` (the block's eta indices) and
+#'   `x` (the parameter's value), or `NULL` without a collapsed rewrite
+#' @noRd
+.likPenaltyCovCollapsed <- function(nm, pt) {
+  .col <- .uiIovEnv$iovCollapsed
+  if (is.null(.col)) {
+    return(NULL)
+  }
+  .n <- length(nm)
+  .ret <- list(
+    theta = rep(NA_integer_, .n),
+    grp = rep(NA_integer_, .n),
+    kind = rep(NA_integer_, .n),
+    eta = rep(NA_integer_, .n),
+    iov = rep(NA_integer_, .n),
+    x = rep(NA_real_, .n)
+  )
+  for (.g in seq_len(nrow(.col$pars))) {
+    .p <- .col$pars[.g, ]
+    .w <- nm %in% paste0("rx.", .p$theta, ".", .col$levels)
+    .ret$theta[.w] <- match(.p$theta, names(pt$theta))
+    .ret$x[.w] <- pt$theta[.ret$theta[.w]]
+    .e <- match(.p$eta, pt$etaNames)
+    .i <- match(.p$iov, pt$etaNames)
+    if (is.na(.e) || is.na(.i)) {
+      next
+    }
+    .ce <- paste0("rx.", .p$eta, ".", .col$levels)
+    .off <- outer(.ce, .ce, function(a, b) paste0("cov.", a, ".", b))
+    .om <- pt$omega[.e, .e]
+    for (.k in 1:2) {
+      .w <- nm %in% if (.k == 1L) paste0("om.", .ce) else .off[row(.off) != col(.off)]
+      .ret$grp[.w] <- .g
+      .ret$kind[.w] <- .k
+      .ret$eta[.w] <- .e
+      .ret$iov[.w] <- .i
+      .ret$x[.w] <- if (.k == 1L) .om + pt$omega[.i, .i] else .om
+    }
+  }
+  .ret
+}
+
 #' Hessian of the `ini({})` prior penalty (-2LL scale) in covariance parameters
 #'
 #' Central differences of the active `"prior"` likelihood penalty.
 #' @param x parameter values
-#' @param map `.likPenaltyCovMap()` of the parameters
+#' @param map `.likPenaltyCovMap()` of the parameters, with the collapsed
+#'   block entries (`grp`, `kind`, `eta`, `iov`) of
+#'   `.likPenaltyCovCollapsed()` when there is one
 #' @param theta full natural-scale theta vector
 #' @param omega full omega matrix in ini() eta order
 #' @param h step per parameter
@@ -41,9 +95,24 @@
     .t <- theta
     .o <- omega
     .w <- !is.na(map$theta)
-    .t[map$theta[.w]] <- v[.w]
+    if (any(.w)) {
+      # per-occasion copies of one theta read their mean
+      .m <- tapply(v[.w], map$theta[.w], mean)
+      .t[as.integer(names(.m))] <- as.vector(.m)
+    }
     for (.k in which(!is.na(map$i))) {
       .o[map$i[.k], map$j[.k]] <- .o[map$j[.k], map$i[.k]] <- v[.k]
+    }
+    for (.g in unique(stats::na.omit(map$grp))) {
+      .w <- which(map$grp == .g)
+      .e <- map$eta[.w[1]]
+      .i <- map$iov[.w[1]]
+      .dg <- v[.w[map$kind[.w] == 1L]]
+      .od <- v[.w[map$kind[.w] == 2L]]
+      .om <- if (length(.od) > 0L) mean(.od) else .o[.e, .e]
+      .tot <- if (length(.dg) > 0L) mean(.dg) else .o[.e, .e] + .o[.i, .i]
+      .o[.e, .e] <- .om
+      .o[.i, .i] <- .tot - .om
     }
     .r <- .Call(`_nlmixr2est_likPenaltyEval`, as.double(.t), .eta, .o, 1L)
     sum(.r$population[.r$name == "prior"])
@@ -116,6 +185,13 @@
     pt$theta[.map$theta],
     ifelse(!is.na(.map$i), pt$omega[cbind(.map$i, .map$j)], NA_real_)
   )
+  .col <- .likPenaltyCovCollapsed(rownames(.c), pt)
+  if (!is.null(.col)) {
+    .w <- is.na(.x) & !is.na(.col$x)
+    .map$theta[.w] <- .col$theta[.w]
+    .x[.w] <- .col$x[.w]
+    .map[c("grp", "kind", "eta", "iov")] <- .col[c("grp", "kind", "eta", "iov")]
+  }
   .use <- !is.na(.x)
   if (!any(.use)) {
     return(NULL)

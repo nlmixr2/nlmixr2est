@@ -238,7 +238,9 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   }
   .w <- !is.na(.orig$iniDf$ntheta)
   .th <- .orig$iniDf$name[.w][order(.orig$iniDf$ntheta[.w])]
-  if (!identical(.th, .likPenaltyThetaIni(ui)$name)) {
+  # a bounded theta is renamed after the rewrite (rxBoundedTr.<name>)
+  .bare <- function(x) sub("^rxBoundedTr[.]", "", x)
+  if (!identical(.bare(.th), .bare(.likPenaltyThetaIni(ui)$name))) {
     stop("prior on an IOV model not supported: occasion rewrite changed the thetas", call. = FALSE)
   }
   .orig

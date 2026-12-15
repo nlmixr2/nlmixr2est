@@ -253,6 +253,20 @@ nmTest({
     .n <- .fitIov(.omMod(.om, iov = TRUE))
     expect_equal(.pt$theta[["tcl"]], .lt$theta[["tcl"]], tolerance = 1e-6)
     expect_lt(abs(.pt$theta[["tcl"]] - 2), abs(.n$theta[["tcl"]] - 2))
+    # the covariance names the copies; the prior's curvature still reaches them
+    .c <- suppressWarnings(suppressMessages(nlmixr2(
+      .omMod(.om, "prior(tcl) ~ dnorm(2, 0.05)", iov = TRUE),
+      .d,
+      "saem",
+      control = saemControl(seed = 42, print = 0, nBurn = 60, nEm = 60, calcTables = FALSE, iovMethod = "collapsed")
+    )))
+    expect_true(all(c("rx.tcl.1", "rx.tcl.2") %in% rownames(.c$cov)))
+    expect_lt(sqrt(.c$cov["rx.tcl.1", "rx.tcl.1"]), 0.1)
+    # a bounded theta is renamed after the rewrite (rxBoundedTr.tka)
+    .b <- .omMod(.om, "prior(tcl) ~ dnorm(2, 0.05)", iov = TRUE)
+    .b <- rxode2::ini(.b, tka = c(-2, 0.45, 2))
+    .b <- .fitIov(.b)
+    expect_lt(abs(.b$theta[["tcl"]] - 2), abs(.n$theta[["tcl"]] - 2))
   })
 
   test_that(".likPenaltyCovMap() places covariance parameters (#1988)", {
