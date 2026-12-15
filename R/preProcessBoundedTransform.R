@@ -210,6 +210,19 @@
   }
   warnings[!vapply(warnings, .isSyntheticIovMuWarning, logical(1), iovEtaNames = .iovEtaNames)]
 }
+#' Evaluate without R's just-in-time compiler
+#'
+#' A model function is evaluated once per fit, from a new closure, whose body R's JIT compiles when it is
+#' called: 1 s of the set-up of a warfarin fit, for code that runs once.  The result is the same.
+#' @param expr expression to evaluate
+#' @return value of `expr`
+#' @noRd
+.nmWithoutJit <- function(expr) {
+  .jit <- compiler::enableJIT(0L)
+  on.exit(compiler::enableJIT(.jit))
+  expr
+}
+
 #' Decompress model functions
 #'
 #'
@@ -220,7 +233,7 @@
 .rxUiDecompressModelFun <- function(ui) {
   .iovEtaNames <- .getSyntheticIovEtaNames(ui)
   withCallingHandlers(
-    rxode2::rxUiDecompress(ui$fun()),
+    .nmWithoutJit(rxode2::rxUiDecompress(ui$fun())),
     warning = function(w) {
       .msg <- conditionMessage(w)
       if (.isSyntheticIovMuWarning(.msg, .iovEtaNames)) {

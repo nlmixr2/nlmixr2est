@@ -376,7 +376,10 @@
 #' @return character
 #' @noRd
 .foceiUnbracket <- function(txt) {
-  gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", txt))
+  # (most texts have no bracket: the jet build calls this once per derivative)
+  .w <- grepl("[", txt, fixed = TRUE)
+  txt[.w] <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", txt[.w]))
+  txt
 }
 
 # compiled companions, kept for the session
