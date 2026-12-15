@@ -2398,10 +2398,48 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
 
 #' @export
 rxUiGet.loadPruneSens <- function(x, ...) {
-  .s <- .loadSymengine(.foceiPrune(x), promoteLinSens = TRUE)
+  .s <- .foceiPruneLoadCached(x)
   # one pruning decision per fit: every inner/outer build starts from this env
   .s$..nmSensPrune <- .foceiSensPrune(x[[1]])
   .s
+}
+
+#' The pruned symengine environment of a fit, derived once per (ui, build flags)
+#'
+#' Every model of a fit (inner, outer, adjoint, sweep, Hessian...) starts from the same pruned and loaded model.
+#' It is kept on the ui and every caller gets its own shallow copy: the callers assign into the environment, and
+#' the symengine values in it are immutable.
+#' @param x list of (ui, exact)
+#' @return a new symengine environment
+#' @noRd
+.foceiPruneLoadCached <- function(x) {
+  .ui <- x[[1]]
+  .key <- tryCatch(
+    digest::digest(list(
+      .ui$lstExpr,
+      .ui$iniDf,
+      nlmixr2global$rxPredLlik,
+      nlmixr2global$rxLlikExplicit,
+      nlmixr2global$rxArNorm,
+      nlmixr2global$rxCensNuFix,
+      nlmixr2global$rxSafeLogDomain,
+      nlmixr2global$toRxParam
+    )),
+    error = function(e) NULL
+  )
+  .env <- tryCatch(as.environment(.ui), error = function(e) NULL)
+  .cache <- if (!is.null(.key) && !is.null(.env)) get0(".nmPruneCache", envir = .env, inherits = FALSE)
+  .hit <- if (is.environment(.cache) && identical(.cache$key, .key)) .cache$env
+  if (is.null(.hit)) {
+    .hit <- .loadSymengine(.foceiPrune(x), promoteLinSens = TRUE)
+    if (!is.null(.key) && !is.null(.env)) {
+      .c <- list2env(list(key = .key, env = .hit))
+      tryCatch(assign(".nmPruneCache", .c, envir = .env), error = function(e) NULL)
+    }
+  }
+  .ret <- list2env(as.list.environment(.hit, all.names = TRUE), parent = parent.env(.hit))
+  attributes(.ret) <- attributes(.hit)
+  .ret
 }
 
 #' Prune structurally zero sensitivity states in this fit's builds?
