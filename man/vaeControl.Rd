@@ -82,6 +82,16 @@ vaeControl(
   eventSens = c("jump", "fd"),
   rxControl = NULL,
   ...,
+  covSaNBurn = 100L,
+  covSaNEm = 100L,
+  covSaNCov = 500L,
+  covSaSeed = 99L,
+  covSaWarmStart = TRUE,
+  covSaAutoStop = TRUE,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
   condWarn = 1000
@@ -747,6 +757,18 @@ model, `rxControl(method = "dop853")` gives a much smoother objective
 than the default `"liblsoda"` at the same `rtol`.}
 
 \item{...}{Other arguments to control SAEM.}
+
+\item{covSaNBurn, covSaNEm, covSaNCov, covSaSeed, covSaWarmStart, covSaAutoStop}{options of an \code{"sa"} covariance computed after the fit
+(\code{covMethod = "sa"}, or an \code{"sa"} listed in
+\code{covFallback}): the \code{nBurn}, \code{nEm}, \code{nSaCov},
+\code{seed}, \code{warmStart} and \code{saCovAutoStop} of
+\code{\link{saControl}()}, with the same defaults.}
+
+\item{covImpNIter, covImpIsample, covImpSeed, covImpCrossLegs}{options of an
+\code{"imp"} covariance computed after the fit (\code{covMethod = "imp"},
+or an \code{"imp"} listed in \code{covFallback}): the \code{nIter},
+\code{isample}, \code{impSeed} and \code{covCrossLegs} of
+\code{\link{impCovControl}()}, with the same defaults.}
 
 \item{corWarn}{warn when two estimates' correlation is at least this in
 absolute value after the covariance step; \code{NA} or \code{Inf} turns
