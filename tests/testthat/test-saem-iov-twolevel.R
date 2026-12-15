@@ -450,6 +450,17 @@ test_that(".saemIovObsLevels reads occasions as locf() carries them", {
     occ = c(1, NA, 2)
   )
   expect_equal(sort(.saemIovObsLevels(.d, "occ")), c(1, 2))
+  # at a tie the dose comes first, so the later observation carries the
+  # earlier observation's occasion
+  .d <- data.frame(
+    ID = 1,
+    TIME = c(5, 5, 5),
+    EVID = c(0, 1, 0),
+    DV = c(5, NA, 6),
+    AMT = c(0, 100, 0),
+    occ = c(1, 2, NA)
+  )
+  expect_equal(.saemIovObsLevels(.d, "occ"), 1)
   # a lower-case covariate does not stand in for the EVID column
   .d <- data.frame(
     ID = 1,

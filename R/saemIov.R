@@ -474,22 +474,22 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
   .d <- .d[, order(names(.d) != toupper(names(.d))), drop = FALSE]
   names(.d) <- toupper(names(.d))
   .d <- .d[, !duplicated(names(.d)), drop = FALSE]
+  .obs <- if (is.null(.d[["DV"]]) || is.null(.d[["TIME"]])) {
+    .nlmixrDataObsRows(data)
+  } else {
+    .nmObsRows(.nmWithEvid(.d))
+  }
   .occ <- data[[occVar]]
   .id <- if (is.null(.d[["ID"]])) rep(1L, nrow(.d)) else .d[["ID"]]
   .time <- if (is.null(.d[["TIME"]])) seq_len(nrow(.d)) else .nmAsDouble(.d[["TIME"]])
   for (.w in split(seq_len(nrow(.d)), .id)) {
-    # in time order, as etTrans() sorts each subject's records
-    .w <- .w[order(.time[.w])]
+    # in etTrans() order: by time, events before observations at a tie
+    .w <- .w[order(.time[.w], .obs[.w])]
     .k <- which(!is.na(.occ[.w]))
     if (length(.k) > 0L) {
       # the last non-missing record at or before each one
       .occ[.w] <- .occ[.w][.k[pmax(findInterval(seq_along(.w), .k), 1L)]]
     }
-  }
-  .obs <- if (is.null(.d[["DV"]]) || is.null(.d[["TIME"]])) {
-    .nlmixrDataObsRows(data)
-  } else {
-    .nmObsRows(.nmWithEvid(.d))
   }
   .occ <- .occ[.obs]
   unique(.occ[!is.na(.occ)])
