@@ -206,14 +206,14 @@
 #' objective is flat in it, and report convergence while a much larger omega
 #' gives a lower objective (#1394).  Emits concise warnings (collected into
 #' `$runInfo`) naming the etas whose omega ended far below its initial
-#' estimate or at its `diagOmegaBoundLower` bound.
+#' estimate or at its `diagOmegaBoundLower` or `diagOmegaBoundUpper` bound.
 #' @param fit the finalized fit
 #' @param env the estimation environment; its `ui` holds the initial estimates
 #' @return the list from `.omegaCollapsed()`, invisibly
 #' @noRd
 .omegaCollapseWarn <- function(fit, env) {
   .limit <- .omegaCollapseWarnLimit(fit)
-  .ret <- list(collapsed = character(0), bound = character(0))
+  .ret <- list(collapsed = character(0), bound = character(0), upper = character(0))
   if (is.na(.limit)) {
     return(invisible(.ret))
   }
@@ -257,7 +257,7 @@
 #' @noRd
 .omegaCollapseWarnMsg <- function(etas, value, bound = FALSE, upper = FALSE) {
   .pre <- if (bound && upper) {
-    sprintf("omega at upper bound (initial x %s; raise foceiControl(diagOmegaBoundUpper=)): ", format(value))
+    sprintf("omega at upper bound (initial x %s, diagOmegaBoundUpper): ", format(value))
   } else if (bound) {
     sprintf("omega at lower bound (initial/%s): ", format(value))
   } else {

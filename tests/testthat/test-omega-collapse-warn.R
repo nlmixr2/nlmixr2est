@@ -204,24 +204,24 @@ test_that("omegas pinned on the upper bound are named", {
     .omegaCollapsed(diag(.om0), diag(.om), 1e-3, omega0 = .om0, omega = .om, boundUpper = 5)$upper,
     "eta.cl"
   )
-  expect_match(
-    .omegaCollapseWarnMsg("eta.cl", 5, bound = TRUE, upper = TRUE),
-    "omega at upper bound (initial x 5",
-    fixed = TRUE
-  )
+  .msg <- .omegaCollapseWarnMsg("eta.cl", 5, bound = TRUE, upper = TRUE)
+  expect_match(.msg, "omega at upper bound (initial x 5", fixed = TRUE)
+  expect_lt(nchar(.msg), 75L)
+  expect_lt(nchar(.omegaCollapseWarnMsg(c("eta.cl", "eta.v", "eta.ka", "eta.q"), 5, bound = TRUE, upper = TRUE)), 75L)
 })
 
 test_that("a fit whose omega ends on the upper bound names it in runInfo", {
   skip_on_cran()
-  set.seed(1394)
-  .d <- do.call(
-    rbind,
-    lapply(seq_len(30), function(i) {
-      .b0 <- 250 + rnorm(1, 0, sqrt(600))
-      .b1 <- 10 + rnorm(1, 0, sqrt(35))
-      data.frame(ID = i, TIME = 0:9, DV = .b0 + .b1 * (0:9) + rnorm(10, 0, 25))
-    })
-  )
+  .d <- rxode2::rxWithSeed(1394, {
+    do.call(
+      rbind,
+      lapply(seq_len(30), function(i) {
+        .b0 <- 250 + rxode2::rxnorm(0, sqrt(600), 1)
+        .b1 <- 10 + rxode2::rxnorm(0, sqrt(35), 1)
+        data.frame(ID = i, TIME = 0:9, DV = .b0 + .b1 * (0:9) + rxode2::rxnorm(0, 25, 10))
+      })
+    )
+  })
   .mod <- function() {
     ini({
       tint <- 200
