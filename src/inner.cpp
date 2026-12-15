@@ -19195,6 +19195,7 @@ struct VaeOuterE {
   arma::mat A3;                 // [no, neta^2 nd] 3rd-order block, (eta l, eta m, dir k) at l + neta*(m + neta*k)
   arma::mat trans;              // [no, 4] yj/lambda/low/hi when the model has one
   arma::vec cs;                 // per-subject covariate scales (rx_cs_), read at the first obs
+  arma::uvec rFloored;          // [no] 1 where R was floored (outerReadRowRFloored)
   int nobs = 0;
   bool ok = false;
 };
@@ -20822,6 +20823,7 @@ struct OuterSolveThreadId {
 // A floored R of row ko is constant in every direction: put it at the floor, and zero its derivatives.
 static void outerReadRowRFloored(int nsig, int ko, VaeOuterE &E) {
   E.R[ko] = (E.R[ko] <= 0.0) ? 1.0 : foceiRFloor;
+  if ((arma::uword)ko < E.rFloored.n_elem) E.rFloored[ko] = 1;
   E.aR.row(ko).zeros();
   for (arma::uword i = 0; i < E.AR.n_cols; ++i)
     for (arma::uword j = 0; j < E.AR.n_slices; ++j) E.AR(ko, i, j) = 0.0;
@@ -20838,6 +20840,7 @@ static void outerReadRowRFloored(int nsig, int ko, VaeOuterE &E) {
 static void outerReadRowR(const OuterCols &C, int ko, const double *lhs, VaeOuterE &E) {
   const int nsig = C.nsig;
   E.R[ko] = lhs[C.rvarf];
+  if ((arma::uword)ko < E.rFloored.n_elem) E.rFloored[ko] = 0;
   for (int d = 0; d < C.rvar1.size(); ++d) E.aR(ko, d) = lhs[C.rvar1[d]];
   for (int r = 0; r < C.rvar2.size(); ++r) {
     double v = lhs[C.rvar2[r]];
@@ -20965,7 +20968,7 @@ static void outerAllocE(VaeOuterE &E, const OuterCols &C, int nobs, int neta) {
   E.f.set_size(nobs); E.a.zeros(nobs, nd); E.A.zeros(nobs, nd, nd);
   if (!C.f3.empty()) E.A3.zeros(nobs, (arma::uword)neta * neta * nd);
   if (C.hasR) {
-    E.R.set_size(nobs); E.aR.zeros(nobs, nd); E.AR.zeros(nobs, nd, nd);
+    E.R.set_size(nobs); E.aR.zeros(nobs, nd); E.AR.zeros(nobs, nd, nd); E.rFloored.zeros(nobs);
     if (C.nsig > 0) {
       E.Rsig.zeros(nobs, C.nsig); E.RsigDir.zeros(nobs, nd, C.nsig);
       E.Rsig2.zeros(nobs, C.nsig, C.nsig);
@@ -23103,6 +23106,11 @@ static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, con
   }
   // FOCE's R0: the eta = 0 solve's R, or this solve's own
   const arma::vec &R0 = M.E0 != nullptr ? (*M.E0)[(size_t)cSub].R : E.R;
+  if (M.E0 != nullptr) {   // the floor mask of the solve R0 comes from, not eta-hat's
+    const arma::uvec &f0 = (*M.E0)[(size_t)cSub].rFloored;
+    if ((int)f0.n_elem != nobs) return -1;
+    S.floored = arma::find(f0);
+  }
   if ((int)R0.n_elem != nobs ||
       !foceiAdjLd(S.K, E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, R0, S.floored, *X.Oi, M.foce, M.live)) return -1;
   for (int l = 0; l <= neta; ++l)   // the q Hessian-row sets, then A'
