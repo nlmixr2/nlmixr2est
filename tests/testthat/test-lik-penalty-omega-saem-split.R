@@ -182,6 +182,12 @@ test_that("the collapsed IOV rewrite maps its thetas back to the user's", {
     unname(.p$map[c("rx.tcl.1", "rx.tcl.2", "tv")]),
     c("tcl", "tcl", "tv")
   )
+  # a bounded theta is renamed after the rewrite; it keeps the internal name
+  .bUi <- .rwUi
+  .bUi$iniDf$name[.bUi$iniDf$name == "tka"] <- "rxBoundedTr.tka"
+  .pb <- .likPenaltyThetaIni(.bUi)
+  expect_identical(.pb$name, c("rxBoundedTr.tka", "tcl", "tv", "add.sd"))
+  expect_identical(unname(.pb$map["rxBoundedTr.tka"]), "rxBoundedTr.tka")
   # process-global state left from another model is not applied
   .uiIovEnv$iovCollapsed$pars$theta <- "tq"
   expect_identical(.likPenaltyThetaIni(.rwUi)$name, .rw$name)
