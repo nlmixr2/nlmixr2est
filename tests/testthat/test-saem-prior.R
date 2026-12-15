@@ -290,6 +290,8 @@ nmTest({
     expect_equal(.c$x, c(NA, 1, 1, 0.4, 0.3, NA))
     expect_equal(.c$eta[4:5], c(2L, 2L))
     expect_equal(.c$iov[4:5], c(3L, 3L))
+    # how many share each mean, an unidentified (dropped) copy included
+    expect_equal(.c$n, c(NA, 2L, 2L, 2L, 1L, NA))
     .uiIovEnv$iovCollapsed <- NULL
     expect_null(.likPenaltyCovCollapsed(.nm, .pt))
   })

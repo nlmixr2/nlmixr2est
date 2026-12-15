@@ -35,8 +35,9 @@
 #' @param nm covariance parameter names
 #' @param pt `.likPenaltyCovPoint()` of the fit
 #' @return list of `theta` (index or `NA`), `grp` (block or `NA`), `kind`
-#'   (1 diagonal, 2 off-diagonal), `eta`/`iov` (the block's eta indices) and
-#'   `x` (the parameter's value), or `NULL` without a collapsed rewrite
+#'   (1 diagonal, 2 off-diagonal), `eta`/`iov` (the block's eta indices), `n`
+#'   (how many parameters share the row's mean, an unidentified one included)
+#'   and `x` (the parameter's value), or `NULL` without a collapsed rewrite
 #' @noRd
 .likPenaltyCovCollapsed <- function(nm, pt) {
   .col <- .uiIovEnv$iovCollapsed
@@ -50,12 +51,15 @@
     kind = rep(NA_integer_, .n),
     eta = rep(NA_integer_, .n),
     iov = rep(NA_integer_, .n),
+    n = rep(NA_integer_, .n),
     x = rep(NA_real_, .n)
   )
+  .nl <- length(.col$levels)
   for (.g in seq_len(nrow(.col$pars))) {
     .p <- .col$pars[.g, ]
     .w <- nm %in% paste0("rx.", .p$theta, ".", .col$levels)
     .ret$theta[.w] <- match(.p$theta, names(pt$theta))
+    .ret$n[.w] <- .nl
     .ret$x[.w] <- pt$theta[.ret$theta[.w]]
     .e <- match(.p$eta, pt$etaNames)
     .i <- match(.p$iov, pt$etaNames)
@@ -71,6 +75,7 @@
       .ret$kind[.w] <- .k
       .ret$eta[.w] <- .e
       .ret$iov[.w] <- .i
+      .ret$n[.w] <- if (.k == 1L) .nl else (.nl * (.nl - 1L)) %/% 2L
       .ret$x[.w] <- if (.k == 1L) .om + pt$omega[.i, .i] else .om
     }
   }
@@ -94,11 +99,14 @@
   .f <- function(v) {
     .t <- theta
     .o <- omega
-    .w <- !is.na(map$theta)
-    if (any(.w)) {
-      # per-occasion copies of one theta read their mean
-      .m <- tapply(v[.w], map$theta[.w], mean)
-      .t[as.integer(names(.m))] <- as.vector(.m)
+    # per-occasion copies read their mean; one the covariance left out (NA
+    # row) stays at its fitted value
+    .mean <- function(w, x0) {
+      .n <- if (is.null(map$n)) NA_integer_ else map$n[w[1]]
+      if (is.na(.n)) mean(v[w]) else x0 + sum(v[w] - x0) / .n
+    }
+    for (.k in unique(stats::na.omit(map$theta))) {
+      .t[.k] <- .mean(which(map$theta == .k), theta[.k])
     }
     for (.k in which(!is.na(map$i))) {
       .o[map$i[.k], map$j[.k]] <- .o[map$j[.k], map$i[.k]] <- v[.k]
@@ -107,10 +115,16 @@
       .w <- which(map$grp == .g)
       .e <- map$eta[.w[1]]
       .i <- map$iov[.w[1]]
-      .dg <- v[.w[map$kind[.w] == 1L]]
-      .od <- v[.w[map$kind[.w] == 2L]]
-      .om <- if (length(.od) > 0L) mean(.od) else .o[.e, .e]
-      .tot <- if (length(.dg) > 0L) mean(.dg) else .o[.e, .e] + .o[.i, .i]
+      .dg <- .w[map$kind[.w] == 1L]
+      .od <- .w[map$kind[.w] == 2L]
+      .om <- .o[.e, .e]
+      .tot <- .om + .o[.i, .i]
+      if (length(.od) > 0L) {
+        .om <- .mean(.od, .om)
+      }
+      if (length(.dg) > 0L) {
+        .tot <- .mean(.dg, .tot)
+      }
       .o[.e, .e] <- .om
       .o[.i, .i] <- .tot - .om
     }
@@ -190,7 +204,7 @@
     .w <- is.na(.x) & !is.na(.col$x)
     .map$theta[.w] <- .col$theta[.w]
     .x[.w] <- .col$x[.w]
-    .map[c("grp", "kind", "eta", "iov")] <- .col[c("grp", "kind", "eta", "iov")]
+    .map[c("grp", "kind", "eta", "iov", "n")] <- .col[c("grp", "kind", "eta", "iov", "n")]
   }
   .use <- !is.na(.x)
   if (!any(.use)) {
