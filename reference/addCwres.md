@@ -123,17 +123,17 @@ print(f)
 #> ── Time (sec $time): ──
 #> 
 #>             setup   optimize covariance preprocess configure     saem
-#> elapsed 0.1271085 5.1767e-05   1.856064      0.337         1 2.080953
+#> elapsed 0.1311647 6.2215e-05   1.448086      0.321     0.977 2.079931
 #>         postprocess table compress    other
-#> elapsed       1.251  1.12    0.082 3.874824
+#> elapsed       1.245 1.075    0.075 3.771756
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
 #>        Parameter  Est.     SE %RSE Back-transformed(95%CI) BSV(CV%) Shrink(SD)%
-#> tka              0.463  0.189 40.9       1.59 (1.10, 2.30)     70.5       1.89 
+#> tka              0.463  0.193 41.6       1.59 (1.09, 2.32)     70.5       1.89 
 #> tcl              0.987 0.0842 8.53       2.68 (2.27, 3.16)     27.1       4.67 
-#> tv         log V  3.46 0.0433 1.25       31.7 (29.1, 34.5)     13.7       9.89 
-#> add.sd           0.694 0.0468 6.73    0.694 (0.603, 0.786)                     
+#> tv         log V  3.46 0.0466 1.35       31.7 (28.9, 34.7)     13.7       9.89 
+#> add.sd           0.694 0.0495 7.12    0.694 (0.598, 0.791)                     
 #>  
 #>   Covariance Type ($covMethod): sa
 #>   Fixed parameter correlations in $cor
@@ -188,22 +188,22 @@ if (!inherits(f, "try-error")) {
 #> ── nlmixr² SAEM OBJF by FOCEi approximation ──
 #> 
 #>           OBJF      AIC      BIC Log-likelihood Condition#(Cov) Condition#(Cor)
-#> FOCEi 116.9163 373.5161 393.6957       -179.758        427.6888        1.436442
+#> FOCEi 116.9163 373.5161 393.6957       -179.758        349.9919        1.844533
 #> 
 #> ── Time (sec $time): ──
 #> 
 #>             setup   optimize covariance preprocess configure     saem
-#> elapsed 0.1271085 5.1767e-05   1.856064      0.337         1 2.080953
+#> elapsed 0.1311647 6.2215e-05   1.448086      0.321     0.977 2.079931
 #>         postprocess table compress    other foceiLik
-#> elapsed       1.251 1.536    0.082 3.874824    0.294
+#> elapsed       1.245 1.479    0.075 3.771756    0.285
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
 #>        Parameter  Est.     SE %RSE Back-transformed(95%CI) BSV(CV%) Shrink(SD)%
-#> tka              0.463  0.189 40.9       1.59 (1.10, 2.30)     70.5       1.89 
+#> tka              0.463  0.193 41.6       1.59 (1.09, 2.32)     70.5       1.89 
 #> tcl              0.987 0.0842 8.53       2.68 (2.27, 3.16)     27.1       4.67 
-#> tv         log V  3.46 0.0433 1.25       31.7 (29.1, 34.5)     13.7       9.89 
-#> add.sd           0.694 0.0468 6.73    0.694 (0.603, 0.786)                     
+#> tv         log V  3.46 0.0466 1.35       31.7 (28.9, 34.7)     13.7       9.89 
+#> add.sd           0.694 0.0495 7.12    0.694 (0.598, 0.791)                     
 #>  
 #>   Covariance Type ($covMethod): sa
 #>   Fixed parameter correlations in $cor

@@ -135,17 +135,17 @@ print(f)
 #> ── Time (sec $time): ──
 #> 
 #>              setup   optimize covariance preprocess configure     saem
-#> elapsed 0.09030074 2.6309e-05     1.8623      0.338     0.214 2.073716
+#> elapsed 0.08960816 3.4985e-05   1.439307      0.339     0.209 2.088709
 #>         postprocess compress     other
-#> elapsed       0.288    0.073 0.9676572
+#> elapsed       0.276    0.072 0.9553409
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
 #>        Parameter  Est.     SE %RSE Back-transformed(95%CI) BSV(CV%) Shrink(SD)%
-#> tka              0.463  0.189 40.9       1.59 (1.10, 2.30)     70.5       1.89 
+#> tka              0.463  0.193 41.6       1.59 (1.09, 2.32)     70.5       1.89 
 #> tcl              0.987 0.0842 8.53       2.68 (2.27, 3.16)     27.1       4.67 
-#> tv         log V  3.46 0.0433 1.25       31.7 (29.1, 34.5)     13.7       9.89 
-#> add.sd           0.694 0.0468 6.73    0.694 (0.603, 0.786)                     
+#> tv         log V  3.46 0.0466 1.35       31.7 (28.9, 34.7)     13.7       9.89 
+#> add.sd           0.694 0.0495 7.12    0.694 (0.598, 0.791)                     
 #>  
 #>   Covariance Type ($covMethod): sa
 #>   Fixed parameter correlations in $cor
@@ -180,17 +180,17 @@ print(f)
 #> ── Time (sec $time): ──
 #> 
 #>              setup   optimize covariance preprocess configure     saem
-#> elapsed 0.09030074 2.6309e-05     1.8623      0.338     0.214 2.073716
+#> elapsed 0.08960816 3.4985e-05   1.439307      0.339     0.209 2.088709
 #>         postprocess compress     other
-#> elapsed       0.288    0.073 0.9676572
+#> elapsed       0.276    0.072 0.9553409
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
 #>        Parameter  Est.     SE %RSE Back-transformed(95%CI) BSV(CV%) Shrink(SD)%
-#> tka              0.463  0.189 40.9       1.59 (1.10, 2.30)     70.5       1.89 
+#> tka              0.463  0.193 41.6       1.59 (1.09, 2.32)     70.5       1.89 
 #> tcl              0.987 0.0842 8.53       2.68 (2.27, 3.16)     27.1       4.67 
-#> tv         log V  3.46 0.0433 1.25       31.7 (29.1, 34.5)     13.7       9.89 
-#> add.sd           0.694 0.0468 6.73    0.694 (0.603, 0.786)                     
+#> tv         log V  3.46 0.0466 1.35       31.7 (28.9, 34.7)     13.7       9.89 
+#> add.sd           0.694 0.0495 7.12    0.694 (0.598, 0.791)                     
 #>  
 #>   Covariance Type ($covMethod): sa
 #>   Fixed parameter correlations in $cor

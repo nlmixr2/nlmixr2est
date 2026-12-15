@@ -82,6 +82,7 @@
 <span>  covFull <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  covNewtonWarn <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  nSaCov <span class="op">=</span> <span class="fl">500L</span>,</span>
+<span>  nmcCov <span class="op">=</span> <span class="fl">0L</span>,</span>
 <span>  calcTables <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  logLik <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  nnodesGq <span class="op">=</span> <span class="fl">3</span>,</span>
@@ -438,6 +439,13 @@ iterations run at the converged estimate (parameters frozen) and only
 resimulate the individual parameters to build the observed Fisher
 information; a larger value gives a less noisy covariance.  Ignored by other
 covariance methods.</p></dd>
+
+
+<dt id="arg-nmccov">nmcCov<a class="anchor" aria-label="anchor" href="#arg-nmccov"></a></dt>
+<dd><p>Number of Markov chains in the <code>covMethod="sa"</code> covariance
+phase.  <code>0</code> (default) keeps the <code>nmc</code> estimation chains; a larger
+value adds chains for that phase only, started from the estimation chains.
+Not used by mixture or general-likelihood models.</p></dd>
 
 
 <dt id="arg-calctables">calcTables<a class="anchor" aria-label="anchor" href="#arg-calctables"></a></dt>

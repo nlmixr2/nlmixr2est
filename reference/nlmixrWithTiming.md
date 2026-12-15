@@ -123,18 +123,18 @@ print(fit)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>             setup  optimize covariance preprocess configure     saem
-#> elapsed 0.1013027 3.739e-05   1.849316      0.345      0.22 2.079699
+#>              setup   optimize covariance preprocess configure     saem
+#> elapsed 0.09830954 3.0758e-05   1.419195      0.337     0.212 2.050819
 #>         postprocess table compress     other time2 time1
-#> elapsed       0.277 0.211     0.07 0.9896449 1.002 1.002
+#> elapsed       0.269 0.216    0.071 0.9666455 1.009 1.003
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
 #>        Parameter  Est.     SE %RSE Back-transformed(95%CI) BSV(CV%) Shrink(SD)%
-#> tka              0.463  0.189 40.9       1.59 (1.10, 2.30)     70.5       1.89 
+#> tka              0.463  0.193 41.6       1.59 (1.09, 2.32)     70.5       1.89 
 #> tcl              0.987 0.0842 8.53       2.68 (2.27, 3.16)     27.1       4.67 
-#> tv         log V  3.46 0.0433 1.25       31.7 (29.1, 34.5)     13.7       9.89 
-#> add.sd           0.694 0.0468 6.73    0.694 (0.603, 0.786)                     
+#> tv         log V  3.46 0.0466 1.35       31.7 (28.9, 34.7)     13.7       9.89 
+#> add.sd           0.694 0.0495 7.12    0.694 (0.598, 0.791)                     
 #>  
 #>   Covariance Type ($covMethod): sa
 #>   Fixed parameter correlations in $cor

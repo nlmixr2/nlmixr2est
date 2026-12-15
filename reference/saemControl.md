@@ -42,6 +42,7 @@ saemControl(
   covFull = TRUE,
   covNewtonWarn = 1,
   nSaCov = 500L,
+  nmcCov = 0L,
   calcTables = TRUE,
   logLik = FALSE,
   nnodesGq = 3,
@@ -411,6 +412,13 @@ saemControl(
   (parameters frozen) and only resimulate the individual parameters to
   build the observed Fisher information; a larger value gives a less
   noisy covariance. Ignored by other covariance methods.
+
+- nmcCov:
+
+  Number of Markov chains in the `covMethod="sa"` covariance phase. `0`
+  (default) keeps the `nmc` estimation chains; a larger value adds
+  chains for that phase only, started from the estimation chains. Not
+  used by mixture or general-likelihood models.
 
 - calcTables:
 
