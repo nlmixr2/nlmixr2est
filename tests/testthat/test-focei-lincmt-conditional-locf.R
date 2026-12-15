@@ -33,10 +33,15 @@ test_that("detHessian = 'conditional' of a linCmt() model matches the ODE under 
   .rc <- rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10, cores = 1L)
   .fit <- function(lin, ctl) {
     suppressWarnings(suppressMessages(nlmixr2(
-      mk(lin), .d, "focei",
+      mk(lin),
+      .d,
+      "focei",
       control = do.call(
         foceiControl,
-        c(list(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, rxControl = .rc, fast = TRUE), ctl)
+        c(
+          list(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, rxControl = .rc, fast = TRUE),
+          ctl
+        )
       )
     )))
   }
