@@ -30,6 +30,10 @@
 
 - `est = "nlme"` keeps a fixed residual parameter fixed: `add(add.sd)`, `prop()`, `pow()` and combined errors with `fix()` pass it to nlme (`nlmeControl(sigma=)`, `fixed=` of the variance function) instead of estimating it.  With `addProp = "combined1"`, fixing `add.sd` alone cannot be expressed in nlme and stops with an error (#1579).
 
+- The analytic outer gradient (`fast = TRUE`) now also skips a subject whose solve failed, in the Gaussian and
+  the `ll()` core, instead of declining to a finite-difference gradient.  `fit$env$nPenalSubjGrad` counts the
+  subject gradients dropped because the objective used the `badSolveObjfAdj` constant, and the fit warns once.
+
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
