@@ -303,8 +303,9 @@
 #' The exact-gradient covariance (`fit$env$covRGrad`) covers a `fast = TRUE`
 #' FOCEI, FOCE, exact Laplace or AGQ fit with `covFull = TRUE`; any other fit
 #' takes the finite-difference covariance.  A mu-referenced family fit is
-#' skipped: its covariance is recomputed on the base model afterwards.  A `covGrad` that follows `fast` (the default) stays silent: a
-#' fit the exact gradient does not cover gets the covariance it always had.
+#' skipped: its covariance is recomputed on the base model afterwards.  A
+#' `covGrad` that follows `fast` (the default) stays silent: a fit the exact
+#' gradient does not cover gets the covariance it always had.
 #' Only a `covGrad = TRUE` that was asked for says so.
 #' @param .ret focei fit environment
 #' @param .control the fit's `foceiControl()`
