@@ -576,10 +576,76 @@ nmTest({
     # a trust fit and the covariance step read it: the same objective and standard errors, and the step used the sweep
     .a <- fit(TRUE, TRUE, "trust", "r")
     .b <- fit(FALSE, TRUE, "trust", "r")
-    expect_gt(.a$f$env$nAdjSeeded, 0L)
+    # each trust point's gradient came from the Hessian's own forward solve
+    expect_gt(.a$f$env$nShareGrad, 0L)
+    expect_equal(.a$f$env$nShareHess, .a$f$env$nShareGrad)
     expect_gt(.a$f$env$covCalls[["sweep"]], 0L)
     expect_equal(.a$f$objf, .b$f$objf, tolerance = 1e-6)
     expect_equal(.a$f$parFixedDf$SE, .b$f$parFixedDf$SE, tolerance = 1e-5)
+  })
+
+  test_that("an adjointGrad FOCEI trust point takes its gradient from the Hessian's sweep solve: the adjoint gradient, one solve", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .g <- list()
+    .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      fn(par)
+      foceiGradShareSweep(TRUE)
+      .g$share <<- gr(par)
+      .g$hessian <<- control$hessian(par)
+      foceiGradShareSweep(FALSE)
+      .g$adjoint <<- gr(par)
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    .f <- withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      suppressMessages(suppressWarnings(nlmixr2(
+        one,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(
+          print = 0L,
+          calcTables = FALSE,
+          covMethod = "",
+          sigdig = 8L,
+          fast = TRUE,
+          adjointGrad = TRUE,
+          etaPolish = "none",
+          outerOpt = .probe,
+          rxControl = rxode2::rxControl(
+            method = "liblsoda",
+            atol = 1e-11,
+            rtol = 1e-11,
+            atolSens = 1e-11,
+            rtolSens = 1e-11
+          )
+        )
+      )))
+    })
+    skip_if(!isTRUE(.f$env$nAdjSeeded > 0L), "the adjoint was not seeded (rxode2 without the matching slots)")
+    # the gradient call ran the sweep solve and the Hessian call took it; the second gradient call is the adjoint's
+    expect_equal(.f$env$nShareGrad, 1L)
+    expect_equal(.f$env$nShareHess, 1L)
+    expect_equal(.f$env$nAdjSeeded, 1L)
+    expect_true(is.matrix(.g$hessian) && all(is.finite(.g$hessian)))
+    expect_lt(max(abs(.g$share - .g$adjoint)) / max(abs(.g$adjoint)), 1e-8)
   })
 
   test_that("a FOCEI fit on the adjoint gradient that does not ask for the sweep has no second-order model: the Hessian call names the missing parts", {
