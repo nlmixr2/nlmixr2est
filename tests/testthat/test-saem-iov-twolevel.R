@@ -567,6 +567,19 @@ test_that(".saemIovRestoreShrink reports the restored etas, not the copies (#200
   expect_equal(.s$occ["sd shrinkage (%)", "iov.cl"], (1 - stats::sd(.iov$iov.cl) / sqrt(0.1)) * 100)
 })
 
+test_that("temporary etas are dropped from an IOV fit's per-level $shrink (#2007)", {
+  .env <- new.env(parent = emptyenv())
+  .env$shrink <- list(
+    id = data.frame(eta.cl = 1, rx.eta.lam = 2, IWRES = 3),
+    occ = data.frame(iov.cl = 4)
+  )
+  .env$ranef <- data.frame(ID = 1, eta.cl = 0, rx.eta.lam = 0)
+  .saemPseudoEtaDropSlots(.env, "rx.eta.lam")
+  expect_equal(names(.env$shrink$id), c("eta.cl", "IWRES"))
+  expect_equal(names(.env$shrink$occ), "iov.cl")
+  expect_equal(names(.env$ranef), c("ID", "eta.cl"))
+})
+
 test_that(".saemIovInfo takes the occasion level from the base condition", {
   # eta.v repeats eta.cl's block at the id level (condition "id:same:eta.cl")
   # nolint start: object_usage_linter. rxode2 ini()/model() are NSE blocks:
