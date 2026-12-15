@@ -249,6 +249,25 @@ test_that("iovMethod='collapsed' keeps a bounded theta inside its bounds (#2006)
   }
 })
 
+test_that("iovMethod='collapsed' holds each occasion theta to its own bounds (#2006)", {
+  skip_on_cran()
+  # two pooled groups with different bounds check the bounds reach the right
+  # copies; unbounded, tcl ends near 1.05 and tv near 3.42
+  .m <- .twoLevelFitModel() |>
+    rxode2::model(v <- exp(tv + eta.v + iov.v)) |>
+    rxode2::ini(iov.v ~ 0.05 | occ, tcl = c(0.6, 0.8, 0.9), tv = c(3.5, 3.6, 4))
+  .f <- suppressWarnings(nlmixr2(
+    .m,
+    .twoLevelFitData(),
+    est = "saem",
+    control = .twoLevelCtl(iovMethod = "collapsed")
+  ))
+  expect_equal(.f$fixef[["tcl"]], 0.9, tolerance = 1e-8)
+  expect_equal(.f$fixef[["tv"]], 3.5, tolerance = 1e-8)
+  .ms <- .f$saemMstep
+  expect_equal(.ms$update[.ms$theta %in% c("tcl", "tv")], c("closed-form", "closed-form"))
+})
+
 test_that("the collapsed and two-level paths do not contaminate each other", {
   skip_on_cran()
   # .uiIovEnv is process-global, and each path installs its own post-fit
