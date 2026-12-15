@@ -207,9 +207,7 @@ nmTest({
 
   test_that("with the default zero rule no subject is a penalty constant", {
     skip_on_cran()
-    skip_on_ci()
-    # building the guarded model takes about 11 minutes (hours without rxode2 #step-derivatives), and a
-    # cached legacy model may be reused for it: open until the model cache keys on propZero
+    # the guarded model takes ~11 minutes to build, and a cached legacy model may be reused (#2020)
     skip_if(!nzchar(Sys.getenv("NLMIXR2_SLOW_TESTS")), "set NLMIXR2_SLOW_TESTS to run")
     skip_if_not_installed("nlmixr2data")
     skip_if_not_installed("callr")
