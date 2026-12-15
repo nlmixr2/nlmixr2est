@@ -993,6 +993,58 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
     double(1)
   )
 }
+#' Shrinkage of restored etas, in the rows of an existing shrinkage table
+#'
+#' @param om named variance matrix of the etas
+#' @param eta data frame of an id column followed by one column per eta
+#' @param rows row names of the table the result is laid into
+#' @return data frame with one column per eta and the rows `rows`
+#' @noRd
+.saemIovShrinkCols <- function(om, eta, rows) {
+  .pars <- .Call(`_nlmixr2est_nlmixr2Parameters`, double(0), eta)
+  .s <- as.data.frame(.Call(`_nlmixr2est_calcShrinkOnly`, om, .pars$eta.lst, nrow(eta)))
+  .s <- .s[match(rows, rownames(.s)), colnames(om), drop = FALSE]
+  rownames(.s) <- rows
+  .s
+}
+#' Put a collapsed fit's shrinkage back on the user's etas
+#'
+#' Recomputes `$shrink` from the restored between-subject etas and occasion
+#' deviations, laid out as the shared rewrite lays it: `id` and one table per
+#' occasion variable.
+#'
+#' @inheritParams .saemIovRestoreUi
+#' @return `NULL`, called for its side effects
+#' @noRd
+.saemIovRestoreShrink <- function(env, info, parts) {
+  .sh <- get0("shrink", envir = env, inherits = FALSE)
+  .re <- get0("ranef", envir = env, inherits = FALSE)
+  if (!is.data.frame(.sh) || !is.data.frame(.re)) {
+    return(invisible())
+  }
+  .copies <- unlist(lapply(info$pars$eta, function(e) paste0("rx.", e, ".", info$levels)), use.names = FALSE)
+  .eta <- intersect(info$pars$eta, names(.re))
+  if (!any(.copies %in% names(.sh)) || length(.eta) == 0L) {
+    return(invisible())
+  }
+  .om <- env$ui$omega
+  .omId <- if (is.list(.om)) .om$id else .om
+  .rows <- rownames(.sh)
+  .id <- .sh[, !(names(.sh) %in% .copies), drop = FALSE]
+  .new <- .saemIovShrinkCols(.omId[.eta, .eta, drop = FALSE], .re[, c(names(.re)[1], .eta), drop = FALSE], .rows)
+  .id <- cbind(.id, .new)
+  .id <- .id[, c(intersect(info$etaOrder, names(.id)), setdiff(names(.id), info$etaOrder)), drop = FALSE]
+  .ret <- list(id = .id)
+  .iov <- get0("iov", envir = env, inherits = FALSE)[[info$occVar]]
+  .psi <- parts$psi[names(parts$psi) %in% names(.iov)]
+  if (is.data.frame(.iov) && length(.psi) > 0L) {
+    .pm <- diag(unname(.psi), length(.psi))
+    dimnames(.pm) <- list(names(.psi), names(.psi))
+    .ret[[info$occVar]] <- .saemIovShrinkCols(.pm, .iov[, c(names(.iov)[1], names(.psi)), drop = FALSE], .rows)
+  }
+  assign("shrink", .ret, envir = env)
+  invisible()
+}
 #' Put a collapsed fit's parameter tables back on the user's theta names
 #'
 #' Each IOV parameter's `rx.<theta>.<k>` rows become one `<theta>` row: the
@@ -1052,7 +1104,10 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
       .row[[.bsv]] <- .updateParFixedGetEtaRow(.eta, .env, .om, character(0), .ce, 3L)$v
     }
     if ("Shrink(SD)%" %in% names(.row)) {
-      .row[["Shrink(SD)%"]] <- NA_real_
+      .sh <- get0("shrink", envir = env, inherits = FALSE)
+      .sh <- if (is.list(.sh) && !is.data.frame(.sh)) .sh$id else .sh
+      .v <- if (is.data.frame(.sh) && info$pars$eta[.i] %in% names(.sh)) .sh["sd shrinkage (%)", info$pars$eta[.i]]
+      .row[["Shrink(SD)%"]] <- if (length(.v) == 1L) .v else NA_real_
     }
     .pf <- rbind(.pf, .row)
     .drop <- c(.drop, .tn)
@@ -1103,6 +1158,7 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
     .parts <- .saemIovCollapsedParts(.om, ret$env$fixef, .info)
     .saemIovRestoreUi(ret$env, .info, .parts)
     .saemIovRestoreEst(ret$env, .info, .parts)
+    .saemIovRestoreShrink(ret$env, .info, .parts)
     .saemIovRestoreParFixed(ret$env, .info, .parts)
     # the occasion etas are saem's own, not the rewrite's (nmObjGet.etaMat())
     assign("iovNative", "collapsed", envir = ret$env)
