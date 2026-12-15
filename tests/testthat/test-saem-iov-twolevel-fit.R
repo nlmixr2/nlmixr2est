@@ -223,6 +223,31 @@ test_that("iovMethod='collapsed' imposes both constraints exactly", {
   expect_true(.f$omega$id["eta.cl", "eta.cl"] > 0)
 })
 
+test_that("iovMethod='collapsed' keeps a bounded theta inside its bounds (#2006)", {
+  skip_on_cran()
+  .d <- .twoLevelFitData()
+  # unbounded, the collapsed tcl ends near 1.06 -- above 0.9 and below 1.2
+  for (.b in list(c(0.6, 0.8, 0.9), c(1.2, 1.3, 2))) {
+    .f <- suppressWarnings(nlmixr2(
+      .twoLevelFitModel() |> rxode2::ini(tcl = .b),
+      .d,
+      est = "saem",
+      control = .twoLevelCtl(iovMethod = "collapsed")
+    ))
+    .tcl <- .f$fixef[["tcl"]]
+    expect_true(.tcl >= .b[1] - 1e-8 && .tcl <= .b[3] + 1e-8)
+    # the mechanism: the M-step clamps the pooled copies, which stay
+    # mu-referenced rather than going through the bounded transform
+    .ms <- .f$saemMstep
+    expect_equal(.ms$update[.ms$theta == "tcl"], "closed-form")
+    expect_false(any(grepl("rxBoundedTr", names(.f$theta))))
+    # the user's ini() keeps its bounds
+    .ini <- .f$ui$iniDf
+    expect_equal(.ini$lower[.ini$name == "tcl"], .b[1])
+    expect_equal(.ini$upper[.ini$name == "tcl"], .b[3])
+  }
+})
+
 test_that("the collapsed and two-level paths do not contaminate each other", {
   skip_on_cran()
   # .uiIovEnv is process-global, and each path installs its own post-fit

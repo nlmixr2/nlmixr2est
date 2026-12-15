@@ -78,6 +78,10 @@
   mu5/mu6/mu7 rewrites mu-reference (#1724); it fell back to
   `iovMethod = "theta"` because the IOV step read the model before the rewrite.
 
+- `saemControl(iovMethod = "collapsed")` now keeps a bounded theta of an
+  occasion parameter inside its `ini()` bounds.  The per-occasion copies were
+  unbounded, so the estimate could leave the declared range (#2006).
+
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
   the sensitivity carry for that covariate.  The unneeded carry columns made the

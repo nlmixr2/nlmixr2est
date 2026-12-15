@@ -99,7 +99,8 @@
 #' @param ui rxode2 ui, with the `iov.x ~ v | occ` rows still in `iniDf`
 #' @param data data set the fit will use; the occasion levels come from it
 #' @return `NULL` when the model has no IOV.  Otherwise a list with `occVar`,
-#'   `levels`, `pars` (a data frame of `iov`/`theta`/`eta`/`est`/`fix`) and
+#'   `levels`, `pars` (a data frame of `iov`/`theta`/`eta`/`est`/`fix`, plus
+#'   the IIV variance and the theta's value, fix flag and bounds) and
 #'   `etaNames` (a list, per IOV parameter, of the per-occasion eta names).  A
 #'   model outside the scope of this handling returns a character string saying
 #'   why, so the caller can fall back to `iovMethod = "theta"`.
@@ -150,6 +151,8 @@
         iiv = .iniDf$est[.we],
         thetaEst = .iniDf$est[.wt],
         thetaFix = .iniDf$fix[.wt],
+        thetaLower = .iniDf$lower[.wt],
+        thetaUpper = .iniDf$upper[.wt],
         stringsAsFactors = FALSE
       )
     )
@@ -576,6 +579,23 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   }
   NULL
 }
+#' The bounded per-occasion theta copies of a collapsed IOV rewrite
+#'
+#' @param ui rxode2 ui after the collapsed rewrite
+#' @return names of the `rx.<theta>.<level>` copies with a finite bound
+#' @noRd
+.saemIovCollapsedBoundCopies <- function(ui) {
+  .info <- .uiIovEnv$iovCollapsed
+  if (is.null(.info)) {
+    return(character(0))
+  }
+  .nm <- unlist(lapply(.info$pars$theta, function(t) paste0("rx.", t, ".", .info$levels)), use.names = FALSE)
+  .iniDf <- ui$iniDf
+  .w <- match(.nm, .iniDf$name)
+  .nm <- .nm[!is.na(.w)]
+  .w <- .w[!is.na(.w)]
+  .nm[is.finite(.iniDf$lower[.w]) | is.finite(.iniDf$upper[.w])]
+}
 #' Collapse the pooled occasion columns of a saem parameter history
 #'
 #' The K per-occasion variances move together (`poolOmegaGroups`), so the
@@ -730,8 +750,10 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
       .cur$est <- info$pars$thetaEst[i]
       .cur$fix <- info$pars$thetaFix[i]
       .cur$label <- NA_character_
-      .cur$lower <- -Inf
-      .cur$upper <- Inf
+      # the copies keep the theta's bounds; the M-step holds the pooled mean
+      # inside them (.saemLambda1BoundNames())
+      .cur$lower <- info$pars$thetaLower[i]
+      .cur$upper <- info$pars$thetaUpper[i]
       .cur$condition <- NA_character_
       .cur$err <- NA_character_
       .cur

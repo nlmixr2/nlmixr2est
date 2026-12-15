@@ -379,6 +379,27 @@ test_that("the collapsed expansion writes phi_ik = mu + b_i + c_ik", {
   expect_equal(rxUiGet.saemOmegaPool(list(.exp)), c(0L, 0L, 1L, 1L))
 })
 
+test_that("the collapsed copies keep the theta's bounds for the M-step (#2006)", {
+  .old <- .uiIovEnv$iovCollapsed
+  withr::defer(.uiIovEnv$iovCollapsed <- .old)
+  .ui <- rxode2::rxUiDecompress(.twoLevelModel() |> rxode2::ini(tcl = c(0.6, 0.8, 0.9)))
+  .i <- .saemIovInfo(.ui, .twoLevelData())
+  .exp <- .saemIovExpandUiCollapsed(.ui, .i)
+  .ini <- .exp$iniDf
+  .w <- match(c("rx.tcl.1", "rx.tcl.2"), .ini$name)
+  expect_equal(.ini$lower[.w], c(0.6, 0.6))
+  expect_equal(.ini$upper[.w], c(0.9, 0.9))
+
+  # the M-step clamps them, so the bounded transform leaves them mu-referenced
+  expect_setequal(.saemLambda1BoundNames(.exp), c("rx.tcl.1", "rx.tcl.2"))
+  .tr <- vapply(.getBoundedParams(.exp, "saem", saemControl()), function(t) t$name, character(1))
+  expect_false(any(c("rx.tcl.1", "rx.tcl.2") %in% .tr))
+
+  # an unbounded theta gives unbounded copies and nothing to clamp
+  .exp0 <- .saemIovExpandUiCollapsed(rxode2::rxUiDecompress(.twoLevelModel()), .i)
+  expect_length(.saemIovCollapsedBoundCopies(.exp0), 0L)
+})
+
 test_that(".saemIovCollapsedParts splits the CS block into Omega and Psi", {
   .nm <- c("rx.eta.cl.1", "rx.eta.cl.2")
   .om <- matrix(c(0.4, 0.3, 0.3, 0.4), 2, dimnames = list(.nm, .nm))
