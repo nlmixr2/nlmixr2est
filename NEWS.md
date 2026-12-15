@@ -31,6 +31,11 @@
 - `setOfv(fit, "fo")` and `setOfv(fit, "foce")` no longer replace a fit's own
   `phiC`/`phiH` (`fit$etaC`, `fit$etaH`) with those of the objective pass
   (for `"fo"`, evaluated at eta = 0).
+
+- The analytic outer gradient (`fast = TRUE`) now also skips a subject whose solve failed, in the Gaussian and
+  the `ll()` core, instead of declining to a finite-difference gradient.  `fit$env$nPenalSubjGrad` counts the
+  subject gradients dropped because the objective used the `badSolveObjfAdj` constant, and the fit warns once.
+
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
