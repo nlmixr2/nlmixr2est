@@ -45,6 +45,10 @@ nmTest({
     rxode2::rxSolveFree()
     rxode2::rxAllowUnload(TRUE)
     rxode2::rxUnloadAll()
+    # rxUnloadAll() keeps recently used models loaded, so after earlier fits it
+    # can leave the peers in place; unload them directly
+    rxode2::rxUnload(.opt$saemPhi1Hess2)
+    rxode2::rxUnload(.opt$saemPhi1Pred)
     expect_false(rxode2::rxIsLoaded(.opt$saemPhi1Pred))
     expect_true(is.finite(.fit$objf))
     expect_true(rxode2::rxIsLoaded(.opt$saemPhi1Pred))
