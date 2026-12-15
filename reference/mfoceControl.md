@@ -370,7 +370,7 @@ mfoceControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x63cb515420e8>
+#> <bytecode: 0x598b4df7d360>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1351,6 +1351,36 @@ mfoceControl()
 #> 
 #> $zeroThetaStep
 #> [1] 100
+#> 
+#> $covSaNBurn
+#> [1] 100
+#> 
+#> $covSaNEm
+#> [1] 100
+#> 
+#> $covSaNCov
+#> [1] 500
+#> 
+#> $covSaSeed
+#> [1] 99
+#> 
+#> $covSaWarmStart
+#> [1] TRUE
+#> 
+#> $covSaAutoStop
+#> [1] TRUE
+#> 
+#> $covImpNIter
+#> [1] 1
+#> 
+#> $covImpIsample
+#> [1] 300
+#> 
+#> $covImpSeed
+#> [1] 42
+#> 
+#> $covImpCrossLegs
+#> [1] 2
 #> 
 #> attr(,"class")
 #> [1] "mfoceControl"

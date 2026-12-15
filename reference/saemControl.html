@@ -146,6 +146,10 @@
 <span>  burnRtol <span class="op">=</span> <span class="cn">NA</span>,</span>
 <span>  etaMat <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  <span class="va">...</span>,</span>
+<span>  covImpNIter <span class="op">=</span> <span class="fl">1L</span>,</span>
+<span>  covImpIsample <span class="op">=</span> <span class="fl">300L</span>,</span>
+<span>  covImpSeed <span class="op">=</span> <span class="fl">42L</span>,</span>
+<span>  covImpCrossLegs <span class="op">=</span> <span class="fl">2L</span>,</span>
 <span>  corWarn <span class="op">=</span> <span class="fl">0.95</span>,</span>
 <span>  thetaBoundWarn <span class="op">=</span> <span class="fl">1e-04</span>,</span>
 <span>  condWarn <span class="op">=</span> <span class="fl">1000</span>,</span>
@@ -1013,6 +1017,14 @@ starts the chains from random draws around the population mean.</p></dd>
 <dd><p>Other arguments to control SAEM.</p></dd>
 
 
+<dt id="arg-covimpniter-covimpisample-covimpseed-covimpcrosslegs">covImpNIter, covImpIsample, covImpSeed, covImpCrossLegs<a class="anchor" aria-label="anchor" href="#arg-covimpniter-covimpisample-covimpseed-covimpcrosslegs"></a></dt>
+<dd><p>options of an
+<code>"imp"</code> covariance computed after the fit (<code>covMethod = "imp"</code>,
+or an <code>"imp"</code> listed in <code>covFallback</code>): the <code>nIter</code>,
+<code>isample</code>, <code>impSeed</code> and <code>covCrossLegs</code> of
+<code><a href="impCovControl.html">impCovControl()</a></code>, with the same defaults.</p></dd>
+
+
 <dt id="arg-corwarn">corWarn<a class="anchor" aria-label="anchor" href="#arg-corwarn"></a></dt>
 <dd><p>warn when two estimates' correlation is at least this in
 absolute value after the covariance step; <code>NA</code> or <code>Inf</code> turns
@@ -1036,7 +1048,8 @@ warning off.</p></dd>
 <dd><p>Number of Markov chains kept after the burn-in: the burn-in
 runs `nmc` chains, then the EM phase and any `"sa"` covariance phase
 keep the first `nmcEm`.  `NULL` (default) keeps `nmc`.  Must not
-exceed `nmc`; ignored for mixture models.</p></dd>
+exceed a numeric `nmc`; with `"auto"` or `"monolix"` it is capped at
+the chain count chosen for the data.  Ignored for mixture models.</p></dd>
 
 </dl></div>
     <div class="section level2">

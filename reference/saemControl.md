@@ -106,6 +106,10 @@ saemControl(
   burnRtol = NA,
   etaMat = NULL,
   ...,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
   condWarn = 1000,
@@ -1004,6 +1008,14 @@ saemControl(
 
   Other arguments to control SAEM.
 
+- covImpNIter, covImpIsample, covImpSeed, covImpCrossLegs:
+
+  options of an `"imp"` covariance computed after the fit
+  (`covMethod = "imp"`, or an `"imp"` listed in `covFallback`): the
+  `nIter`, `isample`, `impSeed` and `covCrossLegs` of
+  [`impCovControl()`](https://nlmixr2.github.io/nlmixr2est/reference/impCovControl.md),
+  with the same defaults.
+
 - corWarn:
 
   warn when two estimates' correlation is at least this in absolute
@@ -1027,7 +1039,9 @@ saemControl(
   Number of Markov chains kept after the burn-in: the burn-in runs
   \`nmc\` chains, then the EM phase and any \`"sa"\` covariance phase
   keep the first \`nmcEm\`. \`NULL\` (default) keeps \`nmc\`. Must not
-  exceed \`nmc\`; ignored for mixture models.
+  exceed a numeric \`nmc\`; with \`"auto"\` or \`"monolix"\` it is
+  capped at the chain count chosen for the data. Ignored for mixture
+  models.
 
 ## Value
 

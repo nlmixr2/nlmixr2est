@@ -1453,6 +1453,25 @@
   counted as `optimize` time, leaving `covariance` at 0 s
   ([\#1697](https://github.com/nlmixr2/nlmixr2est/issues/1697)).
 
+- The `"sa"` and `"imp"` covariances computed after a fit
+  (`covMethod = "sa"` or `"imp"`, or listed in `covFallback`) can now be
+  tuned in the estimation control: `covSaNBurn`, `covSaNEm`,
+  `covSaNCov`, `covSaSeed`, `covSaWarmStart` and `covSaAutoStop` set the
+  [`saControl()`](https://nlmixr2.github.io/nlmixr2est/reference/saControl.md)
+  options, and `covImpNIter`, `covImpIsample`, `covImpSeed` and
+  `covImpCrossLegs` the
+  [`impCovControl()`](https://nlmixr2.github.io/nlmixr2est/reference/impCovControl.md)
+  ones. They always used the defaults. The
+  `isample`/`impSeed`/`covCrossLegs` errors of `est = "npag"`/`"npb"`
+  now name the matching `covImp*` option
+  ([\#1708](https://github.com/nlmixr2/nlmixr2est/issues/1708)).
+
+- A fit with a deferred `"sa"`/`"imp"` covariance (`est = "nlme"` or
+  `"vae"` with `covMethod = "sa"`, say) no longer computes it again, and
+  discards it, in the nested passes of the post-fit Newton-decrement
+  check and of the FO objective
+  ([\#1708](https://github.com/nlmixr2/nlmixr2est/issues/1708)).
+
 - `est = "saem"` with `covMethod = "sa"` now reports its covariance
   phase under `fit$time$covariance`; it was counted as `saem` time,
   leaving `covariance` near 0 s

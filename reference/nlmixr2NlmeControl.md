@@ -50,6 +50,16 @@ nlmixr2NlmeControl(
   covMethod = c("nlme", "analytic", "r,s", "r", "s", "sa", "imp", ""),
   covNewtonWarn = 1,
   ...,
+  covSaNBurn = 100L,
+  covSaNEm = 100L,
+  covSaNCov = 500L,
+  covSaSeed = 99L,
+  covSaWarmStart = TRUE,
+  covSaAutoStop = TRUE,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
   condWarn = 1000
@@ -98,6 +108,16 @@ nlmeControl(
   covMethod = c("nlme", "analytic", "r,s", "r", "s", "sa", "imp", ""),
   covNewtonWarn = 1,
   ...,
+  covSaNBurn = 100L,
+  covSaNEm = 100L,
+  covSaNCov = 500L,
+  covSaSeed = 99L,
+  covSaWarmStart = TRUE,
+  covSaAutoStop = TRUE,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
   condWarn = 1000
@@ -417,6 +437,23 @@ nlmeControl(
   [`nlminb`](https://rdrr.io/r/stats/nlminb.html) (apart from `trace`
   and `iter.max` mentioned above), where used (`eval.max` and those from
   `abs.tol` down).
+
+- covSaNBurn, covSaNEm, covSaNCov, covSaSeed, covSaWarmStart,
+  covSaAutoStop:
+
+  options of an `"sa"` covariance computed after the fit
+  (`covMethod = "sa"`, or an `"sa"` listed in `covFallback`): the
+  `nBurn`, `nEm`, `nSaCov`, `seed`, `warmStart` and `saCovAutoStop` of
+  [`saControl()`](https://nlmixr2.github.io/nlmixr2est/reference/saControl.md),
+  with the same defaults.
+
+- covImpNIter, covImpIsample, covImpSeed, covImpCrossLegs:
+
+  options of an `"imp"` covariance computed after the fit
+  (`covMethod = "imp"`, or an `"imp"` listed in `covFallback`): the
+  `nIter`, `isample`, `impSeed` and `covCrossLegs` of
+  [`impCovControl()`](https://nlmixr2.github.io/nlmixr2est/reference/impCovControl.md),
+  with the same defaults.
 
 - corWarn:
 
@@ -1086,6 +1123,36 @@ nlmeControl()
 #> $genRxControl
 #> [1] TRUE
 #> 
+#> $covSaNBurn
+#> [1] 100
+#> 
+#> $covSaNEm
+#> [1] 100
+#> 
+#> $covSaNCov
+#> [1] 500
+#> 
+#> $covSaSeed
+#> [1] 99
+#> 
+#> $covSaWarmStart
+#> [1] TRUE
+#> 
+#> $covSaAutoStop
+#> [1] TRUE
+#> 
+#> $covImpNIter
+#> [1] 1
+#> 
+#> $covImpIsample
+#> [1] 300
+#> 
+#> $covImpSeed
+#> [1] 42
+#> 
+#> $covImpCrossLegs
+#> [1] 2
+#> 
 #> attr(,"class")
 #> [1] "nlmeControl"
 nlmixr2NlmeControl()
@@ -1724,6 +1791,36 @@ nlmixr2NlmeControl()
 #> 
 #> $genRxControl
 #> [1] TRUE
+#> 
+#> $covSaNBurn
+#> [1] 100
+#> 
+#> $covSaNEm
+#> [1] 100
+#> 
+#> $covSaNCov
+#> [1] 500
+#> 
+#> $covSaSeed
+#> [1] 99
+#> 
+#> $covSaWarmStart
+#> [1] TRUE
+#> 
+#> $covSaAutoStop
+#> [1] TRUE
+#> 
+#> $covImpNIter
+#> [1] 1
+#> 
+#> $covImpIsample
+#> [1] 300
+#> 
+#> $covImpSeed
+#> [1] 42
+#> 
+#> $covImpCrossLegs
+#> [1] 2
 #> 
 #> attr(,"class")
 #> [1] "nlmeControl"

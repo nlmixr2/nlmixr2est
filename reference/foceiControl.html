@@ -72,6 +72,16 @@
 <span>  covSolveTol <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  covFallback <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>`r,s` <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"r"</span>, <span class="st">"s"</span><span class="op">)</span>, r <span class="op">=</span> <span class="st">"s"</span>, s <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span>, analytic <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"r,s"</span>,</span>
 <span>    <span class="st">"r"</span>, <span class="st">"s"</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>  covSaNBurn <span class="op">=</span> <span class="fl">100L</span>,</span>
+<span>  covSaNEm <span class="op">=</span> <span class="fl">100L</span>,</span>
+<span>  covSaNCov <span class="op">=</span> <span class="fl">500L</span>,</span>
+<span>  covSaSeed <span class="op">=</span> <span class="fl">99L</span>,</span>
+<span>  covSaWarmStart <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  covSaAutoStop <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  covImpNIter <span class="op">=</span> <span class="fl">1L</span>,</span>
+<span>  covImpIsample <span class="op">=</span> <span class="fl">300L</span>,</span>
+<span>  covImpSeed <span class="op">=</span> <span class="fl">42L</span>,</span>
+<span>  covImpCrossLegs <span class="op">=</span> <span class="fl">2L</span>,</span>
 <span>  covPrecursor <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"fd"</span>, <span class="st">"analytic"</span><span class="op">)</span>,</span>
 <span>  covShortcut <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  covGrad <span class="op">=</span> <span class="cn">FALSE</span>,</span>
@@ -489,6 +499,22 @@ methods before them gave no covariance.  A list you give replaces the
 default: a method it does not name has no fallback.  The <code>"r,s"</code> check
 of a doubtful sandwich (see <code>covSmall</code>) only picks a listed method.  The
 methods tried and why each was not used are in <code>fit$env$covTried</code>.</p></dd>
+
+
+<dt id="arg-covsanburn-covsanem-covsancov-covsaseed-covsawarmstart-covsaautostop">covSaNBurn, covSaNEm, covSaNCov, covSaSeed, covSaWarmStart, covSaAutoStop<a class="anchor" aria-label="anchor" href="#arg-covsanburn-covsanem-covsancov-covsaseed-covsawarmstart-covsaautostop"></a></dt>
+<dd><p>options of an <code>"sa"</code> covariance computed after the fit
+(<code>covMethod = "sa"</code>, or an <code>"sa"</code> listed in
+<code>covFallback</code>): the <code>nBurn</code>, <code>nEm</code>, <code>nSaCov</code>,
+<code>seed</code>, <code>warmStart</code> and <code>saCovAutoStop</code> of
+<code><a href="saControl.html">saControl()</a></code>, with the same defaults.</p></dd>
+
+
+<dt id="arg-covimpniter-covimpisample-covimpseed-covimpcrosslegs">covImpNIter, covImpIsample, covImpSeed, covImpCrossLegs<a class="anchor" aria-label="anchor" href="#arg-covimpniter-covimpisample-covimpseed-covimpcrosslegs"></a></dt>
+<dd><p>options of an
+<code>"imp"</code> covariance computed after the fit (<code>covMethod = "imp"</code>,
+or an <code>"imp"</code> listed in <code>covFallback</code>): the <code>nIter</code>,
+<code>isample</code>, <code>impSeed</code> and <code>covCrossLegs</code> of
+<code><a href="impCovControl.html">impCovControl()</a></code>, with the same defaults.</p></dd>
 
 
 <dt id="arg-covprecursor">covPrecursor<a class="anchor" aria-label="anchor" href="#arg-covprecursor"></a></dt>

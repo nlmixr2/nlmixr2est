@@ -157,7 +157,8 @@ npagControl(
   proposal density that a nonparametric engine never builds, so passing
   one is an error rather than a silent no-op. Where an np control does
   the job the message names it (\`nIter\` -\> \`cycles\`, \`ctol\` -\>
-  \`rhoend\`).
+  \`rhoend\`). The `"imp"`/`"sa"` covariance computed after the fit is
+  tuned with the \`covImp\*\`/\`covSa\*\` options of \[foceiControl()\].
 
   Note \`gamma\` is NOT \`gammaOptimize\`: \`gamma\` is impmap's
   proposal-variance inflation (NONMEM \`ISCALE\`), while
@@ -491,7 +492,7 @@ npagControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x63cb515420e8>
+#> <bytecode: 0x598b4df7d360>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1472,6 +1473,36 @@ npagControl()
 #> 
 #> $zeroThetaStep
 #> [1] 100
+#> 
+#> $covSaNBurn
+#> [1] 100
+#> 
+#> $covSaNEm
+#> [1] 100
+#> 
+#> $covSaNCov
+#> [1] 500
+#> 
+#> $covSaSeed
+#> [1] 99
+#> 
+#> $covSaWarmStart
+#> [1] TRUE
+#> 
+#> $covSaAutoStop
+#> [1] TRUE
+#> 
+#> $covImpNIter
+#> [1] 1
+#> 
+#> $covImpIsample
+#> [1] 300
+#> 
+#> $covImpSeed
+#> [1] 42
+#> 
+#> $covImpCrossLegs
+#> [1] 2
 #> 
 #> $impCov
 #> [1] TRUE

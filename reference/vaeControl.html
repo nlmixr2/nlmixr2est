@@ -132,6 +132,16 @@ simultaneous population-parameter estimation and covariate selection.</p>
 <span>  eventSens <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"jump"</span>, <span class="st">"fd"</span><span class="op">)</span>,</span>
 <span>  rxControl <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  <span class="va">...</span>,</span>
+<span>  covSaNBurn <span class="op">=</span> <span class="fl">100L</span>,</span>
+<span>  covSaNEm <span class="op">=</span> <span class="fl">100L</span>,</span>
+<span>  covSaNCov <span class="op">=</span> <span class="fl">500L</span>,</span>
+<span>  covSaSeed <span class="op">=</span> <span class="fl">99L</span>,</span>
+<span>  covSaWarmStart <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  covSaAutoStop <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  covImpNIter <span class="op">=</span> <span class="fl">1L</span>,</span>
+<span>  covImpIsample <span class="op">=</span> <span class="fl">300L</span>,</span>
+<span>  covImpSeed <span class="op">=</span> <span class="fl">42L</span>,</span>
+<span>  covImpCrossLegs <span class="op">=</span> <span class="fl">2L</span>,</span>
 <span>  corWarn <span class="op">=</span> <span class="fl">0.95</span>,</span>
 <span>  thetaBoundWarn <span class="op">=</span> <span class="fl">1e-04</span>,</span>
 <span>  condWarn <span class="op">=</span> <span class="fl">1000</span></span>
@@ -925,6 +935,22 @@ than the default `"liblsoda"` at the same `rtol`.</p></dd>
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
 <dd><p>Other arguments to control SAEM.</p></dd>
+
+
+<dt id="arg-covsanburn-covsanem-covsancov-covsaseed-covsawarmstart-covsaautostop">covSaNBurn, covSaNEm, covSaNCov, covSaSeed, covSaWarmStart, covSaAutoStop<a class="anchor" aria-label="anchor" href="#arg-covsanburn-covsanem-covsancov-covsaseed-covsawarmstart-covsaautostop"></a></dt>
+<dd><p>options of an <code>"sa"</code> covariance computed after the fit
+(<code>covMethod = "sa"</code>, or an <code>"sa"</code> listed in
+<code>covFallback</code>): the <code>nBurn</code>, <code>nEm</code>, <code>nSaCov</code>,
+<code>seed</code>, <code>warmStart</code> and <code>saCovAutoStop</code> of
+<code><a href="saControl.html">saControl()</a></code>, with the same defaults.</p></dd>
+
+
+<dt id="arg-covimpniter-covimpisample-covimpseed-covimpcrosslegs">covImpNIter, covImpIsample, covImpSeed, covImpCrossLegs<a class="anchor" aria-label="anchor" href="#arg-covimpniter-covimpisample-covimpseed-covimpcrosslegs"></a></dt>
+<dd><p>options of an
+<code>"imp"</code> covariance computed after the fit (<code>covMethod = "imp"</code>,
+or an <code>"imp"</code> listed in <code>covFallback</code>): the <code>nIter</code>,
+<code>isample</code>, <code>impSeed</code> and <code>covCrossLegs</code> of
+<code><a href="impCovControl.html">impCovControl()</a></code>, with the same defaults.</p></dd>
 
 
 <dt id="arg-corwarn">corWarn<a class="anchor" aria-label="anchor" href="#arg-corwarn"></a></dt>
