@@ -200,6 +200,50 @@ test_that("omegas pinned on the upper bound are named", {
   .om <- .om0
   .om[1, 1] <- 0.5
   expect_identical(.omegaCollapseAtBound(.om0, .om, 5, upper = TRUE)$at, "eta.cl")
-  expect_identical(.omegaCollapsed(diag(.om0), diag(.om), 1e-3, omega0 = .om0, omega = .om, boundUpper = 5)$upper, "eta.cl")
-  expect_match(.omegaCollapseWarnMsg("eta.cl", 5, bound = TRUE, upper = TRUE), "omega at upper bound (initial x 5", fixed = TRUE)
+  expect_identical(
+    .omegaCollapsed(diag(.om0), diag(.om), 1e-3, omega0 = .om0, omega = .om, boundUpper = 5)$upper,
+    "eta.cl"
+  )
+  expect_match(
+    .omegaCollapseWarnMsg("eta.cl", 5, bound = TRUE, upper = TRUE),
+    "omega at upper bound (initial x 5",
+    fixed = TRUE
+  )
+})
+
+test_that("a fit whose omega ends on the upper bound names it in runInfo", {
+  skip_on_cran()
+  set.seed(1394)
+  .d <- do.call(
+    rbind,
+    lapply(seq_len(30), function(i) {
+      .b0 <- 250 + rnorm(1, 0, sqrt(600))
+      .b1 <- 10 + rnorm(1, 0, sqrt(35))
+      data.frame(ID = i, TIME = 0:9, DV = .b0 + .b1 * (0:9) + rnorm(10, 0, 25))
+    })
+  )
+  .mod <- function() {
+    ini({
+      tint <- 200
+      tsl <- 5
+      eta.int ~ 400
+      eta.sl ~ 2
+      add.sd <- 100
+    })
+    model({
+      b0 <- tint + eta.int
+      b1 <- tsl + eta.sl
+      y <- b0 + b1 * time
+      y ~ add(add.sd)
+    })
+  }
+  .ctl <- function(...) foceiControl(print = 0, covMethod = "", calcTables = FALSE, ...)
+  .fit <- suppressMessages(nlmixr2(.mod, .d, "focei", .ctl()))
+  expect_equal(.fit$omega["eta.sl", "eta.sl"], 10, tolerance = 0.01)
+  expect_true(any(grepl("omega at upper bound (initial x 5", .fit$runInfo, fixed = TRUE)))
+  expect_true(any(grepl("eta.sl", grep("upper bound", .fit$runInfo, value = TRUE), fixed = TRUE)))
+  # no upper bound: no message
+  .fit <- suppressMessages(nlmixr2(.mod, .d, "focei", .ctl(diagOmegaBoundUpper = 1)))
+  expect_gt(.fit$omega["eta.sl", "eta.sl"], 10.5)
+  expect_false(any(grepl("upper bound", .fit$runInfo)))
 })
