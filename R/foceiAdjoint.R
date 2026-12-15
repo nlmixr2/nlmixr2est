@@ -56,9 +56,13 @@
   .r <- stats::setNames(rep(FALSE, length(.k)), .k)
   .f <- .nmRxFun(".rxAdjointDoseFixes")
   .v <- if (is.null(.f)) NULL else tryCatch(.f(), error = function(e) NULL)
-  .v <- c(getOption("nlmixr2est.adjointDoseCaps"), .v)
   for (.n in intersect(names(.v), .k)) {
-    .r[[.n]] <- .r[[.n]] || any(vapply(which(names(.v) == .n), function(.i) isTRUE(unname(.v[.i])), logical(1)))
+    .r[[.n]] <- any(vapply(which(names(.v) == .n), function(.i) isTRUE(unname(.v[.i])), logical(1)))
+  }
+  # an explicit option value wins over rxode2's, so FALSE can force the forward gradient
+  .o <- getOption("nlmixr2est.adjointDoseCaps")
+  for (.n in intersect(names(.o), .k)) {
+    .r[[.n]] <- isTRUE(unname(.o[[.n]]))
   }
   .r
 }

@@ -382,4 +382,23 @@ nmTest({
     expect_match(.kk(anySs2 = TRUE), "modeled rate or duration with steady-state doses is not covered")
     expect_match(.k(.fF, modifyList(.fix, list(bolus = TRUE))), "both bolus and infusion")
   })
+
+  test_that("an explicit nlmixr2est.adjointDoseCaps value overrides what rxode2 reports", {
+    testthat::local_mocked_bindings(.nmRxFun = function(name) {
+      if (name == ".rxAdjointDoseFixes") function() c(ss2 = TRUE, lagSs = TRUE) else NULL
+    })
+    expect_true(.foceiAdjointDoseCaps()[["ss2"]])
+    withr::local_options(nlmixr2est.adjointDoseCaps = c(ss2 = FALSE, lagAddl = TRUE))
+    .c <- .foceiAdjointDoseCaps()
+    expect_false(.c[["ss2"]])
+    expect_true(.c[["lagSs"]])
+    expect_true(.c[["lagAddl"]])
+  })
+
+  test_that("an rxode2 without .rxAdjointSeeded() reads no pair events instead of erroring", {
+    testthat::local_mocked_bindings(.nmRxFun = function(name) NULL)
+    expect_false(.foceiHessianSweepEvents())
+    .f <- .foceiHessianSweepFacts(NULL, data.frame(ID = 1, TIME = 0:1, EVID = c(101, 0), DV = c(NA, 1), AMT = c(1, 0)))
+    expect_false(.f$evPairs)
+  })
 })

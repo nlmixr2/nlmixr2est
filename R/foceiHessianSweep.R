@@ -341,7 +341,8 @@
 #' @return logical
 #' @noRd
 .foceiHessianSweepEvents <- function() {
-  "allBase" %in% names(formals(rxode2::.rxAdjointSeeded))
+  .f <- .nmRxFun(".rxAdjointSeeded")
+  !is.null(.f) && "allBase" %in% names(formals(.f))
 }
 
 #' `THETA[n]`/`ETA[n]` -> `THETA_n_`/`ETA_n_` (rxFromSE() writes the bracket form)
