@@ -455,7 +455,8 @@
 #' @param nonMuThetaStart When the `nonMuTheta="regress"` refinement starts:
 #'   `"all"` (default) refines from the first iteration, in every phase;
 #'   `"half"` starts at half of `nBurn + nEm`, as before, with `phi0` updated
-#'   stochastically until then.
+#'   stochastically until then; a general likelihood (`ll()`, `tte()`) starts
+#'   by half of `nBurn` at the latest.
 #'
 #' @param muNonCentered Boolean (default `FALSE`); after the M-step, shift each
 #'   free intercept-only mu-referenced mean with every subject's eta held fixed,

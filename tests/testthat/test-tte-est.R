@@ -198,7 +198,8 @@ nmTest({
     .fit <- suppressMessages(.nlmixr(.tteSlopeMod, .d, est = "saem", saemControl(print = 0)))
     # the first iteration stays at the start instead of jumping to llam -6.5
     expect_lt(.fit$parHist[1, "V(eta.lam)"], 2)
-    expect_equal(unname(.fit$theta[c("llam", "g")]), .o[1:2], tolerance = 0.05)
+    expect_equal(unname(.fit$theta[["llam"]]), .o[1], tolerance = 0.05)
+    expect_equal(unname(.fit$theta[["g"]]), .o[2], tolerance = 0.05)
     expect_equal(unname(.fit$omega[1, 1]), exp(.o[3]), tolerance = 0.15)
   })
 
@@ -214,7 +215,8 @@ nmTest({
       est = "saem",
       saemControl(print = 0, nonMuThetaStart = "half")
     ))
-    expect_equal(unname(.fit$theta[c("llam", "g")]), .o[1:2], tolerance = 0.05)
+    expect_equal(unname(.fit$theta[["llam"]]), .o[1], tolerance = 0.05)
+    expect_equal(unname(.fit$theta[["g"]]), .o[2], tolerance = 0.05)
     expect_equal(unname(.fit$omega[1, 1]), exp(.o[3]), tolerance = 0.15)
   })
 
