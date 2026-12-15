@@ -176,7 +176,7 @@ nmTest({
     expect_gt(.ref$env$nInnerSolves[["hessFd"]], 0L)
   })
 
-  test_that("a proportional endpoint with an observation at a zero prediction takes the finite-difference Hessian", {
+  test_that("a proportional endpoint with zero predictions: finite-difference Hessian there, the same objective", {
     skip_on_cran()
     .mod <- function() {
       ini({
@@ -199,17 +199,41 @@ nmTest({
     }
     .d <- .pkData()
     .d$AMT[.d$EVID == 1] <- 100
-    .d <- rbind(.d, data.frame(ID = unique(.d$ID), TIME = 0, DV = 0, AMT = 0, EVID = 0))
+    # a non-zero observation at time 0 (prediction 0, variance 0) for half the subjects
+    .d <- rbind(.d, data.frame(ID = 1:4, TIME = 0, DV = 0.3, AMT = 0, EVID = 0))
     .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+    .ctl <- laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, sigdig = 7)
+    .fit <- .nlmixr(.mod, .d, "laplace", .ctl)
+    .ref <- .nlmixr(rxode2::model(.mod, cp ~ prop(prop.sd) + dnorm()), .d, "laplace", .ctl)
+    # the exact partials need a positive variance (conditionalInnerPartials, inner.cpp); a
+    # zero-variance subject falls back to finite differences, the others keep the second order
+    expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
+    expect_gt(.fit$env$nInnerSolves[["hessFd"]], 0L)
+    expect_equal(.fit$objf, .ref$objf, tolerance = 1e-6)
+  })
+
+  test_that("propZero = 'legacy' keeps a proportional endpoint on the log-density form", {
+    skip_on_cran()
+    .mod <- rxode2::model(.pkMod, cp ~ prop(prop.sd))
     .fit <- .nlmixr(
       .mod,
-      .d,
+      .pkData(),
       "laplace",
-      laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L)
+      laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, propZero = "legacy")
     )
-    # the exact partials need a positive variance (conditionalInnerPartials, inner.cpp); at a
-    # zero variance FOCEi's own rule applies and the Hessian falls back to finite differences
+    expect_equal(.fit$env$nInnerSolves[["hess2"]], 0L)
     expect_gt(.fit$env$nInnerSolves[["hessFd"]], 0L)
-    expect_true(is.finite(.fit$objf))
+  })
+
+  test_that("a power endpoint takes the second-order route, the same objective", {
+    skip_on_cran()
+    .mod <- rxode2::ini(rxode2::model(.pkMod, cp ~ pow(prop.sd, pw)), pw = 0.8)
+    .d <- .pkData()
+    .ctl <- laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, sigdig = 7)
+    .fit <- .nlmixr(.mod, .d, "laplace", .ctl)
+    .ref <- .nlmixr(rxode2::model(.mod, cp ~ pow(prop.sd, pw) + dnorm()), .d, "laplace", .ctl)
+    expect_equal(.fit$objf, .ref$objf, tolerance = 1e-6)
+    expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
+    expect_equal(.fit$env$nInnerSolves[["hessFd"]], 0L)
   })
 })
