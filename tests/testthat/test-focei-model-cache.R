@@ -104,17 +104,27 @@ test_that('two fits in one session each build the model of their own propZero', 
           model({ v <- exp(tv + eta.v); f <- v * (time + 1) - v; f ~ prop(prop.sd) })
         }
         d <- data.frame(
-          ID = rep(1:3, each = 3), TIME = rep(c(0, 1, 2), 3),
-          DV = c(0, 2.5, 5.2, 0, 2.9, 5.7, 0, 2.6, 5.4), EVID = 0L
+          ID = rep(1:3, each = 3),
+          TIME = rep(c(0, 1, 2), 3),
+          DV = c(0, 2.5, 5.2, 0, 2.9, 5.7, 0, 2.6, 5.4),
+          EVID = 0L
         )
-        vapply(order, function(pz) {
-          ctl <- laplaceControl(
-            print = 0L, covMethod = '', calcTables = FALSE, propZero = pz, maxOuterIterations = 0L,
-            rxControl = rxode2::rxControl(cores = 1L)
-          )
-          f <- suppressMessages(suppressWarnings(nlmixr2(m, d, 'laplace', ctl)))
-          nlmixr2ObjGrad(f, individual = TRUE)$individual$OBJI
-        }, numeric(3))
+        vapply(
+          order,
+          function(pz) {
+            ctl <- laplaceControl(
+              print = 0L,
+              covMethod = '',
+              calcTables = FALSE,
+              propZero = pz,
+              maxOuterIterations = 0L,
+              rxControl = rxode2::rxControl(cores = 1L)
+            )
+            f <- suppressMessages(suppressWarnings(nlmixr2(m, d, 'laplace', ctl)))
+            nlmixr2ObjGrad(f, individual = TRUE)$individual$OBJI
+          },
+          numeric(3)
+        )
       },
       args = list(order = order),
       libpath = .libPaths(),
