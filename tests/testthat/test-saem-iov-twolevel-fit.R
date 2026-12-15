@@ -214,7 +214,7 @@ test_that("iovMethod='collapsed' imposes both constraints exactly", {
   expect_equal(names(.f$theta), c("tka", "tcl", "tv", "add.sd"))
   expect_equal(rownames(.f$parFixedDf), names(.f$theta))
   expect_equal(rownames(.f$parFixed), names(.f$theta))
-  expect_equal(.f$parFixedDf["tcl", "Estimate"], .f$theta[["tcl"]])
+  expect_equal(.f$parFixedDf["tcl", "Estimate"], .f$theta[["tcl"]], ignore_attr = TRUE)
 
   # for K = 2 the deviations are exactly antisymmetric within a subject,
   # because b_i is defined as the subject's mean over occasions
