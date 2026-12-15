@@ -4882,7 +4882,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     # decides the outer model's grid and companion (rxUiGet.foceiOuter)
     {
       .plan <- .foceiHessianSweepPlan(.ui)
-      c(.plan$ask, .plan$why)
+      # the dose kinds decide whether the companion accepts a parameter-dependent dosing modifier
+      c(.plan$ask, .plan$why, if (.plan$ask) .foceiHessianSweepDoses(.ui))
     },
     # the adjoint route builds another outer model, from the data facts
     if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {

@@ -114,12 +114,21 @@
   .rate[is.na(.rate)] <- 0
   .dur <- .col("DUR")
   .dur[is.na(.dur)] <- 0
+  # classic EVIDs (> 100) carry the infusion kind in their 10000s digit (1 rate, 2 duration, 6-9 modeled),
+  # and a steady-state constant infusion (last two digits 40) its rate in AMT
+  .cls <- .dose & .evid > 100
+  .whI <- ifelse(.cls, (.evid %/% 10000) %% 10, 0)
+  .wh0 <- ifelse(.cls, .evid %% 100, 0)
+  .cFixed <- .cls & (.whI == 1 | .wh0 == 40)
+  .cDur <- .cls & .whI == 2
+  .cModel <- .cls & .whI %in% 6:9
+  .plain <- !(.cFixed | .cDur | .cModel)
   list(
-    bolus = any(.dose & .rate == 0 & .dur <= 0),
-    infDur = any(.dose & .rate == 0 & .dur > 0),
-    infRate = any(.dose & (.rate > 0 | .rate < 0)),
-    infFixed = any(.dose & .rate > 0),
-    infModel = any(.dose & .rate < 0)
+    bolus = any(.dose & .plain & .rate == 0 & .dur <= 0),
+    infDur = any(.cDur | (.dose & .plain & .rate == 0 & .dur > 0)),
+    infRate = any(.cFixed | .cModel | (.dose & (.rate > 0 | .rate < 0))),
+    infFixed = any(.cFixed | (.dose & .rate > 0)),
+    infModel = any(.cModel | (.dose & .rate < 0))
   )
 }
 

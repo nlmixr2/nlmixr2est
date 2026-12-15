@@ -755,4 +755,34 @@ nmTest({
     expect_equal(sum(grepl("outer Hessian sweep: a linCmt() model is not covered", .m, fixed = TRUE)), 1L)
     expect_false(any(grepl("a dosing modifier that reads a direction", .m, fixed = TRUE)))
   })
+
+  test_that("the persisted focei model key follows the data's dose kinds when the sweep is asked for", {
+    .m <- function() {
+      ini({
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(center) <- -cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .mk <- function(facts) {
+      .u <- rxode2::rxUiDecompress(rxode2::assertRxUi(.m))
+      .u$control <- foceiControl(print = 0L)
+      rxode2::rxAssignControlValue(.u, "hessianSweepFacts", facts)
+      .u
+    }
+    testthat::local_mocked_bindings(.foceiHessianSweepPlan = function(ui, ...) list(ask = TRUE, why = NULL))
+    .dig <- function(u) rxUiGet.foceiModelDigest(list(u))
+    .bolus <- .mk(list(evPairs = TRUE))
+    .ss2 <- .mk(list(evPairs = TRUE, anySs = TRUE, anySs2 = TRUE))
+    expect_false(identical(.dig(.bolus), .dig(.ss2)))
+    expect_identical(.dig(.bolus), .dig(.mk(list(evPairs = TRUE))))
+  })
 })

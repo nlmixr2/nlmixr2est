@@ -401,4 +401,31 @@ nmTest({
     .f <- .foceiHessianSweepFacts(NULL, data.frame(ID = 1, TIME = 0:1, EVID = c(101, 0), DV = c(NA, 1), AMT = c(1, 0)))
     expect_false(.f$evPairs)
   })
+
+  test_that("classic EVID infusions are read as infusions, not boluses", {
+    .k <- function(evid, amt = 10) {
+      .foceiAdjointDoseKinds(data.frame(ID = 1, TIME = c(0, 1), EVID = c(evid, 0), AMT = c(amt, 0), DV = c(NA, 1)))
+    }
+    expect_identical(
+      .k(101),
+      list(bolus = TRUE, infDur = FALSE, infRate = FALSE, infFixed = FALSE, infModel = FALSE)
+    )
+    expect_identical(
+      .k(10101),
+      list(bolus = FALSE, infDur = FALSE, infRate = TRUE, infFixed = TRUE, infModel = FALSE)
+    )
+    expect_identical(
+      .k(20101),
+      list(bolus = FALSE, infDur = TRUE, infRate = FALSE, infFixed = FALSE, infModel = FALSE)
+    )
+    for (.e in c(60101, 70101, 80101, 90101)) {
+      expect_identical(
+        .k(.e),
+        list(bolus = FALSE, infDur = FALSE, infRate = TRUE, infFixed = FALSE, infModel = TRUE),
+        info = .e
+      )
+    }
+    expect_true(.k(10140)$infFixed)
+    expect_true(.k(40101)$bolus)
+  })
 })
