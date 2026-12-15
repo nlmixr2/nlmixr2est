@@ -234,8 +234,9 @@ test_that("iovMethod='collapsed' keeps a bounded theta inside its bounds (#2006)
       est = "saem",
       control = .twoLevelCtl(iovMethod = "collapsed")
     ))
-    .tcl <- .f$fixef[["tcl"]]
-    expect_true(.tcl >= .b[1] - 1e-8 && .tcl <= .b[3] + 1e-8)
+    # the bound binds, so the pooled mean ends exactly at it
+    .at <- if (.b[3] < 1.06) .b[3] else .b[1]
+    expect_equal(.f$fixef[["tcl"]], .at, tolerance = 1e-8)
     # the mechanism: the M-step clamps the pooled copies, which stay
     # mu-referenced rather than going through the bounded transform
     .ms <- .f$saemMstep

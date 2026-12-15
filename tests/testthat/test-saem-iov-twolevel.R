@@ -380,8 +380,8 @@ test_that("the collapsed expansion writes phi_ik = mu + b_i + c_ik", {
 })
 
 test_that("the collapsed copies keep the theta's bounds for the M-step (#2006)", {
-  .old <- .uiIovEnv$iovCollapsed
-  withr::defer(.uiIovEnv$iovCollapsed <- .old)
+  .old <- as.list(.uiIovEnv, all.names = TRUE)
+  withr::defer(.uiIovEnvRestore(.old))
   .ui <- rxode2::rxUiDecompress(.twoLevelModel() |> rxode2::ini(tcl = c(0.6, 0.8, 0.9)))
   .i <- .saemIovInfo(.ui, .twoLevelData())
   .exp <- .saemIovExpandUiCollapsed(.ui, .i)
@@ -399,6 +399,15 @@ test_that("the collapsed copies keep the theta's bounds for the M-step (#2006)",
   .ui0 <- rxode2::rxUiDecompress(.twoLevelModel())
   .exp0 <- .saemIovExpandUiCollapsed(.ui0, .saemIovInfo(.ui0, .twoLevelData()))
   expect_length(.saemIovCollapsedBoundCopies(.exp0), 0L)
+
+  # a one-sided bound is carried and clamped too
+  .ui1 <- rxode2::rxUiDecompress(.twoLevelModel() |> rxode2::ini(tcl = c(0.6, 0.8)))
+  .exp1 <- .saemIovExpandUiCollapsed(.ui1, .saemIovInfo(.ui1, .twoLevelData()))
+  .ini1 <- .exp1$iniDf
+  .w1 <- match(c("rx.tcl.1", "rx.tcl.2"), .ini1$name)
+  expect_equal(.ini1$lower[.w1], c(0.6, 0.6))
+  expect_equal(.ini1$upper[.w1], c(Inf, Inf))
+  expect_setequal(.saemLambda1BoundNames(.exp1), c("rx.tcl.1", "rx.tcl.2"))
 })
 
 test_that(".saemIovCollapsedParts splits the CS block into Omega and Psi", {
