@@ -15457,7 +15457,7 @@ static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullR
     f0 = foceiFdObjAt(c, x0.data());
   }
   bool ok = R_FINITE(f0);
-  // covGrad = TRUE (opt-in): R from central differences of the exact gradient at relative
+  // covGrad (follows fast): R from central differences of the exact gradient at relative
   // steps and S from the exact per-subject scores, ahead of the Gill step search they do
   // not need; the stencil below on a decline.  e$covRGrad is TRUE when this served.
   if (ok && op_focei.covGrad && foceiFdFullFastOn()) {

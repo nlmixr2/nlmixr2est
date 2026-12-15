@@ -59,11 +59,11 @@ nmTest({
     # a rebuilt control keeps it
     expect_true(do.call(foceiControl, unclass(.f))$covGrad)
     # the *f methods re-default a control built with fast = FALSE
-    expect_true(nlmixr2est:::.foceiFastCtl(list(foceiControl()), foceiControl)$covGrad)
-    expect_false(nlmixr2est:::.foceiFastCtl(list(foceiControl(covGrad = FALSE)), foceiControl)$covGrad)
+    expect_true(.foceiFastCtl(list(foceiControl()), foceiControl)$covGrad)
+    expect_false(.foceiFastCtl(list(foceiControl(covGrad = FALSE)), foceiControl)$covGrad)
     # fast dropped for the model (mixture, linCmt(), ...): the default goes with it, silently
-    expect_false(nlmixr2est:::.foceiDowngradeFast(.f)$covGrad)
-    expect_true(nlmixr2est:::.foceiDowngradeFast(foceiControl(fast = TRUE, covGrad = TRUE))$covGrad)
+    expect_false(.foceiDowngradeFast(.f)$covGrad)
+    expect_true(.foceiDowngradeFast(foceiControl(fast = TRUE, covGrad = TRUE))$covGrad)
     # a derivative-free outer optimizer reverts to fast = FALSE
     expect_false(suppressWarnings(foceiControl(fast = TRUE, outerOpt = "bobyqa"))$covGrad)
     # a defaulted covGrad is not printed by the deparse; an explicit one is

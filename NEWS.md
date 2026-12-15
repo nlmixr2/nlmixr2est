@@ -313,10 +313,9 @@
   objective's `npar^2` stencil).  The gradient at each perturbed point is taken
   at the modes predicted to first order for FOCEI and FOCE, so no inner problem
   is re-solved there (`fit$env$covRGrad` marks it).  The covariance step of a
-  warfarin FOCEI fit falls from 103 to 2.0 s, of a five-state FOCEI fit from 575
-  to 7.8 s, of a warfarin Laplace fit from 213 to 2.7 s; the estimates and
-  objective are the same, the covariances agree to 1e-7 where the stencil is
-  accurate.  A fit it does not cover (a mixture, a prior, a penalty, a subject
+  FOCEI fit is one to two orders of magnitude faster; a Laplace fit gains about
+  a factor of two, since its theta-only stage still uses the stencil.  The
+  estimates and objective are the same.  A fit it does not cover (a mixture, a prior, a penalty, a subject
   on the finite-difference gradient, `covFull = FALSE`) takes the
   finite-difference covariance as before, silently; an explicit
   `covGrad = TRUE` says so in one message.  **Disadvantage:** for singular or
