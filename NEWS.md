@@ -9,6 +9,11 @@
   so FOCEi or a different parameterization is a better choice.  Mixture fits
   name each subject once.  Objective and estimates are unchanged.
 
+- A single-endpoint `linCmt()` model now warns before estimation when
+  observation records carry a CMT that `linCmt()` does not predict (the depot
+  of an oral model, or a peripheral compartment); those observations are
+  scored against the endpoint, so a CMT mix-up no longer fits silently (#2002).
+
 ## Performance
 
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
