@@ -81,8 +81,8 @@ nmTest({
   }
   innerZero <- function(ui) suppressMessages(rxUiGet.foceiEtaS(list(ui)))$..sensZero
 
-  test_that("the flag defaults to FALSE and off leaves every build unpruned", {
-    expect_false(foceiControl()$sensPrune)
+  test_that("the flag defaults to TRUE and off leaves every build unpruned", {
+    expect_true(foceiControl()$sensPrune)
     expect_error(foceiControl(sensPrune = NA))
     ui <- uiCtl(modW, sensPrune = FALSE)
     expect_false(.foceiSensPrune(ui))
