@@ -678,6 +678,8 @@
     }
   } else if (.control$covMethod == 0L) {
     .control$covMethod <- 1L
+    # not asked for, so a prior still moves it to "r" (#1989)
+    .control$covMethodExplicit <- FALSE
   }
   .key <- if (.covStoreRefitOk(.lst)) .covStoreKey(.env, .control)
   .stored <- .covStoreGet(.env, .key)
