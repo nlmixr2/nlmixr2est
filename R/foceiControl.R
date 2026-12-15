@@ -695,8 +695,8 @@
 #'   For \code{"nlminb"}, \code{"auto"} and \code{"bfgs"} leave curvature to
 #'   its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
 #'   For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}: the damped-BFGS
-#'   update, which needs no second-order sensitivities and was 1.6 to 8 times
-#'   faster than the exact Hessian at the same objective.  \code{"analytic"}
+#'   update, which needs no theta-theta second-order sensitivities and was 1.6
+#'   to 8 times faster than the exact Hessian at the same objective.  \code{"analytic"}
 #'   uses the analytical outer Hessian (it requires \code{fast=TRUE}) and falls
 #'   back to the BFGS update if the Hessian is refused mid-fit.  When the
 #'   BFGS matrix leaves the Newton decrement at the end point in doubt, one
@@ -704,8 +704,9 @@
 #'   stopped short of a stationary point.  \code{"bfgs"} is the
 #'   damped BFGS update (Nocedal & Wright, Numerical Optimization 2nd ed.,
 #'   Procedure 18.2) built from consecutive gradients, so it adds no
-#'   evaluations.  \code{"fd"} differences the outer gradient, costing one
-#'   extra population gradient per parameter per iteration.
+#'   evaluations during the run (only the end-point check above).
+#'   \code{"fd"} differences the outer gradient, costing one extra population
+#'   gradient per parameter per iteration.
 #'
 #' @param outerTrustRinit,outerTrustRmax Initial and maximum trust-region
 #'   radius for \code{outerOpt="trust"}, in the scaled-parameter space the
@@ -720,7 +721,7 @@
 #'
 #' @param outerTrustRelStep Relative step handed to the analytical outer
 #'   Hessian, and used for the \code{outerTrustHessian="fd"} gradient
-#'   difference.
+#'   difference and the BFGS end-point check.
 #'
 #' @param outerTrustRestarts How many times \code{outerOpt="trust"} may
 #'   re-enter the trust region from its own reported solution when the Newton
@@ -2168,7 +2169,7 @@ foceiControl <- function(
     }
   } else if (rxode2::rxIs(outerOpt, "character")) {
     # Default outer optimizer (when the user did not specify one): trust for
-    # fast FOCEi (it uses the analytic outer Hessian), nlminb for the other
+    # fast FOCEi (with the damped-BFGS curvature), nlminb for the other
     # analytic-gradient ("fast") methods, bobyqa for the ordinary methods.
     # An explicit outerOpt (a single string) skips this; outerOptDefault
     # records that the default was taken so a *f wrapper (.foceiFastCtl) can

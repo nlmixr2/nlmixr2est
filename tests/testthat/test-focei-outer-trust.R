@@ -626,6 +626,7 @@ test_that("a bound outside the objective's domain is not used to restart trust",
     outerTrustRmax = 100,
     outerTrustFterm = 1e-10,
     outerTrustMterm = 1e-10,
+    outerTrustHessian = "analytic",
     hessian = function(x, relStep) matrix(2 * (1 - log(x)) / x^2, 1, 1)
   )
   .ret <- .trustOuter(
@@ -729,6 +730,7 @@ test_that("a hold cut short by the iteration budget still returns a point in the
     outerTrustRestarts = 0L,
     outerTrustFterm = 1e-11,
     outerTrustMterm = 1e-11,
+    outerTrustHessian = "analytic",
     hessian = function(x, relStep) diag(c(2, 8))
   )
   .lower <- c(1, 1)
@@ -923,7 +925,7 @@ test_that("the end-point check does not call a BFGS run that stopped on a statio
   expect_true(.without$underConverged)
   expect_match(.trustOuterMessage(.without), "stationary")
   .fd <- .trustOuterFd(.fn, .gr, 1e-3, .lo, .hi)
-  .with <- .run(function(x, g) .fd(x, g))
+  .with <- .run(function(x, g, held) .fd(x, g, held))
   expect_true(.with$converged)
   expect_false(.with$underConverged)
   expect_lt(.with$newtonDecrement, 1e-8)
@@ -936,11 +938,56 @@ test_that("the end-point check does not call a BFGS run that stopped on a statio
   # a run that really stopped early is still reported: the exact curvature there says so
   .region <- .trustOuterRegion(c(0.3, 0.2), list(outerTrustFterm = 1e-8, outerTrustMterm = 1e-8))
   .state <- .trustOuterState(.lo, .hi)
-  .state$verify <- function(x, g) .trustOuterFd(.fn, .gr, 1e-3, .lo, .hi)(x, g)
+  .checked <- 0L
+  .state$verify <- function(x, g, held) {
+    .checked <<- .checked + 1L
+    .trustOuterFd(.fn, .gr, 1e-3, .lo, .hi)(x, g, held)
+  }
   .cur <- list(hessian = function(x, g) diag(c(2, 8)))
   .obj <- .trustOuterObjfun(.fn, .gr, .cur, .lo, .hi, .region, .state)
   .early <- .trustOuterRun(.obj, c(0.3, 0.2), .region, 1L, 0L, .state)
+  # out of budget: no restart can follow, so the check is not paid for
+  expect_identical(.checked, 0L)
   expect_false(.early$converged)
   expect_true(.early$underConverged)
   expect_match(.trustOuterMessage(.early), "iteration limit")
+})
+
+test_that("the end-point check probes only the free coordinates and leaves the fit's state alone", {
+  .fn <- function(x) x[1]^2 + 4 * (x[2] - 1)^2
+  .gr <- function(x) c(2 * x[1], 8 * (x[2] - 1))
+  # an equal-bound coordinate has no room for a difference step: held, it is not probed
+  .lo <- c(-Inf, 0)
+  .hi <- c(Inf, 0)
+  .cur <- .trustOuterCurvature(list(outerTrustHessian = "bfgs"), .fn, .gr, 1e-3, .lo, .hi)
+  .cur$b <- diag(c(1e-3, 5))
+  .cur$xPrev <- c(9, 0)
+  .cur$gPrev <- .gr(c(9, 0))
+  .holds <- logical()
+  .hold <- function(h) {
+    .holds <<- c(.holds, h)
+    TRUE
+  }
+  .verify <- .trustOuterVerify(.cur, .fn, .gr, 1e-3, .lo, .hi, hold = .hold)
+  .x <- c(1e-5, 0)
+  .h <- .verify(.x, .gr(.x), c(FALSE, TRUE))
+  expect_equal(.h, diag(c(2, 5)), tolerance = 1e-6)
+  expect_equal(.cur$b, .h)
+  # the next secant pair starts at the checked point, not a trial the run left behind
+  expect_identical(.cur$xPrev, .x)
+  expect_identical(.cur$gPrev, .gr(.x))
+  expect_identical(.holds, c(TRUE, FALSE))
+  # nothing to check with when the curvature is exact
+  .cur$method <- "analytic"
+  expect_null(.verify(.x, .gr(.x), c(FALSE, TRUE)))
+})
+
+test_that("the end-point check undecides a failed probe but lets a stop request through", {
+  .fn <- function(x) stop("probe failed")
+  .gr <- function(x) 2 * x
+  .cur <- .trustOuterCurvature(list(outerTrustHessian = "bfgs"), .fn, .gr, 1e-3, c(-Inf, -Inf), c(Inf, Inf))
+  .verify <- .trustOuterVerify(.cur, .fn, .gr, 1e-3, c(-Inf, -Inf), c(Inf, Inf))
+  expect_null(.verify(c(1, 1), c(2, 2)))
+  local_mocked_bindings(.nmStopFileRequested = function() TRUE)
+  expect_error(.verify(c(1, 1), c(2, 2)), "probe failed")
 })

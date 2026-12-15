@@ -658,11 +658,12 @@ is.latex <- function() {
 #' @param lower,upper box the outer problem optimizes in
 #' @param record `.foceiOuterRecord()`, or `NULL` when nothing records `fn` and
 #'   `gr` calls
-#' @return function(x, gradient) returning a symmetric Hessian, or `NULL`
+#' @return function(x, gradient, skip) returning a symmetric Hessian, or `NULL`; the
+#'   coordinates `skip` marks are not probed and their rows and columns are zero
 #' @noRd
 .trustOuterFd <- function(fn, gr, relStep, lower, upper, record = NULL) {
   .n <- length(lower)
-  function(x, g0) {
+  function(x, g0, skip = NULL) {
     if (is.function(record)) {
       .was <- record(FALSE)
       on.exit(record(.was), add = TRUE)
@@ -672,6 +673,9 @@ is.latex <- function() {
     force(g0)
     .h <- matrix(0.0, .n, .n)
     for (.j in seq_len(.n)) {
+      if (isTRUE(skip[.j])) {
+        next
+      }
       .step <- relStep * max(abs(x[.j]), 1.0)
       if (x[.j] + .step > upper[.j]) {
         .step <- -.step
@@ -686,6 +690,9 @@ is.latex <- function() {
     }
     if (!all(is.finite(.h))) {
       return(NULL)
+    }
+    if (any(skip)) {
+      .h[skip, ] <- 0
     }
     0.5 * (.h + t(.h))
   }
@@ -872,11 +879,11 @@ is.latex <- function() {
       .ret$gradient <- .inc$gradient
       .ret$hessian <- .inc$hessian
       .decr <- .trustOuterDecrement(list(gradient = .inc$gm, hessian = .inc$hm))
-      if ((is.na(.decr) || .decr > .tol) && is.function(state$verify)) {
+      if ((is.na(.decr) || .decr > .tol) && isTRUE(.ret$converged) && is.function(state$verify)) {
         # a BFGS matrix says little about the curvature at the end: one finite-difference Hessian decides.
         # Trust itself stops on a step that gains less than fterm, and the full Newton step's decrement
         # over-states what a step inside the region gains, so with the exact curvature ten fterm is stationary.
-        .chk <- state$verify(.inc$x, .inc$gradient)
+        .chk <- state$verify(.inc$x, .inc$gradient, state$held)
         if (!is.null(.chk)) {
           .m <- .trustOuterMask(.inc$gradient, .chk, state$held)
           .decr <- .trustOuterDecrement(list(gradient = .m$gradient, hessian = .m$hessian))
@@ -1223,34 +1230,57 @@ is.latex <- function() {
 #'
 #' The Newton decrement `0.5 g' B^-1 g` needs the curvature at the end point, and the BFGS matrix `B` is only an
 #' approximation: it can call a stationary point unconverged.  When the decrement is in doubt this gives one
-#' finite-difference Hessian of the gradient there (`length(lower)` gradients, once per run end), and the
-#' matrix replaces `B` so that a restart begins from it.  Not used when the curvature is exact.
+#' finite-difference Hessian of the gradient there in the free coordinates (one gradient each), which replaces
+#' them in `B` so that a restart begins from it.  Not used when the curvature is exact.
 #' @param curvature `.trustOuterCurvature()` output
 #' @param fn,gr outer objective and gradient
 #' @param relStep relative difference step
 #' @param lower,upper box the outer problem optimizes in
-#' @param record `.foceiOuterRecord()`, or `NULL`
-#' @return function(x, gradient) giving a Hessian, or `NULL` (nothing to check with)
+#' @param record,hold `.foceiOuterRecord()` and `.foceiOuterHold()`, or `NULL`;
+#'   the probes stay out of the history and leave the fit's inner state alone
+#' @return function(x, gradient, held) giving a Hessian, or `NULL` (nothing to check with)
 #' @noRd
-.trustOuterVerify <- function(curvature, fn, gr, relStep, lower, upper, record = NULL) {
+.trustOuterVerify <- function(curvature, fn, gr, relStep, lower, upper, record = NULL, hold = NULL) {
   .fd <- .trustOuterFd(fn, gr, relStep, lower, upper, record)
-  function(x, g) {
+  function(x, g, held = rep(FALSE, length(x))) {
     if (!identical(curvature$method, "bfgs")) {
       return(NULL)
     }
-    .h <- tryCatch(.fd(x, g), error = function(e) NULL)
-    if (!is.null(.h) && !inherits(try(chol(.h), silent = TRUE), "try-error")) {
-      curvature$b <- .h
+    if (is.function(hold)) {
+      hold(TRUE)
+      on.exit(hold(FALSE), add = TRUE)
     }
-    .h
+    .h <- tryCatch(.fd(x, g, held), error = function(e) {
+      # a stop request or a declined gradient ends the fit (.foceiOuterOpt()); any other failed probe
+      # only leaves the check undecided
+      if (isTRUE(.nmStopFileRequested()) || isTRUE(.foceiOuterDeclined())) {
+        stop(e)
+      }
+      NULL
+    })
+    if (is.null(.h)) {
+      return(NULL)
+    }
+    # held coordinates were not probed: they keep the BFGS curvature, uncoupled
+    .b <- curvature$b
+    .b[!held, ] <- 0
+    .b[, !held] <- 0
+    .b[!held, !held] <- .h[!held, !held]
+    if (!inherits(try(chol(.b), silent = TRUE), "try-error")) {
+      curvature$b <- .b
+      # the next secant pair starts here, not at a trial the run left behind
+      curvature$xPrev <- x
+      curvature$gPrev <- g
+    }
+    .b
   }
 }
 
 #' Trust-region Newton outer optimizer (`outerOpt="trust"`)
 #'
 #' Drives the outer (population theta) problem with `RcppTrust`'s port of
-#' Geyer's trust-region algorithm, using the analytic outer Hessian when
-#' `fast=TRUE` makes it available (see `outerTrustHessian`).
+#' Geyer's trust-region algorithm, with the damped-BFGS curvature unless
+#' `outerTrustHessian` asks for the analytic or finite-difference Hessian.
 #' @noRd
 .trustOuter <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
   rxode2::rxReq("RcppTrust")
@@ -1264,7 +1294,16 @@ is.latex <- function() {
   .curvature <- .trustOuterCurvature(control, fn, gr, .relStep, .lower, .upper)
   .region <- .trustOuterRegion(par, control)
   .state <- .trustOuterState(.lower, .upper)
-  .state$verify <- .trustOuterVerify(.curvature, fn, gr, .relStep, .lower, .upper, control$outerRecord)
+  .state$verify <- .trustOuterVerify(
+    .curvature,
+    fn,
+    gr,
+    .relStep,
+    .lower,
+    .upper,
+    control$outerRecord,
+    control$outerHold
+  )
   .ret <- .trustOuterRun(
     .trustOuterObjfun(fn, gr, .curvature, .lower, .upper, .region, .state),
     par,
