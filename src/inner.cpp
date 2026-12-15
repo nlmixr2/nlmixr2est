@@ -9107,7 +9107,7 @@ struct FoceiGradPooledSetup : OuterCols {
   t_dydt hsFn = nullptr;
   int hsN = 0, hsNz = 0, hsNeq = 0;
   bool hsMinimal = false;   // the outer model is the minimal second-order one
-  std::vector<int> hsRow, hsCol, hsVal, hsH2, hsDim, hsTan, hsDirSrc;
+  std::vector<int> hsRow, hsCol, hsVal, hsH2, hsDim, hsTan, hsDirSrc, hsDirOwn;
 
   // adjointGrad = TRUE: the outer model is an adjoint expansion over the base states (x, S_eta).  Per
   // structural theta its kind adjType (0 mu-referenced, 1 swept, 2 covariate coefficient), the source adjSrc
@@ -9232,6 +9232,7 @@ static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
   G.hsRow = _ivFrom(st["hsRow"]); G.hsCol = _ivFrom(st["hsCol"]); G.hsVal = _ivFrom(st["hsVal"]);
   G.hsH2 = _ivFrom(st["hsH2"]); G.hsDim = _ivFrom(st["hsDim"]); G.hsTan = _ivFrom(st["hsTan"]);
   G.hsDirSrc = _ivFrom(st["hsDirSrc"]);
+  G.hsDirOwn = st.containsElementNamed("hsDirOwn") ? _ivFrom(st["hsDirOwn"]) : std::vector<int>();
   // a dosing modifier reads a direction: main's route, but for a bioavailability (2) or lag time (3) on boluses
   // (rxode2 forms their terms)
   if (G.hsDim.size() != 4 || (G.hsDim[3] != 0 && G.hsDim[3] != 2 && G.hsDim[3] != 3)) G.hsFn = nullptr;
@@ -21550,7 +21551,7 @@ static bool foceEbeNewtonSolve(const FoceiGradPooledSetup &G, const std::vector<
   }
   if (keep != nullptr) keep->eta = etaOut;
   const int site = adjSolve(G, thVals, etaOut, Oi, cores, op, nsub, neta, Es, adjC,
-                            AdjMode{adjEta, true, E0all, nullptr, G.foceType == 1});
+                            AdjMode{adjEta, true, E0all, nullptr, G.foceType == 1 || E0all == nullptr});
   if (site != 0) { op_focei.adjRefusedSite = site; return declineHere(site); }
   return true;
 }
@@ -23344,7 +23345,9 @@ static void adjSubjectGrad(const FoceiGradPooledSetup &G, const AdjSub &S, const
   arma::vec muScore;
   foceiAdjGrad(S.K, ehat, Oi, dOiEst, tr28, R0.Rsig, R0.RsigDir, sigCol, nth, G.nsg, G.nom, foce, muScore, g);
   // (foce+: R is live, it follows eta like the eta shift of a mu-referenced theta does)
-  if (foce && G.foceType != 1) for (int k = 0; k < G.neta; ++k) muScore[k] += arma::dot(S.K.R0bar, R0.aR.col(k));
+  // (FOCE without an eta = 0 solve: R is this solve's own, live as in foce+)
+  if (foce && G.foceType != 1 && E0 != nullptr)
+    for (int k = 0; k < G.neta; ++k) muScore[k] += arma::dot(S.K.R0bar, R0.aR.col(k));
   int rank = 0;
   for (int p = 0; p < nth; ++p) {
     if (G.adjType[(size_t)p] == 0) g[p] = muScore[G.adjSrc[(size_t)p] - 1];
@@ -23480,7 +23483,7 @@ static void gradPooledAdjSubject(const FoceiGradPooledSetup &G, int i, const std
                  needE0 ? &E0s[(size_t)i] : nullptr, isFoce, ebesUse.row(i).t(), Oi, dOiEst, tr28,
                  sigColV, gi);
   adjSubjectEtaP(G, adjS[(size_t)i], popS.empty() ? nullptr : &popS[(size_t)i], Es[(size_t)i],
-                 needE0 ? E0s[(size_t)i] : Es[(size_t)i], isFoce, isFoce && G.foceType == 1,
+                 needE0 ? E0s[(size_t)i] : Es[(size_t)i], isFoce, isFoce && (G.foceType == 1 || !needE0),
                  ebesUse.row(i).t(), Oi, dOiEst, sigColV, etaPi);
   if (lagOn) lagStore(i, adjS[(size_t)i].lam);
 }
@@ -23540,7 +23543,9 @@ static bool gradPooledSolveAll(const FoceiGradPooledSetup &G, const std::vector<
     adjS = std::move(adjKeep.S);
   } else {
     site = adjSolve(G, thVals, ebesUse, Oi, cores, op, nsub, neta, Es, adjS,
-                    AdjMode{adjEta, isFoce, needE0 ? &E0s : nullptr, nullptr, isFoce && G.foceType == 1});
+                    // FOCE without an eta = 0 solve (R does not read f0): R is this solve's own, as foce+ (the forward
+                    // kernel's fp)
+                    AdjMode{adjEta, isFoce, needE0 ? &E0s : nullptr, nullptr, isFoce && (G.foceType == 1 || !needE0)});
   }
   // FOCE's R at the population prediction: the swept thetas' share of its eta = 0 solve
   std::vector<VaeOuterE> Epop((size_t)nsub);
@@ -32247,10 +32252,17 @@ static bool foceiHessianSweepOn(const FoceiGradPooledSetup &g) {
 static arma::vec hsDirScale(const FoceiGradPooledSetup &g, const arma::mat &a, const arma::mat &aR, int ndir) {
   arma::vec sc(ndir, arma::fill::ones);
   const bool useR = aR.n_rows == a.n_rows && aR.n_cols == a.n_cols;
+  const bool own = (int)g.hsDirOwn.size() == g.nd;
   for (int s = 0; s < g.nd; ++s) {
-    int m = 0;
-    while (g.hsDirSrc[(size_t)m] != g.hsDirSrc[(size_t)s]) ++m;
-    if (m == s) continue;   // the first direction of its source is the model's own
+    // the source's own direction (without the flags: the first of its source)
+    int m = -1, first = -1;
+    for (int k = 0; k < g.nd && m < 0; ++k) {
+      if (g.hsDirSrc[(size_t)k] != g.hsDirSrc[(size_t)s]) continue;
+      if (first < 0) first = k;
+      if (own && g.hsDirOwn[(size_t)k]) m = k;
+    }
+    if (m < 0) m = first;
+    if (m == s) continue;
     double den = arma::dot(a.col(m), a.col(m)), num = arma::dot(a.col(s), a.col(m));
     if (useR) { den += arma::dot(aR.col(m), aR.col(m)); num += arma::dot(aR.col(s), aR.col(m)); }
     sc[s] = den > 0.0 ? num / den : 0.0;

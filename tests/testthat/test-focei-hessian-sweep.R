@@ -866,7 +866,28 @@ nmTest({
       })
       .h
     }
-    for (.m in list(scaled = scaled, varOnly = varOnly)) {
+    # an eta-less covariate coefficient declared before the theta it scales
+    covFirst <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        wv <- 0.5
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + wv * log(WT / 70))
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    for (.m in list(scaled = scaled, varOnly = varOnly, covFirst = covFirst)) {
       .sweep <- hess(.m, list(nlmixr2est.outerHessianSweep = TRUE))
       .main <- hess(.m, list(nlmixr2est.outerHessianSweep = FALSE))
       expect_true(is.matrix(.sweep) && all(is.finite(.sweep)))

@@ -91,6 +91,14 @@
   .f$addl <- is.null(.rd) ||
     ("ADDL" %in% names(.rd) && any(suppressWarnings(as.numeric(.rd[["ADDL"]])) > 0, na.rm = TRUE))
   .f$dose <- .foceiAdjointDoseKinds(data)
+  .f$nEndpoints <- tryCatch(nrow(ui$predDf), error = function(e) NA_integer_)
+  # replace / multiply records set a state, not its tangents (rx_as_*, base states of the adjoint model): declined
+  # even where rxode2's pair rows cross them for the sweep
+  if (!is.null(.rd) && "EVID" %in% names(.rd)) {
+    .ev <- suppressWarnings(as.numeric(.rd[["EVID"]]))
+    .whI <- ifelse(!is.na(.ev) & .ev > 100, (.ev %/% 10000) %% 10, -1)
+    if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evBad <- TRUE
+  }
   .f
 }
 
@@ -635,6 +643,10 @@
       # which dosing modifiers each tangent state declares (the values are irrelevant to the translation)
       props = sub("=.*$", "=1", grep("^\\s*(f|alag|rate|dur)\\(rx_as_", .jump$lines, value = TRUE))
     )
+  }
+  # the tangent states of the split come before the endpoints in the translation: dvid() would not follow
+  if (length(.dsp) && !isTRUE(split$facts$nEndpoints == 1L)) {
+    return("an eta in a dosing modifier with several endpoints is not covered")
   }
   if (length(.dsp) && !identical(.x$st[seq_along(st)], st)) {
     return("adjoint base-state order mismatch")

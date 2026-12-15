@@ -246,7 +246,9 @@
     ze = .ze,
     mfDirs = mfDirs,
     nsig = length(sigTh),
-    dirSrc = as.integer(.src - 1L)
+    dirSrc = as.integer(.src - 1L),
+    # the direction that is its source's own (a covariate direction scales it; it need not come first)
+    dirOwn = as.integer(fDirs == mfDirs[.src])
   )
 }
 
@@ -298,7 +300,8 @@
     hsTan = as.integer(t(.tan)),
     hsNz = .nz,
     hsNeq = length(.fst),
-    hsDirSrc = .h$dirSrc
+    hsDirSrc = .h$dirSrc,
+    hsDirOwn = .h$dirOwn
   )
 }
 

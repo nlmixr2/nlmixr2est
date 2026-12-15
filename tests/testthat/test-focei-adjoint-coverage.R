@@ -377,4 +377,79 @@ nmTest({
     .ss$II <- 24 * .ss$SS
     .check(.m, .ss)
   })
+
+  test_that("FOCE \"nonmem\" with a variance that does not read f: the R channel of a swept theta is kept", {
+    .skipDisc()
+    .m <- function() {
+      ini({ tka <- 0.3; tcl <- -1; tv <- 1.5; tsd <- -1.5; eta.cl ~ 0.1; eta.v ~ 0.08 })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); sd <- exp(tsd)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v; cp ~ add(sd)
+      })
+    }
+    .c <- function(adj) {
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        fast = TRUE,
+        adjointGrad = adj,
+        etaPolish = "none",
+        interaction = FALSE,
+        foce = "nonmem",
+        outerOpt = "nlminb",
+        sigdig = 8,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 300L,
+        rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10)
+      )
+    }
+    .d <- .sim(.m)
+    .f0 <- suppressMessages(suppressWarnings(nlmixr2(.m, .d, "focei", .c(FALSE))))
+    .f1 <- suppressMessages(suppressWarnings(nlmixr2(.m, .d, "focei", .c(TRUE))))
+    .g0 <- .foceiGradDirect(.f0)
+    .g1 <- .foceiGradDirect(.f1)
+    expect_gt(.f1$env$nAdjSeeded, 0L)
+    expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-7)
+    expect_gt(abs(.g1[["tsd"]]), 1)
+  })
+
+  test_that("replace and multiply records keep the forward gradient", {
+    .skipDisc()
+    .m <- .pk("")
+    .d <- .sim(.m)
+    for (.ev in c(5L, 6L)) {
+      .dd <- rbind(
+        .d,
+        data.frame(ID = unique(.d$ID), TIME = 3, EVID = .ev, AMT = if (.ev == 5L) 20 else 0.5, CMT = "center", DV = NA)
+      )
+      .dd <- .dd[order(.dd$ID, .dd$TIME, -.dd$EVID), ]
+      .f <- .fit(.m, .dd, TRUE)
+      expect_equal(.f$env$nAdjSeeded, 0L, info = .ev)
+    }
+  })
+
+  test_that("several endpoints with an eta in a bioavailability keep the forward gradient", {
+    .skipDisc()
+    .m <- function() {
+      ini({ tka <- 0.3; tcl <- -1; tv <- 1.5; tf <- 0.4; te <- 1
+        eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1; add.sd <- 0.2; e.sd <- 0.3 })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        f(depot) <- 1 / (1 + exp(-(tf + eta.f)))
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v; eff <- te * cp / (1 + cp)
+        cp ~ add(add.sd) | cpc
+        eff ~ add(e.sd) | effc
+      })
+    }
+    .d <- .sim(.m, list(list(var = "cp", sd = 0.2, cmt = "cpc"), list(var = "eff", sd = 0.3, cmt = "effc")))
+    .f0 <- .fit(.m, .d, FALSE)
+    .f1 <- .fit(.m, .d, TRUE)
+    expect_equal(.f1$env$nAdjSeeded, 0L)
+    expect_equal(.foceiGradDirect(.f1), .foceiGradDirect(.f0), tolerance = 1e-10)
+  })
 })
