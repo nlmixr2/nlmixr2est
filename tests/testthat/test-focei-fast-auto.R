@@ -95,6 +95,9 @@ nmTest({
     # derivative-free outerOpt, explicit or not
     expect_false(.resolve(.theoAlg, foceiControl(outerOpt = "bobyqa"))$fast)
     expect_false(.resolve(.theoAlg, foceiControl(outerOpt = "newuoa"))$fast)
+    # a quasi-Newton inner Hessian is only used without the analytic gradient
+    expect_false(.resolve(.theoAlg, foceiControl(hessianMethod = "bfgs", innerOpt = "trust"))$fast)
+    expect_true(.resolve(.theoAlg, foceiControl(hessianMethod = "fd"))$fast)
     # methods without the auto choice, and the output pass ("")
     for (.t in c("laplaceControl", "agqControl", "foControl", "posthocControl", "impmapControl", "")) {
       expect_false(.resolve(.theoAlg, type = .t)$fast, info = .t)

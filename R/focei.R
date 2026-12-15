@@ -3675,7 +3675,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #'
 #' Closed-form models in analytic scope fit by a FOCEi/FOCE method get the
 #' analytic outer gradient with a gradient-based outer optimizer (#1223); all
-#' other fits keep the derivative-free default.
+#' other fits keep the derivative-free default, as do fits that ask for a
+#' quasi-Newton inner Hessian (`hessianMethod`), which only that path consults.
 #' @param control focei control list
 #' @param ui rxode2 ui
 #' @param env estimation environment (`data`)
@@ -3694,6 +3695,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     !.optOk ||
       !(type %in% paste0(.foceiFastAutoEst, "Control")) ||
       isTRUE(control$maxOuterIterations == 0L) ||
+      # a quasi-Newton inner Hessian is only consulted without the analytic gradient
+      isTRUE(control$hessianMethod > 1L) ||
       !.foceiIsClosedForm(ui) ||
       !.foceiFastInScope(ui, env$data)
   ) {
