@@ -560,8 +560,9 @@
 #'   sampler: one parameter per occasion carrying \code{mu + b_i + c_ik}
 #'   together, with a compound-symmetric prior, instead of sampling \code{b_i}
 #'   and \code{c_ik} separately.  It targets the same estimates and differs only
-#'   in how well the chain mixes.  A model the newer handling does not cover
-#'   falls back to \code{"theta"} on its own.
+#'   in how well the chain mixes; with only one observed occasion level it
+#'   falls back to \code{"twoLevel"}.  A model the newer handling does not
+#'   cover falls back to \code{"theta"} on its own.
 #' @return List of options to be used in \code{\link{nlmixr2}} fit for
 #'     SAEM.
 #' @author Wenping Wang & Matthew L. Fidler

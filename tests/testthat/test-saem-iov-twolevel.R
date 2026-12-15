@@ -402,13 +402,35 @@ test_that("collapsed IOV with one observed occasion falls back to two-level (#20
   # two levels, but the second only on dose records
   .d$occ[.d$EVID != 0] <- 2
   .check(.d)
-  # a missing occasion is not a second level
+  # a missing occasion is the one carried forward, not a second level
+  .d$occ <- 1
   .d$occ[which(.d$EVID == 0)[1:5]] <- NA
+  .check(.d)
+  # nor is a level only on records without a DV
+  .d <- .twoLevelData()
+  .d$occ <- 1
+  .d$occ[.d$EVID == 0][1:3] <- 2
+  .d$DV[.d$EVID == 0][1:3] <- NA
   .check(.d)
   # two observed levels keep the collapsed expansion, with no warning
   .ui <- rxode2::rxUiDecompress(.twoLevelModel())
   expect_no_warning(.r <- .uiApplyIovTwoLevel(.ui, "saem", .twoLevelData(), .ctl))
   expect_true("rx.tcl.1" %in% .r$ui$iniDf$name)
+})
+
+test_that(".saemIovObsLevels reads occasions as locf() carries them", {
+  .d <- data.frame(
+    ID = c(1, 1, 1, 1, 2, 2, 2),
+    TIME = c(0, 1, 2, 3, 0, 1, 2),
+    EVID = c(1, 0, 1, 0, 0, 0, 0),
+    DV = c(NA, 1, NA, 2, 3, 4, NA),
+    occ = c(1, NA, 2, NA, NA, 1, 3)
+  )
+  # subject 1 carries 1 then 2; subject 2's leading NA takes its first value
+  # and its occasion 3 has no DV
+  expect_equal(sort(.saemIovObsLevels(.d, "occ")), c(1, 2))
+  .d$occ[3] <- NA
+  expect_equal(.saemIovObsLevels(.d, "occ"), 1)
 })
 
 test_that(".saemIovCollapsedParts splits the CS block into Omega and Psi", {

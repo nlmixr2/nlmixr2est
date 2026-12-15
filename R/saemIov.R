@@ -458,6 +458,37 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
   ui
 }
 
+#' Occasion levels in force on the records the fit scores
+#'
+#' A missing occasion is filled the way the expansion's `locf()` reads it:
+#' carried forward within the subject (back from its first value before that).
+#'
+#' @param data estimation data
+#' @param occVar name of the occasion variable
+#' @return the distinct non-missing occasion levels on observation records
+#' @noRd
+.saemIovObsLevels <- function(data, occVar) {
+  .d <- as.data.frame(data)
+  names(.d) <- toupper(names(.d))
+  .occ <- data[[occVar]]
+  .id <- if (is.null(.d[["ID"]])) rep(1L, nrow(.d)) else .d[["ID"]]
+  for (.w in split(seq_along(.occ), .id)) {
+    .k <- .w[!is.na(.occ[.w])]
+    if (length(.k) > 0L) {
+      # index of the last non-missing record at or before each one
+      .i <- pmax(findInterval(.w, .k), 1L)
+      .occ[.w] <- .occ[.k[.i]]
+    }
+  }
+  .obs <- if (is.null(.d[["DV"]]) || is.null(.d[["TIME"]])) {
+    .nlmixrDataObsRows(data)
+  } else {
+    .nmObsRows(.nmWithEvid(.d))
+  }
+  .occ <- .occ[.obs]
+  unique(.occ[!is.na(.occ)])
+}
+
 #' Two-level IOV expansion, as a pre-processing hook
 #'
 #' Runs at the same point in the pipeline as the shared rewrite it replaces --
@@ -490,8 +521,7 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
   }
   if (identical(.m, "collapsed")) {
     # one observed level cannot split Omega from Psi
-    .occ <- data[[.info$occVar]][.nlmixrDataObsRows(data)]
-    if (length(unique(.occ[!is.na(.occ)])) >= 2L) {
+    if (length(.saemIovObsLevels(data, .info$occVar)) >= 2L) {
       return(list(ui = .saemIovExpandUiCollapsed(ui, .info)))
     }
     warning("collapsed IOV needs 2+ observed occasions; used iovMethod='twoLevel'", call. = FALSE)
