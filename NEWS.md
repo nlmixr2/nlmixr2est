@@ -28,6 +28,9 @@
 
 ## Bug fixes
 
+- A likelihood penalty or prior on a theta the mu rewrite moves to the log scale (`v <- tv * exp(eta.v)`)
+  is now evaluated on the natural scale; before, saem sent `tv` to about 4e8 (#2004).
+
 - The analytic outer gradient (`fast = TRUE`) now also skips a subject whose solve failed, in the Gaussian and
   the `ll()` core, instead of declining to a finite-difference gradient.  `fit$env$nPenalSubjGrad` counts the
   subject gradients dropped because the objective used the `badSolveObjfAdj` constant, and the fit warns once.

@@ -2,11 +2,13 @@
 ## is evaluated on the natural scale (#2004).
 
 test_that(".likPenaltyThetaTr() maps the mu-rewrite transforms", {
-  .ui <- list(boundedTransforms = list(
-    list(internalName = "rxBoundedTr.a", type = "log", lower = -Inf, upper = Inf),
-    list(internalName = "rxBoundedTr.b", type = "nlog", lower = -Inf, upper = Inf),
-    list(internalName = "rxBoundedTr.c", type = "log1p", lower = -Inf, upper = Inf)
-  ))
+  .ui <- list(
+    boundedTransforms = list(
+      list(internalName = "rxBoundedTr.a", type = "log", lower = -Inf, upper = Inf),
+      list(internalName = "rxBoundedTr.b", type = "nlog", lower = -Inf, upper = Inf),
+      list(internalName = "rxBoundedTr.c", type = "log1p", lower = -Inf, upper = Inf)
+    )
+  )
   .tr <- .likPenaltyThetaTr(.ui, c("rxBoundedTr.a", "d", "rxBoundedTr.b", "rxBoundedTr.c"))
   expect_identical(.tr$type, c(4L, 0L, 5L, 6L))
 })
@@ -17,7 +19,10 @@ test_that("a population penalty sees log/nlog/log1p thetas back-transformed", {
   .on <- .Call(
     `_nlmixr2est_likPenaltyActivate`,
     list(.nlmixr2LikPenaltyBuiltin("thetaL2")),
-    list(0:2), list(c(1, 0)), list(NULL), NA_integer_
+    list(0:2),
+    list(c(1, 0)),
+    list(NULL),
+    NA_integer_
   )
   on.exit(.likPenaltyDeactivate(), add = TRUE)
   expect_equal(.on, 1L)

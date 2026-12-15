@@ -292,10 +292,7 @@ nlmixr2LikPenaltyUdf <- function(spec) {
     if (is.na(.w)) {
       next
     }
-    .ret$type[.w] <- switch(.t$type,
-      logit = 1L, lower_exp = 2L, upper_exp = 3L,
-      log = 4L, nlog = 5L, log1p = 6L, 0L
-    )
+    .ret$type[.w] <- switch(.t$type, logit = 1L, lower_exp = 2L, upper_exp = 3L, log = 4L, nlog = 5L, log1p = 6L, 0L)
     .ret$lower[.w] <- .t$lower
     .ret$upper[.w] <- .t$upper
   }
