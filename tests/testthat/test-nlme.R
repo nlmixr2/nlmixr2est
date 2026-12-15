@@ -490,6 +490,34 @@ nmTest({
     }
   })
 
+  test_that(".nlmeGetTheta reports a negative combined2 prop as a positive sd", {
+    # nlme's varConstProp leaves prop's sign free; only its square matters
+    .ui <- rxode2::rxode2(function() {
+      ini({
+        tke <- 0.3
+        eta.ke ~ 0.1
+        add.sd <- 0.3
+        prop.sd <- 0.1
+      })
+      model({
+        ke <- tke * exp(eta.ke)
+        ipre <- 10 * exp(-ke * time)
+        ipre ~ add(add.sd) + prop(prop.sd) + combined2()
+      })
+    })
+    .fake <- structure(
+      list(
+        coefficients = list(fixed = c(tke = 0.3)),
+        modelStruct = list(varStruct = nlme::varConstProp(const = 0.3, prop = -0.1)),
+        sigma = 2
+      ),
+      class = "lme"
+    )
+    .th <- .nlmeGetTheta(.fake, .ui)
+    expect_equal(.th[["add.sd"]], 0.6)
+    expect_equal(.th[["prop.sd"]], 0.2)
+  })
+
   test_that(".nlmeGetOmega returns nlme's matrix in the ui's eta order (issue 1140)", {
     # 4 etas: the correlations of every eta pair, the 4th eta's included, land
     # in their own cells
