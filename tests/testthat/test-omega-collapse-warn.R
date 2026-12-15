@@ -208,6 +208,26 @@ test_that("omegas pinned on the upper bound are named", {
   expect_match(.msg, "omega at upper bound (initial x 5", fixed = TRUE)
   expect_lt(nchar(.msg), 75L)
   expect_lt(nchar(.omegaCollapseWarnMsg(c("eta.cl", "eta.v", "eta.ka", "eta.q"), 5, bound = TRUE, upper = TRUE)), 75L)
+  expect_lt(nchar(.omegaCollapseWarnMsg("eta.baseline.tumor.size", 5, bound = TRUE, upper = TRUE)), 75L)
+  # far past either bound: not enforced there (EM step or unbounded optimizer), so not "at" it
+  expect_identical(
+    .omegaCollapsed(.ini, c(eta.cl = 2, eta.v = 0.3, eta.ka = 0.5), 1e-3, boundUpper = 5)$upper,
+    character(0)
+  )
+  expect_identical(.omegaCollapsed(.ini, c(eta.cl = 1e-3, eta.v = 0.3, eta.ka = 0.5), 1e-3, 10)$bound, character(0))
+  .om[1, 1] <- 2
+  expect_identical(.omegaCollapseAtBound(.om0, .om, 5, upper = TRUE)$at, character(0))
+})
+
+test_that("the omega bounds are only taken from a bounded outer optimizer", {
+  .fit <- list(control = list(diagOmegaBoundUpper = 5, diagOmegaBoundLower = 100, outerOptBounded = TRUE))
+  expect_identical(.omegaCollapseBoundUpper(.fit), 5)
+  expect_identical(.omegaCollapseBoundLower(.fit), 100)
+  .fit$control$outerOptBounded <- FALSE
+  expect_identical(.omegaCollapseBoundUpper(.fit), NA_real_)
+  expect_identical(.omegaCollapseBoundLower(.fit), NA_real_)
+  expect_identical(.omegaCollapseBoundUpper(list(control = list(diagOmegaBoundUpper = 1))), NA_real_)
+  expect_identical(.omegaCollapseBoundUpper(list(control = NULL)), NA_real_)
 })
 
 test_that("a fit whose omega ends on the upper bound names it in runInfo", {

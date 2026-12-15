@@ -17,36 +17,49 @@
   .v
 }
 
-#' The diagonal omega lower-bound divisor a fit's optimizer enforced
+#' A diagonal omega bound a fit's optimizer enforced
 #'
 #' @param fit the finalized fit
-#' @return `diagOmegaBoundLower` from a FOCEi-family control, or `NA` when the
-#'   fit has no such bound
+#' @param name `"diagOmegaBoundLower"` or `"diagOmegaBoundUpper"`
+#' @return the bound from a FOCEi-family control, or `NA` when the fit has no
+#'   such bound or its outer optimizer ignores bounds
 #' @noRd
-.omegaCollapseBoundLower <- function(fit) {
+.omegaCollapseBound <- function(fit, name) {
   .ctl <- tryCatch(fit$control, error = function(e) NULL)
-  .v <- if (is.list(.ctl)) .ctl[["diagOmegaBoundLower"]] else NULL
-  .v <- suppressWarnings(as.double(.v))
+  if (!is.list(.ctl) || isFALSE(.ctl[["outerOptBounded"]])) {
+    return(NA_real_)
+  }
+  .v <- suppressWarnings(as.double(.ctl[[name]]))
   if (length(.v) != 1L || !is.finite(.v) || .v <= 1) {
     return(NA_real_)
   }
   .v
 }
 
+#' The diagonal omega lower-bound divisor a fit's optimizer enforced
+#'
+#' @param fit the finalized fit
+#' @return `diagOmegaBoundLower`, or `NA` (see `.omegaCollapseBound()`)
+#' @noRd
+.omegaCollapseBoundLower <- function(fit) .omegaCollapseBound(fit, "diagOmegaBoundLower")
+
 #' The diagonal omega upper-bound multiplier a fit's optimizer enforced
 #'
 #' @param fit the finalized fit
-#' @return `diagOmegaBoundUpper` from a FOCEi-family control, or `NA` when the
-#'   fit has no such bound
+#' @return `diagOmegaBoundUpper`, or `NA` (see `.omegaCollapseBound()`)
 #' @noRd
-.omegaCollapseBoundUpper <- function(fit) {
-  .ctl <- tryCatch(fit$control, error = function(e) NULL)
-  .v <- if (is.list(.ctl)) .ctl[["diagOmegaBoundUpper"]] else NULL
-  .v <- suppressWarnings(as.double(.v))
-  if (length(.v) != 1L || !is.finite(.v) || .v <= 1) {
-    return(NA_real_)
-  }
-  .v
+.omegaCollapseBoundUpper <- function(fit) .omegaCollapseBound(fit, "diagOmegaBoundUpper")
+
+#' Is a variance ratio within 1% of a bound ratio, on either side?
+#'
+#' Two-sided, so a value far past the bound (an optimizer or EM step that did
+#' not enforce it) is not reported as stopped on it.
+#' @param ratio final/initial variance ratios
+#' @param target the bound ratio, `bound` or `1/bound`
+#' @return logical vector
+#' @noRd
+.omegaCollapseNear <- function(ratio, target) {
+  is.finite(ratio) & ratio >= target / 1.01 & ratio <= target * 1.01
 }
 
 #' The initial values of the free diagonal omegas
@@ -106,7 +119,7 @@
     # within 1% of start/boundLower (start * boundUpper): the optimizer stopped
     # on the bound.  The variance is the bounded parameter only for an eta
     # outside any block.
-    .ratioAt <- .nm[.ok & (if (upper) .ratio >= bound / 1.01 else .ratio <= 1.01 / bound)]
+    .ratioAt <- .nm[.ok & .omegaCollapseNear(.ratio, if (upper) bound else 1 / bound)]
     .cmp <- .omegaCollapseAtBound(omega0, omega, bound, upper)
     .at <- if (!is.null(.cmp)) {
       c(.cmp$at, intersect(.ratioAt, intersect(.cmp$unknown, .omegaCollapseUnblocked(omega0))))
@@ -145,7 +158,7 @@
 #' @param boundLower the `diagOmegaBoundLower` divisor
 #' @param upper `TRUE` to test the upper variance bound (`diagOmegaBoundUpper`,
 #'   passed as `boundLower`) instead
-#' @return list with `at`, the etas within 1% of the bound, and `unknown`, the
+#' @return list with `at`, the etas within 1% of the bound (either side), and `unknown`, the
 #'   etas of blocks that could not be checked; `NULL` when the matrices do not
 #'   match
 #' @noRd
@@ -175,8 +188,9 @@
     if (is.null(.d0) || is.null(.d1)) {
       .unknown <- c(.unknown, rownames(omega)[.b])
     } else {
-      .hit <- if (upper) .d1^2 * boundLower <= 1.01 * .d0^2 else 1.01 * .d1^2 >= boundLower * .d0^2
-      .at <- c(.at, rownames(omega)[.b][is.finite(.d1) & .hit])
+      # .d0^2 / .d1^2 is the final/initial variance ratio of the bounded parameter
+      .hit <- .omegaCollapseNear(.d0^2 / .d1^2, if (upper) boundLower else 1 / boundLower)
+      .at <- c(.at, rownames(omega)[.b][.hit])
     }
   }
   list(at = .at, unknown = .unknown)
@@ -257,7 +271,7 @@
 #' @noRd
 .omegaCollapseWarnMsg <- function(etas, value, bound = FALSE, upper = FALSE) {
   .pre <- if (bound && upper) {
-    sprintf("omega at upper bound (initial x %s, diagOmegaBoundUpper): ", format(value))
+    sprintf("omega at upper bound (initial x %s): ", format(value))
   } else if (bound) {
     sprintf("omega at lower bound (initial/%s): ", format(value))
   } else {
