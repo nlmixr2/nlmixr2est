@@ -165,7 +165,7 @@ nmTest({
     expect_true(is.matrix(.fit$env$shrinkEbvSaem))
     # the same draws addCondDist() takes from the chains
     .ctl <- .fit$saemControl$mcmc
-    .cd <- addCondDist(.fit, nsamp = .ctl$nmc * (.ctl$niter[2] %/% 2L))
+    .cd <- addCondDist(.fit, nsamp = .fit$saemNmc * (.ctl$niter[2] %/% 2L))
     expect_identical(attr(.cd$condDist, "method"), "saem")
     expect_equal(.s["ebv var shrinkage (%)", "eta.v"], .cd$condDistShrinkage[["eta.v"]])
   })
