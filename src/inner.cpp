@@ -9171,20 +9171,21 @@ static void analyticOuterGradWarnDecline() {
 }
 
 // The objective at theta the gradient kernel reads, reusing the last one when it is there.
-static void analyticOuterGradObjective(double *theta) {
+static bool analyticOuterGradObjective(double *theta) {
   // The setup identifies FOCE even when its runtime interaction flag is true.
   bool objReused = false;
   if (_gradPooled.ok && !op_focei.fo) {
     objReused = foceiLik0At(theta);
     if (objReused) op_focei.nGradReuseInner++;
   } else foceiOfv0(theta);
+  return objReused;
 }
 
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
   op_focei.firstDeclineSite = 0;
   op_focei.calcGrad = 1;
-  analyticOuterGradObjective(theta);
+  bool objReused = analyticOuterGradObjective(theta);
   // #1051: an external likelihood contribution that changes the objective is
   // invisible to the kernel below -- the objective is right, the theta direction
   // is not, so the fit converges to a non-stationary point and reports success.
