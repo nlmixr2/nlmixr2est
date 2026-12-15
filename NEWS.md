@@ -28,10 +28,10 @@
 
 ## Bug fixes
 
-- `est = "saem"` on a model that mixes `linCmt()` with ODE states gave wrong estimates (residual errors stuck
-  at about 1 and the observation SD): the exact-Newton model of `nonMuThetaOpt = "newton"` put its sensitivity
-  states ahead of the `linCmt()` compartments, so the dose went to a sensitivity state.  That model now solves
-  the linear part as ODEs, numbered as the saem model, so the Newton step is kept and the dose lands correctly.
+- `est = "saem"` gave wrong estimates for a model that mixes `linCmt()` with ODE states (residual error
+  parameters were inflated, e.g. a proportional error of 1.0 instead of 0.1): the exact-Newton model of
+  `nonMuThetaOpt = "newton"` put its sensitivity states ahead of the `linCmt()` compartments, so the dose went
+  to a sensitivity state.  That model now solves the linear part as ODEs, numbered as in the saem model.
 
 - The analytic outer gradient (`fast = TRUE`) now also skips a subject whose solve failed, in the Gaussian and
   the `ll()` core, instead of declining to a finite-difference gradient.  `fit$env$nPenalSubjGrad` counts the
