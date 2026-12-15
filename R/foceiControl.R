@@ -96,6 +96,9 @@
   # the agqCenter="start" grid a stieltjes fit saves for posthoc; a
   # foceiControl() does not keep it
   "agqStartGrid",
+  # a default Laplace fit's own use of detHessian = "conditional"
+  # (.laplaceGaussInScope(), R/focei.R)
+  "detHessFd",
   # trust-region inner tolerance (trustFterm and trustMterm) of the
   # covariance step's inner problems; NULL derives each from the
   # fit's (the probe-tolerance rule, src/inner.cpp CovInnerTolGuard)
