@@ -210,6 +210,11 @@ test_that("iovMethod='collapsed' imposes both constraints exactly", {
   expect_length(grep("^rx[.]", names(.f)), 0L)
   expect_length(grep("^rx[.]", names(.f$env$ranef)), 0L)
   expect_true("eta.cl" %in% names(.f$env$ranef))
+  # the parameter tables report tcl too, not its copies (#2007)
+  expect_equal(names(.f$theta), c("tka", "tcl", "tv", "add.sd"))
+  expect_equal(rownames(.f$parFixedDf), names(.f$theta))
+  expect_equal(rownames(.f$parFixed), names(.f$theta))
+  expect_equal(.f$parFixedDf["tcl", "Estimate"], .f$theta[["tcl"]])
 
   # for K = 2 the deviations are exactly antisymmetric within a subject,
   # because b_i is defined as the subject's mean over occasions

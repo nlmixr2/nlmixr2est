@@ -393,6 +393,62 @@ test_that(".saemIovCollapsedParts splits the CS block into Omega and Psi", {
   expect_equal(.p$psi[["iov.cl"]], 0.4 - 0.3) # diagonal minus off-diagonal
 })
 
+test_that(".saemIovRestoreParFixed reports the copies as the user's theta (#2007)", {
+  .ui <- rxode2::rxUiDecompress(.twoLevelModel())
+  .ui$iniDf <- local({
+    .ini <- .ui$iniDf
+    .ini$est[.ini$name == "eta.cl"] <- 0.04
+    .ini
+  })
+  .rows <- c("tka", "tv", "add.sd", "rx.tcl.1", "rx.tcl.2")
+  .pf <- data.frame(
+    Estimate = c(0.3, 3.4, 1, 1.05, 1.05),
+    SE = c(0.1, 0.05, 0.05, 0.07, 0.08),
+    `%RSE` = NA_real_,
+    `Back-transformed` = c(exp(0.3), exp(3.4), 1, exp(1.05), exp(1.05)),
+    `CI Lower` = NA_real_,
+    `CI Upper` = NA_real_,
+    `BSV(CV%)` = c(40, 13, NA, 22, 22),
+    `Shrink(SD)%` = c(1, 16, NA, -1.5, 5.4),
+    row.names = .rows,
+    check.names = FALSE
+  )
+  .cov <- diag(c(0.01, 0.0025, 0.0025, 0.0049, 0.0064))
+  dimnames(.cov) <- list(.rows, .rows)
+  .cov["rx.tcl.1", "rx.tcl.2"] <- .cov["rx.tcl.2", "rx.tcl.1"] <- 0.003
+  .env <- new.env(parent = emptyenv())
+  .env$ui <- .ui
+  .env$parFixedDf <- .pf
+  .env$parFixed <- .updateParFixedApplySig(.pf, digits = 3L, ci = 0.95, fixedNames = character(0))
+  .env$cov <- .cov
+  .env$control <- list(ci = 0.95, sigdigTable = 3L)
+  .info <- list(
+    levels = c(1, 2),
+    origIniDf = .ui$iniDf,
+    pars = data.frame(iov = "iov.cl", theta = "tcl", eta = "eta.cl", stringsAsFactors = FALSE)
+  )
+  .parts <- list(theta = c(iov.cl = 1.05))
+  .saemIovRestoreParFixed(.env, .info, .parts)
+
+  .df <- .env$parFixedDf
+  # one row on the user's name, in the user's theta order
+  expect_equal(rownames(.df), c("tka", "tcl", "tv", "add.sd"))
+  expect_equal(rownames(.env$parFixed), rownames(.df))
+  expect_equal(.df["tcl", "Estimate"], 1.05)
+  # the SE of the copies' shared mean, by the delta method
+  .se <- sqrt(0.0049 + 0.0064 + 2 * 0.003) / 2
+  expect_equal(.df["tcl", "SE"], .se)
+  expect_equal(.df["tcl", "%RSE"], .se / 1.05 * 100)
+  expect_equal(.df["tcl", "Back-transformed"], exp(1.05))
+  expect_equal(.df["tcl", "CI Lower"], exp(1.05 - stats::qnorm(0.975) * .se))
+  expect_equal(.df["tcl", "CI Upper"], exp(1.05 + stats::qnorm(0.975) * .se))
+  # BSV from the restored between-subject eta, not an occasion copy's
+  expect_equal(.df["tcl", "BSV(CV%)"], sqrt(exp(0.04) - 1) * 100)
+  expect_true(is.na(.df["tcl", "Shrink(SD)%"]))
+  # the other rows are untouched
+  expect_equal(.df[c("tka", "tv", "add.sd"), ], .pf[c("tka", "tv", "add.sd"), ])
+})
+
 test_that(".saemIovInfo takes the occasion level from the base condition", {
   # eta.v repeats eta.cl's block at the id level (condition "id:same:eta.cl")
   # nolint start: object_usage_linter. rxode2 ini()/model() are NSE blocks:
