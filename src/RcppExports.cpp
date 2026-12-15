@@ -3,6 +3,7 @@
 
 #include "../inst/include/nlmixr2est.h"
 #include "../inst/include/nlmixr2est_types.h"
+#include <RcppArmadillo.h>
 #include <RcppEigen.h>
 #include <Rcpp.h>
 #include <string>
@@ -688,6 +689,16 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
     rcpp_result_gen = Rcpp::wrap(vaeOuterSolve_(thVals, ebes, cols, cores, tol));
     return rcpp_result_gen;
+END_RCPP
+}
+// foceiGradShareSweep
+void foceiGradShareSweep(bool on);
+RcppExport SEXP _nlmixr2est_foceiGradShareSweep(SEXP onSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< bool >::type on(onSEXP);
+    foceiGradShareSweep(on);
+    return R_NilValue;
 END_RCPP
 }
 // foceiGradPooledDirect_

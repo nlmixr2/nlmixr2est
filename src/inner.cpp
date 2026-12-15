@@ -24279,6 +24279,49 @@ static int adjRefusedFlag(const FoceiGradPooledSetup &G, bool needE0, int nsub, 
   }
   return site;
 }
+// The forward gradient and the sweep Hessian of one trust point share ONE forward solve: the gradient call runs
+// the Hessian's sweep solve (the same second-order model, the same column map) and keeps it for the Hessian call
+// that follows at the same theta and etas (foceiHessianSolveAll takes it).  FOCEI only; set from R around the pair.
+static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vector<double> &theta,
+                                   const arma::mat &eta, int cores, std::vector<VaeOuterE> &base,
+                                   std::vector<arma::mat> &corr, const std::vector<VaeOuterE> *pop,
+                                   std::vector<arma::mat> &corr0, std::vector<VaeOuterE> *raw = nullptr);
+struct SweepShare {
+  bool on = false, valid = false;
+  std::vector<double> theta;
+  arma::mat eta;
+  std::vector<VaeOuterE> base;
+  std::vector<arma::mat> corr;
+  void clear() { valid = false; base.clear(); corr.clear(); }
+};
+static SweepShare _sweepShare;
+//[[Rcpp::export]]
+void foceiGradShareSweep(bool on) {
+  _sweepShare.on = on;
+  _sweepShare.clear();
+}
+static bool sweepShareSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &eta,
+                            int cores, bool isFoce, std::vector<VaeOuterE> &Es) {
+  _sweepShare.clear();
+  if (!_sweepShare.on) return false;
+  if (isFoce || G.isLL || G.nAGQ > 1 || op_focei.conditionalDetRequested) return false;
+  if (!foceiHessianSweepOn(G) || (int)thVals.size() != op_focei.ntheta ||
+      !std::equal(thVals.begin(), thVals.end(), op_focei.fullTheta)) return false;
+  FoceiHessianProbes probes;
+  probes.reset();
+  std::vector<VaeOuterE> base((size_t)eta.n_rows);
+  std::vector<arma::mat> corr, corr0;
+  std::vector<VaeOuterE> raw((size_t)eta.n_rows);
+  if (!foceiHessianSweepSolve(G, thVals, eta, cores, base, corr, nullptr, corr0, &raw)) return false;
+  for (size_t i = 0; i < raw.size(); ++i) raw[i].ok = base[i].ok;
+  Es = std::move(raw);
+  _sweepShare.theta = thVals;
+  _sweepShare.eta = eta;
+  _sweepShare.base = std::move(base);
+  _sweepShare.corr = std::move(corr);
+  _sweepShare.valid = true;
+  return true;
+}
 // the solves of every subject at the kernels' etas.  On the adjoint route one that seeds the sweeps; false: that
 // route declined (the site is recorded)
 static bool gradPooledSolveAll(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
@@ -24291,7 +24334,10 @@ static bool gradPooledSolveAll(const FoceiGradPooledSetup &G, const std::vector<
     if ((int)esNewton.size() == nsub) {   // already solved at ebesUse
       Es = std::move(esNewton);
       op_focei.nGradReuseNewton++;
-    } else outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebesUse, G, cores, op, nsub, neta, Es);
+    } else {
+      if (sweepShareSolve(G, thVals, ebesUse, cores, isFoce, Es)) return true;
+      outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebesUse, G, cores, op, nsub, neta, Es);
+    }
     return true;
   }
   int site = 0;
@@ -32859,6 +32905,7 @@ struct HsCtx {
   int agq = 0;
   const arma::vec *sg = nullptr, *sd = nullptr;
   const arma::mat *sa = nullptr, *sb = nullptr;
+  std::vector<VaeOuterE> *raw = nullptr;   // keeps each subject's solve as the model gave it (before the expansion)
 };
 // the eta = 0 trajectory's seed: the weight on R0 alone
 static int hsSeedPop(int cSub, int nobs, int nOut, double *outSeed, int *pairSet, const HsCtx &X) {
@@ -32895,6 +32942,7 @@ static void hsSeedEtaKernel(int cSub, int nobs, const HsCtx &X, VaeOuterE &E, co
 static int hsSeedEta(int cSub, int nobs, int nOut, double *outSeed, int *pairSet, const HsCtx &X, VaeOuterE &E) {
   const FoceiGradPooledSetup &G = *X.G;
   const int ne = G.neta;
+  if (X.raw != nullptr) (*X.raw)[(size_t)cSub] = E;
   if (!foceiHessianExpand(E, G)) return -1;
   (*X.pre)[(size_t)cSub] = 1;
   GradPooledBlocks obs;
@@ -33037,7 +33085,7 @@ static bool hsCorrectionPop(const FoceiGradPooledSetup &g, int id, const std::ve
 static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vector<double> &theta,
                                    const arma::mat &eta, int cores, std::vector<VaeOuterE> &base,
                                    std::vector<arma::mat> &corr, const std::vector<VaeOuterE> *pop,
-                                   std::vector<arma::mat> &corr0) {
+                                   std::vector<arma::mat> &corr0, std::vector<VaeOuterE> *raw) {
   const int ns = (int)base.size(), ne = g.neta, nz = g.hsNz, nDir = (int)g.hsTan.size() / nz;
   const int nmf = nDir - g.nsg, ndir = g.nd + g.nsg;
   rx_solving_options *op = getSolvingOptions(rx);
@@ -33047,6 +33095,7 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
   std::vector<arma::mat> Q((size_t)ns);
   for (int d = 0; d < nDir; ++d) par[(size_t)d] = d;
   HsCtx X{&g, op, &base, &pre, &ok, &gam, &del, &Q, pop, false};
+  X.raw = raw;
   std::vector<VaeOuterE> pop2;
   std::vector<char> pre2((size_t)ns, 0);
   std::vector<int> ok2((size_t)ns, 0);
@@ -33189,7 +33238,15 @@ static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup
   };
   // FOCE (R0 frozen at eta = 0): the trajectory at eta = 0 first, its variance seeds the sweep at eta-hat
   if (frozen && sweep && !model.population(population)) return false;
-  if (sweep) {
+  const bool shared = sweep && !frozen && _sweepShare.valid && _sweepShare.theta == theta &&
+    _sweepShare.eta.n_rows == d.eta.n_rows && _sweepShare.eta.n_cols == d.eta.n_cols &&
+    arma::approx_equal(_sweepShare.eta, d.eta, "absdiff", 0.0);
+  if (shared) {   // the gradient call at this point already ran the sweep solve
+    base = std::move(_sweepShare.base);
+    corr = std::move(_sweepShare.corr);
+    corr0.clear();
+    _sweepShare.clear();
+  } else if (sweep) {
     d.probes->reset();
     if (!foceiHessianSweepSolve(g,theta,d.eta,model.cores,base,corr,frozen ? &population : nullptr,corr0)) return false;
   } else if (!solve(d.eta,base)) return false;

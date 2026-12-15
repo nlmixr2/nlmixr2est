@@ -1203,6 +1203,11 @@ is.latex <- function() {
       # cannot be accepted: value only
       return(list(value = .v, gradient = .inc$gm, hessian = .inc$hm))
     }
+    if (identical(curvature$method, "analytic")) {
+      # the gradient and the sweep Hessian of this point share one forward solve
+      foceiGradShareSweep(TRUE)
+      on.exit(foceiGradShareSweep(FALSE), add = TRUE)
+    }
     .g <- .trustOuterGuard(gr(x), state)
     if (length(.g) != .n || !all(is.finite(.g))) {
       return(.reject)
