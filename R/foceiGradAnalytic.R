@@ -1014,7 +1014,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .adj <- if (is.null(.dirLL)) .foceiAdjointSplit(.ui, .dir)
   .why <- .foceiAdjointWhy$split
   if (!is.null(.adj)) {
-    .am <- .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj)
+    .am <- .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj, unify = nlmixr2global$foceiUnifyInner)
     if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am, sweepOnly = .foceiAdjointSweepOnly(.ui)))) {
       return(.am)
     }
