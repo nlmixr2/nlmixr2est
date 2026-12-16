@@ -34,6 +34,25 @@
 
 ### Bug fixes
 
+- FOCEi now includes the gradient of an eta inside a `linCmt()` initial
+  amount (`central(0) <- c0 * v`), which was missing, so such fits match
+  the equivalent ODE model. `fast = TRUE` falls back to the
+  finite-difference outer gradient for these models
+  (nlmixr2/rxode2#1843).
+
+- An `lnorm()` or
+  [`boxCox()`](https://nlmixr2.github.io/nlmixr2est/reference/boxCox.md)
+  endpoint with a [`dnorm()`](https://rdrr.io/r/stats/Normal.html),
+  [`dt()`](https://rdrr.io/r/stats/TDist.html) or
+  [`dcauchy()`](https://rdrr.io/r/stats/Cauchy.html) likelihood now
+  stops before fitting when it has uncensored observations with
+  `DV <= 0`,
+  e.g. `9 DV <= 0 on lnorm endpoint 'cp' with a t likelihood; drop or censor them`.
+  The clamped `log(DV)` lowered the objective, and FOCEi’s `fast = TRUE`
+  and `fast = FALSE` routes clamped it differently; a normal likelihood
+  keeps the [\#1510](https://github.com/nlmixr2/nlmixr2est/issues/1510)
+  warning ([\#1636](https://github.com/nlmixr2/nlmixr2est/issues/1636)).
+
 - The analytic outer gradient (`fast = TRUE`) now also skips a subject
   whose solve failed, in the Gaussian and the `ll()` core, instead of
   declining to a finite-difference gradient. `fit$env$nPenalSubjGrad`

@@ -436,7 +436,7 @@ agqControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x598b4df7d360>
+#> <bytecode: 0x5745e8a39fd8>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
