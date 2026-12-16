@@ -365,6 +365,150 @@ test_that("after the fit, a failed covariance falls back to the listed sa/imp in
   expect_identical(foceiControl(covFallback = list(r = c("s", "sa")))$covFallback, list(r = c("s", "sa")))
 })
 
+test_that("a fallback to sa/imp runs with the control's covSa*/covImp* options", {
+  .fit <- list(env = new.env(parent = emptyenv()))
+  .fit$env$foceiControl <- foceiControl(
+    covMethod = "r,s",
+    covFallback = list("r,s" = c("imp", "sa")),
+    covImpIsample = 500L,
+    covImpSeed = 7L,
+    covSaNCov = 50L,
+    covSaWarmStart = FALSE
+  )
+  .fit$env$covMethod <- "failed"
+  .calls <- new.env(parent = emptyenv())
+  .calls$ctl <- list()
+  local_mocked_bindings(
+    .covRecompute = function(fit, method, control = NULL) {
+      .calls$ctl[[method]] <- control
+      list(covMethod = method, control = control)
+    },
+    .covInstallResult = function(env, r, warn = FALSE, what = r$covMethod) {
+      # imp gives no covariance, so sa is tried next
+      if (identical(what, "imp")) {
+        return(FALSE)
+      }
+      .calls$installed <- r
+      env$covMethod <- what
+      TRUE
+    }
+  )
+  expect_true(.covFallbackAfterFit(.fit))
+  expect_identical(.calls$ctl$imp, impCovControl(isample = 500L, impSeed = 7L))
+  expect_identical(.calls$ctl$sa, saControl(nSaCov = 50L, warmStart = FALSE))
+  # the recompute's own result is the one installed, with its options recorded
+  expect_identical(.calls$installed, list(covMethod = "sa", control = .calls$ctl$sa))
+  expect_identical(.fit$env$covOptions$sa, unclass(saControl(nSaCov = 50L, warmStart = FALSE)))
+  expect_null(.fit$env$covOptions$imp)
+  # none set: the defaults
+  .fit$env$foceiControl <- foceiControl(covMethod = "r,s", covFallback = list("r,s" = c("imp", "sa")))
+  .fit$env$covMethod <- "failed"
+  .calls$ctl <- list()
+  expect_true(.covFallbackAfterFit(.fit))
+  expect_identical(.calls$ctl, list(imp = impCovControl(), sa = saControl()))
+  # an install that is not the method asked for records no options for it
+  .fit$env$covOptions <- NULL
+  .fit$env$covMethod <- "failed"
+  local_mocked_bindings(
+    .covInstallResult = function(env, r, warn = FALSE, what = r$covMethod) {
+      env$covMethod <- "linFim"
+      TRUE
+    }
+  )
+  expect_true(.covFallbackAfterFit(.fit))
+  expect_null(.fit$env$covOptions)
+  # a control saved before the options existed also gets the defaults
+  expect_identical(.covRecomputeControlFrom(list(), "sa"), saControl())
+  expect_identical(.covRecomputeControlFrom(list(), "imp"), impCovControl())
+})
+
+test_that("covSa*/covImp* options are checked, default as their controls do, and deparse", {
+  .ctl <- foceiControl()
+  for (.m in names(.covRecomputeOpt)) {
+    .o <- .covRecomputeOpt[[.m]]
+    .def <- unclass(do.call(.covRecomputeFun[[.m]], list()))
+    for (.n in names(.o)) {
+      expect_identical(.ctl[[.n]], .def[[.o[[.n]]]], info = .n)
+    }
+  }
+  expect_identical(foceiControl(covImpIsample = 500)$covImpIsample, 500L)
+  # every option, set away from its default, reaches its covariance control
+  .all <- foceiControl(
+    covSaNBurn = 10L,
+    covSaNEm = 20L,
+    covSaNCov = 30L,
+    covSaSeed = 40L,
+    covSaWarmStart = FALSE,
+    covSaAutoStop = FALSE,
+    covImpNIter = 3L,
+    covImpIsample = 500L,
+    covImpSeed = 7L,
+    covImpCrossLegs = 4L
+  )
+  expect_identical(
+    .covRecomputeControlOf(list(control = .all), "sa"),
+    saControl(nBurn = 10L, nEm = 20L, nSaCov = 30L, seed = 40L, warmStart = FALSE, saCovAutoStop = FALSE)
+  )
+  expect_identical(
+    .covRecomputeControlOf(list(control = .all), "imp"),
+    impCovControl(nIter = 3L, isample = 500L, impSeed = 7L, covCrossLegs = 4L)
+  )
+  expect_error(foceiControl(covImpIsample = 0), "covImpIsample")
+  expect_error(foceiControl(covImpCrossLegs = 3), "covImpCrossLegs")
+  expect_error(foceiControl(covSaWarmStart = "a"), "covSaWarmStart")
+  expect_error(foceiControl(covSaNCov = 0), "covSaNCov")
+  .ctl <- foceiControl(covImpIsample = 500L, covSaNCov = 50L)
+  .d <- deparse1(rxode2::rxUiDeparse(.ctl, "ctl"))
+  expect_match(.d, "covImpIsample", fixed = TRUE)
+  expect_match(.d, "covSaNCov", fixed = TRUE)
+  .back <- eval(rxode2::rxUiDeparse(.ctl, "ctl")[[3]])
+  for (.n in .covRecomputeArgNames()) {
+    expect_identical(.back[[.n]], .ctl[[.n]], info = .n)
+  }
+  expect_false(grepl("covImp|covSa", deparse1(rxode2::rxUiDeparse(foceiControl(), "ctl"))))
+})
+
+test_that("every estimation control takes the same covSa*/covImp* options", {
+  # saem's own "sa" covariance is its covariance phase, so it takes only imp's
+  .ctls <- list(
+    foceiControl = c("sa", "imp"),
+    saemControl = "imp",
+    nlmeControl = c("sa", "imp"),
+    vaeControl = c("sa", "imp")
+  )
+  .set <- list(sa = list(covSaNCov = 50L, covSaWarmStart = FALSE), imp = list(covImpIsample = 500L, covImpSeed = 7L))
+  .want <- list(sa = saControl(nSaCov = 50L, warmStart = FALSE), imp = impCovControl(isample = 500L, impSeed = 7L))
+  for (.f in names(.ctls)) {
+    .fun <- get(.f)
+    .m <- .ctls[[.f]]
+    expect_identical(
+      intersect(names(formals(.fun)), .covRecomputeArgNames()),
+      .covRecomputeArgNames(.m),
+      info = .f
+    )
+    .def <- .fun()
+    for (.mm in .m) {
+      # defaults are the covariance control's own
+      expect_identical(
+        .covRecomputeControlOf(list(control = .def), .mm),
+        do.call(.covRecomputeFun[[.mm]], list()),
+        info = .f
+      )
+    }
+    .ctl <- do.call(.fun, unlist(unname(.set[.m]), recursive = FALSE))
+    for (.mm in .m) {
+      expect_identical(.covRecomputeControlOf(list(control = .ctl), .mm), .want[[.mm]], info = paste(.f, .mm))
+    }
+    # checked by the one helper, naming the option
+    expect_error(.fun(covImpIsample = 0), "covImpIsample", info = .f)
+    # and deparsed
+    .back <- eval(rxode2::rxUiDeparse(.ctl, "ctl")[[3]])
+    for (.n in .covRecomputeArgNames(.m)) {
+      expect_identical(.back[[.n]], .ctl[[.n]], info = paste(.f, .n))
+    }
+  }
+})
+
 test_that("a theta-only \"r,s\" fit keeps its \"r\" and \"s\" covariances to switch to", {
   skip_on_cran()
   .m <- function() {

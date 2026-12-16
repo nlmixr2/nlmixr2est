@@ -201,7 +201,7 @@ nlmixr2ObjGrad <- function(
       }
       .control$maxOuterIterations <- 0L # no outer step: the gradient is at THIS theta
       .control$calcTables <- FALSE
-      .control$covMethod <- 0L
+      .control <- .covNoneControl(.control)
       .control$skipCov <- fit$skipCov
       .control[names(update)] <- update
       if (forceFast) {
