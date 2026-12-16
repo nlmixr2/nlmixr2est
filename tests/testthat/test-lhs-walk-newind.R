@@ -76,7 +76,9 @@ test_that(".rxode2Optional() reports each entry from rxode2's pointer table", {
     adjJacSet = list(135L, "rxode2AdjJacSet"),
     adjJac2Set = list(136L, "rxode2AdjJac2Set"),
     adjCheckSet = list(138L, "rxode2AdjCheckSet"),
-    adjCheckStat = list(139L, "rxode2AdjCheckStat")
+    adjCheckStat = list(139L, "rxode2AdjCheckStat"),
+    lhsStoreSet = list(147L, "rxLhsStoreSet"),
+    lhsStoreGet = list(148L, "rxLhsStoreGet")
   )
   .in <- function(p) {
     vapply(.slots, function(s) length(p) > s[[1]] && names(p)[s[[1]] + 1L] == s[[2]], logical(1))

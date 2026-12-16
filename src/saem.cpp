@@ -79,6 +79,11 @@ bool _warnAtolRtol=false;
 // skips par_solve and reuses the states already in the solve buffers, recomputing
 // only the per-observation log-likelihood (phi0 params are independent of the ODE).
 static bool _saemFreezeOde=false;
+// Read SAEM's predictions from rxode2's per-record lhs store (nmLhsStoreGet())
+// instead of calling calc_lhs() again (#1350)
+static bool _saemLhsStore = false;
+// subjects whose predictions came from that store, for the tests
+static double _saemLhsStoreN = 0;
 static std::vector<double> _saemFtCache;
 static std::vector<double> _saemYtrCache;
 static std::vector<double> _saemFaCache;
@@ -8595,10 +8600,18 @@ static void saemSetBaseTolFactor(double base) {
 static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
   rx_solving_options *op = getSolvingOptions(_rx);
   const bool hasCens = hasRxCens(_rx), hasLimit = hasRxLimit(_rx);
+  // the store holds this call's solve only when the ODEs were solved
+  const bool useStore = _saemLhsStore && !_saemFreezeOde;
   for (int id = 0; id < _Nnlmixr2; ++id) {
     rx_solving_options_ind *ind = getSolvingOptionsInd(_rx, id);
     double *lhs = getIndLhs(ind);
-    iniSubjectE(id, 1, ind, op, _rx, saem_inis);
+    int nlhs = 0;
+    const double *stored = useStore ? nmLhsStoreGet(_rx, id, &nlhs) : NULL;
+    if (stored == NULL) {
+      iniSubjectE(id, 1, ind, op, _rx, saem_inis);
+    } else {
+      _saemLhsStoreN++;
+    }
     LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       setIndIdx(ind, j);
@@ -8606,22 +8619,27 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
       int evid = getIndEvid(ind, kk);
       // Only observations are read; dose rows feed nothing downstream.
       if (evid != 0) continue;
-      lhsWalkRecord(ind, j, lhsWalk);
-      saem_lhs((int)id, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
+      const double *row = lhs;
+      if (stored != NULL) {
+        row = stored + (size_t)j * (size_t)nlhs;
+      } else {
+        lhsWalkRecord(ind, j, lhsWalk);
+        saem_lhs((int)id, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
+      }
       const double cens = hasCens ? getIndCens(ind, kk) : 0.0;
       const double limit = hasLimit ? getIndLimit(ind, kk) : R_NegInf;
       const uword nSens = _saemPhi0SensIx.n_elem;
       const bool censSens = _saemPhi0SensCensIx.n_elem == 2 * nSens;
       for (uword c = 0; c < nSens && (uword)elt < _saemPhi0SensG.n_rows; ++c) {
         int ix = _saemPhi0SensIx(c);
-        double d = (ix >= 0) ? lhs[ix] : 0.0;
+        double d = (ix >= 0) ? row[ix] : 0.0;
         if (censSens && ix >= 0) {
-          d = saemGenLikCensD(lhs, cens, limit, d, lhs[_saemPhi0SensCensIx(c)],
-                              lhs[_saemPhi0SensCensIx(nSens + c)]);
+          d = saemGenLikCensD(row, cens, limit, d, row[_saemPhi0SensCensIx(c)],
+                              row[_saemPhi0SensCensIx(nSens + c)]);
         }
         _saemPhi0SensG(elt, c) = d;
       }
-      double cur = saemGenLikCens(lhs, cens, limit, lhs[0]);
+      double cur = saemGenLikCens(row, cens, limit, row[0]);
       if (std::isnan(cur)) {
         cur = 1.0e99;
         hasNan = true;
@@ -8849,6 +8867,30 @@ static inline void saemSetLhsInis() {
   saem_inis = rxInner.update_inis;
 }
 
+// Turns rxode2's lhs store on for SAEM's own solve when rxode2 has it, the
+// pooled general-likelihood route is off and
+// options(nlmixr2est.saemLhsStore=FALSE) does not ask for the calc_lhs() read
+static void saemLhsStoreSetup() {
+  _saemLhsStore = false;
+  if (_saemPhi1PoolActive || nmLhsStoreSet == NULL || nmLhsStoreGet == NULL) return;
+  SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.saemLhsStore"));
+  if (!Rf_isNull(o) && !Rf_asLogical(o)) return;
+  _saemLhsStore = nmLhsStoreSet(_rx, 1) > 0;
+}
+
+// Frees the store once the fit no longer solves
+static void saemLhsStoreDone() {
+  if (_saemLhsStore) nmLhsStoreSet(_rx, 0);
+  _saemLhsStore = false;
+}
+
+//[[Rcpp::export]]
+double saemLhsStoreN_(bool reset) {
+  double ret = _saemLhsStoreN;
+  if (reset) _saemLhsStoreN = 0;
+  return ret;
+}
+
 //[[Rcpp::export]]
 SEXP saem_do_pred(SEXP in_phi, SEXP in_evt, SEXP in_opt) {
   List opt = List(in_opt);
@@ -8860,6 +8902,7 @@ SEXP saem_do_pred(SEXP in_phi, SEXP in_evt, SEXP in_opt) {
   _saemPhi0SensG.reset();
   saemSetLhsInis();
   _rx=getRxSolve_();
+  saemLhsStoreSetup();
   mat evt = as<mat>(in_evt);
   saem_state_t dummy_st;
   if (opt.containsElementNamed("maxOdeRecalc")) dummy_st._saemMaxOdeRecalc = abs(as<int>(opt["maxOdeRecalc"]));
@@ -8868,6 +8911,7 @@ SEXP saem_do_pred(SEXP in_phi, SEXP in_evt, SEXP in_opt) {
   if (opt.containsElementNamed("ue")) dummy_st._saemUE = as<mat>(opt["ue"]);
   current_saem_state = &dummy_st;
   mat gMat = user_function(phi, evt, opt);
+  saemLhsStoreDone();
   current_saem_state = nullptr;
   vec g = gMat.col(0);
   return wrap(g);
@@ -8884,6 +8928,7 @@ SEXP saem_fit(SEXP xSEXP) {
   // if (rxSingleSolve == NULL) rxSingleSolve = (rxSingleSolve_t) R_GetCCallable("rxode2","rxSingleSolve");
   saemSetLhsInis();
   _rx=getRxSolve_();
+  saemLhsStoreSetup();
 
   saem_state_t dummy_st;
   if (opt.containsElementNamed("maxOdeRecalc")) dummy_st._saemMaxOdeRecalc = abs(as<int>(opt["maxOdeRecalc"]));
@@ -8897,6 +8942,7 @@ SEXP saem_fit(SEXP xSEXP) {
   saem.set_fn(user_function);
 
   saem.saem_fit();
+  saemLhsStoreDone();
 
   int _saemNsub = (int)getRxNsub(_rx);
   NumericVector _saemTf(_saemNsub);
