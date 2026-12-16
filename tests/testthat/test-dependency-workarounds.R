@@ -272,7 +272,7 @@ test_that("the carry-cap probe gives 8 when rxode2's count fails or is no count"
   "and this block; if no entry is left, also the rest of the rxode2Optional machinery:",
   "src/rxode2Optional.h (and its entry in src/Makevars.in HEADERS), iniRxode2Optional() and rxode2Optional() in src/inner.cpp,",
   "their registration in src/init.c, .rxode2Optional() in R/zzz.R (and its uses in",
-  "R/tablePool.R and test-table-pool.R) and its tests in test-lhs-walk-newind.R"
+  "R/tablePool.R, test-table-pool.R and test-saem-lhs-store.R) and its tests in test-lhs-walk-newind.R"
 )
 
 # The slot-104 block's warning for the installed rxode2
@@ -371,6 +371,42 @@ test_that("slot-113 work-around: warns only for a release with rxDfSolveRefused(
 test_that("slot-113 work-around: rxode2's rxDfSolveRefused()", {
   skip_on_cran()
   .w <- .depSlot113Warning()
+  if (!is.null(.w)) {
+    warning(.w, call. = FALSE)
+  }
+  succeed()
+})
+
+.depSlot147Remove <- paste(
+  "rxode2's rxLhsStoreSet()/rxLhsStoreGet() (slots 147-148): remove nmLhsStoreSet and",
+  "nmLhsStoreGet from src/rxode2Optional.h and their rows of rxode2OptionalSlots in",
+  "src/inner.cpp; the NULL check in saemLhsStoreSetup() and the calc_lhs() fallback of",
+  "user_function() (src/saem.cpp); the skip in test-saem-lhs-store.R; the lhsStore rows in",
+  "test-lhs-walk-newind.R; and this block"
+)
+
+# The slot-147 block's warning for the installed rxode2
+.depSlot147Warning <- function(present = .rxode2Optional()[["lhsStoreSet"]]) {
+  .depWorkaroundWarning(.rxode2Version(), "5.1.8.9000", .depSlot147Remove, present = present)
+}
+
+.depBlocks$slot147 <- list(
+  remove = .depSlot147Remove,
+  anchor = "saem.cpp",
+  symbols = c("nmLhsStoreSet", "nmLhsStoreGet", "lhsStoreSet", "lhsStoreGet")
+)
+
+test_that("slot-147 work-around: warns only for a release with rxLhsStoreSet()", {
+  local_mocked_bindings(.rxode2Version = .depVersion519)
+  expect_null(.depSlot147Warning(present = FALSE))
+  expect_match(.depSlot147Warning(present = TRUE), "rxode2 5.1.9 is a release after 5.1.8.9000", fixed = TRUE)
+  local_mocked_bindings(.rxode2Version = .depVersionDev)
+  expect_null(.depSlot147Warning(present = TRUE))
+})
+
+test_that("slot-147 work-around: rxode2's rxLhsStoreSet()", {
+  skip_on_cran()
+  .w <- .depSlot147Warning()
   if (!is.null(.w)) {
     warning(.w, call. = FALSE)
   }

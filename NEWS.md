@@ -557,6 +557,10 @@
   `fit$PWRES` is an alias for the column (#1390).
 - SAEM no longer evaluates the model on dose records when it reads its
   predictions after each solve; estimates are unchanged (#1350).
+- SAEM reads each observation's prediction from the value rxode2 computed
+  during the solve, when the installed rxode2 offers that (`rxLhsStoreSet()`),
+  instead of evaluating the model again.  Estimates are unchanged;
+  `options(nlmixr2est.saemLhsStore = FALSE)` restores the old read (#1350).
 
 - `addCondDist(fit)` samples each subject's conditional distribution of the
   etas at the final estimates of a fit from any estimation method and stores
