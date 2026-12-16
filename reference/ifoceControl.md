@@ -370,7 +370,7 @@ ifoceControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5559fb40c368>
+#> <bytecode: 0x64947a868c48>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
