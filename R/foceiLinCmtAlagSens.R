@@ -8,6 +8,10 @@
 # This file adds the missing chain-rule term back into the FOCEi eta gradient
 # (rx__sens_rx_pred__BY_ETA_*___ / rx__sens_rx_r__BY_ETA_*___), issue #920.
 #
+# An eta inside a linCmt() initial amount, cmt(0), adds
+# d(A0_q)/d(eta) * linCmtB(which1=-11): the amounts are linear in A0
+# (rxode2/rxode2#1843).
+#
 # Bioavailability needs no new linCmtB() mode: the system is linear in dose
 # amount, so d(pred)/dF = pred/F exactly; only the dF/d(eta) chain-rule factor
 # is new.
@@ -51,8 +55,9 @@
 #' @param s FOCEi symengine env (post `.sensEtaOrTheta`/`rxUiGet.foceiEtaS`)
 #' @param lin Physical linCmt compartment names (`rxode2::.rxLinCmt()`,
 #'   sensitivity-compartment names already stripped)
-#' @param kind `"lag"` or `"f"` (the symengine symbol prefix; both `alag()` and
-#'   `lag()` land on `rx_lag_<cmt>_`, both `F()` and `f()` on `rx_f_<cmt>_`)
+#' @param kind `"lag"`, `"f"` or `"ini"` (both `alag()` and `lag()` land on
+#'   `rx_lag_<cmt>_`, both `F()` and `f()` on `rx_f_<cmt>_`, `cmt(0)` on
+#'   `rx_<cmt>_ini_0__`)
 #' @param etaVars ETA_i_/THETA_j_ names in gradient-column order
 #' @return named list (by compartment) of `list(sym=, drivers=)`; empty list
 #'   when the model has no such event-timing dependency
@@ -60,7 +65,7 @@
 .rxFoceiLinCmtEventRows <- function(s, lin, kind, etaVars) {
   .rows <- list()
   for (.st in lin) {
-    .nm <- paste0("rx_", kind, "_", .st, "_")
+    .nm <- if (kind == "ini") paste0("rx_", .st, "_ini_0__") else paste0("rx_", kind, "_", .st, "_")
     if (!exists(.nm, envir = s, inherits = FALSE)) {
       next
     }
@@ -118,14 +123,16 @@
 #'
 #' Every lagged and every F'd linCmt() compartment contributes its own term,
 #' read off rxode2's per-origin decomposition of the amounts, so a model may
-#' lag or scale as many of them as it likes.  One upstream precondition gates
-#' this: `foceiControl(eventSens="fd")` skips the correction entirely (a
-#' steady-state infusion into the lagged compartment reads `NA`, and this
-#' build-time step has no per-subject event data to gate on more precisely).
+#' lag or scale as many of them as it likes.  An eta inside a `cmt(0)`
+#' initial amount adds its `which1 = -11` term the same way.  One upstream
+#' precondition gates the alag()/f() terms: `foceiControl(eventSens="fd")`
+#' skips them (a steady-state infusion into the lagged compartment reads `NA`,
+#' and this build-time step has no per-subject event data to gate on more
+#' precisely).
 #'
 #' @param x list(rxUi)
 #' @param s symengine env with `rx_pred_` and (when present) `rx_lag_<cmt>_`/
-#'   `rx_f_<cmt>_` loaded
+#'   `rx_f_<cmt>_`/`rx_<cmt>_ini_0__` loaded
 #' @param etaVars ETA_i_/THETA_j_ names in gradient-column order
 #' @return named list, param -> symengine addition to `d(rx_pred_)/d(param)`;
 #'   `NULL` when nothing needs correcting
@@ -133,12 +140,6 @@
 .rxFoceiLinCmtEventPredExtra <- function(x, s, etaVars) {
   .ui <- x[[1]]
   if (rxode2::.rxLinNcmt(.ui)["numLin"] <= 0L) {
-    return(NULL)
-  }
-  # A steady-state infusion into the lagged compartment still reads NA; this
-  # build-time step has no per-subject event data to gate on, so reuse the
-  # existing analytic-vs-fd opt-out instead.
-  if (identical(rxode2::rxGetControl(.ui, "eventSens", "jump"), "fd")) {
     return(NULL)
   }
   if (!exists("rx_pred_", envir = s, inherits = FALSE)) {
@@ -160,9 +161,15 @@
   if (length(.lin) == 0L) {
     return(NULL)
   }
-  .lagRows <- .rxFoceiLinCmtEventRows(s, .lin, "lag", etaVars)
-  .fRows <- .rxFoceiLinCmtEventRows(s, .lin, "f", etaVars)
-  if (length(.lagRows) == 0L && length(.fRows) == 0L) {
+  # A steady-state infusion into the lagged compartment still reads NA; this
+  # build-time step has no per-subject event data to gate on, so reuse the
+  # existing analytic-vs-fd opt-out instead.  cmt(0) is not a dosing
+  # expression, so the fd path does not cover it.
+  .fd <- identical(rxode2::rxGetControl(.ui, "eventSens", "jump"), "fd")
+  .lagRows <- if (.fd) list() else .rxFoceiLinCmtEventRows(s, .lin, "lag", etaVars)
+  .fRows <- if (.fd) list() else .rxFoceiLinCmtEventRows(s, .lin, "f", etaVars)
+  .iniRows <- .rxFoceiLinCmtEventRows(s, .lin, "ini", etaVars)
+  if (length(.lagRows) == 0L && length(.fRows) == 0L && length(.iniRows) == 0L) {
     return(NULL)
   }
   # .lin is the linCmt() block order (depot first when oral), which is the
@@ -192,6 +199,8 @@
   }
   .addRows(.lagRows, -9, function(call, sym) call)
   .addRows(.fRows, -10, function(call, sym) call / sym)
+  # the amounts are linear in the initial amounts: d(pred)/d(A0_q) is -11
+  .addRows(.iniRows, -11, function(call, sym) call)
   .extra <- .acc$extra[!vapply(.acc$extra, is.null, logical(1))]
   if (length(.extra) == 0L) {
     return(NULL)
