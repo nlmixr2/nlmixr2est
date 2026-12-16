@@ -76,9 +76,13 @@ SEXP _nlmixr2est_setSilentErr(SEXP in) {
 #ifdef _OPENMP
 #include <omp.h>
 #endif
+// Set by R_init_nlmixr2est on the thread that loads the package (R's main thread);
+// omp_get_thread_num() is 0 on any thread OpenMP did not start, so it cannot tell.
+_Thread_local int nmMainThread = 0;
 void RSprintf(const char *format, ...) {
+  // R's print API is single-threaded; only emit from R's main thread.
+  if (!nmMainThread) return;
 #ifdef _OPENMP
-  // R's print API is single-threaded; only emit from the master thread.
   if (omp_get_thread_num() != 0) return;
 #endif
   if (_setSilentErr == 0) {
