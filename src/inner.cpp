@@ -8827,8 +8827,14 @@ static bool fdHessian(FdHessObj &obj, double *x, int n, double f0, double *h,
       ok = !naStop || R_FINITE(H(i, i));
     }
     for (int j = i; ok && j--;) {
-      H(i, j) = H(j, i) = fdHessOff(obj, x, i, j, h[i], h[j], fac, naStop);
-      ok = !naStop || R_FINITE(H(i, j));
+      double v = fdHessOff(obj, x, i, j, h[i], h[j], fac, naStop);
+      // a cross probe can leave Omega non-PD where neither axis probe does (a
+      // strongly correlated block): retry closer in before giving up
+      for (double sc = 0.5; fallback && !R_FINITE(v) && sc > 0.03; sc *= 0.5) {
+        v = fdHessOff(obj, x, i, j, sc*h[i], sc*h[j], fac, naStop);
+      }
+      H(i, j) = H(j, i) = v;
+      ok = !naStop || R_FINITE(v);
     }
   }
   obj.restore(x);
