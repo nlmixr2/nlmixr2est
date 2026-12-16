@@ -477,8 +477,10 @@ static const R_CallMethodDef CallEntries[] = {
   {NULL, NULL, 0}
 };
 
+extern _Thread_local int nmMainThread;
 void R_init_nlmixr2est(DllInfo *dll)
 {
+  nmMainThread = 1;
   R_RegisterCCallable("nlmixr2est","nelder_fn", (DL_FUNC) &nelder_fn);
   R_registerRoutines(dll, CEntries, CallEntries, NULL, NULL);
   R_useDynamicSymbols(dll, TRUE);

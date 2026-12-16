@@ -2477,8 +2477,6 @@
       if (length(.st) > 0L && length(.s1) == 0L && !(isTRUE(.s$..nmSensPrune) && length(.s$..sensZero) > 0L)) {
         return(.foceiAnalyticNote("no state sensitivities"))
       }
-      # 2nd order (model f-directions only): the expensive expansion.  order = 1 skips it
-      # entirely -- no 2nd-order state-sensitivity compartments, no f2/rvar2 chains.
       # modeled f()/alag()/rate()/dur(): the dose jumps need rxode2 to know the pair layout
       .dosed <- length(.foceiAnalyticDoseVars(.s)) > 0L
       if (.dosed && minimal && !.foceiSymDoseOk()) {

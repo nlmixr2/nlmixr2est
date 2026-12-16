@@ -72,6 +72,7 @@ static std::atomic<int> _innerParallel{0};
 #include "likContribUtil.h"
 #include "likPenalty.h"
 #include "likPenaltyOmega.h"
+#include "newtonStep.h"
 #define NLMIXR_MAX_CONTRIB 16
 static const nlmixrLikContrib* _nlmixrContrib[NLMIXR_MAX_CONTRIB] = {NULL};
 static int _nlmixrNContrib = 0;
@@ -1713,6 +1714,7 @@ struct focei_ind {
   int stickyRecalcN2=0;
   int parWarnBadHess=0;  // deferred "non-positive definite Hessian" warning
   int parErrorNoEta=0;   // deferred "could not find best eta" error
+  int parWarnBadSolve=0; // deferred "bad solve during optimization" warning
   double curF;
   double curT;
   double *curS;
@@ -4011,8 +4013,14 @@ double likInner0(double *eta, int id) {
           fInd->llik += (fInd->nNonNormal - fInd->nCensLl)*M_LN_SQRT_2PI;
         }
       } else if (op_focei.fo == 1) {
-        if (anyCens) stop("FO censoring not supported.");
-        if (anyNonNormal) stop("Generalized llik for FO is not supported");
+        if (anyCens || anyNonNormal) {
+          // R's stop() only off a worker thread; inside a parallel region fail the subject
+          if (_innerParallel.load(std::memory_order_acquire) == 0) {
+            if (anyCens) stop("FO censoring not supported.");
+            stop("Generalized llik for FO is not supported");
+          }
+          return likInner0Fail(fInd);
+        }
         // Only the first k rows are observations; rows for mtime()/evid 9 records
         // stay zero and would make Ci singular.  No observations adds nothing.
         const arma::uword nObsFo = (arma::uword)k;
@@ -4025,8 +4033,8 @@ double likInner0(double *eta, int id) {
           mat cholCi = cholSE__(Ci, op_focei.cholSEtol);
           mat CiInv;
           bool success  = inv(CiInv, trimatu(cholCi));
-          if (!success){
-            CiInv = pinv(trimatu(cholCi));
+          if (!success && !pinv(CiInv, mat(trimatu(cholCi)))) {
+            return likInner0Fail(fInd);
           }
           CiInv = CiInv * CiInv.t();
           // 2*sum(log(diag(chol(Ci))))
@@ -4508,6 +4516,8 @@ bool calcEtaHessian(double *eta, int likId, int id,
   if (!op_focei.needOptimHess) penEtaHessAdd(H, id, eta, fInd);
   hessEigNote(id, H, conditional, forOptimization);
   if (conditional && forOptimization && innerOptTrustFamily(op_focei.innerOpt)) return H.is_finite();
+  // the factorizations below throw on a non-finite H, and this runs on worker threads
+  if (!H.is_finite()) return false;
   etaHessNearPd(H);
   if (fInd->doChol) {
     arma::mat Hout, Hin = H;
@@ -4659,6 +4669,64 @@ static bool refineFocePlusEta(double *eta, int id) {
   }
 }
 
+// Size of the Newton step H^-1 g scaled by 1 / lambda_min(H): how far log det H is from its value at the
+// mode.  NaN when H is not positive definite or the solve fails.
+static double etaNewtonCondStep(const mat &H, const arma::vec &g, arma::vec &s) {
+  arma::vec ev;
+  if (!g.is_finite() || !arma::eig_sym(ev, H) || !(ev.min() > 0.0) ||
+      !arma::solve(s, H, g, arma::solve_opts::no_approx)) {
+    return NA_REAL;
+  }
+  return arma::norm(s, 2) / ev.min();
+}
+
+// Newton polish of one subject's inner mode, by the conditioning of its Hessian.  n1qn1 stops on a
+// coordinate-step test, which says nothing about the objective: the Laplace objective is 2 f + log det H
+// and, at a mode known to delta = H^-1 g, log det H is off by about (d log det H / d eta) delta ~
+// |delta| / lambda_min.  Take exact-Hessian Newton steps while |H^-1 g| / lambda_min exceeds the
+// objective tolerance (10^-sigdig); a subject that passes the test is not touched.  A step is kept
+// when it shrinks the Newton step and does not raise the inner objective, so noise in the solve
+// cannot make it walk away.  H, H0 and lik are updated at the polished eta.
+static void etaNewtonPolish(double *eta, int id, focei_ind *fInd, rx_solving_options_ind *ind,
+                            int likId, mat &H, mat &H0, double &lik) {
+  const int neta = op_focei.neta;
+  // below 1e-4 the Hessian's own finite-difference noise (a few 1e-4 of the objective) decides, not the mode
+  const double tol = std::max(op_focei.epsilon, 1e-4);
+  if (!R_FINITE(tol) || tol <= 0.0) return;
+  arma::vec s, etaOld(eta, neta);
+  const double size0 = etaNewtonCondStep(H, arma::vec(fInd->lp, neta), s);
+  if (!(size0 > tol)) return;
+  double f = -lik;
+  etaNewtonPolishLoop(
+    4, tol, 0.5 * tol, 1.0, true, f, size0,
+    [&](double &f1) {
+      etaOld = arma::vec(eta, neta);
+      arma::vec etaNew = etaOld - s;
+      f1 = likInner0(etaNew.memptr(), id);
+      std::copy(etaNew.begin(), etaNew.end(), eta);
+      return true;
+    },
+    [&]() {
+      // the step at the trial under the current H: its 1 / lambda_min is the same, so this compares |s|
+      arma::vec s1;
+      return etaNewtonCondStep(H, arma::vec(fInd->lp, neta), s1);
+    },
+    [&](double &size) {
+      mat Hn(neta, neta, fill::zeros), Hn0(neta, neta, fill::zeros);
+      if (!calcEtaHessian(eta, likId, id, fInd, ind, Hn, Hn0)) return false;
+      H = Hn;
+      H0 = Hn0;
+      size = etaNewtonCondStep(H, arma::vec(fInd->lp, neta), s);
+      return true;
+    },
+    [&]() {
+      // put the eta and the solve state back at the last kept point
+      std::copy(etaOld.begin(), etaOld.end(), eta);
+      likInner0(eta, id);
+    });
+  lik = -f;
+}
+
 double LikInner2(double *eta, int likId, int id) {
   focei_ind *fInd = &(inds_focei[id]);
   if (!refineFocePlusEta(eta,id)) {
@@ -4691,6 +4759,13 @@ double LikInner2(double *eta, int likId, int id) {
     if (!calcEtaHessian(eta, likId, id, fInd, ind, H, H0)) {
       return NA_REAL;
     }
+    // A subject whose inner Hessian is nearly singular carries an objective error of about
+    // |H^-1 g| / lambda_min (log det H moves with the mode as 1/lambda), however small the
+    // inner optimizer's own stopping test was.
+    if (_aqn <= 1 && likId == 0 && eta == fInd->eta && op_focei.needOptimHess &&
+        op_focei.maxInnerIterations > 0) {
+      etaNewtonPolish(eta, id, fInd, ind, likId, H, H0, lik);
+    }
     if (_finalObfCalc) {
       std::copy(H.begin(), H.end(),
                 op_focei.gH + id*op_focei.neta*op_focei.neta);
@@ -4716,8 +4791,7 @@ double LikInner2(double *eta, int likId, int id) {
       if (op_focei.aqCenter == 2) {
         // prior N(0, Omega): S*S' = Omega, so log|S| cancels 0.5*log|Omega^-1|
         arma::mat U;
-        if (!arma::chol(U, curOmegaInv())) return NA_REAL;
-        S = arma::inv(arma::trimatu(U));
+        if (!arma::chol(U, curOmegaInv()) || !arma::inv(S, arma::trimatu(U))) return NA_REAL;
         // a weighted prior (etaPriorWeight) is not the Omega the log-det holds
         logDetS = op_focei.etaPriorWOn ? -arma::sum(arma::log(U.diag())) :
           -curLogDetOmegaInv5();
@@ -5188,36 +5262,40 @@ static inline int innerEval(int id){
 static bool trustPolishEta(int id, focei_ind *fInd, int npar, const std::vector<double> &parscale,
                            arma::vec step, double dist, double &f) {
   std::vector<double> x0(npar), x1(npar), g1(npar), h1((size_t)npar * npar);
-  bool accepted = false;
-  for (int k = 0; k < 4 && dist > op_focei.trustFterm; k++) {
-    std::copy(fInd->x, fInd->x + npar, x0.begin());
-    for (int i = 0; i < npar; i++) x1[i] = x0[i] + step[i];
-    double f1 = R_PosInf;
-    if (trustInnerObjfun(npar, x1.data(), &f1, g1.data(), h1.data(), (void*)(&id)) != 0 ||
-        !R_FINITE(f1) || f1 > f) {
-      std::copy(x0.begin(), x0.end(), fInd->x);
-      fInd->badSolve = 0;
-      break;
-    }
-    f = f1;
-    std::copy(g1.begin(), g1.end(), fInd->g);
-    accepted = true;
-    op_focei.nTrustPolish.fetch_add(1, std::memory_order_relaxed);
-    arma::mat Hk(h1.data(), npar, npar, false, true);
-    arma::vec gk(g1.data(), npar, false, true);
-    if (!arma::solve(step, Hk, -gk, arma::solve_opts::no_approx) ||
-        arma::dot(gk, step) >= 0) break;
+  auto scaledLen = [&](const arma::vec &st) {
     double d2 = 0.0;
     for (int i = 0; i < npar; i++) {
-      double si = step[i] * parscale[i];
+      double si = st[i] * parscale[i];
       d2 += si * si;
     }
-    double distNew = std::sqrt(d2);
-    // a step that stops shrinking is at the solve's noise floor
-    if (!(distNew < 0.5 * dist)) break;
-    dist = distNew;
-  }
-  return accepted;
+    return std::sqrt(d2);
+  };
+  // a step that stops shrinking is at the solve's noise floor
+  const int kept = etaNewtonPolishLoop(
+    4, op_focei.trustFterm, 0.0, 0.5, false, f, dist,
+    [&](double &f1) {
+      std::copy(fInd->x, fInd->x + npar, x0.begin());
+      for (int i = 0; i < npar; i++) x1[i] = x0[i] + step[i];
+      return trustInnerObjfun(npar, x1.data(), &f1, g1.data(), h1.data(), (void*)(&id)) == 0;
+    },
+    [&]() {
+      arma::mat Hk(h1.data(), npar, npar, false, true);
+      arma::vec gk(g1.data(), npar, false, true);
+      if (!arma::solve(step, Hk, -gk, arma::solve_opts::no_approx) || arma::dot(gk, step) >= 0) {
+        return (double)NA_REAL;
+      }
+      return scaledLen(step);
+    },
+    [&](double &) {
+      std::copy(g1.begin(), g1.end(), fInd->g);
+      op_focei.nTrustPolish.fetch_add(1, std::memory_order_relaxed);
+      return true;
+    },
+    [&]() {
+      std::copy(x0.begin(), x0.end(), fInd->x);
+      fInd->badSolve = 0;
+    });
+  return kept > 0;
 }
 
 static inline int innerOpt1(int id, int likId) {
@@ -6761,6 +6839,8 @@ static inline void resetToZeroWithoutOpt(focei_ind *indF, int& id) {
     indF->lik[0] = NA_REAL;
     if (_innerParallel.load(std::memory_order_acquire) == 0) {
       warning(_("bad solve during optimization"));
+    } else {
+      indF->parWarnBadSolve = 1; // deferred to post-parallel
     }
   }
 }
@@ -6769,6 +6849,7 @@ static inline void innerOptId(int id) {
   focei_ind *indF = &(inds_focei[id]);
   indF->parWarnBadHess = 0;
   indF->parErrorNoEta = 0;
+  indF->parWarnBadSolve = 0;
   if (!innerOpt1(id, 0)) {
     // First try resetting ETA
     if (didInnerResetFail(indF, id)) {
@@ -7267,12 +7348,15 @@ void innerOpt() {
 
     if (_doParallel) {
       // --- Post-parallel: deferred error handling ---
+      bool badSolve = false;
       for (int id = 0; id < nsub; id++) {
         focei_ind *indF = &(inds_focei[id]);
         if (indF->parErrorNoEta) {
           stop("Could not find the best eta even hessian reset and eta reset for ID %d.", id+1);
         }
+        badSolve = badSolve || indF->parWarnBadSolve;
       }
+      if (badSolve) warning(_("bad solve during optimization"));
       // --- Post-parallel: recompute etaM/etaS from per-subject etas ---
       if (op_focei.neta > 0) {
         std::fill(op_focei.etaM.begin(), op_focei.etaM.end(), 0.0);
@@ -9303,6 +9387,31 @@ static inline bool contribDeclineAnalyticGrad(void) {
   return declineHere(119);
 }
 
+// The gradient is asked at the point the outer search holds, which is the lowest evaluation so far whenever
+// the last objective call was a rejected trial.  A subject whose inner problem has a second mode must not
+// restart there from the trial's mode: the gradient solve (and every objective after it) would sit on the
+// other mode, 1.4 objective units above the value the optimizer compared, and the line search ends in
+// "false convergence".  Start from the ETAs the lowest evaluation converged to instead.
+static inline void foceiBestEvalStart(const double *theta) {
+  if (!foceiOuterActive || _finalObfCalc || _covStage >= 0 || !foceiBestEvalFitOk() ||
+      _bestEvalEta.empty()) return;
+  const int nsub = (int)getRxNsub(rx);
+  if (nsub <= 0 || nIndsFocei < nsub || _bestEvalEta.size() != (size_t)nsub * op_focei.neta ||
+      _bestEvalX.size() != (size_t)op_focei.npars ||
+      !std::equal(_bestEvalX.begin(), _bestEvalX.end(), theta)) return;
+  // Only the subjects that moved: the others keep their warm inner start.
+  const int neta = op_focei.neta;
+  for (int i = 0; i < nsub; ++i) {
+    focei_ind *fInd = &inds_focei[i];
+    const double *src = &_bestEvalEta[(size_t)i * neta];
+    if (std::equal(src, src + neta, fInd->eta)) continue;
+    std::copy(src, src + neta, fInd->eta);
+    std::fill_n(fInd->oldEta, neta, INNER_ETA_RESET_TO);
+    fInd->mode = 1;
+    fInd->uzm = 1;
+  }
+}
+
 // Whether a refusal says something about THIS theta rather than about the model.  The
 // structural ones (setup, shape, pool, prior, external contribution, ...) are the same at
 // every theta, so a fast fit that meets one at its first gradient will never get an analytic
@@ -9371,6 +9480,7 @@ static bool analyticOuterGradObjective(double *theta) {
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
   op_focei.firstDeclineSite = 0;
+  foceiBestEvalStart(theta);
   op_focei.calcGrad = 1;
   bool objReused = analyticOuterGradObjective(theta);
   // #1051: an external likelihood contribution that changes the objective is
@@ -21980,6 +22090,226 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
   return true;
 }
 
+// Whether the model and solve support the ll() gradient: no variance model or lambda, a
+// poolable outer model of the installed width.  Sets op.
+static bool llGradSetupOk(const FoceiGradPooledSetup &G, rx_solving_options *&op) {
+  if (G.nsg != 0) return false;                 // an ll() endpoint has no variance model
+  if (G.nLam != 0) return false;                // nor an estimated DV-transform lambda
+  if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return false;
+  if (op_focei.vaeOuterNlhs <= 0 || rxVaeOuter.calc_lhs == NULL) return false;
+  if ((int)G.thPos.size() != G.nth || (int)G.dirTh.size() != G.nth) return false;
+  rx = getRxSolve_();
+  if (rx == NULL) return false;
+  op = getSolvingOptions(rx);
+  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op)) return false;
+  // ... and the installed column map must name columns that model actually has
+  return outerColsWithin(G, odeSwapNlhs(odeSlotOuter));
+}
+
+// Whether the subjects' etas match the solve and no observation is censored: M2/M3/M4
+// enter an ll() objective as -logPhi, which the log-density augmented model does not carry.
+static bool llGradDataOk(const arma::mat &ebes, int neta, int &nsub) {
+  nsub = (int)getRxNsub(rx);
+  if ((int)ebes.n_rows != nsub || (int)ebes.n_cols != neta) return false;
+  return !hasRxCens(rx) && !hasRxLimit(rx);
+}
+
+// Whether the eta-only 2nd-order model can serve the perturbation solves.
+static bool llGradUseHess2(rx_solving_options *op) {
+  return (op_focei.predHess2Offset >= 0) && (rxHess2.calc_lhs != NULL) &&
+    odeSwapLoaded(odeSlotHess2) && (odeSwapCanPool(odeSlotHess2) == odeDenyNone) &&
+    odeSwapCheckLhsWidth(odeSlotHess2, &rxHess2, rx, op);
+}
+
+// The directions the outer model's 3rd-order block d3 ll/(deta deta ddir) (rx_f3_
+// columns) covers, in dir3; true when it has one covering every eta direction.
+static bool llGradDir3(const FoceiGradPooledSetup &G, int neta, std::vector<char> &dir3) {
+  dir3.assign((size_t)G.nd, 0);
+  if (!G.hasA3()) return false;
+  for (size_t r = 0; r < G.k3.size(); ++r) {
+    const int t[3] = {G.i3[r], G.j3[r], G.k3[r]};
+    for (int q = 0; q < 3; ++q) if (t[q] >= 0 && t[q] < G.nd) dir3[(size_t)t[q]] = 1;
+  }
+  for (int l = 0; l < neta; ++l) if (!dir3[(size_t)l]) return false;
+  return true;
+}
+
+// A subject whose likelihood the objective could not use (not finite: an inner Hessian that is not
+// positive definite, a failed solve) enters the objective as the constant -badSolveObjfAdj
+// (foceiLik0): it does not move with any parameter, so the gradient of the objective has no term for it.
+static inline bool foceiSubjectPenalized(int id) {
+  const double l = inds_focei[id].lik[0];
+  return ISNA(l) || std::isinf(l) || std::isnan(l);
+}
+
+// Marks the penalized subjects not ok and lists the other failed ones in `flagged`; true if any
+// subject is skipped.
+static bool foceiFlagSubjects(const std::vector<char> &pen, std::vector<VaeOuterE> &Es,
+                              std::vector<int> &flagged) {
+  bool any = false;
+  for (size_t i = 0; i < Es.size(); ++i) {
+    if (pen[i]) Es[i].ok = false;
+    if (Es[i].ok) continue;
+    any = true;
+    if (!pen[i]) flagged.push_back((int)i);
+  }
+  return any;
+}
+// flags the penalized subjects; analyticOuterGrad counts them (fit$env$nPenalSubjGrad) and warns
+// once, only when the evaluation succeeds
+// (a caller-supplied point, gradInnerScore off, keeps every subject: lik[0] is the objective's point only)
+static void foceiPenalSubjects(int nsub, std::vector<char> &pen) {
+  pen.assign((size_t)nsub, 0);
+  op_focei.curPenalSubj = 0;
+  if (!gradInnerScore) return;
+  int n = 0;
+  for (int i = 0; i < nsub; ++i) {
+    pen[(size_t)i] = foceiSubjectPenalized(i) ? 1 : 0;
+    n += pen[(size_t)i];
+  }
+  op_focei.curPenalSubj = n;
+}
+
+// The state gradPooledCoreLL's stages share.
+struct LlGradCtx {
+  const FoceiGradPooledSetup &G;
+  const std::vector<double> &thVals;
+  const arma::mat &ebes, &Oi;
+  const arma::cube &dOiEst;
+  const arma::vec &tr28;
+  int neta, nth, nom, nsub, cores;
+  rx_solving_options *op;
+  double hFD;
+  bool eta3;
+  std::vector<VaeOuterE> Es;
+  std::vector<arma::mat> Hi;
+  arma::mat gInd;                               // per-subject terms, for the per-subject split
+  std::vector<arma::mat> ebP, ebM;              // perturbation etas, (+,-) per parameter
+  arma::mat Sres;                               // s_i of the eta-stationarity term
+  arma::cube etaPCov;                           // d eta-hat / d (theta, omega), for the covariance
+  std::vector<char> dir3, exactP;
+  // penalized by the objective: no term in the gradient.  lik[0] describes the objective's
+  // point only; a caller-supplied point (foceiGradPooledDirect_) keeps every subject.
+  std::vector<char> pen;
+  LlGradCtx(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
+            const arma::mat &ebes, const arma::mat &Oi, const arma::cube &dOiEst,
+            const arma::vec &tr28, int nsub, int cores, rx_solving_options *op)
+    : G(G), thVals(thVals), ebes(ebes), Oi(Oi), dOiEst(dOiEst), tr28(tr28),
+      neta(G.neta), nth(G.nth), nom(G.nom), nsub(nsub), cores(cores), op(op),
+      hFD(1e-4), eta3(false), Es((size_t)nsub), Hi((size_t)nsub),
+      gInd((unsigned int)(G.nth + G.nom), (unsigned int)nsub, arma::fill::zeros),
+      ebP((size_t)(G.nth + G.nom)), ebM((size_t)(G.nth + G.nom)),
+      Sres((unsigned int)G.neta, (unsigned int)nsub, arma::fill::zeros),
+      exactP((size_t)(G.nth + G.nom), 0) {
+    if (gradWantEtaP) etaPCov.zeros(neta, nth + nom, nsub);
+    foceiPenalSubjects(nsub, pen);
+  }
+};
+
+// tr(Hi dH) along the eta shift sh plus (s >= 0) the direction s itself:
+// dH_lm = -sum_o [A3(l,m,s) + sum_r A3(l,m,r) sh_r]
+static double llGradTrDH(const LlGradCtx &c, int i, const arma::vec &sh, int s) {
+  const arma::mat &A3 = c.Es[(size_t)i].A3;
+  const int neta = c.neta;
+  double tr = 0.0;
+  for (int l = 0; l < neta; ++l)
+    for (int m = 0; m < neta; ++m) {
+      double acc = 0.0;
+      for (int r = 0; r < neta; ++r)
+        if (sh[r] != 0.0) acc += sh[r] * arma::accu(A3.col(l + neta * (m + neta * r)));
+      if (s >= 0) acc += arma::accu(A3.col(l + neta * (m + neta * s)));
+      tr -= c.Hi[(size_t)i](l, m) * acc;
+    }
+  return tr;
+}
+
+// Each subject's Hi and score from the outer solve; eta3 drops when a subject's 3rd-order
+// block is missing or not finite.
+static bool llGradSubjects(LlGradCtx &c) {
+  for (int i = 0; i < c.nsub; ++i) {
+    if (c.pen[(size_t)i]) { c.Hi[(size_t)i].zeros(c.neta, c.neta); continue; }   // a constant of the objective
+    const VaeOuterE &E = c.Es[(size_t)i];
+    if (!llSubjectHiScore(E, c.Oi, c.ebes, i, c.neta, c.Hi[(size_t)i], c.Sres)) return false;
+    if (c.eta3) c.eta3 = (int)E.A3.n_cols == c.neta * c.neta * c.G.nd && E.A3.is_finite();
+  }
+  return true;
+}
+
+// Theta p's terms for subject i (direction s), and its perturbation etas when dH/dX is
+// not exact.
+static void llGradThetaSubject(LlGradCtx &c, int p, int s, bool isMu, int i,
+                               arma::mat &ep, arma::mat &em) {
+  const VaeOuterE &E = c.Es[(size_t)i];
+  c.gInd(p, i) = -2.0 * arma::accu(E.a.col(s));
+  arma::vec d2((unsigned int)c.neta);
+  for (int l = 0; l < c.neta; ++l) d2[l] = arma::accu(E.A.slice(s).col(l));
+  arma::vec sh = c.Hi[(size_t)i] * d2;          // dEta/dX
+  if (gradWantEtaP) c.etaPCov.slice(i).col(p) = sh;
+  c.gInd(p, i) += 2.0 * arma::dot(c.Sres.col(i), sh);
+  if (isMu) sh[s] += 1.0;
+  if (c.exactP[(size_t)p]) {
+    c.gInd(p, i) += llGradTrDH(c, i, sh, isMu ? -1 : s);
+    return;
+  }
+  ep.row(i) = c.ebes.row(i) + c.hFD * sh.t();
+  em.row(i) = c.ebes.row(i) - c.hFD * sh.t();
+}
+
+// The theta rows of gInd, with the perturbation etas of those dH/dX is not exact for.
+static bool llGradThetas(LlGradCtx &c) {
+  for (int p = 0; p < c.nth; ++p) {
+    const int s = c.G.dirTh[(size_t)p] - 1;     // 1-based direction index
+    if (s < 0 || s >= c.G.nd) return false;
+    const bool isMu = (s < c.neta);             // directions 1..neta ARE the etas
+    c.exactP[(size_t)p] = c.eta3 && (isMu || c.dir3[(size_t)s]);
+    arma::mat ep = c.ebes, em = c.ebes;
+    for (int i = 0; i < c.nsub; ++i)
+      if (!c.pen[(size_t)i]) llGradThetaSubject(c, p, s, isMu, i, ep, em);
+    c.ebP[(size_t)p] = ep; c.ebM[(size_t)p] = em;
+  }
+  return true;
+}
+
+// The omega rows of gInd, with their perturbation etas when dH/dX is not exact.
+static void llGradOmegas(LlGradCtx &c) {
+  for (int k = 0; k < c.nom; ++k) {
+    const int p = c.nth + k;
+    const arma::mat &dOi = c.dOiEst.slice(k);
+    arma::mat ep = c.ebes, em = c.ebes;
+    for (int i = 0; i < c.nsub; ++i) {
+      if (c.pen[(size_t)i]) continue;
+      arma::vec eta = c.ebes.row(i).t();
+      c.gInd(p, i) = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * c.tr28[k];
+      arma::vec etaP = c.Hi[(size_t)i] * (-(dOi * eta));   // dEta/dOmega_k
+      if (gradWantEtaP) c.etaPCov.slice(i).col(p) = etaP;
+      c.gInd(p, i) += 2.0 * arma::dot(c.Sres.col(i), etaP);
+      if (c.eta3) {
+        c.gInd(p, i) += llGradTrDH(c, i, etaP, -1) + arma::accu(c.Hi[(size_t)i] % dOi);
+        continue;
+      }
+      ep.row(i) = c.ebes.row(i) + c.hFD * etaP.t();
+      em.row(i) = c.ebes.row(i) - c.hFD * etaP.t();
+    }
+    c.ebP[(size_t)p] = ep; c.ebM[(size_t)p] = em;
+    c.exactP[(size_t)p] = c.eta3;
+  }
+}
+
+// The thetas of parameter p's (+,-) perturbation solves: a non-mu theta moves its VALUE;
+// a mu-referenced one (and every omega) holds the theta and moves only the eta.
+static bool llGradFdThetas(const LlGradCtx &c, int p, std::vector<double> &thp,
+                           std::vector<double> &thm, int &kk) {
+  thp = c.thVals; thm = c.thVals;
+  kk = -1;
+  if (p >= c.nth) return true;
+  const int s = c.G.dirTh[(size_t)p] - 1;
+  if (s < c.neta) return true;
+  kk = c.G.thPos[(size_t)p] - 1;                // ntheta position, not the direction index
+  if (kk < 0 || kk >= (int)c.thVals.size()) return false;
+  thp[(size_t)kk] += c.hFD; thm[(size_t)kk] -= c.hFD;
+  return true;
+}
+
 // Per-subject dH/dX for one outer direction by central difference of the inner Hessian.
 // A theta that moves by value (kk >= 0) can have a large 3rd derivative of H (a residual
 // scale such as prop.sd: H ~ theta^-2), which biases the 2-point difference by O(hFD^2),
@@ -22012,212 +22342,68 @@ static bool llHdiffFill(bool useHess2, const FoceiGradPooledSetup &G,
   return true;
 }
 
-// A subject whose likelihood the objective could not use (not finite: an inner Hessian that is not
-// positive definite, a failed solve) enters the objective as the constant -badSolveObjfAdj
-// (foceiLik0): it does not move with any parameter, so the gradient of the objective has no term for it.
-static inline bool foceiSubjectPenalized(int id) {
-  const double l = inds_focei[id].lik[0];
-  return ISNA(l) || std::isinf(l) || std::isnan(l);
-}
-// Marks the penalized subjects not ok and lists the other failed ones in `flagged`; true if any
-// subject is skipped.
-static bool foceiFlagSubjects(const std::vector<char> &pen, std::vector<VaeOuterE> &Es,
-                              std::vector<int> &flagged) {
-  bool any = false;
-  for (size_t i = 0; i < Es.size(); ++i) {
-    if (pen[i]) Es[i].ok = false;
-    if (Es[i].ok) continue;
-    any = true;
-    if (!pen[i]) flagged.push_back((int)i);
+// tr(Hi dH/dX) by central difference of the 2nd-order block, for every parameter the
+// 3rd-order block did not cover.
+static bool llGradFd(LlGradCtx &c, bool useHess2) {
+  std::vector<arma::mat> dHs;
+  std::vector<double> thp, thm;
+  int kk = -1;
+  for (int p = 0; p < c.nth + c.nom; ++p) {
+    if (c.exactP[(size_t)p]) continue;          // dH/dX came from the 3rd-order block
+    if (!llGradFdThetas(c, p, thp, thm, kk)) return false;
+    if (!llHdiffFill(useHess2, c.G, c.thVals, thp, thm, kk, c.hFD, c.ebP[(size_t)p],
+                     c.ebM[(size_t)p], c.ebes, c.cores, c.op, c.nsub, c.neta, dHs, c.pen))
+      return false;
+    for (int i = 0; i < c.nsub; ++i) {
+      if (c.pen[(size_t)i]) continue;
+      arma::mat dH = dHs[(size_t)i];
+      if (p >= c.nth) dH += c.dOiEst.slice(p - c.nth);
+      if (!dH.is_finite()) return false;
+      c.gInd(p, i) += arma::accu(c.Hi[(size_t)i] % dH);
+    }
   }
-  return any;
+  return true;
 }
-// flags the penalized subjects; analyticOuterGrad counts them (fit$env$nPenalSubjGrad) and warns
-// once, only when the evaluation succeeds
-// (a caller-supplied point, gradInnerScore off, keeps every subject: lik[0] is the objective's point only)
-static void foceiPenalSubjects(int nsub, std::vector<char> &pen) {
-  pen.assign((size_t)nsub, 0);
-  op_focei.curPenalSubj = 0;
-  if (!gradInnerScore) return;
-  int n = 0;
-  for (int i = 0; i < nsub; ++i) {
-    pen[(size_t)i] = foceiSubjectPenalized(i) ? 1 : 0;
-    n += pen[(size_t)i];
-  }
-  op_focei.curPenalSubj = n;
-}
+
 static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
                              const std::vector<double> &thVals, const arma::mat &ebesIn,
                              const arma::mat &Oi, const arma::cube &dOiEst,
                              const arma::vec &tr28, int cores,
                              arma::vec &gOut, arma::cube &etaPOut) {
-  const int neta = G.neta, nth = G.nth, nom = G.nom;
-  if (G.nsg != 0) return false;                 // an ll() endpoint has no variance model
-  if (G.nLam != 0) return false;                // nor an estimated DV-transform lambda
-  if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return false;
-  if (op_focei.vaeOuterNlhs <= 0 || rxVaeOuter.calc_lhs == NULL) return false;
-  if ((int)G.thPos.size() != nth || (int)G.dirTh.size() != nth) return false;
-  rx = getRxSolve_();
-  if (rx == NULL) return false;
-  rx_solving_options *op = getSolvingOptions(rx);
-  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op)) return false;
-  // ... and the installed column map must name columns that model actually has
-  if (!outerColsWithin(G, odeSwapNlhs(odeSlotOuter))) return false;
-  const int nsub = (int)getRxNsub(rx);
-  if ((int)ebesIn.n_rows != nsub || (int)ebesIn.n_cols != neta) return false;
-  // Censored (M2/M3/M4) observations enter an ll() objective as -logPhi, a contribution
-  // the log-density augmented model does not carry.  Mirror the R gate.
-  if (hasRxCens(rx) || hasRxLimit(rx)) return false;
+  rx_solving_options *op = NULL;
+  int nsub = 0;
+  if (!llGradSetupOk(G, op) || !llGradDataOk(ebesIn, G.neta, nsub)) return false;
   // the Laplace mode: polished inside the inner (innerEtaPolish), so the objective was
   // evaluated at these same etas
-  const arma::mat &ebes = ebesIn;
-  _gradEtaHat = ebes;
-  const double hFD = 1e-4;
+  _gradEtaHat = ebesIn;
   _gradIndKer.reset();
-
   // Prefer the eta-only 2nd-order model for the 2*(nth+nom) perturbation solves; fall
   // back to the full augmented model when it is unavailable or cannot pool.
-  const bool useHess2 = (op_focei.predHess2Offset >= 0) && (rxHess2.calc_lhs != NULL) &&
-    odeSwapLoaded(odeSlotHess2) && (odeSwapCanPool(odeSlotHess2) == odeDenyNone) &&
-    odeSwapCheckLhsWidth(odeSlotHess2, &rxHess2, rx, op);
-
+  const bool useHess2 = llGradUseHess2(op);
   OdeFitTolGuard _tolGuard;                     // the fit's tolerance, reset for this solve
-  std::vector<arma::mat> Hi((size_t)nsub);
-  // the same terms per subject, for the per-subject split
-  arma::mat gInd((unsigned int)(nth + nom), (unsigned int)nsub, arma::fill::zeros);
-  // Perturbation eta matrices, in the same (+,-) pair order the assembly reads them back.
-  std::vector<arma::mat> ebP((size_t)(nth + nom)), ebM((size_t)(nth + nom));
-  // s_i of the eta-stationarity term, one column per subject
-  arma::mat Sres((unsigned int)neta, (unsigned int)nsub, arma::fill::zeros);
-  arma::cube etaPCov;                           // d eta-hat / d (theta, omega), for the covariance
-  if (gradWantEtaP) etaPCov.zeros(neta, nth + nom, nsub);
-  // dH/dX from the outer model's 3rd-order block d3 ll/(deta deta ddir) (rx_f3_ columns)
-  // when it has one: exact, no perturbation solve.  Every eta direction must be covered
-  // (omega and mu-theta rows move only the eta); a non-mu theta needs its own direction.
-  // A parameter it does not cover keeps the central difference below.
-  std::vector<char> dir3((size_t)G.nd, 0), exactP((size_t)(nth + nom), 0);
-  bool eta3 = G.hasA3();
-  if (eta3) {
-    for (size_t r = 0; r < G.k3.size(); ++r) {
-      const int t[3] = {G.i3[r], G.j3[r], G.k3[r]};
-      for (int q = 0; q < 3; ++q) if (t[q] >= 0 && t[q] < G.nd) dir3[(size_t)t[q]] = 1;
-    }
-    for (int l = 0; l < neta && eta3; ++l) eta3 = dir3[(size_t)l] != 0;
-  }
-  std::vector<VaeOuterE> Es((size_t)nsub);
-  // penalized by the objective: no term in the gradient.  lik[0] describes the objective's
-  // point only; a caller-supplied point (foceiGradPooledDirect_) keeps every subject.
-  std::vector<char> pen;
-  foceiPenalSubjects(nsub, pen);
-  // tr(Hi dH) along the eta shift sh plus (s >= 0) the direction s itself:
-  // dH_lm = -sum_o [A3(l,m,s) + sum_r A3(l,m,r) sh_r]
-  auto trDH = [&](int i, const arma::vec &sh, int s) {
-    const arma::mat &A3 = Es[(size_t)i].A3;
-    double tr = 0.0;
-    for (int l = 0; l < neta; ++l)
-      for (int m = 0; m < neta; ++m) {
-        double acc = 0.0;
-        for (int r = 0; r < neta; ++r)
-          if (sh[r] != 0.0) acc += sh[r] * arma::accu(A3.col(l + neta * (m + neta * r)));
-        if (s >= 0) acc += arma::accu(A3.col(l + neta * (m + neta * s)));
-        tr -= Hi[(size_t)i](l, m) * acc;
-      }
-    return tr;
-  };
+  LlGradCtx c(G, thVals, ebesIn, Oi, dOiEst, tr28, nsub, cores, op);
+  // dH/dX from the 3rd-order block when it covers every eta direction (omega and mu-theta
+  // rows move only the eta); a non-mu theta needs its own direction, and a parameter it
+  // does not cover keeps the central difference.
+  c.eta3 = llGradDir3(G, c.neta, c.dir3);
   {
     OdeSwapEsBatch _esBatch(odeSlotOuter);
-    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es);
-    for (int i = 0; i < nsub; ++i) {
-      if (pen[(size_t)i]) { Hi[(size_t)i].zeros(neta, neta); continue; }   // a constant of the objective
-      if (!llSubjectHiScore(Es[(size_t)i], Oi, ebes, i, neta, Hi[(size_t)i], Sres))
-        return false;
-      if (eta3) eta3 = (int)Es[(size_t)i].A3.n_cols == neta * neta * G.nd &&
-             Es[(size_t)i].A3.is_finite();
-    }
-    for (int p = 0; p < nth; ++p) {
-      const int s = G.dirTh[(size_t)p] - 1;     // 1-based direction index
-      if (s < 0 || s >= G.nd) return false;
-      const bool isMu = (s < neta);             // directions 1..neta ARE the etas
-      exactP[(size_t)p] = eta3 && (isMu || dir3[(size_t)s]);
-      arma::mat ep = ebes, em = ebes;
-      for (int i = 0; i < nsub; ++i) {
-        if (pen[(size_t)i]) continue;
-        const VaeOuterE &E = Es[(size_t)i];
-        gInd(p, i) = -2.0 * arma::accu(E.a.col(s));
-        arma::vec d2((unsigned int)neta);
-        for (int l = 0; l < neta; ++l) d2[l] = arma::accu(E.A.slice(s).col(l));
-        arma::vec sh = Hi[(size_t)i] * d2;      // dEta/dX
-        if (gradWantEtaP) etaPCov.slice(i).col(p) = sh;
-        gInd(p, i) += 2.0 * arma::dot(Sres.col(i), sh);
-        if (isMu) sh[s] += 1.0;
-        if (exactP[(size_t)p]) {
-          gInd(p, i) += trDH(i, sh, isMu ? -1 : s);
-          continue;
-        }
-        ep.row(i) = ebes.row(i) + hFD * sh.t();
-        em.row(i) = ebes.row(i) - hFD * sh.t();
-      }
-      ebP[(size_t)p] = ep; ebM[(size_t)p] = em;
-    }
+    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, c.ebes, G, cores, op, nsub, c.neta, c.Es);
+    if (!llGradSubjects(c) || !llGradThetas(c)) return false;
   }
-  for (int k = 0; k < nom; ++k) {
-    const arma::mat &dOi = dOiEst.slice(k);
-    arma::mat ep = ebes, em = ebes;
-    for (int i = 0; i < nsub; ++i) {
-      if (pen[(size_t)i]) continue;
-      arma::vec eta = ebes.row(i).t();
-      gInd(nth + k, i) = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * tr28[k];
-      arma::vec etaP = Hi[(size_t)i] * (-(dOi * eta));   // dEta/dOmega_k
-      if (gradWantEtaP) etaPCov.slice(i).col(nth + k) = etaP;
-      gInd(nth + k, i) += 2.0 * arma::dot(Sres.col(i), etaP);
-      if (eta3) {
-        gInd(nth + k, i) += trDH(i, etaP, -1) + arma::accu(Hi[(size_t)i] % dOi);
-        continue;
-      }
-      ep.row(i) = ebes.row(i) + hFD * etaP.t();
-      em.row(i) = ebes.row(i) - hFD * etaP.t();
-    }
-    ebP[(size_t)(nth + k)] = ep; ebM[(size_t)(nth + k)] = em;
-    exactP[(size_t)(nth + k)] = eta3;
-  }
-
+  llGradOmegas(c);
   // The perturbation solves.  innerHess2 has its OWN event-sensitivity role, so it gets
   // its own batch -- opened here, outside llHblockFill's OpenMP region, because the shape
   // is a process global (see the AGQ node batch for what solving under the wrong one
   // does).  When falling back to the augmented model the outer batch is what is wanted.
   {
     OdeSwapEsBatch _cfgBatch(useHess2 ? odeSlotHess2 : odeSlotOuter);
-    std::vector<arma::mat> dHs;
-    for (int p = 0; p < nth + nom; ++p) {
-      if (exactP[(size_t)p]) continue;          // dH/dX came from the 3rd-order block
-      // A non-mu theta moves its VALUE; a mu-referenced one (and every omega) holds the
-      // theta and moves only the eta, which is why thp/thm are per-parameter.
-      std::vector<double> thp = thVals, thm = thVals;
-      int kk = -1;
-      if (p < nth) {
-        const int s = G.dirTh[(size_t)p] - 1;
-        if (s >= neta) {
-          kk = G.thPos[(size_t)p] - 1;          // ntheta position, not the direction index
-          if (kk < 0 || kk >= (int)thVals.size()) return false;
-          thp[(size_t)kk] += hFD; thm[(size_t)kk] -= hFD;
-        }
-      }
-      if (!llHdiffFill(useHess2, G, thVals, thp, thm, kk, hFD, ebP[(size_t)p], ebM[(size_t)p],
-                       ebes, cores, op, nsub, neta, dHs, pen))
-        return false;
-      for (int i = 0; i < nsub; ++i) {
-        if (pen[(size_t)i]) continue;
-        arma::mat dH = dHs[(size_t)i];
-        if (p >= nth) dH += dOiEst.slice(p - nth);
-        if (!dH.is_finite()) return false;
-        gInd(p, i) += arma::accu(Hi[(size_t)i] % dH);
-      }
-    }
+    if (!llGradFd(c, useHess2)) return false;
   }
-  gOut = arma::sum(gInd, 1);
-  etaPOut = etaPCov;                            // ll(): no etaP -> no Eq-48 warm start (empty unless asked)
+  gOut = arma::sum(c.gInd, 1);
+  etaPOut = c.etaPCov;                          // ll(): no etaP -> no Eq-48 warm start (empty unless asked)
   if (!gOut.is_finite()) return false;
-  _gradIndKer = gInd;
+  _gradIndKer = c.gInd;
   return true;
 }
 
@@ -29177,7 +29363,8 @@ static bool vaePenOmegaCur(arma::vec &omegaCur, const arma::vec &omegaRaw,
   const bool off = offT != NULL && offFree != NULL && offT->n_rows == S.n_rows &&
     offFree->n_rows == S.n_rows;
   arma::mat Sm = vaePenOmegaMoments(S, omegaCur, omegaRaw, dev, N, offT, off);
-  if (off && !holdOff) {
+  const bool penOff = off && !holdOff;
+  if (penOff) {
     penOmegaAddFreeOff(S, Sm, [&](arma::uword i, arma::uword j) {
       return (*offFree)(i, j) != 0;
     }, fr, fc);
@@ -29188,7 +29375,7 @@ static bool vaePenOmegaCur(arma::vec &omegaCur, const arma::vec &omegaRaw,
         return nlmixrPenPopAll(nt, th.memptr(), (int)G.n_rows, G.memptr(), N, NULL, NULL);
       })) return false;
   omegaCur = S.diag();
-  return off && !holdOff && penOmegaPutOff(S, fr, fc, *offT);
+  return penOff && penOmegaPutOff(S, fr, fc, *offT);
 }
 
 static double gVaeFreezeObj(const double *p) {
