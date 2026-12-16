@@ -84,6 +84,8 @@ static bool _saemFreezeOde=false;
 static bool _saemLhsStore = false;
 // subjects whose predictions came from that store, for the tests
 static double _saemLhsStoreN = 0;
+// frozen-ODE reads that skipped the store (its rows are from an older solve)
+static double _saemLhsStoreFrozenN = 0;
 static std::vector<double> _saemFtCache;
 static std::vector<double> _saemYtrCache;
 static std::vector<double> _saemFaCache;
@@ -8290,6 +8292,7 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
   const bool hasCens = hasRxCens(_rx), hasLimit = hasRxLimit(_rx);
   // the store holds this call's solve only when the ODEs were solved
   const bool useStore = _saemLhsStore && !_saemFreezeOde;
+  if (_saemLhsStore && _saemFreezeOde) _saemLhsStoreFrozenN++;
   for (int id = 0; id < _Nnlmixr2; ++id) {
     rx_solving_options_ind *ind = getSolvingOptionsInd(_rx, id);
     double *lhs = getIndLhs(ind);
@@ -8570,6 +8573,13 @@ struct saemLhsStoreScope {
 double saemLhsStoreN_(bool reset) {
   double ret = _saemLhsStoreN;
   if (reset) _saemLhsStoreN = 0;
+  return ret;
+}
+
+//[[Rcpp::export]]
+double saemLhsStoreFrozenN_(bool reset) {
+  double ret = _saemLhsStoreFrozenN;
+  if (reset) _saemLhsStoreFrozenN = 0;
   return ret;
 }
 

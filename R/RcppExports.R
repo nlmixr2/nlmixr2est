@@ -771,6 +771,10 @@ saemLhsStoreN_ <- function(reset) {
     .Call(`_nlmixr2est_saemLhsStoreN_`, reset)
 }
 
+saemLhsStoreFrozenN_ <- function(reset) {
+    .Call(`_nlmixr2est_saemLhsStoreFrozenN_`, reset)
+}
+
 saem_do_pred <- function(in_phi, in_evt, in_opt) {
     .Call(`_nlmixr2est_saem_do_pred`, in_phi, in_evt, in_opt)
 }

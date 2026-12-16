@@ -3,6 +3,7 @@
 
 #include "../inst/include/nlmixr2est.h"
 #include "../inst/include/nlmixr2est_types.h"
+#include <RcppArmadillo.h>
 #include <RcppEigen.h>
 #include <Rcpp.h>
 #include <string>
@@ -1773,6 +1774,17 @@ BEGIN_RCPP
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< bool >::type reset(resetSEXP);
     rcpp_result_gen = Rcpp::wrap(saemLhsStoreN_(reset));
+    return rcpp_result_gen;
+END_RCPP
+}
+// saemLhsStoreFrozenN_
+double saemLhsStoreFrozenN_(bool reset);
+RcppExport SEXP _nlmixr2est_saemLhsStoreFrozenN_(SEXP resetSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< bool >::type reset(resetSEXP);
+    rcpp_result_gen = Rcpp::wrap(saemLhsStoreFrozenN_(reset));
     return rcpp_result_gen;
 END_RCPP
 }
