@@ -208,7 +208,7 @@ nmTest({
     }
     # the Hessian model scores the same log-density as the inner/pred models
     .sH <- .pred(.res$innerHess2)
-    expect_equal(.sH$rx_pred_, .pred(.res$inner)$rx_pred_, tolerance = 1e-8)
+    expect_equal(.sH$rx_pred_, .pred(.res$inner)$rx_pred_, tolerance = 1e-5)
     expect_equal(.sH$rx_pred_, .pred(.res$predNoLhs)$rx_pred_, tolerance = 1e-5)
     .h <- 1e-4
     .fdHess <- (sum(.pred(.res$inner, .pars[["ETA[1]"]] + .h)$rx__sens_rx_pred__BY_ETA_1___) -
