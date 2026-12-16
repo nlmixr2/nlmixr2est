@@ -50,6 +50,10 @@
   or censor them`.  The clamped `log(DV)` lowered the objective, and FOCEi's
   `fast = TRUE` and `fast = FALSE` routes clamped it differently; a normal
   likelihood keeps the #1510 warning (#1636).
+- `saemControl(autoStop = TRUE)` no longer waits for half of `nBurn + nEm`
+  before it can stop a fit whose non-mu thetas are refined from the first
+  iteration (`nonMuThetaStart = "all"`, the default); the window now opens
+  after the burn-in (#1688).
 
 - The analytic outer gradient (`fast = TRUE`) now also skips a subject whose solve failed, in the Gaussian and
   the `ll()` core, instead of declining to a finite-difference gradient.  `fit$env$nPenalSubjGrad` counts the

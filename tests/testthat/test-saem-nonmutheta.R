@@ -560,3 +560,76 @@ test_that("newuoa gets at least 20 evaluations per free non-mu theta", {
   ))
   expect_identical(saemPhi0RefBudget_()[["max"]], 40)
 })
+
+test_that("autoStop does not wait for niter/2 when phi0 is refined from the first iteration (#1688)", {
+  skip_on_cran()
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  .stop <- function(start) {
+    .f <- suppressWarnings(nlmixr2(
+      .mod,
+      nlmixr2data::theo_sd,
+      est = "saem",
+      control = saemControl(
+        nBurn = 20,
+        nEm = 400,
+        print = 0,
+        calcTables = FALSE,
+        covMethod = "",
+        seed = 1042,
+        autoStop = TRUE,
+        nonMuThetaStart = start
+      )
+    ))
+    .f$saemAutoStop$iter
+  }
+  # niter/2 = 210; the window opens after the burn-in, so the earliest stop is 73
+  .all <- .stop("all")
+  expect_false(is.na(.all))
+  expect_gte(.all, 20L + 50L + 4L - 1L)
+  expect_lt(.all, 210L)
+  # "half" still waits for the non-mu variance annealing at niter/2
+  .half <- .stop("half")
+  expect_true(is.na(.half) || .half >= 210L + 50L + 4L - 1L)
+})
+
+test_that("a non-mu covariate effect in f(depot) converges near the truth (#1229, #1688)", {
+  skip_on_cran()
+  .d <- nlmixr2data::theo_sd
+  .d$COV <- .d$ID %% 2
+  .obs <- .d$EVID == 0 & .d$COV == 1
+  .d$DV[.obs] <- .d$DV[.obs] * 1.5
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45; e_cov_f <- 0.1
+      eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+      f(depot) <- exp(e_cov_f * COV)
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - cl / v * central
+      cp <- central / v
+      cp ~ add(add.sd)
+    })
+  }
+  .f <- suppressWarnings(nlmixr2(
+    .mod,
+    .d,
+    est = "saem",
+    control = saemControl(print = 0, calcTables = FALSE, covMethod = "", seed = 99)
+  ))
+  # FOCEi gives 0.406; the refinement moves e_cov_f during the burn-in already
+  expect_equal(fixef(.f)[["e_cov_f"]], log(1.5), tolerance = 0.06)
+  expect_gt(.f$parHistData$e_cov_f[150], 0.2)
+})
