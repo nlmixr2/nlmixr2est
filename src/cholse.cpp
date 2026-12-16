@@ -139,7 +139,9 @@ bool cholSE0(arma::mat &Ao, arma::mat &E, arma::mat A, double tol) {
         A(n-2,n-1)=A(n-1,n-2); //set value above diagonal for computation of eigenvalues
         mat Ain = A(span(n-2, n-1),span(n-2, n-1));
         Ain = 0.5*(Ain+Ain.t());
-        vec eigvals  = eig_sym(Ain);
+        // the two-argument form fails instead of throwing (this runs on worker threads)
+        vec eigvals;
+        if (!eig_sym(eigvals, Ain)) eigvals = vec(2).fill(datum::nan);
         // Formula 5.3.2 of Schnabel/Eskow (1990)
         if (delta < 0) delta = 0;
         tmp= (max(eigvals)-min(eigvals))/(1-tau1);
