@@ -2395,7 +2395,8 @@
       rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L),
       if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(llik)) "|llk",
-      if (minimal) "|min"
+      if (minimal) "|min",
+      if (isTRUE(third) && .foceiLapCensOn(ui)) "|cens"
     ),
     error = function(e) NULL
   )
@@ -2631,7 +2632,7 @@
       if (isTRUE(third) && order >= 2L && is.null(.lcc) && .ne > 0L && all(startsWith(dirs[seq_len(.ne)], "ETA_"))) {
         .lapU <- tryCatch(
           {
-            .sp <- .foceiLapSplit(.pred, c(.st, dirs))
+            .sp <- .foceiLapCensNodes(.foceiLapSplit(.pred, c(.st, dirs)), ui, .s)
             for (.cd in if (is.null(.sp)) character(0) else .covDirs) {
               .m <- .covMap[[.cd]]
               .sc <- if (!is.null(.m$scaleSE)) .m$scaleSE else symengine::S(.m$scale)
@@ -2885,6 +2886,7 @@
         }
         .lp <- .foceiLapPartials(.lapU, if (is.null(.P3)) 2L else 3L, .toRx)
         .lapCols <- .foceiLapCols(.nA, dirs, .ne, .P2, .P3, sub("=.*$", "", .lapL), names(.lp), .triv)
+        .lapCols$cens <- .lapU$syms[.lapU$cens]
         .lapL <- c(.lapL, paste0(names(.lp), "=", .lp))
       }
       # Variance rx_r_ and its 1st/2nd direction sensitivities.  The `rx_..._` naming

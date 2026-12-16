@@ -81,6 +81,13 @@
       return(NULL)
     }
     .o$lap <- c(.tb, list(nA = as.integer(.cm$lap$nA), neta = as.integer(.cm$lap$neta)))
+    # the censored rows' arguments (transformed prediction, variance): their value columns
+    if (length(.cm$lap$cens)) {
+      .o$lap$cens <- .lp(.cm$lap$cens)
+      if (is.null(.o$lap$cens) || any(.o$lap$cens < 0L)) {
+        return(NULL)
+      }
+    }
     .o$i3 <- as.integer(.cm$i3 - 1L)
     .o$j3 <- as.integer(.cm$j3 - 1L)
     .o$k3 <- as.integer(.cm$k3 - 1L)
