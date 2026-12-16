@@ -71,12 +71,16 @@ nmTest({
     expect_false(foceiControl(fast = FALSE)$fast)
   })
 
-  test_that("a closed-form model resolves to the analytic gradient with nlminb", {
+  test_that("a closed-form model resolves to the fast=TRUE gradient and optimizer", {
     .ctl <- .resolve(.theoAlg)
     expect_true(.ctl$fast)
-    expect_identical(.ctl$outerOptTxt, "nlminb")
+    expect_identical(.ctl$outerOptTxt, "trust")
+    expect_identical(.ctl$outerOptTxt, foceiControl(fast = TRUE)$outerOptTxt)
     expect_equal(.ctl$rel.tol, 10^(-.ctl$sigdig - 2))
-    expect_true(.resolve(.theoAlg, type = "foceControl")$fast)
+    .foce <- .resolve(.theoAlg, foceControl(), type = "foceControl")
+    expect_true(.foce$fast)
+    expect_identical(.foce$outerOptTxt, "nlminb")
+    expect_identical(.foce$outerOptTxt, foceControl(fast = TRUE)$outerOptTxt)
     expect_true(.resolve(.theoAlg, type = "mfoceiControl")$fast)
   })
 
@@ -119,7 +123,7 @@ nmTest({
     .ctl <- list(print = 0, covMethod = "", calcTables = FALSE)
     .fast <- suppressMessages(nlmixr2(.theoAlg, .dObs, "focei", control = .ctl))
     expect_true(.fast$control$fast)
-    expect_identical(.fast$control$outerOptTxt, "nlminb")
+    expect_identical(.fast$control$outerOptTxt, "trust")
     .slow <- suppressMessages(nlmixr2(.theoAlg, .dObs, "focei", control = c(.ctl, list(fast = FALSE))))
     expect_false(.slow$control$fast)
     expect_identical(.slow$control$outerOptTxt, "bobyqa")
