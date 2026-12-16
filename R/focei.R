@@ -3458,6 +3458,30 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     exists("linCmtModelHess", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
 }
 
+#' Warn once per session that an old rxode2lincmt costs `linCmt()` fits the analytic gradient
+#'
+#' rxode2lincmt has no release that carries `linCmtModelHess()` yet, so the
+#' requirement cannot be stated as a version in DESCRIPTION: the fit says so.
+#' @return invisible `TRUE` when it warned
+#' @noRd
+.foceiLinCmtWarnOldLincmt <- function() {
+  if (.foceiLinCmtHasSecondOrder() || isTRUE(.foceiLinCmtWarned$old)) {
+    return(invisible(FALSE))
+  }
+  .foceiLinCmtWarned$old <- TRUE
+  warning(
+    "the rxode2lincmt in use (",
+    tryCatch(as.character(utils::packageVersion("rxode2lincmt")), error = function(e) "absent"),
+    ") has no linCmtModelHess(), so a linCmt() model loses the analytic 'fast' gradient ",
+    "and each gradient takes about 30 times longer; install the development version of ",
+    "rxode2lincmt (nlmixr2/rxode2lincmt, 0.1.1.9000 or newer, with pull request #47)",
+    call. = FALSE
+  )
+  invisible(TRUE)
+}
+
+.foceiLinCmtWarned <- new.env(parent = emptyenv())
+
 #' A `linCmt()` model the installed rxode2 cannot differentiate twice
 #'
 #' A modeled bioavailability or initial amount counts too: neither `f()` nor
@@ -7075,6 +7099,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # re-attempting the symengine build on every outer-gradient call.
   if (isTRUE(.control$fast) && .foceiLinCmtNoSecondOrder(.ui)) {
     .minfo("linCmt() model: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+    .foceiLinCmtWarnOldLincmt()
     .control <- .foceiDowngradeFast(.control)
   }
   if (isTRUE(.control$fast) && .foceiUsesLagVar(.ui)) {

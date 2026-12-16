@@ -2,6 +2,9 @@
 
 ## New features
 
+- A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
+  rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47): the
+  analytic gradient is then switched off and each gradient is about 30 times slower.
 - Laplace/AGQ fits that use the exact inner Hessian now warn, once at the final
   estimates, naming the subjects whose `-H_i` is indefinite or has
   `lambda_min / lambda_max < 1e-8`.  There the objective is ill-posed
