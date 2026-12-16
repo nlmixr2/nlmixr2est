@@ -82,7 +82,7 @@ nmTest({
   innerZero <- function(ui) suppressMessages(rxUiGet.foceiEtaS(list(ui)))$..sensZero
 
   test_that("the flag defaults to TRUE and off leaves every build unpruned", {
-    expect_true(foceiControl()$sensPrune)
+    withr::with_options(list(nlmixr2est.sensPrune = NULL), expect_true(foceiControl()$sensPrune))
     expect_error(foceiControl(sensPrune = NA))
     ui <- uiCtl(modW, sensPrune = FALSE)
     expect_false(.foceiSensPrune(ui))
@@ -275,5 +275,62 @@ nmTest({
       r <- fitPair(modTh, d, fast = TRUE, maxOuterIterations = 0L)
       expect_equal(r$pruned$objf, r$full$objf, tolerance = 1e-8)
     }
+  })
+
+  test_that("a model whose sensitivities all prune away keeps the analytic gradient", {
+    skip_if_not(hasPrune)
+    skip_on_cran()
+    # the ODE reads no parameter, so its only sensitivity state is structurally zero
+    modC <- function() {
+      ini({
+        tv <- 2.3
+        eta.v ~ 0.1
+        add.sd <- 0.1
+      })
+      model({
+        v <- exp(tv + eta.v)
+        d / dt(x) <- -0.5 * x
+        cp <- x / v
+        cp ~ add(add.sd)
+      })
+    }
+    tt <- c(0.5, 1, 2, 4, 6)
+    off <- c(-0.3, -0.1, 0, 0.15, 0.3, -0.2)
+    d <- do.call(
+      rbind,
+      lapply(seq_along(off), function(i) {
+        rbind(
+          data.frame(ID = i, TIME = 0, EVID = 1, AMT = 100, DV = NA),
+          data.frame(
+            ID = i,
+            TIME = tt,
+            EVID = 0,
+            AMT = 0,
+            DV = round(100 * exp(-0.5 * tt) / exp(2 + off[i]) * (1 + 0.02 * cos(i * tt)), 4)
+          )
+        )
+      })
+    )
+    expect_equal(innerZero(uiCtl(modC, sensPrune = TRUE)), "rx__sens_x_BY_ETA_1___")
+    ctl <- function(...) {
+      foceiControl(print = 0L, sigdig = 7, maxOuterIterations = 0L, covMethod = "", ...)
+    }
+    f <- suppressMessages(nlmixr2(modC, d, "focei", ctl(fast = TRUE, sensPrune = TRUE)))
+    expect_true(f$env$nAnalyticGradDirect > 0)
+    g <- .foceiGradDirect(f)
+    base <- fixef(f)
+    ofvAt <- function(nm, val) {
+      ui <- do.call(rxode2::ini, c(list(f$finalUi), setNames(list(val), nm)))
+      suppressMessages(suppressWarnings(nlmixr2(ui, d, "focei", ctl())))$objf
+    }
+    fd <- vapply(
+      names(base),
+      function(nm) {
+        h <- 1e-3 * max(abs(base[[nm]]), 1)
+        (ofvAt(nm, base[nm] + h) - ofvAt(nm, base[nm] - h)) / (2 * h)
+      },
+      numeric(1)
+    )
+    expect_equal(unname(g[names(base)]), unname(fd), tolerance = 0.01)
   })
 })
