@@ -380,9 +380,9 @@ test_that("slot-113 work-around: rxode2's rxDfSolveRefused()", {
 .depSlot147Remove <- paste(
   "rxode2's rxLhsStoreSet()/rxLhsStoreGet() (slots 147-148): remove nmLhsStoreSet and",
   "nmLhsStoreGet from src/rxode2Optional.h and their rows of rxode2OptionalSlots in",
-  "src/inner.cpp; the NULL check in saemLhsStoreSetup() and the calc_lhs() fallback of",
-  "user_function() (src/saem.cpp); the skip in test-saem-lhs-store.R; the lhsStore rows in",
-  "test-lhs-walk-newind.R; and this block"
+  "src/inner.cpp; the NULL check in saemLhsStoreSetup() (src/saem.cpp; keep the calc_lhs()",
+  "read, which frozen-ODE and unstored subjects still use); the skip in",
+  "test-saem-lhs-store.R; the lhsStore rows in test-lhs-walk-newind.R; and this block"
 )
 
 # The slot-147 block's warning for the installed rxode2

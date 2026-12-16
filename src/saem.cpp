@@ -8557,11 +8557,14 @@ static void saemLhsStoreSetup() {
   _saemLhsStore = nmLhsStoreSet(_rx, 1) > 0;
 }
 
-// Frees the store once the fit no longer solves
-static void saemLhsStoreDone() {
-  if (_saemLhsStore) nmLhsStoreSet(_rx, 0);
-  _saemLhsStore = false;
-}
+// Frees the store once the fit no longer solves, also when it throws
+struct saemLhsStoreScope {
+  saemLhsStoreScope() { saemLhsStoreSetup(); }
+  ~saemLhsStoreScope() {
+    if (_saemLhsStore) nmLhsStoreSet(_rx, 0);
+    _saemLhsStore = false;
+  }
+};
 
 //[[Rcpp::export]]
 double saemLhsStoreN_(bool reset) {
@@ -8580,7 +8583,7 @@ SEXP saem_do_pred(SEXP in_phi, SEXP in_evt, SEXP in_opt) {
   _saemPhi0SensG.reset();
   saemSetLhsInis();
   _rx=getRxSolve_();
-  saemLhsStoreSetup();
+  saemLhsStoreScope lhsStore;
   mat evt = as<mat>(in_evt);
   saem_state_t dummy_st;
   if (opt.containsElementNamed("maxOdeRecalc")) dummy_st._saemMaxOdeRecalc = abs(as<int>(opt["maxOdeRecalc"]));
@@ -8589,7 +8592,6 @@ SEXP saem_do_pred(SEXP in_phi, SEXP in_evt, SEXP in_opt) {
   if (opt.containsElementNamed("ue")) dummy_st._saemUE = as<mat>(opt["ue"]);
   current_saem_state = &dummy_st;
   mat gMat = user_function(phi, evt, opt);
-  saemLhsStoreDone();
   current_saem_state = nullptr;
   vec g = gMat.col(0);
   return wrap(g);
@@ -8606,7 +8608,7 @@ SEXP saem_fit(SEXP xSEXP) {
   // if (rxSingleSolve == NULL) rxSingleSolve = (rxSingleSolve_t) R_GetCCallable("rxode2","rxSingleSolve");
   saemSetLhsInis();
   _rx=getRxSolve_();
-  saemLhsStoreSetup();
+  saemLhsStoreScope lhsStore;
 
   saem_state_t dummy_st;
   if (opt.containsElementNamed("maxOdeRecalc")) dummy_st._saemMaxOdeRecalc = abs(as<int>(opt["maxOdeRecalc"]));
@@ -8620,7 +8622,6 @@ SEXP saem_fit(SEXP xSEXP) {
   saem.set_fn(user_function);
 
   saem.saem_fit();
-  saemLhsStoreDone();
 
   int _saemNsub = (int)getRxNsub(_rx);
   NumericVector _saemTf(_saemNsub);
