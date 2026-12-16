@@ -4707,19 +4707,17 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     return(get(name, envir = spec$env, inherits = FALSE))
   }
   .envFun <- switch(spec$kind, focei = rxUiGet.foceiEnv, foce = rxUiGet.foceEnv, ebe = rxUiGet.getEBEEnv)
+  # the bundle already holds predNoLhsLlik; keep only the lazy models, so one build serves every name
+  .names <- if (name %in% .foceiLazyPlainNames) .foceiLazyPlainNames else .foceiLazyLlikNames
   .set <- if (name %in% .foceiLazyPlainNames) {
     .foceiPlainSet(spec$x, .envFun)
   } else {
-    .foceiLlikSet(spec$x, .envFun, skip = character())
+    .foceiLlikSet(spec$x, .envFun, skip = "predNoLhs")
   }
-  for (.n in names(.set)) {
+  for (.n in .names) {
     assign(.n, .set[[.n]], envir = spec$env)
   }
-  .ret <- if (exists(name, envir = spec$env, inherits = FALSE)) get(name, envir = spec$env, inherits = FALSE)
-  if (is.null(.ret)) {
-    assign(name, NULL, envir = spec$env)
-  }
-  .ret
+  get(name, envir = spec$env, inherits = FALSE)
 }
 
 #' @export
@@ -5163,17 +5161,10 @@ rxUiGet.foceiModel <- function(x, ...) {
   nlmixr2global$carryCapWarnings <- NULL
   on.exit(nlmixr2global$carryCapWarnings <- NULL, add = TRUE)
   .ui <- x[[1]]
-  .iniDf <- get("iniDf", .ui)
   # the pred, inner and sensitivity models compile in the background
   # (rxode2.compile.async); all are joined before the bundle is cached
   .ret <- .nlmixr2estWithCompileAsync(
-    if (all(is.na(.iniDf$neta1))) {
-      rxUiGet.ebe(x, ...)
-    } else if (rxode2::rxGetControl(.ui, "interaction", 1L)) {
-      rxUiGet.focei(x, ...)
-    } else {
-      rxUiGet.foce(x, ...)
-    },
+    switch(.foceiModelKind(.ui), ebe = rxUiGet.ebe(x, ...), focei = rxUiGet.focei(x, ...), foce = rxUiGet.foce(x, ...)),
     cores = .nlmixr2estCompileCores(.ui)
   )
   attr(.ret, "carryCapWarnings") <- nlmixr2global$carryCapWarnings
