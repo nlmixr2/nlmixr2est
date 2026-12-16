@@ -86,7 +86,7 @@
   .ctl$maxInnerIterations <- .covInnerIterations(.ctl)
   .ctl$maxOuterIterations <- 0L
   .ctl$calcTables <- FALSE
-  .ctl$covMethod <- 0L
+  .ctl <- .covNoneControl(.ctl)
   .ctl$compress <- FALSE
   .ctl$print <- 0L
   .ctl$fo <- FALSE
