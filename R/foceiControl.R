@@ -223,6 +223,19 @@
 #'     absolute value after the covariance step; \code{NA} or \code{Inf} turns
 #'     the warning off.
 #'
+#' @param covSaNBurn,covSaNEm,covSaNCov,covSaSeed,covSaWarmStart,covSaAutoStop
+#'     options of an \code{"sa"} covariance computed after the fit
+#'     (\code{covMethod = "sa"}, or an \code{"sa"} listed in
+#'     \code{covFallback}): the \code{nBurn}, \code{nEm}, \code{nSaCov},
+#'     \code{seed}, \code{warmStart} and \code{saCovAutoStop} of
+#'     \code{\link{saControl}()}, with the same defaults.
+#'
+#' @param covImpNIter,covImpIsample,covImpSeed,covImpCrossLegs options of an
+#'     \code{"imp"} covariance computed after the fit (\code{covMethod = "imp"},
+#'     or an \code{"imp"} listed in \code{covFallback}): the \code{nIter},
+#'     \code{isample}, \code{impSeed} and \code{covCrossLegs} of
+#'     \code{\link{impCovControl}()}, with the same defaults.
+#'
 #' @param covPrecursor what a finite-difference covariance may start from, in
 #'     order of preference: \code{"fd"}, a full-stage R this fit computed under
 #'     other settings (\code{setCov()} with another \code{rsControl()}), and
@@ -1614,6 +1627,16 @@ foceiControl <- function(
   covMethod = c("r,s", "analytic", "r", "s", "sa", "imp", ""), #
   covSolveTol = NULL, #
   covFallback = list("r,s" = c("r", "s"), r = "s", s = character(0), analytic = c("r,s", "r", "s")),
+  covSaNBurn = 100L,
+  covSaNEm = 100L,
+  covSaNCov = 500L,
+  covSaSeed = 99L,
+  covSaWarmStart = TRUE,
+  covSaAutoStop = TRUE,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
   covGrad = FALSE, #
@@ -2182,6 +2205,7 @@ foceiControl <- function(
     checkmate::assertNumeric(covSolveTol, len = 1, lower = 0, finite = TRUE, any.missing = FALSE)
   }
   covFallback <- .covFallbackCheck(covFallback, targets = c(.covFallbackTargets, "sa", "imp"))
+  .covRe <- .covRecomputeArgs(mget(.covRecomputeArgNames()))
   covPrecursor <- .covPrecursorCheck(covPrecursor)
   checkmate::assertFlag(covShortcut)
   checkmate::assertFlag(covGrad)
@@ -2878,6 +2902,7 @@ foceiControl <- function(
   if (adjointGrad) {
     .ret$adjointPassed <- .adjointPassed
   }
+  .ret <- c(.ret, .covRe)
   class(.ret) <- "foceiControl"
   .ret
 }

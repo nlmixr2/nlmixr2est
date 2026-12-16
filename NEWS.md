@@ -17,7 +17,14 @@
   objective noise that stopped gradient-only (`nlminb`) fits with "false convergence"; subtracting lambda' S (S the inner score,
   lambda the multiplier the gradient already computes, from the last gradient call) makes the error second order, so
   the inner tolerance no longer needs tightening.  `FALSE` forces the plain objective.
-
+- The forward analytic gradient of `ll()` / Laplace fits (`fast = TRUE`) no longer compiles the
+  second- and third-order derivatives of the log-density as expanded output lines.  The outer
+  model carries the few arguments of the log-density (prediction and scale of a Gaussian
+  endpoint, the rate of a count family, the subexpressions of a free `ll()` expression) with
+  their derivatives and the partials of the log-density in them, and one C++ function applies the
+  chain rule.  Values equal the former ones to round-off; set-up time and the size of the outer
+  model's C file drop.  A `linCmt()` carry, or a log-density that does not split, keeps the former
+  lines.
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
   direction stride to the number of directions, rounded up to a power of two,
   instead of the default 16, which zeroed several thousand doubles per record
@@ -35,10 +42,20 @@
 
 ## Bug fixes
 
+- FOCEi now includes the gradient of an eta inside a `linCmt()` initial
+  amount (`central(0) <- c0 * v`), which was missing, so such fits match the
+  equivalent ODE model.  `fast = TRUE` falls back to the finite-difference
+  outer gradient for these models (nlmixr2/rxode2#1843).
+- An `lnorm()` or `boxCox()` endpoint with a `dnorm()`, `dt()` or `dcauchy()`
+  likelihood now stops before fitting when it has uncensored observations with
+  `DV <= 0`, e.g. `9 DV <= 0 on lnorm endpoint 'cp' with a t likelihood; drop
+  or censor them`.  The clamped `log(DV)` lowered the objective, and FOCEi's
+  `fast = TRUE` and `fast = FALSE` routes clamped it differently; a normal
+  likelihood keeps the #1510 warning (#1636).
+
 - The analytic outer gradient (`fast = TRUE`) now also skips a subject whose solve failed, in the Gaussian and
   the `ll()` core, instead of declining to a finite-difference gradient.  `fit$env$nPenalSubjGrad` counts the
   subject gradients dropped because the objective used the `badSolveObjfAdj` constant, and the fit warns once.
-
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
@@ -1152,6 +1169,19 @@
   covariance's time under `fit$time$covariance`; it was counted as `optimize`
   time, leaving `covariance` at 0 s (#1697).
 
+- The `"sa"` and `"imp"` covariances computed after a fit (`covMethod = "sa"`
+  or `"imp"`, or listed in `covFallback`) can now be tuned in the estimation
+  control: `covSaNBurn`, `covSaNEm`, `covSaNCov`, `covSaSeed`,
+  `covSaWarmStart` and `covSaAutoStop` set the `saControl()` options, and
+  `covImpNIter`, `covImpIsample`, `covImpSeed` and `covImpCrossLegs` the
+  `impCovControl()` ones.  They always used the defaults.  The
+  `isample`/`impSeed`/`covCrossLegs` errors of `est = "npag"`/`"npb"` now name
+  the matching `covImp*` option (#1708).
+
+- A fit with a deferred `"sa"`/`"imp"` covariance (`est = "nlme"` or `"vae"`
+  with `covMethod = "sa"`, say) no longer computes it again, and discards it,
+  in the nested passes of the post-fit Newton-decrement check and of the FO
+  objective (#1708).
 
 - `est = "saem"` with `covMethod = "sa"` now reports its covariance phase under
   `fit$time$covariance`; it was counted as `saem` time, leaving `covariance`
