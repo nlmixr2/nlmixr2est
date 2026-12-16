@@ -20,6 +20,9 @@
 
 ## Bug fixes
 
+- `est = "saem"` on a model that combines a 2-compartment `linCmt()` with ODEs
+  now runs: the event data are translated against the model with every
+  `linCmt()` compartment (needs the matching rxode2 change).
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
   the sensitivity carry for that covariate.  The unneeded carry columns made the
