@@ -8,16 +8,18 @@
 #include <RcppEigen.h>
 #include <boost/random/sobol.hpp>
 #include "npCommon.h"
+#include "newtonStep.h"
 
 using namespace arma;
 
-arma::vec npBurke(const arma::mat& psiIn, double* obj) {
+arma::vec npBurkeCore(const arma::mat& psiIn, double* obj, int& err) {
   mat psi = psiIn;
   // Coerce negatives to non-negative; non-finite entries are an error.
   for (uword j = 0; j < psi.n_elem; ++j) {
     double v = psi[j];
     if (!std::isfinite(v)) {
-      Rcpp::stop("npBurke: the likelihood (psi) matrix must have finite entries");
+      err |= npBurkeErrPsi;
+      return vec();
     }
     psi[j] = std::fabs(v);
   }
@@ -59,9 +61,7 @@ arma::vec npBurke(const arma::mat& psiIn, double* obj) {
   int iter = 0;
   while (mu > eps || normR > eps || gap > eps) {
     if (++iter > maxIter) {
-      Rcpp::warning("npBurke: interior-point solver hit the iteration cap (%d) "
-                    "without converging (mu=%.2e, normR=%.2e, gap=%.2e); using the "
-                    "current iterate", maxIter, mu, normR, gap);
+      err |= npBurkeErrIter;
       break;
     }
     double smu = sig * mu;
@@ -75,24 +75,14 @@ arma::vec npBurke(const arma::mat& psiIn, double* obj) {
     H.diag() += wPlam;
 
     mat L;
-    if (!chol(L, H, "lower")) {
-      // Near-singular Newton matrix -- an ill-conditioned interior-point step, e.g.
-      // a high-dimensional grid with many near-degenerate support points (their
-      // conditional density is ~0 for every subject).  Add a small ridge to the
-      // diagonal and retry rather than aborting the cycle; condensation then drops
-      // the degenerate points on the following pass.
-      double ridge = 1e-10 * (H.diag().max() + 1.0);
-      bool ok = false;
-      for (int r = 0; r < 10 && !ok; ++r) {
-        mat Hr = H; Hr.diag() += ridge;
-        ok = chol(L, Hr, "lower");
-        ridge *= 10.0;
-      }
-      if (!ok) {
-        Rcpp::stop("npBurke: Cholesky decomposition failed (Newton matrix not "
-                   "positive definite even after ridging); usually model "
-                   "misspecification or numerical issues");
-      }
+    // Near-singular Newton matrix -- an ill-conditioned interior-point step, e.g.
+    // a high-dimensional grid with many near-degenerate support points (their
+    // conditional density is ~0 for every subject).  Add a small ridge to the
+    // diagonal and retry rather than aborting the cycle; condensation then drops
+    // the degenerate points on the following pass.
+    if (!newtonRidgeChol(H, L, NewtonRidge{0.0, 1e-10 * (H.diag().max() + 1.0), 10.0, 1.0, 11})) {
+      err |= npBurkeErrChol;
+      return vec();
     }
 
     vec smuyinv = smu * (ecol / y);              // n_point
@@ -143,6 +133,28 @@ arma::vec npBurke(const arma::mat& psiIn, double* obj) {
     *obj = accu(log(psi * lam));
   }
   lam /= accu(lam);   // normalize to a probability vector
+  return lam;
+}
+
+// R-facing messages for a finished solve; main thread only.
+void npBurkeReport(int err) {
+  if (err & npBurkeErrPsi) {
+    Rcpp::stop("npBurke: the likelihood (psi) matrix must have finite entries");
+  }
+  if (err & npBurkeErrChol) {
+    Rcpp::stop("npBurke: Cholesky decomposition failed (Newton matrix not "
+               "positive definite even after ridging); usually model "
+               "misspecification or numerical issues");
+  }
+  if (err & npBurkeErrIter) {
+    Rcpp::warning("interior-point weights stopped at the iteration cap");
+  }
+}
+
+arma::vec npBurke(const arma::mat& psi, double* obj) {
+  int err = 0;
+  arma::vec lam = npBurkeCore(psi, obj, err);
+  npBurkeReport(err);
   return lam;
 }
 
