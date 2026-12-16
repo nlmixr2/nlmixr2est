@@ -105,6 +105,10 @@ saemControl(
   burnRtol = NA,
   etaMat = NULL,
   ...,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
   condWarn = 1000,
@@ -808,6 +812,12 @@ starts the chains from random draws around the population mean.}
 
 \item{...}{Other arguments to control SAEM.}
 
+\item{covImpNIter, covImpIsample, covImpSeed, covImpCrossLegs}{options of an
+\code{"imp"} covariance computed after the fit (\code{covMethod = "imp"},
+or an \code{"imp"} listed in \code{covFallback}): the \code{nIter},
+\code{isample}, \code{impSeed} and \code{covCrossLegs} of
+\code{\link{impCovControl}()}, with the same defaults.}
+
 \item{corWarn}{warn when two estimates' correlation is at least this in
 absolute value after the covariance step; \code{NA} or \code{Inf} turns
 the warning off.}
@@ -824,7 +834,8 @@ warning off.}
 \item{nmcEm}{Number of Markov chains kept after the burn-in: the burn-in
 runs `nmc` chains, then the EM phase and any `"sa"` covariance phase
 keep the first `nmcEm`.  `NULL` (default) keeps `nmc`.  Must not
-exceed `nmc`; ignored for mixture models.}
+exceed a numeric `nmc`; with `"auto"` or `"monolix"` it is capped at
+the chain count chosen for the data.  Ignored for mixture models.}
 }
 \value{
 List of options to be used in \code{\link{nlmixr2}} fit for

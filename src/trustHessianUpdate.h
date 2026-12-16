@@ -46,9 +46,8 @@ static inline void trustHessianUpdate(int method, arma::mat &H,
     // the update positive-definite regardless.  Shared with the outer trust
     // region of FOCEi (R's .trustOuterBfgs()), bit for bit.
     const int n = (int)s.n_elem;
-    if ((int)y.n_elem != n || (int)H.n_rows != n || (int)H.n_cols != n) {
-      throw std::logic_error("trustHessianUpdate: incompatible dimensions");
-    }
+    // no throw: this runs on worker threads; a mismatched update leaves H as it was
+    if ((int)y.n_elem != n || (int)H.n_rows != n || (int)H.n_cols != n) return;
     arma::vec Hs(n), r(n);
     nmTrustBfgsUpdate(n, H.memptr(), s.memptr(), y.memptr(), Hs.memptr(), r.memptr());
     return;
