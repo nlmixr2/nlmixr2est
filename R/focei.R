@@ -4216,6 +4216,12 @@ attr(rxUiGet.getEBEEnv, "rstudio") <- emptyenv()
   ## cached as model TEXT, so .nlmixr2estRxode2() tags the model and
   ## .foceiModelCacheInflate() replays the tag.
   .txt <- paste(nlmixr2global$toRxParam, x, nlmixr2global$toRxDvidCmt)
+  # an adjointGrad fit's models are long straight-line code: -O1 compiles faster and the fit runs as fast as at the
+  # default -O3 (as the outer models do; debug info stays)
+  if (!is.null(ui) && !identical(role, "rxInner") && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
+    .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
+    on.exit(options(.oO), add = TRUE)
+  }
   .ret <- .nlmixr2estRxode2(.txt, role, eventSens = eventSens, ui = ui)
   .msuccess("done")
   .ret
