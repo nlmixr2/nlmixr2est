@@ -34,7 +34,7 @@
       .foceiControl$maxOuterIterations <- 0L
       .foceiControl$maxInnerIterations <- 0L
       .foceiControl$calcTables <- FALSE
-      .foceiControl$covMethod <- 0L
+      .foceiControl <- .covNoneControl(.foceiControl)
       .foceiControl$compress <- FALSE
       .foceiControl$nAGQ <- 0L # focei/foce/fo objectives, not the fit's quadrature
       # fixed values are constants here; substituting them also keeps a fixed
