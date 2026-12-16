@@ -41,11 +41,11 @@
 ## Bug fixes
 
 - The finite-difference covariance (`covMethod = "r,s"`, `"r"`, `"s"`) now
-  uses the step that the Gill search picks for every parameter.  At the
-  estimates the search's slope check always failed, so the stencil fell back
-  to steps up to 100 times smaller, where objective noise dominates.  On a theo
-  FOCE fit the `"r"` standard errors were up to 14% off `"analytic"`; they now
-  agree within 2% (#1687).
+  searches each parameter's step down from 1.6% of its value instead of up
+  from 0.05%.  Searching up, it could stop at a step too small for the ETAs to
+  respond, which overstated the R matrix: on a theo FOCE fit the `"r"`
+  standard error of `om.eta.cl` was 14% below `"analytic"`; it is now within 1%
+  (#1687).
 - FOCEi now includes the gradient of an eta inside a `linCmt()` initial
   amount (`central(0) <- c0 * v`), which was missing, so such fits match the
   equivalent ODE model.  `fast = TRUE` falls back to the finite-difference

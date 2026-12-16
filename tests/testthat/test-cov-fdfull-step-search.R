@@ -1,8 +1,9 @@
-# The full finite-difference R keeps gill83's central step at the estimates, where the
-# slope is ~0 (#1687).  It used to fall back to a step-doubling search that could settle
-# on steps 100x smaller, and on a theo FOCE fit the om.eta.cl SE was 14% off "analytic".
+# At the estimates gill83 finds no step for the full finite-difference R, so each step
+# comes from the fallback search.  Searching up from a tiny step, it stopped at
+# |x|*1e-3 for om.eta.cl on this theo FOCE fit, where the probes' ETAs barely move,
+# and the SE was 14% off "analytic"; it now searches down from |x|*1.6e-2 (#1687).
 nmTest({
-  test_that("FOCE covMethod='r' uses the Gill steps and agrees with 'analytic' (#1687)", {
+  test_that("FOCE covMethod='r' steps clear the noise floor and agree with 'analytic' (#1687)", {
     skip_on_cran()
     .theoAddProp <- function() {
       ini({
@@ -32,10 +33,9 @@ nmTest({
       control = foceiControl(print = 0, covMethod = "r", fast = TRUE, calcTables = FALSE)
     )))
     expect_identical(.fit$covMethod, "r (full)")
-    # the mechanism: every coordinate's step is gill83's, none the doubling fallback's
-    .hGill <- .fit$env$.fdFullHGill
-    expect_length(.hGill, length(.fit$env$.fdFullH))
-    expect_true(all(.hGill))
+    # the mechanism: om.eta.cl's step is not the old |x|*1e-3 plateau
+    .k <- which(rownames(.fit$env$.fdFullR) == "om.eta.cl")
+    expect_gt(.fit$env$.fdFullH[.k] / abs(.fit$env$.fdFullX0[.k]), 2e-3)
 
     .an <- suppressMessages(suppressWarnings(nlmixr2(
       .fit,

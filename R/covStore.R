@@ -16,7 +16,7 @@
 .covStoreFitStart <- function(env) {
   env$covStore <- NULL
   .names <- c("covHandoff", ".fdFullStore", "covThetaStore", ".fdFullHint")
-  for (.n in c(.names, ".fdFullPrecursor", ".fdFullHGill")) {
+  for (.n in c(.names, ".fdFullPrecursor")) {
     if (exists(.n, envir = env, inherits = FALSE)) rm(list = .n, envir = env)
   }
   .in <- get0(".covRefitInputs", envir = env, inherits = FALSE)

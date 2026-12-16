@@ -8760,13 +8760,16 @@ static double fdHessOff(FdHessObj &obj, double *x, int i, int j, double hi, doub
   return fac*(fv[0] - fv[1] - fv[2] + fv[3])/(4*hi*hj);
 }
 
-// 3-point diagonal with the step doubled until the second difference settles
-// (below that it is round-off dominated); the step it settles on goes to *h.
-static double fdHessDiagDoubling(FdHessObj &obj, double *x, int i, double f0, double fac,
-                                 double *h) {
+// 3-point diagonal at the largest step the second difference has settled at: the step
+// starts at |x|*1.6e-2 and halves until two successive estimates agree to 1%, and the
+// larger of that pair goes to *h (the largest step when none agree).  Searching up from
+// a tiny step stopped on a plateau of the objective's noise floor, where the probes'
+// ETAs barely move, and overstated R (#1687).
+static double fdHessDiagHalving(FdHessObj &obj, double *x, int i, double f0, double fac,
+                                double *h) {
   double xi = x[i], base = std::max(std::fabs(xi), 1e-3);
-  double d2prev = NA_REAL, hi = base * 5e-4, d2Use = NA_REAL;
-  *h = base * 1.6e-2;
+  double hi = base * 1.6e-2, hPrev = NA_REAL, d2prev = NA_REAL, d2Use = NA_REAL;
+  *h = hi;
   for (int s = 0; s < 6; ++s) {
     x[i] = xi + hi;
     double fp = obj.f(x);
@@ -8774,11 +8777,19 @@ static double fdHessDiagDoubling(FdHessObj &obj, double *x, int i, double f0, do
     double fm = obj.f(x);
     if (R_FINITE(fp) && R_FINITE(fm)) {
       double d2 = (fp - 2*f0 + fm) / (hi*hi);
-      *h = hi; d2Use = d2;
-      if (R_FINITE(d2prev) && std::fabs(d2 - d2prev) <= 0.01 * std::fabs(d2)) break;
+      if (!R_FINITE(d2Use)) {
+        *h = hi;
+        d2Use = d2;
+      }
+      if (R_FINITE(d2prev) && std::fabs(d2 - d2prev) <= 0.01 * std::fabs(d2prev)) {
+        *h = hPrev;
+        d2Use = d2prev;
+        break;
+      }
       d2prev = d2;
+      hPrev = hi;
     }
-    hi *= 2.0;
+    hi *= 0.5;
   }
   x[i] = xi;
   return fac*d2Use;
@@ -8789,7 +8800,7 @@ static double fdHessDiagDoubling(FdHessObj &obj, double *x, int i, double f0, do
 // stencils at the steps h, taken i = n-1..0, each diagonal followed by its
 // off-diagonals j < i.  naStop gives up (false) at the first non-finite probe.
 // fallback (the full FD): a coordinate whose step or 5-point diagonal is not
-// finite takes the step-doubling diagonal and its step instead, so all the
+// finite takes the step-halving diagonal and its step instead, so all the
 // diagonals are settled first, and afterDiag, when given, sees H with only its
 // diagonal filled: returning true means it has filled the off-diagonals itself (the
 // verified shortcut) and none are measured.  On every exit x is as it was and
@@ -8801,7 +8812,7 @@ static bool fdHessian(FdHessObj &obj, double *x, int n, double f0, double *h,
   bool ok = true;
   for (int i = 0; fallback && ok && i < n; ++i) {
     double d = R_FINITE(h[i]) ? fdHessDiag(obj, x, i, f0, h[i], fac, true) : NA_REAL;
-    if (!R_FINITE(d)) d = fdHessDiagDoubling(obj, x, i, f0, fac, &h[i]);
+    if (!R_FINITE(d)) d = fdHessDiagHalving(obj, x, i, f0, fac, &h[i]);
     H(i, i) = d;
     ok = R_FINITE(d);
   }
@@ -15282,9 +15293,7 @@ static void foceiFdGill83fn(double *fp, double *theta, int, int) {
 // Wright (1983) optimal-interval routine gill83 -- the SAME infrastructure foceiCalcR uses
 // for the theta gradient/Hessian steps (it grows the step until the 2nd-difference
 // condition error sits in [0.001, 0.1]).  Returns the accepted central step `hphif`, or
-// NA_REAL if gill83 finds none (caller falls back to a step-doubling search).  A code 2
-// keeps its step: at the estimates the slope is ~0, so gill83's slope-relative check
-// fails there even when the central step's condition error was accepted (#1687).
+// NA_REAL if gill83 fails (caller falls back to a step-halving search).
 // covKnobs takes the covariance-stage settings (hessEps, gillKcov, gillStepCov,
 // gillFtolCov), as the theta-only stage does, instead of the estimation's.  d2Seed, a
 // second-derivative estimate along i, seeds the search (gill83).
@@ -15300,7 +15309,7 @@ static double foceiFdGillStep(const FdFullCtx &c, int i, const std::vector<doubl
     gill83(&hf, &hphif, &df, &df2, &ef, xg.data(), i,
            op_focei.gillRtol, op_focei.gillK, op_focei.gillStep, op_focei.gillFtol,
            -1, foceiFdGill83fn, 0, f0, d2Seed);
-  return ((gret == 1 || gret == 2) && R_FINITE(hphif) && hphif > 0) ? hphif : NA_REAL;
+  return (gret == 1 && R_FINITE(hphif) && hphif > 0) ? hphif : NA_REAL;
 }
 
 // The full FD's objective for fdHessian; foceiCalcRFdFull's FdFullStateGuard
@@ -15469,7 +15478,6 @@ struct FdFullResult {
   FdFullCtx c;
   CharacterVector nm;
   std::vector<double> h, x0;
-  std::vector<int> hGill;   // 1 where the stencil used gill83's step, not the fallback
   arma::mat R, S;
   bool okS = false;
   std::string precursor, shortcut;
@@ -15767,7 +15775,7 @@ static inline bool foceiFdFullFastOn() {
 }
 // The full stage about the fit: a step search per coordinate (the estimation's settings,
 // or with covKnobs the covariance stage's), R = H/2 by the shared stencil (a coordinate
-// whose search fails takes the step-doubling diagonal and its step), and S from the
+// whose search fails takes the step-halving diagonal and its step), and S from the
 // per-subject values at the stencil's own x +/- h points.  The live state is restored.
 static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullResult &res) {
   if (op_focei.neta <= 0) return false;
@@ -15843,11 +15851,8 @@ static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullR
   };
   {
     CovStageScope _st(covStFullR);
-    std::vector<double> hG = h;
     ok = ok && fdHessian(obj, x0.data(), np, f0, h.data(), res.R, 0.5, true, true,
                          shortcut ? &check : nullptr);
-    res.hGill.assign(np, 0);
-    for (int i = 0; i < np; ++i) res.hGill[i] = R_FINITE(hG[i]) && h[i] == hG[i];
   }
   {
     CovStageScope _st(covStFullS);
@@ -15944,7 +15949,6 @@ static bool foceiFdFullStash(Environment e, const FdFullResult &res) {
   // R repaired as the native step repairs its own, for a native "r+" / "|r|"
   e[".fdFullRepair"] = covFullRepair_(Rout, op_focei.cholSEtol, op_focei.cholAccept);
   e[".fdFullH"] = NumericVector(res.h.begin(), res.h.end());
-  if (!res.hGill.empty()) e[".fdFullHGill"] = LogicalVector(res.hGill.begin(), res.hGill.end());
   e[".fdFullX0"] = NumericVector(res.x0.begin(), res.x0.end());
   // how a hint served, for the fit's record (.covPrecursorRecord)
   if (!res.precursor.empty()) {
