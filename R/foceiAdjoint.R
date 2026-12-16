@@ -343,7 +343,7 @@
       if (identical(rxode2::rxGetControl(x$ui, "outerTrustHessian", "auto")[1L], "analytic")) {
         .p <- .foceiHessianSweepPlan(x$ui)
         if (!(.foceiHessianSweepOpt(x$ui) && .p$ask && is.null(.p$why))) {
-          "outerTrustHessian = \"analytic\" without the sweep Hessian is not covered"
+          "outerTrustHessian = \"analytic\" is not covered"
         }
       }
     },
@@ -354,6 +354,11 @@
     etaPolish = function(x) {
       if (!identical(as.character(rxode2::rxGetControl(x$ui, "etaPolish", "none")), "none")) {
         "etaPolish is not covered (etaPolish = \"none\")"
+      }
+    },
+    foceTrust = function(x) {
+      if (as.integer(rxode2::rxGetControl(x$ui, "interaction", 1L)) == 0L && .foceiAdjointSweepOnly(x$ui)) {
+        "FOCE (interaction = FALSE) on the trust route with the sweep Hessian is not covered"
       }
     },
     agq = function(x) {
@@ -779,6 +784,21 @@
   )
 }
 
+#' Is the adjoint gradient of this fit the sweep Hessian's own?
+#'
+#' A trust fit the sweep Hessian serves takes its gradient, Hessian and covariance from the sweep model's forward
+#' solve: the adjoint model's Jacobian companion is never built, and a point the sweep cannot serve stops the adjoint
+#' fit (the forward gradient runs it again).
+#' @param ui model UI holding the fit's control
+#' @return logical(1)
+#' @noRd
+.foceiAdjointSweepOnly <- function(ui) {
+  .p <- .foceiHessianSweepPlan(ui)
+  isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
+    identical(rxode2::rxGetControl(ui, "outerOptTxt", ""), "trust") &&
+    .p$ask && is.null(.p$why)
+}
+
 #' The adjoint route's part of the pooled gradient setup
 #'
 #' The lhs column of every covariate scale, the structural thetas' types and the compiled companion with
@@ -787,7 +807,7 @@
 #' @param ui model UI (the data's facts)
 #' @return list for the C++ loader, or NULL when the companion does not build
 #' @noRd
-.foceiAdjointSetup <- function(am, ui = NULL) {
+.foceiAdjointSetup <- function(am, ui = NULL, sweepOnly = FALSE) {
   .a <- am$adj
   # a steady-state dose with a modeled rate() / dur(): rxode2 refuses a subject whose infusion is as long as the
   # interval (or longer), and the finite difference that takes over for a refused subject is not exact there
@@ -796,7 +816,12 @@
   .lhs <- rxode2::rxModelVars(am$augMod)$lhs
   .cs <- rep(NA_integer_, length(.a$type))
   .cs[.a$type == 2L] <- match(.a$cs, .lhs)
-  .comp <- .foceiHessianSweepCompanion(am, .a$jacComp$text)
+  # sweepOnly: the sweep Hessian's solve serves every gradient, so the Jacobian companion is not compiled
+  .comp <- if (sweepOnly) {
+    list(trans = character(0), n = 0L)
+  } else {
+    .foceiHessianSweepCompanion(am, .a$jacComp$text)
+  }
   if (is.null(.comp) || is.null(.comp$trans) || anyNA(.cs[.a$type == 2L])) {
     return(NULL)
   }
@@ -812,6 +837,7 @@
     adjChkPar = as.integer(.a$chkPar),
     adjTrans = .comp$trans,
     adjN = .comp$n,
+    adjSweepOnly = sweepOnly,
     adjJacRow = as.integer(.a$jacComp$row),
     adjJacCol = as.integer(.a$jacComp$col),
     adjJacVal = as.integer(.a$jacComp$val),

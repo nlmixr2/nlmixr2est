@@ -79,9 +79,36 @@ nmTest({
     .skipDisc()
     .d <- .theo()
     .decline(.base, .d, "the adjoint gradient needs fast = TRUE", fast = FALSE)
-    .decline(.base, .d, "outerTrustHessian = \"analytic\" without the sweep Hessian is not covered", outerTrustHessian = "analytic")
+    .decline(.base, .d, "outerTrustHessian = \"analytic\" is not covered", outerTrustHessian = "analytic")
     .decline(.base, .d, "AGQ or Laplace (nAGQ > 0) is not covered", nAGQ = 3L)
     .decline(.base, .d, "detHessian = \"conditional\" is not covered", detHessian = "conditional")
+  })
+  test_that("trust with outerTrustHessian = 'analytic' is not declined when the sweep Hessian serves the fit", {
+    .skipDisc()
+    withr::local_options(list(nlmixr2est.outerHessianSweep = TRUE))
+    .d <- .theo()
+    .a <- .fit(.base, .d, TRUE, outerOpt = "trust", outerTrustHessian = "analytic")
+    .f <- .fit(.base, .d, FALSE, outerOpt = "trust", outerTrustHessian = "analytic")
+    # no decline is said: the sweep's own forward solve serves the gradient (so nAdjSeeded stays 0), and the fit is the forward fit
+    expect_false(any(grepl("adjointGrad", .a$msg)))
+    expect_equal(.a$fit$objf, .f$fit$objf, tolerance = 1e-6)
+    expect_equal(.a$fit$theta, .f$fit$theta, tolerance = 1e-4)
+    # one derivative stack: the sweep model's. The adjoint solve is never entered and its companion is never built
+    expect_identical(.a$fit$env$nAdjSolve, 0L)
+    expect_identical(.a$fit$env$nAdjSeeded, 0L)
+    expect_gt(.a$fit$env$nShareGrad, 0L)
+  })
+  test_that("trust FOCE with the sweep Hessian is declined and named", {
+    .skipDisc()
+    withr::local_options(list(nlmixr2est.outerHessianSweep = TRUE))
+    .decline(
+      .base,
+      .theo(),
+      "FOCE (interaction = FALSE) on the trust route with the sweep Hessian is not covered",
+      outerOpt = "trust",
+      outerTrustHessian = "analytic",
+      interaction = FALSE
+    )
   })
   test_that("a linCmt() model, an estimated boxCox lambda and a model with ll() are declined and named", {
     .skipDisc()

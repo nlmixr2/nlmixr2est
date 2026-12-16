@@ -170,7 +170,7 @@
         integer(0)
       })
       # adjointGrad: the engine's columns and companion
-      .adjList <- if (!is.null(am$adj)) .foceiAdjointSetup(am, ui)
+      .adjList <- if (!is.null(am$adj)) .foceiAdjointSetup(am, ui, sweepOnly = .foceiAdjointSweepOnly(ui))
       # the sweep Hessian: the model's own, or an adjointGrad fit's forward model of the minimal grid
       .sw <- tryCatch(
         if (!is.null(am$adj)) {
@@ -1015,7 +1015,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .why <- .foceiAdjointWhy$split
   if (!is.null(.adj)) {
     .am <- .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj)
-    if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am))) {
+    if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am, sweepOnly = .foceiAdjointSweepOnly(.ui)))) {
       return(.am)
     }
     .why <- if (is.null(.am)) .foceiAnalyticWhy$detail else "the adjoint companion did not build"
