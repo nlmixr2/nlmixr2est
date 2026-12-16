@@ -525,10 +525,21 @@ vaeControl <- function(
   eventSens = c("jump", "fd"),
   rxControl = NULL,
   ...,
+  covSaNBurn = 100L,
+  covSaNEm = 100L,
+  covSaNCov = 500L,
+  covSaSeed = 99L,
+  covSaWarmStart = TRUE,
+  covSaAutoStop = TRUE,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   corWarn = 0.95,
   thetaBoundWarn = 1e-4,
   condWarn = 1000
 ) {
+  .covRe <- .covRecomputeArgs(mget(.covRecomputeArgNames()))
   checkmate::assertIntegerish(seed, any.missing = FALSE, len = 1)
   checkmate::assertIntegerish(itersBurnIn, lower = 0, any.missing = FALSE, len = 1)
   checkmate::assertIntegerish(klWarmup, lower = 0, any.missing = FALSE, len = 1)
@@ -767,6 +778,7 @@ vaeControl <- function(
     rxControl = rxControl,
     genRxControl = .genRxControl
   )
+  .ret <- c(.ret, .covRe)
   class(.ret) <- "vaeControl"
   .ret
 }
