@@ -16159,6 +16159,11 @@ static bool gradDirectKernel(const FoceiGradPooledSetup &G, const std::vector<do
                              const arma::mat &ebes, const arma::mat &Oi,
                              const arma::cube &dOiEst, const arma::vec &tr28,
                              int cores, int nKer, arma::vec &gv, arma::cube &etaP);
+static bool gradDirectKernelShared(const FoceiGradPooledSetup &G, const std::vector<double> &thv,
+                                   const arma::mat &ebes, const arma::mat &Oi, const arma::cube &dOiEst,
+                                   const arma::vec &tr28, int cores, int nKer, arma::vec &gv, arma::cube &etaP);
+// TRUE while the covariance's sweep Hessian is assembled: its gradient and scores come from the Hessian's own solve
+static bool covShareKernel = false;
 // Adds Omega element (a, b)'s pattern to dOi slice q and tr28[q]
 static inline void foceiFdFullAddPat(const arma::mat &Oi, arma::cube &dOi, arma::vec &tr28,
                                      int q, int a, int b) {
@@ -16219,7 +16224,9 @@ static bool foceiFdFullKernelAt(const FdFullCtx &c, const std::vector<int> &row,
     ScopedRestore<bool> _gate(op_foceiUseAnalyticGrad);
     op_foceiUseAnalyticGrad = true;
     op_focei.outerFdIds.clear();
-    ok = gradDirectKernel(G, thv, ebes, Oi, dOi, tr28, getOpCores(getSolvingOptions(rx)), nKer, gv, etaP);
+    const int cores = getOpCores(getSolvingOptions(rx));
+    ok = covShareKernel ? gradDirectKernelShared(G, thv, ebes, Oi, dOi, tr28, cores, nKer, gv, etaP) :
+      gradDirectKernel(G, thv, ebes, Oi, dOi, tr28, cores, nKer, gv, etaP);
   }
   // a subject on the finite-difference fallback has no kernel column
   if (!ok || !op_focei.outerFdIds.empty()) return false;
@@ -33496,8 +33503,13 @@ static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, c
     why = "the observations are outside the analytic Hessian's scope"; return false;
   }
   arma::vec g0; arma::mat sub, ebes;
-  if (!foceiFdFullGradAt(c, row, x0, g0, needS ? &sub : NULL, &ebes, NULL)) {
-    why = "the exact gradient was not available"; return false;
+  {
+    // the gradient and scores come from the Hessian's own forward solve (the trust route's share), which the
+    // Hessian call below takes: no adjoint sweep, so a lazy companion stays unbuilt
+    ScopedRestore<bool> _share(covShareKernel), _on(_sweepShare.on);
+    covShareKernel = _sweepShare.on = true;
+    const bool okG = foceiFdFullGradAt(c, row, x0, g0, needS ? &sub : NULL, &ebes, NULL);
+    if (!okG) { why = "the exact gradient was not available"; return false; }
   }
   if (needS && !(S = 0.25 * (sub.t() * sub)).is_finite()) { why = "the scores were not finite"; return false; }
   ScopedRestore<bool> _keepTol(OdeFitTolGuard::covKeep);
@@ -33508,7 +33520,9 @@ static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, c
   foceiHessianWhy.clear();
   FoceiHessianProbes probes;
   d.probes = &probes;
-  if (!R_ToplevelExec(foceiHessianAssemble, &d) || d.status != 0) {
+  const bool hessOk = R_ToplevelExec(foceiHessianAssemble, &d);
+  _sweepShare.clear();
+  if (!hessOk || d.status != 0) {
     why = foceiHessianWhy.empty() ? "the Hessian call was refused" : foceiHessianWhy;
     return false;
   }
