@@ -2442,7 +2442,8 @@
       # right.  Bailing on the empty expansion made every such model fall back to finite
       # differences.
       .s1 <- .nmRxSens(.s, .mfDirs)
-      if (length(.st) > 0L && length(.s1) == 0L) {
+      # (a pruned build also returns none when every sensitivity state is structurally zero)
+      if (length(.st) > 0L && length(.s1) == 0L && !isTRUE(.s$..nmSensPrune)) {
         return(.foceiAnalyticNote("no state sensitivities"))
       }
       # 2nd order (model f-directions only): the expensive expansion.  order = 1 skips it
