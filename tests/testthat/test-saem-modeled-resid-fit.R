@@ -65,8 +65,20 @@ nmTest({
     expect_equal(unname(fixef(.f$saem)[["add.sd"]]), unname(fixef(.f$focei)[["add.sd"]]), tolerance = 0.15)
   })
 
-  test_that("saem fits a residual SD assigned to a variable (#1516)", {
+  test_that("saem fits a residual SD assigned to a variable in closed form (#1463)", {
     mTrue <- .base("add.sd <- 0.5", "a <- add.sd; cp ~ add(a)")
+    .d <- .simModeledResid(mTrue)
+    mFit <- do.call(rxode2::ini, c(list(mTrue), .starts, list(add.sd = 1)))
+    .f <- .nlmixr(mFit, .d, est = "saem", control = saemControl(seed = 42L, print = 0L, covMethod = ""))
+    # a theta times a known weight (here 1) needs no dnorm() rewrite or temporary eta
+    expect_false(any(grepl("temporary eta|fit as dnorm", .f$runInfo)))
+    expect_false(any(grepl("^rx[.]eta[.]", names(.f$eta))))
+    expect_equal(unname(fixef(.f)[["add.sd"]]), 0.5, tolerance = 0.15)
+  })
+
+  test_that("saem fits a residual SD assigned to a variable under + dnorm() (#1516)", {
+    # the explicit + dnorm() keeps the temporary-eta path that add(a) took before #1463
+    mTrue <- .base("add.sd <- 0.5", "a <- add.sd; cp ~ add(a) + dnorm()")
     .d <- .simModeledResid(mTrue)
     mFit <- do.call(rxode2::ini, c(list(mTrue), .starts, list(add.sd = 1)))
     .f <- .nlmixr(mFit, .d, est = "saem", control = saemControl(seed = 42L, print = 0L))
