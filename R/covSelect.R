@@ -370,7 +370,7 @@
 #' When a FOCEi-family fit's own covariance step gave none, the methods its
 #' `covFallback` lists for the request that the step does not compute ("sa", "imp")
 #' are recomputed at the estimates, in order, until one installs; each is added to
-#' `env$covTried`.
+#' `env$covTried`.  Each runs with the control's `covSa*`/`covImp*` options.
 #' @param fit the finalized fit
 #' @return invisibly whether one was installed
 #' @noRd
@@ -395,8 +395,13 @@
   .acc$tried <- if (is.data.frame(.env$covTried)) list(.env$covTried) else list()
   .ok <- FALSE
   for (.m in .fb[!(.fb %in% .covFallbackTargets)]) {
-    .r <- tryCatch(.covRecompute(fit, .m), error = function(e) NULL)
+    .cc <- .covRecomputeControlFrom(.ctl, .m)
+    .r <- tryCatch(.covRecompute(fit, .m, .cc), error = function(e) NULL)
     .ok <- isTRUE(tryCatch(.covInstallResult(.env, .r, warn = TRUE, what = .m), error = function(e) FALSE))
+    # only a covariance that is the one asked for ran with these options
+    if (.ok && .covSameName(.m, .env$covMethod)) {
+      .covOptionsSet(.env, .m, .covOptionsResolve(.env, .cc))
+    }
     .covTriedAdd(.acc, .m, if (.ok) "used" else "could not be computed")
     if (.ok) {
       break
