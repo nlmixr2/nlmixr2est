@@ -210,4 +210,83 @@ nmTest({
     # and the dose actually reaches the system now (predictions are not all 0)
     expect_gt(mean(abs(.fLin$IPRED)), 1)
   })
+  test_that("saem fits a 2-compartment linCmt() model with an ODE like the all-ODE model", {
+    # ui$mv0 lists no peripheral compartment, so the endpoint compartments
+    # (predDf$cmt, dvid()) collided with peripheral1 and the data translation
+    # failed with "undefined compartment"
+    .lin2 <- function() {
+      ini({
+        tka <- log(1); tcl <- log(3); tv <- log(20); tq <- log(2); tvp <- log(30)
+        tkout <- log(0.2)
+        eta.cl ~ 0.1; eta.v ~ 0.1
+        prop.sd <- 0.1; add.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        q <- exp(tq); vp <- exp(tvp); kout <- exp(tkout)
+        cp <- linCmt()
+        d/dt(R) <- kout * 10 * (1 - cp / (1 + cp)) - kout * R
+        R(0) <- 10
+        cp ~ prop(prop.sd)
+        Reff <- R
+        Reff ~ add(add.sd)
+      })
+    }
+    .ode2 <- function() {
+      ini({
+        tka <- log(1); tcl <- log(3); tv <- log(20); tq <- log(2); tvp <- log(30)
+        tkout <- log(0.2)
+        eta.cl ~ 0.1; eta.v ~ 0.1
+        prop.sd <- 0.1; add.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        q <- exp(tq); vp <- exp(tvp); kout <- exp(tkout)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central - q / v * central + q / vp * periph
+        d/dt(periph) <- q / v * central - q / vp * periph
+        cp <- central / v
+        d/dt(R) <- kout * 10 * (1 - cp / (1 + cp)) - kout * R
+        R(0) <- 10
+        cp ~ prop(prop.sd)
+        Reff <- R
+        Reff ~ add(add.sd)
+      })
+    }
+    .uiLin <- rxode2::rxode2(.lin2)
+    # the endpoint compartments follow every linCmt() compartment (R, depot, central, peripheral1)
+    expect_equal(.uiLin$predDf$cmt, c(5L, 6L))
+    .tm <- c(0.5, 1, 2, 4, 8, 12, 24, 36)
+    .d <- withr::with_seed(7, {
+      .ev <- rxode2::et(amt = 100, cmt = "depot")
+      .ev <- rxode2::et(.ev, .tm)
+      .ev <- rxode2::et(.ev, id = 1:10)
+      .s <- rxode2::rxSolve(
+        rxode2::rxode2("
+          d/dt(depot) <- -ka * depot
+          d/dt(central) <- ka * depot - cl / v * central - q / v * central + q / vp * periph
+          d/dt(periph) <- q / v * central - q / vp * periph
+          cp <- central / v
+          d/dt(R) <- kout * 10 * (1 - cp / (1 + cp)) - kout * R
+          R(0) <- 10
+        "),
+        c(ka = 1, cl = 3, v = 20, q = 2, vp = 30, kout = 0.2),
+        .ev,
+        addDosing = FALSE,
+        returnType = "data.frame"
+      )
+      .o <- rbind(
+        data.frame(id = .s$id, time = .s$time, dv = .s$cp * (1 + 0.1 * stats::rnorm(nrow(.s))), cmt = "cp"),
+        data.frame(id = .s$id, time = .s$time, dv = .s$R + 0.1 * stats::rnorm(nrow(.s)), cmt = "Reff")
+      )
+      .o$amt <- NA_real_
+      .o$evid <- 0
+      .x <- rbind(data.frame(id = 1:10, time = 0, dv = NA_real_, cmt = "depot", amt = 100, evid = 1), .o)
+      .x[order(.x$id, .x$time, -.x$evid), ]
+    })
+    .ctl <- saemControl(print = 0, nBurn = 40, nEm = 40, seed = 1, nonMuThetaOpt = "nelderMead", calcTables = FALSE)
+    .fLin <- suppressWarnings(nlmixr2(.lin2, .d, est = "saem", control = .ctl))
+    .fOde <- suppressWarnings(nlmixr2(.ode2, .d, est = "saem", control = .ctl))
+    expect_equal(unname(.fLin$parFixedDf$Estimate), unname(.fOde$parFixedDf$Estimate), tolerance = 0.1)
+  })
 })
