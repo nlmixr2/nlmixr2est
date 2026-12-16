@@ -555,6 +555,8 @@
   `tableControl(ewresMethod = "cholesky")` decorrelates it by the Cholesky
   factor instead of the default symmetric inverse square root, and
   `fit$PWRES` is an alias for the column (#1390).
+- SAEM no longer evaluates the model on dose records when it reads its
+  predictions after each solve; estimates are unchanged (#1350).
 
 - `addCondDist(fit)` samples each subject's conditional distribution of the
   etas at the final estimates of a fit from any estimation method and stores
