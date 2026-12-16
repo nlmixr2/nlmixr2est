@@ -31,6 +31,7 @@
 #include "odeSwap.h" // odeSwapAnyNdiffSet()
 #include "utilc.h"   // RSprintf (covariance-step progress header)
 #include "nmProgress.h"
+#include "newtonStep.h"
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -555,7 +556,10 @@ struct ImpEProp {
 };
 
 // Proposal from a covariance Sig (information Sig^-1); true when id's slot is filled
-static bool impPropFromSigma(ImpEProp& P, int id, const arma::mat& Sig, double gammaId) {
+// The inputs are symmetrized: Armadillo's "not symmetric" warning prints through R, and these
+// run on worker threads.
+static bool impPropFromSigma(ImpEProp& P, int id, const arma::mat& SigIn, double gammaId) {
+  const arma::mat Sig = 0.5 * (SigIn + SigIn.t());
   arma::mat Hi;
   double ldv, lds;
   if (!(arma::inv_sympd(Hi, Sig) && arma::log_det(ldv, lds, Hi) && lds > 0)) return false;
@@ -566,13 +570,14 @@ static bool impPropFromSigma(ImpEProp& P, int id, const arma::mat& Sig, double g
 }
 
 // Proposal from the MAP information H (the curvature is kept even if chol fails)
-static void impPropFromHessian(ImpEProp& P, int id, const arma::mat& H, double gammaId) {
+static void impPropFromHessian(ImpEProp& P, int id, const arma::mat& HIn, double gammaId) {
+  const arma::mat H = 0.5 * (HIn + HIn.t());
   arma::mat Sigma;
   double ldv, lds;
   if (!(arma::inv_sympd(Sigma, H) && arma::log_det(ldv, lds, H) && lds > 0)) return;
   P.Hs[id] = H;
   P.logDetH[id] = ldv;
-  Sigma *= gammaId;
+  Sigma = 0.5 * gammaId * (Sigma + Sigma.t());
   arma::mat L;
   if (arma::chol(L, Sigma, "lower")) { P.cholL[id] = L; P.haveL[id] = 1; }
 }
@@ -2311,22 +2316,11 @@ static bool impMStepDampedStep(const arma::vec& g, const arma::mat& H, arma::vec
   // then accepted whenever it happens to land inside the trust region.
   // The trust region bounds a step's SIZE; it says nothing about whether
   // the Hessian behind it determined its direction.
-  double lambda = 1e-8;
-  for (int tryK = 0; tryK < 12; ++tryK) {
-    arma::mat Hd = H;
-    Hd.diag() += lambda * hscale;
-    arma::vec cand;
-    // no_approx: a singular system must FAIL so the ridge escalates,
-    // rather than silently returning a least-squares answer.
-    if (arma::solve(cand, Hd, g, arma::solve_opts::no_approx) &&
-        cand.is_finite() &&
-        impStructStepRel(cand) <= IMP_MSTEP_TRUST) {
-      step = cand;
-      return true;
-    }
-    lambda *= 100.0;
-  }
-  return false;
+  // no_approx: a singular system must FAIL so the ridge escalates,
+  // rather than silently returning a least-squares answer.
+  return newtonRidgeSolve(H, g, step, NewtonRidge{1e-8, 0.0, 100.0, hscale, 12},
+                          arma::solve_opts::no_approx, 0.0,
+                          [](const arma::vec &cand) { return impStructStepRel(cand) <= IMP_MSTEP_TRUST; });
 }
 
 // The Newton step on the non-mu structural thetas is only as trustworthy
