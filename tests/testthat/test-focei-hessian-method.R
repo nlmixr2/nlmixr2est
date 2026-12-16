@@ -92,26 +92,46 @@ nmTest({
     skip_on_cran()
     # innerOpt is pinned: the quasi-Newton inner Hessian only engages under
     # "trust", and the default "auto" routes a non-normal endpoint to n1qn1.
-    .fFd <- .nlmixr(
-      .poisMod,
-      .poisData,
-      est = "focei",
-      control = foceiControl(print = 0L, innerOpt = "trust", hessianMethod = "fd")
-    )
-    expect_true(is.finite(.fFd$objf))
-    for (.hm in c("bfgs", "sr1", "bofill")) {
-      .fT <- .nlmixr(
-        .poisMod,
+    .fit <- function(.hm, .te0 = log(5)) {
+      .ui <- rxode2::ini(rxode2::rxode2(.poisMod), te0 = .te0)
+      .nlmixr(
+        .ui,
         .poisData,
         est = "focei",
         control = foceiControl(print = 0L, innerOpt = "trust", hessianMethod = .hm)
       )
-      expect_true(is.finite(.fT$objf), info = .hm)
-      expect_equal(.fT$objf, .fFd$objf, tolerance = 1e-2, info = .hm)
-      expect_equal(unname(.fT$theta), unname(.fFd$theta), tolerance = 1e-2, info = .hm)
+    }
+    .fFd <- .fit("fd")
+    expect_true(is.finite(.fFd$objf))
+    for (.hm in c("bfgs", "sr1", "bofill")) {
+      .fT <- .fit(.hm)
       # Positive evidence the quasi-Newton mechanism actually ran (mirrors
       # test-focei-trust-inner.R's own .nTrustInner() convention).
       expect_true(.nHessianQN() > 0L, info = .hm)
+      expect_true(is.finite(.fT$objf), info = .hm)
+      # The reported objective of a quasi-Newton fit is not compared with fd's:
+      # its inner log-determinant is only as accurate as the secant estimate
+      # (see the next test), so it moves by 1 to 2 units with the platform's
+      # rounding although the estimates do not.  The estimates and the exact
+      # (fd) objective at those estimates are what the option must preserve.
+      expect_equal(unname(.fT$theta), unname(.fFd$theta), tolerance = 1e-2, info = .hm)
+      .ui <- rxode2::ini(
+        rxode2::rxode2(.poisMod),
+        te0 = unname(.fT$theta[["te0"]]),
+        eta.e0 = unname(.fT$omega[1, 1])
+      )
+      .fAt <- .nlmixr(
+        .ui,
+        .poisData,
+        est = "focei",
+        control = foceiControl(
+          print = 0L,
+          innerOpt = "trust",
+          hessianMethod = "fd",
+          maxOuterIterations = 0L
+        )
+      )
+      expect_equal(.fAt$objf, .fFd$objf, tolerance = 1e-3, info = .hm)
     }
   })
 

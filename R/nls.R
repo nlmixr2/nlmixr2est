@@ -111,6 +111,7 @@ nlsControl <- function(
   literalFix = TRUE,
   returnNls = FALSE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   eventSens = c("jump", "fd"),
   linCmtSensCarry = c("auto", "none"),
   calcTables = TRUE,
@@ -191,7 +192,7 @@ nlsControl <- function(
   }
   if (is.null(rxControl)) {
     if (!is.null(sigdig)) {
-      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = sigdig), sigdig)
+      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = .sigdigTol(sigdig)), sigdig)
     } else {
       rxControl <- rxode2::rxControl(atol = 1e-4, rtol = 1e-4)
     }
@@ -278,6 +279,7 @@ nlsControl <- function(
     rxControl = rxControl,
     returnNls = returnNls,
     addProp = match.arg(addProp),
+    propZero = match.arg(propZero),
     eventSens = match.arg(eventSens),
     calcTables = calcTables,
     compress = compress,
@@ -442,7 +444,7 @@ rxGetDistributionNlsLines.norm <- function(line) {
       )
     }
   }
-  c(.line, .lineExtra)
+  .foceiZeroGuard(c(.line, .lineExtra), env, "rx_r_")
 }
 
 #' @rdname rxGetDistributionNlsLines

@@ -50,15 +50,24 @@
 #'
 #' @param opt the optimizer, called with `...`
 #' @param ... passed to `opt`
-#' @return `opt`'s result, or `NULL` when a stop request ended it
+#' @return `opt`'s result, or `NULL` when a stop request (or a declined first
+#'   gradient, see `foceiControl(outerOptFallback=)`) ended it
 #' @noRd
 .foceiOuterOpt <- function(opt, ...) {
-  tryCatch(opt(...), error = function(e) {
-    if (.nmStopFileRequested()) {
-      return(NULL)
+  tryCatch(
+    withCallingHandlers(opt(...), warning = function(w) {
+      # an optimizer that reports the decline as a warning (RcppTrust::trust)
+      if (.foceiOuterDeclined()) {
+        invokeRestart("muffleWarning")
+      }
+    }),
+    error = function(e) {
+      if (.foceiOuterDeclined() || .nmStopFileRequested()) {
+        return(NULL)
+      }
+      stop(e)
     }
-    stop(e)
-  })
+  )
 }
 
 #' Run an nlm-family optimizer, ending it at a stop request
@@ -92,4 +101,16 @@
   .ret$hessian <- NULL
   .ret$nlmStopped <- TRUE
   .ret
+}
+
+#' Was an nlm-family optimizer result ended by a stop request?
+#'
+#' Only a list result from `.nlmStopOpt()` can be marked `nlmStopped`;
+#' other results, such as the S4 `merMod` babelmixr2's `nlmer` method
+#' stores, are not stopped (#1730).
+#' @param x the optimizer result
+#' @return logical
+#' @noRd
+.nlmStopped <- function(x) {
+  is.list(x) && isTRUE(x[["nlmStopped"]])
 }

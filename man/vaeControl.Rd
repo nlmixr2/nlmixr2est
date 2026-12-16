@@ -57,6 +57,7 @@ vaeControl(
   literalFix = TRUE,
   literalFixRes = TRUE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   calcTables = TRUE,
   compress = FALSE,
   adjObf = TRUE,
@@ -81,6 +82,16 @@ vaeControl(
   eventSens = c("jump", "fd"),
   rxControl = NULL,
   ...,
+  covSaNBurn = 100L,
+  covSaNEm = 100L,
+  covSaNCov = 500L,
+  covSaSeed = 99L,
+  covSaWarmStart = TRUE,
+  covSaAutoStop = TRUE,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
   condWarn = 1000
@@ -574,6 +585,12 @@ or `"combined2"`, where variances add:
 Here y = observed, f = predicted, a = additive sd, b = proportional/power
 sd, c = power exponent (1 in the proportional case).}
 
+\item{propZero}{How a residual error that scales the prediction treats a
+prediction of exactly 0.  `"focei"` (default) uses the prediction as is,
+as every other estimation method does: a residual variance of 0 is taken
+as 1 and a tiny one is floored.  `"legacy"` is the rule of earlier versions,
+which takes a zero prediction as 1 in the proportional term.}
+
 \item{calcTables}{This boolean is to determine if the foceiFit
 will calculate tables. By default this is \code{TRUE}}
 
@@ -740,6 +757,18 @@ model, `rxControl(method = "dop853")` gives a much smoother objective
 than the default `"liblsoda"` at the same `rtol`.}
 
 \item{...}{Other arguments to control SAEM.}
+
+\item{covSaNBurn, covSaNEm, covSaNCov, covSaSeed, covSaWarmStart, covSaAutoStop}{options of an \code{"sa"} covariance computed after the fit
+(\code{covMethod = "sa"}, or an \code{"sa"} listed in
+\code{covFallback}): the \code{nBurn}, \code{nEm}, \code{nSaCov},
+\code{seed}, \code{warmStart} and \code{saCovAutoStop} of
+\code{\link{saControl}()}, with the same defaults.}
+
+\item{covImpNIter, covImpIsample, covImpSeed, covImpCrossLegs}{options of an
+\code{"imp"} covariance computed after the fit (\code{covMethod = "imp"},
+or an \code{"imp"} listed in \code{covFallback}): the \code{nIter},
+\code{isample}, \code{impSeed} and \code{covCrossLegs} of
+\code{\link{impCovControl}()}, with the same defaults.}
 
 \item{corWarn}{warn when two estimates' correlation is at least this in
 absolute value after the covariance step; \code{NA} or \code{Inf} turns

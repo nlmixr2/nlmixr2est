@@ -46,7 +46,7 @@ nmTest({
           nIter = 1L,
           isample = 50L,
           calcTables = FALSE,
-          # combSens=TRUE (the default since #958) carries the theta
+          # combSens=TRUE (the default for this boxCox endpoint) carries the theta
           # sensitivities on the INNER model, so no dedicated
           # theta-sensitivity peer is built at all.  This test is
           # about that peer, so ask for the two-model path.
@@ -129,7 +129,7 @@ nmTest({
           nIter = 1L,
           isample = 50L,
           calcTables = FALSE,
-          # combSens=TRUE (the default since #958) carries the theta
+          # combSens=TRUE (the default for this boxCox endpoint) carries the theta
           # sensitivities on the INNER model, so no dedicated
           # theta-sensitivity peer is built at all.  This test is
           # about that peer, so ask for the two-model path.
@@ -310,8 +310,11 @@ nmTest({
         trustFterm = 1e-12,
         trustMterm = 1e-12,
         calcTables = FALSE,
-        # the pooled solve integrates more states, so compare at solver precision
-        rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, maxsteps = 100000L),
+        # the pooled solve integrates more states, so compare at solver precision.  The
+        # plain fit's inner optimizer differentiates the solve numerically, so at 1e-10 its
+        # EBE moves by ~1e-5 with every small change of atol or rtol (the pooled fit's does
+        # not); at 1e-12 and below it settles, and the two agree well inside the checks below.
+        rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12, maxsteps = 100000L),
         fast = fast
       )
     }

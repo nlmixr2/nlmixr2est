@@ -11,6 +11,8 @@ nmTest({
       for (.n in c("isample", "df", "auto", "iaccept", "qr", "sir", "iscaleMin", "autoDfPatience", "mapIter")) {
         expect_error(do.call(.ctl, setNames(list(1), .n)), regexp = .n, info = paste(.e, .n))
       }
+      # the deferred imp covariance runs with impCovControl() defaults
+      expect_error(.ctl(covCrossLegs = 4), regexp = "covCrossLegs", info = .e)
     }
   })
 
@@ -49,6 +51,28 @@ nmTest({
     expect_silent(npbControl(points = 40, alpha = 2, seed = 7, nchains = 2))
     # impCov is shared FOCEI-family scaffolding, not a proposal control
     expect_true(is.list(npagControl(covMethod = "")))
+  })
+
+  test_that("the imp/sa covariance options are the covImp*/covSa* ones", {
+    for (.e in c("npag", "npb")) {
+      .ctl <- if (.e == "npag") npagControl else npbControl
+      .c <- .ctl(covImpIsample = 500L, covImpSeed = 7L, covSaNCov = 50L)
+      expect_identical(
+        .covRecomputeControlOf(list(control = .c), "imp"),
+        impCovControl(isample = 500L, impSeed = 7L),
+        info = .e
+      )
+      expect_identical(.covRecomputeControlOf(list(control = .c), "sa"), saControl(nSaCov = 50L), info = .e)
+      .valid <- get(paste0("getValidNlmixrCtl.", .e))
+      .v <- .valid(list(.c))
+      for (.n in .covRecomputeArgNames()) {
+        expect_identical(.v[[.n]], .c[[.n]], info = paste(.e, .n))
+      }
+      expect_error(.ctl(isample = 500), "covImpIsample", info = .e)
+      expect_error(.ctl(covCrossLegs = 4), "covImpCrossLegs", info = .e)
+    }
+    expect_error(npagControl(impSeed = 7), "covImpSeed")
+    expect_error(npbControl(impSeed = 7), "covImpSeed")
   })
 
   test_that("a rebuild is exempt -- the validators round-trip", {

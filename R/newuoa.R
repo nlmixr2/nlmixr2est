@@ -78,6 +78,7 @@ newuoaControl <- function(
   literalFix = TRUE,
   literalFixRes = TRUE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   calcTables = TRUE,
   compress = FALSE,
   covMethod = c("r", ""),
@@ -134,7 +135,7 @@ newuoaControl <- function(
   }
   if (is.null(rxControl)) {
     if (!is.null(sigdig)) {
-      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = sigdig), sigdig)
+      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = .sigdigTol(sigdig)), sigdig)
     } else {
       rxControl <- rxode2::rxControl(atol = 1e-4, rtol = 1e-4)
     }
@@ -209,6 +210,7 @@ newuoaControl <- function(
     scaleTo = scaleTo,
 
     addProp = match.arg(addProp),
+    propZero = match.arg(propZero),
     calcTables = calcTables,
     compress = compress,
     corWarn = corWarn,

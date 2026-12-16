@@ -469,6 +469,7 @@ nlmixr2Est0 <- function(env, ...) {
     if (.tablesDroppedGet(.ret)) {
       warning("tables step failed, fit has no tables (see $runInfo)", call. = FALSE)
     }
+    .ret <- .agqRefine(.ret)
   }
   .ret
 }
@@ -549,13 +550,15 @@ nlmixr2Est0 <- function(env, ...) {
     if (!.installed) {
       .rEnv <- if (is.environment(ret)) ret else tryCatch(ret$env, error = function(e) NULL)
       if (is.environment(.rEnv)) {
-        .r <- tryCatch(.covRecompute(ret, .def), error = function(e) NULL)
+        .cc <- .covRecomputeControlOf(ret, .def)
+        .r <- tryCatch(.covRecompute(ret, .def, .cc), error = function(e) NULL)
         # warns when nothing was installed or the nested fit fell back to
         # another covariance
         try(.covInstallResult(.rEnv, .r, warn = TRUE, what = .def), silent = TRUE)
         if (.covSameName(.def, .rEnv$covMethod)) {
+          .opt <- .covOptionsResolve(.rEnv, .cc)
           for (.n in unique(c(.def, .rEnv$covMethod))) {
-            .covOptionsSet(.rEnv, .n, .covOptionsDefault(.rEnv, .def))
+            .covOptionsSet(.rEnv, .n, .opt)
           }
         }
       }
@@ -584,6 +587,7 @@ nlmixr2Est0 <- function(env, ...) {
   .shrinkEtaWarn(ret)
   try(.etaBarWarn(ret), silent = TRUE)
   .odeSettleCheck(ret)
+  .agqCheck(ret)
   try(.omegaCollapseWarn(ret, env), silent = TRUE)
   try(.thetaBoundWarn(ret, env), silent = TRUE)
   try(.thetaZeroGradWarn(ret), silent = TRUE)

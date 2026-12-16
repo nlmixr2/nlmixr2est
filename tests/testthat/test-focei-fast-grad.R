@@ -781,7 +781,6 @@ nmTest({
               cp <- center / v
               cp ~ prop(prop.sd) })
     }
-    .testSeed(7001)
     d <- do.call(
       rbind,
       lapply(1:40, function(i) {
@@ -791,8 +790,29 @@ nmTest({
         )
       })
     )
-    d$DV <- rxode2::rxSolve(rxode2::rxode2(m), d, addDosing = TRUE)$sim
+    # Etas and residuals come from threefry draws (rxnorm), not an rxSolve() simulation:
+    # rxSolve's per-subject seeding moved between rxode2 versions and changed the data
+    # under the cached reference (#1690).
+    .draw <- rxode2::rxWithSeed(7001, {
+      list(eta = rxode2::rxnorm(n = 40 * 3, sd = 0.3), eps = rxode2::rxnorm(n = nrow(d)))
+    })
+    eta <- matrix(.draw$eta, 40, 3)
+    eps <- .draw$eps
+    d$eta.ka <- eta[d$ID, 1]
+    d$eta.cl <- eta[d$ID, 2]
+    d$eta.v <- eta[d$ID, 3]
+    sim <- rxode2::rxode2({
+      ka <- exp(eta.ka)
+      cl <- 4 * exp(eta.cl)
+      v <- 60 * exp(eta.v)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - (cl / v) * center
+      cp <- center / v
+    })
+    cp <- rxode2::rxSolve(sim, d, addDosing = TRUE, returnType = "data.frame")$cp
+    d$DV <- cp * (1 + 0.1 * eps)
     d$DV[d$EVID != 0] <- 0
+    d$eta.ka <- d$eta.cl <- d$eta.v <- NULL
     ph <- suppressMessages(suppressWarnings(nlmixr2(
       m,
       d,

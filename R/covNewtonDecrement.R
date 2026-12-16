@@ -86,7 +86,7 @@
   .ctl$maxInnerIterations <- .covInnerIterations(.ctl)
   .ctl$maxOuterIterations <- 0L
   .ctl$calcTables <- FALSE
-  .ctl$covMethod <- 0L
+  .ctl <- .covNoneControl(.ctl)
   .ctl$compress <- FALSE
   .ctl$print <- 0L
   .ctl$fo <- FALSE
@@ -100,6 +100,8 @@
   .ctl$outerOpt <- "nlminb"
   .ctl$outerOptTxt <- NULL
   .ctl$outerOptFun <- NULL
+  .ctl$outerOptGradient <- NULL
+  .ctl$outerOptBounded <- NULL
   suppressWarnings(do.call(foceiControl, .ctl))
 }
 

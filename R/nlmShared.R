@@ -623,6 +623,7 @@
     scaleTo = 0,
     calcTables = .ctl$calcTables,
     addProp = .ctl$addProp,
+    propZero = .ctl$propZero,
     interaction = 0L,
     compress = .ctl$compress,
     ci = .ctl$ci,
@@ -781,7 +782,7 @@
   if (rxode2::rxGetControl(.ui, returnFlag, FALSE)) {
     return(.ret[[method]])
   }
-  .ret$message <- if (isTRUE(.ret[[method]]$nlmStopped)) {
+  .ret$message <- if (.nlmStopped(.ret[[method]])) {
     .nmStopMessage()
   } else {
     message(.ret[[method]])

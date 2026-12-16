@@ -28,6 +28,23 @@
   sep = "|"
 )
 
+# Warning calls the pattern catches although they are not about a covariance
+# method, by function and a text or symbol of the call: the collapse probe's
+# "kept", the SAEM M-step note (no text of its own, so .saemFitModel()'s words
+# stand for it) and the bound/gradient notes (quoted names start with `"`).
+.covGateNotCov <- list(
+  .foceiCollapseProbe = "omega collapse probe kept the original fit: ",
+  .saemFitModel = ".mstepNote",
+  .thetaBoundWarn = "estimate at its bound: ",
+  .thetaZeroGradWarn = "zero final gradient: "
+)
+
+# whether a warning call is the one `except` names for function `n`
+.covGateExcepted <- function(call, n, except) {
+  .k <- except[[n]]
+  !is.null(.k) && length(call) >= 2L && any(.k %in% c(.covGateStrings(call), all.names(call[[2L]])))
+}
+
 .covGateWarners <- c("warning", "warningCondition", "simpleWarning", "warn", "cli_warn")
 
 # what builds the text of a covariance warning: a function that calls one of these
@@ -38,7 +55,13 @@
 # warning() with no text of its own passes a condition on, so the text of its
 # function stands for it; a function that builds a text with a builder and also
 # calls warning() is taken to pass that text on.
-.covGateBypasses <- function(fns, pattern = .covGatePattern, funnel = ".covWarn", builders = .covGateBuilders) {
+.covGateBypasses <- function(
+  fns,
+  pattern = .covGatePattern,
+  funnel = ".covWarn",
+  builders = .covGateBuilders,
+  except = list()
+) {
   .hit <- character()
   for (.n in setdiff(names(fns), funnel)) {
     .calls <- .covGateFnCalls(fns[[.n]], .covGateWarners)
@@ -47,6 +70,9 @@
       next
     }
     for (.call in .calls) {
+      if (.covGateExcepted(.call, .n, except)) {
+        next
+      }
       .own <- .covGateStrings(.call)
       .txt <- if (length(.own) > 0L) .own else .covGateFnStrings(fns[[.n]])
       if (any(grepl(pattern, .txt, ignore.case = TRUE, perl = TRUE))) {
@@ -292,6 +318,22 @@ test_that("the gate lets a covariance warning through .covWarn() and other warni
   })
   expect_identical(.covGateBypasses(.funnel), character())
   expect_identical(.covGateBypasses(.funnel, funnel = "other"), ".covWarn")
+  # an exception skips the warning it names, not another one of the same function
+  .ex <- list(f = function(note) {
+    .why <- "covariance step failed"
+    warning(note, call. = FALSE)
+  })
+  expect_identical(.covGateBypasses(.ex, except = list(f = "note")), character())
+  expect_identical(.covGateBypasses(.ex, except = list(g = "note")), "f")
+  .ex2 <- list(f = function() {
+    warning("kept the original fit")
+    warning("covariance step failed")
+  })
+  expect_identical(.covGateBypasses(.ex2, except = list(f = "kept the original fit")), "f")
+  expect_identical(
+    .covGateBypasses(.ex2, except = list(f = c("kept the original fit", "covariance step failed"))),
+    character()
+  )
 })
 
 test_that("the gate lists the callers of the text functions and the ones a test drives", {
@@ -356,7 +398,11 @@ test_that("no warning in the package reports on a covariance method except throu
   # the funnel itself is the one warning() call it makes, and the package uses it
   expect_length(.covGateFnCalls(.covWarn, "warning"), 1L)
   expect_true(any(vapply(.fns, function(f) length(.covGateFnCalls(f, ".covWarn")) > 0L, logical(1))))
-  expect_identical(.covGateBypasses(.fns), character())
+  expect_identical(.covGateBypasses(.fns, except = .covGateNotCov), character())
+  # each exception still names a warning the pattern would catch
+  for (.n in names(.covGateNotCov)) {
+    expect_true(.n %in% .covGateBypasses(.fns[.n]), label = .n)
+  }
 })
 
 # a function whose body is `call`, with the text inside it as a literal

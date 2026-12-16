@@ -75,6 +75,12 @@
 #'     chains make the MC integration more accurate at the cost of more
 #'     computation.  In Monolix this is equivalent to \code{L}.
 #'
+#' @param nmcEm Number of Markov chains kept after the burn-in: the burn-in
+#'     runs `nmc` chains, then the EM phase and any `"sa"` covariance phase
+#'     keep the first `nmcEm`.  `NULL` (default) keeps `nmc`.  Must not
+#'     exceed a numeric `nmc`; with `"auto"` or `"monolix"` it is capped at
+#'     the chain count chosen for the data.  Ignored for mixture models.
+#'
 #' @param nu This is a vector of 3 integers. They represent the
 #'     numbers of transitions of the three different kernels used in
 #'     the Hasting-Metropolis algorithm.  The default value is \code{c(2,2,2)},
@@ -216,6 +222,11 @@
 #'   information; a larger value gives a less noisy covariance.  Ignored by other
 #'   covariance methods.
 #'
+#' @param nmcCov Number of Markov chains in the \code{covMethod="sa"} covariance
+#'   phase.  \code{0} (default) keeps the \code{nmc} estimation chains; a larger
+#'   value adds chains for that phase only, started from the estimation chains.
+#'   Not used by mixture or general-likelihood models.
+#'
 #' @param logLik boolean indicating that log-likelihood should be
 #'     calculate by Gaussian quadrature.
 #'
@@ -299,10 +310,18 @@
 #' In general, these covariates should be more accurate since it
 #' changes the system to a linear compartment model.  Therefore, by default this is `TRUE`.
 #'
-#' It also fits a multiplicative 0/1 covariate effect,
-#' `exp(tcl + eta.cl) * (1 + clSex*SEX)`, as the equivalent mu-referenced
-#' `exp(tcl + eta.cl + log(1 + clSex)*SEX)` and reports `clSex` (mu5; every
-#' mu-referenced method).
+#' Every mu-referenced method (not with `fast = TRUE`) also fits these forms
+#' as their mu-referenced equivalents, also when written over several lines,
+#' and reports the parameters as written:
+#'
+#'   * mu5: `exp(tcl + eta.cl) * (1 + clSex*SEX)` (0/1 `SEX`) as
+#'   `exp(tcl + eta.cl + log(1 + clSex)*SEX)`;
+#'
+#'   * mu6: `exp(tcl + eta.cl) * (WT/70)^clWt` as
+#'   `exp(tcl + eta.cl + clWt*log(WT/70))`;
+#'
+#'   * mu7: `tcl * exp(eta.cl)` as `exp(log(tcl) + eta.cl)` (`-exp(log(-tcl) +
+#'   eta.cl)` when `tcl` is negative; refused when finite bounds straddle 0).
 #'
 #' @param handleUninformativeEtas boolean that tells nlmixr2's saem to
 #'   calculate uninformative etas and handle them specially (default
@@ -407,27 +426,36 @@
 #'     the stochastic `phi0` block).
 #'
 #' @param nonMuThetaOpt Optimizer for the `nonMuTheta="regress"` refinement.
-#'   `"newuoa"` (default) and `"nelderMead"` each run one clamped multivariate
-#'   optimization over all free `phi0` coordinates under the `nonMuThetaMaxEval`
-#'   evaluation budget; `"optimize"` is the historic coordinate descent with R's
-#'   golden-section `optimize()`.  When the non-mu thetas drive the ODE, every
-#'   objective evaluation is a full re-solve, so this refinement can dominate the
-#'   run time; the multivariate options spend a much smaller fixed budget and
-#'   account for the coupling between coordinates that coordinate descent cannot
-#'   see.
+#'   `"newton"` (default) takes one step-halved Newton step from exact
+#'   sensitivities of the model (Gauss-Newton information for Gaussian
+#'   endpoints, BHHH for general likelihoods); models it cannot differentiate
+#'   use `"nelderMead"` (bobyqa for general-likelihood fits) instead, as the
+#'   fit's M-step note in `$runInfo` reports.  `"nelderMead"` (Monolix's
+#'   derivative-free search and settings) and `"newuoa"` each run one
+#'   optimization over all free `phi0`
+#'   coordinates under the `nonMuThetaMaxEval` budget, so they move `phi0`
+#'   toward the optimum rather than reaching it; `"newuoa"` needs at least two
+#'   free coordinates, otherwise `"optimize"` is used.  `"optimize"` is
+#'   coordinate descent with R's golden-section `optimize()`.
 #'
 #' @param nonMuThetaSweeps Number of coordinate-descent sweeps per refinement
 #'   for `nonMuThetaOpt="optimize"` (default 2).
 #'
-#' @param nonMuThetaMaxEval Objective-evaluation budget of one refinement for
-#'   `nonMuThetaOpt="newuoa"` or `"nelderMead"` (default 25); 0 means ten
-#'   evaluations per free non-mu theta instead.  `"newuoa"` needs `2n+3`
-#'   evaluations to build its first quadratic model, and is raised to that when
-#'   the budget is smaller.
+#' @param nonMuThetaMaxEval Objective-evaluation budget of one refinement per
+#'   free non-mu theta (default 20, Monolix's 20 x number of parameters), used
+#'   by `nonMuThetaOpt="nelderMead"`, `"newuoa"` and the general-likelihood
+#'   bobyqa refinement.  `newuoa` and bobyqa spend `2n+1` evaluations on their
+#'   first quadratic model, so their budget is never below 20 per free non-mu
+#'   theta.  For `"newton"` it caps the step-halving evaluations.
 #'
 #' @param nonMuThetaTol Convergence tolerance of the `nonMuTheta="regress"`
-#'   refinement (`newuoa`'s `rhoend`, the nelder-mead relative objective
-#'   tolerance, or the `optimize()` `tol`).
+#'   refinement (default `1e-4`): the absolute objective tolerance of
+#'   `"nelderMead"`, `newuoa`'s `rhoend`, or the `optimize()` `tol`.
+#'
+#' @param nonMuThetaStart When the `nonMuTheta="regress"` refinement starts:
+#'   `"all"` (default) refines from the first iteration, in every phase;
+#'   `"half"` starts at half of `nBurn + nEm`, as before, with `phi0` updated
+#'   stochastically until then.
 #'
 #' @param muNonCentered Boolean (default `FALSE`); after the M-step, shift each
 #'   free intercept-only mu-referenced mean with every subject's eta held fixed,
@@ -454,7 +482,8 @@
 #'
 #' @param phi1ThetaMaxEval Objective-evaluation budget (bobyqa's `maxfun`) of
 #'   one general-likelihood phi1 (mu-referenced theta) refinement (default
-#'   50). Applies only when the fit has a general-likelihood (`ll()`/`t()`/
+#'   50, and never below 20 per free coordinate). Applies only when the fit
+#'   has a general-likelihood (`ll()`/`t()`/
 #'   `cauchy()`) endpoint; ignored otherwise. Each evaluation solves the
 #'   FOCEi-style phi1-inner sensitivity model across every chain-replicated
 #'   row, so it is the dominant per-iteration cost while this refinement is
@@ -497,8 +526,11 @@
 #' @param burnRtol Relative ODE tolerance of the burn-in (`nBurn`) solves;
 #'   the absolute tolerance is loosened by the same factor.  The EM phase,
 #'   the covariance and everything after run at the `rxControl()` tolerance.
-#'   `NULL` or a value at or below the `rxControl()` `rtol` keeps the burn-in
-#'   at the full tolerance.
+#'   `NA` (default) uses `10^(-sigdig - 1)` (`sigdig` floored at 2, so never
+#'   looser than `1e-3`), or `1e-4` when `sigdig` is unset.  Any value is
+#'   raised to at least `10` times the `rxControl()` `rtol` (capped at
+#'   `0.1`), so the burn-in always solves looser than the EM phase; `NULL` keeps the burn-in at the
+#'   full tolerance.
 #'
 #' @param residWarmStart Boolean (default `TRUE`); warm-start the residual-error
 #'   parameters from the observed per-endpoint moments at the initial predictions
@@ -579,6 +611,7 @@ saemControl <- function(
   covFull = TRUE,
   covNewtonWarn = 1,
   nSaCov = 500L,
+  nmcCov = 0L,
   calcTables = TRUE,
   logLik = FALSE,
   nnodesGq = 3,
@@ -622,10 +655,11 @@ saemControl <- function(
   mixProbPriorN = 20,
   mixSampleMethod = c("parallel", "msaem"),
   nonMuTheta = c("regress", "eta"),
-  nonMuThetaOpt = c("newuoa", "optimize", "nelderMead"),
+  nonMuThetaOpt = c("newton", "nelderMead", "newuoa", "optimize"),
   nonMuThetaSweeps = 2L,
-  nonMuThetaMaxEval = 25L,
-  nonMuThetaTol = .Machine$double.eps^0.25,
+  nonMuThetaMaxEval = 20L,
+  nonMuThetaTol = 1e-4,
+  nonMuThetaStart = c("all", "half"),
   nonMuThetaEvery = 1L,
   muNonCentered = FALSE,
   omegaNonCentered = FALSE,
@@ -638,12 +672,17 @@ saemControl <- function(
   ebe = c("mode", "saem"),
   ebeMaxEval = 200L,
   ebeTol = NULL,
-  burnRtol = 1e-4,
+  burnRtol = NA,
   etaMat = NULL,
   ...,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   corWarn = 0.95,
   thetaBoundWarn = 1e-4,
-  condWarn = 1000
+  condWarn = 1000,
+  nmcEm = NULL
 ) {
   # a modeled residual error with an eta raises an unset nu (see .saemAutoNu)
   .nuAuto <- missing(nu)
@@ -658,6 +697,7 @@ saemControl <- function(
   iovMethod <- match.arg(iovMethod)
   checkmate::assertIntegerish(seed, any.missing = FALSE, len = 1)
   checkmate::assertIntegerish(nSaCov, lower = 1, len = 1, any.missing = FALSE)
+  checkmate::assertIntegerish(nmcCov, lower = 0, len = 1, any.missing = FALSE)
   if (!is.null(.xtra$mcmc)) {
     #mcmc = list(niter = c(nBurn, nEm), nmc = nmc, nu = nu),
     checkmate::assertIntegerish(.xtra$mcmc$niter, len = 2, lower = 0, any.missing = FALSE, .var.name = "mcmc$niter")
@@ -670,6 +710,7 @@ saemControl <- function(
       nBurn <- "auto"
     }
     nmc <- .xtra$mcmc$nmc
+    nmcEm <- .xtra$mcmc$nmcEm
     checkmate::assertIntegerish(.xtra$mcmc$nu, len = 3, lower = 1, any.missing = FALSE, .var.name = "mcmc$nu")
     ## ASSIGNED, not only validated.  saem rebuilds its control from a plain
     ## list through do.call(saemControl, ...) (.saemFamilyControl), which lands
@@ -700,6 +741,13 @@ saemControl <- function(
   checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
   if (!(identical(nmc, "auto") || identical(nmc, "monolix"))) {
     checkmate::assertIntegerish(nmc, any.missing = FALSE, len = 1, lower = 1)
+    checkmate::assertIntegerish(nmcEm, any.missing = FALSE, len = 1, lower = 1, upper = nmc, null.ok = TRUE)
+    if (!is.null(nmcEm) && nmcEm == nmc) {
+      nmcEm <- NULL
+    }
+  } else {
+    # the fit clamps nmcEm to the resolved chain count
+    checkmate::assertIntegerish(nmcEm, any.missing = FALSE, len = 1, lower = 1, null.ok = TRUE)
   }
   checkmate::assertIntegerish(nu, any.missing = FALSE, len = 3, lower = 1)
   checkmate::assertIntegerish(nuFirst, any.missing = FALSE, len = 1, lower = 1, upper = 1000)
@@ -770,6 +818,7 @@ saemControl <- function(
   mixSampleMethod <- match.arg(mixSampleMethod)
   nonMuTheta <- match.arg(nonMuTheta)
   nonMuThetaOpt <- match.arg(nonMuThetaOpt)
+  nonMuThetaStart <- match.arg(nonMuThetaStart)
   checkmate::assertLogical(autoStop, any.missing = FALSE, len = 1)
   checkmate::assertLogical(saCovAutoStop, any.missing = FALSE, len = 1)
   checkmate::assertIntegerish(stopWindow, any.missing = FALSE, len = 1, lower = 4)
@@ -777,7 +826,7 @@ saemControl <- function(
   checkmate::assertNumeric(stopRtol, any.missing = FALSE, len = 1, lower = 0, finite = TRUE)
   checkmate::assertNumeric(stopAtol, any.missing = FALSE, len = 1, lower = 0, finite = TRUE)
   checkmate::assertIntegerish(nonMuThetaSweeps, any.missing = FALSE, len = 1, lower = 1)
-  checkmate::assertIntegerish(nonMuThetaMaxEval, any.missing = FALSE, len = 1, lower = 0)
+  checkmate::assertIntegerish(nonMuThetaMaxEval, any.missing = FALSE, len = 1, lower = 1)
   checkmate::assertNumeric(nonMuThetaTol, any.missing = FALSE, len = 1, lower = 0, finite = TRUE)
   checkmate::assertIntegerish(nonMuThetaEvery, any.missing = FALSE, len = 1, lower = 1)
   checkmate::assertLogical(muNonCentered, any.missing = FALSE, len = 1)
@@ -824,7 +873,7 @@ saemControl <- function(
     .env <- parent.frame(1)
   }
   if (is.null(rxControl)) {
-    rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = sigdig, envir = .env), sigdig)
+    rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = .sigdigTol(sigdig), envir = .env), sigdig)
     .genRxControl <- TRUE
   } else if (inherits(rxControl, "rxControl")) {} else if (is.list(rxControl)) {
     rxControl <- .rxControlScaleSigdig(do.call(rxode2::rxControl, rxControl), sigdig, skip = names(rxControl))
@@ -838,7 +887,19 @@ saemControl <- function(
     ebeTol <- sqrt(max(rxControl$rtol))
   }
   checkmate::assertNumeric(ebeTol, any.missing = FALSE, len = 1, lower = .Machine$double.eps, finite = TRUE)
+  if (length(burnRtol) == 1L && is.na(burnRtol)) {
+    # one digit past what the estimates need (1e-4 at the default sigdig = 3)
+    burnRtol <- if (!is.null(sigdig) && !is.na(sigdig)) {
+      max(10^(-.sigdigTol(sigdig) - 1), .Machine$double.eps)
+    } else {
+      1e-4
+    }
+  }
   checkmate::assertNumber(burnRtol, lower = .Machine$double.eps, upper = 0.1, null.ok = TRUE)
+  if (!is.null(burnRtol)) {
+    # the burn-in always solves at least an order looser than the main ODE solve
+    burnRtol <- max(burnRtol, min(10 * max(rxControl$rtol), 0.1))
+  }
 
   # "imp" is foreign to the SAEM kernel; skip the native cov and recompute the
   # importance-sampling covariance post-fit at the converged estimates.  The
@@ -856,6 +917,9 @@ saemControl <- function(
     methods = c("sa", "fim", "analytic", "linFim", "r,s", "r", "s"),
     targets = c("sa", "fim", "linFim", "Ha")
   )
+  # its own "sa" covariance is SAEM's covariance phase (nSaCov, ...), so only
+  # the deferred "imp" has options here
+  .covRe <- .covRecomputeArgs(mget(.covRecomputeArgNames("imp")))
   checkmate::assertLogical(covFull, len = 1, any.missing = FALSE)
 
   # censOption: FOCEI-family censored (M2/M3/M4) 2nd-derivative treatment -- "gauss" (historic
@@ -872,6 +936,7 @@ saemControl <- function(
   .ret <- list(
     mcmc = c(
       list(niter = c(nBurn, nEm), nmc = nmc, nu = nu, nuAuto = .nuAuto, rmcmc = rmcmc, proposal = rwProposal),
+      if (!is.null(nmcEm)) list(nmcEm = as.integer(round(nmcEm))),
       if (.nBurnAuto) list(nBurnAuto = TRUE, nBurnMin = as.integer(nBurnMin))
     ),
     plateauStop = plateauStop,
@@ -927,6 +992,7 @@ saemControl <- function(
     covFull = covFull,
     covNewtonWarn = .covNewtonWarnArg(covNewtonWarn),
     nSaCov = as.integer(nSaCov),
+    nmcCov = as.integer(nmcCov),
     logLik = logLik,
     calcTables = calcTables,
     muRefCov = muRefCov,
@@ -949,6 +1015,7 @@ saemControl <- function(
     nonMuThetaMaxEval = as.integer(nonMuThetaMaxEval),
     nonMuThetaTol = nonMuThetaTol,
     nonMuThetaEvery = as.integer(nonMuThetaEvery),
+    nonMuThetaStart = nonMuThetaStart,
     muNonCentered = muNonCentered,
     omegaNonCentered = omegaNonCentered,
     nonCenteredPhase = nonCenteredPhase,
@@ -999,6 +1066,7 @@ saemControl <- function(
     )
     .ret$saemWarmState <- .xtra$saemWarmState
   }
+  .ret <- c(.ret, .covRe)
   class(.ret) <- "saemControl"
   .ret
 }
@@ -1040,6 +1108,9 @@ saemControl <- function(
     }
     if (!identical(default$mcmc$nmc, value$nmc)) {
       .ret <- c(.ret, paste0("nmc=", .deparseValue(value$nmc)))
+    }
+    if (!is.null(value$nmcEm)) {
+      .ret <- c(.ret, paste0("nmcEm=", .deparseValue(value$nmcEm)))
     }
     if (!is.null(value$rmcmc) && !identical(default$mcmc$rmcmc, value$rmcmc)) {
       .ret <- c(.ret, paste0("rmcmc=", .deparseValue(value$rmcmc)))

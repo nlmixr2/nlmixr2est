@@ -228,6 +228,8 @@
     mapIter = 0L,
     isample = control$isample,
     impSeed = control$impSeed,
+    # an impCovControl() saved before covCrossLegs existed takes its default
+    covCrossLegs = if (is.null(control$covCrossLegs)) 2L else control$covCrossLegs,
     sirSample = .sir,
     covMethod = "imp",
     calcTables = FALSE,
@@ -275,6 +277,32 @@
   # (7.51) block appended again -- the recomputed matrix REPLACED the one that
   # had it, so without this a setCov() drops the proportion back to SE = NA.
   .covInstall(env, .cov, r$covMethod, what = what, warn = warn, mixAppend = TRUE)
+}
+
+#' The covariance control a fit's deferred or fallback "sa"/"imp" covariance uses
+#' @param fit completed nlmixr2 fit (object or env)
+#' @param method "sa" or "imp"
+#' @return `saControl()`/`impCovControl()` from the fit's `covSa*`/`covImp*`
+#'   options; the defaults when it has none
+#' @noRd
+.covRecomputeControlOf <- function(fit, method) {
+  for (.acc in c("control", "foceiControl")) {
+    .ctl <- tryCatch(do.call("$", list(fit, .acc)), error = function(e) NULL)
+    if (is.list(.ctl) && any(names(.covRecomputeOpt[[method]]) %in% names(.ctl))) {
+      return(.covRecomputeControlFrom(.ctl, method))
+    }
+  }
+  .covRecomputeControlFrom(list(), method)
+}
+
+#' A control for a nested pass that computes no covariance, deferred ones included
+#' @param ctl estimation control (or a list of its fields)
+#' @return `ctl` with `covMethod = 0L` and no deferred "sa"/"imp" request
+#' @noRd
+.covNoneControl <- function(ctl) {
+  ctl$covMethod <- 0L
+  ctl$covMethodDeferred <- NA_character_
+  ctl
 }
 
 #' Read the deferred foreign-covariance request ("sa"/"imp") stashed on a fit's

@@ -104,6 +104,7 @@ lbfgsb3cControl <- function(
   literalFix = TRUE,
   literalFixRes = TRUE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   eventSens = c("jump", "fd"),
   sensMethod = c("default", "forward"),
   calcTables = TRUE,
@@ -164,7 +165,7 @@ lbfgsb3cControl <- function(
 
   if (is.null(rxControl)) {
     if (!is.null(sigdig)) {
-      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = sigdig), sigdig)
+      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = .sigdigTol(sigdig)), sigdig)
     } else {
       rxControl <- rxode2::rxControl(atol = 1e-4, rtol = 1e-4)
     }
@@ -243,6 +244,7 @@ lbfgsb3cControl <- function(
     scaleTo = scaleTo,
 
     addProp = match.arg(addProp),
+    propZero = match.arg(propZero),
     eventSens = match.arg(eventSens),
     sensMethod = match.arg(sensMethod),
     calcTables = calcTables,

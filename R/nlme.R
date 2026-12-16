@@ -72,10 +72,21 @@ nlmixr2NlmeControl <- function(
   covMethod = c("nlme", "analytic", "r,s", "r", "s", "sa", "imp", ""),
   covNewtonWarn = 1,
   ...,
+  covSaNBurn = 100L,
+  covSaNEm = 100L,
+  covSaNCov = 500L,
+  covSaSeed = 99L,
+  covSaWarmStart = TRUE,
+  covSaAutoStop = TRUE,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   corWarn = 0.95,
   thetaBoundWarn = 1e-4,
   condWarn = 1000
 ) {
+  .covRe <- .covRecomputeArgs(mget(.covRecomputeArgNames()))
   checkmate::assertLogical(optExpression, len = 1, any.missing = FALSE)
   checkmate::assertLogical(literalFix, len = 1, any.missing = FALSE)
   checkmate::assertLogical(sumProd, len = 1, any.missing = FALSE)
@@ -143,7 +154,7 @@ nlmixr2NlmeControl <- function(
   }
   if (is.null(rxControl)) {
     if (!is.null(sigdig)) {
-      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = sigdig), sigdig)
+      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = .sigdigTol(sigdig)), sigdig)
     } else {
       rxControl <- rxode2::rxControl(atol = 1e-4, rtol = 1e-4)
     }
@@ -221,6 +232,7 @@ nlmixr2NlmeControl <- function(
     covNewtonWarn = .covNewtonWarnArg(covNewtonWarn),
     genRxControl = .genRxControl
   )
+  .ret <- c(.ret, .covRe)
   class(.ret) <- "nlmeControl"
   .ret
 }

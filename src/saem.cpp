@@ -4,6 +4,7 @@
 #include <thread>
 #include <chrono>
 #include <vector>
+#include <climits>
 #include <algorithm>
 #include <functional>
 #include <R_ext/Rdynload.h>
@@ -28,6 +29,7 @@
 #include "likPenalty.h"
 #include "stopFile.h"
 #include "likPenaltyOmega.h"
+#include "newtonStep.h"
 #include "uninformativeEtas.h"
 
 #define _(String) (String)
@@ -53,6 +55,10 @@ extern "C" void nelder_fn(fn_ptr func, int n, double *start, double *step,
 			  int itmax, double ftol_rel, double rcoef, double ecoef, double ccoef,
 			  int *iconv, int *it, int *nfcall, double *ynewlo, double *xmin,
 			  int *iprint);
+extern "C" void nelder_fn_abs(fn_ptr func, int n, double *start, double *step,
+                              int itmax, double ftol_abs, double rcoef, double ecoef,
+                              double ccoef, int *iconv, int *it, int *nfcall,
+                              double *ynewlo, double *xmin, int *iprint);
 
 double *_saemYptr;
 double *_saemFptr;
@@ -602,6 +608,16 @@ static inline void _saemOpt(int n, double *pxmin) {
 // Diagnostic: optimizations skipped because the SA gain was frozen at zero
 // (phi0 refinement, residual-error optimization).
 static long _saemSkipPhi0N = 0;
+// saemControl(nonMuThetaOpt="newton"): lhs offset of each phi0 column's exact
+// d(rx_pred_)/d(phi0) (-1 none), and those columns as read by the last native
+// solve, one row per row of user_function's g
+static arma::ivec _saemPhi0SensIx;
+static arma::mat _saemPhi0SensG;
+static long _saemPhi0NewtonN = 0, _saemPhi0NewtonEvalN = 0;
+// Test hook: when armed, the next Newton step stores its assembled score and
+// the central-difference gradient of the same objective, then disarms
+static bool _saemPhi0NewtonCheck = false;
+static arma::vec _saemPhi0NewtonCheckGrad, _saemPhi0NewtonCheckFd;
 static long _saemSkipResidN = 0;
 
 // Run the residual-error optimizer, unless the stochastic-approximation gain is frozen
@@ -715,6 +731,9 @@ static double gPhi0Obj1D(double x);
 // takes that rather than whatever the optimizer reports.
 static arma::vec gPhi0Lo, gPhi0Hi, gPhi0RefBest;
 static int gPhi0RefEvalMax = 0, gPhi0RefEvalN = 0;
+// Smallest budget for a quadratic-model optimizer (newuoa/bobyqa): 2n+3 only
+// builds its first model, so require 20 evaluations per free coordinate.
+static inline int saemQuadEvalMin(int nFree) { return std::max(20 * nFree, 2 * nFree + 3); }
 static double gPhi0RefBestF = 0.0;
 static double gPhi0RefObj(const double *p);
 static void gPhi0NmFn(double *p, double *fx);
@@ -745,16 +764,23 @@ struct saemSeedLayout {
   uint64_t nuMass = 0; // mass-matrix kernel steps, phi1 block only, after kernel 1
   uint64_t nComp = 1, nM = 0, nmc = 0, ntotal = 0;
   uint64_t nuFirst = 20; // kernel-step multiplier at kiter 0
+  // saemControl(nmcCov=): from iteration covStart (>= 1) on, nmcCov chains
+  int covStart = INT_MAX;
+  uint64_t nMCov = 0, nmcCov = 0;
+  uint64_t nMAt(int kiter) const { return kiter >= covStart ? nMCov : nM; }
+  uint64_t nmcAt(int kiter) const { return kiter >= covStart ? nmcCov : nmc; }
   // MCMC steps per component; nu is nuFirst x at kiter 0
   uint64_t steps(int kiter) const {
     uint64_t f = kiter == 0 ? nuFirst : 1u;
     return f * (2u * (nu[0] + nu[1]) + nu[2] * (nphi[0] + nphi[1]) + nuMass);
   }
   uint64_t stride(int kiter) const {
-    return nComp * (steps(kiter) * nM + nmc * ntotal);
+    return nComp * (steps(kiter) * nMAt(kiter) + nmcAt(kiter) * ntotal);
   }
   uint64_t iterBase(int kiter) const {
-    return kiter == 0 ? 0u : stride(0) + (uint64_t)(kiter - 1) * stride(1);
+    if (kiter == 0) return 0u;
+    if (kiter <= covStart) return stride(0) + (uint64_t)(kiter - 1) * stride(1);
+    return iterBase(covStart) + (uint64_t)(kiter - covStart) * stride(covStart);
   }
   // first seed of a step; block 0 is phi1, 1 is phi0
   uint64_t step(int kiter, int comp, int block, int method, int u, int k1) const {
@@ -766,12 +792,12 @@ struct saemSeedLayout {
     else if (method == 4) s += f * nu[0] + (uint64_t)u;
     else if (method == 2) s += f * (nu[0] + mb) + (uint64_t)u;
     else s += f * (nu[0] + mb + nu[1]) + (uint64_t)u * nphi[block] + (uint64_t)k1;
-    return iterBase(kiter) + s * nM;
+    return iterBase(kiter) + s * nMAt(kiter);
   }
   // first seed of chain k's observations
   uint64_t cens(int kiter, int comp, int k) const {
-    return iterBase(kiter) + nComp * steps(kiter) * nM +
-      ((uint64_t)comp * nmc + (uint64_t)k) * ntotal;
+    return iterBase(kiter) + nComp * steps(kiter) * nMAt(kiter) +
+      ((uint64_t)comp * nmcAt(kiter) + (uint64_t)k) * ntotal;
   }
 };
 
@@ -880,6 +906,9 @@ static inline double saemGenLikCens(const double *lhs, double cens, double lim, 
 }
 
 // class def starts
+void setupRx(List &opt, SEXP evtIn, int nmc, int N);
+static inline void saemSetLhsInis();
+
 class SAEM {
   typedef mat (*user_funct) (const mat&, const mat&, const List&);
 
@@ -1010,11 +1039,13 @@ public:
     }
     mat curvature = scores * scores.t();
     if (!gradient.is_finite() || !curvature.is_finite()) return false;
-    if (!solve(step, curvature, -gradient, solve_opts::likely_sympd + solve_opts::no_approx)) {
-      curvature.diag() += 1e-8 * std::max(1.0, curvature.diag().max());
-      if (!solve(step, curvature, -gradient, solve_opts::likely_sympd + solve_opts::no_approx)) return false;
-    }
-    return step.is_finite();
+    return newtonRidgeSolveSaem(curvature, gradient, step);
+  }
+
+  // Newton direction from H step = -grad, with a small ridge when H is singular.
+  static bool newtonRidgeSolveSaem(const mat &H, const vec &grad, vec &step) {
+    return newtonRidgeSolve(H, -grad, step, NewtonRidge{0.0, 1e-8, 1.0, std::max(1.0, H.diag().max()), 2},
+                            solve_opts::likely_sympd + solve_opts::no_approx);
   }
 
   // a free intercept-only phi1 column: its mu IS the theta
@@ -1040,12 +1071,12 @@ public:
     auto obj = [&](const vec &d, vec *sl) { return phi1ShiftObjective(d, cols, sl); };
     if (!ncBhhhStep(obj, cols.n_elem, initial, step)) return;
     vec delta;
-    bool ok = false;
-    for (int attempt = 0; attempt < 8 && !ok; ++attempt, gain /= std::sqrt(2.0)) {
-      delta = gain * step;
-      ok = phi1ShiftObjective(delta, cols) < initial;
+    if (!newtonBacktrack(gain, std::sqrt(2.0), 8, [&](double t) {
+          delta = t * step;
+          return phi1ShiftObjective(delta, cols) < initial;
+        })) {
+      return;
     }
-    if (!ok) return;
     // eta = phi - mu and the omega estimate are unchanged by the shift
     vec D(nphi1, fill::zeros);
     D(cols) = delta;
@@ -1426,6 +1457,152 @@ public:
     }
   }
 
+  // Score `grad` (of the -loglik objective) and information `H` over the free
+  // phi0 coordinates of a normal model, exactly differentiating phi0NormalSSR
+  // through f; H is the expected (Gauss-Newton) information, so it is PSD.
+  void phi0NewtonNormal(const vec &f, const mat &S, vec &grad, mat &H) {
+    const double double_xmin = 1.0e-200, xmax = 1e300;
+    const int nF = (int)gPhi0FreeIx.size();
+    rowvec sv(nF);
+    for (int k = 0; k < nmc; k++) {
+      for (int b = 0; b < nendpnt; b++) {
+        int nb = (int)(y_offset(b + 1) - y_offset(b));
+        for (int i = 0; i < nb; i++) {
+          const uword oi = ix_sorting(y_offset(b) + i);
+          const uword row = (uword)k * ntotal + oi;
+          double fi = f(row);
+          double ft = _powerD(fi, lambda(b), yj(b), low(b), hi(b));
+          double dft = _powerDD(fi, lambda(b), yj(b), low(b), hi(b));
+          double yt = hasFixedObsTransform ? ysTrans(y_offset(b) + i)
+            : _powerD(ys(y_offset(b) + i), lambda(b), yj(b), low(b), hi(b));
+          double w = resWAt(oi);
+          double g = (ares(b) + bres(b) * std::fabs(ft)) * w;
+          double dg = (ft >= 0.0 ? 1.0 : -1.0) * bres(b) * w;
+          if (g == 0.0 || g < double_xmin || g > xmax) {
+            g = (g == 0.0) ? 1.0 : std::min(std::max(g, double_xmin), xmax);
+            dg = 0.0;
+          }
+          double e = yt - ft;
+          double dLdft = -e / (g * g) + (1.0 / g - e * e / (g * g * g)) * dg;
+          double info = (1.0 + 2.0 * dg * dg) / (g * g);
+          for (int fi2 = 0; fi2 < nF; fi2++) sv(fi2) = S(row, gPhi0FreeIx[(size_t)fi2]);
+          if (!std::isfinite(dLdft) || !std::isfinite(dft) || !sv.is_finite()) continue;
+          grad += (dLdft * dft) * sv.t();
+          H += (info * dft * dft) * (sv.t() * sv);
+        }
+      }
+    }
+  }
+
+  // The same for a general likelihood (rx_pred_ is the per-observation
+  // loglik): the exact score, and the BHHH information from each chain row's
+  // (subject's) summed score.
+  void phi0NewtonLik(const mat &S, vec &grad, mat &H) {
+    const int nF = (int)gPhi0FreeIx.size();
+    mat rowScore(nF, (uword)N * nmc, fill::zeros);
+    for (int k = 0; k < nmc; ++k) {
+      for (int j = 0; j < ntotal; ++j) {
+        const uword row = (uword)k * ntotal + j;
+        const uword col = (uword)k * N + obs_subject(j);
+        for (int fi = 0; fi < nF; ++fi) {
+          double d = S(row, gPhi0FreeIx[(size_t)fi]);
+          if (std::isfinite(d)) rowScore(fi, col) += d;
+        }
+      }
+    }
+    grad -= sum(rowScore, 1);
+    H += rowScore * rowScore.t();
+  }
+
+  // Penalty gradient/Hessian over the free phi0 coordinates by central
+  // differences (no solve involved).
+  void phi0NewtonPenalty(const Rcpp::NumericVector &par0, vec &grad, mat &H) {
+    if (_penMap.empty() || nlmixrPenNPop() == 0) return;
+    const int nF = (int)gPhi0FreeIx.size();
+    std::vector<double> p(par0.begin(), par0.end());
+    const double h = 1e-4, p0 = penPhi0(p.data());
+    for (int a = 0; a < nF; ++a) {
+      const int ca = gPhi0FreeIx[(size_t)a];
+      p[ca] = par0[ca] + h; const double fp = penPhi0(p.data());
+      p[ca] = par0[ca] - h; const double fm = penPhi0(p.data());
+      p[ca] = par0[ca];
+      grad(a) += (fp - fm) / (2.0 * h);
+      H(a, a) += std::max(0.0, (fp - 2.0 * p0 + fm) / (h * h));
+    }
+  }
+
+  void phi0NewtonCheck(const Rcpp::NumericVector &par0, const vec &grad) {
+    const int nF = (int)gPhi0FreeIx.size();
+    std::vector<double> p(par0.begin(), par0.end());
+    _saemPhi0NewtonCheckGrad = grad;
+    _saemPhi0NewtonCheckFd.set_size(nF);
+    for (int a = 0; a < nF; ++a) {
+      const int c = gPhi0FreeIx[(size_t)a];
+      const double h = 1e-5 * std::max(1.0, std::fabs(par0[c]));
+      p[c] = par0[c] + h; const double fp = phi0Objective(p.data());
+      p[c] = par0[c] - h; const double fm = phi0Objective(p.data());
+      p[c] = par0[c];
+      _saemPhi0NewtonCheckFd(a) = (fp - fm) / (2.0 * h);
+    }
+  }
+
+  // nonMuThetaOpt="newton": one Newton step on the free phi0 coordinates from
+  // the exact sensitivities of the solve at the current phi0, projected into
+  // [lo, hi] and step-halved until the objective decreases (at most
+  // nonMuThetaMaxEval evaluations).  xmin stays at par0 when no step helps.
+  void phi0NewtonStep(const Rcpp::NumericVector &par0, const Rcpp::NumericVector &lo,
+                      const Rcpp::NumericVector &hi, bool doFreeze,
+                      Rcpp::NumericVector &xmin) {
+    for (int c = 0; c < nphi0; c++) xmin[c] = par0[c];
+    const int nF = (int)gPhi0FreeIx.size();
+    mat phiCur = phiM;
+    for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
+    _saemFreezeOde = false;
+    vec f = user_fn(phiCur, evt, optM).col(0);
+    mat S = _saemPhi0SensG;
+    _saemFreezeOde = doFreeze;
+    if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return;
+    vec grad(nF, fill::zeros);
+    mat H(nF, nF, fill::zeros);
+    double f0;
+    std::vector<double> p(par0.begin(), par0.end());
+    if (distribution == 4) {
+      phi0NewtonLik(S, grad, H);
+      f0 = -accu(f);
+    } else {
+      phi0NewtonNormal(f, S, grad, H);
+      f0 = phi0NormalSSR(f);
+    }
+    f0 += penPhi0(p.data());
+    phi0NewtonPenalty(par0, grad, H);
+    vec step;
+    if (!grad.is_finite() || !H.is_finite() || !std::isfinite(f0)) return;
+    if (_saemPhi0NewtonCheck) {
+      _saemPhi0NewtonCheck = false;
+      phi0NewtonCheck(par0, grad);
+    }
+    if (!newtonRidgeSolveSaem(H, grad, step)) return;
+    phi0NewtonLineSearch(par0, lo, hi, step, f0, p, xmin);
+  }
+
+  // Projected step-halving: accept the first step that lowers the objective.
+  void phi0NewtonLineSearch(const Rcpp::NumericVector &par0, const Rcpp::NumericVector &lo,
+                            const Rcpp::NumericVector &hi, const vec &step, double f0,
+                            std::vector<double> &p, Rcpp::NumericVector &xmin) {
+    const int nF = (int)gPhi0FreeIx.size();
+    newtonBacktrack(1.0, 2.0, nonMuThetaMaxEval, [&](double t) {
+      for (int fi = 0; fi < nF; ++fi) {
+        const int c = gPhi0FreeIx[(size_t)fi];
+        p[c] = std::min(std::max(par0[c] + t * step(fi), lo[c]), hi[c]);
+      }
+      _saemPhi0NewtonEvalN++;
+      if (!(phi0Objective(p.data()) < f0)) return false;
+      for (int c = 0; c < nphi0; c++) xmin[c] = p[c];
+      _saemPhi0NewtonN++;
+      return true;
+    });
+  }
+
   void refinePhi0Lik() {
     if (nphi0 <= 0) return;
     // A user-FIXED phi0 theta must not be touched here.  Once this refinement
@@ -1515,6 +1692,8 @@ public:
     if (phi0GainFrozen) {
       for (int c = 0; c < nphi0; c++) xmin[c] = par0[c];
       _saemSkipPhi0N++;
+    } else if (nonMuThetaOptType == 3 && _saemPhi0SensIx.n_elem == (unsigned int)nphi0) {
+      phi0NewtonStep(par0, lo, hi, doFreeze, xmin);
     } else if (localTrust) {
       // Normal-model phi0 objective is extremely ill-conditioned (a tiny
       // proportional-error SD makes it change by orders of magnitude over a
@@ -1534,14 +1713,15 @@ public:
       gPhi0Work.set_size(nphi0);
       for (int c = 0; c < nphi0; c++) gPhi0Work[c] = par0[c];
       int nFree = (int)gPhi0FreeIx.size();
-      if (nonMuThetaOptType > 0 && nFree > 1) {
+      if (nonMuThetaOptType == 1 || (nonMuThetaOptType == 2 && nFree > 1)) {
         gPhi0Lo.set_size(nphi0);
         gPhi0Hi.set_size(nphi0);
         for (int c = 0; c < nphi0; c++) { gPhi0Lo(c) = lo[c]; gPhi0Hi(c) = hi[c]; }
         gPhi0RefBest.set_size(nFree);
         gPhi0RefEvalN = 0;
         gPhi0RefBestF = 0.0;
-        gPhi0RefEvalMax = (nonMuThetaMaxEval > 0) ? nonMuThetaMaxEval : 10*nFree;
+        // the budget is per free coordinate (Monolix: 20 x number of parameters)
+        gPhi0RefEvalMax = nonMuThetaMaxEval * nFree;
         if (nonMuThetaOptType == 1) {
           std::vector<double> st((size_t)nFree), stp((size_t)nFree), xm((size_t)nFree);
           for (int fi = 0; fi < nFree; fi++) {
@@ -1554,14 +1734,14 @@ public:
           int iconv, it, nfcall, iprint = 0;
           double ynewlo;
           // itmax is deliberately generous; gPhi0RefObj owns the real budget
-          nelder_fn(gPhi0NmFn, nFree, st.data(), stp.data(), 100*nFree,
-                    nonMuThetaTol, 1.0, 2.0, 0.5,
+          nelder_fn_abs(gPhi0NmFn, nFree, st.data(), stp.data(), 100*nFree,
+                        nonMuThetaTol, 1.0, 2.0, 0.5,
                     &iconv, &it, &nfcall, &ynewlo, xm.data(), &iprint);
         } else {
-          // newuoa needs npt = 2n+1 interpolation points before it can move, so
-          // a budget below that leaves it no working evaluations at all.
+          // newuoa's first model takes npt = 2n+1 evaluations; the budget is
+          // at least 20n in total (saemQuadEvalMin)
           int npt = 2*nFree + 1;
-          if (gPhi0RefEvalMax < npt + 2) gPhi0RefEvalMax = npt + 2;
+          gPhi0RefEvalMax = std::max(gPhi0RefEvalMax, saemQuadEvalMin(nFree));
           std::vector<double> parFree((size_t)nFree);
           double rhobeg = R_PosInf;
           for (int fi = 0; fi < nFree; fi++) {
@@ -1602,8 +1782,11 @@ public:
         loFree[(size_t)fi] = lo[c];
         hiFree[(size_t)fi] = hi[c];
       }
+      // bobyqa, like newuoa, needs 2n+1 points before its first step
       minqaCRes ret = boundedResidOptC(nFree, parFree.data(), loFree.data(),
-                                       hiFree.data(), gPhi0Obj);
+                                       hiFree.data(), gPhi0Obj, 0.0,
+                                       std::max(nonMuThetaMaxEval * nFree,
+                                                saemQuadEvalMin(nFree)));
       for (int c = 0; c < nphi0; c++) xmin[c] = par0[c];
       for (int fi = 0; fi < nFree; fi++) xmin[gPhi0FreeIx[(size_t)fi]] = ret.x[(size_t)fi];
     }
@@ -2069,7 +2252,8 @@ public:
       hiFree[(size_t)fi] = par0[c] + trust;
     }
     minqaCRes ret = boundedResidOptC(nFree, parFree.data(), loFree.data(),
-                                     hiFree.data(), gPhi1Obj, 0.0, phi1ThetaMaxEval);
+                                     hiFree.data(), gPhi1Obj, 0.0,
+                                     std::max(phi1ThetaMaxEval, saemQuadEvalMin(nFree)));
     const std::vector<double> &rxOpt = ret.x;
     Rcpp::NumericVector xmin(nphi1);
     for (int c = 0; c < nphi1; ++c) xmin[c] = par0[c];
@@ -3069,6 +3253,10 @@ public:
     // information decoupled from the cooling schedule (cf. Monolix "stochastic
     // approximation" standard errors; Kuhn & Lavielle 2005).  nSaCov==0 is a no-op.
     nSaCov = x.containsElementNamed("nSaCov") ? as<int>(x["nSaCov"]) : 0;
+    nmcEst = nmc;
+    nmcCov = x.containsElementNamed("nmcCov") ? as<int>(x["nmcCov"]) : 0;
+    _setupOpt = as<List>(x["opt"]);
+    _setupEvt = x["evt"];
     emStepExp = x.containsElementNamed("emStepExp") ? as<double>(x["emStepExp"]) : 1.0;
     autoStopOn = x.containsElementNamed("autoStop") && as<int>(x["autoStop"]) != 0;
     saCovStopOn = nSaCov > 0 && x.containsElementNamed("saCovAutoStop") &&
@@ -3112,6 +3300,11 @@ public:
     } else {
       mixProb.clear();
     }
+
+    // mixtures keep per-component chains and a tiled mixest: no chain switch
+    nmcEm = x.containsElementNamed("nmcEm") ? as<int>(x["nmcEm"]) : nmc;
+    if (nmcEm < 1 || nmcEm > nmc || nMix > 1 || nPhase1 < 0) nmcEm = nmc;
+    nmcHist = (nmcEm < nmc && nPhase1 < niter) ? nmcEm : nmc;
 
     opt = as<List>(x["opt"]);                                      //CHECKME
     optM = as<List>(x["optM"]);                                    //CHECKME
@@ -3429,12 +3622,15 @@ public:
     nonMuThetaOptType = x.containsElementNamed("nonMuThetaOptType") ?
       as<int>(x["nonMuThetaOptType"]) : 0;
     nonMuThetaMaxEval = x.containsElementNamed("nonMuThetaMaxEval") ?
-      as<int>(x["nonMuThetaMaxEval"]) : 25;
+      as<int>(x["nonMuThetaMaxEval"]) : 20;
     ebeMode = x.containsElementNamed("ebeMode") ? as<int>(x["ebeMode"]) : 0;
     ebeMaxEval = x.containsElementNamed("ebeMaxEval") ? as<int>(x["ebeMaxEval"]) : 200;
     ebeTol = x.containsElementNamed("ebeTol") ? as<double>(x["ebeTol"]) : 1e-6;
     nonMuThetaSweeps = x.containsElementNamed("nonMuThetaSweeps") ?
       as<int>(x["nonMuThetaSweeps"]) : 2;
+    // nonMuThetaStart="half" waits for niter_phi0; "all" refines from the start
+    phi0RefineStart = (x.containsElementNamed("nonMuThetaStart") &&
+                       as<int>(x["nonMuThetaStart"]) == 1) ? niter_phi0 : 0;
     nonMuThetaEvery = x.containsElementNamed("nonMuThetaEvery") ?
       as<int>(x["nonMuThetaEvery"]) : 1;
     if (nonMuThetaEvery < 1) nonMuThetaEvery = 1;
@@ -3684,6 +3880,65 @@ public:
     _burnTolRefreshN++;
   }
 
+  // rebuild the rxode2 solve for nNew chains; chain c of a subject keeps the
+  // tolFactor of chain c % nmc
+  void resetupChains(int nNew) {
+    const int nOld = nmc;
+    std::vector<double> tf((size_t)N * nOld);
+    for (int r = 0; r < N * nOld; ++r) tf[r] = getIndTolFactor(getSolvingOptionsInd(_rx, r));
+    setupRx(_setupOpt, _setupEvt, nNew, N);
+    saemSetLhsInis();
+    _rx = getRxSolve_();
+    for (int r = 0; r < N * nNew; ++r) {
+      setIndTolFactor(getSolvingOptionsInd(_rx, r), tf[(size_t)((r / N) % nOld) * N + r % N]);
+    }
+    nmSeqSeedStart(saemSeed, _seedReserved);
+    nmc = nNew;
+    nM = N * nNew;
+    mx.nM = nM;
+    DYF = zeros<mat>(mlen, nM);
+    phi.set_size(N, nphi, nmc);
+  }
+
+  void refreshFsave() {
+    mat fr = user_fn(phiM, evt, optM);
+    fsave = fr.col(0);
+    cens = fr.col(1);
+    limit = fr.col(2);
+  }
+
+  // enter the SA covariance phase with nmcCov chains; chain c starts at chain c % nmc
+  void growChains() {
+    const int nOld = nmc, nNew = nmcCov;
+    uvec r(N * nNew);
+    for (int i = 0; i < N * nNew; ++i) r(i) = (uword)(((i / N) % nOld) * N + i % N);
+    _ixIdMEst = ix_idM;
+    _ueEst = current_saem_state->_saemUE;
+    phiM = mat(phiM.rows(r));
+    current_saem_state->_saemUE = mat(_ueEst.rows(r));
+    const uword nObs = _ixIdMEst(N - 1, 1) + 1;  // observations of one chain
+    ix_idM.set_size(N * nNew, 2);
+    for (int c = 0; c < nNew; ++c) {
+      for (int i = 0; i < N; ++i) {
+        ix_idM(c * N + i, 0) = _ixIdMEst(i, 0) + (uword)c * nObs;
+        ix_idM(c * N + i, 1) = _ixIdMEst(i, 1) + (uword)c * nObs;
+      }
+    }
+    resetupChains(nNew);
+    refreshFsave();
+    chainsGrown = true;
+  }
+
+  // back to the estimation chains, at the snapshot taken entering the phase
+  void shrinkChains() {
+    phiM = _savPhiM;
+    ix_idM = _ixIdMEst;
+    current_saem_state->_saemUE = _ueEst;
+    resetupChains(nmcEst);
+    refreshFsave();
+    chainsGrown = false;
+  }
+
   void saem_fit() {
     _seedLayout.nu[0] = (uint64_t)nu(0);
     _seedLayout.nu[1] = (uint64_t)nu(1);
@@ -3697,7 +3952,16 @@ public:
     _seedLayout.nmc = (uint64_t)nmc;
     _seedLayout.ntotal = (uint64_t)ntotal;
     // the draws own every iteration's seeds; the solves take the sequence after
+    // mixtures carry per-component chain state, and a pooled general-likelihood
+    // solve registers peers sized to the chains; both keep nmc
+    if (nmcCov <= nmc || nSaCov <= 0 || niter <= 0 || nMix > 1 || _saemPhi1PoolActive) nmcCov = 0;
+    if (nmcCov > 0) {
+      _seedLayout.covStart = niter;
+      _seedLayout.nMCov = (uint64_t)N * (uint64_t)nmcCov;
+      _seedLayout.nmcCov = (uint64_t)nmcCov;
+    }
     const uint64_t seedReserved = _seedLayout.iterBase(niter + nSaCov);
+    _seedReserved = seedReserved;
     if (seedReserved > 0xFFFFFFFFull) {
       Rcpp::warning("random draws exceed the seed range; some seeds repeat");
     }
@@ -3707,8 +3971,8 @@ public:
     double xmax = 1e300;
     _warnAtolRtol = false;
     // kept in memory, not a temp file: cluster temp cleaners deleted it mid-fit (#1276)
-    phiMHist = NumericVector((R_xlen_t)niter * N * nmc * nphi);
-    phiMHist.attr("dim") = IntegerVector::create(N, nmc, niter, nphi);
+    phiMHist = NumericVector((R_xlen_t)niter * N * nmcHist * nphi);
+    phiMHist.attr("dim") = IntegerVector::create(N, nmcHist, niter, nphi);
 
     if (DEBUG>0) {
       RSprintf("initialization successful\n");
@@ -3795,7 +4059,9 @@ public:
         }
       }
     }
-    if (nSaCov > 0) { HaSa = zeros<mat>(nb_param, nb_param); covCount = 0; }
+    if (nSaCov > 0) {
+      HaSa = zeros<mat>(nb_param, nb_param); HaSaG = HaSa; covD1 = zeros<vec>(nb_param); covCount = 0;
+    }
     // the stop window only sees the EM phase, after the phi0 variance starts
     // annealing and (msaem) the split-ETA separation phase ends
     autoStopIter = -1;
@@ -3811,6 +4077,7 @@ public:
       ~_BurnTolGuard() { saemSetBaseTolFactor(1.0); }
     } _burnTolGuard;
     for (unsigned int kiter=0; kiter<(unsigned int)(niter + nSaCov); kiter++) {
+      if (nmcEm < nmc && kiter == (unsigned int)nPhase1) nmcShrink();
       burnTolSwitch(kiter);
       saemGains(kiter);
       // entering the SA covariance phase: snapshot the converged estimate so it can be
@@ -3834,6 +4101,11 @@ public:
         _savMprior_phi0 = mprior_phi0; _savAres = ares; _savBres = bres; _savCres = cres;
         _savLres = lres; _savVcsig2 = vcsig2; _savPhiM = phiM; _savHa = Ha;
         if (nMix > 1) { _savMixProb = mixProb; _savMixWeights = mixWeights; }
+        if (nmcCov > 0) {
+          // a plateau/stop request may have moved niter since the seed layout was set
+          _seedLayout.covStart = niter;
+          growChains();
+        }
       }
       // End of burn-in: re-decide which etas the data informs, now that theta and Omega
       // have moved off the initial estimates the first test was run at.
@@ -4843,7 +5115,7 @@ public:
       // sampled-mean update -- that fights the optimizer and lets phi0 drift.
       // The optimizer result from the previous iteration persists as the seed.
       bool skipStochPhi0 = nonMuThetaRegress && (distribution != 4) &&
-        (kiter >= (unsigned int)niter_phi0);
+        (kiter >= (unsigned int)phi0RefineStart);
       if (!skipStochPhi0) {
         mprior_phi0=COV0*MCOV0;
       }
@@ -4871,8 +5143,8 @@ public:
       // last refined value in between (the SA step gainSa moves it a fraction
       // of one optimizer step anyway, so refining every iteration buys little).
       if ((distribution == 4 || nonMuThetaRegress) &&
-          nphi0 > 0 && kiter >= (unsigned int)niter_phi0 &&
-          (kiter - (unsigned int)niter_phi0) % (unsigned int)nonMuThetaEvery == 0) {
+          nphi0 > 0 && kiter >= (unsigned int)phi0RefineStart &&
+          (kiter - (unsigned int)phi0RefineStart) % (unsigned int)nonMuThetaEvery == 0) {
         refinePhi0Lik();
       }
       {
@@ -4895,7 +5167,7 @@ public:
       // once the refinement owns phi0 the model runs at mprior_phi0, so report
       // that rather than the pre-refinement regression estimate
       if ((distribution == 4 || nonMuThetaRegress) &&
-          nphi0 > 0 && kiter >= (unsigned int)niter_phi0) {
+          nphi0 > 0 && kiter >= (unsigned int)phi0RefineStart) {
         vec mcov0Fixed;
         if (fixedIx0.n_elem > 0) mcov0Fixed = vec(MCOV0(jcov0(fixedIx0)));
         phi0BackSolveMCOV(mcov0Fixed);
@@ -5731,7 +6003,12 @@ public:
         unsigned int cc = kiter - (unsigned int)niter;
         if (cc >= (unsigned int)(0.1 * nSaCov)) {
           covCount++;
-          HaSa += (DDa - HaSa) / (double)covCount;
+          // Louis' E[S]E[S]' from the score averaged over iterations, not one
+          // iteration's chain mean (biased by Var(S)/nmc; Kuhn & Lavielle 2005)
+          vec d1m = D1 / nmc;
+          covD1 += (d1m - covD1) / (double)covCount;
+          HaSaG += ((DDa - d1m * d1m.t()) - HaSaG) / (double)covCount;
+          HaSa = HaSaG + covD1 * covD1.t();
           // the same stop window on the running FIM diagonal ends the phase early
           if (saCovStopOn && kiter + 1 < (unsigned int)(niter + nSaCov) &&
               _saCovStop.push(vec(HaSa.diag()))) {
@@ -5884,6 +6161,7 @@ public:
       // above; nothing is recorded to par_hist and no printing happens.
       if (saCovStopIter > 0) break;
     }//kiter
+    if (chainsGrown) shrinkChains();
     if (nSaCov > 0) {
       saCovTime = std::chrono::duration<double>(std::chrono::steady_clock::now() - saCovT0).count();
     }
@@ -5984,6 +6262,8 @@ private:
   vec minv;
   int nmc;
   int nM;
+  int nmcEm;   // chains kept from the EM phase on (saemControl(nmcEm=))
+  int nmcHist; // chains phiMHist records per iteration
 
   int ntotal, N, mlen;
   vec y, ys;    //ys is y sorted by endpnt
@@ -6105,8 +6385,18 @@ private:
 
   // SA (stochastic-approximation) covariance phase
   int nSaCov;
+  // saemControl(nmcCov=): chains of the SA covariance phase, when more than nmc
+  int nmcCov = 0, nmcEst = 0;
+  bool chainsGrown = false;
+  umat _ixIdMEst;
+  mat _ueEst;
+  List _setupOpt;
+  RObject _setupEvt;
+  uint64_t _seedReserved = 0;
   mat HaSa;                      // converged Louis FIM (nb_param x nb_param) at theta_hat
   int covCount;                  // averaged cov-phase iterations
+  mat HaSaG;                     // cov-phase average of DDa without its score outer product
+  vec covD1;                     // cov-phase average of the chain-mean score
   // saved converged state, restored after the cov phase so the fit is unperturbed
   vec _savPlambda, _savAres, _savBres, _savCres, _savLres, _savVcsig2, _savMixProb;
   mat _savGamma2_phi1, _savGamma2_phi0, _savGamma2_phi1Report, _savMprior_phi1, _savMprior_phi0, _savPhiM, _savHa, _savMixWeights;
@@ -6121,12 +6411,14 @@ private:
   // Cost controls for that refinement (it is the dominant per-iteration cost when
   // the phi0 thetas drive the ODE): nonMuThetaOptType picks the optimizer
   // (0 = coordinate descent, 1 = nelder-mead, 2 = newuoa -- the latter two over
-  // all free coordinates at once), nonMuThetaMaxEval is their objective-
-  // evaluation budget (0 means 10 per free coordinate), nonMuThetaSweeps the
+  // all free coordinates at once, 3 = newton), nonMuThetaMaxEval is their
+  // objective-evaluation budget per free coordinate (newton: the step-halving
+  // cap), nonMuThetaSweeps the
   // coordinate-descent sweep count,
   // nonMuThetaTol the inner convergence tolerance and nonMuThetaEvery how often
   // (in iterations) the refinement runs at all.
   int nonMuThetaOptType;
+  int phi0RefineStart = 0;
   int nonMuThetaMaxEval;
   int nonMuThetaSweeps;
   int nonMuThetaEvery;
@@ -6295,13 +6587,13 @@ private:
   void autoStopTrim() {
     const uword ks = (uword)autoStopIter, ni = (uword)niter;
     if (par_hist.n_rows > ks) par_hist.shed_rows(ks, par_hist.n_rows - 1);
-    const uword nr = (uword)N * nmc;
+    const uword nr = (uword)N * nmcHist;
     if (nr > 0 && nphi > 0 && (uword)phiMHist.size() == nr * ni * nphi) {
       mat h(phiMHist.begin(), nr * ni, nphi, false, true);
       mat hk = h.rows(0, nr * ks - 1);
       NumericVector out((R_xlen_t)hk.n_elem);
       std::copy(hk.begin(), hk.end(), out.begin());
-      out.attr("dim") = IntegerVector::create(N, nmc, (int)ks, nphi);
+      out.attr("dim") = IntegerVector::create(N, nmcHist, (int)ks, nphi);
       phiMHist = out;
     }
     const uword nTot = ni + (uword)nSaCov;
@@ -6312,9 +6604,28 @@ private:
   }
 
   void savePhiM(unsigned int kiter, const mat &m) {
-    const uword nr = (uword)N * nmc;
+    const uword nr = (uword)N * nmcHist;
     mat h(phiMHist.begin(), nr * niter, nphi, false, true);
-    h.rows(kiter * nr, (kiter + 1) * nr - 1) = m;
+    h.rows(kiter * nr, (kiter + 1) * nr - 1) = m.rows(0, nr - 1);
+  }
+
+  // Enter the EM phase with the first nmcEm chains (saemControl(nmcEm=)).  The
+  // SA statistics are per-chain averages, so they carry over unchanged; the
+  // seed layout keeps the burn-in's chain count, so every draw keeps its seed.
+  void nmcShrink() {
+    const uword nr = (uword)N * nmcEm, no = (uword)ntotal * nmcEm;
+    phiM = mat(phiM.rows(0, nr - 1));
+    fsave = vec(fsave.head(no));
+    cens = vec(cens.head(no));
+    limit = vec(limit.head(no));
+    ix_idM = umat(ix_idM.rows(0, nr - 1));
+    mat &ue = current_saem_state->_saemUE;
+    if (ue.n_rows > nr) ue = mat(ue.rows(0, nr - 1));
+    nmc = nmcEm;
+    nM = (int)nr;
+    mx.nM = nM;
+    DYF.zeros(mlen, nM);
+    phi.set_size(N, nphi, nmc);
   }
 
   int plateauStop = 0;
@@ -6347,12 +6658,12 @@ private:
   void truncateHistory(unsigned int nStop) {
     if (nStop >= (unsigned int)niter) return;
     par_hist = par_hist.rows(0, nStop - 1);
-    const uword nr = (uword)N * nmc;
+    const uword nr = (uword)N * nmcHist;
     mat h(phiMHist.begin(), nr * niter, nphi, false, true);
     NumericVector out((R_xlen_t)nStop * nr * nphi);
     mat o(out.begin(), nr * nStop, nphi, false, true);
     o = h.rows(0, nr * nStop - 1);
-    out.attr("dim") = IntegerVector::create(N, nmc, (int)nStop, nphi);
+    out.attr("dim") = IntegerVector::create(N, nmcHist, (int)nStop, nphi);
     phiMHist = out;
     // keep the traces sized for the new total so mcmcCloseIter does not reset them
     auto cut = [&](mat &m) {
@@ -6830,18 +7141,16 @@ private:
   // length (0 when no decrease), updating b and fcur
   template <class Obj>
   double penLineSearch(vec &b, const uvec &f, const vec &step, double &fcur, Obj obj) {
-    double t = 1.0;
-    for (int ls = 0; ls < 30; ++ls) {
+    double tKept = 0.0;
+    newtonBacktrack(1.0, 2.0, 30, [&](double t) {
       vec bn = b;
       bn(f) -= t * step;
       double fn = obj(bn);
-      if (R_FINITE(fn) && fn <= fcur) {
-        b = bn; fcur = fn;
-        return t;
-      }
-      t *= 0.5;
-    }
-    return 0.0;
+      if (!(R_FINITE(fn) && fn <= fcur)) return false;
+      b = bn; fcur = fn; tKept = t;
+      return true;
+    });
+    return tKept;
   }
 
   void do_mcmc(const int method,
@@ -7120,14 +7429,9 @@ private:
     if (!S.is_finite()) return;
     const double sc = std::max(1e-12, max(abs(S.diag())));
     mat L, Sj;
-    bool got = false;
-    // escalate the jitter; a subject that still will not factor falls back to
+    // escalate the jitter (1e-8 .. 1e-2); a subject that still will not factor falls back to
     // its own diagonal rather than dropping out of the kernel
-    for (double jit = 1e-8; jit <= 1e-2 && !got; jit *= 100.0) {
-      Sj = S;
-      Sj.diag() += jit * sc;
-      got = chol(L, Sj, "lower");
-    }
+    bool got = newtonRidgeChol(S, L, NewtonRidge{1e-8, 0.0, 100.0, sc, 4}, &Sj);
     if (!got) {
       Sj = diagmat(clamp(S.diag(), 1e-8 * sc, datum::inf));
       got = chol(L, Sj, "lower");
@@ -7546,6 +7850,30 @@ Rcpp::NumericVector saemFsaveRefresh_() {
     Rcpp::_["drift"] = _saemFsaveDrift);
 }
 
+// Cumulative nonMuThetaOpt="newton" counters: accepted steps and objective
+// evaluations spent step-halving.
+// Last nelder-mead/newuoa non-mu theta refinement: evaluations spent and budget
+//[[Rcpp::export]]
+Rcpp::NumericVector saemPhi0RefBudget_() {
+  return Rcpp::NumericVector::create(Rcpp::_["n"] = (double)gPhi0RefEvalN,
+                                     Rcpp::_["max"] = (double)gPhi0RefEvalMax);
+}
+
+// Arm (or disarm) the nonMuThetaOpt="newton" score check for the next step;
+// returns the last captured list(grad, fd) (empty before any capture).
+//[[Rcpp::export]]
+Rcpp::List saemPhi0NewtonCheck_(bool on) {
+  _saemPhi0NewtonCheck = on;
+  return Rcpp::List::create(Rcpp::_["grad"] = std::vector<double>(_saemPhi0NewtonCheckGrad.begin(), _saemPhi0NewtonCheckGrad.end()),
+                            Rcpp::_["fd"] = std::vector<double>(_saemPhi0NewtonCheckFd.begin(), _saemPhi0NewtonCheckFd.end()));
+}
+
+//[[Rcpp::export]]
+Rcpp::NumericVector saemPhi0NewtonN_() {
+  return Rcpp::NumericVector::create(Rcpp::_["step"] = (double)_saemPhi0NewtonN,
+                                     Rcpp::_["eval"] = (double)_saemPhi0NewtonEvalN);
+}
+
 //[[Rcpp::export]]
 Rcpp::NumericVector saemGainFrozenSkipN_() {
   return Rcpp::NumericVector::create(Rcpp::_["phi0"] = (double)_saemSkipPhi0N,
@@ -7568,7 +7896,7 @@ static void seedLayoutPushBlock(const saemSeedLayout &L, int kiter, int comp, in
     const uint64_t nu = m == 4 ? (block == 0 ? L.nuMass : 0u) : L.nu[m - 1];
     for (uint64_t u = 0; u < f * nu; ++u) {
       for (int k1 = 0; k1 < nk1; ++k1) {
-        seedLayoutPush(L.step(kiter, comp, block, m, (int)u, k1), L.nM, out);
+        seedLayoutPush(L.step(kiter, comp, block, m, (int)u, k1), L.nMAt(kiter), out);
       }
     }
   }
@@ -7577,7 +7905,7 @@ static void seedLayoutPushBlock(const saemSeedLayout &L, int kiter, int comp, in
 // One iteration's censored-value offsets, in the kernel's order.
 static void seedLayoutPushCens(const saemSeedLayout &L, int kiter, std::vector<double> &out) {
   for (uint64_t c = 0; c < L.nComp; ++c) {
-    for (uint64_t k = 0; k < L.nmc; ++k) {
+    for (uint64_t k = 0; k < L.nmcAt(kiter); ++k) {
       seedLayoutPush(L.cens(kiter, (int)c, (int)k), L.ntotal, out);
     }
   }
@@ -7587,7 +7915,8 @@ static void seedLayoutPushCens(const saemSeedLayout &L, int kiter, std::vector<d
 //[[Rcpp::export]]
 Rcpp::NumericVector saemSeedLayoutTest_(Rcpp::IntegerVector nu, int nphi1, int nphi0,
                                         int nMix, int nM, int nmc, int ntotal,
-                                        int niter, int nuFirst, int nuMass) {
+                                        int niter, int nuFirst, int nuMass,
+                                        int covStart, int nmcCov) {
   saemSeedLayout L;
   for (int j = 0; j < 3; ++j) L.nu[j] = (uint64_t)nu[j];
   L.nuFirst = (uint64_t)nuFirst;
@@ -7598,6 +7927,11 @@ Rcpp::NumericVector saemSeedLayoutTest_(Rcpp::IntegerVector nu, int nphi1, int n
   L.nM = (uint64_t)nM;
   L.nmc = (uint64_t)nmc;
   L.ntotal = (uint64_t)ntotal;
+  if (nmcCov > 0) {
+    L.covStart = covStart;
+    L.nmcCov = (uint64_t)nmcCov;
+    L.nMCov = (uint64_t)(nM / nmc) * (uint64_t)nmcCov;
+  }
   std::vector<double> out;
   for (int kiter = 0; kiter < niter; ++kiter) {
     for (int c = 0; c < (int)L.nComp; ++c) {
@@ -7863,10 +8197,31 @@ static void saemSetIndPars(const mat &_phi, const List &_opt) {
   }
 }
 
+// Solve only the first nInd rows (the active chains, saemControl(nmcEm=));
+// par_solve() would solve every allocated chain.  Each row's model draws are
+// seeded as par_solve() seeds them, from nInd seeds reserved here.
+static void saemSolveIndividualsNative(int nInd) {
+  rx_solving_options *op = getSolvingOptions(_rx);
+  int cores = getOpCores(op);
+  bool doParallel = (cores > 1) && solveMethodThreadSafe(op);
+  const uint32_t seed0 = getRxSeed1(nInd);
+  nmForEachSubject(_rx, nInd, cores, doParallel, [&](int i) {
+    rx_solving_options_ind *ind = getSolvingOptionsInd(_rx, i);
+    setSeedEng1(seed0 + (uint32_t)i);
+    setIndSolve(ind, -1);
+    odeSwapUseCacheFns(&rxInner, ind);
+    ind_solve(_rx, (unsigned int)i, rxInner.dydt_liblsoda, rxInner.dydt_lsoda_dum,
+              rxInner.jdum_lsoda, rxInner.dydt, rxInner.update_inis,
+              rxInner.global_jt);
+  });
+}
+
 static void saemSolveAll(int _Nnlmixr2) {
   // a general-lik fit whose phi1 map resolved solves through odeSlotPred
   if (_saemPhi1PoolActive) {
     saemSolveIndividualsPooled(_Nnlmixr2);
+  } else if ((int64_t)_Nnlmixr2 < (int64_t)getRxNsub(_rx) * (int64_t)getRxNsim(_rx)) {
+    saemSolveIndividualsNative(_Nnlmixr2);
   } else {
     par_solve(_rx);
   }
@@ -7945,6 +8300,10 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
       lhsWalkRecord(ind, j, lhsWalk);
       saem_lhs((int)id, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
       if (evid != 0) continue;
+      for (uword c = 0; c < _saemPhi0SensIx.n_elem && (uword)elt < _saemPhi0SensG.n_rows; ++c) {
+        int ix = _saemPhi0SensIx(c);
+        _saemPhi0SensG(elt, c) = (ix >= 0) ? lhs[ix] : 0.0;
+      }
       const double cens = hasCens ? getIndCens(ind, kk) : 0.0;
       const double limit = hasLimit ? getIndLimit(ind, kk) : R_NegInf;
       double cur = saemGenLikCens(lhs, cens, limit, lhs[0]);
@@ -7986,8 +8345,11 @@ mat user_function(const mat &_phi, const mat &_evt, const List &_opt) {
   if (_saemPhi1PoolActive) {
     saemReadRowsPooled(g, elt, hasNan, _Nnlmixr2);
   } else {
+    if (_saemPhi0SensIx.n_elem > 0) _saemPhi0SensG.zeros(g.n_rows, _saemPhi0SensIx.n_elem);
     saemReadRowsNative(g, elt, hasNan, _Nnlmixr2);
   }
+  // fewer rows than allocated chains (nmcEm): return only the rows read
+  if (elt > 0 && (uword)elt < g.n_rows) g.shed_rows((uword)elt, g.n_rows - 1);
   if (solveMethodThreadSafe(op)) { // liblsoda
     // Order by the overall solve time
     // Should it be done every time? Every x times?
@@ -8051,6 +8413,74 @@ static RObject saemEvtDataFrame(SEXP evt) {
   return saemEvtAddDv(df, nm, Rf_nrows(evt));
 }
 
+static bool saemOptHas(List &opt, const char *name) {
+  return opt.containsElementNamed(name) && !Rf_isNull(opt[name]);
+}
+
+static void saemOptIvec(List &opt, const char *name, arma::ivec &out) {
+  if (saemOptHas(opt, name)) out = as<arma::ivec>(opt[name]);
+}
+
+// Pooled general-likelihood setup: solve through saemPhi1Pred/saemPhi1Hess2.
+static void setupRxPhi1Pool(List &opt, RObject &evt, int nmc, int N) {
+  bool haveHess2 = saemOptHas(opt, "saemPhi1Hess2");
+  if (haveHess2) odeSwapDeclare(odeSlotHess2, "hess2", opt["saemPhi1Hess2"]);
+  odeSwapDeclare(odeSlotPred, "pred", opt["saemPhi1Pred"]);
+  // rxSolve_ on whichever peer has the most states (innerHess2's extra
+  // eta-sensitivity states when it built, else predNoLhs) -- matches the
+  // number-of-ODEs sizing rule odeSwap already uses for neq; both share
+  // the identical THETA[]/ETA[]/DV parameter declaration (verified by
+  // .saemPhi1TargetMap), so either works as the params-matrix source.
+  RObject widePar = haveHess2 ? opt["saemPhi1Hess2"] : opt["saemPhi1Pred"];
+  List odeO = opt["rxControl"];
+  List wideMv = _rxode2_rxModelVars_(widePar);
+  CharacterVector wideParNames = wideMv[RxMv_params];
+  int npars = wideParNames.size();
+  int nrows = N * nmc;
+  NumericMatrix parsM(nrows, npars);
+  // Placeholder only -- every real THETA[k]/ETA[k] value is written fresh
+  // by phi1RowSolve before every solve; DV is a per-observation covariate
+  // the shared event table supplies (rxSolve_ still requires a params-
+  // matrix entry for every declared parameter before it can match evt's
+  // own covariate columns).
+  for (int k = 0; k < nrows; k++)
+    for (int j = 0; j < npars; j++) parsM(k, j) = 1.1;
+  parsM.attr("dimnames") = List::create(R_NilValue, wideParNames);
+  rxode2::rxSolve_(widePar, odeO,
+                   R_NilValue, R_NilValue,
+                   parsM, evt, R_NilValue, 1);
+  // Register AFTER rxSolve_ has sized/built the pool -- registering (which
+  // rxDynLoad's) before it exists rebinds rxode2's event-sensitivity
+  // globals and corrupts the solve (see odeSwap.h).
+  if (haveHess2) odeSwapRegister(odeSlotHess2, "hess2", opt["saemPhi1Hess2"], &rxHess2);
+  odeSwapRegister(odeSlotPred, "pred", opt["saemPhi1Pred"], &rxPred);
+}
+
+// Standard setup: solve SAEM's own model with its .pars layout.
+static void setupRxInner(List &opt, RObject &obj, RObject &evt, int nmc, int N) {
+  if (!Rf_isNull(obj)){
+    RObject pars0 = opt[".pars"];
+    List odeO = opt["rxControl"];
+    if (Rf_isNull(pars0)) {
+      stop("params must be non-nil");
+    }
+    NumericVector parsV = as<NumericVector>(pars0);
+    int npars = parsV.size();
+    int nrows = N * nmc;
+    NumericMatrix parsM(nrows, npars);
+    CharacterVector parsNames = parsV.names();
+    for (int k = 0; k < nrows; k++) {
+      for (int j = 0; j < npars; j++) parsM(k, j) = parsV[j];
+    }
+    parsM.attr("dimnames") = List::create(R_NilValue, parsNames);
+    rxode2::rxSolve_(obj, odeO,
+                     R_NilValue, R_NilValue,
+                     parsM, evt, R_NilValue, 1);
+  } else {
+    stop("cannot find rxode2 model");
+  }
+}
+
 void setupRx(List &opt, SEXP evtIn, int nmc, int N) {
   RObject evt = saemEvtDataFrame(evtIn);
   RObject obj = opt[".rx"];
@@ -8081,69 +8511,17 @@ void setupRx(List &opt, SEXP evtIn, int nmc, int N) {
   // in the same R session segfaulted from exactly this).
   odeSwapClearAll();
   _saemGenCensIx.reset();
-  if (opt.containsElementNamed("saemGenCensIx") && !Rf_isNull(opt["saemGenCensIx"])) {
-    _saemGenCensIx = as<arma::ivec>(opt["saemGenCensIx"]);
-  }
-  _saemPhi1PoolActive = opt.containsElementNamed("saemPhi1Pred") &&
-    !Rf_isNull(opt["saemPhi1Pred"]);
+  _saemPhi0SensIx.reset();
+  _saemPhi0SensG.reset();
+  saemOptIvec(opt, "saemPhi0SensIx", _saemPhi0SensIx);
+  saemOptIvec(opt, "saemGenCensIx", _saemGenCensIx);
+  _saemPhi1PoolActive = saemOptHas(opt, "saemPhi1Pred");
   if (_saemPhi1PoolActive) {
-    bool haveHess2 = opt.containsElementNamed("saemPhi1Hess2") &&
-      !Rf_isNull(opt["saemPhi1Hess2"]);
-    if (haveHess2) odeSwapDeclare(odeSlotHess2, "hess2", opt["saemPhi1Hess2"]);
-    odeSwapDeclare(odeSlotPred, "pred", opt["saemPhi1Pred"]);
-    // rxSolve_ on whichever peer has the most states (innerHess2's extra
-    // eta-sensitivity states when it built, else predNoLhs) -- matches the
-    // number-of-ODEs sizing rule odeSwap already uses for neq; both share
-    // the identical THETA[]/ETA[]/DV parameter declaration (verified by
-    // .saemPhi1TargetMap), so either works as the params-matrix source.
-    RObject widePar = haveHess2 ? opt["saemPhi1Hess2"] : opt["saemPhi1Pred"];
-    List odeO = opt["rxControl"];
-    List wideMv = _rxode2_rxModelVars_(widePar);
-    CharacterVector wideParNames = wideMv[RxMv_params];
-    int npars = wideParNames.size();
-    int nrows = N * nmc;
-    NumericMatrix parsM(nrows, npars);
-    // Placeholder only -- every real THETA[k]/ETA[k] value is written fresh
-    // by phi1RowSolve before every solve; DV is a per-observation covariate
-    // the shared event table supplies (rxSolve_ still requires a params-
-    // matrix entry for every declared parameter before it can match evt's
-    // own covariate columns).
-    for (int k = 0; k < nrows; k++)
-      for (int j = 0; j < npars; j++) parsM(k, j) = 1.1;
-    parsM.attr("dimnames") = List::create(R_NilValue, wideParNames);
-    rxode2::rxSolve_(widePar, odeO,
-                     R_NilValue, R_NilValue,
-                     parsM, evt, R_NilValue, 1);
-    // Register AFTER rxSolve_ has sized/built the pool -- registering (which
-    // rxDynLoad's) before it exists rebinds rxode2's event-sensitivity
-    // globals and corrupts the solve (see odeSwap.h).
-    if (haveHess2) odeSwapRegister(odeSlotHess2, "hess2", opt["saemPhi1Hess2"], &rxHess2);
-    odeSwapRegister(odeSlotPred, "pred", opt["saemPhi1Pred"], &rxPred);
+    setupRxPhi1Pool(opt, evt, nmc, N);
     return;
   }
-
   rxUpdateFuns(mv["trans"], &rxInner);
-  if (!Rf_isNull(obj)){
-    RObject pars0 = opt[".pars"];
-    List odeO = opt["rxControl"];
-    if (Rf_isNull(pars0)) {
-      stop("params must be non-nil");
-    }
-    NumericVector parsV = as<NumericVector>(pars0);
-    int npars = parsV.size();
-    int nrows = N * nmc;
-    NumericMatrix parsM(nrows, npars);
-    CharacterVector parsNames = parsV.names();
-    for (int k = 0; k < nrows; k++) {
-      for (int j = 0; j < npars; j++) parsM(k, j) = parsV[j];
-    }
-    parsM.attr("dimnames") = List::create(R_NilValue, parsNames);
-    rxode2::rxSolve_(obj, odeO,
-                     R_NilValue, R_NilValue,
-                     parsM, evt, R_NilValue, 1);
-  } else {
-    stop("cannot find rxode2 model");
-  }
+  setupRxInner(opt, obj, evt, nmc, N);
 }
 
 // Unused when _saemPhi1PoolActive (user_function's own phi1RowSolve reads
@@ -8159,6 +8537,9 @@ SEXP saem_do_pred(SEXP in_phi, SEXP in_evt, SEXP in_opt) {
   List opt = List(in_opt);
   mat phi = as<mat>(in_phi);
   setupRx(opt, in_evt, 1, (int)phi.n_rows);
+  // predictions need no phi0 sensitivities (and size no buffer for them)
+  _saemPhi0SensIx.reset();
+  _saemPhi0SensG.reset();
   saemSetLhsInis();
   _rx=getRxSolve_();
   mat evt = as<mat>(in_evt);
@@ -8271,6 +8652,27 @@ SEXP saemFormGTest(SEXP inA, SEXP inB, SEXP inFt, SEXP inC, SEXP inAddProp) {
   vec g(a.n_elem);
   saemFormG(g, a, b, ft, c, addPropVec);
   return wrap(g);
+}
+
+static void nelderTestFn(double *p, double *fx) {
+  *fx = 1000.0 + (p[0] - 1.0) * (p[0] - 1.0) + 10.0 * (p[1] + 2.0) * (p[1] + 2.0);
+}
+
+// Test-only: nelder-mead on 1000 + (x - 1)^2 + 10 (y + 2)^2 from (0, 0) with a
+// relative (absTol = FALSE) or absolute objective tolerance; c(f, evaluations).
+//[[Rcpp::export]]
+SEXP saemNelderTest(SEXP inTol, SEXP inAbs) {
+  double start[2] = {0.0, 0.0}, step[2] = {0.5, 0.5}, xmin[2], ynewlo;
+  int iconv, it, nfcall, iprint = 0;
+  const double tol = as<double>(inTol);
+  if (as<bool>(inAbs)) {
+    nelder_fn_abs(nelderTestFn, 2, start, step, 10000, tol, 1.0, 2.0, 0.5, &iconv, &it,
+                  &nfcall, &ynewlo, xmin, &iprint);
+  } else {
+    nelder_fn(nelderTestFn, 2, start, step, 10000, tol, 1.0, 2.0, 0.5, &iconv, &it,
+              &nfcall, &ynewlo, xmin, &iprint);
+  }
+  return NumericVector::create(_["f"] = ynewlo, _["nfcall"] = (double)nfcall);
 }
 
 // Test-only wrapper for the SA gains (saemGains.h): one row per kiter, columns

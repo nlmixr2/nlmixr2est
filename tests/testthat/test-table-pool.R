@@ -262,16 +262,14 @@ nmTest({
     # a solve rxSolve() refuses (method = "vv" on states that are not
     # coordinate-momentum pairs) goes to it, for its own error
     skip_if_not(.refused)
-    .fit3 <- .poolFit(
-      .poolOne(),
-      .theo,
-      control = foceiControl(
-        print = 0,
-        maxOuterIterations = 0,
-        calcTables = FALSE,
-        rxControl = rxode2::rxControl(method = "vv")
-      )
-    )
+    # (a fit cannot be made with it: the fit stops when every solve fails at the
+    # initial estimates, so the fit is made with the default method and only the
+    # method its table uses is switched)
+    .fit3 <- .poolFit(.poolOne(), .theo)
+    .env3 <- .fit3$env
+    .ctl3 <- .env3$foceiControl0
+    .ctl3$rxControl$method <- rxode2::odeMethodToInt("vv")
+    .env3$foceiControl0 <- .ctl3
     expect_error(suppressMessages(addTable(.fit3)), "Velocity Verlet")
     expect_equal(.tablePoolInfo()$lastDecline, "refused")
   })

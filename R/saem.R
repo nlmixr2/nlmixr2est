@@ -251,6 +251,7 @@
       .model$saemPhi1DvColHess2 <- as.integer(.p1$dvColHess2)
     }
   }
+  .model <- .saemNewtonAttach(ui, .model, .censOut)
   if (.censOut > 0L) {
     .lhs <- rxode2::rxModelVars(attr(.model$saem_mod, "rx"))$lhs
     .ix <- match(c("rx_cx_", "rx_cmu_", "rx_csd_", "rx_cnu_", "rx_clim_"), .lhs) - 1L
@@ -335,6 +336,7 @@
         } else {
           0L
         },
+        nmcCov = as.integer(rxode2::rxGetControl(ui, "nmcCov", 0L)),
         nres = ui$saemModNumEst,
         perSa = rxode2::rxGetControl(ui, "perSa", 0.75),
         perNoCor = rxode2::rxGetControl(ui, "perNoCor", 0.75),
@@ -369,17 +371,22 @@
       # cost controls for that refinement; it re-solves the ODE per objective
       # evaluation, so it is the dominant per-iteration cost for a model whose
       # non-mu thetas are structural
+      # "newton" falls back to nelderMead when the exact model could not be built
       .cfg$nonMuThetaOptType <- as.integer(
         match(
-          rxode2::rxGetControl(ui, "nonMuThetaOpt", "newuoa"),
-          c("optimize", "nelderMead", "newuoa"),
+          rxode2::rxGetControl(ui, "nonMuThetaOpt", "newton"),
+          c("optimize", "nelderMead", "newuoa", "newton"),
           nomatch = 1L
         ) -
           1L
       )
+      if (.cfg$nonMuThetaOptType == 3L && is.null(.model$saemNewtonRx)) {
+        .cfg$nonMuThetaOptType <- 1L
+      }
       .cfg$nonMuThetaSweeps <- as.integer(rxode2::rxGetControl(ui, "nonMuThetaSweeps", 2L))
-      .cfg$nonMuThetaMaxEval <- as.integer(rxode2::rxGetControl(ui, "nonMuThetaMaxEval", 25L))
-      .cfg$nonMuThetaTol <- as.numeric(rxode2::rxGetControl(ui, "nonMuThetaTol", .Machine$double.eps^0.25))
+      .cfg$nonMuThetaMaxEval <- as.integer(rxode2::rxGetControl(ui, "nonMuThetaMaxEval", 20L))
+      .cfg$nonMuThetaTol <- as.numeric(rxode2::rxGetControl(ui, "nonMuThetaTol", 1e-4))
+      .cfg$nonMuThetaStart <- as.integer(identical(rxode2::rxGetControl(ui, "nonMuThetaStart", "all"), "half"))
       .cfg$nonMuThetaEvery <- as.integer(rxode2::rxGetControl(ui, "nonMuThetaEvery", 1L))
       # windowed early stop of the EM phase (src/saemAutoStop.h)
       .cfg$autoStop <- as.integer(isTRUE(rxode2::rxGetControl(ui, "autoStop", FALSE)))
@@ -492,7 +499,7 @@
       warning(.mstepNote, call. = FALSE)
     }
     .saemRes <- nlmixrWithTiming("saem", {
-      .r <- .model$saem_mod(.cfg)
+      .r <- .saemNewtonWithEventSens(.model$saemNewtonRx, .model$saem_mod(.cfg))
       # the kernel runs the covMethod="sa" phase; report it as covariance
       .nlmixrSplitTiming("covariance", .r$saCovTime)
       .r
@@ -639,9 +646,18 @@
 #' @noRd
 .saemWarmCfg <- function(cfg, state) {
   .phiM <- state$phiM
-  if (is.null(.phiM) || !identical(dim(.phiM), dim(cfg$phiM)) || isTRUE(cfg$nMix > 1L)) {
+  if (
+    is.null(.phiM) ||
+      !is.matrix(.phiM) ||
+      ncol(.phiM) != ncol(cfg$phiM) ||
+      nrow(.phiM) %% cfg$N != 0L ||
+      nrow(.phiM) > nrow(cfg$phiM) ||
+      isTRUE(cfg$nMix > 1L)
+  ) {
     return(cfg)
   }
+  # a fit that kept fewer chains (nmcEm) starts the extra chains from copies
+  .phiM <- .phiM[rep_len(seq_len(nrow(.phiM)), nrow(cfg$phiM)), , drop = FALSE]
   .i1 <- cfg$i1 + 1L
   .i0 <- cfg$i0 + 1L
   .mean <- unname(rowsum(.phiM, rep(seq_len(cfg$N), cfg$nmc), reorder = TRUE)) / cfg$nmc
@@ -2441,18 +2457,22 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' its covariate is not time-varying (`.nlmixrSetMuRefTimeVarying()`) and
 #' mu-referenced covariates are on (`muRefCov`).
 #'
+#' A mu7 typical value (`rxBoundedTr.tv = log(tv)`) keeps its log bounds as a
+#' phi1 intercept, so it is listed too.
+#'
 #' @param ui rxode2 ui
 #' @param timeVarying time-varying covariates (`.saemTimeVaryingCovs()`)
 #' @param control saem control; needed before it is attached to `ui`
-#' @return names of the covariate coefficients with a finite bound
+#' @return names of the phi1 coefficients with a finite bound
 #' @noRd
 .saemLambda1BoundNames <- function(ui, timeVarying = character(0), control = NULL) {
-  if (isFALSE(control$muRefCov)) {
-    return(character(0))
+  .mu <- ui$muRefDataFrame$theta
+  .cov <- intersect(.mu7LogThetas(ui), .mu)
+  if (!isFALSE(control$muRefCov)) {
+    .cdf <- rxUiGet.saemMuRefCovariateDataFrame(list(ui))
+    .keep <- !(.cdf$covariate %in% timeVarying) & .cdf$theta %in% .mu
+    .cov <- c(.cov, .cdf$covariateParameter[.keep])
   }
-  .cov <- rxUiGet.saemMuRefCovariateDataFrame(list(ui))
-  .keep <- !(.cov$covariate %in% timeVarying) & .cov$theta %in% ui$muRefDataFrame$theta
-  .cov <- .cov$covariateParameter[.keep]
   .iniDf <- ui$iniDf
   .w <- match(.cov, .iniDf$name)
   .cov[is.finite(.iniDf$lower[.w]) | is.finite(.iniDf$upper[.w])]
@@ -2462,7 +2482,8 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #'
 #' `Plambda1` runs over the phi1 columns, each its intercept then its covariate
 #' coefficients in `saemCovars` order (`R/saem_fit.R`).  Only the covariate
-#' coefficients carry bounds: a bounded intercept is transformed instead.
+#' coefficients and mu7 intercepts carry bounds: other bounded intercepts are
+#' transformed instead.
 #'
 #' @param ui rxode2 ui
 #' @param cfg `.configsaem()` configuration (0-based `i1`)
@@ -2497,7 +2518,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' Warn about the bounds saem ignores
 #'
 #' The IOV rewrite's magnitude thetas carry a lower bound the user did not
-#' write, and the M-step honors a covariate coefficient's bounds, so both are
+#' write, and the M-step honors a phi1 coefficient's bounds, so both are
 #' left out of the warning.
 #'
 #' @param ui rxode2 ui
@@ -2508,7 +2529,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 .saemWarnBounded <- function(ui, timeVarying = character(0), control = NULL) {
   .iniDf <- ui$iniDf
   .iov <- !is.na(.iniDf$ntheta) & !is.na(.iniDf$backTransform) & grepl("^nlmixr2iov", .iniDf$backTransform)
-  # the M-step holds a mu-referenced covariate coefficient inside its bounds
+  # the M-step holds a phi1 coefficient (covariate or mu7 intercept) inside its bounds
   .iov <- .iov | .iniDf$name %in% .saemLambda1BoundNames(ui, timeVarying, control)
   .uiW <- ui
   if (any(.iov)) {
@@ -2567,7 +2588,7 @@ attr(nlmixr2Est.saem, "iovPool") <- TRUE
 # Models the two-level handling cannot take; a reason here sends the model back
 # to the shared rewrite (iovMethod="theta") instead of failing.
 attr(nlmixr2Est.saem, "iovNativeScope") <- function(ui, data, control) {
-  .i <- .saemIovInfo(ui, data)
+  .i <- .saemIovInfo(.saemIovScopeUi(ui, data, control), data)
   if (is.character(.i)) {
     return(.i)
   }

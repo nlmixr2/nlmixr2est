@@ -3,7 +3,7 @@
 # burn-in -> KL-anneal -> smoothing schedule. Orchestration is thin R; the heavy
 # work is the C++ encoder BPTT (vaeEncoderFwdBwd) and the rxode2 decoder solve.
 
-#' Initialize encoder parameters (RNG seeded once by the caller under rxWithSeed)
+#' Initialize encoder parameters (threefry draws, seeded once by the caller under rxWithSeed)
 #' @noRd
 .vaeEncoderInitParams <- function(zDim, hDim, nCov, zPop, sigma0, sigma0Interp = c("sd", "reference")) {
   sigma0Interp <- match.arg(sigma0Interp)
@@ -11,11 +11,11 @@
   outDim <- 2L * zDim + nOff
   .sd <- 1 / sqrt(hDim)
   list(
-    Wih = matrix(stats::rnorm(4L * hDim * 2L, 0, .sd), 4L * hDim, 2L),
-    Whh = matrix(stats::rnorm(4L * hDim * hDim, 0, .sd), 4L * hDim, hDim),
+    Wih = matrix(rxode2::rxnorm(0, .sd, n = 4L * hDim * 2L), 4L * hDim, 2L),
+    Whh = matrix(rxode2::rxnorm(0, .sd, n = 4L * hDim * hDim), 4L * hDim, hDim),
     bih = numeric(4L * hDim),
     bhh = numeric(4L * hDim),
-    fcW = matrix(stats::rnorm(outDim * (hDim + nCov), 0, 1e-2), outDim, hDim + nCov),
+    fcW = matrix(rxode2::rxnorm(0, 1e-2, n = outDim * (hDim + nCov)), outDim, hDim + nCov),
     ## The head emits logSigma and the encoder forms diag(L) = exp(logSigma), so
     ## diag(L) is the posterior SD (the entropy term uses 2*log(diag(L))).  Under
     ## "sd" the bias is log(sigma0), making the initial posterior SD sigma0 --

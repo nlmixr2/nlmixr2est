@@ -212,6 +212,7 @@
   indTolRelax = TRUE,
   propZero = c("focei", "legacy"),
   nSaCov = 0L,
+  nmcCov = 0L,
   nres,
   perSa = 0.75,
   perNoCor = 0.75,
@@ -460,6 +461,11 @@
     mixture = length(mixProb) > 1L,
     sampling = .saemSampling(dat, as.vector(nb_measures))
   )
+  nmcEm <- if (is.null(mcmc$nmcEm)) nmc else as.integer(round(min(mcmc$nmcEm, nmc)))
+  if (nmcEm < nmc && length(mixProb) > 0L) {
+    warning("nmcEm ignored for mixture models", call. = FALSE)
+    nmcEm <- nmc
+  }
   dat <- as.data.frame(dat) # convert back evid=3 oddness...
   # mtime() records (EVID 10-99, AMT NA): the kernel translates this data
   # again and regenerates them, and etTrans() refuses them as input
@@ -470,6 +476,12 @@
   }
   ## if(length(dat) !=7) stop("SAEM doesn't support time varying covariates yet.");
   .rx <- attr(model$saem_mod, "rx")
+  # saemControl(nonMuThetaOpt="newton"): solve the variant carrying exact
+  # d(rx_pred_)/d(phi0) outputs; it shares saem_mod's params() order
+  if (!is.null(model$saemNewtonRx)) {
+    .rx <- model$saemNewtonRx
+    opt$saemPhi0SensIx <- model$saemNewtonIx
+  }
   .pars <- .rx$params
   .pars <- setNames(rep(1.1, length(.pars)), .pars)
   .pars <- .pars[!(names(.pars) %in% inPars)]
@@ -505,7 +517,10 @@
     stop("internal error: unexpected etTrans column layout in .configsaem (expected 'dv' as column 6)", call. = FALSE)
   }
   .dvIsInput <- any(toupper(inPars) == "DV")
-  .dvVals <- if (.dvIsInput) dat[[.dvCol]] else NULL
+  # The kernel translates this data again: a censored row with a finite LIMIT needs its DV
+  # there, or etTrans() reads DV = 0 and swaps it with the limit (or stops when they are equal).
+  .dvKeep <- .dvIsInput || "limit" %in% tolower(names(dat))
+  .dvVals <- if (.dvKeep) dat[[.dvCol]] else NULL
   dat <- as.data.frame(dat[, -.dvCol])
   names(dat) <- vapply(
     names(dat),
@@ -521,7 +536,7 @@
   # general-likelihood models reference DV in the solve; append it as a named
   # input at the END so the fixed ID/TIME/EVID/... column layout the kernel reads
   # positionally is unchanged, while rxode2 still supplies DV to the model by name.
-  if (.dvIsInput) {
+  if (.dvKeep) {
     dat[["DV"]] <- .dvVals
   }
 
@@ -760,11 +775,13 @@
     nb_fixResid = nb_fixResid,
     niter_phi0 = niter_phi0,
     nmc = nmc,
+    nmcEm = nmcEm,
     coef_phi0 = .9638, # FIXME
     rmcmc = if (is.null(mcmc$rmcmc)) 0.5 else mcmc$rmcmc,
     rwOmega = as.integer(identical(mcmc$proposal, "omega")),
     coef_sa = .95,
     nSaCov = nSaCov,
+    nmcCov = as.integer(nmcCov),
     # the SA gains are computed in the kernel (src/saem.cpp saemGains())
     mixProbStepExp = mixProbStepExp,
     emStepExp = emStepExp,

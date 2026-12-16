@@ -169,6 +169,7 @@ optimControl <- function(
   stopFile = NULL,
   maxTime = NULL,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   eventSens = c("jump", "fd"),
   sensMethod = c("default", "forward"),
   calcTables = TRUE,
@@ -257,7 +258,7 @@ optimControl <- function(
   }
   if (is.null(rxControl)) {
     if (!is.null(sigdig)) {
-      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = sigdig), sigdig)
+      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = .sigdigTol(sigdig)), sigdig)
     } else {
       rxControl <- rxode2::rxControl(atol = 1e-4, rtol = 1e-4)
     }
@@ -350,6 +351,7 @@ optimControl <- function(
     rxControl = rxControl,
     returnOptim = returnOptim,
     addProp = match.arg(addProp),
+    propZero = match.arg(propZero),
     eventSens = match.arg(eventSens),
     sensMethod = match.arg(sensMethod),
     calcTables = calcTables,

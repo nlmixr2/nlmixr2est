@@ -52,6 +52,8 @@
   "resetThetaFinalSize",
   "outerOptFun",
   "outerOptTxt",
+  "outerOptGradient",
+  "outerOptBounded",
   "skipCov",
   "foceiMuRef",
   "foceiMuCovEta",
@@ -102,6 +104,9 @@
   # for the analytic covariate-coefficient reuse; internal so
   # a built control round-trips (e.g. posthoc re-validation).
   "foceiConstCovs",
+  # TRUE when the data is censored: the ll() outer model then carries
+  # the censoring arguments (.foceiLapCensNodes())
+  "foceiOuterCens",
   # the inner model's linCmt() carry states, declared by the
   # augmented models too (.foceiLinCmtCarryPad())
   "foceiLinCmtCarryN",
@@ -129,7 +134,8 @@
 #'   (\code{atolSens}/\code{rtolSens}) tolerances match the main solve; the
 #'   steady-state (\code{ssAtol}/\code{ssRtol}) tolerances run one order looser.
 #'   At the default \code{sigdig = 3} this is \code{atol = 1e-8},
-#'   \code{rtol = 1e-6}.
+#'   \code{rtol = 1e-6}.  Every derived tolerance floors \code{sigdig} at 2, so
+#'   a smaller value is solved and optimized as \code{sigdig = 2}.
 #'
 #' @param sigdigTable Significant digits in the final output table.
 #'   If not specified (`NULL`), it defaults to `sigdig`.
@@ -215,6 +221,19 @@
 #' @param corWarn warn when two estimates' correlation is at least this in
 #'     absolute value after the covariance step; \code{NA} or \code{Inf} turns
 #'     the warning off.
+#'
+#' @param covSaNBurn,covSaNEm,covSaNCov,covSaSeed,covSaWarmStart,covSaAutoStop
+#'     options of an \code{"sa"} covariance computed after the fit
+#'     (\code{covMethod = "sa"}, or an \code{"sa"} listed in
+#'     \code{covFallback}): the \code{nBurn}, \code{nEm}, \code{nSaCov},
+#'     \code{seed}, \code{warmStart} and \code{saCovAutoStop} of
+#'     \code{\link{saControl}()}, with the same defaults.
+#'
+#' @param covImpNIter,covImpIsample,covImpSeed,covImpCrossLegs options of an
+#'     \code{"imp"} covariance computed after the fit (\code{covMethod = "imp"},
+#'     or an \code{"imp"} listed in \code{covFallback}): the \code{nIter},
+#'     \code{isample}, \code{impSeed} and \code{covCrossLegs} of
+#'     \code{\link{impCovControl}()}, with the same defaults.
 #'
 #' @param covPrecursor what a finite-difference covariance may start from, in
 #'     order of preference: \code{"fd"}, a full-stage R this fit computed under
@@ -674,7 +693,15 @@
 #'   curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 #'   (\pkg{RcppTrust}) built on that same Hessian; see
 #'   \code{outerTrustHessian}; it is the default for fast FOCEi.  A parameter
-#'   whose steps keep leaving the box is held on its bound.
+#'   whose steps keep leaving the box is held on its bound.  Other optimizers
+#'   can be added with [foceiOuterOptRegister()]; \code{outerOpt} may also be
+#'   an optimizer function itself.
+#'
+#' @param outerOptFallback Bounded derivative-free outer optimizer (a registered name)
+#'   that replaces a gradient-based \code{outerOpt} when \code{fast=TRUE} and
+#'   the first outer gradient is not analytic: a finite-difference gradient of
+#'   the inner problem's noisy objective can stop a gradient-based optimizer
+#'   early.  \code{"none"} keeps \code{outerOpt}.
 #'
 #' @param outerTrustHessian Curvature source for \code{outerOpt="trust"} or \code{"nlminb"}.
 #'   For \code{"nlminb"}, \code{"auto"} and \code{"bfgs"} leave curvature to
@@ -916,9 +943,9 @@
 #'     covariates and restored after optimization. Mirrors
 #'     \code{saemControl(muRefCovAlg=)}/\code{nlmeControl(muRefCovAlg=)};
 #'     for \code{foceiControl()} only takes effect when
-#'     \code{muModel != "none"}.  This includes mu5: a multiplicative 0/1
-#'     covariate effect `exp(tcl + eta.cl) * (1 + clSex*SEX)` is fit as
-#'     `exp(tcl + eta.cl + log(1 + clSex)*SEX)` and `clSex` is reported.
+#'     \code{muModel != "none"}.  This includes the mu5/mu6/mu7 forms
+#'     (`(1 + clSex*SEX)`, `(WT/70)^clWt` and `tcl*exp(eta.cl)`), see
+#'     \code{saemControl(muRefCovAlg=)}.
 #'
 #' @param muModelTol Convergence tolerance for the mu-referenced-FOCEI-family
 #'     "re-optimize etas, then regress" cycle (\code{muModel != "none"}):
@@ -1138,6 +1165,15 @@
 #'   of its magnitude (at least 0.1 objective units).  Use `NA` or `Inf` to
 #'   disable.
 #'
+#' @param etaPriorWeight Weight on the random-effect prior of the
+#'   individual (inner) objective: a positive scalar, or one value per eta
+#'   (named by eta, or in omega diagonal order).  The prior becomes
+#'   `eta' W Omega^-1 W eta` with `W = diag(sqrt(etaPriorWeight))`: a scalar
+#'   multiplies the prior term, and the precision between two etas is scaled
+#'   by `sqrt(w_i * w_j)`.  Values below 1 loosen the prior and values above 1
+#'   tighten it; `1` (default) leaves the fit unchanged.  Only for fits without outer iterations (`est = "posthoc"`);
+#'   the reported objective is then not a marginal likelihood.
+#'
 #' @param stopFile Path of a file that, once created, stops the estimation
 #'   gracefully: the run ends at its current state (for FOCEi, the lowest
 #'   objective evaluated so far), removes the file, notes the stop in
@@ -1265,6 +1301,14 @@
 #'   whose final ETAs are then used as initial values. By default, uses the
 #'   last fit's ETAs if supplied, else all ETAs start at zero (`NULL`).
 #'   `NA` disables reuse from a prior fit.
+#'
+#' @param propZero How a residual error that scales the prediction treats a
+#'   prediction of exactly 0.  `"focei"` (default) uses the prediction as is:
+#'   a residual variance of 0 is taken as 1 and a tiny one is floored, as the
+#'   FOCEi likelihood always has, for every endpoint and estimation method.
+#'   `"legacy"` keeps each method's earlier handling (for example a
+#'   `dnorm()` endpoint's unguarded variance, or rxode2ll's `llikNorm()` in
+#'   the nlm family).
 #'
 #' @param addProp Type of additive-plus-proportional error: `"combined1"`,
 #'   where standard deviations add:
@@ -1399,6 +1443,24 @@
 #'   a fine grid when the data are informative.  Only `"mode"` has an
 #'   analytic gradient and covariance.
 #'
+#' @param agqCheck When `TRUE`, an `est="agq"` fit's objective is
+#'   re-evaluated at the final estimates with `nAGQ` and `nAGQ + 2` nodes
+#'   per eta, without re-optimizing, and `$runInfo` notes a change larger
+#'   than `agqCheckTol`.  The result is kept as `fit$agqCheck` and the
+#'   per-subject contributions as `fit$agqCheckInd`.  Skipped (with a note)
+#'   for `agqRule="stieltjes"` and when the finer grid has more than 1e4
+#'   nodes, and skipped for fits with `maxOuterIterations = 0`.
+#'
+#' @param agqCheckTol The objective change that `agqCheck` reports.
+#'
+#' @param agqRefine When `TRUE` (implies `agqCheck = TRUE`), a single-eta
+#'   `est="agq"` fit whose objective moves by more than `agqCheckTol` is
+#'   re-fit from its estimates with `nAGQ + 2`, repeated until the check
+#'   passes or `nAGQ` would exceed `agqRefineMax`.  Each step is noted in
+#'   `$runInfo`.
+#'
+#' @param agqRefineMax The largest `nAGQ` that `agqRefine` re-fits with.
+#'
 #' @param agqNsd Half-width, in conditional standard deviations, of the
 #'   `agqRule="legendre"` integration box.
 #'
@@ -1519,6 +1581,16 @@ foceiControl <- function(
   covMethod = c("r,s", "analytic", "r", "s", "sa", "imp", ""), #
   covSolveTol = NULL, #
   covFallback = list("r,s" = c("r", "s"), r = "s", s = character(0), analytic = c("r,s", "r", "s")),
+  covSaNBurn = 100L,
+  covSaNEm = 100L,
+  covSaNCov = 500L,
+  covSaSeed = 99L,
+  covSaWarmStart = TRUE,
+  covSaAutoStop = TRUE,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
   covGrad = FALSE, #
@@ -1601,6 +1673,7 @@ foceiControl <- function(
     "newuoa",
     "trust"
   ), #
+  outerOptFallback = "bobyqa",
   innerOpt = c("auto", "trust", "n1qn1", "lbfgsb3c", "steihaug", "newuoa"), #
   innerHessian = c("focei", "conditional"), #
   detHessian = c("focei", "conditional"), #
@@ -1687,6 +1760,7 @@ foceiControl <- function(
   etaRestart = 4L, #
   finalEtaTol = 1, #
   aboveStartTol = 0.01, #
+  etaPriorWeight = 1, #
   stopFile = NULL, #
   maxTime = NULL, #
   shrinkEtaWarn = 30, #
@@ -1709,6 +1783,7 @@ foceiControl <- function(
   indTolRelax = TRUE, #
   gradProgressOfvTime = 10, #
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   badSolveObjfAdj = 100, #
   compress = FALSE, #
   rxControl = NULL,
@@ -1731,6 +1806,10 @@ foceiControl <- function(
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
   agqCenter = c("mode", "start", "prior"),
+  agqCheck = FALSE,
+  agqCheckTol = 0.1,
+  agqRefine = FALSE,
+  agqRefineMax = 9L,
   sensMethod = c("default", "forward"),
   linCmtSensCarry = c("auto", "none"),
   zeroTheta = 0.001,
@@ -1755,20 +1834,21 @@ foceiControl <- function(
   }
   if (!is.null(sigdig)) {
     checkmate::assertNumeric(sigdig, lower = 1, finite = TRUE, any.missing = TRUE, len = 1)
+    .sigdigT <- .sigdigTol(sigdig)
     if (is.null(boundTol)) {
-      boundTol <- 5 * 10^(-sigdig + 1)
+      boundTol <- 5 * 10^(-.sigdigT + 1)
     }
     if (is.null(epsilon)) {
-      epsilon <- 10^(-sigdig)
+      epsilon <- 10^(-.sigdigT)
     }
     if (is.null(abstol)) {
-      abstol <- 10^(-sigdig)
+      abstol <- 10^(-.sigdigT)
     }
     if (is.null(reltol)) {
-      reltol <- 10^(-sigdig)
+      reltol <- 10^(-.sigdigT)
     }
     if (is.null(rhoend)) {
-      rhoend <- 10^(-sigdig)
+      rhoend <- 10^(-.sigdigT)
     }
     if (is.null(lbfgsFactr)) {
       # Two orders TIGHTER than the plain 10^-sigdig the other optimizer
@@ -1782,7 +1862,7 @@ foceiControl <- function(
       # lbfgsPgtol is 0 by default it would leave L-BFGS-B with no active
       # stopping rule at all.  Reached at sigdig >= 14 here (>= 16 before the
       # two-order tightening).
-      lbfgsFactr <- max(10^(-sigdig - 2) / .Machine$double.eps, 1)
+      lbfgsFactr <- max(10^(-.sigdigT - 2) / .Machine$double.eps, 1)
     }
     if (is.null(trustFterm)) {
       # Two orders tighter than the plain 10^-sigdig the other tolerances use,
@@ -1794,33 +1874,33 @@ foceiControl <- function(
       # the noisy gradient both misleads the outer search and lengthens it.
       # NOT tied to epsilon ("n1qn1"'s own, unrelated tolerance): independence
       # from it is the point of having these as their own parameters.
-      trustFterm <- 10^(-sigdig - 2)
+      trustFterm <- 10^(-.sigdigT - 2)
     }
     if (is.null(trustMterm)) {
-      trustMterm <- 10^(-sigdig - 2)
+      trustMterm <- 10^(-.sigdigT - 2)
     }
     if (is.null(innerLbfgsFactr)) {
-      innerLbfgsFactr <- max(10^(-sigdig - 2) / .Machine$double.eps, 1)
+      innerLbfgsFactr <- max(10^(-.sigdigT - 2) / .Machine$double.eps, 1)
     }
     if (is.null(innerLbfgsPgtol)) {
-      innerLbfgsPgtol <- 10^(-sigdig - 2)
+      innerLbfgsPgtol <- 10^(-.sigdigT - 2)
     }
     if (is.null(innerLbfgsAbstol)) {
-      innerLbfgsAbstol <- 10^(-sigdig - 2)
+      innerLbfgsAbstol <- 10^(-.sigdigT - 2)
     }
     if (is.null(innerLbfgsReltol)) {
-      innerLbfgsReltol <- 10^(-sigdig - 2)
+      innerLbfgsReltol <- 10^(-.sigdigT - 2)
     }
     if (is.null(rel.tol)) {
       # relative convergence at 10^-sigdig stops an analytic-gradient nlminb
       # fit ~0.05 OFV short of the optimum; two orders tighter, as lbfgsFactr
-      rel.tol <- if (isTRUE(fast)) 10^(-sigdig - 2) else 10^(-sigdig)
+      rel.tol <- if (isTRUE(fast)) 10^(-.sigdigT - 2) else 10^(-.sigdigT)
     }
     if (is.null(x.tol)) {
-      x.tol <- 10^(-sigdig)
+      x.tol <- 10^(-.sigdigT)
     }
     if (is.null(derivSwitchTol)) {
-      derivSwitchTol <- 2 * 10^(-sigdig)
+      derivSwitchTol <- 2 * 10^(-.sigdigT)
     }
   }
   if (is.null(sigdigTable)) {
@@ -2058,6 +2138,7 @@ foceiControl <- function(
     checkmate::assertNumeric(covSolveTol, len = 1, lower = 0, finite = TRUE, any.missing = FALSE)
   }
   covFallback <- .covFallbackCheck(covFallback, targets = c(.covFallbackTargets, "sa", "imp"))
+  .covRe <- .covRecomputeArgs(mget(.covRecomputeArgNames()))
   covPrecursor <- .covPrecursorCheck(covPrecursor)
   checkmate::assertFlag(covShortcut)
   checkmate::assertFlag(covGrad)
@@ -2081,6 +2162,23 @@ foceiControl <- function(
   }
   .outerOptDefault <- isTRUE(.xtra$outerOptDefault)
   outerOptFun <- NULL
+  # NA: an unregistered optimizer function, never replaced or downgraded
+  outerOptGradient <- .xtra$outerOptGradient
+  outerOptBounded <- .xtra$outerOptBounded
+  if (is.null(outerOptGradient) || is.null(outerOptBounded)) {
+    # a control built before the flags existed: take them from the registry
+    .e <- if (is.character(.xtra$outerOptTxt)) {
+      get0(.xtra$outerOptTxt, envir = .foceiOuterOptRegistry(), inherits = FALSE)
+    }
+    if (is.null(outerOptGradient)) {
+      outerOptGradient <- if (is.null(.e)) NA else .e$gradient
+    }
+    if (is.null(outerOptBounded)) outerOptBounded <- if (is.null(.e)) NA else .e$bounded
+  }
+  if (is.null(.xtra$outerOptFun) && checkmate::testIntegerish(outerOpt, lower = 0, upper = 1, len = 1)) {
+    # the C++ optimizers' index, as a built control stores it
+    outerOpt <- c("L-BFGS-B", "lbfgsb3c")[as.integer(outerOpt) + 1L]
+  }
   if (!is.null(.xtra$outerOptFun)) {
     outerOptFun <- .xtra$outerOptFun
     # a converted control can carry outerOptFun without outerOpt (both -1L)
@@ -2105,53 +2203,30 @@ foceiControl <- function(
       }
       .outerOptDefault <- TRUE
     }
-    outerOpt <- match.arg(outerOpt)
-    .outerOptTxt <- outerOpt
-    if (outerOpt == "bobyqa") {
-      outerOptFun <- .bobyqa
-      outerOpt <- -1L
-    } else if (outerOpt == "nlminb") {
-      outerOptFun <- .nlminb
-      outerOpt <- -1L
-    } else if (outerOpt == "mma") {
-      outerOptFun <- .nloptr
-      outerOpt <- -1L
-    } else if (outerOpt == "slsqp") {
-      outerOptFun <- .slsqp
-      outerOpt <- -1L
-    } else if (outerOpt == "lbfgsbLG") {
-      outerOptFun <- .lbfgsbLG
-      outerOpt <- -1L
-    } else if (outerOpt == "uobyqa") {
-      rxode2::rxReq("minqa")
-      outerOptFun <- .uobyqa
-      outerOpt <- -1L
-    } else if (outerOpt == "newuoa") {
-      outerOptFun <- .newuoa
-      outerOpt <- -1L
-    } else if (outerOpt == "trust") {
-      rxode2::rxReq("RcppTrust")
-      outerOptFun <- .trustOuter
-      outerOpt <- -1L
-    } else {
-      if (checkmate::testIntegerish(outerOpt, lower = 0, upper = 1, len = 1)) {
-        outerOpt <- as.integer(outerOpt)
-      } else {
-        .outerOptIdx <- c("L-BFGS-B" = 0L, "lbfgsb3c" = 1L)
-        outerOpt <- .outerOptIdx[outerOpt]
-        if (outerOpt == 1L) {
-          rxode2::rxReq("lbfgsb3c")
-        }
-      }
-      outerOptFun <- NULL
-    }
+    .ent <- .foceiOuterOptGet(match.arg(outerOpt, .foceiOuterOptNames()))
+    .outerOptTxt <- .ent$name
+    outerOptFun <- .ent$fun
+    outerOptGradient <- .ent$gradient
+    outerOptBounded <- .ent$bounded
+    outerOpt <- .ent$cpp
   } else if (is(outerOpt, "function")) {
     outerOptFun <- outerOpt
     outerOpt <- -1L
+    .outerOptTxt <- "custom"
+    outerOptGradient <- NA
+    outerOptBounded <- NA
   }
   # A derivative-free outer optimizer never consumes the analytic 'fast' gradient,
   # so computing it is wasted work: downgrade to fast=FALSE with a warning.
-  if (isTRUE(fast) && .outerOptTxt %in% c("bobyqa", "uobyqa", "newuoa")) {
+  checkmate::assertString(outerOptFallback, min.chars = 1)
+  if (
+    outerOptFallback != "none" &&
+      (!isFALSE(.foceiOuterOptGet(outerOptFallback)$gradient) ||
+        .foceiOuterOptUnbounded(outerOptFallback))
+  ) {
+    stop("'outerOptFallback' must be a bounded derivative-free outer optimizer or \"none\"", call. = FALSE)
+  }
+  if (isTRUE(fast) && isFALSE(outerOptGradient)) {
     warning(
       "outerOpt='",
       .outerOptTxt,
@@ -2312,6 +2387,7 @@ foceiControl <- function(
   } else {
     addProp <- match.arg(addProp)
   }
+  propZero <- match.arg(propZero)
   checkmate::assertLogical(compress, any.missing = FALSE, len = 1)
   if (!is.null(.xtra$genRxControl)) {
     genRxControl <- .xtra$genRxControl
@@ -2320,7 +2396,7 @@ foceiControl <- function(
     if (is.null(rxControl)) {
       rxControl <- .rxControlScaleSigdig(
         rxode2::rxControl(
-          sigdig = sigdig,
+          sigdig = .sigdigTol(sigdig),
           maxsteps = 500000L
         ),
         sigdig
@@ -2389,6 +2465,7 @@ foceiControl <- function(
   checkmate::assertNumeric(etaNudge2, len = 1, lower = 0, any.missing = FALSE, finite = TRUE)
   checkmate::assertIntegerish(etaRestart, len = 1, lower = 0, any.missing = FALSE)
   checkmate::assertNumber(finalEtaTol, lower = 0)
+  .assertEtaPriorWeight(etaPriorWeight)
   checkmate::assertNumber(aboveStartTol, lower = 0, na.ok = TRUE)
   checkmate::assertString(stopFile, min.chars = 1, null.ok = TRUE)
   checkmate::assertNumber(maxTime, lower = 0, finite = TRUE, null.ok = TRUE)
@@ -2449,6 +2526,12 @@ foceiControl <- function(
   checkmate::assertNumeric(agqLow, len = 1, any.missing = FALSE)
   agqRule <- match.arg(agqRule)
   agqCenter <- match.arg(agqCenter)
+  checkmate::assertFlag(agqCheck)
+  checkmate::assertNumber(agqCheckTol, lower = 0, finite = TRUE)
+  checkmate::assertFlag(agqRefine)
+  checkmate::assertIntegerish(agqRefineMax, lower = 1, len = 1, any.missing = FALSE)
+  # refinement is driven by the check
+  agqCheck <- agqCheck || agqRefine
   checkmate::assertNumber(agqNsd, lower = 0, finite = TRUE)
   if (agqNsd <= 0) {
     stop("'agqNsd' must be positive", call. = FALSE)
@@ -2620,6 +2703,9 @@ foceiControl <- function(
     scaleCmax = as.double(scaleCmax),
     scaleC0 = as.double(scaleC0),
     outerOptTxt = .outerOptTxt,
+    outerOptGradient = outerOptGradient,
+    outerOptBounded = outerOptBounded,
+    outerOptFallback = outerOptFallback,
     outerOptDefault = .outerOptDefault,
     relTolDefault = .relTolDefault,
     rmatNorm = rmatNorm,
@@ -2640,6 +2726,7 @@ foceiControl <- function(
     etaNudge2 = as.double(etaNudge2),
     etaRestart = as.integer(etaRestart),
     finalEtaTol = as.double(finalEtaTol),
+    etaPriorWeight = etaPriorWeight,
     aboveStartTol = as.double(aboveStartTol),
     stopFile = stopFile,
     maxTime = maxTime,
@@ -2670,6 +2757,7 @@ foceiControl <- function(
     eventSens = eventSens,
     gradProgressOfvTime = gradProgressOfvTime,
     addProp = addProp,
+    propZero = propZero,
     badSolveObjfAdj = badSolveObjfAdj,
     compress = compress,
     rxControl = rxControl,
@@ -2699,6 +2787,10 @@ foceiControl <- function(
     agqNsd = as.double(agqNsd),
     agqGrid = agqGrid,
     agqCenter = agqCenter,
+    agqCheck = agqCheck,
+    agqCheckTol = as.double(agqCheckTol),
+    agqRefine = agqRefine,
+    agqRefineMax = as.integer(agqRefineMax),
     sensMethod = sensMethod,
     linCmtSensCarry = linCmtSensCarry,
     boundedTransform = boundedTransform,
@@ -2738,6 +2830,7 @@ foceiControl <- function(
     checkmate::assertMatrix(etaMat, mode = "double", any.missing = FALSE, min.rows = 1, min.cols = 1)
     .ret$etaMat <- etaMat
   }
+  .ret <- c(.ret, .covRe)
   class(.ret) <- "foceiControl"
   .ret
 }

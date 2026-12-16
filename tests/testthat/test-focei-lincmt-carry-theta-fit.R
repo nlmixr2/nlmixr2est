@@ -104,7 +104,7 @@ test_that("theta-side carry through a real est='nlm' fit (#1003)", {
     envir = u
   )
   e <- suppressMessages(u$nlmEnv)
-  expect_true(any(grepl("rx_lcConc_~linCmtB", strsplit(e$..nlmS, "\n")[[1]])))
+  expect_true(any(grepl("rx_lcCarryAdv_~linCmtB", strsplit(e$..nlmS, "\n")[[1]])))
 
   # score exactness at the initial estimates, where the score is far from 0
   # (at the optimum it is 0 and a relative error means nothing): the carried

@@ -9,26 +9,134 @@
   so FOCEi or a different parameterization is a better choice.  Mixture fits
   name each subject once.  Objective and estimates are unchanged.
 
+- `ll()` / Laplace fits with `fast = TRUE` and censored data (`CENS` / `LIMIT`,
+  M2/M3/M4) now get the analytic outer gradient when every endpoint is an
+  untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
+
 ## Performance
 
+- The forward analytic gradient of `ll()` / Laplace fits (`fast = TRUE`) no longer compiles the
+  second- and third-order derivatives of the log-density as expanded output lines.  The outer
+  model carries the few arguments of the log-density (prediction and scale of a Gaussian
+  endpoint, the rate of a count family, the subexpressions of a free `ll()` expression) with
+  their derivatives and the partials of the log-density in them, and one C++ function applies the
+  chain rule.  Values equal the former ones to round-off; set-up time and the size of the outer
+  model's C file drop.  A `linCmt()` carry, or a log-density that does not split, keeps the former
+  lines.
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
   direction stride to the number of directions, rounded up to a power of two,
   instead of the default 16, which zeroed several thousand doubles per record
   for the two or three directions a model usually has.  With an rxode2lincmt
   that sets the stride, the carry also takes more than 16 directions (up to
   its `.linCmtEtaDirMax()`); an older one keeps stride 16 and the 16 cap.
+- The analytic outer gradient of an `ll()` / Laplace fit (`foceiControl(fast = TRUE)`,
+  `est = "laplace"`, or `"focei"` with an `ll()` endpoint) no longer re-runs the whole
+  inner problem at a theta the objective has just been evaluated at.  It reuses that
+  evaluation, as the FOCEi gradient already did, and still re-evaluates at any other
+  theta.  A gradient call on theophylline with two etas drops from about 70 ms to
+  11 ms; the fit's `nGradObjReused` counts the reuses.  The gradient is taken at the
+  objective's own etas rather than at etas re-converged from them, so a fit differs
+  from before at the inner solver's tolerance.  Quadrature (`nAGQ > 1`) is unchanged.
 
 ## Bug fixes
 
 - `est = "saem"` on a model that combines a 2-compartment `linCmt()` with ODEs
   now runs: the event data are translated against the model with every
   `linCmt()` compartment (needs the matching rxode2 change).
+
+- FOCEi now includes the gradient of an eta inside a `linCmt()` initial
+  amount (`central(0) <- c0 * v`), which was missing, so such fits match the
+  equivalent ODE model.  `fast = TRUE` falls back to the finite-difference
+  outer gradient for these models (nlmixr2/rxode2#1843).
+- An `lnorm()` or `boxCox()` endpoint with a `dnorm()`, `dt()` or `dcauchy()`
+  likelihood now stops before fitting when it has uncensored observations with
+  `DV <= 0`, e.g. `9 DV <= 0 on lnorm endpoint 'cp' with a t likelihood; drop
+  or censor them`.  The clamped `log(DV)` lowered the objective, and FOCEi's
+  `fast = TRUE` and `fast = FALSE` routes clamped it differently; a normal
+  likelihood keeps the #1510 warning (#1636).
+
+- The analytic outer gradient (`fast = TRUE`) now also skips a subject whose solve failed, in the Gaussian and
+  the `ll()` core, instead of declining to a finite-difference gradient.  `fit$env$nPenalSubjGrad` counts the
+  subject gradients dropped because the objective used the `badSolveObjfAdj` constant, and the fit warns once.
+- With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
+  fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
+  `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
+  and `lbfgsb3c` do.
+- With `fast = TRUE`, the gradient of a Laplace fit with `ll()` endpoints no longer adds the terms of a
+  subject the objective penalizes (inner Hessian not positive definite); that subject is a constant
+  of the objective, so the gradient now matches the objective's finite difference.
+- The objective at one parameter vector no longer changes with the calls made before it
+  when `rxControl(maxsteps=)` is so low that solves fail and are retried at a looser
+  tolerance (it went from 506.75 to 631 after a few gradient calls).  The outer
+  (gradient) solves now keep their own tolerance factor instead of leaving theirs on
+  the subject for the next objective, and the per-subject finite difference of the
+  gradient no longer resets the factor of a subject whose inner retry budget is used up.
+
+- With `foceiControl(fast = TRUE)`, a subject whose sensitivity solve runs out of
+  steps (`rxControl(maxsteps=)`) and is retried at a looser tolerance no longer
+  gives a wrong gradient from the second gradient call on.  The retries of all
+  calls were added up in one counter, so the subject ran out of retries part-way
+  up the tolerance ladder, and a subject that had used up its budget lost its
+  loosened tolerance at the start of every gradient call; it then fell to a
+  finite difference that was 60 to 170 percent off without a message (the
+  objective was right).  Each call now counts its own retries, the loosened
+  tolerance is kept, and a per-subject finite difference with a leg that did
+  not solve is repeated at the fit's tolerance, or the gradient is declined,
+  instead of using a one-sided difference.
+- `est = "saem"` with M4 censoring (`CENS` plus a finite `LIMIT`) fitted every
+  censored row with `LIMIT = 0`, whatever the data said, and stopped with
+  "'limit' cannot equal 'dv'" when `LIMIT` was 0.  The SAEM kernel now keeps the
+  data's DV when it translates the data again.
+
+- The table columns of a fit with a bounded-transformed theta (a bounded
+  theta under `saem`, or a mu5 `(1 + clSex*SEX)` effect) are computed from the
+  model as written; they solved the transformed model with the reported
+  values, e.g. `expit(fr)` for `fr` and `exp(clSex)` for `1 + clSex`, or
+  failed when the model read a covariate that only the mu-referenced
+  model's data had replaced.
+
+- A bounded theta in a model with an `if`/`else` block of more than one
+  statement no longer fails to parse when the bounded transform rewrites the
+  model.
+
+- A `linCmt()` model with occasion variability (IOV) and a covariate outside
+  `exp()` (e.g. `v <- tv * exp(eta.v + iov.v) * (WT / 70)^b`) no longer fails
+  to solve: the sensitivity carry read the covariate as 0 at each subject's
+  first record.  The same model under the mu7 rewrite now has its tables.
+
+- `saemControl(iovMethod = "twoLevel")` is kept for a parameter that the
+  mu5/mu6/mu7 rewrites mu-reference (#1724); it fell back to
+  `iovMethod = "theta"` because the IOV step read the model before the rewrite.
+
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
   the sensitivity carry for that covariate.  The unneeded carry columns made the
   inner model larger than the outer one, the pooled outer solve was denied and
   the fit silently used a finite-difference gradient: such fits are now 15 to
   80 times faster per gradient.
+
+- `est = "emvi"` and `est = "fbvi"` now move a non-mu theta that enters dose
+  handling (`alag`, `F`, `rate`, `dur`).  Its theta-sensitivity solve ran under
+  the inner model's event jump sensitivities, so its gradient was exactly zero
+  and the theta stayed at its initial estimate.
+
+- `est = "npag"` and `est = "npb"` fits of a `mix()` model now refine a lone
+  residual scale against the mixture likelihood, re-deriving the posterior
+  etas at each candidate.  Its residual moment had evaluated every subject as
+  the first component, which inflated the residual SD and the objective.
+
+- `est = "imp"`, `"impmap"`, `"qrpem"` and `"its"` now update a mu-referenced
+  covariate coefficient (e.g. `wtcl` in `cl <- exp(tcl + wtcl * WT + eta.cl)`)
+  once per iteration, through the mu regression, as NONMEM's EM methods do.  It
+  also took the structural theta Newton step, so it moved twice per M-step.
+
+- A fit whose theta-sensitivity columns do not line up with the thetas they
+  score now stops with an error; a missing column used to shift every later
+  theta's score onto its neighbour's column.
+
+- npag and npb (and the imp covariance) no longer reuse a cached subject
+  likelihood after a theta changes: `likInner0()` answered an unchanged eta
+  from the previous thetas.
 
 ## Changed defaults
 
@@ -45,8 +153,42 @@
   ODE tolerance of `1e-4` (`saemControl(burnRtol = 1e-4)`, absolute tolerance
   loosened by the same factor) and returns to the `rxControl()` tolerance for
   the EM phase, the covariance and everything after.  This cut the burn-in
+  time of a 120-subject ODE model by about a third.  The burn-in tolerance
+  follows `saemControl(sigdig=)` as `10^(-sigdig - 1)` when `sigdig` is set,
+  and is always at least 10 times the main `rtol`, so the burn-in solves
+  looser than the EM phase; `burnRtol = NULL` restores the previous behavior
+  (#1608).
+- Every tolerance derived from `sigdig` (ODE `rtol`/`atol`, optimizer
+  convergence tolerances) now floors `sigdig` at 2, so a smaller `sigdig` is
+  solved and optimized as `sigdig = 2` instead of failing rxode2's own
+  `sigdig >= 2` check.
   time of a 120-subject ODE model by about a third; `burnRtol = NULL`
   restores the previous behavior (#1608).
+
+- `est = "saem"` now refines its non-mu-referenced thetas (`nonMuTheta =
+  "regress"`) from the first iteration, in every phase
+  (`saemControl(nonMuThetaStart = "all")`), with the exact-sensitivity Newton
+  step described under New features (`nonMuThetaOpt = "newton"`).  Previously
+  the refinement started at half of `nBurn + nEm`, so extending either phase
+  moved its start, and used a 25-evaluation newuoa search.
+  `nonMuThetaOpt = "nelderMead"` is a derivative-free alternative with
+  Monolix's settings (at most 20 evaluations per non-mu theta, stopped at an
+  absolute objective change of `1e-4`).  `nonMuThetaMaxEval` is now a
+  per-parameter budget, and also caps the general-likelihood bobyqa
+  refinement, which previously ran up to 10000 evaluations.  The newuoa and
+  bobyqa searches (non-mu and general-likelihood phi1) get at least 20
+  evaluations per free theta, not just the `2n+3` that builds their first
+  quadratic model.  Fits with a
+  non-mu theta change; `nonMuThetaStart = "half"`, `nonMuThetaOpt = "newuoa"`
+  and `nonMuThetaTol = .Machine$double.eps^0.25` (with `nonMuThetaMaxEval`
+  near 25 divided by the number of free non-mu thetas) approximate the
+  previous fits.
+
+- `impmapControl(combSens=)` (and so `impControl()`) now defaults to `NULL`:
+  a model whose endpoints are all untransformed Gaussians uses the separate
+  theta-sensitivity model, which the E-step solves once per sample without
+  the eta sensitivities (#1704); other models keep the combined build
+  (`combSens = TRUE`, the previous default).
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
   approximation NONMEM uses for `METHOD=COND LAPLACE INTERACTION` (Wang 2007,
   J Pharmacokinet Pharmacodyn 34:575, Eq. 15): the inner Hessian and the
@@ -90,7 +232,73 @@
   `outerOpt = "trust"`, which uses the analytical outer Hessian.  A fit that
   falls back to `fast = FALSE` (e.g. `linCmt()`) still uses `bobyqa`.
 
+- The inner problem keeps its subject-level values (needs an rxode2 that stamps the blocks with the model that filled them): the inner objective evaluation is 14 to 28 % faster for models with such lines, with bit-identical results (#1808).
+- FOCE `"nonmem"` with `fast = TRUE` and `etaPolish = "none"`: the eta Newton stops at the solve's noise floor instead of backtracking on solves that can no longer reduce the score, as the default `etaPolish = "newton"` already did, which removes most of its population solves (#1804).
+
+- FOCE gradient with `fast = TRUE`: the sensitivity model is no longer solved twice at the same etas when the eta Newton step leaves them unchanged; a gradient call is about 2x faster, with a bit-identical gradient (#1800).
+
+- The FOCE and `ll()` Laplace analytic outer gradient reuses the objective point's converged inner problem, as FOCEi does, instead of solving the inner problem a second time at every gradient call; a FOCE gradient call is up to 2x faster (#1725).
+
 ## New features
+
+- The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid.  Models with a modeled `f()`/`alag()`/`rate()`/`dur()` use it too (needs nlmixr2/rxode2#2168); a layout rxode2 refuses keeps the full grid. The analytic outer Hessian of `outerOpt = "trust"` (`outerTrustHessian = "auto"`/`"analytic"`, the default for fast FOCEI) or `"nlminb"` (`outerTrustHessian = "analytic"` only; its default curvature is BFGS) reads the theta-theta rows, so a fit that uses it keeps the full grid (for FOCEI/FOCE and AGQ); the smaller grid serves the gradient-only optimizers (e.g. `outerOpt = "lbfgsb3c"`, `"nlminb"` with its default curvature, or `outerTrustHessian = "bfgs"`/`"fd"`; a custom `outerOpt` function always keeps the full grid) and `ll()`, which has no analytic outer Hessian.
+- `saemControl(nmcCov = )` runs the `covMethod = "sa"` covariance phase with
+  more Markov chains than the `nmc` estimation chains; the extra chains start
+  from the estimation chains and the estimate is unchanged.
+- The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now integrates only the second-order sensitivity rows it reads (eta x direction, each pair once) instead of the full ordered grid, which cuts the states of its augmented model by about half (warf3: 219 to 90) and the gradient time by 1.5 to 3 times, with the same gradient to solver tolerance.  It needs rxode2 with `.rxSens(symmetric = TRUE)` over a `vars2` subset (nlmixr2/rxode2#2167) and otherwise keeps the full grid; a model with a modeled `f()`/`alag()`/`rate()`/`dur()` keeps the full grid too. The analytic outer Hessian of `outerOpt = "trust"` (`outerTrustHessian = "auto"`/`"analytic"`, the default for fast FOCEI) or `"nlminb"` (`outerTrustHessian = "analytic"` only; its default curvature is BFGS) reads the theta-theta rows, so a fit that uses it keeps the full grid (for FOCEI/FOCE and AGQ); the smaller grid serves the gradient-only optimizers (e.g. `outerOpt = "lbfgsb3c"`, `"nlminb"` with its default curvature, or `outerTrustHessian = "bfgs"`/`"fd"`; a custom `outerOpt` function always keeps the full grid) and `ll()`, which has no analytic outer Hessian.
+- The same smaller sensitivity grid now serves the fast `ll()` gradient (second order, and the third-order eta x eta x direction block stored once per unordered triple: warf3 ll() 516 to 240 states, about 2.5 times faster gradient) and the fast adaptive Gaussian quadrature gradient (`nAGQ > 1`), with the same gradient to solver tolerance.  The `ll()` case needs the rxode2 change in nlmixr2/rxode2 that stores third-order triples once; without it that model keeps the full grid.
+- The analytic covariance (`covMethod = "analytic"`), conditional-Hessian and AGQ Hessian
+  sensitivity models now store each second-order pair once, which is the half the
+  reader mirrors anyway (warf3: 219 to 135 states, theo: 26 to 20).  Covariances
+  and objectives are unchanged; a model with a modeled `f()`, `alag()`, `rate()`,
+  `dur()` or an `mtime()` keeps the full grid.  Needs a rxode2 with `.rxSens(symmetric = TRUE)`;
+  older rxode2 builds the full grid as before.
+- `foceiOuterOptRegister()` registers an outer optimizer for the FOCEi
+  family by name, saying whether it uses the gradient, so
+  `foceiControl(outerOpt = "<name>")` can use it.  The built-in optimizers are
+  registered the same way; the extending vignette shows how.
+- `foceiControl(etaPriorWeight=)` weights the random-effect prior of the
+  individual objective for `est = "posthoc"`: a scalar, or one value per eta,
+  giving the prior `eta' W Omega^-1 W eta` with `W = diag(sqrt(w))`.  Weights
+  below 1 loosen the prior and above 1 tighten it; the default `1` is
+  unchanged.  A fit with outer iterations refuses weights other than 1
+  (#1736).
+
+- `est = "saem"` now refines its non-mu-referenced thetas by default with
+  one step-halved Newton step per iteration from exact sensitivities of the
+  saem model (`saemControl(nonMuThetaOpt = "newton")`; Gauss-Newton
+  information for Gaussian endpoints, BHHH for general likelihoods, rxode2's
+  event jump sensitivities for `alag`/`F`/`rate`/`dur` thetas) instead of a
+  Nelder-Mead search.  A step usually costs one extra solve plus one
+  objective evaluation rather than up to 20 evaluations per non-mu theta,
+  though every solve of the fit carries the extra sensitivity states.  On
+  seven benchmark models it was faster than Nelder-Mead on six, matched its
+  objective, and avoided the Nelder-Mead failures seen on a lag/bioavailability
+  model.  Models it cannot differentiate (matExp, delay/lag(), censored
+  general likelihoods, mixtures) use `"nelderMead"` (bobyqa for general
+  likelihoods), as the M-step note reports.
+
+- `est = "npag"` and `est = "npb"` now fit their structural "regressor"
+  thetas (non-mu, no eta) with one step-halved Newton step per cycle on the
+  marginal likelihood from exact theta sensitivities, including the event
+  jump sensitivities of `alag`/`F`/`rate`/`dur` thetas, instead of moving
+  them inside the residual bobyqa (`npagControl(nonMuThetaOpt = "newton")`;
+  `"bobyqa"` keeps the previous search).  Residual thetas with sensitivities
+  take the same step, on the marginal likelihood rather than the
+  extended-least-squares plug-in.  A `mix()` model's component thetas take
+  the step with each subject's posterior split over support points and
+  components; the proportions keep their own update.  On four simulated
+  lag-time datasets the fits were about 3 times faster and reached a lower
+  objective on all four (by 50 to 62), with the residual SD closer to the
+  simulated value.
+  Without the Newton step their Psi builds no longer solve theta-sensitivity
+  states nobody reads.
+
+- The FOCEI-family analytic outer gradient (forward, discrete and adjoint
+  routes) no longer builds the second derivatives of the inverse Omega, which
+  it discarded: they cost O(no^2 neta^3) per gradient call (185 of 341 M
+  instructions at 16 etas).  The covariance step still computes them.  Results
+  are unchanged.
 
 - `saemControl(nmc = "auto")` is the new default and picks the number of
   chains from the data: 3 for 25 subjects or fewer, sparse sampling
@@ -105,6 +313,7 @@
   (one typical value entering two parameters, each with its own eta), which
   previously fell back to finite differences.  The parameter takes its own
   sensitivity direction instead of reusing one eta's.
+
 - The analytic outer gradient (`fast = TRUE`, also the adjoint route) takes a
   mu-referenced covariate coefficient on an eta with a subject-constant
   covariate (`cl <- exp(tcl + wtcl * log(WT / 70) + eta.cl)`) in closed form:
@@ -112,6 +321,7 @@
   (`log(WT / 70)`), so it no longer needs a sensitivity direction (adjoint: no
   sweep).  Time-varying covariates keep their direction.  The analytic outer
   Hessian is not offered for such a fit.
+
 - `covMethod = "analytic"` is faster: every FOCEI/FOCE fit without IOV or AGQ
   assembles the observed information in the C++ (f, R) kernel instead of the
   per-subject R code, and the third-order eta terms take one central difference
@@ -135,6 +345,47 @@
   message and takes the finite-difference covariance.  Defaults are unchanged:
   with `covGrad = FALSE` the covariance of every fit, `fast = TRUE` included,
   is what it was.
+- `nlmixr2ModelAverage()` averages the individual predictions of several
+  candidate models (fits or `rxSolve()` tables) with per-model or per-subject
+  weights, or with weights computed from the fits (`"aic"`, `"bic"`, or the
+  per-subject objective contributions with `"obji"`); non-numeric columns that differ between models are dropped with a
+  message instead of erroring (#1735).
+- `nlmixr2ModelAverageModel()` combines candidate fits into one rxode2
+  simulation model that switches between them with the `nlmixr2Model`
+  parameter (#1735).
+- `nlmixr2ModelAverageSim()` simulates a new scenario from a model average:
+  each subject's model is drawn with its weight and returned in the `model`
+  column, with that model's `pred`, `ipred` and `sim` (#1735).
+- A power-law covariate written outside `exp()`, as in
+  `exp(tcl + eta.cl) * (WT/70)^clWt`, `exp(tcl) * exp(eta.cl) / (WT/70)^clWt`
+  or with the base computed in the model, is now fit by every mu-referenced
+  method (except with `fast = TRUE`) as the equivalent
+  `exp(tcl + eta.cl + clWt*log(WT/70))`, so `clWt` is mu-referenced ("mu6",
+  noted as `mu6 item:` in the fit).  The fit reports the model as written
+  (#1724).
+- A natural-scale typical value, as in `v <- tv * exp(eta.v)`, is now fit by
+  every mu-referenced method (except with `fast = TRUE`) as the equivalent
+  `exp(log(tv) + eta.v)`, or `-exp(log(-tv) + eta.v)` for a negative one, with
+  `tv` and its standard error back-transformed for the report ("mu7", noted
+  as `mu7 item:`; it combines with mu5/mu6 factors on the same line).  The
+  bounds pick the sign; with an open bound the start does, and a note says
+  the other sign is excluded.  Finite bounds on both sides of 0, or a start
+  of 0, keep the model as written.  The bounds stay in force as `log(bounds)` (or
+  `log(-bounds)`) on the log-scale theta wherever the method enforces bounds
+  (`saem` and the focei family); otherwise a note says they are not (#1724).
+- The mu6 and mu7 forms are also found when the parameter is built over
+  several lines, as in `tvv <- tv * (WT/70)^b` then `v <- tvv * exp(eta.v)`:
+  the parameter is read as symengine loads the model, and the intermediates
+  it no longer needs are left out of the fit.  Every rewrite is checked to
+  give the model's own values, and the tables report the intermediates as
+  written (#1724).
+- The mu5 form `(1 + theta*SEX)` (#1315) is now part of the same rewrite
+  engine, so it combines with mu6 and mu7 on one line and is read through
+  intermediates too; it is noted as `mu5 item:` (#1724).
+- A parameter assigned through an `if`/`else` (including `else if`, an `if`
+  with no `else`, and the parameter line itself in an `if`) is read as
+  symengine loads it, with the factors every branch shares taken out, so
+  the typical value is mu-referenced instead of left as written (#1724).
 - The FOCEi and nlm-family fit setups compile their prediction, inner and
   sensitivity models in the background and join them before the fit; the fit
   is unchanged.  This is on by default with an rxode2 whose background
@@ -149,6 +400,32 @@
   zero-variance and uninformative ETAs; `fit$etaBarSignificant` is `TRUE` when
   any p-value is below 0.05, and the fit notes those ETAs in `$runInfo`
   (#1733).
+- `fit$shrink` has a new `sd shrinkage (uncentered, %)` row, the
+  root-mean-square form `(1 - sqrt(mean(eta^2)/omega)) * 100` that some other
+  tools report; the existing centred rows are unchanged (#1728).
+- `fit$shrink` has two new rows, `ebv var shrinkage (%)` and
+  `ebv sd shrinkage (%)`: eta shrinkage from each subject's conditional
+  variance (`fit$phiC`, the inverse inner Hessian at the EBE),
+  `100 * mean(phiC[j, j]) / omega[j, j]`, which does not depend on the spread
+  of the EBEs.  A SAEM fit takes each subject's conditional variance from its
+  own MCMC chains over the last half of the `nEm` iterations (the draws
+  `addCondDist()` reuses; not IOV fits).  The rows are `NA` for fits with
+  neither, mixture models and occasion (IOV) etas; the existing rows are
+  unchanged (#1734).
+  of the EBEs.  They are `NA` for fits without `phiC`, mixture models and
+  occasion (IOV) etas; the existing rows are unchanged (#1734).
+- `agqControl(agqCheck = TRUE)` re-evaluates an `est = "agq"` objective at
+  the final estimates with `nAGQ` and `nAGQ + 2` nodes, without
+  re-optimizing, and notes in `$runInfo` a change above `agqCheckTol`.  The
+  comparison is kept as `fit$agqCheck` and the per-subject contributions as
+  `fit$agqCheckInd` (#1745).  With `agqRefine = TRUE`, a single-eta fit is
+  re-fit from its estimates with `nAGQ + 2` until the check passes or
+  `nAGQ` would exceed `agqRefineMax`.
+- `saemControl(nmcEm =)` sets how many of the `nmc` MCMC chains the EM phase
+  keeps: the burn-in runs all `nmc` chains, then SAEM continues with the
+  first `nmcEm` and solves only those.  The default (`NULL`) keeps `nmc`;
+  with `nmc = "auto"` or `"monolix"` it is capped at the chosen count
+  (#1762).
 - `saemControl(nuFirst = 20)` sets the multiplier of the MCMC kernel steps
   in SAEM's first iteration, previously hard-coded at 20 (#1609).
 - `saemControl(emStepExp=)` sets the step-size exponent of the SAEM EM phase:
@@ -160,6 +437,12 @@
   and an Omega parameter: Omega enters only the eta prior, so each such point
   reuses its theta's diagonal leg.  The standard errors are unchanged; on a
   7-parameter `imp` fit the whole fit took 42 s instead of 79 s (#1696).
+- The imp covariance's finite-difference Hessian now takes each theta-theta
+  cross term from two new points (the (+,+) and (-,-) corners and the diagonal
+  legs) instead of four.  At the stencil's step this is as accurate as the
+  four-point form; standard errors move by less than 1%.
+  `impmapControl(covCrossLegs = 4)` (or `impCovControl(covCrossLegs = 4)` for
+  `setCov(fit, "imp")`) restores the four-point form (#1696).
 - `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
   FALSE)`) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
@@ -589,11 +872,34 @@
   model-calculated variable, a combined error) are refused with a message
   saying what is unsupported, instead of the old misleading one (#1464).
 
+- `est = "imp"`/`"impmap"` (and `qrpem`) now solve an importance weight whose
+  solve nothing else reads -- the proposal center, a sample when the M-step
+  does not harvest from it, and the covariance step's reweighting -- with the
+  pred-only model instead of the inner model with its eta sensitivities
+  (ODE models only; `linCmt()` models keep the inner model).
+  With `combSens = FALSE`, the E-step now solves each sample once with the
+  separate theta-sensitivity model, whose solve gives both the weight and the
+  M-step's theta sensitivities, instead of solving the inner model for the
+  weight and the theta-sensitivity model again in the M-step (#1704).
+
 ## Bug fixes
 
+- A `fast = TRUE` fit with a gradient-based outer optimizer (`trust`,
+  `nlminb`, `lbfgsb3c`, `L-BFGS-B`, ...) whose first outer gradient is not
+  analytic now restarts with `foceiControl(outerOptFallback = "bobyqa")`.  The
+  finite-difference gradient of the noisy objective stopped the optimizer
+  early at a point that was not stationary, with `convergence = 0`.
+  A refusal that belongs to the starting values (for example a subject whose
+  finite difference is not finite there) is finite-differenced once, as before;
+  the optimizer is switched only when the next gradient is refused as well or
+  the refusal is a property of the model.
+
 - Closed-form `dnorm()`/`dt()`/`dcauchy()` endpoints keep the grouping of a compound argument, so `ar() + dnorm()` no longer runs to `ar1.cor = 1` (#1716).
+
 - A failed ODE solve at an n1qn1 line-search trial point in the inner eta optimisation is a barrier, not the end of the subject's optimisation, so the empirical Bayes estimate no longer stops short of the mode on stiff trial etas (#1715).
+
 - The `|r|` covariance repair uses the eigendecomposition of R instead of `sqrtm(R %*% R)`, which squared its condition number and failed on flat directions, and an analytic-covariance request whose R is not usable is named in the message (#1702).
+
 - `covFull = TRUE` repairs an indefinite full R the way the native theta step does, so the reported covariance no longer depends on the sign of a noise-level eigenvalue (#1698).
 
 - The persisted FOCEi model cache (`rxCreateCache()`) is now also keyed on the
@@ -769,9 +1075,38 @@
 
 ### Covariance
 
+- `est = "saem"` with `covMethod = "sa"` no longer gives standard errors that
+  are too small with few chains.  The covariance phase took Louis' `E[S]E[S]'`
+  term from each iteration's chain-mean score, which carries an extra
+  `Var(S)/nmc`, so with one chain the missing information cancelled out.  It
+  now uses the score averaged over the phase's iterations (Kuhn & Lavielle
+  2005).  On `theo_sd` with `nmc = 1` the SEs went from 0.88-0.95 to
+  1.00-1.09 times the `covMethod = "linFim"` SEs.  A nearly unidentified
+  parameter can now give an indefinite information matrix, and the fit falls
+  back to `linFim` as for any other failed `sa` covariance.
+
+- `covMethod = "analytic"` no longer corrupts the heap ("free(): invalid next size",
+  a crash) when the analytic information is declined and the finite-difference
+  covariance takes over on a model with a dosed ODE.  The augmented solves left
+  their event-sensitivity shape installed; it is now put back afterwards.
+
 - `est = "imp"`, `"impmap"` and `"qrpem"` with `covMethod = "imp"` now report the
   covariance's time under `fit$time$covariance`; it was counted as `optimize`
   time, leaving `covariance` at 0 s (#1697).
+
+- The `"sa"` and `"imp"` covariances computed after a fit (`covMethod = "sa"`
+  or `"imp"`, or listed in `covFallback`) can now be tuned in the estimation
+  control: `covSaNBurn`, `covSaNEm`, `covSaNCov`, `covSaSeed`,
+  `covSaWarmStart` and `covSaAutoStop` set the `saControl()` options, and
+  `covImpNIter`, `covImpIsample`, `covImpSeed` and `covImpCrossLegs` the
+  `impCovControl()` ones.  They always used the defaults.  The
+  `isample`/`impSeed`/`covCrossLegs` errors of `est = "npag"`/`"npb"` now name
+  the matching `covImp*` option (#1708).
+
+- A fit with a deferred `"sa"`/`"imp"` covariance (`est = "nlme"` or `"vae"`
+  with `covMethod = "sa"`, say) no longer computes it again, and discards it,
+  in the nested passes of the post-fit Newton-decrement check and of the FO
+  objective (#1708).
 
 - `est = "saem"` with `covMethod = "sa"` now reports its covariance phase under
   `fit$time$covariance`; it was counted as `saem` time, leaving `covariance`
@@ -968,6 +1303,12 @@
   left the block singular and the SEs missing.  A `boxCox()`/`yeoJohnson()`
   lambda or `ar()` correlation is no longer treated as an additive SD and is
   left out of the residual block (#1632).
+- `est = "nls"` divided a residual by a variance of 0 (a proportional error
+  at a zero prediction), which wrecked the fit.  `nls`, the nlm family and the
+  `dnorm()`/`t()`/`cauchy()` endpoints of the FOCEi family now take a residual
+  variance of 0 as 1 and floor a tiny one, as the FOCEi likelihood does; the
+  nlm family uses FOCEi's closed-form normal log-density to do so.  Every
+  estimation control takes `propZero = "legacy"` for the old handling (#1625).
 - `est = "saem"` now keeps a bounded mu-referenced covariate coefficient (for
   example `clWt <- c(-5, 0.5, 5)` in `exp(lcl + eta.cl + clWt * log(WT / 70))`)
   in its closed-form M-step and holds it inside its bounds there, instead of
@@ -1427,6 +1768,15 @@
   frames while it unwound, and the next R error could crash the session; it
   is now held until those frames have returned.
 
+- `addCondDist()` on a SAEM fit that stopped early (autoStop, plateau,
+  `stopFile`, `maxTime`) now draws from the last half of the `nEm`
+  iterations that ran, not of the configured `nEm`, so the draws no longer
+  reach back into burn-in (#1755).
+
+- `etaSamples()` on a SAEM fit with `nBurn = "auto"` now counts the `nEm`
+  iterations from the burn-in the fit used, not from `nBurnMax`, so it reuses
+  the fit's own chains instead of running a new MCMC (#1755).
+
 ### NPDE
 
 - NPDE now decorrelate a subject's observations.  The Cholesky route
@@ -1462,6 +1812,8 @@
   transform; it used the first subject's rows for every subject.
 ### Tables
 
+- The `IWRES` column of `fit$shrink` reported a `p-value` above 1 for a
+  positive mean; it is now the two-sided t-test, as for the ETAs (#1728).
 - `tidy()` fixed-effect `p.value`s are now two-sided t-test p-values; they
   were the one-sided upper tail, so a negative estimate reported a p-value
   near 1 (#1593).
@@ -1629,6 +1981,10 @@
 
 ### Inter-occasion variability
 
+- The pooled occasion column of an IOV fit's `$shrink` divided the
+  unit-variance occasion etas' variance by the occasion variance, so its
+  shrinkage was wrong (strongly negative for a small variance); the
+  occasion columns' `mean`/`var`/`sd` are now on the scale of `$iov` (#1728).
 - saem's two-level IOV (`iovMethod = "twoLevel"`, `"theta"` and
   `"collapsed"`) no longer shrinks the occasion variance toward zero when
   subjects have different numbers of occasions.  The pooled variance now
@@ -1719,6 +2075,10 @@
 
 ### Documentation
 
+- New `?nlmixr2Shrinkage` documents the rows of `fit$shrink`: its
+  shrinkage is centred on the ETA mean with an `n-1` divisor, which differs
+  from an uncentred root-mean-square form when the ETA mean is far from 0
+  (#1728).
 - `?foceiControl` now says that the ODE solver sets the FOCEi objective's
   noise floor at fixed parameters, and that `rxControl(method = "dop853")`
   gives a much smoother objective for a non-stiff model (#1278).

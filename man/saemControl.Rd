@@ -41,6 +41,7 @@ saemControl(
   covFull = TRUE,
   covNewtonWarn = 1,
   nSaCov = 500L,
+  nmcCov = 0L,
   calcTables = TRUE,
   logLik = FALSE,
   nnodesGq = 3,
@@ -84,10 +85,11 @@ saemControl(
   mixProbPriorN = 20,
   mixSampleMethod = c("parallel", "msaem"),
   nonMuTheta = c("regress", "eta"),
-  nonMuThetaOpt = c("newuoa", "optimize", "nelderMead"),
+  nonMuThetaOpt = c("newton", "nelderMead", "newuoa", "optimize"),
   nonMuThetaSweeps = 2L,
-  nonMuThetaMaxEval = 25L,
-  nonMuThetaTol = .Machine$double.eps^0.25,
+  nonMuThetaMaxEval = 20L,
+  nonMuThetaTol = 1e-04,
+  nonMuThetaStart = c("all", "half"),
   nonMuThetaEvery = 1L,
   muNonCentered = FALSE,
   omegaNonCentered = FALSE,
@@ -100,12 +102,17 @@ saemControl(
   ebe = c("mode", "saem"),
   ebeMaxEval = 200L,
   ebeTol = NULL,
-  burnRtol = 1e-04,
+  burnRtol = NA,
   etaMat = NULL,
   ...,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
-  condWarn = 1000
+  condWarn = 1000,
+  nmcEm = NULL
 )
 }
 \arguments{
@@ -185,9 +192,12 @@ and the fit is finalized from its current state; the covariance step and
 tables are not limited.  `NULL` (default) sets no limit.}
 
 \item{nmc}{Number of Markov Chains.  The default \code{"auto"} uses 3
-chains for 25 subjects or fewer (or when residual parameters are
-sampled through temporary etas), 1 for 50 subjects or more whose
-median number of observations is 6 or more, and 2 otherwise.  More
+chains for 25 subjects or fewer, sparse sampling (see
+\code{rxode2::rxSparseRich()}; the sparsest endpoint decides), a
+\code{mix()} model or residual parameters sampled through temporary
+etas, 1 for 50 or more richly sampled subjects, and 2 otherwise.
+\code{"monolix"} uses Monolix's automatic rule, \code{ceiling(50 / N)}
+chains for \code{N} subjects.  A number fixes the chain count.  More
 chains make the MC integration more accurate at the cost of more
 computation.  In Monolix this is equivalent to \code{L}.}
 
@@ -334,6 +344,11 @@ iterations run at the converged estimate (parameters frozen) and only
 resimulate the individual parameters to build the observed Fisher
 information; a larger value gives a less noisy covariance.  Ignored by other
 covariance methods.}
+
+\item{nmcCov}{Number of Markov chains in the \code{covMethod="sa"} covariance
+phase.  \code{0} (default) keeps the \code{nmc} estimation chains; a larger
+value adds chains for that phase only, started from the estimation chains.
+Not used by mixture or general-likelihood models.}
 
 \item{calcTables}{This boolean is to determine if the foceiFit
 will calculate tables. By default this is \code{TRUE}}
@@ -509,10 +524,18 @@ other input parameter.}
 In general, these covariates should be more accurate since it
 changes the system to a linear compartment model.  Therefore, by default this is `TRUE`.
 
-It also fits a multiplicative 0/1 covariate effect,
-`exp(tcl + eta.cl) * (1 + clSex*SEX)`, as the equivalent mu-referenced
-`exp(tcl + eta.cl + log(1 + clSex)*SEX)` and reports `clSex` (mu5; every
-mu-referenced method).}
+Every mu-referenced method (not with `fast = TRUE`) also fits these forms
+as their mu-referenced equivalents, also when written over several lines,
+and reports the parameters as written:
+
+  * mu5: `exp(tcl + eta.cl) * (1 + clSex*SEX)` (0/1 `SEX`) as
+  `exp(tcl + eta.cl + log(1 + clSex)*SEX)`;
+
+  * mu6: `exp(tcl + eta.cl) * (WT/70)^clWt` as
+  `exp(tcl + eta.cl + clWt*log(WT/70))`;
+
+  * mu7: `tcl * exp(eta.cl)` as `exp(log(tcl) + eta.cl)` (`-exp(log(-tcl) +
+  eta.cl)` when `tcl` is negative; refused when finite bounds straddle 0).}
 
 \item{handleUninformativeEtas}{boolean that tells nlmixr2's saem to
 calculate uninformative etas and handle them specially (default
@@ -660,27 +683,36 @@ the estimate more and need more `nBurn`/`nEm`. Default 20.}
     the stochastic `phi0` block).}
 
 \item{nonMuThetaOpt}{Optimizer for the `nonMuTheta="regress"` refinement.
-`"newuoa"` (default) and `"nelderMead"` each run one clamped multivariate
-optimization over all free `phi0` coordinates under the `nonMuThetaMaxEval`
-evaluation budget; `"optimize"` is the historic coordinate descent with R's
-golden-section `optimize()`.  When the non-mu thetas drive the ODE, every
-objective evaluation is a full re-solve, so this refinement can dominate the
-run time; the multivariate options spend a much smaller fixed budget and
-account for the coupling between coordinates that coordinate descent cannot
-see.}
+`"newton"` (default) takes one step-halved Newton step from exact
+sensitivities of the model (Gauss-Newton information for Gaussian
+endpoints, BHHH for general likelihoods); models it cannot differentiate
+use `"nelderMead"` (bobyqa for general-likelihood fits) instead, as the
+fit's M-step note in `$runInfo` reports.  `"nelderMead"` (Monolix's
+derivative-free search and settings) and `"newuoa"` each run one
+optimization over all free `phi0`
+coordinates under the `nonMuThetaMaxEval` budget, so they move `phi0`
+toward the optimum rather than reaching it; `"newuoa"` needs at least two
+free coordinates, otherwise `"optimize"` is used.  `"optimize"` is
+coordinate descent with R's golden-section `optimize()`.}
 
 \item{nonMuThetaSweeps}{Number of coordinate-descent sweeps per refinement
 for `nonMuThetaOpt="optimize"` (default 2).}
 
-\item{nonMuThetaMaxEval}{Objective-evaluation budget of one refinement for
-`nonMuThetaOpt="newuoa"` or `"nelderMead"` (default 25); 0 means ten
-evaluations per free non-mu theta instead.  `"newuoa"` needs `2n+3`
-evaluations to build its first quadratic model, and is raised to that when
-the budget is smaller.}
+\item{nonMuThetaMaxEval}{Objective-evaluation budget of one refinement per
+free non-mu theta (default 20, Monolix's 20 x number of parameters), used
+by `nonMuThetaOpt="nelderMead"`, `"newuoa"` and the general-likelihood
+bobyqa refinement.  `newuoa` and bobyqa spend `2n+1` evaluations on their
+first quadratic model, so their budget is never below 20 per free non-mu
+theta.  For `"newton"` it caps the step-halving evaluations.}
 
 \item{nonMuThetaTol}{Convergence tolerance of the `nonMuTheta="regress"`
-refinement (`newuoa`'s `rhoend`, the nelder-mead relative objective
-tolerance, or the `optimize()` `tol`).}
+refinement (default `1e-4`): the absolute objective tolerance of
+`"nelderMead"`, `newuoa`'s `rhoend`, or the `optimize()` `tol`.}
+
+\item{nonMuThetaStart}{When the `nonMuTheta="regress"` refinement starts:
+`"all"` (default) refines from the first iteration, in every phase;
+`"half"` starts at half of `nBurn + nEm`, as before, with `phi0` updated
+stochastically until then.}
 
 \item{nonMuThetaEvery}{Run the `nonMuTheta="regress"` refinement every
 `nonMuThetaEvery` iterations instead of every iteration (default 1).  In
@@ -707,7 +739,8 @@ approximation gain is 1, so the estimation phase is plain SAEM).}
 
 \item{phi1ThetaMaxEval}{Objective-evaluation budget (bobyqa's `maxfun`) of
 one general-likelihood phi1 (mu-referenced theta) refinement (default
-50). Applies only when the fit has a general-likelihood (`ll()`/`t()`/
+50, and never below 20 per free coordinate). Applies only when the fit
+has a general-likelihood (`ll()`/`t()`/
 `cauchy()`) endpoint; ignored otherwise. Each evaluation solves the
 FOCEi-style phi1-inner sensitivity model across every chain-replicated
 row, so it is the dominant per-iteration cost while this refinement is
@@ -766,8 +799,11 @@ can resolve a minimum to.}
 \item{burnRtol}{Relative ODE tolerance of the burn-in (`nBurn`) solves;
 the absolute tolerance is loosened by the same factor.  The EM phase,
 the covariance and everything after run at the `rxControl()` tolerance.
-`NULL` or a value at or below the `rxControl()` `rtol` keeps the burn-in
-at the full tolerance.}
+`NA` (default) uses `10^(-sigdig - 1)` (`sigdig` floored at 2, so never
+looser than `1e-3`), or `1e-4` when `sigdig` is unset.  Any value is
+raised to at least `10` times the `rxControl()` `rtol` (capped at
+`0.1`), so the burn-in always solves looser than the EM phase; `NULL` keeps the burn-in at the
+full tolerance.}
 
 \item{etaMat}{Etas to start every MCMC chain at: a prior fit (its EBEs), a
 data frame with an `ID` column, or a matrix with one row per subject in ID
@@ -775,6 +811,12 @@ order (or IDs as row names).  Columns are matched by eta name when named.  `NULL
 starts the chains from random draws around the population mean.}
 
 \item{...}{Other arguments to control SAEM.}
+
+\item{covImpNIter, covImpIsample, covImpSeed, covImpCrossLegs}{options of an
+\code{"imp"} covariance computed after the fit (\code{covMethod = "imp"},
+or an \code{"imp"} listed in \code{covFallback}): the \code{nIter},
+\code{isample}, \code{impSeed} and \code{covCrossLegs} of
+\code{\link{impCovControl}()}, with the same defaults.}
 
 \item{corWarn}{warn when two estimates' correlation is at least this in
 absolute value after the covariance step; \code{NA} or \code{Inf} turns
@@ -788,6 +830,12 @@ and the initial estimate's distance from it).  Use `NA` or `0` to disable.}
 \item{condWarn}{warn when the condition number of the covariance's
 correlation matrix exceeds this; \code{NA} or \code{Inf} turns the
 warning off.}
+
+\item{nmcEm}{Number of Markov chains kept after the burn-in: the burn-in
+runs `nmc` chains, then the EM phase and any `"sa"` covariance phase
+keep the first `nmcEm`.  `NULL` (default) keeps `nmc`.  Must not
+exceed a numeric `nmc`; with `"auto"` or `"monolix"` it is capped at
+the chain count chosen for the data.  Ignored for mixture models.}
 }
 \value{
 List of options to be used in \code{\link{nlmixr2}} fit for

@@ -1,9 +1,9 @@
 nmTest({
-  # A dense BLOCK(4) BSV spread across a PK endpoint and two covariate endpoints
-  # drives Omega (Gamma2_phi1) to a non-positive-definite matrix mid-run.  SAEM
-  # used to abort with "inv_sympd(): matrix is singular or not positive
-  # definite"; it now projects Omega to the nearest positive-definite matrix
-  # (nmNearPD), warns once, and finishes.
+  # A dense BLOCK(4) BSV spread across a PK endpoint and two covariate endpoints.
+  # It used to drive Omega (Gamma2_phi1) to a non-positive-definite matrix mid-run
+  # (SAEM aborted with "inv_sympd(): matrix is singular or not positive definite";
+  # it now projects Omega to the nearest positive-definite matrix, warns once and
+  # finishes).  The fit must still finish with a positive-definite Omega.
 
   .mkDat <- function() {
     .testSeed(42)
@@ -56,8 +56,9 @@ nmTest({
     ))
     # the fit completes instead of erroring ...
     expect_true(inherits(.f, "nlmixr2FitData"))
-    # ... and the nearPD projection is actually exercised (mechanism-used check):
-    # the one-time warning is recorded in the fit's runInfo.
-    expect_true(any(grepl("not PD; used its nearest PD matrix", .f$runInfo, fixed = TRUE)))
+    # ... with a positive-definite Omega.  Since the uninformative-eta probe stopped freezing the
+    # covariate etas (#1756) this model no longer drives Omega non-positive-definite, so the nearPD
+    # projection itself is not reached here; nmNearPDKeepDiag() is covered in test-nearPd.R.
+    expect_true(all(eigen(.f$omega, symmetric = TRUE, only.values = TRUE)$values > 0))
   })
 })

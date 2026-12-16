@@ -175,6 +175,7 @@ trustControl <- function(
   literalFix = TRUE,
   literalFixRes = TRUE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   eventSens = c("jump", "fd"),
   calcTables = TRUE,
   compress = FALSE,
@@ -203,7 +204,7 @@ trustControl <- function(
   # solving.  A user-supplied value wins; sigdig=NULL keeps the historic
   # .Machine-derived fallback.
   if (is.null(fterm)) {
-    fterm <- if (!is.null(sigdig)) 10^(-sigdig - 2) else 1.4901161193847656e-08
+    fterm <- if (!is.null(sigdig)) 10^(-.sigdigTol(sigdig) - 2) else 1.4901161193847656e-08
   }
   if (is.null(mterm)) {
     mterm <- fterm
@@ -270,7 +271,7 @@ trustControl <- function(
   }
   if (is.null(rxControl)) {
     if (!is.null(sigdig)) {
-      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = sigdig), sigdig)
+      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = .sigdigTol(sigdig)), sigdig)
     } else {
       rxControl <- rxode2::rxControl(atol = 1e-4, rtol = 1e-4)
     }
@@ -354,6 +355,7 @@ trustControl <- function(
     scaleTo = scaleTo,
 
     addProp = match.arg(addProp),
+    propZero = match.arg(propZero),
     eventSens = match.arg(eventSens),
     calcTables = calcTables,
     compress = compress,

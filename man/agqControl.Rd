@@ -14,7 +14,11 @@ agqControl(
   agqRule = c("hermite", "legendre", "stieltjes"),
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
-  agqCenter = c("mode", "start", "prior")
+  agqCenter = c("mode", "start", "prior"),
+  agqCheck = FALSE,
+  agqCheckTol = 0.1,
+  agqRefine = FALSE,
+  agqRefineMax = 9L
 )
 }
 \arguments{
@@ -28,7 +32,8 @@ this is the solve a \code{10^-sigdig} optimizer needs.  The sensitivity
 (\code{atolSens}/\code{rtolSens}) tolerances match the main solve; the
 steady-state (\code{ssAtol}/\code{ssRtol}) tolerances run one order looser.
 At the default \code{sigdig = 3} this is \code{atol = 1e-8},
-\code{rtol = 1e-6}.}
+\code{rtol = 1e-6}.  Every derived tolerance floors \code{sigdig} at 2, so
+a smaller value is solved and optimized as \code{sigdig = 2}.}
 
 \item{nAGQ}{Number of Gauss-Hermite adaptive quadrature points. `0`
 disables AGQ; `1` is equivalent to Laplace. Cost grows quickly with
@@ -77,6 +82,24 @@ stage of NONMEM's `STIELTJES`).
 `"prior"` uses one grid on `N(0, Omega)` for every subject, which needs
 a fine grid when the data are informative.  Only `"mode"` has an
 analytic gradient and covariance.}
+
+\item{agqCheck}{When `TRUE`, an `est="agq"` fit's objective is
+re-evaluated at the final estimates with `nAGQ` and `nAGQ + 2` nodes
+per eta, without re-optimizing, and `$runInfo` notes a change larger
+than `agqCheckTol`.  The result is kept as `fit$agqCheck` and the
+per-subject contributions as `fit$agqCheckInd`.  Skipped (with a note)
+for `agqRule="stieltjes"` and when the finer grid has more than 1e4
+nodes, and skipped for fits with `maxOuterIterations = 0`.}
+
+\item{agqCheckTol}{The objective change that `agqCheck` reports.}
+
+\item{agqRefine}{When `TRUE` (implies `agqCheck = TRUE`), a single-eta
+`est="agq"` fit whose objective moves by more than `agqCheckTol` is
+re-fit from its estimates with `nAGQ + 2`, repeated until the check
+passes or `nAGQ` would exceed `agqRefineMax`.  Each step is noted in
+`$runInfo`.}
+
+\item{agqRefineMax}{The largest `nAGQ` that `agqRefine` re-fits with.}
 }
 \value{
 agqControl object

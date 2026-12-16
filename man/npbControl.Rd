@@ -18,6 +18,7 @@ npbControl(
   muExpand = FALSE,
   cores = NULL,
   rhoend = 1e-04,
+  nonMuThetaOpt = c("newton", "bobyqa"),
   gamma,
   df,
   ...
@@ -72,6 +73,18 @@ bit-for-bit identical regardless of the thread count.}
 matching the optimizer convergence tolerance `10^(-sigdig)` at
 `sigdig = 4` (npb has no `sigdig`, so this is not derived from it).}
 
+\item{nonMuThetaOpt}{How the structural "regressor" thetas (non-mu, no eta)
+are fit against the marginal likelihood with the support held.
+`"newton"` (default) takes one step-halved Newton step per cycle from
+exact theta sensitivities (event jump sensitivities for
+`alag`/`F`/`rate`/`dur`), together with the residual thetas that have
+them; `"bobyqa"` optimizes them with the residual thetas on the
+extended-least-squares objective, re-deriving the posterior-mean etas at
+each candidate.  A `mix()` model's component parameters take the Newton
+step too (its proportions keep their own update); models where a
+regressor has no theta sensitivity (e.g. a mu-referenced covariate
+coefficient) use `"bobyqa"`.}
+
 \item{gamma, df}{Declared only so they are REJECTED rather than partially
 matched.  `gamma` is a prefix of `gammaOptimize`, so without an explicit
 formal R bound `gamma = 2` to it and silently turned the assay-error
@@ -82,7 +95,9 @@ nonparametric engine never builds.  Passing either is an error.}
 scaffolding only.  The importance-sampling controls are **rejected** rather
 than accepted -- see [npagControl()] -- as are `cycles` and `gammaOptimize`,
 which this signature carries but `npb` does not use.  `impSeed` is rejected
-pointing at `seed`.}
+pointing at `seed`.  The \code{"imp"}/\code{"sa"} covariance computed
+after the fit is tuned with the `covImp*`/`covSa*` options of
+[foceiControl()].}
 }
 \value{
 An `impmapControl` object tagged for the npb engine.

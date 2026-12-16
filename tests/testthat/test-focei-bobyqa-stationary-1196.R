@@ -129,6 +129,19 @@ nmTest({
     expect_false(.rec)
   })
 
+  test_that("each probe puts the recording state back once", {
+    .log <- character(0)
+    .rec <- function(on) {
+      .log <<- c(.log, paste0("record", on))
+      TRUE
+    }
+    .stop <- list(par = c(-0.5, 0.25), fval = .valley(c(-0.5, 0.25)), feval = 40L, ierr = 0L)
+    .r <- .bobyqaStationary(.valley, .lo, .hi, .ctl, .stop, tol = 0.01, record = .rec)
+    expect_gte(.r$nStationaryRestart, 1L)
+    expect_gte(sum(.log == "recordFALSE"), 1L)
+    expect_equal(sum(.log == "recordTRUE"), sum(.log == "recordFALSE"))
+  })
+
   test_that("a non-finite exit value is left alone", {
     .at <- list(par = c(-0.5, 0.25), fval = NaN, feval = 40L, ierr = 0L)
     .r <- .bobyqaStationary(.valley, .lo, .hi, .ctl, .at, tol = 0.01)

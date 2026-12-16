@@ -335,10 +335,10 @@
 #' Leave the seed where the rxSolve() route would have
 #'
 #' Each rxSolve() advances rxode2's running seed by its subjects and cores (or,
-#' unseeded, draws one runif()), and the pooled solves take none.  Later
+#' unseeded, seeds threefry from R's RNG), and the pooled solves take none.  Later
 #' draws (the censored-DV imputation, a following simulation) must not depend
-#' on which route made the table, so restore the state and advance it by
-#' `nsolve` rxSolve() calls.
+#' on which route made the table, so restore the state and take the seeds of
+#' `nsolve` rxSolve() calls through rxode2's own seed function.
 #'
 #' @param st `.tablePoolSeedSave()` from before the pooled solves
 #' @param nsolve number of rxSolve() calls the other route makes
@@ -346,19 +346,15 @@
 #' @noRd
 .tablePoolSeedAdvance <- function(st, nsolve, step) {
   if (st$rx != -1) {
-    rxode2::rxSetSeed(st$rx + nsolve * step)
-    return(invisible())
-  }
-  if (is.null(st$r)) {
+    rxode2::rxSetSeed(st$rx)
+  } else if (is.null(st$r)) {
     if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
       rm(".Random.seed", envir = globalenv())
     }
   } else {
     assign(".Random.seed", st$r, envir = globalenv())
   }
-  for (.i in seq_len(nsolve)) {
-    stats::runif(1L, 1.0, 4294967295)
-  }
+  tablePoolSeedAdvance_(as.integer(nsolve), as.integer(step))
   invisible()
 }
 

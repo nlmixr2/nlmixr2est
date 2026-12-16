@@ -346,6 +346,34 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// foceiOuterDeclinedGet
+bool foceiOuterDeclinedGet();
+RcppExport SEXP _nlmixr2est_foceiOuterDeclinedGet() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(foceiOuterDeclinedGet());
+    return rcpp_result_gen;
+END_RCPP
+}
+// foceiLapChain
+List foceiLapChain(const arma::mat& M, List lap, IntegerVector iiF, IntegerVector jjF, int nd, IntegerVector i3, IntegerVector j3, IntegerVector k3);
+RcppExport SEXP _nlmixr2est_foceiLapChain(SEXP MSEXP, SEXP lapSEXP, SEXP iiFSEXP, SEXP jjFSEXP, SEXP ndSEXP, SEXP i3SEXP, SEXP j3SEXP, SEXP k3SEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type M(MSEXP);
+    Rcpp::traits::input_parameter< List >::type lap(lapSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type iiF(iiFSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type jjF(jjFSEXP);
+    Rcpp::traits::input_parameter< int >::type nd(ndSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type i3(i3SEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type j3(j3SEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type k3(k3SEXP);
+    rcpp_result_gen = Rcpp::wrap(foceiLapChain(M, lap, iiF, jjF, nd, i3, j3, k3));
+    return rcpp_result_gen;
+END_RCPP
+}
 // foceiGradPooledSetupLoad_
 bool foceiGradPooledSetupLoad_(List st);
 RcppExport SEXP _nlmixr2est_foceiGradPooledSetupLoad_(SEXP stSEXP) {
@@ -1513,6 +1541,44 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// npRegressNewtonN_
+int npRegressNewtonN_();
+RcppExport SEXP _nlmixr2est_npRegressNewtonN_() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(npRegressNewtonN_());
+    return rcpp_result_gen;
+END_RCPP
+}
+// npPosteriorFromLp_
+Rcpp::List npPosteriorFromLp_(arma::cube lp, arma::vec w, Rcpp::NumericVector mixProb);
+RcppExport SEXP _nlmixr2est_npPosteriorFromLp_(SEXP lpSEXP, SEXP wSEXP, SEXP mixProbSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< arma::cube >::type lp(lpSEXP);
+    Rcpp::traits::input_parameter< arma::vec >::type w(wSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type mixProb(mixProbSEXP);
+    rcpp_result_gen = Rcpp::wrap(npPosteriorFromLp_(lp, w, mixProb));
+    return rcpp_result_gen;
+END_RCPP
+}
+// npThetaSensScore_
+Rcpp::List npThetaSensScore_(arma::mat support, arma::vec w, Rcpp::IntegerVector idx, Rcpp::NumericVector val, int cores);
+RcppExport SEXP _nlmixr2est_npThetaSensScore_(SEXP supportSEXP, SEXP wSEXP, SEXP idxSEXP, SEXP valSEXP, SEXP coresSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< arma::mat >::type support(supportSEXP);
+    Rcpp::traits::input_parameter< arma::vec >::type w(wSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type idx(idxSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type val(valSEXP);
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    rcpp_result_gen = Rcpp::wrap(npThetaSensScore_(support, w, idx, val, cores));
+    return rcpp_result_gen;
+END_RCPP
+}
 // odeSwapRetryTest_
 List odeSwapRetryTest_(int nFail, int maxOdeRecalc, int stickyRecalcN, double odeRecalcFactor, int relaxMode, int sticky0, bool restoreTolOnSuccess);
 RcppExport SEXP _nlmixr2est_odeSwapRetryTest_(SEXP nFailSEXP, SEXP maxOdeRecalcSEXP, SEXP stickyRecalcNSEXP, SEXP odeRecalcFactorSEXP, SEXP relaxModeSEXP, SEXP sticky0SEXP, SEXP restoreTolOnSuccessSEXP) {
@@ -1621,6 +1687,37 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// saemPhi0RefBudget_
+Rcpp::NumericVector saemPhi0RefBudget_();
+RcppExport SEXP _nlmixr2est_saemPhi0RefBudget_() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(saemPhi0RefBudget_());
+    return rcpp_result_gen;
+END_RCPP
+}
+// saemPhi0NewtonCheck_
+Rcpp::List saemPhi0NewtonCheck_(bool on);
+RcppExport SEXP _nlmixr2est_saemPhi0NewtonCheck_(SEXP onSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< bool >::type on(onSEXP);
+    rcpp_result_gen = Rcpp::wrap(saemPhi0NewtonCheck_(on));
+    return rcpp_result_gen;
+END_RCPP
+}
+// saemPhi0NewtonN_
+Rcpp::NumericVector saemPhi0NewtonN_();
+RcppExport SEXP _nlmixr2est_saemPhi0NewtonN_() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(saemPhi0NewtonN_());
+    return rcpp_result_gen;
+END_RCPP
+}
 // saemGainFrozenSkipN_
 Rcpp::NumericVector saemGainFrozenSkipN_();
 RcppExport SEXP _nlmixr2est_saemGainFrozenSkipN_() {
@@ -1632,8 +1729,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // saemSeedLayoutTest_
-Rcpp::NumericVector saemSeedLayoutTest_(Rcpp::IntegerVector nu, int nphi1, int nphi0, int nMix, int nM, int nmc, int ntotal, int niter, int nuFirst, int nuMass);
-RcppExport SEXP _nlmixr2est_saemSeedLayoutTest_(SEXP nuSEXP, SEXP nphi1SEXP, SEXP nphi0SEXP, SEXP nMixSEXP, SEXP nMSEXP, SEXP nmcSEXP, SEXP ntotalSEXP, SEXP niterSEXP, SEXP nuFirstSEXP, SEXP nuMassSEXP) {
+Rcpp::NumericVector saemSeedLayoutTest_(Rcpp::IntegerVector nu, int nphi1, int nphi0, int nMix, int nM, int nmc, int ntotal, int niter, int nuFirst, int nuMass, int covStart, int nmcCov);
+RcppExport SEXP _nlmixr2est_saemSeedLayoutTest_(SEXP nuSEXP, SEXP nphi1SEXP, SEXP nphi0SEXP, SEXP nMixSEXP, SEXP nMSEXP, SEXP nmcSEXP, SEXP ntotalSEXP, SEXP niterSEXP, SEXP nuFirstSEXP, SEXP nuMassSEXP, SEXP covStartSEXP, SEXP nmcCovSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -1647,7 +1744,9 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type niter(niterSEXP);
     Rcpp::traits::input_parameter< int >::type nuFirst(nuFirstSEXP);
     Rcpp::traits::input_parameter< int >::type nuMass(nuMassSEXP);
-    rcpp_result_gen = Rcpp::wrap(saemSeedLayoutTest_(nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter, nuFirst, nuMass));
+    Rcpp::traits::input_parameter< int >::type covStart(covStartSEXP);
+    Rcpp::traits::input_parameter< int >::type nmcCov(nmcCovSEXP);
+    rcpp_result_gen = Rcpp::wrap(saemSeedLayoutTest_(nu, nphi1, nphi0, nMix, nM, nmc, ntotal, niter, nuFirst, nuMass, covStart, nmcCov));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1702,6 +1801,18 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< SEXP >::type inC(inCSEXP);
     Rcpp::traits::input_parameter< SEXP >::type inAddProp(inAddPropSEXP);
     rcpp_result_gen = Rcpp::wrap(saemFormGTest(inA, inB, inFt, inC, inAddProp));
+    return rcpp_result_gen;
+END_RCPP
+}
+// saemNelderTest
+SEXP saemNelderTest(SEXP inTol, SEXP inAbs);
+RcppExport SEXP _nlmixr2est_saemNelderTest(SEXP inTolSEXP, SEXP inAbsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type inTol(inTolSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type inAbs(inAbsSEXP);
+    rcpp_result_gen = Rcpp::wrap(saemNelderTest(inTol, inAbs));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1924,6 +2035,17 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< CharacterVector >::type names(namesSEXP);
     rcpp_result_gen = Rcpp::wrap(tablePoolLevels_(names));
     return rcpp_result_gen;
+END_RCPP
+}
+// tablePoolSeedAdvance_
+void tablePoolSeedAdvance_(int nsolve, int step);
+RcppExport SEXP _nlmixr2est_tablePoolSeedAdvance_(SEXP nsolveSEXP, SEXP stepSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type nsolve(nsolveSEXP);
+    Rcpp::traits::input_parameter< int >::type step(stepSEXP);
+    tablePoolSeedAdvance_(nsolve, step);
+    return R_NilValue;
 END_RCPP
 }
 // tablePoolHasRxWalk_

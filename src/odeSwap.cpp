@@ -56,6 +56,8 @@ struct OdeModelReg {
   // near-zero, iteration-old d(pred)/d(eta) from a sibling peer's cache).
   int ndiff = 0;
   bool ndiffSet = false;  // false if $flags carries no "ndiff" element (older rxode2)
+  // rxModelVars(obj)$flags["ncmt"]: > 0 when the model uses linCmt()
+  int ncmt = 0;
   // The event ("jump") sensitivity SHAPE dims, read back with
   // rxode2EventSensGetDims() after the slot's FIRST install through R, so every
   // later swap can install them from C++ (rxode2EventSensLoadFull on the model's
@@ -89,12 +91,19 @@ static OdeModelReg _odeReg[odeSlotN];
 
 #ifdef RXODE2_SUBJCONST_API
 // rxode2 runs the SOLVED model's calc_lhs on every record of a pooled solve
-// (updateSolve), on whatever block the individual points to, and a block's
-// header does not say which model filled it.  So a model other than the solved
-// one keeps its own block only while the solved model keeps none.
+// (updateSolve), on whatever block the individual points to.  Newer rxode2
+// stamps every block with the model that filled it, so a model that finds
+// another's block neither reads nor refills it and every pool model keeps its
+// own.  Older rxode2 does not: a model other than the solved one then keeps its
+// own block only while the solved model keeps none.
 static inline bool odeSwapScOwn(const OdeModelReg &m, rx_solve *rx) {
+#ifdef RXODE2_SUBJCONST_TAG
+  (void)m; (void)rx;
+  return true;
+#else
   if (rx == NULL || rx->nSubjConst <= 0) return true;
   return rx->op != NULL && m.scMv == rx->op->modNamePtr;
+#endif
 }
 #endif
 // the solve each slot is enabled for, read without the lock on every solve
@@ -158,6 +167,7 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   // untouched for this slot rather than stomping it to 0.
   m.ndiff = 0;
   m.ndiffSet = false;
+  m.ncmt = 0;
   if (mv.containsElementNamed("flags")) {
     IntegerVector _flags = as<IntegerVector>(mv["flags"]);
     CharacterVector _fn = _flags.names();
@@ -169,6 +179,8 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
           m.ndiffSet = true;
         } else if (_f == "subjConst") {
           m.scN = _flags[i];
+        } else if (_f == "ncmt") {
+          m.ncmt = _flags[i];
         }
       }
     }
@@ -339,6 +351,8 @@ static void odeSwapEsDeactivate() {
   rxode2EventSensDeactivate();
 }
 
+bool odeSwapEsSlotLive(int slot) { return slot >= 0 && slot == _odeEsSlotIdx; }
+
 OdeSwapEsBatch::OdeSwapEsBatch(int slot)
   : prevSlot_(_odeEsSlot), prevSlotIdx_(_odeEsSlotIdx), armed_(false) {
   // Snapshot whatever shape is live, whoever installed it.  This is what lets the
@@ -456,6 +470,11 @@ extern "C" SEXP _nlmixr2est_lcHessThreadInit(SEXP on) {
 // Does this loaded slot's own model read linCmt()'s second-order values?
 bool odeSwapSlotNdiffHess(int slot) {
   return odeSwapLoaded(slot) && _odeReg[slot].ndiffSet && (_odeReg[slot].ndiff & 128) != 0;
+}
+
+// Does this loaded slot's own model use linCmt()?
+bool odeSwapSlotLinCmt(int slot) {
+  return odeSwapLoaded(slot) && _odeReg[slot].ncmt > 0;
 }
 
 // The linCmt() second-order bit (rxode2lincmt's diffHess) if any loaded slot
@@ -1433,5 +1452,6 @@ List odeSwapInfo_() {
     _["esInstallR"] = (double)_odeEsInstallR,
     _["pinDeny"] = (double)odeSwapPinDeny(),
     _["impThetaSensHarvestN"] = (double)impThetaSensHarvestN(),
+    _["likDensityOnlyN"] = (double)likDensityOnlyN(),
     _["tablePoolSolveN"] = (double)tablePoolSolveN());
 }

@@ -363,7 +363,7 @@ nmTest({
     expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
     # the combined eta+theta inner model (#958)
     .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.lagMod2))
-    assign("control", impmapControl(), envir = .ui)
+    assign("control", impmapControl(combSens = TRUE), envir = .ui)
     .s <- .ui$foceiEnv
     expect_true(length(.s$..combThetaIdx) > 0L)
     .fd <- .lagFd(.lagMod2, .s$..inner, "THETA", .s$..combThetaIdx)

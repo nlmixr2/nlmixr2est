@@ -48,6 +48,7 @@ nlmControl(
   literalFix = TRUE,
   literalFixRes = TRUE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   calcTables = TRUE,
   compress = FALSE,
   covMethod = c("r", "nlm", ""),
@@ -274,6 +275,14 @@ or `"combined2"`, where variances add:
 Here y = observed, f = predicted, a = additive sd, b = proportional/power
 sd, c = power exponent (1 in the proportional case).}
 
+\item{propZero}{How a residual error that scales the prediction treats a
+prediction of exactly 0.  `"focei"` (default) uses the prediction as is:
+a residual variance of 0 is taken as 1 and a tiny one is floored, as the
+FOCEi likelihood always has, for every endpoint and estimation method.
+`"legacy"` keeps each method's earlier handling (for example a
+`dnorm()` endpoint's unguarded variance, or rxode2ll's `llikNorm()` in
+the nlm family).}
+
 \item{calcTables}{This boolean is to determine if the foceiFit
 will calculate tables. By default this is \code{TRUE}}
 
@@ -307,7 +316,8 @@ this is the solve a \code{10^-sigdig} optimizer needs.  The sensitivity
 (\code{atolSens}/\code{rtolSens}) tolerances match the main solve; the
 steady-state (\code{ssAtol}/\code{ssRtol}) tolerances run one order looser.
 At the default \code{sigdig = 3} this is \code{atol = 1e-8},
-\code{rtol = 1e-6}.}
+\code{rtol = 1e-6}.  Every derived tolerance floors \code{sigdig} at 2, so
+a smaller value is solved and optimized as \code{sigdig = 2}.}
 
 \item{sigdigTable}{Significant digits in the final output table.
 If not specified (`NULL`), it defaults to `sigdig`.}

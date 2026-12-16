@@ -499,6 +499,7 @@ vaeControl <- function(
   literalFix = TRUE,
   literalFixRes = TRUE,
   addProp = c("combined2", "combined1"),
+  propZero = c("focei", "legacy"),
   calcTables = TRUE,
   compress = FALSE,
   adjObf = TRUE,
@@ -524,10 +525,21 @@ vaeControl <- function(
   eventSens = c("jump", "fd"),
   rxControl = NULL,
   ...,
+  covSaNBurn = 100L,
+  covSaNEm = 100L,
+  covSaNCov = 500L,
+  covSaSeed = 99L,
+  covSaWarmStart = TRUE,
+  covSaAutoStop = TRUE,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   corWarn = 0.95,
   thetaBoundWarn = 1e-4,
   condWarn = 1000
 ) {
+  .covRe <- .covRecomputeArgs(mget(.covRecomputeArgNames()))
   checkmate::assertIntegerish(seed, any.missing = FALSE, len = 1)
   checkmate::assertIntegerish(itersBurnIn, lower = 0, any.missing = FALSE, len = 1)
   checkmate::assertIntegerish(klWarmup, lower = 0, any.missing = FALSE, len = 1)
@@ -624,6 +636,7 @@ vaeControl <- function(
   objf <- match.arg(objf)
   covMethod <- .covMethodArg(covMethod, match.arg(covMethod))
   addProp <- match.arg(addProp)
+  propZero <- match.arg(propZero)
   eventSens <- match.arg(eventSens)
 
   .xtra <- list(...)
@@ -639,7 +652,7 @@ vaeControl <- function(
   }
   if (is.null(rxControl)) {
     if (!is.null(sigdig)) {
-      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = sigdig), sigdig)
+      rxControl <- .rxControlScaleSigdig(rxode2::rxControl(sigdig = .sigdigTol(sigdig)), sigdig)
     } else {
       rxControl <- rxode2::rxControl(atol = 1e-4, rtol = 1e-4)
     }
@@ -736,6 +749,7 @@ vaeControl <- function(
     literalFix = literalFix,
     literalFixRes = literalFixRes,
     addProp = addProp,
+    propZero = propZero,
     calcTables = calcTables,
     compress = compress,
     corWarn = corWarn,
@@ -764,6 +778,7 @@ vaeControl <- function(
     rxControl = rxControl,
     genRxControl = .genRxControl
   )
+  .ret <- c(.ret, .covRe)
   class(.ret) <- "vaeControl"
   .ret
 }

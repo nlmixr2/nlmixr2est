@@ -24,6 +24,7 @@ priors-output
 # fit object and output
 print
 nmobj
+rng-threefry
 broom
 predict
 simulation

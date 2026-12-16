@@ -6,6 +6,7 @@
 #include <cmath>
 #include <algorithm>
 #include <utility>
+#include "newtonStep.h"
 
 typedef std::vector<std::vector<std::pair<arma::uword, arma::uword> > > penOmegaCells;
 
@@ -184,16 +185,14 @@ static bool penOmegaMstepCore(arma::mat &G0, const arma::mat &S, const penOmegaC
       bool clipped = false;
       // projection can make the Newton step uphill near a bound; then descend the gradient
       for (int k = 0; k < 2; ++k) {
-        double t = 1.0;
-        for (int ls = 0; ls < 30; ++ls) {
+        newtonBacktrack(1.0, 2.0, 30, [&](double t) {
           xn = xd - t * step;
           const arma::vec xu = xn;
           proj(xn);
           clipped = arma::any(xn != xu);
           fn = obj(xn);
-          if (R_FINITE(fn) && fn < fcur) break;
-          t *= 0.5;
-        }
+          return R_FINITE(fn) && fn < fcur;
+        });
         if ((R_FINITE(fn) && fn < fcur) || arma::all(step == sd)) break;
         step = sd;
       }

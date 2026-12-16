@@ -48,6 +48,16 @@ nlmixr2NlmeControl(
   covMethod = c("nlme", "analytic", "r,s", "r", "s", "sa", "imp", ""),
   covNewtonWarn = 1,
   ...,
+  covSaNBurn = 100L,
+  covSaNEm = 100L,
+  covSaNCov = 500L,
+  covSaSeed = 99L,
+  covSaWarmStart = TRUE,
+  covSaAutoStop = TRUE,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
   condWarn = 1000
@@ -96,6 +106,16 @@ nlmeControl(
   covMethod = c("nlme", "analytic", "r,s", "r", "s", "sa", "imp", ""),
   covNewtonWarn = 1,
   ...,
+  covSaNBurn = 100L,
+  covSaNEm = 100L,
+  covSaNCov = 500L,
+  covSaSeed = 99L,
+  covSaWarmStart = TRUE,
+  covSaAutoStop = TRUE,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
   condWarn = 1000
@@ -285,7 +305,8 @@ this is the solve a \code{10^-sigdig} optimizer needs.  The sensitivity
 (\code{atolSens}/\code{rtolSens}) tolerances match the main solve; the
 steady-state (\code{ssAtol}/\code{ssRtol}) tolerances run one order looser.
 At the default \code{sigdig = 3} this is \code{atol = 1e-8},
-\code{rtol = 1e-6}.}
+\code{rtol = 1e-6}.  Every derived tolerance floors \code{sigdig} at 2, so
+a smaller value is solved and optimized as \code{sigdig = 2}.}
 
 \item{sigdigTable}{Significant digits in the final output table.
 If not specified (`NULL`), it defaults to `sigdig`.}
@@ -298,9 +319,9 @@ be mu-referenced are internally rewritten as mu-referenced
 covariates and restored after optimization. Mirrors
 \code{saemControl(muRefCovAlg=)}/\code{nlmeControl(muRefCovAlg=)};
 for \code{foceiControl()} only takes effect when
-\code{muModel != "none"}.  This includes mu5: a multiplicative 0/1
-covariate effect `exp(tcl + eta.cl) * (1 + clSex*SEX)` is fit as
-`exp(tcl + eta.cl + log(1 + clSex)*SEX)` and `clSex` is reported.}
+\code{muModel != "none"}.  This includes the mu5/mu6/mu7 forms
+(`(1 + clSex*SEX)`, `(WT/70)^clWt` and `tcl*exp(eta.cl)`), see
+\code{saemControl(muRefCovAlg=)}.}
 
 \item{eventSens}{Controls how dosing/event-parameter (`alag`, `F`,
 `rate`, `dur`) sensitivities are computed for THETA/ETA gradients:
@@ -336,6 +357,18 @@ kept as `fit$covNewtonDecrement`.  Use `NA` or `Inf` to skip it.}
    \code{\link{nlminb}} (apart from \code{trace} and \code{iter.max}
    mentioned above), where used (\code{eval.max} and those from
    \code{abs.tol} down).}
+
+\item{covSaNBurn, covSaNEm, covSaNCov, covSaSeed, covSaWarmStart, covSaAutoStop}{options of an \code{"sa"} covariance computed after the fit
+(\code{covMethod = "sa"}, or an \code{"sa"} listed in
+\code{covFallback}): the \code{nBurn}, \code{nEm}, \code{nSaCov},
+\code{seed}, \code{warmStart} and \code{saCovAutoStop} of
+\code{\link{saControl}()}, with the same defaults.}
+
+\item{covImpNIter, covImpIsample, covImpSeed, covImpCrossLegs}{options of an
+\code{"imp"} covariance computed after the fit (\code{covMethod = "imp"},
+or an \code{"imp"} listed in \code{covFallback}): the \code{nIter},
+\code{isample}, \code{impSeed} and \code{covCrossLegs} of
+\code{\link{impCovControl}()}, with the same defaults.}
 
 \item{corWarn}{warn when two estimates' correlation is at least this in
 absolute value after the covariance step; \code{NA} or \code{Inf} turns
