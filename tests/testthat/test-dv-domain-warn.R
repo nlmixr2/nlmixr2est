@@ -134,4 +134,53 @@ nmTest({
       )
     }
   })
+  # observed DV outside a logit/probit endpoint's (trLow, trHi) is NaN (#1674)
+  .mkB <- function(err) {
+    rxode2::rxode2(eval(parse(text = paste0(
+      "function() {ini({tp <- 0; add.sd <- 0.1;",
+      if (grepl("lam", err)) "lam <- 0.5",
+      "});",
+      "model({p <- expit(tp);",
+      err,
+      "})}"
+    ))))
+  }
+  .dB <- data.frame(ID = 1, TIME = 1:6, DV = c(0.2, 0, 1, 1.5, 0.5, 0.9))
+
+  test_that("logit/probit endpoints warn with the count of DV outside bounds", {
+    .msg <- "^3 DV outside \\(0, 1\\) on logit endpoint 'p'$"
+    expect_warning(.run(.mkB("p ~ logitNorm(add.sd, 0, 1)"), .dB), .msg)
+    expect_warning(
+      .run(.mkB("p ~ add(add.sd) + logitNorm(NA, 0, 1) + yeoJohnson(lam)"), .dB),
+      "on logit \\+ yeoJohnson endpoint"
+    )
+    expect_warning(
+      .run(.mkB("p ~ add(add.sd) + probitNorm(NA, 0, 1) + boxCox(lam)"), .dB),
+      "^3 DV outside .* on probit \\+ boxCox endpoint"
+    )
+    expect_lt(nchar("100000 DV outside (0.001, 1000) on probit + yeoJohnson endpoint 'a_name'"), 75)
+  })
+
+  test_that("logit/probit DV inside the bounds are silent", {
+    .d <- .dB
+    .d$DV <- c(0.2, 0.01, 0.99, 0.5, 0.5, 0.9)
+    expect_no_warning(.run(.mkB("p ~ logitNorm(add.sd, 0, 1)"), .d))
+    expect_no_warning(.run(.mkB("p ~ logitNorm(add.sd, 0, 1)"), .dB, "rxSolve"))
+  })
+
+  test_that("probitNorm() uses its own bounds", {
+    .ui <- .mkB("p ~ probitNorm(add.sd, -1, 3)")
+    expect_no_warning(.run(.ui, .dB))
+    .d <- .dB
+    .d$DV <- c(-1, 3, 2.9, -0.9, 4, 0.5)
+    expect_warning(.run(.ui, .d), "^3 DV outside \\(-1, 3\\) on probit endpoint 'p'$")
+  })
+
+  test_that("censored logit/probit rows are not counted", {
+    .d <- .dB
+    .d$CENS <- c(0, 1, -1, 1, 0, 0)
+    expect_no_warning(.run(.mkB("p ~ logitNorm(add.sd, 0, 1)"), .d))
+    .d$CENS[4] <- 0
+    expect_warning(.run(.mkB("p ~ logitNorm(add.sd, 0, 1)"), .d), "^1 DV outside")
+  })
 })

@@ -28,6 +28,11 @@
   M2/M3/M4) now get the analytic outer gradient when every endpoint is an
   untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
 
+- Fitting now warns when a `logitNorm()`/`probitNorm()` endpoint (alone or with
+  `yeoJohnson()`/`boxCox()`) has uncensored observed DV on or outside its
+  bounds, where the transform is `NaN`, e.g.
+  `2 DV outside (0, 1) on logit endpoint 'p'` (#1674).
+
 ## Performance
 
 - FOCEi-family set-up is shorter: the model function is evaluated without the byte-code compiler's JIT, the pruned
