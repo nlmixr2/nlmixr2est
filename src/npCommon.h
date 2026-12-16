@@ -18,8 +18,19 @@
 // Returns the weight vector (length n_point, non-negative, sums to 1) and writes
 // the objective value (the maximized log-likelihood) to *obj.  Non-finite psi
 // entries are an error; negative entries are coerced to their absolute value
-// (matching the reference implementation).  Throws (Rcpp stop) if the Newton
-// system is not positive definite.
+// (matching the reference implementation).
+//
+// npBurkeCore() calls no R API, so it is safe on a worker thread: like rxode2's
+// ind->err it ORs npBurkeErr bits into `err` (returning an empty vector on an
+// error bit) and leaves the message to npBurkeReport(), which raises them on the
+// main thread once any parallel solve has joined.  npBurke() does both.
+enum npBurkeErr {
+  npBurkeErrPsi = 1,     // non-finite psi entry (error)
+  npBurkeErrChol = 2,    // Newton matrix not positive definite after ridging (error)
+  npBurkeErrIter = 4     // stopped at the iteration cap; current iterate used (warning)
+};
+arma::vec npBurkeCore(const arma::mat& psi, double* obj, int& err);
+void npBurkeReport(int err);
 arma::vec npBurke(const arma::mat& psi, double* obj);
 
 // Sobol low-discrepancy initial grid: n support points over the box
