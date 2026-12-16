@@ -8795,6 +8795,19 @@ static double fdHessDiagHalving(FdHessObj &obj, double *x, int i, double f0, dou
   return fac*d2Use;
 }
 
+// fdHessOff, retried at up to four halvings of both steps while a probe is not finite: a
+// cross probe can leave Omega non-PD where neither axis probe does (a correlated block).
+static double fdHessOffRetry(FdHessObj &obj, double *x, int i, int j, double hi, double hj,
+                             double fac) {
+  double v = fdHessOff(obj, x, i, j, hi, hj, fac, true);
+  for (int k = 0; k < 4 && !R_FINITE(v); ++k) {
+    hi *= 0.5;
+    hj *= 0.5;
+    v = fdHessOff(obj, x, i, j, hi, hj, fac, true);
+  }
+  return v;
+}
+
 // Central finite-difference Hessian of obj about x (f0 = f(x)), times fac (1/2
 // turns the Hessian of -2LL into R): 5-point diagonal and 4-point off-diagonal
 // stencils at the steps h, taken i = n-1..0, each diagonal followed by its
@@ -8805,38 +8818,47 @@ static double fdHessDiagHalving(FdHessObj &obj, double *x, int i, double f0, dou
 // diagonal filled: returning true means it has filled the off-diagonals itself (the
 // verified shortcut) and none are measured.  On every exit x is as it was and
 // obj.restore(x) has re-installed it.
+// fdHessian's fallback pass: every diagonal, the step-halving one where the step or the
+// 5-point diagonal is not finite; false at the first that stays non-finite.
+static bool fdHessDiagAll(FdHessObj &obj, double *x, int n, double f0, double *h,
+                          arma::mat &H, double fac) {
+  for (int i = 0; i < n; ++i) {
+    double d = R_FINITE(h[i]) ? fdHessDiag(obj, x, i, f0, h[i], fac, true) : NA_REAL;
+    if (!R_FINITE(d)) d = fdHessDiagHalving(obj, x, i, f0, fac, &h[i]);
+    H(i, i) = d;
+    if (!R_FINITE(d)) return false;
+  }
+  return true;
+}
+
+// Row i of fdHessian's stencil: the diagonal (unless the fallback pass took it) and the
+// off-diagonals j < i; false when naStop and a value is not finite.
+static bool fdHessRow(FdHessObj &obj, double *x, int i, double f0, double *h,
+                      arma::mat &H, double fac, bool naStop, bool fallback) {
+  if (!fallback) {
+    H(i, i) = fdHessDiag(obj, x, i, f0, h[i], fac, naStop);
+    if (naStop && !R_FINITE(H(i, i))) return false;
+  }
+  for (int j = i; j--;) {
+    double v = fallback ? fdHessOffRetry(obj, x, i, j, h[i], h[j], fac) :
+      fdHessOff(obj, x, i, j, h[i], h[j], fac, naStop);
+    H(i, j) = H(j, i) = v;
+    if (naStop && !R_FINITE(v)) return false;
+  }
+  return true;
+}
+
 static bool fdHessian(FdHessObj &obj, double *x, int n, double f0, double *h,
                       arma::mat &H, double fac, bool naStop, bool fallback,
                       const std::function<bool(arma::mat &)> *afterDiag = nullptr) {
   H.zeros(n, n);
-  bool ok = true;
-  for (int i = 0; fallback && ok && i < n; ++i) {
-    double d = R_FINITE(h[i]) ? fdHessDiag(obj, x, i, f0, h[i], fac, true) : NA_REAL;
-    if (!R_FINITE(d)) d = fdHessDiagHalving(obj, x, i, f0, fac, &h[i]);
-    H(i, i) = d;
-    ok = R_FINITE(d);
-  }
+  bool ok = !fallback || fdHessDiagAll(obj, x, n, f0, h, H, fac);
   if (fallback && ok && afterDiag != nullptr && (*afterDiag)(H)) {
     obj.restore(x);
     return true;
   }
   naStop = naStop || fallback;
-  for (int i = n; ok && i--;) {
-    if (!fallback) {
-      H(i, i) = fdHessDiag(obj, x, i, f0, h[i], fac, naStop);
-      ok = !naStop || R_FINITE(H(i, i));
-    }
-    for (int j = i; ok && j--;) {
-      double v = fdHessOff(obj, x, i, j, h[i], h[j], fac, naStop);
-      // a cross probe can leave Omega non-PD where neither axis probe does (a
-      // strongly correlated block): retry closer in before giving up
-      for (double sc = 0.5; fallback && !R_FINITE(v) && sc > 0.03; sc *= 0.5) {
-        v = fdHessOff(obj, x, i, j, sc*h[i], sc*h[j], fac, naStop);
-      }
-      H(i, j) = H(j, i) = v;
-      ok = !naStop || R_FINITE(v);
-    }
-  }
+  for (int i = n; ok && i--;) ok = fdHessRow(obj, x, i, f0, h, H, fac, naStop, fallback);
   obj.restore(x);
   return ok;
 }
