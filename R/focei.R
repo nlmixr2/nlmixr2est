@@ -3535,7 +3535,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' Resolve `fast="auto"` from the method and the model
 #'
 #' Closed-form models in analytic scope fit by a FOCEi/FOCE method get the
-#' analytic outer gradient with a gradient-based outer optimizer (#1223); all
+#' analytic outer gradient with the `fast=TRUE` outer optimizer (#1223); all
 #' other fits keep the derivative-free default, as do fits that ask for a
 #' quasi-Newton inner Hessian (`hessianMethod`), which only that path consults.
 #' @param control focei control list
@@ -3571,9 +3571,11 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     control$sensPrune <- isTRUE(getOption("nlmixr2est.sensPrune", TRUE))
   }
   if (isTRUE(control$outerOptDefault)) {
+    # the fast=TRUE default: trust (analytic outer Hessian) for FOCEi, nlminb otherwise
+    .trust <- isTRUE(control$interaction == 1L) && isTRUE(control$nAGQ == 0)
     control$outerOpt <- -1L
-    control$outerOptFun <- .nlminb
-    control$outerOptTxt <- "nlminb"
+    control$outerOptFun <- if (.trust) .trustOuter else .nlminb
+    control$outerOptTxt <- if (.trust) "trust" else "nlminb"
   }
   .minfo(paste0(
     "closed-form model: analytic outer gradient (fast=TRUE) with outerOpt='",
