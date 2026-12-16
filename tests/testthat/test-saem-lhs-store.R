@@ -90,9 +90,16 @@ nmTest({
       expect_equal(.off$n, 0)
       expect_identical(.on[-1], .off[-1])
     }
-    # its phi0 step holds the ODE frozen, where the store must not be read
-    .on <- .lhsStoreFit(.lhsStoreLl, nlmixr2data::theo_sd, TRUE)
-    .off <- .lhsStoreFit(.lhsStoreLl, nlmixr2data::theo_sd, FALSE)
+    # a censored general likelihood keeps saem's own model and reads the
+    # censoring columns of the stored row too
+    .cens <- nlmixr2data::theo_sd
+    .cens$CENS <- 0
+    .w <- .cens$EVID == 0 & .cens$DV < 1
+    .cens$CENS[.w] <- 1
+    .cens$DV[.w] <- 1
+    .on <- .lhsStoreFit(.lhsStoreLl, .cens, TRUE)
+    .off <- .lhsStoreFit(.lhsStoreLl, .cens, FALSE)
+    expect_gt(.on$n, 0)
     expect_identical(.on[-1], .off[-1])
   })
 })

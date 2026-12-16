@@ -386,7 +386,7 @@ test_that("slot-113 work-around: rxode2's rxDfSolveRefused()", {
 )
 
 # The slot-147 block's warning for the installed rxode2
-.depSlot147Warning <- function(present = .rxode2Optional()[["lhsStoreSet"]]) {
+.depSlot147Warning <- function(present = all(.rxode2Optional()[c("lhsStoreSet", "lhsStoreGet")])) {
   .depWorkaroundWarning(.rxode2Version(), "5.1.8.9000", .depSlot147Remove, present = present)
 }
 
