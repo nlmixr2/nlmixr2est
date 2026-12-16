@@ -48,5 +48,13 @@ nmTest({
     .p <- .m[["predOnlyLlik"]]
     expect_s3_class(.p, "rxode2")
     expect_true("rx_pred_" %in% rxode2::rxLhs(.p))
+    # the lazy build keeps only the lazy models, so no second copy of innerLlik / predNoLhsLlik
+    .spec <- attr(.m, "nlmixr2estLazy", exact = TRUE)
+    expect_setequal(ls(.spec$env, all.names = TRUE), .foceiLazyLlikNames)
+    # a cache hit re-attaches the recipe for the same builder
+    .hit <- rxUiGet.foceiModel(.spec$x)
+    expect_identical(attr(.hit, "nlmixr2estLazy", exact = TRUE)$kind, .spec$kind)
+    expect_null(unclass(.hit)$innerHess2Llik)
+    expect_s3_class(.hit$innerHess2Llik, "rxode2")
   })
 })

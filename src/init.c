@@ -50,6 +50,7 @@ extern SEXP _nlmixr2est_vaeInnerLik(SEXP, SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_vaeOuterSolve_(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_foceiGradPooledSetupLoad_(SEXP);
 extern SEXP _nlmixr2est_foceiLapHLoad_(SEXP);
+extern SEXP _nlmixr2est_foceiLapChain(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_foceiGradPooledDirect_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_foceiJetEval_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_foceiJetEvalPlain_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -310,6 +311,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_vaeOuterSolve_", (DL_FUNC) &_nlmixr2est_vaeOuterSolve_, 5},
   {"_nlmixr2est_foceiGradPooledSetupLoad_", (DL_FUNC) &_nlmixr2est_foceiGradPooledSetupLoad_, 1},
   {"_nlmixr2est_foceiLapHLoad_", (DL_FUNC) &_nlmixr2est_foceiLapHLoad_, 1},
+  {"_nlmixr2est_foceiLapChain", (DL_FUNC) &_nlmixr2est_foceiLapChain, 8},
   {"_nlmixr2est_foceiGradPooledDirect_", (DL_FUNC) &_nlmixr2est_foceiGradPooledDirect_, 6},
   {"_nlmixr2est_foceiJetEval_", (DL_FUNC) &_nlmixr2est_foceiJetEval_, 11},
   {"_nlmixr2est_foceiJetEvalPlain_", (DL_FUNC) &_nlmixr2est_foceiJetEvalPlain_, 9},
@@ -487,8 +489,10 @@ static const R_CallMethodDef CallEntries[] = {
   {NULL, NULL, 0}
 };
 
+extern _Thread_local int nmMainThread;
 void R_init_nlmixr2est(DllInfo *dll)
 {
+  nmMainThread = 1;
   R_RegisterCCallable("nlmixr2est","nelder_fn", (DL_FUNC) &nelder_fn);
   R_registerRoutines(dll, CEntries, CallEntries, NULL, NULL);
   R_useDynamicSymbols(dll, TRUE);

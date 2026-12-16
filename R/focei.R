@@ -3479,14 +3479,33 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 
 #' A `linCmt()` model the installed rxode2 cannot differentiate twice
 #'
-#' A modeled bioavailability counts too: `f()` is not a `linCmtB()` argument,
-#' so its second derivatives would read a finite 0 instead of falling back.
+#' A modeled bioavailability or initial amount counts too: neither `f()` nor
+#' `cmt(0)` is a `linCmtB()` argument, so their second derivatives would read a
+#' finite 0 instead of falling back.
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
 .foceiLinCmtNoSecondOrder <- function(ui) {
   .foceiUsesLinCmt(ui) &&
-    (!.foceiLinCmtHasSecondOrder() || .foceiLinCmtDoseModeled(ui, "f"))
+    (!.foceiLinCmtHasSecondOrder() ||
+      .foceiLinCmtDoseModeled(ui, "f") ||
+      .foceiLinCmtIniModeled(ui))
+}
+
+#' Does a `linCmt()` model set an initial amount, `cmt(0)`, on a `linCmt()`
+#' compartment?
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiLinCmtIniModeled <- function(ui) {
+  .lin <- tryCatch(rxode2::.rxLinCmt(ui), error = function(e) character(0))
+  .lin <- grep("^rx__sens_", .lin, value = TRUE, invert = TRUE)
+  if (length(.lin) == 0L) {
+    return(FALSE)
+  }
+  .txt <- tryCatch(rxode2::rxModelVars(ui)$model[["normModel"]], error = function(e) "")
+  .re <- paste0("^(", paste(.lin, collapse = "|"), ")[(]0[)]")
+  any(grepl(.re, strsplit(.txt, "\n", fixed = TRUE)[[1]]))
 }
 
 #' Can the installed rxode2lincmt switch its second-order steps per thread?
@@ -4790,19 +4809,18 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     return(get(name, envir = spec$env, inherits = FALSE))
   }
   .envFun <- switch(spec$kind, focei = rxUiGet.foceiEnv, foce = rxUiGet.foceEnv, ebe = rxUiGet.getEBEEnv)
-  .set <- if (name %in% .foceiLazyPlainNames) {
-    .foceiPlainSet(spec$x, .envFun, hess2 = name %in% c("innerHess2", "innerHess2Jet"))
+  if (name %in% .foceiLazyPlainNames) {
+    .set <- .foceiPlainSet(spec$x, .envFun, hess2 = name %in% c("innerHess2", "innerHess2Jet"))
+    .names <- names(.set)
   } else {
-    .foceiLlikSet(spec$x, .envFun, skip = character())
+    # the bundle already holds predNoLhsLlik; keep only the lazy models, so one build serves every name
+    .set <- .foceiLlikSet(spec$x, .envFun, skip = "predNoLhs")
+    .names <- .foceiLazyLlikNames
   }
-  for (.n in names(.set)) {
+  for (.n in .names) {
     assign(.n, .set[[.n]], envir = spec$env)
   }
-  .ret <- if (exists(name, envir = spec$env, inherits = FALSE)) get(name, envir = spec$env, inherits = FALSE)
-  if (is.null(.ret)) {
-    assign(name, NULL, envir = spec$env)
-  }
-  .ret
+  get(name, envir = spec$env, inherits = FALSE)
 }
 
 #' @export
@@ -5073,7 +5091,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 22: the merge of the one-pass blocks, the sweep Hessian and the penalized-subject gradient (20 is used by
   ## another branch).
   ## Version 24: merge of main's version 17 (ll() third-order triples once) into 23.
-  .cacheFormat <- 24L
+  ## Version 25: merge of main's version 18 (the ll() outer model carries the log-density arguments u instead of
+  ## the expanded rx_f2_/rx_f3_ lines) into 24.
+  .cacheFormat <- 25L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -5125,6 +5145,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .foceType,
     .agqNodes,
     .constCovs,
+    # censored data adds the censoring arguments to the ll() outer model
+    if (.fast && .foceiLapCensOn(.ui)) "lapCens",
     .foceiSigmaSkip(.ui),
     # extended mu-referencing: the toggle and which thetas are fixed decide the reuse
     .foceiMuRefExt(.ui),
@@ -5272,17 +5294,10 @@ rxUiGet.foceiModel <- function(x, ...) {
   nlmixr2global$carryCapWarnings <- NULL
   on.exit(nlmixr2global$carryCapWarnings <- NULL, add = TRUE)
   .ui <- x[[1]]
-  .iniDf <- get("iniDf", .ui)
   # the pred, inner and sensitivity models compile in the background
   # (rxode2.compile.async); all are joined before the bundle is cached
   .ret <- .nlmixr2estWithCompileAsync(
-    if (all(is.na(.iniDf$neta1))) {
-      rxUiGet.ebe(x, ...)
-    } else if (rxode2::rxGetControl(.ui, "interaction", 1L)) {
-      rxUiGet.focei(x, ...)
-    } else {
-      rxUiGet.foce(x, ...)
-    },
+    switch(.foceiModelKind(.ui), ebe = rxUiGet.ebe(x, ...), focei = rxUiGet.focei(x, ...), foce = rxUiGet.foce(x, ...)),
     cores = .nlmixr2estCompileCores(.ui)
   )
   attr(.ret, "carryCapWarnings") <- nlmixr2global$carryCapWarnings
@@ -7222,22 +7237,14 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # out-of-scope cases (censoring, nAGQ>1, IOV), where the augmented `..outer` model
     # cannot supply the gradient and the fit uses finite
     # differences.  (linCmt() models are downgraded below.)
-    # Censoring is one of the out-of-scope cases, but `.foceiLLGradInScope()`
-    # only sees the model.  A censored row's contribution is REPLACED by
-    # doCensT1()/doCensNormal1() (#992), so neither the augmented outer-gradient
-    # model nor the exact 2nd-order inner Hessian -- both built from the
-    # UNCENSORED log-density -- describes it.  gradPooledCoreLL refuses such a
-    # fit at run time already; downgrading here takes the inner Hessian down
-    # with it and says why.
-    # (adjointGrad on a censored Gaussian endpoint keeps `fast`: the Laplace adjoint seeds the censored density
-    # itself, and the core takes the finite-difference inner Hessian for such data either way)
-    .censAdj <- isTRUE(.control$adjointGrad) &&
-      all(.ui$predDfFocei$distribution %in% c("norm", "dnorm")) &&
-      all(.ui$predDfFocei$transform == "untransformed")
+    # Censored data only stays fast when every endpoint is an untransformed Gaussian
+    # (.foceiLapCensOk): the outer model then carries the prediction and variance of a
+    # censored row (#1902), and the Laplace adjoint seeds the censored density itself.
+    # `.foceiLLGradInScope()` only sees the model, so the data is checked here.
     if (
       isTRUE(.control$fast) &&
         (!.foceiLLGradInScope(.ui) ||
-          (.nlmixrDataHasCens(env$data) && !.censAdj))
+          (.nlmixrDataHasCens(env$data) && !.foceiLapCensOk(.ui)))
     ) {
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")
       .control <- .foceiDowngradeFast(.control)
@@ -7569,6 +7576,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   })
   .foceiHessianSweepPrepare(ui, env$data)
   .foceiAdjointPrepare(ui, env$data)
+  # censored rows get their own arguments in the ll() outer model, built before the data is processed
+  rxode2::rxAssignControlValue(ui, "foceiOuterCens", .nlmixrDataHasCens(env$data))
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE)) && !.foceiSensPruneData(env$data)) {
     rxode2::rxAssignControlValue(ui, "sensPrune", FALSE)

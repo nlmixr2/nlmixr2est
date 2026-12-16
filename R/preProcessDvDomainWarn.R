@@ -118,12 +118,14 @@
 #' Warn when a log/Box-Cox endpoint has non-positive observed DV
 #'
 #' `lnorm()` and `boxCox()` clamp a non-positive DV to a tiny positive value,
-#' silently distorting the objective.  Censored rows (`CENS != 0`) are
-#' skipped since their DV holds the limit.
+#' silently distorting the objective.  With a `dnorm()`, `dt()` or `dcauchy()`
+#' likelihood the clamped log-Jacobian lowers the objective and each estimation
+#' route clamps differently, so those endpoints stop instead (#1636).  Censored
+#' rows (`CENS != 0`) are skipped since their DV holds the limit.
 #'
 #' @param ui rxode2 ui
 #' @inheritParams nlmixr2
-#' @return list with the ui (unmodified; this hook only warns)
+#' @return list with the ui (unmodified; this hook only warns or stops)
 #' @noRd
 .preProcessDvDomainWarn <- function(ui, est, data, control) {
   if (
@@ -155,6 +157,19 @@
       next
     }
     .n <- sum(.nlmixrDataEndpointRows(data, .predDf, .i, .obs) & .dv <= 0)
+    if (.n > 0L && !identical(as.character(.pred1$distribution), "norm")) {
+      stop(
+        .n,
+        " DV <= 0 on ",
+        as.character(.pred1$transform),
+        " endpoint '",
+        .pred1$cond,
+        "' with a ",
+        as.character(.pred1$distribution),
+        " likelihood; drop or censor them",
+        call. = FALSE
+      )
+    }
     if (.n > 0L) {
       warning(
         .n,

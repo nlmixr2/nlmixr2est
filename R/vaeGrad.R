@@ -70,6 +70,28 @@
       .o$k3 <- as.integer(.cm$k3 - 1L)
     }
   }
+  # the chain-rule tables of an ll() outer model: lhs positions, -1 for a derivative that is zero
+  if (!is.null(.cm$lap)) {
+    .lp <- function(nm) {
+      .i <- match(nm, .lhs)
+      if (any(is.na(.i) & nzchar(nm))) NULL else as.integer(ifelse(nzchar(nm), .i - 1L, -1L))
+    }
+    .tb <- lapply(.cm$lap[c("L1", "L2", "L3", "U1", "U2", "U3")], .lp)
+    if (any(vapply(.tb, is.null, logical(1)))) {
+      return(NULL)
+    }
+    .o$lap <- c(.tb, list(nA = as.integer(.cm$lap$nA), neta = as.integer(.cm$lap$neta)))
+    # the censored rows' arguments (transformed prediction, variance): their value columns
+    if (length(.cm$lap$cens)) {
+      .o$lap$cens <- .lp(.cm$lap$cens)
+      if (is.null(.o$lap$cens) || any(.o$lap$cens < 0L)) {
+        return(NULL)
+      }
+    }
+    .o$i3 <- as.integer(.cm$i3 - 1L)
+    .o$j3 <- as.integer(.cm$j3 - 1L)
+    .o$k3 <- as.integer(.cm$k3 - 1L)
+  }
   if (.hasR) {
     .rvarf <- .ix("rx_rvarf_")
     .rvar1 <- .ix(.cm$rvar1)

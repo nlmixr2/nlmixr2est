@@ -31,6 +31,16 @@ foceiControl(
   covSolveTol = NULL,
   covFallback = list(`r,s` = c("r", "s"), r = "s", s = character(0), analytic = c("r,s",
     "r", "s")),
+  covSaNBurn = 100L,
+  covSaNEm = 100L,
+  covSaNCov = 500L,
+  covSaSeed = 99L,
+  covSaWarmStart = TRUE,
+  covSaAutoStop = TRUE,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
   covGrad = FALSE,
@@ -396,6 +406,18 @@ methods before them gave no covariance.  A list you give replaces the
 default: a method it does not name has no fallback.  The \code{"r,s"} check
 of a doubtful sandwich (see \code{covSmall}) only picks a listed method.  The
 methods tried and why each was not used are in \code{fit$env$covTried}.}
+
+\item{covSaNBurn, covSaNEm, covSaNCov, covSaSeed, covSaWarmStart, covSaAutoStop}{options of an \code{"sa"} covariance computed after the fit
+(\code{covMethod = "sa"}, or an \code{"sa"} listed in
+\code{covFallback}): the \code{nBurn}, \code{nEm}, \code{nSaCov},
+\code{seed}, \code{warmStart} and \code{saCovAutoStop} of
+\code{\link{saControl}()}, with the same defaults.}
+
+\item{covImpNIter, covImpIsample, covImpSeed, covImpCrossLegs}{options of an
+\code{"imp"} covariance computed after the fit (\code{covMethod = "imp"},
+or an \code{"imp"} listed in \code{covFallback}): the \code{nIter},
+\code{isample}, \code{impSeed} and \code{covCrossLegs} of
+\code{\link{impCovControl}()}, with the same defaults.}
 
 \item{covPrecursor}{what a finite-difference covariance may start from, in
 order of preference: \code{"fd"}, a full-stage R this fit computed under
