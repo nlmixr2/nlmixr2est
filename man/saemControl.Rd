@@ -105,6 +105,10 @@ saemControl(
   burnRtol = NA,
   etaMat = NULL,
   ...,
+  covImpNIter = 1L,
+  covImpIsample = 300L,
+  covImpSeed = 42L,
+  covImpCrossLegs = 2L,
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
   condWarn = 1000,
@@ -807,6 +811,12 @@ order (or IDs as row names).  Columns are matched by eta name when named.  `NULL
 starts the chains from random draws around the population mean.}
 
 \item{...}{Other arguments to control SAEM.}
+
+\item{covImpNIter, covImpIsample, covImpSeed, covImpCrossLegs}{options of an
+\code{"imp"} covariance computed after the fit (\code{covMethod = "imp"},
+or an \code{"imp"} listed in \code{covFallback}): the \code{nIter},
+\code{isample}, \code{impSeed} and \code{covCrossLegs} of
+\code{\link{impCovControl}()}, with the same defaults.}
 
 \item{corWarn}{warn when two estimates' correlation is at least this in
 absolute value after the covariance step; \code{NA} or \code{Inf} turns
