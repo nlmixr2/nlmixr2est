@@ -17,6 +17,11 @@
   M2/M3/M4) now get the analytic outer gradient when every endpoint is an
   untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
 
+- Fitting now warns when a `logitNorm()`/`probitNorm()` endpoint (alone or with
+  `yeoJohnson()`/`boxCox()`) has uncensored observed DV on or outside its
+  bounds, where the transform is `NaN`, e.g.
+  `2 DV outside (0, 1) on logit endpoint 'p'` (#1674).
+
 ## Performance
 
 - The forward analytic gradient of `ll()` / Laplace fits (`fast = TRUE`) of a model with a random effect in an initial
