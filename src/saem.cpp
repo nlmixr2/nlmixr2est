@@ -8332,6 +8332,9 @@ t_update_inis saem_inis = NULL;
 // phi0/phi1 theta, unpaired eta, ...) -- both keep the original
 // single-model rxInner path, byte-identically.
 bool _saemPhi1PoolActive = false;
+// the pooled route may read rxode2's lhs store: the pred model is the pool
+// model (no Hess2 peer) and has no transform
+static bool _saemPhi1PoolStore = false;
 bool _saemPhi1PoolReady = false;
 bool _saemPhi1UseAnalyticHess = false;
 arma::ivec _saemPhi1H2ThetaKind;
@@ -8429,8 +8432,11 @@ static void saemReadRowsPooled(mat &g, int &elt, bool &hasNan, int nInd) {
   int cores = getOpCores(op);
   bool doParallel = (cores > 1) && solveMethodThreadSafe(op);
   bool hasCens = hasRxCens(_rx), hasLimit = hasRxLimit(_rx);
+  // the store holds this call's solve only when the ODEs were solved
+  const bool useStore = _saemLhsStore && !_saemFreezeOde;
   std::vector<std::vector<double> > rowObs((size_t)nInd);
   std::vector<int> rowNan((size_t)nInd, 0);
+  std::vector<char> rowStored((size_t)nInd, 0);
   nmForEachSubject(_rx, nInd, cores, doParallel, [&](int i) {
     rx_solving_options_ind *ind = getSolvingOptionsInd(_rx, i);
     OdeSwapScope neqGuard(odeSlotPred, ind, op);
@@ -8445,20 +8451,32 @@ static void saemReadRowsPooled(mat &g, int &elt, bool &hasNan, int nInd) {
       rowNan[i] = 1;
       return;
     }
-    iniSubjectE(i, 1, ind, op, _rx, rxPred.update_inis);
+    int nlhs = 0;
+    const double *stored = useStore ? nmLhsStoreGet(_rx, i, &nlhs) : NULL;
+    if (stored != NULL && nlhs <= _saemPhi1PredOffset) stored = NULL;
+    if (stored == NULL) {
+      iniSubjectE(i, 1, ind, op, _rx, rxPred.update_inis);
+    } else {
+      rowStored[i] = 1;
+    }
     double *lhs = neqGuard.lhs();
     LhsWalk lhsWalk;
     for (int j = 0; j < nAll; ++j) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, j);
       if (getIndEvid(ind, kk) != 0) continue;
-      double curT = getTime(kk, ind);
-      lhsWalkRecord(ind, j, lhsWalk);
-      odeLhs(rxPred, i, curT, getOpIndSolve(op, ind, j), lhs);
-      double cur = lhs[_saemPhi1PredOffset];
+      double cur;
+      if (stored != NULL) {
+        cur = stored[(size_t)j * (size_t)nlhs + (size_t)_saemPhi1PredOffset];
+      } else {
+        lhsWalkRecord(ind, j, lhsWalk);
+        odeLhs(rxPred, i, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
+        cur = lhs[_saemPhi1PredOffset];
+      }
       // The pooled pred model is FOCEi's, whose log-density leaves the transform's
       // log-Jacobian to tbsLik; saem scores this row directly, so add it here.
-      // calc_lhs has just set this row's rx_lambda_/rx_yj_/rx_low_/rx_hi_.
+      // calc_lhs has set rx_lambda_/rx_yj_/rx_low_/rx_hi_; the store is only on
+      // for an untransformed model, where they do not change by record.
       cur += _powerL(getIndDv(ind, kk), getIndLambda(ind), getIndLambdaYj(ind),
                      getIndLogitLow(ind), getIndLogitHi(ind));
       if (std::isnan(cur)) { cur = 1.0e99; rowNan[i] = 1; }
@@ -8478,6 +8496,7 @@ static void saemReadRowsPooled(mat &g, int &elt, bool &hasNan, int nInd) {
       elt++;
     }
     if (rowNan[i]) hasNan = true;
+    if (rowStored[i]) _saemLhsStoreN++;
   }
 }
 
@@ -8757,6 +8776,10 @@ static void saemOptIvec(List &opt, const char *name, arma::ivec &out) {
 // Pooled general-likelihood setup: solve through saemPhi1Pred/saemPhi1Hess2.
 static void setupRxPhi1Pool(List &opt, RObject &evt, int nmc, int N) {
   bool haveHess2 = saemOptHas(opt, "saemPhi1Hess2");
+  // rxode2 stores the pool model's calc_lhs() rows, so only a pred-only pool
+  // stores the pred model's rows
+  _saemPhi1PoolStore = !haveHess2 && saemOptHas(opt, "saemPhi1PredLhsStore") &&
+    as<bool>(opt["saemPhi1PredLhsStore"]);
   if (haveHess2) odeSwapDeclare(odeSlotHess2, "hess2", opt["saemPhi1Hess2"]);
   odeSwapDeclare(odeSlotPred, "pred", opt["saemPhi1Pred"]);
   // rxSolve_ on whichever peer has the most states (innerHess2's extra
@@ -8851,6 +8874,7 @@ void setupRx(List &opt, SEXP evtIn, int nmc, int N) {
   saemOptIvec(opt, "saemPhi0SensCensIx", _saemPhi0SensCensIx);
   saemOptIvec(opt, "saemGenCensIx", _saemGenCensIx);
   _saemPhi1PoolActive = saemOptHas(opt, "saemPhi1Pred");
+  _saemPhi1PoolStore = false;
   if (_saemPhi1PoolActive) {
     setupRxPhi1Pool(opt, evt, nmc, N);
     return;
@@ -8867,12 +8891,13 @@ static inline void saemSetLhsInis() {
   saem_inis = rxInner.update_inis;
 }
 
-// Turns rxode2's lhs store on for SAEM's own solve when rxode2 has it, the
-// pooled general-likelihood route is off and
+// Turns rxode2's lhs store on for SAEM's solve when rxode2 has it, a pooled
+// general-likelihood route can read it and
 // options(nlmixr2est.saemLhsStore=FALSE) does not ask for the calc_lhs() read
 static void saemLhsStoreSetup() {
   _saemLhsStore = false;
-  if (_saemPhi1PoolActive || nmLhsStoreSet == NULL || nmLhsStoreGet == NULL) return;
+  if (_saemPhi1PoolActive && !_saemPhi1PoolStore) return;
+  if (nmLhsStoreSet == NULL || nmLhsStoreGet == NULL) return;
   SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.saemLhsStore"));
   if (!Rf_isNull(o) && !Rf_asLogical(o)) return;
   _saemLhsStore = nmLhsStoreSet(_rx, 1) > 0;

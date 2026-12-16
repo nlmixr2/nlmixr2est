@@ -499,6 +499,7 @@
   if (distribution == 4L) {
     opt$saemPhi1Hess2 <- model$saemPhi1Hess2
     opt$saemPhi1Pred <- model$saemPhi1Pred
+    opt$saemPhi1PredLhsStore <- model$saemPhi1PredLhsStore
     opt$saemPhi1ThetaKind <- model$saemPhi1ThetaKind
     opt$saemPhi1ThetaCol <- model$saemPhi1ThetaCol
     opt$saemPhi1ThetaFixedVal <- model$saemPhi1ThetaFixedVal

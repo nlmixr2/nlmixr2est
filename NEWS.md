@@ -831,6 +831,9 @@
   during the solve, when the installed rxode2 offers that (`rxLhsStoreSet()`),
   instead of evaluating the model again.  Estimates are unchanged;
   `options(nlmixr2est.saemLhsStore = FALSE)` restores the old read (#1350).
+- The same stored values now also serve SAEM's general-likelihood fits that
+  solve through FOCEi's prediction model, unless the model has a
+  transformation or `saemControl(phi1Hessian = TRUE)` is set (#2028).
 
 - `addCondDist(fit)` samples each subject's conditional distribution of the
   etas at the final estimates of a fit from any estimation method and stores

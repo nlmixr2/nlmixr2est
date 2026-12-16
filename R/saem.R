@@ -243,6 +243,8 @@
     if (!is.null(.p1) && isTRUE(.p1$ok)) {
       .model$saemPhi1Hess2 <- .p1$innerHess2
       .model$saemPhi1Pred <- .p1$predNoLhs
+      # rxode2's lhs store cannot replay a per-record transform
+      .model$saemPhi1PredLhsStore <- all(as.character(ui$predDf$transform) == "untransformed")
       .model$saemPhi1ThetaKind <- as.integer(.p1$thetaKind)
       .model$saemPhi1ThetaCol <- as.integer(.p1$thetaCol)
       .model$saemPhi1ThetaFixedVal <- as.numeric(.p1$thetaFixedVal)
