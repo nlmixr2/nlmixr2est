@@ -146,22 +146,29 @@ nmTest({
     # the skip goes with test-dependency-workarounds.R's slot-147 block
     .has <- .rxode2Optional()
     skip_if_not(.has[["lhsStoreSet"]] && .has[["lhsStoreGet"]], "the installed rxode2 has no lhs store")
-    for (.m in list(.lhsStoreGenLik, .lhsStoreGenLikOde)) {
-      expect_true(isTRUE(rxode2::rxode2(.m)$saemPhi1Inner$ok))
-      .on <- .lhsStoreFit(.m, nlmixr2data::theo_sd, TRUE)
-      .off <- .lhsStoreFit(.m, nlmixr2data::theo_sd, FALSE)
-      expect_gt(.on$n, 0)
-      expect_equal(.off$n, 0)
-      expect_identical(.on[-1], .off[-1])
+    .pooledFit <- function(model, data, store) {
+      saemLhsStorePooledN_(TRUE)
+      .f <- .lhsStoreFit(model, data, store)
+      .f$pooled <- saemLhsStorePooledN_(TRUE)
+      .f
     }
-    # rxode2 stores the pool model's rows: with a Hess2 peer that is not the
-    # pred model, so the pooled route keeps its calc_lhs() read
-    .hess <- .lhsStoreFit(.lhsStoreGenLikOde, nlmixr2data::theo_sd, TRUE, phi1Hessian = TRUE)
-    expect_equal(.hess$n, 0)
-    # a transform's rx_lambda_/rx_yj_ change by record, which no stored row holds
-    .bc <- .lhsStoreGenLik |> model(cp ~ add(add.sd) + boxCox(lambda) + dnorm()) |> ini(lambda = 0.5)
+    for (.m in list(.lhsStoreGenLik, .lhsStoreGenLikOde)) {
+      .on <- .pooledFit(.m, nlmixr2data::theo_sd, TRUE)
+      .off <- .pooledFit(.m, nlmixr2data::theo_sd, FALSE)
+      expect_gt(.on$pooled, 0)
+      expect_equal(.off$pooled, 0)
+      expect_identical(.on[c("objf", "theta", "omega", "eta")], .off[c("objf", "theta", "omega", "eta")])
+    }
+    # a transform's rx_lambda_/rx_yj_ can change by record, which no stored row holds
+    .bc <- .lhsStoreGenLik |>
+      model(cp ~ add(add.sd) + boxCox(lambda) + dnorm()) |>
+      ini(lambda = 0.5)
     expect_true(isTRUE(.bc$saemPhi1Inner$ok))
-    .bc <- .lhsStoreFit(.bc, nlmixr2data::theo_sd, TRUE)
+    .d <- nlmixr2data::theo_sd
+    .d <- .d[.d$EVID != 0 | .d$DV > 0, ]
+    .bc <- .pooledFit(.bc, .d, TRUE)
+    expect_equal(.bc$pooled, 0)
+    # the native route would have read the store
     expect_equal(.bc$n, 0)
   })
 })

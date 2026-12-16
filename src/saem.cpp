@@ -84,6 +84,8 @@ static bool _saemFreezeOde=false;
 static bool _saemLhsStore = false;
 // subjects whose predictions came from that store, for the tests
 static double _saemLhsStoreN = 0;
+// those read by the pooled general-likelihood route (#2028)
+static double _saemLhsStorePooledN = 0;
 static std::vector<double> _saemFtCache;
 static std::vector<double> _saemYtrCache;
 static std::vector<double> _saemFaCache;
@@ -8496,7 +8498,10 @@ static void saemReadRowsPooled(mat &g, int &elt, bool &hasNan, int nInd) {
       elt++;
     }
     if (rowNan[i]) hasNan = true;
-    if (rowStored[i]) _saemLhsStoreN++;
+    if (rowStored[i]) {
+      _saemLhsStoreN++;
+      _saemLhsStorePooledN++;
+    }
   }
 }
 
@@ -8916,6 +8921,13 @@ struct saemLhsStoreScope {
 double saemLhsStoreN_(bool reset) {
   double ret = _saemLhsStoreN;
   if (reset) _saemLhsStoreN = 0;
+  return ret;
+}
+
+//[[Rcpp::export]]
+double saemLhsStorePooledN_(bool reset) {
+  double ret = _saemLhsStorePooledN;
+  if (reset) _saemLhsStorePooledN = 0;
   return ret;
 }
 
