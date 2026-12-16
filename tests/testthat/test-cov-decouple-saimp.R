@@ -37,6 +37,54 @@ nmTest({
     expect_true(.isPdFinite(.fi$cov))
   })
 
+  test_that("focei covMethod='sa'/'imp' run with foceiControl()'s covSa*/covImp* options", {
+    .ic <- impCovControl(nIter = 2L, isample = 600L, impSeed = 7L)
+    .recordCovRecompute()
+    .fi <- suppressWarnings(nlmixr2(
+      .lc,
+      .d,
+      est = "focei",
+      control = foceiControl(print = 0L, covMethod = "imp", covImpNIter = 2L, covImpIsample = 600L, covImpSeed = 7L)
+    ))
+    expect_identical(.covRecomputeSeen$ctl, list(.ic))
+    expect_equal(.fi$covMethod, "imp")
+    expect_true(.isPdFinite(.fi$cov))
+    expect_identical(.fi$env$covOptions$imp, unclass(.ic))
+    # what a covFallback after the fit reads keeps them through finalization
+    expect_identical(.covRecomputeControlFrom(.fi$env$foceiControl, "imp"), .ic)
+    # a refit at the estimates (the objective gradient) does not recompute it
+    .recordCovRecompute()
+    .g <- .foceiObjGradRefit(.fi, .fi$finalUi, forceFast = TRUE)
+    expect_true(is.finite(.g$objective))
+    expect_identical(.covRecomputeSeen$ctl, list())
+    expect_identical(.covNoneControl(.fi$env$foceiControl)$covMethodDeferred, NA_character_)
+    # the same options are already installed; the defaults recompute
+    .cov <- .fi$cov
+    expect_error(setCov(.fi, "imp", control = .ic), "already set")
+    suppressMessages(setCov(.fi, "imp"))
+    expect_identical(.fi$env$covOptions$imp, unclass(impCovControl()))
+    expect_false(isTRUE(all.equal(.fi$cov, .cov)))
+
+    .sc <- saControl(nBurn = 50L, nEm = 50L, nSaCov = 200L, seed = 5L)
+    .recordCovRecompute()
+    .fs <- suppressWarnings(nlmixr2(
+      .lc,
+      .d,
+      est = "focei",
+      control = foceiControl(
+        print = 0L,
+        covMethod = "sa",
+        covSaNBurn = 50L,
+        covSaNEm = 50L,
+        covSaNCov = 200L,
+        covSaSeed = 5L
+      )
+    ))
+    expect_identical(.covRecomputeSeen$ctl, list(.sc))
+    expect_equal(.fs$covMethod, "sa")
+    expect_identical(.fs$env$covOptions$sa, unclass(.sc))
+  })
+
   # the formatted $parFixed must track the installed cov (issue #816: only
   # $parFixedDf was refreshed, leaving the displayed SE stale)
   .expectParFixedTracksCov <- function(.f, .n = "add.sd") {
@@ -75,6 +123,76 @@ nmTest({
     ))
     expect_equal(.f$covMethod, "imp")
     expect_true(.isPdFinite(.f$cov))
+    expect_identical(.f$env$covOptions$imp, unclass(impCovControl()))
+    .ic <- impCovControl(nIter = 2L, isample = 600L, impSeed = 7L)
+    .recordCovRecompute()
+    .f2 <- suppressWarnings(nlmixr2(
+      .lc,
+      .d,
+      est = "saem",
+      control = saemControl(
+        print = 0L,
+        nBurn = 100,
+        nEm = 100,
+        covMethod = "imp",
+        covImpNIter = 2L,
+        covImpIsample = 600L,
+        covImpSeed = 7L
+      )
+    ))
+    expect_identical(.covRecomputeSeen$ctl, list(.ic))
+    expect_equal(.f2$covMethod, "imp")
+    expect_identical(.f2$env$covOptions$imp, unclass(.ic))
+    # the defaults on the same fit give another covariance
+    .cov <- .f2$cov
+    suppressMessages(setCov(.f2, "imp"))
+    expect_identical(.f2$env$covOptions$imp, unclass(impCovControl()))
+    expect_false(isTRUE(all.equal(.f2$cov, .cov)))
+  })
+
+  test_that("nlme covMethod='sa' runs with nlmeControl()'s covSa* options", {
+    .sc <- saControl(nBurn = 50L, nEm = 50L, nSaCov = 200L, seed = 5L)
+    .recordCovRecompute()
+    .f <- suppressWarnings(nlmixr2(
+      .lc,
+      .d,
+      est = "nlme",
+      control = nlmeControl(
+        print = 0L,
+        covMethod = "sa",
+        covSaNBurn = 50L,
+        covSaNEm = 50L,
+        covSaNCov = 200L,
+        covSaSeed = 5L
+      )
+    ))
+    expect_identical(.covRecomputeSeen$ctl, list(.sc))
+    expect_equal(.f$covMethod, "sa")
+    expect_identical(.f$env$covOptions$sa, unclass(.sc))
+  })
+
+  test_that("vae covMethod='imp' runs with vaeControl()'s covImp* options", {
+    .ic <- impCovControl(isample = 600L, impSeed = 7L)
+    .recordCovRecompute()
+    .f <- suppressWarnings(nlmixr2(
+      .lc,
+      .d,
+      est = "vae",
+      control = vaeControl(
+        itersBurnIn = 80L,
+        klWarmup = 40L,
+        gammaIter = 120L,
+        iters = 160L,
+        hiddenDim = 25L,
+        seed = 1L,
+        covMethod = "imp",
+        covImpIsample = 600L,
+        covImpSeed = 7L
+      )
+    ))
+    expect_identical(.covRecomputeSeen$ctl, list(.ic))
+    expect_equal(.f$covMethod, "imp")
+    expect_identical(.f$env$covOptions$imp, unclass(.ic))
   })
 
   test_that("the sa and imp recomputes run at the fit's estimates without moving them", {
