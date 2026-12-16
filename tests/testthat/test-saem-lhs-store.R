@@ -54,6 +54,26 @@ nmTest({
     })
   }
 
+  .lhsStoreLl <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      lsd <- log(0.7)
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      sd <- exp(lsd)
+      cp <- linCmt()
+      ll(err) ~ -lsd - 0.5 * log(2 * pi) - 0.5 * ((DV - cp) / sd)^2
+    })
+  }
+
   test_that("options(nlmixr2est.saemLhsStore = FALSE) reads with calc_lhs()", {
     .off <- .lhsStoreFit(.lhsStoreLinCmt, nlmixr2data::theo_sd, FALSE)
     expect_equal(.off$n, 0)
@@ -61,7 +81,8 @@ nmTest({
 
   test_that("saem fits from rxode2's lhs store are identical to the calc_lhs() read", {
     # the skip goes with test-dependency-workarounds.R's slot-147 block
-    skip_if_not(.rxode2Optional()[["lhsStoreSet"]], "the installed rxode2 has no rxLhsStoreSet()")
+    .has <- .rxode2Optional()
+    skip_if_not(.has[["lhsStoreSet"]] && .has[["lhsStoreGet"]], "the installed rxode2 has no lhs store")
     for (.m in list(.lhsStoreLinCmt, .lhsStoreOde)) {
       .on <- .lhsStoreFit(.m, nlmixr2data::theo_md, TRUE)
       .off <- .lhsStoreFit(.m, nlmixr2data::theo_md, FALSE)
@@ -69,5 +90,9 @@ nmTest({
       expect_equal(.off$n, 0)
       expect_identical(.on[-1], .off[-1])
     }
+    # its phi0 step holds the ODE frozen, where the store must not be read
+    .on <- .lhsStoreFit(.lhsStoreLl, nlmixr2data::theo_sd, TRUE)
+    .off <- .lhsStoreFit(.lhsStoreLl, nlmixr2data::theo_sd, FALSE)
+    expect_identical(.on[-1], .off[-1])
   })
 })
