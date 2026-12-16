@@ -196,6 +196,75 @@ impCovControl <- function(nIter = 1L, isample = 300L, impSeed = 42L, covCrossLeg
   .ret
 }
 
+# Estimation-control option -> argument of the covariance control it sets,
+# for the "sa" and "imp" covariances computed after a fit
+.covRecomputeOpt <- list(
+  sa = c(
+    covSaNBurn = "nBurn",
+    covSaNEm = "nEm",
+    covSaNCov = "nSaCov",
+    covSaSeed = "seed",
+    covSaWarmStart = "warmStart",
+    covSaAutoStop = "saCovAutoStop"
+  ),
+  imp = c(
+    covImpNIter = "nIter",
+    covImpIsample = "isample",
+    covImpSeed = "impSeed",
+    covImpCrossLegs = "covCrossLegs"
+  )
+)
+.covRecomputeFun <- c(sa = "saControl", imp = "impCovControl")
+
+#' Names of the `covSa*`/`covImp*` estimation-control options
+#' @param methods "sa" and/or "imp"
+#' @return character vector
+#' @noRd
+.covRecomputeArgNames <- function(methods = names(.covRecomputeOpt)) {
+  unlist(lapply(.covRecomputeOpt[methods], names), use.names = FALSE)
+}
+
+#' Check an estimation control's `covSa*`/`covImp*` options
+#'
+#' Each is checked, and coerced, by the covariance control it sets
+#' (`saControl()`/`impCovControl()`); an error names the estimation option.
+#' @param args named list of the options a control takes
+#' @return `args`, checked and coerced
+#' @noRd
+.covRecomputeArgs <- function(args) {
+  for (.m in names(.covRecomputeOpt)) {
+    .o <- .covRecomputeOpt[[.m]]
+    .o <- .o[names(.o) %in% names(args)]
+    if (length(.o) == 0L) {
+      next
+    }
+    .ctl <- tryCatch(
+      do.call(.covRecomputeFun[[.m]], stats::setNames(args[names(.o)], .o)),
+      error = function(e) {
+        .msg <- conditionMessage(e)
+        for (.n in names(.o)) {
+          .msg <- gsub(paste0("'", .o[[.n]], "'"), paste0("'", .n, "'"), .msg, fixed = TRUE)
+        }
+        stop(.msg, call. = FALSE)
+      }
+    )
+    args[names(.o)] <- unclass(.ctl)[.o]
+  }
+  args
+}
+
+#' The `saControl()`/`impCovControl()` an estimation control's options give
+#' @param ctl estimation control (or a list of its fields)
+#' @param method "sa" or "imp"
+#' @return covariance control; an option the control lacks (one saved before
+#'   it existed) takes its default
+#' @noRd
+.covRecomputeControlFrom <- function(ctl, method) {
+  .o <- .covRecomputeOpt[[method]]
+  .args <- stats::setNames(lapply(names(.o), function(.n) ctl[[.n]]), .o)
+  do.call(.covRecomputeFun[[method]], .args[!vapply(.args, is.null, logical(1))])
+}
+
 #' @export
 rxUiDeparse.impCovControl <- function(object, var) {
   .deparseControl(object, var, impCovControl(), internal = character(0))

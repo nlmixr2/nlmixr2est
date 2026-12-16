@@ -372,6 +372,24 @@
   }
   .M1 <- as.matrix(.sol[, .cm$f1, drop = FALSE])
   .M2 <- as.matrix(.sol[, .cm$f2, drop = FALSE])
+  # an ll() outer model carries log-density arguments: the order-2 block of the log-density by the chain rule
+  .AL <- NULL
+  if (!is.null(.cm$lap)) {
+    .oc <- tryCatch(.vaeOuterCols(am), error = function(e) NULL)
+    if (is.null(.oc) || is.null(.oc$lap)) {
+      return(.foceiAnalyticNote("the augmented solve lacks the chain-rule columns"))
+    }
+    .AL <- foceiLapChain(
+      as.matrix(.sol[, as.character(rxode2::rxModelVars(am$augMod)$lhs), drop = FALSE]),
+      .oc$lap,
+      .oc$iiF,
+      .oc$jjF,
+      length(dirs),
+      .oc$i3,
+      .oc$j3,
+      .oc$k3
+    )$A
+  }
   .fp <- .sol$rx_predf_
   .tm <- .sol$time
   if (.hasR) {
@@ -408,10 +426,13 @@
     a <- matrix(0, no, nd)
     a[, .cm$fDirIdx] <- .M1[.keep, , drop = FALSE]
     A <- array(0, c(no, nd, nd))
-    for (r in seq_len(np2)) {
+    for (r in seq_len(if (is.null(.AL)) np2 else 0L)) {
       .v <- .M2[.keep, r]
       A[, .cm$iiF[r], .cm$jjF[r]] <- .v
       A[, .cm$jjF[r], .cm$iiF[r]] <- .v
+    }
+    if (!is.null(.AL)) {
+      A <- .AL[.keep, , , drop = FALSE]
     }
     .E <- list(f = .fp[.keep], a = a, A = A)
     if (.hasR) {
