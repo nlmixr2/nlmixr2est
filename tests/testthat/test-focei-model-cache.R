@@ -128,7 +128,8 @@ test_that('two fits in one session each build the model of their own propZero', 
       },
       args = list(order = order),
       libpath = .libPaths(),
-      env = c(callr::rcmd_safe_env(), R_USER_CACHE_DIR = tempfile('mccache'))
+      # a fresh compile cache per child: rxTempDir is inherited from the parent otherwise
+      env = c(callr::rcmd_safe_env(), R_USER_CACHE_DIR = tempfile('mccache'), rxTempDir = tempfile('mcrx'))
     )
   }
   .a <- .run(c('legacy', 'focei'))
