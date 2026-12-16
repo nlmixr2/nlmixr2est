@@ -717,6 +717,10 @@
 }
 
 .analyticGradCaller <- function(ui) {
+  # set by rxUiGet.saemPhi1Inner on the foceiControl(fast=TRUE) it builds under
+  if (isTRUE(as.logical(rxode2::rxGetControl(ui, "saemPhi1Hessian", FALSE)))) {
+    return("saem")
+  }
   if (isTRUE(as.logical(rxode2::rxGetControl(ui, "fast", FALSE)))) {
     return("focei")
   }
@@ -747,10 +751,11 @@
 #' `rxBoundedTr.*` scale.  focei must still bail: it REPORTS a natural-scale
 #' gradient to the outer optimizer, which would need a Jacobian correction that is
 #' not applied.  The VAE consumes the gradient internally, on the same
-#' unconstrained scale it takes its M-step on, so no correction arises.
+#' unconstrained scale it takes its M-step on, so no correction arises; SAEM's
+#' phi1 step reads only the eta-Hessian, which no theta transform touches.
 #' @noRd
 .analyticGradAllowsBoundedTr <- function(ui, caller) {
-  if (identical(caller, "vae")) {
+  if (caller %in% c("vae", "saem")) {
     return(TRUE)
   }
   is.null(ui$boundedTransforms) || length(ui$boundedTransforms) == 0L

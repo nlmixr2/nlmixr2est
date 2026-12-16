@@ -27,10 +27,9 @@
 #' skipped by default to avoid the extra `foceiControl(fast=TRUE)` compile.
 #' When requested, it requires `foceiControl(fast=TRUE)` and
 #' `.foceiLLGradInScope(ui)`; this accessor temporarily installs
-#' `foceiControl(fast=TRUE)` on the ui if it is not already FOCEi-shaped
-#' (SAEM's own control has no `fast=` field), builds `ui$focei` under that
-#' control, then restores the ui's original control -- `ui$focei` is a
-#' cached accessor, so the built model list persists.
+#' `foceiControl(fast=TRUE)` (marked as SAEM's, so a bounded-transform theta
+#' does not decline the eta-Hessian) on the ui, builds `ui$focei` under that
+#' control, then restores the ui's original control.
 #'
 #' `innerHess2` legitimately comes back `NULL` for some model shapes (a
 #' `linCmt()` prediction is the known case -- FOCEi's own analytic-Hessian
@@ -48,7 +47,8 @@
 #' `$inner` there is FOCEi's closed-form Gaussian mean/variance
 #' approximation (what FOCEi's own Newton search actually fits these
 #' endpoints with; the true log-density form exists only for CWRES). This
-#' accessor selects the right one automatically.
+#' accessor selects the right one automatically, and takes `innerHess2Llik`
+#' with `innerLlik` so the Hessian matches the log-density it differentiates.
 #'
 #' @param x rxUiGet-style single-element list holding the ui
 #' @param ... unused
@@ -85,11 +85,11 @@ rxUiGet.saemPhi1Inner <- function(x, ...) {
     error = function(e) FALSE
   ))
   .origControl <- .ui$control
-  if (
-    .wantHessian &&
-      !isTRUE(tryCatch(as.logical(rxode2::rxGetControl(.ui, "fast", FALSE)), error = function(e) FALSE))
-  ) {
-    assign("control", foceiControl(fast = TRUE), envir = .ui)
+  if (.wantHessian) {
+    .ctl <- foceiControl(fast = TRUE)
+    # marks the build as SAEM's: the eta-Hessian is built under bounded transforms too
+    .ctl$saemPhi1Hessian <- TRUE
+    assign("control", .ctl, envir = .ui)
   }
   .fm <- tryCatch(.ui$focei, error = function(e) NULL)
   if (!is.null(.origControl)) {
@@ -100,12 +100,20 @@ rxUiGet.saemPhi1Inner <- function(x, ...) {
   if (is.null(.fm)) {
     return(NULL)
   }
-  .inner <- if (!is.null(.fm$innerLlik)) .fm$innerLlik else .fm$inner
+  .llik <- !is.null(.fm$innerLlik)
+  .inner <- if (.llik) .fm$innerLlik else .fm$inner
   if (is.null(.inner)) {
     return(NULL)
   }
   .predNoLhs <- if (!is.null(.fm$predNoLhsLlik)) .fm$predNoLhsLlik else .fm$predNoLhs
-  .innerHess2 <- if (.wantHessian) .fm$innerHess2 else NULL
+  # the Hessian must come from the same log-density family as inner/predNoLhs
+  .innerHess2 <- if (!.wantHessian) {
+    NULL
+  } else if (.llik) {
+    .fm$innerHess2Llik
+  } else {
+    .fm$innerHess2
+  }
   .map <- .saemPhi1TargetMap(.ui, .innerHess2, .predNoLhs)
   c(
     list(inner = .inner, innerHess2 = .innerHess2, predNoLhs = .predNoLhs),

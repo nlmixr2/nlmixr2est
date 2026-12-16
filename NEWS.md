@@ -40,6 +40,11 @@
 
 ## Bug fixes
 
+- `saemControl(phi1Hessian = TRUE)` now uses the analytic eta-Hessian model in
+  a `dnorm()`/`dt()`/`dcauchy()` fit and with a bounded theta (such as a
+  residual `add.sd`), where it fell back to a finite-difference Hessian.  It is
+  built from the same log-density as the phi1 step's other models (#2034).
+
 - FOCEi now includes the gradient of an eta inside a `linCmt()` initial
   amount (`central(0) <- c0 * v`), which was missing, so such fits match the
   equivalent ODE model.  `fast = TRUE` falls back to the finite-difference

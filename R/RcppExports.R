@@ -739,6 +739,10 @@ saemPhi1RefineN_ <- function() {
     .Call(`_nlmixr2est_saemPhi1RefineN_`)
 }
 
+saemPhi1AnalyticHessN_ <- function() {
+    .Call(`_nlmixr2est_saemPhi1AnalyticHessN_`)
+}
+
 saemFsaveRefresh_ <- function() {
     .Call(`_nlmixr2est_saemFsaveRefresh_`)
 }

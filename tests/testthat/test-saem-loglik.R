@@ -138,6 +138,46 @@ nmTest({
     expect_gt(saemPhi1RefineN_(), .n0)
   })
 
+  test_that("saemControl(phi1Hessian=TRUE) solves innerHess2 in a dnorm() sugar fit (#2034)", {
+    mN <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd) + dnorm()
+      })
+    }
+    .h2 <- NULL
+    trace(
+      "rxUiGet.saemPhi1Inner",
+      exit = quote(.h2 <<- returnValue()$innerHess2),
+      where = asNamespace("nlmixr2est"),
+      print = FALSE
+    )
+    on.exit(untrace("rxUiGet.saemPhi1Inner", where = asNamespace("nlmixr2est")), add = TRUE)
+    .n0 <- saemPhi1AnalyticHessN_()
+    ctl <- saemControl(
+      nBurn = 20,
+      nEm = 20,
+      seed = 42L,
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      phi1Hessian = TRUE
+    )
+    f <- suppressMessages(suppressWarnings(nlmixr2(mN, theo_sd, est = "saem", control = ctl)))
+    expect_true(is.finite(f$objf))
+    expect_s3_class(.h2, "rxode2")
+    # the phi1 step scored its rows with the registered Hess2 peer
+    expect_gt(saemPhi1AnalyticHessN_(), .n0)
+  })
+
   test_that("a covariate-on-a-mu-ref-theta Gaussian twin still agrees with add() (#Phase6)", {
     # .saemPhi1TargetMap declines a covariate on a mu-referenced theta (v1
     # scope, see test-saem-phi1-inner.R), so this twin's phi1 step falls all

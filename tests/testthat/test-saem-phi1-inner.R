@@ -170,6 +170,53 @@ nmTest({
     .checkLlik(mC, .pars, function(z) stats::dcauchy(z, log = TRUE))
   })
 
+  test_that("saemPhi1Inner pairs innerHess2Llik with innerLlik for dnorm() sugar (#2034)", {
+    mN <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd) + dnorm()
+      })
+    }
+    .ui <- rxode2::rxUiDecompress(rxode2::rxode2(mN))
+    assign("control", saemControl(phi1Hessian = TRUE), envir = .ui)
+    .res <- .ui$saemPhi1Inner
+    expect_s3_class(.res$innerHess2, "rxode2")
+    expect_true(isTRUE(.res$ok))
+    .ev <- rxode2::et(amt = 320, time = 0) |> rxode2::et(seq(0.5, 24, by = 4))
+    .ev$DV <- 5
+    .pars <- c(
+      "THETA[1]" = 0.45,
+      "THETA[2]" = 1,
+      "THETA[3]" = 3.45,
+      "THETA[4]" = 0.7,
+      "ETA[1]" = 0.1,
+      "ETA[2]" = -0.05,
+      "ETA[3]" = 0.02
+    )
+    .pred <- function(mod, eta1 = .pars[["ETA[1]"]]) {
+      .p <- .pars
+      .p["ETA[1]"] <- eta1
+      suppressWarnings(rxode2::rxSolve(mod, .p, .ev, returnType = "data.frame"))
+    }
+    # the Hessian model scores the same log-density as the inner/pred models
+    .sH <- .pred(.res$innerHess2)
+    expect_equal(.sH$rx_pred_, .pred(.res$inner)$rx_pred_, tolerance = 1e-8)
+    expect_equal(.sH$rx_pred_, .pred(.res$predNoLhs)$rx_pred_, tolerance = 1e-5)
+    .h <- 1e-4
+    .fdHess <- (sum(.pred(.res$inner, .pars[["ETA[1]"]] + .h)$rx__sens_rx_pred__BY_ETA_1___) -
+      sum(.pred(.res$inner, .pars[["ETA[1]"]] - .h)$rx__sens_rx_pred__BY_ETA_1___)) /
+      (2 * .h)
+    expect_equal(sum(.sH$rx__d2pred_1_1__), .fdHess, tolerance = 1e-3)
+  })
+
   test_that("saemPhi1TargetMap resolves THETA[k]/ETA[k] -> phi column (#Phase4)", {
     .ui <- rxode2::rxUiDecompress(rxode2::rxode2(mLl))
     .res <- .ui$saemPhi1Inner

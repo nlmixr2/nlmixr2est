@@ -750,6 +750,8 @@ static std::vector<int> gPhi1FreeIx;
 // the mechanism executed rather than infer it from matching estimates alone
 // (evaluation criterion #2 in the plan).
 static long _saemPhi1RefineN = 0;
+// Diagnostic: refinements scored with the analytic innerHess2 (odeSlotHess2).
+static long _saemPhi1AnalyticHessN = 0;
 // Diagnostic: cached-prediction refreshes after a phi0 change (cumulative), and
 // the largest stale-vs-fresh prediction difference they replaced (last fit).
 static long _saemFsaveRefreshN = 0;
@@ -2265,6 +2267,7 @@ public:
     }
     phi1BackSolveMCOV();
     _saemPhi1RefineN++;
+    if (_saemPhi1WantHessian && _saemPhi1UseAnalyticHess) _saemPhi1AnalyticHessN++;
   }
 
   void set_fn(user_funct f) {
@@ -7842,6 +7845,9 @@ static double gPhi1Obj(const double *p) {
 
 //[[Rcpp::export]]
 long saemPhi1RefineN_() { return _saemPhi1RefineN; }
+
+//[[Rcpp::export]]
+long saemPhi1AnalyticHessN_() { return _saemPhi1AnalyticHessN; }
 
 //[[Rcpp::export]]
 Rcpp::NumericVector saemFsaveRefresh_() {
