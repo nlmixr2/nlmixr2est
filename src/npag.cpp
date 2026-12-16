@@ -7,6 +7,7 @@
 #include "np.h"
 #include "npCommon.h"
 #include "minqaC.h"
+#include "newtonStep.h"
 #include "imp.h"   // M-step helpers (impSetEta/impSetOmega/impMapPass/...) reused for finalization
 
 using namespace Rcpp;
@@ -172,20 +173,16 @@ static bool npRegressNewton(const arma::mat& support, const arma::vec& w, int co
     arma::mat Hr = H.submat(upos, upos);
     if (!gr.is_finite() || !Hr.is_finite()) break;
     arma::vec step;
-    double lm = 0.0;
-    bool ok = false;
-    for (int d = 0; d < 8 && !ok; ++d) {
-      arma::mat Hd = Hr;
-      Hd.diag() += lm;
-      ok = arma::rcond(Hd) > 1e-12 && arma::solve(step, Hd, gr) && step.is_finite();
-      lm = (lm == 0.0) ? 1e-6 * std::max(1.0, arma::max(arma::abs(Hr.diag()))) : lm * 100.0;
+    const double lm1 = 1e-6 * std::max(1.0, arma::max(arma::abs(Hr.diag())));
+    if (!newtonRidgeSolve(Hr, gr, step, NewtonRidge{0.0, lm1, 100.0, 1.0, 8}, arma::solve_opts::none, 1e-12)) {
+      break;
     }
-    if (!ok) break;
     NpThetaRestore start(regIdx);
     const std::vector<double>& th0 = start.th0;
     double ll1 = R_NegInf, rel = 0.0;
     arma::cube resp1;
-    for (double h = 1.0; h > 1e-3 && !start.keep; h *= 0.5) {
+    // h = 1, 1/2, ..., 2^-9: the steps above 1e-3
+    newtonBacktrack(1.0, 2.0, 10, [&](double h) {
       rel = 0.0;
       for (int j = 0; j < nr; ++j) {
         double v = th0[j] + h * step[j];
@@ -196,7 +193,8 @@ static bool npRegressNewton(const arma::mat& support, const arma::vec& w, int co
       }
       ll1 = npPosteriorCube(support, w, cores, &resp1);
       start.keep = std::isfinite(ll1) && ll1 >= ll - 1e-10 * std::fabs(ll);
-    }
+      return start.keep;
+    });
     if (!start.keep) break;
     gNpRegNewtonSteps++;
     double dll = ll1 - ll;
