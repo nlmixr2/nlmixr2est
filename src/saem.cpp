@@ -29,6 +29,7 @@
 #include "likPenalty.h"
 #include "stopFile.h"
 #include "likPenaltyOmega.h"
+#include "newtonStep.h"
 #include "uninformativeEtas.h"
 
 #define _(String) (String)
@@ -1038,11 +1039,13 @@ public:
     }
     mat curvature = scores * scores.t();
     if (!gradient.is_finite() || !curvature.is_finite()) return false;
-    if (!solve(step, curvature, -gradient, solve_opts::likely_sympd + solve_opts::no_approx)) {
-      curvature.diag() += 1e-8 * std::max(1.0, curvature.diag().max());
-      if (!solve(step, curvature, -gradient, solve_opts::likely_sympd + solve_opts::no_approx)) return false;
-    }
-    return step.is_finite();
+    return newtonRidgeSolveSaem(curvature, gradient, step);
+  }
+
+  // Newton direction from H step = -grad, with a small ridge when H is singular.
+  static bool newtonRidgeSolveSaem(const mat &H, const vec &grad, vec &step) {
+    return newtonRidgeSolve(H, -grad, step, NewtonRidge{0.0, 1e-8, 1.0, std::max(1.0, H.diag().max()), 2},
+                            solve_opts::likely_sympd + solve_opts::no_approx);
   }
 
   // a free intercept-only phi1 column: its mu IS the theta
@@ -1068,12 +1071,12 @@ public:
     auto obj = [&](const vec &d, vec *sl) { return phi1ShiftObjective(d, cols, sl); };
     if (!ncBhhhStep(obj, cols.n_elem, initial, step)) return;
     vec delta;
-    bool ok = false;
-    for (int attempt = 0; attempt < 8 && !ok; ++attempt, gain /= std::sqrt(2.0)) {
-      delta = gain * step;
-      ok = phi1ShiftObjective(delta, cols) < initial;
+    if (!newtonBacktrack(gain, std::sqrt(2.0), 8, [&](double t) {
+          delta = t * step;
+          return phi1ShiftObjective(delta, cols) < initial;
+        })) {
+      return;
     }
-    if (!ok) return;
     // eta = phi - mu and the omega estimate are unchanged by the shift
     vec D(nphi1, fill::zeros);
     D(cols) = delta;
@@ -1578,17 +1581,8 @@ public:
       _saemPhi0NewtonCheck = false;
       phi0NewtonCheck(par0, grad);
     }
-    if (!phi0NewtonSolve(H, grad, step)) return;
+    if (!newtonRidgeSolveSaem(H, grad, step)) return;
     phi0NewtonLineSearch(par0, lo, hi, step, f0, p, xmin);
-  }
-
-  // Newton direction from H step = -grad, with a small ridge when H is singular.
-  static bool phi0NewtonSolve(mat &H, const vec &grad, vec &step) {
-    if (!solve(step, H, -grad, solve_opts::likely_sympd + solve_opts::no_approx)) {
-      H.diag() += 1e-8 * std::max(1.0, H.diag().max());
-      if (!solve(step, H, -grad, solve_opts::likely_sympd + solve_opts::no_approx)) return false;
-    }
-    return step.is_finite();
   }
 
   // Projected step-halving: accept the first step that lowers the objective.
@@ -1596,20 +1590,17 @@ public:
                             const Rcpp::NumericVector &hi, const vec &step, double f0,
                             std::vector<double> &p, Rcpp::NumericVector &xmin) {
     const int nF = (int)gPhi0FreeIx.size();
-    double t = 1.0;
-    for (int ev = 0; ev < nonMuThetaMaxEval; ++ev, t *= 0.5) {
+    newtonBacktrack(1.0, 2.0, nonMuThetaMaxEval, [&](double t) {
       for (int fi = 0; fi < nF; ++fi) {
         const int c = gPhi0FreeIx[(size_t)fi];
         p[c] = std::min(std::max(par0[c] + t * step(fi), lo[c]), hi[c]);
       }
       _saemPhi0NewtonEvalN++;
-      const double v = phi0Objective(p.data());
-      if (v < f0) {
-        for (int c = 0; c < nphi0; c++) xmin[c] = p[c];
-        _saemPhi0NewtonN++;
-        return;
-      }
-    }
+      if (!(phi0Objective(p.data()) < f0)) return false;
+      for (int c = 0; c < nphi0; c++) xmin[c] = p[c];
+      _saemPhi0NewtonN++;
+      return true;
+    });
   }
 
   void refinePhi0Lik() {
@@ -7150,18 +7141,16 @@ private:
   // length (0 when no decrease), updating b and fcur
   template <class Obj>
   double penLineSearch(vec &b, const uvec &f, const vec &step, double &fcur, Obj obj) {
-    double t = 1.0;
-    for (int ls = 0; ls < 30; ++ls) {
+    double tKept = 0.0;
+    newtonBacktrack(1.0, 2.0, 30, [&](double t) {
       vec bn = b;
       bn(f) -= t * step;
       double fn = obj(bn);
-      if (R_FINITE(fn) && fn <= fcur) {
-        b = bn; fcur = fn;
-        return t;
-      }
-      t *= 0.5;
-    }
-    return 0.0;
+      if (!(R_FINITE(fn) && fn <= fcur)) return false;
+      b = bn; fcur = fn; tKept = t;
+      return true;
+    });
+    return tKept;
   }
 
   void do_mcmc(const int method,
@@ -7440,14 +7429,9 @@ private:
     if (!S.is_finite()) return;
     const double sc = std::max(1e-12, max(abs(S.diag())));
     mat L, Sj;
-    bool got = false;
-    // escalate the jitter; a subject that still will not factor falls back to
+    // escalate the jitter (1e-8 .. 1e-2); a subject that still will not factor falls back to
     // its own diagonal rather than dropping out of the kernel
-    for (double jit = 1e-8; jit <= 1e-2 && !got; jit *= 100.0) {
-      Sj = S;
-      Sj.diag() += jit * sc;
-      got = chol(L, Sj, "lower");
-    }
+    bool got = newtonRidgeChol(S, L, NewtonRidge{1e-8, 0.0, 100.0, sc, 4}, &Sj);
     if (!got) {
       Sj = diagmat(clamp(S.diag(), 1e-8 * sc, datum::inf));
       got = chol(L, Sj, "lower");
