@@ -1,7 +1,8 @@
 # At the estimates gill83 finds no step for the full finite-difference R, so each step
 # comes from the fallback search.  Searching up from a tiny step, it stopped at
 # |x|*1e-3 for om.eta.cl on this theo FOCE fit, where the probes' ETAs barely move,
-# and the SE was 14% off "analytic"; it now searches down from |x|*1.6e-2 (#1687).
+# and the SE was 14% off "analytic"; it now searches down from |x|*1.6e-2 and stops
+# where objective noise starts to dominate (#1687).
 nmTest({
   test_that("FOCE covMethod='r' steps clear the noise floor and agree with 'analytic' (#1687)", {
     skip_on_cran()

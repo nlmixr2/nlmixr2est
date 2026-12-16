@@ -8760,15 +8760,16 @@ static double fdHessOff(FdHessObj &obj, double *x, int i, int j, double hi, doub
   return fac*(fv[0] - fv[1] - fv[2] + fv[3])/(4*hi*hj);
 }
 
-// 3-point diagonal at the largest step the second difference has settled at: the step
-// starts at |x|*1.6e-2 and halves until two successive estimates agree to 1%, and the
-// larger of that pair goes to *h (the largest step when none agree).  Searching up from
-// a tiny step stopped on a plateau of the objective's noise floor, where the probes'
-// ETAs barely move, and overstated R (#1687).
+// 3-point diagonal by a step search down from |x|*1.6e-2, halving while successive
+// estimates change by less each time (truncation); it stops at a pair within 1%, or
+// once the change grows (objective noise), and keeps the larger step of the closest
+// pair (the largest step if none is finite).  Searching up from a tiny step stopped on
+// noise, where the probes' ETAs barely move, and overstated R (#1687).
 static double fdHessDiagHalving(FdHessObj &obj, double *x, int i, double f0, double fac,
                                 double *h) {
   double xi = x[i], base = std::max(std::fabs(xi), 1e-3);
   double hi = base * 1.6e-2, hPrev = NA_REAL, d2prev = NA_REAL, d2Use = NA_REAL;
+  double best = R_PosInf;
   *h = hi;
   for (int s = 0; s < 6; ++s) {
     x[i] = xi + hi;
@@ -8781,10 +8782,13 @@ static double fdHessDiagHalving(FdHessObj &obj, double *x, int i, double f0, dou
         *h = hi;
         d2Use = d2;
       }
-      if (R_FINITE(d2prev) && std::fabs(d2 - d2prev) <= 0.01 * std::fabs(d2prev)) {
+      if (R_FINITE(d2prev)) {
+        double chg = std::fabs(d2 - d2prev) / std::max(std::fabs(d2prev), DBL_MIN);
+        if (chg > best) break;
+        best = chg;
         *h = hPrev;
         d2Use = d2prev;
-        break;
+        if (chg <= 0.01) break;
       }
       d2prev = d2;
       hPrev = hi;
