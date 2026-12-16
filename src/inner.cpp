@@ -72,6 +72,7 @@ static std::atomic<int> _innerParallel{0};
 #include "likContribUtil.h"
 #include "likPenalty.h"
 #include "likPenaltyOmega.h"
+#include "newtonStep.h"
 #define NLMIXR_MAX_CONTRIB 16
 static const nlmixrLikContrib* _nlmixrContrib[NLMIXR_MAX_CONTRIB] = {NULL};
 static int _nlmixrNContrib = 0;
@@ -1713,6 +1714,7 @@ struct focei_ind {
   int stickyRecalcN2=0;
   int parWarnBadHess=0;  // deferred "non-positive definite Hessian" warning
   int parErrorNoEta=0;   // deferred "could not find best eta" error
+  int parWarnBadSolve=0; // deferred "bad solve during optimization" warning
   double curF;
   double curT;
   double *curS;
@@ -4011,8 +4013,14 @@ double likInner0(double *eta, int id) {
           fInd->llik += (fInd->nNonNormal - fInd->nCensLl)*M_LN_SQRT_2PI;
         }
       } else if (op_focei.fo == 1) {
-        if (anyCens) stop("FO censoring not supported.");
-        if (anyNonNormal) stop("Generalized llik for FO is not supported");
+        if (anyCens || anyNonNormal) {
+          // R's stop() only off a worker thread; inside a parallel region fail the subject
+          if (_innerParallel.load(std::memory_order_acquire) == 0) {
+            if (anyCens) stop("FO censoring not supported.");
+            stop("Generalized llik for FO is not supported");
+          }
+          return likInner0Fail(fInd);
+        }
         // Only the first k rows are observations; rows for mtime()/evid 9 records
         // stay zero and would make Ci singular.  No observations adds nothing.
         const arma::uword nObsFo = (arma::uword)k;
@@ -4025,8 +4033,8 @@ double likInner0(double *eta, int id) {
           mat cholCi = cholSE__(Ci, op_focei.cholSEtol);
           mat CiInv;
           bool success  = inv(CiInv, trimatu(cholCi));
-          if (!success){
-            CiInv = pinv(trimatu(cholCi));
+          if (!success && !pinv(CiInv, mat(trimatu(cholCi)))) {
+            return likInner0Fail(fInd);
           }
           CiInv = CiInv * CiInv.t();
           // 2*sum(log(diag(chol(Ci))))
@@ -4508,6 +4516,8 @@ bool calcEtaHessian(double *eta, int likId, int id,
   if (!op_focei.needOptimHess) penEtaHessAdd(H, id, eta, fInd);
   hessEigNote(id, H, conditional, forOptimization);
   if (conditional && forOptimization && innerOptTrustFamily(op_focei.innerOpt)) return H.is_finite();
+  // the factorizations below throw on a non-finite H, and this runs on worker threads
+  if (!H.is_finite()) return false;
   etaHessNearPd(H);
   if (fInd->doChol) {
     arma::mat Hout, Hin = H;
@@ -4659,6 +4669,64 @@ static bool refineFocePlusEta(double *eta, int id) {
   }
 }
 
+// Size of the Newton step H^-1 g scaled by 1 / lambda_min(H): how far log det H is from its value at the
+// mode.  NaN when H is not positive definite or the solve fails.
+static double etaNewtonCondStep(const mat &H, const arma::vec &g, arma::vec &s) {
+  arma::vec ev;
+  if (!g.is_finite() || !arma::eig_sym(ev, H) || !(ev.min() > 0.0) ||
+      !arma::solve(s, H, g, arma::solve_opts::no_approx)) {
+    return NA_REAL;
+  }
+  return arma::norm(s, 2) / ev.min();
+}
+
+// Newton polish of one subject's inner mode, by the conditioning of its Hessian.  n1qn1 stops on a
+// coordinate-step test, which says nothing about the objective: the Laplace objective is 2 f + log det H
+// and, at a mode known to delta = H^-1 g, log det H is off by about (d log det H / d eta) delta ~
+// |delta| / lambda_min.  Take exact-Hessian Newton steps while |H^-1 g| / lambda_min exceeds the
+// objective tolerance (10^-sigdig); a subject that passes the test is not touched.  A step is kept
+// when it shrinks the Newton step and does not raise the inner objective, so noise in the solve
+// cannot make it walk away.  H, H0 and lik are updated at the polished eta.
+static void etaNewtonPolish(double *eta, int id, focei_ind *fInd, rx_solving_options_ind *ind,
+                            int likId, mat &H, mat &H0, double &lik) {
+  const int neta = op_focei.neta;
+  // below 1e-4 the Hessian's own finite-difference noise (a few 1e-4 of the objective) decides, not the mode
+  const double tol = std::max(op_focei.epsilon, 1e-4);
+  if (!R_FINITE(tol) || tol <= 0.0) return;
+  arma::vec s, etaOld(eta, neta);
+  const double size0 = etaNewtonCondStep(H, arma::vec(fInd->lp, neta), s);
+  if (!(size0 > tol)) return;
+  double f = -lik;
+  etaNewtonPolishLoop(
+    4, tol, 0.5 * tol, 1.0, true, f, size0,
+    [&](double &f1) {
+      etaOld = arma::vec(eta, neta);
+      arma::vec etaNew = etaOld - s;
+      f1 = likInner0(etaNew.memptr(), id);
+      std::copy(etaNew.begin(), etaNew.end(), eta);
+      return true;
+    },
+    [&]() {
+      // the step at the trial under the current H: its 1 / lambda_min is the same, so this compares |s|
+      arma::vec s1;
+      return etaNewtonCondStep(H, arma::vec(fInd->lp, neta), s1);
+    },
+    [&](double &size) {
+      mat Hn(neta, neta, fill::zeros), Hn0(neta, neta, fill::zeros);
+      if (!calcEtaHessian(eta, likId, id, fInd, ind, Hn, Hn0)) return false;
+      H = Hn;
+      H0 = Hn0;
+      size = etaNewtonCondStep(H, arma::vec(fInd->lp, neta), s);
+      return true;
+    },
+    [&]() {
+      // put the eta and the solve state back at the last kept point
+      std::copy(etaOld.begin(), etaOld.end(), eta);
+      likInner0(eta, id);
+    });
+  lik = -f;
+}
+
 double LikInner2(double *eta, int likId, int id) {
   focei_ind *fInd = &(inds_focei[id]);
   if (!refineFocePlusEta(eta,id)) {
@@ -4691,6 +4759,13 @@ double LikInner2(double *eta, int likId, int id) {
     if (!calcEtaHessian(eta, likId, id, fInd, ind, H, H0)) {
       return NA_REAL;
     }
+    // A subject whose inner Hessian is nearly singular carries an objective error of about
+    // |H^-1 g| / lambda_min (log det H moves with the mode as 1/lambda), however small the
+    // inner optimizer's own stopping test was.
+    if (_aqn <= 1 && likId == 0 && eta == fInd->eta && op_focei.needOptimHess &&
+        op_focei.maxInnerIterations > 0) {
+      etaNewtonPolish(eta, id, fInd, ind, likId, H, H0, lik);
+    }
     if (_finalObfCalc) {
       std::copy(H.begin(), H.end(),
                 op_focei.gH + id*op_focei.neta*op_focei.neta);
@@ -4716,8 +4791,7 @@ double LikInner2(double *eta, int likId, int id) {
       if (op_focei.aqCenter == 2) {
         // prior N(0, Omega): S*S' = Omega, so log|S| cancels 0.5*log|Omega^-1|
         arma::mat U;
-        if (!arma::chol(U, curOmegaInv())) return NA_REAL;
-        S = arma::inv(arma::trimatu(U));
+        if (!arma::chol(U, curOmegaInv()) || !arma::inv(S, arma::trimatu(U))) return NA_REAL;
         // a weighted prior (etaPriorWeight) is not the Omega the log-det holds
         logDetS = op_focei.etaPriorWOn ? -arma::sum(arma::log(U.diag())) :
           -curLogDetOmegaInv5();
@@ -5188,36 +5262,40 @@ static inline int innerEval(int id){
 static bool trustPolishEta(int id, focei_ind *fInd, int npar, const std::vector<double> &parscale,
                            arma::vec step, double dist, double &f) {
   std::vector<double> x0(npar), x1(npar), g1(npar), h1((size_t)npar * npar);
-  bool accepted = false;
-  for (int k = 0; k < 4 && dist > op_focei.trustFterm; k++) {
-    std::copy(fInd->x, fInd->x + npar, x0.begin());
-    for (int i = 0; i < npar; i++) x1[i] = x0[i] + step[i];
-    double f1 = R_PosInf;
-    if (trustInnerObjfun(npar, x1.data(), &f1, g1.data(), h1.data(), (void*)(&id)) != 0 ||
-        !R_FINITE(f1) || f1 > f) {
-      std::copy(x0.begin(), x0.end(), fInd->x);
-      fInd->badSolve = 0;
-      break;
-    }
-    f = f1;
-    std::copy(g1.begin(), g1.end(), fInd->g);
-    accepted = true;
-    op_focei.nTrustPolish.fetch_add(1, std::memory_order_relaxed);
-    arma::mat Hk(h1.data(), npar, npar, false, true);
-    arma::vec gk(g1.data(), npar, false, true);
-    if (!arma::solve(step, Hk, -gk, arma::solve_opts::no_approx) ||
-        arma::dot(gk, step) >= 0) break;
+  auto scaledLen = [&](const arma::vec &st) {
     double d2 = 0.0;
     for (int i = 0; i < npar; i++) {
-      double si = step[i] * parscale[i];
+      double si = st[i] * parscale[i];
       d2 += si * si;
     }
-    double distNew = std::sqrt(d2);
-    // a step that stops shrinking is at the solve's noise floor
-    if (!(distNew < 0.5 * dist)) break;
-    dist = distNew;
-  }
-  return accepted;
+    return std::sqrt(d2);
+  };
+  // a step that stops shrinking is at the solve's noise floor
+  const int kept = etaNewtonPolishLoop(
+    4, op_focei.trustFterm, 0.0, 0.5, false, f, dist,
+    [&](double &f1) {
+      std::copy(fInd->x, fInd->x + npar, x0.begin());
+      for (int i = 0; i < npar; i++) x1[i] = x0[i] + step[i];
+      return trustInnerObjfun(npar, x1.data(), &f1, g1.data(), h1.data(), (void*)(&id)) == 0;
+    },
+    [&]() {
+      arma::mat Hk(h1.data(), npar, npar, false, true);
+      arma::vec gk(g1.data(), npar, false, true);
+      if (!arma::solve(step, Hk, -gk, arma::solve_opts::no_approx) || arma::dot(gk, step) >= 0) {
+        return (double)NA_REAL;
+      }
+      return scaledLen(step);
+    },
+    [&](double &) {
+      std::copy(g1.begin(), g1.end(), fInd->g);
+      op_focei.nTrustPolish.fetch_add(1, std::memory_order_relaxed);
+      return true;
+    },
+    [&]() {
+      std::copy(x0.begin(), x0.end(), fInd->x);
+      fInd->badSolve = 0;
+    });
+  return kept > 0;
 }
 
 static inline int innerOpt1(int id, int likId) {
@@ -6761,6 +6839,8 @@ static inline void resetToZeroWithoutOpt(focei_ind *indF, int& id) {
     indF->lik[0] = NA_REAL;
     if (_innerParallel.load(std::memory_order_acquire) == 0) {
       warning(_("bad solve during optimization"));
+    } else {
+      indF->parWarnBadSolve = 1; // deferred to post-parallel
     }
   }
 }
@@ -6769,6 +6849,7 @@ static inline void innerOptId(int id) {
   focei_ind *indF = &(inds_focei[id]);
   indF->parWarnBadHess = 0;
   indF->parErrorNoEta = 0;
+  indF->parWarnBadSolve = 0;
   if (!innerOpt1(id, 0)) {
     // First try resetting ETA
     if (didInnerResetFail(indF, id)) {
@@ -7267,12 +7348,15 @@ void innerOpt() {
 
     if (_doParallel) {
       // --- Post-parallel: deferred error handling ---
+      bool badSolve = false;
       for (int id = 0; id < nsub; id++) {
         focei_ind *indF = &(inds_focei[id]);
         if (indF->parErrorNoEta) {
           stop("Could not find the best eta even hessian reset and eta reset for ID %d.", id+1);
         }
+        badSolve = badSolve || indF->parWarnBadSolve;
       }
+      if (badSolve) warning(_("bad solve during optimization"));
       // --- Post-parallel: recompute etaM/etaS from per-subject etas ---
       if (op_focei.neta > 0) {
         std::fill(op_focei.etaM.begin(), op_focei.etaM.end(), 0.0);
