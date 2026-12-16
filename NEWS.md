@@ -9,8 +9,20 @@
   so FOCEi or a different parameterization is a better choice.  Mixture fits
   name each subject once.  Objective and estimates are unchanged.
 
+- `ll()` / Laplace fits with `fast = TRUE` and censored data (`CENS` / `LIMIT`,
+  M2/M3/M4) now get the analytic outer gradient when every endpoint is an
+  untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
+
 ## Performance
 
+- The forward analytic gradient of `ll()` / Laplace fits (`fast = TRUE`) no longer compiles the
+  second- and third-order derivatives of the log-density as expanded output lines.  The outer
+  model carries the few arguments of the log-density (prediction and scale of a Gaussian
+  endpoint, the rate of a count family, the subexpressions of a free `ll()` expression) with
+  their derivatives and the partials of the log-density in them, and one C++ function applies the
+  chain rule.  Values equal the former ones to round-off; set-up time and the size of the outer
+  model's C file drop.  A `linCmt()` carry, or a log-density that does not split, keeps the former
+  lines.
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
   direction stride to the number of directions, rounded up to a power of two,
   instead of the default 16, which zeroed several thousand doubles per record
@@ -67,6 +79,10 @@
   tolerance is kept, and a per-subject finite difference with a leg that did
   not solve is repeated at the fit's tolerance, or the gradient is declined,
   instead of using a one-sided difference.
+- `est = "saem"` with M4 censoring (`CENS` plus a finite `LIMIT`) fitted every
+  censored row with `LIMIT = 0`, whatever the data said, and stopped with
+  "'limit' cannot equal 'dv'" when `LIMIT` was 0.  The SAEM kernel now keeps the
+  data's DV when it translates the data again.
 
 - The table columns of a fit with a bounded-transformed theta (a bounded
   theta under `saem`, or a mu5 `(1 + clSex*SEX)` effect) are computed from the
