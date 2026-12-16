@@ -150,14 +150,19 @@ nmTest({
   test_that("logit/probit endpoints warn with the count of DV outside bounds", {
     .msg <- "^3 DV outside \\(0, 1\\) on logit endpoint 'p'$"
     expect_warning(.run(.mkB("p ~ logitNorm(add.sd, 0, 1)"), .dB), .msg)
-    expect_warning(
-      .run(.mkB("p ~ add(add.sd) + logitNorm(NA, 0, 1) + yeoJohnson(lam)"), .dB),
-      "on logit \\+ yeoJohnson endpoint"
+    .comb <- c(
+      "logit + yeoJohnson" = "logitNorm(NA, 0.1, 1) + yeoJohnson(lam)",
+      "logit + boxCox" = "logitNorm(NA, 0.1, 1) + boxCox(lam)",
+      "probit + yeoJohnson" = "probitNorm(NA, 0.1, 1) + yeoJohnson(lam)",
+      "probit + boxCox" = "probitNorm(NA, 0.1, 1) + boxCox(lam)"
     )
-    expect_warning(
-      .run(.mkB("p ~ add(add.sd) + probitNorm(NA, 0, 1) + boxCox(lam)"), .dB),
-      "^3 DV outside .* on probit \\+ boxCox endpoint"
-    )
+    for (.tr in names(.comb)) {
+      expect_warning(
+        .run(.mkB(paste0("p ~ add(add.sd) + ", .comb[[.tr]])), .dB),
+        paste0("^3 DV outside \\(0.1, 1\\) on ", gsub("+", "\\+", .tr, fixed = TRUE), " endpoint 'p'$"),
+        info = .tr
+      )
+    }
     expect_lt(nchar("100000 DV outside (0.001, 1000) on probit + yeoJohnson endpoint 'a_name'"), 75)
   })
 
@@ -182,5 +187,26 @@ nmTest({
     expect_no_warning(.run(.mkB("p ~ logitNorm(add.sd, 0, 1)"), .d))
     .d$CENS[4] <- 0
     expect_warning(.run(.mkB("p ~ logitNorm(add.sd, 0, 1)"), .d), "^1 DV outside")
+  })
+
+  test_that("a logit endpoint among several is matched by CMT or DVID", {
+    .two <- rxode2::rxode2(function() {
+      ini({
+        tv <- 0
+        a1 <- 0.7
+        a2 <- 0.7
+      })
+      model({
+        e1 <- tv
+        e1 ~ add(a1)
+        e2 <- expit(tv)
+        e2 ~ logitNorm(a2, 0, 1)
+      })
+    })
+    .d <- data.frame(ID = 1, TIME = 1:4, DV = c(-1, 2, 0.5, 1), CMT = c("e1", "e1", "e2", "e2"))
+    expect_warning(.run(.two, .d), "^1 DV outside \\(0, 1\\) on logit endpoint 'e2'$")
+    .d$CMT <- NULL
+    .d$DVID <- c(1, 1, 2, 2)
+    expect_warning(.run(.two, .d), "^1 DV outside \\(0, 1\\) on logit endpoint 'e2'$")
   })
 })
