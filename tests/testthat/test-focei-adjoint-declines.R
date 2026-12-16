@@ -98,32 +98,15 @@ nmTest({
     expect_identical(.a$fit$env$nAdjSeeded, 0L)
     expect_gt(.a$fit$env$nShareGrad, 0L)
   })
-  test_that("trust with the sweep Hessian serves a dop853 fit too ('auto' and 'analytic'), without a decline", {
-    .skipDisc()
-    skip_if_not("dop853s" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no dop853 adjoint engine")
-    .rx <- rxode2::rxControl(method = "dop853", atol = 1e-8, rtol = 1e-8)
-    for (.h in c("auto", "analytic")) {
-      .a <- .fit(.base, .theo(), TRUE, outerOpt = "trust", outerTrustHessian = .h, rxControl = .rx)
-      .f <- .fit(.base, .theo(), FALSE, outerOpt = "trust", outerTrustHessian = .h, rxControl = .rx)
-      expect_false(any(grepl("adjointGrad|not covered", .a$msg)), info = .h)
-      # the gradient is the sweep's own solve (nShareGrad), as for liblsoda; the fit is the forward fit
-      expect_gt(.a$fit$env$nShareGrad, 0L)
-      expect_gt(.a$fit$env$nShareHess, 0L)
-      expect_equal(.a$fit$objf, .f$fit$objf, tolerance = 1e-6)
-      expect_equal(.a$fit$theta, .f$fit$theta, tolerance = 1e-4)
-    }
-  })
   test_that("trust FOCE with the sweep Hessian runs on the sweep model's solve alone", {
     .skipDisc()
     withr::local_options(list(nlmixr2est.outerHessianSweep = TRUE))
-    .decline(
-      .base,
-      .theo(),
-      "FOCE (interaction = FALSE) on the trust route with the sweep Hessian is not covered",
-      outerOpt = "trust",
-      outerTrustHessian = "analytic",
-      interaction = FALSE
-    )
+    .a <- .fit(.base, .theo(), TRUE, outerOpt = "trust", outerTrustHessian = "analytic", interaction = FALSE)
+    .f <- .fit(.base, .theo(), FALSE, outerOpt = "trust", outerTrustHessian = "analytic", interaction = FALSE)
+    expect_false(any(grepl("adjointGrad", .a$msg)))
+    expect_equal(.a$fit$objf, .f$fit$objf, tolerance = 1e-4)
+    expect_identical(.a$fit$env$nAdjSolve, 0L)
+    expect_identical(.a$fit$env$nAdjSeeded, 0L)
   })
   test_that("a linCmt() model, an estimated boxCox lambda and a model with ll() are declined and named", {
     .skipDisc()

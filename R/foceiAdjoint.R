@@ -356,11 +356,6 @@
         "etaPolish is not covered (etaPolish = \"none\")"
       }
     },
-    foceTrust = function(x) {
-      if (as.integer(rxode2::rxGetControl(x$ui, "interaction", 1L)) == 0L && .foceiAdjointSweepOnly(x$ui)) {
-        "FOCE (interaction = FALSE) on the trust route with the sweep Hessian is not covered"
-      }
-    },
     agq = function(x) {
       if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 0L)) > 0L) "AGQ or Laplace (nAGQ > 0) is not covered"
     },
