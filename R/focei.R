@@ -4886,7 +4886,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 15: the fast gradient's augmented model integrates only the eta x direction second-order rows.
   ## Version 16: the augmented models declare the inner linCmt() carry states (#1583).
   ## Version 17: the ll() outer model integrates the third-order eta x eta x dir states once per unordered triple.
-  .cacheFormat <- 17L
+  ## Version 18: the ll() outer model carries the log-density arguments u instead of the expanded rx_f2_/rx_f3_ lines.
+  .cacheFormat <- 18L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -4936,6 +4937,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .foceType,
     .agqNodes,
     .constCovs,
+    # censored data adds the censoring arguments to the ll() outer model
+    if (.fast && .foceiLapCensOn(.ui)) "lapCens",
     .foceiSigmaSkip(.ui),
     # extended mu-referencing: the toggle and which thetas are fixed decide the reuse
     .foceiMuRefExt(.ui),
@@ -6973,17 +6976,14 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # out-of-scope cases (censoring, nAGQ>1, IOV), where the augmented `..outer` model
     # cannot supply the gradient and the fit uses finite
     # differences.  (linCmt() models are downgraded below.)
-    # Censoring is one of the out-of-scope cases, but `.foceiLLGradInScope()`
-    # only sees the model.  A censored row's contribution is REPLACED by
-    # doCensT1()/doCensNormal1() (#992), so neither the augmented outer-gradient
-    # model nor the exact 2nd-order inner Hessian -- both built from the
-    # UNCENSORED log-density -- describes it.  gradPooledCoreLL refuses such a
-    # fit at run time already; downgrading here takes the inner Hessian down
-    # with it and says why.
+    # Censored data only stays fast when every endpoint is an untransformed Gaussian
+    # (.foceiLapCensOk): the outer model then carries the prediction and variance of a
+    # censored row (#1902).  `.foceiLLGradInScope()` only sees the model, so the data
+    # is checked here.
     if (
       isTRUE(.control$fast) &&
         (!.foceiLLGradInScope(.ui) ||
-          .nlmixrDataHasCens(env$data))
+          (.nlmixrDataHasCens(env$data) && !.foceiLapCensOk(.ui)))
     ) {
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")
       .control <- .foceiDowngradeFast(.control)
@@ -7306,6 +7306,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       }
     }
   })
+  # censored rows get their own arguments in the ll() outer model, built before the data is processed
+  rxode2::rxAssignControlValue(ui, "foceiOuterCens", .nlmixrDataHasCens(env$data))
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE)) && !.foceiSensPruneData(env$data)) {
     rxode2::rxAssignControlValue(ui, "sensPrune", FALSE)
