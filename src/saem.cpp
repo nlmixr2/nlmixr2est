@@ -4066,11 +4066,7 @@ public:
     // annealing and (msaem) the split-ETA separation phase ends
     autoStopIter = -1;
     int autoStopStart = std::max(nPhase1, 0);
-    // a phi0 refined from the first iteration never samples, so its variance
-    // annealing does not move the estimate and the window need not wait for it
-    const bool phi0RefinedAll = phi0RefineStart == 0 &&
-      (distribution == 4 || nonMuThetaRegress);
-    if (nphi0 > 0 && !phi0RefinedAll) autoStopStart = std::max(autoStopStart, niter_phi0);
+    if (nphi0 > 0) autoStopStart = std::max(autoStopStart, niter_phi0);
     if (nMix > 1 && mixSampleMethod == 1) autoStopStart = std::max(autoStopStart, (int)(0.8 * niter));
     if (autoStopOn) {
       _autoStop.init(autoStopWindow, autoStopConsec, autoStopRtol, autoStopAtol,
