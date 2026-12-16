@@ -2392,7 +2392,8 @@
       rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L),
       if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(llik)) "|llk",
-      if (minimal) "|min"
+      if (minimal) "|min",
+      if (isTRUE(third) && .foceiLapCensOn(ui)) "|cens"
     ),
     error = function(e) NULL
   )
@@ -2637,12 +2638,16 @@
       if (isTRUE(third) && order >= 2L && is.null(.lcc) && .ne > 0L && all(startsWith(dirs[seq_len(.ne)], "ETA_"))) {
         .lapU <- tryCatch(
           {
-            .sp <- .foceiLapSplit(
-              .pred,
-              c(.st, dirs),
-              preds = .foceiEndpointPreds(ui, .s),
-              states = .st,
-              cmts = .foceiEndpointCmts(ui)
+            .sp <- .foceiLapCensNodes(
+              .foceiLapSplit(
+                .pred,
+                c(.st, dirs),
+                preds = .foceiEndpointPreds(ui, .s),
+                states = .st,
+                cmts = .foceiEndpointCmts(ui)
+              ),
+              ui,
+              .s
             )
             for (.cd in if (is.null(.sp)) character(0) else .covDirs) {
               .m <- .covMap[[.cd]]
@@ -2895,6 +2900,7 @@
         }
         .lp <- .foceiLapPartials(.lapU, if (is.null(.P3)) 2L else 3L, .toRx)
         .lapCols <- .foceiLapCols(.nA, dirs, .ne, .P2, .P3, sub("=.*$", "", .lapL), names(.lp), .triv)
+        .lapCols$cens <- .lapU$syms[.lapU$cens]
         .lapL <- c(.lapL, paste0(names(.lp), "=", .lp))
         # the first derivative of the log-density is the same chain: sum_k G_k u_k,p (a covariate direction
         # keeps its scaled line)
