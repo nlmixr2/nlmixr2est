@@ -54,12 +54,12 @@ nmTest({
     })
   }
 
-  .lhsStoreLl <- function() {
+  .lhsStoreCens <- function() {
     ini({
       tka <- 0.45
       tcl <- 1
       tv <- 3.45
-      lsd <- log(0.7)
+      add.sd <- 0.7
       eta.ka ~ 0.6
       eta.cl ~ 0.3
       eta.v ~ 0.1
@@ -68,9 +68,8 @@ nmTest({
       ka <- exp(tka + eta.ka)
       cl <- exp(tcl + eta.cl)
       v <- exp(tv + eta.v)
-      sd <- exp(lsd)
       cp <- linCmt()
-      ll(err) ~ -lsd - 0.5 * log(2 * pi) - 0.5 * ((DV - cp) / sd)^2
+      cp ~ add(add.sd) + dnorm()
     })
   }
 
@@ -90,15 +89,15 @@ nmTest({
       expect_equal(.off$n, 0)
       expect_identical(.on[-1], .off[-1])
     }
-    # a censored general likelihood keeps saem's own model and reads the
+    # a censored dnorm() endpoint keeps saem's own model and reads the
     # censoring columns of the stored row too
     .cens <- nlmixr2data::theo_sd
     .cens$CENS <- 0
     .w <- .cens$EVID == 0 & .cens$DV < 1
     .cens$CENS[.w] <- 1
     .cens$DV[.w] <- 1
-    .on <- .lhsStoreFit(.lhsStoreLl, .cens, TRUE)
-    .off <- .lhsStoreFit(.lhsStoreLl, .cens, FALSE)
+    .on <- .lhsStoreFit(.lhsStoreCens, .cens, TRUE)
+    .off <- .lhsStoreFit(.lhsStoreCens, .cens, FALSE)
     expect_gt(.on$n, 0)
     expect_identical(.on[-1], .off[-1])
   })
