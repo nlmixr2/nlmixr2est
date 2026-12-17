@@ -182,8 +182,10 @@
   solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
   message, or the fit stopped with "the ODE solve failed for every subject" when all subjects were like this.
 - The analytic outer gradient (`fast = TRUE`) put the transform Jacobian of an
-  estimated `boxCox()`/`yeoJohnson()` lambda on the wrong parameter when a
-  random effect had no mu-referenced theta; it now goes on the lambda (#1667).
+  estimated `boxCox()`/`yeoJohnson()` lambda on the wrong parameter when the
+  structural thetas and the sensitivity directions did not pair up one to one
+  (a random effect with no mu-referenced theta, or a covariate coefficient
+  that shares its random effect's direction); it now goes on the lambda (#1667).
 - An estimated `boxCox()`/`yeoJohnson()` lambda next to another endpoint with
   a (fixed) lambda transform now keeps the finite-difference outer gradient:
   the analytic one (`fast = TRUE`) charged that endpoint's DV move and
