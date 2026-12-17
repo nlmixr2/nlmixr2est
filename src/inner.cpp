@@ -3417,6 +3417,13 @@ void likInner0TrialBegin() {
 void likInner0TrialEnd() { _likInner0TrialDepth.fetch_sub(1, std::memory_order_relaxed); }
 int likTrialRelaxN() { return _likTrialRelaxN.load(std::memory_order_relaxed); }
 int likTrialScopeN() { return _likTrialScopeN.load(std::memory_order_relaxed); }
+void likTolState(double& atol, double& rtol, std::vector<double>& tolFactor) {
+  rxGetSolveAtolRtol(&atol, &rtol);
+  rx = getRxSolve_();
+  tolFactor.resize(getRxNsub(rx));
+  for (size_t i = 0; i < tolFactor.size(); ++i)
+    tolFactor[i] = getIndTolFactor(getSolvingOptionsInd(rx, (int)i));
+}
 
 // Solve `slot` for one subject, retrying a bad solve with only this subject's
 // tolerance loosened (the global factor races under a subject-parallel loop) and
@@ -25831,13 +25838,10 @@ List npBuildPsiTrial_(NumericMatrix etaPoints, int cores, bool trial) {
   NumericMatrix psi = npBuildPsi(etaPoints, cores);
   scope.reset();
   double atol = NA_REAL, rtol = NA_REAL;
-  rxGetSolveAtolRtol(&atol, &rtol);
-  rx = getRxSolve_();
-  int nsub = (int)getRxNsub(rx);
-  NumericVector tolFactor(nsub);
-  for (int i = 0; i < nsub; ++i) tolFactor[i] = getIndTolFactor(getSolvingOptionsInd(rx, i));
+  std::vector<double> tolFactor;
+  likTolState(atol, rtol, tolFactor);
   return List::create(_["psi"] = psi, _["atol0"] = atol0, _["rtol0"] = rtol0,
-                      _["atol"] = atol, _["rtol"] = rtol, _["tolFactor"] = tolFactor);
+                      _["atol"] = atol, _["rtol"] = rtol, _["tolFactor"] = wrap(tolFactor));
 }
 
 // ===========================================================================

@@ -152,6 +152,27 @@ struct NpRegNewtonOff {
   ~NpRegNewtonOff() { gNpRegNewton = true; }
 };
 
+// One step-halving trial: sets the thetas regIdx to th0 + h * step clamped to
+// [lo, hi] and returns the marginal likelihood there; rel gets the largest
+// relative theta move.  The halving may reject it, so its solve retries stay per
+// subject (#2114).
+static double npRegressTrial(const arma::mat& support, const arma::vec& w, int cores,
+                             const std::vector<int>& regIdx, const std::vector<double>& th0,
+                             const arma::vec& step, double h,
+                             const std::vector<double>& lo, const std::vector<double>& hi,
+                             arma::cube& resp, double& rel) {
+  rel = 0.0;
+  for (size_t j = 0; j < regIdx.size(); ++j) {
+    double v = th0[j] + h * step[j];
+    if (j < lo.size() && std::isfinite(lo[j])) v = std::max(v, lo[j]);
+    if (j < hi.size() && std::isfinite(hi[j])) v = std::min(v, hi[j]);
+    rel = std::max(rel, std::fabs(v - th0[j]) / std::max(1.0, std::fabs(th0[j])));
+    impSetThetaAll(regIdx[j], v);
+  }
+  LikInner0TrialScope trial;
+  return npPosteriorCube(support, w, cores, &resp);
+}
+
 // Newton iterations on the thetas regIdx (regressors and scored residual thetas,
 // all with sensitivity columns) against the marginal likelihood with the support
 // and weights held, from the exact theta sensitivities (event jump sensitivities
@@ -186,15 +207,7 @@ static bool npRegressNewton(const arma::mat& support, const arma::vec& w, int co
     arma::cube resp1;
     // h = 1, 1/2, ..., 2^-9: the steps above 1e-3
     newtonBacktrack(1.0, 2.0, 10, [&](double h) {
-      rel = 0.0;
-      for (int j = 0; j < nr; ++j) {
-        double v = th0[j] + h * step[j];
-        if (j < (int)lo.size() && std::isfinite(lo[j])) v = std::max(v, lo[j]);
-        if (j < (int)hi.size() && std::isfinite(hi[j])) v = std::min(v, hi[j]);
-        rel = std::max(rel, std::fabs(v - th0[j]) / std::max(1.0, std::fabs(th0[j])));
-        impSetThetaAll(regIdx[j], v);
-      }
-      ll1 = npPosteriorCube(support, w, cores, &resp1);
+      ll1 = npRegressTrial(support, w, cores, regIdx, th0, step, h, lo, hi, resp1, rel);
       start.keep = std::isfinite(ll1) && ll1 >= ll - 1e-10 * std::fabs(ll);
       return start.keep;
     });
@@ -1094,4 +1107,28 @@ Rcpp::List npThetaSensScore_(arma::mat support, arma::vec w, Rcpp::IntegerVector
   std::vector<int> sensIdx = impThetaSensIdxVec();
   return Rcpp::List::create(Rcpp::Named("ll") = ll, Rcpp::Named("g") = g,
                             Rcpp::Named("H") = H, Rcpp::Named("idx") = sensIdx);
+}
+
+// Test hook on a set-up inner problem: one npRegressNewton step-halving trial of
+// the thetas idx (0-based) from their current values along step at fraction h,
+// then a rejection (the thetas are put back).  Returns the trial likelihood and
+// the tolerances before and after.
+//[[Rcpp::export]]
+Rcpp::List npRegressTrial_(arma::mat support, arma::vec w, Rcpp::IntegerVector idx,
+                           arma::vec step, double h, int cores) {
+  std::vector<int> regIdx(idx.begin(), idx.end());
+  std::vector<double> none, tf0, tf;
+  double atol0 = NA_REAL, rtol0 = NA_REAL, atol = NA_REAL, rtol = NA_REAL, rel = 0.0;
+  likTolState(atol0, rtol0, tf0);
+  double ll;
+  {
+    NpThetaRestore start(regIdx);
+    arma::cube resp;
+    ll = npRegressTrial(support, w, cores, regIdx, start.th0, step, h, none, none, resp, rel);
+  }
+  likTolState(atol, rtol, tf);
+  return Rcpp::List::create(Rcpp::Named("ll") = ll, Rcpp::Named("rel") = rel,
+                            Rcpp::Named("atol0") = atol0, Rcpp::Named("rtol0") = rtol0,
+                            Rcpp::Named("atol") = atol, Rcpp::Named("rtol") = rtol,
+                            Rcpp::Named("tolFactor0") = tf0, Rcpp::Named("tolFactor") = tf);
 }
