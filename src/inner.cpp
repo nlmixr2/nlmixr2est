@@ -735,6 +735,7 @@ struct focei_options {
   // analytic" from "the whole gradient declined", which previously looked identical.
   std::vector<int> outerFdIds;
   int nOuterFdInd = 0;
+  int nOuterFdRerun = 0;   // per-subject differences re-run at the fit's own tolerance
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
   int adjRefusedSite = 0;      // the adjoint solve's decline site (a subject rxode2 refused at run time, ...)
   int adjRefusedSubjects = 0;  // the subjects it refused in that call
@@ -13826,6 +13827,7 @@ Environment foceiOuter(Environment e){
   op_focei.nDeclineThird=0;
   op_focei.nHessTolRelax=0;
   op_focei.nOuterFdInd=0;
+  op_focei.nOuterFdRerun=0;
   op_focei.nAdjSeeded=0;
   op_focei.adjRefusedSite=0;
   op_focei.adjRefusedSubjects=0;
@@ -17121,6 +17123,7 @@ void foceiFinalizeTables(Environment e){
         // whole evaluation declining to a finite-difference gradient -- is what
         // nAnalyticGradDirect == 0 shows, and the two used to be indistinguishable.
         e["nOuterFdInd"] = IntegerVector::create(op_focei.nOuterFdInd);
+        e["nOuterFdRerun"] = IntegerVector::create(op_focei.nOuterFdRerun);
         foceiFinalizeAdjCounts(e);
         e["nPenalSubjGrad"] = IntegerVector::create(op_focei.nPenalSubjGrad);
         e["nOuterSolveRelaxed"] = IntegerVector::create(op_focei.nOuterSolveRelaxed);
@@ -24647,6 +24650,7 @@ static NumericMatrix gradDirectFdLegs(const IntegerVector &fids, int npAll) {
     // the first difference is discarded, so only the re-run's relaxation is kept in the flag
     ScopedRestore<int> _fitTol(op_focei.outerFdFitTol);
     op_focei.outerFdFitTol = 1;
+    op_focei.nOuterFdRerun++;
     op_focei.reducedTol2.store(0, std::memory_order_relaxed);
     fdg = foceiOuterFdInd_(fids, gradDirectFdRef(npAll));
   }

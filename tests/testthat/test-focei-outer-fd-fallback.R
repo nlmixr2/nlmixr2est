@@ -651,4 +651,36 @@ nmTest({
         cOn[["slopes"]] == cOff[["slopes"]]
     )
   })
+
+  test_that("a difference that fails at the probe tolerance is re-run at the fit's own", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .fbClearHooks()
+    on.exit(.fbClearHooks(), add = TRUE)
+    # subject 2 is flagged, so it is differenced; a small maxsteps lets the fit's own
+    # tolerance solve but not the tighter probe tolerance, so the first difference is
+    # not finite and gradDirectFoldFd's re-run at the fit's tolerance has to rescue it
+    .fbRerun <- function(maxsteps) {
+      Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "2")
+      on.exit(.fbClearHooks(), add = TRUE)
+      f <- suppressMessages(suppressWarnings(nlmixr2(
+        .fbModel,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(
+          print = 0L, covMethod = "", fast = TRUE, sigdig = 3, calcTables = FALSE,
+          maxOuterIterations = 3L, rxControl = rxode2::rxControl(maxsteps = maxsteps)
+        )
+      )))
+      c(fd = f$env$nOuterFdInd, rerun = f$env$nOuterFdRerun, objf = f$objf)
+    }
+    tight <- .fbRerun(50L)
+    expect_gt(tight[["fd"]], 0L)
+    expect_gt(tight[["rerun"]], 0L)
+    expect_true(is.finite(tight[["objf"]]))
+    # with room to solve at the probe tolerance the first difference stands
+    roomy <- .fbRerun(5000L)
+    expect_gt(roomy[["fd"]], 0L)
+    expect_equal(roomy[["rerun"]], 0L)
+  })
 })
