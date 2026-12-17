@@ -212,7 +212,54 @@ nmTest({
     .p <- .prior(.ui)
     expect_true(is.na(.p[["eta.ka"]]))
     expect_equal(.p[["eta.cl"]], "invWishart(4)")
+    .tab <- attr(.ui, "priorsFromFit")
+    expect_equal(.tab$source[.tab$name == "eta.ka"], "omega df")
     expect_false(is.na(.p[["tka"]]))
     expect_error(suppressWarnings(priorsFromFit(.iw, .fit, value = c(eta.ka = 0.3))), "degrees of freedom")
+  })
+
+  test_that("a theta entering its parameter differently is not matched (#2078)", {
+    .lin <- rxode2::rxode2(.mod) |>
+      rxode2::model(cl <- tcl * exp(eta.cl)) |>
+      rxode2::ini(tcl = 2.7)
+    expect_warning(.ui <- priorsFromFit(.lin, .fit, verbose = FALSE), "does not supply 'tcl'")
+    expect_true(is.na(.prior(.ui)[["tcl"]]))
+    expect_false(is.na(.prior(.ui)[["tka"]]))
+  })
+
+  test_that("an estimate outside the new bounds gives no prior (#2078)", {
+    .bnd <- rxode2::rxode2(.mod) |> rxode2::ini(tka = c(0.6, 0.7, 2))
+    expect_warning(.ui <- priorsFromFit(.bnd, .fit, verbose = FALSE), "outside the bounds of 'tka'")
+    expect_true(is.na(.prior(.ui)[["tka"]]))
+    .tab <- attr(.ui, "priorsFromFit")
+    expect_equal(.tab$source[.tab$name == "tka"], "out of bounds")
+  })
+
+  test_that("replace= updates priors from an earlier call (#2078)", {
+    .ui <- priorsFromFit(.mod, .fit, verbose = FALSE)
+    .kept <- suppressWarnings(priorsFromFit(.ui, .fit, inflate = 3, verbose = FALSE))
+    expect_equal(.prior(.kept), .prior(.ui))
+    expect_true(all(attr(.kept, "priorsFromFit")$source == "user-written"))
+    .new <- priorsFromFit(.ui, .fit, inflate = 3, replace = TRUE, verbose = FALSE)
+    expect_equal(.prior(.new)[["tka"]], .dnorm(.est[["tka"]], 3 * .se[["tka"]]))
+    expect_true(all(attr(.new, "priorsFromFit")$source == "imported"))
+    expect_equal(
+      priorsFromFit(.ui, .fit, rse = c(tka = 0.2), replace = TRUE, verbose = FALSE) |> .prior() |> getElement("tka"),
+      .dnorm(.est[["tka"]], 0.2 * abs(.est[["tka"]]))
+    )
+  })
+
+  test_that("a saem fit supplies priors too (#2078)", {
+    .fitSaem <- suppressMessages(suppressWarnings(
+      nlmixr2(.mod, nlmixr2data::theo_sd, "saem", control = saemControl(print = 0))
+    ))
+    .ui <- suppressWarnings(priorsFromFit(.mod, .fitSaem, verbose = FALSE))
+    .p <- .prior(.ui)
+    .pf <- .fitSaem$parFixedDf
+    for (.n in c("tka", "tcl", "tv", "add.sd")) {
+      expect_equal(.p[[.n]], .dnorm(.pf[.n, "Estimate"], .pf[.n, "SE"]))
+    }
+    .tab <- attr(.ui, "priorsFromFit")
+    expect_true(all(.tab$source[.tab$family == "omega"] %in% c("imported", "no SE")))
   })
 })
