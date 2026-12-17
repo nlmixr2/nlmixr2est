@@ -397,7 +397,8 @@
   optimizer (`"trust"` for FOCEi, `"nlminb"` for FOCE), which takes several
   times fewer outer iterations than the derivative-free `"bobyqa"`.  All other
   fits keep `fast=FALSE` and `"bobyqa"`.  Use `fast=FALSE` for the previous
-  behavior.
+  behavior.  Setting `$fast` on a fit's control pins it, even to the value
+  `"auto"` picked (#2103).
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
   approximation NONMEM uses for `METHOD=COND LAPLACE INTERACTION` (Wang 2007,
   J Pharmacokinet Pharmacodyn 34:575, Eq. 15): the inner Hessian and the
