@@ -202,7 +202,7 @@ nmTest({
     }
     .tab <- attr(suppressWarnings(priorsFromFit(.mix, .fit, verbose = FALSE)), "priorsFromFit")
     expect_false("p1" %in% .tab$name)
-    expect_equal(.tab$source[.tab$name == "tcl"], "imported")
+    expect_equal(.tab$source[.tab$name == "tka"], "imported")
     expect_error(priorsFromFit(.mix, .fit, rse = c(p1 = 0.1)), "mixture probability")
   })
 
@@ -311,5 +311,25 @@ nmTest({
     }
     expect_false(identical(.priorsFromFitKey(.e(1)), .priorsFromFitKey(.e(10))))
     expect_identical(.priorsFromFitKey(.e(1)), .priorsFromFitKey(.e(1)))
+  })
+
+  test_that("swapped mu-reference partners are not matched (#2078)", {
+    .swap <- rxode2::rxode2(.mod) |>
+      rxode2::model(ka <- exp(tka + eta.cl)) |>
+      rxode2::model(cl <- exp(tcl + eta.ka))
+    expect_warning(.ui <- priorsFromFit(.swap, .fit, verbose = FALSE), "does not supply")
+    .tab <- attr(.ui, "priorsFromFit")
+    expect_true(all(.tab$source[.tab$name %in% c("tka", "tcl", "eta.ka", "eta.cl")] == "not in fit"))
+    expect_equal(.tab$source[.tab$name == "tv"], "imported")
+  })
+
+  test_that("replace= refuses to split a joint prior (#2078)", {
+    .m <- rxode2::rxode2(.mod) |>
+      rxode2::ini(prior(tka, tcl) ~ multiNormal(c(0, 1), matrix(c(1, 0.1, 0.1, 1), 2)))
+    expect_error(priorsFromFit(.m, .fit, replace = TRUE, exclude = "tka", verbose = FALSE), "joint prior")
+    .ui <- priorsFromFit(.m, .fit, replace = TRUE, verbose = FALSE)
+    expect_equal(.prior(.ui)[["tka"]], .dnorm(.est[["tka"]], .se[["tka"]]))
+    .kept <- suppressWarnings(priorsFromFit(.m, .fit, verbose = FALSE))
+    expect_equal(.prior(.kept)[c("tka", "tcl")], .prior(.m)[c("tka", "tcl")])
   })
 })
