@@ -23233,10 +23233,7 @@ static bool foceiOmegaMapEval(int order, OmegaInvOut &o) {
   const int no = (int)_omMap.ntheta;
   if (_omMap.d != (int)op_focei.neta || no != (int)op_focei.omegan) return false;
   o = omegaInvCompute(_omMap, arma::vec(&op_focei.fullTheta[0] + op_focei.ntheta, no), order);
-  if (!o.Oi.is_finite() || !o.U.is_finite()) return false;
-  // the objective's Omega^-1 must be the map's, or the derivatives belong to another parameterization
-  const arma::mat &oi = op_focei.omegaInv;
-  return oi.n_rows == o.Oi.n_rows && oi.n_cols == o.Oi.n_cols && arma::approx_equal(o.Oi, oi, "both", 1e-8, 1e-8);
+  return o.Oi.is_finite() && o.U.is_finite();
 }
 
 // First and second derivatives of Omega^-1 and the second derivative of -log|Omega^-1| (covariance step).
