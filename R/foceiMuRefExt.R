@@ -286,8 +286,12 @@
     .t <- symengine::get_type(.x)
     if (.t == "Add") {
       .i <- .ivl(.x)
-      if (!is.null(.i) && (.i[1] > 0 || .i[2] < 0)) {
-        return(TRUE)
+      if (!is.null(.i)) {
+        # margin for the rounding of the endpoints; a summand must be positive, not just nonzero
+        .tol <- sqrt(.Machine$double.eps) * max(1, abs(.i[is.finite(.i)]))
+        if (.i[1] > .tol || (!.add && .i[2] < -.tol)) {
+          return(TRUE)
+        }
       }
     }
     if (.t == "RealDouble" || .t == "Integer" || .t == "Rational") {
