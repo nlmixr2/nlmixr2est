@@ -1,0 +1,125 @@
+nmTest({
+  skip_on_cran()
+  skip_if_not(exists("rxUiPriors", envir = asNamespace("rxode2")), "rxode2 without prior support")
+
+  .mod <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.ka ~ 0.6
+      eta.cl + eta.v ~ c(0.3, 0.01, 0.1)
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      linCmt() ~ add(add.sd)
+    })
+  }
+
+  .fit <- suppressMessages(suppressWarnings(
+    nlmixr2(.mod, nlmixr2data::theo_sd, "focei", control = foceiControl(print = 0))
+  ))
+  .est <- .fit$finalUi$iniDf
+  .est <- stats::setNames(.est$est, .est$name)
+  .se <- sqrt(diag(.fit$cov))
+  .prior <- function(ui) {
+    stats::setNames(ui$iniDf$prior, ui$iniDf$name)
+  }
+  .dnorm <- function(mean, sd) {
+    sprintf("dnorm(%.15g, %.15g)", mean, sd)
+  }
+
+  test_that("priorsFromFit() imports every estimate and SE (#2078)", {
+    .ui <- priorsFromFit(.mod, .fit, verbose = FALSE)
+    .p <- .prior(.ui)
+    for (.n in c("tka", "tcl", "tv", "add.sd")) {
+      expect_equal(.p[[.n]], .dnorm(.est[[.n]], .se[[.n]]))
+      expect_equal(.p[[.n]], .dnorm(.fit$parFixedDf[.n, "Estimate"], .fit$parFixedDf[.n, "SE"]))
+    }
+    for (.n in c("eta.ka", "eta.cl", "eta.v")) {
+      expect_equal(.p[[.n]], .dnorm(.est[[.n]], .se[[paste0("om.", .n)]]))
+    }
+    ## lotri cannot hold a covariance-cell prior beside its block's variances
+    expect_true(is.na(.p[["(eta.cl,eta.v)"]]))
+    .tab <- attr(.ui, "priorsFromFit")
+    expect_equal(.tab$name, c("tka", "tcl", "tv", "add.sd", "eta.ka", "eta.cl", "eta.v"))
+    expect_equal(.tab$family, c("theta", "theta", "theta", "sigma", "omega", "omega", "omega"))
+    expect_true(all(.tab$source == "imported"))
+    ## the model's own initial estimates and the caller's model are untouched
+    expect_equal(.ui$iniDf$est, rxode2::rxode2(.mod)$iniDf$est)
+    expect_true(all(is.na(rxode2::rxode2(.mod)$iniDf$prior)))
+  })
+
+  test_that("each override changes only its parameters (#2078)", {
+    .base <- .prior(priorsFromFit(.mod, .fit, verbose = FALSE))
+    .ui <- priorsFromFit(.mod, .fit, inflate = 2, verbose = FALSE)
+    .p <- .prior(.ui)
+    for (.n in c("tka", "tcl", "tv", "add.sd")) {
+      expect_equal(.p[[.n]], .dnorm(.est[[.n]], 2 * .se[[.n]]))
+    }
+    expect_equal(.p[["eta.ka"]], .dnorm(.est[["eta.ka"]], 2 * .se[["om.eta.ka"]]))
+
+    .ui <- priorsFromFit(.mod, .fit, exclude = "tv", verbose = FALSE)
+    .p <- .prior(.ui)
+    expect_true(is.na(.p[["tv"]]))
+    expect_equal(.p[names(.p) != "tv"], .base[names(.base) != "tv"])
+    .tab <- attr(.ui, "priorsFromFit")
+    expect_equal(.tab$source[.tab$name == "tv"], "excluded")
+
+    ## rse keeps the centre and is not inflated
+    .ui <- priorsFromFit(.mod, .fit, inflate = 3, rse = c(tcl = 0.5), verbose = FALSE)
+    .p <- .prior(.ui)
+    expect_equal(.p[["tcl"]], .dnorm(.est[["tcl"]], 0.5 * abs(.est[["tcl"]])))
+    expect_equal(.p[["tka"]], .dnorm(.est[["tka"]], 3 * .se[["tka"]]))
+
+    ## value keeps the imported relative standard error
+    .ui <- priorsFromFit(.mod, .fit, value = c(eta.cl = 0.12), verbose = FALSE)
+    .p <- .prior(.ui)
+    expect_equal(.p[["eta.cl"]], .dnorm(0.12, .se[["om.eta.cl"]] / .est[["eta.cl"]] * 0.12))
+    expect_equal(.p[names(.p) != "eta.cl"], .base[names(.base) != "eta.cl"])
+
+    ## both on one parameter: a new centre with a new spread
+    .ui <- priorsFromFit(.mod, .fit, value = c(tka = 0.5), rse = c(tka = 0.2), verbose = FALSE)
+    expect_equal(.prior(.ui)[["tka"]], .dnorm(0.5, 0.1))
+    .tab <- attr(.ui, "priorsFromFit")
+    expect_equal(.tab$source, c("overridden", rep("imported", 6)))
+  })
+
+  test_that("a user-written prior is kept and reported (#2078)", {
+    .m <- rxode2::rxode2(.mod) |> rxode2::ini(prior(tka) ~ dnorm(0, 1))
+    .ui <- priorsFromFit(.m, .fit, verbose = FALSE)
+    expect_equal(.prior(.ui)[["tka"]], "dnorm(0, 1)")
+    .tab <- attr(.ui, "priorsFromFit")
+    expect_equal(.tab$source[.tab$name == "tka"], "user-written")
+    expect_equal(.tab$prior[.tab$name == "tka"], "dnorm(0, 1)")
+  })
+
+  test_that("the applied priors are printed (#2078)", {
+    expect_message(priorsFromFit(.mod, .fit), "imported")
+  })
+
+  test_that("priorsFromFit() refuses what it cannot honor (#2078)", {
+    expect_error(priorsFromFit(.mod, .fit, 2), "must be named")
+    expect_error(priorsFromFit(.mod, .fit, exclude = "foo"), "unknown parameter.*'foo'")
+    expect_error(priorsFromFit(.mod, .fit, rse = c(foo = 0.1)), "unknown parameter.*'foo'")
+    expect_error(priorsFromFit(.mod, .fit, rse = 0.1), "rse")
+    expect_error(priorsFromFit(.mod, .fit, rse = c(tka = -1)), "positive")
+    expect_error(priorsFromFit(.mod, .fit, inflate = 0), "positive")
+    expect_error(priorsFromFit(.mod, .fit, exclude = "tka", rse = c(tka = 0.1)), "both excluded and overridden")
+    expect_error(priorsFromFit(.mod, .fit, value = c(`(eta.cl,eta.v)` = 0.01)), "Omega covariance")
+    .m <- rxode2::rxode2(.mod) |> rxode2::ini(prior(tka) ~ dnorm(0, 1))
+    expect_error(priorsFromFit(.m, .fit, rse = c(tka = 0.1)), "already have a prior.*'tka'")
+    ## a parameter the fit did not estimate
+    .m2 <- rxode2::rxode2(.mod) |>
+      rxode2::model(ke <- exp(tke), append = TRUE) |>
+      rxode2::ini(tke = 0.1)
+    expect_error(priorsFromFit(.m2, .fit, rse = c(tke = 0.1)), "does not supply 'tke'")
+    expect_false("tke" %in% attr(priorsFromFit(.m2, .fit, verbose = FALSE), "priorsFromFit")$name)
+    .m3 <- rxode2::rxode2(.mod) |> rxode2::ini(tv = fix(3.45))
+    expect_error(priorsFromFit(.m3, .fit, rse = c(tv = 0.1)), "fixed")
+    expect_error(priorsFromFit(.mod, .mod), "nlmixr2 fit")
+  })
+})
