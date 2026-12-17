@@ -26,9 +26,8 @@ nmTest({
       })
     }
     for (.i in 1:3) {
-      .fit <- suppressMessages(nlmixr(mLl, nlmixr2data::theo_sd, "saem",
-        saemControl(nBurn = 5, nEm = 5, print = 0, calcTables = FALSE,
-          phi1Hessian = TRUE, seed = 42)))
+      .ctl <- saemControl(nBurn = 5, nEm = 5, print = 0, calcTables = FALSE, phi1Hessian = TRUE, seed = 42)
+      .fit <- suppressMessages(nlmixr(mLl, nlmixr2data::theo_sd, "saem", .ctl))
       # the fit's peers are no longer loaded when a later call re-solves
       .cfg <- attr(.fit$saem, "saem.cfg")$opt
       for (.p in list(.cfg$saemPhi1Hess2, .cfg$saemPhi1Pred)) {
