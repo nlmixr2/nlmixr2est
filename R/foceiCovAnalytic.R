@@ -3119,7 +3119,7 @@
       )
       # the sweep Hessian's companion of the minimal model
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
-      .hs <- if (!isTRUE(third) && (minimal || (.minAsked && .dosed)) &&.foceiHessianSweepPlan(ui)$ask) {
+      .hs <- if (!isTRUE(third) && (minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
         tryCatch(
           .foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh, .foceiHessianSweepDoses(ui)),
           error = function(e) NULL
