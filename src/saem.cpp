@@ -4224,8 +4224,9 @@ public:
       mcmcphi mphi1, mphi0;
       set_mcmcphi(mphi1, i1, nphi1, Gamma2_phi1, IGamma2_phi1, mprior_phi1);
       _penMphi1 = &mphi1;
-      // fix()ed phi0 thetas and shared-eta component thetas are not sampled
-      mphi0.nphi = (int)mixFree0.n_elem;
+      // fix()ed phi0 thetas and shared-eta component thetas are not sampled,
+      // nor phi0 once refinePhi0Lik() owns it (#2039)
+      mphi0.nphi = phi0Refined(kiter) ? 0 : (int)mixFree0.n_elem;
       if (mphi0.nphi > 0) {
         set_mcmcphi(mphi0, i0(mixFree0), mphi0.nphi,
                     Gamma2_phi0.submat(mixFree0, mixFree0),
@@ -5397,7 +5398,11 @@ public:
       }
 
       if (nphi0>0) {
-        if (kiter<=(unsigned int)(niter_phi0)) {
+        if (phi0Refined(kiter)) {
+          // unsampled: no spread to estimate, so hold it (annealed after niter_phi0)
+          dGamma2_phi0 = Gamma2_phi0.diag();
+          if (kiter > (unsigned int)niter_phi0) dGamma2_phi0 = dGamma2_phi0*coef_phi0;
+        } else if (kiter<=(unsigned int)(niter_phi0)) {
           // omega estimation
           Gamma2_phi0=(statphi02 + mprior_phi0.t()*mprior_phi0 - statphi01.t()*mprior_phi0 - mprior_phi0.t()*statphi01)/N;
           Gmin=minv(i0);
@@ -6515,6 +6520,12 @@ private:
   // (in iterations) the refinement runs at all.
   int nonMuThetaOptType;
   int phi0RefineStart = 0;
+  // refinePhi0Lik() owns phi0 and it is not sampled; the SA covariance phase
+  // still samples it for the Louis score
+  bool phi0Refined(unsigned int kiter) const {
+    return (distribution == 4 || nonMuThetaRegress) && nphi0 > 0 &&
+      kiter >= (unsigned int)phi0RefineStart && kiter < (unsigned int)niter;
+  }
   int nonMuThetaMaxEval;
   int nonMuThetaSweeps;
   int nonMuThetaEvery;
