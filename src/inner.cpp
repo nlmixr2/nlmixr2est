@@ -24011,10 +24011,10 @@ static void adjChkCountFirst(int nsub, const std::vector<int> &ok, std::vector<i
     if (st[(size_t)i] == 1) op_focei.nAdjChkVerified++;
   }
 }
-// what still fails after the ladder takes the per-subject finite difference
-static void adjChkMarkFailed(int nsub, const std::vector<int> &st, std::vector<int> &ok) {
+// what still fails after the ladder takes the per-subject finite difference and keeps no rung
+static void adjChkMarkFailed(int nsub, const std::vector<int> &st, std::vector<int> &ok, std::vector<int> &rung) {
   for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 2 || st[(size_t)i] == 3) {
-    ok[(size_t)i] = 0; op_focei.nAdjChkFailed++; op_focei.adjChkFailedIds.push_back(i);
+    ok[(size_t)i] = 0; rung[(size_t)i] = 0; op_focei.nAdjChkFailed++; op_focei.adjChkFailedIds.push_back(i);
   }
 }
 // the rung of each subject the fit remembers for this kind of adjoint solve, sized to nsub
@@ -24067,10 +24067,24 @@ static void adjChkFirstFill(const FoceiGradPooledSetup &G, const std::vector<dou
     adjChkSolveRung(G, thVals, ebes, cores, op, nsub, neta, Es, pre, &mask, k, a0, r0);
   }
 }
+// flag the failed subjects with a rung left, clear their pieces and move them a rung tighter; their count
+static int adjChkStepRedo(const std::vector<int> &st, int top, std::vector<char> &redo, std::vector<int> &rung,
+                          std::vector<int> &ok, std::vector<char> &pre, std::vector<AdjSub> &S,
+                          std::vector<VaeOuterE> &Es) {
+  int k = 0;
+  for (size_t i = 0; i < st.size(); ++i) {
+    redo[i] = st[i] == 2 && rung[i] < top;
+    if (!redo[i]) continue;
+    ok[i] = 0; pre[i] = 0; S[i] = AdjSub(); Es[i] = VaeOuterE();
+    rung[i]++;
+    k++;
+  }
+  return k;
+}
 // a subject that failed rxode2's reversal check is solved again at a tighter tolerance (the same solver: fewer
 // unresolved steps, so a reversal that verifies), one adjChkFactor rung at a time up to adjChkRungs from where it
-// started; what still fails takes the per-subject finite difference.  Only a rung the check verified is kept for the
-// next pass: a subject that still fails goes back to where it started.
+// started; what still fails takes the per-subject finite difference.  Only a rung the check verified is kept: a
+// subject that still fails starts its next pass at the fit's tolerance again.
 static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                          int cores, rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
                          std::vector<AdjSub> &S, std::vector<char> &pre, std::vector<int> &ok,
@@ -24081,21 +24095,9 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
   double a0 = NA_REAL, r0 = NA_REAL;
   rxGetSolveAtolRtol(&a0, &r0);
   const int top = (R_FINITE(a0) && R_FINITE(r0)) ? adjChkMaxRung(r0) : 0;
-  const std::vector<int> start = rung;
-  std::vector<char> redo((size_t)nsub, 0);
-  for (;;) {
-    int k = 0;
-    for (int i = 0; i < nsub; ++i) {
-      redo[(size_t)i] = st[(size_t)i] == 2 && rung[(size_t)i] < top;
-      k += redo[(size_t)i];
-    }
-    if (k == 0) break;
-    for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
-      ok[(size_t)i] = 0; pre[(size_t)i] = 0; S[(size_t)i] = AdjSub(); Es[(size_t)i] = VaeOuterE();
-      rung[(size_t)i]++;
-    }
+  std::vector<char> redo((size_t)nsub, 0), mask((size_t)nsub, 0);
+  while (adjChkStepRedo(st, top, redo, rung, ok, pre, S, Es) > 0) {
     // subjects that started on different rungs go one rung further each, a solve per rung
-    std::vector<char> mask((size_t)nsub, 0);
     for (int r = 1; r <= top; ++r) {
       int n = 0;
       for (int i = 0; i < nsub; ++i) { mask[(size_t)i] = redo[(size_t)i] && rung[(size_t)i] == r; n += mask[(size_t)i]; }
@@ -24103,8 +24105,7 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
     }
     adjChkUpdateStat(adjChkReadStat(nsub, force, rung, &redo, ok), redo, ok, st);
   }
-  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 2 || st[(size_t)i] == 3) rung[(size_t)i] = start[(size_t)i];
-  adjChkMarkFailed(nsub, st, ok);
+  adjChkMarkFailed(nsub, st, ok, rung);
 }
 // THE engine call of the adjoint route (the seeded sweep): the subjects' forward solves of the adjoint model at
 // (theta, ebes) with the user's solver, and between each forward solve and its backward sweep adjCb, which reads
