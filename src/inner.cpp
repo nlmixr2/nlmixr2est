@@ -455,26 +455,24 @@ void restoreFromEnvironment(Environment e);
 #define tbsL(x) _powerL(x,   getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind))
 #define tbsDL(x) _powerDL(x, getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind))
 #define tbsD(x) _powerDD(x,  getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind))
-// A log/boxCox transform floors a non-positive prediction at _eps (rxode2's _powerD), so the
-// transformed f is constant in eta there; its sensitivity is 0/0 at a zero prediction (#2055)
-static inline bool innerTbsFloored(rx_solving_options_ind *ind, double f) {
-  int yj = getIndLambdaYj(ind), dist = 0, tr = 0;
+// The transformed prediction is at rxode2's floor -- log()'s _safe_log (log(DBL_EPSILON)) or
+// rxTBS()'s _eps -- so it is constant in eta there; its sensitivity is 0/0 at a zero prediction
+// (#2055).  Judged on the transformed scale: the inverse transform clamps a small prediction.
+static inline bool tbsPredFloored(double ft, double lambda, int yj0, double low, double hi) {
+  int yj = yj0, dist = 0, tr = 0;
   _splitYj(&yj, &dist, &tr);
-  if (tr != 0 && tr != 3) return false;   // not boxCox(0) or log/lnorm(3)
-  double raw = _powerDi(f, getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind));
-  return !R_finite(raw) || raw <= _eps;
+  if (tr != 0 && tr != 3) return false;      // not boxCox(0) or log/lnorm(3)
+  if (tr == 0 && lambda == 1.0) return false;   // boxCox(1) is f - 1: no floor
+  const bool isLog = tr == 3 || lambda == 0.0;
+  const double fl = isLog ? std::log(DBL_EPSILON) : _powerD(_eps, lambda, yj0, low, hi);
+  if (ft <= fl + 4.0 * DBL_EPSILON * std::max(1.0, std::fabs(fl))) return true;
+  if (!isLog) return false;
+  const double fe = std::log(_eps);
+  return std::fabs(ft - fe) <= 4.0 * DBL_EPSILON * std::fabs(fe);
 }
-#define _safe_log(a) (((a) <= 0.0) ? log(DBL_EPSILON) : log(a))
-// #define _safe_log(a) log(a)
-#define _safe_zero(a) ((a) == 0 ? DBL_EPSILON : (a))
-//#define _safe_zero(a) (a)
-// Residual-variance floor shared by the objective and the analytic outer gradient
-// (#1132): below it R is constant, so both must treat its derivatives as zero.
-// DBL_MIN^(1/8) keeps the censored partials' R^-5.5 finite yet floors no real
-// prediction (#1285).
-static const double foceiRFloor = std::pow(DBL_MIN, 0.125);
-#define _safe_sqrt(a) ((a) <= 0 ? sqrt(DBL_EPSILON) : sqrt(a))
-//#define _safe_sqrt(a) sqrt(a)
+static inline bool innerTbsFloored(rx_solving_options_ind *ind, double f) {
+  return tbsPredFloored(f, getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind));
+}
 
 #define expit(alpha, low, high) _powerDi(alpha, 1.0, 4, low, high)
 #define probitInv(alpha, low, high) _powerDi(alpha, 1.0, 6, low, high)
