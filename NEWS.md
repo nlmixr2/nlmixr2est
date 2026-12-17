@@ -60,6 +60,10 @@
 
 ## Bug fixes
 
+- The analytic outer gradient and the analytic covariance step take Omega^-1 and its derivatives from one
+  closed-form map (`src/omegaMap.cpp`) and no longer from rxode2's `rxSymInvCholCreate()` handle.  A zero inside
+  an Omega block and an IOV block (`BLOCK SAME`) now get the analytic gradient instead of finite differences or
+  the handle; the gradients are identical to the previous ones.
 - `est = "nlm"` (and `est = "nls"`): a point where the ODE solve fails scored 0,
   which beats every real objective value, so the optimizer could accept it.  A
   two-endpoint PK/PD model stopped with "the ODE solve failed for every subject at
