@@ -101,7 +101,7 @@ struct OdeModelReg {
   std::vector<double> scD;
   std::vector<int> scI;
   // odeSwapPeerOk()'s last answer and the installed model/width it was for
-  int peerSolvable = -1;
+  int peerAns = -1;
   std::string peerMod;
   int peerNeq = -1;
 };
@@ -633,7 +633,7 @@ void odeSwapClear(int slot) {
   m.scEnable = NULL;
 #endif
   m.scD.clear(); m.scI.clear();
-  m.peerSolvable = -1; m.peerMod.clear(); m.peerNeq = -1;
+  m.peerAns = -1; m.peerMod.clear(); m.peerNeq = -1;
   _odeScGen[slot].store(-1);
   m.lhsNames.clear();
   m.parNames.clear();
@@ -1147,13 +1147,13 @@ bool odeSwapPeerOk(int slot) {
   if (rx == NULL || rx->op == NULL) return false;
   OdeModelReg &m = _odeReg[slot];
   int neq = getOpNeq(rx->op);
-  if (m.peerSolvable == 1 && m.peerNeq == neq && m.peerMod == rx->op->modNamePtr) return true;
+  if (m.peerAns == 1 && m.peerNeq == neq && m.peerMod == rx->op->modNamePtr) return true;
   _odePeerAskedN.fetch_add(1, std::memory_order_relaxed);
-  m.peerSolvable = nmPeerSolvable(mv, m.neq) != 0 ? 1 : 0;
+  m.peerAns = nmPeerSolvable(mv, m.neq) != 0 ? 1 : 0;
   m.peerMod = rx->op->modNamePtr;
   m.peerNeq = neq;
-  if (m.peerSolvable == 0) _odePeerRefusedN.fetch_add(1, std::memory_order_relaxed);
-  return m.peerSolvable == 1;
+  if (m.peerAns == 0) _odePeerRefusedN.fetch_add(1, std::memory_order_relaxed);
+  return m.peerAns == 1;
 }
 
 int odeSwapCanPool(int slot) {

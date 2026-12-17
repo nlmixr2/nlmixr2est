@@ -409,7 +409,7 @@ test_that("slot-123 work-around: warns only for a release with the adjoint entri
   "rxode2's rxPeerSolvable() (slot 146): remove nmPeerSolvable from src/rxode2Optional.h",
   "and its peerSolvable row of rxode2OptionalSlots in src/inner.cpp; call rxPeerSolvable()",
   "without the NULL check in odeSwapPeerOk() (src/odeSwap.cpp); the skip in",
-  "test-odeswap-peer-solvable.R; and this block"
+  "test-odeswap-peer-solvable.R; the peerSolvable row in test-lhs-walk-newind.R; and this block"
 )
 
 # The slot-146 block's warning for the installed rxode2
