@@ -305,6 +305,7 @@ NULL
     .dose,
     .pastLines,
     split,
+    mtime = as.character(.s$..mtime),
     outs = names(.outs)
   )
   if (is.character(.adj)) {
