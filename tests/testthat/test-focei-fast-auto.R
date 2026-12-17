@@ -127,6 +127,35 @@ nmTest({
       })
     }
     expect_false(.resolve(.theoMix)$fast)
+    # one estimated parameter is fit by stats::optimize, which takes no gradient
+    .one <- foceiControl()
+    .one$outerOptTxt <- "stats::optimize"
+    expect_false(.resolve(.theoAlg, .one)$fast)
+    # more than one estimated lambda stays on finite differences
+    .twoLam <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+        add.sd2 <- 0.7
+        lam1 <- 0.5
+        lam2 <- 0.5
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        ke <- cl / v
+        cp <- WT * 4.02 * ka / (v * (ka - ke)) * (exp(-ke * TIME) - exp(-ka * TIME))
+        cp2 <- 2 * cp
+        cp ~ add(add.sd) + boxCox(lam1)
+        cp2 ~ add(add.sd2) + boxCox(lam2)
+      })
+    }
+    expect_false(.resolve(.twoLam)$fast)
     # a fixed mu-referenced theta declines the analytic setup
     expect_false(.resolve(.theoAlg |> rxode2::ini(tka = fix(0.45)))$fast)
     # a theta prior keeps the mu-referenced families off the fast path
@@ -202,9 +231,37 @@ nmTest({
     ))
     expect_false(.ode$control$fast)
     expect_identical(.ode$control$outerOptTxt, "bobyqa")
-    .mu <- suppressMessages(nlmixr2(.theoAlg, .dObs, "mfocei", control = .ctl))
+    # with its covariance, which the mu families recompute on the full model
+    .mu <- suppressWarnings(suppressMessages(
+      nlmixr2(.theoAlg, .dObs, "mfocei", control = list(print = 0, calcTables = FALSE))
+    ))
     expect_true(.mu$control$fast)
     expect_gt(.mu$env$nAnalyticGradDirect, 0)
+    expect_true(is.matrix(.mu$cov))
+    expect_true(all(is.finite(.mu$cov)))
+  })
+  test_that("a fast=\"auto\" closed-form Poisson fit uses the ll() analytic gradient", {
+    skip_on_cran()
+    .pois <- function() {
+      ini({
+        te0 <- log(5)
+        eta.e0 ~ 0.3
+      })
+      model({
+        e0 <- exp(te0 + eta.e0)
+        effect <- e0
+        effect ~ dpois(effect)
+      })
+    }
+    .pd <- data.frame(ID = rep(1:20, each = 3), TIME = rep(c(0, 1, 2), 20))
+    .pd$DV <- rxode2::rxWithSeed(1223, rxode2::rxpois(5, n = 60))
+    .ctl <- list(print = 0, covMethod = "", calcTables = FALSE)
+    .fast <- suppressMessages(nlmixr2(.pois, .pd, "focei", control = .ctl))
+    expect_true(.fast$control$fast)
+    expect_identical(.fast$control$outerOptTxt, "trust")
+    expect_gt(.fast$env$nAnalyticGradDirect, 0)
+    .slow <- suppressMessages(nlmixr2(.pois, .pd, "focei", control = c(.ctl, list(fast = FALSE))))
+    expect_lt(abs(.fast$objective - .slow$objective), 0.05)
   })
   test_that("a fit's control re-resolves fast=\"auto\" when it is reused", {
     .ctl <- .resolve(.theoAlg)
@@ -224,12 +281,17 @@ nmTest({
     # an explicit fast=TRUE is not touched
     expect_true(do.call(foceiControl, foceiControl(fast = TRUE))$fast)
     # nor is a fast set on the reused control
+    # ... and its defaulted optimizer follows that fast
     .set <- .ctl
     .set$fast <- FALSE
-    expect_false(do.call(foceiControl, .set)$fast)
-    .ode <- .foceiDropDefaultOuterOpt(.resolve(.theoOde))
+    .set <- do.call(foceiControl, .set)
+    expect_false(.set$fast)
+    expect_identical(.set$outerOptTxt, "bobyqa")
+    .ode <- .resolve(.theoOde)
     .ode$fast <- TRUE
-    expect_true(do.call(foceiControl, .ode)$fast)
+    .ode <- do.call(foceiControl, .ode)
+    expect_true(.ode$fast)
+    expect_identical(.ode$outerOptTxt, "trust")
     # a resolved derived control converts with its optimizer defaulted again
     .foce <- .resolve(.theoAlg, foceControl(), type = "foceControl")
     expect_identical(.foce$outerOptTxt, "nlminb")
