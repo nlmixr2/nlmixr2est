@@ -27,6 +27,7 @@
   }
   model$saemNewtonRx <- .ix$rx
   model$saemNewtonIx <- .ix$ix
+  model$saemNewtonCensIx <- .ix$censIx
   model
 }
 
@@ -59,21 +60,29 @@
 #'
 #' @inheritParams .saemNewtonAttach
 #' @param free free phi0 names (`.saemNewtonFreePhi0()`)
-#' @return list(rx, ix), or `NULL` when the fit's shape is not covered
-#'   (mixtures, the pooled general-likelihood phi1 path, censored general
-#'   likelihoods, matExp/delay/lag models)
+#' @return list(rx, ix, censIx), or `NULL` when the fit's shape is not
+#'   covered (normal-model mixtures, the pooled general-likelihood phi1 path,
+#'   delay/lag models, a censored likelihood whose DV/limit/df moves with a
+#'   phi0)
 #' @noRd
 .saemNewtonIx <- function(ui, model, censOut, free) {
-  if (censOut > 0L || !is.null(model$saemPhi1Pred) || length(ui$mixProbs) > 0L) {
+  # a normal-model mixture never regresses its non-mu thetas (stochastic phi0)
+  if (!is.null(model$saemPhi1Pred) || (length(ui$mixProbs) > 0L && !.saemGeneralLik(ui))) {
     return(NULL)
   }
   .phi0 <- .saemNewtonPhi0(ui, model)
   .free <- free
-  .txt <- .saemModelText(list(ui), sensPars = .free)
-  if (is.null(.txt)) {
+  # a shape the exact model cannot be built for falls back like an unsupported one
+  .rx <- tryCatch(
+    {
+      .txt <- .saemModelText(list(ui), sensPars = .free)
+      if (is.null(.txt)) NULL else .nlmixr2estRxode2(.txt, "rxSaemNewton", eventSens = "jump", ui = ui)
+    },
+    error = function(e) NULL
+  )
+  if (is.null(.rx)) {
     return(NULL)
   }
-  .rx <- .nlmixr2estRxode2(.txt, "rxSaemNewton", eventSens = "jump", ui = ui)
   if (!identical(rxode2::rxParam(.rx), rxode2::rxParam(attr(model$saem_mod, "rx")))) {
     return(NULL)
   }
@@ -81,9 +90,14 @@
   if (length(.lhs) == 0L || .lhs[1] != "rx_pred_") {
     return(NULL)
   }
-  .ix <- match(paste0("rx_dpred_", match(.phi0, .free), "_"), .lhs) - 1L
-  .ix[is.na(.ix)] <- -1L
-  list(rx = .rx, ix = as.integer(.ix))
+  .off <- function(prefix) {
+    .ix <- match(paste0(prefix, match(.phi0, .free), "_"), .lhs) - 1L
+    .ix[is.na(.ix)] <- -1L
+    as.integer(.ix)
+  }
+  # censored rows: offsets of d(mean)/d(phi0) then d(sd)/d(phi0)
+  .censIx <- if (censOut > 0L) c(.off("rx_dcmu_"), .off("rx_dcsd_")) else NULL
+  list(rx = .rx, ix = .off("rx_dpred_"), censIx = .censIx)
 }
 
 #' Evaluate with the Newton model's event (dose-parameter) jump sensitivities
