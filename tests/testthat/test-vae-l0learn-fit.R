@@ -71,13 +71,13 @@ nmTest({
     ))
     expect_identical(fB$covSelectMethodUsed, "bnb")
 
-    ## Re-pinned after rxode2 #1937 (getRxSeed1 now advances .Random.seed, #1928): the vae fit is
-    ## Monte Carlo and each search's selection feeds the next iterations, so over a fit this short
-    ## (8 iterations, 30 noise covariates) the two selected sets need not be identical; the seed-42
-    ## draw moved them apart.  Kernel-level agreement on one objective is covered by
-    ## test-vae-l0learn.R; here the fits must agree on the design and overlap in what they select.
-    expect_identical(length(fL$selected), length(fB$selected))
-    expect_gt(length(intersect(which(fL$selected), which(fB$selected))), 0L)
+    ## Each search's selection feeds the next iterations, so in a fit this short the two sets
+    ## can diverge (they did for seed 42 after rxode2 #1937); exact set agreement is tested in
+    ## test-vae-l0learn.R.  Here the fits must overlap and end on a comparable loss.
+    expect_gt(sum(fL$selected & fB$selected), 0L)
+    .lossL <- tail(fL$elboTrace, 1L)
+    .lossB <- tail(fB$elboTrace, 1L)
+    expect_lt(abs(.lossL - .lossB) / abs(.lossB), 0.1)
   })
 
   test_that("below the threshold nothing switches and nothing is said", {
