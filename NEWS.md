@@ -15,6 +15,11 @@
 
 ## Performance
 
+- The eta-derivative text of the closed-form log-density route (`dnorm()`, `dt()`, `dcauchy()` in the model) is
+  written on one shared expression graph (`rxode2:::.rxSeShare()`), so common sub-expressions appear once as
+  temporaries.  On the warfarin model the inner text shrinks from 46k to 12k characters and the inner Hessian text
+  from 59k to 32k.  Objective and estimates are unchanged.
+
 - Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints with an additive part run on FOCEi's inner problem
   and take the objective's Hessian from one solve of the second-order model, instead of two solves per eta of the
   log-density model.  The objective is the same.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`,
