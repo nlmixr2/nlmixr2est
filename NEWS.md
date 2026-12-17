@@ -80,9 +80,9 @@
   bounds, where the transform is `NaN`, e.g.
   `2 DV outside (0, 1) on logit endpoint 'p'` (#1674).
 - `agqControl(interaction = FALSE, adjointGrad = TRUE)` (FOCE-AGQ) now takes the AGQ adjoint route; it used a
-  finite-difference gradient.  With an additive error the objective is FOCEI-AGQ's.  An error that reads the
-  prediction keeps R at its eta = 0 value at every node, and its share of the gradient is one more sweep of the
-  eta = 0 solve.  `foce = "foce+"` with such an error says why once and keeps the finite differences (#1666).
+  finite-difference gradient.  FOCE keeps R at its eta = 0 value at every node, and that value's share of the
+  gradient is one more sweep of the eta = 0 solve.  `foce = "foce+"` is covered for an additive error whose sd does
+  not move with an eta; any other error says why once and keeps the finite differences (#1666).
 
 - The exact outer Hessian of `outerOpt = "trust"` (main's and the one-sweep one,
   `options(nlmixr2est.outerHessianSweep = TRUE)`) now serves AGQ with a finite
