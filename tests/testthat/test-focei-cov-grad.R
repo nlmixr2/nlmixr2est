@@ -313,9 +313,8 @@ nmTest({
       .Call("_nlmixr2est_registerTestContrib", PACKAGE = "nlmixr2est")
       on.exit(.Call("_nlmixr2est_removeTestContrib", PACKAGE = "nlmixr2est"), add = TRUE)
       .Call("_nlmixr2est_setTestContribAddLLf", cc, PACKAGE = "nlmixr2est")
-      suppressWarnings(nlmixr(
-        .mod, .d, est = "focei", control = foceiControl(print = 0L, fast = TRUE, calcTables = FALSE, ...)
-      ))
+      .ctl <- foceiControl(print = 0L, fast = TRUE, calcTables = FALSE, ...)
+      suppressWarnings(nlmixr(.mod, .d, est = "focei", control = .ctl))
     }
     # an observer only (c = 0) changes nothing: the exact gradient serves
     expect_true(isTRUE(.run(0, covGrad = TRUE)$env$covRGrad))
