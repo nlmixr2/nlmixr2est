@@ -88,7 +88,7 @@
   value now carries the third-order eta block as well, so the derivative of the inner Hessian is exact instead of
   differenced.
 
-- `adjointGrad = TRUE`: a subject that failed rxode2's reversal check and was re-solved at a tighter tolerance starts
+- `adjointGrad = TRUE`: a subject that failed rxode2's reversal check and was verified at a tighter tolerance starts
   the next gradient at that tolerance, instead of failing and climbing the ladder again at every gradient (#1830).
   `fit$env$nAdjCheck[["sticky"]]` counts those subject solves.
 

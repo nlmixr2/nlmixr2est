@@ -24069,8 +24069,8 @@ static void adjChkFirstFill(const FoceiGradPooledSetup &G, const std::vector<dou
 }
 // a subject that failed rxode2's reversal check is solved again at a tighter tolerance (the same solver: fewer
 // unresolved steps, so a reversal that verifies), one adjChkFactor rung at a time up to adjChkRungs from where it
-// started; what still fails takes the per-subject finite difference.  The rung each subject ends on is kept for the
-// next pass.
+// started; what still fails takes the per-subject finite difference.  Only a rung the check verified is kept for the
+// next pass: a subject that still fails goes back to where it started.
 static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                          int cores, rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
                          std::vector<AdjSub> &S, std::vector<char> &pre, std::vector<int> &ok,
@@ -24081,6 +24081,7 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
   double a0 = NA_REAL, r0 = NA_REAL;
   rxGetSolveAtolRtol(&a0, &r0);
   const int top = (R_FINITE(a0) && R_FINITE(r0)) ? adjChkMaxRung(r0) : 0;
+  const std::vector<int> start = rung;
   std::vector<char> redo((size_t)nsub, 0);
   for (;;) {
     int k = 0;
@@ -24102,6 +24103,7 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
     }
     adjChkUpdateStat(adjChkReadStat(nsub, force, rung, &redo, ok), redo, ok, st);
   }
+  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 2 || st[(size_t)i] == 3) rung[(size_t)i] = start[(size_t)i];
   adjChkMarkFailed(nsub, st, ok);
 }
 // THE engine call of the adjoint route (the seeded sweep): the subjects' forward solves of the adjoint model at

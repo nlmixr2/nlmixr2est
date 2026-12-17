@@ -148,13 +148,13 @@ nmTest({
     expect_equal(.n[["sticky"]], .n[["need"]] - 1L)
     expect_equal(.n[["verified"]], .n[["need"]] - 1L)
     expect_equal(.f$env$nOuterFdInd, 0L)
-    # one that never verifies is solved on the deepest rung once per later gradient, not up the whole ladder
+    # a rung that never verified is not kept: the next gradient tries the fit's tolerance again
     .setForce("1:99")
     .f2 <- .fit()
     .n2 <- .f2$env$nAdjCheck
     expect_equal(.n2[["retight"]], 0L)
     expect_equal(.n2[["failed"]], .n2[["need"]])
-    expect_equal(.n2[["sticky"]], .n2[["need"]] - 1L)
+    expect_equal(.n2[["sticky"]], 0L)
   })
 
   test_that("without the check information (options(nlmixr2est.adjointCheck = FALSE)) such subjects are declined as before", {
