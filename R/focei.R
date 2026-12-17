@@ -3980,17 +3980,23 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' one (`rxode2::rxFromSE()`) the text is many times the size it needs, and every later pass over it (`rxOptExpr()`,
 #' the parser, the C compile) pays for that.  A line holds a token, replaced by `.foceiShareDone()` once all the
 #' expressions are known, written on one graph with their common sub-expressions as temporaries.
-#' @param prefix prefix of the temporaries; `NULL` writes every line on its own, as before
-#' @return an environment, or `NULL` outside the llik route
+#' @param prefix prefix of the temporaries
+#' @return an environment, or `NULL` outside the llik route or when rxode2 lacks `.rxSeShare()`
 #' @noRd
 .foceiShareNew <- function(prefix) {
-  if (!.getRxPredLlikOption()) {
+  if (!.getRxPredLlikOption() || !.rxHasSeShare()) {
     return(NULL)
   }
   .st <- new.env(parent = emptyenv())
   .st$ex <- list()
   .st$prefix <- prefix
   .st
+}
+
+#' Does the installed rxode2 write expressions on one shared graph (`.rxSeShare()`)?
+#' @noRd
+.rxHasSeShare <- function() {
+  exists(".rxSeShare", envir = asNamespace("rxode2"), inherits = FALSE)
 }
 
 #' The text of one derivative: its token on the shared route, else `.foceiLagTxt()`
@@ -4015,7 +4021,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (!any(.has)) {
     return(lines)
   }
-  .sh <- rxode2:::.rxSeShare(st$ex[.id[.has]], st$prefix)
+  .sh <- get(".rxSeShare", envir = asNamespace("rxode2"))(st$ex[.id[.has]], st$prefix)
   lines[.has] <- vapply(
     seq_along(.sh$text),
     function(.i) sub(sprintf("@@ES%d@@", .id[.has][.i]), .sh$text[.i], lines[.has][.i], fixed = TRUE),

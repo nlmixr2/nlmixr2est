@@ -1,6 +1,7 @@
 test_that("the closed-form llik route writes eta-derivative text on one shared graph", {
   skip_if_not_installed("symengine")
-  .g <- nlmixr2est:::nlmixr2global
+  skip_if_not(.rxHasSeShare(), "rxode2 without .rxSeShare()")
+  .g <- nlmixr2global
   .o <- .g$rxPredLlik
   on.exit(.g$rxPredLlik <- .o)
   a <- symengine::S("a")
@@ -11,18 +12,18 @@ test_that("the closed-form llik route writes eta-derivative text on one shared g
     "y",
     seq_along(.ex),
     "=",
-    vapply(.ex, function(.e) nlmixr2est:::.foceiShareTok(NULL, .e, NULL, "y"), "")
+    vapply(.ex, function(.e) .foceiShareTok(NULL, .e, NULL, "y"), "")
   )
   # outside the llik route: every line on its own
   .g$rxPredLlik <- FALSE
-  expect_null(nlmixr2est:::.foceiShareNew("rx_expr_e"))
-  expect_identical(nlmixr2est:::.foceiShareDone(NULL, .lines), .lines)
+  expect_null(.foceiShareNew("rx_expr_e"))
+  expect_identical(.foceiShareDone(NULL, .lines), .lines)
   # in it: temporaries first, then the lines, equal in value to the unshared ones
   .g$rxPredLlik <- TRUE
-  .st <- nlmixr2est:::.foceiShareNew("rx_expr_e")
+  .st <- .foceiShareNew("rx_expr_e")
   expect_true(is.environment(.st))
-  .tok <- vapply(.ex, function(.e) nlmixr2est:::.foceiShareTok(.st, .e, NULL, "y"), "")
-  .sh <- nlmixr2est:::.foceiShareDone(.st, paste0("y", seq_along(.ex), "=", .tok))
+  .tok <- vapply(.ex, function(.e) .foceiShareTok(.st, .e, NULL, "y"), "")
+  .sh <- .foceiShareDone(.st, paste0("y", seq_along(.ex), "=", .tok))
   expect_true(any(grepl("^rx_expr_e[0-9]+__~", .sh)))
   expect_false(any(grepl("@@ES", .sh)))
   .val <- function(.l) {
@@ -40,4 +41,13 @@ test_that("the closed-form llik route writes eta-derivative text on one shared g
     .val(paste0("y", seq_along(.ex), "=", vapply(.ex, function(.e) rxode2::rxFromSE(.e), ""))),
     tolerance = 1e-14
   )
+})
+
+test_that("an rxode2 without .rxSeShare() writes every eta-derivative line on its own", {
+  .g <- nlmixr2global
+  .o <- .g$rxPredLlik
+  on.exit(.g$rxPredLlik <- .o)
+  .g$rxPredLlik <- TRUE
+  local_mocked_bindings(.rxHasSeShare = function() FALSE)
+  expect_null(.foceiShareNew("rx_expr_e"))
 })
