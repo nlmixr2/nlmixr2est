@@ -808,6 +808,7 @@
   # mu-covariate rewrite.
   .control$est <- .baseEst
   .control$maxOuterIterations <- 0L
+  .control$fastAuto <- NULL # keep the fast the fit resolved to
   .control$covMaxInnerIterations <- .covInnerIterations(.control)
   .control$maxInnerIterations <- 0L
   .control$boundTol <- 0
