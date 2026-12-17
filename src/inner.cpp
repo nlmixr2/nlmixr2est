@@ -25841,7 +25841,7 @@ List npBuildPsiTrial_(NumericMatrix etaPoints, int cores, bool trial) {
   std::vector<double> tolFactor;
   likTolState(atol, rtol, tolFactor);
   return List::create(_["psi"] = psi, _["atol0"] = atol0, _["rtol0"] = rtol0,
-                      _["atol"] = atol, _["rtol"] = rtol, _["tolFactor"] = wrap(tolFactor));
+                      _["atol"] = atol, _["rtol"] = rtol, _["tolFactor"] = tolFactor);
 }
 
 // ===========================================================================
