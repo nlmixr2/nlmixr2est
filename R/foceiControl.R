@@ -451,7 +451,7 @@
 #'     \eqn{-2LL} decrease still to gain) is at most \code{etaDecrementTol}
 #'     divided by the number of subjects.  A subject above it takes line-searched
 #'     Newton steps with the eta Hessian of the objective.  \code{NULL} (default)
-#'     uses \code{10^-sigdig}; \code{0} or \code{Inf} turns the check off.
+#'     uses \code{10^(-2*sigdig)}; \code{0} or \code{Inf} turns the check off.
 #'
 #' @param etaPolish How the etas are finished for the analytic outer gradient
 #'     (\code{fast=TRUE}).  The inner optimizer stops at its own tolerance, but the
@@ -1917,7 +1917,8 @@ foceiControl <- function(
       epsilon <- 10^(-.sigdigT)
     }
     if (is.null(etaDecrementTol)) {
-      etaDecrementTol <- 10^(-.sigdigT)
+      # finer than the outer search resolves: a subject crossing it moves the objective by about this much
+      etaDecrementTol <- 10^(-2 * .sigdigT)
     }
     if (is.null(abstol)) {
       abstol <- 10^(-.sigdigT)
@@ -2104,7 +2105,7 @@ foceiControl <- function(
   }
   checkmate::assertNumeric(foceEbeTol, lower = 0, finite = TRUE, any.missing = FALSE, len = 1)
   if (is.null(etaDecrementTol)) {
-    etaDecrementTol <- 1e-3
+    etaDecrementTol <- 1e-6
   }
   checkmate::assertNumber(etaDecrementTol, lower = 0)
   etaPolish <- match.arg(etaPolish, c("none", "newton1", "newton"))

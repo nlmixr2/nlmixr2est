@@ -4954,7 +4954,8 @@ static double etaDecrement(const mat &H0, const arma::vec &g, arma::vec &step) {
 // of foceiControl(etaDecrementTol=).  A small step is not that test: on a flat ridge the steps are small while the
 // search is still far from the mode, and log det H there is far from its value at the mode.  A subject over the
 // tolerance takes Newton steps with the same (repaired, positive definite) H the objective's log det uses, capped at
-// one sd of each eta and backtracked on the inner objective; it is untouched otherwise.  H, H0, g and lik follow eta.
+// one sd of each eta and backtracked on the inner objective; it is untouched otherwise.  Near the mode a full step that
+// cuts the decrement less than 4x has reached the solve's noise floor and ends the search.  H, H0, g and lik follow eta.
 static void etaDecrementSearch(double *eta, int id, focei_ind *fInd, rx_solving_options_ind *ind, int likId,
                                mat &H, mat &H0, arma::vec &g, double &lik) {
   const int neta = op_focei.neta;
@@ -4985,13 +4986,16 @@ static void etaDecrementSearch(double *eta, int id, focei_ind *fInd, rx_solving_
       f1 = R_PosInf;
     }
     if (!R_FINITE(f1)) break;
+    const bool full = alpha == 1.0 && cap <= 1.0;
     const arma::vec g1(fInd->lp, neta);
     mat Hn(neta, neta, fill::zeros), Hn0(neta, neta, fill::zeros);
     if (!g1.is_finite() || !calcEtaHessian(e1.memptr(), likId, id, fInd, ind, Hn, Hn0)) break;
     std::copy(e1.begin(), e1.end(), eta);
     e0 = e1; f = f1; g = g1; H = Hn; H0 = Hn0; moved = true;
+    const double nu2Old = nu2;
     nu2 = etaDecrement(H0, g, step);
-    if (!(nu2 > tol)) { stopped = false; break; }
+    // the noise floor is judged only near the mode (etaPolishStep's band), where Newton would converge quadratically
+    if (!(nu2 > tol) || (full && nu2Old < 1e-2 && nu2 > 0.25 * nu2Old)) { stopped = false; break; }
   }
   // the solve state (lp, a, c, ...) back at the eta kept
   std::copy(e0.begin(), e0.end(), eta);

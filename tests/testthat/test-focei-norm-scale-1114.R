@@ -179,7 +179,7 @@ nmTest({
     # nlminb stops along a flat ridge, so where it stops moves with the inner modes' last digits: the
     # objective is no worse than the reference run's (822.87), not pinned to it from below
     expect_lt(fitN1$objf, 822.87 + 1)
-    # nlminb still ends on "false convergence (8)" for this badly scaled
+    # nlminb used to end on "false convergence (8)" for this badly scaled
     # problem, but honestly: its own best objective is the one the fit reports,
     # and the parameters have moved.
     expect_equal(fitN1$optReturn$objective, fitN1$objf, tolerance = 1e-3)
@@ -188,9 +188,8 @@ nmTest({
     expect_false(isTRUE(all.equal(unname(.theta[["emax_scale"]]), 5)))
     expect_false(isTRUE(all.equal(unname(.theta[["let50"]]), log(47))))
     expect_false(isTRUE(all.equal(unname(.theta[["add.sd"]]), 0.9)))
-    # R 4.6.2 fixed nlminb with bounds (PR#19086), which moves where this
-    # false convergence stops along the ridge
-    .let50 <- if (getRversion() >= "4.6.2") 4.15 else 3.913
+    # 4.15 (R >= 4.6.2) or 3.913 while nlminb stopped on its ridge; the finished inner modes (#2110) reach 813.71
+    .let50 <- 3.92
     expect_equal(unname(.theta[["let50"]]), .let50, tolerance = 0.05)
     expect_equal(unname(.theta[["add.sd"]]), 0.9079, tolerance = 0.05)
   })
@@ -205,8 +204,8 @@ nmTest({
     fitDefault <- .r$fit
     expect_false(any(grepl(.worseRegex, .r$w)))
     # 822.9683 before the calcGrad fix; the eta reset now also runs in the
-    # line-search evaluations, which moves this fit by 0.035.
-    expect_equal(fitDefault$objf, 823.0037, tolerance = 1e-5)
+    # line-search evaluations, which moves this fit by 0.035; 823.0037 before the inner modes were finished (#2110).
+    expect_equal(fitDefault$objf, 822.9178, tolerance = 1e-5)
     .theta <- fitDefault$theta
     expect_equal(unname(.theta[["slope"]]), 0.003713, tolerance = 0.01)
     expect_equal(unname(.theta[["emax_scale"]]), 4.995, tolerance = 0.01)

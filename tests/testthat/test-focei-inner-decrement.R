@@ -50,8 +50,8 @@ nmTest({
   })
 
   test_that("etaDecrementTol is a control option", {
-    expect_equal(foceiControl()$etaDecrementTol, 1e-3)
-    expect_equal(foceiControl(sigdig = 5)$etaDecrementTol, 1e-5)
+    expect_equal(foceiControl()$etaDecrementTol, 1e-6)
+    expect_equal(foceiControl(sigdig = 5)$etaDecrementTol, 1e-10)
     expect_equal(foceiControl(etaDecrementTol = Inf)$etaDecrementTol, Inf)
     expect_error(foceiControl(etaDecrementTol = -1))
   })
