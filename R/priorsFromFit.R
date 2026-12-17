@@ -232,8 +232,10 @@ priorsFromFit <- function(
 #' and a mu-referenced theta or eta only one entering its parameter the same
 #' way (including the bounds of `expit()`/`logit()`) with the same mu-reference
 #' partner and covariates; a theta or eta also needs the same model lines
-#' using it; a residual-error parameter also needs the same transform bounds
-#' and fixed error-model parameters.
+#' using it (so even a harmless extra use drops the match, while a change to
+#' how a derived variable is used further down is not seen); a residual-error
+#' parameter also needs the same transform bounds and fixed error-model
+#' parameters.
 #'
 #' @param ui rxode2 ui
 #' @return character vector
@@ -303,7 +305,7 @@ priorsFromFit <- function(
   )
 }
 
-#' Drop added terms that are bare symbols in `drop`
+#' Drop inter-occasion terms (`+ iov`, `* exp(iov)`)
 #'
 #' Inter-occasion etas do not change what the other parameters on a line mean.
 #'
@@ -316,8 +318,15 @@ priorsFromFit <- function(
     return(x)
   }
   .args <- lapply(as.list(x)[-1], .priorsFromFitDropTerms, drop = drop)
-  if (identical(x[[1]], quote(`+`)) && length(.args) == 2L) {
-    .isDrop <- vapply(.args, function(a) is.name(a) && as.character(a) %in% drop, logical(1))
+  .op <- if (identical(x[[1]], quote(`+`))) {
+    "+"
+  } else if (identical(x[[1]], quote(`*`))) {
+    "*"
+  } else {
+    ""
+  }
+  if (nzchar(.op) && length(.args) == 2L) {
+    .isDrop <- vapply(.args, .priorsFromFitIsDrop, logical(1), drop = drop, op = .op)
     if (.isDrop[2]) {
       return(.args[[1]])
     }
@@ -326,6 +335,20 @@ priorsFromFit <- function(
     }
   }
   as.call(c(x[[1]], .args))
+}
+
+#' Is this term an inter-occasion eta (`+ iov`) or its factor (`* exp(iov)`)?
+#'
+#' @param a term
+#' @param drop eta names
+#' @param op the operator joining it: `"+"` or `"*"`
+#' @return logical
+#' @noRd
+.priorsFromFitIsDrop <- function(a, drop, op) {
+  if (op == "*") {
+    return(is.call(a) && identical(a[[1]], quote(exp)) && length(a) == 2L && .priorsFromFitIsDrop(a[[2]], drop, "+"))
+  }
+  is.name(a) && as.character(a) %in% drop
 }
 
 #' Mu-reference part of the matching key
