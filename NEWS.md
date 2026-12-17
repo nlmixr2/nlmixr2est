@@ -71,6 +71,16 @@
   `iovMethod = "theta"` and now matches the hand-written
   `exp(tv + eta.v + iov.v)` fit (#1818).
 
+- `saemControl(iovMethod = "collapsed")` now falls back to
+  `iovMethod = "theta"` where it used to fail or misread a variance: data with
+  a single occasion; an IIV or occasion eta read more than once; two occasion
+  etas on one parameter; a fixed IIV or occasion variance; an IIV eta
+  correlated with another; or another eta on the parameter's line.
+
+- `saemControl(iovMethod = "collapsed")` now writes the per-occasion lines where
+  the user's line was, so a parameter that reads an earlier line (e.g.
+  `v <- exp(tv + eta.v + iov.v) * cl`) no longer fails to solve.
+
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
   the sensitivity carry for that covariate.  The unneeded carry columns made the

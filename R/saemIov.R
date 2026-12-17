@@ -605,7 +605,11 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
 #' equal-weight average only because the block is compound-symmetric (`1` is an
 #' eigenvector of a CS matrix, so `Gamma^-1 1` is proportional to `1`).  That
 #' argument needs the intercept-only design, so a mu-referenced covariate on the
-#' occasion parameter's theta is out of scope.
+#' occasion parameter's theta is out of scope.  The expansion also rebuilds
+#' only the eta's own line, so the occasion eta must be read once, there, and
+#' needs two occasions to split the block into IIV and IOV.  The block also
+#' replaces the IIV eta, so that eta cannot be correlated with another, be
+#' fixed, or share its line with another eta.
 #'
 #' @param ui rxode2 ui
 #' @param info the result of [.saemIovInfo()]
@@ -614,6 +618,35 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
 .saemIovCollapsedDecline <- function(ui, info) {
   if (!is.list(info)) {
     return(NULL)
+  }
+  if (length(info$levels) < 2L) {
+    return("collapsed IOV needs two or more occasions")
+  }
+  if (anyDuplicated(info$pars$eta) > 0L) {
+    return("collapsed IOV needs one occasion eta per parameter")
+  }
+  .ini <- ui$iniDf
+  .off <- .ini[!is.na(.ini$neta1) & .ini$neta1 != .ini$neta2, , drop = FALSE]
+  .n <- .ini$neta1[match(info$pars$eta, .ini$name)]
+  if (any(.n %in% c(.off$neta1, .off$neta2))) {
+    return("collapsed IOV cannot do a correlated IIV eta")
+  }
+  # the block carries one fix flag for both the IIV and the IOV variance
+  if (any(.ini$fix[match(c(info$pars$eta, info$pars$iov), .ini$name)])) {
+    return("collapsed IOV cannot fix the IIV or IOV variance")
+  }
+  .etas <- .ini$name[!is.na(.ini$neta1) & .ini$neta1 == .ini$neta2]
+  for (.i in seq_len(nrow(info$pars))) {
+    .iov <- info$pars$iov[.i]
+    .li <- .saemIovLineFor(ui, info$pars$eta[.i])
+    .both <- c(info$pars$eta[.i], .iov)
+    if (is.na(.li) || any(.mu5Count(ui$lstExpr, .both) != 1L) || any(.mu5Count(ui$lstExpr[.li], .both) != 1L)) {
+      return("collapsed IOV needs its etas read once")
+    }
+    # one eta per rebuilt line, or the pool detector cannot see the block
+    if (length(setdiff(intersect(all.vars(.saemIovRhs(ui$lstExpr[[.li]])), .etas), c(info$pars$eta[.i], .iov))) > 0L) {
+      return("collapsed IOV needs no other eta on the line")
+    }
   }
   .cov <- ui$muRefCovariateDataFrame
   if (is.data.frame(.cov) && any(.cov$theta %in% info$pars$theta)) {
@@ -849,13 +882,22 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   .built <- lapply(seq_along(info$pars$iov), function(.i) {
     .saemIovCollapsedOne(.ui, .lst, info, .i, .lvl, .thetaTpl, .etaTpl)
   })
-  .newLines <- c(.iovLocfLines(ui, info$occVar), do.call(`c`, lapply(.built, function(b) b$lines)))
+  .locf <- .iovLocfLines(ui, info$occVar)
+  .newLines <- c(.locf, do.call(`c`, lapply(.built, function(b) b$lines)))
   .dropTheta <- vapply(.built, function(b) b$dropTheta, character(1))
   .dropEta <- unlist(lapply(.built, function(b) b$dropEta), use.names = FALSE)
   .addTheta <- do.call(rbind, lapply(.built, function(b) b$theta))
   .addEtaBlocks <- lapply(.built, function(b) b$etaBlock)
 
-  .lst <- .lst[-vapply(info$pars$eta, function(e) .saemIovLineFor(.ui, e), integer(1))]
+  # each parameter's lines go where its line was, after what that line reads
+  .at <- vapply(info$pars$eta, function(e) .saemIovLineFor(.ui, e), integer(1))
+  .lst <- do.call(
+    `c`,
+    lapply(seq_along(.lst), function(.k) {
+      .w <- which(.at == .k)
+      if (length(.w) == 0L) .lst[.k] else .built[[.w]]$lines
+    })
+  )
   .thetas <- .thetas[!(.thetas$name %in% .dropTheta), , drop = FALSE]
   .etas <- .etas[!(.etas$name %in% .dropEta), , drop = FALSE]
   .thetas <- rbind(.thetas, .addTheta)
@@ -888,7 +930,7 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
     }
   }
   assign("iniDf", rbind(.thetas, .etas), envir = .ui)
-  assign("lstExpr", c(.newLines, .lst), envir = .ui)
+  assign("lstExpr", c(.locf, .lst), envir = .ui)
   .uiIovEnv$ui <- ui
   .uiIovEnv$iovVars <- info$pars$iov
   .uiIovEnv$iovDrop <- unlist(lapply(.addEtaBlocks, function(b) b$names), use.names = FALSE)
