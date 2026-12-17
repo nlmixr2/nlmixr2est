@@ -30,12 +30,16 @@
 #'   centered at 0, where `rse` gives no spread)
 #' @param value named new centers: the prior keeps the fit's (inflated)
 #'   standard error as its SD unless `rse` or `sd` gives another
+#' @param replace when `TRUE`, priors already in the model (e.g. from an
+#'   earlier `priorsFromFit()` call) are replaced by ones from `fit`; when
+#'   `FALSE` they are kept
 #' @param verbose when `TRUE`, print the table of applied priors
 #' @return the model with the priors, carrying the table of applied priors (one
 #'   row per estimated parameter, with its `mean`, `sd`, `prior` and `source`,
 #'   one of `"imported"`, `"overridden"`, `"user-written"`, `"excluded"`,
-#'   `"no SE"` or `"not in fit"`) in the attribute `"priorsFromFit"`; a
-#'   parameter left without a prior for want of a standard error is warned about
+#'   `"no SE"`, `"not in fit"`, `"out of bounds"` or `"omega df"`) in the
+#'   attribute `"priorsFromFit"`; a parameter the fit leaves without a prior is
+#'   warned about
 #' @export
 #' @author Matthew L. Fidler
 #' @examples
@@ -69,6 +73,7 @@ priorsFromFit <- function(
   rse = NULL,
   sd = NULL,
   value = NULL,
+  replace = FALSE,
   verbose = TRUE
 ) {
   if (...length() > 0L) {
@@ -79,6 +84,7 @@ priorsFromFit <- function(
     stop("'inflate' must be positive", call. = FALSE)
   }
   checkmate::assertFlag(verbose)
+  checkmate::assertFlag(replace)
   if (!inherits(fit, "nlmixr2FitCore")) {
     stop("'fit' must be an nlmixr2 fit", call. = FALSE)
   }
@@ -86,6 +92,11 @@ priorsFromFit <- function(
   .iniDf <- .ui$iniDf
   if (!("prior" %in% names(.iniDf))) {
     stop("this rxode2 does not support priors in ini({})", call. = FALSE)
+  }
+  if (replace && any(!is.na(.iniDf$prior))) {
+    .iniDf$prior[!is.na(.priorsFromFitFamily(.ui))] <- NA_character_
+    rxode2::ini(.ui) <- .iniDf
+    .iniDf <- .ui$iniDf
   }
   .fitPar <- .priorsFromFitPars(fit)
   .uiFam <- .priorsFromFitFamily(.ui)
@@ -102,7 +113,6 @@ priorsFromFit <- function(
       call. = FALSE
     )
   }
-  .over$exclude <- union(.over$exclude, .iniDf$name[.w[.omegaDf]])
   if (any(.omegaDf)) {
     warning("the model has degrees of freedom on its Omegas, so no Omega prior is imported", call. = FALSE)
   }
@@ -117,12 +127,15 @@ priorsFromFit <- function(
     stringsAsFactors = FALSE
   )
   for (.i in seq_along(.w)) {
-    .tab[.i, ] <- if (.inFit[.i]) {
+    .tab[.i, ] <- if (.omegaDf[.i]) {
+      .priorsFromFitLabel(.tab[.i, ], "omega df")
+    } else if (.inFit[.i]) {
       .priorsFromFitRow(.tab[.i, ], .iniDf$prior[.w[.i]], .fp[.i, ], .over, inflate)
     } else {
       .priorsFromFitNotInFit(.tab[.i, ], .iniDf$prior[.w[.i]])
     }
   }
+  .tab <- .priorsFromFitBounds(.tab, .iniDf[.w, ])
   .new <- .tab$source %in% c("imported", "overridden")
   .noSe <- .tab$name[.tab$source == "no SE"]
   .notIn <- .tab$name[.tab$source == "not in fit"]
@@ -198,7 +211,8 @@ priorsFromFit <- function(
 #' Matching key of each ini row
 #'
 #' A residual-error parameter matches only one with the same error model on
-#' the same endpoint (error type, transform, `var()` and add/prop combination).
+#' the same endpoint (error type, transform, `var()` and add/prop combination),
+#' and a mu-referenced theta only one entering its parameter the same way.
 #'
 #' @param ui rxode2 ui
 #' @return character vector
@@ -214,7 +228,10 @@ priorsFromFit <- function(
     .pdKey <- do.call(paste, lapply(.cols, function(c) as.character(.pd[[c]])))
     .err <- paste(.err, .pdKey[match(.iniDf$condition, .pd$cond)])
   }
-  paste(.fam, .iniDf$name, ifelse(.sigma, .err, ""))
+  .cur <- tryCatch(ui$muRefCurEval, error = function(e) NULL)
+  .ev <- if (is.data.frame(.cur)) .cur$curEval[match(.iniDf$name, .cur$parameter)] else NA_character_
+  .theta <- !is.na(.fam) & .fam == "theta"
+  paste(.fam, .iniDf$name, ifelse(.sigma, .err, ""), ifelse(.theta, .ev, ""))
 }
 
 #' The estimates and standard errors a fit supplies
@@ -336,6 +353,42 @@ priorsFromFit <- function(
     stop("'value' is outside the bounds of ", paste0("'", .out, "'", collapse = ", "), call. = FALSE)
   }
   list(exclude = exclude, rse = rse, sd = sd, value = value)
+}
+
+#' Label a table row that gets no prior
+#'
+#' @param row one-row table
+#' @param source its source label
+#' @return the row
+#' @noRd
+.priorsFromFitLabel <- function(row, source) {
+  row$source <- source
+  row
+}
+
+#' Drop a prior whose center lies outside its parameter's bounds
+#'
+#' The fit's own estimate need not lie inside the bounds of the new model.
+#'
+#' @param tab table of priors
+#' @param iniDf ini rows of `tab`, in its order
+#' @return the table, out-of-bounds rows relabeled `"out of bounds"`
+#' @noRd
+.priorsFromFitBounds <- function(tab, iniDf) {
+  .lo <- ifelse(is.na(iniDf$neta1), iniDf$lower, 0)
+  .out <- tab$source %in% c("imported", "overridden") & (tab$mean <= .lo | tab$mean > iniDf$upper)
+  if (any(.out)) {
+    warning(
+      "the fit's estimate is outside the bounds of ",
+      paste0("'", tab$name[.out], "'", collapse = ", "),
+      ", so no prior",
+      call. = FALSE
+    )
+    tab$source[.out] <- "out of bounds"
+    tab$mean[.out] <- NA_real_
+    tab$sd[.out] <- NA_real_
+  }
+  tab
 }
 
 #' Table row of a parameter the fit does not supply
