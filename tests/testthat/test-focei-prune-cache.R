@@ -31,8 +31,8 @@ test_that("the pruned symengine environment is derived once per ui, and every ca
   expect_false(identical(.a, .b))
   expect_identical(sort(ls(.a, all.names = TRUE)), sort(ls(.b, all.names = TRUE)))
   # an assignment into one copy is not seen by the next
-  assign("rx_w341_marker_", 1, envir = .a)
-  expect_false(exists("rx_w341_marker_", envir = .ui$loadPruneSens, inherits = FALSE))
+  assign("rx_marker_", 1, envir = .a)
+  expect_false(exists("rx_marker_", envir = .ui$loadPruneSens, inherits = FALSE))
   # the build flags are part of the key
   .g <- nlmixr2est:::nlmixr2global
   .o <- .g$rxPredLlik
