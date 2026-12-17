@@ -94,9 +94,7 @@
   .f$states <- tryCatch(rxode2::rxModelVars(ui)$state, error = function(e) character(0))
   .f$doseCmt <- .foceiAdjointDoseKindsByCmt(data, .f$states)
   .f$nEndpoints <- tryCatch(nrow(ui$predDf), error = function(e) NA_integer_)
-  # endpoints whose transform has a lambda, and M2/M4 bounds (a finite LIMIT on an observation, whatever its CENS),
-  # which an estimated lambda also moves
-  .f$nLamEndpoints <- tryCatch(sum(grepl("boxCox|yeoJohnson", ui$predDf$transform)), error = function(e) NA_integer_)
+  # M2/M4 bounds (a finite LIMIT on an observation, whatever its CENS), which an estimated lambda also moves
   .f$limit <- !is.null(.rd) &&
     "LIMIT" %in% names(.rd) &&
     any(is.finite(suppressWarnings(as.numeric(.rd[["LIMIT"]]))) & .foceiAdjointObsRows(.rd))
@@ -345,21 +343,14 @@
 
 #' Why an estimated boxCox/yeoJohnson lambda keeps the forward gradient
 #'
-#' The adjoint route carries the transformed DV's own lambda derivative for one estimated lambda on the only
-#' endpoint with a lambda transform, without M2/M4 bounds (`LIMIT`).
+#' The adjoint route carries each estimated lambda's derivative of the transformed DV on its own endpoint's rows,
+#' without M2/M4 bounds (`LIMIT`).
 #' @param x the control stage's input (`dir`, `facts`)
 #' @return character(1) or `NULL`
 #' @noRd
 .foceiAdjointLambdaWhy <- function(x) {
-  .n <- length(x$dir$lamNames)
-  if (.n == 0L || is.null(x$facts)) {
+  if (length(x$dir$lamNames) == 0L || is.null(x$facts)) {
     return(NULL)
-  }
-  if (.n > 1L) {
-    return("more than one estimated boxCox/yeoJohnson lambda is not covered")
-  }
-  if (!identical(as.integer(x$facts$nLamEndpoints), 1L)) {
-    return("an estimated lambda with another lambda-transformed endpoint is not covered")
   }
   if (isTRUE(x$facts$limit)) {
     return("an estimated lambda with LIMIT (M2/M4) data is not covered")
