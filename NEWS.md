@@ -66,6 +66,11 @@
   mu5/mu6/mu7 rewrites mu-reference (#1724); it fell back to
   `iovMethod = "theta"` because the IOV step read the model before the rewrite.
 
+- `saemControl(iovMethod = "collapsed")` is now kept for a natural-scale
+  parameter such as `v <- tv * exp(eta.v + iov.v)` (mu7); it fell back to
+  `iovMethod = "theta"` and now matches the hand-written
+  `exp(tv + eta.v + iov.v)` fit (#1818).
+
 - A `linCmt()` parameter with an eta and a covariate that is constant within
   every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`) no longer builds
   the sensitivity carry for that covariate.  The unneeded carry columns made the
