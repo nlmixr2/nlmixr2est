@@ -113,3 +113,43 @@ test_that("the occurrence helpers read mu-referenced counts from .muRefUse()", {
 test_that("use counts are 2 (more than once) without the model lines", {
   expect_identical(.foceiNameCount(NULL, c("a", "b")), c(a = 2L, b = 2L))
 })
+
+test_that("the mu classifier reads its sharing checks from .muRefUse()", {
+  .u <- suppressMessages(rxode2::rxode2(.muRefUseModel))
+  # tv is also used in q; wt is used twice but fixed, so only an offset
+  expect_identical(.muRefSharedMu(.u), "tv")
+  .cls <- .muRefClassify(.u)
+  expect_identical(.cls$muCovThetas, "tcl")
+  .r <- .muRefUseLocal(.u)
+  .r$pairs$thetaUses <- c(2L, 1L)
+  .r$pairs$etaUses <- c(1L, 1L)
+  .r$cov$coefFixed <- c(FALSE, FALSE)
+  local_mocked_bindings(.muRefUse = function(ui) .r)
+  expect_identical(.muRefSharedMu(.u), "tcl")
+  .cls <- .muRefClassify(.u)
+  # tcl is shared now (and wt an estimated coefficient used twice); tv no longer is
+  expect_identical(.cls$muCovThetas, "tv")
+})
+
+test_that("a theta shared by two etas is not a plain mu group", {
+  .u <- suppressMessages(rxode2::rxode2(function() {
+    ini({
+      tcl <- 1
+      tv <- 2
+      eta.cl ~ 0.1
+      eta.v ~ 0.1
+      add.sd <- 1
+    })
+    model({
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(c) <- -cl / v * c
+      c ~ add(add.sd)
+    })
+  }))
+  expect_identical(.muRefClassify(.u)$muPlainThetas, c("tcl", "tv"))
+  .r <- .muRefUseLocal(.u)
+  .r$pairs$nEtaOnTheta <- c(2L, 1L)
+  local_mocked_bindings(.muRefUse = function(ui) .r)
+  expect_identical(.muRefClassify(.u)$muPlainThetas, "tv")
+})
