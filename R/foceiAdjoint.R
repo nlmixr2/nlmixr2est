@@ -592,7 +592,7 @@
   if (!is.null(.r$why)) {
     return(paste0(.r$why, " (an eta in a bioavailability or lag)"))
   }
-  .foceiAdjointTangentConst(.r, dose, .kind)
+  .foceiAdjointTangentConst(.r, dose, .kind, facts$dose)
 }
 
 #' Give each tangent copy the constant lag and duration of the dose it differentiates
@@ -603,15 +603,18 @@
 #' @param jump `.rxAdjointDoseTangents()` result
 #' @param dose dosing-modifier lines
 #' @param kind `"bolus"` or `"infusion"`
+#' @param kinds `.foceiAdjointDoseKinds()` of the data
 #' @return `jump` with the missing lines, or the reason this model is not covered
 #' @noRd
-.foceiAdjointTangentConst <- function(jump, dose, kind) {
+.foceiAdjointTangentConst <- function(jump, dose, kind, kinds) {
   .sp <- regmatches(jump$lines[1L], regexec("^\\s*split[A-Za-z]+\\(([^)]*)\\)", jump$lines[1L]))[[1]]
   if (length(.sp) < 2L) {
     return(jump)
   }
   .args <- trimws(strsplit(.sp[2L], ",", fixed = TRUE)[[1]])
-  .re <- function(.fn, .s) paste0("^\\s*", .fn, "\\(\\s*", .s, "\\s*\\)\\s*=")
+  .re <- function(.fn, .s) {
+    paste0("^\\s*", .fn, "\\(\\s*", gsub("([.\\\\|()^$*+?{}\\[\\]])", "\\\\\\1", .s, perl = TRUE), "\\s*\\)\\s*=")
+  }
   .rhs <- function(.fn) sub("^[^=]*=\\s*", "", grep(.re(.fn, .args[1L]), dose, value = TRUE))
   .tg <- .args[-(1:2)]
   .lacks <- function(.fn) .tg[!vapply(.tg, function(.t) any(grepl(.re(.fn, .t), jump$lines)), logical(1))]
@@ -620,7 +623,8 @@
   .add <- character(0)
   .mLag <- if (length(.lag)) .lacks("alag") else character(0)
   if (length(.mLag)) {
-    if (kind != "bolus" && !length(.dur)) {
+    # (only a modeled-duration infusion carries the copy's window; checked against the forward gradient)
+    if (kind != "bolus" && (!length(.dur) || !isFALSE(kinds$infFixed) || !isFALSE(kinds$infDur))) {
       return("an eta in the bioavailability of a lagged infusion without a modeled duration is not covered")
     }
     .add <- c(.add, sprintf("alag(%s)=%s", .mLag, .lag[1L]))
