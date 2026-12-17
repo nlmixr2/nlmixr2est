@@ -605,7 +605,8 @@ nmTest({
     ## gradient implementation -- see helper-gradref.R.  This objective has a real
     ## kink at the domain boundary (all 12 subjects clamp at TIME==0), so agreement
     ## here is looser than the smooth-objective tests above -- before the fix tv's
-    ## analytic/FD ratio was sign-flipped (-6.07), not merely noisy.
+    ## analytic/FD ratio was sign-flipped (-6.07), not merely noisy.  Regenerated for #2055:
+    ## the old reference differenced an objective whose etas never left 0 (0/0 sensitivity).
     fd <- .gradRef("lnorm-domain-clamp-867", function() {
       vapply(names(base), function(nm) (ofvAt(nm, base[nm] + h) - ofvAt(nm, base[nm] - h)) / (2 * h), numeric(1))
     })
