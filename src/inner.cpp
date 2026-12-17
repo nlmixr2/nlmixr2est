@@ -22091,8 +22091,11 @@ RObject vaeOuterSolve_(NumericVector thVals, NumericMatrix ebes, List cols, int 
     }
     if (hasT) {
       NumericMatrix tm = wrap(E.trans);
+      // the columns past the quadruple: d lambda / d (each estimated lambda)
+      List lamD((int)E.trans.n_cols - 4);
+      for (int q = 0; q < lamD.size(); ++q) lamD[q] = tm(_, 4 + q);
       Ei["trans"] = List::create(_["yj"] = tm(_, 0), _["lambda"] = tm(_, 1),
-                                 _["low"] = tm(_, 2), _["hi"] = tm(_, 3));
+                                 _["low"] = tm(_, 2), _["hi"] = tm(_, 3), _["lamD"] = lamD);
     }
     out[i] = Ei;
   }
