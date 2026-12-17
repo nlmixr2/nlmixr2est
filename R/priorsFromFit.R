@@ -1,0 +1,250 @@
+#' Build normal priors for a model from a previous fit
+#'
+#' Puts a `dnorm(estimate, SE)` prior on each parameter of `ui` that `fit`
+#' estimated, so a model can be updated with new data using an earlier fit as
+#' informative prior information.  Thetas, residual-error parameters (sigmas) and
+#' Omega variances are matched by name within their own family; Omega
+#' covariances get no prior.
+#'
+#' Every prior lives on the coordinate the parameter is estimated on (e.g. the
+#' log scale of a log-transformed theta, or the variance of an Omega element),
+#' and so do `inflate`, `rse` and `value`.  `rse` is relative to the centre on
+#' that coordinate, the way `fit$parFixedDf` reports `%RSE`.  Only the methods
+#' that accept priors can use the result (see `nlmixr2AllEst()`); a normal prior
+#' on an Omega element also needs a method that takes Omega priors.
+#'
+#' @param ui model (function or rxode2 ui) to put the priors on
+#' @param fit nlmixr2 fit whose estimates and standard errors supply the priors
+#' @param ... must be empty; the remaining arguments are named
+#' @param inflate positive number multiplying every standard deviation taken
+#'   from the fit's standard errors (`inflate = 2` doubles each of them); a
+#'   spread given by `rse` is used as is
+#' @param exclude names of parameters left without an imported prior
+#' @param rse named relative standard errors (fractions, not percents): the
+#'   prior keeps its centre and its SD becomes `rse * abs(centre)`
+#' @param value named new centres: the prior keeps the fit's relative standard
+#'   error (its SD becomes `SE / abs(estimate) * abs(value)`)
+#' @param verbose when `TRUE`, print the table of applied priors
+#' @return the model with the priors, carrying the table of applied priors (one
+#'   row per estimated parameter, with its `mean`, `sd`, `prior` and `source`,
+#'   one of `"imported"`, `"overridden"`, `"user-written"`, `"excluded"` or
+#'   `"no SE"`) in the attribute `"priorsFromFit"`
+#' @export
+#' @author Matthew L. Fidler
+#' @examples
+#' \donttest{
+#' one.cmt <- function() {
+#'   ini({
+#'     tka <- 0.45; tcl <- 1; tv <- 3.45
+#'     eta.ka ~ 0.6
+#'     eta.cl ~ 0.3
+#'     add.sd <- 0.7
+#'   })
+#'   model({
+#'     ka <- exp(tka + eta.ka)
+#'     cl <- exp(tcl + eta.cl)
+#'     v <- exp(tv)
+#'     linCmt() ~ add(add.sd)
+#'   })
+#' }
+#' fit <- nlmixr2(one.cmt, nlmixr2data::theo_sd, "focei",
+#'                control = foceiControl(print = 0))
+#' ui2 <- priorsFromFit(one.cmt, fit, inflate = 2, exclude = "tv",
+#'                      rse = c(tcl = 0.5), value = c(eta.cl = 0.1))
+#' attr(ui2, "priorsFromFit")
+#' }
+priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL, value = NULL, verbose = TRUE) {
+  if (...length() > 0L) {
+    stop("priorsFromFit() arguments after 'fit' must be named", call. = FALSE)
+  }
+  checkmate::assertNumber(inflate, lower = 0, finite = TRUE)
+  if (inflate <= 0) {
+    stop("'inflate' must be positive", call. = FALSE)
+  }
+  checkmate::assertFlag(verbose)
+  if (!inherits(fit, "nlmixr2FitCore")) {
+    stop("'fit' must be an nlmixr2 fit", call. = FALSE)
+  }
+  .ui <- rxode2::.copyUi(rxode2::assertRxUi(ui))
+  .iniDf <- .ui$iniDf
+  if (!("prior" %in% names(.iniDf))) {
+    stop("this rxode2 does not support priors in ini({})", call. = FALSE)
+  }
+  .fitPar <- .priorsFromFitPars(fit)
+  .uiFam <- .priorsFromFitFamily(.iniDf)
+  .key <- paste(.uiFam, .iniDf$name)
+  .w <- which(!is.na(.uiFam) & !.iniDf$fix & .key %in% paste(.fitPar$family, .fitPar$name))
+  .over <- .priorsFromFitOverrides(exclude, rse, value, .iniDf, .w)
+  .fp <- .fitPar[match(.key[.w], paste(.fitPar$family, .fitPar$name)), ]
+  .tab <- data.frame(
+    name = .iniDf$name[.w],
+    family = .uiFam[.w],
+    source = NA_character_,
+    mean = NA_real_,
+    sd = NA_real_,
+    prior = .iniDf$prior[.w],
+    stringsAsFactors = FALSE
+  )
+  for (.i in seq_along(.w)) {
+    .tab[.i, ] <- .priorsFromFitRow(.tab[.i, ], .iniDf$prior[.w[.i]], .fp[.i, ], .over, inflate)
+  }
+  .new <- .tab$source %in% c("imported", "overridden")
+  if (any(.new)) {
+    .tab$prior[.new] <- sprintf("dnorm(%.15g, %.15g)", .tab$mean[.new], .tab$sd[.new])
+    .iniDf$prior[.w[.new]] <- .tab$prior[.new]
+    rxode2::ini(.ui) <- .iniDf
+  }
+  if (verbose) {
+    message(paste(utils::capture.output(print(.tab, row.names = FALSE)), collapse = "\n"))
+  }
+  attr(.ui, "priorsFromFit") <- .tab
+  .ui
+}
+
+#' Family of each ini row: theta, sigma (residual error) or omega
+#'
+#' Omega covariances get no family: lotri cannot hold a marginal prior on a
+#' covariance cell next to priors on its block's variances.
+#'
+#' @param iniDf ui iniDf
+#' @return character vector, NA for rows of no family
+#' @noRd
+.priorsFromFitFamily <- function(iniDf) {
+  .omega <- !is.na(iniDf$neta1) & iniDf$neta1 == iniDf$neta2
+  ifelse(
+    !is.na(iniDf$ntheta),
+    ifelse(is.na(iniDf$err), "theta", "sigma"),
+    ifelse(.omega, "omega", NA_character_)
+  )
+}
+
+#' The estimates and standard errors a fit supplies
+#'
+#' The SE of an Omega variance comes from the full covariance's `om.<eta>`
+#' row; a parameter without a finite positive SE gets `NA`.
+#'
+#' @param fit nlmixr2 fit
+#' @return data frame with name, family, est and se
+#' @noRd
+.priorsFromFitPars <- function(fit) {
+  .df <- fit$finalUi$iniDf
+  .fam <- .priorsFromFitFamily(.df)
+  .df <- .df[!is.na(.fam) & !.df$fix, ]
+  .fam <- .priorsFromFitFamily(.df)
+  .cov <- fit$cov
+  .se <- if (is.matrix(.cov) && !is.null(rownames(.cov))) {
+    stats::setNames(sqrt(pmax(diag(.cov), 0)), rownames(.cov))
+  } else {
+    numeric(0)
+  }
+  .seOut <- unname(.se[ifelse(.fam == "omega", paste0("om.", .df$name), .df$name)])
+  .seOut[!is.finite(.seOut) | .seOut <= 0] <- NA_real_
+  .noSe <- is.na(.seOut) & .fam != "omega"
+  if (any(.noSe) && is.data.frame(fit$parFixedDf) && "SE" %in% names(fit$parFixedDf)) {
+    .pf <- suppressWarnings(as.numeric(fit$parFixedDf[.df$name[.noSe], "SE"]))
+    .seOut[.noSe] <- ifelse(is.finite(.pf) & .pf > 0, .pf, NA_real_)
+  }
+  data.frame(name = .df$name, family = .fam, est = .df$est, se = .seOut, stringsAsFactors = FALSE)
+}
+
+#' Check the per-parameter overrides
+#'
+#' @param exclude,rse,value the overrides
+#' @param iniDf ui iniDf
+#' @param w rows of `iniDf` the fit supplies
+#' @return list of the checked overrides
+#' @noRd
+.priorsFromFitOverrides <- function(exclude, rse, value, iniDf, w) {
+  if (!is.null(exclude)) {
+    checkmate::assertCharacter(exclude, any.missing = FALSE, unique = TRUE)
+  }
+  .named <- function(x, what) {
+    if (is.null(x)) {
+      return(stats::setNames(numeric(0), character(0)))
+    }
+    checkmate::assertNumeric(x, any.missing = FALSE, finite = TRUE, names = "unique", .var.name = what)
+    x
+  }
+  rse <- .named(rse, "rse")
+  value <- .named(value, "value")
+  if (any(rse <= 0)) {
+    stop("'rse' must be positive", call. = FALSE)
+  }
+  .all <- c(exclude, names(rse), names(value))
+  .unknown <- setdiff(.all, iniDf$name)
+  if (length(.unknown) > 0L) {
+    stop("unknown parameter(s): ", paste0("'", .unknown, "'", collapse = ", "), call. = FALSE)
+  }
+  .offDiag <- intersect(.all, iniDf$name[!is.na(iniDf$neta1) & iniDf$neta1 != iniDf$neta2])
+  if (length(.offDiag) > 0L) {
+    stop("an Omega covariance cannot take a prior here: ", paste0("'", .offDiag, "'", collapse = ", "), call. = FALSE)
+  }
+  .fixed <- intersect(.all, iniDf$name[iniDf$fix])
+  if (length(.fixed) > 0L) {
+    stop("fixed parameter(s) cannot take a prior: ", paste0("'", .fixed, "'", collapse = ", "), call. = FALSE)
+  }
+  .noFit <- setdiff(.all, iniDf$name[w])
+  if (length(.noFit) > 0L) {
+    stop("the fit does not supply ", paste0("'", .noFit, "'", collapse = ", "), call. = FALSE)
+  }
+  .both <- intersect(exclude, c(names(rse), names(value)))
+  if (length(.both) > 0L) {
+    stop("parameter(s) both excluded and overridden: ", paste0("'", .both, "'", collapse = ", "), call. = FALSE)
+  }
+  .user <- intersect(.all, iniDf$name[!is.na(iniDf$prior)])
+  if (length(.user) > 0L) {
+    stop(
+      "parameter(s) already have a prior in the model: ",
+      paste0("'", .user, "'", collapse = ", "),
+      call. = FALSE
+    )
+  }
+  list(exclude = exclude, rse = rse, value = value)
+}
+
+#' Work out the prior of one parameter
+#'
+#' @param row one-row table to fill in
+#' @param prior the model's own prior for the parameter (or NA)
+#' @param fp one-row data frame of what the fit supplies
+#' @param over checked overrides
+#' @param inflate SD multiplier for spreads taken from the fit
+#' @return the filled-in row
+#' @noRd
+.priorsFromFitRow <- function(row, prior, fp, over, inflate) {
+  .nm <- row$name
+  if (!is.na(prior)) {
+    row$source <- "user-written"
+    return(row)
+  }
+  if (.nm %in% over$exclude) {
+    row$source <- "excluded"
+    return(row)
+  }
+  .hasRse <- .nm %in% names(over$rse)
+  .hasValue <- .nm %in% names(over$value)
+  .mean <- if (.hasValue) over$value[[.nm]] else fp$est
+  if (.hasRse) {
+    .sd <- over$rse[[.nm]] * abs(.mean)
+  } else if (is.na(fp$se)) {
+    if (.hasValue) {
+      stop("the fit has no standard error for '", .nm, "'; give it an 'rse'", call. = FALSE)
+    }
+    row$source <- "no SE"
+    return(row)
+  } else if (.hasValue) {
+    if (fp$est == 0) {
+      stop("'", .nm, "' was estimated as 0, so it has no relative standard error; give it an 'rse'", call. = FALSE)
+    }
+    .sd <- inflate * fp$se / abs(fp$est) * abs(.mean)
+  } else {
+    .sd <- inflate * fp$se
+  }
+  if (!is.finite(.sd) || .sd <= 0) {
+    stop("the prior SD for '", .nm, "' is not positive; give it an 'rse' and a nonzero centre", call. = FALSE)
+  }
+  row$source <- if (.hasRse || .hasValue) "overridden" else "imported"
+  row$mean <- .mean
+  row$sd <- .sd
+  row
+}
