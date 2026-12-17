@@ -484,7 +484,9 @@
   if (any(.rt & .is("rate|dur"))) {
     return("a rate or duration reading time or a time-varying covariate is not covered")
   }
-  if (any(.is("alag|lag")) || !isFALSE(facts$dose$infDur) || !isFALSE(facts$dose$infRate)) {
+  # (anyInf also sees a zero-amount steady-state infusion, which the dose kinds skip)
+  .inf <- isTRUE(facts$anyInf) || !isFALSE(facts$dose$infDur) || !isFALSE(facts$dose$infRate)
+  if (any(.is("alag|lag")) || .inf) {
     return("a bioavailability reading time or a time-varying covariate with a lag or infusion is not covered")
   }
   NULL
