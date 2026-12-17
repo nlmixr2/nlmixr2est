@@ -1239,6 +1239,11 @@
       if (!.hasRxSens()) {
         return(.foceiAnalyticFallback("an rxode2 without symbolic sensitivities"))
       }
+      # its pooled solve integrates the registered outer model, an adjoint expansion in an
+      # adjointGrad fit, with a different column layout
+      if (!is.null(tryCatch(e$model$outerMeta$adj, error = function(err) NULL))) {
+        return(.foceiAnalyticFallback("the adjoint gradient"))
+      }
       # bounded thetas are estimated on a transformed scale and the pre-final Jacobian
       # hook corrects env$cov to the natural scale; an analytic install would overwrite
       # that with the internal-scale cov -> bow out to the (Jacobian-correct) FD path.
@@ -2374,7 +2379,8 @@
   order = 2L,
   third = FALSE,
   llik = .foceiOuterLlik(ui),
-  minimal = FALSE
+  minimal = FALSE,
+  adj = NULL
 ) {
   order <- as.integer(order)
   minimal <- isTRUE(minimal) &&
@@ -2403,6 +2409,12 @@
       if (isTRUE(llik)) "|llk",
       if (minimal) "|min",
       if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
+      if (!is.null(adj)) {
+        paste(
+          c("|adj", adj$adjTheta, adj$type, adj$scale, unlist(adj$facts), adj$focei, .foceiAdjointDoseCaps()),
+          collapse = ","
+        )
+      },
       if (isTRUE(third) && .foceiLapCensOn(ui)) "|cens"
     ),
     error = function(e) NULL
@@ -2465,7 +2477,8 @@
       )
       .covDirs <- names(.covMap)
       # covariate coefficients the gradient takes in closed form: only their per-subject scale
-      .csMap <- .foceiMuRefCovScale(ui)
+      # (an adjoint expansion emits its own scales, rx_cs_<p>_ of .foceiAdjointBody())
+      .csMap <- if (is.null(adj)) .foceiMuRefCovScale(ui) else list()
       .csMap <- .csMap[!(names(.csMap) %in% dirs) & vapply(.csMap, function(.m) .m$etaDir %in% dirs, logical(1))]
       .csTh <- as.integer(gsub("\\D", "", names(.csMap)))
       .mfDirs <- .fDirs[!(.fDirs %in% .covDirs)] # directions that get integrated state sensitivities
@@ -3112,6 +3125,16 @@
           error = function(e) NULL
         )
       }
+      # adjointGrad: the first-order model becomes its adjoint expansion
+      .adj <- NULL
+      if (!is.null(adj)) {
+        .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, .dose, .pastLines, adj, as.character(.s$..mtime))
+        if (is.character(.adj)) {
+          return(.foceiAnalyticNote(.adj))
+        }
+        .modTxt <- .adj$text
+        .adj$text <- NULL
+      }
       .modTxt <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", .modTxt)
       .modTxt <- gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .modTxt)
       # Optimize common subexpressions exactly once: the augmented text is built from
@@ -3163,13 +3186,21 @@
       # (forward variational jumps at dose times) for the sensitivity compartments.  `cols`
       # precomputes solve-output column names/index maps; `cores` carries the fit's rxControl thread
       # count so the batched solves run parallel; `key` seeds the per-fit event-table reuse cache.
-      .augMod <- .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
+      # the adjoint expansion is megabytes of straight-line C: gcc -O3 needs 15-25 minutes and GBs on it, -O1 a
+      # fraction, and the solve is as fast
+      .augMod <- local({
+        if (!is.null(.adj)) {
+          .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
+          on.exit(options(.oO))
+        }
+        # joined here so a failed background build takes this tryCatch's fallback
+        .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
+      })
       # a layout rxode2's dose jumps refuse: use the full grid instead
       if (minimal && .dosed && !.foceiSymGuardOk(.augMod)) {
-        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE))
+        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj))
       }
       list(
-        # joined here so a failed background build takes this tryCatch's fallback
         augMod = .augMod,
         dirs = dirs,
         ndir = length(dirs),
@@ -3197,6 +3228,7 @@
         cores = .cores,
         key = .key,
         minimal = minimal,
+        adj = .adj,
         hs = .hs
       )
     },

@@ -25,12 +25,10 @@
 #'
 #' @param neq integer vector of ODE state counts (0 = slot not loaded)
 #' @param nlhs integer vector of lhs output counts, same length as `neq`
-#' @param adj integer vector, 1 for a slot holding an adjoint model (it sizes the pool on a tie in `neq`
-#'   when its lhs is wider)
 #' @return list as in [.odeSwapInfo()], restricted to the plan fields
 #' @noRd
-.odeSwapPlanFor <- function(neq, nlhs, adj = integer(0)) {
-  odeSwapPlanFor_(as.integer(neq), as.integer(nlhs), as.integer(adj))
+.odeSwapPlanFor <- function(neq, nlhs) {
+  odeSwapPlanFor_(as.integer(neq), as.integer(nlhs))
 }
 
 #' May a peer's parameter layout be read in a pool built for another model?

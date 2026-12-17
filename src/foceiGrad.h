@@ -87,7 +87,26 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          const arma::cube& dOiEst, const arma::vec& tr28,
                          int neta, int nth, int nsg, int nom,
                          const arma::ivec& dirTh, const arma::ivec& sigCol,
-                         arma::vec& g_out, arma::mat& etaP_out, bool innerScore = true);
+                         arma::vec& g_out, arma::mat& etaP_out, bool innerScore = true,
+                         arma::vec* lamOut = nullptr);
+
+// adjointGrad = TRUE (see foceiGrad.cpp): one subject's FOCEI / FOCE seeds and gradient entries
+struct FoceiAdj {
+  arma::vec rf, rR, rff, rfR, rRR, mu, R0bar;
+  // seeds: nobs x (2 + 2 neta) on (f, R, df/deta, dR/deta): seedA the objective's and log-determinant's,
+  // seedS (one slice per inner-score row) the Hessian's, seedLd / seedB the closed-form pieces
+  arma::mat Hti, seedLd, seedA, seedB;
+  arma::cube seedS;
+};
+bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::ivec& censv,
+                const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
+                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live = false);
+bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::mat& H,
+                const arma::vec& rhs, const arma::uvec& floored, bool foce, bool popR, bool live = false);
+void foceiAdjGrad(const FoceiAdj& K, const arma::vec& ehat, const arma::mat& Oi,
+                  const arma::cube& dOiEst, const arma::vec& tr28, const arma::mat& Rsig,
+                  const arma::cube& RsigDir, const arma::ivec& sigCol, int nth, int nsg, int nom,
+                  bool foce, arma::vec& muScore, arma::vec& g);
 
 // Per-subject FOCEI kernel for detHessian="conditional": the Laplace determinant is
 // the FULL conditional Hessian (the same H that drives etaP), so its parameter chain
@@ -114,7 +133,8 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
                              const arma::cube& dOiEst, const arma::vec& tr28,
                              int neta, int nth, int nsg, int nom,
                              const arma::ivec& dirTh, const arma::ivec& sigCol, int fp,
-                             arma::vec& g_out, arma::mat& etaP_out, int censOpt = 0);
+                             arma::vec& g_out, arma::mat& etaP_out, int censOpt = 0,
+                             arma::vec* lamOut = nullptr);
 
 // Per-subject AGQ kernel.  The node arrays are node-major: node k occupies rows
 // k*nobs .. k*nobs+nobs-1, and y is node-invariant.  Reports failure through ok_out
