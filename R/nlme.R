@@ -364,9 +364,18 @@ nlmeControl <- nlmixr2NlmeControl
     .weights <- .nlmeResidWeights(.info, .vc)
   } else if (is.null(.weights)) {
     .weights <- ui$nlmeWeights
+    # a fixed residual parameter: nlme's sigma, or a fixed variance coefficient
+    .rf <- .nlmeResidFixed(ui)
+    if (.rf$sigma > 0) {
+      .ctl$sigma <- .rf$sigma
+    }
     # sigma, const and prop of varConstProp are not separately identifiable;
     # as nlme recommends, fix sigma at 1 so const and prop are the sds
-    if (inherits(.weights, "varConstProp") && isTRUE(.ctl$sigma == 0)) {
+    # a fixed coefficient is the sd only when sigma is 1, so it overrides one
+    if (
+      inherits(.weights, "varConstProp") &&
+        (isTRUE(.ctl$sigma == 0) || length(.rf$fixed) > 0L)
+    ) {
       .ctl$sigma <- 1
     }
   } else {
@@ -426,7 +435,7 @@ nlmeControl <- nlmixr2NlmeControl
     .prop <- setNames(nlme$sigma, ui$iniDf$name[.w])
     return(c(.f, .prop))
   } else if (.errType == "pow") {
-    .nlmePars <- coef(nlme$modelStruct$varStruct)
+    .nlmePars <- coef(nlme$modelStruct$varStruct, allCoef = TRUE)
     .w <- which(ui$iniDf$err == "pow2")
     .pw <- setNames(.nlmePars["power"], ui$iniDf$name[.w])
     .w <- which(ui$iniDf$err == "pow")
@@ -443,7 +452,7 @@ nlmeControl <- nlmixr2NlmeControl
   }
   # nlme's residual sd is sigma times its variance function, so each
   # coefficient of that function is scaled by sigma
-  .nlmePars <- coef(nlme$modelStruct$varStruct, unconstrained = FALSE)
+  .nlmePars <- coef(nlme$modelStruct$varStruct, unconstrained = FALSE, allCoef = TRUE)
   .w <- which(ui$iniDf$err == "add")
   .add <- setNames(nlme$sigma * .nlmePars[["const"]], ui$iniDf$name[.w])
   if (.addProp == "combined1") {
