@@ -345,6 +345,8 @@ nmTest({
     .base <- .k(.ini, paste(.pk, "cl <- exp(tcl + eta.cl); cp ~ add(add.sd)"))
     .cov <- .k(.ini, paste(.pk, "cl <- exp(tcl + eta.cl + WT * cl.wt); cp ~ add(add.sd)"))
     expect_false(identical(.base[["tcl"]], .cov[["tcl"]]))
+    .age <- .k(.ini, paste(.pk, "cl <- exp(tcl + eta.cl + AGE * cl.wt); cp ~ add(add.sd)"))
+    expect_false(identical(.cov[["cl.wt"]], .age[["cl.wt"]]))
     expect_identical(.base[["tka"]], .cov[["tka"]])
     .bc1 <- .k(.ini, paste(.pk, "cl <- exp(tcl + eta.cl); cp ~ add(add.sd) + boxCox(0.5)"))
     .bc2 <- .k(.ini, paste(.pk, "cl <- exp(tcl + eta.cl); cp ~ add(add.sd) + boxCox(1)"))
@@ -361,5 +363,19 @@ nmTest({
     )
     expect_null(.priorsFromFitJoint(c("tka", "p1"), rep("multiNormal(c(0, 0.5), m)", 2), c(TRUE, TRUE)))
     expect_null(.priorsFromFitJoint(c("tka", "tcl"), c("dnorm(0, 1)", "dnorm(0, 1)"), c(TRUE, FALSE)))
+  })
+
+  test_that("an Omega block prior covers its whole block (#2078)", {
+    .m <- rxode2::rxode2(.mod) |>
+      rxode2::ini(prior(eta.cl, eta.v) ~ multiNormal(c(0.3, 0.1), lotri(eta.cl + eta.v ~ c(1, 0.1, 1))))
+    .ui <- priorsFromFit(.m, .fit, verbose = FALSE)
+    .tab <- attr(.ui, "priorsFromFit")
+    expect_equal(.tab$source[.tab$name %in% c("eta.cl", "eta.v")], c("user-written", "user-written"))
+    expect_true(is.na(.prior(.ui)[["eta.v"]]))
+    expect_equal(.tab$source[.tab$name == "eta.ka"], "imported")
+    expect_error(priorsFromFit(.m, .fit, replace = TRUE, exclude = "eta.v", verbose = FALSE), "joint prior")
+    .ui <- priorsFromFit(.m, .fit, replace = TRUE, verbose = FALSE)
+    expect_equal(.prior(.ui)[["eta.v"]], .dnorm(.est[["eta.v"]], .se[["om.eta.v"]]))
+    expect_equal(.prior(.ui)[["eta.cl"]], .dnorm(.est[["eta.cl"]], .se[["om.eta.cl"]]))
   })
 })

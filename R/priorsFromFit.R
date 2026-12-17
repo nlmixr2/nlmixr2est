@@ -100,12 +100,16 @@ priorsFromFit <- function(
   .key <- .priorsFromFitKey(.ui)
   .w <- which(!is.na(.uiFam) & !.iniDf$fix)
   .inFit <- .key[.w] %in% .fitPar$key
+  ## a block prior sits on its block's first diagonal but covers them all
+  .prior0 <- .priorsFromFitBlockPrior(.iniDf)
+  .iniChk <- .iniDf
+  .iniChk$prior <- .prior0
   .over <- .priorsFromFitOverrides(
     exclude,
     rse,
     sd,
     value,
-    .iniDf,
+    .iniChk,
     .w[.inFit],
     .priorsFromFitMixProbs(.ui),
     replace
@@ -120,7 +124,7 @@ priorsFromFit <- function(
       call. = FALSE
     )
   }
-  if (any(.omegaDf & is.na(.iniDf$prior[.w]))) {
+  if (any(.omegaDf & is.na(.prior0[.w]))) {
     warning("the model has degrees of freedom on its Omegas, so no Omega prior is imported", call. = FALSE)
   }
   .fp <- .fitPar[match(.key[.w], .fitPar$key), ]
@@ -130,10 +134,10 @@ priorsFromFit <- function(
     source = NA_character_,
     mean = NA_real_,
     sd = NA_real_,
-    prior = .iniDf$prior[.w],
+    prior = .prior0[.w],
     stringsAsFactors = FALSE
   )
-  .old <- .iniDf$prior[.w]
+  .old <- .prior0[.w]
   for (.i in seq_along(.w)) {
     .tab[.i, ] <- if (.omegaDf[.i]) {
       .priorsFromFitLabel(.tab[.i, ], if (is.na(.old[.i])) "omega df" else "user-written")
@@ -147,7 +151,7 @@ priorsFromFit <- function(
   .new <- .tab$source %in% c("imported", "overridden")
   .newAll <- rep(FALSE, nrow(.iniDf))
   .newAll[.w[.new]] <- TRUE
-  .priorsFromFitJoint(.iniDf$name, .iniDf$prior, .newAll)
+  .priorsFromFitJoint(.iniDf$name, .prior0, .newAll)
   ## replace= swaps a prior only for a new one; any other keeps its own
   .tab$source[!.new & !is.na(.old)] <- "user-written"
   .noSe <- .tab$name[.tab$source == "no SE"]
@@ -306,7 +310,9 @@ priorsFromFit <- function(
       paste(
         .with(.mrd, "theta", "eta", n),
         .with(.mrd, "eta", "theta", n),
-        .with(.cov, "theta", "covariate", n)
+        .with(.cov, "theta", "covariate", n),
+        .with(.cov, "covariateParameter", "covariate", n),
+        .with(.cov, "covariateParameter", "theta", n)
       )
     },
     character(1),
@@ -435,6 +441,31 @@ priorsFromFit <- function(
     stop("'value' is outside the bounds of ", paste0("'", .out, "'", collapse = ", "), call. = FALSE)
   }
   list(exclude = exclude, rse = rse, sd = sd, value = value)
+}
+
+#' Spread each Omega block prior over its block's variances
+#'
+#' rxode2 keeps a block prior (`multiNormal()` over an Omega block) on the
+#' block's first diagonal only.
+#'
+#' @param iniDf ui iniDf
+#' @return the prior column, with each block prior on every diagonal it covers
+#' @noRd
+.priorsFromFitBlockPrior <- function(iniDf) {
+  .prior <- iniDf$prior
+  .diag <- which(!is.na(iniDf$neta1) & iniDf$neta1 == iniDf$neta2)
+  .off <- which(!is.na(iniDf$neta1) & iniDf$neta1 != iniDf$neta2)
+  .grp <- stats::setNames(iniDf$neta1[.diag], iniDf$neta1[.diag])
+  for (.r in .off) {
+    .a <- .grp[[as.character(iniDf$neta1[.r])]]
+    .b <- .grp[[as.character(iniDf$neta2[.r])]]
+    .grp[.grp == max(.a, .b)] <- min(.a, .b)
+  }
+  for (.d in .diag[grepl("^\\s*multi", .prior[.diag])]) {
+    .blk <- .diag[.grp[as.character(iniDf$neta1[.diag])] == .grp[[as.character(iniDf$neta1[.d])]]]
+    .prior[.blk[is.na(.prior[.blk])]] <- .prior[.d]
+  }
+  .prior
 }
 
 #' Refuse replacing only part of a joint prior
