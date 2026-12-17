@@ -1116,6 +1116,7 @@ Rcpp::List npThetaSensScore_(arma::mat support, arma::vec w, Rcpp::IntegerVector
 //[[Rcpp::export]]
 Rcpp::List npRegressTrial_(arma::mat support, arma::vec w, Rcpp::IntegerVector idx,
                            arma::vec step, double h, int cores) {
+  if (step.n_elem != (arma::uword)idx.size()) Rcpp::stop("'step' must match 'idx'");
   std::vector<int> regIdx(idx.begin(), idx.end());
   std::vector<double> none, tf0, tf;
   double atol0 = NA_REAL, rtol0 = NA_REAL, atol = NA_REAL, rtol = NA_REAL, rel = 0.0;
