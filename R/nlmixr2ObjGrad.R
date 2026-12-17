@@ -204,6 +204,7 @@ nlmixr2ObjGrad <- function(
       .control[names(update)] <- update
       if (forceFast) {
         .control$fast <- TRUE
+        .control$fastAuto <- NULL
         # no outer step is taken, but a derivative-free optimizer would revert fast
         if (!isTRUE(.control$outerOptGradient)) {
           .control <- .foceiOuterOptSet(.control, "nlminb")
