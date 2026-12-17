@@ -24688,7 +24688,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   gOut = arma::sum(gmat, 1);
   _gradIndKer = gmat;
   if (G.nLam > 0) {                       // per-subject share of the caller's jacLam term
-    for (size_t q = 0; q < G.lamDir.size() && q < B.jacInd.n_cols; ++q) {
+    for (size_t q = 0; q < G.lamDir.size(); ++q) {
       int d = lamThetaPos(G, q);
       if (d >= 0 && d < (int)gmat.n_rows) _gradIndKer.row(d) -= 2.0 * B.jacInd.col(q).t();
     }
