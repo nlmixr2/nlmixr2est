@@ -150,13 +150,13 @@ inside an OpenMP-parallel region -- R's RNG API is not safe to call from a non-m
   to the shared engine in between.
 
 **Truncated-normal draws -- `src/truncNorm.h`.** A truncated-normal draw (SAEM's censored-DV
-data augmentation, `saem.cpp`'s `simCensDv()`; CWRES's censored-observation simulation,
-`censResid.h`'s `truncnorm()`) should use `rxTruncNorm(l, u)` (`src/truncNorm.h`), NOT a plain
+data augmentation, `saem.cpp`'s `simCensDv()`; the residual tables' censored-observation simulation,
+`censResid.cpp`'s `censResidDraw()`) should use `rxTruncNorm(l, u)` (`src/truncNorm.h`), NOT a plain
 inverse-CDF draw (`qnorm(pnorm(l) + u*(pnorm(u)-pnorm(l)))`) -- the inverse-CDF form loses
 precision catastrophically once `l`/`u` are more than a few SDs from 0, which is exactly the
 regime a censored (BQL) observation's bound often sits in. `rxTruncNorm()` ports rxode2's
 `rxRmvn` machinery (`rxthreefry.cpp`'s `ntail`/`tn`/`trandn`, Botev (2015) minimax tilting --
-the same algorithm that backs `censResid.h`'s `truncnorm()` for CWRES) onto this package's own
+the same algorithm behind `rxode2::rxRmvn()`) onto this package's own
 `rxNormEng`/`rxUnifEng` engine instead of a raw `sitmo::threefry&` reference this package has
 no access to, so it stays thread-safe and reproducible under a fit's seed without a round-trip
 through R's SEXP/PROTECT machinery (unsafe to call from a non-main thread) that `rxRmvn`'s
