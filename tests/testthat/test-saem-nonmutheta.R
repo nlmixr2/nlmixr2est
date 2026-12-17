@@ -471,6 +471,8 @@ test_that("the newton step keeps a matExp() model on the matrix exponential", {
   .ev <- rxode2::et(.ev, c(0.5, 1, 2, 4, 8, 12, 24))
   .p0 <- c(tka = 0.45, tcl = 1, tv = 3.45)
   .s <- rxode2::rxSolve(.rx, .p0, .ev, method = "indLin")
+  .base <- suppressMessages(rxode2::rxode2(.saemModelText(list(rxode2::rxode2(.mod)))))
+  expect_equal(.s$rx_pred_, rxode2::rxSolve(.base, .p0, .ev, method = "indLin")$rx_pred_, tolerance = 1e-8)
   for (.k in 1:2) {
     .nm <- c("tka", "tv")[.k]
     .pu <- .p0
@@ -485,6 +487,50 @@ test_that("the newton step keeps a matExp() model on the matrix exponential", {
   .r <- .newtonScoreCheck(.mod, nlmixr2data::theo_sd)
   expect_true(any(grepl("numerical (newton): tka, tv", .r$fit$runInfo, fixed = TRUE)))
   expect_equal(.r$grad, .r$fd, tolerance = 1e-4)
+})
+
+.matExpMtimeMod <- function(swTime) {
+  .f <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45; tsw <- log(4)
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      matExp()
+      mtime(t1) <- SWTIME
+      k_depot_central <- exp(tka)
+      k_central_output <- exp(tcl + eta.cl) / exp(tv)
+      cp <- central / exp(tv)
+      if (t >= t1) cp <- exp(tsw - 2) * central / exp(tv)
+      cp ~ add(add.sd)
+    })
+  }
+  body(.f) <- do.call(substitute, list(body(.f), list(SWTIME = swTime)))
+  .f
+}
+
+test_that("the newton step of a matExp() model with mtime() matches finite differences", {
+  skip_on_cran()
+  # rxSensMatExp() copies mtime() into the matExp() block; a second
+  # declaration made the newton model fail to load
+  .r <- .newtonScoreCheck(.matExpMtimeMod(4), nlmixr2data::theo_sd)
+  expect_true(any(grepl("numerical (newton): tka, tv, tsw", .r$fit$runInfo, fixed = TRUE)))
+  expect_length(.r$grad, 3L)
+  expect_equal(.r$grad, .r$fd, tolerance = 1e-3)
+})
+
+test_that("a matExp() mtime() moving with a newton theta falls back to nelder-mead", {
+  skip_on_cran()
+  # rxode2 has no moving-mtime() event sensitivity for matExp(); the fit must
+  # fall back instead of erroring
+  .fit <- suppressWarnings(nlmixr2(
+    .matExpMtimeMod(quote(exp(tsw))),
+    nlmixr2data::theo_sd,
+    est = "saem",
+    control = saemControl(nBurn = 2, nEm = 2, print = 0, calcTables = FALSE, covMethod = "", seed = 1042)
+  ))
+  expect_true(any(grepl("numerical (nelderMead): tka, tv, tsw", .fit$runInfo, fixed = TRUE)))
 })
 
 test_that("the newton score of a matExp() Michaelis-Menten model matches finite differences", {

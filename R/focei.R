@@ -2687,6 +2687,11 @@ attr(rxUiGet.loadPrune, "rstudio") <- emptyenv()
     logical(1)
   )
   .lines <- .lines[.keep]
+  # rxSensMatExp() copies mtime() declarations into the block; the generated
+  # model re-emits them from s$..mtime, and a second copy breaks the mtime count
+  if (length(s$..mtime) > 0L) {
+    .lines <- .lines[!grepl("^\\s*mtime\\s*\\(", .lines)]
+  }
   # Suppress every kept "name=expr" line ('~' not '=') -- an extra REAL output
   # column here (k_*, the new sens-compartment rate constants, ...) shifts the
   # LHS layout src/inner.cpp reads at fixed offsets from rx_pred_/rx_r_
