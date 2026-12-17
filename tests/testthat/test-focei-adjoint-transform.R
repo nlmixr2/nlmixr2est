@@ -178,6 +178,30 @@ nmTest({
     }
   })
 
+  test_that("an estimated lambda on one of two endpoints takes the adjoint route", {
+    .skipAdj()
+    # the untransformed endpoint's rows have dy/dlambda = 0 and no transform Jacobian
+    .m <- suppressMessages(
+      .lamCases$boxCox() |>
+        model(ef <- 2 * cp, append = TRUE) |>
+        model(ef ~ add(add.sd2), append = TRUE) |>
+        ini(add.sd2 <- 0.5)
+    )
+    .o <- .d[.d$EVID == 0, ]
+    .o$CMT <- "ef"
+    .o$DV <- 2 * .o$DV
+    .d2 <- rbind(transform(.d, CMT = ifelse(.d$EVID == 0, "cp", "depot")), .o)
+    .d2 <- .d2[order(.d2$ID, .d2$TIME, -.d2$EVID), ]
+    for (.int in c(TRUE, FALSE)) {
+      .f1 <- suppressMessages(suppressWarnings(nlmixr2(.m, .d2, "focei", .ctl(TRUE, .int))))
+      .f0 <- suppressMessages(suppressWarnings(nlmixr2(.m, .d2, "focei", .ctl(FALSE, .int))))
+      expect_gt(.f1$env$nAdjSeeded, 0L)
+      .g1 <- .foceiGradDirect(.f1)
+      expect_equal(.g1, .foceiGradDirect(.f0), tolerance = 1e-6)
+      expect_equal(.g1[["lam"]], .fdTheta(.f0, "lam"), tolerance = 1e-4)
+    }
+  })
+
   test_that("an estimated lambda with M2 rows (CENS = 0, finite LIMIT) is declined", {
     .skipAdj()
     # the bound moves with lambda too, by d tbs(LIMIT) / d lambda, which the route does not carry
