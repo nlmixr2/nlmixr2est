@@ -28,6 +28,7 @@
   # a defaulted outer optimizer re-defaults under fast=TRUE; an explicit one is kept
   .l <- .foceiDropDefaultOuterOpt(control[[1]])
   .l$fast <- TRUE
+  .l$fastAuto <- NULL
   .l$innerHessian <- "conditional"
   .l$detHessian <- "conditional"
   do.call(ctlFun, .l)
