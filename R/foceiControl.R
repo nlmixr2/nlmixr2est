@@ -3013,7 +3013,12 @@ foceiControl <- function(
 ) {
   if (.foceiFastWasAuto(object$fast, object$fastAuto)) {
     # deparse what was asked for: the rebuild puts back fast="auto"
-    object <- tryCatch(do.call(type, unclass(object)), error = function(e) object)
+    object <- tryCatch(do.call(type, unclass(object)), error = function(e) {
+      # a control its constructor cannot take back (np fits) only resolves to FALSE,
+      # whose optimizer and rel.tol are already the defaults
+      object$fast <- "auto"
+      object
+    })
   }
   .ret0 <- eval(str2lang(paste0(type, "()")))
   .ret <- .deparseSigdigDefault(.ret0, object, type)
