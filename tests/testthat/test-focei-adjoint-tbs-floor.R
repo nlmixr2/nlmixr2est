@@ -75,6 +75,18 @@ nmTest({
     }
   )
 
+  test_that("a positive prediction below DBL_EPSILON is not floored: it keeps its derivative", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # at the dose time cp = 1e-20 exp(eta.v): log(cp) moves with eta.v, so zeroing it would move the etas
+    .m <- suppressMessages(.base() |> model(cp <- center / v + 1e-20 * exp(eta.v)) |> model(cp ~ lnorm(add.sd)))
+    .r0 <- .fitMsg(.m, .ctl(FALSE, TRUE))
+    .g0 <- .foceiGradDirect(.r0$fit)
+    expect_false(is.null(.g0))
+    expect_equal(.r0$fit$env$nOuterFdInd, 0L)
+    expect_equal(unname(.g0[1:3]), .cd(.m, TRUE), tolerance = 1e-5)
+  })
+
   for (.n in names(.cases)) {
     test_that(paste0("a floored ", .n, " prediction keeps the analytic gradient, FOCEI and FOCE"), {
       skip_on_cran()

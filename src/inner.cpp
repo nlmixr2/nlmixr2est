@@ -21881,16 +21881,19 @@ static bool outerETransClampedRow(const VaeOuterE &E, int ko) {
                           E.trans(ko, 2), E.trans(ko, 3));
   return !R_finite(_rawF) || _rawF <= _eps;
 }
-// With C.floorConst (a fixed transform, R not moving with f) a row whose transformed f is AT the
-// floor is constant in every direction, so its f derivatives are zero (#2055) and the subject
-// keeps the analytic gradient; the rows go to E.fClamped.  Any other clamped row declines it.
+// With C.floorConst (a fixed transform, R not moving with f) a row at the floor itself
+// (tbsPredFloored: exact, so a small positive f keeps its derivative) is constant in every
+// direction: its f derivatives are zero (#2055), the subject keeps the analytic gradient and the
+// rows go to E.fClamped.  Without it a clamped row declines the subject, as above.
 static bool outerETransClamped(const OuterCols &C, VaeOuterE &E, int nobs) {
   std::vector<arma::uword> rows;
   for (int ko = 0; ko < nobs; ++ko) {
-    if (!R_finite(E.f[ko]) || !outerETransClampedRow(E, ko)) continue;   // (a non-finite f: outerEFinite)
-    if (!C.floorConst || !tbsPredFloored(E.f[ko], E.trans(ko, 1), (int)E.trans(ko, 0), E.trans(ko, 2),
-                                         E.trans(ko, 3))) return true;
-    rows.push_back((arma::uword)ko);
+    if (!R_finite(E.f[ko])) continue;   // (judged by outerEFinite)
+    if (!C.floorConst) {
+      if (outerETransClampedRow(E, ko)) return true;
+    } else if (tbsPredFloored(E.f[ko], E.trans(ko, 1), (int)E.trans(ko, 0), E.trans(ko, 2), E.trans(ko, 3))) {
+      rows.push_back((arma::uword)ko);
+    }
   }
   for (arma::uword ko : rows) {
     E.a.row(ko).zeros();
