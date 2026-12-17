@@ -192,6 +192,9 @@ nmTest({
     .let50 <- 3.92
     expect_equal(unname(.theta[["let50"]]), .let50, tolerance = 0.05)
     expect_equal(unname(.theta[["add.sd"]]), 0.9079, tolerance = 0.05)
+    # 813.71; 820.12 with etaDecrementTol = Inf
+    expect_lt(fitN1$objf, 817)
+    expect_gt(fitN1$env$nEtaDecrement[["moved"]], 0L)
   })
 
   test_that("issue 1114: the 1/|init| scaling path is unchanged", {

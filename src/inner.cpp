@@ -609,7 +609,7 @@ struct focei_options {
   std::atomic<int> nConditionalInnerHessian{0};
   // foceiControl(etaDecrementTol=): the fit's objective budget for unfinished inner modes; not finite: off
   double etaDecrementTol = R_PosInf;
-  // inner modes the decrement search moved, and searches that ended above the tolerance (no step or no decrement)
+  // inner modes the decrement search moved, and searches that ended above the tolerance (noise floor, no step)
   std::atomic<int> nEtaDecrement{0};
   std::atomic<int> nEtaDecrementStop{0};
   int varianceHess2Offset = -1;
@@ -5027,7 +5027,7 @@ static void etaDecrementSearch(double *eta, int id, focei_ind *fInd, rx_solving_
   // the solve state (lp, a, c, ...) back at the eta kept
   std::copy(S.e.begin(), S.e.end(), eta);
   likInner0(eta, id);
-  if (res != 1) op_focei.nEtaDecrementStop.fetch_add(1, std::memory_order_relaxed);
+  if (!(S.nu2 <= S.tol)) op_focei.nEtaDecrementStop.fetch_add(1, std::memory_order_relaxed);
   if (!moved) return;
   g = S.g; H = S.H; H0 = S.H0; lik = -S.f;
   op_focei.nEtaDecrement.fetch_add(1, std::memory_order_relaxed);
@@ -7241,11 +7241,11 @@ static inline int didInnerResetFail(focei_ind *indF, int& id) {
 static inline void resetToZeroWithoutOpt(focei_ind *indF, int& id) {
   // Just use ETA=0
   std::fill(&indF->eta[0], &indF->eta[0] + op_focei.neta, 0.0);
-  struct Hold {
-    Hold() { _etaDecrementHold = true; }
-    ~Hold() { _etaDecrementHold = false; }
-  } hold;
-  if (!innerEval(id)) {
+  // held around the evaluation only: the warning below can longjmp (options(warn = 2))
+  _etaDecrementHold = true;
+  const bool ok = innerEval(id);
+  _etaDecrementHold = false;
+  if (!ok) {
     indF->lik[0] = NA_REAL;
     if (_innerParallel.load(std::memory_order_acquire) == 0) {
       warning(_("bad solve during optimization"));
