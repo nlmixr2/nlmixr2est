@@ -4,7 +4,8 @@
 #' estimated, so a model can be updated with new data using an earlier fit as
 #' informative prior information.  Thetas, residual-error parameters (sigmas) and
 #' Omega variances are matched by name within their own family (a
-#' residual-error parameter also by its error model and endpoint); Omega
+#' residual-error parameter also by its error model and endpoint, a
+#' mu-referenced theta or eta also by how it enters the model); Omega
 #' covariances, inter-occasion variances and mixture probabilities get no
 #' prior.
 #'
@@ -222,7 +223,8 @@ priorsFromFit <- function(
 #' A residual-error parameter matches only one with the same error model on
 #' the same endpoint (error type, transform, `var()` and add/prop combination),
 #' and a mu-referenced theta or eta only one entering its parameter the same
-#' way.
+#' way (including the bounds of `expit()`/`logit()`); a theta that is not
+#' mu-referenced is matched by name alone.
 #'
 #' @param ui rxode2 ui
 #' @return character vector
@@ -239,7 +241,12 @@ priorsFromFit <- function(
     .err <- paste(.err, .pdKey[match(.iniDf$condition, .pd$cond)])
   }
   .cur <- tryCatch(ui$muRefCurEval, error = function(e) NULL)
-  .ev <- if (is.data.frame(.cur)) .cur$curEval[match(.iniDf$name, .cur$parameter)] else NA_character_
+  .ev <- if (is.data.frame(.cur)) {
+    .m <- match(.iniDf$name, .cur$parameter)
+    paste(.cur$curEval[.m], .cur$low[.m], .cur$hi[.m])
+  } else {
+    NA_character_
+  }
   .mu <- !is.na(.fam) & .fam %in% c("theta", "omega")
   paste(.fam, .iniDf$name, ifelse(.sigma, .err, ""), ifelse(.mu, .ev, ""))
 }
