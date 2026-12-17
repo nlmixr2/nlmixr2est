@@ -240,7 +240,8 @@ foceiControl(
   zeroGradWarn = TRUE,
   sigmaSkip = TRUE,
   muRefExt = TRUE,
-  atolCheck = TRUE
+  atolCheck = TRUE,
+  adjointGrad = FALSE
 )
 }
 \arguments{
@@ -1063,17 +1064,18 @@ of each solve.}
 For \code{"nlminb"}, \code{"auto"} and \code{"bfgs"} leave curvature to
 its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
 For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}: the damped-BFGS
-update, which needs no second-order sensitivities and was 1.6 to 8 times
-faster than the exact Hessian at the same objective.  \code{"analytic"}
+update, which needs no theta-theta second-order sensitivities and was 1.6
+to 8 times faster than the exact Hessian at the same objective.  \code{"analytic"}
 uses the analytical outer Hessian (it requires \code{fast=TRUE}) and falls
 back to the BFGS update if the Hessian is refused mid-fit.  When the
-BFGS matrix leaves the Newton decrement at the end point in doubt, one
-finite-difference Hessian of the gradient there decides whether the fit
-stopped short of a stationary point.  \code{"bfgs"} is the
+BFGS matrix leaves the Newton decrement at the end of a converged run in
+doubt, a finite-difference Hessian of the gradient there decides whether
+the fit stopped short of a stationary point (and a restart starts from it).  \code{"bfgs"} is the
 damped BFGS update (Nocedal & Wright, Numerical Optimization 2nd ed.,
 Procedure 18.2) built from consecutive gradients, so it adds no
-evaluations.  \code{"fd"} differences the outer gradient, costing one
-extra population gradient per parameter per iteration.}
+evaluations during the run (only the end-point check above).
+\code{"fd"} differences the outer gradient, costing one extra population
+gradient per parameter per iteration.}
 
 \item{outerTrustRinit, outerTrustRmax}{Initial and maximum trust-region
 radius for \code{outerOpt="trust"}, in the scaled-parameter space the
@@ -1088,7 +1090,7 @@ convergence tolerances for \code{outerOpt="trust"}.  \code{NULL}
 
 \item{outerTrustRelStep}{Relative step handed to the analytical outer
 Hessian, and used for the \code{outerTrustHessian="fd"} gradient
-difference.}
+difference and the BFGS end-point check.}
 
 \item{outerTrustRestarts}{How many times \code{outerOpt="trust"} may
 re-enter the trust region from its own reported solution when the Newton
@@ -1648,6 +1650,42 @@ mu-referencing); `FALSE` integrates their own sensitivity equations.}
 
 \item{atolCheck}{When `TRUE` (default), warn before estimating an ODE
 model when an uncensored observation is within `1e3 * atol` of zero.}
+
+\item{adjointGrad}{When `TRUE`, the analytic gradient of FOCE/FOCEI is
+formed with rxode2's discrete adjoint instead of forward sensitivities in
+the structural parameters (`fast = TRUE` and `etaPolish = "none"` unless
+given; the default outer optimizer is then `"nlminb"`).  The model is
+solved once by liblsoda for the states and their random-effect sensitivities
+with the steps recorded; one backward sweep over exactly those steps (the
+reversal of the solver's own steps) gives the exact inner Hessian, the
+log-determinant derivative and the gradient of the structural parameters
+that have no random effect (mu-referenced parameters and covariate
+coefficients need none).  The gradient is the forward one up to the solver
+tolerance; it pays off for models with about five or more states and
+several structural parameters without a random effect.  A fit the route
+does not cover (another solver, an eta in a bioavailability or lag of a
+steady-state, rate-infusion or mixed bolus/infusion record, `SS = 2`, a
+lag time with steady-state or `ADDL` doses, a modeled rate or duration with
+steady-state doses or an eta, replace/multiply records,
+`linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
+parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, ...) says so
+once and keeps the forward gradient.  A fixed `mtime()` (from constants or
+subject-constant covariates) is covered; one that moves would need the
+time-jump term of the switch in the backward sweep, which rxode2's adjoint
+does not have.  A subject rxode2 declines at run time is said once
+and takes the per-subject finite difference of a failed subject while
+the others keep the adjoint gradient (the fit starts again on the forward
+gradient when more than a quarter of the subjects are declined).  A subject
+whose reversal passes through steps past the stability limit of their
+formula is verified by rxode2's per-subject check (the reversed
+\code{d x / d eta} against the forward tangents of the same solve); one that
+fails it is solved again by the same solver at 10, 100, ... up to 100000 times
+tighter tolerance, and only one that still fails takes the finite
+difference.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
+subjects declined.  The objective is evaluated with the first-order mode correction (the
+Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
+first-order error in the inner mode is cancelled with the multiplier of the
+last gradient call; \code{options(nlmixr2est.objLagrangian = FALSE)} turns it off).}
 }
 \value{
 The control object that changes the options for the FOCEi
