@@ -473,6 +473,17 @@ static inline bool tbsPredFloored(double ft, double lambda, int yj0, double low,
 static inline bool innerTbsFloored(rx_solving_options_ind *ind, double f) {
   return tbsPredFloored(f, getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind));
 }
+#define _safe_log(a) (((a) <= 0.0) ? log(DBL_EPSILON) : log(a))
+// #define _safe_log(a) log(a)
+#define _safe_zero(a) ((a) == 0 ? DBL_EPSILON : (a))
+//#define _safe_zero(a) (a)
+// Residual-variance floor shared by the objective and the analytic outer gradient
+// (#1132): below it R is constant, so both must treat its derivatives as zero.
+// DBL_MIN^(1/8) keeps the censored partials' R^-5.5 finite yet floors no real
+// prediction (#1285).
+static const double foceiRFloor = std::pow(DBL_MIN, 0.125);
+#define _safe_sqrt(a) ((a) <= 0 ? sqrt(DBL_EPSILON) : sqrt(a))
+//#define _safe_sqrt(a) sqrt(a)
 
 #define expit(alpha, low, high) _powerDi(alpha, 1.0, 4, low, high)
 #define probitInv(alpha, low, high) _powerDi(alpha, 1.0, 6, low, high)
