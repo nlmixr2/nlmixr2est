@@ -968,7 +968,7 @@ is.latex <- function() {
       .h <- tryCatch(control$hessian(x, relStep = relStep), error = function(e) {
         .state$fallback <- TRUE
         .state$method <- "bfgs"
-        warning("analytic outer Hessian unavailable; trust continues with BFGS", call. = FALSE)
+        warning(sprintf("%s; trust continues with BFGS for the rest of the fit", conditionMessage(e)), call. = FALSE)
         NULL
       })
     } else if (.state$method == "fd") {
@@ -1054,7 +1054,9 @@ is.latex <- function() {
 #' Say that the outer trust run ended on an error of the objective, gradient or Hessian
 #'
 #' The error is raised again as it is, as `nlminb`, `bobyqa` and `lbfgsb3c` do when their objective fails, so the
-#' fit stops and says why instead of ending at its current point as if the iterations had run out.
+#' fit stops and says why instead of ending at its current point as if the iterations had run out.  A refusal of the
+#' adjoint gradient is one of them: the fit then starts again on the forward gradient (the restart that follows
+#' `.foceiFitInternal()`).
 #' @param state `.trustOuterState()` output
 #' @return `NULL`, invisibly
 #' @noRd
@@ -3624,6 +3626,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     }
     return(.s)
   }
+  if (isTRUE(rxode2::rxGetControl(x[[1]], "detHessFd", FALSE))) {
+    # default Laplace: a model without the expansion keeps the finite-difference Hessian
+    return(tryCatch(.foceiAddHdEta2(.s, conditional = TRUE), error = function(e) .s))
+  }
   if (.conditional) {
     if (.foceiLLGradInScope(x[[1]])) {
       stop("Conditional inner Hessian requires Gaussian endpoints", call. = FALSE)
@@ -4887,7 +4893,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 16: the augmented models declare the inner linCmt() carry states (#1583).
   ## Version 17: the ll() outer model integrates the third-order eta x eta x dir states once per unordered triple.
   ## Version 18: the ll() outer model carries the log-density arguments u instead of the expanded rx_f2_/rx_f3_ lines.
-  .cacheFormat <- 18L
+  ## Version 19: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
+  .cacheFormat <- 19L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -4942,6 +4949,18 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .foceiSigmaSkip(.ui),
     # extended mu-referencing: the toggle and which thetas are fixed decide the reuse
     .foceiMuRefExt(.ui),
+    # the sweep Hessian's decision (whether it was asked for, and why it cannot serve the fit): it
+    # decides the outer model's grid and companion (rxUiGet.foceiOuter)
+    {
+      .plan <- .foceiHessianSweepPlan(.ui)
+      # the dose kinds decide whether the companion accepts a parameter-dependent dosing modifier
+      c(.plan$ask, .plan$why, if (.plan$ask) .foceiHessianSweepDoses(.ui))
+    },
+    # the adjoint route builds another outer model, from the data facts
+    if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
+      # (with what rxode2 or the option says the adjoint gets right at doses: the text declines read it)
+      c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)), .foceiAdjointDoseCaps())
+    },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
     .dirMap,
@@ -6344,7 +6363,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## once here and $dataSav holds the split events for every estimation method.
   ## That is why no generated model re-emits splitBolus() -- a generated model
   ## that declares it splits the already-split doses a second time.
-  .mod <- rxode2::rxModelVars(paste0(ui$mv0$model["normModel"], "\n", .foceiToCmtLinesAndDvid(ui)))
+  .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(ui$mv0$model["normModel"], .foceiToCmtLinesAndDvid(ui), env))
   .strCmpP <- .mod$strCmpParams
   .strCmpPNames <- tolower(names(.strCmpP))
   .lvls <- NULL
@@ -6802,7 +6821,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .est0 <- .ret$thetaIni
   lower <- .ret$lower
   upper <- .ret$upper
-  while (inherits(.ret0, "try-error") && control$maxOuterIterations != 0 && .n <= control$nRetries) {
+  # (a subject rxode2 declined in the adjoint solve is not retried: the fit reruns on the forward gradient)
+  while (
+    inherits(.ret0, "try-error") &&
+      !.foceiAdjointRefused(.ret0) &&
+      control$maxOuterIterations != 0 &&
+      .n <= control$nRetries
+  ) {
     .draw <- TRUE
     if (isFALSE(control$zeroGradFirstReset) && grepl("bobyqa", attr(.ret0, "condition")$message)) {
       message("Changing to \"bobyqa\"")
@@ -6891,6 +6916,36 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   grid
 }
 
+#' Can a default Laplace fit keep its Gaussian endpoints in (f, R) form?
+#'
+#' The fit is then FOCEi's own inner problem with the full conditional Hessian
+#' in the log-determinant (`detHessian = "conditional"`), which is the same
+#' objective as the log-density (`dnorm()`) form.  The log-density form stays
+#' for the analytic gradient (`fast`), quadrature, and the models whose
+#' second-order ETA sensitivities are not available.  It also stays for an
+#' endpoint without an additive part: the two forms treat a zero variance (a
+#' zero prediction) differently.
+#' @param ui rxode2 ui
+#' @param control the method's control
+#' @return logical
+#' @noRd
+.laplaceGaussInScope <- function(ui, control) {
+  .doseProp <- "(^|[^A-Za-z0-9_.])(delay|matExp|indLin)\\("
+  !isTRUE(as.logical(control$fast)) &&
+    all(ui$predDf$distribution == "norm") &&
+    all(grepl("add", as.character(ui$predDf$errType))) &&
+    identical(as.integer(control$nAGQ), 1L) &&
+    identical(control$innerHessian, "focei") &&
+    identical(control$detHessian, "focei") &&
+    identical(as.integer(control$hessianMethod), 1L) &&
+    length(ui$thetaMixIndex) == 0L &&
+    any(!is.na(ui$iniDf$neta1)) &&
+    !.foceiUsesLinCmt(ui) &&
+    !.foceiUsesLagVar(ui) &&
+    !.foceiUsesAr(ui) &&
+    !any(grepl(.doseProp, vapply(ui$lstExpr, deparse1, character(1))))
+}
+
 #'  Assign the control to the ui
 #'
 #' @param env Estimation/output environment
@@ -6914,7 +6969,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   # est="laplace": evaluate Gaussian endpoints by their log-density (as
   # `+ dnorm()` does) for the exact Laplace Hessian, like rxUiGet.nlmModel0
-  if (
+  # or, when the fit is in scope, by the closed (f, R) form with the Hessian of
+  # the second-order model: one solve per subject instead of two per ETA
+  if (identical(type, "laplaceControl") && .laplaceGaussInScope(.ui, .control)) {
+    .control$interaction <- 1L
+    .control$detHessian <- "conditional"
+    .control$detHessFd <- TRUE
+  } else if (
     (type %in% .laplaceControlClasses || isTRUE(.control$laplace)) &&
       .control$innerHessian != "conditional" &&
       .control$detHessian != "conditional"
@@ -6941,7 +7002,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       .minfo("no population parameters to estimate; changing to a EBE estimation")
       .control$maxOuterIterations <- 0L # no outer optimization
       .control$normType <- 6L # "constant"
-      .control$interaction <- 0L # focei
+      if (!isTRUE(.control$detHessFd)) {
+        # the default Laplace route needs the live variance its conditional Hessian differentiates
+        .control$interaction <- 0L # focei
+      }
       .control$covMethod <- 0L # ""
       warning("no population parameters to estimate; changing to a EBE estimation", call. = FALSE)
     }
@@ -7308,6 +7372,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   })
   # censored rows get their own arguments in the ll() outer model, built before the data is processed
   rxode2::rxAssignControlValue(ui, "foceiOuterCens", .nlmixrDataHasCens(env$data))
+  # the adjoint first: a declined adjointGrad gives back the outer optimizer the sweep reads
+  .foceiAdjointPrepare(ui, env$data)
+  .foceiHessianSweepPrepare(ui, env$data)
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE)) && !.foceiSensPruneData(env$data)) {
     rxode2::rxAssignControlValue(ui, "sensPrune", FALSE)
@@ -7453,16 +7520,39 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # a fit is reproducible and never advances/leaks the global seed onto a
   # following fit or estimation method.
   .foceiSeed <- rxode2::rxGetControl(ui, "seed", 42L)
+  # the model of an adjointGrad fit declined at build time: the fit starts again as the same call without the flag
+  # (the fit of the forward model is not the plain fit: its control was defaulted by the flag)
+  if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(.env$model$outerMeta$adj)) {
+    .foceiAdjointSay(
+      if (is.null(.env$model$outerMeta$adjWhy)) "the adjoint model did not build" else .env$model$outerMeta$adjWhy
+    )
+    .foceiAdjointUndo(ui)
+    return(.foceiFamilyReturn(env, ui, ..., method = method, est = est))
+  }
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
   .ret0 <- rxode2::rxWithSeed(.foceiSeed, rxseed = .foceiSeed, {
     .fit0 <- if (getOption("nlmixr2.retryFocei", TRUE)) {
-      try(.foceiFitInternal(.env))
+      # (silent: a refused adjoint solve is said once below, and any other error is re-raised with its message)
+      try(.foceiFitInternal(.env), silent = TRUE)
     } else {
-      .foceiFitInternal(.env)
+      # (an adjoint refusal is a restart whatever nlmixr2.retryFocei says; every other error stays an error)
+      tryCatch(
+        .foceiFitInternal(.env),
+        error = function(e) {
+          .x <- structure(conditionMessage(e), class = "try-error", condition = e)
+          if (.foceiAdjointRefused(.x)) .x else stop(e)
+        }
+      )
     }
     .fit0 <- .nlmixrFoceiRestartIfNeeded(.fit0, .env, .control)
     .foceiCollapseProbe(.fit0, .probeSnap, ui, .control)
   })
+  if (inherits(.ret0, "try-error") && .foceiAdjointRefused(.ret0)) {
+    # rxode2 declined a subject of the adjoint solve at run time: the whole fit runs on the forward gradient
+    .foceiAdjointSay(paste0(sub("^adjointGrad: ", "", attr(.ret0, "condition")$message), ", the fit starts again"))
+    .foceiAdjointUndo(ui)
+    return(.foceiFamilyReturn(env, ui, ..., method = method, est = est))
+  }
   if (inherits(.ret0, "try-error")) {
     stop("Could not fit data\n  ", attr(.ret0, "condition")$message, call. = FALSE)
   }
@@ -7536,6 +7626,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # that are not sqrt(diag(fit$cov)), and a setCov() round trip then silently
     # changes them (nlmixr2extra#125).
     .foceiCovGradNote(.ret, .control)
+    .foceiCovSweepNote(.ret, .control)
     .fdFullInstalled <- .foceiInstallFdFullCov(.ret)
     .foceiWarnConditionalCov(.ret, .control)
     # both installers replace $cov with a matrix on the mlogit estimation scale;
@@ -7574,6 +7665,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     }
     assign("skipCov", .env$skipCov, envir = .ret)
     nmObjHandleModelObject(.ret$model, .ret)
+    if (isTRUE(.ret$control$detHessFd)) {
+      # chosen by .foceiFamilyControl(), not by the user: the fit keeps the control it was given
+      .ret$control$detHessian <- "focei"
+      .ret$control$detHessFd <- NULL
+    }
     nmObjHandleControlObject(get("control", envir = .ret), .ret)
     .ret
   })
