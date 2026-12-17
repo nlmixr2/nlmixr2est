@@ -335,7 +335,7 @@ nmTest({
     .declined(.d, .both)
     # an eta in rate() of a compartment the data gives a fixed rate: rate() is inert there
     .fx <- "an eta in a modeled rate or duration with a fixed rate or duration in the data is not covered"
-    .declinedR <- function(dat, mod = .mR) {
+    .declinedR <- function(dat, mod = .mR, why = .fx) {
       .msg <- character(0)
       .f <- withCallingHandlers(
         suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(TRUE))),
@@ -344,13 +344,20 @@ nmTest({
           invokeRestart("muffleMessage")
         }
       )
-      expect_equal(sum(grepl(.fx, .msg, fixed = TRUE)), 1L)
+      expect_equal(sum(grepl(why, .msg, fixed = TRUE)), 1L)
       expect_equal(.f$env$nAdjSeeded, 0L)
     }
     .d <- .simMixed(.mR)
     .declinedR(.d)
     .declinedR(.d[!(.d$EVID == 1L & .d$CMT == "depot"), ])
     .declinedR(.simMixed(.mD), .mD)
+    # an eta in dur() of a compartment whose doses use the modeled rate
+    .mRD <- .pk("rate(center) <- exp(trate); dur(center) <- exp(tdur + eta.d)", "trate <- 3; tdur <- 0.5", .e3("eta.d"))
+    .declinedR(
+      .simMixed(.mRD, rate = -1),
+      .mRD,
+      "an eta in rate() with modeled-duration doses, or in dur() with modeled-rate doses, is not covered"
+    )
     # a dose without a compartment counts for every compartment
     .d <- .simMixed(.mF)
     .d$CMT[.d$EVID == 1L & .d$TIME == 12] <- NA

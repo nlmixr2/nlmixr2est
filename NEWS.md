@@ -74,8 +74,9 @@
 ## Bug fixes
 
 - `foceiControl(adjointGrad = TRUE)` no longer serves a wrong gradient for an eta in
-  `rate()` or `dur()` of a compartment the data gives a fixed rate or duration (the
-  modeled value is not used there); such a fit runs on the forward gradient (#1880).
+  `rate()` or `dur()` that the doses do not use: a fixed rate or duration in the
+  data, or `RATE = -1` with the eta in `dur()` (`RATE = -2` with it in `rate()`);
+  such a fit runs on the forward gradient (#1880).
 - The analytic outer gradient and the analytic covariance step take Omega^-1 and its derivatives from one
   closed-form map (`src/omegaMap.cpp`) and no longer from rxode2's `rxSymInvCholCreate()` handle.  A zero inside
   an Omega block and an IOV block (`BLOCK SAME`) now get the analytic gradient instead of finite differences or
