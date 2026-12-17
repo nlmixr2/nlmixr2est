@@ -60,6 +60,7 @@
 
 ## Bug fixes
 
+- `est = "nlme"` keeps a fixed residual parameter fixed: `add(add.sd)`, `prop()`, `pow()` and combined errors with `fix()` pass it to nlme (`nlmeControl(sigma=)`, `fixed=` of the variance function) instead of estimating it.  With `addProp = "combined1"`, fixing `add.sd` alone cannot be expressed in nlme and stops with an error (#1579).
 - `est = "laplace"` and `est = "agq"`: a subject whose log-likelihood is below about -745 no longer counts as a failed
   solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
   message, or the fit stopped with "the ODE solve failed for every subject" when all subjects were like this.
