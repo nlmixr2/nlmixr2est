@@ -243,11 +243,29 @@ nmTest({
       .cov_one_cmt,
       nlmixr2data::theo_sd,
       "focei",
-      foceiControl(sigdig = 4, print = 0L, covMethod = "r,s", covFull = TRUE, covSolveTol = 1e-9)
+      foceiControl(
+        sigdig = 4,
+        print = 0L,
+        covMethod = "r,s",
+        covFull = TRUE,
+        covSolveTol = 1e-9,
+        covInnerTol = 1e-10
+      )
     ))
     .nm <- c("tka", "tcl", "tv", "add.sd", "om.eta.ka", "om.eta.cl", "om.eta.v")
-    # full theta+sigma+Omega cov, and covR/covS/covRS carry the same full shape
-    expect_identical(ff$covMethod, "r,s (full)")
+    # full theta+sigma+Omega cov, and covR/covS/covRS carry the same full shape.  On a
+    # fallback to "s (full)" the message carries R's eigenvalues and the FD steps, so a
+    # failure says whether R is indefinite or the steps are noisy
+    .why <- paste(
+      "full R eigenvalues:",
+      paste(
+        format(eigen(get0(".fdFullR", ff$env), symmetric = TRUE, only.values = TRUE)$values, digits = 4),
+        collapse = " "
+      ),
+      "; FD steps:",
+      paste(format(get0(".fdFullH", ff$env), digits = 3), collapse = " ")
+    )
+    expect_identical(ff$covMethod, "r,s (full)", info = .why)
     expect_setequal(rownames(ff$cov), .nm)
     expect_setequal(rownames(ff$covRS), .nm)
     expect_setequal(rownames(ff$covR), .nm)
