@@ -1,0 +1,64 @@
+nmTest({
+  # The AGQ analytic gradient (fast = TRUE) of an estimated boxCox/yeoJohnson lambda: the lambda
+  # also moves the transformed DV, so every node's residual sensitivity is a - dy/dlambda (#1667).
+  .d <- nlmixr2data::theo_sd
+  .d <- .d[.d$EVID != 0 | .d$TIME > 0, ]
+  .base <- function() {
+    ini({
+      tka <- log(1.5)
+      tcl <- log(2.7)
+      tv <- log(31.5)
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  .cases <- list(
+    boxCox = function() suppressMessages(.base() |> model(cp ~ add(add.sd) + boxCox(lam)) |> ini(lam <- 0.5)),
+    yeoJohnson = function() suppressMessages(.base() |> model(cp ~ add(add.sd) + yeoJohnson(lam)) |> ini(lam <- 0.5))
+  )
+  for (.n in names(.cases)) {
+    test_that(paste0("the AGQ gradient of an estimated ", .n, " lambda is the finite difference"), {
+      skip_on_cran()
+      skip_if_not_installed("nlmixr2data")
+      .fit <- suppressMessages(suppressWarnings(nlmixr2(
+        .cases[[.n]](),
+        .d,
+        "agq",
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          nAGQ = 3L,
+          etaPolish = "none",
+          sigdig = 8,
+          maxOuterIterations = 0L,
+          maxInnerIterations = 300L,
+          rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, cores = 1L)
+        )
+      )))
+      .og <- function(th = .fit$theta) suppressMessages(suppressWarnings(nlmixr2ObjGrad(.fit, theta = th)))
+      .g <- .og()
+      expect_gt(attr(.g, "nAnalyticGradDirect"), 0L)
+      .h <- 1e-4
+      for (.p in c("lam", "add.sd")) {
+        .up <- .fit$theta
+        .dn <- .fit$theta
+        .up[.p] <- .up[.p] + .h
+        .dn[.p] <- .dn[.p] - .h
+        .fd <- (.og(.up)$objective - .og(.dn)$objective) / (2 * .h)
+        expect_equal(.g$gradient[[.p]], .fd, tolerance = 1e-4)
+      }
+    })
+  }
+})

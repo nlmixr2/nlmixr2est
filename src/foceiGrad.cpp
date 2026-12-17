@@ -1458,12 +1458,15 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
                             const arma::ivec& dirTh, const arma::ivec& sigCol,
                             arma::vec& g_out, arma::mat& etaP_out, bool& ok_out,
                             const arma::ivec& censv, const arma::vec& limv, int censOpt,
-                            double aqLow, double aqHi) {
+                            double aqLow, double aqHi, const arma::mat& dvSens) {
   ok_out = false;
   const int nobs = (int)a.n_rows;
   const int ndir = (int)a.n_cols;
   const int np = nth + nsg + nom;
   const int nn = (int)qx.n_rows;
+  // an estimated lambda moves y too: residual pred sensitivity a - dvSens, as in foceiGradSubjectFR_
+  const bool hasDv = (dvSens.n_cols == (unsigned) ndir && dvSens.n_rows == (unsigned) nobs);
+  auto ra = [&](const arma::mat &m, int row, int o, int d) { return hasDv ? m(row, d) - dvSens(o, d) : m(row, d); };
   // ---- eta-hat block (mirrors foceiGradSubjectFR_) ----
   vec res = yv - fv;
   vec rf = -res / Rv, rR = 0.5 * (1.0 / Rv - square(res) / square(Rv));
@@ -1485,9 +1488,11 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
     }
     for (int d = 0; d < ndir; d++) {
       double s = 0.0;
-      for (int o = 0; o < nobs; o++)
-        s += rff[o] * a(o, l) * a(o, d) + rfR[o] * (a(o, l) * aR(o, d) + aR(o, l) * a(o, d)) +
+      for (int o = 0; o < nobs; o++) {
+        double ad = ra(a, o, o, d);
+        s += rff[o] * a(o, l) * ad + rfR[o] * (a(o, l) * aR(o, d) + aR(o, l) * ad) +
           rRR[o] * aR(o, l) * aR(o, d) + rf[o] * A(o, l, d) + rR[o] * AR(o, l, d);
+      }
       N(l, d) = s;
     }
   }
@@ -1630,7 +1635,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
       double dphi;
       if (pp < nth) {
         int d = dirTh[pp] - 1; double s = 0.0;
-        for (int o = 0; o < nobs; o++) s += rfk[o] * aN(b + o, d) + rRk[o] * aRN(b + o, d);
+        for (int o = 0; o < nobs; o++) s += rfk[o] * ra(aN, b + o, o, d) + rRk[o] * aRN(b + o, d);
         dphi = s;
       } else if (pp < nth + nsg) {
         int c = sigCol[pp - nth] - 1; double s = 0.0;
