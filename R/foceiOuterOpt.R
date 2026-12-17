@@ -110,6 +110,19 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
   .foceiOuterOptEnv$opt
 }
 
+#' Registry entry of an outer optimizer name, `NULL` when it is not registered
+#'
+#' A function, `NULL`, `NA` or `""` (what `rxGetControl()` returns for a control without
+#' `outerOptTxt`) is not a name: `get0()` would fail on it.
+#' @param name `outerOptTxt` of a fit's control
+#' @noRd
+.foceiOuterOptLookup <- function(name) {
+  if (!is.character(name) || length(name) != 1L || is.na(name) || !nzchar(name)) {
+    return(NULL)
+  }
+  get0(name, envir = .foceiOuterOptRegistry(), inherits = FALSE)
+}
+
 #' Names of the registered outer optimizers
 #' @noRd
 .foceiOuterOptNames <- function() {
@@ -162,10 +175,7 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
 #' @param name `outerOptTxt` of the fit's control
 #' @noRd
 .foceiOuterOptUserHessian <- function(name) {
-  if (!is.character(name) || length(name) != 1L) {
-    return(FALSE)
-  }
-  .e <- get0(name, envir = .foceiOuterOptRegistry(), inherits = FALSE)
+  .e <- .foceiOuterOptLookup(name)
   !is.null(.e) && !isTRUE(.foceiOuterOptEnv$builtin[name]) && isTRUE(.e$hessian)
 }
 
@@ -177,9 +187,7 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
 #' @param hessian [foceiOuterH()]
 #' @noRd
 .foceiOuterHessianFun <- function(name, hessian) {
-  .e <- if (is.character(name) && length(name) == 1L) {
-    get0(name, envir = .foceiOuterOptRegistry(), inherits = FALSE)
-  }
+  .e <- .foceiOuterOptLookup(name)
   if (is.null(.e) || isTRUE(.foceiOuterOptEnv$builtin[name]) || isTRUE(.e$hessian)) {
     return(hessian)
   }
@@ -203,10 +211,7 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
 #' @param name registered name (unknown names are bounded)
 #' @noRd
 .foceiOuterOptUnbounded <- function(name) {
-  if (!is.character(name) || length(name) != 1L) {
-    return(FALSE)
-  }
-  .e <- get0(name, envir = .foceiOuterOptRegistry(), inherits = FALSE)
+  .e <- .foceiOuterOptLookup(name)
   isFALSE(.e$bounded)
 }
 
