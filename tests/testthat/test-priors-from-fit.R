@@ -166,4 +166,35 @@ nmTest({
     expect_true(is.na(.prior(.ui)[["add.sd"]]))
     expect_false(is.na(.prior(.ui)[["tka"]]))
   })
+
+  test_that("a residual error matches only the same var() setting (#2078)", {
+    .var <- rxode2::rxode2(.mod) |> rxode2::model(linCmt() ~ add(add.sd) + var())
+    expect_warning(.ui <- priorsFromFit(.var, .fit, verbose = FALSE), "does not supply 'add.sd'")
+    expect_true(is.na(.prior(.ui)[["add.sd"]]))
+  })
+
+  test_that("mixture probabilities are left alone (#2078)", {
+    .mix <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tcl2 <- 2
+        p1 <- 0.5
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl + eta.v ~ c(0.3, 0.01, 0.1)
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- mix(exp(tcl + eta.cl), p1, exp(tcl2 + eta.cl))
+        v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    .tab <- attr(suppressWarnings(priorsFromFit(.mix, .fit, verbose = FALSE)), "priorsFromFit")
+    expect_false("p1" %in% .tab$name)
+    expect_equal(.tab$source[.tab$name == "tcl"], "imported")
+    expect_error(priorsFromFit(.mix, .fit, rse = c(p1 = 0.1)), "mixture probability")
+  })
 })
