@@ -38,6 +38,7 @@
     .l$outerOptDefault <- NULL
   }
   .l$fast <- TRUE
+  .l$fastAuto <- NULL
   .l$innerHessian <- "conditional"
   .l$detHessian <- "conditional"
   do.call(ctlFun, .l)
