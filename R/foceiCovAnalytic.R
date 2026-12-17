@@ -3193,13 +3193,7 @@
       # (forward variational jumps at dose times) for the sensitivity compartments.  `cols`
       # precomputes solve-output column names/index maps; `cores` carries the fit's rxControl thread
       # count so the batched solves run parallel; `key` seeds the per-fit event-table reuse cache.
-      # the adjoint expansion is megabytes of straight-line C: gcc -O3 needs 15-25 minutes and GBs on it, -O1 a
-      # fraction, and the solve is as fast
       .augMod <- local({
-        if (!is.null(.adj)) {
-          .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
-          on.exit(options(.oO))
-        }
         # joined here so a failed background build takes this tryCatch's fallback
         .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
       })
