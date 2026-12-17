@@ -3820,13 +3820,14 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (isTRUE(tryCatch(any(.iniIsFixed(ui$iniDf, .foceiEtaThetaMap(ui)$thetaForEta)), error = function(e) TRUE))) {
     return(FALSE)
   }
-  .dir <- tryCatch(.foceiOuterDirs(ui, "focei"), error = function(e) NULL)
+  # quietly: a decline here reports an analytic-covariance fallback nobody asked for
+  .dir <- tryCatch(suppressMessages(.foceiOuterDirs(ui, "focei")), error = function(e) NULL)
   if (!is.null(.dir)) {
     # more than one estimated lambda stays on finite differences
     return(length(.dir$lamNames) <= 1L)
   }
   isTRUE(.foceiLLGradInScope(ui, "focei")) &&
-    !is.null(tryCatch(.foceiOuterDirsLL(ui), error = function(e) NULL))
+    !is.null(tryCatch(suppressMessages(.foceiOuterDirsLL(ui)), error = function(e) NULL))
 }
 
 #' Resolve `fast="auto"` from the method and the model
