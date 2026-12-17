@@ -441,6 +441,45 @@ test_that("slot-146 work-around: rxode2's rxPeerSolvable()", {
 })
 
 # after every block has added its row
+.depMuRefUseRemove <- paste(
+  "the local ui$muRefUse for an rxode2 without it (rxode2 PR 2599): remove",
+  ".muRefUseLocal() and its call in .muRefUse() (R/foceiCovAnalytic.R), the",
+  "fallback test in test-muref-use.R, and this block"
+)
+
+# Does the installed rxode2 have ui$muRefUse?
+.depMuRefUsePresent <- function() {
+  exists("rxUiGet.muRefUse", envir = asNamespace("rxode2"), inherits = FALSE)
+}
+
+# The muRefUse block's warning for the installed rxode2
+.depMuRefUseWarning <- function(present = .depMuRefUsePresent()) {
+  .depWorkaroundWarning(.rxode2Version(), "5.1.8.9000", .depMuRefUseRemove, present = present)
+}
+
+.depBlocks$muRefUse <- list(
+  remove = .depMuRefUseRemove,
+  anchor = "foceiCovAnalytic.R",
+  symbols = c(".muRefUseLocal")
+)
+
+test_that("muRefUse work-around: warns only for a release with ui$muRefUse", {
+  local_mocked_bindings(.rxode2Version = .depVersion519)
+  expect_null(.depMuRefUseWarning(present = FALSE))
+  expect_match(.depMuRefUseWarning(present = TRUE), "rxode2 5.1.9 is a release after 5.1.8.9000", fixed = TRUE)
+  local_mocked_bindings(.rxode2Version = .depVersionDev)
+  expect_null(.depMuRefUseWarning(present = TRUE))
+})
+
+test_that("muRefUse work-around: the local ui$muRefUse", {
+  skip_on_cran()
+  .w <- .depMuRefUseWarning()
+  if (!is.null(.w)) {
+    warning(.w, call. = FALSE)
+  }
+  succeed()
+})
+
 test_that("each work-around names every file that uses its probe, skips and fallbacks", {
   # an installed package (R CMD check, covr) has an R/ of .rdb files, not the
   # sources, so it cannot show what R/ uses
