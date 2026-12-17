@@ -382,4 +382,50 @@ nmTest({
     expect_match(.kk(anySs2 = TRUE), "modeled rate or duration with steady-state doses is not covered")
     expect_match(.k(.fF, modifyList(.fix, list(bolus = TRUE))), "both bolus and infusion")
   })
+
+  test_that("an explicit nlmixr2est.adjointDoseCaps value overrides what rxode2 reports", {
+    testthat::local_mocked_bindings(.nmRxFun = function(name) {
+      if (name == ".rxAdjointDoseFixes") function() c(ss2 = TRUE, lagSs = TRUE) else NULL
+    })
+    expect_true(.foceiAdjointDoseCaps()[["ss2"]])
+    withr::local_options(nlmixr2est.adjointDoseCaps = c(ss2 = FALSE, lagAddl = TRUE))
+    .c <- .foceiAdjointDoseCaps()
+    expect_false(.c[["ss2"]])
+    expect_true(.c[["lagSs"]])
+    expect_true(.c[["lagAddl"]])
+  })
+
+  test_that("an rxode2 without .rxAdjointSeeded() reads no pair events instead of erroring", {
+    testthat::local_mocked_bindings(.nmRxFun = function(name) NULL)
+    expect_false(.foceiHessianSweepEvents())
+    .f <- .foceiHessianSweepFacts(NULL, data.frame(ID = 1, TIME = 0:1, EVID = c(101, 0), DV = c(NA, 1), AMT = c(1, 0)))
+    expect_false(.f$evPairs)
+  })
+
+  test_that("classic EVID infusions are read as infusions, not boluses", {
+    .k <- function(evid, amt = 10) {
+      .foceiAdjointDoseKinds(data.frame(ID = 1, TIME = c(0, 1), EVID = c(evid, 0), AMT = c(amt, 0), DV = c(NA, 1)))
+    }
+    expect_identical(
+      .k(101),
+      list(bolus = TRUE, infDur = FALSE, infRate = FALSE, infFixed = FALSE, infModel = FALSE)
+    )
+    expect_identical(
+      .k(10101),
+      list(bolus = FALSE, infDur = FALSE, infRate = TRUE, infFixed = TRUE, infModel = FALSE)
+    )
+    expect_identical(
+      .k(20101),
+      list(bolus = FALSE, infDur = TRUE, infRate = FALSE, infFixed = FALSE, infModel = FALSE)
+    )
+    for (.e in c(60101, 70101, 80101, 90101)) {
+      expect_identical(
+        .k(.e),
+        list(bolus = FALSE, infDur = FALSE, infRate = TRUE, infFixed = FALSE, infModel = TRUE),
+        info = .e
+      )
+    }
+    expect_true(.k(10140)$infFixed)
+    expect_true(.k(40101)$bolus)
+  })
 })
