@@ -114,6 +114,10 @@ nmTest({
     .bad <- .lap1
     .bad$L2 <- 3L
     expect_error(foceiLapChain(.M, .bad, 0L, 0L, 2L, integer(0), integer(0), integer(0)), "out of range")
+    # -1 is the only zero marker: an NA (INT_MIN) or other negative entry is not read as a zero
+    .bad <- .lap1
+    .bad$L2 <- NA_integer_
+    expect_error(foceiLapChain(.M, .bad, 0L, 0L, 2L, integer(0), integer(0), integer(0)), "out of range")
     .bad <- .lap1
     .bad$U1 <- 2L
     expect_error(foceiLapChain(.M, .bad, 0L, 0L, 2L, integer(0), integer(0), integer(0)), "sizes")
