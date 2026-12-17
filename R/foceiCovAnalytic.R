@@ -308,18 +308,15 @@
   )
 }
 
-#' Count literal occurrences of each of `.names` on the model-expression RHS.
-#'
-#' Shared by the eta-occurrence guard (a random effect reused across parameters breaks
-#' the covariate/theta direction reuse) and the structural-theta guard (a structural
-#' parameter appearing in more than one mu-expression breaks the eta-less covariate
-#' reuse -- `df/dtheta` would then gain a path `df/db` lacks).  Returns a named integer
-#' vector; `2L` (i.e. ">1", conservative -> no reuse) when `lstExpr` is unavailable.
-#' Every model line counts, not only assignment right-hand sides: a use inside an
-#' `if()` block (or an error line) moves the model just the same.
+#' Literal uses of each of `.names` in the model lines `.lst`: an assignment counts
+#' its right-hand side only, any other line (an `if()` block, an error line) counts
+#' whole.  `2L` (">1", conservative -> no reuse) for every name when `.lst` is NULL.
 #' @noRd
-.foceiNameOccurrence <- function(ui, .names) {
-  .lst <- tryCatch(ui$lstExpr, error = function(e) NULL)
+.foceiNameCount <- function(.lst, .names) {
+  .names <- as.character(.names)
+  if (is.null(.lst)) {
+    return(stats::setNames(rep(2L, length(.names)), .names))
+  }
   .count <- function(.e, .nm) {
     if (is.name(.e)) {
       return(as.integer(identical(as.character(.e), .nm)))
@@ -334,24 +331,68 @@
   }
   stats::setNames(
     vapply(
-      as.character(.names),
+      .names,
       function(.n) {
-        if (is.null(.lst)) {
-          2L
-        } else {
-          sum(vapply(
-            .lst,
-            function(.ex) {
-              if (.isAssign(.ex)) .count(.ex[[3]], .n) else .count(.ex, .n)
-            },
-            integer(1)
-          ))
-        }
+        sum(vapply(.lst, function(.ex) .count(if (.isAssign(.ex)) .ex[[3]] else .ex, .n), integer(1)))
       },
       integer(1)
     ),
-    as.character(.names)
+    .names
   )
+}
+
+#' How each mu-referenced eta, theta and covariate coefficient is used:
+#' rxode2's `ui$muRefUse` (`pairs` with `nEtaOnTheta`/`thetaUses`/`etaUses`,
+#' `cov` with `coefFixed`/`coefUses`), or the same frames built here for an
+#' rxode2 without it (work-around, see test-dependency-workarounds.R).  NULL
+#' when the ui has no mu-reference frames.
+#' @noRd
+.muRefUse <- function(ui) {
+  .u <- tryCatch(ui$muRefUse, error = function(e) NULL)
+  if (is.list(.u) && all(c("pairs", "cov") %in% names(.u))) {
+    return(.u)
+  }
+  .muRefUseLocal(ui)
+}
+
+#' `ui$muRefUse` for an rxode2 without it
+#' @noRd
+.muRefUseLocal <- function(ui) {
+  .pairs <- tryCatch(ui$muRefDataFrame, error = function(e) NULL)
+  .cov <- tryCatch(ui$muRefCovariateDataFrame, error = function(e) NULL)
+  if (!is.data.frame(.pairs) || !is.data.frame(.cov)) {
+    return(NULL)
+  }
+  .lst <- tryCatch(ui$lstExpr, error = function(e) NULL)
+  .ini <- ui$iniDf
+  .pairs$nEtaOnTheta <- vapply(.pairs$theta, function(.th) sum(.pairs$theta == .th), integer(1), USE.NAMES = FALSE)
+  .pairs$thetaUses <- unname(.foceiNameCount(.lst, .pairs$theta))
+  .pairs$etaUses <- unname(.foceiNameCount(.lst, .pairs$eta))
+  .cov$coefFixed <- as.logical(.ini$fix[match(.cov$covariateParameter, .ini$name)])
+  .cov$coefUses <- unname(.foceiNameCount(.lst, .cov$covariateParameter))
+  list(pairs = .pairs, cov = .cov)
+}
+
+#' Literal uses of each of `.names` on the model lines (see `.foceiNameCount`).
+#'
+#' Shared by the eta-occurrence guard (a random effect reused across parameters breaks
+#' the covariate/theta direction reuse) and the structural-theta guard (a structural
+#' parameter appearing in more than one mu-expression breaks the eta-less covariate
+#' reuse -- `df/dtheta` would then gain a path `df/db` lacks).  Mu-referenced names
+#' take their count from `.muRefUse()`; only the others are counted here.  Returns a
+#' named integer vector; `2L` (">1") when `lstExpr` is unavailable.
+#' @noRd
+.foceiNameOccurrence <- function(ui, .names) {
+  .names <- as.character(.names)
+  .u <- .muRefUse(ui)
+  .known <- as.integer(c(.u$pairs$thetaUses, .u$pairs$etaUses, .u$cov$coefUses))
+  names(.known) <- c(as.character(.u$pairs$theta), as.character(.u$pairs$eta), as.character(.u$cov$covariateParameter))
+  .out <- stats::setNames(.known[match(.names, names(.known))], .names)
+  .miss <- is.na(.out)
+  if (any(.miss)) {
+    .out[.miss] <- .foceiNameCount(tryCatch(ui$lstExpr, error = function(e) NULL), .names[.miss])
+  }
+  .out
 }
 #' Literal occurrence count of each diagonal eta across the model RHS.
 #'
