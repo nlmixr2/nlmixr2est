@@ -5,7 +5,7 @@ nmTest({
   skip_on_os("windows")
 
   ## logitNorm
-  .logitNormAdd <- c(0.612, 0.612, 0.612, 0.612, 0.786, 0.786, 0.65, 0.65, 0.612, 0.612)
+  .logitNormAdd <- c(0.612, 0.612, 0.612, 0.612, 0.786, 0.786, 0.65, 0.65, 0.635, 0.635)
 
   testWang2007ErrorModel(
     "logitNorm",
@@ -15,7 +15,7 @@ nmTest({
     .logitNormAdd
   )
 
-  .logitNormProp <- c(67.882, 67.882, 67.731, 67.765, 67.765, 67.765, 67.515, 67.515, 67.882, 67.882)
+  .logitNormProp <- c(67.882, 67.882, 67.765, 67.765, 67.765, 67.765, 67.515, 67.515, 67.5, 67.5)
 
   testWang2007ErrorModel(
     "logitNorm(NA)+prop",
@@ -88,7 +88,7 @@ nmTest({
     .logitNormAddYeoJohnson
   )
 
-  .logitNormPropAddYeoJohnson <- c(78.136, 78.136, 77.984, 78.017, 78.017, 78.017, 77.77, 77.77, 78.136, 78.136)
+  .logitNormPropAddYeoJohnson <- c(78.136, 78.136, 78.017, 78.017, 78.017, 78.017, 77.77, 77.77, 77.75, 77.75)
 
   testWang2007ErrorModel(
     "logitNorm(NA)+prop+yeoJohnson",

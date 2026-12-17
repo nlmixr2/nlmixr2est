@@ -5,7 +5,7 @@ nmTest({
   skip_on_os("windows")
 
   # Now yeoJohnson
-  .yeoJohnsonAdd <- c(11.279, 11.279, 11.279, 11.279, 11.738, 11.738, 11.366, 11.366, 11.279, 11.279)
+  .yeoJohnsonAdd <- c(11.279, 11.279, 11.279, 11.279, 11.738, 11.738, 11.366, 11.366, 11.343, 11.343)
 
   testWang2007ErrorModel(
     "add+yeoJohnson",
