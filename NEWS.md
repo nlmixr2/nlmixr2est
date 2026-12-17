@@ -60,6 +60,12 @@
 
 ## Bug fixes
 
+- FOCE/FOCEi/Laplace: the inner eta search now stops on the Newton decrement (the -2LL still to gain) instead of a
+  small step.  A subject whose search stopped short of its mode, for example on a flat ridge with a nearly singular
+  Hessian, took a falsely low objective that depended on the warm start, so the outer optimizer could end in false
+  convergence.  Such a subject now takes line-searched Newton steps until its decrement is at most
+  `foceiControl(etaDecrementTol=)` (default `10^-sigdig`) divided by the number of subjects; `fit$env$nEtaDecrement`
+  counts them (#2110).
 - The analytic outer gradient and the analytic covariance step take Omega^-1 and its derivatives from one
   closed-form map (`src/omegaMap.cpp`) and no longer from rxode2's `rxSymInvCholCreate()` handle.  A zero inside
   an Omega block and an IOV block (`BLOCK SAME`) now get the analytic gradient instead of finite differences or
