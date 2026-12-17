@@ -12,6 +12,15 @@
   if (is.list(.use) && !is.null(.use$pairs$nEtaOnTheta) && !is.null(.use$cov$coefFixed)) {
     return(.use)
   }
+  .saemMuRefUseLocal(ui)
+}
+
+#' The `nEtaOnTheta` and `coefFixed` columns of `ui$muRefUse`, derived locally
+#'
+#' @param ui rxode2 ui
+#' @return list like `.saemMuRefUse()`
+#' @noRd
+.saemMuRefUseLocal <- function(ui) {
   .pairs <- ui$muRefDataFrame
   .pairs$nEtaOnTheta <- vapply(.pairs$theta, function(th) sum(.pairs$theta == th), integer(1), USE.NAMES = FALSE)
   .cov <- ui$muRefCovariateDataFrame
