@@ -203,15 +203,18 @@ nmTest({
   })
 
   # a second endpoint, ef = 2 * cp, with its own transform: each lambda takes only its own endpoint's rows
-  .twoLam <- function(second) {
-    suppressMessages(.lamCases$boxCox() |> model(ef <- 2 * cp, append = TRUE) |> model(second, append = TRUE))
-  }
   .lamPairs <- list(
     "two estimated lambdas" = function() {
-      .twoLam(ef ~ add(add.sd2) + yeoJohnson(lam2)) |> ini(add.sd2 <- 0.5, lam2 <- 0.8)
+      .lamCases$boxCox() |>
+        model(ef <- 2 * cp, append = TRUE) |>
+        model(ef ~ add(add.sd2) + yeoJohnson(lam2), append = TRUE) |>
+        ini(add.sd2 <- 0.5, lam2 <- 0.8)
     },
     "an estimated lambda next to a fixed-lambda endpoint" = function() {
-      .twoLam(ef ~ add(add.sd2) + boxCox(lam2)) |> ini(add.sd2 <- 0.5, lam2 <- fix(0.3))
+      .lamCases$boxCox() |>
+        model(ef <- 2 * cp, append = TRUE) |>
+        model(ef ~ add(add.sd2) + boxCox(lam2), append = TRUE) |>
+        ini(add.sd2 <- 0.5, lam2 <- fix(0.3))
     }
   )
   .d2 <- local({
