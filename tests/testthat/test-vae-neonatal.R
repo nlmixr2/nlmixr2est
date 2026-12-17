@@ -7,6 +7,7 @@
 nmTest({
   test_that("est=vae fits the neonatal weight model and selects GA on birth weight", {
     skip_on_cran()
+    skip_if_not(exists("neonatal_wt", where = asNamespace("nlmixr2data")), "nlmixr2data::neonatal_wt not available")
     neonatal <- function() {
       ini({
         lW0 <- log(3000); lkin <- log(30); lTL <- log(2); lkoutmax <- log(0.05); lT50 <- log(1)
@@ -81,6 +82,7 @@ nmTest({
 
   test_that("est=vae builds a full neonatal fit object (objective + tables)", {
     skip_on_cran()
+    skip_if_not(exists("neonatal_wt", where = asNamespace("nlmixr2data")), "nlmixr2data::neonatal_wt not available")
     skip_if_not(
       identical(Sys.getenv("NLMIXR2_VAE_SLOW"), "true"),
       "set NLMIXR2_VAE_SLOW=true to run the full neonatal fit assembly"

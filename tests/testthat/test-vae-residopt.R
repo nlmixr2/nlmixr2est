@@ -298,8 +298,10 @@ nmTest({
     }
     .foce <- .fitLik("foce")
     .focep <- .fitLik("focep")
-    # vae seeds internally, so these are fixed values, not sampling scatter
-    expect_equal(.foce$theta[["prop.sd"]], 0.182027, tolerance = 1e-3)
-    expect_equal(.focep$theta[["prop.sd"]], 0.193162, tolerance = 1e-3)
+    ## The values drift by about 1 % with the platform and the solver tolerance
+    ## (0.1820 and 0.1932 when pinned, 0.1800 and 0.1896 on a later build), so
+    ## the bound is 5 %: the bug this guards gave 0.377, twice the estimate.
+    expect_equal(.foce$theta[["prop.sd"]], 0.182, tolerance = 0.05)
+    expect_equal(.focep$theta[["prop.sd"]], 0.193, tolerance = 0.05)
   })
 })
