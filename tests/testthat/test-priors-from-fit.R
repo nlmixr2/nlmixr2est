@@ -262,4 +262,35 @@ nmTest({
     .tab <- attr(.ui, "priorsFromFit")
     expect_true(all(.tab$source[.tab$family == "omega"] %in% c("imported", "no SE")))
   })
+
+  test_that("replace= keeps priors nothing replaces (#2078)", {
+    .m <- rxode2::rxode2(.mod) |>
+      rxode2::model(ke <- exp(tke), append = TRUE) |>
+      rxode2::ini(tke = 0.1, prior(tke) ~ dnorm(0, 1), prior(tka) ~ dnorm(0, 1), prior(tcl) ~ dnorm(0, 1))
+    .ui <- suppressWarnings(priorsFromFit(.m, .fit, replace = TRUE, exclude = "tka", verbose = FALSE))
+    .p <- .prior(.ui)
+    expect_equal(.p[["tke"]], "dnorm(0, 1)")
+    expect_equal(.p[["tka"]], "dnorm(0, 1)")
+    expect_equal(.p[["tcl"]], .dnorm(.est[["tcl"]], .se[["tcl"]]))
+    .tab <- attr(.ui, "priorsFromFit")
+    expect_equal(.tab$source[match(c("tke", "tka", "tcl"), .tab$name)], c("user-written", "user-written", "imported"))
+  })
+
+  test_that("replace= keeps an invWishart() on the Omegas (#2078)", {
+    .iw <- rxode2::rxode2(.mod) |> rxode2::ini(prior(eta.cl) ~ invWishart(4))
+    .ui <- suppressWarnings(priorsFromFit(.iw, .fit, replace = TRUE, verbose = FALSE))
+    .p <- .prior(.ui)
+    expect_equal(.p[["eta.cl"]], "invWishart(4)")
+    expect_true(is.na(.p[["eta.ka"]]))
+    expect_error(
+      suppressWarnings(priorsFromFit(.iw, .fit, replace = TRUE, value = c(eta.cl = 0.1))),
+      "degrees of freedom"
+    )
+  })
+
+  test_that("an eta entering its parameter differently is not matched (#2078)", {
+    .addEta <- rxode2::rxode2(.mod) |> rxode2::model(cl <- exp(tcl) + eta.cl)
+    expect_warning(.ui <- priorsFromFit(.addEta, .fit, verbose = FALSE), "does not supply.*'eta.cl'")
+    expect_true(is.na(.prior(.ui)[["eta.cl"]]))
+  })
 })
