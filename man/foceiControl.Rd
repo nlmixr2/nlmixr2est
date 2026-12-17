@@ -494,7 +494,6 @@ model, a generalized log-likelihood, \code{gillKcov = 0} or
 \code{covDerivMethod = "forward"}.}
 
 \item{fast}{When \code{TRUE}, compute the outer (population) gradient
-<<<<<<< HEAD
 analytically from Almquist (2015) sensitivity equations instead of by
 finite differences, and use the Eq-48 random-effect extrapolation for the
 next inner-problem starting values.  Requires an analytic-scope model.
