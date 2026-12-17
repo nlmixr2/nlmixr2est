@@ -198,6 +198,7 @@ nlmixr2ObjGrad <- function(
         .control$maxInnerIterations <- 0L # evaluate at the fit's EBEs
       }
       .control$maxOuterIterations <- 0L # no outer step: the gradient is at THIS theta
+      .control$fastAuto <- NULL # keep the fast the fit resolved to
       .control$calcTables <- FALSE
       .control <- .covNoneControl(.control)
       .control$skipCov <- fit$skipCov

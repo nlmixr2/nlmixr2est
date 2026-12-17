@@ -3419,6 +3419,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return control with `fast = FALSE`
 #' @noRd
 .foceiDowngradeFast <- function(control) {
+  if (.foceiFastWasAuto(control$fast, control$fastAuto)) {
+    control$fastAuto <- FALSE
+  }
   control$fast <- FALSE
   if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
     control$rel.tol <- 10^(-.sigdigTol(control$sigdig))
@@ -3458,8 +3461,14 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (isTRUE(tryCatch(length(ui$thetaMixIndex) > 0L, error = function(e) FALSE))) {
     return(FALSE)
   }
-  if (!is.null(tryCatch(.foceiOuterDirs(ui, "focei"), error = function(e) NULL))) {
-    return(TRUE)
+  # a fixed mu-referenced theta declines the analytic setup
+  if (isTRUE(tryCatch(any(.iniIsFixed(ui$iniDf, .foceiEtaThetaMap(ui)$thetaForEta)), error = function(e) TRUE))) {
+    return(FALSE)
+  }
+  .dir <- tryCatch(.foceiOuterDirs(ui, "focei"), error = function(e) NULL)
+  if (!is.null(.dir)) {
+    # more than one estimated lambda stays on finite differences
+    return(length(.dir$lamNames) <= 1L)
   }
   isTRUE(.foceiLLGradInScope(ui, "focei")) &&
     !is.null(tryCatch(.foceiOuterDirsLL(ui), error = function(e) NULL))
@@ -3482,7 +3491,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     return(control)
   }
   control$fast <- FALSE
-  control$fastAuto <- TRUE
+  control$fastAuto <- FALSE
   # a defaulted outerOpt is bobyqa here; stats::optimize (one parameter) is not defaulted
   .optOk <- (isTRUE(control$outerOptDefault) && identical(control$outerOptTxt, "bobyqa")) ||
     isTRUE(control$outerOptTxt %in% .foceiGradOuterOpt)
@@ -3500,6 +3509,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     return(control)
   }
   control$fast <- TRUE
+  control$fastAuto <- TRUE
   if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
     control$rel.tol <- 10^(-control$sigdig - 2)
   }

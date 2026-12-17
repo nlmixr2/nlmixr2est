@@ -461,7 +461,8 @@ nmObjGetFoceiControl.ilaplace <- function(x, ...) {
   .keep <- vapply(
     names(.ctl),
     function(.n) {
-      if (!(.n %in% names(.src))) {
+      # flags that say a value was defaulted must travel with that value
+      if (!(.n %in% names(.src)) || .n %in% c("outerOptDefault", "relTolDefault", "fastAuto")) {
         return(TRUE)
       }
       !isTRUE(all.equal(.ctl[[.n]], .src[[.n]]))
