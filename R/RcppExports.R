@@ -71,6 +71,10 @@ likInner <- function(eta, id = 1L) {
     .Call(`_nlmixr2est_likInner`, eta, id)
 }
 
+.foceiLagProbe <- function(eta, id, mode) {
+    .Call(`_nlmixr2est_foceiLagProbe_`, eta, id, mode)
+}
+
 .nTrustInner <- function() {
     .Call(`_nlmixr2est_nTrustInnerGet`)
 }
@@ -672,6 +676,14 @@ npThetaSensScore_ <- function(support, w, idx, val, cores) {
     .Call(`_nlmixr2est_npThetaSensScore_`, support, w, idx, val, cores)
 }
 
+nmTextReads <- function(txt, nm) {
+    .Call(`_nlmixr2est_nmTextReads`, txt, nm)
+}
+
+nmPoolLayoutProblem <- function(mine, reads, pool) {
+    .Call(`_nlmixr2est_nmPoolLayoutProblem`, mine, reads, pool)
+}
+
 odeSwapRetryTest_ <- function(nFail, maxOdeRecalc, stickyRecalcN, odeRecalcFactor, relaxMode, sticky0, restoreTolOnSuccess) {
     .Call(`_nlmixr2est_odeSwapRetryTest_`, nFail, maxOdeRecalc, stickyRecalcN, odeRecalcFactor, relaxMode, sticky0, restoreTolOnSuccess)
 }
@@ -704,6 +716,10 @@ odeSwapEsNoteInstalled_ <- function(slot) {
 
 odeSwapInfo_ <- function() {
     .Call(`_nlmixr2est_odeSwapInfo_`)
+}
+
+omegaMapDerivs_ <- function(pattern, same, xf, theta, order) {
+    .Call(`_nlmixr2est_omegaMapDerivs_`, pattern, same, xf, theta, order)
 }
 
 #' Get the ODE states of a model (rxode2 v3/v4 compatible)
