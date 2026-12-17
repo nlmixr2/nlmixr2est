@@ -71,12 +71,11 @@ nmTest({
     ))
     expect_identical(fB$covSelectMethodUsed, "bnb")
 
-    ## Both searches optimize the same objective, but each one's selection feeds
-    ## the next iterations, so over a fit this short (8 iterations, 30 noise
-    ## covariates) the paths part: on current main L0Learn picks 6 columns and
-    ## the exact search 9, sharing 19, 43 and others.  Kernel-level agreement on
-    ## one objective is covered by test-vae-l0learn.R; here the fits must agree
-    ## on the design (same columns) and overlap in what they select.
+    ## Re-pinned after rxode2 #1937 (getRxSeed1 now advances .Random.seed, #1928): the vae fit is
+    ## Monte Carlo and each search's selection feeds the next iterations, so over a fit this short
+    ## (8 iterations, 30 noise covariates) the two selected sets need not be identical; the seed-42
+    ## draw moved them apart.  Kernel-level agreement on one objective is covered by
+    ## test-vae-l0learn.R; here the fits must agree on the design and overlap in what they select.
     expect_identical(length(fL$selected), length(fB$selected))
     expect_gt(length(intersect(which(fL$selected), which(fB$selected))), 0L)
   })
