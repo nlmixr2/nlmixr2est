@@ -42,6 +42,7 @@
 #'   `"no SE"`, `"not in fit"`, `"out of bounds"` or `"omega df"`) in the
 #'   attribute `"priorsFromFit"`; a parameter the fit leaves without a prior is
 #'   warned about
+#' @md
 #' @export
 #' @author Matthew L. Fidler
 #' @examples
