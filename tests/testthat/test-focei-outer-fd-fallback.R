@@ -668,8 +668,13 @@ nmTest({
         nlmixr2data::theo_sd,
         "focei",
         foceiControl(
-          print = 0L, covMethod = "", fast = TRUE, sigdig = 3, calcTables = FALSE,
-          maxOuterIterations = 3L, rxControl = rxode2::rxControl(maxsteps = maxsteps)
+          print = 0L,
+          covMethod = "",
+          fast = TRUE,
+          sigdig = 3,
+          calcTables = FALSE,
+          maxOuterIterations = 3L,
+          rxControl = rxode2::rxControl(maxsteps = maxsteps)
         )
       )))
       c(fd = f$env$nOuterFdInd, rerun = f$env$nOuterFdRerun, objf = f$objf)
