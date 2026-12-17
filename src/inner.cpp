@@ -24316,6 +24316,8 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   for (size_t q = 0; q < G.sigCol.size(); ++q) sigColV[q] = G.sigCol[q];
   int kcores = cores < 1 ? 1 : cores;
   const bool lagOn = lagReserveOn(G, nsub, neta);
+  // foce+ evaluates at its own exact truncated-score root, so only "nonmem" FOCE takes the multiplier
+  const bool lagFoce = lagOn && G.foceType != 1;
   nmForEachSubject(rx, nsub, kcores, kcores > 1, [&](int i) {
     if (!Es[(size_t)i].ok) return;
     try {
@@ -24371,8 +24373,8 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                                 B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
                                 ebesUse.row(i).t(), Oi, dOiEst, tr28,
                                 neta, nth, nsg, nom, dirThV, sigColV, B.fp, gi, etaPi, G.censOpt,
-                                lagLamPtr(lagOn, lagLamF));
-        lagStoreFoce(lagOn, i, lagLamF, neta);
+                                lagLamPtr(lagFoce, lagLamF));
+        lagStoreFoce(lagFoce, i, lagLamF, neta);
       } else if (fullDet) {
         const VaeOuterE &E = Es[(size_t)i];
         foceiGradSubjectFullFR_(E.a, E.A, Ath[(size_t)i], E.aR, E.AR, AthR[(size_t)i],

@@ -60,6 +60,9 @@
 
 ## Bug fixes
 
+- `fast = TRUE` FOCE (`interaction = FALSE`, `foce = "nonmem"`) with a variance that does not
+  depend on the prediction (e.g. additive error on a fixed `boxCox()` scale) now applies the
+  objective-Lagrangian mode correction, so its objective matches its analytic gradient (#2060).
 - The analytic outer gradient and the analytic covariance step take Omega^-1 and its derivatives from one
   closed-form map (`src/omegaMap.cpp`) and no longer from rxode2's `rxSymInvCholCreate()` handle.  A zero inside
   an Omega block and an IOV block (`BLOCK SAME`) now get the analytic gradient instead of finite differences or
