@@ -239,6 +239,26 @@ nmTest({
     )
     .checkFd(.mFr, .simMixed(.mFr, rate = -1), "tf")
     .checkFd(.mF, .simMixed(.mF, rate = 0, dur = 2), "tf")
+    .checkFd(.mL, .simMixed(.mL, rate = 0, dur = 2), "tlag")
+    # an eta in f() or alag() of depot next to a modeled-rate or modeled-duration infusion into center
+    .mFd <- .pk(
+      "f(depot) <- 1 / (1 + exp(-(tf + eta.f))); dur(center) <- exp(tdur)",
+      "tf <- 0.4; tdur <- 0.5",
+      .e3("eta.f")
+    )
+    .checkFd(.mFd, .simMixed(.mFd, rate = -2), "tf")
+    .mLr <- .pk(
+      "alag(depot) <- exp(tlag + eta.lag); rate(center) <- exp(trate)",
+      "tlag <- -1; trate <- 3",
+      .e3("eta.lag")
+    )
+    .checkFd(.mLr, .simMixed(.mLr, rate = -1), "tlag")
+    .mLd <- .pk(
+      "alag(depot) <- exp(tlag + eta.lag); dur(center) <- exp(tdur)",
+      "tlag <- -1; tdur <- 0.5",
+      .e3("eta.lag")
+    )
+    .checkFd(.mLd, .simMixed(.mLd, rate = -2), "tlag")
     if (.foceiAdjointDoseCaps()[["etaFRateDur"]]) {
       .mCr <- .pk("f(center) <- exp(tf + eta.f); rate(center) <- exp(trate)", "tf <- -0.2; trate <- 3", .e3("eta.f"))
       .checkFd(.mCr, .simMixed(.mCr, rate = -1), "tf")
