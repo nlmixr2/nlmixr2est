@@ -1941,6 +1941,13 @@ nmTest({
         objf = .f$objf
       )
     }
+    # fast = TRUE with etaPolish = "none" reports the Lagrangian objective by default, which
+    # is closer to the objective at the exact mode than the plain value the other route
+    # reports (at sigdig = 4 here 1.3e-6 against 3.7e-4 absolute, 116.80341 and 116.80379
+    # against 116.80341284 at sigdig = 12), so the two routes' objectives differ by design.
+    # This test compares the routes' eta, objective and SEs at one theta, so it uses the
+    # plain objective on both.
+    withr::local_options(list(nlmixr2est.objLagrangian = FALSE))
     .rT <- .se(TRUE)
     .rF <- .se(FALSE)
     # Without this the comparison is vacuous: if fast=TRUE stopped reaching the pool the

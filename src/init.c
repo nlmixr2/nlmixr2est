@@ -64,6 +64,7 @@ extern SEXP _nlmixr2est_foceiLikDims_(void);
 extern SEXP _nlmixr2est_foceiLikNMix_(void);
 extern SEXP _nlmixr2est_foceiLikIterPrintStart_(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_foceiLikIterPrintEnd_(void);
+extern SEXP _nlmixr2est_foceiLagProbe_(SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_foceiLikRowTick_(SEXP, SEXP);
 extern SEXP _nlmixr2est_foceiLikSetThetaC_(SEXP);
 extern SEXP _nlmixr2est_foceiLikSetOmegaInvC_(SEXP);
@@ -82,6 +83,8 @@ extern SEXP _nlmixr2est_odeSwapEsNoteInstalled_(SEXP);
 extern SEXP _nlmixr2est_odeSwapPlanFor_(SEXP, SEXP);
 extern SEXP _nlmixr2est_odeSwapParLayoutFor_(SEXP, SEXP);
 extern SEXP _nlmixr2est_odeSwapRetryTest_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP _nlmixr2est_nmPoolLayoutProblem(SEXP, SEXP, SEXP);
+extern SEXP _nlmixr2est_nmTextReads(SEXP, SEXP);
 extern SEXP _nlmixr2est_adviElboGradFR_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_adviOptimize_(SEXP);
 
@@ -106,6 +109,7 @@ SEXP _nlmixr2est_foceiOuterF(SEXP);
 SEXP _nlmixr2est_nmStopFileSet_(SEXP);
 SEXP _nlmixr2est_nmStopFileGet_(void);
 SEXP _nlmixr2est_nmStopFilePoll_(void);
+SEXP _nlmixr2est_omegaMapDerivs_(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_nmStopFileRequested_(void);
 SEXP _nlmixr2est_nmStopFileStopped_(void);
 SEXP _nlmixr2est_nmStopTimeSet_(SEXP);
@@ -319,6 +323,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_foceiLikNMix_", (DL_FUNC) &_nlmixr2est_foceiLikNMix_, 0},
   {"_nlmixr2est_foceiLikIterPrintStart_", (DL_FUNC) &_nlmixr2est_foceiLikIterPrintStart_, 5},
   {"_nlmixr2est_foceiLikIterPrintEnd_", (DL_FUNC) &_nlmixr2est_foceiLikIterPrintEnd_, 0},
+  {"_nlmixr2est_foceiLagProbe_", (DL_FUNC) &_nlmixr2est_foceiLagProbe_, 3},
   {"_nlmixr2est_foceiLikRowTick_", (DL_FUNC) &_nlmixr2est_foceiLikRowTick_, 2},
   {"_nlmixr2est_foceiLikSetThetaC_", (DL_FUNC) &_nlmixr2est_foceiLikSetThetaC_, 1},
   {"_nlmixr2est_foceiLikSetOmegaInvC_", (DL_FUNC) &_nlmixr2est_foceiLikSetOmegaInvC_, 1},
@@ -337,6 +342,8 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_odeSwapPlanFor_", (DL_FUNC) &_nlmixr2est_odeSwapPlanFor_, 2},
   {"_nlmixr2est_odeSwapParLayoutFor_", (DL_FUNC) &_nlmixr2est_odeSwapParLayoutFor_, 2},
   {"_nlmixr2est_odeSwapRetryTest_", (DL_FUNC) &_nlmixr2est_odeSwapRetryTest_, 7},
+  {"_nlmixr2est_nmPoolLayoutProblem", (DL_FUNC) &_nlmixr2est_nmPoolLayoutProblem, 3},
+  {"_nlmixr2est_nmTextReads", (DL_FUNC) &_nlmixr2est_nmTextReads, 2},
   {"_nlmixr2est_adviElboGradFR_", (DL_FUNC) &_nlmixr2est_adviElboGradFR_, 6},
   {"_nlmixr2est_adviOptimize_", (DL_FUNC) &_nlmixr2est_adviOptimize_, 1},
   {"_nlmixr2est_rxode2stateOde", (DL_FUNC) &_nlmixr2est_rxode2stateOde, 1},
@@ -413,6 +420,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_nmStopTimedOut_", (DL_FUNC) &_nlmixr2est_nmStopTimedOut_, 0},
   {"_nlmixr2est_nmStopMessage_", (DL_FUNC) &_nlmixr2est_nmStopMessage_, 0},
   {"_nlmixr2est_nmStopFileConsume_", (DL_FUNC) &_nlmixr2est_nmStopFileConsume_, 0},
+  {"_nlmixr2est_omegaMapDerivs_", (DL_FUNC) &_nlmixr2est_omegaMapDerivs_, 5},
   {"_nlmixr2est_nlmStopOn_", (DL_FUNC) &_nlmixr2est_nlmStopOn_, 1},
   {"_nlmixr2est_nlmStopBest_", (DL_FUNC) &_nlmixr2est_nlmStopBest_, 0},
   {"_nlmixr2est_foceiOuterRecord_", (DL_FUNC) &_nlmixr2est_foceiOuterRecord_, 1},
