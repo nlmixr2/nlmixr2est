@@ -15752,7 +15752,10 @@ static double foceiFdGillStep(const FdFullCtx &c, int i, const std::vector<doubl
     gill83(&hf, &hphif, &df, &df2, &ef, xg.data(), i,
            op_focei.gillRtol, op_focei.gillK, op_focei.gillStep, op_focei.gillFtol,
            -1, foceiFdGill83fn, 0, f0, d2Seed);
-  return ((gret == 1 || gret == 2) && R_FINITE(hphif) && hphif > 0) ? hphif : NA_REAL;
+  // with fTol != 0 a code 2 hands back the slope's fallback trial instead
+  double fTol = covKnobs ? op_focei.gillFtolCov : op_focei.gillFtol;
+  bool ok = gret == 1 || (gret == 2 && fTol == 0);
+  return (ok && R_FINITE(hphif) && hphif > 0) ? hphif : NA_REAL;
 }
 
 // The full FD's objective for fdHessian; foceiCalcRFdFull's FdFullStateGuard
