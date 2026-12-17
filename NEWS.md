@@ -188,8 +188,8 @@
   that shares its random effect's direction); it now goes on the lambda (#1667).
 - The AGQ analytic outer gradient (`fast = TRUE`, `nAGQ > 1`) of an estimated
   `boxCox()`/`yeoJohnson()` lambda left out that the lambda also moves the
-  transformed DV, so the lambda gradient was wrong; it now matches the finite
-  difference (#1667).
+  transformed DV, so the lambda gradient was wrong; for uncensored and M3
+  data it now matches the finite difference (#1667).
 - FOCEi now includes the gradient of an eta inside a `linCmt()` initial
   amount (`central(0) <- c0 * v`), which was missing, so such fits match the
   equivalent ODE model.  `fast = TRUE` falls back to the finite-difference
