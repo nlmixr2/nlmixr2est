@@ -157,6 +157,58 @@ nmTest({
     expect_equal(.n2[["sticky"]], 0L)
   })
 
+  test_that("over a quarter of the subject solves at a tighter tolerance is said once (#1830)", {
+    .skipAdj()
+    skip_if_not_installed("nlmixr2data")
+    on.exit(.setForce(NULL), add = TRUE)
+    .theoMod <- function() {
+      ini({
+        tka <- log(1.5)
+        tcl <- log(2.7)
+        tv <- log(31.5)
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .th <- nlmixr2data::theo_sd
+    .fitWarn <- function() {
+      .w <- character(0)
+      .f <- withCallingHandlers(
+        suppressMessages(nlmixr2(.theoMod, .th, "focei", .ctl(TRUE, iter = 3L, tol = 1e-8))),
+        warning = function(w) {
+          .w <<- c(.w, conditionMessage(w))
+          invokeRestart("muffleWarning")
+        }
+      )
+      list(fit = .f, warn = .w[grepl("needed a tighter tolerance", .w)])
+    }
+    # one subject of twelve: no warning
+    .setForce("1:1")
+    .a <- .fitWarn()
+    .n <- .a$fit$env$nAdjCheck
+    expect_equal(.n[["resolves"]], 1L)
+    expect_equal(.n[["solves"]], 12L * .n[["need"]])
+    expect_length(.a$warn, 0L)
+    # four of twelve: said once, with the share
+    .setForce("0:1,1:1,2:1,3:1")
+    .b <- .fitWarn()
+    .n <- .b$fit$env$nAdjCheck
+    .pct <- round(100 * (.n[["sticky"]] + .n[["resolves"]]) / (.n[["solves"]] + .n[["resolves"]]))
+    expect_gt(.pct, 25)
+    expect_equal(.b$warn, sprintf("adjointGrad: %d%% of subject solves needed a tighter tolerance", .pct))
+    expect_true(any(grepl("needed a tighter tolerance", .b$fit$runInfo, fixed = TRUE)))
+  })
+
   test_that("without the check information (options(nlmixr2est.adjointCheck = FALSE)) such subjects are declined as before", {
     .skipAdj()
     withr::local_options(nlmixr2est.adjointCheck = FALSE)

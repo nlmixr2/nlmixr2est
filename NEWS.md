@@ -91,7 +91,9 @@
 - `adjointGrad = TRUE`: a subject that failed rxode2's reversal check and was verified at a tighter tolerance starts
   the next gradient at that tolerance, instead of failing and climbing the ladder again at every gradient (#1830).
   The outer solve applies it on top of a loosened tolerance it keeps, in adjoint solves only.
-  `fit$env$nAdjCheck[["sticky"]]` counts those subject solves.
+  `fit$env$nAdjCheck[["sticky"]]` counts those subject solves.  When over a quarter of the subject solves of a fit
+  ran at a tighter tolerance, where the adjoint route can be slower than the forward one, a warning says so in
+  `$runInfo`.
 
 - Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints (`add()`, `prop()`, `pow()` and their
   combinations) run on FOCEi's inner problem and take the objective's Hessian from one solve of the second-order model,
