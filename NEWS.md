@@ -6,6 +6,11 @@
   tolerances, `maxOuterIterations`, `rxControl`, ...) instead of silently
   replacing the control by the defaults of `agqControl()`.
 
+- `foceiControl(adjointGrad = TRUE)` reads the dose kinds of an eta in `f()`,
+  `alag()`, `rate()` or `dur()` over the records into that compartment, so a bolus
+  into one compartment and an infusion into another (without steady state) no
+  longer declines to the forward gradient (#1880).
+
 - Laplace/AGQ fits that use the exact inner Hessian now warn, once at the final
   estimates, naming the subjects whose `-H_i` is indefinite or has
   `lambda_min / lambda_max < 1e-8`.  There the objective is ill-posed

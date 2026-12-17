@@ -113,13 +113,10 @@
 #' @return list(bolus, infDur, infRate)
 #' @noRd
 .foceiAdjointDoseKinds <- function(data) {
-  .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  .rd <- .foceiEventFrame(data)
   if (is.null(.rd)) {
     return(list(bolus = TRUE, infDur = TRUE, infRate = TRUE, infFixed = TRUE, infModel = TRUE))
   }
-  names(.rd) <- toupper(names(.rd))
-  # data without an EVID column: its doses from AMT / MDV, as the fit reads them
-  .rd <- tryCatch(.nmWithEvid(.rd), error = function(e) .rd)
   .col <- function(.n) if (.n %in% names(.rd)) suppressWarnings(as.numeric(.rd[[.n]])) else rep(0, nrow(.rd))
   .evid <- .col("EVID")
   .dose <- !is.na(.evid) & (.evid == 1 | .evid == 4 | .evid > 100) & .col("AMT") != 0
@@ -154,12 +151,10 @@
 #' @return named list, or `NULL` when the data cannot be read
 #' @noRd
 .foceiAdjointDoseKindsByCmt <- function(data, states) {
-  .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  .rd <- .foceiEventFrame(data)
   if (is.null(.rd)) {
     return(NULL)
   }
-  names(.rd) <- toupper(names(.rd))
-  .rd <- tryCatch(.nmWithEvid(.rd), error = function(e) .rd)
   .cmt <- if ("CMT" %in% names(.rd)) trimws(as.character(.rd[["CMT"]])) else rep(NA_character_, nrow(.rd))
   .num <- suppressWarnings(as.integer(.cmt))
   .byNum <- !is.na(.num) & .num >= 1L & .num <= length(states)
@@ -242,7 +237,10 @@
   .inf <- isTRUE(.k$infRate) || isTRUE(.k$infDur)
   .fixedRate <- isTRUE(.k$infFixed) || (is.null(.k$infFixed) && isTRUE(.k$infRate))
   .modelRate <- isTRUE(.k$infModel) || (is.null(.k$infModel) && isTRUE(.k$infRate))
-  .both <- "both bolus and infusion records into a compartment with an eta in its bioavailability or lag are not covered"
+  .both <- paste(
+    "both bolus and infusion records into a compartment with an eta in its bioavailability or lag",
+    "are not covered"
+  )
   if (.etaF || .etaLag) {
     if (.ss) {
       # (rxode2 doses the copies of a split ss BOLUS in the same ss cycle; an ss infusion with such an eta is
