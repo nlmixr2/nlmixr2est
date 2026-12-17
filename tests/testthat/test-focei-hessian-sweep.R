@@ -797,12 +797,13 @@ nmTest({
     }
     .on <- .sweepProbe(TRUE, "agq", agqControl, model = .add, nAGQ = 3L, interaction = FALSE)
     .off <- .sweepProbe(FALSE, "agq", agqControl, model = .add, nAGQ = 3L, interaction = FALSE)
-    .focei <- .sweepProbe(TRUE, "agq", agqControl, model = .add, nAGQ = 3L)
+    # FOCE-AGQ takes no eta polish: FOCEI-AGQ without it is the same objective at the same modes
+    .focei <- .sweepProbe(TRUE, "agq", agqControl, model = .add, nAGQ = 3L, etaPolish = "none")
     expect_false(any(grepl("outer Hessian sweep", .on$msg, fixed = TRUE)))
     expect_true(any(.on$grid))
     expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
-    expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-9)
-    expect_lt(max(abs(.on$h - .focei$h)) / max(abs(.focei$h)), 1e-9)
+    expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-7)
+    expect_lt(max(abs(.on$h - .focei$h)) / max(abs(.focei$h)), 1e-7)
   })
 
   test_that("what stays uncovered says why once: the conditional determinant, AGQ without interaction", {

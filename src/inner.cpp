@@ -23081,6 +23081,8 @@ static int innerEtaPolishWhy(int code) {
 // The fit-level shape conditions of the polish: 0 ok, 3 not covered, 4 FOCE+
 static int innerEtaPolishShapeWhy(const FoceiGradPooledSetup &G, bool isFoce) {
   if (!G.ok || inds_focei == NULL) return 3;
+  // FOCE-AGQ set up as FOCEI: the FOCEI score is FOCE's only while R reads no eta, which the polish does not check
+  if (G.foceAgq) return 3;
   if (op_focei.neta <= 0 || G.neta != op_focei.neta || op_focei.fo) return 3;
   if (op_focei.mixIdxN != 0 || op_focei.maxInnerIterations <= 0 || op_focei.freezeOde) return 3;
   return (isFoce && G.foceType == 1) ? 4 : 0;   // foce+: the inner's own exact refinement
