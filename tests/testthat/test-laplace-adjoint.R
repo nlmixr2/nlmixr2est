@@ -373,7 +373,7 @@ nmTest({
     .m <- grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE)
     expect_length(.m, 1L)
     expect_match(.m, "an eta in a bioavailability, lag, rate or duration is not covered", fixed = TRUE)
-    expect_match(.m, "using the forward analytic gradient", fixed = TRUE)
+    expect_match(.m, "fitting as with adjointGrad = FALSE", fixed = TRUE)
     expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
     # adaptive quadrature
     .r <- .fitMsg(.gaussMod, nlmixr2data::theo_sd, .ctl(TRUE, nAGQ = 3L))
