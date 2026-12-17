@@ -37,7 +37,7 @@ nmTest({
           ...
         )
       )))
-      list(objf = .f$objf, n = .f$env$nEtaDecrement)
+      list(objf = .f$objf, n = .f$env$nEtaDecrement, eta = as.matrix(.f$eta[, -1]))
     }
     for (.est in c("focei", "foce")) {
       .ref <- .run(.est)
@@ -48,7 +48,15 @@ nmTest({
       # 16 (focei) and 25 (foce) units apart without the rule
       expect_gt(abs(.off$objf - .ref$objf), 1)
       expect_lt(abs(.on$objf - .ref$objf), 0.005)
+      # the modes themselves, not only the objective
+      expect_lt(max(abs(.on$eta - .ref$eta)), 1e-3)
+      expect_gt(max(abs(.off$eta - .ref$eta)), 0.1)
     }
+    # foce+ takes the truncated score's root as its mode: no search
+    expect_identical(
+      .run("foce", foce = "foce+", maxInnerIterations = 2L, etaMat = .em, innerOpt = "n1qn1")$n[["moved"]],
+      0L
+    )
   })
 
   test_that("an unfinished Laplace inner search is finished on its Newton decrement", {

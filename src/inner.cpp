@@ -5070,8 +5070,9 @@ double LikInner2(double *eta, int likId, int id) {
     if (!calcEtaHessian(eta, likId, id, fInd, ind, H, H0)) {
       return NA_REAL;
     }
+    // not under foce+: its EBE is the truncated score's root, not the inner objective's minimum
     if (_aqn <= 1 && eta == fInd->eta && op_focei.maxInnerIterations > 0 && !op_focei.freezeOde &&
-        likInner0DensityMode() == impLikFull) {
+        !(op_focei.interaction == 0 && op_focei.foceType == 1) && likInner0DensityMode() == impLikFull) {
       etaDecrementSearch(eta, id, fInd, ind, likId, H, H0, g0, lik);
       if (lagUse) lagLp = g0;
     }
