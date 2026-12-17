@@ -52,6 +52,10 @@
   bounds, where the transform is `NaN`, e.g.
   `2 DV outside (0, 1) on logit endpoint 'p'` (#1674).
 
+- A `logitNorm()`/`probitNorm()` + `boxCox()` endpoint (lambda not fixed at 1)
+  also warns on uncensored DV at or below the midpoint of its bounds, where the
+  logit/probit value Box-Cox is applied to is not positive (#2038).
+
 ## Performance
 
 - `foceiControl(fast = TRUE)` with `outerOpt = "trust"`: `outerTrustHessian = "auto"`
