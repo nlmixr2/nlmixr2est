@@ -15,8 +15,8 @@
 #' center on that coordinate, the way `fit$parFixedDf` reports `%RSE`.  A model
 #' with degrees of freedom on its Omegas (`invWishart()`) takes no imported
 #' Omega prior.  Only the methods
-#' that accept priors can use the result (see `nlmixr2AllEst()`); a normal prior
-#' on an Omega element also needs a method that takes Omega priors.
+#' that accept priors can use the result; a normal prior on an Omega element
+#' also needs a method that takes Omega priors.  Give `est` to check that here.
 #'
 #' @param ui model (function or rxode2 ui) to put the priors on
 #' @param fit nlmixr2 fit whose estimates and standard errors supply the priors
@@ -35,6 +35,9 @@
 #'   earlier `priorsFromFit()` call) is replaced wherever `fit` supplies a new
 #'   one, and may be overridden; a parameter that gets no new prior, and an
 #'   `invWishart()` on the Omegas, keep theirs.  When `FALSE` all are kept
+#' @param est optional estimation method (e.g. `"focei"`); when given, the
+#'   priors are checked against what that method accepts, so a model it would
+#'   refuse fails here rather than at the refit
 #' @param verbose when `TRUE`, print the table of applied priors
 #' @return the model with the priors, carrying the table of applied priors (one
 #'   row per estimated parameter, with its `mean`, `sd`, `prior` and `source`,
@@ -64,7 +67,8 @@
 #' fit <- nlmixr2(one.cmt, nlmixr2data::theo_sd, "focei",
 #'                control = foceiControl(print = 0))
 #' ui2 <- priorsFromFit(one.cmt, fit, inflate = 2, exclude = "tv",
-#'                      rse = c(tcl = 0.5), value = c(eta.cl = 0.1))
+#'                      rse = c(tcl = 0.5), value = c(eta.cl = 0.1),
+#'                      est = "focei")
 #' attr(ui2, "priorsFromFit")
 #' }
 priorsFromFit <- function(
@@ -77,6 +81,7 @@ priorsFromFit <- function(
   sd = NULL,
   value = NULL,
   replace = FALSE,
+  est = NULL,
   verbose = TRUE
 ) {
   if (...length() > 0L) {
@@ -88,6 +93,12 @@ priorsFromFit <- function(
   }
   checkmate::assertFlag(verbose)
   checkmate::assertFlag(replace)
+  if (!is.null(est)) {
+    checkmate::assertString(est)
+    if (is.null(utils::getS3method("nlmixr2Est", est, optional = TRUE))) {
+      stop("unknown estimation method '", est, "'", call. = FALSE)
+    }
+  }
   if (!inherits(fit, "nlmixr2FitCore")) {
     stop("'fit' must be an nlmixr2 fit", call. = FALSE)
   }
@@ -175,6 +186,12 @@ priorsFromFit <- function(
     .tab$prior[.new] <- sprintf("dnorm(%.15g, %.15g)", .tab$mean[.new], .tab$sd[.new])
     .iniDf$prior[.w[.new]] <- .tab$prior[.new]
     rxode2::ini(.ui) <- .iniDf
+  }
+  if (!is.null(est)) {
+    .env <- new.env(parent = emptyenv())
+    .env$ui <- .ui
+    class(.env) <- c(est, "nlmixr2Est")
+    .nlmixr2AssertPriors(.env)
   }
   if (verbose) {
     message(paste(utils::capture.output(print(.tab, row.names = FALSE)), collapse = "\n"))
