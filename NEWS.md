@@ -60,6 +60,10 @@
 
 ## Bug fixes
 
+- `est = "nlm"` (and `est = "nls"`): a point where the ODE solve fails scored 0,
+  which beats every real objective value, so the optimizer could accept it.  A
+  two-endpoint PK/PD model stopped with "the ODE solve failed for every subject at
+  the initial estimates" for that reason.  Such a point now scores a large value.
 - `est = "saem"` with a finite bound on a mu-referenced typical value (such as
   `tcl`) at the default `boundedTransform = TRUE` gave wrong estimates from the
   first iteration: the transform hid the theta from the mu-referenced
