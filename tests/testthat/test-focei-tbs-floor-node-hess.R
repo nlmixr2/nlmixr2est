@@ -75,18 +75,23 @@ nmTest({
       # the floored rows add nothing to the structural theta gradient
       .g0 <- .foceiGradDirect(.fit(.m, .dDrop, "agq", .ctl(nAGQ = 3)))
       expect_equal(unname(.g1[1:3]), unname(.g0[1:3]), tolerance = 1e-6)
-      # and agree with central differences of the objective (the analytic gradient off)
-      .th <- c(tka = log(1.5), tcl = log(2.7), tv = log(31.5))
+      # and agree with central differences of the objective (the analytic gradient off);
+      # add.sd keeps the floored rows' residual-scale contribution
+      .th <- c(tka = log(1.5), tcl = log(2.7), tv = log(31.5), add.sd = 0.7)
       .obj <- function(th) {
         .mm <- suppressMessages(do.call(ini, c(list(.m), as.list(th))))
         .fit(.mm, .d, "agq", .ctl(nAGQ = 3, fast = FALSE))$objective
       }
       .h <- 1e-4
-      .cd <- vapply(seq_along(.th), function(i) {
-        .e <- replace(numeric(3), i, .h)
-        (.obj(.th + .e) - .obj(.th - .e)) / (2 * .h)
-      }, numeric(1))
-      expect_equal(unname(.g1[1:3]), .cd, tolerance = 1e-3)
+      .cd <- vapply(
+        seq_along(.th),
+        function(i) {
+          .e <- replace(numeric(4), i, .h)
+          (.obj(.th + .e) - .obj(.th - .e)) / (2 * .h)
+        },
+        numeric(1)
+      )
+      expect_equal(unname(.g1[1:4]), .cd, tolerance = 1e-3)
     })
   }
 })
