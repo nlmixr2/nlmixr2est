@@ -146,7 +146,7 @@ nlmixr2ObjGrad(fit, theta = c(tka = 0.5))
 #> 
 #> $gradient
 #>         tka         tcl          tv      add.sd      eta.ka      eta.cl 
-#>   6.7596743   0.1215385 -12.4335150   0.3437931  -1.3291912  -0.1965270 
+#>   6.7596743   0.1215388 -12.4335192   0.3437920  -1.3291911  -0.1965269 
 #> 
 #> $par
 #>       tka       tcl        tv    add.sd    eta.ka    eta.cl 

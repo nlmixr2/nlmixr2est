@@ -394,7 +394,7 @@ stieltjesControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5dba56964610>
+#> <bytecode: 0x5fe4f5c26740>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -590,6 +590,9 @@ stieltjesControl()
 #> [1] TRUE
 #> 
 #> $relTolDefault
+#> [1] TRUE
+#> 
+#> $sensPruneDefault
 #> [1] TRUE
 #> 
 #> $rmatNorm
@@ -1708,7 +1711,7 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5dba56964610>
+#> <bytecode: 0x5fe4f5c26740>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1904,6 +1907,9 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #> [1] TRUE
 #> 
 #> $relTolDefault
+#> [1] TRUE
+#> 
+#> $sensPruneDefault
 #> [1] TRUE
 #> 
 #> $rmatNorm

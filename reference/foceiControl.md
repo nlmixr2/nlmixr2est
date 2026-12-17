@@ -48,7 +48,7 @@ foceiControl(
   corWarn = 0.95,
   covFull = TRUE,
   fast = FALSE,
-  sensPrune = getOption("nlmixr2est.sensPrune", FALSE),
+  sensPrune = getOption("nlmixr2est.sensPrune", fast),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"),
   fdOutlierZ = 3.5,
   fdOutlierScale = TRUE,
@@ -573,11 +573,11 @@ foceiControl(
   structurally zero sensitivity states (zero initial value, no direct
   parameter term and depending only on other zero states), for example
   the depot's sensitivity to clearance. The default is
-  `getOption("nlmixr2est.sensPrune", FALSE)`. It needs an rxode2 whose
-  `.rxSens()` has `prune=`; otherwise it has no effect.
-  `matExp()`/`indLin()`, `linCmt()` and lag-variable models, data with
-  replace/multiply events or a compartment turned off, and fits with a
-  registered estimation interceptor, stay unpruned.
+  `getOption("nlmixr2est.sensPrune", fast)`, so the fast gradient
+  prunes. It needs an rxode2 whose `.rxSens()` has `prune=`; otherwise
+  it has no effect. `matExp()`/`indLin()`, `linCmt()` and lag-variable
+  models, data with replace/multiply events or a compartment turned off,
+  and fits with a registered estimation interceptor, stay unpruned.
 
 - priorMethod:
 
