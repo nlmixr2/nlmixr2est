@@ -4791,6 +4791,12 @@ static bool refineFocePlusEta(double *eta, int id) {
   }
 }
 
+// log(exp(a) + exp(b)) without the underflow of exp() below about -745
+static inline double logAddExp(double a, double b) {
+  double hi = std::max(a, b), lo = std::min(a, b);
+  return R_FINITE(hi) ? hi + log1p(exp(lo - hi)) : hi;
+}
+
 // the base point's (the final objective's) and the fit's own evaluations; not a derivative leg or a covariance probe
 static void hSeedKeepBase(int likId, int id, const mat &H) {
   if (_finalObfCalc || (!op_focei.calcGrad && !_covEtaStartOn)) hSeedKeep(likId, id, H);
@@ -5033,7 +5039,9 @@ double LikInner2(double *eta, int likId, int id) {
 
       // llik = -likInner0(eta, id);
       int curi = 0;
-      double slik = 0;
+      // log of the sum of the nodes' densities: exp(lik) of a log-likelihood below about
+      // -745 is 0, and log(0) turned a finite subject into the bad-solve penalty
+      double lslik = R_NegInf;
       if (op_focei.aqfirst) {
         // Already calculated:
         // lik = -likInner0(eta, id);
@@ -5044,7 +5052,7 @@ double LikInner2(double *eta, int likId, int id) {
         //lik += op_focei.logDetOmegaInv5;
         lik = max2(lik, op_focei.aqLow);
         lik = min2(lik, op_focei.aqHi);
-        slik = exp(lik);
+        lslik = lik;
       }
       arma::mat Ginv_5(op_focei.neta, op_focei.neta, fill::zeros);
       if (_aqn > 1) {
@@ -5088,11 +5096,11 @@ double LikInner2(double *eta, int likId, int id) {
           //lik += op_focei.logDetOmegaInv5;
           lik = max2(lik, op_focei.aqLow);
           lik = min2(lik, op_focei.aqHi);
-          slik += exp(lik);
+          lslik = logAddExp(lslik, lik);
         }
       }
       //lik = 0.5*op_focei.neta * M_LN2 + det_Ginv_5 + log(slik);
-      lik = log(slik) + logH0diag + curLogDetOmegaInv5();
+      lik = lslik + logH0diag + curLogDetOmegaInv5();
     }
     lagCorrApply(lagUse, lagLp, id, lik);
   }
@@ -8540,7 +8548,7 @@ static inline void foceiOfvInitObj(double ret, rx_solving_options *_op0) {
   int _nsub0 = (int)getRxNsub(rx);
   if (_nsub0 > 0 && foceiLik0NBad == _nsub0) {
     if (getOpNeq(_op0) > 0) {
-      stop(_("the ODE solve failed for every subject at the initial estimates; "
+      stop(_("the ODE solve or the likelihood failed for every subject at the initial estimates; "
              "try another solving method (rxControl(method=)) or other initial estimates"));
     }
     stop(_("the likelihood failed for every subject at the initial estimates; "
