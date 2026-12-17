@@ -7100,6 +7100,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
           (.nlmixrDataHasCens(env$data) && !.foceiLapCensOk(.ui)))
     ) {
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+      # an old rxode2 / rxode2lincmt is one way out of scope; say so here, the linCmt() branch below is not reached
+      if (.foceiLinCmtNoSecondOrder(.ui)) {
+        .foceiLinCmtWarnOldLincmt(.ui)
+      }
       .control <- .foceiDowngradeFast(.control)
     }
   }

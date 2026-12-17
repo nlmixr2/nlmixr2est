@@ -48,6 +48,7 @@ nmTest({
         .foceiLinCmtHasRxBd2 = function() !.hess
       )
       .w <- tryCatch(.foceiLinCmtWarnOldLincmt(.ui), warning = function(w) conditionMessage(w))
+      expect_type(.w, "character")
       expect_lt(nchar(.w), 75L)
     }
   })
@@ -112,6 +113,39 @@ nmTest({
     .fit <- suppressWarnings(suppressMessages(
       nlmixr2(
         .one,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(print = 0L, covMethod = "", fast = TRUE, maxOuterIterations = 0L)
+      )
+    ))
+    expect_false(.fit$control$fast)
+    expect_true(any(grepl("lacks linCmtModelHess", .fit$runInfo)))
+  })
+
+  test_that("a fast = TRUE log-likelihood linCmt() fit downgraded for an old rxode2lincmt reports why", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .resetOldWarn()
+    local_mocked_bindings(.foceiLinCmtHasModelHess = function() FALSE)
+    .dn <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        cp <- linCmt()
+        cp ~ add(add.sd) + dnorm()
+      })
+    }
+    .fit <- suppressWarnings(suppressMessages(
+      nlmixr2(
+        .dn,
         nlmixr2data::theo_sd,
         "focei",
         foceiControl(print = 0L, covMethod = "", fast = TRUE, maxOuterIterations = 0L)
