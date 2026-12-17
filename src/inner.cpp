@@ -455,6 +455,15 @@ void restoreFromEnvironment(Environment e);
 #define tbsL(x) _powerL(x,   getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind))
 #define tbsDL(x) _powerDL(x, getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind))
 #define tbsD(x) _powerDD(x,  getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind))
+// A log/boxCox transform floors a non-positive prediction at _eps (rxode2's _powerD), so the
+// transformed f is constant in eta there; its sensitivity is 0/0 at a zero prediction (#2055)
+static inline bool innerTbsFloored(rx_solving_options_ind *ind, double f) {
+  int yj = getIndLambdaYj(ind), dist = 0, tr = 0;
+  _splitYj(&yj, &dist, &tr);
+  if (tr != 0 && tr != 3) return false;   // not boxCox(0) or log/lnorm(3)
+  double raw = _powerDi(f, getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind));
+  return !R_finite(raw) || raw <= _eps;
+}
 #define _safe_log(a) (((a) <= 0.0) ? log(DBL_EPSILON) : log(a))
 // #define _safe_log(a) log(a)
 #define _safe_zero(a) ((a) == 0 ? DBL_EPSILON : (a))
@@ -3877,6 +3886,7 @@ double likInner0(double *eta, int id) {
           if (ISNA(f) || std::isnan(f) || std::isinf(f)) {
             return likInner0Fail(fInd);
           }
+          const bool fFloor = dist == rxDistributionNorm && innerTbsFloored(ind, f);
           // npag/npb: a transform-both-sides (log/boxCox) endpoint whose
           // UNtransformed prediction is non-positive is a domain error (e.g. an
           // lnorm/log endpoint at an observation whose model prediction is 0).
@@ -3988,6 +3998,7 @@ double likInner0(double *eta, int id) {
               } else {
                 a(k, i) = lhs[op_focei.predOffset + i + 1];
               }
+              if (fFloor) a(k, i) = 0.0;
             }
             // Ci = fpm %*% omega %*% t(fpm) + Vi; Vi=diag(r)
           } else {
@@ -4040,6 +4051,10 @@ double likInner0(double *eta, int id) {
                 } else {
                   fpm = a(k, i) = lhs[op_focei.predOffset + i + 1]; // Almquist uses different a (see eq #15)
                   rp  = (dist == rxDistributionNorm)*lhs[op_focei.predOffset + i + op_focei.neta + 2];
+                }
+                if (fFloor) {   // a floored f is flat in eta (an R reading f is too)
+                  fpm = a(k, i) = 0.0;
+                  if (!R_finite(rp)) rp = 0.0;
                 }
                 // The FOCEi (f, R) kernel keeps an exactly-zero d(f)/d(eta) and d(R)/d(eta)
                 // off zero.  A log-density row has no (f, R): fpm IS d(log-density)/d(eta)
@@ -4098,6 +4113,7 @@ double likInner0(double *eta, int id) {
                 } else {
                   a(k, i) = fpm = lhs[op_focei.predOffset + i + 1];
                 }
+                if (fFloor) a(k, i) = fpm = 0.0;
                 if (dist == rxDistributionNorm) {
                   double lpCur = -0.5 * err * fpm * B(k, 0);
                   lp(i, 0) += dCensNormal1((double)cens, dv, limit, lpCur, f, r, fpm, rp);
