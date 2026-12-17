@@ -76,7 +76,6 @@
     .foceiOuterWantsHessian(ui) &&
     identical(caller, "focei") &&
     is.null(dirLL)
-  .agqCost <- if (.ask) .foceiHessianSweepAgqCost(ui)
   .why <- if (!.ask) {
     NULL
   } else if (!.foceiHessianSweep()) {
@@ -91,12 +90,14 @@
       (is.finite(rxode2::rxGetControl(ui, "agqLow", -Inf)) || is.finite(rxode2::rxGetControl(ui, "agqHi", Inf)))
   ) {
     "AGQ with a clamped grid (agqLow/agqHi) is not covered"
-  } else if (!is.null(.agqCost)) {
-    .agqCost
   } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
     "the conditional determinant Hessian is not covered"
   } else {
     .foceiHessianSweepWhy(ui)
+  }
+  # a fit the sweep covers may still be cheaper by main's route
+  if (.ask && is.null(.why)) {
+    .why <- .foceiHessianSweepAgqCost(ui)
   }
   list(ask = .ask, why = .why)
 }
