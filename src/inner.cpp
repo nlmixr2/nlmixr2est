@@ -460,8 +460,9 @@ void restoreFromEnvironment(Environment e);
 // sensitivity is 0/0 at a zero prediction (#2055).  Matched exactly on the transformed scale: a
 // small positive prediction lies below these values yet keeps its derivative (only a raw f equal
 // to 0, DBL_EPSILON or _eps to the last bits reads as floored).
+// (bitwise: rxTBS() is the same _powerD and _safe_log the same log(DBL_EPSILON))
 static inline bool tbsAt(double ft, double v) {
-  return std::fabs(ft - v) <= 4.0 * DBL_EPSILON * std::max(1.0, std::fabs(v));
+  return R_finite(v) && ft == v;
 }
 static inline bool tbsPredFloored(double ft, double lambda, int yj0, double low, double hi) {
   int yj = yj0, dist = 0, tr = 0;
