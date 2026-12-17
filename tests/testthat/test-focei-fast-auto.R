@@ -303,6 +303,24 @@ nmTest({
     .ode <- do.call(foceiControl, .ode)
     expect_true(.ode$fast)
     expect_identical(.ode$outerOptTxt, "trust")
+    # a fast set to the value auto already picked is kept, not re-resolved (#2103)
+    .pin <- .ctl
+    .pin$fast <- TRUE
+    expect_true(is.na(.pin$fastAuto))
+    .pin <- do.call(foceiControl, .pin)
+    expect_true(.pin$fast)
+    expect_identical(.pin$outerOptTxt, "trust")
+    expect_true(.resolve(.theoOde, .pin)$fast)
+    .pin <- .resolve(.theoOde)
+    .pin[["fast"]] <- FALSE
+    expect_false(.resolve(.theoAlg, do.call(foceiControl, .pin))$fast)
+    .pin <- modifyList(.resolve(.theoOde), list(fast = FALSE))
+    expect_false(do.call(foceiControl, .pin)$fast)
+    # the other fields set as usual; an internal downgrade still rebuilds to auto
+    .pin <- .ctl
+    .pin$maxOuterIterations <- 3L
+    expect_identical(do.call(foceiControl, .pin)$fast, "auto")
+    expect_identical(do.call(foceiControl, .foceiDowngradeFast(.ctl))$fast, "auto")
     # a resolved derived control converts with its optimizer defaulted again
     .foce <- .resolve(.theoAlg, foceControl(), type = "foceControl")
     expect_identical(.foce$outerOptTxt, "nlminb")
