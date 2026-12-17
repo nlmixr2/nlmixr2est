@@ -231,6 +231,13 @@ nmTest({
       .checkFd(.mC, .simMixed(.mC), "tf")
     }
     .checkFd(.mC, .simMixed(.mC, rate = 0, dur = 2), "tf")
+    # an eta in f() of the bolus compartment next to a modeled-rate infusion into the other
+    .mFr <- .pk(
+      "f(depot) <- 1 / (1 + exp(-(tf + eta.f))); rate(center) <- exp(trate)",
+      "tf <- 0.4; trate <- 3",
+      .e3("eta.f")
+    )
+    .checkFd(.mFr, .simMixed(.mFr, rate = -1), "tf")
     .mD <- .pk("dur(center) <- exp(tdur + eta.d)", "tdur <- 0.5", .e3("eta.d"))
     .checkFd(.mD, .simMixed(.mD, rate = -2), "tdur")
     if (all(.foceiAdjointDoseCaps()[c("etaLagInf", "etaLagInfRetrans")])) {
