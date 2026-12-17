@@ -87,6 +87,18 @@ nmTest({
     expect_equal(unname(.g0[1:3]), .cd(.m, TRUE), tolerance = 1e-5)
   })
 
+  test_that("when R reads f, a floored row still sends its subject to the finite difference", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .m <- suppressMessages(.base() |> model(cp ~ lnorm(add.sd) + prop(prop.sd)) |> ini(prop.sd <- 0.1))
+    .r0 <- .fitMsg(.m, .ctl(FALSE, TRUE))
+    .g0 <- .foceiGradDirect(.r0$fit)
+    expect_false(is.null(.g0))
+    expect_gt(.r0$fit$env$nOuterFdInd, 0L)
+    # (the per-subject finite difference's own precision)
+    expect_equal(unname(.g0[1:3]), .cd(.m, TRUE), tolerance = 1e-2)
+  })
+
   for (.n in names(.cases)) {
     test_that(paste0("a floored ", .n, " prediction keeps the analytic gradient, FOCEI and FOCE"), {
       skip_on_cran()
