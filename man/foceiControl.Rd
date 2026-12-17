@@ -60,6 +60,7 @@ foceiControl(
   fdIndividualStep = TRUE,
   fdChartrand = TRUE,
   foceEbeTol = NULL,
+  etaDecrementTol = NULL,
   etaPolish = getOption("nlmixr2est.etaPolish", "newton"),
   hessEps = (.Machine$double.eps)^(1/3),
   hessEpsLlik = (.Machine$double.eps)^(1/3),
@@ -631,6 +632,13 @@ rather than a precision request.  It also bounds the Newton decrement at
 which a stalled subject is accepted at the ODE solve's noise floor rather
 than finite-differenced on its own.  Set it explicitly to test whether a fit's
 finite-difference fallbacks are tolerance-driven.}
+
+\item{etaDecrementTol}{The inner search's stopping rule: a subject's eta is
+taken as its mode once the Newton decrement \eqn{g' H^{-1} g} (the
+\eqn{-2LL} decrease the inner problem still has to gain) is at most
+\code{etaDecrementTol} divided by the number of subjects.  A subject above it takes line-searched
+Newton steps with the eta Hessian of the objective.  \code{NULL} (default)
+uses \code{10^(-2*sigdig)}; \code{0} or \code{Inf} turns the check off.}
 
 \item{etaPolish}{How the etas are finished for the analytic outer gradient
 (\code{fast=TRUE}).  The inner optimizer stops at its own tolerance, but the
