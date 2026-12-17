@@ -1485,6 +1485,9 @@
       if (.hasCensD && as.integer(rxode2::rxGetControl(ui, "censOption", 0L)) == 1L) {
         return(.foceiAnalyticFallback("censoring with censOption='laplace'"))
       }
+      if (.foceiAnalyticLambdaLimit(ui, data)) {
+        return(.foceiAnalyticFallback(.foceiAnalyticLambdaLimitReason))
+      }
       # the analytic R matrix differentiates the Gauss-Newton determinant
       if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
         return(.foceiAnalyticFallback("detHessian='conditional'"))
@@ -4880,6 +4883,21 @@
   as.integer(.i)
 }
 
+#' Does an estimated boxCox/yeoJohnson lambda meet a finite LIMIT (M2/M4)?
+#'
+#' The transformed LIMIT moves with lambda by its own derivative, which the
+#' covariance kernels do not carry (#2043), so such fits keep the FD covariance.
+#' @param ui the fit's ui
+#' @param data the fit's data
+#' @return `TRUE` when the analytic covariance has to decline
+#' @noRd
+.foceiAnalyticLambdaLimit <- function(ui, data) {
+  .ini <- ui$iniDf
+  .lam <- !is.na(.ini$err) & .ini$err %in% c("boxCox", "yeoJohnson") & !.iniIsFixed(.ini, .ini$name)
+  any(.lam) && !is.null(data$LIMIT) && any(is.finite(data$LIMIT))
+}
+.foceiAnalyticLambdaLimitReason <- "an estimated lambda with LIMIT (M2/M4) data"
+
 #' Compute the full analytic FOCEI covariance (theta + sigma + Omega) for a fitted
 #' object, or `NULL` when out of scope / the augmented solve fails.  The cached,
 #' env-installing entry point is [foceiCovAnalytic]; this is the raw compute.
@@ -4943,6 +4961,9 @@
     (!is.null(fit$dataSav$LIMIT) && any(is.finite(fit$dataSav$LIMIT)))
   if (.hasCens && as.integer(rxode2::rxGetControl(ui, "censOption", 0L)) == 1L) {
     return(.foceiAnalyticFallback("censoring with censOption='laplace'"))
+  }
+  if (.foceiAnalyticLambdaLimit(ui, fit$dataSav)) {
+    return(.foceiAnalyticFallback(.foceiAnalyticLambdaLimitReason))
   }
   if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
     return(.foceiAnalyticFallback("detHessian='conditional'"))

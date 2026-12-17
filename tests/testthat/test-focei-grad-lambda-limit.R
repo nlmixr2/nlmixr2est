@@ -43,10 +43,10 @@ nmTest({
       cp ~ add(add.sd) + prop(prop.sd) + boxCox(lambda)
     })
   }
-  .lamLimitCtl <- function(fast, ...) {
+  .lamLimitCtl <- function(fast, ..., covMethod = "") {
     foceiControl(
       print = 0L,
-      covMethod = "",
+      covMethod = covMethod,
       fast = fast,
       sigdig = 4,
       maxOuterIterations = 0L,
@@ -85,6 +85,23 @@ nmTest({
     .lamLimitChk(.lamLimitAdd, "M4", "focei", "focei-m4")
     .lamLimitChk(.lamLimitProp, "M2", "foce", "foce-m2")
     .lamLimitChk(.lamLimitProp, "M4", "foce", "foce-plus-m4", foce = "foce+")
+  })
+
+  test_that("estimated lambda with LIMIT rows: the covariance is not analytic", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    expect_message(
+      ph <- suppressWarnings(nlmixr2(
+        .lamLimitAdd,
+        .lamLimitData("M2"),
+        "focei",
+        .lamLimitCtl(TRUE, covMethod = "analytic")
+      )),
+      "estimated lambda with LIMIT",
+      fixed = TRUE
+    )
+    expect_false(grepl("analytic", ph$covMethod, fixed = TRUE))
+    expect_message(expect_null(.foceiCovAnalyticCalc(ph)), "estimated lambda with LIMIT", fixed = TRUE)
   })
 
   test_that("estimated lambda with LIMIT rows: AGQ keeps the finite-difference gradient", {
