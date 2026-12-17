@@ -360,7 +360,7 @@ nmTest({
     )
     .dA <- .simMixed(.mR2, rate = -1)
     .dA$RATE[.dA$EVID == 1L & .dA$TIME == 0] <- 50
-    .check(.mR2, .dA)
+    .checkFd(.mR2, .dA, "trate")
     .dB <- .dA
     .dB$CMT[.dB$EVID == 1L] <- ifelse(.dB$CMT[.dB$EVID == 1L] == "depot", "center", "depot")
     .declinedR(.dB, .mR2)
