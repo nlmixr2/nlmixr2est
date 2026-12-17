@@ -261,6 +261,10 @@ nmTest({
     }
     .tab <- attr(.ui, "priorsFromFit")
     expect_true(all(.tab$source[.tab$family == "omega"] %in% c("imported", "no SE")))
+    .seS <- sqrt(diag(.fitSaem$cov))
+    for (.n in .tab$name[.tab$family == "omega" & .tab$source == "imported"]) {
+      expect_equal(.tab$sd[.tab$name == .n], .seS[[paste0("om.", .n)]])
+    }
   })
 
   test_that("replace= keeps priors nothing replaces (#2078)", {
@@ -292,5 +296,20 @@ nmTest({
     .addEta <- rxode2::rxode2(.mod) |> rxode2::model(cl <- exp(tcl) + eta.cl)
     expect_warning(.ui <- priorsFromFit(.addEta, .fit, verbose = FALSE), "does not supply.*'eta.cl'")
     expect_true(is.na(.prior(.ui)[["eta.cl"]]))
+  })
+
+  test_that("expit() bounds are part of the match (#2078)", {
+    .e <- function(hi) {
+      .txt <- sprintf(
+        paste0(
+          "function() {ini({tp <- 0; eta.p ~ 0.1; add.sd <- 0.1})\n",
+          "model({p <- expit(tp + eta.p, 0, %s); cp <- p; cp ~ add(add.sd)})}"
+        ),
+        hi
+      )
+      suppressMessages(rxode2::rxode2(eval(str2lang(.txt))))
+    }
+    expect_false(identical(.priorsFromFitKey(.e(1)), .priorsFromFitKey(.e(10))))
+    expect_identical(.priorsFromFitKey(.e(1)), .priorsFromFitKey(.e(1)))
   })
 })
