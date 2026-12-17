@@ -89,7 +89,8 @@ nmTest({
     fOlag <- suppressMessages(suppressWarnings(nlmixr2(.lagged(.llOde), d, "focei", .ctl(1L, 0L))))
     # objective and EBEs at the initial estimates
     expect_true(fL0$control$fast)
-    expect_equal(fL0$objf, fO0$objf, tolerance = 1e-5)
+    # (linCmt() is exact, the ODE twin is solved at the default tolerance: 1.03e-5 relative on one platform)
+    expect_equal(fL0$objf, fO0$objf, tolerance = 5e-5)
     expect_equal(as.matrix(fL0$eta[, -1]), as.matrix(fO0$eta[, -1]), tolerance = 1e-4)
     # the converged fit
     expect_equal(fL$objf, fO$objf, tolerance = 1e-3)
