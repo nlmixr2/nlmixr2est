@@ -4352,14 +4352,24 @@ static void conditionalInnerScore(FoceiInnerResult &result, double value,
   }
 }
 
+// The conditional Hessian's (ic, jc) term of one observation; r indexes the rx__d2pred_ block.
+static inline double hess2CondTerm(const double *lhs, const double *cp, int ne, int ic, int jc,
+                                   int r, bool fFloor) {
+  const int p = op_focei.predOffset;
+  double fi = fFloor ? 0.0 : lhs[p+ic+1], fj = fFloor ? 0.0 : lhs[p+jc+1];
+  double ri = hess2FloorR(fFloor, lhs[p+ne+ic+2]), rj = hess2FloorR(fFloor, lhs[p+ne+jc+2]);
+  double d2f = fFloor ? 0.0 : lhs[op_focei.conditionalHess2Offset+r];
+  double d2r = hess2FloorR(fFloor, lhs[op_focei.varianceHess2Offset+r]);
+  return cp[2]*fi*fj+cp[3]*(fi*rj+ri*fj)+cp[4]*ri*rj+cp[0]*d2f+cp[1]*d2r;
+}
+
 // One observation's terms of the exact eta Hessian H, from the second-order
 // model's lhs at that row (and, for the conditional model, its score in
 // result).  False when the conditional partials are not finite.
 static inline bool hess2ObsAdd(rx_solving_options_ind *ind, int kk2, int ne, double *lhs,
                                mat &H, bool conditional, FoceiInnerResult &result) {
   double cp[9] = {};
-  const int p = op_focei.predOffset;
-  const bool fFloor = conditional && innerTbsFloored(ind, lhs[p]);
+  const bool fFloor = conditional && innerTbsFloored(ind, lhs[op_focei.predOffset]);
   if (conditional) {
     double value;
     if (!conditionalInnerPartials(ind, kk2, ne, lhs, cp, value)) return false;
@@ -4368,15 +4378,8 @@ static inline bool hess2ObsAdd(rx_solving_options_ind *ind, int kk2, int ne, dou
   int r = 0;                                            // rx__d2pred_ order: j-outer, i-inner (i<=j)
   for (int jc = 0; jc < ne; ++jc)
     for (int ic = 0; ic <= jc; ++ic) {
-      if (conditional) {
-        double fi = fFloor ? 0.0 : lhs[p+ic+1], fj = fFloor ? 0.0 : lhs[p+jc+1];
-        double ri = hess2FloorR(fFloor, lhs[p+ne+ic+2]), rj = hess2FloorR(fFloor, lhs[p+ne+jc+2]);
-        double d2f = fFloor ? 0.0 : lhs[op_focei.conditionalHess2Offset+r];
-        double d2r = hess2FloorR(fFloor, lhs[op_focei.varianceHess2Offset+r]);
-        H(ic, jc) += cp[2]*fi*fj+cp[3]*(fi*rj+ri*fj)+cp[4]*ri*rj+cp[0]*d2f+cp[1]*d2r;
-      } else {
-        H(ic, jc) += -lhs[op_focei.predHess2Offset + r];
-      }
+      H(ic, jc) += conditional ? hess2CondTerm(lhs, cp, ne, ic, jc, r, fFloor) :
+        -lhs[op_focei.predHess2Offset + r];
       ++r;
     }
   return true;
