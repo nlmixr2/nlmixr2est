@@ -184,6 +184,10 @@
 - The analytic outer gradient (`fast = TRUE`) put the transform Jacobian of an
   estimated `boxCox()`/`yeoJohnson()` lambda on the wrong parameter when a
   random effect had no mu-referenced theta; it now goes on the lambda (#1667).
+- An estimated `boxCox()`/`yeoJohnson()` lambda next to another endpoint with
+  a (fixed) lambda transform now keeps the finite-difference outer gradient:
+  the analytic one (`fast = TRUE`) charged that endpoint's DV move and
+  transform Jacobian to the estimated lambda (#1667).
 - The AGQ analytic outer gradient (`fast = TRUE`, `nAGQ > 1`) of an estimated
   `boxCox()`/`yeoJohnson()` lambda left out that the lambda also moves the
   transformed DV, so the lambda gradient was wrong; for uncensored and M3
