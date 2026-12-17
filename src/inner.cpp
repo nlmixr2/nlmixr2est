@@ -9426,7 +9426,7 @@ static bool lapColsWithin(const OuterCols &C, int nlhs, int mx) {
                                   &C.lap.cens};
   for (size_t v = 0; v < sizeof(lt) / sizeof(lt[0]); ++v)
     for (size_t k = 0; k < lt[v]->size(); ++k)
-      if ((*lt[v])[k] >= nlhs) return false;
+      if ((*lt[v])[k] < -1 || (*lt[v])[k] >= nlhs) return false;
   return true;
 }
 
@@ -9549,23 +9549,32 @@ static double lapChainA2(const LapRow &R, int a, int b) {
   return v;
 }
 
+// The terms of A3 for one pair (i, j) of arguments; uab, uac, ubc = u_i,ab / u_i,ac / u_i,bc, ua = u_i,a.
+struct LapA3Pair {
+  double uab, uac, ubc, ua;
+};
+
+static double lapChainA3Pair(const LapRow &R, int i, int j, int a, int b, int c, const LapA3Pair &P) {
+  double v = 0.0;
+  const double ujc = R.u1(j, c), ujb = R.u1(j, b), uja = R.u1(j, a);
+  const bool p1 = P.uab != 0.0 && ujc != 0.0, p2 = P.uac != 0.0 && ujb != 0.0, p3 = P.ubc != 0.0 && uja != 0.0;
+  if (p1 || p2 || p3)
+    v += R.l2(i, j) * ((p1 ? P.uab * ujc : 0.0) + (p2 ? P.uac * ujb : 0.0) + (p3 ? P.ubc * uja : 0.0));
+  if (P.ua == 0.0 || ujb == 0.0) return v;
+  for (int k = 0; k < R.nA; ++k) {
+    const double uc = R.u1(k, c);
+    if (uc != 0.0) v += R.l3(i, j, k) * P.ua * ujb * uc;
+  }
+  return v;
+}
+
 static double lapChainA3(const LapRow &R, int a, int b, int c) {
   double v = 0.0;
   for (int i = 0; i < R.nA; ++i) {
     const double uabc = R.u3(i, a, b, c);
     if (uabc != 0.0) v += R.l1(i) * uabc;
-    const double uab = R.u2(i, a, b), uac = R.u2(i, a, c), ubc = R.u2(i, b, c), ua = R.u1(i, a);
-    for (int j = 0; j < R.nA; ++j) {
-      const double ujc = R.u1(j, c), ujb = R.u1(j, b), uja = R.u1(j, a);
-      const bool p1 = uab != 0.0 && ujc != 0.0, p2 = uac != 0.0 && ujb != 0.0, p3 = ubc != 0.0 && uja != 0.0;
-      if (p1 || p2 || p3)
-        v += R.l2(i, j) * ((p1 ? uab * ujc : 0.0) + (p2 ? uac * ujb : 0.0) + (p3 ? ubc * uja : 0.0));
-      if (ua == 0.0 || ujb == 0.0) continue;
-      for (int k = 0; k < R.nA; ++k) {
-        const double uc = R.u1(k, c);
-        if (uc != 0.0) v += R.l3(i, j, k) * ua * ujb * uc;
-      }
-    }
+    const LapA3Pair P = {R.u2(i, a, b), R.u2(i, a, c), R.u2(i, b, c), R.u1(i, a)};
+    for (int j = 0; j < R.nA; ++j) v += lapChainA3Pair(R, i, j, a, b, c, P);
   }
   return v;
 }
@@ -9611,43 +9620,42 @@ static void lapCensFill(const double *lhs, const OuterCols &C, int ko, double ce
   lapChainRow(R, C, ko, A, C.hasA3() ? &A3 : nullptr);
 }
 
-// True when every entry of v lies in [0, hi).
-static bool lapChainInRange(const std::vector<int> &v, int hi) {
-  for (int x : v) if (x < 0 || x >= hi) return false;
-  return true;
-}
-
-// A third-order table is optional: empty, or exactly n entries.
-static bool lapChainOptSize(const std::vector<int> &v, size_t n) {
-  return v.empty() || v.size() == n;
-}
-
+// Validate the R-supplied tables of foceiLapChain before any of them indexes a row.
 static void lapChainCheckSizes(const OuterCols &C) {
   const LapMap &m = C.lap;
   const size_t nA = (size_t)m.nA, nd = (size_t)C.nd, ne = (size_t)m.neta;
   if (m.nA < 0 || C.nd < 0 || m.neta < 0 || ne > nd) Rcpp::stop("foceiLapChain: bad dimensions");
-  const bool ok = m.L1.size() == nA && m.L2.size() == nA * nA && m.U1.size() == nA * nd &&
-    m.U2.size() == nA * nd * nd && lapChainOptSize(m.L3, nA * nA * nA) && lapChainOptSize(m.U3, nA * ne * ne * nd);
-  if (!ok) Rcpp::stop("foceiLapChain: table sizes do not match nA/nd/neta");
+  if (m.L1.size() != nA || m.L2.size() != nA * nA || m.U1.size() != nA * nd || m.U2.size() != nA * nd * nd ||
+      (!m.L3.empty() && m.L3.size() != nA * nA * nA) || (!m.U3.empty() && m.U3.size() != nA * ne * ne * nd))
+    Rcpp::stop("foceiLapChain: table sizes do not match nA/nd/neta");
 }
 
-static void lapChainCheckIndices(const OuterCols &C) {
-  if (C.iiF.size() != C.jjF.size() || C.i3.size() != C.j3.size() || C.i3.size() != C.k3.size())
-    Rcpp::stop("foceiLapChain: index vectors differ in length");
-  if (!lapChainInRange(C.iiF, C.nd) || !lapChainInRange(C.jjF, C.nd))
-    Rcpp::stop("foceiLapChain: direction index out of range");
-  if (!lapChainInRange(C.i3, C.lap.neta) || !lapChainInRange(C.j3, C.lap.neta) || !lapChainInRange(C.k3, C.nd))
-    Rcpp::stop("foceiLapChain: third-order index out of range");
-}
-
-// Validate the R-supplied tables of foceiLapChain before any of them indexes a row.
-static void lapChainCheck(const OuterCols &C, int ncol) {
-  lapChainCheckSizes(C);
-  const LapMap &m = C.lap;
+static void lapChainCheckColumns(const LapMap &m, int ncol) {
   const std::vector<int> *tabs[] = {&m.L1, &m.L2, &m.L3, &m.U1, &m.U2, &m.U3};
   for (const std::vector<int> *t : tabs)
-    for (int c : *t) if (c >= ncol) Rcpp::stop("foceiLapChain: column index out of range");
-  lapChainCheckIndices(C);
+    for (int c : *t) if (c < -1 || c >= ncol) Rcpp::stop("foceiLapChain: column index out of range");
+}
+
+static void lapChainCheckDirections(const OuterCols &C) {
+  if (C.iiF.size() != C.jjF.size() || C.i3.size() != C.j3.size() || C.i3.size() != C.k3.size())
+    Rcpp::stop("foceiLapChain: index vectors differ in length");
+  for (size_t r = 0; r < C.iiF.size(); ++r)
+    if (C.iiF[r] < 0 || C.jjF[r] < 0 || C.iiF[r] >= C.nd || C.jjF[r] >= C.nd)
+      Rcpp::stop("foceiLapChain: direction index out of range");
+}
+
+static void lapChainCheckThird(const OuterCols &C) {
+  const LapMap &m = C.lap;
+  for (size_t r = 0; r < C.i3.size(); ++r)
+    if (C.i3[r] < 0 || C.j3[r] < 0 || C.k3[r] < 0 || C.i3[r] >= m.neta || C.j3[r] >= m.neta || C.k3[r] >= C.nd)
+      Rcpp::stop("foceiLapChain: third-order index out of range");
+}
+
+static void lapChainCheck(const OuterCols &C, int ncol) {
+  lapChainCheckSizes(C);
+  lapChainCheckColumns(C.lap, ncol);
+  lapChainCheckDirections(C);
+  lapChainCheckThird(C);
 }
 
 // [[Rcpp::export]]
@@ -9919,10 +9927,11 @@ static void analyticOuterGradWarnDecline() {
   Rf_warning("analytic outer gradient declined; used finite differences");
 }
 
-// The objective at theta the gradient kernel reads, reusing the last one when it is there
-// (returns whether it was reused).
+// The objective at theta the gradient kernel reads, reusing the last one when it is there.
+// Returns whether the objective was reused.
 static bool analyticOuterGradObjective(double *theta) {
   // The setup identifies FOCE even when its runtime interaction flag is true.
+  // Every pooled gradient (FOCEi, FOCE, ll()) reuses the objective's evaluation at this theta.
   bool objReused = false;
   if (_gradPooled.ok && !op_focei.fo) {
     objReused = foceiLik0At(theta);
@@ -21584,6 +21593,8 @@ static void outerSolveFill(int slot, rxSolveF *fns,
   // The column map comes from the per-fit POD, so no SEXP is touched here -- that is
   // what lets the outer gradient run without any R interaction per iteration.
   if (fns == NULL || fns->calc_lhs == NULL) return;   // Es stay ok=false
+  // the chain rule strides E.A3 by its own neta; E.A3 is sized with the caller's
+  if (C.lap.nA > 0 && C.lap.neta != neta) return;
   cores = min2(cores, getOpCores(op));
   const bool doParallel = subject < 0 && (cores > 1) && solveMethodThreadSafe(op);
   // TEST HOOK (removable): force these subjects' augmented solves to count as failed, so the
