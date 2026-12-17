@@ -96,6 +96,11 @@
   or censor them`.  The clamped `log(DV)` lowered the objective, and FOCEi's
   `fast = TRUE` and `fast = FALSE` routes clamped it differently; a normal
   likelihood keeps the #1510 warning (#1636).
+- SAEM no longer MCMC-samples the non-mu-referenced thetas once the
+  `nonMuTheta = "regress"` refinement owns them (from the first iteration by
+  default).  The sampled thetas absorbed part of the residual error, so a fit
+  like `linCmt() ~ add(add.sd)` with a theta-only `ka` ended with `add.sd`
+  about 13% below FOCEi's.  Default SAEM fits with non-mu thetas change (#2039).
 
 - The analytic outer gradient (`fast = TRUE`) now also skips a subject whose solve failed, in the Gaussian and
   the `ll()` core, instead of declining to a finite-difference gradient.  `fit$env$nPenalSubjGrad` counts the
