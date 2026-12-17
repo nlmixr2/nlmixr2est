@@ -15,6 +15,11 @@
 
 ## Performance
 
+- FOCEi-family set-up is shorter: the model function is evaluated without the byte-code compiler's JIT, the pruned
+  symengine environment is derived once per model and shared by every inner, outer, sweep and Hessian build, the
+  outer-direction table is memoised per fit, and the sweep model and the `adjointGrad` plain models are compiled
+  at `-O1` (the inner model keeps the default).  The fit and its estimates are unchanged.
+
 - Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints with an additive part run on FOCEi's inner problem
   and take the objective's Hessian from one solve of the second-order model, instead of two solves per eta of the
   log-density model.  The objective is the same.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`,
