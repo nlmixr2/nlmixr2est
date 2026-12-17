@@ -24,11 +24,11 @@ nmTest({
       })
     }
     .em <- matrix(c(-0.8, 0.25), length(unique(.d$ID)), 2, byrow = TRUE)
-    .run <- function(...) {
+    .run <- function(est, ...) {
       .f <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
         .d,
-        "focei",
+        est,
         foceiControl(
           print = 0L,
           covMethod = "",
@@ -39,14 +39,16 @@ nmTest({
       )))
       list(objf = .f$objf, n = .f$env$nEtaDecrement)
     }
-    .ref <- .run()
-    .on <- .run(maxInnerIterations = 2L, etaMat = .em, innerOpt = "n1qn1")
-    .off <- .run(maxInnerIterations = 2L, etaMat = .em, innerOpt = "n1qn1", etaDecrementTol = Inf)
-    expect_gt(.on$n[["moved"]], 0L)
-    expect_identical(.off$n[["moved"]], 0L)
-    # 16 units apart without the rule
-    expect_gt(abs(.off$objf - .ref$objf), 1)
-    expect_lt(abs(.on$objf - .ref$objf), 0.005)
+    for (.est in c("focei", "foce")) {
+      .ref <- .run(.est)
+      .on <- .run(.est, maxInnerIterations = 2L, etaMat = .em, innerOpt = "n1qn1")
+      .off <- .run(.est, maxInnerIterations = 2L, etaMat = .em, innerOpt = "n1qn1", etaDecrementTol = Inf)
+      expect_gt(.on$n[["moved"]], 0L)
+      expect_identical(.off$n[["moved"]], 0L)
+      # 16 (focei) and 25 (foce) units apart without the rule
+      expect_gt(abs(.off$objf - .ref$objf), 1)
+      expect_lt(abs(.on$objf - .ref$objf), 0.005)
+    }
   })
 
   test_that("an unfinished Laplace inner search is finished on its Newton decrement", {

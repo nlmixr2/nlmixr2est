@@ -448,8 +448,8 @@
 #'
 #' @param etaDecrementTol The inner search's stopping rule: a subject's eta is
 #'     taken as its mode once the Newton decrement \eqn{g' H^{-1} g} (the
-#'     \eqn{-2LL} decrease still to gain) is at most \code{etaDecrementTol}
-#'     divided by the number of subjects.  A subject above it takes line-searched
+#'     \eqn{-2LL} decrease the inner problem still has to gain) is at most
+#'     \code{etaDecrementTol} divided by the number of subjects.  A subject above it takes line-searched
 #'     Newton steps with the eta Hessian of the objective.  \code{NULL} (default)
 #'     uses \code{10^(-2*sigdig)}; \code{0} or \code{Inf} turns the check off.
 #'
@@ -1917,7 +1917,7 @@ foceiControl <- function(
       epsilon <- 10^(-.sigdigT)
     }
     if (is.null(etaDecrementTol)) {
-      # finer than the outer search resolves: a subject crossing it moves the objective by about this much
+      # a subject crossing it changes its inner objective by about this much: keep it below what the outer search resolves
       etaDecrementTol <- 10^(-2 * .sigdigT)
     }
     if (is.null(abstol)) {
