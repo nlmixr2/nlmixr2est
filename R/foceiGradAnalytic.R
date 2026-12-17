@@ -566,7 +566,7 @@
     if (is.null(.dir)) {
       return(NULL)
     }
-    .oe <- .foceiEstOmegaDeriv(ui, Om, e)
+    .oe <- .foceiEstOmegaDeriv(ui, Om)
     if (is.null(.oe)) {
       return(NULL)
     }
@@ -660,7 +660,7 @@
   if (length(.dir$lamNames) > 1L) {
     return(NULL)
   }
-  .oe <- .foceiEstOmegaDeriv(ui, Om, e)
+  .oe <- .foceiEstOmegaDeriv(ui, Om)
   if (is.null(.oe)) {
     return(NULL)
   }
@@ -991,6 +991,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
   }
   # an ll() endpoint's direction set: its outer model also carries the 3rd-order eta block
   .dirLL <- if (.foceiLLGradInScope(.ui, .caller)) .dir
+  .third <- !is.null(.dirLL)
   # adjointGrad: eta directions only, the rest by the adjoint; a decline keeps the forward model, said once
   .adj <- .foceiAdjointSplit(.ui, .dir)
   .why <- .foceiAdjointWhy$split
@@ -1006,25 +1007,24 @@ rxUiGet.foceiOuter <- function(x, ...) {
     .why <- if (is.null(.am)) .foceiAnalyticWhy$detail else "the adjoint companion did not build"
     if (is.null(.why)) .why <- "the adjoint model build declined"
   }
-  # the grid is decided once, here, from facts known at model-build time: the gradient reads only
-  # S_eta,dir, so the minimal second-order grid is built unless a consumer reads theta-theta curvature
-  # (conditional Hessians, the VAE, or the analytic outer Hessian of outerOpt = "trust"/"nlminb"/a
-  # custom function; ll() reads none from this model).  A trust fit may keep the minimal grid only when
-  # the sweep Hessian serves it (.foceiHessianSweepPlan); otherwise main's Hessian needs the full grid.
+  # the gradient reads only S_eta,dir: build the minimal second-order grid unless a consumer reads
+  # theta-theta curvature (conditional Hessians, the VAE, or the analytic outer Hessian of outerOpt =
+  # "trust"/"nlminb"/a custom function; ll() has no analytic outer Hessian).  A Hessian consumer may
+  # keep the minimal grid only when the sweep Hessian serves it (.foceiHessianSweepPlan).
   .plan <- .foceiHessianSweepPlan(.ui, .caller, .dirLL)
-  .planOk <- .plan$ask && is.null(.plan$why)
+  .sweepOk <- .plan$ask && is.null(.plan$why)
   .min <- identical(.caller, "focei") &&
     !identical(rxode2::rxGetControl(.ui, "detHessian", "focei"), "conditional") &&
-    (!identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") || .planOk) &&
-    (!.foceiOuterWantsHessian(.ui) || !is.null(.dirLL) || .planOk)
-  .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL), minimal = .min)
+    (!identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") || .sweepOk) &&
+    (!.foceiOuterWantsHessian(.ui) || .third || .sweepOk)
+  .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
   if (.min && is.null(.dirLL) && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
     .plan$why <- paste0(
       "its model did not build (a dosing modifier that reads a direction together with steady-state doses, ",
       "ss = 2 doses, multiply records or equations that read time; or the model's tangent states are not closed)"
     )
-    .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = !is.null(.dirLL), minimal = FALSE)
+    .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
   }
   if (.plan$ask && !is.null(.plan$why) && is.null(.dirLL)) {
     .foceiHessianSweepSay(.ui, .plan$why)
@@ -1084,52 +1084,30 @@ rxUiGet.foceiOuterNode <- function(x, ...) {
 attr(rxUiGet.foceiOuterNode, "rstudio") <- emptyenv()
 
 #' Estimation-scale (Cholesky) Omega-inverse derivatives for the outer gradient's
-#' Omega block, from rxode2's `rxSymInvCholEnvCalculate` (rxSymInv.R d.omegaInv /
-#' tr.28).  Returns `list(dOi = list(dOmega^{-1}/d theta_omega_k), tr28 = 0.5 *
+#' Omega block, from the closed-form map (`omegaMapDerivs_()`, src/omegaMap.cpp) at `Om`.
+#' Returns `list(dOi = list(dOmega^{-1}/d theta_omega_k), tr28 = 0.5 *
 #' tr(dOmega^{-1}_k Omega), names = <omega parameter names>)`, or `NULL`.
+#' A zero inside a block is a free cell of the dense block; repeated (`same()`)
+#' blocks share their master's parameters.
 #' @noRd
-.foceiEstOmegaDeriv <- function(ui, Om, e = NULL) {
+.foceiEstOmegaDeriv <- function(ui, Om) {
   tryCatch(
     {
-      # Build the rxSymInvChol env from the current Omega with the SAME diagonal
-      # transform the optimizer uses, so the Cholesky parameter order/scale matches
-      # op_focei's Omega slots (rxUiGet.focei builds env$rxInv the same way).
-      .diagXform <- rxode2::rxGetControl(ui, "diagXform", "sqrt")
-      # A fresh env pays ~60ms of one-time symbolic setup on its first `$d.omegaInv` (a
-      # repeat read is free), which made this ~40% of each analytic gradient.  Reuse the
-      # fit's persistent `env$rxInv` (C++ keeps it current via setOmegaTheta) -- but only
-      # when it is already at this Omega, so a stale env falls back instead of silently
-      # returning derivatives at the wrong one.
-      .rxInv <- NULL
-      if (!is.null(e)) {
-        .cand <- tryCatch(get("rxInv", e), error = function(.) NULL)
-        if (!is.null(.cand) && rxode2::rxIs(.cand, "rxSymInvCholEnv")) {
-          .omChk <- tryCatch(as.matrix(.cand$omega), error = function(.) NULL)
-          if (
-            !is.null(.omChk) &&
-              identical(dim(.omChk), dim(as.matrix(Om))) &&
-              isTRUE(all.equal(unname(.omChk), unname(as.matrix(Om)), tolerance = 1e-10))
-          ) {
-            .rxInv <- .cand
-          }
-        }
-      }
-      if (is.null(.rxInv)) {
-        # repeated (`same()`) blocks share their master's parameters, as in env$rxInv
-        .same <- ui$omegaSameMap
-        if (length(.same) != dim(as.matrix(Om))[1]) {
-          .same <- NULL
-        }
-        .rxInv <- rxode2::rxSymInvCholCreate(mat = Om, diag.xform = .diagXform, same = .same)
-      }
-      # `$.rxSymInvCholEnv` dispatches to the C rxSymInvCholEnvCalculate; d.omegaInv
-      # is the list of dOmega^-1/d(chol theta_k), tr.28 = 0.5*tr(dOmega^-1_k Omega).
-      .dOi <- .rxInv$d.omegaInv
-      .tr28 <- .rxInv$tr.28
-      if (is.null(.dOi) || is.null(.tr28)) {
-        return(NULL)
-      }
-      list(dOi = .dOi, tr28 = as.numeric(.tr28), names = paste0("om.chol.", seq_along(.dOi)))
+      .xf <- match(rxode2::rxGetControl(ui, "diagXform", "sqrt"), c("sqrt", "log", "identity"))
+      .Om <- as.matrix(Om)
+      .same <- ui$omegaSameMap
+      .same <- if (length(.same) == nrow(.Om)) as.integer(.same) else integer(0)
+      .map <- omegaMapDerivs_(.Om, .same, .xf, numeric(0), 0L)$map
+      # Omega^-1 is block diagonal, so chol(Omega^-1) holds each block's own factor
+      .u <- chol(solve(.Om))
+      .first <- !duplicated(.map$k)
+      .th <- numeric(max(.map$k) + 1L)
+      .th[.map$k[.first] + 1L] <- .u[cbind(.map$i[.first] + 1L, .map$j[.first] + 1L)]
+      .d <- .map$xf[.first]
+      .th[.map$k[.first][.d == 1L] + 1L] <- sqrt(.th[.map$k[.first][.d == 1L] + 1L])
+      .th[.map$k[.first][.d == 2L] + 1L] <- log(.th[.map$k[.first][.d == 2L] + 1L])
+      .r <- omegaMapDerivs_(.Om, .same, .xf, .th, 1L)
+      list(dOi = .r$dOi, tr28 = as.numeric(.r$tr28), names = paste0("om.chol.", seq_along(.r$dOi)))
     },
     error = function(e) NULL
   )

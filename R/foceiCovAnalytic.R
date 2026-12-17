@@ -2412,7 +2412,10 @@
       if (minimal) "|min",
       if (minimal && .hsAsk) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
-        paste(c("|adj", adj$adjTheta, adj$type, adj$scale, unlist(adj$facts), adj$focei), collapse = ",")
+        paste(
+          c("|adj", adj$adjTheta, adj$type, adj$scale, unlist(adj$facts), adj$focei, .foceiAdjointDoseCaps()),
+          collapse = ","
+        )
       },
       if (isTRUE(third) && .foceiLapCensOn(ui)) "|cens"
     ),
@@ -3130,7 +3133,7 @@
       # adjointGrad: the first-order model becomes its adjoint expansion
       .adj <- NULL
       if (!is.null(adj)) {
-        .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, .dose, .pastLines, adj)
+        .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, .dose, .pastLines, adj, as.character(.s$..mtime))
         if (is.character(.adj)) {
           return(.foceiAnalyticNote(.adj))
         }
