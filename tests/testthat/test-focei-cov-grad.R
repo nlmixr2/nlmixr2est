@@ -313,7 +313,7 @@ nmTest({
       .Call("_nlmixr2est_registerTestContrib", PACKAGE = "nlmixr2est")
       on.exit(.Call("_nlmixr2est_removeTestContrib", PACKAGE = "nlmixr2est"), add = TRUE)
       .Call("_nlmixr2est_setTestContribAddLLf", cc, PACKAGE = "nlmixr2est")
-      suppressWarnings(.nlmixr(
+      suppressWarnings(nlmixr(
         .mod, .d, est = "focei", control = foceiControl(print = 0L, fast = TRUE, calcTables = FALSE, ...)
       ))
     }
