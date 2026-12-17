@@ -722,7 +722,9 @@ nmTest({
       sum(grepl("outer Hessian sweep: the conditional determinant Hessian is not covered", .m, fixed = TRUE)),
       1L
     )
-    .m <- .say("agq", agqControl, nAGQ = 2L, agqLow = -4, agqHi = 4)
+    # 36 nodes: the coverage reason, not the cost one (#1841)
+    .m <- .say("agq", agqControl, nAGQ = 6L, agqLow = -4, agqHi = 4)
+    expect_false(any(grepl("is faster without it", .m, fixed = TRUE)))
     expect_equal(
       sum(grepl("outer Hessian sweep: AGQ with a clamped grid (agqLow/agqHi) is not covered", .m, fixed = TRUE)),
       1L
