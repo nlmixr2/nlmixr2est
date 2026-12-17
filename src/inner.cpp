@@ -23303,12 +23303,30 @@ static void gradPooledObsCens(rx_solving_options_ind *ind, int kk, int row, bool
   limOut[row] = lim;
 }
 
+// Puts a lambda derivative v into every lambda direction column of row `row`.
+static void gradPooledLamFill(arma::mat &M, int row, const std::vector<int> &lamDir, double v) {
+  const int nd = (int)M.n_cols;
+  for (size_t L = 0; L < lamDir.size(); ++L) {
+    int d = lamDir[L] - 1;
+    if (d >= 0 && d < nd) M(row, d) = v;
+  }
+}
+
+// CENS / LIMIT for one stacked row, and with lambda estimated dLIMIT'/dlambda.
+static void gradPooledStackCens(const FoceiGradPooledSetup &G, GradPooledBlocks &B,
+                                rx_solving_options_ind *ind, int kk, int row,
+                                double yj, double lam, double lo, double hi) {
+  double dLim = 0.0;
+  gradPooledObsCens(ind, kk, row, G.hasT, yj, lam, lo, hi, B.cens, B.lim,
+                    B.hasLam ? &dLim : NULL);
+  if (dLim != 0.0) gradPooledLamFill(B.limSens, row, G.lamDir, dLim);
+}
+
 // DV / CENS / LIMIT for one subject, straight from the individual -- the inner problem
 // reads them the same way -- in the same observation order the solve loop filled E.f
 // with.  Accumulates the DV-transform Jacobian into jacSum.
 static bool gradPooledStackDv(const FoceiGradPooledSetup &G, GradPooledBlocks &B,
                               const VaeOuterE &E, int i, int o0, int n, double &jacSum) {
-  const int nd = (int)B.a.n_cols;
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(i));
   int ko = 0;
   for (int q = 0; q < getIndNallTimes(ind) && ko < n; ++q) {
@@ -23319,22 +23337,10 @@ static bool gradPooledStackDv(const FoceiGradPooledSetup &G, GradPooledBlocks &B
     gradPooledObsTrans(E, ko, G.hasT, yj, lam, lo, hi);
     B.y[o0 + ko] = G.hasT ? _powerD(dv, lam, (int)yj, lo, hi) : dv;
     if (B.hasLam) {
-      double dvs = _powerDLambda(dv, lam, (int)yj, lo, hi);
-      for (size_t L = 0; L < G.lamDir.size(); ++L) {
-        int d = G.lamDir[L] - 1;
-        if (d >= 0 && d < nd) B.dvSens(o0 + ko, d) = dvs;
-      }
+      gradPooledLamFill(B.dvSens, o0 + ko, G.lamDir, _powerDLambda(dv, lam, (int)yj, lo, hi));
       jacSum += _powerDL(dv, lam, (int)yj, lo, hi);
     }
-    if (B.hasCens) {
-      double dLim = 0.0;
-      gradPooledObsCens(ind, kk, o0 + ko, G.hasT, yj, lam, lo, hi, B.cens, B.lim,
-                        B.hasLam ? &dLim : NULL);
-      for (size_t L = 0; B.hasLam && dLim != 0.0 && L < G.lamDir.size(); ++L) {
-        int d = G.lamDir[L] - 1;
-        if (d >= 0 && d < nd) B.limSens(o0 + ko, d) = dLim;
-      }
-    }
+    if (B.hasCens) gradPooledStackCens(G, B, ind, kk, o0 + ko, yj, lam, lo, hi);
     ko++;
   }
   if (ko != n) return declineHere(15);
@@ -23433,6 +23439,8 @@ static bool gradPooledAgqNodes(const FoceiGradPooledSetup &G,
                                arma::mat &qx, arma::mat &qw,
                                std::vector< std::vector<VaeOuterE> > &Ek) {
   if (nn <= 0 || op_focei.aqx == NULL || op_focei.aqw == NULL) return declineHere(16);
+  // the AGQ kernel does not move a LIMIT with lambda (#2043)
+  if (arma::any(arma::vectorise(observations.limSens) != 0.0)) return declineHere(32);
   qx = arma::mat(op_focei.aqx, nn, neta, false, true);
   qw = arma::mat(op_focei.aqw, nn, neta, false, true);
   std::vector<arma::mat> GinvL((size_t)nsub);
@@ -24209,6 +24217,12 @@ static bool gradPooledSolveAll(const FoceiGradPooledSetup &G, const std::vector<
   op_focei.nAdjSeeded++;
   return true;
 }
+// Rows o0..o1 of a per-observation block, or an (o1-o0+1) x 0 matrix when it has no columns.
+static arma::mat subjectRowsOrEmpty(const arma::mat &M, int o0, int o1) {
+  if (M.n_cols == 0) return arma::mat(o1 - o0 + 1, 0);
+  return M.rows(o0, o1);
+}
+
 static bool gradPooledCore(const FoceiGradPooledSetup &G,
                            const std::vector<double> &thVals, const arma::mat &ebes,
                            const arma::mat &Oi, const arma::cube &dOiEst,
@@ -24332,8 +24346,6 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // ---- stack ------------------------------------------------------------------------
   GradPooledBlocks B;
   if (!gradPooledStack(G, Es, E0s, needE0, isFoce, nsub, nd, nsg, B, jacSum)) return false;
-  // the AGQ kernel does not move a LIMIT with lambda (#2043)
-  if (isAgq && B.limSens.n_elem > 0 && arma::any(arma::vectorise(B.limSens) != 0.0)) return declineHere(32);
   const arma::ivec &off = B.off;
   const std::vector<int> &nobsAll = B.nobs;
 
@@ -24377,11 +24389,11 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       int o0 = off[i], o1 = off[i + 1] - 1;
       arma::mat ai = B.a.rows(o0, o1), aRi = B.aR.rows(o0, o1);
       arma::cube Ai = B.A.rows(o0, o1), ARi = B.AR.rows(o0, o1);
-      arma::mat Rsigi = (nsg > 0) ? arma::mat(B.Rsig.rows(o0, o1)) : arma::mat(o1 - o0 + 1, 0);
+      arma::mat Rsigi = subjectRowsOrEmpty(B.Rsig, o0, o1);
       arma::cube RsigDiri = (nsg > 0) ? arma::cube(B.RsigDir.rows(o0, o1)) :
         arma::cube(o1 - o0 + 1, nd, 0);
-      arma::mat dvi = B.hasLam ? arma::mat(B.dvSens.rows(o0, o1)) : arma::mat(o1 - o0 + 1, 0);
-      arma::mat limSi = B.limSens.n_cols > 0 ? arma::mat(B.limSens.rows(o0, o1)) : arma::mat(o1 - o0 + 1, 0);
+      arma::mat dvi = subjectRowsOrEmpty(B.dvSens, o0, o1);
+      arma::mat limSi = subjectRowsOrEmpty(B.limSens, o0, o1);
       arma::ivec censi = B.hasCens ? arma::ivec(B.cens.subvec(o0, o1)) : arma::ivec();
       arma::vec limi = B.hasCens ? arma::vec(B.lim.subvec(o0, o1)) : arma::vec();
       arma::vec gi; arma::mat etaPi;
