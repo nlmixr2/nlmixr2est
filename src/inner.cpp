@@ -32774,6 +32774,7 @@ struct FoceiHessianSubjects {
     if (_aqn <= 0 || !op_focei.aqx || !op_focei.aqw) return false;
     quadrature.points = arma::mat(op_focei.aqx,_aqn,g.neta,false,true);
     quadrature.weights = arma::mat(op_focei.aqw,_aqn,g.neta,false,true);
+    quadrature.low = op_focei.aqLow; quadrature.hi = op_focei.aqHi;
     quadrature.evaluate = [this,id,&node](const arma::vec &eta, FoceiHessianNode &out) {
       arma::mat at = d.eta; at.row(id) = eta.t();
       d.probes->reset();
@@ -33263,7 +33264,7 @@ static bool foceiHessianObjectiveSupport(bool covStep = false) {
 static bool foceiHessianObservationSupport() {
   const auto &g = _gradPooled;
   if ((hasRxCens(rx) || hasRxLimit(rx)) && g.censOpt != 0) return false;
-  if (g.nAGQ > 1 && (g.interaction == 0 || std::isfinite(op_focei.aqLow) || std::isfinite(op_focei.aqHi))) return false;
+  if (g.nAGQ > 1 && g.interaction == 0) return false;
   for (int k : g.gMap) if (k < 0 || k >= g.nth+g.nsg+g.nom) return false;
   return true;
 }

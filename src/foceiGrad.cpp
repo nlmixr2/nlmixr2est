@@ -625,6 +625,16 @@ struct FoceiAgqHessianWork {
     }
   }
 
+  // a node the agqLow/agqHi clamp holds constant: only the log|Omega| term the objective adds outside the clamp
+  void clampedNode(vec &totalScore, mat &nodeHessian) const {
+    totalScore.zeros(np);
+    nodeHessian.zeros(np,np);
+    for (int p = ndirP; p < np; ++p) {
+      totalScore[p] = -0.5*trace(omega*dOi.slice(omc(p)));
+      for (int q = ndirP; q < np; ++q) nodeHessian(p,q) = 0.5*d2LD(omc(p),omc(q));
+    }
+  }
+
   mat calculate() {
     prepare();
     mat sumH(np,np,fill::zeros), centeredGG(np,np,fill::zeros);
@@ -640,11 +650,19 @@ struct FoceiAgqHessianWork {
       vec score, totalScore;
       mat partial, nodeHessian;
       double phi = density(eta,e,score,partial);
-      nodeDerivatives(node,eta,score,partial,totalScore,nodeHessian);
       double logWeight = accu(log(quadrature->weights.row(k)))+dot(node,node)-phi;
+      const double clamped = std::min(std::max(logWeight,quadrature->low),quadrature->hi);
+      const bool isClamped = clamped != logWeight;
+      logWeight = clamped;
+      if (isClamped) clampedNode(totalScore,nodeHessian);
+      else nodeDerivatives(node,eta,score,partial,totalScore,nodeHessian);
       if (!std::isfinite(logWeight) || !totalScore.is_finite() || !nodeHessian.is_finite())
         throw std::runtime_error("Non-finite AGQ curvature");
-      if (modeSweep) { logWeights.push_back(logWeight); nodeScores.push_back(Oi*eta+score.head(neta)); }
+      if (modeSweep) {
+        // a clamped node does not move with the mode
+        logWeights.push_back(logWeight);
+        nodeScores.push_back(isClamped ? vec(neta,fill::zeros) : vec(Oi*eta+score.head(neta)));
+      }
       if (logWeight > maxLogWeight) {
         double scale = std::exp(maxLogWeight-logWeight);
         sumH *= scale; centeredGG *= scale; totalWeight *= scale; maxLogWeight = logWeight;
