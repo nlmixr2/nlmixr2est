@@ -61,7 +61,7 @@
 #' @param free free phi0 names (`.saemNewtonFreePhi0()`)
 #' @return list(rx, ix), or `NULL` when the fit's shape is not covered
 #'   (mixtures, the pooled general-likelihood phi1 path, censored general
-#'   likelihoods, matExp/delay/lag models)
+#'   likelihoods, delay/lag models)
 #' @noRd
 .saemNewtonIx <- function(ui, model, censOut, free) {
   if (censOut > 0L || !is.null(model$saemPhi1Pred) || length(ui$mixProbs) > 0L) {
@@ -69,11 +69,17 @@
   }
   .phi0 <- .saemNewtonPhi0(ui, model)
   .free <- free
-  .txt <- .saemModelText(list(ui), sensPars = .free)
-  if (is.null(.txt)) {
+  # a shape the exact model cannot be built for falls back like an unsupported one
+  .rx <- tryCatch(
+    {
+      .txt <- .saemModelText(list(ui), sensPars = .free)
+      if (is.null(.txt)) NULL else .nlmixr2estRxode2(.txt, "rxSaemNewton", eventSens = "jump", ui = ui)
+    },
+    error = function(e) NULL
+  )
+  if (is.null(.rx)) {
     return(NULL)
   }
-  .rx <- .nlmixr2estRxode2(.txt, "rxSaemNewton", eventSens = "jump", ui = ui)
   if (!identical(rxode2::rxParam(.rx), rxode2::rxParam(attr(model$saem_mod, "rx")))) {
     return(NULL)
   }
