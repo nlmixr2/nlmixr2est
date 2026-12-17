@@ -201,7 +201,7 @@ nmTest({
     # Laplace (nAGQ = 1) with a Gaussian endpoint is not part of this route
     .r <- .fitMsg(.agqMod, .ctl(TRUE, k = 1L, iter = 2L))
     expect_equal(
-      sum(grepl("adjointGrad: Laplace \\(nAGQ = 1\\) is not covered; using the forward analytic gradient", .r$msg)),
+      sum(grepl("adjointGrad: Laplace \\(nAGQ = 1\\) is not covered; fitting as with adjointGrad = FALSE", .r$msg)),
       1L
     )
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
@@ -272,7 +272,7 @@ nmTest({
     }
     .r <- .fitMsg(.llF, .ctl(TRUE, iter = 1L))
     .r0 <- .fitMsg(.llF, .ctl(FALSE, iter = 1L))
-    expect_equal(sum(grepl("adjointGrad: .*using finite differences", .r$msg)), 1L)
+    expect_equal(sum(grepl("adjointGrad: .*fitting as with adjointGrad = FALSE", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
     # the same gradient route as adjointGrad = FALSE: none analytic
     expect_equal(.r$fit$env$nAnalyticGradDirect, .r0$fit$env$nAnalyticGradDirect)

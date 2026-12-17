@@ -309,7 +309,8 @@ NULL
       .pastLines,
       split,
       outs = names(.outsP),
-      plain = TRUE
+      plain = TRUE,
+      mtime = as.character(.s$..mtime)
     )
   } else {
     .foceiAdjointBody(
@@ -319,7 +320,8 @@ NULL
       .dose,
       .pastLines,
       split,
-      outs = names(.outs)
+      outs = names(.outs),
+      mtime = as.character(.s$..mtime)
     )
   }
   if (is.character(.adj)) {
