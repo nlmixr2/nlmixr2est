@@ -24115,17 +24115,25 @@ static double adjDyLamSet(const arma::mat &seed, const arma::vec &dyLam) {
 }
 // the gradient: the gradient set less mu_l times the Hessian-row sets, as for the swept quadratures
 static void adjDyLamGrad(const FoceiGradPooledSetup &G, const AdjSub &S, arma::vec &g) {
-  if (S.dyLam.n_elem == 0 || S.dyLam.n_elem != S.K.seedA.n_rows) return;
-  double v = adjDyLamSet(S.K.seedA, S.dyLam);
+  if (S.dyLam.n_elem == 0) return;
+  // a read-back that does not line up with the seeds leaves lambda unknown (NaN: the gradient is refused)
+  double v = S.dyLam.n_elem == S.K.seedA.n_rows ? adjDyLamSet(S.K.seedA, S.dyLam) : arma::datum::nan;
+  if (!std::isfinite(v)) {
+    for (int p = 0; p < G.nth; ++p) if (G.adjType[(size_t)p] == 1 && adjIsLamTheta(G, p)) g[p] = v;
+    return;
+  }
   for (int l = 0; l < G.neta; ++l) v -= S.K.mu[l] * adjDyLamSet(S.K.seedS.slice(l), S.dyLam);
   for (int p = 0; p < G.nth; ++p) if (G.adjType[(size_t)p] == 1 && adjIsLamTheta(G, p)) g[p] += v;
 }
 // dS/dlambda, the column etaP needs
 static void adjDyLamDs(const FoceiGradPooledSetup &G, const AdjSub &S, arma::mat &D) {
-  if (S.dyLam.n_elem == 0 || S.dyLam.n_elem != S.K.seedA.n_rows) return;
+  if (S.dyLam.n_elem == 0) return;
+  const bool ok = S.dyLam.n_elem == S.K.seedA.n_rows;
   for (int p = 0; p < G.nth; ++p) {
     if (G.adjType[(size_t)p] != 1 || !adjIsLamTheta(G, p)) continue;
-    for (int l = 0; l < G.neta; ++l) D(l, p) += adjDyLamSet(S.K.seedS.slice(l), S.dyLam);
+    // (unavailable, not zero, when the read-back does not line up)
+    for (int l = 0; l < G.neta; ++l)
+      D(l, p) += ok ? adjDyLamSet(S.K.seedS.slice(l), S.dyLam) : arma::datum::nan;
   }
 }
 // the thetas of the gradient read off the adjoint: mu-referenced ones from the mode's score, swept ones from the
