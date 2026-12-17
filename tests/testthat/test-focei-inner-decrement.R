@@ -46,7 +46,53 @@ nmTest({
     expect_identical(.off$n[["moved"]], 0L)
     # 16 units apart without the rule
     expect_gt(abs(.off$objf - .ref$objf), 1)
-    expect_lt(abs(.on$objf - .ref$objf), 0.02)
+    expect_lt(abs(.on$objf - .ref$objf), 0.005)
+  })
+
+  test_that("an unfinished Laplace inner search is finished on its Newton decrement", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .w <- nlmixr2data::warfarin
+    .w <- .w[.w$dvid == "cp", ]
+    .d <- data.frame(ID = .w$id, TIME = .w$time, AMT = .w$amt, DV = .w$dv, EVID = .w$evid)
+    .mod <- function() {
+      ini({
+        tka <- -0.465; tcl <- -2.374; tv <- 1.996; tq <- -2.5175; tvp <- 3.373
+        eta.cl ~ 0.38; eta.v ~ 0.023
+        lsd <- log(0.7)
+      })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); q <- exp(tq); vp <- exp(tvp)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center - q / v * center + q / vp * periph
+        d/dt(periph) <- q / v * center - q / vp * periph
+        cp <- center / v
+        ll(err) ~ -0.5 * log(2 * pi) - lsd - 0.5 * ((DV - cp) / exp(lsd))^2
+      })
+    }
+    .em <- matrix(c(-0.8, 0.25), length(unique(.d$ID)), 2, byrow = TRUE)
+    .run <- function(...) {
+      .f <- suppressMessages(suppressWarnings(nlmixr2(
+        .mod,
+        .d,
+        "laplace",
+        laplaceControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          maxOuterIterations = 0L,
+          ...
+        )
+      )))
+      list(objf = .f$objf, n = .f$env$nEtaDecrement)
+    }
+    .ref <- .run()
+    .on <- .run(maxInnerIterations = 2L, etaMat = .em)
+    .off <- .run(maxInnerIterations = 2L, etaMat = .em, etaDecrementTol = Inf)
+    expect_gt(.on$n[["moved"]], 0L)
+    # 38 units apart without the rule
+    expect_gt(abs(.off$objf - .ref$objf), 1)
+    expect_lt(abs(.on$objf - .ref$objf), 0.005)
   })
 
   test_that("etaDecrementTol is a control option", {
