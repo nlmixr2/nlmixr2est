@@ -201,8 +201,9 @@ nmTest({
     )
     expect_identical(.on$covMethod, "r,s (full)")
     expect_identical(.on$cov, .nat$cov)
-    # only the full S legs: 2 per parameter (4 thetas, 3 omegas), no step search or stencil
-    expect_identical(unname(.on$env$covEvals[c("fullGill", "fullR", "fullS")]), c(0L, 0L, 14L))
+    # only the full S legs: x +/- h and x +/- 2h per parameter (4 thetas, 3 omegas), no
+    # step search or stencil
+    expect_identical(unname(.on$env$covEvals[c("fullGill", "fullR", "fullS")]), c(0L, 0L, 28L))
     expect_identical(.f$env$covStore[[1]]$full$S, .nat$env$.fdFullS)
     # a changed step setting is another key: everything is computed again
     .k <- .storeRefit(.f, TRUE, covMethod = "r,s", covFull = TRUE, gillKcov = 5L)
