@@ -47,6 +47,11 @@
     .x
   }
   .fixedTh <- paste0("THETA_", .ini$ntheta[!is.na(.ini$ntheta) & .ini$fix], "_")
+  .thRow <- .ini[!is.na(.ini$ntheta), ]
+  .thBounds <- stats::setNames(
+    lapply(seq_len(nrow(.thRow)), function(.i) c(.thRow$lower[.i], .thRow$upper[.i])),
+    paste0("THETA_", .thRow$ntheta, "_")
+  )
   .okSyms <- c(.thAll, .fixedTh, constCovs)
   # symengine keeps symbols that cancel inside a function argument; drop one only when dc/dsym == 0
   .dropInert <- function(.x) {
@@ -106,7 +111,7 @@
           next
         }
         # a pole of the scale inside the parameter domain turns the reused column into Inf * 0
-        if (!.foceiMuRefExtPoleFree(.cw, constCovs)) {
+        if (!.foceiMuRefExtPoleFree(.cw, constCovs, .thBounds)) {
           next
         }
         # the same candidate from another expression would repeat the same proof
@@ -240,13 +245,51 @@
 #' lone estimated theta (the typical value itself), or sums, products and powers of those.  A
 #' sum with an estimated theta outside exp() (as in `1 + crcl * (WT - 70)`) can reach zero,
 #' where the integrated column is finite but the reused one is not.
+#' A sum of numbers and estimated thetas (such as `1 + b`) is also accepted when the thetas'
+#' `ini()` bounds keep it away from zero: the optimizer never leaves the bounds, so the pole
+#' is outside the domain.  Unbounded thetas keep the refusal.
 #' @param x symengine scale
 #' @param constCovs subject-constant covariates
+#' @param bounds named list `THETA_j_ -> c(lower, upper)` (default none)
 #' @return logical scalar
 #' @noRd
-.foceiMuRefExtPoleFree <- function(x, constCovs) {
+.foceiMuRefExtPoleFree <- function(x, constCovs, bounds = list()) {
+  # interval of a polynomial in bounded thetas (sums and products), NULL when not one
+  .ivl <- function(.x) {
+    .t <- symengine::get_type(.x)
+    if (.t == "RealDouble" || .t == "Integer" || .t == "Rational") {
+      .v <- as.double(symengine::evalf(.x))
+      return(c(.v, .v))
+    }
+    if (.t == "Symbol") {
+      .b <- bounds[[as.character(.x)]]
+      return(.b)
+    }
+    if (.t != "Add" && .t != "Mul") {
+      return(NULL)
+    }
+    .r <- if (.t == "Add") c(0, 0) else c(1, 1)
+    .args <- symengine::get_args(.x)
+    for (.k in seq_along(.args)) {
+      .i <- .ivl(.args[[.k]])
+      if (is.null(.i)) {
+        return(NULL)
+      }
+      .r <- if (.t == "Add") .r + .i else range(outer(.r, .i))
+      if (anyNA(.r)) {
+        return(NULL)
+      }
+    }
+    .r
+  }
   .pos <- function(.x, .add = FALSE) {
     .t <- symengine::get_type(.x)
+    if (.t == "Add") {
+      .i <- .ivl(.x)
+      if (!is.null(.i) && (.i[1] > 0 || .i[2] < 0)) {
+        return(TRUE)
+      }
+    }
     if (.t == "RealDouble" || .t == "Integer" || .t == "Rational") {
       return(as.double(symengine::evalf(.x)) > 0)
     }

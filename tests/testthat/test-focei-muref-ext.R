@@ -151,13 +151,33 @@ nmTest({
     .cols
   }
 
+  test_that("a dual scale 1 / (1 + b) is reused only when the bounds of b exclude the pole", {
+    .dual <- "cl <- exp(tcl + eta.cl) * (1 + b)"
+    # unbounded, or a bound that touches the pole b = -1: refused (the column would be Inf * 0)
+    expect_length(.extMap(.extUi(.extMod(.dual, "b <- 0.2"))), 0L)
+    expect_length(.extMap(.extUi(.extMod(.dual, "b <- c(-1, 0.2, 2)"))), 0L)
+    expect_length(.extMap(.extUi(.extMod(.dual, "b <- c(-3, 0.2, 2)"))), 0L)
+    # bounds keep 1 + b away from zero: served, with the eta's columns
+    .m <- .extMap(.extUi(.extMod(.dual, "b <- c(-0.5, 0.2, 2)")))
+    expect_named(.m, "THETA_4_")
+    expect_equal(.m$THETA_4_$etaDir, "ETA_2_")
+    .m <- .extMap(.extUi(.extMod(.dual, "b <- c(0.1, 3)")))
+    expect_named(.m, "THETA_4_")
+    # an upper bound below the pole also excludes it
+    .m <- .extMap(.extUi(.extMod("cl <- exp(tcl + eta.cl) * (1 + b)", "b <- c(-5, -2, -1.5)")))
+    expect_named(.m, "THETA_4_")
+    skip_if_not_installed("nlmixr2data")
+    .d <- nlmixr2data::theo_sd
+    .extCompare(.extMod(.dual, "b <- c(-0.5, 0.2, 2)"), .d)
+  })
+
   test_that("reused sensitivity columns equal the full symbolic build", {
     skip_if_not_installed("nlmixr2data")
     .d <- nlmixr2data::theo_sd
     .d$PMA <- 30 + 3 * .d$ID
     .d$WT <- 70 + 10 * sin(.d$ID)
     # maturation pair (cross curvature) with proportional error (variance columns)
-    .cols <- .extCompare(.extMod(.mat, .matIni, err = "prop(prop.sd)"), .d, nStates = c(26L, 62L))
+    .cols <- .extCompare(.extMod(.mat, .matIni, err = "prop(prop.sd)"), .d, nStates = c(20L, 42L))
     expect_true("rx_f2_THETA_4__THETA_5_" %in% .cols)
     expect_true(any(grepl("^rx_rvar2_.*THETA_4_", .cols)))
     # natural-scale typical value: c = 1/tcl, self curvature

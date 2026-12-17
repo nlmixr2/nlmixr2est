@@ -15,6 +15,12 @@
 
 ## Performance
 
+- Extended mu-referencing (`fast = TRUE`) now also reuses an eta's sensitivities for a theta whose scale has a
+  divisor such as `1 + b` (`cl <- exp(tcl + eta.cl) * (1 + b)`) when the `ini()` bounds of `b` keep the divisor away
+  from zero (for example `b <- c(-0.5, 0.2, 2)`).  The optimizer never leaves the bounds, so the pole is outside the
+  domain.  An unbounded `b`, a bound that touches the pole or an interval that contains it keep the full build, as
+  before (#1602).
+
 - Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints with an additive part run on FOCEi's inner problem
   and take the objective's Hessian from one solve of the second-order model, instead of two solves per eta of the
   log-density model.  The objective is the same.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`,
