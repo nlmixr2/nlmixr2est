@@ -100,6 +100,16 @@ struct CensLimMove {
   mat e;
   vec L, fL, rL, ffL, frL, rrL;
 };
+// One M2/M4 row's LIMIT partials; a non-finite partial is 0 as in censNormalDvPartials.
+static void censLimRowFill(CensLimMove& m, int o, double cens, double y, double lim, double f,
+                           double r, int censOpt) {
+  double cp[6];
+  censNormalLimPartials(cens, y, lim, f, r, cp);
+  for (double &c : cp) if (!R_FINITE(c)) c = 0.0;
+  m.L[o] = cp[0]; m.fL[o] = cp[1]; m.rL[o] = cp[2];
+  if (censOpt != 1) return;   // only the laplace determinant reads the LIMIT
+  m.ffL[o] = cp[3]; m.frL[o] = cp[4]; m.rrL[o] = cp[5];
+}
 static CensLimMove censLimMove(const mat& dvSens, const mat& limSens, const ivec& censv,
                                const vec& limv, const vec& fv, const vec& yv, const vec& Rv,
                                int nobs, int ndir, int censOpt) {
@@ -107,18 +117,15 @@ static CensLimMove censLimMove(const mat& dvSens, const mat& limSens, const ivec
   m.e.zeros(nobs, ndir);
   m.L.zeros(nobs); m.fL.zeros(nobs); m.rL.zeros(nobs);
   m.ffL.zeros(nobs); m.frL.zeros(nobs); m.rrL.zeros(nobs);
-  if ((int)limSens.n_rows != nobs || (int)limSens.n_cols != ndir ||
-      (int)limv.n_elem != nobs || (int)censv.n_elem != nobs) return m;
-  const bool hasDv = (int)dvSens.n_rows == nobs && (int)dvSens.n_cols == ndir;
+  const bool shapeOk = limSens.n_rows == (uword)nobs && limSens.n_cols == (uword)ndir &&
+    limv.n_elem == (uword)nobs && censv.n_elem == (uword)nobs &&
+    dvSens.n_rows == (uword)nobs && dvSens.n_cols == (uword)ndir;
+  if (!shapeOk) return m;
+  const mat move = limSens - dvSens;
   for (int o = 0; o < nobs; o++) {
-    if (!R_FINITE(limv[o]) || ISNA(limv[o])) continue;
-    m.e.row(o) = hasDv ? rowvec(limSens.row(o) - dvSens.row(o)) : rowvec(limSens.row(o));
-    double cp[6];
-    censNormalLimPartials((double)censv[o], yv[o], limv[o], fv[o], Rv[o], cp);
-    for (double &c : cp) if (!R_FINITE(c)) c = 0.0;   // as censNormalDvPartials: e is 0 off lambda
-    m.L[o] = cp[0]; m.fL[o] = cp[1]; m.rL[o] = cp[2];
-    if (censOpt != 1) continue;   // only the laplace determinant reads the LIMIT
-    m.ffL[o] = cp[3]; m.frL[o] = cp[4]; m.rrL[o] = cp[5];
+    if (!R_FINITE(limv[o])) continue;
+    m.e.row(o) = move.row(o);
+    censLimRowFill(m, o, (double)censv[o], yv[o], limv[o], fv[o], Rv[o], censOpt);
   }
   return m;
 }
