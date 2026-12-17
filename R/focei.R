@@ -3453,30 +3453,47 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return logical
 #' @noRd
 .foceiLinCmtHasSecondOrder <- function() {
-  exists(".rxLinCmtBd2", envir = asNamespace("rxode2"), inherits = FALSE) &&
-    requireNamespace("rxode2lincmt", quietly = TRUE) &&
+  .foceiLinCmtHasRxBd2() && .foceiLinCmtHasModelHess()
+}
+
+#' Does the installed rxode2 emit the second-order `linCmtB()` reads?
+#' @return logical
+#' @noRd
+.foceiLinCmtHasRxBd2 <- function() {
+  exists(".rxLinCmtBd2", envir = asNamespace("rxode2"), inherits = FALSE)
+}
+
+#' Does the installed rxode2lincmt carry `linCmtModelHess()`?
+#' @return logical
+#' @noRd
+.foceiLinCmtHasModelHess <- function() {
+  requireNamespace("rxode2lincmt", quietly = TRUE) &&
     exists("linCmtModelHess", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
 }
 
-#' Warn once per session that an old rxode2lincmt costs `linCmt()` fits the analytic gradient
+#' Warn once per session that an old rxode2 / rxode2lincmt costs `linCmt()` fits the analytic gradient
 #'
-#' rxode2lincmt has no release that carries `linCmtModelHess()` yet, so the
-#' requirement cannot be stated as a version in DESCRIPTION: the fit says so.
+#' Neither package has a release with the second-order `linCmt()` support yet, so
+#' the requirement cannot be stated as a version in DESCRIPTION: the fit says so,
+#' naming the package that lacks it.
 #' @return invisible `TRUE` when it warned
 #' @noRd
 .foceiLinCmtWarnOldLincmt <- function() {
-  if (.foceiLinCmtHasSecondOrder() || isTRUE(.foceiLinCmtWarned$old)) {
+  if (isTRUE(.foceiLinCmtWarned$old)) {
+    return(invisible(FALSE))
+  }
+  .ver <- function(pkg) {
+    tryCatch(as.character(utils::packageVersion(pkg)), error = function(e) "absent")
+  }
+  .msg <- if (!.foceiLinCmtHasModelHess()) {
+    paste0("rxode2lincmt ", .ver("rxode2lincmt"), " lacks linCmtModelHess(); update for 'fast'")
+  } else if (!.foceiLinCmtHasRxBd2()) {
+    paste0("rxode2 ", .ver("rxode2"), " lacks .rxLinCmtBd2(); update for linCmt() 'fast'")
+  } else {
     return(invisible(FALSE))
   }
   .foceiLinCmtWarned$old <- TRUE
-  warning(
-    "the rxode2lincmt in use (",
-    tryCatch(as.character(utils::packageVersion("rxode2lincmt")), error = function(e) "absent"),
-    ") has no linCmtModelHess(), so a linCmt() model loses the analytic 'fast' gradient ",
-    "and each gradient takes about 30 times longer; install the development version of ",
-    "rxode2lincmt (nlmixr2/rxode2lincmt, 0.1.1.9000 or newer, with pull request #47)",
-    call. = FALSE
-  )
+  warning(.msg, call. = FALSE)
   invisible(TRUE)
 }
 
