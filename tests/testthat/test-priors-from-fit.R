@@ -378,4 +378,30 @@ nmTest({
     expect_equal(.prior(.ui)[["eta.v"]], .dnorm(.est[["eta.v"]], .se[["om.eta.v"]]))
     expect_equal(.prior(.ui)[["eta.cl"]], .dnorm(.est[["eta.cl"]], .se[["om.eta.cl"]]))
   })
+
+  test_that("a theta whose model line changes is not matched (#2078)", {
+    .k <- function(model) {
+      .txt <- sprintf(
+        paste0(
+          "function() {ini({tka <- 0.45; tcl <- 1; tv <- 3; cl.wt <- 0.75; add.sd <- 0.7; eta.cl ~ 0.1})\n",
+          "model({ka <- exp(tka); v <- tv + 0 * cl.wt; %s; cp <- linCmt(); cp ~ add(add.sd)})}"
+        ),
+        model
+      )
+      .u <- suppressMessages(rxode2::rxode2(eval(str2lang(.txt))))
+      stats::setNames(.priorsFromFitKey(.u), .u$iniDf$name)
+    }
+    .base <- .k("cl <- exp(tcl + eta.cl + log(WT) * cl.wt)")
+    .ctr <- .k("cl <- exp(tcl + eta.cl + log(WT/70) * cl.wt)")
+    .allo <- .k("cl <- exp(tcl + eta.cl) * (WT/70)^0.75")
+    .plain <- .k("cl <- exp(tcl + eta.cl)")
+    expect_false(identical(.base[["tcl"]], .ctr[["tcl"]]))
+    expect_false(identical(.plain[["tcl"]], .allo[["tcl"]]))
+    expect_identical(.base[["tka"]], .ctr[["tka"]])
+    ## an added inter-occasion eta leaves the line's meaning alone
+    expect_identical(
+      .priorsFromFitDropTerms(quote(ka <- exp(tka + eta.ka + iov.ka)), "iov.ka"),
+      quote(ka <- exp(tka + eta.ka))
+    )
+  })
 })
