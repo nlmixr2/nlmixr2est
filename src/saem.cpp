@@ -612,6 +612,8 @@ static long _saemSkipPhi0N = 0;
 // d(rx_pred_)/d(phi0) (-1 none), and those columns as read by the last native
 // solve, one row per row of user_function's g
 static arma::ivec _saemPhi0SensIx;
+// censored general likelihoods: lhs offsets of d(rx_cmu_) then d(rx_csd_)
+static arma::ivec _saemPhi0SensCensIx;
 static arma::mat _saemPhi0SensG;
 static long _saemPhi0NewtonN = 0, _saemPhi0NewtonEvalN = 0;
 // Test hook: when armed, the next Newton step stores its assembled score and
@@ -905,6 +907,21 @@ static inline double saemGenLikCens(const double *lhs, double cens, double lim, 
   return doCensT1(cens, x, limT, ll, mu, sd*sd, nu);
 }
 
+// d/d(phi0) of saemGenLikCens(): dll is the uncensored score, dmu/dsd the
+// derivatives of rx_cmu_/rx_csd_
+static inline double saemGenLikCensD(const double *lhs, double cens, double lim,
+                                     double dll, double dmu, double dsd) {
+  if (_saemGenCensIx.n_elem != 5) return dll;
+  if (cens == 0.0 && !R_FINITE(lim)) return dll;
+  double nu = lhs[_saemGenCensIx(3)];
+  if (nu < 0.0) return dll;
+  double limT = (R_FINITE(lim) && _saemGenCensIx(4) >= 0) ? lhs[_saemGenCensIx(4)] : lim;
+  double x = lhs[_saemGenCensIx(0)], mu = lhs[_saemGenCensIx(1)];
+  double sd = lhs[_saemGenCensIx(2)];
+  if (nu == 0.0) return dCensNormal1(cens, x, limT, dll, mu, sd*sd, dmu, 2.0*sd*dsd);
+  return dCensT1(cens, x, limT, dll, mu, sd*sd, nu, dmu, 2.0*sd*dsd);
+}
+
 // class def starts
 void setupRx(List &opt, SEXP evtIn, int nmc, int N);
 static inline void saemSetLhsInis();
@@ -919,17 +936,54 @@ public:
 
   ~SAEM() {}
 
+  // Mixture solves the general-likelihood phi0 objective sums over: one per
+  // component under soft EM, one under fixed membership (mixProbMethod=
+  // "regress", each subject solved under its own component).
+  int phi0NComp() const { return (nMix > 1 && !mixProbRegress) ? nMix : 1; }
+
+  // Weight of solve row r (chain-major, ntotal rows a chain) in component j.
+  double phi0RowW(uword r, int j) const {
+    if (nMix <= 1 || mixProbRegress) return 1.0;
+    return mixWeights(obs_subject(r % (uword)ntotal), j);
+  }
+
+  // Mixture component j's chain state with its phi0 columns at p, solved;
+  // returns the per-observation log-likelihood column.  The parallel sampler
+  // moves phiM_mix; MSAEM keeps its single trajectory in phiM.
+  vec phi0Solve(const double *p, int j) {
+    mat phiCand = mixSampleMethod == 1 ? phiM : phiM_mix(mixProbRegress ? 0 : j);
+    for (int c = 0; c < nphi0; c++) phiCand.col(i0(c)).fill(p[c]);
+    if (mixProbRegress) return user_fn(phiCand, mx.evtM, mx.optM).col(0);
+    current_saem_state->_saemMixest = j + 1;
+    vec f = user_fn(phiCand, evt, optM).col(0);
+    current_saem_state->_saemMixest = 0;
+    return f;
+  }
+
   // Total observation -log-likelihood at candidate fixed-effect (phi0) values p,
   // holding the current phi1 samples fixed (general-likelihood / distribution==4:
   // the model prediction column is the per-observation log-likelihood).  Summed
   // over all chains, which is the SAEM stochastic-approximation objective.
   double phi0Objective(double *p) {
+    double v;
+    if (distribution == 4 && nMix > 1) {
+      v = 0.0;
+      for (int j = 0; j < phi0NComp(); ++j) {
+        vec f = phi0Solve(p, j);
+        // a row its subject does not belong to cannot veto the candidate
+        for (uword r = 0; r < f.n_elem; ++r) {
+          const double w = phi0RowW(r, j);
+          if (w != 0.0) v -= w * f(r);
+        }
+      }
+      if (!std::isfinite(v)) return 1e300;
+      return v + penPhi0(p);
+    }
     mat phiCand = phiM;
     for (int c = 0; c < nphi0; c++) {
       phiCand.col(i0(c)).fill(p[c]);
     }
     mat fMat = user_fn(phiCand, evt, optM);
-    double v;
     if (distribution == 4) {
       // general log-likelihood: the prediction column IS the per-obs loglik
       v = -accu(fMat.col(0));
@@ -1500,18 +1554,51 @@ public:
   void phi0NewtonLik(const mat &S, vec &grad, mat &H) {
     const int nF = (int)gPhi0FreeIx.size();
     mat rowScore(nF, (uword)N * nmc, fill::zeros);
+    phi0NewtonLikAdd(S, -1, rowScore);
+    grad -= sum(rowScore, 1);
+    H += rowScore * rowScore.t();
+  }
+
+  // Add each chain row's (subject's) summed score to rowScore, weighted by
+  // the subject's responsibility for mixture component jMix (-1: weight 1).
+  void phi0NewtonLikAdd(const mat &S, int jMix, mat &rowScore) {
+    const int nF = (int)gPhi0FreeIx.size();
     for (int k = 0; k < nmc; ++k) {
       for (int j = 0; j < ntotal; ++j) {
         const uword row = (uword)k * ntotal + j;
         const uword col = (uword)k * N + obs_subject(j);
+        const double w = jMix < 0 ? 1.0 : phi0RowW(row, jMix);
+        if (w == 0.0) continue;
         for (int fi = 0; fi < nF; ++fi) {
           double d = S(row, gPhi0FreeIx[(size_t)fi]);
-          if (std::isfinite(d)) rowScore(fi, col) += d;
+          if (std::isfinite(d)) rowScore(fi, col) += w * d;
         }
       }
     }
+  }
+
+  // Score and BHHH information of a general-likelihood mixture: the
+  // responsibility-weighted score of each subject over the components.
+  // Returns the objective (the -loglik), or NaN when a solve failed.
+  double phi0NewtonLikMix(const Rcpp::NumericVector &par0, vec &grad, mat &H) {
+    const int nF = (int)gPhi0FreeIx.size();
+    std::vector<double> p(par0.begin(), par0.end());
+    mat rowScore(nF, (uword)N * nmc, fill::zeros);
+    double f0 = 0.0;
+    for (int j = 0; j < phi0NComp(); ++j) {
+      vec f = phi0Solve(p.data(), j);
+      if (_saemPhi0SensG.n_rows != f.n_elem) return NA_REAL;
+      for (uword r = 0; r < f.n_elem; ++r) {
+        const double w = phi0RowW(r, j);
+        if (w == 0.0) continue;
+        if (!std::isfinite(f(r)) || f(r) >= 1e99) return NA_REAL;
+        f0 -= w * f(r);
+      }
+      phi0NewtonLikAdd(_saemPhi0SensG, j, rowScore);
+    }
     grad -= sum(rowScore, 1);
     H += rowScore * rowScore.t();
+    return f0;
   }
 
   // Penalty gradient/Hessian over the free phi0 coordinates by central
@@ -1555,18 +1642,26 @@ public:
                       Rcpp::NumericVector &xmin) {
     for (int c = 0; c < nphi0; c++) xmin[c] = par0[c];
     const int nF = (int)gPhi0FreeIx.size();
-    mat phiCur = phiM;
-    for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
-    _saemFreezeOde = false;
-    vec f = user_fn(phiCur, evt, optM).col(0);
-    mat S = _saemPhi0SensG;
-    _saemFreezeOde = doFreeze;
-    if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return;
     vec grad(nF, fill::zeros);
     mat H(nF, nF, fill::zeros);
     double f0;
     std::vector<double> p(par0.begin(), par0.end());
-    if (distribution == 4) {
+    vec f;
+    mat S;
+    const bool mix = distribution == 4 && nMix > 1;
+    if (!mix) {
+      mat phiCur = phiM;
+      for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
+      _saemFreezeOde = false;
+      f = user_fn(phiCur, evt, optM).col(0);
+      S = _saemPhi0SensG;
+      _saemFreezeOde = doFreeze;
+      if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return;
+    }
+    if (mix) {
+      f0 = phi0NewtonLikMix(par0, grad, H);
+      if (ISNA(f0)) return;
+    } else if (distribution == 4) {
       phi0NewtonLik(S, grad, H);
       f0 = -accu(f);
     } else {
@@ -1639,7 +1734,8 @@ public:
       // phi0 that drives the solve (an IOV magnitude theta), and freezing makes
       // the objective constant in it -- see phi0NeedsLiveSolve() and #1000.
       if (_phi0NeedsLive < 0) _phi0NeedsLive = phi0NeedsLiveSolve() ? 1 : 0;
-      doFreeze = (_phi0NeedsLive == 0);
+      // a mixture alternates component solves, so no single frozen state fits
+      doFreeze = (_phi0NeedsLive == 0) && nMix <= 1;
     } else if (nonMuThetaRegress) {
       if (_phi0OdeSensitive < 0) _phi0OdeSensitive = phi0AffectsOde() ? 1 : 0;
       doFreeze = (_phi0OdeSensitive == 0);
@@ -7659,6 +7755,61 @@ private:
     return cls;
   }
 
+  // regress joint loss: hypothesis loss plus the eta prior penalty
+  vec mixJointLoss(const mat &cand, int mHyp, vec *fOut, const mat &priorPhi1,
+                   const mat &igam) {
+    vec L = mixHypRowLoss(cand, mHyp, fOut);
+    if (nphi1 > 0) {
+      mat d = cand.cols(i1) - priorPhi1;
+      L += 0.5 * sum(d % (d * igam), 1);
+    }
+    L.elem(find_nonfinite(L)).fill(1e300);
+    return L;
+  }
+
+  // one axis sweep at the given step (in eta SDs); true when any row moved
+  bool mixAxisSweep(mat &cur, vec &curL, int mHyp, double step, const vec &sdCol,
+                    const mat &priorPhi1, const mat &igam) {
+    bool any = false;
+    for (int c = 0; c < nphi1; c++) {
+      if (sdCol(c) <= 0) continue;
+      uvec colIx(1); colIx(0) = i1(c);
+      for (int rep = 0; rep < 3; rep++) {
+        bool moved = false;
+        for (int dir = -1; dir <= 1; dir += 2) {
+          mat cand = cur;
+          cand.col(i1(c)) += dir * step * sdCol(c);
+          vec candL = mixJointLoss(cand, mHyp, nullptr, priorPhi1, igam);
+          uvec better = find(candL < curL);
+          if (better.n_elem == 0) continue;
+          moved = true;
+          cur.submat(better, colIx) = cand.submat(better, colIx);
+          curL(better) = candL(better);
+        }
+        if (!moved) break;
+        any = true;
+      }
+    }
+    return any;
+  }
+
+  // axis sweeps alone stall on a ridge of correlated etas, so each sweep is
+  // followed by a Hooke-Jeeves pattern move along its net displacement
+  void mixPatternSearch(mat &cur, vec &curL, int mHyp, double step, const vec &sdCol,
+                        const mat &priorPhi1, const mat &igam) {
+    for (int sweep = 0; sweep < 10; sweep++) {
+      mat start = cur;
+      if (!mixAxisSweep(cur, curL, mHyp, step, sdCol, priorPhi1, igam)) break;
+      mat cand = cur;
+      cand.cols(i1) += cur.cols(i1) - start.cols(i1);
+      vec candL = mixJointLoss(cand, mHyp, nullptr, priorPhi1, igam);
+      uvec better = find(candL < curL);
+      if (better.n_elem == 0) continue;
+      cur.rows(better) = cand.rows(better);
+      curL(better) = candL(better);
+    }
+  }
+
   // mixProbMethod="regress" membership (#1296): MAP classification at each
   // subject's own etas.  Judging every hypothesis at the initial draws (and the
   // initial residual) lets whichever hypothesis over-predicts win, so each
@@ -7681,13 +7832,7 @@ private:
       if (std::isfinite(v) && v > 0 && std::isfinite(igam(c, c))) sdCol(c) = std::sqrt(v);
     }
     auto jointLoss = [&](const mat &cand, int mHyp, vec *fOut) -> vec {
-      vec L = mixHypRowLoss(cand, mHyp, fOut);
-      if (nphi1 > 0) {
-        mat d = cand.cols(i1) - priorPhi1;
-        L += 0.5 * sum(d % (d * igam), 1);
-      }
-      L.elem(find_nonfinite(L)).fill(1e300);
-      return L;
+      return mixJointLoss(cand, mHyp, fOut, priorPhi1, igam);
     };
     field<mat> mode(nMix);
     field<vec> fMode(nMix);
@@ -7704,24 +7849,7 @@ private:
         vec curL = jointLoss(cur, mHyp, nullptr);
         for (int pass = 0; pass < (round == 0 ? 2 : 1); pass++) {
           for (size_t si = (round == 0 ? 0 : 2); si < steps.size(); si++) {
-            for (int c = 0; c < nphi1; c++) {
-              if (sdCol(c) <= 0) continue;
-              uvec colIx(1); colIx(0) = i1(c);
-              for (int rep = 0; rep < 3; rep++) {
-                bool moved = false;
-                for (int dir = -1; dir <= 1; dir += 2) {
-                  mat cand = cur;
-                  cand.col(i1(c)) += dir * steps[si] * sdCol(c);
-                  vec candL = jointLoss(cand, mHyp, nullptr);
-                  uvec better = find(candL < curL);
-                  if (better.n_elem == 0) continue;
-                  moved = true;
-                  cur.submat(better, colIx) = cand.submat(better, colIx);
-                  curL(better) = candL(better);
-                }
-                if (!moved) break;
-              }
-            }
+            mixPatternSearch(cur, curL, mHyp, steps[si], sdCol, priorPhi1, igam);
           }
         }
         // the same residual for every hypothesis this round, so the final
@@ -8301,12 +8429,19 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
       lhsWalkRecord(ind, j, lhsWalk);
       saem_lhs((int)id, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
       if (evid != 0) continue;
-      for (uword c = 0; c < _saemPhi0SensIx.n_elem && (uword)elt < _saemPhi0SensG.n_rows; ++c) {
-        int ix = _saemPhi0SensIx(c);
-        _saemPhi0SensG(elt, c) = (ix >= 0) ? lhs[ix] : 0.0;
-      }
       const double cens = hasCens ? getIndCens(ind, kk) : 0.0;
       const double limit = hasLimit ? getIndLimit(ind, kk) : R_NegInf;
+      const uword nSens = _saemPhi0SensIx.n_elem;
+      const bool censSens = _saemPhi0SensCensIx.n_elem == 2 * nSens;
+      for (uword c = 0; c < nSens && (uword)elt < _saemPhi0SensG.n_rows; ++c) {
+        int ix = _saemPhi0SensIx(c);
+        double d = (ix >= 0) ? lhs[ix] : 0.0;
+        if (censSens && ix >= 0) {
+          d = saemGenLikCensD(lhs, cens, limit, d, lhs[_saemPhi0SensCensIx(c)],
+                              lhs[_saemPhi0SensCensIx(nSens + c)]);
+        }
+        _saemPhi0SensG(elt, c) = d;
+      }
       double cur = saemGenLikCens(lhs, cens, limit, lhs[0]);
       if (std::isnan(cur)) {
         cur = 1.0e99;
@@ -8513,8 +8648,10 @@ void setupRx(List &opt, SEXP evtIn, int nmc, int N) {
   odeSwapClearAll();
   _saemGenCensIx.reset();
   _saemPhi0SensIx.reset();
+  _saemPhi0SensCensIx.reset();
   _saemPhi0SensG.reset();
   saemOptIvec(opt, "saemPhi0SensIx", _saemPhi0SensIx);
+  saemOptIvec(opt, "saemPhi0SensCensIx", _saemPhi0SensCensIx);
   saemOptIvec(opt, "saemGenCensIx", _saemGenCensIx);
   _saemPhi1PoolActive = saemOptHas(opt, "saemPhi1Pred");
   if (_saemPhi1PoolActive) {
@@ -8540,6 +8677,7 @@ SEXP saem_do_pred(SEXP in_phi, SEXP in_evt, SEXP in_opt) {
   setupRx(opt, in_evt, 1, (int)phi.n_rows);
   // predictions need no phi0 sensitivities (and size no buffer for them)
   _saemPhi0SensIx.reset();
+  _saemPhi0SensCensIx.reset();
   _saemPhi0SensG.reset();
   saemSetLhsInis();
   _rx=getRxSolve_();
