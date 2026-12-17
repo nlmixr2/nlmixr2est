@@ -145,7 +145,9 @@ priorsFromFit <- function(
   }
   .tab <- .priorsFromFitBounds(.tab, .iniDf[.w, ])
   .new <- .tab$source %in% c("imported", "overridden")
-  .priorsFromFitJoint(.tab$name, .old, .new)
+  .newAll <- rep(FALSE, nrow(.iniDf))
+  .newAll[.w[.new]] <- TRUE
+  .priorsFromFitJoint(.iniDf$name, .iniDf$prior, .newAll)
   ## replace= swaps a prior only for a new one; any other keeps its own
   .tab$source[!.new & !is.na(.old)] <- "user-written"
   .noSe <- .tab$name[.tab$source == "no SE"]
@@ -225,7 +227,8 @@ priorsFromFit <- function(
 #' the same endpoint (error type, transform, `var()` and add/prop combination),
 #' and a mu-referenced theta or eta only one entering its parameter the same
 #' way (including the bounds of `expit()`/`logit()`) with the same mu-reference
-#' partner; a theta that is not
+#' partner and covariates; a residual-error parameter also needs the same
+#' transform bounds and fixed error-model parameters; a theta that is not
 #' mu-referenced is matched by name alone.
 #'
 #' @param ui rxode2 ui
@@ -235,32 +238,81 @@ priorsFromFit <- function(
   .iniDf <- ui$iniDf
   .fam <- .priorsFromFitFamily(ui)
   .sigma <- !is.na(.fam) & .fam == "sigma"
+  .mu <- !is.na(.fam) & .fam %in% c("theta", "omega")
+  .err <- if (any(.sigma)) .priorsFromFitErrKey(ui) else ""
+  paste(.fam, .iniDf$name, ifelse(.sigma, .err, ""), ifelse(.mu, .priorsFromFitMuKey(ui), ""))
+}
+
+#' Error-model part of the matching key
+#'
+#' The endpoint's error type, transform and its bounds, `var()`, add/prop
+#' combination, and every fixed parameter of its error model (e.g. a
+#' literal `boxCox()` lambda).
+#'
+#' @param ui rxode2 ui
+#' @return character vector, one per ini row
+#' @noRd
+.priorsFromFitErrKey <- function(ui) {
+  .iniDf <- ui$iniDf
   .err <- paste(.iniDf$err, .iniDf$condition)
   .pd <- ui$predDf
-  if (is.data.frame(.pd) && any(.sigma)) {
-    .cols <- intersect(c("transform", "errType", "errTypeF", "addProp", "variance", "distribution"), names(.pd))
+  if (is.data.frame(.pd)) {
+    .cols <- c("transform", "errType", "errTypeF", "addProp", "variance", "distribution", "trLow", "trHi")
+    .cols <- intersect(.cols, names(.pd))
     .pdKey <- do.call(paste, lapply(.cols, function(c) as.character(.pd[[c]])))
     .err <- paste(.err, .pdKey[match(.iniDf$condition, .pd$cond)])
   }
+  .fixErr <- !is.na(.iniDf$err) & .iniDf$fix
+  .fixKey <- vapply(
+    .iniDf$condition,
+    function(cnd) {
+      .r <- which(.fixErr & .iniDf$condition %in% cnd)
+      paste(paste0(.iniDf$err[.r], "=", .iniDf$est[.r]), collapse = ",")
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+  paste(.err, .fixKey)
+}
+
+#' Mu-reference part of the matching key
+#'
+#' How the theta or eta enters its parameter (with `expit()`/`logit()`
+#' bounds), its mu-reference partner and the theta's mu-referenced covariates.
+#'
+#' @param ui rxode2 ui
+#' @return character vector, one per ini row
+#' @noRd
+.priorsFromFitMuKey <- function(ui) {
+  .nm <- ui$iniDf$name
   .cur <- tryCatch(ui$muRefCurEval, error = function(e) NULL)
   .ev <- if (is.data.frame(.cur)) {
-    .m <- match(.iniDf$name, .cur$parameter)
+    .m <- match(.nm, .cur$parameter)
     paste(.cur$curEval[.m], .cur$low[.m], .cur$hi[.m])
   } else {
     NA_character_
   }
   .mrd <- tryCatch(ui$muRefDataFrame, error = function(e) NULL)
-  if (is.data.frame(.mrd) && nrow(.mrd) > 0L) {
-    .partner <- vapply(
-      .iniDf$name,
-      function(n) paste(sort(c(.mrd$eta[.mrd$theta == n], .mrd$theta[.mrd$eta == n])), collapse = ","),
-      character(1),
-      USE.NAMES = FALSE
-    )
-    .ev <- paste(.ev, .partner)
+  .cov <- tryCatch(ui$muRefCovariateDataFrame, error = function(e) NULL)
+  .with <- function(df, a, b, n) {
+    if (!is.data.frame(df) || nrow(df) == 0L) {
+      return("")
+    }
+    paste(sort(df[[b]][df[[a]] == n]), collapse = ",")
   }
-  .mu <- !is.na(.fam) & .fam %in% c("theta", "omega")
-  paste(.fam, .iniDf$name, ifelse(.sigma, .err, ""), ifelse(.mu, .ev, ""))
+  .partner <- vapply(
+    .nm,
+    function(n) {
+      paste(
+        .with(.mrd, "theta", "eta", n),
+        .with(.mrd, "eta", "theta", n),
+        .with(.cov, "theta", "covariate", n)
+      )
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+  paste(.ev, .partner)
 }
 
 #' The estimates and standard errors a fit supplies
