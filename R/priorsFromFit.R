@@ -10,8 +10,10 @@
 #'
 #' Every prior lives on the coordinate the parameter is estimated on (e.g. the
 #' log scale of a log-transformed theta, or the variance of an Omega element),
-#' and so do `inflate`, `rse` and `value`.  `rse` is relative to the center on
-#' that coordinate, the way `fit$parFixedDf` reports `%RSE`.  Only the methods
+#' and so do `inflate`, `rse`, `sd` and `value`.  `rse` is relative to the
+#' center on that coordinate, the way `fit$parFixedDf` reports `%RSE`.  A model
+#' with degrees of freedom on its Omegas (`invWishart()`) takes no imported
+#' Omega prior.  Only the methods
 #' that accept priors can use the result (see `nlmixr2AllEst()`); a normal prior
 #' on an Omega element also needs a method that takes Omega priors.
 #'
@@ -20,12 +22,14 @@
 #' @param ... must be empty; the remaining arguments are named
 #' @param inflate positive number multiplying every standard deviation taken
 #'   from the fit's standard errors (`inflate = 2` doubles each of them); a
-#'   spread given by `rse` is used as is
+#'   spread given by `rse` or `sd` is used as is
 #' @param exclude names of parameters left without an imported prior
 #' @param rse named relative standard errors (fractions, not percents): the
 #'   prior keeps its center and its SD becomes `rse * abs(center)`
-#' @param value named new centers: the prior keeps the fit's relative standard
-#'   error (its SD becomes `SE / abs(estimate) * abs(value)`)
+#' @param sd named prior standard deviations, used as given (e.g. for a prior
+#'   centered at 0, where `rse` gives no spread)
+#' @param value named new centers: the prior keeps the fit's (inflated)
+#'   standard error as its SD unless `rse` or `sd` gives another
 #' @param verbose when `TRUE`, print the table of applied priors
 #' @return the model with the priors, carrying the table of applied priors (one
 #'   row per estimated parameter, with its `mean`, `sd`, `prior` and `source`,
@@ -56,7 +60,17 @@
 #'                      rse = c(tcl = 0.5), value = c(eta.cl = 0.1))
 #' attr(ui2, "priorsFromFit")
 #' }
-priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL, value = NULL, verbose = TRUE) {
+priorsFromFit <- function(
+  ui,
+  fit,
+  ...,
+  inflate = 1,
+  exclude = NULL,
+  rse = NULL,
+  sd = NULL,
+  value = NULL,
+  verbose = TRUE
+) {
   if (...length() > 0L) {
     stop("priorsFromFit() arguments after 'fit' must be named", call. = FALSE)
   }
@@ -78,7 +92,20 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
   .key <- .priorsFromFitKey(.ui)
   .w <- which(!is.na(.uiFam) & !.iniDf$fix)
   .inFit <- .key[.w] %in% .fitPar$key
-  .over <- .priorsFromFitOverrides(exclude, rse, value, .iniDf, .w[.inFit], .priorsFromFitMixProbs(.ui))
+  .over <- .priorsFromFitOverrides(exclude, rse, sd, value, .iniDf, .w[.inFit], .priorsFromFitMixProbs(.ui))
+  .omegaDf <- .priorsFromFitOmegaDf(.ui) & .uiFam[.w] == "omega" & is.na(.iniDf$prior[.w])
+  .dfOver <- intersect(.iniDf$name[.w[.omegaDf]], c(names(.over$rse), names(.over$sd), names(.over$value)))
+  if (length(.dfOver) > 0L) {
+    stop(
+      "the model's Omega degrees of freedom rule out a normal prior on ",
+      paste0("'", .dfOver, "'", collapse = ", "),
+      call. = FALSE
+    )
+  }
+  .over$exclude <- union(.over$exclude, .iniDf$name[.w[.omegaDf]])
+  if (any(.omegaDf)) {
+    warning("the model has degrees of freedom on its Omegas, so no Omega prior is imported", call. = FALSE)
+  }
   .fp <- .fitPar[match(.key[.w], .fitPar$key), ]
   .tab <- data.frame(
     name = .iniDf$name[.w],
@@ -144,6 +171,18 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
     ifelse(is.na(.iniDf$err), "theta", "sigma"),
     ifelse(.omega, "omega", NA_character_)
   )
+}
+
+#' Does the model carry degrees of freedom (`invWishart()`) on its Omegas?
+#'
+#' lotri refuses a normal Omega prior beside them.
+#'
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.priorsFromFitOmegaDf <- function(ui) {
+  .f <- .nlmixr2RxAssert("testRxUiOmegaDf")
+  !is.null(.f) && isTRUE(tryCatch(.f(ui), error = function(e) FALSE))
 }
 
 #' The mixture probabilities of a ui
@@ -219,13 +258,13 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
 
 #' Check the per-parameter overrides
 #'
-#' @param exclude,rse,value the overrides
+#' @param exclude,rse,sd,value the overrides
 #' @param iniDf ui iniDf
 #' @param w rows of `iniDf` the fit supplies
 #' @param mixProbs names of the mixture probabilities
 #' @return list of the checked overrides
 #' @noRd
-.priorsFromFitOverrides <- function(exclude, rse, value, iniDf, w, mixProbs) {
+.priorsFromFitOverrides <- function(exclude, rse, sd, value, iniDf, w, mixProbs) {
   if (!is.null(exclude)) {
     checkmate::assertCharacter(exclude, any.missing = FALSE, unique = TRUE)
   }
@@ -237,11 +276,19 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
     x
   }
   rse <- .named(rse, "rse")
+  sd <- .named(sd, "sd")
   value <- .named(value, "value")
   if (any(rse <= 0)) {
     stop("'rse' must be positive", call. = FALSE)
   }
-  .all <- c(exclude, names(rse), names(value))
+  if (any(sd <= 0)) {
+    stop("'sd' must be positive", call. = FALSE)
+  }
+  .spread <- intersect(names(rse), names(sd))
+  if (length(.spread) > 0L) {
+    stop("parameter(s) given both 'rse' and 'sd': ", paste0("'", .spread, "'", collapse = ", "), call. = FALSE)
+  }
+  .all <- c(exclude, names(rse), names(sd), names(value))
   .unknown <- setdiff(.all, iniDf$name)
   if (length(.unknown) > 0L) {
     stop("unknown parameter(s): ", paste0("'", .unknown, "'", collapse = ", "), call. = FALSE)
@@ -270,11 +317,11 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
   if (length(.noFit) > 0L) {
     stop("the fit does not supply ", paste0("'", .noFit, "'", collapse = ", "), call. = FALSE)
   }
-  .both <- intersect(exclude, c(names(rse), names(value)))
+  .both <- intersect(exclude, c(names(rse), names(sd), names(value)))
   if (length(.both) > 0L) {
     stop("parameter(s) both excluded and overridden: ", paste0("'", .both, "'", collapse = ", "), call. = FALSE)
   }
-  .user <- intersect(c(names(rse), names(value)), iniDf$name[!is.na(iniDf$prior)])
+  .user <- intersect(c(names(rse), names(sd), names(value)), iniDf$name[!is.na(iniDf$prior)])
   if (length(.user) > 0L) {
     stop(
       "parameter(s) already have a prior in the model: ",
@@ -288,7 +335,7 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
   if (length(.out) > 0L) {
     stop("'value' is outside the bounds of ", paste0("'", .out, "'", collapse = ", "), call. = FALSE)
   }
-  list(exclude = exclude, rse = rse, value = value)
+  list(exclude = exclude, rse = rse, sd = sd, value = value)
 }
 
 #' Table row of a parameter the fit does not supply
@@ -322,28 +369,26 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
     return(row)
   }
   .hasRse <- .nm %in% names(over$rse)
+  .hasSd <- .nm %in% names(over$sd)
   .hasValue <- .nm %in% names(over$value)
   .mean <- if (.hasValue) over$value[[.nm]] else fp$est
-  if (.hasRse) {
+  if (.hasSd) {
+    .sd <- over$sd[[.nm]]
+  } else if (.hasRse) {
     .sd <- over$rse[[.nm]] * abs(.mean)
   } else if (is.na(fp$se)) {
     if (.hasValue) {
-      stop("the fit has no standard error for '", .nm, "'; give it an 'rse'", call. = FALSE)
+      stop("the fit has no standard error for '", .nm, "'; give it an 'sd'", call. = FALSE)
     }
     row$source <- "no SE"
     return(row)
-  } else if (.hasValue) {
-    if (fp$est == 0) {
-      stop("'", .nm, "' was estimated as 0, so it has no relative standard error; give it an 'rse'", call. = FALSE)
-    }
-    .sd <- inflate * fp$se / abs(fp$est) * abs(.mean)
   } else {
     .sd <- inflate * fp$se
   }
-  if (!is.finite(.sd) || .sd <= 0) {
-    stop("the prior SD for '", .nm, "' is not positive; give it an 'rse' and a nonzero center", call. = FALSE)
+  if (.sd <= 0) {
+    stop("'rse' gives '", .nm, "' no spread at a center of 0; give it an 'sd'", call. = FALSE)
   }
-  row$source <- if (.hasRse || .hasValue) "overridden" else "imported"
+  row$source <- if (.hasRse || .hasSd || .hasValue) "overridden" else "imported"
   row$mean <- .mean
   row$sd <- .sd
   row

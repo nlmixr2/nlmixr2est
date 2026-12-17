@@ -75,15 +75,23 @@ nmTest({
     expect_equal(.p[["tcl"]], .dnorm(.est[["tcl"]], 0.5 * abs(.est[["tcl"]])))
     expect_equal(.p[["tka"]], .dnorm(.est[["tka"]], 3 * .se[["tka"]]))
 
-    ## value keeps the imported relative standard error
+    ## value keeps the imported (inflated) SD, also on a log-scale theta
     .ui <- priorsFromFit(.mod, .fit, value = c(eta.cl = 0.12), verbose = FALSE)
     .p <- .prior(.ui)
-    expect_equal(.p[["eta.cl"]], .dnorm(0.12, .se[["om.eta.cl"]] / .est[["eta.cl"]] * 0.12))
+    expect_equal(.p[["eta.cl"]], .dnorm(0.12, .se[["om.eta.cl"]]))
+    .ui2 <- priorsFromFit(.mod, .fit, value = c(tka = log(1.2)), inflate = 2, verbose = FALSE)
+    expect_equal(.prior(.ui2)[["tka"]], .dnorm(log(1.2), 2 * .se[["tka"]]))
     expect_equal(.p[names(.p) != "eta.cl"], .base[names(.base) != "eta.cl"])
 
     ## both on one parameter: a new centre with a new spread
     .ui <- priorsFromFit(.mod, .fit, value = c(tka = 0.5), rse = c(tka = 0.2), verbose = FALSE)
     expect_equal(.prior(.ui)[["tka"]], .dnorm(0.5, 0.1))
+    ## sd gives the spread as is, so a prior can be centered at 0
+    .ui3 <- priorsFromFit(.mod, .fit, value = c(tka = 0), sd = c(tka = 0.3), inflate = 2, verbose = FALSE)
+    expect_equal(.prior(.ui3)[["tka"]], "dnorm(0, 0.3)")
+    expect_error(priorsFromFit(.mod, .fit, value = c(tka = 0), rse = c(tka = 0.2)), "give it an 'sd'")
+    expect_error(priorsFromFit(.mod, .fit, rse = c(tka = 0.2), sd = c(tka = 0.2)), "both 'rse' and 'sd'")
+    expect_error(priorsFromFit(.mod, .fit, sd = c(tka = 0)), "'sd' must be positive")
     .tab <- attr(.ui, "priorsFromFit")
     expect_equal(.tab$source, c("overridden", rep("imported", 6)))
   })
@@ -146,7 +154,7 @@ nmTest({
       .prior(.ui)[["tka"]],
       .dnorm(.fitNoCov$finalUi$iniDf$est[1], 0.2 * abs(.fitNoCov$finalUi$iniDf$est[1]))
     )
-    expect_error(priorsFromFit(.mod, .fitNoCov, value = c(tka = 0.2), verbose = FALSE), "give it an 'rse'")
+    expect_error(priorsFromFit(.mod, .fitNoCov, value = c(tka = 0.2), verbose = FALSE), "give it an 'sd'")
     .all <- c("tka", "tcl", "tv", "add.sd", "eta.ka", "eta.cl", "eta.v")
     expect_warning(priorsFromFit(.mod, .fit, exclude = .all, verbose = FALSE), "no prior was taken")
   })
@@ -196,5 +204,15 @@ nmTest({
     expect_false("p1" %in% .tab$name)
     expect_equal(.tab$source[.tab$name == "tcl"], "imported")
     expect_error(priorsFromFit(.mix, .fit, rse = c(p1 = 0.1)), "mixture probability")
+  })
+
+  test_that("Omega degrees of freedom keep Omega imports out (#2078)", {
+    .iw <- rxode2::rxode2(.mod) |> rxode2::ini(prior(eta.cl) ~ invWishart(4))
+    expect_warning(.ui <- priorsFromFit(.iw, .fit, verbose = FALSE), "degrees of freedom")
+    .p <- .prior(.ui)
+    expect_true(is.na(.p[["eta.ka"]]))
+    expect_equal(.p[["eta.cl"]], "invWishart(4)")
+    expect_false(is.na(.p[["tka"]]))
+    expect_error(suppressWarnings(priorsFromFit(.iw, .fit, value = c(eta.ka = 0.3))), "degrees of freedom")
   })
 })
