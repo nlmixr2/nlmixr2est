@@ -3974,19 +3974,6 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   }
 }
 
-#' Generate the `rx__sens_rx_r__BY_ETA_n___` (d(R)/d(eta)) model lines
-#'
-#' The FOCEi eta-epsilon interaction term needs these; FOCE does not (it does
-#' not differentiate R), but a censored llik-forced endpoint does either way --
-#' `dCensT1()`/`dCensNormal1()` take both d(f)/d(eta) and d(R)/d(eta), and for a
-#' `prop()`/`pow()` error R moves with eta.  Shared so the FOCE build can emit
-#' them (appended after its block, located by name) without duplicating the
-#' linCmt() moving-boundary correction below.
-#'
-#' @param .s symengine environment carrying the eta sensitivities
-#' @return character vector of `rx__sens_rx_r__BY_ETA_n___=` lines
-#' @noRd
-#' @author Matthew L. Fidler
 #' Start the shared text of a set of eta-derivative expressions (the closed-form llik route only)
 #'
 #' The derivatives of a closed-form log-density repeat the same large sub-expressions in every line; written one by
@@ -4037,6 +4024,19 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   c(.sh$defs, lines)
 }
 
+#' Generate the `rx__sens_rx_r__BY_ETA_n___` (d(R)/d(eta)) model lines
+#'
+#' The FOCEi eta-epsilon interaction term needs these; FOCE does not (it does
+#' not differentiate R), but a censored llik-forced endpoint does either way --
+#' `dCensT1()`/`dCensNormal1()` take both d(f)/d(eta) and d(R)/d(eta), and for a
+#' `prop()`/`pow()` error R moves with eta.  Shared so the FOCE build can emit
+#' them (appended after its block, located by name) without duplicating the
+#' linCmt() moving-boundary correction below.
+#'
+#' @param .s symengine environment carrying the eta sensitivities
+#' @return character vector of `rx__sens_rx_r__BY_ETA_n___=` lines
+#' @noRd
+#' @author Matthew L. Fidler
 .foceiREtaLines <- function(.s) {
   .stateVars <- .rxode2stateOdeNoOutput(.s)
   .grd <- rxode2::rxExpandFEta_(.stateVars, .s$..maxEta, FALSE)
