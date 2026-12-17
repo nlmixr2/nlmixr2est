@@ -48,16 +48,45 @@ test_that("two etas on one theta share it in nEtaOnTheta", {
   expect_equal(.muRefUseLocal(.u)$pairs$nEtaOnTheta, c(2L, 2L))
 })
 
+# mu names also used in an if() block and in the error line, where counting the
+# right-hand side only and counting the whole line differ
+.muRefUseModelIfErr <- function() {
+  ini({
+    tcl <- 1
+    tv <- 3
+    eta.cl ~ 0.1
+    eta.v ~ 0.1
+    add.sd <- 1
+  })
+  model({
+    cl <- exp(tcl + eta.cl)
+    v <- exp(tv + eta.v)
+    if (WT > 70) {
+      v <- v * exp(eta.cl)
+    }
+    d / dt(c) <- -cl / v * c
+    c ~ add(add.sd) + prop(tv)
+  })
+}
+
 test_that(".muRefUse() is rxode2's ui$muRefUse when rxode2 has it", {
-  .u <- suppressMessages(rxode2::rxode2(.muRefUseModel))
-  .rx <- .u$muRefUse
-  if (is.null(.rx)) {
-    # fallback for an rxode2 without ui$muRefUse
-    expect_identical(.muRefUse(.u), .muRefUseLocal(.u))
-  } else {
-    expect_identical(.muRefUse(.u), .rx)
-    expect_identical(.muRefUseLocal(.u), .rx)
+  for (.m in list(.muRefUseModel, .muRefUseModelIfErr)) {
+    .u <- suppressMessages(rxode2::rxode2(.m))
+    .rx <- .u$muRefUse
+    if (is.null(.rx)) {
+      # fallback for an rxode2 without ui$muRefUse
+      expect_identical(.muRefUse(.u), .muRefUseLocal(.u))
+    } else {
+      expect_identical(.muRefUse(.u), .rx)
+      expect_identical(.muRefUseLocal(.u), .rx)
+    }
+    .all <- .u$iniDf$name
+    expect_identical(.foceiNameOccurrence(.u, .all), .foceiNameCount(.u$lstExpr, .all))
   }
+  .u <- suppressMessages(rxode2::rxode2(.muRefUseModelIfErr))
+  .p <- .muRefUse(.u)$pairs
+  expect_equal(.p$thetaUses[.p$theta == "tv"], 2L)
+  expect_equal(.p$etaUses[.p$eta == "eta.cl"], 2L)
 })
 
 test_that("the occurrence helpers read mu-referenced counts from .muRefUse()", {
