@@ -21446,10 +21446,13 @@ static bool outerETransClamped(const VaeOuterE &E, int nobs) {
 // outerSolveFill and the adjoint seed callback.
 static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
                        int _rxId, rxSolveF *fns, const OuterCols &C, int neta, int nobs, double *lhs,
-                       VaeOuterE &E, const std::function<void(int, const double *)> *extra = NULL) {
+                       VaeOuterE &E, const std::function<void(int, const double *)> *extra = NULL,
+                       const OdeSwapScope *lhsScope = NULL) {
   // pooled table -> THIS model's CMT basis (no-op when it is itself the pool)
   OdeSwapCmtScope _cmtScope(slot, op, ind);
   iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
+  // iniSubjectE() rebinds ind->lhs, so a scope's buffer is taken only after it
+  if (lhsScope != NULL) lhs = lhsScope->lhs();
   int ko = 0;
   LhsWalk lhsWalk;
   for (int q = 0; q < getIndNallTimes(ind) && ko < nobs; ++q) {
@@ -21695,13 +21698,13 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     const bool prefilled = pre != nullptr && (*pre)[(size_t)id];
     if (!prefilled) outerAllocE(E, C, nobs, neta);
     // OUR lhs buffer, this model's width -- never rxode2's inner-sized slice
-    double *lhs = neqGuard.lhs();   // private buffer, this model's width
+    double *lhs = NULL;   // from neqGuard.lhs(), after each iniSubjectE() below
     // Read the solve table back into E and judge what was read.  A lambda because the
     // non-finite rescue below has to be able to run it again after re-solving; the body is
     // unchanged from when it was straight-line code, and the FIRST call below sits exactly
     // where that code did.
     auto fillFromSolve = [&]() -> bool {
-    return outerReadE(slot, rx, op, ind, _rxId, fns, C, neta, nobs, lhs, E);
+    return outerReadE(slot, rx, op, ind, _rxId, fns, C, neta, nobs, lhs, E, NULL, &neqGuard);
     };
     bool fin = prefilled || fillFromSolve();
     // ---- rung 2b: a NON-FINITE read earns the same relaxation a failed solve gets -------
@@ -22795,10 +22798,10 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
     double *solve0 = getIndSolve(ind);
     if (getOpNeq(op) > 0 && ISNA(solve0[0])) return;     // okv stays 0 -> decline
     arma::mat H(neta, neta, arma::fill::zeros);
-    double *lhs = neqGuard.lhs();   // private buffer, this model's width
     // pooled table -> hess2's own CMT basis (no-op when it is itself the pool)
     OdeSwapCmtScope _h2Cmt(odeSlotHess2, op, ind);
     iniSubjectE(_rxId, 1, ind, op, rx, rxHess2.update_inis);
+    double *lhs = neqGuard.lhs();   // private buffer, this model's width
     LhsWalk lhsWalk;
     for (int q = 0; q < getIndNallTimes(ind); ++q) {
       setIndIdx(ind, q);
