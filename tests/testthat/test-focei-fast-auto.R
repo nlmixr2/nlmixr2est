@@ -127,6 +127,8 @@ nmTest({
       })
     }
     expect_false(.resolve(.theoMix)$fast)
+    # a fixed mu-referenced theta declines the analytic setup
+    expect_false(.resolve(.theoAlg |> rxode2::ini(tka = fix(0.45)))$fast)
     # a theta prior keeps the mu-referenced families off the fast path
     .theoPrior <- .theoAlg |> rxode2::ini(prior(tcl) ~ dnorm(1, 0.1))
     expect_false(.resolve(.theoPrior, type = "mfoceiControl")$fast)
@@ -153,8 +155,9 @@ nmTest({
     expect_false(.slow$control$fast)
     expect_identical(.slow$control$outerOptTxt, "bobyqa")
     expect_lt(abs(.fast$objective - .slow$objective), 0.05)
-    # the analytic gradient ran ...
+    # the analytic gradient ran, and the fit reads it back
     expect_gt(.fast$env$nAnalyticGradDirect, 0)
+    expect_false(is.null(.foceiGradDirect(.fast)))
     # ... and is right: against central differences away from the optimum
     .off <- .fast$finalUi |> rxode2::ini(tka = 0.2, tcl = 1.2, tv = 3.2)
     .ofv <- function(ui, ...) {
@@ -188,6 +191,21 @@ nmTest({
     .slow <- suppressMessages(nlmixr2(.theoAlg, .dObs, "foce", control = c(.ctl, list(fast = FALSE))))
     expect_lt(abs(.fast$objective - .slow$objective), 0.05)
   })
+  test_that("fast=\"auto\" fits: an ODE model keeps bobyqa, mfocei uses the gradient", {
+    skip_on_cran()
+    .ctl <- list(print = 0, covMethod = "", calcTables = FALSE)
+    .ode <- suppressMessages(nlmixr2(
+      .theoOde,
+      nlmixr2data::theo_sd,
+      "focei",
+      control = c(.ctl, list(maxOuterIterations = 2L))
+    ))
+    expect_false(.ode$control$fast)
+    expect_identical(.ode$control$outerOptTxt, "bobyqa")
+    .mu <- suppressMessages(nlmixr2(.theoAlg, .dObs, "mfocei", control = .ctl))
+    expect_true(.mu$control$fast)
+    expect_gt(.mu$env$nAnalyticGradDirect, 0)
+  })
   test_that("a fit's control re-resolves fast=\"auto\" when it is reused", {
     .ctl <- .resolve(.theoAlg)
     expect_true(.ctl$fast)
@@ -205,6 +223,20 @@ nmTest({
     expect_true(getValidNlmixrControl(.ctl, "foceif")$fast)
     # an explicit fast=TRUE is not touched
     expect_true(do.call(foceiControl, foceiControl(fast = TRUE))$fast)
+    # nor is a fast set on the reused control
+    .set <- .ctl
+    .set$fast <- FALSE
+    expect_false(do.call(foceiControl, .set)$fast)
+    .ode <- .foceiDropDefaultOuterOpt(.resolve(.theoOde))
+    .ode$fast <- TRUE
+    expect_true(do.call(foceiControl, .ode)$fast)
+    # a resolved derived control converts with its optimizer defaulted again
+    .foce <- .resolve(.theoAlg, foceControl(), type = "foceControl")
+    expect_identical(.foce$outerOptTxt, "nlminb")
+    .lap <- suppressMessages(getValidNlmixrControl(.foce, "laplace"))
+    expect_identical(.lap$fast, "auto")
+    expect_identical(.lap$outerOptTxt, "bobyqa")
+    expect_equal(.lap$rel.tol, 10^(-.lap$sigdig))
     # deparsed as asked for
     expect_identical(deparse1(rxUiDeparse(.ctl, "ctl")), "ctl <- foceiControl()")
   })
