@@ -113,6 +113,38 @@ nmTest({
       }
     })
   }
+  # a multiplier belongs to the point of its gradient call: where log det H is more than a factor e away from there (here
+  # a point 1.5 off the mode in every eta) the objective leaves the correction out and is the plain one
+  test_that("the Lagrangian objective does not correct with the multiplier of another point", {
+    skip_on_cran()
+    .res <- NULL
+    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      fn(par)
+      gr(par)
+      fn(par)
+      gr(par) # the second gradient call: the first one has no earlier evaluation to take log det H from
+      fn(par)
+      .out <- NULL
+      for (.id in c(4L, 9L)) {
+        .p0 <- nlmixr2est:::.foceiLagProbe(numeric(0), .id, 0L)
+        .e <- .p0$eta + c(1.5, -1.5)[seq_along(.p0$eta)]
+        .out <- rbind(
+          .out,
+          c(
+            nlmixr2est:::.foceiLagProbe(.e, .id, 0L)$obj - .p0$obj,
+            nlmixr2est:::.foceiLagProbe(.e, .id, 1L)$obj - .p0$obj
+          )
+        )
+      }
+      .res <<- .out
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    withr::local_options(list(nlmixr2est.objLagrangian = TRUE))
+    suppressMessages(suppressWarnings(try(nlmixr2(.mod, .data(), "focei", .ctl(.hook, FALSE)), silent = TRUE)))
+    expect_false(is.null(.res))
+    expect_true(all(is.finite(.res)))
+    expect_equal(.res[, 2], .res[, 1])
+  })
   # the default: on for the adjoint route, off where the exact-Hessian eta polish makes the modes exact (bit-identical to FALSE)
   test_that("objLagrangian default: on for the adjoint route, plain with the forward polish", {
     skip_on_cran()

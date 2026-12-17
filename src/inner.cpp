@@ -4826,11 +4826,17 @@ static int _lagMode = 0;
 static bool _lagAuto = false;          // option unset: the multiplier is stored only where the correction applies
 static std::vector<double> _lagU;      // nsub x neta, row i = u of subject i
 static std::vector<char> _lagHave;
+// log det H of subject i at the gradient call that gave u (NA: not known); the multiplier belongs to that point only
+static std::vector<double> _lagPi;
+// log det H of the last objective evaluation (the gradient call's, if it gives none)
+static std::vector<double> _lagPiLast;
 // the correction 0.5 u' lp the last objective evaluation of each subject added to its lik
 static std::vector<double> _lagCorr;
 static void lagReserve(int nsub, int neta) {
   if (_lagU.size() != (size_t)nsub * (size_t)neta) {
     _lagU.assign((size_t)nsub * (size_t)neta, 0.0);
+    _lagPi.assign((size_t)nsub, NA_REAL);
+    _lagPiLast.assign((size_t)nsub, NA_REAL);
     _lagHave.assign((size_t)nsub, 0);
   }
   if (_lagCorr.size() != (size_t)nsub) _lagCorr.assign((size_t)nsub, 0.0);
@@ -4844,11 +4850,13 @@ static void lagClear() {
 static void lagOff() {
   _lagMode = 0; _lagAuto = false;
   _lagU.clear(); _lagHave.clear(); _lagCorr.clear();
+  _lagPi.clear(); _lagPiLast.clear();
 }
-static void lagStore(int i, const arma::vec &u) {
+static void lagStore(int i, const arma::vec &u, double logDetH = NA_REAL) {
   if ((int)u.n_elem != (int)op_focei.neta || !u.is_finite() || (size_t)(i + 1) * u.n_elem > _lagU.size()) return;
   std::copy(u.begin(), u.end(), &_lagU[(size_t)i * u.n_elem]);
   _lagHave[(size_t)i] = 1;
+  if ((size_t)i < _lagPi.size()) _lagPi[(size_t)i] = R_FINITE(logDetH) ? logDetH : _lagPiLast[(size_t)i];
 }
 // a Laplace objective evaluation of the subject starts without a correction
 static void lagCorrReset(int likId, int id) {
@@ -4861,13 +4869,26 @@ static bool lagScoreTake(int likId, const focei_ind *fInd, arma::vec &lagLp) {
   if (lagUse) lagLp = arma::vec(fInd->lp, op_focei.neta);
   return lagUse;
 }
+// The stored multiplier u = Hf^-1 (d log det H / d eta) belongs to the point of its gradient call.  Where log det H is
+// more than a factor e away from there (another basin, a nearly singular Hessian) u is not this point's multiplier, and
+// u'lp is then no first-order term: a correction of more than 1e-3 from it is stale and left out (a smaller one does
+// no harm, so a fit's path is unchanged wherever the multiplier was good).
+static bool lagStale(int id, double logDetH, const arma::vec &lp) {
+  if ((size_t)id >= _lagPi.size() || !_lagHave[(size_t)id]) return false;
+  if (!R_FINITE(_lagPi[(size_t)id]) || !R_FINITE(logDetH) || std::fabs(logDetH - _lagPi[(size_t)id]) <= 1.0)
+    return false;
+  const arma::vec u(&_lagU[(size_t)id * op_focei.neta], op_focei.neta);
+  return std::fabs(0.5 * arma::dot(u, lp)) > 1e-3;
+}
 // Laplace = one node of the adaptive rule: the same Laplace objective, the same first-order mode error
-static void lagCorrApply(bool lagUse, const arma::vec &lagLp, int id, double &lik) {
+static void lagCorrApply(bool lagUse, const arma::vec &lagLp, int id, double &lik, double logDetH) {
+  if (lagUse && (size_t)id < _lagPiLast.size()) _lagPiLast[(size_t)id] = logDetH;
   if (lagUse && (_aqn == 0 || (_aqn == 1 && op_focei.aqCenter == 0)) && lagLp.is_finite()) {
     double corr = 0.0;
     {
       if ((size_t)(id + 1) * op_focei.neta <= _lagU.size() && _lagHave[(size_t)id])
-        corr = 0.5 * arma::dot(arma::vec(&_lagU[(size_t)id * op_focei.neta], op_focei.neta), lagLp);
+        corr = lagStale(id, logDetH, lagLp) ? 0.0 :
+          0.5 * arma::dot(arma::vec(&_lagU[(size_t)id * op_focei.neta], op_focei.neta), lagLp);
     }
     if (R_FINITE(corr)) {
       lik += corr;
@@ -5115,7 +5136,7 @@ double LikInner2(double *eta, int likId, int id) {
       //lik = 0.5*op_focei.neta * M_LN2 + det_Ginv_5 + log(slik);
       lik = lslik + logH0diag + curLogDetOmegaInv5();
     }
-    lagCorrApply(lagUse, lagLp, id, lik);
+    lagCorrApply(lagUse, lagLp, id, lik, -2.0 * logH0diag);
   }
   lik += fInd->tbsLik;
   if (likId == 0){
@@ -18486,6 +18507,7 @@ static void lagModeFromOption() {
     _lagAuto = false; _lagMode = (int)Rf_asInteger(lo_);
   }
   _lagU.clear(); _lagHave.clear(); _lagCorr.clear();
+  _lagPi.clear(); _lagPiLast.clear();
 }
 
 //' Fit/Evaluate FOCEi
