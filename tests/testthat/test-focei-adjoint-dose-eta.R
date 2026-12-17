@@ -238,6 +238,23 @@ nmTest({
       .e3("eta.f")
     )
     .checkFd(.mFr, .simMixed(.mFr, rate = -1), "tf")
+    .checkFd(.mF, .simMixed(.mF, rate = 0, dur = 2), "tf")
+    if (.foceiAdjointDoseCaps()[["etaFRateDur"]]) {
+      .mCr <- .pk("f(center) <- exp(tf + eta.f); rate(center) <- exp(trate)", "tf <- -0.2; trate <- 3", .e3("eta.f"))
+      .checkFd(.mCr, .simMixed(.mCr, rate = -1), "tf")
+    }
+    # classic EVIDs: the compartment from their digits (depot 1, center 2), the 2 h infusion as start and stop records
+    .dc <- .simMixed(.mF)
+    .st <- .dc[.dc$EVID == 1L & .dc$CMT == "center", ]
+    .st$EVID <- 10201L
+    .st$AMT <- 50
+    .sp <- .st
+    .sp$TIME <- .sp$TIME + 2
+    .sp$AMT <- -50
+    .dc$EVID[.dc$EVID == 1L & .dc$CMT == "depot"] <- 101L
+    .dc <- rbind(.dc[!(.dc$EVID == 1L & .dc$CMT == "center"), ], .st, .sp)
+    .dc <- .dc[order(.dc$ID, .dc$TIME, -.dc$EVID), setdiff(names(.dc), c("CMT", "RATE", "DUR", "SS", "II"))]
+    .checkFd(.mF, .dc, "tf")
     .mD <- .pk("dur(center) <- exp(tdur + eta.d)", "tdur <- 0.5", .e3("eta.d"))
     .checkFd(.mD, .simMixed(.mD, rate = -2), "tdur")
     if (all(.foceiAdjointDoseCaps()[c("etaLagInf", "etaLagInfRetrans")])) {
