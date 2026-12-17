@@ -126,13 +126,13 @@ nmTest({
       fn(par)
       .out <- NULL
       for (.id in c(4L, 9L)) {
-        .p0 <- nlmixr2est:::.foceiLagProbe(numeric(0), .id, 0L)
+        .p0 <- .foceiLagProbe(numeric(0), .id, 0L)
         .e <- .p0$eta + c(1.5, -1.5)[seq_along(.p0$eta)]
         .out <- rbind(
           .out,
           c(
-            nlmixr2est:::.foceiLagProbe(.e, .id, 0L)$obj - .p0$obj,
-            nlmixr2est:::.foceiLagProbe(.e, .id, 1L)$obj - .p0$obj
+            .foceiLagProbe(.e, .id, 0L)$obj - .p0$obj,
+            .foceiLagProbe(.e, .id, 1L)$obj - .p0$obj
           )
         )
       }
