@@ -735,6 +735,9 @@ struct focei_options {
   // analytic" from "the whole gradient declined", which previously looked identical.
   std::vector<int> outerFdIds;
   int nOuterFdInd = 0;
+  // Per-subject finite differences re-run at the fit's own tolerance because a probe-tolerance
+  // leg did not solve or only solved after loosening (gradDirectFdLegs).
+  int nOuterFdFitTol = 0;
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
   int adjRefusedSite = 0;      // the adjoint solve's decline site (a subject rxode2 refused at run time, ...)
   int adjRefusedSubjects = 0;  // the subjects it refused in that call
@@ -3036,6 +3039,25 @@ static inline int innerOpt1(int id, int likId);   // defined below; used by shi2
 // did not.  Set by foceiOuterFdInd_() per subject, before its loop.
 static inline std::vector<double> &fdRefEta() { return nmTlsVec(1); }
 
+// TEST HOOK (removable): NLMIXR2EST_OUTER_FD_LEG_FAIL, read once per gradDirectFoldFd, makes
+// every per-subject FD leg fail ("fail"), or solve only after loosening ("relax"), while it
+// runs at the probe tolerance; "always" fails it at the fit's tolerance too.  No model
+// reaches either state reliably.  test-focei-outer-fd-fallback.R is the only consumer.
+enum FdLegHook { fdLegHookOff = 0, fdLegHookFail, fdLegHookRelax, fdLegHookAlways };
+static int _fdLegHook = fdLegHookOff;
+
+// true: the hook says this leg did not solve
+static inline bool fdLegHookFails() {
+  if (_fdLegHook == fdLegHookOff) return false;
+  if (_fdLegHook == fdLegHookAlways) return true;
+  if (op_focei.outerFdFitTol) return false;
+  if (_fdLegHook == fdLegHookRelax) {
+    op_focei.reducedTol2.store(1, std::memory_order_relaxed);
+    return false;
+  }
+  return true;
+}
+
 // Pin one subject to a reference eta and force the next inner evaluation to recompute.
 // Shared by every per-individual difference (theta and omega), because both need the same
 // two things and for the same two reasons:
@@ -3097,7 +3119,7 @@ arma::vec shi21LikTheta(arma::vec &theta, int id) {
     setIndParPtr(ind, op_focei.thetaTrans[t], theta[t]);
   }
   fdPinRefEtaForce(fInd, ind, fdRefEta());
-  if (!innerOpt1(id, 0)) { ret(0) = NA_REAL; return ret; }
+  if (fdLegHookFails() || !innerOpt1(id, 0)) { ret(0) = NA_REAL; return ret; }
   // lik[0] on this path is the individual's log-likelihood; the outer objective (and so
   // the analytic gradient this must match) is -2LL.
   ret(0) = -2.0 * fInd->lik[0];
@@ -3391,7 +3413,8 @@ static inline bool likDensityBaseOk() {
 }
 
 // Whether the E-step can take its weights and its theta-sensitivity harvest from one
-// solve of the separate theta-sensitivity model (not loaded under combSens).
+// solve of the separate theta-sensitivity model (not loaded under combSens).  Not
+// for linCmt(): its parallel E-step harvest depends on the thread count (#1941).
 bool impThetaSensDensityOk() {
   // FOCE "nonmem" solves the inner model for its eta=0 R inside the E-step
   return likDensityBaseOk() && !op_focei.combSens && op_focei.impThetaSensDensity &&
@@ -13835,6 +13858,7 @@ Environment foceiOuter(Environment e){
   op_focei.nDeclineThird=0;
   op_focei.nHessTolRelax=0;
   op_focei.nOuterFdInd=0;
+  op_focei.nOuterFdFitTol=0;
   op_focei.nAdjSeeded=0;
   op_focei.adjRefusedSite=0;
   op_focei.adjRefusedSubjects=0;
@@ -17130,6 +17154,9 @@ void foceiFinalizeTables(Environment e){
         // whole evaluation declining to a finite-difference gradient -- is what
         // nAnalyticGradDirect == 0 shows, and the two used to be indistinguishable.
         e["nOuterFdInd"] = IntegerVector::create(op_focei.nOuterFdInd);
+        // Of those, the differences re-run at the fit's tolerance (a probe-tolerance leg
+        // failed or needed loosening).
+        e["nOuterFdFitTol"] = IntegerVector::create(op_focei.nOuterFdFitTol);
         foceiFinalizeAdjCounts(e);
         e["nPenalSubjGrad"] = IntegerVector::create(op_focei.nPenalSubjGrad);
         e["nOuterSolveRelaxed"] = IntegerVector::create(op_focei.nOuterSolveRelaxed);
@@ -20438,7 +20465,7 @@ static double fdOmegaLikOne(int id, const arma::mat &oi, double ld,
     setIndParPtr(ind, op_focei.thetaTrans[t], _fdOmTheta0[t]);
   }
   fdPinRefEtaForce(fInd, ind, refEta);
-  if (!innerOpt1(id, 0)) return NA_REAL;
+  if (fdLegHookFails() || !innerOpt1(id, 0)) return NA_REAL;
   return -2.0 * fInd->lik[0];
 }
 
@@ -21445,10 +21472,13 @@ static bool outerETransClamped(const VaeOuterE &E, int nobs) {
 // outerSolveFill and the adjoint seed callback.
 static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
                        int _rxId, rxSolveF *fns, const OuterCols &C, int neta, int nobs, double *lhs,
-                       VaeOuterE &E, const std::function<void(int, const double *)> *extra = NULL) {
+                       VaeOuterE &E, const std::function<void(int, const double *)> *extra = NULL,
+                       const OdeSwapScope *lhsScope = NULL) {
   // pooled table -> THIS model's CMT basis (no-op when it is itself the pool)
   OdeSwapCmtScope _cmtScope(slot, op, ind);
   iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
+  // iniSubjectE() rebinds ind->lhs, so a scope's buffer is taken only after it
+  if (lhsScope != NULL) lhs = lhsScope->lhs();
   int ko = 0;
   LhsWalk lhsWalk;
   for (int q = 0; q < getIndNallTimes(ind) && ko < nobs; ++q) {
@@ -21694,13 +21724,13 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     const bool prefilled = pre != nullptr && (*pre)[(size_t)id];
     if (!prefilled) outerAllocE(E, C, nobs, neta);
     // OUR lhs buffer, this model's width -- never rxode2's inner-sized slice
-    double *lhs = neqGuard.lhs();   // private buffer, this model's width
+    double *lhs = NULL;   // from neqGuard.lhs(), after each iniSubjectE() below
     // Read the solve table back into E and judge what was read.  A lambda because the
     // non-finite rescue below has to be able to run it again after re-solving; the body is
     // unchanged from when it was straight-line code, and the FIRST call below sits exactly
     // where that code did.
     auto fillFromSolve = [&]() -> bool {
-    return outerReadE(slot, rx, op, ind, _rxId, fns, C, neta, nobs, lhs, E);
+    return outerReadE(slot, rx, op, ind, _rxId, fns, C, neta, nobs, lhs, E, NULL, &neqGuard);
     };
     bool fin = prefilled || fillFromSolve();
     // ---- rung 2b: a NON-FINITE read earns the same relaxation a failed solve gets -------
@@ -22794,10 +22824,10 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
     double *solve0 = getIndSolve(ind);
     if (getOpNeq(op) > 0 && ISNA(solve0[0])) return;     // okv stays 0 -> decline
     arma::mat H(neta, neta, arma::fill::zeros);
-    double *lhs = neqGuard.lhs();   // private buffer, this model's width
     // pooled table -> hess2's own CMT basis (no-op when it is itself the pool)
     OdeSwapCmtScope _h2Cmt(odeSlotHess2, op, ind);
     iniSubjectE(_rxId, 1, ind, op, rx, rxHess2.update_inis);
+    double *lhs = neqGuard.lhs();   // private buffer, this model's width
     LhsWalk lhsWalk;
     for (int q = 0; q < getIndNallTimes(ind); ++q) {
       setIndIdx(ind, q);
@@ -24645,6 +24675,16 @@ static bool gradDirectFdNotFinite(const NumericMatrix &fdg, int npAll) {
   return false;
 }
 
+// the FD leg test hook, from NLMIXR2EST_OUTER_FD_LEG_FAIL
+static int fdLegHookRead() {
+  const char *e_ = getenv("NLMIXR2EST_OUTER_FD_LEG_FAIL");
+  if (e_ == NULL) return fdLegHookOff;
+  if (strcmp(e_, "fail") == 0) return fdLegHookFail;
+  if (strcmp(e_, "relax") == 0) return fdLegHookRelax;
+  if (strcmp(e_, "always") == 0) return fdLegHookAlways;
+  return fdLegHookOff;
+}
+
 static NumericMatrix gradDirectFdLegs(const IntegerVector &fids, int npAll) {
   // The legs run at the tighter probe tolerance.  A leg that did not solve, or that only solved
   // after its tolerance was loosened (its two legs would then differ in tolerance), is no
@@ -24660,6 +24700,7 @@ static NumericMatrix gradDirectFdLegs(const IntegerVector &fids, int npAll) {
     op_focei.outerFdFitTol = 1;
     op_focei.reducedTol2.store(0, std::memory_order_relaxed);
     fdg = foceiOuterFdInd_(fids, gradDirectFdRef(npAll));
+    op_focei.nOuterFdFitTol += (int)fids.size();
   }
   if (fdRelaxed0) op_focei.reducedTol2.store(1, std::memory_order_relaxed);
   return fdg;
@@ -24667,6 +24708,8 @@ static NumericMatrix gradDirectFdLegs(const IntegerVector &fids, int npAll) {
 
 static bool gradDirectFoldFd(int npars, arma::vec &gp, arma::mat &gInd) {
   if (op_focei.outerFdIds.empty()) return true;
+  ScopedRestore<int> _legHook(_fdLegHook);
+  _fdLegHook = fdLegHookRead();
   // TEST HOOK (removable): flag the subjects but do NOT add their finite difference, leaving
   // the analytic sum over the REMAINING subjects.  With g_skip in hand and a failure
   // injected into a subject that actually solved, the substituted column is isolated

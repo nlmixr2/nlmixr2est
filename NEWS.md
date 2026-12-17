@@ -2,6 +2,10 @@
 
 ## New features
 
+- `est = "agq"` now accepts a `laplaceControl()` and keeps its settings (`nAGQ`,
+  tolerances, `maxOuterIterations`, `rxControl`, ...) instead of silently
+  replacing the control by the defaults of `agqControl()`.
+
 - Laplace/AGQ fits that use the exact inner Hessian now warn, once at the final
   estimates, naming the subjects whose `-H_i` is indefinite or has
   `lambda_min / lambda_max < 1e-8`.  There the objective is ill-posed
