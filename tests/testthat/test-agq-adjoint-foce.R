@@ -47,7 +47,7 @@ nmTest({
       cp ~ add(add.sd) + prop(prop.sd)
     })
   }
-  # an additive sd that moves with an eta: FOCE's eta = 0 R is not the nodes' R
+  # an additive sd that moves with an eta: R at eta = 0 is not the nodes' own R
   .etaSdMod <- function() {
     ini({
       tka <- log(1.5)
@@ -193,11 +193,20 @@ nmTest({
     expect_equal(.r$fit$objf, .f0$objf)
   })
 
-  test_that("FOCE-AGQ with a residual variance that moves with an eta declines at run time", {
+  test_that("FOCE-AGQ with a residual variance that moves with an eta: R0 at eta = 0 (gradient = difference)", {
     .skipAdj()
-    .r <- .fitMsg(.etaSdMod, TRUE)
+    for (.o in list(list(k = 3L, tol = 3e-4), list(agqCenter = "start", tol = 1e-6))) {
+      .r <- do.call(.gradFd, c(list(.etaSdMod), .o[names(.o) != "tol"]))
+      expect_gt(.r$fit$env$nAdjSeeded, 0L)
+      expect_lt(max(abs(.r$g - .r$fd)) / max(abs(.r$g)), .o$tol)
+    }
+  })
+
+  test_that("FOCE-AGQ, foce = \"foce+\": a residual variance that moves with an eta declines at run time", {
+    .skipAdj()
+    .r <- .fitMsg(.etaSdMod, TRUE, foce = "foce+")
     expect_equal(sum(grepl("residual variance that moves with an eta", .r$msg)), 1L)
-    .f0 <- .fit(.etaSdMod, FALSE)
+    .f0 <- .fit(.etaSdMod, FALSE, foce = "foce+")
     expect_equal(.r$fit$objf, .f0$objf)
   })
 })
