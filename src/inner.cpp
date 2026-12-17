@@ -9625,6 +9625,8 @@ struct FoceiGradPooledSetup : OuterCols {
   // gates test -- do not read a 0 here as "unset".
   int nAGQ = 1;
   bool dependsF0 = false; // FOCE "nonmem" needs the extra eta=0 solve only when set
+  // FOCE-AGQ with an additive error, set up as FOCEI-AGQ (the same objective while R reads no eta)
+  bool foceAgq = false;
   // FOCE frozen-R0 Newton tolerances, derived from sigdig by foceiControl() rather than
   // frozen here: a constant would describe a precision the user did not ask for.  At the
   // default sigdig = 3 these are the historic 1e-9 / 1e-3.
@@ -10071,6 +10073,7 @@ static void loadGradPooledSetupList(List st) {
   if (st.containsElementNamed("foceType"))   G.foceType = as<int>(st["foceType"]);
   if (st.containsElementNamed("nAGQ"))       G.nAGQ = as<int>(st["nAGQ"]);
   if (st.containsElementNamed("dependsF0"))  G.dependsF0 = as<bool>(st["dependsF0"]);
+  if (st.containsElementNamed("foceAgq"))    G.foceAgq = as<bool>(st["foceAgq"]);
   if (st.containsElementNamed("ebeTol")) {
     double v = as<double>(st["ebeTol"]);
     if (R_finite(v) && v > 0) G.ebeTol = v;
@@ -24368,6 +24371,17 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
 // so R never runs between the solve and the assembly and cannot disturb the shared pool.
 //
 // `g` comes back on the NATURAL parameter scale (the caller applies scaleAdjustGradScale);
+// FOCE-AGQ is FOCEI-AGQ only while R does not move with an eta (dR/deta = 0 at the mode and every node)
+static bool foceAgqRFree(const FoceiGradPooledSetup &G, const arma::mat &aR) {
+  return !G.foceAgq || G.neta <= 0 || aR.n_rows == 0 || !arma::any(arma::vectorise(aR.cols(0, G.neta - 1)) != 0.0);
+}
+static bool foceAgqRFreeAll(const FoceiGradPooledSetup &G, const arma::mat &aR,
+                            const std::vector< std::vector<VaeOuterE> > &Ek) {
+  if (!foceAgqRFree(G, aR)) return false;
+  for (const auto &node : Ek) for (const auto &e : node) if (e.ok && !foceAgqRFree(G, e.aR)) return false;
+  return true;
+}
+
 // `etaP` is written straight into op_focei.getaP by the caller.
 // Which `return false` inside gradPooledCore()/gradPooledCoreLL() last refused the
 // analytic gradient.  These refusals used to be silent, which is how the mu-family
@@ -25373,8 +25387,8 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   if (fullDet && (isFoce || isAgq || G.nLam > 0)) return declineHere(26);
   if (adjRouteDeclined(G, isAgq, fullDet)) return declineHere(31);
   // AGQ is FOCEI plus a quadrature term; the two are mutually exclusive by construction
-  // (.foceiAnalyticGradSetup rejects nAGQ > 1 without interaction) but assert it, because
-  // the branches below assume it.
+  // (.foceiAnalyticGradSetup rejects nAGQ > 1 without interaction, or sets up an additive-error
+  // one as FOCEI) but assert it, because the branches below assume it.
   if (isAgq && isFoce) return declineHere(2);
   if (isAgq && (!G.hasNode || odeSwapCanPool(odeSlotOuterNode) != odeDenyNone ||
                 rxOuterNode.calc_lhs == NULL)) return declineHere(3);
@@ -25484,6 +25498,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   arma::mat qx, qw;
   if (isAgq && !gradPooledAgqNodes(G, thVals, Es, ebesUse, Oi, nobsAll, B, nn, nsub, neta,
                                    cores, op, qx, qw, Ek)) return false;
+  if (!foceAgqRFreeAll(G, B.aR, Ek)) return declineHere(32);
 
   // ---- full-determinant 3rd-order probes ----------------------------------------------
   std::vector<arma::cube> Ath, AthR;
@@ -33789,6 +33804,8 @@ static bool foceiHessianStackObs(const FoceiGradPooledSetup &g, const VaeOuterE 
   return gradPooledStackDv(g, obs, e, id, 0, nobs, jacobian);
 }
 
+// why the last outer Hessian call was refused (named in the error foceiOuterH raises, so R's warning says it)
+static std::string foceiHessianWhy;
 static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::vector<double> &theta,
                                      const arma::mat &eta, int id, int kind, const arma::vec *sg, const arma::vec *sd,
                                      const arma::mat *sa, const arma::mat *sb, VaeOuterE &Eout, arma::mat &T);
@@ -33821,7 +33838,7 @@ struct FoceiHessianSubjects {
         outerSolveFill(odeSlotOuter,&rxVaeOuter,theta,at,g,1,op,base.size(),g.neta,node,id);
         if (!foceiHessianExpand(node[0],g)) return false;
       }
-      if (node[0].nobs != base[id].nobs) return false;
+      if (node[0].nobs != base[id].nobs || !foceAgqRFree(g,node[0].aR)) return false;
       out.f = node[0].f; out.R = node[0].R; out.a = node[0].a; out.aR = node[0].aR;
       out.A = node[0].A; out.AR = node[0].AR;
       return true;
@@ -33859,6 +33876,11 @@ struct FoceiHessianSubjects {
     const auto &e = base[id];
     GradPooledBlocks obs;
     if (!foceiHessianStackObs(g,e,id,e.nobs,obs)) return false;
+    if (!foceAgqRFree(g,e.aR)) {
+      foceiHessianWhy = "AGQ without interaction: the residual variance of subject " + std::to_string(id + 1) +
+        " moves with an eta";
+      return false;
+    }
     arma::mat noDv(e.nobs,0);
     if (foce) {
       addFoce(id,obs,information);
@@ -33880,8 +33902,6 @@ struct FoceiHessianSubjects {
 // solve of the outer model by liblsoda with its steps recorded and ONE seeded reverse sweep of those steps over
 // z = (x, dx/deta), with the pair quadratures of rxode2's engine (tangents: the model's own sensitivity states),
 // give those contractions for every pair of directions: Q(s, t) = sum_o gam d2f + del d2R + alpha . d2a + beta . d2aR.
-// why the last outer Hessian call was refused (named in the error foceiOuterH raises, so R's warning says it)
-static std::string foceiHessianWhy;
 struct HsCtx {
   const FoceiGradPooledSetup *G;
   rx_solving_options *op;
