@@ -83,6 +83,10 @@ nmTest({
     .same(.mk("f(depot) <- exp(tf) * (1 + 0.02 * t)"), .theo())
     .same(.mk("f(depot) <- fe * (1 + 0.02 * t)"), .theo())
     .same(.mk("f(depot) <- fe * (1 + 0.02 * t)"), .theo(addl = TRUE))
+    skip_if_not(
+      .foceiAdjointDoseCaps()[["etaDoseSs"]],
+      "this rxode2 does not serve an eta in f() of a steady-state bolus"
+    )
     .same(.mk("f(depot) <- fe * (1 + 0.02 * t)"), .theo(ss = TRUE))
   })
 
