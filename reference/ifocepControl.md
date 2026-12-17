@@ -378,7 +378,7 @@ ifocepControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x5da19b0a63f0>
+#> <bytecode: 0x5dba56964610>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg

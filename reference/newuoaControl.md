@@ -393,28 +393,28 @@ fit2 <- nlmixr(mod, dsn, est="newuoa")
 print(fit2)
 #> ── nlmixr² log-likelihood newuoa ──
 #> 
-#>           OBJF     AIC      BIC Log-likelihood Condition#(Cov) Condition#(Cor)
-#> lPop -691.0474 1152.83 1167.553      -573.4148        1512.204        122.7405
+#>           OBJF      AIC      BIC Log-likelihood Condition#(Cov) Condition#(Cor)
+#> lPop -681.2916 1162.585 1177.309      -578.2927        1109.163        108.8227
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>             setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.1088011 0.1348644 1.5944e-05      0.072       0.007 0.022    0.001
+#>             setup   optimize covariance preprocess postprocess table compress
+#> elapsed 0.0845011 0.09165852 1.4732e-05      0.038       0.006 0.017    0.001
 #>              other
-#> elapsed 0.08831849
+#> elapsed 0.05582565
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 
 #>       Est.    SE  %RSE Back-transformed(95%CI)
-#> E0  -0.667 0.114  17.1 -0.667 (-0.891, -0.443)
-#> Em    7.20  2.45  34.1       7.20 (2.39, 12.0)
-#> E50   3.60 0.997  27.7       3.60 (1.64, 5.55)
+#> E0  -0.585 0.117  20.0 -0.585 (-0.815, -0.356)
+#> Em    6.42  2.05  31.9       6.42 (2.40, 10.4)
+#> E50   3.37 0.934  27.7       3.37 (1.54, 5.20)
 #> g     2.00 FIXED FIXED                    2.00
 #>  
 #>   Covariance Type ($covMethod): r
 #>   Some strong fixed parameter correlations exist ($cor) :
 #>      cor:Em,E0 cor:E50,E0 cor:E50,Em 
-#>     0.432      0.594      0.962  
+#>     0.448      0.622      0.956  
 #>  
 #> 
 #>   Information about run found ($runInfo):
@@ -425,17 +425,17 @@ print(fit2)
 #> # A tibble: 1,000 × 5
 #>   ID      TIME    DV  IPRED      v
 #>   <fct>  <dbl> <dbl>  <dbl>  <dbl>
-#> 1 1     0.0433     1 -1.08  -0.666
-#> 2 1     0.0522     0 -0.415 -0.665
-#> 3 1     0.0618     0 -0.415 -0.665
+#> 1 1     0.0433     0 -0.443 -0.584
+#> 2 1     0.0522     1 -1.03  -0.584
+#> 3 1     0.0618     0 -0.443 -0.583
 #> # ℹ 997 more rows
 
 # you can also get the nlm output with
 
 fit2$newuoa
-#> parameter estimates: -0.666815957657586, 7.20242417603238, 3.59612429106978 
-#> objective: 573.414827658232 
-#> number of function evaluations: 184 
+#> parameter estimates: -0.585421543440368, 6.42491907495242, 3.3737108162469 
+#> objective: 578.292749971806 
+#> number of function evaluations: 194 
 
 # The nlm control has been modified slightly to include
 # extra components and name the parameters

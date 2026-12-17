@@ -72,16 +72,8 @@ fit <- nlmixr(one.cmt, theo_sd, est="saem")
 #> ✔ done
 #>  
 #>  
-#> → loading into symengine environment...
-#> → pruning branches (`if`/`else`) of saem model...
-#> ✔ done
-#> → finding duplicate expressions in saem model...
-#> ✔ done
-#>  
-#>  
 #> ℹ calculate uninformed etas
 #> ℹ done
-#> Calculating covariance matrix
 #> Calculating covariance matrix
 #> → loading into symengine environment...
 #> → pruning branches (`if`/`else`) of saem model...
@@ -93,19 +85,10 @@ fit <- nlmixr(one.cmt, theo_sd, est="saem")
 #>  
 #>  
 #> → Calculating residuals/tables
-#> → loading into symengine environment...
-#> → pruning branches (`if`/`else`) of saem model...
-#> ✔ done
-#> → finding duplicate expressions in saem predOnly model 0...
-#> → finding duplicate expressions in saem predOnly model 1...
-#> → finding duplicate expressions in saem predOnly model 2...
-#> ✔ done
-#>  
-#>  
 #> ✔ done
 #> → compress origData in nlmixr2 object, save 6584
-#> → compress parHistData in nlmixr2 object, save 9376
-#> → compress phiM in nlmixr2 object, save 56888
+#> → compress parHistData in nlmixr2 object, save 9616
+#> → compress phiM in nlmixr2 object, save 46776
 
 # will add to the current setup
 nlmixrAddTiming(fit, "setup", 3)

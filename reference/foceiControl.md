@@ -2078,25 +2078,28 @@ foceiControl(
   steady-state, rate-infusion or mixed bolus/infusion record, \`SS =
   2\`, a lag time with steady-state or \`ADDL\` doses, a modeled rate or
   duration with steady-state doses or an eta, replace/multiply records,
-  \`linCmt()\`, \`delay()\`, AGQ or \`ll()\` endpoints, an analytic
-  outer Hessian, ...) says so once and keeps the forward gradient. A
-  subject rxode2 declines at run time is said once and takes the
-  per-subject finite difference of a failed subject while the others
-  keep the adjoint gradient (the fit starts again on the forward
-  gradient when more than a quarter of the subjects are declined). A
-  subject whose reversal passes through steps past the stability limit
-  of their formula is verified by rxode2's per-subject check (the
-  reversed `d x / d eta` against the forward tangents of the same
-  solve); one that fails it is solved again by the same solver at 10,
-  100, ... up to 100000 times tighter tolerance, and only one that still
-  fails takes the finite difference.
-  `options(nlmixr2est.adjointCheck = FALSE)` leaves such subjects
-  declined. The objective is evaluated with the first-order mode
-  correction (the Lagrangian at the computed mode, half the multiplier
-  times the inner score is added: the log-determinant's first-order
-  error in the inner mode is cancelled with the multiplier of the last
-  gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it
-  off).
+  \`linCmt()\`, \`delay()\`, an \`mtime()\` or time switch that moves
+  with a parameter, AGQ or \`ll()\` endpoints, an analytic outer
+  Hessian, ...) says so once and keeps the forward gradient. A fixed
+  \`mtime()\` (from constants or subject-constant covariates) is
+  covered; one that moves would need the time-jump term of the switch in
+  the backward sweep, which rxode2's adjoint does not have. A subject
+  rxode2 declines at run time is said once and takes the per-subject
+  finite difference of a failed subject while the others keep the
+  adjoint gradient (the fit starts again on the forward gradient when
+  more than a quarter of the subjects are declined). A subject whose
+  reversal passes through steps past the stability limit of their
+  formula is verified by rxode2's per-subject check (the reversed
+  `d x / d eta` against the forward tangents of the same solve); one
+  that fails it is solved again by the same solver at 10, 100, ... up to
+  100000 times tighter tolerance, and only one that still fails takes
+  the finite difference. `options(nlmixr2est.adjointCheck = FALSE)`
+  leaves such subjects declined. The objective is evaluated with the
+  first-order mode correction (the Lagrangian at the computed mode, half
+  the multiplier times the inner score is added: the log-determinant's
+  first-order error in the inner mode is cancelled with the multiplier
+  of the last gradient call; `options(nlmixr2est.objLagrangian = FALSE)`
+  turns it off).
 
 ## Value
 
