@@ -103,6 +103,8 @@ bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma
                 const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live = false);
 bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::mat& H,
                 const arma::vec& rhs, const arma::uvec& floored, bool foce, bool popR, bool live = false);
+// zero the seeds on f and df/deta of the observations in `rows` (a floored transform: f is constant there)
+void foceiAdjZeroF(FoceiAdj& K, const arma::uvec& rows);
 void foceiAdjGrad(const FoceiAdj& K, const arma::vec& ehat, const arma::mat& Oi,
                   const arma::cube& dOiEst, const arma::vec& tr28, const arma::mat& Rsig,
                   const arma::cube& RsigDir, const arma::ivec& sigCol, int nth, int nsg, int nom,
