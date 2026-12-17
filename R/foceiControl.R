@@ -128,7 +128,7 @@
   "covGradDefault",
   # TRUE when sensPrune was defaulted, so it follows fast
   "sensPruneDefault",
-  # TRUE when fast was resolved from fast="auto"; a rebuild restores "auto"
+  # the value fast="auto" resolved to; a rebuild restores "auto" while fast still equals it
   "fastAuto",
   # the built rx_prior_spec_t* external pointer
   # (.nlmixr2BuildPriorSpec(), R/priors.R); not a formal
@@ -136,6 +136,15 @@
   # every fit -- internal so a built control round-trips.
   "priorSpec"
 )
+
+#' Was this `fast` picked by `fast="auto"` (and not changed since)?
+#' @param fast the control's `fast`
+#' @param fastAuto the control's `fastAuto`: the value `"auto"` resolved to
+#' @return logical
+#' @noRd
+.foceiFastWasAuto <- function(fast, fastAuto) {
+  is.logical(fastAuto) && length(fastAuto) == 1L && !is.na(fastAuto) && identical(fast, fastAuto)
+}
 
 #' Control Options for FOCEi
 #'
@@ -1925,7 +1934,7 @@ foceiControl <- function(
   # a defaulted sensPrune follows the final fast (a rebuilt control, the derivative-free downgrade)
   .sensPruneDefault <- missing(sensPrune) || isTRUE(list(...)$sensPruneDefault)
   # a fast picked by fast="auto" is picked again when a built control is rebuilt
-  .fastAuto <- isTRUE(list(...)$fastAuto)
+  .fastAuto <- .foceiFastWasAuto(fast, list(...)$fastAuto)
   if (.fastAuto) {
     fast <- "auto"
   }
@@ -3029,7 +3038,7 @@ foceiControl <- function(
   fun = NULL,
   extra = character(0)
 ) {
-  if (isTRUE(object$fastAuto)) {
+  if (.foceiFastWasAuto(object$fast, object$fastAuto)) {
     # deparse what was asked for: the rebuild puts back fast="auto"
     object <- tryCatch(do.call(type, unclass(object)), error = function(e) object)
   }
