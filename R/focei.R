@@ -615,7 +615,8 @@ is.latex <- function() {
 #' That test trusts the BFGS model's predicted decrease, which an ill-conditioned
 #' fit makes tiny well short of the minimum (#2099).  A re-entry at a 1000 times
 #' tighter `rel.tol` that lowers the objective by more than `rel.tol` (relative)
-#' replaces the result and is reported; otherwise the first result stands.
+#' replaces the result and is reported; otherwise the first result stands.  The
+#' re-entry shares the `iter.max` and `eval.max` budgets.
 #' @param ret `stats::nlminb()` result
 #' @param ctl the `stats::nlminb()` control it ran with
 #' @param rerun `function(start, ctl)` re-running the same gradient-only `nlminb`
@@ -625,14 +626,18 @@ is.latex <- function() {
   if (!grepl("relative convergence", ret$message, fixed = TRUE)) {
     return(ret)
   }
+  # the re-entry shares the iteration and objective-evaluation budgets (stats::nlminb defaults)
   .iterMax <- if (is.null(ctl$iter.max)) 150L else ctl$iter.max
+  .evalMax <- if (is.null(ctl$eval.max)) 200L else ctl$eval.max
   .left <- .iterMax - ret$iterations
-  if (.left < 1L) {
+  .evalLeft <- .evalMax - ret$evaluations[[1]]
+  if (.left < 1L || .evalLeft < 1L) {
     return(ret)
   }
   .relTol <- if (is.null(ctl$rel.tol)) 1e-10 else ctl$rel.tol
   ctl$rel.tol <- .relTol * 1e-3
   ctl$iter.max <- .left
+  ctl$eval.max <- .evalLeft
   .r2 <- rerun(ret$par, ctl)
   .drop <- ret$objective - .r2$objective
   if (!is.finite(.drop) || .drop <= .relTol * max(abs(ret$objective), 1)) {
@@ -642,6 +647,11 @@ is.latex <- function() {
     sprintf("nlminb stalled: a tighter rel.tol lowered the objective by %s", format(signif(.drop, 3))),
     call. = FALSE
   )
+  if (.r2$convergence != 0L) {
+    # a stop the tighter tolerance alone caused (e.g. ODE noise) does not undo the convergence asked for
+    .r2$convergence <- ret$convergence
+    .r2$message <- ret$message
+  }
   .r2$iterations <- ret$iterations + .r2$iterations
   .r2$evaluations <- ret$evaluations + .r2$evaluations
   .r2
