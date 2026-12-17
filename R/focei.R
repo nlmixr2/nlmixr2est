@@ -3626,6 +3626,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     }
     return(.s)
   }
+  if (isTRUE(rxode2::rxGetControl(x[[1]], "detHessFd", FALSE))) {
+    # default Laplace: a model without the expansion keeps the finite-difference Hessian
+    return(tryCatch(.foceiAddHdEta2(.s, conditional = TRUE), error = function(e) .s))
+  }
   if (.conditional) {
     if (.foceiLLGradInScope(x[[1]])) {
       stop("Conditional inner Hessian requires Gaussian endpoints", call. = FALSE)
@@ -6915,6 +6919,36 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   grid
 }
 
+#' Can a default Laplace fit keep its Gaussian endpoints in (f, R) form?
+#'
+#' The fit is then FOCEi's own inner problem with the full conditional Hessian
+#' in the log-determinant (`detHessian = "conditional"`), which is the same
+#' objective as the log-density (`dnorm()`) form.  The log-density form stays
+#' for the analytic gradient (`fast`), quadrature, and the models whose
+#' second-order ETA sensitivities are not available.  It also stays for an
+#' endpoint without an additive part: the two forms treat a zero variance (a
+#' zero prediction) differently.
+#' @param ui rxode2 ui
+#' @param control the method's control
+#' @return logical
+#' @noRd
+.laplaceGaussInScope <- function(ui, control) {
+  .doseProp <- "(^|[^A-Za-z0-9_.])(delay|matExp|indLin)\\("
+  !isTRUE(as.logical(control$fast)) &&
+    all(ui$predDf$distribution == "norm") &&
+    all(grepl("add", as.character(ui$predDf$errType))) &&
+    identical(as.integer(control$nAGQ), 1L) &&
+    identical(control$innerHessian, "focei") &&
+    identical(control$detHessian, "focei") &&
+    identical(as.integer(control$hessianMethod), 1L) &&
+    length(ui$thetaMixIndex) == 0L &&
+    any(!is.na(ui$iniDf$neta1)) &&
+    !.foceiUsesLinCmt(ui) &&
+    !.foceiUsesLagVar(ui) &&
+    !.foceiUsesAr(ui) &&
+    !any(grepl(.doseProp, vapply(ui$lstExpr, deparse1, character(1))))
+}
+
 #'  Assign the control to the ui
 #'
 #' @param env Estimation/output environment
@@ -6938,7 +6972,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   # est="laplace": evaluate Gaussian endpoints by their log-density (as
   # `+ dnorm()` does) for the exact Laplace Hessian, like rxUiGet.nlmModel0
-  if (
+  # or, when the fit is in scope, by the closed (f, R) form with the Hessian of
+  # the second-order model: one solve per subject instead of two per ETA
+  if (identical(type, "laplaceControl") && .laplaceGaussInScope(.ui, .control)) {
+    .control$interaction <- 1L
+    .control$detHessian <- "conditional"
+    .control$detHessFd <- TRUE
+  } else if (
     (type %in% .laplaceControlClasses || isTRUE(.control$laplace)) &&
       .control$innerHessian != "conditional" &&
       .control$detHessian != "conditional"
@@ -6965,7 +7005,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       .minfo("no population parameters to estimate; changing to a EBE estimation")
       .control$maxOuterIterations <- 0L # no outer optimization
       .control$normType <- 6L # "constant"
-      .control$interaction <- 0L # focei
+      if (!isTRUE(.control$detHessFd)) {
+        # the default Laplace route needs the live variance its conditional Hessian differentiates
+        .control$interaction <- 0L # focei
+      }
       .control$covMethod <- 0L # ""
       warning("no population parameters to estimate; changing to a EBE estimation", call. = FALSE)
     }
@@ -7625,6 +7668,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     }
     assign("skipCov", .env$skipCov, envir = .ret)
     nmObjHandleModelObject(.ret$model, .ret)
+    if (isTRUE(.ret$control$detHessFd)) {
+      # chosen by .foceiFamilyControl(), not by the user: the fit keeps the control it was given
+      .ret$control$detHessian <- "focei"
+      .ret$control$detHessFd <- NULL
+    }
     nmObjHandleControlObject(get("control", envir = .ret), .ret)
     .ret
   })

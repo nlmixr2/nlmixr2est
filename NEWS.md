@@ -15,12 +15,25 @@
 
 ## Performance
 
+- Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints with an additive part run on FOCEi's inner problem
+  and take the objective's Hessian from one solve of the second-order model, instead of two solves per eta of the
+  log-density model.  The objective is the same.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`,
+  `matExp()` or mixtures, and endpoints without an additive part, keep the log-density form.
+
+- Fewer solves per objective evaluation when the inner optimizer is `n1qn1` (the default Laplace route and FOCEi
+  alike).  The inner optimization starts from the Hessian at the subject's last mode instead of one computed at the
+  starting eta (its solve and finite-difference legs).  The steps of the covariance start from the Hessian at the estimates and end with one Newton step, which takes
+  a third off that step's time without a loss of accuracy; the final objective keeps the fresh one.  A fit whose observations never
+  read the eta = 0 residual variance no longer solves the model at eta = 0.  `fit$env$nInnerSolves` counts the subject
+  solves by purpose.
+
 - FOCE/FOCEI objective as the Lagrangian at the computed mode (`options(nlmixr2est.objLagrangian)`; on by default where a gradient
   without the exact-Hessian eta polish is used, i.e. `adjointGrad = TRUE` and `fast = TRUE` with `etaPolish = "none"`).  A
   computed inner mode eta* + delta leaves the log-determinant term a first-order error (d pi / d eta) delta, the start-dependent
   objective noise that stopped gradient-only (`nlminb`) fits with "false convergence"; subtracting lambda' S (S the inner score,
   lambda the multiplier the gradient already computes, from the last gradient call) makes the error second order, so
   the inner tolerance no longer needs tightening.  `FALSE` forces the plain objective.
+
 - The forward analytic gradient of `ll()` / Laplace fits (`fast = TRUE`) no longer compiles the
   second- and third-order derivatives of the log-density as expanded output lines.  The outer
   model carries the few arguments of the log-density (prediction and scale of a Gaussian
@@ -29,6 +42,7 @@
   chain rule.  Values equal the former ones to round-off; set-up time and the size of the outer
   model's C file drop.  A `linCmt()` carry, or a log-density that does not split, keeps the former
   lines.
+
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
   direction stride to the number of directions, rounded up to a power of two,
   instead of the default 16, which zeroed several thousand doubles per record
@@ -50,6 +64,20 @@
   closed-form map (`src/omegaMap.cpp`) and no longer from rxode2's `rxSymInvCholCreate()` handle.  A zero inside
   an Omega block and an IOV block (`BLOCK SAME`) now get the analytic gradient instead of finite differences or
   the handle; the gradients are identical to the previous ones.
+- `est = "nlm"` (and `est = "nls"`): a point where the ODE solve fails scored 0,
+  which beats every real objective value, so the optimizer could accept it.  A
+  two-endpoint PK/PD model stopped with "the ODE solve failed for every subject at
+  the initial estimates" for that reason.  Such a point now scores a large value.
+- `est = "saem"` with a finite bound on a mu-referenced typical value (such as
+  `tcl`) at the default `boundedTransform = TRUE` gave wrong estimates from the
+  first iteration: the transform hid the theta from the mu-referenced
+  regression.  The closed-form M-step now holds the typical value inside its
+  bounds, as it does for a covariate coefficient (#1797).
+- `est = "nlme"` keeps a fixed residual parameter fixed: `add(add.sd)`, `prop()`, `pow()` and combined errors with `fix()` pass it to nlme (`nlmeControl(sigma=)`, `fixed=` of the variance function) instead of estimating it.  With `addProp = "combined1"`, fixing `add.sd` alone cannot be expressed in nlme and stops with an error (#1579).
+- `est = "laplace"` and `est = "agq"`: a subject whose log-likelihood is below about -745 no longer counts as a failed
+  solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
+  message, or the fit stopped with "the ODE solve failed for every subject" when all subjects were like this.
+
 - FOCEi now includes the gradient of an eta inside a `linCmt()` initial
   amount (`central(0) <- c0 * v`), which was missing, so such fits match the
   equivalent ODE model.  `fast = TRUE` falls back to the finite-difference
@@ -121,6 +149,11 @@
   the fit silently used a finite-difference gradient: such fits are now 15 to
   80 times faster per gradient.
 
+- A FOCEi-family `linCmt()` fit with theta-method IOV and a covariate power on
+  a volume (e.g. `v <- exp(tv + eta.v + iov.v) * (WT / 70)^b`) no longer fails
+  with "the ODE solve failed for every subject", and no longer gives an NA
+  table IPRED.  The sensitivity carry read the covariate as 0 at each
+  subject's first record (#1819).
 - The censored values a table imputes (`tableControl(censMethod = "tnorm")`, the
   default) were drawn with standard deviation `sqrt(sd)` instead of `sd`: too wide
   when the residual sd is below 1, too narrow above it (#1937).  They are now drawn
@@ -153,6 +186,17 @@
 - npag and npb (and the imp covariance) no longer reuse a cached subject
   likelihood after a theta changes: `likInner0()` answered an unchanged eta
   from the previous thetas.
+
+- SAEM on a hand-written `ll()` likelihood no longer drives a residual sd
+  negative (`add.sd = -25.5` on theophylline, #1812).  rxode2's default safe
+  `log()` scored a negative sd as about +36 per observation; SAEM now solves
+  general likelihoods with `safeLog = 2`, as npag/npb do, so it scores `NaN`.
+
+- SAEM gives a temporary eta only to `ll()` thetas that reach the likelihood
+  outside the structural model (a residual sd, say).  Eta-less structural
+  thetas such as `tka` and `tv` behind `linCmt()` stay on the non-mu theta
+  refinement; their temporary etas had absorbed residual variability, so the
+  fit matches FOCEi again (#1812).
 
 ## Changed defaults
 
@@ -271,10 +315,12 @@
   bioavailability, lag, rate and duration (an eta in a bioavailability or lag
   for bolus and data-duration infusion records without steady state; no eta in
   the rate or duration of an infusion), steady-state doses (`SS = 1`), several
-  endpoints, an eta in an initial condition and FOCE+ are covered.  A fit the
+  endpoints, an eta in an initial condition, a fixed `mtime()` (constants or
+  subject-constant covariates) and FOCE+ are covered.  A fit the
   route does not cover (another solver, `SS = 2`, a lag time with steady-state
   or additional (`ADDL`) doses, a modeled rate or duration with steady-state
-  doses, replace/multiply records, `linCmt()`, `delay()`, AGQ, `ll()`
+  doses, replace/multiply records, `linCmt()`, `delay()`, an `mtime()` or time
+  switch that moves with a parameter (#1877), AGQ, `ll()`
   endpoints, ...) says why once and runs on the forward gradient; an rxode2 that
   reports the dose cases fixed (`rxode2:::.rxAdjointDoseFixes()`) covers `SS = 2`, a
   lag time with steady-state or `ADDL` doses and a modeled rate or duration with
@@ -339,6 +385,7 @@
   family by name, saying whether it uses the gradient, so
   `foceiControl(outerOpt = "<name>")` can use it.  The built-in optimizers are
   registered the same way; the extending vignette shows how.
+
 - `foceiControl(etaPriorWeight=)` weights the random-effect prior of the
   individual objective for `est = "posthoc"`: a scalar, or one value per eta,
   giving the prior `eta' W Omega^-1 W eta` with `W = diag(sqrt(w))`.  Weights
