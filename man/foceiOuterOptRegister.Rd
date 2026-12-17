@@ -9,7 +9,8 @@ foceiOuterOptRegister(
   fun,
   gradient,
   bounded = TRUE,
-  requires = character(0)
+  requires = character(0),
+  hessian = FALSE
 )
 }
 \arguments{
@@ -32,6 +33,11 @@ parameters are then transformed to an unbounded scale before the fit, as
 for \code{"newuoa"}, and \code{fun} cannot be an \code{outerOptFallback}}
 
 \item{requires}{packages \code{fun} needs; checked when the control is built}
+
+\item{hessian}{\code{TRUE} when \code{fun} calls \code{control$hessian} (the exact outer
+Hessian).  With \code{fast = TRUE} the fit then builds the full second-order grid,
+as for \verb{outerOpt = <function>}; otherwise it builds the cheaper minimal grid and
+\code{control$hessian} stops with a hint to register the optimizer with \code{hessian = TRUE}.}
 }
 \value{
 the names of the registered outer optimizers, invisibly

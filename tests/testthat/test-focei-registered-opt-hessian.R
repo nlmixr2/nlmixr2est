@@ -1,4 +1,4 @@
-test_that("a registered gradient optimizer gets the same outer Hessian grid as outerOpt = <function>", {
+test_that("a registered optimizer with hessian = TRUE gets the same outer Hessian grid as outerOpt = <function>", {
   skip_on_cran()
   model <- function() {
     ini({
@@ -39,16 +39,19 @@ test_that("a registered gradient optimizer gets the same outer Hessian grid as o
   }
   fit(optimizer("custom"))
   name <- "hessProbeRegistered"
-  foceiOuterOptRegister(name, optimizer("registered"), gradient = TRUE)
+  foceiOuterOptRegister(name, optimizer("registered"), gradient = TRUE, hessian = TRUE)
   withr::defer(rm(list = name, envir = nlmixr2est:::.foceiOuterOptRegistry()))
   fit(name)
   expect_true(is.matrix(seen$custom))
   expect_equal(seen$registered, seen$custom, tolerance = 1e-8)
-  expect_true(nlmixr2est:::.foceiOuterOptUserGradient(name))
-  expect_false(nlmixr2est:::.foceiOuterOptUserGradient("nlminb"))
-  expect_false(nlmixr2est:::.foceiOuterOptUserGradient("custom"))
-  expect_false(nlmixr2est:::.foceiOuterOptUserGradient(NULL))
-  foceiOuterOptRegister("hessProbeNoGrad", optimizer("none"), gradient = FALSE)
-  withr::defer(rm(list = "hessProbeNoGrad", envir = nlmixr2est:::.foceiOuterOptRegistry()))
-  expect_false(nlmixr2est:::.foceiOuterOptUserGradient("hessProbeNoGrad"))
+  expect_true(nlmixr2est:::.foceiOuterOptUserHessian(name))
+  expect_false(nlmixr2est:::.foceiOuterOptUserHessian("nlminb"))
+  expect_false(nlmixr2est:::.foceiOuterOptUserHessian("custom"))
+  expect_false(nlmixr2est:::.foceiOuterOptUserHessian(NULL))
+  foceiOuterOptRegister("hessProbeNoHess", optimizer("nohess"), gradient = TRUE)
+  withr::defer(rm(list = "hessProbeNoHess", envir = nlmixr2est:::.foceiOuterOptRegistry()))
+  expect_false(nlmixr2est:::.foceiOuterOptUserHessian("hessProbeNoHess"))
+  fit("hessProbeNoHess")
+  expect_true(is.character(seen$nohess))
+  expect_match(seen$nohess, "hessian = TRUE", fixed = TRUE)
 })

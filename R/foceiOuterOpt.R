@@ -16,6 +16,10 @@
 #'   turns `fast = TRUE` off (the analytic gradient would be unused), and with
 #'   `fast = TRUE` a gradient-based optimizer is replaced by
 #'   `foceiControl(outerOptFallback = )` when the first gradient is not analytic.
+#' @param hessian `TRUE` when `fun` calls `control$hessian` (the exact outer
+#'   Hessian).  With `fast = TRUE` the fit then builds the full second-order grid,
+#'   as for `outerOpt = <function>`; otherwise it builds the cheaper minimal grid and
+#'   `control$hessian` stops with a hint to register the optimizer with `hessian = TRUE`.
 #' @param bounded `FALSE` when `fun` ignores `lower`/`upper`; bounded
 #'   parameters are then transformed to an unbounded scale before the fit, as
 #'   for `"newuoa"`, and `fun` cannot be an `outerOptFallback`
@@ -32,12 +36,13 @@
 #'
 #' ctl <- foceiControl(outerOpt = "nlminbFd")
 #'
-foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires = character(0)) {
+foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires = character(0), hessian = FALSE) {
   .foceiOuterOptInit()
   checkmate::assertString(name, min.chars = 1)
   checkmate::assertFunction(fun)
   checkmate::assertFlag(gradient)
   checkmate::assertFlag(bounded)
+  checkmate::assertFlag(hessian)
   checkmate::assertCharacter(requires, any.missing = FALSE)
   if (isTRUE(.foceiOuterOptEnv$builtin[name])) {
     stop("'", name, "' is a built-in outer optimizer and cannot be replaced", call. = FALSE)
@@ -45,17 +50,33 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
   if (name %in% c("none", "custom", "stats::optimize")) {
     stop("'", name, "' is reserved and cannot name an outer optimizer", call. = FALSE)
   }
-  .foceiOuterOptAdd(name, fun, gradient, requires, bounded = bounded)
+  .foceiOuterOptAdd(name, fun, gradient, requires, bounded = bounded, hessian = hessian)
   invisible(.foceiOuterOptNames())
 }
 
 #' Store one outer optimizer in the registry
 #' @param cpp `-1L` for an R function, else the C++ optimizer index (`fun` is `NULL`)
 #' @noRd
-.foceiOuterOptAdd <- function(name, fun, gradient, requires = character(0), cpp = -1L, bounded = TRUE) {
+.foceiOuterOptAdd <- function(
+  name,
+  fun,
+  gradient,
+  requires = character(0),
+  cpp = -1L,
+  bounded = TRUE,
+  hessian = FALSE
+) {
   assign(
     name,
-    list(name = name, fun = fun, gradient = gradient, requires = requires, cpp = cpp, bounded = bounded),
+    list(
+      name = name,
+      fun = fun,
+      gradient = gradient,
+      requires = requires,
+      cpp = cpp,
+      bounded = bounded,
+      hessian = hessian
+    ),
     envir = .foceiOuterOptEnv$opt
   )
 }
@@ -134,18 +155,48 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
   control
 }
 
-#' Is the outer optimizer a user-registered gradient optimizer?
+#' Is the outer optimizer a user-registered one declared with `hessian = TRUE`?
 #'
-#' Like `outerOpt = <function>` it is called with `control$hessian`, whatever it does with it,
-#' so the fit builds the grid the Hessian reads.
+#' Like `outerOpt = <function>` it is called with `control$hessian` and the fit builds the
+#' grid that Hessian reads.
 #' @param name `outerOptTxt` of the fit's control
 #' @noRd
-.foceiOuterOptUserGradient <- function(name) {
+.foceiOuterOptUserHessian <- function(name) {
   if (!is.character(name) || length(name) != 1L) {
     return(FALSE)
   }
   .e <- get0(name, envir = .foceiOuterOptRegistry(), inherits = FALSE)
-  !is.null(.e) && !isTRUE(.foceiOuterOptEnv$builtin[name]) && isTRUE(.e$gradient)
+  !is.null(.e) && !isTRUE(.foceiOuterOptEnv$builtin[name]) && isTRUE(.e$hessian)
+}
+
+#' The `control$hessian` function of a fit's outer optimizer
+#'
+#' Called from C++.  A user-registered optimizer without `hessian = TRUE` runs on the minimal
+#' grid; its Hessian error then says how to register it.
+#' @param name `outerOptTxt` of the fit's control
+#' @param hessian [foceiOuterH()]
+#' @noRd
+.foceiOuterHessianFun <- function(name, hessian) {
+  .e <- if (is.character(name) && length(name) == 1L) {
+    get0(name, envir = .foceiOuterOptRegistry(), inherits = FALSE)
+  }
+  if (is.null(.e) || isTRUE(.foceiOuterOptEnv$builtin[name]) || isTRUE(.e$hessian)) {
+    return(hessian)
+  }
+  function(theta, relStep = 1e-3) {
+    tryCatch(
+      hessian(theta, relStep),
+      error = function(e) {
+        stop(
+          conditionMessage(e),
+          "\nregister the optimizer with foceiOuterOptRegister(\"",
+          name,
+          "\", ..., hessian = TRUE) to use control$hessian",
+          call. = FALSE
+        )
+      }
+    )
+  }
 }
 
 #' Does a registered outer optimizer ignore the parameter bounds?
