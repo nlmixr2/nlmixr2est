@@ -58,9 +58,10 @@
   `yeoJohnson()`/`boxCox()`) has uncensored observed DV on or outside its
   bounds, where the transform is `NaN`, e.g.
   `2 DV outside (0, 1) on logit endpoint 'p'` (#1674).
-- `agqControl(interaction = FALSE, adjointGrad = TRUE)` (FOCE-AGQ) now takes the AGQ adjoint route when the
-  residual variance does not read the prediction (an additive error); it used a finite-difference gradient.  Its
-  objective is then FOCEI-AGQ's.  An error that reads the prediction says why once and keeps that gradient (#1666).
+- `agqControl(interaction = FALSE, adjointGrad = TRUE)` (FOCE-AGQ) now takes the AGQ adjoint route; it used a
+  finite-difference gradient.  With an additive error the objective is FOCEI-AGQ's.  An error that reads the
+  prediction keeps R at its eta = 0 value at every node, and its share of the gradient is one more sweep of the
+  eta = 0 solve.  `foce = "foce+"` with such an error says why once and keeps the finite differences (#1666).
 
 ## Performance
 
