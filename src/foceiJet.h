@@ -22,7 +22,8 @@ enum JetOp {
   JOP_EXPIT, JOP_LOGIT,
   JOP_LT, JOP_LE, JOP_GT, JOP_GE, JOP_EQ, JOP_NE, JOP_AND, JOP_OR, JOP_NOT,
   JOP_MIN, JOP_MAX,
-  JOP_PLAIN,  // JOP_PLAIN + op: the operation on operands whose derivative lanes are all zero; only the value is written
+  // JOP_PLAIN + op: the operation on operands whose derivative lanes are all zero; only the value is written
+  JOP_PLAIN,
   // one operand is plain (lanes zero), the other a jet; for the non-commutative ones the order is the operation's
   JOP_ADD_S = 2 * JOP_PLAIN,  // a jet, b plain
   JOP_SUB_S,                  // a jet, b plain
@@ -82,13 +83,21 @@ static inline double jetIpow(double x, int n) {
 
 // Q > 0: lanes known at compile time; Q == 0 is not used (see jetEvalRun for run-time q).
 // One operation on plain numbers. x, y: the operand values (y only for a slot operand b), bi: the integer b field.
-static inline double jetPlainOp(int op, double x, double y, int bi, const JetGuards &g) {
+// Arithmetic, then the elementary functions, then comparisons and logic (the enumeration's order).
+static inline double jetPlainArith(int op, double x, double y, const JetGuards &g) {
   switch (op) {
   case JOP_ADD: return x + y;
   case JOP_SUB: return x - y;
   case JOP_NEG: return -x;
   case JOP_MUL: return x * y;
   case JOP_DIV: return x / jetDiv0(y, g);
+  case JOP_MIN: return y < x ? y : x;
+  case JOP_MAX: return y > x ? y : x;
+  default: return 0.0;
+  }
+}
+static inline double jetPlainMath(int op, double x, double y, int bi, const JetGuards &g) {
+  switch (op) {
   case JOP_POWI: return jetIpow(jetPowBase(x, (double)bi, g), bi);
   case JOP_POWR: return std::pow(jetPowBase(x, y, g), y);
   case JOP_EXP: return std::exp(x);
@@ -99,6 +108,11 @@ static inline double jetPlainOp(int op, double x, double y, int bi, const JetGua
   case JOP_PSI: return Rf_psigamma(x, bi);
   case JOP_EXPIT: return 1.0 / (1.0 + std::exp(-x));
   case JOP_LOGIT: return std::log(x / (1.0 - x));
+  default: return 0.0;
+  }
+}
+static inline double jetPlainLogic(int op, double x, double y) {
+  switch (op) {
   case JOP_LT: return x < y;
   case JOP_LE: return x <= y;
   case JOP_GT: return x > y;
@@ -108,10 +122,13 @@ static inline double jetPlainOp(int op, double x, double y, int bi, const JetGua
   case JOP_AND: return (x != 0.0) && (y != 0.0);
   case JOP_OR: return (x != 0.0) || (y != 0.0);
   case JOP_NOT: return x == 0.0;
-  case JOP_MIN: return y < x ? y : x;
-  case JOP_MAX: return y > x ? y : x;
   default: return 0.0;
   }
+}
+static inline double jetPlainOp(int op, double x, double y, int bi, const JetGuards &g) {
+  if (op >= JOP_LT && op <= JOP_NOT) return jetPlainLogic(op, x, y);
+  if (op >= JOP_POWI && op <= JOP_LOGIT) return jetPlainMath(op, x, y, bi, g);
+  return jetPlainArith(op, x, y, g);
 }
 // the plain operation behind a code (the operand-specialised codes are arithmetic)
 static inline int jetBaseOp(int op) {
@@ -230,116 +247,160 @@ struct JetEval {
     }
     un(o, x, p0, e * p1, e * (e - 1.0) * p2);
   }
+  static inline const double *slotB(const double *w, const JetProg &p, int k) { return w + (size_t)p.b[k] * S; }
+  // out = x / y (a jet over a jet): q = x / y, q_a = (x_a - q y_a) / y, Lq = (Lx - q Ly - 2 sum q_a y_a) / y
+  static inline void div(double *o, const double *x, const double *y, const JetGuards &g) {
+    double r = 1.0 / jetDiv0(y[0], g), q = x[0] * r;
+    axpby(o, x, r, y, -q * r);
+    double d = dot(o, y);
+    o[Q + 1] = (x[Q + 1] - q * y[Q + 1] - 2.0 * d) * r;
+    o[0] = q;
+  }
+  // out = x / y with x plain: x * (1/y)^J
+  static inline void rdivS(double *o, const double *x, const double *y, const JetGuards &g) {
+    double r = 1.0 / jetDiv0(y[0], g), xv = x[0], c = -xv * r * r;
+    double d = dot(y, y);
+    scale(o, y, c);
+    o[Q + 1] = c * (y[Q + 1] - 2.0 * r * d);
+    o[0] = xv * r;
+  }
+  static inline void powi(double *o, const double *x, int n2, const JetGuards &g) {
+    if (n2 == 2) {
+      double xv = x[0], d = dot(x, x), c = 2.0 * xv;
+      scale(o, x, c);
+      o[Q + 1] = c * x[Q + 1] + 2.0 * d;
+      o[0] = xv * xv;
+      return;
+    }
+    double xv = jetPowBase(x[0], (double)n2, g);
+    double p2 = jetIpow(xv, n2 - 2), p1, p0;
+    if (xv != 0.0) { p1 = p2 * xv; p0 = p1 * xv; }
+    else { p1 = jetIpow(xv, n2 - 1); p0 = jetIpow(xv, n2); }
+    un(o, x, p0, n2 * p1, (n2 == 1 || n2 == 0) ? 0.0 : (double)n2 * (n2 - 1) * p2);
+  }
+  static inline void expo(double *o, const double *x) {
+    double e = std::exp(x[0]), d = dot(x, x);
+    scale(o, x, e);
+    o[Q + 1] = e * (x[Q + 1] + d);
+    o[0] = e;
+  }
+  static inline void logo(double *o, const double *x, const JetGuards &g) {
+    double xv = jetLogArg(x[0], g), r = 1.0 / xv;
+    un(o, x, std::log(xv), r, -r * r);
+  }
+  static inline void sqrto(double *o, const double *x, const JetGuards &g) {
+    double s = std::sqrt(x[0]), r = 0.5 / jetDiv0(s, g);
+    un(o, x, s, r, -0.5 * r / jetDiv0(x[0], g));
+  }
+  static inline void abso(double *o, const double *x) {
+    double s = x[0] > 0 ? 1.0 : (x[0] < 0 ? -1.0 : 0.0);
+    un(o, x, std::fabs(x[0]), s, 0.0);
+  }
+  // an argument without lanes (the data) needs the value only, not its two derivatives
+  static inline void valueOnly(double *o, double v) {
+    for (int i = 1; i < S; i++) o[i] = 0.0;
+    o[0] = v;
+  }
+  static inline void lgammao(double *o, const double *x) {
+    if (lanesZero(x)) valueOnly(o, Rf_lgammafn(x[0]));
+    else un(o, x, Rf_lgammafn(x[0]), Rf_digamma(x[0]), Rf_trigamma(x[0]));
+  }
+  static inline void psio(double *o, const double *x, int n2) {
+    if (lanesZero(x)) valueOnly(o, Rf_psigamma(x[0], n2));
+    else un(o, x, Rf_psigamma(x[0], n2), Rf_psigamma(x[0], n2 + 1), Rf_psigamma(x[0], n2 + 2));
+  }
+  static inline void expito(double *o, const double *x) {
+    double s = 1.0 / (1.0 + std::exp(-x[0])), g1 = s * (1.0 - s);
+    un(o, x, s, g1, g1 * (1.0 - 2.0 * s));
+  }
+  static inline void logito(double *o, const double *x) {
+    double xv = x[0], m = 1.0 - xv, r = 1.0 / (xv * m);
+    un(o, x, std::log(xv / m), r, (2.0 * xv - 1.0) * r * r);
+  }
+  // the operations on two jets (and the choice of one of them)
+  static inline bool stepBinary(double *o, const double *x, const double *w, const JetProg &p, int k,
+                                const JetGuards &g) {
+    switch (p.op[k]) {
+    case JOP_ADD: add(o, x, slotB(w, p, k)); return true;
+    case JOP_SUB: sub(o, x, slotB(w, p, k)); return true;
+    case JOP_MUL: mul(o, x, slotB(w, p, k)); return true;
+    case JOP_DIV: div(o, x, slotB(w, p, k), g); return true;
+    case JOP_POWR: powr(o, x, slotB(w, p, k)[0], g); return true;
+    case JOP_MIN: { const double *y = slotB(w, p, k); copy(o, (y[0] < x[0]) ? y : x); } return true;
+    case JOP_MAX: { const double *y = slotB(w, p, k); copy(o, (y[0] > x[0]) ? y : x); } return true;
+    default: return false;
+    }
+  }
+  // one operand plain, and the value-only forms of the arithmetic on plain operands
+  static inline bool stepSlot(double *o, const double *x, const double *w, const JetProg &p, int k,
+                              const JetGuards &g) {
+    if (!jetOpTakesSlotB(p.op[k])) return false;   // (b is an integer then: no slot to read)
+    const double y = slotB(w, p, k)[0];
+    switch (p.op[k]) {
+    case JOP_ADD_S: copy(o, x); o[0] = x[0] + y; return true;
+    case JOP_SUB_S: copy(o, x); o[0] = x[0] - y; return true;
+    case JOP_RSUB_S: { const double *yj = slotB(w, p, k); scale(o, yj, -1.0); o[0] = x[0] - yj[0]; } return true;
+    case JOP_MUL_S: scale(o, x, y); o[0] = x[0] * y; return true;
+    case JOP_DIV_S: { double r = 1.0 / jetDiv0(y, g); scale(o, x, r); o[0] = x[0] * r; } return true;
+    case JOP_RDIV_S: rdivS(o, x, slotB(w, p, k), g); return true;
+    case JOP_PLAIN + JOP_ADD: o[0] = x[0] + y; return true;
+    case JOP_PLAIN + JOP_SUB: o[0] = x[0] - y; return true;
+    case JOP_PLAIN + JOP_MUL: o[0] = x[0] * y; return true;
+    case JOP_PLAIN + JOP_DIV: o[0] = x[0] / jetDiv0(y, g); return true;
+    default: return false;
+    }
+  }
+  // the operations on one jet
+  static inline bool stepUnary(double *o, const double *x, const JetProg &p, int k, const JetGuards &g) {
+    switch (p.op[k]) {
+    case JOP_NEG: neg(o, x); return true;
+    case JOP_POWI: powi(o, x, p.b[k], g); return true;
+    case JOP_EXP: expo(o, x); return true;
+    case JOP_LOG: logo(o, x, g); return true;
+    case JOP_SQRT: sqrto(o, x, g); return true;
+    case JOP_ABS: abso(o, x); return true;
+    case JOP_LGAMMA: lgammao(o, x); return true;
+    case JOP_PSI: psio(o, x, p.b[k]); return true;
+    case JOP_EXPIT: expito(o, x); return true;
+    case JOP_LOGIT: logito(o, x); return true;
+    case JOP_PLAIN + JOP_NEG: o[0] = -x[0]; return true;
+    case JOP_PLAIN + JOP_EXP: o[0] = std::exp(x[0]); return true;
+    default: return false;
+    }
+  }
   // operations k0 .. n - 1 (or, with idx, the operations idx[k0] .. idx[n - 1])
   static void run(const JetProg &p, double *w, const JetGuards &g, int k0, int n, const int *idx = nullptr) {
-    const int *op = p.op.data(), *pa = p.a.data(), *pb = p.b.data();
     for (int i = k0; i < n; i++) {
       const int k = idx ? idx[i] : i;
       double *o = w + (size_t)(p.nIn + p.nC + k) * S;
-      const double *x = w + (size_t)pa[k] * S;
-      switch (op[k]) {
-      case JOP_ADD: add(o, x, w + (size_t)pb[k] * S); break;
-      case JOP_SUB: sub(o, x, w + (size_t)pb[k] * S); break;
-      case JOP_NEG: neg(o, x); break;
-      case JOP_MUL: mul(o, x, w + (size_t)pb[k] * S); break;
-      case JOP_ADD_S: { double y = w[(size_t)pb[k] * S]; copy(o, x); o[0] = x[0] + y; } break;
-      case JOP_SUB_S: { double y = w[(size_t)pb[k] * S]; copy(o, x); o[0] = x[0] - y; } break;
-      case JOP_RSUB_S: { const double *y = w + (size_t)pb[k] * S; scale(o, y, -1.0); o[0] = x[0] - y[0]; } break;
-      case JOP_MUL_S: { double y = w[(size_t)pb[k] * S]; scale(o, x, y); o[0] = x[0] * y; } break;
-      case JOP_DIV_S: { double r = 1.0 / jetDiv0(w[(size_t)pb[k] * S], g); scale(o, x, r); o[0] = x[0] * r; } break;
-      case JOP_RDIV_S: {  // x plain: x * (1/y)^J
-        const double *y = w + (size_t)pb[k] * S;
-        double r = 1.0 / jetDiv0(y[0], g), xv = x[0], c = -xv * r * r;
-        double d = dot(y, y);
-        scale(o, y, c);
-        o[Q + 1] = c * (y[Q + 1] - 2.0 * r * d);
-        o[0] = xv * r;
-      } break;
-      case JOP_DIV: {  // quotient rule: q = x / y, q_a = (x_a - q y_a) / y, Lq = (Lx - q Ly - 2 sum q_a y_a) / y
-        const double *y = w + (size_t)pb[k] * S;
-        double r = 1.0 / jetDiv0(y[0], g), q = x[0] * r;
-        axpby(o, x, r, y, -q * r);
-        double d = dot(o, y);
-        o[Q + 1] = (x[Q + 1] - q * y[Q + 1] - 2.0 * d) * r;
-        o[0] = q;
-      } break;
-      case JOP_POWI: {
-        int n2 = pb[k];
-        if (n2 == 2) {
-          double xv = x[0], d = dot(x, x), c = 2.0 * xv;
-          scale(o, x, c);
-          o[Q + 1] = c * x[Q + 1] + 2.0 * d;
-          o[0] = xv * xv;
-        } else {
-          double xv = jetPowBase(x[0], (double)n2, g);
-          double p2 = jetIpow(xv, n2 - 2), p1, p0;
-          if (xv != 0.0) { p1 = p2 * xv; p0 = p1 * xv; }
-          else { p1 = jetIpow(xv, n2 - 1); p0 = jetIpow(xv, n2); }
-          un(o, x, p0, n2 * p1, (n2 == 1 || n2 == 0) ? 0.0 : (double)n2 * (n2 - 1) * p2);
-        }
-      } break;
-      case JOP_POWR: powr(o, x, w[(size_t)pb[k] * S], g); break;
-      case JOP_EXP: {
-        double e = std::exp(x[0]), d = dot(x, x);
-        scale(o, x, e);
-        o[Q + 1] = e * (x[Q + 1] + d);
-        o[0] = e;
-      } break;
-      case JOP_LOG: {
-        double xv = jetLogArg(x[0], g), r = 1.0 / xv;
-        un(o, x, std::log(xv), r, -r * r);
-      } break;
-      case JOP_SQRT: { double s = std::sqrt(x[0]), r = 0.5 / jetDiv0(s, g); un(o, x, s, r, -0.5 * r / jetDiv0(x[0], g)); } break;
-      case JOP_ABS: { double s = x[0] > 0 ? 1.0 : (x[0] < 0 ? -1.0 : 0.0); un(o, x, std::fabs(x[0]), s, 0.0); } break;
-      case JOP_LGAMMA:   // an argument without lanes (the data) needs the value only, not its two derivatives
-        if (lanesZero(x)) { for (int i = 1; i < S; i++) o[i] = 0.0; o[0] = Rf_lgammafn(x[0]); }
-        else un(o, x, Rf_lgammafn(x[0]), Rf_digamma(x[0]), Rf_trigamma(x[0]));
-        break;
-      case JOP_PSI: {
-        int n2 = pb[k];
-        if (lanesZero(x)) { for (int i = 1; i < S; i++) o[i] = 0.0; o[0] = Rf_psigamma(x[0], n2); }
-        else un(o, x, Rf_psigamma(x[0], n2), Rf_psigamma(x[0], n2 + 1), Rf_psigamma(x[0], n2 + 2));
-      } break;
-      case JOP_EXPIT: { double s = 1.0 / (1.0 + std::exp(-x[0])), g1 = s * (1.0 - s); un(o, x, s, g1, g1 * (1.0 - 2.0 * s)); } break;
-      case JOP_LOGIT: {
-        double xv = x[0], m = 1.0 - xv, r = 1.0 / (xv * m);
-        un(o, x, std::log(xv / m), r, (2.0 * xv - 1.0) * r * r);
-      } break;
-      case JOP_PLAIN + JOP_ADD: o[0] = x[0] + w[(size_t)pb[k] * S]; break;
-      case JOP_PLAIN + JOP_SUB: o[0] = x[0] - w[(size_t)pb[k] * S]; break;
-      case JOP_PLAIN + JOP_MUL: o[0] = x[0] * w[(size_t)pb[k] * S]; break;
-      case JOP_PLAIN + JOP_DIV: o[0] = x[0] / jetDiv0(w[(size_t)pb[k] * S], g); break;
-      case JOP_PLAIN + JOP_NEG: o[0] = -x[0]; break;
-      case JOP_PLAIN + JOP_EXP: o[0] = std::exp(x[0]); break;
-      case JOP_MIN: { const double *y = w + (size_t)pb[k] * S; copy(o, (y[0] < x[0]) ? y : x); } break;
-      case JOP_MAX: { const double *y = w + (size_t)pb[k] * S; copy(o, (y[0] > x[0]) ? y : x); } break;
-      default:  // comparisons, logic and every operation on plain operands: the value only (lanes stay zero)
-        o[0] = jetPlainOp(jetBaseOp(op[k]), x[0], jetOpTakesSlotB(op[k]) ? w[(size_t)pb[k] * S] : 0.0, pb[k], g);
-        break;
-      }
+      const double *x = w + (size_t)p.a[k] * S;
+      if (stepBinary(o, x, w, p, k, g) || stepUnary(o, x, p, k, g) || stepSlot(o, x, w, p, k, g)) continue;
+      // comparisons, logic and every operation on plain operands: the value only (lanes stay zero)
+      const int op = p.op[k];
+      o[0] = jetPlainOp(jetBaseOp(op), x[0], jetOpTakesSlotB(op) ? slotB(w, p, k)[0] : 0.0, p.b[k], g);
     }
   }
 };
 
+// One operation of the list on plain numbers (the operand-specialised and plain codes: the arithmetic of their base).
+static inline double jetPlainStep(int op, double x, const double *w, int b, const JetGuards &g) {
+  const int base = jetBaseOp(op);
+  const double y = jetOpTakesSlotB(op) ? w[b] : 0.0;
+  switch (base) {
+  case JOP_ADD: return x + y;
+  case JOP_SUB: return x - y;
+  case JOP_MUL: return x * y;
+  case JOP_DIV: return x / jetDiv0(y, g);
+  case JOP_NEG: return -x;
+  case JOP_EXP: return std::exp(x);
+  default: return jetPlainOp(base, x, y, b, g);
+  }
+}
+
 // The same list on plain numbers: slot k is one double.
 static inline void jetEvalPlain(const JetProg &p, double *w, const JetGuards &g) {
-  const int *op = p.op.data(), *pa = p.a.data(), *pb = p.b.data();
   double *o = w + p.nIn + p.nC;
-  const int n = p.nOps;
-  for (int k = 0; k < n; k++) {
-    const double x = w[pa[k]];
-    double r;
-    switch (op[k]) {
-    case JOP_ADD: case JOP_PLAIN + JOP_ADD: case JOP_ADD_S: r = x + w[pb[k]]; break;
-    case JOP_SUB: case JOP_PLAIN + JOP_SUB: case JOP_SUB_S: case JOP_RSUB_S: r = x - w[pb[k]]; break;
-    case JOP_MUL: case JOP_PLAIN + JOP_MUL: case JOP_MUL_S: r = x * w[pb[k]]; break;
-    case JOP_DIV: case JOP_PLAIN + JOP_DIV: case JOP_DIV_S: case JOP_RDIV_S: r = x / jetDiv0(w[pb[k]], g); break;
-    case JOP_NEG: case JOP_PLAIN + JOP_NEG: r = -x; break;
-    case JOP_EXP: case JOP_PLAIN + JOP_EXP: r = std::exp(x); break;
-    default: r = jetPlainOp(jetBaseOp(op[k]), x, jetOpTakesSlotB(op[k]) ? w[pb[k]] : 0.0, pb[k], g); break;
-    }
-    o[k] = r;
-  }
+  for (int k = 0; k < p.nOps; k++) o[k] = jetPlainStep(p.op[k], w[p.a[k]], w, p.b[k], g);
 }
 
 // Fill the constants of a work array (zero the array first: lanes of inputs, constants and operations start at 0).

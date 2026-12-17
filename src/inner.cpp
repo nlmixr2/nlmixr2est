@@ -18885,6 +18885,12 @@ static void outerSweepRegister(const List &model) {
     odeSwapRegister(odeSlotOuterCov, "outerSweep", model["outerSweep"], &rxOuterCov);
   }
 }
+// the Hessian columns of the second-order model are filled on jets: when the model asks for it and the list loads
+static bool hessJetEnable(const List &model, int predHess2Offset) {
+  if (predHess2Offset < 0 || !model.containsElementNamed("innerHess2Jet")) return false;
+  SEXP jets = model["innerHess2Jet"];
+  return !Rf_isNull(jets) && hessJetLoad(as<List>(jets));
+}
 //' Fit/Evaluate FOCEi
 //'
 //' This shouldn't be called directly.
@@ -19163,8 +19169,7 @@ Environment foceiFitCpp_(Environment e){
               (hasRxCens(getRxSolve_()) || hasRxLimit(getRxSolve_()))) {
             op_focei.predHess2Offset = -1;
           }
-          _hessJetOn = op_focei.predHess2Offset >= 0 && model.containsElementNamed("innerHess2Jet") &&
-            !Rf_isNull((SEXP) model["innerHess2Jet"]) && hessJetLoad(as<List>(model["innerHess2Jet"]));
+          _hessJetOn = hessJetEnable(model, op_focei.predHess2Offset);
           // inner-loop hess2 solves swap in their own event-sensitivity shape
           nmForceSerial = odeSwapHasEs(odeSlotHess2) &&
             (op_focei.predHess2Offset >= 0 || op_focei.conditionalHess2Offset >= 0);
@@ -21842,6 +21847,15 @@ static bool outerETransClamped(const VaeOuterE &E, int nobs) {
   return false;
 }
 
+// The censoring of observation row kk (the Laplace model's censored rows) into E's entry ko.
+static void outerReadCens(rx_solve *rx, rx_solving_options_ind *ind, int kk, const double *lhs, const OuterCols &C,
+                          int ko, VaeOuterE &E) {
+  const int cens = hasRxCens(rx) ? getIndCens(ind, kk) : 0;
+  double lim = hasRxLimit(rx) ? getIndLimit(ind, kk) : R_NegInf;
+  if (ISNA(lim)) lim = R_NegInf;
+  if (cens != 0 || R_FINITE(lim))
+    lapCensFill(lhs, C, ko, (double)cens, getIndDv(ind, kk), lim, E.a, E.A, E.A3);
+}
 // Read a solved subject's observation rows into E (sized by outerAllocE) and judge the
 // values read; `extra`, when given, also sees each observation's lhs row.  Shared by
 // outerSolveFill and the adjoint seed callback.
@@ -21870,13 +21884,7 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
     }
     if (fill) (*fill)(curT, getOpIndSolve(op, ind, q), lhs);
     outerReadRow(C, neta, ko, lhs, E);
-    if (!C.lap.cens.empty()) {
-      const int cens = hasRxCens(rx) ? getIndCens(ind, kk) : 0;
-      double lim = hasRxLimit(rx) ? getIndLimit(ind, kk) : R_NegInf;
-      if (ISNA(lim)) lim = R_NegInf;
-      if (cens != 0 || R_FINITE(lim))
-        lapCensFill(lhs, C, ko, (double)cens, getIndDv(ind, kk), lim, E.a, E.A, E.A3);
-    }
+    if (!C.lap.cens.empty()) outerReadCens(rx, ind, kk, lhs, C, ko, E);
     if (extra) (*extra)(ko, lhs);
     ko++;
   }
@@ -23330,7 +23338,8 @@ static void lapCensObs(const FoceiGradPooledSetup &G, rx_solving_options_ind *in
 // The Laplace model's outputs L, a_k, kappa are not computed by the
 // forward model when the companion is on jets: the jets of the observation give them (lapJetObs()).  The function
 // writes them into the model's lhs row where the read-back finds them; empty without them.
-static std::function<void(double, const double *, double *)> lapObsFill(const FoceiGradPooledSetup &G, int id, bool kappa = true) {
+static std::function<void(double, const double *, double *)> lapObsFill(const FoceiGradPooledSetup &G, int id,
+                                                                       bool kappa = true) {
   if (!G.lapOn || lapJetNVal(G.adjJacFn) == 0) return nullptr;
   return [&G, id, kappa](double t, const double *y, double *lhs) {
     const int ne = G.neta;

@@ -17,7 +17,8 @@ static void jetProgCheckOp(const JetProg &p, int k) {
   if (op < 0 || op >= JOP_COUNT) Rcpp::stop("operation %d: unknown code %d", k + 1, op);
   if (p.a[k] < 0 || p.a[k] >= lim) Rcpp::stop("operation %d: operand a out of range", k + 1);
   if (jetOpTakesSlotB(op) && (p.b[k] < 0 || p.b[k] >= lim)) Rcpp::stop("operation %d: operand b out of range", k + 1);
-  if ((op == JOP_POWR || op == JOP_PLAIN + JOP_POWR) && p.b[k] < p.nIn) Rcpp::stop("operation %d: a real exponent must be a constant", k + 1);
+  if ((op == JOP_POWR || op == JOP_PLAIN + JOP_POWR) && p.b[k] < p.nIn)
+    Rcpp::stop("operation %d: a real exponent must be a constant", k + 1);
 }
 
 static JetProg jetProgFromR(const Rcpp::IntegerVector &op, const Rcpp::IntegerVector &a, const Rcpp::IntegerVector &b,
@@ -127,10 +128,12 @@ struct LapJet {
   std::vector<int> live;                 // the operations those values need, in order; liveB: the first one past nPre
   int liveB = 0;
   int kb[2][6] = {};                     // `ent` sorted by kind within each of its two parts: the part's kind runs
-  std::vector<int> gi;                   // the positions the parameters-alone check reads, sorted (eta, weights, plain constants)
+  std::vector<int> gi;                   // the positions the parameters-alone check reads, sorted (eta, weights,
+                                         // plain constants)
   std::vector<int> runStart, runLen;     // `gi` as runs of consecutive positions
   std::vector<char> inC;                 // by position: a plain constant input (a covariate there changes with time)
-  bool vNeed = false;                    // an operation of every call reads DV or CMT (the data columns are updated each call)
+  bool vNeed = false;                    // an operation of every call reads DV or CMT (the data columns are updated
+                                         // each call)
   bool hasV = false;                     // some input reads a data column (DV, CMT)
 };
 struct LapJetWork {
@@ -306,7 +309,9 @@ static void lapJetDydtQ(int which, int *neq, double t, double *y, double *dy) {
   constexpr size_t S = (size_t)Q + 2;
   double *w = K.w.data();
   lapJetStatesQ<Q>(J, K.B.data(), y, ind, w);
-  for (size_t i = 0; i < J.vIn.size(); ++i) w[J.vIn[i] * S] = J.vPar[i] < 0 ? t + ind->curShift : ind->par_ptr[J.vPar[i]];
+  for (size_t i = 0; i < J.vIn.size(); ++i) {
+    w[J.vIn[i] * S] = J.vPar[i] < 0 ? t + ind->curShift : ind->par_ptr[J.vPar[i]];
+  }
   JetEval<Q>::run(J.p, w, g, J.nPre, all ? J.p.nOps : J.nEq);
   lapJetEntries<Q>(J, 0, K, dy);
   if (all) lapJetEntries<Q>(J, 1, K, dy);
@@ -340,7 +345,8 @@ static bool lapJetEntOk(const LapJet &J, int dst, int slot, int kind, int k) {
 static std::vector<std::unique_ptr<std::vector<double>>> _lapJetObsPool;
 static thread_local std::vector<double> *_lapJetObsMine = nullptr;
 static thread_local int _lapJetObsGen = -1;
-// the companion of the setup in use is the jets' (a model with the compiled companion leaves the last list loaded behind)
+// the companion of the setup in use is the jets' (a model with the compiled companion leaves the last list loaded
+// behind)
 int lapJetNVal(t_dydt companion) { return companion == &lapJetDydt ? (int)_lapJet[0].val.size() : 0; }
 // is one of n values not finite, or (with a reference) not the reference's value?
 static bool lapJetNotFinite(const double *v, const double *ref, int n) {
@@ -587,7 +593,8 @@ struct HessJet {
   std::vector<int> xS;                  // nSt x nS positions of the model's states, -1 none
   std::vector<int> eta;                 // positions of the etas
   std::vector<int> plPar;               // positions of the plain inputs (-1: time)
-  int cmtPos = -1, nPhys = 0, nSens = 0;  // CMT among the parameters (-1: none), the model's physical and sensitivity compartments
+  int cmtPos = -1, nPhys = 0, nSens = 0;  // CMT among the parameters (-1: none), the model's physical and
+                                          // sensitivity compartments
 };
 static HessJet _hessJet;
 static std::vector<std::unique_ptr<std::vector<double>>> _hessPool;
@@ -602,7 +609,8 @@ bool hessJetLoad(const Rcpp::List &l) {
   J.q = Rcpp::as<int>(l["q"]); J.nSt = Rcpp::as<int>(l["nSt"]);
   J.p = jetProgFromR(l["op"], l["a"], l["b"], l["const"], Rcpp::as<int>(l["nIn"]), l["out"]);
   J.nS = 1 + J.q + J.q * (J.q + 1) / 2;
-  J.xS = iv("xS"); J.eta = iv("eta"); J.plPar = iv("plPar"); J.cmtPos = Rcpp::as<int>(l["cmt"]); J.nPhys = Rcpp::as<int>(l["nPhys"]); J.nSens = Rcpp::as<int>(l["nSens"]);
+  J.xS = iv("xS"); J.eta = iv("eta"); J.plPar = iv("plPar");
+  J.cmtPos = Rcpp::as<int>(l["cmt"]); J.nPhys = Rcpp::as<int>(l["nPhys"]); J.nSens = Rcpp::as<int>(l["nSens"]);
   if (J.q < 1 || J.q > 8 || J.p.out.size() != 1 || J.xS.size() != (size_t)J.nSt * J.nS || J.eta.size() != (size_t)J.q ||
       J.p.nIn != J.nSt + J.q + (int)J.plPar.size())
     Rcpp::stop("Hessian jets: inconsistent list");
