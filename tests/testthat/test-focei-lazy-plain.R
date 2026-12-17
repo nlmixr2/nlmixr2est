@@ -19,12 +19,33 @@ nmTest({
       cp ~ add(add.sd)
     })
   }
+  # (a Laplace fit of a Gaussian endpoint with an additive part and fast = FALSE runs on FOCEi's inner problem and keeps
+  # the plain models: the fast = FALSE case here has a proportional error)
+  .modProp <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      prop.sd <- 0.2
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ prop(prop.sd)
+    })
+  }
   .nDll <- function(.l) {
     length(unique(unlist(lapply(.l, function(.m) if (inherits(.m, "rxode2")) rxode2::rxDll(.m)))))
   }
   .lapFit <- function(fast) {
     suppressMessages(nlmixr2(
-      .mod,
+      if (fast) .mod else .modProp,
       nlmixr2data::theo_sd,
       "laplace",
       laplaceControl(fast = fast, maxOuterIterations = 0L, print = 0L, covMethod = "", calcTables = FALSE)
