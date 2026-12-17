@@ -59,6 +59,11 @@
   bounds, where the transform is `NaN`, e.g.
   `2 DV outside (0, 1) on logit endpoint 'p'` (#1674).
 
+- The exact outer Hessian of `outerOpt = "trust"` (main's and the one-sweep one,
+  `options(nlmixr2est.outerHessianSweep = TRUE)`) now serves AGQ with a finite
+  `agqLow`/`agqHi`, and with the option the covariance takes its R from the sweep
+  too.  These fits used to have no exact Hessian (#1835).
+
 ## Performance
 
 - `foceiControl(fast = TRUE)` with `outerOpt = "trust"`: `outerTrustHessian = "auto"`

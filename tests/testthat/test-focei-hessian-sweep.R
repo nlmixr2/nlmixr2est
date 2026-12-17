@@ -669,7 +669,75 @@ nmTest({
     expect_equal(.on$theta, .off$theta, tolerance = 1e-5)
   })
 
-  test_that("what stays uncovered says why once: the conditional determinant, a clamped AGQ grid", {
+  test_that("AGQ with an active agqLow/agqHi clamp: the sweep Hessian equals main's and the gradient's differences", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    # main's Hessian and central differences of the analytic gradient, at the start
+    .fdProbe <- function(...) {
+      .h <- NULL
+      .fd <- NULL
+      .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+        if (is.null(.h)) {
+          fn(par)
+          gr(par)
+          .h <<- control$hessian(par)
+          .fd <<- vapply(
+            seq_along(par),
+            function(j) {
+              .p <- par
+              .p[j] <- .p[j] + 1e-5
+              .m <- par
+              .m[j] <- .m[j] - 1e-5
+              fn(.p)
+              .gp <- gr(.p)
+              fn(.m)
+              (.gp - gr(.m)) / 2e-5
+            },
+            numeric(length(par))
+          )
+        }
+        list(x = par, convergence = 0L, message = "probe")
+      }
+      withr::with_options(list(nlmixr2est.outerHessianSweep = FALSE), {
+        suppressMessages(suppressWarnings(nlmixr2(
+          .sweepModel,
+          nlmixr2data::theo_sd,
+          "agq",
+          agqControl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 8L,
+            fast = TRUE,
+            nAGQ = 3L,
+            outerOpt = .probe,
+            rxControl = rxode2::rxControl(
+              method = "liblsoda",
+              atol = 1e-11,
+              rtol = 1e-11,
+              atolSens = 1e-11,
+              rtolSens = 1e-11
+            ),
+            ...
+          )
+        )))
+      })
+      list(h = .h, fd = .fd)
+    }
+    .free <- .sweepProbe(FALSE, "agq", agqControl, nAGQ = 3L)$h
+    # the node log-weights of theo_sd lie around -10 to -20 at the start: each bound clamps some of them
+    for (.a in list(list(agqLow = -10), list(agqHi = -15), list(agqLow = -14, agqHi = -9))) {
+      .on <- do.call(.sweepProbe, c(list(TRUE, "agq", agqControl, nAGQ = 3L), .a))
+      .off <- do.call(.fdProbe, .a)
+      expect_false(any(grepl("outer Hessian sweep", .on$msg, fixed = TRUE)))
+      expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+      # the clamp is active: the Hessian is not the free grid's
+      expect_gt(max(abs(.off$h - .free)) / max(abs(.free)), 0.1)
+      expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-9)
+      expect_lt(max(abs(.off$h - .off$fd)) / max(abs(.off$h)), 1e-6)
+    }
+  })
+
+  test_that("what stays uncovered says why once: the conditional determinant, AGQ without interaction", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     .say <- function(est, ctl, ...) {
       .m <- character(0)
@@ -703,9 +771,9 @@ nmTest({
       sum(grepl("outer Hessian sweep: the conditional determinant Hessian is not covered", .m, fixed = TRUE)),
       1L
     )
-    .m <- .say("agq", agqControl, nAGQ = 2L, agqLow = -4, agqHi = 4)
+    .m <- .say("agq", agqControl, nAGQ = 2L, interaction = FALSE)
     expect_equal(
-      sum(grepl("outer Hessian sweep: AGQ with a clamped grid (agqLow/agqHi) is not covered", .m, fixed = TRUE)),
+      sum(grepl("outer Hessian sweep: AGQ without interaction is not covered", .m, fixed = TRUE)),
       1L
     )
   })
