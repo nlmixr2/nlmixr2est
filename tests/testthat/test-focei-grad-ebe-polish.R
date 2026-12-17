@@ -150,11 +150,15 @@ nmTest({
       fd <- .ebePolishFd(f, nm)
       max(abs(g - fd)) / max(abs(fd))
     }
-    eNone <- err("none")
+    # the plain objective at an unpolished mode: its first-order error is not what the gradient differentiates
+    eNone <- withr::with_options(list(nlmixr2est.objLagrangian = FALSE), err("none"))
+    # the Lagrangian objective (the default here) is the objective the gradient is the derivative of
+    eLag <- err("none")
     eOne <- err("newton1")
     eNew <- err("newton")
-    # measured: none 4e-4, newton1 1e-9, newton 1e-9 (the finite difference's own noise)
+    # measured: none 4e-4, Lagrangian 7e-7, newton1 1e-9, newton 1e-9 (the finite difference's own noise)
     expect_gt(eNone, 1e-5)
+    expect_lt(eLag, 1e-5)
     expect_lt(eOne, 1e-6)
     expect_lt(eNew, 1e-6)
   })
