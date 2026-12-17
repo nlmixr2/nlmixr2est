@@ -475,9 +475,11 @@ nmTest({
     }
     .fD <- "f(depot) <- 1 / (1 + exp(-(tf + ETA[3])))"
     expect_identical(.foceiAdjointDoseKind(.facts(.d), .fD), "bolus")
-    expect_identical(.foceiAdjointDoseKind(.facts(.d), "rate(center) <- exp(a + ETA[3])"), "infusion")
+    .dm <- .d
+    .dm$RATE[2] <- -1
+    expect_identical(.foceiAdjointDoseKind(.facts(.dm), "rate(center) <- exp(a + ETA[3])"), "infusion")
     # a dose with no compartment counts for every compartment
-    .du <- .d
+    .du <- .dm
     .du$CMT[1] <- NA
     expect_match(.foceiAdjointDoseKind(.facts(.du), "rate(center) <- exp(a + ETA[3])"), "not covered")
     # an infusion into the compartment of the eta next to a bolus there: declined
