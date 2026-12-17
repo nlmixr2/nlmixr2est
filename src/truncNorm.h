@@ -2,7 +2,7 @@
 #define __TRUNCNORM_H__
 
 // Standard-normal truncated draw, ported from rxode2's rxRmvn machinery
-// (src/rxthreefry.cpp: ntail/tn/trandn), which is what backs
+// (src/rxthreefry.cpp: ntail/tn/trandn), which used to back
 // truncnorm()/censResid.h's CWRES simulation.  That version takes a raw
 // sitmo::threefry& engine, which nlmixr2est has no access to; here the SAME
 // algorithm draws from rxNormEng()/rxUnifEng() instead -- the per-thread,
