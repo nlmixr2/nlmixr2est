@@ -239,6 +239,10 @@
   .etaF <- .has("f")
   .etaLag <- .has("alag|lag")
   .etaR <- .has("rate|dur")
+  # a fixed rate or duration in the data overrides rate() / dur(): rxode2's tangent infusion would still move with it
+  if (.etaR && (isTRUE(.k$infFixed) || isTRUE(.k$infDur))) {
+    return("an eta in a modeled rate or duration with a fixed rate or duration in the data is not covered")
+  }
   .ss <- isTRUE(facts$ss) || isTRUE(facts$anySs)
   .inf <- isTRUE(.k$infRate) || isTRUE(.k$infDur)
   .fixedRate <- isTRUE(.k$infFixed) || (is.null(.k$infFixed) && isTRUE(.k$infRate))
