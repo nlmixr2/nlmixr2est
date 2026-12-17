@@ -23333,6 +23333,7 @@ struct GradPooledBlocks {
   arma::mat Rsig;
   arma::cube RsigDir;
   arma::mat dvSens;              // empty unless hasLam
+  arma::mat limSens;             // dLIMIT'/dlambda; empty unless hasLam and hasCens
   arma::ivec cens;               // empty unless hasCens
   arma::vec lim;
   arma::mat aRe, aRc, R0sig;     // FOCE only
@@ -23363,14 +23364,18 @@ static bool gradPooledStackFoce(GradPooledBlocks &B, const VaeOuterE &E,
 
 // CENS / LIMIT for one observation, on the transformed scale.  Takes the output vectors
 // rather than a stack struct so both stacked layouts share the one implementation.
+// dLimOut (when given) takes dLIMIT'/dlambda.
 static void gradPooledObsCens(rx_solving_options_ind *ind, int kk, int row, bool hasT,
                               double yj, double lam, double lo, double hi,
-                              arma::ivec &censOut, arma::vec &limOut) {
+                              arma::ivec &censOut, arma::vec &limOut, double *dLimOut) {
   censOut[row] = hasRxCens(rx) ? getIndCens(ind, kk) : 0;
   double lim = NA_REAL;
   if (hasRxLimit(rx)) {
     lim = getIndLimit(ind, kk);
-    if (!ISNA(lim) && R_FINITE(lim) && hasT) lim = _powerD(lim, lam, (int)yj, lo, hi);
+    if (!ISNA(lim) && R_FINITE(lim) && hasT) {
+      if (dLimOut != NULL) *dLimOut = _powerDLambda(lim, lam, (int)yj, lo, hi);
+      lim = _powerD(lim, lam, (int)yj, lo, hi);
+    }
   }
   limOut[row] = lim;
 }
@@ -23399,7 +23404,13 @@ static bool gradPooledStackDv(const FoceiGradPooledSetup &G, GradPooledBlocks &B
       jacSum += _powerDL(dv, lam, (int)yj, lo, hi);
     }
     if (B.hasCens) {
-      gradPooledObsCens(ind, kk, o0 + ko, G.hasT, yj, lam, lo, hi, B.cens, B.lim);
+      double dLim = 0.0;
+      gradPooledObsCens(ind, kk, o0 + ko, G.hasT, yj, lam, lo, hi, B.cens, B.lim,
+                        B.hasLam ? &dLim : NULL);
+      for (size_t L = 0; B.hasLam && dLim != 0.0 && L < G.lamDir.size(); ++L) {
+        int d = G.lamDir[L] - 1;
+        if (d >= 0 && d < nd) B.limSens(o0 + ko, d) = dLim;
+      }
     }
     ko++;
   }
@@ -23448,6 +23459,7 @@ static bool gradPooledBlocksSize(const FoceiGradPooledSetup &G,
   B.cens.zeros(B.hasCens ? totObs : 0);
   B.lim.set_size(B.hasCens ? totObs : 0);
   if (B.hasCens) B.lim.fill(NA_REAL);
+  B.limSens.zeros(B.hasLam && B.hasCens ? totObs : 0, B.hasLam && B.hasCens ? nd : 0);
   gradPooledBlocksSizeFoce(G, needE0, isFoce, nd, nsg, B);
   return true;
 }
@@ -24397,6 +24409,8 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // ---- stack ------------------------------------------------------------------------
   GradPooledBlocks B;
   if (!gradPooledStack(G, Es, E0s, needE0, isFoce, nsub, nd, nsg, B, jacSum)) return false;
+  // the AGQ kernel does not move a LIMIT with lambda (#2043)
+  if (isAgq && B.limSens.n_elem > 0 && arma::any(arma::vectorise(B.limSens) != 0.0)) return declineHere(32);
   const arma::ivec &off = B.off;
   const std::vector<int> &nobsAll = B.nobs;
 
@@ -24444,6 +24458,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       arma::cube RsigDiri = (nsg > 0) ? arma::cube(B.RsigDir.rows(o0, o1)) :
         arma::cube(o1 - o0 + 1, nd, 0);
       arma::mat dvi = B.hasLam ? arma::mat(B.dvSens.rows(o0, o1)) : arma::mat(o1 - o0 + 1, 0);
+      arma::mat limSi = B.limSens.n_cols > 0 ? arma::mat(B.limSens.rows(o0, o1)) : arma::mat(o1 - o0 + 1, 0);
       arma::ivec censi = B.hasCens ? arma::ivec(B.cens.subvec(o0, o1)) : arma::ivec();
       arma::vec limi = B.hasCens ? arma::vec(B.lim.subvec(o0, o1)) : arma::vec();
       arma::vec gi; arma::mat etaPi;
@@ -24485,7 +24500,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
         arma::mat aRei = B.aRe.rows(o0, o1), aRci = B.aRc.rows(o0, o1);
         arma::mat R0sigi = (nsg > 0) ? arma::mat(B.R0sig.rows(o0, o1)) : arma::mat(o1 - o0 + 1, 0);
         arma::vec lagLamF;
-        foceiGradSubjectFoceFR_(ai, Ai, aRei, aRci, R0sigi, dvi, censi, limi,
+        foceiGradSubjectFoceFR_(ai, Ai, aRei, aRci, R0sigi, dvi, limSi, censi, limi,
                                 B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
                                 ebesUse.row(i).t(), Oi, dOiEst, tr28,
                                 neta, nth, nsg, nom, dirThV, sigColV, B.fp, gi, etaPi, G.censOpt,
@@ -24499,7 +24514,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                                 neta, nd + nsg, nth + nsg, nom, dirP, gi, etaPi, gradInnerScore);
       } else {
         arma::vec lagLam;
-        foceiGradSubjectFR_(ai, Ai, aRi, ARi, Rsigi, RsigDiri, dvi, censi, limi, G.censOpt,
+        foceiGradSubjectFR_(ai, Ai, aRi, ARi, Rsigi, RsigDiri, dvi, limSi, censi, limi, G.censOpt,
                             B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
                             ebesKer.row(i).t(), Oi, dOiEst, tr28,
                             neta, nth, nsg, nom, dirThV, sigColV, gi, etaPi, gradInnerScore,
