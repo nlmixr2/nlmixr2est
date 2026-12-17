@@ -30,6 +30,10 @@ struct OdeModelReg {
   rx_peer_fns peer;
   // the model's splitBolus() targets (peer.splitBolus points here)
   std::vector<int> splitBolus;
+  // the model's state names (peer.state points here): its own forward-sensitivity layout in a solve on a pool another
+  // model sized, whichever model that is
+  std::vector<std::string> stateNames;
+  std::vector<const char *> statePtrs;
 #endif
   bool peerOk = false;
   const char *name = NULL;
@@ -394,6 +398,19 @@ static void odeSwapRegisterPeerSplit(OdeModelReg &r, const List &mv) {
   r.peer.splitBolus = r.splitBolus.empty() ? NULL : r.splitBolus.data();
   r.peer.splitBolusN = (int)r.splitBolus.size();
 }
+
+// the model's states by name: liblsoda's chord matrix of a peer is built from its own layout.  Without them the peer
+// that is the installed model solves with that layout and another one with the dense matrix, so the same model gave
+// different step sequences (objective differences at the solver tolerance) depending on which model sized the pool.
+static void odeSwapRegisterPeerState(OdeModelReg &r, const List &mv) {
+  CharacterVector st = as<CharacterVector>(mv["state"]);
+  r.stateNames.resize((size_t)st.size());
+  r.statePtrs.resize((size_t)st.size());
+  for (int i = 0; i < st.size(); ++i) r.stateNames[(size_t)i] = as<std::string>(st[i]);
+  for (size_t i = 0; i < r.stateNames.size(); ++i) r.statePtrs[i] = r.stateNames[i].c_str();
+  r.peer.state = r.statePtrs.empty() ? NULL : r.statePtrs.data();
+  r.peer.nState = (int)r.statePtrs.size();
+}
 #endif
 
 #ifdef RXODE2_SUBJCONST_API
@@ -425,6 +442,7 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
 #ifdef RXODE2_PEER_SOLVE_SLOT
   odeSwapRegisterPeer(_odeReg[slot], as<SEXP>(mv["trans"]), fns);
   odeSwapRegisterPeerSplit(_odeReg[slot], mv);
+  odeSwapRegisterPeerState(_odeReg[slot], mv);
 #endif
   odeSwapCheckInnerFamilyLayouts();
   for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) _odeReg[slot].adjLay[i] = -1;
@@ -624,6 +642,9 @@ void odeSwapClear(int slot) {
   m.parNames.clear();
   // the adjoint layout and the model facts of an earlier fit do not stay with a cleared slot
   m.parRead.clear(); m.splitBolus.clear(); m.nTan = 0; m.hasAdj = false;
+#ifdef RXODE2_PEER_SOLVE_SLOT
+  m.stateNames.clear(); m.statePtrs.clear();
+#endif
   for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) m.adjLay[i] = -1;
   if (_odeModels != R_NilValue) SET_VECTOR_ELT(_odeModels, slot, R_NilValue);
   if (_odeTrans != R_NilValue) SET_VECTOR_ELT(_odeTrans, slot, R_NilValue);

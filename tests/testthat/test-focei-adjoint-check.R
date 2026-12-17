@@ -91,6 +91,24 @@ nmTest({
     expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-3)
   })
 
+  test_that("the objective at fixed etas is the same solve with the adjoint on and off", {
+    .skipAdj()
+    # the objective comes from the inner model, 7 states in both modes (the outer model has 7 states with the adjoint,
+    # 20 forward); without the objective Lagrangian (its multiplier comes from each route's own second-order terms) the
+    # numbers are identical, not just close
+    withr::local_options(nlmixr2est.objLagrangian = FALSE)
+    .f <- .fitMsg(.ctl(TRUE, iter = 3L))$fit
+    .ui <- .uiPinTheta(.f$ui, .f)
+    for (.tol in c(1e-5, 6e-6)) {
+      .rc <- rxode2::rxControl(method = "liblsoda", atol = .tol, rtol = .tol, cores = 1L)
+      .o <- function(adj) .foceiObjGradRefit(.f, .ui, update = list(adjointGrad = adj, rxControl = .rc))
+      .o1 <- .o(TRUE)
+      .o0 <- .o(FALSE)
+      expect_identical(.o1$objective, .o0$objective)
+      expect_identical(.o1$etaObf$OBJI, .o0$etaObf$OBJI)
+    }
+  })
+
   test_that("a subject forced to fail the check is solved again at a tighter tolerance, one that never verifies takes the finite difference", {
     .skipAdj()
     on.exit(.setForce(NULL), add = TRUE)
