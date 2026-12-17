@@ -207,11 +207,7 @@ NULL
     collapse = "\n"
   )
   .modTxt <- .foceiPoolParamLine(.modTxt, character(0))
-  .augMod <- local({
-    .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
-    on.exit(options(.oO))
-    .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxLapH", eventSens = "jump", ui = ui))
-  })
+  .augMod <- .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxLapH", eventSens = "jump", ui = ui))
   .fst <- rxode2::rxModelVars(.augMod)$state
   .nz <- length(.zn)
   if (!identical(.fst[seq_len(.nz)], .zn)) {
