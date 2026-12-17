@@ -449,6 +449,15 @@ nmTest({
     .dn <- .d
     .dn$CMT <- c(1, 2, 2)
     expect_identical(.foceiAdjointDoseKindsByCmt(.dn, .st), .by)
+    # a factor compartment is read by its labels; a classic EVID by its compartment digits
+    .df <- .d
+    .df$CMT <- factor(.df$CMT, levels = c("center", "depot"))
+    expect_identical(.foceiAdjointDoseKindsByCmt(.df, .st), .by)
+    .dc <- .d
+    .dc$EVID <- c(101, 10201, 0)
+    .dc$CMT <- NULL
+    .dc$RATE <- NULL
+    expect_identical(.foceiAdjointDoseKindsByCmt(.dc, .st)[c("depot", "center")], .by[c("depot", "center")])
     .facts <- function(d, ss = FALSE) {
       list(
         dose = .foceiAdjointDoseKinds(d),

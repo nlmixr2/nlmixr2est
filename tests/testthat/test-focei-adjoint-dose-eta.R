@@ -222,6 +222,35 @@ nmTest({
     if (.foceiAdjointDoseCaps()[["etaFixedRateF"]]) {
       .checkFd(.mC, .simMixed(.mC), "tf")
     }
+    .mD <- .pk("dur(center) <- exp(tdur + eta.d)", "tdur <- 0.5", .e3("eta.d"))
+    .checkFd(.mD, .simMixed(.mD, rate = -2), "tdur")
+    # numeric compartments of a model whose states are numbered center first
+    .mN <- function() {
+      ini({
+        tka <- 0.3
+        tcl <- -1
+        tv <- 1.5
+        tf <- 0.4
+        eta.cl ~ 0.1
+        eta.v ~ 0.08
+        eta.f ~ 0.1
+        add.sd <- 0.2
+        prop.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        f(depot) <- 1 / (1 + exp(-(tf + eta.f)))
+        d/dt(center) <- ka * depot - cl / v * center
+        d/dt(depot) <- -ka * depot
+        cp <- center / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .dN <- .simMixed(.mN)
+    .dN$CMT <- ifelse(.dN$CMT == "depot", 2L, 1L)
+    .checkFd(.mN, .dN, "tf")
     # with steady state the other compartment's infusion counts: declined and named
     .msg <- character(0)
     .f <- withCallingHandlers(

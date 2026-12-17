@@ -144,8 +144,9 @@
 
 #' The dose kinds of the data, by dosing compartment
 #'
-#' `.foceiAdjointDoseKinds()` of the dose records into each compartment; records whose compartment cannot be named
-#' (no `CMT`, an unknown number) are under `.unknown` and count for every compartment.
+#' `.foceiAdjointDoseKinds()` of the dose records into each compartment (`CMT`, or the digits of a classic `EVID`);
+#' records whose compartment cannot be named (no `CMT`, an unknown number) are under `.unknown` and count for every
+#' compartment.
 #' @param data the fit's data
 #' @param states the model's states, in compartment-number order
 #' @return named list, or `NULL` when the data cannot be read
@@ -157,6 +158,11 @@
   }
   .cmt <- if ("CMT" %in% names(.rd)) trimws(as.character(.rd[["CMT"]])) else rep(NA_character_, nrow(.rd))
   .num <- suppressWarnings(as.integer(.cmt))
+  # a classic EVID (> 100) carries its compartment in the hundreds (and 100000s) digits
+  .evid <- if ("EVID" %in% names(.rd)) suppressWarnings(as.numeric(.rd[["EVID"]])) else rep(NA_real_, nrow(.rd))
+  .cls <- !is.na(.evid) & .evid > 100
+  .num[.cls] <- as.integer((.evid[.cls] %/% 100) %% 100 + 100 * (.evid[.cls] %/% 100000))
+  .cmt[.cls] <- NA_character_
   .byNum <- !is.na(.num) & .num >= 1L & .num <= length(states)
   .cmt[.byNum] <- states[.num[.byNum]]
   .cmt[is.na(.cmt) | !(.cmt %in% states)] <- ".unknown"
