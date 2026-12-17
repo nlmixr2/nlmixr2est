@@ -219,10 +219,8 @@ nmTest({
     expect_false(identical(rxUiGet.foceiModelDigest(list(.ui, TRUE)), .d0))
   })
 
-  test_that("fast=TRUE downgrades for a CENSORED llik endpoint (#992)", {
-    # the exact 2nd-order inner Hessian (rx__d2pred_) and the augmented
-    # outer-gradient model both differentiate the UNCENSORED log-density, which
-    # doCensT1() replaces for a censored row
+  test_that("fast=TRUE stays on for a CENSORED cauchy endpoint (#992, #1911)", {
+    # the outer model carries a censored t/cauchy row's prediction and variance (#1911)
     .f <- function() {
       ini({
         tka <- 0.45
@@ -256,11 +254,11 @@ nmTest({
     expect_true(.fastOf(.d))
     .m3 <- .d
     .m3$CENS <- ifelse(.m3$EVID == 0 & .m3$DV < 3, 1L, 0L)
-    expect_false(.fastOf(.m3))
-    # M2 (LIMIT only, nothing flagged censored) counts too
+    expect_true(.fastOf(.m3))
+    # M2 (LIMIT only, nothing flagged censored) too
     .m2 <- .d
     .m2$LIMIT <- ifelse(.m2$EVID == 0, 0.25, NA_real_)
-    expect_false(.fastOf(.m2))
+    expect_true(.fastOf(.m2))
   })
 
   test_that("censoring is no longer reported as ignored for focei t()/cauchy()", {
