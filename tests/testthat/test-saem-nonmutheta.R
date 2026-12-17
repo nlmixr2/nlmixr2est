@@ -372,7 +372,7 @@ test_that("nonMuThetaOpt='newton' uses the fallback refinement when the fit has 
 })
 
 # Arm the score check, run a short newton fit, return list(fit, grad, fd)
-.newtonScoreCheck <- function(mod, data) {
+.newtonScoreCheck <- function(mod, data, ...) {
   saemPhi0NewtonCheck_(TRUE)
   on.exit(saemPhi0NewtonCheck_(FALSE))
   .fit <- suppressWarnings(nlmixr2(
@@ -387,7 +387,8 @@ test_that("nonMuThetaOpt='newton' uses the fallback refinement when the fit has 
       covMethod = "",
       seed = 1042,
       nonMuThetaOpt = "newton",
-      rxControl = rxode2::rxControl(rtol = 1e-10, atol = 1e-10)
+      rxControl = rxode2::rxControl(rtol = 1e-10, atol = 1e-10),
+      ...
     )
   ))
   c(list(fit = .fit), saemPhi0NewtonCheck_(FALSE))
@@ -444,6 +445,219 @@ test_that("the newton score of a multi-endpoint lnorm model matches finite diffe
   expect_true(any(grepl("numerical (newton): tka, tec50", .r$fit$runInfo, fixed = TRUE)))
   expect_length(.r$grad, 2L)
   expect_equal(.r$grad, .r$fd, tolerance = 1e-3)
+})
+
+test_that("the newton step keeps a matExp() model on the matrix exponential", {
+  skip_on_cran()
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      matExp()
+      k_depot_central <- exp(tka)
+      k_central_output <- exp(tcl + eta.cl) / exp(tv)
+      cp <- central / exp(tv)
+      cp ~ add(add.sd)
+    })
+  }
+  .txt <- suppressMessages(.saemModelText(list(rxode2::rxode2(.mod)), sensPars = c("tka", "tv")))
+  expect_true(grepl("matExp()", .txt, fixed = TRUE))
+  expect_false(grepl("d/dt(", .txt, fixed = TRUE))
+  .rx <- suppressMessages(rxode2::rxode2(.txt))
+  expect_identical(rxode2::rxParam(.rx), c("tka", "tcl", "tv"))
+  .ev <- rxode2::et(amt = 320, cmt = "depot")
+  .ev <- rxode2::et(.ev, c(0.5, 1, 2, 4, 8, 12, 24))
+  .p0 <- c(tka = 0.45, tcl = 1, tv = 3.45)
+  .s <- rxode2::rxSolve(.rx, .p0, .ev, method = "indLin")
+  .base <- suppressMessages(rxode2::rxode2(.saemModelText(list(rxode2::rxode2(.mod)))))
+  expect_equal(.s$rx_pred_, rxode2::rxSolve(.base, .p0, .ev, method = "indLin")$rx_pred_, tolerance = 1e-8)
+  for (.k in 1:2) {
+    .nm <- c("tka", "tv")[.k]
+    .pu <- .p0
+    .pd <- .p0
+    .pu[.nm] <- .pu[.nm] + 1e-5
+    .pd[.nm] <- .pd[.nm] - 1e-5
+    .fd <- (rxode2::rxSolve(.rx, .pu, .ev, method = "indLin")$rx_pred_ -
+      rxode2::rxSolve(.rx, .pd, .ev, method = "indLin")$rx_pred_) /
+      2e-5
+    expect_equal(.s[[paste0("rx_dpred_", .k, "_")]], .fd, tolerance = 1e-6)
+  }
+  .r <- .newtonScoreCheck(.mod, nlmixr2data::theo_sd)
+  expect_true(any(grepl("numerical (newton): tka, tv", .r$fit$runInfo, fixed = TRUE)))
+  expect_equal(.r$grad, .r$fd, tolerance = 1e-4)
+})
+
+.matExpMtimeMod <- function(swTime) {
+  .f <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45; tsw <- log(4)
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      matExp()
+      mtime(t1) <- SWTIME
+      k_depot_central <- exp(tka)
+      k_central_output <- exp(tcl + eta.cl) / exp(tv)
+      cp <- central / exp(tv)
+      if (t >= t1) cp <- exp(tsw - 2) * central / exp(tv)
+      cp ~ add(add.sd)
+    })
+  }
+  body(.f) <- do.call(substitute, list(body(.f), list(SWTIME = swTime)))
+  .f
+}
+
+test_that("the newton step of a matExp() model with mtime() matches finite differences", {
+  skip_on_cran()
+  # rxSensMatExp() copies mtime() into the matExp() block; a second
+  # declaration made the newton model fail to load
+  .r <- .newtonScoreCheck(.matExpMtimeMod(4), nlmixr2data::theo_sd)
+  expect_true(any(grepl("numerical (newton): tka, tv, tsw", .r$fit$runInfo, fixed = TRUE)))
+  expect_length(.r$grad, 3L)
+  expect_equal(.r$grad, .r$fd, tolerance = 1e-3)
+})
+
+test_that("a matExp() mtime() moving with a newton theta falls back to nelder-mead", {
+  skip_on_cran()
+  # rxode2 has no moving-mtime() event sensitivity for matExp(); the fit must
+  # fall back instead of erroring
+  .fit <- suppressWarnings(nlmixr2(
+    .matExpMtimeMod(quote(exp(tsw))),
+    nlmixr2data::theo_sd,
+    est = "saem",
+    control = saemControl(nBurn = 2, nEm = 2, print = 0, calcTables = FALSE, covMethod = "", seed = 1042)
+  ))
+  expect_true(any(grepl("numerical (nelderMead): tka, tv, tsw", .fit$runInfo, fixed = TRUE)))
+})
+
+test_that("the newton score of a matExp() Michaelis-Menten model matches finite differences", {
+  skip_on_cran()
+  # an indLin() forcing term flattens to d/dt(), so its sensitivities are ODEs
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tvmax <- log(60); tkm <- log(40); tv <- 3.45
+      eta.v ~ 0.09
+      add.sd <- 0.7
+    })
+    model({
+      matExp()
+      k_depot_central <- exp(tka)
+      indLin(central) <- -exp(tvmax) * central / (exp(tkm) + central)
+      cp <- central / exp(tv + eta.v)
+      cp ~ add(add.sd)
+    })
+  }
+  .r <- .newtonScoreCheck(.mod, nlmixr2data::theo_sd)
+  expect_true(any(grepl("numerical (newton): tka, tvmax, tkm", .r$fit$runInfo, fixed = TRUE)))
+  expect_equal(.r$grad, .r$fd, tolerance = 1e-3)
+})
+
+# theo_sd censored below 2 (M3), optionally with a LIMIT of 0 (M4)
+.newtonCensData <- function(limit = FALSE) {
+  .d <- nlmixr2data::theo_sd
+  .obs <- .d$EVID == 0
+  .d$CENS <- 0
+  .d$CENS[.obs & .d$DV < 2] <- 1
+  .d$DV[.d$CENS == 1] <- 2
+  if (limit) {
+    .d$LIMIT <- ifelse(.d$CENS == 1, 0, NA_real_)
+  }
+  .d
+}
+
+.newtonCensMod <- function(err, extraIni = "") {
+  eval(parse(
+    text = sprintf(
+      "function() {
+      ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; add.sd <- 0.7; %s
+        eta.cl ~ 0.3 })
+      model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+        cp <- linCmt(); %s })
+    }",
+      extraIni,
+      err
+    )
+  ))
+}
+
+test_that("the newton score of a censored general likelihood matches finite differences", {
+  skip_on_cran()
+  skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
+  for (.lim in c(FALSE, TRUE)) {
+    .r <- .newtonScoreCheck(.newtonCensMod("cp ~ add(add.sd) + dnorm()"), .newtonCensData(.lim))
+    .info <- paste("LIMIT:", .lim)
+    expect_true(any(grepl("numerical (newton): tka, tv", .r$fit$runInfo, fixed = TRUE)), info = .info)
+    expect_length(.r$grad, 2L)
+    expect_equal(.r$grad, .r$fd, tolerance = 1e-4, info = .info)
+  }
+  .r <- .newtonScoreCheck(.newtonCensMod("cp ~ add(add.sd) + dt(nu)", "nu <- fix(5)"), .newtonCensData())
+  expect_true(any(grepl("numerical (newton): tka, tv", .r$fit$runInfo, fixed = TRUE)))
+  expect_equal(.r$grad, .r$fd, tolerance = 1e-4)
+  # an estimated nu is updated stochastically, so tka and tv keep an exact step
+  .r <- .newtonScoreCheck(.newtonCensMod("cp ~ add(add.sd) + dt(nu)", "nu <- 5"), .newtonCensData())
+  expect_true(any(grepl("numerical (newton): tka, tv", .r$fit$runInfo, fixed = TRUE)))
+  expect_equal(.r$grad, .r$fd, tolerance = 1e-4)
+})
+
+test_that("the censored newton model declines a phi0 that moves the t() degrees of freedom", {
+  skip_on_cran()
+  skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
+  # dCensT1() has no nu derivative, so there is no exact score
+  .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.newtonCensMod("cp ~ add(add.sd) + dt(nu)", "nu <- 5")))
+  assign(".saemCensOut", 1L, envir = .ui)
+  .txt <- function(p) suppressMessages(.saemModelText(list(.ui), sensPars = p))
+  expect_null(.txt(c("tka", "tv", "nu")))
+  .t <- .txt(c("tka", "tv"))
+  expect_true(grepl("rx_dcmu_2_=", .t, fixed = TRUE))
+  expect_true(grepl("rx_dcsd_2_=0", .t, fixed = TRUE))
+})
+
+# two-component clearance mixture scored by a t() general likelihood
+.newtonMixMod <- function() {
+  ini({
+    tka <- log(1.57); tcl1 <- log(2); tcl2 <- log(4); tv <- log(31.5)
+    p1 <- 0.5
+    eta.cl ~ 0.1
+    add.sd <- 0.7
+    nu <- fix(5)
+  })
+  model({
+    ka <- exp(tka)
+    cl <- mix(exp(tcl1 + eta.cl), p1, exp(tcl2 + eta.cl))
+    v <- exp(tv)
+    cp <- linCmt()
+    cp ~ add(add.sd) + dt(nu)
+  })
+}
+
+test_that("the newton score of a general-likelihood mixture matches finite differences", {
+  skip_on_cran()
+  skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
+  # fixed membership ("regress") and responsibility-weighted soft EM; theo_sd
+  # leaves a component empty, so "regress" falls back to soft EM here
+  # MSAEM keeps its trajectory in phiM rather than the per-component chains
+  for (.m in c("regress", "regularized", "msaem")) {
+    .ctl <- if (.m == "msaem") list(mixSampleMethod = .m) else list(mixProbMethod = .m)
+    .r <- do.call(.newtonScoreCheck, c(list(.newtonMixMod, nlmixr2data::theo_sd), .ctl))
+    expect_true(any(grepl("numerical (newton): tka", .r$fit$runInfo, fixed = TRUE)), info = .m)
+    expect_equal(.r$grad, .r$fd, tolerance = 1e-4, info = .m)
+  }
+})
+
+test_that("a normal-model mixture keeps its stochastic non-mu theta update", {
+  skip_on_cran()
+  .mod <- .newtonMixMod |> model(cp ~ add(add.sd))
+  .f <- suppressWarnings(nlmixr2(
+    .mod,
+    nlmixr2data::theo_sd,
+    est = "saem",
+    control = saemControl(nBurn = 2, nEm = 2, print = 0, calcTables = FALSE, covMethod = "", seed = 1042)
+  ))
+  expect_true(any(grepl("stochastic: tka, tv", .f$runInfo, fixed = TRUE)))
 })
 
 test_that("nonMuThetaOpt='newton' is skipped when there is no non-mu theta to step", {
