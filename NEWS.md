@@ -272,10 +272,12 @@
   bioavailability, lag, rate and duration (an eta in a bioavailability or lag
   for bolus and data-duration infusion records without steady state; no eta in
   the rate or duration of an infusion), steady-state doses (`SS = 1`), several
-  endpoints, an eta in an initial condition and FOCE+ are covered.  A fit the
+  endpoints, an eta in an initial condition, a fixed `mtime()` (constants or
+  subject-constant covariates) and FOCE+ are covered.  A fit the
   route does not cover (another solver, `SS = 2`, a lag time with steady-state
   or additional (`ADDL`) doses, a modeled rate or duration with steady-state
-  doses, replace/multiply records, `linCmt()`, `delay()`, AGQ, `ll()`
+  doses, replace/multiply records, `linCmt()`, `delay()`, an `mtime()` or time
+  switch that moves with a parameter (#1877), AGQ, `ll()`
   endpoints, ...) says why once and runs on the forward gradient; an rxode2 that
   reports the dose cases fixed (`rxode2:::.rxAdjointDoseFixes()`) covers `SS = 2`, a
   lag time with steady-state or `ADDL` doses and a modeled rate or duration with
@@ -340,6 +342,7 @@
   family by name, saying whether it uses the gradient, so
   `foceiControl(outerOpt = "<name>")` can use it.  The built-in optimizers are
   registered the same way; the extending vignette shows how.
+
 - `foceiControl(etaPriorWeight=)` weights the random-effect prior of the
   individual objective for `est = "posthoc"`: a scalar, or one value per eta,
   giving the prior `eta' W Omega^-1 W eta` with `W = diag(sqrt(w))`.  Weights

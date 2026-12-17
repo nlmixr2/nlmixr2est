@@ -319,12 +319,28 @@
         "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
       }
     },
-    # read from the model text, before the symbolic step that cannot expand either one
-    delay = function(x) if (.foceiModelCalls(x$ui, "delay")) "delay() is not covered",
-    mtime = function(x) if (.foceiModelCalls(x$ui, "mtime")) "mtime() (a model-defined event time) is not covered"
+    # read from the model text, before the symbolic step that cannot expand it
+    delay = function(x) if (.foceiModelCalls(x$ui, "delay")) "delay() is not covered"
   ),
   text = list(
     delay = function(x) if (length(x$pastLines)) "delay() is not covered",
+    # an event time that moves with a parameter needs a time-jump term rxode2's sweep does not have (rxode2
+    # itself refuses one); a fixed one (constants, covariates) is only a stop.  `x$mtime` holds the generated
+    # mtime() lines, the time switches rxode2 declares for `t >= g(theta, eta)` included
+    mtime = function(x) {
+      # (the prologue lines that ride with them, rx_time_pk among them, are not event times)
+      .rhs <- sub("^[^~=]*[~=]", "", grep("^\\s*mtime\\(", x$mtime, value = TRUE))
+      if (any(grepl("(^|[^A-Za-z0-9_.])(THETA|ETA)(\\[|_)[0-9]+", .rhs))) {
+        return("an mtime() or time switch moving with a parameter is not covered")
+      }
+      # the fixed value is inlined into the expansion (.foceiAdjointMtimeInline()), which reads it at every step
+      .re <- paste0(
+        "(^|[^A-Za-z0-9_.])(",
+        paste(c("t", "time", "tad", "tafd", "tlast", "tfirst", x$facts$tv), collapse = "|"),
+        ")($|[^A-Za-z0-9_.])"
+      )
+      if (any(grepl(.re, .rhs))) "an mtime() reading time or a time-varying covariate is not covered"
+    },
     pkTime = function(x) {
       if (any(grepl("(?<![A-Za-z0-9_.])rx_time_pk(?![A-Za-z0-9_.])", c(x$lines, x$dose), perl = TRUE))) {
         "time in a statement that reads no state is not covered"
@@ -523,6 +539,29 @@
   .r
 }
 
+#' Write each fixed `mtime()` variable as its value in the text the adjoint expands
+#'
+#' The variable is defined by the `mtime()` line of the model's prologue, which neither the expansion nor its
+#' companion sees; its value (constants and covariates only, a moving one is declined) is read directly.  The
+#' last declaration goes first: one may read an earlier one, whose own pass then expands it.
+#' @param modTxt augmented-model body
+#' @param mtime the model's generated `mtime()` lines
+#' @return `modTxt` with each mtime variable replaced by its parenthesized value
+#' @noRd
+.foceiAdjointMtimeInline <- function(modTxt, mtime) {
+  .re <- "^\\s*mtime\\(\\s*([A-Za-z._][A-Za-z0-9._]*)\\s*\\)\\s*[~=]\\s*(.*?);?\\s*$"
+  for (.l in rev(grep(.re, .foceiUnbracket(mtime), value = TRUE, perl = TRUE))) {
+    .v <- gsub(".", "\\.", sub(.re, "\\1", .l, perl = TRUE), fixed = TRUE)
+    modTxt <- gsub(
+      paste0("(?<![A-Za-z0-9_.])", .v, "(?![A-Za-z0-9_.])"),
+      paste0("(", sub(.re, "\\2", .l, perl = TRUE), ")"),
+      modTxt,
+      perl = TRUE
+    )
+  }
+  modTxt
+}
+
 #' Replace the augmented model by its adjoint expansion
 #'
 #' Renames the eta-sensitivity states (`rx__sens_<x>_BY_<eta>__`) to base states `rx_as_<x>_<eta>`,
@@ -536,19 +575,21 @@
 #' @param dose dosing-modifier lines
 #' @param pastLines delay() history lines
 #' @param split `.foceiAdjointSplit()`
+#' @param mtime the model's generated `mtime()` lines
 #' @return list(text, ...) the expansion's metadata, or the reason it declines (character)
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split) {
+.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0)) {
   modTxt <- .foceiUnbracket(modTxt)
   dose <- .foceiUnbracket(dose)
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
   .why <- .foceiAdjointDeclines(
     "text",
-    list(lines = .lines, dose = dose, pastLines = pastLines, mfDirs = mfDirs, facts = split$facts)
+    list(lines = .lines, dose = dose, pastLines = pastLines, mfDirs = mfDirs, facts = split$facts, mtime = mtime)
   )
   if (!is.null(.why)) {
     return(.why)
   }
+  modTxt <- .foceiAdjointMtimeInline(modTxt, mtime)
   .sens <- function(.x, .p) paste0("rx__sens_", .x, "_BY_", .p, "__")
   .ren <- character(0)
   for (.x in st) {
