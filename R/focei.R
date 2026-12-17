@@ -3475,11 +3475,17 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #'
 #' Neither package has a release with the second-order `linCmt()` support yet, so
 #' the requirement cannot be stated as a version in DESCRIPTION: the fit says so,
-#' naming the package that lacks it.
+#' naming the package that lacks it.  Silent when the model's own `f()` or
+#' `cmt(0)` keeps it from the analytic gradient, which no update fixes.
+#' @param ui rxode2 ui
 #' @return invisible `TRUE` when it warned
 #' @noRd
-.foceiLinCmtWarnOldLincmt <- function() {
-  if (isTRUE(.foceiLinCmtWarned$old)) {
+.foceiLinCmtWarnOldLincmt <- function(ui) {
+  if (
+    isTRUE(.foceiLinCmtWarned$old) ||
+      .foceiLinCmtDoseModeled(ui, "f") ||
+      .foceiLinCmtIniModeled(ui)
+  ) {
     return(invisible(FALSE))
   }
   .ver <- function(pkg) {
@@ -7116,7 +7122,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # re-attempting the symengine build on every outer-gradient call.
   if (isTRUE(.control$fast) && .foceiLinCmtNoSecondOrder(.ui)) {
     .minfo("linCmt() model: the analytic 'fast' gradient does not apply -- using fast = FALSE")
-    .foceiLinCmtWarnOldLincmt()
+    .foceiLinCmtWarnOldLincmt(.ui)
     .control <- .foceiDowngradeFast(.control)
   }
   if (isTRUE(.control$fast) && .foceiUsesLagVar(.ui)) {

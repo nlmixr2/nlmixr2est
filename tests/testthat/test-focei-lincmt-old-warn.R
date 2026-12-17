@@ -1,4 +1,17 @@
 nmTest({
+  .ui <- rxode2::rxode2(function() {
+    ini({
+      tcl <- 1
+      tv <- 3.45
+      add.sd <- 0.7
+    })
+    model({
+      cl <- exp(tcl)
+      v <- exp(tv)
+      linCmt() ~ add(add.sd)
+    })
+  })
+
   .resetOldWarn <- function(env = parent.frame()) {
     .old <- .foceiLinCmtWarned$old
     withr::defer(assign("old", .old, envir = .foceiLinCmtWarned), envir = env)
@@ -11,9 +24,9 @@ nmTest({
       .foceiLinCmtHasModelHess = function() FALSE,
       .foceiLinCmtHasRxBd2 = function() TRUE
     )
-    expect_warning(.r <- .foceiLinCmtWarnOldLincmt(), "rxode2lincmt .* lacks linCmtModelHess")
+    expect_warning(.r <- .foceiLinCmtWarnOldLincmt(.ui), "rxode2lincmt .* lacks linCmtModelHess")
     expect_true(.r)
-    expect_warning(.r <- .foceiLinCmtWarnOldLincmt(), NA)
+    expect_warning(.r <- .foceiLinCmtWarnOldLincmt(.ui), NA)
     expect_false(.r)
   })
 
@@ -23,7 +36,7 @@ nmTest({
       .foceiLinCmtHasModelHess = function() TRUE,
       .foceiLinCmtHasRxBd2 = function() FALSE
     )
-    expect_warning(.r <- .foceiLinCmtWarnOldLincmt(), "^rxode2 .* lacks [.]rxLinCmtBd2")
+    expect_warning(.r <- .foceiLinCmtWarnOldLincmt(.ui), "^rxode2 .* lacks [.]rxLinCmtBd2")
     expect_true(.r)
   })
 
@@ -34,7 +47,7 @@ nmTest({
         .foceiLinCmtHasModelHess = function() .hess,
         .foceiLinCmtHasRxBd2 = function() !.hess
       )
-      .w <- tryCatch(.foceiLinCmtWarnOldLincmt(), warning = function(w) conditionMessage(w))
+      .w <- tryCatch(.foceiLinCmtWarnOldLincmt(.ui), warning = function(w) conditionMessage(w))
       expect_lt(nchar(.w), 75L)
     }
   })
@@ -45,8 +58,35 @@ nmTest({
       .foceiLinCmtHasModelHess = function() TRUE,
       .foceiLinCmtHasRxBd2 = function() TRUE
     )
-    expect_warning(.r <- .foceiLinCmtWarnOldLincmt(), NA)
+    expect_warning(.r <- .foceiLinCmtWarnOldLincmt(.ui), NA)
     expect_false(.r)
+  })
+
+  test_that("a modeled f() loses 'fast' whatever the versions: no update warning", {
+    .resetOldWarn()
+    local_mocked_bindings(
+      .foceiLinCmtHasModelHess = function() FALSE,
+      .foceiLinCmtHasRxBd2 = function() TRUE
+    )
+    .f <- rxode2::rxode2(function() {
+      ini({
+        tcl <- 1
+        tv <- 3.45
+        tf <- 0
+        add.sd <- 0.7
+      })
+      model({
+        cl <- exp(tcl)
+        v <- exp(tv)
+        f(central) <- exp(tf)
+        linCmt() ~ add(add.sd)
+      })
+    })
+    expect_true(.foceiLinCmtDoseModeled(.f, "f"))
+    expect_warning(.r <- .foceiLinCmtWarnOldLincmt(.f), NA)
+    expect_false(.r)
+    # the flag stays unset, so a plain linCmt() fit still warns
+    expect_warning(.foceiLinCmtWarnOldLincmt(.ui), "lacks linCmtModelHess")
   })
 
   test_that("a fast = TRUE linCmt() fit downgraded for an old rxode2lincmt reports why", {
