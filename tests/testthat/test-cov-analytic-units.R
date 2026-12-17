@@ -29,6 +29,10 @@ nmTest({
     expect_false(.foceiAnalyticLambdaLimit(.mk("fixed"), .lim))
     expect_false(.foceiAnalyticLambdaLimit(.mk("est"), data.frame(LIMIT = c(NA, Inf))))
     expect_false(.foceiAnalyticLambdaLimit(.mk("est"), data.frame(CENS = c(0, 1))))
+    expect_true(.foceiAnalyticHasCens(.lim))
+    expect_false(.foceiAnalyticHasCens(data.frame(LIMIT = c(NA, Inf), CENS = 0)))
+    expect_match(.foceiAnalyticDataDecline(.mk("est"), .lim, TRUE), "estimated lambda with LIMIT")
+    expect_null(.foceiAnalyticDataDecline(.mk("fixed"), .lim, TRUE))
   })
 
   test_that(".foceiAnalyticNote() keeps a detail on one line, and NULL clears it", {

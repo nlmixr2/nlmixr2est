@@ -101,7 +101,11 @@ nmTest({
       fixed = TRUE
     )
     expect_false(grepl("analytic", ph$covMethod, fixed = TRUE))
-    expect_message(expect_null(.foceiCovAnalyticCalc(ph)), "estimated lambda with LIMIT", fixed = TRUE)
+    expect_message(
+      expect_null(suppressWarnings(.foceiCovAnalyticCalc(ph))),
+      "estimated lambda with LIMIT",
+      fixed = TRUE
+    )
   })
 
   test_that("estimated lambda with LIMIT rows: AGQ keeps the finite-difference gradient", {
