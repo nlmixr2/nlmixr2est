@@ -22059,6 +22059,7 @@ struct AdjSub {
   arma::uvec floored;
   std::vector<double> out;   // the swept thetas' quadratures
   arma::vec lam;             // objective Lagrangian multiplier H^-1 u = mu - 2 H^-1 G (FOCEI)
+  bool hBad = false;         // the Hessian quadratures are not symmetric: the solve did not resolve them
   FoceiAdj K;
 };
 // What a seeded solve is for: eta-hat's gradient (q Hessian-row sets and the gradient set in one backward pass),
@@ -23778,6 +23779,24 @@ static void adjCbLam(const arma::mat &H, const arma::vec &ehat, const arma::mat 
   arma::vec x;
   if (Gs.is_finite() && arma::solve(x, H, Gs) && x.is_finite()) S.lam = S.K.mu - 2.0 * x;
 }
+// The exact Hessian of the objective is symmetric, and so is its quadrature to the solve's tolerance.  The reversal
+// check of rxode2 covers the first derivatives (d x / d eta) only; the second-order quadratures of a stiff mode can go
+// wrong where it passes (one subject's H off-diagonal 25.7 against 2.33, the other subjects' within 1e-3).  The
+// asymmetry relative to the largest entry, above 100 rtol (the solve's own, floor 1e-6), flags the subject.
+static bool adjHessAsymmetric(const arma::mat &H) {
+  double a0 = NA_REAL, r0 = NA_REAL;
+  rxGetSolveAtolRtol(&a0, &r0);
+  const double thr = std::max(100.0 * (R_FINITE(r0) ? r0 : 1e-5), 1e-6);
+  const double sc = arma::abs(H).max();
+  return !(arma::abs(H - H.t()).max() <= thr * sc);
+}
+// H symmetrized (not for foce+: its score Jacobian is not symmetric); false: flagged for a tighter solve
+static bool adjHessSymmetrize(arma::mat &H, bool live, AdjSub &S) {
+  if (live) return true;
+  if (adjHessAsymmetric(H)) { S.hBad = true; return false; }
+  H = 0.5 * (H + H.t());
+  return true;
+}
 // adjEta read: the exact Hessian H, the mode's sensitivity mu and the swept thetas from the sets' quadratures
 static void adjCbReadEta(int cSub, int nSet, int neta, int nAdj, int np, const double *grad, const AdjCtx &X,
                          AdjSub &S, int &ok) {
@@ -23787,7 +23806,7 @@ static void adjCbReadEta(int cSub, int nSet, int neta, int nAdj, int np, const d
   for (int k = 0; k < nSet; ++k)
     for (int p = 0; p < np; ++p) Q(k, p) = grad[(size_t)k * np + p];
   arma::mat H = *X.Oi + Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
-  if (!M.live) H = 0.5 * (H + H.t());
+  if (!adjHessSymmetrize(H, M.live, S)) return;
   if (!H.is_finite()) return;
   S.C = H;   // the exact Hessian (a FOCE Newton iteration reads it)
   if (M.foce && !M.live) { S.Ra = E.a.each_col() % S.K.rfR; S.Ra.rows(S.floored).zeros(); }
@@ -23863,6 +23882,10 @@ static std::vector<int> adjChkReadStat(int nsub, const std::vector<std::pair<int
   }
   return cur;
 }
+// a subject whose Hessian quadratures were not symmetric failed the check like one rxode2 flagged
+static void adjChkHessFlag(const std::vector<AdjSub> &S, std::vector<int> &st) {
+  for (size_t i = 0; i < st.size(); ++i) if (S[i].hBad) st[i] = 2;
+}
 // flag the subjects whose check failed (status 2) for a re-solve; their count
 static int adjChkMarkRedo(const std::vector<int> &st, std::vector<char> &redo) {
   int k = 0;
@@ -23903,6 +23926,7 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
                          std::vector<AdjSub> &S, std::vector<char> &pre, std::vector<int> &ok) {
   const std::vector<std::pair<int, int> > force = adjChkForce();
   std::vector<int> st = adjChkReadStat(nsub, force, 0, nullptr, ok);
+  adjChkHessFlag(S, st);
   adjChkCountFirst(nsub, ok, st);
   double a0 = NA_REAL, r0 = NA_REAL;
   rxGetSolveAtolRtol(&a0, &r0);
@@ -23921,7 +23945,9 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
       outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, &redo);
       rxSetSolveAtolRtol(a0, r0);
     }
-    adjChkUpdateStat(adjChkReadStat(nsub, force, rung, &redo, ok), redo, ok, st);
+    std::vector<int> cur = adjChkReadStat(nsub, force, rung, &redo, ok);
+    adjChkHessFlag(S, cur);
+    adjChkUpdateStat(cur, redo, ok, st);
   }
   adjChkMarkFailed(nsub, st, ok);
 }
