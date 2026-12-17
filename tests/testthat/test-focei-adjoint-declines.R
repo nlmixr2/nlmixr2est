@@ -134,7 +134,7 @@ nmTest({
     .decline(.base, .mdv, "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered")
   })
 
-  test_that("time in a statement that reads no state and a dosing modifier reading time are declined and named", {
+  test_that("time in a statement that reads no state and the dosing modifiers reading time it does not serve are named", {
     .skipDisc()
     .pk <- .mk(
       .ini,
@@ -158,7 +158,32 @@ nmTest({
     .dd$TIME <- 12
     .d <- rbind(.d, .dd)
     .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
-    .decline(.td, .d, "a dosing modifier reading time or a time-varying covariate is not covered")
+    # a bioavailability of bolus doses reading time is covered (#1829)
+    expect_true(.decline(.td, .d, "a bioavailability reading time"))
+    .tdm <- function(dose) {
+      .mk(
+        paste(.ini, "tf <- 0.4", sep = "; "),
+        paste("ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)", dose, .ode, sep = "\n")
+      )
+    }
+    .decline(
+      .tdm("alag(depot) <- exp(tf) * (1 + 0.01 * t)"),
+      .d,
+      "a lag reading time or a time-varying covariate is not covered"
+    )
+    .inf <- .d
+    .inf$RATE <- ifelse(.inf$EVID == 1, -2, 0)
+    .decline(
+      .tdm("dur(depot) <- exp(tf) * (1 + 0.01 * t)"),
+      .inf,
+      "a rate or duration reading time or a time-varying covariate is not covered"
+    )
+    .inf$RATE <- ifelse(.inf$EVID == 1, 150, 0)
+    .decline(
+      .tdm("f(depot) <- exp(tf) * (1 + 0.02 * t)"),
+      .inf,
+      "a bioavailability reading time or a time-varying covariate with a lag or infusion is not covered"
+    )
   })
 
   test_that("delay() and mtime() are named by what they are, not by a symbolic failure", {

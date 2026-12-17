@@ -553,6 +553,11 @@
   wrong gradient: the eta tangent's dose copy ran without that lag or duration.
   The copy now carries it; a lagged fixed-rate infusion keeps the forward
   gradient (#1829).
+- `foceiControl(adjointGrad = TRUE)` now serves a bioavailability of bolus doses
+  that reads time or a time-varying covariate (with or without an eta, `ADDL`
+  and `SS = 1` too) instead of falling back to the forward gradient.  A lag, rate
+  or duration reading them, or such a bioavailability with a lag or infusion,
+  stays on the forward gradient with its own message (#1829).
 
 - A SAEM `mix()` fit with `mixProbMethod = "regress"` (the default) whose
   classification leaves a component empty now warns that it used soft EM
