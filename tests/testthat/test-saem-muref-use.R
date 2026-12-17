@@ -55,6 +55,14 @@ test_that("saem drops fixed coefficients and reports etas sharing one theta (#21
   expect_equal(.saemEtaNoPhi(.saemMuRefUseSharedUi()), c("eta.cl", "eta.v"))
 })
 
+test_that(".saemEtaNoPhi reads nEtaOnTheta, not only the phi collision (#2139)", {
+  .ui <- .saemMuRefUseCovUi()
+  .use <- .saemMuRefUseLocal(.ui)
+  .use$pairs$nEtaOnTheta <- c(2L, 2L)
+  local_mocked_bindings(.saemMuRefUse = function(ui) .use)
+  expect_equal(.saemEtaNoPhi(.ui), c("eta.cl", "eta.v"))
+})
+
 test_that("the fixed-coefficient filter matches muRefFinal rows by name (#2139)", {
   .ui <- .saemMuRefUseUi(function() {
     ini({
@@ -84,6 +92,8 @@ test_that("the local muRefUse columns match rxode2's ui$muRefUse", {
   skip_if_not(exists("rxUiGet.muRefUse", envir = asNamespace("rxode2")))
   for (.ui in list(.saemMuRefUseCovUi(), .saemMuRefUseSharedUi())) {
     .use <- .ui$muRefUse
+    # rxode2's frames are the ones saem reads
+    expect_identical(.saemMuRefUse(.ui), .use)
     .loc <- .saemMuRefUseLocal(.ui)
     expect_equal(.loc$pairs, .use$pairs[, names(.loc$pairs), drop = FALSE])
     expect_equal(.loc$cov, .use$cov[, names(.loc$cov), drop = FALSE])
