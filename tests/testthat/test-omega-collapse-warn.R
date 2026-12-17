@@ -104,10 +104,11 @@ test_that("a random-slope omega that collapses is reported in runInfo (#1394)", 
     })
   }
   .ctl <- function(...) foceiControl(print = 0, covMethod = "", calcTables = FALSE, ...)
-  # without the default omega bound the slope variance collapses toward 0
-  .fit <- suppressMessages(nlmixr2(.mod, .d, "focei", .ctl(diagOmegaBoundLower = 1e8)))
+  # the default optimizer finds the interior maximum (slope variance 33.5, -2LL 2318.07); nlminb
+  # without the default omega bound stops at a collapsed point (both variances, -2LL 2577)
+  .fit <- suppressMessages(nlmixr2(.mod, .d, "focei", .ctl(diagOmegaBoundLower = 1e8, outerOpt = "nlminb")))
   expect_lt(.fit$omega["eta.sl", "eta.sl"], 0.3)
-  expect_true(any(grepl("omega collapsed (<0.001 x initial): eta.sl", .fit$runInfo, fixed = TRUE)))
+  expect_true(any(grepl("omega collapsed (<0.001 x initial): eta.int, eta.sl", .fit$runInfo, fixed = TRUE)))
   # with the default bound, a far too large start stops on the bound
   .modBig <- .mod |> ini(eta.sl ~ 30000)
   .fit <- suppressMessages(nlmixr2(.modBig, .d, "focei", .ctl()))
