@@ -312,5 +312,10 @@ nmTest({
     expect_equal(.lap$rel.tol, 10^(-.lap$sigdig))
     # deparsed as asked for
     expect_identical(deparse1(rxUiDeparse(.ctl, "ctl")), "ctl <- foceiControl()")
+    # including a control its constructor cannot rebuild (np), resolved to FALSE
+    .np <- npagControl(cycles = 3L)
+    .np$fast <- FALSE
+    .np$fastAuto <- FALSE
+    expect_identical(deparse1(rxUiDeparse(.np, "ctl")), "ctl <- npagControl(cycles = 3L)")
   })
 })
