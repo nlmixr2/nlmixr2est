@@ -670,8 +670,8 @@ nmTest({
 
   test_that("the covariance step reuses its own evaluations and gives the same covariance", {
     skip_on_cran()
-    # the full shape's S is read from the per-subject values at the x +/- h points its
-    # R stencil already evaluated, and an analytic R needs no step search; with reuse
+    # the full shape's S is read from the per-subject values at the x +/- h and x +/- 2h
+    # points its R stencil already evaluated, and an analytic R needs no step search; with reuse
     # switched off (NLMIXR2EST_COV_NO_REUSE) every covariance is the same, bit for bit.
     # gillKcov = 0 keeps the full stage separate from the theta-only one (no merge).
     .fit <- function(reuse, ...) {
@@ -685,7 +685,7 @@ nmTest({
     expect_identical(.on$cov, .off$cov)
     expect_identical(.on$env$covList, .off$env$covList)
     expect_identical(.on$env$covEvals[["fullS"]], 0L)
-    expect_identical(.off$env$covEvals[["fullS"]], 2L * nrow(.on$cov))
+    expect_identical(.off$env$covEvals[["fullS"]], 4L * nrow(.on$cov))
     expect_identical(.on$env$covEvals[["fullR"]], .off$env$covEvals[["fullR"]])
     .an <- .fit(TRUE, covMethod = "analytic")
     .anOff <- .fit(FALSE, covMethod = "analytic")

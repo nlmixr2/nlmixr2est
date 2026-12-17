@@ -15802,7 +15802,8 @@ static bool foceiFdLikById(arma::vec &out) {
 
 // full natural-scale cross-product (OPG) S = 0.25 * sum_i g_i g_i^T, with per-subject
 // central-difference gradients g_i over the SAME parameters and accepted steps `h` as
-// the full Hessian.  Matches the native foceiS convention (S = 0.25*sum, paired with
+// the full Hessian: 5-point (the R diagonal's own x +/- 2h points) where x +/- 2h can be
+// evaluated, as the Gill steps are too wide for a 3-point difference to be accurate.  Matches the native foceiS convention (S = 0.25*sum, paired with
 // R = 0.5*Hessian), so Rinv * S * Rinv reproduces the native sandwich scale over the full
 // theta+sigma+Omega parameter set.  Returns false on any non-finite probe or if the
 // per-subject contributions are unavailable (foceiFdLikById), keeping the native cov.
@@ -15824,7 +15825,7 @@ static bool foceiFdSFull(const FdFullCtx &c, const std::vector<double> &x0,
                          const std::vector<double> &h, arma::mat &S,
                          const std::map<std::pair<int, double>, arma::vec> *axis = nullptr) {
   int np = c.nth + c.nom;
-  arma::vec lp, lm;
+  arma::vec lp, lm, lp2, lm2;
   arma::mat G;
   for (int j = 0; j < np; ++j) {
     std::vector<double> xp = x0, xm = x0;
@@ -15833,7 +15834,14 @@ static bool foceiFdSFull(const FdFullCtx &c, const std::vector<double> &x0,
     if (!foceiFdLikAt(c, xm, j, axis, lm)) return false;
     if (G.n_rows == 0) G.zeros(lp.n_elem, np);
     if (lp.n_elem != G.n_rows || lm.n_elem != G.n_rows) return false;
-    G.col(j) = (lp - lm) / (2.0 * h[j]);
+    // the same x0 + 2h the 5-point diagonal took, so the axis lookup matches to the bit
+    xp[j] = x0[j] + 2.0*h[j]; xm[j] = x0[j] - 2.0*h[j];
+    if (foceiFdLikAt(c, xp, j, axis, lp2) && foceiFdLikAt(c, xm, j, axis, lm2) &&
+        lp2.n_elem == G.n_rows && lm2.n_elem == G.n_rows) {
+      G.col(j) = (8.0*(lp - lm) - (lp2 - lm2)) / (12.0 * h[j]);
+    } else {
+      G.col(j) = (lp - lm) / (2.0 * h[j]);
+    }
   }
   if (G.n_rows == 0) return false;
   S = 0.25 * (G.t() * G);

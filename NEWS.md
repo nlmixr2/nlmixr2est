@@ -201,7 +201,7 @@
   away every Gill step search, whose slope test cannot pass where the gradient is
   zero, and fell back to a step-doubling search that stopped on noise.  Its
   standard errors could be 5-20% off the analytic ones; the Gill steps are now
-  kept (#2101).
+  kept, and the full S matrix takes 5-point differences at them (#2101).
 
 ## Changed defaults
 
