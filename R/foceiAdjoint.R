@@ -94,6 +94,11 @@
   .f$states <- tryCatch(rxode2::rxModelVars(ui)$state, error = function(e) character(0))
   .f$doseCmt <- .foceiAdjointDoseKindsByCmt(data, .f$states)
   .f$nEndpoints <- tryCatch(nrow(ui$predDf), error = function(e) NA_integer_)
+  # endpoints whose transform has a lambda, and M4 bounds (LIMIT), which an estimated lambda also moves
+  .f$nLamEndpoints <- tryCatch(sum(grepl("boxCox|yeoJohnson", ui$predDf$transform)), error = function(e) NA_integer_)
+  .f$limit <- !is.null(.rd) &&
+    all(c("CENS", "LIMIT") %in% names(.rd)) &&
+    any(is.finite(suppressWarnings(as.numeric(.rd[["LIMIT"]]))) & .rd[["CENS"]] %in% c(-1, 1))
   # replace / multiply records set a state, not its tangents (rx_as_*, base states of the adjoint model): declined
   # even where rxode2's pair rows cross them for the sweep
   if (!is.null(.rd) && "EVID" %in% names(.rd)) {
@@ -326,6 +331,30 @@
   any(grepl(.re, .txt))
 }
 
+#' Why an estimated boxCox/yeoJohnson lambda keeps the forward gradient
+#'
+#' The adjoint route carries the transformed DV's own lambda derivative for one estimated lambda on the only
+#' endpoint with a lambda transform, without M4 bounds.
+#' @param x the control stage's input (`dir`, `facts`)
+#' @return character(1) or `NULL`
+#' @noRd
+.foceiAdjointLambdaWhy <- function(x) {
+  .n <- length(x$dir$lamNames)
+  if (.n == 0L || is.null(x$facts)) {
+    return(NULL)
+  }
+  if (.n > 1L) {
+    return("more than one estimated boxCox/yeoJohnson lambda is not covered")
+  }
+  if (!identical(as.integer(x$facts$nLamEndpoints), 1L)) {
+    return("an estimated lambda with another lambda-transformed endpoint is not covered")
+  }
+  if (isTRUE(x$facts$limit)) {
+    return("an estimated lambda with LIMIT (M4) data is not covered")
+  }
+  NULL
+}
+
 #' The decline table: every reason `adjointGrad = TRUE` keeps the forward gradient
 #'
 #' One list of named checks, each `function(x)` returning the reason or `NULL`.  `control` is evaluated
@@ -366,7 +395,7 @@
       }
     },
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
-    lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
+    lambda = function(x) .foceiAdjointLambdaWhy(x),
     ss2 = function(x) {
       if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
     },
