@@ -1913,7 +1913,10 @@ foceiControl <- function(
   }
   checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
   # a fast picked by fast="auto" is picked again when a built control is rebuilt
-  .fastAuto <- .foceiFastWasAuto(fast, list(...)$fastAuto)
+  .fastAutoWas <- list(...)$fastAuto
+  .fastAuto <- .foceiFastWasAuto(fast, .fastAutoWas)
+  # an auto-resolved control whose fast was then set: its optimizer follows the new fast
+  .fastReset <- .fastAuto || (is.logical(.fastAutoWas) && length(.fastAutoWas) == 1L)
   if (.fastAuto) {
     fast <- "auto"
   }
@@ -2256,7 +2259,7 @@ foceiControl <- function(
     .outerOptTxt <- .xtra$outerOptTxt
   }
   .outerOptDefault <- isTRUE(.xtra$outerOptDefault)
-  if (.fastAuto && .outerOptDefault) {
+  if (.fastReset && .outerOptDefault) {
     # the optimizer went with the auto-picked fast, so it is defaulted again
     .xtra$outerOptFun <- NULL
     .outerOptMissing <- TRUE
