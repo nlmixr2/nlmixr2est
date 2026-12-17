@@ -189,8 +189,13 @@
   .cls <- class(x)
   .fa <- x$fastAuto
   x <- unclass(x)
-  x[i] <- value
-  .n <- if (is.character(i)) i else names(x)[i]
+  if (missing(i)) {
+    x[] <- value
+    .n <- names(x)
+  } else {
+    x[i] <- value
+    .n <- if (is.character(i)) i else names(x)[i]
+  }
   if ("fast" %in% .n && is.logical(.fa)) {
     x$fastAuto <- NA # set explicitly: no longer the auto choice
   }
