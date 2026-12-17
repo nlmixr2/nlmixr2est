@@ -44,12 +44,12 @@ struct OdeModelReg {
   // it is about to index into instead of trusting a count.
   int npars = 0;
   std::vector<std::string> parNames;
-  // parNameRead[i]: the compiled text reads parameter i (a name only DECLARED, e.g. a constant folded to a literal, is
-  // not read)
-  std::vector<char> parRead;
   // trailing parameters of this model alone (rx_lw_*: the per-subject weights of the contracted Laplace adjoint
   // model): not part of the pool's layout, read from the private copy OdeSwapParScope gives a subject
   int nPriv = 0;
+  // parNameRead[i]: the compiled text reads parameter i (a name only DECLARED, e.g. a constant folded to a literal, is
+  // not read)
+  std::vector<char> parRead;
   // Endpoint (CMT) rebasing -- see odeSwapCmtRebase().  rxode2 compiles each
   // model's endpoint switch against the USER compartment numbering and emits
   //   #define _CMT ((fabs(CMT)<=nPhys) ? CMT : CMT - nSens)
@@ -199,6 +199,8 @@ static int odeSwapCountTan(const List &mv) {
 }
 // which of the model's parameters its text reads (a constant folded to a literal is declared but read by nothing)
 static void odeSwapReadPars(OdeModelReg &m, const List &mv) {
+  m.nPriv = 0;
+  while (m.nPriv < m.npars && m.parNames[(size_t)(m.npars - 1 - m.nPriv)].compare(0, 6, "rx_lw_") == 0) m.nPriv++;
   m.parRead.assign(m.parNames.size(), 1);
   if (mv.containsElementNamed("model")) {
     CharacterVector mdl = as<CharacterVector>(mv["model"]);
@@ -272,8 +274,6 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
     }
   }
   odeSwapReadPars(m, mv);
-  m.nPriv = 0;
-  while (m.nPriv < m.npars && m.parNames[(size_t)(m.npars - 1 - m.nPriv)].compare(0, 6, "rx_lw_") == 0) m.nPriv++;
   // Record only WHETHER this model carries event ("jump") sensitivities.  The
   // shape itself is installed through rxode2's R entry point, which derives the
   // dims from the model, so the registry does not need to duplicate them --

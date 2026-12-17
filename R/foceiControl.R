@@ -1505,10 +1505,6 @@
 #'   tighter tolerance, and only one that still fails takes the finite
 #'   difference.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
 #'   subjects declined.
-#'   The objective is evaluated with the first-order mode correction (the
-#'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
-#'   first-order error in the inner mode is cancelled with the multiplier of the
-#'   last gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it off).
 #'   With `est = "laplace"` or an `ll()` endpoint the exact Laplace gradient is
 #'   formed the same way: the log-density is the model output, the adjoint
 #'   model carries one contracted second-order state per state (weighted by the
@@ -1521,6 +1517,10 @@
 #'   Censored `t` / `cauchy` endpoints, an eta in a modeled bioavailability, lag, rate
 #'   or duration, steady-state doses the engine does not cross and `linCmt()`
 #'   keep the forward gradient there.
+#'   The objective is evaluated with the first-order mode correction (the
+#'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
+#'   first-order error in the inner mode is cancelled with the multiplier of the
+#'   last gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it off).
 #'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`

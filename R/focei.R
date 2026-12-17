@@ -4871,7 +4871,6 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # rxode2 model at top level (`outer`) so rxUiGet.foceiModel's rxLoad reloads
   # it; the direction metadata travels separately in `outerMeta`.
   .undoOuter <- if (!is.null(plainOuter)) plainOuter()
-  .skipOuter <- "outer" %in% skip
   # (the parameter order of the model that sizes the solve pool: a model with private trailing parameters, the
   # Laplace adjoint model, declares its shared ones in this order)
   # (a model without etas has no inner model: its table build has nothing to hand over)
@@ -4884,6 +4883,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     # (a t / cauchy / dnorm endpoint also has the closed-form peers, built after this model: they read DV)
     extra = if (any(ui$predDfFocei$distribution %in% c("t", "cauchy", "dnorm"))) "DV"
   )
+  .skipOuter <- "outer" %in% skip
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
   nlmixr2global$foceiPoolParams <- NULL
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the

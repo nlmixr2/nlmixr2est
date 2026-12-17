@@ -83,6 +83,12 @@
   }
   .cv <- tryCatch(ui$allCovs, error = function(e) character(0))
   .f$tv <- sort(setdiff(.cv, rxode2::rxGetControl(ui, "foceiConstCovs", NULL)))
+  .d <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  if (!is.null(.d)) {
+    names(.d) <- toupper(names(.d))
+    .f$cens <- isTRUE(any(suppressWarnings(as.numeric(.d[["CENS"]])) != 0, na.rm = TRUE)) ||
+      isTRUE(any(is.finite(suppressWarnings(as.numeric(.d[["LIMIT"]])))))
+  }
   # additional doses (ADDL): a lag time with them is declined
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
   if (!is.null(.rd)) {
@@ -101,18 +107,14 @@
     .whI <- ifelse(!is.na(.ev) & .ev > 100, (.ev %/% 10000) %% 10, -1)
     if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evBad <- TRUE
   }
-  if (!is.null(.rd)) {
-    .f$cens <- isTRUE(any(suppressWarnings(as.numeric(.rd[["CENS"]])) != 0, na.rm = TRUE)) ||
-      isTRUE(any(is.finite(suppressWarnings(as.numeric(.rd[["LIMIT"]])))))
-  }
   .f
 }
 
 #' The dose kinds of the data
 #'
-#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`); `infRate`: infusions of a fixed
-#' (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the translated start
-#' and stop of a split record do not pair again when the pooled solve translates them once more).
+#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`); `infRate`: infusions of a
+#' fixed (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the
+#' translated start and stop of a split record do not pair again when the pooled solve translates them once more).
 #' @param data the fit's data
 #' @return list(bolus, infDur, infRate)
 #' @noRd
@@ -641,7 +643,8 @@
 #' @param outs names of the seeded outputs (`NULL`: the kernel's f, R and their eta derivatives)
 #' @return list(text, ...) the expansion's metadata, or the reason it declines (character)
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0), outs = NULL) {
+.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0),
+                              outs = NULL) {
   modTxt <- .foceiUnbracket(modTxt)
   dose <- .foceiUnbracket(dose)
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]

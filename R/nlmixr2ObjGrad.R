@@ -259,9 +259,9 @@ nlmixr2ObjGrad <- function(
         objective = .f2$objective,
         gradient = .g,
         nAnalyticGradDirect = .nDirect,
-        nGradReuseNewton = .nReuseNewton,
         # gradients the adjoint route (adjointGrad = TRUE) served
         nAdjSeeded = if (exists("nAdjSeeded", .src, inherits = FALSE)) as.integer(get("nAdjSeeded", .src)) else 0L,
+        nGradReuseNewton = .nReuseNewton,
         gradInd = .gInd,
         etaObf = .etaObf
       )

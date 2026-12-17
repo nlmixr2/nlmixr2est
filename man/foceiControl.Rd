@@ -1704,11 +1704,7 @@ formula is verified by rxode2's per-subject check (the reversed
 fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 tighter tolerance, and only one that still fails takes the finite
 difference.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
-subjects declined.  The objective is evaluated with the first-order mode correction (the
-Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
-first-order error in the inner mode is cancelled with the multiplier of the
-last gradient call; \code{options(nlmixr2est.objLagrangian = FALSE)} turns it off).
-For \code{est = "laplace"} or an \code{ll()} endpoint the exact
+subjects declined.  For \code{est = "laplace"} or an \code{ll()} endpoint the exact
 Laplace gradient is formed the same way: the log-density is the model output, the adjoint
 model carries one contracted second-order state per state (weighted by the
 inverse of the inner Hessian the objective computed), and one solve and one
@@ -1719,7 +1715,10 @@ observations of a Gaussian endpoint (transformed or not) are covered, and
 those of other \code{ll()} endpoints keep their own density, as in the objective.
 Censored \code{t} / \code{cauchy} endpoints, an eta in a modeled bioavailability, lag, rate
 or duration, steady-state doses the engine does not cross and \code{linCmt()}
-keep the forward gradient there.}
+keep the forward gradient there.  The objective is evaluated with the first-order mode correction (the
+Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
+first-order error in the inner mode is cancelled with the multiplier of the
+last gradient call; \code{options(nlmixr2est.objLagrangian = FALSE)} turns it off).}
 }
 \value{
 The control object that changes the options for the FOCEi

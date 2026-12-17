@@ -665,17 +665,18 @@ nmTest({
     expect_equal(.r$fit$objf, .f0$objf, tolerance = 1e-3)
   })
 
-  test_that("a subject that never verifies makes the fit start again on the forward gradient, once", {
+  test_that("a subject that never verifies takes its finite difference, as on the FOCEI route: no restart", {
     .skipChk()
     on.exit(.setForce(NULL), add = TRUE)
     .d <- nlmixr2data::theo_sd
     .setForce("3:99")
-    # (only the one message: the error of the refused solve is not printed on top of it)
     .err <- utils::capture.output(.r <- .fitMsg(.gaussMod, .d, .ctl(TRUE, iter = 100L)), type = "message")
     .setForce(NULL)
     expect_false(any(grepl("Error in", .err, fixed = TRUE)))
-    expect_equal(sum(grepl("the fit starts again", .r$msg)), 1L)
-    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    expect_equal(sum(grepl("the fit starts again", .r$msg)), 0L)
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    expect_gt(.r$fit$env$nOuterFdInd, 0L)
+    expect_gt(.r$fit$env$nAdjCheck[["failed"]], 0L)
     .f0 <- .fit(.gaussMod, .d, FALSE, iter = 100L)
     expect_equal(.r$fit$objf, .f0$objf, tolerance = 1e-3)
   })
@@ -731,21 +732,15 @@ nmTest({
     expect_identical(.r4$fit$theta, .r1$fit$theta)
   })
 
-  test_that("a subject refused in the solve (the failure hook) makes the fit start again on the forward gradient, once", {
+  test_that("a subject refused in the solve (the failure hook) takes its finite difference: no restart", {
     .skipChk()
     on.exit(Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID"), add = TRUE)
     Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "2")
     .r <- .fitMsg(.gaussMod, nlmixr2data::theo_sd, .ctl(TRUE, iter = 3L))
     Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
-    expect_equal(sum(grepl("the fit starts again", .r$msg)), 1L)
-    expect_equal(.r$fit$env$nAdjSeeded, 0L)
-    # the restart does not depend on options(nlmixr2.retryFocei)
-    withr::local_options(nlmixr2.retryFocei = FALSE)
-    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "2")
-    .r <- .fitMsg(.gaussMod, nlmixr2data::theo_sd, .ctl(TRUE, iter = 3L))
-    Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
-    expect_equal(sum(grepl("the fit starts again", .r$msg)), 1L)
-    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    expect_equal(sum(grepl("the fit starts again", .r$msg)), 0L)
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    expect_gt(.r$fit$env$nOuterFdInd, 0L)
   })
 
   test_that("adjointGrad = TRUE never changes the objective: every error distribution, FOCEI and Laplace", {
@@ -816,5 +811,36 @@ nmTest({
       .f1 <- suppressMessages(suppressWarnings(nlmixr2(.poisMod, .dp, .est, .c(TRUE))))
       expect_equal(.f1$objf, .f0$objf, tolerance = 1e-6, info = paste("pois", .est))
     }
+  })
+
+  test_that("a covariate coefficient and a time-varying record covariate: the adjoint gradient is the forward one, the route ran", {
+    .skipAdj()
+    .cov <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        wcl <- 0.3
+        wv <- 0.1
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + wcl * log(WT / 70))
+        v <- exp(tv + eta.v + wv * log(WT / 70))
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .g <- .grads(.cov, nlmixr2data::theo_sd)
+    expect_gt(.g$f1$env$nAdjSeeded, 0L)
+    expect_true(all(c("wcl", "wv") %in% names(.g$adj$gradient)))
+    expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
+    # the covariate coefficients' entries are not zero (a dropped covariate scale would zero or mis-scale them)
+    expect_true(all(abs(.g$adj$gradient[c("wcl", "wv")]) > 1e-8))
   })
 })
