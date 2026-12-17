@@ -493,12 +493,20 @@ nmTest({
     expect_identical(.rf$covMethod, "r (full)")
     .nm <- rownames(.an$cov)
     .rel <- sqrt(diag(.rf$cov))[.nm] / sqrt(diag(.an$cov)) - 1
-    # om.eta.ka has no step search in the full shape; its SE is 1% off here and 12% on
-    # some CI platforms (issue #1140, A6), so it gets its own bound
     for (.p in .nm) {
-      .bound <- if (.p == "om.eta.ka") 0.15 else 0.05
-      expect_lt(abs(.rel[[.p]]), .bound, label = sprintf("%s SE relative error", .p))
+      expect_lt(abs(.rel[[.p]]), 0.05, label = sprintf("%s SE relative error", .p))
     }
+    # at the estimates the Gill search reports code 2 (the slope is ~0) but its step is
+    # kept; the step-doubling fallback's steps are 5e-4 * 2^k relative (issue #2101).
+    # om.eta.v's Gill step would take its stencil past a zero variance, so it falls back
+    .h <- .rf$env$.fdFullH
+    .x <- .rf$env$.fdFullX0
+    .ladder <- 5e-4 * 2^(0:5)
+    .k <- seq_len(length(.h) - 1L)
+    .onLadder <- vapply(.k, function(.i) {
+      any(abs(.h[.i] / max(abs(.x[.i]), 1e-3) / .ladder - 1) < 1e-8)
+    }, logical(1))
+    expect_false(any(.onLadder))
   })
 
   test_that("a finite-difference covariance of ETAs held fixed says it is conditional on them", {

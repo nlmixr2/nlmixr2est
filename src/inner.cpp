@@ -15734,7 +15734,9 @@ static void foceiFdGill83fn(double *fp, double *theta, int, int) {
 // Wright (1983) optimal-interval routine gill83 -- the SAME infrastructure foceiCalcR uses
 // for the theta gradient/Hessian steps (it grows the step until the 2nd-difference
 // condition error sits in [0.001, 0.1]).  Returns the accepted central step `hphif`, or
-// NA_REAL if gill83 fails (caller falls back to a step-doubling search).
+// NA_REAL if gill83 found no interval (caller falls back to a step-doubling search).
+// Code 2 (first-derivative error over 50% of the slope) is accepted: at the estimates the
+// slope is ~0, so it always fails there, while its interval is chosen for the curvature.
 // covKnobs takes the covariance-stage settings (hessEps, gillKcov, gillStepCov,
 // gillFtolCov), as the theta-only stage does, instead of the estimation's.  d2Seed, a
 // second-derivative estimate along i, seeds the search (gill83).
@@ -15750,7 +15752,7 @@ static double foceiFdGillStep(const FdFullCtx &c, int i, const std::vector<doubl
     gill83(&hf, &hphif, &df, &df2, &ef, xg.data(), i,
            op_focei.gillRtol, op_focei.gillK, op_focei.gillStep, op_focei.gillFtol,
            -1, foceiFdGill83fn, 0, f0, d2Seed);
-  return (gret == 1 && R_FINITE(hphif) && hphif > 0) ? hphif : NA_REAL;
+  return ((gret == 1 || gret == 2) && R_FINITE(hphif) && hphif > 0) ? hphif : NA_REAL;
 }
 
 // The full FD's objective for fdHessian; foceiCalcRFdFull's FdFullStateGuard

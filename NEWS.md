@@ -197,6 +197,11 @@
   thetas such as `tka` and `tv` behind `linCmt()` stay on the non-mu theta
   refinement; their temporary etas had absorbed residual variability, so the
   fit matches FOCEi again (#1812).
+- The full (`covFull = TRUE`) finite-difference R matrix at the estimates threw
+  away every Gill step search, whose slope test cannot pass where the gradient is
+  zero, and fell back to a step-doubling search that stopped on noise.  Its
+  standard errors could be 5-20% off the analytic ones; the Gill steps are now
+  kept (#2101).
 
 ## Changed defaults
 
