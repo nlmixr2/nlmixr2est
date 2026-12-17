@@ -112,13 +112,13 @@
   # for the analytic covariate-coefficient reuse; internal so
   # a built control round-trips (e.g. posthoc re-validation).
   "foceiConstCovs",
+  # TRUE when the data is censored: the ll() outer model then carries
+  # the censoring arguments (.foceiLapCensNodes())
+  "foceiOuterCens",
   # what the data say the adjoint gradient needs (.foceiAdjointFacts())
   "adjointDataFacts",
   # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
   "adjointPassed",
-  # TRUE when the data is censored: the ll() outer model then carries
-  # the censoring arguments (.foceiLapCensNodes())
-  "foceiOuterCens",
   # the inner model's linCmt() carry states, declared by the
   # augmented models too (.foceiLinCmtCarryPad())
   "foceiLinCmtCarryN",
@@ -1490,7 +1490,7 @@
 #'   lag time with steady-state or `ADDL` doses, a modeled rate or duration with
 #'   steady-state doses or an eta, replace/multiply records,
 #'   `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
-#'   parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, ...) says so
+#'   parameter, AGQ, an analytic outer Hessian, ...) says so
 #'   once and keeps the forward gradient.  A fixed `mtime()` (from constants or
 #'   subject-constant covariates) is covered; one that moves would need the
 #'   time-jump term of the switch in the backward sweep, which rxode2's adjoint
@@ -2973,10 +2973,10 @@ foceiControl <- function(
     checkmate::assertMatrix(etaMat, mode = "double", any.missing = FALSE, min.rows = 1, min.cols = 1)
     .ret$etaMat <- etaMat
   }
+  .ret <- c(.ret, .covRe)
   if (adjointGrad) {
     .ret$adjointPassed <- .adjointPassed
   }
-  .ret <- c(.ret, .covRe)
   class(.ret) <- "foceiControl"
   .ret
 }

@@ -502,7 +502,9 @@
     return(NULL)
   }
   .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
-  .why <- .foceiAdjointDeclines("control", list(ui = ui, dir = dir, facts = .facts))
+  .x <- list(ui = ui, dir = dir, facts = .facts)
+  # an ll() / est = "laplace" fit has its own table (foceiAdjointLaplace.R)
+  .why <- if (.foceiLapAdjScope(ui)) .foceiLapAdjDecline(.x) else .foceiAdjointDeclines("control", .x)
   if (is.null(.why) && is.null(.facts)) {
     .why <- "the data could not be read"
   }
@@ -638,9 +640,10 @@
 #' @param pastLines delay() history lines
 #' @param split `.foceiAdjointSplit()`
 #' @param mtime the model's generated `mtime()` lines
+#' @param outs names of the seeded outputs (`NULL`: the kernel's f, R and their eta derivatives)
 #' @return list(text, ...) the expansion's metadata, or the reason it declines (character)
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0)) {
+.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0), outs = NULL) {
   modTxt <- .foceiUnbracket(modTxt)
   dose <- .foceiUnbracket(dose)
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
@@ -708,7 +711,10 @@
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines[.isOut], value = TRUE)
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
   }
-  .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
+  .outs <- outs
+  if (is.null(.outs)) {
+    .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
+  }
   .x <- rxode2::.rxAdjointExpand(
     rxode2::rxModelVars(paste(.rev, collapse = "\n")),
     .cs,
@@ -935,7 +941,7 @@
     return(invisible(NULL))
   }
   rxode2::rxAssignControlValue(ui, "adjointDataFacts", .foceiAdjointFacts(ui, data))
-  .dir <- tryCatch(.foceiOuterDirs(ui), error = function(e) NULL)
+  .dir <- tryCatch(if (.foceiLapAdjScope(ui)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui), error = function(e) NULL)
   if (is.null(.foceiAdjointSplit(ui, .dir))) {
     .foceiAdjointSay(.foceiAdjointWhy$split)
     .foceiAdjointUndo(ui)

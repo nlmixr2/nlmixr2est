@@ -875,10 +875,30 @@ bool odeSwapParLayoutMatch(const std::vector<std::string> &m,
 static bool odeSwapParLayoutOk(int slot, rx_solve *rx) {
   if (rx == NULL || !odeSwapLoaded(slot)) return false;
   const OdeModelReg &m = _odeReg[slot];
-  if (m.npars > getRxNpars(rx)) return false;
+  if (m.npars - m.nPriv > getRxNpars(rx)) return false;
   const OdePoolPlan &p = odeSwapPlan();
-  if (p.poolSlot < 0 || p.poolSlot == slot) return true;
-  return odeSwapParLayoutMatch(m.parNames, _odeReg[p.poolSlot].parNames);
+  if (p.poolSlot < 0 || p.poolSlot == slot) return m.nPriv == 0 || m.npars <= getRxNpars(rx);
+  if (m.nPriv == 0) return odeSwapParLayoutMatch(m.parNames, _odeReg[p.poolSlot].parNames);
+  // the shared parameters are a prefix of the pool's layout; the private ones follow them in the subject's copy
+  return odeSwapParLayoutMatch(std::vector<std::string>(m.parNames.begin(), m.parNames.end() - m.nPriv),
+                               _odeReg[p.poolSlot].parNames);
+}
+int odeSwapNPrivPars(int slot) { return odeSwapLoaded(slot) ? _odeReg[slot].nPriv : 0; }
+OdeSwapParScope::OdeSwapParScope(int slot, rx_solve *rx, rx_solving_options_ind *ind) {
+  if (rx == NULL || ind == NULL || !odeSwapLoaded(slot) || _odeReg[slot].nPriv == 0) return;
+  const OdeModelReg &m = _odeReg[slot];
+  const int nShared = m.npars - m.nPriv;
+  if (nShared > getRxNpars(rx)) return;
+  buf_.assign((size_t)m.npars, 0.0);
+  std::copy(ind->par_ptr, ind->par_ptr + nShared, buf_.begin());
+  ind_ = ind; saved_ = ind->par_ptr; nShared_ = nShared;
+  ind->par_ptr = buf_.data();
+}
+OdeSwapParScope::~OdeSwapParScope() {
+  if (ind_ == NULL) return;
+  // what the solve wrote to the shared parameters (covariates of the last record) stays with the subject
+  std::copy(buf_.begin(), buf_.begin() + nShared_, saved_);
+  ind_->par_ptr = saved_;
 }
 
 SEXP odeSwapModelSEXP(int slot) {
@@ -1240,6 +1260,7 @@ bool odeSwapCheckLhsWidth(int slot, rxSolveF *fns, rx_solve *rx, rx_solving_opti
   if (!odeSwapProbeFits(slot, rx, op, want, allowScratch)) return false;
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, 0);   // base subject 0
   if (ind == NULL) return false;
+  OdeSwapParScope _parScope(slot, rx, ind);
   odeSwapProbeBind(ind, rx, op, fns);
   double *st = getIndSolve(ind);
   if (getIndLhs(ind) == NULL || st == NULL) return probeDeny();
