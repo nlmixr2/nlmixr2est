@@ -1,5 +1,5 @@
-# SAEM reads its predictions from rxode2's per-record lhs store when rxode2 has
-# it (rxLhsStoreSet(), slot 147), and from its own calc_lhs() read otherwise
+# SAEM reads its predictions from rxode2's per-record lhs store
+# (rxLhsStoreSet()), and from its own calc_lhs() read when the store is off
 nmTest({
   .lhsStoreFit <- function(model, data, store) {
     withr::local_options(nlmixr2est.saemLhsStore = store)
@@ -79,9 +79,6 @@ nmTest({
   })
 
   test_that("saem fits from rxode2's lhs store are identical to the calc_lhs() read", {
-    # the skip goes with test-dependency-workarounds.R's slot-147 block
-    .has <- .rxode2Optional()
-    skip_if_not(.has[["lhsStoreSet"]] && .has[["lhsStoreGet"]], "the installed rxode2 has no lhs store")
     for (.m in list(.lhsStoreLinCmt, .lhsStoreOde)) {
       .on <- .lhsStoreFit(.m, nlmixr2data::theo_md, TRUE)
       .off <- .lhsStoreFit(.m, nlmixr2data::theo_md, FALSE)

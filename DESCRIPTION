@@ -57,7 +57,7 @@ Imports:
     Rcpp,
     RcppTrust (>= 0.2.0),
     rex,
-    rxode2 (>= 5.1.8),
+    rxode2 (>= 5.1.8.9000),
     stats,
     symengine,
     utils
@@ -97,7 +97,7 @@ LinkingTo:
     RcppArmadillo (>= 0.11.2.3.1),
     RcppEigen,
     RcppTrust (>= 0.2.0),
-    rxode2 (>= 5.1.8)
+    rxode2 (>= 5.1.8.9000)
 Remotes:
     nlmixr2/RcppTrust
 Biarch: true

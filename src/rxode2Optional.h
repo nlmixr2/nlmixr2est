@@ -43,13 +43,6 @@ extern "C" {
   // slot-113 block.
   typedef int (*nmDfSolveRefused_t)(rx_solve *rx);
   extern nmDfSolveRefused_t nmDfSolveRefused;
-  // rxLhsStoreSet()/rxLhsStoreGet() (slots 147-148): each record's lhs row as
-  // the solve computed it, so SAEM need not call calc_lhs() again.  Remove with
-  // test-dependency-workarounds.R's slot-147 block.
-  typedef int (*nmLhsStoreSet_t)(rx_solve *rx, int on);
-  extern nmLhsStoreSet_t nmLhsStoreSet;
-  typedef const double *(*nmLhsStoreGet_t)(rx_solve *rx, int solveid, int *nlhs);
-  extern nmLhsStoreGet_t nmLhsStoreGet;
 
 // rxode2.h's RXDF_* codes, for an rxode2 whose headers predate them (the
 // slots above are then NULL and never called)

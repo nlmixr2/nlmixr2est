@@ -79,7 +79,7 @@ bool _warnAtolRtol=false;
 // skips par_solve and reuses the states already in the solve buffers, recomputing
 // only the per-observation log-likelihood (phi0 params are independent of the ODE).
 static bool _saemFreezeOde=false;
-// Read SAEM's predictions from rxode2's per-record lhs store (nmLhsStoreGet())
+// Read SAEM's predictions from rxode2's per-record lhs store (rxLhsStoreGet())
 // instead of calling calc_lhs() again (#1350)
 static bool _saemLhsStore = false;
 // subjects whose predictions came from that store, for the tests
@@ -8294,7 +8294,7 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
     rx_solving_options_ind *ind = getSolvingOptionsInd(_rx, id);
     double *lhs = getIndLhs(ind);
     int nlhs = 0;
-    const double *stored = useStore ? nmLhsStoreGet(_rx, id, &nlhs) : NULL;
+    const double *stored = useStore ? rxLhsStoreGet(_rx, id, &nlhs) : NULL;
     if (stored == NULL) {
       iniSubjectE(id, 1, ind, op, _rx, saem_inis);
     } else {
@@ -8546,22 +8546,22 @@ static inline void saemSetLhsInis() {
   saem_inis = rxInner.update_inis;
 }
 
-// Turns rxode2's lhs store on for SAEM's own solve when rxode2 has it, the
-// pooled general-likelihood route is off and
+// Turns rxode2's lhs store on for SAEM's own solve when the pooled
+// general-likelihood route is off and
 // options(nlmixr2est.saemLhsStore=FALSE) does not ask for the calc_lhs() read
 static void saemLhsStoreSetup() {
   _saemLhsStore = false;
-  if (_saemPhi1PoolActive || nmLhsStoreSet == NULL || nmLhsStoreGet == NULL) return;
+  if (_saemPhi1PoolActive) return;
   SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.saemLhsStore"));
   if (!Rf_isNull(o) && !Rf_asLogical(o)) return;
-  _saemLhsStore = nmLhsStoreSet(_rx, 1) > 0;
+  _saemLhsStore = rxLhsStoreSet(_rx, 1) > 0;
 }
 
 // Frees the store once the fit no longer solves, also when it throws
 struct saemLhsStoreScope {
   saemLhsStoreScope() { saemLhsStoreSetup(); }
   ~saemLhsStoreScope() {
-    if (_saemLhsStore) nmLhsStoreSet(_rx, 0);
+    if (_saemLhsStore) rxLhsStoreSet(_rx, 0);
     _saemLhsStore = false;
   }
 };
