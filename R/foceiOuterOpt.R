@@ -134,6 +134,20 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
   control
 }
 
+#' Is the outer optimizer a user-registered gradient optimizer?
+#'
+#' Like `outerOpt = <function>` it is called with `control$hessian`, whatever it does with it,
+#' so the fit builds the grid the Hessian reads.
+#' @param name `outerOptTxt` of the fit's control
+#' @noRd
+.foceiOuterOptUserGradient <- function(name) {
+  if (!is.character(name) || length(name) != 1L) {
+    return(FALSE)
+  }
+  .e <- get0(name, envir = .foceiOuterOptRegistry(), inherits = FALSE)
+  !is.null(.e) && !isTRUE(.foceiOuterOptEnv$builtin[name]) && isTRUE(.e$gradient)
+}
+
 #' Does a registered outer optimizer ignore the parameter bounds?
 #' @param name registered name (unknown names are bounded)
 #' @noRd

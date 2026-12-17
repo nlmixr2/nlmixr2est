@@ -57,7 +57,8 @@
 #' @return logical
 #' @noRd
 .foceiHessianSweepOpt <- function(ui) {
-  rxode2::rxGetControl(ui, "outerOptTxt", "") %in% c("trust", "custom")
+  .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
+  .opt %in% c("trust", "custom") || .foceiOuterOptUserGradient(.opt)
 }
 
 #' The grid decision of a trust fit that may use the sweep Hessian
