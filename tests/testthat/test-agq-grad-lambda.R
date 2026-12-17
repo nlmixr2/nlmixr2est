@@ -72,14 +72,16 @@ nmTest({
     })
   }
 
-  test_that("an estimated lambda with M3 rows under censOption = \"laplace\": FOCEI, FOCE and AGQ gradients are exact", {
+  test_that("an estimated lambda with M3 rows: FOCEI, FOCE and AGQ gradients are exact under both censOptions", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # the exact censored determinant coefficients read y - f, so their lambda direction carries dy/dlambda
     .dc <- .d
     .dc$CENS <- ifelse(.dc$EVID == 0 & .dc$DV < 3, 1L, 0L)
     .dc$DV[.dc$CENS == 1L] <- 3
-    for (.e in list(c("focei", "1"), c("foce", "0"), c("agq", "1"))) {
+    .runs <- expand.grid(e = c("focei", "foce", "agq"), cens = c("gauss", "laplace"), stringsAsFactors = FALSE)
+    for (.r in seq_len(nrow(.runs))) {
+      .e <- c(.runs$e[.r], if (.runs$e[.r] == "foce") "0" else "1")
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .cases$boxCox(),
         .dc,
@@ -91,7 +93,7 @@ nmTest({
           fast = TRUE,
           nAGQ = if (.e[1] == "agq") 3L else 0L,
           interaction = .e[2] == "1",
-          censOption = "laplace",
+          censOption = .runs$cens[.r],
           etaPolish = "none",
           sigdig = 8,
           maxOuterIterations = 0L,
