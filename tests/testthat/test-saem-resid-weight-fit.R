@@ -93,13 +93,15 @@ nmTest({
     }
     .ui <- rxode2::rxode2(mTrue)
     expect_length(.saemResidWeightSpecs(.ui, .saemModeledResidualCond(.ui)), 1L)
-    set.seed(11)
-    .ev <- rxode2::et(amt = 320, cmt = "depot") |>
-      rxode2::et(c(0.5, 1, 2, 4, 8, 12, 24), cmt = "cp") |>
-      rxode2::et(c(1, 4, 12), cmt = "eff") |>
-      rxode2::et(id = 1:30)
-    .ev <- merge(as.data.frame(.ev), data.frame(id = 1:30, WT = round(runif(30, 50, 110))), by = "id")
-    .s <- rxode2::rxSolve(mTrue, .ev, addDosing = TRUE, returnType = "data.frame")
+    .s <- rxode2::rxWithSeed(11, {
+      .ev <- rxode2::et(amt = 320, cmt = "depot") |>
+        rxode2::et(c(0.5, 1, 2, 4, 8, 12, 24), cmt = "cp") |>
+        rxode2::et(c(1, 4, 12), cmt = "eff") |>
+        rxode2::et(id = 1:30)
+      .wt <- data.frame(id = 1:30, WT = round(rxode2::rxunif(50, 110, 30)))
+      .ev <- merge(as.data.frame(.ev), .wt, by = "id")
+      rxode2::rxSolve(mTrue, .ev, addDosing = TRUE, returnType = "data.frame")
+    })
     .d <- data.frame(
       ID = .s$id,
       TIME = .s$time,
@@ -113,9 +115,8 @@ nmTest({
     .f <- .nlmixr(mTrue, .d, est = "saem", control = .ctl)
     .ref <- .nlmixr(mTrue, .d, est = "focei", control = foceiControl(print = 0L))
     expect_false(any(grepl("dnorm() likelihood", .f$runInfo, fixed = TRUE)))
-    # SAEM lands on the maximum likelihood estimate of these data (the simulated draw
-    # changes with the rxode2 random-number stream, and 90 observations of the second
-    # endpoint put add.sd2 anywhere in 0.65-1.15 around the truth of 1)
+    # SAEM lands on the maximum likelihood estimate of these data; the truth check only
+    # allows for the sampling spread of one simulated draw
     expect_equal(fixef(.f)[["add.sd"]], fixef(.ref)[["add.sd"]], tolerance = 0.05)
     expect_equal(fixef(.f)[["add.sd2"]], fixef(.ref)[["add.sd2"]], tolerance = 0.05)
     expect_equal(fixef(.f)[["add.sd"]], 2, tolerance = 0.3)

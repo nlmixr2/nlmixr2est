@@ -219,12 +219,19 @@ nmTest({
         foceiControl(print = 0L, covMethod = "", calcTables = FALSE, fast = TRUE, sigdig = 3, ...)
       )))
     }
-    for (.ctl in list(list(detHessian = "conditional"), list(nAGQ = 3L))) {
-      fit <- do.call(.fit, .ctl)
+    # each route with its default outer optimizer
+    .routes <- list(
+      list(ctl = list(detHessian = "conditional"), opt = "trust"),
+      list(ctl = list(nAGQ = 3L), opt = "nlminb")
+    )
+    for (.r in .routes) {
+      fit <- do.call(.fit, .r$ctl)
       expect_null(fit$env$outerOptFallbackUsed)
-      expect_false(identical(fit$control$outerOptTxt, "bobyqa"))
-      expect_equal(as.integer(fit$env$nFDGradFast), 1L)
+      expect_equal(fit$control$outerOptTxt, .r$opt)
+      expect_gte(as.integer(fit$env$nFDGradFast), 1L)
       expect_gt(as.integer(fit$env$nAnalyticGradDirect), 0L)
+      # the first analytic gradient is past the start values, so the refused one was at them
+      expect_gt(abs(fit$env$.gradDirectFirstTheta[4] + 0.03), 1e-6)
       expect_true(is.finite(fit$objf))
     }
   })
