@@ -23782,11 +23782,12 @@ static void adjCbLam(const arma::mat &H, const arma::vec &ehat, const arma::mat 
 // The exact Hessian of the objective is symmetric, and so is its quadrature to the solve's tolerance.  The reversal
 // check of rxode2 covers the first derivatives (d x / d eta) only; the second-order quadratures of a stiff mode can go
 // wrong where it passes (one subject's H off-diagonal 25.7 against 2.33, the other subjects' within 1e-3).  The
-// asymmetry relative to the largest entry, above 100 rtol (the solve's own, floor 1e-6), flags the subject.
+// asymmetry relative to the largest entry, above 3 rtol (the solve's own, floor 1e-6), flags the subject.  The others
+// of this model stay at 0.01 to 0.5 rtol; one at 5 rtol left the gradient 4e-5 off the forward one (rtol 6e-6).
 static bool adjHessAsymmetric(const arma::mat &H) {
   double a0 = NA_REAL, r0 = NA_REAL;
   rxGetSolveAtolRtol(&a0, &r0);
-  const double thr = std::max(100.0 * (R_FINITE(r0) ? r0 : 1e-5), 1e-6);
+  const double thr = std::max(3.0 * (R_FINITE(r0) ? r0 : 1e-5), 1e-6);
   const double sc = arma::abs(H).max();
   return !(arma::abs(H - H.t()).max() <= thr * sc);
 }
