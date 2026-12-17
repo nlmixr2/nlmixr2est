@@ -77,7 +77,7 @@ nmTest({
     )
   }
   .fit <- function(mod, dat, adj, ...) suppressMessages(suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(adj, ...))))
-  .check <- function(mod, dat) {
+  .check <- function(mod, dat, etaTol = 1e-6) {
     .f0 <- .fit(mod, dat, FALSE)
     .f1 <- .fit(mod, dat, TRUE)
     .g0 <- .foceiGradDirect(.f0)
@@ -86,7 +86,7 @@ nmTest({
     expect_gt(.f1$env$nAdjSeeded, 0L)
     expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-7)
     expect_equal(.f1$objf, .f0$objf, tolerance = 1e-7)
-    expect_equal(as.matrix(.f1$etaMat), as.matrix(.f0$etaMat), tolerance = 1e-6, ignore_attr = TRUE)
+    expect_equal(as.matrix(.f1$etaMat), as.matrix(.f0$etaMat), tolerance = etaTol, ignore_attr = TRUE)
     .f1
   }
 
@@ -202,8 +202,8 @@ nmTest({
   }
 
   # the adjoint gradient in `th` against Richardson differences of the re-converged objective
-  .checkFd <- function(mod, dat, th) {
-    .f <- .check(mod, dat)
+  .checkFd <- function(mod, dat, th, ...) {
+    .f <- .check(mod, dat, ...)
     .t0 <- .f$theta
     .cd <- function(hs) {
       .hh <- hs * max(abs(.t0[[th]]), 1)
@@ -243,6 +243,12 @@ nmTest({
       .mCr <- .pk("f(center) <- exp(tf + eta.f); rate(center) <- exp(trate)", "tf <- -0.2; trate <- 3", .e3("eta.f"))
       .checkFd(.mCr, .simMixed(.mCr, rate = -1), "tf")
     }
+    # the same dose kinds in swapped compartments (a bolus into center, the infusion into depot): its own expansion,
+    # not the cached one of the data above
+    .dS <- .simMixed(.mF)
+    .dS$CMT[.dS$EVID == 1L] <- ifelse(.dS$CMT[.dS$EVID == 1L] == "depot", "center", "depot")
+    # (an infusion into depot: the inner modes agree to where the inner optimizer stops, 2e-6, as with a tight epsilon)
+    .checkFd(.mF, .dS, "tf", etaTol = 1e-5)
     # classic EVIDs: the compartment from their digits (depot 1, center 2), the 2 h infusion as start and stop records
     .dc <- .simMixed(.mF)
     .st <- .dc[.dc$EVID == 1L & .dc$CMT == "center", ]
