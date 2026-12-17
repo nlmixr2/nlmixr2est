@@ -299,7 +299,7 @@ extern "C" SEXP _nlmixr2est_resCalc(SEXP ipredPredListSEXP, SEXP omegaMatSEXP,
   bool interestingLimits = censTruncatedMvnReturnInterestingLimits(dv, dvt, ipred, ipredt, pred, predt, cens, limit,
                                                                    lambda, yj, low, hi, lowerLim, upperLim,
                                                                    riv, doSim, censMethod,
-                                                                   normRelated, normIdx, nonNormIdx);
+                                                                   normRelated, normIdx, nonNormIdx, censResidSeed(opt));
 
 
   arma::Col<int> ID(INTEGER(predL[0]), ncalc, false, true);
