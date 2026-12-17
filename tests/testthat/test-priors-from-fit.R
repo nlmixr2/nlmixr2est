@@ -117,9 +117,43 @@ nmTest({
       rxode2::model(ke <- exp(tke), append = TRUE) |>
       rxode2::ini(tke = 0.1)
     expect_error(priorsFromFit(.m2, .fit, rse = c(tke = 0.1)), "does not supply 'tke'")
-    expect_false("tke" %in% attr(priorsFromFit(.m2, .fit, verbose = FALSE), "priorsFromFit")$name)
+    .tab <- attr(priorsFromFit(.m2, .fit, verbose = FALSE), "priorsFromFit")
+    expect_equal(.tab$source[.tab$name == "tke"], "not in fit")
     .m3 <- rxode2::rxode2(.mod) |> rxode2::ini(tv = fix(3.45))
     expect_error(priorsFromFit(.m3, .fit, rse = c(tv = 0.1)), "fixed")
     expect_error(priorsFromFit(.mod, .mod), "nlmixr2 fit")
+  })
+
+  test_that("excluding a user-written prior keeps it (#2078)", {
+    .m <- rxode2::rxode2(.mod) |> rxode2::ini(prior(tka) ~ dnorm(0, 1))
+    .ui <- priorsFromFit(.m, .fit, exclude = "tka", verbose = FALSE)
+    expect_equal(.prior(.ui)[["tka"]], "dnorm(0, 1)")
+  })
+
+  test_that("parameters left without a prior are warned about (#2078)", {
+    .fitNoCov <- suppressMessages(suppressWarnings(
+      nlmixr2(.mod, nlmixr2data::theo_sd, "focei", control = foceiControl(print = 0, covMethod = ""))
+    ))
+    expect_warning(.ui <- priorsFromFit(.mod, .fitNoCov, verbose = FALSE), "no standard error for 'tka'")
+    expect_true(all(is.na(.ui$iniDf$prior)))
+    expect_true(all(attr(.ui, "priorsFromFit")$source == "no SE"))
+    ## an rse supplies the missing spread
+    .ui <- suppressWarnings(priorsFromFit(.mod, .fitNoCov, rse = c(tka = 0.2), verbose = FALSE))
+    expect_equal(
+      .prior(.ui)[["tka"]],
+      .dnorm(.fitNoCov$finalUi$iniDf$est[1], 0.2 * abs(.fitNoCov$finalUi$iniDf$est[1]))
+    )
+    expect_error(priorsFromFit(.mod, .fitNoCov, value = c(tka = 0.2), verbose = FALSE), "give it an 'rse'")
+    .all <- c("tka", "tcl", "tv", "add.sd", "eta.ka", "eta.cl", "eta.v")
+    expect_warning(priorsFromFit(.mod, .fit, exclude = .all, verbose = FALSE), "no prior was taken")
+  })
+
+  test_that("inter-occasion variances are left alone (#2078)", {
+    .iov <- rxode2::rxode2(.mod) |>
+      rxode2::model(ka <- exp(tka + eta.ka + iov.ka)) |>
+      rxode2::ini(iov.ka ~ 0.1 | occ)
+    .tab <- attr(priorsFromFit(.iov, .fit, verbose = FALSE), "priorsFromFit")
+    expect_false("iov.ka" %in% .tab$name)
+    expect_error(priorsFromFit(.iov, .fit, rse = c(iov.ka = 0.1)), "inter-occasion")
   })
 })
