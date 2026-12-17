@@ -522,6 +522,16 @@ nmTest({
     .dd$RATE[2] <- -2
     expect_match(.foceiAdjointDoseKind(.facts(.dd), "rate(center) <- exp(a + ETA[3])"), .mis, fixed = TRUE)
     expect_identical(.foceiAdjointDoseKind(.facts(.dd), "dur(center) <- exp(a + ETA[3])"), "infusion")
+    # classic EVIDs into center (compartment 2): a fixed rate, a modeled duration
+    .dcl <- function(evid) {
+      data.frame(ID = 1, TIME = c(0, 12, 13), EVID = c(101, evid, 0), AMT = c(100, 50, 0), DV = c(NA, NA, 1))
+    }
+    expect_match(
+      .foceiAdjointDoseKind(.facts(.dcl(10201)), "rate(center) <- exp(a + ETA[3])"),
+      "with a fixed rate or duration in the data"
+    )
+    expect_match(.foceiAdjointDoseKind(.facts(.dcl(80201)), "rate(center) <- exp(a + ETA[3])"), .mis, fixed = TRUE)
+    expect_identical(.foceiAdjointDoseKind(.facts(.dcl(90201)), "rate(center) <- exp(a + ETA[3])"), "infusion")
     # whether rate() is inert is read over the eta's compartment with steady state too: a fixed rate elsewhere
     .dx <- rbind(.dm, transform(.d[2, ], CMT = "depot", TIME = 20))
     .why <- "with a fixed rate or duration in the data"

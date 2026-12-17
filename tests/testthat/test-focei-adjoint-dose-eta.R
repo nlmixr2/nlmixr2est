@@ -351,6 +351,19 @@ nmTest({
     .declinedR(.d)
     .declinedR(.d[!(.d$EVID == 1L & .d$CMT == "depot"), ])
     .declinedR(.simMixed(.mD), .mD)
+    # a fixed-rate infusion into depot next to the modeled rate into center is served; the same kinds swapped (the
+    # fixed rate into center) are declined, not served from the first data's cached expansion
+    .mR2 <- .pk(
+      "rate(depot) <- exp(trd); rate(center) <- exp(trate + eta.r)",
+      "trd <- 3.5; trate <- 3",
+      .e3("eta.r")
+    )
+    .dA <- .simMixed(.mR2, rate = -1)
+    .dA$RATE[.dA$EVID == 1L & .dA$TIME == 0] <- 50
+    .check(.mR2, .dA)
+    .dB <- .dA
+    .dB$CMT[.dB$EVID == 1L] <- ifelse(.dB$CMT[.dB$EVID == 1L] == "depot", "center", "depot")
+    .declinedR(.dB, .mR2)
     # an eta in rate() of a compartment that gets only boluses: rate() is inert and rxode2 adds no jump, served
     .dB <- .simMixed(.mR, rate = 0)
     .dB$CMT[.dB$EVID == 1L] <- "center"
