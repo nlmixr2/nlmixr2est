@@ -62,7 +62,8 @@ nmTest({
     # supplies a fresh exact Hessian, see src/inner.cpp's trustInner branch)
     # and converges eta.cl/eta.ka from either start within one step regardless
     # of the mu-ref protection state, which would erase this test's signal the
-    # same way an unpinned warm= would.
+    # same way an unpinned warm= would.  etaDecrementTol=Inf likewise keeps the
+    # decrement search (#2110) from finishing the one-step inner search.
     runOne <- function(muModel) {
       fit <- .nlmixr(
         f0,
@@ -75,6 +76,7 @@ nmTest({
           muModel = muModel,
           warm = "none",
           innerOpt = "n1qn1",
+          etaDecrementTol = Inf,
           print = 0
         )
       )
