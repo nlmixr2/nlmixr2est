@@ -600,10 +600,11 @@ attr(rxUiGet.foceiOuterSweep, "rstudio") <- emptyenv()
   if (!.plan$ask || is.null(.dir) || is.null(.foceiAdjointSplit(ui, .dir))) {
     return(NULL)
   }
-  .covScaled <- length(.dir$covScaled) > 0L
+  # a covariate coefficient keeps a direction of its own here (a Hessian fit, .foceiMuRefCovScale()), so the sweep
+  # model carries its rows whatever closed form the adjoint gradient takes for it
   .why <- .plan$why
-  if (is.null(.why) && (.covScaled || as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L)) {
-    .why <- "a covariate coefficient in closed form or adaptive quadrature is not covered with adjointGrad"
+  if (is.null(.why) && as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) {
+    .why <- "adaptive quadrature is not covered with adjointGrad"
   }
   .am <- NULL
   if (is.null(.why)) {
