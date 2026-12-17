@@ -458,7 +458,8 @@ void restoreFromEnvironment(Environment e);
 // The transformed prediction is one of rxode2's floor values -- log()'s _safe_log(<= 0) =
 // log(DBL_EPSILON), rxTBS()'s T(_eps), or boxCox's T(0) -- so it is constant in eta there; its
 // sensitivity is 0/0 at a zero prediction (#2055).  Matched exactly on the transformed scale: a
-// small positive prediction lies below these values yet keeps its derivative.
+// small positive prediction lies below these values yet keeps its derivative (only a raw f equal
+// to 0, DBL_EPSILON or _eps to the last bits reads as floored).
 static inline bool tbsAt(double ft, double v) {
   return std::fabs(ft - v) <= 4.0 * DBL_EPSILON * std::max(1.0, std::fabs(v));
 }
