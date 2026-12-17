@@ -1917,7 +1917,7 @@ foceiControl <- function(
       epsilon <- 10^(-.sigdigT)
     }
     if (is.null(etaDecrementTol)) {
-      # a subject crossing it changes its inner objective by about this much: keep it below what the outer search resolves
+      # a subject crossing it moves its inner objective about this much: keep it below what the outer search resolves
       etaDecrementTol <- 10^(-2 * .sigdigT)
     }
     if (is.null(abstol)) {
