@@ -256,4 +256,73 @@ nmTest({
     expect_false(isTRUE(.q2$env$covRGrad))
     expect_equal(.q0$cov, .q1$cov, tolerance = 1e-12)
   })
+
+  test_that("covGrad: the exact Laplace and AGQ (modes re-converged) agree with the stencil", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .m <- .covGradModels()$theo
+    .tol <- list(covSolveTol = 1e-12, covInnerTol = 1e-12)
+    .fit <- function(est, ctl, ...) {
+      suppressWarnings(nlmixr(.m$model, .m$data, est, do.call(ctl, c(list(print = 0, fast = TRUE), .tol, list(...)))))
+    }
+    .cases <- list(
+      laplace = list(est = "laplace", ctl = laplaceControl),
+      agq = list(est = "agq", ctl = agqControl, nAGQ = 3L)
+    )
+    for (.n in names(.cases)) {
+      .c <- .cases[[.n]]
+      .extra <- .c[setdiff(names(.c), c("est", "ctl"))]
+      .off <- do.call(.fit, c(list(.c$est, .c$ctl, covGrad = FALSE), .extra))
+      .on <- do.call(.fit, c(list(.c$est, .c$ctl), .extra))
+      expect_false(isTRUE(.off$env$covRGrad), info = .n)
+      expect_true(isTRUE(.on$env$covRGrad), info = .n)
+      expect_equal(.on$objf, .off$objf, tolerance = 1e-8, info = .n)
+      # the same tolerances as the FOCEI comparison above: the stencil is the noisy side
+      expect_equal(sqrt(diag(.on$cov)), sqrt(diag(.off$cov)), tolerance = 2e-2, info = .n)
+      expect_equal(.on$env$.fdFullS, .off$env$.fdFullS, tolerance = 5e-2, info = .n)
+      expect_equal(.on$env$.fdFullR, .off$env$.fdFullR, tolerance = 5e-2, info = .n)
+    }
+  })
+
+  test_that("covGrad: an external likelihood contribution declines it, with a message", {
+    skip_on_cran()
+    # the exact gradient cannot carry a contributor's own theta dependence (as the analytic
+    # outer gradient declines it, #1051): the covariance is the stencil's
+    .old <- rxode2::getRxThreads()
+    on.exit(rxode2::setRxThreads(.old), add = TRUE)
+    rxode2::setRxThreads(1L) # the test contributor uses global accumulators
+    on.exit(.Call("_nlmixr2est_removeTestContrib", PACKAGE = "nlmixr2est"), add = TRUE)
+    .d <- data.frame(
+      ID = rep(1:6, each = 3),
+      TIME = rep(c(0.5, 1, 2), 6),
+      DV = c(1.4, 1.5, 1.3, 1.7, 1.2, 1.6, 1.1, 1.9, 1.5, 1.3, 1.6, 1.4, 1.8, 1.2, 1.5, 1.0, 1.7, 1.4),
+      EVID = 0L
+    )
+    .mod <- function() {
+      ini({
+        level <- 0.3
+        etaLevel ~ 0.1
+        error <- fix(0.2)
+      })
+      model({
+        prediction <- exp(level + etaLevel)
+        prediction ~ prop(error)
+      })
+    }
+    .run <- function(cc, ...) {
+      .Call("_nlmixr2est_registerTestContrib", PACKAGE = "nlmixr2est")
+      on.exit(.Call("_nlmixr2est_removeTestContrib", PACKAGE = "nlmixr2est"), add = TRUE)
+      .Call("_nlmixr2est_setTestContribAddLLf", cc, PACKAGE = "nlmixr2est")
+      suppressWarnings(.nlmixr(
+        .mod, .d, est = "focei", control = foceiControl(print = 0L, fast = TRUE, calcTables = FALSE, ...)
+      ))
+    }
+    # an observer only (c = 0) changes nothing: the exact gradient serves
+    expect_true(isTRUE(.run(0, covGrad = TRUE)$env$covRGrad))
+    # a contribution that moves the objective: declined, with the message when asked for
+    expect_message(.f <- .run(-0.5, covGrad = TRUE), "covGrad: not used")
+    expect_false(isTRUE(.f$env$covRGrad))
+    expect_no_message(.f0 <- .run(-0.5), message = "covGrad")
+    expect_false(isTRUE(.f0$env$covRGrad))
+  })
 })
