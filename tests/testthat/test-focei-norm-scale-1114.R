@@ -300,6 +300,32 @@ nmTest({
     }
   })
 
+  test_that("issue 2098: outer trust is not held to short steps while the omega collapses", {
+    .region <- .trustOuterRegion(c(1, -2), list())
+    expect_equal(.region$rinit, 0.4)
+    expect_equal(.region$rmax, 100 * .region$rinit)
+    expect_equal(.trustOuterRegion(c(1, -2), list(outerTrustRmax = 3))$rmax, 3)
+    .ctl <- list(print = 0, calcTables = FALSE, covMethod = "")
+    .fitTrust <- suppressWarnings(suppressMessages(nlmixr(
+      .m1114,
+      .d1114,
+      est = "focei",
+      control = do.call(foceiControl, c(.ctl, list(fast = TRUE, outerOpt = "trust")))
+    )))
+    .fitBobyqa <- suppressWarnings(suppressMessages(nlmixr(
+      .m1114,
+      .d1114,
+      est = "focei",
+      control = do.call(foceiControl, c(.ctl, list(fast = FALSE)))
+    )))
+    expect_equal(.fitTrust$control$outerOptTxt, "trust")
+    expect_equal(.fitTrust$optReturn$convergence, 0L)
+    # an 8x radius cap walked eta.slope's omega toward zero in ~290 capped steps
+    expect_lt(.fitTrust$optReturn$iterations, 100L)
+    expect_lt(.fitTrust$omega[1, 1], 1e-5)
+    expect_equal(.fitTrust$objf, .fitBobyqa$objf, tolerance = 1e-3)
+  })
+
   test_that(".foceiFinalOfvWorse: band of 1% with a 0.1 floor, non-finite final", {
     # inside the band: not worse
     expect_false(.foceiFinalOfvWorse(824, 824))

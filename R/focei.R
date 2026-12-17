@@ -694,8 +694,9 @@ is.latex <- function() {
 #' Resolve the trust region's radii and tolerances
 #'
 #' `rinit` mirrors `RcppTrust::bobyqa()`'s own default-rhobeg formula so swapping
-#' `outerOpt="bobyqa"` for `"trust"` starts from a comparable region; `rmax`
-#' reuses the 8x growth ceiling of the other `RcppTrust` solves in this package.
+#' `outerOpt="bobyqa"` for `"trust"` starts from a comparable region.  `rmax` is
+#' `100 * rinit`: an 8x ceiling capped every step on a long monotone path (an
+#' omega collapsing toward zero), taking ~290 iterations where 32 suffice (#2098).
 #' A scaled start of all zeros would give a zero (never-stepping) radius.
 #' @param par scaled starting vector
 #' @param control the foceiControl list
@@ -711,7 +712,7 @@ is.latex <- function() {
   }
   .rmax <- control$outerTrustRmax
   if (is.null(.rmax)) {
-    .rmax <- 8 * .rinit
+    .rmax <- 100 * .rinit
   }
   .fterm <- control$outerTrustFterm
   if (is.null(.fterm)) {

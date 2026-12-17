@@ -748,7 +748,7 @@
 #'   radius for \code{outerOpt="trust"}, in the scaled-parameter space the
 #'   outer problem optimizes in.  \code{NULL} (default) derives
 #'   \code{outerTrustRinit} from \code{RcppTrust::bobyqa()}'s own default-rhobeg
-#'   formula and \code{outerTrustRmax} as \code{8 * outerTrustRinit}.
+#'   formula and \code{outerTrustRmax} as \code{100 * outerTrustRinit}.
 #'
 #' @param outerTrustFterm,outerTrustMterm Function-value and predicted-decrease
 #'   convergence tolerances for \code{outerOpt="trust"}.  \code{NULL}
@@ -1765,7 +1765,7 @@ foceiControl <- function(
   ## trust-region OUTER optimizer (outerOpt="trust")
   outerTrustHessian = c("auto", "analytic", "bfgs", "fd"),
   outerTrustRinit = NULL, # NULL -> min(0.95, 0.2*max(abs(par)))
-  outerTrustRmax = NULL, # NULL -> 8*outerTrustRinit
+  outerTrustRmax = NULL, # NULL -> 100*outerTrustRinit
   outerTrustFterm = NULL, # NULL -> 10^(-sigdig-2)
   outerTrustMterm = NULL, # NULL -> outerTrustFterm
   outerTrustRelStep = 1e-3,
