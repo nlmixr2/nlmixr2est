@@ -219,6 +219,7 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
+    # FOCE-AGQ takes no eta polish, so FOCEI-AGQ is compared without it too
     .fitAt <- function(interaction) {
       suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -229,6 +230,7 @@ nmTest({
           fast = TRUE,
           sigdig = 8L,
           interaction = interaction,
+          etaPolish = "none",
           rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11, atolSens = 1e-11, rtolSens = 1e-11)
         )
       )))
@@ -308,6 +310,14 @@ nmTest({
         .ctl(nAGQ = 2L, fast = TRUE, interaction = FALSE)
       )))
       expect_null(.foceiGradDirect(.f))
+      # the FOCE-AGQ objective: the FOCEI eta polish does not move its modes
+      .n <- suppressMessages(suppressWarnings(nlmixr2(
+        .m,
+        nlmixr2data::theo_sd,
+        "agq",
+        .ctl(nAGQ = 2L, fast = TRUE, interaction = FALSE, etaPolish = "none")
+      )))
+      expect_equal(.f$objf, .n$objf, tolerance = 1e-8)
     }
   })
 
