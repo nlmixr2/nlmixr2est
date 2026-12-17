@@ -182,6 +182,7 @@ nmTest({
     .ctl <- list(print = 0, covMethod = "", calcTables = FALSE)
     .fast <- suppressMessages(nlmixr2(.theoAlg, .dObs, "focei", control = .ctl))
     expect_true(.fast$control$fast)
+    expect_true(inherits(.fast$control, "foceiFastAuto"))
     expect_identical(.fast$control$outerOptTxt, "trust")
     .slow <- suppressMessages(nlmixr2(.theoAlg, .dObs, "focei", control = c(.ctl, list(fast = FALSE))))
     expect_false(.slow$control$fast)
@@ -218,6 +219,11 @@ nmTest({
     .ctl <- list(print = 0, covMethod = "", calcTables = FALSE)
     .fast <- suppressMessages(nlmixr2(.theoAlg, .dObs, "foce", control = .ctl))
     expect_true(.fast$control$fast)
+    # the fit's foceiControl keeps the mark, so a fast set on it is pinned (#2103)
+    .pin <- .fast$foceiControl
+    expect_true(inherits(.pin, "foceiFastAuto"))
+    .pin$fast <- TRUE
+    expect_true(do.call(foceiControl, .pin)$fast)
     expect_identical(.fast$control$outerOptTxt, "nlminb")
     expect_gt(.fast$env$nAnalyticGradDirect, 0)
     .slow <- suppressMessages(nlmixr2(.theoAlg, .dObs, "foce", control = c(.ctl, list(fast = FALSE))))
@@ -316,6 +322,9 @@ nmTest({
     expect_false(.resolve(.theoAlg, do.call(foceiControl, .pin))$fast)
     .pin <- modifyList(.resolve(.theoOde), list(fast = FALSE))
     expect_false(do.call(foceiControl, .pin)$fast)
+    .pin <- .ctl
+    .pin["fast"] <- list(TRUE)
+    expect_true(do.call(foceiControl, .pin)$fast)
     # the other fields set as usual; an internal downgrade still rebuilds to auto
     .pin <- .ctl
     .pin$maxOuterIterations <- 3L
