@@ -127,6 +127,8 @@ nmTest({
       })
     }
     expect_false(.resolve(.theoMix)$fast)
+    # quadrature under est="focei" is left to fast=FALSE, as est="agq" is
+    expect_false(.resolve(.theoAlg, foceiControl(nAGQ = 3))$fast)
     # one estimated parameter is fit by stats::optimize, which takes no gradient
     .one <- foceiControl()
     .one$outerOptTxt <- "stats::optimize"
@@ -239,6 +241,14 @@ nmTest({
     expect_gt(.mu$env$nAnalyticGradDirect, 0)
     expect_true(is.matrix(.mu$cov))
     expect_true(all(is.finite(.mu$cov)))
+    # the full-model recompute runs with the fast the fit resolved to
+    .seen <- new.env(parent = emptyenv())
+    local_mocked_bindings(nlmixr2 = function(object, data, est, control, ...) {
+      .seen$control <- control
+      stop("captured")
+    })
+    .foceiRecomputeCov(.mu, "focei", .mu$foceiControl)
+    expect_true(do.call(foceiControl, .seen$control)$fast)
   })
   test_that("a fast=\"auto\" closed-form Poisson fit uses the ll() analytic gradient", {
     skip_on_cran()
