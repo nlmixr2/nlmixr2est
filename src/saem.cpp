@@ -5399,9 +5399,10 @@ public:
 
       if (nphi0>0) {
         if (phi0Refined(kiter)) {
-          // unsampled: no spread to estimate, so hold it (annealed after niter_phi0)
-          dGamma2_phi0 = Gamma2_phi0.diag();
-          if (kiter > (unsigned int)niter_phi0) dGamma2_phi0 = dGamma2_phi0*coef_phi0;
+          // unsampled: no spread to estimate; anneal it so the SA covariance
+          // phase samples a small variance however early the fit stops
+          vec g0 = Gamma2_phi0.diag()*coef_phi0;
+          dGamma2_phi0 = arma::max(g0, vec(minv(i0)));
         } else if (kiter<=(unsigned int)(niter_phi0)) {
           // omega estimation
           Gamma2_phi0=(statphi02 + mprior_phi0.t()*mprior_phi0 - statphi01.t()*mprior_phi0 - mprior_phi0.t()*statphi01)/N;
