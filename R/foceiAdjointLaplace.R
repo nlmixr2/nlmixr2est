@@ -331,11 +331,7 @@ NULL
   # the shared parameters in the solve pool's order, the weights LAST: they are set per subject in a private copy
   # of the subject's parameter vector (OdeSwapParScope)
   .modTxt <- .foceiPoolParamLine(.modTxt, .wNames)
-  .augMod <- local({
-    .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
-    on.exit(options(.oO))
-    .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
-  })
+  .augMod <- .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
   if (!identical(utils::tail(rxode2::rxModelVars(.augMod)$params, length(.wNames)), .wNames)) {
     return(.foceiAnalyticNote("the weight parameters of the contracted model are not its last parameters"))
   }
