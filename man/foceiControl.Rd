@@ -1690,7 +1690,9 @@ steady-state, rate-infusion or mixed bolus/infusion record, `SS = 2`, a
 lag time with steady-state or `ADDL` doses, a modeled rate or duration with
 steady-state doses or an eta, replace/multiply records,
 `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
-parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, ...) says so
+parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, an
+estimated boxCox/yeoJohnson lambda with `LIMIT` (M4) data, next to another
+lambda-transformed endpoint or with a second estimated lambda, ...) says so
 once and keeps the forward gradient.  A fixed `mtime()` (from constants or
 subject-constant covariates) is covered; one that moves would need the
 time-jump term of the switch in the backward sweep, which rxode2's adjoint
