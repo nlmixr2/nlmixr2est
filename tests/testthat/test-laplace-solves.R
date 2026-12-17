@@ -1,0 +1,197 @@
+nmTest({
+  # Poisson counts, one eta per subject
+  .poisData <- function(n) {
+    rxode2::rxWithSeed(7, {
+      do.call(
+        rbind,
+        lapply(seq_len(n), function(i) {
+          .lam <- exp(0.5 + 0.1 * (1:6) + rxode2::rxnorm(0, 0.5, n = 1))
+          data.frame(ID = i, TIME = 1:6, DV = vapply(.lam, function(l) rxode2::rxpois(l, n = 1), numeric(1)))
+        })
+      )
+    })
+  }
+
+  test_that("a Laplace fit solves no eta = 0 model and seeds the inner optimizer once per subject", {
+    skip_on_cran()
+    .n <- 20L
+    .d <- .poisData(.n)
+    .mod <- function() {
+      ini({
+        t1 <- 0.3
+        t2 <- 0.05
+        eta1 ~ 0.3
+      })
+      model({
+        lam <- exp(t1 + t2 * TIME + eta1)
+        y ~ dpois(lam)
+      })
+    }
+    .fit <- .nlmixr(
+      .mod,
+      .d,
+      "laplace",
+      laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 5L)
+    )
+    .s <- .fit$env$nInnerSolves
+    expect_true(!is.null(.s))
+    # a fit takes dozens of evaluations: before, each cost one eta = 0 solve and one seed solve per subject
+    expect_lte(.s[["eta0"]], .n)
+    # a kept Hessian seeds only a derivative leg or a repeated evaluation (same theta), not a line search's move
+    expect_lte(.s[["seed"]], 6L * .n)
+    expect_gt(.s[["inner"]], .n)
+  })
+
+  test_that("the covariance step seeds its legs from the base Hessian: no fresh seed Hessian, one Hessian per evaluation", {
+    skip_on_cran()
+    .n <- 20L
+    .d <- .poisData(.n)
+    .mod <- function() {
+      ini({
+        t1 <- 0.3
+        t2 <- 0.05
+        eta1 ~ 0.3
+      })
+      model({
+        lam <- exp(t1 + t2 * TIME + eta1)
+        y ~ dpois(lam)
+      })
+    }
+    .fit <- .nlmixr(
+      .mod,
+      .d,
+      "laplace",
+      laplaceControl(print = 0L, covMethod = "r", calcTables = FALSE, maxOuterIterations = 0L)
+    )
+    .s <- .fit$env$nInnerSolves
+    # before: every leg of the covariance step computed its own seed Hessian (a start solve and a
+    # finite-difference Hessian, 2 solves per eta), about 1000 start solves for these 20 subjects
+    # a kept Hessian seeds only a derivative leg or a repeated evaluation (same theta), not a line search's move
+    expect_lte(.s[["seed"]], 6L * .n)
+    # a central difference of the eta gradient costs 2 solves per eta (here 1 eta): the number of Hessians
+    # is the evaluations of the covariance step (about 42 per subject), not twice that (about 76 before)
+    .nHess <- .s[["hessFd"]] / 2
+    expect_lte(.nHess, 50L * .n)
+  })
+
+  test_that("the covariance step's R keeps a non-identifiable direction singular at the default tolerance", {
+    skip_on_cran()
+    .n <- 20L
+    .d <- .poisData(.n)
+    # t2 and t3 only enter as their product: the full R (thetas, then the eta variance) is singular along (0, t2, -t3, 0) at the optimum
+    .mod <- function() {
+      ini({
+        t1 <- 0.5
+        t2 <- 0.1
+        t3 <- 1
+        eta1 ~ 0.25
+      })
+      model({
+        lam <- exp(t1 + t2 * t3 * TIME + eta1)
+        y ~ dpois(lam)
+      })
+    }
+    .opt <- .nlmixr(.mod, .d, "laplace", laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, sigdig = 7))
+    .th <- .opt$theta
+    .base <- rxode2::ini(.mod, t1 = .th[["t1"]], t2 = .th[["t2"]], t3 = .th[["t3"]], eta1 ~ .opt$omega[1, 1])
+    .fit <- .nlmixr(
+      .base,
+      .d,
+      "laplace",
+      laplaceControl(print = 0L, covMethod = "r", calcTables = FALSE, maxOuterIterations = 0L, sigdig = 3)
+    )
+    .R <- .fit$env$.fdFullR
+    .v <- c(0, .th[["t2"]], -.th[["t3"]], 0)
+    .v <- .v / sqrt(sum(.v^2))
+    # a derivative leg whose inner mode keeps an error of its own leaves a noise of about 4e-3 here
+    # (an eigenvalue of R of about 2000 at the other end); the polished legs leave about 2e-5
+    expect_lt(abs(drop(crossprod(.v, .R %*% .v))), 1e-4)
+  })
+
+  # two etas, one compartment with an ODE, additive + proportional error
+  .pkData <- function() {
+    .t <- c(0.5, 1, 2, 4, 8, 12)
+    rxode2::rxWithSeed(11, {
+      do.call(
+        rbind,
+        lapply(1:8, function(i) {
+          .f <- 10 * exp(rxode2::rxnorm(0, 0.3, n = 1)) * exp(-0.2 * exp(rxode2::rxnorm(0, 0.3, n = 1)) * .t)
+          .dv <- .f * (1 + 0.1 * rxode2::rxnorm(n = 6)) + 0.1 * rxode2::rxnorm(n = 6)
+          rbind(
+            data.frame(ID = i, TIME = 0, DV = NA, AMT = 100, EVID = 1),
+            data.frame(ID = i, TIME = .t, DV = .dv, AMT = 0, EVID = 0)
+          )
+        })
+      )
+    })
+  }
+  .pkMod <- function() {
+    ini({
+      tv <- log(10)
+      tk <- log(0.2)
+      eta.v ~ 0.1
+      eta.k ~ 0.1
+      add.sd <- 0.2
+      prop.sd <- 0.15
+    })
+    model({
+      v <- exp(tv + eta.v)
+      k <- exp(tk + eta.k)
+      d / dt(center) <- -k * center
+      cp <- center / v
+      cp ~ add(add.sd) + prop(prop.sd)
+    })
+  }
+
+  test_that("Gaussian endpoints: one second-order solve per Hessian, the same objective as + dnorm()", {
+    skip_on_cran()
+    .d <- .pkData()
+    .ctl <- laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, sigdig = 7)
+    .dnorm <- rxode2::model(.pkMod, cp ~ add(add.sd) + prop(prop.sd) + dnorm())
+    .fit <- .nlmixr(.pkMod, .d, "laplace", .ctl)
+    .ref <- .nlmixr(.dnorm, .d, "laplace", .ctl)
+    expect_equal(.fit$objf, .ref$objf, tolerance = 1e-6)
+    expect_equal(.fit$eta, .ref$eta, tolerance = 1e-4)
+    expect_equal(.fit$env$ofvType, "laplace")
+    expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
+    expect_equal(.fit$env$nInnerSolves[["hessFd"]], 0L)
+    expect_gt(.ref$env$nInnerSolves[["hessFd"]], 0L)
+    # what the user asked for is what the fit reports
+    expect_identical(.fit$laplaceControl$detHessian, "focei")
+  })
+
+  test_that("an all-fixed default Laplace fit keeps the interaction its conditional Hessian needs", {
+    skip_on_cran()
+    .d <- .pkData()
+    .ctl <- laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, sigdig = 7)
+    .fixed <- rxode2::ini(
+      .pkMod,
+      tv = fix(log(10)),
+      tk = fix(log(0.2)),
+      add.sd = fix(0.2),
+      prop.sd = fix(0.15),
+      eta.v ~ fix(0.1),
+      eta.k ~ fix(0.1)
+    )
+    .fixedDnorm <- rxode2::model(.fixed, cp ~ add(add.sd) + prop(prop.sd) + dnorm())
+    .fit <- suppressWarnings(.nlmixr(.fixed, .d, "laplace", .ctl))
+    .ref <- suppressWarnings(.nlmixr(.fixedDnorm, .d, "laplace", .ctl))
+    expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
+    expect_equal(.fit$eta, .ref$eta, tolerance = 1e-4)
+    expect_equal(.fit$objf, .ref$objf, tolerance = 1e-6)
+  })
+
+  test_that("an endpoint without an additive part keeps the log-density form (zero predictions)", {
+    skip_on_cran()
+    .mod <- rxode2::model(.pkMod, cp ~ prop(prop.sd))
+    .d <- .pkData()
+    .fit <- .nlmixr(
+      .mod,
+      .d,
+      "laplace",
+      laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L)
+    )
+    expect_equal(.fit$env$nInnerSolves[["hess2"]], 0L)
+    expect_gt(.fit$env$nInnerSolves[["hessFd"]], 0L)
+  })
+})
