@@ -585,14 +585,6 @@
   if (nAGQ > 1L && !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
     return(NULL)
   }
-  # the aqLow/aqHi clamp (inner.cpp) kinks the objective; both default to +/-Inf
-  if (
-    nAGQ > 1L &&
-      (is.finite(as.numeric(rxode2::rxGetControl(ui, "agqLow", -Inf))) ||
-        is.finite(as.numeric(rxode2::rxGetControl(ui, "agqHi", Inf))))
-  ) {
-    return(NULL)
-  }
   # The grid is placed by Ht's Cholesky FACTOR (etaCur = etahat + chol(Ht)^-1 x), so we
   # must differentiate the exact factorization the objective used.  cholSEOpt forces the
   # generalized Cholesky, whose factor differs from chol() even for a PD matrix.  (The

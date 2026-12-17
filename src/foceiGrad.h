@@ -152,6 +152,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
                             const arma::ivec& dirTh, const arma::ivec& sigCol,
                             arma::vec& g_out, arma::mat& etaP_out, bool& ok_out,
                             const arma::ivec& censv = arma::ivec(),
-                            const arma::vec& limv = arma::vec(), int censOpt = 0);
+                            const arma::vec& limv = arma::vec(), int censOpt = 0,
+                            double aqLow = R_NegInf, double aqHi = R_PosInf);
 #endif
 #endif

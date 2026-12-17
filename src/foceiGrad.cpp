@@ -1412,7 +1412,8 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
                             int neta, int nth, int nsg, int nom,
                             const arma::ivec& dirTh, const arma::ivec& sigCol,
                             arma::vec& g_out, arma::mat& etaP_out, bool& ok_out,
-                            const arma::ivec& censv, const arma::vec& limv, int censOpt) {
+                            const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                            double aqLow, double aqHi) {
   ok_out = false;
   const int nobs = (int)a.n_rows;
   const int ndir = (int)a.n_cols;
@@ -1565,7 +1566,14 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
     lk -= 0.5*as_scalar(etaCur.t()*Oi*etaCur);
     double lw = 0.0, xx = 0.0;
     for (int j = 0; j < neta; j++) { lw += std::log(qw(k, j)); xx += qx(k, j) * qx(k, j); }
-    lognode[k] = lw + xx + (lk - l0);   // exp(x'x) untilt (was 0.5*x'x)
+    // agqLow/agqHi clamp the node's log-weight as inner.cpp does: a clamped node is a constant, but
+    // still carries the log|Omega| term (-tr28) the objective adds outside the clamp
+    double lc = std::min(std::max(lw + xx + lk, aqLow), aqHi);
+    lognode[k] = lc - l0;   // exp(x'x) untilt (was 0.5*x'x)
+    if (lc != lw + xx + lk) {
+      for (int kk = 0; kk < nom; kk++) perNode(k, nth + nsg + kk) = -tr28[kk];
+      continue;
+    }
     // Phi_eta at the NODE: nonzero (no envelope theorem off the mode)
     vec gPhik = Oi * etaCur;
     for (int l = 0; l < neta; l++) {
