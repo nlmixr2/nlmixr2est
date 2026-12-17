@@ -57,6 +57,11 @@ nmTest({
         .ui <- nlmixr2(.mod)
         .foce <- .fit(.ui, FALSE, .adj)
         .focei <- .fit(.ui, TRUE, .adj)
+        if (.adj) {
+          # the adjoint route ran: a declined fit says so and is refit without it
+          expect_false(any(grepl("adjointGrad:", .foce$runInfo, fixed = TRUE)))
+          expect_true(isTRUE(.foce$control$adjointGrad))
+        }
         # R is constant on the transformed scale, so FOCE and FOCEI are the same objective
         expect_equal(.foce$objf, .focei$objf, tolerance = 1e-6)
         .g <- .foceiGradDirect(.foce)
