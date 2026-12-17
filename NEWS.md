@@ -190,6 +190,10 @@
   `boxCox()`/`yeoJohnson()` lambda left out that the lambda also moves the
   transformed DV, so the lambda gradient was wrong; for uncensored and M3
   data it now matches the finite difference (#1667).
+- With `censOption = "laplace"`, the FOCEi, FOCE and AGQ analytic outer
+  gradient (`fast = TRUE`) of an estimated `boxCox()`/`yeoJohnson()` lambda
+  missed the lambda's move of the DV in the censored rows' determinant terms;
+  it now matches the finite difference (#1667).
 - FOCEi now includes the gradient of an eta inside a `linCmt()` initial
   amount (`central(0) <- c0 * v`), which was missing, so such fits match the
   equivalent ODE model.  `fast = TRUE` falls back to the finite-difference

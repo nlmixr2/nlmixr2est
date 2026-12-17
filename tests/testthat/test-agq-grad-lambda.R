@@ -71,4 +71,42 @@ nmTest({
       }
     })
   }
+
+  test_that("an estimated lambda with M3 rows under censOption = \"laplace\": FOCEI, FOCE and AGQ gradients are exact", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # the exact censored determinant coefficients read y - f, so their lambda direction carries dy/dlambda
+    .dc <- .d
+    .dc$CENS <- ifelse(.dc$EVID == 0 & .dc$DV < 3, 1L, 0L)
+    .dc$DV[.dc$CENS == 1L] <- 3
+    for (.e in list(c("focei", "1"), c("foce", "0"), c("agq", "1"))) {
+      .fit <- suppressMessages(suppressWarnings(nlmixr2(
+        .cases$boxCox(),
+        .dc,
+        .e[1],
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          nAGQ = if (.e[1] == "agq") 3L else 0L,
+          interaction = .e[2] == "1",
+          censOption = "laplace",
+          etaPolish = "none",
+          sigdig = 8,
+          maxOuterIterations = 0L,
+          maxInnerIterations = 300L,
+          rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, cores = 1L)
+        )
+      )))
+      .og <- function(th = .fit$theta) suppressMessages(suppressWarnings(nlmixr2ObjGrad(.fit, theta = th)))
+      .g <- .og()
+      expect_gt(attr(.g, "nAnalyticGradDirect"), 0L)
+      .up <- .fit$theta
+      .dn <- .fit$theta
+      .up["lam"] <- .up["lam"] + 1e-4
+      .dn["lam"] <- .dn["lam"] - 1e-4
+      expect_equal(.g$gradient[["lam"]], (.og(.up)$objective - .og(.dn)$objective) / 2e-4, tolerance = 1e-4)
+    }
+  })
 })
