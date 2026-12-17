@@ -335,39 +335,78 @@
 #' Leave the seed where the rxSolve() route would have
 #'
 #' Each rxSolve() advances rxode2's running seed by its subjects and cores (or,
-#' unseeded, seeds threefry from R's RNG), and the pooled solves take none.  Later
-#' draws (the censored-DV imputation, a following simulation) must not depend
-#' on which route made the table, so restore the state and take the seeds of
-#' `nsolve` rxSolve() calls through rxode2's own seed function.
+#' unseeded, seeds threefry from R's RNG a few times), and the pooled solves take
+#' none.  Later draws (the censored-DV imputation, a following simulation) must
+#' not depend on which route made the table, so restore the state and take what
+#' the rxSolve() calls of the other route take, through rxode2's own seed
+#' function.
 #'
 #' @param st `.tablePoolSeedSave()` from before the pooled solves
-#' @param nsolve number of rxSolve() calls the other route makes
-#' @param step seed advance of one of them: subjects plus solve cores
+#' @param step rxode2 seed advance of those calls, summed (seeded)
+#' @param draws seeds those calls take from R's RNG, summed (unseeded)
 #' @noRd
-.tablePoolSeedAdvance <- function(st, nsolve, step) {
+.tablePoolSeedAdvance <- function(st, step, draws) {
   if (st$rx != -1) {
     rxode2::rxSetSeed(st$rx)
-  } else if (is.null(st$r)) {
+    tablePoolSeedAdvance_(1L, as.integer(step))
+    return(invisible())
+  }
+  if (is.null(st$r)) {
     if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
       rm(".Random.seed", envir = globalenv())
     }
   } else {
     assign(".Random.seed", st$r, envir = globalenv())
   }
-  tablePoolSeedAdvance_(as.integer(nsolve), as.integer(step))
+  tablePoolSeedAdvance_(as.integer(draws), 1L)
   invisible()
+}
+
+#' Number of seeds rxode2 took from R's RNG between two of its states
+#'
+#' An unseeded rxSolve() takes one seed from R's RNG for each seed it hands
+#' out.  How many that is belongs to rxode2, so the seeds of the set-up-only
+#' solve (its engine seeds) are counted, replaying rxode2's own seed function,
+#' rather than assumed.  Only for an unseeded rxode2.
+#'
+#' @param r0 `.Random.seed` before the solve, or `NULL`
+#' @param default value when the seeds cannot be counted
+#' @param max most seeds looked for
+#' @noRd
+.tablePoolRDraws <- function(r0, default = 1L, max = 32L) {
+  .now <- get0(".Random.seed", envir = globalenv(), inherits = FALSE)
+  if (is.null(r0) || is.null(.now)) {
+    return(default)
+  }
+  on.exit(assign(".Random.seed", .now, envir = globalenv()))
+  assign(".Random.seed", r0, envir = globalenv())
+  for (.k in seq_len(max + 1L) - 1L) {
+    if (identical(get(".Random.seed", envir = globalenv()), .now)) {
+      return(.k)
+    }
+    tablePoolSeedAdvance_(1L, 1L)
+  }
+  default
 }
 
 .tablePoolPredIpredList0 <- function(fit, thetaEtaParameters, keep, inner, po, addDosing = FALSE, subsetNonmem = TRUE) {
   on.exit(tablePoolFree_(), add = TRUE)
   .seed <- .tablePoolSeedSave()
-  # solve count and per-solve seed step, updated by the closures below
+  # per-solve seed step and R draws of the current pool, and their sums over
+  # the solves made, updated by the closures below; summed per solve since a
+  # rebuild (another method) can change them
   .acc <- new.env(parent = emptyenv())
-  .acc$nsolve <- 0L
   .acc$step <- 0L
+  .acc$draws <- 1L
+  .acc$stepSum <- 0
+  .acc$drawsSum <- 0L
   .done <- FALSE
   on.exit(
-    .tablePoolSeedAdvance(.seed, if (.done) .acc$nsolve else 0L, .acc$step),
+    if (.done) {
+      .tablePoolSeedAdvance(.seed, .acc$stepSum, .acc$drawsSum)
+    } else {
+      .tablePoolSeedAdvance(.seed, 0, 0L)
+    },
     add = TRUE
   )
   .data <- fit$dataSav
@@ -402,13 +441,19 @@
     }
     .st$key <- NULL
     # a set-up-only rxSolve() advances the seed by the cores a full solve
-    # takes on top of its subjects
-    .s0 <- rxode2::rxGetSeed()
+    # takes on top of its subjects; the state before it is taken inside the
+    # callback, so a refused iCov attempt is not counted
     .ok <- .residMixIcovSolve(.mix, function(iCov) {
+      .st$s0 <- rxode2::rxGetSeed()
+      .st$r0 <- get0(".Random.seed", envir = globalenv(), inherits = FALSE)
       .tablePoolSetup(fit, inner, po, .ipar, method, atol, rtol, keep = if (.rxWalk) keep, iCov = iCov)
     })
-    if (.s0 != -1) {
-      .acc$step <- length(.start) + (rxode2::rxGetSeed() - .s0)
+    if (.st$s0 != -1) {
+      .acc$step <- length(.start) + (rxode2::rxGetSeed() - .st$s0)
+    } else {
+      # a full solve takes one more seed than the set-up-only one: the
+      # solver's own
+      .acc$draws <- .tablePoolRDraws(.st$r0, default = 0L) + 1L
     }
     if (!all(.ok[.need])) {
       .tablePoolStop("register")
@@ -431,8 +476,9 @@
       fit,
       what,
       function(method, atol, rtol) {
-        .acc$nsolve <- .acc$nsolve + 1L
         .ensure(method, atol, rtol)
+        .acc$stepSum <- .acc$stepSum + .acc$step
+        .acc$drawsSum <- .acc$drawsSum + .acc$draws
         .r <- .tablePoolSolve(model, slot, pars, ..., doDose = .doDose, keep = .rxWalk)
         if (!isTRUE(.r$rowsOk)) {
           .tablePoolStop("rows")
