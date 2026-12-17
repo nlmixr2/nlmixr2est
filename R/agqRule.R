@@ -175,6 +175,21 @@
   .agqFromNormalRule(.z, .w / sum(.w), neta, nrow(.z))
 }
 
+#' Number of nodes of an agq-family quadrature rule, without building the grid
+#'
+#' @param neta number of etas
+#' @param rule `agqRule`
+#' @param nAGQ points per eta (hermite, legendre)
+#' @param grid `agqGrid` (stieltjes)
+#' @return number of nodes
+#' @noRd
+.agqRuleNodes <- function(neta, rule = "hermite", nAGQ = 2L, grid = c(3, 2, 0.6, 0.9)) {
+  if (identical(rule, "stieltjes")) {
+    return(.agqStieltjes(neta, grid, warnNodes = Inf, maxNodes = Inf)$n)
+  }
+  as.double(nAGQ)^as.double(neta)
+}
+
 #' Quadrature grid for the agq family from a control
 #'
 #' @param neta number of etas

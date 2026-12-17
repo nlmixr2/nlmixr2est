@@ -708,6 +708,12 @@ nmTest({
       sum(grepl("outer Hessian sweep: AGQ with a clamped grid (agqLow/agqHi) is not covered", .m, fixed = TRUE)),
       1L
     )
+    # 36 nodes on a 2-state model with 2 etas: past 3 (1 + 4 neta) = 27 nodes main's Hessian is faster
+    .m <- .say("agq", agqControl, nAGQ = 6L)
+    expect_equal(
+      sum(grepl("outer Hessian sweep: AGQ with 36 nodes on a 2-state model is faster without it", .m, fixed = TRUE)),
+      1L
+    )
   })
   test_that("a linCmt() model says that it is a linCmt() model, once, and keeps main's Hessian", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))

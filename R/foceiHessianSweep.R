@@ -76,6 +76,7 @@
     .foceiOuterWantsHessian(ui) &&
     identical(caller, "focei") &&
     is.null(dirLL)
+  .agqCost <- if (.ask) .foceiHessianSweepAgqCost(ui)
   .why <- if (!.ask) {
     NULL
   } else if (!.foceiHessianSweep()) {
@@ -90,12 +91,44 @@
       (is.finite(rxode2::rxGetControl(ui, "agqLow", -Inf)) || is.finite(rxode2::rxGetControl(ui, "agqHi", Inf)))
   ) {
     "AGQ with a clamped grid (agqLow/agqHi) is not covered"
+  } else if (!is.null(.agqCost)) {
+    .agqCost
   } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
     "the conditional determinant Hessian is not covered"
   } else {
     .foceiHessianSweepWhy(ui)
   }
   list(ask = .ask, why = .why)
+}
+
+#' Is main's Hessian cheaper than the sweep for this AGQ fit?
+#'
+#' The sweep pays a recorded solve and a reversal per node; main's route pays `1 + 4 neta` tight
+#' full-grid solves once plus one cheaper solve per node.  On small models (at most 3 ODE states) a
+#' sweep node costs more than main's, so past about `3 (1 + 4 neta)` nodes main's route is faster.
+#' @param ui model UI holding the fit's control
+#' @return the reason to keep main's Hessian, or `NULL`
+#' @noRd
+.foceiHessianSweepAgqCost <- function(ui) {
+  .nAGQ <- as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L))
+  if (.nAGQ <= 1L) {
+    return(NULL)
+  }
+  .states <- length(ui$mv0$state)
+  if (.states > 3L) {
+    return(NULL)
+  }
+  .neta <- length(ui$eta)
+  .nodes <- .agqRuleNodes(
+    .neta,
+    rxode2::rxGetControl(ui, "agqRule", "hermite"),
+    .nAGQ,
+    rxode2::rxGetControl(ui, "agqGrid", c(3, 2, 0.6, 0.9))
+  )
+  if (.nodes <= 3 * (1 + 4 * .neta)) {
+    return(NULL)
+  }
+  sprintf("AGQ with %d nodes on a %d-state model is faster without it", as.integer(.nodes), .states)
 }
 
 #' Say once per fit that the sweep Hessian was asked for and main's route runs

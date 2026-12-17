@@ -133,3 +133,53 @@ test_that("the rules converge to the same nonlinear integral", {
   )))
   expect_equal(unname(fixef(.fit)[1:4]), c(2.96, -0.426, 1.80, 0.611), tolerance = 0.02)
 })
+
+test_that("node counts match the built grids", {
+  for (neta in 1:3) {
+    expect_equal(.agqRuleNodes(neta, "hermite", 3L), .agq(neta, 3L)$n)
+    expect_equal(.agqRuleNodes(neta, "legendre", 2L), nrow(.agqLegendre(neta, 2L)$x))
+    expect_equal(.agqRuleNodes(neta, "stieltjes", grid = c(3, 2, 0.6, 0.9)), .agqStieltjes(neta)$n)
+  }
+})
+
+test_that("the AGQ sweep Hessian gives way to main's on small models with many nodes", {
+  one <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      add.sd <- 0.7
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  .cost <- function(mod, ...) {
+    .ui <- rxode2::rxUiDecompress(rxode2::rxode2(mod))
+    rxode2::rxSetControl(.ui, list(...))
+    .foceiHessianSweepAgqCost(.ui)
+  }
+  expect_null(.cost(one, nAGQ = 1L))
+  # 2 etas: main's route past 3 * (1 + 4 * 2) = 27 nodes
+  expect_null(.cost(one, nAGQ = 5L))
+  expect_equal(.cost(one, nAGQ = 6L), "AGQ with 36 nodes on a 2-state model is faster without it")
+  # stieltjes counts its own nodes: 3 shells x 4 directions, then 5 shells x 8 directions
+  expect_null(.cost(one, nAGQ = 6L, agqRule = "stieltjes", agqGrid = c(1, 1, 0.6, 0.9)))
+  expect_equal(
+    .cost(one, nAGQ = 2L, agqRule = "stieltjes", agqGrid = c(3, 2, 0.6, 0.9)),
+    "AGQ with 40 nodes on a 2-state model is faster without it"
+  )
+  # four states: the sweep stays
+  four <- one |>
+    model(d/dt(p1) <- 0.1 * center - 0.1 * p1, append = TRUE) |>
+    model(d/dt(p2) <- 0.1 * center - 0.1 * p2, append = TRUE)
+  expect_null(.cost(four, nAGQ = 6L))
+})

@@ -15,6 +15,10 @@
 
 ## Performance
 
+- With `options(nlmixr2est.outerHessianSweep = TRUE)`, an AGQ fit of a small model (at most 3 ODE states) with
+  more than `3 * (1 + 4 * neta)` quadrature nodes keeps the finite-difference outer Hessian and the full grid, and
+  says so once: there each node's sweep costs more than main's route saves (#1841).
+
 - Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints with an additive part run on FOCEi's inner problem
   and take the objective's Hessian from one solve of the second-order model, instead of two solves per eta of the
   log-density model.  The objective is the same.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`,
