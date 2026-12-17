@@ -335,10 +335,10 @@ nmTest({
     .declined(.d, .both)
     # an eta in rate() of a compartment the data gives a fixed rate: rate() is inert there
     .fx <- "an eta in a modeled rate or duration with a fixed rate or duration in the data is not covered"
-    .declinedR <- function(dat) {
+    .declinedR <- function(dat, mod = .mR) {
       .msg <- character(0)
       .f <- withCallingHandlers(
-        suppressWarnings(nlmixr2(.mR, dat, "focei", .ctl(TRUE))),
+        suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(TRUE))),
         message = function(m) {
           .msg <<- c(.msg, conditionMessage(m))
           invokeRestart("muffleMessage")
@@ -350,6 +350,7 @@ nmTest({
     .d <- .simMixed(.mR)
     .declinedR(.d)
     .declinedR(.d[!(.d$EVID == 1L & .d$CMT == "depot"), ])
+    .declinedR(.simMixed(.mD), .mD)
     # a dose without a compartment counts for every compartment
     .d <- .simMixed(.mF)
     .d$CMT[.d$EVID == 1L & .d$TIME == 12] <- NA

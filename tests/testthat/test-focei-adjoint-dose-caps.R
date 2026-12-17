@@ -385,6 +385,8 @@ nmTest({
     .why <- "modeled rate or duration with a fixed rate or duration in the data"
     expect_match(.k("rate(center) <- exp(a + ETA[3])", .fix), .why)
     expect_match(.k("dur(center) <- exp(a + ETA[3])", .dur), .why)
+    expect_match(.k("rate(center) <- exp(a + ETA[3])", .dur), .why)
+    expect_match(.k("dur(center) <- exp(a + ETA[3])", .fix), .why)
     expect_match(.k(c(.fF, "rate(center) <- exp(a + ETA[4])"), .fix), .why)
     expect_identical(.k("rate(center) <- exp(a + ETA[3])", .mod1), "infusion")
   })
