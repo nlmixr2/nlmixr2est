@@ -74,7 +74,7 @@ BEGIN_RCPP
     censTruncatedMvnReturnInterestingLimits(dv, dvt, ipred, ipredt, pred, predt, cens, limit,
                                             lambda, yj, low, hi, lowerLim, upperLim,
                                             riv, doSim, censMethod,
-                                            normRelated, normIdx, nonNormIdx);
+                                            normRelated, normIdx, nonNormIdx, censResidSeed(opt));
 
   int ncalc2 = sum(normRelated); // This is the true cwres calculations
 
