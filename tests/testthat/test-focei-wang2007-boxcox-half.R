@@ -114,7 +114,7 @@ nmTest({
   )
 
   ################################################################################
-  ## lnorm combined1
+  ## boxCox(0.5) combined1
   ################################################################################
 
   testWang2007ErrorModel(
@@ -371,7 +371,7 @@ nmTest({
   .boxCoxAddPropF2 <- c(14.213, 14.213, 14.21, 14.085, 14.498, 14.498, 14.291, 14.291, 14.213, 14.213)
 
   testWang2007ErrorModel(
-    "boxCox(0.5)+add+propF combined1",
+    "boxCox(0.5)+add+propF combined2",
     function(f) {
       f |>
         model(ipre ~ add(lnorm.sd) + boxCox(lm)+ propF(prop.sd, f2)) |>
@@ -382,7 +382,7 @@ nmTest({
   )
 
   testWang2007ErrorModel(
-    "boxCox(0.5)+add+powF->lnorm+propF combined2",
+    "boxCox(0.5)+add+powF->boxCox(0.5)+add+propF combined2",
     function(f) {
       f |>
         model(ipre ~ add(lnorm.sd) + powF(prop.sd, pw, f2) + boxCox(lm)) |>
@@ -392,16 +392,14 @@ nmTest({
     addProp = 2
   )
 
-  .boxCoxAddPropF2 <- c(78.202, 78.202, 78.052, 78.084, 78.084, 78.084, 77.871, 77.871, 78.202, 78.202)
-
   testWang2007ErrorModel(
-    "boxCox(0.5)+add+pow->lnorm+prop combined2",
+    "boxCox(0.5)+add+pow->boxCox(0.5)+add+prop combined2",
     function(f) {
       f |>
         model(ipre ~ add(lnorm.sd) + boxCox(lm)+ pow(prop.sd, pw)) |>
         ini(lnorm.sd=sqrt(0.1), prop.sd=sqrt(0.1), pw=1, lm=0.5)
     },
-    .boxCoxAddPropF2,
+    .boxCoxAddProp2,
     addProp = 2
   )
 
