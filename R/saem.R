@@ -253,7 +253,9 @@
   }
   .model <- .saemNewtonAttach(ui, .model, .censOut)
   if (.censOut > 0L) {
-    .lhs <- rxode2::rxModelVars(attr(.model$saem_mod, "rx"))$lhs
+    # the newton variant, when present, is the model the fit solves
+    .rxCens <- if (is.null(.model$saemNewtonRx)) attr(.model$saem_mod, "rx") else .model$saemNewtonRx
+    .lhs <- rxode2::rxModelVars(.rxCens)$lhs
     .ix <- match(c("rx_cx_", "rx_cmu_", "rx_csd_", "rx_cnu_", "rx_clim_"), .lhs) - 1L
     .model$saemGenCensIx <- ifelse(is.na(.ix), -1L, .ix)
   }
