@@ -393,7 +393,7 @@ nmTest({
   )
 
   testWang2007ErrorModel(
-    "boxCox(0.5)+add+pow->boxCox(0.5)+add+prop combined2",
+    "add+boxCox(0.5)+pow->boxCox(0.5)+add+prop combined2",
     function(f) {
       f |>
         model(ipre ~ add(lnorm.sd) + boxCox(lm)+ pow(prop.sd, pw)) |>
