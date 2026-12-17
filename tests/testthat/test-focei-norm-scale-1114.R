@@ -322,7 +322,9 @@ nmTest({
     expect_equal(.fitTrust$optReturn$convergence, 0L)
     # an 8x radius cap walked eta.slope's omega toward zero in ~290 capped steps
     expect_lt(.fitTrust$optReturn$iterations, 100L)
-    expect_lt(.fitTrust$omega[1, 1], 1e-5)
+    # the omega starts at 2.5e-6 and both optimizers take it to ~2.8e-7
+    expect_lt(.fitTrust$omega[1, 1], 1e-6)
+    expect_equal(.fitTrust$omega[1, 1], .fitBobyqa$omega[1, 1], tolerance = 0.1)
     expect_equal(.fitTrust$objf, .fitBobyqa$objf, tolerance = 1e-3)
   })
 

@@ -695,8 +695,8 @@ is.latex <- function() {
 #'
 #' `rinit` mirrors `RcppTrust::bobyqa()`'s own default-rhobeg formula so swapping
 #' `outerOpt="bobyqa"` for `"trust"` starts from a comparable region.  `rmax` is
-#' `100 * rinit`: an 8x ceiling capped every step on a long monotone path (an
-#' omega collapsing toward zero), taking ~290 iterations where 32 suffice (#2098).
+#' `100 * rinit`, not `est="trust"`'s 8x: an 8x cap held every step short on a
+#' long monotone path such as a collapsing omega (#2098).
 #' A scaled start of all zeros would give a zero (never-stepping) radius.
 #' @param par scaled starting vector
 #' @param control the foceiControl list
