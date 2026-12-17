@@ -25,37 +25,37 @@ priorsFromFit(
 \item{...}{must be empty; the remaining arguments are named}
 
 \item{inflate}{positive number multiplying every standard deviation taken
-from the fit's standard errors (`inflate = 2` doubles each of them); a
-spread given by `rse` or `sd` is used as is}
+from the fit's standard errors (\code{inflate = 2} doubles each of them); a
+spread given by \code{rse} or \code{sd} is used as is}
 
 \item{exclude}{names of parameters left without an imported prior}
 
 \item{rse}{named relative standard errors (fractions, not percents): the
-prior keeps its center and its SD becomes `rse * abs(center)`}
+prior keeps its center and its SD becomes \code{rse * abs(center)}}
 
 \item{sd}{named prior standard deviations, used as given (e.g. for a prior
-centered at 0, where `rse` gives no spread)}
+centered at 0, where \code{rse} gives no spread)}
 
 \item{value}{named new centers: the prior keeps the fit's (inflated)
-standard error as its SD unless `rse` or `sd` gives another}
+standard error as its SD unless \code{rse} or \code{sd} gives another}
 
-\item{replace}{when `TRUE`, a prior already in the model (e.g. from an
-earlier `priorsFromFit()` call) is replaced wherever `fit` supplies a new
+\item{replace}{when \code{TRUE}, a prior already in the model (e.g. from an
+earlier \code{priorsFromFit()} call) is replaced wherever \code{fit} supplies a new
 one, and may be overridden; a parameter that gets no new prior, and an
-`invWishart()` on the Omegas, keep theirs.  When `FALSE` all are kept}
+\code{invWishart()} on the Omegas, keep theirs.  When \code{FALSE} all are kept}
 
-\item{verbose}{when `TRUE`, print the table of applied priors}
+\item{verbose}{when \code{TRUE}, print the table of applied priors}
 }
 \value{
 the model with the priors, carrying the table of applied priors (one
-  row per estimated parameter, with its `mean`, `sd`, `prior` and `source`,
-  one of `"imported"`, `"overridden"`, `"user-written"`, `"excluded"`,
-  `"no SE"`, `"not in fit"`, `"out of bounds"` or `"omega df"`) in the
-  attribute `"priorsFromFit"`; a parameter the fit leaves without a prior is
-  warned about
+row per estimated parameter, with its \code{mean}, \code{sd}, \code{prior} and \code{source},
+one of \code{"imported"}, \code{"overridden"}, \code{"user-written"}, \code{"excluded"},
+\code{"no SE"}, \code{"not in fit"}, \code{"out of bounds"} or \code{"omega df"}) in the
+attribute \code{"priorsFromFit"}; a parameter the fit leaves without a prior is
+warned about
 }
 \description{
-Puts a `dnorm(estimate, SE)` prior on each parameter of `ui` that `fit`
+Puts a \code{dnorm(estimate, SE)} prior on each parameter of \code{ui} that \code{fit}
 estimated, so a model can be updated with new data using an earlier fit as
 informative prior information.  Thetas, residual-error parameters (sigmas) and
 Omega variances are matched by name within their own family (a
@@ -67,11 +67,11 @@ prior.
 \details{
 Every prior lives on the coordinate the parameter is estimated on (e.g. the
 log scale of a log-transformed theta, or the variance of an Omega element),
-and so do `inflate`, `rse`, `sd` and `value`.  `rse` is relative to the
-center on that coordinate, the way `fit$parFixedDf` reports `%RSE`.  A model
-with degrees of freedom on its Omegas (`invWishart()`) takes no imported
+and so do \code{inflate}, \code{rse}, \code{sd} and \code{value}.  \code{rse} is relative to the
+center on that coordinate, the way \code{fit$parFixedDf} reports \verb{\%RSE}.  A model
+with degrees of freedom on its Omegas (\code{invWishart()}) takes no imported
 Omega prior.  Only the methods
-that accept priors can use the result (see `nlmixr2AllEst()`); a normal prior
+that accept priors can use the result (see \code{nlmixr2AllEst()}); a normal prior
 on an Omega element also needs a method that takes Omega priors.
 }
 \examples{
