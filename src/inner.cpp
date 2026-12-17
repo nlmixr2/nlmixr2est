@@ -26183,7 +26183,8 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   std::vector<char> foceSkip((size_t)nsub, 0);
   AdjKeep adjKeep;   // adjoint route: FOCE's last Newton solve
   std::vector<VaeOuterE> esNewton;   // the Newton's last solve, when taken at the etas it returns
-  const bool needE0 = isFoce && (G.foceType == 0) && G.dependsF0;
+  // (FOCE-AGQ: R0 from the eta = 0 solve whatever R reads; an additive sd may move with an eta)
+  const bool needE0 = isFoce && (G.foceType == 0) && (G.dependsF0 || isAgq);
   // The inner already polished these etas at this point (innerEtaPolish: FOCE "nonmem"'s
   // frozen-variance Newton, the eta = 0 solve and the subjects it could not solve), and the
   // objective was evaluated there: take them as they are.
@@ -26222,6 +26223,8 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   std::vector<VaeOuterE> Es((size_t)nsub);
   std::vector<AdjSub> adjS, popS;
   std::vector<arma::vec> agqG;   // AGQ on the adjoint: each subject's kernel gradient
+  // the quadrature has no per-subject finite difference: a subject without its eta = 0 solve declines this gradient
+  if (isAgq && std::find(foceSkip.begin(), foceSkip.end(), 1) != foceSkip.end()) return declineHere(11);
   if (!gradPooledSolveAll(G, thVals, ebesUse, Oi, dOiEst, tr28, cores, op, nsub, neta, isFoce, isAgq, needE0, E0s,
                           foceEta, foceSkip, adjKeep, esNewton, Es, adjS, popS, agqG)) return false;
   if (isFoce) {
@@ -26292,6 +26295,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   for (size_t q = 0; q < G.sigCol.size(); ++q) sigColV[q] = G.sigCol[q];
   int kcores = cores < 1 ? 1 : cores;
   const bool lagOn = lagReserveOn(G, nsub, neta);
+  const AdjSub agqNoPop;
   nmForEachSubject(rx, nsub, kcores, kcores > 1, [&](int i) {
     if (!Es[(size_t)i].ok) return;
     try {
@@ -26308,8 +26312,11 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       arma::vec gi; arma::mat etaPi;
       if (G.adjOn && isAgq) {
         gi = agqG[(size_t)i];
-        adjSubjectEtaP(G, adjS[(size_t)i], nullptr, Es[(size_t)i], Es[(size_t)i], false, false,
-                       ebesUse.row(i).t(), Oi, dOiEst, sigColV, etaPi);
+        // FOCE-AGQ: R frozen at R0; the swept thetas' share of R0 is not kept (agqNoPop), so their columns are
+        // unavailable
+        adjSubjectEtaP(G, adjS[(size_t)i], needE0 ? &agqNoPop : nullptr, Es[(size_t)i],
+                       needE0 ? E0s[(size_t)i] : Es[(size_t)i], needE0, false, ebesUse.row(i).t(), Oi, dOiEst,
+                       sigColV, etaPi);
       } else if (G.adjOn) {
         gradPooledAdjSubject(G, i, adjS, popS, Es, needE0, E0s, isFoce, ebesUse, Oi, dOiEst, tr28,
                              sigColV, lagOn, gi, etaPi);
