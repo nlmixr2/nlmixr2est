@@ -64,6 +64,11 @@
   `agqLow`/`agqHi`, and with the option the covariance takes its R from the sweep
   too.  These fits used to have no exact Hessian (#1835).
 
+- AGQ without interaction (`agqControl(interaction = FALSE)`) and an additive
+  error, whose objective is the FOCEI-AGQ one, now gets the analytic outer
+  gradient, the exact outer Hessian of `outerOpt = "trust"` and the one-sweep
+  Hessian.  An error that moves with eta keeps finite differences (#1835).
+
 ## Performance
 
 - `foceiControl(fast = TRUE)` with `outerOpt = "trust"`: `outerTrustHessian = "auto"`
@@ -498,7 +503,7 @@
   finite differences of the third-order sensitivities over extra solves of the full second-order model.
   Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
   once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
-  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction, another solver, a `linCmt()` model, compartment-off or EVID 7 records, a dosing modifier that
+  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction and with an error other than additive, another solver, a `linCmt()` model, compartment-off or EVID 7 records, a dosing modifier that
   reads an eta or a structural theta together with steady-state doses, multiply records or equations that read
   time, an rxode2 without the pair quadratures) says why once and keeps the full grid and the existing Hessian.
   With an rxode2 whose pair rows cross event records (nlmixr2/rxode2#2180) the sweep also serves data with
