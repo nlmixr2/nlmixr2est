@@ -28,14 +28,19 @@ nmTest({
     expect_equal(foceiControl()$outerOptTxt, "bobyqa")
     expect_equal(foceiControl(fast = TRUE)$outerOpt, -1L)
     expect_equal(foceiControl(fast = TRUE)$outerOptTxt, "trust")
-    # trust is the fast FOCEi default; FOCE and AGQ keep nlminb
-    expect_equal(foceiControl(fast = TRUE, interaction = FALSE)$outerOptTxt, "nlminb")
+    # trust is the fast FOCEi and FOCE default (#2099); AGQ and adjointGrad keep nlminb
+    expect_equal(foceiControl(fast = TRUE, interaction = FALSE)$outerOptTxt, "trust")
+    expect_equal(foceControl(fast = TRUE)$outerOptTxt, "trust")
     expect_equal(foceiControl(fast = TRUE, nAGQ = 2)$outerOptTxt, "nlminb")
+    expect_equal(foceiControl(fast = TRUE, adjointGrad = TRUE)$outerOptTxt, "nlminb")
     # a defaulted trust goes back to bobyqa when the fit is downgraded
     expect_equal(.foceiDowngradeFast(foceiControl(fast = TRUE))$outerOptTxt, "bobyqa")
     # a fast foceiControl() given to est="foce" re-defaults for that method
     .re <- function(ctl, f) do.call(f, .foceiDropDefaultOuterOpt(ctl))
-    expect_equal(.re(foceiControl(fast = TRUE), foceControl)$outerOptTxt, "nlminb")
+    expect_equal(.re(foceiControl(fast = TRUE), foceControl)$outerOptTxt, "trust")
+    .agq <- .foceiDropDefaultOuterOpt(foceiControl(fast = TRUE, nAGQ = 2))
+    .agq$nAGQ <- 0L
+    expect_equal(do.call(foceControl, .agq)$outerOptTxt, "trust")
     expect_true(.re(foceiControl(fast = TRUE), foceControl)$fast)
     expect_equal(.re(foceiControl(fast = TRUE, outerOpt = "trust"), foceControl)$outerOptTxt, "trust")
     expect_true(foceiControl(fast = TRUE)$fast)
