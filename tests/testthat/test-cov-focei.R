@@ -503,9 +503,13 @@ nmTest({
     .x <- .rf$env$.fdFullX0
     .ladder <- 5e-4 * 2^(0:5)
     .k <- seq_len(length(.h) - 1L)
-    .onLadder <- vapply(.k, function(.i) {
-      any(abs(.h[.i] / max(abs(.x[.i]), 1e-3) / .ladder - 1) < 1e-8)
-    }, logical(1))
+    .onLadder <- vapply(
+      .k,
+      function(.i) {
+        any(abs(.h[.i] / max(abs(.x[.i]), 1e-3) / .ladder - 1) < 1e-8)
+      },
+      logical(1)
+    )
     expect_false(any(.onLadder))
   })
 
