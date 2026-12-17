@@ -111,8 +111,14 @@ nmTest({
     )
     .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
     .f <- .nlmixr(mTrue, .d, est = "saem", control = .ctl)
+    .ref <- .nlmixr(mTrue, .d, est = "focei", control = foceiControl(print = 0L))
     expect_false(any(grepl("dnorm() likelihood", .f$runInfo, fixed = TRUE)))
-    expect_equal(fixef(.f)[["add.sd"]], 2, tolerance = 0.2)
-    expect_equal(fixef(.f)[["add.sd2"]], 1, tolerance = 0.2)
+    # SAEM lands on the maximum likelihood estimate of these data (the simulated draw
+    # changes with the rxode2 random-number stream, and 90 observations of the second
+    # endpoint put add.sd2 anywhere in 0.65-1.15 around the truth of 1)
+    expect_equal(fixef(.f)[["add.sd"]], fixef(.ref)[["add.sd"]], tolerance = 0.05)
+    expect_equal(fixef(.f)[["add.sd2"]], fixef(.ref)[["add.sd2"]], tolerance = 0.05)
+    expect_equal(fixef(.f)[["add.sd"]], 2, tolerance = 0.3)
+    expect_equal(fixef(.f)[["add.sd2"]], 1, tolerance = 0.4)
   })
 })
