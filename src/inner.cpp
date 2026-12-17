@@ -4072,7 +4072,8 @@ double likInner0(double *eta, int id) {
                 // and is summed into lp as it stands, so a row the eta does not reach
                 // adds exactly 0 to the eta gradient.  The stand-ins scale with r so their
                 // fpm^2/r and (rp/r)^2 Hessian terms stay O(eps) at any data scale (#1285).
-                if (dist == rxDistributionNorm) {
+                // A floored row keeps its zeros: its residual is huge, so a stand-in would push eta.
+                if (dist == rxDistributionNorm && !fFloor) {
                   if (fpm == 0.0) {
                     a(k, i) = fpm = sqrt(DBL_EPSILON * r);
                   }

@@ -12,7 +12,8 @@ nmTest({
       tv <- log(31.5)
       eta.cl ~ 0.3
       eta.v ~ 0.1
-      add.sd <- 0.7
+      # a small sd: a floored row's residual (log(DV) - log(DBL_EPSILON)) then weighs heavily
+      add.sd <- 0.1
     })
     model({
       ka <- exp(tka)
@@ -59,7 +60,7 @@ nmTest({
         .e0 <- as.matrix(.f0$eta[, -1])
         # the etas left 0 when the 0/0 sensitivity stopped the inner problem
         expect_true(all(apply(abs(.e1), 2, max) > 1e-2))
-        expect_equal(.e1, .e0, tolerance = 1e-5)
+        expect_equal(.e1, .e0, tolerance = 1e-6)
       }
     })
   }
