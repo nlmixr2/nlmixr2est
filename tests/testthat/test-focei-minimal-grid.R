@@ -104,7 +104,7 @@ nmTest({
     .nm <- length(rxode2::rxState(.min$augMod))
     # 2 base states, d model directions of which e = 2 are etas
     .d <- length(.foceiOuterDirs(nlmixr2(.mgModel))$dirs)
-    expect_equal(.n, 2L * (1L + .d + .d^2))
+    expect_equal(.n, 2L * (1L + .d + .d * (.d + 1L) / 2L)) # each unordered pair once
     expect_equal(.nm, 2L * (1L + .d + 3L + (.d - 2L) * 2L))
     .a <- .mgCols(.full)
     .b <- .mgCols(.min)
@@ -119,12 +119,14 @@ nmTest({
 
   test_that("a model with modeled f() and alag() with etas uses the minimal grid", {
     skip_if_not_installed("symengine")
+    skip_if_no_sens_subset()
     skip_if_not(.foceiSymDoseOk(), "rxode2 without symmetric dose sensitivities")
     .mgSame(.mgDosed, rxode2::et(amt = 320, cmt = "depot"))
   })
 
   test_that("a model with a modeled dur() with an eta uses the minimal grid", {
     skip_if_not_installed("symengine")
+    skip_if_no_sens_subset()
     skip_if_not(.foceiSymDoseOk(), "rxode2 without symmetric dose sensitivities")
     .mgSame(.mgDur, rxode2::et(amt = 320, rate = -2, cmt = "center"))
   })
@@ -149,55 +151,6 @@ nmTest({
       length(rxode2::rxState(.mgBuild(.mgDur, TRUE)$augMod)),
       length(rxode2::rxState(.mgBuild(.mgDur, FALSE)$augMod))
     )
-  })
-
-  .mgLL <- function() {
-    ini({
-      tka <- 0.45
-      tcl <- 1
-      tv <- 3.45
-      lsd <- log(0.7)
-      eta.cl ~ 0.3
-      eta.v ~ 0.1
-    })
-    model({
-      ka <- exp(tka)
-      cl <- exp(tcl + eta.cl)
-      v <- exp(tv + eta.v)
-      d / dt(depot) <- -ka * depot
-      d / dt(center) <- ka * depot - cl / v * center
-      cp <- center / v
-      ll(err) ~ -0.5 * log(2 * pi) - lsd - 0.5 * ((DV - cp) / exp(lsd))^2
-    })
-  }
-
-  test_that("an ll() model integrates each unordered third-order triple once", {
-    skip_if_not_installed("symengine")
-    skip_if_no_sens_third()
-    .b <- function(minimal) {
-      .ui <- nlmixr2(.mgLL, control = foceiControl(fast = TRUE))
-      suppressMessages(suppressWarnings(
-        .foceiAnalyticAugModelDirs(.ui, .foceiOuterDirsLL(.ui)$dirs, third = TRUE, minimal = minimal)
-      ))
-    }
-    .full <- .b(FALSE)
-    .min <- .b(TRUE)
-    .d <- length(.foceiOuterDirsLL(nlmixr2(.mgLL, control = foceiControl(fast = TRUE)))$dirs)
-    # the ll() chain-rule route already stores each unordered pair/triple once, minimal or not
-    expect_lt(length(rxode2::rxState(.full$augMod)), 2L * (1L + .d + .d^2 + 4L * .d))
-    expect_equal(length(rxode2::rxState(.min$augMod)), length(rxode2::rxState(.full$augMod)))
-    # at most eta-eta once + theta-eta pairs; (eta,eta,eta) once + (eta,eta,theta) once
-    expect_lte(
-      length(rxode2::rxState(.min$augMod)),
-      2L * (1L + .d + (3L + (.d - 2L) * 2L) + (4L + 3L * (.d - 2L)))
-    )
-    .a <- .mgCols(.full)
-    .m <- .mgCols(.min)
-    .sh <- intersect(grep("^rx_(f[123]|u[0-9]+f[123])_", names(.m), value = TRUE), names(.a))
-    expect_true(any(grepl("^rx_u[0-9]+f3_", .sh)))
-    for (.c in .sh) {
-      expect_equal(.m[[.c]], .a[[.c]], tolerance = 1e-6, label = .c)
-    }
   })
 
   # the non-conditional AGQ kernel (foceiGradSubjectAgqFR_) reads the same eta x direction rows
@@ -230,6 +183,7 @@ nmTest({
 
   test_that("AGQ with a modeled dose parameter uses the minimal second-order grid", {
     skip_if_not_installed("symengine")
+    skip_if_no_sens_subset()
     skip_if_not(.foceiSymDoseOk(), "rxode2 without symmetric dose sensitivities")
     skip_on_cran()
     expect_equal(

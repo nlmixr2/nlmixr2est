@@ -301,6 +301,42 @@ nmTest({
     }
   })
 
+  test_that("Laplace: the pruned third-order outer model carries fewer states and the gradient is unchanged", {
+    skip_if_not(hasPrune)
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    d <- nlmixr2data::theo_sd
+    r <- lapply(c(pruned = TRUE, full = FALSE), function(p) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        modTh,
+        d,
+        "laplace",
+        laplaceControl(
+          print = 0L,
+          covMethod = "",
+          sigdig = 4,
+          fast = TRUE,
+          sensPrune = p,
+          calcTables = FALSE,
+          maxOuterIterations = 0L,
+          rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
+        )
+      )))
+    })
+    ns <- vapply(
+      r,
+      function(f) length(grep("^rx__sens_", rxode2::rxModelVars(f$env$foceiModel$outer)$state)),
+      1L
+    )
+    expect_lt(ns[["pruned"]], ns[["full"]])
+    th <- r$full$theta * 1.05
+    om <- r$full$omega * 1.2
+    gp <- nlmixr2ObjGrad(r$pruned, theta = th, omega = om)
+    gf <- nlmixr2ObjGrad(r$full, theta = th, omega = om)
+    expect_equal(gp$objective, gf$objective, tolerance = 1e-8)
+    expect_lt(max(abs(gp$gradient - gf$gradient)) / max(abs(gf$gradient)), 1e-8)
+  })
+
   # steady-state, reset, infusion-rate, parameter-dependent initial condition and covariate-only cases
   modIc <- function() {
     ini({

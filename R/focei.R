@@ -2601,7 +2601,48 @@ attr(rxUiGet.loadPrune, "rstudio") <- emptyenv()
   .rawTxt <- rxode2::rxModelVars(rxui)$model["normModel"]
   .code0 <- rxode2::rxSensMatExp(model = .rawTxt, calcSens = unname(.nat))
   .code1 <- .rxRenameTokens(.code0, unname(.nat), etaVars)
-  .lines <- strsplit(.code1, "\n")[[1]]
+  .blk <- .matExpNativeSensBlock(s, .code1, stateVars)
+  .lines <- .blk$lines
+  .dropFromPreLhs <- .blk$drop
+  # The renamed ETA_#_/THETA_#_ tokens are free symbols until mapped back to
+  # the real indexed input -- .preLhs already binds the NATURAL name (e.g.
+  # "eta.ka~ETA[1]"), but nothing binds the bare "ETA_1_" token substituted
+  # in above, so it would otherwise reach the solver as an undefined free
+  # parameter ("required for solving: ETA_1_").
+  .bracketDefs <- vapply(
+    etaVars,
+    function(.tok) {
+      .m <- regmatches(.tok, regexec("^(THETA|ETA)_([0-9]+)_$", .tok))[[1]]
+      paste0(.tok, "~", .m[2], "[", .m[3], "]")
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+  s$..ddt <- paste(c(.bracketDefs, .lines), collapse = "\n")
+  s$..sens <- character(0)
+  for (.st in stateVars) {
+    for (.p in etaVars) {
+      .nm <- paste0("rx__sens_", .st, "_BY_", .p, "__")
+      if (!exists(.nm, envir = s, inherits = FALSE)) {
+        assign(.nm, symengine::Symbol(.nm), envir = s)
+      }
+    }
+  }
+  s$..matExpNative <- TRUE
+  s$..matExpNativeDropLhs <- .dropFromPreLhs
+  s
+}
+
+#' Filter rxode2::rxSensMatExp() output into a matExp-native sensitivity block
+#'
+#' @param s symengine environment of the model
+#' @param code `rxode2::rxSensMatExp()` text
+#' @param stateVars character vector of the model's ORIGINAL ODE state names
+#' @return list(lines = block lines, drop = rate-constant names the caller
+#'   must drop from its suppressed lhs lines)
+#' @noRd
+.matExpNativeSensBlock <- function(s, code, stateVars) {
+  .lines <- strsplit(code, "\n")[[1]]
   .knownLhs <- character(0)
   if (!is.null(s$..lhs)) {
     .knownLhs <- sub("^([^=~]+)[=~].*", "\\1", s$..lhs)
@@ -2646,6 +2687,11 @@ attr(rxUiGet.loadPrune, "rstudio") <- emptyenv()
     logical(1)
   )
   .lines <- .lines[.keep]
+  # rxSensMatExp() copies mtime() declarations into the block; the generated
+  # model re-emits them from s$..mtime, and a second copy breaks the mtime count
+  if (length(s$..mtime) > 0L) {
+    .lines <- .lines[!grepl("^\\s*mtime\\s*\\(", .lines)]
+  }
   # Suppress every kept "name=expr" line ('~' not '=') -- an extra REAL output
   # column here (k_*, the new sens-compartment rate constants, ...) shifts the
   # LHS layout src/inner.cpp reads at fixed offsets from rx_pred_/rx_r_
@@ -2674,33 +2720,7 @@ attr(rxUiGet.loadPrune, "rstudio") <- emptyenv()
   if (length(.matExpAt) == 1L) {
     .lines <- append(.lines, .origCmt, after = .matExpAt)
   }
-  # The renamed ETA_#_/THETA_#_ tokens are free symbols until mapped back to
-  # the real indexed input -- .preLhs already binds the NATURAL name (e.g.
-  # "eta.ka~ETA[1]"), but nothing binds the bare "ETA_1_" token substituted
-  # in above, so it would otherwise reach the solver as an undefined free
-  # parameter ("required for solving: ETA_1_").
-  .bracketDefs <- vapply(
-    etaVars,
-    function(.tok) {
-      .m <- regmatches(.tok, regexec("^(THETA|ETA)_([0-9]+)_$", .tok))[[1]]
-      paste0(.tok, "~", .m[2], "[", .m[3], "]")
-    },
-    character(1),
-    USE.NAMES = FALSE
-  )
-  s$..ddt <- paste(c(.bracketDefs, .lines), collapse = "\n")
-  s$..sens <- character(0)
-  for (.st in stateVars) {
-    for (.p in etaVars) {
-      .nm <- paste0("rx__sens_", .st, "_BY_", .p, "__")
-      if (!exists(.nm, envir = s, inherits = FALSE)) {
-        assign(.nm, symengine::Symbol(.nm), envir = s)
-      }
-    }
-  }
-  s$..matExpNative <- TRUE
-  s$..matExpNativeDropLhs <- .dropFromPreLhs
-  s
+  list(lines = .lines, drop = .dropFromPreLhs)
 }
 
 #' Drop names from a `.lhs`-style vector that a matExp-native `..ddt` (#860)
@@ -3172,6 +3192,11 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       unlist(lapply(seq_len(.neta), function(.j) paste0("rx__d2pred_", seq_len(.j), "_", .j, "__=0")))
     )
   } else {
+    # the chain rule over the arguments of the log-density when it splits, else the expanded second derivative
+    .lines <- tryCatch(.foceiHdEta2Chain(.pred, .st, .etaVars, .g1, .g2, .toRx), error = function(e) NULL)
+  }
+  if (is.null(.lines)) {
+    .lines <- character(0)
     for (.j in seq_len(.neta)) {
       for (.i in seq_len(.j)) {
         .lines <- c(.lines, paste0("rx__d2pred_", .i, "_", .j, "__=", .toRx(.g2(.pred, .etaVars[.i], .etaVars[.j]))))
@@ -4758,6 +4783,11 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
 #' @noRd
 .foceiLazyPlainNames <- c("inner", "predOnly", "innerHess2", "innerHess2Jet", "innerOeta")
 
+#' The plain models every fit that solves the closed-form set leaves to be built on request
+#' (an adjoint fit also leaves the second-order ones: `.foceiLazyPlainNames`)
+#' @noRd
+.foceiLazyPlainBase <- c("inner", "predOnly", "innerOeta")
+
 #' The inner model a bundle's fit takes its facts from (state count, delay, matrix exponential)
 #'
 #' The plain one, or the closed-form one when the bundle leaves the plain one to be built on request.
@@ -4775,7 +4805,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
 #' @param plain does the bundle leave the plain models (`.foceiLazyPlainNames`) to be built on request?
 #' @return the build recipe, attached as attribute `nlmixr2estLazy`
 #' @noRd
-.foceiLazySpec <- function(kind, x, plain = FALSE) {
+.foceiLazySpec <- function(kind, x, plain = FALSE, hess2 = FALSE) {
   # a copy of the ui as the build sees it: the fit takes its control (fast, ...) off the ui when it ends
   .ui <- x[[1]]
   if (is.environment(.ui)) {
@@ -4783,7 +4813,15 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     attributes(.e) <- attributes(.ui)
     x[[1]] <- .e
   }
-  list(kind = kind, x = x, env = new.env(parent = emptyenv()), plain = plain)
+  list(kind = kind, x = x, env = new.env(parent = emptyenv()), plain = plain, hess2 = hess2)
+}
+
+#' Does the bundle leave this plain model to be built on request?
+#' @param spec the bundle's `nlmixr2estLazy` recipe
+#' @param name model name
+#' @noRd
+.foceiLazyPlainOk <- function(spec, name) {
+  isTRUE(spec$plain) && name %in% .foceiLazyPlainNames && (isTRUE(spec$hess2) || name %in% .foceiLazyPlainBase)
 }
 
 #' The plain models of a bundle, built on request
@@ -4832,7 +4870,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   .ret <- .subset2(x, name, exact = FALSE)
   if (is.null(.ret) && name %in% c(.foceiLazyLlikNames, .foceiLazyPlainNames)) {
     .spec <- attr(x, "nlmixr2estLazy", exact = TRUE)
-    if (!is.null(.spec) && (name %in% .foceiLazyLlikNames || isTRUE(.spec$plain))) {
+    if (!is.null(.spec) && (name %in% .foceiLazyLlikNames || .foceiLazyPlainOk(.spec, name))) {
       return(.foceiLazyBuild(.spec, name))
     }
   }
@@ -4844,7 +4882,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   .ret <- .subset2(x, i, exact = exact)
   if (is.null(.ret) && is.character(i) && length(i) == 1L && i %in% c(.foceiLazyLlikNames, .foceiLazyPlainNames)) {
     .spec <- attr(x, "nlmixr2estLazy", exact = TRUE)
-    if (!is.null(.spec) && (i %in% .foceiLazyLlikNames || isTRUE(.spec$plain))) {
+    if (!is.null(.spec) && (i %in% .foceiLazyLlikNames || .foceiLazyPlainOk(.spec, i))) {
       return(.foceiLazyBuild(.spec, i))
     }
   }
@@ -4940,22 +4978,24 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     on.exit(nlmixr2global$rxLlikExplicit <- FALSE, add = TRUE)
   }
   .llik <- any(.predDf$distribution %in% c("t", "cauchy", "dnorm"))
-  # an adjointGrad fit solves the closed-form set alone: the plain models wait until asked for (`.foceiLazyPlainNames`)
-  if (.llik && kind != "ebe" && isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
+  # a fit solves the closed-form set alone: the plain models wait until asked for (`.foceiLazyPlainNames`)
+  .adj <- isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))
+  if (.llik && kind != "ebe") {
     .f <- .foceiLlikSet(x, envFun, ..., skip = "predOnly", plainOuter = TRUE)
-    if (!is.null(.f$inner) && !is.null(.f$predNoLhs) && (!is.null(.f$innerHess2) || !is.null(.f$lapH))) {
+    if (
+      !is.null(.f$inner) && !is.null(.f$predNoLhs) && (!.adj || !is.null(.f$innerHess2) || !is.null(.f$lapH))
+    ) {
       .cls <- class(.f)
       .ret <- unclass(.f)
       .l <- c(
         inner = "innerLlik",
         predNoLhs = "predNoLhsLlik",
-        innerHess2 = "innerHess2Llik",
-        innerHess2Jet = "innerHess2JetLlik"
+        if (.adj) c(innerHess2 = "innerHess2Llik", innerHess2Jet = "innerHess2JetLlik")
       )
       .ret <- c(.ret, setNames(.ret[names(.l)], .l)[!vapply(.ret[names(.l)], is.null, NA)])
-      .ret[.foceiLazyPlainNames] <- list(NULL)
+      .ret[if (.adj) .foceiLazyPlainNames else .foceiLazyPlainBase] <- list(NULL)
       class(.ret) <- .cls
-      attr(.ret, "nlmixr2estLazy") <- .foceiLazySpec(kind, x, plain = TRUE)
+      attr(.ret, "nlmixr2estLazy") <- .foceiLazySpec(kind, x, plain = TRUE, hess2 = .adj)
       attr(.ret, "nlmixr2estLazyPlain") <- TRUE
       return(.ret)
     }
@@ -5099,7 +5139,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## the expanded rx_f2_/rx_f3_ lines) into 24.
   ## Version 26: merge of main's version 19 (the adjoint set-up carries the tangent states' dosing modifiers;
   ## fixed mtime() inlined into the adjoint model) into 25.
-  .cacheFormat <- 26L
+  ## Version 27: merge of main's versions 20 to 23 (the ll() outer model sums over the endpoints; the full-grid outer model
+  ## stores each second-order pair once; modeled f()/alag()/rate()/dur() use the minimal grid) into 26.
+  .cacheFormat <- 27L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
