@@ -108,6 +108,8 @@ nmTest({
     expect_error(priorsFromFit(.mod, .fit, rse = 0.1), "rse")
     expect_error(priorsFromFit(.mod, .fit, rse = c(tka = -1)), "positive")
     expect_error(priorsFromFit(.mod, .fit, inflate = 0), "positive")
+    expect_error(priorsFromFit(.mod, .fit, value = c(eta.cl = -0.1)), "outside the bounds of 'eta.cl'")
+    expect_error(priorsFromFit(.mod, .fit, value = c(add.sd = -1)), "outside the bounds of 'add.sd'")
     expect_error(priorsFromFit(.mod, .fit, exclude = "tka", rse = c(tka = 0.1)), "both excluded and overridden")
     expect_error(priorsFromFit(.mod, .fit, value = c(`(eta.cl,eta.v)` = 0.01)), "Omega covariance")
     .m <- rxode2::rxode2(.mod) |> rxode2::ini(prior(tka) ~ dnorm(0, 1))
@@ -117,7 +119,8 @@ nmTest({
       rxode2::model(ke <- exp(tke), append = TRUE) |>
       rxode2::ini(tke = 0.1)
     expect_error(priorsFromFit(.m2, .fit, rse = c(tke = 0.1)), "does not supply 'tke'")
-    .tab <- attr(priorsFromFit(.m2, .fit, verbose = FALSE), "priorsFromFit")
+    expect_warning(.ui <- priorsFromFit(.m2, .fit, verbose = FALSE), "does not supply 'tke', so no prior")
+    .tab <- attr(.ui, "priorsFromFit")
     expect_equal(.tab$source[.tab$name == "tke"], "not in fit")
     .m3 <- rxode2::rxode2(.mod) |> rxode2::ini(tv = fix(3.45))
     expect_error(priorsFromFit(.m3, .fit, rse = c(tv = 0.1)), "fixed")
@@ -155,5 +158,12 @@ nmTest({
     .tab <- attr(priorsFromFit(.iov, .fit, verbose = FALSE), "priorsFromFit")
     expect_false("iov.ka" %in% .tab$name)
     expect_error(priorsFromFit(.iov, .fit, rse = c(iov.ka = 0.1)), "inter-occasion")
+  })
+
+  test_that("a residual error matches only the same error type (#2078)", {
+    .prop <- rxode2::rxode2(.mod) |> rxode2::model(linCmt() ~ prop(add.sd))
+    expect_warning(.ui <- priorsFromFit(.prop, .fit, verbose = FALSE), "does not supply 'add.sd'")
+    expect_true(is.na(.prior(.ui)[["add.sd"]]))
+    expect_false(is.na(.prior(.ui)[["tka"]]))
   })
 })

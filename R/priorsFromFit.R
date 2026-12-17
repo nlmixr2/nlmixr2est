@@ -3,7 +3,8 @@
 #' Puts a `dnorm(estimate, SE)` prior on each parameter of `ui` that `fit`
 #' estimated, so a model can be updated with new data using an earlier fit as
 #' informative prior information.  Thetas, residual-error parameters (sigmas) and
-#' Omega variances are matched by name within their own family; Omega
+#' Omega variances are matched by name within their own family (a
+#' residual-error parameter also by error type and endpoint); Omega
 #' covariances get no prior.
 #'
 #' Every prior lives on the coordinate the parameter is estimated on (e.g. the
@@ -73,11 +74,11 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
   }
   .fitPar <- .priorsFromFitPars(fit)
   .uiFam <- .priorsFromFitFamily(.iniDf)
-  .key <- paste(.uiFam, .iniDf$name)
+  .key <- .priorsFromFitKey(.iniDf)
   .w <- which(!is.na(.uiFam) & !.iniDf$fix)
-  .inFit <- .key[.w] %in% paste(.fitPar$family, .fitPar$name)
+  .inFit <- .key[.w] %in% .fitPar$key
   .over <- .priorsFromFitOverrides(exclude, rse, value, .iniDf, .w[.inFit])
-  .fp <- .fitPar[match(.key[.w], paste(.fitPar$family, .fitPar$name)), ]
+  .fp <- .fitPar[match(.key[.w], .fitPar$key), ]
   .tab <- data.frame(
     name = .iniDf$name[.w],
     family = .uiFam[.w],
@@ -96,6 +97,7 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
   }
   .new <- .tab$source %in% c("imported", "overridden")
   .noSe <- .tab$name[.tab$source == "no SE"]
+  .notIn <- .tab$name[.tab$source == "not in fit"]
   if (length(.noSe) > 0L) {
     warning(
       "the fit has no standard error for ",
@@ -103,7 +105,11 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
       ", so no prior",
       call. = FALSE
     )
-  } else if (!any(.new)) {
+  }
+  if (length(.notIn) > 0L) {
+    warning("the fit does not supply ", paste0("'", .notIn, "'", collapse = ", "), ", so no prior", call. = FALSE)
+  }
+  if (length(.noSe) + length(.notIn) == 0L && !any(.new)) {
     warning("no prior was taken from the fit", call. = FALSE)
   }
   if (any(.new)) {
@@ -136,13 +142,27 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
   )
 }
 
+#' Matching key of each ini row
+#'
+#' A residual-error parameter matches only one of the same error type on the
+#' same endpoint.
+#'
+#' @param iniDf iniDf
+#' @return character vector
+#' @noRd
+.priorsFromFitKey <- function(iniDf) {
+  .fam <- .priorsFromFitFamily(iniDf)
+  .sigma <- !is.na(.fam) & .fam == "sigma"
+  paste(.fam, iniDf$name, ifelse(.sigma, paste(iniDf$err, iniDf$condition), ""))
+}
+
 #' The estimates and standard errors a fit supplies
 #'
 #' The SE of an Omega variance comes from the full covariance's `om.<eta>`
 #' row; a parameter without a finite positive SE gets `NA`.
 #'
 #' @param fit nlmixr2 fit
-#' @return data frame with name, family, est and se
+#' @return data frame with name, key, est and se
 #' @noRd
 .priorsFromFitPars <- function(fit) {
   .df <- fit$finalUi$iniDf
@@ -162,7 +182,13 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
     .pf <- suppressWarnings(as.numeric(fit$parFixedDf[.df$name[.noSe], "SE"]))
     .seOut[.noSe] <- ifelse(is.finite(.pf) & .pf > 0, .pf, NA_real_)
   }
-  data.frame(name = .df$name, family = .fam, est = .df$est, se = .seOut, stringsAsFactors = FALSE)
+  data.frame(
+    name = .df$name,
+    key = .priorsFromFitKey(.df),
+    est = .df$est,
+    se = .seOut,
+    stringsAsFactors = FALSE
+  )
 }
 
 #' Check the per-parameter overrides
@@ -224,6 +250,12 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
       paste0("'", .user, "'", collapse = ", "),
       call. = FALSE
     )
+  }
+  .i <- match(names(value), iniDf$name)
+  .lo <- ifelse(is.na(iniDf$neta1[.i]), iniDf$lower[.i], 0)
+  .out <- names(value)[value <= .lo | value > iniDf$upper[.i]]
+  if (length(.out) > 0L) {
+    stop("'value' is outside the bounds of ", paste0("'", .out, "'", collapse = ", "), call. = FALSE)
   }
   list(exclude = exclude, rse = rse, value = value)
 }
