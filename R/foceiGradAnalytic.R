@@ -378,7 +378,7 @@
     if (length(am$sigTh) > 0L) .need <- c(.need, .cm$rsig, unlist(.cm$rsig1), .cm$rsig2)
   }
   if (.hasT) {
-    .need <- c(.need, "rx_tyj_", "rx_tlambda_", "rx_tlow_", "rx_thi_")
+    .need <- c(.need, "rx_tyj_", "rx_tlambda_", "rx_tlow_", "rx_thi_", am$lamD)
   }
   if (!all(.need %in% names(.sol))) {
     return(.foceiAnalyticNote("the augmented solve lacks sensitivity columns"))
@@ -418,6 +418,7 @@
   }
   if (.hasT) {
     .tr <- list(yj = .sol$rx_tyj_, lambda = .sol$rx_tlambda_, low = .sol$rx_tlow_, hi = .sol$rx_thi_)
+    .trLamD <- lapply(am$lamD, function(n) .sol[[n]])
   }
   .idcol <- if ("id" %in% names(.sol)) .sol$id else .sol$ID
   .byIdSol <- split(seq_len(nrow(.sol)), as.character(.idcol))
@@ -473,6 +474,7 @@
     }
     if (.hasT) {
       .E$trans <- lapply(.tr, `[`, .keep)
+      .E$trans$lamD <- lapply(.trLamD, `[`, .keep)
     } # both-sides transform: DV -> tbs(DV) scale
     Es[[i]] <- .foceiFloorRvar(.E)
   }
@@ -593,7 +595,7 @@
   if (nAGQ > 1L && isTRUE(as.logical(rxode2::rxGetControl(ui, "cholSEOpt", FALSE)))) {
     return(NULL)
   }
-  ef <- .foceiAnalyticErrFull(ui, multiLam = TRUE)
+  ef <- .foceiAnalyticErrFull(ui)
   if (is.null(ef)) {
     return(NULL)
   }
@@ -832,7 +834,7 @@
   if (isTRUE(as.logical(rxode2::rxGetControl(ui, "fo", FALSE)))) {
     return(NULL)
   }
-  ef <- .foceiAnalyticErrFull(ui, multiLam = TRUE)
+  ef <- .foceiAnalyticErrFull(ui)
   if (is.null(ef)) {
     return(NULL)
   }

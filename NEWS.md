@@ -185,6 +185,12 @@
 - `est = "laplace"` and `est = "agq"`: a subject whose log-likelihood is below about -745 no longer counts as a failed
   solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
   message, or the fit stopped with "the ODE solve failed for every subject" when all subjects were like this.
+- The analytic covariance (`covMethod = "analytic"`) of an estimated
+  `boxCox()`/`yeoJohnson()` lambda next to another endpoint with a fixed lambda
+  transform charged that endpoint's DV move to the estimated lambda, so its
+  standard errors were wrong.  Each lambda now takes only its own endpoint's
+  rows, and more than one estimated lambda no longer falls back to the
+  finite-difference covariance (#2054).
 - The analytic outer gradient (`fast = TRUE`) put the transform Jacobian of an
   estimated `boxCox()`/`yeoJohnson()` lambda on the wrong parameter when the
   structural thetas and the sensitivity directions did not pair up one to one
