@@ -23425,6 +23425,18 @@ static void gradPooledStackCens(const FoceiGradPooledSetup &G, GradPooledBlocks 
   if (dLim != 0.0) gradPooledLamFill(B.limSens, row, G.lamDir, dLim);
 }
 
+// An estimated lambda's share of one observation: dy/dlambda on the lambda directions (and, for the adjoint
+// route, in dyLam) and the DV-transform Jacobian into jacSum
+static void gradPooledObsLam(const FoceiGradPooledSetup &G, GradPooledBlocks &B, int row, double dv, double yj,
+                             double lam, double lo, double hi, double &jacSum, arma::vec *dyLam) {
+  if (dyLam == nullptr && !B.hasLam) return;
+  const double dvs = _powerDLambda(dv, lam, (int)yj, lo, hi);
+  if (dyLam != nullptr) (*dyLam)[row] = dvs;
+  if (!B.hasLam) return;
+  gradPooledLamFill(B.dvSens, row, G.lamDir, dvs);
+  jacSum += _powerDL(dv, lam, (int)yj, lo, hi);
+}
+
 // DV / CENS / LIMIT for one subject, straight from the individual -- the inner problem
 // reads them the same way -- in the same observation order the solve loop filled E.f
 // with.  Accumulates the DV-transform Jacobian into jacSum.
@@ -23440,11 +23452,7 @@ static bool gradPooledStackDv(const FoceiGradPooledSetup &G, GradPooledBlocks &B
     double yj, lam, lo, hi;
     gradPooledObsTrans(E, ko, G.hasT, yj, lam, lo, hi);
     B.y[o0 + ko] = G.hasT ? _powerD(dv, lam, (int)yj, lo, hi) : dv;
-    if (dyLam != nullptr) (*dyLam)[o0 + ko] = _powerDLambda(dv, lam, (int)yj, lo, hi);
-    if (B.hasLam) {
-      gradPooledLamFill(B.dvSens, o0 + ko, G.lamDir, _powerDLambda(dv, lam, (int)yj, lo, hi));
-      jacSum += _powerDL(dv, lam, (int)yj, lo, hi);
-    }
+    gradPooledObsLam(G, B, o0 + ko, dv, yj, lam, lo, hi, jacSum, dyLam);
     if (B.hasCens) gradPooledStackCens(G, B, ind, kk, o0 + ko, yj, lam, lo, hi);
     ko++;
   }
@@ -24120,6 +24128,26 @@ static void adjDyLamDs(const FoceiGradPooledSetup &G, const AdjSub &S, arma::mat
     for (int l = 0; l < G.neta; ++l) D(l, p) += adjDyLamSet(S.K.seedS.slice(l), S.dyLam);
   }
 }
+// the thetas of the gradient read off the adjoint: mu-referenced ones from the mode's score, swept ones from the
+// quadratures (and the eta = 0 solve's share), then the covariate-scaled ones from the theta they scale
+static void adjThetaGrad(const FoceiGradPooledSetup &G, const AdjSub &S, const AdjSub *pop,
+                         const arma::vec &muScore, arma::vec &g) {
+  int rank = 0;
+  for (int p = 0; p < G.nth; ++p) {
+    if (G.adjType[(size_t)p] == 0) g[p] = muScore[G.adjSrc[(size_t)p] - 1];
+    else if (G.adjType[(size_t)p] == 1) {
+      g[p] = S.out[(size_t)rank];
+      if (pop != nullptr) g[p] += pop->out[(size_t)rank];
+      rank++;
+    }
+  }
+  adjDyLamGrad(G, S, g);
+  for (int p = 0; p < G.nth; ++p) {
+    if (G.adjType[(size_t)p] != 2) continue;
+    const int s = G.adjSrc[(size_t)p];
+    g[p] = S.csVal[(size_t)p] * (s > 0 ? muScore[s - 1] : g[-s - 1]);
+  }
+}
 static void adjSubjectGrad(const FoceiGradPooledSetup &G, const AdjSub &S, const AdjSub *pop,
                            const VaeOuterE &E, const VaeOuterE *E0, bool foce,
                            const arma::vec &ehat, const arma::mat &Oi, const arma::cube &dOiEst,
@@ -24133,21 +24161,7 @@ static void adjSubjectGrad(const FoceiGradPooledSetup &G, const AdjSub &S, const
   // (FOCE without an eta = 0 solve: R is this solve's own, live as in foce+)
   if (foce && G.foceType != 1 && E0 != nullptr)
     for (int k = 0; k < G.neta; ++k) muScore[k] += arma::dot(S.K.R0bar, R0.aR.col(k));
-  int rank = 0;
-  for (int p = 0; p < nth; ++p) {
-    if (G.adjType[(size_t)p] == 0) g[p] = muScore[G.adjSrc[(size_t)p] - 1];
-    else if (G.adjType[(size_t)p] == 1) {
-      g[p] = S.out[(size_t)rank];
-      if (pop != nullptr) g[p] += pop->out[(size_t)rank];
-      rank++;
-    }
-  }
-  adjDyLamGrad(G, S, g);
-  for (int p = 0; p < nth; ++p)
-    if (G.adjType[(size_t)p] == 2) {
-      const int s = G.adjSrc[(size_t)p];
-      g[p] = S.csVal[(size_t)p] * (s > 0 ? muScore[s - 1] : g[-s - 1]);
-    }
+  adjThetaGrad(G, S, pop, muScore, g);
 }
 // dS/d sigma for the sigma in residual column c
 static arma::vec adjSigmaDs(const AdjSub &S, const VaeOuterE &E, int neta, int c) {
