@@ -5,7 +5,7 @@
 #' informative prior information.  Thetas, residual-error parameters (sigmas) and
 #' Omega variances are matched by name within their own family (a
 #' residual-error parameter also by its error model and endpoint, a
-#' mu-referenced theta or eta also by how it enters the model); Omega
+#' theta or eta also by how it enters the model); Omega
 #' covariances, inter-occasion variances and mixture probabilities get no
 #' prior.
 #'
@@ -231,9 +231,9 @@ priorsFromFit <- function(
 #' the same endpoint (error type, transform, `var()` and add/prop combination),
 #' and a mu-referenced theta or eta only one entering its parameter the same
 #' way (including the bounds of `expit()`/`logit()`) with the same mu-reference
-#' partner and covariates; a residual-error parameter also needs the same
-#' transform bounds and fixed error-model parameters; a theta that is not
-#' mu-referenced is matched by name alone.
+#' partner and covariates; a theta or eta also needs the same model lines
+#' using it; a residual-error parameter also needs the same transform bounds
+#' and fixed error-model parameters.
 #'
 #' @param ui rxode2 ui
 #' @return character vector
@@ -244,7 +244,8 @@ priorsFromFit <- function(
   .sigma <- !is.na(.fam) & .fam == "sigma"
   .mu <- !is.na(.fam) & .fam %in% c("theta", "omega")
   .err <- if (any(.sigma)) .priorsFromFitErrKey(ui) else ""
-  paste(.fam, .iniDf$name, ifelse(.sigma, .err, ""), ifelse(.mu, .priorsFromFitMuKey(ui), ""))
+  .mk <- paste(.priorsFromFitMuKey(ui), .priorsFromFitLineKey(ui))
+  paste(.fam, .iniDf$name, ifelse(.sigma, .err, ""), ifelse(.mu, .mk, ""))
 }
 
 #' Error-model part of the matching key
@@ -277,6 +278,54 @@ priorsFromFit <- function(
     USE.NAMES = FALSE
   )
   paste(.err, .fixKey)
+}
+
+#' Model lines that use each parameter
+#'
+#' A theta or eta means the same thing in two models only if the lines using
+#' it are the same (e.g. a covariate centered as `log(WT/70)` moves the
+#' intercept).
+#'
+#' @param ui rxode2 ui
+#' @return character vector, one per ini row
+#' @noRd
+.priorsFromFitLineKey <- function(ui) {
+  .lines <- tryCatch(ui$lstExpr, error = function(e) list())
+  .iov <- ui$iniDf$name[.iovOccRows(ui$iniDf)]
+  .lines <- lapply(.lines, .priorsFromFitDropTerms, drop = .iov)
+  .txt <- vapply(.lines, function(x) paste(deparse(x), collapse = ""), character(1))
+  .vars <- lapply(.lines, all.vars)
+  vapply(
+    ui$iniDf$name,
+    function(n) paste(.txt[vapply(.vars, function(v) n %in% v, logical(1))], collapse = ";"),
+    character(1),
+    USE.NAMES = FALSE
+  )
+}
+
+#' Drop added terms that are bare symbols in `drop`
+#'
+#' Inter-occasion etas do not change what the other parameters on a line mean.
+#'
+#' @param x expression
+#' @param drop symbol names to drop where added
+#' @return the expression without them
+#' @noRd
+.priorsFromFitDropTerms <- function(x, drop) {
+  if (!is.call(x) || length(drop) == 0L) {
+    return(x)
+  }
+  .args <- lapply(as.list(x)[-1], .priorsFromFitDropTerms, drop = drop)
+  if (identical(x[[1]], quote(`+`)) && length(.args) == 2L) {
+    .isDrop <- vapply(.args, function(a) is.name(a) && as.character(a) %in% drop, logical(1))
+    if (.isDrop[2]) {
+      return(.args[[1]])
+    }
+    if (.isDrop[1]) {
+      return(.args[[2]])
+    }
+  }
+  as.call(c(x[[1]], .args))
 }
 
 #' Mu-reference part of the matching key
