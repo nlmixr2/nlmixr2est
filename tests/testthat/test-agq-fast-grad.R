@@ -255,6 +255,25 @@ nmTest({
       numeric(1)
     )
     expect_equal(unname(.g$gradient[names(.th)]), unname(.fd), tolerance = 1e-5)
+    # foce+ keeps R live, which an additive error does not move either
+    .plus <- suppressMessages(suppressWarnings(nlmixr2(
+      .mod,
+      nlmixr2data::theo_sd,
+      "agq",
+      .ctl(
+        nAGQ = 3L,
+        fast = TRUE,
+        sigdig = 8L,
+        interaction = FALSE,
+        foce = "foce+",
+        etaPolish = "none",
+        rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11, atolSens = 1e-11, rtolSens = 1e-11)
+      )
+    )))
+    expect_equal(.plus$objf, .focei$objf, tolerance = 1e-8)
+    .gp <- nlmixr2ObjGrad(.plus)
+    expect_gt(attr(.gp, "nAnalyticGradDirect"), 0)
+    expect_equal(.gp$gradient, .g$gradient, tolerance = 1e-6)
   })
 
   test_that("AGQ without interaction whose variance moves with eta keeps finite differences", {
