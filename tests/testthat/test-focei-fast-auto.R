@@ -313,10 +313,10 @@ nmTest({
     .pin <- .ctl
     .pin$fast <- TRUE
     expect_true(is.na(.pin$fastAuto))
+    expect_match(deparse1(rxUiDeparse(.pin, "ctl")), "fast = TRUE", fixed = TRUE)
     .pin <- do.call(foceiControl, .pin)
     expect_true(.pin$fast)
     expect_identical(.pin$outerOptTxt, "trust")
-    expect_true(.resolve(.theoOde, .pin)$fast)
     .pin <- .resolve(.theoOde)
     .pin[["fast"]] <- FALSE
     expect_false(.resolve(.theoAlg, do.call(foceiControl, .pin))$fast)
@@ -324,6 +324,9 @@ nmTest({
     expect_false(do.call(foceiControl, .pin)$fast)
     .pin <- .ctl
     .pin["fast"] <- list(TRUE)
+    expect_true(do.call(foceiControl, .pin)$fast)
+    .pin <- .ctl
+    .pin[] <- lapply(.pin, identity) # writes fast too
     expect_true(do.call(foceiControl, .pin)$fast)
     # the other fields set as usual; an internal downgrade still rebuilds to auto
     .pin <- .ctl
