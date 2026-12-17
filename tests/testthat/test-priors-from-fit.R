@@ -403,5 +403,13 @@ nmTest({
       .priorsFromFitDropTerms(quote(ka <- exp(tka + eta.ka + iov.ka)), "iov.ka"),
       quote(ka <- exp(tka + eta.ka))
     )
+    expect_identical(
+      .priorsFromFitDropTerms(quote(cl <- exp(tcl + eta.cl) * exp(iov.cl)), "iov.cl"),
+      quote(cl <- exp(tcl + eta.cl))
+    )
+    expect_identical(
+      .priorsFromFitDropTerms(quote(cl <- exp(tcl + eta.cl) * exp(eta.x)), "iov.cl"),
+      quote(cl <- exp(tcl + eta.cl) * exp(eta.x))
+    )
   })
 })
