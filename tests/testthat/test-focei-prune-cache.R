@@ -17,7 +17,7 @@ test_that("the pruned symengine environment is derived once per ui, and every ca
   }
   .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.mod))
   .calls <- 0L
-  .orig <- nlmixr2est:::.loadSymengine
+  .orig <- .loadSymengine
   local_mocked_bindings(
     .loadSymengine = function(...) {
       .calls <<- .calls + 1L
@@ -34,10 +34,18 @@ test_that("the pruned symengine environment is derived once per ui, and every ca
   assign("rx_marker_", 1, envir = .a)
   expect_false(exists("rx_marker_", envir = .ui$loadPruneSens, inherits = FALSE))
   # the build flags are part of the key
-  .g <- nlmixr2est:::nlmixr2global
+  .g <- nlmixr2global
   .o <- .g$rxPredLlik
   on.exit(.g$rxPredLlik <- .o, add = TRUE)
   .g$rxPredLlik <- TRUE
   .ui$loadPruneSens
   expect_identical(.calls, 2L)
+  # so is the control's propZero, which changes the residual zero guard of the pruned model
+  .g$rxPredLlik <- .o
+  .ui$loadPruneSens
+  .ui$loadPruneSens
+  expect_identical(.calls, 3L)
+  assign("control", list(propZero = "legacy"), envir = .ui)
+  .ui$loadPruneSens
+  expect_identical(.calls, 4L)
 })

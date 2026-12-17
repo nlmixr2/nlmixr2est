@@ -2418,6 +2418,8 @@ rxUiGet.loadPruneSens <- function(x, ...) {
     digest::digest(list(
       .ui$lstExpr,
       .ui$iniDf,
+      # the residual zero guard of foceiModel0 (.foceiZeroGuard)
+      rxode2::rxGetControl(.ui, "propZero", "focei"),
       nlmixr2global$rxPredLlik,
       nlmixr2global$rxLlikExplicit,
       nlmixr2global$rxArNorm,
