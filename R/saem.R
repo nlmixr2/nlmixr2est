@@ -2333,6 +2333,12 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 .saemFamilyFit <- function(env, ...) {
   .ui <- env$ui
   .control <- .ui$control
+  # a negative sigma in a hand-written ll() must score NaN, not a safe-log reward (#1812)
+  .rxc <- .npSafeLogDomain(.control$rxControl, .ui)
+  if (!identical(.rxc$safeLog, .control$rxControl$safeLog)) {
+    .control$rxControl <- .rxc
+    rxode2::rxAssignControlValue(.ui, "rxControl", .rxc)
+  }
   .data <- env$data
   .ret <- new.env(parent = emptyenv())
   .ret$table <- env$table
@@ -2451,11 +2457,11 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
   tryCatch(.nlmixrTimeVaryingCovariates(data, ui, .rx), error = function(e) character(0))
 }
 
-#' Bounded mu-referenced covariate coefficients of a saem model
+#' Bounded mu-referenced typical values and covariate coefficients of a saem model
 #'
 #' Only a coefficient in the closed-form (phi1) M-step: its theta has an eta,
-#' its covariate is not time-varying (`.nlmixrSetMuRefTimeVarying()`) and
-#' mu-referenced covariates are on (`muRefCov`).
+#' and a covariate coefficient's covariate is not time-varying
+#' (`.nlmixrSetMuRefTimeVarying()`) with mu-referenced covariates on (`muRefCov`).
 #'
 #' A mu7 typical value (`rxBoundedTr.tv = log(tv)`) keeps its log bounds as a
 #' phi1 intercept, so it is listed too, as are a collapsed IOV rewrite's theta
@@ -2467,14 +2473,18 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' @return names of the phi1 coefficients with a finite bound
 #' @noRd
 .saemLambda1BoundNames <- function(ui, timeVarying = character(0), control = NULL) {
-  .mu <- ui$muRefDataFrame$theta
-  .cov <- intersect(c(.mu7LogThetas(ui), .saemIovCollapsedBoundCopies(ui)), .mu)
-  if (!isFALSE(control$muRefCov)) {
-    .cdf <- rxUiGet.saemMuRefCovariateDataFrame(list(ui))
-    .keep <- !(.cdf$covariate %in% timeVarying) & .cdf$theta %in% .mu
-    .cov <- c(.cov, .cdf$covariateParameter[.keep])
-  }
   .iniDf <- ui$iniDf
+  .mu <- ui$muRefDataFrame$theta
+  # a mu-referenced typical value (the intercept) is a phi1 coefficient too (#1797)
+  .int <- .iniDf$name[!is.na(.iniDf$ntheta) & !.iniDf$fix & .iniDf$name %in% .mu]
+  .int <- union(intersect(c(.mu7LogThetas(ui), .saemIovCollapsedBoundCopies(ui)), .mu), .int)
+  .cov <- character(0)
+  if (!isFALSE(control$muRefCov)) {
+    .df <- rxUiGet.saemMuRefCovariateDataFrame(list(ui))
+    .keep <- !(.df$covariate %in% timeVarying) & .df$theta %in% .mu
+    .cov <- .df$covariateParameter[.keep]
+  }
+  .cov <- c(.int, .cov)
   .w <- match(.cov, .iniDf$name)
   .cov[is.finite(.iniDf$lower[.w]) | is.finite(.iniDf$upper[.w])]
 }
@@ -2482,9 +2492,8 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' Bounds of each phi1 coefficient (`Plambda1`) in kernel order
 #'
 #' `Plambda1` runs over the phi1 columns, each its intercept then its covariate
-#' coefficients in `saemCovars` order (`R/saem_fit.R`).  Only the covariate
-#' coefficients and mu7 intercepts carry bounds: other bounded intercepts are
-#' transformed instead.
+#' coefficients in `saemCovars` order (`R/saem_fit.R`).  The intercepts of
+#' mu-referenced thetas (mu7 included) and the covariate coefficients carry bounds.
 #'
 #' @param ui rxode2 ui
 #' @param cfg `.configsaem()` configuration (0-based `i1`)
@@ -2530,7 +2539,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 .saemWarnBounded <- function(ui, timeVarying = character(0), control = NULL) {
   .iniDf <- ui$iniDf
   .iov <- !is.na(.iniDf$ntheta) & !is.na(.iniDf$backTransform) & grepl("^nlmixr2iov", .iniDf$backTransform)
-  # the M-step holds a phi1 coefficient (covariate or mu7 intercept) inside its bounds
+  # the M-step holds a phi1 coefficient (mu-referenced typical value or covariate) inside its bounds
   .iov <- .iov | .iniDf$name %in% .saemLambda1BoundNames(ui, timeVarying, control)
   .uiW <- ui
   if (any(.iov)) {
