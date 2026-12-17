@@ -4,8 +4,9 @@
 #' estimated, so a model can be updated with new data using an earlier fit as
 #' informative prior information.  Thetas, residual-error parameters (sigmas) and
 #' Omega variances are matched by name within their own family (a
-#' residual-error parameter also by error type and endpoint); Omega
-#' covariances get no prior.
+#' residual-error parameter also by its error model and endpoint); Omega
+#' covariances, inter-occasion variances and mixture probabilities get no
+#' prior.
 #'
 #' Every prior lives on the coordinate the parameter is estimated on (e.g. the
 #' log scale of a log-transformed theta, or the variance of an Omega element),
@@ -73,11 +74,11 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
     stop("this rxode2 does not support priors in ini({})", call. = FALSE)
   }
   .fitPar <- .priorsFromFitPars(fit)
-  .uiFam <- .priorsFromFitFamily(.iniDf)
-  .key <- .priorsFromFitKey(.iniDf)
+  .uiFam <- .priorsFromFitFamily(.ui)
+  .key <- .priorsFromFitKey(.ui)
   .w <- which(!is.na(.uiFam) & !.iniDf$fix)
   .inFit <- .key[.w] %in% .fitPar$key
-  .over <- .priorsFromFitOverrides(exclude, rse, value, .iniDf, .w[.inFit])
+  .over <- .priorsFromFitOverrides(exclude, rse, value, .iniDf, .w[.inFit], .priorsFromFitMixProbs(.ui))
   .fp <- .fitPar[match(.key[.w], .fitPar$key), ]
   .tab <- data.frame(
     name = .iniDf$name[.w],
@@ -128,32 +129,53 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
 #'
 #' Omega covariances get no family: lotri cannot hold a marginal prior on a
 #' covariance cell next to priors on its block's variances.  Neither do
-#' inter-occasion variances, which a fit estimates on another coordinate.
+#' inter-occasion variances and mixture probabilities, which a fit reports on
+#' another coordinate than the one they are estimated on.
 #'
-#' @param iniDf ui iniDf
+#' @param ui rxode2 ui
 #' @return character vector, NA for rows of no family
 #' @noRd
-.priorsFromFitFamily <- function(iniDf) {
-  .omega <- !is.na(iniDf$neta1) & iniDf$neta1 == iniDf$neta2 & !.iovOccRows(iniDf)
+.priorsFromFitFamily <- function(ui) {
+  .iniDf <- ui$iniDf
+  .omega <- !is.na(.iniDf$neta1) & .iniDf$neta1 == .iniDf$neta2 & !.iovOccRows(.iniDf)
+  .theta <- !is.na(.iniDf$ntheta) & !(.iniDf$name %in% .priorsFromFitMixProbs(ui))
   ifelse(
-    !is.na(iniDf$ntheta),
-    ifelse(is.na(iniDf$err), "theta", "sigma"),
+    .theta,
+    ifelse(is.na(.iniDf$err), "theta", "sigma"),
     ifelse(.omega, "omega", NA_character_)
   )
 }
 
+#' The mixture probabilities of a ui
+#'
+#' @param ui rxode2 ui
+#' @return character vector of theta names
+#' @noRd
+.priorsFromFitMixProbs <- function(ui) {
+  .mp <- tryCatch(ui$mixProbs, error = function(e) NULL)
+  as.character(unlist(.mp))
+}
+
 #' Matching key of each ini row
 #'
-#' A residual-error parameter matches only one of the same error type on the
-#' same endpoint.
+#' A residual-error parameter matches only one with the same error model on
+#' the same endpoint (error type, transform, `var()` and add/prop combination).
 #'
-#' @param iniDf iniDf
+#' @param ui rxode2 ui
 #' @return character vector
 #' @noRd
-.priorsFromFitKey <- function(iniDf) {
-  .fam <- .priorsFromFitFamily(iniDf)
+.priorsFromFitKey <- function(ui) {
+  .iniDf <- ui$iniDf
+  .fam <- .priorsFromFitFamily(ui)
   .sigma <- !is.na(.fam) & .fam == "sigma"
-  paste(.fam, iniDf$name, ifelse(.sigma, paste(iniDf$err, iniDf$condition), ""))
+  .err <- paste(.iniDf$err, .iniDf$condition)
+  .pd <- ui$predDf
+  if (is.data.frame(.pd) && any(.sigma)) {
+    .cols <- intersect(c("transform", "errType", "errTypeF", "addProp", "variance", "distribution"), names(.pd))
+    .pdKey <- do.call(paste, lapply(.cols, function(c) as.character(.pd[[c]])))
+    .err <- paste(.err, .pdKey[match(.iniDf$condition, .pd$cond)])
+  }
+  paste(.fam, .iniDf$name, ifelse(.sigma, .err, ""))
 }
 
 #' The estimates and standard errors a fit supplies
@@ -165,10 +187,14 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
 #' @return data frame with name, key, est and se
 #' @noRd
 .priorsFromFitPars <- function(fit) {
-  .df <- fit$finalUi$iniDf
-  .fam <- .priorsFromFitFamily(.df)
-  .df <- .df[!is.na(.fam) & !.df$fix, ]
-  .fam <- .priorsFromFitFamily(.df)
+  .ui <- fit$finalUi
+  .df <- .ui$iniDf
+  .fam <- .priorsFromFitFamily(.ui)
+  .key <- .priorsFromFitKey(.ui)
+  .keep <- !is.na(.fam) & !.df$fix
+  .df <- .df[.keep, ]
+  .fam <- .fam[.keep]
+  .key <- .key[.keep]
   .cov <- fit$cov
   .se <- if (is.matrix(.cov) && !is.null(rownames(.cov))) {
     stats::setNames(sqrt(pmax(diag(.cov), 0)), rownames(.cov))
@@ -184,7 +210,7 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
   }
   data.frame(
     name = .df$name,
-    key = .priorsFromFitKey(.df),
+    key = .key,
     est = .df$est,
     se = .seOut,
     stringsAsFactors = FALSE
@@ -196,9 +222,10 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
 #' @param exclude,rse,value the overrides
 #' @param iniDf ui iniDf
 #' @param w rows of `iniDf` the fit supplies
+#' @param mixProbs names of the mixture probabilities
 #' @return list of the checked overrides
 #' @noRd
-.priorsFromFitOverrides <- function(exclude, rse, value, iniDf, w) {
+.priorsFromFitOverrides <- function(exclude, rse, value, iniDf, w, mixProbs) {
   if (!is.null(exclude)) {
     checkmate::assertCharacter(exclude, any.missing = FALSE, unique = TRUE)
   }
@@ -230,6 +257,10 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
       paste0("'", .iov, "'", collapse = ", "),
       call. = FALSE
     )
+  }
+  .mix <- intersect(.all, mixProbs)
+  if (length(.mix) > 0L) {
+    stop("a mixture probability cannot take a prior here: ", paste0("'", .mix, "'", collapse = ", "), call. = FALSE)
   }
   .fixed <- intersect(.all, iniDf$name[iniDf$fix])
   if (length(.fixed) > 0L) {
