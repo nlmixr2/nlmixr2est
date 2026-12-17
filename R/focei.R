@@ -5139,8 +5139,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## the expanded rx_f2_/rx_f3_ lines) into 24.
   ## Version 26: merge of main's version 19 (the adjoint set-up carries the tangent states' dosing modifiers;
   ## fixed mtime() inlined into the adjoint model) into 25.
-  ## Version 27: merge of main's versions 20 to 23 (the ll() outer model sums over the endpoints; the full-grid outer model
-  ## stores each second-order pair once; modeled f()/alag()/rate()/dur() use the minimal grid) into 26.
+  ## Version 27: merge of main's versions 20 to 23 (the ll() outer model sums over the endpoints; the full-grid
+  ## outer model stores each second-order pair once; modeled f()/alag()/rate()/dur() use the minimal grid) into 26.
   .cacheFormat <- 27L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
