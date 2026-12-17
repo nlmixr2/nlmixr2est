@@ -318,6 +318,11 @@
   prediction is 0 (e.g. a sample at the dose time) gave a 0/0 eta sensitivity, which left
   every eta at 0.  The floored prediction is now constant in eta, so the inner problem finds
   the same etas as without that row (#2055).
+- `fast = TRUE` and `adjointGrad = TRUE`: a subject with such a floored observation now keeps
+  the analytic (forward or adjoint) outer gradient instead of a per-subject finite
+  difference, when the residual variance does not depend on the prediction and no lambda is
+  estimated.  On the adjoint route these subjects no longer send the whole fit back to the
+  forward gradient (#2055).
 - The analytic outer gradient and the analytic covariance step take Omega^-1 and its derivatives from one
   closed-form map (`src/omegaMap.cpp`) and no longer from rxode2's `rxSymInvCholCreate()` handle.  A zero inside
   an Omega block and an IOV block (`BLOCK SAME`) now get the analytic gradient instead of finite differences or

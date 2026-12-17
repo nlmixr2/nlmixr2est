@@ -365,6 +365,26 @@ static void adjZeroR(arma::mat& seed, const arma::uvec& rows, int q, bool all) {
     for (int l = 0; l < q; l++) seed(o, 2 + q + l) = 0.0;
   }
 }
+// the seeds through the f and df/deta outputs of the observations in `rows`
+static void adjZeroF(arma::mat& seed, const arma::uvec& rows) {
+  const uword q = (seed.n_cols - 2) / 2;
+  for (uword r : rows) {
+    if (r >= seed.n_rows) continue;
+    seed(r, 0) = 0.0;
+    for (uword l = 0; l < q; l++) seed(r, 2 + l) = 0.0;
+  }
+}
+void foceiAdjZeroF(FoceiAdj& K, const arma::uvec& rows) {
+  if (rows.is_empty()) return;
+  if (K.seedLd.n_cols >= 2) adjZeroF(K.seedLd, rows);
+  if (K.seedA.n_cols >= 2) adjZeroF(K.seedA, rows);
+  if (K.seedB.n_cols >= 2) adjZeroF(K.seedB, rows);
+  for (uword l = 0; l < K.seedS.n_slices; l++) {
+    mat S = K.seedS.slice(l);
+    adjZeroF(S, rows);
+    K.seedS.slice(l) = S;
+  }
+}
 bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arma::ivec& censv,
                 const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
                 const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live) {
