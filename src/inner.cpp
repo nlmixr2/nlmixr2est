@@ -22719,6 +22719,8 @@ static bool innerEtaPolishFitOk(const FoceiGradPooledSetup &G, bool isFoce) {
   // the augmented model does not see (#1051): the analytic gradient declines, and so does this
   if (nlmixrContribBreaksAnalyticGrad()) return false;
   if (!G.ok || inds_focei == NULL) return false;
+  // FOCE-AGQ set up as FOCEI: the FOCEI score is FOCE's only while R reads no eta, which the polish does not check
+  if (G.foceAgq) return false;
   if (op_focei.neta <= 0 || G.neta != op_focei.neta || op_focei.fo) return false;
   if (op_focei.mixIdxN != 0 || op_focei.maxInnerIterations <= 0 || op_focei.freezeOde) return false;
   return !(isFoce && G.foceType == 1);   // foce+: the inner's own exact refinement
