@@ -91,6 +91,8 @@
   .f$addl <- is.null(.rd) ||
     ("ADDL" %in% names(.rd) && any(suppressWarnings(as.numeric(.rd[["ADDL"]])) > 0, na.rm = TRUE))
   .f$dose <- .foceiAdjointDoseKinds(data)
+  .f$states <- tryCatch(rxode2::rxModelVars(ui)$state, error = function(e) character(0))
+  .f$doseCmt <- .foceiAdjointDoseKindsByCmt(data, .f$states)
   .f$nEndpoints <- tryCatch(nrow(ui$predDf), error = function(e) NA_integer_)
   # replace / multiply records set a state, not its tangents (rx_as_*, base states of the adjoint model): declined
   # even where rxode2's pair rows cross them for the sweep
@@ -143,6 +145,56 @@
   )
 }
 
+#' The dose kinds of the data, by dosing compartment
+#'
+#' `.foceiAdjointDoseKinds()` of the dose records into each compartment; records whose compartment cannot be named
+#' (no `CMT`, an unknown number) are under `.unknown` and count for every compartment.
+#' @param data the fit's data
+#' @param states the model's states, in compartment-number order
+#' @return named list, or `NULL` when the data cannot be read
+#' @noRd
+.foceiAdjointDoseKindsByCmt <- function(data, states) {
+  .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  if (is.null(.rd)) {
+    return(NULL)
+  }
+  names(.rd) <- toupper(names(.rd))
+  .rd <- tryCatch(.nmWithEvid(.rd), error = function(e) .rd)
+  .cmt <- if ("CMT" %in% names(.rd)) trimws(as.character(.rd[["CMT"]])) else rep(NA_character_, nrow(.rd))
+  .num <- suppressWarnings(as.integer(.cmt))
+  .byNum <- !is.na(.num) & .num >= 1L & .num <= length(states)
+  .cmt[.byNum] <- states[.num[.byNum]]
+  .cmt[is.na(.cmt) | !(.cmt %in% states)] <- ".unknown"
+  lapply(split(seq_len(nrow(.rd)), factor(.cmt, levels = unique(.cmt))), function(.i) {
+    .foceiAdjointDoseKinds(.rd[.i, , drop = FALSE])
+  })
+}
+
+#' The dose kinds of the compartments whose dosing modifiers carry an eta
+#'
+#' Without steady state the tangent states jump only at the doses into such a compartment, so the other
+#' compartments' records do not change the kind (a steady-state dose into any compartment does: its kinds are the
+#' whole data's).  Without the per-compartment kinds, or with a compartment that is not named, the whole data's.
+#' @param facts `.foceiAdjointFacts()`
+#' @param dose dosing-modifier lines
+#' @return the dose kinds, as `.foceiAdjointDoseKinds()`
+#' @noRd
+.foceiAdjointDoseKindsActive <- function(facts, dose) {
+  .by <- facts$doseCmt
+  if (is.null(dose) || !length(.by) || isTRUE(facts$ss) || isTRUE(facts$anySs)) {
+    return(facts$dose)
+  }
+  .re <- "^\\s*(f|alag|lag|rate|dur)\\(\\s*([A-Za-z._][A-Za-z0-9._]*)\\s*\\)"
+  .d <- dose[grepl(.re, dose) & grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", dose)]
+  .cmt <- unique(sub(paste0(.re, ".*$"), "\\2", .d))
+  if (!length(.cmt) || !all(.cmt %in% facts$states)) {
+    return(facts$dose)
+  }
+  .k <- .by[intersect(c(.cmt, ".unknown"), names(.by))]
+  .kinds <- c("bolus", "infDur", "infRate", "infFixed", "infModel")
+  stats::setNames(lapply(.kinds, function(.n) any(vapply(.k, function(.x) isTRUE(.x[[.n]]), logical(1)))), .kinds)
+}
+
 #' Does rxode2's adjoint serve a steady-state infusion with an eta in its modeled rate or duration for these data?
 #' @param caps `.foceiAdjointDoseCaps()`
 #' @param facts `.foceiAdjointFacts()`
@@ -163,14 +215,14 @@
 #' steady-state solve of such a model depended on the number of threads).  What the engine does not serve stays
 #' declined: a lag with a modeled rate or duration, a lag with an eta in `f()` of an infusion, a steady-state infusion
 #' with an eta in `f()` / `alag()`,
-#' bolus and infusion records
-#' together.
+#' bolus and infusion records together into a compartment whose dosing modifier carries the eta (the kinds are read
+#' over that compartment's records, `.foceiAdjointDoseKindsActive()`).
 #' @param facts `.foceiAdjointFacts()`
 #' @param dose dosing-modifier lines (without them an eta in `f()` / `alag()` is assumed)
 #' @return `"bolus"`, `"infusion"`, or the reason this data is not covered
 #' @noRd
 .foceiAdjointDoseKind <- function(facts, dose = NULL) {
-  .k <- facts$dose
+  .k <- .foceiAdjointDoseKindsActive(facts, dose)
   if (is.null(.k)) {
     return("the dose records could not be read")
   }
@@ -190,7 +242,7 @@
   .inf <- isTRUE(.k$infRate) || isTRUE(.k$infDur)
   .fixedRate <- isTRUE(.k$infFixed) || (is.null(.k$infFixed) && isTRUE(.k$infRate))
   .modelRate <- isTRUE(.k$infModel) || (is.null(.k$infModel) && isTRUE(.k$infRate))
-  .both <- "both bolus and infusion records with an eta in a bioavailability or lag are not covered"
+  .both <- "both bolus and infusion records into a compartment with an eta in its bioavailability or lag are not covered"
   if (.etaF || .etaLag) {
     if (.ss) {
       # (rxode2 doses the copies of a split ss BOLUS in the same ss cycle; an ss infusion with such an eta is
