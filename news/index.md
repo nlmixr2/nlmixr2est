@@ -4,6 +4,13 @@
 
 ### New features
 
+- `est = "agq"` now accepts a
+  [`laplaceControl()`](https://nlmixr2.github.io/nlmixr2est/reference/laplaceControl.md)
+  and keeps its settings (`nAGQ`, tolerances, `maxOuterIterations`,
+  `rxControl`, …) instead of silently replacing the control by the
+  defaults of
+  [`agqControl()`](https://nlmixr2.github.io/nlmixr2est/reference/agqControl.md).
+
 - Laplace/AGQ fits that use the exact inner Hessian now warn, once at
   the final estimates, naming the subjects whose `-H_i` is indefinite or
   has `lambda_min / lambda_max < 1e-8`. There the objective is ill-posed
@@ -215,6 +222,12 @@
   ([\#1724](https://github.com/nlmixr2/nlmixr2est/issues/1724)); it fell
   back to `iovMethod = "theta"` because the IOV step read the model
   before the rewrite.
+
+- `est = "saem"` general-likelihood `mix()` fits now refine their non-mu
+  thetas from each mixture component’s current chain state, weighted by
+  the subject’s membership. The refinement had solved the initial chain
+  state under whichever component each subject was last solved with
+  ([\#1861](https://github.com/nlmixr2/nlmixr2est/issues/1861)).
 
 - A `linCmt()` parameter with an eta and a covariate that is constant
   within every subject (e.g. `cl <- exp(tcl + eta.cl) * (WT / 70)^wt`)
@@ -595,10 +608,17 @@
   theta, though every solve of the fit carries the extra sensitivity
   states. On seven benchmark models it was faster than Nelder-Mead on
   six, matched its objective, and avoided the Nelder-Mead failures seen
-  on a lag/bioavailability model. Models it cannot differentiate
-  (matExp, delay/lag(), censored general likelihoods, mixtures) use
-  `"nelderMead"` (bobyqa for general likelihoods), as the M-step note
-  reports.
+  on a lag/bioavailability model. `matExp()` models keep the
+  matrix-exponential solve, with the state sensitivities as extra
+  compartments, censored (M2/M3/M4) general likelihoods score each
+  censored row exactly, and general-likelihood `mix()` models weight
+  each component’s score by the subject’s membership
+  ([\#1861](https://github.com/nlmixr2/nlmixr2est/issues/1861)). Models
+  it cannot differentiate (delay/lag(), a censored
+  [`t()`](https://rdrr.io/r/base/t.html) whose degrees of freedom is a
+  non-mu theta) use `"nelderMead"` (bobyqa for general likelihoods), as
+  the M-step note reports. Normal-model `mix()` fits keep the stochastic
+  update of their non-mu thetas.
 
 - `est = "npag"` and `est = "npb"` now fit their structural “regressor”
   thetas (non-mu, no eta) with one step-halved Newton step per cycle on
