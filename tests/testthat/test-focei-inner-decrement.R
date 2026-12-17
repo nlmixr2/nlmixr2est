@@ -94,7 +94,7 @@ nmTest({
           ...
         )
       )))
-      list(objf = .f$objf, n = .f$env$nEtaDecrement)
+      list(objf = .f$objf, n = .f$env$nEtaDecrement, eta = as.matrix(.f$eta[, -1]))
     }
     .ref <- .run()
     .on <- .run(maxInnerIterations = 2L, etaMat = .em)
@@ -103,6 +103,9 @@ nmTest({
     # 38 units apart without the rule
     expect_gt(abs(.off$objf - .ref$objf), 1)
     expect_lt(abs(.on$objf - .ref$objf), 0.005)
+    expect_identical(.off$n[["moved"]], 0L)
+    expect_lt(max(abs(.on$eta - .ref$eta)), 1e-3)
+    expect_gt(max(abs(.off$eta - .ref$eta)), 0.1)
   })
 
   test_that("etaDecrementTol is a control option", {

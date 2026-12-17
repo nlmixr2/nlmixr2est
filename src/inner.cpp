@@ -4900,13 +4900,13 @@ static double etaNewtonCondStep(const mat &H, const arma::vec &g, arma::vec &s) 
 // when it shrinks the Newton step and does not raise the inner objective, so noise in the solve
 // cannot make it walk away.  H, H0 and lik are updated at the polished eta.
 static void etaNewtonPolish(double *eta, int id, focei_ind *fInd, rx_solving_options_ind *ind,
-                            int likId, mat &H, mat &H0, double &lik) {
+                            int likId, mat &H, mat &H0, double &lik, const arma::vec &g) {
   const int neta = op_focei.neta;
   // below 1e-4 the Hessian's own finite-difference noise (a few 1e-4 of the objective) decides, not the mode
   const double tol = std::max(op_focei.epsilon, 1e-4);
   if (!R_FINITE(tol) || tol <= 0.0) return;
   arma::vec s, etaOld(eta, neta);
-  const double size0 = etaNewtonCondStep(H, arma::vec(fInd->lp, neta), s);
+  const double size0 = etaNewtonCondStep(H, g, s);
   if (!(size0 > tol)) return;
   double f = -lik;
   etaNewtonPolishLoop(
@@ -4924,11 +4924,12 @@ static void etaNewtonPolish(double *eta, int id, focei_ind *fInd, rx_solving_opt
       return etaNewtonCondStep(H, arma::vec(fInd->lp, neta), s1);
     },
     [&](double &size) {
+      const arma::vec gk(fInd->lp, neta); // the trial's score, before the Hessian's probes move lp
       mat Hn(neta, neta, fill::zeros), Hn0(neta, neta, fill::zeros);
       if (!calcEtaHessian(eta, likId, id, fInd, ind, Hn, Hn0)) return false;
       H = Hn;
       H0 = Hn0;
-      size = etaNewtonCondStep(H, arma::vec(fInd->lp, neta), s);
+      size = etaNewtonCondStep(H, gk, s);
       return true;
     },
     [&]() {
@@ -5081,7 +5082,8 @@ double LikInner2(double *eta, int likId, int id) {
     // inner optimizer's own stopping test was.
     if (_aqn <= 1 && likId == 0 && eta == fInd->eta && op_focei.needOptimHess &&
         op_focei.maxInnerIterations > 0) {
-      etaNewtonPolish(eta, id, fInd, ind, likId, H, H0, lik);
+      // g0, not lp: the finite-difference Hessian leaves lp at its last probe
+      etaNewtonPolish(eta, id, fInd, ind, likId, H, H0, lik, g0);
     }
     if (_finalObfCalc) {
       std::copy(H.begin(), H.end(),
