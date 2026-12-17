@@ -19,7 +19,8 @@
   all(.rxode2Optional()[.need]) &&
     !is.null(.expand) &&
     all(c("jac", "hvp", "outputs", "hess", "outputs1") %in% names(formals(.expand))) &&
-    !is.null(.nmRxFun(".rxAdjointVjpModel"))
+    !is.null(.nmRxFun(".rxAdjointVjpModel")) &&
+    "liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL))
 }
 
 #' What the installed rxode2's adjoint gets right at doses
@@ -57,9 +58,13 @@
   .r <- stats::setNames(rep(FALSE, length(.k)), .k)
   .f <- .nmRxFun(".rxAdjointDoseFixes")
   .v <- if (is.null(.f)) NULL else tryCatch(.f(), error = function(e) NULL)
-  .v <- c(getOption("nlmixr2est.adjointDoseCaps"), .v)
   for (.n in intersect(names(.v), .k)) {
-    .r[[.n]] <- .r[[.n]] || any(vapply(which(names(.v) == .n), function(.i) isTRUE(unname(.v[.i])), logical(1)))
+    .r[[.n]] <- any(vapply(which(names(.v) == .n), function(.i) isTRUE(unname(.v[.i])), logical(1)))
+  }
+  # an explicit option value wins over rxode2's, so FALSE can force the forward gradient
+  .o <- getOption("nlmixr2est.adjointDoseCaps")
+  for (.n in intersect(names(.o), .k)) {
+    .r[[.n]] <- isTRUE(unname(.o[[.n]]))
   }
   # what an engine does not reverse exactly whatever rxode2 reports (see .foceiAdjointEngineLacks)
   if (length(engine) == 1L && !is.na(engine)) {
@@ -115,6 +120,14 @@
   .f$addl <- is.null(.rd) ||
     ("ADDL" %in% names(.rd) && any(suppressWarnings(as.numeric(.rd[["ADDL"]])) > 0, na.rm = TRUE))
   .f$dose <- .foceiAdjointDoseKinds(data)
+  .f$nEndpoints <- tryCatch(nrow(ui$predDf), error = function(e) NA_integer_)
+  # replace / multiply records set a state, not its tangents (rx_as_*, base states of the adjoint model): declined
+  # even where rxode2's pair rows cross them for the sweep
+  if (!is.null(.rd) && "EVID" %in% names(.rd)) {
+    .ev <- suppressWarnings(as.numeric(.rd[["EVID"]]))
+    .whI <- ifelse(!is.na(.ev) & .ev > 100, (.ev %/% 10000) %% 10, -1)
+    if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evBad <- TRUE
+  }
   .f
 }
 
@@ -132,6 +145,8 @@
     return(list(bolus = TRUE, infDur = TRUE, infRate = TRUE, infFixed = TRUE, infModel = TRUE))
   }
   names(.rd) <- toupper(names(.rd))
+  # data without an EVID column: its doses from AMT / MDV, as the fit reads them
+  .rd <- tryCatch(.nmWithEvid(.rd), error = function(e) .rd)
   .col <- function(.n) if (.n %in% names(.rd)) suppressWarnings(as.numeric(.rd[[.n]])) else rep(0, nrow(.rd))
   .evid <- .col("EVID")
   .dose <- !is.na(.evid) & (.evid == 1 | .evid == 4 | .evid > 100) & .col("AMT") != 0
@@ -139,12 +154,21 @@
   .rate[is.na(.rate)] <- 0
   .dur <- .col("DUR")
   .dur[is.na(.dur)] <- 0
+  # classic EVIDs (> 100) carry the infusion kind in their 10000s digit (1 rate, 2 duration, 6-9 modeled),
+  # and a steady-state constant infusion (last two digits 40) its rate in AMT
+  .cls <- .dose & .evid > 100
+  .whI <- ifelse(.cls, (.evid %/% 10000) %% 10, 0)
+  .wh0 <- ifelse(.cls, .evid %% 100, 0)
+  .cFixed <- .cls & (.whI == 1 | .wh0 == 40)
+  .cDur <- .cls & .whI == 2
+  .cModel <- .cls & .whI %in% 6:9
+  .plain <- !(.cFixed | .cDur | .cModel)
   list(
-    bolus = any(.dose & .rate == 0 & .dur <= 0),
-    infDur = any(.dose & .rate == 0 & .dur > 0),
-    infRate = any(.dose & (.rate > 0 | .rate < 0)),
-    infFixed = any(.dose & .rate > 0),
-    infModel = any(.dose & .rate < 0)
+    bolus = any(.dose & .plain & .rate == 0 & .dur <= 0),
+    infDur = any(.cDur | (.dose & .plain & .rate == 0 & .dur > 0)),
+    infRate = any(.cFixed | .cModel | (.dose & (.rate > 0 | .rate < 0))),
+    infFixed = any(.cFixed | (.dose & .rate > 0)),
+    infModel = any(.cModel | (.dose & .rate < 0))
   )
 }
 
@@ -385,12 +409,28 @@
         "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
       }
     },
-    # read from the model text, before the symbolic step that cannot expand either one
-    delay = function(x) if (.foceiModelCalls(x$ui, "delay")) "delay() is not covered",
-    mtime = function(x) if (.foceiModelCalls(x$ui, "mtime")) "mtime() (a model-defined event time) is not covered"
+    # read from the model text, before the symbolic step that cannot expand it
+    delay = function(x) if (.foceiModelCalls(x$ui, "delay")) "delay() is not covered"
   ),
   text = list(
     delay = function(x) if (length(x$pastLines)) "delay() is not covered",
+    # an event time that moves with a parameter needs a time-jump term rxode2's sweep does not have (rxode2
+    # itself refuses one); a fixed one (constants, covariates) is only a stop.  `x$mtime` holds the generated
+    # mtime() lines, the time switches rxode2 declares for `t >= g(theta, eta)` included
+    mtime = function(x) {
+      # (the prologue lines that ride with them, rx_time_pk among them, are not event times)
+      .rhs <- sub("^[^~=]*[~=]", "", grep("^\\s*mtime\\(", x$mtime, value = TRUE))
+      if (any(grepl("(^|[^A-Za-z0-9_.])(THETA|ETA)(\\[|_)[0-9]+", .rhs))) {
+        return("an mtime() or time switch moving with a parameter is not covered")
+      }
+      # the fixed value is inlined into the expansion (.foceiAdjointMtimeInline()), which reads it at every step
+      .re <- paste0(
+        "(^|[^A-Za-z0-9_.])(",
+        paste(c("t", "time", "tad", "tafd", "tlast", "tfirst", x$facts$tv), collapse = "|"),
+        ")($|[^A-Za-z0-9_.])"
+      )
+      if (any(grepl(.re, .rhs))) "an mtime() reading time or a time-varying covariate is not covered"
+    },
     pkTime = function(x) {
       if (any(grepl("(?<![A-Za-z0-9_.])rx_time_pk(?![A-Za-z0-9_.])", c(x$lines, x$dose), perl = TRUE))) {
         "time in a statement that reads no state is not covered"
@@ -597,6 +637,29 @@
   .r
 }
 
+#' Write each fixed `mtime()` variable as its value in the text the adjoint expands
+#'
+#' The variable is defined by the `mtime()` line of the model's prologue, which neither the expansion nor its
+#' companion sees; its value (constants and covariates only, a moving one is declined) is read directly.  The
+#' last declaration goes first: one may read an earlier one, whose own pass then expands it.
+#' @param modTxt augmented-model body
+#' @param mtime the model's generated `mtime()` lines
+#' @return `modTxt` with each mtime variable replaced by its parenthesized value
+#' @noRd
+.foceiAdjointMtimeInline <- function(modTxt, mtime) {
+  .re <- "^\\s*mtime\\(\\s*([A-Za-z._][A-Za-z0-9._]*)\\s*\\)\\s*[~=]\\s*(.*?);?\\s*$"
+  for (.l in rev(grep(.re, .foceiUnbracket(mtime), value = TRUE, perl = TRUE))) {
+    .v <- gsub(".", "\\.", sub(.re, "\\1", .l, perl = TRUE), fixed = TRUE)
+    modTxt <- gsub(
+      paste0("(?<![A-Za-z0-9_.])", .v, "(?![A-Za-z0-9_.])"),
+      paste0("(", sub(.re, "\\2", .l, perl = TRUE), ")"),
+      modTxt,
+      perl = TRUE
+    )
+  }
+  modTxt
+}
+
 #' Replace the augmented model by its adjoint expansion
 #'
 #' Renames the eta-sensitivity states (`rx__sens_<x>_BY_<eta>__`) to base states `rx_as_<x>_<eta>`,
@@ -610,9 +673,10 @@
 #' @param dose dosing-modifier lines
 #' @param pastLines delay() history lines
 #' @param split `.foceiAdjointSplit()`
+#' @param mtime the model's generated `mtime()` lines
 #' @return list(text, ...) the expansion's metadata, or the reason it declines (character)
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split) {
+.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0)) {
   modTxt <- .foceiUnbracket(modTxt)
   dose <- .foceiUnbracket(dose)
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
@@ -624,12 +688,14 @@
       pastLines = pastLines,
       mfDirs = mfDirs,
       facts = split$facts,
-      engine = split$engine
+      engine = split$engine,
+      mtime = mtime
     )
   )
   if (!is.null(.why)) {
     return(.why)
   }
+  modTxt <- .foceiAdjointMtimeInline(modTxt, mtime)
   .sens <- function(.x, .p) paste0("rx__sens_", .x, "_BY_", .p, "__")
   .ren <- character(0)
   for (.x in st) {
@@ -687,7 +753,8 @@
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
   }
   .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
-  .stiff <- isTRUE(.nmRxFun(".rxAdjointMethodStiff")(split$engine))
+  .stiffF <- .nmRxFun(".rxAdjointMethodStiff")
+  .stiff <- !is.null(.stiffF) && isTRUE(.stiffF(split$engine))
   .x <- rxode2::.rxAdjointExpand(
     rxode2::rxModelVars(paste(.rev, collapse = "\n")),
     .cs,
@@ -726,6 +793,10 @@
       # which dosing modifiers each tangent state declares (the values are irrelevant to the translation)
       props = sub("=.*$", "=1", grep("^\\s*(f|alag|rate|dur)\\(rx_as_", .jump$lines, value = TRUE))
     )
+  }
+  # the tangent states of the split come before the endpoints in the translation: dvid() would not follow
+  if (length(.dsp) && !isTRUE(split$facts$nEndpoints == 1L)) {
+    return("an eta in a dosing modifier with several endpoints is not covered")
   }
   if (length(.dsp) && !identical(.x$st[seq_along(st)], st)) {
     return("adjoint base-state order mismatch")
@@ -809,7 +880,8 @@
 #' @return invisibly the message
 #' @noRd
 .foceiAdjointSay <- function(why) {
-  .m <- sprintf("adjointGrad: %s; using the forward analytic gradient (adjointGrad = FALSE)", why)
+  # (the fit of the same call without the flag: the forward analytic gradient only where that call has fast = TRUE)
+  .m <- sprintf("adjointGrad: %s; fitting as with adjointGrad = FALSE", why)
   .minfo(.m)
   invisible(.m)
 }

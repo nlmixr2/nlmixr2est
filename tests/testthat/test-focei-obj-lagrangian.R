@@ -13,33 +13,34 @@ nmTest({
     })
   }
   .data <- function() {
-    set.seed(3)
-    .n <- 12L
-    .ev <- rxode2::et(rxode2::et(amt = 100, cmt = "depot"), c(0.5, 1, 2, 4, 8, 12, 24), cmt = "center")
-    .s <- as.data.frame(suppressWarnings(suppressMessages(rxode2::rxSolve(
-      .mod,
-      .ev,
-      nSub = .n,
-      returnType = "data.frame"
-    ))))
-    .d <- do.call(
-      rbind,
-      lapply(seq_len(.n), function(i) {
-        .si <- .s[.s$sim.id == i, ]
-        rbind(
-          data.frame(ID = i, TIME = 0, EVID = 1L, AMT = 100, CMT = "depot", DV = NA_real_),
-          data.frame(
-            ID = i,
-            TIME = .si$time,
-            EVID = 0L,
-            AMT = 0,
-            CMT = "center",
-            DV = pmax(.si$cp + stats::rnorm(nrow(.si), 0, 0.2), 1e-3)
+    rxode2::rxWithSeed(3, {
+      .n <- 12L
+      .ev <- rxode2::et(rxode2::et(amt = 100, cmt = "depot"), c(0.5, 1, 2, 4, 8, 12, 24), cmt = "center")
+      .s <- as.data.frame(suppressWarnings(suppressMessages(rxode2::rxSolve(
+        .mod,
+        .ev,
+        nSub = .n,
+        returnType = "data.frame"
+      ))))
+      .d <- do.call(
+        rbind,
+        lapply(seq_len(.n), function(i) {
+          .si <- .s[.s$sim.id == i, ]
+          rbind(
+            data.frame(ID = i, TIME = 0, EVID = 1L, AMT = 100, CMT = "depot", DV = NA_real_),
+            data.frame(
+              ID = i,
+              TIME = .si$time,
+              EVID = 0L,
+              AMT = 0,
+              CMT = "center",
+              DV = pmax(.si$cp + rxode2::rxnorm(0, 0.2, nrow(.si)), 1e-3)
+            )
           )
-        )
-      })
-    )
-    .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+        })
+      )
+      .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+    })
   }
   .ctl <- function(hook, adj, ...) {
     foceiControl(
@@ -66,17 +67,21 @@ nmTest({
       fn(par)
       gr(par)
       fn(par)
-      set.seed(1)
       .out <- NULL
-      for (.id in c(1L, 4L, 9L)) {
-        .p0 <- nlmixr2est:::.foceiLagProbe(numeric(0), .id, 0L)
-        .st <- .p0$eta
+      .ids <- c(1L, 4L, 9L)
+      .p0s <- lapply(.ids, function(.id) .foceiLagProbe(numeric(0), .id, 0L))
+      # every direction drawn before any probe: a probe's solve reseeds the engine
+      .ne <- length(.p0s[[1]]$eta)
+      .dirs <- rxode2::rxWithSeed(1, matrix(rxode2::rxnorm(0, 1, .ne * 2L * length(.ids)), nrow = .ne))
+      .k <- 0L
+      for (.i in seq_along(.ids)) {
+        .st <- .p0s[[.i]]$eta
         for (.d in c(1e-3, 1e-4)) {
-          .dir <- rnorm(length(.st))
-          .dir <- .dir / sqrt(sum(.dir^2))
+          .k <- .k + 1L
+          .dir <- .dirs[, .k] / sqrt(sum(.dirs[, .k]^2))
           .e <- .st + .d * .dir
-          .pl <- nlmixr2est:::.foceiLagProbe(.e, .id, 0L)$obj - .p0$obj
-          .lg <- nlmixr2est:::.foceiLagProbe(.e, .id, 1L)$obj - .p0$obj
+          .pl <- .foceiLagProbe(.e, .ids[.i], 0L)$obj - .p0s[[.i]]$obj
+          .lg <- .foceiLagProbe(.e, .ids[.i], 1L)$obj - .p0s[[.i]]$obj
           .out <- rbind(.out, c(.d, .pl, .lg))
         }
       }
@@ -170,7 +175,7 @@ nmTest({
       withr::local_options(list(nlmixr2est.objLagrangian = lag))
       .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
         control$hessian <- NULL
-        nlmixr2est:::.nlminb(par, fn, gr, lower, upper, control)
+        .nlminb(par, fn, gr, lower, upper, control)
       }
       .c <- foceiControl(
         print = 0L,
