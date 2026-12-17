@@ -60,6 +60,10 @@
 
 ## Bug fixes
 
+- The observation count the VAE/VI data preps and `augPred()` take from data
+  not yet through `etTrans()` again matches it for an `EVID` 0 record with a
+  `NaN` `DV` and a dose amount (a dose) or a missing `DV` and a `NaN` amount (an
+  observation) (#2102).
 - The analytic outer gradient and the analytic covariance step take Omega^-1 and its derivatives from one
   closed-form map (`src/omegaMap.cpp`) and no longer from rxode2's `rxSymInvCholCreate()` handle.  A zero inside
   an Omega block and an IOV block (`BLOCK SAME`) now get the analytic gradient instead of finite differences or
