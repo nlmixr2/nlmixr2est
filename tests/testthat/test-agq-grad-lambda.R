@@ -24,10 +24,20 @@ nmTest({
   }
   .cases <- list(
     boxCox = function() suppressMessages(.base() |> model(cp ~ add(add.sd) + boxCox(lam)) |> ini(lam <- 0.5)),
-    yeoJohnson = function() suppressMessages(.base() |> model(cp ~ add(add.sd) + yeoJohnson(lam)) |> ini(lam <- 0.5))
+    yeoJohnson = function() suppressMessages(.base() |> model(cp ~ add(add.sd) + yeoJohnson(lam)) |> ini(lam <- 0.5)),
+    # an eta without a mu-referenced theta: the lambda's direction is not its theta position
+    nonMu = function() {
+      suppressMessages(
+        .base() |>
+          model(ka <- exp(tka) + eta.ka) |>
+          ini(eta.ka ~ 0.1) |>
+          model(cp ~ add(add.sd) + boxCox(lam)) |>
+          ini(lam <- 0.5)
+      )
+    }
   )
   for (.n in names(.cases)) {
-    test_that(paste0("the AGQ gradient of an estimated ", .n, " lambda is the finite difference"), {
+    test_that(paste0("the AGQ gradient of an estimated lambda (", .n, ") is the finite difference"), {
       skip_on_cran()
       skip_if_not_installed("nlmixr2data")
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
