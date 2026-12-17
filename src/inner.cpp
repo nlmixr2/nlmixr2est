@@ -15761,7 +15761,7 @@ static double foceiFdGillStep(const FdFullCtx &c, int i, const std::vector<doubl
 // The full FD's objective for fdHessian; foceiCalcRFdFull's FdFullStateGuard
 // re-installs the base point.  With x0 set, a point that moves one coordinate k from
 // x0 also keeps each subject's -2LL there, keyed by (k, x[k]): the S matrix's x +/- h
-// probes are among the R stencil's points and need not be solved again.  Every probe
+// and x +/- 2h probes are among the R stencil's points and need not be solved again.  Every probe
 // re-optimizes the ETAs from eta-hat (CovEtaStart), so a point's values do not depend
 // on when it was evaluated.
 struct FdFullHessObj : FdHessObj {
@@ -15805,9 +15805,10 @@ static bool foceiFdLikById(arma::vec &out) {
 
 // full natural-scale cross-product (OPG) S = 0.25 * sum_i g_i g_i^T, with per-subject
 // central-difference gradients g_i over the SAME parameters and accepted steps `h` as
-// the full Hessian: 5-point (the R diagonal's own x +/- 2h points) where x +/- 2h can be
-// evaluated, as the Gill steps are too wide for a 3-point difference to be accurate.  Matches the native foceiS convention (S = 0.25*sum, paired with
-// R = 0.5*Hessian), so Rinv * S * Rinv reproduces the native sandwich scale over the full
+// the full Hessian: 5-point where x +/- 2h can be evaluated (the 5-point R diagonal's
+// own points; a step-doubling coordinate solves them), as the Gill steps are too wide
+// for a 3-point difference.  Matches the native foceiS convention (S = 0.25*sum, paired
+// with R = 0.5*Hessian), so Rinv * S * Rinv reproduces the native sandwich scale over the full
 // theta+sigma+Omega parameter set.  Returns false on any non-finite probe or if the
 // per-subject contributions are unavailable (foceiFdLikById), keeping the native cov.
 // The per-subject -2LL at x, from `axis` when the stencil already evaluated it there.
@@ -16270,7 +16271,8 @@ static bool foceiFdFullTryGrad(Environment e, const FdFullCtx &c, const std::vec
 // The full stage about the fit: a step search per coordinate (the estimation's settings,
 // or with covKnobs the covariance stage's), R = H/2 by the shared stencil (a coordinate
 // whose search fails takes the step-doubling diagonal and its step), and S from the
-// per-subject values at the stencil's own x +/- h points.  The live state is restored.
+// per-subject values at the stencil's own x +/- h and x +/- 2h points.  The live state
+// is restored.
 static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullResult &res) {
   if (op_focei.neta <= 0) return false;
   FdFullCtx &c = res.c;
