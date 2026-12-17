@@ -48,17 +48,24 @@ test_that("a full conditional Laplace/AGQ fit says so", {
   expect_identical(fitA$env$ofvType, tolower(rownames(fitA$objDf)[1]))
   expect_gt(fitA$env$nConditionalInnerHessian, 0L)
 
-  # plain laplace reaches the same exact Laplace objective by the numeric
-  # (log-density) Hessian instead of the analytic conditional one (#1301);
-  # the full determinant DOES move the objective away from FOCEi
+  # the default Laplace of Gaussian endpoints runs FOCEi's own inner problem and takes the full conditional
+  # Hessian in the determinant from the second-order model (no generalized-likelihood Hessian: needOptimHess
+  # is FALSE); its control keeps detHessian = "focei"; the objective is the full Laplace one
   base <- .nlmixr(model, d, "laplace", do.call(laplaceControl, .ctl()))
   expect_identical(base$method, "AGQ")
   expect_identical(rownames(base$objDf)[1], "Laplace")
-  expect_identical(base$env$nConditionalInnerHessian, 0L)
+  expect_gt(base$env$nConditionalInnerHessian, 0L)
   expect_identical(fitL$control$detHessian, "conditional")
   expect_identical(base$control$detHessian, "focei")
-  expect_true(base$control$needOptimHess)
+  expect_false(base$control$needOptimHess)
   expect_equal(fitL$objf, base$objf, tolerance = 1e-4)
+  # the log-density route (the analytic gradient's, fast = TRUE) reaches the same exact Laplace objective by
+  # the numeric Hessian instead of the analytic conditional one (#1301)
+  ld <- .nlmixr(model, d, "laplace", do.call(laplaceControl, .ctl(fast = TRUE)))
+  expect_identical(ld$env$nConditionalInnerHessian, 0L)
+  expect_identical(ld$control$detHessian, "focei")
+  expect_true(ld$control$needOptimHess)
+  expect_equal(fitL$objf, ld$objf, tolerance = 1e-4)
   focei <- .nlmixr(model, d, "focei", do.call(foceiControl, .ctl()))
   expect_false(isTRUE(all.equal(fitL$objf, focei$objf)))
 })

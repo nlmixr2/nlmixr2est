@@ -225,13 +225,51 @@ nmTest({
       })
     })
     .s <- .saemPseudoEtaThetas(.ul)
-    # the scale and the eta-less structural theta; not tka (has an eta) or its covariate
-    expect_setequal(.s$theta, c("lsd", "tv"))
+    # only the scale: tv feeds the linCmt() prediction, tka has an eta (#1812)
+    expect_equal(.s$theta, "lsd")
     expect_true(all(is.infinite(c(.s$lower, .s$upper))))
     .new <- .hook(.ul)
-    expect_true(all(c("rx.eta.lsd", "rx.eta.tv") %in% .new$iniDf$name))
+    expect_true("rx.eta.lsd" %in% .new$iniDf$name)
+    expect_false("rx.eta.tv" %in% .new$iniDf$name)
     expect_true("tka.wt" %in% .new$iniDf$name)
     expect_length(.new$nonMuEtas, 0L)
+  })
+
+  test_that("ll() thetas behind an ODE state stay structural (#1812)", {
+    .uo <- rxode2::rxode2(function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45; add.sd <- 0.7
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        ll(cp) ~ -log(add.sd) - 0.5 * log(2 * pi) - 0.5 * ((DV - center / v) / add.sd)^2
+      })
+    })
+    expect_equal(.saemPseudoEtaThetas(.uo)$theta, "add.sd")
+  })
+
+  test_that("each ll() endpoint keeps its own scale's temporary eta (#1812)", {
+    .u2 <- rxode2::rxode2(function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45; te <- 0.1; lsd1 <- 0; lsd2 <- 0
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+        sd1 <- exp(lsd1); sd2 <- exp(lsd2)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        ef <- te * cp
+        ll(cp) ~ -log(sd1) - 0.5 * ((DV - cp) / sd1)^2
+        ll(ef) ~ -log(sd2) - 0.5 * ((DV - ef) / sd2)^2
+      })
+    })
+    # te feeds the second endpoint's prediction, so it stays structural
+    expect_setequal(.saemPseudoEtaThetas(.u2)$theta, c("lsd1", "lsd2"))
   })
 
   test_that("each modeled endpoint's residual theta gets a temporary eta", {
