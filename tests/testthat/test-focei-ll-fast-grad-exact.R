@@ -182,4 +182,34 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     .fdCheck(.fitTight(mFmod), c("tka", "tcl", "tv", "tf", "add.sd"), 1e-3)
   })
+  # an eta in an initial value: the third-order eta block is carried as well, dH/dX exact
+  mIc <- function() {
+    ini({
+      tka <- log(1.5)
+      tcl <- log(2.7)
+      tv <- log(31.5)
+      tc0 <- log(0.5)
+      eta.cl ~ 0.3
+      eta.c0 ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      center(0) <- exp(tc0 + eta.c0)
+      cp <- center / v
+      ll(err) ~ -0.5 * log(2 * pi) - log(add.sd) - 0.5 * ((DV - cp) / add.sd)^2
+    })
+  }
+  test_that("an eta in an initial value keeps the third-order block and an exact gradient", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    o <- .outer(mIc)
+    expect_false(is.null(o))
+    expect_gt(sum(nzchar(o$cols$lap$U3)), 0L)
+    .fdCheck(.fitTight(mIc), c("tka", "tcl", "tv", "tc0", "add.sd"), 1e-4)
+  })
 })
