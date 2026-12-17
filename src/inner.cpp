@@ -4333,15 +4333,21 @@ static bool conditionalInnerPartials(rx_solving_options_ind *ind, int kk2,
   return true;
 }
 
+// A floored log/boxCox row (#2055): f is constant in eta, so its derivatives are zero, and
+// an R reading f keeps only what is finite -- as likInner0() treats the row.
+static inline double hess2FloorR(bool fFloor, double v) {
+  return (fFloor && !R_finite(v)) ? 0.0 : v;
+}
+
 static void conditionalInnerScore(FoceiInnerResult &result, double value,
-                                   const double *lhs, const double *cp, int ne) {
+                                   const double *lhs, const double *cp, int ne, bool fFloor) {
   result.value += value;
   int p = op_focei.predOffset;
   for (int j = 0; j < ne; ++j) {
-    double fj = lhs[p+j+1], rj = lhs[p+ne+j+2], v = lhs[p+ne+1];
-    // Match the ordinary inner score's zero-sensitivity convention.
-    if (fj == 0) fj = std::sqrt(DBL_EPSILON * v);
-    if (rj == 0) rj = std::sqrt(DBL_EPSILON) * v;
+    double fj = fFloor ? 0.0 : lhs[p+j+1], rj = hess2FloorR(fFloor, lhs[p+ne+j+2]), v = lhs[p+ne+1];
+    // Match the ordinary inner score's zero-sensitivity convention (a floored row keeps its zeros).
+    if (fj == 0 && !fFloor) fj = std::sqrt(DBL_EPSILON * v);
+    if (rj == 0 && !fFloor) rj = std::sqrt(DBL_EPSILON) * v;
     result.gradient[j] += cp[0]*fj+cp[1]*rj;
   }
 }
@@ -4352,21 +4358,22 @@ static void conditionalInnerScore(FoceiInnerResult &result, double value,
 static inline bool hess2ObsAdd(rx_solving_options_ind *ind, int kk2, int ne, double *lhs,
                                mat &H, bool conditional, FoceiInnerResult &result) {
   double cp[9] = {};
+  const int p = op_focei.predOffset;
+  const bool fFloor = conditional && innerTbsFloored(ind, lhs[p]);
   if (conditional) {
     double value;
     if (!conditionalInnerPartials(ind, kk2, ne, lhs, cp, value)) return false;
-    conditionalInnerScore(result, value, lhs, cp, ne);
+    conditionalInnerScore(result, value, lhs, cp, ne, fFloor);
   }
   int r = 0;                                            // rx__d2pred_ order: j-outer, i-inner (i<=j)
   for (int jc = 0; jc < ne; ++jc)
     for (int ic = 0; ic <= jc; ++ic) {
       if (conditional) {
-        int p = op_focei.predOffset;
-        double fi = lhs[p+ic+1], fj = lhs[p+jc+1];
-        double ri = lhs[p+ne+ic+2], rj = lhs[p+ne+jc+2];
-        H(ic, jc) += cp[2]*fi*fj+cp[3]*(fi*rj+ri*fj)+cp[4]*ri*rj+
-          cp[0]*lhs[op_focei.conditionalHess2Offset+r]+
-          cp[1]*lhs[op_focei.varianceHess2Offset+r];
+        double fi = fFloor ? 0.0 : lhs[p+ic+1], fj = fFloor ? 0.0 : lhs[p+jc+1];
+        double ri = hess2FloorR(fFloor, lhs[p+ne+ic+2]), rj = hess2FloorR(fFloor, lhs[p+ne+jc+2]);
+        double d2f = fFloor ? 0.0 : lhs[op_focei.conditionalHess2Offset+r];
+        double d2r = hess2FloorR(fFloor, lhs[op_focei.varianceHess2Offset+r]);
+        H(ic, jc) += cp[2]*fi*fj+cp[3]*(fi*rj+ri*fj)+cp[4]*ri*rj+cp[0]*d2f+cp[1]*d2r;
       } else {
         H(ic, jc) += -lhs[op_focei.predHess2Offset + r];
       }
@@ -9912,6 +9919,7 @@ static void loadGradPooledSetupList(List st) {
   if (st.containsElementNamed("gScale"))     G.gScale = _ivFrom(st["gScale"]);
   if (st.containsElementNamed("colsNode") && !Rf_isNull(st["colsNode"])) {
     colsFromList(as<List>(st["colsNode"]), G.colsNode);
+    G.colsNode.floorConst = G.floorConst;   // a floored node row is constant too (#2065)
     G.hasNode = true;
   }
   loadGradPooledSetupHsAdj(st, G);
