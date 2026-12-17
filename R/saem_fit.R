@@ -481,6 +481,7 @@
   if (!is.null(model$saemNewtonRx)) {
     .rx <- model$saemNewtonRx
     opt$saemPhi0SensIx <- model$saemNewtonIx
+    opt$saemPhi0SensCensIx <- model$saemNewtonCensIx
   }
   .pars <- .rx$params
   .pars <- setNames(rep(1.1, length(.pars)), .pars)
