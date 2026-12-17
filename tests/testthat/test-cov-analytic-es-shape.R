@@ -2,9 +2,8 @@
 # installs that model's event-sensitivity shape.  When the analytic R is declined
 # the finite-difference steps that follow must run under the shape the fit had,
 # not the augmented model's wider one (heap overrun, "free(): invalid next size").
-# The saved shape buffer (.foceiEsShapeSave()) holds live function pointers that move
-# when a model DLL is re-loaded, so its bytes cannot be compared.  The shape that matters
-# is the installed dims (active, nState, nParam, nParam2, nParam3, useCalcJac).
+# The saved shape buffer (.foceiEsShapeSave()) copies the struct's uninitialized padding,
+# so equal shapes can differ in bytes; compare the installed dims instead.
 .esDims <- function() {
   get(".rxGetEventSensDims", envir = asNamespace("rxode2"))()
 }
@@ -56,6 +55,7 @@ nmTest({
       table = tableControl(cwres = FALSE, npde = FALSE)
     )))
     expect_false(is.null(.seen$before))
+    expect_equal(.seen$before[["active"]], 1L)
     expect_false(is.null(.seen$after))
     expect_identical(.seen$after, .seen$before)
   })
