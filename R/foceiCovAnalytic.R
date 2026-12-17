@@ -2768,11 +2768,11 @@
         .s3 <- if (!length(.e3t)) {
           character(0)
         } else if (.symL) {
-          rxode2::.rxSens(.s, .tDirs, .e3t, .e3t, symmetric = TRUE)
+          .nmRxSens(.s, .tDirs, .e3t, .e3t, prune = FALSE, symmetric = TRUE)
         } else if (minimal) {
-          rxode2::.rxSens(.s, c(.e3t, setdiff(.tDirs, .e3t)), .e3t, .e3t, symmetric = TRUE)
+          .nmRxSens(.s, c(.e3t, setdiff(.tDirs, .e3t)), .e3t, .e3t, prune = FALSE, symmetric = TRUE)
         } else {
-          rxode2::.rxSens(.s, .e3t, .e3t, c(.e3t, setdiff(.tDirs, .e3t)))
+          .nmRxSens(.s, .e3t, .e3t, c(.e3t, setdiff(.tDirs, .e3t)), prune = FALSE)
         }
         .P3 <- expand.grid(i = .e3, j = .e3, k = .k3, stringsAsFactors = FALSE)
         .o3 <- function(.v) match(.v, .k3)
