@@ -455,6 +455,12 @@ nmTest({
     expect_identical(.km(60101), c(rate = FALSE, dur = TRUE))
     expect_identical(.km(1, -1), c(rate = TRUE, dur = FALSE))
     expect_identical(.km(1, -2), c(rate = FALSE, dur = TRUE))
+    # a steady-state constant infusion (AMT = 0, a rate, SS = 1) is a fixed-rate infusion
+    .ci <- .foceiAdjointDoseKinds(
+      data.frame(ID = 1, TIME = c(0, 1), EVID = c(1, 0), AMT = 0, RATE = c(5, 0), SS = c(1, 0), II = 0, DV = c(NA, 1))
+    )
+    expect_true(.ci$infFixed)
+    expect_false(.ci$bolus)
   })
 
   test_that("the dose kinds are read over the compartment of the eta, the whole data's with steady state", {

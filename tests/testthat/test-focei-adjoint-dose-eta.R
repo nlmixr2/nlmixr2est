@@ -351,6 +351,17 @@ nmTest({
     .declinedR(.d)
     .declinedR(.d[!(.d$EVID == 1L & .d$CMT == "depot"), ])
     .declinedR(.simMixed(.mD), .mD)
+    # an eta in rate() of a compartment that gets only boluses: rate() is inert and rxode2 adds no jump, served
+    .dB <- .simMixed(.mR, rate = 0)
+    .dB$CMT[.dB$EVID == 1L] <- "center"
+    .check(.mR, .dB)
+    # an eta in rate() of a compartment whose doses use the modeled duration
+    .mDR <- .pk("rate(center) <- exp(trate + eta.r); dur(center) <- exp(tdur)", "trate <- 3; tdur <- 0.5", .e3("eta.r"))
+    .declinedR(
+      .simMixed(.mDR, rate = -2),
+      .mDR,
+      "an eta in rate() with modeled-duration doses, or in dur() with modeled-rate doses, is not covered"
+    )
     # an eta in dur() of a compartment whose doses use the modeled rate
     .mRD <- .pk("rate(center) <- exp(trate); dur(center) <- exp(tdur + eta.d)", "trate <- 3; tdur <- 0.5", .e3("eta.d"))
     .declinedR(
