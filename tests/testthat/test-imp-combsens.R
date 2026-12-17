@@ -31,6 +31,25 @@ nmTest({
     })
   }
 
+  # The same model as ODEs: with combSens=FALSE only a non-linCmt() model
+  # harvests from the E-step's theta-sensitivity solve (#1941).
+  .modOde <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45
+      eta.ka ~ 0.6; eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+
   test_that("combSens=NULL picks the separate model only for untransformed Gaussian endpoints", {
     expect_null(impmapControl()$combSens)
     .ui <- rxode2::rxode2(.mod)
@@ -64,7 +83,12 @@ nmTest({
     .n0 <- .harvestN()
     rxode2::rxSetSeed(42)
     .f <- suppressWarnings(
-      nlmixr2(.mod, nlmixr2data::theo_sd, "imp", impControl(print = 0L, nIter = 5L, isample = 50L, calcTables = FALSE))
+      nlmixr2(
+        .modOde,
+        nlmixr2data::theo_sd,
+        "imp",
+        impControl(print = 0L, nIter = 5L, isample = 50L, calcTables = FALSE)
+      )
     )
     expect_false(.f$control$combSens)
     # the E-step harvested from its own theta-sensitivity solves (#1704)
@@ -153,12 +177,24 @@ nmTest({
     .n0 <- .harvestN()
     rxode2::rxSetSeed(42)
     .f <- suppressWarnings(
-      nlmixr2(.mod, .d, "imp", impControl(print = 0L, nIter = 5L, isample = 50L, combSens = FALSE))
+      nlmixr2(.modOde, .d, "imp", impControl(print = 0L, nIter = 5L, isample = 50L, combSens = FALSE))
     )
     expect_true(inherits(.f, "nlmixr2FitCore"))
     # no fused build: the E-step harvests from its own solve of the separate
     # thetaSens model, which needs that model loaded (#1704)
     expect_true(.harvestN() > .n0)
+  })
+
+  test_that("combSens=FALSE on linCmt() re-solves in the M-step instead of harvesting", {
+    .n0 <- .harvestN()
+    rxode2::rxSetSeed(42)
+    .f <- suppressWarnings(
+      nlmixr2(.mod, nlmixr2data::theo_sd, "imp", impControl(print = 0L, nIter = 5L, isample = 50L, combSens = FALSE))
+    )
+    expect_true(inherits(.f, "nlmixr2FitCore"))
+    expect_false(.f$control$combSens)
+    # the parallel E-step harvest is not thread-count reproducible here (#1941)
+    expect_equal(.harvestN(), .n0)
   })
 
   test_that("no non-mu thetas: combSens has nothing to fuse, harvest counter unmoved", {
