@@ -60,6 +60,9 @@
 
 ## Bug fixes
 
+- `est = "saem"` with `phi1Hessian = TRUE` and a general likelihood (`ll()`) crashed R while computing the
+  Gaussian-quadrature objective after the fit: the post-fit prediction did not load the pooled `innerHess2` and
+  `predNoLhs` models, whose compiled entry points were stale by then.  It now loads them first.
 - The analytic outer gradient and the analytic covariance step take Omega^-1 and its derivatives from one
   closed-form map (`src/omegaMap.cpp`) and no longer from rxode2's `rxSymInvCholCreate()` handle.  A zero inside
   an Omega block and an IOV block (`BLOCK SAME`) now get the analytic gradient instead of finite differences or
