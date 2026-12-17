@@ -353,7 +353,7 @@ laplaceControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x64947a868c48>
+#> <bytecode: 0x5da19b0a63f0>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1328,6 +1328,9 @@ laplaceControl()
 #> 
 #> $atolCheck
 #> [1] TRUE
+#> 
+#> $adjointGrad
+#> [1] FALSE
 #> 
 #> $zeroTheta
 #> [1] 0.001
