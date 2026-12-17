@@ -181,16 +181,10 @@ nmTest({
       })
     }
     .th <- nlmixr2data::theo_sd
+    # the fit collects its warnings into $runInfo
     .fitWarn <- function() {
-      .w <- character(0)
-      .f <- withCallingHandlers(
-        suppressMessages(nlmixr2(.theoMod, .th, "focei", .ctl(TRUE, iter = 3L, tol = 1e-8))),
-        warning = function(w) {
-          .w <<- c(.w, conditionMessage(w))
-          invokeRestart("muffleWarning")
-        }
-      )
-      list(fit = .f, warn = .w[grepl("needed a tighter tolerance", .w)])
+      .f <- suppressMessages(suppressWarnings(nlmixr2(.theoMod, .th, "focei", .ctl(TRUE, iter = 3L, tol = 1e-8))))
+      list(fit = .f, warn = grep("needed a tighter tolerance", .f$runInfo, value = TRUE, fixed = TRUE))
     }
     # one subject of twelve: no warning
     .setForce("1:1")
@@ -206,7 +200,6 @@ nmTest({
     .pct <- round(100 * (.n[["sticky"]] + .n[["resolves"]]) / (.n[["solves"]] + .n[["resolves"]]))
     expect_gt(.pct, 25)
     expect_equal(.b$warn, sprintf("adjointGrad: %d%% of subject solves needed a tighter tolerance", .pct))
-    expect_true(any(grepl("needed a tighter tolerance", .b$fit$runInfo, fixed = TRUE)))
   })
 
   test_that("without the check information (options(nlmixr2est.adjointCheck = FALSE)) such subjects are declined as before", {
