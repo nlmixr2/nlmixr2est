@@ -330,7 +330,8 @@ nmTest({
     .pin["fast"] <- list(TRUE)
     expect_true(do.call(foceiControl, .pin)$fast)
     .pin <- .ctl
-    .pin[] <- lapply(.pin, identity) # writes fast too
+    # a whole-list write assigns fast too, so it pins even an unchanged value
+    .pin[] <- lapply(.pin, identity)
     expect_true(do.call(foceiControl, .pin)$fast)
     .pin <- .ctl
     .pin[[which(names(.pin) == "fast")]] <- TRUE
@@ -338,11 +339,16 @@ nmTest({
     .pin <- .ctl
     .pin[which(names(.pin) == "fast") - 1L] <- NULL # drops the field before fast
     expect_identical(.pin$fastAuto, TRUE)
+    expect_identical(do.call(foceiControl, .pin)$fast, "auto")
     # the other fields set as usual; an internal downgrade still rebuilds to auto
     .pin <- .ctl
     .pin$maxOuterIterations <- 3L
     expect_identical(do.call(foceiControl, .pin)$fast, "auto")
     expect_identical(do.call(foceiControl, .foceiDowngradeFast(.ctl))$fast, "auto")
+    # ... while a pinned fast that is downgraded stays pinned
+    .pin <- .ctl
+    .pin$fast <- TRUE
+    expect_false(do.call(foceiControl, .foceiDowngradeFast(.pin))$fast)
     # a resolved derived control converts with its optimizer defaulted again
     .foce <- .resolve(.theoAlg, foceControl(), type = "foceControl")
     expect_identical(.foce$outerOptTxt, "nlminb")
