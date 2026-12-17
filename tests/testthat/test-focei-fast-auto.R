@@ -129,6 +129,7 @@ nmTest({
     expect_false(.resolve(.theoMix)$fast)
     # quadrature under est="focei" is left to fast=FALSE, as est="agq" is
     expect_false(.resolve(.theoAlg, foceiControl(nAGQ = 3))$fast)
+    expect_false(.resolve(.theoAlg, foceiControl(fo = TRUE))$fast)
     # one estimated parameter is fit by stats::optimize, which takes no gradient
     .one <- foceiControl()
     .one$outerOptTxt <- "stats::optimize"
