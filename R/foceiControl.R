@@ -180,6 +180,20 @@
 }
 
 #' @export
+`[<-.foceiFastAuto` <- function(x, i, value) {
+  .cls <- class(x)
+  .fa <- x$fastAuto
+  x <- unclass(x)
+  x[i] <- value
+  .n <- if (is.character(i)) i else names(x)[i]
+  if ("fast" %in% .n && is.logical(.fa)) {
+    x$fastAuto <- NA # set explicitly: no longer the auto choice
+  }
+  class(x) <- .cls
+  x
+}
+
+#' @export
 `[[<-.foceiFastAuto` <- function(x, i, value) {
   if (is.numeric(i) && length(i) == 1L) {
     if (i > length(x)) {
