@@ -177,4 +177,9 @@ test_that("the advance reads the interval's covariates as the loaded rxode2 solv
     .own
   )
   expect_false(grepl("rx_lcCovI", .carryInnerTxt("nocb"), fixed = TRUE))
+  # a subject's first record reads its own value, not lag0()'s 0 (#1819)
+  expect_identical(
+    grepl("rx_lcLag_wt_~(NEWIND==1)*rx_lcCov_wt_+(NEWIND!=1)*lag0(rx_lcCov_wt_)", .carryInnerTxt("locf"), fixed = TRUE),
+    .own
+  )
 })

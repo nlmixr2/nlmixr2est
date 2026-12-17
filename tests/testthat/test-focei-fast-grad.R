@@ -636,10 +636,9 @@ nmTest({
     expect_gt(sum(.gt == "Analytic Gradient"), 0)
     expect_equal(sum(.gt %in% c("Gill83 Gradient", "Mixed Gradient", "Forward Difference", "Central Difference")), 0)
     expect_match(fF$extra, "grad: analytic")
-    # ... with the omega derivatives from the native Cholesky map, verified against
-    # the rxSymInvChol handle on first use (-1 would be the handle fallback)
+    # ... with the omega derivatives from the closed-form omega map
     expect_identical(fF$env$omegaGradFast, 1L)
-    # the rxSymInvChol handle fallback: still analytic, same fit
+    # the objective through the rxSymInvChol handle: the gradient still reads the map, same fit
     fH <- withr::with_envvar(
       c(NLMIXR2_NO_FAST_OMEGA = "1"),
       suppressMessages(nlmixr2(
@@ -649,7 +648,7 @@ nmTest({
         foceiControl(print = 0L, covMethod = "", sigdig = 5, fast = TRUE)
       ))
     )
-    expect_false(identical(fH$env$omegaGradFast, 1L))
+    expect_identical(fH$env$omegaGradFast, 1L)
     expect_gt(sum(fH$parHistData$type == "Analytic Gradient"), 0)
     expect_equal(fH$objf, fF$objf, tolerance = 1e-4)
     expect_equal(unname(fixef(fH)), unname(fixef(fF)), tolerance = 1e-3)
@@ -935,26 +934,22 @@ nmTest({
     expect_lt(max(abs(gNo[names(base)] - fd) / pmax(abs(fd), 1)), 0.05)
   })
 
-  test_that("Omega derivatives reuse the fit's rxInv only when it is at the same Omega", {
+  test_that("Omega derivatives come from the closed-form map: rxode2's values, and a zero inside a block", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .ui <- rxode2::rxUiDecompress(nlmixr2(.fast_one_cmt))
     rxode2::rxAssignControlValue(.ui, "fast", TRUE)
-    .om <- lotri::lotri(eta.ka ~ 0.6, eta.cl ~ 0.3, eta.v ~ 0.1)
-    .ref <- .foceiEstOmegaDeriv(.ui, .om) # fresh env (no `e`)
-    expect_false(is.null(.ref))
-    # an env whose rxInv is already at this Omega: reused, and EXACTLY equal
-    .e <- new.env()
-    .e$rxInv <- rxode2::rxSymInvCholCreate(mat = .om, diag.xform = "sqrt")
-    expect_equal(.foceiEstOmegaDeriv(.ui, .om, .e), .ref, tolerance = 0)
-    # a STALE env (different Omega) must fall back, not return the wrong derivatives
-    .s <- new.env()
-    .s$rxInv <- rxode2::rxSymInvCholCreate(mat = .om * 1.5, diag.xform = "sqrt")
-    expect_equal(.foceiEstOmegaDeriv(.ui, .om, .s), .ref, tolerance = 0)
-    # a junk / absent rxInv falls back too
-    .j <- new.env()
-    .j$rxInv <- "not an rxSymInvCholEnv"
-    expect_equal(.foceiEstOmegaDeriv(.ui, .om, .j), .ref, tolerance = 0)
-    expect_equal(.foceiEstOmegaDeriv(.ui, .om, new.env()), .ref, tolerance = 0)
+    for (.om in list(
+      lotri::lotri(eta.ka ~ 0.6, eta.cl ~ 0.3, eta.v ~ 0.1),
+      lotri::lotri(eta.ka + eta.cl + eta.v ~ c(0.6, 0.02, 0.3, 0.01, 0.03, 0.1))
+    )) {
+      .oe <- .foceiEstOmegaDeriv(.ui, .om)
+      .rx <- rxode2::rxSymInvCholCreate(mat = .om, diag.xform = "sqrt")
+      expect_equal(.oe$dOi, .rx$d.omegaInv, tolerance = 1e-12)
+      expect_equal(.oe$tr28, as.numeric(.rx$tr.28), tolerance = 1e-12)
+    }
+    # a zero inside a block is a free cell of the block, not a refusal
+    .oz <- .foceiEstOmegaDeriv(.ui, lotri::lotri(eta.ka + eta.cl + eta.v ~ c(0.6, 0.02, 0.3, 0, 0.03, 0.1)))
+    expect_length(.oz$dOi, 6L)
   })
 })

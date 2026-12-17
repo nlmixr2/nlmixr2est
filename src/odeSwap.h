@@ -133,6 +133,22 @@ private:
   OdeSwapEsBatch(const OdeSwapEsBatch &);
   OdeSwapEsBatch &operator=(const OdeSwapEsBatch &);
 };
+// Installs a slot's adjoint layout (rxode2AdjLayout) in op for the scope and restores the previous
+// layout on exit; a no-op for a slot without an adjoint expansion.
+#define ODESWAP_ADJ_LAY_N 16
+#define ODESWAP_ADJ_LAY_METHOD 14
+struct OdeSwapAdjScope {
+  // method: the solver code the engine runs (0: the fit's own)
+  OdeSwapAdjScope(int slot, rx_solving_options *op, int method = 0);
+  ~OdeSwapAdjScope();
+  bool on() const { return on_; }
+private:
+  rx_solving_options *op_;
+  bool on_;
+  int lay_[ODESWAP_ADJ_LAY_N];
+  OdeSwapAdjScope(const OdeSwapAdjScope &);
+  OdeSwapAdjScope &operator=(const OdeSwapAdjScope &);
+};
 // Whether this slot's event-sensitivity shape is the live one (an OdeSwapEsBatch
 // for a slot already live does not arm, but its solves are still bound).
 bool odeSwapEsSlotLive(int slot);
