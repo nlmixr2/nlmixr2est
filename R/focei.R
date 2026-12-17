@@ -3454,6 +3454,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (.nlmixrDataHasCens(data)) {
     return(FALSE)
   }
+  # mixtures have no analytic outer gradient yet
+  if (isTRUE(tryCatch(length(ui$thetaMixIndex) > 0L, error = function(e) FALSE))) {
+    return(FALSE)
+  }
   if (!is.null(tryCatch(.foceiOuterDirs(ui, "focei"), error = function(e) NULL))) {
     return(TRUE)
   }
@@ -3478,6 +3482,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     return(control)
   }
   control$fast <- FALSE
+  control$fastAuto <- TRUE
   # a defaulted outerOpt is bobyqa here; stats::optimize (one parameter) is not defaulted
   .optOk <- (isTRUE(control$outerOptDefault) && identical(control$outerOptTxt, "bobyqa")) ||
     isTRUE(control$outerOptTxt %in% .foceiGradOuterOpt)
@@ -3487,6 +3492,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       isTRUE(control$maxOuterIterations == 0L) ||
       # a quasi-Newton inner Hessian is only consulted without the analytic gradient
       isTRUE(control$hessianMethod > 1L) ||
+      # a mu-referenced family can profile a prior's theta out of the analytic gradient
+      (grepl("^[mi]foce", type) && isTRUE(any(!is.na(ui$iniDf$prior) & is.na(ui$iniDf$neta1)))) ||
       !.foceiIsClosedForm(ui) ||
       !.foceiFastInScope(ui, env$data)
   ) {
@@ -3503,11 +3510,6 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     control$outerOptFun <- if (.trust) .trustOuter else .nlminb
     control$outerOptTxt <- if (.trust) "trust" else "nlminb"
   }
-  .minfo(paste0(
-    "closed-form model: analytic outer gradient (fast=TRUE) with outerOpt='",
-    control$outerOptTxt,
-    "'"
-  ))
   control
 }
 
@@ -7108,6 +7110,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .control$outerOptBounded <- TRUE
   }
   .foceiAssertInnerLbfgsb3c(.control$innerOpt)
+  # before the downgrades below, which then apply to an auto-picked fast=TRUE too
+  .control <- .foceiResolveFastAuto(.control, .ui, env, if (fastAuto) type else "")
   .optimHess <- any(.ui$predDfFocei$distribution != "norm")
   if (length(.optimHess) != 1) {
     .optimHess <- FALSE
@@ -7199,7 +7203,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       }
     }
   }
-  .control <- .foceiResolveFastAuto(.control, .ui, env, if (fastAuto) type else "")
+  if (isTRUE(.control$fastAuto) && isTRUE(.control$fast)) {
+    .minfo(paste0(
+      "closed-form model: analytic outer gradient (fast=TRUE) with outerOpt='",
+      .control$outerOptTxt,
+      "'"
+    ))
+  }
   # Prior spec (nlmixr2/nlmixr2est#929): built once here, from whatever this ui
   # declares in ini({}); a thin no-op (NULL) for a model with none.  Assigned
   # with `[<-`, not `$<-`/`[[<-`, so a NULL spec still occupies the "priorSpec"

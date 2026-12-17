@@ -124,6 +124,8 @@
   "outerOptDefault",
   # TRUE when rel.tol was defaulted, so it follows fast=TRUE
   "relTolDefault",
+  # TRUE when fast was resolved from fast="auto"; a rebuild restores "auto"
+  "fastAuto",
   # the built rx_prior_spec_t* external pointer
   # (.nlmixr2BuildPriorSpec(), R/priors.R); not a formal
   # argument, not deparseable/comparable, and rebuilt fresh
@@ -1901,6 +1903,12 @@ foceiControl <- function(
     etaPolish <- "none"
   }
   checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
+  # a fast picked by fast="auto" is picked again when a built control is rebuilt
+  .fastAuto <- isTRUE(list(...)$fastAuto)
+  if (.fastAuto) {
+    fast <- "auto"
+  }
+  .outerOptMissing <- missing(outerOpt)
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
   .relTolDefault <- is.null(rel.tol) || isTRUE(list(...)$relTolDefault)
   if (.relTolDefault) {
@@ -2239,6 +2247,12 @@ foceiControl <- function(
     .outerOptTxt <- .xtra$outerOptTxt
   }
   .outerOptDefault <- isTRUE(.xtra$outerOptDefault)
+  if (.fastAuto && .outerOptDefault) {
+    # the optimizer went with the auto-picked fast, so it is defaulted again
+    .xtra$outerOptFun <- NULL
+    .outerOptMissing <- TRUE
+    outerOpt <- "bobyqa"
+  }
   outerOptFun <- NULL
   # NA: an unregistered optimizer function, never replaced or downgraded
   outerOptGradient <- .xtra$outerOptGradient
@@ -2272,7 +2286,7 @@ foceiControl <- function(
     # records that the default was taken so a *f wrapper (.foceiFastCtl) can
     # re-default a round-tripped control under fast=TRUE, and a fit downgraded
     # to fast=FALSE (.foceiDowngradeFast) goes back to bobyqa.
-    if (missing(outerOpt)) {
+    if (.outerOptMissing) {
       outerOpt <- if (!isTRUE(fast)) {
         "bobyqa"
       } else if (isTRUE(as.logical(interaction)) && isTRUE(nAGQ == 0) && !adjointGrad) {
@@ -2985,6 +2999,10 @@ foceiControl <- function(
   fun = NULL,
   extra = character(0)
 ) {
+  if (isTRUE(object$fastAuto)) {
+    # deparse what was asked for: the rebuild puts back fast="auto"
+    object <- tryCatch(do.call(type, unclass(object)), error = function(e) object)
+  }
   .ret0 <- eval(str2lang(paste0(type, "()")))
   .ret <- .deparseSigdigDefault(.ret0, object, type)
   .outerOpt <- character(0)
