@@ -3626,6 +3626,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     }
     return(.s)
   }
+  if (isTRUE(rxode2::rxGetControl(x[[1]], "detHessFd", FALSE))) {
+    # default Laplace: a model without the expansion keeps the finite-difference Hessian
+    return(tryCatch(.foceiAddHdEta2(.s, conditional = TRUE), error = function(e) .s))
+  }
   if (.conditional) {
     if (.foceiLLGradInScope(x[[1]])) {
       stop("Conditional inner Hessian requires Gaussian endpoints", call. = FALSE)
@@ -4896,11 +4900,11 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 17 (adjoint branch): the adjoint set-up carries the tangent states' dosing modifiers for the
   ## translation of the event table.
   ## Version 18: the ll() outer model carries the log-density arguments u instead of the expanded rx_f2_/rx_f3_ lines.
-  ## Version 19: an adjoint fit keeps its forward fallback model for every model (several endpoints, dosing modifiers,
-  ## eta in an initial condition).
-  ## Version 20: both version 17 changes together with version 19.
-  ## Version 21: version 20 together with version 18.
-  .cacheFormat <- 21L
+  ## Version 19: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
+  ## Versions 19-21 (adjoint fallback branch): an adjoint fit keeps its forward fallback model for every model
+  ## (several endpoints, dosing modifiers, eta in an initial condition), combined with versions 17 and 18.
+  ## Version 22: both version 19 changes together.
+  .cacheFormat <- 22L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -4959,11 +4963,13 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     # decides the outer model's grid and companion (rxUiGet.foceiOuter)
     {
       .plan <- .foceiHessianSweepPlan(.ui)
-      c(.plan$ask, .plan$why)
+      # the dose kinds decide whether the companion accepts a parameter-dependent dosing modifier
+      c(.plan$ask, .plan$why, if (.plan$ask) .foceiHessianSweepDoses(.ui))
     },
     # the adjoint route builds another outer model, from the data facts
     if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
-      c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)))
+      # (with what rxode2 or the option says the adjoint gets right at doses: the text declines read it)
+      c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)), .foceiAdjointDoseCaps())
     },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
@@ -5677,6 +5683,9 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
     .omdf$upper <- with(.omdf, ifelse(upper == m, Inf, upper))
     .omdf$upper <- with(.omdf, ifelse(!diag, Inf, upper))
     rxode2::rxAssignControlValue(ui, "nomega", length(.omdf$lower))
+    # the pattern and repeated-block map of the closed-form omega map (src/omegaMap.cpp)
+    rxode2::rxAssignControlValue(ui, "omegaPattern", .om0)
+    rxode2::rxAssignControlValue(ui, "omegaSame", as.integer(.sameMap))
     # `sum(.omdf$diag)` counts diagonal omega PARAMETERS, which is no longer
     # the number of etas once a `same()` block shares its master's.
     # `op_focei.neta` is checked against the model's eta count, so take it
@@ -6921,6 +6930,36 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   grid
 }
 
+#' Can a default Laplace fit keep its Gaussian endpoints in (f, R) form?
+#'
+#' The fit is then FOCEi's own inner problem with the full conditional Hessian
+#' in the log-determinant (`detHessian = "conditional"`), which is the same
+#' objective as the log-density (`dnorm()`) form.  The log-density form stays
+#' for the analytic gradient (`fast`), quadrature, and the models whose
+#' second-order ETA sensitivities are not available.  It also stays for an
+#' endpoint without an additive part: the two forms treat a zero variance (a
+#' zero prediction) differently.
+#' @param ui rxode2 ui
+#' @param control the method's control
+#' @return logical
+#' @noRd
+.laplaceGaussInScope <- function(ui, control) {
+  .doseProp <- "(^|[^A-Za-z0-9_.])(delay|matExp|indLin)\\("
+  !isTRUE(as.logical(control$fast)) &&
+    all(ui$predDf$distribution == "norm") &&
+    all(grepl("add", as.character(ui$predDf$errType))) &&
+    identical(as.integer(control$nAGQ), 1L) &&
+    identical(control$innerHessian, "focei") &&
+    identical(control$detHessian, "focei") &&
+    identical(as.integer(control$hessianMethod), 1L) &&
+    length(ui$thetaMixIndex) == 0L &&
+    any(!is.na(ui$iniDf$neta1)) &&
+    !.foceiUsesLinCmt(ui) &&
+    !.foceiUsesLagVar(ui) &&
+    !.foceiUsesAr(ui) &&
+    !any(grepl(.doseProp, vapply(ui$lstExpr, deparse1, character(1))))
+}
+
 #'  Assign the control to the ui
 #'
 #' @param env Estimation/output environment
@@ -6944,7 +6983,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   # est="laplace": evaluate Gaussian endpoints by their log-density (as
   # `+ dnorm()` does) for the exact Laplace Hessian, like rxUiGet.nlmModel0
-  if (
+  # or, when the fit is in scope, by the closed (f, R) form with the Hessian of
+  # the second-order model: one solve per subject instead of two per ETA
+  if (identical(type, "laplaceControl") && .laplaceGaussInScope(.ui, .control)) {
+    .control$interaction <- 1L
+    .control$detHessian <- "conditional"
+    .control$detHessFd <- TRUE
+  } else if (
     (type %in% .laplaceControlClasses || isTRUE(.control$laplace)) &&
       .control$innerHessian != "conditional" &&
       .control$detHessian != "conditional"
@@ -6971,7 +7016,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       .minfo("no population parameters to estimate; changing to a EBE estimation")
       .control$maxOuterIterations <- 0L # no outer optimization
       .control$normType <- 6L # "constant"
-      .control$interaction <- 0L # focei
+      if (!isTRUE(.control$detHessFd)) {
+        # the default Laplace route needs the live variance its conditional Hessian differentiates
+        .control$interaction <- 0L # focei
+      }
       .control$covMethod <- 0L # ""
       warning("no population parameters to estimate; changing to a EBE estimation", call. = FALSE)
     }
@@ -7336,10 +7384,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       }
     }
   })
-  .foceiHessianSweepPrepare(ui, env$data)
-  .foceiAdjointPrepare(ui, env$data)
   # censored rows get their own arguments in the ll() outer model, built before the data is processed
   rxode2::rxAssignControlValue(ui, "foceiOuterCens", .nlmixrDataHasCens(env$data))
+  # the adjoint first: a declined adjointGrad gives back the outer optimizer the sweep reads
+  .foceiAdjointPrepare(ui, env$data)
+  .foceiHessianSweepPrepare(ui, env$data)
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE)) && !.foceiSensPruneData(env$data)) {
     rxode2::rxAssignControlValue(ui, "sensPrune", FALSE)
@@ -7640,6 +7689,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     }
     assign("skipCov", .env$skipCov, envir = .ret)
     nmObjHandleModelObject(.ret$model, .ret)
+    if (isTRUE(.ret$control$detHessFd)) {
+      # chosen by .foceiFamilyControl(), not by the user: the fit keeps the control it was given
+      .ret$control$detHessian <- "focei"
+      .ret$control$detHessFd <- NULL
+    }
     nmObjHandleControlObject(get("control", envir = .ret), .ret)
     .ret
   })
