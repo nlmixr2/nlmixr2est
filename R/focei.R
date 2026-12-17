@@ -7354,8 +7354,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' @return nothing, called for side effects
 #' @author Matthew L. Fidler
 #' @noRd
-.foceiFamilyControl <- function(env, ..., type = "foceiControl", fastAuto = TRUE,
-                                noOuter = FALSE) {
+.foceiFamilyControl <- function(env, ..., type = "foceiControl", fastAuto = TRUE, noOuter = FALSE) {
   .ui <- get("ui", envir = env)
   .control <- env$control
   if (is.null(.control)) {
