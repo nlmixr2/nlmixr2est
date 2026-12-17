@@ -5032,7 +5032,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 19: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
   ## Version 20: the adjoint and one-sweep Hessian set-ups carry the blocks of their base states.
   ## Version 24: merge of main's versions 18 to 23 (sensPrune default, the ll() outer model as a sum over the endpoints,
-  ## symmetric pair layouts, the minimal grid for dosed models) into 20 (the numbers 18 to 23 meant other things on main).
+  ## symmetric pair layouts, the minimal grid for dosed models) into 20 (18 to 23 meant other things on main).
   .cacheFormat <- 24L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
