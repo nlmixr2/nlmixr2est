@@ -411,9 +411,9 @@ static int tablePoolRefused(rx_solve *rx) {
   return nmDfSolveRefused == NULL ? 0 : nmDfSolveRefused(rx);
 }
 
-// Take the run-level seeds of `nsolve` rxSolve() calls of `step` cores each
-// through rxode2's own getRxSeed1(), so the pooled route leaves the seed where
-// the rxSolve() route would (unseeded, one R draw per solve).
+// Take `nsolve` run-level seeds of `step` cores each through rxode2's own
+// getRxSeed1(), so the pooled route leaves the seed where the rxSolve() route
+// would (unseeded, each takes one R draw).
 //[[Rcpp::export]]
 void tablePoolSeedAdvance_(int nsolve, int step) {
   for (int i = 0; i < nsolve; ++i) {
