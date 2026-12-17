@@ -32,8 +32,9 @@ nmTest({
     })
   }
 
-  .ctl <- function(adj, interaction) {
+  .ctl <- function(adj, interaction, ...) {
     foceiControl(
+      ...,
       print = 0L,
       covMethod = "",
       calcTables = FALSE,
@@ -154,6 +155,24 @@ nmTest({
       .g1 <- .foceiGradDirect(.f1)
       expect_equal(.g1, .foceiGradDirect(.f0), tolerance = 1e-6)
       expect_equal(.g1[["lam"]], .fdTheta(.f0, "lam"), tolerance = 1e-4)
+    }
+  })
+
+  test_that("an estimated lambda with M3 censored rows under censOption = \"laplace\" has the exact gradient", {
+    .skipAdj()
+    # the exact censored determinant coefficients read y - f too
+    .dc <- .d
+    .dc$CENS <- ifelse(.dc$EVID == 0 & .dc$DV < 3, 1L, 0L)
+    .dc$DV[.dc$CENS == 1L] <- 3
+    for (.int in c(TRUE, FALSE)) {
+      .f1 <- suppressMessages(suppressWarnings(nlmixr2(
+        .lamCases$boxCox(),
+        .dc,
+        "focei",
+        .ctl(TRUE, .int, censOption = "laplace")
+      )))
+      expect_gt(.f1$env$nAdjSeeded, 0L)
+      expect_equal(.foceiGradDirect(.f1)[["lam"]], .fdTheta(.f1, "lam"), tolerance = 1e-4)
     }
   })
 
