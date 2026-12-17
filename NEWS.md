@@ -2,6 +2,9 @@
 
 ## New features
 
+- `est = "afoceif"` is `est = "focei"` with `foceiControl(adjointGrad = TRUE)` forced, as `est = "foceif"` forces
+  `fast = TRUE`.
+
 - Laplace/AGQ fits that use the exact inner Hessian now warn, once at the final
   estimates, naming the subjects whose `-H_i` is indefinite or has
   `lambda_min / lambda_max < 1e-8`.  There the objective is ill-posed

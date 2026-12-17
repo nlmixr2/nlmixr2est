@@ -81,6 +81,40 @@ attr(nlmixr2Est.focepf, "covPresent") <- TRUE
 attr(nlmixr2Est.focepf, "unbounded") <- .foUnbounded
 attr(nlmixr2Est.focepf, "iov") <- TRUE
 
+## ---- afoceif: focei with the adjoint gradient ----------------------------
+
+#' Force `adjointGrad = TRUE` through `foceiControl()`
+#'
+#' A control built without the flag carries the plain defaults of `fast` and `etaPolish`; those are dropped, so the
+#' constructor defaults them as it does for `foceiControl(adjointGrad = TRUE)`. An explicit `adjointGrad = FALSE` is
+#' overridden, as `fast = FALSE` is by the `*f` methods.
+#' @param control the `getValidNlmixrControl` wrapper list
+#' @return a `foceiControl` object with `adjointGrad = TRUE`
+#' @noRd
+.foceiAdjointCtl <- function(control) {
+  .l <- .foceiDropDefaultOuterOpt(control[[1]])
+  if (!isTRUE(.l$adjointGrad)) {
+    .plain <- foceiControl()
+    for (.n in intersect(c("fast", "etaPolish"), names(.l))) {
+      if (identical(.l[[.n]], .plain[[.n]])) .l[[.n]] <- NULL
+    }
+  }
+  .l$adjointGrad <- TRUE
+  do.call(foceiControl, .l)
+}
+
+#' @rdname getValidNlmixrControl
+#' @export
+getValidNlmixrCtl.afoceif <- function(control) .foceiAdjointCtl(control)
+#' @rdname nlmixr2Est
+#' @export
+nlmixr2Est.afoceif <- function(env, ...) nlmixr2Est.focei(env, ...)
+attr(nlmixr2Est.afoceif, "nlmixr2LikPenalty") <- "full"
+attr(nlmixr2Est.afoceif, "nlmixr2Priors") <- "general"
+attr(nlmixr2Est.afoceif, "covPresent") <- TRUE
+attr(nlmixr2Est.afoceif, "unbounded") <- .foUnbounded
+attr(nlmixr2Est.afoceif, "iov") <- TRUE
+
 ## ---- mfoce / mfocep / mfocei (mu-referenced) ----------------------------
 
 #' @rdname getValidNlmixrControl
