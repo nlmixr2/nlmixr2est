@@ -4836,10 +4836,14 @@ static void lagReserve(int nsub, int neta) {
   if (_lagU.size() != (size_t)nsub * (size_t)neta) {
     _lagU.assign((size_t)nsub * (size_t)neta, 0.0);
     _lagPi.assign((size_t)nsub, NA_REAL);
-    _lagPiLast.assign((size_t)nsub, NA_REAL);
     _lagHave.assign((size_t)nsub, 0);
   }
+  if (_lagPiLast.size() != (size_t)nsub) _lagPiLast.assign((size_t)nsub, NA_REAL);
   if (_lagCorr.size() != (size_t)nsub) _lagCorr.assign((size_t)nsub, 0.0);
+}
+// room for each subject's log det H before an objective evaluation, so the first multiplier has its point's
+static void lagPiLastReserve(int nsub) {
+  if (_lagMode > 0 && nsub > 0 && _lagPiLast.size() != (size_t)nsub) _lagPiLast.assign((size_t)nsub, NA_REAL);
 }
 // no multiplier is in use: the objective is the plain one until the next gradient call stores them again
 static void lagClear() {
@@ -8592,6 +8596,7 @@ static inline void foceiOfvInitObj(double ret, rx_solving_options *_op0) {
 static inline double foceiOfv0Impl(double *theta){
   if (_covStage >= 0) _covEvals[_covStage]++;
   foceiOfvTolPrepare();
+  lagPiLastReserve((int)getRxNsub(rx));
   double ret = foceiObjFromLik0(theta);
   rx_solving_options *_op0 = getSolvingOptions(rx);
   while (!op_focei.calcGrad && op_focei.stickyRecalcN1 <= op_focei.stickyRecalcN &&

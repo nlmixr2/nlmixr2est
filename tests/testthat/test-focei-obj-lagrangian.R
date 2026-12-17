@@ -120,9 +120,7 @@ nmTest({
     .res <- NULL
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       fn(par)
-      gr(par)
-      fn(par)
-      gr(par) # the second gradient call: the first one has no earlier evaluation to take log det H from
+      gr(par) # the first gradient call takes log det H from the evaluation before it
       fn(par)
       .out <- NULL
       for (.id in c(4L, 9L)) {
