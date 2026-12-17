@@ -106,6 +106,31 @@ nmTest({
     for (.t in c("laplaceControl", "agqControl", "foControl", "posthocControl", "impmapControl", "")) {
       expect_false(.resolve(.theoAlg, type = .t)$fast, info = .t)
     }
+    # mixtures have no analytic outer gradient
+    .theoMix <- function() {
+      ini({
+        tka <- 0.45
+        tcl1 <- 1
+        tcl2 <- 2
+        tv <- 3.45
+        p1 <- 0.3
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- mix(exp(tcl1 + eta.cl), p1, exp(tcl2 + eta.cl))
+        v <- exp(tv)
+        ke <- cl / v
+        cp <- WT * 4.02 * ka / (v * (ka - ke)) * (exp(-ke * TIME) - exp(-ka * TIME))
+        cp ~ add(add.sd)
+      })
+    }
+    expect_false(.resolve(.theoMix)$fast)
+    # a theta prior keeps the mu-referenced families off the fast path
+    .theoPrior <- .theoAlg |> rxode2::ini(prior(tcl) ~ dnorm(1, 0.1))
+    expect_false(.resolve(.theoPrior, type = "mfoceiControl")$fast)
+    expect_true(.resolve(.theoPrior)$fast)
     # censored data is out of the analytic scope
     .dc <- .dObs
     .dc$CENS <- 0L
@@ -128,5 +153,59 @@ nmTest({
     expect_false(.slow$control$fast)
     expect_identical(.slow$control$outerOptTxt, "bobyqa")
     expect_lt(abs(.fast$objective - .slow$objective), 0.05)
+    # the analytic gradient ran ...
+    expect_gt(.fast$env$nAnalyticGradDirect, 0)
+    # ... and is right: against central differences away from the optimum
+    .off <- .fast$finalUi |> rxode2::ini(tka = 0.2, tcl = 1.2, tv = 3.2)
+    .ofv <- function(ui, ...) {
+      suppressWarnings(suppressMessages(nlmixr2(
+        ui,
+        .dObs,
+        "focei",
+        control = c(.ctl, list(maxOuterIterations = 0L, ...))
+      )))
+    }
+    .g <- .foceiGradDirect(.ofv(.off, fast = TRUE))
+    .base <- c(tka = 0.2, tcl = 1.2, tv = 3.2)
+    .h <- 1e-3
+    .fd <- vapply(
+      names(.base),
+      function(.n) {
+        .at <- function(.v) .ofv(do.call(rxode2::ini, c(list(.off), stats::setNames(list(.v), .n))))$objf
+        (.at(.base[[.n]] + .h) - .at(.base[[.n]] - .h)) / (2 * .h)
+      },
+      numeric(1)
+    )
+    expect_equal(unname(.g[names(.base)]), unname(.fd), tolerance = 0.01)
+  })
+  test_that("a fast=\"auto\" closed-form foce fit matches the bobyqa optimum", {
+    skip_on_cran()
+    .ctl <- list(print = 0, covMethod = "", calcTables = FALSE)
+    .fast <- suppressMessages(nlmixr2(.theoAlg, .dObs, "foce", control = .ctl))
+    expect_true(.fast$control$fast)
+    expect_identical(.fast$control$outerOptTxt, "nlminb")
+    expect_gt(.fast$env$nAnalyticGradDirect, 0)
+    .slow <- suppressMessages(nlmixr2(.theoAlg, .dObs, "foce", control = c(.ctl, list(fast = FALSE))))
+    expect_lt(abs(.fast$objective - .slow$objective), 0.05)
+  })
+  test_that("a fit's control re-resolves fast=\"auto\" when it is reused", {
+    .ctl <- .resolve(.theoAlg)
+    expect_true(.ctl$fast)
+    .re <- do.call(foceiControl, .ctl)
+    expect_identical(.re$fast, "auto")
+    expect_identical(.re$outerOptTxt, "bobyqa")
+    expect_equal(.re$rel.tol, 10^(-.re$sigdig))
+    # an ODE model refit from that control is not upgraded
+    expect_false(.resolve(.theoOde, .re)$fast)
+    # nor is a method without the auto choice
+    expect_identical(suppressMessages(getValidNlmixrControl(.ctl, "laplace"))$fast, "auto")
+    # an explicit outerOpt stays; a *f wrapper still forces fast=TRUE
+    .ctl2 <- .resolve(.theoAlg, foceiControl(outerOpt = "lbfgsb3c"))
+    expect_identical(do.call(foceiControl, .ctl2)$outerOptTxt, "lbfgsb3c")
+    expect_true(getValidNlmixrControl(.ctl, "foceif")$fast)
+    # an explicit fast=TRUE is not touched
+    expect_true(do.call(foceiControl, foceiControl(fast = TRUE))$fast)
+    # deparsed as asked for
+    expect_identical(deparse1(rxUiDeparse(.ctl, "ctl")), "ctl <- foceiControl()")
   })
 })
