@@ -526,9 +526,9 @@ model, a generalized log-likelihood, \code{gillKcov = 0} or
     The default, \code{"auto"}, chooses by model: a closed-form model (no
     ODEs and no \code{linCmt()}) fit by \code{focei}, \code{foce} or
     \code{focep} (or their mu-referenced variants) that is in the analytic
-    scope above uses \code{fast=TRUE} with \code{outerOpt="nlminb"} (unless
-    another gradient-based \code{outerOpt} is given); every other fit uses
-    \code{fast=FALSE}.}
+    scope above uses \code{fast=TRUE} with its default outer optimizer
+    (unless another gradient-based \code{outerOpt} is given); every other
+    fit uses \code{fast=FALSE}.}
 
 \item{dropZeroSens}{When \code{TRUE}, the inner and outer
 sensitivity models leave out structurally zero sensitivity states (zero
