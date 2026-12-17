@@ -140,6 +140,23 @@ nmTest({
     })
   }
 
+  test_that("an estimated lambda with M3 censored rows (CENS, no LIMIT) takes the adjoint route", {
+    .skipAdj()
+    # the censored likelihood reads the transformed limit through y - f too
+    .dc <- .d
+    .dc$CENS <- ifelse(.dc$EVID == 0 & .dc$DV < 3, 1L, 0L)
+    .dc$DV[.dc$CENS == 1L] <- 3
+    .m <- .lamCases$boxCox()
+    for (.int in c(TRUE, FALSE)) {
+      .f1 <- suppressMessages(suppressWarnings(nlmixr2(.m, .dc, "focei", .ctl(TRUE, .int))))
+      .f0 <- suppressMessages(suppressWarnings(nlmixr2(.m, .dc, "focei", .ctl(FALSE, .int))))
+      expect_gt(.f1$env$nAdjSeeded, 0L)
+      .g1 <- .foceiGradDirect(.f1)
+      expect_equal(.g1, .foceiGradDirect(.f0), tolerance = 1e-6)
+      expect_equal(.g1[["lam"]], .fdTheta(.f0, "lam"), tolerance = 1e-4)
+    }
+  })
+
   test_that("the warm start after an adjoint gradient call carries the lambda column of d eta-hat / d theta", {
     .skipAdj()
     # the objective right after each gradient call, along a path that moves lambda with the other thetas
