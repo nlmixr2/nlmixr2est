@@ -303,6 +303,19 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// foceiLagProbe_
+List foceiLagProbe_(NumericVector eta, int id, int mode);
+RcppExport SEXP _nlmixr2est_foceiLagProbe_(SEXP etaSEXP, SEXP idSEXP, SEXP modeSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericVector >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< int >::type id(idSEXP);
+    Rcpp::traits::input_parameter< int >::type mode(modeSEXP);
+    rcpp_result_gen = Rcpp::wrap(foceiLagProbe_(eta, id, mode));
+    return rcpp_result_gen;
+END_RCPP
+}
 // nTrustInnerGet
 int nTrustInnerGet();
 RcppExport SEXP _nlmixr2est_nTrustInnerGet() {
@@ -1579,6 +1592,31 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// nmTextReads
+bool nmTextReads(std::string txt, std::string nm);
+RcppExport SEXP _nlmixr2est_nmTextReads(SEXP txtSEXP, SEXP nmSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< std::string >::type txt(txtSEXP);
+    Rcpp::traits::input_parameter< std::string >::type nm(nmSEXP);
+    rcpp_result_gen = Rcpp::wrap(nmTextReads(txt, nm));
+    return rcpp_result_gen;
+END_RCPP
+}
+// nmPoolLayoutProblem
+std::string nmPoolLayoutProblem(CharacterVector mine, LogicalVector reads, CharacterVector pool);
+RcppExport SEXP _nlmixr2est_nmPoolLayoutProblem(SEXP mineSEXP, SEXP readsSEXP, SEXP poolSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< CharacterVector >::type mine(mineSEXP);
+    Rcpp::traits::input_parameter< LogicalVector >::type reads(readsSEXP);
+    Rcpp::traits::input_parameter< CharacterVector >::type pool(poolSEXP);
+    rcpp_result_gen = Rcpp::wrap(nmPoolLayoutProblem(mine, reads, pool));
+    return rcpp_result_gen;
+END_RCPP
+}
 // odeSwapRetryTest_
 List odeSwapRetryTest_(int nFail, int maxOdeRecalc, int stickyRecalcN, double odeRecalcFactor, int relaxMode, int sticky0, bool restoreTolOnSuccess);
 RcppExport SEXP _nlmixr2est_odeSwapRetryTest_(SEXP nFailSEXP, SEXP maxOdeRecalcSEXP, SEXP stickyRecalcNSEXP, SEXP odeRecalcFactorSEXP, SEXP relaxModeSEXP, SEXP sticky0SEXP, SEXP restoreTolOnSuccessSEXP) {
@@ -1638,6 +1676,21 @@ BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     rcpp_result_gen = Rcpp::wrap(odeSwapInfo_());
+    return rcpp_result_gen;
+END_RCPP
+}
+// omegaMapDerivs_
+Rcpp::List omegaMapDerivs_(const arma::mat& pattern, const arma::ivec& same, int xf, const arma::vec& theta, int order);
+RcppExport SEXP _nlmixr2est_omegaMapDerivs_(SEXP patternSEXP, SEXP sameSEXP, SEXP xfSEXP, SEXP thetaSEXP, SEXP orderSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type pattern(patternSEXP);
+    Rcpp::traits::input_parameter< const arma::ivec& >::type same(sameSEXP);
+    Rcpp::traits::input_parameter< int >::type xf(xfSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< int >::type order(orderSEXP);
+    rcpp_result_gen = Rcpp::wrap(omegaMapDerivs_(pattern, same, xf, theta, order));
     return rcpp_result_gen;
 END_RCPP
 }
