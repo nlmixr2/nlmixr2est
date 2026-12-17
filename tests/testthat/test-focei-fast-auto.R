@@ -310,6 +310,10 @@ nmTest({
     expect_identical(.lap$fast, "auto")
     expect_identical(.lap$outerOptTxt, "bobyqa")
     expect_equal(.lap$rel.tol, 10^(-.lap$sigdig))
+    # an explicit bobyqa on a derived control survives conversion and stays off fast
+    .bob <- suppressMessages(getValidNlmixrControl(foceControl(outerOpt = "bobyqa"), "mfocei"))
+    expect_false(isTRUE(.bob$outerOptDefault))
+    expect_false(.resolve(.theoAlg, .bob, type = "mfoceiControl")$fast)
     # deparsed as asked for
     expect_identical(deparse1(rxUiDeparse(.ctl, "ctl")), "ctl <- foceiControl()")
     # including a control its constructor cannot rebuild (np), resolved to FALSE

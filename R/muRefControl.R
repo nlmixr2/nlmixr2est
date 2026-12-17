@@ -465,6 +465,10 @@ nmObjGetFoceiControl.ilaplace <- function(x, ...) {
       if (!(.n %in% names(.src)) || .n %in% c("outerOptDefault", "relTolDefault", "fastAuto")) {
         return(TRUE)
       }
+      # an explicit optimizer, even the default one, is kept as asked for
+      if (.n %in% c("outerOpt", "outerOptTxt", "outerOptFun") && !isTRUE(.ctl$outerOptDefault)) {
+        return(TRUE)
+      }
       !isTRUE(all.equal(.ctl[[.n]], .src[[.n]]))
     },
     logical(1)
