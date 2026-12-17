@@ -98,15 +98,23 @@ nmTest({
       .base,
       .d,
       "laplace",
-      laplaceControl(print = 0L, covMethod = "r", calcTables = FALSE, maxOuterIterations = 0L, sigdig = 3)
+      # steps 10 times smaller than the Gill default: there the mixed stencil's O(h^2)
+      # truncation along this direction is about 2e-4, as large as an unpolished leg error
+      laplaceControl(
+        print = 0L,
+        covMethod = "r",
+        calcTables = FALSE,
+        maxOuterIterations = 0L,
+        sigdig = 3,
+        gillRtol = 1.5e-10
+      )
     )
     .R <- .fit$env$.fdFullR
     .v <- c(0, .th[["t2"]], -.th[["t3"]], 0)
     .v <- .v / sqrt(sum(.v^2))
-    # a derivative leg whose inner mode keeps an error of its own leaves a noise of about 4e-3 here
-    # (an eigenvalue of R of about 2000 at the other end); the polished legs leave about 2e-4,
-    # the mixed stencil's O(h^2) truncation at the Gill steps (2e-6 at steps 10 times smaller)
-    expect_lt(abs(drop(crossprod(.v, .R %*% .v))), 1e-3)
+    # a derivative leg whose inner mode keeps an error of its own leaves about 5e-3 here
+    # (an eigenvalue of R of about 2000 at the other end); the polished legs leave about 2e-6
+    expect_lt(abs(drop(crossprod(.v, .R %*% .v))), 1e-4)
   })
 
   # two etas, one compartment with an ODE, additive + proportional error
