@@ -460,7 +460,9 @@ void restoreFromEnvironment(Environment e);
 // sensitivity is 0/0 at a zero prediction (#2055).  Matched exactly on the transformed scale: a
 // small positive prediction lies below these values yet keeps its derivative (only a raw f equal
 // to 0, DBL_EPSILON or _eps to the last bits reads as floored).
-// (bitwise: rxTBS() is the same _powerD and _safe_log the same log(DBL_EPSILON))
+// (bitwise: rxTBS() is the same _powerD and _safe_log the same log(DBL_EPSILON)).  A boxCox
+// f > 0 whose f^lambda rounds away against 1 also lands on -1/lambda; its derivative, f^lambda
+// times d(log f), is then below the transformed value's own rounding, so zero is what it sees.
 static inline bool tbsAt(double ft, double v) {
   return R_finite(v) && ft == v;
 }
