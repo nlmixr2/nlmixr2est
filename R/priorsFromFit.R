@@ -145,6 +145,7 @@ priorsFromFit <- function(
   }
   .tab <- .priorsFromFitBounds(.tab, .iniDf[.w, ])
   .new <- .tab$source %in% c("imported", "overridden")
+  .priorsFromFitJoint(.tab$name, .old, .new)
   ## replace= swaps a prior only for a new one; any other keeps its own
   .tab$source[!.new & !is.na(.old)] <- "user-written"
   .noSe <- .tab$name[.tab$source == "no SE"]
@@ -223,7 +224,8 @@ priorsFromFit <- function(
 #' A residual-error parameter matches only one with the same error model on
 #' the same endpoint (error type, transform, `var()` and add/prop combination),
 #' and a mu-referenced theta or eta only one entering its parameter the same
-#' way (including the bounds of `expit()`/`logit()`); a theta that is not
+#' way (including the bounds of `expit()`/`logit()`) with the same mu-reference
+#' partner; a theta that is not
 #' mu-referenced is matched by name alone.
 #'
 #' @param ui rxode2 ui
@@ -246,6 +248,16 @@ priorsFromFit <- function(
     paste(.cur$curEval[.m], .cur$low[.m], .cur$hi[.m])
   } else {
     NA_character_
+  }
+  .mrd <- tryCatch(ui$muRefDataFrame, error = function(e) NULL)
+  if (is.data.frame(.mrd) && nrow(.mrd) > 0L) {
+    .partner <- vapply(
+      .iniDf$name,
+      function(n) paste(sort(c(.mrd$eta[.mrd$theta == n], .mrd$theta[.mrd$eta == n])), collapse = ","),
+      character(1),
+      USE.NAMES = FALSE
+    )
+    .ev <- paste(.ev, .partner)
   }
   .mu <- !is.na(.fam) & .fam %in% c("theta", "omega")
   paste(.fam, .iniDf$name, ifelse(.sigma, .err, ""), ifelse(.mu, .ev, ""))
@@ -371,6 +383,32 @@ priorsFromFit <- function(
     stop("'value' is outside the bounds of ", paste0("'", .out, "'", collapse = ", "), call. = FALSE)
   }
   list(exclude = exclude, rse = rse, sd = sd, value = value)
+}
+
+#' Refuse replacing only part of a joint prior
+#'
+#' rxode2 stores a joint prior (`multiNormal()`) on each row it covers, so it
+#' is replaced whole or not at all.
+#'
+#' @param name parameter names
+#' @param old their priors before the call
+#' @param new which of them get a new prior
+#' @return nothing; called for the error
+#' @noRd
+.priorsFromFitJoint <- function(name, old, new) {
+  .shared <- !is.na(old) & grepl("^\\s*multi", old)
+  for (.p in unique(old[.shared])) {
+    .in <- which(old == .p)
+    if (any(new[.in]) && !all(new[.in])) {
+      stop(
+        "the joint prior on ",
+        paste0("'", name[.in], "'", collapse = ", "),
+        " cannot be replaced in part; replace or exclude all of it",
+        call. = FALSE
+      )
+    }
+  }
+  invisible()
 }
 
 #' Label a table row that gets no prior
