@@ -321,6 +321,11 @@
   thetas such as `tka` and `tv` behind `linCmt()` stay on the non-mu theta
   refinement; their temporary etas had absorbed residual variability, so the
   fit matches FOCEi again (#1812).
+- `foceiControl(adjointGrad = TRUE)` with an eta in a bioavailability and a
+  constant lag (or a constant modeled duration of an infusion) gave a silently
+  wrong gradient: the eta tangent's dose copy ran without that lag or duration.
+  The copy now carries it; a lagged fixed-rate infusion keeps the forward
+  gradient (#1829).
 
 - A SAEM `mix()` fit with `mixProbMethod = "regress"` (the default) whose
   classification leaves a component empty now warns that it used soft EM
