@@ -60,6 +60,11 @@
 
 ## Bug fixes
 
+- `est = "saem"` with a finite bound on a mu-referenced typical value (such as
+  `tcl`) at the default `boundedTransform = TRUE` gave wrong estimates from the
+  first iteration: the transform hid the theta from the mu-referenced
+  regression.  The closed-form M-step now holds the typical value inside its
+  bounds, as it does for a covariate coefficient (#1797).
 - `est = "nlme"` keeps a fixed residual parameter fixed: `add(add.sd)`, `prop()`, `pow()` and combined errors with `fix()` pass it to nlme (`nlmeControl(sigma=)`, `fixed=` of the variance function) instead of estimating it.  With `addProp = "combined1"`, fixing `add.sd` alone cannot be expressed in nlme and stops with an error (#1579).
 - `est = "laplace"` and `est = "agq"`: a subject whose log-likelihood is below about -745 no longer counts as a failed
   solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
