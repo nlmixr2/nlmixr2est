@@ -753,6 +753,8 @@ nmTest({
       )
     })
     expect_equal(sum(grepl("outer Hessian sweep: a linCmt() model is not covered", .m, fixed = TRUE)), 1L)
+    # the message says why: by design, not a gap
+    expect_true(any(grepl("closed-form second-order solves already keep this Hessian cheap", .m, fixed = TRUE)))
     expect_false(any(grepl("a dosing modifier that reads a direction", .m, fixed = TRUE)))
   })
 

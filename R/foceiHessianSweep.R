@@ -26,9 +26,11 @@
   if (!identical(.n, "liblsoda")) {
     paste0("the '", .n, "' solver is not covered (liblsoda only)")
   } else if (.foceiUsesLinCmt(ui)) {
+    # by design: the closed-form second-order solves keep main's Hessian cheap, and solving the ODE
+    # translation for the sweep is slower for one- and two-compartment models (#1860)
     paste0(
-      "a linCmt() model is not covered (its compartments are closed-form: ",
-      "the sweep reverses the recorded steps of an ODE solve)"
+      "a linCmt() model is not covered (the sweep reverses the steps of an ODE solve; ",
+      "its closed-form second-order solves already keep this Hessian cheap)"
     )
   } else if (is.null(.f)) {
     "the data could not be read"
