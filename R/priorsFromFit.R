@@ -30,9 +30,10 @@
 #'   centered at 0, where `rse` gives no spread)
 #' @param value named new centers: the prior keeps the fit's (inflated)
 #'   standard error as its SD unless `rse` or `sd` gives another
-#' @param replace when `TRUE`, priors already in the model (e.g. from an
-#'   earlier `priorsFromFit()` call) are replaced by ones from `fit`; when
-#'   `FALSE` they are kept
+#' @param replace when `TRUE`, a prior already in the model (e.g. from an
+#'   earlier `priorsFromFit()` call) is replaced wherever `fit` supplies a new
+#'   one, and may be overridden; a parameter that gets no new prior, and an
+#'   `invWishart()` on the Omegas, keep theirs.  When `FALSE` all are kept
 #' @param verbose when `TRUE`, print the table of applied priors
 #' @return the model with the priors, carrying the table of applied priors (one
 #'   row per estimated parameter, with its `mean`, `sd`, `prior` and `source`,
@@ -93,18 +94,23 @@ priorsFromFit <- function(
   if (!("prior" %in% names(.iniDf))) {
     stop("this rxode2 does not support priors in ini({})", call. = FALSE)
   }
-  if (replace && any(!is.na(.iniDf$prior))) {
-    .iniDf$prior[!is.na(.priorsFromFitFamily(.ui))] <- NA_character_
-    rxode2::ini(.ui) <- .iniDf
-    .iniDf <- .ui$iniDf
-  }
   .fitPar <- .priorsFromFitPars(fit)
   .uiFam <- .priorsFromFitFamily(.ui)
   .key <- .priorsFromFitKey(.ui)
   .w <- which(!is.na(.uiFam) & !.iniDf$fix)
   .inFit <- .key[.w] %in% .fitPar$key
-  .over <- .priorsFromFitOverrides(exclude, rse, sd, value, .iniDf, .w[.inFit], .priorsFromFitMixProbs(.ui))
-  .omegaDf <- .priorsFromFitOmegaDf(.ui) & .uiFam[.w] == "omega" & is.na(.iniDf$prior[.w])
+  .over <- .priorsFromFitOverrides(
+    exclude,
+    rse,
+    sd,
+    value,
+    .iniDf,
+    .w[.inFit],
+    .priorsFromFitMixProbs(.ui),
+    replace
+  )
+  ## an invWishart() keeps every Omega to itself, replace= or not
+  .omegaDf <- .priorsFromFitOmegaDf(.ui) & .uiFam[.w] == "omega"
   .dfOver <- intersect(.iniDf$name[.w[.omegaDf]], c(names(.over$rse), names(.over$sd), names(.over$value)))
   if (length(.dfOver) > 0L) {
     stop(
@@ -113,7 +119,7 @@ priorsFromFit <- function(
       call. = FALSE
     )
   }
-  if (any(.omegaDf)) {
+  if (any(.omegaDf & is.na(.iniDf$prior[.w]))) {
     warning("the model has degrees of freedom on its Omegas, so no Omega prior is imported", call. = FALSE)
   }
   .fp <- .fitPar[match(.key[.w], .fitPar$key), ]
@@ -126,17 +132,20 @@ priorsFromFit <- function(
     prior = .iniDf$prior[.w],
     stringsAsFactors = FALSE
   )
+  .old <- .iniDf$prior[.w]
   for (.i in seq_along(.w)) {
     .tab[.i, ] <- if (.omegaDf[.i]) {
-      .priorsFromFitLabel(.tab[.i, ], "omega df")
+      .priorsFromFitLabel(.tab[.i, ], if (is.na(.old[.i])) "omega df" else "user-written")
     } else if (.inFit[.i]) {
-      .priorsFromFitRow(.tab[.i, ], .iniDf$prior[.w[.i]], .fp[.i, ], .over, inflate)
+      .priorsFromFitRow(.tab[.i, ], if (replace) NA_character_ else .old[.i], .fp[.i, ], .over, inflate)
     } else {
-      .priorsFromFitNotInFit(.tab[.i, ], .iniDf$prior[.w[.i]])
+      .priorsFromFitNotInFit(.tab[.i, ], .old[.i])
     }
   }
   .tab <- .priorsFromFitBounds(.tab, .iniDf[.w, ])
   .new <- .tab$source %in% c("imported", "overridden")
+  ## replace= swaps a prior only for a new one; any other keeps its own
+  .tab$source[!.new & !is.na(.old)] <- "user-written"
   .noSe <- .tab$name[.tab$source == "no SE"]
   .notIn <- .tab$name[.tab$source == "not in fit"]
   if (length(.noSe) > 0L) {
@@ -212,7 +221,8 @@ priorsFromFit <- function(
 #'
 #' A residual-error parameter matches only one with the same error model on
 #' the same endpoint (error type, transform, `var()` and add/prop combination),
-#' and a mu-referenced theta only one entering its parameter the same way.
+#' and a mu-referenced theta or eta only one entering its parameter the same
+#' way.
 #'
 #' @param ui rxode2 ui
 #' @return character vector
@@ -230,8 +240,8 @@ priorsFromFit <- function(
   }
   .cur <- tryCatch(ui$muRefCurEval, error = function(e) NULL)
   .ev <- if (is.data.frame(.cur)) .cur$curEval[match(.iniDf$name, .cur$parameter)] else NA_character_
-  .theta <- !is.na(.fam) & .fam == "theta"
-  paste(.fam, .iniDf$name, ifelse(.sigma, .err, ""), ifelse(.theta, .ev, ""))
+  .mu <- !is.na(.fam) & .fam %in% c("theta", "omega")
+  paste(.fam, .iniDf$name, ifelse(.sigma, .err, ""), ifelse(.mu, .ev, ""))
 }
 
 #' The estimates and standard errors a fit supplies
@@ -279,9 +289,10 @@ priorsFromFit <- function(
 #' @param iniDf ui iniDf
 #' @param w rows of `iniDf` the fit supplies
 #' @param mixProbs names of the mixture probabilities
+#' @param replace whether an override may replace a prior in the model
 #' @return list of the checked overrides
 #' @noRd
-.priorsFromFitOverrides <- function(exclude, rse, sd, value, iniDf, w, mixProbs) {
+.priorsFromFitOverrides <- function(exclude, rse, sd, value, iniDf, w, mixProbs, replace = FALSE) {
   if (!is.null(exclude)) {
     checkmate::assertCharacter(exclude, any.missing = FALSE, unique = TRUE)
   }
@@ -339,7 +350,7 @@ priorsFromFit <- function(
     stop("parameter(s) both excluded and overridden: ", paste0("'", .both, "'", collapse = ", "), call. = FALSE)
   }
   .user <- intersect(c(names(rse), names(sd), names(value)), iniDf$name[!is.na(iniDf$prior)])
-  if (length(.user) > 0L) {
+  if (length(.user) > 0L && !replace) {
     stop(
       "parameter(s) already have a prior in the model: ",
       paste0("'", .user, "'", collapse = ", "),
@@ -348,7 +359,7 @@ priorsFromFit <- function(
   }
   .i <- match(names(value), iniDf$name)
   .lo <- ifelse(is.na(iniDf$neta1[.i]), iniDf$lower[.i], 0)
-  .out <- names(value)[value <= .lo | value > iniDf$upper[.i]]
+  .out <- names(value)[value <= .lo | value >= iniDf$upper[.i]]
   if (length(.out) > 0L) {
     stop("'value' is outside the bounds of ", paste0("'", .out, "'", collapse = ", "), call. = FALSE)
   }
@@ -376,7 +387,7 @@ priorsFromFit <- function(
 #' @noRd
 .priorsFromFitBounds <- function(tab, iniDf) {
   .lo <- ifelse(is.na(iniDf$neta1), iniDf$lower, 0)
-  .out <- tab$source %in% c("imported", "overridden") & (tab$mean <= .lo | tab$mean > iniDf$upper)
+  .out <- tab$source %in% c("imported", "overridden") & (tab$mean <= .lo | tab$mean >= iniDf$upper)
   if (any(.out)) {
     warning(
       "the fit's estimate is outside the bounds of ",
