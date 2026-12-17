@@ -104,7 +104,7 @@ nmTest({
     .dm4 <- .d
     .dm4$CENS <- ifelse(.dm4$EVID == 0 & .dm4$DV < 1, 1L, 0L)
     .dm4$LIMIT <- ifelse(.dm4$CENS == 1L, 0.01, NA_real_)
-    .decline(.lam, .dm4, "an estimated lambda with LIMIT (M4) data is not covered")
+    .decline(.lam, .dm4, "an estimated lambda with LIMIT (M2/M4) data is not covered")
     .ll <- .mk(
       "tka <- log(1.5); tcl <- log(2.7); tv <- log(31.5); eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7",
       paste(
