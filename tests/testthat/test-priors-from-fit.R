@@ -412,4 +412,47 @@ nmTest({
       quote(cl <- exp(tcl + eta.cl) * exp(eta.x))
     )
   })
+
+  test_that("est= checks the priors against the method (#2078)", {
+    expect_s3_class(priorsFromFit(.mod, .fit, est = "focei", verbose = FALSE), "rxUi")
+    expect_error(priorsFromFit(.mod, .fit, est = "saem", verbose = FALSE), "prior")
+    expect_error(priorsFromFit(.mod, .fit, est = "notAMethod", verbose = FALSE), "unknown estimation method")
+    ## nothing imported: no prior for saem to refuse
+    .all <- c("tka", "tcl", "tv", "add.sd", "eta.ka", "eta.cl", "eta.v")
+    expect_s3_class(
+      suppressWarnings(priorsFromFit(.mod, .fit, exclude = .all, est = "saem", verbose = FALSE)),
+      "rxUi"
+    )
+  })
+
+  test_that("a refit uses the imported priors (#2078)", {
+    .ui <- priorsFromFit(.mod, .fit, inflate = 2, verbose = FALSE)
+    .refit <- function(priorMethod, maxOuterIterations = 0L) {
+      suppressMessages(suppressWarnings(
+        nlmixr2(
+          .ui,
+          nlmixr2data::theo_sd,
+          "focei",
+          control = foceiControl(print = 0, priorMethod = priorMethod, maxOuterIterations = maxOuterIterations)
+        )
+      ))
+    }
+    ## at the initial estimates the objective moves by exactly -2 * the log
+    ## prior, each normal truncated to its parameter's bounds (add.sd > 0)
+    .tab <- attr(.ui, "priorsFromFit")
+    .i <- match(.tab$name, .ui$iniDf$name)
+    .lo <- .ui$iniDf$lower[.i]
+    .hi <- .ui$iniDf$upper[.i]
+    .lp <- stats::dnorm(.ui$iniDf$est[.i], .tab$mean, .tab$sd, log = TRUE) -
+      log(stats::pnorm(.hi, .tab$mean, .tab$sd) - stats::pnorm(.lo, .tab$mean, .tab$sd))
+    .expected <- -2 * sum(.lp)
+    expect_equal(.refit("auto")$objective - .refit("none")$objective, .expected, tolerance = 1e-6)
+    .fit2 <- .refit("auto", 1000L)
+    expect_equal(.fit2$finalUi$iniDf$prior, .ui$iniDf$prior)
+    ## a method without prior support refuses the model instead of ignoring it
+    expect_error(
+      suppressMessages(nlmixr2(.ui, nlmixr2data::theo_sd, "saem", control = saemControl(print = 0))),
+      "prior"
+    )
+  })
 })
