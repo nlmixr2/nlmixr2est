@@ -21888,7 +21888,7 @@ static bool outerETransClampedRow(const VaeOuterE &E, int ko) {
 static bool outerETransClamped(const OuterCols &C, VaeOuterE &E, int nobs) {
   std::vector<arma::uword> rows;
   for (int ko = 0; ko < nobs; ++ko) {
-    if (!R_finite(E.f[ko])) continue;   // (judged by outerEFinite)
+    if (!R_finite(E.f[ko]) || !R_finite(E.trans(ko, 0))) continue;   // (judged by outerEFinite)
     if (!C.floorConst) {
       if (outerETransClampedRow(E, ko)) return true;
     } else if (tbsPredFloored(E.f[ko], E.trans(ko, 1), (int)E.trans(ko, 0), E.trans(ko, 2), E.trans(ko, 3))) {
