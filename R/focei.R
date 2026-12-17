@@ -3709,6 +3709,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     !.optOk ||
       !(type %in% paste0(.foceiFastAutoEst, "Control")) ||
       isTRUE(control$maxOuterIterations == 0L) ||
+      # quadrature (as est="agq") is left to fast=FALSE
+      isTRUE(control$nAGQ > 0) ||
       # a quasi-Newton inner Hessian is only consulted without the analytic gradient
       isTRUE(control$hessianMethod > 1L) ||
       # a mu-referenced family can profile a prior's theta out of the analytic gradient
