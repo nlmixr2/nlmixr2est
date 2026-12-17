@@ -81,9 +81,17 @@ nmTest({
   }
   innerZero <- function(ui) suppressMessages(rxUiGet.foceiEtaS(list(ui)))$..sensZero
 
-  test_that("the flag defaults to FALSE and off leaves every build unpruned", {
+  test_that("the flag follows fast= and off leaves every build unpruned", {
     expect_false(foceiControl()$sensPrune)
+    expect_true(foceiControl(fast = TRUE)$sensPrune)
+    expect_false(foceiControl(fast = TRUE, sensPrune = FALSE)$sensPrune)
     expect_error(foceiControl(sensPrune = NA))
+    # a defaulted flag follows the final fast: rebuilt controls and the derivative-free downgrade
+    expect_true(.foceiFastCtl(list(foceiControl(print = 0L)), foceiControl)$sensPrune)
+    expect_false(.foceiFastCtl(list(foceiControl(sensPrune = FALSE)), foceiControl)$sensPrune)
+    expect_false(suppressWarnings(foceiControl(fast = TRUE, outerOpt = "bobyqa"))$sensPrune)
+    expect_false(.foceiDowngradeFast(foceiControl(fast = TRUE))$sensPrune)
+    expect_true(.foceiDowngradeFast(foceiControl(fast = TRUE, sensPrune = TRUE))$sensPrune)
     ui <- uiCtl(modW, sensPrune = FALSE)
     expect_false(.foceiSensPrune(ui))
     a <- suppressMessages(rxUiGet.foceiEtaS(list(ui)))
@@ -267,6 +275,22 @@ nmTest({
     expect_equal(fixef(r$pruned), fixef(r$full), tolerance = 1e-4)
   })
 
+  test_that("the pruned minimal-grid gradient (a gradient-only optimizer) matches the unpruned full grid", {
+    skip_if_not(hasPrune)
+    skip_if_no_sens_subset()
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    d <- nlmixr2data::theo_sd
+    mn <- fitPair(modTh, d, fast = TRUE, outerOpt = "lbfgsb3c", maxOuterIterations = 0L)
+    fl <- fitPair(modTh, d, fast = TRUE, outerOpt = "trust", maxOuterIterations = 0L)
+    th <- fl$full$theta * 1.02
+    om <- fl$full$omega * 1.1
+    gf <- nlmixr2ObjGrad(fl$full, theta = th, omega = om)
+    for (f in list(mn$pruned, mn$full, fl$pruned)) {
+      expect_equal(nlmixr2ObjGrad(f, theta = th, omega = om)$gradient, gf$gradient, tolerance = 1e-6)
+    }
+  })
+
   test_that("replace/multiply events and a compartment turned off fit the same pruned or not", {
     skip_if_not(hasPrune)
     skip_on_cran()
@@ -274,6 +298,142 @@ nmTest({
     for (d in evDat()) {
       r <- fitPair(modTh, d, fast = TRUE, maxOuterIterations = 0L)
       expect_equal(r$pruned$objf, r$full$objf, tolerance = 1e-8)
+    }
+  })
+
+  test_that("Laplace: the pruned third-order outer model carries fewer states and the gradient is unchanged", {
+    skip_if_not(hasPrune)
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    d <- nlmixr2data::theo_sd
+    r <- lapply(c(pruned = TRUE, full = FALSE), function(p) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        modTh,
+        d,
+        "laplace",
+        laplaceControl(
+          print = 0L,
+          covMethod = "",
+          sigdig = 4,
+          fast = TRUE,
+          sensPrune = p,
+          calcTables = FALSE,
+          maxOuterIterations = 0L,
+          rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
+        )
+      )))
+    })
+    ns <- vapply(
+      r,
+      function(f) length(grep("^rx__sens_", rxode2::rxModelVars(f$env$foceiModel$outer)$state)),
+      1L
+    )
+    expect_lt(ns[["pruned"]], ns[["full"]])
+    th <- r$full$theta * 1.05
+    om <- r$full$omega * 1.2
+    gp <- nlmixr2ObjGrad(r$pruned, theta = th, omega = om)
+    gf <- nlmixr2ObjGrad(r$full, theta = th, omega = om)
+    expect_equal(gp$objective, gf$objective, tolerance = 1e-8)
+    expect_lt(max(abs(gp$gradient - gf$gradient)) / max(abs(gf$gradient)), 1e-8)
+  })
+
+  # steady-state, reset, infusion-rate, parameter-dependent initial condition and covariate-only cases
+  modIc <- function() {
+    ini({
+      tka <- 0.3
+      tcl <- 1.1
+      tv <- 3.3
+      tic <- 3
+      eta.cl ~ 0.3
+      eta.ic ~ 0.1
+      add.sd <- 0.8
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      center(0) <- tic * exp(eta.ic)
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  modCov <- function() {
+    ini({
+      tka <- 0.3
+      bka <- 0.2
+      tcl <- 1.1
+      tv <- 3.3
+      bv <- 0.5
+      eta.cl ~ 0.3
+      eta.bv ~ 0.05
+      add.sd <- 0.8
+    })
+    model({
+      lw <- log(WT / 70)
+      ka <- exp(tka + bka * lw)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + (bv + eta.bv) * lw)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  doseDat <- function(doses) {
+    th <- nlmixr2data::theo_sd
+    th <- th[th$ID %in% 1:4, ]
+    obs <- th[th$EVID == 0, ]
+    obs$RATE <- obs$SS <- obs$II <- 0
+    for (n in c("RATE", "SS", "II")) {
+      if (is.null(doses[[n]])) doses[[n]] <- 0
+    }
+    wt <- unique(th[, c("ID", "WT")])
+    d <- merge(do.call(rbind, lapply(wt$ID, function(i) cbind(ID = i, doses, DV = 0))), wt, by = "ID")
+    d <- rbind(d[, names(obs)], obs[, names(obs)])
+    d[order(d$ID, d$TIME, -(d$EVID != 0)), ]
+  }
+  test_that("steady state, reset, rate, initial-condition and covariate cases agree pruned or not", {
+    skip_if_not(hasPrune)
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    df <- function(...) data.frame(...)
+    cases <- list(
+      ssBolus = list(modTh, df(TIME = c(0, 12), AMT = 160, EVID = 1, CMT = 1, SS = c(1, 0), II = c(12, 0))),
+      ssInf = list(modTh, df(TIME = c(0, 12), AMT = 160, EVID = 1, CMT = 1, RATE = 80, SS = c(1, 0), II = c(12, 0))),
+      ssInfCentral = list(modTh, df(TIME = 0, AMT = 160, EVID = 1, CMT = 2, RATE = 80, SS = 1, II = 12)),
+      reset = list(
+        modTh,
+        df(TIME = c(0, 5, 10, 12), AMT = c(300, 100, 0, 200), EVID = c(1, 1, 3, 1), CMT = c(1, 2, 1, 1))
+      ),
+      rate = list(modTh, df(TIME = c(0, 12), AMT = c(160, 100), EVID = 1, CMT = c(2, 1), RATE = c(40, 50))),
+      icCenter = list(modIc, df(TIME = c(0, 10), AMT = c(300, 200), EVID = c(1, 4), CMT = 1)),
+      covOnly = list(modCov, df(TIME = c(0, 8, 14), AMT = c(200, 100, 100), EVID = 1, CMT = c(1, 1, 2)))
+    )
+    for (nm in names(cases)) {
+      d <- doseDat(cases[[nm]][[2]])
+      for (est in c("focei", "foce")) {
+        r <- lapply(c(pruned = TRUE, full = FALSE), function(p) {
+          suppressMessages(suppressWarnings(nlmixr2(
+            cases[[nm]][[1]],
+            d,
+            est,
+            ctl(p, fast = TRUE, maxOuterIterations = 0L)
+          )))
+        })
+        ns <- vapply(r, function(f) length(grep("^rx__sens_", rxode2::rxModelVars(f$env$foceiModel$inner)$state)), 1L)
+        expect_lt(ns[["pruned"]], ns[["full"]])
+        th <- r$full$theta * 1.05
+        om <- r$full$omega * 1.2
+        for (pt in list(list(NULL, NULL), list(th, om))) {
+          gp <- nlmixr2ObjGrad(r$pruned, theta = pt[[1]], omega = pt[[2]])
+          gf <- nlmixr2ObjGrad(r$full, theta = pt[[1]], omega = pt[[2]])
+          info <- paste(nm, est)
+          expect_equal(gp$objective, gf$objective, tolerance = 1e-8, info = info)
+          expect_lt(max(abs(gp$gradient - gf$gradient)) / max(abs(gf$gradient)), 1e-8, label = info)
+        }
+      }
     }
   })
 })
