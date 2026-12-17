@@ -111,6 +111,52 @@ nmTest({
     expect_equal(.r2$fit$env$nOuterFdInd, 0L)
   })
 
+  test_that("a subject that needed a tighter tolerance starts there at the next gradient (#1830)", {
+    .skipAdj()
+    skip_if_not_installed("nlmixr2data")
+    on.exit(.setForce(NULL), add = TRUE)
+    .theoMod <- function() {
+      ini({
+        tka <- log(1.5)
+        tcl <- log(2.7)
+        tv <- log(31.5)
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .th <- nlmixr2data::theo_sd
+    .fit <- function() {
+      suppressMessages(suppressWarnings(nlmixr2(.theoMod, .th, "focei", .ctl(TRUE, iter = 3L, tol = 1e-8))))
+    }
+    # id 1 verifies two rungs down: it climbs the ladder once, then every later gradient starts on that rung
+    .setForce("1:2")
+    .f <- .fit()
+    .n <- .f$env$nAdjCheck
+    expect_gt(.f$env$nAdjSeeded, 1L)
+    expect_equal(.n[["retight"]], 1L)
+    expect_equal(.n[["failed"]], 0L)
+    expect_equal(.n[["sticky"]], .n[["need"]] - 1L)
+    expect_equal(.n[["verified"]], .n[["need"]] - 1L)
+    expect_equal(.f$env$nOuterFdInd, 0L)
+    # one that never verifies is solved on the deepest rung once per later gradient, not up the whole ladder
+    .setForce("1:99")
+    .f2 <- .fit()
+    .n2 <- .f2$env$nAdjCheck
+    expect_equal(.n2[["retight"]], 0L)
+    expect_equal(.n2[["failed"]], .n2[["need"]])
+    expect_equal(.n2[["sticky"]], .n2[["need"]] - 1L)
+  })
+
   test_that("without the check information (options(nlmixr2est.adjointCheck = FALSE)) such subjects are declined as before", {
     .skipAdj()
     withr::local_options(nlmixr2est.adjointCheck = FALSE)

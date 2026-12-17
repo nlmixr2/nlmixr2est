@@ -88,6 +88,10 @@
   value now carries the third-order eta block as well, so the derivative of the inner Hessian is exact instead of
   differenced.
 
+- `adjointGrad = TRUE`: a subject that failed rxode2's reversal check and was re-solved at a tighter tolerance starts
+  the next gradient at that tolerance, instead of failing and climbing the ladder again at every gradient (#1830).
+  `fit$env$nAdjCheck[["sticky"]]` counts those subject solves.
+
 - Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints (`add()`, `prop()`, `pow()` and their
   combinations) run on FOCEi's inner problem and take the objective's Hessian from one solve of the second-order model,
   instead of two solves per eta of the log-density model.  The objective is the same.  At a zero prediction under
