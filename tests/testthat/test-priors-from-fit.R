@@ -166,6 +166,7 @@ nmTest({
     .tab <- attr(priorsFromFit(.iov, .fit, verbose = FALSE), "priorsFromFit")
     expect_false("iov.ka" %in% .tab$name)
     expect_error(priorsFromFit(.iov, .fit, rse = c(iov.ka = 0.1)), "inter-occasion")
+    expect_true(all(.tab$source[.tab$name %in% c("tka", "eta.ka")] == "imported"))
   })
 
   test_that("a residual error matches only the same error type (#2078)", {
@@ -331,5 +332,34 @@ nmTest({
     expect_equal(.prior(.ui)[["tka"]], .dnorm(.est[["tka"]], .se[["tka"]]))
     .kept <- suppressWarnings(priorsFromFit(.m, .fit, verbose = FALSE))
     expect_equal(.prior(.kept)[c("tka", "tcl")], .prior(.m)[c("tka", "tcl")])
+  })
+
+  test_that("the key sees error-model settings and mu covariates (#2078)", {
+    .k <- function(ini, model) {
+      .txt <- sprintf("function() {ini({%s})\nmodel({%s})}", ini, model)
+      .u <- suppressMessages(rxode2::rxode2(eval(str2lang(.txt))))
+      stats::setNames(.priorsFromFitKey(.u), .u$iniDf$name)
+    }
+    .ini <- "tka <- 0.45; tcl <- 1; cl.wt <- 0.1; add.sd <- 0.7; eta.ka ~ 0.1; eta.cl ~ 0.1"
+    .pk <- "ka <- exp(tka + eta.ka); v <- 3 + 0 * cl.wt; cp <- linCmt();"
+    .base <- .k(.ini, paste(.pk, "cl <- exp(tcl + eta.cl); cp ~ add(add.sd)"))
+    .cov <- .k(.ini, paste(.pk, "cl <- exp(tcl + eta.cl + WT * cl.wt); cp ~ add(add.sd)"))
+    expect_false(identical(.base[["tcl"]], .cov[["tcl"]]))
+    expect_identical(.base[["tka"]], .cov[["tka"]])
+    .bc1 <- .k(.ini, paste(.pk, "cl <- exp(tcl + eta.cl); cp ~ add(add.sd) + boxCox(0.5)"))
+    .bc2 <- .k(.ini, paste(.pk, "cl <- exp(tcl + eta.cl); cp ~ add(add.sd) + boxCox(1)"))
+    expect_false(identical(.bc1[["add.sd"]], .bc2[["add.sd"]]))
+    .ln1 <- .k(.ini, paste(.pk, "cl <- exp(tcl + eta.cl); cp ~ logitNorm(add.sd, 0, 100)"))
+    .ln2 <- .k(.ini, paste(.pk, "cl <- exp(tcl + eta.cl); cp ~ logitNorm(add.sd, 0, 50)"))
+    expect_false(identical(.ln1[["add.sd"]], .ln2[["add.sd"]]))
+  })
+
+  test_that("a joint prior reaching a row outside the import is kept whole (#2078)", {
+    expect_error(
+      .priorsFromFitJoint(c("tka", "p1"), rep("multiNormal(c(0, 0.5), m)", 2), c(TRUE, FALSE)),
+      "joint prior"
+    )
+    expect_null(.priorsFromFitJoint(c("tka", "p1"), rep("multiNormal(c(0, 0.5), m)", 2), c(TRUE, TRUE)))
+    expect_null(.priorsFromFitJoint(c("tka", "tcl"), c("dnorm(0, 1)", "dnorm(0, 1)"), c(TRUE, FALSE)))
   })
 })
