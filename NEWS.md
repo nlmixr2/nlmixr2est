@@ -470,7 +470,7 @@
   or additional (`ADDL`) doses, a modeled rate or duration with steady-state
   doses, replace/multiply records, `linCmt()`, `delay()`, an `mtime()` or time
   switch that moves with a parameter (#1877), AGQ, `ll()`
-  endpoints, an estimated lambda with `LIMIT` (M4) data, next to another
+  endpoints, an estimated lambda with `LIMIT` (M2/M4) data, next to another
   lambda-transformed endpoint or with a second estimated lambda, ...) says why once and runs on the forward gradient; an rxode2 that
   reports the dose cases fixed (`rxode2:::.rxAdjointDoseFixes()`) covers `SS = 2`, a
   lag time with steady-state or `ADDL` doses and a modeled rate or duration with

@@ -49,10 +49,10 @@ nmTest({
     )
   }
   # the fit and its messages
-  .fitMsg <- function(mod, ctl) {
+  .fitMsg <- function(mod, ctl, dat = .d) {
     .msg <- character(0)
     .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(mod, .d, "focei", ctl)),
+      suppressWarnings(nlmixr2(mod, dat, "focei", ctl)),
       message = function(m) {
         .msg <<- c(.msg, conditionMessage(m))
         invokeRestart("muffleMessage")
@@ -157,6 +157,17 @@ nmTest({
     }
   })
 
+  test_that("an estimated lambda with M2 rows (CENS = 0, finite LIMIT) is declined", {
+    .skipAdj()
+    # the bound moves with lambda too, by d tbs(LIMIT) / d lambda, which the route does not carry
+    .dl <- .d
+    .dl$CENS <- 0L
+    .dl$LIMIT <- ifelse(.dl$EVID == 0, 0.5, NA_real_)
+    .r <- .fitMsg(.lamCases$boxCox(), .ctl(TRUE, TRUE), dat = .dl)
+    expect_equal(sum(grepl("an estimated lambda with LIMIT (M2/M4) data is not covered", .r$msg, fixed = TRUE)), 1L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+  })
+
   test_that("the warm start after an adjoint gradient call carries the lambda column of d eta-hat / d theta", {
     .skipAdj()
     # the objective right after each gradient call, along a path that moves lambda with the other thetas
@@ -202,6 +213,6 @@ nmTest({
     expect_null(.why("lam", nLamEndpoints = 1L, limit = FALSE))
     expect_match(.why(c("lam1", "lam2"), nLamEndpoints = 2L, limit = FALSE), "more than one estimated")
     expect_match(.why("lam", nLamEndpoints = 2L, limit = FALSE), "another lambda-transformed endpoint")
-    expect_match(.why("lam", nLamEndpoints = 1L, limit = TRUE), "LIMIT \\(M4\\)")
+    expect_match(.why("lam", nLamEndpoints = 1L, limit = TRUE), "LIMIT \\(M2/M4\\)")
   })
 })
