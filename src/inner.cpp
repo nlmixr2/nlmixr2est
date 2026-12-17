@@ -455,20 +455,20 @@ void restoreFromEnvironment(Environment e);
 #define tbsL(x) _powerL(x,   getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind))
 #define tbsDL(x) _powerDL(x, getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind))
 #define tbsD(x) _powerDD(x,  getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind))
-// The transformed prediction is at rxode2's floor -- log()'s _safe_log (log(DBL_EPSILON)) or
-// rxTBS()'s _eps -- so it is constant in eta there; its sensitivity is 0/0 at a zero prediction
-// (#2055).  Judged on the transformed scale: the inverse transform clamps a small prediction.
+// The transformed prediction is one of rxode2's floor values -- log()'s _safe_log(<= 0) =
+// log(DBL_EPSILON), rxTBS()'s T(_eps), or boxCox's T(0) -- so it is constant in eta there; its
+// sensitivity is 0/0 at a zero prediction (#2055).  Matched exactly on the transformed scale: a
+// small positive prediction lies below these values yet keeps its derivative.
+static inline bool tbsAt(double ft, double v) {
+  return std::fabs(ft - v) <= 4.0 * DBL_EPSILON * std::max(1.0, std::fabs(v));
+}
 static inline bool tbsPredFloored(double ft, double lambda, int yj0, double low, double hi) {
   int yj = yj0, dist = 0, tr = 0;
   _splitYj(&yj, &dist, &tr);
   if (tr != 0 && tr != 3) return false;      // not boxCox(0) or log/lnorm(3)
   if (tr == 0 && lambda == 1.0) return false;   // boxCox(1) is f - 1: no floor
-  const bool isLog = tr == 3 || lambda == 0.0;
-  const double fl = isLog ? std::log(DBL_EPSILON) : _powerD(_eps, lambda, yj0, low, hi);
-  if (ft <= fl + 4.0 * DBL_EPSILON * std::max(1.0, std::fabs(fl))) return true;
-  if (!isLog) return false;
-  const double fe = std::log(_eps);
-  return std::fabs(ft - fe) <= 4.0 * DBL_EPSILON * std::fabs(fe);
+  if (tr == 3 || lambda == 0.0) return tbsAt(ft, std::log(DBL_EPSILON)) || tbsAt(ft, std::log(_eps));
+  return tbsAt(ft, _powerD(_eps, lambda, yj0, low, hi)) || (lambda > 0.0 && tbsAt(ft, -1.0 / lambda));
 }
 static inline bool innerTbsFloored(rx_solving_options_ind *ind, double f) {
   return tbsPredFloored(f, getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind));
