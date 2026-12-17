@@ -2383,11 +2383,8 @@
   adj = NULL
 ) {
   order <- as.integer(order)
-  minimal <- isTRUE(minimal) &&
-    order >= 2L &&
-    "symmetric" %in% names(formals(rxode2::.rxSens)) &&
-    (!isTRUE(third) ||
-      is.function(get0(".rxSensSymGrid3", asNamespace("rxode2"))))
+  # the ll() route (third) has its own symmetric layout (.symL below): the minimal grid is for FOCEI / FOCE
+  minimal <- isTRUE(minimal) && !isTRUE(third) && order >= 2L && "symmetric" %in% names(formals(rxode2::.rxSens))
   .minAsked <- minimal
   .key <- tryCatch(
     paste0(
@@ -2496,7 +2493,9 @@
       # right.  Bailing on the empty expansion made every such model fall back to finite
       # differences.
       .s1 <- .nmRxSens(.s, .tDirs)
-      if (length(.st) > 0L && length(.s1) == 0L) {
+      # (sensPrune leaves every state out when none of them depends on the directions: that expansion is
+      # empty by design, and the symbolic derivatives below are then exact)
+      if (length(.st) > 0L && length(.s1) == 0L && !(isTRUE(.s$..nmSensPrune) && length(.s$..sensZero) > 0L)) {
         return(.foceiAnalyticNote("no state sensitivities"))
       }
       # modeled f()/alag()/rate()/dur(): the dose jumps need rxode2 to know the pair layout
@@ -2504,16 +2503,24 @@
       if (.dosed && minimal && !.foceiSymDoseOk()) {
         minimal <- FALSE
       }
-      .etaM <- .mfDirs[startsWith(.mfDirs, "ETA_")]
-      # stored name of the 2nd-order pair (a, b): (eta, eta) with the earlier eta first, (theta, eta);
-      # of the 3rd-order triple: (theta, eta, eta) with the etas ordered, or three etas ordered
+      .etaM <- .e3t
+      # the full grid (not the minimal one, not ll()) reads each unordered pair once (i before j), so the
+      # symmetric layout stores each pair once; not with event jumps (.foceiAnalyticSymOk)
+      .symF <- !minimal &&
+        !isTRUE(third) &&
+        order >= 2L &&
+        "symmetric" %in% names(formals(rxode2::.rxSens)) &&
+        .foceiAnalyticSymOk(.s)
+      # stored name of the 2nd-order pair (a, b): the minimal grid keeps a theta first, the etas in order;
+      # the symmetric full grid keeps the directions in the order of .tDirs
       .pair2 <- function(.d) {
-        if (minimal && length(.d) == 2L) {
-          .ie <- startsWith(.d, "ETA_")
-          if ((.ie[1L] && !.ie[2L]) || (all(.ie) && match(.d[1L], .etaM) > match(.d[2L], .etaM))) .d <- rev(.d)
-        } else if (minimal && length(.d) == 3L) {
-          .ie <- startsWith(.d, "ETA_")
-          .d <- c(.d[!.ie], .d[.ie][order(match(.d[.ie], .etaM))])
+        if (length(.d) == 2L) {
+          if (.symF && match(.d[1L], .tDirs) > match(.d[2L], .tDirs)) {
+            .d <- rev(.d)
+          } else if (minimal) {
+            .ie <- startsWith(.d, "ETA_")
+            if ((.ie[1L] && !.ie[2L]) || (all(.ie) && match(.d[1L], .etaM) > match(.d[2L], .etaM))) .d <- rev(.d)
+          }
         }
         .d
       }
@@ -2542,8 +2549,7 @@
       .Dn <- function(.e, .v) symengine::D(symengine::S(.e), symengine::S(.v))
       # Name of a sensitivity state.  A direction that moves no state has none (zero).  In the symmetric
       # layout (.symL) each unordered set of directions is one state: a direction that is not an eta first,
-      # then the etas in order (a theta-theta pair has no state and is never asked for).  The minimal
-      # grid names its states with .pair2.
+      # then the etas in order (a theta-theta pair has no state and is never asked for).
       .symL <- FALSE
       .sS <- function(.j, ...) {
         .d <- c(...)
@@ -2652,7 +2658,17 @@
       if (isTRUE(third) && order >= 2L && is.null(.lcc) && .ne > 0L && all(startsWith(dirs[seq_len(.ne)], "ETA_"))) {
         .lapU <- tryCatch(
           {
-            .sp <- .foceiLapCensNodes(.foceiLapSplit(.pred, c(.st, dirs)), ui, .s)
+            .sp <- .foceiLapCensNodes(
+              .foceiLapSplit(
+                .pred,
+                c(.st, dirs),
+                preds = .foceiEndpointPreds(ui, .s),
+                states = .st,
+                cmts = .foceiEndpointCmts(ui)
+              ),
+              ui,
+              .s
+            )
             for (.cd in if (is.null(.sp)) character(0) else .covDirs) {
               .m <- .covMap[[.cd]]
               .sc <- if (!is.null(.m$scaleSE)) .m$scaleSE else symengine::S(.m$scale)
@@ -2696,12 +2712,9 @@
       } else if (minimal) {
         # minimal grid: the gradient kernel reads only S_eta,dir, so integrate the eta x dir pairs
         # (eta-eta once, theta-eta once) instead of the full ordered d x d grid
-        .nmRxSens(.s, c(.e3t, setdiff(.tDirs, .e3t)), .e3t, symmetric = TRUE)
+        .nmRxSens(.s, c(.etaM, setdiff(.tDirs, .etaM)), .etaM, symmetric = TRUE)
       } else {
-        # the pair lists below read each unordered pair once (i before j), so the symmetric layout
-        # stores each pair once.  Not for the third-order build (its 3rd-order states read the
-        # full pair grid) or event jumps (.foceiAnalyticSymOk).
-        .nmRxSens(.s, .tDirs, .tDirs, symmetric = !isTRUE(third) && .foceiAnalyticSymOk(.s))
+        .nmRxSens(.s, .tDirs, .tDirs, symmetric = .symF)
       }
       # f2_i_j == f2_j_i, so only the i<=j triangle is differentiated/compiled (~2x off
       # the dominant model-build cost); the reader mirrors A[,i,j]=A[,j,i].
@@ -2715,26 +2728,29 @@
         .P2 <- .P2[0L, , drop = FALSE]
         .P2r <- .P2r[0L, , drop = FALSE]
       }
-      # symmetric layout / minimal grid: only the pairs with an eta are integrated/read (on the ll() route a
-      # covariate direction counts as its eta); the reader zero-fills the rest
-      if (.symL || minimal) {
+      # symmetric layout: only the pairs with an eta (a covariate direction counts as its eta) are needed;
+      # a (theta, theta) pair has no state and no consumer
+      if (.symL) {
         .effD <- function(.d) {
-          if (is.null(.lapU)) {
-            return(.d)
-          }
           vapply(.d, function(.x) if (is.null(.covMap[[.x]])) .x else .covMap[[.x]]$etaDir, "")
         }
         .P2 <- .P2[startsWith(.effD(.P2$i), "ETA_") | startsWith(.effD(.P2$j), "ETA_"), , drop = FALSE]
-      }
-      if (minimal) {
+      } else if (minimal) {
+        # only pairs with an eta are integrated/read; the reader zero-fills the rest
+        .P2 <- .P2[startsWith(.P2$i, "ETA_") | startsWith(.P2$j, "ETA_"), , drop = FALSE]
         .P2r <- .P2r[startsWith(.P2r$i, "ETA_") | startsWith(.P2r$j, "ETA_"), , drop = FALSE]
       }
       # model directions first (they define the columns the covariate columns scale), covariate
       # directions after -- rxode2 evaluates assignments in order.
-      .fL1 <- c(
-        vapply(.mfDirs, function(.p) paste0("rx_f1_", .p, "=", .toRx(.g1(.pred, .p))), character(1)),
-        vapply(.covDirs, function(.cd) .emitScaled1("rx_f1_", "", .cd), character(1))
-      )
+      # (an ll() chain-rule build without covariate directions writes them from the chain below)
+      .fL1 <- if (!is.null(.lapU) && !length(.covDirs)) {
+        character(0)
+      } else {
+        c(
+          vapply(.mfDirs, function(.p) paste0("rx_f1_", .p, "=", .toRx(.g1(.pred, .p))), character(1)),
+          vapply(.covDirs, function(.cd) .emitScaled1("rx_f1_", "", .cd), character(1))
+        )
+      }
       .p2mod <- !(.P2$i %in% .covDirs) & !(.P2$j %in% .covDirs)
       .fL2 <- if (!is.null(.lapU)) {
         character(0)
@@ -2762,17 +2778,15 @@
           order >= 2L &&
           length(.e3) &&
           is.null(.foceiLLFwdDoseWhy(.s, .mfDirs)) &&
-          !.foceiIcDependsOn(.s, .st, .mfDirs)
+          (!is.null(.lapU) || !.foceiIcDependsOn(.s, .st, .mfDirs))
       ) {
         .k3 <- c(.e3, setdiff(.mfDirs, .e3))
         .s3 <- if (!length(.e3t)) {
           character(0)
         } else if (.symL) {
-          rxode2::.rxSens(.s, .tDirs, .e3t, .e3t, symmetric = TRUE)
-        } else if (minimal) {
-          rxode2::.rxSens(.s, c(.e3t, setdiff(.tDirs, .e3t)), .e3t, .e3t, symmetric = TRUE)
+          .nmRxSens(.s, .tDirs, .e3t, .e3t, symmetric = TRUE)
         } else {
-          rxode2::.rxSens(.s, .e3t, .e3t, c(.e3t, setdiff(.tDirs, .e3t)))
+          .nmRxSens(.s, .e3t, .e3t, c(.e3t, setdiff(.tDirs, .e3t)))
         }
         .P3 <- expand.grid(i = .e3, j = .e3, k = .k3, stringsAsFactors = FALSE)
         .o3 <- function(.v) match(.v, .k3)
@@ -2785,8 +2799,8 @@
             for (.a in .e3t) {
               .e <- .e + .Dn(.e2, .sS(.j, .a)) * .sn1(.j, .a, .r)
               for (.b in .e3t) {
-                # symmetric layout / minimal grid: x_ab is one state, counted once
-                if ((.symL || minimal) && match(.b, .e3t) < match(.a, .e3t)) {
+                # symmetric layout: x_ab is one state, counted once
+                if (.symL && match(.b, .e3t) < match(.a, .e3t)) {
                   next
                 }
                 .e <- .e + .Dn(.e2, .sS(.j, .a, .b)) * .sn1(.j, .a, .b, .r)
@@ -2908,6 +2922,30 @@
         .lapCols <- .foceiLapCols(.nA, dirs, .ne, .P2, .P3, sub("=.*$", "", .lapL), names(.lp), .triv)
         .lapCols$cens <- .lapU$syms[.lapU$cens]
         .lapL <- c(.lapL, paste0(names(.lp), "=", .lp))
+        # the first derivative of the log-density is the same chain: sum_k G_k u_k,p (a covariate direction
+        # keeps its scaled line)
+        if (!length(.covDirs)) {
+          .have <- sub("=.*$", "", .lapL)
+          .fL1 <- vapply(
+            .mfDirs,
+            function(.p) {
+              .k <- which(
+                paste0("rx_Lp1_", seq_len(.nA), "_") %in%
+                  names(.lp) &
+                  paste0("rx_u", seq_len(.nA), "f1_", .p) %in% .have
+              )
+              paste0(
+                "rx_f1_",
+                .p,
+                "=",
+                if (length(.k)) paste0("rx_Lp1_", .k, "_*rx_u", .k, "f1_", .p, collapse = "+") else "0"
+              )
+            },
+            character(1)
+          )
+          .lapL <- c(.lapL, .fL1)
+          .fL1 <- character(0)
+        }
       }
       # Variance rx_r_ and its 1st/2nd direction sensitivities.  The `rx_..._` naming
       # matters: rxode2 keeps a constant assignment to an `rx_<name>_` variable as a

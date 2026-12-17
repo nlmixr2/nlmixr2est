@@ -1022,9 +1022,10 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .plan <- .foceiHessianSweepPlan(.ui, .caller, .dirLL)
   .sweepOk <- .plan$ask && is.null(.plan$why)
   .min <- identical(.caller, "focei") &&
+    !.third &&
     !identical(rxode2::rxGetControl(.ui, "detHessian", "focei"), "conditional") &&
     (!identical(rxode2::rxGetControl(.ui, "innerHessian", "focei"), "conditional") || .sweepOk) &&
-    (!.foceiOuterWantsHessian(.ui) || .third || .sweepOk)
+    (!.foceiOuterWantsHessian(.ui) || .sweepOk)
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
   if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
