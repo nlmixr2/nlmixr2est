@@ -8,7 +8,7 @@
 #'
 #' Every prior lives on the coordinate the parameter is estimated on (e.g. the
 #' log scale of a log-transformed theta, or the variance of an Omega element),
-#' and so do `inflate`, `rse` and `value`.  `rse` is relative to the centre on
+#' and so do `inflate`, `rse` and `value`.  `rse` is relative to the center on
 #' that coordinate, the way `fit$parFixedDf` reports `%RSE`.  Only the methods
 #' that accept priors can use the result (see `nlmixr2AllEst()`); a normal prior
 #' on an Omega element also needs a method that takes Omega priors.
@@ -21,14 +21,15 @@
 #'   spread given by `rse` is used as is
 #' @param exclude names of parameters left without an imported prior
 #' @param rse named relative standard errors (fractions, not percents): the
-#'   prior keeps its centre and its SD becomes `rse * abs(centre)`
-#' @param value named new centres: the prior keeps the fit's relative standard
+#'   prior keeps its center and its SD becomes `rse * abs(center)`
+#' @param value named new centers: the prior keeps the fit's relative standard
 #'   error (its SD becomes `SE / abs(estimate) * abs(value)`)
 #' @param verbose when `TRUE`, print the table of applied priors
 #' @return the model with the priors, carrying the table of applied priors (one
 #'   row per estimated parameter, with its `mean`, `sd`, `prior` and `source`,
-#'   one of `"imported"`, `"overridden"`, `"user-written"`, `"excluded"` or
-#'   `"no SE"`) in the attribute `"priorsFromFit"`
+#'   one of `"imported"`, `"overridden"`, `"user-written"`, `"excluded"`,
+#'   `"no SE"` or `"not in fit"`) in the attribute `"priorsFromFit"`; a
+#'   parameter left without a prior for want of a standard error is warned about
 #' @export
 #' @author Matthew L. Fidler
 #' @examples
@@ -73,8 +74,9 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
   .fitPar <- .priorsFromFitPars(fit)
   .uiFam <- .priorsFromFitFamily(.iniDf)
   .key <- paste(.uiFam, .iniDf$name)
-  .w <- which(!is.na(.uiFam) & !.iniDf$fix & .key %in% paste(.fitPar$family, .fitPar$name))
-  .over <- .priorsFromFitOverrides(exclude, rse, value, .iniDf, .w)
+  .w <- which(!is.na(.uiFam) & !.iniDf$fix)
+  .inFit <- .key[.w] %in% paste(.fitPar$family, .fitPar$name)
+  .over <- .priorsFromFitOverrides(exclude, rse, value, .iniDf, .w[.inFit])
   .fp <- .fitPar[match(.key[.w], paste(.fitPar$family, .fitPar$name)), ]
   .tab <- data.frame(
     name = .iniDf$name[.w],
@@ -86,9 +88,24 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
     stringsAsFactors = FALSE
   )
   for (.i in seq_along(.w)) {
-    .tab[.i, ] <- .priorsFromFitRow(.tab[.i, ], .iniDf$prior[.w[.i]], .fp[.i, ], .over, inflate)
+    .tab[.i, ] <- if (.inFit[.i]) {
+      .priorsFromFitRow(.tab[.i, ], .iniDf$prior[.w[.i]], .fp[.i, ], .over, inflate)
+    } else {
+      .priorsFromFitNotInFit(.tab[.i, ], .iniDf$prior[.w[.i]])
+    }
   }
   .new <- .tab$source %in% c("imported", "overridden")
+  .noSe <- .tab$name[.tab$source == "no SE"]
+  if (length(.noSe) > 0L) {
+    warning(
+      "the fit has no standard error for ",
+      paste0("'", .noSe, "'", collapse = ", "),
+      ", so no prior",
+      call. = FALSE
+    )
+  } else if (!any(.new)) {
+    warning("no prior was taken from the fit", call. = FALSE)
+  }
   if (any(.new)) {
     .tab$prior[.new] <- sprintf("dnorm(%.15g, %.15g)", .tab$mean[.new], .tab$sd[.new])
     .iniDf$prior[.w[.new]] <- .tab$prior[.new]
@@ -104,13 +121,14 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
 #' Family of each ini row: theta, sigma (residual error) or omega
 #'
 #' Omega covariances get no family: lotri cannot hold a marginal prior on a
-#' covariance cell next to priors on its block's variances.
+#' covariance cell next to priors on its block's variances.  Neither do
+#' inter-occasion variances, which a fit estimates on another coordinate.
 #'
 #' @param iniDf ui iniDf
 #' @return character vector, NA for rows of no family
 #' @noRd
 .priorsFromFitFamily <- function(iniDf) {
-  .omega <- !is.na(iniDf$neta1) & iniDf$neta1 == iniDf$neta2
+  .omega <- !is.na(iniDf$neta1) & iniDf$neta1 == iniDf$neta2 & !.iovOccRows(iniDf)
   ifelse(
     !is.na(iniDf$ntheta),
     ifelse(is.na(iniDf$err), "theta", "sigma"),
@@ -179,6 +197,14 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
   if (length(.offDiag) > 0L) {
     stop("an Omega covariance cannot take a prior here: ", paste0("'", .offDiag, "'", collapse = ", "), call. = FALSE)
   }
+  .iov <- intersect(.all, iniDf$name[.iovOccRows(iniDf)])
+  if (length(.iov) > 0L) {
+    stop(
+      "an inter-occasion variance cannot take a prior here: ",
+      paste0("'", .iov, "'", collapse = ", "),
+      call. = FALSE
+    )
+  }
   .fixed <- intersect(.all, iniDf$name[iniDf$fix])
   if (length(.fixed) > 0L) {
     stop("fixed parameter(s) cannot take a prior: ", paste0("'", .fixed, "'", collapse = ", "), call. = FALSE)
@@ -191,7 +217,7 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
   if (length(.both) > 0L) {
     stop("parameter(s) both excluded and overridden: ", paste0("'", .both, "'", collapse = ", "), call. = FALSE)
   }
-  .user <- intersect(.all, iniDf$name[!is.na(iniDf$prior)])
+  .user <- intersect(c(names(rse), names(value)), iniDf$name[!is.na(iniDf$prior)])
   if (length(.user) > 0L) {
     stop(
       "parameter(s) already have a prior in the model: ",
@@ -200,6 +226,17 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
     )
   }
   list(exclude = exclude, rse = rse, value = value)
+}
+
+#' Table row of a parameter the fit does not supply
+#'
+#' @param row one-row table to fill in
+#' @param prior the model's own prior for the parameter (or NA)
+#' @return the filled-in row
+#' @noRd
+.priorsFromFitNotInFit <- function(row, prior) {
+  row$source <- if (is.na(prior)) "not in fit" else "user-written"
+  row
 }
 
 #' Work out the prior of one parameter
@@ -241,7 +278,7 @@ priorsFromFit <- function(ui, fit, ..., inflate = 1, exclude = NULL, rse = NULL,
     .sd <- inflate * fp$se
   }
   if (!is.finite(.sd) || .sd <= 0) {
-    stop("the prior SD for '", .nm, "' is not positive; give it an 'rse' and a nonzero centre", call. = FALSE)
+    stop("the prior SD for '", .nm, "' is not positive; give it an 'rse' and a nonzero center", call. = FALSE)
   }
   row$source <- if (.hasRse || .hasValue) "overridden" else "imported"
   row$mean <- .mean
