@@ -340,4 +340,58 @@ nmTest({
     # bobyqa (fast = FALSE) reaches 813.54; gradient-only nlminb stopped on relative convergence at 820.29
     expect_equal(.fit$objf, 813.54, tolerance = 0.05 / 813.54)
   })
+
+  test_that("a fast gradient-only nlminb that stalls on relative convergence resumes and says so (#2099)", {
+    .r <- .fitCollectWarnings(
+      .m1114,
+      .d1114,
+      est = "focei",
+      control = foceiControl(print = 0, fast = TRUE, outerOpt = "nlminb", covMethod = "", calcTables = FALSE)
+    )
+    expect_true(.r$fit$control$fast)
+    expect_equal(.r$fit$control$outerOptTxt, "nlminb")
+    # it stopped at 820.29 before; bobyqa and trust reach 813.54
+    expect_equal(.r$fit$objf, 813.54, tolerance = 0.05 / 813.54)
+    expect_true(any(grepl("nlminb stalled: a tighter rel.tol lowered the objective by", .r$w, fixed = TRUE)))
+  })
+})
+
+test_that(".nlminbStallCheck re-enters only a relative-convergence stop and keeps a real decrease", {
+  .ret <- list(
+    par = 1,
+    objective = 100,
+    message = "relative convergence (4)",
+    iterations = 10L,
+    evaluations = c(12L, 10L)
+  )
+  .ctl <- list(iter.max = 50L, rel.tol = 1e-5)
+  .calls <- new.env()
+  .calls$ctl <- NULL
+  .rerun <- function(obj) {
+    function(start, ctl) {
+      .calls$ctl <- ctl
+      list(par = 2, objective = obj, message = "X-convergence (3)", iterations = 5L, evaluations = c(6L, 5L))
+    }
+  }
+  # a stop on X-convergence is not re-entered
+  .calls$ctl <- NULL
+  expect_identical(
+    .nlminbStallCheck(modifyList(.ret, list(message = "X-convergence (3)")), .ctl, .rerun(90)),
+    modifyList(.ret, list(message = "X-convergence (3)"))
+  )
+  expect_null(.calls$ctl)
+  # nor one with no iterations left
+  expect_identical(.nlminbStallCheck(.ret, list(iter.max = 10L, rel.tol = 1e-5), .rerun(90)), .ret)
+  expect_null(.calls$ctl)
+  # a decrease within rel.tol keeps the first result, silently
+  expect_silent(.r <- .nlminbStallCheck(.ret, .ctl, .rerun(100 - 1e-4)))
+  expect_identical(.r, .ret)
+  expect_equal(.calls$ctl$rel.tol, 1e-8)
+  expect_equal(.calls$ctl$iter.max, 40L)
+  # a real decrease replaces it, adds up the work and is reported
+  expect_warning(.r <- .nlminbStallCheck(.ret, .ctl, .rerun(90)), "lowered the objective by 10")
+  expect_equal(.r$objective, 90)
+  expect_equal(.r$par, 2)
+  expect_equal(.r$iterations, 15L)
+  expect_equal(.r$evaluations, c(18L, 15L))
 })
