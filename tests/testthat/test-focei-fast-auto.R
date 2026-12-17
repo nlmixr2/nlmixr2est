@@ -220,10 +220,14 @@ nmTest({
     .fast <- suppressMessages(nlmixr2(.theoAlg, .dObs, "foce", control = .ctl))
     expect_true(.fast$control$fast)
     # the fit's foceiControl keeps the mark, so a fast set on it is pinned (#2103)
+    expect_true(inherits(.fast$control, "foceiFastAuto"))
     .pin <- .fast$foceiControl
     expect_true(inherits(.pin, "foceiFastAuto"))
     .pin$fast <- TRUE
     expect_true(do.call(foceiControl, .pin)$fast)
+    .pin <- .fast$control
+    .pin$fast <- TRUE
+    expect_true(suppressMessages(getValidNlmixrControl(.pin, "foce"))$fast)
     expect_identical(.fast$control$outerOptTxt, "nlminb")
     expect_gt(.fast$env$nAnalyticGradDirect, 0)
     .slow <- suppressMessages(nlmixr2(.theoAlg, .dObs, "foce", control = c(.ctl, list(fast = FALSE))))
@@ -328,6 +332,12 @@ nmTest({
     .pin <- .ctl
     .pin[] <- lapply(.pin, identity) # writes fast too
     expect_true(do.call(foceiControl, .pin)$fast)
+    .pin <- .ctl
+    .pin[[which(names(.pin) == "fast")]] <- TRUE
+    expect_true(do.call(foceiControl, .pin)$fast)
+    .pin <- .ctl
+    .pin[which(names(.pin) == "fast") - 1L] <- NULL # drops the field before fast
+    expect_identical(.pin$fastAuto, TRUE)
     # the other fields set as usual; an internal downgrade still rebuilds to auto
     .pin <- .ctl
     .pin$maxOuterIterations <- 3L
