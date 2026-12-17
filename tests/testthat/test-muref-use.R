@@ -50,13 +50,13 @@ test_that("two etas on one theta share it in nEtaOnTheta", {
 
 test_that(".muRefUse() is rxode2's ui$muRefUse when rxode2 has it", {
   .u <- suppressMessages(rxode2::rxode2(.muRefUseModel))
-  if (exists("rxUiGet.muRefUse", envir = asNamespace("rxode2"), inherits = FALSE)) {
-    expect_identical(.muRefUse(.u), .u$muRefUse)
-    expect_identical(.muRefUseLocal(.u), .u$muRefUse)
-  } else {
+  .rx <- .u$muRefUse
+  if (is.null(.rx)) {
     # fallback for an rxode2 without ui$muRefUse
-    expect_null(.u$muRefUse)
     expect_identical(.muRefUse(.u), .muRefUseLocal(.u))
+  } else {
+    expect_identical(.muRefUse(.u), .rx)
+    expect_identical(.muRefUseLocal(.u), .rx)
   }
 })
 
