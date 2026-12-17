@@ -82,13 +82,29 @@ test_that("imp and impmap estimate non-mu thetas of general likelihoods like FOC
   }
 })
 
+# a covariate on tcl keeps the pooled phi1 step (which has no newton variant) out, so tka and tv are the phi0
+.genlikTCov <- function() {
+  function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45
+      wt.cl <- 0.1
+      eta.cl ~ 0.1
+      add.sd <- 0.7
+      nu <- fix(5)
+    })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl + wt.cl * log(WT / 70)); v <- exp(tv)
+      linCmt() ~ add(add.sd) + dt(nu)
+    })
+  }
+}
+
 test_that("saem's newton non-mu step under a t() likelihood matches the bobyqa refinement", {
   skip_on_cran()
   skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
-  # the fixed nu keeps the pooled phi1 step out, so tka and tv are phi0
   .fit <- function(opt) {
     suppressWarnings(nlmixr2(
-      .genlikModels()$t,
+      .genlikTCov(),
       nlmixr2data::theo_sd,
       "saem",
       saemControl(print = 0, covMethod = "", calcTables = FALSE, seed = 1042, nonMuThetaOpt = opt)
@@ -112,7 +128,7 @@ test_that("saem's newton score under a t() likelihood matches finite differences
   saemPhi0NewtonCheck_(TRUE)
   on.exit(saemPhi0NewtonCheck_(FALSE))
   suppressWarnings(nlmixr2(
-    .genlikModels()$t,
+    .genlikTCov(),
     nlmixr2data::theo_sd,
     "saem",
     saemControl(
