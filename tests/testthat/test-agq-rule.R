@@ -139,6 +139,10 @@ test_that("node counts match the built grids", {
     expect_equal(.agqRuleNodes(neta, "hermite", 3L), .agq(neta, 3L)$n)
     expect_equal(.agqRuleNodes(neta, "legendre", 2L), nrow(.agqLegendre(neta, 2L)$x))
     expect_equal(.agqRuleNodes(neta, "stieltjes", grid = c(3, 2, 0.6, 0.9)), .agqStieltjes(neta)$n)
+    expect_equal(
+      .agqRuleNodes(neta, "stieltjes", grid = c(2, 1, 0.5, 0.99995)),
+      .agqStieltjes(neta, c(2, 1, 0.5, 0.99995))$n
+    )
   }
 })
 

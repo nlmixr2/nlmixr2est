@@ -135,6 +135,23 @@
   do.call(rbind, .rows)
 }
 
+#' Number of directions per shell of the Stieltjes rule
+#' @param neta dimension
+#' @param ns `agqGrid`'s `ns`
+#' @return number of directions
+#' @noRd
+.agqStieltjesDirN <- function(neta, ns) {
+  if (neta == 1L) 2 else 2 * as.integer(ns) * neta * (neta - 1)
+}
+
+#' Number of shells of the Stieltjes rule
+#' @param grid `c(nr, ns, r0, r1)`
+#' @return number of shells
+#' @noRd
+.agqStieltjesShellN <- function(grid) {
+  as.integer(grid[1]) + 1L + (grid[4] <= 0.9999)
+}
+
 #' Stieltjes (radial) grid
 #'
 #' Partitions the standard normal measure into ellipsoidal shells by the
@@ -158,7 +175,7 @@
   if (.r1 <= 0.9999) {
     .p <- c(.p, 1)
   }
-  .nd <- if (neta == 1L) 2 else 2 * .ns * neta * (neta - 1)
+  .nd <- .agqStieltjesDirN(neta, .ns)
   .agqNodeGuard(
     (length(.p) - 1) * .nd,
     sprintf("%d shells x %d directions", length(.p) - 1L, as.integer(.nd)),
@@ -185,7 +202,7 @@
 #' @noRd
 .agqRuleNodes <- function(neta, rule = "hermite", nAGQ = 2L, grid = c(3, 2, 0.6, 0.9)) {
   if (identical(rule, "stieltjes")) {
-    return(.agqStieltjes(neta, grid, warnNodes = Inf, maxNodes = Inf)$n)
+    return(.agqStieltjesShellN(grid) * .agqStieltjesDirN(neta, grid[2]))
   }
   as.double(nAGQ)^as.double(neta)
 }

@@ -630,6 +630,25 @@ nmTest({
     expect_equal(.on4$h, .sweepProbe(TRUE, "agq", agqControl, nAGQ = 2L, cores = 1L)$h, tolerance = 1e-12)
   })
 
+  test_that("AGQ with many nodes on a small model keeps main's grid and Hessian (#1841)", {
+    skip_on_cran()
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    # 2 etas, 36 nodes: past 3 (1 + 4 neta) = 27
+    .on <- .sweepProbe(TRUE, "agq", agqControl, nAGQ = 6L)
+    .off <- .sweepProbe(FALSE, "agq", agqControl, nAGQ = 6L)
+    expect_equal(
+      sum(grepl(
+        "outer Hessian sweep: AGQ with 36 nodes on a 2-state model is faster without it",
+        .on$msg,
+        fixed = TRUE
+      )),
+      1L
+    )
+    expect_false(any(.on$grid))
+    expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+    expect_identical(.on$h, .off$h)
+  })
+
   test_that("innerHessian = 'conditional' with the FOCEI determinant: the sweep Hessian equals main's", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     .on <- .sweepProbe(TRUE, "focei", foceiControl, innerHessian = "conditional", innerOpt = "trust")
