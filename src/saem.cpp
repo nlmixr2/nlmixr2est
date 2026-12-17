@@ -1635,6 +1635,31 @@ public:
     }
   }
 
+  // Objective, gradient and Gauss-Newton Hessian (before penalty) at par0;
+  // false when the solve or the mixture likelihood fails.
+  bool phi0NewtonModel(const Rcpp::NumericVector &par0, bool doFreeze,
+                       vec &grad, mat &H, double &f0) {
+    if (distribution == 4 && nMix > 1) {
+      f0 = phi0NewtonLikMix(par0, grad, H);
+      return !ISNA(f0);
+    }
+    mat phiCur = phiM;
+    for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
+    _saemFreezeOde = false;
+    vec f = user_fn(phiCur, evt, optM).col(0);
+    mat S = _saemPhi0SensG;
+    _saemFreezeOde = doFreeze;
+    if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return false;
+    if (distribution == 4) {
+      phi0NewtonLik(S, grad, H);
+      f0 = -accu(f);
+    } else {
+      phi0NewtonNormal(f, S, grad, H);
+      f0 = phi0NormalSSR(f);
+    }
+    return true;
+  }
+
   // nonMuThetaOpt="newton": one Newton step on the free phi0 coordinates from
   // the exact sensitivities of the solve at the current phi0, projected into
   // [lo, hi] and step-halved until the objective decreases (at most
@@ -1648,28 +1673,7 @@ public:
     mat H(nF, nF, fill::zeros);
     double f0;
     std::vector<double> p(par0.begin(), par0.end());
-    vec f;
-    mat S;
-    const bool mix = distribution == 4 && nMix > 1;
-    if (!mix) {
-      mat phiCur = phiM;
-      for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
-      _saemFreezeOde = false;
-      f = user_fn(phiCur, evt, optM).col(0);
-      S = _saemPhi0SensG;
-      _saemFreezeOde = doFreeze;
-      if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return;
-    }
-    if (mix) {
-      f0 = phi0NewtonLikMix(par0, grad, H);
-      if (ISNA(f0)) return;
-    } else if (distribution == 4) {
-      phi0NewtonLik(S, grad, H);
-      f0 = -accu(f);
-    } else {
-      phi0NewtonNormal(f, S, grad, H);
-      f0 = phi0NormalSSR(f);
-    }
+    if (!phi0NewtonModel(par0, doFreeze, grad, H, f0)) return;
     f0 += penPhi0(p.data());
     phi0NewtonPenalty(par0, grad, H);
     vec step;
