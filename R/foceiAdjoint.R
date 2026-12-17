@@ -19,7 +19,8 @@
   all(.rxode2Optional()[.need]) &&
     !is.null(.expand) &&
     all(c("jac", "hvp", "outputs", "hess", "outputs1") %in% names(formals(.expand))) &&
-    !is.null(.nmRxFun(".rxAdjointVjpModel"))
+    !is.null(.nmRxFun(".rxAdjointVjpModel")) &&
+    "liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL))
 }
 
 #' What the installed rxode2's adjoint gets right at doses
@@ -56,9 +57,13 @@
   .r <- stats::setNames(rep(FALSE, length(.k)), .k)
   .f <- .nmRxFun(".rxAdjointDoseFixes")
   .v <- if (is.null(.f)) NULL else tryCatch(.f(), error = function(e) NULL)
-  .v <- c(getOption("nlmixr2est.adjointDoseCaps"), .v)
   for (.n in intersect(names(.v), .k)) {
-    .r[[.n]] <- .r[[.n]] || any(vapply(which(names(.v) == .n), function(.i) isTRUE(unname(.v[.i])), logical(1)))
+    .r[[.n]] <- any(vapply(which(names(.v) == .n), function(.i) isTRUE(unname(.v[.i])), logical(1)))
+  }
+  # an explicit option value wins over rxode2's, so FALSE can force the forward gradient
+  .o <- getOption("nlmixr2est.adjointDoseCaps")
+  for (.n in intersect(names(.o), .k)) {
+    .r[[.n]] <- isTRUE(unname(.o[[.n]]))
   }
   .r
 }
@@ -86,6 +91,14 @@
   .f$addl <- is.null(.rd) ||
     ("ADDL" %in% names(.rd) && any(suppressWarnings(as.numeric(.rd[["ADDL"]])) > 0, na.rm = TRUE))
   .f$dose <- .foceiAdjointDoseKinds(data)
+  .f$nEndpoints <- tryCatch(nrow(ui$predDf), error = function(e) NA_integer_)
+  # replace / multiply records set a state, not its tangents (rx_as_*, base states of the adjoint model): declined
+  # even where rxode2's pair rows cross them for the sweep
+  if (!is.null(.rd) && "EVID" %in% names(.rd)) {
+    .ev <- suppressWarnings(as.numeric(.rd[["EVID"]]))
+    .whI <- ifelse(!is.na(.ev) & .ev > 100, (.ev %/% 10000) %% 10, -1)
+    if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evBad <- TRUE
+  }
   .f
 }
 
@@ -103,6 +116,8 @@
     return(list(bolus = TRUE, infDur = TRUE, infRate = TRUE, infFixed = TRUE, infModel = TRUE))
   }
   names(.rd) <- toupper(names(.rd))
+  # data without an EVID column: its doses from AMT / MDV, as the fit reads them
+  .rd <- tryCatch(.nmWithEvid(.rd), error = function(e) .rd)
   .col <- function(.n) if (.n %in% names(.rd)) suppressWarnings(as.numeric(.rd[[.n]])) else rep(0, nrow(.rd))
   .evid <- .col("EVID")
   .dose <- !is.na(.evid) & (.evid == 1 | .evid == 4 | .evid > 100) & .col("AMT") != 0
@@ -110,12 +125,21 @@
   .rate[is.na(.rate)] <- 0
   .dur <- .col("DUR")
   .dur[is.na(.dur)] <- 0
+  # classic EVIDs (> 100) carry the infusion kind in their 10000s digit (1 rate, 2 duration, 6-9 modeled),
+  # and a steady-state constant infusion (last two digits 40) its rate in AMT
+  .cls <- .dose & .evid > 100
+  .whI <- ifelse(.cls, (.evid %/% 10000) %% 10, 0)
+  .wh0 <- ifelse(.cls, .evid %% 100, 0)
+  .cFixed <- .cls & (.whI == 1 | .wh0 == 40)
+  .cDur <- .cls & .whI == 2
+  .cModel <- .cls & .whI %in% 6:9
+  .plain <- !(.cFixed | .cDur | .cModel)
   list(
-    bolus = any(.dose & .rate == 0 & .dur <= 0),
-    infDur = any(.dose & .rate == 0 & .dur > 0),
-    infRate = any(.dose & (.rate > 0 | .rate < 0)),
-    infFixed = any(.dose & .rate > 0),
-    infModel = any(.dose & .rate < 0)
+    bolus = any(.dose & .plain & .rate == 0 & .dur <= 0),
+    infDur = any(.cDur | (.dose & .plain & .rate == 0 & .dur > 0)),
+    infRate = any(.cFixed | .cModel | (.dose & (.rate > 0 | .rate < 0))),
+    infFixed = any(.cFixed | (.dose & .rate > 0)),
+    infModel = any(.cModel | (.dose & .rate < 0))
   )
 }
 
@@ -629,7 +653,10 @@
     slots = FALSE,
     vjp = FALSE,
     jac = FALSE,
-    stiff = isTRUE(.nmRxFun(".rxAdjointMethodStiff")("liblsodaadj")),
+    stiff = {
+      .stiff <- .nmRxFun(".rxAdjointMethodStiff")
+      !is.null(.stiff) && isTRUE(.stiff("liblsodaadj"))
+    },
     outputs1 = vapply(.outs, .outRhs, character(1))
   )
   if (!setequal(.x$st, .base)) {
@@ -659,6 +686,10 @@
       # which dosing modifiers each tangent state declares (the values are irrelevant to the translation)
       props = sub("=.*$", "=1", grep("^\\s*(f|alag|rate|dur)\\(rx_as_", .jump$lines, value = TRUE))
     )
+  }
+  # the tangent states of the split come before the endpoints in the translation: dvid() would not follow
+  if (length(.dsp) && !isTRUE(split$facts$nEndpoints == 1L)) {
+    return("an eta in a dosing modifier with several endpoints is not covered")
   }
   if (length(.dsp) && !identical(.x$st[seq_along(st)], st)) {
     return("adjoint base-state order mismatch")
@@ -693,10 +724,15 @@
 #' The lhs column of every covariate scale, the structural thetas' types and the compiled companion with
 #' its tables.
 #' @param am augmented model (`augMod`, `adj`)
+#' @param ui model UI (the data's facts)
 #' @return list for the C++ loader, or NULL when the companion does not build
 #' @noRd
-.foceiAdjointSetup <- function(am) {
+.foceiAdjointSetup <- function(am, ui = NULL) {
   .a <- am$adj
+  # a steady-state dose with a modeled rate() / dur(): rxode2 refuses a subject whose infusion is as long as the
+  # interval (or longer), and the finite difference that takes over for a refused subject is not exact there
+  .fa <- if (!is.null(ui)) rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
+  .ssMod <- (isTRUE(.fa$ss) || isTRUE(.fa$anySs)) && isTRUE(.fa$dose$infModel)
   .lhs <- rxode2::rxModelVars(am$augMod)$lhs
   .cs <- rep(NA_integer_, length(.a$type))
   .cs[.a$type == 2L] <- match(.a$cs, .lhs)
@@ -721,7 +757,8 @@
     adjJacVal = as.integer(.a$jacComp$val),
     adjH2 = as.integer(.a$jacComp$h2),
     adjH2Dim = as.integer(.a$jacComp$h2dim),
-    adjMethod = as.integer(rxode2::odeMethodToInt(NULL)[["liblsodaadj"]])
+    adjMethod = as.integer(rxode2::odeMethodToInt(NULL)[["liblsodaadj"]]),
+    adjRefuseAll = as.integer(.ssMod)
   )
 }
 
@@ -730,7 +767,8 @@
 #' @return invisibly the message
 #' @noRd
 .foceiAdjointSay <- function(why) {
-  .m <- sprintf("adjointGrad: %s; using the forward analytic gradient (adjointGrad = FALSE)", why)
+  # (the fit of the same call without the flag: the forward analytic gradient only where that call has fast = TRUE)
+  .m <- sprintf("adjointGrad: %s; fitting as with adjointGrad = FALSE", why)
   .minfo(.m)
   invisible(.m)
 }

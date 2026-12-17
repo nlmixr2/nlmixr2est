@@ -56,8 +56,9 @@ nmTest({
     .f <- .grad(FALSE)
     expect_equal(.a$obj, .f$obj, tolerance = 1e-8)
     expect_true(all(is.finite(.a$g)))
-    # the subject went to the finite difference: either the evaluation declined or the subject was substituted
-    expect_true(.a$env$nAnalyticGradDirect == 0L || .a$env$nOuterFdInd > 0L)
+    # the subject did not get a floored variance's number: the evaluation declined, the subject was substituted by the
+    # finite difference, or the objective penalized it (badSolveObjfAdj: constant there, so a zero gradient is exact)
+    expect_true(.a$env$nAnalyticGradDirect == 0L || .a$env$nOuterFdInd > 0L || .a$env$nPenalSubjGrad > 0L)
     # and the gradient is the one of the objective (not a 1e21 from a replaced variance)
     expect_lt(max(abs(.a$g - .f$g)) / max(abs(.f$g)), 1e-2)
   })

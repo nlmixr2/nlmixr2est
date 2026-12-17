@@ -131,7 +131,7 @@ nmTest({
       })
     }
     .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L), .dss)
-    expect_equal(sum(grepl("adjointGrad: .* not covered; using the forward analytic gradient", .r$msg)), 1L)
+    expect_equal(sum(grepl("adjointGrad: .* not covered; fitting as with adjointGrad = FALSE", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
     expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
     # another solver, an explicit etaPolish (decided from the control)
@@ -202,7 +202,13 @@ nmTest({
       .real(...)
     })
     .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L))
-    expect_equal(sum(grepl("adjointGrad: rxode2 declined 2 subject\\(s\\) at run time.*forward analytic", .r$msg)), 1L)
+    expect_equal(
+      sum(grepl(
+        "adjointGrad: rxode2 declined 2 subject\\(s\\) at run time.*fitting as with adjointGrad = FALSE",
+        .r$msg
+      )),
+      1L
+    )
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
     expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
   })
@@ -240,6 +246,10 @@ nmTest({
     .u2 <- .mk(adjointGrad = TRUE)
     rxode2::rxAssignControlValue(.u2, "adjointDataFacts", list(ss = FALSE))
     expect_false(identical(.dig(.u1), .dig(.u2)))
+    # what the adjoint gets right at doses decides the text declines: a changed capability is another model
+    .on <- withr::with_options(list(nlmixr2est.adjointDoseCaps = c(lagSs = TRUE)), .dig(.u1))
+    .off <- withr::with_options(list(nlmixr2est.adjointDoseCaps = c(lagSs = FALSE)), .dig(.u1))
+    expect_false(identical(.on, .off))
   })
 
   test_that("a declined fit is the fit of the same call without adjointGrad: fast, etaPolish and the outer optimizer are given back", {

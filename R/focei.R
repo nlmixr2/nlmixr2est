@@ -4949,11 +4949,13 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     # decides the outer model's grid and companion (rxUiGet.foceiOuter)
     {
       .plan <- .foceiHessianSweepPlan(.ui)
-      c(.plan$ask, .plan$why)
+      # the dose kinds decide whether the companion accepts a parameter-dependent dosing modifier
+      c(.plan$ask, .plan$why, if (.plan$ask) .foceiHessianSweepDoses(.ui))
     },
     # the adjoint route builds another outer model, from the data facts
     if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
-      c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)))
+      # (with what rxode2 or the option says the adjoint gets right at doses: the text declines read it)
+      c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)), .foceiAdjointDoseCaps())
     },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
@@ -7325,10 +7327,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       }
     }
   })
-  .foceiHessianSweepPrepare(ui, env$data)
-  .foceiAdjointPrepare(ui, env$data)
   # censored rows get their own arguments in the ll() outer model, built before the data is processed
   rxode2::rxAssignControlValue(ui, "foceiOuterCens", .nlmixrDataHasCens(env$data))
+  # the adjoint first: a declined adjointGrad gives back the outer optimizer the sweep reads
+  .foceiAdjointPrepare(ui, env$data)
+  .foceiHessianSweepPrepare(ui, env$data)
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE)) && !.foceiSensPruneData(env$data)) {
     rxode2::rxAssignControlValue(ui, "sensPrune", FALSE)

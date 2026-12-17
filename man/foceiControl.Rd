@@ -1669,15 +1669,14 @@ the others keep the adjoint gradient (the fit starts again on the forward
 gradient when more than a quarter of the subjects are declined).  A subject
 whose reversal passes through steps past the stability limit of their
 formula is verified by rxode2's per-subject check (the reversed
-`d x / d eta` against the forward tangents of the same solve); one that
+\code{d x / d eta} against the forward tangents of the same solve); one that
 fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 tighter tolerance, and only one that still fails takes the finite
-difference.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
-subjects declined.
-The objective is evaluated with the first-order mode correction (the
-Lagrangian at the computed mode, `lik += 0.5 * u' lp`: the log-determinant's
+difference.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
+subjects declined.  The objective is evaluated with the first-order mode correction (the
+Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 first-order error in the inner mode is cancelled with the multiplier of the
-last gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it off).}
+last gradient call; \code{options(nlmixr2est.objLagrangian = FALSE)} turns it off).}
 }
 \value{
 The control object that changes the options for the FOCEi

@@ -1462,7 +1462,7 @@
 #'   difference.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
 #'   subjects declined.
 #'   The objective is evaluated with the first-order mode correction (the
-#'   Lagrangian at the computed mode, `lik += 0.5 * u' lp`: the log-determinant's
+#'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 #'   first-order error in the inner mode is cancelled with the multiplier of the
 #'   last gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it off).
 #'
@@ -3049,6 +3049,11 @@ foceiControl <- function(
     } else {
       paste0(x, " = ", .deparseValue(object[[x]]))
     }
+  }
+  # the arguments of an adjointGrad = TRUE call as passed (a declined fit is rebuilt from them): the
+  # deparsed call lists fast and etaPolish explicitly, so it must carry the original list too
+  if (!is.null(object$adjointPassed)) {
+    extra <- c(extra, paste0("adjointPassed = ", deparse1(object$adjointPassed)))
   }
   .retD <- c(vapply(.n, .tok, character(1)), .outerOpt, extra)
   .retD <- .retD[nzchar(.retD)]
