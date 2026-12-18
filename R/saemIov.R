@@ -158,10 +158,31 @@
     occVar = .occ,
     levels = .lvl,
     pars = .pars,
+    idOcc = .saemIovIdOcc(data, .occ),
     etaNames = setNames(lapply(.pars$iov, function(v) paste0("rx.", v, ".", .lvl)), .pars$iov)
   )
 }
 
+#' The occasions each subject has in the data
+#'
+#' @param data estimation data
+#' @param occ occasion variable name
+#' @return data frame of unique `ID` (character) / `occ` pairs, or `NULL`
+#'   when the data have no `ID` column
+#' @noRd
+.saemIovIdOcc <- function(data, occ) {
+  .idc <- which(tolower(names(data)) == "id")
+  if (length(.idc) != 1L) {
+    return(NULL)
+  }
+  .o <- data[[occ]]
+  .ok <- !is.na(.o)
+  unique(data.frame(
+    ID = as.character(data[[.idc]][.ok]),
+    occ = .o[.ok],
+    stringsAsFactors = FALSE
+  ))
+}
 
 #' Rewrite a ui so saem sees the occasion term as a second variance component
 #'
@@ -951,11 +972,9 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   }
   assign("fixef", .fx[.saemIovUserOrder(names(.fx), info)], envir = env)
 
-  # The collapsed columns hold phi_ik = mu + b_i + c_ik jointly, so the
-  # between-subject and inter-occasion deviations come out of them by the
-  # obvious decomposition: b_i is the subject's mean over occasions and c_ik
-  # what is left.  That is also the split the CS block assumes.
-  .split <- .saemIovSplitRanef(env$ranef, info)
+  # The collapsed columns hold phi_ik = mu + b_i + c_ik jointly; split them
+  # into the conditional estimates of b_i and c_ik under the fitted variances.
+  .split <- .saemIovSplitRanef(env$ranef, info, parts)
   if (!is.null(.split)) {
     assign("ranef", .split$ranef, envir = env)
     if (!is.null(.split$iov)) assign("iov", .split$iov, envir = env)
@@ -1119,35 +1138,84 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   ret
 }
 postFinalObjectHooksAdd(".saemIovFinalizeCollapsed", .saemIovFinalizeCollapsed)
+#' Conditional weight of the occasion copies' mean on the between-subject eta
+#'
+#' Under `eta_k = b + c_k`, `b ~ N(0, omega)`, `c_k ~ N(0, psi)`, the
+#' conditional mean of `b` given `K` copies is this weight times their mean.
+#'
+#' @param omega between-subject variance
+#' @param psi inter-occasion variance
+#' @param k number of copies each subject's data inform
+#' @return numeric weight(s) in `[0, 1]`, one per `k`
+#' @noRd
+.saemIovBlupWeight <- function(omega, psi, k) {
+  .om <- if (is.finite(omega)) max(omega, 0) else NA_real_
+  .ps <- if (is.finite(psi)) max(psi, 0) else NA_real_
+  if (is.na(.om) || is.na(.ps)) {
+    return(rep(1, length(k)))
+  }
+  if (.om == 0) {
+    return(rep(0, length(k)))
+  }
+  k * .om / (.ps + k * .om)
+}
+#' Which occasion copies each subject's data inform
+#'
+#' @param id the `ranef` subject ids
+#' @param info the `.saemIovInfo()` result
+#' @return logical matrix, subjects by `info$levels`
+#' @noRd
+.saemIovObservedMask <- function(id, info) {
+  .lvl <- info$levels
+  .has <- matrix(FALSE, length(id), length(.lvl))
+  .io <- info$idOcc
+  if (!is.data.frame(.io) || nrow(.io) == 0L) {
+    return(.has)
+  }
+  .r <- match(.io$ID, as.character(id))
+  .c <- match(.io$occ, .lvl)
+  .ok <- !is.na(.r) & !is.na(.c)
+  .has[cbind(.r[.ok], .c[.ok])] <- TRUE
+  .has
+}
 #' Split the collapsed etas into between-subject and inter-occasion parts
 #'
-#' The collapsed columns hold `phi_ik = mu + b_i + c_ik` jointly, so `b_i` is the
-#' subject's mean over occasions and `c_ik` is what is left -- which is also the
-#' split the compound-symmetric block assumes.
+#' The collapsed columns hold `eta_ik = b_i + c_ik` jointly.  `b_i` is its
+#' conditional mean given the `K_i` occasions subject `i` has, which shrinks the
+#' mean of those copies by [.saemIovBlupWeight()]; `c_ik` is the copy minus
+#' `b_i`, and 0 (its conditional mean) for an occasion the subject lacks.
 #'
 #' @param re the fit's `ranef` data frame
 #' @param info the `.saemIovInfo()` result
+#' @param parts the `.saemIovCollapsedParts()` decomposition
 #' @return `NULL`, or a list of the rewritten `ranef` and the `iov` tables
 #' @noRd
-.saemIovSplitRanef <- function(re, info) {
+.saemIovSplitRanef <- function(re, info, parts) {
   if (!is.data.frame(re)) {
     return(NULL)
   }
   .tab <- list()
   for (.i in seq_len(nrow(info$pars))) {
-    .en <- paste0("rx.", info$pars$eta[.i], ".", info$levels)
-    .en <- .en[.en %in% names(re)]
-    if (length(.en) < 2L) {
+    .lv <- which(paste0("rx.", info$pars$eta[.i], ".", info$levels) %in% names(re))
+    if (length(.lv) < 2L) {
       next
     }
+    .en <- paste0("rx.", info$pars$eta[.i], ".", info$levels[.lv])
     .m <- as.matrix(re[, .en, drop = FALSE])
-    .b <- rowMeans(.m)
-    re[[info$pars$eta[.i]]] <- .b
     .id <- if ("ID" %in% names(re)) re$ID else seq_len(nrow(re))
+    .obs <- .saemIovObservedMask(.id, info)[, .lv, drop = FALSE]
+    # a subject the data do not place uses every copy: exact too, only noisier
+    .obs[rowSums(.obs) == 0L, ] <- TRUE
+    .k <- rowSums(.obs)
+    .b <- .saemIovBlupWeight(parts$omega[[.i]], parts$psi[[.i]], .k) *
+      rowSums(.m * .obs) /
+      .k
+    re[[info$pars$eta[.i]]] <- .b
+    .dev <- (.m - .b) * .obs
     .one <- data.frame(
-      ID = rep(.id, times = length(info$levels)),
-      occ = rep(info$levels, each = nrow(.m)),
-      dev = as.vector(.m - .b)
+      ID = rep(.id, times = length(.en)),
+      occ = rep(info$levels[.lv], each = nrow(.m)),
+      dev = as.vector(.dev)
     )
     names(.one) <- c("ID", info$occVar, info$pars$iov[.i])
     .tab[[info$pars$iov[.i]]] <- .one

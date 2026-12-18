@@ -123,3 +123,71 @@ test_that("the collapsed form samples absent occasions instead of freezing them 
   expect_equal(unname(.r$ue[1, 1]), 0)
   expect_equal(.r$revisitCols, 0L)
 })
+
+test_that("the collapsed split is the conditional mean given each subject's occasions (#2182)", {
+  .info <- list(
+    occVar = "occ",
+    levels = c(1, 2, 3),
+    pars = data.frame(iov = "iov.v", eta = "eta.v", stringsAsFactors = FALSE),
+    etaOrder = "eta.v",
+    # subject 1 has one occasion, subject 2 all three, subject 3 is not placed
+    idOcc = data.frame(ID = c("1", "2", "2", "2"), occ = c(1, 1, 2, 3))
+  )
+  .re <- data.frame(
+    ID = factor(1:3),
+    rx.eta.v.1 = c(0.9, 0.2, -0.3),
+    rx.eta.v.2 = c(0.4, -0.1, 0.5),
+    rx.eta.v.3 = c(0.4, 0.5, 0.1)
+  )
+  .om <- 0.05
+  .ps <- 0.08
+  .r <- .saemIovSplitRanef(.re, .info, list(omega = c(iov.v = .om), psi = c(iov.v = .ps)))
+  .w <- function(k) k * .om / (.ps + k * .om)
+  .b <- c(.w(1) * 0.9, .w(3) * mean(c(0.2, -0.1, 0.5)), .w(3) * mean(c(-0.3, 0.5, 0.1)))
+  expect_equal(names(.r$ranef), c("ID", "eta.v"))
+  expect_equal(.r$ranef$eta.v, .b)
+  .iov <- .r$iov$occ
+  expect_equal(names(.iov), c("ID", "occ", "iov.v"))
+  # an occasion the subject lacks has deviation 0, its conditional mean
+  expect_equal(.iov$iov.v[.iov$ID == 1], c(0.9 - .b[1], 0, 0))
+  expect_equal(.iov$iov.v[.iov$ID == 2], c(0.2, -0.1, 0.5) - .b[2])
+  # the weight reduces to the plain mean when there is no occasion variance,
+  # and to 0 when there is no between-subject variance
+  expect_equal(.saemIovBlupWeight(0.1, 0, 1:3), c(1, 1, 1))
+  expect_equal(.saemIovBlupWeight(0, 0.1, 1:3), c(0, 0, 0))
+  expect_equal(
+    .saemIovIdOcc(data.frame(id = c(1, 1, 2), occ = c(1, NA, 2)), "occ"),
+    data.frame(ID = c("1", "2"), occ = c(1, 2)),
+    ignore_attr = TRUE
+  )
+})
+
+test_that("a collapsed fit with unbalanced occasions splits by each subject's K (#2182)", {
+  skip_on_cran()
+  .nOcc <- rep(1:4, length.out = 24)
+  .d <- .iovUnbalancedData(.nOcc, seed = 1)
+  .f <- suppressWarnings(nlmixr2(
+    .iovUnbalancedModel(),
+    .d,
+    est = "saem",
+    control = saemControl(
+      nBurn = 40,
+      nEm = 30,
+      seed = 42L,
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      iovMethod = "collapsed"
+    )
+  ))
+  .iov <- .f$iov$occ
+  .id <- as.integer(as.character(.iov$ID))
+  # occasions a subject lacks carry no deviation
+  expect_true(all(.iov$iov.v[.iov$occ > .nOcc[.id]] == 0))
+  .s <- tapply(.iov$iov.v, .id, sum)
+  .k <- .nOcc[as.integer(names(.s))]
+  .b <- .f$ranef$eta.v[match(names(.s), as.character(.f$ranef$ID))]
+  .w <- .saemIovBlupWeight(.f$omega$id["eta.v", "eta.v"], .f$omega$occ["iov.v", "iov.v"], .k)
+  # b_i = w(K_i) * (mean of subject i's own copies), with that mean b_i + sum(c_ik)/K_i
+  expect_equal(.b, .w * (.b + .s / .k), ignore_attr = TRUE, tolerance = 1e-6)
+})
