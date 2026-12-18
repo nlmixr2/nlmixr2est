@@ -27,8 +27,14 @@ nmTest({
   }
   .dat <- nlmixr2data::warfarin[nlmixr2data::warfarin$id %in% unique(nlmixr2data::warfarin$id)[1:10], ]
   .obj <- function(m, fast) {
-    .ctl <- foceiControl(print = 0L, covMethod = "", calcTables = FALSE, fast = fast,
-                         maxOuterIterations = 0L, sigdig = 8)
+    .ctl <- foceiControl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = fast,
+      maxOuterIterations = 0L,
+      sigdig = 8
+    )
     suppressMessages(nlmixr2(m, .dat, "focei", .ctl))$objf
   }
   .errs <- list(
