@@ -2284,7 +2284,10 @@ foceiControl <- function(
   .covRe <- .covRecomputeArgs(mget(.covRecomputeArgNames()))
   covPrecursor <- .covPrecursorCheck(covPrecursor)
   checkmate::assertFlag(covShortcut)
-  checkmate::assertFlag(covGrad)
+  # a defaulted covGrad is set from the resolved fast below (fast may still be "auto" here)
+  if (!.covGradDefault) {
+    checkmate::assertFlag(covGrad)
+  }
   .corWarnCheck(corWarn)
   checkmate::assertFlag(covFull)
   if (is.character(fast)) {

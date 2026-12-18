@@ -3731,12 +3731,13 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (isTRUE(control$sensPruneDefault)) {
     control$sensPrune <- isTRUE(getOption("nlmixr2est.sensPrune", TRUE))
   }
+  if (isTRUE(control$covGradDefault)) {
+    control$covGrad <- TRUE
+  }
   if (isTRUE(control$outerOptDefault)) {
     # the fast=TRUE default: trust (analytic outer Hessian) for FOCEi, nlminb otherwise
     .trust <- isTRUE(control$interaction == 1L) && isTRUE(control$nAGQ == 0)
-    control$outerOpt <- -1L
-    control$outerOptFun <- if (.trust) .trustOuter else .nlminb
-    control$outerOptTxt <- if (.trust) "trust" else "nlminb"
+    control <- .foceiOuterOptSet(control, if (.trust) "trust" else "nlminb")
   }
   control
 }
