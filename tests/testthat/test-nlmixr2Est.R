@@ -50,3 +50,73 @@ nmTest({
     expect_null(.fit$env$covOptions$sa)
   })
 })
+
+nmTest({
+  .oneCmtRetry <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1.0
+      tv <- 3.45
+      add.sd <- 0.7
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      linCmt() ~ add(add.sd)
+    })
+  }
+
+  .retryAfterError <- function(msg) {
+    # fail inside the method, so both attempts go through the real generic
+    .real <- nlmixr2Est.focei
+    .st <- new.env(parent = environment())
+    .st$calls <- 0L
+    .st$before <- NULL
+    .st$seen <- NULL
+    .mock <- function(env, ...) {
+      calls <<- calls + 1L
+      if (calls == 1L) {
+        before <<- ls(envir = env, all.names = TRUE)
+        # a failed attempt leaves the fit environment damaged
+        rm(list = "ui", envir = env)
+        assign("staleFromFailedAttempt", TRUE, envir = env)
+        stop(msg, call. = FALSE)
+      }
+      if (is.null(seen)) {
+        seen <<- ls(envir = env, all.names = TRUE)
+      }
+      # the retry goes through the real generic and its own checks
+      .real(env, ...)
+    }
+    .st$msg <- msg
+    environment(.mock) <- .st
+    local_mocked_bindings(nlmixr2Est.focei = .mock)
+    .fit <- suppressMessages(nlmixr2(
+      .oneCmtRetry,
+      nlmixr2data::theo_sd,
+      est = "focei",
+      control = foceiControl(print = 0, covMethod = "", calcTables = FALSE)
+    ))
+    list(fit = .fit, calls = .st$calls, before = .st$before, seen = .st$seen)
+  }
+
+  test_that("a retry after a cache reset restores the saved fit environment", {
+    .r <- .retryAfterError("function 'x' not provided by package 'rxode2'")
+    expect_gte(.r$calls, 2L)
+    expect_setequal(.r$seen, .r$before)
+    expect_false("staleFromFailedAttempt" %in% .r$seen)
+    expect_s3_class(.r$fit, "nlmixr2FitCore")
+  })
+
+  test_that("a retry after the DLL limit restores the saved fit environment", {
+    .r <- .retryAfterError("maximal number of DLLs reached")
+    expect_gte(.r$calls, 2L)
+    expect_setequal(.r$seen, .r$before)
+    expect_false("staleFromFailedAttempt" %in% .r$seen)
+    expect_s3_class(.r$fit, "nlmixr2FitCore")
+  })
+})
