@@ -133,6 +133,8 @@
   "sensPruneDefault",
   # the value fast="auto" resolved to; a rebuild restores "auto" while fast still equals it
   "fastAuto",
+  # TRUE when trust's outerTrustHessian="auto" is the hybrid (a fast linCmt() fit, set per fit)
+  "outerTrustAutoHybrid",
   # the built rx_prior_spec_t* external pointer
   # (.nlmixr2BuildPriorSpec(), R/priors.R); not a formal
   # argument, not deparseable/comparable, and rebuilt fresh
@@ -432,7 +434,8 @@
 #'     \code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.
 #'
 #'     The default, \code{"auto"}, chooses by model: a closed-form model (no
-#'     ODEs and no \code{linCmt()}) fit by \code{focei}, \code{foce} or
+#'     ODEs; a \code{linCmt()} model without a modeled \code{f()}, lag, rate,
+#'     duration or initial amount counts too) fit by \code{focei}, \code{foce} or
 #'     \code{focep} (or their mu-referenced variants) that is in the analytic
 #'     scope above uses \code{fast=TRUE} with its default outer optimizer
 #'     (unless another gradient-based \code{outerOpt} is given); every other
@@ -761,7 +764,9 @@
 #'   For \code{"nlminb"}, \code{"auto"}, \code{"hybrid"} and \code{"bfgs"} leave
 #'   curvature to its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
 #'   For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}, which reached
-#'   the exact-Hessian optimum in less time.  \code{"hybrid"} is the
+#'   the exact-Hessian optimum in less time, except for a \code{linCmt()} model,
+#'   where it is \code{"hybrid"} (BFGS alone needs several times the
+#'   iterations there).  \code{"hybrid"} is the
 #'   damped-BFGS update reseeded from the analytical outer Hessian on its first
 #'   curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
 #'   uses the analytical outer Hessian at every iteration.  Both require
@@ -2284,7 +2289,9 @@ foceiControl <- function(
   .covRe <- .covRecomputeArgs(mget(.covRecomputeArgNames()))
   covPrecursor <- .covPrecursorCheck(covPrecursor)
   checkmate::assertFlag(covShortcut)
-  checkmate::assertFlag(covGrad)
+  if (!.covGradDefault) {
+    checkmate::assertFlag(covGrad)
+  }
   .corWarnCheck(corWarn)
   checkmate::assertFlag(covFull)
   if (is.character(fast)) {

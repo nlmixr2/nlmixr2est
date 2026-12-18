@@ -84,6 +84,28 @@ nmTest({
     expect_true(.resolve(.theoAlg, type = "mfoceiControl")$fast)
   })
 
+  test_that("a linCmt() model resolves to fast=TRUE when it can be differentiated twice (#2096)", {
+    .d <- nlmixr2data::theo_sd
+    .ctl <- .resolve(.theoLin, data = .d)
+    expect_identical(.ctl$fast, .foceiLinCmtHasSecondOrder())
+    expect_identical(.ctl$outerOptTxt, if (.ctl$fast) "trust" else "bobyqa")
+    # the second-order reads do not follow a modeled lag, and f() is not a linCmtB() argument
+    .withLine <- function(line) {
+      .f <- .theoLin
+      .b <- body(.f)
+      .m <- .b[[3]][[2]]
+      .m[[length(.m) + 1L]] <- .m[[length(.m)]]
+      .m[[length(.m) - 1L]] <- str2lang(line)
+      .b[[3]][[2]] <- .m
+      body(.f) <- .b
+      .f
+    }
+    expect_false(.resolve(.withLine("alag(depot) <- 0.2"), data = .d)$fast)
+    expect_false(.resolve(.withLine("f(depot) <- 0.9"), data = .d)$fast)
+    # a linCmt() model with ODE states is not closed form
+    expect_false(.resolve(.withLine("d/dt(eff) <- cp - eff"), data = .d)$fast)
+  })
+
   test_that("an explicit gradient-based outerOpt is kept", {
     .ctl <- .resolve(.theoAlg, foceiControl(outerOpt = "lbfgsb3c"))
     expect_true(.ctl$fast)
@@ -91,11 +113,9 @@ nmTest({
   })
 
   test_that("everything else resolves to fast=FALSE", {
-    for (.m in list(.theoOde, .theoLin)) {
-      .ctl <- .resolve(.m)
-      expect_false(.ctl$fast)
-      expect_identical(.ctl$outerOptTxt, "bobyqa")
-    }
+    .ctl <- .resolve(.theoOde)
+    expect_false(.ctl$fast)
+    expect_identical(.ctl$outerOptTxt, "bobyqa")
     # derivative-free outerOpt, explicit or not
     expect_false(.resolve(.theoAlg, foceiControl(outerOpt = "bobyqa"))$fast)
     expect_false(.resolve(.theoAlg, foceiControl(outerOpt = "newuoa"))$fast)
@@ -250,6 +270,43 @@ nmTest({
     })
     .foceiRecomputeCov(.mu, "focei", .mu$foceiControl)
     expect_true(do.call(foceiControl, .seen$control)$fast)
+  })
+  test_that("a fast=\"auto\" linCmt() fit uses the analytic gradient with the hybrid curvature (#2096)", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
+    .d <- nlmixr2data::theo_sd
+    .ctl <- list(print = 0, covMethod = "", calcTables = FALSE)
+    .fast <- suppressMessages(nlmixr2(.theoLin, .d, "focei", control = .ctl))
+    expect_true(.fast$control$fast)
+    expect_identical(.fast$control$outerOptTxt, "trust")
+    # the hybrid curvature reseeds from the exact outer Hessian (BFGS alone reads it at most once, at the end)
+    expect_gte(.fast$env$optReturn$hessianEvaluations, 2L)
+    expect_gt(.fast$env$nAnalyticGradDirect, 0)
+    .slow <- suppressMessages(nlmixr2(.theoLin, .d, "focei", control = c(.ctl, list(fast = FALSE))))
+    expect_false(.slow$control$fast)
+    expect_lt(.fast$objective - .slow$objective, 0.05)
+    # the gradient is right: against central differences away from the optimum
+    .base <- c(tka = 0.2, tcl = 1.2, tv = 3.2)
+    .off <- do.call(rxode2::ini, c(list(.fast$finalUi), as.list(.base)))
+    .ofv <- function(ui, ...) {
+      suppressWarnings(suppressMessages(nlmixr2(
+        ui,
+        .d,
+        "focei",
+        control = c(.ctl, list(maxOuterIterations = 0L, ...))
+      )))
+    }
+    .g <- .foceiGradDirect(.ofv(.off, fast = TRUE))
+    .h <- 1e-3
+    .fd <- vapply(
+      names(.base),
+      function(.n) {
+        .at <- function(.v) .ofv(do.call(rxode2::ini, c(list(.off), stats::setNames(list(.v), .n))))$objf
+        (.at(.base[[.n]] + .h) - .at(.base[[.n]] - .h)) / (2 * .h)
+      },
+      numeric(1)
+    )
+    expect_equal(unname(.g[names(.base)]), unname(.fd), tolerance = 0.01)
   })
   test_that("a fast=\"auto\" closed-form Poisson fit uses the ll() analytic gradient", {
     skip_on_cran()
