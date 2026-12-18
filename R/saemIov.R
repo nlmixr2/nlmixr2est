@@ -1183,7 +1183,9 @@ postFinalObjectHooksAdd(".saemIovFinalizeCollapsed", .saemIovFinalizeCollapsed)
 #' The collapsed columns hold `eta_ik = b_i + c_ik` jointly.  `b_i` is its
 #' conditional mean given the `K_i` occasions subject `i` has, which shrinks the
 #' mean of those copies by [.saemIovBlupWeight()]; `c_ik` is the copy minus
-#' `b_i`, and 0 (its conditional mean) for an occasion the subject lacks.
+#' `b_i`, and 0 (its conditional mean) for an occasion absent from the
+#' subject's data.  A dose-only occasion still counts: its copy moves later
+#' observations, so dropping it would bias `b_i`.
 #'
 #' @param re the fit's `ranef` data frame
 #' @param info the `.saemIovInfo()` result

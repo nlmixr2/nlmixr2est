@@ -2276,8 +2276,8 @@
 - After a saem fit with `iovMethod = "collapsed"`, the between-subject eta in
   `$ranef` is the conditional mean given the subject's own occasions (their
   copies' mean shrunk by `K*omega/(psi + K*omega)`), not the plain mean over
-  every occasion copy, and `$iov` holds the rest; an occasion the subject
-  lacks has deviation 0 (#2182).
+  every occasion copy, and `$iov` holds the rest; an occasion absent from
+  the subject's data has deviation 0 (#2182).
 - After a saem fit with `iovMethod = "collapsed"`, `$parFixed` and
   `$parFixedDf` now report the user's theta (e.g. `tcl`), with the SE of the
   copies' shared mean and the BSV of the restored eta, instead of the internal
