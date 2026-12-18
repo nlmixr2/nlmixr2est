@@ -748,6 +748,8 @@ struct focei_options {
   // subject solves started tighter than the fit's tolerance (a past check needed it), and per subject the factor that
   // tightening is (eta-hat and eta = 0 solves; OuterTolScope applies it on top of outerTolFactorPer in an adjoint pass)
   int nAdjChkSticky = 0;
+  // subject solves of the checked adjoint passes, and the ladder's re-solves among them
+  int nAdjChkSolve = 0, nAdjChkResolve = 0;
   std::vector<double> adjTolTight[2];
   std::vector<int> adjChkFailedIds;   // the subjects counted in nAdjChkFailed (0-based), named in the one message
   int warnedAdjCheck = 0;      // the per-fit message was given
@@ -14060,6 +14062,7 @@ Environment foceiOuter(Environment e){
   op_focei.adjRefusedSubjects=0;
   op_focei.nAdjChkNeed=0; op_focei.nAdjChkVerified=0; op_focei.nAdjChkRetight=0; op_focei.nAdjChkFailed=0;
   op_focei.nAdjChkSticky=0; op_focei.adjTolTight[0].clear(); op_focei.adjTolTight[1].clear();
+  op_focei.nAdjChkSolve=0; op_focei.nAdjChkResolve=0;
   op_focei.adjChkFailedIds.clear(); op_focei.outerFdFitTol=0;
   op_focei.nOuterSolveRelaxed=0;
   solveCountsReset();
@@ -16723,6 +16726,15 @@ void parHistData(Environment e, bool focei){
 }
 
 
+// Solves at a tighter tolerance cost more than the forward route's solve: say so when over a quarter of the subject
+// solves ran tighter (#1830)
+static void adjChkWarnCost() {
+  const int tight = op_focei.nAdjChkSticky + op_focei.nAdjChkResolve;
+  const int all = op_focei.nAdjChkSolve + op_focei.nAdjChkResolve;
+  if (all <= 0 || 4 * tight <= all) return;
+  const int pct = (int)std::lround(100.0 * tight / all);
+  Rf_warning("adjointGrad: %d%% of subject solves needed a tighter tolerance", pct);
+}
 // the adjoint route's counters: subjects seeded, and rxode2's reversal check
 static void foceiFinalizeAdjCounts(Environment e) {
   e["nAdjSeeded"] = IntegerVector::create(op_focei.nAdjSeeded);
@@ -16731,7 +16743,9 @@ static void foceiFinalizeAdjCounts(Environment e) {
     _["verified"] = op_focei.nAdjChkVerified,
     _["retight"] = op_focei.nAdjChkRetight,
     _["failed"] = op_focei.nAdjChkFailed,
-    _["sticky"] = op_focei.nAdjChkSticky);
+    _["sticky"] = op_focei.nAdjChkSticky,
+    _["solves"] = op_focei.nAdjChkSolve,
+    _["resolves"] = op_focei.nAdjChkResolve);
   if (op_focei.nAdjChkNeed > 0) {
     // said once per fit, in subject gradients over all its gradient evaluations
     Rcpp::message(Rcpp::CharacterVector::create(
@@ -16740,6 +16754,7 @@ static void foceiFinalizeAdjCounts(Environment e) {
       std::to_string(op_focei.nAdjChkRetight) + " re-solved at a tighter tolerance (and then verified), " +
       std::to_string(op_focei.nAdjChkFailed) + " by the per-subject finite difference" + adjChkFailedNames()));
   }
+  adjChkWarnCost();
 }
 void foceiFinalizeTables(Environment e){
   Function loadNamespace("loadNamespace", R_BaseNamespace);
@@ -24100,7 +24115,8 @@ static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double
   std::vector<int> st = adjChkReadStat(nsub, force, nullptr, ok);
   adjChkCountFirst(nsub, ok, st);
   std::vector<char> redo((size_t)nsub, 0);
-  while (adjChkStepRedo(st, fMin, redo, ok, pre, S, Es, tight) > 0) {
+  for (int k; (k = adjChkStepRedo(st, fMin, redo, ok, pre, S, Es, tight)) > 0;) {
+    op_focei.nAdjChkResolve += k;
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, &redo);
     adjChkUpdateStat(adjChkReadStat(nsub, force, &redo, ok), redo, ok, st);
   }
@@ -24140,6 +24156,7 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   if (chkOn) {
     OuterTolTightScope tightOn(op_focei.adjTolTight[mode.kind == adjPop ? 1 : 0], nsub);
     const double fMin = adjChkMinFactor();
+    op_focei.nAdjChkSolve += nsub;
     adjChkFirstFill(G, thVals, ebes, cores, op, nsub, neta, Es, pre, fMin, tightOn.tight);
     adjChkLadder(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok, fMin, tightOn.tight);
   } else {
