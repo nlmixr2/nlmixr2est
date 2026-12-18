@@ -4,6 +4,21 @@
 
 ### New features
 
+- A `linCmt()` fit with `fast = TRUE` now warns once per session when
+  the installed rxode2lincmt has no `linCmtModelHess()` (older than
+  nlmixr2/rxode2lincmt#47) or the installed rxode2 has no
+  `.rxLinCmtBd2()`, naming the package to update: the analytic gradient
+  is then switched off and each gradient is about 30 times slower.
+
+- A free diagonal omega that ends on its upper search bound
+  (`foceiControl(diagOmegaBoundUpper = 5)`, start value x 5) is now
+  named in `$runInfo` (“omega at upper bound”), as the lower bound
+  already was. Without it, FOCE fits whose objective keeps falling as a
+  variance grows stopped there with only the optimizer’s “relative
+  convergence” message. `omegaCollapseWarn = NA` disables it. Neither
+  bound message is raised for a fit whose outer optimizer ignores
+  bounds, nor for an omega well past the bound.
+
 - `est = "agq"` now accepts a
   [`laplaceControl()`](https://nlmixr2.github.io/nlmixr2est/reference/laplaceControl.md)
   and keeps its settings (`nAGQ`, tolerances, `maxOuterIterations`,
@@ -27,20 +42,49 @@
 
 ### Performance
 
+- FOCEi-family set-up is shorter: the model function is evaluated
+  without the byte-code compiler’s JIT, the pruned symengine environment
+  is derived once per model and shared by every inner, outer, sweep and
+  Hessian build, the outer-direction table is memoised per fit, and the
+  sweep model and the `adjointGrad` plain models are compiled at `-O1`
+  (the inner model keeps the default). The fit and its estimates are
+  unchanged.
+
+- The eta-derivative text of the closed-form log-density route
+  ([`dnorm()`](https://rdrr.io/r/stats/Normal.html),
+  [`dt()`](https://rdrr.io/r/stats/TDist.html),
+  [`dcauchy()`](https://rdrr.io/r/stats/Cauchy.html) in the model) is
+  written on one shared expression graph (`rxode2:::.rxSeShare()`), so
+  common sub-expressions appear once as temporaries. On the warfarin
+  model the inner text shrinks from 46k to 12k characters and the inner
+  Hessian text from 59k to 32k. Objective and estimates are unchanged.
+
+- Extended mu-referencing (`fast = TRUE`) now also reuses an eta’s
+  sensitivities for a theta whose scale has a divisor such as `1 + b`
+  (`cl <- exp(tcl + eta.cl) * (1 + b)`) when the
+  [`ini()`](https://nlmixr2.github.io/rxode2/reference/ini.html) bounds
+  of `b` keep the divisor away from zero (for example
+  `b <- c(-0.5, 0.2, 2)`). The optimizer never leaves the bounds, so the
+  pole is outside the domain. An unbounded `b`, a bound that touches the
+  pole or an interval that contains it keep the full build, as before
+  ([\#1602](https://github.com/nlmixr2/nlmixr2est/issues/1602)).
+
 - The forward analytic gradient of `ll()` / Laplace fits (`fast = TRUE`)
   of a model with a random effect in an initial value now carries the
   third-order eta block as well, so the derivative of the inner Hessian
   is exact instead of differenced.
 
 - Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints
-  with an additive part run on FOCEi’s inner problem and take the
-  objective’s Hessian from one solve of the second-order model, instead
-  of two solves per eta of the log-density model. The objective is the
-  same. Models with `linCmt()`,
-  [`lag()`](https://rdrr.io/r/stats/lag.html) of a variable,
+  (`add()`, `prop()`, `pow()` and their combinations) run on FOCEi’s
+  inner problem and take the objective’s Hessian from one solve of the
+  second-order model, instead of two solves per eta of the log-density
+  model. The objective is the same. At a zero prediction under
+  `prop()`/`pow()` both forms take FOCEi’s zero residual-variance rule,
+  and that subject’s Hessian comes from finite differences. Models with
+  `linCmt()`, [`lag()`](https://rdrr.io/r/stats/lag.html) of a variable,
   [`ar()`](https://rdrr.io/r/stats/ar.html), `delay()`, `matExp()` or
-  mixtures, and endpoints without an additive part, keep the log-density
-  form.
+  mixtures, and `prop()`/`pow()`-only endpoints under
+  `propZero = "legacy"`, keep the log-density form.
 
 - Fewer solves per objective evaluation when the inner optimizer is
   `n1qn1` (the default Laplace route and FOCEi alike). The inner
@@ -97,6 +141,23 @@
   solver’s tolerance. Quadrature (`nAGQ > 1`) is unchanged.
 
 ### Bug fixes
+
+- A fit that is retried after an rxode2 cache reset or after “maximal
+  number of DLLs reached” now starts the retry from the saved copy of
+  its environment. The retry bookkeeping was copied into the fit
+  instead, so the retry stopped with “need ‘ui’ object”.
+
+- nlmixr2est compiles again against an rxode2 without the peer-solve API
+  (such as rxode2 5.1.8): clearing an ODE pool slot no longer refers to
+  `splitBolus` outside its `#ifdef`.
+
+- `est = "saem"` gave wrong estimates for a model that mixes `linCmt()`
+  with ODE states (residual error parameters were inflated, e.g. a
+  proportional error of 1.0 instead of 0.1): the exact-Newton model of
+  `nonMuThetaOpt = "newton"` put its sensitivity states ahead of the
+  `linCmt()` compartments, so the dose went to a sensitivity state. That
+  model now solves the linear part as ODEs, numbered as in the saem
+  model.
 
 - The analytic outer gradient and the analytic covariance step take
   Omega^-1 and its derivatives from one closed-form map
@@ -686,17 +747,31 @@
   either way (`options(rxode2.subjConst = FALSE)` gives identical
   results).
 
-- `foceiControl(covGrad = TRUE)` (opt-in, default `FALSE`): on a
-  `fast = TRUE` fit, the full covariance takes `S` from the exact
-  per-subject scores of the analytic gradient and `R` from central
-  differences of the exact gradient (`2 * npar + 1` gradients instead of
-  the objective’s `npar^2` stencil). The gradient at each perturbed
-  point is taken at the modes predicted to first order for FOCEI and
-  FOCE, so no inner problem is re-solved there (`fit$env$covRGrad` marks
-  it). A fit it does not cover says so in one message and takes the
-  finite-difference covariance. Defaults are unchanged: with
-  `covGrad = FALSE` the covariance of every fit, `fast = TRUE` included,
-  is what it was.
+- `foceiControl(covGrad = )` now follows `fast`: `TRUE` for
+  `fast = TRUE`, `FALSE` otherwise (`TRUE` or `FALSE` given explicitly
+  is kept; `fast = FALSE` is unchanged). On a `fast = TRUE` fit, the
+  full covariance takes `S` from the exact per-subject scores of the
+  analytic gradient and `R` from central differences of the exact
+  gradient (`2 * npar + 1` gradients instead of the objective’s `npar^2`
+  stencil). The gradient at each perturbed point is taken at the modes
+  predicted to first order for FOCEI and FOCE, so no inner problem is
+  re-solved there (`fit$env$covRGrad` marks it). The covariance step of
+  a FOCEI fit is one to two orders of magnitude faster; a Laplace fit
+  gains about a factor of two, since its theta-only stage still uses the
+  stencil. The estimates and objective are the same. A fit it does not
+  cover (a mixture, a prior, a penalty, a subject on the
+  finite-difference gradient, `covFull = FALSE`) takes the
+  finite-difference covariance as before, silently; an explicit
+  `covGrad = TRUE` says so in one message. **Disadvantage:** for
+  singular or non-identifiable models the installed covariance method or
+  the standard errors can differ from before (`"r,s"` can fall back to
+  `"r"`), and a model with collinear parameters can get no standard
+  errors, with a message that names the parameters. Known cases: a
+  Poisson Laplace fit (standard errors of 0.18 / 0.23 / 0.04 before, 5.3
+  / 5.3 / 1.05 now: the old route was the better one there), a model
+  whose `f(depot)` is confounded with other parameters, and one with
+  `tcl1` and `tcl2` as two clearances. `covGrad = FALSE` gives the
+  previous covariance.
 
 - [`nlmixr2ModelAverage()`](https://nlmixr2.github.io/nlmixr2est/reference/nlmixr2ModelAverage.md)
   averages the individual predictions of several candidate models (fits

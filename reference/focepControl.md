@@ -348,7 +348,7 @@ focepControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x57bccbcaf120>
+#> <bytecode: 0x572886b64228>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -544,6 +544,9 @@ focepControl()
 #> [1] TRUE
 #> 
 #> $relTolDefault
+#> [1] TRUE
+#> 
+#> $covGradDefault
 #> [1] TRUE
 #> 
 #> $sensPruneDefault

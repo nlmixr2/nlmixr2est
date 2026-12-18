@@ -44,7 +44,7 @@ foceiControl(
   covImpCrossLegs = 2L,
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
-  covGrad = FALSE,
+  covGrad = fast,
   corWarn = 0.95,
   covFull = TRUE,
   fast = FALSE,
@@ -497,26 +497,40 @@ foceiControl(
 
 - covGrad:
 
-  opt-in (default `FALSE`: the covariance of every fit, `fast = TRUE`
-  included, is unchanged). When `TRUE` on a `fast = TRUE` fit, the full
-  covariance (`covFull = TRUE`) takes `S` from the exact per-subject
-  scores of the analytic gradient and `R` (half the Hessian of the
-  objective) from central differences (relative step `1e-4`) of the
-  exact analytic gradient: `2 * npar` gradients and one at the estimate
-  (for the scores), instead of the objective's step search and `npar^2`
-  stencil. For FOCEI and FOCE the gradient at a perturbed parameter is
-  taken at the individual modes predicted to first order from the
-  estimate's (`d eta-hat / d theta` comes with the gradient), with no
-  inner re-solve there; the predictor's error is even in the step and
-  cancels in the central difference. The covariance step's (tightened)
-  ODE tolerance is used for these gradients. The exact Laplace and AGQ,
-  and a fit with no predictor, re-converge the modes at the perturbed
-  points instead. It changes how `R` and `S` are computed, not which of
-  them `covMethod` installs. `fit$env$covRGrad` is `TRUE` when it
-  served. A fit it does not cover (`fast = FALSE`, `covFull = FALSE`, a
-  mixture, a prior or a penalty, a subject on the finite-difference
-  gradient, or an asymmetric differenced Hessian) says so in one message
-  and takes the usual finite-difference covariance.
+  follows `fast` (default: `TRUE` for `fast = TRUE`, `FALSE` otherwise);
+  `TRUE` or `FALSE` given explicitly is kept. On a `fast = TRUE` fit,
+  the full covariance (`covFull = TRUE`) takes `S` from the exact
+  per-subject scores of the analytic gradient and `R` (half the Hessian
+  of the objective) from central differences of the exact analytic
+  gradient (relative step `1e-4` at the predicted modes, `1e-3` where
+  the modes are re-converged, see below): `2 * npar` gradients and one
+  at the estimate (for the scores), instead of the objective's step
+  search and `npar^2` stencil. For FOCEI and FOCE the gradient at a
+  perturbed parameter is taken at the individual modes predicted to
+  first order from the estimate's (`d eta-hat / d theta` comes with the
+  gradient), with no inner re-solve there; the predictor's error is even
+  in the step and cancels in the central difference. The covariance
+  step's (tightened) ODE tolerance is used for these gradients. The
+  exact Laplace and AGQ, and a fit with no predictor, re-converge the
+  modes at the perturbed points instead, with the relative step `1e-3`
+  (the predicted-mode route also falls back to it when a perturbed point
+  cannot be predicted). It changes how `R` and `S` are computed, not
+  which of them `covMethod` installs. `fit$env$covRGrad` is `TRUE` when
+  it served. A fit it does not cover (`fast = FALSE`, `covFull = FALSE`,
+  a mixture, a prior or a penalty, a subject on the finite-difference
+  gradient, or an asymmetric differenced Hessian) takes the usual
+  finite-difference covariance; that is silent when `covGrad` was not
+  given, and one message when `covGrad = TRUE` was.
+
+  Singular or non-identifiable models: the exact `R` and `S` can differ
+  from the stencil's where the objective is flat, so the covariance
+  method that is installed (`covMethod = "r,s"` falls back to `"r"`,
+  `"|r|"` and so on) or the standard errors can change. A model with
+  collinear parameters can get no standard errors at all, with a message
+  that names the parameters. The stencil can be the better route there:
+  a Poisson Laplace fit gave standard errors of 0.18 / 0.23 / 0.04 with
+  the stencil and 5.3 / 5.3 / 1.05 with the exact gradient.
+  `covGrad = FALSE` gives the previous covariance.
 
 - corWarn:
 
@@ -2023,8 +2037,8 @@ foceiControl(
 - omegaCollapseWarn:
 
   Warn (in \`\$runInfo\`) when a free diagonal omega ends below this
-  fraction of its initial estimate, or at its \`diagOmegaBoundLower\`
-  bound. Use \`NA\` or \`0\` to disable.
+  fraction of its initial estimate, or at its \`diagOmegaBoundLower\` or
+  \`diagOmegaBoundUpper\` bound. Use \`NA\` or \`0\` to disable.
 
 - thetaBoundWarn:
 

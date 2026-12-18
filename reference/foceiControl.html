@@ -84,7 +84,7 @@
 <span>  covImpCrossLegs <span class="op">=</span> <span class="fl">2L</span>,</span>
 <span>  covPrecursor <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"fd"</span>, <span class="st">"analytic"</span><span class="op">)</span>,</span>
 <span>  covShortcut <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>  covGrad <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  covGrad <span class="op">=</span> <span class="va">fast</span>,</span>
 <span>  corWarn <span class="op">=</span> <span class="fl">0.95</span>,</span>
 <span>  covFull <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  fast <span class="op">=</span> <span class="cn">FALSE</span>,</span>
@@ -539,13 +539,14 @@ says "accepted"); otherwise they are measured as usual ("fell back").
 
 
 <dt id="arg-covgrad">covGrad<a class="anchor" aria-label="anchor" href="#arg-covgrad"></a></dt>
-<dd><p>opt-in (default <code>FALSE</code>: the covariance of every fit,
-<code>fast = TRUE</code> included, is unchanged).  When <code>TRUE</code> on a
-<code>fast = TRUE</code> fit, the full
+<dd><p>follows <code>fast</code> (default: <code>TRUE</code> for
+<code>fast = TRUE</code>, <code>FALSE</code> otherwise); <code>TRUE</code> or <code>FALSE</code> given
+explicitly is kept.  On a <code>fast = TRUE</code> fit, the full
 covariance (<code>covFull = TRUE</code>) takes <code>S</code> from the exact
 per-subject scores of the analytic gradient and <code>R</code> (half the Hessian
-of the objective) from central differences (relative step <code>1e-4</code>) of
-the exact analytic gradient: <code>2 * npar</code> gradients and one at the
+of the objective) from central differences of the exact analytic gradient
+(relative step <code>1e-4</code> at the predicted modes, <code>1e-3</code> where the
+modes are re-converged, see below): <code>2 * npar</code> gradients and one at the
 estimate (for the scores), instead of the objective's step search and
 <code>npar^2</code> stencil.  For FOCEI and FOCE the gradient at a perturbed
 parameter is taken at the individual modes predicted to first order from
@@ -553,13 +554,24 @@ the estimate's (<code>d eta-hat / d theta</code> comes with the gradient), with 
 inner re-solve there; the predictor's error is even in the step and cancels in
 the central difference.  The covariance step's (tightened) ODE tolerance is
 used for these gradients.  The exact Laplace and AGQ, and a fit with no
-predictor, re-converge the modes at the perturbed points instead.  It changes how <code>R</code> and
+predictor, re-converge the modes at the perturbed points instead, with the
+relative step <code>1e-3</code> (the predicted-mode route
+also falls back to it when a perturbed point cannot be predicted).  It changes how <code>R</code> and
 <code>S</code> are computed, not which of them <code>covMethod</code> installs.
 <code>fit$env$covRGrad</code> is <code>TRUE</code> when it served.  A fit it does not
 cover (<code>fast = FALSE</code>, <code>covFull = FALSE</code>, a mixture, a prior or
 a penalty, a subject on the finite-difference gradient, or an asymmetric
-differenced Hessian) says so in one message and takes the usual
-finite-difference covariance.</p></dd>
+differenced Hessian) takes the usual finite-difference covariance; that is
+silent when <code>covGrad</code> was not given, and one message when
+<code>covGrad = TRUE</code> was.</p>
+<p>Singular or non-identifiable models: the exact <code>R</code> and <code>S</code> can
+differ from the stencil's where the objective is flat, so the covariance
+method that is installed (<code>covMethod = "r,s"</code> falls back to
+<code>"r"</code>, <code>"|r|"</code> and so on) or the standard errors can change.  A model
+with collinear parameters can get no standard errors at all, with a
+message that names the parameters.  The stencil can be the better route
+there: a Poisson Laplace fit gave standard errors of 0.18 / 0.23 / 0.04 with
+the stencil and 5.3 / 5.3 / 1.05 with the exact gradient.  <code>covGrad = FALSE</code> gives the previous covariance.</p></dd>
 
 
 <dt id="arg-corwarn">corWarn<a class="anchor" aria-label="anchor" href="#arg-corwarn"></a></dt>
@@ -2073,7 +2085,7 @@ skips the final back-transform.</p></dd>
 <dt id="arg-omegacollapsewarn">omegaCollapseWarn<a class="anchor" aria-label="anchor" href="#arg-omegacollapsewarn"></a></dt>
 <dd><p>Warn (in `$runInfo`) when a free diagonal omega
 ends below this fraction of its initial estimate, or at its
-`diagOmegaBoundLower` bound.  Use `NA` or `0` to disable.</p></dd>
+`diagOmegaBoundLower` or `diagOmegaBoundUpper` bound.  Use `NA` or `0` to disable.</p></dd>
 
 
 <dt id="arg-thetaboundwarn">thetaBoundWarn<a class="anchor" aria-label="anchor" href="#arg-thetaboundwarn"></a></dt>
