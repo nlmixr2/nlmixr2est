@@ -19,6 +19,13 @@
   for `nlminb` with `outerTrustHessian = "analytic"` (#2177).  It differentiates the outer
   gradient through the regression M-step that profiles the mu thetas out.
 
+- `foceiControl(fast = "auto")` now also gives `linCmt()` models the analytic outer
+  gradient when the installed rxode2 / rxode2lincmt differentiate `linCmt()` twice and the
+  model has no modeled `f()`, lag, rate, duration or initial amount (#2096).  For such a
+  fast `linCmt()` fit, `outerTrustHessian = "auto"` is now `"hybrid"`: the BFGS curvature
+  alone took 3-4 times the outer iterations.  On the rxode2lincmt FOCEi benchmark
+  (100 subjects) the fits take 9-13 outer iterations instead of bobyqa's 68-200, and up to
+  1.8 times less time, at the same or a lower objective.
 - A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
   rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47) or the
   installed rxode2 has no `.rxLinCmtBd2()`, naming the package to update: the analytic

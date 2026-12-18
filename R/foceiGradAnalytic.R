@@ -1003,7 +1003,7 @@
 .foceiOuterWantsHessian <- function(ui) {
   .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
   .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
-  # "auto" is BFGS (for trust unless .foceiOuterAutoExact()), "bfgs" and "fd" read no exact Hessian, the
+  # "auto" is BFGS (for trust unless .foceiOuterAutoExact() or outerTrustAutoHybrid), "bfgs" and "fd" read no exact Hessian, the
   # hybrid reseeds from it; a custom optimizer is handed control$hessian whatever outerTrustHessian says
   # (a NULL setting is the Hessian for .nlminb() and "auto" for .trustOuterMethod())
   if (is.null(.cur)) {
@@ -1012,7 +1012,7 @@
   isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
     (.opt == "custom" ||
       (.opt == "nlminb" && .cur == "analytic") ||
-      (.opt == "trust" && (.cur %in% c("analytic", "hybrid") || (.cur == "auto" && .foceiOuterAutoExact()))))
+      (.opt == "trust" && (.cur %in% c("analytic", "hybrid") || (.cur == "auto" && (.foceiOuterAutoExact() || isTRUE(rxode2::rxGetControl(ui, "outerTrustAutoHybrid", FALSE)))))))
 }
 
 # Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +

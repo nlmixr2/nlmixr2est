@@ -1018,9 +1018,15 @@ is.latex <- function() {
     }
     if (.method %in% c("analytic", "hybrid", "auto")) .method <- "bfgs"
   } else if (.method == "auto") {
-    # BFGS reached the exact-Hessian optimum in less time than the hybrid; the one-sweep exact Hessian
-    # (an opt-in option) is cheap, so it serves every iteration
-    .method <- if (.foceiOuterAutoExact()) "analytic" else "bfgs"
+    # BFGS reached the exact-Hessian optimum in less time than the hybrid (but not for linCmt(),
+    # `outerTrustAutoHybrid`); the one-sweep exact Hessian (an opt-in option) is cheap, so it serves every iteration
+    .method <- if (.foceiOuterAutoExact()) {
+      "analytic"
+    } else if (isTRUE(control$outerTrustAutoHybrid)) {
+      "hybrid"
+    } else {
+      "bfgs"
+    }
   }
   .method
 }
@@ -3795,12 +3801,23 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @noRd
 .foceiGradOuterOpt <- c("nlminb", "lbfgsb3c", "L-BFGS-B", "mma", "lbfgsbLG", "slsqp", "trust")
 
-#' Is the model closed form (no ODEs, no `linCmt()`)?
+#' Is the model closed form (no ODEs)?
+#'
+#' A `linCmt()` model counts only when the installed rxode2 / rxode2lincmt can
+#' differentiate it twice, which the analytic outer gradient needs (#2096).
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
 .foceiIsClosedForm <- function(ui) {
-  length(rxode2::rxModelVars(ui)$state) == 0L && !.foceiUsesLinCmt(ui)
+  .state <- rxode2::rxModelVars(ui)$state
+  if (.foceiUsesLinCmt(ui)) {
+    if (.foceiLinCmtNoSecondOrder(ui)) {
+      return(FALSE)
+    }
+    # linCmt() lists its own compartments as states
+    .state <- setdiff(.state, tryCatch(rxode2::.rxLinCmt(ui), error = function(e) character(0)))
+  }
+  length(.state) == 0L
 }
 
 #' Is the analytic outer gradient in static scope for a FOCEi fit?
@@ -3832,9 +3849,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 
 #' Resolve `fast="auto"` from the method and the model
 #'
-#' Closed-form models in analytic scope fit by a FOCEi/FOCE method get the
-#' analytic outer gradient with the `fast=TRUE` outer optimizer (#1223); all
-#' other fits keep the derivative-free default, as do fits that ask for a
+#' Closed-form models (`linCmt()` included, #2096) in analytic scope fit by a
+#' FOCEi/FOCE method get the analytic outer gradient with the `fast=TRUE` outer
+#' optimizer (#1223); all other fits keep the derivative-free default, as do fits that ask for a
 #' quasi-Newton inner Hessian (`hessianMethod`), which only that path consults.
 #' @param control focei control list
 #' @param ui rxode2 ui
@@ -3864,12 +3881,18 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       # a mu-referenced family can profile a prior's theta out of the analytic gradient
       (grepl("^[mi]foce", type) && isTRUE(any(!is.na(ui$iniDf$prior) & is.na(ui$iniDf$neta1)))) ||
       !.foceiIsClosedForm(ui) ||
+      # the second-order linCmt() reads do not follow a modeled lag, rate or
+      # duration (rxode2lincmt#19), which makes each fast gradient far slower
+      .foceiLinCmtModeledDoseTiming(ui) ||
       !.foceiFastInScope(ui, env$data)
   ) {
     return(control)
   }
   control$fast <- TRUE
   control$fastAuto <- TRUE
+  if (isTRUE(control$covGradDefault)) {
+    control$covGrad <- TRUE
+  }
   if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
     control$rel.tol <- 10^(-control$sigdig - 2)
   }
@@ -3879,9 +3902,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (isTRUE(control$outerOptDefault)) {
     # the fast=TRUE default: trust (analytic outer Hessian) for FOCEi, nlminb otherwise
     .trust <- isTRUE(control$interaction == 1L) && isTRUE(control$nAGQ == 0)
-    control$outerOpt <- -1L
-    control$outerOptFun <- if (.trust) .trustOuter else .nlminb
-    control$outerOptTxt <- if (.trust) "trust" else "nlminb"
+    control <- .foceiOuterOptSet(control, if (.trust) "trust" else "nlminb")
   }
   control
 }
@@ -7874,6 +7895,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       "'"
     ))
   }
+  # BFGS curvature crawls on linCmt(): trust's "auto" reseeds it from the exact outer Hessian (#2096)
+  .control$outerTrustAutoHybrid <- isTRUE(.control$fast) && .foceiUsesLinCmt(.ui)
   # Prior spec (nlmixr2/nlmixr2est#929): built once here, from whatever this ui
   # declares in ini({}); a thin no-op (NULL) for a model with none.  Assigned
   # with `[<-`, not `$<-`/`[[<-`, so a NULL spec still occupies the "priorSpec"
