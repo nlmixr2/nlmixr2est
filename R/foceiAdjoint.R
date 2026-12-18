@@ -652,8 +652,17 @@
 #' @param plain `TRUE`: the plain node model, without the one-pass blocks
 #' @return list(text, ...) the expansion's metadata, or the reason it declines (character)
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0), outs = NULL,
-                              plain = FALSE) {
+.foceiAdjointBody <- function(
+  modTxt,
+  st,
+  mfDirs,
+  dose,
+  pastLines,
+  split,
+  mtime = character(0),
+  outs = NULL,
+  plain = FALSE
+) {
   modTxt <- .foceiUnbracket(modTxt)
   dose <- .foceiUnbracket(dose)
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
