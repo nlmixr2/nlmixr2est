@@ -43,7 +43,7 @@ foceiControl(
   covImpCrossLegs = 2L,
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
-  covGrad = FALSE,
+  covGrad = fast,
   corWarn = 0.95,
   covFull = TRUE,
   fast = "auto",
@@ -435,13 +435,14 @@ skip measuring the off-diagonals when it agrees to 1\% in each (the record
 says "accepted"); otherwise they are measured as usual ("fell back").
 \code{FALSE} (default) always measures them.}
 
-\item{covGrad}{opt-in (default \code{FALSE}: the covariance of every fit,
-\code{fast = TRUE} included, is unchanged).  When \code{TRUE} on a
-\code{fast = TRUE} fit, the full
+\item{covGrad}{follows \code{fast} (default: \code{TRUE} for
+\code{fast = TRUE}, \code{FALSE} otherwise); \code{TRUE} or \code{FALSE} given
+explicitly is kept.  On a \code{fast = TRUE} fit, the full
 covariance (\code{covFull = TRUE}) takes \code{S} from the exact
 per-subject scores of the analytic gradient and \code{R} (half the Hessian
-of the objective) from central differences (relative step \code{1e-4}) of
-the exact analytic gradient: \code{2 * npar} gradients and one at the
+of the objective) from central differences of the exact analytic gradient
+(relative step \code{1e-4} at the predicted modes, \code{1e-3} where the
+modes are re-converged, see below): \code{2 * npar} gradients and one at the
 estimate (for the scores), instead of the objective's step search and
 \code{npar^2} stencil.  For FOCEI and FOCE the gradient at a perturbed
 parameter is taken at the individual modes predicted to first order from
@@ -449,13 +450,25 @@ the estimate's (\code{d eta-hat / d theta} comes with the gradient), with no
 inner re-solve there; the predictor's error is even in the step and cancels in
 the central difference.  The covariance step's (tightened) ODE tolerance is
 used for these gradients.  The exact Laplace and AGQ, and a fit with no
-predictor, re-converge the modes at the perturbed points instead.  It changes how \code{R} and
+predictor, re-converge the modes at the perturbed points instead, with the
+relative step \code{1e-3} (the predicted-mode route
+also falls back to it when a perturbed point cannot be predicted).  It changes how \code{R} and
 \code{S} are computed, not which of them \code{covMethod} installs.
 \code{fit$env$covRGrad} is \code{TRUE} when it served.  A fit it does not
 cover (\code{fast = FALSE}, \code{covFull = FALSE}, a mixture, a prior or
 a penalty, a subject on the finite-difference gradient, or an asymmetric
-differenced Hessian) says so in one message and takes the usual
-finite-difference covariance.}
+differenced Hessian) takes the usual finite-difference covariance; that is
+silent when \code{covGrad} was not given, and one message when
+\code{covGrad = TRUE} was.
+
+Singular or non-identifiable models: the exact \code{R} and \code{S} can
+differ from the stencil's where the objective is flat, so the covariance
+method that is installed (\code{covMethod = "r,s"} falls back to
+\code{"r"}, \code{"|r|"} and so on) or the standard errors can change.  A model
+with collinear parameters can get no standard errors at all, with a
+message that names the parameters.  The stencil can be the better route
+there: a Poisson Laplace fit gave standard errors of 0.18 / 0.23 / 0.04 with
+the stencil and 5.3 / 5.3 / 1.05 with the exact gradient.  \code{covGrad = FALSE} gives the previous covariance.}
 
 \item{corWarn}{warn when two estimates' correlation is at least this in
 absolute value after the covariance step; \code{NA} or \code{Inf} turns
@@ -1625,7 +1638,7 @@ skips the final back-transform.}
 
 \item{omegaCollapseWarn}{Warn (in `$runInfo`) when a free diagonal omega
 ends below this fraction of its initial estimate, or at its
-`diagOmegaBoundLower` bound.  Use `NA` or `0` to disable.}
+`diagOmegaBoundLower` or `diagOmegaBoundUpper` bound.  Use `NA` or `0` to disable.}
 
 \item{thetaBoundWarn}{Warn (in `$runInfo`) when an estimated theta ends
 within this tolerance of a finite `lower`/`upper` bound, relative to the
