@@ -451,18 +451,46 @@
         "an eta in a modeled rate or duration of an infusion is not covered"
       }
     },
-    timeDose = function(x) {
-      .re <- paste0(
-        "(^|[^A-Za-z0-9_.])(",
-        paste(c("t", "time", "tad", "tafd", "tlast", "tfirst", "dose", "podo", x$facts$tv), collapse = "|"),
-        ")($|[^A-Za-z0-9_.])"
-      )
-      if (any(grepl(.re, sub("^[^=]*=", "", x$dose)))) {
-        "a dosing modifier reading time or a time-varying covariate is not covered"
-      }
-    }
+    timeDose = function(x) .foceiAdjointTimeDose(x$dose, x$facts)
   )
 )
+
+#' Which dosing modifiers reading time or a time-varying covariate the adjoint serves
+#'
+#' A bioavailability of bolus doses read at the dose time is exact (checked against the forward gradient); a lag
+#' reading them makes rxode2 refuse the subject, and a modeled rate, duration or the bioavailability of an infusion
+#' reading them gives a wrong gradient, so those keep the forward gradient.  Time since a dose and the dose amount
+#' are not covered.
+#' @param dose dosing-modifier lines
+#' @param facts `.foceiAdjointFacts()`
+#' @return the reason, or `NULL`
+#' @noRd
+.foceiAdjointTimeDose <- function(dose, facts) {
+  .rd <- function(.v) {
+    paste0("(^|[^A-Za-z0-9_.])(", paste(.v, collapse = "|"), ")($|[^A-Za-z0-9_.])")
+  }
+  .rhs <- sub("^[^=]*=", "", dose)
+  if (any(grepl(.rd(c("tad", "tafd", "tlast", "tfirst", "dose", "podo")), .rhs))) {
+    return("a dosing modifier reading time since a dose or a dose amount is not covered")
+  }
+  .rt <- grepl(.rd(c("t", "time", facts$tv)), .rhs)
+  if (!any(.rt)) {
+    return(NULL)
+  }
+  .is <- function(.fn) grepl(paste0("^\\s*(", .fn, ")\\("), dose)
+  if (any(.rt & .is("alag|lag"))) {
+    return("a lag reading time or a time-varying covariate is not covered")
+  }
+  if (any(.rt & .is("rate|dur"))) {
+    return("a rate or duration reading time or a time-varying covariate is not covered")
+  }
+  # (anyInf also sees a zero-amount steady-state infusion, which the dose kinds skip)
+  .inf <- isTRUE(facts$anyInf) || !isFALSE(facts$dose$infDur) || !isFALSE(facts$dose$infRate)
+  if (any(.is("alag|lag")) || .inf) {
+    return("a bioavailability reading time or a time-varying covariate with a lag or infusion is not covered")
+  }
+  NULL
+}
 
 #' First reason of one stage of the decline table
 #' @param stage `"control"` or `"text"`
