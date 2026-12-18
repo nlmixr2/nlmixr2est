@@ -17,6 +17,10 @@
   tolerances, `maxOuterIterations`, `rxControl`, ...) instead of silently
   replacing the control by the defaults of `agqControl()`.
 
+- `foceiControl(adjointGrad = TRUE)` reads the dose kinds of an eta in `f()`,
+  `alag()`, `rate()` or `dur()` over the records into that compartment, so a bolus
+  into one compartment and an infusion into another (without steady state) no
+  longer declines to the forward gradient (#1880).
 - `est="saem"` accepts `ini({})` priors (#1988).  The prior is a population
   likelihood penalty (`-2 log p`), so the mu-referenced, non-mu and
   residual-error M-steps and the objective all honor it, giving a MAP
