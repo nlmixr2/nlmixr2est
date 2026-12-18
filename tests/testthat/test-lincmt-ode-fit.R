@@ -256,6 +256,7 @@ nmTest({
     .uiLin <- rxode2::rxode2(.lin2)
     # the endpoint compartments follow every linCmt() compartment (R, depot, central, peripheral1)
     skip_if_not(identical(.uiLin$predDf$cmt, c(5L, 6L)), "needs nlmixr2/rxode2#2555")
+    expect_true(.foceiDataUsesMvL(.uiLin))
     .tm <- c(0.5, 1, 2, 4, 8, 12, 24, 36)
     .d <- rxode2::rxWithSeed(7, {
       .ev <- rxode2::et(amt = 100, cmt = "depot")
@@ -363,26 +364,41 @@ nmTest({
     .fOde <- suppressWarnings(nlmixr2(.mk(FALSE), .d, est = "saem", control = .ctl))
     expect_equal(unname(.fLin$parFixedDf$Estimate), unname(.fOde$parFixedDf$Estimate), tolerance = 0.1)
   })
-  test_that("a pure 2-compartment linCmt() model with two endpoints keeps its endpoint numbering", {
+  test_that("a pure 2-compartment linCmt() model with two endpoints matches the all-ODE model", {
     # without ODEs rxode2 numbers the endpoints after depot/central, so the data
     # must not be translated against ui$mvL, which also lists peripheral1
-    .f <- function() {
-      ini({
-        tka <- log(1); tcl <- log(3); tv <- log(20); tq <- log(2); tvp <- log(30)
-        eta.cl ~ 0.1; eta.v ~ 0.1
-        prop.sd <- 0.1; add.sd <- 0.1
-      })
-      model({
-        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
-        q <- exp(tq); vp <- exp(tvp)
-        cp <- linCmt()
-        cp ~ prop(prop.sd)
-        e2 <- 2 * cp
-        e2 ~ add(add.sd)
-      })
+    .mk <- function(lin) {
+      .body <- if (lin) {
+        "cp <- linCmt()"
+      } else {
+        "d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central - q / v * central + q / vp * periph
+        d/dt(periph) <- q / v * central - q / vp * periph
+        cp <- central / v"
+      }
+      eval(parse(
+        text = paste0(
+          "function() {
+        ini({
+          tka <- log(1); tcl <- log(3); tv <- log(20); tq <- log(2); tvp <- log(30)
+          eta.cl ~ 0.1; eta.v ~ 0.1
+          prop.sd <- 0.1; add.sd <- 0.1
+        })
+        model({
+          ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+          q <- exp(tq); vp <- exp(tvp)
+          ",
+          .body,
+          "
+          cp ~ prop(prop.sd)
+          e2 <- 2 * cp
+          e2 ~ add(add.sd)
+        })
+      }"
+        )
+      ))
     }
-    .ui <- rxode2::rxode2(.f)
-    expect_false(.uiIsMixedLinCmtOde(.ui))
+    expect_false(.foceiDataUsesMvL(rxode2::rxode2(.mk(TRUE))))
     .ev <- rxode2::et(amt = 100, cmt = "depot")
     .ev <- rxode2::et(.ev, c(0.5, 1, 2, 4, 8, 12, 24, 36))
     .ev <- rxode2::et(.ev, id = 1:10)
@@ -408,19 +424,39 @@ nmTest({
       .x <- rbind(data.frame(id = 1:10, time = 0, dv = NA_real_, cmt = "depot", amt = 100, evid = 1), .o)
       .x[order(.x$id, .x$time, -.x$evid), ]
     })
-    .fF <- suppressWarnings(nlmixr2(
-      .f,
-      .d,
-      est = "focei",
-      control = foceiControl(print = 0, maxOuterIterations = 0, covMethod = "")
-    ))
-    expect_true(is.finite(.fF$objf))
+    .ctl <- foceiControl(print = 0, maxOuterIterations = 0, covMethod = "")
+    .fLin <- suppressWarnings(nlmixr2(.mk(TRUE), .d, est = "focei", control = .ctl))
+    .fOde <- suppressWarnings(nlmixr2(.mk(FALSE), .d, est = "focei", control = .ctl))
+    expect_equal(.fLin$objf, .fOde$objf, tolerance = 1e-4)
+    expect_equal(.fLin$IPRED, .fOde$IPRED, tolerance = 1e-4)
     .fS <- suppressWarnings(nlmixr2(
-      .f,
+      .mk(TRUE),
       .d,
       est = "saem",
       control = saemControl(print = 0, nBurn = 5, nEm = 5, seed = 1, covMethod = "")
     ))
     expect_true(is.finite(.fS$objf))
+  })
+  test_that("the data follow rxode2's endpoint numbering for a linCmt() model with a tte() endpoint", {
+    # the tte() hazard is a state but no d/dt(): whether the endpoints follow
+    # peripheral1 is read from predDf$cmt (nlmixr2/rxode2#2555 moves them there)
+    .f <- function() {
+      ini({
+        tka <- log(1); tcl <- log(3); tv <- log(20); tq <- log(2); tvp <- log(30); tlam <- log(0.01)
+        eta.cl ~ 0.1
+        add.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv); q <- exp(tq); vp <- exp(tvp)
+        cp <- linCmt()
+        haz <- exp(tlam) * (1 + cp)
+        cp ~ add(add.sd)
+        ev ~ tte(haz)
+      })
+    }
+    .ui <- rxode2::rxode2(.f)
+    # states: rx_tteH_ev, depot, central (+ peripheral1 in mvL)
+    expect_true(.ui$predDf$cmt[1] %in% c(4L, 5L))
+    expect_identical(.foceiDataUsesMvL(.ui), .ui$predDf$cmt[1] == 5L)
   })
 })
