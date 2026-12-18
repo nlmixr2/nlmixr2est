@@ -17,6 +17,10 @@
   tolerances, `maxOuterIterations`, `rxControl`, ...) instead of silently
   replacing the control by the defaults of `agqControl()`.
 
+- `foceiControl(adjointGrad = TRUE)` reads the dose kinds of an eta in `f()`,
+  `alag()`, `rate()` or `dur()` over the records into that compartment, so a bolus
+  into one compartment and an infusion into another (without steady state) no
+  longer declines to the forward gradient (#1880).
 - `est="saem"` accepts `ini({})` priors (#1988).  The prior is a population
   likelihood penalty (`-2 log p`), so the mu-referenced, non-mu and
   residual-error M-steps and the objective all honor it, giving a MAP
@@ -46,6 +50,14 @@
 - `ll()` / Laplace fits with `fast = TRUE` and censored data (`CENS` / `LIMIT`,
   M2/M3/M4) now get the analytic outer gradient when every endpoint is an
   untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
+
+- AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer gradient
+  (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
+  used to fall back to finite differences (#1835).
+- Fitting now warns when a `logitNorm()`/`probitNorm()` endpoint (alone or with
+  `yeoJohnson()`/`boxCox()`) has uncensored observed DV on or outside its
+  bounds, where the transform is `NaN`, e.g.
+  `2 DV outside (0, 1) on logit endpoint 'p'` (#1674).
 
 ## Performance
 
@@ -156,6 +168,10 @@
   which beats every real objective value, so the optimizer could accept it.  A
   two-endpoint PK/PD model stopped with "the ODE solve failed for every subject at
   the initial estimates" for that reason.  Such a point now scores a large value.
+- `fast = TRUE` with an estimated `boxCox()`/`yeoJohnson()` lambda and M2/M4 data
+  (a finite `LIMIT`) gave a wrong lambda gradient: the transformed `LIMIT` was taken
+  to move with lambda as the transformed `DV` does.  FOCEI and FOCE now carry the
+  limit's own move; AGQ keeps the finite-difference gradient for such data (#2043).
 - `est = "saem"` with a finite bound on a mu-referenced typical value (such as
   `tcl`) at the default `boundedTransform = TRUE` gave wrong estimates from the
   first iteration: the transform hid the theta from the mu-referenced
@@ -175,6 +191,12 @@
   or censor them`.  The clamped `log(DV)` lowered the objective, and FOCEi's
   `fast = TRUE` and `fast = FALSE` routes clamped it differently; a normal
   likelihood keeps the #1510 warning (#1636).
+- SAEM no longer MCMC-samples the non-mu-referenced thetas once the
+  `nonMuTheta = "regress"` refinement owns them (from the first iteration by
+  default).  The sampled thetas absorbed part of the residual error, so a fit
+  like `linCmt() ~ add(add.sd)` with a theta-only `ka` ended with `add.sd`
+  about 13% below FOCEi's.  Default SAEM fits with non-mu thetas change (#2039).
+
 - The analytic outer gradient (`fast = TRUE`) now also skips a subject whose solve failed, in the Gaussian and
   the `ll()` core, instead of declining to a finite-difference gradient.  `fit$env$nPenalSubjGrad` counts the
   subject gradients dropped because the objective used the `badSolveObjfAdj` constant, and the fit warns once.
@@ -311,6 +333,13 @@
 
 ## Changed defaults
 
+- A FOCEi-family fit of a model with `ini({})` priors now reports the
+  `covMethod = "r"` covariance (R^-1, which includes the prior) by default,
+  with a message, instead of the `"r,s"` sandwich, whose S has no prior term
+  and so understated the standard errors of prior-informed parameters.  An
+  explicit `covMethod = "r,s"` or `"s"` is kept and adds a note to
+  `$runInfo`; `covMethod = "analytic"` now falls back to `"r"` (#1989).
+
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now
   defaults to `getOption("nlmixr2est.etaPolish", "newton")`, so a FOCEi, FOCE,
   AGQ or Laplace fit that uses the analytic outer gradient (`fast = TRUE`)
@@ -427,7 +456,9 @@
   for bolus and data-duration infusion records without steady state; no eta in
   the rate or duration of an infusion), steady-state doses (`SS = 1`), several
   endpoints, an eta in an initial condition, a fixed `mtime()` (constants or
-  subject-constant covariates) and FOCE+ are covered.  A fit the
+  subject-constant covariates), FOCE+ and a transformed DV with a fixed
+  transform (`lnorm()`, or `boxCox()`/`yeoJohnson()` with a fixed lambda,
+  #1667) are covered.  A fit the
   route does not cover (another solver, `SS = 2`, a lag time with steady-state
   or additional (`ADDL`) doses, a modeled rate or duration with steady-state
   doses, replace/multiply records, `linCmt()`, `delay()`, an `mtime()` or time
@@ -818,6 +849,8 @@
   `tableControl(ewresMethod = "cholesky")` decorrelates it by the Cholesky
   factor instead of the default symmetric inverse square root, and
   `fit$PWRES` is an alias for the column (#1390).
+- SAEM no longer evaluates the model on dose records when it reads its
+  predictions after each solve; estimates are unchanged (#1350).
 
 - `addCondDist(fit)` samples each subject's conditional distribution of the
   etas at the final estimates of a fit from any estimation method and stores

@@ -7602,20 +7602,51 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # something to special-case here. Omega elements are never profiled out
     # this way.)
     #
-    # The analytic covariance/Hessian has no prior term yet, so it still
-    # needs the FD downgrade: an FD Hessian of foceiOfv0() picks the prior
-    # up for free by re-evaluating the (now prior-inclusive) objective at
-    # each perturbed point, keeping the covariance consistent with the
-    # objective the fit actually reports rather than silently describing a
-    # different function.
-    if (identical(.control$covType, "analytic")) {
-      .minfo("prior distribution(s): analytic covariance does not apply yet -- using covMethod = \"r,s\"")
-      .control$covType <- "fd"
-      .control$covMethod <- 1L
-    }
+    .control <- .foceiPriorCovControl(.control)
+  } else if (.covMethodPriorMoved(.control)) {
+    # a control a prior fit moved to "r", reused on a model without priors
+    .control$covMethod <- 1L
   }
   .control <- .foceiEtaPriorWeightControl(.ui, .control, noOuter = noOuter)
   assign("control", .control, envir = .ui)
+}
+
+#' Did a prior move this control's default covMethod to "r"?
+#'
+#' @param control FOCEi-family control
+#' @return single logical
+#' @noRd
+.covMethodPriorMoved <- function(control) {
+  identical(control$covMethodExplicit, FALSE) &&
+    identical(as.integer(control$covMethod), 2L) &&
+    !identical(control$covType, "analytic")
+}
+
+#' Covariance method of a fit whose model carries priors
+#'
+#' The objective includes the prior but the per-subject scores in S do not, so
+#' the sandwich understates the posterior variance; R^-1 (the Laplace
+#' approximation of the posterior) is used instead (#1989).  The analytic
+#' R-matrix has no prior term, so it falls back to the finite-difference R.
+#'
+#' @param control FOCEi-family control
+#' @return control with `covMethod`/`covType` adjusted
+#' @noRd
+.foceiPriorCovControl <- function(control) {
+  if (identical(control$covType, "analytic")) {
+    .minfo("prior distribution(s): analytic covariance does not apply yet -- using covMethod = \"r\"")
+    control$covType <- "fd"
+    control$covMethod <- 2L
+    return(control)
+  }
+  .slot <- as.integer(control$covMethod)
+  if (identical(.slot, 1L) && !isTRUE(control$covMethodExplicit)) {
+    .minfo("prior distribution(s): S omits the prior -- using covMethod = \"r\"")
+    control$covMethod <- 2L
+  } else if (identical(.slot, 1L) || identical(.slot, 3L)) {
+    warning("covMethod \"", .covMethodFromSlot(.slot), "\" omits the prior from S; \"r\" includes it", call. = FALSE)
+  }
+  control
 }
 
 #' Get the cmt() and dvid() lines

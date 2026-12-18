@@ -2983,10 +2983,7 @@ public:
       setIndIdx(ind, j);
       int kk = getIndIx(ind, getIndIdx(ind));
       double curT = getTime(kk, ind);
-      if (isDose(getIndEvid(ind, kk))) {
-        lhsWalkRecord(ind, j, lhsWalk);
-        saem_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
-      } else if (getIndEvid(ind, kk) == 0) {
+      if (getIndEvid(ind, kk) == 0) {
         lhsWalkRecord(ind, j, lhsWalk);
         saem_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
         double ll = saemGenLikCens(lhs, hasRxCens(_rx) ? getIndCens(ind, kk) : 0.0,
@@ -4300,8 +4297,9 @@ public:
       mcmcphi mphi1, mphi0;
       set_mcmcphi(mphi1, i1, nphi1, Gamma2_phi1, IGamma2_phi1, mprior_phi1);
       _penMphi1 = &mphi1;
-      // fix()ed phi0 thetas and shared-eta component thetas are not sampled
-      mphi0.nphi = (int)mixFree0.n_elem;
+      // fix()ed phi0 thetas and shared-eta component thetas are not sampled,
+      // nor phi0 once refinePhi0Lik() owns it (#2039)
+      mphi0.nphi = phi0Refined(kiter) ? 0 : (int)mixFree0.n_elem;
       if (mphi0.nphi > 0) {
         set_mcmcphi(mphi0, i0(mixFree0), mphi0.nphi,
                     Gamma2_phi0.submat(mixFree0, mixFree0),
@@ -5471,7 +5469,12 @@ public:
       }
 
       if (nphi0>0) {
-        if (kiter<=(unsigned int)(niter_phi0)) {
+        if (phi0Refined(kiter)) {
+          // unsampled: no spread to estimate; anneal it so the SA covariance
+          // phase samples a small variance however early the fit stops
+          // a tiny floor, not minv: mixtures floor the estimated variance at 1
+          dGamma2_phi0 = arma::clamp(Gamma2_phi0.diag()*coef_phi0, 1e-20, datum::inf);
+        } else if (kiter<=(unsigned int)(niter_phi0)) {
           // omega estimation
           Gamma2_phi0=(statphi02 + mprior_phi0.t()*mprior_phi0 - statphi01.t()*mprior_phi0 - mprior_phi0.t()*statphi01)/N;
           Gmin=minv(i0);
@@ -6600,6 +6603,12 @@ private:
   // (in iterations) the refinement runs at all.
   int nonMuThetaOptType;
   int phi0RefineStart = 0;
+  // refinePhi0Lik() owns phi0 and it is not sampled; the SA covariance phase
+  // still samples it for the Louis score
+  bool phi0Refined(unsigned int kiter) const {
+    return (distribution == 4 || nonMuThetaRegress) && nphi0 > 0 &&
+      kiter >= (unsigned int)phi0RefineStart && kiter < (unsigned int)niter;
+  }
   int nonMuThetaMaxEval;
   int nonMuThetaSweeps;
   int nonMuThetaEvery;
@@ -8607,11 +8616,10 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
       setIndIdx(ind, j);
       int kk = getIndIx(ind, getIndIdx(ind));
       int evid = getIndEvid(ind, kk);
-      // dosing rows are calculated for advan sensitivities; evid=2 is skipped
-      if (!isDose(evid) && evid != 0) continue;
+      // Only observations are read; dose rows feed nothing downstream.
+      if (evid != 0) continue;
       lhsWalkRecord(ind, j, lhsWalk);
       saem_lhs((int)id, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
-      if (evid != 0) continue;
       const double cens = hasCens ? getIndCens(ind, kk) : 0.0;
       const double limit = hasLimit ? getIndLimit(ind, kk) : R_NegInf;
       const uword nSens = _saemPhi0SensIx.n_elem;
