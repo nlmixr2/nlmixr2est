@@ -9,7 +9,8 @@
 #' let a test tell a working pooled solve from a silent rxSolve fallback.
 #'
 #' @return list with `models` (a data.frame of slot/name/neq/nlhs/npars/loaded/
-#'   sizesPool/parLayoutOk/deny), the chosen `poolSlot`/`poolName`/`poolNeq`/
+#'   sizesPool/parLayoutOk/deny, and `peerNState`: the state names a peer
+#'   solves with, NA when rxode2 takes none), the chosen `poolSlot`/`poolName`/`poolNeq`/
 #'   `poolNlhs`, `maxNlhs`/`maxNlhsSlot`, `scratchNlhs`/`needsScratch`,
 #'   `overrideNeeded`, `nLoaded`, the live `opNeq`/`opNlhs`/`rxNpars`,
 #'   `probeIniN`/`probeDenyN` (the lhs probe's own counters), and
