@@ -43,7 +43,7 @@ foceiControl(
   covImpCrossLegs = 2L,
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
-  covGrad = FALSE,
+  covGrad = fast,
   corWarn = 0.95,
   covFull = TRUE,
   fast = FALSE,
@@ -123,13 +123,14 @@ foceiControl(
   innerLbfgsPgtol = NULL,
   innerLbfgsAbstol = NULL,
   innerLbfgsReltol = NULL,
-  outerTrustHessian = c("auto", "analytic", "bfgs", "fd"),
+  outerTrustHessian = c("auto", "analytic", "hybrid", "bfgs", "fd"),
   outerTrustRinit = NULL,
   outerTrustRmax = NULL,
   outerTrustFterm = NULL,
   outerTrustMterm = NULL,
   outerTrustRelStep = 0.001,
   outerTrustRestarts = 3L,
+  outerTrustHybridEvery = 5L,
   rhobeg = 0.2,
   rhoend = NULL,
   npt = NULL,
@@ -435,13 +436,14 @@ skip measuring the off-diagonals when it agrees to 1\% in each (the record
 says "accepted"); otherwise they are measured as usual ("fell back").
 \code{FALSE} (default) always measures them.}
 
-\item{covGrad}{opt-in (default \code{FALSE}: the covariance of every fit,
-\code{fast = TRUE} included, is unchanged).  When \code{TRUE} on a
-\code{fast = TRUE} fit, the full
+\item{covGrad}{follows \code{fast} (default: \code{TRUE} for
+\code{fast = TRUE}, \code{FALSE} otherwise); \code{TRUE} or \code{FALSE} given
+explicitly is kept.  On a \code{fast = TRUE} fit, the full
 covariance (\code{covFull = TRUE}) takes \code{S} from the exact
 per-subject scores of the analytic gradient and \code{R} (half the Hessian
-of the objective) from central differences (relative step \code{1e-4}) of
-the exact analytic gradient: \code{2 * npar} gradients and one at the
+of the objective) from central differences of the exact analytic gradient
+(relative step \code{1e-4} at the predicted modes, \code{1e-3} where the
+modes are re-converged, see below): \code{2 * npar} gradients and one at the
 estimate (for the scores), instead of the objective's step search and
 \code{npar^2} stencil.  For FOCEI and FOCE the gradient at a perturbed
 parameter is taken at the individual modes predicted to first order from
@@ -449,13 +451,25 @@ the estimate's (\code{d eta-hat / d theta} comes with the gradient), with no
 inner re-solve there; the predictor's error is even in the step and cancels in
 the central difference.  The covariance step's (tightened) ODE tolerance is
 used for these gradients.  The exact Laplace and AGQ, and a fit with no
-predictor, re-converge the modes at the perturbed points instead.  It changes how \code{R} and
+predictor, re-converge the modes at the perturbed points instead, with the
+relative step \code{1e-3} (the predicted-mode route
+also falls back to it when a perturbed point cannot be predicted).  It changes how \code{R} and
 \code{S} are computed, not which of them \code{covMethod} installs.
 \code{fit$env$covRGrad} is \code{TRUE} when it served.  A fit it does not
 cover (\code{fast = FALSE}, \code{covFull = FALSE}, a mixture, a prior or
 a penalty, a subject on the finite-difference gradient, or an asymmetric
-differenced Hessian) says so in one message and takes the usual
-finite-difference covariance.}
+differenced Hessian) takes the usual finite-difference covariance; that is
+silent when \code{covGrad} was not given, and one message when
+\code{covGrad = TRUE} was.
+
+Singular or non-identifiable models: the exact \code{R} and \code{S} can
+differ from the stencil's where the objective is flat, so the covariance
+method that is installed (\code{covMethod = "r,s"} falls back to
+\code{"r"}, \code{"|r|"} and so on) or the standard errors can change.  A model
+with collinear parameters can get no standard errors at all, with a
+message that names the parameters.  The stencil can be the better route
+there: a Poisson Laplace fit gave standard errors of 0.18 / 0.23 / 0.04 with
+the stencil and 5.3 / 5.3 / 1.05 with the exact gradient.  \code{covGrad = FALSE} gives the previous covariance.}
 
 \item{corWarn}{warn when two estimates' correlation is at least this in
 absolute value after the covariance step; \code{NA} or \code{Inf} turns
@@ -500,7 +514,10 @@ the outer optimizer defaults to \code{"trust"} for FOCEi and
 \code{"nlminb"} for the other methods (vs \code{"bobyqa"} for
 \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
-\code{foceif}) default this to \code{TRUE}.}
+\code{foceif}) default this to \code{TRUE}.  With the default
+\code{outerOpt="trust"} the curvature comes from the damped-BFGS update
+(\code{outerTrustHessian="auto"}); the exact outer Hessian is
+\code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.}
 
 \item{sensPrune}{When \code{TRUE}, the inner and outer
 sensitivity models leave out structurally zero sensitivity states (zero
@@ -890,7 +907,8 @@ Fast \code{"nlminb"} fits use gradients only by default. Set
 for supported Gaussian FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients only if
 curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 (\pkg{RcppTrust}) built on that same Hessian; see
-\code{outerTrustHessian}; it is the default for fast FOCEi.  A parameter
+\code{outerTrustHessian}; it is the default for fast FOCEi (with the BFGS
+curvature unless \code{outerTrustHessian} says otherwise).  A parameter
 whose steps keep leaving the box is held on its bound.  Other optimizers
 can be added with \code{\link[=foceiOuterOptRegister]{foceiOuterOptRegister()}}; \code{outerOpt} may also be
 an optimizer function itself.}
@@ -1057,16 +1075,23 @@ relative eta-change tolerances, separate from the outer
 of each solve.}
 
 \item{outerTrustHessian}{Curvature source for \code{outerOpt="trust"} or \code{"nlminb"}.
-For \code{"nlminb"}, \code{"auto"} and \code{"bfgs"} leave curvature to
-its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
-For \code{"trust"}, \code{"auto"} (default) uses the analytical outer Hessian when
-\code{fast=TRUE} makes it available and the damped-BFGS update otherwise,
-and falls back to that update if the Hessian is refused mid-fit.
-\code{"analytic"} requires \code{fast=TRUE}.  \code{"bfgs"} is the
+For \code{"nlminb"}, \code{"auto"}, \code{"hybrid"} and \code{"bfgs"} leave
+curvature to its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
+For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}, which reached
+the exact-Hessian optimum in less time.  \code{"hybrid"} is the
+damped-BFGS update reseeded from the analytical outer Hessian on its first
+curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
+uses the analytical outer Hessian at every iteration.  Both require
+\code{fast=TRUE} and fall back to the BFGS update if the Hessian is refused mid-fit.  When the
+BFGS or hybrid matrix leaves the Newton decrement at the end of a converged run in
+doubt, the exact Hessian there (for \code{"bfgs"}, a finite-difference Hessian of the
+gradient) decides whether the fit stopped short of a stationary point (and a restart starts
+from it).  \code{"bfgs"} needs no theta-theta second-order sensitivities and is the
 damped BFGS update (Nocedal & Wright, Numerical Optimization 2nd ed.,
 Procedure 18.2) built from consecutive gradients, so it adds no
-evaluations.  \code{"fd"} differences the outer gradient, costing one
-extra population gradient per parameter per iteration.}
+evaluations during the run (only the end-point check above).
+\code{"fd"} differences the outer gradient, costing one extra population
+gradient per parameter per iteration.}
 
 \item{outerTrustRinit, outerTrustRmax}{Initial and maximum trust-region
 radius for \code{outerOpt="trust"}, in the scaled-parameter space the
@@ -1081,7 +1106,7 @@ convergence tolerances for \code{outerOpt="trust"}.  \code{NULL}
 
 \item{outerTrustRelStep}{Relative step handed to the analytical outer
 Hessian, and used for the \code{outerTrustHessian="fd"} gradient
-difference.}
+difference and the BFGS end-point check.}
 
 \item{outerTrustRestarts}{How many times \code{outerOpt="trust"} may
 re-enter the trust region from its own reported solution when the Newton
@@ -1089,6 +1114,12 @@ decrement there says the point is not stationary.  A collapsing trust
 region satisfies the solver's own convergence test at a point that is not
 a minimum; re-entering restores the initial radius.
 \code{maxOuterIterations} is the total across restarts, not per restart.}
+
+\item{outerTrustHybridEvery}{For \code{outerTrustHessian="hybrid"}, the analytical outer
+Hessian is computed on every \code{outerTrustHybridEvery}-th call that
+needs curvature (roughly every that many accepted steps), starting with the
+first; the damped-BFGS update serves the calls in between.  \code{1} uses
+the exact Hessian at every such call.}
 
 \item{rhobeg}{Initial trust region radius for the bobyqa outer optimizer
 (with `rhoend`, must satisfy `0 < rhoend < rhobeg`). Default `0.2`
@@ -1618,7 +1649,7 @@ skips the final back-transform.}
 
 \item{omegaCollapseWarn}{Warn (in `$runInfo`) when a free diagonal omega
 ends below this fraction of its initial estimate, or at its
-`diagOmegaBoundLower` bound.  Use `NA` or `0` to disable.}
+`diagOmegaBoundLower` or `diagOmegaBoundUpper` bound.  Use `NA` or `0` to disable.}
 
 \item{thetaBoundWarn}{Warn (in `$runInfo`) when an estimated theta ends
 within this tolerance of a finite `lower`/`upper` bound, relative to the

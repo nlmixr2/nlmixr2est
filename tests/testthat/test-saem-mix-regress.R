@@ -330,3 +330,81 @@ test_that("soft-EM responsibilities score each chain's kept state (#1296)", {
   expect_gt(mean(fit$mixNum$mixnum == .d$comp), 0.9)
   expect_lt(fit$omega["eta.cl", "eta.cl"], 0.15)
 })
+
+# Two well-separated clearance components (CL 1 vs 8) observed with a small
+# additive error; shared by the #1923 tests below.
+.mixRegressSepData <- function(nSub = 40L) {
+  rxode2::rxWithSeed(1001, {
+    grp <- sample.int(2L, nSub, TRUE, prob = c(0.45, 0.55))
+    sim <- rxode2::rxode2({
+      cl <- CLI
+      d/dt(depot) <- -1.1 * depot
+      d/dt(center) <- 1.1 * depot - cl / 20 * center
+      cp <- center / 20
+    })
+    ev <- rxode2::et(rxode2::et(amt = 320, cmt = "depot"), c(0.25, 0.5, 1, 2, 4, 8, 12, 24))
+    obs <- do.call(
+      rbind,
+      lapply(seq_len(nSub), function(i) {
+        s <- rxode2::rxSolve(sim, params = c(CLI = c(1, 8)[grp[i]]), ev, returnType = "data.frame")
+        data.frame(ID = i, TIME = s$time, DV = s$cp + rxode2::rxnorm(0, 0.05, nrow(s)), AMT = 0, EVID = 0)
+      })
+    )
+  })
+  dat <- rbind(data.frame(ID = seq_len(nSub), TIME = 0, DV = NA_real_, AMT = 320, EVID = 1), obs)
+  list(data = dat[order(dat$ID, dat$TIME, -dat$EVID), ], grp = grp)
+}
+
+test_that("regress reports its fallback to soft EM when a component is empty (#1923)", {
+  skip_on_cran()
+  d <- .mixRegressSepData()
+  # identical component thetas with an even split: every hypothesis ties, so
+  # the classification puts every subject in component 1
+  mixmod <- function() {
+    ini({
+      tka <- fix(log(1.1)); tcl1 <- log(3); tcl2 <- log(3)
+      tv <- fix(log(20)); p1 <- 0.5; eta.cl ~ 0.01; add.sd <- fix(0.05)
+    })
+    model({
+      ka <- exp(tka)
+      cl <- mix(exp(tcl1 + eta.cl), p1, exp(tcl2 + eta.cl))
+      v <- exp(tv)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  fit <- suppressWarnings(nlmixr2(
+    mixmod,
+    d$data,
+    est = "saem",
+    saemControl(print = 0, nBurn = 20L, nEm = 20L, covMethod = "", calcTables = FALSE)
+  ))
+  expect_true(any(grepl("left a component empty; used soft EM", fit$runInfo, fixed = TRUE)))
+})
+
+test_that("regress classifies a general-likelihood mixture by its own loglik (#1923)", {
+  skip_on_cran()
+  d <- .mixRegressSepData()
+  # dt() puts the fit on the general-likelihood path, whose endpoints the
+  # classification loss used to skip
+  mixmod <- function() {
+    ini({
+      tka <- fix(log(1.1)); tcl1 <- log(1.2); tcl2 <- log(6)
+      tv <- fix(log(20)); p1 <- 0.45; eta.cl ~ 0.01; add.sd <- fix(0.05); nu <- fix(30)
+    })
+    model({
+      ka <- exp(tka)
+      cl <- mix(exp(tcl1 + eta.cl), p1, exp(tcl2 + eta.cl))
+      v <- exp(tv)
+      linCmt() ~ add(add.sd) + dt(nu)
+    })
+  }
+  fit <- suppressWarnings(nlmixr2(
+    mixmod,
+    d$data,
+    est = "saem",
+    saemControl(print = 0, nBurn = 50L, nEm = 50L, covMethod = "", calcTables = FALSE)
+  ))
+  expect_false(any(grepl("left a component empty", fit$runInfo, fixed = TRUE)))
+  expect_equal(as.integer(fit$env$mixNum$mixnum), as.integer(d$grp))
+  expect_equal(unname(fit$env$mixProbabilities[1]), mean(d$grp == 1L), tolerance = 1e-8)
+})
