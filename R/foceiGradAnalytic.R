@@ -797,20 +797,52 @@
         caller,
         ui$lstExpr,
         ui$iniDf,
-        ui$control,
+        .foceiOuterDirsControl(ui),
         ui$boundedTransforms,
         ui$predDfFocei$distribution,
         nlmixr2global$rxPredLlik,
-        nlmixr2global$rxLlikExplicit,
-        nlmixr2global$rxArNorm,
-        nlmixr2global$rxCensNuFix,
-        nlmixr2global$rxSafeLogDomain,
+        isTRUE(nlmixr2global$rxLlikExplicit),
+        isTRUE(nlmixr2global$rxCensNuFix),
+        isTRUE(nlmixr2global$rxSafeLogDomain),
         .hasRxSens()
       )),
       error = function(e) NULL
     )
   }
   .nmSessionMemo("outerDirsCache", .key, 16L, function() .foceiOuterDirsBuild(ui, caller))
+}
+
+#' The controls the direction set reads, for the cache key of `.foceiOuterDirs()`
+#'
+#' The set-up writes bookkeeping into the control between the calls (the adjoint facts and flags, the
+#' mu-reference groups, the data counts, the `linCmt()` carry, `etaPolish`, and the solver settings other than
+#' the ones read below).  None of them reaches the direction set, which reads `fo`, `addProp`, the outer
+#' optimizer and Hessian options, `nAGQ`, and the `rxControl` method and covariate interpolation: keying on them
+#' rebuilt the set once per set-up step.  The `rxArNorm` switch is left out of the key too: it only shapes the
+#' `ar()` lines of the inner model, and an `ar()` model declines on `rxHasAr()` of the ui.
+#' @noRd
+.foceiOuterDirsControl <- function(ui) {
+  .c <- ui$control
+  if (!is.list(.c) && !is.environment(.c)) {
+    return(.c)
+  }
+  .c <- as.list(.c)
+  .rx <- .c$rxControl
+  .drop <- c(
+    "adjointGrad",
+    "adjointPassed",
+    "adjointDataFacts",
+    "etaPolish",
+    "foceiLinCmtCarryN",
+    "predNeq",
+    "nfixed",
+    "nomega",
+    "neta",
+    "ntheta",
+    "rxControl"
+  )
+  .c <- .c[!(names(.c) %in% .drop | startsWith(names(.c), "foceiMu"))]
+  c(.c, list(rxMethod = .rx$method, rxCovsInterpolation = .rx$covsInterpolation))
 }
 
 #' The direction set of `.foceiOuterDirs()`, computed
