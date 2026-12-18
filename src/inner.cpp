@@ -9848,6 +9848,12 @@ static void loadGradPooledSetupHsAdj(List st, FoceiGradPooledSetup &G) {
   loadGradPooledSetupSweep(st, G);
   loadGradPooledSetupAdj(st, G);
 }
+// A setup-list field when present; an absent one keeps the struct's default
+template <typename T>
+static void setupField(List &st, const char *name, T &out) {
+  if (st.containsElementNamed(name)) out = as<T>(st[name]);
+}
+
 static void loadGradPooledSetupList(List st) {
   _gradPooled.clear();
   if (!st.containsElementNamed("cols")) return;
@@ -9861,12 +9867,12 @@ static void loadGradPooledSetupList(List st) {
   colsFromList(cols, G);
   // Shape.  Absent fields keep the struct's FOCEI defaults, so an older setup list still
   // loads as the FOCEI shape it described.
-  if (st.containsElementNamed("isLL"))       G.isLL = as<bool>(st["isLL"]);
-  if (st.containsElementNamed("interaction")) G.interaction = as<int>(st["interaction"]);
-  if (st.containsElementNamed("foceType"))   G.foceType = as<int>(st["foceType"]);
-  if (st.containsElementNamed("nAGQ"))       G.nAGQ = as<int>(st["nAGQ"]);
-  if (st.containsElementNamed("dependsF0"))  G.dependsF0 = as<bool>(st["dependsF0"]);
-  if (st.containsElementNamed("foceAgq"))    G.foceAgq = as<bool>(st["foceAgq"]);
+  setupField(st, "isLL", G.isLL);
+  setupField(st, "interaction", G.interaction);
+  setupField(st, "foceType", G.foceType);
+  setupField(st, "nAGQ", G.nAGQ);
+  setupField(st, "dependsF0", G.dependsF0);
+  setupField(st, "foceAgq", G.foceAgq);
   if (st.containsElementNamed("ebeTol")) {
     double v = as<double>(st["ebeTol"]);
     if (R_finite(v) && v > 0) G.ebeTol = v;
@@ -24340,6 +24346,16 @@ static bool foceAgqRFree(const std::vector<VaeOuterE> &Es, int neta) {
   return true;
 }
 
+// After the augmented solves: FOCE's skipped subjects are marked failed; false when a
+// FOCE-AGQ R moves with eta
+static bool gradPooledSolvedOk(const FoceiGradPooledSetup &G, bool isFoce,
+                               const std::vector<char> &foceSkip, std::vector<VaeOuterE> &Es) {
+  if (isFoce) {
+    for (size_t i = 0; i < Es.size() && i < foceSkip.size(); ++i) if (foceSkip[i]) Es[i].ok = false;
+  }
+  return !G.foceAgq || foceAgqRFree(Es, G.neta);
+}
+
 static bool gradPooledCore(const FoceiGradPooledSetup &G,
                            const std::vector<double> &thVals, const arma::mat &ebes,
                            const arma::mat &Oi, const arma::cube &dOiEst,
@@ -24431,10 +24447,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   std::vector<AdjSub> adjS, popS;
   if (!gradPooledSolveAll(G, thVals, ebesUse, Oi, cores, op, nsub, neta, isFoce, needE0, E0s, foceEta, foceSkip,
                           adjKeep, esNewton, Es, adjS, popS)) return false;
-  if (isFoce) {
-    for (int i = 0; i < nsub; ++i) if (foceSkip[(size_t)i]) Es[(size_t)i].ok = false;
-  }
-  if (G.foceAgq && !foceAgqRFree(Es, neta)) return declineHere(121);
+  if (!gradPooledSolvedOk(G, isFoce, foceSkip, Es)) return declineHere(121);
 
   // Swap the pool outer -> inner for the failed subjects.  The augmented solve ran under
   // the OUTER event-sensitivity shape; the difference needs the INNER problem, and the
