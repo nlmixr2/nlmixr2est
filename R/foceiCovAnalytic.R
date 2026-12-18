@@ -3071,13 +3071,14 @@
         grep("\\(0\\)=", unlist(strsplit(as.character(c(.s1, .s2, .s3)), "\n")), value = TRUE)
       ))
       .emitIc <- function(.cmt, .expr) {
-        if (.cmt %in% .s$..sensZero && !identical(.toRx(.expr), "0")) {
+        .txt <- .toRx(.expr)
+        if (.cmt %in% .s$..sensZero && !identical(.txt, "0")) {
           stop("pruned sensitivity with a nonzero initial value", call. = FALSE)
         }
-        if (identical(.toRx(.expr), "0") || .cmt %in% .icDone) {
+        if (identical(.txt, "0") || .cmt %in% .icDone) {
           character(0)
         } else {
-          paste0(.cmt, "(0)=", .toRx(.expr))
+          paste0(.cmt, "(0)=", .txt)
         }
       }
       .icL <- character(0)
@@ -3227,6 +3228,11 @@
       # precomputes solve-output column names/index maps; `cores` carries the fit's rxControl thread
       # count so the batched solves run parallel; `key` seeds the per-fit event-table reuse cache.
       .augMod <- local({
+        # the sweep model compiles at -O1: gcc -O3 takes much longer on it and the solve is as fast
+        if (!is.null(.hs)) {
+          .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
+          on.exit(options(.oO))
+        }
         # joined here so a failed background build takes this tryCatch's fallback
         .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
       })
