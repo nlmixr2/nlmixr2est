@@ -75,7 +75,8 @@ nmObjHandleControlObject.stieltjesControl <- function(control, env) {
   if (!identical(class(ctl)[1], "foceiControl")) {
     return(.foceiFamilyControlAs(ctl, target))
   }
-  .l <- unclass(ctl)
+  # a defaulted outer optimizer re-defaults for the target method (#2136)
+  .l <- .foceiDropDefaultOuterOpt(ctl)
   .src <- unclass(foceiControl())
   .keep <- vapply(
     names(.l),

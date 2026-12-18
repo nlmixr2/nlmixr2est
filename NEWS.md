@@ -252,7 +252,10 @@
   now default to `outerOpt = "nlminb"` instead of `"trust"`; the whole
   mu-referenced family keeps `nlminb` even where fast FOCEi uses `"trust"`.
   It has no analytic outer Hessian, so trust ran on BFGS updates and could
-  stop above the `nlminb` minimum (#2136).
+  stop above the `nlminb` minimum.  A control converted to another
+  focei-family method (e.g. a `foceiControl()` given to `est = "mfocei"`, or a
+  Stieltjes fit's stage 1) now re-defaults an outer optimizer the caller did
+  not choose to the target method's default (#2136).
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now
   defaults to `getOption("nlmixr2est.etaPolish", "newton")`, so a FOCEi, FOCE,
