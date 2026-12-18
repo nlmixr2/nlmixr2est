@@ -784,9 +784,11 @@ test_that("outerOpt='trust' fits and consumes the analytic outer Hessian", {
   expect_equal(fitB$env$optReturn$hessianEvaluations, 0L)
   expect_equal(fitB$objf, fitA$objf, tolerance = 1e-3)
 
-  # the default ("auto") is the BFGS update: no Hessian is asked for, the same optimum
+  # the default ("auto") is the hybrid: the exact Hessian only now and then, the same optimum
   fitD <- .nlmixr(model, d, "focei", ctl(fast = TRUE))
-  expect_equal(fitD$env$optReturn$hessianEvaluations, 0L)
+  expect_gt(fitD$env$optReturn$hessianEvaluations, 0L)
+  expect_lt(fitD$env$optReturn$hessianEvaluations, fitA$env$optReturn$hessianEvaluations)
+  expect_false(fitD$env$optReturn$hessianFallback)
   expect_equal(fitD$objf, fitA$objf, tolerance = 1e-3)
 
   # ... and it reaches the same optimum as the shipping outer optimizer
@@ -863,7 +865,7 @@ test_that("outerOpt='trust' reaches the optimum from a start that floors an omeg
   expect_true(fitT$env$optReturn$converged)
 })
 
-test_that("outerTrustHessian = \"auto\" is the BFGS update, \"analytic\" the exact Hessian", {
+test_that("outerTrustHessian = \"auto\" is the hybrid, \"bfgs\" never asks for the exact Hessian", {
   .fn <- function(x) sum(x^2)
   .gr <- function(x) 2 * x
   .box <- c(-Inf, -Inf)
@@ -874,13 +876,15 @@ test_that("outerTrustHessian = \"auto\" is the BFGS update, \"analytic\" the exa
     .seen$calls <- .seen$calls + 1L
     diag(2) * 2
   }
-  for (.m in c("auto", "bfgs")) {
-    .c <- .trustOuterCurvature(list(outerTrustHessian = .m, fast = TRUE, hessian = .hess), .fn, .gr, 1e-3, .box, .hi)
-    expect_identical(.c$method, "bfgs", info = .m)
-    .c$hessian(c(1, 1), .gr(c(1, 1)))
-    expect_identical(.c$calls, 0L, info = .m)
-  }
+  .c <- .trustOuterCurvature(list(outerTrustHessian = "bfgs", fast = TRUE, hessian = .hess), .fn, .gr, 1e-3, .box, .hi)
+  expect_identical(.c$method, "bfgs")
+  .c$hessian(c(1, 1), .gr(c(1, 1)))
+  expect_identical(.c$calls, 0L)
   expect_identical(.seen$calls, 0L)
+  for (.m in c("auto", "hybrid")) {
+    .c <- .trustOuterCurvature(list(outerTrustHessian = .m, fast = TRUE, hessian = .hess), .fn, .gr, 1e-3, .box, .hi)
+    expect_identical(.c$method, "hybrid", info = .m)
+  }
   .c <- .trustOuterCurvature(
     list(outerTrustHessian = "analytic", fast = TRUE, hessian = .hess),
     .fn,
@@ -892,7 +896,24 @@ test_that("outerTrustHessian = \"auto\" is the BFGS update, \"analytic\" the exa
   expect_identical(.c$method, "analytic")
   expect_equal(.c$hessian(c(1, 1), .gr(c(1, 1))), diag(2) * 2)
   expect_identical(.seen$calls, 1L)
-  # the one-sweep exact Hessian (opt-in) is cheap: "auto" keeps it
+  # the adjoint gradient has no exact Hessian to reseed from
+  .c <- .trustOuterCurvature(
+    list(outerTrustHessian = "auto", fast = TRUE, adjointGrad = TRUE, hessian = .hess),
+    .fn,
+    .gr,
+    1e-3,
+    .box,
+    .hi
+  )
+  expect_identical(.c$method, "bfgs")
+  # without fast = TRUE there is no exact Hessian: BFGS, said only when asked for by name
+  expect_identical(.trustOuterMethod(list(outerTrustHessian = "auto", fast = FALSE)), "bfgs")
+  expect_warning(
+    expect_identical(.trustOuterMethod(list(outerTrustHessian = "hybrid", fast = FALSE)), "bfgs"),
+    "needs fast=TRUE"
+  )
+  expect_error(foceiControl(outerOpt = "trust", outerTrustHessian = "hybrid"), "requires fast")
+  # the one-sweep exact Hessian (opt-in) is cheap: "auto" asks for it every iteration
   withr::local_options(nlmixr2est.outerHessianSweep = TRUE)
   .c <- .trustOuterCurvature(
     list(outerTrustHessian = "auto", fast = TRUE, hessian = .hess),
@@ -903,6 +924,117 @@ test_that("outerTrustHessian = \"auto\" is the BFGS update, \"analytic\" the exa
     .hi
   )
   expect_identical(.c$method, "analytic")
+})
+
+test_that("the hybrid reseeds BFGS from the exact Hessian on its first call and every fifth after", {
+  .fn <- function(x) x[1]^2 + 4 * x[2]^2
+  .gr <- function(x) c(2 * x[1], 8 * x[2])
+  .k <- 0L
+  .hess <- function(x, relStep) {
+    .k <<- .k + 1L
+    diag(c(2, 8))
+  }
+  .c <- .trustOuterCurvature(
+    list(outerTrustHessian = "hybrid", fast = TRUE, hessian = .hess),
+    .fn,
+    .gr,
+    1e-3,
+    c(-Inf, -Inf),
+    c(Inf, Inf)
+  )
+  .x <- c(1, 1)
+  .exact <- logical()
+  for (.i in 1:11) {
+    .before <- .k
+    .c$hessian(.x, .gr(.x))
+    .exact <- c(.exact, .k > .before)
+    if (.i == 1L) {
+      # the seed is the exact matrix, not the identity
+      expect_equal(.c$b, diag(c(2, 8)))
+    }
+    .x <- .x * 0.7
+  }
+  expect_identical(which(.exact), c(1L, 6L, 11L))
+  expect_identical(.c$calls, 3L)
+  expect_false(.c$fallback)
+
+  # an indefinite exact Hessian serves its step but does not seed the damped update
+  .c <- .trustOuterCurvature(
+    list(outerTrustHessian = "hybrid", fast = TRUE, hessian = function(x, relStep) diag(c(2, -1))),
+    .fn,
+    .gr,
+    1e-3,
+    c(-Inf, -Inf),
+    c(Inf, Inf)
+  )
+  expect_equal(.c$hessian(c(1, 1), .gr(c(1, 1))), diag(c(2, -1)))
+  expect_equal(.c$b, diag(2))
+})
+
+test_that("a refused exact Hessian under \"auto\" continues on BFGS without a note", {
+  .fn <- function(x) sum(x^2)
+  .gr <- function(x) 2 * x
+  .refuse <- function(x, relStep) stop("analytical outer Hessian unavailable (status -4)")
+  .c <- .trustOuterCurvature(
+    list(outerTrustHessian = "auto", fast = TRUE, hessian = .refuse),
+    .fn,
+    .gr,
+    1e-3,
+    c(-Inf, -Inf),
+    c(Inf, Inf)
+  )
+  expect_no_warning(.h <- .c$hessian(c(1, 1), .gr(c(1, 1))))
+  expect_equal(.h, diag(2))
+  expect_true(.c$fallback)
+  expect_identical(.c$method, "bfgs")
+  .c <- .trustOuterCurvature(
+    list(outerTrustHessian = "hybrid", fast = TRUE, hessian = .refuse),
+    .fn,
+    .gr,
+    1e-3,
+    c(-Inf, -Inf),
+    c(Inf, Inf)
+  )
+  expect_warning(.c$hessian(c(1, 1), .gr(c(1, 1))), "continues with BFGS")
+})
+
+test_that("the end-point check of a hybrid run asks for the exact Hessian, and differences when refused", {
+  .fn <- function(x) x[1]^2 + 4 * x[2]^2
+  .gr <- function(x) c(2 * x[1], 8 * x[2])
+  .n <- 0L
+  .hess <- function(x, relStep) {
+    .n <<- .n + 1L
+    diag(c(2, 8))
+  }
+  .cur <- .trustOuterCurvature(
+    list(outerTrustHessian = "hybrid", fast = TRUE, hessian = .hess),
+    .fn,
+    .gr,
+    1e-3,
+    c(-Inf, -Inf),
+    c(Inf, Inf)
+  )
+  .cur$b <- diag(c(1e-3, 1e-3))
+  .verify <- .trustOuterVerify(.cur, .fn, .gr, 1e-3, c(-Inf, -Inf), c(Inf, Inf))
+  .x <- c(1e-5, 1e-5)
+  expect_equal(.verify(.x, .gr(.x)), diag(c(2, 8)))
+  expect_identical(.n, 1L)
+  expect_equal(.cur$b, diag(c(2, 8)))
+  expect_identical(.cur$xPrev, .x)
+
+  # refused: the run is BFGS from here on, and the check differences the gradient
+  .cur <- .trustOuterCurvature(
+    list(outerTrustHessian = "hybrid", fast = TRUE, hessian = function(x, relStep) stop("refused")),
+    .fn,
+    .gr,
+    1e-3,
+    c(-Inf, -Inf),
+    c(Inf, Inf)
+  )
+  .verify <- .trustOuterVerify(.cur, .fn, .gr, 1e-3, c(-Inf, -Inf), c(Inf, Inf))
+  expect_warning(.h <- .verify(.x, .gr(.x)), "continues with BFGS")
+  expect_equal(.h, diag(c(2, 8)), tolerance = 1e-6)
+  expect_identical(.cur$method, "bfgs")
 })
 
 test_that("the end-point check does not call a BFGS run that stopped on a stationary point unconverged", {

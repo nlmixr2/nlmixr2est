@@ -247,8 +247,12 @@ nmTest({
       .n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust", outerTrustHessian = "analytic")),
       .full
     )
-    # trust's "auto" curvature is the BFGS update: no second-order theta-theta rows
-    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust")), .min)
+    # trust's "auto" curvature is the hybrid, which reseeds from the exact Hessian
+    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust")), .full)
+    expect_equal(
+      .n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust", outerTrustHessian = "hybrid")),
+      .full
+    )
     expect_equal(
       .n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "nlminb", outerTrustHessian = "analytic")),
       .full
@@ -277,7 +281,9 @@ nmTest({
     .custom <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       list(x = par, convergence = 0L, message = "custom")
     }
-    expect_false(.w(foceiControl(fast = TRUE, outerOpt = "trust")))
+    expect_true(.w(foceiControl(fast = TRUE, outerOpt = "trust")))
+    expect_true(.w(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "hybrid")))
+    expect_false(.w(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "hybrid")))
     withr::with_options(
       list(nlmixr2est.outerHessianSweep = TRUE),
       expect_true(.w(foceiControl(fast = TRUE, outerOpt = "trust")))
@@ -313,10 +319,7 @@ nmTest({
       .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")),
       .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))
     )
-    expect_identical(
-      .dg(foceiControl(fast = TRUE, outerOpt = "trust")),
-      .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))
-    )
+    expect_identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "trust")))
   })
 
   test_that("the analytic outer Hessian agrees with finite differences of the analytic gradient, also after a gradient-only fit of the model", {
