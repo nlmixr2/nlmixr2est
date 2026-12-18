@@ -379,6 +379,29 @@ test_that("the collapsed expansion writes phi_ik = mu + b_i + c_ik", {
   expect_equal(rxUiGet.saemOmegaPool(list(.exp)), c(0L, 0L, 1L, 1L))
 })
 
+test_that(".saemIovCollapsedSe is the SE of the mean over K copies, per theta (#2007)", {
+  .nm <- c("rx.tcl.1", "rx.tcl.2", "rx.tcl.3", "rx.tv.1", "rx.tv.2", "rx.tv.3")
+  .cov <- matrix(0.001, 6, 6, dimnames = list(.nm, .nm))
+  diag(.cov) <- c(0.004, 0.005, 0.006, 0.01, 0.02, 0.03)
+  .copies <- list(tcl = .nm[1:3], tv = .nm[4:6], tka = "rx.tka.1")
+  .se <- .saemIovCollapsedSe(.copies, .cov)
+  expect_equal(.se[["tcl"]], sqrt(0.015 + 6 * 0.001) / 3)
+  expect_equal(.se[["tv"]], sqrt(0.06 + 6 * 0.001) / 3)
+  # a copy the covariance lacks gives no SE rather than a partial one
+  expect_true(is.na(.se[["tka"]]))
+  expect_true(is.na(.saemIovCollapsedSe(.copies["tcl"], NULL)[["tcl"]]))
+})
+
+test_that("the collapsed copies carry their own theta's backTransform (#2007)", {
+  .ui <- rxode2::rxUiDecompress(.twoLevelModel())
+  .ini <- .ui$iniDf
+  .ini$backTransform[.ini$name == "tka"] <- "exp"
+  .ui$iniDf <- .ini
+  .exp <- .saemIovExpandUiCollapsed(.ui, .saemIovInfo(.ui, .twoLevelData()))
+  .bt <- .exp$iniDf$backTransform[.exp$iniDf$name %in% c("rx.tcl.1", "rx.tcl.2")]
+  expect_equal(.bt, c(NA_character_, NA_character_))
+})
+
 test_that(".saemIovCollapsedParts splits the CS block into Omega and Psi", {
   .nm <- c("rx.eta.cl.1", "rx.eta.cl.2")
   .om <- matrix(c(0.4, 0.3, 0.3, 0.4), 2, dimnames = list(.nm, .nm))
@@ -391,6 +414,109 @@ test_that(".saemIovCollapsedParts splits the CS block into Omega and Psi", {
   expect_equal(.p$theta[["iov.cl"]], 1.2)
   expect_equal(.p$omega[["iov.cl"]], 0.3) # the off-diagonal IS Omega
   expect_equal(.p$psi[["iov.cl"]], 0.4 - 0.3) # diagonal minus off-diagonal
+})
+
+test_that(".saemIovRestoreParFixed reports the copies as the user's theta (#2007)", {
+  .ui <- rxode2::rxUiDecompress(.twoLevelModel())
+  .ui$iniDf <- local({
+    .ini <- .ui$iniDf
+    .ini$est[.ini$name == "eta.cl"] <- 0.04
+    .ini
+  })
+  .rows <- c("tka", "tv", "add.sd", "rx.tcl.1", "rx.tcl.2")
+  .pf <- data.frame(
+    Estimate = c(0.3, 3.4, 1, 1.05, 1.05),
+    SE = c(0.1, 0.05, 0.05, 0.07, 0.08),
+    `%RSE` = NA_real_,
+    `Back-transformed` = c(exp(0.3), exp(3.4), 1, exp(1.05), exp(1.05)),
+    `CI Lower` = NA_real_,
+    `CI Upper` = NA_real_,
+    `BSV(CV%)` = c(40, 13, NA, 22, 22),
+    `Shrink(SD)%` = c(1, 16, NA, -1.5, 5.4),
+    row.names = .rows,
+    check.names = FALSE
+  )
+  .cov <- diag(c(0.01, 0.0025, 0.0025, 0.0049, 0.0064))
+  dimnames(.cov) <- list(.rows, .rows)
+  .cov["rx.tcl.1", "rx.tcl.2"] <- .cov["rx.tcl.2", "rx.tcl.1"] <- 0.003
+  .env <- new.env(parent = emptyenv())
+  .env$ui <- .ui
+  .env$parFixedDf <- .pf
+  .env$parFixed <- .updateParFixedApplySig(.pf, digits = 3L, ci = 0.95, fixedNames = character(0))
+  .env$cov <- .cov
+  .env$control <- list(ci = 0.95, sigdigTable = 3L)
+  .info <- list(
+    levels = c(1, 2),
+    origIniDf = .ui$iniDf,
+    pars = data.frame(iov = "iov.cl", theta = "tcl", eta = "eta.cl", stringsAsFactors = FALSE)
+  )
+  .parts <- list(theta = c(iov.cl = 1.05))
+  .saemIovRestoreParFixed(.env, .info, .parts)
+
+  .df <- .env$parFixedDf
+  # one row on the user's name, in the user's theta order
+  expect_equal(rownames(.df), c("tka", "tcl", "tv", "add.sd"))
+  expect_equal(rownames(.env$parFixed), rownames(.df))
+  expect_equal(.df["tcl", "Estimate"], 1.05)
+  # the SE of the copies' shared mean, by the delta method
+  .se <- sqrt(0.0049 + 0.0064 + 2 * 0.003) / 2
+  expect_equal(.df["tcl", "SE"], .se)
+  expect_equal(.df["tcl", "%RSE"], .se / 1.05 * 100)
+  expect_equal(.df["tcl", "Back-transformed"], exp(1.05))
+  expect_equal(.df["tcl", "CI Lower"], exp(1.05 - stats::qnorm(0.975) * .se))
+  expect_equal(.df["tcl", "CI Upper"], exp(1.05 + stats::qnorm(0.975) * .se))
+  # BSV from the restored between-subject eta, not an occasion copy's
+  expect_equal(.df["tcl", "BSV(CV%)"], sqrt(exp(0.04) - 1) * 100)
+  expect_true(is.na(.df["tcl", "Shrink(SD)%"]))
+  # the other rows are untouched
+  expect_equal(.df[c("tka", "tv", "add.sd"), ], .pf[c("tka", "tv", "add.sd"), ])
+  # a later setCov() refresh reaches the restored row too
+  .updateParFixedRefreshSeFromCov(.env, .cov * 4)
+  expect_equal(.env$parFixedDf["tcl", "SE"], 2 * .se)
+  expect_equal(.env$parFixedDf["tka", "SE"], 0.2)
+  expect_equal(.env$parFixedDf["tcl", "CI Upper"], exp(1.05 + stats::qnorm(0.975) * 2 * .se))
+})
+
+test_that(".saemIovRestoreParFixed keeps the label and FIXED marks, and skips a missing mean (#2007)", {
+  .ui <- rxode2::rxUiDecompress(.twoLevelModel())
+  .ini <- .ui$iniDf
+  .ini$label[.ini$name == "tcl"] <- "Clearance"
+  .rows <- c("tka", "rx.tcl.1", "rx.tcl.2")
+  .pf <- data.frame(
+    Parameter = NA_character_,
+    Estimate = c(0.3, 1.05, 1.05),
+    SE = c(0.1, NA, NA),
+    `%RSE` = NA_real_,
+    `Back-transformed` = c(exp(0.3), exp(1.05), exp(1.05)),
+    `CI Lower` = NA_real_,
+    `CI Upper` = NA_real_,
+    row.names = .rows,
+    check.names = FALSE
+  )
+  .mk <- function() {
+    .env <- new.env(parent = emptyenv())
+    .env$ui <- .ui
+    .env$parFixedDf <- .pf
+    .env$parFixed <- .updateParFixedApplySig(.pf, digits = 3L, ci = 0.95, fixedNames = c("rx.tcl.1", "rx.tcl.2"))
+    .env$control <- list(ci = 0.95, sigdigTable = 3L)
+    .env
+  }
+  .info <- list(
+    levels = c(1, 2),
+    origIniDf = .ini,
+    pars = data.frame(iov = "iov.cl", theta = "tcl", eta = "eta.cl", stringsAsFactors = FALSE)
+  )
+  .env <- .mk()
+  .saemIovRestoreParFixed(.env, .info, list(theta = c(iov.cl = 1.05)))
+  expect_equal(rownames(.env$parFixedDf), c("tka", "tcl"))
+  expect_equal(.env$parFixedDf["tcl", "Parameter"], "Clearance")
+  expect_equal(.env$parFixed["tcl", "SE"], "FIXED")
+  expect_equal(.env$parFixed["tcl", "Parameter"], "Clearance")
+
+  # no shared mean recovered: the copies stay rather than an NA estimate
+  .env <- .mk()
+  .saemIovRestoreParFixed(.env, .info, list(theta = c(iov.cl = NA_real_)))
+  expect_equal(rownames(.env$parFixedDf), .rows)
 })
 
 test_that(".saemIovInfo takes the occasion level from the base condition", {
@@ -441,7 +567,7 @@ test_that(".saemIovInfo takes the occasion level from the base condition", {
   expect_identical(.i$etaNames$iov.cl, c("rx.iov.cl.1", "rx.iov.cl.2"))
 })
 
-test_that("saem refuses a prior on an occasion variance before the IOV rewrite drops it (#1319)", {
+test_that("saem carries a prior on an occasion variance through the IOV rewrite (#1319, #1988)", {
   # nolint start: object_usage_linter. rxode2 ini()/model() are NSE blocks.
   .pr <- function() {
     ini({
@@ -467,16 +593,25 @@ test_that("saem refuses a prior on an occasion variance before the IOV rewrite d
     which(.h == ".nlmixr0preProcessAssertNoPriors") < min(which(.h %in% c(".uiApplyIov", ".uiApplyIovTwoLevel")))
   )
   .ui <- rxode2::rxUiDecompress(.pr())
-  expect_error(.nlmixr0preProcessAssertNoPriors(.ui, "saem", .twoLevelData(), saemControl()), "iov.cl")
+  # saem reads the prior off the original ui (.likPenaltyPriorUi())
+  expect_null(.nlmixr0preProcessAssertNoPriors(.ui, "saem", .twoLevelData(), saemControl()))
+  # except under the collapsed rewrite, which splits the mu thetas per occasion
+  expect_error(
+    .nlmixr0preProcessAssertNoPriors(.ui, "saem", .twoLevelData(), saemControl(iovMethod = "collapsed")),
+    "collapsed"
+  )
+  expect_null(
+    .nlmixr0preProcessAssertNoPriors(
+      .ui,
+      "saem",
+      .twoLevelData(),
+      saemControl(iovMethod = "collapsed", priorMethod = "none")
+    )
+  )
   # a method that takes theta priors may keep the rewrite's magnitude theta
   expect_null(.nlmixr0preProcessAssertNoPriors(.ui, "focei", .twoLevelData(), foceiControl()))
   # simulating a model is not estimating it
   expect_null(.nlmixr0preProcessAssertNoPriors(.ui, "rxSolve", .twoLevelData(), NULL))
-  for (.m in c("theta", "twoLevel", "collapsed")) {
-    expect_error(
-      suppressWarnings(nlmixr2(.pr(), .twoLevelData(), "saem", saemControl(print = 0, iovMethod = .m))),
-      "prior",
-      label = .m
-    )
-  }
+  # a method that takes no priors still refuses before the rewrite drops it
+  expect_error(.nlmixr0preProcessAssertNoPriors(.ui, "nlme", .twoLevelData(), NULL), "iov.cl")
 })

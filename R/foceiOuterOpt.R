@@ -9,7 +9,9 @@
 #' @param fun the optimizer: `function(par, fn, gr, lower, upper, control, ...)`
 #'   minimizing `fn` from `par` within the bounds, returning a list with the
 #'   final parameters `x` and, optionally, `convergence` (0 for success) and
-#'   `message`.  `control` is the `foceiControl()` list.
+#'   `message`.  `control` is the `foceiControl()` list; its `hessian`
+#'   function stops with an error for a registered optimizer, since the
+#'   second-order outer sensitivities are not built for it.
 #' @param gradient `TRUE` when `fun` uses `gr`.  A derivative-free optimizer
 #'   turns `fast = TRUE` off (the analytic gradient would be unused), and with
 #'   `fast = TRUE` a gradient-based optimizer is replaced by
