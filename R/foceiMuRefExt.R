@@ -53,7 +53,9 @@
     lapply(seq_len(nrow(.thRow)), function(.i) c(.thRow$lower[.i], .thRow$upper[.i])),
     paste0("THETA_", .thRow$ntheta, "_")
   )
-  .okSyms <- c(.thAll, .fixedTh, constCovs)
+  # an estimated IOV magnitude can sit on its lower bound 0, a pole of any scale it divides
+  .iovMag <- paste0("THETA_", .ini$ntheta[!is.na(.ini$ntheta) & grepl("^nlmixr2iov", .ini$backTransform)], "_")
+  .okSyms <- setdiff(c(.thAll, .fixedTh, constCovs), setdiff(.iovMag, .fixedTh))
   # symengine keeps symbols that cancel inside a function argument; drop one only when dc/dsym == 0
   .dropInert <- function(.x) {
     for (.v in setdiff(.rxFoceiCarryFreeSyms(.x), .okSyms)) {

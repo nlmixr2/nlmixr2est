@@ -274,6 +274,10 @@ nmTest({
     expect_named(.m, "THETA_2_")
     # c = 1/(tcl + kappa.cl) reads the occasion eta: refused
     expect_length(.extMap(.extUi(.iovMod("cl <- exp(eta.cl) * (tcl + kappa.cl)"), constCovs = "PMA")), 0L)
+    # b folds onto the occasion eta only with scale 1/|magnitude|, which has a pole at its lower bound 0
+    .m <- .extMap(.extUi(.iovMod("cl <- tcl * exp(eta.cl) + kappa.cl + b * (occ == 1)", "b <- 0.1"), constCovs = "PMA"))
+    expect_false("THETA_4_" %in% names(.m))
+    expect_true("THETA_2_" %in% names(.m))
     .d <- .iovData()
     .cols <- .extCompare(
       .iovMod(paste0(sub("eta.cl)", "eta.cl + kappa.cl)", .mat, fixed = TRUE)), .matIni),
