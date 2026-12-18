@@ -533,7 +533,8 @@ fit uses \code{fast=FALSE}.}
 sensitivity models leave out structurally zero sensitivity states (zero
 initial value, no direct parameter term and depending only on other zero
 states), for example the depot's sensitivity to clearance.  The default is
-\code{getOption("nlmixr2est.sensPrune", fast)} (once \code{fast="auto"} resolves), so the fast gradient prunes.  It needs an rxode2 whose
+\code{getOption("nlmixr2est.sensPrune", fast)} (once \code{fast="auto"}
+resolves), so the fast gradient prunes.  It needs an rxode2 whose
 \code{.rxSens()} has \code{prune=}; otherwise it has no effect.
 \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
 data with replace/multiply events or a compartment turned off, and fits with a
