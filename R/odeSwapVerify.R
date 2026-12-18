@@ -18,6 +18,17 @@
 #' @noRd
 .odeSwapInfo <- function() odeSwapInfo_()
 
+#' Keep the live solve's d/dt() call count before an estimation frees it
+#'
+#' Read back with `nlmixr2global$poolDadtN`; tests use it to see a model's
+#' Jacobian band reach the estimation's solves.
+#' @return the count, invisibly
+#' @noRd
+.odeSwapDadtSnapshot <- function() {
+  nlmixr2global$poolDadtN <- tryCatch(odeSwapInfo_()$dadtN, error = function(e) NA_real_)
+  invisible(nlmixr2global$poolDadtN)
+}
+
 #' Pool decision for a hypothetical set of models.
 #'
 #' Pure: takes the per-model state and lhs counts directly, so the tie-break and

@@ -3407,6 +3407,47 @@ struct LikInner0DensityOnly {
 static std::atomic<int> _likDensityOnlyN(0);
 int likDensityOnlyN() { return _likDensityOnlyN.load(std::memory_order_relaxed); }
 
+static std::atomic<int> _likInner0TrialDepth(0);
+static std::atomic<int> _likTrialRelaxN(0);
+static std::atomic<int> _likTrialScopeN(0);
+void likInner0TrialBegin() {
+  _likInner0TrialDepth.fetch_add(1, std::memory_order_relaxed);
+  _likTrialScopeN.fetch_add(1, std::memory_order_relaxed);
+}
+void likInner0TrialEnd() { _likInner0TrialDepth.fetch_sub(1, std::memory_order_relaxed); }
+int likTrialRelaxN() { return _likTrialRelaxN.load(std::memory_order_relaxed); }
+int likTrialScopeN() { return _likTrialScopeN.load(std::memory_order_relaxed); }
+
+// Solve `slot` for one subject, retrying a bad solve with only this subject's
+// tolerance loosened (the global factor races under a subject-parallel loop) and
+// putting the factor back afterwards: the loosening ends with this solve.
+static inline int likInner0ScopedRetry(rx_solving_options *op, rx_solving_options_ind *ind,
+                                       int slot, int rxId) {
+  struct TolRestore {
+    rx_solving_options_ind *ind; double tol0;
+    ~TolRestore() { setIndTolFactor(ind, tol0); }
+  } restore{ind, getIndTolFactor(ind)};
+  DensityRetryHooks hk;
+  int sticky = 0;
+  return odeSwapSolveRetry(op, ind, sticky, [&]{ odeSwapSolveInd(slot, rxId); },
+                           foceiRetryOpts(odeRelaxInd), hk);
+}
+
+// The inner-model solve.  A trial point's retry must not loosen the tolerances
+// the rest of the fit solves at (#1940), so it is scoped to the subject.
+static inline int likInner0InnerSolve(rx_solving_options *op, rx_solving_options_ind *ind,
+                                      focei_ind *fInd, int rxId) {
+  if (_likInner0TrialDepth.load(std::memory_order_relaxed) > 0) {
+    int j = likInner0ScopedRetry(op, ind, odeSlotInner, rxId);
+    if (j > 0) _likTrialRelaxN.fetch_add(1, std::memory_order_relaxed);
+    return j;
+  }
+  FoceiRetryHooks hk;
+  return odeSwapSolveRetry(op, ind, fInd->stickyRecalcN2,
+                           [&]{ odeSwapSolveInd(odeSlotInner, rxId); },
+                           foceiRetryOpts(odeRelaxGlobal), hk);
+}
+
 static inline bool likDensityBaseOk() {
   return op_focei.fo == 0 && op_focei.neta > 0 && op_focei.predFOffset < 0 &&
     _nlmixrNContrib == 0 && !op_focei.freezeOde;
@@ -3522,21 +3563,12 @@ double likInner0(double *eta, int id) {
       // subject (the global factor races in the parallel E-step) and only for this
       // solve: its own counter, and the subject's factor is put back afterwards.
       neqGuard.reset(new OdeSwapScope(dSlot, ind, op));
-      DensityRetryHooks _hk;
-      const double _tol0 = getIndTolFactor(ind);
-      int _sticky = 0;
-      j = odeSwapSolveRetry(op, ind, _sticky,
-                            [&]{ odeSwapSolveInd(dSlot, _rxId); },
-                            foceiRetryOpts(odeRelaxInd), _hk);
-      setIndTolFactor(ind, _tol0);
+      j = likInner0ScopedRetry(op, ind, dSlot, _rxId);
       predSolve = true;
       _likDensityOnlyN.fetch_add(1, std::memory_order_relaxed);
     } else if (fInd->doFD == 0) {
       neqGuard.reset(new OdeSwapScope(odeSlotInner, ind, op));
-      FoceiRetryHooks _hk;
-      j = odeSwapSolveRetry(op, ind, fInd->stickyRecalcN2,
-                            [&]{ odeSwapSolveInd(odeSlotInner, _rxId); },
-                            foceiRetryOpts(odeRelaxGlobal), _hk);
+      j = likInner0InnerSolve(op, ind, fInd, _rxId);
     } else {
       // Inner sensitivity solve failed; fall back to perturbing the simpler
       // prediction model, keeping the neq override alive through likInner0's
@@ -7995,6 +8027,31 @@ static inline double foceiPriorObjTerm() {
   std::vector<double> gradTheta;
   return -2.0 * foceiPriorEval(gradTheta);
 }
+
+// Built-in "prior" likelihood penalty: -2*log p(theta, omega) of the
+// rx_prior_spec_t in ctx->data, for methods (saem) whose M-steps take the
+// prior through the penalty table rather than op_focei.priorSpec.
+static double penPriorPop(nlmixrPenPop *p, const nlmixrPenCtx *ctx) {
+  const rx_prior_spec_t *spec = (const rx_prior_spec_t *)ctx->data;
+  if (spec == NULL) return 0.0;
+  const bool om = priorSpecHasOmegaTerm(spec);
+  // an omega prior with no omega to read cannot be evaluated
+  if (om && (p->neta <= 0 || p->omega == NULL)) return R_PosInf;
+  std::vector<double> gTh((size_t)p->ntheta, 0.0);
+  const int ne = om ? p->neta : 0;
+  std::vector<double> gOm((size_t)ne * (size_t)ne, 0.0);
+  double lp = rxPriorLogDensityEval(spec, p->theta, p->ntheta, om ? p->omega : NULL, ne,
+                                    gTh.data(), ne > 0 ? gOm.data() : NULL);
+  if (!std::isfinite(lp)) return R_PosInf;
+  if (p->dObj_dtheta != NULL) {
+    for (int t = 0; t < p->ntheta; ++t) p->dObj_dtheta[t] -= 2.0 * gTh[(size_t)t];
+  }
+  return -2.0 * lp;
+}
+static const nlmixrLikPenalty _penPrior = {
+  NLMIXR_PEN_ABI, NLMIXR_PEN_IN_OBJF, "prior", NULL, penPriorPop, NULL};
+
+extern "C" const nlmixrLikPenalty *nlmixrPenPriorBuiltin(void) { return &_penPrior; }
 
 // -2*d(log p(theta))/dtheta[j], folded into gp -- the analytic outer
 // gradient's optimizer-parameter-indexed, NATURAL-scale accumulator, the
@@ -22913,15 +22970,27 @@ static const arma::mat &gradEtaHatRef() { return _gradEtaHat; }
 
 // Subject i's inverse inner Hessian and (unless gradInnerScore is off, when the caller
 // etas are not modes) its inner score s_i into Sres.col(i).  FALSE declines the gradient.
-static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma::mat &ebes,
-                             int i, int neta, arma::mat &hi, arma::mat &Sres) {
-  if (!E.ok) return false;                      // no per-subject FD for ll(): decline whole
+static arma::mat llSubjectH(const VaeOuterE &E, const arma::mat &Oi, int neta) {
   arma::mat H = Oi;
   for (int l = 0; l < neta; ++l)
     for (int m = 0; m < neta; ++m) H(l, m) -= arma::accu(E.A.slice(m).col(l));
+  return H;
+}
+static bool llHPd(const arma::mat &H) {
   arma::vec ev;
-  if (!H.is_finite() || !arma::eig_sym(ev, arma::symmatu(H)) || ev.min() <= 0.0)
-    return false;                               // not PD: the inner mode is not a maximum
+  return H.is_finite() && arma::eig_sym(ev, arma::symmatu(H)) && ev.min() > 0.0;
+}
+// At a caller-supplied point there is no objective value to read, so the penalty is decided
+// there: a solved subject whose inner Hessian is not positive definite has no finite Laplace
+// likelihood.  A failed solve (E.ok false, which covers a non-finite log-density) still declines.
+static bool llSubjectPenalizedAt(const VaeOuterE &E, const arma::mat &Oi, int neta) {
+  return E.ok && !llHPd(llSubjectH(E, Oi, neta));
+}
+static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma::mat &ebes,
+                             int i, int neta, arma::mat &hi, arma::mat &Sres) {
+  if (!E.ok) return false;                      // no per-subject FD for ll(): decline whole
+  const arma::mat H = llSubjectH(E, Oi, neta);
+  if (!llHPd(H)) return false;                  // not PD: the inner mode is not a maximum
   if (!arma::inv_sympd(hi, arma::symmatu(H))) return false;
   if (!gradInnerScore) return true;
   arma::vec sr = Oi * ebes.row(i).t();
@@ -23001,7 +23070,7 @@ static bool foceiFlagSubjects(const std::vector<char> &pen, std::vector<VaeOuter
 }
 // flags the penalized subjects; analyticOuterGrad counts them (fit$env$nPenalSubjGrad) and warns
 // once, only when the evaluation succeeds
-// (a caller-supplied point, gradInnerScore off, keeps every subject: lik[0] is the objective's point only)
+// (a caller-supplied point, gradInnerScore off, is not read from lik[0]: that is the objective's point only)
 static void foceiPenalSubjects(int nsub, std::vector<char> &pen) {
   pen.assign((size_t)nsub, 0);
   op_focei.curPenalSubj = 0;
@@ -23033,7 +23102,7 @@ struct LlGradCtx {
   arma::cube etaPCov;                           // d eta-hat / d (theta, omega), for the covariance
   std::vector<char> dir3, exactP;
   // penalized by the objective: no term in the gradient.  lik[0] describes the objective's
-  // point only; a caller-supplied point (foceiGradPooledDirect_) keeps every subject.
+  // point only; at a caller-supplied point (foceiGradPooledDirect_) it is decided after the solve.
   std::vector<char> pen;
   LlGradCtx(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
             const arma::mat &ebes, const arma::mat &Oi, const arma::cube &dOiEst,
@@ -23071,8 +23140,9 @@ static double llGradTrDH(const LlGradCtx &c, int i, const arma::vec &sh, int s) 
 // block is missing or not finite.
 static bool llGradSubjects(LlGradCtx &c) {
   for (int i = 0; i < c.nsub; ++i) {
-    if (c.pen[(size_t)i]) { c.Hi[(size_t)i].zeros(c.neta, c.neta); continue; }   // a constant of the objective
     const VaeOuterE &E = c.Es[(size_t)i];
+    if (!gradInnerScore && llSubjectPenalizedAt(E, c.Oi, c.neta)) c.pen[(size_t)i] = 1;
+    if (c.pen[(size_t)i]) { c.Hi[(size_t)i].zeros(c.neta, c.neta); continue; }   // a constant of the objective
     if (!llSubjectHiScore(E, c.Oi, c.ebes, i, c.neta, c.Hi[(size_t)i], c.Sres)) return false;
     if (c.eta3) c.eta3 = (int)E.A3.n_cols == c.neta * c.neta * c.G.nd && E.A3.is_finite();
   }
@@ -23288,6 +23358,7 @@ struct GradPooledBlocks {
   arma::mat Rsig;
   arma::cube RsigDir;
   arma::mat dvSens;              // empty unless hasLam
+  arma::mat limSens;             // dLIMIT'/dlambda; empty unless hasLam and hasCens
   arma::ivec cens;               // empty unless hasCens
   arma::vec lim;
   arma::mat aRe, aRc, R0sig;     // FOCE only
@@ -23318,16 +23389,39 @@ static bool gradPooledStackFoce(GradPooledBlocks &B, const VaeOuterE &E,
 
 // CENS / LIMIT for one observation, on the transformed scale.  Takes the output vectors
 // rather than a stack struct so both stacked layouts share the one implementation.
+// dLimOut (when given) takes dLIMIT'/dlambda.
 static void gradPooledObsCens(rx_solving_options_ind *ind, int kk, int row, bool hasT,
                               double yj, double lam, double lo, double hi,
-                              arma::ivec &censOut, arma::vec &limOut) {
+                              arma::ivec &censOut, arma::vec &limOut, double *dLimOut) {
   censOut[row] = hasRxCens(rx) ? getIndCens(ind, kk) : 0;
   double lim = NA_REAL;
   if (hasRxLimit(rx)) {
     lim = getIndLimit(ind, kk);
-    if (!ISNA(lim) && R_FINITE(lim) && hasT) lim = _powerD(lim, lam, (int)yj, lo, hi);
+    if (!ISNA(lim) && R_FINITE(lim) && hasT) {
+      if (dLimOut != NULL) *dLimOut = _powerDLambda(lim, lam, (int)yj, lo, hi);
+      lim = _powerD(lim, lam, (int)yj, lo, hi);
+    }
   }
   limOut[row] = lim;
+}
+
+// Puts a lambda derivative v into every lambda direction column of row `row`.
+static void gradPooledLamFill(arma::mat &M, int row, const std::vector<int> &lamDir, double v) {
+  const int nd = (int)M.n_cols;
+  for (size_t L = 0; L < lamDir.size(); ++L) {
+    int d = lamDir[L] - 1;
+    if (d >= 0 && d < nd) M(row, d) = v;
+  }
+}
+
+// CENS / LIMIT for one stacked row, and with lambda estimated dLIMIT'/dlambda.
+static void gradPooledStackCens(const FoceiGradPooledSetup &G, GradPooledBlocks &B,
+                                rx_solving_options_ind *ind, int kk, int row,
+                                double yj, double lam, double lo, double hi) {
+  double dLim = 0.0;
+  gradPooledObsCens(ind, kk, row, G.hasT, yj, lam, lo, hi, B.cens, B.lim,
+                    B.hasLam ? &dLim : NULL);
+  if (dLim != 0.0) gradPooledLamFill(B.limSens, row, G.lamDir, dLim);
 }
 
 // DV / CENS / LIMIT for one subject, straight from the individual -- the inner problem
@@ -23335,7 +23429,6 @@ static void gradPooledObsCens(rx_solving_options_ind *ind, int kk, int row, bool
 // with.  Accumulates the DV-transform Jacobian into jacSum.
 static bool gradPooledStackDv(const FoceiGradPooledSetup &G, GradPooledBlocks &B,
                               const VaeOuterE &E, int i, int o0, int n, double &jacSum) {
-  const int nd = (int)B.a.n_cols;
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(i));
   int ko = 0;
   for (int q = 0; q < getIndNallTimes(ind) && ko < n; ++q) {
@@ -23346,16 +23439,10 @@ static bool gradPooledStackDv(const FoceiGradPooledSetup &G, GradPooledBlocks &B
     gradPooledObsTrans(E, ko, G.hasT, yj, lam, lo, hi);
     B.y[o0 + ko] = G.hasT ? _powerD(dv, lam, (int)yj, lo, hi) : dv;
     if (B.hasLam) {
-      double dvs = _powerDLambda(dv, lam, (int)yj, lo, hi);
-      for (size_t L = 0; L < G.lamDir.size(); ++L) {
-        int d = G.lamDir[L] - 1;
-        if (d >= 0 && d < nd) B.dvSens(o0 + ko, d) = dvs;
-      }
+      gradPooledLamFill(B.dvSens, o0 + ko, G.lamDir, _powerDLambda(dv, lam, (int)yj, lo, hi));
       jacSum += _powerDL(dv, lam, (int)yj, lo, hi);
     }
-    if (B.hasCens) {
-      gradPooledObsCens(ind, kk, o0 + ko, G.hasT, yj, lam, lo, hi, B.cens, B.lim);
-    }
+    if (B.hasCens) gradPooledStackCens(G, B, ind, kk, o0 + ko, yj, lam, lo, hi);
     ko++;
   }
   if (ko != n) return declineHere(15);
@@ -23403,6 +23490,7 @@ static bool gradPooledBlocksSize(const FoceiGradPooledSetup &G,
   B.cens.zeros(B.hasCens ? totObs : 0);
   B.lim.set_size(B.hasCens ? totObs : 0);
   if (B.hasCens) B.lim.fill(NA_REAL);
+  B.limSens.zeros(B.hasLam && B.hasCens ? totObs : 0, B.hasLam && B.hasCens ? nd : 0);
   gradPooledBlocksSizeFoce(G, needE0, isFoce, nd, nsg, B);
   return true;
 }
@@ -23453,6 +23541,8 @@ static bool gradPooledAgqNodes(const FoceiGradPooledSetup &G,
                                arma::mat &qx, arma::mat &qw,
                                std::vector< std::vector<VaeOuterE> > &Ek) {
   if (nn <= 0 || op_focei.aqx == NULL || op_focei.aqw == NULL) return declineHere(16);
+  // the AGQ kernel does not move a LIMIT with lambda (#2043)
+  if (arma::any(arma::vectorise(observations.limSens) != 0.0)) return declineHere(32);
   qx = arma::mat(op_focei.aqx, nn, neta, false, true);
   qw = arma::mat(op_focei.aqw, nn, neta, false, true);
   std::vector<arma::mat> GinvL((size_t)nsub);
@@ -24229,6 +24319,12 @@ static bool gradPooledSolveAll(const FoceiGradPooledSetup &G, const std::vector<
   op_focei.nAdjSeeded++;
   return true;
 }
+// Rows o0..o1 of a per-observation block, or an (o1-o0+1) x 0 matrix when it has no columns.
+static arma::mat subjectRowsOrEmpty(const arma::mat &M, int o0, int o1) {
+  if (M.n_cols == 0) return arma::mat(o1 - o0 + 1, 0);
+  return M.rows(o0, o1);
+}
+
 static bool gradPooledCore(const FoceiGradPooledSetup &G,
                            const std::vector<double> &thVals, const arma::mat &ebes,
                            const arma::mat &Oi, const arma::cube &dOiEst,
@@ -24395,10 +24491,11 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       int o0 = off[i], o1 = off[i + 1] - 1;
       arma::mat ai = B.a.rows(o0, o1), aRi = B.aR.rows(o0, o1);
       arma::cube Ai = B.A.rows(o0, o1), ARi = B.AR.rows(o0, o1);
-      arma::mat Rsigi = (nsg > 0) ? arma::mat(B.Rsig.rows(o0, o1)) : arma::mat(o1 - o0 + 1, 0);
+      arma::mat Rsigi = subjectRowsOrEmpty(B.Rsig, o0, o1);
       arma::cube RsigDiri = (nsg > 0) ? arma::cube(B.RsigDir.rows(o0, o1)) :
         arma::cube(o1 - o0 + 1, nd, 0);
-      arma::mat dvi = B.hasLam ? arma::mat(B.dvSens.rows(o0, o1)) : arma::mat(o1 - o0 + 1, 0);
+      arma::mat dvi = subjectRowsOrEmpty(B.dvSens, o0, o1);
+      arma::mat limSi = subjectRowsOrEmpty(B.limSens, o0, o1);
       arma::ivec censi = B.hasCens ? arma::ivec(B.cens.subvec(o0, o1)) : arma::ivec();
       arma::vec limi = B.hasCens ? arma::vec(B.lim.subvec(o0, o1)) : arma::vec();
       arma::vec gi; arma::mat etaPi;
@@ -24428,7 +24525,8 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                                B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
                                aN, aRN, RsigN, fN, RN, qx, qw,
                                ebesUse.row(i).t(), Oi, dOiEst, tr28,
-                               neta, nth, nsg, nom, dirThV, sigColV, gi, etaPi, okI, censi, limi, G.censOpt);
+                               neta, nth, nsg, nom, dirThV, sigColV, gi, etaPi, okI, censi, limi, G.censOpt,
+                               op_focei.aqLow, op_focei.aqHi);
         // The AGQ kernel reports failure rather than throwing (non-PD H0 at a node, a
         // non-finite log-weight).  A subject the quadrature could not assemble makes the
         // whole gradient wrong, not just that column, so poison it and let the finite
@@ -24440,7 +24538,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
         arma::mat aRei = B.aRe.rows(o0, o1), aRci = B.aRc.rows(o0, o1);
         arma::mat R0sigi = (nsg > 0) ? arma::mat(B.R0sig.rows(o0, o1)) : arma::mat(o1 - o0 + 1, 0);
         arma::vec lagLamF;
-        foceiGradSubjectFoceFR_(ai, Ai, aRei, aRci, R0sigi, dvi, censi, limi,
+        foceiGradSubjectFoceFR_(ai, Ai, aRei, aRci, R0sigi, dvi, limSi, censi, limi,
                                 B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
                                 ebesUse.row(i).t(), Oi, dOiEst, tr28,
                                 neta, nth, nsg, nom, dirThV, sigColV, B.fp, gi, etaPi, G.censOpt,
@@ -24454,7 +24552,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                                 neta, nd + nsg, nth + nsg, nom, dirP, gi, etaPi, gradInnerScore);
       } else {
         arma::vec lagLam;
-        foceiGradSubjectFR_(ai, Ai, aRi, ARi, Rsigi, RsigDiri, dvi, censi, limi, G.censOpt,
+        foceiGradSubjectFR_(ai, Ai, aRi, ARi, Rsigi, RsigDiri, dvi, limSi, censi, limi, G.censOpt,
                             B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
                             ebesKer.row(i).t(), Oi, dOiEst, tr28,
                             neta, nth, nsg, nom, dirThV, sigColV, gi, etaPi, gradInnerScore,
@@ -25780,6 +25878,32 @@ NumericMatrix npBuildPsi(NumericMatrix etaPoints, int cores) {
   NumericMatrix out(psi.n_rows, psi.n_cols);
   std::copy(psi.begin(), psi.end(), out.begin());
   return out;
+}
+
+//' Build Psi, optionally as a trial evaluation, and report the tolerances after
+//'
+//' @param etaPoints support points, one per row
+//' @param cores number of OpenMP threads
+//' @param trial build inside a `LikInner0TrialScope`
+//' @return list with `psi`, rxode2's live `atol0`/`rtol0` before the build and
+//'   `atol`/`rtol` after it, and each subject's `tolFactor`
+//' @noRd
+// [[Rcpp::export]]
+List npBuildPsiTrial_(NumericMatrix etaPoints, int cores, bool trial) {
+  double atol0 = NA_REAL, rtol0 = NA_REAL;
+  rxGetSolveAtolRtol(&atol0, &rtol0);
+  std::unique_ptr<LikInner0TrialScope> scope;
+  if (trial) scope.reset(new LikInner0TrialScope());
+  NumericMatrix psi = npBuildPsi(etaPoints, cores);
+  scope.reset();
+  double atol = NA_REAL, rtol = NA_REAL;
+  rxGetSolveAtolRtol(&atol, &rtol);
+  rx = getRxSolve_();
+  int nsub = (int)getRxNsub(rx);
+  NumericVector tolFactor(nsub);
+  for (int i = 0; i < nsub; ++i) tolFactor[i] = getIndTolFactor(getSolvingOptionsInd(rx, i));
+  return List::create(_["psi"] = psi, _["atol0"] = atol0, _["rtol0"] = rtol0,
+                      _["atol"] = atol, _["rtol"] = rtol, _["tolFactor"] = tolFactor);
 }
 
 // ===========================================================================
