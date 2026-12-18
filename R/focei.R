@@ -4068,9 +4068,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 
 #' Does a `linCmt()` model put a modeled lag, rate or duration on its doses?
 #'
-#' The second-order `linCmt()` reads are `NA` for those doses (the kernel
-#' does not follow them yet, nlmixr2/rxode2lincmt#19), so the full
-#' conditional Hessian, which has no finite-difference fallback, refuses them.
+#' The eta-space second-order carry does not follow those doses
+#' (nlmixr2/rxode2lincmt#19), so the full conditional Hessian, which has no
+#' finite-difference fallback, refuses them.
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
