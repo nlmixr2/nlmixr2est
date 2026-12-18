@@ -1462,18 +1462,20 @@
 #'   ETAs: once the EBE is found, expect `nAGQ^neta` (even `nAGQ`) or
 #'   `(nAGQ^neta)-1` (odd `nAGQ`) additional evaluations per subject.
 #'
-#' @param agqLow The lower bound for each adaptive quadrature node's
-#'   log-likelihood. By default this is -Inf; in the original nlmixr's
-#'   gnlmm it was -700.  The nodes are summed in log space, so no bound is
-#'   needed against underflow.  A bound that binds near the estimates makes
-#'   the objective no longer the likelihood: a clamped node stops penalizing
-#'   misfit, which can drive a residual error (or another parameter) to its
-#'   boundary.  Keep it below any subject's log-likelihood, or start the
-#'   clamped fit from the unclamped fit's estimates.
+#' @param agqLow The lower bound for each adaptive quadrature node's log
+#'   value (the subject's log joint density of data and etas at the node
+#'   plus the node's log weight), before the determinant terms are added.
+#'   By default this is -Inf; in the original nlmixr's gnlmm it was -700.
+#'   The nodes are summed in log space, so no bound is needed against
+#'   underflow.  A bound that binds near the estimates makes the objective
+#'   no longer the likelihood: a clamped node stops penalizing misfit, which
+#'   can drive a residual error (or another parameter) to its boundary,
+#'   even from the unclamped fit's estimates.  Keep the default unless a
+#'   bound is needed.
 #'
-#' @param agqHi The upper bound for each adaptive quadrature node's
-#'   log-likelihood.  By default this is Inf; in the original nlmixr's
-#'   gnlmm was 400.  Like `agqLow`, a bound that binds changes the objective.
+#' @param agqHi The upper bound for each adaptive quadrature node's log
+#'   value.  By default this is Inf; in the original nlmixr's gnlmm was
+#'   400.  Like `agqLow`, a bound that binds changes the objective.
 #'
 #' @param atolCheck When `TRUE` (default), warn before estimating an ODE
 #'   model when an uncensored observation is within `1e3 * atol` of zero.
