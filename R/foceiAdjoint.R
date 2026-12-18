@@ -964,11 +964,12 @@
 #' `nlmixr2global$foceiPoolParams` while it builds the outer model.
 #' @param modTxt model text
 #' @param private parameters of this model alone, declared last
+#' @param drop pool parameters this model is not given (the Laplace weights of a plain node model)
 #' @return the text with a leading `param()` line (unchanged without the pool's order and without private ones)
 #' @noRd
-.foceiPoolParamLine <- function(modTxt, private = character(0)) {
+.foceiPoolParamLine <- function(modTxt, private = character(0), drop = character(0)) {
   .p0 <- setdiff(rxode2::rxModelVars(modTxt)$params, private)
-  .pool <- .foceiUnbracket(nlmixr2global$foceiPoolParams)
+  .pool <- setdiff(.foceiUnbracket(nlmixr2global$foceiPoolParams), drop)
   if (length(.pool) && all(.p0 %in% .pool)) {
     .p0 <- .pool
   } else if (!length(private)) {
