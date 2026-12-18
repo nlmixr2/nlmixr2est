@@ -268,6 +268,8 @@ nmTest({
       } else {
         "<no full R>"
       },
+      "; R repair:",
+      format(get0(".fdFullRepair", ff$env, inherits = FALSE)$type),
       "; FD steps:",
       paste(format(get0(".fdFullH", ff$env, inherits = FALSE), digits = 3), collapse = " "),
       "; runInfo:",
