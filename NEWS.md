@@ -34,6 +34,10 @@
   added to saem's covariance (`"linFim"`, `"fim"`, `"sa"`, ...), so the
   standard errors are those of the MAP estimate; a sandwich covariance is
   left as is.
+- The analytic outer gradient (`fast = TRUE`) and `adjointGrad = TRUE` (FOCEI and
+  FOCE) now cover more than one estimated `boxCox()`/`yeoJohnson()` lambda, and an
+  estimated lambda next to another lambda-transformed endpoint; these used to fall
+  back to the forward or finite-difference gradient (#2054).
 
 - Laplace/AGQ fits that use the exact inner Hessian now warn, once at the final
   estimates, naming the subjects whose `-H_i` is indefinite or has
@@ -181,6 +185,23 @@
 - `est = "laplace"` and `est = "agq"`: a subject whose log-likelihood is below about -745 no longer counts as a failed
   solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
   message, or the fit stopped with "the ODE solve failed for every subject" when all subjects were like this.
+- The analytic outer gradient (`fast = TRUE`) put the transform Jacobian of an
+  estimated `boxCox()`/`yeoJohnson()` lambda on the wrong parameter when the
+  structural thetas and the sensitivity directions did not pair up one to one
+  (a random effect with no mu-referenced theta, or a covariate coefficient
+  that shares its random effect's direction); it now goes on the lambda (#1667).
+- The analytic outer gradient (`fast = TRUE`) of an estimated `boxCox()`/`yeoJohnson()`
+  lambda next to another endpoint with a (fixed) lambda transform charged that
+  endpoint's DV move and transform Jacobian to the estimated lambda (#1667).
+  Each lambda now takes only its own endpoint's rows (#2054).
+- The AGQ analytic outer gradient (`fast = TRUE`, `nAGQ > 1`) of an estimated
+  `boxCox()`/`yeoJohnson()` lambda left out that the lambda also moves the
+  transformed DV, so the lambda gradient was wrong; for uncensored and M3
+  data it now matches the finite difference (#1667).
+- With `censOption = "laplace"`, the FOCEi, FOCE and AGQ analytic outer
+  gradient (`fast = TRUE`) of an estimated `boxCox()`/`yeoJohnson()` lambda
+  missed the lambda's move of the DV in the censored rows' determinant terms;
+  it now matches the finite difference (#1667).
 - FOCEi now includes the gradient of an eta inside a `linCmt()` initial
   amount (`central(0) <- c0 * v`), which was missing, so such fits match the
   equivalent ODE model.  `fast = TRUE` falls back to the finite-difference
@@ -456,14 +477,14 @@
   for bolus and data-duration infusion records without steady state; no eta in
   the rate or duration of an infusion), steady-state doses (`SS = 1`), several
   endpoints, an eta in an initial condition, a fixed `mtime()` (constants or
-  subject-constant covariates), FOCE+ and a transformed DV with a fixed
-  transform (`lnorm()`, or `boxCox()`/`yeoJohnson()` with a fixed lambda,
-  #1667) are covered.  A fit the
+  subject-constant covariates), FOCE+ and a transformed DV (`lnorm()`, or
+  `boxCox()`/`yeoJohnson()` with a fixed or an estimated lambda, #1667) are
+  covered.  A fit the
   route does not cover (another solver, `SS = 2`, a lag time with steady-state
   or additional (`ADDL`) doses, a modeled rate or duration with steady-state
   doses, replace/multiply records, `linCmt()`, `delay()`, an `mtime()` or time
   switch that moves with a parameter (#1877), AGQ, `ll()`
-  endpoints, ...) says why once and runs on the forward gradient; an rxode2 that
+  endpoints, an estimated lambda with `LIMIT` (M2/M4) data, ...) says why once and runs on the forward gradient; an rxode2 that
   reports the dose cases fixed (`rxode2:::.rxAdjointDoseFixes()`) covers `SS = 2`, a
   lag time with steady-state or `ADDL` doses and a modeled rate or duration with
   steady-state doses (without an eta) too.  A subject

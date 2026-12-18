@@ -593,7 +593,7 @@
   if (nAGQ > 1L && isTRUE(as.logical(rxode2::rxGetControl(ui, "cholSEOpt", FALSE)))) {
     return(NULL)
   }
-  ef <- .foceiAnalyticErrFull(ui)
+  ef <- .foceiAnalyticErrFull(ui, multiLam = TRUE)
   if (is.null(ef)) {
     return(NULL)
   }
@@ -627,11 +627,6 @@
     covScale = .foceiMuRefCovScale(ui)
   )
   if (is.null(.dir)) {
-    return(NULL)
-  }
-  # multiple estimated lambdas (per-endpoint) need an endpoint->lambda DV mapping not yet
-  # wired; keep those on FD.  A single estimated lambda is the ported case.
-  if (length(.dir$lamNames) > 1L) {
     return(NULL)
   }
   .oe <- .foceiEstOmegaDeriv(ui, Om)
@@ -837,7 +832,7 @@
   if (isTRUE(as.logical(rxode2::rxGetControl(ui, "fo", FALSE)))) {
     return(NULL)
   }
-  ef <- .foceiAnalyticErrFull(ui)
+  ef <- .foceiAnalyticErrFull(ui, multiLam = TRUE)
   if (is.null(ef)) {
     return(NULL)
   }
