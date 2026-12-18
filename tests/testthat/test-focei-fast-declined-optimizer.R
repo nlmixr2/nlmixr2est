@@ -156,9 +156,8 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # At tw = -0.03 the heaviest subject has 1 + tw * (WT - 50) < 0, so its prediction is
-    # NaN and the analytic gradient is refused at the first evaluation (that subject's
-    # finite-difference column is not finite).  One step later the model is fine and the
-    # gradient is analytic: the refusal belongs to the start values, not to the model.
+    # NaN.  The objective replaces that subject by a constant and the analytic gradient drops it
+    # (#1847), so the first gradient is analytic and the optimizer is kept.
     mod <- function() {
       ini({
         tcl <- 1; tv <- 3.45; tka <- 0.45; tw <- -0.03; add.sd <- 0.7
@@ -182,7 +181,9 @@ nmTest({
     expect_null(fit$env$outerOptFallbackUsed)
     expect_equal(fit$control$outerOptTxt, "trust")
     expect_gt(as.integer(fit$env$nAnalyticGradDirect), 0L)
-    expect_gte(as.integer(fit$env$nFDGradFast), 1L)
+    # the penalized subject's gradient is dropped analytically (#1847): no finite difference
+    expect_gte(as.integer(fit$env$nPenalSubjGrad), 1L)
+    expect_equal(as.integer(fit$env$nFDGradFast), 0L)
     # the optimum of the same model started at tw = 0 (115.9945)
     expect_lt(fit$objf, 116.0)
   })
