@@ -306,6 +306,35 @@ nmTest({
     expect_lt(.both(.theo(), mod = one, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-9)
   })
 
+  test_that("a multiply record on a compartment whose F and lag read no eta: the sweep Hessian equals main's; on one whose F reads an eta it is refused", {
+    .skip()
+    oneF <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        f(depot) <- exp(0.2 * eta.cl)
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    # F reads an eta on the depot, the multiply hits the central compartment
+    expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 2), mod = oneF), 1e-7)
+    # the multiply hits the depot: its factor reads the eta, the sweep is refused and main's Hessian is used
+    .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .rec(.theo(), 5.3, 6, 0.7, 1), 1e-11, oneF)
+    expect_true(.s$refused)
+    expect_true(is.matrix(.s$h) && all(is.finite(.s$h)))
+  })
   test_that("records the sweep does not cover keep main's Hessian with the message", {
     .skip()
     # ss = 2 is a fact of its own: not with a dosing modifier that reads a direction
