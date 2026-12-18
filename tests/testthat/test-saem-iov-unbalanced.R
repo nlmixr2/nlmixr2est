@@ -166,6 +166,8 @@ test_that("a collapsed fit with unbalanced occasions splits by each subject's K 
   skip_on_cran()
   .nOcc <- rep(1:4, length.out = 24)
   .d <- .iovUnbalancedData(.nOcc, seed = 1)
+  # IDs that differ from the internal subject codes
+  .d$ID <- .d$ID + 100
   .f <- suppressWarnings(nlmixr2(
     .iovUnbalancedModel(),
     .d,
@@ -181,13 +183,20 @@ test_that("a collapsed fit with unbalanced occasions splits by each subject's K 
     )
   ))
   .iov <- .f$iov$occ
-  .id <- as.integer(as.character(.iov$ID))
+  .id <- as.integer(as.character(.iov$ID)) - 100
   # occasions a subject lacks carry no deviation
   expect_true(all(.iov$iov.v[.iov$occ > .nOcc[.id]] == 0))
   .s <- tapply(.iov$iov.v, .id, sum)
   .k <- .nOcc[as.integer(names(.s))]
-  .b <- .f$ranef$eta.v[match(names(.s), as.character(.f$ranef$ID))]
+  .b <- .f$ranef$eta.v[match(as.integer(names(.s)) + 100, as.integer(as.character(.f$ranef$ID)))]
   .w <- .saemIovBlupWeight(.f$omega$id["eta.v", "eta.v"], .f$omega$occ["iov.v", "iov.v"], .k)
   # b_i = w(K_i) * (mean of subject i's own copies), with that mean b_i + sum(c_ik)/K_i
   expect_equal(.b, .w * (.b + .s / .k), ignore_attr = TRUE, tolerance = 1e-6)
+  # and b_i + c_ik gives back the fitted copy on each occasion the subject has
+  .cp <- .f$env$iovTables$ranef
+  .o <- .iov$occ <= .nOcc[.id]
+  .r <- match(as.character(.iov$ID[.o]), as.character(.cp$ID))
+  .copy <- as.matrix(.cp[, paste0("rx.eta.v.", 1:4)])[cbind(.r, .iov$occ[.o])]
+  .bo <- .f$ranef$eta.v[match(as.character(.iov$ID[.o]), as.character(.f$ranef$ID))]
+  expect_equal(.bo + .iov$iov.v[.o], .copy, ignore_attr = TRUE, tolerance = 1e-8)
 })
