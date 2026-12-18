@@ -5026,7 +5026,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 21: the full-grid outer model stores each second-order pair once (symmetric layout).
   ## Version 22: a modeled f()/alag()/rate()/dur() uses the minimal grid (symmetric dose jumps).
   ## Version 23: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
-  .cacheFormat <- 23L
+  ## Version 24: the key carries propZero (zero-variance guard) and the mu-model gate.
+  .cacheFormat <- 24L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -5095,6 +5096,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
+    # the zero-variance guard (.foceiZeroGuard) is added to the model text unless "legacy"
+    paste0("propZero:", rxode2::rxGetControl(.ui, "propZero", "focei")),
+    # the mu-model family switches the matExp()/indLin() forcing path off
+    paste0("muModel:", .foceiIsMuModel(.ui)),
     .dirMap,
     .ui$lstExpr
   ))
