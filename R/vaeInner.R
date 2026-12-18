@@ -104,6 +104,7 @@
       .env$model$vaeOuter <- .am$augMod
     }
   }
+  .nlmixr2estSetModelBand(.env$model, .env$control$rxControl)
   vaeInnerSetup_(.env)
   .env
 }
