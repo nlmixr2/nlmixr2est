@@ -89,7 +89,7 @@ nmTest({
     }
     .fP <- suppressMessages(nlmixr2(.prop, .d, "agq", .ctl(nAGQ = 2L, fast = TRUE, interaction = FALSE)))
     expect_null(.foceiGradDirect(.fP))
-    # an additive sd with an eta: R moves with eta, refused at run time
+    # an additive sd with an eta: R moves with eta
     .etaSd <- function() {
       ini({
         tka <- log(1.5)
@@ -113,6 +113,10 @@ nmTest({
     }
     .fE <- suppressMessages(nlmixr2(.etaSd, .d, "agq", .ctl(nAGQ = 2L, fast = TRUE, interaction = FALSE)))
     expect_null(.foceiGradDirect(.fE))
+    # refused at set-up, before the in-inner eta polish could move the FOCE-AGQ modes
+    expect_false(.foceAgqRConstant(rxode2::rxode2(.etaSd)))
+    expect_false(.foceAgqRConstant(rxode2::rxode2(.prop)))
+    expect_true(.foceAgqRConstant(rxode2::rxode2(.foceAgqMod)))
   })
 
   test_that("a fast FOCE-AGQ fit runs on the analytic gradient", {

@@ -507,6 +507,24 @@
   isTRUE(tryCatch(length(ui$thetaMixIndex) > 0L, error = function(e) FALSE))
 }
 
+#' Whether every endpoint's variance is a bare additive ini parameter squared
+#'
+#' `predDf$a` is NA when the error argument is the ini parameter itself.
+#' Then R moves with neither eta nor the prediction, so FOCE-AGQ's frozen R is FOCEI-AGQ's.
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceAgqRConstant <- function(ui) {
+  .pd <- ui$predDf
+  .ini <- ui$iniDf
+  .add <- .ini$name[!is.na(.ini$err) & .ini$err == "add"]
+  !is.null(.pd) &&
+    nrow(.pd) > 0L &&
+    all(as.character(.pd$errType) == "add") &&
+    all(as.character(.pd$transform) == "untransformed") &&
+    all(is.na(.pd$a) | as.character(.pd$a) %in% .add)
+}
+
 .foceiAnalyticGradSetup <- function(ui, thVals, Om, e = NULL, caller = .analyticGradCaller(ui)) {
   if (is.na(caller)) {
     return(NULL)
@@ -577,8 +595,8 @@
   ## Newton that still cannot converge declines per fit at its own site rather than
   ## being refused for the whole method.
   nAGQ <- as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L))
-  # FOCE-AGQ: an R that reads neither the prediction nor eta is every node's frozen R, so the
-  # objective is FOCEI-AGQ's and takes its kernel; the kernel checks dR/deta = 0 (site 121)
+  # FOCE-AGQ: an R that reads neither the prediction nor eta (.foceAgqRConstant) is every node's
+  # frozen R, so the objective is FOCEI-AGQ's and takes its kernel; site 121 is a backstop
   .foceAgq <- nAGQ > 1L && interaction != 1L
   # the node terms are differentiated around the EBE; a fixed grid is not placed there
   if (nAGQ > 1L && !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
@@ -597,7 +615,7 @@
     return(NULL)
   }
   if (.foceAgq) {
-    if (isTRUE(ef$dependsF0)) {
+    if (isTRUE(ef$dependsF0) || !.foceAgqRConstant(ui)) {
       return(NULL)
     }
     interaction <- 1L
