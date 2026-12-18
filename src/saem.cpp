@@ -4231,11 +4231,15 @@ public:
     if (nSaCov > 0) {
       HaSa = zeros<mat>(nb_param, nb_param); HaSaG = HaSa; covD1 = zeros<vec>(nb_param); covCount = 0;
     }
-    // the stop window only sees the EM phase, after the phi0 variance starts
-    // annealing and (msaem) the split-ETA separation phase ends
+    // the stop window only sees the EM phase, after the sampled phi0 variance
+    // starts annealing, the phi1 refinement starts and (msaem) the split-ETA
+    // separation phase ends; a phi0 refined from the first iteration is never
+    // sampled, so it need not wait
     autoStopIter = -1;
     int autoStopStart = std::max(nPhase1, 0);
-    if (nphi0 > 0) autoStopStart = std::max(autoStopStart, niter_phi0);
+    if (nphi0 > 0 && (!phi0Refined(0) || _saemPhi1PoolReady)) {
+      autoStopStart = std::max(autoStopStart, niter_phi0);
+    }
     if (nMix > 1 && mixSampleMethod == 1) autoStopStart = std::max(autoStopStart, (int)(0.8 * niter));
     if (autoStopOn) {
       _autoStop.init(autoStopWindow, autoStopConsec, autoStopRtol, autoStopAtol,
