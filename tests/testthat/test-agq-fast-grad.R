@@ -398,6 +398,62 @@ nmTest({
     }
   })
 
+  test_that("AGQ without interaction and a variance that moves: the exact outer Hessian is the gradient's differences", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    for (.m in list(.foceAgqPropMod, .foceAgqCombMod)) {
+      .h <- NULL
+      .fd <- NULL
+      # control$hessian errors when the exact Hessian is refused
+      .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+        if (is.null(.h)) {
+          fn(par)
+          gr(par)
+          .h <<- control$hessian(par)
+          .fd <<- vapply(
+            seq_along(par),
+            function(j) {
+              .p <- par
+              .p[j] <- .p[j] + 1e-5
+              .q <- par
+              .q[j] <- .q[j] - 1e-5
+              fn(.p)
+              .gp <- gr(.p)
+              fn(.q)
+              (.gp - gr(.q)) / 2e-5
+            },
+            numeric(length(par))
+          )
+        }
+        list(x = par, convergence = 0L, message = "probe")
+      }
+      suppressMessages(suppressWarnings(nlmixr2(
+        .m,
+        nlmixr2data::theo_sd,
+        "agq",
+        agqControl(
+          print = 0L,
+          calcTables = FALSE,
+          covMethod = "",
+          sigdig = 8L,
+          fast = TRUE,
+          nAGQ = 3L,
+          interaction = FALSE,
+          outerOpt = .probe,
+          rxControl = rxode2::rxControl(
+            method = "liblsoda",
+            atol = 1e-11,
+            rtol = 1e-11,
+            atolSens = 1e-11,
+            rtolSens = 1e-11
+          )
+        )
+      )))
+      expect_true(is.matrix(.h) && all(is.finite(.h)))
+      expect_lt(max(abs(.h - .fd)) / max(abs(.fd)), 1e-6)
+    }
+  })
+
   test_that("AGQ without interaction keeps finite differences for foce+ and an additive sd that reads an eta", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")

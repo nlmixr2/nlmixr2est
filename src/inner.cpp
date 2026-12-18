@@ -32842,7 +32842,8 @@ struct FoceiHessianSubjects {
     return true;
   }
 
-  void addFoce(int id, const GradPooledBlocks &obs, arma::mat &information) {
+  void addFoce(int id, const GradPooledBlocks &obs, arma::mat &information,
+               const FoceiHessianQuadrature *quadrature = nullptr) {
     int ne = g.neta, nd = g.nd+g.nsg;
     bool frozen = g.foceType == 0;
     const auto &e = base[id];
@@ -32853,7 +32854,7 @@ struct FoceiHessianSubjects {
     information += foceiRSubjectFoceFR_(e.a,e.A,third[id],etaR,p.aR,etaR2,p.AR,noDv,noDv,
       obs.cens,obs.lim,e.f,obs.y,p.R,d.eta.row(id).t(),op_focei.omegaInv,
       doi,d2oi,d2ld,ne,nd,g.nth+g.nsg,g.nom,dirs,
-      corr != nullptr ? &(*corr)[id] : nullptr,corr0 != nullptr ? &(*corr0)[id] : nullptr);
+      corr != nullptr ? &(*corr)[id] : nullptr,corr0 != nullptr ? &(*corr0)[id] : nullptr,quadrature);
   }
 
   bool add(int id, arma::mat &information) {
@@ -32869,11 +32870,12 @@ struct FoceiHessianSubjects {
       return false;
     }
     arma::mat noDv(e.nobs,0);
+    FoceiHessianQuadrature quadrature;
+    if (agq && !setupQuadrature(id,node,quadrature)) return false;
     if (foce) {
-      addFoce(id,obs,information);
+      // FOCE-AGQ: only with R frozen at eta = 0 (foceiHessianObservationSupport)
+      addFoce(id,obs,information,agq ? &quadrature : nullptr);
     } else {
-      FoceiHessianQuadrature quadrature;
-      if (agq && !setupQuadrature(id,node,quadrature)) return false;
       information += foceiRSubjectFR_(e.a,e.A,third[id],e.aR,e.AR,thirdR[id],noDv,noDv,
         obs.cens,obs.lim,e.f,obs.y,e.R,d.eta.row(id).t(),op_focei.omegaInv,
         doi,d2oi,d2ld,ne,nd,g.nth+g.nsg,g.nom,dirs,agq ? &quadrature : nullptr,
@@ -33308,7 +33310,8 @@ static bool foceiHessianObjectiveSupport(bool covStep = false) {
 static bool foceiHessianObservationSupport() {
   const auto &g = _gradPooled;
   if ((hasRxCens(rx) || hasRxLimit(rx)) && g.censOpt != 0) return false;
-  if (g.nAGQ > 1 && g.interaction == 0) return false;
+  // FOCE-AGQ: R frozen at eta = 0 ("nonmem" with its eta = 0 solve) only
+  if (g.nAGQ > 1 && g.interaction == 0 && (g.foceType != 0 || !g.dependsF0)) return false;
   for (int k : g.gMap) if (k < 0 || k >= g.nth+g.nsg+g.nom) return false;
   return true;
 }
