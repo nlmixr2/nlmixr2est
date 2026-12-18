@@ -156,11 +156,11 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # At tw = -0.03 the heaviest subject has 1 + tw * (WT - 50) < 0, so its prediction is
-    # NaN at the start values and the objective replaces it by the penalty constant.  That
-    # subject has a zero analytic gradient (the penalized-subject rule): the gradient is
-    # not refused, the fit stays on the gradient-based optimizer and one step later the
-    # model is fine.  A refusal that belongs to the start values alone (AGQ, full
-    # conditional determinant) is tested in the next test.
+    # NaN at the start values and the objective replaces it by the penalty constant.  The
+    # analytic gradient drops that subject (#1847): the gradient is not refused, the fit
+    # stays on the gradient-based optimizer and one step later the model is fine.  A
+    # refusal that belongs to the start values alone (AGQ, full conditional determinant)
+    # is tested in the next test.
     mod <- function() {
       ini({
         tcl <- 1; tv <- 3.45; tka <- 0.45; tw <- -0.03; add.sd <- 0.7
@@ -184,7 +184,9 @@ nmTest({
     expect_null(fit$env$outerOptFallbackUsed)
     expect_equal(fit$control$outerOptTxt, "trust")
     expect_gt(as.integer(fit$env$nAnalyticGradDirect), 0L)
-    expect_gt(as.integer(fit$env$nPenalSubjGrad), 0L)
+    # the penalized subject's gradient is dropped analytically (#1847): no finite difference
+    expect_gte(as.integer(fit$env$nPenalSubjGrad), 1L)
+    expect_equal(as.integer(fit$env$nFDGradFast), 0L)
     # the optimum of the same model started at tw = 0 (115.9945)
     expect_lt(fit$objf, 116.0)
   })
