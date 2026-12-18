@@ -142,6 +142,7 @@
   .ctl$xform <- .iterPrintXParFromUi(ui, names(par))
   .env$control <- .ctl
   .env$data <- nlmixr2global$nlmEnv$data
+  .nlmixr2estSetModelBand(list(.env$predOnly, .env$thetaGrad), .env$rxControl)
   .Call(`_nlmixr2est_nlmSetup`, .env)
   .nlmLikPenaltySetup(ui, names(par))
   ## Activate event-jump sensitivity (if eventSens="jump") now, before the
@@ -201,6 +202,7 @@
     nlmixr2global$likPenaltyNlmSetup <- NULL
     .likPenaltyDeactivate()
   }
+  .odeSwapDadtSnapshot()
   rxode2::rxSolveFree()
   ## Deactivate any event-jump sensitivity injection from .nlmSetupEnv; no-op if never activated.
   tryCatch(rxode2::rxEventSensDeactivate(), error = function(e) NULL)
