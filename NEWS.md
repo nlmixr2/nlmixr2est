@@ -146,6 +146,12 @@
 
 ## Bug fixes
 
+- The finite-difference covariance (`covMethod = "r,s"`, `"r"`, `"s"`) now
+  searches each parameter's step down from 1.6% of its value, and stops once
+  objective noise starts to dominate, instead of searching up from 0.05%.
+  Searching up, it could stop at a step too small for the ETAs to respond,
+  which overstated the R matrix: on a theo FOCE fit the `"r"` standard error
+  of `om.eta.cl` was 14% below `"analytic"`; it is now within 1% (#1687).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
