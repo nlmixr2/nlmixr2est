@@ -205,6 +205,10 @@
   non-mu theta step no longer re-optimizes these thetas, which follow their
   eta's recentering.  The mixture E-step now also scores the general-likelihood
   observations, which it had left at zero.
+- The SAEM linearized-FIM covariance of a `mix()` model now solves each subject
+  under its assigned component.  It ran before the assignment was stored, so a
+  subject kept whichever component its last solve used; a general-likelihood
+  mixture could then report standard errors of about 3e4 for its component thetas.
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).

@@ -2618,7 +2618,8 @@ attr(nlmixr2Est.saem, "iovNativeScope") <- function(ui, data, control) {
 #'
 #' A mixture fit solves each subject under its assigned component, as
 #' `calc.COV()` does; without it a subject keeps whichever component the last
-#' solve left.
+#' solve left.  Before `.saemMixFix()` builds `mixIcov` (the covariance step
+#' runs first), the assignment comes from the fit's `mixWeights`.
 #'
 #' @param saemCfg saem configuration list (`attr(fit, "saem.cfg")`)
 #' @param env fit environment
@@ -2626,8 +2627,16 @@ attr(nlmixr2Est.saem, "iovNativeScope") <- function(ui, data, control) {
 #' @noRd
 .saemDopredOpt <- function(saemCfg, env) {
   .opt <- saemCfg$opt
-  if (is.environment(env) && exists("mixIcov", envir = env, inherits = FALSE)) {
+  if (!is.environment(env)) {
+    return(.opt)
+  }
+  if (exists("mixIcov", envir = env, inherits = FALSE)) {
     .opt$mixest <- as.integer(env$mixIcov$mixest)
+  } else {
+    .w <- env$saem$mixWeights
+    if (is.matrix(.w) && ncol(.w) > 1L && nrow(.w) == saemCfg$N) {
+      .opt$mixest <- max.col(.w, ties.method = "first")
+    }
   }
   .opt
 }
