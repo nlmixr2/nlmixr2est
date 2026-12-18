@@ -2,6 +2,12 @@
 # installs that model's event-sensitivity shape.  When the analytic R is declined
 # the finite-difference steps that follow must run under the shape the fit had,
 # not the augmented model's wider one (heap overrun, "free(): invalid next size").
+# The saved shape buffer (.foceiEsShapeSave()) copies the struct's uninitialized padding,
+# so equal shapes can differ in bytes; compare the installed dims instead.
+.esDims <- function() {
+  get(".rxGetEventSensDims", envir = asNamespace("rxode2"))()
+}
+
 nmTest({
   test_that("a declined analytic covariance leaves the event-sensitivity shape as it found it", {
     skip_on_cran()
@@ -26,7 +32,7 @@ nmTest({
         cp ~ add(add.sd) + prop(prop.sd)
       })
     }
-    .save <- .foceiEsShapeSave
+    .save <- .esDims
     .calc <- .foceiCalcRanalytic
     .sel <- .covSelectFocei
     .seen <- new.env()
@@ -49,6 +55,7 @@ nmTest({
       table = tableControl(cwres = FALSE, npde = FALSE)
     )))
     expect_false(is.null(.seen$before))
+    expect_equal(.seen$before[["active"]], 1L)
     expect_false(is.null(.seen$after))
     expect_identical(.seen$after, .seen$before)
   })
@@ -86,11 +93,10 @@ nmTest({
       foceiControl(covMethod = "r,s", print = 0L, fast = TRUE, maxOuterIterations = 0L, calcTables = FALSE),
       table = tableControl(cwres = FALSE, npde = FALSE)
     )))
-    .dims <- get(".rxGetEventSensDims", envir = asNamespace("rxode2"))
     # start from the fit's own (active) shape, as the fit-wide load leaves it
     expect_true(rxode2::rxEventSensLoadModel(.fit$foceiModel$inner))
-    expect_equal(.dims()[["active"]], 1L)
-    .before <- .foceiEsShapeSave()
+    expect_equal(.esDims()[["active"]], 1L)
+    .before <- .esDims()
     .n <- 0L
     .rxs <- .foceiAnalyticRxSolve
     local_mocked_bindings(
@@ -103,6 +109,6 @@ nmTest({
     )
     suppressMessages(suppressWarnings(foceiCovAnalytic(.fit)))
     expect_gt(.n, 0L)
-    expect_identical(.foceiEsShapeSave(), .before)
+    expect_identical(.esDims(), .before)
   })
 })
