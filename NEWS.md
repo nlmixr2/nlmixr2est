@@ -138,6 +138,13 @@
   multiple of an eta's) now also proves the multiple when the two derivatives carry the same
   exponent written as different sums, such as a Michaelis-Menten `km` with a covariate exponent.
   Such a theta no longer gets its own sensitivity states.
+- `foceiControl(fast = "auto")` now also gives `linCmt()` models the analytic outer
+  gradient when the installed rxode2 / rxode2lincmt differentiate `linCmt()` twice and the
+  model has no modeled `f()`, lag, rate, duration or initial amount (#2096).  For such a
+  fast `linCmt()` fit, `outerTrustHessian = "auto"` is now `"hybrid"`: the BFGS curvature
+  alone took 3-4 times the outer iterations.  On the rxode2lincmt FOCEi benchmark
+  (100 subjects) the fits take 9-13 outer iterations instead of bobyqa's 68-200, and up to
+  1.8 times less time, at the same or a lower objective.
 - A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
   rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47) or the
   installed rxode2 has no `.rxLinCmtBd2()`, naming the package to update: the analytic
