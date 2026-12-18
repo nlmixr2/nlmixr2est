@@ -124,6 +124,8 @@
   "outerOptDefault",
   # TRUE when rel.tol was defaulted, so it follows fast=TRUE
   "relTolDefault",
+  # TRUE when covGrad was defaulted, so it follows fast
+  "covGradDefault",
   # TRUE when sensPrune was defaulted, so it follows fast
   "sensPruneDefault",
   # the built rx_prior_spec_t* external pointer
@@ -262,13 +264,14 @@
 #'     says "accepted"); otherwise they are measured as usual ("fell back").
 #'     \code{FALSE} (default) always measures them.
 #'
-#' @param covGrad opt-in (default \code{FALSE}: the covariance of every fit,
-#'     \code{fast = TRUE} included, is unchanged).  When \code{TRUE} on a
-#'     \code{fast = TRUE} fit, the full
+#' @param covGrad follows \code{fast} (default: \code{TRUE} for
+#'     \code{fast = TRUE}, \code{FALSE} otherwise); \code{TRUE} or \code{FALSE} given
+#'     explicitly is kept.  On a \code{fast = TRUE} fit, the full
 #'     covariance (\code{covFull = TRUE}) takes \code{S} from the exact
 #'     per-subject scores of the analytic gradient and \code{R} (half the Hessian
-#'     of the objective) from central differences (relative step \code{1e-4}) of
-#'     the exact analytic gradient: \code{2 * npar} gradients and one at the
+#'     of the objective) from central differences of the exact analytic gradient
+#'     (relative step \code{1e-4} at the predicted modes, \code{1e-3} where the
+#'     modes are re-converged, see below): \code{2 * npar} gradients and one at the
 #'     estimate (for the scores), instead of the objective's step search and
 #'     \code{npar^2} stencil.  For FOCEI and FOCE the gradient at a perturbed
 #'     parameter is taken at the individual modes predicted to first order from
@@ -276,13 +279,25 @@
 #'     inner re-solve there; the predictor's error is even in the step and cancels in
 #'     the central difference.  The covariance step's (tightened) ODE tolerance is
 #'     used for these gradients.  The exact Laplace and AGQ, and a fit with no
-#'     predictor, re-converge the modes at the perturbed points instead.  It changes how \code{R} and
+#'     predictor, re-converge the modes at the perturbed points instead, with the
+#'     relative step \code{1e-3} (the predicted-mode route
+#'     also falls back to it when a perturbed point cannot be predicted).  It changes how \code{R} and
 #'     \code{S} are computed, not which of them \code{covMethod} installs.
 #'     \code{fit$env$covRGrad} is \code{TRUE} when it served.  A fit it does not
 #'     cover (\code{fast = FALSE}, \code{covFull = FALSE}, a mixture, a prior or
 #'     a penalty, a subject on the finite-difference gradient, or an asymmetric
-#'     differenced Hessian) says so in one message and takes the usual
-#'     finite-difference covariance.
+#'     differenced Hessian) takes the usual finite-difference covariance; that is
+#'     silent when \code{covGrad} was not given, and one message when
+#'     \code{covGrad = TRUE} was.
+#'
+#'     Singular or non-identifiable models: the exact \code{R} and \code{S} can
+#'     differ from the stencil's where the objective is flat, so the covariance
+#'     method that is installed (\code{covMethod = "r,s"} falls back to
+#'     \code{"r"}, \code{"|r|"} and so on) or the standard errors can change.  A model
+#'     with collinear parameters can get no standard errors at all, with a
+#'     message that names the parameters.  The stencil can be the better route
+#'     there: a Poisson Laplace fit gave standard errors of 0.18 / 0.23 / 0.04 with
+#'     the stencil and 5.3 / 5.3 / 1.05 with the exact gradient.  \code{covGrad = FALSE} gives the previous covariance.
 #'
 #' @param covFull shape of \code{fit$cov}.  \code{TRUE} (default) installs the
 #'     full theta + residual sigma + Omega covariance (assembled analytically for
@@ -1209,7 +1224,7 @@
 #'
 #' @param omegaCollapseWarn Warn (in `$runInfo`) when a free diagonal omega
 #'   ends below this fraction of its initial estimate, or at its
-#'   `diagOmegaBoundLower` bound.  Use `NA` or `0` to disable.
+#'   `diagOmegaBoundLower` or `diagOmegaBoundUpper` bound.  Use `NA` or `0` to disable.
 #'
 #' @param collapseProbe When `TRUE`, an omega flagged by `omegaCollapseWarn`
 #'   is raised back to its initial estimate and the problem re-fit from there;
@@ -1641,7 +1656,7 @@ foceiControl <- function(
   covImpCrossLegs = 2L,
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
-  covGrad = FALSE, #
+  covGrad = fast, #
   corWarn = 0.95,
   covFull = TRUE, #
   fast = FALSE, #
@@ -1896,6 +1911,8 @@ foceiControl <- function(
     etaPolish <- "none"
   }
   checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
+  # a defaulted covGrad follows the final fast (a rebuilt control, the derivative-free downgrade)
+  .covGradDefault <- missing(covGrad) || isTRUE(list(...)$covGradDefault)
   # a defaulted sensPrune follows the final fast (a rebuilt control, the derivative-free downgrade)
   .sensPruneDefault <- missing(sensPrune) || isTRUE(list(...)$sensPruneDefault)
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
@@ -2306,6 +2323,9 @@ foceiControl <- function(
       call. = FALSE
     )
     fast <- FALSE
+  }
+  if (.covGradDefault) {
+    covGrad <- isTRUE(fast)
   }
   if (.sensPruneDefault) {
     sensPrune <- getOption("nlmixr2est.sensPrune", isTRUE(fast))
@@ -2784,6 +2804,7 @@ foceiControl <- function(
     outerOptFallback = outerOptFallback,
     outerOptDefault = .outerOptDefault,
     relTolDefault = .relTolDefault,
+    covGradDefault = .covGradDefault,
     sensPruneDefault = .sensPruneDefault,
     rmatNorm = rmatNorm,
     rmatNormLlik = rmatNormLlik,
@@ -3007,6 +3028,12 @@ foceiControl <- function(
   # a defaulted rel.tol is rebuilt from sigdig and fast
   if (isTRUE(object$relTolDefault)) {
     .w <- setdiff(.w, which(names(.ret) == "rel.tol"))
+  }
+  # a defaulted covGrad follows fast; an explicit one is kept, even at the default value
+  if (isTRUE(object$covGradDefault)) {
+    .w <- setdiff(.w, which(names(.ret) == "covGrad"))
+  } else if (isFALSE(object$covGradDefault)) {
+    .w <- union(.w, which(names(.ret) == "covGrad"))
   }
   if (isTRUE(object$sensPruneDefault)) {
     .w <- setdiff(.w, which(names(.ret) == "sensPrune"))
