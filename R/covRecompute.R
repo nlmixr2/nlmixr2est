@@ -139,8 +139,26 @@
   }
   # a saControl() saved before warmStart existed takes its default
   .state <- if (!isFALSE(control$warmStart)) .saemChainState(fit)
+  .ctl <- .covEngineControl("sa", control, .state)
+  # the refit's prior is the one the fit was estimated under
+  .ctl$priorMethod <- .covFitPriorMethod(fit)
   # SAEM derives its own etaMat from the MCMC; no external eta seed
-  .covRecomputeNative(fit, "saem", .covEngineControl("sa", control, .state), useEtaMat = FALSE)
+  .covRecomputeNative(fit, "saem", .ctl, useEtaMat = FALSE)
+}
+
+#' The `priorMethod` a fit was estimated under
+#' @param fit completed nlmixr2 fit
+#' @return the method, `"auto"` when the fit's control has none
+#' @noRd
+.covFitPriorMethod <- function(fit) {
+  for (.acc in c("control", "foceiControl")) {
+    .ctl <- tryCatch(do.call("$", list(fit, .acc)), error = function(e) NULL)
+    .m <- if (is.list(.ctl)) .ctl$priorMethod else NULL
+    if (checkmate::testString(.m)) {
+      return(.m)
+    }
+  }
+  "auto"
 }
 
 #' The state a SAEM fit's covariance phase continues from
