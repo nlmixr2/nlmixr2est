@@ -164,6 +164,9 @@ stieltjesControl()
 #> $covMethodDeferred
 #> [1] NA
 #> 
+#> $covMethodExplicit
+#> [1] FALSE
+#> 
 #> $covSolveTol
 #> NULL
 #> 
@@ -394,7 +397,7 @@ stieltjesControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x55fffd0ea740>
+#> <bytecode: 0x62d65f07e458>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -498,6 +501,9 @@ stieltjesControl()
 #> 
 #> $outerTrustRestarts
 #> [1] 3
+#> 
+#> $outerTrustHybridEvery
+#> [1] 5
 #> 
 #> $abstol
 #> [1] 0.001
@@ -1484,6 +1490,9 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #> $covMethodDeferred
 #> [1] NA
 #> 
+#> $covMethodExplicit
+#> [1] FALSE
+#> 
 #> $covSolveTol
 #> NULL
 #> 
@@ -1714,7 +1723,7 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x55fffd0ea740>
+#> <bytecode: 0x62d65f07e458>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1818,6 +1827,9 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #> 
 #> $outerTrustRestarts
 #> [1] 3
+#> 
+#> $outerTrustHybridEvery
+#> [1] 5
 #> 
 #> $abstol
 #> [1] 0.001

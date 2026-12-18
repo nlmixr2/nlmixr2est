@@ -26,6 +26,13 @@
   defaults of
   [`agqControl()`](https://nlmixr2.github.io/nlmixr2est/reference/agqControl.md).
 
+- `foceiControl(adjointGrad = TRUE)` reads the dose kinds of an eta in
+  `f()`, `alag()`, `rate()` or `dur()` over the records into that
+  compartment, so a bolus into one compartment and an infusion into
+  another (without steady state) no longer declines to the forward
+  gradient
+  ([\#1880](https://github.com/nlmixr2/nlmixr2est/issues/1880)).
+
 - `est="saem"` accepts `ini({})` priors
   ([\#1988](https://github.com/nlmixr2/nlmixr2est/issues/1988)). The
   prior is a population likelihood penalty (`-2 log p`), so the
@@ -62,7 +69,31 @@
   `fast = FALSE`
   ([\#1902](https://github.com/nlmixr2/nlmixr2est/issues/1902)).
 
+- AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer
+  gradient (`fast = TRUE`): a node whose log-weight is clamped counts as
+  a constant. They used to fall back to finite differences
+  ([\#1835](https://github.com/nlmixr2/nlmixr2est/issues/1835)).
+
+- Fitting now warns when a `logitNorm()`/`probitNorm()` endpoint (alone
+  or with
+  [`yeoJohnson()`](https://nlmixr2.github.io/nlmixr2est/reference/boxCox.md)/[`boxCox()`](https://nlmixr2.github.io/nlmixr2est/reference/boxCox.md))
+  has uncensored observed DV on or outside its bounds, where the
+  transform is `NaN`, e.g. `2 DV outside (0, 1) on logit endpoint 'p'`
+  ([\#1674](https://github.com/nlmixr2/nlmixr2est/issues/1674)).
+
 ### Performance
+
+- `foceiControl(fast = TRUE)` with `outerOpt = "trust"`:
+  `outerTrustHessian = "auto"` now uses the damped-BFGS update instead
+  of the analytic outer Hessian at every iteration (warfarin PK/PD 139
+  to 39 s, a 5-state model from more than 30 min to 509 s; the same
+  objective). `"analytic"` is unchanged. The new `"hybrid"` reseeds the
+  BFGS update from the analytic Hessian on its first curvature call and
+  every `outerTrustHybridEvery` (default 5) after. When the BFGS or
+  hybrid matrix leaves the Newton decrement at the end of a run in
+  doubt, a finite-difference Hessian (for `"hybrid"`, the exact one)
+  decides, so a fit is not reported as stopped short of a stationary
+  point because of the approximation.
 
 - FOCEi-family set-up is shorter: the model function is evaluated
   without the byte-code compiler’s JIT, the pruned symengine environment
@@ -223,6 +254,14 @@
   solve failed for every subject at the initial estimates” for that
   reason. Such a point now scores a large value.
 
+- `fast = TRUE` with an estimated
+  [`boxCox()`](https://nlmixr2.github.io/nlmixr2est/reference/boxCox.md)/[`yeoJohnson()`](https://nlmixr2.github.io/nlmixr2est/reference/boxCox.md)
+  lambda and M2/M4 data (a finite `LIMIT`) gave a wrong lambda gradient:
+  the transformed `LIMIT` was taken to move with lambda as the
+  transformed `DV` does. FOCEI and FOCE now carry the limit’s own move;
+  AGQ keeps the finite-difference gradient for such data
+  ([\#2043](https://github.com/nlmixr2/nlmixr2est/issues/2043)).
+
 - `est = "saem"` with a finite bound on a mu-referenced typical value
   (such as `tcl`) at the default `boundedTransform = TRUE` gave wrong
   estimates from the first iteration: the transform hid the theta from
@@ -263,6 +302,14 @@
   and `fast = FALSE` routes clamped it differently; a normal likelihood
   keeps the [\#1510](https://github.com/nlmixr2/nlmixr2est/issues/1510)
   warning ([\#1636](https://github.com/nlmixr2/nlmixr2est/issues/1636)).
+
+- SAEM no longer MCMC-samples the non-mu-referenced thetas once the
+  `nonMuTheta = "regress"` refinement owns them (from the first
+  iteration by default). The sampled thetas absorbed part of the
+  residual error, so a fit like `linCmt() ~ add(add.sd)` with a
+  theta-only `ka` ended with `add.sd` about 13% below FOCEi’s. Default
+  SAEM fits with non-mu thetas change
+  ([\#2039](https://github.com/nlmixr2/nlmixr2est/issues/2039)).
 
 - The analytic outer gradient (`fast = TRUE`) now also skips a subject
   whose solve failed, in the Gaussian and the `ll()` core, instead of
@@ -444,6 +491,14 @@
 
 ### Changed defaults
 
+- A FOCEi-family fit of a model with `ini({})` priors now reports the
+  `covMethod = "r"` covariance (R^-1, which includes the prior) by
+  default, with a message, instead of the `"r,s"` sandwich, whose S has
+  no prior term and so understated the standard errors of prior-informed
+  parameters. An explicit `covMethod = "r,s"` or `"s"` is kept and adds
+  a note to `$runInfo`; `covMethod = "analytic"` now falls back to `"r"`
+  ([\#1989](https://github.com/nlmixr2/nlmixr2est/issues/1989)).
+
 - `foceiControl(etaPolish =)` (also
   [`agqControl()`](https://nlmixr2.github.io/nlmixr2est/reference/agqControl.md)
   and
@@ -604,11 +659,16 @@
   without steady state; no eta in the rate or duration of an infusion),
   steady-state doses (`SS = 1`), several endpoints, an eta in an initial
   condition, a fixed `mtime()` (constants or subject-constant
-  covariates) and FOCE+ are covered. A fit the route does not cover
-  (another solver, `SS = 2`, a lag time with steady-state or additional
-  (`ADDL`) doses, a modeled rate or duration with steady-state doses,
-  replace/multiply records, `linCmt()`, `delay()`, an `mtime()` or time
-  switch that moves with a parameter
+  covariates), FOCE+ and a transformed DV with a fixed transform
+  (`lnorm()`, or
+  [`boxCox()`](https://nlmixr2.github.io/nlmixr2est/reference/boxCox.md)/[`yeoJohnson()`](https://nlmixr2.github.io/nlmixr2est/reference/boxCox.md)
+  with a fixed lambda,
+  [\#1667](https://github.com/nlmixr2/nlmixr2est/issues/1667)) are
+  covered. A fit the route does not cover (another solver, `SS = 2`, a
+  lag time with steady-state or additional (`ADDL`) doses, a modeled
+  rate or duration with steady-state doses, replace/multiply records,
+  `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
+  parameter
   ([\#1877](https://github.com/nlmixr2/nlmixr2est/issues/1877)), AGQ,
   `ll()` endpoints, …) says why once and runs on the forward gradient;
   an rxode2 that reports the dose cases fixed
@@ -1158,6 +1218,10 @@
   decorrelates it by the Cholesky factor instead of the default
   symmetric inverse square root, and `fit$PWRES` is an alias for the
   column ([\#1390](https://github.com/nlmixr2/nlmixr2est/issues/1390)).
+
+- SAEM no longer evaluates the model on dose records when it reads its
+  predictions after each solve; estimates are unchanged
+  ([\#1350](https://github.com/nlmixr2/nlmixr2est/issues/1350)).
 
 - `addCondDist(fit)` samples each subject’s conditional distribution of
   the etas at the final estimates of a fit from any estimation method
@@ -3029,6 +3093,12 @@
   subject, is still predicted once for each fitted subject.
 
 #### Inter-occasion variability
+
+- After a saem fit with `iovMethod = "collapsed"`, `$parFixed` and
+  `$parFixedDf` now report the user’s theta (e.g. `tcl`), with the SE of
+  the copies’ shared mean and the BSV of the restored eta, instead of
+  the internal per-occasion copies `rx.tcl.<k>`
+  ([\#2007](https://github.com/nlmixr2/nlmixr2est/issues/2007)).
 
 - Under saem’s `iovMethod = "collapsed"`, a theta likelihood penalty
   (e.g. `thetaL2`) on a theta the rewrite splits per occasion (`tcl` -\>

@@ -756,6 +756,9 @@ impmapControl()
 #> $covMethodDeferred
 #> [1] NA
 #> 
+#> $covMethodExplicit
+#> [1] TRUE
+#> 
 #> $covSolveTol
 #> NULL
 #> 
@@ -986,7 +989,7 @@ impmapControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x55fffd0ea740>
+#> <bytecode: 0x62d65f07e458>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1090,6 +1093,9 @@ impmapControl()
 #> 
 #> $outerTrustRestarts
 #> [1] 3
+#> 
+#> $outerTrustHybridEvery
+#> [1] 5
 #> 
 #> $abstol
 #> [1] 0.001

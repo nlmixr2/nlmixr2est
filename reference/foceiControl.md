@@ -124,13 +124,14 @@ foceiControl(
   innerLbfgsPgtol = NULL,
   innerLbfgsAbstol = NULL,
   innerLbfgsReltol = NULL,
-  outerTrustHessian = c("auto", "analytic", "bfgs", "fd"),
+  outerTrustHessian = c("auto", "analytic", "hybrid", "bfgs", "fd"),
   outerTrustRinit = NULL,
   outerTrustRmax = NULL,
   outerTrustFterm = NULL,
   outerTrustMterm = NULL,
   outerTrustRelStep = 0.001,
   outerTrustRestarts = 3L,
+  outerTrustHybridEvery = 5L,
   rhobeg = 0.2,
   rhoend = NULL,
   npt = NULL,
@@ -579,7 +580,10 @@ foceiControl(
   for FOCEi and `"nlminb"` for the other methods (vs `"bobyqa"` for
   `fast=FALSE`); pairing `fast=TRUE` with a derivative-free `outerOpt`
   reverts to `fast=FALSE`. The `*f` methods (e.g. `foceif`) default this
-  to `TRUE`.
+  to `TRUE`. With the default `outerOpt="trust"` the curvature comes
+  from the damped-BFGS update (`outerTrustHessian="auto"`); the exact
+  outer Hessian is `outerTrustHessian="analytic"`, and `"hybrid"`
+  reseeds BFGS from it.
 
 - sensPrune:
 
@@ -1069,8 +1073,10 @@ foceiControl(
   FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients only if
   curvature is unavailable. `"trust"` is a trust-region Newton method
   (RcppTrust) built on that same Hessian; see `outerTrustHessian`; it is
-  the default for fast FOCEi. A parameter whose steps keep leaving the
-  box is held on its bound. Other optimizers can be added with
+  the default for fast FOCEi (with the BFGS curvature unless
+  `outerTrustHessian` says otherwise). A parameter whose steps keep
+  leaving the box is held on its bound. Other optimizers can be added
+  with
   [`foceiOuterOptRegister()`](https://nlmixr2.github.io/nlmixr2est/reference/foceiOuterOptRegister.md);
   `outerOpt` may also be an optimizer function itself.
 
@@ -1274,16 +1280,24 @@ foceiControl(
 - outerTrustHessian:
 
   Curvature source for `outerOpt="trust"` or `"nlminb"`. For `"nlminb"`,
-  `"auto"` and `"bfgs"` leave curvature to its BFGS approximation;
-  `"analytic"` and `"fd"` request a Hessian. For `"trust"`, `"auto"`
-  (default) uses the analytical outer Hessian when `fast=TRUE` makes it
-  available and the damped-BFGS update otherwise, and falls back to that
-  update if the Hessian is refused mid-fit. `"analytic"` requires
-  `fast=TRUE`. `"bfgs"` is the damped BFGS update (Nocedal & Wright,
-  Numerical Optimization 2nd ed., Procedure 18.2) built from consecutive
-  gradients, so it adds no evaluations. `"fd"` differences the outer
-  gradient, costing one extra population gradient per parameter per
-  iteration.
+  `"auto"`, `"hybrid"` and `"bfgs"` leave curvature to its BFGS
+  approximation; `"analytic"` and `"fd"` request a Hessian. For
+  `"trust"`, `"auto"` (default) is `"bfgs"`, which reached the
+  exact-Hessian optimum in less time. `"hybrid"` is the damped-BFGS
+  update reseeded from the analytical outer Hessian on its first
+  curvature call and every `outerTrustHybridEvery` after. `"analytic"`
+  uses the analytical outer Hessian at every iteration. Both require
+  `fast=TRUE` and fall back to the BFGS update if the Hessian is refused
+  mid-fit. When the BFGS or hybrid matrix leaves the Newton decrement at
+  the end of a converged run in doubt, the exact Hessian there (for
+  `"bfgs"`, a finite-difference Hessian of the gradient) decides whether
+  the fit stopped short of a stationary point (and a restart starts from
+  it). `"bfgs"` needs no theta-theta second-order sensitivities and is
+  the damped BFGS update (Nocedal & Wright, Numerical Optimization 2nd
+  ed., Procedure 18.2) built from consecutive gradients, so it adds no
+  evaluations during the run (only the end-point check above). `"fd"`
+  differences the outer gradient, costing one extra population gradient
+  per parameter per iteration.
 
 - outerTrustRinit, outerTrustRmax:
 
@@ -1303,7 +1317,8 @@ foceiControl(
 - outerTrustRelStep:
 
   Relative step handed to the analytical outer Hessian, and used for the
-  `outerTrustHessian="fd"` gradient difference.
+  `outerTrustHessian="fd"` gradient difference and the BFGS end-point
+  check.
 
 - outerTrustRestarts:
 
@@ -1313,6 +1328,14 @@ foceiControl(
   solver's own convergence test at a point that is not a minimum;
   re-entering restores the initial radius. `maxOuterIterations` is the
   total across restarts, not per restart.
+
+- outerTrustHybridEvery:
+
+  For `outerTrustHessian="hybrid"`, the analytical outer Hessian is
+  computed on every `outerTrustHybridEvery`-th call that needs curvature
+  (roughly every that many accepted steps), starting with the first; the
+  damped-BFGS update serves the calls in between. `1` uses the exact
+  Hessian at every such call.
 
 - rhobeg:
 

@@ -69,7 +69,9 @@ estimation method built on <code><a href="foceiControl.html">foceiControl()</a><
 <dd><p>the optimizer: <code>function(par, fn, gr, lower, upper, control, ...)</code>
 minimizing <code>fn</code> from <code>par</code> within the bounds, returning a list with the
 final parameters <code>x</code> and, optionally, <code>convergence</code> (0 for success) and
-<code>message</code>.  <code>control</code> is the <code><a href="foceiControl.html">foceiControl()</a></code> list.</p></dd>
+<code>message</code>.  <code>control</code> is the <code><a href="foceiControl.html">foceiControl()</a></code> list; its <code>hessian</code>
+function stops with an error for a registered optimizer, since the
+second-order outer sensitivities are not built for it.</p></dd>
 
 
 <dt id="arg-gradient">gradient<a class="anchor" aria-label="anchor" href="#arg-gradient"></a></dt>

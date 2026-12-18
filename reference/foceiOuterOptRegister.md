@@ -29,7 +29,9 @@ foceiOuterOptRegister(
   the final parameters `x` and, optionally, `convergence` (0 for
   success) and `message`. `control` is the
   [`foceiControl()`](https://nlmixr2.github.io/nlmixr2est/reference/foceiControl.md)
-  list.
+  list; its `hessian` function stops with an error for a registered
+  optimizer, since the second-order outer sensitivities are not built
+  for it.
 
 - gradient:
 

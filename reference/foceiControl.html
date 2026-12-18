@@ -164,13 +164,14 @@
 <span>  innerLbfgsPgtol <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  innerLbfgsAbstol <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  innerLbfgsReltol <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  outerTrustHessian <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"analytic"</span>, <span class="st">"bfgs"</span>, <span class="st">"fd"</span><span class="op">)</span>,</span>
+<span>  outerTrustHessian <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"analytic"</span>, <span class="st">"hybrid"</span>, <span class="st">"bfgs"</span>, <span class="st">"fd"</span><span class="op">)</span>,</span>
 <span>  outerTrustRinit <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  outerTrustRmax <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  outerTrustFterm <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  outerTrustMterm <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  outerTrustRelStep <span class="op">=</span> <span class="fl">0.001</span>,</span>
 <span>  outerTrustRestarts <span class="op">=</span> <span class="fl">3L</span>,</span>
+<span>  outerTrustHybridEvery <span class="op">=</span> <span class="fl">5L</span>,</span>
 <span>  rhobeg <span class="op">=</span> <span class="fl">0.2</span>,</span>
 <span>  rhoend <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  npt <span class="op">=</span> <span class="cn">NULL</span>,</span>
@@ -622,7 +623,10 @@ the outer optimizer defaults to <code>"trust"</code> for FOCEi and
 <code>"nlminb"</code> for the other methods (vs <code>"bobyqa"</code> for
 <code>fast=FALSE</code>); pairing <code>fast=TRUE</code> with a derivative-free
 <code>outerOpt</code> reverts to <code>fast=FALSE</code>.  The <code>*f</code> methods (e.g.
-<code>foceif</code>) default this to <code>TRUE</code>.</p></dd>
+<code>foceif</code>) default this to <code>TRUE</code>.  With the default
+<code>outerOpt="trust"</code> the curvature comes from the damped-BFGS update
+(<code>outerTrustHessian="auto"</code>); the exact outer Hessian is
+<code>outerTrustHessian="analytic"</code>, and <code>"hybrid"</code> reseeds BFGS from it.</p></dd>
 
 
 <dt id="arg-sensprune">sensPrune<a class="anchor" aria-label="anchor" href="#arg-sensprune"></a></dt>
@@ -1104,7 +1108,8 @@ Fast <code>"nlminb"</code> fits use gradients only by default. Set
 for supported Gaussian FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients only if
 curvature is unavailable.  <code>"trust"</code> is a trust-region Newton method
 (<span class="pkg">RcppTrust</span>) built on that same Hessian; see
-<code>outerTrustHessian</code>; it is the default for fast FOCEi.  A parameter
+<code>outerTrustHessian</code>; it is the default for fast FOCEi (with the BFGS
+curvature unless <code>outerTrustHessian</code> says otherwise).  A parameter
 whose steps keep leaving the box is held on its bound.  Other optimizers
 can be added with <code><a href="foceiOuterOptRegister.html">foceiOuterOptRegister()</a></code>; <code>outerOpt</code> may also be
 an optimizer function itself.</p></dd>
@@ -1305,16 +1310,23 @@ of each solve.</p></dd>
 
 <dt id="arg-outertrusthessian">outerTrustHessian<a class="anchor" aria-label="anchor" href="#arg-outertrusthessian"></a></dt>
 <dd><p>Curvature source for <code>outerOpt="trust"</code> or <code>"nlminb"</code>.
-For <code>"nlminb"</code>, <code>"auto"</code> and <code>"bfgs"</code> leave curvature to
-its BFGS approximation; <code>"analytic"</code> and <code>"fd"</code> request a Hessian.
-For <code>"trust"</code>, <code>"auto"</code> (default) uses the analytical outer Hessian when
-<code>fast=TRUE</code> makes it available and the damped-BFGS update otherwise,
-and falls back to that update if the Hessian is refused mid-fit.
-<code>"analytic"</code> requires <code>fast=TRUE</code>.  <code>"bfgs"</code> is the
+For <code>"nlminb"</code>, <code>"auto"</code>, <code>"hybrid"</code> and <code>"bfgs"</code> leave
+curvature to its BFGS approximation; <code>"analytic"</code> and <code>"fd"</code> request a Hessian.
+For <code>"trust"</code>, <code>"auto"</code> (default) is <code>"bfgs"</code>, which reached
+the exact-Hessian optimum in less time.  <code>"hybrid"</code> is the
+damped-BFGS update reseeded from the analytical outer Hessian on its first
+curvature call and every <code>outerTrustHybridEvery</code> after.  <code>"analytic"</code>
+uses the analytical outer Hessian at every iteration.  Both require
+<code>fast=TRUE</code> and fall back to the BFGS update if the Hessian is refused mid-fit.  When the
+BFGS or hybrid matrix leaves the Newton decrement at the end of a converged run in
+doubt, the exact Hessian there (for <code>"bfgs"</code>, a finite-difference Hessian of the
+gradient) decides whether the fit stopped short of a stationary point (and a restart starts
+from it).  <code>"bfgs"</code> needs no theta-theta second-order sensitivities and is the
 damped BFGS update (Nocedal &amp; Wright, Numerical Optimization 2nd ed.,
 Procedure 18.2) built from consecutive gradients, so it adds no
-evaluations.  <code>"fd"</code> differences the outer gradient, costing one
-extra population gradient per parameter per iteration.</p></dd>
+evaluations during the run (only the end-point check above).
+<code>"fd"</code> differences the outer gradient, costing one extra population
+gradient per parameter per iteration.</p></dd>
 
 
 <dt id="arg-outertrustrinit-outertrustrmax">outerTrustRinit, outerTrustRmax<a class="anchor" aria-label="anchor" href="#arg-outertrustrinit-outertrustrmax"></a></dt>
@@ -1335,7 +1347,7 @@ convergence tolerances for <code>outerOpt="trust"</code>.  <code>NULL</code>
 <dt id="arg-outertrustrelstep">outerTrustRelStep<a class="anchor" aria-label="anchor" href="#arg-outertrustrelstep"></a></dt>
 <dd><p>Relative step handed to the analytical outer
 Hessian, and used for the <code>outerTrustHessian="fd"</code> gradient
-difference.</p></dd>
+difference and the BFGS end-point check.</p></dd>
 
 
 <dt id="arg-outertrustrestarts">outerTrustRestarts<a class="anchor" aria-label="anchor" href="#arg-outertrustrestarts"></a></dt>
@@ -1345,6 +1357,14 @@ decrement there says the point is not stationary.  A collapsing trust
 region satisfies the solver's own convergence test at a point that is not
 a minimum; re-entering restores the initial radius.
 <code>maxOuterIterations</code> is the total across restarts, not per restart.</p></dd>
+
+
+<dt id="arg-outertrusthybridevery">outerTrustHybridEvery<a class="anchor" aria-label="anchor" href="#arg-outertrusthybridevery"></a></dt>
+<dd><p>For <code>outerTrustHessian="hybrid"</code>, the analytical outer
+Hessian is computed on every <code>outerTrustHybridEvery</code>-th call that
+needs curvature (roughly every that many accepted steps), starting with the
+first; the damped-BFGS update serves the calls in between.  <code>1</code> uses
+the exact Hessian at every such call.</p></dd>
 
 
 <dt id="arg-rhobeg">rhobeg<a class="anchor" aria-label="anchor" href="#arg-rhobeg"></a></dt>
