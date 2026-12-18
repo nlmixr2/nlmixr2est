@@ -2677,7 +2677,8 @@
                 cmts = .foceiEndpointCmts(ui)
               ),
               ui,
-              .s
+              .s,
+              c(.st, dirs)
             )
             for (.cd in if (is.null(.sp)) character(0) else .covDirs) {
               .m <- .covMap[[.cd]]
@@ -2931,6 +2932,10 @@
         .lp <- .foceiLapPartials(.lapU, if (is.null(.P3)) 2L else 3L, .toRx)
         .lapCols <- .foceiLapCols(.nA, dirs, .ne, .P2, .P3, sub("=.*$", "", .lapL), names(.lp), .triv)
         .lapCols$cens <- .lapU$syms[.lapU$cens]
+        if (length(.lapU$censAux)) {
+          .lapL <- c(.lapL, paste0(names(.lapU$censAux), "=", vapply(.lapU$censAux, .toRx, character(1))))
+          .lapCols$censAux <- names(.lapU$censAux)
+        }
         .lapL <- c(.lapL, paste0(names(.lp), "=", .lp))
         # the first derivative of the log-density is the same chain: sum_k G_k u_k,p (a covariate direction
         # keeps its scaled line)
