@@ -25,9 +25,9 @@
 #' @return a plain list, or NULL when the pooled gradient is out of scope
 #' @noRd
 .foceiGradPooledSetup <- function(ui, e = NULL) {
-  .why <- NULL
-  .ret <- .foceiGradPooledSetupBuild(ui, e, function(m) .why <<- m)
-  .foceiAdjointSetupNote(ui, .ret, .why)
+  .err <- new.env(parent = emptyenv())
+  .ret <- .foceiGradPooledSetupBuild(ui, e, function(m) assign("why", m, envir = .err))
+  .foceiAdjointSetupNote(ui, .ret, get0("why", envir = .err, inherits = FALSE))
   .ret
 }
 
