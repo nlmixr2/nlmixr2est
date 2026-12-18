@@ -151,6 +151,8 @@ nlmixr2 <- function(
   nmSuppressMsg()
   rxode2::rxSuppressMsg()
   rxode2::rxSolveFree() # rxSolveFree unlocks evaluation environment
+  # set again only by an estimation that snapshots its pool (.odeSwapDadtSnapshot())
+  nlmixr2global$poolDadtN <- NULL
   # Add UDF environment for querying nlmixr2/rxode2 r-based user defined functions
   rxode2::.udfEnvSet(nlmixr2global$nlmixrEvalEnv$envir)
   force(est)
@@ -233,7 +235,7 @@ nlmixr2.function <- function(
 ) {
   on.exit(.nlmixr2clearPipe())
   .args <- as.list(match.call(expand.dots = TRUE))[-1]
-  .uif <- rxode2::rxode2(object)
+  .uif <- .nmWithoutJit(rxode2::rxode2(object))
   .uif <- rxode2::rxUiDecompress(.uif)
   # `rxode2(object)` sees only the symbol `object`; name the model from the
   # expression the user wrote, the way `rxode2()` itself would
