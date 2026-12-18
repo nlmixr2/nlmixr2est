@@ -3853,14 +3853,20 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     .foceiFastInScope(ui, env$data)
 }
 
-#' Decline conditional Hessians when `fast="auto"` resolved to `FALSE`
+#' Decline fast-only Hessians when `fast="auto"` resolved to `FALSE`
 #'
 #' `foceiControl()` accepts them under `"auto"` (#2097); the default Laplace
-#' `detHessian` (`detHessFd`) does not need `fast`.
+#' `detHessian` (`detHessFd`) does not need `fast`, and trust's own
+#' `outerTrustHessian` is demoted by `.trustOuterMethod()`.
 #' @param control focei control list
-#' @return control with `innerHessian`/`detHessian` reset to `"focei"`
+#' @return control with `innerHessian`/`detHessian` reset to `"focei"` and an
+#'   nlminb `outerTrustHessian="analytic"` reset to `"auto"`
 #' @noRd
 .foceiDeclineConditional <- function(control) {
+  if (identical(control$outerTrustHessian, "analytic") && identical(control$outerOptTxt, "nlminb")) {
+    warning("outerTrustHessian=\"analytic\" needs fast=TRUE; nlminb uses BFGS", call. = FALSE)
+    control$outerTrustHessian <- "auto"
+  }
   if (identical(control$innerHessian, "conditional")) {
     warning("innerHessian=\"conditional\" needs fast=TRUE; using \"focei\"", call. = FALSE)
     control$innerHessian <- "focei"
