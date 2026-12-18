@@ -301,12 +301,39 @@ nmTest({
     .fd <- vapply(
       names(.base),
       function(.n) {
-        .at <- function(.v) .ofv(do.call(rxode2::ini, c(list(.off), stats::setNames(list(.v), .n))))$objf
+        .at <- function(.v) .ofv(do.call(rxode2::ini, c(list(.off), stats::setNames(list(.v), .n))), fast = TRUE)$objf
         (.at(.base[[.n]] + .h) - .at(.base[[.n]] - .h)) / (2 * .h)
       },
       numeric(1)
     )
     expect_equal(unname(.g[names(.base)]), unname(.fd), tolerance = 0.01)
+    # ... and so is the exact outer Hessian the hybrid curvature reseeds from
+    .seen <- new.env(parent = emptyenv())
+    .probe <- function(par, fn, gr, lower, upper, control) {
+      fn(par)
+      .seen$h <- control$hessian(par)
+      .gr <- function(x) {
+        fn(x)
+        gr(x)
+      }
+      .seen$fd <- vapply(
+        seq_along(par),
+        function(.i) {
+          .e <- replace(numeric(length(par)), .i, 1e-4)
+          (.gr(par + .e) - .gr(par - .e)) / 2e-4
+        },
+        numeric(length(par))
+      )
+      fn(par)
+      list(x = par, convergence = 0L, message = "outer Hessian probe")
+    }
+    suppressWarnings(suppressMessages(nlmixr2(
+      .off,
+      .d,
+      "focei",
+      control = c(.ctl, list(fast = TRUE, outerOpt = .probe))
+    )))
+    expect_equal(.seen$h, (.seen$fd + t(.seen$fd)) / 2, tolerance = 1e-4)
   })
   test_that("a fast=\"auto\" closed-form Poisson fit uses the ll() analytic gradient", {
     skip_on_cran()
