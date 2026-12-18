@@ -4124,6 +4124,7 @@ public:
       if (!allPop) {
         mixProbRegress = 0;
         mixProbMethod = 1; // regularized
+        Rcpp::warning("mix() classification left a component empty; used soft EM");
       } else {
       mixWeights.zeros(N, nMix);
       for (int i = 0; i < N; i++) {
@@ -7693,21 +7694,25 @@ private:
         applyCensLoss(DYFhyp, _scratch_indio, censk, yt, _scratch_limitT,
                       _scratch_ftAr, _scratch_gAr);
       }
-    } else if (distribution == 2) {
+    } else {
       for (int k = 0; k < nmc; k++) {
         vec fk = fHyp.subvec(k * ntotal, (k + 1) * ntotal - 1);
         uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
-        DYFhyp(indio_k) = -y % log(fk) + fk;
-      }
-    } else if (distribution == 3) {
-      for (int k = 0; k < nmc; k++) {
-        vec fk = fHyp.subvec(k * ntotal, (k + 1) * ntotal - 1);
-        uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
-        DYFhyp(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
+        if (distribution == 2) {
+          DYFhyp(indio_k) = -y % log(fk) + fk;
+        } else if (distribution == 3) {
+          DYFhyp(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
+        } else if (distribution == 4) {
+          // general likelihood: the prediction column is the per-observation loglik
+          DYFhyp(indio_k) = -fk;
+        }
       }
     }
     current_saem_state->_saemMixest = 0;
-    return sum(DYFhyp, 0).t();
+    // an undefined loss must lose the argmin, not win it by comparing false
+    vec L = sum(DYFhyp, 0).t();
+    L.elem(find_nonfinite(L)).fill(datum::inf);
+    return L;
   }
 
   // Model-aware naive classification, used for MSAEM's stratified init (once
