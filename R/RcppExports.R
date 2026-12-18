@@ -688,6 +688,10 @@ npThetaSensScore_ <- function(support, w, idx, val, cores) {
     .Call(`_nlmixr2est_npThetaSensScore_`, support, w, idx, val, cores)
 }
 
+npRegressTrial_ <- function(support, w, idx, step, h, cores) {
+    .Call(`_nlmixr2est_npRegressTrial_`, support, w, idx, step, h, cores)
+}
+
 nmTextReads <- function(txt, nm) {
     .Call(`_nlmixr2est_nmTextReads`, txt, nm)
 }
