@@ -248,11 +248,11 @@
 
 ## Changed defaults
 
-- Fast mu-referenced fits (`est = "mfocei"`, `"mfoce"`, `"mfocep"` and their
-  `*f` forms) default to `outerOpt = "nlminb"`, even where the matching
-  non-mu method defaults to `"trust"` (`mfocei` used `"trust"`).  They have no
-  analytic outer Hessian, so trust ran on BFGS updates and could stop above
-  the `nlminb` minimum (#2136).
+- Fast `est = "mfocei"` and `est = "ifocei"` fits (and `mfoceif`/`ifoceif`)
+  now default to `outerOpt = "nlminb"` instead of `"trust"`; the whole
+  mu-referenced family keeps `nlminb` even where fast FOCEi uses `"trust"`.
+  It has no analytic outer Hessian, so trust ran on BFGS updates and could
+  stop above the `nlminb` minimum (#2136).
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now
   defaults to `getOption("nlmixr2est.etaPolish", "newton")`, so a FOCEi, FOCE,
