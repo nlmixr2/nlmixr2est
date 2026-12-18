@@ -40,7 +40,11 @@ runs:
     - name: Install qpdf and ghostscript (linux)
       if: runner.os == 'Linux'
       shell: bash
-      run: sudo apt-get update -qq && sudo apt-get install -y -qq qpdf ghostscript
+      # A failing third-party source (e.g. packages.microsoft.com 403) must not
+      # abort the job: the Ubuntu indexes the install needs still refresh.
+      run: |
+        sudo apt-get update -qq || echo "::warning::apt-get update reported errors; continuing"
+        sudo apt-get install -y -qq qpdf ghostscript
 
     - if: inputs.pandoc == 'true'
       uses: r-lib/actions/setup-pandoc@v2

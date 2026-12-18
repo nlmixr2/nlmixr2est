@@ -2140,6 +2140,8 @@
     indTolRelax = .saemControl$indTolRelax,
     resetThetaP = 0,
     resetThetaFinalP = 0,
+    # the objective and output passes evaluate the prior saem estimated under
+    priorMethod = if (is.null(.saemControl$priorMethod)) "auto" else .saemControl$priorMethod,
     est = "saem"
   )
   if (exists(".etaMat", envir = env, inherits = FALSE)) {
@@ -2581,6 +2583,8 @@ nlmixr2Est.saem <- function(env, ...) {
   .saemFamilyFit(env, ...)
 }
 attr(nlmixr2Est.saem, "nlmixr2LikPenalty") <- "full"
+attr(nlmixr2Est.saem, "nlmixr2Priors") <- "general"
+attr(nlmixr2Est.saem, "nlmixr2PriorsViaPenalty") <- TRUE
 attr(nlmixr2Est.saem, "covPresent") <- TRUE
 attr(nlmixr2Est.saem, "unbounded") <- TRUE
 attr(nlmixr2Est.saem, "mu") <- TRUE
