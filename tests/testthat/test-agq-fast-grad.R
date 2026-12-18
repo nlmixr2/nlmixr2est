@@ -319,4 +319,55 @@ nmTest({
     })
     expect_equal(unname(.g[names(.base)]), unname(.fd), tolerance = 0.02)
   })
+
+  test_that("linCmt() with a theta * exp(eta) slot: the analytic AGQ gradient equals the ODE one", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # A product slot (CL <- TVCL * exp(eta)) put into the second-order linCmt() reads lost its
+    # parentheses (L/exp(eta)*TVV instead of L/(exp(eta)*TVV)): wrong d2f/(dCL dV) reads and a
+    # 1-20% wrong AGQ gradient while the objective was right.  Needs the rxode2 fix.
+    .lin <- function() {
+      ini({
+        TVCL <- 2.7; TVV <- 31.5; TVKA <- 1.5
+        eta.cl ~ 0.3; eta.v ~ 0.1; eta.ka ~ 0.6
+        add.sd <- 0.7
+      })
+      model({
+        CL <- TVCL * exp(eta.cl); V <- TVV * exp(eta.v); KA <- TVKA * exp(eta.ka)
+        cp <- linCmt()
+        cp ~ add(add.sd)
+      })
+    }
+    .ode <- function() {
+      ini({
+        TVCL <- 2.7; TVV <- 31.5; TVKA <- 1.5
+        eta.cl ~ 0.3; eta.v ~ 0.1; eta.ka ~ 0.6
+        add.sd <- 0.7
+      })
+      model({
+        CL <- TVCL * exp(eta.cl); V <- TVV * exp(eta.v); KA <- TVKA * exp(eta.ka)
+        d/dt(depot) <- -KA * depot
+        d/dt(center) <- KA * depot - CL / V * center
+        cp <- center / V
+        cp ~ add(add.sd)
+      })
+    }
+    for (.n in c(1L, 3L)) {
+      .gl <- .foceiGradDirect(suppressMessages(nlmixr2(
+        .lin,
+        nlmixr2data::theo_sd,
+        "agq",
+        .ctl(nAGQ = .n, fast = TRUE, sigdig = 7)
+      )))
+      .go <- .foceiGradDirect(suppressMessages(nlmixr2(
+        .ode,
+        nlmixr2data::theo_sd,
+        "agq",
+        .ctl(nAGQ = .n, fast = TRUE, sigdig = 7)
+      )))
+      expect_false(is.null(.gl))
+      expect_false(is.null(.go))
+      expect_equal(unname(.gl), unname(.go), tolerance = 1e-4)
+    }
+  })
 })
