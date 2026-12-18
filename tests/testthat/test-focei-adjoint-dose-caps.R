@@ -295,7 +295,7 @@ nmTest({
     .k <- function(dose, d, ss = FALSE, hess = "focei") {
       .foceiAdjointDoseKind(list(dose = d, ss = ss, anySs = ss, hess = hess), dose)
     }
-    .none <- function() {
+    .none <- function(...) {
       c(
         etaDoseSs = FALSE,
         etaLagInf = FALSE,
@@ -308,7 +308,7 @@ nmTest({
         etaFRateDurTied = FALSE
       )
     }
-    .all <- function() {
+    .all <- function(...) {
       c(
         etaDoseSs = TRUE,
         etaLagInf = TRUE,
@@ -339,7 +339,7 @@ nmTest({
     expect_identical(.k(c(.fF, "rate(center) <- exp(a)"), .mod1), "infusion")
     expect_identical(.k(.lg, .dur), "infusion")
     expect_identical(.k(c(.fF, "rate(center) <- exp(a + ETA[4])"), .mod1), "infusion")
-    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = function() {
+    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = function(...) {
       .a <- .all()
       .a[c("etaLagInfRetrans", "etaFRateDurTied")] <- FALSE
       .a
@@ -355,7 +355,7 @@ nmTest({
       "modeled rate or duration with steady-state doses is not covered"
     )
     # without ssInfusionThreads the steady-state solve of such a model depends on the thread count: declined whatever else is reported
-    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = function() {
+    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = function(...) {
       .a <- .all()
       .a[["ssInfusionThreads"]] <- FALSE
       .a
@@ -373,7 +373,7 @@ nmTest({
     }
     expect_identical(.kk(anySs2 = TRUE), "infusion")
     # SS = 2 doses need etaRateDurSs2 as well
-    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = function() {
+    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = function(...) {
       .a <- .all()
       .a[["etaRateDurSs2"]] <- FALSE
       .a

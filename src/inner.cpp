@@ -21689,6 +21689,12 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
                               const arma::mat &ebes, const OuterCols &C, rx_solving_options *op,
                               int neta, int id, VaeOuterE &E, const std::vector<char> *pre,
                               const std::vector<int> &failIds);
+static inline int outerSolveFillId(int subject, int i, int nsub) {
+  return subject >= 0 ? subject : (nmOrdId(rx, i, nsub) - 1);
+}
+static inline bool outerSolveFillWanted(const std::vector<char> *only, int subject, int id) {
+  return only == nullptr || subject >= 0 || (*only)[(size_t)id];
+}
 // Unpack the augmented model's lhs column map and solve every subject in the shared
 // pool, filling Es.  Split out of vaeOuterSolve_ so the gradient assembly can consume
 // these structures in C++ without a round trip through R (Phase 8E) -- the ndir^2
@@ -21727,13 +21733,14 @@ static void outerSolveFill(int slot, rxSolveF *fns,
   // the pair of them (this and NLMIXR2EST_OUTER_FD_SKIP).  Both can go once the path has been
   // exercised another way -- the test file goes with them.
   const std::vector<int> _failIds = outerFailIds();
+  const int nLoop = subject < 0 ? nsub : 1;
   if (doParallel) { sortIds(rx, 2); _innerParallel.store(1, std::memory_order_release); }
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(cores) schedule(dynamic) if(doParallel)
 #endif
-  for (int i = 0; i < (subject < 0 ? nsub : 1); ++i) {
-    int id = subject >= 0 ? subject : (nmOrdId(rx, i, nsub) - 1);
-    if (only != nullptr && subject < 0 && !(*only)[(size_t)id]) continue;   // the subjects of a re-solve only
+  for (int i = 0; i < nLoop; ++i) {
+    const int id = outerSolveFillId(subject, i, nsub);
+    if (!outerSolveFillWanted(only, subject, id)) continue;   // the subjects of a re-solve only
     OuterSolveThreadId _tid(doParallel);
     // one subject: a one-element Es holds it at 0, a full one (the sweep's, seeded by id) at its id
     outerSolveFillOne(slot, fns, thVals, ebes, C, op, neta, id, Es[(subject >= 0 && Es.size() == 1) ? 0 : (size_t)id],
@@ -23976,7 +23983,7 @@ static std::vector<std::pair<int, int> > adjChkForce() {
 static std::vector<int> adjChkReadStat(int nsub, const std::vector<std::pair<int, int> > &force, int attempt,
                                        const std::vector<char> *only, std::vector<int> &ok) {
   std::vector<int> cur((size_t)nsub, 0);
-  nmAdjCheckStat(nsub, cur.data());
+  if (nmAdjCheckStat != NULL) nmAdjCheckStat(nsub, cur.data());   // (the one-step engines have no check: status 0)
   for (size_t f = 0; f < force.size(); ++f) {
     const int id = force[f].first;
     if (id < 0 || id >= nsub || (only != nullptr && !(*only)[(size_t)id])) continue;
@@ -24078,7 +24085,10 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   const bool chkOn = nmAdjCheckSet != NULL && nmAdjCheckStat != NULL && !G.adjChkTan.empty();
   if (chkOn) nmAdjCheckSet(G.adjChkTan.data(), G.adjChkPar.data(), (int)G.adjChkPar.size(), G.adjNbase);
   outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
-  if (chkOn) adjChkLadder(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok);
+  // also without the check (the one-step solvers, an rxode2 without it): a subject whose solve died is a failed
+  // subject, counted, named and announced like one that failed the check, never silently an ordinary
+  // finite-difference gradient
+  adjChkLadder(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok);
   int n = 0;
   for (int i = 0; i < nsub; ++i) {
     if (ok[(size_t)i]) n++;
