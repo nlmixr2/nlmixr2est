@@ -3446,6 +3446,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @noRd
 .foceiDowngradeFast <- function(control) {
   control$fast <- FALSE
+  if (isTRUE(control$covGradDefault)) {
+    control$covGrad <- FALSE
+  }
   if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
     control$rel.tol <- 10^(-.sigdigTol(control$sigdig))
   }
@@ -3482,10 +3485,57 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return logical
 #' @noRd
 .foceiLinCmtHasSecondOrder <- function() {
-  exists(".rxLinCmtBd2", envir = asNamespace("rxode2"), inherits = FALSE) &&
-    requireNamespace("rxode2lincmt", quietly = TRUE) &&
+  .foceiLinCmtHasRxBd2() && .foceiLinCmtHasModelHess()
+}
+
+#' Does the installed rxode2 emit the second-order `linCmtB()` reads?
+#' @return logical
+#' @noRd
+.foceiLinCmtHasRxBd2 <- function() {
+  exists(".rxLinCmtBd2", envir = asNamespace("rxode2"), inherits = FALSE)
+}
+
+#' Does the installed rxode2lincmt carry `linCmtModelHess()`?
+#' @return logical
+#' @noRd
+.foceiLinCmtHasModelHess <- function() {
+  requireNamespace("rxode2lincmt", quietly = TRUE) &&
     exists("linCmtModelHess", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
 }
+
+#' Warn once per session that an old rxode2 / rxode2lincmt costs `linCmt()` fits the analytic gradient
+#'
+#' Neither package has a release with the second-order `linCmt()` support yet, so
+#' the requirement cannot be stated as a version in DESCRIPTION: the fit says so,
+#' naming the package that lacks it.  Silent when the model's own `f()` or
+#' `cmt(0)` keeps it from the analytic gradient, which no update fixes.
+#' @param ui rxode2 ui
+#' @return invisible `TRUE` when it warned
+#' @noRd
+.foceiLinCmtWarnOldLincmt <- function(ui) {
+  if (
+    isTRUE(.foceiLinCmtWarned$old) ||
+      .foceiLinCmtDoseModeled(ui, "f") ||
+      .foceiLinCmtIniModeled(ui)
+  ) {
+    return(invisible(FALSE))
+  }
+  .ver <- function(pkg) {
+    tryCatch(as.character(utils::packageVersion(pkg)), error = function(e) "absent")
+  }
+  .msg <- if (!.foceiLinCmtHasModelHess()) {
+    paste0("rxode2lincmt ", .ver("rxode2lincmt"), " lacks linCmtModelHess(); update for 'fast'")
+  } else if (!.foceiLinCmtHasRxBd2()) {
+    paste0("rxode2 ", .ver("rxode2"), " lacks .rxLinCmtBd2(); update for linCmt() 'fast'")
+  } else {
+    return(invisible(FALSE))
+  }
+  .foceiLinCmtWarned$old <- TRUE
+  warning(.msg, call. = FALSE)
+  invisible(TRUE)
+}
+
+.foceiLinCmtWarned <- new.env(parent = emptyenv())
 
 #' A `linCmt()` model the installed rxode2 cannot differentiate twice
 #'
@@ -5082,7 +5132,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 21: the full-grid outer model stores each second-order pair once (symmetric layout).
   ## Version 22: a modeled f()/alag()/rate()/dur() uses the minimal grid (symmetric dose jumps).
   ## Version 23: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
-  .cacheFormat <- 23L
+  ## Version 24: the key carries propZero (zero-variance guard) and the mu-model gate.
+  .cacheFormat <- 24L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -5151,6 +5202,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
+    # the zero-variance guard (.foceiZeroGuard) is added to the model text unless "legacy"
+    paste0("propZero:", rxode2::rxGetControl(.ui, "propZero", "focei")),
+    # the mu-model family switches the matExp()/indLin() forcing path off
+    paste0("muModel:", .foceiIsMuModel(.ui)),
     .dirMap,
     .ui$lstExpr
   ))
@@ -7118,9 +7173,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' in the log-determinant (`detHessian = "conditional"`), which is the same
 #' objective as the log-density (`dnorm()`) form.  The log-density form stays
 #' for the analytic gradient (`fast`), quadrature, and the models whose
-#' second-order ETA sensitivities are not available.  It also stays for an
-#' endpoint without an additive part: the two forms treat a zero variance (a
-#' zero prediction) differently.
+#' second-order ETA sensitivities are not available, and for an endpoint
+#' without an additive part under `propZero = "legacy"` (no zero-variance
+#' guard, so the forms differ at a zero prediction).
 #' @param ui rxode2 ui
 #' @param control the method's control
 #' @return logical
@@ -7129,7 +7184,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .doseProp <- "(^|[^A-Za-z0-9_.])(delay|matExp|indLin)\\("
   !isTRUE(as.logical(control$fast)) &&
     all(ui$predDf$distribution == "norm") &&
-    all(grepl("add", as.character(ui$predDf$errType))) &&
+    (!identical(control$propZero, "legacy") || all(grepl("add", as.character(ui$predDf$errType)))) &&
     identical(as.integer(control$nAGQ), 1L) &&
     identical(control$innerHessian, "focei") &&
     identical(control$detHessian, "focei") &&
@@ -7246,6 +7301,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
           (.nlmixrDataHasCens(env$data) && !.foceiLapCensOk(.ui)))
     ) {
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+      # an old rxode2 / rxode2lincmt is one way out of scope; say so here, the linCmt() branch below is not reached
+      if (.foceiLinCmtNoSecondOrder(.ui)) {
+        .foceiLinCmtWarnOldLincmt(.ui)
+      }
       .control <- .foceiDowngradeFast(.control)
     }
   }
@@ -7268,6 +7327,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # re-attempting the symengine build on every outer-gradient call.
   if (isTRUE(.control$fast) && .foceiLinCmtNoSecondOrder(.ui)) {
     .minfo("linCmt() model: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+    .foceiLinCmtWarnOldLincmt(.ui)
     .control <- .foceiDowngradeFast(.control)
   }
   if (isTRUE(.control$fast) && .foceiUsesLagVar(.ui)) {
