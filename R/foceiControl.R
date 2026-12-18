@@ -775,7 +775,8 @@
 #'   damped-BFGS update reseeded from the analytical outer Hessian on its first
 #'   curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
 #'   uses the analytical outer Hessian at every iteration.  Both require
-#'   \code{fast=TRUE} and fall back to the BFGS update if the Hessian is refused mid-fit.  When the
+#'   \code{fast=TRUE} (or a \code{fast="auto"} that resolves to it) and fall back to the
+#'   BFGS update if the Hessian is refused mid-fit.  When the
 #'   BFGS or hybrid matrix leaves the Newton decrement at the end of a converged run in
 #'   doubt, the exact Hessian there (for \code{"bfgs"}, a finite-difference Hessian of the
 #'   gradient) decides whether the fit stopped short of a stationary point (and a restart starts
@@ -922,7 +923,8 @@
 #'     scaled as linear (see `scaleLinear`) and 0 otherwise; `0` turns it off.
 #'
 #' @param innerHessian Inner optimization curvature: `"focei"` (default) or
-#'   `"conditional"`. Full conditional curvature requires fast Gaussian FOCEI.
+#'   `"conditional"`. Full conditional curvature requires fast Gaussian FOCEI;
+#'   under `fast="auto"` it falls back to `"focei"` when the fit is not fast.
 #'   Inner trust uses it at each trial; n1qn1 uses it with `warm="calc"`.
 #'   Value, gradient and full curvature share one sensitivity solve.
 #'   The marginal objective's FOCEI curvature is unchanged.  It is not
@@ -931,7 +933,7 @@
 #'   log-determinant: `"focei"` (default), the Gauss-Newton expected
 #'   information, or `"conditional"`, the full conditional Hessian (the
 #'   observed information at the conditional mode, as NONMEM's LAPLACE).
-#'   `"conditional"` requires fast Gaussian FOCEI; the analytic outer
+#'   `"conditional"` requires fast Gaussian FOCEI (falling back as `innerHessian` does); the analytic outer
 #'   gradient then carries the matching third-order terms, and the
 #'   analytic covariance falls back to finite differences.
 #' @param hessianMethod For a non-normal-endpoint model (any distribution
@@ -2461,10 +2463,11 @@ foceiControl <- function(
   }
   checkmate::assertIntegerish(outerTrustRestarts, lower = 0, any.missing = FALSE, len = 1)
   checkmate::assertIntegerish(outerTrustHybridEvery, lower = 1, any.missing = FALSE, len = 1)
-  if (outerTrustHessian == "analytic" && .outerOptTxt %in% c("trust", "nlminb") && !isTRUE(fast)) {
+  # fast="auto" is resolved per fit; .trustOuterMethod() demotes "analytic"/"hybrid" if it lands on FALSE
+  if (outerTrustHessian == "analytic" && .outerOptTxt %in% c("trust", "nlminb") && isFALSE(fast)) {
     stop("outerTrustHessian=\"analytic\" requires fast=TRUE", call. = FALSE)
   }
-  if (outerTrustHessian == "hybrid" && .outerOptTxt == "trust" && !isTRUE(fast)) {
+  if (outerTrustHessian == "hybrid" && .outerOptTxt == "trust" && isFALSE(fast)) {
     stop("outerTrustHessian=\"hybrid\" requires fast=TRUE", call. = FALSE)
   }
   # `fast` can still be downgraded AFTER this (a linCmt() model has no 2nd-order
@@ -2530,15 +2533,17 @@ foceiControl <- function(
   # conditional curvature only through warmZm(), which runs only when warm=="calc".
   # innerOpt="auto" resolves in C++ (needOptimHess ? n1qn1 : trust) and conditional
   # curvature already rejects needOptimHess, so auto cannot land on n1qn1 here.
+  # fast="auto" passes here; .foceiResolveFastAuto() declines the conditional
+  # Hessians when it resolves to fast=FALSE
   if (innerHessian == "conditional") {
-    if (!isTRUE(fast) || !isTRUE(as.logical(interaction)) || !(innerOpt %in% c(1L, 3L, 4L))) {
+    if (isFALSE(fast) || !isTRUE(as.logical(interaction)) || !(innerOpt %in% c(1L, 3L, 4L))) {
       stop("Conditional inner Hessian requires fast FOCEI with trust or n1qn1", call. = FALSE)
     }
     if (innerOpt == 1L && warm != 1L) {
       stop("innerHessian=\"conditional\" with innerOpt=\"n1qn1\" requires warm=\"calc\"", call. = FALSE)
     }
   }
-  if (detHessian == "conditional" && (!isTRUE(fast) || !isTRUE(as.logical(interaction)))) {
+  if (detHessian == "conditional" && (isFALSE(fast) || !isTRUE(as.logical(interaction)))) {
     stop("detHessian=\"conditional\" requires fast FOCEI", call. = FALSE)
   }
   if (!is.null(.xtra$resetEtaSize)) {
