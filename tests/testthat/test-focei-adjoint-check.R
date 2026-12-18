@@ -91,6 +91,23 @@ nmTest({
     expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-3)
   })
 
+  test_that("a subject whose Hessian quadratures are not symmetric is solved again tighter: the gradient is the forward one", {
+    .skipAdj()
+    # the second-order quadratures of a stiff mode can be wrong where the first-order check passes (one subject's Hessian
+    # off-diagonal 25.7 against 2.33 at rtol 1e-5 on an earlier layout of this model); the asymmetry of H flags it. At rtol
+    # 6e-6 the unflagged adjoint gradient was 3.8e-4 off (the forward one 1.5e-6, relative to a solve at 1e-11)
+    .f <- .fitMsg(.ctl(TRUE, iter = 3L))$fit
+    .ui <- .uiPinTheta(.f$ui, .f)
+    .rc <- rxode2::rxControl(method = "liblsoda", atol = 6e-6, rtol = 6e-6, cores = 1L)
+    .g <- function(adj) .foceiObjGradRefit(.f, .ui, update = list(adjointGrad = adj, rxControl = .rc))
+    .g0 <- .g(FALSE)$gradient
+    .r1 <- .g(TRUE)
+    .g1 <- .r1$gradient
+    # the asymmetry of H, not rxode2's first-order check, flagged a subject
+    expect_gt(.r1$nAdjCheck[["hess"]], 0L)
+    expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1.5e-4)
+  })
+
   test_that("a subject forced to fail the check is solved again at a tighter tolerance, one that never verifies takes the finite difference", {
     .skipAdj()
     on.exit(.setForce(NULL), add = TRUE)

@@ -259,7 +259,9 @@ nlmixr2ObjGrad <- function(
         nAnalyticGradDirect = .nDirect,
         nGradReuseNewton = .nReuseNewton,
         gradInd = .gInd,
-        etaObf = .etaObf
+        etaObf = .etaObf,
+        nAdjCheck = .src$nAdjCheck,
+        nOuterFdInd = .src$nOuterFdInd
       )
     },
     error = function(e) NULL
