@@ -18,7 +18,9 @@ foceiOuterOptRegister(
 \item{fun}{the optimizer: \verb{function(par, fn, gr, lower, upper, control, ...)}
 minimizing \code{fn} from \code{par} within the bounds, returning a list with the
 final parameters \code{x} and, optionally, \code{convergence} (0 for success) and
-\code{message}.  \code{control} is the \code{foceiControl()} list.}
+\code{message}.  \code{control} is the \code{foceiControl()} list; its \code{hessian}
+function stops with an error for a registered optimizer, since the
+second-order outer sensitivities are not built for it.}
 
 \item{gradient}{\code{TRUE} when \code{fun} uses \code{gr}.  A derivative-free optimizer
 turns \code{fast = TRUE} off (the analytic gradient would be unused), and with
