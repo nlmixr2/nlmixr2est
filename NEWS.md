@@ -13,11 +13,6 @@
   Neither bound message is raised for a fit whose outer optimizer ignores bounds, nor for an
   omega well past the bound.
 
-- The `agqLow`/`agqHi` documentation now says that a node clamp that binds near the
-  estimates replaces the likelihood by a clamped objective, which can drive a residual
-  error to its boundary even from the unclamped fit's estimates, and recommends the
-  default bounds (#2089).
-
 - `est = "agq"` now accepts a `laplaceControl()` and keeps its settings (`nAGQ`,
   tolerances, `maxOuterIterations`, `rxControl`, ...) instead of silently
   replacing the control by the defaults of `agqControl()`.
@@ -151,6 +146,10 @@
 
 ## Bug fixes
 
+- The `agqLow`/`agqHi` documentation now says that a node clamp that binds near the
+  estimates replaces the likelihood by a clamped objective, which can drive a residual
+  error to its boundary even from the unclamped fit's estimates, and recommends the
+  default bounds (#2089).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)

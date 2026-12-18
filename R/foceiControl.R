@@ -1464,7 +1464,8 @@
 #'
 #' @param agqLow The lower bound for each adaptive quadrature node's log
 #'   value (the subject's log joint density of data and etas at the node
-#'   plus the node's log weight), before the determinant terms are added.
+#'   plus the node's log weight and Gauss-Hermite untilt `sum(x^2)`), before
+#'   the determinant terms are added.
 #'   By default this is -Inf; in the original nlmixr's gnlmm it was -700.
 #'   The nodes are summed in log space, so no bound is needed against
 #'   underflow.  A bound that binds near the estimates makes the objective
