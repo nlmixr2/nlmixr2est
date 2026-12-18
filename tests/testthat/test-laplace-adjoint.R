@@ -490,9 +490,10 @@ nmTest({
     expect_equal(.st$g, .st$fd, tolerance = 1e-3)
   })
 
-  # Written as ll(), the generated second derivative of the density leaves a protected 0 / 0 in the objective's own
-  # inner Hessian (1 / prop.sd^2 at that observation): the objective as computed is not the density's, and the
-  # route says so (the check involves no magnitude)
+  # Written as ll(), the observation's value is the protected log(0), a constant, but its generated eta derivatives
+  # are those of the density with the prediction cancelled symbolically (d/d eta.v = 1, a -1 / prop.sd^2 Hessian
+  # term), and the objective's inner score and Hessian take them: the objective as computed has no gradient to
+  # match, and the route says so (the check involves no magnitude; #1843)
   test_that("the same observation under an ll()-written proportional sd is declined, one message", {
     .skipAdj()
     .d <- nlmixr2data::theo_sd

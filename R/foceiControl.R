@@ -1515,7 +1515,12 @@
 #'   observations of a Gaussian endpoint are covered.  Censored `t` / `cauchy`
 #'   or transformed endpoints, an eta in a modeled bioavailability, lag, rate
 #'   or duration, steady-state doses the engine does not cross and `linCmt()`
-#'   keep the forward gradient there.
+#'   keep the forward gradient there.  An observation at a zero prediction under
+#'   a `prop()`-type error is a constant of the objective and is covered; the same
+#'   sd written inside `ll()` keeps the forward gradient: the objective takes that
+#'   observation's value from rxode2's protected arithmetic (a constant) but its
+#'   eta derivatives from the density with the zero prediction cancelled
+#'   symbolically, so the objective as computed has no gradient to match.
 #'   The objective is evaluated with the first-order mode correction (the
 #'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 #'   first-order error in the inner mode is cancelled with the multiplier of the
