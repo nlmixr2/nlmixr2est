@@ -567,6 +567,47 @@ void objI(double *ab, double *fx) {
   *fx = sum;
 }
 
+// Population likelihood penalty (likPenalty.h) on the residual parameters of
+// the endpoint being optimized: slot kind (0 SD as x^2, 1 power, 2 lambda),
+// slot theta (-1 none), and the theta/omega the penalty is read at.
+static int _saemResPenN = 0;
+static int _saemResPenKind[4] = {0, 0, 0, 0};
+static int _saemResPenTheta[4] = {-1, -1, -1, -1};
+static std::vector<double> _saemResPenTh, _saemResPenOm;
+static int _saemResPenNe = 0, _saemResPenNsub = 0;
+static double _saemResPenScale = 1.0;
+static fn_ptr _saemResPenInner = NULL;
+
+static inline double saemResPenNat(int kind, double x) {
+  if (kind == 1) return toPow(x);
+  if (kind == 2) return toLambda(x);
+  return x * x;
+}
+
+// -2LL-scale penalty with each slot k at natural value nat[k] (skipped if NaN)
+static double saemResPenAt(const double *nat) {
+  std::vector<double> th(_saemResPenTh);
+  for (int k = 0; k < _saemResPenN; ++k) {
+    int t = _saemResPenTheta[k];
+    if (t >= 0 && t < (int)th.size() && !ISNAN(nat[k])) th[(size_t)t] = nat[k];
+  }
+  return nlmixrPenPopAll((int)th.size(), th.data(), _saemResPenNe,
+                         _saemResPenNe > 0 ? _saemResPenOm.data() : NULL,
+                         _saemResPenNsub, NULL, NULL);
+}
+
+// residual objective plus the penalty at the decoded optimizer values
+static void objResPen(double *ab, double *fx) {
+  _saemResPenInner(ab, fx);
+  double nat[4] = {NA_REAL, NA_REAL, NA_REAL, NA_REAL};
+  int curi = 0;
+  for (int k = 0; k < _saemResPenN; ++k) {
+    if (_saemFixedIdx[k] == 1) continue;
+    nat[k] = saemResPenNat(_saemResPenKind[k], ab[curi++]);
+  }
+  *fx += _saemResPenScale * saemResPenAt(nat);
+}
+
 int _saemItmax = 100;
 double _saemTol = 1e-4;
 int _saemType = 1;
@@ -926,6 +967,24 @@ static inline double saemGenLikCensD(const double *lhs, double cens, double lim,
 void setupRx(List &opt, SEXP evtIn, int nmc, int N);
 static inline void saemSetLhsInis();
 
+// A penalty theta's value: the mean of the entries mapped to it.  Collapsed
+// IOV maps every per-occasion copy of a mu theta to the one theta it shares.
+struct PenThetaMean {
+  std::vector<double> s;
+  std::vector<int> n;
+  explicit PenThetaMean(size_t nt) : s(nt, 0.0), n(nt, 0) {}
+  void add(int t, double v) {
+    if (t < 0 || (size_t)t >= s.size()) return;
+    s[(size_t)t] += v;
+    ++n[(size_t)t];
+  }
+  void apply(std::vector<double> &th) const {
+    for (size_t t = 0; t < s.size() && t < th.size(); ++t) {
+      if (n[t] > 0) th[t] = s[t] / (double)n[t];
+    }
+  }
+};
+
 class SAEM {
   typedef mat (*user_funct) (const mat&, const mat&, const List&);
 
@@ -1000,14 +1059,15 @@ public:
   double penPhi0(const double *p) {
     if (_penMap.empty() || nlmixrPenNPop() == 0 || nphi0 == 0) return 0.0;
     std::vector<double> th(_penTheta);
+    PenThetaMean acc(th.size());
     const arma::uword nr = MCOV0.n_rows;
     for (int c = 0; c < nphi0; ++c) {
       for (arma::uword k = 0; k < jcov0.n_elem; ++k) {
         if (jcov0(k) != (arma::uword)c * nr) continue;
-        int t = _penMap[(size_t)ilambda0(k)];
-        if (t >= 0) th[(size_t)t] = p[c];
+        acc.add(_penMap[(size_t)ilambda0(k)], p[c]);
       }
     }
+    acc.apply(th);
     std::vector<double> om;
     int ne = penOmega(om);
     double pen = nlmixrPenPopAll((int)th.size(), th.data(), ne, penOmPtr(om, ne), N, NULL, NULL);
@@ -1646,28 +1706,7 @@ public:
     mat H(nF, nF, fill::zeros);
     double f0;
     std::vector<double> p(par0.begin(), par0.end());
-    vec f;
-    mat S;
-    const bool mix = distribution == 4 && nMix > 1;
-    if (!mix) {
-      mat phiCur = phiM;
-      for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
-      _saemFreezeOde = false;
-      f = user_fn(phiCur, evt, optM).col(0);
-      S = _saemPhi0SensG;
-      _saemFreezeOde = doFreeze;
-      if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return;
-    }
-    if (mix) {
-      f0 = phi0NewtonLikMix(par0, grad, H);
-      if (ISNA(f0)) return;
-    } else if (distribution == 4) {
-      phi0NewtonLik(S, grad, H);
-      f0 = -accu(f);
-    } else {
-      phi0NewtonNormal(f, S, grad, H);
-      f0 = phi0NormalSSR(f);
-    }
+    if (!phi0NewtonModel(par0, doFreeze, grad, H, f0)) return;
     f0 += penPhi0(p.data());
     phi0NewtonPenalty(par0, grad, H);
     vec step;
@@ -1678,6 +1717,31 @@ public:
     }
     if (!newtonRidgeSolveSaem(H, grad, step)) return;
     phi0NewtonLineSearch(par0, lo, hi, step, f0, p, xmin);
+  }
+
+  // The unpenalized objective, gradient and Hessian at par0 from one solve's
+  // exact sensitivities; false when the solve or the mixture objective fails.
+  bool phi0NewtonModel(const Rcpp::NumericVector &par0, bool doFreeze,
+                       vec &grad, mat &H, double &f0) {
+    if (distribution == 4 && nMix > 1) {
+      f0 = phi0NewtonLikMix(par0, grad, H);
+      return !ISNA(f0);
+    }
+    mat phiCur = phiM;
+    for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
+    _saemFreezeOde = false;
+    vec f = user_fn(phiCur, evt, optM).col(0);
+    mat S = _saemPhi0SensG;
+    _saemFreezeOde = doFreeze;
+    if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return false;
+    if (distribution == 4) {
+      phi0NewtonLik(S, grad, H);
+      f0 = -accu(f);
+    } else {
+      phi0NewtonNormal(f, S, grad, H);
+      f0 = phi0NormalSSR(f);
+    }
+    return true;
   }
 
   // Projected step-halving: accept the first step that lowers the objective.
@@ -1708,6 +1772,11 @@ public:
     std::vector<bool> phi0Fix((size_t)nphi0, false);
     for (unsigned int j = 0; j < fixedIx0.n_elem; ++j) {
       if (fixedIx0(j) < (unsigned int)nphi0) phi0Fix[(size_t)fixedIx0(j)] = true;
+    }
+    // a shared-eta mixture component theta follows its eta's recentering
+    // (mixShiftRecenter); re-optimizing it here pulls the components together
+    for (unsigned int o = 0; o < mixOwn0.n_elem; ++o) {
+      if (mixOwn0(o) < (unsigned int)nphi0) phi0Fix[(size_t)mixOwn0(o)] = true;
     }
     gPhi0FreeIx.clear();
     for (int c = 0; c < nphi0; ++c) {
@@ -2134,14 +2203,15 @@ public:
   double penPhi1(const double *p) {
     if (_penMap.empty() || nlmixrPenNPop() == 0 || nphi1 == 0) return 0.0;
     std::vector<double> th(_penTheta);
+    PenThetaMean acc(th.size());
     const arma::uword nr = MCOV1.n_rows;
     for (int c = 0; c < nphi1; ++c) {
       for (arma::uword k = 0; k < jcov1.n_elem; ++k) {
         if (jcov1(k) != (arma::uword)c * nr) continue;
-        int t = _penMap[(size_t)ilambda1(k)];
-        if (t >= 0) th[(size_t)t] = p[c];
+        acc.add(_penMap[(size_t)ilambda1(k)], p[c]);
       }
     }
+    acc.apply(th);
     std::vector<double> om;
     int ne = penOmega(om);
     return (double)nmc * nlmixrPenPopAll((int)th.size(), th.data(), ne, penOmPtr(om, ne), N, NULL, NULL);
@@ -3513,6 +3583,10 @@ public:
         penSyncTheta();
       }
     }
+    if (x.containsElementNamed("penResMap")) {
+      IntegerVector rm = as<IntegerVector>(x["penResMap"]);
+      _penResMap.assign(rm.begin(), rm.end());
+    }
 
     DYF = zeros<mat>(mlen, nM);
     phi.set_size(N, nphi, nmc);
@@ -3726,7 +3800,8 @@ public:
       as<int>(x["nonMuThetaSweeps"]) : 2;
     // nonMuThetaStart="half" waits for niter_phi0; "all" refines from the start
     phi0RefineStart = (x.containsElementNamed("nonMuThetaStart") &&
-                       as<int>(x["nonMuThetaStart"]) == 1) ? niter_phi0 : 0;
+                       as<int>(x["nonMuThetaStart"]) == 1) ?
+      (x.containsElementNamed("niter_phi0Refine") ? as<int>(x["niter_phi0Refine"]) : niter_phi0) : 0;
     nonMuThetaEvery = x.containsElementNamed("nonMuThetaEvery") ?
       as<int>(x["nonMuThetaEvery"]) : 1;
     if (nonMuThetaEvery < 1) nonMuThetaEvery = 1;
@@ -4119,6 +4194,7 @@ public:
       if (!allPop) {
         mixProbRegress = 0;
         mixProbMethod = 1; // regularized
+        Rcpp::warning("mix() classification left a component empty; used soft EM");
       } else {
       mixWeights.zeros(N, nMix);
       for (int i = 0; i < N; i++) {
@@ -4353,6 +4429,8 @@ public:
               uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
               DYFhyp(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
             }
+          } else if (distribution == 4) {
+            genLikDYF(DYFhyp, fHyp);
           }
           vec U_y_hyp = sum(DYFhyp, 0).t();
           for (int i = 0; i < N; i++) {
@@ -4571,6 +4649,8 @@ public:
               uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
               cur_DYF(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
             }
+          } else if (distribution == 4) {
+            genLikDYF(cur_DYF, f);
           }
 
           vec U_y = sum(cur_DYF, 0).t();
@@ -4917,13 +4997,7 @@ public:
           // either traps the chain there or makes every subsequent acceptance
           // test's deltu meaningless (both sides dominated by the same
           // ~-1e99 sentinel).
-          for (int k = 0; k < nmc; k++) {
-            vec fk = f.subvec(k * ntotal, (k + 1) * ntotal - 1);
-            fk.elem(find(fk >= 1.0e99)).fill(_saemGenLikBadSolvePenalty);
-            fk.elem(find(fk > _saemGenLikCeiling)).fill(_saemGenLikCeiling);
-            uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
-            DYF(indio_k) = -fk;
-          }
+          genLikDYF(DYF, f);
         }
         else {
           RSprintf("unknown distribution (id=%d)\n", distribution);
@@ -5435,7 +5509,7 @@ public:
             if (resFixed[offsetR] == 1 && kiter > (unsigned int)(nb_fixResid)) {
               ares(b) = resValue[offsetR];
             } else {
-              ares(b) = sqrt(sig2);
+              ares(b) = resPenClosedSig2(b, nSig2, statrese[b], sig2);
             }
           }
           break;
@@ -5445,7 +5519,7 @@ public:
               bres(b) = resValue[offsetR];
             } else {
               if (sig2 == 0) sig2 = 1;
-              bres(b) = sqrt(sig2);
+              bres(b) = resPenClosedSig2(b, nSig2, statrese[b], sig2);
             }
           }
           break;
@@ -5499,6 +5573,7 @@ public:
             _saemLow = low(b);
             _saemHi = hi(b);
             _saemFn = obj;
+            resPenWrap(b);
             _saemStep = step;
             _saemStart=start;
             _saemOptOrSkip(n, pxmin, residGainFrozen);
@@ -5580,6 +5655,7 @@ public:
             _saemStep = step;
             _saemStart = start;
             _saemFn = objC;
+            resPenWrap(b);
             _saemOptOrSkip(n, pxmin, residGainFrozen);
             // REprintf("\tares: %f bres: %f cres: %f\n", pxmin[0], pxmin[1], pxmin[2]);
             if (kiter > (unsigned int)(nb_fixResid)) {
@@ -5649,6 +5725,7 @@ public:
             _saemStep = step;
             _saemStart = start;
             _saemFn = objD;
+            resPenWrap(b);
             _saemOptOrSkip(n, pxmin, residGainFrozen);
             if (kiter > (unsigned int)(nb_fixResid)) {
               int curi = 0;
@@ -5713,6 +5790,7 @@ public:
             _saemStep = step;
             _saemStart = start;
             _saemFn = objE;
+            resPenWrap(b);
             _saemOptOrSkip(n, pxmin, residGainFrozen);
             if (kiter > (unsigned int)(nb_fixResid)) {
               int curi = 0;
@@ -5778,6 +5856,7 @@ public:
             _saemStep = step;
             _saemStart = start;
             _saemFn = objF;
+            resPenWrap(b);
             _saemOptOrSkip(n, pxmin, residGainFrozen);
             if (kiter > (unsigned int)(nb_fixResid)) {
               int curi = 0;
@@ -5851,6 +5930,7 @@ public:
             _saemStep = step;
             _saemStart = start;
             _saemFn = objG;
+            resPenWrap(b);
             _saemOptOrSkip(n, pxmin, residGainFrozen);
             if (kiter > (unsigned int)(nb_fixResid)) {
               int curi = 0;
@@ -5929,6 +6009,7 @@ public:
             _saemStep = step;
             _saemStart = start;
             _saemFn = objH;
+            resPenWrap(b);
             _saemOptOrSkip(n, pxmin, residGainFrozen);
             if (kiter > (unsigned int)(nb_fixResid)) {
               int curi = 0;
@@ -6015,6 +6096,7 @@ public:
             _saemStep = step;
             _saemStart = start;
             _saemFn = objI;
+            resPenWrap(b);
             _saemOptOrSkip(n, pxmin, residGainFrozen);
             if (kiter > (unsigned int)(nb_fixResid)) {
               int curi = 0;
@@ -6044,6 +6126,7 @@ public:
           }
           break;
         }
+        resPenSync(b);
         sigma2[b] = sig2;                                          //CHK: sigma2[] use
         if (sigma2[b]>1.0e99) sigma2[b] = 1.0e99;
         if (std::isnan(sigma2[b])) sigma2[b] = 1.0e99;
@@ -6425,6 +6508,8 @@ private:
   // (0 G[o,o]; 1 between-subject G[o,f]; 2 occasion G[o,o] - G[o,f])
   std::vector<int> _penOmOrd, _penOmOff, _penOmKind;
   std::vector<double> _penTheta;
+  // residual slot (res_offset order) -> ui theta (or -1)
+  std::vector<int> _penResMap;
   const mcmcphi *_penMphi1 = NULL;
 
   int nlambda1, nlambda0, nlambda, nb_param;
@@ -6843,6 +6928,18 @@ private:
   static constexpr double _saemGenLikCeiling = 700.0;
   static constexpr double _saemGenLikBadSolvePenalty = -1.0e10;
 
+  // General-likelihood observation loss (-ll per observation) of every chain,
+  // with do_mcmc's case-4 sentinel/ceiling clamp.
+  void genLikDYF(mat &DYF, const vec &f) {
+    for (int k = 0; k < nmc; k++) {
+      vec fk = f.subvec(k * ntotal, (k + 1) * ntotal - 1);
+      fk.elem(find(fk >= 1.0e99)).fill(_saemGenLikBadSolvePenalty);
+      fk.elem(find(fk > _saemGenLikCeiling)).fill(_saemGenLikCeiling);
+      uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
+      DYF(indio_k) = -fk;
+    }
+  }
+
   // Accumulate one proposal block's acceptances.  `acc` holds the accepted ROW
   // indices; phiM stacks the nmc chains, so row r belongs to subject r % N.
   // `phiCol` is the global phi index kernel 3 proposed, and -1 for the kernels
@@ -6916,9 +7013,95 @@ private:
 
   // --- likelihood penalty (likPenalty.h) ---------------------------------------
   void penSyncTheta() {
-    for (size_t p = 0; p < _penMap.size(); ++p) {
-      int t = _penMap[p];
-      if (t >= 0 && t < (int)_penTheta.size()) _penTheta[(size_t)t] = Plambda((arma::uword)p);
+    PenThetaMean acc(_penTheta.size());
+    for (size_t p = 0; p < _penMap.size(); ++p) acc.add(_penMap[p], Plambda((arma::uword)p));
+    acc.apply(_penTheta);
+  }
+
+  // Residual slots of endpoint b in optimizer order: source (0 ares, 1 bres,
+  // 2 cres, 3 lres); returns the slot count.
+  int resPenSlots(int b, int *src) {
+    static const int tab[11][4] = {
+      {-1, -1, -1, -1}, {0, -1, -1, -1}, {1, -1, -1, -1}, {1, 2, -1, -1},
+      {0, 1, -1, -1}, {0, 1, 2, -1}, {0, 3, -1, -1}, {1, 3, -1, -1},
+      {1, 2, 3, -1}, {0, 1, 3, -1}, {0, 1, 2, 3}};
+    int m = res_mod(b);
+    if (m < 1 || m > 10) return 0;
+    int n = 0;
+    for (int k = 0; k < 4 && tab[m][k] >= 0; ++k) src[n++] = tab[m][k];
+    return n;
+  }
+
+  // Point the residual penalty at endpoint b (scale: copies of the data in the
+  // residual objective).  False when no penalty reaches its parameters.
+  bool resPenSetup(int b, double scale) {
+    _saemResPenN = 0;
+    if (_penResMap.empty() || _penTheta.empty() || nlmixrPenNPop() == 0) return false;
+    int src[4];
+    const int n = resPenSlots(b, src);
+    const int off = res_offset[b];
+    bool any = false;
+    for (int k = 0; k < n; ++k) {
+      int t = (off + k) < (int)_penResMap.size() ? _penResMap[(size_t)(off + k)] : -1;
+      _saemResPenTheta[k] = t;
+      _saemResPenKind[k] = src[k] == 2 ? 1 : (src[k] == 3 ? 2 : 0);
+      if (t >= 0) any = true;
+    }
+    if (!any) return false;
+    _saemResPenN = n;
+    _saemResPenTh = _penTheta;
+    _saemResPenNe = penOmega(_saemResPenOm);
+    _saemResPenNsub = N;
+    _saemResPenScale = scale;
+    return true;
+  }
+
+  // Penalize the residual optimizer of endpoint b (its objective sums nmc
+  // copies of the data)
+  void resPenWrap(int b) {
+    if (!resPenSetup(b, (double)nmc)) return;
+    _saemResPenInner = _saemFn;
+    _saemFn = objResPen;
+  }
+
+  // Penalized closed-form add/prop SD: minimizes n*log(s^2) + ssr/s^2 + P(s)
+  double resPenClosed(int b, double n, double ssr, double s0) {
+    if (!resPenSetup(b, 1.0) || _saemResPenTheta[0] < 0 || !(s0 > 0.0) || !(n > 0.0)) return s0;
+    auto f = [&](double x) {
+      double s = exp(x), nat[4] = {s, NA_REAL, NA_REAL, NA_REAL};
+      return 2.0 * n * x + ssr * exp(-2.0 * x) + saemResPenAt(nat);
+    };
+    double x = min1D(f, log(s0), 1e-8);
+    return std::isfinite(x) ? exp(x) : s0;
+  }
+
+  // endpoint b's residual value from resPenSlots() source src
+  double resPenValue(int b, int src) {
+    switch (src) {
+    case 0: return ares(b);
+    case 1: return bres(b);
+    case 2: return cres(b);
+    default: return lres(b);
+    }
+  }
+
+  // resPenClosed() from the variance sig2, which then holds the penalized
+  // variance (the Louis information reads it as sigma2)
+  double resPenClosedSig2(int b, double n, double ssr, double &sig2) {
+    const double s0 = sqrt(sig2), s = resPenClosed(b, n, ssr, s0);
+    if (s != s0) sig2 = s * s;
+    return s;
+  }
+
+  // The residual values the penalty reads after endpoint b's update
+  void resPenSync(int b) {
+    if (_penResMap.empty() || _penTheta.empty()) return;
+    int src[4];
+    const int n = resPenSlots(b, src);
+    for (int k = 0; k < n; ++k) {
+      int r = res_offset[b] + k;
+      int t = r < (int)_penResMap.size() ? _penResMap[(size_t)r] : -1;
+      if (t >= 0 && t < (int)_penTheta.size()) _penTheta[(size_t)t] = resPenValue(b, src[k]);
     }
   }
 
@@ -6976,10 +7159,9 @@ private:
     const int nt = (int)th.size();
     const int ne = penOmega(om);
     for (arma::uword ii = 0; ii < U.n_elem; ++ii) {
-      for (int c = 0; c < nphi0; ++c) {
-        int t = tOf[(size_t)c];
-        if (t >= 0 && t < nt) th[(size_t)t] = phiMc(ii, i0((arma::uword)c));
-      }
+      PenThetaMean acc(th.size());
+      for (int c = 0; c < nphi0; ++c) acc.add(tOf[(size_t)c], phiMc(ii, i0((arma::uword)c)));
+      acc.apply(th);
       U(ii) += 0.5 * nlmixrPenPopAll(nt, th.data(), ne, penOmPtr(om, ne), N, NULL, NULL) / (double)N;
     }
   }
@@ -6988,10 +7170,9 @@ private:
   // per b element) is filled when non-NULL.  Returns -2LL-scale penalty.
   double penPopAtBlock(const vec &b, const uvec &ilam, vec *g) {
     std::vector<double> th(_penTheta);
-    for (arma::uword j = 0; j < b.n_elem; ++j) {
-      int t = _penMap[(size_t)ilam(j)];
-      if (t >= 0) th[(size_t)t] = b(j);
-    }
+    PenThetaMean acc(th.size());
+    for (arma::uword j = 0; j < b.n_elem; ++j) acc.add(_penMap[(size_t)ilam(j)], b(j));
+    acc.apply(th);
     const int nt = (int)th.size();
     std::vector<double> gt((size_t)nt, 0.0), om;
     const int ne = penOmega(om);
@@ -7004,7 +7185,7 @@ private:
         int t = _penMap[(size_t)ilam(j)];
         if (t < 0) continue;
         if (ok) {
-          (*g)(j) = gt[(size_t)t];
+          (*g)(j) = gt[(size_t)t] / (double)acc.n[(size_t)t];
         } else {
           double h = 1e-6 * std::max(1.0, std::fabs(b(j)));
           vec bp = b, bm = b;
@@ -7201,10 +7382,9 @@ private:
       double t = penLineSearch(b, f, step, fcur, obj);
       if (t <= 0.0 || norm(t * step) < 1e-10 * (1.0 + norm(b(f)))) break;
     }
-    for (arma::uword j = 0; j < b.n_elem; ++j) {
-      int tt = _penMap[(size_t)ilam(j)];
-      if (tt >= 0) _penTheta[(size_t)tt] = b(j);
-    }
+    PenThetaMean acc(_penTheta.size());
+    for (arma::uword j = 0; j < b.n_elem; ++j) acc.add(_penMap[(size_t)ilam(j)], b(j));
+    acc.apply(_penTheta);
   }
 
   // block entries that are estimated and mapped to a theta
@@ -7688,21 +7868,25 @@ private:
         applyCensLoss(DYFhyp, _scratch_indio, censk, yt, _scratch_limitT,
                       _scratch_ftAr, _scratch_gAr);
       }
-    } else if (distribution == 2) {
+    } else {
       for (int k = 0; k < nmc; k++) {
         vec fk = fHyp.subvec(k * ntotal, (k + 1) * ntotal - 1);
         uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
-        DYFhyp(indio_k) = -y % log(fk) + fk;
-      }
-    } else if (distribution == 3) {
-      for (int k = 0; k < nmc; k++) {
-        vec fk = fHyp.subvec(k * ntotal, (k + 1) * ntotal - 1);
-        uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
-        DYFhyp(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
+        if (distribution == 2) {
+          DYFhyp(indio_k) = -y % log(fk) + fk;
+        } else if (distribution == 3) {
+          DYFhyp(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
+        } else if (distribution == 4) {
+          // general likelihood: the prediction column is the per-observation loglik
+          DYFhyp(indio_k) = -fk;
+        }
       }
     }
     current_saem_state->_saemMixest = 0;
-    return sum(DYFhyp, 0).t();
+    // an undefined loss must lose the argmin, not win it by comparing false
+    vec L = sum(DYFhyp, 0).t();
+    L.elem(find_nonfinite(L)).fill(datum::inf);
+    return L;
   }
 
   // Model-aware naive classification, used for MSAEM's stratified init (once
@@ -8841,4 +9025,23 @@ SEXP saemBurnTrendTest(SEXP inX, SEXP inNBatch) {
   LogicalVector trend(tr.begin(), tr.end());
   NumericVector tv(t.begin(), t.end());
   return List::create(_["trend"] = trend, _["t"] = tv);
+}
+
+// Test hook: saem's penalized omega M-step (likPenaltyOmega.h) from the moment
+// S of nsub subjects under the active population penalties, every cell free.
+extern "C" SEXP _nlmixr2est_saemPenOmegaMstepTest(SEXP thetaSxp, SEXP Ssxp, SEXP nsubSxp) {
+BEGIN_RCPP
+  arma::mat S = Rcpp::as<arma::mat>(Ssxp);
+  std::vector<double> th = Rcpp::as<std::vector<double>>(thetaSxp);
+  const double nsub = Rf_asReal(nsubSxp);
+  std::vector<arma::uword> fr, fc;
+  for (arma::uword j = 0; j < S.n_cols; ++j)
+    for (arma::uword i = j; i < S.n_rows; ++i) { fr.push_back(i); fc.push_back(j); }
+  arma::mat G = S;
+  penOmegaMstepCore(G, S, fr, fc, nsub, [&](const arma::mat &Gc) {
+    return nlmixrPenPopAll((int)th.size(), th.empty() ? NULL : th.data(), (int)Gc.n_rows,
+                           Gc.memptr(), (int)nsub, NULL, NULL);
+  });
+  return Rcpp::wrap(G);
+END_RCPP
 }
