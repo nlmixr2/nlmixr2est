@@ -181,6 +181,10 @@
 - `est = "laplace"` and `est = "agq"`: a subject whose log-likelihood is below about -745 no longer counts as a failed
   solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
   message, or the fit stopped with "the ODE solve failed for every subject" when all subjects were like this.
+- `est = "saem"` on a model that combines a 2-compartment `linCmt()` with ODEs
+  (or a `tte()` endpoint) now runs: the event data are translated against the
+  model with every `linCmt()` compartment when rxode2 numbers the endpoints
+  after them (needs the matching rxode2 change).
 - FOCEi now includes the gradient of an eta inside a `linCmt()` initial
   amount (`central(0) <- c0 * v`), which was missing, so such fits match the
   equivalent ODE model.  `fast = TRUE` falls back to the finite-difference

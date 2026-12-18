@@ -6751,6 +6751,31 @@ rxUiGet.foceiOptEnv <- function(x, ...) {
 attr(rxUiGet.foceiOptEnv, "desc") <- "Get focei optimization environment"
 attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 
+#' Translate the event data against `ui$mvL` instead of `ui$mv0`?
+#'
+#' `ui$mv0` lists no `linCmt()` peripheral compartment.  With other states (ODEs, a
+#' `tte()` hazard) rxode2 may number the endpoints after every `linCmt()` compartment
+#' (nlmixr2/rxode2#2555); the data must then be translated against `ui$mvL`.  This reads
+#' the numbering rxode2 chose from `ui$predDf$cmt`, so it holds with or without that change.
+#'
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiDataUsesMvL <- function(ui) {
+  if (is.null(ui$mvL)) {
+    return(FALSE)
+  }
+  .n0 <- length(ui$mv0$state)
+  .cmt <- ui$predDf$cmt
+  .cmt <- .cmt[.cmt > .n0]
+  if (length(.cmt) == 0L) {
+    return(FALSE)
+  }
+  .stL <- grep("^rx__sens_", ui$mvL$state, value = TRUE, invert = TRUE)
+  min(.cmt) > length(union(ui$mv0$state, .stL))
+}
+
+
 #' This function process the data for use in focei
 #'
 #' The $origData is the data that is fed into the focei before modification
@@ -6798,7 +6823,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## once here and $dataSav holds the split events for every estimation method.
   ## That is why no generated model re-emits splitBolus() -- a generated model
   ## that declares it splits the already-split doses a second time.
-  .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(ui$mv0$model["normModel"], .foceiToCmtLinesAndDvid(ui), env))
+  .norm <- if (.foceiDataUsesMvL(ui)) ui$mvL$model["normModel"] else ui$mv0$model["normModel"]
+  .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(.norm, .foceiToCmtLinesAndDvid(ui), env))
   .strCmpP <- .mod$strCmpParams
   .strCmpPNames <- tolower(names(.strCmpP))
   .lvls <- NULL
