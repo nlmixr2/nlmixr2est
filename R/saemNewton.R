@@ -72,10 +72,14 @@
   }
   .phi0 <- .saemNewtonPhi0(ui, model)
   .free <- free
+  .st <- rxode2::rxModelVars(attr(model$saem_mod, "rx"))$state
+  # the Newton model adds sensitivity states ahead of the analytic linCmt()
+  # compartments, so it solves the linear part as ODEs, numbered as the saem model
+  .nui <- .saemNewtonOdeUi(ui, .st)
   # a shape the exact model cannot be built for falls back like an unsupported one
   .rx <- tryCatch(
     {
-      .txt <- .saemModelText(list(ui), sensPars = .free)
+      .txt <- .saemModelText(list(.nui), sensPars = .free)
       if (is.null(.txt)) NULL else .nlmixr2estRxode2(.txt, "rxSaemNewton", eventSens = "jump", ui = ui)
     },
     error = function(e) NULL
@@ -84,6 +88,10 @@
     return(NULL)
   }
   if (!identical(rxode2::rxParam(.rx), rxode2::rxParam(attr(model$saem_mod, "rx")))) {
+    return(NULL)
+  }
+  # the data's CMT numbers follow the saem model's states
+  if (!identical(rxode2::rxModelVars(.rx)$state[seq_along(.st)], .st)) {
     return(NULL)
   }
   .lhs <- rxode2::rxModelVars(.rx)$lhs
@@ -98,6 +106,26 @@
   # censored rows: offsets of d(mean)/d(phi0) then d(sd)/d(phi0)
   .censIx <- if (censOut > 0L) c(.off("rx_dcmu_"), .off("rx_dcsd_")) else NULL
   list(rx = .rx, ix = .off("rx_dpred_"), censIx = .censIx)
+}
+
+#' ui for the Newton model: a mixed linCmt()/ODE model solved as ODEs
+#'
+#' The saem model keeps the analytic `linCmt()` (compartments last), whose
+#' data CMT numbers a sensitivity state ahead of them would take over.
+#'
+#' @param ui rxode2 ui
+#' @param state states of the saem model, in its order
+#' @return `ui`, or its all-ODE translation numbered as `state`
+#' @noRd
+.saemNewtonOdeUi <- function(ui, state) {
+  if (!.uiIsMixedLinCmtOde(ui)) {
+    return(ui)
+  }
+  .ode <- try(rxode2::linToOde(ui), silent = TRUE)
+  if (inherits(.ode, "try-error")) {
+    return(ui)
+  }
+  .linCmtOdeRestoreStateOrder(.ode, state)
 }
 
 #' Evaluate with the Newton model's event (dose-parameter) jump sensitivities
