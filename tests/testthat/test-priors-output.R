@@ -7,11 +7,9 @@ nmTest({
       class(.env) <- c(.cls, "nlmixr2Est")
       expect_identical(.nlmixr2PriorSupport(.env), "all")
     }
-    # a method without the attribute still defaults to "none" (focei's
-    # family declares "theta" as of #931, so it is no longer a
-    # representative "undeclared" example -- saem is)
+    # a method without the attribute still defaults to "none" (nlme, #1990)
     .env <- new.env(parent = emptyenv())
-    class(.env) <- c("saem", "nlmixr2Est")
+    class(.env) <- c("nlme", "nlmixr2Est")
     expect_identical(.nlmixr2PriorSupport(.env), "none")
   })
 
@@ -54,9 +52,9 @@ nmTest({
 
     # est="focei" now declares nlmixr2Priors = "general" (#931): it honours
     # a prior on a population parameter AND on an omega element, so this is
-    # no longer a case that demonstrates "the bypass is scoped" -- saem
-    # (which declares no prior support at all) is.
-    saem.prior <- function() {
+    # no longer a case that demonstrates "the bypass is scoped" -- nlme
+    # (which declares no prior support at all, #1990) is.
+    nlme.prior <- function() {
       ini({
         tka <- 0.45
         tcl <- 1
@@ -75,10 +73,10 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    # the bypass is scoped: the gate still refuses a user-initiated saem
+    # the bypass is scoped: the gate still refuses a user-initiated nlme
     expect_error(
       suppressWarnings(suppressMessages(
-        nlmixr2(saem.prior, nlmixr2data::theo_sd, est = "saem")
+        nlmixr2(nlme.prior, nlmixr2data::theo_sd, est = "nlme")
       )),
       "prior"
     )

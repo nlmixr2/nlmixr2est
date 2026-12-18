@@ -23,6 +23,7 @@
   for (.m in list(predOnly, inner)) {
     if (!is.null(.m)) rxode2::rxLoad(.m)
   }
+  .nlmixr2estSetModelBand(list(predOnly, inner), tryCatch(fit$control$rxControl, error = function(e) NULL))
   .pool <- tablePoolDeclare_(inner, predOnly)
   if (is.null(.pool)) {
     return(c(inner = FALSE, predOnly = FALSE))
