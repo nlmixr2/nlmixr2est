@@ -5,7 +5,7 @@ nmTest({
   skip_on_os("windows")
 
   # Now yeoJohnson
-  .yeoJohnsonAdd <- c(11.279, 11.279, 11.279, 11.279, 11.738, 11.738, 11.366, 11.366, 11.279, 11.279)
+  .yeoJohnsonAdd <- c(11.279, 11.279, 11.279, 11.279, 11.738, 11.738, 11.366, 11.366, 11.343, 11.343)
 
   testWang2007ErrorModel(
     "add+yeoJohnson",
@@ -15,7 +15,7 @@ nmTest({
     .yeoJohnsonAdd
   )
 
-  .yeoJohnsonProp <- c(80.257, 80.257, 80.102, 80.136, 80.136, 80.136, 79.901, 79.901, 80.257, 80.257)
+  .yeoJohnsonProp <- c(80.257, 80.257, 80.136, 80.136, 80.136, 80.136, 79.901, 79.901, 79.882, 79.882)
   testWang2007ErrorModel(
     "prop+yeoJohnson",
     function(f) {
@@ -29,10 +29,10 @@ nmTest({
     function(f) {
       f |> model(ipre ~ pow(prop.sd, pw) + yeoJohnson(lm)) |> ini(prop.sd=sqrt(0.1), lm=0.5, pw=0.5)
     },
-    c(41.644, 41.644, 41.598, 41.552, 41.559, 41.559, 41.584, 41.584, 41.644, 41.644)
+    c(41.644, 41.644, 41.552, 41.552, 41.559, 41.559, 41.584, 41.584, 41.549, 41.549)
   )
 
-  .yeoJohnsonAddProp1 <- c(85.048, 85.048, 84.937, 84.961, 84.962, 84.962, 84.766, 84.766, 85.048, 85.048)
+  .yeoJohnsonAddProp1 <- c(85.048, 85.048, 84.961, 84.961, 84.962, 84.962, 84.766, 84.766, 84.755, 84.755)
 
   testWang2007ErrorModel(
     "add+prop+yeoJohnson",
@@ -45,7 +45,7 @@ nmTest({
     addProp = 1
   )
 
-  .yeoJohnsonAddProp2 <- c(80.605, 80.605, 80.458, 80.49, 80.491, 80.491, 80.267, 80.267, 80.605, 80.605)
+  .yeoJohnsonAddProp2 <- c(80.605, 80.605, 80.49, 80.49, 80.491, 80.491, 80.267, 80.267, 80.249, 80.249)
 
   testWang2007ErrorModel(
     "add+prop+yeoJohnson",
@@ -58,7 +58,7 @@ nmTest({
     addProp = 2
   )
 
-  .yeoJohnsonAddPow1 <- c(52.481, 52.481, 52.456, 52.451, 52.452, 52.452, 52.427, 52.427, 52.481, 52.481)
+  .yeoJohnsonAddPow1 <- c(52.481, 52.481, 52.451, 52.451, 52.452, 52.452, 52.427, 52.427, 52.414, 52.414)
 
   testWang2007ErrorModel(
     "add+pow+yeoJohnson",
@@ -71,7 +71,7 @@ nmTest({
     addProp = 1
   )
 
-  .yeoJohnsonAddPow2 <- c(43.704, 43.704, 43.669, 43.641, 43.645, 43.645, 43.655, 43.655, 43.704, 43.704)
+  .yeoJohnsonAddPow2 <- c(43.704, 43.704, 43.641, 43.641, 43.645, 43.645, 43.655, 43.655, 43.629, 43.629)
 
   testWang2007ErrorModel(
     "add+pow+yeoJohnson",

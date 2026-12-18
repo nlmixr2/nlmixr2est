@@ -799,6 +799,36 @@
 #' non-mu-referenced structural theta.  `NULL` if out of analytic scope.
 #' @noRd
 .foceiOuterDirs <- function(ui, caller = .analyticGradCaller(ui)) {
+  # one answer per fit: the adjoint set-up, the model digest (twice), the outer model and the sweep ask for it
+  # again with the same ui and caller (the key holds everything it reads: the model, the initial values, the
+  # controls and the global switches the build functions read)
+  .id <- .nmUiId(ui)
+  .key <- if (!is.null(.id)) {
+    tryCatch(
+      digest::digest(list(
+        .id,
+        caller,
+        ui$lstExpr,
+        ui$iniDf,
+        ui$control,
+        ui$boundedTransforms,
+        ui$predDfFocei$distribution,
+        nlmixr2global$rxPredLlik,
+        nlmixr2global$rxLlikExplicit,
+        nlmixr2global$rxArNorm,
+        nlmixr2global$rxCensNuFix,
+        nlmixr2global$rxSafeLogDomain,
+        .hasRxSens()
+      )),
+      error = function(e) NULL
+    )
+  }
+  .nmSessionMemo("outerDirsCache", .key, 16L, function() .foceiOuterDirsBuild(ui, caller))
+}
+
+#' The direction set of `.foceiOuterDirs()`, computed
+#' @noRd
+.foceiOuterDirsBuild <- function(ui, caller) {
   if (!.hasRxSens()) {
     return(NULL)
   }

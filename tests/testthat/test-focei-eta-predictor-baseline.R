@@ -217,8 +217,11 @@ nmTest({
       expect_lt(values[3], values[2])
     }
     expect_gt(fit$env$nAnalyticGradDirect, 0)
-    # The deliberately invalid trial uses the existing numerical safety path.
-    expect_gt(fit$env$nFDGradFast, 0)
+    # The deliberately invalid trial makes the subject's likelihood non-finite: the objective is the
+    # penalty constant, and the analytic gradient gives that subject no term (zero gradient, counted
+    # in nPenalSubjGrad) instead of declining to finite differences.
+    expect_gt(fit$env$nPenalSubjGrad, 0)
+    expect_identical(fit$env$nFDGradFast, 0L)
     expect_identical(fit$message, 'rejected trial regression')
   })
 
