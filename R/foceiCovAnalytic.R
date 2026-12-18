@@ -2405,6 +2405,7 @@
       if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(llik)) "|llk",
       if (minimal) "|min",
+      if (isTRUE(third) && .foceiLapCensOn(ui)) "|cens",
       if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
         # the facts with their names: the per-compartment dose kinds differ only in which compartment holds them
@@ -2421,8 +2422,7 @@
           ),
           collapse = ","
         )
-      },
-      if (isTRUE(third) && .foceiLapCensOn(ui)) "|cens"
+      }
     ),
     error = function(e) NULL
   )
@@ -3168,7 +3168,7 @@
       )
       # the sweep Hessian's companion of the minimal model
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
-      .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
+      .hs <- if (!isTRUE(third) && (minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
         tryCatch(
           .foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh, .foceiHessianSweepDoses(ui)),
           error = function(e) NULL
@@ -3229,6 +3229,8 @@
       .mtime <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .mtimeLinesStr(.s)))
       .cmtPre <- .addPreModelLines(.cmtPre, ui$interpLinesStr, .mtime)
       .modTxt <- paste(c(.param, .cmtPre, .modTxt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n")
+      # (the forward model too: it can size the pool, and the peers it declares less than read by position)
+      .modTxt <- .foceiPoolParamLine(.modTxt)
       # no splitBolus() in the augmented model -- it translates the already-split
       # dataSav, so declaring it would split the doses twice (.foceiPreProcessData)
       # eventSens="jump" attaches rxode2's analytic event/dosing-parameter sensitivities
