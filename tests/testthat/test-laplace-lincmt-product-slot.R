@@ -68,4 +68,34 @@ nmTest({
       expect_equal(fL$etaH[[i]], fO$etaH[[i]], tolerance = 1e-3)
     }
   })
+
+  test_that("the exact Laplace outer gradient of a linCmt() model matches the ODE twin", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder())
+    .prodLin <- suppressMessages(rxode2::model(.prodOde, -d/dt(depot), -d/dt(centr), cp <- linCmt()))
+    d <- .prodData()
+    # the gradient at the starting values, taken from the outer optimizer's own hook
+    .grad <- function(m) {
+      .g <- NULL
+      .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+        fn(par)
+        .g <<- gr(par)
+        list(x = par, convergence = 0L, message = "hook")
+      }
+      ctl <- laplaceControl(
+        fast = TRUE,
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        outerOpt = .hook,
+        rxControl = rxode2::rxControl(cores = 1L)
+      )
+      suppressMessages(suppressWarnings(nlmixr2(m, d, "laplace", ctl)))
+      .g
+    }
+    gL <- .grad(.prodLin)
+    gO <- .grad(.prodOde)
+    expect_false(is.null(gL))
+    expect_equal(gL, gO, tolerance = 1e-3)
+  })
 })
