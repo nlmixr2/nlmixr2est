@@ -99,9 +99,12 @@ nmTest({
     .f <- .fitMsg(.ctl(TRUE, iter = 3L))$fit
     .ui <- .uiPinTheta(.f$ui, .f)
     .rc <- rxode2::rxControl(method = "liblsoda", atol = 6e-6, rtol = 6e-6, cores = 1L)
-    .g <- function(adj) .foceiObjGradRefit(.f, .ui, update = list(adjointGrad = adj, rxControl = .rc))$gradient
-    .g0 <- .g(FALSE)
-    .g1 <- .g(TRUE)
+    .g <- function(adj) .foceiObjGradRefit(.f, .ui, update = list(adjointGrad = adj, rxControl = .rc))
+    .g0 <- .g(FALSE)$gradient
+    .r1 <- .g(TRUE)
+    .g1 <- .r1$gradient
+    # the asymmetry of H, not rxode2's first-order check, flagged a subject
+    expect_gt(.r1$nAdjCheck[["hess"]], 0L)
     expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1.5e-4)
   })
 
@@ -130,6 +133,7 @@ nmTest({
     withr::local_options(nlmixr2est.adjointCheck = FALSE)
     .r <- .fitMsg(.ctl(TRUE, iter = 2L))
     expect_equal(.r$fit$env$nAdjCheck[["need"]], 0L)
+    expect_equal(.r$fit$env$nAdjCheck[["hess"]], 0L)
     expect_equal(length(.chkMsg(.r)), 0L)
     expect_true(
       .r$fit$env$nAdjSeeded == 0L || .r$fit$env$nOuterFdInd > 0L
