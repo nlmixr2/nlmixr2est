@@ -135,6 +135,11 @@
 - The analytic outer gradient (`fast = TRUE`) now also skips a subject whose solve failed, in the Gaussian and
   the `ll()` core, instead of declining to a finite-difference gradient.  `fit$env$nPenalSubjGrad` counts the
   subject gradients dropped because the objective used the `badSolveObjfAdj` constant, and the fit warns once.
+- SAEM fits of a general-likelihood `mix()` model no longer pull a shared-eta
+  component's theta toward the other components (#1925).  The likelihood
+  non-mu theta step no longer re-optimizes these thetas, which follow their
+  eta's recentering.  The mixture E-step now also scores the general-likelihood
+  observations, which it had left at zero.
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
