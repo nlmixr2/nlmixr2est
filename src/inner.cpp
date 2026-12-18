@@ -23891,9 +23891,13 @@ static std::vector<int> adjChkReadStat(int nsub, const std::vector<std::pair<int
   }
   return cur;
 }
-// a subject whose Hessian quadratures were not symmetric failed the check like one rxode2 flagged
+// a subject whose Hessian quadratures were not symmetric failed the check like one rxode2 flagged (counted at the
+// first attempt when rxode2's own check had not already failed it)
 static void adjChkHessFlag(const std::vector<AdjSub> &S, std::vector<int> &st, bool first) {
-  for (size_t i = 0; i < st.size(); ++i) if (S[i].hBad) { st[i] = 2; if (first) op_focei.nAdjChkHess++; }
+  for (size_t i = 0; i < st.size(); ++i) if (S[i].hBad) {
+    if (first && st[i] != 2) op_focei.nAdjChkHess++;
+    st[i] = 2;
+  }
 }
 // flag the subjects whose check failed (status 2) for a re-solve; their count
 static int adjChkMarkRedo(const std::vector<int> &st, std::vector<char> &redo) {

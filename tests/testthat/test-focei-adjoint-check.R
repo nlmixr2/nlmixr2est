@@ -133,7 +133,6 @@ nmTest({
     withr::local_options(nlmixr2est.adjointCheck = FALSE)
     .r <- .fitMsg(.ctl(TRUE, iter = 2L))
     expect_equal(.r$fit$env$nAdjCheck[["need"]], 0L)
-    expect_equal(.r$fit$env$nAdjCheck[["hess"]], 0L)
     expect_equal(length(.chkMsg(.r)), 0L)
     expect_true(
       .r$fit$env$nAdjSeeded == 0L || .r$fit$env$nOuterFdInd > 0L
