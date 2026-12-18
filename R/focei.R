@@ -2578,6 +2578,12 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
   if (.tsw) {
     .args$timeSwitch <- TRUE
   }
+  # only the outer gradient model differentiates the lag of a linCmt() dose
+  # itself; every other model gets it from the alag() correction
+  # (foceiLinCmtAlagSens.R), which the lag argument would count twice
+  if (.foceiLinCmtHasLagChain() && !isTRUE(.foceiLagState$chain)) {
+    .args$linCmtLag <- FALSE
+  }
   .ret <- do.call(rxode2::rxS, .args)
   if (inherits(.ret$rx_r_, "numeric")) {
     assign("rx_r_", symengine::S(as.character(.ret$rx_r_)), envir = .ret)
@@ -3894,6 +3900,12 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       .foceiLinCmtIniModeled(ui) ||
       !is.null(.foceiLinCmtTimingWhy(ui)))
 }
+
+#' Is the lag of a `linCmt()` dose being differentiated by the model that is built?
+#'
+#' Set by `rxUiGet.foceiOuter` while it builds the outer gradient model.
+#' @noRd
+.foceiLagState <- new.env(parent = emptyenv())
 
 #' Does the installed rxode2 differentiate the lag of a `linCmt()` dose?
 #'
