@@ -791,13 +791,13 @@ nmTest({
         cp ~ prop(prop.sd)
       })
     }
-    # an additive sd computed in the model, reading an eta: R0 still moves with that eta's theta
+    # an additive sd computed in the model, mu-referenced: R0 moves with lsd but not with eta.sd
     .etaSd <- function() {
       ini({
         tka <- 0.45
         tcl <- 1
         tv <- 3.45
-        add.sd <- 0.7
+        lsd <- log(0.7)
         eta.ka ~ 0.6
         eta.cl ~ 0.3
         eta.sd ~ 0.1
@@ -808,7 +808,7 @@ nmTest({
         v <- exp(tv)
         d/dt(depot) <- -ka * depot
         d/dt(center) <- ka * depot - cl / v * center
-        sd <- add.sd * exp(eta.sd)
+        sd <- exp(lsd + eta.sd)
         cp <- center / v
         cp ~ add(sd)
       })
