@@ -40,12 +40,26 @@ nmTest({
     expect_true(.r)
   })
 
+  test_that("an rxode2 that misgroups the linCmt() cross derivatives names rxode2", {
+    .resetOldWarn()
+    local_mocked_bindings(
+      .foceiLinCmtHasModelHess = function() TRUE,
+      .foceiLinCmtHasRxBd2 = function() TRUE,
+      .foceiLinCmtSubsGroupOk = function() FALSE
+    )
+    expect_false(.foceiLinCmtHasSecondOrder())
+    expect_warning(.r <- .foceiLinCmtWarnOldLincmt(.ui), "^rxode2 .* misgroups linCmt")
+    expect_true(.r)
+  })
+
   test_that("the warning fits on one runInfo line", {
-    for (.hess in c(TRUE, FALSE)) {
+    .cases <- list(c(FALSE, TRUE, TRUE), c(TRUE, FALSE, TRUE), c(TRUE, TRUE, FALSE))
+    for (.c in .cases) {
       .resetOldWarn()
       local_mocked_bindings(
-        .foceiLinCmtHasModelHess = function() .hess,
-        .foceiLinCmtHasRxBd2 = function() !.hess
+        .foceiLinCmtHasModelHess = function() .c[1],
+        .foceiLinCmtHasRxBd2 = function() .c[2],
+        .foceiLinCmtSubsGroupOk = function() .c[3]
       )
       .w <- tryCatch(.foceiLinCmtWarnOldLincmt(.ui), warning = function(w) conditionMessage(w))
       expect_type(.w, "character")
@@ -57,7 +71,8 @@ nmTest({
     .resetOldWarn()
     local_mocked_bindings(
       .foceiLinCmtHasModelHess = function() TRUE,
-      .foceiLinCmtHasRxBd2 = function() TRUE
+      .foceiLinCmtHasRxBd2 = function() TRUE,
+      .foceiLinCmtSubsGroupOk = function() TRUE
     )
     expect_warning(.r <- .foceiLinCmtWarnOldLincmt(.ui), NA)
     expect_false(.r)

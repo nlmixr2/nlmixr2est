@@ -271,6 +271,28 @@ nmTest({
     .foceiRecomputeCov(.mu, "focei", .mu$foceiControl)
     expect_true(do.call(foceiControl, .seen$control)$fast)
   })
+  # analytic outer gradient at `base` against central differences of the objective
+  .linGradCheck <- function(ui, base, data, ctl) {
+    .ofv <- function(ui) {
+      suppressWarnings(suppressMessages(nlmixr2(
+        ui,
+        data,
+        "focei",
+        control = c(ctl, list(maxOuterIterations = 0L, fast = TRUE))
+      )))
+    }
+    .g <- .foceiGradDirect(.ofv(ui))
+    .h <- 1e-3
+    .fd <- vapply(
+      names(base),
+      function(.n) {
+        .at <- function(.v) .ofv(do.call(rxode2::ini, c(list(ui), stats::setNames(list(.v), .n))))$objf
+        (.at(base[[.n]] + .h) - .at(base[[.n]] - .h)) / (2 * .h)
+      },
+      numeric(1)
+    )
+    list(analytic = unname(.g[names(base)]), fd = unname(.fd))
+  }
   test_that("a fast=\"auto\" linCmt() fit uses the analytic gradient with the hybrid curvature (#2096)", {
     skip_on_cran()
     skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
@@ -288,25 +310,8 @@ nmTest({
     # the gradient is right: against central differences away from the optimum
     .base <- c(tka = 0.2, tcl = 1.2, tv = 3.2)
     .off <- do.call(rxode2::ini, c(list(.fast$finalUi), as.list(.base)))
-    .ofv <- function(ui, ...) {
-      suppressWarnings(suppressMessages(nlmixr2(
-        ui,
-        .d,
-        "focei",
-        control = c(.ctl, list(maxOuterIterations = 0L, ...))
-      )))
-    }
-    .g <- .foceiGradDirect(.ofv(.off, fast = TRUE))
-    .h <- 1e-3
-    .fd <- vapply(
-      names(.base),
-      function(.n) {
-        .at <- function(.v) .ofv(do.call(rxode2::ini, c(list(.off), stats::setNames(list(.v), .n))), fast = TRUE)$objf
-        (.at(.base[[.n]] + .h) - .at(.base[[.n]] - .h)) / (2 * .h)
-      },
-      numeric(1)
-    )
-    expect_equal(unname(.g[names(.base)]), unname(.fd), tolerance = 0.01)
+    .chk <- .linGradCheck(.off, .base, .d, .ctl)
+    expect_equal(.chk$analytic, .chk$fd, tolerance = 0.01)
     # ... and so is the exact outer Hessian the hybrid curvature reseeds from
     .seen <- new.env(parent = emptyenv())
     .probe <- function(par, fn, gr, lower, upper, control) {
@@ -334,6 +339,33 @@ nmTest({
       control = c(.ctl, list(fast = TRUE, outerOpt = .probe))
     )))
     expect_equal(.seen$h, (.seen$fd + t(.seen$fd)) / 2, tolerance = 1e-4)
+  })
+  test_that("the linCmt() analytic gradient divides by a product volume (#2096)", {
+    skip_on_cran()
+    # an rxode2 that splices tv*exp(eta.v) ungrouped into the cross derivatives fails the probe
+    skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
+    .prod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 30
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- tv * exp(eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    .ctl <- list(print = 0, covMethod = "", calcTables = FALSE)
+    .base <- c(tka = 0.2, tcl = 1.2, tv = 25)
+    .off <- do.call(rxode2::ini, c(list(rxode2::rxode2(.prod)), as.list(.base)))
+    .chk <- .linGradCheck(.off, .base, nlmixr2data::theo_sd, .ctl)
+    expect_equal(.chk$analytic, .chk$fd, tolerance = 0.01)
   })
   test_that("a fast=\"auto\" closed-form Poisson fit uses the ll() analytic gradient", {
     skip_on_cran()
