@@ -2,6 +2,10 @@
 
 ## New features
 
+- A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
+  rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47) or the
+  installed rxode2 has no `.rxLinCmtBd2()`, naming the package to update: the analytic
+  gradient is then switched off and each gradient is about 30 times slower.
 - A free diagonal omega that ends on its upper search bound (`foceiControl(diagOmegaBoundUpper = 5)`,
   start value x 5) is now named in `$runInfo` ("omega at upper bound"), as the lower bound
   already was.  Without it, FOCE fits whose objective keeps falling as a variance grows stopped

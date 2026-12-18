@@ -3483,10 +3483,57 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return logical
 #' @noRd
 .foceiLinCmtHasSecondOrder <- function() {
-  exists(".rxLinCmtBd2", envir = asNamespace("rxode2"), inherits = FALSE) &&
-    requireNamespace("rxode2lincmt", quietly = TRUE) &&
+  .foceiLinCmtHasRxBd2() && .foceiLinCmtHasModelHess()
+}
+
+#' Does the installed rxode2 emit the second-order `linCmtB()` reads?
+#' @return logical
+#' @noRd
+.foceiLinCmtHasRxBd2 <- function() {
+  exists(".rxLinCmtBd2", envir = asNamespace("rxode2"), inherits = FALSE)
+}
+
+#' Does the installed rxode2lincmt carry `linCmtModelHess()`?
+#' @return logical
+#' @noRd
+.foceiLinCmtHasModelHess <- function() {
+  requireNamespace("rxode2lincmt", quietly = TRUE) &&
     exists("linCmtModelHess", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
 }
+
+#' Warn once per session that an old rxode2 / rxode2lincmt costs `linCmt()` fits the analytic gradient
+#'
+#' Neither package has a release with the second-order `linCmt()` support yet, so
+#' the requirement cannot be stated as a version in DESCRIPTION: the fit says so,
+#' naming the package that lacks it.  Silent when the model's own `f()` or
+#' `cmt(0)` keeps it from the analytic gradient, which no update fixes.
+#' @param ui rxode2 ui
+#' @return invisible `TRUE` when it warned
+#' @noRd
+.foceiLinCmtWarnOldLincmt <- function(ui) {
+  if (
+    isTRUE(.foceiLinCmtWarned$old) ||
+      .foceiLinCmtDoseModeled(ui, "f") ||
+      .foceiLinCmtIniModeled(ui)
+  ) {
+    return(invisible(FALSE))
+  }
+  .ver <- function(pkg) {
+    tryCatch(as.character(utils::packageVersion(pkg)), error = function(e) "absent")
+  }
+  .msg <- if (!.foceiLinCmtHasModelHess()) {
+    paste0("rxode2lincmt ", .ver("rxode2lincmt"), " lacks linCmtModelHess(); update for 'fast'")
+  } else if (!.foceiLinCmtHasRxBd2()) {
+    paste0("rxode2 ", .ver("rxode2"), " lacks .rxLinCmtBd2(); update for linCmt() 'fast'")
+  } else {
+    return(invisible(FALSE))
+  }
+  .foceiLinCmtWarned$old <- TRUE
+  warning(.msg, call. = FALSE)
+  invisible(TRUE)
+}
+
+.foceiLinCmtWarned <- new.env(parent = emptyenv())
 
 #' A `linCmt()` model the installed rxode2 cannot differentiate twice
 #'
@@ -7195,6 +7242,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
           (.nlmixrDataHasCens(env$data) && !.foceiLapCensOk(.ui)))
     ) {
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+      # an old rxode2 / rxode2lincmt is one way out of scope; say so here, the linCmt() branch below is not reached
+      if (.foceiLinCmtNoSecondOrder(.ui)) {
+        .foceiLinCmtWarnOldLincmt(.ui)
+      }
       .control <- .foceiDowngradeFast(.control)
     }
   }
@@ -7217,6 +7268,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # re-attempting the symengine build on every outer-gradient call.
   if (isTRUE(.control$fast) && .foceiLinCmtNoSecondOrder(.ui)) {
     .minfo("linCmt() model: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+    .foceiLinCmtWarnOldLincmt(.ui)
     .control <- .foceiDowngradeFast(.control)
   }
   if (isTRUE(.control$fast) && .foceiUsesLagVar(.ui)) {
