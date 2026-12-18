@@ -207,24 +207,21 @@ nmTest({
 
   test_that("with the default zero rule no subject is a penalty constant", {
     skip_on_cran()
-    # the guarded model takes ~11 minutes to build, and a cached legacy model may be reused (#2020)
+    # the guarded model takes ~11 minutes to build
     skip_if(!nzchar(Sys.getenv("NLMIXR2_SLOW_TESTS")), "set NLMIXR2_SLOW_TESTS to run")
     skip_if_not_installed("nlmixr2data")
-    skip_if_not_installed("callr")
-    # a fresh process and cache: the model cache does not tell the default zero rule from "legacy",
-    # and the guarded model is slow to build, so no analytic gradient here
-    res <- callr::r(
-      function(model, ctl) {
-        library(nlmixr2est)
-        fit <- suppressMessages(suppressWarnings(nlmixr2(model, nlmixr2data::theo_sd, "laplace", ctl)))
-        g <- nlmixr2ObjGrad(fit, individual = TRUE)
-        list(OBJI = g$individual$OBJI, gradient = g$gradient)
-      },
-      args = list(model = .pgModel, ctl = .pgCtl(fast = FALSE, propZero = "focei", maxOuterIterations = 0L)),
-      libpath = .libPaths(),
-      env = c(callr::rcmd_safe_env(), R_USER_CACHE_DIR = tempfile("pgcache"))
-    )
-    expect_true(all(is.finite(res$OBJI)))
-    expect_true(all(is.finite(res$gradient)))
+    # the model cache keys on propZero (#2020), so the legacy models built above are not reused
+    fit <- suppressMessages(suppressWarnings(
+      nlmixr2(
+        .pgModel,
+        nlmixr2data::theo_sd,
+        "laplace",
+        .pgCtl(fast = FALSE, propZero = "focei", maxOuterIterations = 0L)
+      )
+    ))
+    expect_false(anyNA(fit$etaObf$OBJI))
+    g <- nlmixr2ObjGrad(fit, individual = TRUE)
+    expect_true(all(is.finite(g$individual$OBJI)))
+    expect_true(all(is.finite(g$gradient)))
   })
 })
