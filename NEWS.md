@@ -2,6 +2,13 @@
 
 ## New features
 
+- A free diagonal omega that ends on its upper search bound (`foceiControl(diagOmegaBoundUpper = 5)`,
+  start value x 5) is now named in `$runInfo` ("omega at upper bound"), as the lower bound
+  already was.  Without it, FOCE fits whose objective keeps falling as a variance grows stopped
+  there with only the optimizer's "relative convergence" message.  `omegaCollapseWarn = NA` disables it.
+  Neither bound message is raised for a fit whose outer optimizer ignores bounds, nor for an
+  omega well past the bound.
+
 - `est = "agq"` now accepts a `laplaceControl()` and keeps its settings (`nAGQ`,
   tolerances, `maxOuterIterations`, `rxControl`, ...) instead of silently
   replacing the control by the defaults of `agqControl()`.
