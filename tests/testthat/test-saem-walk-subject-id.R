@@ -29,12 +29,12 @@ nmTest({
     .d <- nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID %in% 1:2, ]
     .ctl <- saemControl(nBurn = 10, nEm = 10, nmc = 1, print = 0, seed = 1L, covMethod = "", calcTables = FALSE)
     .fit <- .nlmixr(.saemWalkLagModel, .d, est = "saem", control = .ctl)
-    # a 10 + 10 iteration seeded draw on two subjects (newton nonMuThetaOpt default); the
-    # tolerance allows for the platform spread of a short seeded draw
-    expect_equal(.fit$objf, 25.939798, tolerance = 1e-3)
+    # a 10 + 10 iteration seeded draw on two subjects (newton nonMuThetaOpt default,
+    # phi0 unsampled #2039); the tolerance allows for the platform spread of a short draw
+    expect_equal(.fit$objf, 27.432023, tolerance = 1e-3)
     expect_equal(
       unname(.fit$theta),
-      c(1.527308, 0.750064, 3.484881, -1.545175, 1.037060),
+      c(1.540445, 0.748255, 3.486245, -1.534173, 1.051774),
       tolerance = 1e-3
     )
   })
