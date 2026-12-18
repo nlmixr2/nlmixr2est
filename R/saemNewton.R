@@ -90,8 +90,8 @@
   if (!identical(rxode2::rxParam(.rx), rxode2::rxParam(attr(model$saem_mod, "rx")))) {
     return(NULL)
   }
-  # the data's CMT numbers follow the saem model's states
-  if (!identical(rxode2::rxModelVars(.rx)$state[seq_along(.st)], .st)) {
+  # the data's CMT numbers follow the saem model's states; only the mixed linCmt() translation renumbers them
+  if (.uiIsMixedLinCmtOde(ui) && !identical(rxode2::rxModelVars(.rx)$state[seq_along(.st)], .st)) {
     return(NULL)
   }
   .lhs <- rxode2::rxModelVars(.rx)$lhs
