@@ -409,8 +409,10 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
   }
   .pl <- as.vector(fit$Plambda)
   .w <- which(.map >= 0L)
-  if (length(.pl) == length(.map)) {
-    .th[.map[.w] + 1L] <- .pl[.w]
+  if (length(.pl) == length(.map) && length(.w) > 0L) {
+    # a theta several fixed effects map to (collapsed IOV) reads their mean
+    .m <- tapply(.pl[.w], .map[.w], mean)
+    .th[as.integer(names(.m)) + 1L] <- as.vector(.m)
   }
   .th
 }
