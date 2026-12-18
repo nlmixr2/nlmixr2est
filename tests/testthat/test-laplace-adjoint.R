@@ -53,14 +53,13 @@ nmTest({
     })
   }
   .poisData <- function() {
-    set.seed(1)
     .n <- 8L
     .t <- c(0.5, 1, 2, 4, 8, 12, 24)
     .d <- rbind(
       data.frame(ID = rep(seq_len(.n), each = 1L), TIME = 0, DV = 0, AMT = 320, EVID = 1L, CMT = 1L),
       data.frame(ID = rep(seq_len(.n), each = length(.t)), TIME = rep(.t, .n), DV = 0, AMT = 0, EVID = 0L, CMT = 2L)
     )
-    .d$DV[.d$EVID == 0L] <- rpois(sum(.d$EVID == 0L), 2)
+    .d$DV[.d$EVID == 0L] <- rxode2::rxWithSeed(1, rxode2::rxpois(2, n = sum(.d$EVID == 0L)))
     .d[order(.d$ID, .d$TIME, -.d$EVID), ]
   }
   .ctl <- function(adj, iter = 0L, cores = 1L, ...) {
@@ -245,8 +244,7 @@ nmTest({
     .d$dvid <- "cp"
     .o <- .d[.d$evid == 0 & .d$time > 0, ]
     .o$dvid <- "cnt"
-    set.seed(3)
-    .o$dv <- rpois(nrow(.o), exp(1.5 - 0.1 * .o$dv))
+    .o$dv <- stats::qpois(rxode2::rxWithSeed(3, rxode2::rxunif(n = nrow(.o))), exp(1.5 - 0.1 * .o$dv))
     .d <- rbind(.d, .o)
     .d <- .d[order(.d$id, .d$time, -.d$evid), ]
     .g <- .grads(.two, .d)
