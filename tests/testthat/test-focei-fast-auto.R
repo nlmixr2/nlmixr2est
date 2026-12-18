@@ -203,12 +203,37 @@ nmTest({
     expect_false(.ode$fast)
     expect_identical(.ode$innerHessian, "focei")
     expect_identical(.ode$detHessian, "focei")
+    # nlminb has no demotion of its own: declined here
+    expect_warning(
+      .nlm <- .resolve(.theoOde, foceiControl(outerOpt = "nlminb", outerTrustHessian = "analytic")),
+      "nlminb uses BFGS"
+    )
+    expect_false(.nlm$fast)
+    expect_identical(.nlm$outerTrustHessian, "auto")
+    # trust keeps the request for .trustOuterMethod() to demote with its own warning
+    expect_no_warning(.tr <- .resolve(.theoOde, foceiControl(outerOpt = "trust", outerTrustHessian = "analytic")))
+    expect_identical(.tr$outerTrustHessian, "analytic")
+    expect_warning(expect_identical(.trustOuterMethod(.tr), "bfgs"), "needs fast=TRUE")
     # the default Laplace detHessian (detHessFd) is not the user's and is kept
     .lap <- foceiControl()
     .lap$detHessian <- "conditional"
     .lap$detHessFd <- TRUE
     expect_no_warning(.lap <- .resolve(.theoOde, .lap))
     expect_identical(.lap$detHessian, "conditional")
+  })
+
+  test_that("a defaulted covGrad follows the resolved fast; an explicit one is kept", {
+    expect_false(foceiControl()$covGrad)
+    expect_true(.resolve(.theoAlg)$covGrad)
+    expect_false(.resolve(.theoOde)$covGrad)
+    expect_false(.resolve(.theoAlg, foceiControl(covGrad = FALSE))$covGrad)
+    expect_true(.resolve(.theoOde, foceiControl(covGrad = TRUE))$covGrad)
+    expect_error(foceiControl(covGrad = "yes"), "covGrad")
+    # the resolved trust carries its gradient flag, so a rebuild with fast pinned keeps fast
+    .ctl <- .resolve(.theoAlg)
+    expect_true(.ctl$outerOptGradient)
+    .ctl$fastAuto <- NULL
+    expect_true(expect_no_warning(do.call(foceiControl, .ctl))$fast)
   })
 
   test_that("fast=\"auto\" fits keep or decline the conditional Hessians (#2097)", {
