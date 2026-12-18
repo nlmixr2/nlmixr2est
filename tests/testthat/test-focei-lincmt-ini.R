@@ -125,7 +125,8 @@ nmTest({
     skip_on_cran()
     skip_if_not(.linCmtIniCapable(), "rxode2 / rxode2lincmt without linCmt() cmt(0)")
     .d <- .iniData()
-    .ctl <- foceiControl(covMethod = "", print = 0, calcTables = FALSE)
+    # the optimum is flat: with the inner modes finished tightly (#2110) both fits stop at the same estimates
+    .ctl <- foceiControl(covMethod = "", print = 0, calcTables = FALSE, etaDecrementTol = 1e-8)
     .fl <- suppressMessages(nlmixr2(.iniLin, .d, "focei", control = .ctl))
     .fo <- suppressMessages(nlmixr2(.iniOde, .d, "focei", control = .ctl))
     expect_lt(abs(.fl$objf - .fo$objf), 1e-3)

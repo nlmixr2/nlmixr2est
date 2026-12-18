@@ -607,6 +607,11 @@ struct focei_options {
   bool detHessFd = false;   // default Laplace: that curvature by finite differences where hess2 cannot give it
   double outerThirdStep = 1e-3;           // relative eta step of its 3rd-order probes
   std::atomic<int> nConditionalInnerHessian{0};
+  // foceiControl(etaDecrementTol=): the fit's objective budget for unfinished inner modes; not finite: off
+  double etaDecrementTol = R_PosInf;
+  // inner modes the decrement search moved, and searches that ended above the tolerance (noise floor, no step)
+  std::atomic<int> nEtaDecrement{0};
+  std::atomic<int> nEtaDecrementStop{0};
   int varianceHess2Offset = -1;
   int hess2Neq = 0;    // rxHess2 ODE state count (the full 2nd-order model)
   int hess2Nlhs = 0;   // rxHess2 lhs width (sizes the thread-local read buffer)
@@ -4975,13 +4980,13 @@ static double etaNewtonCondStep(const mat &H, const arma::vec &g, arma::vec &s) 
 // when it shrinks the Newton step and does not raise the inner objective, so noise in the solve
 // cannot make it walk away.  H, H0 and lik are updated at the polished eta.
 static void etaNewtonPolish(double *eta, int id, focei_ind *fInd, rx_solving_options_ind *ind,
-                            int likId, mat &H, mat &H0, double &lik) {
+                            int likId, mat &H, mat &H0, double &lik, const arma::vec &g) {
   const int neta = op_focei.neta;
   // below 1e-4 the Hessian's own finite-difference noise (a few 1e-4 of the objective) decides, not the mode
   const double tol = std::max(op_focei.epsilon, 1e-4);
   if (!R_FINITE(tol) || tol <= 0.0) return;
   arma::vec s, etaOld(eta, neta);
-  const double size0 = etaNewtonCondStep(H, arma::vec(fInd->lp, neta), s);
+  const double size0 = etaNewtonCondStep(H, g, s);
   if (!(size0 > tol)) return;
   double f = -lik;
   etaNewtonPolishLoop(
@@ -4999,11 +5004,12 @@ static void etaNewtonPolish(double *eta, int id, focei_ind *fInd, rx_solving_opt
       return etaNewtonCondStep(H, arma::vec(fInd->lp, neta), s1);
     },
     [&](double &size) {
+      const arma::vec gk(fInd->lp, neta); // the trial's score, before the Hessian's probes move lp
       mat Hn(neta, neta, fill::zeros), Hn0(neta, neta, fill::zeros);
       if (!calcEtaHessian(eta, likId, id, fInd, ind, Hn, Hn0)) return false;
       H = Hn;
       H0 = Hn0;
-      size = etaNewtonCondStep(H, arma::vec(fInd->lp, neta), s);
+      size = etaNewtonCondStep(H, gk, s);
       return true;
     },
     [&]() {
@@ -5012,6 +5018,100 @@ static void etaNewtonPolish(double *eta, int id, focei_ind *fInd, rx_solving_opt
       likInner0(eta, id);
     });
   lik = -f;
+}
+
+// Newton decrement nu2 = g' H^-1 g from H = H0' H0 (H0 upper triangular): the -2LL decrease the inner objective
+// (-LL scale) still has to give at this eta.  NaN when it does not evaluate.
+static double etaDecrement(const mat &H0, const arma::vec &g, arma::vec &step) {
+  arma::vec z;
+  if (!g.is_finite() || !arma::solve(z, arma::trimatl(H0.t()), g, arma::solve_opts::no_approx) ||
+      !arma::solve(step, arma::trimatu(H0), z, arma::solve_opts::no_approx)) {
+    return NA_REAL;
+  }
+  return arma::dot(z, z);
+}
+
+// set while an eta is evaluated as it is (resetToZeroWithoutOpt): no search moves it
+static thread_local bool _etaDecrementHold = false;
+// each eta's sd, 1 / sqrt(diag(Omega^-1)), the unit of the search's step cap
+static arma::vec etaDecrementSd(int neta) {
+  const arma::mat &oi = curOmegaInv();
+  arma::vec sd(neta, fill::ones);
+  if (oi.n_rows != (arma::uword)neta) return sd;
+  for (int k = 0; k < neta; ++k) if (oi(k, k) > 0.0 && R_FINITE(oi(k, k))) sd[k] = 1.0 / std::sqrt(oi(k, k));
+  return sd;
+}
+// Armijo backtracking from e0 along p (slope g'p < 0): the objective at the accepted e1, +Inf when none is; alpha is
+// the accepted fraction.  Near the mode a step that needs more than a few halvings is solve noise.
+static double etaDecrementLine(int id, const arma::vec &e0, const arma::vec &p, double f, double slope, bool near,
+                               arma::vec &e1, double &alpha) {
+  alpha = 1.0;
+  for (int b = 0; b < (near ? 4 : 10); ++b, alpha *= 0.5) {
+    e1 = e0 + alpha * p;
+    const double f1 = likInner0(e1.memptr(), id);
+    if (R_FINITE(f1) && f1 <= f + 1e-4 * alpha * slope) return f1;
+  }
+  return R_PosInf;
+}
+
+// The inner search's stopping rule (#2110): a subject's eta is the mode when its Newton decrement (the inner objective's
+// remaining -2LL gain; log det H can still move to first order in H^-1 g) is at most its share of
+// foceiControl(etaDecrementTol=).  A small step is not that test: on a flat ridge the steps are small while the
+// search is still far from the mode, and log det H there is far from its value at the mode.  A subject over the
+// tolerance takes Newton steps with the same (repaired, positive definite) H the objective's log det uses, capped at
+// one sd of each eta and backtracked on the inner objective; it is untouched otherwise.  Near the mode (decrement under
+// 1e-2, etaPolishStep's band) a step that needs a halving, or that does not lower the decrement, has reached the solve's
+// noise floor and ends the search; a Gauss-Newton H converges only linearly, so a slow but steady contraction goes on.
+// H, H0, g and lik follow eta.
+// One iteration of the search: 0 a step, go on; 1 a step, and the decrement is at the tolerance or the noise floor;
+// 2 no step (no descent, no acceptable point, no Hessian); 3 a step, and the decrement does not evaluate.
+struct EtaDecrementState {
+  arma::vec e, g, step, sd;
+  mat H, H0;
+  double f, nu2, tol;
+};
+static int etaDecrementIter(int id, focei_ind *fInd, rx_solving_options_ind *ind, int likId, EtaDecrementState &S) {
+  const int neta = op_focei.neta;
+  const double cap = arma::abs(S.step / S.sd).max();
+  const arma::vec p = -(cap > 1.0 ? S.step / cap : S.step);
+  const double slope = arma::dot(S.g, p);
+  if (!(slope < 0.0)) return 2;
+  const bool near = S.nu2 < 1e-2;
+  arma::vec e1;
+  double alpha;
+  const double f1 = etaDecrementLine(id, S.e, p, S.f, slope, near, e1, alpha);
+  if (!R_FINITE(f1)) return 2;
+  const arma::vec g1(fInd->lp, neta);
+  mat Hn(neta, neta, fill::zeros), Hn0(neta, neta, fill::zeros);
+  if (!g1.is_finite() || !calcEtaHessian(e1.memptr(), likId, id, fInd, ind, Hn, Hn0)) return 2;
+  S.e = e1; S.f = f1; S.g = g1; S.H = Hn; S.H0 = Hn0;
+  const double nu2Old = S.nu2;
+  S.nu2 = etaDecrement(S.H0, S.g, S.step);
+  if (ISNAN(S.nu2)) return 3;
+  return (!(S.nu2 > S.tol) || (near && (alpha < 1.0 || !(S.nu2 < nu2Old)))) ? 1 : 0;
+}
+
+static void etaDecrementSearch(double *eta, int id, focei_ind *fInd, rx_solving_options_ind *ind, int likId,
+                               mat &H, mat &H0, arma::vec &g, double &lik) {
+  EtaDecrementState S;
+  S.tol = op_focei.etaDecrementTol / (double)getRxNsub(rx);
+  if (_etaDecrementHold || !R_FINITE(S.tol) || S.tol <= 0.0) return;
+  S.nu2 = etaDecrement(H0, g, S.step);
+  if (!(S.nu2 > S.tol)) return;
+  const int neta = op_focei.neta;
+  S.sd = etaDecrementSd(neta);
+  S.e = arma::vec(eta, neta);
+  S.g = g; S.H = H; S.H0 = H0; S.f = -lik;
+  int res = 0, it = 0;
+  for (; it < 20 && res == 0; ++it) res = etaDecrementIter(id, fInd, ind, likId, S);
+  const bool moved = !(it == 1 && res == 2);
+  // the solve state (lp, a, c, ...) back at the eta kept
+  std::copy(S.e.begin(), S.e.end(), eta);
+  likInner0(eta, id);
+  if (!(S.nu2 <= S.tol)) op_focei.nEtaDecrementStop.fetch_add(1, std::memory_order_relaxed);
+  if (!moved) return;
+  g = S.g; H = S.H; H0 = S.H0; lik = -S.f;
+  op_focei.nEtaDecrement.fetch_add(1, std::memory_order_relaxed);
 }
 
 double LikInner2(double *eta, int likId, int id) {
@@ -5033,6 +5133,8 @@ double LikInner2(double *eta, int likId, int id) {
     // print(wrap(lik));
     arma::vec lagLp;
     const bool lagUse = lagScoreTake(likId, fInd, lagLp);
+    // the score at eta, before the Hessian's finite differences move lp
+    arma::vec g0(fInd->lp, op_focei.neta);
     rx = getRxSolve_();
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
     rx_solving_options *op = getSolvingOptions(rx);
@@ -5049,12 +5151,19 @@ double LikInner2(double *eta, int likId, int id) {
     if (!calcEtaHessian(eta, likId, id, fInd, ind, H, H0)) {
       return NA_REAL;
     }
+    // not under foce+: its EBE is the truncated score's root, not the inner objective's minimum
+    if (_aqn <= 1 && eta == fInd->eta && op_focei.maxInnerIterations > 0 && !op_focei.freezeOde &&
+        !(op_focei.interaction == 0 && op_focei.foceType == 1) && likInner0DensityMode() == impLikFull) {
+      etaDecrementSearch(eta, id, fInd, ind, likId, H, H0, g0, lik);
+      if (lagUse) lagLp = g0;
+    }
     // A subject whose inner Hessian is nearly singular carries an objective error of about
     // |H^-1 g| / lambda_min (log det H moves with the mode as 1/lambda), however small the
     // inner optimizer's own stopping test was.
     if (_aqn <= 1 && likId == 0 && eta == fInd->eta && op_focei.needOptimHess &&
         op_focei.maxInnerIterations > 0) {
-      etaNewtonPolish(eta, id, fInd, ind, likId, H, H0, lik);
+      // g0, not lp: the finite-difference Hessian leaves lp at its last probe
+      etaNewtonPolish(eta, id, fInd, ind, likId, H, H0, lik, g0);
     }
     if (_finalObfCalc) {
       std::copy(H.begin(), H.end(),
@@ -6808,16 +6917,17 @@ static inline int innerOpt1(int id, int likId) {
   fInd->doEtaNudge=0;
 
   std::copy(&fInd->x[0],&fInd->x[0]+fop->neta,&fInd->eta[0]);
-  if (_innerParallel.load(std::memory_order_acquire) == 0) {
-    // Serial path: update running mean/variance of ETAs (Welford's algorithm)
-    // Update variances
+  // Serial path: running mean/variance of the ETAs (Welford's algorithm), of the eta LikInner2 leaves (its decrement
+  // search can move it); in parallel mode etaM/etaS are accumulated after the parallel region
+  auto etaStats = [&]() {
+    std::copy(&fInd->eta[0], &fInd->eta[0] + op_focei.neta, &fInd->x[0]);
+    if (_innerParallel.load(std::memory_order_acquire) != 0) return;
     std::copy(&fInd->eta[0], &fInd->eta[0] + op_focei.neta, etaMat.begin());
     op_focei.n = op_focei.n + 1.0;
     mat oldM = op_focei.etaM;
     op_focei.etaM = op_focei.etaM + (etaMat - op_focei.etaM)/op_focei.n;
     op_focei.etaS = op_focei.etaS + (etaMat - op_focei.etaM) %  (etaMat - oldM);
-  }
-  // In parallel mode: etaM/etaS accumulated after the parallel region
+  };
   fInd->llik = f;
   // Use saved Hessian on next opimization.
   //
@@ -6843,7 +6953,7 @@ static inline int innerOpt1(int id, int likId) {
     if (fInd->etahh != NULL) std::fill_n(&fInd->etahh[0], op_focei.neta, 0.0);
   }
   if (ISNA(LikInner2(fInd->eta, likId, id))) {
-    if (!_finalObfCalc) return 0;
+    if (!_finalObfCalc) { etaStats(); return 0; }
     // Returning 0 makes the caller RESET this subject's etas, so a failure here would let
     // the final objective disturb the estimates it is reporting on.  The evaluation path
     // (innerEval's caller) meets the same failure by retrying with the generalized
@@ -6855,8 +6965,11 @@ static inline int innerOpt1(int id, int likId) {
     fInd->doChol = 0;
     double lik = LikInner2(fInd->eta, likId, id);
     fInd->doChol = doCholSave;
+    etaStats();
     if (ISNAN(lik)) return 0;
+    return 1;
   }
+  etaStats();
   return 1;
 }
 
@@ -7211,7 +7324,11 @@ static inline int didInnerResetFail(focei_ind *indF, int& id) {
 static inline void resetToZeroWithoutOpt(focei_ind *indF, int& id) {
   // Just use ETA=0
   std::fill(&indF->eta[0], &indF->eta[0] + op_focei.neta, 0.0);
-  if (!innerEval(id)) {
+  // held around the evaluation only: the warning below can longjmp (options(warn = 2))
+  _etaDecrementHold = true;
+  const bool ok = innerEval(id);
+  _etaDecrementHold = false;
+  if (!ok) {
     indF->lik[0] = NA_REAL;
     if (_innerParallel.load(std::memory_order_acquire) == 0) {
       warning(_("bad solve during optimization"));
@@ -12238,6 +12355,8 @@ NumericVector foceiSetup_(const RObject &obj,
     else foceiSetupEta_(etaMat0);
   }
   op_focei.epsilon=as<double>(foceiO["epsilon"]);
+  op_focei.etaDecrementTol = foceiO.containsElementNamed("etaDecrementTol") ?
+    as<double>(foceiO["etaDecrementTol"]) : R_PosInf;
   op_focei.innerOpt = foceiO.containsElementNamed("innerOpt") ? as<int>(foceiO["innerOpt"]) : 1;
   if (op_focei.innerOpt == 2) {
     if (lbfgsb3Cts == NULL) {
@@ -12381,6 +12500,8 @@ NumericVector foceiSetup_(const RObject &obj,
   op_focei.nWarmSaveSelfInit.store(0, std::memory_order_relaxed);
   op_focei.nWarmSaveFloor.store(0, std::memory_order_relaxed);
   op_focei.nConditionalInnerHessian.store(0, std::memory_order_relaxed);
+  op_focei.nEtaDecrement.store(0, std::memory_order_relaxed);
+  op_focei.nEtaDecrementStop.store(0, std::memory_order_relaxed);
   op_focei.nTrustError.store(0, std::memory_order_relaxed);
   op_focei.nTrustNoConv.store(0, std::memory_order_relaxed);
   op_focei.nTrustSolverNoConv.store(0, std::memory_order_relaxed);
@@ -17319,6 +17440,9 @@ void foceiFinalizeTables(Environment e){
         // succeeded one was available.
         _["dropped"] = op_focei.nInnerDropped.load(std::memory_order_relaxed));
       e["nConditionalInnerHessian"] = op_focei.nConditionalInnerHessian.load(std::memory_order_relaxed);
+      e["nEtaDecrement"] = IntegerVector::create(
+        _["moved"] = op_focei.nEtaDecrement.load(std::memory_order_relaxed),
+        _["stopped"] = op_focei.nEtaDecrementStop.load(std::memory_order_relaxed));
       if (op_focei.warm == 0) {
         // warm="save" reuse (#1043): "reused" counts inner solves entered with the
         // previous solve's curvature, "selfInit" the ones whose saved curvature was

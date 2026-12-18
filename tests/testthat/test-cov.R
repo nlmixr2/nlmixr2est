@@ -625,8 +625,9 @@ nmTest({
     expect_lt(.maxRel(.seOf(.mf), .seOf(.ref)), 1e-6)
     # a FOCEi fit with no outer iterations that optimizes the ETAs itself first starts the
     # covariance legs from slightly different ETAs: the same covariance up to the
-    # finite-difference noise at the covariance step's tolerances (measured 0.2%)
-    expect_lt(.maxRel(.seOf(.mf), .seOf(.zeroOuterRef(.mf, "r,s", covFull = TRUE))), 0.01)
+    # finite-difference noise at the covariance step's tolerances: measured 2% (om.eta.cl 0.0293 vs 0.0289) at the
+    # estimates this fit reaches since #2110, 0.2% at the earlier ones; neither recompute moves an eta (#2110)
+    expect_lt(.maxRel(.seOf(.mf), .seOf(.zeroOuterRef(.mf, "r,s", covFull = TRUE))), 0.025)
     # an "analytic" request outside the analytic scope (linCmt) falls back to the
     # finite-difference sandwich, which is marginal too, and says so
     .an <- foceiControl(print = 0, calcTables = FALSE, covMethod = "analytic")

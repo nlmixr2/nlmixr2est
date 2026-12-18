@@ -873,7 +873,16 @@ nmTest({
         .fast_one_cmt,
         d,
         "foce",
-        foceiControl(print = 0L, covMethod = "", sigdig = 4, maxOuterIterations = 0L, maxInnerIterations = 300L, ...)
+        # etaDecrementTol = Inf: the inner etas as the inner optimizer leaves them, so the Newton has work to do (#2110)
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          sigdig = 4,
+          maxOuterIterations = 0L,
+          maxInnerIterations = 300L,
+          etaDecrementTol = Inf,
+          ...
+        )
       )))
     }
     # a target the solve reaches (the 1e-9 default can sit at its noise floor)
