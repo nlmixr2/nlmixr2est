@@ -418,7 +418,8 @@
 #'     `theta` regressor.  Each iteration `phi0` is estimated by a bounded
 #'     direct optimization of the observation likelihood (robust coordinate
 #'     descent within a local trust region, honoring the `ini` bounds), held
-#'     fixed rather than drawn stochastically with a shrinking variance.  This
+#'     fixed rather than drawn stochastically with a shrinking variance (it is
+#'     not MCMC-sampled while the refinement owns it).  This
 #'     recovers population parameters that have no associated random effect
 #'     more accurately, at some extra runtime (the objective re-solves the
 #'     ODE).
