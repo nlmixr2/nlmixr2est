@@ -135,6 +135,9 @@ nmTest({
     .f <- .g(FALSE)
     expect_gt(.a$fit$env$nAdjCheck[["need"]], 0L)
     expect_gt(.a$fit$env$nAdjSeeded, 0L)
+    # no subject fell back to the finite difference, which would match the forward gradient anyway
+    expect_equal(.a$fit$env$nAdjCheck[["failed"]], 0L)
+    expect_equal(.a$fit$env$nOuterFdInd, 0L)
     # the post-fit re-entry is the counted adjoint evaluation, not a forward fallback
     expect_equal(unname(.a$g), as.numeric(.a$fit$env$.gradDirectFirst), tolerance = 1e-8)
     # the adjoint differs from the forward gradient by its solver error (7e-4 at rtol 1e-5)
