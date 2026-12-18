@@ -971,7 +971,11 @@
   isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
     (.opt == "custom" ||
       (.opt == "nlminb" && .cur == "analytic") ||
-      (.opt == "trust" && (.cur %in% c("analytic", "hybrid") || (.cur == "auto" && (.foceiOuterAutoExact() || isTRUE(rxode2::rxGetControl(ui, "outerTrustAutoHybrid", FALSE)))))))
+      (.opt == "trust" &&
+        (.cur %in%
+          c("analytic", "hybrid") ||
+          (.cur == "auto" &&
+            (.foceiOuterAutoExact() || isTRUE(rxode2::rxGetControl(ui, "outerTrustAutoHybrid", FALSE)))))))
 }
 
 # Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +
