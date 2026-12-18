@@ -127,6 +127,8 @@ nmTest({
             calcTables = FALSE,
             print = 0,
             innerOpt = "n1qn1",
+            # the analytic gradient's exact inner polish ends both at the same ETAs (#2096)
+            fast = FALSE,
             warm = warm
           )
         )

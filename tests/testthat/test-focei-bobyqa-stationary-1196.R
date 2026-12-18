@@ -273,7 +273,7 @@ nmTest({
         .one,
         nlmixr2data::theo_sd,
         est = "focei",
-        control = foceiControl(print = 0, calcTables = FALSE, bobyqaStationary = st)
+        control = foceiControl(print = 0, calcTables = FALSE, fast = FALSE, bobyqaStationary = st)
       ))
     }
     .on <- .fit(TRUE)
