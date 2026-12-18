@@ -200,11 +200,38 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   if (is.null(.method)) {
     .method <- "auto"
   }
-  .spec <- .nlmixr2BuildPriorSpec(.ui, .method)
+  .spec <- .nlmixr2BuildPriorSpec(.likPenaltyPriorUi(.ui), .method)
   if (is.null(.spec)) {
     return(NULL)
   }
   list(nlmixr2LikPenaltySpec("prior", data = .spec, inObjf = TRUE, name = "prior"))
+}
+
+#' The ui whose priors a penalty reads
+#'
+#' saem's IOV rewrites drop the occasion-variance prior but give the penalty
+#' its omega in the original ui's eta order (`.saemLikPenaltyOmegaMap()`), so
+#' the spec is built on the original ui when its thetas are unchanged.
+#' @param ui the estimated (possibly rewritten) ui
+#' @return the ui to build the prior spec on
+#' @noRd
+.likPenaltyPriorUi <- function(ui) {
+  .orig <- .uiIovEnv$ui
+  if (!inherits(.orig, "rxUi") || is.null(.saemLikPenaltyOmegaMap(ui))) {
+    return(ui)
+  }
+  # the collapsed rewrite splits the mu thetas per occasion (refused earlier)
+  if (!is.null(.uiIovEnv$iovCollapsed)) {
+    return(ui)
+  }
+  .th <- function(iniDf) {
+    .w <- !is.na(iniDf$ntheta)
+    iniDf$name[.w][order(iniDf$ntheta[.w])]
+  }
+  if (!identical(.th(.orig$iniDf), .th(ui$iniDf))) {
+    stop("prior on an IOV model not supported: occasion rewrite changed the thetas", call. = FALSE)
+  }
+  .orig
 }
 
 #' Does the dispatched method take `ini({})` priors as a likelihood penalty?

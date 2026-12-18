@@ -149,4 +149,87 @@ nmTest({
     expect_equal(.p$theta, .l$theta, tolerance = 1e-6)
     expect_lt(abs(.p$theta[["prop.sd"]] - 0.2), abs(.n$theta[["prop.sd"]] - 0.2))
   })
+
+  .omMod <- function(om = "eta.ka ~ 0.6; eta.cl ~ 0.3", prior = "", iov = FALSE) {
+    .txt <- paste0(
+      "function() {\n",
+      "ini({\n",
+      "tka <- 0.45; tcl <- 1; tv <- 3.45; add.sd <- 0.7\n",
+      om,
+      "\n",
+      if (iov) "eta.v ~ 0.1; iov.cl ~ 0.1 | occ\n",
+      prior,
+      "\n",
+      "})\n",
+      "model({\n",
+      "ka <- exp(tka + eta.ka)\n",
+      if (iov) {
+        "cl <- exp(tcl + eta.cl + iov.cl); v <- exp(tv + eta.v)\n"
+      } else {
+        "cl <- exp(tcl + eta.cl); v <- exp(tv)\n"
+      },
+      "linCmt() ~ add(add.sd)\n",
+      "})\n",
+      "}"
+    )
+    rxode2::rxode2(eval(str2lang(.txt)))
+  }
+  # saem's penalized omega M-step from the moment S under ui's prior
+  .omStep <- function(ui, method, S, nsub = 12L) {
+    .env <- new.env(parent = emptyenv())
+    .env$ui <- ui
+    .env$control <- saemControl(priorMethod = method)
+    class(.env) <- c("saem", "nlmixr2Est")
+    expect_true(.likPenaltyActivate(.env))
+    withr::defer(.likPenaltyDeactivate())
+    .Call(`_nlmixr2est_saemPenOmegaMstepTest`, c(0.45, 1, 3.45, 0.7), S, nsub)
+  }
+
+  test_that("an invWishart() prior gives the conjugate omega M-step (#1988)", {
+    .ui <- .omMod("eta.ka + eta.cl ~ c(0.6, 0.1, 0.3)", "prior(eta.ka, eta.cl) ~ invWishart(10)")
+    .psi <- matrix(c(0.6, 0.1, 0.1, 0.3), 2)
+    .s <- matrix(c(0.4, 0.05, 0.05, 0.1), 2)
+    # textbook: (N S + Psi) / (N + nu + p + 1)
+    expect_equal(.omStep(.ui, "general", .s), (12 * .s + .psi) / (12 + 10 + 2 + 1), tolerance = 1e-5)
+    # NONMEM NWPRI: (N S + rho Psi) / (N + rho)
+    expect_equal(.omStep(.ui, "nwpri", .s), (12 * .s + 10 * .psi) / (12 + 10), tolerance = 1e-5)
+  })
+
+  test_that("a normal prior on an omega element matches the equivalent omegaL2 penalty (#1988)", {
+    skip_on_cran()
+    .p <- .fit(.omMod(prior = "prior(eta.ka) ~ dnorm(0.1, 0.02)"), .ctl())
+    .l <- .fit(.omMod(), .ctl(), likPenalty = nlmixr2LikPenaltySpec("omegaL2", par = c(1 / 0.02^2, 0.1, 1)))
+    .n <- .fit(.omMod(), .ctl())
+    expect_equal(.p$omega, .l$omega, tolerance = 1e-6)
+    expect_lt(abs(.p$omega["eta.ka", "eta.ka"] - 0.1), abs(.n$omega["eta.ka", "eta.ka"] - 0.1))
+  })
+
+  test_that("a prior on an occasion variance reaches the two-level IOV M-step (#1988)", {
+    skip_on_cran()
+    .d <- nlmixr2data::theo_md
+    .d$occ <- 1
+    .d$occ[.d$TIME >= 144] <- 2
+    .fitIov <- function(ui, ...) {
+      suppressWarnings(suppressMessages(nlmixr2(ui, .d, "saem", ...)))
+    }
+    .occ <- function(fit) fit$omega$occ["iov.cl", "iov.cl"]
+    .p <- .fitIov(.omMod("eta.ka ~ 0.6; eta.cl ~ 0.3", "prior(iov.cl) ~ dnorm(0.3, 0.01)", iov = TRUE), .ctl())
+    # iov.cl is the fourth ini() eta
+    .l <- .fitIov(
+      .omMod("eta.ka ~ 0.6; eta.cl ~ 0.3", iov = TRUE),
+      .ctl(),
+      likPenalty = nlmixr2LikPenaltySpec("omegaL2", par = c(1 / 0.01^2, 0.3, 4))
+    )
+    .n <- .fitIov(.omMod("eta.ka ~ 0.6; eta.cl ~ 0.3", iov = TRUE), .ctl())
+    expect_equal(.occ(.p), .occ(.l), tolerance = 1e-6)
+    expect_lt(abs(.occ(.p) - 0.3), abs(.occ(.n) - 0.3))
+    expect_equal(.p$likPenalty$name, "prior")
+    expect_error(
+      .fitIov(
+        .omMod("eta.ka ~ 0.6; eta.cl ~ 0.3", "prior(iov.cl) ~ dnorm(0.3, 0.01)", iov = TRUE),
+        .ctl(iovMethod = "collapsed")
+      ),
+      "collapsed"
+    )
+  })
 })
