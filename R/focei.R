@@ -3685,6 +3685,54 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     !is.null(tryCatch(suppressMessages(.foceiOuterDirsLL(ui)), error = function(e) NULL))
 }
 
+#' Can `fast="auto"` resolve to `TRUE` for this fit?
+#' @inheritParams .foceiResolveFastAuto
+#' @return logical
+#' @noRd
+.foceiFastAutoOk <- function(control, ui, env, type) {
+  # a defaulted outerOpt is bobyqa here; stats::optimize (one parameter) is not defaulted
+  .optOk <- (isTRUE(control$outerOptDefault) && identical(control$outerOptTxt, "bobyqa")) ||
+    isTRUE(control$outerOptTxt %in% .foceiGradOuterOpt)
+  .optOk &&
+    type %in% paste0(.foceiFastAutoEst, "Control") &&
+    !isTRUE(control$maxOuterIterations == 0L) &&
+    # quadrature (as est="agq") and fo=TRUE are left to fast=FALSE; the scope
+    # probe reads them from the ui, which does not carry this control yet
+    !isTRUE(control$nAGQ > 0) &&
+    !isTRUE(as.logical(control$fo)) &&
+    # a quasi-Newton inner Hessian is only consulted without the analytic gradient
+    !isTRUE(control$hessianMethod > 1L) &&
+    # a mu-referenced family can profile a prior's theta out of the analytic gradient
+    !(grepl("^[mi]foce", type) && isTRUE(any(!is.na(ui$iniDf$prior) & is.na(ui$iniDf$neta1)))) &&
+    .foceiIsClosedForm(ui) &&
+    .foceiFastInScope(ui, env$data)
+}
+
+#' Decline fast-only Hessians when `fast="auto"` resolved to `FALSE`
+#'
+#' `foceiControl()` accepts them under `"auto"` (#2097); the default Laplace
+#' `detHessian` (`detHessFd`) does not need `fast`, and trust's own
+#' `outerTrustHessian` is demoted by `.trustOuterMethod()`.
+#' @param control focei control list
+#' @return control with `innerHessian`/`detHessian` reset to `"focei"` and an
+#'   nlminb `outerTrustHessian="analytic"` reset to `"auto"`
+#' @noRd
+.foceiDeclineConditional <- function(control) {
+  if (identical(control$outerTrustHessian, "analytic") && identical(control$outerOptTxt, "nlminb")) {
+    warning("outerTrustHessian=\"analytic\" needs fast=TRUE; nlminb uses BFGS", call. = FALSE)
+    control$outerTrustHessian <- "auto"
+  }
+  if (identical(control$innerHessian, "conditional")) {
+    warning("innerHessian=\"conditional\" needs fast=TRUE; using \"focei\"", call. = FALSE)
+    control$innerHessian <- "focei"
+  }
+  if (identical(control$detHessian, "conditional") && !isTRUE(control$detHessFd)) {
+    warning("detHessian=\"conditional\" needs fast=TRUE; using \"focei\"", call. = FALSE)
+    control$detHessian <- "focei"
+  }
+  control
+}
+
 #' Resolve `fast="auto"` from the method and the model
 #'
 #' Closed-form models in analytic scope fit by a FOCEi/FOCE method get the
@@ -3703,25 +3751,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   }
   control$fast <- FALSE
   control$fastAuto <- FALSE
-  # a defaulted outerOpt is bobyqa here; stats::optimize (one parameter) is not defaulted
-  .optOk <- (isTRUE(control$outerOptDefault) && identical(control$outerOptTxt, "bobyqa")) ||
-    isTRUE(control$outerOptTxt %in% .foceiGradOuterOpt)
-  if (
-    !.optOk ||
-      !(type %in% paste0(.foceiFastAutoEst, "Control")) ||
-      isTRUE(control$maxOuterIterations == 0L) ||
-      # quadrature (as est="agq") and fo=TRUE are left to fast=FALSE; the scope
-      # probe reads them from the ui, which does not carry this control yet
-      isTRUE(control$nAGQ > 0) ||
-      isTRUE(as.logical(control$fo)) ||
-      # a quasi-Newton inner Hessian is only consulted without the analytic gradient
-      isTRUE(control$hessianMethod > 1L) ||
-      # a mu-referenced family can profile a prior's theta out of the analytic gradient
-      (grepl("^[mi]foce", type) && isTRUE(any(!is.na(ui$iniDf$prior) & is.na(ui$iniDf$neta1)))) ||
-      !.foceiIsClosedForm(ui) ||
-      !.foceiFastInScope(ui, env$data)
-  ) {
-    return(control)
+  if (!.foceiFastAutoOk(control, ui, env, type)) {
+    return(.foceiDeclineConditional(control))
   }
   control$fast <- TRUE
   control$fastAuto <- TRUE
@@ -7510,6 +7541,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   if (exists("est", envir = env)) {
     .control$est <- env$est
+  }
+  if (identical(.control$fast, "auto") && (type %in% .laplaceControlClasses || isTRUE(.control$laplace))) {
+    # Laplace (nAGQ > 0) never resolves fast="auto" to TRUE; decline before the endpoint form is picked
+    .control <- .foceiDeclineConditional(.control)
   }
   # est="laplace": evaluate Gaussian endpoints by their log-density (as
   # `+ dnorm()` does) for the exact Laplace Hessian, like rxUiGet.nlmModel0
