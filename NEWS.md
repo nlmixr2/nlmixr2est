@@ -146,6 +146,14 @@
 
 ## Bug fixes
 
+- `est = "saem"` with the default `nonMuTheta = "regress"` estimated a
+  covariate effect on a theta without an eta as 0: in
+  `f <- exp(tf + f.cov * COV)` with no eta on `tf`, `f.cov` went to about
+  `1e-15` once the non-mu theta refinement started and stayed there, and `tf`
+  absorbed the average effect.  Such a covariate now stays in the model, where
+  the refinement estimates its coefficient as a theta of its own (as it already
+  did for general-likelihood fits).  `nonMuTheta = "eta"` and mixture fits are
+  unchanged.
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
