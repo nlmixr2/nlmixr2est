@@ -39,6 +39,7 @@ extern void rxClearFuns(rxSolveF *inner);
 extern int impThetaSensHarvestN();
 // Density-only likInner0() solves (#1704; odeSwapInfo_()$likDensityOnlyN).
 int likDensityOnlyN();
+#include "likInner0Trial.h"
 // Completed pooled post-fit table solves (tablePool.cpp; odeSwapInfo_()$tablePoolSolveN).
 long tablePoolSolveN();
 extern rx_solve *rx;
