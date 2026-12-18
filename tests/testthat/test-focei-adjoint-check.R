@@ -93,6 +93,10 @@ nmTest({
 
   test_that("the objective at fixed etas is the same solve with the adjoint on and off", {
     .skipAdj()
+    skip_if(
+      all(is.na(.odeSwapInfo()$models$peerNState)),
+      "this rxode2 takes no peer state names"
+    )
     # the objective comes from the inner model, 7 states in both modes (the outer model has 7 states with the adjoint,
     # 20 forward); without the objective Lagrangian (its multiplier comes from each route's own second-order terms) the
     # numbers are identical, not just close
@@ -104,6 +108,9 @@ nmTest({
       .o <- function(adj) .foceiObjGradRefit(.f, .ui, update = list(adjointGrad = adj, rxControl = .rc))
       .o1 <- .o(TRUE)
       .o0 <- .o(FALSE)
+      # a refit that fails returns NULL in both modes
+      expect_true(is.finite(.o1$objective))
+      expect_true(is.finite(.o0$objective))
       expect_identical(.o1$objective, .o0$objective)
       expect_identical(.o1$etaObf$OBJI, .o0$etaObf$OBJI)
     }
