@@ -84,6 +84,14 @@ nmTest({
     expect_false(.vol("tvv <- tv * 2", "v <- tvv"))
     expect_false(.vol("v <- exp(tv)", "if (tcl > 0) v <- tv + 1"))
     expect_false(.vol("v <- -tv"))
+    # rxToSE() turns these into products or sums
+    expect_false(.vol("v <- (tv * exp(eta.v))^2"))
+    expect_false(.vol("v <- log10(tv + eta.v)"))
+    expect_false(.vol("v <- probitInv(tv + eta.v)"))
+    expect_false(.vol("v <- expit(tv + eta.v, 1, 100)"))
+    expect_true(.vol("v <- expit(tv + eta.v)"))
+    # a suppressed intermediate is inlined too
+    expect_false(.vol("tvv ~ tv * exp(eta.v)", "v <- tvv"))
   })
 
   test_that("the Subs() grouping probe runs on the installed rxode2", {
