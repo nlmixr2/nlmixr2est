@@ -690,6 +690,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// foceiLapHLoad_
+bool foceiLapHLoad_(Nullable<List> stN);
+RcppExport SEXP _nlmixr2est_foceiLapHLoad_(SEXP stNSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Nullable<List> >::type stN(stNSEXP);
+    rcpp_result_gen = Rcpp::wrap(foceiLapHLoad_(stN));
+    return rcpp_result_gen;
+END_RCPP
+}
 // foceiGradPooledDirect_
 RObject foceiGradPooledDirect_(NumericVector thVals, NumericMatrix ebes, NumericMatrix Oi, List dOiEst, NumericVector tr28, int cores);
 RcppExport SEXP _nlmixr2est_foceiGradPooledDirect_(SEXP thValsSEXP, SEXP ebesSEXP, SEXP OiSEXP, SEXP dOiEstSEXP, SEXP tr28SEXP, SEXP coresSEXP) {
