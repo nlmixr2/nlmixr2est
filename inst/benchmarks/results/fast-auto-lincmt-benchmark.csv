@@ -1,4 +1,4 @@
-"case","arm","time","nOuter","objf","fast","outerOpt"
+"case","arm","time","nObjf","objf","fast","outerOpt"
 "bolus-1cmt","bobyqa",2.692,103,-4807.38955621588,FALSE,"bobyqa"
 "bolus-1cmt","trustBfgs",2.454,30,-4807.39098219798,TRUE,"trust"
 "bolus-1cmt","auto",1.183,9,-4807.39099182057,TRUE,"trust"

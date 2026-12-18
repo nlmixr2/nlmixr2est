@@ -2,7 +2,7 @@
 
 6 cases, 1 thread, best of 3 warm fits.  auto vs bobyqa: median speedup 1.88x (range 1.47-2.28x); auto objf - bobyqa objf ranges -0.0048 to -0.0002.
 
-| case | bobyqa (s) | outer | trust, BFGS (s) | outer | auto (s) | outer | auto - bobyqa objf |
+| case | bobyqa (s) | objf evals | trust, BFGS (s) | objf evals | auto (s) | objf evals | auto - bobyqa objf |
 |---|---|---|---|---|---|---|---|
 | bolus-1cmt | 2.69 | 103 | 2.45 | 30 | 1.18 | 9 | -0.0014 |
 | bolus-2cmt | 3.56 | 132 | 5.81 | 37 | 2.23 | 10 | -0.0004 |
