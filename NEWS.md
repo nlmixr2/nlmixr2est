@@ -311,6 +311,13 @@
 
 ## Changed defaults
 
+- A FOCEi-family fit of a model with `ini({})` priors now reports the
+  `covMethod = "r"` covariance (R^-1, which includes the prior) by default,
+  with a message, instead of the `"r,s"` sandwich, whose S has no prior term
+  and so understated the standard errors of prior-informed parameters.  An
+  explicit `covMethod = "r,s"` or `"s"` is kept and adds a note to
+  `$runInfo`; `covMethod = "analytic"` now falls back to `"r"` (#1989).
+
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now
   defaults to `getOption("nlmixr2est.etaPolish", "newton")`, so a FOCEi, FOCE,
   AGQ or Laplace fit that uses the analytic outer gradient (`fast = TRUE`)
