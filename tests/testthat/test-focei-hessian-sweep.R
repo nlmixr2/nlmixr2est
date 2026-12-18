@@ -556,7 +556,7 @@ nmTest({
     })
   }
   # est, the control function and its arguments; returns the Hessian at the start, the messages and which grids were built
-  .sweepProbe <- function(sweep, est, ctl, tol = 1e-11, sigdig = 8L, cores = 1L, ...) {
+  .sweepProbe <- function(sweep, est, ctl, tol = 1e-11, sigdig = 8L, cores = 1L, model = .sweepModel, ...) {
     .h <- NULL
     .m <- character(0)
     .grid <- logical(0)
@@ -576,7 +576,7 @@ nmTest({
     withr::with_options(list(nlmixr2est.outerHessianSweep = sweep), {
       withCallingHandlers(
         suppressWarnings(nlmixr2(
-          .sweepModel,
+          model,
           nlmixr2data::theo_sd,
           est,
           ctl(
@@ -737,6 +737,39 @@ nmTest({
     }
   })
 
+  test_that("AGQ without interaction and an additive error: the sweep Hessian equals main's and FOCEI-AGQ's", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    .add <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        wcl <- 0.3
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl + wcl * log(WT / 70))
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .on <- .sweepProbe(TRUE, "agq", agqControl, model = .add, nAGQ = 3L, interaction = FALSE)
+    .off <- .sweepProbe(FALSE, "agq", agqControl, model = .add, nAGQ = 3L, interaction = FALSE)
+    # FOCE-AGQ takes no eta polish: FOCEI-AGQ without it is the same objective at the same modes
+    .focei <- .sweepProbe(TRUE, "agq", agqControl, model = .add, nAGQ = 3L, etaPolish = "none")
+    expect_false(any(grepl("outer Hessian sweep", .on$msg, fixed = TRUE)))
+    expect_true(any(.on$grid))
+    expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+    expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-7)
+    expect_lt(max(abs(.on$h - .focei$h)) / max(abs(.focei$h)), 1e-7)
+  })
+
   test_that("what stays uncovered says why once: the conditional determinant, AGQ without interaction", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     .say <- function(est, ctl, ...) {
@@ -773,7 +806,7 @@ nmTest({
     )
     .m <- .say("agq", agqControl, nAGQ = 2L, interaction = FALSE)
     expect_equal(
-      sum(grepl("outer Hessian sweep: AGQ without interaction is not covered", .m, fixed = TRUE)),
+      sum(grepl("outer Hessian sweep: AGQ without interaction is covered only", .m, fixed = TRUE)),
       1L
     )
   })
