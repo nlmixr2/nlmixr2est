@@ -107,7 +107,8 @@
 #' @return symengine `linCmtB()` FunctionSymbol call
 #' @noRd
 .rxFoceiLinCmtOriginCall <- function(predArgs, which1, q) {
-  .args <- predArgs
+  # a trailing lag argument is solve-ignored and has no derivative for these reads
+  .args <- predArgs[seq_len(min(length(predArgs), 15L))]
   .origWhich1 <- .args[[6]]
   .origWhich2 <- .args[[7]]
   .isConc <- isTRUE(all.equal(as.numeric(.origWhich2), -1))
@@ -166,7 +167,9 @@
   # existing analytic-vs-fd opt-out instead.  cmt(0) is not a dosing
   # expression, so the fd path does not cover it.
   .fd <- identical(rxode2::rxGetControl(.ui, "eventSens", "jump"), "fd")
-  .lagRows <- if (.fd) list() else .rxFoceiLinCmtEventRows(s, .lin, "lag", etaVars)
+  # a 16-argument call carries the lag itself: its derivative is already in the
+  # d(rx_pred_)/d(param) rows that rxode2 differentiates
+  .lagRows <- if (.fd || length(.predArgs) == 16L) list() else .rxFoceiLinCmtEventRows(s, .lin, "lag", etaVars)
   .fRows <- if (.fd) list() else .rxFoceiLinCmtEventRows(s, .lin, "f", etaVars)
   .iniRows <- .rxFoceiLinCmtEventRows(s, .lin, "ini", etaVars)
   if (length(.lagRows) == 0L && length(.fRows) == 0L && length(.iniRows) == 0L) {
@@ -227,7 +230,7 @@
 #' @noRd
 .rxFoceiLinCmtEventCall <- function(s, pred) {
   if (identical(tryCatch(symengine::get_name(pred), error = function(e) ""), "linCmtB")) {
-    if (length(symengine::get_args(pred)) != 15L) {
+    if (!(length(symengine::get_args(pred)) %in% 15:16)) {
       return(NULL)
     }
     return(list(call = pred, bare = TRUE))

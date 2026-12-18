@@ -990,8 +990,8 @@
 rxUiGet.foceiOuter <- function(x, ...) {
   .ui <- x[[1]]
   # an estimated lag of a linCmt() dose is a linCmtB() argument in this model
-  .o <- options(rxode2.linCmtLag = .foceiLinCmtLagChain(.ui))
-  on.exit(options(.o))
+  .foceiLagState$chain <- TRUE
+  on.exit(.foceiLagState$chain <- FALSE)
   .caller <- .analyticGradCaller(.ui)
   if (is.na(.caller)) {
     return(NULL)

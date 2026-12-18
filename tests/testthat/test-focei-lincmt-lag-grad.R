@@ -2,26 +2,24 @@ nmTest({
   # The analytic (fast = TRUE) outer gradient of a 1-cmt linCmt() model with a fixed lag,
   # and with a fixed lag and steady-state doses, against central differences of the
   # objective.  Needs rxode2lincmt second-order reads that follow a modeled lag.
-  .lagFit <- function(ss, estLag = FALSE) {
-    .mod <- function() {
+  .lagFit <- function(ss, estLag = FALSE, etaLag = FALSE) {
+    .txt <- sprintf(
+      "function() {
       ini({
-        tcl <- 0.5
-        tv <- 2
-        tka <- 0
-        tlag <- fix(-1)
-        add.sd <- 0.2
-        eta.cl ~ 0.1
-        eta.v ~ 0.1
+        tcl <- 0.5; tv <- 2; tka <- 0; tlag <- fix(-1); add.sd <- 0.2
+        eta.cl ~ 0.1; eta.v ~ 0.1%s
       })
       model({
-        cl <- exp(tcl + eta.cl)
-        v <- exp(tv + eta.v)
-        ka <- exp(tka)
-        alag(depot) <- exp(tlag)
+        cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); ka <- exp(tka)
+        alag(depot) <- exp(tlag%s)
         cp <- linCmt()
         cp ~ add(add.sd)
       })
-    }
+    }",
+      if (etaLag) "; eta.lag ~ 0.05" else "",
+      if (etaLag) " + eta.lag" else ""
+    )
+    .mod <- eval(parse(text = .txt))
     # the data are simulated with the fixed lag; the fit may estimate it
     .fitMod <- if (estLag) rxode2::ini(.mod, tlag = unfix) else .mod
     .ev <- rxode2::et(amt = 100, cmt = "depot", ii = if (ss) 24 else 0, ss = if (ss) 1L else 0L) |>
@@ -129,6 +127,32 @@ nmTest({
         .rel <- function(a, b) abs(a - b) / pmax(abs(b), 1)
         expect_lt(max(.rel(unname(.r$gradient[names(.th)]), unname(.fd$theta))), 1e-4)
         .on <- paste0("eta.", c("cl", "v"))
+        expect_lt(max(.rel(unname(.r$gradient[.on]), unname(.fd$omega))), 1e-4)
+      }
+    )
+  }
+
+  for (.ss in c(FALSE, TRUE)) {
+    test_that(
+      paste0(
+        "linCmt() with an estimated lag driven by an eta",
+        if (.ss) " and ss doses" else "",
+        ": analytic gradient (tlag column and omegas) matches central differences"
+      ),
+      {
+        skip_on_cran()
+        skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
+        skip_if_not(.foceiLinCmtHasLagChain(), "rxode2 without the linCmt() lag derivative")
+        .f <- .lagFit(.ss, estLag = TRUE, etaLag = TRUE)
+        expect_true(isTRUE(.f$control$fast))
+        .th <- .f$theta
+        .om <- .f$omega
+        .r <- nlmixr2ObjGrad(.f, theta = .th, omega = .om, scale = "untransformed")
+        .fd <- .cd(.f, .th, .om)
+        expect_false(isTRUE(all.equal(unname(.r$gradient[["tlag"]]), 0)))
+        .rel <- function(a, b) abs(a - b) / pmax(abs(b), 1)
+        expect_lt(max(.rel(unname(.r$gradient[names(.th)]), unname(.fd$theta))), 1e-4)
+        .on <- paste0("eta.", c("cl", "v", "lag"))
         expect_lt(max(.rel(unname(.r$gradient[.on]), unname(.fd$omega))), 1e-4)
       }
     )
