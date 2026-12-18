@@ -120,6 +120,8 @@
 
 ## Bug fixes
 
+- An error refusing a model's priors named the internal variable `'.ui'`; it now
+  names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
   no longer segfaults when its objective is computed after another fit unloaded the phi1 models; the SAEM
   solve now loads and locks them (#1938).
@@ -159,7 +161,6 @@
   or censor them`.  The clamped `log(DV)` lowered the objective, and FOCEi's
   `fast = TRUE` and `fast = FALSE` routes clamped it differently; a normal
   likelihood keeps the #1510 warning (#1636).
-
 - The analytic outer gradient (`fast = TRUE`) now also skips a subject whose solve failed, in the Gaussian and
   the `ll()` core, instead of declining to a finite-difference gradient.  `fit$env$nPenalSubjGrad` counts the
   subject gradients dropped because the objective used the `badSolveObjfAdj` constant, and the fit warns once.
