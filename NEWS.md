@@ -75,6 +75,8 @@
 
 ## Bug fixes
 
+- nlmixr2est compiles again against an rxode2 without the peer-solve API (such as
+  rxode2 5.1.8): clearing an ODE pool slot no longer refers to `splitBolus` outside its `#ifdef`.
 - `est = "saem"` gave wrong estimates for a model that mixes `linCmt()` with ODE states (residual error
   parameters were inflated, e.g. a proportional error of 1.0 instead of 0.1): the exact-Newton model of
   `nonMuThetaOpt = "newton"` put its sensitivity states ahead of the `linCmt()` compartments, so the dose went
