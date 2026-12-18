@@ -619,14 +619,11 @@
   if (nAGQ > 1L && interaction != 1L) {
     return(NULL)
   }
-  # the quadrature options that move the grid or the weights (a centre other than the mode, a
-  # clamp, the generalized Cholesky) are covered by the adjoint route only (adjointGrad = TRUE,
-  # Gaussian endpoints); the forward node terms are differentiated around the EBE with the plain
-  # Cholesky factor and are not those of the objective
+  # a centre other than the mode, or the generalized Cholesky (cholSEOpt), moves the grid off
+  # etahat + chol(Ht)^-1 x; only the adjoint route (adjointGrad = TRUE, Gaussian endpoints)
+  # differentiates those.  The agqLow/agqHi clamp is handled by the forward node terms.
   .agqOpt <- nAGQ > 1L &&
     (!identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode") ||
-      is.finite(as.numeric(rxode2::rxGetControl(ui, "agqLow", -Inf))) ||
-      is.finite(as.numeric(rxode2::rxGetControl(ui, "agqHi", Inf))) ||
       isTRUE(as.logical(rxode2::rxGetControl(ui, "cholSEOpt", FALSE))))
   if (.agqOpt && !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
     return(NULL)
@@ -1006,11 +1003,16 @@
 .foceiOuterWantsHessian <- function(ui) {
   .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
   .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
-  # nlminb leaves "auto" to its BFGS approximation (see .nlminb()), "fd" differences the
-  # gradient; a custom optimizer is handed control$hessian whatever outerTrustHessian says
+  # "auto" is BFGS (for trust unless .foceiOuterAutoExact()), "bfgs" and "fd" read no exact Hessian, the
+  # hybrid reseeds from it; a custom optimizer is handed control$hessian whatever outerTrustHessian says
+  # (a NULL setting is the Hessian for .nlminb() and "auto" for .trustOuterMethod())
+  if (is.null(.cur)) {
+    .cur <- if (.opt == "nlminb") "analytic" else "auto"
+  }
   isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
     (.opt == "custom" ||
-      (.opt %in% c("trust", "nlminb") && (is.null(.cur) || .cur == "analytic" || (.cur == "auto" && .opt == "trust"))))
+      (.opt == "nlminb" && .cur == "analytic") ||
+      (.opt == "trust" && (.cur %in% c("analytic", "hybrid") || (.cur == "auto" && .foceiOuterAutoExact()))))
 }
 
 # Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +
