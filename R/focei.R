@@ -4492,7 +4492,11 @@ attr(rxUiGet.getEBEEnv, "rstudio") <- emptyenv()
   isTRUE(getOption("nlmixr2est.adjointUnifyInner", TRUE)) &&
     identical(eventSens, "jump") &&
     isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
-    isTRUE(rxode2::rxGetControl(ui, "fast", FALSE))
+    isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
+    # (a conditional inner or determinant Hessian reads the inner model's own output layout: the unified model gave a
+    # wrong objective there, 273.49 against 105.43 on theo_sd)
+    !identical(rxode2::rxGetControl(ui, "innerHessian", "focei"), "conditional") &&
+    !identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")
 }
 
 .toRx <- function(x, msg, eventSens = "fd", role = NULL, ui = NULL) {
