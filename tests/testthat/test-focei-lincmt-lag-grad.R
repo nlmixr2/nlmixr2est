@@ -2,7 +2,7 @@ nmTest({
   # The analytic (fast = TRUE) outer gradient of a 1-cmt linCmt() model with a fixed lag,
   # and with a fixed lag and steady-state doses, against central differences of the
   # objective.  Needs rxode2lincmt second-order reads that follow a modeled lag.
-  .lagFit <- function(ss) {
+  .lagFit <- function(ss, estLag = FALSE) {
     .mod <- function() {
       ini({
         tcl <- 0.5
@@ -22,6 +22,8 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
+    # the data are simulated with the fixed lag; the fit may estimate it
+    .fitMod <- if (estLag) rxode2::ini(.mod, tlag = unfix) else .mod
     .ev <- rxode2::et(amt = 100, cmt = "depot", ii = if (ss) 24 else 0, ss = if (ss) 1L else 0L) |>
       rxode2::et(c(1, 2, 4, 6, 9, 12, 18, 23)) |>
       rxode2::et(id = 1:20)
@@ -37,7 +39,7 @@ nmTest({
       DV = ifelse(.sim$evid == 1, NA_real_, .sim$sim)
     )
     suppressWarnings(suppressMessages(nlmixr2(
-      .mod,
+      .fitMod,
       .d,
       est = "focei",
       control = foceiControl(
@@ -105,4 +107,30 @@ nmTest({
       }
     )
   }
+
+  test_that("linCmt() with an estimated lag: 'fast' is declined, not a silent 0 column", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
+    .f <- .lagFit(FALSE, estLag = TRUE)
+    expect_false(isTRUE(.f$control$fast))
+    expect_error(
+      nlmixr2ObjGrad(.f, theta = .f$theta, omega = .f$omega, scale = "untransformed"),
+      "no analytic gradient"
+    )
+  })
+
+  test_that("an estimated lag or rate theta on linCmt() is out of the analytic scope, a fixed one is not", {
+    .m <- function(lagFix, rate) {
+      .l <- if (lagFix) "tlag <- fix(-1)" else "tlag <- -1"
+      .r <- if (rate) "rate(depot) <- exp(tlag)" else "alag(depot) <- exp(tlag)"
+      rxode2::rxode2(eval(parse(text = sprintf("function() {
+        ini({ tcl <- 0.5; tv <- 2; tka <- 0; %s; add.sd <- 0.2; eta.cl ~ 0.1 })
+        model({ cl <- exp(tcl + eta.cl); v <- exp(tv); ka <- exp(tka); %s; cp <- linCmt(); cp ~ add(add.sd) })
+      }", .l, .r))))
+    }
+    expect_true(.foceiLinCmtTimingTheta(.m(FALSE, FALSE)))
+    expect_true(.foceiLinCmtTimingTheta(.m(FALSE, TRUE)))
+    expect_false(.foceiLinCmtTimingTheta(.m(TRUE, FALSE)))
+    expect_false(.foceiLinCmtTimingTheta(.m(TRUE, TRUE)))
+  })
 })

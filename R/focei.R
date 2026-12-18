@@ -3727,7 +3727,40 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .foceiUsesLinCmt(ui) &&
     (!.foceiLinCmtHasSecondOrder() ||
       .foceiLinCmtDoseModeled(ui, "f") ||
-      .foceiLinCmtIniModeled(ui))
+      .foceiLinCmtIniModeled(ui) ||
+      .foceiLinCmtTimingTheta(ui))
+}
+
+#' Does an estimated theta drive the lag, rate or duration of a `linCmt()` dose?
+#'
+#' The augmented outer model has no derivative of `linCmtB()` with respect to a
+#' dose timing, so the analytic gradient column of such a theta would be a silent
+#' 0 (and its mixed second-order terms are not emitted either).  Fixed thetas are
+#' constants and stay analytic.
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiLinCmtTimingTheta <- function(ui) {
+  if (!.foceiLinCmtDoseModeled(ui, c("alag", "lag", "rate", "dur"))) {
+    return(FALSE)
+  }
+  .txt <- tryCatch(rxode2::rxModelVars(ui)$model[["normModel"]], error = function(e) "")
+  .l <- trimws(sub(";$", "", strsplit(.txt, "\n", fixed = TRUE)[[1]]))
+  .l <- .l[grepl("[=~]", .l)]
+  .lhs <- trimws(sub("[=~].*$", "", .l))
+  .rhs <- sub("^[^=~]*[=~]", "", .l)
+  .syms <- function(x) unique(unlist(regmatches(x, gregexpr("[A-Za-z.][A-Za-z0-9._]*", x))))
+  .dose <- grepl("^(alag|lag|rate|dur)[(]", .lhs)
+  .need <- .syms(.rhs[.dose])
+  repeat {
+    .more <- setdiff(.syms(.rhs[!.dose & .lhs %in% .need]), .need)
+    if (length(.more) == 0L) {
+      break
+    }
+    .need <- c(.need, .more)
+  }
+  .ini <- ui$iniDf
+  any(.ini$name[!is.na(.ini$ntheta) & !.ini$fix] %in% .need)
 }
 
 #' Does a `linCmt()` model set an initial amount, `cmt(0)`, on a `linCmt()`
@@ -3761,9 +3794,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 
 #' Does a `linCmt()` model put a modeled lag, rate or duration on its doses?
 #'
-#' The second-order `linCmt()` reads are `NA` for those doses (the kernel
-#' does not follow them yet, nlmixr2/rxode2lincmt#19), so the full
-#' conditional Hessian, which has no finite-difference fallback, refuses them.
+#' The eta-space second-order carry does not follow those doses
+#' (nlmixr2/rxode2lincmt#19), so the full conditional Hessian, which has no
+#' finite-difference fallback, refuses them.
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
@@ -7514,7 +7547,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # cannot be built -- downgrade fast once here (plain focei gradient) instead of
   # re-attempting the symengine build on every outer-gradient call.
   if (isTRUE(.control$fast) && .foceiLinCmtNoSecondOrder(.ui)) {
-    .minfo("linCmt() model: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+    .minfo(
+      if (.foceiUsesLinCmt(.ui) && .foceiLinCmtTimingTheta(.ui)) {
+        "linCmt() model with an estimated lag, rate or duration: no analytic 'fast' gradient -- using fast = FALSE"
+      } else {
+        "linCmt() model: the analytic 'fast' gradient does not apply -- using fast = FALSE"
+      }
+    )
     .foceiLinCmtWarnOldLincmt(.ui)
     .control <- .foceiDowngradeFast(.control)
   }
