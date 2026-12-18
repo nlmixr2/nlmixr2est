@@ -210,7 +210,8 @@ nmTest({
     # the guarded model takes ~11 minutes to build
     skip_if(!nzchar(Sys.getenv("NLMIXR2_SLOW_TESTS")), "set NLMIXR2_SLOW_TESTS to run")
     skip_if_not_installed("nlmixr2data")
-    # the model cache keys on propZero (#2020), so the legacy models built above are not reused
+    # the fit takes FOCEi's inner zero rule; nlmixr2ObjGrad() builds the guarded fast = TRUE model,
+    # which the model cache keys apart from the legacy models above (#2020)
     fit <- suppressMessages(suppressWarnings(
       nlmixr2(
         .pgModel,
