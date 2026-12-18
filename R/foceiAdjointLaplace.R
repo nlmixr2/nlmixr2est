@@ -234,6 +234,48 @@ NULL
     }
     .e
   }
+  # The same contraction for an expression of the model's states and etas (`.g2n()` of every pair, W_kl-weighted),
+  # written on the shared factors V_jk = sum_l W_kl S_jl (state j, eta k) and Q_ij = sum_k S_ik V_jk, whose sums are
+  # one node each (so the text holds them once, rxode2:::.rxSeShare()) instead of once per weight and entry:
+  #   sum_kl W_kl d2e/deta_k deta_l = sum_j e_xj sigma_j + sum_kl W_kl e_etak etal
+  #     + 2 sum_jk e_(etak xj) V_jk + sum_ij e_(xi xj) Q_ij
+  # (W symmetric; the same value as the sum over the weights, in another summation order)
+  .wSym <- function(.k, .l) symengine::Symbol(sprintf("rx_lw_%d_%d_", min(.k, .l), max(.k, .l)))
+  .vMat <- lapply(.st, function(.j) {
+    lapply(seq_len(.q), function(.k) {
+      .e <- symengine::S(0)
+      for (.l in seq_len(.q)) {
+        .e <- .e + .wSym(.k, .l) * .sym1(.j, .eta[.l])
+      }
+      .e
+    })
+  })
+  .conG <- function(.ex) {
+    .e <- symengine::S(0)
+    for (.j in .st) {
+      .e <- .e + .Dn(.ex, .j) * symengine::Symbol(.sg(.j))
+    }
+    .d1 <- lapply(.eta, function(.p) .Dn(.ex, .p))
+    for (.i in seq_along(.wNames)) {
+      .t <- .Dn(.d1[[.wK[.i]]], .eta[.wL[.i]])
+      .e <- .e + (if (.wK[.i] == .wL[.i]) 1L else 2L) * symengine::Symbol(.wNames[.i]) * .t
+    }
+    for (.a in seq_along(.st)) {
+      .dx <- .Dn(.ex, .st[.a])
+      for (.k in seq_len(.q)) {
+        .e <- .e + 2L * .Dn(.d1[[.k]], .st[.a]) * .vMat[[.a]][[.k]]
+      }
+      for (.b in .a:length(.st)) {
+        .h <- .Dn(.dx, .st[.b])
+        .qab <- symengine::S(0)
+        for (.k in seq_len(.q)) {
+          .qab <- .qab + .sym1(.st[.a], .eta[.k]) * .vMat[[.b]][[.k]]
+        }
+        .e <- .e + (if (.a == .b) 1L else 2L) * .h * .qab
+      }
+    }
+    .e
+  }
   .pred <- symengine::S(get("rx_pred_", envir = .s, inherits = FALSE))
   # initial conditions: x(0) and its first and second sensitivities
   .icDone <- trimws(sub("\\(0\\)=.*$", "", grep("\\(0\\)=", unlist(strsplit(.s1, "\n")), value = TRUE)))
@@ -264,7 +306,7 @@ NULL
     .st,
     function(.x) {
       .f <- symengine::S(get(paste0("rx__d_dt_", .x, "__"), .s))
-      paste0("d/dt(", .sg(.x), ")=", .toRx(.con(.f, function(.p, .r) .g2n(.f, .p, .r))))
+      paste0("d/dt(", .sg(.x), ")=", .toRx(.conG(.f)))
     },
     ""
   )
@@ -278,7 +320,7 @@ NULL
   .outs <- c(
     rx_predf_ = .toRx(.pred),
     setNames(vapply(.eta, function(.p) .toRx(.g1(.pred, .p)), ""), paste0("rx_f1_", .eta)),
-    rx_lkap_ = .toRx(.con(.pred, function(.p, .r) .g2n(.pred, .p, .r)))
+    rx_lkap_ = .toRx(.conG(.pred))
   )
   if (isTRUE(split$facts$cens)) {
     # censored observations: the prediction, the variance, their eta derivatives and their W-contractions (the
@@ -296,8 +338,8 @@ NULL
       rx_cr_ = .toRx(.rr),
       setNames(vapply(.eta, function(.p) .toRx(.g1(.pf, .p)), ""), paste0("rx_cf1_", .eta)),
       setNames(vapply(.eta, function(.p) .toRx(.g1(.rr, .p)), ""), paste0("rx_cr1_", .eta)),
-      rx_ckf_ = .toRx(.con(.pf, function(.p, .r) .g2n(.pf, .p, .r))),
-      rx_ckr_ = .toRx(.con(.rr, function(.p, .r) .g2n(.rr, .p, .r)))
+      rx_ckf_ = .toRx(.conG(.pf)),
+      rx_ckr_ = .toRx(.conG(.rr))
     )
   }
   .adj <- .foceiAdjointBody(
