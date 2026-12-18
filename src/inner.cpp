@@ -32991,6 +32991,21 @@ static int hsSeedAgq(int cSub, int nobs, int nOut, double *outSeed, int *pairSet
   *pairSet = -2;
   return 1;
 }
+// A floored row (floorConst) is flat in every direction: no seed through its f or df/deta (#2094)
+static void hsSeedZeroF(const arma::uvec &rows, int nobs, int ne, int nOut, double *outSeed) {
+  for (arma::uword o : rows) {
+    if ((int)o >= nobs) continue;
+    double *sd = outSeed + (size_t)o * nOut;
+    sd[0] = 0.0;
+    for (int l = 0; l < ne; ++l) sd[2 + l] = 0.0;
+  }
+}
+static int hsSeedDispatch(int cSub, int nobs, int nOut, double *outSeed, int *pairSet, const HsCtx &X,
+                          VaeOuterE &E) {
+  if (X.agq != 0) return hsSeedAgq(cSub, nobs, nOut, outSeed, pairSet, X, E);
+  if (X.popPass) return hsSeedPop(cSub, nobs, nOut, outSeed, pairSet, X);
+  return hsSeedEta(cSub, nobs, nOut, outSeed, pairSet, X, E);
+}
 // pass 0: read the subject's solve and write its reverse-sweep seeds
 static int hsSeed(int cSub, int nobs, double *outSeed, int *pairSet, const HsCtx &X) {
   const FoceiGradPooledSetup &G = *X.G;
@@ -33002,11 +33017,10 @@ static int hsSeed(int cSub, int nobs, double *outSeed, int *pairSet, const HsCtx
   E.nobs = nobs;
   std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(odeSlotOuter)));
   if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, ne, nobs, lhs.data(), E)) return -1;
-  if (!E.fClamped.is_empty()) return -1;   // the sweep's f seeds are not zeroed at a floored f
   E.ok = true;
-  if (X.agq != 0) return hsSeedAgq(cSub, nobs, nOut, outSeed, pairSet, X, E);
-  if (X.popPass) return hsSeedPop(cSub, nobs, nOut, outSeed, pairSet, X);
-  return hsSeedEta(cSub, nobs, nOut, outSeed, pairSet, X, E);
+  const int ret = hsSeedDispatch(cSub, nobs, nOut, outSeed, pairSet, X, E);
+  if (ret == 1) hsSeedZeroF(E.fClamped, nobs, ne, nOut, outSeed);
+  return ret;
 }
 static int hsCb0(int cSub, int pass, int nPrev, const double *pair, int nobs, double *outSeed, int *pairSet,
                  const HsCtx &X) {
