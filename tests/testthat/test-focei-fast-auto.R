@@ -87,7 +87,7 @@ nmTest({
   test_that("a linCmt() model resolves to fast=TRUE when it can be differentiated twice (#2096)", {
     .d <- nlmixr2data::theo_sd
     .ctl <- .resolve(.theoLin, data = .d)
-    expect_identical(.ctl$fast, .foceiLinCmtHasSecondOrder())
+    expect_identical(.ctl$fast, .foceiLinCmtSecondOrderOk(rxode2::rxode2(.theoLin)))
     expect_identical(.ctl$outerOptTxt, if (.ctl$fast) "trust" else "bobyqa")
     # the second-order reads do not follow a modeled lag, and f() is not a linCmtB() argument
     .withLine <- function(line) {
@@ -284,7 +284,9 @@ nmTest({
         control = c(ctl, list(maxOuterIterations = 0L, fast = TRUE))
       )))
     }
-    .g <- .foceiGradDirect(.ofv(ui))
+    .f0 <- .ofv(ui)
+    expect_true(.f0$control$fast)
+    .g <- .foceiGradDirect(.f0)
     .h <- 1e-3
     .fd <- vapply(
       names(base),
@@ -311,6 +313,19 @@ nmTest({
     .slow <- suppressMessages(nlmixr2(.theoLin, .d, "focei", control = c(.ctl, list(fast = FALSE))))
     expect_false(.slow$control$fast)
     expect_lt(.fast$objective - .slow$objective, 0.05)
+    expect_true(.fast$control$outerTrustAutoHybrid)
+    # a modeled lag has no second-order reads, so the curvature stays BFGS
+    .lag <- .theoLin
+    .b <- body(.lag)
+    .m <- .b[[3]][[2]]
+    .m[[length(.m) + 1L]] <- .m[[length(.m)]]
+    .m[[length(.m) - 1L]] <- str2lang("alag(depot) <- 0.1")
+    .b[[3]][[2]] <- .m
+    body(.lag) <- .b
+    .lagFit <- suppressWarnings(suppressMessages(
+      nlmixr2(.lag, .d, "focei", control = c(.ctl, list(fast = TRUE, maxOuterIterations = 0L)))
+    ))
+    expect_false(isTRUE(.lagFit$control$outerTrustAutoHybrid))
     # the gradient is right: against central differences away from the optimum
     .base <- c(tka = 0.2, tcl = 1.2, tv = 3.2)
     .off <- do.call(rxode2::ini, c(list(.fast$finalUi), as.list(.base)))
@@ -347,7 +362,10 @@ nmTest({
   test_that("the linCmt() analytic gradient divides by a product volume (#2096)", {
     skip_on_cran()
     # an rxode2 that splices tv*exp(eta.v) ungrouped into the cross derivatives fails the probe
-    skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
+    skip_if_not(
+      .foceiLinCmtHasSecondOrder() && isTRUE(.foceiLinCmtSubsGroupOk()),
+      "rxode2 without second-order linCmt() or with the Subs() grouping bug"
+    )
     .prod <- function() {
       ini({
         tka <- 0.45

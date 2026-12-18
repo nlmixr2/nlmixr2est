@@ -258,7 +258,7 @@ test_that("mu7: forms that are not exact or not mu-referenced are left alone", {
 test_that("mu7: positive and negative typical values fit with back-transformed SEs", {
   skip_on_cran()
   .d <- nlmixr2data::theo_sd
-  # fast = FALSE: both forms on the same optimizer (fast = "auto" upgrades only the reference)
+  # fast = FALSE: both forms on one optimizer (a bounded theta keeps the rewritten form off "auto")
   .fitPair <- function(lines, ini, muLines, muIni) {
     list(
       fit = suppressMessages(suppressWarnings(

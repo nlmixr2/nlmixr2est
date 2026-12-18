@@ -17,7 +17,7 @@
 #'   `c2(p, q)` the second-order one
 #' @noRd
 .foceiOuterLinCmtCarry <- function(ui, s, dirs, order = 2L) {
-  if (!.foceiUsesLinCmt(ui) || !.foceiLinCmtHasSecondOrder()) {
+  if (!.foceiUsesLinCmt(ui) || !.foceiLinCmtSecondOrderOk(ui)) {
     return(NULL)
   }
   .a <- .rxFoceiCarryPredArgs(ui, s)

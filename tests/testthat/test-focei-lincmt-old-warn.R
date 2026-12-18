@@ -12,6 +12,19 @@ nmTest({
     })
   })
 
+  .prodUi <- rxode2::rxode2(function() {
+    ini({
+      tcl <- 1
+      tv <- 30
+      add.sd <- 0.7
+    })
+    model({
+      cl <- exp(tcl)
+      v <- tv * 1.1
+      linCmt() ~ add(add.sd)
+    })
+  })
+
   .resetOldWarn <- function(env = parent.frame()) {
     .old <- .foceiLinCmtWarned$old
     withr::defer(assign("old", .old, envir = .foceiLinCmtWarned), envir = env)
@@ -47,9 +60,35 @@ nmTest({
       .foceiLinCmtHasRxBd2 = function() TRUE,
       .foceiLinCmtSubsGroupOk = function() FALSE
     )
-    expect_false(.foceiLinCmtHasSecondOrder())
-    expect_warning(.r <- .foceiLinCmtWarnOldLincmt(.ui), "^rxode2 .* misgroups linCmt")
+    # only a model with an operator-valued parameter is affected
+    expect_true(.foceiLinCmtSecondOrderOk(.ui))
+    expect_warning(.r <- .foceiLinCmtWarnOldLincmt(.ui), NA)
+    expect_false(.r)
+    expect_false(.foceiLinCmtSecondOrderOk(.prodUi))
+    expect_warning(.r <- .foceiLinCmtWarnOldLincmt(.prodUi), "^rxode2 .* misgroups linCmt")
     expect_true(.r)
+  })
+
+  test_that("the central volume is followed to its operator", {
+    expect_true(.foceiLinCmtVolumeSimple(.ui))
+    expect_false(.foceiLinCmtVolumeSimple(.prodUi))
+    .vol <- function(...) {
+      .foceiLinCmtVolumeSimple(rxode2::rxode2(eval(str2lang(sprintf(
+        "function() { ini({ tcl <- 1; tv <- 3; eta.v ~ 0.1; add.sd <- 0.7 }); model({ cl <- exp(tcl + eta.v); %s; linCmt() ~ add(add.sd) }) }",
+        paste(c(...), collapse = "; ")
+      )))))
+    }
+    expect_true(.vol("v <- exp(tv)"))
+    expect_true(.vol("tvv <- exp(tv)", "v <- tvv"))
+    expect_true(.vol("v <- tv^2"))
+    expect_false(.vol("tvv <- tv * 2", "v <- tvv"))
+    expect_false(.vol("v <- exp(tv)", "if (tcl > 0) v <- tv + 1"))
+    expect_false(.vol("v <- -tv"))
+  })
+
+  test_that("the Subs() grouping probe runs on the installed rxode2", {
+    skip_if_not(.foceiLinCmtHasSecondOrder())
+    expect_false(is.na(.foceiLinCmtSubsGroupOk()))
   })
 
   test_that("a failed probe is not blamed on rxode2", {
@@ -59,8 +98,8 @@ nmTest({
       .foceiLinCmtHasRxBd2 = function() TRUE,
       .foceiLinCmtSubsGroupOk = function() NA
     )
-    expect_false(.foceiLinCmtHasSecondOrder())
-    expect_warning(.foceiLinCmtWarnOldLincmt(.ui), "probe failed")
+    expect_false(.foceiLinCmtSecondOrderOk(.prodUi))
+    expect_warning(.foceiLinCmtWarnOldLincmt(.prodUi), "probe failed")
   })
 
   test_that("the warning fits on one runInfo line", {
@@ -72,7 +111,7 @@ nmTest({
         .foceiLinCmtHasRxBd2 = function() .c[2],
         .foceiLinCmtSubsGroupOk = function() .c[3]
       )
-      .w <- tryCatch(.foceiLinCmtWarnOldLincmt(.ui), warning = function(w) conditionMessage(w))
+      .w <- tryCatch(.foceiLinCmtWarnOldLincmt(.prodUi), warning = function(w) conditionMessage(w))
       expect_type(.w, "character")
       expect_lt(nchar(.w), 75L)
     }
