@@ -165,6 +165,10 @@
   which beats every real objective value, so the optimizer could accept it.  A
   two-endpoint PK/PD model stopped with "the ODE solve failed for every subject at
   the initial estimates" for that reason.  Such a point now scores a large value.
+- `fast = TRUE` with an estimated `boxCox()`/`yeoJohnson()` lambda and M2/M4 data
+  (a finite `LIMIT`) gave a wrong lambda gradient: the transformed `LIMIT` was taken
+  to move with lambda as the transformed `DV` does.  FOCEI and FOCE now carry the
+  limit's own move; AGQ keeps the finite-difference gradient for such data (#2043).
 - `est = "saem"` with a finite bound on a mu-referenced typical value (such as
   `tcl`) at the default `boundedTransform = TRUE` gave wrong estimates from the
   first iteration: the transform hid the theta from the mu-referenced
