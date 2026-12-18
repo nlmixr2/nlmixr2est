@@ -658,11 +658,12 @@ is.latex <- function() {
 #' @param lower,upper box the outer problem optimizes in
 #' @param record `.foceiOuterRecord()`, or `NULL` when nothing records `fn` and
 #'   `gr` calls
-#' @return function(x, gradient) returning a symmetric Hessian, or `NULL`
+#' @return function(x, gradient, skip) returning a symmetric Hessian, or `NULL`; the
+#'   coordinates `skip` marks are not probed and their rows and columns are zero
 #' @noRd
 .trustOuterFd <- function(fn, gr, relStep, lower, upper, record = NULL) {
   .n <- length(lower)
-  function(x, g0) {
+  function(x, g0, skip = NULL) {
     if (is.function(record)) {
       .was <- record(FALSE)
       on.exit(record(.was), add = TRUE)
@@ -672,6 +673,9 @@ is.latex <- function() {
     force(g0)
     .h <- matrix(0.0, .n, .n)
     for (.j in seq_len(.n)) {
+      if (isTRUE(skip[.j])) {
+        next
+      }
       .step <- relStep * max(abs(x[.j]), 1.0)
       if (x[.j] + .step > upper[.j]) {
         .step <- -.step
@@ -683,6 +687,9 @@ is.latex <- function() {
       .xp[.j] <- x[.j] + .step
       fn(.xp)
       .h[, .j] <- (gr(.xp) - g0) / .step
+    }
+    if (any(skip)) {
+      .h[skip, ] <- 0
     }
     if (!all(is.finite(.h))) {
       return(NULL)
@@ -862,6 +869,8 @@ is.latex <- function() {
         .ret$converged <- FALSE
       }
     }
+    .tol <- region$fterm
+    .checked <- FALSE
     if (.atInc) {
       .ret$argument <- .arg
       # `value` is rescued alongside the curvature because trust's error return
@@ -871,6 +880,22 @@ is.latex <- function() {
       .ret$gradient <- .inc$gradient
       .ret$hessian <- .inc$hessian
       .decr <- .trustOuterDecrement(list(gradient = .inc$gm, hessian = .inc$hm))
+      if ((is.na(.decr) || .decr > .tol) && isTRUE(.ret$converged) && is.function(state$verify)) {
+        # a BFGS matrix says little about the curvature at the end: a finite-difference Hessian decides.
+        # Trust itself stops on a step that gains less than fterm, and the full Newton step's decrement
+        # over-states what a step inside the region gains, so with the exact curvature ten fterm is stationary.
+        .chk <- state$verify(.inc$x, .inc$gradient, state$held)
+        if (!is.null(.chk)) {
+          .m <- .trustOuterMask(.inc$gradient, .chk, state$held)
+          .decr <- .trustOuterDecrement(list(gradient = .m$gradient, hessian = .m$hessian))
+          .ret$hessian <- .chk
+          # a restart re-enters at the incumbent, which answers from its cached model
+          state$inc$hessian <- .chk
+          state$inc$hm <- .m$hessian
+          .tol <- 10 * region$fterm
+          .checked <- TRUE
+        }
+      }
     } else {
       # trust ended at a point this incumbent does not name, so the two are out
       # of step and the value-only shortcut may have answered a trial from a
@@ -880,12 +905,13 @@ is.latex <- function() {
       state$inc <- NULL
       .decr <- NA_real_
     }
-    .under <- is.na(.decr) || .decr > region$fterm
+    .under <- is.na(.decr) || .decr > .tol
     .again <- .under &&
       isTRUE(.ret$converged) &&
       .nRestart < restarts &&
       .left >= 1L &&
-      max(abs(.ret$argument - .x)) > 0
+      # the same point again only helps with the checked curvature
+      (.checked || max(abs(.ret$argument - .x)) > 0)
     if (!.again) {
       break
     }
@@ -911,13 +937,24 @@ is.latex <- function() {
   .ret
 }
 
+#' Does `outerTrustHessian = "auto"` read the exact outer Hessian?
+#'
+#' Only when `options(nlmixr2est.outerHessianSweep = TRUE)` makes the exact Hessian cheap (one reverse sweep).
+#' @return logical(1)
+#' @noRd
+.foceiOuterAutoExact <- function() {
+  isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE))
+}
+
 #' Which curvature source `outerOpt="trust"` starts from
+#'
+#' `"auto"` is the damped-BFGS update; the exact Hessian is `"analytic"`.
 #'
 #' `fast=` is not settled when `foceiControl()` validates it -- a `linCmt()`
 #' model has it downgraded later -- so an explicit `"analytic"` that the fit
 #' cannot serve is reported here and demoted, rather than aborting the fit.
 #' @param control the foceiControl list
-#' @return one of `"analytic"`, `"bfgs"`, `"fd"`
+#' @return one of `"analytic"`, `"hybrid"`, `"bfgs"`, `"fd"`
 #' @noRd
 .trustOuterMethod <- function(control) {
   .method <- control$outerTrustHessian
@@ -926,12 +963,14 @@ is.latex <- function() {
   }
   .analytic <- isTRUE(control$fast) && is.function(control$hessian)
   if (!.analytic) {
-    if (.method == "analytic") {
+    if (.method %in% c("analytic", "hybrid")) {
       warning("analytic outer Hessian needs fast=TRUE; trust uses BFGS", call. = FALSE)
     }
-    if (.method %in% c("analytic", "auto")) .method <- "bfgs"
+    if (.method %in% c("analytic", "hybrid", "auto")) .method <- "bfgs"
   } else if (.method == "auto") {
-    .method <- "analytic"
+    # BFGS reached the exact-Hessian optimum in less time than the hybrid; the one-sweep exact Hessian
+    # (an opt-in option) is cheap, so it serves every iteration
+    .method <- if (.foceiOuterAutoExact()) "analytic" else "bfgs"
   }
   .method
 }
@@ -944,14 +983,15 @@ is.latex <- function() {
 #' the failed probe again every iteration.
 #' The BFGS update runs on every call that reaches here whatever source serves
 #' it, so the fallback starts from a matrix that already knows the problem
-#' rather than the identity.
+#' rather than the identity.  `"hybrid"` is that update, reseeded from the exact
+#' Hessian on its first call and every `outerTrustHybridEvery` calls after.
 #' @param control the foceiControl list, with the `hessian` and `outerRecord`
 #'   entries the C++ driver adds
 #' @param fn,gr outer objective and gradient
 #' @param relStep relative step, for both the analytic entry and the difference
 #' @param lower,upper box the outer problem optimizes in
-#' @return environment with `hessian(x, gradient)`, `calls`, `fallback`, the
-#'   current `method` and the BFGS state
+#' @return environment with `hessian(x, gradient)`, `exact(x)`, `calls`,
+#'   `fallback`, the current `method` and the BFGS state
 #' @noRd
 .trustOuterCurvature <- function(control, fn, gr, relStep, lower, upper) {
   .fd <- .trustOuterFd(fn, gr, relStep, lower, upper, control$outerRecord)
@@ -959,18 +999,39 @@ is.latex <- function() {
   .state$method <- .trustOuterMethod(control)
   .state$b <- diag(length(lower))
   .state$calls <- 0L
+  .state$curvatureCalls <- 0L
+  .every <- control$outerTrustHybridEvery
+  if (is.null(.every)) {
+    .every <- 5L
+  }
   .state$fallback <- FALSE
+  # only a Hessian that was asked for by name says it was refused
+  .quiet <- is.null(control$outerTrustHessian) || identical(control$outerTrustHessian, "auto")
+  .state$exact <- function(x) {
+    .state$calls <- .state$calls + 1L
+    tryCatch(control$hessian(x, relStep = relStep), error = function(e) {
+      .state$fallback <- TRUE
+      .state$method <- "bfgs"
+      if (!.quiet) {
+        warning(sprintf("%s; trust continues with BFGS for the rest of the fit", conditionMessage(e)), call. = FALSE)
+      }
+      NULL
+    })
+  }
   .state$hessian <- function(x, g) {
     .qn <- .trustOuterBfgs(.state, x, g)
     .h <- NULL
     if (.state$method == "analytic") {
-      .state$calls <- .state$calls + 1L
-      .h <- tryCatch(control$hessian(x, relStep = relStep), error = function(e) {
-        .state$fallback <- TRUE
-        .state$method <- "bfgs"
-        warning(sprintf("%s; trust continues with BFGS for the rest of the fit", conditionMessage(e)), call. = FALSE)
-        NULL
-      })
+      .h <- .state$exact(x)
+    } else if (.state$method == "hybrid") {
+      if (.state$curvatureCalls %% .every == 0L) {
+        .h <- .state$exact(x)
+        # an indefinite exact Hessian serves this step but cannot seed the damped update
+        if (!is.null(.h) && !inherits(try(chol(.h), silent = TRUE), "try-error")) {
+          .state$b <- .h
+        }
+      }
+      .state$curvatureCalls <- .state$curvatureCalls + 1L
     } else if (.state$method == "fd") {
       .h <- .fd(x, g)
     }
@@ -1192,11 +1253,79 @@ is.latex <- function() {
   }
 }
 
+#' The end-point check of a BFGS trust run
+#'
+#' The Newton decrement `0.5 g' B^-1 g` needs the curvature at the end point, and the BFGS matrix `B` is only an
+#' approximation: it can call a stationary point unconverged.  When the decrement is in doubt this gives one
+#' finite-difference Hessian of the gradient there in the free coordinates (one gradient each), which replaces
+#' them in `B` so that a restart begins from it.  A coordinate held on a bound, or with no room for a difference
+#' step, keeps its BFGS curvature.  A hybrid run asks for the exact Hessian instead, and differences only when it
+#' is refused.  Not used when the curvature is exact.
+#' @param curvature `.trustOuterCurvature()` output
+#' @param fn,gr outer objective and gradient
+#' @param relStep relative difference step
+#' @param lower,upper box the outer problem optimizes in
+#' @param record,hold `.foceiOuterRecord()` and `.foceiOuterHold()`, or `NULL`;
+#'   the probes stay out of the history and leave the fit's inner state alone
+#' @return function(x, gradient, held) giving a Hessian, or `NULL` (nothing to check with)
+#' @noRd
+.trustOuterVerify <- function(curvature, fn, gr, relStep, lower, upper, record = NULL, hold = NULL) {
+  .fd <- .trustOuterFd(fn, gr, relStep, lower, upper, record)
+  function(x, g, held = rep(FALSE, length(x))) {
+    if (identical(curvature$method, "hybrid")) {
+      .h <- curvature$exact(x)
+      if (!is.null(.h)) {
+        if (!inherits(try(chol(.h), silent = TRUE), "try-error")) {
+          curvature$b <- .h
+        }
+        curvature$xPrev <- x
+        curvature$gPrev <- g
+        return(.h)
+      }
+    }
+    if (!identical(curvature$method, "bfgs")) {
+      return(NULL)
+    }
+    if (is.function(hold)) {
+      hold(TRUE)
+      on.exit(hold(FALSE), add = TRUE)
+    }
+    # nor is a coordinate with no room for a difference step on either side
+    .s <- relStep * pmax(abs(x), 1.0)
+    .skip <- held | (x + .s > upper & x - .s < lower)
+    .h <- tryCatch(.fd(x, g, .skip), error = function(e) {
+      # a stop request or a declined gradient ends the fit (.foceiOuterOpt()); any other failed probe
+      # only leaves the check undecided
+      if (isTRUE(.nmStopFileRequested()) || isTRUE(.foceiOuterDeclined())) {
+        stop(e)
+      }
+      NULL
+    })
+    if (is.null(.h)) {
+      return(NULL)
+    }
+    # coordinates not probed keep the BFGS curvature, uncoupled
+    .free <- !.skip
+    .b <- curvature$b
+    .b[.free, ] <- 0
+    .b[, .free] <- 0
+    .b[.free, .free] <- .h[.free, .free]
+    if (!inherits(try(chol(.b), silent = TRUE), "try-error")) {
+      curvature$b <- .b
+    }
+    # the next secant pair starts here, not at a trial the run left behind
+    curvature$xPrev <- x
+    curvature$gPrev <- g
+    .b
+  }
+}
+
 #' Trust-region Newton outer optimizer (`outerOpt="trust"`)
 #'
 #' Drives the outer (population theta) problem with `RcppTrust`'s port of
-#' Geyer's trust-region algorithm, using the analytic outer Hessian when
-#' `fast=TRUE` makes it available (see `outerTrustHessian`).
+#' Geyer's trust-region algorithm, with the curvature `outerTrustHessian` asks
+#' for: the hybrid (BFGS reseeded from the exact Hessian), BFGS, the analytic or
+#' the finite-difference Hessian.
 #' @noRd
 .trustOuter <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
   rxode2::rxReq("RcppTrust")
@@ -1210,6 +1339,16 @@ is.latex <- function() {
   .curvature <- .trustOuterCurvature(control, fn, gr, .relStep, .lower, .upper)
   .region <- .trustOuterRegion(par, control)
   .state <- .trustOuterState(.lower, .upper)
+  .state$verify <- .trustOuterVerify(
+    .curvature,
+    fn,
+    gr,
+    .relStep,
+    .lower,
+    .upper,
+    control$outerRecord,
+    control$outerHold
+  )
   .ret <- .trustOuterRun(
     .trustOuterObjfun(fn, gr, .curvature, .lower, .upper, .region, .state),
     par,
@@ -7014,6 +7153,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .esInner <- if (exists("model", .ret)) {
     if (!is.null(.ret$model$innerLlik)) .ret$model$innerLlik else .ret$model$inner
   }
+  ## before the shape install below: registering a band loads the model
+  if (exists("model", .ret) && is.list(.ret$model)) {
+    .nlmixr2estSetModelBand(.ret$model, .ret$control$rxControl)
+  }
   if (
     identical(.eventSens, "jump") &&
       !is.null(.esInner)
@@ -7594,6 +7737,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (is.null(.priorMethod)) {
     .priorMethod <- "auto"
   }
+  # under an outer saem fit the prior already rides the likelihood penalty
+  if (.likPenaltyPriorActive()) {
+    .priorMethod <- "none"
+  }
   .control["priorSpec"] <- list(.nlmixr2BuildPriorSpec(.ui, method = .priorMethod))
   if (!is.null(.control$priorSpec)) {
     # FOCEi's shared C++ kernel evaluates a prior on a population parameter
@@ -7617,20 +7764,51 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # something to special-case here. Omega elements are never profiled out
     # this way.)
     #
-    # The analytic covariance/Hessian has no prior term yet, so it still
-    # needs the FD downgrade: an FD Hessian of foceiOfv0() picks the prior
-    # up for free by re-evaluating the (now prior-inclusive) objective at
-    # each perturbed point, keeping the covariance consistent with the
-    # objective the fit actually reports rather than silently describing a
-    # different function.
-    if (identical(.control$covType, "analytic")) {
-      .minfo("prior distribution(s): analytic covariance does not apply yet -- using covMethod = \"r,s\"")
-      .control$covType <- "fd"
-      .control$covMethod <- 1L
-    }
+    .control <- .foceiPriorCovControl(.control)
+  } else if (.covMethodPriorMoved(.control)) {
+    # a control a prior fit moved to "r", reused on a model without priors
+    .control$covMethod <- 1L
   }
   .control <- .foceiEtaPriorWeightControl(.ui, .control, noOuter = noOuter)
   assign("control", .control, envir = .ui)
+}
+
+#' Did a prior move this control's default covMethod to "r"?
+#'
+#' @param control FOCEi-family control
+#' @return single logical
+#' @noRd
+.covMethodPriorMoved <- function(control) {
+  identical(control$covMethodExplicit, FALSE) &&
+    identical(as.integer(control$covMethod), 2L) &&
+    !identical(control$covType, "analytic")
+}
+
+#' Covariance method of a fit whose model carries priors
+#'
+#' The objective includes the prior but the per-subject scores in S do not, so
+#' the sandwich understates the posterior variance; R^-1 (the Laplace
+#' approximation of the posterior) is used instead (#1989).  The analytic
+#' R-matrix has no prior term, so it falls back to the finite-difference R.
+#'
+#' @param control FOCEi-family control
+#' @return control with `covMethod`/`covType` adjusted
+#' @noRd
+.foceiPriorCovControl <- function(control) {
+  if (identical(control$covType, "analytic")) {
+    .minfo("prior distribution(s): analytic covariance does not apply yet -- using covMethod = \"r\"")
+    control$covType <- "fd"
+    control$covMethod <- 2L
+    return(control)
+  }
+  .slot <- as.integer(control$covMethod)
+  if (identical(.slot, 1L) && !isTRUE(control$covMethodExplicit)) {
+    .minfo("prior distribution(s): S omits the prior -- using covMethod = \"r\"")
+    control$covMethod <- 2L
+  } else if (identical(.slot, 1L) || identical(.slot, 3L)) {
+    warning("covMethod \"", .covMethodFromSlot(.slot), "\" omits the prior from S; \"r\" includes it", call. = FALSE)
+  }
+  control
 }
 
 #' Get the cmt() and dvid() lines

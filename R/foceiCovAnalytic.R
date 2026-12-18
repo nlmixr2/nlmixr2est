@@ -2409,8 +2409,18 @@
       if (minimal) "|min",
       if (minimal && .hsAsk) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
+        # the facts with their names: the per-compartment dose kinds differ only in which compartment holds them
+        .fa <- unlist(adj$facts)
         paste(
-          c("|adj", adj$adjTheta, adj$type, adj$scale, unlist(adj$facts), adj$focei, .foceiAdjointDoseCaps()),
+          c(
+            "|adj",
+            adj$adjTheta,
+            adj$type,
+            adj$scale,
+            paste0(names(.fa), "=", .fa),
+            adj$focei,
+            .foceiAdjointDoseCaps()
+          ),
           collapse = ","
         )
       },

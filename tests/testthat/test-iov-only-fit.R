@@ -28,9 +28,9 @@
   .d
 }
 
-# saem's objective is a Monte Carlo result (200.9 to 202.3 over ten seeds), so
+# saem's objective is a Monte Carlo result (197.8 to 198.4 over ten seeds), so
 # it is held to the band those seeds span rather than to one seed's value.
-.iovOnlySaemObjf <- 201.7
+.iovOnlySaemObjf <- 198.1
 .iovOnlySaemTol <- 5e-3
 
 # what an IOV-only fit keeps: no subject-level eta, and the occasion
