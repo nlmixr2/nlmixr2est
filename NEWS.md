@@ -61,6 +61,11 @@
 
 ## Performance
 
+- The eta-mode polish (`etaPolish = "newton"`) solves only the subjects that are still polishing in
+  each iteration, instead of the whole population.  Converged subjects keep their etas, so
+  estimates and objective are unchanged; the cost per objective evaluation drops with the
+  number of converged subjects.
+
 - `foceiControl(fast = TRUE)` with `outerOpt = "trust"`: `outerTrustHessian = "auto"`
   now uses the damped-BFGS update instead of the analytic outer Hessian at every
   iteration (warfarin PK/PD 139 to 39 s, a 5-state model from more than 30 min to

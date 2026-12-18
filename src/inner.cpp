@@ -22646,7 +22646,8 @@ static void etaModePolish(const FoceiGradPooledSetup &G, const std::vector<doubl
   const bool one = _etaPolish == 2;
   const double polishLam2 = 1e-2;
   for (int it = 0; it <= maxit; ++it) {
-    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, etaOut, G, cores, op, nsub, neta, Es);
+    // only the subjects still polishing: a finished one keeps its etaOut / bestEta and its Es are never read again
+    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, etaOut, G, cores, op, nsub, neta, Es, -1, nullptr, &active);
     std::vector<arma::vec> Sv((size_t)nsub);
     std::vector<arma::mat> Hv((size_t)nsub);
     bool any = false;
