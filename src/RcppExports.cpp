@@ -3,7 +3,6 @@
 
 #include "../inst/include/nlmixr2est.h"
 #include "../inst/include/nlmixr2est_types.h"
-#include <RcppArmadillo.h>
 #include <RcppEigen.h>
 #include <Rcpp.h>
 #include <string>
@@ -628,14 +627,14 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// foceiFitCpp_
-Environment foceiFitCpp_(Environment e);
-RcppExport SEXP _nlmixr2est_foceiFitCpp_(SEXP eSEXP) {
+// fit
+// the sweep Hessian's model of an adjointGrad FOCE/FOCEI fit(only with outerHessianSweep) static void outerSweepDeclare(const List& model);
+RcppExport SEXP _nlmixr2est_fit(SEXP modelSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< Environment >::type e(eSEXP);
-    rcpp_result_gen = Rcpp::wrap(foceiFitCpp_(e));
+    Rcpp::traits::input_parameter< only with outerHessianSweep) static void outerSweepDeclare(const List& >::type model(modelSEXP);
+    rcpp_result_gen = Rcpp::wrap(fit(model));
     return rcpp_result_gen;
 END_RCPP
 }

@@ -210,8 +210,8 @@ sqrtm <- function(m) {
 #'
 #' @keywords internal
 #' @export
-foceiFitCpp_ <- function(e) {
-    .Call(`_nlmixr2est_foceiFitCpp_`, e)
+fit <- function(model) {
+    .Call(`_nlmixr2est_fit`, model)
 }
 
 vaeInnerSetup_ <- function(e) {
