@@ -653,6 +653,12 @@
   for (.n in names(.lst)) {
     .control[[.n]] <- .lst[[.n]]
   }
+  # a covGrad given here is explicit; a defaulted one follows the refit's fast
+  if (!is.null(.lst$covGrad)) {
+    .control$covGradDefault <- FALSE
+  } else if (!is.null(.lst$fast) && isTRUE(.control$covGradDefault)) {
+    .control$covGrad <- isTRUE(.control$fast)
+  }
   if (!is.null(.lst$covMethod)) {
     if (rxode2::rxIs(.lst$covMethod, "character")) {
       .lst$covMethod <- match.arg(.lst$covMethod, c("analytic", names(.covMethodSlot)))
@@ -869,7 +875,8 @@
     "popDfSig",
     "parFixedDf",
     "parFixed",
-    "se"
+    "se",
+    "covRGrad"
   )) {
     if (exists(.n, envir = .env2, inherits = FALSE)) .extras[[.n]] <- get(.n, envir = .env2)
   }
