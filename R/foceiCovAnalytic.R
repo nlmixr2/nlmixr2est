@@ -2252,6 +2252,10 @@
 #' @return named list `THETA_n_ -> list(etaDir, scale)` (empty when none)
 #' @noRd
 .foceiMuRefCovScale <- function(ui) {
+  # the adjoint split scales these coefficients itself (.foceiAdjointSplit type 2)
+  if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
+    return(list())
+  }
   # a fit that forms the analytic outer Hessian keeps a direction of its own for each coefficient: the Hessian reads the
   # coefficient's second-order rows, which the closed-form row does not carry
   if (isTRUE(.foceiOuterWantsHessian(ui))) {
@@ -2380,7 +2384,8 @@
   third = FALSE,
   llik = .foceiOuterLlik(ui),
   minimal = FALSE,
-  adj = NULL
+  adj = NULL,
+  adjPlain = FALSE
 ) {
   order <- as.integer(order)
   # the ll() route (third) has its own symmetric layout (.symL below): the minimal grid is for FOCEI / FOCE
@@ -2412,6 +2417,7 @@
         paste(
           c(
             "|adj",
+            if (adjPlain) "plain",
             adj$adjTheta,
             adj$type,
             adj$scale,
@@ -3168,7 +3174,7 @@
       )
       # the sweep Hessian's companion of the minimal model
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
-      .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
+      .hs <- if (!isTRUE(third) && (minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
         tryCatch(
           .foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh, .foceiHessianSweepDoses(ui)),
           error = function(e) NULL
@@ -3177,7 +3183,16 @@
       # adjointGrad: the first-order model becomes its adjoint expansion
       .adj <- NULL
       if (!is.null(adj)) {
-        .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, .dose, .pastLines, adj, as.character(.s$..mtime))
+        .adj <- .foceiAdjointBody(
+          .modTxt,
+          .st,
+          .mfDirs,
+          .dose,
+          .pastLines,
+          adj,
+          plain = adjPlain,
+          mtime = as.character(.s$..mtime)
+        )
         if (is.character(.adj)) {
           return(.foceiAnalyticNote(.adj))
         }
@@ -3229,6 +3244,8 @@
       .mtime <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .mtimeLinesStr(.s)))
       .cmtPre <- .addPreModelLines(.cmtPre, ui$interpLinesStr, .mtime)
       .modTxt <- paste(c(.param, .cmtPre, .modTxt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n")
+      # (the forward model too: it can size the pool, and the peers it declares less than read by position)
+      .modTxt <- .foceiPoolParamLine(.modTxt)
       # no splitBolus() in the augmented model -- it translates the already-split
       # dataSav, so declaring it would split the doses twice (.foceiPreProcessData)
       # eventSens="jump" attaches rxode2's analytic event/dosing-parameter sensitivities
@@ -3247,7 +3264,7 @@
       })
       # a layout rxode2's dose jumps refuse: use the full grid instead
       if (minimal && .dosed && !.foceiSymGuardOk(.augMod)) {
-        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj))
+        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, adj = adj, adjPlain = adjPlain))
       }
       list(
         augMod = .augMod,

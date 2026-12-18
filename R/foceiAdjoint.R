@@ -83,6 +83,12 @@
   }
   .cv <- tryCatch(ui$allCovs, error = function(e) character(0))
   .f$tv <- sort(setdiff(.cv, rxode2::rxGetControl(ui, "foceiConstCovs", NULL)))
+  .d <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  if (!is.null(.d)) {
+    names(.d) <- toupper(names(.d))
+    .f$cens <- isTRUE(any(suppressWarnings(as.numeric(.d[["CENS"]])) != 0, na.rm = TRUE)) ||
+      isTRUE(any(is.finite(suppressWarnings(as.numeric(.d[["LIMIT"]])))))
+  }
   # additional doses (ADDL): a lag time with them is declined
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
   if (!is.null(.rd)) {
@@ -106,9 +112,10 @@
 
 #' The dose kinds of the data
 #'
-#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`); `infRate`: infusions of a fixed
-#' (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the translated start
-#' and stop of a split record do not pair again when the pooled solve translates them once more).
+#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`);
+#' `infRate`: infusions of a fixed (`RATE > 0`) or modeled (`RATE = -1`) rate
+#' or of a modeled duration (`RATE = -2`: the translated start and stop of a split record
+#' do not pair again when the pooled solve translates them once more).
 #' @param data the fit's data
 #' @return list(bolus, infDur, infRate)
 #' @noRd
@@ -326,6 +333,21 @@
   any(grepl(.re, .txt))
 }
 
+#' Is this a FOCE fit whose frozen variance reads the prediction?
+#'
+#' FOCE keeps R at its eta = 0 value; an additive error has the same R at every eta, so its AGQ objective is
+#' FOCEI's and takes the same adjoint route.
+#' @param ui model UI
+#' @return logical(1)
+#' @noRd
+.foceiAdjointFoceR0 <- function(ui) {
+  if (isTRUE(as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 1L)) {
+    return(FALSE)
+  }
+  .ef <- tryCatch(.foceiAnalyticErrFull(ui), error = function(e) NULL)
+  is.null(.ef) || !isFALSE(.ef$dependsF0)
+}
+
 #' The decline table: every reason `adjointGrad = TRUE` keeps the forward gradient
 #'
 #' One list of named checks, each `function(x)` returning the reason or `NULL`.  `control` is evaluated
@@ -353,7 +375,16 @@
       }
     },
     agq = function(x) {
-      if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 0L)) > 0L) "AGQ or Laplace (nAGQ > 0) is not covered"
+      .k <- as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 0L))
+      if (identical(.k, 1L)) {
+        "Laplace (nAGQ = 1) is not covered"
+      } else if (.k > 1L && isTRUE(x$facts$cens)) {
+        "censored observations are not covered with nAGQ > 1"
+      } else if (.k > 1L && any(as.character(x$ui$predDfFocei$distribution) != "norm")) {
+        "an ll() endpoint with nAGQ > 1 is not covered"
+      } else if (.k > 1L && .foceiAdjointFoceR0(x$ui)) {
+        "FOCE-AGQ with an error that reads the prediction is not covered"
+      }
     },
     ll = function(x) {
       if (isTRUE(tryCatch(.foceiLLGradInScope(x$ui), error = function(e) FALSE))) {
@@ -496,7 +527,9 @@
     return(NULL)
   }
   .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
-  .why <- .foceiAdjointDeclines("control", list(ui = ui, dir = dir, facts = .facts))
+  .x <- list(ui = ui, dir = dir, facts = .facts)
+  # an ll() / est = "laplace" fit has its own table (foceiAdjointLaplace.R)
+  .why <- if (.foceiLapAdjScope(ui)) .foceiLapAdjDecline(.x) else .foceiAdjointDeclines("control", .x)
   if (is.null(.why) && is.null(.facts)) {
     .why <- "the data could not be read"
   }
@@ -631,10 +664,22 @@
 #' @param dose dosing-modifier lines
 #' @param pastLines delay() history lines
 #' @param split `.foceiAdjointSplit()`
+#' @param outs names of the seeded outputs (`NULL`: the kernel's f, R and their eta derivatives)
+#' @param plain `TRUE`: the plain node model, without the one-pass blocks
 #' @param mtime the model's generated `mtime()` lines
 #' @return list(text, ...) the expansion's metadata, or the reason it declines (character)
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0)) {
+.foceiAdjointBody <- function(
+  modTxt,
+  st,
+  mfDirs,
+  dose,
+  pastLines,
+  split,
+  outs = NULL,
+  plain = FALSE,
+  mtime = character(0)
+) {
   modTxt <- .foceiUnbracket(modTxt)
   dose <- .foceiUnbracket(dose)
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
@@ -660,6 +705,11 @@
     return("unrecognized sensitivity states")
   }
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
+  # plain: the first-order node model of an AGQ gradient: the states alone (no eta tangents), the outputs f and R
+  # and their explicit sigma terms; every line that reads a tangent is dropped
+  if (plain) {
+    .lines <- .lines[!grepl("rx_as_", .lines, fixed = TRUE)]
+  }
   .isOde <- grepl("^\\s*d/dt\\(", .lines)
   # the base: the model states and their eta sensitivities (a pruned tangent has no state)
   .base <- sub("^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$", "\\1", .lines[.isOde])
@@ -702,7 +752,14 @@
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines[.isOut], value = TRUE)
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
   }
-  .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
+  .outs <- outs
+  if (is.null(.outs)) {
+    .outs <- if (plain) {
+      c("rx_predf_", "rx_rvarf_")
+    } else {
+      c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
+    }
+  }
   .x <- rxode2::.rxAdjointExpand(
     rxode2::rxModelVars(paste(.rev, collapse = "\n")),
     .cs,
@@ -722,15 +779,25 @@
   if (is.null(.x$jacComp) || is.null(.h) || !length(.h$nb) || !identical(.h$nOutAll, length(.outs))) {
     return("the adjoint expansion has no output gradients")
   }
-  # the a-posteriori check of rxode2's liblsodaadj reversal: the recorded state holding
-  # d x_c / d eta_l (0-based, -1 when the tangent was pruned or c is not a model state)
-  # at [l + nE * c], and the index of eta_l among the quadrature parameters
+  # the a-posteriori check of rxode2's liblsodaadj reversal: the recorded state
+  # holding d x_c / d eta_l (0-based, -1 when the tangent was pruned or c is not
+  # a model state) at [l + nE * c], and the index of eta_l among the quadrature
+  # parameters
   .nE <- length(mfDirs)
   .chkTan <- rep(-1L, .nE * length(.x$st))
-  for (.c in which(.x$st %in% st)) {
+  for (.c in if (plain) integer(0) else which(.x$st %in% st)) {
     .t <- match(paste0("rx_as_", .x$st[.c], "_", mfDirs), .x$st) - 1L
     .chkTan[seq_len(.nE) + .nE * (.c - 1L)] <- ifelse(is.na(.t), -1L, .t)
   }
+  # the blocks of the base states that repeat the model states' layout, for the engine's sweep on adjoints of
+  # the states alone: one row per eta direction (its tangent states), then the second-order state `rx_sg_<x>` of
+  # the Laplace model; entry = the base state (0-based) that is the block's copy of base state c, else -1
+  .blk <- lapply(mfDirs, function(.p) match(paste0("rx_as_", .x$st, "_", .p), .x$st) - 1L)
+  if (any(startsWith(.x$st, "rx_sg_"))) {
+    .blk <- c(.blk, list(match(paste0("rx_sg_", .x$st), .x$st) - 1L))
+  }
+  .blk <- unlist(.blk)
+  .blk[is.na(.blk)] <- -1L
   .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
   .txt <- .foceiUnbracket(paste(c(.x$text, .lines[.isIc & !.isIcBase], .lines[.isOut], .csL), collapse = "\n"))
   # the tangent states' dose records: the event table is translated once for every model of the fit, with
@@ -767,11 +834,13 @@
       h2 = as.integer(rbind(.h$row, .h$u, .h$r, .h$val)),
       h2dim = as.integer(c(.h$nb, .h$nh, .h$nOut))
     ),
-    chkTan = as.integer(.chkTan),
-    chkPar = length(split$adjTheta) + seq_len(.nE) - 1L,
+    chkTan = if (plain) integer(0) else as.integer(.chkTan),
+    blk = if (plain) integer(0) else as.integer(.blk),
+    chkPar = if (plain) integer(0) else length(split$adjTheta) + seq_len(.nE) - 1L,
     type = split$type,
     src = split$src,
-    adjTheta = split$adjTheta
+    adjTheta = split$adjTheta,
+    plain = plain
   )
 }
 
@@ -806,6 +875,7 @@
     adjNp = as.integer(.a$nPar),
     adjChkTan = if (isTRUE(getOption("nlmixr2est.adjointCheck", TRUE))) as.integer(.a$chkTan) else integer(0),
     adjChkPar = as.integer(.a$chkPar),
+    adjBlk = as.integer(.a$blk),
     adjTrans = .comp$trans,
     adjN = .comp$n,
     adjJacRow = as.integer(.a$jacComp$row),
@@ -816,6 +886,63 @@
     adjMethod = as.integer(rxode2::odeMethodToInt(NULL)[["liblsodaadj"]]),
     adjRefuseAll = as.integer(.ssMod)
   )
+}
+
+#' Declare an adjoint model's parameters in the solve pool's order
+#'
+#' A subject's parameter vector is laid out once, for the model that sizes the solve pool, and every model of the fit
+#' reads it by position.  A generated model orders the parameters it does not declare (DV, CMT) by first use in its own
+#' text, which is not the inner models' order: when the adjoint model then sizes the pool, the inner model reads them
+#' from the wrong slot (the objective of a `t` endpoint changed with the flag), and when it does not, the adjoint
+#' model cannot be solved in the pool.  The model bundle hands the inner models' order over in
+#' `nlmixr2global$foceiPoolParams` while it builds the outer model.
+#' @param modTxt model text
+#' @param private parameters of this model alone, declared last
+#' @return the text with a leading `param()` line (unchanged without the pool's order and without private ones)
+#' @noRd
+.foceiPoolParamLine <- function(modTxt, private = character(0)) {
+  .p0 <- setdiff(rxode2::rxModelVars(modTxt)$params, private)
+  .pool <- .foceiUnbracket(nlmixr2global$foceiPoolParams)
+  if (length(.pool) && all(.p0 %in% .pool)) {
+    .p0 <- .pool
+  } else if (!length(private)) {
+    return(modTxt)
+  }
+  paste0("param(", paste(c(.p0, private), collapse = ", "), ")\n", modTxt)
+}
+
+#' The parameter order the solve pool's model declares
+#'
+#' The models that read their parameters by position from the pool's vector (the inner family) need every parameter
+#' they READ in the pool model, in their order: the first model's parameters, then each further model's that its
+#' compiled text reads and the pool does not have yet.  A name a model only declares (a constant assigned in the model)
+#' stays out.
+#' @param ... rxode2 models (`NULL` is skipped); the first one gives the order
+#' @param extra parameters of peers not built yet that they read, appended when the pool lacks them
+#' @return character vector, or `NULL` without a model
+#' @noRd
+.foceiPoolParams <- function(..., extra = character(0)) {
+  .pool <- NULL
+  for (.m in list(...)) {
+    if (is.null(.m)) {
+      next
+    }
+    .mv <- rxode2::rxModelVars(.m)
+    if (is.null(.pool)) {
+      .pool <- .mv$params
+      next
+    }
+    .txt <- .mv$model[["normModel"]]
+    for (.p in setdiff(.mv$params, .pool)) {
+      if (nmTextReads(.txt, .p)) {
+        .pool <- c(.pool, .p)
+      }
+    }
+  }
+  if (!is.null(.pool)) {
+    .pool <- c(.pool, setdiff(extra, .pool))
+  }
+  .pool
 }
 
 #' Say once that an `adjointGrad = TRUE` fit runs the forward gradient
@@ -871,7 +998,7 @@
     return(invisible(NULL))
   }
   rxode2::rxAssignControlValue(ui, "adjointDataFacts", .foceiAdjointFacts(ui, data))
-  .dir <- tryCatch(.foceiOuterDirs(ui), error = function(e) NULL)
+  .dir <- tryCatch(if (.foceiLapAdjScope(ui)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui), error = function(e) NULL)
   if (is.null(.foceiAdjointSplit(ui, .dir))) {
     .foceiAdjointSay(.foceiAdjointWhy$split)
     .foceiAdjointUndo(ui)
@@ -887,7 +1014,7 @@
   grepl(
     paste0(
       "^adjointGrad: (rxode2 declined|the second-order sensitivities of the adjoint solve",
-      "|the adjoint gradient was refused)"
+      "|the adjoint gradient was refused|FOCE-AGQ with a residual variance)"
     ),
     conditionMessage(attr(x, "condition"))
   )
