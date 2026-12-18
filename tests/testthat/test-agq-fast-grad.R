@@ -387,7 +387,7 @@ nmTest({
   test_that("AGQ without interaction and a variance that moves: R frozen at eta = 0, analytic gradient", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
-    for (.m in list(.foceAgqPropMod, .foceAgqCombMod)) {
+    for (.m in list(.foceAgqPropMod, .foceAgqCombMod, .foceAgqEtaSdMod)) {
       .f <- .foceAgqFit(.m)
       .g <- nlmixr2ObjGrad(.f)
       expect_gt(attr(.g, "nAnalyticGradDirect"), 0)
@@ -401,7 +401,7 @@ nmTest({
   test_that("AGQ without interaction and a variance that moves: the exact outer Hessian is the gradient's differences", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
-    for (.m in list(.foceAgqPropMod, .foceAgqCombMod)) {
+    for (.m in list(.foceAgqPropMod, .foceAgqCombMod, .foceAgqEtaSdMod)) {
       .h <- NULL
       .fd <- NULL
       # control$hessian errors when the exact Hessian is refused
@@ -454,7 +454,7 @@ nmTest({
     }
   })
 
-  test_that("AGQ without interaction keeps finite differences for foce+ and an additive sd that reads an eta", {
+  test_that("AGQ without interaction and foce+ keeps finite differences when R moves with eta", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # foce+ keeps R live at every node: no kernel
@@ -465,12 +465,12 @@ nmTest({
       .ctl(nAGQ = 2L, fast = TRUE, interaction = FALSE, foce = "foce+")
     )))
     expect_null(.foceiGradDirect(.f))
-    # an additive sd that reads an eta: set up as FOCEI-AGQ, refused at run time (dR/deta is not zero)
+    # foce+ and an additive sd that reads an eta: set up as FOCEI-AGQ, refused at run time (dR/deta is not zero)
     .f <- suppressMessages(suppressWarnings(nlmixr2(
       .foceAgqEtaSdMod,
       nlmixr2data::theo_sd,
       "agq",
-      .ctl(nAGQ = 2L, fast = TRUE, interaction = FALSE)
+      .ctl(nAGQ = 2L, fast = TRUE, interaction = FALSE, foce = "foce+")
     )))
     expect_null(.foceiGradDirect(.f))
     # the FOCE-AGQ objective: the FOCEI eta polish does not move its modes
@@ -478,7 +478,7 @@ nmTest({
       .foceAgqEtaSdMod,
       nlmixr2data::theo_sd,
       "agq",
-      .ctl(nAGQ = 2L, fast = TRUE, interaction = FALSE, etaPolish = "none")
+      .ctl(nAGQ = 2L, fast = TRUE, interaction = FALSE, foce = "foce+", etaPolish = "none")
     )))
     expect_equal(.f$objf, .n$objf, tolerance = 1e-8)
   })
