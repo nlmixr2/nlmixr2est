@@ -254,7 +254,8 @@ test_that("a parameter read through intermediates fits mu-referenced; tables rep
   .d <- nlmixr2data::theo_sd
   .lines <- function(...) c("ka <- exp(tka + eta.ka)", "cl <- exp(tcl + eta.cl)", ..., "linCmt() ~ add(add.sd)")
   .ini <- function(tv) .mrIni(tv = tv, extra = "b <- 0.5")
-  .fitIt <- function(lines, ini, est = "mfocei", control = mfoceiControl(print = 0)) {
+  # fast = FALSE: fast = "auto" gives only the exp() reference the analytic gradient, and two optimizers differ at 1e-6
+  .fitIt <- function(lines, ini, est = "mfocei", control = mfoceiControl(print = 0, fast = FALSE)) {
     suppressMessages(suppressWarnings(nlmixr2(.muRwModel(lines, ini), .d, est, control)))
   }
   .tvv <- function(fit, tv) {
@@ -296,7 +297,13 @@ test_that("if/else and multi-intermediate chains fit as their mu-referenced form
   .lines <- function(...) c("ka <- exp(tka + eta.ka)", "cl <- exp(tcl + eta.cl)", ..., "linCmt() ~ add(add.sd)")
   .ini <- function(tv) .mrIni(tv = tv, extra = "b <- 0.5")
   .fitIt <- function(lines, ini) {
-    suppressMessages(suppressWarnings(nlmixr2(.muRwModel(lines, ini), .d, "mfocei", mfoceiControl(print = 0))))
+    # fast = FALSE: both forms on the same optimizer (fast = "auto" upgrades only the reference)
+    suppressMessages(suppressWarnings(nlmixr2(
+      .muRwModel(lines, ini),
+      .d,
+      "mfocei",
+      mfoceiControl(print = 0, fast = FALSE)
+    )))
   }
   .wt <- function(fit) .d$WT[match(fit$ID, .d$ID)]
   .sex <- function(fit) .d$SEX[match(fit$ID, .d$ID)]
