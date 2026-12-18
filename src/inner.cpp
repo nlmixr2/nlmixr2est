@@ -745,6 +745,10 @@ struct focei_options {
   // those that failed it and were re-solved at a tighter tolerance (and then verified), and those left to the
   // per-subject finite difference
   int nAdjChkNeed = 0, nAdjChkVerified = 0, nAdjChkRetight = 0, nAdjChkFailed = 0;
+  // subject solves started tighter than the fit's tolerance (a past check needed it), and per subject the factor that
+  // tightening is (eta-hat and eta = 0 solves; OuterTolScope applies it on top of outerTolFactorPer in an adjoint pass)
+  int nAdjChkSticky = 0;
+  std::vector<double> adjTolTight[2];
   std::vector<int> adjChkFailedIds;   // the subjects counted in nAdjChkFailed (0-based), named in the one message
   int warnedAdjCheck = 0;      // the per-fit message was given
   // Subjects whose augmented solve produced a non-finite read and was RESCUED by the
@@ -11137,21 +11141,49 @@ struct OdeFitTolGuard {
 // then differs from one made without the gradient call), and one the inner problem had
 // loosened would start the gradient there.  The inner factor is put back on leaving.  (The
 // covariance step keeps starting its solves from the factor they have.)
+// The subject's own outer factor, or NULL where its outer solves use the factor it has (the covariance step)
+static inline double *outerTolFactorOwn(int id) {
+  if (OdeFitTolGuard::covKeep || id < 0 || id >= (int)op_focei.outerTolFactorPer.size()) return NULL;
+  return &op_focei.outerTolFactorPer[(size_t)id];
+}
+// The tightening of the adjoint pass in progress (op_focei.adjTolTight of its kind), NULL outside one: only that
+// pass's solves run tighter, never the objective's
+static std::vector<double> *outerTolTightOn = NULL;
+static inline double outerTolTight(int id) {
+  if (outerTolTightOn == NULL || id < 0 || id >= (int)outerTolTightOn->size()) return 1.0;
+  return (*outerTolTightOn)[(size_t)id];
+}
+// Every outer solve of a subject runs at its sticky factor (loosened after a failed solve) times the tightening of
+// the adjoint pass it belongs to (after a failed reversal check); a loosening during the solve is kept, the
+// tightening is not folded into it
 struct OuterTolScope {
   rx_solving_options_ind *ind;
   double inner;
   double *own;
-  OuterTolScope(rx_solving_options_ind *ind_, int id) : ind(ind_), inner(getIndTolFactor(ind_)), own(NULL) {
-    if (!OdeFitTolGuard::covKeep && id >= 0 && id < (int)op_focei.outerTolFactorPer.size()) {
-      own = &op_focei.outerTolFactorPer[(size_t)id];
-      setIndTolFactor(ind, *own);
-    }
+  double tight;
+  OuterTolScope(rx_solving_options_ind *ind_, int id) : ind(ind_), inner(getIndTolFactor(ind_)),
+                                                        own(outerTolFactorOwn(id)), tight(outerTolTight(id)) {
+    if (own != NULL) setIndTolFactor(ind, *own * tight);
+    else if (tight != 1.0) setIndTolFactor(ind, inner * tight);
   }
   ~OuterTolScope() {
-    if (own == NULL) return;
-    *own = getIndTolFactor(ind);
-    setIndTolFactor(ind, inner);
+    if (own != NULL) {
+      *own = getIndTolFactor(ind) / tight;
+      setIndTolFactor(ind, inner);
+    } else if (tight != 1.0) {
+      setIndTolFactor(ind, getIndTolFactor(ind) / tight);
+    }
   }
+};
+// An adjoint pass of one kind: its subjects' tightening, sized to nsub, is what OuterTolScope applies while it runs
+struct OuterTolTightScope {
+  std::vector<double> *prev;
+  std::vector<double> &tight;
+  OuterTolTightScope(std::vector<double> &t, int nsub) : prev(outerTolTightOn), tight(t) {
+    if ((int)tight.size() != nsub) tight.assign((size_t)nsub, 1.0);
+    outerTolTightOn = &tight;
+  }
+  ~OuterTolTightScope() { outerTolTightOn = prev; }
 };
 
 // Tolerances of the covariance step's finite-difference probes.  Each probe differences
@@ -14027,6 +14059,7 @@ Environment foceiOuter(Environment e){
   op_focei.adjRefusedSite=0;
   op_focei.adjRefusedSubjects=0;
   op_focei.nAdjChkNeed=0; op_focei.nAdjChkVerified=0; op_focei.nAdjChkRetight=0; op_focei.nAdjChkFailed=0;
+  op_focei.nAdjChkSticky=0; op_focei.adjTolTight[0].clear(); op_focei.adjTolTight[1].clear();
   op_focei.adjChkFailedIds.clear(); op_focei.outerFdFitTol=0;
   op_focei.nOuterSolveRelaxed=0;
   solveCountsReset();
@@ -16697,7 +16730,8 @@ static void foceiFinalizeAdjCounts(Environment e) {
     _["need"] = op_focei.nAdjChkNeed,
     _["verified"] = op_focei.nAdjChkVerified,
     _["retight"] = op_focei.nAdjChkRetight,
-    _["failed"] = op_focei.nAdjChkFailed);
+    _["failed"] = op_focei.nAdjChkFailed,
+    _["sticky"] = op_focei.nAdjChkSticky);
   if (op_focei.nAdjChkNeed > 0) {
     // said once per fit, in subject gradients over all its gradient evaluations
     Rcpp::message(Rcpp::CharacterVector::create(
@@ -23949,8 +23983,8 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
     return adjCb0(cSub, pass, nPrev, grad, nobs, nBase, np, outSeed, X);
   });
 }
-// The tolerance ladder of a subject that failed rxode2's reversal check: up to adjChkRungs re-solves, each
-// adjChkFactor tighter
+// The tolerance ladder of a subject that failed rxode2's reversal check: its tightening (OuterTolTightScope), rungs
+// adjChkFactor apart, at most adjChkRungs below the fit's tolerance
 static const int adjChkRungs = 5;
 static const double adjChkRtolFloor = 1e-13;   // never solve tighter than this
 static const double adjChkFactor = 10.0;
@@ -23972,26 +24006,25 @@ static std::vector<std::pair<int, int> > adjChkForce() {
   }
   return force;
 }
-// rxode2's per-subject check status at this attempt (0 not needed, 1 verified, 2 failed), test hook applied
-static std::vector<int> adjChkReadStat(int nsub, const std::vector<std::pair<int, int> > &force, int attempt,
+// how many adjChkFactor rungs a tightening is
+static int adjChkRungOf(double f) {
+  if (!(f < 1.0)) return 0;
+  return std::max(0, (int)std::lround(-std::log(f) / std::log(adjChkFactor)));
+}
+// rxode2's per-subject check status (0 not needed, 1 verified, 2 failed), test hook applied at each subject's rung
+static std::vector<int> adjChkReadStat(int nsub, const std::vector<std::pair<int, int> > &force,
                                        const std::vector<char> *only, std::vector<int> &ok) {
   std::vector<int> cur((size_t)nsub, 0);
   nmAdjCheckStat(nsub, cur.data());
   for (size_t f = 0; f < force.size(); ++f) {
     const int id = force[f].first;
     if (id < 0 || id >= nsub || (only != nullptr && !(*only)[(size_t)id])) continue;
-    if (attempt < force[f].second) { cur[(size_t)id] = 2; ok[(size_t)id] = 0; }
+    if (adjChkRungOf(outerTolTight(id)) < force[f].second) { cur[(size_t)id] = 2; ok[(size_t)id] = 0; }
     else if (cur[(size_t)id] == 0) cur[(size_t)id] = 1;   // needs it and passes (a real failure stays one)
   }
   return cur;
 }
-// flag the subjects whose check failed (status 2) for a re-solve; their count
-static int adjChkMarkRedo(const std::vector<int> &st, std::vector<char> &redo) {
-  int k = 0;
-  for (size_t i = 0; i < st.size(); ++i) { redo[i] = st[i] == 2; k += redo[i]; }
-  return k;
-}
-// take a rung's statuses for the re-solved subjects, counting those it fixed
+// take a re-solve's statuses for the re-solved subjects, counting those it fixed
 static void adjChkUpdateStat(const std::vector<int> &cur, const std::vector<char> &redo,
                              const std::vector<int> &ok, std::vector<int> &st) {
   for (size_t i = 0; i < st.size(); ++i) if (redo[i]) {
@@ -24017,35 +24050,62 @@ static void adjChkMarkFailed(int nsub, const std::vector<int> &st, std::vector<i
     ok[(size_t)i] = 0; op_focei.nAdjChkFailed++; op_focei.adjChkFailedIds.push_back(i);
   }
 }
-// a subject that failed the check is solved again at a tighter tolerance (the same solver: fewer unresolved steps, so a
-// reversal that verifies), up to adjChkRungs times by adjChkFactor; what still fails takes the per-subject finite
-// difference
-static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
-                         int cores, rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
-                         std::vector<AdjSub> &S, std::vector<char> &pre, std::vector<int> &ok) {
-  const std::vector<std::pair<int, int> > force = adjChkForce();
-  std::vector<int> st = adjChkReadStat(nsub, force, 0, nullptr, ok);
-  adjChkCountFirst(nsub, ok, st);
+// The deepest tightening the ladder may take: adjChkRungs rungs, never below adjChkRtolFloor (1 when no solve is live)
+static double adjChkMinFactor() {
   double a0 = NA_REAL, r0 = NA_REAL;
   rxGetSolveAtolRtol(&a0, &r0);
+  double f = 1.0;
+  if (!R_FINITE(a0) || !R_FINITE(r0)) return f;
+  for (int k = 0; k < adjChkRungs && r0 * f / adjChkFactor >= adjChkRtolFloor; ++k) f /= adjChkFactor;
+  return f;
+}
+// whether a subject tightened by f has a rung left
+static inline bool adjChkCanTighten(double f, double fMin) {
+  return f / adjChkFactor >= fMin * (1.0 - 1e-9);
+}
+// flag the failed subjects with a rung left, clear their pieces and tighten them a rung; their count
+static int adjChkStepRedo(const std::vector<int> &st, double fMin, std::vector<char> &redo, std::vector<int> &ok,
+                          std::vector<char> &pre, std::vector<AdjSub> &S, std::vector<VaeOuterE> &Es,
+                          std::vector<double> &tight) {
+  int k = 0;
+  for (size_t i = 0; i < st.size(); ++i) {
+    redo[i] = st[i] == 2 && adjChkCanTighten(tight[i], fMin);
+    if (!redo[i]) continue;
+    ok[i] = 0; pre[i] = 0; S[i] = AdjSub(); Es[i] = VaeOuterE();
+    tight[i] /= adjChkFactor;
+    k++;
+  }
+  return k;
+}
+// The first solve of an adjoint pass: each subject starts at the tightening its last check of this kind needed, so one
+// that needed a tighter tolerance starts there rather than failing, refused, at the fit's tolerance at every gradient
+static void adjChkFirstFill(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
+                            int cores, rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
+                            std::vector<char> &pre, double fMin, std::vector<double> &tight) {
+  for (int i = 0; i < nsub; ++i) {
+    if (tight[(size_t)i] < 1.0) op_focei.nAdjChkSticky++;
+    tight[(size_t)i] = std::max(tight[(size_t)i], fMin);   // never tighter than the floor allows now
+  }
+  outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
+}
+// a subject that failed rxode2's reversal check is solved again at a tighter tolerance (the same solver: fewer
+// unresolved steps, so a reversal that verifies), one adjChkFactor rung at a time down to adjChkMinFactor(); what
+// still fails takes the per-subject finite difference and keeps no tightening.  The tightening that verified is kept
+// for the subject's next pass of this kind.
+static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
+                         int cores, rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
+                         std::vector<AdjSub> &S, std::vector<char> &pre, std::vector<int> &ok, double fMin,
+                         std::vector<double> &tight) {
+  const std::vector<std::pair<int, int> > force = adjChkForce();
+  std::vector<int> st = adjChkReadStat(nsub, force, nullptr, ok);
+  adjChkCountFirst(nsub, ok, st);
   std::vector<char> redo((size_t)nsub, 0);
-  double fac = 1.0;
-  for (int rung = 1; rung <= adjChkRungs && R_FINITE(a0) && R_FINITE(r0); ++rung) {
-    if (adjChkMarkRedo(st, redo) == 0 || r0 / (fac * adjChkFactor) < adjChkRtolFloor) break;
-    fac *= adjChkFactor;
-    for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
-      ok[(size_t)i] = 0; pre[(size_t)i] = 0; S[(size_t)i] = AdjSub(); Es[(size_t)i] = VaeOuterE();
-    }
-    {
-      // rxSetSolveAtolRtol puts every subject's tolerance factor back to 1: the sticky ones are kept
-      OdeFitTolGuard::KeepTolFactors keep;
-      rxSetSolveAtolRtol(a0 / fac, r0 / fac);
-      outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, &redo);
-      rxSetSolveAtolRtol(a0, r0);
-    }
-    adjChkUpdateStat(adjChkReadStat(nsub, force, rung, &redo, ok), redo, ok, st);
+  while (adjChkStepRedo(st, fMin, redo, ok, pre, S, Es, tight) > 0) {
+    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, &redo);
+    adjChkUpdateStat(adjChkReadStat(nsub, force, &redo, ok), redo, ok, st);
   }
   adjChkMarkFailed(nsub, st, ok);
+  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 2 || st[(size_t)i] == 3) tight[(size_t)i] = 1.0;
 }
 // THE engine call of the adjoint route (the seeded sweep): the subjects' forward solves of the adjoint model at
 // (theta, ebes) with the user's solver, and between each forward solve and its backward sweep adjCb, which reads
@@ -24077,8 +24137,14 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   // refused)
   const bool chkOn = nmAdjCheckSet != NULL && nmAdjCheckStat != NULL && !G.adjChkTan.empty();
   if (chkOn) nmAdjCheckSet(G.adjChkTan.data(), G.adjChkPar.data(), (int)G.adjChkPar.size(), G.adjNbase);
-  outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
-  if (chkOn) adjChkLadder(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok);
+  if (chkOn) {
+    OuterTolTightScope tightOn(op_focei.adjTolTight[mode.kind == adjPop ? 1 : 0], nsub);
+    const double fMin = adjChkMinFactor();
+    adjChkFirstFill(G, thVals, ebes, cores, op, nsub, neta, Es, pre, fMin, tightOn.tight);
+    adjChkLadder(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok, fMin, tightOn.tight);
+  } else {
+    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
+  }
   int n = 0;
   for (int i = 0; i < nsub; ++i) {
     if (ok[(size_t)i]) n++;
