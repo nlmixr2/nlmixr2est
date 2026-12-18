@@ -22,6 +22,7 @@
   )
   .fc$rxControl <- .npSafeLogDomain(.fc$rxControl, .ui)
   .env <- .foceiInnerEnv(.ui, data, .fc, "focei", etaMat)
+  .nlmixr2estSetModelBand(.env$model, .env$control$rxControl)
   vaeInnerSetup_(.env)
   .env
 }
