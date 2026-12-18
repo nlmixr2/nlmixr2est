@@ -317,12 +317,10 @@
 #' @return list(evBad, evDose, ss, evPairs, anySs, anyInf, anyMult, anySs2), or NULL when the data cannot be read
 #' @noRd
 .foceiHessianSweepFacts <- function(ui, data) {
-  .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  .rd <- .foceiEventFrame(data)
   if (is.null(.rd)) {
     return(NULL)
   }
-  names(.rd) <- toupper(names(.rd))
-  .rd <- tryCatch(.nmWithEvid(.rd), error = function(e) .rd)
   .col <- function(.n) if (.n %in% names(.rd)) suppressWarnings(as.numeric(.rd[[.n]])) else numeric(0)
   .evid <- .col("EVID")
   # classic rxode2 EVIDs (> 100) carry the dose kind in their digits: the 10000s replace (4)
@@ -361,6 +359,21 @@
     anyMult = any(.evid == 6) || any(.whI == 5),
     anySs2 = any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(19, 20))
   )
+}
+
+#' The fit's data as the event records it is read as
+#'
+#' A data frame with upper-case column names and an `EVID` column (from `AMT` / `MDV` when the data has none).
+#' @param data the fit's data
+#' @return data frame, or `NULL` when the data cannot be read
+#' @noRd
+.foceiEventFrame <- function(data) {
+  .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  if (is.null(.rd)) {
+    return(NULL)
+  }
+  names(.rd) <- toupper(names(.rd))
+  tryCatch(.nmWithEvid(.rd), error = function(e) .rd)
 }
 
 #' Do the installed rxode2's pair rows cross event records (steady-state doses, replace / multiply,
