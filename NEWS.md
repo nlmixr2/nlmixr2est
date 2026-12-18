@@ -499,7 +499,7 @@
   endpoints, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
   and say why once.  So does an observation at a zero prediction under an sd written inside `ll()`: the
   objective takes its value from the protected arithmetic but its eta derivatives from expressions that
-  cancel the zero symbolically, so the objective has no gradient to match (#1843).  Nothing changes for a
+  cancel the zero symbolically or meet a protected 0 / 0, so the objective has no gradient to match (#1843).  Nothing changes for a
   fit that does not set the option: `adjointGrad = TRUE` never changes the objective.
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
