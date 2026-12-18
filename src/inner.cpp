@@ -20,6 +20,7 @@
 #include "nmProgress.h"
 #include <algorithm>
 #include <cfloat>
+#include <cstdio>
 #include <cstring>
 #include <cstdint>
 #include <cstdlib>
@@ -23127,13 +23128,16 @@ static bool lapObsSeedable(int cSub, int nobs, const VaeOuterE &E, const AdjSub 
       // density's and has no gradient to give
       if (arma::abs(E.a.row(o)).max() == 0.0 && S.kap[o] == 0.0) continue;
       op_focei.lapKink = 1;
-      if (dbg) REprintf("[lapAdj] subject %d: a constant observation with derivatives that are not zero\n", cSub);
+      if (dbg)
+        std::fprintf(stderr, "[lapAdj] subject %d: a constant observation with derivatives that are not zero\n",
+                     cSub);
       return false;
     }
     if (!(std::max(std::max(std::fabs(E.f[o]), arma::abs(E.a.row(o)).max()), std::fabs(S.kap[o])) <= 1e10)) {
       op_focei.lapKink = 1;
       if (dbg)
-        REprintf("[lapAdj] subject %d: the log-density or its derivatives are not finite or beyond 1e10\n", cSub);
+        std::fprintf(stderr, "[lapAdj] subject %d: the log-density or its derivatives are not finite or beyond 1e10\n",
+                     cSub);
       return false;
     }
   }
@@ -23196,12 +23200,14 @@ static bool lapSeedRead(int cSub, int nobs, int nBase, int np, const AdjCtx &X, 
   AdjSub &S = (*X.S)[(size_t)cSub];
   if (np != G.adjNp || nBase != G.adjNbase || (plain && (int)S.Hi.n_rows != G.neta) ||
       !lapReadBack(cSub, nobs, X, S)) {
-    if (dbg) REprintf("[lapAdj] subject %d: no positive definite inner Hessian, or its read-back failed\n", cSub);
+    if (dbg)
+      std::fprintf(stderr, "[lapAdj] subject %d: no positive definite inner Hessian, or its read-back failed\n", cSub);
     return false;
   }
   if (plain && !lapLlikIsObjective(cSub, nobs, (*X.Es)[(size_t)cSub], S.isCens)) {
     op_focei.lapKink = 1;
-    if (dbg) REprintf("[lapAdj] subject %d: the log-density of an observation is not the objective's\n", cSub);
+    if (dbg)
+      std::fprintf(stderr, "[lapAdj] subject %d: the log-density of an observation is not the objective's\n", cSub);
     return false;
   }
   return true;
@@ -23233,8 +23239,9 @@ static bool lapSweepMatches(int cSub, const AdjCtx &X, const AdjSub &S, int neta
   const double tol = std::max(1e-6, 1e3 * (R_FINITE(r0) ? r0 : 0.0)) * (1.0 + arma::norm(Afwd, "inf"));
   if (!(arma::norm(Aq - Afwd, "inf") <= tol) || arma::abs(S.Q).max() > 1e10) {
     op_focei.lapKink = 1;
-    if (dbg) REprintf("[lapAdj] subject %d: sweep sum A differs from the objective's by %g (limit %g)\n", cSub,
-                      arma::norm(Aq - Afwd, "inf"), tol);
+    if (dbg)
+      std::fprintf(stderr, "[lapAdj] subject %d: sweep sum A differs from the objective's by %g (limit %g)\n", cSub,
+                   arma::norm(Aq - Afwd, "inf"), tol);
     return false;
   }
   return true;
