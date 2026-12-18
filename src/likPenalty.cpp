@@ -283,12 +283,16 @@ static const nlmixrLikPenalty _penOmegaL2 = {
 
 static void penPtrFinalizer(SEXP p) { (void)p; }
 
+// "prior" (src/inner.cpp): -2 log p of the rx_prior_spec_t in ctx->data
+extern "C" const nlmixrLikPenalty *nlmixrPenPriorBuiltin(void);
+
 extern "C" SEXP _nlmixr2est_likPenaltyBuiltin(SEXP nameSxp) {
   const char *nm = CHAR(STRING_ELT(nameSxp, 0));
   const nlmixrLikPenalty *p = NULL;
   if (!strcmp(nm, "thetaL2")) p = &_penThetaL2;
   else if (!strcmp(nm, "etaL2")) p = &_penEtaL2;
   else if (!strcmp(nm, "omegaL2")) p = &_penOmegaL2;
+  else if (!strcmp(nm, "prior")) p = nlmixrPenPriorBuiltin();
   else Rf_error("unknown built-in likelihood penalty '%s'", nm);
   SEXP ret = PROTECT(R_MakeExternalPtr((void *)p, Rf_install("nlmixrLikPenalty"), R_NilValue));
   R_RegisterCFinalizer(ret, penPtrFinalizer);

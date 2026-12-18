@@ -590,20 +590,16 @@
   # a two-level IOV row's SE is not a diagonal of `cov`; refresh it last
   on.exit(.iovTwoLevelSe(env), add = TRUE)
   .se <- sqrt(diag(cov))
+  # a collapsed-IOV theta's SE comes from its copies' rows of `cov`
+  .copies <- get0("iovCollapsedCopies", envir = env, inherits = FALSE)
+  if (length(.copies) > 0L) {
+    .se <- c(.se, .saemIovCollapsedSe(.copies, cov))
+  }
   # Resolve ci the way .updateParFixed does -- the fit's control first, then the
   # ui.  The ui's control slot can still hold the default when the fit ran with
   # e.g. saemControl(ci=0.8), and reading only the ui both relabels the column
   # 95% and recomputes the CIs below at the wrong level.
-  .ci <- tryCatch(
-    {
-      .v <- env$control[["ci"]]
-      if (!(length(.v) == 1L && is.numeric(.v) && is.finite(.v))) {
-        .v <- suppressWarnings(as.numeric(rxode2::rxGetControl(env$ui, "ci", 0.95)))
-      }
-      if (length(.v) == 1L && is.numeric(.v) && is.finite(.v)) .v else 0.95
-    },
-    error = function(e) 0.95
-  )
+  .ci <- .parFixedCiLevel(env)
   .qn <- stats::qnorm(1 - (1 - .ci) / 2)
   .changed <- FALSE
   for (.n in intersect(rownames(.pf), names(.se))) {
@@ -652,31 +648,61 @@
   }
   .pf <- .mixParFixedCi(env$ui, .pf, .ci)
   env$parFixedDf <- .pf
-  # regenerate the formatted table; the FIXED / fix(...) decorations are
-  # re-derived from the existing formatted table (the numeric one lacks them)
+  .updateParFixedRegenChr(env, .ci)
+  invisible()
+}
+
+#' Confidence level of a fit's parameter table
+#'
+#' @param env fit environment
+#' @return `ci` from the fit's control, else the ui's, else 0.95
+#' @noRd
+.parFixedCiLevel <- function(env) {
+  tryCatch(
+    {
+      .v <- env$control[["ci"]]
+      if (!(length(.v) == 1L && is.numeric(.v) && is.finite(.v))) {
+        .v <- suppressWarnings(as.numeric(rxode2::rxGetControl(env$ui, "ci", 0.95)))
+      }
+      if (length(.v) == 1L && is.numeric(.v) && is.finite(.v)) .v else 0.95
+    },
+    error = function(e) 0.95
+  )
+}
+
+#' Regenerate a fit's formatted `$parFixed` from its numeric `$parFixedDf`
+#'
+#' The FIXED / fix(...) decorations are re-derived from the existing formatted
+#' table, since the numeric one lacks them.
+#'
+#' @param env fit environment carrying `$parFixedDf` and `$parFixed`
+#' @param ci confidence level the table's CI column is labeled with
+#' @return invisibly, called for side effects on `env`
+#' @noRd
+.updateParFixedRegenChr <- function(env, ci) {
   if (
-    exists("parFixed", envir = env, inherits = FALSE) &&
-      is.data.frame(env$parFixed)
+    !exists("parFixed", envir = env, inherits = FALSE) ||
+      !is.data.frame(env$parFixed)
   ) {
-    .old <- env$parFixed
-    .fixedNames <- rownames(.old)[which(.old[["SE"]] == "FIXED")]
-    .bsvCol <- which(startsWith(names(.old), "BSV("))
-    .bsvFixedNames <- if (length(.bsvCol) == 1L) {
-      rownames(.old)[startsWith(as.character(.old[[.bsvCol]]), "fix(")]
-    } else {
-      character()
-    }
-    .digits <- .parFixedSigdigTable(env)
-    .new <- .updateParFixedApplySig(
-      .pf,
-      digits = .digits,
-      ci = .ci,
-      fixedNames = .fixedNames,
-      bsvFixedNames = .bsvFixedNames
-    )
-    class(.new) <- class(.old)
-    env$parFixed <- .new
+    return(invisible())
   }
+  .old <- env$parFixed
+  .fixedNames <- intersect(rownames(.old)[which(.old[["SE"]] == "FIXED")], rownames(env$parFixedDf))
+  .bsvCol <- which(startsWith(names(.old), "BSV("))
+  .bsvFixedNames <- if (length(.bsvCol) == 1L) {
+    rownames(.old)[startsWith(as.character(.old[[.bsvCol]]), "fix(")]
+  } else {
+    character()
+  }
+  .new <- .updateParFixedApplySig(
+    env$parFixedDf,
+    digits = .parFixedSigdigTable(env),
+    ci = ci,
+    fixedNames = .fixedNames,
+    bsvFixedNames = .bsvFixedNames
+  )
+  class(.new) <- class(.old)
+  env$parFixed <- .new
   invisible()
 }
 
