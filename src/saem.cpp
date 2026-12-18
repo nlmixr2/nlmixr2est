@@ -1746,31 +1746,6 @@ public:
     phi0NewtonLineSearch(par0, lo, hi, step, f0, p, xmin);
   }
 
-  // The unpenalized objective, gradient and Hessian at par0 from one solve's
-  // exact sensitivities; false when the solve or the mixture objective fails.
-  bool phi0NewtonModel(const Rcpp::NumericVector &par0, bool doFreeze,
-                       vec &grad, mat &H, double &f0) {
-    if (distribution == 4 && nMix > 1) {
-      f0 = phi0NewtonLikMix(par0, grad, H);
-      return !ISNA(f0);
-    }
-    mat phiCur = phiM;
-    for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
-    _saemFreezeOde = false;
-    vec f = user_fn(phiCur, evt, optM).col(0);
-    mat S = _saemPhi0SensG;
-    _saemFreezeOde = doFreeze;
-    if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return false;
-    if (distribution == 4) {
-      phi0NewtonLik(S, grad, H);
-      f0 = -accu(f);
-    } else {
-      phi0NewtonNormal(f, S, grad, H);
-      f0 = phi0NormalSSR(f);
-    }
-    return true;
-  }
-
   // Projected step-halving: accept the first step that lowers the objective.
   void phi0NewtonLineSearch(const Rcpp::NumericVector &par0, const Rcpp::NumericVector &lo,
                             const Rcpp::NumericVector &hi, const vec &step, double f0,
