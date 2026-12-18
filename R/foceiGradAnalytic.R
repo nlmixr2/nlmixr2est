@@ -83,7 +83,12 @@
         return(NULL)
       }
       # adjointGrad whose model declined at build time: the forward model runs, said once
-      if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(am$adj) && is.environment(e)) {
+      if (
+        isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
+          is.null(am$adj) &&
+          is.environment(e) &&
+          !isTRUE(am$adjSweepServes)
+      ) {
         .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy)
         .foceiAdjointUndo(ui)
       }
@@ -1011,8 +1016,10 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .dirLL <- if (.foceiLLGradInScope(.ui, .caller)) .dir
   .third <- !is.null(.dirLL)
   # adjointGrad: eta directions only, the rest by the adjoint; a decline keeps the forward model, said once
-  .adj <- if (is.null(.dirLL)) .foceiAdjointSplit(.ui, .dir)
-  .why <- .foceiAdjointWhy$split
+  # (trust with the sweep Hessian: the sweep's own solve serves every gradient, the adjoint model is not derived)
+  .swServes <- is.null(.dirLL) && .foceiAdjointSweepOnly(.ui)
+  .adj <- if (is.null(.dirLL) && !.swServes) .foceiAdjointSplit(.ui, .dir)
+  .why <- if (!.swServes) .foceiAdjointWhy$split
   if (!is.null(.adj)) {
     .am <- .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj, unify = nlmixr2global$foceiUnifyInner)
     if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am, sweepOnly = .foceiAdjointSweepOnly(.ui)))) {
@@ -1046,6 +1053,9 @@ rxUiGet.foceiOuter <- function(x, ...) {
   }
   if (!is.null(.am) && !is.null(.why)) {
     .am$adjWhy <- .why
+  }
+  if (!is.null(.am) && .swServes && !is.null(.am$hs)) {
+    .am$adjSweepServes <- TRUE
   }
   .am
 }

@@ -4919,7 +4919,12 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
   .nodeAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuterNode(list(ui)), error = function(e) NULL)
   # adjointGrad fit that asks for the sweep Hessian: the sweep runs on the forward minimal model of its own
-  .sweepAm <- if (.skipOuter) NULL else tryCatch(.foceiAdjointSweepModel(ui), error = function(e) NULL)
+  # (a model that already carries the sweep, the adjoint not derived, serves it)
+  .sweepAm <- if (.skipOuter || isTRUE(.outerAm$adjSweepServes)) {
+    NULL
+  } else {
+    tryCatch(.foceiAdjointSweepModel(ui), error = function(e) NULL)
+  }
   if (!is.null(.undoOuter)) {
     .undoOuter()
   }
@@ -8052,7 +8057,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .foceiSeed <- rxode2::rxGetControl(ui, "seed", 42L)
   # the model of an adjointGrad fit declined at build time: the fit starts again as the same call without the flag
   # (the fit of the forward model is not the plain fit: its control was defaulted by the flag)
-  if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(.env$model$outerMeta$adj)) {
+  if (
+    isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
+      is.null(.env$model$outerMeta$adj) &&
+      !isTRUE(.env$model$outerMeta$adjSweepServes)
+  ) {
     .foceiAdjointSay(
       if (is.null(.env$model$outerMeta$adjWhy)) "the adjoint model did not build" else .env$model$outerMeta$adjWhy
     )
