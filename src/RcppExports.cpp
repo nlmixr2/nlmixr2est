@@ -3,7 +3,6 @@
 
 #include "../inst/include/nlmixr2est.h"
 #include "../inst/include/nlmixr2est_types.h"
-#include <RcppArmadillo.h>
 #include <RcppEigen.h>
 #include <Rcpp.h>
 #include <string>
@@ -728,6 +727,19 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< NumericMatrix >::type etaPoints(etaPointsSEXP);
     Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
     rcpp_result_gen = Rcpp::wrap(npBuildPsi(etaPoints, cores));
+    return rcpp_result_gen;
+END_RCPP
+}
+// npBuildPsiTrial_
+List npBuildPsiTrial_(NumericMatrix etaPoints, int cores, bool trial);
+RcppExport SEXP _nlmixr2est_npBuildPsiTrial_(SEXP etaPointsSEXP, SEXP coresSEXP, SEXP trialSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericMatrix >::type etaPoints(etaPointsSEXP);
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    Rcpp::traits::input_parameter< bool >::type trial(trialSEXP);
+    rcpp_result_gen = Rcpp::wrap(npBuildPsiTrial_(etaPoints, cores, trial));
     return rcpp_result_gen;
 END_RCPP
 }

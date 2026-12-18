@@ -658,11 +658,12 @@ is.latex <- function() {
 #' @param lower,upper box the outer problem optimizes in
 #' @param record `.foceiOuterRecord()`, or `NULL` when nothing records `fn` and
 #'   `gr` calls
-#' @return function(x, gradient) returning a symmetric Hessian, or `NULL`
+#' @return function(x, gradient, skip) returning a symmetric Hessian, or `NULL`; the
+#'   coordinates `skip` marks are not probed and their rows and columns are zero
 #' @noRd
 .trustOuterFd <- function(fn, gr, relStep, lower, upper, record = NULL) {
   .n <- length(lower)
-  function(x, g0) {
+  function(x, g0, skip = NULL) {
     if (is.function(record)) {
       .was <- record(FALSE)
       on.exit(record(.was), add = TRUE)
@@ -672,6 +673,9 @@ is.latex <- function() {
     force(g0)
     .h <- matrix(0.0, .n, .n)
     for (.j in seq_len(.n)) {
+      if (isTRUE(skip[.j])) {
+        next
+      }
       .step <- relStep * max(abs(x[.j]), 1.0)
       if (x[.j] + .step > upper[.j]) {
         .step <- -.step
@@ -683,6 +687,9 @@ is.latex <- function() {
       .xp[.j] <- x[.j] + .step
       fn(.xp)
       .h[, .j] <- (gr(.xp) - g0) / .step
+    }
+    if (any(skip)) {
+      .h[skip, ] <- 0
     }
     if (!all(is.finite(.h))) {
       return(NULL)
@@ -862,6 +869,8 @@ is.latex <- function() {
         .ret$converged <- FALSE
       }
     }
+    .tol <- region$fterm
+    .checked <- FALSE
     if (.atInc) {
       .ret$argument <- .arg
       # `value` is rescued alongside the curvature because trust's error return
@@ -871,6 +880,22 @@ is.latex <- function() {
       .ret$gradient <- .inc$gradient
       .ret$hessian <- .inc$hessian
       .decr <- .trustOuterDecrement(list(gradient = .inc$gm, hessian = .inc$hm))
+      if ((is.na(.decr) || .decr > .tol) && isTRUE(.ret$converged) && is.function(state$verify)) {
+        # a BFGS matrix says little about the curvature at the end: a finite-difference Hessian decides.
+        # Trust itself stops on a step that gains less than fterm, and the full Newton step's decrement
+        # over-states what a step inside the region gains, so with the exact curvature ten fterm is stationary.
+        .chk <- state$verify(.inc$x, .inc$gradient, state$held)
+        if (!is.null(.chk)) {
+          .m <- .trustOuterMask(.inc$gradient, .chk, state$held)
+          .decr <- .trustOuterDecrement(list(gradient = .m$gradient, hessian = .m$hessian))
+          .ret$hessian <- .chk
+          # a restart re-enters at the incumbent, which answers from its cached model
+          state$inc$hessian <- .chk
+          state$inc$hm <- .m$hessian
+          .tol <- 10 * region$fterm
+          .checked <- TRUE
+        }
+      }
     } else {
       # trust ended at a point this incumbent does not name, so the two are out
       # of step and the value-only shortcut may have answered a trial from a
@@ -880,12 +905,13 @@ is.latex <- function() {
       state$inc <- NULL
       .decr <- NA_real_
     }
-    .under <- is.na(.decr) || .decr > region$fterm
+    .under <- is.na(.decr) || .decr > .tol
     .again <- .under &&
       isTRUE(.ret$converged) &&
       .nRestart < restarts &&
       .left >= 1L &&
-      max(abs(.ret$argument - .x)) > 0
+      # the same point again only helps with the checked curvature
+      (.checked || max(abs(.ret$argument - .x)) > 0)
     if (!.again) {
       break
     }
@@ -911,13 +937,24 @@ is.latex <- function() {
   .ret
 }
 
+#' Does `outerTrustHessian = "auto"` read the exact outer Hessian?
+#'
+#' Only when `options(nlmixr2est.outerHessianSweep = TRUE)` makes the exact Hessian cheap (one reverse sweep).
+#' @return logical(1)
+#' @noRd
+.foceiOuterAutoExact <- function() {
+  isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE))
+}
+
 #' Which curvature source `outerOpt="trust"` starts from
+#'
+#' `"auto"` is the damped-BFGS update; the exact Hessian is `"analytic"`.
 #'
 #' `fast=` is not settled when `foceiControl()` validates it -- a `linCmt()`
 #' model has it downgraded later -- so an explicit `"analytic"` that the fit
 #' cannot serve is reported here and demoted, rather than aborting the fit.
 #' @param control the foceiControl list
-#' @return one of `"analytic"`, `"bfgs"`, `"fd"`
+#' @return one of `"analytic"`, `"hybrid"`, `"bfgs"`, `"fd"`
 #' @noRd
 .trustOuterMethod <- function(control) {
   .method <- control$outerTrustHessian
@@ -926,12 +963,14 @@ is.latex <- function() {
   }
   .analytic <- isTRUE(control$fast) && is.function(control$hessian)
   if (!.analytic) {
-    if (.method == "analytic") {
+    if (.method %in% c("analytic", "hybrid")) {
       warning("analytic outer Hessian needs fast=TRUE; trust uses BFGS", call. = FALSE)
     }
-    if (.method %in% c("analytic", "auto")) .method <- "bfgs"
+    if (.method %in% c("analytic", "hybrid", "auto")) .method <- "bfgs"
   } else if (.method == "auto") {
-    .method <- "analytic"
+    # BFGS reached the exact-Hessian optimum in less time than the hybrid; the one-sweep exact Hessian
+    # (an opt-in option) is cheap, so it serves every iteration
+    .method <- if (.foceiOuterAutoExact()) "analytic" else "bfgs"
   }
   .method
 }
@@ -944,14 +983,15 @@ is.latex <- function() {
 #' the failed probe again every iteration.
 #' The BFGS update runs on every call that reaches here whatever source serves
 #' it, so the fallback starts from a matrix that already knows the problem
-#' rather than the identity.
+#' rather than the identity.  `"hybrid"` is that update, reseeded from the exact
+#' Hessian on its first call and every `outerTrustHybridEvery` calls after.
 #' @param control the foceiControl list, with the `hessian` and `outerRecord`
 #'   entries the C++ driver adds
 #' @param fn,gr outer objective and gradient
 #' @param relStep relative step, for both the analytic entry and the difference
 #' @param lower,upper box the outer problem optimizes in
-#' @return environment with `hessian(x, gradient)`, `calls`, `fallback`, the
-#'   current `method` and the BFGS state
+#' @return environment with `hessian(x, gradient)`, `exact(x)`, `calls`,
+#'   `fallback`, the current `method` and the BFGS state
 #' @noRd
 .trustOuterCurvature <- function(control, fn, gr, relStep, lower, upper) {
   .fd <- .trustOuterFd(fn, gr, relStep, lower, upper, control$outerRecord)
@@ -959,18 +999,39 @@ is.latex <- function() {
   .state$method <- .trustOuterMethod(control)
   .state$b <- diag(length(lower))
   .state$calls <- 0L
+  .state$curvatureCalls <- 0L
+  .every <- control$outerTrustHybridEvery
+  if (is.null(.every)) {
+    .every <- 5L
+  }
   .state$fallback <- FALSE
+  # only a Hessian that was asked for by name says it was refused
+  .quiet <- is.null(control$outerTrustHessian) || identical(control$outerTrustHessian, "auto")
+  .state$exact <- function(x) {
+    .state$calls <- .state$calls + 1L
+    tryCatch(control$hessian(x, relStep = relStep), error = function(e) {
+      .state$fallback <- TRUE
+      .state$method <- "bfgs"
+      if (!.quiet) {
+        warning(sprintf("%s; trust continues with BFGS for the rest of the fit", conditionMessage(e)), call. = FALSE)
+      }
+      NULL
+    })
+  }
   .state$hessian <- function(x, g) {
     .qn <- .trustOuterBfgs(.state, x, g)
     .h <- NULL
     if (.state$method == "analytic") {
-      .state$calls <- .state$calls + 1L
-      .h <- tryCatch(control$hessian(x, relStep = relStep), error = function(e) {
-        .state$fallback <- TRUE
-        .state$method <- "bfgs"
-        warning(sprintf("%s; trust continues with BFGS for the rest of the fit", conditionMessage(e)), call. = FALSE)
-        NULL
-      })
+      .h <- .state$exact(x)
+    } else if (.state$method == "hybrid") {
+      if (.state$curvatureCalls %% .every == 0L) {
+        .h <- .state$exact(x)
+        # an indefinite exact Hessian serves this step but cannot seed the damped update
+        if (!is.null(.h) && !inherits(try(chol(.h), silent = TRUE), "try-error")) {
+          .state$b <- .h
+        }
+      }
+      .state$curvatureCalls <- .state$curvatureCalls + 1L
     } else if (.state$method == "fd") {
       .h <- .fd(x, g)
     }
@@ -1192,11 +1253,79 @@ is.latex <- function() {
   }
 }
 
+#' The end-point check of a BFGS trust run
+#'
+#' The Newton decrement `0.5 g' B^-1 g` needs the curvature at the end point, and the BFGS matrix `B` is only an
+#' approximation: it can call a stationary point unconverged.  When the decrement is in doubt this gives one
+#' finite-difference Hessian of the gradient there in the free coordinates (one gradient each), which replaces
+#' them in `B` so that a restart begins from it.  A coordinate held on a bound, or with no room for a difference
+#' step, keeps its BFGS curvature.  A hybrid run asks for the exact Hessian instead, and differences only when it
+#' is refused.  Not used when the curvature is exact.
+#' @param curvature `.trustOuterCurvature()` output
+#' @param fn,gr outer objective and gradient
+#' @param relStep relative difference step
+#' @param lower,upper box the outer problem optimizes in
+#' @param record,hold `.foceiOuterRecord()` and `.foceiOuterHold()`, or `NULL`;
+#'   the probes stay out of the history and leave the fit's inner state alone
+#' @return function(x, gradient, held) giving a Hessian, or `NULL` (nothing to check with)
+#' @noRd
+.trustOuterVerify <- function(curvature, fn, gr, relStep, lower, upper, record = NULL, hold = NULL) {
+  .fd <- .trustOuterFd(fn, gr, relStep, lower, upper, record)
+  function(x, g, held = rep(FALSE, length(x))) {
+    if (identical(curvature$method, "hybrid")) {
+      .h <- curvature$exact(x)
+      if (!is.null(.h)) {
+        if (!inherits(try(chol(.h), silent = TRUE), "try-error")) {
+          curvature$b <- .h
+        }
+        curvature$xPrev <- x
+        curvature$gPrev <- g
+        return(.h)
+      }
+    }
+    if (!identical(curvature$method, "bfgs")) {
+      return(NULL)
+    }
+    if (is.function(hold)) {
+      hold(TRUE)
+      on.exit(hold(FALSE), add = TRUE)
+    }
+    # nor is a coordinate with no room for a difference step on either side
+    .s <- relStep * pmax(abs(x), 1.0)
+    .skip <- held | (x + .s > upper & x - .s < lower)
+    .h <- tryCatch(.fd(x, g, .skip), error = function(e) {
+      # a stop request or a declined gradient ends the fit (.foceiOuterOpt()); any other failed probe
+      # only leaves the check undecided
+      if (isTRUE(.nmStopFileRequested()) || isTRUE(.foceiOuterDeclined())) {
+        stop(e)
+      }
+      NULL
+    })
+    if (is.null(.h)) {
+      return(NULL)
+    }
+    # coordinates not probed keep the BFGS curvature, uncoupled
+    .free <- !.skip
+    .b <- curvature$b
+    .b[.free, ] <- 0
+    .b[, .free] <- 0
+    .b[.free, .free] <- .h[.free, .free]
+    if (!inherits(try(chol(.b), silent = TRUE), "try-error")) {
+      curvature$b <- .b
+    }
+    # the next secant pair starts here, not at a trial the run left behind
+    curvature$xPrev <- x
+    curvature$gPrev <- g
+    .b
+  }
+}
+
 #' Trust-region Newton outer optimizer (`outerOpt="trust"`)
 #'
 #' Drives the outer (population theta) problem with `RcppTrust`'s port of
-#' Geyer's trust-region algorithm, using the analytic outer Hessian when
-#' `fast=TRUE` makes it available (see `outerTrustHessian`).
+#' Geyer's trust-region algorithm, with the curvature `outerTrustHessian` asks
+#' for: the hybrid (BFGS reseeded from the exact Hessian), BFGS, the analytic or
+#' the finite-difference Hessian.
 #' @noRd
 .trustOuter <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
   rxode2::rxReq("RcppTrust")
@@ -1210,6 +1339,16 @@ is.latex <- function() {
   .curvature <- .trustOuterCurvature(control, fn, gr, .relStep, .lower, .upper)
   .region <- .trustOuterRegion(par, control)
   .state <- .trustOuterState(.lower, .upper)
+  .state$verify <- .trustOuterVerify(
+    .curvature,
+    fn,
+    gr,
+    .relStep,
+    .lower,
+    .upper,
+    control$outerRecord,
+    control$outerHold
+  )
   .ret <- .trustOuterRun(
     .trustOuterObjfun(fn, gr, .curvature, .lower, .upper, .region, .state),
     par,
@@ -2398,10 +2537,49 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
 
 #' @export
 rxUiGet.loadPruneSens <- function(x, ...) {
-  .s <- .loadSymengine(.foceiPrune(x), promoteLinSens = TRUE)
+  .s <- .foceiPruneLoadCached(x)
   # one pruning decision per fit: every inner/outer build starts from this env
   .s$..nmSensPrune <- .foceiSensPrune(x[[1]])
   .s
+}
+
+#' The pruned symengine environment of a fit, derived once per (ui, build flags)
+#'
+#' Every model of a fit (inner, outer, adjoint, sweep, Hessian...) starts from the same pruned and loaded model.
+#' It is memoised for the session (not on the ui, which is saved with the fit) and every caller gets its own
+#' shallow copy: the callers assign into the environment, and the symengine values in it are immutable.
+#' @param x list of (ui, exact)
+#' @return a new symengine environment
+#' @noRd
+.foceiPruneLoadCached <- function(x) {
+  .ui <- x[[1]]
+  .id <- .nmUiId(.ui)
+  .key <- if (!is.null(.id)) {
+    tryCatch(
+      digest::digest(list(
+        .id,
+        .ui$lstExpr,
+        .ui$iniDf,
+        # the residual zero guard of foceiModel0 (.foceiZeroGuard)
+        rxode2::rxGetControl(.ui, "propZero", "focei"),
+        # norm or dnorm() error lines in foceiModel0 (Laplace and nlm reassign it)
+        .ui$predDfFocei$distribution,
+        nlmixr2global$rxPredLlik,
+        nlmixr2global$rxLlikExplicit,
+        nlmixr2global$rxArNorm,
+        nlmixr2global$rxCensNuFix,
+        nlmixr2global$rxSafeLogDomain,
+        nlmixr2global$toRxParam
+      )),
+      error = function(e) NULL
+    )
+  }
+  .hit <- .nmSessionMemo("pruneCache", .key, 4L, function() {
+    .loadSymengine(.foceiPrune(x), promoteLinSens = TRUE)
+  })
+  .ret <- list2env(as.list.environment(.hit, all.names = TRUE), parent = parent.env(.hit))
+  attributes(.ret) <- attributes(.hit)
+  .ret
 }
 
 #' Prune structurally zero sensitivity states in this fit's builds?
@@ -3054,6 +3232,8 @@ rxUiGet.foceiHdEta <- function(x, ...) {
       character(1)
     )
   }
+  # (the closed-form llik route: the text of all the derivatives on one shared graph, see .foceiShareNew())
+  .shr <- if (is.null(.lag)) .foceiShareNew("rx_expr_e")
   .ret <- apply(.grd, 1, function(x) {
     .l <- x["calc"]
     if (is.null(.lag)) {
@@ -3069,7 +3249,7 @@ rxUiGet.foceiHdEta <- function(x, ...) {
         assign(x["dfe"], .l, envir = .s)
       }
     }
-    .ret <- paste0(x["dfe"], "=", .foceiLagTxt(.lag, .l, x["dfe"]))
+    .ret <- paste0(x["dfe"], "=", .foceiShareTok(.shr, .l, .lag, x["dfe"]))
     if (!is.null(.carryPairs)) {
       .p <- sub("^.*_BY_(ETA_[0-9]+)___$", "\\1_", x["dfe"])
       .w <- which(.carryPairs$eta == .p)
@@ -3108,7 +3288,7 @@ rxUiGet.foceiHdEta <- function(x, ...) {
     # poisoned $/[[ read.
     .ret <- paste0(.ret, .arCorr)
   }
-  .s$..HdEta <- .ret
+  .s$..HdEta <- .foceiShareDone(.shr, .ret)
   .s$..linCmtEtaVars <- .linCmtEtaVars
   .s$..linCmtExtraPred <- .linCmtExtraPred
   .s$..linCmtCarryPairs <- .carryPairs
@@ -3444,6 +3624,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @noRd
 .foceiDowngradeFast <- function(control) {
   control$fast <- FALSE
+  if (isTRUE(control$covGradDefault)) {
+    control$covGrad <- FALSE
+  }
   if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
     control$rel.tol <- 10^(-.sigdigTol(control$sigdig))
   }
@@ -3480,10 +3663,57 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return logical
 #' @noRd
 .foceiLinCmtHasSecondOrder <- function() {
-  exists(".rxLinCmtBd2", envir = asNamespace("rxode2"), inherits = FALSE) &&
-    requireNamespace("rxode2lincmt", quietly = TRUE) &&
+  .foceiLinCmtHasRxBd2() && .foceiLinCmtHasModelHess()
+}
+
+#' Does the installed rxode2 emit the second-order `linCmtB()` reads?
+#' @return logical
+#' @noRd
+.foceiLinCmtHasRxBd2 <- function() {
+  exists(".rxLinCmtBd2", envir = asNamespace("rxode2"), inherits = FALSE)
+}
+
+#' Does the installed rxode2lincmt carry `linCmtModelHess()`?
+#' @return logical
+#' @noRd
+.foceiLinCmtHasModelHess <- function() {
+  requireNamespace("rxode2lincmt", quietly = TRUE) &&
     exists("linCmtModelHess", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
 }
+
+#' Warn once per session that an old rxode2 / rxode2lincmt costs `linCmt()` fits the analytic gradient
+#'
+#' Neither package has a release with the second-order `linCmt()` support yet, so
+#' the requirement cannot be stated as a version in DESCRIPTION: the fit says so,
+#' naming the package that lacks it.  Silent when the model's own `f()` or
+#' `cmt(0)` keeps it from the analytic gradient, which no update fixes.
+#' @param ui rxode2 ui
+#' @return invisible `TRUE` when it warned
+#' @noRd
+.foceiLinCmtWarnOldLincmt <- function(ui) {
+  if (
+    isTRUE(.foceiLinCmtWarned$old) ||
+      .foceiLinCmtDoseModeled(ui, "f") ||
+      .foceiLinCmtIniModeled(ui)
+  ) {
+    return(invisible(FALSE))
+  }
+  .ver <- function(pkg) {
+    tryCatch(as.character(utils::packageVersion(pkg)), error = function(e) "absent")
+  }
+  .msg <- if (!.foceiLinCmtHasModelHess()) {
+    paste0("rxode2lincmt ", .ver("rxode2lincmt"), " lacks linCmtModelHess(); update for 'fast'")
+  } else if (!.foceiLinCmtHasRxBd2()) {
+    paste0("rxode2 ", .ver("rxode2"), " lacks .rxLinCmtBd2(); update for linCmt() 'fast'")
+  } else {
+    return(invisible(FALSE))
+  }
+  .foceiLinCmtWarned$old <- TRUE
+  warning(.msg, call. = FALSE)
+  invisible(TRUE)
+}
+
+.foceiLinCmtWarned <- new.env(parent = emptyenv())
 
 #' A `linCmt()` model the installed rxode2 cannot differentiate twice
 #'
@@ -3999,6 +4229,62 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   }
 }
 
+#' Start the shared text of a set of eta-derivative expressions (the closed-form llik route only)
+#'
+#' The derivatives of a closed-form log-density repeat the same large sub-expressions in every line; written one by
+#' one (`rxode2::rxFromSE()`) the text is many times the size it needs, and every later pass over it (`rxOptExpr()`,
+#' the parser, the C compile) pays for that.  A line holds a token, replaced by `.foceiShareDone()` once all the
+#' expressions are known, written on one graph with their common sub-expressions as temporaries.
+#' @param prefix prefix of the temporaries
+#' @return an environment, or `NULL` outside the llik route or when rxode2 lacks `.rxSeShare()`
+#' @noRd
+.foceiShareNew <- function(prefix) {
+  if (!.getRxPredLlikOption() || !.rxHasSeShare()) {
+    return(NULL)
+  }
+  .st <- new.env(parent = emptyenv())
+  .st$ex <- list()
+  .st$prefix <- prefix
+  .st
+}
+
+#' Does the installed rxode2 write expressions on one shared graph (`.rxSeShare()`)?
+#' @noRd
+.rxHasSeShare <- function() {
+  exists(".rxSeShare", envir = asNamespace("rxode2"), inherits = FALSE)
+}
+
+#' The text of one derivative: its token on the shared route, else `.foceiLagTxt()`
+#' @noRd
+.foceiShareTok <- function(st, d, lag, dfe) {
+  if (is.null(st)) {
+    return(.foceiLagTxt(lag, d, dfe))
+  }
+  st$ex[[length(st$ex) + 1L]] <- d
+  sprintf("@@ES%d@@", length(st$ex))
+}
+
+#' Replace the tokens of `.foceiShareTok()` by the shared text; the temporaries' lines come first
+#' @noRd
+.foceiShareDone <- function(st, lines) {
+  if (is.null(st) || !length(st$ex)) {
+    return(lines)
+  }
+  .m <- regmatches(lines, regexec("@@ES([0-9]+)@@", lines))
+  .id <- suppressWarnings(as.integer(vapply(.m, function(.x) if (length(.x)) .x[2L] else NA_character_, "")))
+  .has <- !is.na(.id)
+  if (!any(.has)) {
+    return(lines)
+  }
+  .sh <- get(".rxSeShare", envir = asNamespace("rxode2"))(st$ex[.id[.has]], st$prefix)
+  lines[.has] <- vapply(
+    seq_along(.sh$text),
+    function(.i) sub(sprintf("@@ES%d@@", .id[.has][.i]), .sh$text[.i], lines[.has][.i], fixed = TRUE),
+    ""
+  )
+  c(.sh$defs, lines)
+}
+
 #' Generate the `rx__sens_rx_r__BY_ETA_n___` (d(R)/d(eta)) model lines
 #'
 #' The FOCEi eta-epsilon interaction term needs these; FOCE does not (it does
@@ -4074,6 +4360,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     if (!.stopped) .nmProgressClose()
   })
   .lag <- .s$..lagEta
+  .shr <- if (is.null(.lag)) .foceiShareNew("rx_expr_r")
   .ret <- apply(.grd, 1, function(x) {
     .l <- x["calc"]
     if (is.null(.lag)) {
@@ -4085,7 +4372,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       .p <- sub("^.*_BY_(ETA_[0-9]+)___$", "\\1_", x["dfe"])
       if (!is.null(.linCmtExtraR[[.p]])) .l <- .l + .linCmtExtraR[[.p]]
     }
-    .ret <- paste0(x["dfe"], "=", .foceiLagTxt(.lag, .l, x["dfe"]))
+    .ret <- paste0(x["dfe"], "=", .foceiShareTok(.shr, .l, .lag, x["dfe"]))
     if (!is.null(.carryR)) {
       .p <- sub("^.*_BY_(ETA_[0-9]+)___$", "\\1_", x["dfe"])
       .w <- which(.s$..linCmtCarryPairs$eta == .p)
@@ -4114,7 +4401,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   })
   rxode2::rxProgressStop()
   .stopped <- TRUE
-  .ret
+  .foceiShareDone(.shr, .ret)
 }
 
 #' @export
@@ -4205,6 +4492,12 @@ attr(rxUiGet.getEBEEnv, "rstudio") <- emptyenv()
   ## cached as model TEXT, so .nlmixr2estRxode2() tags the model and
   ## .foceiModelCacheInflate() replays the tag.
   .txt <- paste(nlmixr2global$toRxParam, x, nlmixr2global$toRxDvidCmt)
+  # an adjointGrad fit's models are long straight-line code: -O1 compiles faster and the fit runs as fast as at the
+  # default -O3 (as the outer models do; debug info stays)
+  if (!is.null(ui) && !identical(role, "rxInner") && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
+    .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
+    on.exit(options(.oO), add = TRUE)
+  }
   .ret <- .nlmixr2estRxode2(.txt, role, eventSens = eventSens, ui = ui)
   .msuccess("done")
   .ret
@@ -5023,7 +5316,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 21: the full-grid outer model stores each second-order pair once (symmetric layout).
   ## Version 22: a modeled f()/alag()/rate()/dur() uses the minimal grid (symmetric dose jumps).
   ## Version 23: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
-  .cacheFormat <- 23L
+  ## Version 24: the key carries propZero (zero-variance guard) and the mu-model gate.
+  .cacheFormat <- 24L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -5092,6 +5386,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
+    # the zero-variance guard (.foceiZeroGuard) is added to the model text unless "legacy"
+    paste0("propZero:", rxode2::rxGetControl(.ui, "propZero", "focei")),
+    # the mu-model family switches the matExp()/indLin() forcing path off
+    paste0("muModel:", .foceiIsMuModel(.ui)),
     .dirMap,
     .ui$lstExpr
   ))
@@ -6703,6 +7001,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .esInner <- if (exists("model", .ret)) {
     if (!is.null(.ret$model$innerLlik)) .ret$model$innerLlik else .ret$model$inner
   }
+  ## before the shape install below: registering a band loads the model
+  if (exists("model", .ret) && is.list(.ret$model)) {
+    .nlmixr2estSetModelBand(.ret$model, .ret$control$rxControl)
+  }
   if (
     identical(.eventSens, "jump") &&
       !is.null(.esInner)
@@ -7059,9 +7361,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' in the log-determinant (`detHessian = "conditional"`), which is the same
 #' objective as the log-density (`dnorm()`) form.  The log-density form stays
 #' for the analytic gradient (`fast`), quadrature, and the models whose
-#' second-order ETA sensitivities are not available.  It also stays for an
-#' endpoint without an additive part: the two forms treat a zero variance (a
-#' zero prediction) differently.
+#' second-order ETA sensitivities are not available, and for an endpoint
+#' without an additive part under `propZero = "legacy"` (no zero-variance
+#' guard, so the forms differ at a zero prediction).
 #' @param ui rxode2 ui
 #' @param control the method's control
 #' @return logical
@@ -7070,7 +7372,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .doseProp <- "(^|[^A-Za-z0-9_.])(delay|matExp|indLin)\\("
   !isTRUE(as.logical(control$fast)) &&
     all(ui$predDf$distribution == "norm") &&
-    all(grepl("add", as.character(ui$predDf$errType))) &&
+    (!identical(control$propZero, "legacy") || all(grepl("add", as.character(ui$predDf$errType)))) &&
     identical(as.integer(control$nAGQ), 1L) &&
     identical(control$innerHessian, "focei") &&
     identical(control$detHessian, "focei") &&
@@ -7187,6 +7489,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
           (.nlmixrDataHasCens(env$data) && !.foceiLapCensOk(.ui)))
     ) {
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+      # an old rxode2 / rxode2lincmt is one way out of scope; say so here, the linCmt() branch below is not reached
+      if (.foceiLinCmtNoSecondOrder(.ui)) {
+        .foceiLinCmtWarnOldLincmt(.ui)
+      }
       .control <- .foceiDowngradeFast(.control)
     }
   }
@@ -7209,6 +7515,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # re-attempting the symengine build on every outer-gradient call.
   if (isTRUE(.control$fast) && .foceiLinCmtNoSecondOrder(.ui)) {
     .minfo("linCmt() model: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+    .foceiLinCmtWarnOldLincmt(.ui)
     .control <- .foceiDowngradeFast(.control)
   }
   if (isTRUE(.control$fast) && .foceiUsesLagVar(.ui)) {
@@ -7268,6 +7575,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (is.null(.priorMethod)) {
     .priorMethod <- "auto"
   }
+  # under an outer saem fit the prior already rides the likelihood penalty
+  if (.likPenaltyPriorActive()) {
+    .priorMethod <- "none"
+  }
   .control["priorSpec"] <- list(.nlmixr2BuildPriorSpec(.ui, method = .priorMethod))
   if (!is.null(.control$priorSpec)) {
     # FOCEi's shared C++ kernel evaluates a prior on a population parameter
@@ -7291,20 +7602,51 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # something to special-case here. Omega elements are never profiled out
     # this way.)
     #
-    # The analytic covariance/Hessian has no prior term yet, so it still
-    # needs the FD downgrade: an FD Hessian of foceiOfv0() picks the prior
-    # up for free by re-evaluating the (now prior-inclusive) objective at
-    # each perturbed point, keeping the covariance consistent with the
-    # objective the fit actually reports rather than silently describing a
-    # different function.
-    if (identical(.control$covType, "analytic")) {
-      .minfo("prior distribution(s): analytic covariance does not apply yet -- using covMethod = \"r,s\"")
-      .control$covType <- "fd"
-      .control$covMethod <- 1L
-    }
+    .control <- .foceiPriorCovControl(.control)
+  } else if (.covMethodPriorMoved(.control)) {
+    # a control a prior fit moved to "r", reused on a model without priors
+    .control$covMethod <- 1L
   }
   .control <- .foceiEtaPriorWeightControl(.ui, .control, noOuter = noOuter)
   assign("control", .control, envir = .ui)
+}
+
+#' Did a prior move this control's default covMethod to "r"?
+#'
+#' @param control FOCEi-family control
+#' @return single logical
+#' @noRd
+.covMethodPriorMoved <- function(control) {
+  identical(control$covMethodExplicit, FALSE) &&
+    identical(as.integer(control$covMethod), 2L) &&
+    !identical(control$covType, "analytic")
+}
+
+#' Covariance method of a fit whose model carries priors
+#'
+#' The objective includes the prior but the per-subject scores in S do not, so
+#' the sandwich understates the posterior variance; R^-1 (the Laplace
+#' approximation of the posterior) is used instead (#1989).  The analytic
+#' R-matrix has no prior term, so it falls back to the finite-difference R.
+#'
+#' @param control FOCEi-family control
+#' @return control with `covMethod`/`covType` adjusted
+#' @noRd
+.foceiPriorCovControl <- function(control) {
+  if (identical(control$covType, "analytic")) {
+    .minfo("prior distribution(s): analytic covariance does not apply yet -- using covMethod = \"r\"")
+    control$covType <- "fd"
+    control$covMethod <- 2L
+    return(control)
+  }
+  .slot <- as.integer(control$covMethod)
+  if (identical(.slot, 1L) && !isTRUE(control$covMethodExplicit)) {
+    .minfo("prior distribution(s): S omits the prior -- using covMethod = \"r\"")
+    control$covMethod <- 2L
+  } else if (identical(.slot, 1L) || identical(.slot, 3L)) {
+    warning("covMethod \"", .covMethodFromSlot(.slot), "\" omits the prior from S; \"r\" includes it", call. = FALSE)
+  }
+  control
 }
 
 #' Get the cmt() and dvid() lines

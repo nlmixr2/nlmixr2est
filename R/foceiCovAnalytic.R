@@ -2407,8 +2407,18 @@
       if (minimal) "|min",
       if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
+        # the facts with their names: the per-compartment dose kinds differ only in which compartment holds them
+        .fa <- unlist(adj$facts)
         paste(
-          c("|adj", adj$adjTheta, adj$type, adj$scale, unlist(adj$facts), adj$focei, .foceiAdjointDoseCaps()),
+          c(
+            "|adj",
+            adj$adjTheta,
+            adj$type,
+            adj$scale,
+            paste0(names(.fa), "=", .fa),
+            adj$focei,
+            .foceiAdjointDoseCaps()
+          ),
           collapse = ","
         )
       },
@@ -3071,13 +3081,14 @@
         grep("\\(0\\)=", unlist(strsplit(as.character(c(.s1, .s2, .s3)), "\n")), value = TRUE)
       ))
       .emitIc <- function(.cmt, .expr) {
-        if (.cmt %in% .s$..sensZero && !identical(.toRx(.expr), "0")) {
+        .txt <- .toRx(.expr)
+        if (.cmt %in% .s$..sensZero && !identical(.txt, "0")) {
           stop("pruned sensitivity with a nonzero initial value", call. = FALSE)
         }
-        if (identical(.toRx(.expr), "0") || .cmt %in% .icDone) {
+        if (identical(.txt, "0") || .cmt %in% .icDone) {
           character(0)
         } else {
-          paste0(.cmt, "(0)=", .toRx(.expr))
+          paste0(.cmt, "(0)=", .txt)
         }
       }
       .icL <- character(0)
@@ -3227,7 +3238,7 @@
       # the adjoint expansion is megabytes of straight-line C: gcc -O3 needs 15-25 minutes and GBs on it, -O1 a
       # fraction, and the solve is as fast
       .augMod <- local({
-        if (!is.null(.adj)) {
+        if (!is.null(.adj) || !is.null(.hs)) {
           .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
           on.exit(options(.oO))
         }

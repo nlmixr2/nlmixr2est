@@ -585,14 +585,6 @@
   if (nAGQ > 1L && !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
     return(NULL)
   }
-  # the aqLow/aqHi clamp (inner.cpp) kinks the objective; both default to +/-Inf
-  if (
-    nAGQ > 1L &&
-      (is.finite(as.numeric(rxode2::rxGetControl(ui, "agqLow", -Inf))) ||
-        is.finite(as.numeric(rxode2::rxGetControl(ui, "agqHi", Inf))))
-  ) {
-    return(NULL)
-  }
   # The grid is placed by Ht's Cholesky FACTOR (etaCur = etahat + chol(Ht)^-1 x), so we
   # must differentiate the exact factorization the objective used.  cholSEOpt forces the
   # generalized Cholesky, whose factor differs from chol() even for a PD matrix.  (The
@@ -794,6 +786,36 @@
 #' non-mu-referenced structural theta.  `NULL` if out of analytic scope.
 #' @noRd
 .foceiOuterDirs <- function(ui, caller = .analyticGradCaller(ui)) {
+  # one answer per fit: the adjoint set-up, the model digest (twice), the outer model and the sweep ask for it
+  # again with the same ui and caller (the key holds everything it reads: the model, the initial values, the
+  # controls and the global switches the build functions read)
+  .id <- .nmUiId(ui)
+  .key <- if (!is.null(.id)) {
+    tryCatch(
+      digest::digest(list(
+        .id,
+        caller,
+        ui$lstExpr,
+        ui$iniDf,
+        ui$control,
+        ui$boundedTransforms,
+        ui$predDfFocei$distribution,
+        nlmixr2global$rxPredLlik,
+        nlmixr2global$rxLlikExplicit,
+        nlmixr2global$rxArNorm,
+        nlmixr2global$rxCensNuFix,
+        nlmixr2global$rxSafeLogDomain,
+        .hasRxSens()
+      )),
+      error = function(e) NULL
+    )
+  }
+  .nmSessionMemo("outerDirsCache", .key, 16L, function() .foceiOuterDirsBuild(ui, caller))
+}
+
+#' The direction set of `.foceiOuterDirs()`, computed
+#' @noRd
+.foceiOuterDirsBuild <- function(ui, caller) {
   if (!.hasRxSens()) {
     return(NULL)
   }
@@ -940,11 +962,16 @@
 .foceiOuterWantsHessian <- function(ui) {
   .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
   .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
-  # nlminb leaves "auto" to its BFGS approximation (see .nlminb()), "fd" differences the
-  # gradient; a custom optimizer is handed control$hessian whatever outerTrustHessian says
+  # "auto" is BFGS (for trust unless .foceiOuterAutoExact()), "bfgs" and "fd" read no exact Hessian, the
+  # hybrid reseeds from it; a custom optimizer is handed control$hessian whatever outerTrustHessian says
+  # (a NULL setting is the Hessian for .nlminb() and "auto" for .trustOuterMethod())
+  if (is.null(.cur)) {
+    .cur <- if (.opt == "nlminb") "analytic" else "auto"
+  }
   isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
     (.opt == "custom" ||
-      (.opt %in% c("trust", "nlminb") && (is.null(.cur) || .cur == "analytic" || (.cur == "auto" && .opt == "trust"))))
+      (.opt == "nlminb" && .cur == "analytic") ||
+      (.opt == "trust" && (.cur %in% c("analytic", "hybrid") || (.cur == "auto" && .foceiOuterAutoExact()))))
 }
 
 # Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +
