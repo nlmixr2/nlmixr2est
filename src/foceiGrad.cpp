@@ -426,6 +426,123 @@ struct FoceModeBlock {
   vec gPhi, Cen, dPhiP;
 };
 
+// One subject's FOCE mode-block inputs and the per-observation rho / determinant coefficients at R0
+struct FoceModeIn {
+  const mat &a;
+  const cube &A;
+  const mat &aRe, &aRc, &R0sig, &dvSens;
+  const vec &ehat;
+  const mat &Oi;
+  const cube &dOiEst;
+  const vec &tr28;
+  int neta, nth, nsg, nom;
+  const ivec &dirTh, &sigCol;
+  int fp, nobs, ndir;
+  bool hasDv;
+  vec rho_f, rho_R, rff, rfR, rRR, dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf;
+  CensLimMove lm;
+  // the residual pred sensitivity (a - dy'/dlambda under an estimated DV transform)
+  double ad(int o, int d) const { return hasDv ? a(o, d) - dvSens(o, d) : a(o, d); }
+  // 0 theta, 1 sigma, 2 omega
+  int typ(int p) const { return p < nth ? 0 : (p < nth + nsg ? 1 : 2); }
+};
+
+// The rho partials at R0 (censored rows overridden), the determinant coefficients and the LIMIT move
+static void foceModeCoefs(FoceModeIn &in, const ivec &censv, const vec &limv, const vec &fv, const vec &yv,
+                          const vec &R0v, const mat &limSens, int censOpt) {
+  vec res = yv - fv;
+  in.rho_f = -res / R0v; in.rho_R = 0.5 * (1.0 / R0v - square(res) / square(R0v));
+  // censored (M2/M3/M4) score overrides rho_f/rho_R, the frozen-R inner 2nd deriv rff, and the
+  // R0-chain cross deriv rfR = d(rho_f)/dR0 (used by the EBE-sensitivity McolEBE).
+  in.rff = 1.0/R0v; in.rfR = res/square(R0v); in.rRR = square(res)/pow(R0v,3)-0.5/square(R0v);
+  censGradCoefs(censv,limv,fv,yv,R0v,censOpt,in.nobs,in.rho_f,in.rho_R,in.rff,in.rfR,in.rRR,
+                in.dff,in.dfr,in.drr,in.pfff,in.pffR,in.pfRR,in.pRRR,in.pfrf);
+  in.lm = censLimMove(in.dvSens, limSens, censv, limv, fv, yv, R0v, in.nobs, in.ndir, censOpt);
+}
+
+// The score gPhi, the frozen-variance inner Hessian Hf, the determinant Ht and the eta rows Nf
+static void foceModeHessians(const FoceModeIn &in, FoceModeBlock &M, mat &Hf, mat &Nf) {
+  const mat &a = in.a;
+  const cube &A = in.A;
+  const vec &q0 = in.rho_f, &q1 = in.rff;
+  M.gPhi = in.Oi * in.ehat;
+  for (int l = 0; l < in.neta; l++) { double s = 0.0; for (int o = 0; o < in.nobs; o++) s += in.rho_f[o] * a(o, l) + in.rho_R[o] * in.aRe(o, l); M.gPhi[l] += s; }
+  Hf = in.Oi; Nf.zeros(in.neta, in.ndir);
+  M.Ht = in.Oi;
+  for (int l = 0; l < in.neta; l++) {
+    for (int m = 0; m < in.neta; m++) { double sh = 0.0, st = 0.0;
+      for (int o = 0; o < in.nobs; o++) { sh += q1[o]*a(o,l)*a(o,m)+q0[o]*A(o,l,m)+in.rfR[o]*a(o,l)*in.aRe(o,m); st += a(o,l)*a(o,m)*in.dff[o]; }
+      Hf(l, m) += sh; M.Ht(l, m) += st; }
+    for (int d = 0; d < in.ndir; d++) { double s = 0.0; for (int o = 0; o < in.nobs; o++) {
+      s += q1[o] * a(o, l) * in.ad(o, d) + q0[o] * A(o, l, d);
+      s += in.lm.fL[o] * a(o, l) * in.lm.e(o, d); } Nf(l, d) = s; }
+  }
+}
+
+// dHt along each direction at the fixed variance (R moves along aRe only)
+static void foceModeDHtD(const FoceModeIn &in, FoceModeBlock &M) {
+  const mat &a = in.a;
+  const cube &A = in.A;
+  M.dHtD.resize(in.ndir);
+  for (int s = 0; s < in.ndir; s++) { mat D(in.neta, in.neta, fill::zeros);
+    for (int l = 0; l < in.neta; l++) for (int m = 0; m < in.neta; m++) { double v = 0.0;
+      for (int o = 0; o < in.nobs; o++) v += (in.pfff[o]*a(o,s)+in.pffR[o]*in.aRe(o,s)+in.lm.ffL[o]*in.lm.e(o,s))*a(o,l)*a(o,m)+
+        (A(o,l,s)*a(o,m)+a(o,l)*A(o,m,s))*in.dff[o];
+      D(l, m) = v; }
+    M.dHtD[s] = D; }
+}
+
+// sum_o v_o a_l a_m
+static mat foceModeOuter(const FoceModeIn &in, const vec &v) {
+  mat O(in.neta, in.neta, fill::zeros);
+  for (int l = 0; l < in.neta; l++) for (int m = 0; m < in.neta; m++) { double s = 0.0; for (int o = 0; o < in.nobs; o++) s += v[o] * in.a(o, l) * in.a(o, m); O(l, m) = s; }
+  return O;
+}
+
+// d(S_FOCE)/dparam at the fixed mode; the explicit R0-chain uses d(rho_f)/dR0 = rfR (censored-exact; = res/R0^2 normal)
+static vec foceModeMcol(const FoceModeIn &in, const mat &Nf, int p) {
+  const int t = in.typ(p);
+  if (t == 2) return vec(in.dOiEst.slice(p - in.nth - in.nsg) * in.ehat);
+  const mat &Rc = t == 0 ? in.aRc : in.R0sig;
+  const int d = t == 0 ? in.dirTh[p] - 1 : in.sigCol[p - in.nth] - 1;
+  vec r = t == 0 ? vec(Nf.col(d)) : vec(in.neta);
+  for (int l = 0; l < in.neta; l++) {
+    double s = 0.0;
+    for (int o = 0; o < in.nobs; o++) s += in.a(o, l) * in.rfR[o] * Rc(o, d);
+    if (t == 0) r[l] += s; else r[l] = s;
+  }
+  return r;
+}
+
+// dHt/dparam at the fixed mode
+static mat foceModeDHtP(const FoceModeIn &in, const FoceModeBlock &M, int p) {
+  const int t = in.typ(p);
+  if (t == 2) return in.dOiEst.slice(p - in.nth - in.nsg);
+  if (t == 1) return foceModeOuter(in, in.R0sig.col(in.sigCol[p - in.nth] - 1) % in.pffR);
+  const int d = in.dirTh[p] - 1;
+  mat D = M.dHtD[d];
+  if (!in.fp) D += foceModeOuter(in, in.aRc.col(d) % in.pffR);
+  return D;
+}
+
+// d Phi/dparam at the fixed mode
+static double foceModeDPhi(const FoceModeIn &in, int p) {
+  const int t = in.typ(p);
+  if (t == 2) {
+    int k = p - in.nth - in.nsg;
+    return 0.5 * as_scalar(in.ehat.t() * in.dOiEst.slice(k) * in.ehat) - in.tr28[k];
+  }
+  double s = 0.0;
+  if (t == 1) {
+    int c = in.sigCol[p - in.nth] - 1;
+    for (int o = 0; o < in.nobs; o++) s += in.rho_R[o] * in.R0sig(o, c);
+    return s;
+  }
+  int d = in.dirTh[p] - 1;
+  for (int o = 0; o < in.nobs; o++) s += in.rho_f[o] * in.ad(o, d) + in.rho_R[o] * in.aRc(o, d) + in.lm.L[o] * in.lm.e(o, d);
+  return s;
+}
+
 // (f,R) FOCE mode block.  The inner problem is interaction-free (q0=-(y-f)/R0, q1=1/R0) with a frozen
 // variance R0: the eta-block (gPhi/Hf/Ht/dHtD) uses aRe (0 for nonmem, live E$aR for foce+) and the
 // parameter columns use aRc (E0's dR0/ddir for nonmem, live E$aR for foce+).  The determinant is the
@@ -440,70 +557,26 @@ static FoceModeBlock foceModeBlock(const arma::mat& a, const arma::cube& A,
                                    const arma::cube& dOiEst, const arma::vec& tr28,
                                    int neta, int nth, int nsg, int nom,
                                    const arma::ivec& dirTh, const arma::ivec& sigCol, int fp, int censOpt) {
-  const int nobs = (int)a.n_rows;
-  const int ndir = (int)a.n_cols;
-  const int np = nth + nsg + nom;
-  FoceModeBlock M;
+  const int nobs = (int)a.n_rows, ndir = (int)a.n_cols, np = nth + nsg + nom;
   // DV-transform chain: a lambda direction also moves y'=tbs(DV,lambda); the residual
   // pred sensitivity is a-dvSens (dvSens=dy'/dlambda, lambda column only).
   const bool hasDv = (dvSens.n_cols == (unsigned) ndir && dvSens.n_rows == (unsigned) nobs);
-  vec res = yv - fv;
-  vec rho_f = -res / R0v, rho_R = 0.5 * (1.0 / R0v - square(res) / square(R0v));
-  // censored (M2/M3/M4) score overrides rho_f/rho_R, the frozen-R inner 2nd deriv rff, and the
-  // R0-chain cross deriv rfR = d(rho_f)/dR0 (used by the EBE-sensitivity McolEBE).
-  vec rff = 1.0/R0v, rfR = res/square(R0v), rRR = square(res)/pow(R0v,3)-0.5/square(R0v);
-  vec dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf;
-  censGradCoefs(censv,limv,fv,yv,R0v,censOpt,nobs,rho_f,rho_R,rff,rfR,rRR,
-                dff,dfr,drr,pfff,pffR,pfRR,pRRR,pfrf);
-  const CensLimMove lm = censLimMove(dvSens, limSens, censv, limv, fv, yv, R0v, nobs, ndir, censOpt);
-  vec q0 = rho_f, q1 = rff;
-  M.gPhi = Oi * ehat;
-  for (int l = 0; l < neta; l++) { double s = 0.0; for (int o = 0; o < nobs; o++) s += rho_f[o] * a(o, l) + rho_R[o] * aRe(o, l); M.gPhi[l] += s; }
-  mat Hf = Oi, Nf(neta, ndir, fill::zeros);
-  M.Ht = Oi;
-  for (int l = 0; l < neta; l++) {
-    for (int m = 0; m < neta; m++) { double sh = 0.0, st = 0.0;
-      for (int o = 0; o < nobs; o++) { sh += q1[o]*a(o,l)*a(o,m)+q0[o]*A(o,l,m)+rfR[o]*a(o,l)*aRe(o,m); st += a(o,l)*a(o,m)*dff[o]; }
-      Hf(l, m) += sh; M.Ht(l, m) += st; }
-    for (int d = 0; d < ndir; d++) { double s = 0.0; for (int o = 0; o < nobs; o++) {
-      double ad = hasDv ? a(o, d) - dvSens(o, d) : a(o, d); s += q1[o] * a(o, l) * ad + q0[o] * A(o, l, d);
-      s += lm.fL[o] * a(o, l) * lm.e(o, d); } Nf(l, d) = s; }
-  }
+  FoceModeIn in{a, A, aRe, aRc, R0sig, dvSens, ehat, Oi, dOiEst, tr28, neta, nth, nsg, nom, dirTh, sigCol,
+                fp, nobs, ndir, hasDv};
+  foceModeCoefs(in, censv, limv, fv, yv, R0v, limSens, censOpt);
+  FoceModeBlock M;
+  mat Hf, Nf;
+  foceModeHessians(in, M, Hf, Nf);
   M.HfInv = inv(Hf); M.Hti = inv(M.Ht);
-  M.dHtD.resize(ndir);
-  for (int s = 0; s < ndir; s++) { mat D(neta, neta, fill::zeros);
-    for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) { double v = 0.0;
-      for (int o = 0; o < nobs; o++) v += (pfff[o]*a(o,s)+pffR[o]*aRe(o,s)+lm.ffL[o]*lm.e(o,s))*a(o,l)*a(o,m)+
-        (A(o,l,s)*a(o,m)+a(o,l)*A(o,m,s))*dff[o];
-      D(l, m) = v; }
-    M.dHtD[s] = D; }
+  foceModeDHtD(in, M);
   M.Cen.set_size(neta); for (int l = 0; l < neta; l++) M.Cen[l] = 0.5 * trace(M.Hti * M.dHtD[l]);
-  auto ouRc = [&](const arma::vec& v) { mat O(neta, neta, fill::zeros);
-    for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) { double s = 0.0; for (int o = 0; o < nobs; o++) s += v[o] * a(o, l) * a(o, m); O(l, m) = s; } return O; };
-  auto typ = [&](int p) { return p < nth ? 0 : (p < nth + nsg ? 1 : 2); };
-  // d(S_FOCE)/dparam explicit R0-chain uses d(rho_f)/dR0 = rfR (censored-exact; = res/R0^2 normal)
-  auto McolEBE = [&](int p) -> vec { int t = typ(p);
-    if (t == 0) { int d = dirTh[p] - 1; vec r = Nf.col(d);
-      for (int l = 0; l < neta; l++) { double s = 0.0; for (int o = 0; o < nobs; o++) s += a(o, l) * rfR[o] * aRc(o, d); r[l] += s; } return r; }
-    if (t == 1) { int c = sigCol[p - nth] - 1; vec r(neta);
-      for (int l = 0; l < neta; l++) { double s = 0.0; for (int o = 0; o < nobs; o++) s += a(o, l) * rfR[o] * R0sig(o, c); r[l] = s; } return r; }
-    return vec(dOiEst.slice(p - nth - nsg) * ehat); };
-  auto dHt_p = [&](int p) -> mat { int t = typ(p);
-    if (t == 0) { int d = dirTh[p] - 1; mat D = M.dHtD[d]; if (!fp) D += ouRc(aRc.col(d)%pffR); return D; }
-    if (t == 1) { int c = sigCol[p - nth] - 1; return ouRc(R0sig.col(c)%pffR); }
-    return dOiEst.slice(p - nth - nsg); };
-  auto dPhiExplicit = [&](int p) -> double { int t = typ(p);
-    if (t == 0) { int d = dirTh[p] - 1; double s = 0.0; for (int o = 0; o < nobs; o++) s += rho_f[o] * (hasDv ? a(o, d) - dvSens(o, d) : a(o, d)) + rho_R[o] * aRc(o, d) +
-        lm.L[o] * lm.e(o, d); return s; }
-    if (t == 1) { int c = sigCol[p - nth] - 1; double s = 0.0; for (int o = 0; o < nobs; o++) s += rho_R[o] * R0sig(o, c); return s; }
-    int k = p - nth - nsg; return 0.5 * as_scalar(ehat.t() * dOiEst.slice(k) * ehat) - tr28[k]; };
   M.etaP.zeros(neta, np);
   M.dHtP.resize(np);
   M.dPhiP.set_size(np);
   for (int p = 0; p < np; p++) {
-    M.etaP.col(p) = -M.HfInv * McolEBE(p);
-    M.dHtP[p] = dHt_p(p);
-    M.dPhiP[p] = dPhiExplicit(p);
+    M.etaP.col(p) = -M.HfInv * foceModeMcol(in, Nf, p);
+    M.dHtP[p] = foceModeDHtP(in, M, p);
+    M.dPhiP[p] = foceModeDPhi(in, p);
   }
   return M;
 }
@@ -1563,6 +1636,50 @@ static double agqNodeLogLik(const AgqNodeGradIn &in, int b, const vec &etaCur, v
   return lk - 0.5*as_scalar(etaCur.t()*in.Oi*etaCur);
 }
 
+// d(Ginv)/dparam for Ginv = inv(chol(Ht)) along each parameter's total dHt
+static std::vector<mat> agqDGinv(const AgqNodeGradIn &in, const mat &Ginv, int np) {
+  std::vector<mat> dGinvL(np);
+  for (int pp = 0; pp < np; pp++) {
+    mat U = Ginv.t() * in.dHtStar[pp] * Ginv;              // = U' + U with U upper triangular
+    mat Pu = trimatu(U); Pu.diag() *= 0.5;                 // PhiU: triu with the diagonal halved
+    dGinvL[pp] = -Ginv * Pu;
+  }
+  return dGinvL;
+}
+
+// l(eta-hat) up to an eta-independent constant (cancels in pi_k and in l - l0)
+static double agqModeLogLik(const AgqNodeGradIn &in) {
+  const int nobs = (int)in.yv.n_elem;
+  const bool hasCens = (int)in.censv.n_elem == nobs;
+  double l0 = 0.0;
+  for (int o = 0; o < nobs; o++) {
+    double res = in.yv[o] - in.fv[o];
+    double ll = -0.5*(std::log(in.Rv[o])+res*res/in.Rv[o]);
+    double limit = in.limv.n_elem == (unsigned)nobs ? in.limv[o] : R_NegInf;
+    l0 += hasCens ? doCensNormal1(in.censv[o], in.yv[o], limit, ll, in.fv[o], in.Rv[o]) : ll;
+  }
+  return l0 - 0.5*as_scalar(in.ehat.t()*in.Oi*in.ehat);
+}
+
+// Node k's explicit d(log density)/dparam at fixed eta
+static double agqNodeDPhi(const AgqNodeGradIn &in, int b, int pp, const vec &etaCur, const vec &rfk, const vec &rRk) {
+  const int nobs = (int)in.yv.n_elem;
+  double s = 0.0;
+  if (pp < in.nth) {
+    int d = in.dirTh[pp] - 1;
+    for (int o = 0; o < nobs; o++) s += rfk[o] * in.aN(b + o, d) + rRk[o] * in.aRN(b + o, d);
+    return s;
+  }
+  if (pp < in.nth + in.nsg) {
+    int c = in.sigCol[pp - in.nth] - 1;
+    for (int o = 0; o < nobs; o++) s += rRk[o] * in.RsigN(b + o, c);
+    return s;
+  }
+  // the -tr28 constant is node-independent; sum_k pi_k = 1 passes it through
+  int kk = pp - in.nth - in.nsg;
+  return 0.5 * as_scalar(etaCur.t() * in.dOiEst.slice(kk) * etaCur) - in.tr28[kk];
+}
+
 // The AGQ part of a subject's gradient: the Cholesky factor of Ht and its differential, then the
 // posterior-weighted node terms (see foceiGradSubjectAgqFR_).  False when the quadrature cannot be assembled.
 static bool agqNodeGrad(const AgqNodeGradIn &in, vec &g) {
@@ -1574,22 +1691,8 @@ static bool agqNodeGrad(const AgqNodeGradIn &in, vec &g) {
   if (!chol(H0, in.Ht)) return false;                    // Ht = H0'H0, H0 upper triangular
   mat Ginv;
   if (!inv(Ginv, trimatu(H0))) return false;
-  std::vector<mat> dGinvL(np);
-  for (int pp = 0; pp < np; pp++) {
-    mat U = Ginv.t() * in.dHtStar[pp] * Ginv;              // = U' + U with U upper triangular
-    mat Pu = trimatu(U); Pu.diag() *= 0.5;                 // PhiU: triu with the diagonal halved
-    dGinvL[pp] = -Ginv * Pu;
-  }
-  // l(eta) up to an eta-independent constant (cancels in pi_k and in l - l0)
-  double l0 = 0.0;
-  const bool hasCens = (int)in.censv.n_elem == nobs;
-  for (int o = 0; o < nobs; o++) {
-    double res = in.yv[o] - in.fv[o];
-    double ll = -0.5*(std::log(in.Rv[o])+res*res/in.Rv[o]);
-    double limit = in.limv.n_elem == (unsigned)nobs ? in.limv[o] : R_NegInf;
-    l0 += hasCens ? doCensNormal1(in.censv[o], in.yv[o], limit, ll, in.fv[o], in.Rv[o]) : ll;
-  }
-  l0 -= 0.5*as_scalar(in.ehat.t()*in.Oi*in.ehat);
+  const std::vector<mat> dGinvL = agqDGinv(in, Ginv, np);
+  const double l0 = agqModeLogLik(in);
   vec lognode(nn, fill::zeros);
   mat perNode(nn, np, fill::zeros);
   vec rfk(nobs), rRk(nobs);
@@ -1616,22 +1719,8 @@ static bool agqNodeGrad(const AgqNodeGradIn &in, vec &g) {
       gPhik[l] += s;
     }
     for (int pp = 0; pp < np; pp++) {
-      double dphi;
-      if (pp < nth) {
-        int d = in.dirTh[pp] - 1; double s = 0.0;
-        for (int o = 0; o < nobs; o++) s += rfk[o] * in.aN(b + o, d) + rRk[o] * in.aRN(b + o, d);
-        dphi = s;
-      } else if (pp < nth + nsg) {
-        int c = in.sigCol[pp - nth] - 1; double s = 0.0;
-        for (int o = 0; o < nobs; o++) s += rRk[o] * in.RsigN(b + o, c);
-        dphi = s;
-      } else {
-        // the -tr28 constant is node-independent; sum_k pi_k = 1 passes it through
-        int kk = pp - nth - nsg;
-        dphi = 0.5 * as_scalar(etaCur.t() * in.dOiEst.slice(kk) * etaCur) - in.tr28[kk];
-      }
       vec dEta = in.etaP.col(pp) + M_SQRT2 * dGinvL[pp] * x;   // sqrt(2) on dGinv*x
-      perNode(k, pp) = dphi + dot(gPhik, dEta);
+      perNode(k, pp) = agqNodeDPhi(in, b, pp, etaCur, rfk, rRk) + dot(gPhik, dEta);
     }
   }
   if (!lognode.is_finite()) return false;

@@ -338,10 +338,10 @@ nmTest({
       cp ~ add(sd)
     })
   }
-  .foceAgqFit <- function(mod, interaction = FALSE, ...) {
+  .foceAgqFit <- function(mod, interaction = FALSE, data = nlmixr2data::theo_sd, ...) {
     suppressMessages(suppressWarnings(nlmixr2(
       mod,
-      nlmixr2data::theo_sd,
+      data,
       "agq",
       .ctl(
         nAGQ = 3L,
@@ -395,6 +395,23 @@ nmTest({
       expect_equal(unname(.g$gradient[names(.fd)]), unname(.fd), tolerance = 1e-5)
       # the FOCE-AGQ objective, not FOCEI-AGQ's
       expect_gt(abs(.f$objf - .foceAgqFit(.m, interaction = TRUE)$objf), 1e-3)
+    }
+  })
+
+  test_that("AGQ without interaction, a variance that moves and M3 censoring: analytic gradient", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .d <- nlmixr2data::theo_sd
+    .d$CENS <- 0L
+    .bql <- .d$EVID == 0 & .d$DV < 3
+    .d$CENS[.bql] <- 1L
+    .d$DV[.bql] <- 3
+    for (.opt in c("gauss", "laplace")) {
+      .f <- .foceAgqFit(.foceAgqPropMod, data = .d, censOption = .opt)
+      .g <- nlmixr2ObjGrad(.f)
+      expect_gt(attr(.g, "nAnalyticGradDirect"), 0)
+      .fd <- .foceAgqFd(.f)
+      expect_equal(unname(.g$gradient[names(.fd)]), unname(.fd), tolerance = 1e-5)
     }
   })
 
