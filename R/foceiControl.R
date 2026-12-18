@@ -2355,6 +2355,7 @@ foceiControl <- function(
   covPrecursor <- .covPrecursorCheck(covPrecursor)
   checkmate::assertFlag(covShortcut)
   if (!.covGradDefault) {
+    # a defaulted covGrad (fast, possibly "auto") is set from the final fast below
     checkmate::assertFlag(covGrad)
   }
   .corWarnCheck(corWarn)
