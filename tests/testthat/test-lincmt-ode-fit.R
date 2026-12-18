@@ -143,7 +143,10 @@ nmTest({
     # solveType="fun" uses no analytic derivatives and so never had the
     # compartment shift; "grad"/"hessian" add theta-sensitivity states and did
     for (.st in c("fun", "grad", "hessian")) {
-      .ctl <- nlmControl(print = 0, iterlim = 1, calcTables = FALSE, solveType = .st)
+      # stepmax keeps the one iteration finite: with the default, solveType "fun"
+      # and "grad" step to a point where every ODE solve fails, which the fit
+      # now refuses (it used to report a meaningless objective there)
+      .ctl <- nlmControl(print = 0, iterlim = 1, calcTables = FALSE, solveType = .st, stepmax = 1)
       .fLin <- suppressWarnings(nlmixr2(.linPop(), .d, est = "nlm", control = .ctl))
       .fOde <- suppressWarnings(nlmixr2(.odePop(), .d, est = "nlm", control = .ctl))
       expect_equal(.fLin$objDf$OBJF, .fOde$objDf$OBJF, tolerance = 1e-4, info = paste0("solveType=", .st))
