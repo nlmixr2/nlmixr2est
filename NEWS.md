@@ -75,6 +75,10 @@
 
 ## Bug fixes
 
+- `est = "saem"` gave wrong estimates for a model that mixes `linCmt()` with ODE states (residual error
+  parameters were inflated, e.g. a proportional error of 1.0 instead of 0.1): the exact-Newton model of
+  `nonMuThetaOpt = "newton"` put its sensitivity states ahead of the `linCmt()` compartments, so the dose went
+  to a sensitivity state.  That model now solves the linear part as ODEs, numbered as in the saem model.
 - The analytic outer gradient and the analytic covariance step take Omega^-1 and its derivatives from one
   closed-form map (`src/omegaMap.cpp`) and no longer from rxode2's `rxSymInvCholCreate()` handle.  A zero inside
   an Omega block and an IOV block (`BLOCK SAME`) now get the analytic gradient instead of finite differences or
@@ -92,7 +96,6 @@
 - `est = "laplace"` and `est = "agq"`: a subject whose log-likelihood is below about -745 no longer counts as a failed
   solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
   message, or the fit stopped with "the ODE solve failed for every subject" when all subjects were like this.
-
 - FOCEi now includes the gradient of an eta inside a `linCmt()` initial
   amount (`central(0) <- c0 * v`), which was missing, so such fits match the
   equivalent ODE model.  `fast = TRUE` falls back to the finite-difference
