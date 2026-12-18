@@ -266,6 +266,16 @@ static void foceiEtaBlockFill(FoceiEtaBlock& B, const arma::mat& a, const arma::
   foceiEtaBlockDHtD(B, a, A, aR, AR, nobs, ndir, neta);
   foceiEtaBlockSigma(B, a, aR, Rsig, RsigDir, sigCol, nobs, nsg, neta);
 }
+// d(Phi)/d(theta direction d) of the likelihood term: rho partials times the prediction sensitivity
+// (minus the DV-transform sensitivity when a lambda moves the DV) and the censored LIMIT move.
+static double foceiThetaDPhi(const arma::vec& rf, const arma::vec& rR, const CensLimMove& lm,
+                             const arma::mat& a, const arma::mat& aR, const arma::mat& dvSens,
+                             bool hasDv, int d, int nobs) {
+  double s = 0.0;
+  for (int o = 0; o < nobs; o++)
+    s += rf[o] * (hasDv ? a(o, d) - dvSens(o, d) : a(o, d)) + rR[o] * aR(o, d) + lm.L[o] * lm.e(o, d);
+  return s;
+}
 void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          const arma::mat& aR, const arma::cube& AR,
                          const arma::mat& Rsig, const arma::cube& RsigDir,
@@ -317,9 +327,7 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
     mat dHtStar; double dPhi;
     if (pp < nth) {
       int d = dirTh[pp] - 1; dHtStar = dHtD[d];
-      double s = 0.0; for (int o = 0; o < nobs; o++)
-        s += rf[o] * (hasDv ? a(o, d) - dvSens(o, d) : a(o, d)) + rR[o] * aR(o, d) + lm.L[o] * lm.e(o, d);
-      dPhi = s;
+      dPhi = foceiThetaDPhi(rf, rR, lm, a, aR, dvSens, hasDv, d, nobs);
     } else if (pp < nth + nsg) {
       int c = sigCol[pp - nth] - 1; dHtStar = dHtSg[pp - nth];
       double s = 0.0; for (int o = 0; o < nobs; o++) s += rR[o] * Rsig(o, c);
