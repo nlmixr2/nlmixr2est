@@ -11788,6 +11788,14 @@ static double covEtaStartF0(double *theta) {
 
 // a private weight of the pool model (odeSwap.h): its subjects set it themselves, so the pool's sizing solve gets zeros
 static bool isPrivWeightName(const std::string &pn) { return pn.compare(0, 6, "rx_lw_") == 0; }
+// the sizing column a pool-model parameter `pn` reads: that of its bracket spelling `alias` among `have`, -1 for a
+// private weight (zeros), -2 when there is none
+static int poolAliasFrom(const std::string &pn, const std::string &alias, const std::vector<std::string> &have) {
+  if (isPrivWeightName(pn)) return -1;
+  if (alias.empty()) return -2;
+  const std::vector<std::string>::const_iterator it = std::find(have.begin(), have.end(), alias);
+  return it == have.end() ? -2 : (int)(it - have.begin());
+}
 // the column of the sizing parameters that a pool-model parameter reads: that of column `from`, zeros for from < 0
 static SEXP poolAliasColumn(const List &params, int from, int nsub) {
   if (from < 0) return NumericVector(nsub, 0.0);
@@ -12365,16 +12373,10 @@ NumericVector foceiSetup_(const RObject &obj,
           break;
         }
       }
-      if (isPrivWeightName(pn)) {
-        addNm.push_back(pn);
-        addFrom.push_back(-1);
-        continue;
-      }
-      if (alias.empty()) continue;
-      std::vector<std::string>::iterator it = std::find(have.begin(), have.end(), alias);
-      if (it == have.end()) continue;
+      const int from = poolAliasFrom(pn, alias, have);
+      if (from == -2) continue;
       addNm.push_back(pn);
-      addFrom.push_back((int)(it - have.begin()));
+      addFrom.push_back(from);
     }
     if (!addNm.empty()) {
       int n0 = params.size();
