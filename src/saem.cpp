@@ -793,6 +793,8 @@ static std::vector<int> gPhi1FreeIx;
 // the mechanism executed rather than infer it from matching estimates alone
 // (evaluation criterion #2 in the plan).
 static long _saemPhi1RefineN = 0;
+// Diagnostic: refinements scored with the analytic innerHess2 (odeSlotHess2).
+static long _saemPhi1AnalyticHessN = 0;
 // Diagnostic: cached-prediction refreshes after a phi0 change (cumulative), and
 // the largest stale-vs-fresh prediction difference they replaced (last fit).
 static long _saemFsaveRefreshN = 0;
@@ -1693,6 +1695,31 @@ public:
     }
   }
 
+  // Objective, gradient and Gauss-Newton Hessian (before penalty) at par0;
+  // false when the solve or the mixture likelihood fails.
+  bool phi0NewtonModel(const Rcpp::NumericVector &par0, bool doFreeze,
+                       vec &grad, mat &H, double &f0) {
+    if (distribution == 4 && nMix > 1) {
+      f0 = phi0NewtonLikMix(par0, grad, H);
+      return !ISNA(f0);
+    }
+    mat phiCur = phiM;
+    for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
+    _saemFreezeOde = false;
+    vec f = user_fn(phiCur, evt, optM).col(0);
+    mat S = _saemPhi0SensG;
+    _saemFreezeOde = doFreeze;
+    if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return false;
+    if (distribution == 4) {
+      phi0NewtonLik(S, grad, H);
+      f0 = -accu(f);
+    } else {
+      phi0NewtonNormal(f, S, grad, H);
+      f0 = phi0NormalSSR(f);
+    }
+    return true;
+  }
+
   // nonMuThetaOpt="newton": one Newton step on the free phi0 coordinates from
   // the exact sensitivities of the solve at the current phi0, projected into
   // [lo, hi] and step-halved until the objective decreases (at most
@@ -1717,31 +1744,6 @@ public:
     }
     if (!newtonRidgeSolveSaem(H, grad, step)) return;
     phi0NewtonLineSearch(par0, lo, hi, step, f0, p, xmin);
-  }
-
-  // The unpenalized objective, gradient and Hessian at par0 from one solve's
-  // exact sensitivities; false when the solve or the mixture objective fails.
-  bool phi0NewtonModel(const Rcpp::NumericVector &par0, bool doFreeze,
-                       vec &grad, mat &H, double &f0) {
-    if (distribution == 4 && nMix > 1) {
-      f0 = phi0NewtonLikMix(par0, grad, H);
-      return !ISNA(f0);
-    }
-    mat phiCur = phiM;
-    for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
-    _saemFreezeOde = false;
-    vec f = user_fn(phiCur, evt, optM).col(0);
-    mat S = _saemPhi0SensG;
-    _saemFreezeOde = doFreeze;
-    if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return false;
-    if (distribution == 4) {
-      phi0NewtonLik(S, grad, H);
-      f0 = -accu(f);
-    } else {
-      phi0NewtonNormal(f, S, grad, H);
-      f0 = phi0NormalSSR(f);
-    }
-    return true;
   }
 
   // Projected step-halving: accept the first step that lowers the objective.
@@ -2431,6 +2433,7 @@ public:
     }
     phi1BackSolveMCOV();
     _saemPhi1RefineN++;
+    if (_saemPhi1WantHessian && _saemPhi1UseAnalyticHess) _saemPhi1AnalyticHessN++;
   }
 
   void set_fn(user_funct f) {
@@ -8163,6 +8166,9 @@ static double gPhi1Obj(const double *p) {
 
 //[[Rcpp::export]]
 long saemPhi1RefineN_() { return _saemPhi1RefineN; }
+
+//[[Rcpp::export]]
+long saemPhi1AnalyticHessN_() { return _saemPhi1AnalyticHessN; }
 
 //[[Rcpp::export]]
 Rcpp::NumericVector saemFsaveRefresh_() {
