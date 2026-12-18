@@ -22,7 +22,7 @@
 - `foceiControl(fast = TRUE)` with `outerOpt = "trust"`: `outerTrustHessian = "auto"`
   now uses the new `"hybrid"` curvature instead of the analytic outer Hessian at
   every iteration: the damped-BFGS update, reseeded from the analytic Hessian on
-  its first curvature call and every fifth after.  `"analytic"` (every iteration)
+  its first curvature call and every fifth after (`outerTrustHybridEvery = 5L`).  `"analytic"` (every iteration)
   and `"bfgs"` (never reseeded; warfarin PK/PD 139 to 39 s) are unchanged options.
   When the BFGS or hybrid matrix leaves the Newton decrement at the end of a run in
   doubt, the exact Hessian (for `"bfgs"`, a finite-difference Hessian) decides, so a

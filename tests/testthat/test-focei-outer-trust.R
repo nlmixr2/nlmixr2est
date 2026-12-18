@@ -7,6 +7,8 @@ test_that("outerOpt='trust' validates its own control", {
   expect_error(foceiControl(outerTrustRinit = 2, outerTrustRmax = 1), "cannot be larger")
   expect_error(foceiControl(outerTrustRelStep = 0), "must be > 0")
   expect_error(foceiControl(outerTrustRestarts = -1L))
+  expect_error(foceiControl(outerTrustHybridEvery = 0L))
+  expect_error(foceiControl(outerTrustHybridEvery = 2.5))
   # a derivative-based outer optimizer must NOT trip the derivative-free
   # fast= downgrade that bobyqa/uobyqa/newuoa do
   expect_true(foceiControl(outerOpt = "trust", fast = TRUE)$fast)
@@ -27,7 +29,8 @@ test_that("the trust outer controls survive a control round trip", {
     outerTrustFterm = 1e-7,
     outerTrustMterm = 1e-8,
     outerTrustRelStep = 5e-4,
-    outerTrustRestarts = 5L
+    outerTrustRestarts = 5L,
+    outerTrustHybridEvery = 3L
   )
   .r <- do.call(foceiControl, unclass(.c))
   for (.n in c(
@@ -38,6 +41,7 @@ test_that("the trust outer controls survive a control round trip", {
     "outerTrustMterm",
     "outerTrustRelStep",
     "outerTrustRestarts",
+    "outerTrustHybridEvery",
     "outerOptTxt"
   )) {
     expect_identical(.r[[.n]], .c[[.n]], info = .n)
@@ -969,6 +973,27 @@ test_that("the hybrid reseeds BFGS from the exact Hessian on its first call and 
   )
   expect_equal(.c$hessian(c(1, 1), .gr(c(1, 1))), diag(c(2, -1)))
   expect_equal(.c$b, diag(2))
+
+  # foceiControl(outerTrustHybridEvery=) sets the interval
+  .k <- 0L
+  .c <- .trustOuterCurvature(
+    list(outerTrustHessian = "hybrid", fast = TRUE, outerTrustHybridEvery = 3L, hessian = .hess),
+    .fn,
+    .gr,
+    1e-3,
+    c(-Inf, -Inf),
+    c(Inf, Inf)
+  )
+  .exact <- logical()
+  .x <- c(1, 1)
+  for (.i in 1:7) {
+    .before <- .k
+    .c$hessian(.x, .gr(.x))
+    .exact <- c(.exact, .k > .before)
+    .x <- .x * 0.7
+  }
+  expect_identical(which(.exact), c(1L, 4L, 7L))
+  expect_identical(foceiControl()$outerTrustHybridEvery, 5L)
 })
 
 test_that("a refused exact Hessian under \"auto\" continues on BFGS without a note", {

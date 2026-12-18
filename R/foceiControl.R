@@ -723,7 +723,7 @@
 #'   curvature to its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
 #'   For \code{"trust"}, \code{"auto"} (default) is \code{"hybrid"} for now: the
 #'   damped-BFGS update reseeded from the analytical outer Hessian on its first
-#'   curvature call and every fifth after.  \code{"analytic"}
+#'   curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
 #'   uses the analytical outer Hessian at every iteration.  Both require
 #'   \code{fast=TRUE} and fall back to the BFGS update if the Hessian is refused mid-fit.  When the
 #'   BFGS or hybrid matrix leaves the Newton decrement at the end of a converged run in
@@ -750,6 +750,13 @@
 #' @param outerTrustRelStep Relative step handed to the analytical outer
 #'   Hessian, and used for the \code{outerTrustHessian="fd"} gradient
 #'   difference and the BFGS end-point check.
+#'
+#' @param outerTrustHybridEvery For \code{outerTrustHessian="hybrid"} (the
+#'   \code{"auto"} default of \code{outerOpt="trust"}), the analytical outer
+#'   Hessian is computed on every \code{outerTrustHybridEvery}-th call that
+#'   needs curvature (roughly every that many accepted steps), starting with the
+#'   first; the damped-BFGS update serves the calls in between.  \code{1} uses
+#'   the exact Hessian at every such call.
 #'
 #' @param outerTrustRestarts How many times \code{outerOpt="trust"} may
 #'   re-enter the trust region from its own reported solution when the Newton
@@ -1762,6 +1769,7 @@ foceiControl <- function(
   outerTrustMterm = NULL, # NULL -> outerTrustFterm
   outerTrustRelStep = 1e-3,
   outerTrustRestarts = 3L,
+  outerTrustHybridEvery = 5L,
   ##
   rhobeg = .2, #
   rhoend = NULL, #
@@ -2355,6 +2363,7 @@ foceiControl <- function(
     stop("'outerTrustRelStep' must be > 0", call. = FALSE)
   }
   checkmate::assertIntegerish(outerTrustRestarts, lower = 0, any.missing = FALSE, len = 1)
+  checkmate::assertIntegerish(outerTrustHybridEvery, lower = 1, any.missing = FALSE, len = 1)
   if (outerTrustHessian == "analytic" && .outerOptTxt %in% c("trust", "nlminb") && !isTRUE(fast)) {
     stop("outerTrustHessian=\"analytic\" requires fast=TRUE", call. = FALSE)
   }
@@ -2765,6 +2774,7 @@ foceiControl <- function(
     outerTrustMterm = outerTrustMterm,
     outerTrustRelStep = as.double(outerTrustRelStep),
     outerTrustRestarts = as.integer(outerTrustRestarts),
+    outerTrustHybridEvery = as.integer(outerTrustHybridEvery),
     ## BFGS
     abstol = abstol,
     reltol = reltol,

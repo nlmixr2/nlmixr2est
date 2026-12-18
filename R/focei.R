@@ -982,10 +982,6 @@ is.latex <- function() {
   .method
 }
 
-#' How often the hybrid curvature asks for the exact Hessian: every this many curvature calls
-#' @noRd
-.trustOuterHybridEvery <- 5L
-
 #' Curvature supplier for `outerOpt="trust"`
 #'
 #' Serves the requested source and falls back to the damped-BFGS update when it
@@ -995,7 +991,7 @@ is.latex <- function() {
 #' The BFGS update runs on every call that reaches here whatever source serves
 #' it, so the fallback starts from a matrix that already knows the problem
 #' rather than the identity.  `"hybrid"` is that update, reseeded from the exact
-#' Hessian on its first call and every `.trustOuterHybridEvery` calls after.
+#' Hessian on its first call and every `outerTrustHybridEvery` calls after.
 #' @param control the foceiControl list, with the `hessian` and `outerRecord`
 #'   entries the C++ driver adds
 #' @param fn,gr outer objective and gradient
@@ -1011,6 +1007,10 @@ is.latex <- function() {
   .state$b <- diag(length(lower))
   .state$calls <- 0L
   .state$curvatureCalls <- 0L
+  .every <- control$outerTrustHybridEvery
+  if (is.null(.every)) {
+    .every <- 5L
+  }
   .state$fallback <- FALSE
   # only a Hessian that was asked for by name says it was refused
   .quiet <- is.null(control$outerTrustHessian) || identical(control$outerTrustHessian, "auto")
@@ -1031,7 +1031,7 @@ is.latex <- function() {
     if (.state$method == "analytic") {
       .h <- .state$exact(x)
     } else if (.state$method == "hybrid") {
-      if (.state$curvatureCalls %% .trustOuterHybridEvery == 0L) {
+      if (.state$curvatureCalls %% .every == 0L) {
         .h <- .state$exact(x)
         # an indefinite exact Hessian serves this step but cannot seed the damped update
         if (!is.null(.h) && !inherits(try(chol(.h), silent = TRUE), "try-error")) {
