@@ -249,6 +249,10 @@
   refinement; their temporary etas had absorbed residual variability, so the
   fit matches FOCEi again (#1812).
 
+- A SAEM `mix()` fit with `mixProbMethod = "regress"` (the default) whose
+  classification leaves a component empty now warns that it used soft EM
+  instead, rather than falling back silently (#1923).
+
 ## Changed defaults
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now

@@ -4124,6 +4124,7 @@ public:
       if (!allPop) {
         mixProbRegress = 0;
         mixProbMethod = 1; // regularized
+        Rcpp::warning("mix() classification left a component empty; used soft EM");
       } else {
       mixWeights.zeros(N, nMix);
       for (int i = 0; i < N; i++) {

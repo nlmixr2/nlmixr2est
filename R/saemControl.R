@@ -357,7 +357,8 @@
 #'     loop / collapse by construction and is lower-bias; on heavily
 #'     overlapping components it is higher-variance (an early
 #'     misclassification is not revisited), so prefer `"regularized"` when
-#'     membership is genuinely uncertain.
+#'     membership is genuinely uncertain.  When the classification leaves a
+#'     component empty, the fit falls back to `"regularized"` with a warning.
 #'
 #'   * `"regularized"`: blend `mixProbPriorN` pseudo-subjects,
 #'     distributed per the initial mixing probability, into the
