@@ -288,7 +288,12 @@ nmTest({
     .ctl <- saemControl(print = 0, nBurn = 40, nEm = 40, seed = 1, nonMuThetaOpt = "nelderMead", calcTables = FALSE)
     .fLin <- suppressWarnings(nlmixr2(.lin2, .d, est = "saem", control = .ctl))
     .fOde <- suppressWarnings(nlmixr2(.ode2, .d, est = "saem", control = .ctl))
-    expect_equal(unname(.fLin$parFixedDf$Estimate), unname(.fOde$parFixedDf$Estimate), tolerance = 0.1)
+    # cp and Reff observations land on the endpoints after peripheral1; the dose on depot
+    .ds <- .fLin$dataSav
+    expect_equal(sort(unique(.ds$CMT[.ds$EVID == 0])), c(5, 6))
+    expect_equal(unique(.ds$CMT[.ds$EVID != 0]), 2)
+    # per parameter: a vector tolerance would hide one parameter off by ~1
+    expect_lt(max(abs(.fLin$parFixedDf$Estimate - .fOde$parFixedDf$Estimate)), 0.1)
   })
   test_that("saem fits a linCmt() model whose endpoint is itself an ODE state like the all-ODE model", {
     # the translated data number an observation on the state R as 1, but rxode2
@@ -362,7 +367,11 @@ nmTest({
     .ctl <- saemControl(print = 0, nBurn = 40, nEm = 40, seed = 1, nonMuThetaOpt = "nelderMead", calcTables = FALSE)
     .fLin <- suppressWarnings(nlmixr2(.mk(TRUE), .d, est = "saem", control = .ctl))
     .fOde <- suppressWarnings(nlmixr2(.mk(FALSE), .d, est = "saem", control = .ctl))
-    expect_equal(unname(.fLin$parFixedDf$Estimate), unname(.fOde$parFixedDf$Estimate), tolerance = 0.1)
+    # R observations stay on the state R (1), cp lands after peripheral1; the dose on depot
+    .ds <- .fLin$dataSav
+    expect_equal(sort(unique(.ds$CMT[.ds$EVID == 0])), c(1, 5))
+    expect_equal(unique(.ds$CMT[.ds$EVID != 0]), 2)
+    expect_lt(max(abs(.fLin$parFixedDf$Estimate - .fOde$parFixedDf$Estimate)), 0.1)
   })
   test_that("a pure 2-compartment linCmt() model with two endpoints matches the all-ODE model", {
     # without ODEs rxode2 numbers the endpoints after depot/central, so the data
