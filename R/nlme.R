@@ -469,10 +469,11 @@ nlmeControl <- nlmixr2NlmeControl
       c(.f, .add, .prop, .pow)
     }
   } else {
-    # varConstProp: sd = sigma * sqrt(const^2 + (prop * f)^2)
+    # varConstProp: sd = sigma * sqrt(const^2 + (prop * f)^2); nlme keeps
+    # const > 0 but leaves prop's sign free, and the ui needs a non-negative sd
     if (.errType == "add + prop") {
       .w <- which(ui$iniDf$err == "prop")
-      .prop <- setNames(nlme$sigma * .nlmePars[["prop"]], ui$iniDf$name[.w])
+      .prop <- setNames(abs(nlme$sigma * .nlmePars[["prop"]]), ui$iniDf$name[.w])
       c(.f, .add, .prop)
     } else {
       stop("add+prop combined2 does not support nlme power currently", call. = FALSE)

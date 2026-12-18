@@ -233,7 +233,7 @@ nlmixr2.function <- function(
 ) {
   on.exit(.nlmixr2clearPipe())
   .args <- as.list(match.call(expand.dots = TRUE))[-1]
-  .uif <- rxode2::rxode2(object)
+  .uif <- .nmWithoutJit(rxode2::rxode2(object))
   .uif <- rxode2::rxUiDecompress(.uif)
   # `rxode2(object)` sees only the symbol `object`; name the model from the
   # expression the user wrote, the way `rxode2()` itself would
