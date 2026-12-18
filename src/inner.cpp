@@ -9450,6 +9450,8 @@ struct OuterCols {
   bool hasA3() const { return !f3.empty() || !lap.U3.empty(); }
   int nd = 0;
   bool hasR = false, hasT = false;
+  // a floored log/boxCox row has a constant f: its f derivatives are zeroed rather than the subject declined (#2055)
+  bool floorConst = false;
   int predf = -1, rvarf = -1, nsig = 0;
   std::vector<int> f1, f2, iiF, jjF, fDirIdx;
   std::vector<int> f3, i3, j3, k3;   // 3rd-order eta block d3 ll/(deta deta ddir), when built
@@ -9903,6 +9905,7 @@ static void loadGradPooledSetupList(List st) {
     if (R_finite(v) && v > 0) G.ebeSkipTol = v;
   }
   if (st.containsElementNamed("canVanish"))  G.canVanish = as<bool>(st["canVanish"]);
+  if (st.containsElementNamed("floorConst")) G.floorConst = as<bool>(st["floorConst"]);
   if (st.containsElementNamed("thPos"))      G.thPos = _ivFrom(st["thPos"]);
   if (st.containsElementNamed("gMap"))       G.gMap  = _ivFrom(st["gMap"]);
   if (st.containsElementNamed("gFold"))      G.gFold = _ivFrom(st["gFold"]);
@@ -19863,6 +19866,7 @@ struct VaeOuterE {
   arma::mat trans;              // [no, 4] yj/lambda/low/hi when the model has one
   arma::vec cs;                 // per-subject covariate scales (rx_cs_), read at the first obs
   arma::uvec rFloored;          // [no] 1 where R was floored (outerReadRowRFloored)
+  arma::uvec fClamped;          // rows whose transformed f is floored (constant): their f derivatives are zero
   int nobs = 0;
   bool ok = false;
 };
@@ -21574,15 +21578,34 @@ static bool outerEFinite(const OuterCols &C, const VaeOuterE &E) {
 // same per-subject finite-difference fallback a failed augmented solve already
 // uses -- that differences the ACTUAL (clamped) objective, so it stays
 // consistent with it at exactly the rows where the analytic assembly cannot.
-static bool outerETransClamped(const VaeOuterE &E, int nobs) {
+static bool outerETransClampedRow(const VaeOuterE &E, int ko) {
+  int _tYj0 = (int)E.trans(ko, 0), _tDist = 0, _tTrans = 0;
+  _splitYj(&_tYj0, &_tDist, &_tTrans);
+  if (_tTrans != 0 && _tTrans != 3) return false;   // not boxCox(0) or log/lnorm(3)
+  double _rawF = _powerDi(E.f[ko], E.trans(ko, 1), (int)E.trans(ko, 0),
+                          E.trans(ko, 2), E.trans(ko, 3));
+  return !R_finite(_rawF) || _rawF <= _eps;
+}
+// With C.floorConst (a fixed transform, R not moving with f) a row at the floor itself
+// (tbsPredFloored: exact, so a small positive f keeps its derivative) is constant in every
+// direction: its f derivatives are zero (#2055), the subject keeps the analytic gradient and the
+// rows go to E.fClamped.  Without it a clamped row declines the subject, as above.
+static bool outerETransClamped(const OuterCols &C, VaeOuterE &E, int nobs) {
+  std::vector<arma::uword> rows;
   for (int ko = 0; ko < nobs; ++ko) {
-    int _tYj0 = (int)E.trans(ko, 0), _tDist = 0, _tTrans = 0;
-    _splitYj(&_tYj0, &_tDist, &_tTrans);
-    if (_tTrans != 0 && _tTrans != 3) continue;   // not boxCox(0) or log/lnorm(3)
-    double _rawF = _powerDi(E.f[ko], E.trans(ko, 1), (int)E.trans(ko, 0),
-                            E.trans(ko, 2), E.trans(ko, 3));
-    if (!R_finite(_rawF) || _rawF <= _eps) return true;
+    if (!R_finite(E.f[ko]) || !R_finite(E.trans(ko, 0))) continue;   // (judged by outerEFinite)
+    if (!C.floorConst) {
+      if (outerETransClampedRow(E, ko)) return true;
+    } else if (tbsPredFloored(E.f[ko], E.trans(ko, 1), (int)E.trans(ko, 0), E.trans(ko, 2), E.trans(ko, 3))) {
+      rows.push_back((arma::uword)ko);
+    }
   }
+  for (arma::uword ko : rows) {
+    E.a.row(ko).zeros();
+    for (arma::uword k = 0; k < E.A.n_slices; ++k) E.A.slice(k).row(ko).zeros();
+    if (E.A3.n_rows == E.a.n_rows) E.A3.row(ko).zeros();
+  }
+  if (!rows.empty()) E.fClamped = arma::uvec(rows);
   return false;
 }
 
@@ -21635,9 +21658,10 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
   // zeroed), so short of that invariant the is_finite() scan below reads uninitialized
   // memory.  The result would still be correct -- ok is false either way -- but the read
   // itself is undefined, and it is exactly what a sanitizer build is for.
-  bool fin = (ko == nobs) && outerEFinite(C, E);
-  if (fin && C.hasT && outerETransClamped(E, nobs)) fin = false;
-  return fin;
+  E.fClamped.reset();
+  if (ko != nobs) return false;
+  if (C.hasT && outerETransClamped(C, E, nobs)) return false;
+  return outerEFinite(C, E);
 }
 
 // Size E's buffers for nobs observations of the model described by C.
@@ -21653,6 +21677,7 @@ static void outerAllocE(VaeOuterE &E, const OuterCols &C, int nobs, int neta) {
     }
   }
   if (C.hasT) E.trans.zeros(nobs, 4);
+  E.fClamped.reset();
 }
 
 // TEST HOOK (removable): the 0-based ids in NLMIXR2EST_OUTER_FAIL_ID (comma-separated);
@@ -23909,6 +23934,7 @@ static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, con
   }
   if ((int)R0.n_elem != nobs ||
       !foceiAdjLd(S.K, E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, R0, S.floored, *X.Oi, M.foce, M.live)) return -1;
+  foceiAdjZeroF(S.K, E.fClamped);   // a floored f has no seeds (its output gradients are not finite there)
   for (int l = 0; l <= neta; ++l)   // the q Hessian-row sets, then A'
     adjSeeds(l < neta ? arma::mat(S.K.seedS.slice(l)) : S.K.seedA, nOut, outSeed + (size_t)l * nobs * nOut);
   return neta + 1;
@@ -23947,6 +23973,7 @@ static void adjCbReadEta(int cSub, int nSet, int neta, int nAdj, int np, const d
   const arma::vec ehat = X.ebes->row(cSub).t();
   const arma::vec rhs = Q.row(neta).cols(nAdj, nAdj + neta - 1).t() + 2.0 * (*X.Oi) * ehat;
   if (!foceiAdjMu(S.K, E.a, E.aR, H, rhs, S.floored, M.foce, M.foce && M.E0 != nullptr, M.live)) return;
+  foceiAdjZeroF(S.K, E.fClamped);
   S.lam.reset();
   if (_lagMode > 0 && !M.live) adjCbLam(H, ehat, *X.Oi, E, M.foce, S);
   // the swept thetas: A's quadratures less mu_l times the H sets'
@@ -32975,6 +33002,7 @@ static int hsSeed(int cSub, int nobs, double *outSeed, int *pairSet, const HsCtx
   E.nobs = nobs;
   std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(odeSlotOuter)));
   if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, ne, nobs, lhs.data(), E)) return -1;
+  if (!E.fClamped.is_empty()) return -1;   // the sweep's f seeds are not zeroed at a floored f
   E.ok = true;
   if (X.agq != 0) return hsSeedAgq(cSub, nobs, nOut, outSeed, pairSet, X, E);
   if (X.popPass) return hsSeedPop(cSub, nobs, nOut, outSeed, pairSet, X);

@@ -204,6 +204,12 @@
           },
           ebeSkipTol = 1e-3, ## looser first-iteration "already stationary?" test
           dependsF0 = isTRUE(st$ef$dependsF0),
+          ## a log/boxCox floor makes f constant on its row: zero the row's f derivatives
+          ## when R cannot move with f and no lambda is estimated (#2055)
+          floorConst = !.isLL &&
+            length(st$dir$lamNames) == 0L &&
+            length(ui$predDf$errType) > 0L &&
+            all(as.character(ui$predDf$errType) == "add"),
           canVanish = isTRUE(st$ef$canVanish),
           thPos = .thPos,
           gMap = .gMap,
