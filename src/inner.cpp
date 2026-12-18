@@ -4386,6 +4386,12 @@ struct FoceiInnerResult {
   bool isFinite() const { return R_FINITE(value) && gradient.is_finite(); }
 };
 
+// lhs index of a name in a registered model's slot, or `fallback` when the model has no such output
+static int lhsIndexOr(int slot, const char *nm, int fallback) {
+  const int i = odeSwapLhsIndex(slot, nm);
+  return i < 0 ? fallback : i;
+}
+
 static bool conditionalInnerPartials(rx_solving_options_ind *ind, int kk2,
                                      int ne, const double *lhs, double *cp, double &value) {
   int p = op_focei.hess2PredOffset;
@@ -19263,8 +19269,7 @@ Environment foceiFitCpp_(Environment e){
           op_focei.hess2Nlhs = odeSwapNlhs(odeSlotHess2);
           // the second-order model's own rx_pred_ (the conditional score and Hessian read the f, r and their eta
           // derivatives from there; the inner model may be the adjoint model, whose lhs order is another)
-          const int h2p = odeSwapLhsIndex(odeSlotHess2, "rx_pred_");
-          op_focei.hess2PredOffset = h2p < 0 ? op_focei.predOffset : h2p;
+          op_focei.hess2PredOffset = lhsIndexOr(odeSlotHess2, "rx_pred_", op_focei.predOffset);
           op_focei.predHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2pred_1_1__");
           op_focei.varianceHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2r_1_1__");
           op_focei.hess2AllRows = odeSwapLhsIndex(odeSlotHess2, "rx_ecAdv_") >= 0;
