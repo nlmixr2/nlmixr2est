@@ -788,12 +788,17 @@ test_that("outerOpt='trust' fits and consumes the analytic outer Hessian", {
   expect_equal(fitB$env$optReturn$hessianEvaluations, 0L)
   expect_equal(fitB$objf, fitA$objf, tolerance = 1e-3)
 
-  # the default ("auto") is the hybrid: the exact Hessian only now and then, the same optimum
+  # the default ("auto") is the BFGS update: no Hessian is asked for, the same optimum
   fitD <- .nlmixr(model, d, "focei", ctl(fast = TRUE))
-  expect_gt(fitD$env$optReturn$hessianEvaluations, 0L)
-  expect_lt(fitD$env$optReturn$hessianEvaluations, fitA$env$optReturn$hessianEvaluations)
-  expect_false(fitD$env$optReturn$hessianFallback)
+  expect_equal(fitD$env$optReturn$hessianEvaluations, 0L)
   expect_equal(fitD$objf, fitA$objf, tolerance = 1e-3)
+
+  # the hybrid asks for the exact Hessian only now and then, the same optimum
+  fitH <- .nlmixr(model, d, "focei", ctl(fast = TRUE, outerTrustHessian = "hybrid"))
+  expect_gt(fitH$env$optReturn$hessianEvaluations, 0L)
+  expect_lt(fitH$env$optReturn$hessianEvaluations, fitA$env$optReturn$hessianEvaluations)
+  expect_false(fitH$env$optReturn$hessianFallback)
+  expect_equal(fitH$objf, fitA$objf, tolerance = 1e-3)
 
   # ... and it reaches the same optimum as the shipping outer optimizer
   fitN <- .nlmixr(
@@ -869,7 +874,7 @@ test_that("outerOpt='trust' reaches the optimum from a start that floors an omeg
   expect_true(fitT$env$optReturn$converged)
 })
 
-test_that("outerTrustHessian = \"auto\" is the hybrid, \"bfgs\" never asks for the exact Hessian", {
+test_that("outerTrustHessian = \"auto\" is the BFGS update, \"hybrid\" reseeds from the exact Hessian", {
   .fn <- function(x) sum(x^2)
   .gr <- function(x) 2 * x
   .box <- c(-Inf, -Inf)
@@ -880,15 +885,22 @@ test_that("outerTrustHessian = \"auto\" is the hybrid, \"bfgs\" never asks for t
     .seen$calls <- .seen$calls + 1L
     diag(2) * 2
   }
-  .c <- .trustOuterCurvature(list(outerTrustHessian = "bfgs", fast = TRUE, hessian = .hess), .fn, .gr, 1e-3, .box, .hi)
-  expect_identical(.c$method, "bfgs")
-  .c$hessian(c(1, 1), .gr(c(1, 1)))
-  expect_identical(.c$calls, 0L)
-  expect_identical(.seen$calls, 0L)
-  for (.m in c("auto", "hybrid")) {
+  for (.m in c("auto", "bfgs")) {
     .c <- .trustOuterCurvature(list(outerTrustHessian = .m, fast = TRUE, hessian = .hess), .fn, .gr, 1e-3, .box, .hi)
-    expect_identical(.c$method, "hybrid", info = .m)
+    expect_identical(.c$method, "bfgs", info = .m)
+    .c$hessian(c(1, 1), .gr(c(1, 1)))
+    expect_identical(.c$calls, 0L, info = .m)
   }
+  expect_identical(.seen$calls, 0L)
+  .c <- .trustOuterCurvature(
+    list(outerTrustHessian = "hybrid", fast = TRUE, hessian = .hess),
+    .fn,
+    .gr,
+    1e-3,
+    .box,
+    .hi
+  )
+  expect_identical(.c$method, "hybrid")
   .c <- .trustOuterCurvature(
     list(outerTrustHessian = "analytic", fast = TRUE, hessian = .hess),
     .fn,
@@ -900,16 +912,6 @@ test_that("outerTrustHessian = \"auto\" is the hybrid, \"bfgs\" never asks for t
   expect_identical(.c$method, "analytic")
   expect_equal(.c$hessian(c(1, 1), .gr(c(1, 1))), diag(2) * 2)
   expect_identical(.seen$calls, 1L)
-  # the adjoint gradient has no exact Hessian to reseed from
-  .c <- .trustOuterCurvature(
-    list(outerTrustHessian = "auto", fast = TRUE, adjointGrad = TRUE, hessian = .hess),
-    .fn,
-    .gr,
-    1e-3,
-    .box,
-    .hi
-  )
-  expect_identical(.c$method, "bfgs")
   # without fast = TRUE there is no exact Hessian: BFGS, said only when asked for by name
   expect_identical(.trustOuterMethod(list(outerTrustHessian = "auto", fast = FALSE)), "bfgs")
   expect_warning(
@@ -997,6 +999,8 @@ test_that("the hybrid reseeds BFGS from the exact Hessian on its first call and 
 })
 
 test_that("a refused exact Hessian under \"auto\" continues on BFGS without a note", {
+  # "auto" asks for the exact Hessian only with the one-sweep option
+  withr::local_options(nlmixr2est.outerHessianSweep = TRUE)
   .fn <- function(x) sum(x^2)
   .gr <- function(x) 2 * x
   .refuse <- function(x, relStep) stop("analytical outer Hessian unavailable (status -4)")

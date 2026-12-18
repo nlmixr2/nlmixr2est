@@ -247,8 +247,8 @@ nmTest({
       .n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust", outerTrustHessian = "analytic")),
       .full
     )
-    # trust's "auto" curvature is the hybrid, which reseeds from the exact Hessian
-    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust")), .full)
+    # trust's "auto" curvature is the BFGS update: no theta-theta rows; the hybrid reseeds from them
+    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust")), .min)
     expect_equal(
       .n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust", outerTrustHessian = "hybrid")),
       .full
@@ -281,7 +281,7 @@ nmTest({
     .custom <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       list(x = par, convergence = 0L, message = "custom")
     }
-    expect_true(.w(foceiControl(fast = TRUE, outerOpt = "trust")))
+    expect_false(.w(foceiControl(fast = TRUE, outerOpt = "trust")))
     expect_true(.w(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "hybrid")))
     expect_false(.w(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "hybrid")))
     withr::with_options(
@@ -319,7 +319,11 @@ nmTest({
       .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")),
       .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))
     )
-    expect_identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "trust")))
+    expect_identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "hybrid")))
+    expect_identical(
+      .dg(foceiControl(fast = TRUE, outerOpt = "trust")),
+      .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))
+    )
   })
 
   test_that("the analytic outer Hessian agrees with finite differences of the analytic gradient, also after a gradient-only fit of the model", {

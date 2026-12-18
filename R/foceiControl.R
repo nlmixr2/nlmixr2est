@@ -411,9 +411,9 @@
 #'     \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 #'     \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 #'     \code{foceif}) default this to \code{TRUE}.  With the default
-#'     \code{outerOpt="trust"} the curvature is the damped-BFGS update reseeded
-#'     from the exact outer Hessian (\code{outerTrustHessian="auto"}); the exact
-#'     outer Hessian at every iteration is \code{outerTrustHessian="analytic"}.
+#'     \code{outerOpt="trust"} the curvature comes from the damped-BFGS update
+#'     (\code{outerTrustHessian="auto"}); the exact outer Hessian is
+#'     \code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.
 #' @param sensPrune When \code{TRUE}, the inner and outer
 #'   sensitivity models leave out structurally zero sensitivity states (zero
 #'   initial value, no direct parameter term and depending only on other zero
@@ -721,8 +721,8 @@
 #'   for supported Gaussian FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients only if
 #'   curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 #'   (\pkg{RcppTrust}) built on that same Hessian; see
-#'   \code{outerTrustHessian}; it is the default for fast FOCEi (with the
-#'   hybrid curvature unless \code{outerTrustHessian} says otherwise).  A parameter
+#'   \code{outerTrustHessian}; it is the default for fast FOCEi (with the BFGS
+#'   curvature unless \code{outerTrustHessian} says otherwise).  A parameter
 #'   whose steps keep leaving the box is held on its bound.  Other optimizers
 #'   can be added with [foceiOuterOptRegister()]; \code{outerOpt} may also be
 #'   an optimizer function itself.
@@ -736,7 +736,8 @@
 #' @param outerTrustHessian Curvature source for \code{outerOpt="trust"} or \code{"nlminb"}.
 #'   For \code{"nlminb"}, \code{"auto"}, \code{"hybrid"} and \code{"bfgs"} leave
 #'   curvature to its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
-#'   For \code{"trust"}, \code{"auto"} (default) is \code{"hybrid"} for now: the
+#'   For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}, which reached
+#'   the exact-Hessian optimum in less time.  \code{"hybrid"} is the
 #'   damped-BFGS update reseeded from the analytical outer Hessian on its first
 #'   curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
 #'   uses the analytical outer Hessian at every iteration.  Both require
@@ -766,8 +767,7 @@
 #'   Hessian, and used for the \code{outerTrustHessian="fd"} gradient
 #'   difference and the BFGS end-point check.
 #'
-#' @param outerTrustHybridEvery For \code{outerTrustHessian="hybrid"} (the
-#'   \code{"auto"} default of \code{outerOpt="trust"}), the analytical outer
+#' @param outerTrustHybridEvery For \code{outerTrustHessian="hybrid"}, the analytical outer
 #'   Hessian is computed on every \code{outerTrustHybridEvery}-th call that
 #'   needs curvature (roughly every that many accepted steps), starting with the
 #'   first; the damped-BFGS update serves the calls in between.  \code{1} uses

@@ -968,16 +968,9 @@ is.latex <- function() {
     }
     if (.method %in% c("analytic", "hybrid", "auto")) .method <- "bfgs"
   } else if (.method == "auto") {
-    # the BFGS update reseeded from the exact Hessian, for now; the one-sweep exact Hessian (an opt-in
-    # option) is cheap, so it serves every iteration
-    # the adjoint gradient builds no theta-theta rows, so there is no exact Hessian to reseed from
-    .method <- if (.foceiOuterAutoExact()) {
-      "analytic"
-    } else if (isTRUE(control$adjointGrad)) {
-      "bfgs"
-    } else {
-      "hybrid"
-    }
+    # BFGS reached the exact-Hessian optimum in less time than the hybrid; the one-sweep exact Hessian
+    # (an opt-in option) is cheap, so it serves every iteration
+    .method <- if (.foceiOuterAutoExact()) "analytic" else "bfgs"
   }
   .method
 }
