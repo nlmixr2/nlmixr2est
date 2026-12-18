@@ -146,6 +146,12 @@
 
 ## Bug fixes
 
+- Fix: `est = "laplace"` with a `linCmt()` model and `fast = TRUE` (the exact inner Hessian) gave a wrong
+  objective and a wrong outer gradient (example: 134.98 instead of 412.49 for the same model written as ODEs, and an
+  outer fit that ended on the derivative-free fallback).  The `linCmt()` outer model no longer carries a third-order
+  block (its derivative was silently 0); its dH/dX is differenced through the second-order model.  When the first
+  analytic outer gradient declines, the message now names the site and the reason.
+
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
