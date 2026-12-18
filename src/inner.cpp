@@ -15852,7 +15852,9 @@ static void foceiFdGill83fn(double *fp, double *theta, int, int) {
 // Wright (1983) optimal-interval routine gill83 -- the SAME infrastructure foceiCalcR uses
 // for the theta gradient/Hessian steps (it grows the step until the 2nd-difference
 // condition error sits in [0.001, 0.1]).  Returns the accepted central step `hphif`, or
-// NA_REAL if gill83 fails (caller falls back to a step-doubling search).
+// NA_REAL if gill83 found no interval (caller falls back to a step-doubling search).
+// Code 2 (first-derivative error over 50% of the slope) is accepted: at the estimates the
+// slope is ~0, so it always fails there, while its interval is chosen for the curvature.
 // covKnobs takes the covariance-stage settings (hessEps, gillKcov, gillStepCov,
 // gillFtolCov), as the theta-only stage does, instead of the estimation's.  d2Seed, a
 // second-derivative estimate along i, seeds the search (gill83).
@@ -15868,13 +15870,16 @@ static double foceiFdGillStep(const FdFullCtx &c, int i, const std::vector<doubl
     gill83(&hf, &hphif, &df, &df2, &ef, xg.data(), i,
            op_focei.gillRtol, op_focei.gillK, op_focei.gillStep, op_focei.gillFtol,
            -1, foceiFdGill83fn, 0, f0, d2Seed);
-  return (gret == 1 && R_FINITE(hphif) && hphif > 0) ? hphif : NA_REAL;
+  // with fTol != 0 a code 2 hands back the slope's fallback trial instead
+  double fTol = covKnobs ? op_focei.gillFtolCov : op_focei.gillFtol;
+  bool ok = gret == 1 || (gret == 2 && fTol == 0);
+  return (ok && R_FINITE(hphif) && hphif > 0) ? hphif : NA_REAL;
 }
 
 // The full FD's objective for fdHessian; foceiCalcRFdFull's FdFullStateGuard
 // re-installs the base point.  With x0 set, a point that moves one coordinate k from
 // x0 also keeps each subject's -2LL there, keyed by (k, x[k]): the S matrix's x +/- h
-// probes are among the R stencil's points and need not be solved again.  Every probe
+// and x +/- 2h probes are among the R stencil's points and need not be solved again.  Every probe
 // re-optimizes the ETAs from eta-hat (CovEtaStart), so a point's values do not depend
 // on when it was evaluated.
 struct FdFullHessObj : FdHessObj {
@@ -15918,8 +15923,10 @@ static bool foceiFdLikById(arma::vec &out) {
 
 // full natural-scale cross-product (OPG) S = 0.25 * sum_i g_i g_i^T, with per-subject
 // central-difference gradients g_i over the SAME parameters and accepted steps `h` as
-// the full Hessian.  Matches the native foceiS convention (S = 0.25*sum, paired with
-// R = 0.5*Hessian), so Rinv * S * Rinv reproduces the native sandwich scale over the full
+// the full Hessian: 5-point where x +/- 2h can be evaluated (the 5-point R diagonal's
+// own points; a step-doubling coordinate solves them), as the Gill steps are too wide
+// for a 3-point difference.  Matches the native foceiS convention (S = 0.25*sum, paired
+// with R = 0.5*Hessian), so Rinv * S * Rinv reproduces the native sandwich scale over the full
 // theta+sigma+Omega parameter set.  Returns false on any non-finite probe or if the
 // per-subject contributions are unavailable (foceiFdLikById), keeping the native cov.
 // The per-subject -2LL at x, from `axis` when the stencil already evaluated it there.
@@ -15940,7 +15947,7 @@ static bool foceiFdSFull(const FdFullCtx &c, const std::vector<double> &x0,
                          const std::vector<double> &h, arma::mat &S,
                          const std::map<std::pair<int, double>, arma::vec> *axis = nullptr) {
   int np = c.nth + c.nom;
-  arma::vec lp, lm;
+  arma::vec lp, lm, lp2, lm2;
   arma::mat G;
   for (int j = 0; j < np; ++j) {
     std::vector<double> xp = x0, xm = x0;
@@ -15949,7 +15956,14 @@ static bool foceiFdSFull(const FdFullCtx &c, const std::vector<double> &x0,
     if (!foceiFdLikAt(c, xm, j, axis, lm)) return false;
     if (G.n_rows == 0) G.zeros(lp.n_elem, np);
     if (lp.n_elem != G.n_rows || lm.n_elem != G.n_rows) return false;
-    G.col(j) = (lp - lm) / (2.0 * h[j]);
+    // the same x0 + 2h the 5-point diagonal took, so the axis lookup matches to the bit
+    xp[j] = x0[j] + 2.0*h[j]; xm[j] = x0[j] - 2.0*h[j];
+    if (foceiFdLikAt(c, xp, j, axis, lp2) && foceiFdLikAt(c, xm, j, axis, lm2) &&
+        lp2.n_elem == G.n_rows && lm2.n_elem == G.n_rows) {
+      G.col(j) = (8.0*(lp - lm) - (lp2 - lm2)) / (12.0 * h[j]);
+    } else {
+      G.col(j) = (lp - lm) / (2.0 * h[j]);
+    }
   }
   if (G.n_rows == 0) return false;
   S = 0.25 * (G.t() * G);
@@ -16378,7 +16392,8 @@ static bool foceiFdFullTryGrad(Environment e, const FdFullCtx &c, const std::vec
 // The full stage about the fit: a step search per coordinate (the estimation's settings,
 // or with covKnobs the covariance stage's), R = H/2 by the shared stencil (a coordinate
 // whose search fails takes the step-doubling diagonal and its step), and S from the
-// per-subject values at the stencil's own x +/- h points.  The live state is restored.
+// per-subject values at the stencil's own x +/- h and x +/- 2h points.  The live state
+// is restored.
 static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullResult &res) {
   if (op_focei.neta <= 0) return false;
   FdFullCtx &c = res.c;

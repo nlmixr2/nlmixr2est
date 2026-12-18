@@ -401,6 +401,8 @@ test_that("the full FD stage moves a same() copy with its master (#1316)", {
   }
   .x0 <- .fit$env$.fdFullX0[5]
   .h <- .fit$env$.fdFullH[5]
-  .r <- 0.5 * (.ofv(.x0 + .h) - 2 * .ofv(.x0) + .ofv(.x0 - .h)) / .h^2
-  expect_equal(.R[5, 5], .r, tolerance = 0.03)
+  # the stage's 5-point stencil: at the Gill step a 3-point one is off by its truncation
+  .o <- vapply(c(2, 1, 0, -1, -2), function(k) .ofv(.x0 + k * .h), numeric(1))
+  .r <- 0.5 * (-.o[1] + 16 * .o[2] - 30 * .o[3] + 16 * .o[4] - .o[5]) / (12 * .h^2)
+  expect_equal(.R[5, 5], .r, tolerance = 0.01)
 })
