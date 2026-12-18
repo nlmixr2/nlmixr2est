@@ -130,7 +130,7 @@
   .info[.use, .use] <- .info[.use, .use] + 0.5 * .hp
   .new <- tryCatch(solve(.info), error = function(e) NULL)
   if (is.null(.new) || !all(is.finite(diag(.new))) || any(diag(.new) <= 0)) {
-    warning("prior curvature left the covariance not positive definite", call. = FALSE)
+    .covWarn("prior curvature left the covariance not positive definite")
     return(NULL)
   }
   .ret <- cov
@@ -159,7 +159,7 @@
   }
   .lab <- tryCatch(as.character(fit$covMethod), error = function(e) "")
   if (length(.lab) == 1L && grepl("(^|[^a-z])s([^a-z]|$)", .lab)) {
-    warning("prior curvature not added to a sandwich covariance", call. = FALSE)
+    .covWarn("prior curvature not added to a sandwich covariance")
     return(invisible(FALSE))
   }
   .new <- .likPenaltyCovPriorAdd(.cov, .pt)
