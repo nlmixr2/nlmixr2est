@@ -3408,6 +3408,47 @@ struct LikInner0DensityOnly {
 static std::atomic<int> _likDensityOnlyN(0);
 int likDensityOnlyN() { return _likDensityOnlyN.load(std::memory_order_relaxed); }
 
+static std::atomic<int> _likInner0TrialDepth(0);
+static std::atomic<int> _likTrialRelaxN(0);
+static std::atomic<int> _likTrialScopeN(0);
+void likInner0TrialBegin() {
+  _likInner0TrialDepth.fetch_add(1, std::memory_order_relaxed);
+  _likTrialScopeN.fetch_add(1, std::memory_order_relaxed);
+}
+void likInner0TrialEnd() { _likInner0TrialDepth.fetch_sub(1, std::memory_order_relaxed); }
+int likTrialRelaxN() { return _likTrialRelaxN.load(std::memory_order_relaxed); }
+int likTrialScopeN() { return _likTrialScopeN.load(std::memory_order_relaxed); }
+
+// Solve `slot` for one subject, retrying a bad solve with only this subject's
+// tolerance loosened (the global factor races under a subject-parallel loop) and
+// putting the factor back afterwards: the loosening ends with this solve.
+static inline int likInner0ScopedRetry(rx_solving_options *op, rx_solving_options_ind *ind,
+                                       int slot, int rxId) {
+  struct TolRestore {
+    rx_solving_options_ind *ind; double tol0;
+    ~TolRestore() { setIndTolFactor(ind, tol0); }
+  } restore{ind, getIndTolFactor(ind)};
+  DensityRetryHooks hk;
+  int sticky = 0;
+  return odeSwapSolveRetry(op, ind, sticky, [&]{ odeSwapSolveInd(slot, rxId); },
+                           foceiRetryOpts(odeRelaxInd), hk);
+}
+
+// The inner-model solve.  A trial point's retry must not loosen the tolerances
+// the rest of the fit solves at (#1940), so it is scoped to the subject.
+static inline int likInner0InnerSolve(rx_solving_options *op, rx_solving_options_ind *ind,
+                                      focei_ind *fInd, int rxId) {
+  if (_likInner0TrialDepth.load(std::memory_order_relaxed) > 0) {
+    int j = likInner0ScopedRetry(op, ind, odeSlotInner, rxId);
+    if (j > 0) _likTrialRelaxN.fetch_add(1, std::memory_order_relaxed);
+    return j;
+  }
+  FoceiRetryHooks hk;
+  return odeSwapSolveRetry(op, ind, fInd->stickyRecalcN2,
+                           [&]{ odeSwapSolveInd(odeSlotInner, rxId); },
+                           foceiRetryOpts(odeRelaxGlobal), hk);
+}
+
 static inline bool likDensityBaseOk() {
   return op_focei.fo == 0 && op_focei.neta > 0 && op_focei.predFOffset < 0 &&
     _nlmixrNContrib == 0 && !op_focei.freezeOde;
@@ -3523,21 +3564,12 @@ double likInner0(double *eta, int id) {
       // subject (the global factor races in the parallel E-step) and only for this
       // solve: its own counter, and the subject's factor is put back afterwards.
       neqGuard.reset(new OdeSwapScope(dSlot, ind, op));
-      DensityRetryHooks _hk;
-      const double _tol0 = getIndTolFactor(ind);
-      int _sticky = 0;
-      j = odeSwapSolveRetry(op, ind, _sticky,
-                            [&]{ odeSwapSolveInd(dSlot, _rxId); },
-                            foceiRetryOpts(odeRelaxInd), _hk);
-      setIndTolFactor(ind, _tol0);
+      j = likInner0ScopedRetry(op, ind, dSlot, _rxId);
       predSolve = true;
       _likDensityOnlyN.fetch_add(1, std::memory_order_relaxed);
     } else if (fInd->doFD == 0) {
       neqGuard.reset(new OdeSwapScope(odeSlotInner, ind, op));
-      FoceiRetryHooks _hk;
-      j = odeSwapSolveRetry(op, ind, fInd->stickyRecalcN2,
-                            [&]{ odeSwapSolveInd(odeSlotInner, _rxId); },
-                            foceiRetryOpts(odeRelaxGlobal), _hk);
+      j = likInner0InnerSolve(op, ind, fInd, _rxId);
     } else {
       // Inner sensitivity solve failed; fall back to perturbing the simpler
       // prediction model, keeping the neq override alive through likInner0's
@@ -4850,14 +4882,24 @@ static int _lagMode = 0;
 static bool _lagAuto = false;          // option unset: the multiplier is stored only where the correction applies
 static std::vector<double> _lagU;      // nsub x neta, row i = u of subject i
 static std::vector<char> _lagHave;
+// log det H of subject i at the gradient call that gave u (NA: not known); the multiplier belongs to that point only
+static std::vector<double> _lagPi;
+// log det H of the last objective evaluation (the gradient call's, if it gives none)
+static std::vector<double> _lagPiLast;
 // the correction 0.5 u' lp the last objective evaluation of each subject added to its lik
 static std::vector<double> _lagCorr;
 static void lagReserve(int nsub, int neta) {
   if (_lagU.size() != (size_t)nsub * (size_t)neta) {
     _lagU.assign((size_t)nsub * (size_t)neta, 0.0);
+    _lagPi.assign((size_t)nsub, NA_REAL);
     _lagHave.assign((size_t)nsub, 0);
   }
+  if (_lagPiLast.size() != (size_t)nsub) _lagPiLast.assign((size_t)nsub, NA_REAL);
   if (_lagCorr.size() != (size_t)nsub) _lagCorr.assign((size_t)nsub, 0.0);
+}
+// room for each subject's log det H before an objective evaluation, so the first multiplier has its point's
+static void lagPiLastReserve(int nsub) {
+  if (_lagMode > 0 && nsub > 0 && _lagPiLast.size() != (size_t)nsub) _lagPiLast.assign((size_t)nsub, NA_REAL);
 }
 // no multiplier is in use: the objective is the plain one until the next gradient call stores them again
 static void lagClear() {
@@ -4868,11 +4910,13 @@ static void lagClear() {
 static void lagOff() {
   _lagMode = 0; _lagAuto = false;
   _lagU.clear(); _lagHave.clear(); _lagCorr.clear();
+  _lagPi.clear(); _lagPiLast.clear();
 }
-static void lagStore(int i, const arma::vec &u) {
+static void lagStore(int i, const arma::vec &u, double logDetH = NA_REAL) {
   if ((int)u.n_elem != (int)op_focei.neta || !u.is_finite() || (size_t)(i + 1) * u.n_elem > _lagU.size()) return;
   std::copy(u.begin(), u.end(), &_lagU[(size_t)i * u.n_elem]);
   _lagHave[(size_t)i] = 1;
+  if ((size_t)i < _lagPi.size()) _lagPi[(size_t)i] = R_FINITE(logDetH) ? logDetH : _lagPiLast[(size_t)i];
 }
 // a Laplace objective evaluation of the subject starts without a correction
 static void lagCorrReset(int likId, int id) {
@@ -4885,13 +4929,26 @@ static bool lagScoreTake(int likId, const focei_ind *fInd, arma::vec &lagLp) {
   if (lagUse) lagLp = arma::vec(fInd->lp, op_focei.neta);
   return lagUse;
 }
+// The stored multiplier u = Hf^-1 (d log det H / d eta) belongs to the point of its gradient call.  Where log det H is
+// more than a factor e away from there (another basin, a nearly singular Hessian) u is not this point's multiplier, and
+// u'lp is then no first-order term: a correction of more than 1e-3 from it is stale and left out (a smaller one does
+// no harm, so a fit's path is unchanged wherever the multiplier was good).
+static bool lagStale(int id, double logDetH, const arma::vec &lp) {
+  if ((size_t)id >= _lagPi.size() || !_lagHave[(size_t)id]) return false;
+  if (!R_FINITE(_lagPi[(size_t)id]) || !R_FINITE(logDetH) || std::fabs(logDetH - _lagPi[(size_t)id]) <= 1.0)
+    return false;
+  const arma::vec u(&_lagU[(size_t)id * op_focei.neta], op_focei.neta);
+  return std::fabs(0.5 * arma::dot(u, lp)) > 1e-3;
+}
 // Laplace = one node of the adaptive rule: the same Laplace objective, the same first-order mode error
-static void lagCorrApply(bool lagUse, const arma::vec &lagLp, int id, double &lik) {
+static void lagCorrApply(bool lagUse, const arma::vec &lagLp, int id, double &lik, double logDetH) {
+  if (lagUse && (size_t)id < _lagPiLast.size()) _lagPiLast[(size_t)id] = logDetH;
   if (lagUse && (_aqn == 0 || (_aqn == 1 && op_focei.aqCenter == 0)) && lagLp.is_finite()) {
     double corr = 0.0;
     {
       if ((size_t)(id + 1) * op_focei.neta <= _lagU.size() && _lagHave[(size_t)id])
-        corr = 0.5 * arma::dot(arma::vec(&_lagU[(size_t)id * op_focei.neta], op_focei.neta), lagLp);
+        corr = lagStale(id, logDetH, lagLp) ? 0.0 :
+          0.5 * arma::dot(arma::vec(&_lagU[(size_t)id * op_focei.neta], op_focei.neta), lagLp);
     }
     if (R_FINITE(corr)) {
       lik += corr;
@@ -5139,7 +5196,7 @@ double LikInner2(double *eta, int likId, int id) {
       //lik = 0.5*op_focei.neta * M_LN2 + det_Ginv_5 + log(slik);
       lik = lslik + logH0diag + curLogDetOmegaInv5();
     }
-    lagCorrApply(lagUse, lagLp, id, lik);
+    lagCorrApply(lagUse, lagLp, id, lik, -2.0 * logH0diag);
   }
   lik += fInd->tbsLik;
   if (likId == 0){
@@ -8595,6 +8652,7 @@ static inline void foceiOfvInitObj(double ret, rx_solving_options *_op0) {
 static inline double foceiOfv0Impl(double *theta){
   if (_covStage >= 0) _covEvals[_covStage]++;
   foceiOfvTolPrepare();
+  lagPiLastReserve((int)getRxNsub(rx));
   double ret = foceiObjFromLik0(theta);
   rx_solving_options *_op0 = getSolvingOptions(rx);
   while (!op_focei.calcGrad && op_focei.stickyRecalcN1 <= op_focei.stickyRecalcN &&
@@ -13813,6 +13871,87 @@ static void foceiFreezeFlatTheta(Environment e) {
   stop("theta freeze");
 }
 
+// foceiOuter(), fast=TRUE with no outer iterations (a posthoc fit): evaluate the
+// analytic gradient ONCE at the reported estimates and stash it.  Without this there is no way to get
+// the gradient the fit's own machinery produces at a known point -- the outer
+// optimizer, which is what normally drives analyticOuterGrad, never runs.  That gap
+// is why the gradient tests validated a separate R implementation instead of the
+// shipping path.  Costs one gradient evaluation, and only when the user asked for the
+// analytic gradient in the first place.
+//
+// BEFORE foceiOuterFinal, mirroring foceiOuter's outer-optimizer branch: the gradient
+// solves the augmented model in the shared pool and leaves it there, and
+// foceiOuterFinal is what re-solves the inner problem and rebuilds the fit's own
+// state.  Running it afterwards would hand the tables the augmented solve.
+//
+// The posthoc branch sets scaleObjective = 0 and does no parameter scaling, so
+// scaleAdjustGradScale is the identity and the stashed gradient is on the NATURAL scale --
+// the same scale .foceiGradDirect() reports.
+//
+// The evaluation is DIAGNOSTIC, so it must not move the fit's own state.
+// analyticOuterGrad() opens with foceiOfv0(), i.e. one more inner optimization pass
+// per subject, and foceiOuterFinal() then starts from wherever that left each eta.
+// With the default warm start (mceta<0 keeps the last eta) the inner solve converges
+// only to its own tolerance, so that extra pass shifted the reported ETAs -- and with
+// them the objective, the tables and the analytic covariance -- by ~1e-4 at sigdig=4
+// relative to the same fit with fast=FALSE (#1057).  The guards below put the
+// per-subject inner state and the fit-wide eta statistics back, so `fast=` selects the
+// gradient and nothing else.  The SOLVE is deliberately left alone: the augmented
+// model must stay in the pool for foceiOuterFinal to re-solve over.
+static void foceiPosthocAnalyticGrad(Environment e, NumericVector &x) {
+  op_foceiFitEnv = e;
+  op_foceiFitEnvSet = true;
+  op_foceiUseAnalyticGrad = true;
+  loadGradPooledSetup(e);
+  std::vector<double> _g((size_t)op_focei.npars, 0.0);
+  rx = getRxSolve_();
+  // nIndsFocei, not getRxNsub(): a mixture fit carries one focei_ind per
+  // subject PER mixture component, and foceiOfv0() moves all of them.
+  const int _nsGuarded = (rx == NULL || inds_focei == NULL || getRxNsub(rx) <= 0) ?
+    0 : nIndsFocei;
+  {
+    FdPhaseStateGuard _phaseGuard;
+    std::vector< std::unique_ptr<FdInnerStateGuard> > _inGuards;
+    _inGuards.reserve((size_t)_nsGuarded);
+    for (int _i = 0; _i < _nsGuarded; ++_i) {
+      _inGuards.push_back(std::unique_ptr<FdInnerStateGuard>(new FdInnerStateGuard(_i)));
+    }
+    // and the per-subject restart state FdInnerStateGuard does not keep: the pass spends
+    // each subject's one eta nudge cascade (doEtaNudge), so foceiOuterFinal's solve of a
+    // subject whose first trust/n1qn1 run stops in a spurious basin could no longer
+    // escape it and the posthoc objective differed from fast=FALSE (warfarin q=3, -2LL +2.1)
+    std::vector<CovInnerExtra> _inExtra((size_t)_nsGuarded);
+    for (int _i = 0; _i < _nsGuarded; ++_i) _inExtra[(size_t)_i].save(&inds_focei[_i], op_focei.neta);
+    rx_solve *_rxSave = rx;
+    analyticOuterGrad(x.begin(), _g.data());   // stashes firstDirectGrad on success
+    for (int _i = 0; _i < _nsGuarded; ++_i) _inExtra[(size_t)_i].restore(&inds_focei[_i]);
+    // analyticOuterGradDirect() assigns the GLOBAL rx, and declines (declineHere(102))
+    // if getRxSolve_() hands back nothing -- which would leave every later
+    // getRxId(cid) (cid % getRxNsub(rx)) dereferencing NULL, ~FdInnerStateGuard's
+    // included.  rxode2's getRxSolve_() actually returns &rx_global, a file-scope
+    // static it never frees, so this cannot fire today and _rxSave cannot dangle;
+    // it is here so the guards keep a usable pointer if that ever changes, matching
+    // the NULL check analyticOuterGradDirect already makes.
+    if (rx == NULL) rx = _rxSave;
+  }
+  // The guards put fInd->setup and oldEta back, which is exactly the state in which
+  // likInner0() answers from the CACHE instead of solving -- and ind->solve still holds
+  // the AUGMENTED model's solution, because restoring the inner state deliberately does
+  // not restore the solve.  Force the re-solve so foceiOuterFinal() cannot read it;
+  // fdPinRefEtaForce() pairs setIndSolve(-1) with an invalidated cache for the same
+  // reason on the differencing legs.  The eta is unchanged, so this costs one solve
+  // per subject and changes no result.
+  for (int _i = 0; _i < _nsGuarded; ++_i) {
+    inds_focei[_i].setup = 0;
+    rx_solving_options_ind *_ind = getSolvingOptionsInd(rx, getRxId(_i));
+    if (_ind != NULL) setIndSolve(_ind, -1);
+  }
+  op_foceiUseAnalyticGrad = false;
+  op_focei.calcGrad = 0;
+  // the eta predictor is anchored to the EBEs this evaluation moved; drop it too
+  op_focei.etaPValid = 0;
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // Overall Outer Problem
 
@@ -13981,86 +14120,7 @@ Environment foceiOuter(Environment e){
   } else {
     NumericVector x(op_focei.npars);
     foceiOuterStart(x.begin());
-    // fast=TRUE with no outer iterations (a posthoc fit): evaluate the analytic gradient
-    // ONCE at the reported estimates and stash it.  Without this there is no way to get
-    // the gradient the fit's own machinery produces at a known point -- the outer
-    // optimizer, which is what normally drives analyticOuterGrad, never runs.  That gap
-    // is why the gradient tests validated a separate R implementation instead of the
-    // shipping path.  Costs one gradient evaluation, and only when the user asked for the
-    // analytic gradient in the first place.
-    //
-    // BEFORE foceiOuterFinal, mirroring the outer-optimizer branch above: the gradient
-    // solves the augmented model in the shared pool and leaves it there, and
-    // foceiOuterFinal is what re-solves the inner problem and rebuilds the fit's own
-    // state.  Running it afterwards would hand the tables the augmented solve.
-    //
-    // This branch sets scaleObjective = 0 and does no parameter scaling, so
-    // scaleAdjustGradScale is the identity and the stashed gradient is on the NATURAL scale --
-    // the same scale .foceiGradDirect() reports.
-    //
-    // The evaluation is DIAGNOSTIC, so it must not move the fit's own state.
-    // analyticOuterGrad() opens with foceiOfv0(), i.e. one more inner optimization pass
-    // per subject, and foceiOuterFinal() then starts from wherever that left each eta.
-    // With the default warm start (mceta<0 keeps the last eta) the inner solve converges
-    // only to its own tolerance, so that extra pass shifted the reported ETAs -- and with
-    // them the objective, the tables and the analytic covariance -- by ~1e-4 at sigdig=4
-    // relative to the same fit with fast=FALSE (#1057).  The guards below put the
-    // per-subject inner state and the fit-wide eta statistics back, so `fast=` selects the
-    // gradient and nothing else.  The SOLVE is deliberately left alone: the augmented
-    // model must stay in the pool for foceiOuterFinal to re-solve over.
-    if (op_focei.fast) {
-      op_foceiFitEnv = e;
-      op_foceiFitEnvSet = true;
-      op_foceiUseAnalyticGrad = true;
-      loadGradPooledSetup(e);
-      std::vector<double> _g((size_t)op_focei.npars, 0.0);
-      rx = getRxSolve_();
-      // nIndsFocei, not getRxNsub(): a mixture fit carries one focei_ind per
-      // subject PER mixture component, and foceiOfv0() moves all of them.
-      const int _nsGuarded = (rx == NULL || inds_focei == NULL || getRxNsub(rx) <= 0) ?
-        0 : nIndsFocei;
-      {
-        FdPhaseStateGuard _phaseGuard;
-        std::vector< std::unique_ptr<FdInnerStateGuard> > _inGuards;
-        _inGuards.reserve((size_t)_nsGuarded);
-        for (int _i = 0; _i < _nsGuarded; ++_i) {
-          _inGuards.push_back(std::unique_ptr<FdInnerStateGuard>(new FdInnerStateGuard(_i)));
-        }
-        // and the per-subject restart state FdInnerStateGuard does not keep: the pass spends
-        // each subject's one eta nudge cascade (doEtaNudge), so foceiOuterFinal's solve of a
-        // subject whose first trust/n1qn1 run stops in a spurious basin could no longer
-        // escape it and the posthoc objective differed from fast=FALSE (warfarin q=3, -2LL +2.1)
-        std::vector<CovInnerExtra> _inExtra((size_t)_nsGuarded);
-        for (int _i = 0; _i < _nsGuarded; ++_i) _inExtra[(size_t)_i].save(&inds_focei[_i], op_focei.neta);
-        rx_solve *_rxSave = rx;
-        analyticOuterGrad(x.begin(), _g.data());   // stashes firstDirectGrad on success
-        for (int _i = 0; _i < _nsGuarded; ++_i) _inExtra[(size_t)_i].restore(&inds_focei[_i]);
-        // analyticOuterGradDirect() assigns the GLOBAL rx, and declines (declineHere(102))
-        // if getRxSolve_() hands back nothing -- which would leave every later
-        // getRxId(cid) (cid % getRxNsub(rx)) dereferencing NULL, ~FdInnerStateGuard's
-        // included.  rxode2's getRxSolve_() actually returns &rx_global, a file-scope
-        // static it never frees, so this cannot fire today and _rxSave cannot dangle;
-        // it is here so the guards keep a usable pointer if that ever changes, matching
-        // the NULL check analyticOuterGradDirect already makes.
-        if (rx == NULL) rx = _rxSave;
-      }
-      // The guards put fInd->setup and oldEta back, which is exactly the state in which
-      // likInner0() answers from the CACHE instead of solving -- and ind->solve still holds
-      // the AUGMENTED model's solution, because restoring the inner state deliberately does
-      // not restore the solve.  Force the re-solve so foceiOuterFinal() cannot read it;
-      // fdPinRefEtaForce() pairs setIndSolve(-1) with an invalidated cache for the same
-      // reason on the differencing legs.  The eta is unchanged, so this costs one solve
-      // per subject and changes no result.
-      for (int _i = 0; _i < _nsGuarded; ++_i) {
-        inds_focei[_i].setup = 0;
-        rx_solving_options_ind *_ind = getSolvingOptionsInd(rx, getRxId(_i));
-        if (_ind != NULL) setIndSolve(_ind, -1);
-      }
-      op_foceiUseAnalyticGrad = false;
-      op_focei.calcGrad = 0;
-      // the eta predictor is anchored to the EBEs this evaluation moved; drop it too
-      op_focei.etaPValid = 0;
-    }
+    if (op_focei.fast) foceiPosthocAnalyticGrad(e, x);
     foceiOuterFinal(x.begin(), e);
     if (op_focei.maxInnerIterations == 0){
       e["fail"] = NA_INTEGER;
@@ -16152,6 +16212,9 @@ static bool foceiFdFullS(const FdFullCtx &c, const std::vector<int> &row,
 static bool foceiFdFullGradOk(const FdFullCtx &c) {
   const FoceiGradPooledSetup &G = _gradPooled;
   if (G.nom != c.nom || G.nLam > 0 || op_focei.mixIdxN != 0) return false;
+  // ETAs held fixed (a conditional covariance, CovEtaStart): the gradient assumes the modes;
+  // an external likelihood contribution is invisible to the kernel
+  if (op_focei.maxInnerIterations <= 0 || nlmixrContribBreaksAnalyticGrad()) return false;
   return op_focei.priorSpec == NULL && nlmixrPenNSubject() == 0 && nlmixrPenNPop() == 0;
 }
 // Scale below which a parameter's relative step stops shrinking: 0.1 for a theta, the
@@ -16273,7 +16336,7 @@ static bool foceiFdFullTrySweep(Environment e, const FdFullCtx &c, const std::ve
   e["covSweepWhy"] = why.empty() ? std::string("the sweep could not be set up") : why;
   return false;
 }
-// covGrad = TRUE (opt-in): R from central differences of the exact gradient at relative
+// covGrad (follows fast): R from central differences of the exact gradient at relative
 // steps and S from the exact per-subject scores, ahead of the Gill step search they do
 // not need; the stencil on a decline.  e$covRGrad is TRUE when this served.
 static bool foceiFdFullTryGrad(Environment e, const FdFullCtx &c, const std::vector<double> &x0, bool needS,
@@ -18525,6 +18588,7 @@ static void lagModeFromOption() {
     _lagAuto = false; _lagMode = (int)Rf_asInteger(lo_);
   }
   _lagU.clear(); _lagHave.clear(); _lagCorr.clear();
+  _lagPi.clear(); _lagPiLast.clear();
 }
 
 //' Fit/Evaluate FOCEi
@@ -22886,15 +22950,27 @@ static const arma::mat &gradEtaHatRef() { return _gradEtaHat; }
 
 // Subject i's inverse inner Hessian and (unless gradInnerScore is off, when the caller
 // etas are not modes) its inner score s_i into Sres.col(i).  FALSE declines the gradient.
-static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma::mat &ebes,
-                             int i, int neta, arma::mat &hi, arma::mat &Sres) {
-  if (!E.ok) return false;                      // no per-subject FD for ll(): decline whole
+static arma::mat llSubjectH(const VaeOuterE &E, const arma::mat &Oi, int neta) {
   arma::mat H = Oi;
   for (int l = 0; l < neta; ++l)
     for (int m = 0; m < neta; ++m) H(l, m) -= arma::accu(E.A.slice(m).col(l));
+  return H;
+}
+static bool llHPd(const arma::mat &H) {
   arma::vec ev;
-  if (!H.is_finite() || !arma::eig_sym(ev, arma::symmatu(H)) || ev.min() <= 0.0)
-    return false;                               // not PD: the inner mode is not a maximum
+  return H.is_finite() && arma::eig_sym(ev, arma::symmatu(H)) && ev.min() > 0.0;
+}
+// At a caller-supplied point there is no objective value to read, so the penalty is decided
+// there: a solved subject whose inner Hessian is not positive definite has no finite Laplace
+// likelihood.  A failed solve (E.ok false, which covers a non-finite log-density) still declines.
+static bool llSubjectPenalizedAt(const VaeOuterE &E, const arma::mat &Oi, int neta) {
+  return E.ok && !llHPd(llSubjectH(E, Oi, neta));
+}
+static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma::mat &ebes,
+                             int i, int neta, arma::mat &hi, arma::mat &Sres) {
+  if (!E.ok) return false;                      // no per-subject FD for ll(): decline whole
+  const arma::mat H = llSubjectH(E, Oi, neta);
+  if (!llHPd(H)) return false;                  // not PD: the inner mode is not a maximum
   if (!arma::inv_sympd(hi, arma::symmatu(H))) return false;
   if (!gradInnerScore) return true;
   arma::vec sr = Oi * ebes.row(i).t();
@@ -22974,7 +23050,7 @@ static bool foceiFlagSubjects(const std::vector<char> &pen, std::vector<VaeOuter
 }
 // flags the penalized subjects; analyticOuterGrad counts them (fit$env$nPenalSubjGrad) and warns
 // once, only when the evaluation succeeds
-// (a caller-supplied point, gradInnerScore off, keeps every subject: lik[0] is the objective's point only)
+// (a caller-supplied point, gradInnerScore off, is not read from lik[0]: that is the objective's point only)
 static void foceiPenalSubjects(int nsub, std::vector<char> &pen) {
   pen.assign((size_t)nsub, 0);
   op_focei.curPenalSubj = 0;
@@ -23006,7 +23082,7 @@ struct LlGradCtx {
   arma::cube etaPCov;                           // d eta-hat / d (theta, omega), for the covariance
   std::vector<char> dir3, exactP;
   // penalized by the objective: no term in the gradient.  lik[0] describes the objective's
-  // point only; a caller-supplied point (foceiGradPooledDirect_) keeps every subject.
+  // point only; at a caller-supplied point (foceiGradPooledDirect_) it is decided after the solve.
   std::vector<char> pen;
   LlGradCtx(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
             const arma::mat &ebes, const arma::mat &Oi, const arma::cube &dOiEst,
@@ -23044,8 +23120,9 @@ static double llGradTrDH(const LlGradCtx &c, int i, const arma::vec &sh, int s) 
 // block is missing or not finite.
 static bool llGradSubjects(LlGradCtx &c) {
   for (int i = 0; i < c.nsub; ++i) {
-    if (c.pen[(size_t)i]) { c.Hi[(size_t)i].zeros(c.neta, c.neta); continue; }   // a constant of the objective
     const VaeOuterE &E = c.Es[(size_t)i];
+    if (!gradInnerScore && llSubjectPenalizedAt(E, c.Oi, c.neta)) c.pen[(size_t)i] = 1;
+    if (c.pen[(size_t)i]) { c.Hi[(size_t)i].zeros(c.neta, c.neta); continue; }   // a constant of the objective
     if (!llSubjectHiScore(E, c.Oi, c.ebes, i, c.neta, c.Hi[(size_t)i], c.Sres)) return false;
     if (c.eta3) c.eta3 = (int)E.A3.n_cols == c.neta * c.neta * c.G.nd && E.A3.is_finite();
   }
@@ -25788,6 +25865,32 @@ NumericMatrix npBuildPsi(NumericMatrix etaPoints, int cores) {
   NumericMatrix out(psi.n_rows, psi.n_cols);
   std::copy(psi.begin(), psi.end(), out.begin());
   return out;
+}
+
+//' Build Psi, optionally as a trial evaluation, and report the tolerances after
+//'
+//' @param etaPoints support points, one per row
+//' @param cores number of OpenMP threads
+//' @param trial build inside a `LikInner0TrialScope`
+//' @return list with `psi`, rxode2's live `atol0`/`rtol0` before the build and
+//'   `atol`/`rtol` after it, and each subject's `tolFactor`
+//' @noRd
+// [[Rcpp::export]]
+List npBuildPsiTrial_(NumericMatrix etaPoints, int cores, bool trial) {
+  double atol0 = NA_REAL, rtol0 = NA_REAL;
+  rxGetSolveAtolRtol(&atol0, &rtol0);
+  std::unique_ptr<LikInner0TrialScope> scope;
+  if (trial) scope.reset(new LikInner0TrialScope());
+  NumericMatrix psi = npBuildPsi(etaPoints, cores);
+  scope.reset();
+  double atol = NA_REAL, rtol = NA_REAL;
+  rxGetSolveAtolRtol(&atol, &rtol);
+  rx = getRxSolve_();
+  int nsub = (int)getRxNsub(rx);
+  NumericVector tolFactor(nsub);
+  for (int i = 0; i < nsub; ++i) tolFactor[i] = getIndTolFactor(getSolvingOptionsInd(rx, i));
+  return List::create(_["psi"] = psi, _["atol0"] = atol0, _["rtol0"] = rtol0,
+                      _["atol"] = atol, _["rtol"] = rtol, _["tolFactor"] = tolFactor);
 }
 
 // ===========================================================================

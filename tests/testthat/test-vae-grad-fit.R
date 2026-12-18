@@ -56,8 +56,9 @@ nmTest({
     expect_true(.grd$nRegGrad > 0L)
     expect_equal(.grd$nRegFallback, 0L)
 
-    ## grad lands close to the FOCEi MLE (measured ~4e-4 here)
-    expect_true(abs(.grd$regressTheta[["tv"]] - .mle) < 0.001)
+    ## Monte Carlo noise: over vaeControl(seed = 1:10) the grad tv lies up to ~6e-3 from the MLE,
+    ## so the bound sits above that rather than on one lucky seed (re-pinned after rxode2 #1937).
+    expect_true(abs(.grd$regressTheta[["tv"]] - .mle) < 0.0075)
     expect_true(abs(.reg$regressTheta[["tv"]] - .mle) < 0.005)
   })
 
