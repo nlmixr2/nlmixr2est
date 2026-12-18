@@ -90,6 +90,9 @@
   # foreign covariance ("sa"/"imp") deferred to a post-fit
   # recompute; internal so a built control round-trips.
   "covMethodDeferred",
+  # was covMethod given (TRUE) or left at its default (FALSE)? A prior
+  # moves only the default "r,s" to "r" (#1989)
+  "covMethodExplicit",
   # inner-iteration budget of the covariance step's finite-difference
   # legs when the fit itself does not optimize its ETAs
   # (maxInnerIterations = 0): set by the refits that hold the ETAs
@@ -124,6 +127,8 @@
   "outerOptDefault",
   # TRUE when rel.tol was defaulted, so it follows fast=TRUE
   "relTolDefault",
+  # TRUE when covGrad was defaulted, so it follows fast
+  "covGradDefault",
   # TRUE when sensPrune was defaulted, so it follows fast
   "sensPruneDefault",
   # the built rx_prior_spec_t* external pointer
@@ -190,7 +195,9 @@
 #'     gradient cross-products at the empirical Bayes estimates): \code{"r,s"} sandwich
 #'     (\code{solve(R)\%*\%S\%*\%solve(R)}), \code{"r"} Hessian-based
 #'     (\code{solve(R)}), \code{"s"} cross-product-based (\code{solve(S)}), or
-#'     \code{""} to skip the covariance step.  \code{"sa"} (SAEM Louis
+#'     \code{""} to skip the covariance step.  When the model has priors and
+#'     \code{covMethod} is not given, \code{"r"} is used: S has no prior term.
+#'     \code{"sa"} (SAEM Louis
 #'     stochastic-approximation FIM) and \code{"imp"} (importance-sampling
 #'     Monte-Carlo observed information) are also accepted for any method; they
 #'     are computed post-fit at the converged estimates by the decoupled
@@ -262,13 +269,14 @@
 #'     says "accepted"); otherwise they are measured as usual ("fell back").
 #'     \code{FALSE} (default) always measures them.
 #'
-#' @param covGrad opt-in (default \code{FALSE}: the covariance of every fit,
-#'     \code{fast = TRUE} included, is unchanged).  When \code{TRUE} on a
-#'     \code{fast = TRUE} fit, the full
+#' @param covGrad follows \code{fast} (default: \code{TRUE} for
+#'     \code{fast = TRUE}, \code{FALSE} otherwise); \code{TRUE} or \code{FALSE} given
+#'     explicitly is kept.  On a \code{fast = TRUE} fit, the full
 #'     covariance (\code{covFull = TRUE}) takes \code{S} from the exact
 #'     per-subject scores of the analytic gradient and \code{R} (half the Hessian
-#'     of the objective) from central differences (relative step \code{1e-4}) of
-#'     the exact analytic gradient: \code{2 * npar} gradients and one at the
+#'     of the objective) from central differences of the exact analytic gradient
+#'     (relative step \code{1e-4} at the predicted modes, \code{1e-3} where the
+#'     modes are re-converged, see below): \code{2 * npar} gradients and one at the
 #'     estimate (for the scores), instead of the objective's step search and
 #'     \code{npar^2} stencil.  For FOCEI and FOCE the gradient at a perturbed
 #'     parameter is taken at the individual modes predicted to first order from
@@ -276,13 +284,25 @@
 #'     inner re-solve there; the predictor's error is even in the step and cancels in
 #'     the central difference.  The covariance step's (tightened) ODE tolerance is
 #'     used for these gradients.  The exact Laplace and AGQ, and a fit with no
-#'     predictor, re-converge the modes at the perturbed points instead.  It changes how \code{R} and
+#'     predictor, re-converge the modes at the perturbed points instead, with the
+#'     relative step \code{1e-3} (the predicted-mode route
+#'     also falls back to it when a perturbed point cannot be predicted).  It changes how \code{R} and
 #'     \code{S} are computed, not which of them \code{covMethod} installs.
 #'     \code{fit$env$covRGrad} is \code{TRUE} when it served.  A fit it does not
 #'     cover (\code{fast = FALSE}, \code{covFull = FALSE}, a mixture, a prior or
 #'     a penalty, a subject on the finite-difference gradient, or an asymmetric
-#'     differenced Hessian) says so in one message and takes the usual
-#'     finite-difference covariance.
+#'     differenced Hessian) takes the usual finite-difference covariance; that is
+#'     silent when \code{covGrad} was not given, and one message when
+#'     \code{covGrad = TRUE} was.
+#'
+#'     Singular or non-identifiable models: the exact \code{R} and \code{S} can
+#'     differ from the stencil's where the objective is flat, so the covariance
+#'     method that is installed (\code{covMethod = "r,s"} falls back to
+#'     \code{"r"}, \code{"|r|"} and so on) or the standard errors can change.  A model
+#'     with collinear parameters can get no standard errors at all, with a
+#'     message that names the parameters.  The stencil can be the better route
+#'     there: a Poisson Laplace fit gave standard errors of 0.18 / 0.23 / 0.04 with
+#'     the stencil and 5.3 / 5.3 / 1.05 with the exact gradient.  \code{covGrad = FALSE} gives the previous covariance.
 #'
 #' @param covFull shape of \code{fit$cov}.  \code{TRUE} (default) installs the
 #'     full theta + residual sigma + Omega covariance (assembled analytically for
@@ -395,7 +415,10 @@
 #'     \code{"nlminb"} for the other methods (vs \code{"bobyqa"} for
 #'     \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 #'     \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
-#'     \code{foceif}) default this to \code{TRUE}.
+#'     \code{foceif}) default this to \code{TRUE}.  With the default
+#'     \code{outerOpt="trust"} the curvature comes from the damped-BFGS update
+#'     (\code{outerTrustHessian="auto"}); the exact outer Hessian is
+#'     \code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.
 #' @param sensPrune When \code{TRUE}, the inner and outer
 #'   sensitivity models leave out structurally zero sensitivity states (zero
 #'   initial value, no direct parameter term and depending only on other zero
@@ -703,7 +726,8 @@
 #'   for supported Gaussian FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients only if
 #'   curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 #'   (\pkg{RcppTrust}) built on that same Hessian; see
-#'   \code{outerTrustHessian}; it is the default for fast FOCEi.  A parameter
+#'   \code{outerTrustHessian}; it is the default for fast FOCEi (with the BFGS
+#'   curvature unless \code{outerTrustHessian} says otherwise).  A parameter
 #'   whose steps keep leaving the box is held on its bound.  Other optimizers
 #'   can be added with [foceiOuterOptRegister()]; \code{outerOpt} may also be
 #'   an optimizer function itself.
@@ -715,16 +739,23 @@
 #'   early.  \code{"none"} keeps \code{outerOpt}.
 #'
 #' @param outerTrustHessian Curvature source for \code{outerOpt="trust"} or \code{"nlminb"}.
-#'   For \code{"nlminb"}, \code{"auto"} and \code{"bfgs"} leave curvature to
-#'   its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
-#'   For \code{"trust"}, \code{"auto"} (default) uses the analytical outer Hessian when
-#'   \code{fast=TRUE} makes it available and the damped-BFGS update otherwise,
-#'   and falls back to that update if the Hessian is refused mid-fit.
-#'   \code{"analytic"} requires \code{fast=TRUE}.  \code{"bfgs"} is the
+#'   For \code{"nlminb"}, \code{"auto"}, \code{"hybrid"} and \code{"bfgs"} leave
+#'   curvature to its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
+#'   For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}, which reached
+#'   the exact-Hessian optimum in less time.  \code{"hybrid"} is the
+#'   damped-BFGS update reseeded from the analytical outer Hessian on its first
+#'   curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
+#'   uses the analytical outer Hessian at every iteration.  Both require
+#'   \code{fast=TRUE} and fall back to the BFGS update if the Hessian is refused mid-fit.  When the
+#'   BFGS or hybrid matrix leaves the Newton decrement at the end of a converged run in
+#'   doubt, the exact Hessian there (for \code{"bfgs"}, a finite-difference Hessian of the
+#'   gradient) decides whether the fit stopped short of a stationary point (and a restart starts
+#'   from it).  \code{"bfgs"} needs no theta-theta second-order sensitivities and is the
 #'   damped BFGS update (Nocedal & Wright, Numerical Optimization 2nd ed.,
 #'   Procedure 18.2) built from consecutive gradients, so it adds no
-#'   evaluations.  \code{"fd"} differences the outer gradient, costing one
-#'   extra population gradient per parameter per iteration.
+#'   evaluations during the run (only the end-point check above).
+#'   \code{"fd"} differences the outer gradient, costing one extra population
+#'   gradient per parameter per iteration.
 #'
 #' @param outerTrustRinit,outerTrustRmax Initial and maximum trust-region
 #'   radius for \code{outerOpt="trust"}, in the scaled-parameter space the
@@ -739,7 +770,13 @@
 #'
 #' @param outerTrustRelStep Relative step handed to the analytical outer
 #'   Hessian, and used for the \code{outerTrustHessian="fd"} gradient
-#'   difference.
+#'   difference and the BFGS end-point check.
+#'
+#' @param outerTrustHybridEvery For \code{outerTrustHessian="hybrid"}, the analytical outer
+#'   Hessian is computed on every \code{outerTrustHybridEvery}-th call that
+#'   needs curvature (roughly every that many accepted steps), starting with the
+#'   first; the damped-BFGS update serves the calls in between.  \code{1} uses
+#'   the exact Hessian at every such call.
 #'
 #' @param outerTrustRestarts How many times \code{outerOpt="trust"} may
 #'   re-enter the trust region from its own reported solution when the Newton
@@ -1209,7 +1246,7 @@
 #'
 #' @param omegaCollapseWarn Warn (in `$runInfo`) when a free diagonal omega
 #'   ends below this fraction of its initial estimate, or at its
-#'   `diagOmegaBoundLower` bound.  Use `NA` or `0` to disable.
+#'   `diagOmegaBoundLower` or `diagOmegaBoundUpper` bound.  Use `NA` or `0` to disable.
 #'
 #' @param collapseProbe When `TRUE`, an omega flagged by `omegaCollapseWarn`
 #'   is raised back to its initial estimate and the problem re-fit from there;
@@ -1641,7 +1678,7 @@ foceiControl <- function(
   covImpCrossLegs = 2L,
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
-  covGrad = FALSE, #
+  covGrad = fast, #
   corWarn = 0.95,
   covFull = TRUE, #
   fast = FALSE, #
@@ -1745,13 +1782,14 @@ foceiControl <- function(
   innerLbfgsAbstol = NULL, # NULL -> 10^(-sigdig-2)
   innerLbfgsReltol = NULL, # NULL -> 10^(-sigdig-2)
   ## trust-region OUTER optimizer (outerOpt="trust")
-  outerTrustHessian = c("auto", "analytic", "bfgs", "fd"),
+  outerTrustHessian = c("auto", "analytic", "hybrid", "bfgs", "fd"),
   outerTrustRinit = NULL, # NULL -> min(0.95, 0.2*max(abs(par)))
   outerTrustRmax = NULL, # NULL -> 8*outerTrustRinit
   outerTrustFterm = NULL, # NULL -> 10^(-sigdig-2)
   outerTrustMterm = NULL, # NULL -> outerTrustFterm
   outerTrustRelStep = 1e-3,
   outerTrustRestarts = 3L,
+  outerTrustHybridEvery = 5L,
   ##
   rhobeg = .2, #
   rhoend = NULL, #
@@ -1896,6 +1934,8 @@ foceiControl <- function(
     etaPolish <- "none"
   }
   checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
+  # a defaulted covGrad follows the final fast (a rebuilt control, the derivative-free downgrade)
+  .covGradDefault <- missing(covGrad) || isTRUE(list(...)$covGradDefault)
   # a defaulted sensPrune follows the final fast (a rebuilt control, the derivative-free downgrade)
   .sensPruneDefault <- missing(sensPrune) || isTRUE(list(...)$sensPruneDefault)
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
@@ -2184,6 +2224,10 @@ foceiControl <- function(
   # "sa"/"imp" are foreign to the focei kernel; skip the in-kernel cov step and
   # recompute them post-fit at the converged estimates (see .covRecompute).
   covMethodDeferred <- NA_character_
+  covMethodExplicit <- !missing(covMethod)
+  if (!is.null(list(...)$covMethodExplicit)) {
+    covMethodExplicit <- isTRUE(list(...)$covMethodExplicit)
+  }
   if (checkmate::testIntegerish(covMethod, len = 1, any.missing = FALSE)) {
     covMethod <- .covMethodSlotArg(covMethod)
     .ct <- list(...)$covType
@@ -2258,7 +2302,7 @@ foceiControl <- function(
     }
   } else if (rxode2::rxIs(outerOpt, "character")) {
     # Default outer optimizer (when the user did not specify one): trust for
-    # fast FOCEi (it uses the analytic outer Hessian), nlminb for the other
+    # fast FOCEi (with the damped-BFGS curvature), nlminb for the other
     # analytic-gradient ("fast") methods and for adjointGrad (no adjoint outer
     # Hessian), bobyqa for the ordinary methods.
     # An explicit outerOpt (a single string) skips this; outerOptDefault
@@ -2307,6 +2351,9 @@ foceiControl <- function(
     )
     fast <- FALSE
   }
+  if (.covGradDefault) {
+    covGrad <- isTRUE(fast)
+  }
   if (.sensPruneDefault) {
     sensPrune <- getOption("nlmixr2est.sensPrune", isTRUE(fast))
     checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
@@ -2345,8 +2392,12 @@ foceiControl <- function(
     stop("'outerTrustRelStep' must be > 0", call. = FALSE)
   }
   checkmate::assertIntegerish(outerTrustRestarts, lower = 0, any.missing = FALSE, len = 1)
+  checkmate::assertIntegerish(outerTrustHybridEvery, lower = 1, any.missing = FALSE, len = 1)
   if (outerTrustHessian == "analytic" && .outerOptTxt %in% c("trust", "nlminb") && !isTRUE(fast)) {
     stop("outerTrustHessian=\"analytic\" requires fast=TRUE", call. = FALSE)
+  }
+  if (outerTrustHessian == "hybrid" && .outerOptTxt == "trust" && !isTRUE(fast)) {
+    stop("outerTrustHessian=\"hybrid\" requires fast=TRUE", call. = FALSE)
   }
   # `fast` can still be downgraded AFTER this (a linCmt() model has no 2nd-order
   # sensitivities); .trustOuterMethod() demotes to BFGS with a warning there.
@@ -2648,6 +2699,7 @@ foceiControl <- function(
     covMethod = covMethod,
     covType = covType,
     covMethodDeferred = covMethodDeferred,
+    covMethodExplicit = covMethodExplicit,
     covSolveTol = covSolveTol,
     covFallback = covFallback,
     covPrecursor = covPrecursor,
@@ -2752,6 +2804,7 @@ foceiControl <- function(
     outerTrustMterm = outerTrustMterm,
     outerTrustRelStep = as.double(outerTrustRelStep),
     outerTrustRestarts = as.integer(outerTrustRestarts),
+    outerTrustHybridEvery = as.integer(outerTrustHybridEvery),
     ## BFGS
     abstol = abstol,
     reltol = reltol,
@@ -2784,6 +2837,7 @@ foceiControl <- function(
     outerOptFallback = outerOptFallback,
     outerOptDefault = .outerOptDefault,
     relTolDefault = .relTolDefault,
+    covGradDefault = .covGradDefault,
     sensPruneDefault = .sensPruneDefault,
     rmatNorm = rmatNorm,
     rmatNormLlik = rmatNormLlik,
@@ -3008,6 +3062,12 @@ foceiControl <- function(
   if (isTRUE(object$relTolDefault)) {
     .w <- setdiff(.w, which(names(.ret) == "rel.tol"))
   }
+  # a defaulted covGrad follows fast; an explicit one is kept, even at the default value
+  if (isTRUE(object$covGradDefault)) {
+    .w <- setdiff(.w, which(names(.ret) == "covGrad"))
+  } else if (isFALSE(object$covGradDefault)) {
+    .w <- union(.w, which(names(.ret) == "covGrad"))
+  }
   if (isTRUE(object$sensPruneDefault)) {
     .w <- setdiff(.w, which(names(.ret) == "sensPrune"))
   }
@@ -3017,7 +3077,11 @@ foceiControl <- function(
   }
   extra <- c(extra, .foceiDeparseResetP(object, .ret, type))
   .covTok <- character(0)
-  if (!identical(covName(object), covName(.ret))) {
+  # an explicit default is kept: a prior moves only an implicit one (#1989)
+  if (
+    (!identical(covName(object), covName(.ret)) && !.covMethodPriorMoved(object)) ||
+      (identical(covName(object), "r,s") && isTRUE(object$covMethodExplicit) && !isTRUE(.ret$covMethodExplicit))
+  ) {
     .covTok <- paste0("covMethod = ", deparse1(covName(object)))
   }
   .formals <- c(formals(type), formals(impmapControl), formals(foceiControl))

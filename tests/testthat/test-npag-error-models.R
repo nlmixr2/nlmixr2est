@@ -80,6 +80,7 @@ nmTest({
         d/dt(depot)<- -ka*depot; d/dt(center)<-ka*depot-ke*center
         cp<-center/v; cp~add(add.sd)+prop(prop.sd) })
     }
+    .scope0 <- .odeSwapInfo()$likTrialScopeN
     f <- nlmixr2(
       .m,
       nlmixr2data::theo_sd,
@@ -88,6 +89,8 @@ nmTest({
     )
     expect_s3_class(f, "nlmixr2FitData")
     expect_true(is.finite(as.numeric(f$objf)))
+    # the residual candidates are trial evaluations (#1940)
+    expect_gt(.odeSwapInfo()$likTrialScopeN, .scope0)
   })
 
   test_that("est='npag' estimates the boxCox transform lambda", {
