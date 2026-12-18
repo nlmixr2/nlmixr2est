@@ -177,6 +177,78 @@ nmTest({
     expect_identical(.ctl$outerOptTxt, "trust")
   })
 
+  test_that("conditional Hessians and the analytic trust Hessian wait for fast=\"auto\" (#2097)", {
+    expect_identical(foceiControl(innerHessian = "conditional")$innerHessian, "conditional")
+    expect_identical(foceiControl(detHessian = "conditional")$detHessian, "conditional")
+    expect_identical(foceiControl(outerOpt = "trust", outerTrustHessian = "analytic")$outerTrustHessian, "analytic")
+    expect_identical(foceiControl(outerOpt = "nlminb", outerTrustHessian = "analytic")$outerTrustHessian, "analytic")
+    # still refused at construction when fast=FALSE or the other requirements fail
+    expect_error(foceiControl(fast = FALSE, innerHessian = "conditional"), "requires fast")
+    expect_error(foceiControl(interaction = FALSE, innerHessian = "conditional"), "requires fast")
+    expect_error(foceiControl(fast = FALSE, detHessian = "conditional"), "requires fast")
+    # kept when auto resolves to fast=TRUE
+    .ctl <- .resolve(.theoAlg, foceiControl(innerHessian = "conditional", detHessian = "conditional"))
+    expect_true(.ctl$fast)
+    expect_identical(.ctl$innerHessian, "conditional")
+    expect_identical(.ctl$detHessian, "conditional")
+    .trust <- .resolve(.theoAlg, foceiControl(outerOpt = "trust", outerTrustHessian = "analytic"))
+    expect_true(.trust$fast)
+    expect_identical(.trust$outerTrustHessian, "analytic")
+    # declined with a warning when auto resolves to fast=FALSE
+    .ode <- foceiControl(innerHessian = "conditional", detHessian = "conditional")
+    expect_warning(
+      expect_warning(.ode <- .resolve(.theoOde, .ode), "innerHessian=\"conditional\" needs fast=TRUE"),
+      "detHessian=\"conditional\" needs fast=TRUE"
+    )
+    expect_false(.ode$fast)
+    expect_identical(.ode$innerHessian, "focei")
+    expect_identical(.ode$detHessian, "focei")
+    # the default Laplace detHessian (detHessFd) is not the user's and is kept
+    .lap <- foceiControl()
+    .lap$detHessian <- "conditional"
+    .lap$detHessFd <- TRUE
+    expect_no_warning(.lap <- .resolve(.theoOde, .lap))
+    expect_identical(.lap$detHessian, "conditional")
+  })
+
+  test_that("fast=\"auto\" fits keep or decline the conditional Hessians (#2097)", {
+    skip_on_cran()
+    .ctl <- list(print = 0, covMethod = "", calcTables = FALSE, maxOuterIterations = 2L)
+    .fast <- suppressMessages(nlmixr2(
+      .theoAlg,
+      .dObs,
+      "focei",
+      control = c(.ctl, list(innerHessian = "conditional", outerTrustHessian = "analytic"))
+    ))
+    expect_true(.fast$control$fast)
+    expect_identical(.fast$control$innerHessian, "conditional")
+    expect_identical(.fast$control$outerTrustHessian, "analytic")
+    expect_gt(.fast$env$nAnalyticGradDirect, 0)
+    expect_warning(
+      .ode <- suppressMessages(nlmixr2(
+        .theoOde,
+        nlmixr2data::theo_sd,
+        "focei",
+        control = c(.ctl, list(innerHessian = "conditional"))
+      )),
+      "innerHessian=\"conditional\" needs fast=TRUE"
+    )
+    expect_false(.ode$control$fast)
+    expect_identical(.ode$control$innerHessian, "focei")
+    expect_true(is.finite(.ode$objective))
+    # Laplace never resolves fast="auto" to TRUE: declined before its endpoint form is picked
+    expect_warning(
+      .lap <- suppressMessages(nlmixr2(
+        .theoAlg,
+        .dObs,
+        "laplace",
+        control = c(.ctl, list(innerHessian = "conditional"))
+      )),
+      "innerHessian=\"conditional\" needs fast=TRUE"
+    )
+    expect_false(.lap$control$fast)
+    expect_identical(.lap$control$innerHessian, "focei")
+  })
   test_that("a fast=\"auto\" closed-form focei fit matches the bobyqa optimum", {
     skip_on_cran()
     .ctl <- list(print = 0, covMethod = "", calcTables = FALSE)
