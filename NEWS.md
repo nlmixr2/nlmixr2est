@@ -30,6 +30,12 @@
 
 ## Performance
 
+- Extended mu-referencing (`fast = TRUE`) now also reuses an eta's sensitivities for a theta whose scale has a
+  divisor such as `1 + b` (`cl <- exp(tcl + eta.cl) * (1 + b)`) when the `ini()` bounds of `b` keep the divisor away
+  from zero (for example `b <- c(-0.5, 0.2, 2)`).  The optimizer never leaves the bounds, so the pole is outside the
+  domain.  An unbounded `b`, a bound that touches the pole or an interval that contains it keep the full build, as
+  before (#1602).
+
 - The forward analytic gradient of `ll()` / Laplace fits (`fast = TRUE`) of a model with a random effect in an initial
   value now carries the third-order eta block as well, so the derivative of the inner Hessian is exact instead of
   differenced.
