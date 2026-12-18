@@ -3902,6 +3902,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (isTRUE(control$outerOptDefault)) {
     # the fast=TRUE default: trust (analytic outer Hessian) for FOCEi, nlminb otherwise
     .trust <- isTRUE(control$interaction == 1L) && isTRUE(control$nAGQ == 0)
+    # through the registry, so the gradient/bounded flags follow the optimizer
     control <- .foceiOuterOptSet(control, if (.trust) "trust" else "nlminb")
   }
   control
