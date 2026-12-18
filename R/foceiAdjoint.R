@@ -333,15 +333,18 @@
   any(grepl(.re, .txt))
 }
 
-#' Is this a FOCE fit whose frozen variance reads the prediction?
+#' Is this a `foce = "foce+"` fit whose variance reads the prediction?
 #'
-#' FOCE keeps R at its eta = 0 value; an additive error has the same R at every eta, so its AGQ objective is
-#' FOCEI's and takes the same adjoint route.
+#' FOCE (`"nonmem"`) keeps R at its eta = 0 value, which the AGQ adjoint route sweeps on the eta = 0 solve; `"foce+"`
+#' evaluates the nodes at their own R, which only an additive error leaves equal to it.
 #' @param ui model UI
 #' @return logical(1)
 #' @noRd
 .foceiAdjointFoceR0 <- function(ui) {
-  if (isTRUE(as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 1L)) {
+  if (
+    isTRUE(as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 1L) ||
+      !isTRUE(as.integer(rxode2::rxGetControl(ui, "foceType", 0L)) == 1L)
+  ) {
     return(FALSE)
   }
   .ef <- tryCatch(.foceiAnalyticErrFull(ui), error = function(e) NULL)
@@ -383,7 +386,7 @@
       } else if (.k > 1L && any(as.character(x$ui$predDfFocei$distribution) != "norm")) {
         "an ll() endpoint with nAGQ > 1 is not covered"
       } else if (.k > 1L && .foceiAdjointFoceR0(x$ui)) {
-        "FOCE-AGQ with an error that reads the prediction is not covered"
+        "FOCE-AGQ with foce = \"foce+\" and an error that reads the prediction is not covered"
       }
     },
     ll = function(x) {
