@@ -774,6 +774,10 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
       .cur$est <- info$pars$thetaEst[i]
       .cur$fix <- info$pars$thetaFix[i]
       .cur$label <- NA_character_
+      # the template is the first theta's row; a copy reports its own theta's rule
+      if ("backTransform" %in% names(.cur)) {
+        .cur$backTransform <- ui$iniDf$backTransform[ui$iniDf$name == .th][1]
+      }
       .cur$lower <- -Inf
       .cur$upper <- Inf
       .cur$condition <- NA_character_
@@ -989,7 +993,7 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   for (.i in seq_len(nrow(info$pars))) {
     .fx[[info$pars$theta[.i]]] <- parts$theta[[.i]]
   }
-  assign("fixef", .fx, envir = env)
+  assign("fixef", .fx[.saemIovUserOrder(names(.fx), info)], envir = env)
 
   # The collapsed columns hold phi_ik = mu + b_i + c_ik jointly, so the
   # between-subject and inter-occasion deviations come out of them by the
@@ -1000,6 +1004,122 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
     assign("ranef", .split$ranef, envir = env)
     if (!is.null(.split$iov)) assign("iov", .split$iov, envir = env)
   }
+  invisible()
+}
+#' Names in the user's theta order, anything else after
+#'
+#' @param nm names to order
+#' @param info the `.saemIovInfo()` result
+#' @return `nm`, reordered
+#' @noRd
+.saemIovUserOrder <- function(nm, info) {
+  .ini <- info$origIniDf
+  .th <- .ini$name[!is.na(.ini$ntheta)][order(.ini$ntheta[!is.na(.ini$ntheta)])]
+  .th <- intersect(.th, nm)
+  c(.th, setdiff(nm, .th))
+}
+#' SEs of collapsed thetas: the delta-method SE of their copies' shared mean
+#'
+#' @param copies named list, theta -> the names of its per-occasion copies
+#' @param cov covariance matrix over the copies
+#' @return named numeric vector, `NA` where `cov` lacks a copy
+#' @noRd
+.saemIovCollapsedSe <- function(copies, cov) {
+  vapply(
+    copies,
+    function(.tn) {
+      if (!is.matrix(cov) || !all(.tn %in% rownames(cov))) {
+        return(NA_real_)
+      }
+      .v <- sum(cov[.tn, .tn, drop = FALSE]) / length(.tn)^2
+      if (is.finite(.v) && .v >= 0) sqrt(.v) else NA_real_
+    },
+    double(1)
+  )
+}
+#' Put a collapsed fit's parameter tables back on the user's theta names
+#'
+#' Each IOV parameter's `rx.<theta>.<k>` rows become one `<theta>` row: the
+#' shared mean, the delta-method SE of that mean from `$cov`, and the BSV of
+#' the restored between-subject eta.
+#'
+#' @inheritParams .saemIovRestoreUi
+#' @return `NULL`, called for its side effects
+#' @noRd
+.saemIovRestoreParFixed <- function(env, info, parts) {
+  .pf <- get0("parFixedDf", envir = env, inherits = FALSE)
+  if (!is.data.frame(.pf) || nrow(.pf) == 0L) {
+    return(invisible())
+  }
+  .cov <- get0("cov", envir = env, inherits = FALSE)
+  .ci <- .parFixedCiLevel(env)
+  .qn <- stats::qnorm(1 - (1 - .ci) / 2)
+  .om <- .omegaMatrix(env$ui$omega)
+  .ce <- env$ui$muRefCurEval
+  .drop <- character(0)
+  .copies <- list()
+  for (.i in seq_len(nrow(info$pars))) {
+    .th <- info$pars$theta[.i]
+    .tn <- intersect(paste0("rx.", .th, ".", info$levels), rownames(.pf))
+    .e <- parts$theta[[.i]]
+    if (length(.tn) == 0L || .th %in% rownames(.pf) || !is.finite(.e)) {
+      next
+    }
+    .row <- .pf[.tn[1], , drop = FALSE]
+    rownames(.row) <- .th
+    if ("Parameter" %in% names(.row)) {
+      .lab <- info$origIniDf$label[info$origIniDf$name == .th]
+      .row$Parameter <- if (length(.lab) == 1L) .lab else NA_character_
+    }
+    .copies[[.th]] <- .tn
+    .se <- .saemIovCollapsedSe(.copies[.th], .cov)[[.th]]
+    .row$Estimate <- .e
+    .row$SE <- .se
+    if ("%RSE" %in% names(.row)) {
+      .row[["%RSE"]] <- if (is.finite(.e) && .e != 0) abs(.se / .e) * 100 else NA_real_
+    }
+    if ("Back-transformed" %in% names(.row)) {
+      # the copy's own estimate first, so the copy's back-transform is matched
+      .x <- c(.pf[.tn[1], "Estimate"], .e, .e - .qn * .se, .e + .qn * .se)
+      .y <- .updateParFixedBackTransformRow(env$ui, .th, .x, .row[["Back-transformed"]])
+      .y <- if (is.null(.y)) rep(NA_real_, 3L) else .y[-1]
+      .row[["Back-transformed"]] <- .y[1]
+      if (all(c("CI Lower", "CI Upper") %in% names(.row))) {
+        .row[["CI Lower"]] <- .y[2]
+        .row[["CI Upper"]] <- .y[3]
+      }
+    }
+    .bsv <- which(startsWith(names(.row), "BSV("))
+    if (length(.bsv) == 1L) {
+      .eta <- info$pars$eta[.i]
+      .env <- new.env(parent = emptyenv())
+      .row[[.bsv]] <- .updateParFixedGetEtaRow(.eta, .env, .om, character(0), .ce, 3L)$v
+    }
+    if ("Shrink(SD)%" %in% names(.row)) {
+      .row[["Shrink(SD)%"]] <- NA_real_
+    }
+    .pf <- rbind(.pf, .row)
+    .drop <- c(.drop, .tn)
+  }
+  if (length(.drop) == 0L) {
+    return(invisible())
+  }
+  .pf <- .pf[!(rownames(.pf) %in% .drop), , drop = FALSE]
+  env$parFixedDf <- .pf[.saemIovUserOrder(rownames(.pf), info), , drop = FALSE]
+  # `$cov` keeps the copies, so a later setCov() refresh needs this map
+  env$iovCollapsedCopies <- .copies
+  # carry a copy's FIXED / fix() decoration over to the restored row
+  .chr <- get0("parFixed", envir = env, inherits = FALSE)
+  if (is.data.frame(.chr)) {
+    .rn <- rownames(.chr)
+    for (.th in setdiff(rownames(env$parFixedDf), .rn)) {
+      .w <- which(.rn %in% paste0("rx.", .th, ".", info$levels))
+      if (length(.w) > 0L) .rn[.w[1]] <- .th
+    }
+    rownames(.chr) <- .rn
+    env$parFixed <- .chr
+  }
+  .updateParFixedRegenChr(env, .ci)
   invisible()
 }
 #' Restore the user's model after a collapsed (Panhard & Samson) fit
@@ -1027,6 +1147,7 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
     .parts <- .saemIovCollapsedParts(.om, ret$env$fixef, .info)
     .saemIovRestoreUi(ret$env, .info, .parts)
     .saemIovRestoreEst(ret$env, .info, .parts)
+    .saemIovRestoreParFixed(ret$env, .info, .parts)
     # the occasion etas are saem's own, not the rewrite's (nmObjGet.etaMat())
     assign("iovNative", "collapsed", envir = ret$env)
   }
