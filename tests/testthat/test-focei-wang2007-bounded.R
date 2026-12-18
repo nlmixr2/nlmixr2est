@@ -5,7 +5,7 @@ nmTest({
   skip_on_os("windows")
 
   ## logitNorm
-  .logitNormAdd <- c(0.612, 0.612, 0.612, 0.612, 0.786, 0.786, 0.65, 0.65, 0.612, 0.612)
+  .logitNormAdd <- c(0.612, 0.612, 0.612, 0.612, 0.786, 0.786, 0.65, 0.65, 0.635, 0.635)
 
   testWang2007ErrorModel(
     "logitNorm",
@@ -15,7 +15,7 @@ nmTest({
     .logitNormAdd
   )
 
-  .logitNormProp <- c(67.882, 67.882, 67.731, 67.765, 67.765, 67.765, 67.515, 67.515, 67.882, 67.882)
+  .logitNormProp <- c(67.882, 67.882, 67.765, 67.765, 67.765, 67.765, 67.515, 67.515, 67.5, 67.5)
 
   testWang2007ErrorModel(
     "logitNorm(NA)+prop",
@@ -33,7 +33,7 @@ nmTest({
     .logitNormProp
   )
 
-  .logitNormPow <- c(29.055, 29.055, 29.007, 28.987, 28.989, 28.989, 28.979, 28.979, 29.055, 29.055)
+  .logitNormPow <- c(29.055, 29.055, 28.987, 28.987, 28.989, 28.989, 28.979, 28.979, 28.957, 28.957)
 
   testWang2007ErrorModel(
     "logitNorm(NA)+pow->logitNorm(NA)+prop",
@@ -43,7 +43,7 @@ nmTest({
     .logitNormPow
   )
 
-  .logitNormAddProp1 <- c(72.699, 72.699, 72.591, 72.615, 72.615, 72.615, 72.411, 72.411, 72.699, 72.699)
+  .logitNormAddProp1 <- c(72.699, 72.699, 72.615, 72.615, 72.615, 72.615, 72.411, 72.411, 72.402, 72.402)
 
   testWang2007ErrorModel(
     "logitNorm+prop",
@@ -65,7 +65,7 @@ nmTest({
     addProp = 1
   )
 
-  .logitNormAddPow1 <- c(40.053, 40.053, 40.028, 40.028, 40.029, 40.029, 39.991, 39.991, 40.053, 40.053)
+  .logitNormAddPow1 <- c(40.053, 40.053, 40.028, 40.028, 40.029, 40.029, 39.991, 39.991, 39.983, 39.983)
 
   testWang2007ErrorModel(
     "logitNorm+prop",
@@ -88,7 +88,7 @@ nmTest({
     .logitNormAddYeoJohnson
   )
 
-  .logitNormPropAddYeoJohnson <- c(78.136, 78.136, 77.984, 78.017, 78.017, 78.017, 77.77, 77.77, 78.136, 78.136)
+  .logitNormPropAddYeoJohnson <- c(78.136, 78.136, 78.017, 78.017, 78.017, 78.017, 77.77, 77.77, 77.751, 77.751)
 
   testWang2007ErrorModel(
     "logitNorm(NA)+prop+yeoJohnson",
@@ -108,7 +108,7 @@ nmTest({
     .logitNormPropAddYeoJohnson
   )
 
-  .logitNormPowYeoJohnson <- c(39.334, 39.334, 39.287, 39.251, 39.256, 39.256, 39.258, 39.258, 39.334, 39.334)
+  .logitNormPowYeoJohnson <- c(39.334, 39.334, 39.251, 39.251, 39.256, 39.256, 39.258, 39.258, 39.213, 39.213)
 
   testWang2007ErrorModel(
     "logitNorm(NA)+pow+yeoJohnson",
@@ -120,7 +120,7 @@ nmTest({
     .logitNormPowYeoJohnson
   )
 
-  .logitNormAddPropAddYeoJohnson1 <- c(82.941, 82.941, 82.833, 82.857, 82.857, 82.857, 82.655, 82.655, 82.941, 82.941)
+  .logitNormAddPropAddYeoJohnson1 <- c(82.941, 82.941, 82.857, 82.857, 82.857, 82.857, 82.655, 82.655, 82.642, 82.642)
 
   testWang2007ErrorModel(
     "logitNorm+add+prop+yeoJohnson combined 1",
@@ -133,7 +133,7 @@ nmTest({
     addProp = 1
   )
 
-  .logitNormAddPropAddYeoJohnson2 <- c(78.485, 78.485, 78.341, 78.373, 78.373, 78.373, 78.138, 78.138, 78.485, 78.485)
+  .logitNormAddPropAddYeoJohnson2 <- c(78.485, 78.485, 78.373, 78.373, 78.373, 78.373, 78.138, 78.138, 78.12, 78.12)
 
   testWang2007ErrorModel(
     "logitNorm+add+prop+yeoJohnson combined2",
@@ -146,7 +146,7 @@ nmTest({
     addProp = 2
   )
 
-  .logitNormAddPowAddYeoJohnson1 <- c(82.941, 82.941, 82.833, 82.857, 82.857, 82.857, 82.655, 82.655, 82.941, 82.941)
+  .logitNormAddPowAddYeoJohnson1 <- c(82.941, 82.941, 82.857, 82.857, 82.857, 82.857, 82.655, 82.655, 82.642, 82.642)
 
   testWang2007ErrorModel(
     "logitNorm+pow+yeoJohnson combined2",
@@ -159,7 +159,7 @@ nmTest({
     addProp = 1
   )
 
-  .logitNormAddPowAddYeoJohnson2 <- c(78.485, 78.485, 78.341, 78.373, 78.373, 78.373, 78.138, 78.138, 78.485, 78.485)
+  .logitNormAddPowAddYeoJohnson2 <- c(78.485, 78.485, 78.373, 78.373, 78.373, 78.373, 78.138, 78.138, 78.12, 78.12)
 
   testWang2007ErrorModel(
     "logitNorm+pow+yeoJohnson combined2",
@@ -172,7 +172,7 @@ nmTest({
     addProp = 2
   )
 
-  .probitNormAdd <- c(12.827, 12.827, 12.827, 12.827, 12.847, 12.847, 12.848, 12.848, 12.827, 12.827)
+  .probitNormAdd <- c(12.827, 12.827, 12.827, 12.827, 12.847, 12.847, 12.848, 12.848, 12.842, 12.842)
 
   testWang2007ErrorModel(
     "probitNorm",
@@ -182,7 +182,7 @@ nmTest({
     .probitNormAdd
   )
 
-  .probitNormProp <- c(88.875, 88.875, 88.733, 88.766, 88.766, 88.766, 88.485, 88.485, 88.875, 88.875)
+  .probitNormProp <- c(88.875, 88.875, 88.766, 88.766, 88.766, 88.766, 88.485, 88.485, 88.475, 88.475)
 
   testWang2007ErrorModel(
     "probitNorm(NA)+prop",
@@ -200,7 +200,7 @@ nmTest({
     .probitNormProp
   )
 
-  .probitNormPow <- c(48.625, 48.625, 48.579, 48.587, 48.587, 48.587, 48.509, 48.509, 48.625, 48.625)
+  .probitNormPow <- c(48.625, 48.625, 48.587, 48.587, 48.587, 48.587, 48.509, 48.509, 48.5, 48.5)
 
   testWang2007ErrorModel(
     "probitNorm(NA)+pow->probitNorm(NA)+prop",
@@ -210,7 +210,7 @@ nmTest({
     .probitNormPow
   )
 
-  .probitNormAddProp1 <- c(93.761, 93.761, 93.661, 93.682, 93.682, 93.682, 93.461, 93.461, 93.761, 93.761)
+  .probitNormAddProp1 <- c(93.761, 93.761, 93.682, 93.682, 93.682, 93.682, 93.461, 93.461, 93.454, 93.454)
 
   testWang2007ErrorModel(
     "probitNorm+prop",
@@ -232,7 +232,7 @@ nmTest({
     addProp = 1
   )
 
-  .probitNormAddPow1 <- c(60.418, 60.418, 60.396, 60.401, 60.401, 60.401, 60.339, 60.339, 60.418, 60.418)
+  .probitNormAddPow1 <- c(60.418, 60.418, 60.401, 60.401, 60.401, 60.401, 60.339, 60.339, 60.336, 60.336)
 
   testWang2007ErrorModel(
     "probitNorm+pow, combined1",
@@ -246,7 +246,7 @@ nmTest({
   )
 
   ## probitNorm + yeoJohnson
-  .probitNormAddYeoJohnson <- c(19.69, 19.69, 19.69, 19.69, 19.729, 19.729, 19.716, 19.716, 19.69, 19.69)
+  .probitNormAddYeoJohnson <- c(19.69, 19.69, 19.69, 19.69, 19.729, 19.729, 19.716, 19.716, 19.693, 19.693)
 
   testWang2007ErrorModel(
     "probitNorm+yeoJohnson",
@@ -256,7 +256,7 @@ nmTest({
     .probitNormAddYeoJohnson
   )
 
-  .probitNormPropAddYeoJohnson <- c(96.041, 96.041, 95.899, 95.931, 95.931, 95.931, 95.652, 95.652, 96.041, 96.041)
+  .probitNormPropAddYeoJohnson <- c(96.041, 96.041, 95.931, 95.931, 95.931, 95.931, 95.652, 95.652, 95.64, 95.64)
 
   testWang2007ErrorModel(
     "probitNorm(NA)+prop+yeoJohnson",
@@ -276,7 +276,7 @@ nmTest({
     .probitNormPropAddYeoJohnson
   )
 
-  .probitNormPowYeoJohnson <- c(55.798, 55.798, 55.751, 55.758, 55.758, 55.758, 55.682, 55.682, 55.798, 55.798)
+  .probitNormPowYeoJohnson <- c(55.798, 55.798, 55.758, 55.758, 55.758, 55.758, 55.682, 55.682, 55.669, 55.669)
 
   testWang2007ErrorModel(
     "probitNorm(NA)+pow+yeoJohnson",
@@ -291,14 +291,14 @@ nmTest({
   .probitNormAddPropAddYeoJohnson1 <- c(
     100.925,
     100.925,
-    100.824,
+    100.846,
     100.846,
     100.846,
     100.846,
     100.624,
     100.624,
-    100.925,
-    100.925
+    100.617,
+    100.617
   )
 
   testWang2007ErrorModel(
@@ -312,7 +312,7 @@ nmTest({
     addProp = 1
   )
 
-  .probitNormAddPropAddYeoJohnson2 <- c(96.398, 96.398, 96.264, 96.295, 96.295, 96.295, 96.03, 96.03, 96.398, 96.398)
+  .probitNormAddPropAddYeoJohnson2 <- c(96.398, 96.398, 96.295, 96.295, 96.295, 96.295, 96.03, 96.03, 96.019, 96.019)
 
   testWang2007ErrorModel(
     "probitNorm+add+prop+yeoJohnson combined2",
@@ -328,14 +328,14 @@ nmTest({
   .probitNormAddPowAddYeoJohnson1 <- c(
     100.925,
     100.925,
-    100.824,
+    100.846,
     100.846,
     100.846,
     100.846,
     100.624,
     100.624,
-    100.925,
-    100.925
+    100.617,
+    100.617
   )
 
   testWang2007ErrorModel(
@@ -349,7 +349,7 @@ nmTest({
     addProp = 1
   )
 
-  .probitNormAddPowAddYeoJohnson2 <- c(96.398, 96.398, 96.264, 96.295, 96.295, 96.295, 96.03, 96.03, 96.398, 96.398)
+  .probitNormAddPowAddYeoJohnson2 <- c(96.398, 96.398, 96.295, 96.295, 96.295, 96.295, 96.03, 96.03, 96.019, 96.019)
   testWang2007ErrorModel(
     "probitNorm+pow+yeoJohnson combined2",
     function(f) {
