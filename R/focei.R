@@ -3623,6 +3623,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return control with `fast = FALSE`
 #' @noRd
 .foceiDowngradeFast <- function(control) {
+  if (.foceiFastWasAuto(control$fast, control$fastAuto)) {
+    control$fastAuto <- FALSE
+  }
   control$fast <- FALSE
   if (isTRUE(control$covGradDefault)) {
     control$covGrad <- FALSE
@@ -3635,6 +3638,105 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   }
   if (isTRUE(control$outerOptDefault)) {
     control <- .foceiOuterOptSet(control, "bobyqa")
+  }
+  control
+}
+
+#' Methods whose `fast="auto"` can resolve to `fast=TRUE` (by control class)
+#' @noRd
+.foceiFastAutoEst <- c("focei", "foce", "focep", "mfocei", "mfoce", "mfocep", "ifocei", "ifoce", "ifocep")
+
+#' Outer optimizers that use the analytic gradient
+#' @noRd
+.foceiGradOuterOpt <- c("nlminb", "lbfgsb3c", "L-BFGS-B", "mma", "lbfgsbLG", "slsqp", "trust")
+
+#' Is the model closed form (no ODEs, no `linCmt()`)?
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiIsClosedForm <- function(ui) {
+  length(rxode2::rxModelVars(ui)$state) == 0L && !.foceiUsesLinCmt(ui)
+}
+
+#' Is the analytic outer gradient in static scope for a FOCEi fit?
+#' @param ui rxode2 ui
+#' @param data estimation data
+#' @return logical
+#' @noRd
+.foceiFastInScope <- function(ui, data) {
+  if (.nlmixrDataHasCens(data)) {
+    return(FALSE)
+  }
+  # mixtures have no analytic outer gradient yet
+  if (isTRUE(tryCatch(length(ui$thetaMixIndex) > 0L, error = function(e) FALSE))) {
+    return(FALSE)
+  }
+  # a fixed mu-referenced theta declines the analytic setup
+  if (isTRUE(tryCatch(any(.iniIsFixed(ui$iniDf, .foceiEtaThetaMap(ui)$thetaForEta)), error = function(e) TRUE))) {
+    return(FALSE)
+  }
+  # quietly: a decline here reports an analytic-covariance fallback nobody asked for
+  .dir <- tryCatch(suppressMessages(.foceiOuterDirs(ui, "focei")), error = function(e) NULL)
+  if (!is.null(.dir)) {
+    # more than one estimated lambda stays on finite differences
+    return(length(.dir$lamNames) <= 1L)
+  }
+  isTRUE(.foceiLLGradInScope(ui, "focei")) &&
+    !is.null(tryCatch(suppressMessages(.foceiOuterDirsLL(ui)), error = function(e) NULL))
+}
+
+#' Resolve `fast="auto"` from the method and the model
+#'
+#' Closed-form models in analytic scope fit by a FOCEi/FOCE method get the
+#' analytic outer gradient with the `fast=TRUE` outer optimizer (#1223); all
+#' other fits keep the derivative-free default, as do fits that ask for a
+#' quasi-Newton inner Hessian (`hessianMethod`), which only that path consults.
+#' @param control focei control list
+#' @param ui rxode2 ui
+#' @param env estimation environment (`data`)
+#' @param type control class of the calling method; `""` never resolves to `TRUE`
+#' @return control with a logical `fast`
+#' @noRd
+.foceiResolveFastAuto <- function(control, ui, env, type) {
+  if (!identical(control$fast, "auto")) {
+    return(control)
+  }
+  control$fast <- FALSE
+  control$fastAuto <- FALSE
+  # a defaulted outerOpt is bobyqa here; stats::optimize (one parameter) is not defaulted
+  .optOk <- (isTRUE(control$outerOptDefault) && identical(control$outerOptTxt, "bobyqa")) ||
+    isTRUE(control$outerOptTxt %in% .foceiGradOuterOpt)
+  if (
+    !.optOk ||
+      !(type %in% paste0(.foceiFastAutoEst, "Control")) ||
+      isTRUE(control$maxOuterIterations == 0L) ||
+      # quadrature (as est="agq") and fo=TRUE are left to fast=FALSE; the scope
+      # probe reads them from the ui, which does not carry this control yet
+      isTRUE(control$nAGQ > 0) ||
+      isTRUE(as.logical(control$fo)) ||
+      # a quasi-Newton inner Hessian is only consulted without the analytic gradient
+      isTRUE(control$hessianMethod > 1L) ||
+      # a mu-referenced family can profile a prior's theta out of the analytic gradient
+      (grepl("^[mi]foce", type) && isTRUE(any(!is.na(ui$iniDf$prior) & is.na(ui$iniDf$neta1)))) ||
+      !.foceiIsClosedForm(ui) ||
+      !.foceiFastInScope(ui, env$data)
+  ) {
+    return(control)
+  }
+  control$fast <- TRUE
+  control$fastAuto <- TRUE
+  if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
+    control$rel.tol <- 10^(-control$sigdig - 2)
+  }
+  if (isTRUE(control$sensPruneDefault)) {
+    control$sensPrune <- isTRUE(getOption("nlmixr2est.sensPrune", TRUE))
+  }
+  if (isTRUE(control$outerOptDefault)) {
+    # the fast=TRUE default: trust (analytic outer Hessian) for FOCEi, nlminb otherwise
+    .trust <- isTRUE(control$interaction == 1L) && isTRUE(control$nAGQ == 0)
+    control$outerOpt <- -1L
+    control$outerOptFun <- if (.trust) .trustOuter else .nlminb
+    control$outerOptTxt <- if (.trust) "trust" else "nlminb"
   }
   control
 }
@@ -7389,11 +7491,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #'
 #' @param env Estimation/output environment
 #' @param ... Other arguments
+#' @param type control class to build
+#' @param fastAuto may `fast="auto"` resolve to `TRUE` (not for the output pass)
 #' @param noOuter the caller runs no outer iterations whatever the control says
 #' @return nothing, called for side effects
 #' @author Matthew L. Fidler
 #' @noRd
-.foceiFamilyControl <- function(env, ..., type = "foceiControl", noOuter = FALSE) {
+.foceiFamilyControl <- function(env, ..., type = "foceiControl", fastAuto = TRUE, noOuter = FALSE) {
   .ui <- get("ui", envir = env)
   .control <- env$control
   if (is.null(.control)) {
@@ -7459,6 +7563,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .control$outerOptBounded <- TRUE
   }
   .foceiAssertInnerLbfgsb3c(.control$innerOpt)
+  # before the downgrades below, which then apply to an auto-picked fast=TRUE too
+  .control <- .foceiResolveFastAuto(.control, .ui, env, if (fastAuto) type else "")
   .optimHess <- any(.ui$predDfFocei$distribution != "norm")
   if (length(.optimHess) != 1) {
     .optimHess <- FALSE
@@ -7554,6 +7660,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
         .control <- .foceiDowngradeFast(.control)
       }
     }
+  }
+  if (isTRUE(.control$fastAuto) && isTRUE(.control$fast)) {
+    .minfo(paste0(
+      "closed-form model: analytic outer gradient (fast=TRUE) with outerOpt='",
+      .control$outerOptTxt,
+      "'"
+    ))
   }
   # Prior spec (nlmixr2/nlmixr2est#929): built once here, from whatever this ui
   # declares in ini({}); a thin no-op (NULL) for a model with none.  Assigned
@@ -8400,7 +8513,7 @@ nlmixr2Est.output <- function(env, ...) {
     rxode2::assertRxUiTransformNormal(.ui, " for the estimation routine 'output'", .var.name = .ui$modelName)
   }
 
-  .foceiFamilyControl(env, ..., noOuter = TRUE)
+  .foceiFamilyControl(env, ..., fastAuto = FALSE, noOuter = TRUE)
   # The pass evaluates the FOCE objective at the ETAs it is given.  A covariance
   # refit (setCov(), getVarCov()) differentiates the fit's own likelihood
   # instead, so it keeps the control's interaction; it is the caller that asks
