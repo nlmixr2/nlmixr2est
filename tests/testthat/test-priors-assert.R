@@ -176,7 +176,8 @@ nmTest({
         linCmt() ~ add(add.sd)
       })
     }
-    for (.est in c("saem", "nlme")) {
+    ## saem takes priors since #1988, so use methods that still refuse them
+    for (.est in "nlme") {
       .err <- tryCatch(
         suppressMessages(nlmixr2(withPrior, theo_sd, .est)),
         error = function(e) conditionMessage(e)
@@ -188,7 +189,9 @@ nmTest({
     .ui <- .mod("prior(tka) ~ dnorm(0, 10)")
     .ui <- rxode2::rxUiDecompress(.ui)
     assign("modelName", "myMod", envir = .ui)
-    expect_error(.nlmixr2AssertPriors(.env("saem", .ui)), "'myMod' specifies", fixed = TRUE)
+    ## saem takes the prior (#1988), so it is not refused
+    expect_error(.nlmixr2AssertPriors(.env("saem", .ui)), NA)
+    expect_error(.nlmixr2AssertPriors(.env("nlme", .ui)), "'myMod' specifies", fixed = TRUE)
     expect_equal(.nlmixr2PriorModelQuote(.ui), "'myMod'")
     ## an unnamed model falls back to "the model"
     expect_equal(.nlmixr2PriorModelQuote(list(modelName = NULL)), "the model")
