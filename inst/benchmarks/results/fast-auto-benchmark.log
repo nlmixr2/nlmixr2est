@@ -1,0 +1,41 @@
+2026-12-16 17:51:06 [simulated] pk-1cmt-oral-closed-form focei: bobyqa 0.30s objf=-1085.212 n=46 | auto(TRUE trust) 0.15s objf=-1085.215 n=5 | dObjf=-0.003130171 
+2026-12-16 17:51:14 [simulated] emax focei: bobyqa 0.24s objf=1540.649 n=53 | auto(TRUE trust) 0.09s objf=1540.648 n=5 | dObjf=-0.0002677671 
+2026-12-16 17:51:19 [simulated] pk-1cmt-oral-closed-form foce: bobyqa 0.32s objf=-991.1852 n=78 | auto(TRUE nlminb) 0.25s objf=-991.1879 n=34 | dObjf=-0.002683081 
+2026-12-16 17:51:22 [simulated] emax foce: bobyqa 0.16s objf=1540.649 n=53 | auto(TRUE nlminb) 0.12s objf=1540.649 n=27 | dObjf=0.000393421 
+2026-12-16 17:51:22 sourcing 247 test files 
+2026-12-16 17:52:03 [test:focei-fast-auto] test:focei-fast-auto#1 focei: bobyqa 0.05s objf=135.389 n=61 | auto(TRUE trust) 0.03s objf=135.3879 n=6 | dObjf=-0.001008737 
+2026-12-16 17:52:10 [test:focei-final-best-eta] test:focei-final-best-eta#1 focei: bobyqa 0.10s objf=-264.6872 n=194 | auto(TRUE trust) 0.05s objf=-264.6872 n=18 | dObjf=-1.580742e-06 
+2026-12-16 17:52:11 [test:focei-final-best-eta] test:focei-final-best-eta#2 focei: bobyqa 0.13s objf=-264.6872 n=194 | auto(TRUE trust) 0.03s objf=-264.6872 n=18 | dObjf=-1.580742e-06 
+2026-12-16 17:52:12 [test:focei-final-best-eta] test:focei-final-best-eta#3 focei: bobyqa 0.11s objf=-264.6872 n=194 | auto(TRUE trust) 0.03s objf=-264.6872 n=18 | dObjf=-1.580742e-06 
+2026-12-16 17:53:44 [test:focei-llik] source() failed: could not find function "rxode2hasLlik" 
+2026-12-16 17:54:03 [test:focei-norm-scale-1114] test:focei-norm-scale-1114#1 focei: bobyqa 0.23s objf=813.5421 n=299 | auto(TRUE trust) 0.03s objf=813.5402 n=8 | dObjf=-0.001888362 
+2026-12-16 17:54:04 [test:focei-norm-scale-1114] test:focei-norm-scale-1114#2 focei: bobyqa 0.09s objf=819.4792 n=80 | auto(TRUE trust) 0.02s objf=813.5402 n=9 | dObjf=-5.93904 
+2026-12-16 17:54:06 [test:focei-norm-scale-1114] test:focei-norm-scale-1114#3 focei: bobyqa 0.34s objf=813.5403 n=542 | auto(TRUE trust) 0.82s objf=813.5402 n=297 | dObjf=-0.0001287027 
+2026-12-16 17:54:08 [test:focei-norm-scale-1114] test:focei-norm-scale-1114#4 focei: bobyqa 0.26s objf=813.5402 n=407 | auto(TRUE trust) 0.88s objf=813.5402 n=292 | dObjf=-3.331212e-05 
+2026-12-16 17:54:11 [test:focei-norm-scale-1114] test:focei-norm-scale-1114#5 focei: bobyqa 0.19s objf=813.5402 n=407 | auto(TRUE trust) 0.92s objf=813.5402 n=292 | dObjf=-3.331212e-05 
+2026-12-16 17:54:32 [test:focei-scale-adapt-1320] test:focei-scale-adapt-1320#1 focei: bobyqa 0.26s objf=161.2438 n=327 | auto(FALSE bobyqa) 0.24s objf=161.2438 n=327 | dObjf=0 
+2026-12-16 17:54:34 [test:focei-scale-linear-1320] test:focei-scale-linear-1320#1 focei: bobyqa 0.16s objf=161.2437 n=195 | auto(FALSE bobyqa) 0.15s objf=161.2437 n=195 | dObjf=0 
+2026-12-16 17:54:38 [test:focei-zero-theta] source() failed: object 'nlmixr2global' not found 
+2026-12-16 17:54:41 [test:iov-predict] source() failed: could not find function ".iovOdeTieData" 
+2026-12-16 17:56:13 [test:nlm-lbfgsb3c] source() failed: could not find function "nlmLbfgsThrowTest" 
+2026-12-16 17:56:46 [test:omega-collapse-warn] test:omega-collapse-warn#1 focei: bobyqa 0.84s objf=2318.071 n=349 | auto(TRUE trust) 0.29s objf=2318.071 n=18 | dObjf=-3.192326e-09 
+2026-12-16 17:57:34 [test:strcmp-literal-order] test:strcmp-literal-order#1 focei: bobyqa 0.12s objf=161.2931 n=422 | auto(TRUE trust) 0.10s objf=161.2929 n=35 | dObjf=-0.000178469 
+2026-12-16 17:57:36 [test:strcmp-literal-order] test:strcmp-literal-order#2 focei: bobyqa 0.01s objf=303.2773 n=155 | auto(FALSE bobyqa) 0.01s objf=303.2773 n=155 | dObjf=0 
+2026-12-16 17:57:46 [vignette:addingCovariances] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:46 [vignette:babelmixr2-external-engines] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:46 [vignette:imp-impmap-qrpem] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:47 [vignette:linearized-quadrature-ladder] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:48 [vignette:nlm-family-optimizers] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:50 [vignette:nonparametric-npag-npb] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:50 [vignette:saem] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:50 [vignette:simulate-titrated-dosing] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:50 [vignette:vaeNeonatal] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:51 [vignette:variational-inference] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:51 [vignette:broom] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:55 [vignette:delays] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:55 [vignette:mavoglurant] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:55 [vignette:modelPiping] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:55 [vignette:multiple-endpoints] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:55 [vignette:nimo] source() failed: benchmark: not a closed-form FOCEi-family fit 
+2026-12-16 17:57:55 [vignette:precompute-articles] source() failed: object 'one.compartment' not found 
+2026-12-16 17:57:56 done: 18 rows 
