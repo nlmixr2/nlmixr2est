@@ -26,6 +26,21 @@
   defaults of
   [`agqControl()`](https://nlmixr2.github.io/nlmixr2est/reference/agqControl.md).
 
+- `est="saem"` accepts `ini({})` priors
+  ([\#1988](https://github.com/nlmixr2/nlmixr2est/issues/1988)). The
+  prior is a population likelihood penalty (`-2 log p`), so the
+  mu-referenced, non-mu and residual-error M-steps and the objective all
+  honor it, giving a MAP estimate. A population likelihood penalty on a
+  residual-error parameter now reaches saem’s residual M-step too.
+  `saemControl(priorMethod=)` picks the omega convention, as
+  `foceiControl(priorMethod=)` does. Priors on omega (`invWishart()`, or
+  a normal prior on an omega element) reach the omega M-step, including
+  an occasion variance under `iovMethod = "twoLevel"` or `"theta"`;
+  `iovMethod = "collapsed"` refuses priors. The prior’s curvature is
+  added to saem’s covariance (`"linFim"`, `"fim"`, `"sa"`, …), so the
+  standard errors are those of the MAP estimate; a sandwich covariance
+  is left as is.
+
 - Laplace/AGQ fits that use the exact inner Hessian now warn, once at
   the final estimates, naming the subjects whose `-H_i` is indefinite or
   has `lambda_min / lambda_max < 1e-8`. There the objective is ill-posed
@@ -33,6 +48,13 @@
   maximum, so FOCEi or a different parameterization is a better choice.
   Mixture fits name each subject once. Objective and estimates are
   unchanged.
+
+- A single-endpoint `linCmt()` model now warns before estimation when
+  observation records carry a CMT that `linCmt()` does not predict (the
+  depot of an oral model, or a peripheral compartment); those
+  observations are scored against the endpoint, so a CMT mix-up no
+  longer fits silently
+  ([\#2002](https://github.com/nlmixr2/nlmixr2est/issues/2002)).
 
 - `ll()` / Laplace fits with `fast = TRUE` and censored data (`CENS` /
   `LIMIT`, M2/M3/M4) now get the analytic outer gradient when every
@@ -121,6 +143,22 @@
   the outer model’s C file drop. A `linCmt()` carry, or a log-density
   that does not split, keeps the former lines.
 
+- FOCEi-family fits register the Jacobian band of each model in the
+  shared solve pool with
+  [`rxode2::rxSetModelBand()`](https://nlmixr2.github.io/rxode2/reference/rxSetModelBand.html),
+  so `rxControl(band=)` reaches the pool’s stiff solves during
+  estimation, not only
+  [`rxSolve()`](https://nlmixr2.github.io/rxode2/reference/rxSolve.html).
+  The inner model’s eta sensitivities usually make its Jacobian too wide
+  for a band; its pred peer takes one. It needs an rxode2 whose band
+  detection reads `~` assignments; with an older one no band is
+  registered.
+
+- The nlm-family, `saem`, `vae`/`advi`/nonparametric and post-fit table
+  solve pools register their models’ Jacobian bands the same way, so a
+  banded `saem` or nlm-family fit of a large, narrow ODE system needs
+  fewer `d/dt()` calls.
+
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the
   kernel’s direction stride to the number of directions, rounded up to a
   power of two, instead of the default 16, which zeroed several thousand
@@ -141,6 +179,18 @@
   solver’s tolerance. Quadrature (`nAGQ > 1`) is unchanged.
 
 ### Bug fixes
+
+- An error refusing a model’s priors named the internal variable
+  `'.ui'`; it now names the model passed to
+  [`nlmixr2()`](https://nlmixr2.github.io/nlmixr2est/reference/nlmixr2.md),
+  e.g. `'withPrior'`
+  ([\#1995](https://github.com/nlmixr2/nlmixr2est/issues/1995)).
+
+- A general-likelihood `est = "saem"` fit with an exact phi1 Hessian
+  peer (`saemControl(phi1Hessian = TRUE)`) no longer segfaults when its
+  objective is computed after another fit unloaded the phi1 models; the
+  SAEM solve now loads and locks them
+  ([\#1938](https://github.com/nlmixr2/nlmixr2est/issues/1938)).
 
 - A fit that is retried after an rxode2 cache reset or after “maximal
   number of DLLs reached” now starts the retry from the saved copy of
@@ -220,6 +270,19 @@
   counts the subject gradients dropped because the objective used the
   `badSolveObjfAdj` constant, and the fit warns once.
 
+- SAEM fits of a general-likelihood `mix()` model no longer pull a
+  shared-eta component’s theta toward the other components
+  ([\#1925](https://github.com/nlmixr2/nlmixr2est/issues/1925)). The
+  likelihood non-mu theta step no longer re-optimizes these thetas,
+  which follow their eta’s recentering. The mixture E-step now also
+  scores the general-likelihood observations, which it had left at zero.
+
+- A `npag`/`npb` residual-error candidate whose ODE solves fail no
+  longer loosens the solve tolerances for the rest of the fit; its
+  retries loosen only the subject’s tolerance, which is put back
+  afterwards
+  ([\#1940](https://github.com/nlmixr2/nlmixr2est/issues/1940)).
+
 - With `outerOpt = "trust"`, an error raised by the objective, the
   gradient or the Hessian no longer ends the fit silently at its current
   point (possibly the starting values) with an “iteration limit reached”
@@ -233,6 +296,12 @@
   penalizes (inner Hessian not positive definite); that subject is a
   constant of the objective, so the gradient now matches the objective’s
   finite difference.
+
+- `est = "vae"` with `nonMuTheta = "grad"` and `ll()` endpoints now
+  leaves out of its analytic gradient a subject whose inner Hessian is
+  not positive definite at the M-step’s point, as the Laplace gradient
+  does, instead of declining the gradient and falling back to bobyqa
+  ([\#1926](https://github.com/nlmixr2/nlmixr2est/issues/1926)).
 
 - The objective at one parameter vector no longer changes with the calls
   made before it when `rxControl(maxsteps=)` is so low that solves fail
@@ -360,6 +429,18 @@
   non-mu theta refinement; their temporary etas had absorbed residual
   variability, so the fit matches FOCEi again
   ([\#1812](https://github.com/nlmixr2/nlmixr2est/issues/1812)).
+
+- A SAEM `mix()` fit with `mixProbMethod = "regress"` (the default)
+  whose classification leaves a component empty now warns that it used
+  soft EM instead, rather than falling back silently
+  ([\#1923](https://github.com/nlmixr2/nlmixr2est/issues/1923)).
+
+- A SAEM `mix()` fit with a general-likelihood endpoint
+  (e.g. [`dt()`](https://rdrr.io/r/stats/TDist.html) or `ll()`) now
+  classifies subjects for `mixProbMethod = "regress"` by that endpoint’s
+  log-likelihood. Those endpoints added nothing to the classification,
+  so every subject went to one component and the fit fell back to soft
+  EM ([\#1923](https://github.com/nlmixr2/nlmixr2est/issues/1923)).
 
 ### Changed defaults
 
@@ -2948,6 +3029,12 @@
   subject, is still predicted once for each fitted subject.
 
 #### Inter-occasion variability
+
+- Under saem’s `iovMethod = "collapsed"`, a theta likelihood penalty
+  (e.g. `thetaL2`) on a theta the rewrite splits per occasion (`tcl` -\>
+  `rx.tcl.<k>`) errored with “likelihood penalty theta not in model”;
+  the penalty now reads the copies’ shared mean
+  ([\#1810](https://github.com/nlmixr2/nlmixr2est/issues/1810)).
 
 - The pooled occasion column of an IOV fit’s `$shrink` divided the
   unit-variance occasion etas’ variance by the occasion variance, so its

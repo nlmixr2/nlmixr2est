@@ -113,7 +113,8 @@ saemControl(
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
   condWarn = 1000,
-  nmcEm = NULL
+  nmcEm = NULL,
+  priorMethod = c("auto", "general", "nwpri", "tnpri", "none")
 )
 ```
 
@@ -1044,6 +1045,34 @@ saemControl(
   exceed a numeric \`nmc\`; with \`"auto"\` or \`"monolix"\` it is
   capped at the chain count chosen for the data. Ignored for mixture
   models.
+
+- priorMethod:
+
+  Which of the shared prior kernel's three omega conventions
+  (nlmixr2/rxode2#1270) to evaluate an `ini({})` `prior()` under –
+  `"general"` (textbook Bayesian), `"nwpri"` (NONMEM's own
+  `$PRIOR NWPRI`), or `"tnpri"` (the Monolix/NONMEM-own-estimation
+  joint-normal convention on omega). The default, `"auto"`, reads the
+  convention off what the model's own `ini({})` actually wrote (an
+  `invWishart()` degrees-of- freedom prior on an omega block means
+  `"nwpri"`; a normal prior directly on an omega element means
+  `"tnpri"`; anything else, including a
+  [`dcauchy()`](https://rdrr.io/r/stats/Cauchy.html) prior, means
+  `"general"`) – deliberately never a fixed default, since the identical
+  `invWishart(nu)` syntax means a different number under `"general"` and
+  `"nwpri"`. Setting this explicitly forces that convention regardless
+  of what auto-detection would have picked, and errors before any
+  estimation starts if the model's priors are not representable under it
+  (e.g. `priorMethod="tnpri"` on a model with an `invWishart()` prior).
+  Ignored when the model has no prior at all.
+
+  `"none"` builds no prior specification: the `ini({})` priors stay on
+  the model but are not evaluated, so the objective is the plain
+  (unpenalized) likelihood. It exists for callers that handled the
+  priors somewhere else and only finalize through this control – a
+  sampler that already drew from the posterior, say – where building a
+  specification would at best be unused and at worst refuse a prior this
+  kernel cannot evaluate but the caller could.
 
 ## Value
 
