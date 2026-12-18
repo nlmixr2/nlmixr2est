@@ -547,6 +547,11 @@ nmTest({
     expect_null(.foceiLapAdjTable$control$censoring(.x))
     .x$facts$evBad <- TRUE
     expect_match(.foceiLapAdjTable$control$events(.x), "replace, multiply", fixed = TRUE)
+    # the weights are the exact inner Hessian's: a conditional log-determinant keeps the forward gradient
+    .x$ui <- new.env()
+    expect_null(.foceiLapAdjTable$control$det(.x))
+    .x$ui$control <- list(detHessian = "conditional")
+    expect_match(.foceiLapAdjTable$control$det(.x), "detHessian", fixed = TRUE)
     expect_match(
       .foceiLapAdjDeclines(
         "text",
