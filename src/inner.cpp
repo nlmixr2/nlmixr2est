@@ -33856,7 +33856,9 @@ struct FoceiHessianSubjects {
       arma::mat at = d.eta; at.row(id) = eta.t();
       d.probes->reset();
       if (sweepAgq) {
-        if (!foceiHessianSweepSubject(g,theta,at,id,1,nullptr,nullptr,nullptr,nullptr,node[0],out.T)) return false;
+        const bool frozen = g.interaction == 0;
+        if (!foceiHessianSweepSubject(g,theta,at,id,frozen ? 3 : 1,nullptr,frozen ? &population[id].R : nullptr,
+                                      nullptr,nullptr,node[0],out.T)) return false;
       } else {
         auto *op = getSolvingOptions(rx);
         outerSolveFill(odeSlotOuter,&rxVaeOuter,theta,at,g,1,op,base.size(),g.neta,node,id);
@@ -33873,6 +33875,16 @@ struct FoceiHessianSubjects {
         VaeOuterE e;
         d.probes->reset();
         return foceiHessianSweepSubject(g,theta,d.eta,id,2,&gam,&del,&alpha,&beta,e,T);
+      };
+      // FOCE-AGQ: R0's second derivatives, on the trajectory at eta = 0
+      if (g.interaction == 0) quadrature.population = [this,id](const arma::vec &del, arma::mat &T) {
+        VaeOuterE e;
+        arma::mat at = d.eta;
+        at.row(id).zeros();
+        const arma::vec gam(del.n_elem,arma::fill::zeros);
+        const arma::mat ab(del.n_elem,g.neta,arma::fill::zeros);
+        d.probes->reset();
+        return foceiHessianSweepSubject(g,theta,at,id,2,&gam,&del,&ab,&ab,e,T);
       };
     }
     return true;
@@ -34004,10 +34016,13 @@ static int hsSeedAgq(int cSub, int nobs, int nOut, double *outSeed, int *pairSet
   if (!foceiHessianExpand(E, G)) return -1;
   (*X.pre)[(size_t)cSub] = 1;
   arma::vec &gm = (*X.gam)[(size_t)cSub], &dl = (*X.del)[(size_t)cSub];
-  if (X.agq == 1) {
+  if (X.agq == 1 || X.agq == 3) {
     GradPooledBlocks obs;
     if (!foceiHessianStackObs(G, E, cSub, nobs, obs)) return -1;
-    foceiHessianSweepSeedsNode(obs.cens, obs.lim, E.f, obs.y, E.R, gm, dl);
+    // kind 3, FOCE-AGQ: the node density reads R0 (sd), which this trajectory does not move
+    if (X.agq == 3 && (X.sd == nullptr || (int)X.sd->n_elem != nobs)) return -1;
+    foceiHessianSweepSeedsNode(obs.cens, obs.lim, E.f, obs.y, X.agq == 3 ? *X.sd : E.R, gm, dl);
+    if (X.agq == 3) dl.zeros();
   } else {
     gm = *X.sg; dl = *X.sd;
     if ((int)gm.n_elem != nobs || (int)dl.n_elem != nobs) return -1;
@@ -34059,7 +34074,7 @@ static int hsCb(int cSub, int pass, int nPrev, const double *, const double *pai
 }
 static bool foceiHessianSweepOn(const FoceiGradPooledSetup &g) {
   return g.hsFn != nullptr && (g.interaction != 0 || g.foceType == 0 || g.foceType == 1) &&
-    (g.nAGQ <= 1 || g.interaction != 0) && g.hsNz > 0 &&
+    (g.nAGQ <= 1 || g.interaction != 0 || (g.foceType == 0 && g.dependsF0)) && g.hsNz > 0 &&
     (int)g.hsDirSrc.size() == g.nd && odeSwapNeq(odeSlotOuter) == g.hsNeq;
 }
 // direction s of the layout = scale x sweep direction: a covariate direction is its eta's times the covariate
@@ -34239,7 +34254,8 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
 }
 
 // AGQ: ONE subject's solve and seeded sweep at the etas `eta` (row id).  kind 1: an AGQ node, the seeds are the
-// node density's own weights; kind 2: the mode, the seeds are (sg, sd, sa, sb) from the kernel.  Returns the solved
+// node density's own weights; kind 2: the mode, the seeds are (sg, sd, sa, sb) from the kernel; kind 3: a FOCE-AGQ
+// node, whose density reads R0 (sd) in place of the trajectory's R.  Returns the solved
 // outputs (expanded) and T, the contractions the solve's arrays lack, over the nd + nsg directions of the layout.
 static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::vector<double> &theta,
                                      const arma::mat &eta, int id, int kind, const arma::vec *sg, const arma::vec *sd,

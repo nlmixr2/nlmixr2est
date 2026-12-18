@@ -97,7 +97,8 @@
   and an error that reads the prediction, such as `prop()` or `add() + prop()`,
   now gets the analytic outer gradient.  Every node holds R at its eta = 0 value
   with the sensitivities of the eta = 0 solve, as the objective does (#2088).
-  The exact outer Hessian of `outerOpt = "trust"` serves these fits too.
+  The exact outer Hessian of `outerOpt = "trust"` and the one-sweep Hessian
+  serve these fits too.
 
 - The log-likelihood clamp of the quadrature methods is now `llikLow`/`llikHi`,
   names that do not depend on the method, instead of `agqLow`/`agqHi`.  The old
@@ -767,7 +768,7 @@
   finite differences of the third-order sensitivities over extra solves of the full second-order model.
   Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
   once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
-  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction and with an error other than additive, another solver, a `linCmt()` model (by design: the sweep needs an ODE solve, and solving the model as ODEs instead was no faster for one- and two-compartment models), compartment-off or EVID 7 records, a dosing modifier thatw
+  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction, `foce = "foce+"` and an error other than additive, another solver, a `linCmt()` model (by design: the sweep needs an ODE solve, and solving the model as ODEs instead was no faster for one- and two-compartment models), compartment-off or EVID 7 records, a dosing modifier thatw
   reads an eta or a structural theta together with steady-state doses, multiply records or equations that read
   time, an rxode2 without the pair quadratures) says why once and keeps the full grid and the existing Hessian.
   With an rxode2 whose pair rows cross event records (nlmixr2/rxode2#2180) the sweep also serves data with
