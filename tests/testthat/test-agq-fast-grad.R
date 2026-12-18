@@ -110,14 +110,6 @@ nmTest({
     # fast=FALSE: no analytic gradient at all
     .f0 <- suppressMessages(nlmixr2(.agq_one_cmt, nlmixr2data::theo_sd, "agq", .ctl(nAGQ = 2L)))
     expect_null(.foceiGradDirect(.f0))
-    # an active agqLow/agqHi clamp kinks the objective (both default to +/-Inf)
-    .fc <- suppressMessages(nlmixr2(
-      .agq_one_cmt,
-      nlmixr2data::theo_sd,
-      "agq",
-      .ctl(nAGQ = 2L, fast = TRUE, agqLow = -1e6)
-    ))
-    expect_null(.foceiGradDirect(.fc))
     # cholSEOpt uses a different Cholesky factor than chol(), and the factor places the
     # quadrature nodes -- differentiating chol() would be the wrong function
     .fs <- suppressMessages(nlmixr2(
@@ -127,6 +119,81 @@ nmTest({
       .ctl(nAGQ = 2L, fast = TRUE, cholSEOpt = TRUE)
     ))
     expect_null(.foceiGradDirect(.fs))
+  })
+
+  test_that("an active agqLow/agqHi clamp: the analytic AGQ gradient matches central differences", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .mod <- function() {
+      ini({
+        tka <- log(1.5)
+        tcl <- log(2.7)
+        tv <- log(31.5)
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .fitAt <- function(...) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        .mod,
+        nlmixr2data::theo_sd,
+        "agq",
+        .ctl(
+          nAGQ = 3L,
+          fast = TRUE,
+          sigdig = 8L,
+          rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10),
+          ...
+        )
+      )))
+    }
+    .objf0 <- .fitAt()$objf
+    # the node log-weights of theo_sd lie around -15 to -20 here: each bound clamps some of them
+    for (.args in list(list(agqLow = -15), list(agqHi = -19), list(agqLow = -17, agqHi = -14))) {
+      .f <- do.call(.fitAt, .args)
+      expect_gt(abs(.f$objf - .objf0), 0.1)
+      .g <- nlmixr2ObjGrad(.f)
+      expect_gt(attr(.g, "nAnalyticGradDirect"), 0)
+      .th <- .f$theta
+      .om <- .f$omega
+      .ofv <- function(theta = .th, omega = .om) nlmixr2ObjGrad(.f, theta = theta, omega = omega)$objective
+      .fd <- c(
+        vapply(
+          names(.th),
+          function(nm) {
+            h <- 1e-4 * max(abs(.th[[nm]]), 1)
+            .p <- .th
+            .p[nm] <- .p[nm] + h
+            .m <- .th
+            .m[nm] <- .m[nm] - h
+            (.ofv(theta = .p) - .ofv(theta = .m)) / (2 * h)
+          },
+          numeric(1)
+        ),
+        vapply(
+          seq_len(nrow(.om)),
+          function(i) {
+            .p <- .om
+            .p[i, i] <- .p[i, i] + 1e-4
+            .m <- .om
+            .m[i, i] <- .m[i, i] - 1e-4
+            (.ofv(omega = .p) - .ofv(omega = .m)) / 2e-4
+          },
+          numeric(1)
+        )
+      )
+      expect_equal(unname(.g$gradient), unname(.fd), tolerance = 1e-5)
+    }
   })
 
   test_that("fast=TRUE AGQ fit matches the finite-difference fit", {
