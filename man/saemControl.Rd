@@ -112,7 +112,8 @@ saemControl(
   corWarn = 0.95,
   thetaBoundWarn = 1e-04,
   condWarn = 1000,
-  nmcEm = NULL
+  nmcEm = NULL,
+  priorMethod = c("auto", "general", "nwpri", "tnpri", "none")
 )
 }
 \arguments{
@@ -837,6 +838,33 @@ runs `nmc` chains, then the EM phase and any `"sa"` covariance phase
 keep the first `nmcEm`.  `NULL` (default) keeps `nmc`.  Must not
 exceed a numeric `nmc`; with `"auto"` or `"monolix"` it is capped at
 the chain count chosen for the data.  Ignored for mixture models.}
+
+\item{priorMethod}{Which of the shared prior kernel's three omega
+    conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
+    \code{prior()} under -- \code{"general"} (textbook Bayesian),
+    \code{"nwpri"} (NONMEM's own \verb{$PRIOR NWPRI}), or \code{"tnpri"}
+    (the Monolix/NONMEM-own-estimation joint-normal convention on omega).
+    The default, \code{"auto"}, reads the convention off what the model's
+    own \code{ini({})} actually wrote (an \code{invWishart()} degrees-of-
+    freedom prior on an omega block means \code{"nwpri"}; a normal prior
+    directly on an omega element means \code{"tnpri"}; anything else,
+    including a \code{dcauchy()} prior, means \code{"general"}) --
+    deliberately never a fixed default, since the identical
+    \code{invWishart(nu)} syntax means a different number under
+    \code{"general"} and \code{"nwpri"}.  Setting this explicitly forces
+    that convention regardless of what auto-detection would have picked,
+    and errors before any estimation starts if the model's priors are not
+    representable under it (e.g. \code{priorMethod="tnpri"} on a model
+    with an \code{invWishart()} prior).  Ignored when the model has no
+    prior at all.
+
+    \code{"none"} builds no prior specification: the \code{ini({})}
+    priors stay on the model but are not evaluated, so the objective is
+    the plain (unpenalized) likelihood.  It exists for callers that
+    handled the priors somewhere else and only finalize through this
+    control -- a sampler that already drew from the posterior, say --
+    where building a specification would at best be unused and at worst
+    refuse a prior this kernel cannot evaluate but the caller could.}
 }
 \value{
 List of options to be used in \code{\link{nlmixr2}} fit for
