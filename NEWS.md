@@ -8,8 +8,8 @@
   `linCmt()` fit without a modeled lag, rate or duration (`fast = TRUE` included),
   `outerTrustHessian = "auto"` is now `"hybrid"`: the BFGS curvature alone took 3-4 times
   the outer iterations.  On the rxode2lincmt FOCEi benchmark
-  (100 subjects) the fits take 9-15 outer iterations instead of bobyqa's 78-240, and 1.5-2.3
-  times less time, at the same or a lower objective.
+  (100 subjects) the fits take 9-15 objective evaluations instead of bobyqa's 78-240, and
+  1.5-2.3 times less time, at the same or a lower objective.
 - A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
   rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47) or the
   installed rxode2 has no `.rxLinCmtBd2()`, naming the package to update: the analytic
@@ -157,8 +157,9 @@
 - The analytic outer gradient and second-order sensitivities of a `linCmt()` model whose
   parameter is a product (`v <- tv * exp(eta.v)`) were wrong: rxode2 wrote the cross
   derivative `B/(tv*exp(eta.v))` as `B/exp(eta.v)*tv`.  Until the installed rxode2 has the
-  fix, every `linCmt()` fit keeps finite differences (`fast = "auto"` stays on bobyqa, and
-  `fast = TRUE` warns once per session, naming rxode2) (#2096).
+  fix, a `linCmt()` model whose central volume is such an operator expression keeps finite differences
+  (`fast = "auto"` stays on bobyqa, and `fast = TRUE` warns once per session, naming
+  rxode2) (#2096).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
