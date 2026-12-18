@@ -33,10 +33,11 @@ nmTest({
   }
 
   test_that("a method declares what priors it supports", {
-    ## an ordinary method with no declaration means none; saem does not
-    ## declare nlmixr2Priors (focei's family does, as of #931, so it is no
-    ## longer a representative "undeclared" example)
-    expect_equal(.nlmixr2PriorSupport(.env("saem", NULL)), "none")
+    ## an ordinary method with no declaration means none; nlme does not
+    ## declare nlmixr2Priors (#1990)
+    expect_equal(.nlmixr2PriorSupport(.env("nlme", NULL)), "none")
+    ## saem takes them through its likelihood penalty (#1988)
+    expect_equal(.nlmixr2PriorSupport(.env("saem", NULL)), "general")
     ## and so does a class with no method at all
     expect_equal(.nlmixr2PriorSupport(.env("notAMethod", NULL)), "none")
     ## focei's family declares "general" support (#931): a prior on a
@@ -67,13 +68,9 @@ nmTest({
     .ui <- .mod("prior(tka) ~ dnorm(0, 10)")
 
     ## the message names the parameter and the method, so the user can
-    ## see which prior and which est.  saem declares no support at all
-    ## (still "none"); focei's family now declares "general" (#931), so a
-    ## refusal for it needs something outside even that: a joint block
-    ## with no om.<eta> member reachable is model-shape refused elsewhere,
-    ## so saem alone demonstrates this.
-    expect_error(.nlmixr2AssertPriors(.env("saem", .ui)), "tka")
-    expect_error(.nlmixr2AssertPriors(.env("saem", .ui)), "saem")
+    ## see which prior and which est.  nlme declares no support at all
+    expect_error(.nlmixr2AssertPriors(.env("nlme", .ui)), "tka")
+    expect_error(.nlmixr2AssertPriors(.env("nlme", .ui)), "nlme")
 
     ## a method registered by another package gets the same treatment,
     ## which is the point of checking in the generic
@@ -155,6 +152,47 @@ nmTest({
     expect_error(.nlmixr2AssertPriors(
       .env("fakeNwpri", .mod("om.eta.ka ~ 0.01"))
     ))
+  })
+
+  test_that("a refusal names the user's model, not '.ui' (#1995)", {
+    skip_if_not(.hasPriors())
+    skip_if_not(.hasRxAsserts())
+    withPrior <- function() {
+      ini({
+        tka <- 0.47
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.4
+        eta.cl ~ 0.07
+        eta.v ~ 0.02
+        add.sd <- 0.7
+        prior(tka) ~ dnorm(0.47, 0.2)
+        prior(eta.ka) ~ invWishart(20)
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    for (.est in c("saem", "nlme")) {
+      .err <- tryCatch(
+        suppressMessages(nlmixr2(withPrior, theo_sd, .est)),
+        error = function(e) conditionMessage(e)
+      )
+      expect_match(.err, "'withPrior' specifies prior", fixed = TRUE, info = .est)
+      expect_no_match(.err, ".ui", fixed = TRUE, info = .est)
+    }
+
+    .ui <- .mod("prior(tka) ~ dnorm(0, 10)")
+    .ui <- rxode2::rxUiDecompress(.ui)
+    assign("modelName", "myMod", envir = .ui)
+    expect_error(.nlmixr2AssertPriors(.env("saem", .ui)), "'myMod' specifies", fixed = TRUE)
+    expect_equal(.nlmixr2PriorModelQuote(.ui), "'myMod'")
+    ## an unnamed model falls back to "the model"
+    expect_equal(.nlmixr2PriorModelQuote(list(modelName = NULL)), "the model")
+    expect_equal(.nlmixr2PriorModelQuote(list(modelName = "")), "the model")
   })
 
   test_that("a theta-only method takes a theta prior but not one on omega", {

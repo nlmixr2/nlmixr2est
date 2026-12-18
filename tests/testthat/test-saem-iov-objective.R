@@ -61,14 +61,15 @@ nmTest({
       .r <- .saemIovObj(.saemIovObjMod, .m)
       expect_identical(.r$ofvType, "gauss3_1.6", label = .m)
       expect_false(.r$fellBack, label = .m)
-      # the draw moved from 187.64 with the later saem changes (newton nonMuThetaOpt default); the
-      # tolerance covers the platform spread (182.2 locally, 182.4 on GitHub)
-      expect_equal(.r$objf, 182.44037, tolerance = 3e-3, label = .m)
+      # the draw moved from 187.64 with the later saem changes (newton nonMuThetaOpt default,
+      # 182.4 before phi0 stopped being sampled #2039); the tolerance covers the
+      # platform spread (~0.2 between a local build and GitHub)
+      expect_equal(.r$objf, 181.9, tolerance = 3e-3, label = .m)
     }
     # a fit without IOV is unchanged
     .r <- .saemIovObj(.saemNoIovObjMod)
     expect_identical(.r$ofvType, "gauss3_1.6")
     expect_false(.r$fellBack)
-    expect_equal(.r$objf, 181.254295, tolerance = 1e-4)
+    expect_equal(.r$objf, 180.80074, tolerance = 1e-4)
   })
 })

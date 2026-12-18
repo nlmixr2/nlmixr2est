@@ -428,4 +428,56 @@ nmTest({
     expect_true(.k(10140)$infFixed)
     expect_true(.k(40101)$bolus)
   })
+
+  test_that("the dose kinds are read over the compartment of the eta, the whole data's with steady state", {
+    .st <- c("depot", "center")
+    .d <- data.frame(
+      ID = 1,
+      TIME = c(0, 12, 13),
+      EVID = c(1, 1, 0),
+      AMT = c(100, 100, 0),
+      CMT = c("depot", "center", "center"),
+      RATE = c(0, 50, 0),
+      DV = c(NA, NA, 1)
+    )
+    .by <- .foceiAdjointDoseKindsByCmt(.d, .st)
+    expect_true(.by$depot$bolus)
+    expect_false(.by$depot$infRate)
+    expect_true(.by$center$infFixed)
+    expect_false(.by$center$bolus)
+    # compartment numbers are the model's states, in order
+    .dn <- .d
+    .dn$CMT <- c(1, 2, 2)
+    expect_identical(.foceiAdjointDoseKindsByCmt(.dn, .st), .by)
+    # a factor compartment is read by its labels; a classic EVID by its compartment digits
+    .df <- .d
+    .df$CMT <- factor(.df$CMT, levels = c("center", "depot"))
+    expect_identical(.foceiAdjointDoseKindsByCmt(.df, .st), .by)
+    .dc <- .d
+    .dc$EVID <- c(101, 10201, 0)
+    .dc$CMT <- NULL
+    .dc$RATE <- NULL
+    expect_identical(.foceiAdjointDoseKindsByCmt(.dc, .st)[c("depot", "center")], .by[c("depot", "center")])
+    .facts <- function(d, ss = FALSE) {
+      list(
+        dose = .foceiAdjointDoseKinds(d),
+        doseCmt = .foceiAdjointDoseKindsByCmt(d, .st),
+        states = .st,
+        ss = ss,
+        anySs = ss
+      )
+    }
+    .fD <- "f(depot) <- 1 / (1 + exp(-(tf + ETA[3])))"
+    expect_identical(.foceiAdjointDoseKind(.facts(.d), .fD), "bolus")
+    expect_identical(.foceiAdjointDoseKind(.facts(.d), "rate(center) <- exp(a + ETA[3])"), "infusion")
+    # a dose with no compartment counts for every compartment
+    .du <- .d
+    .du$CMT[1] <- NA
+    expect_match(.foceiAdjointDoseKind(.facts(.du), "rate(center) <- exp(a + ETA[3])"), "not covered")
+    # an infusion into the compartment of the eta next to a bolus there: declined
+    .db <- rbind(.d, transform(.d[2, ], CMT = "depot"))
+    expect_match(.foceiAdjointDoseKind(.facts(.db), .fD), "both bolus and infusion")
+    # steady state anywhere: the whole data's kinds
+    expect_match(.foceiAdjointDoseKind(.facts(.d, ss = TRUE), .fD), "steady-state dose with an eta")
+  })
 })

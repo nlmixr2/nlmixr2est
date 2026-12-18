@@ -1596,6 +1596,22 @@ RObject odeSwapEsNoteInstalled_(int slot) {
   return R_NilValue;
 }
 
+// Each subject's neq override, and the d/dt() calls of all subjects in *dadtN
+static IntegerVector odeSwapIndInfo(rx_solve *rxl, double *dadtN) {
+  int nsub = (int)getRxNsub(rxl);
+  IntegerVector activeOv(nsub > 0 ? nsub : 0);
+  for (int id = 0; id < nsub; ++id) {
+    rx_solving_options_ind *ind = getSolvingOptionsInd(rxl, id);
+    if (ind == NULL) {
+      activeOv[id] = NA_INTEGER;
+      continue;
+    }
+    activeOv[id] = getIndNeqOverride(ind);
+    if (ind->dadt_counter != NULL) *dadtN += ind->dadt_counter[0];
+  }
+  return activeOv;
+}
+
 //[[Rcpp::export]]
 List odeSwapInfo_() {
   const OdePoolPlan &p = odeSwapPlan();
@@ -1631,19 +1647,13 @@ List odeSwapInfo_() {
     rxNdiff = NA_INTEGER;
   rx_solve *rxl = _rxl;
   IntegerVector activeOv(0);
+  double dadtN = 0.0;
   if (rxl != NULL) {
     rx_solving_options *op = getSolvingOptions(rxl);
     if (op != NULL) { opNeq = getOpNeq(op); opNlhs = getOpNlhs(op); }
     rxNpars = getRxNpars(rxl);
     rxNdiff = rxl->ndiff;
-    int nsub = (int)getRxNsub(rxl);
-    if (nsub > 0) {
-      activeOv = IntegerVector(nsub);
-      for (int id = 0; id < nsub; ++id) {
-        rx_solving_options_ind *ind = getSolvingOptionsInd(rxl, id);
-        activeOv[id] = (ind == NULL) ? NA_INTEGER : getIndNeqOverride(ind);
-      }
-    }
+    activeOv = odeSwapIndInfo(rxl, &dadtN);
   }
   return List::create(
     _["models"] = models,
@@ -1663,6 +1673,9 @@ List odeSwapInfo_() {
     // -1 per subject means "no override in force"; a non -1 left behind after a
     // fit is the leak this component exists to make impossible.
     _["activeOverride"] = activeOv,
+    // d/dt() calls of the live solve since it was built (any model); read
+    // after rxSolveFree() it is garbage, hence .odeSwapDadtSnapshot()
+    _["dadtN"] = dadtN,
     _["overrideArmedN"] = (double)odeSwapOverrideArmedN(),
     _["overrideNeutralizedN"] = (double)odeSwapOverrideNeutralizedN(),
     _["lhsWidthMismatchN"] = (double)odeSwapLhsWidthMismatchN(),
