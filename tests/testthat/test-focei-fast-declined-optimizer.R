@@ -152,13 +152,15 @@ nmTest({
     expect_silent(do.call(foceiControl, fT$control))
   })
 
-  test_that("a first gradient refused only at the start values does not switch the optimizer", {
+  test_that("a start value that fails a subject's solve does not switch the optimizer", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # At tw = -0.03 the heaviest subject has 1 + tw * (WT - 50) < 0, so its prediction is
-    # NaN and the analytic gradient is refused at the first evaluation (that subject's
-    # finite-difference column is not finite).  One step later the model is fine and the
-    # gradient is analytic: the refusal belongs to the start values, not to the model.
+    # NaN at the start values and the objective replaces it by the penalty constant.  The
+    # analytic gradient drops that subject (#1847): the gradient is not refused, the fit
+    # stays on the gradient-based optimizer and one step later the model is fine.  A
+    # refusal that belongs to the start values alone (AGQ, full conditional determinant)
+    # is tested in the next test.
     mod <- function() {
       ini({
         tcl <- 1; tv <- 3.45; tka <- 0.45; tw <- -0.03; add.sd <- 0.7
@@ -182,9 +184,58 @@ nmTest({
     expect_null(fit$env$outerOptFallbackUsed)
     expect_equal(fit$control$outerOptTxt, "trust")
     expect_gt(as.integer(fit$env$nAnalyticGradDirect), 0L)
-    expect_gte(as.integer(fit$env$nFDGradFast), 1L)
+    # the penalized subject's gradient is dropped analytically (#1847): no finite difference
+    expect_gte(as.integer(fit$env$nPenalSubjGrad), 1L)
+    expect_equal(as.integer(fit$env$nFDGradFast), 0L)
     # the optimum of the same model started at tw = 0 (115.9945)
     expect_lt(fit$objf, 116.0)
+  })
+
+  test_that("a first gradient refused only at the start values does not switch the optimizer", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # The penalized subject (tw = -0.03 makes the heaviest subject NaN at the start values)
+    # is skipped by the gradient.  AGQ (nAGQ > 1) and the full conditional determinant
+    # cannot skip a subject, so there the first gradient is refused (sites 11 and 27 of
+    # gradPooledCore) -- a refusal tied to the start values, which declineIsTransient lets
+    # through: that gradient is finite-differenced once and the fit stays on its optimizer.
+    mod <- function() {
+      ini({
+        tcl <- 1; tv <- 3.45; tka <- 0.45; tw <- -0.03; add.sd <- 0.7
+        eta.cl ~ 0.3; eta.v ~ 0.1; eta.ka ~ 0.6
+      })
+      model({
+        cl <- exp(tcl + eta.cl) * sqrt(1 + tw * (WT - 50))
+        v <- exp(tv + eta.v); ka <- exp(tka + eta.ka)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .fit <- function(...) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        mod,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(print = 0L, covMethod = "", calcTables = FALSE, fast = TRUE, sigdig = 3, ...)
+      )))
+    }
+    # each route with its default outer optimizer
+    .routes <- list(
+      list(ctl = list(detHessian = "conditional"), opt = "trust"),
+      list(ctl = list(nAGQ = 3L), opt = "nlminb")
+    )
+    for (.r in .routes) {
+      fit <- do.call(.fit, .r$ctl)
+      expect_null(fit$env$outerOptFallbackUsed)
+      expect_equal(fit$control$outerOptTxt, .r$opt)
+      expect_gte(as.integer(fit$env$nFDGradFast), 1L)
+      expect_gt(as.integer(fit$env$nAnalyticGradDirect), 0L)
+      # the first analytic gradient is past the start values, so the refused one was at them
+      expect_gt(abs(fit$env$.gradDirectFirstTheta[4] + 0.03), 1e-6)
+      expect_true(is.finite(fit$objf))
+    }
   })
 
   test_that("an analytic first gradient keeps the optimizer", {

@@ -281,7 +281,12 @@ nmTest({
     # the fixed importance samples are in eta-space, so Omega changes only the eta
     # prior: an Omega-only point reuses the estimates' solve and a theta-Omega cross
     # point reuses its theta's diagonal leg.  Reuse gives the covariance recomputing
-    # does, up to the order the data and prior parts are added in
+    # does, up to the order the data and prior parts are added in.  That order moves
+    # an objective value by a few ulp, which the second differences of the stencil
+    # divide by h^2: the mean relative difference of the covariances is 1e-11 on one
+    # machine and a few 1e-10 on the CI runners (their cpus pick other libm code
+    # paths).  A reuse bug moves entries by their own size, so 1e-8 still separates
+    .tol <- 1e-8
     .old <- rxode2::getRxThreads()
     withr::defer(rxode2::setRxThreads(.old))
     .fit <- function(reuse, threads = 1L, model = .impCovOdeModel) {
@@ -292,7 +297,7 @@ nmTest({
     .on <- .fit(TRUE)
     .off <- .fit(FALSE)
     expect_identical(.on$covMethod, .off$covMethod)
-    expect_equal(.on$cov, .off$cov, tolerance = 1e-10)
+    expect_equal(.on$cov, .off$cov, tolerance = .tol)
     # 3 Omega parameters: 2 diagonal legs each and 4 legs per pair, plus 4 legs
     # for each of the 4 x 3 theta-Omega pairs
     expect_identical(.on$env$impCovReused, 2L * 3L + 4L * 3L + 4L * 4L * 3L)
@@ -304,7 +309,7 @@ nmTest({
     # the reused data parts are written per subject in the parallel subject loop
     .par <- .fit(TRUE, threads = 2L)
     expect_identical(.par$env$impCovReused, .on$env$impCovReused)
-    expect_equal(.par$cov, .on$cov, tolerance = 1e-10)
+    expect_equal(.par$cov, .on$cov, tolerance = .tol)
     # a correlated Omega: the reused prior is the full quadratic form
     .blk <- function() {
       ini({
@@ -325,7 +330,7 @@ nmTest({
     .bOn <- .fit(TRUE, model = .blk)
     .bOff <- .fit(FALSE, model = .blk)
     expect_gt(.bOn$env$impCovReused, 0L)
-    expect_equal(.bOn$cov, .bOff$cov, tolerance = 1e-10)
+    expect_equal(.bOn$cov, .bOff$cov, tolerance = .tol)
   })
 
   test_that("covCrossLegs = 4 takes every theta-theta cross term from four corners", {
