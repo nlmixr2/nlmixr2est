@@ -91,6 +91,45 @@ static inline void foceiRhoPartials(const arma::vec& fv, const arma::vec& yv, co
   rff = 1.0 / Rv; rfR = res / square(Rv); rRR = 0.5 * (-1.0 / square(Rv) + 2.0 * square(res) / pow(Rv, 3));
 }
 
+// The LIMIT's own move under an estimated lambda (#2043).  The kernels chain a lambda
+// direction through a - dvSens, which moves a censored row's LIMIT as far as its DV; on an
+// M2/M4 row e(o,d) = dLIMIT'/dlambda - dDV'/dlambda is the rest, taken through the
+// LIMIT partials of rho.  All zero without a finite LIMIT or without limSens; the
+// determinant terms ffL/frL/rrL only under censOption "laplace" (1).
+struct CensLimMove {
+  mat e;
+  vec L, fL, rL, ffL, frL, rrL;
+};
+// One M2/M4 row's LIMIT partials; a non-finite partial is 0 as in censNormalDvPartials.
+static void censLimRowFill(CensLimMove& m, int o, double cens, double y, double lim, double f,
+                           double r, int censOpt) {
+  double cp[6];
+  censNormalLimPartials(cens, y, lim, f, r, cp);
+  for (double &c : cp) if (!R_FINITE(c)) c = 0.0;
+  m.L[o] = cp[0]; m.fL[o] = cp[1]; m.rL[o] = cp[2];
+  if (censOpt != 1) return;   // only the laplace determinant reads the LIMIT
+  m.ffL[o] = cp[3]; m.frL[o] = cp[4]; m.rrL[o] = cp[5];
+}
+static CensLimMove censLimMove(const mat& dvSens, const mat& limSens, const ivec& censv,
+                               const vec& limv, const vec& fv, const vec& yv, const vec& Rv,
+                               int nobs, int ndir, int censOpt) {
+  CensLimMove m;
+  m.e.zeros(nobs, ndir);
+  m.L.zeros(nobs); m.fL.zeros(nobs); m.rL.zeros(nobs);
+  m.ffL.zeros(nobs); m.frL.zeros(nobs); m.rrL.zeros(nobs);
+  const bool shapeOk = limSens.n_rows == (uword)nobs && limSens.n_cols == (uword)ndir &&
+    limv.n_elem == (uword)nobs && censv.n_elem == (uword)nobs &&
+    dvSens.n_rows == (uword)nobs && dvSens.n_cols == (uword)ndir;
+  if (!shapeOk) return m;
+  const mat move = limSens - dvSens;
+  for (int o = 0; o < nobs; o++) {
+    if (!R_FINITE(limv[o])) continue;
+    m.e.row(o) = move.row(o);
+    censLimRowFill(m, o, (double)censv[o], yv[o], limv[o], fv[o], Rv[o], censOpt);
+  }
+  return m;
+}
+
 // (f,R) FOCEI per-subject outer gradient.
 // The prediction f and the variance R are independent solved quantities: a/A are the
 // prediction sensitivities, aR/AR the variance sensitivities, and a residual sigma is a
@@ -112,6 +151,7 @@ static void foceiLagrangeLam(arma::vec* lamOut, const mat& HiM, const mat& Hti, 
 struct FoceiEtaBlock {
   vec rf, rR, rff, rfR, rRR, dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf;
   mat H, Ht, N, Nsg;
+  CensLimMove lm;   // the LIMIT's own move under an estimated lambda (#2043)
   std::vector<mat> dHtD, dHtSg;
 };
 static void foceiEtaBlockHN(FoceiEtaBlock& B, const mat& a, const cube& A, const mat& aR, const cube& AR,
@@ -137,6 +177,7 @@ static void foceiEtaBlockHN(FoceiEtaBlock& B, const mat& a, const cube& A, const
         double ad = hasDv ? a(o, d) - dvSens(o, d) : a(o, d);  // residual pred sensitivity
         s += B.rff[o] * a(o, l) * ad + B.rfR[o] * (a(o, l) * aR(o, d) + aR(o, l) * ad) +
           B.rRR[o] * aR(o, l) * aR(o, d) + B.rf[o] * A(o, l, d) + B.rR[o] * AR(o, l, d);
+        s += (B.lm.fL[o] * a(o, l) + B.lm.rL[o] * aR(o, l)) * B.lm.e(o, d);
       }
       B.N(l, d) = s;
     }
@@ -155,6 +196,8 @@ static void foceiEtaBlockDHtD(FoceiEtaBlock& B, const mat& a, const cube& A, con
       ddff[o] = B.pfff[o] * a(o, s) + B.pffR[o] * aR(o, s);
       ddfr[o] = B.pfrf[o] * a(o, s) + B.pfRR[o] * aR(o, s);
       ddrr[o] = B.pfRR[o] * a(o, s) + B.pRRR[o] * aR(o, s);
+      ddff[o] += B.lm.ffL[o] * B.lm.e(o, s); ddfr[o] += B.lm.frL[o] * B.lm.e(o, s);
+      ddrr[o] += B.lm.rrL[o] * B.lm.e(o, s);
     }
     mat D(neta, neta, fill::zeros);
     for (int l = 0; l < neta; l++)
@@ -208,7 +251,8 @@ static void foceiEtaBlockSigma(FoceiEtaBlock& B, const mat& a, const mat& aR, co
 }
 static void foceiEtaBlockFill(FoceiEtaBlock& B, const arma::mat& a, const arma::cube& A,
                               const arma::mat& aR, const arma::cube& AR, const arma::mat& Rsig,
-                              const arma::cube& RsigDir, const arma::mat& dvSens, const arma::ivec& censv,
+                              const arma::cube& RsigDir, const arma::mat& dvSens,
+                              const arma::mat& limSens, const arma::ivec& censv,
                               const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
                               const arma::vec& Rv, const arma::mat& Oi, const arma::ivec& sigCol, int nsg) {
   const int nobs = (int)a.n_rows, ndir = (int)a.n_cols, neta = (int)Oi.n_rows;
@@ -217,6 +261,7 @@ static void foceiEtaBlockFill(FoceiEtaBlock& B, const arma::mat& a, const arma::
   foceiRhoPartials(fv, yv, Rv, B.rf, B.rR, B.rff, B.rfR, B.rRR);
   censGradCoefs(censv, limv, fv, yv, Rv, censOpt, nobs, B.rf, B.rR, B.rff, B.rfR, B.rRR, B.dff, B.dfr,
                 B.drr, B.pfff, B.pffR, B.pfRR, B.pRRR, B.pfrf);
+  B.lm = censLimMove(dvSens, limSens, censv, limv, fv, yv, Rv, nobs, ndir, censOpt);
   foceiEtaBlockHN(B, a, A, aR, AR, dvSens, Oi, nobs, ndir);
   foceiEtaBlockDHtD(B, a, A, aR, AR, nobs, ndir, neta);
   foceiEtaBlockSigma(B, a, aR, Rsig, RsigDir, sigCol, nobs, nsg, neta);
@@ -224,7 +269,7 @@ static void foceiEtaBlockFill(FoceiEtaBlock& B, const arma::mat& a, const arma::
 void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          const arma::mat& aR, const arma::cube& AR,
                          const arma::mat& Rsig, const arma::cube& RsigDir,
-                         const arma::mat& dvSens,
+                         const arma::mat& dvSens, const arma::mat& limSens,
                          const arma::ivec& censv, const arma::vec& limv, int censOpt,
                          const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
                          const arma::vec& ehat, const arma::mat& Oi,
@@ -241,8 +286,9 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   // (dvSens=dy'/dlambda, nonzero only in the lambda column; the determinant keeps pred a).
   const bool hasDv = (dvSens.n_cols == (unsigned) ndir && dvSens.n_rows == (unsigned) nobs);
   FoceiEtaBlock B;
-  foceiEtaBlockFill(B, a, A, aR, AR, Rsig, RsigDir, dvSens, censv, limv, censOpt, fv, yv, Rv, Oi, sigCol, nsg);
+  foceiEtaBlockFill(B, a, A, aR, AR, Rsig, RsigDir, dvSens, limSens, censv, limv, censOpt, fv, yv, Rv, Oi, sigCol, nsg);
   const vec &rf = B.rf, &rR = B.rR;
+  const CensLimMove &lm = B.lm;
   const mat &N = B.N, &Nsg = B.Nsg;
   const std::vector<mat> &dHtD = B.dHtD, &dHtSg = B.dHtSg;
   mat HiM = inv(B.H), Hti = inv(B.Ht);
@@ -272,7 +318,7 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
     if (pp < nth) {
       int d = dirTh[pp] - 1; dHtStar = dHtD[d];
       double s = 0.0; for (int o = 0; o < nobs; o++)
-        s += rf[o] * (hasDv ? a(o, d) - dvSens(o, d) : a(o, d)) + rR[o] * aR(o, d);
+        s += rf[o] * (hasDv ? a(o, d) - dvSens(o, d) : a(o, d)) + rR[o] * aR(o, d) + lm.L[o] * lm.e(o, d);
       dPhi = s;
     } else if (pp < nth + nsg) {
       int c = sigCol[pp - nth] - 1; dHtStar = dHtSg[pp - nth];
@@ -410,7 +456,7 @@ static void foceiLagrangeLamFoce(arma::vec* lamOut, int fp, const mat& HfInv, co
 // aRc a0-chain to dHt/dtheta (dHtD used aRe=0 there).  No 3rd-order tensor (gradient only).
 void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
                              const arma::mat& aRe, const arma::mat& aRc,
-                             const arma::mat& R0sig, const arma::mat& dvSens,
+                             const arma::mat& R0sig, const arma::mat& dvSens, const arma::mat& limSens,
                              const arma::ivec& censv, const arma::vec& limv,
                              const arma::vec& fv, const arma::vec& yv, const arma::vec& R0v,
                              const arma::vec& ehat, const arma::mat& Oi,
@@ -432,6 +478,7 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
   vec dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf;
   censGradCoefs(censv,limv,fv,yv,R0v,censOpt,nobs,rho_f,rho_R,rff,rfR,rRR,
                 dff,dfr,drr,pfff,pffR,pfRR,pRRR,pfrf);
+  const CensLimMove lm = censLimMove(dvSens, limSens, censv, limv, fv, yv, R0v, nobs, ndir, censOpt);
   vec q0 = rho_f, q1 = rff;
   vec gPhi = Oi * ehat;
   for (int l = 0; l < neta; l++) { double s = 0.0; for (int o = 0; o < nobs; o++) s += rho_f[o] * a(o, l) + rho_R[o] * aRe(o, l); gPhi[l] += s; }
@@ -441,13 +488,14 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
       for (int o = 0; o < nobs; o++) { sh += q1[o]*a(o,l)*a(o,m)+q0[o]*A(o,l,m)+rfR[o]*a(o,l)*aRe(o,m); st += a(o,l)*a(o,m)*dff[o]; }
       Hf(l, m) += sh; Ht(l, m) += st; }
     for (int d = 0; d < ndir; d++) { double s = 0.0; for (int o = 0; o < nobs; o++) {
-      double ad = hasDv ? a(o, d) - dvSens(o, d) : a(o, d); s += q1[o] * a(o, l) * ad + q0[o] * A(o, l, d); } Nf(l, d) = s; }
+      double ad = hasDv ? a(o, d) - dvSens(o, d) : a(o, d); s += q1[o] * a(o, l) * ad + q0[o] * A(o, l, d);
+      s += lm.fL[o] * a(o, l) * lm.e(o, d); } Nf(l, d) = s; }
   }
   mat HfInv = inv(Hf), Hti = inv(Ht);
   std::vector<mat> dHtD(ndir);
   for (int s = 0; s < ndir; s++) { mat D(neta, neta, fill::zeros);
     for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) { double v = 0.0;
-      for (int o = 0; o < nobs; o++) v += (pfff[o]*a(o,s)+pffR[o]*aRe(o,s))*a(o,l)*a(o,m)+
+      for (int o = 0; o < nobs; o++) v += (pfff[o]*a(o,s)+pffR[o]*aRe(o,s)+lm.ffL[o]*lm.e(o,s))*a(o,l)*a(o,m)+
         (A(o,l,s)*a(o,m)+a(o,l)*A(o,m,s))*dff[o];
       D(l, m) = v; }
     dHtD[s] = D; }
@@ -468,7 +516,8 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
     if (t == 1) { int c = sigCol[p - nth] - 1; return ouRc(R0sig.col(c)%pffR); }
     return dOiEst.slice(p - nth - nsg); };
   auto dPhiExplicit = [&](int p) -> double { int t = typ(p);
-    if (t == 0) { int d = dirTh[p] - 1; double s = 0.0; for (int o = 0; o < nobs; o++) s += rho_f[o] * (hasDv ? a(o, d) - dvSens(o, d) : a(o, d)) + rho_R[o] * aRc(o, d); return s; }
+    if (t == 0) { int d = dirTh[p] - 1; double s = 0.0; for (int o = 0; o < nobs; o++) s += rho_f[o] * (hasDv ? a(o, d) - dvSens(o, d) : a(o, d)) + rho_R[o] * aRc(o, d) +
+        lm.L[o] * lm.e(o, d); return s; }
     if (t == 1) { int c = sigCol[p - nth] - 1; double s = 0.0; for (int o = 0; o < nobs; o++) s += rho_R[o] * R0sig(o, c); return s; }
     int k = p - nth - nsg; return 0.5 * as_scalar(ehat.t() * dOiEst.slice(k) * ehat) - tr28[k]; };
   mat etaP(neta, np, fill::zeros);
@@ -1421,7 +1470,8 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
                             int neta, int nth, int nsg, int nom,
                             const arma::ivec& dirTh, const arma::ivec& sigCol,
                             arma::vec& g_out, arma::mat& etaP_out, bool& ok_out,
-                            const arma::ivec& censv, const arma::vec& limv, int censOpt) {
+                            const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                            double aqLow, double aqHi) {
   ok_out = false;
   const int nobs = (int)a.n_rows;
   const int ndir = (int)a.n_cols;
@@ -1430,7 +1480,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
   // ---- eta-hat block (shared with foceiGradSubjectFR_) ----
   vec res = yv - fv;
   FoceiEtaBlock B;
-  foceiEtaBlockFill(B, a, A, aR, AR, Rsig, RsigDir, mat(), censv, limv, censOpt, fv, yv, Rv, Oi, sigCol, nsg);
+  foceiEtaBlockFill(B, a, A, aR, AR, Rsig, RsigDir, mat(), mat(), censv, limv, censOpt, fv, yv, Rv, Oi, sigCol, nsg);
   const mat &Ht = B.Ht, &N = B.N, &Nsg = B.Nsg;
   const std::vector<mat> &dHtD = B.dHtD, &dHtSg = B.dHtSg;
   mat HiM, Hti;
@@ -1499,7 +1549,14 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
     lk -= 0.5*as_scalar(etaCur.t()*Oi*etaCur);
     double lw = 0.0, xx = 0.0;
     for (int j = 0; j < neta; j++) { lw += std::log(qw(k, j)); xx += qx(k, j) * qx(k, j); }
-    lognode[k] = lw + xx + (lk - l0);   // exp(x'x) untilt (was 0.5*x'x)
+    // agqLow/agqHi clamp the node's log-weight as inner.cpp does: a clamped node is a constant, but
+    // still carries the log|Omega| term (-tr28) the objective adds outside the clamp
+    double lc = std::min(std::max(lw + xx + lk, aqLow), aqHi);
+    lognode[k] = lc - l0;   // exp(x'x) untilt (was 0.5*x'x)
+    if (lc != lw + xx + lk) {
+      for (int kk = 0; kk < nom; kk++) perNode(k, nth + nsg + kk) = -tr28[kk];
+      continue;
+    }
     // Phi_eta at the NODE: nonzero (no envelope theorem off the mode)
     vec gPhik = Oi * etaCur;
     for (int l = 0; l < neta; l++) {
