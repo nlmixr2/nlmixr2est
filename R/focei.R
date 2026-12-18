@@ -2398,10 +2398,49 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
 
 #' @export
 rxUiGet.loadPruneSens <- function(x, ...) {
-  .s <- .loadSymengine(.foceiPrune(x), promoteLinSens = TRUE)
+  .s <- .foceiPruneLoadCached(x)
   # one pruning decision per fit: every inner/outer build starts from this env
   .s$..nmSensPrune <- .foceiSensPrune(x[[1]])
   .s
+}
+
+#' The pruned symengine environment of a fit, derived once per (ui, build flags)
+#'
+#' Every model of a fit (inner, outer, adjoint, sweep, Hessian...) starts from the same pruned and loaded model.
+#' It is memoised for the session (not on the ui, which is saved with the fit) and every caller gets its own
+#' shallow copy: the callers assign into the environment, and the symengine values in it are immutable.
+#' @param x list of (ui, exact)
+#' @return a new symengine environment
+#' @noRd
+.foceiPruneLoadCached <- function(x) {
+  .ui <- x[[1]]
+  .id <- .nmUiId(.ui)
+  .key <- if (!is.null(.id)) {
+    tryCatch(
+      digest::digest(list(
+        .id,
+        .ui$lstExpr,
+        .ui$iniDf,
+        # the residual zero guard of foceiModel0 (.foceiZeroGuard)
+        rxode2::rxGetControl(.ui, "propZero", "focei"),
+        # norm or dnorm() error lines in foceiModel0 (Laplace and nlm reassign it)
+        .ui$predDfFocei$distribution,
+        nlmixr2global$rxPredLlik,
+        nlmixr2global$rxLlikExplicit,
+        nlmixr2global$rxArNorm,
+        nlmixr2global$rxCensNuFix,
+        nlmixr2global$rxSafeLogDomain,
+        nlmixr2global$toRxParam
+      )),
+      error = function(e) NULL
+    )
+  }
+  .hit <- .nmSessionMemo("pruneCache", .key, 4L, function() {
+    .loadSymengine(.foceiPrune(x), promoteLinSens = TRUE)
+  })
+  .ret <- list2env(as.list.environment(.hit, all.names = TRUE), parent = parent.env(.hit))
+  attributes(.ret) <- attributes(.hit)
+  .ret
 }
 
 #' Prune structurally zero sensitivity states in this fit's builds?
@@ -4314,6 +4353,12 @@ attr(rxUiGet.getEBEEnv, "rstudio") <- emptyenv()
   ## cached as model TEXT, so .nlmixr2estRxode2() tags the model and
   ## .foceiModelCacheInflate() replays the tag.
   .txt <- paste(nlmixr2global$toRxParam, x, nlmixr2global$toRxDvidCmt)
+  # an adjointGrad fit's models are long straight-line code: -O1 compiles faster and the fit runs as fast as at the
+  # default -O3 (as the outer models do; debug info stays)
+  if (!is.null(ui) && !identical(role, "rxInner") && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
+    .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
+    on.exit(options(.oO), add = TRUE)
+  }
   .ret <- .nlmixr2estRxode2(.txt, role, eventSens = eventSens, ui = ui)
   .msuccess("done")
   .ret

@@ -30,6 +30,10 @@
 
 ## Performance
 
+- FOCEi-family set-up is shorter: the model function is evaluated without the byte-code compiler's JIT, the pruned
+  symengine environment is derived once per model and shared by every inner, outer, sweep and Hessian build, the
+  outer-direction table is memoised per fit, and the sweep model and the `adjointGrad` plain models are compiled
+  at `-O1` (the inner model keeps the default).  The fit and its estimates are unchanged.
 - The eta-derivative text of the closed-form log-density route (`dnorm()`, `dt()`, `dcauchy()` in the model) is
   written on one shared expression graph (`rxode2:::.rxSeShare()`), so common sub-expressions appear once as
   temporaries.  On the warfarin model the inner text shrinks from 46k to 12k characters and the inner Hessian text
