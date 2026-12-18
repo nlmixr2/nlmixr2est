@@ -300,7 +300,8 @@
 - The analytic outer gradient and second-order sensitivities of a `linCmt()` model whose
   parameter is a product (`v <- tv * exp(eta.v)`) were wrong: rxode2 wrote the cross
   derivative `B/(tv*exp(eta.v))` as `B/exp(eta.v)*tv`.  Until the installed rxode2 has the
-  fix, every `linCmt()` fit keeps finite differences and says so once per session (#2096).
+  fix, every `linCmt()` fit keeps finite differences (`fast = "auto"` stays on bobyqa, and
+  `fast = TRUE` warns once per session, naming rxode2) (#2096).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
