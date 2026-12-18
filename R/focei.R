@@ -4492,7 +4492,6 @@ attr(rxUiGet.getEBEEnv, "rstudio") <- emptyenv()
   isTRUE(getOption("nlmixr2est.adjointUnifyInner", TRUE)) &&
     identical(eventSens, "jump") &&
     isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
-    !.foceiLapAdjScope(ui) &&
     isTRUE(rxode2::rxGetControl(ui, "fast", FALSE))
 }
 
