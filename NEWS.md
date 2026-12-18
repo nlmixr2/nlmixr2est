@@ -2,6 +2,10 @@
 
 ## New features
 
+- A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
+  rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47) or the
+  installed rxode2 has no `.rxLinCmtBd2()`, naming the package to update: the analytic
+  gradient is then switched off and each gradient is about 30 times slower.
 - A free diagonal omega that ends on its upper search bound (`foceiControl(diagOmegaBoundUpper = 5)`,
   start value x 5) is now named in `$runInfo` ("omega at upper bound"), as the lower bound
   already was.  Without it, FOCE fits whose objective keeps falling as a variance grows stopped
@@ -26,14 +30,30 @@
 
 ## Performance
 
+- FOCEi-family set-up is shorter: the model function is evaluated without the byte-code compiler's JIT, the pruned
+  symengine environment is derived once per model and shared by every inner, outer, sweep and Hessian build, the
+  outer-direction table is memoised per fit, and the sweep model and the `adjointGrad` plain models are compiled
+  at `-O1` (the inner model keeps the default).  The fit and its estimates are unchanged.
+- The eta-derivative text of the closed-form log-density route (`dnorm()`, `dt()`, `dcauchy()` in the model) is
+  written on one shared expression graph (`rxode2:::.rxSeShare()`), so common sub-expressions appear once as
+  temporaries.  On the warfarin model the inner text shrinks from 46k to 12k characters and the inner Hessian text
+  from 59k to 32k.  Objective and estimates are unchanged.
+- Extended mu-referencing (`fast = TRUE`) now also reuses an eta's sensitivities for a theta whose scale has a
+  divisor such as `1 + b` (`cl <- exp(tcl + eta.cl) * (1 + b)`) when the `ini()` bounds of `b` keep the divisor away
+  from zero (for example `b <- c(-0.5, 0.2, 2)`).  The optimizer never leaves the bounds, so the pole is outside the
+  domain.  An unbounded `b`, a bound that touches the pole or an interval that contains it keep the full build, as
+  before (#1602).
+
 - The forward analytic gradient of `ll()` / Laplace fits (`fast = TRUE`) of a model with a random effect in an initial
   value now carries the third-order eta block as well, so the derivative of the inner Hessian is exact instead of
   differenced.
 
-- Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints with an additive part run on FOCEi's inner problem
-  and take the objective's Hessian from one solve of the second-order model, instead of two solves per eta of the
-  log-density model.  The objective is the same.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`,
-  `matExp()` or mixtures, and endpoints without an additive part, keep the log-density form.
+- Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints (`add()`, `prop()`, `pow()` and their
+  combinations) run on FOCEi's inner problem and take the objective's Hessian from one solve of the second-order model,
+  instead of two solves per eta of the log-density model.  The objective is the same.  At a zero prediction under
+  `prop()`/`pow()` both forms take FOCEi's zero residual-variance rule, and that subject's Hessian comes from finite
+  differences.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures, and
+  `prop()`/`pow()`-only endpoints under `propZero = "legacy"`, keep the log-density form.
 
 - Fewer solves per objective evaluation when the inner optimizer is `n1qn1` (the default Laplace route and FOCEi
   alike).  The inner optimization starts from the Hessian at the subject's last mode instead of one computed at the
@@ -75,6 +95,9 @@
 
 ## Bug fixes
 
+- A fit that is retried after an rxode2 cache reset or after "maximal number of DLLs reached" now starts the
+  retry from the saved copy of its environment.  The retry bookkeeping was copied into the fit instead, so the
+  retry stopped with "need 'ui' object".
 - nlmixr2est compiles again against an rxode2 without the peer-solve API (such as
   rxode2 5.1.8): clearing an ODE pool slot no longer refers to `splitBolus` outside its `#ifdef`.
 - `est = "saem"` gave wrong estimates for a model that mixes `linCmt()` with ODE states (residual error
@@ -112,6 +135,9 @@
 - The analytic outer gradient (`fast = TRUE`) now also skips a subject whose solve failed, in the Gaussian and
   the `ll()` core, instead of declining to a finite-difference gradient.  `fit$env$nPenalSubjGrad` counts the
   subject gradients dropped because the objective used the `badSolveObjfAdj` constant, and the fit warns once.
+- A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
+  tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
+  put back afterwards (#1940).
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
@@ -119,6 +145,9 @@
 - With `fast = TRUE`, the gradient of a Laplace fit with `ll()` endpoints no longer adds the terms of a
   subject the objective penalizes (inner Hessian not positive definite); that subject is a constant
   of the objective, so the gradient now matches the objective's finite difference.
+- `est = "vae"` with `nonMuTheta = "grad"` and `ll()` endpoints now leaves out of its analytic
+  gradient a subject whose inner Hessian is not positive definite at the M-step's point, as the
+  Laplace gradient does, instead of declining the gradient and falling back to bobyqa (#1926).
 - The objective at one parameter vector no longer changes with the calls made before it
   when `rxControl(maxsteps=)` is so low that solves fail and are retried at a looser
   tolerance (it went from 506.75 to 631 after a few gradient calls).  The outer
@@ -222,6 +251,15 @@
   thetas such as `tka` and `tv` behind `linCmt()` stay on the non-mu theta
   refinement; their temporary etas had absorbed residual variability, so the
   fit matches FOCEi again (#1812).
+
+- A SAEM `mix()` fit with `mixProbMethod = "regress"` (the default) whose
+  classification leaves a component empty now warns that it used soft EM
+  instead, rather than falling back silently (#1923).
+
+- A SAEM `mix()` fit with a general-likelihood endpoint (e.g. `dt()` or `ll()`)
+  now classifies subjects for `mixProbMethod = "regress"` by that endpoint's
+  log-likelihood.  Those endpoints added nothing to the classification, so
+  every subject went to one component and the fit fell back to soft EM (#1923).
 
 ## Changed defaults
 
