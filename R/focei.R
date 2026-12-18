@@ -3932,7 +3932,75 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return logical
 #' @noRd
 .foceiLinCmtHasSecondOrder <- function() {
-  .foceiLinCmtHasRxBd2() && .foceiLinCmtHasModelHess() && .foceiLinCmtSubsGroupOk()
+  .foceiLinCmtHasRxBd2() && .foceiLinCmtHasModelHess()
+}
+
+#' Can the installed rxode2 / rxode2lincmt differentiate this `linCmt()` model twice?
+#'
+#' An rxode2 that misgroups `Subs()` gets the cross derivatives wrong only when the
+#' central volume is an operator expression (`v <- tv * exp(eta.v)`).
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiLinCmtSecondOrderOk <- function(ui) {
+  .foceiLinCmtHasSecondOrder() && (isTRUE(.foceiLinCmtSubsGroupOk()) || .foceiLinCmtVolumeSimple(ui))
+}
+
+#' Is the `linCmt()` central volume a symbol, number, power or function call?
+#'
+#' The `Subs()` misgrouping only reaches the central volume (`linCmtB()` slot 10,
+#' the divisor of the cross derivatives).  It is followed through the model's
+#' assignments, every branch included; an operator anywhere refuses.
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiLinCmtVolumeSimple <- function(ui) {
+  .mv <- tryCatch(rxode2::rxModelVars(ui), error = function(e) NULL)
+  .str <- tryCatch(
+    get(".linCmtParse", asNamespace("rxode2"))(c(.mv$lhs, .mv$params), "linCmt()", FALSE)$str,
+    error = function(e) NULL
+  )
+  .e <- tryCatch(str2lang(paste0("{\n", .mv$model[["normModel"]], "\n}")), error = function(e) NULL)
+  if (is.null(.str) || is.null(.e)) {
+    return(FALSE)
+  }
+  .vol <- trimws(strsplit(sub("[)]$", "", .str), ",", fixed = TRUE)[[1]])[7L]
+  .rhs <- list()
+  .walk <- function(e) {
+    if (!is.call(e)) {
+      return(invisible())
+    }
+    .f <- e[[1]]
+    if (identical(.f, quote(`{`)) || identical(.f, quote(`if`))) {
+      for (.a in as.list(e)[-1]) {
+        .walk(.a)
+      }
+    } else if ((identical(.f, quote(`=`)) || identical(.f, quote(`<-`))) && is.name(e[[2]])) {
+      .n <- as.character(e[[2]])
+      .rhs[[.n]] <<- c(.rhs[[.n]], list(e[[3]]))
+    }
+    invisible()
+  }
+  .walk(.e)
+  .seen <- character(0)
+  .ok <- function(x) {
+    while (is.call(x) && identical(x[[1]], quote(`(`))) {
+      x <- x[[2]]
+    }
+    if (is.name(x)) {
+      .n <- as.character(x)
+      if (.n %in% .seen) {
+        return(TRUE)
+      }
+      .seen <<- c(.seen, .n)
+      return(all(vapply(.rhs[[.n]], .ok, logical(1))))
+    }
+    !(is.call(x) && as.character(x[[1]])[1] %in% c("+", "-", "*", "/"))
+  }
+  if (is.na(.vol) || !grepl("^[A-Za-z.]", .vol)) {
+    return(!is.na(.vol))
+  }
+  .ok(as.name(.vol))
 }
 
 #' Does the installed rxode2 keep a product argument grouped in a `linCmt()` cross derivative?
@@ -3996,6 +4064,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     paste0("rxode2lincmt ", .ver("rxode2lincmt"), " lacks linCmtModelHess(); update for 'fast'")
   } else if (!.foceiLinCmtHasRxBd2()) {
     paste0("rxode2 ", .ver("rxode2"), " lacks .rxLinCmtBd2(); update for linCmt() 'fast'")
+  } else if (.foceiLinCmtVolumeSimple(ui)) {
+    return(invisible(FALSE))
+  } else if (is.na(.foceiLinCmtSubsGroupOk())) {
+    "the linCmt() second derivative probe failed; 'fast' is off"
   } else if (!.foceiLinCmtSubsGroupOk()) {
     paste0("rxode2 ", .ver("rxode2"), " misgroups linCmt() Hessians; update for 'fast'")
   } else {
@@ -4018,7 +4090,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @noRd
 .foceiLinCmtNoSecondOrder <- function(ui) {
   .foceiUsesLinCmt(ui) &&
-    (!.foceiLinCmtHasSecondOrder() ||
+    (!.foceiLinCmtSecondOrderOk(ui) ||
       .foceiLinCmtDoseModeled(ui, "f") ||
       .foceiLinCmtIniModeled(ui))
 }
@@ -4137,7 +4209,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (
     .jump ||
       !all(.interp %in% c("locf", "nocb")) ||
-      !.foceiLinCmtHasSecondOrder() ||
+      !.foceiLinCmtSecondOrderOk(ui) ||
       !isTRUE(as.logical(rxode2::rxGetControl(ui, "fast", FALSE))) ||
       !.foceiLLGradInScope(ui)
   ) {
@@ -5658,7 +5730,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .combSens,
     .linCmtCarry,
     # rxode2lincmt is versioned apart from rxode2 and gates the 2nd-order build
-    .foceiLinCmtHasSecondOrder(),
+    .foceiLinCmtSecondOrderOk(.ui),
     .pkgVersion,
     # Compiled bundles must not collide across rxode2 runtimes sharing a cache.
     rxode2::rxVersion(),
