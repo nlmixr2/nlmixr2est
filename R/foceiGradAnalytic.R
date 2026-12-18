@@ -25,6 +25,13 @@
 #' @return a plain list, or NULL when the pooled gradient is out of scope
 #' @noRd
 .foceiGradPooledSetup <- function(ui, e = NULL) {
+  .why <- NULL
+  .ret <- .foceiGradPooledSetupBuild(ui, e, function(m) .why <<- m)
+  .foceiAdjointSetupNote(ui, .ret, .why)
+  .ret
+}
+
+.foceiGradPooledSetupBuild <- function(ui, e, onError) {
   tryCatch(
     {
       if (.foceiAnalyticIsMixture(ui)) {
@@ -215,7 +222,10 @@
         tryCatch(.foceiHessianSweepSetup(am), error = function(e) NULL)
       )
     },
-    error = function(e) NULL
+    error = function(e) {
+      onError(conditionMessage(e))
+      NULL
+    }
   )
 }
 
