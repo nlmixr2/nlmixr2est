@@ -1038,15 +1038,12 @@
   if (is.null(.cur)) {
     .cur <- if (.opt == "nlminb") "analytic" else "auto"
   }
+  .autoHess <- .foceiOuterAutoExact() || isTRUE(rxode2::rxGetControl(ui, "outerTrustAutoHybrid", FALSE))
   isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
     (.opt == "custom" ||
       .foceiOuterOptUserHessian(ui) ||
       (.opt == "nlminb" && .cur == "analytic") ||
-      (.opt == "trust" &&
-        (.cur %in%
-          c("analytic", "hybrid") ||
-          (.cur == "auto" &&
-            (.foceiOuterAutoExact() || isTRUE(rxode2::rxGetControl(ui, "outerTrustAutoHybrid", FALSE)))))))
+      (.opt == "trust" && (.cur %in% c("analytic", "hybrid") || (.cur == "auto" && .autoHess))))
 }
 
 # Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +
