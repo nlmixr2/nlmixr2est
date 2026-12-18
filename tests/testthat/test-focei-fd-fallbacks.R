@@ -1,6 +1,7 @@
 # numericGrad()'s outer finite-difference fallbacks: the small-gradient central
 # confirmation (gradCalcCentralSmall) and the gradTrim clamp.  These only run
-# under a gradient-based outerOpt, so every fit below pins one.
+# under a gradient-based outerOpt, so every fit below pins one (and fast = FALSE,
+# which fast = "auto" would turn on for a linCmt() model, #2096).
 nmTest({
   test_that("gradTrim/gradCalcCentralSmall round-trip and are validated", {
     ctl <- foceiControl()
@@ -107,6 +108,7 @@ nmTest({
           calcTables = FALSE,
           print = 1L,
           outerOpt = "nlminb",
+          fast = FALSE,
           maxOuterIterations = 8L,
           gradTrim = trim
         )
