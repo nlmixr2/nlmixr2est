@@ -72,9 +72,10 @@
 - AGQ without interaction (`agqControl(interaction = FALSE)`, `foce = "nonmem"`)
   and an error that reads the prediction, such as `prop()` or `add() + prop()`,
   or an additive sd computed in the model (which may read an eta), now gets the
-  analytic outer gradient.  Every node holds R at its eta = 0 value
-  with the sensitivities of the eta = 0 solve, as the objective does (#2088).  The exact outer
-  Hessian of `outerOpt = "trust"` and the one-sweep Hessian serve these fits too.
+  analytic outer gradient.  Every node holds R at its eta = 0 value with the
+  sensitivities of the eta = 0 solve, as the objective does (#2088).  The exact
+  outer Hessian of `outerOpt = "trust"` and the one-sweep Hessian serve these
+  fits too.
 
 ## Performance
 
