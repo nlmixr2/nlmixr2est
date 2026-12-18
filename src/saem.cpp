@@ -1646,28 +1646,7 @@ public:
     mat H(nF, nF, fill::zeros);
     double f0;
     std::vector<double> p(par0.begin(), par0.end());
-    vec f;
-    mat S;
-    const bool mix = distribution == 4 && nMix > 1;
-    if (!mix) {
-      mat phiCur = phiM;
-      for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
-      _saemFreezeOde = false;
-      f = user_fn(phiCur, evt, optM).col(0);
-      S = _saemPhi0SensG;
-      _saemFreezeOde = doFreeze;
-      if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return;
-    }
-    if (mix) {
-      f0 = phi0NewtonLikMix(par0, grad, H);
-      if (ISNA(f0)) return;
-    } else if (distribution == 4) {
-      phi0NewtonLik(S, grad, H);
-      f0 = -accu(f);
-    } else {
-      phi0NewtonNormal(f, S, grad, H);
-      f0 = phi0NormalSSR(f);
-    }
+    if (!phi0NewtonModel(par0, doFreeze, grad, H, f0)) return;
     f0 += penPhi0(p.data());
     phi0NewtonPenalty(par0, grad, H);
     vec step;
@@ -1678,6 +1657,31 @@ public:
     }
     if (!newtonRidgeSolveSaem(H, grad, step)) return;
     phi0NewtonLineSearch(par0, lo, hi, step, f0, p, xmin);
+  }
+
+  // The unpenalized objective, gradient and Hessian at par0 from one solve's
+  // exact sensitivities; false when the solve or the mixture objective fails.
+  bool phi0NewtonModel(const Rcpp::NumericVector &par0, bool doFreeze,
+                       vec &grad, mat &H, double &f0) {
+    if (distribution == 4 && nMix > 1) {
+      f0 = phi0NewtonLikMix(par0, grad, H);
+      return !ISNA(f0);
+    }
+    mat phiCur = phiM;
+    for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
+    _saemFreezeOde = false;
+    vec f = user_fn(phiCur, evt, optM).col(0);
+    mat S = _saemPhi0SensG;
+    _saemFreezeOde = doFreeze;
+    if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return false;
+    if (distribution == 4) {
+      phi0NewtonLik(S, grad, H);
+      f0 = -accu(f);
+    } else {
+      phi0NewtonNormal(f, S, grad, H);
+      f0 = phi0NormalSSR(f);
+    }
+    return true;
   }
 
   // Projected step-halving: accept the first step that lowers the objective.
@@ -3726,7 +3730,8 @@ public:
       as<int>(x["nonMuThetaSweeps"]) : 2;
     // nonMuThetaStart="half" waits for niter_phi0; "all" refines from the start
     phi0RefineStart = (x.containsElementNamed("nonMuThetaStart") &&
-                       as<int>(x["nonMuThetaStart"]) == 1) ? niter_phi0 : 0;
+                       as<int>(x["nonMuThetaStart"]) == 1) ?
+      (x.containsElementNamed("niter_phi0Refine") ? as<int>(x["niter_phi0Refine"]) : niter_phi0) : 0;
     nonMuThetaEvery = x.containsElementNamed("nonMuThetaEvery") ?
       as<int>(x["nonMuThetaEvery"]) : 1;
     if (nonMuThetaEvery < 1) nonMuThetaEvery = 1;
@@ -4119,6 +4124,7 @@ public:
       if (!allPop) {
         mixProbRegress = 0;
         mixProbMethod = 1; // regularized
+        Rcpp::warning("mix() classification left a component empty; used soft EM");
       } else {
       mixWeights.zeros(N, nMix);
       for (int i = 0; i < N; i++) {
@@ -7688,21 +7694,25 @@ private:
         applyCensLoss(DYFhyp, _scratch_indio, censk, yt, _scratch_limitT,
                       _scratch_ftAr, _scratch_gAr);
       }
-    } else if (distribution == 2) {
+    } else {
       for (int k = 0; k < nmc; k++) {
         vec fk = fHyp.subvec(k * ntotal, (k + 1) * ntotal - 1);
         uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
-        DYFhyp(indio_k) = -y % log(fk) + fk;
-      }
-    } else if (distribution == 3) {
-      for (int k = 0; k < nmc; k++) {
-        vec fk = fHyp.subvec(k * ntotal, (k + 1) * ntotal - 1);
-        uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
-        DYFhyp(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
+        if (distribution == 2) {
+          DYFhyp(indio_k) = -y % log(fk) + fk;
+        } else if (distribution == 3) {
+          DYFhyp(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
+        } else if (distribution == 4) {
+          // general likelihood: the prediction column is the per-observation loglik
+          DYFhyp(indio_k) = -fk;
+        }
       }
     }
     current_saem_state->_saemMixest = 0;
-    return sum(DYFhyp, 0).t();
+    // an undefined loss must lose the argmin, not win it by comparing false
+    vec L = sum(DYFhyp, 0).t();
+    L.elem(find_nonfinite(L)).fill(datum::inf);
+    return L;
   }
 
   // Model-aware naive classification, used for MSAEM's stratified init (once

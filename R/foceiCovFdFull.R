@@ -298,17 +298,24 @@
   invisible(.installed)
 }
 
-#' Say once when `covGrad = TRUE` did not serve
+#' Say once when an explicit `covGrad = TRUE` did not serve
 #'
 #' The exact-gradient covariance (`fit$env$covRGrad`) covers a `fast = TRUE`
-#' FOCEI fit with `covFull = TRUE`; any other fit that asked for it takes the
-#' finite-difference covariance, and this says so.
+#' FOCEI, FOCE, exact Laplace or AGQ fit with `covFull = TRUE`; any other fit
+#' takes the finite-difference covariance.  A mu-referenced family fit is
+#' skipped: its covariance is recomputed on the base model afterwards.  A
+#' `covGrad` that follows `fast` (the default) stays silent: a fit the exact
+#' gradient does not cover gets the covariance it always had.
+#' Only a `covGrad = TRUE` that was asked for says so.
 #' @param .ret focei fit environment
 #' @param .control the fit's `foceiControl()`
 #' @return invisibly TRUE when a message was given
 #' @noRd
 .foceiCovGradNote <- function(.ret, .control) {
-  if (!isTRUE(.control$covGrad) || isTRUE(.ret$covRGrad)) {
+  if (!isTRUE(.control$covGrad) || isTRUE(.ret$covRGrad) || isTRUE(.control$covGradDefault)) {
+    return(invisible(FALSE))
+  }
+  if (is.character(.control$muModel) && !identical(.control$muModel, "none")) {
     return(invisible(FALSE))
   }
   .cm <- .control$covMethod
@@ -320,7 +327,7 @@
     return(invisible(TRUE))
   }
   .why <- if (!isTRUE(.control$fast)) {
-    "it needs the analytic gradient (fast = TRUE)"
+    "this fit has no analytic gradient (fast = FALSE, or dropped for this model)"
   } else if (!isTRUE(.control$covFull)) {
     "it needs the full covariance (covFull = TRUE)"
   } else {
