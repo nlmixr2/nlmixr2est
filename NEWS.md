@@ -51,6 +51,9 @@
   M2/M3/M4) now get the analytic outer gradient when every endpoint is an
   untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
 
+- AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer gradient
+  (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
+  used to fall back to finite differences (#1835).
 - Fitting now warns when a `logitNorm()`/`probitNorm()` endpoint (alone or with
   `yeoJohnson()`/`boxCox()`) has uncensored observed DV on or outside its
   bounds, where the transform is `NaN`, e.g.
