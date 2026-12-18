@@ -3,6 +3,7 @@
 #' A theta acting only through an eta-carrying parameter satisfies dE/dtheta = c * dE/deta for
 #' every model expression E, with c = dmu/dtheta free of etas, states and time; its columns are
 #' then emitted as c times the eta's (the identity is proven symbolically, else no reuse).
+#' A time-varying covariate in c, or an eta the theta does not move alike, fails the proof.
 #' @param ui rxode2 ui
 #' @param .s pruned sensitivity environment (`ui$loadPruneSens`)
 #' @param .st ODE state names
