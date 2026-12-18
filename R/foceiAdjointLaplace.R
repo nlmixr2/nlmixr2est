@@ -40,11 +40,7 @@ NULL
       if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 1L)) > 1L) "adaptive quadrature (nAGQ > 1) is not covered"
     },
     # the weights come from the exact inner Hessian: a conditional log-determinant is another objective
-    det = function(x) {
-      if (identical(rxode2::rxGetControl(x$ui, "detHessian", "focei"), "conditional")) {
-        "detHessian = \"conditional\" is not covered"
-      }
-    },
+    det = function(x) .foceiAdjointTable$control$det(x),
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
     events = function(x) {
