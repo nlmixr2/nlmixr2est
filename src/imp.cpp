@@ -1448,8 +1448,9 @@ struct ImpCovObj {
   // log(sum_m p_m L_im) over its components, which is what makes the mixture
   // proportions enter the objective at all.  A subject with no usable
   // component contributes 0, as the single-component path always did.
+  // The ini({}) prior's term makes the information the posterior's (#1989).
   double reduce() {
-    double obj = 0.0;
+    double obj = impPriorObjTerm();
     if (Nm == 1) {
       for (int id = 0; id < nsub; ++id) obj += objGood[id] ? -2.0 * objBuf[id] : 0.0;
       return obj;

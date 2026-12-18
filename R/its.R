@@ -40,6 +40,12 @@ itsControl <- function(
   ...
 ) {
   .dots <- list(...)
+  # read before covMethod is reassigned, which makes missing() FALSE (#1989)
+  .explicit <- if (is.null(.dots[["covMethodExplicit"]])) {
+    !missing(covMethod)
+  } else {
+    isTRUE(.dots[["covMethodExplicit"]])
+  }
   # a round-tripped control carries the impmapControl names; they stand in
   # for the arguments that were not given
   if (missing(maxIter) && !is.null(.dots[["nIter"]])) {
@@ -60,6 +66,7 @@ itsControl <- function(
     covMethod <- .covMethodArg(covMethod, match.arg(covMethod))
   }
   .its <- list(
+    covMethodExplicit = .explicit,
     nIter = as.integer(maxIter),
     ctol = as.double(tol),
     interaction = interaction,

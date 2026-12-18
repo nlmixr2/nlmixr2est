@@ -750,6 +750,10 @@ impmapControl <- function(
   .impIdxMaps <- .dots[.impmapIdxMapNames]
   names(.impIdxMaps) <- .impmapIdxMapNames
   .dots[.impmapIdxMapNames] <- NULL
+  # a prior moves only a covMethod that was not given (#1989)
+  if (is.null(.dots$covMethodExplicit)) {
+    .dots$covMethodExplicit <- !missing(covMethod)
+  }
   if (is.character(covMethod)) {
     covMethod <- .covMethodArg(covMethod, match.arg(covMethod))
     .impCov <- identical(covMethod, "imp")
