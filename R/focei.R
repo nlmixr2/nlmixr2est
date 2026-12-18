@@ -2634,8 +2634,9 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @param ... passed to `rxode2::.rxSens()`
 #' @param prune pruning (default: the env's decision)
 #' @param symmetric store each unordered second-order pair once (only when this rxode2 can)
+#' @param share write the sensitivity text shared (only when this rxode2 can)
 #' @noRd
-.nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune), symmetric = FALSE) {
+.nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune), symmetric = FALSE, share = FALSE) {
   .f <- names(formals(rxode2::.rxSens))
   .a <- list(s, ...)
   if ("prune" %in% .f) {
@@ -2643,6 +2644,9 @@ rxUiGet.loadPruneSens <- function(x, ...) {
   }
   if (isTRUE(symmetric) && "symmetric" %in% .f) {
     .a$symmetric <- TRUE
+  }
+  if (isTRUE(share) && "share" %in% .f) {
+    .a$share <- TRUE
   }
   do.call(rxode2::.rxSens, .a)
 }
@@ -5361,6 +5365,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .fast,
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
+    # the forward outer model text is written shared (a different compiled model)
+    if (.fast && .foceiOuterShare()) "outerShare",
     # a fit that reads the analytic outer Hessian needs the full second-order grid, a
     # gradient-only fit the minimal one: the two must not share a cached model
     if (.foceiOuterWantsHessian(.ui)) "outerHessianFullGrid",
