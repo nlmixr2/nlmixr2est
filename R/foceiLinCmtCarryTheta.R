@@ -60,7 +60,7 @@
     return(NULL)
   }
   .args <- symengine::get_args(.calls[[1]])
-  if (length(.args) != 15L) {
+  if (!(length(.args) %in% 15:16)) {
     return(NULL)
   }
   # the structural (value) call has which1 = which2 = -1
