@@ -510,8 +510,8 @@ and (for the non-Gaussian path) multiple endpoints, censoring or
 \code{nAGQ > 1}; those fall back to the finite-difference gradient with
 a message (linCmt() and out-of-scope log-likelihood models downgrade to
 \code{fast=FALSE} up front).  When unspecified,
-the outer optimizer defaults to \code{"trust"} for FOCEi and
-\code{"nlminb"} for the other methods (vs \code{"bobyqa"} for
+the outer optimizer defaults to \code{"trust"} for FOCEi and FOCE and
+\code{"nlminb"} for AGQ and \code{adjointGrad} (vs \code{"bobyqa"} for
 \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 \code{foceif}) default this to \code{TRUE}.  With the default
@@ -907,8 +907,8 @@ Fast \code{"nlminb"} fits use gradients only by default. Set
 for supported Gaussian FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients only if
 curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 (\pkg{RcppTrust}) built on that same Hessian; see
-\code{outerTrustHessian}; it is the default for fast FOCEi (with the BFGS
-curvature unless \code{outerTrustHessian} says otherwise).  A parameter
+\code{outerTrustHessian}; it is the default for fast FOCEi and FOCE (with
+the BFGS curvature unless \code{outerTrustHessian} says otherwise).  A parameter
 whose steps keep leaving the box is held on its bound.  Other optimizers
 can be added with \code{\link[=foceiOuterOptRegister]{foceiOuterOptRegister()}}; \code{outerOpt} may also be
 an optimizer function itself.}

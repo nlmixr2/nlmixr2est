@@ -340,6 +340,12 @@
   explicit `covMethod = "r,s"` or `"s"` is kept and adds a note to
   `$runInfo`; `covMethod = "analytic"` now falls back to `"r"` (#1989).
 
+- Fast FOCE and FOCE+ (`est = "focef"`, `foceControl(fast = TRUE)`) now default
+  to `outerOpt = "trust"`, as fast FOCEi already did.  Gradient-only `nlminb`
+  stopped on relative convergence well short of the minimum on ill-conditioned
+  fits (6.7 OFV above it on the #1114 model).  AGQ and `adjointGrad` fits keep
+  `nlminb` (#2099).
+
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now
   defaults to `getOption("nlmixr2est.etaPolish", "newton")`, so a FOCEi, FOCE,
   AGQ or Laplace fit that uses the analytic outer gradient (`fast = TRUE`)
