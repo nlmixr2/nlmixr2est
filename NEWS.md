@@ -146,6 +146,10 @@
 
 ## Bug fixes
 
+- The observation count the VAE/VI data preps and `augPred()` take from data
+  not yet through `etTrans()` again matches it for an `EVID` 0 record with a
+  `NaN` `DV` and a dose amount (a dose) or a missing `DV` and a `NaN` amount (an
+  observation) (#2102).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
