@@ -22144,6 +22144,7 @@ struct AdjSub {
   // FOCE with R frozen: d(inner score)/d R0 = rfR a, nobs x neta: the predictor's seeds on the frozen R
   arma::mat Ra;
   arma::vec rawR, y, lim, csVal;
+  arma::vec dyLam;  // dy/dlambda of the transformed DV, empty without an estimated lambda
   arma::ivec cens;
   arma::uvec floored;
   std::vector<double> out;   // the swept thetas' quadratures
@@ -23424,11 +23425,24 @@ static void gradPooledStackCens(const FoceiGradPooledSetup &G, GradPooledBlocks 
   if (dLim != 0.0) gradPooledLamFill(B.limSens, row, G.lamDir, dLim);
 }
 
+// An estimated lambda's share of one observation: dy/dlambda on the lambda directions (and, for the adjoint
+// route, in dyLam) and the DV-transform Jacobian into jacSum
+static void gradPooledObsLam(const FoceiGradPooledSetup &G, GradPooledBlocks &B, int row, double dv, double yj,
+                             double lam, double lo, double hi, double &jacSum, arma::vec *dyLam) {
+  if (dyLam == nullptr && !B.hasLam) return;
+  const double dvs = _powerDLambda(dv, lam, (int)yj, lo, hi);
+  if (dyLam != nullptr) (*dyLam)[row] = dvs;
+  if (!B.hasLam) return;
+  gradPooledLamFill(B.dvSens, row, G.lamDir, dvs);
+  jacSum += _powerDL(dv, lam, (int)yj, lo, hi);
+}
+
 // DV / CENS / LIMIT for one subject, straight from the individual -- the inner problem
 // reads them the same way -- in the same observation order the solve loop filled E.f
 // with.  Accumulates the DV-transform Jacobian into jacSum.
 static bool gradPooledStackDv(const FoceiGradPooledSetup &G, GradPooledBlocks &B,
-                              const VaeOuterE &E, int i, int o0, int n, double &jacSum) {
+                              const VaeOuterE &E, int i, int o0, int n, double &jacSum,
+                              arma::vec *dyLam = nullptr) {
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(i));
   int ko = 0;
   for (int q = 0; q < getIndNallTimes(ind) && ko < n; ++q) {
@@ -23438,10 +23452,7 @@ static bool gradPooledStackDv(const FoceiGradPooledSetup &G, GradPooledBlocks &B
     double yj, lam, lo, hi;
     gradPooledObsTrans(E, ko, G.hasT, yj, lam, lo, hi);
     B.y[o0 + ko] = G.hasT ? _powerD(dv, lam, (int)yj, lo, hi) : dv;
-    if (B.hasLam) {
-      gradPooledLamFill(B.dvSens, o0 + ko, G.lamDir, _powerDLambda(dv, lam, (int)yj, lo, hi));
-      jacSum += _powerDL(dv, lam, (int)yj, lo, hi);
-    }
+    gradPooledObsLam(G, B, o0 + ko, dv, yj, lam, lo, hi, jacSum, dyLam);
     if (B.hasCens) gradPooledStackCens(G, B, ind, kk, o0 + ko, yj, lam, lo, hi);
     ko++;
   }
@@ -23829,7 +23840,9 @@ static bool adjReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   B.hasCens = hasRxCens(rx) || hasRxLimit(rx);
   B.cens.zeros(B.hasCens ? nobs : 0); B.lim.set_size(B.hasCens ? nobs : 0);
   double jac = 0.0;
-  if (!gradPooledStackDv(G, B, E, cSub, 0, nobs, jac)) return false;
+  const bool lamOn = G.nLam > 0 && G.hasT;
+  if (lamOn) S.dyLam.zeros(nobs); else S.dyLam.reset();
+  if (!gradPooledStackDv(G, B, E, cSub, 0, nobs, jac, lamOn ? &S.dyLam : nullptr)) return false;
   S.y = B.y; S.cens = B.cens; S.lim = B.lim;
   (*X.pre)[(size_t)cSub] = 1;
   return true;
@@ -24091,6 +24104,58 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
 // One subject's kernel gradient (nth thetas, nsg sigmas, nom omegas) from its adjoint pieces.  FOCE adds the
 // frozen R's channel: its seeds R0bar times the sensitivities of the R it comes from (the eta = 0 solve `E0` when
 // R depends on f, else the solve's own) and the swept thetas' share of the eta = 0 solve `pop`.
+// An estimated lambda also moves the data, y = tbs(DV, lambda).  Every seed reads y through y - f, so the
+// seeds of a set on f, negated, are its seeds on y: dS/dlambda gains -sum_o seedS_l(o, f) dy_o/dlambda.
+static bool adjIsLamTheta(const FoceiGradPooledSetup &G, int p) {
+  for (int d : G.lamDir) if (d == G.dirTh[(size_t)p]) return true;
+  return false;
+}
+static double adjDyLamSet(const arma::mat &seed, const arma::vec &dyLam) {
+  return -arma::dot(seed.col(0), dyLam);
+}
+// the gradient: the gradient set less mu_l times the Hessian-row sets, as for the swept quadratures
+static void adjDyLamGrad(const FoceiGradPooledSetup &G, const AdjSub &S, arma::vec &g) {
+  if (S.dyLam.n_elem == 0) return;
+  // a read-back that does not line up with the seeds leaves lambda unknown (NaN: the gradient is refused)
+  double v = S.dyLam.n_elem == S.K.seedA.n_rows ? adjDyLamSet(S.K.seedA, S.dyLam) : arma::datum::nan;
+  if (!std::isfinite(v)) {
+    for (int p = 0; p < G.nth; ++p) if (G.adjType[(size_t)p] == 1 && adjIsLamTheta(G, p)) g[p] = v;
+    return;
+  }
+  for (int l = 0; l < G.neta; ++l) v -= S.K.mu[l] * adjDyLamSet(S.K.seedS.slice(l), S.dyLam);
+  for (int p = 0; p < G.nth; ++p) if (G.adjType[(size_t)p] == 1 && adjIsLamTheta(G, p)) g[p] += v;
+}
+// dS/dlambda, the column etaP needs
+static void adjDyLamDs(const FoceiGradPooledSetup &G, const AdjSub &S, arma::mat &D) {
+  if (S.dyLam.n_elem == 0) return;
+  const bool ok = S.dyLam.n_elem == S.K.seedA.n_rows;
+  for (int p = 0; p < G.nth; ++p) {
+    if (G.adjType[(size_t)p] != 1 || !adjIsLamTheta(G, p)) continue;
+    // (unavailable, not zero, when the read-back does not line up)
+    for (int l = 0; l < G.neta; ++l)
+      D(l, p) += ok ? adjDyLamSet(S.K.seedS.slice(l), S.dyLam) : arma::datum::nan;
+  }
+}
+// the thetas of the gradient read off the adjoint: mu-referenced ones from the mode's score, swept ones from the
+// quadratures (and the eta = 0 solve's share), then the covariate-scaled ones from the theta they scale
+static void adjThetaGrad(const FoceiGradPooledSetup &G, const AdjSub &S, const AdjSub *pop,
+                         const arma::vec &muScore, arma::vec &g) {
+  int rank = 0;
+  for (int p = 0; p < G.nth; ++p) {
+    if (G.adjType[(size_t)p] == 0) g[p] = muScore[G.adjSrc[(size_t)p] - 1];
+    else if (G.adjType[(size_t)p] == 1) {
+      g[p] = S.out[(size_t)rank];
+      if (pop != nullptr) g[p] += pop->out[(size_t)rank];
+      rank++;
+    }
+  }
+  adjDyLamGrad(G, S, g);
+  for (int p = 0; p < G.nth; ++p) {
+    if (G.adjType[(size_t)p] != 2) continue;
+    const int s = G.adjSrc[(size_t)p];
+    g[p] = S.csVal[(size_t)p] * (s > 0 ? muScore[s - 1] : g[-s - 1]);
+  }
+}
 static void adjSubjectGrad(const FoceiGradPooledSetup &G, const AdjSub &S, const AdjSub *pop,
                            const VaeOuterE &E, const VaeOuterE *E0, bool foce,
                            const arma::vec &ehat, const arma::mat &Oi, const arma::cube &dOiEst,
@@ -24104,20 +24169,7 @@ static void adjSubjectGrad(const FoceiGradPooledSetup &G, const AdjSub &S, const
   // (FOCE without an eta = 0 solve: R is this solve's own, live as in foce+)
   if (foce && G.foceType != 1 && E0 != nullptr)
     for (int k = 0; k < G.neta; ++k) muScore[k] += arma::dot(S.K.R0bar, R0.aR.col(k));
-  int rank = 0;
-  for (int p = 0; p < nth; ++p) {
-    if (G.adjType[(size_t)p] == 0) g[p] = muScore[G.adjSrc[(size_t)p] - 1];
-    else if (G.adjType[(size_t)p] == 1) {
-      g[p] = S.out[(size_t)rank];
-      if (pop != nullptr) g[p] += pop->out[(size_t)rank];
-      rank++;
-    }
-  }
-  for (int p = 0; p < nth; ++p)
-    if (G.adjType[(size_t)p] == 2) {
-      const int s = G.adjSrc[(size_t)p];
-      g[p] = S.csVal[(size_t)p] * (s > 0 ? muScore[s - 1] : g[-s - 1]);
-    }
+  adjThetaGrad(G, S, pop, muScore, g);
 }
 // dS/d sigma for the sigma in residual column c
 static arma::vec adjSigmaDs(const AdjSub &S, const VaeOuterE &E, int neta, int c) {
@@ -24197,6 +24249,7 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
   arma::mat D(neta, np);   // dS/dp, every column; one factorization of H serves them all
   D.fill(arma::datum::nan);
   adjEtaPThetaCols(G, S, pop, frozen, muCol, D);
+  adjDyLamDs(G, S, D);
   adjEtaPSigOmCols(G, S, E, R0, foce, frozen, ehat, dOiEst, sigCol, D);
   arma::mat Hi;
   if (!arma::inv(Hi, H) || !Hi.is_finite()) return;
@@ -24205,7 +24258,7 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
 
 // the adjoint route covers FOCEI and FOCE with the (f, R) kernel only, on the inner's own etas
 static bool adjRouteDeclined(const FoceiGradPooledSetup &G, bool isAgq, bool fullDet) {
-  return G.adjOn && (isAgq || fullDet || G.nLam > 0 || _etaPolish != 0 || gradAtPredicted);
+  return G.adjOn && (isAgq || fullDet || _etaPolish != 0 || gradAtPredicted);
 }
 // where FOCE's Newton solve is kept for the adjoint route
 static AdjKeep *adjKeepPtr(const FoceiGradPooledSetup &G, AdjKeep &adjKeep) {
