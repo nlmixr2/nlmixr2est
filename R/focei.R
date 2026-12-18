@@ -2452,6 +2452,12 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
   if (.tsw) {
     .args$timeSwitch <- TRUE
   }
+  # only the outer gradient model differentiates the lag of a linCmt() dose
+  # itself; every other model gets it from the alag() correction
+  # (foceiLinCmtAlagSens.R), which the lag argument would count twice
+  if (.foceiLinCmtHasLagChain() && !isTRUE(.foceiLagState$chain)) {
+    .args$linCmtLag <- FALSE
+  }
   .ret <- do.call(rxode2::rxS, .args)
   if (inherits(.ret$rx_r_, "numeric")) {
     assign("rx_r_", symengine::S(as.character(.ret$rx_r_)), envir = .ret)
@@ -3727,7 +3733,67 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .foceiUsesLinCmt(ui) &&
     (!.foceiLinCmtHasSecondOrder() ||
       .foceiLinCmtDoseModeled(ui, "f") ||
-      .foceiLinCmtIniModeled(ui))
+      .foceiLinCmtIniModeled(ui) ||
+      .foceiLinCmtTimingTheta(ui))
+}
+
+#' Is the lag of a `linCmt()` dose being differentiated by the model that is built?
+#'
+#' Set by `rxUiGet.foceiOuter` while it builds the outer gradient model.
+#' @noRd
+.foceiLagState <- new.env(parent = emptyenv())
+
+#' Does the installed rxode2 differentiate the lag of a `linCmt()` dose?
+#'
+#' The lag is a trailing, solve-ignored argument of `linCmtB()` there
+#' (`rxS(linCmtLag=)`), and its derivative maps to rxode2lincmt's lag reads.
+#' @return logical
+#' @noRd
+.foceiLinCmtHasLagChain <- function() {
+  "linCmtLag" %in% names(formals(rxode2::rxS))
+}
+
+#' The symbols the dose modifiers `fns` of a `linCmt()` model depend on
+#' @param ui rxode2 ui
+#' @param fns dose modifier names
+#' @return character
+#' @noRd
+.foceiLinCmtDoseSyms <- function(ui, fns) {
+  .txt <- tryCatch(rxode2::rxModelVars(ui)$model[["normModel"]], error = function(e) "")
+  .l <- trimws(sub(";$", "", strsplit(.txt, "\n", fixed = TRUE)[[1]]))
+  .l <- .l[grepl("[=~]", .l)]
+  .lhs <- trimws(sub("[=~].*$", "", .l))
+  .rhs <- sub("^[^=~]*[=~]", "", .l)
+  .syms <- function(x) unique(unlist(regmatches(x, gregexpr("[A-Za-z.][A-Za-z0-9._]*", x))))
+  .dose <- grepl(paste0("^(", paste(fns, collapse = "|"), ")[(]"), .lhs)
+  .need <- .syms(.rhs[.dose])
+  repeat {
+    .more <- setdiff(.syms(.rhs[!.dose & .lhs %in% .need]), .need)
+    if (length(.more) == 0L) {
+      break
+    }
+    .need <- c(.need, .more)
+  }
+  .need
+}
+
+#' Does an estimated theta drive the rate or duration of a `linCmt()` dose?
+#'
+#' The augmented outer model has no derivative of `linCmtB()` with respect to a
+#' dose rate or duration, so the analytic gradient column of such a theta would
+#' be a silent 0 (and its mixed second-order terms are not emitted either).  The
+#' same holds for the lag unless `.foceiLinCmtHasLagChain()`.  Fixed thetas are
+#' constants and stay analytic.
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiLinCmtTimingTheta <- function(ui) {
+  .fns <- c(if (!.foceiLinCmtHasLagChain()) c("alag", "lag"), "rate", "dur")
+  if (!.foceiLinCmtDoseModeled(ui, .fns)) {
+    return(FALSE)
+  }
+  .ini <- ui$iniDf
+  any(.ini$name[!is.na(.ini$ntheta) & !.ini$fix] %in% .foceiLinCmtDoseSyms(ui, .fns))
 }
 
 #' Does a `linCmt()` model set an initial amount, `cmt(0)`, on a `linCmt()`
@@ -3761,9 +3827,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 
 #' Does a `linCmt()` model put a modeled lag, rate or duration on its doses?
 #'
-#' The second-order `linCmt()` reads are `NA` for those doses (the kernel
-#' does not follow them yet, nlmixr2/rxode2lincmt#19), so the full
-#' conditional Hessian, which has no finite-difference fallback, refuses them.
+#' The eta-space second-order carry does not follow those doses
+#' (nlmixr2/rxode2lincmt#19), so the full conditional Hessian, which has no
+#' finite-difference fallback, refuses them.
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
@@ -7514,7 +7580,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # cannot be built -- downgrade fast once here (plain focei gradient) instead of
   # re-attempting the symengine build on every outer-gradient call.
   if (isTRUE(.control$fast) && .foceiLinCmtNoSecondOrder(.ui)) {
-    .minfo("linCmt() model: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+    .minfo(
+      if (.foceiUsesLinCmt(.ui) && .foceiLinCmtTimingTheta(.ui)) {
+        "linCmt() model with an estimated rate or duration: no analytic 'fast' gradient -- using fast = FALSE"
+      } else {
+        "linCmt() model: the analytic 'fast' gradient does not apply -- using fast = FALSE"
+      }
+    )
     .foceiLinCmtWarnOldLincmt(.ui)
     .control <- .foceiDowngradeFast(.control)
   }
