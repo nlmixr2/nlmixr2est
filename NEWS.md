@@ -78,6 +78,13 @@
   model's C file drop.  A `linCmt()` carry, or a log-density that does not split, keeps the former
   lines.
 
+- FOCEi-family fits register the Jacobian band of each model in the shared solve
+  pool with `rxode2::rxSetModelBand()`, so `rxControl(band=)` reaches the pool's
+  stiff solves during estimation, not only `rxSolve()`.  The inner model's eta
+  sensitivities usually make its Jacobian too wide for a band; its pred peer
+  takes one.  It needs an rxode2 whose band detection reads `~` assignments;
+  with an older one no band is registered.
+
 - The `linCmt()` eta/direction carry (time-varying covariates) sets the kernel's
   direction stride to the number of directions, rounded up to a power of two,
   instead of the default 16, which zeroed several thousand doubles per record
