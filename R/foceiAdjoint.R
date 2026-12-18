@@ -554,7 +554,6 @@
 #' last declaration goes first: one may read an earlier one, whose own pass then expands it.
 #' @param modTxt augmented-model body
 #' @param mtime the model's generated `mtime()` lines
-#' @param outs names of the seeded outputs (`NULL`: the kernel's f, R and their eta derivatives)
 #' @return `modTxt` with each mtime variable replaced by its parenthesized value
 #' @noRd
 .foceiAdjointMtimeInline <- function(modTxt, mtime) {
