@@ -634,6 +634,11 @@
   if (length(.dir$lamNames) > 1L) {
     return(NULL)
   }
+  # nor next to another lambda-transformed endpoint (one with a fixed lambda): the kernels would charge its rows'
+  # dy/dlambda and transform Jacobian to the estimated lambda
+  if (length(.dir$lamNames) == 1L && sum(grepl("boxCox|yeoJohnson", ui$predDf$transform)) > 1L) {
+    return(NULL)
+  }
   .oe <- .foceiEstOmegaDeriv(ui, Om)
   if (is.null(.oe)) {
     return(NULL)

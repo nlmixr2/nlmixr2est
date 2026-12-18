@@ -57,4 +57,42 @@ nmTest({
       expect_equal(.g$gradient[[.p]], .fd, tolerance = 1e-4)
     }
   })
+
+  test_that("an estimated lambda next to another lambda-transformed endpoint keeps the finite-difference gradient", {
+    skip_on_cran()
+    .two <- function(lam2) {
+      .f <- function() {
+        ini({
+          tka <- log(1.5)
+          tcl <- log(2.7)
+          tv <- log(31.5)
+          eta.cl ~ 0.3
+          eta.v ~ 0.1
+          add.sd <- 0.7
+          add.sd2 <- 0.3
+          lam <- 0.5
+        })
+        model({
+          ka <- exp(tka)
+          cl <- exp(tcl + eta.cl)
+          v <- exp(tv + eta.v)
+          d/dt(depot) <- -ka * depot
+          d/dt(center) <- ka * depot - cl / v * center
+          cp <- center / v
+          ef <- 2 * cp
+          cp ~ add(add.sd) + boxCox(lam)
+          ef ~ add(add.sd2)
+        })
+      }
+      .ui <- rxode2::assertRxUi(.f)
+      if (lam2) {
+        .ui <- suppressMessages(.ui |> model(ef ~ add(add.sd2) + boxCox(lam2)) |> ini(lam2 <- fix(0.3)))
+      }
+      .idf <- .ui$iniDf
+      .th <- setNames(.idf$est[!is.na(.idf$ntheta)], .idf$name[!is.na(.idf$ntheta)])
+      !is.null(.foceiAnalyticGradSetup(.ui, .th, .ui$omega, caller = "focei"))
+    }
+    expect_true(.two(FALSE))
+    expect_false(.two(TRUE))
+  })
 })
