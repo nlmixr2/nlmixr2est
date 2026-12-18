@@ -106,6 +106,7 @@ tests/testthat/_problems/
 *.tar.gz
 *.tgz
 inst/tools/*.Rout
+/workaround.Rout
 src/Makevars.win
 .habit-hooks/
 compile_commands.json
