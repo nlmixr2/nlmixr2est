@@ -2398,10 +2398,49 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
 
 #' @export
 rxUiGet.loadPruneSens <- function(x, ...) {
-  .s <- .loadSymengine(.foceiPrune(x), promoteLinSens = TRUE)
+  .s <- .foceiPruneLoadCached(x)
   # one pruning decision per fit: every inner/outer build starts from this env
   .s$..nmSensPrune <- .foceiSensPrune(x[[1]])
   .s
+}
+
+#' The pruned symengine environment of a fit, derived once per (ui, build flags)
+#'
+#' Every model of a fit (inner, outer, adjoint, sweep, Hessian...) starts from the same pruned and loaded model.
+#' It is memoised for the session (not on the ui, which is saved with the fit) and every caller gets its own
+#' shallow copy: the callers assign into the environment, and the symengine values in it are immutable.
+#' @param x list of (ui, exact)
+#' @return a new symengine environment
+#' @noRd
+.foceiPruneLoadCached <- function(x) {
+  .ui <- x[[1]]
+  .id <- .nmUiId(.ui)
+  .key <- if (!is.null(.id)) {
+    tryCatch(
+      digest::digest(list(
+        .id,
+        .ui$lstExpr,
+        .ui$iniDf,
+        # the residual zero guard of foceiModel0 (.foceiZeroGuard)
+        rxode2::rxGetControl(.ui, "propZero", "focei"),
+        # norm or dnorm() error lines in foceiModel0 (Laplace and nlm reassign it)
+        .ui$predDfFocei$distribution,
+        nlmixr2global$rxPredLlik,
+        nlmixr2global$rxLlikExplicit,
+        nlmixr2global$rxArNorm,
+        nlmixr2global$rxCensNuFix,
+        nlmixr2global$rxSafeLogDomain,
+        nlmixr2global$toRxParam
+      )),
+      error = function(e) NULL
+    )
+  }
+  .hit <- .nmSessionMemo("pruneCache", .key, 4L, function() {
+    .loadSymengine(.foceiPrune(x), promoteLinSens = TRUE)
+  })
+  .ret <- list2env(as.list.environment(.hit, all.names = TRUE), parent = parent.env(.hit))
+  attributes(.ret) <- attributes(.hit)
+  .ret
 }
 
 #' Prune structurally zero sensitivity states in this fit's builds?
@@ -3054,6 +3093,8 @@ rxUiGet.foceiHdEta <- function(x, ...) {
       character(1)
     )
   }
+  # (the closed-form llik route: the text of all the derivatives on one shared graph, see .foceiShareNew())
+  .shr <- if (is.null(.lag)) .foceiShareNew("rx_expr_e")
   .ret <- apply(.grd, 1, function(x) {
     .l <- x["calc"]
     if (is.null(.lag)) {
@@ -3069,7 +3110,7 @@ rxUiGet.foceiHdEta <- function(x, ...) {
         assign(x["dfe"], .l, envir = .s)
       }
     }
-    .ret <- paste0(x["dfe"], "=", .foceiLagTxt(.lag, .l, x["dfe"]))
+    .ret <- paste0(x["dfe"], "=", .foceiShareTok(.shr, .l, .lag, x["dfe"]))
     if (!is.null(.carryPairs)) {
       .p <- sub("^.*_BY_(ETA_[0-9]+)___$", "\\1_", x["dfe"])
       .w <- which(.carryPairs$eta == .p)
@@ -3108,7 +3149,7 @@ rxUiGet.foceiHdEta <- function(x, ...) {
     # poisoned $/[[ read.
     .ret <- paste0(.ret, .arCorr)
   }
-  .s$..HdEta <- .ret
+  .s$..HdEta <- .foceiShareDone(.shr, .ret)
   .s$..linCmtEtaVars <- .linCmtEtaVars
   .s$..linCmtExtraPred <- .linCmtExtraPred
   .s$..linCmtCarryPairs <- .carryPairs
@@ -3444,6 +3485,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @noRd
 .foceiDowngradeFast <- function(control) {
   control$fast <- FALSE
+  if (isTRUE(control$covGradDefault)) {
+    control$covGrad <- FALSE
+  }
   if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
     control$rel.tol <- 10^(-.sigdigTol(control$sigdig))
   }
@@ -3480,10 +3524,57 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return logical
 #' @noRd
 .foceiLinCmtHasSecondOrder <- function() {
-  exists(".rxLinCmtBd2", envir = asNamespace("rxode2"), inherits = FALSE) &&
-    requireNamespace("rxode2lincmt", quietly = TRUE) &&
+  .foceiLinCmtHasRxBd2() && .foceiLinCmtHasModelHess()
+}
+
+#' Does the installed rxode2 emit the second-order `linCmtB()` reads?
+#' @return logical
+#' @noRd
+.foceiLinCmtHasRxBd2 <- function() {
+  exists(".rxLinCmtBd2", envir = asNamespace("rxode2"), inherits = FALSE)
+}
+
+#' Does the installed rxode2lincmt carry `linCmtModelHess()`?
+#' @return logical
+#' @noRd
+.foceiLinCmtHasModelHess <- function() {
+  requireNamespace("rxode2lincmt", quietly = TRUE) &&
     exists("linCmtModelHess", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
 }
+
+#' Warn once per session that an old rxode2 / rxode2lincmt costs `linCmt()` fits the analytic gradient
+#'
+#' Neither package has a release with the second-order `linCmt()` support yet, so
+#' the requirement cannot be stated as a version in DESCRIPTION: the fit says so,
+#' naming the package that lacks it.  Silent when the model's own `f()` or
+#' `cmt(0)` keeps it from the analytic gradient, which no update fixes.
+#' @param ui rxode2 ui
+#' @return invisible `TRUE` when it warned
+#' @noRd
+.foceiLinCmtWarnOldLincmt <- function(ui) {
+  if (
+    isTRUE(.foceiLinCmtWarned$old) ||
+      .foceiLinCmtDoseModeled(ui, "f") ||
+      .foceiLinCmtIniModeled(ui)
+  ) {
+    return(invisible(FALSE))
+  }
+  .ver <- function(pkg) {
+    tryCatch(as.character(utils::packageVersion(pkg)), error = function(e) "absent")
+  }
+  .msg <- if (!.foceiLinCmtHasModelHess()) {
+    paste0("rxode2lincmt ", .ver("rxode2lincmt"), " lacks linCmtModelHess(); update for 'fast'")
+  } else if (!.foceiLinCmtHasRxBd2()) {
+    paste0("rxode2 ", .ver("rxode2"), " lacks .rxLinCmtBd2(); update for linCmt() 'fast'")
+  } else {
+    return(invisible(FALSE))
+  }
+  .foceiLinCmtWarned$old <- TRUE
+  warning(.msg, call. = FALSE)
+  invisible(TRUE)
+}
+
+.foceiLinCmtWarned <- new.env(parent = emptyenv())
 
 #' A `linCmt()` model the installed rxode2 cannot differentiate twice
 #'
@@ -3999,6 +4090,62 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   }
 }
 
+#' Start the shared text of a set of eta-derivative expressions (the closed-form llik route only)
+#'
+#' The derivatives of a closed-form log-density repeat the same large sub-expressions in every line; written one by
+#' one (`rxode2::rxFromSE()`) the text is many times the size it needs, and every later pass over it (`rxOptExpr()`,
+#' the parser, the C compile) pays for that.  A line holds a token, replaced by `.foceiShareDone()` once all the
+#' expressions are known, written on one graph with their common sub-expressions as temporaries.
+#' @param prefix prefix of the temporaries
+#' @return an environment, or `NULL` outside the llik route or when rxode2 lacks `.rxSeShare()`
+#' @noRd
+.foceiShareNew <- function(prefix) {
+  if (!.getRxPredLlikOption() || !.rxHasSeShare()) {
+    return(NULL)
+  }
+  .st <- new.env(parent = emptyenv())
+  .st$ex <- list()
+  .st$prefix <- prefix
+  .st
+}
+
+#' Does the installed rxode2 write expressions on one shared graph (`.rxSeShare()`)?
+#' @noRd
+.rxHasSeShare <- function() {
+  exists(".rxSeShare", envir = asNamespace("rxode2"), inherits = FALSE)
+}
+
+#' The text of one derivative: its token on the shared route, else `.foceiLagTxt()`
+#' @noRd
+.foceiShareTok <- function(st, d, lag, dfe) {
+  if (is.null(st)) {
+    return(.foceiLagTxt(lag, d, dfe))
+  }
+  st$ex[[length(st$ex) + 1L]] <- d
+  sprintf("@@ES%d@@", length(st$ex))
+}
+
+#' Replace the tokens of `.foceiShareTok()` by the shared text; the temporaries' lines come first
+#' @noRd
+.foceiShareDone <- function(st, lines) {
+  if (is.null(st) || !length(st$ex)) {
+    return(lines)
+  }
+  .m <- regmatches(lines, regexec("@@ES([0-9]+)@@", lines))
+  .id <- suppressWarnings(as.integer(vapply(.m, function(.x) if (length(.x)) .x[2L] else NA_character_, "")))
+  .has <- !is.na(.id)
+  if (!any(.has)) {
+    return(lines)
+  }
+  .sh <- get(".rxSeShare", envir = asNamespace("rxode2"))(st$ex[.id[.has]], st$prefix)
+  lines[.has] <- vapply(
+    seq_along(.sh$text),
+    function(.i) sub(sprintf("@@ES%d@@", .id[.has][.i]), .sh$text[.i], lines[.has][.i], fixed = TRUE),
+    ""
+  )
+  c(.sh$defs, lines)
+}
+
 #' Generate the `rx__sens_rx_r__BY_ETA_n___` (d(R)/d(eta)) model lines
 #'
 #' The FOCEi eta-epsilon interaction term needs these; FOCE does not (it does
@@ -4074,6 +4221,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     if (!.stopped) .nmProgressClose()
   })
   .lag <- .s$..lagEta
+  .shr <- if (is.null(.lag)) .foceiShareNew("rx_expr_r")
   .ret <- apply(.grd, 1, function(x) {
     .l <- x["calc"]
     if (is.null(.lag)) {
@@ -4085,7 +4233,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       .p <- sub("^.*_BY_(ETA_[0-9]+)___$", "\\1_", x["dfe"])
       if (!is.null(.linCmtExtraR[[.p]])) .l <- .l + .linCmtExtraR[[.p]]
     }
-    .ret <- paste0(x["dfe"], "=", .foceiLagTxt(.lag, .l, x["dfe"]))
+    .ret <- paste0(x["dfe"], "=", .foceiShareTok(.shr, .l, .lag, x["dfe"]))
     if (!is.null(.carryR)) {
       .p <- sub("^.*_BY_(ETA_[0-9]+)___$", "\\1_", x["dfe"])
       .w <- which(.s$..linCmtCarryPairs$eta == .p)
@@ -4114,7 +4262,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   })
   rxode2::rxProgressStop()
   .stopped <- TRUE
-  .ret
+  .foceiShareDone(.shr, .ret)
 }
 
 #' @export
@@ -4205,6 +4353,12 @@ attr(rxUiGet.getEBEEnv, "rstudio") <- emptyenv()
   ## cached as model TEXT, so .nlmixr2estRxode2() tags the model and
   ## .foceiModelCacheInflate() replays the tag.
   .txt <- paste(nlmixr2global$toRxParam, x, nlmixr2global$toRxDvidCmt)
+  # an adjointGrad fit's models are long straight-line code: -O1 compiles faster and the fit runs as fast as at the
+  # default -O3 (as the outer models do; debug info stays)
+  if (!is.null(ui) && !identical(role, "rxInner") && isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
+    .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
+    on.exit(options(.oO), add = TRUE)
+  }
   .ret <- .nlmixr2estRxode2(.txt, role, eventSens = eventSens, ui = ui)
   .msuccess("done")
   .ret
@@ -5028,12 +5182,17 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 15: the augmented models declare the inner linCmt() carry states (#1583).
   ## Version 16: the fast gradient's augmented model integrates only the eta x direction second-order rows.
   ## Version 17: the ll() outer model integrates the third-order eta x eta x dir states once per unordered triple.
-  ## Version 18: the ll() outer model carries the log-density arguments u instead of the expanded rx_f2_/rx_f3_ lines.
-  ## Version 19: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
-  ## Version 20: the adjoint and one-sweep Hessian set-ups carry the blocks of their base states.
-  ## Version 24: merge of main's versions 18 to 23 (sensPrune default, the ll() outer model as a sum over the endpoints,
-  ## symmetric pair layouts, the minimal grid for dosed models) into 20 (18 to 23 meant other things on main).
-  .cacheFormat <- 24L
+  ## Version 18: the ll() outer model carries the log-density arguments u instead of the expanded rx_f2_/rx_f3_ lines,
+  ## in the symmetric layout; the minimal grid is left to FOCEI / FOCE.
+  ## Version 19: sensPrune defaults to fast (the pruned inner and outer models are the default).
+  ## Version 20: the ll() outer model writes the log-density as a sum over the endpoints, with the endpoints'
+  ## predictions as its arguments u, where every endpoint is a state times a state-free factor.
+  ## Version 21: the full-grid outer model stores each second-order pair once (symmetric layout).
+  ## Version 22: a modeled f()/alag()/rate()/dur() uses the minimal grid (symmetric dose jumps).
+  ## Version 23: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
+  ## Version 24: the key carries propZero (zero-variance guard) and the mu-model gate.
+  ## Version 25: the adjoint and one-sweep Hessian set-ups carry the blocks of their base states.
+  .cacheFormat <- 25L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -5102,6 +5261,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
+    # the zero-variance guard (.foceiZeroGuard) is added to the model text unless "legacy"
+    paste0("propZero:", rxode2::rxGetControl(.ui, "propZero", "focei")),
+    # the mu-model family switches the matExp()/indLin() forcing path off
+    paste0("muModel:", .foceiIsMuModel(.ui)),
     .dirMap,
     .ui$lstExpr
   ))
@@ -7082,9 +7245,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' in the log-determinant (`detHessian = "conditional"`), which is the same
 #' objective as the log-density (`dnorm()`) form.  The log-density form stays
 #' for the analytic gradient (`fast`), quadrature, and the models whose
-#' second-order ETA sensitivities are not available.  It also stays for an
-#' endpoint without an additive part: the two forms treat a zero variance (a
-#' zero prediction) differently.
+#' second-order ETA sensitivities are not available, and for an endpoint
+#' without an additive part under `propZero = "legacy"` (no zero-variance
+#' guard, so the forms differ at a zero prediction).
 #' @param ui rxode2 ui
 #' @param control the method's control
 #' @return logical
@@ -7093,7 +7256,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .doseProp <- "(^|[^A-Za-z0-9_.])(delay|matExp|indLin)\\("
   !isTRUE(as.logical(control$fast)) &&
     all(ui$predDf$distribution == "norm") &&
-    all(grepl("add", as.character(ui$predDf$errType))) &&
+    (!identical(control$propZero, "legacy") || all(grepl("add", as.character(ui$predDf$errType)))) &&
     identical(as.integer(control$nAGQ), 1L) &&
     identical(control$innerHessian, "focei") &&
     identical(control$detHessian, "focei") &&
@@ -7210,6 +7373,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
           (.nlmixrDataHasCens(env$data) && !.foceiLapCensOk(.ui)))
     ) {
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+      # an old rxode2 / rxode2lincmt is one way out of scope; say so here, the linCmt() branch below is not reached
+      if (.foceiLinCmtNoSecondOrder(.ui)) {
+        .foceiLinCmtWarnOldLincmt(.ui)
+      }
       .control <- .foceiDowngradeFast(.control)
     }
   }
@@ -7232,6 +7399,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # re-attempting the symengine build on every outer-gradient call.
   if (isTRUE(.control$fast) && .foceiLinCmtNoSecondOrder(.ui)) {
     .minfo("linCmt() model: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+    .foceiLinCmtWarnOldLincmt(.ui)
     .control <- .foceiDowngradeFast(.control)
   }
   if (isTRUE(.control$fast) && .foceiUsesLagVar(.ui)) {
