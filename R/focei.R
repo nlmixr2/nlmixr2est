@@ -6500,9 +6500,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## once here and $dataSav holds the split events for every estimation method.
   ## That is why no generated model re-emits splitBolus() -- a generated model
   ## that declares it splits the already-split doses a second time.
-  # ui$mv0 parses a bare linCmt() as a 1-compartment model and lists no peripheral compartments, but
-  # ui$predDf$cmt / dvid() count them: translate against ui$mvL, which has them
-  .norm <- if (is.null(ui$mvL)) ui$mv0$model["normModel"] else ui$mvL$model["normModel"]
+  # with ODEs, rxode2 numbers the endpoints after every linCmt() compartment, which only ui$mvL lists;
+  # a pure linCmt() model keeps its endpoints after depot/central, so it stays on ui$mv0
+  .norm <- if (.uiIsMixedLinCmtOde(ui)) ui$mvL$model["normModel"] else ui$mv0$model["normModel"]
   .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(.norm, .foceiToCmtLinesAndDvid(ui), env))
   .strCmpP <- .mod$strCmpParams
   .strCmpPNames <- tolower(names(.strCmpP))

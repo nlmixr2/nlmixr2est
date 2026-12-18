@@ -255,9 +255,9 @@ nmTest({
     }
     .uiLin <- rxode2::rxode2(.lin2)
     # the endpoint compartments follow every linCmt() compartment (R, depot, central, peripheral1)
-    expect_equal(.uiLin$predDf$cmt, c(5L, 6L))
+    skip_if_not(identical(.uiLin$predDf$cmt, c(5L, 6L)), "needs nlmixr2/rxode2#2555")
     .tm <- c(0.5, 1, 2, 4, 8, 12, 24, 36)
-    .d <- withr::with_seed(7, {
+    .d <- rxode2::rxWithSeed(7, {
       .ev <- rxode2::et(amt = 100, cmt = "depot")
       .ev <- rxode2::et(.ev, .tm)
       .ev <- rxode2::et(.ev, id = 1:10)
@@ -276,8 +276,8 @@ nmTest({
         returnType = "data.frame"
       )
       .o <- rbind(
-        data.frame(id = .s$id, time = .s$time, dv = .s$cp * (1 + 0.1 * stats::rnorm(nrow(.s))), cmt = "cp"),
-        data.frame(id = .s$id, time = .s$time, dv = .s$R + 0.1 * stats::rnorm(nrow(.s)), cmt = "Reff")
+        data.frame(id = .s$id, time = .s$time, dv = .s$cp * (1 + 0.1 * rxode2::rxnorm(n = nrow(.s))), cmt = "cp"),
+        data.frame(id = .s$id, time = .s$time, dv = .s$R + 0.1 * rxode2::rxnorm(n = nrow(.s)), cmt = "Reff")
       )
       .o$amt <- NA_real_
       .o$evid <- 0
@@ -326,8 +326,12 @@ nmTest({
         )
       ))
     }
+    skip_if_not(
+      identical(rxode2::rxode2(.mk(TRUE))$predDf$cmt, c(5L, 1L)),
+      "needs nlmixr2/rxode2#2555"
+    )
     .tm <- c(0.5, 1, 2, 4, 8, 12, 24, 36)
-    .d <- withr::with_seed(7, {
+    .d <- rxode2::rxWithSeed(7, {
       .ev <- rxode2::et(amt = 100, cmt = "depot")
       .ev <- rxode2::et(.ev, .tm)
       .ev <- rxode2::et(.ev, id = 1:10)
@@ -346,8 +350,8 @@ nmTest({
         returnType = "data.frame"
       )
       .o <- rbind(
-        data.frame(id = .s$id, time = .s$time, dv = .s$cp * (1 + 0.1 * stats::rnorm(nrow(.s))), cmt = "cp"),
-        data.frame(id = .s$id, time = .s$time, dv = .s$R + 0.1 * stats::rnorm(nrow(.s)), cmt = "R")
+        data.frame(id = .s$id, time = .s$time, dv = .s$cp * (1 + 0.1 * rxode2::rxnorm(n = nrow(.s))), cmt = "cp"),
+        data.frame(id = .s$id, time = .s$time, dv = .s$R + 0.1 * rxode2::rxnorm(n = nrow(.s)), cmt = "R")
       )
       .o$amt <- NA_real_
       .o$evid <- 0
@@ -358,5 +362,65 @@ nmTest({
     .fLin <- suppressWarnings(nlmixr2(.mk(TRUE), .d, est = "saem", control = .ctl))
     .fOde <- suppressWarnings(nlmixr2(.mk(FALSE), .d, est = "saem", control = .ctl))
     expect_equal(unname(.fLin$parFixedDf$Estimate), unname(.fOde$parFixedDf$Estimate), tolerance = 0.1)
+  })
+  test_that("a pure 2-compartment linCmt() model with two endpoints keeps its endpoint numbering", {
+    # without ODEs rxode2 numbers the endpoints after depot/central, so the data
+    # must not be translated against ui$mvL, which also lists peripheral1
+    .f <- function() {
+      ini({
+        tka <- log(1); tcl <- log(3); tv <- log(20); tq <- log(2); tvp <- log(30)
+        eta.cl ~ 0.1; eta.v ~ 0.1
+        prop.sd <- 0.1; add.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        q <- exp(tq); vp <- exp(tvp)
+        cp <- linCmt()
+        cp ~ prop(prop.sd)
+        e2 <- 2 * cp
+        e2 ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2::rxode2(.f)
+    expect_false(.uiIsMixedLinCmtOde(.ui))
+    .ev <- rxode2::et(amt = 100, cmt = "depot")
+    .ev <- rxode2::et(.ev, c(0.5, 1, 2, 4, 8, 12, 24, 36))
+    .ev <- rxode2::et(.ev, id = 1:10)
+    .s <- rxode2::rxSolve(
+      rxode2::rxode2("
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central - q / v * central + q / vp * periph
+        d/dt(periph) <- q / v * central - q / vp * periph
+        cp <- central / v
+      "),
+      c(ka = 1, cl = 3, v = 20, q = 2, vp = 30),
+      .ev,
+      addDosing = FALSE,
+      returnType = "data.frame"
+    )
+    .d <- rxode2::rxWithSeed(7, {
+      .o <- rbind(
+        data.frame(id = .s$id, time = .s$time, dv = .s$cp * (1 + 0.1 * rxode2::rxnorm(n = nrow(.s))), cmt = "cp"),
+        data.frame(id = .s$id, time = .s$time, dv = 2 * .s$cp + 0.1 * rxode2::rxnorm(n = nrow(.s)), cmt = "e2")
+      )
+      .o$amt <- NA_real_
+      .o$evid <- 0
+      .x <- rbind(data.frame(id = 1:10, time = 0, dv = NA_real_, cmt = "depot", amt = 100, evid = 1), .o)
+      .x[order(.x$id, .x$time, -.x$evid), ]
+    })
+    .fF <- suppressWarnings(nlmixr2(
+      .f,
+      .d,
+      est = "focei",
+      control = foceiControl(print = 0, maxOuterIterations = 0, covMethod = "")
+    ))
+    expect_true(is.finite(.fF$objf))
+    .fS <- suppressWarnings(nlmixr2(
+      .f,
+      .d,
+      est = "saem",
+      control = saemControl(print = 0, nBurn = 5, nEm = 5, seed = 1, covMethod = "")
+    ))
+    expect_true(is.finite(.fS$objf))
   })
 })
