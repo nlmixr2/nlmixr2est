@@ -468,11 +468,16 @@ test_that("the newton step keeps a matExp() model on the matrix exponential", {
   expect_false(grepl("d/dt(", .txt, fixed = TRUE))
   .rx <- suppressMessages(rxode2::rxode2(.txt))
   expect_identical(rxode2::rxParam(.rx), c("tka", "tcl", "tv"))
+  .ui <- rxode2::rxode2(.mod)
+  .base <- suppressMessages(rxode2::rxode2(.saemModelText(list(.ui))))
+  .st <- rxode2::rxModelVars(.base)$state
+  # sensitivity states may precede the observation-only cp/output states, never a dosable one
+  expect_true(.saemNewtonStatesMatch(.ui, .st, rxode2::rxModelVars(.rx)$state))
+  expect_false(.saemNewtonStatesMatch(.ui, .st, rev(rxode2::rxModelVars(.rx)$state)))
   .ev <- rxode2::et(amt = 320, cmt = "depot")
   .ev <- rxode2::et(.ev, c(0.5, 1, 2, 4, 8, 12, 24))
   .p0 <- c(tka = 0.45, tcl = 1, tv = 3.45)
   .s <- rxode2::rxSolve(.rx, .p0, .ev, method = "indLin")
-  .base <- suppressMessages(rxode2::rxode2(.saemModelText(list(rxode2::rxode2(.mod)))))
   expect_equal(.s$rx_pred_, rxode2::rxSolve(.base, .p0, .ev, method = "indLin")$rx_pred_, tolerance = 1e-8)
   for (.k in 1:2) {
     .nm <- c("tka", "tv")[.k]
