@@ -3731,26 +3731,30 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       .foceiLinCmtTimingTheta(ui))
 }
 
-#' Does an estimated theta drive the lag, rate or duration of a `linCmt()` dose?
+#' Does the installed rxode2 differentiate the lag of a `linCmt()` dose?
 #'
-#' The augmented outer model has no derivative of `linCmtB()` with respect to a
-#' dose timing, so the analytic gradient column of such a theta would be a silent
-#' 0 (and its mixed second-order terms are not emitted either).  Fixed thetas are
-#' constants and stay analytic.
-#' @param ui rxode2 ui
+#' The lag is a trailing, solve-ignored argument of `linCmtB()` there (switched
+#' on by `options(rxode2.linCmtLag = TRUE)`), and its derivative maps to
+#' rxode2lincmt's lag reads.
 #' @return logical
 #' @noRd
-.foceiLinCmtTimingTheta <- function(ui) {
-  if (!.foceiLinCmtDoseModeled(ui, c("alag", "lag", "rate", "dur"))) {
-    return(FALSE)
-  }
+.foceiLinCmtHasLagChain <- function() {
+  exists(".rxLinCmtBlag", envir = asNamespace("rxode2"), inherits = FALSE)
+}
+
+#' The symbols the dose modifiers `fns` of a `linCmt()` model depend on
+#' @param ui rxode2 ui
+#' @param fns dose modifier names
+#' @return character
+#' @noRd
+.foceiLinCmtDoseSyms <- function(ui, fns) {
   .txt <- tryCatch(rxode2::rxModelVars(ui)$model[["normModel"]], error = function(e) "")
   .l <- trimws(sub(";$", "", strsplit(.txt, "\n", fixed = TRUE)[[1]]))
   .l <- .l[grepl("[=~]", .l)]
   .lhs <- trimws(sub("[=~].*$", "", .l))
   .rhs <- sub("^[^=~]*[=~]", "", .l)
   .syms <- function(x) unique(unlist(regmatches(x, gregexpr("[A-Za-z.][A-Za-z0-9._]*", x))))
-  .dose <- grepl("^(alag|lag|rate|dur)[(]", .lhs)
+  .dose <- grepl(paste0("^(", paste(fns, collapse = "|"), ")[(]"), .lhs)
   .need <- .syms(.rhs[.dose])
   repeat {
     .more <- setdiff(.syms(.rhs[!.dose & .lhs %in% .need]), .need)
@@ -3759,8 +3763,42 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     }
     .need <- c(.need, .more)
   }
+  .need
+}
+
+#' Is the estimated lag of a `linCmt()` dose differentiated by rxode2's lag chain?
+#'
+#' Only when no eta drives the lag: an eta in the lag keeps the inner gradient's
+#' own alag() correction (`foceiLinCmtAlagSens.R`), which the chain would count
+#' twice.
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiLinCmtLagChain <- function(ui) {
+  if (!.foceiLinCmtHasLagChain()) {
+    return(FALSE)
+  }
   .ini <- ui$iniDf
-  any(.ini$name[!is.na(.ini$ntheta) & !.ini$fix] %in% .need)
+  !any(.ini$name[!is.na(.ini$neta1)] %in% .foceiLinCmtDoseSyms(ui, c("alag", "lag")))
+}
+
+#' Does an estimated theta drive the rate or duration of a `linCmt()` dose?
+#'
+#' The augmented outer model has no derivative of `linCmtB()` with respect to a
+#' dose rate or duration, so the analytic gradient column of such a theta would
+#' be a silent 0 (and its mixed second-order terms are not emitted either).  The
+#' same holds for the lag unless `.foceiLinCmtLagChain()`.  Fixed thetas are
+#' constants and stay analytic.
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiLinCmtTimingTheta <- function(ui) {
+  .fns <- c(if (!.foceiLinCmtLagChain(ui)) c("alag", "lag"), "rate", "dur")
+  if (!.foceiLinCmtDoseModeled(ui, .fns)) {
+    return(FALSE)
+  }
+  .ini <- ui$iniDf
+  any(.ini$name[!is.na(.ini$ntheta) & !.ini$fix] %in% .foceiLinCmtDoseSyms(ui, .fns))
 }
 
 #' Does a `linCmt()` model set an initial amount, `cmt(0)`, on a `linCmt()`
@@ -7549,7 +7587,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (isTRUE(.control$fast) && .foceiLinCmtNoSecondOrder(.ui)) {
     .minfo(
       if (.foceiUsesLinCmt(.ui) && .foceiLinCmtTimingTheta(.ui)) {
-        "linCmt() model with an estimated lag, rate or duration: no analytic 'fast' gradient -- using fast = FALSE"
+        "linCmt() model with an estimated rate or duration: no analytic 'fast' gradient -- using fast = FALSE"
       } else {
         "linCmt() model: the analytic 'fast' gradient does not apply -- using fast = FALSE"
       }
