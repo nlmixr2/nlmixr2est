@@ -125,7 +125,15 @@ nmTest({
     skip_on_cran()
     skip_if_not(.linCmtIniCapable(), "rxode2 / rxode2lincmt without linCmt() cmt(0)")
     .d <- .iniData()
-    .ctl <- foceiControl(covMethod = "", print = 0, calcTables = FALSE)
+    # the objective is flat near its optimum: at the default tolerances the two fits stop
+    # up to 1 % apart in the fixed effects, so both run at tight tolerances here
+    .ctl <- foceiControl(
+      covMethod = "",
+      print = 0,
+      calcTables = FALSE,
+      sigdig = 9,
+      rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10)
+    )
     .fl <- suppressMessages(nlmixr2(.iniLin, .d, "focei", control = .ctl))
     .fo <- suppressMessages(nlmixr2(.iniOde, .d, "focei", control = .ctl))
     expect_lt(abs(.fl$objf - .fo$objf), 1e-3)
