@@ -258,13 +258,14 @@ test_that("mu7: forms that are not exact or not mu-referenced are left alone", {
 test_that("mu7: positive and negative typical values fit with back-transformed SEs", {
   skip_on_cran()
   .d <- nlmixr2data::theo_sd
+  # fast = FALSE: both forms on the same optimizer (fast = "auto" upgrades only the reference)
   .fitPair <- function(lines, ini, muLines, muIni) {
     list(
       fit = suppressMessages(suppressWarnings(
-        nlmixr2(.muRwModel(lines, ini), .d, "mfocei", mfoceiControl(print = 0))
+        nlmixr2(.muRwModel(lines, ini), .d, "mfocei", mfoceiControl(print = 0, fast = FALSE))
       )),
       ref = suppressMessages(suppressWarnings(
-        nlmixr2(.muRwModel(muLines, muIni), .d, "mfocei", mfoceiControl(print = 0))
+        nlmixr2(.muRwModel(muLines, muIni), .d, "mfocei", mfoceiControl(print = 0, fast = FALSE))
       ))
     )
   }
@@ -372,7 +373,7 @@ test_that("mu7 with IOV: linCmt() tables, and saem keeps its two-level IOV", {
     .ctl <- if (.est == "saem") {
       saemControl(print = 0, nBurn = 50, nEm = 50, iovMethod = "twoLevel", seed = 42)
     } else {
-      mfoceiControl(print = 0)
+      mfoceiControl(print = 0, fast = FALSE) # both forms on one optimizer
     }
     .a <- suppressMessages(suppressWarnings(nlmixr2(.nat, .d, .est, .ctl)))
     .b <- suppressMessages(suppressWarnings(nlmixr2(.mu, .d, .est, .ctl)))
