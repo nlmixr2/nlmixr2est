@@ -412,9 +412,10 @@ void foceiAdjGrad(const FoceiAdj& K, const arma::vec& ehat, const arma::mat& Oi,
   }
 }
 
-// FOCE's objective-Lagrangian multiplier H^-1 (d log det Ht / d eta)^T (foce+ only: `fp` = 1)
-static void foceiLagrangeLamFoce(arma::vec* lamOut, int fp, const mat& HfInv, const vec& Cen) {
-  if (lamOut != nullptr && !fp) *lamOut = HfInv * (2.0 * Cen);
+// FOCE's objective-Lagrangian multiplier H^-1 (d log det Ht / d eta)^T.  The caller asks for it
+// by flavor: `fp` is also 1 for a "nonmem" fit whose variance does not depend on f (#2060).
+static void foceiLagrangeLamFoce(arma::vec* lamOut, const mat& HfInv, const vec& Cen) {
+  if (lamOut != nullptr) *lamOut = HfInv * (2.0 * Cen);
 }
 
 // (f,R) FOCE per-subject outer gradient.  The
@@ -469,7 +470,7 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
       D(l, m) = v; }
     dHtD[s] = D; }
   vec Cen(neta); for (int l = 0; l < neta; l++) Cen[l] = 0.5 * trace(Hti * dHtD[l]);
-  foceiLagrangeLamFoce(lamOut, fp, HfInv, Cen);
+  foceiLagrangeLamFoce(lamOut, HfInv, Cen);
   auto ouRc = [&](const arma::vec& v) { mat M(neta, neta, fill::zeros);
     for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) { double s = 0.0; for (int o = 0; o < nobs; o++) s += v[o] * a(o, l) * a(o, m); M(l, m) = s; } return M; };
   auto typ = [&](int p) { return p < nth ? 0 : (p < nth + nsg ? 1 : 2); };
