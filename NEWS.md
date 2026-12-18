@@ -333,6 +333,15 @@
 
 ## Changed defaults
 
+- Fast `est = "mfocei"` and `est = "ifocei"` fits (and `mfoceif`/`ifoceif`)
+  now default to `outerOpt = "nlminb"` instead of `"trust"`; the whole
+  mu-referenced family keeps `nlminb` even where fast FOCEi uses `"trust"`.
+  It has no analytic outer Hessian, so trust ran on BFGS updates and could
+  stop above the `nlminb` minimum.  A control converted to another
+  focei-family method (e.g. a `foceiControl()` given to `est = "mfocei"`, or a
+  Stieltjes fit's stage 1) now re-defaults an outer optimizer the caller did
+  not choose to the target method's default (#2136).
+
 - A FOCEi-family fit of a model with `ini({})` priors now reports the
   `covMethod = "r"` covariance (R^-1, which includes the prior) by default,
   with a message, instead of the `"r,s"` sandwich, whose S has no prior term
