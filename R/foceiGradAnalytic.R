@@ -193,6 +193,7 @@
           interaction = .interaction,
           foceType = as.integer(st$foceType),
           nAGQ = .nAGQ,
+          foceAgq = isTRUE(st$foceAgq),
           ebeTol = {
             ## FOCE frozen-R0 Newton score tolerance -- a fixed 1e-9, NOT derived from
             ## sigdig.  foceiControl(foceEbeTol=) overrides it.
@@ -576,11 +577,9 @@
   ## Newton that still cannot converge declines per fit at its own site rather than
   ## being refused for the whole method.
   nAGQ <- as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L))
-  # agqControl() forces interaction=TRUE, so only the FOCEI (f,R) kernel has a quadrature
-  # form -- a FOCE-AGQ combination cannot arise.
-  if (nAGQ > 1L && interaction != 1L) {
-    return(NULL)
-  }
+  # FOCE-AGQ: an R that reads neither the prediction nor eta is every node's frozen R, so the
+  # objective is FOCEI-AGQ's and takes its kernel; the kernel checks dR/deta = 0 (site 121)
+  .foceAgq <- nAGQ > 1L && interaction != 1L
   # the node terms are differentiated around the EBE; a fixed grid is not placed there
   if (nAGQ > 1L && !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
     return(NULL)
@@ -596,6 +595,13 @@
   ef <- .foceiAnalyticErrFull(ui)
   if (is.null(ef)) {
     return(NULL)
+  }
+  if (.foceAgq) {
+    if (isTRUE(ef$dependsF0)) {
+      return(NULL)
+    }
+    interaction <- 1L
+    foceType <- 0L
   }
   ini <- ui$iniDf
   .map <- .foceiEtaThetaMap(ui)
@@ -648,7 +654,8 @@
     etaNames = etaNames,
     interaction = interaction,
     foceType = foceType,
-    nAGQ = nAGQ
+    nAGQ = nAGQ,
+    foceAgq = .foceAgq
   )
 }
 

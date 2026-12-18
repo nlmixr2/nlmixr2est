@@ -9443,6 +9443,8 @@ struct FoceiGradPooledSetup : OuterCols {
   // and laplace to 1.  Only > 1 is adaptive Gaussian quadrature, so that is what the
   // gates test -- do not read a 0 here as "unset".
   int nAGQ = 1;
+  // FOCE-AGQ given the FOCEI-AGQ shape: exact only while R does not move with eta
+  bool foceAgq = false;
   bool dependsF0 = false; // FOCE "nonmem" needs the extra eta=0 solve only when set
   // FOCE frozen-R0 Newton tolerances, derived from sigdig by foceiControl() rather than
   // frozen here: a constant would describe a precision the user did not ask for.  At the
@@ -9864,6 +9866,7 @@ static void loadGradPooledSetupList(List st) {
   if (st.containsElementNamed("foceType"))   G.foceType = as<int>(st["foceType"]);
   if (st.containsElementNamed("nAGQ"))       G.nAGQ = as<int>(st["nAGQ"]);
   if (st.containsElementNamed("dependsF0"))  G.dependsF0 = as<bool>(st["dependsF0"]);
+  if (st.containsElementNamed("foceAgq"))    G.foceAgq = as<bool>(st["foceAgq"]);
   if (st.containsElementNamed("ebeTol")) {
     double v = as<double>(st["ebeTol"]);
     if (R_finite(v) && v > 0) G.ebeTol = v;
@@ -24325,6 +24328,18 @@ static arma::mat subjectRowsOrEmpty(const arma::mat &M, int o0, int o1) {
   return M.rows(o0, o1);
 }
 
+// FOCE-AGQ freezes R at eta = 0, which is the FOCEI-AGQ objective only while dR/deta = 0
+static bool foceAgqRFree(const std::vector<VaeOuterE> &Es, int neta) {
+  for (const VaeOuterE &E : Es) {
+    if (!E.ok || E.nobs == 0) continue;
+    if ((int)E.aR.n_cols < neta) return false;
+    for (int l = 0; l < neta; ++l)
+      for (int o = 0; o < E.nobs; ++o)
+        if (!(std::fabs(E.aR(o, l)) <= 1e-12 * std::fabs(E.R(o)))) return false;
+  }
+  return true;
+}
+
 static bool gradPooledCore(const FoceiGradPooledSetup &G,
                            const std::vector<double> &thVals, const arma::mat &ebes,
                            const arma::mat &Oi, const arma::cube &dOiEst,
@@ -24345,9 +24360,8 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   const bool fullDet = op_focei.conditionalDetRequested;
   if (fullDet && (isFoce || isAgq || G.nLam > 0)) return declineHere(26);
   if (adjRouteDeclined(G, isAgq, fullDet)) return declineHere(31);
-  // AGQ is FOCEI plus a quadrature term; the two are mutually exclusive by construction
-  // (.foceiAnalyticGradSetup rejects nAGQ > 1 without interaction) but assert it, because
-  // the branches below assume it.
+  // AGQ is FOCEI plus a quadrature term: the setup hands FOCE-AGQ the FOCEI shape, so
+  // assert it, because the branches below assume it.
   if (isAgq && isFoce) return declineHere(2);
   if (isAgq && (!G.hasNode || odeSwapCanPool(odeSlotOuterNode) != odeDenyNone ||
                 rxOuterNode.calc_lhs == NULL)) return declineHere(3);
@@ -24420,6 +24434,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   if (isFoce) {
     for (int i = 0; i < nsub; ++i) if (foceSkip[(size_t)i]) Es[(size_t)i].ok = false;
   }
+  if (G.foceAgq && !foceAgqRFree(Es, neta)) return declineHere(121);
 
   // Swap the pool outer -> inner for the failed subjects.  The augmented solve ran under
   // the OUTER event-sensitivity shape; the difference needs the INNER problem, and the
@@ -32971,7 +32986,7 @@ static int hsCb(int cSub, int pass, int nPrev, const double *, const double *pai
 }
 static bool foceiHessianSweepOn(const FoceiGradPooledSetup &g) {
   return g.hsFn != nullptr && (g.interaction != 0 || g.foceType == 0 || g.foceType == 1) &&
-    (g.nAGQ <= 1 || g.interaction != 0) && g.hsNz > 0 &&
+    (g.nAGQ <= 1 || g.interaction != 0) && !g.foceAgq && g.hsNz > 0 &&
     (int)g.hsDirSrc.size() == g.nd && odeSwapNeq(odeSlotOuter) == g.hsNeq;
 }
 // direction s of the layout = scale x sweep direction: a covariate direction is its eta's times the covariate
@@ -33263,7 +33278,9 @@ static bool foceiHessianObjectiveSupport(bool covStep = false) {
 static bool foceiHessianObservationSupport() {
   const auto &g = _gradPooled;
   if ((hasRxCens(rx) || hasRxLimit(rx)) && g.censOpt != 0) return false;
-  if (g.nAGQ > 1 && (g.interaction == 0 || std::isfinite(op_focei.aqLow) || std::isfinite(op_focei.aqHi))) return false;
+  // FOCE-AGQ reaches only the gradient (its dR/deta check lives there)
+  if (g.nAGQ > 1 && (g.interaction == 0 || g.foceAgq || std::isfinite(op_focei.aqLow) || std::isfinite(op_focei.aqHi)))
+    return false;
   for (int k : g.gMap) if (k < 0 || k >= g.nth+g.nsg+g.nom) return false;
   return true;
 }

@@ -54,6 +54,10 @@
 - AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer gradient
   (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
   used to fall back to finite differences (#1835).
+- FOCE-AGQ fits (`agqControl(interaction = FALSE)`, `fast = TRUE`) with an
+  additive error that moves with neither the prediction nor an eta now get the
+  forward analytic outer gradient; their objective is FOCEI-AGQ's.  Other
+  FOCE-AGQ fits keep finite differences (#2092).
 - Fitting now warns when a `logitNorm()`/`probitNorm()` endpoint (alone or with
   `yeoJohnson()`/`boxCox()`) has uncensored observed DV on or outside its
   bounds, where the transform is `NaN`, e.g.
