@@ -151,6 +151,34 @@ nmTest({
     .cols
   }
 
+  test_that("a dual scale 1 / (1 + b) is reused only when the bounds of b exclude the pole", {
+    .dual <- "cl <- exp(tcl + eta.cl) * (1 + b)"
+    # unbounded, or a bound that touches the pole b = -1: refused (the column would be Inf * 0)
+    expect_length(.extMap(.extUi(.extMod(.dual, "b <- 0.2"))), 0L)
+    expect_length(.extMap(.extUi(.extMod(.dual, "b <- c(-1, 0.2, 2)"))), 0L)
+    expect_length(.extMap(.extUi(.extMod(.dual, "b <- c(-3, 0.2, 2)"))), 0L)
+    # bounds keep 1 + b away from zero: served, with the eta's columns
+    .m <- .extMap(.extUi(.extMod(.dual, "b <- c(-0.5, 0.2, 2)")))
+    expect_named(.m, "THETA_4_")
+    expect_equal(.m$THETA_4_$etaDir, "ETA_2_")
+    .m <- .extMap(.extUi(.extMod(.dual, "b <- c(0.1, 3)")))
+    expect_named(.m, "THETA_4_")
+    # an upper bound below the pole also excludes it
+    .m <- .extMap(.extUi(.extMod("cl <- exp(tcl + eta.cl) * (1 + b)", "b <- c(-5, -2, -1.5)")))
+    expect_named(.m, "THETA_4_")
+    # a negative summand can cancel a positive one: 1 + (1 + b)^3 vanishes at b = -2
+    .b <- list(THETA_4_ = c(-3, -1.5), THETA_5_ = c(-2, -1.25))
+    expect_false(.foceiMuRefExtPoleFree(1 / symengine::S("1 + (1 + THETA_4_)^3"), character(0), .b))
+    .b$THETA_4_ <- c(0, 2)
+    expect_false(.foceiMuRefExtPoleFree(1 / symengine::S("1 + (1 + THETA_4_)*(1 + THETA_5_)"), character(0), .b))
+    expect_true(.foceiMuRefExtPoleFree(1 / symengine::S("1 + (2 + THETA_4_)^3"), character(0), .b))
+    # a bound on the pole stays refused through the rounding of the interval endpoints
+    expect_false(.foceiMuRefExtPoleFree(1 / symengine::S("1 - THETA_4_/49"), character(0), list(THETA_4_ = c(0, 49))))
+    skip_if_not_installed("nlmixr2data")
+    .d <- nlmixr2data::theo_sd
+    .extCompare(.extMod(.dual, "b <- c(-0.5, 0.2, 2)"), .d)
+  })
+
   test_that("reused sensitivity columns equal the full symbolic build", {
     skip_if_not_installed("nlmixr2data")
     .d <- nlmixr2data::theo_sd

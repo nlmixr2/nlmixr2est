@@ -19,8 +19,8 @@ nmTest({
       cp ~ add(add.sd)
     })
   }
-  # (a Laplace fit of a Gaussian endpoint with an additive part and fast = FALSE runs on FOCEi's inner problem and keeps
-  # the plain models: the fast = FALSE case here has a proportional error)
+  # an additive Gaussian Laplace fit with fast = FALSE takes the second-order route (.laplaceGaussInScope()), which solves
+  # the plain models; a proportional error leaves that scope, so it solves the closed-form log-density set
   .modProp <- function() {
     ini({
       tka <- 0.45
@@ -28,7 +28,7 @@ nmTest({
       tv <- 3.45
       eta.cl ~ 0.3
       eta.v ~ 0.1
-      prop.sd <- 0.2
+      prop.sd <- 0.1
     })
     model({
       ka <- exp(tka)
