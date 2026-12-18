@@ -123,13 +123,14 @@ foceiControl(
   innerLbfgsPgtol = NULL,
   innerLbfgsAbstol = NULL,
   innerLbfgsReltol = NULL,
-  outerTrustHessian = c("auto", "analytic", "bfgs", "fd"),
+  outerTrustHessian = c("auto", "analytic", "hybrid", "bfgs", "fd"),
   outerTrustRinit = NULL,
   outerTrustRmax = NULL,
   outerTrustFterm = NULL,
   outerTrustMterm = NULL,
   outerTrustRelStep = 0.001,
   outerTrustRestarts = 3L,
+  outerTrustHybridEvery = 5L,
   rhobeg = 0.2,
   rhoend = NULL,
   npt = NULL,
@@ -501,9 +502,9 @@ the outer optimizer defaults to \code{"trust"} for FOCEi and
 \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 \code{foceif}) default this to \code{TRUE}.  With the default
-\code{outerOpt="trust"} the curvature comes from the damped-BFGS update
-(\code{outerTrustHessian="auto"}); the exact outer Hessian is
-\code{outerTrustHessian="analytic"}.}
+\code{outerOpt="trust"} the curvature is the damped-BFGS update reseeded
+from the exact outer Hessian (\code{outerTrustHessian="auto"}); the exact
+outer Hessian at every iteration is \code{outerTrustHessian="analytic"}.}
 
 \item{sensPrune}{When \code{TRUE}, the inner and outer
 sensitivity models leave out structurally zero sensitivity states (zero
@@ -893,8 +894,8 @@ Fast \code{"nlminb"} fits use gradients only by default. Set
 for supported Gaussian FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients only if
 curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 (\pkg{RcppTrust}) built on that same Hessian; see
-\code{outerTrustHessian}; it is the default for fast FOCEi (with the BFGS
-curvature unless \code{outerTrustHessian="analytic"}).  A parameter
+\code{outerTrustHessian}; it is the default for fast FOCEi (with the
+hybrid curvature unless \code{outerTrustHessian} says otherwise).  A parameter
 whose steps keep leaving the box is held on its bound.  Other optimizers
 can be added with \code{\link[=foceiOuterOptRegister]{foceiOuterOptRegister()}}; \code{outerOpt} may also be
 an optimizer function itself.}
@@ -1061,16 +1062,17 @@ relative eta-change tolerances, separate from the outer
 of each solve.}
 
 \item{outerTrustHessian}{Curvature source for \code{outerOpt="trust"} or \code{"nlminb"}.
-For \code{"nlminb"}, \code{"auto"} and \code{"bfgs"} leave curvature to
-its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
-For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}: the damped-BFGS
-update, which needs no theta-theta second-order sensitivities and was 1.6
-to 8 times faster than the exact Hessian at the same objective.  \code{"analytic"}
-uses the analytical outer Hessian (it requires \code{fast=TRUE}) and falls
-back to the BFGS update if the Hessian is refused mid-fit.  When the
-BFGS matrix leaves the Newton decrement at the end of a converged run in
-doubt, a finite-difference Hessian of the gradient there decides whether
-the fit stopped short of a stationary point (and a restart starts from it).  \code{"bfgs"} is the
+For \code{"nlminb"}, \code{"auto"}, \code{"hybrid"} and \code{"bfgs"} leave
+curvature to its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
+For \code{"trust"}, \code{"auto"} (default) is \code{"hybrid"} for now: the
+damped-BFGS update reseeded from the analytical outer Hessian on its first
+curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
+uses the analytical outer Hessian at every iteration.  Both require
+\code{fast=TRUE} and fall back to the BFGS update if the Hessian is refused mid-fit.  When the
+BFGS or hybrid matrix leaves the Newton decrement at the end of a converged run in
+doubt, the exact Hessian there (for \code{"bfgs"}, a finite-difference Hessian of the
+gradient) decides whether the fit stopped short of a stationary point (and a restart starts
+from it).  \code{"bfgs"} needs no theta-theta second-order sensitivities and is the
 damped BFGS update (Nocedal & Wright, Numerical Optimization 2nd ed.,
 Procedure 18.2) built from consecutive gradients, so it adds no
 evaluations during the run (only the end-point check above).
@@ -1098,6 +1100,13 @@ decrement there says the point is not stationary.  A collapsing trust
 region satisfies the solver's own convergence test at a point that is not
 a minimum; re-entering restores the initial radius.
 \code{maxOuterIterations} is the total across restarts, not per restart.}
+
+\item{outerTrustHybridEvery}{For \code{outerTrustHessian="hybrid"} (the
+\code{"auto"} default of \code{outerOpt="trust"}), the analytical outer
+Hessian is computed on every \code{outerTrustHybridEvery}-th call that
+needs curvature (roughly every that many accepted steps), starting with the
+first; the damped-BFGS update serves the calls in between.  \code{1} uses
+the exact Hessian at every such call.}
 
 \item{rhobeg}{Initial trust region radius for the bobyqa outer optimizer
 (with `rhoend`, must satisfy `0 < rhoend < rhobeg`). Default `0.2`
