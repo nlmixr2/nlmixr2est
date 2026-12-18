@@ -1519,7 +1519,7 @@
 #'   a `prop()`-type error is a constant of the objective and is covered; the same
 #'   sd written inside `ll()` keeps the forward gradient: the objective takes that
 #'   observation's value from rxode2's protected arithmetic (a constant) but its
-#'   eta derivatives from the density with the zero prediction cancelled
+#'   eta derivatives from generated expressions that cancel the zero prediction
 #'   symbolically, so the objective as computed has no gradient to match.
 #'   The objective is evaluated with the first-order mode correction (the
 #'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's

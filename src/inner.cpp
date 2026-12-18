@@ -23225,9 +23225,8 @@ static bool lapObsSeedable(int cSub, int nobs, const VaeOuterE &E, const AdjSub 
   for (int o = 0; o < nobs; ++o) {
     if (lapIsFlat(flat, o)) {
       // a constant of the objective has no derivatives; where the generated ones are not zero (an ll()-written
-      // sd at a zero prediction: the value is the protected log(0), but the derivatives are those of the density
-      // with the prediction cancelled symbolically, which the inner score also takes), the objective as computed
-      // has no gradient to give (#1843)
+      // sd at a zero prediction: a symbolic cancellation of the prediction and a protected 0 / 0, which the inner
+      // score and Hessian also take), the objective as computed has no gradient to give (#1843)
       if (arma::abs(E.a.row(o)).max() == 0.0 && S.kap[o] == 0.0) continue;
       op_focei.lapKink = 1;
       if (dbg)
