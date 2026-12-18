@@ -888,7 +888,8 @@ OdeSwapParScope::OdeSwapParScope(int slot, rx_solve *rx, rx_solving_options_ind 
   const OdeModelReg &m = _odeReg[slot];
   const int nShared = m.npars - m.nPriv;
   if (nShared > getRxNpars(rx)) return;
-  buf_.assign((size_t)m.npars, 0.0);
+  // (at least the pool's width: rxode2 refreshes covariates in par_ptr at the pool's indices)
+  buf_.assign((size_t)std::max(m.npars, getRxNpars(rx)), 0.0);
   std::copy(ind->par_ptr, ind->par_ptr + nShared, buf_.begin());
   ind_ = ind; saved_ = ind->par_ptr; nShared_ = nShared;
   ind->par_ptr = buf_.data();
