@@ -3787,7 +3787,29 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return logical
 #' @noRd
 .foceiLinCmtHasSecondOrder <- function() {
-  .foceiLinCmtHasRxBd2() && .foceiLinCmtHasModelHess()
+  .foceiLinCmtHasRxBd2() && .foceiLinCmtHasModelHess() && .foceiLinCmtSubsGroupOk()
+}
+
+#' Does the installed rxode2 keep a product argument grouped in a `linCmt()` cross derivative?
+#'
+#' An affected `rxFromSE()` spells d2/dV dka of `linCmt()` with `V = tv*exp(eta)` as
+#' `B/exp(eta)*tv` (rxode2 `Subs()` splice), so every such second derivative is wrong.
+#' Probed once per session.
+#' @return logical
+#' @noRd
+.foceiLinCmtSubsGroupOk <- function() {
+  if (is.null(.foceiLinCmtWarned$subsOk)) {
+    .foceiLinCmtWarned$subsOk <- tryCatch(
+      {
+        .e <- symengine::S("linCmtB(rx__PTR__,t,2,1,1,-1,-1,1,rxCl,rxTv*rxEv,0,0,0,0,rxKa)")
+        .d <- symengine::D(symengine::D(.e, symengine::S("rxEv")), symengine::S("rxKa"))
+        .txt <- rxode2::rxFromSE(.d)
+        !grepl("/rx(Tv\\*rxEv|Ev\\*rxTv)", .txt)
+      },
+      error = function(e) FALSE
+    )
+  }
+  .foceiLinCmtWarned$subsOk
 }
 
 #' Does the installed rxode2 emit the second-order `linCmtB()` reads?
@@ -3829,6 +3851,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     paste0("rxode2lincmt ", .ver("rxode2lincmt"), " lacks linCmtModelHess(); update for 'fast'")
   } else if (!.foceiLinCmtHasRxBd2()) {
     paste0("rxode2 ", .ver("rxode2"), " lacks .rxLinCmtBd2(); update for linCmt() 'fast'")
+  } else if (!.foceiLinCmtSubsGroupOk()) {
+    paste0("rxode2 ", .ver("rxode2"), " misgroups linCmt() Hessians; update for 'fast'")
   } else {
     return(invisible(FALSE))
   }
