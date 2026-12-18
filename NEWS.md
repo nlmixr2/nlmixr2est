@@ -70,6 +70,8 @@
   leaves the Newton decrement at the end of a run in doubt, a finite-difference
   Hessian (for `"hybrid"`, the exact one) decides, so a fit is not reported as
   stopped short of a stationary point because of the approximation.
+- `foceiControl(muRefExt = TRUE)` now also folds thetas onto an eta's analytic sensitivities in models with
+  inter-occasion variability, when the scale is proven free of the occasion etas (#2149).
 - FOCEi-family set-up is shorter: the model function is evaluated without the byte-code compiler's JIT, the pruned
   symengine environment is derived once per model and shared by every inner, outer, sweep and Hessian build, the
   outer-direction table is memoised per fit, and the sweep model and the `adjointGrad` plain models are compiled
