@@ -112,7 +112,7 @@ dir.create(.outDir, showWarnings = FALSE, recursive = TRUE)
     list(
       time = proc.time()[["elapsed"]] - t0,
       objf = fit$objective,
-      nOuter = sum(fit$parHistData$type == "Unscaled"),
+      nObjf = sum(fit$parHistData$type == "Unscaled"),
       fast = isTRUE(fit$control$fast),
       outerOpt = fit$control$outerOptTxt
     )
@@ -137,7 +137,7 @@ for (route in c("bolus", "infusion", "oral")) {
         name,
         a,
         r$time,
-        r$nOuter,
+        r$nObjf,
         r$objf,
         r$fast,
         r$outerOpt
@@ -146,7 +146,7 @@ for (route in c("bolus", "infusion", "oral")) {
         case = name,
         arm = a,
         time = r$time,
-        nOuter = r$nOuter,
+        nObjf = r$nObjf,
         objf = r$objf,
         fast = r$fast,
         outerOpt = r$outerOpt
@@ -175,17 +175,17 @@ md <- c(
     max(.w("auto", "objf") - .w("bobyqa", "objf"))
   ),
   "",
-  "| case | bobyqa (s) | outer | trust, BFGS (s) | outer | auto (s) | outer | auto - bobyqa objf |",
+  "| case | bobyqa (s) | objf evals | trust, BFGS (s) | objf evals | auto (s) | objf evals | auto - bobyqa objf |",
   "|---|---|---|---|---|---|---|---|",
   sprintf(
     "| %s | %.2f | %d | %.2f | %d | %.2f | %d | %.4f |",
     .cases,
     .w("bobyqa", "time"),
-    .w("bobyqa", "nOuter"),
+    .w("bobyqa", "nObjf"),
     .w("trustBfgs", "time"),
-    .w("trustBfgs", "nOuter"),
+    .w("trustBfgs", "nObjf"),
     .w("auto", "time"),
-    .w("auto", "nOuter"),
+    .w("auto", "nObjf"),
     .w("auto", "objf") - .w("bobyqa", "objf")
   )
 )
