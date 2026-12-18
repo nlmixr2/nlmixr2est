@@ -69,7 +69,7 @@
             .fm <- ui$foceiModel
           }
           if (inherits(.fm$outer, "rxode2") && !is.null(.fm$outerMeta)) {
-            c(list(augMod = .fm$outer), .fm$outerMeta)
+            c(list(augMod = .fm$outer, comp = .fm$outerComp), .fm$outerMeta)
           } else {
             NULL
           }
@@ -178,6 +178,17 @@
           .a
         }
       }
+      # the sweep Hessian: the model's own (an ll() fit, or an adjointGrad fit's forward model of the minimal grid)
+      .sw <- tryCatch(
+        if (.isLL) {
+          .foceiLapSweepSetup(.fm)
+        } else if (!is.null(am$adj)) {
+          .foceiAdjointSweepSetup(.fm, ui, .sgK)
+        } else {
+          .foceiHessianSweepSetup(am)
+        },
+        error = function(e) NULL
+      )
       c(
         list(
           cols = .cols,
@@ -218,8 +229,8 @@
           parNames = .kernelNames[.gMap + 1L]
         ),
         .adjList,
-        list(hsMinimal = isTRUE(am$minimal)),
-        tryCatch(.foceiHessianSweepSetup(am), error = function(e) NULL)
+        list(hsMinimal = isTRUE(am$minimal) || !is.null(.sw$hsCols)),
+        .sw
       )
     },
     error = function(e) NULL
@@ -1036,14 +1047,14 @@ rxUiGet.foceiOuter <- function(x, ...) {
     (!.foceiOuterWantsHessian(.ui) || .sweepOk)
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
-  if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
+  if (.min && is.null(.dirLL) && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
     .plan$why <- paste0(
       "its model did not build (a dosing modifier that reads a direction together with steady-state doses, ",
       "ss = 2 doses, multiply records or equations that read time; or the model's tangent states are not closed)"
     )
     .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
   }
-  if (.plan$ask && !is.null(.plan$why)) {
+  if (.plan$ask && !is.null(.plan$why) && is.null(.dirLL)) {
     .foceiHessianSweepSay(.ui, .plan$why)
   }
   if (!is.null(.am) && !is.null(.why)) {

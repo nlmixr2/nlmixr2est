@@ -3238,6 +3238,11 @@
       # precomputes solve-output column names/index maps; `cores` carries the fit's rxControl thread
       # count so the batched solves run parallel; `key` seeds the per-fit event-table reuse cache.
       .augMod <- local({
+        # the sweep model compiles at -O1: gcc -O3 takes much longer on it and the solve is as fast
+        if (!is.null(.hs)) {
+          .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
+          on.exit(options(.oO))
+        }
         # joined here so a failed background build takes this tryCatch's fallback
         .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
       })
