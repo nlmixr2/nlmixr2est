@@ -33007,7 +33007,8 @@ static arma::mat hsCurvMat(const FoceiGradPooledSetup &g, const std::vector<doub
   arma::mat M;
   if (Rf_isNull(g.hsCurv) || !Rf_isFunction(g.hsCurv)) return M;
   Rcpp::Function f(g.hsCurv);
-  arma::mat R = as<arma::mat>(f(Rcpp::wrap(theta)));
+  Rcpp::NumericVector th = Rcpp::wrap(theta);
+  arma::mat R = as<arma::mat>(f(th));
   if ((int)R.n_rows != g.nd || (int)R.n_cols != g.nd) return M;
   M.zeros(ndir, ndir);
   M.submat(0, 0, g.nd - 1, g.nd - 1) = R;
