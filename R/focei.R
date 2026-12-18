@@ -3946,13 +3946,14 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .foceiLinCmtHasSecondOrder() && (isTRUE(.foceiLinCmtSubsGroupOk()) || .foceiLinCmtVolumeSimple(ui))
 }
 
-#' Is the `linCmt()` central volume a symbol, number, power or function call?
+#' Is the `linCmt()` central volume neither a sum nor a product to symengine?
 #'
 #' The `Subs()` misgrouping only reaches the central volume (`linCmtB()` slot 10,
-#' the divisor of the cross derivatives).  It is followed through the model's
-#' assignments, every branch included; an operator anywhere refuses.
+#' the divisor of the cross derivatives).  Its definition is inlined through the
+#' model's assignments and classified after `rxToSE()`, which turns some powers
+#' and functions (`log10()`, `probitInv()`) into products.
 #' @param ui rxode2 ui
-#' @return logical
+#' @return logical; `FALSE` when the volume has more than one definition
 #' @noRd
 .foceiLinCmtVolumeSimple <- function(ui) {
   .mv <- tryCatch(rxode2::rxModelVars(ui), error = function(e) NULL)
@@ -3965,6 +3966,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     return(FALSE)
   }
   .vol <- trimws(strsplit(sub("[)]$", "", .str), ",", fixed = TRUE)[[1]])[7L]
+  if (is.na(.vol) || !grepl("^[A-Za-z.]", .vol)) {
+    return(!is.na(.vol))
+  }
   .rhs <- list()
   .walk <- function(e) {
     if (!is.call(e)) {
@@ -3975,32 +3979,50 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       for (.a in as.list(e)[-1]) {
         .walk(.a)
       }
-    } else if ((identical(.f, quote(`=`)) || identical(.f, quote(`<-`))) && is.name(e[[2]])) {
+    } else if (
+      (identical(.f, quote(`=`)) || identical(.f, quote(`<-`)) || identical(.f, quote(`~`))) &&
+        length(e) == 3L &&
+        is.name(e[[2]])
+    ) {
       .n <- as.character(e[[2]])
       .rhs[[.n]] <<- c(.rhs[[.n]], list(e[[3]]))
     }
     invisible()
   }
   .walk(.e)
-  .seen <- character(0)
-  .ok <- function(x) {
-    while (is.call(x) && identical(x[[1]], quote(`(`))) {
-      x <- x[[2]]
-    }
+  # inline every intermediate; NULL when a name has several definitions or a cycle
+  .inline <- function(x, seen) {
     if (is.name(x)) {
       .n <- as.character(x)
-      if (.n %in% .seen) {
-        return(TRUE)
+      .d <- .rhs[[.n]]
+      if (length(.d) == 0L) {
+        return(x)
       }
-      .seen <<- c(.seen, .n)
-      return(all(vapply(.rhs[[.n]], .ok, logical(1))))
+      if (length(.d) > 1L || .n %in% seen) {
+        return(NULL)
+      }
+      return(.inline(.d[[1]], c(seen, .n)))
     }
-    !(is.call(x) && as.character(x[[1]])[1] %in% c("+", "-", "*", "/"))
+    if (is.call(x)) {
+      for (.i in seq_along(x)[-1]) {
+        .a <- .inline(x[[.i]], seen)
+        if (is.null(.a)) {
+          return(NULL)
+        }
+        x[[.i]] <- .a
+      }
+    }
+    x
   }
-  if (is.na(.vol) || !grepl("^[A-Za-z.]", .vol)) {
-    return(!is.na(.vol))
+  .x <- .inline(as.name(.vol), character(0))
+  if (is.null(.x)) {
+    return(FALSE)
   }
-  .ok(as.name(.vol))
+  # symengine cannot parse dotted names
+  .v <- all.vars(.x)
+  .x <- do.call(substitute, list(.x, setNames(lapply(paste0("rxV", seq_along(.v)), as.name), .v)))
+  .type <- tryCatch(symengine::get_type(symengine::S(rxode2::.rxToSE(.x))), error = function(e) "Add")
+  !(.type %in% c("Add", "Mul"))
 }
 
 #' Does the installed rxode2 keep a product argument grouped in a `linCmt()` cross derivative?
