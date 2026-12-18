@@ -213,4 +213,38 @@ nmTest({
     # and the dose actually reaches the system now (predictions are not all 0)
     expect_gt(mean(abs(.fLin$IPRED)), 1)
   })
+
+  test_that("saem takes a numeric dose cmt of a combined linCmt()/ODE model as it takes the name", {
+    # numbers follow rxode2: the linCmt() depot and central first, then the
+    # model's own states, so depot = 1, central = 2, ce = 3
+    withr::with_seed(42, {
+      rxode2::rxSetSeed(42)
+      .d <- .simData(nid = 8)
+    })
+    .d <- .d[.d$cmt != "C2", ]
+    .dn <- .d
+    .dn$cmt <- c(depot = 1, eff = 3)[.d$cmt]
+    expect_false(anyNA(.dn$cmt))
+    .one <- function() {
+      ini({
+        tka <- log(1.57); tcl <- log(2.72); tv <- log(31.5); tke0 <- log(0.5); temax <- log(3)
+        eta.ka ~ 0.2; eta.cl ~ 0.1
+        pd.sd <- 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+        ke0 <- exp(tke0); emax <- exp(temax)
+        C2 <- linCmt()
+        d/dt(ce) <- ke0 * (C2 - ce)
+        eff <- emax * ce
+        eff ~ add(pd.sd)
+      })
+    }
+    for (.opt in c("newton", "nelderMead")) {
+      .ctl <- saemControl(print = 0, nBurn = 30, nEm = 50, nonMuThetaOpt = .opt, calcTables = FALSE)
+      .fChr <- suppressWarnings(nlmixr2(.one(), .d, est = "saem", control = .ctl))
+      .fNum <- suppressWarnings(nlmixr2(.one(), .dn, est = "saem", control = .ctl))
+      expect_equal(unname(.fNum$parFixedDf$Estimate), unname(.fChr$parFixedDf$Estimate), tolerance = 1e-6)
+    }
+  })
 })
