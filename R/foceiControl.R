@@ -765,7 +765,7 @@
 #'   damped-BFGS update reseeded from the analytical outer Hessian on its first
 #'   curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
 #'   uses the analytical outer Hessian at every iteration.  Both require
-#'   \code{fast=TRUE} (or a \code{fast="auto"} that resolves to it) and fall back to the
+#'   \code{fast=TRUE} (\code{"analytic"} also accepts a \code{fast="auto"} that resolves to it) and fall back to the
 #'   BFGS update if the Hessian is refused mid-fit.  When the
 #'   BFGS or hybrid matrix leaves the Newton decrement at the end of a converged run in
 #'   doubt, the exact Hessian there (for \code{"bfgs"}, a finite-difference Hessian of the
@@ -2436,11 +2436,11 @@ foceiControl <- function(
   }
   checkmate::assertIntegerish(outerTrustRestarts, lower = 0, any.missing = FALSE, len = 1)
   checkmate::assertIntegerish(outerTrustHybridEvery, lower = 1, any.missing = FALSE, len = 1)
-  # fast="auto" is resolved per fit; .trustOuterMethod() demotes "analytic"/"hybrid" if it lands on FALSE
+  # fast="auto" is resolved per fit; .trustOuterMethod() demotes "analytic" if it lands on FALSE
   if (outerTrustHessian == "analytic" && .outerOptTxt %in% c("trust", "nlminb") && isFALSE(fast)) {
     stop("outerTrustHessian=\"analytic\" requires fast=TRUE", call. = FALSE)
   }
-  if (outerTrustHessian == "hybrid" && .outerOptTxt == "trust" && isFALSE(fast)) {
+  if (outerTrustHessian == "hybrid" && .outerOptTxt == "trust" && !isTRUE(fast)) {
     stop("outerTrustHessian=\"hybrid\" requires fast=TRUE", call. = FALSE)
   }
   # `fast` can still be downgraded AFTER this (a linCmt() model has no 2nd-order

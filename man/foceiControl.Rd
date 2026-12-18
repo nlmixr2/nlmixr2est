@@ -1090,7 +1090,7 @@ the exact-Hessian optimum in less time.  \code{"hybrid"} is the
 damped-BFGS update reseeded from the analytical outer Hessian on its first
 curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
 uses the analytical outer Hessian at every iteration.  Both require
-\code{fast=TRUE} (or a \code{fast="auto"} that resolves to it) and fall back to the
+\code{fast=TRUE} (\code{"analytic"} also accepts a \code{fast="auto"} that resolves to it) and fall back to the
 BFGS update if the Hessian is refused mid-fit.  When the
 BFGS or hybrid matrix leaves the Newton decrement at the end of a converged run in
 doubt, the exact Hessian there (for \code{"bfgs"}, a finite-difference Hessian of the
