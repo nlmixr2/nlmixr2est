@@ -33,12 +33,15 @@ nmTest({
       # the crash needs innerHess2 to size the pool and saemPhi1Pred as its peer
       expect_false(is.null(.cfg$saemPhi1Hess2))
       expect_false(is.null(.cfg$saemPhi1Pred))
+      # reference objective before the explicit unload below
+      .ref <- suppressMessages(setOfv(.fit, "gauss3_1.6"))$objf
       for (.p in list(.cfg$saemPhi1Hess2, .cfg$saemPhi1Pred)) {
         rxode2::rxUnload(.p)
         expect_false(rxode2::rxIsLoaded(.p))
       }
       .o <- suppressMessages(setOfv(.fit, "gauss3_1.6"))
-      expect_true(is.finite(.o$objf), label = paste("round", .i))
+      # a stale peer entry point can give a finite but wrong objective
+      expect_equal(.o$objf, .ref, tolerance = 1e-8, label = paste("round", .i))
     }
   })
 })
