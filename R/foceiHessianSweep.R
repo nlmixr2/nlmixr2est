@@ -23,8 +23,8 @@
   .m <- rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())$method
   .t <- rxode2::odeMethodToInt(NULL)
   .n <- if (is.character(.m)) .m else names(.t)[match(.m, .t)]
-  if (!identical(.n, "liblsoda")) {
-    paste0("the '", .n, "' solver is not covered (liblsoda only)")
+  if (is.na(.foceiAdjointEngine(.n))) {
+    paste0("the '", .n, "' solver is not covered (", paste(names(.foceiAdjointEngines), collapse = ", "), " only)")
   } else if (.foceiUsesLinCmt(ui)) {
     paste0(
       "a linCmt() model is not covered (its compartments are closed-form: ",
