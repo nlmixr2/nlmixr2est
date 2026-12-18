@@ -408,7 +408,7 @@ test_that("slot-123 work-around: warns only for a release with the adjoint entri
   "rxode2's rxLhsStoreSet()/rxLhsStoreGet() (slots 147-148): remove nmLhsStoreSet and",
   "nmLhsStoreGet from src/rxode2Optional.h and their rows of rxode2OptionalSlots in",
   "src/inner.cpp; the NULL check in saemLhsStoreSetup() (src/saem.cpp; keep the calc_lhs()",
-  "read, which frozen-ODE and unstored subjects still use); the skip in",
+  "read, which frozen-ODE and unstored subjects still use); the skips in",
   "test-saem-lhs-store.R; the lhsStore rows in test-lhs-walk-newind.R; and this block"
 )
 

@@ -1842,6 +1842,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// saemLhsStorePooledN_
+double saemLhsStorePooledN_(bool reset);
+RcppExport SEXP _nlmixr2est_saemLhsStorePooledN_(SEXP resetSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< bool >::type reset(resetSEXP);
+    rcpp_result_gen = Rcpp::wrap(saemLhsStorePooledN_(reset));
+    return rcpp_result_gen;
+END_RCPP
+}
 // saem_do_pred
 SEXP saem_do_pred(SEXP in_phi, SEXP in_evt, SEXP in_opt);
 RcppExport SEXP _nlmixr2est_saem_do_pred(SEXP in_phiSEXP, SEXP in_evtSEXP, SEXP in_optSEXP) {
