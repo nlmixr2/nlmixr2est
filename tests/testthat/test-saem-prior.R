@@ -224,13 +224,76 @@ nmTest({
     expect_equal(.occ(.p), .occ(.l), tolerance = 1e-6)
     expect_lt(abs(.occ(.p) - 0.3), abs(.occ(.n) - 0.3))
     expect_equal(.p$likPenalty$name, "prior")
-    expect_error(
-      .fitIov(
-        .omMod("eta.ka ~ 0.6; eta.cl ~ 0.3", "prior(iov.cl) ~ dnorm(0.3, 0.01)", iov = TRUE),
-        .ctl(iovMethod = "collapsed")
-      ),
-      "collapsed"
+  })
+
+  test_that("saem's collapsed IOV form takes theta and occasion-variance priors (#1996)", {
+    skip_on_cran()
+    .d <- nlmixr2data::theo_md
+    .d$occ <- 1
+    .d$occ[.d$TIME >= 144] <- 2
+    .fitIov <- function(ui, ...) {
+      suppressWarnings(suppressMessages(nlmixr2(ui, .d, "saem", ..., control = .ctl(iovMethod = "collapsed"))))
+    }
+    .om <- "eta.ka ~ 0.6; eta.cl ~ 0.3"
+    .occ <- function(fit) fit$omega$occ["iov.cl", "iov.cl"]
+    # the occasion variance (iov.cl is the fourth ini() eta)
+    .p <- .fitIov(.omMod(.om, "prior(iov.cl) ~ dnorm(0.3, 0.01)", iov = TRUE))
+    .l <- .fitIov(
+      .omMod(.om, iov = TRUE),
+      likPenalty = nlmixr2LikPenaltySpec("omegaL2", par = c(1 / 0.01^2, 0.3, 4))
     )
+    .n <- .fitIov(.omMod(.om, iov = TRUE))
+    expect_equal(.occ(.p), .occ(.l), tolerance = 1e-6)
+    expect_lt(abs(.occ(.p) - 0.3), abs(.occ(.n) - 0.3))
+    expect_equal(.p$likPenalty$name, "prior")
+    # tcl is split per occasion; its prior reads the copies' shared mean
+    .pt <- .fitIov(.omMod(.om, "prior(tcl) ~ dnorm(2, 0.05)", iov = TRUE))
+    .lt <- .fitIov(
+      .omMod(.om, iov = TRUE),
+      likPenalty = nlmixr2LikPenaltySpec("thetaL2", "tcl", c(1 / 0.05^2, 2))
+    )
+    expect_equal(.pt$theta[["tcl"]], .lt$theta[["tcl"]], tolerance = 1e-6)
+    expect_lt(abs(.pt$theta[["tcl"]] - 2), abs(.n$theta[["tcl"]] - 2))
+    # the covariance names the copies; the prior's curvature still reaches them
+    .c <- suppressWarnings(suppressMessages(nlmixr2(
+      .omMod(.om, "prior(tcl) ~ dnorm(2, 0.05)", iov = TRUE),
+      .d,
+      "saem",
+      control = saemControl(seed = 42, print = 0, nBurn = 60, nEm = 60, calcTables = FALSE, iovMethod = "collapsed")
+    )))
+    expect_true(all(c("rx.tcl.1", "rx.tcl.2") %in% rownames(.c$cov)))
+    expect_lt(sqrt(.c$cov["rx.tcl.1", "rx.tcl.1"]), 0.1)
+    # a bounded theta is renamed after the rewrite (rxBoundedTr.tka)
+    .b <- .omMod(.om, "prior(tcl) ~ dnorm(2, 0.05)", iov = TRUE)
+    .b <- rxode2::ini(.b, tka = c(-2, 0.45, 2))
+    .b <- .fitIov(.b)
+    expect_lt(abs(.b$theta[["tcl"]] - 2), abs(.n$theta[["tcl"]] - 2))
+  })
+
+  test_that("a collapsed IOV covariance reaches the user's theta, Omega and Psi (#1996)", {
+    .old <- .uiIovEnv$iovCollapsed
+    withr::defer(.uiIovEnv$iovCollapsed <- .old)
+    .uiIovEnv$iovCollapsed <- list(
+      pars = data.frame(theta = "tcl", eta = "eta.cl", iov = "iov.cl"),
+      levels = 1:2
+    )
+    .pt <- list(
+      theta = c(tka = 0.45, tcl = 1, add.sd = 0.7),
+      omega = diag(c(0.6, 0.3, 0.1)),
+      etaNames = c("eta.ka", "eta.cl", "iov.cl")
+    )
+    .nm <- c("tka", "rx.tcl.1", "rx.tcl.2", "om.rx.eta.cl.1", "cov.rx.eta.cl.2.rx.eta.cl.1", "om.eta.ka")
+    .c <- .likPenaltyCovCollapsed(.nm, .pt)
+    expect_equal(.c$theta, c(NA, 2L, 2L, NA, NA, NA))
+    expect_equal(.c$kind, c(NA, NA, NA, 1L, 2L, NA))
+    # Omega + Psi on the diagonal, Omega off it
+    expect_equal(.c$x, c(NA, 1, 1, 0.4, 0.3, NA))
+    expect_equal(.c$eta[4:5], c(2L, 2L))
+    expect_equal(.c$iov[4:5], c(3L, 3L))
+    # how many share each mean, an unidentified (dropped) copy included
+    expect_equal(.c$n, c(NA, 2L, 2L, 2L, 1L, NA))
+    .uiIovEnv$iovCollapsed <- NULL
+    expect_null(.likPenaltyCovCollapsed(.nm, .pt))
   })
 
   test_that(".likPenaltyCovMap() places covariance parameters (#1988)", {
