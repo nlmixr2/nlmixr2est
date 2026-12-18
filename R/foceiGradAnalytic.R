@@ -510,20 +510,35 @@
 #' Whether every endpoint's variance is a bare additive ini parameter squared
 #'
 #' `predDf$a` is NA when the error argument is the ini parameter itself; one reassigned in
-#' `model()` (`<-` or `~`) is refused.  Then R moves with neither eta nor the prediction, so FOCE-AGQ's
-#' frozen R is FOCEI-AGQ's.
+#' `model()` (`<-`, `=` or `~`) is refused.  Then R moves with neither eta nor the prediction,
+#' so FOCE-AGQ's frozen R is FOCEI-AGQ's.
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
 .foceAgqRConstant <- function(ui) {
-  .pd <- ui$predDf
   .ini <- ui$iniDf
-  !is.null(.pd) &&
-    nrow(.pd) > 0L &&
-    all(as.character(.pd$errType) == "add") &&
-    all(as.character(.pd$transform) == "untransformed") &&
-    all(is.na(.pd$a)) &&
+  .foceAgqBareAdd(ui$predDf) &&
     !any(vapply(ui$lstExpr, .foceAgqAssigns, logical(1), nm = .ini$name[!is.na(.ini$err)]))
+}
+
+# Whether every endpoint is an untransformed add() of an ini parameter
+.foceAgqBareAdd <- function(pd) {
+  if (is.null(pd) || nrow(pd) == 0L) {
+    return(FALSE)
+  }
+  all(as.character(pd$errType) == "add" & as.character(pd$transform) == "untransformed" & is.na(pd$a))
+}
+
+# The FOCE-AGQ shape: NULL when out of scope, else the FOCEI-AGQ interaction/foceType it takes
+.foceAgqShape <- function(ui, ef, nAGQ, interaction, foceType) {
+  .foceAgq <- nAGQ > 1L && interaction != 1L
+  if (!.foceAgq) {
+    return(list(interaction = interaction, foceType = foceType, foceAgq = FALSE))
+  }
+  if (isTRUE(ef$dependsF0) || !.foceAgqRConstant(ui)) {
+    return(NULL)
+  }
+  list(interaction = 1L, foceType = 0L, foceAgq = TRUE)
 }
 
 # Whether `x` (or a statement nested in it) assigns one of `nm` with `<-`, `=` or `~`
@@ -607,9 +622,6 @@
   ## Newton that still cannot converge declines per fit at its own site rather than
   ## being refused for the whole method.
   nAGQ <- as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L))
-  # FOCE-AGQ: an R that reads neither the prediction nor eta (.foceAgqRConstant) is every node's
-  # frozen R, so the objective is FOCEI-AGQ's and takes its kernel (and its eta polish)
-  .foceAgq <- nAGQ > 1L && interaction != 1L
   # the node terms are differentiated around the EBE; a fixed grid is not placed there
   if (nAGQ > 1L && !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
     return(NULL)
@@ -626,12 +638,11 @@
   if (is.null(ef)) {
     return(NULL)
   }
-  if (.foceAgq) {
-    if (isTRUE(ef$dependsF0) || !.foceAgqRConstant(ui)) {
-      return(NULL)
-    }
-    interaction <- 1L
-    foceType <- 0L
+  # FOCE-AGQ: an R that reads neither the prediction nor eta (.foceAgqRConstant) is every node's
+  # frozen R, so the objective is FOCEI-AGQ's and takes its kernel (and its eta polish)
+  .shape <- .foceAgqShape(ui, ef, nAGQ, interaction, foceType)
+  if (is.null(.shape)) {
+    return(NULL)
   }
   ini <- ui$iniDf
   .map <- .foceiEtaThetaMap(ui)
@@ -682,10 +693,10 @@
     omNames = .oe$names,
     neta = neta,
     etaNames = etaNames,
-    interaction = interaction,
-    foceType = foceType,
+    interaction = .shape$interaction,
+    foceType = .shape$foceType,
     nAGQ = nAGQ,
-    foceAgq = .foceAgq
+    foceAgq = .shape$foceAgq
   )
 }
 
