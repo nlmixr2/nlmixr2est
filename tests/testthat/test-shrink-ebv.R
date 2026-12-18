@@ -204,8 +204,8 @@ nmTest({
     expect_equal(.s["ebv var shrinkage (%)", "eta.v"], .ebvClosed(.fit, 4L), tolerance = 0.05)
     expect_true(is.matrix(.fit$env$shrinkEbvSaem))
     # the same draws addCondDist() takes from the chains
-    # nmc = "auto" is resolved in the fit
-    .cd <- addCondDist(.fit, nsamp = .fit$saemNmc * (.fit$saemControl$mcmc$niter[2] %/% 2L))
+    .ctl <- .fit$saemControl$mcmc
+    .cd <- addCondDist(.fit, nsamp = .fit$saemNmc * (.ctl$niter[2] %/% 2L))
     expect_identical(attr(.cd$condDist, "method"), "saem")
     expect_equal(.s["ebv var shrinkage (%)", "eta.v"], .cd$condDistShrinkage[["eta.v"]])
     expect_false(any(grepl("^ebv foce", row.names(.s))))

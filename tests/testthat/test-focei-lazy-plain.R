@@ -19,12 +19,33 @@ nmTest({
       cp ~ add(add.sd)
     })
   }
+  # an additive Gaussian Laplace fit with fast = FALSE takes the second-order route (.laplaceGaussInScope()), which solves
+  # the plain models; a proportional error leaves that scope, so it solves the closed-form log-density set
+  .modProp <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      prop.sd <- 0.1
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ prop(prop.sd)
+    })
+  }
   .nDll <- function(.l) {
     length(unique(unlist(lapply(.l, function(.m) if (inherits(.m, "rxode2")) rxode2::rxDll(.m)))))
   }
   .lapFit <- function(fast) {
     suppressMessages(nlmixr2(
-      .mod,
+      if (fast) .mod else .modProp,
       nlmixr2data::theo_sd,
       "laplace",
       laplaceControl(fast = fast, maxOuterIterations = 0L, print = 0L, covMethod = "", calcTables = FALSE)
