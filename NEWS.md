@@ -75,6 +75,9 @@
 
 ## Bug fixes
 
+- A fit that is retried after an rxode2 cache reset or after "maximal number of DLLs reached" now starts the
+  retry from the saved copy of its environment.  The retry bookkeeping was copied into the fit instead, so the
+  retry stopped with "need 'ui' object".
 - nlmixr2est compiles again against an rxode2 without the peer-solve API (such as
   rxode2 5.1.8): clearing an ODE pool slot no longer refers to `splitBolus` outside its `#ifdef`.
 - `est = "saem"` gave wrong estimates for a model that mixes `linCmt()` with ODE states (residual error
