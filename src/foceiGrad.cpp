@@ -1690,11 +1690,41 @@ static double agqNodeDPhi(const AgqNodeGradIn &in, int b, int pp, const vec &eta
   return 0.5 * as_scalar(etaCur.t() * in.dOiEst.slice(kk) * etaCur) - in.tr28[kk];
 }
 
+// Node k's log-weight relative to the mode (lognode) and its row of d(log density)/dparam along the node's own
+// move (eta-hat and the grid both move); a clamped node is a constant but still carries the -tr28 term
+static double agqNodeRow(const AgqNodeGradIn &in, int k, const mat &Ginv, const std::vector<mat> &dGinvL,
+                         double l0, vec &rfk, vec &rRk, mat &perNode) {
+  const int nobs = (int)in.yv.n_elem, np = in.nth + in.nsg + in.nom;
+  vec x = in.qx.row(k).t();
+  vec etaCur = in.ehat + M_SQRT2 * Ginv * x;   // sqrt(2)*Ginv*x, matching inner.cpp node placement
+  int b = k * nobs;                              // node k block start
+  double lk = agqNodeLogLik(in, b, etaCur, rfk, rRk);
+  double lw = 0.0, xx = 0.0;
+  for (int j = 0; j < in.neta; j++) { lw += std::log(in.qw(k, j)); xx += in.qx(k, j) * in.qx(k, j); }
+  // agqLow/agqHi clamp the node's log-weight as inner.cpp does
+  double lc = std::min(std::max(lw + xx + lk, in.aqLow), in.aqHi);
+  if (lc != lw + xx + lk) {
+    for (int kk = 0; kk < in.nom; kk++) perNode(k, in.nth + in.nsg + kk) = -in.tr28[kk];
+    return lc - l0;
+  }
+  // Phi_eta at the NODE: nonzero (no envelope theorem off the mode)
+  vec gPhik = in.Oi * etaCur;
+  for (int l = 0; l < in.neta; l++) {
+    double s = 0.0;
+    for (int o = 0; o < nobs; o++) s += rfk[o] * in.aN(b + o, l) + (in.etaR ? rRk[o] * in.aRN(b + o, l) : 0.0);
+    gPhik[l] += s;
+  }
+  for (int pp = 0; pp < np; pp++) {
+    vec dEta = in.etaP.col(pp) + M_SQRT2 * dGinvL[pp] * x;   // sqrt(2) on dGinv*x
+    perNode(k, pp) = agqNodeDPhi(in, b, pp, etaCur, rfk, rRk) + dot(gPhik, dEta);
+  }
+  return lc - l0;   // exp(x'x) untilt (was 0.5*x'x)
+}
+
 // The AGQ part of a subject's gradient: the Cholesky factor of Ht and its differential, then the
 // posterior-weighted node terms (see foceiGradSubjectAgqFR_).  False when the quadrature cannot be assembled.
 static bool agqNodeGrad(const AgqNodeGradIn &in, vec &g) {
-  const int nobs = (int)in.yv.n_elem, neta = in.neta, nth = in.nth, nsg = in.nsg, nom = in.nom;
-  const int np = nth + nsg + nom, nn = (int)in.qx.n_rows;
+  const int nobs = (int)in.yv.n_elem, np = in.nth + in.nsg + in.nom, nn = (int)in.qx.n_rows;
   // A non-PD Ht means the C++ objective took the nmNearPD/cholSE branch, which is a
   // different (non-smooth) function -- bail so the caller falls back to finite differences.
   mat H0;
@@ -1706,33 +1736,7 @@ static bool agqNodeGrad(const AgqNodeGradIn &in, vec &g) {
   vec lognode(nn, fill::zeros);
   mat perNode(nn, np, fill::zeros);
   vec rfk(nobs), rRk(nobs);
-  for (int k = 0; k < nn; k++) {
-    vec x = in.qx.row(k).t();
-    vec etaCur = in.ehat + M_SQRT2 * Ginv * x;   // sqrt(2)*Ginv*x, matching inner.cpp node placement
-    int b = k * nobs;                              // node k block start
-    double lk = agqNodeLogLik(in, b, etaCur, rfk, rRk);
-    double lw = 0.0, xx = 0.0;
-    for (int j = 0; j < neta; j++) { lw += std::log(in.qw(k, j)); xx += in.qx(k, j) * in.qx(k, j); }
-    // agqLow/agqHi clamp the node's log-weight as inner.cpp does: a clamped node is a constant, but
-    // still carries the log|Omega| term (-tr28) the objective adds outside the clamp
-    double lc = std::min(std::max(lw + xx + lk, in.aqLow), in.aqHi);
-    lognode[k] = lc - l0;   // exp(x'x) untilt (was 0.5*x'x)
-    if (lc != lw + xx + lk) {
-      for (int kk = 0; kk < nom; kk++) perNode(k, nth + nsg + kk) = -in.tr28[kk];
-      continue;
-    }
-    // Phi_eta at the NODE: nonzero (no envelope theorem off the mode)
-    vec gPhik = in.Oi * etaCur;
-    for (int l = 0; l < neta; l++) {
-      double s = 0.0;
-      for (int o = 0; o < nobs; o++) s += rfk[o] * in.aN(b + o, l) + (in.etaR ? rRk[o] * in.aRN(b + o, l) : 0.0);
-      gPhik[l] += s;
-    }
-    for (int pp = 0; pp < np; pp++) {
-      vec dEta = in.etaP.col(pp) + M_SQRT2 * dGinvL[pp] * x;   // sqrt(2) on dGinv*x
-      perNode(k, pp) = agqNodeDPhi(in, b, pp, etaCur, rfk, rRk) + dot(gPhik, dEta);
-    }
-  }
+  for (int k = 0; k < nn; k++) lognode[k] = agqNodeRow(in, k, Ginv, dGinvL, l0, rfk, rRk, perNode);
   if (!lognode.is_finite()) return false;
   vec pk = exp(lognode - lognode.max());
   double sp = accu(pk);
