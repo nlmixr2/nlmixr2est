@@ -284,7 +284,8 @@ nmTest({
       one.cmt,
       nlmixr2data::theo_sd,
       "stieltjes",
-      control = list(print = 0, covMethod = "", maxOuterIterations = 10L)
+      # fast = FALSE: the gap to FOCEi checked below depends on where 10 iterations stop
+      control = list(print = 0, covMethod = "", maxOuterIterations = 10L, fast = FALSE)
     )
     ph <- suppressMessages(.nlmixr(fit$finalUiEnv, nlmixr2data::theo_sd, "posthoc", control = fit$control))
     .f <- c("nAGQ", "agqRule", "agqGrid", "agqCenter", "interaction")
