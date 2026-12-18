@@ -49,5 +49,32 @@
   if (identical(control$covType, "analytic") && !is.null(.why)) {
     .foceiDecline(ret, "covMethod", .why, say = FALSE)
   }
+  .foceiEtaPolishDecline(ret, control)
   invisible(get("declines", envir = ret))
+}
+
+#' The reason the in-inner eta polish never ran (a code from the C++ gate), as a declines entry
+#' @param ret fit environment
+#' @param control the fit's `foceiControl()`
+#' @return invisibly `TRUE` when a reason was recorded
+#' @noRd
+.foceiEtaPolishDecline <- function(ret, control) {
+  if (identical(as.character(control$etaPolish), "none")) {
+    return(invisible(FALSE))
+  }
+  .code <- .foceiEtaPolishWhy()
+  if (.code == 0L) {
+    return(invisible(FALSE))
+  }
+  .why <- c(
+    "the fit has no inner score for the polish",
+    "an external likelihood contribution or subject penalty is present",
+    "the fit is not covered (no etas, FO, mixture, no inner iterations or frozen ODE)",
+    "FOCE+ keeps the inner's own refinement",
+    "the ODE model cannot be pooled",
+    "the model has no outer lhs",
+    "the model's outputs are too wide for the polish",
+    "censoring or limits are present"
+  )[.code]
+  .foceiDecline(ret, "etaPolish", .why, sprintf("etaPolish: %s; etas are not polished in the inner", .why))
 }

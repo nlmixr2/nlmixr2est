@@ -32,10 +32,15 @@ nmTest({
     list(lin = lin, ode = ode, data = nlmixr2data::theo_sd)
   }
   # the fit and every message it gave
-  .decFit <- function(model, data, ...) {
+  .decFit <- function(model, data, ..., maxOuterIterations = 0L) {
     .msg <- character(0)
     .fit <- withCallingHandlers(
-      suppressWarnings(nlmixr(model, data, "focei", foceiControl(print = 0, maxOuterIterations = 0L, ...))),
+      suppressWarnings(nlmixr(
+        model,
+        data,
+        "focei",
+        foceiControl(print = 0, maxOuterIterations = maxOuterIterations, ...)
+      )),
       message = function(m) {
         .msg <<- c(.msg, conditionMessage(m))
         invokeRestart("muffleMessage")
@@ -55,6 +60,49 @@ nmTest({
     .n <- .decFit(.m$lin, .m$data, covMethod = "")
     expect_length(.n$declines, 0L)
     expect_identical(.count(.n$msg, "adjointGrad"), 0L)
+  })
+
+  test_that("adjointGrad on an ODE model the adjoint serves: no message, no entry", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .m <- .decModels()
+    .o <- .decFit(.m$ode, .m$data, adjointGrad = TRUE, maxOuterIterations = 2L, covMethod = "")
+    expect_identical(.count(.o$msg, "adjointGrad"), 0L)
+    expect_null(.o$declines$adjointGrad)
+    expect_true(get0("nAdjSeeded", envir = .o$fit$env, ifnotfound = 0L) > 0L)
+  })
+
+  test_that("etaPolish that never ran: one message, the reason in declines; a served polish has none", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .m <- .decModels()
+    .r <- .decFit(
+      .m$ode,
+      .m$data,
+      fast = TRUE,
+      interaction = FALSE,
+      foce = "foce+",
+      etaPolish = "newton",
+      maxOuterIterations = 2L,
+      covMethod = ""
+    )
+    expect_identical(.count(.r$msg, "etaPolish: "), 1L)
+    expect_match(.r$declines$etaPolish, "FOCE+")
+    .n <- .decFit(
+      .m$ode,
+      .m$data,
+      fast = TRUE,
+      interaction = FALSE,
+      foce = "foce+",
+      etaPolish = "none",
+      maxOuterIterations = 2L,
+      covMethod = ""
+    )
+    expect_identical(.count(.n$msg, "etaPolish"), 0L)
+    expect_null(.n$declines$etaPolish)
+    .o <- .decFit(.m$ode, .m$data, fast = TRUE, etaPolish = "newton", maxOuterIterations = 2L, covMethod = "")
+    expect_identical(.count(.o$msg, "etaPolish"), 0L)
+    expect_null(.o$declines$etaPolish)
   })
 
   test_that("covGrad on a fit the exact gradient does not cover: one message, the reason in declines", {
@@ -79,6 +127,7 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     .m <- .decModels()
     withr::local_options(nlmixr2est.outerHessianSweep = TRUE)
+    skip_if_not(.foceiHessianSweep()) # needs an rxode2 with the sweep
     .r <- .decFit(.m$lin, .m$data, fast = TRUE, outerOpt = "trust")
     expect_identical(.count(.r$msg, "outer Hessian sweep:"), 1L)
     expect_identical(.count(.r$msg, "covariance R from the sweep: not used"), 1L)
