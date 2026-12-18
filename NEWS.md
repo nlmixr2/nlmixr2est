@@ -146,6 +146,8 @@
 
 ## Bug fixes
 
+- A likelihood penalty or prior on a theta the mu rewrite moves to the log scale (`v <- tv * exp(eta.v)`)
+  is now evaluated on the natural scale; before, saem sent `tv` to about 4e8 (#2004).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
