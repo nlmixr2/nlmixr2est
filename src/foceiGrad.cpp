@@ -743,7 +743,20 @@ struct FoceiAgqHessianWork {
       }
     }
     out.score = e.a.t()*df+aR.t()*dr;
-    mat &partial = out.partial;
+    densityPartial(e, aR, AR, df, dr, dff, dfr, drr, out.partial);
+    if (!frozen) {
+      out.etaScore = out.score.head(neta);
+      out.etaDir = out.partial.rows(0,neta-1);
+      out.etaEta = out.partial.submat(0,0,neta-1,neta-1);
+    } else {
+      frozenEtaBlocks(e, aR, df, dff, dfr, out);
+    }
+    return phi;
+  }
+
+  // The node's second partials over every direction pair at fixed (f, R) arrays
+  void densityPartial(const FoceiHessianNode &e, const mat &aR, const cube &AR, const vec &df, const vec &dr,
+                      const vec &dff, const vec &dfr, const vec &drr, mat &partial) const {
     partial.zeros(ndir,ndir);
     for (int p = 0; p < ndir; ++p) for (int q = p; q < ndir; ++q) {
       double v = 0;
@@ -756,13 +769,11 @@ struct FoceiAgqHessianWork {
       }
       partial(p,q) = partial(q,p) = v;
     }
-    if (!frozen) {
-      out.etaScore = out.score.head(neta);
-      out.etaDir = partial.rows(0,neta-1);
-      out.etaEta = partial.submat(0,0,neta-1,neta-1);
-      return phi;
-    }
-    // R0 does not move with eta: no R term on an eta, and d2R0/(deta d s) = 0
+  }
+
+  // R0 does not move with eta: no R term on an eta, and d2R0/(deta d s) = 0
+  void frozenEtaBlocks(const FoceiHessianNode &e, const mat &aR, const vec &df, const vec &dff, const vec &dfr,
+                       NodeDensity &out) const {
     const mat ae = e.a.cols(0,neta-1);
     out.etaScore = ae.t()*df;
     out.etaDir = ae.t()*(e.a.each_col()%dff+aR.each_col()%dfr);
@@ -771,7 +782,6 @@ struct FoceiAgqHessianWork {
     out.etaEta = ae.t()*(ae.each_col()%dff);
     for (int l = 0; l < neta; ++l) for (int m = 0; m < neta; ++m)
       for (int o = 0; o < nobs; ++o) out.etaEta(l,m) += df[o]*e.A(o,l,m);
-    return phi;
   }
 
   void nodeDerivatives(const vec &node, const vec &eta, const NodeDensity &nd,
