@@ -338,20 +338,24 @@
     fast = function(x) {
       if (!isTRUE(rxode2::rxGetControl(x$ui, "fast", FALSE))) "the adjoint gradient needs fast = TRUE"
     },
+    # the analytic outer Hessian is built from forward second-order sensitivities, which an adjoint fit never solves
     trustHessian = function(x) {
       if (identical(rxode2::rxGetControl(x$ui, "outerTrustHessian", "auto")[1L], "analytic")) {
         "outerTrustHessian = \"analytic\" is not covered"
       }
     },
+    # the sweep reverses the recorded steps of rxode2's liblsodaadj engine; another solver has no such record
     solver = function(x) {
       .n <- .foceiAdjointSolver(x$ui)
       if (!identical(.n, "liblsoda")) paste0("the '", .n, "' solver is not covered (liblsoda only)")
     },
+    # the polish takes its exact eta Hessian from the forward outer model, which the adjoint companion replaces
     etaPolish = function(x) {
       if (!identical(as.character(rxode2::rxGetControl(x$ui, "etaPolish", "none")), "none")) {
         "etaPolish is not covered (etaPolish = \"none\")"
       }
     },
+    # quadrature nodes and the Laplace log-determinant need second-order eta terms the first-order sweep lacks
     agq = function(x) {
       if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 0L)) > 0L) "AGQ or Laplace (nAGQ > 0) is not covered"
     },
@@ -360,11 +364,13 @@
         "an ll() endpoint (the exact Laplace) is not covered"
       }
     },
+    # the conditional log-determinant's gradient needs third-order eta terms the first-order sweep lacks
     det = function(x) {
       if (identical(rxode2::rxGetControl(x$ui, "detHessian", "focei"), "conditional")) {
         "detHessian = \"conditional\" is not covered"
       }
     },
+    # a closed-form solution has no solver steps to reverse, and its forward sensitivities add no ODE states
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
     ss2 = function(x) {
