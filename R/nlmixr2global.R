@@ -44,3 +44,41 @@ nlmixr2global <- new.env(parent = emptyenv())
     nlmixr2global$nlmixr2pipeEst <- NULL
   }
 }
+
+#' Session memo of a set-up value, bounded to the newest `n` keys
+#'
+#' Kept in `nlmixr2global`, never on a ui: a ui is compressed into the fit, and symengine pointers do not survive
+#' `saveRDS()`.
+#' @param slot name of the memo in `nlmixr2global`
+#' @param key digest string, or `NULL` to build without memoising
+#' @param n number of keys kept
+#' @param build function computing the value
+#' @return the value
+#' @noRd
+.nmSessionMemo <- function(slot, key, n, build) {
+  if (is.null(key)) {
+    return(build())
+  }
+  .c <- nlmixr2global[[slot]]
+  if (!is.list(.c)) {
+    .c <- list()
+  }
+  .w <- which(vapply(.c, function(e) identical(e$key, key), logical(1)))
+  if (length(.w) > 0L) {
+    nlmixr2global[[slot]] <- c(.c[.w[1L]], .c[-.w[1L]])
+    return(.c[[.w[1L]]]$val)
+  }
+  .v <- build()
+  nlmixr2global[[slot]] <- utils::head(c(list(list(key = key, val = .v)), .c), n)
+  .v
+}
+
+#' Identity of a ui environment, for a memo key
+#'
+#' @param ui rxode2 ui
+#' @return address string, or `NULL` when `ui` is not an environment
+#' @noRd
+.nmUiId <- function(ui) {
+  .env <- tryCatch(as.environment(ui), error = function(e) NULL)
+  if (is.environment(.env)) format(.env)
+}
