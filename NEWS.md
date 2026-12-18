@@ -2,6 +2,13 @@
 
 ## New features
 
+- A free diagonal omega that ends on its upper search bound (`foceiControl(diagOmegaBoundUpper = 5)`,
+  start value x 5) is now named in `$runInfo` ("omega at upper bound"), as the lower bound
+  already was.  Without it, FOCE fits whose objective keeps falling as a variance grows stopped
+  there with only the optimizer's "relative convergence" message.  `omegaCollapseWarn = NA` disables it.
+  Neither bound message is raised for a fit whose outer optimizer ignores bounds, nor for an
+  omega well past the bound.
+
 - `est = "agq"` now accepts a `laplaceControl()` and keeps its settings (`nAGQ`,
   tolerances, `maxOuterIterations`, `rxControl`, ...) instead of silently
   replacing the control by the defaults of `agqControl()`.
@@ -70,6 +77,10 @@
 
 - nlmixr2est compiles again against an rxode2 without the peer-solve API (such as
   rxode2 5.1.8): clearing an ODE pool slot no longer refers to `splitBolus` outside its `#ifdef`.
+- `est = "saem"` gave wrong estimates for a model that mixes `linCmt()` with ODE states (residual error
+  parameters were inflated, e.g. a proportional error of 1.0 instead of 0.1): the exact-Newton model of
+  `nonMuThetaOpt = "newton"` put its sensitivity states ahead of the `linCmt()` compartments, so the dose went
+  to a sensitivity state.  That model now solves the linear part as ODEs, numbered as in the saem model.
 - The analytic outer gradient and the analytic covariance step take Omega^-1 and its derivatives from one
   closed-form map (`src/omegaMap.cpp`) and no longer from rxode2's `rxSymInvCholCreate()` handle.  A zero inside
   an Omega block and an IOV block (`BLOCK SAME`) now get the analytic gradient instead of finite differences or
@@ -87,7 +98,6 @@
 - `est = "laplace"` and `est = "agq"`: a subject whose log-likelihood is below about -745 no longer counts as a failed
   solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
   message, or the fit stopped with "the ODE solve failed for every subject" when all subjects were like this.
-
 - FOCEi now includes the gradient of an eta inside a `linCmt()` initial
   amount (`central(0) <- c0 * v`), which was missing, so such fits match the
   equivalent ODE model.  `fast = TRUE` falls back to the finite-difference
@@ -485,16 +495,28 @@
   kept such values.  With an older rxode2 every model computed these lines on
   each call, as before.  Fits were unchanged either way
   (`options(rxode2.subjConst = FALSE)` gives identical results).
-- `foceiControl(covGrad = TRUE)` (opt-in, default `FALSE`): on a `fast = TRUE`
-  fit, the full covariance takes `S` from
+- `foceiControl(covGrad = )` now follows `fast`: `TRUE` for `fast = TRUE`,
+  `FALSE` otherwise (`TRUE` or `FALSE` given explicitly is kept; `fast = FALSE`
+  is unchanged).  On a `fast = TRUE` fit, the full covariance takes `S` from
   the exact per-subject scores of the analytic gradient and `R` from central
   differences of the exact gradient (`2 * npar + 1` gradients instead of the
   objective's `npar^2` stencil).  The gradient at each perturbed point is taken
   at the modes predicted to first order for FOCEI and FOCE, so no inner problem
-  is re-solved there (`fit$env$covRGrad` marks it).  A fit it does not cover says so in one
-  message and takes the finite-difference covariance.  Defaults are unchanged:
-  with `covGrad = FALSE` the covariance of every fit, `fast = TRUE` included,
-  is what it was.
+  is re-solved there (`fit$env$covRGrad` marks it).  The covariance step of a
+  FOCEI fit is one to two orders of magnitude faster; a Laplace fit gains about
+  a factor of two, since its theta-only stage still uses the stencil.  The
+  estimates and objective are the same.  A fit it does not cover (a mixture, a prior, a penalty, a subject
+  on the finite-difference gradient, `covFull = FALSE`) takes the
+  finite-difference covariance as before, silently; an explicit
+  `covGrad = TRUE` says so in one message.  **Disadvantage:** for singular or
+  non-identifiable models the installed covariance method or the standard
+  errors can differ from before (`"r,s"` can fall back to `"r"`), and a model
+  with collinear parameters can get no standard errors, with a message that
+  names the parameters.  Known cases: a Poisson Laplace fit (standard errors of
+  0.18 / 0.23 / 0.04 before, 5.3 / 5.3 / 1.05 now: the old route was the better
+  one there), a model whose `f(depot)` is confounded with other parameters, and
+  one with `tcl1` and `tcl2` as two clearances.  `covGrad = FALSE` gives the
+  previous covariance.
 - `nlmixr2ModelAverage()` averages the individual predictions of several
   candidate models (fits or `rxSolve()` tables) with per-model or per-subject
   weights, or with weights computed from the fits (`"aic"`, `"bic"`, or the
