@@ -379,6 +379,100 @@ test_that("the collapsed expansion writes phi_ik = mu + b_i + c_ik", {
   expect_equal(rxUiGet.saemOmegaPool(list(.exp)), c(0L, 0L, 1L, 1L))
 })
 
+test_that("collapsed IOV with one observed occasion falls back to two-level (#2005)", {
+  .ctl <- saemControl(iovMethod = "collapsed")
+  .check <- function(.d) {
+    .ui <- rxode2::rxUiDecompress(.twoLevelModel())
+    expect_warning(
+      .r <- .uiApplyIovTwoLevel(.ui, "saem", .d, .ctl),
+      "collapsed IOV needs 2+ observed occasions",
+      fixed = TRUE
+    )
+    .ini <- .r$ui$iniDf
+    # the two-level expansion: the user's tcl/eta.cl kept, no per-occasion thetas
+    expect_true(all(c("tcl", "eta.cl", "rx.iov.cl.1") %in% .ini$name))
+    expect_false(any(grepl("^rx[.]tcl[.]", .ini$name)))
+    # so the M-step does not pool the occasion means as the collapsed form does
+    expect_equal(.r$control$iovMethod, "twoLevel")
+  }
+  # one occasion level in the data
+  .d <- .twoLevelData()
+  .d$occ <- 1
+  .check(.d)
+  # two levels, but the second only on dose records
+  .d$occ[.d$EVID != 0] <- 2
+  .check(.d)
+  # a missing occasion is the one carried forward, not a second level
+  .d$occ <- 1
+  .d$occ[which(.d$EVID == 0)[1:5]] <- NA
+  .check(.d)
+  # nor is a level only on records without a DV
+  .d <- .twoLevelData()
+  .d$occ <- 1
+  .d$occ[.d$EVID == 0][1:3] <- 2
+  .d$DV[.d$EVID == 0][1:3] <- NA
+  .check(.d)
+  # two observed levels keep the collapsed expansion, with no warning
+  .ui <- rxode2::rxUiDecompress(.twoLevelModel())
+  expect_no_warning(.r <- .uiApplyIovTwoLevel(.ui, "saem", .twoLevelData(), .ctl))
+  expect_true("rx.tcl.1" %in% .r$ui$iniDf$name)
+})
+
+test_that(".saemIovObsLevels reads occasions as locf() carries them", {
+  .d <- data.frame(
+    ID = c(1, 1, 1, 1, 2, 2, 2),
+    TIME = c(0, 1, 2, 3, 0, 1, 2),
+    EVID = c(1, 0, 1, 0, 0, 0, 0),
+    DV = c(NA, 1, NA, 2, 3, 4, NA),
+    occ = c(1, NA, 2, NA, NA, 1, 3)
+  )
+  # subject 1 carries 1 then 2; subject 2's leading NA takes its first value
+  # and its occasion 3 has no DV
+  expect_equal(sort(.saemIovObsLevels(.d, "occ")), c(1, 2))
+  .d$occ[3] <- NA
+  expect_equal(.saemIovObsLevels(.d, "occ"), 1)
+  # the fill follows TIME, not row order
+  .d <- data.frame(
+    ID = 1,
+    TIME = c(0, 10, 1),
+    EVID = c(0, 1, 0),
+    DV = c(5, NA, 6),
+    AMT = c(0, 100, 0),
+    occ = c(1, 2, NA)
+  )
+  expect_equal(.saemIovObsLevels(.d, "occ"), 1)
+  .d <- data.frame(
+    ID = 1,
+    TIME = c(0, 10, 5),
+    EVID = c(0, 0, 1),
+    DV = c(5, 6, NA),
+    AMT = c(0, 0, 100),
+    occ = c(1, NA, 2)
+  )
+  expect_equal(sort(.saemIovObsLevels(.d, "occ")), c(1, 2))
+  # at a tie the dose comes first, so the later observation carries the
+  # earlier observation's occasion
+  .d <- data.frame(
+    ID = 1,
+    TIME = c(5, 5, 5),
+    EVID = c(0, 1, 0),
+    DV = c(5, NA, 6),
+    AMT = c(0, 100, 0),
+    occ = c(1, 2, NA)
+  )
+  expect_equal(.saemIovObsLevels(.d, "occ"), 1)
+  # a lower-case covariate does not stand in for the EVID column
+  .d <- data.frame(
+    ID = 1,
+    TIME = 0:3,
+    EVID = 0,
+    DV = 1:4,
+    evid = c(0, 0, 1, 1),
+    occ = c(1, 1, 2, 2)
+  )
+  expect_equal(sort(.saemIovObsLevels(.d, "occ")), c(1, 2))
+})
+
 test_that(".saemIovCollapsedSe is the SE of the mean over K copies, per theta (#2007)", {
   .nm <- c("rx.tcl.1", "rx.tcl.2", "rx.tcl.3", "rx.tv.1", "rx.tv.2", "rx.tv.3")
   .cov <- matrix(0.001, 6, 6, dimnames = list(.nm, .nm))

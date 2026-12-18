@@ -261,6 +261,10 @@
   mu5/mu6/mu7 rewrites mu-reference (#1724); it fell back to
   `iovMethod = "theta"` because the IOV step read the model before the rewrite.
 
+- `saemControl(iovMethod = "collapsed")` with only one observed occasion level
+  now fits with `iovMethod = "twoLevel"` and a warning; it failed with
+  "lotri syntax errors" (#2005).
+
 - `est = "saem"` general-likelihood `mix()` fits now refine their non-mu
   thetas from each mixture component's current chain state, weighted by the
   subject's membership.  The refinement had solved the initial chain state
