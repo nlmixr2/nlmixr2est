@@ -848,9 +848,21 @@ test_that("nonMuTheta='regress' estimates a covariate on a theta without an eta"
   }
   .dat <- nlmixr2data::theo_sd
   .dat$LWT <- log(.dat$WT / 70)
-  .ctl <- saemControl(nBurn = 20, nEm = 20, print = 0, calcTables = FALSE, covMethod = "", seed = 1042)
-  .fit <- suppressWarnings(nlmixr2(.mod, .dat, est = "saem", control = .ctl))
-  .ref <- suppressWarnings(nlmixr2(.split, .dat, est = "saem", control = .ctl))
+  .fit <- suppressWarnings(nlmixr2(
+    .mod,
+    .dat,
+    est = "saem",
+    control = saemControl(nBurn = 20, nEm = 20, print = 0, seed = 1042)
+  ))
+  .ref <- suppressWarnings(nlmixr2(
+    .split,
+    .dat,
+    est = "saem",
+    control = saemControl(nBurn = 20, nEm = 20, print = 0, calcTables = FALSE, covMethod = "", seed = 1042)
+  ))
   expect_gt(abs(fixef(.fit)[["v.wt"]]), 1e-3)
   expect_equal(fixef(.fit), fixef(.ref))
+  # the covariance step and the tables see v.wt as a phi0 of its own
+  expect_true(is.finite(.fit$parFixedDf["v.wt", "SE"]))
+  expect_true(all(is.finite(.fit$IPRED)))
 })

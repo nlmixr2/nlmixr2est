@@ -22,26 +22,18 @@ rxUiGet.saemMuRefCovariateDataFrame <- function(x, ...) {
     .cov <- .cov[.rm, ]
   }
   if (length(.cov$theta) > 0L && .saemRefinesPhi0(.ui)) {
-    # refinePhi0Lik only refines an intercept-only phi0: it gives every subject
-    # one value per phi0 column, and the least-squares back-solve then sets the
-    # column's covariate coefficients to 0.  A covariate on a theta without an
-    # eta (a <- add.sd + WT*cov.sd) therefore stays in the model instead, where
-    # its coefficient is refined as a phi0 of its own.
+    # refinePhi0Lik() back-solves a phi0 column's covariate coefficients to 0,
+    # so keep such a covariate in the model as a phi0 of its own
     .cov <- .cov[.cov$theta %in% .ui$muRefDataFrame$theta, , drop = FALSE]
   }
   .cov
 }
-
 attr(rxUiGet.saemMuRefCovariateDataFrame, "rstudio") <- NA
 
 #' Does saem refine its phi0 (eta-less) thetas by direct optimization?
 #'
-#' True for a general-likelihood fit, which always does, and for a normal
-#' non-mixture fit under `saemControl(nonMuTheta = "regress")`, the default.
-#' Mirrors the C++ gate: `nonMuThetaRegress` from `.configsaem`, which the
-#' SAEM inits turn off when `nMix > 1`.  nlme reads the same saem covariate
-#' getters with an `nlmeControl()` attached; it has no phi0 refinement, so a
-#' control of another estimator is never treated as saem's "regress" default.
+#' Mirrors the C++ gate (general likelihood, or `nonMuThetaRegress` without a
+#' mixture); another estimator's control (e.g. nlme's) never counts.
 #'
 #' @param ui rxode2 ui
 #' @return logical(1)
