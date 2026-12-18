@@ -764,9 +764,9 @@
 #'   For \code{"nlminb"}, \code{"auto"}, \code{"hybrid"} and \code{"bfgs"} leave
 #'   curvature to its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
 #'   For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}, which reached
-#'   the exact-Hessian optimum in less time, except for a \code{linCmt()} model,
-#'   where it is \code{"hybrid"} (BFGS alone needs several times the
-#'   iterations there).  \code{"hybrid"} is the
+#'   the exact-Hessian optimum in less time, except for a \code{linCmt()} model
+#'   without a modeled lag, rate or duration, where it is \code{"hybrid"} (BFGS
+#'   alone needs several times the iterations there).  \code{"hybrid"} is the
 #'   damped-BFGS update reseeded from the analytical outer Hessian on its first
 #'   curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
 #'   uses the analytical outer Hessian at every iteration.  Both require

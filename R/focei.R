@@ -3787,18 +3787,19 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return logical
 #' @noRd
 .foceiLinCmtHasSecondOrder <- function() {
-  .foceiLinCmtHasRxBd2() && .foceiLinCmtHasModelHess() && .foceiLinCmtSubsGroupOk()
+  .foceiLinCmtHasRxBd2() && .foceiLinCmtHasModelHess() && isTRUE(.foceiLinCmtSubsGroupOk())
 }
 
 #' Does the installed rxode2 keep a product argument grouped in a `linCmt()` cross derivative?
 #'
 #' An affected `rxFromSE()` spells d2/dV dka of `linCmt()` with `V = tv*exp(eta)` as
 #' `B/exp(eta)*tv` (rxode2 `Subs()` splice), so every such second derivative is wrong.
-#' Probed once per session.
+#' Probed once per loaded rxode2; `NA` when the probe itself fails.
 #' @return logical
 #' @noRd
 .foceiLinCmtSubsGroupOk <- function() {
-  if (is.null(.foceiLinCmtWarned$subsOk)) {
+  .ns <- asNamespace("rxode2")
+  if (!identical(.foceiLinCmtWarned$subsNs, .ns)) {
     .foceiLinCmtWarned$subsOk <- tryCatch(
       {
         .e <- symengine::S("linCmtB(rx__PTR__,t,2,1,1,-1,-1,1,rxCl,rxTv*rxEv,0,0,0,0,rxKa)")
@@ -3806,8 +3807,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         .txt <- rxode2::rxFromSE(.d)
         !grepl("/rx(Tv\\*rxEv|Ev\\*rxTv)", .txt)
       },
-      error = function(e) FALSE
+      error = function(e) NA
     )
+    .foceiLinCmtWarned$subsNs <- .ns
   }
   .foceiLinCmtWarned$subsOk
 }
@@ -3851,6 +3853,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     paste0("rxode2lincmt ", .ver("rxode2lincmt"), " lacks linCmtModelHess(); update for 'fast'")
   } else if (!.foceiLinCmtHasRxBd2()) {
     paste0("rxode2 ", .ver("rxode2"), " lacks .rxLinCmtBd2(); update for linCmt() 'fast'")
+  } else if (is.na(.foceiLinCmtSubsGroupOk())) {
+    "the linCmt() second derivative probe failed; 'fast' is off"
   } else if (!.foceiLinCmtSubsGroupOk()) {
     paste0("rxode2 ", .ver("rxode2"), " misgroups linCmt() Hessians; update for 'fast'")
   } else {
@@ -7715,7 +7719,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     ))
   }
   # BFGS curvature crawls on linCmt(): trust's "auto" reseeds it from the exact outer Hessian (#2096)
-  .control$outerTrustAutoHybrid <- isTRUE(.control$fast) && .foceiUsesLinCmt(.ui)
+  # (not with a modeled lag/rate/dur, whose second-order reads are NA)
+  .control$outerTrustAutoHybrid <- isTRUE(.control$fast) && .foceiUsesLinCmt(.ui) && !.foceiLinCmtModeledDoseTiming(.ui)
   # Prior spec (nlmixr2/nlmixr2est#929): built once here, from whatever this ui
   # declares in ini({}); a thin no-op (NULL) for a model with none.  Assigned
   # with `[<-`, not `$<-`/`[[<-`, so a NULL spec still occupies the "priorSpec"

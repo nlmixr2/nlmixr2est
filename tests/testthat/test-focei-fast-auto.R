@@ -100,6 +100,9 @@ nmTest({
       body(.f) <- .b
       .f
     }
+    # the resolution itself, whatever rxode2 is installed
+    local_mocked_bindings(.foceiLinCmtHasSecondOrder = function() TRUE)
+    expect_true(.resolve(.theoLin, data = .d)$fast)
     expect_false(.resolve(.withLine("alag(depot) <- 0.2"), data = .d)$fast)
     expect_false(.resolve(.withLine("f(depot) <- 0.9"), data = .d)$fast)
     # a linCmt() model with ODE states is not closed form
@@ -298,7 +301,8 @@ nmTest({
     skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
     .d <- nlmixr2data::theo_sd
     .ctl <- list(print = 0, covMethod = "", calcTables = FALSE)
-    .fast <- suppressMessages(nlmixr2(.theoLin, .d, "focei", control = .ctl))
+    # reseeding every 2nd curvature call keeps the count below from depending on how fast theo_sd converges
+    .fast <- suppressMessages(nlmixr2(.theoLin, .d, "focei", control = c(.ctl, list(outerTrustHybridEvery = 2L))))
     expect_true(.fast$control$fast)
     expect_identical(.fast$control$outerOptTxt, "trust")
     # the hybrid curvature reseeds from the exact outer Hessian (BFGS alone reads it at most once, at the end)

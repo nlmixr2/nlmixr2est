@@ -52,8 +52,19 @@ nmTest({
     expect_true(.r)
   })
 
+  test_that("a failed probe is not blamed on rxode2", {
+    .resetOldWarn()
+    local_mocked_bindings(
+      .foceiLinCmtHasModelHess = function() TRUE,
+      .foceiLinCmtHasRxBd2 = function() TRUE,
+      .foceiLinCmtSubsGroupOk = function() NA
+    )
+    expect_false(.foceiLinCmtHasSecondOrder())
+    expect_warning(.foceiLinCmtWarnOldLincmt(.ui), "probe failed")
+  })
+
   test_that("the warning fits on one runInfo line", {
-    .cases <- list(c(FALSE, TRUE, TRUE), c(TRUE, FALSE, TRUE), c(TRUE, TRUE, FALSE))
+    .cases <- list(c(FALSE, TRUE, TRUE), c(TRUE, FALSE, TRUE), c(TRUE, TRUE, FALSE), c(TRUE, TRUE, NA))
     for (.c in .cases) {
       .resetOldWarn()
       local_mocked_bindings(
