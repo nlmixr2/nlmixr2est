@@ -510,7 +510,7 @@
 #' Whether every endpoint's variance is a bare additive ini parameter squared
 #'
 #' `predDf$a` is NA when the error argument is the ini parameter itself; one reassigned in
-#' `model()` is refused.  Then R moves with neither eta nor the prediction, so FOCE-AGQ's
+#' `model()` (`<-` or `~`) is refused.  Then R moves with neither eta nor the prediction, so FOCE-AGQ's
 #' frozen R is FOCEI-AGQ's.
 #' @param ui rxode2 ui
 #' @return logical
@@ -518,13 +518,23 @@
 .foceAgqRConstant <- function(ui) {
   .pd <- ui$predDf
   .ini <- ui$iniDf
-  .lhs <- rxode2::rxModelVars(ui)$lhs
   !is.null(.pd) &&
     nrow(.pd) > 0L &&
     all(as.character(.pd$errType) == "add") &&
     all(as.character(.pd$transform) == "untransformed") &&
     all(is.na(.pd$a)) &&
-    !any(.ini$name[!is.na(.ini$err)] %in% .lhs)
+    !any(vapply(ui$lstExpr, .foceAgqAssigns, logical(1), nm = .ini$name[!is.na(.ini$err)]))
+}
+
+# Whether `x` (or a statement nested in it) assigns one of `nm` with `<-`, `=` or `~`
+.foceAgqAssigns <- function(x, nm) {
+  if (!is.call(x)) {
+    return(FALSE)
+  }
+  if (as.character(x[[1]])[1] %in% c("<-", "=", "~") && length(x) == 3L && as.character(x[[2]])[1] %in% nm) {
+    return(TRUE)
+  }
+  any(vapply(as.list(x)[-1], .foceAgqAssigns, logical(1), nm = nm))
 }
 
 .foceiAnalyticGradSetup <- function(ui, thVals, Om, e = NULL, caller = .analyticGradCaller(ui)) {
@@ -598,7 +608,7 @@
   ## being refused for the whole method.
   nAGQ <- as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L))
   # FOCE-AGQ: an R that reads neither the prediction nor eta (.foceAgqRConstant) is every node's
-  # frozen R, so the objective is FOCEI-AGQ's and takes its kernel; site 121 is a backstop
+  # frozen R, so the objective is FOCEI-AGQ's and takes its kernel (and its eta polish)
   .foceAgq <- nAGQ > 1L && interaction != 1L
   # the node terms are differentiated around the EBE; a fixed grid is not placed there
   if (nAGQ > 1L && !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {

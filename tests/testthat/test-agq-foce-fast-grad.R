@@ -39,6 +39,10 @@ nmTest({
     ))
     .fI <- suppressMessages(nlmixr2(.foceAgqMod, .d, "agq", .ctl(nAGQ = 3L, fast = TRUE, sigdig = 7)))
     expect_equal(.fF$objf, .fI$objf, tolerance = 1e-8)
+    # and without the analytic route (no FOCEI eta polish on either side)
+    .f0F <- suppressMessages(nlmixr2(.foceAgqMod, .d, "agq", .ctl(nAGQ = 3L, interaction = FALSE, sigdig = 7)))
+    .f0I <- suppressMessages(nlmixr2(.foceAgqMod, .d, "agq", .ctl(nAGQ = 3L, sigdig = 7)))
+    expect_equal(.f0F$objf, .f0I$objf, tolerance = 1e-8)
     .gF <- .foceiGradDirect(.fF)
     expect_false(is.null(.gF))
     expect_gt(attr(nlmixr2ObjGrad(.fF), "nAnalyticGradDirect"), 0)
@@ -133,6 +137,9 @@ nmTest({
       })
     }
     expect_false(.foceAgqRConstant(rxode2::rxode2(.reassigned)))
+    .suppressed <- .reassigned
+    body(.suppressed)[[3]][[2]][[3]] <- quote(add.sd ~ add.sd * exp(eta.sd))
+    expect_false(.foceAgqRConstant(rxode2::rxode2(.suppressed)))
   })
 
   test_that("a fast FOCE-AGQ fit runs on the analytic gradient", {
