@@ -35,6 +35,7 @@
   # (bobyqa -> trust or nlminb); an explicit outerOpt is kept as given
   .l <- .foceiDropDefaultOuterOpt(control[[1]])
   .l$fast <- TRUE
+  .l$fastAuto <- NULL
   do.call(ctlFun, .l)
 }
 

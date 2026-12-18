@@ -46,8 +46,8 @@ foceiControl(
   covGrad = fast,
   corWarn = 0.95,
   covFull = TRUE,
-  fast = FALSE,
-  sensPrune = getOption("nlmixr2est.sensPrune", fast),
+  fast = "auto",
+  sensPrune = getOption("nlmixr2est.sensPrune", isTRUE(fast)),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"),
   fdOutlierZ = 3.5,
   fdOutlierScale = TRUE,
@@ -517,13 +517,20 @@ the outer optimizer defaults to \code{"trust"} for FOCEi and
 \code{foceif}) default this to \code{TRUE}.  With the default
 \code{outerOpt="trust"} the curvature comes from the damped-BFGS update
 (\code{outerTrustHessian="auto"}); the exact outer Hessian is
-\code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.}
+\code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.
+
+The default, \code{"auto"}, chooses by model: a closed-form model (no
+ODEs and no \code{linCmt()}) fit by \code{focei}, \code{foce} or
+\code{focep} (or their mu-referenced variants) that is in the analytic
+scope above uses \code{fast=TRUE} with its default outer optimizer
+(unless another gradient-based \code{outerOpt} is given); every other
+fit uses \code{fast=FALSE}.}
 
 \item{sensPrune}{When \code{TRUE}, the inner and outer
 sensitivity models leave out structurally zero sensitivity states (zero
 initial value, no direct parameter term and depending only on other zero
 states), for example the depot's sensitivity to clearance.  The default is
-\code{getOption("nlmixr2est.sensPrune", fast)}, so the fast gradient prunes.  It needs an rxode2 whose
+\code{getOption("nlmixr2est.sensPrune", isTRUE(fast))} after \code{fast} is resolved, so the fast gradient prunes.  It needs an rxode2 whose
 \code{.rxSens()} has \code{prune=}; otherwise it has no effect.
 \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
 data with replace/multiply events or a compartment turned off, and fits with a
@@ -1097,7 +1104,7 @@ gradient per parameter per iteration.}
 radius for \code{outerOpt="trust"}, in the scaled-parameter space the
 outer problem optimizes in.  \code{NULL} (default) derives
 \code{outerTrustRinit} from \code{RcppTrust::bobyqa()}'s own default-rhobeg
-formula and \code{outerTrustRmax} as \code{8 * outerTrustRinit}.}
+formula and \code{outerTrustRmax} as \code{100 * outerTrustRinit}.}
 
 \item{outerTrustFterm, outerTrustMterm}{Function-value and predicted-decrease
 convergence tolerances for \code{outerOpt="trust"}.  \code{NULL}

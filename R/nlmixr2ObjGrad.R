@@ -198,12 +198,14 @@ nlmixr2ObjGrad <- function(
         .control$maxInnerIterations <- 0L # evaluate at the fit's EBEs
       }
       .control$maxOuterIterations <- 0L # no outer step: the gradient is at THIS theta
+      .control$fastAuto <- NULL # keep the fast the fit resolved to
       .control$calcTables <- FALSE
       .control <- .covNoneControl(.control)
       .control$skipCov <- fit$skipCov
       .control[names(update)] <- update
       if (forceFast) {
         .control$fast <- TRUE
+        .control$fastAuto <- NULL
         # no outer step is taken, but a derivative-free optimizer would revert fast
         if (!isTRUE(.control$outerOptGradient)) {
           .control <- .foceiOuterOptSet(.control, "nlminb")
