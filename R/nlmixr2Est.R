@@ -288,6 +288,24 @@ nlmixr2Est.default <- function(env, ...) {
   invisible(.types[shi21RatioCensorSet(match(type, .types) - 1L) + 1L])
 }
 
+#' Put back the copy of the fit environment taken before a retry
+#'
+#' The retry bookkeeping env (`.envReset`) carries the saved copy in `$env`; the
+#' items of `.envReset` itself are the bookkeeping (`reset`, `ret`, ...) and
+#' must never be copied into the fit environment, or the fit loses its `ui`.
+#'
+#' @param env fit environment to restore
+#' @param saved saved copy of the fit environment
+#' @return `env`, invisibly
+#' @noRd
+.restoreEnvCopy <- function(env, saved) {
+  rm(list = ls(envir = env, all.names = TRUE), envir = env)
+  for (.item in ls(envir = saved, all.names = TRUE)) {
+    assign(.item, get(.item, envir = saved), envir = env)
+  }
+  invisible(env)
+}
+
 #' Call nlmixr2Est wrapped to collect the warnings
 #'
 #'
@@ -375,17 +393,7 @@ nlmixr2Est0 <- function(env, ...) {
             stop(paste(ret$error, collapse = "\n"), call. = FALSE)
           } else {
             # reset
-            if (is.environment(.envReset)) {
-              rm(list = ls(envir = env, all.names = TRUE), envir = env)
-              lapply(ls(envir = .envReset, all.names = TRUE), function(item) {
-                assign(item, get(item, envir = .envReset), envir = env)
-              })
-            } else if (is.environment(.envReset$env)) {
-              rm(list = ls(envir = env, all.names = TRUE), envir = env)
-              lapply(ls(envir = .envReset$env, all.names = TRUE), function(item) {
-                assign(item, get(item, envir = .envReset$env), envir = env)
-              })
-            }
+            .restoreEnvCopy(env, .envReset$env)
 
             gc()
             .minfo("try resetting cache")
@@ -400,17 +408,7 @@ nlmixr2Est0 <- function(env, ...) {
             stop(paste(ret$error, collapse = "\n"), call. = FALSE)
           } else {
             # reset
-            if (is.environment(.envReset)) {
-              rm(list = ls(envir = env, all.names = TRUE), envir = env)
-              lapply(ls(envir = .envReset, all.names = TRUE), function(item) {
-                assign(item, get(item, envir = .envReset), envir = env)
-              })
-            } else if (is.environment(.envReset$env)) {
-              rm(list = ls(envir = env, all.names = TRUE), envir = env)
-              lapply(ls(envir = .envReset$env, all.names = TRUE), function(item) {
-                assign(item, get(item, envir = .envReset$env), envir = env)
-              })
-            }
+            .restoreEnvCopy(env, .envReset$env)
             gc()
             .minfo("try resetting cache and unloading all rxode2 models")
             rxode2::rxUnloadAll(TRUE) # make sure this is actually unloading models
@@ -567,6 +565,10 @@ nlmixr2Est0 <- function(env, ...) {
   # a covariance from another computation, when the fit's own step gave none and its
   # covFallback lists one
   try(.covFallbackAfterFit(ret), silent = TRUE)
+  # a prior taken as a likelihood penalty (saem) adds its curvature
+  tryCatch(.likPenaltyCovPrior(ret, env), error = function(e) {
+    warning("prior curvature not added to the covariance", call. = FALSE)
+  })
   # snapshot the options the estimation-time covariances used, so setCov()
   # still sees them if the fit's settings change later
   try(
