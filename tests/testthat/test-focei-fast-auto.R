@@ -224,28 +224,25 @@ nmTest({
     expect_identical(.fast$control$innerHessian, "conditional")
     expect_identical(.fast$control$outerTrustHessian, "analytic")
     expect_gt(.fast$env$nAnalyticGradDirect, 0)
-    expect_warning(
-      .ode <- suppressMessages(nlmixr2(
-        .theoOde,
-        nlmixr2data::theo_sd,
-        "focei",
-        control = c(.ctl, list(innerHessian = "conditional"))
-      )),
-      "innerHessian=\"conditional\" needs fast=TRUE"
-    )
+    # the fit collects the decline into $runInfo
+    .ode <- suppressWarnings(suppressMessages(nlmixr2(
+      .theoOde,
+      nlmixr2data::theo_sd,
+      "focei",
+      control = c(.ctl, list(innerHessian = "conditional"))
+    )))
+    expect_true(any(grepl("innerHessian=\"conditional\" needs fast=TRUE", .ode$runInfo, fixed = TRUE)))
     expect_false(.ode$control$fast)
     expect_identical(.ode$control$innerHessian, "focei")
     expect_true(is.finite(.ode$objective))
     # Laplace never resolves fast="auto" to TRUE: declined before its endpoint form is picked
-    expect_warning(
-      .lap <- suppressMessages(nlmixr2(
-        .theoAlg,
-        .dObs,
-        "laplace",
-        control = c(.ctl, list(innerHessian = "conditional"))
-      )),
-      "innerHessian=\"conditional\" needs fast=TRUE"
-    )
+    .lap <- suppressWarnings(suppressMessages(nlmixr2(
+      .theoAlg,
+      .dObs,
+      "laplace",
+      control = c(.ctl, list(innerHessian = "conditional"))
+    )))
+    expect_true(any(grepl("innerHessian=\"conditional\" needs fast=TRUE", .lap$runInfo, fixed = TRUE)))
     expect_false(.lap$control$fast)
     expect_identical(.lap$control$innerHessian, "focei")
   })
