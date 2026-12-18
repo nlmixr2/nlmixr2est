@@ -249,7 +249,7 @@ nmTest({
   .iovMod <- function(clLine, extraIni = "") {
     .f <- .extMod(clLine, paste0(extraIni, if (nzchar(extraIni)) "; ", "kappa.cl ~ 0.1 | occ"), tcl = 2.7)
     function() {
-      .d <- data.frame(ID = 1, TIME = 0, DV = 0, occ = 1L)
+      .d <- .iovData()
       .state <- as.list(.uiIovEnv, all.names = TRUE)
       on.exit(.uiIovEnvRestore(.state))
       .uiApplyIov(rxode2::rxUiDecompress(.f()), "focei", .d, foceiControl())$ui
@@ -303,13 +303,18 @@ nmTest({
       paste0(sub("eta.cl)", "eta.cl + kappa.cl)", .mat, fixed = TRUE)),
       paste0(.matIni, "; kappa.cl ~ 0.1 | occ")
     )
+    # record what the fit's own augmented build folds (a cached build would skip the map)
+    rm(list = ls(.foceiAnalyticAugCache, all.names = TRUE), envir = .foceiAnalyticAugCache)
+    .folded <- character(0)
+    .map <- .foceiAnalyticMuRefExtDirMap
+    local_mocked_bindings(.foceiAnalyticMuRefExtDirMap = function(...) {
+      .r <- .map(...)
+      .folded <<- c(.folded, names(.r))
+      .r
+    })
     .fit <- .nlmixr(.f, .d, "focei", control = .ctl)
     expect_gt(.fit$env$nAnalyticGradDirect, 0)
-    # the fit's rewritten ui folds the maturation thetas
-    .cc <- .fit$control$foceiConstCovs
-    expect_true("PMA" %in% .cc)
-    .iovUi <- .iovMod(paste0(sub("eta.cl)", "eta.cl + kappa.cl)", .mat, fixed = TRUE)), .matIni)
-    expect_gt(length(.extMap(.extUi(.iovUi, constCovs = .cc))), 0L)
+    expect_true(all(c("THETA_4_", "THETA_5_") %in% .folded))
     .g <- .foceiGradDirect(.fit)
     .ctlOff <- .ctl
     .ctlOff$muRefExt <- FALSE
