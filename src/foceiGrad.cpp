@@ -144,6 +144,138 @@ static void foceiLagrangeLam(arma::vec* lamOut, const mat& HiM, const mat& Hti, 
   for (int l = 0; l < neta; l++) u[l] = trace(Hti * dHtD[l]);
   *lamOut = HiM * u;
 }
+// The eta-hat block shared by the (f,R) FOCEI gradient and the AGQ gradient: the rho partials and
+// determinant coefficients, the exact inner Hessian H, the determinant Ht, N (eta x dir), Nsg
+// (eta x sigma) and dHt/d(direction) (dHtD) and dHt/dsigma (dHtSg).  The coefficient sums over
+// observations are indexed (o, s) or (o, k) only, so they are computed once per s / k.
+struct FoceiEtaBlock {
+  vec rf, rR, rff, rfR, rRR, dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf;
+  mat H, Ht, N, Nsg;
+  CensLimMove lm;   // the LIMIT's own move under an estimated lambda (#2043)
+  std::vector<mat> dHtD, dHtSg;
+};
+static void foceiEtaBlockHN(FoceiEtaBlock& B, const mat& a, const cube& A, const mat& aR, const cube& AR,
+                            const mat& dvSens, const mat& Oi, int nobs, int ndir) {
+  const int neta = (int)Oi.n_rows;
+  // a lambda DIRECTION also moves the DV, so the residual pred sensitivity is a-dvSens
+  const bool hasDv = (dvSens.n_cols == (unsigned) ndir && dvSens.n_rows == (unsigned) nobs);
+  B.H = Oi; B.Ht = Oi; B.N = mat(neta, ndir, fill::zeros);
+  for (int l = 0; l < neta; l++) {
+    for (int m = 0; m < neta; m++) {
+      double sh = 0.0, sht = 0.0;
+      for (int o = 0; o < nobs; o++) {
+        sh += B.rff[o] * a(o, l) * a(o, m) + B.rfR[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
+          B.rRR[o] * aR(o, l) * aR(o, m) + B.rf[o] * A(o, l, m) + B.rR[o] * AR(o, l, m);
+        sht += B.dff[o] * a(o, l) * a(o, m) + B.dfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
+          B.drr[o] * aR(o, l) * aR(o, m);
+      }
+      B.H(l, m) += sh; B.Ht(l, m) += sht;
+    }
+    for (int d = 0; d < ndir; d++) {
+      double s = 0.0;
+      for (int o = 0; o < nobs; o++) {
+        double ad = hasDv ? a(o, d) - dvSens(o, d) : a(o, d);  // residual pred sensitivity
+        s += B.rff[o] * a(o, l) * ad + B.rfR[o] * (a(o, l) * aR(o, d) + aR(o, l) * ad) +
+          B.rRR[o] * aR(o, l) * aR(o, d) + B.rf[o] * A(o, l, d) + B.rR[o] * AR(o, l, d);
+        s += (B.lm.fL[o] * a(o, l) + B.lm.rL[o] * aR(o, l)) * B.lm.e(o, d);
+      }
+      B.N(l, d) = s;
+    }
+  }
+}
+// dHt/d(direction s) (moving mode s=eta and explicit theta columns):
+// d(dff)/ddir_s = pfff*a(s) + pffR*aR(s); d(dfr)/ddir_s = pfrf*a(s) + pfRR*aR(s);
+// d(drr)/ddir_s = pfRR*a(s) + pRRR*aR(s).  The f-partial of dfr is pfrf, not pffR -- they
+// differ for the Gauss-Newton determinant, where dfr is identically zero.
+static void foceiEtaBlockDHtD(FoceiEtaBlock& B, const mat& a, const cube& A, const mat& aR, const cube& AR,
+                              int nobs, int ndir, int neta) {
+  B.dHtD.assign(ndir, mat());
+  vec ddff(nobs), ddfr(nobs), ddrr(nobs);
+  for (int s = 0; s < ndir; s++) {
+    for (int o = 0; o < nobs; o++) {
+      ddff[o] = B.pfff[o] * a(o, s) + B.pffR[o] * aR(o, s);
+      ddfr[o] = B.pfrf[o] * a(o, s) + B.pfRR[o] * aR(o, s);
+      ddrr[o] = B.pfRR[o] * a(o, s) + B.pRRR[o] * aR(o, s);
+      ddff[o] += B.lm.ffL[o] * B.lm.e(o, s); ddfr[o] += B.lm.frL[o] * B.lm.e(o, s);
+      ddrr[o] += B.lm.rrL[o] * B.lm.e(o, s);
+    }
+    mat D(neta, neta, fill::zeros);
+    for (int l = 0; l < neta; l++)
+      for (int m = 0; m < neta; m++) {
+        double v = 0.0;
+        for (int o = 0; o < nobs; o++) {
+          v += ddff[o] * a(o, l) * a(o, m) + B.dff[o] * (A(o, l, s) * a(o, m) + a(o, l) * A(o, m, s)) +
+            ddfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
+            B.dfr[o] * (A(o, l, s) * aR(o, m) + a(o, l) * AR(o, m, s) + AR(o, l, s) * a(o, m) +
+                        aR(o, l) * A(o, m, s)) +
+            ddrr[o] * aR(o, l) * aR(o, m) + B.drr[o] * (AR(o, l, s) * aR(o, m) + aR(o, l) * AR(o, m, s));
+        }
+        D(l, m) = v;
+      }
+    B.dHtD[s] = D;
+  }
+}
+// sigma moves R only: d(dff)/dsig = pffR*Rsig, d(dfr)/dsig = pfRR*Rsig, d(drr)/dsig = pRRR*Rsig;
+// aR moves via RsigDir, a is fixed.  Nsg is the eta x sigma block (df/dsigma=0).
+static void foceiEtaBlockSigma(FoceiEtaBlock& B, const mat& a, const mat& aR, const mat& Rsig,
+                               const cube& RsigDir, const ivec& sigCol, int nobs, int nsg, int neta) {
+  B.Nsg = mat(neta, nsg, fill::zeros);
+  for (int l = 0; l < neta; l++)
+    for (int k = 0; k < nsg; k++) {
+      int c = sigCol[k] - 1; double s = 0.0;
+      for (int o = 0; o < nobs; o++)
+        s += B.rfR[o] * a(o, l) * Rsig(o, c) + B.rRR[o] * aR(o, l) * Rsig(o, c) + B.rR[o] * RsigDir(o, l, c);
+      B.Nsg(l, k) = s;
+    }
+  B.dHtSg.assign(nsg, mat());
+  vec sdff(nobs), sdfr(nobs), sdrr(nobs);
+  for (int k = 0; k < nsg; k++) {
+    int c = sigCol[k] - 1; mat D(neta, neta, fill::zeros);
+    for (int o = 0; o < nobs; o++) {
+      sdff[o] = B.pffR[o] * Rsig(o, c); sdfr[o] = B.pfRR[o] * Rsig(o, c); sdrr[o] = B.pRRR[o] * Rsig(o, c);
+    }
+    for (int l = 0; l < neta; l++)
+      for (int m = 0; m < neta; m++) {
+        double v = 0.0;
+        for (int o = 0; o < nobs; o++) {
+          v += sdff[o] * a(o, l) * a(o, m) +
+            sdfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
+            B.dfr[o] * (a(o, l) * RsigDir(o, m, c) + RsigDir(o, l, c) * a(o, m)) +
+            sdrr[o] * aR(o, l) * aR(o, m) +
+            B.drr[o] * (RsigDir(o, l, c) * aR(o, m) + aR(o, l) * RsigDir(o, m, c));
+        }
+        D(l, m) = v;
+      }
+    B.dHtSg[k] = D;
+  }
+}
+static void foceiEtaBlockFill(FoceiEtaBlock& B, const arma::mat& a, const arma::cube& A,
+                              const arma::mat& aR, const arma::cube& AR, const arma::mat& Rsig,
+                              const arma::cube& RsigDir, const arma::mat& dvSens,
+                              const arma::mat& limSens, const arma::ivec& censv,
+                              const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
+                              const arma::vec& Rv, const arma::mat& Oi, const arma::ivec& sigCol, int nsg) {
+  const int nobs = (int)a.n_rows, ndir = (int)a.n_cols, neta = (int)Oi.n_rows;
+  // rho(f,R,y) partials (normal); censored obs override them, and the determinant coefficients
+  // (normal = Gauss-Newton expected info, censored+laplace = exact censored 2nd derivative)
+  foceiRhoPartials(fv, yv, Rv, B.rf, B.rR, B.rff, B.rfR, B.rRR);
+  censGradCoefs(censv, limv, fv, yv, Rv, censOpt, nobs, B.rf, B.rR, B.rff, B.rfR, B.rRR, B.dff, B.dfr,
+                B.drr, B.pfff, B.pffR, B.pfRR, B.pRRR, B.pfrf);
+  B.lm = censLimMove(dvSens, limSens, censv, limv, fv, yv, Rv, nobs, ndir, censOpt);
+  foceiEtaBlockHN(B, a, A, aR, AR, dvSens, Oi, nobs, ndir);
+  foceiEtaBlockDHtD(B, a, A, aR, AR, nobs, ndir, neta);
+  foceiEtaBlockSigma(B, a, aR, Rsig, RsigDir, sigCol, nobs, nsg, neta);
+}
+// d(Phi)/d(theta direction d) of the likelihood term: rho partials times the prediction sensitivity
+// (minus the DV-transform sensitivity when a lambda moves the DV) and the censored LIMIT move.
+static double foceiThetaDPhi(const arma::vec& rf, const arma::vec& rR, const CensLimMove& lm,
+                             const arma::mat& a, const arma::mat& aR, const arma::mat& dvSens,
+                             bool hasDv, int d, int nobs) {
+  double s = 0.0;
+  for (int o = 0; o < nobs; o++)
+    s += rf[o] * (hasDv ? a(o, d) - dvSens(o, d) : a(o, d)) + rR[o] * aR(o, d) + lm.L[o] * lm.e(o, d);
+  return s;
+}
 void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          const arma::mat& aR, const arma::cube& AR,
                          const arma::mat& Rsig, const arma::cube& RsigDir,
@@ -163,104 +295,13 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   // moves the DV (y'=tbs(DV,lambda)), so the residual pred sensitivity is a-dvSens
   // (dvSens=dy'/dlambda, nonzero only in the lambda column; the determinant keeps pred a).
   const bool hasDv = (dvSens.n_cols == (unsigned) ndir && dvSens.n_rows == (unsigned) nobs);
-  // per-observation rho(f,R,y) partials (normal); censored obs override rf..rRR below
-  vec rf, rR, rff, rfR, rRR;
-  foceiRhoPartials(fv, yv, Rv, rf, rR, rff, rfR, rRR);
-  // determinant coefficients dff/dfr/drr (+ 3rd-order coeff partials pfff/pffR/pfRR/pRRR);
-  // normal = Gauss-Newton expected info, censored+laplace = exact censored 2nd derivative.
-  vec dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf;
-  censGradCoefs(censv, limv, fv, yv, Rv, censOpt, nobs,
-                rf, rR, rff, rfR, rRR, dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf);
-  const CensLimMove lm = censLimMove(dvSens, limSens, censv, limv, fv, yv, Rv, nobs, ndir, censOpt);
-  // exact inner Hessian H (eta x eta), N (eta x dir), determinant Ht
-  mat H = Oi, Ht = Oi, N(neta, ndir, fill::zeros);
-  for (int l = 0; l < neta; l++) {
-    for (int m = 0; m < neta; m++) {
-      double sh = 0.0, sht = 0.0;
-      for (int o = 0; o < nobs; o++) {
-        sh += rff[o] * a(o, l) * a(o, m) + rfR[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-          rRR[o] * aR(o, l) * aR(o, m) + rf[o] * A(o, l, m) + rR[o] * AR(o, l, m);
-        sht += dff[o] * a(o, l) * a(o, m) + dfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-          drr[o] * aR(o, l) * aR(o, m);
-      }
-      H(l, m) += sh; Ht(l, m) += sht;
-    }
-    for (int d = 0; d < ndir; d++) {
-      double s = 0.0;
-      for (int o = 0; o < nobs; o++) {
-        double ad = hasDv ? a(o, d) - dvSens(o, d) : a(o, d);  // residual pred sensitivity
-        s += rff[o] * a(o, l) * ad + rfR[o] * (a(o, l) * aR(o, d) + aR(o, l) * ad) +
-          rRR[o] * aR(o, l) * aR(o, d) + rf[o] * A(o, l, d) + rR[o] * AR(o, l, d);
-        s += (lm.fL[o] * a(o, l) + lm.rL[o] * aR(o, l)) * lm.e(o, d);
-      }
-      N(l, d) = s;
-    }
-  }
-  mat HiM = inv(H), Hti = inv(Ht);
-  // eta x sigma block (df/dsigma=0)
-  mat Nsg(neta, nsg, fill::zeros);
-  for (int l = 0; l < neta; l++)
-    for (int k = 0; k < nsg; k++) {
-      int c = sigCol[k] - 1; double s = 0.0;
-      for (int o = 0; o < nobs; o++)
-        s += rfR[o] * a(o, l) * Rsig(o, c) + rRR[o] * aR(o, l) * Rsig(o, c) + rR[o] * RsigDir(o, l, c);
-      Nsg(l, k) = s;
-    }
-  // dHt/d(direction s) (moving mode s=eta and explicit theta columns)
-  // d(dff)/ddir_s = pfff*a(s) + pffR*aR(s); d(dfr)/ddir_s = pfrf*a(s) + pfRR*aR(s);
-  // d(drr)/ddir_s = pfRR*a(s) + pRRR*aR(s)  (coeff (f,R) partials chained through dir s).
-  // The f-partial of dfr is pfrf, not pffR -- they differ for the Gauss-Newton
-  // determinant, where dfr is identically zero (see censGradCoefs).
-  // These are indexed (o, s) only, so compute them once per s instead of inside the l/m
-  // loops, which recomputed them neta^2 times per (s, o).  The sum over o is untouched, so
-  // the result is bit-identical.
-  std::vector<mat> dHtD(ndir);
-  vec ddff(nobs), ddfr(nobs), ddrr(nobs);
-  for (int s = 0; s < ndir; s++) {
-    for (int o = 0; o < nobs; o++) {
-      ddff[o] = pfff[o] * a(o, s) + pffR[o] * aR(o, s);
-      ddfr[o] = pfrf[o] * a(o, s) + pfRR[o] * aR(o, s);
-      ddrr[o] = pfRR[o] * a(o, s) + pRRR[o] * aR(o, s);
-      ddff[o] += lm.ffL[o] * lm.e(o, s); ddfr[o] += lm.frL[o] * lm.e(o, s); ddrr[o] += lm.rrL[o] * lm.e(o, s);
-    }
-    mat D(neta, neta, fill::zeros);
-    for (int l = 0; l < neta; l++)
-      for (int m = 0; m < neta; m++) {
-        double v = 0.0;
-        for (int o = 0; o < nobs; o++) {
-          v += ddff[o] * a(o, l) * a(o, m) + dff[o] * (A(o, l, s) * a(o, m) + a(o, l) * A(o, m, s)) +
-            ddfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-            dfr[o] * (A(o, l, s) * aR(o, m) + a(o, l) * AR(o, m, s) + AR(o, l, s) * a(o, m) + aR(o, l) * A(o, m, s)) +
-            ddrr[o] * aR(o, l) * aR(o, m) + drr[o] * (AR(o, l, s) * aR(o, m) + aR(o, l) * AR(o, m, s));
-        }
-        D(l, m) = v;
-      }
-    dHtD[s] = D;
-  }
-  // dHt/dsigma_k (df/dsigma=0)
-  // sigma moves R only: d(dff)/dsig = pffR*Rsig, d(dfr)/dsig = pfRR*Rsig,
-  // d(drr)/dsig = pRRR*Rsig; aR moves via RsigDir, a is fixed.  As in dHtD these are
-  // indexed (o, k) only, so compute them once per k -- bit-identical, the o sum is untouched.
-  std::vector<mat> dHtSg(nsg);
-  vec sdff(nobs), sdfr(nobs), sdrr(nobs);
-  for (int k = 0; k < nsg; k++) {
-    int c = sigCol[k] - 1; mat D(neta, neta, fill::zeros);
-    for (int o = 0; o < nobs; o++) {
-      sdff[o] = pffR[o] * Rsig(o, c); sdfr[o] = pfRR[o] * Rsig(o, c); sdrr[o] = pRRR[o] * Rsig(o, c);
-    }
-    for (int l = 0; l < neta; l++)
-      for (int m = 0; m < neta; m++) {
-        double v = 0.0;
-        for (int o = 0; o < nobs; o++) {
-          v += sdff[o] * a(o, l) * a(o, m) +
-            sdfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-            dfr[o] * (a(o, l) * RsigDir(o, m, c) + RsigDir(o, l, c) * a(o, m)) +
-            sdrr[o] * aR(o, l) * aR(o, m) + drr[o] * (RsigDir(o, l, c) * aR(o, m) + aR(o, l) * RsigDir(o, m, c));
-        }
-        D(l, m) = v;
-      }
-    dHtSg[k] = D;
-  }
+  FoceiEtaBlock B;
+  foceiEtaBlockFill(B, a, A, aR, AR, Rsig, RsigDir, dvSens, limSens, censv, limv, censOpt, fv, yv, Rv, Oi, sigCol, nsg);
+  const vec &rf = B.rf, &rR = B.rR;
+  const CensLimMove &lm = B.lm;
+  const mat &N = B.N, &Nsg = B.Nsg;
+  const std::vector<mat> &dHtD = B.dHtD, &dHtSg = B.dHtSg;
+  mat HiM = inv(B.H), Hti = inv(B.Ht);
   auto Mcol = [&](int pp) {
     vec r(neta, fill::zeros);
     if (pp < nth) r = N.col(dirTh[pp] - 1);
@@ -286,9 +327,7 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
     mat dHtStar; double dPhi;
     if (pp < nth) {
       int d = dirTh[pp] - 1; dHtStar = dHtD[d];
-      double s = 0.0; for (int o = 0; o < nobs; o++)
-        s += rf[o] * (hasDv ? a(o, d) - dvSens(o, d) : a(o, d)) + rR[o] * aR(o, d) + lm.L[o] * lm.e(o, d);
-      dPhi = s;
+      dPhi = foceiThetaDPhi(rf, rR, lm, a, aR, dvSens, hasDv, d, nobs);
     } else if (pp < nth + nsg) {
       int c = sigCol[pp - nth] - 1; dHtStar = dHtSg[pp - nth];
       double s = 0.0; for (int o = 0; o < nobs; o++) s += rR[o] * Rsig(o, c);
@@ -1302,49 +1341,14 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
   return R;
 }
 
-void foceiHessianSweepSeedsFoce(const arma::mat& a, const arma::cube& A,
-                                const arma::ivec& censv, const arma::vec& limv,
-                                const arma::vec& fv, const arma::vec& yv, const arma::vec& R0v,
-                                const arma::mat& Oi, int neta,
-                                arma::vec& gam, arma::vec& del, arma::mat& alpha) {
-  const int nobs = (int)a.n_rows;
-  vec res = yv - fv;
-  vec rf = -res / R0v, rR = 0.5 * (1.0 / R0v - square(res) / square(R0v));
-  vec rff = 1.0 / R0v, rfR = res / square(R0v), rRR = 0.5 * (-1.0 / square(R0v) + 2.0 * square(res) / pow(R0v, 3));
-  vec rffR = -1.0 / square(R0v), rfRR = -2.0 * res / pow(R0v, 3), rRRR = arma::zeros<arma::vec>(nobs), rfff;
-  censScoreCoefs(censv, limv, fv, yv, R0v, nobs, rf, rR, rff, rfR, rRR, rffR, rfRR, rRRR, rfff);
-  vec iR = 1.0 / R0v;
-  mat ae = a.cols(0, neta - 1);
-  mat Hf = Oi, Ht = Oi + ae.t() * (ae.each_col() % iR);
-  for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) {
-    double v = 0.0;
-    for (int o = 0; o < nobs; o++) v += rff[o] * a(o, l) * a(o, m) + rf[o] * A(o, l, m);
-    Hf(l, m) += v;
-  }
-  mat Hti = inv(Ht);
-  vec Cen(neta);
-  for (int l = 0; l < neta; l++) {
-    mat D(neta, neta, fill::zeros);
-    for (int m = 0; m < neta; m++) for (int n = 0; n < neta; n++) {
-      double v = 0.0;
-      for (int o = 0; o < nobs; o++) v += (A(o, m, l) * a(o, n) + a(o, m) * A(o, n, l)) * iR[o];
-      D(m, n) = v;
-    }
-    Cen[l] = 0.5 * trace(Hti * D);
-  }
-  vec lam = solve(Hf.t(), Cen);
-  mat Ha = ae * Hti;
-  vec la = ae * lam;
-  gam = rf - la % rff;
-  del = rR - 0.5 * sum(Ha % ae, 1) % square(iR) - la % rfR;
-  alpha = Ha.each_col() % iR - rf * lam.t();
-}
-
-void foceiHessianSweepSeedsFocePlus(const arma::mat& a, const arma::cube& A, const arma::mat& aR,
-                                    const arma::ivec& censv, const arma::vec& limv,
-                                    const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
-                                    const arma::mat& Oi, int neta,
-                                    arma::vec& gam, arma::vec& del, arma::mat& alpha) {
+// Shared body of the two Hessian-sweep seed kernels.  aRe == nullptr: frozen-R FOCE;
+// otherwise the R-dependent FOCE+ kernel, which adds the aRe terms to Hf, to the Cen
+// trace matrix D and to the right-hand side of the lambda solve.
+static void foceiSeedsImpl(const arma::mat& a, const arma::cube& A, const arma::mat* aRe,
+                           const arma::ivec& censv, const arma::vec& limv,
+                           const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                           const arma::mat& Oi, int neta,
+                           arma::vec& gam, arma::vec& del, arma::mat& alpha) {
   const int nobs = (int)a.n_rows;
   vec res = yv - fv;
   vec rf = -res / Rv, rR = 0.5 * (1.0 / Rv - square(res) / square(Rv));
@@ -1352,11 +1356,12 @@ void foceiHessianSweepSeedsFocePlus(const arma::mat& a, const arma::cube& A, con
   vec rffR = -1.0 / square(Rv), rfRR = -2.0 * res / pow(Rv, 3), rRRR = arma::zeros<arma::vec>(nobs), rfff;
   censScoreCoefs(censv, limv, fv, yv, Rv, nobs, rf, rR, rff, rfR, rRR, rffR, rfRR, rRRR, rfff);
   vec iR = 1.0 / Rv;
-  mat ae = a.cols(0, neta - 1), aRe = aR.cols(0, neta - 1);
+  mat ae = a.cols(0, neta - 1);
   mat Hf = Oi, Ht = Oi + ae.t() * (ae.each_col() % iR);
   for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) {
     double v = 0.0;
-    for (int o = 0; o < nobs; o++) v += rff[o] * a(o, l) * a(o, m) + rf[o] * A(o, l, m) + rfR[o] * a(o, l) * aRe(o, m);
+    for (int o = 0; o < nobs; o++)
+      v += rff[o] * a(o, l) * a(o, m) + rf[o] * A(o, l, m) + (aRe ? rfR[o] * a(o, l) * (*aRe)(o, m) : 0.0);
     Hf(l, m) += v;
   }
   mat Hti = inv(Ht);
@@ -1366,18 +1371,35 @@ void foceiHessianSweepSeedsFocePlus(const arma::mat& a, const arma::cube& A, con
     for (int m = 0; m < neta; m++) for (int n = 0; n < neta; n++) {
       double v = 0.0;
       for (int o = 0; o < nobs; o++)
-        v += (A(o, m, l) * a(o, n) + a(o, m) * A(o, n, l)) * iR[o] - a(o, m) * a(o, n) * aRe(o, l) * iR[o] * iR[o];
+        v += (A(o, m, l) * a(o, n) + a(o, m) * A(o, n, l)) * iR[o] -
+          (aRe ? a(o, m) * a(o, n) * (*aRe)(o, l) * iR[o] * iR[o] : 0.0);
       D(m, n) = v;
     }
     Cen[l] = 0.5 * trace(Hti * D);
   }
-  vec gPhi = aRe.t() * rR;
-  vec lam = solve(Hf.t(), gPhi + Cen);
+  if (aRe) Cen += aRe->cols(0, neta - 1).t() * rR;
+  vec lam = solve(Hf.t(), Cen);
   mat Ha = ae * Hti;
   vec la = ae * lam;
   gam = rf - la % rff;
   del = rR - 0.5 * sum(Ha % ae, 1) % square(iR) - la % rfR;
   alpha = Ha.each_col() % iR - rf * lam.t();
+}
+
+void foceiHessianSweepSeedsFoce(const arma::mat& a, const arma::cube& A,
+                                const arma::ivec& censv, const arma::vec& limv,
+                                const arma::vec& fv, const arma::vec& yv, const arma::vec& R0v,
+                                const arma::mat& Oi, int neta,
+                                arma::vec& gam, arma::vec& del, arma::mat& alpha) {
+  foceiSeedsImpl(a, A, nullptr, censv, limv, fv, yv, R0v, Oi, neta, gam, del, alpha);
+}
+
+void foceiHessianSweepSeedsFocePlus(const arma::mat& a, const arma::cube& A, const arma::mat& aR,
+                                    const arma::ivec& censv, const arma::vec& limv,
+                                    const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                                    const arma::mat& Oi, int neta,
+                                    arma::vec& gam, arma::vec& del, arma::mat& alpha) {
+  foceiSeedsImpl(a, A, &aR, censv, limv, fv, yv, Rv, Oi, neta, gam, del, alpha);
 }
 
 // Batched (f,R) FOCE observed-information R summed over ALL subjects in one OpenMP call.
@@ -1441,8 +1463,7 @@ arma::mat foceiRAllFoceFR_(const arma::mat& a, const arma::cube& A, const arma::
 // for FOCEI: the determinant Ht is the Gauss-Newton form (calcEtaHessian contracts only
 // a/rp, no d2f/deta2), so d(log|Ht|)/dtheta needs only d2f/(deta dtheta).
 //
-// The eta-hat block MIRRORS foceiGradSubjectFR_ rather than refactoring that merged,
-// validated kernel; the nAGQ=1 identity test guards the duplication against drift.
+// The eta-hat block is shared with foceiGradSubjectFR_ (foceiEtaBlockFill).
 // Node arrays are node-major: node k occupies rows k*nobs .. k*nobs+nobs-1; y is
 // node-invariant. Censored rows use the same likelihood and partials as the inner solve.
 void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
@@ -1464,89 +1485,14 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
   const int ndir = (int)a.n_cols;
   const int np = nth + nsg + nom;
   const int nn = (int)qx.n_rows;
-  // ---- eta-hat block (mirrors foceiGradSubjectFR_) ----
+  // ---- eta-hat block (shared with foceiGradSubjectFR_) ----
   vec res = yv - fv;
-  vec rf = -res / Rv, rR = 0.5 * (1.0 / Rv - square(res) / square(Rv));
-  vec rff = 1.0 / Rv, rfR = res / square(Rv), rRR = 0.5 * (-1.0 / square(Rv) + 2.0 * square(res) / pow(Rv, 3));
-  vec dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf;
-  censGradCoefs(censv, limv, fv, yv, Rv, censOpt, nobs,
-                rf, rR, rff, rfR, rRR, dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf);
-  mat H = Oi, Ht = Oi, N(neta, ndir, fill::zeros);
-  for (int l = 0; l < neta; l++) {
-    for (int m = 0; m < neta; m++) {
-      double sh = 0.0, sht = 0.0;
-      for (int o = 0; o < nobs; o++) {
-        sh += rff[o] * a(o, l) * a(o, m) + rfR[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-          rRR[o] * aR(o, l) * aR(o, m) + rf[o] * A(o, l, m) + rR[o] * AR(o, l, m);
-        sht += dff[o] * a(o, l) * a(o, m) + dfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-          drr[o] * aR(o, l) * aR(o, m);
-      }
-      H(l, m) += sh; Ht(l, m) += sht;
-    }
-    for (int d = 0; d < ndir; d++) {
-      double s = 0.0;
-      for (int o = 0; o < nobs; o++)
-        s += rff[o] * a(o, l) * a(o, d) + rfR[o] * (a(o, l) * aR(o, d) + aR(o, l) * a(o, d)) +
-          rRR[o] * aR(o, l) * aR(o, d) + rf[o] * A(o, l, d) + rR[o] * AR(o, l, d);
-      N(l, d) = s;
-    }
-  }
+  FoceiEtaBlock B;
+  foceiEtaBlockFill(B, a, A, aR, AR, Rsig, RsigDir, mat(), mat(), censv, limv, censOpt, fv, yv, Rv, Oi, sigCol, nsg);
+  const mat &Ht = B.Ht, &N = B.N, &Nsg = B.Nsg;
+  const std::vector<mat> &dHtD = B.dHtD, &dHtSg = B.dHtSg;
   mat HiM, Hti;
-  if (!inv(HiM, H) || !inv(Hti, Ht)) return;
-  mat Nsg(neta, nsg, fill::zeros);
-  for (int l = 0; l < neta; l++)
-    for (int k = 0; k < nsg; k++) {
-      int c = sigCol[k] - 1; double s = 0.0;
-      for (int o = 0; o < nobs; o++)
-        s += rfR[o] * a(o, l) * Rsig(o, c) + rRR[o] * aR(o, l) * Rsig(o, c) + rR[o] * RsigDir(o, l, c);
-      Nsg(l, k) = s;
-    }
-  // hoisted exactly as in foceiGradSubjectFR_: indexed (o, s) only, so computed once per
-  // direction rather than neta^2 times per (s, o).  Kept identical to that kernel on
-  // purpose -- this block mirrors it, and the nAGQ=1 identity test only guards the
-  // numerics, not the shape.
-  std::vector<mat> dHtD(ndir);
-  vec ddff(nobs), ddfr(nobs), ddrr(nobs);
-  for (int s = 0; s < ndir; s++) {
-    for (int o = 0; o < nobs; o++) {
-      ddff[o] = pfff[o] * a(o, s) + pffR[o] * aR(o, s);
-      ddfr[o] = pfrf[o] * a(o, s) + pfRR[o] * aR(o, s);
-      ddrr[o] = pfRR[o] * a(o, s) + pRRR[o] * aR(o, s);
-    }
-    mat D(neta, neta, fill::zeros);
-    for (int l = 0; l < neta; l++)
-      for (int m = 0; m < neta; m++) {
-        double v = 0.0;
-        for (int o = 0; o < nobs; o++) {
-          v += ddff[o] * a(o, l) * a(o, m) + dff[o] * (A(o, l, s) * a(o, m) + a(o, l) * A(o, m, s)) +
-            ddfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-            dfr[o] * (A(o, l, s) * aR(o, m) + a(o, l) * AR(o, m, s) + AR(o, l, s) * a(o, m) + aR(o, l) * A(o, m, s)) +
-            ddrr[o] * aR(o, l) * aR(o, m) + drr[o] * (AR(o, l, s) * aR(o, m) + aR(o, l) * AR(o, m, s));
-        }
-        D(l, m) = v;
-      }
-    dHtD[s] = D;
-  }
-  std::vector<mat> dHtSg(nsg);
-  vec sdff(nobs), sdfr(nobs), sdrr(nobs);
-  for (int k = 0; k < nsg; k++) {
-    int c = sigCol[k] - 1; mat D(neta, neta, fill::zeros);
-    for (int o = 0; o < nobs; o++) {
-      sdff[o] = pffR[o] * Rsig(o, c); sdfr[o] = pfRR[o] * Rsig(o, c); sdrr[o] = pRRR[o] * Rsig(o, c);
-    }
-    for (int l = 0; l < neta; l++)
-      for (int m = 0; m < neta; m++) {
-        double v = 0.0;
-        for (int o = 0; o < nobs; o++) {
-          v += sdff[o] * a(o, l) * a(o, m) +
-            sdfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-            dfr[o] * (a(o, l) * RsigDir(o, m, c) + RsigDir(o, l, c) * a(o, m)) +
-            sdrr[o] * aR(o, l) * aR(o, m) + drr[o] * (RsigDir(o, l, c) * aR(o, m) + aR(o, l) * RsigDir(o, m, c));
-        }
-        D(l, m) = v;
-      }
-    dHtSg[k] = D;
-  }
+  if (!inv(HiM, B.H) || !inv(Hti, Ht)) return;
   auto Mcol = [&](int pp) {
     vec r(neta, fill::zeros);
     if (pp < nth) r = N.col(dirTh[pp] - 1);
