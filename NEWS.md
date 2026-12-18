@@ -74,8 +74,9 @@
   or an additive sd computed in the model (which may read an eta), now gets the
   analytic outer gradient.  Every node holds R at its eta = 0 value with the
   sensitivities of the eta = 0 solve, as the objective does (#2088).  The exact
-  outer Hessian of `outerOpt = "trust"` and the one-sweep Hessian serve these
-  fits too.
+  outer Hessian of `outerOpt = "trust"` serves these fits too, and so does the
+  one-sweep Hessian, except for an sd scaled by a theta outside the exponent
+  (`add.sd * exp(eta.sd)`).
 
 ## Performance
 
