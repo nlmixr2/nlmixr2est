@@ -791,8 +791,30 @@ nmTest({
         cp ~ prop(prop.sd)
       })
     }
+    # an additive sd computed in the model, reading an eta: R0 still moves with that eta's theta
+    .etaSd <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.sd ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        sd <- add.sd * exp(eta.sd)
+        cp <- center / v
+        cp ~ add(sd)
+      })
+    }
     # R frozen at eta = 0: the node, mode and eta = 0 trajectories each get their own sweep
-    for (.m in list(.prop, .sweepModel)) {
+    for (.m in list(.prop, .sweepModel, .etaSd)) {
       .on <- .sweepProbe(TRUE, "agq", agqControl, model = .m, nAGQ = 3L, interaction = FALSE)
       .off <- .sweepProbe(FALSE, "agq", agqControl, model = .m, nAGQ = 3L, interaction = FALSE)
       expect_false(any(grepl("outer Hessian sweep", .on$msg, fixed = TRUE)))
