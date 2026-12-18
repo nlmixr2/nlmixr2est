@@ -1440,7 +1440,8 @@
 #'   formed with rxode2's discrete adjoint instead of forward sensitivities in
 #'   the structural parameters (`fast = TRUE` and `etaPolish = "none"` unless
 #'   given; the default outer optimizer is then `"nlminb"`; `est = "afoceif"` is
-#'   `est = "focei"` with this on).  The model is
+#'   `est = "focei"` with this on, where a `fast` or `etaPolish` equal to its
+#'   default also takes the adjoint default).  The model is
 #'   solved once by liblsoda for the states and their random-effect sensitivities
 #'   with the steps recorded; one backward sweep over exactly those steps (the
 #'   reversal of the solver's own steps) gives the exact inner Hessian, the

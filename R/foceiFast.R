@@ -98,6 +98,18 @@ attr(nlmixr2Est.focepf, "iov") <- TRUE
     for (.n in intersect(c("fast", "etaPolish"), names(.l))) {
       if (identical(.l[[.n]], .plain[[.n]])) .l[[.n]] <- NULL
     }
+    if (inherits(control[[1]], "foceiControl")) {
+      # a built control holds every field: record only the arguments that differ from the defaults, as a direct
+      # call does, so the undo rebuild and the deparse never carry derived fields (e.g. `outerOptFun`)
+      .args <- intersect(setdiff(names(formals(foceiControl)), c("...", "adjointGrad", "outerOpt")), names(.l))
+      .keep <- vapply(.args, function(.n) !identical(.l[[.n]], .plain[[.n]]), logical(1))
+      .pass <- .l[.args[.keep]]
+      # a built control stores outerOpt as the C++ index; the optimizer asked for is outerOptTxt
+      if (!is.null(.l$outerOptTxt) && !isTRUE(.l$outerOptDefault)) {
+        .pass$outerOpt <- if (identical(.l$outerOptTxt, "custom")) .l$outerOptFun else .l$outerOptTxt
+      }
+      .l$adjointPassed <- .pass
+    }
   }
   .l$adjointGrad <- TRUE
   do.call(foceiControl, .l)

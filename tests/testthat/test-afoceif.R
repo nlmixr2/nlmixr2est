@@ -10,6 +10,13 @@ nmTest({
       expect_identical(.ctl$etaPolish, "none")
       expect_true(.ctl$fast)
     }
+    # a built control with an explicit outerOpt records only what was asked for, and deparses
+    .ctl <- getValidNlmixrCtl(structure(
+      list(foceiControl(print = 0L, outerOpt = "nlminb")),
+      class = c("afoceif", "getValidNlmixrControl")
+    ))
+    expect_identical(.ctl$adjointPassed, list(outerOpt = "nlminb"))
+    expect_true(inherits(eval(rxode2::rxUiDeparse(.ctl, "ctl")[[3]]), "foceiControl"))
     .one <- function() {
       ini({
         tka <- 0.45; tcl <- 1; tv <- 3.45
@@ -35,5 +42,9 @@ nmTest({
     expect_equal(.b$objf, .ref$objf, tolerance = 1e-8)
     expect_equal(.a$env$est, "focei")
     expect_true(.a$control$adjointGrad)
+    # the adjoint route ran, not a decline to the forward gradient
+    expect_gt(.ref$env$nAdjSeeded, 0L)
+    expect_gt(.a$env$nAdjSeeded, 0L)
+    expect_gt(.b$env$nAdjSeeded, 0L)
   })
 })
