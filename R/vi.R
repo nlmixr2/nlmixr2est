@@ -47,6 +47,7 @@
   .ob <- .omegaBlockFromIniDf(.ui$iniDf, .foceiEtaThetaMap(.ui)$etaNames)
   .env$adviOmegaMat <- .ob$mat
   .env$adviOmegaFixMat <- .ob$fixMat
+  .nlmixr2estSetModelBand(.env$model, .env$control$rxControl)
   vaeInnerSetup_(.env)
   .env
 }
