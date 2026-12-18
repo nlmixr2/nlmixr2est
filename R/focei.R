@@ -4582,6 +4582,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # (a model without etas has no inner model: its table build has nothing to hand over)
   # (every peer model reads its parameters by position from the pool's vector: the pool model declares each one a peer's
   # text reads, so a peer's DV, CMT or covariate is not read past the subject's slice)
+  # (cleared on exit too: an interrupted build must not hand this model's order to a later fit)
+  on.exit(nlmixr2global$foceiPoolParams <- NULL, add = TRUE)
   nlmixr2global$foceiPoolParams <- .foceiPoolParams(
     if (is.null(innerHess2)) inner else innerHess2,
     inner,
