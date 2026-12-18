@@ -115,7 +115,48 @@
   !(length(.w) == 1L && isTRUE(.iniDf$fix[.w]) && isTRUE(.iniDf$est[.w] == 1))
 }
 
-#' Warn when a log/Box-Cox endpoint has non-positive observed DV
+#' Is this endpoint's transform bounded to (trLow, trHi)?
+#'
+#' @param pred1 one row of the ui's `predDf`
+#' @return logical
+#' @noRd
+.nlmixrEndpointBoundedDv <- function(pred1) {
+  grepl("^(logit|probit)", as.character(pred1$transform))
+}
+
+#' Warn when a bounded (logit/probit) endpoint has observed DV outside bounds
+#'
+#' @param pred1 one row of the ui's `predDf`
+#' @param dv the DV column
+#' @param rows the endpoint's uncensored observation rows
+#' @return nothing; called for its warning
+#' @noRd
+.nlmixrBoundedDvWarn <- function(pred1, dv, rows) {
+  .lo <- as.numeric(pred1$trLow)
+  .hi <- as.numeric(pred1$trHi)
+  .n <- sum(rows & (dv <= .lo | dv >= .hi))
+  if (.n > 0L) {
+    warning(
+      .n,
+      " DV outside (",
+      format(.lo),
+      ", ",
+      format(.hi),
+      ") on ",
+      as.character(pred1$transform),
+      " endpoint '",
+      pred1$cond,
+      "'",
+      call. = FALSE
+    )
+  }
+  invisible()
+}
+
+#' Warn when an endpoint has observed DV outside its transform's domain
+#'
+#' A logit/probit endpoint's domain is `(trLow, trHi)`; outside it the
+#' transform is `NaN`, so those DV are counted and warned about (#1674).
 #'
 #' `lnorm()` and `boxCox()` clamp a non-positive DV to a tiny positive value,
 #' silently distorting the objective.  With a `dnorm()`, `dt()` or `dcauchy()`
@@ -153,6 +194,10 @@
   }
   for (.i in seq_len(nrow(.predDf))) {
     .pred1 <- .predDf[.i, ]
+    if (.nlmixrEndpointBoundedDv(.pred1)) {
+      .nlmixrBoundedDvWarn(.pred1, .dv, .nlmixrDataEndpointRows(data, .predDf, .i, .obs))
+      next
+    }
     if (!.nlmixrEndpointNeedsPositiveDv(ui, .pred1)) {
       next
     }

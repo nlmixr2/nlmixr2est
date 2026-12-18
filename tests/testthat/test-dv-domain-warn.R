@@ -134,4 +134,79 @@ nmTest({
       )
     }
   })
+  # observed DV outside a logit/probit endpoint's (trLow, trHi) is NaN (#1674)
+  .mkB <- function(err) {
+    rxode2::rxode2(eval(parse(text = paste0(
+      "function() {ini({tp <- 0; add.sd <- 0.1;",
+      if (grepl("lam", err)) "lam <- 0.5",
+      "});",
+      "model({p <- expit(tp);",
+      err,
+      "})}"
+    ))))
+  }
+  .dB <- data.frame(ID = 1, TIME = 1:6, DV = c(0.2, 0, 1, 1.5, 0.5, 0.9))
+
+  test_that("logit/probit endpoints warn with the count of DV outside bounds", {
+    .msg <- "^3 DV outside \\(0, 1\\) on logit endpoint 'p'$"
+    expect_warning(.run(.mkB("p ~ logitNorm(add.sd, 0, 1)"), .dB), .msg)
+    .comb <- c(
+      "logit + yeoJohnson" = "logitNorm(NA, 0.1, 1) + yeoJohnson(lam)",
+      "logit + boxCox" = "logitNorm(NA, 0.1, 1) + boxCox(lam)",
+      "probit + yeoJohnson" = "probitNorm(NA, 0.1, 1) + yeoJohnson(lam)",
+      "probit + boxCox" = "probitNorm(NA, 0.1, 1) + boxCox(lam)"
+    )
+    for (.tr in names(.comb)) {
+      expect_warning(
+        .run(.mkB(paste0("p ~ add(add.sd) + ", .comb[[.tr]])), .dB),
+        paste0("^3 DV outside \\(0.1, 1\\) on ", gsub("+", "\\+", .tr, fixed = TRUE), " endpoint 'p'$"),
+        info = .tr
+      )
+    }
+    expect_lt(nchar("100000 DV outside (0.001, 1000) on probit + yeoJohnson endpoint 'a_name'"), 75)
+  })
+
+  test_that("logit/probit DV inside the bounds are silent", {
+    .d <- .dB
+    .d$DV <- c(0.2, 0.01, 0.99, 0.5, 0.5, 0.9)
+    expect_no_warning(.run(.mkB("p ~ logitNorm(add.sd, 0, 1)"), .d))
+    expect_no_warning(.run(.mkB("p ~ logitNorm(add.sd, 0, 1)"), .dB, "rxSolve"))
+  })
+
+  test_that("probitNorm() uses its own bounds", {
+    .ui <- .mkB("p ~ probitNorm(add.sd, -1, 3)")
+    expect_no_warning(.run(.ui, .dB))
+    .d <- .dB
+    .d$DV <- c(-1, 3, 2.9, -0.9, 4, 0.5)
+    expect_warning(.run(.ui, .d), "^3 DV outside \\(-1, 3\\) on probit endpoint 'p'$")
+  })
+
+  test_that("censored logit/probit rows are not counted", {
+    .d <- .dB
+    .d$CENS <- c(0, 1, -1, 1, 0, 0)
+    expect_no_warning(.run(.mkB("p ~ logitNorm(add.sd, 0, 1)"), .d))
+    .d$CENS[4] <- 0
+    expect_warning(.run(.mkB("p ~ logitNorm(add.sd, 0, 1)"), .d), "^1 DV outside")
+  })
+
+  test_that("a logit endpoint among several is matched by CMT or DVID", {
+    .two <- rxode2::rxode2(function() {
+      ini({
+        tv <- 0
+        a1 <- 0.7
+        a2 <- 0.7
+      })
+      model({
+        e1 <- tv
+        e1 ~ add(a1)
+        e2 <- expit(tv)
+        e2 ~ logitNorm(a2, 0, 1)
+      })
+    })
+    .d <- data.frame(ID = 1, TIME = 1:4, DV = c(-1, 2, 0.5, 1), CMT = c("e1", "e1", "e2", "e2"))
+    expect_warning(.run(.two, .d), "^1 DV outside \\(0, 1\\) on logit endpoint 'e2'$")
+    .d$CMT <- NULL
+    .d$DVID <- c(1, 1, 2, 2)
+    expect_warning(.run(.two, .d), "^1 DV outside \\(0, 1\\) on logit endpoint 'e2'$")
+  })
 })

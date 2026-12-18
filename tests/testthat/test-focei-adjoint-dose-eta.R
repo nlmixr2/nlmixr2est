@@ -77,7 +77,7 @@ nmTest({
     )
   }
   .fit <- function(mod, dat, adj, ...) suppressMessages(suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(adj, ...))))
-  .check <- function(mod, dat) {
+  .check <- function(mod, dat, etaTol = 1e-6) {
     .f0 <- .fit(mod, dat, FALSE)
     .f1 <- .fit(mod, dat, TRUE)
     .g0 <- .foceiGradDirect(.f0)
@@ -86,7 +86,7 @@ nmTest({
     expect_gt(.f1$env$nAdjSeeded, 0L)
     expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-7)
     expect_equal(.f1$objf, .f0$objf, tolerance = 1e-7)
-    expect_equal(as.matrix(.f1$etaMat), as.matrix(.f0$etaMat), tolerance = 1e-6, ignore_attr = TRUE)
+    expect_equal(as.matrix(.f1$etaMat), as.matrix(.f0$etaMat), tolerance = etaTol, ignore_attr = TRUE)
     .f1
   }
 
@@ -168,6 +168,175 @@ nmTest({
       1L
     )
     expect_equal(.f$env$nAdjSeeded, 0L)
+  })
+
+  # a bolus into depot at 0 and an infusion (rate `rate`) into center at 12; the residual draws are threefry's
+  .simMixed <- function(mod, rate = 50, ss = 0L, n = 8L, dur = 0) {
+    .ev <- data.frame(
+      TIME = c(0, 12),
+      EVID = 1L,
+      AMT = 100,
+      CMT = c("depot", "center"),
+      RATE = c(0, rate),
+      DUR = c(0, dur),
+      SS = ss,
+      II = if (ss) 24 else 0
+    )
+    .obs <- data.frame(
+      TIME = c(0.5, 1, 2, 4, 8, 13, 14, 16, 20, 30),
+      EVID = 0L,
+      AMT = 0,
+      CMT = "center",
+      RATE = 0,
+      DUR = 0
+    )
+    .obs$SS <- 0L
+    .obs$II <- 0
+    .d <- do.call(rbind, lapply(seq_len(n), function(.i) cbind(ID = .i, rbind(.ev, .obs), DV = NA_real_)))
+    .cp <- rxode2::rxWithSeed(5, {
+      .s <- suppressWarnings(suppressMessages(rxode2::rxSolve(mod, .d, returnType = "data.frame", addDosing = FALSE)))
+      .s$cp + rxode2::rxnorm(0, 0.2, nrow(.s))
+    })
+    .d$DV[.d$EVID == 0L] <- pmax(.cp, 1e-3)
+    .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+  }
+
+  # the adjoint gradient in `th` against Richardson differences of the re-converged objective
+  .checkFd <- function(mod, dat, th, ...) {
+    .f <- .check(mod, dat, ...)
+    .t0 <- .f$theta
+    .cd <- function(hs) {
+      .hh <- hs * max(abs(.t0[[th]]), 1)
+      .up <- .dn <- .t0[th]
+      .up[] <- .t0[[th]] + .hh
+      .dn[] <- .t0[[th]] - .hh
+      (nlmixr2ObjGrad(.f, theta = .up)$objective - nlmixr2ObjGrad(.f, theta = .dn)$objective) / (2 * .hh)
+    }
+    .g <- .foceiGradDirect(.f)[[th]]
+    expect_lt(abs((4 * .cd(5e-4) - .cd(1e-3)) / 3 - .g) / abs(.g), 1e-5)
+  }
+
+  test_that("bolus and infusion records into different compartments: the eta's compartment decides", {
+    .skipDisc()
+    skip_if_not(.foceiAdjointDoseCaps()[["etaRateDur"]], "this rxode2 does not report the capability")
+    .e3 <- function(e) paste0("eta.cl ~ 0.1; eta.v ~ 0.08; ", e, " ~ 0.1")
+    .mF <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", "tf <- 0.4", .e3("eta.f"))
+    .mL <- .pk("alag(depot) <- exp(tlag + eta.lag)", "tlag <- -1", .e3("eta.lag"))
+    .mR <- .pk("rate(center) <- exp(trate + eta.r)", "trate <- 3", .e3("eta.r"))
+    .mC <- .pk("f(center) <- exp(tf + eta.f)", "tf <- -0.2", .e3("eta.f"))
+    .checkFd(.mF, .simMixed(.mF), "tf")
+    .checkFd(.mL, .simMixed(.mL), "tlag")
+    .checkFd(.mR, .simMixed(.mR, rate = -1), "trate")
+    if (.foceiAdjointDoseCaps()[["etaFixedRateF"]]) {
+      .checkFd(.mC, .simMixed(.mC), "tf")
+    }
+    .checkFd(.mC, .simMixed(.mC, rate = 0, dur = 2), "tf")
+    # an eta in f() of the bolus compartment next to a modeled-rate infusion into the other
+    .mFr <- .pk(
+      "f(depot) <- 1 / (1 + exp(-(tf + eta.f))); rate(center) <- exp(trate)",
+      "tf <- 0.4; trate <- 3",
+      .e3("eta.f")
+    )
+    .checkFd(.mFr, .simMixed(.mFr, rate = -1), "tf")
+    .checkFd(.mF, .simMixed(.mF, rate = 0, dur = 2), "tf")
+    .checkFd(.mL, .simMixed(.mL, rate = 0, dur = 2), "tlag")
+    # an eta in f() or alag() of depot next to a modeled-rate or modeled-duration infusion into center
+    .mFd <- .pk(
+      "f(depot) <- 1 / (1 + exp(-(tf + eta.f))); dur(center) <- exp(tdur)",
+      "tf <- 0.4; tdur <- 0.5",
+      .e3("eta.f")
+    )
+    .checkFd(.mFd, .simMixed(.mFd, rate = -2), "tf")
+    .mLr <- .pk(
+      "alag(depot) <- exp(tlag + eta.lag); rate(center) <- exp(trate)",
+      "tlag <- -1; trate <- 3",
+      .e3("eta.lag")
+    )
+    .checkFd(.mLr, .simMixed(.mLr, rate = -1), "tlag")
+    .mLd <- .pk(
+      "alag(depot) <- exp(tlag + eta.lag); dur(center) <- exp(tdur)",
+      "tlag <- -1; tdur <- 0.5",
+      .e3("eta.lag")
+    )
+    .checkFd(.mLd, .simMixed(.mLd, rate = -2), "tlag")
+    if (.foceiAdjointDoseCaps()[["etaFRateDur"]]) {
+      .mCr <- .pk("f(center) <- exp(tf + eta.f); rate(center) <- exp(trate)", "tf <- -0.2; trate <- 3", .e3("eta.f"))
+      .checkFd(.mCr, .simMixed(.mCr, rate = -1), "tf")
+    }
+    # the same dose kinds in swapped compartments (a bolus into center, the infusion into depot): its own expansion,
+    # not the cached one of the data above
+    .dS <- .simMixed(.mF)
+    .dS$CMT[.dS$EVID == 1L] <- ifelse(.dS$CMT[.dS$EVID == 1L] == "depot", "center", "depot")
+    # (an infusion into depot: the inner modes agree to where the inner optimizer stops, 2e-6, as with a tight epsilon)
+    .checkFd(.mF, .dS, "tf", etaTol = 1e-5)
+    # classic EVIDs: the compartment from their digits (depot 1, center 2), the 2 h infusion as start and stop records
+    .dc <- .simMixed(.mF)
+    .st <- .dc[.dc$EVID == 1L & .dc$CMT == "center", ]
+    .st$EVID <- 10201L
+    .st$AMT <- 50
+    .sp <- .st
+    .sp$TIME <- .sp$TIME + 2
+    .sp$AMT <- -50
+    .dc$EVID[.dc$EVID == 1L & .dc$CMT == "depot"] <- 101L
+    .dc <- rbind(.dc[!(.dc$EVID == 1L & .dc$CMT == "center"), ], .st, .sp)
+    .dc <- .dc[order(.dc$ID, .dc$TIME, -.dc$EVID), setdiff(names(.dc), c("CMT", "RATE", "DUR", "SS", "II"))]
+    .checkFd(.mF, .dc, "tf")
+    .mD <- .pk("dur(center) <- exp(tdur + eta.d)", "tdur <- 0.5", .e3("eta.d"))
+    .checkFd(.mD, .simMixed(.mD, rate = -2), "tdur")
+    if (all(.foceiAdjointDoseCaps()[c("etaLagInf", "etaLagInfRetrans")])) {
+      .mLc <- .pk("alag(center) <- exp(tlag + eta.lag)", "tlag <- -1", .e3("eta.lag"))
+      .checkFd(.mLc, .simMixed(.mLc), "tlag")
+    }
+    # numeric compartments of a model whose states are numbered center first
+    .mN <- function() {
+      ini({
+        tka <- 0.3
+        tcl <- -1
+        tv <- 1.5
+        tf <- 0.4
+        eta.cl ~ 0.1
+        eta.v ~ 0.08
+        eta.f ~ 0.1
+        add.sd <- 0.2
+        prop.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        f(depot) <- 1 / (1 + exp(-(tf + eta.f)))
+        d/dt(center) <- ka * depot - cl / v * center
+        d/dt(depot) <- -ka * depot
+        cp <- center / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .dN <- .simMixed(.mN)
+    .dN$CMT <- ifelse(.dN$CMT == "depot", 2L, 1L)
+    .checkFd(.mN, .dN, "tf")
+    .declined <- function(dat, why) {
+      .msg <- character(0)
+      .f <- withCallingHandlers(
+        suppressWarnings(nlmixr2(.mF, dat, "focei", .ctl(TRUE))),
+        message = function(m) {
+          .msg <<- c(.msg, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+      expect_equal(sum(grepl(why, .msg, fixed = TRUE)), 1L, info = why)
+      expect_equal(.f$env$nAdjSeeded, 0L, info = why)
+    }
+    .both <- "both bolus and infusion records into a compartment with an eta in its bioavailability or lag"
+    # with steady state the other compartment's infusion counts
+    .declined(.simMixed(.mF, ss = 1L), "a steady-state dose with an eta in a bioavailability or lag is not covered")
+    # an infusion into the eta's own compartment next to its bolus
+    .d <- .simMixed(.mF)
+    .d$CMT[.d$EVID == 1L & .d$TIME == 12] <- "depot"
+    .declined(.d, .both)
+    # a dose without a compartment counts for every compartment
+    .d <- .simMixed(.mF)
+    .d$CMT[.d$EVID == 1L & .d$TIME == 12] <- NA
+    .declined(.d, .both)
   })
 
   test_that("a steady-state bolus with an eta in the bioavailability is covered with rxode2's etaDoseSs, declined and named without", {
