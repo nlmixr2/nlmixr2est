@@ -443,7 +443,9 @@
   for bolus and data-duration infusion records without steady state; no eta in
   the rate or duration of an infusion), steady-state doses (`SS = 1`), several
   endpoints, an eta in an initial condition, a fixed `mtime()` (constants or
-  subject-constant covariates) and FOCE+ are covered.  A fit the
+  subject-constant covariates), FOCE+ and a transformed DV with a fixed
+  transform (`lnorm()`, or `boxCox()`/`yeoJohnson()` with a fixed lambda,
+  #1667) are covered.  A fit the
   route does not cover (another solver, `SS = 2`, a lag time with steady-state
   or additional (`ADDL`) doses, a modeled rate or duration with steady-state
   doses, replace/multiply records, `linCmt()`, `delay()`, an `mtime()` or time
