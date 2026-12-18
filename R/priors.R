@@ -362,10 +362,12 @@
 #' carry no prior, so the gate in `nlmixr2Est()` would see nothing to refuse
 #' and fit as if the prior were absent (#1319).  Only the "none" level is
 #' checked this early: a method that takes theta priors may still accept the
-#' rewrite's magnitude theta.
+#' rewrite's magnitude theta.  A method taking priors as a likelihood penalty
+#' (saem) refuses a prior on an occasion variance, which its rewrite drops.
 #' @param ui rxode2 ui
 #' @param est estimation method name
-#' @param data,control unused; the hook signature
+#' @param data unused; the hook signature
+#' @param control estimation control; `priorMethod = "none"` ignores priors
 #' @return `NULL`, or an error
 #' @noRd
 .nlmixr0preProcessAssertNoPriors <- function(ui, est, data, control) {
@@ -380,6 +382,18 @@
   class(.env) <- est
   if (.nlmixr2PriorSupport(.env) == "none") {
     .nlmixr2AssertPriors(.env)
+  } else if (.likPenaltyPriorViaPenalty(.env) && !identical(control$priorMethod, "none")) {
+    # the penalty route does not carry a prior onto the rewritten occasion etas
+    .iov <- intersect(rxode2::rxUiPriors(ui)$name, ui$iniDf$name[.iovOccRows(ui$iniDf)])
+    if (length(.iov) > 0L) {
+      stop(
+        "prior on an occasion variance not supported with est=\"",
+        est,
+        "\": ",
+        paste(.iov, collapse = ", "),
+        call. = FALSE
+      )
+    }
   }
   NULL
 }

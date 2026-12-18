@@ -8028,6 +8028,31 @@ static inline double foceiPriorObjTerm() {
   return -2.0 * foceiPriorEval(gradTheta);
 }
 
+// Built-in "prior" likelihood penalty: -2*log p(theta, omega) of the
+// rx_prior_spec_t in ctx->data, for methods (saem) whose M-steps take the
+// prior through the penalty table rather than op_focei.priorSpec.
+static double penPriorPop(nlmixrPenPop *p, const nlmixrPenCtx *ctx) {
+  const rx_prior_spec_t *spec = (const rx_prior_spec_t *)ctx->data;
+  if (spec == NULL) return 0.0;
+  const bool om = priorSpecHasOmegaTerm(spec);
+  // an omega prior with no omega to read cannot be evaluated
+  if (om && (p->neta <= 0 || p->omega == NULL)) return R_PosInf;
+  std::vector<double> gTh((size_t)p->ntheta, 0.0);
+  const int ne = om ? p->neta : 0;
+  std::vector<double> gOm((size_t)ne * (size_t)ne, 0.0);
+  double lp = rxPriorLogDensityEval(spec, p->theta, p->ntheta, om ? p->omega : NULL, ne,
+                                    gTh.data(), ne > 0 ? gOm.data() : NULL);
+  if (!std::isfinite(lp)) return R_PosInf;
+  if (p->dObj_dtheta != NULL) {
+    for (int t = 0; t < p->ntheta; ++t) p->dObj_dtheta[t] -= 2.0 * gTh[(size_t)t];
+  }
+  return -2.0 * lp;
+}
+static const nlmixrLikPenalty _penPrior = {
+  NLMIXR_PEN_ABI, NLMIXR_PEN_IN_OBJF, "prior", NULL, penPriorPop, NULL};
+
+extern "C" const nlmixrLikPenalty *nlmixrPenPriorBuiltin(void) { return &_penPrior; }
+
 // -2*d(log p(theta))/dtheta[j], folded into gp -- the analytic outer
 // gradient's optimizer-parameter-indexed, NATURAL-scale accumulator, the
 // same convention gradDirectFdAdd()'s fdg uses ("fdg is d(-2LL_i)/
