@@ -35,7 +35,7 @@ nmTest({
     expect_equal(sort(names(.shared)), sort(names(.plain)))
     for (.n in names(.shared)) {
       .a <- eval(parse(text = .shared[[.n]]), .env)
-      .b <- eval(parse(text = rxode2::rxFromSE(.plain[[.n]])), .env)
+      .b <- eval(parse(text = as.character(.plain[[.n]])), .env)
       expect_equal(.a, .b, tolerance = 1e-12, info = .n)
     }
   })
