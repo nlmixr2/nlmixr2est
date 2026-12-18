@@ -1,0 +1,53 @@
+#' Say once per fit that a requested speed route declined, and keep the reason in the fit
+#'
+#' One shared place for `adjointGrad`, `covGrad`, the outer Hessian sweep (`outerHessianSweep` and its
+#' covariance), `covMethod = "analytic"` and `sensPrune`: the first reason a route gives is written to the fit
+#' control's `declines` (a named list, route to reason), and said once with the route's own message.  The
+#' fit's `$env$declines` holds the list, so a benchmark can check which routes ran without reading messages.
+#' @param where the fit's ui or the finished fit's environment (`NULL`: say it, record nothing)
+#' @param route route name, the name in `declines`
+#' @param why the reason, as one line
+#' @param msg the message to give
+#' @param say give the message (`FALSE`: only record, for a message a callee already gave)
+#' @param fun function that gives the message
+#' @return invisibly `TRUE` when this call gave the reason, `FALSE` when the route had one already
+#' @noRd
+.foceiDecline <- function(where, route, why, msg = sprintf("%s: %s", route, why), say = TRUE, fun = message) {
+  # (the ui keeps the reasons of the set-up; the finished fit's environment keeps the later ones)
+  .ui <- inherits(where, "rxUi")
+  if (!is.null(where)) {
+    .d <- if (.ui) {
+      rxode2::rxGetControl(where, "declines", list())
+    } else {
+      get0("declines", envir = where, ifnotfound = list())
+    }
+    if (!is.null(.d[[route]])) {
+      return(invisible(FALSE))
+    }
+    .d[[route]] <- why
+    if (.ui) rxode2::rxAssignControlValue(where, "declines", .d) else assign("declines", .d, envir = where)
+  }
+  if (say) {
+    fun(msg)
+  }
+  invisible(TRUE)
+}
+
+#' The declines of a finished fit, for `fit$env$declines`
+#'
+#' The reasons of the set-up are copied from the ui; the routes that decline after the fit (the covariance)
+#' add theirs to the environment.
+#' @param ui the fit's ui
+#' @param ret fit environment
+#' @param control the fit's `foceiControl()`
+#' @return invisibly the named list (route to reason)
+#' @noRd
+.foceiDeclinesFinish <- function(ui, ret, control) {
+  assign("declines", rxode2::rxGetControl(ui, "declines", list()), envir = ret)
+  # covMethod = "analytic": the reason the analytic R gave (its message came with it)
+  .why <- get0(".analyticReason", envir = ret, inherits = FALSE)
+  if (identical(control$covType, "analytic") && !is.null(.why)) {
+    .foceiDecline(ret, "covMethod", .why, say = FALSE)
+  }
+  invisible(get("declines", envir = ret))
+}

@@ -103,14 +103,16 @@
 #' @param why the reason
 #' @noRd
 .foceiHessianSweepSay <- function(ui, why) {
-  if (!isTRUE(rxode2::rxGetControl(ui, "hessianSweepSaid", FALSE))) {
-    rxode2::rxAssignControlValue(ui, "hessianSweepSaid", TRUE)
-    .minfo(sprintf(
+  .foceiDecline(
+    ui,
+    "outerHessianSweep",
+    why,
+    sprintf(
       "outer Hessian sweep: %s; keeping the exact Hessian from finite-differenced third-order sensitivities",
       why
-    ))
-  }
-  invisible(NULL)
+    ),
+    fun = .minfo
+  )
 }
 
 #' The sweep's companion of an augmented (minimal) outer model
