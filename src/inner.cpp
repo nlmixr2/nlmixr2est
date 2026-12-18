@@ -14125,7 +14125,7 @@ Environment foceiOuter(Environment e){
     if (op_focei.outerDeclined) {
       // cleared first so an error in the fallback is reported, not taken for the decline
       op_focei.outerDeclined = 0;
-      RObject fb = fallbackFun(op_focei.outerFallback, true);
+      RObject fb = fallbackFun(op_focei.outerFallback, true, op_focei.firstDeclineSite);
       e["outerOptFallbackUsed"] = op_focei.outerFallback;
       op_focei.recordOuter = true;
       // from the start the declined optimizer had, with no solve cached from its gradient
@@ -22879,7 +22879,7 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es);
     return llHblockFromEs(Es, skip, neta, Hb);
   }
-  if (op_focei.predHess2Offset < 0 || rxHess2.calc_lhs == NULL) return false;
+  if (op_focei.predHess2Offset < 0 || rxHess2.calc_lhs == NULL) return declineHere(137);
   const int poff = op_focei.predHess2Offset;
   cores = min2(cores, getOpCores(op));
   const bool doParallel = (cores > 1) && solveMethodThreadSafe(op);
@@ -22935,7 +22935,7 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
     okv[(size_t)id] = H.is_finite() ? 1 : 0;
   });
   if (doParallel) { _innerParallel.store(0, std::memory_order_release); sortIds(rx, 0); }
-  for (int i = 0; i < nsub; ++i) if (!okv[(size_t)i]) return false;
+  for (int i = 0; i < nsub; ++i) if (!okv[(size_t)i]) return declineHere(138);
   return true;
 }
 
@@ -23002,15 +23002,15 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
 // Whether the model and solve support the ll() gradient: no variance model or lambda, a
 // poolable outer model of the installed width.  Sets op.
 static bool llGradSetupOk(const FoceiGradPooledSetup &G, rx_solving_options *&op) {
-  if (G.nsg != 0) return false;                 // an ll() endpoint has no variance model
-  if (G.nLam != 0) return false;                // nor an estimated DV-transform lambda
-  if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return false;
-  if (op_focei.vaeOuterNlhs <= 0 || rxVaeOuter.calc_lhs == NULL) return false;
-  if ((int)G.thPos.size() != G.nth || (int)G.dirTh.size() != G.nth) return false;
+  if (G.nsg != 0) return declineHere(121);                 // an ll() endpoint has no variance model
+  if (G.nLam != 0) return declineHere(122);                // nor an estimated DV-transform lambda
+  if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return declineHere(123);
+  if (op_focei.vaeOuterNlhs <= 0 || rxVaeOuter.calc_lhs == NULL) return declineHere(124);
+  if ((int)G.thPos.size() != G.nth || (int)G.dirTh.size() != G.nth) return declineHere(125);
   rx = getRxSolve_();
-  if (rx == NULL) return false;
+  if (rx == NULL) return declineHere(126);
   op = getSolvingOptions(rx);
-  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op)) return false;
+  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op)) return declineHere(127);
   // ... and the installed column map must name columns that model actually has
   return outerColsWithin(G, odeSwapNlhs(odeSlotOuter));
 }
@@ -23021,7 +23021,7 @@ static bool llGradSetupOk(const FoceiGradPooledSetup &G, rx_solving_options *&op
 static bool llGradDataOk(const FoceiGradPooledSetup &G, const arma::mat &ebes, int &nsub,
                          bool &censData) {
   nsub = (int)getRxNsub(rx);
-  if ((int)ebes.n_rows != nsub || (int)ebes.n_cols != G.neta) return false;
+  if ((int)ebes.n_rows != nsub || (int)ebes.n_cols != G.neta) return declineHere(128);
   censData = hasRxCens(rx) || hasRxLimit(rx);
   return !censData || G.lap.cens.size() == 2;
 }
@@ -23143,7 +23143,7 @@ static bool llGradSubjects(LlGradCtx &c) {
     const VaeOuterE &E = c.Es[(size_t)i];
     if (!gradInnerScore && llSubjectPenalizedAt(E, c.Oi, c.neta)) c.pen[(size_t)i] = 1;
     if (c.pen[(size_t)i]) { c.Hi[(size_t)i].zeros(c.neta, c.neta); continue; }   // a constant of the objective
-    if (!llSubjectHiScore(E, c.Oi, c.ebes, i, c.neta, c.Hi[(size_t)i], c.Sres)) return false;
+    if (!llSubjectHiScore(E, c.Oi, c.ebes, i, c.neta, c.Hi[(size_t)i], c.Sres)) return declineHere(129);
     if (c.eta3) c.eta3 = (int)E.A3.n_cols == c.neta * c.neta * c.G.nd && E.A3.is_finite();
   }
   return true;
@@ -23173,7 +23173,7 @@ static void llGradThetaSubject(LlGradCtx &c, int p, int s, bool isMu, int i,
 static bool llGradThetas(LlGradCtx &c) {
   for (int p = 0; p < c.nth; ++p) {
     const int s = c.G.dirTh[(size_t)p] - 1;     // 1-based direction index
-    if (s < 0 || s >= c.G.nd) return false;
+    if (s < 0 || s >= c.G.nd) return declineHere(130);
     const bool isMu = (s < c.neta);             // directions 1..neta ARE the etas
     c.exactP[(size_t)p] = c.eta3 && (isMu || c.dir3[(size_t)s]);
     arma::mat ep = c.ebes, em = c.ebes;
@@ -23219,7 +23219,7 @@ static bool llGradFdThetas(const LlGradCtx &c, int p, std::vector<double> &thp,
   const int s = c.G.dirTh[(size_t)p] - 1;
   if (s < c.neta) return true;
   kk = c.G.thPos[(size_t)p] - 1;                // ntheta position, not the direction index
-  if (kk < 0 || kk >= (int)c.thVals.size()) return false;
+  if (kk < 0 || kk >= (int)c.thVals.size()) return declineHere(131);
   thp[(size_t)kk] += c.hFD; thm[(size_t)kk] -= c.hFD;
   return true;
 }
@@ -23238,7 +23238,7 @@ static bool llHdiffFill(bool useHess2, const FoceiGradPooledSetup &G,
   std::vector<arma::mat> Hp, Hm, Hp2, Hm2;
   if (!llHblockFill(useHess2, G, thp, ebP, cores, op, nsub, neta, Hp, skip) ||
       !llHblockFill(useHess2, G, thm, ebM, cores, op, nsub, neta, Hm, skip))
-    return false;
+    return declineHere(132);
   const bool four = kk >= 0 && std::fabs(thVals[(size_t)kk]) >= 4.0 * hFD;
   if (four) {
     std::vector<double> th2p = thVals, th2m = thVals;
@@ -23246,7 +23246,7 @@ static bool llHdiffFill(bool useHess2, const FoceiGradPooledSetup &G,
     const arma::mat e2p = 2.0 * ebP - ebes, e2m = 2.0 * ebM - ebes;
     if (!llHblockFill(useHess2, G, th2p, e2p, cores, op, nsub, neta, Hp2, skip) ||
         !llHblockFill(useHess2, G, th2m, e2m, cores, op, nsub, neta, Hm2, skip))
-      return false;
+      return declineHere(133);
   }
   dH.assign((size_t)nsub, arma::mat());
   for (size_t i = 0; i < (size_t)nsub; ++i) {
@@ -23267,12 +23267,12 @@ static bool llGradFd(LlGradCtx &c, bool useHess2) {
     if (!llGradFdThetas(c, p, thp, thm, kk)) return false;
     if (!llHdiffFill(useHess2, c.G, c.thVals, thp, thm, kk, c.hFD, c.ebP[(size_t)p],
                      c.ebM[(size_t)p], c.ebes, c.cores, c.op, c.nsub, c.neta, dHs, c.pen))
-      return false;
+      return declineHere(134);
     for (int i = 0; i < c.nsub; ++i) {
       if (c.pen[(size_t)i]) continue;
       arma::mat dH = dHs[(size_t)i];
       if (p >= c.nth) dH += c.dOiEst.slice(p - c.nth);
-      if (!dH.is_finite()) return false;
+      if (!dH.is_finite()) return declineHere(135);
       c.gInd(p, i) += arma::accu(c.Hi[(size_t)i] % dH);
     }
   }
@@ -23317,7 +23317,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   }
   gOut = arma::sum(c.gInd, 1);
   etaPOut = c.etaPCov;                          // ll(): no etaP -> no Eq-48 warm start (empty unless asked)
-  if (!gOut.is_finite()) return false;
+  if (!gOut.is_finite()) return declineHere(136);
   _gradIndKer = c.gInd;
   return true;
 }
