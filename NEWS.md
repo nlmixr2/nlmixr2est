@@ -30,6 +30,10 @@
 
 ## Performance
 
+- The eta-derivative text of the closed-form log-density route (`dnorm()`, `dt()`, `dcauchy()` in the model) is
+  written on one shared expression graph (`rxode2:::.rxSeShare()`), so common sub-expressions appear once as
+  temporaries.  On the warfarin model the inner text shrinks from 46k to 12k characters and the inner Hessian text
+  from 59k to 32k.  Objective and estimates are unchanged.
 - Extended mu-referencing (`fast = TRUE`) now also reuses an eta's sensitivities for a theta whose scale has a
   divisor such as `1 + b` (`cl <- exp(tcl + eta.cl) * (1 + b)`) when the `ini()` bounds of `b` keep the divisor away
   from zero (for example `b <- c(-0.5, 0.2, 2)`).  The optimizer never leaves the bounds, so the pole is outside the
