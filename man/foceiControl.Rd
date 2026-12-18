@@ -1711,11 +1711,12 @@ inverse of the inner Hessian the objective computed), and one solve and one
 sweep give the log-determinant derivative and the gradient of every
 structural parameter.  The per-subject reversal check, the tolerance ladder
 and the per-subject finite difference above are the same there.  Censored
-observations of a Gaussian endpoint (transformed or not) are covered, and
-those of other \code{ll()} endpoints keep their own density, as in the objective.
-Censored \code{t} / \code{cauchy} endpoints, an eta in a modeled bioavailability, lag, rate
+observations of a Gaussian, \code{t} or \code{cauchy} endpoint (transformed or not) are
+covered, and those of other \code{ll()} endpoints keep their own density, as in the
+objective.  Censored \code{t} endpoints with an estimated \code{nu}, an eta in a modeled bioavailability, lag, rate
 or duration, steady-state doses the engine does not cross and \code{linCmt()}
-keep the forward gradient there.  The objective is evaluated with the first-order mode correction (the
+keep the forward gradient there.
+The objective is evaluated with the first-order mode correction (the
 Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 first-order error in the inner mode is cancelled with the multiplier of the
 last gradient call; \code{options(nlmixr2est.objLagrangian = FALSE)} turns it off).}
