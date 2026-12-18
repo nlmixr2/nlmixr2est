@@ -11786,6 +11786,13 @@ static double covEtaStartF0(double *theta) {
   return foceiOfv0(theta);
 }
 
+// a private weight of the pool model (odeSwap.h): its subjects set it themselves, so the pool's sizing solve gets zeros
+static bool isPrivWeightName(const std::string &pn) { return pn.compare(0, 6, "rx_lw_") == 0; }
+// the column of the sizing parameters that a pool-model parameter reads: that of column `from`, zeros for from < 0
+static SEXP poolAliasColumn(const List &params, int from, int nsub) {
+  if (from < 0) return NumericVector(nsub, 0.0);
+  return params[from];
+}
 // foceiControl(ebeCheck=, ebeCheckStep=, ebeCheckTol=); see foceiEbeCheck()
 static void foceiEbeCheckSetup(List &foceiO) {
   op_focei.ebeCheck = foceiO.containsElementNamed("ebeCheck") ?
@@ -12358,6 +12365,11 @@ NumericVector foceiSetup_(const RObject &obj,
           break;
         }
       }
+      if (isPrivWeightName(pn)) {
+        addNm.push_back(pn);
+        addFrom.push_back(-1);
+        continue;
+      }
       if (alias.empty()) continue;
       std::vector<std::string>::iterator it = std::find(have.begin(), have.end(), alias);
       if (it == have.end()) continue;
@@ -12370,7 +12382,7 @@ NumericVector foceiSetup_(const RObject &obj,
       CharacterVector n2(n0 + (int)addNm.size());
       for (int q = 0; q < n0; ++q) { p2[q] = params[q]; n2[q] = paramsNames[q]; }
       for (size_t q = 0; q < addNm.size(); ++q) {
-        p2[n0 + (int)q] = params[addFrom[q]];
+        p2[n0 + (int)q] = poolAliasColumn(params, addFrom[q], expected_nsub);
         n2[n0 + (int)q] = addNm[q];
       }
       params = p2; paramsNames = n2;
