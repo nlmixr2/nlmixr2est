@@ -236,6 +236,7 @@ SEXP _rxode2version4(SEXP);
 SEXP _nlmixr2est_rxode2stateOde(SEXP);
 SEXP _nlmixr2est_npIpmBurke(SEXP);
 SEXP _nlmixr2est_npBuildPsi(SEXP, SEXP);
+SEXP _nlmixr2est_npBuildPsiTrial_(SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_npEndpointForCmt_(SEXP, SEXP);
 SEXP _nlmixr2est_npSobolGrid_(SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_npCondense_(SEXP, SEXP, SEXP, SEXP);
@@ -260,6 +261,7 @@ SEXP _nlmixr2est_likPenaltyInfo(void);
 SEXP _nlmixr2est_likPenaltySubjLL(SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_likPenaltyPop(SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_likPenaltyPopOmegaGrad(SEXP, SEXP, SEXP);
+SEXP _nlmixr2est_saemPenOmegaMstepTest(SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_likContribN(void);
 SEXP _nlmixr2est_foceiPtrs(void);
 SEXP _nlmixr2est_nlmPtrs(void);
@@ -277,6 +279,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_likPenaltySubjLL", (DL_FUNC) &_nlmixr2est_likPenaltySubjLL, 3},
   {"_nlmixr2est_likPenaltyPop", (DL_FUNC) &_nlmixr2est_likPenaltyPop, 3},
   {"_nlmixr2est_likPenaltyPopOmegaGrad", (DL_FUNC) &_nlmixr2est_likPenaltyPopOmegaGrad, 3},
+  {"_nlmixr2est_saemPenOmegaMstepTest", (DL_FUNC) &_nlmixr2est_saemPenOmegaMstepTest, 3},
   {"_nlmixr2est_likContribN", (DL_FUNC) &_nlmixr2est_likContribN, 0},
   {"_nlmixr2est_foceiPtrs", (DL_FUNC) &_nlmixr2est_foceiPtrs, 0},
   {"_nlmixr2est_nlmPtrs", (DL_FUNC) &_nlmixr2est_nlmPtrs, 0},
@@ -477,6 +480,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_nmNearPDKeepDiag_", (DL_FUNC) &_nlmixr2est_nmNearPDKeepDiag_, 1},
   {"_nlmixr2est_npIpmBurke", (DL_FUNC) &_nlmixr2est_npIpmBurke, 1},
   {"_nlmixr2est_npBuildPsi", (DL_FUNC) &_nlmixr2est_npBuildPsi, 2},
+  {"_nlmixr2est_npBuildPsiTrial_", (DL_FUNC) &_nlmixr2est_npBuildPsiTrial_, 3},
   {"_nlmixr2est_npEndpointForCmt_", (DL_FUNC) &_nlmixr2est_npEndpointForCmt_, 2},
   {"_nlmixr2est_npSobolGrid_", (DL_FUNC) &_nlmixr2est_npSobolGrid_, 3},
   {"_nlmixr2est_npCondense_", (DL_FUNC) &_nlmixr2est_npCondense_, 4},
