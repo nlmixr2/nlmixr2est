@@ -24203,9 +24203,9 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
   etaP = -(Hi * D);   // (a column whose dS/dp is not finite stays non-finite: unavailable)
 }
 
-// the adjoint route covers FOCEI and FOCE with the (f, R) kernel only, on the inner's own etas
+// the adjoint route covers FOCEI and FOCE with the (f, R) kernel only (it also serves the covariance's predicted modes)
 static bool adjRouteDeclined(const FoceiGradPooledSetup &G, bool isAgq, bool fullDet) {
-  return G.adjOn && (isAgq || fullDet || G.nLam > 0 || _etaPolish != 0 || gradAtPredicted);
+  return G.adjOn && (isAgq || fullDet || G.nLam > 0 || _etaPolish != 0);
 }
 // where FOCE's Newton solve is kept for the adjoint route
 static AdjKeep *adjKeepPtr(const FoceiGradPooledSetup &G, AdjKeep &adjKeep) {

@@ -2,6 +2,11 @@
 
 ## New features
 
+- With `adjointGrad = TRUE`, a gradient setup that fails with an error, is out of scope, or has no adjoint
+  companion now says so once ("adjointGrad: ...; the gradient runs without the adjoint"). Before, the fit
+  ran without the adjoint and gave no message. Results are unchanged.
+- With `adjointGrad = TRUE`, the covariance step (`covGrad`) now takes its predicted-mode gradient from the adjoint
+  instead of re-solving the inner problem at every step (warfarin FOCEI covariance step 2.94 s to 0.91 s).
 - A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
   rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47) or the
   installed rxode2 has no `.rxLinCmtBd2()`, naming the package to update: the analytic

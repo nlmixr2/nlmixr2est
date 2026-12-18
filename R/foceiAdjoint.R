@@ -860,6 +860,36 @@
   invisible(NULL)
 }
 
+#' Say once that an `adjointGrad = TRUE` fit got no adjoint gradient setup (message only, nothing else changes)
+#'
+#' `.foceiGradPooledSetup()` gives `NULL` when the pooled gradient is out of scope or its build failed, and gives no
+#' adjoint layout when the adjoint companion did not build.  Either way the C++ gradient runs without the adjoint
+#' route, and the fit would not say so.
+#' @param ui model UI holding the fit's control
+#' @param setup the setup list (or `NULL`)
+#' @param err message of the error that stopped the build, or `NULL`
+#' @return invisibly the message, or `NULL`
+#' @noRd
+.foceiAdjointSetupNote <- function(ui, setup, err = NULL) {
+  if (!isTRUE(tryCatch(rxode2::rxGetControl(ui, "adjointGrad", FALSE), error = function(e) FALSE))) {
+    return(invisible(NULL))
+  }
+  .why <- if (!is.null(err)) {
+    paste0("the gradient setup failed (", .foceiAnalyticOneLine(err), ")")
+  } else if (is.null(setup)) {
+    "the analytic gradient setup is out of scope for this model"
+  } else if (is.null(setup$adjType)) {
+    "the adjoint companion did not build"
+  }
+  if (is.null(.why) || identical(.foceiAdjointWhy$noted, .why)) {
+    return(invisible(NULL))
+  }
+  .foceiAdjointWhy$noted <- .why
+  .m <- sprintf("adjointGrad: %s; the gradient runs without the adjoint", .why)
+  .minfo(.m)
+  invisible(.m)
+}
+
 #' Set up an `adjointGrad = TRUE` fit: the data facts, and the forward gradient when the decline table
 #' rules the route out before anything is built
 #' @param ui model UI holding the fit's control
@@ -870,6 +900,7 @@
   if (!isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
     return(invisible(NULL))
   }
+  .foceiAdjointWhy$noted <- NULL
   rxode2::rxAssignControlValue(ui, "adjointDataFacts", .foceiAdjointFacts(ui, data))
   .dir <- tryCatch(.foceiOuterDirs(ui), error = function(e) NULL)
   if (is.null(.foceiAdjointSplit(ui, .dir))) {
