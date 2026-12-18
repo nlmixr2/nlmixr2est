@@ -1490,7 +1490,7 @@
 #'   lag time with steady-state or `ADDL` doses, a modeled rate or duration with
 #'   steady-state doses or an eta, replace/multiply records,
 #'   `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
-#'   parameter, AGQ, an analytic outer Hessian, ...) says so
+#'   parameter, an analytic outer Hessian, ...) says so
 #'   once and keeps the forward gradient.  A fixed `mtime()` (from constants or
 #'   subject-constant covariates) is covered; one that moves would need the
 #'   time-jump term of the switch in the backward sweep, which rxode2's adjoint
@@ -1516,6 +1516,10 @@
 #'   or transformed endpoints, an eta in a modeled bioavailability, lag, rate
 #'   or duration, steady-state doses the engine does not cross and `linCmt()`
 #'   keep the forward gradient there.
+#'   With `nAGQ > 1` (adaptive quadrature) the node trajectories each get one backward sweep (on a states-only
+#'   adjoint model for Gaussian endpoints), the dependence of the node placement on the inner Hessian one
+#'   more seed set at the mode, solved once after the nodes; `agqCenter`, `agqLow` / `agqHi` and `cholSEOpt` are
+#'   differentiated.  An `ll()` endpoint has no forward analytic AGQ gradient: the adjoint is the only one.
 #'   The objective is evaluated with the first-order mode correction (the
 #'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 #'   first-order error in the inner mode is cancelled with the multiplier of the
