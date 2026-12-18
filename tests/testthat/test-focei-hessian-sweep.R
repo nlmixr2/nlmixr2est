@@ -753,6 +753,7 @@ nmTest({
       )
     })
     expect_equal(sum(grepl("outer Hessian sweep: a linCmt() model is not covered", .m, fixed = TRUE)), 1L)
+    expect_true(any(grepl("closed-form solution", .m, fixed = TRUE)))
     expect_false(any(grepl("a dosing modifier that reads a direction", .m, fixed = TRUE)))
   })
 
