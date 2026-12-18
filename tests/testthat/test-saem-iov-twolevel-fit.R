@@ -237,6 +237,51 @@ test_that("iovMethod='collapsed' imposes both constraints exactly", {
   expect_true(.f$omega$id["eta.cl", "eta.cl"] > 0)
 })
 
+test_that("iovMethod='collapsed' keeps a bounded theta inside its bounds (#2006)", {
+  skip_on_cran()
+  .d <- .twoLevelFitData()
+  # unbounded, the collapsed tcl ends near 1.06 -- above 0.9 and below 1.2
+  for (.b in list(c(0.6, 0.8, 0.9), c(1.2, 1.3, 2))) {
+    .f <- suppressWarnings(nlmixr2(
+      .twoLevelFitModel() |> rxode2::ini(tcl = .b),
+      .d,
+      est = "saem",
+      control = .twoLevelCtl(iovMethod = "collapsed")
+    ))
+    # the bound binds, so the pooled mean ends exactly at it
+    .at <- if (.b[3] < 1.06) .b[3] else .b[1]
+    expect_equal(.f$fixef[["tcl"]], .at, tolerance = 1e-8)
+    # the mechanism: the M-step clamps the pooled copies, which stay
+    # mu-referenced rather than going through the bounded transform
+    .ms <- .f$saemMstep
+    expect_equal(.ms$update[.ms$theta == "tcl"], "closed-form")
+    expect_false(any(grepl("rxBoundedTr", names(.f$theta))))
+    # the user's ini() keeps its bounds
+    .ini <- .f$ui$iniDf
+    expect_equal(.ini$lower[.ini$name == "tcl"], .b[1])
+    expect_equal(.ini$upper[.ini$name == "tcl"], .b[3])
+  }
+})
+
+test_that("iovMethod='collapsed' holds each occasion theta to its own bounds (#2006)", {
+  skip_on_cran()
+  # two pooled groups with different bounds check the bounds reach the right
+  # copies; unbounded, tcl ends near 1.05 and tv near 3.42
+  .m <- .twoLevelFitModel() |>
+    rxode2::model(v <- exp(tv + eta.v + iov.v)) |>
+    rxode2::ini(iov.v ~ 0.05 | occ, tcl = c(0.6, 0.8, 0.9), tv = c(3.5, 3.6, 4))
+  .f <- suppressWarnings(nlmixr2(
+    .m,
+    .twoLevelFitData(),
+    est = "saem",
+    control = .twoLevelCtl(iovMethod = "collapsed")
+  ))
+  expect_equal(.f$fixef[["tcl"]], 0.9, tolerance = 1e-8)
+  expect_equal(.f$fixef[["tv"]], 3.5, tolerance = 1e-8)
+  .ms <- .f$saemMstep
+  expect_equal(.ms$update[.ms$theta %in% c("tcl", "tv")], c("closed-form", "closed-form"))
+})
+
 test_that("the collapsed and two-level paths do not contaminate each other", {
   skip_on_cran()
   # .uiIovEnv is process-global, and each path installs its own post-fit

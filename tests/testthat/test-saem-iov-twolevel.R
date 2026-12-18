@@ -379,6 +379,37 @@ test_that("the collapsed expansion writes phi_ik = mu + b_i + c_ik", {
   expect_equal(rxUiGet.saemOmegaPool(list(.exp)), c(0L, 0L, 1L, 1L))
 })
 
+test_that("the collapsed copies keep the theta's bounds for the M-step (#2006)", {
+  .old <- as.list(.uiIovEnv, all.names = TRUE)
+  withr::defer(.uiIovEnvRestore(.old))
+  .ui <- rxode2::rxUiDecompress(.twoLevelModel() |> rxode2::ini(tcl = c(0.6, 0.8, 0.9)))
+  .i <- .saemIovInfo(.ui, .twoLevelData())
+  .exp <- .saemIovExpandUiCollapsed(.ui, .i)
+  .ini <- .exp$iniDf
+  .w <- match(c("rx.tcl.1", "rx.tcl.2"), .ini$name)
+  expect_equal(.ini$lower[.w], c(0.6, 0.6))
+  expect_equal(.ini$upper[.w], c(0.9, 0.9))
+
+  # the M-step clamps them, so the bounded transform leaves them mu-referenced
+  expect_setequal(.saemLambda1BoundNames(.exp), c("rx.tcl.1", "rx.tcl.2"))
+  .tr <- vapply(.getBoundedParams(.exp, "saem", saemControl()), function(t) t$name, character(1))
+  expect_false(any(c("rx.tcl.1", "rx.tcl.2") %in% .tr))
+
+  # an unbounded theta gives unbounded copies and nothing to clamp
+  .ui0 <- rxode2::rxUiDecompress(.twoLevelModel())
+  .exp0 <- .saemIovExpandUiCollapsed(.ui0, .saemIovInfo(.ui0, .twoLevelData()))
+  expect_length(.saemIovCollapsedBoundCopies(.exp0), 0L)
+
+  # a one-sided bound is carried and clamped too
+  .ui1 <- rxode2::rxUiDecompress(.twoLevelModel() |> rxode2::ini(tcl = c(0.6, 0.8)))
+  .exp1 <- .saemIovExpandUiCollapsed(.ui1, .saemIovInfo(.ui1, .twoLevelData()))
+  .ini1 <- .exp1$iniDf
+  .w1 <- match(c("rx.tcl.1", "rx.tcl.2"), .ini1$name)
+  expect_equal(.ini1$lower[.w1], c(0.6, 0.6))
+  expect_equal(.ini1$upper[.w1], c(Inf, Inf))
+  expect_setequal(.saemLambda1BoundNames(.exp1), c("rx.tcl.1", "rx.tcl.2"))
+})
+
 test_that(".saemIovCollapsedSe is the SE of the mean over K copies, per theta (#2007)", {
   .nm <- c("rx.tcl.1", "rx.tcl.2", "rx.tcl.3", "rx.tv.1", "rx.tv.2", "rx.tv.3")
   .cov <- matrix(0.001, 6, 6, dimnames = list(.nm, .nm))
