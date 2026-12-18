@@ -245,6 +245,87 @@ nmTest({
     .extCompare(.f, .d)
   })
 
+  # the IOV-rewritten ui FOCEi estimates, with its occasion etas as subject-level etas
+  .iovMod <- function(clLine, extraIni = "") {
+    .f <- .extMod(clLine, paste0(extraIni, if (nzchar(extraIni)) "; ", "kappa.cl ~ 0.1 | occ"), tcl = 2.7)
+    function() {
+      .d <- .iovData()
+      .state <- as.list(.uiIovEnv, all.names = TRUE)
+      on.exit(.uiIovEnvRestore(.state))
+      .uiApplyIov(rxode2::rxUiDecompress(.f()), "focei", .d, foceiControl())$ui
+    }
+  }
+  .iovData <- function() {
+    .d <- nlmixr2data::theo_sd
+    .d$PMA <- 30 + 3 * .d$ID
+    .d$occ <- ifelse(.d$TIME > 5, 2L, 1L)
+    .d
+  }
+
+  test_that("IOV: a scale free of the occasion etas folds, one that reads them does not", {
+    skip_if_not_installed("nlmixr2data")
+    .ui <- .iovMod(paste0(sub("eta.cl)", "eta.cl + kappa.cl)", .mat, fixed = TRUE)), .matIni)()
+    expect_true(.uiHasIov(.ui))
+    .m <- .extMap(.extUi(function() .ui, constCovs = "PMA"))
+    expect_setequal(names(.m), c("THETA_4_", "THETA_5_"))
+    expect_true(all(vapply(.m, function(x) x$etaDir, "") == "ETA_2_"))
+    # kappa outside the exp(): c = 1/tcl still holds whatever kappa is, so it folds
+    .m <- .extMap(.extUi(.iovMod("cl <- tcl * exp(eta.cl) + kappa.cl"), constCovs = "PMA"))
+    expect_named(.m, "THETA_2_")
+    # c = 1/(tcl + kappa.cl) reads the occasion eta: refused
+    expect_length(.extMap(.extUi(.iovMod("cl <- exp(eta.cl) * (tcl + kappa.cl)"), constCovs = "PMA")), 0L)
+    # b folds onto the occasion eta only with scale 1/|magnitude|, which has a pole at its lower bound 0
+    .m <- .extMap(.extUi(.iovMod("cl <- tcl * exp(eta.cl) + kappa.cl + b * (occ == 1)", "b <- 0.1"), constCovs = "PMA"))
+    expect_false("THETA_4_" %in% names(.m))
+    expect_true("THETA_2_" %in% names(.m))
+    .d <- .iovData()
+    .cols <- .extCompare(
+      .iovMod(paste0(sub("eta.cl)", "eta.cl + kappa.cl)", .mat, fixed = TRUE)), .matIni),
+      .d,
+      constCovs = "PMA"
+    )
+    expect_true("rx_f2_THETA_4__THETA_5_" %in% .cols)
+    .cols <- .extCompare(.iovMod("cl <- tcl * exp(eta.cl) + kappa.cl"), .d, constCovs = "PMA")
+    expect_true("rx_f2_THETA_2__THETA_2_" %in% .cols)
+  })
+
+  test_that("IOV: the analytic outer gradient is the same with and without the fold", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .d <- .iovData()
+    .ctl <- foceiControl(
+      fast = TRUE,
+      maxOuterIterations = 0L,
+      maxInnerIterations = 1000L,
+      print = 0,
+      covMethod = "",
+      calcTables = FALSE,
+      compress = FALSE,
+      rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11)
+    )
+    .f <- .extMod(
+      paste0(sub("eta.cl)", "eta.cl + kappa.cl)", .mat, fixed = TRUE)),
+      paste0(.matIni, "; kappa.cl ~ 0.1 | occ")
+    )
+    # record what the fit's own augmented build folds (a cached build would skip the map)
+    rm(list = ls(.foceiAnalyticAugCache, all.names = TRUE), envir = .foceiAnalyticAugCache)
+    .folded <- character(0)
+    .map <- .foceiAnalyticMuRefExtDirMap
+    local_mocked_bindings(.foceiAnalyticMuRefExtDirMap = function(...) {
+      .r <- .map(...)
+      .folded <<- c(.folded, names(.r))
+      .r
+    })
+    .fit <- .nlmixr(.f, .d, "focei", control = .ctl)
+    expect_gt(.fit$env$nAnalyticGradDirect, 0)
+    expect_true(all(c("THETA_4_", "THETA_5_") %in% .folded))
+    .g <- .foceiGradDirect(.fit)
+    .ctlOff <- .ctl
+    .ctlOff$muRefExt <- FALSE
+    .fitOff <- .nlmixr(.f, .d, "focei", control = .ctlOff)
+    expect_equal(.foceiGradDirect(.fitOff), .g, tolerance = 1e-8)
+  })
+
   test_that("reuse through a dosing modifier keeps the jump sensitivities", {
     skip_if_not_installed("nlmixr2data")
     .d <- nlmixr2data::theo_sd
