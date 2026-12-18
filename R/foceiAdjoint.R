@@ -110,18 +110,30 @@
 #' (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the translated start
 #' and stop of a split record do not pair again when the pooled solve translates them once more).
 #' @param data the fit's data
-#' @return list(bolus, infDur, infRate)
+#' @return list(bolus, infDur, infRate, infFixed, infModel, infModelRate, infModelDur)
 #' @noRd
 .foceiAdjointDoseKinds <- function(data) {
   .rd <- .foceiEventFrame(data)
   if (is.null(.rd)) {
-    return(list(bolus = TRUE, infDur = TRUE, infRate = TRUE, infFixed = TRUE, infModel = TRUE))
+    return(list(
+      bolus = TRUE,
+      infDur = TRUE,
+      infRate = TRUE,
+      infFixed = TRUE,
+      infModel = TRUE,
+      infModelRate = TRUE,
+      infModelDur = TRUE
+    ))
   }
   .col <- function(.n) if (.n %in% names(.rd)) suppressWarnings(as.numeric(.rd[[.n]])) else rep(0, nrow(.rd))
   .evid <- .col("EVID")
-  .dose <- !is.na(.evid) & (.evid == 1 | .evid == 4 | .evid > 100) & .col("AMT") != 0
   .rate <- .col("RATE")
   .rate[is.na(.rate)] <- 0
+  .ss <- .col("SS")
+  # (a steady-state constant infusion: AMT = 0 with a rate)
+  .dose <- !is.na(.evid) &
+    (.evid == 1 | .evid == 4 | .evid > 100) &
+    (.col("AMT") != 0 | (.rate > 0 & !is.na(.ss) & .ss == 1))
   .dur <- .col("DUR")
   .dur[is.na(.dur)] <- 0
   # classic EVIDs (> 100) carry the infusion kind in their 10000s digit (1 rate, 2 duration, 6-9 modeled),
@@ -132,13 +144,18 @@
   .cFixed <- .cls & (.whI == 1 | .wh0 == 40)
   .cDur <- .cls & .whI == 2
   .cModel <- .cls & .whI %in% 6:9
+  # (9 / 7 start and stop a modeled rate, 8 / 6 a modeled duration)
+  .cModelRate <- .cls & .whI %in% c(7, 9)
+  .cModelDur <- .cls & .whI %in% c(6, 8)
   .plain <- !(.cFixed | .cDur | .cModel)
   list(
     bolus = any(.dose & .plain & .rate == 0 & .dur <= 0),
     infDur = any(.cDur | (.dose & .plain & .rate == 0 & .dur > 0)),
     infRate = any(.cFixed | .cModel | (.dose & (.rate > 0 | .rate < 0))),
     infFixed = any(.cFixed | (.dose & .rate > 0)),
-    infModel = any(.cModel | (.dose & .rate < 0))
+    infModel = any(.cModel | (.dose & .rate < 0)),
+    infModelRate = any(.cModelRate | (.dose & .rate == -1)),
+    infModelDur = any(.cModelDur | (.dose & .rate == -2))
   )
 }
 
@@ -178,11 +195,12 @@
 #' whole data's).  Without the per-compartment kinds, or with a compartment that is not named, the whole data's.
 #' @param facts `.foceiAdjointFacts()`
 #' @param dose dosing-modifier lines
+#' @param ssGlobal with steady-state doses, the whole data's kinds
 #' @return the dose kinds, as `.foceiAdjointDoseKinds()`
 #' @noRd
-.foceiAdjointDoseKindsActive <- function(facts, dose) {
+.foceiAdjointDoseKindsActive <- function(facts, dose, ssGlobal = TRUE) {
   .by <- facts$doseCmt
-  if (is.null(dose) || !length(.by) || isTRUE(facts$ss) || isTRUE(facts$anySs)) {
+  if (is.null(dose) || !length(.by) || (ssGlobal && (isTRUE(facts$ss) || isTRUE(facts$anySs)))) {
     return(facts$dose)
   }
   .re <- "^\\s*(f|alag|lag|rate|dur)\\(\\s*([A-Za-z._][A-Za-z0-9._]*)\\s*\\)"
@@ -192,7 +210,7 @@
     return(facts$dose)
   }
   .k <- .by[intersect(c(.cmt, ".unknown"), names(.by))]
-  .kinds <- c("bolus", "infDur", "infRate", "infFixed", "infModel")
+  .kinds <- c("bolus", "infDur", "infRate", "infFixed", "infModel", "infModelRate", "infModelDur")
   stats::setNames(lapply(.kinds, function(.n) any(vapply(.k, function(.x) isTRUE(.x[[.n]]), logical(1)))), .kinds)
 }
 
@@ -239,6 +257,16 @@
   .etaF <- .has("f")
   .etaLag <- .has("alag|lag")
   .etaR <- .has("rate|dur")
+  # rate() / dur() of a record that does not use it (a fixed rate or duration in the data, or the other modeled one)
+  # is inert, but rxode2's tangent infusion would still move with its eta; the eta's compartment's records decide,
+  # with steady state too
+  .kc <- .foceiAdjointDoseKindsActive(facts, dose, ssGlobal = FALSE)
+  if (.etaR && (isTRUE(.kc$infFixed) || isTRUE(.kc$infDur))) {
+    return("an eta in a modeled rate or duration with a fixed rate or duration in the data is not covered")
+  }
+  if ((.has("rate") && isTRUE(.kc$infModelDur)) || (.has("dur") && isTRUE(.kc$infModelRate))) {
+    return("an eta in rate() with modeled-duration doses, or in dur() with modeled-rate doses, is not covered")
+  }
   .ss <- isTRUE(facts$ss) || isTRUE(facts$anySs)
   .inf <- isTRUE(.k$infRate) || isTRUE(.k$infDur)
   .fixedRate <- isTRUE(.k$infFixed) || (is.null(.k$infFixed) && isTRUE(.k$infRate))
