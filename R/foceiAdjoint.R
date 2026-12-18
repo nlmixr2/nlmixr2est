@@ -793,7 +793,8 @@
   .p <- .foceiHessianSweepPlan(ui)
   isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
     identical(rxode2::rxGetControl(ui, "outerOptTxt", ""), "trust") &&
-    .p$ask && is.null(.p$why)
+    .p$ask &&
+    is.null(.p$why)
 }
 
 #' The inner model's outputs as aliases of an adjoint model's
