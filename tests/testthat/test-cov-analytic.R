@@ -255,15 +255,23 @@ nmTest({
     .nm <- c("tka", "tcl", "tv", "add.sd", "om.eta.ka", "om.eta.cl", "om.eta.v")
     # full theta+sigma+Omega cov, and covR/covS/covRS carry the same full shape.  On a
     # fallback to "s (full)" the message carries R's eigenvalues and the FD steps, so a
-    # failure says whether R is indefinite or the steps are noisy
+    # failure says whether R is indefinite or the steps are noisy.  The full R is only
+    # stashed when it inverted, so guard it: eigen() errors on NULL or non-finite input
+    expect_equal(ff$control$covInnerTol, 1e-10)
+    .fullR <- get0(".fdFullR", ff$env, inherits = FALSE)
     .why <- paste(
-      "full R eigenvalues:",
-      paste(
-        format(eigen(get0(".fdFullR", ff$env), symmetric = TRUE, only.values = TRUE)$values, digits = 4),
-        collapse = " "
-      ),
+      "covMethod:",
+      ff$covMethod,
+      "; full R eigenvalues:",
+      if (is.matrix(.fullR) && all(is.finite(.fullR))) {
+        paste(format(eigen(.fullR, symmetric = TRUE, only.values = TRUE)$values, digits = 4), collapse = " ")
+      } else {
+        "<no full R>"
+      },
       "; FD steps:",
-      paste(format(get0(".fdFullH", ff$env), digits = 3), collapse = " ")
+      paste(format(get0(".fdFullH", ff$env, inherits = FALSE), digits = 3), collapse = " "),
+      "; runInfo:",
+      paste(ff$runInfo, collapse = "; ")
     )
     expect_identical(ff$covMethod, "r,s (full)", info = .why)
     expect_setequal(rownames(ff$cov), .nm)
