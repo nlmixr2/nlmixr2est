@@ -379,7 +379,8 @@ mu2env$expit <- rxode2::expit
   }
   rm("mu2Models", envir = env)
   .ui <- rxode2::rxUiDecompress(env$ui)
-  if ("foceiModel" %in% .models) {
+  # a population-only fit (nlm family) has no eta sensitivities to build
+  if ("foceiModel" %in% .models && any(!is.na(.ui$iniDf$neta1))) {
     assign("foceiModel", .ui$focei, envir = env)
   }
   if ("saemModel" %in% .models) {

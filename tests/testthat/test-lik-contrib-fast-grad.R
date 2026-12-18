@@ -61,9 +61,12 @@ test_that("fast=TRUE declines the analytic gradient for a theta-dependent contri
   .cT <- .run(TRUE, -0.5)
   .cF <- .run(FALSE, -0.5)
   expect_equal(as.integer(.cT$env$nAnalyticGradDirect), 0L)
-  expect_gt(as.integer(.cT$env$nFDGradFast), 0L)
+  # a declined first gradient takes the derivative-free optimizer: no finite-difference gradient
+  expect_equal(as.integer(.cT$env$nFDGradFast), 0L)
+  expect_equal(.cT$env$outerOptFallbackUsed, "bobyqa")
 
-  ## ...and having declined, fast= now selects the gradient and nothing else:
+  ## ...and having declined, fast= now selects the gradient and nothing else (the fit runs on the
+  ## derivative-free outer optimizer, so the declined gradient is never finite-differenced):
   ## before the fix the two arms differed by 5.5e-02 in `level` and 0.88 in objf
   expect_equal(unname(fixef(.cT)["level"]), unname(fixef(.cF)["level"]), tolerance = 1e-4)
   expect_equal(.cT$objf, .cF$objf, tolerance = 1e-5)
@@ -81,5 +84,6 @@ test_that("fast=TRUE declines the analytic gradient for a theta-dependent contri
   ## estimates would be measuring the inner optimizer, not the gradient.
   .eT <- .run(TRUE, 0, dEta = 0.25)
   expect_equal(as.integer(.eT$env$nAnalyticGradDirect), 0L)
-  expect_gt(as.integer(.eT$env$nFDGradFast), 0L)
+  expect_equal(as.integer(.eT$env$nFDGradFast), 0L)
+  expect_equal(.eT$env$outerOptFallbackUsed, "bobyqa")
 })
