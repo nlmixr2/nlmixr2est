@@ -30,8 +30,12 @@ nmTest({
       .fit <- suppressMessages(nlmixr(mLl, nlmixr2data::theo_sd, "saem", .ctl))
       # the fit's peers are no longer loaded when a later call re-solves
       .cfg <- attr(.fit$saem, "saem.cfg")$opt
+      # the crash needs innerHess2 to size the pool and saemPhi1Pred as its peer
+      expect_false(is.null(.cfg$saemPhi1Hess2))
+      expect_false(is.null(.cfg$saemPhi1Pred))
       for (.p in list(.cfg$saemPhi1Hess2, .cfg$saemPhi1Pred)) {
-        if (!is.null(.p)) try(rxode2::rxUnload(.p), silent = TRUE)
+        rxode2::rxUnload(.p)
+        expect_false(rxode2::rxIsLoaded(.p))
       }
       .o <- suppressMessages(setOfv(.fit, "gauss3_1.6"))
       expect_true(is.finite(.o$objf), label = paste("round", .i))
