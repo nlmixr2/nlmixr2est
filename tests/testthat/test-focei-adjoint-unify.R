@@ -74,16 +74,35 @@ nmTest({
       expect_equal(unname(.a), unname(.b), tolerance = 1e-6)
     })
   }
-  test_that("a conditional inner Hessian reads the unified model's own layout (objective as with two models)", {
-    .skipAdj()
-    # (the unified model gave a wrong objective with a conditional Hessian, 273.49 against 105.43 here: it is off there)
-    .on <- .fit(TRUE, TRUE, innerHessian = "conditional")
-    .off <- .fit(FALSE, TRUE, innerHessian = "conditional")
-    expect_false(identical(.dll(.on$env$foceiModel$inner), .dll(.on$env$foceiModel$outer)))
-    expect_equal(.on$objf, .off$objf, tolerance = 1e-8)
-    expect_lt(abs(.on$objf - .off$objf) / abs(.off$objf), 1e-6)
-    expect_equal(unname(.on$theta), unname(.off$theta), tolerance = 1e-6)
-  })
+  for (.opt in list(
+    list(innerHessian = "conditional"),
+    list(fast = TRUE, outerOpt = "trust", detHessian = "conditional"),
+    list(fast = TRUE, outerOpt = "trust", innerHessian = "conditional", detHessian = "conditional")
+  )) {
+    local({
+      .o <- .opt
+      test_that(
+        paste0(
+          "a conditional Hessian (",
+          paste(setdiff(names(.o), c("fast", "outerOpt")), collapse = " + "),
+          ") gives the objective of two models"
+        ),
+        {
+          .skipAdj()
+          # (the unified model once gave an objective of 1869 against 52.57, and 273.49 against 105.43: the conditional
+          # partials read the second-order model's columns at the inner model's offset)
+          .on <- do.call(.fit, c(list(TRUE, TRUE), .o))
+          .off <- do.call(.fit, c(list(FALSE, TRUE), .o))
+          # (a conditional determinant Hessian is not covered by the adjoint: two models there, and the objective is the same)
+          if (is.null(.o$detHessian)) {
+            expect_identical(.dll(.on$env$foceiModel$inner), .dll(.on$env$foceiModel$outer))
+          }
+          expect_equal(.on$objf, .off$objf, tolerance = 1e-10)
+          expect_equal(unname(.on$theta), unname(.off$theta), tolerance = 1e-6)
+        }
+      )
+    })
+  }
   test_that("trust with the sweep Hessian derives no adjoint model and is the fit of adjointGrad = FALSE", {
     .skipAdj()
     .msg <- character()
