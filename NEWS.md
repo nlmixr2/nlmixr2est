@@ -2240,6 +2240,10 @@
 
 ### Inter-occasion variability
 
+- After a saem fit with `iovMethod = "collapsed"`, `$parFixed` and
+  `$parFixedDf` now report the user's theta (e.g. `tcl`), with the SE of the
+  copies' shared mean and the BSV of the restored eta, instead of the internal
+  per-occasion copies `rx.tcl.<k>` (#2007).
 - Under saem's `iovMethod = "collapsed"`, a theta likelihood penalty (e.g.
   `thetaL2`) on a theta the rewrite splits per occasion (`tcl` ->
   `rx.tcl.<k>`) errored with "likelihood penalty theta not in model"; the
