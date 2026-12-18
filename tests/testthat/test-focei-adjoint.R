@@ -88,8 +88,9 @@ nmTest({
 
   test_that("a fit takes the adjoint route and integrates n_x (q + 1) states", {
     .skipAdj()
-    .f1 <- .fit(TRUE, iter = 3L)
-    .f0 <- .fit(FALSE, iter = 3L)
+    # unpruned: sensPrune (which follows fast) drops the structurally zero rows of the augmented model
+    .f1 <- .fit(TRUE, iter = 3L, sensPrune = FALSE)
+    .f0 <- .fit(FALSE, iter = 3L, sensPrune = FALSE)
     expect_gt(.f1$env$nAdjSeeded, 0L)
     expect_equal(.f0$env$nAdjSeeded, 0L)
     expect_equal(.f1$objf, .f0$objf, tolerance = 1e-5)
