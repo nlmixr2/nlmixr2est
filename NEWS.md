@@ -61,6 +61,12 @@
 
 ## Performance
 
+- The exact outer Hessian from one reverse sweep (`options(nlmixr2est.outerHessianSweep = TRUE)`) now also serves
+  models whose mu-referenced typical value multiplies the eta (`CL <- TVCL * exp(eta.cl)`): the theta-theta
+  term `(dc/dtheta) df/deta` of the moving scale is added from the weights of the sweep.  The Hessian of a
+  one-compartment ODE example takes 255 ms instead of 725 ms (about the cost of one gradient) and its trust fit
+  3.2 to 1.1 s; models served before give identical results.
+
 - `foceiControl(fast = TRUE)` with `outerOpt = "trust"`: `outerTrustHessian = "auto"`
   now uses the damped-BFGS update instead of the analytic outer Hessian at every
   iteration (warfarin PK/PD 139 to 39 s, a 5-state model from more than 30 min to
