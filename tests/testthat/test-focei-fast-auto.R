@@ -182,6 +182,7 @@ nmTest({
     .ctl <- list(print = 0, covMethod = "", calcTables = FALSE)
     .fast <- suppressMessages(nlmixr2(.theoAlg, .dObs, "focei", control = .ctl))
     expect_true(.fast$control$fast)
+    expect_true(inherits(.fast$control, "foceiFastAuto"))
     expect_identical(.fast$control$outerOptTxt, "trust")
     .slow <- suppressMessages(nlmixr2(.theoAlg, .dObs, "focei", control = c(.ctl, list(fast = FALSE))))
     expect_false(.slow$control$fast)
@@ -218,6 +219,15 @@ nmTest({
     .ctl <- list(print = 0, covMethod = "", calcTables = FALSE)
     .fast <- suppressMessages(nlmixr2(.theoAlg, .dObs, "foce", control = .ctl))
     expect_true(.fast$control$fast)
+    # the fit's foceiControl keeps the mark, so a fast set on it is pinned (#2103)
+    expect_true(inherits(.fast$control, "foceiFastAuto"))
+    .pin <- .fast$foceiControl
+    expect_true(inherits(.pin, "foceiFastAuto"))
+    .pin$fast <- TRUE
+    expect_true(do.call(foceiControl, .pin)$fast)
+    .pin <- .fast$control
+    .pin$fast <- TRUE
+    expect_true(suppressMessages(getValidNlmixrControl(.pin, "foce"))$fast)
     expect_identical(.fast$control$outerOptTxt, "nlminb")
     expect_gt(.fast$env$nAnalyticGradDirect, 0)
     .slow <- suppressMessages(nlmixr2(.theoAlg, .dObs, "foce", control = c(.ctl, list(fast = FALSE))))
@@ -303,6 +313,42 @@ nmTest({
     .ode <- do.call(foceiControl, .ode)
     expect_true(.ode$fast)
     expect_identical(.ode$outerOptTxt, "trust")
+    # a fast set to the value auto already picked is kept, not re-resolved (#2103)
+    .pin <- .ctl
+    .pin$fast <- TRUE
+    expect_true(is.na(.pin$fastAuto))
+    expect_match(deparse1(rxUiDeparse(.pin, "ctl")), "fast = TRUE", fixed = TRUE)
+    .pin <- do.call(foceiControl, .pin)
+    expect_true(.pin$fast)
+    expect_identical(.pin$outerOptTxt, "trust")
+    .pin <- .resolve(.theoOde)
+    .pin[["fast"]] <- FALSE
+    expect_false(.resolve(.theoAlg, do.call(foceiControl, .pin))$fast)
+    .pin <- modifyList(.resolve(.theoOde), list(fast = FALSE))
+    expect_false(do.call(foceiControl, .pin)$fast)
+    .pin <- .ctl
+    .pin["fast"] <- list(TRUE)
+    expect_true(do.call(foceiControl, .pin)$fast)
+    .pin <- .ctl
+    # a whole-list write assigns fast too, so it pins even an unchanged value
+    .pin[] <- lapply(.pin, identity)
+    expect_true(do.call(foceiControl, .pin)$fast)
+    .pin <- .ctl
+    .pin[[which(names(.pin) == "fast")]] <- TRUE
+    expect_true(do.call(foceiControl, .pin)$fast)
+    .pin <- .ctl
+    .pin[which(names(.pin) == "fast") - 1L] <- NULL # drops the field before fast
+    expect_identical(.pin$fastAuto, TRUE)
+    expect_identical(do.call(foceiControl, .pin)$fast, "auto")
+    # the other fields set as usual; an internal downgrade still rebuilds to auto
+    .pin <- .ctl
+    .pin$maxOuterIterations <- 3L
+    expect_identical(do.call(foceiControl, .pin)$fast, "auto")
+    expect_identical(do.call(foceiControl, .foceiDowngradeFast(.ctl))$fast, "auto")
+    # ... while a pinned fast that is downgraded stays pinned
+    .pin <- .ctl
+    .pin$fast <- TRUE
+    expect_false(do.call(foceiControl, .foceiDowngradeFast(.pin))$fast)
     # a resolved derived control converts with its optimizer defaulted again
     .foce <- .resolve(.theoAlg, foceControl(), type = "foceControl")
     expect_identical(.foce$outerOptTxt, "nlminb")

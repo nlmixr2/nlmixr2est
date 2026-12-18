@@ -149,6 +149,66 @@
   is.logical(fastAuto) && length(fastAuto) == 1L && !is.na(fastAuto) && identical(fast, fastAuto)
 }
 
+#' Mark a control whose `fast` was resolved by `fast="auto"`
+#'
+#' Assigning `fast` on a marked control sets `fastAuto` to `NA`, so the
+#' rebuild keeps that `fast` even when it equals the resolved value (#2103).
+#' @param control focei control list with `fastAuto` set
+#' @return control with the `foceiFastAuto` class added
+#' @noRd
+.foceiMarkFastAuto <- function(control) {
+  if (!inherits(control, "foceiFastAuto")) {
+    class(control) <- c(class(control), "foceiFastAuto")
+  }
+  control
+}
+
+.foceiFastAutoSet <- function(x, name, value) {
+  .cls <- class(x)
+  x <- unclass(x)
+  x[[name]] <- value
+  if (identical(name, "fast") && is.logical(x$fastAuto)) {
+    x$fastAuto <- NA # set explicitly: no longer the auto choice
+  }
+  class(x) <- .cls
+  x
+}
+
+#' @export
+`$<-.foceiFastAuto` <- function(x, name, value) {
+  .foceiFastAutoSet(x, name, value)
+}
+
+#' @export
+`[<-.foceiFastAuto` <- function(x, i, value) {
+  .cls <- class(x)
+  .fa <- x$fastAuto
+  x <- unclass(x)
+  if (missing(i)) {
+    .n <- names(x)
+    x[] <- value
+  } else {
+    .n <- if (is.character(i)) i else names(x)[i]
+    x[i] <- value
+  }
+  if ("fast" %in% .n && is.logical(.fa)) {
+    x$fastAuto <- NA # set explicitly: no longer the auto choice
+  }
+  class(x) <- .cls
+  x
+}
+
+#' @export
+`[[<-.foceiFastAuto` <- function(x, i, value) {
+  if (is.numeric(i) && length(i) == 1L) {
+    if (i > length(x)) {
+      return(.foceiFastAutoSet(x, i, value))
+    }
+    i <- names(x)[i]
+  }
+  .foceiFastAutoSet(x, i, value)
+}
+
 #' Control Options for FOCEi
 #'
 #' @param sigdig Optimization significant digits.  One value drives, with a single
