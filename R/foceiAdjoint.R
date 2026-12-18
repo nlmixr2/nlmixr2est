@@ -342,7 +342,8 @@
       # main's analytic Hessian needs the full forward grid, unless the sweep Hessian serves the fit
       if (identical(rxode2::rxGetControl(x$ui, "outerTrustHessian", "auto")[1L], "analytic")) {
         .p <- .foceiHessianSweepPlan(x$ui)
-        if (!(.foceiHessianSweepOpt(x$ui) && .p$ask && is.null(.p$why))) {
+        # (the data's facts are read after this table: their refusal is checked when the model is built)
+        if (!(.foceiHessianSweepOpt(x$ui) && .p$ask && (is.null(.p$why) || identical(.p$why, "the data could not be read")))) {
           "outerTrustHessian = \"analytic\" is not covered"
         }
       }
