@@ -253,6 +253,11 @@
   classification leaves a component empty now warns that it used soft EM
   instead, rather than falling back silently (#1923).
 
+- A SAEM `mix()` fit with a general-likelihood endpoint (e.g. `dt()` or `ll()`)
+  now classifies subjects for `mixProbMethod = "regress"` by that endpoint's
+  log-likelihood.  Those endpoints added nothing to the classification, so
+  every subject went to one component and the fit fell back to soft EM (#1923).
+
 ## Changed defaults
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now

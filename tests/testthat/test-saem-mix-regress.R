@@ -380,3 +380,31 @@ test_that("regress reports its fallback to soft EM when a component is empty (#1
   ))
   expect_true(any(grepl("left a component empty; used soft EM", fit$runInfo, fixed = TRUE)))
 })
+
+test_that("regress classifies a general-likelihood mixture by its own loglik (#1923)", {
+  skip_on_cran()
+  d <- .mixRegressSepData()
+  # dt() puts the fit on the general-likelihood path, whose endpoints the
+  # classification loss used to skip
+  mixmod <- function() {
+    ini({
+      tka <- fix(log(1.1)); tcl1 <- log(1.2); tcl2 <- log(6)
+      tv <- fix(log(20)); p1 <- 0.45; eta.cl ~ 0.01; add.sd <- fix(0.05); nu <- fix(30)
+    })
+    model({
+      ka <- exp(tka)
+      cl <- mix(exp(tcl1 + eta.cl), p1, exp(tcl2 + eta.cl))
+      v <- exp(tv)
+      linCmt() ~ add(add.sd) + dt(nu)
+    })
+  }
+  fit <- suppressWarnings(nlmixr2(
+    mixmod,
+    d$data,
+    est = "saem",
+    saemControl(print = 0, nBurn = 50L, nEm = 50L, covMethod = "", calcTables = FALSE)
+  ))
+  expect_false(any(grepl("left a component empty", fit$runInfo, fixed = TRUE)))
+  expect_equal(as.integer(fit$env$mixNum$mixnum), as.integer(d$grp))
+  expect_equal(unname(fit$env$mixProbabilities[1]), mean(d$grp == 1L), tolerance = 1e-8)
+})
