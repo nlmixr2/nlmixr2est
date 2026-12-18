@@ -38,6 +38,11 @@
   so FOCEi or a different parameterization is a better choice.  Mixture fits
   name each subject once.  Objective and estimates are unchanged.
 
+- A single-endpoint `linCmt()` model now warns before estimation when
+  observation records carry a CMT that `linCmt()` does not predict (the depot
+  of an oral model, or a peripheral compartment); those observations are
+  scored against the endpoint, so a CMT mix-up no longer fits silently (#2002).
+
 - `ll()` / Laplace fits with `fast = TRUE` and censored data (`CENS` / `LIMIT`,
   M2/M3/M4) now get the analytic outer gradient when every endpoint is an
   untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
