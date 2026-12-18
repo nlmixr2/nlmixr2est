@@ -80,7 +80,7 @@ void foceiHessianSweepSeedsFoce(const arma::mat& a, const arma::cube& A,
 void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          const arma::mat& aR, const arma::cube& AR,
                          const arma::mat& Rsig, const arma::cube& RsigDir,
-                         const arma::mat& dvSens,
+                         const arma::mat& dvSens, const arma::mat& limSens,
                          const arma::ivec& censv, const arma::vec& limv, int censOpt,
                          const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
                          const arma::vec& ehat, const arma::mat& Oi,
@@ -126,7 +126,7 @@ void foceiGradSubjectFullFR_(const arma::mat& a, const arma::cube& A, const arma
 // E$aR for foce+), aRc the parameter columns; no AR cube.  fp = foce+ (1) / nonmem (0).
 void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
                              const arma::mat& aRe, const arma::mat& aRc,
-                             const arma::mat& R0sig, const arma::mat& dvSens,
+                             const arma::mat& R0sig, const arma::mat& dvSens, const arma::mat& limSens,
                              const arma::ivec& censv, const arma::vec& limv,
                              const arma::vec& fv, const arma::vec& yv, const arma::vec& R0v,
                              const arma::vec& ehat, const arma::mat& Oi,
@@ -152,6 +152,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
                             const arma::ivec& dirTh, const arma::ivec& sigCol,
                             arma::vec& g_out, arma::mat& etaP_out, bool& ok_out,
                             const arma::ivec& censv = arma::ivec(),
-                            const arma::vec& limv = arma::vec(), int censOpt = 0);
+                            const arma::vec& limv = arma::vec(), int censOpt = 0,
+                            double aqLow = R_NegInf, double aqHi = R_PosInf);
 #endif
 #endif
