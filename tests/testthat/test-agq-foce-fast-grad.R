@@ -117,6 +117,22 @@ nmTest({
     expect_false(.foceAgqRConstant(rxode2::rxode2(.etaSd)))
     expect_false(.foceAgqRConstant(rxode2::rxode2(.prop)))
     expect_true(.foceAgqRConstant(rxode2::rxode2(.foceAgqMod)))
+    # the error theta reassigned in model(): predDf still names no variable
+    .reassigned <- function() {
+      ini({
+        tcl <- 1
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+        eta.sd ~ 0.1
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        add.sd <- add.sd * exp(eta.sd)
+        cp <- cl * t
+        cp ~ add(add.sd)
+      })
+    }
+    expect_false(.foceAgqRConstant(rxode2::rxode2(.reassigned)))
   })
 
   test_that("a fast FOCE-AGQ fit runs on the analytic gradient", {

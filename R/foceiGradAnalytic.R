@@ -509,20 +509,22 @@
 
 #' Whether every endpoint's variance is a bare additive ini parameter squared
 #'
-#' `predDf$a` is NA when the error argument is the ini parameter itself.
-#' Then R moves with neither eta nor the prediction, so FOCE-AGQ's frozen R is FOCEI-AGQ's.
+#' `predDf$a` is NA when the error argument is the ini parameter itself; one reassigned in
+#' `model()` is refused.  Then R moves with neither eta nor the prediction, so FOCE-AGQ's
+#' frozen R is FOCEI-AGQ's.
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
 .foceAgqRConstant <- function(ui) {
   .pd <- ui$predDf
   .ini <- ui$iniDf
-  .add <- .ini$name[!is.na(.ini$err) & .ini$err == "add"]
+  .lhs <- rxode2::rxModelVars(ui)$lhs
   !is.null(.pd) &&
     nrow(.pd) > 0L &&
     all(as.character(.pd$errType) == "add") &&
     all(as.character(.pd$transform) == "untransformed") &&
-    all(is.na(.pd$a) | as.character(.pd$a) %in% .add)
+    all(is.na(.pd$a)) &&
+    !any(.ini$name[!is.na(.ini$err)] %in% .lhs)
 }
 
 .foceiAnalyticGradSetup <- function(ui, thVals, Om, e = NULL, caller = .analyticGradCaller(ui)) {
