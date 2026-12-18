@@ -3,20 +3,20 @@ test_that("collapsed and bound-pinned omegas are named", {
   .final <- c(eta.cl = 0.08, eta.v = 0.0055, eta.ka = 0.005)
   expect_identical(
     .omegaCollapsed(.ini, .final, 1e-3),
-    list(collapsed = "eta.v", bound = character(0))
+    list(collapsed = "eta.v", bound = character(0), upper = character(0))
   )
   expect_identical(
     .omegaCollapsed(.ini, .final, 1e-3, 100),
-    list(collapsed = "eta.v", bound = "eta.ka")
+    list(collapsed = "eta.v", bound = "eta.ka", upper = character(0))
   )
   # a legitimately small omega near its start is left alone
   expect_identical(
     .omegaCollapsed(c(eta.cl = 0.01), c(eta.cl = 0.008), 1e-3, 100),
-    list(collapsed = character(0), bound = character(0))
+    list(collapsed = character(0), bound = character(0), upper = character(0))
   )
   expect_identical(
     .omegaCollapsed(.ini, .final, NA_real_, 100),
-    list(collapsed = character(0), bound = character(0))
+    list(collapsed = character(0), bound = character(0), upper = character(0))
   )
   # etas missing from either side are ignored
   expect_identical(
@@ -133,7 +133,7 @@ test_that("a block omega is checked on the parameters FOCEi bounds", {
   expect_identical(.omegaCollapseAtBound(.om0, .om, 100)$at, "eta.a")
   expect_identical(
     .omegaCollapsed(diag(.om0), diag(.om), 1e-3, 100, .om0, .om),
-    list(collapsed = character(0), bound = "eta.a")
+    list(collapsed = character(0), bound = "eta.a", upper = character(0))
   )
   expect_identical(.omegaCollapsed(diag(.om0), diag(.om), 1e-3, 100)$bound, character(0))
   # an unrelated eta on a very different scale does not change the result
@@ -189,4 +189,108 @@ test_that("a block omega is checked on the parameters FOCEi bounds", {
   .il <- diag(3) != 0
   .il[1, 3] <- .il[3, 1] <- TRUE
   expect_identical(.omegaNzBlocks(.il), list(c(1L, 3L), 2L))
+})
+
+test_that("omegas pinned on the upper bound are named", {
+  .ini <- c(eta.cl = 0.1, eta.v = 0.3, eta.ka = 0.5)
+  .final <- c(eta.cl = 0.5, eta.v = 0.31, eta.ka = 2)
+  expect_identical(.omegaCollapsed(.ini, .final, 1e-3, 100)$upper, character(0))
+  expect_identical(.omegaCollapsed(.ini, .final, 1e-3, boundUpper = 5)$upper, "eta.cl")
+  .om0 <- diag(c(eta.cl = 0.1, eta.v = 0.3))
+  dimnames(.om0) <- list(c("eta.cl", "eta.v"), c("eta.cl", "eta.v"))
+  .om <- .om0
+  .om[1, 1] <- 0.5
+  expect_identical(.omegaCollapseAtBound(.om0, .om, 5, upper = TRUE)$at, "eta.cl")
+  expect_identical(
+    .omegaCollapsed(diag(.om0), diag(.om), 1e-3, omega0 = .om0, omega = .om, boundUpper = 5)$upper,
+    "eta.cl"
+  )
+  .msg <- .omegaCollapseWarnMsg("eta.cl", 5, bound = TRUE, upper = TRUE)
+  expect_match(.msg, "omega at upper bound (initial x 5", fixed = TRUE)
+  expect_lt(nchar(.msg), 75L)
+  expect_lt(nchar(.omegaCollapseWarnMsg(c("eta.cl", "eta.v", "eta.ka", "eta.q"), 5, bound = TRUE, upper = TRUE)), 75L)
+  expect_lt(nchar(.omegaCollapseWarnMsg("eta.baseline.tumor.size", 5, bound = TRUE, upper = TRUE)), 75L)
+  # far past either bound: not enforced there (EM step or unbounded optimizer), so not "at" it
+  expect_identical(
+    .omegaCollapsed(.ini, c(eta.cl = 2, eta.v = 0.3, eta.ka = 0.5), 1e-3, boundUpper = 5)$upper,
+    character(0)
+  )
+  expect_identical(.omegaCollapsed(.ini, c(eta.cl = 1e-3, eta.v = 0.3, eta.ka = 0.5), 1e-3, 10)$bound, character(0))
+  .om[1, 1] <- 2
+  expect_identical(.omegaCollapseAtBound(.om0, .om, 5, upper = TRUE)$at, character(0))
+})
+
+test_that("a block omega is checked against the upper bound on the bounded parameter", {
+  .nm <- c("eta.a", "eta.b")
+  .om0 <- matrix(c(1, 0.5, 0.5, 1), 2, 2, dimnames = list(.nm, .nm))
+  # eta.a's bounded (inverse-Cholesky) parameter at start * 5, while its
+  # marginal variance does not reach 5 x the start
+  .r <- chol(solve(.om0))
+  .r[1, ] <- .r[1, ] / sqrt(5)
+  .om <- solve(crossprod(.r))
+  dimnames(.om) <- list(.nm, .nm)
+  expect_lt(.om["eta.a", "eta.a"], 4.5)
+  expect_identical(.omegaCollapseAtBound(.om0, .om, 5, upper = TRUE)$at, "eta.a")
+  expect_identical(
+    .omegaCollapsed(diag(.om0), diag(.om), 1e-3, omega0 = .om0, omega = .om, boundUpper = 5)$upper,
+    "eta.a"
+  )
+  expect_identical(.omegaCollapsed(diag(.om0), diag(.om), 1e-3, boundUpper = 5)$upper, character(0))
+  # a block that cannot be checked falls back to the marginal ratio only for unblocked etas
+  .bad <- .om
+  .bad[2, 2] <- NA_real_
+  expect_identical(.omegaCollapseAtBound(.om0, .bad, 5, upper = TRUE)$unknown, .nm)
+})
+
+test_that("the omega bounds are only taken from a bounded outer optimizer", {
+  .fit <- list(control = list(diagOmegaBoundUpper = 5, diagOmegaBoundLower = 100, outerOptBounded = TRUE))
+  expect_identical(.omegaCollapseBoundUpper(.fit), 5)
+  expect_identical(.omegaCollapseBoundLower(.fit), 100)
+  .fit$control$outerOptBounded <- FALSE
+  expect_identical(.omegaCollapseBoundUpper(.fit), NA_real_)
+  expect_identical(.omegaCollapseBoundLower(.fit), NA_real_)
+  expect_identical(.omegaCollapseBoundUpper(list(control = list(diagOmegaBoundUpper = 1))), NA_real_)
+  expect_identical(.omegaCollapseBoundUpper(list(control = NULL)), NA_real_)
+})
+
+test_that("a fit whose omega ends on the upper bound names it in runInfo", {
+  skip_on_cran()
+  .d <- rxode2::rxWithSeed(1394, {
+    do.call(
+      rbind,
+      lapply(seq_len(30), function(i) {
+        .b0 <- 250 + rxode2::rxnorm(0, sqrt(600), 1)
+        .b1 <- 10 + rxode2::rxnorm(0, sqrt(35), 1)
+        data.frame(ID = i, TIME = 0:9, DV = .b0 + .b1 * (0:9) + rxode2::rxnorm(0, 25, 10))
+      })
+    )
+  })
+  .mod <- function() {
+    ini({
+      tint <- 200
+      tsl <- 5
+      eta.int ~ 400
+      eta.sl ~ 2
+      add.sd <- 100
+    })
+    model({
+      b0 <- tint + eta.int
+      b1 <- tsl + eta.sl
+      y <- b0 + b1 * time
+      y ~ add(add.sd)
+    })
+  }
+  .ctl <- function(...) foceiControl(print = 0, covMethod = "", calcTables = FALSE, ...)
+  .fit <- suppressMessages(nlmixr2(.mod, .d, "focei", .ctl()))
+  expect_equal(.fit$omega["eta.sl", "eta.sl"], 10, tolerance = 0.01)
+  expect_true(any(grepl("omega at upper bound (initial x 5", .fit$runInfo, fixed = TRUE)))
+  expect_true(any(grepl("eta.sl", grep("upper bound", .fit$runInfo, value = TRUE), fixed = TRUE)))
+  # no upper bound: no message
+  .fit <- suppressMessages(nlmixr2(.mod, .d, "focei", .ctl(diagOmegaBoundUpper = 1)))
+  expect_gt(.fit$omega["eta.sl", "eta.sl"], 10.5)
+  expect_false(any(grepl("upper bound", .fit$runInfo)))
+  # an outer optimizer that ignores bounds: the default bound was never enforced
+  .fit <- suppressMessages(nlmixr2(.mod, .d, "focei", .ctl(outerOpt = "newuoa")))
+  expect_false(.fit$control$outerOptBounded)
+  expect_false(any(grepl("upper bound", .fit$runInfo)))
 })
