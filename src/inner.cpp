@@ -24612,7 +24612,7 @@ static bool gradPooledAgqNodes(const FoceiGradPooledSetup &G,
                                const std::vector<VaeOuterE> &Es,
                                const arma::mat &ebesUse, const arma::mat &Oi,
                                const std::vector<int> &nobsAll, const GradPooledBlocks &observations,
-                               int nn, int nsub, int neta, int cores,
+                               bool foce, int nn, int nsub, int neta, int cores,
                                rx_solving_options *op,
                                arma::mat &qx, arma::mat &qw,
                                std::vector< std::vector<VaeOuterE> > &Ek) {
@@ -24626,21 +24626,24 @@ static bool gradPooledAgqNodes(const FoceiGradPooledSetup &G,
     const VaeOuterE &E = Es[(size_t)i];
     if (!E.ok) return declineHere(17);                       // a flagged subject has no Ht
     arma::mat Ht = Oi;
-    arma::vec eff = 1.0 / E.R, eRR = 0.5 / arma::square(E.R);
+    // FOCE-AGQ: R is the eta = 0 solve's (stacked in observations.R) and does not move with eta
+    const arma::vec Ri = foce ? arma::vec(observations.R.subvec(observations.off[i], observations.off[i] + E.nobs - 1)) : E.R;
+    const arma::mat aRi = foce ? arma::mat(E.nobs, neta, arma::fill::zeros) : arma::mat(E.aR.cols(0, neta - 1));
+    arma::vec eff = 1.0 / Ri, eRR = 0.5 / arma::square(Ri);
     arma::vec efr(E.nobs,arma::fill::zeros);
     if (G.censOpt == 1 && observations.hasCens) for (int o = 0; o < E.nobs; ++o) {
       int row = observations.off[i]+o;
       if (observations.cens[row] != 0 || R_FINITE(observations.lim[row])) {
         double cp[9] = {};
-        censNormalPartials(observations.cens[row],observations.y[row],observations.lim[row],E.f[o],E.R[o],2,cp);
+        censNormalPartials(observations.cens[row],observations.y[row],observations.lim[row],E.f[o],Ri[o],2,cp);
         eff[o] = cp[2]; efr[o] = cp[3]; eRR[o] = cp[4];
       }
     }
     for (int l = 0; l < neta; ++l)
       for (int m = 0; m < neta; ++m)
         Ht(l, m) += arma::accu(eff % E.a.col(l) % E.a.col(m) +
-                               efr % E.a.col(l) % E.aR.col(m) + efr % E.aR.col(l) % E.a.col(m) +
-                               eRR % E.aR.col(l) % E.aR.col(m));
+                               efr % E.a.col(l) % aRi.col(m) + efr % aRi.col(l) % E.a.col(m) +
+                               eRR % aRi.col(l) % aRi.col(m));
     // A non-PD Ht means the OBJECTIVE took its nmNearPD/cholSE branch -- a different,
     // non-smooth function -- so differentiating a Cholesky here would be answering the
     // wrong question.  arma's is_sympd() and a plain chol() disagree near the boundary,
@@ -25388,10 +25391,9 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   const bool fullDet = op_focei.conditionalDetRequested;
   if (fullDet && (isFoce || isAgq || G.nLam > 0)) return declineHere(26);
   if (adjRouteDeclined(G, isAgq, fullDet)) return declineHere(31);
-  // AGQ is FOCEI plus a quadrature term; the two are mutually exclusive by construction
-  // (.foceiAnalyticGradSetup rejects nAGQ > 1 without interaction, or sets up an additive-error
-  // one as FOCEI) but assert it, because the branches below assume it.
-  if (isAgq && isFoce) return declineHere(2);
+  // FOCE-AGQ has a kernel only with R frozen at eta = 0 ("nonmem" with its eta = 0 solve); an additive
+  // error is set up as FOCEI-AGQ by .foceiAnalyticGradSetup
+  if (isAgq && isFoce && (G.foceType != 0 || !G.dependsF0)) return declineHere(2);
   if (isAgq && (!G.hasNode || odeSwapCanPool(odeSlotOuterNode) != odeDenyNone ||
                 rxOuterNode.calc_lhs == NULL)) return declineHere(3);
   if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return declineHere(4);
@@ -25498,7 +25500,9 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   const int nn = isAgq ? (int)_aqn : 0;
   std::vector< std::vector<VaeOuterE> > Ek;          // [node][subject]
   arma::mat qx, qw;
-  if (isAgq && !gradPooledAgqNodes(G, thVals, Es, ebesUse, Oi, nobsAll, B, nn, nsub, neta,
+  // FOCE-AGQ's node terms do not carry an estimated DV-transform lambda
+  if (isAgq && isFoce && B.hasLam) return declineHere(33);
+  if (isAgq && !gradPooledAgqNodes(G, thVals, Es, ebesUse, Oi, nobsAll, B, isFoce, nn, nsub, neta,
                                    cores, op, qx, qw, Ek)) return false;
   if (!foceAgqRFreeAll(G, B.aR, Ek)) return declineHere(32);
 
@@ -25548,6 +25552,24 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       if (G.adjOn) {
         gradPooledAdjSubject(G, i, adjS, popS, Es, needE0, E0s, isFoce, ebesUse, Oi, dOiEst, tr28,
                              sigColV, lagOn, gi, etaPi);
+      } else if (isAgq && isFoce) {
+        // R0 (B.R), dR0/ddir (B.aRc) and dR0/dsigma (B.R0sig) from the eta = 0 solve hold at every node
+        const int no = o1 - o0 + 1;
+        arma::mat aN((unsigned int)(nn * no), (unsigned int)nd);
+        arma::vec fN((unsigned int)(nn * no));
+        for (int k = 0; k < nn; ++k) {
+          const VaeOuterE &En = Ek[(size_t)k][(size_t)i];
+          aN.rows(k * no, k * no + no - 1) = En.a;
+          fN.subvec(k * no, k * no + no - 1) = En.f;
+        }
+        arma::mat R0sigi = (nsg > 0) ? arma::mat(B.R0sig.rows(o0, o1)) : arma::mat(no, 0);
+        bool okI = false;
+        foceiGradSubjectFoceAgqFR_(ai, Ai, B.aRc.rows(o0, o1), R0sigi,
+                                   B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
+                                   aN, fN, qx, qw, ebesUse.row(i).t(), Oi, dOiEst, tr28,
+                                   neta, nth, nsg, nom, dirThV, sigColV, gi, etaPi, okI, censi, limi, G.censOpt,
+                                   op_focei.aqLow, op_focei.aqHi);
+        if (!okI) { gi.set_size(np); gi.fill(arma::datum::nan); etaPi.zeros(neta, np); }
       } else if (isAgq) {
         // Node arrays are NODE-MAJOR for this subject: node k occupies rows
         // k*no .. k*no+no-1.  y does not vary by node, so the kernel reuses yv.

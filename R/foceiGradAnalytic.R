@@ -586,15 +586,18 @@
   ## Newton that still cannot converge declines per fit at its own site rather than
   ## being refused for the whole method.
   nAGQ <- as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L))
-  # only the FOCEI (f,R) kernel has a quadrature form; FOCE-AGQ with an additive error has the same
-  # objective (C++ checks dR/deta = 0 at run time)
+  # FOCE-AGQ with an additive error has FOCEI-AGQ's objective (C++ checks dR/deta = 0 at run time); any
+  # other error has its own kernel with R frozen at eta = 0 ("nonmem" only: foce+ keeps R live at the nodes)
   .foceAgq <- nAGQ > 1L && interaction != 1L
   if (.foceAgq) {
-    if (!.foceiAgqFoceAsFocei(ui)) {
+    if (.foceiAgqFoceAsFocei(ui)) {
+      interaction <- 1L
+      foceType <- 0L
+    } else if (foceType != 0L) {
       return(NULL)
+    } else {
+      .foceAgq <- FALSE
     }
-    interaction <- 1L
-    foceType <- 0L
   }
   # the node terms are differentiated around the EBE; a fixed grid is not placed there
   if (nAGQ > 1L && !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {

@@ -93,6 +93,11 @@
   gradient, the exact outer Hessian of `outerOpt = "trust"` and the one-sweep
   Hessian.  An error that moves with eta keeps finite differences (#1835).
 
+- AGQ without interaction (`agqControl(interaction = FALSE)`, `foce = "nonmem"`)
+  and an error that reads the prediction, such as `prop()` or `add() + prop()`,
+  now gets the analytic outer gradient.  Every node holds R at its eta = 0 value
+  with the sensitivities of the eta = 0 solve, as the objective does (#2088).
+
 ## Performance
 
 - The exact outer Hessian from one reverse sweep (`options(nlmixr2est.outerHessianSweep = TRUE)`) now also serves

@@ -158,5 +158,19 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
                             const arma::vec& limv = arma::vec(), int censOpt = 0,
                             double aqLow = R_NegInf, double aqHi = R_PosInf,
                             const arma::mat& dvSens = arma::mat());
+// Per-subject FOCE-AGQ ("nonmem") kernel: R frozen at eta = 0 at every node (R0v, aRc and R0sig from the
+// eta = 0 solve), the frozen-variance mode, and the node solves' fN / aN (node-major as above).
+void foceiGradSubjectFoceAgqFR_(const arma::mat& a, const arma::cube& A,
+                                const arma::mat& aRc, const arma::mat& R0sig,
+                                const arma::vec& fv, const arma::vec& yv, const arma::vec& R0v,
+                                const arma::mat& aN, const arma::vec& fN,
+                                const arma::mat& qx, const arma::mat& qw,
+                                const arma::vec& ehat, const arma::mat& Oi,
+                                const arma::cube& dOiEst, const arma::vec& tr28,
+                                int neta, int nth, int nsg, int nom,
+                                const arma::ivec& dirTh, const arma::ivec& sigCol,
+                                arma::vec& g_out, arma::mat& etaP_out, bool& ok_out,
+                                const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                                double aqLow, double aqHi);
 #endif
 #endif
