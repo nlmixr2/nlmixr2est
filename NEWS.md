@@ -90,6 +90,7 @@
 
 - `adjointGrad = TRUE`: a subject that failed rxode2's reversal check and was verified at a tighter tolerance starts
   the next gradient at that tolerance, instead of failing and climbing the ladder again at every gradient (#1830).
+  It is kept in the subject's outer-solve tolerance factor, the one that keeps a loosened tolerance.
   `fit$env$nAdjCheck[["sticky"]]` counts those subject solves.
 
 - Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints (`add()`, `prop()`, `pow()` and their
