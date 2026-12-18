@@ -2225,6 +2225,10 @@
 
 ### Inter-occasion variability
 
+- Under saem's `iovMethod = "collapsed"`, a theta likelihood penalty (e.g.
+  `thetaL2`) on a theta the rewrite splits per occasion (`tcl` ->
+  `rx.tcl.<k>`) errored with "likelihood penalty theta not in model"; the
+  penalty now reads the copies' shared mean (#1810).
 - The pooled occasion column of an IOV fit's `$shrink` divided the
   unit-variance occasion etas' variance by the occasion variance, so its
   shrinkage was wrong (strongly negative for a small variance); the

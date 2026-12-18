@@ -321,8 +321,7 @@ nlmixr2LikPenaltyUdf <- function(spec) {
     return(FALSE)
   }
   .ui <- get("ui", envir = env)
-  .iniDf <- .ui$iniDf
-  .thetaNames <- .iniDf$name[!is.na(.iniDf$ntheta)][order(.iniDf$ntheta[!is.na(.iniDf$ntheta)])]
+  .thetaNames <- .likPenaltyThetaIni(.ui)$name
   .tr <- .likPenaltyThetaTr(.ui, .thetaNames)
   .sel <- lapply(.specs, function(s) {
     .w <- match(s$thetas, .thetaNames)
@@ -581,6 +580,46 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   .Call(`_nlmixr2est_likPenaltyBuiltin`, name)
 }
 
+#' The thetas a likelihood penalty reads
+#'
+#' saem's collapsed IOV rewrite splits a mu theta `t` into per-occasion copies
+#' `rx.<t>.<level>` that share one mean; a penalty still names `t` and reads
+#' that shared mean, so it sees the user's thetas in their ini() order.
+#' @param ui the estimated (possibly rewritten) ui
+#' @return list of `name` and `est` (penalty theta order, a bounded theta by
+#'   its `rxBoundedTr.` name) and `map`, the penalty theta each estimated
+#'   theta reads, named by the estimated theta
+#' @noRd
+.likPenaltyThetaIni <- function(ui) {
+  .th <- function(iniDf) {
+    .w <- !is.na(iniDf$ntheta)
+    .d <- iniDf[.w, , drop = FALSE]
+    .d[order(.d$ntheta), , drop = FALSE]
+  }
+  .cur <- .th(ui$iniDf)
+  .ret <- list(name = .cur$name, est = .cur$est, map = setNames(.cur$name, .cur$name))
+  .col <- .uiIovEnv$iovCollapsed
+  if (is.null(.col)) {
+    return(.ret)
+  }
+  .map <- .cur$name
+  for (.t in as.character(.col$pars$theta)) {
+    .map[.map %in% paste0("rx.", .t, ".", .col$levels)] <- .t
+  }
+  .orig <- .th(.col$origIniDf)
+  # the bounded transform runs after the rewrite, so the original names lack it
+  .bare <- function(x) sub("^rxBoundedTr[.]", "", x)
+  .u <- unique(.map)
+  # the IOV state is process-global; use it only for the ui it rewrote
+  if (identical(.map, .cur$name) || !setequal(.bare(.u), .bare(.orig$name))) {
+    return(.ret)
+  }
+  # the user's order; a bounded theta keeps its estimated (internal) name
+  .name <- .u[match(.bare(.orig$name), .bare(.u))]
+  .est <- vapply(.name, function(n) mean(.cur$est[.map == n]), double(1), USE.NAMES = FALSE)
+  list(name = .name, est = .est, map = setNames(.map, .cur$name))
+}
+
 #' Add the likelihood-penalty theta map to a saem configuration
 #'
 #' @param a saem configuration list
@@ -612,6 +651,7 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   }
   .m <- match(estNames, thetaNames) - 1L
   .m[is.na(.m)] <- -1L
+  # several fixed effects may share one theta (collapsed IOV): it reads their mean
   a$penMap <- as.integer(.m)
   a$penTheta0 <- as.double(thetaEst)
   if (length(resNames) > 0L) {
