@@ -314,7 +314,7 @@
 #' rxode2 all of them are refused.
 #' @param ui model UI
 #' @param data the fit's data
-#' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult, anySs2), or NULL when the data cannot be read
+#' @return list(evBad, evDose, ss, evPairs, anySs, anyInf, anyMult, anySs2), or NULL when the data cannot be read
 #' @noRd
 .foceiHessianSweepFacts <- function(ui, data) {
   .rd <- .foceiEventFrame(data)
@@ -346,6 +346,8 @@
   }
   list(
     evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
+    # the dose-like records among them (the adjoint route declines these; EVID 2, missing-DV and MDV = 1 carry no data)
+    evDose = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid == 7) || .rm || .cmtOff,
     ss = .ss,
     evPairs = .evPairs,
     # for a model whose dosing modifiers read a direction: steady-state doses, infusions, multiply records

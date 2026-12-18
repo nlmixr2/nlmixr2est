@@ -100,7 +100,9 @@ nmTest({
     .n <- .r$fit$env$nAdjCheck
     expect_gt(.n[["retight"]], 0L)
     expect_gt(.n[["failed"]], 0L)
-    expect_gt(.r$fit$env$nOuterFdInd, 0L)
+    # id 3 is refused by the engine, the forward gradient serves it (ids 1: retight): none is finite-differenced
+    expect_gt(.r$fit$env$nAdjFwdInd, 0L)
+    expect_equal(.r$fit$env$nOuterFdInd, 0L)
     expect_gt(.r$fit$env$nAdjSeeded, 0L)
     expect_false(any(grepl("the fit starts again", .r$msg)))
     expect_equal(length(.chkMsg(.r)), 1L)
@@ -111,6 +113,42 @@ nmTest({
     expect_equal(.r2$fit$env$nOuterFdInd, 0L)
   })
 
+  test_that("a subject refused at run time gets the forward analytic gradient: the total is the all-forward gradient", {
+    .skipAdj()
+    on.exit(.setForce(NULL), add = TRUE)
+    on.exit(Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID"), add = TRUE)
+    .f0 <- suppressMessages(suppressWarnings(nlmixr2(
+      .stiff,
+      .d,
+      "focei",
+      .ctl(FALSE, tol = 1e-10, etaPolish = "none")
+    )))
+    .g0 <- .foceiGradDirect(.f0)
+    # subjects 1 and 4 (0-based) fail every attempt of the check
+    .setForce("1:99,4:99")
+    .r <- .fitMsg(.ctl(TRUE, tol = 1e-10))
+    .g1 <- .foceiGradDirect(.r$fit)
+    expect_equal(sum(grepl("2 subject\\(s\\) refused by rxode2's adjoint solve at run time", .r$msg)), 1L)
+    expect_equal(.r$fit$env$nAdjFwdInd, 2L)
+    expect_equal(.r$fit$env$nOuterFdInd, 0L)
+    .rel <- function(a, b) max(abs(a - b)) / max(abs(b))
+    # without the refusal the adjoint gradient is the forward one up to its own difference; the refused subjects add none
+    .setForce(NULL)
+    .ga <- .foceiGradDirect(.fitMsg(.ctl(TRUE, tol = 1e-10))$fit)
+    expect_lt(.rel(.g1, .g0), 1e-6)
+    expect_lte(.rel(.g1, .g0), .rel(.ga, .g0) * 1.0001 + 1e-12)
+    # 1 and 4 threads give the same gradient
+    .setForce("1:99,4:99")
+    .g4 <- .foceiGradDirect(.fitMsg(.ctl(TRUE, tol = 1e-10, cores = 4L))$fit)
+    expect_identical(.g4, .g1)
+    # a subject the forward gradient refuses too keeps the per-subject finite difference
+    .setForce("1:99")
+    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "1")
+    .r2 <- .fitMsg(.ctl(TRUE, tol = 1e-10, iter = 2L))
+    expect_equal(.r2$fit$env$nAdjFwdInd, 0L)
+    expect_gt(.r2$fit$env$nOuterFdInd, 0L)
+  })
+
   test_that("without the check information (options(nlmixr2est.adjointCheck = FALSE)) such subjects are declined as before", {
     .skipAdj()
     withr::local_options(nlmixr2est.adjointCheck = FALSE)
@@ -118,7 +156,7 @@ nmTest({
     expect_equal(.r$fit$env$nAdjCheck[["need"]], 0L)
     expect_equal(length(.chkMsg(.r)), 0L)
     expect_true(
-      .r$fit$env$nAdjSeeded == 0L || .r$fit$env$nOuterFdInd > 0L
+      .r$fit$env$nAdjSeeded == 0L || .r$fit$env$nAdjFwdInd + .r$fit$env$nOuterFdInd > 0L
     )
   })
 

@@ -116,6 +116,8 @@
   "adjointDataFacts",
   # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
   "adjointPassed",
+  # TRUE once a subject rxode2 refused made the adjoint fit build the forward model (set by the fit, kept by a re-fit)
+  "adjointFwd",
   # TRUE when the data is censored: the ll() outer model then carries
   # the censoring arguments (.foceiLapCensNodes())
   "foceiOuterCens",
@@ -1484,7 +1486,9 @@
 #'   that have no random effect (mu-referenced parameters and covariate
 #'   coefficients need none).  The gradient is the forward one up to the solver
 #'   tolerance; it pays off for models with about five or more states and
-#'   several structural parameters without a random effect.  A fit the route
+#'   several structural parameters without a random effect.  Records without
+#'   an observation value (`EVID = 2`, a missing `DV`, `MDV = 1`) are covered:
+#'   they carry no data and so no seed.  A fit the route
 #'   does not cover (another solver, an eta in a bioavailability or lag of a
 #'   steady-state, rate-infusion or mixed bolus/infusion record, `SS = 2`, a
 #'   lag time with steady-state or `ADDL` doses, a modeled rate or duration with
@@ -1495,9 +1499,11 @@
 #'   subject-constant covariates) is covered; one that moves would need the
 #'   time-jump term of the switch in the backward sweep, which rxode2's adjoint
 #'   does not have.  A subject rxode2 declines at run time is said once
-#'   and takes the per-subject finite difference of a failed subject while
-#'   the others keep the adjoint gradient (the fit starts again on the forward
-#'   gradient when more than a quarter of the subjects are declined).  A subject
+#'   and takes the forward analytic gradient (the forward model is built next to
+#'   the adjoint one) while the others keep the adjoint gradient; only a subject
+#'   the forward gradient refuses as well takes the per-subject finite
+#'   difference (the fit starts again on the forward gradient when more than a
+#'   quarter of the subjects need that).  A subject
 #'   whose reversal passes through steps past the stability limit of their
 #'   formula is verified by rxode2's per-subject check (the reversed
 #'   `d x / d eta` against the forward tangents of the same solve); one that
@@ -2964,6 +2970,9 @@ foceiControl <- function(
   }
   if (adjointGrad) {
     .ret$adjointPassed <- .adjointPassed
+  }
+  if (adjointGrad && isTRUE(list(...)$adjointFwd)) {
+    .ret$adjointFwd <- TRUE
   }
   .ret <- c(.ret, .covRe)
   class(.ret) <- "foceiControl"

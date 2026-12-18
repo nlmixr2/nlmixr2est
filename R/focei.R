@@ -4875,7 +4875,12 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
-  .nodeAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuterNode(list(ui)), error = function(e) NULL)
+  # (an adjointGrad fit builds the forward model for the subjects rxode2 refuses at run time only when one is
+  # refused: .foceiAdjointFwdAttach())
+  .nodeAm <- if (.skipOuter) NULL else tryCatch(
+    if (is.null(.outerAm$adj)) rxUiGet.foceiOuterNode(list(ui)),
+    error = function(e) NULL
+  )
   if (!is.null(.undoOuter)) {
     .undoOuter()
   }
@@ -5317,7 +5322,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 22: a modeled f()/alag()/rate()/dur() uses the minimal grid (symmetric dose jumps).
   ## Version 23: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
   ## Version 24: the key carries propZero (zero-variance guard) and the mu-model gate.
-  .cacheFormat <- 24L
+  ## Version 25: an adjoint fit keeps its forward fallback model for every model (several endpoints, dosing
+  ## modifiers, eta in an initial condition).
+  .cacheFormat <- 25L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -6569,6 +6576,7 @@ attr(rxUiGet.foceiSkipCov, "rstudio") <- c(FALSE, TRUE)
   if (!exists("model", envir = env)) {
     env$model <- rxUiGet.foceiModel(list(ui))
   }
+  env$model <- .foceiAdjointFwdAttach(ui, env$model)
   # impmap: add the dedicated theta-sensitivity model (d(f)/d(theta)) used by the
   # importance-sampling EM to update the non-mu structural thetas.  Built here,
   # after the inner model, in the symengine pipeline context.
@@ -8026,6 +8034,16 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .fit0 <- .nlmixrFoceiRestartIfNeeded(.fit0, .env, .control)
     .foceiCollapseProbe(.fit0, .probeSnap, ui, .control)
   })
+  if (
+    inherits(.ret0, "try-error") &&
+      .foceiAdjointFwdNeeded(.ret0) &&
+      !isTRUE(rxode2::rxGetControl(ui, "adjointFwd", FALSE))
+  ) {
+    # the first subject rxode2 declined at run time: the fit starts again with the forward model, adjoint still on
+    .foceiAdjointFwdSay(sub("^adjointGrad: ", "", attr(.ret0, "condition")$message))
+    rxode2::rxAssignControlValue(ui, "adjointFwd", TRUE)
+    return(.foceiFamilyReturn(env, ui, ..., method = method, est = est))
+  }
   if (inherits(.ret0, "try-error") && .foceiAdjointRefused(.ret0)) {
     # rxode2 declined a subject of the adjoint solve at run time: the whole fit runs on the forward gradient
     .foceiAdjointSay(paste0(sub("^adjointGrad: ", "", attr(.ret0, "condition")$message), ", the fit starts again"))

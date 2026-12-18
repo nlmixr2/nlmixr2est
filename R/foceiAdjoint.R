@@ -71,10 +71,11 @@
 #' What the data say the adjoint route needs to know
 #'
 #' The sweep Hessian's facts (`ss`: steady-state doses; `evBad`: records the sweep does not transpose, the
-#' replace/multiply ones included) and `tv`: the covariates that vary within a subject.
+#' replace/multiply ones included; `evDose`: the dose-like ones among them) and `tv`: the covariates that vary within a
+#' subject.
 #' @param ui model UI
 #' @param data the fit's data
-#' @return list(evBad, ss, tv), or NULL when the data cannot be read
+#' @return list(evBad, evDose, ss, tv), or NULL when the data cannot be read
 #' @noRd
 .foceiAdjointFacts <- function(ui, data) {
   .f <- .foceiHessianSweepFacts(ui, data)
@@ -371,9 +372,8 @@
       if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
     },
     events = function(x) {
-      if (isTRUE(x$facts$evBad)) {
-        "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
-      }
+      # EVID 2, missing-DV and MDV = 1 records carry no data (a zero seed); only dose-like records decline
+      if (isTRUE(x$facts$evDose)) "replace, multiply or compartment-off records are not covered"
     },
     # read from the model text, before the symbolic step that cannot expand it
     delay = function(x) if (.foceiModelCalls(x$ui, "delay")) "delay() is not covered"
@@ -814,7 +814,8 @@
     adjH2 = as.integer(.a$jacComp$h2),
     adjH2Dim = as.integer(.a$jacComp$h2dim),
     adjMethod = as.integer(rxode2::odeMethodToInt(NULL)[["liblsodaadj"]]),
-    adjRefuseAll = as.integer(.ssMod)
+    adjRefuseAll = as.integer(.ssMod),
+    adjFwdAsked = as.integer(!is.null(ui) && isTRUE(rxode2::rxGetControl(ui, "adjointFwd", FALSE)))
   )
 }
 
@@ -827,6 +828,15 @@
   .m <- sprintf("adjointGrad: %s; fitting as with adjointGrad = FALSE", why)
   .minfo(.m)
   invisible(.m)
+}
+
+#' Say once that an `adjointGrad = TRUE` fit builds the forward model
+#' @param why the reason
+#' @return invisibly NULL
+#' @noRd
+.foceiAdjointFwdSay <- function(why) {
+  .minfo(sprintf("adjointGrad: %s; building the forward model for them and setting the fit up again", why))
+  invisible(NULL)
 }
 
 #' A declined adjoint fit is the fit of the same call without `adjointGrad`
@@ -887,10 +897,52 @@
   grepl(
     paste0(
       "^adjointGrad: (rxode2 declined|the second-order sensitivities of the adjoint solve",
-      "|the adjoint gradient was refused)"
+      "|the adjoint gradient was refused|the forward model is needed)"
     ),
     conditionMessage(attr(x, "condition"))
   )
+}
+
+#' Did the refused subjects of the adjoint solve ask for the forward model (not yet built)?
+#' @param x result of `try(.foceiFitInternal())`
+#' @return logical
+#' @noRd
+.foceiAdjointFwdNeeded <- function(x) {
+  grepl("^adjointGrad: the forward model is needed", conditionMessage(attr(x, "condition")))
+}
+
+#' Add the forward model to the model list of an adjoint fit that asked for it
+#'
+#' The forward model (the minimal second-order grid) serves the subjects rxode2 refuses at run time, which almost no
+#' fit has, so it is built when the first refusal asks (`adjointFwd`) and cached next to the model list.  It goes in
+#' the node slot of the shared solve pool, which an adjoint fit does not otherwise use.
+#' @param ui model UI holding the control
+#' @param model the fit's model list
+#' @return the model list
+#' @noRd
+.foceiAdjointFwdAttach <- function(ui, model) {
+  if (
+    !isTRUE(rxode2::rxGetControl(ui, "adjointFwd", FALSE)) || is.null(model$outerMeta$adj) || !is.null(model$outerNode)
+  ) {
+    return(model)
+  }
+  .file <- sub("[.]rds$", "-fwd.rds", rxUiGet.foceiModelCache(list(ui)))
+  .am <- tryCatch(readRDS(.file), error = function(e) NULL)
+  if (!is.null(.am)) {
+    .am$augMod <- .foceiModelCacheInflate(.am$augMod)
+  }
+  if (!inherits(.am$augMod, "rxode2")) {
+    .am <- .foceiAdjointForwardModel(ui)
+    if (is.null(.am)) {
+      return(model)
+    }
+    .st <- .am
+    .st$augMod <- .foceiModelCacheDeflate(.am$augMod)
+    try(saveRDS(.st, .file), silent = TRUE)
+  }
+  model$outerNode <- .am$augMod
+  model$outerNodeMeta <- .am[setdiff(names(.am), "augMod")]
+  model
 }
 
 #' The model text of the event translation of an adjoint fit with dose-jump tangents

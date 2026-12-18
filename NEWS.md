@@ -458,7 +458,8 @@
   endpoints, an eta in an initial condition, a fixed `mtime()` (constants or
   subject-constant covariates), FOCE+ and a transformed DV with a fixed
   transform (`lnorm()`, or `boxCox()`/`yeoJohnson()` with a fixed lambda,
-  #1667) are covered.  A fit the
+  #1667) are covered.  Records without an observation value (`EVID = 2`, a
+  missing `DV`, `MDV = 1`) are covered (they carry no data, so no seed).  A fit the
   route does not cover (another solver, `SS = 2`, a lag time with steady-state
   or additional (`ADDL`) doses, a modeled rate or duration with steady-state
   doses, replace/multiply records, `linCmt()`, `delay()`, an `mtime()` or time
@@ -467,10 +468,11 @@
   reports the dose cases fixed (`rxode2:::.rxAdjointDoseFixes()`) covers `SS = 2`, a
   lag time with steady-state or `ADDL` doses and a modeled rate or duration with
   steady-state doses (without an eta) too.  A subject
-  rxode2 declines
-  at run time is said once and takes the per-subject finite difference of a
-  failed subject (as on the forward route) while the other subjects keep the
-  adjoint gradient; when more than a quarter of the subjects are declined the
+  rxode2 declines at run time is said once and takes the forward analytic
+  gradient (as the forward route computes it; `fit$env$nAdjFwdInd` counts them)
+  while the other subjects keep the adjoint gradient; only a subject the
+  forward gradient refuses too takes the per-subject finite difference
+  (`nOuterFdInd`), and when more than a quarter of the subjects need that the
   fit starts again on the forward gradient.  Nothing changes for a fit that does
   not set the option.  The warm start of the inner optimizer gets the true
   `d eta-hat / d theta` of the adjoint route.  Needs an rxode2 with the
