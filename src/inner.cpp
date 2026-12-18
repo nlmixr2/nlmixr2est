@@ -21852,6 +21852,15 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
       if (failIds[q] == id) { E.ok = false; break; }
 }
 
+// E.trans for R: the yj/lambda/low/hi quadruple and, past it, d lambda / d (each estimated lambda)
+static List outerTransList(const VaeOuterE &E) {
+  NumericMatrix tm = wrap(E.trans);
+  List lamD((int)E.trans.n_cols - 4);
+  for (int q = 0; q < lamD.size(); ++q) lamD[q] = tm(_, 4 + q);
+  return List::create(_["yj"] = tm(_, 0), _["lambda"] = tm(_, 1),
+                      _["low"] = tm(_, 2), _["hi"] = tm(_, 3), _["lamD"] = lamD);
+}
+
 //[[Rcpp::export]]
 RObject vaeOuterSolve_(NumericVector thVals, NumericMatrix ebes, List cols, int cores,
                        double tol = NA_REAL) {
@@ -21944,11 +21953,7 @@ RObject vaeOuterSolve_(NumericVector thVals, NumericMatrix ebes, List cols, int 
         Ei["Rsig2"] = wrap(E.Rsig2);
       }
     }
-    if (hasT) {
-      NumericMatrix tm = wrap(E.trans);
-      Ei["trans"] = List::create(_["yj"] = tm(_, 0), _["lambda"] = tm(_, 1),
-                                 _["low"] = tm(_, 2), _["hi"] = tm(_, 3));
-    }
+    if (hasT) Ei["trans"] = outerTransList(E);
     out[i] = Ei;
   }
   out.attr("ok") = okv;         // 1 = solved, 0 = flagged for the per-individual FD

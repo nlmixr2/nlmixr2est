@@ -308,6 +308,26 @@
   )
 }
 
+#' The DV-transform chain of every estimated lambda, one column each
+#'
+#' Each lambda takes a row by its weight `d lambda_row / d lambda_q` (`trans$lamD`): 1 on
+#' its own endpoint's rows, 0 on any other.
+#' @param dv untransformed DV
+#' @param trans per-observation transform, with `lamD`
+#' @param nLam number of estimated lambdas
+#' @return list of `d1` and `d2`, `[length(dv), nLam]` matrices
+#' @noRd
+.foceiAnalyticDvSensLambdaCols <- function(dv, trans, nLam) {
+  if (length(trans$lamD) != nLam) {
+    stop("the augmented solve lacks the lambda weight columns", call. = FALSE)
+  }
+  .w <- matrix(unlist(trans$lamD), length(dv), nLam)
+  list(
+    d1 = .w * .foceiAnalyticDvSensLambda(dv, trans),
+    d2 = .w * .foceiAnalyticDvSensLambda2(dv, trans)
+  )
+}
+
 #' Count literal occurrences of each of `.names` on the model-expression RHS.
 #'
 #' Shared by the eta-occurrence guard (a random effect reused across parameters breaks
@@ -722,9 +742,10 @@
       if (length(lamDir) || .hasCens) {
         s <- .subj[[i]]
         if (length(lamDir)) {
-          # DV-transform chain (estimated lambda)
-          dvSensB[rows, lamDir] <- .foceiAnalyticDvSensLambda(s$y, E$trans)
-          dvSens2B[rows, lamDir] <- .foceiAnalyticDvSensLambda2(s$y, E$trans)
+          # DV-transform chain (estimated lambdas, each on its own endpoint's rows)
+          .dvl <- .foceiAnalyticDvSensLambdaCols(s$y, E$trans, length(lamDir))
+          dvSensB[rows, lamDir] <- .dvl$d1
+          dvSens2B[rows, lamDir] <- .dvl$d2
         }
         if (.hasCens) {
           censB[rows] <- s$cens
@@ -886,9 +907,10 @@
     if (length(lamDir) || .hasCens) {
       s <- .subj[[i]]
       if (length(lamDir)) {
-        # DV-transform chain (estimated lambda)
-        dvSensB[rows, lamDir] <- .foceiAnalyticDvSensLambda(s$y, E$trans)
-        dvSens2B[rows, lamDir] <- .foceiAnalyticDvSensLambda2(s$y, E$trans)
+        # DV-transform chain (estimated lambdas, each on its own endpoint's rows)
+        .dvl <- .foceiAnalyticDvSensLambdaCols(s$y, E$trans, length(lamDir))
+        dvSensB[rows, lamDir] <- .dvl$d1
+        dvSens2B[rows, lamDir] <- .dvl$d2
       }
       if (.hasCens) {
         censB[rows] <- s$cens
@@ -1711,10 +1733,8 @@
 #' Symbolic error machinery (rho/p f-derivatives + sigma partials) for one
 #' Gaussian add/prop endpoint; `NULL` for anything else (multi-endpoint, lnorm,
 #' propT/propF, a DV transform, combined1, or pure proportional) -> FD fallback.
-#' @param ui rxode2 ui
-#' @param multiLam `TRUE` when the caller handles several estimated lambdas (the gradient)
 #' @noRd
-.foceiAnalyticErrFull <- function(ui, multiLam = FALSE) {
+.foceiAnalyticErrFull <- function(ui) {
   # Distribution guard (Gaussian-only).  The analytic gradient AND covariance assemble a
   # conditional-GAUSSIAN observed information (rho = 0.5*((y-f)^2/R + log R)).  A non-normal
   # endpoint (t, cauchy, poisson, binomial, ordinal, ...) is built on the SAME norm-form
@@ -1759,11 +1779,6 @@
   if (!all(.trans == "untransformed")) {
     .lamRows <- ini[!is.na(ini$err) & ini$err %in% c("boxCox", "yeoJohnson"), , drop = FALSE]
     .estLam <- any(!.lamRows$fix)
-    # the gradient maps each row to its own lambda (rx_tlamd<n>_); the covariance does not yet, and would
-    # recycle one endpoint's dy'/dlambda chain across every lambda column
-    if (!multiLam && sum(!.lamRows$fix) > 1L) {
-      return(.foceiAnalyticFallback("multiple estimated boxCox/yeoJohnson lambdas"))
-    }
   }
   er <- ini[!is.na(ini$err), , drop = FALSE]
   if (nrow(er) == 0L) {
@@ -4884,6 +4899,8 @@
   .out <- .foceiFloorRvar(.out)
   if (isTRUE(aug$hasTrans)) {
     .out$trans <- list(yj = .d$rx_tyj_, lambda = .d$rx_tlambda_, low = .d$rx_tlow_, hi = .d$rx_thi_)
+    # d lambda / d (each estimated lambda) per row: whose lambda transforms the row
+    .out$trans$lamD <- lapply(aug$lamD, function(n) .d[[n]])
   }
   .out
 }
