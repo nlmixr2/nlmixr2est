@@ -3252,7 +3252,9 @@
       })
       # a layout rxode2's dose jumps refuse: use the full grid instead
       if (minimal && .dosed && !.foceiSymGuardOk(.augMod)) {
-        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj, adjPlain = adjPlain))
+        return(
+          .foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj, adjPlain = adjPlain)
+        )
       }
       list(
         augMod = .augMod,

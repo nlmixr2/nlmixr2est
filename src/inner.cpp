@@ -4967,11 +4967,6 @@ static void lagClear() {
   std::fill(_lagHave.begin(), _lagHave.end(), (char)0);
   std::fill(_lagCorr.begin(), _lagCorr.end(), 0.0);
 }
-// subject i takes the plain objective (no multiplier of an earlier call), e.g. a subject left to the finite difference
-static void lagDrop(int i) {
-  if ((size_t)i < _lagHave.size()) _lagHave[(size_t)i] = 0;
-  if ((size_t)i < _lagCorr.size()) _lagCorr[(size_t)i] = 0.0;
-}
 // a set-up outside foceiFitCpp_ (vae) evaluates the plain objective: nothing of an earlier fit carries over
 static void lagOff() {
   _lagMode = 0; _lagAuto = false;
@@ -5097,6 +5092,14 @@ static void etaNewtonPolish(double *eta, int id, focei_ind *fInd, rx_solving_opt
   lik = -f;
 }
 
+// The polish, and the Lagrangian score was taken at the pre-polish mode: a moved mode takes the plain objective.
+static void etaNewtonPolishLag(double *eta, int id, focei_ind *fInd, rx_solving_options_ind *ind, int likId,
+                               mat &H, mat &H0, double &lik, bool &lagUse) {
+  const arma::vec etaPre(eta, op_focei.neta);
+  etaNewtonPolish(eta, id, fInd, ind, likId, H, H0, lik);
+  if (lagUse && arma::any(etaPre != arma::vec(eta, op_focei.neta))) lagUse = false;
+}
+
 double LikInner2(double *eta, int likId, int id) {
   focei_ind *fInd = &(inds_focei[id]);
   lagCorrReset(likId, id);
@@ -5137,10 +5140,7 @@ double LikInner2(double *eta, int likId, int id) {
     // inner optimizer's own stopping test was.
     if (_aqn <= 1 && likId == 0 && eta == fInd->eta && op_focei.needOptimHess &&
         op_focei.maxInnerIterations > 0) {
-      const arma::vec etaPre(eta, op_focei.neta);
-      etaNewtonPolish(eta, id, fInd, ind, likId, H, H0, lik);
-      // the Lagrangian score was taken at the pre-polish mode: a moved mode takes the plain objective
-      if (lagUse && arma::any(etaPre != arma::vec(eta, op_focei.neta))) lagUse = false;
+      etaNewtonPolishLag(eta, id, fInd, ind, likId, H, H0, lik, lagUse);
     }
     aqKeepHessian(likId, id, H, eta);
     if (_finalObfCalc) {
