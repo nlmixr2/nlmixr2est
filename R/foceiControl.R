@@ -410,7 +410,10 @@
 #'     \code{"nlminb"} for the other methods (vs \code{"bobyqa"} for
 #'     \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 #'     \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
-#'     \code{foceif}) default this to \code{TRUE}.
+#'     \code{foceif}) default this to \code{TRUE}.  With the default
+#'     \code{outerOpt="trust"} the curvature comes from the damped-BFGS update
+#'     (\code{outerTrustHessian="auto"}); the exact outer Hessian is
+#'     \code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.
 #' @param sensPrune When \code{TRUE}, the inner and outer
 #'   sensitivity models leave out structurally zero sensitivity states (zero
 #'   initial value, no direct parameter term and depending only on other zero
@@ -718,7 +721,8 @@
 #'   for supported Gaussian FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients only if
 #'   curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 #'   (\pkg{RcppTrust}) built on that same Hessian; see
-#'   \code{outerTrustHessian}; it is the default for fast FOCEi.  A parameter
+#'   \code{outerTrustHessian}; it is the default for fast FOCEi (with the BFGS
+#'   curvature unless \code{outerTrustHessian} says otherwise).  A parameter
 #'   whose steps keep leaving the box is held on its bound.  Other optimizers
 #'   can be added with [foceiOuterOptRegister()]; \code{outerOpt} may also be
 #'   an optimizer function itself.
@@ -730,16 +734,23 @@
 #'   early.  \code{"none"} keeps \code{outerOpt}.
 #'
 #' @param outerTrustHessian Curvature source for \code{outerOpt="trust"} or \code{"nlminb"}.
-#'   For \code{"nlminb"}, \code{"auto"} and \code{"bfgs"} leave curvature to
-#'   its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
-#'   For \code{"trust"}, \code{"auto"} (default) uses the analytical outer Hessian when
-#'   \code{fast=TRUE} makes it available and the damped-BFGS update otherwise,
-#'   and falls back to that update if the Hessian is refused mid-fit.
-#'   \code{"analytic"} requires \code{fast=TRUE}.  \code{"bfgs"} is the
+#'   For \code{"nlminb"}, \code{"auto"}, \code{"hybrid"} and \code{"bfgs"} leave
+#'   curvature to its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
+#'   For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}, which reached
+#'   the exact-Hessian optimum in less time.  \code{"hybrid"} is the
+#'   damped-BFGS update reseeded from the analytical outer Hessian on its first
+#'   curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
+#'   uses the analytical outer Hessian at every iteration.  Both require
+#'   \code{fast=TRUE} and fall back to the BFGS update if the Hessian is refused mid-fit.  When the
+#'   BFGS or hybrid matrix leaves the Newton decrement at the end of a converged run in
+#'   doubt, the exact Hessian there (for \code{"bfgs"}, a finite-difference Hessian of the
+#'   gradient) decides whether the fit stopped short of a stationary point (and a restart starts
+#'   from it).  \code{"bfgs"} needs no theta-theta second-order sensitivities and is the
 #'   damped BFGS update (Nocedal & Wright, Numerical Optimization 2nd ed.,
 #'   Procedure 18.2) built from consecutive gradients, so it adds no
-#'   evaluations.  \code{"fd"} differences the outer gradient, costing one
-#'   extra population gradient per parameter per iteration.
+#'   evaluations during the run (only the end-point check above).
+#'   \code{"fd"} differences the outer gradient, costing one extra population
+#'   gradient per parameter per iteration.
 #'
 #' @param outerTrustRinit,outerTrustRmax Initial and maximum trust-region
 #'   radius for \code{outerOpt="trust"}, in the scaled-parameter space the
@@ -754,7 +765,13 @@
 #'
 #' @param outerTrustRelStep Relative step handed to the analytical outer
 #'   Hessian, and used for the \code{outerTrustHessian="fd"} gradient
-#'   difference.
+#'   difference and the BFGS end-point check.
+#'
+#' @param outerTrustHybridEvery For \code{outerTrustHessian="hybrid"}, the analytical outer
+#'   Hessian is computed on every \code{outerTrustHybridEvery}-th call that
+#'   needs curvature (roughly every that many accepted steps), starting with the
+#'   first; the damped-BFGS update serves the calls in between.  \code{1} uses
+#'   the exact Hessian at every such call.
 #'
 #' @param outerTrustRestarts How many times \code{outerOpt="trust"} may
 #'   re-enter the trust region from its own reported solution when the Newton
@@ -1760,13 +1777,14 @@ foceiControl <- function(
   innerLbfgsAbstol = NULL, # NULL -> 10^(-sigdig-2)
   innerLbfgsReltol = NULL, # NULL -> 10^(-sigdig-2)
   ## trust-region OUTER optimizer (outerOpt="trust")
-  outerTrustHessian = c("auto", "analytic", "bfgs", "fd"),
+  outerTrustHessian = c("auto", "analytic", "hybrid", "bfgs", "fd"),
   outerTrustRinit = NULL, # NULL -> min(0.95, 0.2*max(abs(par)))
   outerTrustRmax = NULL, # NULL -> 8*outerTrustRinit
   outerTrustFterm = NULL, # NULL -> 10^(-sigdig-2)
   outerTrustMterm = NULL, # NULL -> outerTrustFterm
   outerTrustRelStep = 1e-3,
   outerTrustRestarts = 3L,
+  outerTrustHybridEvery = 5L,
   ##
   rhobeg = .2, #
   rhoend = NULL, #
@@ -2275,7 +2293,7 @@ foceiControl <- function(
     }
   } else if (rxode2::rxIs(outerOpt, "character")) {
     # Default outer optimizer (when the user did not specify one): trust for
-    # fast FOCEi (it uses the analytic outer Hessian), nlminb for the other
+    # fast FOCEi (with the damped-BFGS curvature), nlminb for the other
     # analytic-gradient ("fast") methods and for adjointGrad (no adjoint outer
     # Hessian), bobyqa for the ordinary methods.
     # An explicit outerOpt (a single string) skips this; outerOptDefault
@@ -2365,8 +2383,12 @@ foceiControl <- function(
     stop("'outerTrustRelStep' must be > 0", call. = FALSE)
   }
   checkmate::assertIntegerish(outerTrustRestarts, lower = 0, any.missing = FALSE, len = 1)
+  checkmate::assertIntegerish(outerTrustHybridEvery, lower = 1, any.missing = FALSE, len = 1)
   if (outerTrustHessian == "analytic" && .outerOptTxt %in% c("trust", "nlminb") && !isTRUE(fast)) {
     stop("outerTrustHessian=\"analytic\" requires fast=TRUE", call. = FALSE)
+  }
+  if (outerTrustHessian == "hybrid" && .outerOptTxt == "trust" && !isTRUE(fast)) {
+    stop("outerTrustHessian=\"hybrid\" requires fast=TRUE", call. = FALSE)
   }
   # `fast` can still be downgraded AFTER this (a linCmt() model has no 2nd-order
   # sensitivities); .trustOuterMethod() demotes to BFGS with a warning there.
@@ -2772,6 +2794,7 @@ foceiControl <- function(
     outerTrustMterm = outerTrustMterm,
     outerTrustRelStep = as.double(outerTrustRelStep),
     outerTrustRestarts = as.integer(outerTrustRestarts),
+    outerTrustHybridEvery = as.integer(outerTrustHybridEvery),
     ## BFGS
     abstol = abstol,
     reltol = reltol,

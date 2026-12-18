@@ -49,6 +49,15 @@
 
 ## Performance
 
+- `foceiControl(fast = TRUE)` with `outerOpt = "trust"`: `outerTrustHessian = "auto"`
+  now uses the damped-BFGS update instead of the analytic outer Hessian at every
+  iteration (warfarin PK/PD 139 to 39 s, a 5-state model from more than 30 min to
+  509 s; the same objective).  `"analytic"` is unchanged.  The new `"hybrid"`
+  reseeds the BFGS update from the analytic Hessian on its first curvature call and
+  every `outerTrustHybridEvery` (default 5) after.  When the BFGS or hybrid matrix
+  leaves the Newton decrement at the end of a run in doubt, a finite-difference
+  Hessian (for `"hybrid"`, the exact one) decides, so a fit is not reported as
+  stopped short of a stationary point because of the approximation.
 - FOCEi-family set-up is shorter: the model function is evaluated without the byte-code compiler's JIT, the pruned
   symengine environment is derived once per model and shared by every inner, outer, sweep and Hessian build, the
   outer-direction table is memoised per fit, and the sweep model and the `adjointGrad` plain models are compiled
