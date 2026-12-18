@@ -108,7 +108,8 @@ test_that("likelihood penalties shift and shape a focei fit, then turn off", {
       linCmt() ~ add(add.sd)
     })
   }
-  .ctl <- foceiControl(print = 0L, calcTables = FALSE)
+  # bobyqa: trust's relative stopping rule moves with a constant shift of the objective (#2096)
+  .ctl <- foceiControl(print = 0L, calcTables = FALSE, fast = FALSE)
   .nsub <- length(unique(theo_sd$ID))
   f0 <- .nlmixr(one.cmt, theo_sd, est = "focei", control = .ctl)
 

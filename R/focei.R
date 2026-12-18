@@ -968,9 +968,15 @@ is.latex <- function() {
     }
     if (.method %in% c("analytic", "hybrid", "auto")) .method <- "bfgs"
   } else if (.method == "auto") {
-    # BFGS reached the exact-Hessian optimum in less time than the hybrid; the one-sweep exact Hessian
-    # (an opt-in option) is cheap, so it serves every iteration
-    .method <- if (.foceiOuterAutoExact()) "analytic" else "bfgs"
+    # BFGS reached the exact-Hessian optimum in less time than the hybrid (but not for linCmt(),
+    # `outerTrustAutoHybrid`); the one-sweep exact Hessian (an opt-in option) is cheap, so it serves every iteration
+    .method <- if (.foceiOuterAutoExact()) {
+      "analytic"
+    } else if (isTRUE(control$outerTrustAutoHybrid)) {
+      "hybrid"
+    } else {
+      "bfgs"
+    }
   }
   .method
 }
@@ -3623,6 +3629,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return control with `fast = FALSE`
 #' @noRd
 .foceiDowngradeFast <- function(control) {
+  if (.foceiFastWasAuto(control$fast, control$fastAuto)) {
+    control$fastAuto <- FALSE
+  }
   control$fast <- FALSE
   if (isTRUE(control$covGradDefault)) {
     control$covGrad <- FALSE
@@ -3635,6 +3644,121 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   }
   if (isTRUE(control$outerOptDefault)) {
     control <- .foceiOuterOptSet(control, "bobyqa")
+  }
+  control
+}
+
+#' Methods whose `fast="auto"` can resolve to `fast=TRUE` (by control class)
+#' @noRd
+.foceiFastAutoEst <- c("focei", "foce", "focep", "mfocei", "mfoce", "mfocep", "ifocei", "ifoce", "ifocep")
+
+#' Outer optimizers that use the analytic gradient
+#' @noRd
+.foceiGradOuterOpt <- c("nlminb", "lbfgsb3c", "L-BFGS-B", "mma", "lbfgsbLG", "slsqp", "trust")
+
+#' Is the model closed form (no ODEs)?
+#'
+#' A `linCmt()` model counts only when the installed rxode2 / rxode2lincmt can
+#' differentiate it twice, which the analytic outer gradient needs (#2096).
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiIsClosedForm <- function(ui) {
+  .state <- rxode2::rxModelVars(ui)$state
+  if (.foceiUsesLinCmt(ui)) {
+    if (.foceiLinCmtNoSecondOrder(ui)) {
+      return(FALSE)
+    }
+    # linCmt() lists its own compartments as states
+    .state <- setdiff(.state, tryCatch(rxode2::.rxLinCmt(ui), error = function(e) character(0)))
+  }
+  length(.state) == 0L
+}
+
+#' Is the analytic outer gradient in static scope for a FOCEi fit?
+#' @param ui rxode2 ui
+#' @param data estimation data
+#' @return logical
+#' @noRd
+.foceiFastInScope <- function(ui, data) {
+  if (.nlmixrDataHasCens(data)) {
+    return(FALSE)
+  }
+  # mixtures have no analytic outer gradient yet
+  if (isTRUE(tryCatch(length(ui$thetaMixIndex) > 0L, error = function(e) FALSE))) {
+    return(FALSE)
+  }
+  # a fixed mu-referenced theta declines the analytic setup
+  if (isTRUE(tryCatch(any(.iniIsFixed(ui$iniDf, .foceiEtaThetaMap(ui)$thetaForEta)), error = function(e) TRUE))) {
+    return(FALSE)
+  }
+  # quietly: a decline here reports an analytic-covariance fallback nobody asked for
+  .dir <- tryCatch(suppressMessages(.foceiOuterDirs(ui, "focei")), error = function(e) NULL)
+  if (!is.null(.dir)) {
+    # more than one estimated lambda stays on finite differences
+    return(length(.dir$lamNames) <= 1L)
+  }
+  isTRUE(.foceiLLGradInScope(ui, "focei")) &&
+    !is.null(tryCatch(suppressMessages(.foceiOuterDirsLL(ui)), error = function(e) NULL))
+}
+
+#' Resolve `fast="auto"` from the method and the model
+#'
+#' Closed-form models (`linCmt()` included, #2096) in analytic scope fit by a
+#' FOCEi/FOCE method get the analytic outer gradient with the `fast=TRUE` outer
+#' optimizer (#1223); all other fits keep the derivative-free default, as do fits that ask for a
+#' quasi-Newton inner Hessian (`hessianMethod`), which only that path consults.
+#' @param control focei control list
+#' @param ui rxode2 ui
+#' @param env estimation environment (`data`)
+#' @param type control class of the calling method; `""` never resolves to `TRUE`
+#' @return control with a logical `fast`
+#' @noRd
+.foceiResolveFastAuto <- function(control, ui, env, type) {
+  if (!identical(control$fast, "auto")) {
+    return(control)
+  }
+  control$fast <- FALSE
+  control$fastAuto <- FALSE
+  # a defaulted outerOpt is bobyqa here; stats::optimize (one parameter) is not defaulted
+  .optOk <- (isTRUE(control$outerOptDefault) && identical(control$outerOptTxt, "bobyqa")) ||
+    isTRUE(control$outerOptTxt %in% .foceiGradOuterOpt)
+  if (
+    !.optOk ||
+      !(type %in% paste0(.foceiFastAutoEst, "Control")) ||
+      isTRUE(control$maxOuterIterations == 0L) ||
+      # quadrature (as est="agq") and fo=TRUE are left to fast=FALSE; the scope
+      # probe reads them from the ui, which does not carry this control yet
+      isTRUE(control$nAGQ > 0) ||
+      isTRUE(as.logical(control$fo)) ||
+      # a quasi-Newton inner Hessian is only consulted without the analytic gradient
+      isTRUE(control$hessianMethod > 1L) ||
+      # a mu-referenced family can profile a prior's theta out of the analytic gradient
+      (grepl("^[mi]foce", type) && isTRUE(any(!is.na(ui$iniDf$prior) & is.na(ui$iniDf$neta1)))) ||
+      !.foceiIsClosedForm(ui) ||
+      # the second-order linCmt() reads do not follow a modeled lag, rate or
+      # duration (rxode2lincmt#19), which makes each fast gradient far slower
+      .foceiLinCmtModeledDoseTiming(ui) ||
+      !.foceiFastInScope(ui, env$data)
+  ) {
+    return(control)
+  }
+  control$fast <- TRUE
+  control$fastAuto <- TRUE
+  if (isTRUE(control$covGradDefault)) {
+    control$covGrad <- TRUE
+  }
+  if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
+    control$rel.tol <- 10^(-control$sigdig - 2)
+  }
+  if (isTRUE(control$sensPruneDefault)) {
+    control$sensPrune <- isTRUE(getOption("nlmixr2est.sensPrune", TRUE))
+  }
+  if (isTRUE(control$outerOptDefault)) {
+    # the fast=TRUE default: trust (analytic outer Hessian) for FOCEi, nlminb otherwise
+    .trust <- isTRUE(control$interaction == 1L) && isTRUE(control$nAGQ == 0)
+    # through the registry, so the gradient/bounded flags follow the optimizer
+    control <- .foceiOuterOptSet(control, if (.trust) "trust" else "nlminb")
   }
   control
 }
@@ -3664,6 +3788,120 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @noRd
 .foceiLinCmtHasSecondOrder <- function() {
   .foceiLinCmtHasRxBd2() && .foceiLinCmtHasModelHess()
+}
+
+#' Can the installed rxode2 / rxode2lincmt differentiate this `linCmt()` model twice?
+#'
+#' An rxode2 that misgroups `Subs()` gets the cross derivatives wrong only when the
+#' central volume is an operator expression (`v <- tv * exp(eta.v)`).
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiLinCmtSecondOrderOk <- function(ui) {
+  .foceiLinCmtHasSecondOrder() && (isTRUE(.foceiLinCmtSubsGroupOk()) || .foceiLinCmtVolumeSimple(ui))
+}
+
+#' Is the `linCmt()` central volume neither a sum nor a product to symengine?
+#'
+#' The `Subs()` misgrouping only reaches the central volume (`linCmtB()` slot 10,
+#' the divisor of the cross derivatives).  Its definition is inlined through the
+#' model's assignments and classified after `rxToSE()`, which turns some powers
+#' and functions (`log10()`, `probitInv()`) into products.
+#' @param ui rxode2 ui
+#' @return logical; `FALSE` when the volume has more than one definition
+#' @noRd
+.foceiLinCmtVolumeSimple <- function(ui) {
+  .mv <- tryCatch(rxode2::rxModelVars(ui), error = function(e) NULL)
+  .str <- tryCatch(
+    get(".linCmtParse", asNamespace("rxode2"))(c(.mv$lhs, .mv$params), "linCmt()", FALSE)$str,
+    error = function(e) NULL
+  )
+  .e <- tryCatch(str2lang(paste0("{\n", .mv$model[["normModel"]], "\n}")), error = function(e) NULL)
+  if (is.null(.str) || is.null(.e)) {
+    return(FALSE)
+  }
+  .vol <- trimws(strsplit(sub("[)]$", "", .str), ",", fixed = TRUE)[[1]])[7L]
+  if (is.na(.vol) || !grepl("^[A-Za-z.]", .vol)) {
+    return(!is.na(.vol))
+  }
+  .rhs <- list()
+  .walk <- function(e) {
+    if (!is.call(e)) {
+      return(invisible())
+    }
+    .f <- e[[1]]
+    if (identical(.f, quote(`{`)) || identical(.f, quote(`if`))) {
+      for (.a in as.list(e)[-1]) {
+        .walk(.a)
+      }
+    } else if (
+      (identical(.f, quote(`=`)) || identical(.f, quote(`<-`)) || identical(.f, quote(`~`))) &&
+        length(e) == 3L &&
+        is.name(e[[2]])
+    ) {
+      .n <- as.character(e[[2]])
+      .rhs[[.n]] <<- c(.rhs[[.n]], list(e[[3]]))
+    }
+    invisible()
+  }
+  .walk(.e)
+  # inline every intermediate; NULL when a name has several definitions or a cycle
+  .inline <- function(x, seen) {
+    if (is.name(x)) {
+      .n <- as.character(x)
+      .d <- .rhs[[.n]]
+      if (length(.d) == 0L) {
+        return(x)
+      }
+      if (length(.d) > 1L || .n %in% seen) {
+        return(NULL)
+      }
+      return(.inline(.d[[1]], c(seen, .n)))
+    }
+    if (is.call(x)) {
+      for (.i in seq_along(x)[-1]) {
+        .a <- .inline(x[[.i]], seen)
+        if (is.null(.a)) {
+          return(NULL)
+        }
+        x[[.i]] <- .a
+      }
+    }
+    x
+  }
+  .x <- .inline(as.name(.vol), character(0))
+  if (is.null(.x)) {
+    return(FALSE)
+  }
+  # symengine cannot parse dotted names
+  .v <- all.vars(.x)
+  .x <- do.call(substitute, list(.x, setNames(lapply(paste0("rxV", seq_along(.v)), as.name), .v)))
+  .type <- tryCatch(symengine::get_type(symengine::S(rxode2::.rxToSE(.x))), error = function(e) "Add")
+  !(.type %in% c("Add", "Mul"))
+}
+
+#' Does the installed rxode2 keep a product argument grouped in a `linCmt()` cross derivative?
+#'
+#' An affected `rxFromSE()` spells d2/dV dka of `linCmt()` with `V = tv*exp(eta)` as
+#' `B/exp(eta)*tv` (rxode2 `Subs()` splice), so every such second derivative is wrong.
+#' Probed once per loaded rxode2; `NA` when the probe itself fails.
+#' @return logical
+#' @noRd
+.foceiLinCmtSubsGroupOk <- function() {
+  .ns <- asNamespace("rxode2")
+  if (!identical(.foceiLinCmtWarned$subsNs, .ns)) {
+    .foceiLinCmtWarned$subsOk <- tryCatch(
+      {
+        .e <- symengine::S("linCmtB(rx__PTR__,t,2,1,1,-1,-1,1,rxCl,rxTv*rxEv,0,0,0,0,rxKa)")
+        .d <- symengine::D(symengine::D(.e, symengine::S("rxEv")), symengine::S("rxKa"))
+        .txt <- rxode2::rxFromSE(.d)
+        !grepl("/rx(Tv\\*rxEv|Ev\\*rxTv)", .txt)
+      },
+      error = function(e) NA
+    )
+    .foceiLinCmtWarned$subsNs <- .ns
+  }
+  .foceiLinCmtWarned$subsOk
 }
 
 #' Does the installed rxode2 emit the second-order `linCmtB()` reads?
@@ -3705,6 +3943,12 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     paste0("rxode2lincmt ", .ver("rxode2lincmt"), " lacks linCmtModelHess(); update for 'fast'")
   } else if (!.foceiLinCmtHasRxBd2()) {
     paste0("rxode2 ", .ver("rxode2"), " lacks .rxLinCmtBd2(); update for linCmt() 'fast'")
+  } else if (.foceiLinCmtVolumeSimple(ui)) {
+    return(invisible(FALSE))
+  } else if (is.na(.foceiLinCmtSubsGroupOk())) {
+    "the linCmt() second derivative probe failed; 'fast' is off"
+  } else if (!.foceiLinCmtSubsGroupOk()) {
+    paste0("rxode2 ", .ver("rxode2"), " misgroups linCmt() Hessians; update for 'fast'")
   } else {
     return(invisible(FALSE))
   }
@@ -3725,7 +3969,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @noRd
 .foceiLinCmtNoSecondOrder <- function(ui) {
   .foceiUsesLinCmt(ui) &&
-    (!.foceiLinCmtHasSecondOrder() ||
+    (!.foceiLinCmtSecondOrderOk(ui) ||
       .foceiLinCmtDoseModeled(ui, "f") ||
       .foceiLinCmtIniModeled(ui))
 }
@@ -3844,7 +4088,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (
     .jump ||
       !all(.interp %in% c("locf", "nocb")) ||
-      !.foceiLinCmtHasSecondOrder() ||
+      !.foceiLinCmtSecondOrderOk(ui) ||
       !isTRUE(as.logical(rxode2::rxGetControl(ui, "fast", FALSE))) ||
       !.foceiLLGradInScope(ui)
   ) {
@@ -5345,7 +5589,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .combSens,
     .linCmtCarry,
     # rxode2lincmt is versioned apart from rxode2 and gates the 2nd-order build
-    .foceiLinCmtHasSecondOrder(),
+    .foceiLinCmtSecondOrderOk(.ui),
     .pkgVersion,
     # Compiled bundles must not collide across rxode2 runtimes sharing a cache.
     rxode2::rxVersion(),
@@ -7389,11 +7633,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #'
 #' @param env Estimation/output environment
 #' @param ... Other arguments
+#' @param type control class to build
+#' @param fastAuto may `fast="auto"` resolve to `TRUE` (not for the output pass)
 #' @param noOuter the caller runs no outer iterations whatever the control says
 #' @return nothing, called for side effects
 #' @author Matthew L. Fidler
 #' @noRd
-.foceiFamilyControl <- function(env, ..., type = "foceiControl", noOuter = FALSE) {
+.foceiFamilyControl <- function(env, ..., type = "foceiControl", fastAuto = TRUE, noOuter = FALSE) {
   .ui <- get("ui", envir = env)
   .control <- env$control
   if (is.null(.control)) {
@@ -7459,6 +7705,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .control$outerOptBounded <- TRUE
   }
   .foceiAssertInnerLbfgsb3c(.control$innerOpt)
+  # before the downgrades below, which then apply to an auto-picked fast=TRUE too
+  .control <- .foceiResolveFastAuto(.control, .ui, env, if (fastAuto) type else "")
   .optimHess <- any(.ui$predDfFocei$distribution != "norm")
   if (length(.optimHess) != 1) {
     .optimHess <- FALSE
@@ -7555,6 +7803,16 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       }
     }
   }
+  if (isTRUE(.control$fastAuto) && isTRUE(.control$fast)) {
+    .minfo(paste0(
+      "closed-form model: analytic outer gradient (fast=TRUE) with outerOpt='",
+      .control$outerOptTxt,
+      "'"
+    ))
+  }
+  # BFGS curvature crawls on linCmt(): trust's "auto" reseeds it from the exact outer Hessian (#2096)
+  # (not with a modeled lag/rate/dur, whose second-order reads are NA)
+  .control$outerTrustAutoHybrid <- isTRUE(.control$fast) && .foceiUsesLinCmt(.ui) && !.foceiLinCmtModeledDoseTiming(.ui)
   # Prior spec (nlmixr2/nlmixr2est#929): built once here, from whatever this ui
   # declares in ini({}); a thin no-op (NULL) for a model with none.  Assigned
   # with `[<-`, not `$<-`/`[[<-`, so a NULL spec still occupies the "priorSpec"
@@ -8400,7 +8658,7 @@ nlmixr2Est.output <- function(env, ...) {
     rxode2::assertRxUiTransformNormal(.ui, " for the estimation routine 'output'", .var.name = .ui$modelName)
   }
 
-  .foceiFamilyControl(env, ..., noOuter = TRUE)
+  .foceiFamilyControl(env, ..., fastAuto = FALSE, noOuter = TRUE)
   # The pass evaluates the FOCE objective at the ETAs it is given.  A covariance
   # refit (setCov(), getVarCov()) differentiates the fit's own likelihood
   # instead, so it keeps the control's interaction; it is the caller that asks

@@ -34,7 +34,8 @@ nmTest({
     # a defaulted trust goes back to bobyqa when the fit is downgraded
     expect_equal(.foceiDowngradeFast(foceiControl(fast = TRUE))$outerOptTxt, "bobyqa")
     expect_true(foceiControl(fast = TRUE)$fast)
-    expect_false(foceiControl()$fast)
+    expect_equal(foceiControl()$fast, "auto")
+    expect_false(foceiControl(fast = FALSE)$fast)
     # an explicit outerOpt still wins under fast
     expect_equal(foceiControl(fast = TRUE, outerOpt = "nlminb")$outerOpt, -1L)
     expect_equal(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")$outerOpt, 1L)

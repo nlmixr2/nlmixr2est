@@ -2,6 +2,14 @@
 
 ## New features
 
+- `foceiControl(fast = "auto")` now also gives `linCmt()` models the analytic outer
+  gradient when the installed rxode2 / rxode2lincmt differentiate `linCmt()` twice and the
+  model has no modeled `f()`, lag, rate, duration or initial amount (#2096).  For a fast
+  `linCmt()` fit without a modeled lag, rate or duration (`fast = TRUE` included),
+  `outerTrustHessian = "auto"` is now `"hybrid"`: the BFGS curvature alone took 3-4 times
+  the outer iterations.  On the rxode2lincmt FOCEi benchmark
+  (100 subjects) the fits take 9-15 objective evaluations instead of bobyqa's 78-240, and
+  1.5-2.3 times less time, at the same or a lower objective.
 - A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
   rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47) or the
   installed rxode2 has no `.rxLinCmtBd2()`, naming the package to update: the analytic
@@ -146,6 +154,12 @@
 
 ## Bug fixes
 
+- The analytic outer gradient and second-order sensitivities of a `linCmt()` model whose
+  parameter is a product (`v <- tv * exp(eta.v)`) were wrong: rxode2 wrote the cross
+  derivative `B/(tv*exp(eta.v))` as `B/exp(eta.v)*tv`.  Until the installed rxode2 has the
+  fix, a `linCmt()` model whose central volume is such an operator expression keeps finite differences
+  (`fast = "auto"` stays on bobyqa, and `fast = TRUE` warns once per session, naming
+  rxode2) (#2096).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
@@ -389,6 +403,15 @@
   theta-sensitivity model, which the E-step solves once per sample without
   the eta sensitivities (#1704); other models keep the combined build
   (`combSens = TRUE`, the previous default).
+
+- `foceiControl(fast=)` now defaults to `"auto"`, which picks the outer
+  gradient by model (#1223): a closed-form model (no ODEs, no `linCmt()`)
+  fit by `focei`, `foce` or `focep` (or their `m*`/`i*` variants) within the
+  analytic scope uses the analytic outer gradient with the `fast=TRUE` outer
+  optimizer (`"trust"` for FOCEi, `"nlminb"` for FOCE), which takes several
+  times fewer outer iterations than the derivative-free `"bobyqa"`.  All other
+  fits keep `fast=FALSE` and `"bobyqa"`.  Use `fast=FALSE` for the previous
+  behavior.
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
   approximation NONMEM uses for `METHOD=COND LAPLACE INTERACTION` (Wang 2007,
   J Pharmacokinet Pharmacodyn 34:575, Eq. 15): the inner Hessian and the
