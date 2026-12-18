@@ -108,18 +108,88 @@ nmTest({
     )
   }
 
-  test_that("linCmt() with an estimated lag: 'fast' is declined, not a silent 0 column", {
+  for (.ss in c(FALSE, TRUE)) {
+    test_that(
+      paste0(
+        "linCmt() with an estimated lag",
+        if (.ss) " and ss doses" else "",
+        ": analytic gradient (tlag column and omegas) matches central differences"
+      ),
+      {
+        skip_on_cran()
+        skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
+        skip_if_not(.foceiLinCmtHasLagChain(), "rxode2 without the linCmt() lag derivative")
+        .f <- .lagFit(.ss, estLag = TRUE)
+        expect_true(isTRUE(.f$control$fast))
+        .th <- .f$theta
+        .om <- .f$omega
+        .r <- nlmixr2ObjGrad(.f, theta = .th, omega = .om, scale = "untransformed")
+        .fd <- .cd(.f, .th, .om)
+        expect_false(isTRUE(all.equal(unname(.r$gradient[["tlag"]]), 0)))
+        .rel <- function(a, b) abs(a - b) / pmax(abs(b), 1)
+        expect_lt(max(.rel(unname(.r$gradient[names(.th)]), unname(.fd$theta))), 1e-4)
+        .on <- paste0("eta.", c("cl", "v"))
+        expect_lt(max(.rel(unname(.r$gradient[.on]), unname(.fd$omega))), 1e-4)
+      }
+    )
+  }
+
+  test_that("linCmt() with an estimated lag: the fast fit reaches the default fit's objective", {
     skip_on_cran()
     skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
-    .f <- .lagFit(FALSE, estLag = TRUE)
-    expect_false(isTRUE(.f$control$fast))
-    expect_error(
-      nlmixr2ObjGrad(.f, theta = .f$theta, omega = .f$omega, scale = "untransformed"),
-      "no analytic gradient"
-    )
+    skip_if_not(.foceiLinCmtHasLagChain(), "rxode2 without the linCmt() lag derivative")
+    .fit <- function(fast) {
+      .mod <- rxode2::ini(function() {
+        ini({
+          tcl <- 0.5
+          tv <- 2
+          tka <- 0
+          tlag <- -1
+          add.sd <- 0.2
+          eta.cl ~ 0.1
+          eta.v ~ 0.1
+        })
+        model({
+          cl <- exp(tcl + eta.cl)
+          v <- exp(tv + eta.v)
+          ka <- exp(tka)
+          alag(depot) <- exp(tlag)
+          cp <- linCmt()
+          cp ~ add(add.sd)
+        })
+      }, tlag = -0.8)
+      .ev <- rxode2::et(amt = 100, cmt = "depot") |>
+        rxode2::et(c(1, 2, 4, 6, 9, 12, 18, 23)) |>
+        rxode2::et(id = 1:20)
+      .sim <- rxode2::rxWithSeed(11, as.data.frame(rxode2::rxSolve(.mod, .ev, addDosing = TRUE)))
+      .d <- data.frame(
+        ID = .sim$id,
+        time = .sim$time,
+        amt = ifelse(is.na(.sim$amt), 0, .sim$amt),
+        evid = .sim$evid,
+        cmt = ifelse(.sim$evid == 1, "depot", "central"),
+        DV = ifelse(.sim$evid == 1, NA_real_, .sim$sim)
+      )
+      suppressWarnings(suppressMessages(nlmixr2(
+        .mod,
+        .d,
+        est = "focei",
+        control = foceiControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = fast,
+          rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, cores = 1L)
+        )
+      )))
+    }
+    .ff <- .fit(TRUE)
+    .fd <- .fit(FALSE)
+    expect_true(isTRUE(.ff$control$fast))
+    expect_lt(.ff$objf, .fd$objf + 0.1)
   })
 
-  test_that("an estimated lag or rate theta on linCmt() is out of the analytic scope, a fixed one is not", {
+  test_that("an estimated rate theta on linCmt() is out of the analytic scope, a fixed one is not", {
     .m <- function(lagFix, rate) {
       .l <- if (lagFix) "tlag <- fix(-1)" else "tlag <- -1"
       .r <- if (rate) "rate(depot) <- exp(tlag)" else "alag(depot) <- exp(tlag)"
@@ -128,7 +198,8 @@ nmTest({
         model({ cl <- exp(tcl + eta.cl); v <- exp(tv); ka <- exp(tka); %s; cp <- linCmt(); cp ~ add(add.sd) })
       }", .l, .r))))
     }
-    expect_true(.foceiLinCmtTimingTheta(.m(FALSE, FALSE)))
+    # the estimated lag is analytic once rxode2 carries it as a linCmtB() argument
+    expect_equal(.foceiLinCmtTimingTheta(.m(FALSE, FALSE)), !.foceiLinCmtHasLagChain())
     expect_true(.foceiLinCmtTimingTheta(.m(FALSE, TRUE)))
     expect_false(.foceiLinCmtTimingTheta(.m(TRUE, FALSE)))
     expect_false(.foceiLinCmtTimingTheta(.m(TRUE, TRUE)))
