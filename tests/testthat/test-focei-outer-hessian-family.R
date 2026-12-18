@@ -69,8 +69,10 @@ test_that("FOCE and AGQ curvature includes their objective-specific terms", {
         scaleTo = 0,
         rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11)
       )
-      .nlmixr(model, data, "focei", control = control)
+      fit <- .nlmixr(model, data, "focei", control = control)
       expect_type(observed, "list")
+      # the curvature is checked against the analytic gradient, not finite differences
+      expect_gt(attr(nlmixr2ObjGrad(fit), "nAnalyticGradDirect"), 0)
       expect_equal(observed$hessian, t(observed$hessian), tolerance = 1e-10)
       expect_lt(norm(observed$hessian - observed$reference, "F") / norm(observed$reference, "F"), 2e-3)
       expect_lt(observed$drift, 1e-7)
