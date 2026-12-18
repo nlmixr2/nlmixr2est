@@ -166,7 +166,8 @@ rxUiGet.saemFunction <- function(x, ...) {
         .(.penIni$name),
         .(.penIni$est),
         .(.ui$saemOmegaTrans),
-        .(.saemLikPenaltyOmegaMap(.ui))
+        .(.saemLikPenaltyOmegaMap(.ui)),
+        .(as.character(.ui$saemResNames))
       )
       .locked <- new.env(parent = emptyenv())
       on.exit(.saemPhi1PeersUnlock(.locked), add = TRUE)
