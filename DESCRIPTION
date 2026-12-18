@@ -46,6 +46,7 @@ Imports:
     backports,
     checkmate,
     cli,
+    compiler,
     graphics,
     knitr,
     L0Learn,

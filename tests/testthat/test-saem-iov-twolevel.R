@@ -441,7 +441,7 @@ test_that(".saemIovInfo takes the occasion level from the base condition", {
   expect_identical(.i$etaNames$iov.cl, c("rx.iov.cl.1", "rx.iov.cl.2"))
 })
 
-test_that("saem refuses a prior on an occasion variance before the IOV rewrite drops it (#1319)", {
+test_that("saem carries a prior on an occasion variance through the IOV rewrite (#1319, #1988)", {
   # nolint start: object_usage_linter. rxode2 ini()/model() are NSE blocks.
   .pr <- function() {
     ini({
@@ -467,16 +467,25 @@ test_that("saem refuses a prior on an occasion variance before the IOV rewrite d
     which(.h == ".nlmixr0preProcessAssertNoPriors") < min(which(.h %in% c(".uiApplyIov", ".uiApplyIovTwoLevel")))
   )
   .ui <- rxode2::rxUiDecompress(.pr())
-  expect_error(.nlmixr0preProcessAssertNoPriors(.ui, "saem", .twoLevelData(), saemControl()), "iov.cl")
+  # saem reads the prior off the original ui (.likPenaltyPriorUi())
+  expect_null(.nlmixr0preProcessAssertNoPriors(.ui, "saem", .twoLevelData(), saemControl()))
+  # except under the collapsed rewrite, which splits the mu thetas per occasion
+  expect_error(
+    .nlmixr0preProcessAssertNoPriors(.ui, "saem", .twoLevelData(), saemControl(iovMethod = "collapsed")),
+    "collapsed"
+  )
+  expect_null(
+    .nlmixr0preProcessAssertNoPriors(
+      .ui,
+      "saem",
+      .twoLevelData(),
+      saemControl(iovMethod = "collapsed", priorMethod = "none")
+    )
+  )
   # a method that takes theta priors may keep the rewrite's magnitude theta
   expect_null(.nlmixr0preProcessAssertNoPriors(.ui, "focei", .twoLevelData(), foceiControl()))
   # simulating a model is not estimating it
   expect_null(.nlmixr0preProcessAssertNoPriors(.ui, "rxSolve", .twoLevelData(), NULL))
-  for (.m in c("theta", "twoLevel", "collapsed")) {
-    expect_error(
-      suppressWarnings(nlmixr2(.pr(), .twoLevelData(), "saem", saemControl(print = 0, iovMethod = .m))),
-      "prior",
-      label = .m
-    )
-  }
+  # a method that takes no priors still refuses before the rewrite drops it
+  expect_error(.nlmixr0preProcessAssertNoPriors(.ui, "nlme", .twoLevelData(), NULL), "iov.cl")
 })
