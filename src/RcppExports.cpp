@@ -690,6 +690,16 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// foceiGradShareSweep
+void foceiGradShareSweep(bool on);
+RcppExport SEXP _nlmixr2est_foceiGradShareSweep(SEXP onSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< bool >::type on(onSEXP);
+    foceiGradShareSweep(on);
+    return R_NilValue;
+END_RCPP
+}
 // foceiGradPooledDirect_
 RObject foceiGradPooledDirect_(NumericVector thVals, NumericMatrix ebes, NumericMatrix Oi, List dOiEst, NumericVector tr28, int cores);
 RcppExport SEXP _nlmixr2est_foceiGradPooledDirect_(SEXP thValsSEXP, SEXP ebesSEXP, SEXP OiSEXP, SEXP dOiEstSEXP, SEXP tr28SEXP, SEXP coresSEXP) {

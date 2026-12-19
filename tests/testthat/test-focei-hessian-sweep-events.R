@@ -199,6 +199,39 @@ nmTest({
     )
   })
 
+  test_that("a modeled lag time, and a bioavailability on an infusion: the sweep serves them and equals main's", {
+    .skip()
+    # a modeled lag time on a bolus and on an infusion, a bioavailability that reads an eta on an infusion:
+    # these were refused (engine status -4) and fell back to finite differences
+    mk <- function(lines) {
+      .src <- c(
+        "function() {",
+        paste0(
+          "ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; add.sd <- 0.7; prop.sd <- 0.1",
+          if (any(grepl("tlag", lines))) "; tlag <- -1.5",
+          if (any(grepl("tf", lines))) "; tf <- 0.4"
+        ),
+        "  eta.ka ~ 0.6; eta.cl ~ 0.3; eta.l ~ 0.1 })",
+        "model({ ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv)",
+        paste0("  ", lines),
+        "  d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center",
+        "  cp <- center / v; cp ~ add(add.sd) + prop(prop.sd) })",
+        "}"
+      )
+      eval(parse(text = paste(.src, collapse = "\n")))
+    }
+    .lag <- mk("alag(depot) <- exp(tlag + eta.l)")
+    .fi <- mk("f(depot) <- 1 / (1 + exp(-(tf + eta.l)))")
+    .both2 <- mk(c("alag(depot) <- exp(tlag + eta.l)", "f(depot) <- 1 / (1 + exp(-(tf + 0.5 * eta.l)))"))
+    .d <- .theo()
+    expect_lt(.both(.d, mod = .lag), 1e-6)
+    .di <- .d
+    .di$RATE <- ifelse(.di$EVID == 1, 160, 0)
+    expect_lt(.both(.di, mod = .lag), 1e-6)
+    expect_lt(.both(.di, mod = .fi), 1e-6)
+    expect_lt(.both(.di, mod = .both2), 1e-6)
+  })
+
   test_that("FOCE and AGQ on steady-state data equal main's; a modeled lag time, rate, duration or bioavailability (with infusions) under AGQ equals main's too", {
     .skip()
     .d <- .theo()
