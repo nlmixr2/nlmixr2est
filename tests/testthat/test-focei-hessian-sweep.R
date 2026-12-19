@@ -446,7 +446,9 @@ nmTest({
       sum(grepl("outer Hessian sweep: the installed rxode2 does not provide the sweep", .m, fixed = TRUE)),
       1L
     )
-    expect_false(any(.grid))
+    # "auto" with a sweep the rxode2 cannot serve is the BFGS update: no consumer of theta-theta rows, so only
+    # the minimal grid is built (main's full grid is for an explicit outerTrustHessian = "analytic")
+    expect_true(length(.grid) > 0L && all(.grid))
   })
 
   test_that("a subject the engine refuses at run time: the Hessian call names the reason and trust continues with BFGS, once", {
@@ -524,6 +526,8 @@ nmTest({
         )
       }
     )
+    # an explicit "analytic" says so; the "auto" default falls back to BFGS silently (the sweep is on by default)
+    .ctl$outerTrustHessian <- "analytic"
     .cur <- .trustOuterCurvature(.ctl, function(x) sum(x^2), function(x) 2 * x, 1e-3, c(-1, -1), c(1, 1))
     expect_warning(
       .cur$hessian(c(0.1, 0.2), c(0.2, 0.4)),
@@ -640,7 +644,7 @@ nmTest({
     expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-7)
   })
 
-  test_that("a trust fit on AGQ takes the same steps and reaches main's objective with the sweep Hessian", {
+  test_that("a trust fit on AGQ takes no more steps and reaches main's objective with the sweep Hessian", {
     skip_on_cran()
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     .fit <- function(sweep) {
@@ -664,7 +668,8 @@ nmTest({
     .on <- .fit(TRUE)
     .off <- .fit(FALSE)
     .it <- function(f) max(f$parHistData$iter[f$parHistData$type %in% c("Unscaled", "Scaled")])
-    expect_identical(.it(.on), .it(.off))
+    # the exact Hessian reaches the same optimum in no more steps than the BFGS update ("auto" with the sweep off)
+    expect_lte(.it(.on), .it(.off))
     expect_equal(.on$objf, .off$objf, tolerance = 1e-6)
     expect_equal(.on$theta, .off$theta, tolerance = 1e-5)
   })

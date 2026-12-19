@@ -43,7 +43,8 @@ nmTest({
     # tight solves: at the default tolerance the two fits stop at points 1e-4 apart (rounding of the solves), which moves R by 2e-5
     .tight <- rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
     .sw <- .covSweepFit(TRUE, covMethod = "r,s", rxControl = .tight)
-    .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, rxControl = .tight)
+    # the same optimum: the forward exact Hessian ends where the sweep does (BFGS stops about 3e-5 away, which moves R)
+    .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, rxControl = .tight, outerTrustHessian = "analytic")
     expect_true(isTRUE(.sw$env$covRSweep))
     expect_identical(.sw$env$covRSource, "sweep")
     expect_identical(.gr$env$covRSource, NULL)
@@ -67,7 +68,7 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .a <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE)
-    .b <- withr::with_options(list(nlmixr2est.outerHessianSweep = NULL), {
+    .b <- withr::with_options(list(nlmixr2est.outerHessianSweep = FALSE), {
       suppressWarnings(nlmixr(
         .covSweepModel,
         nlmixr2data::theo_sd,
@@ -85,7 +86,14 @@ nmTest({
     skip_if_not(.covSweepOk())
     for (.foce in c("nonmem", "foce+")) {
       .sw <- .covSweepFit(TRUE, covMethod = "r,s", interaction = FALSE, foce = .foce)
-      .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, interaction = FALSE, foce = .foce)
+      .gr <- .covSweepFit(
+        FALSE,
+        covMethod = "r,s",
+        covGrad = TRUE,
+        interaction = FALSE,
+        foce = .foce,
+        outerTrustHessian = "analytic"
+      )
       expect_true(isTRUE(.sw$env$covRSweep), info = .foce)
       expect_identical(.sw$env$covRSource, "sweep", info = .foce)
       expect_lt(max(abs(.sw$env$.fdFullR - .gr$env$.fdFullR)) / max(abs(.gr$env$.fdFullR)), 1e-5, label = .foce)
@@ -136,7 +144,7 @@ nmTest({
       })
     }
     .sw <- .agq(TRUE)
-    .gr <- .agq(FALSE, covGrad = TRUE)
+    .gr <- .agq(FALSE, covGrad = TRUE, outerTrustHessian = "analytic")
     expect_true(isTRUE(.sw$env$covRSweep))
     expect_identical(.sw$env$covRSource, "sweep")
     expect_lt(max(abs(.sw$env$.fdFullR - .gr$env$.fdFullR)) / max(abs(.gr$env$.fdFullR)), 1e-4)

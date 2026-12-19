@@ -114,6 +114,9 @@
 
 nmTest({
   test_that("a model reading tad()/tlast()/dosenum() fits as one reading data columns", {
+    # the walk of the records is the subject, at a fixed 2-iteration path: the sweep (on by default) serves the
+    # data-column model but not the model that reads time, so their trust paths would differ
+    withr::local_options(nlmixr2est.outerHessianSweep = FALSE)
     .ests <- list(
       list("focei", foceiControl(print = 0, covMethod = "", maxOuterIterations = 2L, rxControl = .tadRx), "focei"),
       list("foce", foceControl(print = 0, covMethod = "", maxOuterIterations = 2L, rxControl = .tadRx), "foce"),

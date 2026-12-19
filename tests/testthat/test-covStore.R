@@ -5,7 +5,12 @@ test_that(".covStoreKey() needs the hand-off and keeps every key field", {
   .k <- .covStoreKey(.env, list(hessEps = 1e-4, gillKcov = 10L, unrelated = 3))
   expect_identical(.k$handoff, .env$covHandoff)
   expect_named(.k$versions, c("nlmixr2est", "rxode2"))
-  expect_identical(names(.k$settings), c(.covStoreKeyFields, "covEtaLegs"))
+  # the sweep's R is another estimate of R: a store taken with the sweep on is keyed so
+  .sw <- if (.foceiSweepOn()) "covSweep" else NULL
+  expect_identical(names(.k$settings), c(.covStoreKeyFields, .sw, "covEtaLegs"))
+  withr::with_options(list(nlmixr2est.outerHessianSweep = FALSE), {
+    expect_identical(names(.covStoreKey(.env, list())$settings), c(.covStoreKeyFields, "covEtaLegs"))
+  })
   expect_identical(.k$settings$hessEps, 1e-4)
   expect_identical(.k$settings$gillKcov, 10L)
   expect_null(.k$settings$covSolveTol)
