@@ -7,15 +7,19 @@ nmTest({
         fn(par)
         gr(par)
         .hh <- control$hessian(par)
-        .fd <- vapply(seq_along(par), function(j) {
-          .e <- numeric(length(par))
-          .e[j] <- h * max(1, abs(par[j]))
-          fn(par + .e)
-          .gp <- gr(par + .e)
-          fn(par - .e)
-          .gm <- gr(par - .e)
-          (.gp - .gm) / (2 * .e[j])
-        }, numeric(length(par)))
+        .fd <- vapply(
+          seq_along(par),
+          function(j) {
+            .e <- numeric(length(par))
+            .e[j] <- h * max(1, abs(par[j]))
+            fn(par + .e)
+            .gp <- gr(par + .e)
+            fn(par - .e)
+            .gm <- gr(par - .e)
+            (.gp - .gm) / (2 * .e[j])
+          },
+          numeric(length(par))
+        )
         .out <<- list(H = .hh, FD = .fd)
       }
       list(x = par, convergence = 0L, message = "probe")
@@ -25,12 +29,27 @@ nmTest({
         model,
         nlmixr2data::theo_sd,
         "focei",
-        do.call(foceiControl, c(list(
-          print = 0L, calcTables = FALSE, covMethod = "", sigdig = 8L, fast = TRUE, outerOpt = .opt,
-          rxControl = rxode2::rxControl(
-            method = "liblsoda", atol = 1e-11, rtol = 1e-11, atolSens = 1e-11, rtolSens = 1e-11
+        do.call(
+          foceiControl,
+          c(
+            list(
+              print = 0L,
+              calcTables = FALSE,
+              covMethod = "",
+              sigdig = 8L,
+              fast = TRUE,
+              outerOpt = .opt,
+              rxControl = rxode2::rxControl(
+                method = "liblsoda",
+                atol = 1e-11,
+                rtol = 1e-11,
+                atolSens = 1e-11,
+                rtolSens = 1e-11
+              )
+            ),
+            ctl
           )
-        ), ctl))
+        )
       )))
     })
     .out
