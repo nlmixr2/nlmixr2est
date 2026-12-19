@@ -191,6 +191,9 @@ test_that("adjointGrad declines visibly when the rxode2 driver lacks seed sets a
     all(nlmixr2est:::.rxode2Optional()[c("linCmtAdjSet", "linCmtAdjGrad")]),
     "rxode2 without the linCmt() costate driver"
   )
+  # the entry-point decline fires first when rxode2lincmt lacks the costate entry points; forcing the probe
+  # TRUE there would call missing entry points, so this test needs the real ones
+  skip_if_not(isTRUE(nlmixr2est:::.foceiLinCmtEntriesOk()), "rxode2lincmt without the linCmt() costate entry points")
   # an older driver reports no `caps`; the report is replaced, so nothing is uninstalled
   withr::local_options(nlmixr2est.lincmtDriverCaps = character(0))
   .ok <- nlmixr2est:::.foceiLinCmtAdjOk()
