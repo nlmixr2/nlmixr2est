@@ -362,6 +362,11 @@ extern "C" {
     UNPROTECT(2);
     return ret;
   }
+  // Does rxode2lincmt register the C entry point `name`?  R_GetCCallable raises an R error when it does not (an
+  // rxode2lincmt without the costate sweep), so callers wrap this in tryCatch().
+  SEXP _nlmixr2est_lincmtEntry(SEXP name) {
+    return Rf_ScalarLogical(R_GetCCallable("rxode2lincmt", CHAR(STRING_ELT(name, 0))) != NULL);
+  }
 #define iniN1qn1cPtrs _nlmixr2est_iniN1qn1cPtrs
   iniN1qn1c
 #define iniRcppTrustPtrs _nlmixr2est_iniRcppTrustPtrs
