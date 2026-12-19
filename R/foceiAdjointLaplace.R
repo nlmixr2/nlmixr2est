@@ -478,6 +478,9 @@ NULL
   # tangents of x and S: the thetas' first-order states and the eta x direction second-order states
   .t1 <- if (length(split$adjTheta)) as.character(.nmRxSens(s, split$adjTheta)) else character(0)
   .t2 <- as.character(.nmRxSens(s, .dirs, .eta, symmetric = TRUE))
+  # (their layouts' fingerprint lines are not this model's: see `.foceiLapAugBuild()`)
+  .t1 <- grep("^rx__sensEvFp__", unlist(strsplit(.t1, "\n")), value = TRUE, invert = TRUE)
+  .t2 <- grep("^rx__sensEvFp__", unlist(strsplit(.t2, "\n")), value = TRUE, invert = TRUE)
   .has <- sub(
     "^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$",
     "\\1",
