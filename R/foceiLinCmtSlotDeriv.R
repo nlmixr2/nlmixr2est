@@ -117,7 +117,10 @@
   }
   .cols$rf <- "rx_lcRf_"
   .cols$rff <- "rx_lcRff_"
-  c(list(lines = .lines, cols = .cols), list(used = .used, nEta = length(eta), ncmt = .ncmt, oral = as.integer(.txt[5])))
+  c(
+    list(lines = .lines, cols = .cols),
+    list(used = .used, nEta = length(eta), ncmt = .ncmt, oral = as.integer(.txt[5]))
+  )
 }
 
 #' Is every theta the `linCmt()` slots read mu-referenced to an eta they move with?

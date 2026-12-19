@@ -122,8 +122,15 @@
     if (any(vapply(.lc, is.null, logical(1)))) {
       return(NULL)
     }
-    .o$lc <- c(.lc, list(used = as.integer(.cm$lc$used), nEta = as.integer(.cm$lc$nEta),
-                         ncmt = as.integer(.cm$lc$ncmt), oral = as.integer(.cm$lc$oral)))
+    .o$lc <- c(
+      .lc,
+      list(
+        used = as.integer(.cm$lc$used),
+        nEta = as.integer(.cm$lc$nEta),
+        ncmt = as.integer(.cm$lc$ncmt),
+        oral = as.integer(.cm$lc$oral)
+      )
+    )
   }
   .o$cs <- .ix(.cm$cs)
   if (length(.cm$cs) && is.null(.o$cs)) {
