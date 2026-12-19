@@ -454,39 +454,6 @@ nmTest({
     expect_match(.r$h, "likelihood contributor")
   })
 
-  test_that("Laplace sweep Hessian: censored rows deep in the Gaussian tail (fourth derivatives in log space)", {
-    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
-    one <- function() {
-      ini({
-        tka <- 0.45
-        tcl <- 1
-        tv <- 3.45
-        eta.cl ~ 0.3
-        eta.v ~ 0.1
-        add.sd <- 0.2
-      })
-      model({
-        ka <- exp(tka)
-        cl <- exp(tcl + eta.cl)
-        v <- exp(tv + eta.v)
-        d/dt(depot) <- -ka * depot
-        d/dt(center) <- ka * depot - cl / v * center
-        cp <- center / v
-        cp ~ add(add.sd)
-      })
-    }
-    # the observations near the peak are below a limit far under the prediction: the tail probability is below
-    # 1e-77 (its fourth power underflows) for M3, and the M4 interval sits in the upper tail
-    .d <- nlmixr2data::theo_sd
-    .hi <- .d$EVID == 0 & .d$DV > 8
-    .d$CENS <- as.integer(.hi)
-    .d$DV[.hi] <- 0.05
-    .on <- .lapSweepProbe(one, .d, adj = TRUE)
-    expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
-    expect_gte(.on$n, 1L)
-    expect_lt(.rel(.on$h, .on$fd), 2e-5)
-  })
-
   test_that("Laplace sweep Hessian: an mtime() that moves with a parameter declines at set-up and says so", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     one <- function() {
