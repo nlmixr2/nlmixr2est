@@ -126,7 +126,7 @@ nmTest({
     expect_null(.off$n)
   })
 
-  test_that("Laplace sweep Hessian: a bolus with an estimated bioavailability f(depot) keeps the dose-jump derivative", {
+  test_that("Laplace sweep Hessian: a bolus with an estimated bioavailability f(depot) is declined, not answered with a wrong matrix", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     one <- function() {
       ini({
@@ -149,12 +149,12 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    # (a separate sweep once solved under another model's event sensitivities: the tf entry was off by a factor 6)
+    # (the Laplace sweep model has no event sensitivities: f(depot) is declined, never answered with the wrong
+    # dose-jump derivative that the FOCEi separate sweep once had; test-focei-sweep-cpp-findings.R covers FOCEi)
     for (.adj in c(FALSE, TRUE)) {
       .r <- .lapSweepProbe(one, nlmixr2data::theo_sd, adj = .adj)
-      expect_true(is.matrix(.r$h) && all(is.finite(.r$h)))
-      expect_gte(.r$n, 1L)
-      expect_lt(.rel(.r$h, .r$fd), 1e-4)
+      expect_true(is.character(.r$h))
+      expect_null(.r$n)
     }
   })
 
