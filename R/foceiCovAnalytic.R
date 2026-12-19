@@ -2929,7 +2929,17 @@
         if (!length(.covDirs)) {
           .lapL <- .lapL[!grepl("^rx_u[0-9]+f[123]_.*=0$", .lapL)]
         }
-        .lp <- .foceiLapPartials(.lapU, if (is.null(.P3)) 2L else 3L, .toRx)
+        # the symmetric layout reads the second partials of G with an eta-moving argument and the third ones with
+        # two (see .foceiLapPartials); the partials of the residual-error arguments among themselves are not read
+        .mv <- if (.symL) {
+          .have0 <- sub("=.*$", "", .lapL)
+          vapply(
+            seq_len(.nA),
+            function(.i) any(paste0("rx_u", .i, "f1_", c(.mfDirs[startsWith(.mfDirs, "ETA_")], .covDirs)) %in% .have0),
+            logical(1)
+          )
+        }
+        .lp <- .foceiLapPartials(.lapU, if (is.null(.P3)) 2L else 3L, .toRx, moving = .mv)
         .lapCols <- .foceiLapCols(.nA, dirs, .ne, .P2, .P3, sub("=.*$", "", .lapL), names(.lp), .triv)
         .lapCols$cens <- .lapU$syms[.lapU$cens]
         .lapL <- c(.lapL, attr(.lp, "defs"), paste0(names(.lp), "=", .lp))
