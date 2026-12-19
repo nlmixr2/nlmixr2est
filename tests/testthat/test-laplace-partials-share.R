@@ -43,7 +43,9 @@ nmTest({
   test_that(".foceiLapPartials: `moving` drops the partials the chain rule never reads", {
     skip_if_not_installed("symengine")
     .S <- symengine::S
-    .G <- .S("-0.5*(DV-rx_u1_)^2/(rx_u2_*rx_u1_)^2 - log(rx_u2_*rx_u1_) + rx_u3_^2*rx_u1_^2 + rx_u2_^2*rx_u3_^2*rx_u1_ + rx_u3_^3*rx_u2_")
+    .G <- .S(
+      "-0.5*(DV-rx_u1_)^2/(rx_u2_*rx_u1_)^2 - log(rx_u2_*rx_u1_) + rx_u3_^2*rx_u1_^2 + rx_u2_^2*rx_u3_^2*rx_u1_ + rx_u3_^3*rx_u2_"
+    )
     .sp <- list(syms = c("rx_u1_", "rx_u2_", "rx_u3_"), G = .G)
     .all <- .foceiLapPartials(.sp, 3L, function(e) as.character(e))
     .mv <- .foceiLapPartials(.sp, 3L, function(e) as.character(e), moving = c(TRUE, FALSE, FALSE))
