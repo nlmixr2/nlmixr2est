@@ -76,7 +76,7 @@
         },
         error = function(.) NULL
       )
-      if (is.null(am) || (is.null(am$adj) && !identical(am$dirs, st$dir$dirs))) {
+      if (is.null(am) || (is.null(am[["adj"]]) && !identical(am$dirs, st$dir$dirs))) {
         am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs, third = .isLL)
       }
       if (is.null(am)) {
@@ -85,7 +85,7 @@
       # adjointGrad whose model declined at build time: the forward model runs, said once
       if (
         isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
-          is.null(am$adj) &&
+          is.null(am[["adj"]]) &&
           is.environment(e) &&
           !isTRUE(am$adjSweepServes)
       ) {
@@ -164,7 +164,7 @@
       .sigCol <- match(ui$iniDf$ntheta[match(.sgK, ui$iniDf$name)], am$sigTh)
       ## a covariate coefficient in closed form: its kernel row (its eta's) times the subject's
       ## rx_cs_ column (gScale pairs: kernel slot, cs column); the adjoint engine scales them itself
-      .covScaled <- if (is.null(am$adj)) st$dir$covScaled else character(0)
+      .covScaled <- if (is.null(am[["adj"]])) st$dir$covScaled else character(0)
       .csCol <- match(ui$iniDf$ntheta[match(.covScaled, ui$iniDf$name)], am$csTh)
       if (anyNA(.sigCol) || anyNA(.csCol)) {
         return(NULL)
@@ -175,10 +175,10 @@
         integer(0)
       })
       # adjointGrad: the engine's columns and companion
-      .adjList <- if (!is.null(am$adj)) .foceiAdjointSetup(am, ui, sweepOnly = .foceiAdjointSweepOnly(ui))
+      .adjList <- if (!is.null(am[["adj"]])) .foceiAdjointSetup(am, ui, sweepOnly = .foceiAdjointSweepOnly(ui))
       # the sweep Hessian: the model's own, or an adjointGrad fit's forward model of the minimal grid
       .sw <- tryCatch(
-        if (!is.null(am$adj)) {
+        if (!is.null(am[["adj"]])) {
           .foceiAdjointSweepSetup(.fm, ui, .sgK)
         } else {
           .foceiHessianSweepSetup(am)

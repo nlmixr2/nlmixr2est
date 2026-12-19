@@ -857,7 +857,7 @@
 #' @return list for the C++ loader, or NULL when the companion does not build
 #' @noRd
 .foceiAdjointSetup <- function(am, ui = NULL, sweepOnly = FALSE) {
-  .a <- am$adj
+  .a <- am[["adj"]]
   # a steady-state dose with a modeled rate() / dur(): rxode2 refuses a subject whose infusion is as long as the
   # interval (or longer), and the finite difference that takes over for a refused subject is not exact there
   .fa <- if (!is.null(ui)) rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
@@ -983,7 +983,7 @@
 #' @return the text, extended when the adjoint expansion splits the doses
 #' @noRd
 .foceiAdjointDoseSplit <- function(mod, cmt, env) {
-  .ds <- tryCatch(env$model$outerMeta$adj$doseSplit, error = function(e) NULL)
+  .ds <- tryCatch(env$model$outerMeta[["adj"]]$doseSplit, error = function(e) NULL)
   if (is.null(.ds)) {
     return(paste0(mod, "\n", cmt))
   }

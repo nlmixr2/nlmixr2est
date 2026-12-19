@@ -1176,4 +1176,24 @@ test_that("the cached model of an adjointGrad fit tells trust (sweep serves, no 
   # a sweep that declines the model (the moving scale of tcl * exp(eta)) leaves no adjoint model without a Hessian
   .s <- fit(TRUE, probe)
   expect_equal(unlist(.s$env$nAdjSeeded)[1], 0)
+  # the declined fit starts again as the plain call: it reads the same exact Hessian (no status -4) and gives the same fit
+  .hess <- NULL
+  .probeH <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+    fn(par)
+    gr(par)
+    .hess <<- control$hessian(par)
+    list(x = par, convergence = 0L, message = "probe")
+  }
+  .r <- fit(TRUE, .probeH)
+  .hr <- .hess
+  .hess <- NULL
+  .p <- withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), suppressMessages(suppressWarnings(nlmixr2(
+    mk(TRUE), nlmixr2data::theo_sd, "focei",
+    foceiControl(print = 0L, calcTables = FALSE, covMethod = "", fast = TRUE, adjointGrad = FALSE,
+      etaPolish = "none", outerOpt = .probeH, outerTrustHessian = "analytic",
+      rxControl = rxode2::rxControl(method = "liblsoda"))
+  ))))
+  expect_true(is.matrix(.hr))
+  expect_identical(.hr, .hess)
+  expect_identical(.r$objf, .p$objf)
 })

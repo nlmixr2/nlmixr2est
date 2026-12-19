@@ -4930,7 +4930,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   if (
     !.skipOuter &&
       is.null(.sweepAm) &&
-      !is.null(.outerAm$adj) &&
+      !is.null(.outerAm[["adj"]]) &&
       !isTRUE(.outerAm$adjSweepServes) &&
       .foceiOuterWantsHessian(ui) &&
       isTRUE(.foceiHessianSweepPlan(ui)$ask)
@@ -8074,7 +8074,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # (the fit of the forward model is not the plain fit: its control was defaulted by the flag)
   if (
     isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
-      is.null(.env$model$outerMeta$adj) &&
+      is.null(.env$model$outerMeta[["adj"]]) &&
       !isTRUE(.env$model$outerMeta$adjSweepServes)
   ) {
     .foceiAdjointSay(

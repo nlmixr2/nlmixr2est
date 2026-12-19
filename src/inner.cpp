@@ -10003,6 +10003,8 @@ static inline bool contribDeclineAnalyticGrad(void) {
 // The adjoint solve was refused (a subject rxode2 declined at run time, or no layout): the fit stops here
 // and R runs it again as adjointGrad = FALSE (.foceiAdjointRefused), never on finite differences
 static void adjRefusedStop() {
+  if (_gradPooled.ok && _gradPooled.adjOn && op_focei.adjRefusedSite == 38)
+    stop("adjointGrad: rxode2 declined the sweep Hessian's own solve at run time (site #38)");
   if (_gradPooled.ok && _gradPooled.adjOn && op_focei.adjRefusedSite != 0)
     stop("adjointGrad: rxode2 declined %d subject(s) at run time (site #%d%s)", op_focei.adjRefusedSubjects,
          op_focei.adjRefusedSite,
@@ -24481,7 +24483,12 @@ static bool gradPooledSolveFwd(const FoceiGradPooledSetup &G, const std::vector<
   }
   if (sweepShareSolve(G, thVals, ebesUse, cores, isFoce, Es)) return true;
   // the sweep view has an outer solve of its own for FOCE only (its sweep seeds are FOCEI's)
-  if (&G == &_gradPooledHs && !isFoce) return declineHere(38);
+  if (&G == &_gradPooledHs && !isFoce) {
+    // the sweep's own solve was refused at run time (a failed solve, another theta): an adjointGrad fit is run
+    // again as adjointGrad = FALSE (adjRefusedStop), as for any other refusal of the adjoint route
+    if (_gradPooled.adjOn) op_focei.adjRefusedSite = 38;
+    return declineHere(38);
+  }
   outerSolveFill(gradSlotOf(G), gradFnsOf(G), thVals, ebesUse, G, cores, op, nsub, neta, Es);
   return true;
 }
