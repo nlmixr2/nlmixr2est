@@ -1,5 +1,62 @@
 # adjointGrad = TRUE on a pure linCmt() model with mu-referenced thetas: the FOCEi gradient is served through
 # rxode2's linCmt() costate sweep (adjCbLin) and equals the forward gradient.
+.dat <- function(oral, inf, n = 8L) {
+  set.seed(7)
+  .t <- c(0.5, 1, 2, 4, 6, 9, 12, 24)
+  .d <- do.call(
+    rbind,
+    lapply(seq_len(n), function(i) {
+      rbind(
+        data.frame(
+          ID = i,
+          TIME = 0,
+          DV = NA,
+          AMT = 100,
+          EVID = 1,
+          CMT = if (oral) 1 else 1,
+          RATE = if (inf) 50 else 0
+        ),
+        data.frame(
+          ID = i,
+          TIME = .t,
+          DV = 5 * exp(-0.15 * .t) * exp(rnorm(length(.t), 0, 0.15)) + 0.1,
+          AMT = 0,
+          EVID = 0,
+          CMT = if (oral) 2 else 1,
+          RATE = 0
+        )
+      )
+    })
+  )
+  .d
+}
+.gr <- function(f, dat, adj) {
+  .res <- new.env()
+  .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+    .x <- par + 0.01 * rep_len(c(1, -1), length(par))
+    fn(.x)
+    .res$g <- gr(.x)
+    list(x = par, convergence = 0L, message = "hook")
+  }
+  .rc <- rxode2::rxControl(method = "liblsoda", atol = 1e-12, rtol = 1e-12, cores = 1L)
+  .fit <- suppressWarnings(nlmixr2(
+    f,
+    dat,
+    "focei",
+    foceiControl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = TRUE,
+      adjointGrad = adj,
+      etaPolish = "none",
+      rxControl = .rc,
+      outerOpt = .hook
+    )
+  ))
+  list(g = .res$g, env = .fit$env)
+}
+
 test_that("adjointGrad serves linCmt() models: the gradient equals the forward one", {
   skip_on_cran()
   skip_if_not(isTRUE(nlmixr2est:::.foceiLinCmtAdjOk()), "rxode2 without the linCmt() costate sweep")
@@ -36,68 +93,14 @@ test_that("adjointGrad serves linCmt() models: the gradient equals the forward o
       })
     }
   )
-  .dat <- function(oral, inf, n = 8L) {
-    set.seed(7)
-    .t <- c(0.5, 1, 2, 4, 6, 9, 12, 24)
-    .d <- do.call(
-      rbind,
-      lapply(seq_len(n), function(i) {
-        rbind(
-          data.frame(
-            ID = i,
-            TIME = 0,
-            DV = NA,
-            AMT = 100,
-            EVID = 1,
-            CMT = if (oral) 1 else 1,
-            RATE = if (inf) 50 else 0
-          ),
-          data.frame(
-            ID = i,
-            TIME = .t,
-            DV = 5 * exp(-0.15 * .t) * exp(rnorm(length(.t), 0, 0.15)) + 0.1,
-            AMT = 0,
-            EVID = 0,
-            CMT = if (oral) 2 else 1,
-            RATE = 0
-          )
-        )
-      })
-    )
-    .d
-  }
-  .gr <- function(f, dat, adj) {
-    .res <- new.env()
-    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
-      .x <- par + 0.01 * rep_len(c(1, -1), length(par))
-      fn(.x)
-      .res$g <- gr(.x)
-      list(x = par, convergence = 0L, message = "hook")
-    }
-    .rc <- rxode2::rxControl(method = "liblsoda", atol = 1e-12, rtol = 1e-12, cores = 1L)
-    .fit <- suppressWarnings(nlmixr2(
-      f,
-      dat,
-      "focei",
-      foceiControl(
-        print = 0L,
-        covMethod = "",
-        calcTables = FALSE,
-        fast = TRUE,
-        adjointGrad = adj,
-        etaPolish = "none",
-        rxControl = .rc,
-        outerOpt = .hook
-      )
-    ))
-    list(g = .res$g, env = .fit$env)
-  }
   for (.cs in list(
     list("oral1", TRUE, FALSE),
     list("oral1", TRUE, TRUE),
     list("iv1", FALSE, FALSE),
     list("iv1", FALSE, TRUE),
     list("oral2", TRUE, FALSE),
+    list("oral2", TRUE, TRUE),
+    list("iv2", FALSE, FALSE),
     list("iv2", FALSE, TRUE)
   )) {
     .d <- .dat(.cs[[2]], .cs[[3]])
@@ -122,10 +125,26 @@ test_that("adjointGrad declines visibly for an eta on F and a non-mu-referenced 
     ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; add.sd <- 0.7 })
     model({ cl <- exp(tcl + eta.cl) * (1 + tv * 0); v <- exp(tv); cp <- linCmt(); cp ~ add(add.sd) })
   }
+  .d <- .dat(FALSE, FALSE)
+  .d$CMT <- 1
   for (.m in list(.fEta, .nonMu)) {
     .ui <- rxode2::rxode2(.m)
     .ok <- nlmixr2est:::.foceiLinCmtAdjOk(.ui)
     expect_false(isTRUE(.ok))
     expect_true(nzchar(attr(.ok, "reason")))
+    # through an actual fit: a visible message with the reason, and the forward gradient
+    .msg <- character(0)
+    .a <- withCallingHandlers(
+      .gr(.m, .d, TRUE),
+      message = function(c) {
+        .msg <<- c(.msg, conditionMessage(c))
+        invokeRestart("muffleMessage")
+      }
+    )
+    .f <- .gr(.m, .d, FALSE)
+    # the fast gradient says first that it does not apply (the adjoint decline reads "a linCmt() model is not covered")
+    expect_true(any(grepl("does not apply|a linCmt\\(\\) model is not covered", .msg)))
+    expect_equal(.a$g, .f$g, tolerance = 1e-12)
+    expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L)
   }
 })
