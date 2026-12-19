@@ -470,7 +470,7 @@ nmTest({
       )
       .dd <- .dd[order(.dd$ID, .dd$TIME, -.dd$EVID), ]
       .f <- .fit(.m, .dd, TRUE)
-      expect_equal(.f$env$nAdjSeeded, 0L, info = .ev)
+      expect_equal(.f$env$nAdjSeeded, 0L, info = as.character(.ev))
     }
   })
 

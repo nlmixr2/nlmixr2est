@@ -100,7 +100,7 @@
   if (!is.null(.rd) && "EVID" %in% names(.rd)) {
     .ev <- suppressWarnings(as.numeric(.rd[["EVID"]]))
     .whI <- ifelse(!is.na(.ev) & .ev > 100, (.ev %/% 10000) %% 10, -1)
-    if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evBad <- TRUE
+    if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evBad <- .f$evDose <- TRUE
   }
   .f
 }
