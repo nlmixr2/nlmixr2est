@@ -3777,6 +3777,24 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .need
 }
 
+#' Does an oral `linCmt()` model lag its central compartment?
+#'
+#' The lag argument of `linCmtB()` carries the lag of the depot of an oral model
+#' (or of the central compartment of an intravenous one); an `alag(central)`
+#' beside a depot has no derivative there, so its gradient column would be a
+#' silent 0.
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiLinCmtCentralLagWithDepot <- function(ui) {
+  if (!.foceiUsesLinCmt(ui)) {
+    return(FALSE)
+  }
+  .lin <- tryCatch(rxode2::.rxLinCmt(ui), error = function(e) character(0))
+  .txt <- tryCatch(rxode2::rxModelVars(ui)$model[["normModel"]], error = function(e) "")
+  "depot" %in% .lin && any(grepl("^(alag|lag)[(]central[)]", strsplit(.txt, "\n", fixed = TRUE)[[1]]))
+}
+
 #' Does an estimated theta drive the rate or duration of a `linCmt()` dose?
 #'
 #' The augmented outer model has no derivative of `linCmtB()` with respect to a
@@ -3788,7 +3806,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return logical
 #' @noRd
 .foceiLinCmtTimingTheta <- function(ui) {
-  .fns <- c(if (!.foceiLinCmtHasLagChain()) c("alag", "lag"), "rate", "dur")
+  .fns <- c(if (!.foceiLinCmtHasLagChain() || .foceiLinCmtCentralLagWithDepot(ui)) c("alag", "lag"), "rate", "dur")
   if (!.foceiLinCmtDoseModeled(ui, .fns)) {
     return(FALSE)
   }
@@ -7582,7 +7600,14 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (isTRUE(.control$fast) && .foceiLinCmtNoSecondOrder(.ui)) {
     .minfo(
       if (.foceiUsesLinCmt(.ui) && .foceiLinCmtTimingTheta(.ui)) {
-        "linCmt() model with an estimated rate or duration: no analytic 'fast' gradient -- using fast = FALSE"
+        if (.foceiLinCmtHasLagChain()) {
+          "linCmt() model with an estimated rate or duration: no analytic 'fast' gradient -- using fast = FALSE"
+        } else {
+          paste0(
+            "linCmt() model with an estimated lag, rate or duration: no analytic 'fast' gradient ",
+            "(the lag needs an rxode2 with rxS(linCmtLag=)) -- using fast = FALSE"
+          )
+        }
       } else {
         "linCmt() model: the analytic 'fast' gradient does not apply -- using fast = FALSE"
       }
