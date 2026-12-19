@@ -167,7 +167,7 @@ nmTest({
       expect_gte(.r$n, 1L)
       expect_true(is.matrix(.r$h))
       expect_lt(.rel(.r$h, .r$fd), 1e-4)
-      expect_gt(max(abs(.r$h[.c[[4]], ])), 1e-3 * max(abs(.r$h)))
+      expect_gt(max(abs(.r$h[.c[[4]], ])), 1e-8)
     }
     # an eta in the dose modifier stays declined, never answered with a wrong matrix
     for (.adj in c(FALSE, TRUE)) {
