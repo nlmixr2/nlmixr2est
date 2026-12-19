@@ -63,27 +63,6 @@ extern "C" {
   extern nmAdjSeedKSet_t nmAdjSeedKSet;
   // The linCmt() costate sweep (slots 149, 150; rxode2's inst/include/rxode2LinCmtAdj.h): the callback runs after a
   // pure-linCmt subject's forward solve and calls nmLinCmtAdjGrad with its seed sets
-  // (layout of rxode2's rxLcAdjReq, inst/include/rxode2LinCmtAdj.h)
-  struct rxLcAdjReq {
-    int ncmt, oral, trans;
-    const double *th;
-    int slotsTv, nSet, nObs;
-    const int *obsRow;
-    const double *wPred;
-    int nLane;
-    const int *lane;
-    const double *wLane;
-    int ncs;
-    const double *dslot;
-    int nDose;
-    const int *doseRec, *doseInf;
-    const double *dA, *dLag, *dRate, *dDur;
-    int nEta;
-    const double *aSeed, *g, *d2slot;
-    double *grad;
-    int why;
-    const char *msg;
-  };
   typedef void (*nmLinCmtAdjSet_t)(void *fn, void *ctx);
   extern nmLinCmtAdjSet_t nmLinCmtAdjSet;
   typedef int (*nmLinCmtAdjGrad_t)(void *ind, void *req);

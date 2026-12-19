@@ -24012,7 +24012,7 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   int &ok = (*X.ok)[(size_t)cSub];
   ok = 0;
   std::vector<int> obsRow;
-  for (int i = 0; i < ind->n_all_times; ++i) if (getEvid(ind, ind->ix[i]) == 0) obsRow.push_back(i);
+  for (int i = 0; i < ind->n_all_times; ++i) if (ind->evid[ind->ix[i]] == 0) obsRow.push_back(i);
   const int nobs = (int)obsRow.size();
   std::vector<double> seeds((size_t)nSet * nobs * nOut, 0.0);
   if (nobs == 0 || nSl == 0 || adjCbSeed(cSub, nobs, G.adjNbase, G.adjNp, seeds.data(), X, S, ok) != nSet) return 0;
