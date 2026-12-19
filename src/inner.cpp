@@ -22183,6 +22183,7 @@ struct AdjSub {
   // linCmt() slots (OuterCols::lc*): value [nSlot], d/deta [nSlot][nEta], d2 [nSlot][nEta(nEta+1)/2], all read at the
   // subject's first observation (constant slots), and g [nobs][nSlot]; sized once per read-back
   std::vector<double> lcSlot, lcD, lcD2, lcG, lcRf, lcRff;
+  int lcRows = 0;   // the observation rows outerReadE read back (must agree with the record walk of adjCbLinRun)
   std::vector<double> out;   // the swept thetas' quadratures
   arma::vec lam;             // objective Lagrangian multiplier H^-1 u = mu - 2 H^-1 G (FOCEI)
   FoceiAdj K;
@@ -23858,12 +23859,15 @@ static bool adjReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
     S.lcSlot.assign(G.lcSlot.size(), 0.0); S.lcD.assign(G.lcD.size(), 0.0); S.lcD2.assign(G.lcD2.size(), 0.0);
     S.lcG.assign((size_t)nobs * nSl, 0.0);
     S.lcRf.assign((size_t)nobs, 0.0); S.lcRff.assign((size_t)nobs, 0.0);
+    S.lcRows = 0;
   }
   std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
     S.rawR[ko] = l[G.rvarf];
     if (ko == 0)
       for (size_t p = 0; p < G.adjScale.size(); ++p) if (G.adjType[p] == 2) S.csVal[p] = l[G.adjScale[p]];
     if (nSl) {
+      S.lcRows++;
+      if (ko >= nobs) return;   // a row beyond the record walk: counted, caught below
       if (ko == 0) {
         for (size_t p = 0; p < G.lcSlot.size(); ++p) S.lcSlot[p] = l[G.lcSlot[p]];
         for (size_t p = 0; p < G.lcD.size(); ++p) S.lcD[p] = l[G.lcD[p]];
@@ -23874,6 +23878,7 @@ static bool adjReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
     }
   };
   if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, G.neta, nobs, lhs.data(), E, &grab)) return false;
+  if (nSl && S.lcRows != nobs) return false;   // the read-back and the record walk disagree on the observations
   S.floored = arma::find(S.rawR < foceiRFloor);
   if (X.mode.kind == adjPop) { (*X.pre)[(size_t)cSub] = 1; return true; }
   GradPooledBlocks B;
@@ -24020,14 +24025,15 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   // dose records (fixed doses: zero parameter derivatives); an infusion is its start record. An observation at the time
   // of the record before it has no tape row of its own: the driver seeds it on the row before
   std::vector<int> doseRec, doseInf;
-  bool inInf = false;
   for (int i = 0; i < ind->n_all_times; ++i) {
     const int raw = ind->ix[i], ev = raw >= 0 ? ind->evid[raw] : ind->extraDoseEvid[-1 - raw];
     if (ev == 0) {
       obsRow.push_back(i);
     } else if (ev >= 10000) {
-      if (!inInf) { doseRec.push_back(i); doseInf.push_back(1); }
-      inInf = !inInf;
+      // an infusion has a start record (dose > 0) and a stop record (dose < 0); the sign says which, so overlapping
+      // or simultaneous infusions are not mistaken for one another
+      const double d = raw >= 0 ? ind->dose[raw] : ind->extraDoseDose[-1 - raw];
+      if (d > 0.0) { doseRec.push_back(i); doseInf.push_back(1); }
     } else if (ev >= 100) { doseRec.push_back(i); doseInf.push_back(0); }
   }
   const int nobs = (int)obsRow.size();
@@ -24038,7 +24044,7 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   auto slotIx = [&](int p) { const int k = G.lcUsed[(size_t)p]; return k <= 2 * G.lcNcmt ? k - 1 : 2 * G.lcNcmt; };
   int vp = -1;
   for (int p = 0; p < nSl; ++p) if (G.lcUsed[(size_t)p] == 2) vp = p;
-  if (vp < 0 || (int)S.lcRf.size() != nobs) return 0;
+  if (vp < 0 || S.lcRows != nobs) return 0;
   const double v = S.lcSlot[(size_t)vp];
   auto D = [&](int p, int l) { return S.lcD[(size_t)p * neta + l]; };
   auto D2 = [&](int p, int l, int m) {
@@ -24083,7 +24089,7 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
       }
     }
   }
-  rxLcAdjReq q = rxLcAdjReq();
+  nmLcAdjReq q = nmLcAdjReq();
   q.ncmt = G.lcNcmt; q.oral = G.lcOral; q.trans = 1; q.th = th.data(); q.slotsTv = 0; q.nSet = nSet;
   q.nObs = nobs; q.obsRow = obsRow.data(); q.wPred = wPred.data(); q.nLane = nSl; q.lane = lane.data();
   q.wLane = wLane.data(); q.ncs = neta; q.dslot = dslot.data();

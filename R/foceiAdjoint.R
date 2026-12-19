@@ -72,12 +72,14 @@
   } else {
     tryCatch(
       {
+        # rxode2's registered routines, taken from its namespace (no foreign-package .Call by string)
+        .arm <- get0("_rxTestLinCmtAdjArm", envir = asNamespace("rxode2"), inherits = FALSE)
+        .res <- get0("_rxTestLinCmtAdjResult", envir = asNamespace("rxode2"), inherits = FALSE)
         .Call(
-          "_rxTestLinCmtAdjArm",
-          list(th = 1, wPred = 0, wLane = 0, lane = integer(0), geo = c(1, 0, 1, 1, 0, 2, 0)),
-          PACKAGE = "rxode2"
+          .arm,
+          list(th = 1, wPred = 0, wLane = 0, lane = integer(0), geo = c(1, 0, 1, 1, 0, 2, 0))
         )
-        .Call("_rxTestLinCmtAdjResult", PACKAGE = "rxode2")$caps
+        .Call(.res)$caps
       },
       error = function(e) character(0)
     )
@@ -117,7 +119,7 @@
     return(TRUE)
   }
   # the model: pure linCmt(), constant slots, every swept theta mu-referenced (cs = etas)
-  .eta <- paste0("ETA_", seq_len(max(0L, as.integer(ui$iniDf$neta1), na.rm = TRUE)), "_")
+  .eta <- paste0("ETA_", seq_len(max(0L, as.integer(ui$iniDf$neta1), na.rm = TRUE)), "_", recycle0 = TRUE)
   .r <- tryCatch(.foceiLinCmtSlotLines(ui, ui$loadPruneSens, .eta), error = function(e) conditionMessage(e))
   if (is.character(.r)) {
     return(structure(FALSE, reason = .r))
@@ -471,6 +473,11 @@
       if (.foceiUsesLinCmt(x$ui)) {
         .ok <- .foceiLinCmtAdjOk(x$ui)
         if (!isTRUE(.ok)) paste0("a linCmt() model is not covered (", attr(.ok, "reason"), ")")
+      }
+    },
+    linCmtEvents = function(x) {
+      if (.foceiUsesLinCmt(x$ui) && isTRUE(x$facts$evLc)) {
+        "a linCmt() model with reset (EVID 3/4), replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records is not covered"
       }
     },
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",

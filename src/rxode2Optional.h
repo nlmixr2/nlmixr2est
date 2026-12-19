@@ -63,6 +63,35 @@ extern "C" {
   extern nmAdjSeedKSet_t nmAdjSeedKSet;
   // The linCmt() costate sweep (slots 149, 150; rxode2's inst/include/rxode2LinCmtAdj.h): the callback runs after a
   // pure-linCmt subject's forward solve and calls nmLinCmtAdjGrad with its seed sets
+  // The request is est's own copy of rxode2's rxLcAdjReq (rxode2LinCmtAdj.h): that header and its nSet / aSeed / g /
+  // d2slot fields do not exist in the oldest rxode2 nlmixr2est supports, so the package must not name them at compile
+  // time.  The copy only has to agree with the installed rxode2's layout, which .foceiLinCmtDriverOk() checks (an
+  // rxode2 whose driver does not report the nSet and d2slot capabilities is declined before any request is built).
+  typedef struct nmLcAdjReq_s {
+    int ncmt, oral, trans;
+    const double *th;
+    int slotsTv;
+    int nSet;
+    int nObs;
+    const int *obsRow;
+    const double *wPred;
+    int nLane;
+    const int *lane;
+    const double *wLane;
+    int ncs;
+    const double *dslot;
+    int nDose;
+    const int *doseRec;
+    const int *doseInf;
+    const double *dA, *dLag, *dRate, *dDur;
+    int nEta;
+    const double *aSeed;
+    const double *g;
+    const double *d2slot;
+    double *grad;
+    int why;
+    const char *msg;
+  } nmLcAdjReq;
   typedef void (*nmLinCmtAdjSet_t)(void *fn, void *ctx);
   extern nmLinCmtAdjSet_t nmLinCmtAdjSet;
   typedef int (*nmLinCmtAdjGrad_t)(void *ind, void *req);

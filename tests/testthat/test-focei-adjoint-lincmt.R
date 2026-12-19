@@ -59,13 +59,13 @@
 
 # why the capability check says no: an rxode2 without the costate driver, or an rxode2lincmt without its entry points
 .lcSkip <- function() {
-  .r <- attr(nlmixr2est:::.foceiLinCmtAdjOk(), "reason")
+  .r <- attr(.foceiLinCmtAdjOk(), "reason")
   if (is.null(.r)) "linCmt() costate sweep" else .r
 }
 
 test_that("adjointGrad serves linCmt() models: the gradient equals the forward one", {
   skip_on_cran()
-  skip_if_not(isTRUE(nlmixr2est:::.foceiLinCmtAdjOk()), .lcSkip())
+  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
   .mods <- list(
     oral1 = function() {
       ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
@@ -122,7 +122,7 @@ test_that("adjointGrad serves linCmt() models: the gradient equals the forward o
 
 test_that("adjointGrad declines visibly for an eta on F and a non-mu-referenced theta of a linCmt() model", {
   skip_on_cran()
-  skip_if_not(isTRUE(nlmixr2est:::.foceiLinCmtAdjOk()), .lcSkip())
+  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
   .fEta <- function() {
     ini({ tcl <- 1; tv <- 3.45; tf <- 0.4; eta.cl ~ 0.3; eta.f ~ 0.1; add.sd <- 0.7 })
     model({ cl <- exp(tcl + eta.cl); v <- exp(tv); cp <- linCmt(); f(central) <- expit(tf + eta.f); cp ~ add(add.sd) })
@@ -135,7 +135,7 @@ test_that("adjointGrad declines visibly for an eta on F and a non-mu-referenced 
   .d$CMT <- 1
   for (.m in list(.fEta, .nonMu)) {
     .ui <- rxode2::rxode2(.m)
-    .ok <- nlmixr2est:::.foceiLinCmtAdjOk(.ui)
+    .ok <- .foceiLinCmtAdjOk(.ui)
     expect_false(isTRUE(.ok))
     expect_true(nzchar(attr(.ok, "reason")))
     # through an actual fit: a visible message with the reason, and the forward gradient
@@ -158,12 +158,12 @@ test_that("adjointGrad declines visibly for an eta on F and a non-mu-referenced 
 test_that("adjointGrad declines visibly, without a crash, when rxode2lincmt lacks the costate entry points", {
   skip_on_cran()
   skip_if_not(
-    all(nlmixr2est:::.rxode2Optional()[c("linCmtAdjSet", "linCmtAdjGrad")]),
+    all(.rxode2Optional()[c("linCmtAdjSet", "linCmtAdjGrad")]),
     "rxode2 without the linCmt() costate driver"
   )
   # the probe's answer is replaced, so nothing is uninstalled
   withr::local_options(nlmixr2est.lincmtEntries = FALSE)
-  .ok <- nlmixr2est:::.foceiLinCmtAdjOk()
+  .ok <- .foceiLinCmtAdjOk()
   expect_false(isTRUE(.ok))
   expect_match(attr(.ok, "reason"), "rxode2lincmt has no linCmt() costate entry points", fixed = TRUE)
   .m <- function() {
@@ -188,15 +188,15 @@ test_that("adjointGrad declines visibly, without a crash, when rxode2lincmt lack
 test_that("adjointGrad declines visibly when the rxode2 driver lacks seed sets and the second-order slot terms", {
   skip_on_cran()
   skip_if_not(
-    all(nlmixr2est:::.rxode2Optional()[c("linCmtAdjSet", "linCmtAdjGrad")]),
+    all(.rxode2Optional()[c("linCmtAdjSet", "linCmtAdjGrad")]),
     "rxode2 without the linCmt() costate driver"
   )
   # the entry-point decline fires first when rxode2lincmt lacks the costate entry points; forcing the probe
   # TRUE there would call missing entry points, so this test needs the real ones
-  skip_if_not(isTRUE(nlmixr2est:::.foceiLinCmtEntriesOk()), "rxode2lincmt without the linCmt() costate entry points")
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the linCmt() costate entry points")
   # an older driver reports no `caps`; the report is replaced, so nothing is uninstalled
   withr::local_options(nlmixr2est.lincmtDriverCaps = character(0))
-  .ok <- nlmixr2est:::.foceiLinCmtAdjOk()
+  .ok <- .foceiLinCmtAdjOk()
   expect_false(isTRUE(.ok))
   expect_match(attr(.ok, "reason"), "lacks seed sets and the second-order slot terms", fixed = TRUE)
   .m <- function() {
@@ -218,5 +218,159 @@ test_that("adjointGrad declines visibly when the rxode2 driver lacks seed sets a
   expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L)
   # and the real probe on the installed driver answers without error
   withr::local_options(nlmixr2est.lincmtDriverCaps = NULL)
-  expect_true(is.logical(nlmixr2est:::.foceiLinCmtDriverOk()))
+  expect_true(is.logical(.foceiLinCmtDriverOk()))
+})
+
+# the model-side declines (review of #2225): each of these was served with a silently wrong gradient
+test_that("the linCmt() sweep declines the parameterizations and models it does not differentiate", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
+  .why <- function(f) {
+    .r <- .foceiLinCmtAdjOk(rxode2::rxode2(f))
+    expect_false(isTRUE(.r))
+    attr(.r, "reason")
+  }
+  # trans = 2 (k, v): v1 is the central volume only for clearance/volume
+  expect_match(
+    .why(function() {
+      ini({ tk <- -2; tv <- 3.45; eta.k ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+      model({ k <- exp(tk + eta.k); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
+    }),
+    "trans = 1",
+    fixed = TRUE
+  )
+  # time in a slot: `t`, a time switch, a time function
+  .tv <- "time-varying linCmt\\(\\) parameter"
+  expect_match(
+    .why(function() {
+      ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+      model({ cl <- exp(tcl + eta.cl) * (1 + 0.05 * t); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
+    }),
+    .tv
+  )
+  expect_match(
+    .why(function() {
+      ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+      model({
+        cl <- exp(tcl + eta.cl)
+        if (t >= 4) cl <- cl * 2
+        v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd)
+      })
+    }),
+    .tv
+  )
+  expect_match(
+    .why(function() {
+      ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+      model({ cl <- exp(tcl + eta.cl) * (1 + 0.05 * tad()); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
+    }),
+    .tv
+  )
+  # an initial amount of a linCmt() compartment
+  expect_match(
+    .why(function() {
+      ini({ tcl <- 1; tv <- 3.45; tc0 <- 0.5; eta.cl ~ 0.3; eta.v ~ 0.1; eta.c0 ~ 0.1; add.sd <- 0.7 })
+      model({
+        cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); c0 <- exp(tc0 + eta.c0)
+        central(0) <- c0 * v
+        cp <- linCmt(); cp ~ add(add.sd)
+      })
+    }),
+    "initial amount|time-varying|not mu-referenced|no eta|not a pure"
+  )
+  # no eta at all: the reason is the missing eta (paste0() of a zero-length vector gave "ETA__")
+  expect_match(
+    .why(function() {
+      ini({ add.sd <- 0.7 })
+      model({ cl <- 1; v <- 10; cp <- linCmt(); cp ~ add(add.sd) })
+    }),
+    "no eta"
+  )
+})
+
+test_that("adjointGrad keeps the forward gradient, visibly, for reset records and runtime-declined doses", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
+  .m <- function() {
+    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+    model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
+  }
+  .d1 <- .dat(FALSE, FALSE)
+  .d1$CMT <- 1
+  .d0 <- .dat(FALSE, TRUE)
+  .d0$CMT <- 1
+  # EVID 4 (reset and dose) and EVID 3 (reset) at t = 6
+  .reset <- function(.evid) {
+    do.call(
+      rbind,
+      lapply(split(.d1, .d1$ID), function(x) {
+        .y <- x[1, ]
+        .y$TIME <- 6
+        .y$EVID <- .evid
+        .y$DV <- NA
+        if (.evid == 3) {
+          .y$AMT <- 0
+        }
+        .z <- rbind(x, .y)
+        .z[order(.z$TIME, -.z$EVID), ]
+      })
+    )
+  }
+  # steady-state doses, and a second infusion that overlaps the first
+  .ss <- function(d) {
+    d$SS <- ifelse(d$EVID == 1, 1, 0)
+    d$II <- ifelse(d$EVID == 1, 12, 0)
+    d
+  }
+  .over <- do.call(
+    rbind,
+    lapply(split(.d0, .d0$ID), function(x) {
+      .y <- x[1, ]
+      .y$TIME <- 1
+      rbind(x[1, ], .y, x[-1, ])
+    })
+  )
+  for (.cs in list(
+    list("EVID 4", .reset(4), "reset"),
+    list("EVID 3", .reset(3), "reset"),
+    list("SS = 1", .ss(.d1), "declined"),
+    list("overlapping infusions", .over, "declined")
+  )) {
+    .msg <- character(0)
+    .a <- withCallingHandlers(
+      .gr(.m, .cs[[2]], TRUE),
+      message = function(c) {
+        .msg <<- c(.msg, conditionMessage(c))
+        invokeRestart("muffleMessage")
+      }
+    )
+    .f <- .gr(.m, .cs[[2]], FALSE)
+    expect_true(any(grepl(.cs[[3]], .msg, fixed = TRUE)), label = .cs[[1]])
+    expect_equal(.a$g, .f$g, tolerance = 1e-8, label = .cs[[1]])
+    expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L, label = .cs[[1]])
+  }
+})
+
+test_that("back-to-back infusions give the forward gradient (rxode2 serves or declines them at run time)", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
+  .m <- function() {
+    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+    model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
+  }
+  .d0 <- .dat(FALSE, TRUE)
+  .d0$CMT <- 1
+  # the second infusion starts where the first one stops (t = 2)
+  .d <- do.call(
+    rbind,
+    lapply(split(.d0, .d0$ID), function(x) {
+      .y <- x[1, ]
+      .y$TIME <- 2
+      .z <- rbind(x[1, ], .y, x[-1, ])
+      .z[order(.z$TIME, -.z$EVID), ]
+    })
+  )
+  .f <- .gr(.m, .d, FALSE)
+  .a <- .gr(.m, .d, TRUE)
+  expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8)
 })
