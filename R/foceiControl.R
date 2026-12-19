@@ -501,15 +501,18 @@
 #'     optimizer's own search when they converge.
 #'     With a polish, the trust-region inner search also steps on its first-order Hessian
 #'     plus the exact-minus-first-order curvature the polish formed for that subject at
-#'     the previous evaluation (fewer trial solves; the stationary point is the same;
-#'     \code{etaPolishCurvature = FALSE} turns it off), and
+#'     the base point (fewer trial solves in the finite-difference gradient legs; the
+#'     stationary point is the same; \code{etaPolishCurvature = FALSE} turns it off;
+#'     an objective evaluation never uses it, so the objective at a theta does not depend
+#'     on the order of evaluations), and
 #'     \code{nAGQ > 1} evaluates the quadrature nodes once, at the polished eta.
 #'     Passed on by \code{agqControl()} and \code{laplaceControl()}.
 #'
 #' @param etaPolishCurvature When \code{TRUE} (default
 #'     \code{getOption("nlmixr2est.etaPolishCurvature", TRUE)}) and \code{etaPolish}
-#'     is not \code{"none"}, the trust-region inner search adds the polish's exact
-#'     curvature correction to its model Hessian.
+#'     is not \code{"none"}, the trust-region inner search of a finite-difference
+#'     gradient leg adds the polish's exact curvature correction, formed at the base
+#'     point, to its model Hessian.
 #'
 #' @param hessEps is a double value representing the epsilon for the
 #'   Hessian calculation. This is used for the R matrix calculation.

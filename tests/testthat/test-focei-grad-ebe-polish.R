@@ -237,7 +237,9 @@ nmTest({
         # (D set, model Hessians corrected): on, and only with the option
         # ("newton" replaces the search by exact Newton from the warm start: no model Hessian to correct)
         if (mode == "newton1") {
-          expect_true(all(a$cv > 0), label = lab)
+          # D is formed at the objective evaluations; only a finite-difference gradient leg applies
+          # it (the analytic gradient and the objective never do: no dependence on the history)
+          expect_gt(a$cv[1], 0, label = lab)
         }
         expect_equal(b$cv, c(0, 0), label = lab)
         # the model Hessian steers the search, not where it stops: the same fit to the inner tolerance
