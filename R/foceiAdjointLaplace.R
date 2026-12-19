@@ -372,6 +372,7 @@ NULL
     .dose,
     .pastLines,
     split,
+    as.character(.s$..mtime),
     outs = names(.outs)
   )
   if (is.character(.adj)) {
@@ -461,6 +462,16 @@ NULL
     return(.foceiAnalyticNote(
       "a bioavailability, lag, rate or duration that reads an estimated direction is not covered"
     ))
+  }
+  # what the engine's pair rows get wrong (an event time that moves with a parameter, a lag or a modeled rate or
+  # duration with additional or steady-state doses) is declined here as it is for the adjoint expansion
+  for (.row in c("mtime", "lagSs", "lagAddl", "rateDur")) {
+    .why <- .foceiAdjointTable$text[[.row]](
+      list(dose = .foceiUnbracket(.dose), facts = split$facts, mtime = as.character(s$..mtime))
+    )
+    if (!is.null(.why)) {
+      return(.foceiAnalyticNote(.why))
+    }
   }
   .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
   .sg <- paste0("rx_sg_", .st)
