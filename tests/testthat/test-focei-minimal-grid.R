@@ -244,32 +244,38 @@ nmTest({
     .full <- length(rxode2::rxState(.mgBuild(.mgModel, FALSE)$augMod))
     .min <- length(rxode2::rxState(.mgBuild(.mgModel, TRUE)$augMod))
     expect_equal(
-      .n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust", outerTrustHessian = "analytic")),
+      .n(foceiControl(fast = TRUE, dropZeroSens = FALSE, outerOpt = "trust", outerTrustHessian = "analytic")),
       .full
     )
     # trust's "auto" curvature is the BFGS update: no theta-theta rows; the hybrid reseeds from them
-    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust")), .min)
+    expect_equal(.n(foceiControl(fast = TRUE, dropZeroSens = FALSE, outerOpt = "trust")), .min)
     expect_equal(
-      .n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust", outerTrustHessian = "hybrid")),
+      .n(foceiControl(fast = TRUE, dropZeroSens = FALSE, outerOpt = "trust", outerTrustHessian = "hybrid")),
       .full
     )
     expect_equal(
-      .n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "nlminb", outerTrustHessian = "analytic")),
+      .n(foceiControl(fast = TRUE, dropZeroSens = FALSE, outerOpt = "nlminb", outerTrustHessian = "analytic")),
       .full
     )
     # nlminb's "auto" curvature is its BFGS approximation, "fd" differences the gradient
-    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "nlminb")), .min)
-    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust", outerTrustHessian = "fd")), .min)
+    expect_equal(.n(foceiControl(fast = TRUE, dropZeroSens = FALSE, outerOpt = "nlminb")), .min)
+    expect_equal(
+      .n(foceiControl(fast = TRUE, dropZeroSens = FALSE, outerOpt = "trust", outerTrustHessian = "fd")),
+      .min
+    )
     # a custom optimizer is handed control$hessian whatever outerTrustHessian says
     .custom <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       list(x = par, convergence = 0L, message = "custom")
     }
     expect_equal(
-      .n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = .custom, outerTrustHessian = "bfgs")),
+      .n(foceiControl(fast = TRUE, dropZeroSens = FALSE, outerOpt = .custom, outerTrustHessian = "bfgs")),
       .full
     )
-    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "trust", outerTrustHessian = "bfgs")), .min)
-    expect_equal(.n(foceiControl(fast = TRUE, sensPrune = FALSE, outerOpt = "lbfgsb3c")), .min)
+    expect_equal(
+      .n(foceiControl(fast = TRUE, dropZeroSens = FALSE, outerOpt = "trust", outerTrustHessian = "bfgs")),
+      .min
+    )
+    expect_equal(.n(foceiControl(fast = TRUE, dropZeroSens = FALSE, outerOpt = "lbfgsb3c")), .min)
   })
 
   test_that("only the optimizers that read the analytic outer Hessian ask for it", {

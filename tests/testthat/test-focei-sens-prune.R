@@ -1,5 +1,5 @@
 # Structurally zero sensitivity states left out of the inner/outer models
-# (foceiControl(sensPrune=)): one decision per fit, same zero set inside and outside.
+# (foceiControl(dropZeroSens=)): one decision per fit, same zero set inside and outside.
 nmTest({
   hasPrune <- "prune" %in% names(formals(rxode2::.rxSens))
   modW <- function() {
@@ -81,20 +81,40 @@ nmTest({
   }
   innerZero <- function(ui) suppressMessages(rxUiGet.foceiEtaS(list(ui)))$..sensZero
 
-  test_that("the flag defaults to TRUE and off leaves every build unpruned", {
-    withr::with_options(list(nlmixr2est.sensPrune = NULL), {
-      expect_true(foceiControl()$sensPrune)
-      expect_true(foceiControl(fast = TRUE)$sensPrune)
-      # a defaulted flag stays on for rebuilt controls and the derivative-free downgrade
-      expect_true(.foceiFastCtl(list(foceiControl(print = 0L)), foceiControl)$sensPrune)
-      expect_true(suppressWarnings(foceiControl(fast = TRUE, outerOpt = "bobyqa"))$sensPrune)
-      expect_true(.foceiDowngradeFast(foceiControl(fast = TRUE))$sensPrune)
+  test_that("sensPrune is a deprecated alias of dropZeroSens", {
+    .foceiSensPruneNote$done <- NULL
+    expect_message(.c <- foceiControl(sensPrune = FALSE), "deprecated")
+    expect_false(.c$dropZeroSens)
+    expect_null(.c$sensPrune)
+    # one message per session
+    expect_no_message(.c <- foceiControl(sensPrune = TRUE))
+    expect_true(.c$dropZeroSens)
+    expect_no_message(.c <- foceiControl(sensPrune = FALSE, dropZeroSens = FALSE))
+    expect_false(.c$dropZeroSens)
+    expect_error(
+      suppressMessages(foceiControl(sensPrune = TRUE, dropZeroSens = FALSE)),
+      "disagree"
+    )
+    expect_error(suppressMessages(foceiControl(sensPrune = NA)))
+    withr::with_options(list(nlmixr2est.dropZeroSens = NULL, nlmixr2est.sensPrune = FALSE), {
+      expect_false(foceiControl()$dropZeroSens)
     })
-    expect_false(foceiControl(fast = TRUE, sensPrune = FALSE)$sensPrune)
-    expect_error(foceiControl(sensPrune = NA))
-    expect_false(.foceiFastCtl(list(foceiControl(sensPrune = FALSE)), foceiControl)$sensPrune)
-    expect_true(.foceiDowngradeFast(foceiControl(fast = TRUE, sensPrune = TRUE))$sensPrune)
-    ui <- uiCtl(modW, sensPrune = FALSE)
+  })
+
+  test_that("the flag defaults to TRUE and off leaves every build unpruned", {
+    withr::with_options(list(nlmixr2est.dropZeroSens = NULL), {
+      expect_true(foceiControl()$dropZeroSens)
+      expect_true(foceiControl(fast = TRUE)$dropZeroSens)
+      # a defaulted flag stays on for rebuilt controls and the derivative-free downgrade
+      expect_true(.foceiFastCtl(list(foceiControl(print = 0L)), foceiControl)$dropZeroSens)
+      expect_true(suppressWarnings(foceiControl(fast = TRUE, outerOpt = "bobyqa"))$dropZeroSens)
+      expect_true(.foceiDowngradeFast(foceiControl(fast = TRUE))$dropZeroSens)
+    })
+    expect_false(foceiControl(fast = TRUE, dropZeroSens = FALSE)$dropZeroSens)
+    expect_error(foceiControl(dropZeroSens = NA))
+    expect_false(.foceiFastCtl(list(foceiControl(dropZeroSens = FALSE)), foceiControl)$dropZeroSens)
+    expect_true(.foceiDowngradeFast(foceiControl(fast = TRUE, dropZeroSens = TRUE))$dropZeroSens)
+    ui <- uiCtl(modW, dropZeroSens = FALSE)
     expect_false(.foceiSensPrune(ui))
     a <- suppressMessages(rxUiGet.foceiEtaS(list(ui)))
     expect_null(a$..sensZero)
@@ -103,16 +123,16 @@ nmTest({
 
   test_that("the model cache key depends on the flag", {
     skip_if_not(hasPrune)
-    d0 <- rxUiGet.foceiModelDigest(list(uiCtl(modW, sensPrune = FALSE)))
-    d1 <- rxUiGet.foceiModelDigest(list(uiCtl(modW, sensPrune = TRUE)))
+    d0 <- rxUiGet.foceiModelDigest(list(uiCtl(modW, dropZeroSens = FALSE)))
+    d1 <- rxUiGet.foceiModelDigest(list(uiCtl(modW, dropZeroSens = TRUE)))
     expect_false(identical(d0, d1))
   })
 
   test_that("pruned sets: 2-cmt oral 2, transit with ce observed 13 of 24", {
     skip_if_not(hasPrune)
-    z <- innerZero(uiCtl(modW, sensPrune = TRUE))
+    z <- innerZero(uiCtl(modW, dropZeroSens = TRUE))
     expect_setequal(z, c("rx__sens_depot_BY_ETA_2___", "rx__sens_depot_BY_ETA_3___"))
-    z <- innerZero(uiCtl(modT, sensPrune = TRUE))
+    z <- innerZero(uiCtl(modT, dropZeroSens = TRUE))
     expect_length(z, 13L)
     expect_true(all(grepl("_BY_ETA_[0-9]+___$", z)))
     expect_false(any(grepl("^rx__sens_ce_", z)))
@@ -122,11 +142,11 @@ nmTest({
     skip_if_not(hasPrune)
     skip_on_cran()
     sensSt <- function(m) grep("^rx__sens_", rxode2::rxModelVars(m)$state, value = TRUE)
-    m <- suppressMessages(uiCtl(modW, sensPrune = TRUE, fast = TRUE)$foceiModel)
+    m <- suppressMessages(uiCtl(modW, dropZeroSens = TRUE, fast = TRUE)$foceiModel)
     st <- sensSt(m$inner)
     expect_false(any(c("rx__sens_depot_BY_ETA_2___", "rx__sens_depot_BY_ETA_3___") %in% st))
     expect_length(
-      sensSt(suppressMessages(uiCtl(modW, sensPrune = FALSE, fast = TRUE)$foceiModel)$inner),
+      sensSt(suppressMessages(uiCtl(modW, dropZeroSens = FALSE, fast = TRUE)$foceiModel)$inner),
       length(st) + 2L
     )
     # no sensitivity name may reach a model as a free parameter
@@ -138,7 +158,7 @@ nmTest({
   test_that("excluded model types stay unpruned", {
     skip_if_not(hasPrune)
     gate <- function(m) {
-      ui <- uiCtl(m, sensPrune = TRUE)
+      ui <- uiCtl(m, dropZeroSens = TRUE)
       list(flag = .foceiSensPrune(ui), zero = innerZero(ui))
     }
     lin <- function() {
@@ -236,7 +256,7 @@ nmTest({
       print = 0L,
       covMethod = "",
       sigdig = 4,
-      sensPrune = prune,
+      dropZeroSens = prune,
       calcTables = FALSE,
       rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10),
       ...
@@ -337,11 +357,11 @@ nmTest({
         )
       })
     )
-    expect_equal(innerZero(uiCtl(modC, sensPrune = TRUE)), "rx__sens_x_BY_ETA_1___")
+    expect_equal(innerZero(uiCtl(modC, dropZeroSens = TRUE)), "rx__sens_x_BY_ETA_1___")
     ctl <- function(...) {
       foceiControl(print = 0L, sigdig = 7, maxOuterIterations = 0L, covMethod = "", ...)
     }
-    f <- suppressMessages(nlmixr2(modC, d, "focei", ctl(fast = TRUE, sensPrune = TRUE)))
+    f <- suppressMessages(nlmixr2(modC, d, "focei", ctl(fast = TRUE, dropZeroSens = TRUE)))
     expect_true(f$env$nAnalyticGradDirect > 0)
     g <- .foceiGradDirect(f)
     base <- fixef(f)
@@ -375,7 +395,7 @@ nmTest({
           covMethod = "",
           sigdig = 4,
           fast = TRUE,
-          sensPrune = p,
+          dropZeroSens = p,
           calcTables = FALSE,
           maxOuterIterations = 0L,
           rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)

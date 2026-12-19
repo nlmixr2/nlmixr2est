@@ -2588,7 +2588,7 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @noRd
 .foceiSensPrune <- function(ui) {
   if (
-    !isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE)) ||
+    !isTRUE(rxode2::rxGetControl(ui, "dropZeroSens", FALSE)) ||
       !("prune" %in% names(formals(rxode2::.rxSens)))
   ) {
     return(FALSE)
@@ -3630,8 +3630,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
     control$rel.tol <- 10^(-.sigdigTol(control$sigdig))
   }
-  if (isTRUE(control$sensPruneDefault)) {
-    control$sensPrune <- isTRUE(getOption("nlmixr2est.sensPrune", TRUE))
+  if (isTRUE(control$dropZeroSensDefault)) {
+    control$dropZeroSens <- isTRUE(.foceiDropZeroSensOption())
   }
   if (isTRUE(control$outerOptDefault)) {
     control <- .foceiOuterOptSet(control, "bobyqa")
@@ -5310,14 +5310,14 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 17: the ll() outer model integrates the third-order eta x eta x dir states once per unordered triple.
   ## Version 18: the ll() outer model carries the log-density arguments u instead of the expanded rx_f2_/rx_f3_ lines,
   ## in the symmetric layout; the minimal grid is left to FOCEI / FOCE.
-  ## Version 19: sensPrune defaults to fast (the pruned inner and outer models are the default).
+  ## Version 19: dropZeroSens defaults to fast (the pruned inner and outer models are the default).
   ## Version 20: the ll() outer model writes the log-density as a sum over the endpoints, with the endpoints'
   ## predictions as its arguments u, where every endpoint is a state times a state-free factor.
   ## Version 21: the full-grid outer model stores each second-order pair once (symmetric layout).
   ## Version 22: a modeled f()/alag()/rate()/dur() uses the minimal grid (symmetric dose jumps).
   ## Version 23: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
   ## Version 24: the key carries propZero (zero-variance guard) and the mu-model gate.
-  ## Version 25: sensPrune defaults to TRUE for every route.
+  ## Version 25: dropZeroSens defaults to TRUE for every route.
   .cacheFormat <- 25L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
@@ -5361,7 +5361,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .rxMethod,
     .fast,
     "llikClosedForm3",
-    if (.foceiSensPrune(.ui)) "sensPrune",
+    if (.foceiSensPrune(.ui)) "dropZeroSens",
     # a fit that reads the analytic outer Hessian needs the full second-order grid, a
     # gradient-only fit the minimal one: the two must not share a cached model
     if (.foceiOuterWantsHessian(.ui)) "outerHessianFullGrid",
@@ -7856,8 +7856,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .foceiAdjointPrepare(ui, env$data)
   .foceiHessianSweepPrepare(ui, env$data)
   # data whose events need rxode2's full-grid event jumps stays unpruned
-  if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE)) && !.foceiSensPruneData(env$data)) {
-    rxode2::rxAssignControlValue(ui, "sensPrune", FALSE)
+  if (isTRUE(rxode2::rxGetControl(ui, "dropZeroSens", FALSE)) && !.foceiSensPruneData(env$data)) {
+    rxode2::rxAssignControlValue(ui, "dropZeroSens", FALSE)
   }
   # linCmt() sensitivity carry (3b): the carry recurrence steps once per
   # dose/observation row and does not model the steady-state fixed-point

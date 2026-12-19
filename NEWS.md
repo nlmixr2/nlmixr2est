@@ -732,8 +732,9 @@
   four-point form; standard errors move by less than 1%.
   `impmapControl(covCrossLegs = 4)` (or `impCovControl(covCrossLegs = 4)` for
   `setCov(fit, "imp")`) restores the four-point form (#1696).
-- `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
-  TRUE)`) leaves structurally zero sensitivity states, such as the depot's
+- `foceiControl(dropZeroSens = TRUE)` (default `getOption("nlmixr2est.dropZeroSens",
+  TRUE)`; the old name `sensPrune=` and option `nlmixr2est.sensPrune` still work, with a
+  one-time message for the argument; giving both with different values is an error) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
   FOCEi-family fit.  The objective and gradients are unchanged to solver
   tolerance.  It needs an rxode2 whose `.rxSens()` has `prune=` and has no

@@ -44,6 +44,21 @@
   )
 }
 
+.foceiSensPruneNote <- new.env(parent = emptyenv())
+
+.foceiSensPruneDeprecated <- function() {
+  if (!isTRUE(.foceiSensPruneNote$done)) {
+    .foceiSensPruneNote$done <- TRUE
+    message("foceiControl(sensPrune=) is deprecated; use dropZeroSens= (same meaning)")
+  }
+  invisible(NULL)
+}
+
+# the default of dropZeroSens: its option, or the option of the old name
+.foceiDropZeroSensOption <- function() {
+  getOption("nlmixr2est.dropZeroSens", getOption("nlmixr2est.sensPrune", TRUE))
+}
+
 .foceiControlInternal <- c(
   "genRxControl",
   "resetEtaSize",
@@ -129,8 +144,8 @@
   "relTolDefault",
   # TRUE when covGrad was defaulted, so it follows fast
   "covGradDefault",
-  # TRUE when sensPrune was defaulted, so a rebuilt control re-reads the option
-  "sensPruneDefault",
+  # TRUE when dropZeroSens was defaulted, so a rebuilt control re-reads the option
+  "dropZeroSensDefault",
   # the built rx_prior_spec_t* external pointer
   # (.nlmixr2BuildPriorSpec(), R/priors.R); not a formal
   # argument, not deparseable/comparable, and rebuilt fresh
@@ -419,15 +434,19 @@
 #'     \code{outerOpt="trust"} the curvature comes from the damped-BFGS update
 #'     (\code{outerTrustHessian="auto"}); the exact outer Hessian is
 #'     \code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.
-#' @param sensPrune When \code{TRUE}, the inner and outer
+#' @param dropZeroSens When \code{TRUE}, the inner and outer
 #'   sensitivity models leave out structurally zero sensitivity states (zero
 #'   initial value, no direct parameter term and depending only on other zero
 #'   states), for example the depot's sensitivity to clearance.  The default is
-#'   \code{getOption("nlmixr2est.sensPrune", TRUE)}.  It needs an rxode2 whose
+#'   \code{getOption("nlmixr2est.dropZeroSens", TRUE)} (the old option
+#'   \code{nlmixr2est.sensPrune} is still read when it is unset).  It needs an rxode2 whose
 #'   \code{.rxSens()} has \code{prune=}; otherwise it has no effect.
 #'   \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
 #'   data with replace/multiply events or a compartment turned off, and fits with a
 #'   registered estimation interceptor, stay unpruned.
+#' @param sensPrune Deprecated alias of \code{dropZeroSens}: a supplied value is
+#'   used as \code{dropZeroSens} and a message says so once per session.  Giving both
+#'   with different values is an error.
 #' @param priorMethod Which of the shared prior kernel's three omega
 #'     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
 #'     \code{prior()} under -- \code{"general"} (textbook Bayesian),
@@ -1682,7 +1701,8 @@ foceiControl <- function(
   corWarn = 0.95,
   covFull = TRUE, #
   fast = FALSE, #
-  sensPrune = getOption("nlmixr2est.sensPrune", TRUE),
+  dropZeroSens = .foceiDropZeroSensOption(),
+  sensPrune = NULL,
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"), #
   fdOutlierZ = 3.5, #
   fdOutlierScale = TRUE, #
@@ -1933,11 +1953,24 @@ foceiControl <- function(
   if (adjointGrad && missing(etaPolish)) {
     etaPolish <- "none"
   }
-  checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
+  if (!is.null(sensPrune)) {
+    # deprecated alias of dropZeroSens (renamed in this release)
+    checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
+    if (!missing(dropZeroSens) && !identical(as.logical(dropZeroSens), sensPrune)) {
+      stop(
+        "foceiControl(): 'sensPrune' (deprecated, now 'dropZeroSens') and 'dropZeroSens' disagree; ",
+        "supply 'dropZeroSens' only",
+        call. = FALSE
+      )
+    }
+    .foceiSensPruneDeprecated()
+    dropZeroSens <- sensPrune
+  }
+  checkmate::assertLogical(dropZeroSens, any.missing = FALSE, len = 1)
   # a defaulted covGrad follows the final fast (a rebuilt control, the derivative-free downgrade)
   .covGradDefault <- missing(covGrad) || isTRUE(list(...)$covGradDefault)
-  # a defaulted sensPrune is re-read from the option (a rebuilt control, the derivative-free downgrade)
-  .sensPruneDefault <- missing(sensPrune) || isTRUE(list(...)$sensPruneDefault)
+  # a defaulted dropZeroSens is re-read from the option (a rebuilt control, the derivative-free downgrade)
+  .dropZeroSensDefault <- (missing(dropZeroSens) && is.null(sensPrune)) || isTRUE(list(...)$dropZeroSensDefault)
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
   .relTolDefault <- is.null(rel.tol) || isTRUE(list(...)$relTolDefault)
   if (.relTolDefault) {
@@ -2354,9 +2387,9 @@ foceiControl <- function(
   if (.covGradDefault) {
     covGrad <- isTRUE(fast)
   }
-  if (.sensPruneDefault) {
-    sensPrune <- getOption("nlmixr2est.sensPrune", TRUE)
-    checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
+  if (.dropZeroSensDefault) {
+    dropZeroSens <- .foceiDropZeroSensOption()
+    checkmate::assertLogical(dropZeroSens, any.missing = FALSE, len = 1)
   }
   if (checkmate::testIntegerish(innerOpt, lower = 1, upper = 6, len = 1)) {
     innerOpt <- as.integer(innerOpt)
@@ -2708,7 +2741,7 @@ foceiControl <- function(
     corWarn = corWarn,
     covFull = covFull,
     fast = fast,
-    sensPrune = sensPrune,
+    dropZeroSens = dropZeroSens,
     priorMethod = priorMethod,
     fdOutlierZ = as.double(fdOutlierZ),
     # Kept as the CHARACTER name, and read as a string in C++.  Storing the integer code
@@ -2838,7 +2871,7 @@ foceiControl <- function(
     outerOptDefault = .outerOptDefault,
     relTolDefault = .relTolDefault,
     covGradDefault = .covGradDefault,
-    sensPruneDefault = .sensPruneDefault,
+    dropZeroSensDefault = .dropZeroSensDefault,
     rmatNorm = rmatNorm,
     rmatNormLlik = rmatNormLlik,
     smatNorm = smatNorm,
@@ -3068,8 +3101,8 @@ foceiControl <- function(
   } else if (isFALSE(object$covGradDefault)) {
     .w <- union(.w, which(names(.ret) == "covGrad"))
   }
-  if (isTRUE(object$sensPruneDefault)) {
-    .w <- setdiff(.w, which(names(.ret) == "sensPrune"))
+  if (isTRUE(object$dropZeroSensDefault)) {
+    .w <- setdiff(.w, which(names(.ret) == "dropZeroSens"))
   }
   # print is kept only as iterPrintControl, which is otherwise internal
   if (!identical(object$iterPrintControl, .ret$iterPrintControl)) {
