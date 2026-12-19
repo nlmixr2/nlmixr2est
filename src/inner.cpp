@@ -441,6 +441,8 @@ void restoreFromEnvironment(Environment e);
 // that was harmless, but passing the mapped id straight through is clearer.)
 // (no vaeOuterOde macro: the augmented solve goes through odeSwapSolveInd(slot, rxId),
 // which is the same call for whichever augmented model the caller names.)
+// bumped whenever the _rxInv handle or its theta changes: innerOpt() memoises its omega reads on it
+static unsigned long _omEnvGen = 0;
 #define getCholOmegaInv() (as<arma::mat>(rxode2::rxSymInvCholEnvCalculate(_rxInv, "chol.omegaInv", R_NilValue)))
 #define getOmega() (as<NumericMatrix>(rxode2::rxSymInvCholEnvCalculate(_rxInv, "omega", R_NilValue)))
 #define getOmegaMat() (as<arma::mat>(rxode2::rxSymInvCholEnvCalculate(_rxInv, "omega", R_NilValue)))
@@ -450,7 +452,7 @@ void restoreFromEnvironment(Environment e);
 // d.omegaInv: dOmega^-1/d(chol theta_k) from the _rxInv handle (the outer gradient uses src/omegaMap.cpp).
 #define getDOmegaInvL() (as<List>(rxode2::rxSymInvCholEnvCalculate(_rxInv, "d.omegaInv", R_NilValue)))
 #define getOmegaTheta() as<NumericVector>(rxode2::rxSymInvCholEnvCalculate(_rxInv, "theta", R_NilValue));
-#define setOmegaTheta(x) rxode2::rxSymInvCholEnvCalculate(_rxInv, "theta", x)
+#define setOmegaTheta(x) (++_omEnvGen, rxode2::rxSymInvCholEnvCalculate(_rxInv, "theta", x))
 #define tbs(x) _powerD(x,    getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind))
 #define tbsL(x) _powerL(x,   getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind))
 #define tbsDL(x) _powerDL(x, getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind))
@@ -1865,6 +1867,18 @@ struct SolvePurposeScope {
 };
 // per subject: the inner Hessian at the mode of the last objective evaluation, n1qn1's seed for the next one
 static std::vector<arma::mat> _hSeedKept;
+// per subject: the eta Hessian (H, and its factor H0) evaluateInner() last computed, with the eta it belongs to;
+// LikInner2() at that very eta takes it instead of computing the same matrices again
+struct HessEvalSlot {
+  bool ok = false;
+  std::vector<double> eta;
+  arma::mat H, H0;
+};
+struct HessEvalCache {
+  HessEvalSlot slot[2]; // the two latest etas: trust's start and its trial
+  int next = 0;
+};
+static std::vector<HessEvalCache> _hEvalCache;
 // the thetas that Hessian was computed at
 static std::vector<std::vector<double> > _hSeedTheta;
 
@@ -4634,9 +4648,36 @@ static void hessSingWarn(Environment &e) {
   warning(_("singular inner Hessian (*indefinite), %d ID(s): %s"), n, lst.c_str());
 }
 
+// Whether H is certainly positive definite for arma's is_sympd(): exactly symmetric, and its Cholesky factor
+// exists with the diagonal lowered by a margin far above is_sympd's own tolerance (100 eps |H|_F), so
+// is_sympd's factorization (of the diagonal lowered by that tolerance) cannot fail.  A decision only: no value
+// of it is used.
+static bool etaHessCertainlySympd(const mat &H) {
+  const arma::uword n = H.n_rows;
+  if (n == 0 || n > 16 || H.n_cols != n) return false;
+  const double tol = 100.0 * std::numeric_limits<double>::epsilon() * arma::norm(H, "fro");
+  if (!(tol >= 0.0) || !std::isfinite(tol)) return false;
+  const double margin = 2.0 * (double)(n * n) * tol;
+  double L[16][16];
+  for (arma::uword j = 0; j < n; ++j) {
+    for (arma::uword i = j; i < n; ++i) {
+      if (H(i, j) != H(j, i)) return false;
+      double v = H(i, j) - (i == j ? margin : 0.0);
+      for (arma::uword k = 0; k < j; ++k) v -= L[i][k] * L[j][k];
+      if (i == j) {
+        if (!(v > 0.0)) return false;
+        L[j][j] = std::sqrt(v);
+      } else {
+        L[i][j] = v / L[j][j];
+      }
+    }
+  }
+  return true;
+}
+
 // Repairs a non positive-definite eta Hessian in place.
 static void etaHessNearPd(mat &H) {
-  if (H.is_sympd()) return;
+  if (etaHessCertainlySympd(H) || H.is_sympd()) return;
   arma::mat H2;
   int how = nmNearPDKeepDiag(H2, H);
   if (how <= 0) return;
@@ -5014,6 +5055,49 @@ static void etaNewtonPolish(double *eta, int id, focei_ind *fInd, rx_solving_opt
   lik = -f;
 }
 
+// The Hessian of calcEtaHessian() is the same function of the eta whether the inner optimizer or the objective
+// asks for it, unless the conditional or finite-difference (stateful) routes are on.
+static bool hEvalReusable() {
+  return !op_focei.needOptimHess && !op_focei.detHessFd && !etaHessConditional(true) && !etaHessConditional(false);
+}
+
+static void hEvalKeep(const double *eta, int id, const mat &H, const mat &H0) {
+  if (id < 0 || (size_t)id >= _hEvalCache.size() || !hEvalReusable()) return;
+  HessEvalCache &c = _hEvalCache[id];
+  HessEvalSlot &t = c.slot[c.next];
+  c.next = 1 - c.next;
+  t.eta.assign(eta, eta + op_focei.neta);
+  t.H = H;
+  t.H0 = H0;
+  t.ok = true;
+}
+
+// The kept matrices when they were computed at exactly this eta (within the subject's current inner solve).
+static bool hEvalFind(const double *eta, int id, mat &H, mat &H0) {
+  if (id < 0 || (size_t)id >= _hEvalCache.size() || !hEvalReusable()) return false;
+  HessEvalCache &c = _hEvalCache[id];
+  for (HessEvalSlot &t : c.slot) {
+    if (!t.ok || t.eta.size() != (size_t)op_focei.neta ||
+        std::memcmp(t.eta.data(), eta, sizeof(double) * op_focei.neta) != 0) continue;
+    H = t.H;
+    H0 = t.H0;
+    return true;
+  }
+  return false;
+}
+
+static void hEvalClear(int id) {
+  if (id >= 0 && (size_t)id < _hEvalCache.size()) _hEvalCache[id] = HessEvalCache();
+}
+
+// calcEtaHessian(), or the matrices evaluateInner() just computed at this very eta
+static bool calcEtaHessianKept(double *eta, int likId, int id, focei_ind *fInd, rx_solving_options_ind *ind,
+                               mat &H, mat &H0) {
+  bool hit = hEvalFind(eta, id, H, H0);
+  hEvalClear(id);
+  return hit || calcEtaHessian(eta, likId, id, fInd, ind, H, H0);
+}
+
 double LikInner2(double *eta, int likId, int id) {
   focei_ind *fInd = &(inds_focei[id]);
   lagCorrReset(likId, id);
@@ -5046,7 +5130,7 @@ double LikInner2(double *eta, int likId, int id) {
     mat H(op_focei.neta, op_focei.neta, fill::zeros);
     mat H0(op_focei.neta, op_focei.neta, fill::zeros);
 
-    if (!calcEtaHessian(eta, likId, id, fInd, ind, H, H0)) {
+    if (!calcEtaHessianKept(eta, likId, id, fInd, ind, H, H0)) {
       return NA_REAL;
     }
     // A subject whose inner Hessian is nearly singular carries an objective error of about
@@ -5249,7 +5333,10 @@ static bool evaluateInner(double *eta, int id, FoceiInnerResult &result, mat &H,
   result.value = likInner0(eta,id);
   if (!R_FINITE(result.value)) return false;
   result.gradient = arma::vec(fInd->lp,op_focei.neta);
-  return calcEtaHessian(eta,0,id,fInd,ind,H,H0,true);
+  if (hEvalFind(eta, id, H, H0)) return true;
+  if (!calcEtaHessian(eta,0,id,fInd,ind,H,H0,true)) return false;
+  hEvalKeep(eta, id, H, H0);
+  return true;
 }
 
 // n1qn1's starting matrix from the subject's Hessian at the mode of the last objective evaluation (an earlier theta:
@@ -5685,6 +5772,7 @@ static inline int innerOpt1(int id, int likId) {
   }
   fInd->nInnerF=0;
   fInd->nInnerG=0;
+  hEvalClear(id);
   // Zero when eta has changed from the last computed value.
   if (fInd->setup) {
     bool _etaChanged = false;
@@ -7593,6 +7681,41 @@ static void innerOptEtaStatsReset(bool doParallel) {
   }
 }
 
+// innerOpt()'s omega reads (omegaInv, its log-determinant, omega) for the omega tail in force: the handle
+// computes them from the tail alone, so the values of the last read stand while the tail and the handle are
+// unchanged (a gradient step on a fixed effect).
+struct InnerOmegaMemo {
+  bool ok = false;
+  unsigned long gen = 0;
+  std::vector<double> tail;
+  bool haveOmega = false;
+  arma::mat omegaInv, omega;
+  double logDet = 0.0;
+};
+static InnerOmegaMemo _omMemo;
+
+static void innerOmegaRefresh(bool needOmega) {
+  const double *omTail = &op_focei.fullTheta[0] + op_focei.ntheta;
+  const size_t omN = (size_t)op_focei.omegan;
+  const bool same = _omMemo.ok && _omMemo.gen == _omEnvGen && _omMemo.tail.size() == omN &&
+    (omN == 0 || std::memcmp(_omMemo.tail.data(), omTail, sizeof(double) * omN) == 0);
+  if (!same) {
+    foceiOmegaEnvSyncFromTail(); // fast omega path leaves the env theta stale
+    _omMemo.omegaInv = getOmegaInv();
+    _omMemo.logDet = getOmegaDet();
+    _omMemo.haveOmega = false;
+    _omMemo.tail.assign(omTail, omTail + omN);
+    _omMemo.gen = _omEnvGen;
+    _omMemo.ok = true;
+  }
+  if (needOmega && !_omMemo.haveOmega) {
+    _omMemo.omega = getOmegaMat();
+    _omMemo.haveOmega = true;
+  }
+  op_focei.omegaInv = _omMemo.omegaInv;
+  op_focei.logDetOmegaInv5 = _omMemo.logDet;
+}
+
 void innerOpt() {
   _foceiLik0Theta.clear();
   rx = getRxSolve_();
@@ -7603,9 +7726,7 @@ void innerOpt() {
   OdeSwapEsBatch esBatch(odeSlotInner);
   int cores = getOpCores(op);
   if (op_focei.neta > 0 && !op_focei.covFdDirect) {   // covFdDirect: keep the FD-perturbed Omega
-    foceiOmegaEnvSyncFromTail(); // fast omega path leaves the env theta stale
-    op_focei.omegaInv=getOmegaInv();
-    op_focei.logDetOmegaInv5 = getOmegaDet();
+    innerOmegaRefresh(innerOptTrustFamily(op_focei.innerOpt));
     foceiEtaPriorWApply();
     if (innerOptTrustFamily(op_focei.innerOpt)) {
       // trust-region parscale needs Omega (not just its inverse) refreshed on
@@ -7615,7 +7736,7 @@ void innerOpt() {
       // gated: unconditionally refreshing it every outer iteration for EVERY
       // fit (including the n1qn1 default) would pay that cost on the hot path
       // for every innerOpt/est combination that never reads op_focei.omega.
-      op_focei.omega = getOmegaMat();
+      op_focei.omega = _omMemo.omega;
     }
   }
   // Pre-draw per-subject ETA samples serially before the parallel for-loop so
@@ -10782,6 +10903,7 @@ static inline void foceiSetupEta_(NumericMatrix etaMat0){
   _foceRPopTheta.assign(getRxNsubAndMix(rx), std::vector<double>());
   _foceRPopCurGen = 0;
   _hSeedKept.assign(getRxNsubAndMix(rx), arma::mat());
+  _hEvalCache.assign(getRxNsubAndMix(rx), HessEvalCache());
   _hSeedTheta.assign(getRxNsubAndMix(rx), std::vector<double>());
   _foceRPopUse.assign(getRxNsubAndMix(rx), 0);
   RObject etaMat0s = transpose(etaMat0);
@@ -11920,6 +12042,7 @@ NumericVector foceiSetup_(const RObject &obj,
       stop(_("Omega isn't in the proper format"));
     } else {
       _rxInv = as<List>(rxInv);
+      ++_omEnvGen;
     }
   }
   foceiOmegaMapSetup(foceiO);
@@ -17982,6 +18105,7 @@ std::vector<int> impSetOmega(const arma::mat& Omega, const std::string& diagXfor
   foceiOmegaMapSet(Om, arma::ivec(), diagXform);
   _rxInv = as<List>(f(Rcpp::Named("mat") = omR,
                       Rcpp::Named("diag.xform") = diagXform));
+  ++_omEnvGen;
   if (op_focei.fo == 1) {
     op_focei.omega = getOmegaMat();
   } else {
