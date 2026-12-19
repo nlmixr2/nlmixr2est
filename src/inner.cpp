@@ -24012,7 +24012,27 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   int &ok = (*X.ok)[(size_t)cSub];
   ok = 0;
   std::vector<int> obsRow;
-  for (int i = 0; i < ind->n_all_times; ++i) if (ind->evid[ind->ix[i]] == 0) obsRow.push_back(i);
+  // dose records (fixed doses: zero parameter derivatives); an infusion is its start record. An observation at the time
+  // of the record before it has no tape row of its own (no time to advance): it reads that record's row when it is an
+  // observation or an infusion stop; behind a dose it is not covered (declined)
+  std::vector<int> doseRec, doseInf;
+  bool inInf = false, prevStop = false, sameDose = false;
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    const int raw = ind->ix[i], ev = raw >= 0 ? ind->evid[raw] : ind->extraDoseEvid[-1 - raw];
+    const bool same = i > 0 && raw >= 0 && ind->ix[i - 1] >= 0 && ind->all_times[ind->ix[i - 1]] == ind->all_times[raw];
+    if (ev == 0) {
+      if (same && prevStop) obsRow.push_back(i - 1);
+      else if (same && ind->evid[ind->ix[i - 1]] == 0) obsRow.push_back(obsRow.back());
+      else { if (same && ind->evid[ind->ix[i - 1]] != 0) sameDose = true; obsRow.push_back(i); }
+    } else if (ev >= 10000) {
+      prevStop = inInf;
+      if (!inInf) { doseRec.push_back(i); doseInf.push_back(1); }
+      inInf = !inInf;
+      continue;
+    } else if (ev >= 100) { doseRec.push_back(i); doseInf.push_back(0); }
+    prevStop = false;
+  }
+  if (sameDose) return 0;
   const int nobs = (int)obsRow.size();
   std::vector<double> seeds((size_t)nSet * nobs * nOut, 0.0);
   if (nobs == 0 || nSl == 0 || adjCbSeed(cSub, nobs, G.adjNbase, G.adjNp, seeds.data(), X, S, ok) != nSet) return 0;
@@ -24069,7 +24089,8 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   rxLcAdjReq q = rxLcAdjReq();
   q.ncmt = G.lcNcmt; q.oral = G.lcOral; q.trans = 1; q.th = th.data(); q.slotsTv = 0; q.nSet = nSet;
   q.nObs = nobs; q.obsRow = obsRow.data(); q.wPred = wPred.data(); q.nLane = nSl; q.lane = lane.data();
-  q.wLane = wLane.data(); q.ncs = neta; q.dslot = dslot.data(); q.nDose = 0;
+  q.wLane = wLane.data(); q.ncs = neta; q.dslot = dslot.data();
+  q.nDose = (int)doseRec.size(); q.doseRec = doseRec.data(); q.doseInf = doseInf.data();
   q.nEta = neta; q.aSeed = aSeed.data(); q.g = g.data(); q.d2slot = d2slot.data(); q.grad = grad.data();
   ok = 0;
   if (nmLinCmtAdjGrad(ind, &q) == 0 || q.why != 0) return 0;
