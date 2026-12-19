@@ -4877,10 +4877,14 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
   # (an adjointGrad fit builds the forward model for the subjects rxode2 refuses at run time only when one is
   # refused: .foceiAdjointFwdAttach())
-  .nodeAm <- if (.skipOuter) NULL else tryCatch(
-    if (is.null(.outerAm$adj)) rxUiGet.foceiOuterNode(list(ui)),
-    error = function(e) NULL
-  )
+  .nodeAm <- if (.skipOuter) {
+    NULL
+  } else {
+    tryCatch(
+      if (is.null(.outerAm$adj)) rxUiGet.foceiOuterNode(list(ui)),
+      error = function(e) NULL
+    )
+  }
   if (!is.null(.undoOuter)) {
     .undoOuter()
   }
