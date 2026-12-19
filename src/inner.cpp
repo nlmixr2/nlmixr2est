@@ -34507,7 +34507,8 @@ static bool foceiHessianObjectiveUnmoved() {
   return !nlmixrContribBreaksAnalyticGrad() && !(_gradPooled.isLL && op_focei.maxInnerIterations <= 0);
 }
 static bool foceiHessianObjectiveSupport(bool covStep = false) {
-  return foceiHessianObjectiveUnmoved() && !op_focei.fo && !op_focei.conditionalDetRequested && !op_focei.mixIdxN && !op_focei.muGroupN && !op_focei.freezeOde &&
+  return foceiHessianObjectiveUnmoved() && !op_focei.fo && !op_focei.conditionalDetRequested && !op_focei.mixIdxN &&
+    !op_focei.muGroupN && !op_focei.freezeOde &&
     (covStep || !op_focei.covFdDirect) && op_focei.priorSpec == NULL && op_focei.npResidScale == 1 &&
     nlmixrPenNPop() == 0 && nlmixrPenNSubject() == 0 &&
     odeSwapCanPool(_gradPooled.isLL ? odeSlotOuterCov : hsSlotOf(_gradPooled)) == odeDenyNone;
