@@ -812,4 +812,47 @@ nmTest({
     # the covariate coefficients' entries are not zero (a dropped covariate scale would zero or mis-scale them)
     expect_true(all(abs(.g$adj$gradient[c("wcl", "wv")]) > 1e-8))
   })
+
+  # an ll() endpoint with a protected term that no random effect enters (DV * log(DV) at DV = 0): the observation
+  # is not a constant of the objective, its theta derivative (here of tb) is
+  .llPartMod <- function() {
+    ini({
+      tcl <- 0.5
+      tb <- 1
+      eta.cl ~ 0.3
+    })
+    model({
+      cl <- exp(tcl + eta.cl)
+      d/dt(center) <- -cl * center
+      x <- center
+      ll(err) ~ -0.5 * (DV - tb - x)^2 + DV * log(DV)
+    })
+  }
+  .llPartData <- function(ids = 4L, dv = 0) {
+    do.call(
+      rbind,
+      lapply(seq_len(ids), function(i) {
+        rbind(
+          data.frame(ID = i, TIME = 0, DV = dv, AMT = 0, EVID = 0L, CMT = 1L),
+          data.frame(ID = i, TIME = 1, DV = 0, AMT = 10, EVID = 1L, CMT = 1L),
+          data.frame(ID = i, TIME = c(2, 3, 5), DV = c(5, 3, 1) + i * 0.1, AMT = 0, EVID = 0L, CMT = 1L)
+        )
+      })
+    )
+  }
+
+  test_that("an observation whose protected term has no eta derivative keeps its theta derivatives (ll())", {
+    .skipAdj()
+    .g <- .grads(.llPartMod, .llPartData())
+    .expectAdjIsFwd(.g)
+    expect_true(abs(.g$adj$gradient[["tb"]]) > 1e-3)
+  })
+
+  test_that("two subjects beyond the log-density limit decline together on two threads (the refusal flag)", {
+    .skipAdj()
+    .d <- .llPartData(2L, dv = 2e5)
+    .r <- .fitMsg(.llPartMod, .d, .ctl(TRUE, cores = 2L))
+    expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
+    expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 1L)
+  })
 })
