@@ -61,6 +61,12 @@ extern "C" {
                                 int *pairSet, void *ctx);
   typedef void (*nmAdjSeedKSet_t)(nmAdjSeedKFn_t fn, void *ctx, int kMax);
   extern nmAdjSeedKSet_t nmAdjSeedKSet;
+  // The linCmt() costate sweep (slots 149, 150; rxode2's inst/include/rxode2LinCmtAdj.h): the callback runs after a
+  // pure-linCmt subject's forward solve and calls nmLinCmtAdjGrad with its seed sets
+  typedef void (*nmLinCmtAdjSet_t)(void *fn, void *ctx);
+  extern nmLinCmtAdjSet_t nmLinCmtAdjSet;
+  typedef int (*nmLinCmtAdjGrad_t)(void *ind, void *req);
+  extern nmLinCmtAdjGrad_t nmLinCmtAdjGrad;
   typedef void (*nmAdjPairSet_t)(const int *tan, const int *par, const int *kind, int nDir, int nBase,
                                  int nRec, int nh, int nOut, int hess);
   extern nmAdjPairSet_t nmAdjPairSet;

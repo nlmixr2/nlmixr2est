@@ -285,6 +285,8 @@ extern "C" {
   nmAdjJac2Set_t nmAdjJac2Set = NULL;
   nmAdjPairSet_t nmAdjPairSet = NULL;
   nmAdjSeedKSet_t nmAdjSeedKSet = NULL;
+  nmLinCmtAdjSet_t nmLinCmtAdjSet = NULL;
+  nmLinCmtAdjGrad_t nmLinCmtAdjGrad = NULL;
   nmAdjCheckSet_t nmAdjCheckSet = NULL;
   nmAdjCheckStat_t nmAdjCheckStat = NULL;
   nmHandleTlast_t nmHandleTlast = NULL;
@@ -323,6 +325,8 @@ extern "C" {
     {"adjJac2Set", 136, "rxode2AdjJac2Set", (DL_FUNC *) &nmAdjJac2Set},
     {"adjCheckSet", 138, "rxode2AdjCheckSet", (DL_FUNC *) &nmAdjCheckSet},
     {"adjCheckStat", 139, "rxode2AdjCheckStat", (DL_FUNC *) &nmAdjCheckStat},
+    {"linCmtAdjSet", 149, "rxode2LinCmtAdjSet", (DL_FUNC *) &nmLinCmtAdjSet},
+    {"linCmtAdjGrad", 150, "rxode2LinCmtAdjGrad", (DL_FUNC *) &nmLinCmtAdjGrad},
   };
   static const int rxode2OptionalN =
     (int)(sizeof(rxode2OptionalSlots) / sizeof(rxode2OptionalSlots[0]));

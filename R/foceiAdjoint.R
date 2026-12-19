@@ -23,6 +23,17 @@
     "liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL))
 }
 
+#' Does the installed rxode2 carry the linCmt() costate sweep (first step of serving linCmt() models)?
+#'
+#' rxode2's driver of rxode2lincmt's costate sweep (`rxode2LinCmtAdjSet()` / `rxode2LinCmtAdjGrad()`, pointer slots
+#' 149 and 150) with seed sets and the second-order slot terms (`nSet`, `aSeed`, `g`, `d2slot` of `rxLcAdjReq`).
+#' @return logical
+#' @noRd
+.foceiLinCmtAdjOk <- function() {
+  all(.rxode2Optional()[c("linCmtAdjSet", "linCmtAdjGrad")]) &&
+    !is.null(.nmRxFun(".rxLinCmtAdjGrad"))
+}
+
 #' What the installed rxode2's adjoint gets right at doses
 #'
 #' The engine's pair rows were wrong (silently) for `SS = 2`, a lag or a modeled rate or duration with steady-state
