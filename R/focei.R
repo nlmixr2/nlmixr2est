@@ -939,11 +939,12 @@ is.latex <- function() {
 
 #' Does `outerTrustHessian = "auto"` read the exact outer Hessian?
 #'
-#' Only when `options(nlmixr2est.outerHessianSweep = TRUE)` makes the exact Hessian cheap (one reverse sweep).
+#' Only when the sweep Hessian is on (the default, unless `options(nlmixr2est.outerHessianSweep = FALSE)`) and
+#' serves the fit: the exact Hessian is then cheap (one reverse sweep); otherwise the BFGS update.
 #' @return logical(1)
 #' @noRd
 .foceiOuterAutoExact <- function() {
-  isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE))
+  .foceiSweepOn()
 }
 
 #' Which curvature source `outerOpt="trust"` starts from
@@ -7608,6 +7609,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .control$covMethod <- 1L
   }
   .control <- .foceiEtaPriorWeightControl(.ui, .control, noOuter = noOuter)
+  .control <- .foceiExactCovDefer(.control, type, noOuter = noOuter)
   assign("control", .control, envir = .ui)
 }
 

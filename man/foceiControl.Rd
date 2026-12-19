@@ -46,6 +46,7 @@ foceiControl(
   covGrad = fast,
   corWarn = 0.95,
   covFull = TRUE,
+  covExact = getOption("nlmixr2est.covExact", TRUE),
   fast = FALSE,
   sensPrune = getOption("nlmixr2est.sensPrune", fast),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"),
@@ -369,7 +370,9 @@ finite-difference methods use R (the Hessian) and S (the sum of individual
 gradient cross-products at the empirical Bayes estimates): \code{"r,s"} sandwich
 (\code{solve(R)\%*\%S\%*\%solve(R)}), \code{"r"} Hessian-based
 (\code{solve(R)}), \code{"s"} cross-product-based (\code{solve(S)}), or
-\code{""} to skip the covariance step.  \code{"sa"} (SAEM Louis
+\code{""} to skip the covariance step.  When the model has priors and
+\code{covMethod} is not given, \code{"r"} is used: S has no prior term.
+\code{"sa"} (SAEM Louis
 stochastic-approximation FIM) and \code{"imp"} (importance-sampling
 Monte-Carlo observed information) are also accepted for any method; they
 are computed post-fit at the converged estimates by the decoupled
@@ -437,39 +440,39 @@ says "accepted"); otherwise they are measured as usual ("fell back").
 \code{FALSE} (default) always measures them.}
 
 \item{covGrad}{follows \code{fast} (default: \code{TRUE} for
-\code{fast = TRUE}, \code{FALSE} otherwise); \code{TRUE} or \code{FALSE} given
-explicitly is kept.  On a \code{fast = TRUE} fit, the full
-covariance (\code{covFull = TRUE}) takes \code{S} from the exact
-per-subject scores of the analytic gradient and \code{R} (half the Hessian
-of the objective) from central differences of the exact analytic gradient
-(relative step \code{1e-4} at the predicted modes, \code{1e-3} where the
-modes are re-converged, see below): \code{2 * npar} gradients and one at the
-estimate (for the scores), instead of the objective's step search and
-\code{npar^2} stencil.  For FOCEI and FOCE the gradient at a perturbed
-parameter is taken at the individual modes predicted to first order from
-the estimate's (\code{d eta-hat / d theta} comes with the gradient), with no
-inner re-solve there; the predictor's error is even in the step and cancels in
-the central difference.  The covariance step's (tightened) ODE tolerance is
-used for these gradients.  The exact Laplace and AGQ, and a fit with no
-predictor, re-converge the modes at the perturbed points instead, with the
-relative step \code{1e-3} (the predicted-mode route
-also falls back to it when a perturbed point cannot be predicted).  It changes how \code{R} and
-\code{S} are computed, not which of them \code{covMethod} installs.
-\code{fit$env$covRGrad} is \code{TRUE} when it served.  A fit it does not
-cover (\code{fast = FALSE}, \code{covFull = FALSE}, a mixture, a prior or
-a penalty, a subject on the finite-difference gradient, or an asymmetric
-differenced Hessian) takes the usual finite-difference covariance; that is
-silent when \code{covGrad} was not given, and one message when
-\code{covGrad = TRUE} was.
+    \code{fast = TRUE}, \code{FALSE} otherwise); \code{TRUE} or \code{FALSE} given
+    explicitly is kept.  On a \code{fast = TRUE} fit, the full
+    covariance (\code{covFull = TRUE}) takes \code{S} from the exact
+    per-subject scores of the analytic gradient and \code{R} (half the Hessian
+    of the objective) from central differences of the exact analytic gradient
+    (relative step \code{1e-4} at the predicted modes, \code{1e-3} where the
+    modes are re-converged, see below): \code{2 * npar} gradients and one at the
+    estimate (for the scores), instead of the objective's step search and
+    \code{npar^2} stencil.  For FOCEI and FOCE the gradient at a perturbed
+    parameter is taken at the individual modes predicted to first order from
+    the estimate's (\code{d eta-hat / d theta} comes with the gradient), with no
+    inner re-solve there; the predictor's error is even in the step and cancels in
+    the central difference.  The covariance step's (tightened) ODE tolerance is
+    used for these gradients.  The exact Laplace and AGQ, and a fit with no
+    predictor, re-converge the modes at the perturbed points instead, with the
+    relative step \code{1e-3} (the predicted-mode route
+    also falls back to it when a perturbed point cannot be predicted).  It changes how \code{R} and
+    \code{S} are computed, not which of them \code{covMethod} installs.
+    \code{fit$env$covRGrad} is \code{TRUE} when it served.  A fit it does not
+    cover (\code{fast = FALSE}, \code{covFull = FALSE}, a mixture, a prior or
+    a penalty, a subject on the finite-difference gradient, or an asymmetric
+    differenced Hessian) takes the usual finite-difference covariance; that is
+    silent when \code{covGrad} was not given, and one message when
+    \code{covGrad = TRUE} was.
 
-Singular or non-identifiable models: the exact \code{R} and \code{S} can
-differ from the stencil's where the objective is flat, so the covariance
-method that is installed (\code{covMethod = "r,s"} falls back to
-\code{"r"}, \code{"|r|"} and so on) or the standard errors can change.  A model
-with collinear parameters can get no standard errors at all, with a
-message that names the parameters.  The stencil can be the better route
-there: a Poisson Laplace fit gave standard errors of 0.18 / 0.23 / 0.04 with
-the stencil and 5.3 / 5.3 / 1.05 with the exact gradient.  \code{covGrad = FALSE} gives the previous covariance.}
+    Singular or non-identifiable models: the exact \code{R} and \code{S} can
+    differ from the stencil's where the objective is flat, so the covariance
+    method that is installed (\code{covMethod = "r,s"} falls back to
+    \code{"r"}, \code{"|r|"} and so on) or the standard errors can change.  A model
+    with collinear parameters can get no standard errors at all, with a
+    message that names the parameters.  The stencil can be the better route
+    there: a Poisson Laplace fit gave standard errors of 0.18 / 0.23 / 0.04 with
+    the stencil and 5.3 / 5.3 / 1.05 with the exact gradient.  \code{covGrad = FALSE} gives the previous covariance.}
 
 \item{corWarn}{warn when two estimates' correlation is at least this in
 absolute value after the covariance step; \code{NA} or \code{Inf} turns
@@ -494,6 +497,23 @@ theta-only stage runs separately (with them) for a mixture, a mu-referenced
 model, a generalized log-likelihood, \code{gillKcov = 0} or
 \code{covDerivMethod = "forward"}.}
 
+\item{covExact}{\code{TRUE} (default; \code{options(nlmixr2est.covExact = FALSE)} changes
+the default): a \code{fast = FALSE} fit whose covariance
+would come from the finite-difference stencil (\code{covMethod} \code{"r,s"},
+\code{"r"} or \code{"s"}, \code{covFull = TRUE}) gets its covariance from the
+exact route instead: after the fit, the covariance is recomputed at the
+converged estimates with the analytic gradient model (the same route
+\code{fast = TRUE} uses: the exact one-sweep Hessian where it serves, else the
+central difference of the exact gradient, see \code{covGrad}).  The fit's own
+stencil step is left out, so the stencil is not computed twice.  The stencil's
+omega entries carry a bias of up to several percent that the exact route does not.
+The recompute builds the analytic gradient model, a one-time compile.  A model
+the exact route does not cover (\code{covFull = FALSE}, a model the gradient
+model declines, Laplace, which the Laplace sweep Hessian will serve) keeps the
+stencil covariance and says why in one message.  \code{FALSE} keeps the stencil
+covariance of the fit itself.
+\code{fit$env$covExactNote} holds the reason when the exact route did not serve.}
+
 \item{fast}{When \code{TRUE}, compute the outer (population) gradient
 analytically from Almquist (2015) sensitivity equations instead of by
 finite differences, and use the Eq-48 random-effect extrapolation for the
@@ -515,9 +535,10 @@ the outer optimizer defaults to \code{"trust"} for FOCEi and
 \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 \code{foceif}) default this to \code{TRUE}.  With the default
-\code{outerOpt="trust"} the curvature comes from the damped-BFGS update
-(\code{outerTrustHessian="auto"}); the exact outer Hessian is
-\code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.}
+\code{outerOpt="trust"} the curvature (\code{outerTrustHessian="auto"}) is the exact outer Hessian from one
+backward sweep when the installed \pkg{rxode2} has it and the fit is one it serves, else the damped-BFGS
+update; \code{options(nlmixr2est.outerHessianSweep=FALSE)} keeps the BFGS update.
+\code{outerTrustHessian="analytic"} is the exact Hessian, and \code{"hybrid"} reseeds BFGS from it.}
 
 \item{sensPrune}{When \code{TRUE}, the inner and outer
 sensitivity models leave out structurally zero sensitivity states (zero
@@ -910,7 +931,7 @@ curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 \code{outerTrustHessian}; it is the default for fast FOCEi (with the BFGS
 curvature unless \code{outerTrustHessian} says otherwise).  A parameter
 whose steps keep leaving the box is held on its bound.  Other optimizers
-can be added with \code{\link[=foceiOuterOptRegister]{foceiOuterOptRegister()}}; \code{outerOpt} may also be
+can be added with [foceiOuterOptRegister()]; \code{outerOpt} may also be
 an optimizer function itself.}
 
 \item{outerOptFallback}{Bounded derivative-free outer optimizer (a registered name)
@@ -1077,8 +1098,9 @@ of each solve.}
 \item{outerTrustHessian}{Curvature source for \code{outerOpt="trust"} or \code{"nlminb"}.
 For \code{"nlminb"}, \code{"auto"}, \code{"hybrid"} and \code{"bfgs"} leave
 curvature to its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
-For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}, which reached
-the exact-Hessian optimum in less time.  \code{"hybrid"} is the
+For \code{"trust"}, \code{"auto"} (default) is the exact Hessian from one backward sweep
+when the installed \pkg{rxode2} has it and the fit is one it serves (unless
+\code{options(nlmixr2est.outerHessianSweep=FALSE)}), else \code{"bfgs"}.  \code{"hybrid"} is the
 damped-BFGS update reseeded from the analytical outer Hessian on its first
 curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
 uses the analytical outer Hessian at every iteration.  Both require
@@ -1700,14 +1722,15 @@ the others keep the adjoint gradient (the fit starts again on the forward
 gradient when more than a quarter of the subjects are declined).  A subject
 whose reversal passes through steps past the stability limit of their
 formula is verified by rxode2's per-subject check (the reversed
-\code{d x / d eta} against the forward tangents of the same solve); one that
+`d x / d eta` against the forward tangents of the same solve); one that
 fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 tighter tolerance, and only one that still fails takes the finite
-difference.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
-subjects declined.  The objective is evaluated with the first-order mode correction (the
+difference.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
+subjects declined.
+The objective is evaluated with the first-order mode correction (the
 Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 first-order error in the inner mode is cancelled with the multiplier of the
-last gradient call; \code{options(nlmixr2est.objLagrangian = FALSE)} turns it off).}
+last gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it off).}
 }
 \value{
 The control object that changes the options for the FOCEi

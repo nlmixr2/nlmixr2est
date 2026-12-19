@@ -55,6 +55,7 @@
   "outerOptGradient",
   "outerOptBounded",
   "skipCov",
+  "covExactSlot",
   "foceiMuRef",
   "foceiMuCovEta",
   "predNeq",
@@ -114,6 +115,9 @@
   "foceiConstCovs",
   # what the data say the adjoint gradient needs (.foceiAdjointFacts())
   "adjointDataFacts",
+  # what the data say the sweep Hessian needs (.foceiHessianSweepFacts()), and whether its decline was said
+  "hessianSweepFacts",
+  "hessianSweepSaid",
   # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
   "adjointPassed",
   # TRUE when the data is censored: the ll() outer model then carries
@@ -304,6 +308,23 @@
 #'     there: a Poisson Laplace fit gave standard errors of 0.18 / 0.23 / 0.04 with
 #'     the stencil and 5.3 / 5.3 / 1.05 with the exact gradient.  \code{covGrad = FALSE} gives the previous covariance.
 #'
+#' @param covExact \code{TRUE} (default; \code{options(nlmixr2est.covExact = FALSE)} changes
+#'     the default): a \code{fast = FALSE} fit whose covariance
+#'     would come from the finite-difference stencil (\code{covMethod} \code{"r,s"},
+#'     \code{"r"} or \code{"s"}, \code{covFull = TRUE}) gets its covariance from the
+#'     exact route instead: after the fit, the covariance is recomputed at the
+#'     converged estimates with the analytic gradient model (the same route
+#'     \code{fast = TRUE} uses: the exact one-sweep Hessian where it serves, else the
+#'     central difference of the exact gradient, see \code{covGrad}).  The fit's own
+#'     stencil step is left out, so the stencil is not computed twice.  The stencil's
+#'     omega entries carry a bias of up to several percent that the exact route does not.
+#'     The recompute builds the analytic gradient model, a one-time compile.  A model
+#'     the exact route does not cover (\code{covFull = FALSE}, a model the gradient
+#'     model declines, Laplace, which the Laplace sweep Hessian will serve) keeps the
+#'     stencil covariance and says why in one message.  \code{FALSE} keeps the stencil
+#'     covariance of the fit itself.
+#'     \code{fit$env$covExactNote} holds the reason when the exact route did not serve.
+#'
 #' @param covFull shape of \code{fit$cov}.  \code{TRUE} (default) installs the
 #'     full theta + residual sigma + Omega covariance (assembled analytically for
 #'     \code{covMethod="analytic"}, or by central finite differences over the same
@@ -416,9 +437,10 @@
 #'     \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 #'     \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 #'     \code{foceif}) default this to \code{TRUE}.  With the default
-#'     \code{outerOpt="trust"} the curvature comes from the damped-BFGS update
-#'     (\code{outerTrustHessian="auto"}); the exact outer Hessian is
-#'     \code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.
+#'     \code{outerOpt="trust"} the curvature (\code{outerTrustHessian="auto"}) is the exact outer Hessian from one
+#'     backward sweep when the installed \pkg{rxode2} has it and the fit is one it serves, else the damped-BFGS
+#'     update; \code{options(nlmixr2est.outerHessianSweep=FALSE)} keeps the BFGS update.
+#'     \code{outerTrustHessian="analytic"} is the exact Hessian, and \code{"hybrid"} reseeds BFGS from it.
 #' @param sensPrune When \code{TRUE}, the inner and outer
 #'   sensitivity models leave out structurally zero sensitivity states (zero
 #'   initial value, no direct parameter term and depending only on other zero
@@ -741,8 +763,9 @@
 #' @param outerTrustHessian Curvature source for \code{outerOpt="trust"} or \code{"nlminb"}.
 #'   For \code{"nlminb"}, \code{"auto"}, \code{"hybrid"} and \code{"bfgs"} leave
 #'   curvature to its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
-#'   For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}, which reached
-#'   the exact-Hessian optimum in less time.  \code{"hybrid"} is the
+#'   For \code{"trust"}, \code{"auto"} (default) is the exact Hessian from one backward sweep
+#'   when the installed \pkg{rxode2} has it and the fit is one it serves (unless
+#'   \code{options(nlmixr2est.outerHessianSweep=FALSE)}), else \code{"bfgs"}.  \code{"hybrid"} is the
 #'   damped-BFGS update reseeded from the analytical outer Hessian on its first
 #'   curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
 #'   uses the analytical outer Hessian at every iteration.  Both require
@@ -1681,6 +1704,7 @@ foceiControl <- function(
   covGrad = fast, #
   corWarn = 0.95,
   covFull = TRUE, #
+  covExact = getOption("nlmixr2est.covExact", TRUE), #
   fast = FALSE, #
   sensPrune = getOption("nlmixr2est.sensPrune", fast),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"), #
@@ -2259,6 +2283,7 @@ foceiControl <- function(
   checkmate::assertFlag(covGrad)
   .corWarnCheck(corWarn)
   checkmate::assertFlag(covFull)
+  checkmate::assertFlag(covExact)
   checkmate::assertFlag(fast)
   priorMethod <- match.arg(priorMethod)
   .xtra <- list(...)
@@ -2707,6 +2732,7 @@ foceiControl <- function(
     covGrad = covGrad,
     corWarn = corWarn,
     covFull = covFull,
+    covExact = covExact,
     fast = fast,
     sensPrune = sensPrune,
     priorMethod = priorMethod,
