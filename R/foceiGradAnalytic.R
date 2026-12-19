@@ -1007,7 +1007,9 @@ rxUiGet.foceiOuter <- function(x, ...) {
   if (!is.null(.adj)) {
     .am <- if (isTRUE(.adj$lc)) {
       .a0 <- .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, lcSlots = TRUE)
-      if (!is.null(.a0)) .a0$adj <- .adj
+      if (!is.null(.a0)) {
+        .a0$adj <- .adj
+      }
       .a0
     } else {
       .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj)
