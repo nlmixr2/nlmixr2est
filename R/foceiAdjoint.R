@@ -50,7 +50,45 @@
   if (isTRUE(.ok)) {
     return(TRUE)
   }
-  structure(FALSE, reason = "the installed rxode2lincmt has no linCmt() costate entry points (it needs the costate sweep, rxode2lincmt PR 60)")
+  structure(
+    FALSE,
+    reason = "the installed rxode2lincmt has no linCmt() costate entry points (it needs the costate sweep, rxode2lincmt PR 60)"
+  )
+}
+
+#' Does the installed rxode2's linCmt() driver serve seed sets and the second-order slot terms?
+#'
+#' An rxode2 with the driver slots 149/150 but without `nSet` / `aSeed` / `g` / `d2slot` in `rxLcAdjReq` would read
+#' the request struct with another layout and fall back to the forward gradient without a word.  The driver's
+#' test hook reports what its request struct serves (`caps` of the result); an rxode2 that does not report
+#' `nSet` and `d2slot` is declined here.
+#' `options(nlmixr2est.lincmtDriverCaps)` (a character vector) overrides the answer, for tests.
+#' @return logical; FALSE carries the reason in `attr(, "reason")`
+#' @noRd
+.foceiLinCmtDriverOk <- function() {
+  .o <- getOption("nlmixr2est.lincmtDriverCaps")
+  .caps <- if (is.character(.o)) {
+    .o
+  } else {
+    tryCatch(
+      {
+        .Call(
+          "_rxTestLinCmtAdjArm",
+          list(th = 1, wPred = 0, wLane = 0, lane = integer(0), geo = c(1, 0, 1, 1, 0, 2, 0)),
+          PACKAGE = "rxode2"
+        )
+        .Call("_rxTestLinCmtAdjResult", PACKAGE = "rxode2")$caps
+      },
+      error = function(e) character(0)
+    )
+  }
+  if (all(c("nSet", "d2slot") %in% .caps)) {
+    return(TRUE)
+  }
+  structure(
+    FALSE,
+    reason = "the installed rxode2's linCmt() driver lacks seed sets and the second-order slot terms (it needs rxode2 PRs 2694 and 2695)"
+  )
 }
 
 #' Does the installed rxode2 carry the linCmt() costate sweep (first step of serving linCmt() models)?
@@ -68,6 +106,10 @@
     return(structure(FALSE, reason = "the installed rxode2 has no linCmt() costate sweep"))
   }
   .e <- .foceiLinCmtEntriesOk()
+  if (!isTRUE(.e)) {
+    return(.e)
+  }
+  .e <- .foceiLinCmtDriverOk()
   if (!isTRUE(.e)) {
     return(.e)
   }
