@@ -47,6 +47,23 @@
   if (!is.null(.why)) {
     return(.why)
   }
+  # R = R(f) only: its eta dependence runs through the concentration (dR/df, d2R/df2 are written out; an explicit eta
+  # term of R is not part of the sweep)
+  .pc <- .rxFoceiCarryPredCall(s)
+  if (is.null(.pc) || !isTRUE(.pc$bare)) {
+    return("a transformed or composite linCmt() prediction")
+  }
+  .rvar <- tryCatch(get("rx_r_", envir = s), error = function(e) NULL)
+  if (is.null(.rvar)) {
+    return("no residual variance expression")
+  }
+  .F <- symengine::S("rx_lcF_")
+  .rF <- symengine::subs(symengine::S(.rvar), .pc$call, .F)
+  if (any(vapply(eta, function(.v) !.rxFoceiCarryIsZero(symengine::D(.rF, symengine::S(.v))), logical(1)))) {
+    return("an eta in the residual variance besides the prediction")
+  }
+  .rf <- symengine::D(.rF, .F)
+  .rff <- symengine::D(.rf, .F)
   .E <- .foceiEcStride(length(.used))
   .ncmt <- as.integer(.txt[4])
   .nm <- function(...) paste0(..., "_")
@@ -89,6 +106,8 @@
     paste0("rx_ecAdv_=", .foceiEcCall(.txt, "-32", 0L)),
     paste0("rx_lcConc_~", .foceiEcCall(.txt, "-1", -1L))
   )
+  .sub <- function(.e) .foceiEcSe(symengine::subs(.e, .F, symengine::S("rx_lcConc_")))
+  .lines <- c(.lines, paste0("rx_lcRf_=", .sub(.rf)), paste0("rx_lcRff_=", .sub(.rff)))
   for (.l in seq_along(.used)) {
     .k <- .used[.l]
     .nmG <- .nm("rx_lcG", .k)
@@ -96,7 +115,9 @@
     .lines <- c(.lines, paste0(.nmG, "=(", .txt[10L], ")*", .gc, if (.k == 2L) "+rx_lcConc_"))
     .cols$g <- c(.cols$g, .nmG)
   }
-  c(list(lines = .lines, cols = .cols), list(used = .used, nEta = length(eta)))
+  .cols$rf <- "rx_lcRf_"
+  .cols$rff <- "rx_lcRff_"
+  c(list(lines = .lines, cols = .cols), list(used = .used, nEta = length(eta), ncmt = .ncmt, oral = as.integer(.txt[5])))
 }
 
 #' Is every theta the `linCmt()` slots read mu-referenced to an eta they move with?
