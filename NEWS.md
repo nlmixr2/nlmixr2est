@@ -2,6 +2,11 @@
 
 ## New features
 
+- User-visible change: with `fast = TRUE` and the default `outerOpt = "trust"`, `outerTrustHessian = "auto"` now
+  uses the exact outer Hessian from one backward sweep (it was the damped-BFGS update) when the installed rxode2 has
+  the sweep engine and the model is one it serves (liblsoda, no steady-state doses, no replace/multiply records, ...).
+  The covariance step then takes R from the same sweep.  A fit the sweep cannot serve keeps the BFGS update, as before,
+  and `fast = FALSE` is unchanged.  `options(nlmixr2est.outerHessianSweep = FALSE)` restores the previous behaviour.
 - A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
   rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47) or the
   installed rxode2 has no `.rxLinCmtBd2()`, naming the package to update: the analytic
