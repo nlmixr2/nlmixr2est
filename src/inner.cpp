@@ -742,6 +742,7 @@ struct focei_options {
   int nOuterFdFitTol = 0;
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
   int nLapInfoSweep = 0;       // outer Hessians the Laplace sweep solved for (outerHessianSweep on an ll() fit)
+  int nHessSweep = 0;          // outer Hessians the FOCE/FOCEi sweep solved for (outerHessianSweep)
   // the most subjects the objective penalized (constants, no part in the matrix) at one of them
   int nLapInfoPenal = 0;    
   int adjRefusedSite = 0;      // the adjoint solve's decline site (a subject rxode2 refused at run time, ...)
@@ -14184,6 +14185,7 @@ Environment foceiOuter(Environment e){
   op_focei.nOuterFdFitTol=0;
   op_focei.nAdjSeeded=0;
   op_focei.nLapInfoSweep=0;
+  op_focei.nHessSweep=0;
   op_focei.nLapInfoPenal=0;
   _lapH.clear();
   _lapFlat.clear();
@@ -16917,6 +16919,7 @@ static void foceiFinalizeAdjCounts(Environment e) {
 // the sweep Hessian's counts of an ll() / est = "laplace" fit: its sweeps, and the subjects the objective penalizes
 static void foceiFinalizeLapInfoCounts(Environment e) {
   if (op_focei.nLapInfoSweep > 0) e["nLapInfoSweep"] = IntegerVector::create(op_focei.nLapInfoSweep);
+  if (op_focei.nHessSweep > 0) e["nHessSweep"] = IntegerVector::create(op_focei.nHessSweep);
   if (op_focei.nLapInfoPenal <= 0) return;
   e["nLapInfoPenal"] = IntegerVector::create(op_focei.nLapInfoPenal);
   // said once per fit: the matrix is the objective's own, in which these subjects are constants
@@ -34462,6 +34465,7 @@ static void foceiHessianAssemble(void *ptr) {
       std::vector<double> theta(op_focei.fullTheta,op_focei.fullTheta+op_focei.ntheta);
       if (!lapInfoAll(g,theta,d.eta,doi,d2oi,d2ld,getOpCores(getSolvingOptions(rx)),information)) return;
     } else if (!foceiHessianInformation(d,g,ns,foce,frozen,doi,d2oi,d2ld,information)) return;
+    else if (foceiHessianSweepOn(g)) op_focei.nHessSweep++;
     foceiHessianFinish(d,g,information);
   } catch (...) { d.status = -3; }
 }
@@ -34497,7 +34501,11 @@ static bool foceiHessianSensitivitySupport(int n) {
 }
 
 // covStep: the full covariance stage holds covFdDirect
+// A likelihood contributor or subject penalty that changed the objective is not in the sweep's model, and the
+// profiled Laplace Hessian differentiates through the mode, which is not searched at maxInnerIterations = 0
 static bool foceiHessianObjectiveSupport(bool covStep = false) {
+  if (nlmixrContribBreaksAnalyticGrad()) return false;
+  if (_gradPooled.isLL && op_focei.maxInnerIterations <= 0) return false;
   return !op_focei.fo && !op_focei.conditionalDetRequested && !op_focei.mixIdxN && !op_focei.muGroupN && !op_focei.freezeOde &&
     (covStep || !op_focei.covFdDirect) && op_focei.priorSpec == NULL && op_focei.npResidScale == 1 &&
     nlmixrPenNPop() == 0 && nlmixrPenNSubject() == 0 &&
@@ -34538,7 +34546,7 @@ static std::string foceiHessianScopeWhy(int n) {
   const char *w = lapInfoScopeWhy(n);
   if (w != NULL) return w;
   if (!foceiHessianObjectiveSupport())
-    return "the objective is outside the sweep Hessian's scope (a prior, penalty, mixture, the FO objective, or a "
+    return "the objective is outside the sweep Hessian's scope (a prior, penalty, likelihood contributor, fixed etas (maxInnerIterations = 0), mixture, the FO objective, or a "
       "sweep model the solve pool cannot hold)";
   return "the observations are outside the sweep Hessian's scope (censoring)";
 }
