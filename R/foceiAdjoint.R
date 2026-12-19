@@ -391,7 +391,12 @@
         "detHessian = \"conditional\" is not covered"
       }
     },
-    linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
+    linCmt = function(x) {
+      if (.foceiUsesLinCmt(x$ui)) {
+        .ok <- .foceiLinCmtAdjOk(x$ui)
+        if (!isTRUE(.ok)) paste0("a linCmt() model is not covered (", attr(.ok, "reason"), ")")
+      }
+    },
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
     ss2 = function(x) {
       if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
@@ -573,7 +578,13 @@
       .scale[.p] <- .m$scale
     }
   }
+  .lc <- .foceiUsesLinCmt(ui)
+  if (.lc && any(.type != 0L)) {
+    .foceiAdjointWhy$split <- "a linCmt() model with a theta that is not mu-referenced is not covered"
+    return(NULL)
+  }
   list(
+    lc = .lc,
     dirs = dir$dirs[seq_len(.neta)],
     adjTheta = .nm[.type == 1L],
     type = .type,
@@ -811,6 +822,17 @@
 #' @noRd
 .foceiAdjointSetup <- function(am, ui = NULL) {
   .a <- am$adj
+  if (isTRUE(.a$lc)) {
+    # linCmt(): no companion; the forward outer model (eta directions) is swept by rxode2's costate driver
+    return(list(
+      adjLc = 1L,
+      adjType = as.integer(.a$type),
+      adjSrc = as.integer(.a$src),
+      adjScale = rep(0L, length(.a$type)),
+      adjNout = as.integer(2L + 2L * length(.a$dirs)),
+      adjNp = as.integer(length(.a$dirs))
+    ))
+  }
   # a steady-state dose with a modeled rate() / dur(): rxode2 refuses a subject whose infusion is as long as the
   # interval (or longer), and the finite difference that takes over for a refused subject is not exact there
   .fa <- if (!is.null(ui)) rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
