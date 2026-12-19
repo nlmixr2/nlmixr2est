@@ -858,6 +858,28 @@ nmTest({
     expect_true(abs(.g$adj$gradient[["tb"]]) > 1e-3)
   })
 
+  # only the VALUE of L is non-finite without the protections (log(0) = -Inf; DV * log(DV) = NaN), the eta and
+  # theta derivatives stay finite: not a constant of the objective, the adjoint gradient is the forward one
+  test_that("an observation whose log-density alone is non-finite without protection is seeded (ll())", {
+    .skipAdj()
+    .mod <- function() {
+      ini({
+        tcl <- 0.5
+        tb <- 1
+        eta.cl ~ 0.3
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        d/dt(center) <- -cl * center
+        x <- center
+        ll(err) ~ -0.5 * (DV - tb - x)^2 + log(DV)
+      })
+    }
+    .g <- .grads(.mod, .llPartData())
+    .expectAdjIsFwd(.g)
+    expect_true(abs(.g$adj$gradient[["tb"]]) > 1e-3)
+  })
+
   test_that("two subjects beyond the log-density limit decline together on two threads (the refusal flag)", {
     .skipAdj()
     .d <- .llPartData(2L, dv = 2e5)
