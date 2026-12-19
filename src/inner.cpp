@@ -34503,10 +34503,11 @@ static bool foceiHessianSensitivitySupport(int n) {
 // covStep: the full covariance stage holds covFdDirect
 // A likelihood contributor or subject penalty that changed the objective is not in the sweep's model, and the
 // profiled Laplace Hessian differentiates through the mode, which is not searched at maxInnerIterations = 0
+static bool foceiHessianObjectiveUnmoved() {
+  return !nlmixrContribBreaksAnalyticGrad() && !(_gradPooled.isLL && op_focei.maxInnerIterations <= 0);
+}
 static bool foceiHessianObjectiveSupport(bool covStep = false) {
-  if (nlmixrContribBreaksAnalyticGrad()) return false;
-  if (_gradPooled.isLL && op_focei.maxInnerIterations <= 0) return false;
-  return !op_focei.fo && !op_focei.conditionalDetRequested && !op_focei.mixIdxN && !op_focei.muGroupN && !op_focei.freezeOde &&
+  return foceiHessianObjectiveUnmoved() && !op_focei.fo && !op_focei.conditionalDetRequested && !op_focei.mixIdxN && !op_focei.muGroupN && !op_focei.freezeOde &&
     (covStep || !op_focei.covFdDirect) && op_focei.priorSpec == NULL && op_focei.npResidScale == 1 &&
     nlmixrPenNPop() == 0 && nlmixrPenNSubject() == 0 &&
     odeSwapCanPool(_gradPooled.isLL ? odeSlotOuterCov : hsSlotOf(_gradPooled)) == odeDenyNone;
@@ -34546,8 +34547,8 @@ static std::string foceiHessianScopeWhy(int n) {
   const char *w = lapInfoScopeWhy(n);
   if (w != NULL) return w;
   if (!foceiHessianObjectiveSupport())
-    return "the objective is outside the sweep Hessian's scope (a prior, penalty, likelihood contributor, fixed etas (maxInnerIterations = 0), mixture, the FO objective, or a "
-      "sweep model the solve pool cannot hold)";
+    return "the objective is outside the sweep Hessian's scope (a prior, penalty, likelihood contributor, fixed etas "
+      "(maxInnerIterations = 0), mixture, the FO objective, or a sweep model the solve pool cannot hold)";
   return "the observations are outside the sweep Hessian's scope (censoring)";
 }
 static int foceiOuterHessianRun(const double *theta, int n, double relStep, double *out);
