@@ -187,6 +187,7 @@ test_that("the full |r| covariance agrees with the native one and does not depen
       print = 0L,
       calcTables = FALSE,
       covMethod = "r",
+      covExact = FALSE,
       interaction = 0L,
       maxOuterIterations = 0L,
       rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10)
@@ -380,7 +381,7 @@ test_that("the full FD stage moves a same() copy with its master (#1316)", {
     })
   }
   .fit <- suppressWarnings(suppressMessages(
-    nlmixr2(.f, nlmixr2data::theo_sd, "focei", control = foceiControl(print = 0, calcTables = FALSE))
+    nlmixr2(.f, nlmixr2data::theo_sd, "focei", control = foceiControl(print = 0, calcTables = FALSE, covExact = FALSE))
   ))
   .R <- .fit$env$.fdFullR
   expect_identical(rownames(.R), c("tka", "tcl", "tv", "add.sd", "om.eta.cl"))
