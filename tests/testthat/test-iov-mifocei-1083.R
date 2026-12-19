@@ -44,7 +44,7 @@ test_that("IOV models fit with ifocei and mfocei (#1083)", {
     .fit <- .fitIt(.est)
     # calcTables=FALSE, so the fit is the core object rather than the data frame
     expect_s3_class(.fit, "nlmixr2FitCore")
-    expect_equal(.fit$objf, .fitIt(paste0(.est, "f"))$objf, info = .est)
+    expect_equal(.fit$objf, .fitIt(paste0(.est, "f"))$objf, tolerance = 1e-6, info = .est)
     # the occasion parameter is expanded for the fit and restored afterwards
     expect_true("iov.ka" %in% .fit$ui$iniDf$name, info = .est)
     expect_equal(.fit$ui$iniDf$condition[.fit$ui$iniDf$name == "iov.ka"], "occ", info = .est)

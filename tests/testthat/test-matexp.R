@@ -275,6 +275,8 @@ nmTest({
   })
 
   test_that("matExp()/indLin() analytic gradient + covariance match the ODE (focei/foce/focep + mu/irls)", {
+    # the analytic covariance is the route under test: the sweep (on by default) takes R ahead of it
+    withr::local_options(nlmixr2est.outerHessianSweep = FALSE)
     # The augmented outer/cov model must materialize matExp/indLin ODEs in the same
     # source-first compartment order as the inner model; an indLin() forcing state
     # otherwise parses as compartment 1, misplacing dosing and collapsing the eta
