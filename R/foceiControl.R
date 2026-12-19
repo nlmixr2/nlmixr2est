@@ -308,7 +308,8 @@
 #'     there: a Poisson Laplace fit gave standard errors of 0.18 / 0.23 / 0.04 with
 #'     the stencil and 5.3 / 5.3 / 1.05 with the exact gradient.  \code{covGrad = FALSE} gives the previous covariance.
 #'
-#' @param covExact \code{TRUE} (default; \code{options(nlmixr2est.covExact = FALSE)} changes the default): a \code{fast = FALSE} fit whose covariance
+#' @param covExact \code{TRUE} (default; \code{options(nlmixr2est.covExact = FALSE)} changes
+#'     the default): a \code{fast = FALSE} fit whose covariance
 #'     would come from the finite-difference stencil (\code{covMethod} \code{"r,s"},
 #'     \code{"r"} or \code{"s"}, \code{covFull = TRUE}) gets its covariance from the
 #'     exact route instead: after the fit, the covariance is recomputed at the

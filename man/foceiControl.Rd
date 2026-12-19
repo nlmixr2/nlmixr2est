@@ -497,7 +497,8 @@ theta-only stage runs separately (with them) for a mixture, a mu-referenced
 model, a generalized log-likelihood, \code{gillKcov = 0} or
 \code{covDerivMethod = "forward"}.}
 
-\item{covExact}{\code{TRUE} (default; \code{options(nlmixr2est.covExact = FALSE)} changes the default): a \code{fast = FALSE} fit whose covariance
+\item{covExact}{\code{TRUE} (default; \code{options(nlmixr2est.covExact = FALSE)} changes
+the default): a \code{fast = FALSE} fit whose covariance
 would come from the finite-difference stencil (\code{covMethod} \code{"r,s"},
 \code{"r"} or \code{"s"}, \code{covFull = TRUE}) gets its covariance from the
 exact route instead: after the fit, the covariance is recomputed at the
