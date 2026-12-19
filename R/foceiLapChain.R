@@ -376,18 +376,15 @@
   .n <- length(sp$syms)
   .D <- function(.e, .i) symengine::D(.e, symengine::S(sp$syms[.i]))
   .ex <- list()
-  .add <- function(.nm, .e) {
-    .ex[[.nm]] <<- .e
-  }
   for (.i in seq_len(.n)) {
     .d1 <- .D(sp$G, .i)
-    .add(paste0("rx_Lp1_", .i, "_"), .d1)
+    .ex[[paste0("rx_Lp1_", .i, "_")]] <- .d1
     for (.j in .i:.n) {
       .d2 <- .D(.d1, .j)
-      .add(paste0("rx_Lp2_", .i, "_", .j, "_"), .d2)
+      .ex[[paste0("rx_Lp2_", .i, "_", .j, "_")]] <- .d2
       if (order >= 3L) {
         for (.k in .j:.n) {
-          .add(paste0("rx_Lp3_", .i, "_", .j, "_", .k, "_"), .D(.d2, .k))
+          .ex[[paste0("rx_Lp3_", .i, "_", .j, "_", .k, "_")]] <- .D(.d2, .k)
         }
       }
     }
