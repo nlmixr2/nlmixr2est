@@ -14790,7 +14790,7 @@ struct EsShapeKeep {
     if (buf.empty() || !rxode2EventSensShapeRestore(buf.data(), (int)buf.size())) rxode2EventSensDeactivate();
   }
 };
-// options(nlmixr2est.outerHessianSweep = TRUE) and a fit with the sweep model: the full stage takes R from
+// the sweep Hessian is on (the default) and a fit with the sweep model: the full stage takes R from
 // the one sweep (finite-difference "r,s" sandwich shape), so the augmented solves are not run
 static bool covSweepTakesR(Environment e, std::string &rung) {
   if (!op_focei.covFull || !foceiCovSweepAsked() || !foceiHessianSweepOn(_gradPooled)) return false;
@@ -16303,9 +16303,10 @@ static bool foceiFdFullGradDiff(const FdFullCtx &c, const std::vector<int> &row,
 }
 static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, const std::vector<double> &x0,
                               bool needS, arma::mat &R, arma::mat &S, std::string &why);
-// options(nlmixr2est.outerHessianSweep = TRUE): the covariance's R from the sweep when the fit has its model
+// the covariance's R from the sweep when the fit has its model: on unless options(nlmixr2est.outerHessianSweep = FALSE)
 static bool foceiCovSweepAsked() {
   SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.outerHessianSweep"));
+  if (o == R_NilValue) return true;
   return TYPEOF(o) == LGLSXP && Rf_length(o) == 1 && LOGICAL(o)[0] == 1;
 }
 static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
