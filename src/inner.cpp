@@ -12269,7 +12269,11 @@ NumericVector foceiSetup_(const RObject &obj,
           break;
         }
       }
-      if (alias.empty()) continue;
+      if (alias.empty()) {
+        // the Laplace weights of the contracted second-order model: zero here, set per subject at the sweep
+        if (pn.compare(0, 6, "rx_lw_") == 0) { addNm.push_back(pn); addFrom.push_back(-1); }
+        continue;
+      }
       std::vector<std::string>::iterator it = std::find(have.begin(), have.end(), alias);
       if (it == have.end()) continue;
       addNm.push_back(pn);
@@ -12281,7 +12285,7 @@ NumericVector foceiSetup_(const RObject &obj,
       CharacterVector n2(n0 + (int)addNm.size());
       for (int q = 0; q < n0; ++q) { p2[q] = params[q]; n2[q] = paramsNames[q]; }
       for (size_t q = 0; q < addNm.size(); ++q) {
-        p2[n0 + (int)q] = params[addFrom[q]];
+        p2[n0 + (int)q] = addFrom[q] < 0 ? SEXP(NumericVector(Rf_length(params[0]), 0.0)) : SEXP(params[addFrom[q]]);
         n2[n0 + (int)q] = addNm[q];
       }
       params = p2; paramsNames = n2;

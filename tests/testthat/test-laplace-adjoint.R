@@ -201,9 +201,9 @@ nmTest({
     .f <- .fit(.gaussMod, nlmixr2data::theo_sd, TRUE, iter = 1L)
     expect_gt(.f$env$nAdjSeeded, 0L)
     .s <- .f$env$.foceiGradPooledSetup
-    # 2 states, 2 etas: x, dx/deta, sigma = 2 * (2 + 2) base states (the full second-order block has 14) and the
+    # 2 states, 2 etas, structurally zero sensitivities pruned: x (2), dx/deta (center, 2 etas: 2), sigma (2) = 6 and the
     # outputs L, a_1, a_2, kappa
-    expect_equal(.s$adjNbase, 8L)
+    expect_equal(.s$adjNbase, 6L)
     expect_equal(.s$adjNout, 4L)
     # the weights W_kl (k <= l), the model's last parameters
     expect_identical(.foceiLapWNames(2L), c("rx_lw_1_1_", "rx_lw_1_2_", "rx_lw_2_2_"))
