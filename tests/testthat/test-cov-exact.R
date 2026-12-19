@@ -110,3 +110,48 @@ test_that("covExact: Laplace says it keeps the stencil, and a declined exact rou
   expect_true(is.matrix(fd$cov) && all(is.finite(fd$cov)))
   expect_match(fd$env$covExactNote, "mock decline")
 })
+
+test_that("a model whose exact routes decline at run time ends the exact recompute at once and keeps the stencil (dosing lag)", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  lagMod <- function() {
+    ini({
+      ltlag <- log(0.2)
+      lka <- log(1.15)
+      lcl <- log(0.135)
+      lv <- log(8)
+      prop.err <- 0.15
+      add.err <- 0.6
+      eta.tlag ~ 0.5
+      eta.ka ~ 0.5
+      eta.cl ~ 0.1
+      eta.v ~ 0.1
+    })
+    model({
+      tlag <- exp(ltlag + eta.tlag)
+      ka <- exp(lka + eta.ka)
+      cl <- exp(lcl + eta.cl)
+      v <- exp(lv + eta.v)
+      d / dt(gut) <- -ka * gut
+      d / dt(central) <- ka * gut - (cl / v) * central
+      lag(gut) <- tlag
+      cp <- central / v
+      cp ~ prop(prop.err) + add(add.err)
+    })
+  }
+  d <- nlmixr2data::warfarin
+  d <- d[d$dvid == "cp", ]
+  d <- d[d$id %in% unique(d$id)[1:12], ]
+  fe <- suppressWarnings(suppressMessages(nlmixr2(
+    lagMod,
+    d,
+    "focei",
+    foceiControl(print = 0L, rxControl = rxode2::rxControl(cores = 1L))
+  )))
+  expect_false(isTRUE(fe$env$covRGrad))
+  expect_true(is.character(fe$env$covExactNote))
+  expect_match(fe$covMethod, "full")
+  expect_true(all(is.finite(sqrt(diag(fe$cov)))))
+  # the exact-only option does not leak out of the recompute
+  expect_null(getOption("nlmixr2est.covExactOnly"))
+})

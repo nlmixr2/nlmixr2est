@@ -1145,7 +1145,11 @@
   if (isTRUE(.ctl$sensPruneDefault)) {
     .ctl$sensPrune <- TRUE
   }
+  # exact routes only: when the sweep and the differenced exact gradient both decline at run time
+  # the covariance step ends at once, not after a stencil on the (slow) fast-gradient model
+  .oldOpt <- options(nlmixr2est.covExactOnly = TRUE)
   .r <- tryCatch(.foceiRecomputeCov(fit, est, .ctl), error = function(e) list(error = conditionMessage(e)))
+  options(.oldOpt)
   if (is.null(.r$cov) || !isTRUE(.r$extras$covRGrad)) {
     .why <- if (!is.null(.r$error)) .r$error else "the analytic gradient model does not cover this fit"
     .foceiExactCovSay(.env, .why)
