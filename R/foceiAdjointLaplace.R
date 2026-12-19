@@ -158,6 +158,16 @@ NULL
   unlist(lapply(seq_len(q), function(.l) paste0("rx_lw_", seq_len(.l), "_", .l, "_")))
 }
 
+#' Does a bioavailability, lag, rate or duration line read a sweep direction?
+#' @param dose the dosing-modifier lines (`f(cmt)=expr`, ...)
+#' @param dirs the sweep directions (etas and thetas without an eta)
+#' @return logical(1)
+#' @noRd
+.foceiLapDoseReads <- function(dose, dirs) {
+  .reads <- function(.t, .d) any(grepl(paste0("(^|[^A-Za-z0-9_.])", .d, "($|[^A-Za-z0-9_.])"), .foceiUnbracket(.t)))
+  length(dose) > 0L && any(vapply(dirs, function(.d) .reads(dose, .d), logical(1)))
+}
+
 # one build of the model; see .foceiLapAugModel
 .foceiLapAugBuild <- function(ui, dir, split, .key, sweep = FALSE) {
   # (rxUiGet.loadPruneSens() directly, not `ui$loadPruneSens`: the closed-form llik() build must not be left in the
@@ -193,9 +203,20 @@ NULL
   if (!is.null(.why)) {
     return(.foceiAnalyticNote(.why))
   }
+  # a modeled f()/alag()/rate()/dur() of the sweep needs every state and tangent present (rxode2's event jumps
+  # address a dense layout): this one build is unpruned
+  .doseDir <- sweep && .foceiLapDoseReads(.dose, c(.eta, split$adjTheta))
+  if (.doseDir) {
+    .oPrune <- .s$..nmSensPrune
+    .s$..nmSensPrune <- FALSE
+    on.exit(.s$..nmSensPrune <- .oPrune, add = TRUE)
+  }
   rxode2::.rxJacobian(.s, c(.st, .eta, if (sweep) split$adjTheta))
   # the states, in the order of the inner Hessian model (its pool peers read this model's states by position)
   .s1 <- as.character(.nmRxSens(.s, .eta))
+  if (.doseDir && length(.s$..sensZero)) {
+    return(.foceiAnalyticNote("the sweep of a modeled dose quantity needs unpruned sensitivities"))
+  }
   .toRx <- function(.l) {
     force(.l)
     rxode2::rxFromSE(.l)
@@ -318,7 +339,8 @@ NULL
       .wNames,
       .sgSe,
       .icSe,
-      .cSe
+      .cSe,
+      doseDir = .doseDir
     ))
   }
   .adj <- .foceiAdjointBody(
@@ -389,6 +411,56 @@ NULL
   )
 }
 
+#' The lines of the sweep model of a modeled dose quantity in the order of its solve's states
+#' @param lines text blocks: base equations, dosing modifiers, first-order tangent equations, initial values
+#' @param t2 the second-order tangent blocks (their states come last)
+#' @param target the first-order states in the wanted order
+#' @return the lines (the d/dt() lines in target order, the dosing modifiers, the second-order blocks, the initial
+#'   values), or `NULL` when a line is not one of these or a state is missing
+#' @noRd
+.foceiLapSweepOrder <- function(lines, t2, target) {
+  .l <- trimws(unlist(strsplit(lines, "\n", fixed = TRUE)))
+  .l <- .l[nzchar(.l)]
+  .re <- "^d/dt\\(\\s*([^) ]+)\\s*\\).*$"
+  .isOde <- grepl(.re, .l)
+  .isIc <- grepl("^[A-Za-z0-9_.]+\\(0\\)\\s*=", .l)
+  .isDose <- grepl("^(f|alag|lag|rate|dur)\\(", .l)
+  .nm <- ifelse(.isOde, sub(.re, "\\1", .l), "")
+  .i <- match(target, .nm)
+  if (anyNA(.i) || anyDuplicated(.nm[.isOde]) || any(!(.isOde | .isIc | .isDose)) || any(!(.nm[.isOde] %in% target))) {
+    return(NULL)
+  }
+  c(.l[.i], .l[.isDose], t2, .l[.isIc])
+}
+
+#' Does the compiled sweep model of a modeled dose quantity have the layout rxode2's event jumps address?
+#' @param mod the compiled model
+#' @param target the first-order states in the order of the solve
+#' @param nst number of base states
+#' @return `NULL`, or the reason
+#' @noRd
+.foceiLapSweepLayoutWhy <- function(mod, target, nst) {
+  .st <- rxode2::rxModelVars(mod)$state
+  if (!identical(.st[seq_along(target)], target)) {
+    return("the sweep model's states of a modeled dose quantity are not in the order of the event jumps")
+  }
+  .n <- mod$eventSensInfo$map$nState
+  if (!identical(as.integer(.n), 2L * nst)) {
+    return("the sweep model's event layout of a modeled dose quantity has an unexpected number of states")
+  }
+  .e <- tryCatch(
+    {
+      utils::getFromNamespace(".rxSensSymmetricGuard", "rxode2")(mod)
+      NULL
+    },
+    error = function(e) conditionMessage(e)
+  )
+  if (!is.null(.e)) {
+    return(paste("the event jumps cannot address the sweep model of a modeled dose quantity:", .e))
+  }
+  NULL
+}
+
 #' The sweep Hessian's model of an ll() / est = "laplace" fit (`options(nlmixr2est.outerHessianSweep = TRUE)`)
 #'
 #' The contracted model E = (x, S, sigma) of the Laplace adjoint gradient with, as further states of the same
@@ -407,22 +479,28 @@ NULL
 #' @param sgSe,icSe sigma's equations and initial values by state (symengine)
 #' @return the model list, or `NULL` with the reason in `.foceiAnalyticWhy$detail`
 #' @noRd
-.foceiLapSweepModel <- function(ui, s, split, key, eLines, icL, outs, wNames, sgSe, icSe, cSe = NULL) {
+.foceiLapSweepModel <- function(
+  ui,
+  s,
+  split,
+  key,
+  eLines,
+  icL,
+  outs,
+  wNames,
+  sgSe,
+  icSe,
+  cSe = NULL,
+  doseDir = FALSE
+) {
   .st <- rxode2::rxStateOde(s)
   .eta <- split$dirs
   .dirs <- c(.eta, split$adjTheta)
-  .dose <- grep("^\\s*(f|alag|lag|rate|dur)\\(", eLines, value = TRUE)
-  .reads <- function(.t, .d) any(grepl(paste0("(^|[^A-Za-z0-9_.])", .d, "($|[^A-Za-z0-9_.])"), .foceiUnbracket(.t)))
-  if (any(vapply(.dirs, function(.d) .reads(.dose, .d), logical(1)))) {
-    return(.foceiAnalyticNote(
-      "a bioavailability, lag, rate or duration that reads an estimated direction is not covered"
-    ))
-  }
   .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
   .sg <- paste0("rx_sg_", .st)
   # tangents of x and S: the thetas' first-order states and the eta x direction second-order states
   .t1 <- if (length(split$adjTheta)) as.character(.nmRxSens(s, split$adjTheta)) else character(0)
-  .t2 <- as.character(.nmRxSens(s, .dirs, .eta, symmetric = TRUE))
+  .t2 <- as.character(.nmRxSens(s, .dirs, .eta, symmetric = !doseDir))
   .has <- sub(
     "^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$",
     "\\1",
@@ -473,7 +551,21 @@ NULL
   # this model sizes the solve pool when it has the most states: the pool's output row must hold the widest model's
   .pad <- max(0L, nlmixr2global$foceiPoolNlhs - length(outs) - length(.csL))
   .csL <- c(.csL, sprintf("rx_pad_%d_=0", seq_len(.pad)))
-  .body <- .foceiUnbracket(paste(c(eLines, .t1, .t2, .t3, icL, paste0(names(outs), "=", outs), .csL), collapse = "\n"))
+  .tail <- c(icL, paste0(names(outs), "=", outs), .csL)
+  .lines <- c(eLines, .t1, .t2, .t3)
+  if (doseDir) {
+    # the solve's states: x, sigma, then per direction the tangent of x followed by that of sigma, then the second
+    # order; rxode2's event jumps and the engine's z (the leading states) rest on this order
+    .lines <- .foceiLapSweepOrder(
+      c(eLines, .t1, .t3),
+      .t2,
+      c(.st, .sg, unlist(lapply(.dirs, function(.d) c(.sens(.st, .d), .sens(.sg, .d)))))
+    )
+    if (is.null(.lines)) {
+      return(.foceiAnalyticNote("the sweep model's states of a modeled dose quantity are not in order"))
+    }
+  }
+  .body <- .foceiUnbracket(paste(c(.lines, .tail), collapse = "\n"))
   .hs <- tryCatch(
     .foceiHessianSweepBody(
       .body,
@@ -484,7 +576,8 @@ NULL
       integer(0),
       .foceiHessianSweepDoses(ui),
       extra = .sg,
-      outs = names(outs)
+      outs = names(outs),
+      extraTan = doseDir
     ),
     error = function(e) NULL
   )
@@ -512,6 +605,13 @@ NULL
   .at <- function(.n) .mv$lhs[match(.n[1L], .mv$lhs) - 1L + seq_along(.n)]
   if (length(cSe) && !(identical(.at(names(cSe)), names(cSe)) && identical(.at(.ctN), .ctN))) {
     return(.foceiAnalyticNote("the censoring outputs of the sweep model are not in order"))
+  }
+  if (doseDir) {
+    .z <- c(.st, .sg, unlist(lapply(.eta, function(.d) c(.sens(.st, .d), .sens(.sg, .d)))))
+    .why <- .foceiLapSweepLayoutWhy(.augMod, .z, length(.st))
+    if (!is.null(.why)) {
+      return(.foceiAnalyticNote(.why))
+    }
   }
   .P0 <- expand.grid(i = .eta, j = .eta, stringsAsFactors = FALSE)[0L, , drop = FALSE]
   list(
