@@ -196,17 +196,14 @@ nmTest({
     expect_equal(.f1$theta, .f0$theta, tolerance = 1e-3)
   })
 
-  test_that("a dose-like record (replace) keeps the forward gradient unless rxode2 covers it", {
+  test_that("a dose-like record (replace) keeps the forward gradient", {
     .skipAdj()
     .d <- .make()
-    # a classic EVID of the 40000s: the dose replaces the amount of the compartment
+    # a classic EVID of the 40000s: the dose replaces the amount of the compartment.  A replace
+    # record sets a state, not its tangents, so the adjoint declines it even where rxode2's event
+    # pair rows cross it for the sweep (.foceiAdjointFacts() sets evBad and evDose for it)
     .d$EVID[which(.d$EVID > 100)[1]] <- 40101L
     .r <- .fitMsg(.d, .ctl(TRUE))
-    if (.foceiHessianSweepEvents()) {
-      # an rxode2 with the event pairs covers the replace records: no decline
-      expect_false(any(grepl("not covered", .r$msg)))
-    } else {
-      expect_true(any(grepl("not covered", .r$msg)))
-    }
+    expect_true(any(grepl("not covered", .r$msg)))
   })
 })
