@@ -496,6 +496,18 @@ NULL
   .st <- rxode2::rxStateOde(s)
   .eta <- split$dirs
   .dirs <- c(.eta, split$adjTheta)
+  if (doseDir) {
+    # (the backward sweep refuses a lagged bolus and an infusion of an estimated fraction, in the FOCEi sweep as
+    # well: declined here, with the reason)
+    .dl <- grep("^\\s*(f|alag|lag|rate|dur)\\(", eLines, value = TRUE)
+    .dl <- .dl[vapply(.dl, .foceiLapDoseReads, logical(1), dirs = .dirs)]
+    if (any(grepl("^\\s*(alag|lag)\\(", .dl))) {
+      return(.foceiAnalyticNote("a lag time that reads an estimated direction is not covered"))
+    }
+    if (any(grepl("^\\s*f\\(", .dl)) && grepl("i", .foceiHessianSweepDoses(ui), fixed = TRUE)) {
+      return(.foceiAnalyticNote("a bioavailability that reads an estimated direction on infusions is not covered"))
+    }
+  }
   .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
   .sg <- paste0("rx_sg_", .st)
   # tangents of x and S: the thetas' first-order states and the eta x direction second-order states
