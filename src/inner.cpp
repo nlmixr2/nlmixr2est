@@ -12269,7 +12269,11 @@ NumericVector foceiSetup_(const RObject &obj,
           break;
         }
       }
-      if (alias.empty()) continue;
+      if (alias.empty()) {
+        // the Laplace weights of the contracted second-order model: zero here, set per subject at the sweep
+        if (pn.compare(0, 6, "rx_lw_") == 0) { addNm.push_back(pn); addFrom.push_back(-1); }
+        continue;
+      }
       std::vector<std::string>::iterator it = std::find(have.begin(), have.end(), alias);
       if (it == have.end()) continue;
       addNm.push_back(pn);
@@ -12281,7 +12285,7 @@ NumericVector foceiSetup_(const RObject &obj,
       CharacterVector n2(n0 + (int)addNm.size());
       for (int q = 0; q < n0; ++q) { p2[q] = params[q]; n2[q] = paramsNames[q]; }
       for (size_t q = 0; q < addNm.size(); ++q) {
-        p2[n0 + (int)q] = params[addFrom[q]];
+        p2[n0 + (int)q] = addFrom[q] < 0 ? SEXP(NumericVector(Rf_length(params[0]), 0.0)) : SEXP(params[addFrom[q]]);
         n2[n0 + (int)q] = addNm[q];
       }
       params = p2; paramsNames = n2;
@@ -23210,6 +23214,11 @@ static bool lapLlikIsObjective(int cSub, int nobs, const VaeOuterE &E, const std
   }
   return true;
 }
+// The Laplace adjoint's refusal flag is set by the subjects' callbacks, which run in parallel: an atomic write
+static inline void lapSetKink() {
+#pragma omp atomic write
+  op_focei.lapKink = 1;
+}
 // The observations of subject cSub that are constants of the objective (lapFlatObs): they get no seed
 static const std::vector<char> &lapFlatOf(int cSub) {
   static const std::vector<char> none;
@@ -23228,14 +23237,14 @@ static bool lapObsSeedable(int cSub, int nobs, const VaeOuterE &E, const AdjSub 
       // arithmetic (a 0 / 0 a symbolic cancellation left in one term only), the objective as computed is not the
       // density's and has no gradient to give
       if (arma::abs(E.a.row(o)).max() == 0.0 && S.kap[o] == 0.0) continue;
-      op_focei.lapKink = 1;
+      lapSetKink();
       if (dbg)
         std::fprintf(stderr, "[lapAdj] subject %d: a constant observation with derivatives that are not zero\n",
                      cSub);
       return false;
     }
     if (!(std::max(std::max(std::fabs(E.f[o]), arma::abs(E.a.row(o)).max()), std::fabs(S.kap[o])) <= 1e10)) {
-      op_focei.lapKink = 1;
+      lapSetKink();
       if (dbg)
         std::fprintf(stderr, "[lapAdj] subject %d: the log-density or its derivatives are not finite or beyond 1e10\n",
                      cSub);
@@ -23306,7 +23315,7 @@ static bool lapSeedRead(int cSub, int nobs, int nBase, int np, const AdjCtx &X, 
     return false;
   }
   if (plain && !lapLlikIsObjective(cSub, nobs, (*X.Es)[(size_t)cSub], S.isCens)) {
-    op_focei.lapKink = 1;
+    lapSetKink();
     if (dbg)
       std::fprintf(stderr, "[lapAdj] subject %d: the log-density of an observation is not the objective's\n", cSub);
     return false;
@@ -23339,7 +23348,7 @@ static bool lapSweepMatches(int cSub, const AdjCtx &X, const AdjSub &S, int neta
   rxGetSolveAtolRtol(&a0, &r0);
   const double tol = std::max(1e-6, 1e3 * (R_FINITE(r0) ? r0 : 0.0)) * (1.0 + arma::norm(Afwd, "inf"));
   if (!(arma::norm(Aq - Afwd, "inf") <= tol) || arma::abs(S.Q).max() > 1e10) {
-    op_focei.lapKink = 1;
+    lapSetKink();
     if (dbg)
       std::fprintf(stderr, "[lapAdj] subject %d: sweep sum A differs from the objective's by %g (limit %g)\n", cSub,
                    arma::norm(Aq - Afwd, "inf"), tol);
@@ -23380,7 +23389,7 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
 // density is written).  The objective evaluates the density there with the protected value, which does not move
 // with the prediction: the observation is a CONSTANT of the objective as computed, so its seeds are zero (the
 // (f, R) kernel of FOCEI does the same with its floored variance).  Found by reading the outputs once more with the
-// protections off (serial: they are flags of the whole solve): flat[i][o] = 1 where L or its eta derivatives do
+// protections off (serial: they are flags of the whole solve): flat[i][o] = 1 where the eta derivatives of L do
 // not come back finite and unchanged.
 static void lapFlatObs(const FoceiGradPooledSetup &G, rx_solving_options *op, int nsub,
                        const std::vector<VaeOuterE> &Es, const std::vector<AdjSub> &S,
@@ -23404,7 +23413,10 @@ static void lapFlatObs(const FoceiGradPooledSetup &G, rx_solving_options *op, in
     const std::vector<char> &cs = S[(size_t)i].isCens;
     std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
       if ((size_t)ko < cs.size() && cs[(size_t)ko]) return;   // scored by the censored density of (f, r > 0)
-      bool same = R_FINITE(l[G.predf]) && l[G.predf] == E.f[ko];
+      // A constant of the objective has derivatives the protections change; where only the value of L moves (a
+      // protected term that no random effect enters, as DV * log(DV) at DV = 0), the other terms still carry their
+      // theta derivatives and the observation is seeded
+      bool same = true;
       for (int d = 0; same && d < (int)G.f1.size(); ++d)
         same = R_FINITE(l[G.f1[d]]) && l[G.f1[d]] == E.a(ko, G.fDirIdx[d]);
       fl[(size_t)ko] = !same;
