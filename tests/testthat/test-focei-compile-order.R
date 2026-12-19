@@ -4,9 +4,13 @@ nmTest({
   test_that("the events FD model is compiled before the outer model is built", {
     # a random constant makes the model text new: no cached bundle is reused
     .k <- signif(runif(1, 0.4, 0.5), 6)
-    .f <- eval(parse(text = paste0("function() {
+    .f <- eval(parse(
+      text = paste0(
+        "function() {
       ini({
-        tka <- ", .k, "
+        tka <- ",
+        .k,
+        "
         tcl <- 1
         tv <- 3.45
         eta.ka ~ 0.6
@@ -23,7 +27,10 @@ nmTest({
         cp <- center / v
         cp ~ add(add.sd)
       })
-    }"), keep.source = TRUE))
+    }"
+      ),
+      keep.source = TRUE
+    ))
     .roles <- character()
     .orig <- nlmixr2est:::.nlmixr2estRxode2
     testthat::local_mocked_bindings(
@@ -34,7 +41,12 @@ nmTest({
       .package = "nlmixr2est"
     )
     suppressMessages(suppressWarnings(
-      nlmixr2(.f, nlmixr2data::theo_sd, "focei", foceiControl(fast = TRUE, print = 0L, maxOuterIterations = 0L, covMethod = ""))
+      nlmixr2(
+        .f,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(fast = TRUE, print = 0L, maxOuterIterations = 0L, covMethod = "")
+      )
     ))
     expect_true(all(c("rxPredNoLhs", "rxOuter") %in% .roles))
     expect_lt(match("rxPredNoLhs", .roles), match("rxOuter", .roles))
