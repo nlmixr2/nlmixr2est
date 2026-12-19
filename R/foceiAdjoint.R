@@ -718,6 +718,9 @@
   if (!setequal(.x$st, .base)) {
     return("adjoint base-state layout mismatch")
   }
+  if (anyDuplicated(.x$st)) {
+    return("a model state is named like an eta-sensitivity state")
+  }
   .h <- .x$jacComp$h2
   if (is.null(.x$jacComp) || is.null(.h) || !length(.h$nb) || !identical(.h$nOutAll, length(.outs))) {
     return("the adjoint expansion has no output gradients")
@@ -727,15 +730,18 @@
   # at [l + nE * c], and the index of eta_l among the quadrature parameters
   .nE <- length(mfDirs)
   .chkTan <- rep(-1L, .nE * length(.x$st))
+  # only the generated tangent states can be a tangent's copy: a physical state whose name looks like one is not
+  .tanSt <- ifelse(.x$st %in% st, NA_character_, .x$st)
   for (.c in which(.x$st %in% st)) {
-    .t <- match(paste0("rx_as_", .x$st[.c], "_", mfDirs), .x$st) - 1L
+    .t <- match(paste0("rx_as_", .x$st[.c], "_", mfDirs), .tanSt) - 1L
     .chkTan[seq_len(.nE) + .nE * (.c - 1L)] <- ifelse(is.na(.t), -1L, .t)
   }
   # the blocks of the base states that repeat the model states' layout, for the engine's sweep on adjoints of
   # the states alone: one row per eta direction (its tangent states); entry = the base state (0-based) that is
   # the block's copy of base state c, else -1
-  .blk <- lapply(mfDirs, function(.p) match(paste0("rx_as_", .x$st, "_", .p), .x$st) - 1L)
-  .blk <- unlist(.blk)
+  # (an eta direction whose tangents are all pruned gets no block: each block costs a seed buffer)
+  .blk <- lapply(mfDirs, function(.p) match(paste0("rx_as_", .x$st, "_", .p), .tanSt) - 1L)
+  .blk <- unlist(.blk[vapply(.blk, function(.b) !all(is.na(.b)), logical(1))])
   .blk[is.na(.blk)] <- -1L
   .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
   # (the first-order layout's fingerprint line is not the adjoint model's: rxode2() would refuse the adjoint states as

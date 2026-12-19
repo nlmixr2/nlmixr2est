@@ -44,9 +44,22 @@ nmTest({
     .d[order(.d$ID, .d$TIME, -.d$EVID), ]
   }
 
-  # one fit with the adjoint gradient evaluated at fixed parameters; the options are set around the fit
-  .blkGrad <- function(blocks) {
+  # one fit with the adjoint gradient evaluated at fixed parameters; the options are set around the fit.  The block
+  # map handed to rxode2 (the expansion's `blk`) is read from .foceiAdjointBody().
+  .blkGrad <- function(blocks, mod = .blkMod, adjoint = TRUE, prune = TRUE) {
     .g <- NULL
+    .map <- NULL
+    .orig <- nlmixr2est:::.foceiAdjointBody
+    testthat::local_mocked_bindings(
+      .foceiAdjointBody = function(...) {
+        .r <- .orig(...)
+        if (is.list(.r)) {
+          .map <<- .r[c("blk", "nBase")]
+        }
+        .r
+      },
+      .package = "nlmixr2est"
+    )
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       fn(par)
       .g <<- gr(par)
@@ -54,7 +67,7 @@ nmTest({
     }
     withr::local_options(list(nlmixr2est.adjointBlocks = blocks))
     .fit <- suppressMessages(suppressWarnings(nlmixr2(
-      .blkMod,
+      mod,
       .blkData(),
       est = "focei",
       control = foceiControl(
@@ -64,23 +77,82 @@ nmTest({
         rxControl = rxode2::rxControl(method = "liblsoda", cores = 1L),
         outerOpt = .hook,
         fast = TRUE,
-        adjointGrad = TRUE,
+        adjointGrad = adjoint,
+        sensPrune = prune,
         etaPolish = "none",
         sigdig = 3L,
         maxInnerIterations = 1000L
       )
     )))
-    list(g = .g, nBlock = .fit$env$nAdjBlock, nSeeded = .fit$env$nAdjSeeded)
+    list(g = .g, nBlock = .fit$env$nAdjBlock, nSeeded = .fit$env$nAdjSeeded, map = .map)
   }
 
   test_that("the adjoint gradient declares its blocks to the sweep and keeps its value", {
     skip_if_not(.rxode2Optional()[["adjXComb"]], "this rxode2 has no rxode2AdjXComb slot")
     .on <- .blkGrad(TRUE)
     .off <- .blkGrad(FALSE)
+    .fwd <- .blkGrad(TRUE, adjoint = FALSE)
     expect_gt(.on$nSeeded, 0L)
     expect_gt(.off$nSeeded, 0L)
+    # the declaration took effect: the base states are depot, center and the three tangents that survive pruning
+    # (eta.ka: depot and center; eta.cl: center only, its depot tangent is pruned); two blocks, and every copy
+    # names a tangent state (an all -1 map would pass the counts)
+    expect_equal(.on$map$nBase, 5L)
+    expect_equal(length(.on$map$blk), 2L * .on$map$nBase)
+    expect_true(all(.on$map$blk[.on$map$blk >= 0L] >= 2L))
+    expect_equal(sum(.on$map$blk >= 0L), 3L)
+    expect_equal(sum(.on$map$blk[1:5] >= 0L), 2L)
     expect_gt(.on$nBlock, 0L)
     expect_equal(.off$nBlock, 0L)
     expect_equal(.on$g, .off$g, tolerance = 1e-12)
+    expect_equal(.on$g, .fwd$g, tolerance = 1e-5)
+  })
+
+  test_that("an eta direction without tangent states gets no block, and a physical state named like a tangent is no tangent", {
+    skip_if_not(.rxode2Optional()[["adjXComb"]], "this rxode2 has no rxode2AdjXComb slot")
+    # eta.v enters the prediction only: its tangents are pruned
+    .pruned <- function() {
+      ini({
+        tka <- 0.4
+        tcl <- -1
+        eta.ka ~ 0.2
+        eta.cl ~ 0.1
+        eta.v ~ 0.1
+        add.sd <- 0.2
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl * center
+        cp <- exp(eta.v) * center
+        cp ~ add(add.sd)
+      })
+    }
+    .on <- .blkGrad(TRUE, .pruned)
+    .fwd <- .blkGrad(TRUE, .pruned, adjoint = FALSE)
+    expect_gt(.on$nSeeded, 0L)
+    expect_equal(length(.on$map$blk) / .on$map$nBase, 2L)
+    expect_equal(.on$g, .fwd$g, tolerance = 1e-5)
+    # a physical state named like the (pruned) eta.1 tangent of center: the gradient stays the forward one
+    .named <- function() {
+      ini({
+        th <- 0.5
+        eta1 ~ 0.1
+        eta2 ~ 0.1
+        add.sd <- 0.2
+      })
+      model({
+        d/dt(depot) <- -th * exp(eta2) * depot
+        d/dt(center) <- th * depot - center
+        d/dt(rx_as_center_ETA_1_) <- th - 2 * rx_as_center_ETA_1_
+        cp <- center + rx_as_center_ETA_1_ + eta1
+        cp ~ add(add.sd)
+      })
+    }
+    .on <- .blkGrad(TRUE, .named)
+    .fwd <- .blkGrad(TRUE, .named, adjoint = FALSE)
+    expect_gt(.on$nSeeded, 0L)
+    expect_equal(.on$g, .fwd$g, tolerance = 1e-5)
   })
 })
