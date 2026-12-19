@@ -38,14 +38,38 @@ test_that(".foceiZeroGuard adds FOCEi's zero rule after the residual SD", {
   .lines <- list(quote(rx_rll_ ~ sqrt((rx_pred_f_ * prop.sd)^2)), quote(rx_pred_ ~ llikNorm(DV, rx_pred_, rx_rll_)))
   .ui$control <- nlmControl()
   .g <- .foceiZeroGuard(.lines, .ui)
-  expect_length(.g, 3L)
-  expect_true(identical(.g[[2]][[1]], quote(`if`)))
+  # three lines after the SD: the two hard switches and the linear blend
+  expect_length(.g, 5L)
+  expect_false(any(vapply(.g, function(x) identical(x[[1]], quote(`if`)), logical(1))))
   # an SD of 0 becomes 1, a tiny one the square root of FOCEi's variance floor
   .ev <- function(x) {
     rx_rll_ <- x
-    eval(str2lang(paste(gsub("~", "<-", deparse(.g[[2]])), collapse = "\n")))
+    for (.i in 2:4) {
+      eval(str2lang(paste(gsub("~", "<-", deparse(.g[[.i]])), collapse = "\n")))
+    }
     rx_rll_
   }
+  # the rule as written before the linear form: values must agree everywhere
+  .old <- function(v, floor) {
+    if (v * 1e30 <= 0) {
+      1
+    } else if (v * 1e30 < floor * 1e30) {
+      floor
+    } else {
+      v
+    }
+  }
+  .fl <- sqrt(.foceiRFloor)
+  for (.v in c(-1, -1e-300, -0, 0, 1e-300, .fl / 2, .fl * (1 - 1e-15), .fl, .fl * (1 + 1e-15), 1e-5, 0.2, 1e30, Inf)) {
+    expect_identical(.ev(.v), .old(.v, .fl), info = format(.v))
+  }
+  # NaN passes through the old rule (every comparison with NaN is false in the model code)
+  expect_true(is.na(.ev(NaN)))
+  # -Inf: the old rule gave 1; the linear form gives NaN (0 * -Inf).  It cannot be reached: the
+  # value is a standard deviation (sqrt of a square) or a power of a prediction, never -Inf,
+  # and a branch-free clamp of v would need max()/ifelse(), which symengine differentiates
+  # into unevaluated Derivative() terms.
+  expect_true(is.nan(.ev(-Inf)))
   expect_equal(.ev(0), 1)
   expect_equal(.ev(1e-30), sqrt(.foceiRFloor))
   expect_equal(.ev(0.2), 0.2)
@@ -54,6 +78,44 @@ test_that(".foceiZeroGuard adds FOCEi's zero rule after the residual SD", {
   expect_identical(.foceiZeroGuard(.lines, .ui), .lines)
   .ui$control <- nlmControl()
   expect_length(.foceiZeroGuard(list(quote(rx_rll_ ~ 1)), .ui), 1L)
+})
+
+test_that("the zero guard adds no derivative text to the sensitivities (#1625)", {
+  skip_if_not_installed("symengine")
+  # needs rxode2's constant treatment of 1e30-scaled switches (nlmixr2/rxode2#2667)
+  skip_if_not(exists(".rxSEhardStep", envir = asNamespace("rxode2")))
+  .ui <- rxode2::rxUiDecompress(rxode2::rxode2(function() {
+    ini({
+      tcl <- 1
+      prop.sd <- 0.1
+    })
+    model({
+      cl <- exp(tcl)
+      v <- 70
+      linCmt() ~ prop(prop.sd)
+    })
+  }))
+  .ui$control <- nlmControl()
+  .g <- .foceiZeroGuard(list(quote(rx_rll_ ~ f * prop.sd)), .ui)
+  .txt <- paste(
+    c("f = a*exp(eta)", vapply(.g, function(x) paste(gsub("~", "=", deparse(x)), collapse = ""), ""), "y = rx_rll_"),
+    collapse = "\n"
+  )
+  .s <- rxode2::rxS(.txt)
+  .d <- symengine::D(symengine::D(symengine::D(.s$y, "eta"), "eta"), "eta")
+  expect_false(grepl("Derivative(", as.character(.d), fixed = TRUE))
+  # the mask itself: with the switches off the derivative is the unguarded one, with them on it is 0
+  .d1 <- symengine::D(symengine::D(symengine::D(.s$y, "eta"), "eta"), "eta")
+  .sw <- grep("^rx_hs_", symengine::free_symbols(.d1), value = TRUE)
+  expect_gt(length(.sw), 0L)
+  .at <- function(val) {
+    .l <- stats::setNames(rep(list(symengine::S(as.character(val))), length(.sw)), .sw)
+    .l <- c(.l, list(a = symengine::S("1"), eta = symengine::S("0"), prop.sd = symengine::S("0.1")))
+    as.numeric(as.character(symengine::evalf(do.call(symengine::subs, c(list(.d1), .l)))))
+  }
+  # f = a * exp(eta), rx_rll_ = f * prop.sd: third derivative in eta at eta = 0 is a * prop.sd
+  expect_equal(.at(0), 0.1)
+  expect_equal(.at(1), 0)
 })
 
 nmTest({

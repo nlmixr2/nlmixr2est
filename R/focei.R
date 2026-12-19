@@ -1906,21 +1906,25 @@ rxGetDistributionFoceiLines <- function(line) {
   }
   .v <- as.name(var)
   .floor <- if (var == "rx_rll_") sqrt(.foceiRFloor) else .foceiRFloor
-  # rxode2 differentiates a comparison as a tanh step of width ~1/10; scaling its
-  # argument by 1e30 narrows that to the threshold itself, so the guard leaves
-  # every other row's gradient exact
-  .guard <- bquote(
-    if (.(.v) * 1e30 <= 0) {
-      .(.v) ~ 1
-    } else if (.(.v) * 1e30 < .(.floor * 1e30)) {
-      .(.v) ~ .(.floor)
-    }
+  # The rule, in a form that is linear in the residual value:
+  #   v_g = (1 - lt) * v + lt * c, with lt = 1 if v < floor (else 0) and
+  #   c = 1 if v <= 0, otherwise the floor.
+  # lt and c are comparisons whose argument is scaled by 1e30 (a hard switch: the scaling narrows
+  # rxode2's tanh step to the threshold itself); rxode2 differentiates such a comparison as a
+  # constant, so every derivative of v_g is (1 - lt) * dv and the guard adds no derivative text.
+  # The values equal those of `if (v <= 0) 1 else if (v < floor) floor else v`.
+  .lt <- as.name(paste0(var, "zg_lt_"))
+  .c <- as.name(paste0(var, "zg_c_"))
+  .guard <- list(
+    bquote(.(.lt) ~ (.(.v) * 1e30 < .(.floor * 1e30))),
+    bquote(.(.c) ~ .(.floor) + (1 - .(.floor)) * (.(.v) * 1e30 <= 0)),
+    bquote(.(.v) ~ (1 - .(.lt)) * .(.v) + .(.lt) * .(.c))
   )
   .out <- vector("list", 0)
   for (.l in lines) {
     .out[[length(.out) + 1L]] <- .l
     if (is.call(.l) && identical(.l[[1]], quote(`~`)) && identical(.l[[2]], .v) && !is.numeric(.l[[3]])) {
-      .out[[length(.out) + 1L]] <- .guard
+      .out <- c(.out, .guard)
     }
   }
   .out
