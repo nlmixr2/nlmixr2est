@@ -24013,26 +24013,18 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   ok = 0;
   std::vector<int> obsRow;
   // dose records (fixed doses: zero parameter derivatives); an infusion is its start record. An observation at the time
-  // of the record before it has no tape row of its own (no time to advance): it reads that record's row when it is an
-  // observation or an infusion stop; behind a dose it is not covered (declined)
+  // of the record before it has no tape row of its own: the driver seeds it on the row before
   std::vector<int> doseRec, doseInf;
-  bool inInf = false, prevStop = false, sameDose = false;
+  bool inInf = false;
   for (int i = 0; i < ind->n_all_times; ++i) {
     const int raw = ind->ix[i], ev = raw >= 0 ? ind->evid[raw] : ind->extraDoseEvid[-1 - raw];
-    const bool same = i > 0 && raw >= 0 && ind->ix[i - 1] >= 0 && ind->all_times[ind->ix[i - 1]] == ind->all_times[raw];
     if (ev == 0) {
-      if (same && prevStop) obsRow.push_back(i - 1);
-      else if (same && ind->evid[ind->ix[i - 1]] == 0) obsRow.push_back(obsRow.back());
-      else { if (same && ind->evid[ind->ix[i - 1]] != 0) sameDose = true; obsRow.push_back(i); }
+      obsRow.push_back(i);
     } else if (ev >= 10000) {
-      prevStop = inInf;
       if (!inInf) { doseRec.push_back(i); doseInf.push_back(1); }
       inInf = !inInf;
-      continue;
     } else if (ev >= 100) { doseRec.push_back(i); doseInf.push_back(0); }
-    prevStop = false;
   }
-  if (sameDose) return 0;
   const int nobs = (int)obsRow.size();
   std::vector<double> seeds((size_t)nSet * nobs * nOut, 0.0);
   if (nobs == 0 || nSl == 0 || adjCbSeed(cSub, nobs, G.adjNbase, G.adjNp, seeds.data(), X, S, ok) != nSet) return 0;
