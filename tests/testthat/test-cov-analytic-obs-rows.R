@@ -148,6 +148,8 @@ nmTest({
 
   test_that("fast = TRUE: the analytic gradient and the pooled covariance solve keep working", {
     skip_on_cran()
+    # the analytic covariance is the route under test: the sweep (on by default) takes the fast fit's R ahead of it
+    withr::local_options(nlmixr2est.outerHessianSweep = FALSE)
     .one <- function(data) {
       .n0 <- .odeSwapInfo()$pooledSolveN
       .b0 <- .foceiOuterFlagged$n
