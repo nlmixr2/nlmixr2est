@@ -28,10 +28,32 @@
   }
   .txt <- vapply(seq_along(.a), function(i) .foceiEcSe(.a[[i]]), character(1))
   .const <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
-  .tvSyms <- c(setdiff(ui$allCovs, .const), "t", "time")
-  .vars <- lapply(9:15, function(k) all.vars(str2lang(.txt[k])))
-  if (any(vapply(.vars, function(.v) any(.v %in% .tvSyms), logical(1)))) {
+  # (rxS(pkTime = TRUE) loads a PK-type `t` as rx_time_pk; the time and dose-time functions are calls)
+  .tvSyms <- c(setdiff(ui$allCovs, .const), "t", "time", .rxFoceiCarryTimeSyms, "newind")
+  .tvFns <- c("tad", "tafd", "tlast", "tfirst", "dosenum", "podo", "dose", "tad0", "tad1", "mtime")
+  .vars <- lapply(9:15, function(k) all.names(str2lang(.txt[k])))
+  if (any(vapply(.vars, function(.v) any(.v %in% c(.tvSyms, .tvFns)), logical(1)))) {
     return("a time-varying linCmt() parameter")
+  }
+  # a time switch (`if (t >= g)`, mtime()) moves the slots at an event time
+  if (
+    any(grepl("^mtime\\(", get0("..mtime", envir = s, inherits = FALSE))) ||
+      any(vapply(
+        c("..mtimeOrd", "..mtimeVars", "..eventVars"),
+        function(.n) length(get0(.n, envir = s, inherits = FALSE)) > 0L,
+        logical(1)
+      ))
+  ) {
+    return("a time-varying linCmt() parameter (an mtime() or time switch)")
+  }
+  # only the clearance/volume parameterization (trans = 1) has v1 as the central volume; the driver builds its kernel
+  # with trans = 1
+  if (!identical(as.integer(suppressWarnings(as.numeric(.txt[8L]))), 1L)) {
+    return("only the clearance/volume linCmt() parameterization (trans = 1) is covered")
+  }
+  # initial amounts of the linCmt() compartments (cmt(0)): their eta derivatives are not in the request
+  if (any(grepl("^rx_.+_ini_0__$", ls(envir = s, all.names = TRUE)))) {
+    return("an initial amount of a linCmt() compartment is not covered")
   }
   if (any(grepl("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = s, all.names = TRUE)))) {
     return("a modeled dose with the linCmt() costate sweep")
@@ -149,7 +171,7 @@
     .tn <- .df$name[which(.df$ntheta == .nt)]
     .en <- if (is.null(.mr)) character(0) else .mr$eta[.mr$theta %in% .tn]
     .ne <- .df$neta1[which(.df$name %in% .en & .df$neta1 == .df$neta2)]
-    .ev <- paste0("ETA_", .ne, "_")
+    .ev <- paste0("ETA_", .ne, "_", recycle0 = TRUE)
     .ev <- .ev[.ev %in% eta]
     if (length(.ev) != 1L) {
       return(paste0("theta ", .tn, " of a linCmt() parameter is not mu-referenced"))
