@@ -731,8 +731,20 @@
     .t <- match(paste0("rx_as_", .x$st[.c], "_", mfDirs), .x$st) - 1L
     .chkTan[seq_len(.nE) + .nE * (.c - 1L)] <- ifelse(is.na(.t), -1L, .t)
   }
+  # the blocks of the base states that repeat the model states' layout, for the engine's sweep on adjoints of
+  # the states alone: one row per eta direction (its tangent states); entry = the base state (0-based) that is
+  # the block's copy of base state c, else -1
+  .blk <- lapply(mfDirs, function(.p) match(paste0("rx_as_", .x$st, "_", .p), .x$st) - 1L)
+  .blk <- unlist(.blk)
+  .blk[is.na(.blk)] <- -1L
   .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
+  # (the first-order layout's fingerprint line is not the adjoint model's: rxode2() would refuse the adjoint states as
+  # "other d/dt()" and the fit would fall back to the forward route)
   .txt <- .foceiUnbracket(paste(c(.x$text, .lines[.isIc & !.isIcBase], .lines[.isOut], .csL), collapse = "\n"))
+  .txt <- paste(
+    grep("^rx__sensEvFp__", strsplit(.txt, "\n", fixed = TRUE)[[1]], value = TRUE, invert = TRUE),
+    collapse = "\n"
+  )
   # the tangent states' dose records: the event table is translated once for every model of the fit, with
   # the model's own states, so the translation adds the split of the dose directive (.foceiAdjointDoseSplit())
   .dsp <- if (length(.jump$lines)) {
@@ -768,6 +780,7 @@
       h2dim = as.integer(c(.h$nb, .h$nh, .h$nOut))
     ),
     chkTan = as.integer(.chkTan),
+    blk = as.integer(.blk),
     chkPar = length(split$adjTheta) + seq_len(.nE) - 1L,
     type = split$type,
     src = split$src,
@@ -806,6 +819,7 @@
     adjNp = as.integer(.a$nPar),
     adjChkTan = if (isTRUE(getOption("nlmixr2est.adjointCheck", TRUE))) as.integer(.a$chkTan) else integer(0),
     adjChkPar = as.integer(.a$chkPar),
+    adjBlk = if (isTRUE(getOption("nlmixr2est.adjointBlocks", TRUE))) as.integer(.a$blk) else integer(0),
     adjTrans = .comp$trans,
     adjN = .comp$n,
     adjJacRow = as.integer(.a$jacComp$row),

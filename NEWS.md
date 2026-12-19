@@ -2,6 +2,11 @@
 
 ## New features
 
+- With an rxode2 that has the one-pass adjoint sweep (`rxode2AdjXComb`), the FOCEi adjoint gradient
+  (`adjointGrad = TRUE`) and the one-sweep outer Hessian declare which states of their models repeat the layout
+  of the model's own states, so rxode2 sweeps adjoints of the model states only instead of inverting the
+  iteration matrix of the whole augmented model.  The values do not change.  An older rxode2 works as before;
+  `options(nlmixr2est.adjointBlocks = FALSE)` switches the gradient's declaration off.
 - A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
   rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47) or the
   installed rxode2 has no `.rxLinCmtBd2()`, naming the package to update: the analytic
