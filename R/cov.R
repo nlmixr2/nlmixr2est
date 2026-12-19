@@ -1031,6 +1031,95 @@
   .covInstall(.env, .r$cov, .r$covMethod, what = .r$what, extras = .r$extras, refresh = "none")
 }
 
+#' Why the exact covariance route does not apply to a fit, or `NULL` when it does
+#' @param fit completed focei fit (object or its env)
+#' @param est estimation method string
+#' @param control the fit's `foceiControl()`
+#' @return `character(1)` reason, `""` when the fit is not eligible and nothing is to be
+#'   said, or `NULL` when the route applies
+#' @noRd
+.foceiExactCovSkip <- function(fit, est, control) {
+  if (!est %in% c("focei", "foce") || !is.list(control)) {
+    return("")
+  }
+  if (!isTRUE(control$covExact) || isTRUE(control$fast) || isTRUE(fit$env$covRGrad)) {
+    return("")
+  }
+  .cm <- control$covMethod
+  if (!is.numeric(.cm) || identical(as.integer(.cm), 0L) || identical(control$covType, "analytic")) {
+    return("")
+  }
+  if (is.character(control$muModel) && !identical(control$muModel, "none")) {
+    return("")
+  }
+  if (!isTRUE(control$covFull)) {
+    return("covFull = FALSE has no exact route")
+  }
+  NULL
+}
+
+#' TRUE while the exact-covariance recompute runs, so its nested fit does not recurse
+#' @noRd
+.covExactBusy <- new.env(parent = emptyenv())
+
+#' Install the exact covariance on a `fast = FALSE` FOCEi fit (`covExact`)
+#'
+#' The fit's own covariance step ran the finite-difference stencil (a `fast = FALSE` fit has
+#' no gradient model).  The covariance is recomputed at the converged estimates on the
+#' analytic gradient model (`fast = TRUE`, `covGrad = TRUE`, no outer iteration), which takes R
+#' from the exact sweep Hessian or the central difference of the exact gradient, and S from the
+#' exact scores.  A recompute that did not serve the exact route (`covRGrad`) leaves the
+#' stencil covariance and says why once.
+#' @param fit completed nlmixr2 fit (object or its env)
+#' @param est estimation method string
+#' @return invisibly TRUE if installed
+#' @noRd
+.foceiInstallExactCov <- function(fit, est) {
+  .env <- if (is.environment(fit)) fit else tryCatch(fit$env, error = function(e) NULL)
+  if (!is.environment(.env)) {
+    return(invisible(FALSE))
+  }
+  .control <- tryCatch(.env$foceiControl, error = function(e) NULL)
+  .skip <- .foceiExactCovSkip(fit, est, .control)
+  if (!is.null(.skip)) {
+    if (nzchar(.skip)) {
+      .foceiExactCovSay(.env, .skip)
+    }
+    return(invisible(FALSE))
+  }
+  # the recompute is a zero-iteration fit: a gradient-based outer optimizer keeps `fast` on
+  .control <- .foceiOuterOptSet(.control, "trust")
+  .control$fast <- TRUE
+  .control$covGrad <- TRUE
+  .control$covGradDefault <- TRUE
+  if (isTRUE(.control$sensPruneDefault)) {
+    .control$sensPrune <- TRUE
+  }
+  if (isTRUE(.covExactBusy$on)) {
+    return(invisible(FALSE))
+  }
+  .covExactBusy$on <- TRUE
+  on.exit(.covExactBusy$on <- FALSE, add = TRUE)
+  .r <- tryCatch(.foceiRecomputeCov(fit, est, .control), error = function(e) list(error = conditionMessage(e)))
+  if (is.null(.r$cov) || !isTRUE(.r$extras$covRGrad)) {
+    .why <- if (!is.null(.r$error)) .r$error else "the analytic gradient model does not cover this fit"
+    .foceiExactCovSay(.env, .why)
+    return(invisible(FALSE))
+  }
+  .covInstall(.env, .r$cov, .r$covMethod, what = .r$what, extras = .r$extras, refresh = "none")
+}
+
+#' Say once why the exact covariance was not used and the stencil was kept
+#' @param env fit environment
+#' @param why reason
+#' @return invisibly `NULL`
+#' @noRd
+.foceiExactCovSay <- function(env, why) {
+  assign("covExactNote", why, envir = env)
+  message("covExact: using the finite-difference covariance, ", why)
+  invisible()
+}
+
 #' Do two covariance-method names refer to the same estimator and shape?
 #'
 #' Ignores the `r+`/`|r|`/`s+`/`|s|` correction decorations the native strings
