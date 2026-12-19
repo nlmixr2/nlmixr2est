@@ -126,6 +126,38 @@ nmTest({
     expect_null(.off$n)
   })
 
+  test_that("Laplace sweep Hessian: a bolus with an estimated bioavailability f(depot) keeps the dose-jump derivative", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tf <- 0.5
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        f(depot) <- 1 / (1 + exp(-tf))
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    # (a separate sweep once solved under another model's event sensitivities: the tf entry was off by a factor 6)
+    for (.adj in c(FALSE, TRUE)) {
+      .r <- .lapSweepProbe(one, nlmixr2data::theo_sd, adj = .adj)
+      expect_true(is.matrix(.r$h) && all(is.finite(.r$h)))
+      expect_gte(.r$n, 1L)
+      expect_lt(.rel(.r$h, .r$fd), 1e-4)
+    }
+  })
+
   test_that("Laplace sweep Hessian: saturable elimination, count endpoint, a later bolus and an infusion", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     one <- function() {
