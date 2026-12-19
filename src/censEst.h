@@ -562,56 +562,60 @@ static inline void censDerivPhiScaled(double x, double logD, double *h) {
   const double sc = exp(Rf_dnorm4(x, 0.0, 1.0, 1) - logD);
   h[0] = 0.0; h[1] = sc; h[2] = -x * sc; h[3] = (x * x - 1.0) * sc; h[4] = -(x * x * x - 3.0 * x) * sc;
 }
+// the argument series of the Phi terms: (x - f - df) / sqrt(r + dr), times `sgn`
+static inline CensJet4 censArgJet(double x, const CensJet4 &fS, const CensJet4 &ir, double sgn) {
+  return censJetScale(censJetMul(censJetAdd(censJetConst(x), fS, -1.0), ir), sgn);
+}
+// M2: the density term plus log Phi(+-(lim - f)/sd)
+static inline CensJet4 censRho4M2(double dv, double lim, double r, const CensJet4 &fS, const CensJet4 &rr,
+                                  const CensJet4 &ir) {
+  const CensJet4 t = censJetAdd(censJetConst(dv), fS, -1.0);
+  const double hi[5] = {1.0 / r, -1.0 / (r * r), 2.0 / (r * r * r), -6.0 / (r * r * r * r), 24.0 / (r * r * r * r * r)};
+  const double hl[5] = {log(r), 1.0 / r, -1.0 / (r * r), 2.0 / (r * r * r), -6.0 / (r * r * r * r)};
+  CensJet4 rho = censJetAdd(censJetScale(censJetMul(censJetMul(t, t), censJetCompose(rr, hi)), 0.5),
+                            censJetScale(censJetCompose(rr, hl), 0.5));
+  // lim <= dv: Phi((f - lim)/sd), else Phi((lim - f)/sd)
+  const CensJet4 w = censArgJet(lim, fS, ir, lim <= dv ? -1.0 : 1.0);
+  double hA[5];
+  censDerivA(w.c[0][0], hA);
+  for (int k = 0; k < 5; ++k) hA[k] = -hA[k];   // log Phi = -A
+  return censJetAdd(rho, censJetCompose(w, hA));
+}
+// M4: -(log(Phi(a) - Phi(b)) - log(1 - Phi(b))); a series of NaN when the interval is empty
+static inline CensJet4 censRho4M4(double cens, double dv, double lim, const CensJet4 &fS, const CensJet4 &ir) {
+  const CensJet4 a = censArgJet(dv, fS, ir, cens), b = censArgJet(lim, fS, ir, cens);
+  const double a0 = a.c[0][0], b0 = b.c[0][0];
+  const bool upper = a0 + b0 > 0.0;   // the interval from the tail the two arguments are in: no difference near 1
+  const double la = Rf_pnorm5(a0, 0.0, 1.0, upper ? 0 : 1, 1), lb = Rf_pnorm5(b0, 0.0, 1.0, upper ? 0 : 1, 1);
+  const double logD = a0 > b0 ? (upper ? lb + censLog1mExp(la - lb) : la + censLog1mExp(lb - la)) : R_NaN;
+  if (!R_FINITE(logD)) return censJetScale(censJetConst(1.0), R_NaN);   // (every coefficient NaN)
+  double ha[5], hb[5], hA[5];
+  censDerivPhiScaled(a0, logD, ha);
+  censDerivPhiScaled(b0, logD, hb);
+  const CensJet4 u = censJetAdd(censJetCompose(a, ha), censJetCompose(b, hb), -1.0);   // (D - D0) / D0
+  const double hl[5] = {0.0, 1.0, -1.0, 2.0, -6.0};                                    // log(1 + u)
+  censDerivA(-b0, hA);
+  for (int k = 0; k < 5; ++k) hA[k] = (k % 2 ? 1.0 : -1.0) * hA[k];   // log Phi(-b) = -A(-b), chain sign (-1)^k
+  return censJetAdd(censJetScale(censJetCompose(u, hl), -1.0), censJetCompose(b, hA));
+}
 static inline void censNormalPartials4(double cens, double limDv, double lim, double f, double r, double* out) {
-  const double dv = limDv;
   const int hasFin = (R_FINITE(lim) && !ISNA(lim));
   for (int k = 0; k < 5; ++k) out[k] = R_NaN;
   if (!(r > 0.0) || !R_FINITE(r) || !R_FINITE(f)) return;
-  const CensJet4 x = censJetVar(0.0, 0), rr = censJetVar(r, 1);
+  const CensJet4 rr = censJetVar(r, 1);
+  const double sr = sqrt(r), r2 = r * r;
   // 1/sqrt(r + dr) and the shifted prediction f + df
-  const double sr = sqrt(r);
-  const double hs[5] = {1.0 / sr, -0.5 / (sr * r), 0.75 / (sr * r * r), -1.875 / (sr * r * r * r), 6.5625 / (sr * r * r * r * r)};
+  const double hs[5] = {1.0 / sr, -0.5 / (sr * r), 0.75 / (sr * r2), -1.875 / (sr * r2 * r), 6.5625 / (sr * r2 * r2)};
   const CensJet4 ir = censJetCompose(rr, hs);
-  const CensJet4 fS = censJetAdd(censJetConst(f), x);
-  double hA[5];
+  const CensJet4 fS = censJetAdd(censJetConst(f), censJetVar(0.0, 0));
   CensJet4 rho;
-  if (cens == 0.0 && hasFin) {            // M2: the density term plus log Phi(+-(lim - f)/sd)
-    const CensJet4 t = censJetAdd(censJetConst(dv), fS, -1.0);
-    const double hi[5] = {1.0 / r, -1.0 / (r * r), 2.0 / (r * r * r), -6.0 / (r * r * r * r), 24.0 / (r * r * r * r * r)};
-    const double hl[5] = {log(r), 1.0 / r, -1.0 / (r * r), 2.0 / (r * r * r), -6.0 / (r * r * r * r)};
-    rho = censJetAdd(censJetScale(censJetMul(censJetMul(t, t), censJetCompose(rr, hi)), 0.5),
-                     censJetScale(censJetCompose(rr, hl), 0.5));
-    const double sgn = lim <= dv ? -1.0 : 1.0;   // lim <= dv: Phi((f - lim)/sd), else Phi((lim - f)/sd)
-    const CensJet4 w = censJetScale(censJetMul(censJetAdd(censJetConst(lim), fS, -1.0), ir), sgn);
-    censDerivA(w.c[0][0], hA);
-    for (int k = 0; k < 5; ++k) hA[k] = -hA[k];   // log Phi = -A
-    rho = censJetAdd(rho, censJetCompose(w, hA));
-  } else if (hasFin) {                    // M4: -(log(Phi(a) - Phi(b)) - log(1 - Phi(b)))
-    const CensJet4 a = censJetScale(censJetMul(censJetAdd(censJetConst(dv), fS, -1.0), ir), cens);
-    const CensJet4 b = censJetScale(censJetMul(censJetAdd(censJetConst(lim), fS, -1.0), ir), cens);
-    const double a0 = a.c[0][0], b0 = b.c[0][0];
-    if (!(a0 > b0)) return;
-    double logD;   // the interval from the tail the two arguments are in: no difference of two numbers near 1
-    if (a0 + b0 > 0.0) {
-      const double lb = Rf_pnorm5(b0, 0.0, 1.0, 0, 1), la = Rf_pnorm5(a0, 0.0, 1.0, 0, 1);
-      logD = lb + censLog1mExp(la - lb);
-    } else {
-      const double la = Rf_pnorm5(a0, 0.0, 1.0, 1, 1), lb = Rf_pnorm5(b0, 0.0, 1.0, 1, 1);
-      logD = la + censLog1mExp(lb - la);
-    }
-    if (!R_FINITE(logD)) return;
-    double ha[5], hb[5];
-    censDerivPhiScaled(a0, logD, ha);
-    censDerivPhiScaled(b0, logD, hb);
-    const CensJet4 u = censJetAdd(censJetCompose(a, ha), censJetCompose(b, hb), -1.0);   // (D - D0) / D0
-    const double hl[5] = {0.0, 1.0, -1.0, 2.0, -6.0};                                    // log(1 + u)
-    const CensJet4 logDs = censJetCompose(u, hl);
-    censDerivA(-b0, hA);
-    for (int k = 0; k < 5; ++k) hA[k] = (k % 2 ? 1.0 : -1.0) * hA[k];   // log Phi(-b) = -A(-b), chain sign (-1)^k
-    const CensJet4 logQ = censJetCompose(censJetScale(b, 1.0), hA);
-    rho = censJetAdd(censJetScale(logDs, -1.0), logQ);
+  if (cens == 0.0 && hasFin) {
+    rho = censRho4M2(limDv, lim, r, fS, rr, ir);
+  } else if (hasFin) {
+    rho = censRho4M4(cens, limDv, lim, fS, ir);
   } else {                                // M3: -log Phi(cens (dv - f)/sd)
-    const CensJet4 a = censJetScale(censJetMul(censJetAdd(censJetConst(dv), fS, -1.0), ir), cens);
+    const CensJet4 a = censArgJet(limDv, fS, ir, cens);
+    double hA[5];
     censDerivA(a.c[0][0], hA);
     rho = censJetCompose(a, hA);
   }
