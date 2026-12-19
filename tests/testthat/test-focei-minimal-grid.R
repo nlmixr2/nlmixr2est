@@ -275,19 +275,26 @@ nmTest({
   test_that("only the optimizers that read the analytic outer Hessian ask for it", {
     .w <- function(.ctl) {
       .ui <- rxode2::rxUiDecompress(nlmixr2(.mgModel))
+      # the data facts the sweep plan reads (a fit sets them from its data): an ordinary dosing data set
+      .ctl$hessianSweepFacts <- list(evBad = FALSE, ss = FALSE, evPairs = FALSE)
       assign("control", .ctl, envir = .ui)
       .foceiOuterWantsHessian(.ui)
     }
     .custom <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       list(x = par, convergence = 0L, message = "custom")
     }
-    expect_false(.w(foceiControl(fast = TRUE, outerOpt = "trust")))
+    # "auto" reads the exact Hessian when the sweep (the default) serves the fit, else it is the BFGS update
+    withr::with_options(
+      list(nlmixr2est.outerHessianSweep = FALSE),
+      expect_false(.w(foceiControl(fast = TRUE, outerOpt = "trust")))
+    )
     expect_true(.w(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "hybrid")))
     expect_false(.w(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "hybrid")))
     withr::with_options(
       list(nlmixr2est.outerHessianSweep = TRUE),
       expect_true(.w(foceiControl(fast = TRUE, outerOpt = "trust")))
     )
+    expect_true(.w(foceiControl(fast = TRUE, outerOpt = "trust")))
     expect_true(.w(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "analytic")))
     expect_true(.w(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "analytic")))
     expect_true(.w(foceiControl(fast = TRUE, outerOpt = .custom, outerTrustHessian = "bfgs")))
@@ -310,7 +317,17 @@ nmTest({
     .trust <- .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "analytic"))
     expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c"))))
     expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))))
-    expect_identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "analytic")))
+    # nlminb builds the full grid; trust with the sweep (the default) builds the minimal grid and the sweep
+    # companion: two models, two keys.  With the sweep off both read the same full-grid Hessian model.
+    expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "analytic"))))
+    withr::with_options(list(nlmixr2est.outerHessianSweep = FALSE), {
+      .t0 <- .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "analytic"))
+      expect_identical(.t0, .dg(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "analytic")))
+      expect_identical(
+        .dg(foceiControl(fast = TRUE, outerOpt = "trust")),
+        .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))
+      )
+    })
     expect_identical(
       .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")),
       .dg(foceiControl(fast = TRUE, outerOpt = "nlminb"))
@@ -320,10 +337,11 @@ nmTest({
       .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))
     )
     expect_identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "hybrid")))
-    expect_identical(
+    # "auto" is the sweep Hessian by default: it keys apart from the BFGS update
+    expect_false(identical(
       .dg(foceiControl(fast = TRUE, outerOpt = "trust")),
       .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))
-    )
+    ))
   })
 
   test_that("the analytic outer Hessian agrees with finite differences of the analytic gradient, also after a gradient-only fit of the model", {
