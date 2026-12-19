@@ -118,6 +118,19 @@ nmTest({
     .expectAdjIsFwd(.g)
   })
 
+  # rxode2's sensitivity fingerprint (rx__sensEvFp__) belongs to the first-order layout: the augmented model must not
+  # carry it, or rxode2 refuses the adjoint states and the fit silently falls back to the forward route
+  test_that("the Laplace adjoint model is served (nAdjSeeded > 0), not refused by the sensitivity fingerprint", {
+    .skipAdj()
+    .th <- nlmixr2data::theo_sd
+    .th <- .th[.th$ID <= 4, ]
+    .g <- .grads(.gaussMod, .th)
+    .expectAdjIsFwd(.g)
+    .m <- .fitMsg(.gaussMod, .th, .ctl(TRUE, iter = 1L))
+    expect_gt(.m$fit$env$nAdjSeeded, 0L)
+    expect_false(any(grepl("other .*d/dt|pruned sensitivities", .m$msg)))
+  })
+
   # a covariate coefficient on a mu-referenced parameter (its entry is the covariate times the eta's score) and one
   # structural parameter without a random effect (a swept quadrature)
   test_that("the Laplace adjoint gradient is the forward Laplace gradient (covariate coefficient)", {
