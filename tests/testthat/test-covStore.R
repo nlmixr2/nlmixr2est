@@ -163,6 +163,7 @@ nmTest({
   }
 
   test_that("a theta-only covariance request reads what the fit's covariance step computed", {
+    withr::local_options(list(nlmixr2est.covExact = FALSE)) # the stencil route is the subject
     skip_on_cran()
     .f <- .nlmixr(
       .storeOneCmt,
@@ -187,6 +188,7 @@ nmTest({
   })
 
   test_that("a full-shape request reads the stored full stage and gives the fit's own result", {
+    withr::local_options(list(nlmixr2est.covExact = FALSE)) # the stencil route is the subject
     skip_on_cran()
     .f <- .nlmixr(
       .storeOneCmt,

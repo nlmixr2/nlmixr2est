@@ -551,6 +551,7 @@ nmTest({
   }
 
   test_that("a finite-difference setCov() is the covariance of the fit's marginal likelihood", {
+    withr::local_options(list(nlmixr2est.covExact = FALSE)) # the stencil route is the subject
     # setCov() reproduces the covariance a fit with that covMethod computes while it is
     # estimated: the estimates are the same (the covariance step does not change them),
     # and both start every leg from the fit's ETAs optimized again at the covariance
@@ -606,6 +607,7 @@ nmTest({
   })
 
   test_that("the post-fit mu recompute differentiates the marginal likelihood", {
+    withr::local_options(list(nlmixr2est.covExact = FALSE)) # the stencil route is the subject
     .ctl <- foceiControl(print = 0, calcTables = FALSE)
     .mf <- suppressWarnings(nlmixr2(.oneCmt, nlmixr2data::theo_sd, est = "mfocei", control = .ctl))
     expect_identical(.mf$covMethod, "r,s (full)")
