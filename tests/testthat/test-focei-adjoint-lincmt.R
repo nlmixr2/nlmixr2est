@@ -123,9 +123,13 @@ test_that("adjointGrad serves linCmt() models: the gradient equals the forward o
 test_that("adjointGrad declines visibly for an eta on F and a non-mu-referenced theta of a linCmt() model", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
+  # (volume has its own eta here, so only the modeled bioavailability can decline the first model)
   .fEta <- function() {
-    ini({ tcl <- 1; tv <- 3.45; tf <- 0.4; eta.cl ~ 0.3; eta.f ~ 0.1; add.sd <- 0.7 })
-    model({ cl <- exp(tcl + eta.cl); v <- exp(tv); cp <- linCmt(); f(central) <- expit(tf + eta.f); cp ~ add(add.sd) })
+    ini({ tcl <- 1; tv <- 3.45; tf <- 0.4; eta.cl ~ 0.3; eta.v ~ 0.1; eta.f ~ 0.1; add.sd <- 0.7 })
+    model({
+      cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); f(central) <- expit(tf + eta.f)
+      cp ~ add(add.sd)
+    })
   }
   .nonMu <- function() {
     ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; add.sd <- 0.7 })
@@ -133,11 +137,15 @@ test_that("adjointGrad declines visibly for an eta on F and a non-mu-referenced 
   }
   .d <- .dat(FALSE, FALSE)
   .d$CMT <- 1
-  for (.m in list(.fEta, .nonMu)) {
+  for (.cs in list(
+    list(.fEta, "a modeled dose with the linCmt\\(\\) costate sweep"),
+    list(.nonMu, "not mu-referenced")
+  )) {
+    .m <- .cs[[1]]
     .ui <- rxode2::rxode2(.m)
     .ok <- .foceiLinCmtAdjOk(.ui)
     expect_false(isTRUE(.ok))
-    expect_true(nzchar(attr(.ok, "reason")))
+    expect_match(attr(.ok, "reason"), .cs[[2]])
     # through an actual fit: a visible message with the reason, and the forward gradient
     .msg <- character(0)
     .a <- withCallingHandlers(
@@ -333,7 +341,7 @@ test_that("adjointGrad keeps the forward gradient, visibly, for reset records an
   for (.cs in list(
     list("EVID 4", .reset(4), "reset"),
     list("EVID 3", .reset(3), "reset"),
-    list("SS = 1", .ss(.d1), "declined"),
+    list("SS = 1", .ss(.d1), "steady-state doses"),
     list("overlapping infusions", .over, "declined")
   )) {
     .msg <- character(0)
@@ -373,4 +381,118 @@ test_that("back-to-back infusions give the forward gradient (rxode2 serves or de
   .f <- .gr(.m, .d, FALSE)
   .a <- .gr(.m, .d, TRUE)
   expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8)
+})
+
+# review of #2225 (second round)
+test_that("the linCmt() sweep declines every dose-history function rxode2 treats as time-varying", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
+  .fns <- get(".rxToSEDualVarFunction", envir = asNamespace("rxode2"))
+  expect_gt(length(.fns), 0L)
+  for (.fn in .fns) {
+    .m <- eval(parse(
+      text = sprintf(
+        "function() {
+        ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+        model({ cl <- exp(tcl + eta.cl) * (1 + 0.05 * %s()); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
+      }",
+        .fn
+      )
+    ))
+    # (a name in the list that rxode2's parser does not accept in a model cannot appear in one)
+    .ui <- tryCatch(rxode2::rxode2(.m), error = function(e) NULL)
+    if (is.null(.ui)) {
+      next
+    }
+    .r <- .foceiLinCmtAdjOk(.ui)
+    expect_false(isTRUE(.r), label = .fn)
+    expect_match(attr(.r, "reason"), "time-varying linCmt\\(\\) parameter", label = .fn)
+  }
+})
+
+test_that("the linCmt() sweep declines the kernels without the first-order carry and the same-time seeds", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the linCmt() costate entry points")
+  skip_if_not(isTRUE(.foceiLinCmtDriverOk()), "rxode2 without the linCmt() driver seed sets")
+  for (.caps in list(character(0), "sameTimeObs", "etaOrder1")) {
+    withr::local_options(nlmixr2est.lincmtKernelCaps = .caps)
+    .ok <- .foceiLinCmtAdjOk()
+    expect_false(isTRUE(.ok))
+    expect_match(attr(.ok, "reason"), "first-order eta carry or the seeding of observations at dose times")
+  }
+  withr::local_options(nlmixr2est.lincmtKernelCaps = c("etaOrder1", "sameTimeObs"))
+  expect_true(isTRUE(.foceiLinCmtAdjOk()))
+})
+
+test_that("adjointGrad declines peripheral doses and steady-state doses, and serves observations at dose times", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
+  .iv2 <- function() {
+    ini({
+      tcl <- 1; tv <- 3.45; tq <- 0.5; tvp <- 3.9
+      eta.cl ~ 0.3; eta.v ~ 0.1; eta.q ~ 0.15; eta.vp ~ 0.2
+      add.sd <- 0.7
+    })
+    model({
+      cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); q <- exp(tq + eta.q); vp <- exp(tvp + eta.vp)
+      cp <- linCmt(); cp ~ add(add.sd)
+    })
+  }
+  .iv1 <- function() {
+    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+    model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
+  }
+  .d1 <- .dat(FALSE, FALSE)
+  .d1$CMT <- 1
+  .per <- .d1
+  .per$CMT[.per$EVID == 1] <- 2
+  .ss <- .d1
+  .ss$SS <- ifelse(.ss$EVID == 1, 1, 0)
+  .ss$II <- ifelse(.ss$EVID == 1, 12, 0)
+  .ssInf <- .dat(FALSE, TRUE)
+  .ssInf$CMT <- 1
+  .ssInf$SS <- ifelse(.ssInf$EVID == 1, 1, 0)
+  .ssInf$II <- ifelse(.ssInf$EVID == 1, 12, 0)
+  for (.cs in list(
+    list("peripheral bolus", .iv2, .per, "other than the depot or central"),
+    list("SS bolus", .iv1, .ss, "steady-state doses"),
+    list("SS infusion", .iv1, .ssInf, "steady-state doses")
+  )) {
+    .msg <- character(0)
+    .a <- withCallingHandlers(
+      .gr(.cs[[2]], .cs[[3]], TRUE),
+      message = function(c) {
+        .msg <<- c(.msg, conditionMessage(c))
+        invokeRestart("muffleMessage")
+      }
+    )
+    .f <- .gr(.cs[[2]], .cs[[3]], FALSE)
+    expect_true(any(grepl(.cs[[4]], .msg, fixed = TRUE)), label = .cs[[1]])
+    expect_equal(.a$g, .f$g, tolerance = 1e-8, label = .cs[[1]])
+    expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L, label = .cs[[1]])
+  }
+  # an observation at the time of a bolus: at the first record time, in the middle, and after a terminal bolus
+  .at <- function(when) {
+    do.call(
+      rbind,
+      lapply(split(.d1, .d1$ID), function(x) {
+        .o <- x[2, ]
+        .o$TIME <- when
+        .o$DV <- 3.3
+        if (when == 0) {
+          return(rbind(x[1, ], .o, x[-1, ]))
+        }
+        .y <- x[1, ]
+        .y$TIME <- when
+        .z <- rbind(x[x$TIME < when | x$EVID == 1, ], .y, .o, x[x$TIME > when, ])
+        .z[order(.z$TIME, -.z$EVID), ]
+      })
+    )
+  }
+  for (.when in c(0, 6, 24)) {
+    .d <- .at(.when)
+    .f <- .gr(.iv1, .d, FALSE)
+    .a <- .gr(.iv1, .d, TRUE)
+    expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = paste("obs at bolus time", .when))
+  }
 })

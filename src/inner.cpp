@@ -24037,6 +24037,16 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
     } else if (ev >= 100) { doseRec.push_back(i); doseInf.push_back(0); }
   }
   const int nobs = (int)obsRow.size();
+  // a bolus at the last time of the subject, with an observation behind it: no tape row follows the bolus, so the
+  // amount it adds (and its volume derivative) is not in the tape. Refused (the forward gradient serves the subject)
+  {
+    const int nAll = ind->n_all_times;
+    const double tLast = nAll > 0 ? getTime(ind->ix[nAll - 1], ind) : 0.0;
+    for (size_t j = 0; j < doseRec.size(); ++j) {
+      if (doseInf[j] != 0 || getTime(ind->ix[doseRec[j]], ind) != tLast) continue;
+      for (int o = 0; o < nobs; ++o) if (obsRow[(size_t)o] > doseRec[j]) return 0;
+    }
+  }
   std::vector<double> seeds((size_t)nSet * nobs * nOut, 0.0);
   if (nobs == 0 || nSl == 0 || adjCbSeed(cSub, nobs, G.adjNbase, G.adjNp, seeds.data(), X, S, ok) != nSet) return 0;
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];

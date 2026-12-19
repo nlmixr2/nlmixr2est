@@ -56,6 +56,34 @@
   )
 }
 
+#' Does the installed rxode2lincmt kernel have the fixes the linCmt() sweep relies on?
+#'
+#' Two kernel behaviours are not visible from its entry points: the first-order carry selector (`which1 = -29`,
+#' which an older kernel sends into the ordinary row solve) and the seeding of an observation that has no tape row
+#' of its own (at a dose record or an infusion stop; an older kernel drops its seed).  rxode2lincmt reports them in
+#' `.linCmtCapabilities()`; a kernel without the function (or without a name) is declined.
+#' `options(nlmixr2est.lincmtKernelCaps)` (a character vector) overrides the answer, for tests.
+#' @return logical; FALSE carries the reason in `attr(, "reason")`
+#' @noRd
+.foceiLinCmtKernelOk <- function() {
+  .o <- getOption("nlmixr2est.lincmtKernelCaps")
+  .caps <- if (is.character(.o)) {
+    .o
+  } else {
+    tryCatch(
+      get0(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), mode = "function", inherits = FALSE)(),
+      error = function(e) character(0)
+    )
+  }
+  if (all(c("etaOrder1", "sameTimeObs") %in% .caps)) {
+    return(TRUE)
+  }
+  structure(
+    FALSE,
+    reason = "the installed rxode2lincmt lacks the first-order eta carry or the seeding of observations at dose times (it needs rxode2lincmt PR 60 at 516713e or later)"
+  )
+}
+
 #' Does the installed rxode2's linCmt() driver serve seed sets and the second-order slot terms?
 #'
 #' An rxode2 with the driver slots 149/150 but without `nSet` / `aSeed` / `g` / `d2slot` in `rxLcAdjReq` would read
@@ -112,6 +140,10 @@
     return(.e)
   }
   .e <- .foceiLinCmtDriverOk()
+  if (!isTRUE(.e)) {
+    return(.e)
+  }
+  .e <- .foceiLinCmtKernelOk()
   if (!isTRUE(.e)) {
     return(.e)
   }
@@ -197,6 +229,14 @@
   .f$dose <- .foceiAdjointDoseKinds(data)
   .f$states <- tryCatch(rxode2::rxModelVars(ui)$state, error = function(e) character(0))
   .f$doseCmt <- .foceiAdjointDoseKindsByCmt(data, .f$states)
+  # linCmt() costate sweep: the compartments the dose records go into (NA: the default compartment)
+  .f$lcDoseCmt <- if (is.null(.rd)) {
+    ".unknown"
+  } else {
+    .e <- .foceiEventFrame(data)
+    .dr <- !is.na(.e[["EVID"]]) & (.e[["EVID"]] == 1 | .e[["EVID"]] == 4 | .e[["EVID"]] > 100)
+    unique(.foceiAdjointRecordCmt(.e, .f$states)[.dr])
+  }
   .f$nEndpoints <- tryCatch(nrow(ui$predDf), error = function(e) NA_integer_)
   # replace / multiply records set a state, not its tangents (rx_as_*, base states of the adjoint model): declined
   # even where rxode2's pair rows cross them for the sweep
@@ -246,6 +286,30 @@
   )
 }
 
+#' The compartment of every record of the data, by name
+#'
+#' `CMT` (a number or a name), or the hundreds digits of a classic `EVID`; `NA` for a record without a compartment
+#' (no `CMT`: the default compartment) and `.unknown` for one that cannot be named (a number beyond the states,
+#' an unknown name).
+#' @param rd event data frame with upper-case names ([.foceiEventFrame()])
+#' @param states the model's states, in compartment-number order
+#' @return character vector, one per row
+#' @noRd
+.foceiAdjointRecordCmt <- function(rd, states) {
+  .cmt <- if ("CMT" %in% names(rd)) trimws(as.character(rd[["CMT"]])) else rep(NA_character_, nrow(rd))
+  .cmt[!is.na(.cmt) & !nzchar(.cmt)] <- NA_character_
+  .num <- suppressWarnings(as.integer(.cmt))
+  # a classic EVID (> 100) carries its compartment in the hundreds (and 100000s) digits
+  .evid <- if ("EVID" %in% names(rd)) suppressWarnings(as.numeric(rd[["EVID"]])) else rep(NA_real_, nrow(rd))
+  .cls <- !is.na(.evid) & .evid > 100
+  .num[.cls] <- as.integer((.evid[.cls] %/% 100) %% 100 + 100 * (.evid[.cls] %/% 100000))
+  .cmt[.cls] <- NA_character_
+  .byNum <- !is.na(.num) & .num >= 1L & .num <= length(states)
+  .cmt[.byNum] <- states[.num[.byNum]]
+  .cmt[(!is.na(.cmt) | .cls) & !(.cmt %in% states)] <- ".unknown"
+  .cmt
+}
+
 #' The dose kinds of the data, by dosing compartment
 #'
 #' `.foceiAdjointDoseKinds()` of the dose records into each compartment (`CMT`, or the digits of a classic `EVID`);
@@ -260,16 +324,8 @@
   if (is.null(.rd)) {
     return(NULL)
   }
-  .cmt <- if ("CMT" %in% names(.rd)) trimws(as.character(.rd[["CMT"]])) else rep(NA_character_, nrow(.rd))
-  .num <- suppressWarnings(as.integer(.cmt))
-  # a classic EVID (> 100) carries its compartment in the hundreds (and 100000s) digits
-  .evid <- if ("EVID" %in% names(.rd)) suppressWarnings(as.numeric(.rd[["EVID"]])) else rep(NA_real_, nrow(.rd))
-  .cls <- !is.na(.evid) & .evid > 100
-  .num[.cls] <- as.integer((.evid[.cls] %/% 100) %% 100 + 100 * (.evid[.cls] %/% 100000))
-  .cmt[.cls] <- NA_character_
-  .byNum <- !is.na(.num) & .num >= 1L & .num <= length(states)
-  .cmt[.byNum] <- states[.num[.byNum]]
-  .cmt[is.na(.cmt) | !(.cmt %in% states)] <- ".unknown"
+  .cmt <- .foceiAdjointRecordCmt(.rd, states)
+  .cmt[is.na(.cmt)] <- ".unknown"
   lapply(split(seq_len(nrow(.rd)), factor(.cmt, levels = unique(.cmt))), function(.i) {
     .foceiAdjointDoseKinds(.rd[.i, , drop = FALSE])
   })
@@ -478,6 +534,20 @@
     linCmtEvents = function(x) {
       if (.foceiUsesLinCmt(x$ui) && isTRUE(x$facts$evLc)) {
         "a linCmt() model with reset (EVID 3/4), replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records is not covered"
+      }
+    },
+    # the costate sweep puts every dose that is not into the depot into the central compartment, and its tape has
+    # no derivative of the steady-state starting amount
+    linCmtDoses = function(x) {
+      if (!.foceiUsesLinCmt(x$ui)) {
+        return(NULL)
+      }
+      if (isTRUE(x$facts$anySs)) {
+        return("a linCmt() model with steady-state doses is not covered")
+      }
+      .ok <- c(NA_character_, intersect(c("depot", "central"), x$facts$states))
+      if (!all(x$facts$lcDoseCmt %in% .ok)) {
+        "a linCmt() model with doses into a compartment other than the depot or central is not covered"
       }
     },
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
