@@ -739,6 +739,8 @@ struct focei_options {
   // leg did not solve or only solved after loosening (gradDirectFdLegs).
   int nOuterFdFitTol = 0;
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
+  int etaPolishWhy = 0;        // first reason the in-inner eta polish declined (innerEtaPolishWhy), 0 none
+  int nEtaPolish = 0;          // objective evaluations the in-inner polish ran
   int adjRefusedSite = 0;      // the adjoint solve's decline site (a subject rxode2 refused at run time, ...)
   int adjRefusedSubjects = 0;  // the subjects it refused in that call
   // rxode2's reversal check over the fit (subjects of every adjoint solve): those that needed it, those it verified,
@@ -8513,6 +8515,11 @@ int foceiCalcGradGet() {
 }
 
 // Was the outer optimizer just ended because its first gradient was not analytic?
+//[[Rcpp::export(".foceiEtaPolishWhy")]]
+int foceiEtaPolishWhyGet() {
+  return op_focei.nEtaPolish > 0 ? 0 : op_focei.etaPolishWhy;   // only a polish that never ran
+}
+
 //[[Rcpp::export(".foceiOuterDeclined")]]
 bool foceiOuterDeclinedGet() {
   return op_focei.outerDeclined != 0;
@@ -14025,6 +14032,8 @@ Environment foceiOuter(Environment e){
   op_focei.nOuterFdFitTol=0;
   op_focei.nAdjSeeded=0;
   op_focei.adjRefusedSite=0;
+  op_focei.etaPolishWhy=0;
+  op_focei.nEtaPolish=0;
   op_focei.adjRefusedSubjects=0;
   op_focei.nAdjChkNeed=0; op_focei.nAdjChkVerified=0; op_focei.nAdjChkRetight=0; op_focei.nAdjChkFailed=0;
   op_focei.adjChkFailedIds.clear(); op_focei.outerFdFitTol=0;
@@ -22709,29 +22718,50 @@ static bool innerPolishMatches(const std::vector<double> &thVals, const arma::ma
 // objective and the analytic gradient are then both taken at the same eta-hat, which is the
 // mode to ebeTol or to the solve's noise floor -- no gradient-side polish remains.  Only for
 // fits whose analytic gradient can use it; other routes keep the inner's etas.
-// Fit-level conditions for the in-inner polish (no solve needed to decide)
-static bool innerEtaPolishFitOk(const FoceiGradPooledSetup &G, bool isFoce) {
-  if (_etaPolish == 0 || op_focei.fast == 0 || !op_foceiFitEnvSet || !gradInnerScore) return false;
+// Why the in-inner polish did not apply (first reason of the fit; 0 = it applies), for fit$env$declines
+//   1 no inner score   2 external likelihood contribution or penalty
+//   3 no pooled setup, no etas, FO, mixture, no inner iterations or frozen ODE   4 FOCE+ (its own refinement)
+//   5 the ODE swap cannot pool   6 no outer lhs   7 lhs width / cube columns   8 censoring or limits
+static int innerEtaPolishWhy(int code) {
+  if (code > 0 && op_focei.etaPolishWhy == 0) op_focei.etaPolishWhy = code;
+  return code;
+}
+
+// The fit-level shape conditions of the polish: 0 ok, 3 not covered, 4 FOCE+
+static int innerEtaPolishShapeWhy(const FoceiGradPooledSetup &G, bool isFoce) {
+  if (!G.ok || inds_focei == NULL) return 3;
+  if (op_focei.neta <= 0 || G.neta != op_focei.neta || op_focei.fo) return 3;
+  if (op_focei.mixIdxN != 0 || op_focei.maxInnerIterations <= 0 || op_focei.freezeOde) return 3;
+  return (isFoce && G.foceType == 1) ? 4 : 0;   // foce+: the inner's own exact refinement
+}
+
+// Fit-level conditions for the in-inner polish (no solve needed to decide):
+// -1 not asked for, 0 ok, else the reason code
+static int innerEtaPolishFitWhy(const FoceiGradPooledSetup &G, bool isFoce) {
+  if (_etaPolish == 0 || op_focei.fast == 0) return -1;   // not asked for (it belongs to fast)
+  if (!op_foceiFitEnvSet || !gradInnerScore) return 1;
   // an external likelihood contribution or subject penalty moves the inner score in a way
   // the augmented model does not see (#1051): the analytic gradient declines, and so does this
-  if (nlmixrContribBreaksAnalyticGrad()) return false;
-  if (!G.ok || inds_focei == NULL) return false;
-  if (op_focei.neta <= 0 || G.neta != op_focei.neta || op_focei.fo) return false;
-  if (op_focei.mixIdxN != 0 || op_focei.maxInnerIterations <= 0 || op_focei.freezeOde) return false;
-  return !(isFoce && G.foceType == 1);   // foce+: the inner's own exact refinement
+  if (nlmixrContribBreaksAnalyticGrad()) return 2;
+  return innerEtaPolishShapeWhy(G, isFoce);
+}
+
+static bool innerEtaPolishFitOk(const FoceiGradPooledSetup &G, bool isFoce) {
+  if (_etaPolish == 0) return false;
+  return innerEtaPolishWhy(innerEtaPolishFitWhy(G, isFoce)) == 0;
 }
 
 // The solving options when the in-inner polish applies to this fit and point, else NULL
 static rx_solving_options *innerEtaPolishGate(const FoceiGradPooledSetup &G, bool isFoce) {
   if (!innerEtaPolishFitOk(G, isFoce)) return NULL;
-  if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return NULL;
-  if (op_focei.vaeOuterNlhs <= 0 || rxVaeOuter.calc_lhs == NULL) return NULL;
+  if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) { innerEtaPolishWhy(5); return NULL; }
+  if (op_focei.vaeOuterNlhs <= 0 || rxVaeOuter.calc_lhs == NULL) { innerEtaPolishWhy(6); return NULL; }
   rx = getRxSolve_();
   if (rx == NULL) return NULL;
   rx_solving_options *op = getSolvingOptions(rx);
-  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op)) return NULL;
-  if (!outerColsWithin(G, odeSwapNlhs(odeSlotOuter))) return NULL;
-  if (G.isLL && (hasRxCens(rx) || hasRxLimit(rx))) return NULL;
+  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op) ||
+      !outerColsWithin(G, odeSwapNlhs(odeSlotOuter))) { innerEtaPolishWhy(7); return NULL; }
+  if (G.isLL && (hasRxCens(rx) || hasRxLimit(rx))) { innerEtaPolishWhy(8); return NULL; }
   return op;
 }
 
@@ -22823,6 +22853,7 @@ static void innerEtaPolish() {
   const bool isFoce = !G.isLL && G.interaction == 0;
   rx_solving_options *op = innerEtaPolishGate(G, isFoce);
   if (op == NULL) return;
+  op_focei.nEtaPolish++;
   const int nsub = (int)getRxNsub(rx), neta = G.neta;
   const int cores = getOpCores(op);
   std::vector<double> thVals(op_focei.fullTheta, op_focei.fullTheta + op_focei.ntheta);

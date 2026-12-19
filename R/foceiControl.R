@@ -131,6 +131,9 @@
   "covGradDefault",
   # TRUE when sensPrune was defaulted, so it follows fast
   "sensPruneDefault",
+  # the routes that declined, route to reason (.foceiDecline(), R/foceiDecline.R): kept on the ui during
+  # set-up, so a control rebuilt from it (the refits) must accept it
+  "declines",
   # the built rx_prior_spec_t* external pointer
   # (.nlmixr2BuildPriorSpec(), R/priors.R); not a formal
   # argument, not deparseable/comparable, and rebuilt fresh
