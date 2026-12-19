@@ -63,6 +63,13 @@ test_that(".foceiZeroGuard adds FOCEi's zero rule after the residual SD", {
   for (.v in c(-1, -1e-300, -0, 0, 1e-300, .fl / 2, .fl * (1 - 1e-15), .fl, .fl * (1 + 1e-15), 1e-5, 0.2, 1e30, Inf)) {
     expect_identical(.ev(.v), .old(.v, .fl), info = format(.v))
   }
+  # NaN passes through the old rule (every comparison with NaN is false in the model code)
+  expect_true(is.na(.ev(NaN)))
+  # -Inf: the old rule gave 1; the linear form gives NaN (0 * -Inf).  It cannot be reached: the
+  # value is a standard deviation (sqrt of a square) or a power of a prediction, never -Inf,
+  # and a branch-free clamp of v would need max()/ifelse(), which symengine differentiates
+  # into unevaluated Derivative() terms.
+  expect_true(is.nan(.ev(-Inf)))
   expect_equal(.ev(0), 1)
   expect_equal(.ev(1e-30), sqrt(.foceiRFloor))
   expect_equal(.ev(0.2), 0.2)
@@ -89,7 +96,7 @@ test_that("the zero guard adds no derivative text to the sensitivities (#1625)",
     })
   }))
   .ui$control <- nlmControl()
-  .g <- .foceiZeroGuard(list(quote(rx_rll_ ~ sqrt((f * prop.sd)^2))), .ui)
+  .g <- .foceiZeroGuard(list(quote(rx_rll_ ~ f * prop.sd)), .ui)
   .txt <- paste(
     c("f = a*exp(eta)", vapply(.g, function(x) paste(gsub("~", "=", deparse(x)), collapse = ""), ""), "y = rx_rll_"),
     collapse = "\n"
@@ -97,6 +104,18 @@ test_that("the zero guard adds no derivative text to the sensitivities (#1625)",
   .s <- rxode2::rxS(.txt)
   .d <- symengine::D(symengine::D(symengine::D(.s$y, "eta"), "eta"), "eta")
   expect_false(grepl("Derivative(", as.character(.d), fixed = TRUE))
+  # the mask itself: with the switches off the derivative is the unguarded one, with them on it is 0
+  .d1 <- symengine::D(symengine::D(symengine::D(.s$y, "eta"), "eta"), "eta")
+  .sw <- grep("^rx_hs_", symengine::free_symbols(.d1), value = TRUE)
+  expect_gt(length(.sw), 0L)
+  .at <- function(val) {
+    .l <- stats::setNames(rep(list(symengine::S(as.character(val))), length(.sw)), .sw)
+    .l <- c(.l, list(a = symengine::S("1"), eta = symengine::S("0"), prop.sd = symengine::S("0.1")))
+    as.numeric(as.character(symengine::evalf(do.call(symengine::subs, c(list(.d1), .l)))))
+  }
+  # f = a * exp(eta), rx_rll_ = f * prop.sd: third derivative in eta at eta = 0 is a * prop.sd
+  expect_equal(.at(0), 0.1)
+  expect_equal(.at(1), 0)
 })
 
 nmTest({
