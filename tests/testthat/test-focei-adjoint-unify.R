@@ -96,6 +96,10 @@ nmTest({
           # (a conditional determinant Hessian is not covered by the adjoint: two models there, and the objective is the same)
           if (is.null(.o$detHessian)) {
             expect_identical(.dll(.on$env$foceiModel$inner), .dll(.on$env$foceiModel$outer))
+          } else {
+            # the decline is real: no adjoint seeding, and the inner and outer models stay two (the guard holds)
+            expect_false(isTRUE(.on$env$nAdjSeeded > 0L))
+            expect_false(identical(.dll(.on$env$foceiModel$inner), .dll(.on$env$foceiModel$outer)))
           }
           expect_equal(.on$objf, .off$objf, tolerance = 1e-10)
           expect_equal(unname(.on$theta), unname(.off$theta), tolerance = 1e-6)

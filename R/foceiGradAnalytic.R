@@ -1054,8 +1054,13 @@ rxUiGet.foceiOuter <- function(x, ...) {
   if (!is.null(.am) && !is.null(.why)) {
     .am$adjWhy <- .why
   }
-  if (!is.null(.am) && .swServes && !is.null(.am$hs)) {
-    .am$adjSweepServes <- TRUE
+  if (!is.null(.am) && .swServes) {
+    # the sweep serves the gradients only when its companion loads: otherwise the build-time guards decline the adjoint
+    if (!is.null(.am$hs) && !is.null(.foceiHessianSweepSetup(.am))) {
+      .am$adjSweepServes <- TRUE
+    } else if (is.null(.am$adjWhy)) {
+      .am$adjWhy <- "the sweep model's companion did not load"
+    }
   }
   .am
 }

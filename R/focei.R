@@ -4925,6 +4925,19 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   } else {
     tryCatch(.foceiAdjointSweepModel(ui), error = function(e) NULL)
   }
+  # a fit that reads the exact Hessian (a custom optimizer) and asked for the sweep, whose own model declined: the
+  # adjoint model has no full second-order grid, so the fit starts again as the forward fit (main's exact Hessian)
+  if (
+    !.skipOuter &&
+      is.null(.sweepAm) &&
+      !is.null(.outerAm$adj) &&
+      !isTRUE(.outerAm$adjSweepServes) &&
+      .foceiOuterWantsHessian(ui) &&
+      isTRUE(.foceiHessianSweepPlan(ui)$ask)
+  ) {
+    .outerAm$adj <- NULL
+    .outerAm$adjWhy <- "the sweep Hessian declined, and the adjoint model carries no second-order grid"
+  }
   if (!is.null(.undoOuter)) {
     .undoOuter()
   }
@@ -5437,7 +5450,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
         unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)),
         .foceiAdjointDoseCaps(),
         # (one compiled model for the inner solves and the gradient's recorded solve)
-        if (.foceiUnifyInnerOn(.ui, .eventSens)) "unifyInner"
+        if (.foceiUnifyInnerOn(.ui, .eventSens)) "unifyInner",
+        # trust with the sweep Hessian derives no adjoint model (a custom optimizer with the same plan does)
+        if (.foceiAdjointSweepOnly(.ui)) "adjSweepOnly"
       )
     },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
