@@ -20,7 +20,8 @@ nmTest({
     })
   }
   # an additive Gaussian Laplace fit with fast = FALSE takes the second-order route (.laplaceGaussInScope()), which solves
-  # the plain models; a proportional error leaves that scope, so it solves the closed-form log-density set
+  # the plain models; a proportional error with propZero = "legacy" leaves that scope (the default propZero = "focei"
+  # keeps it in scope), so it solves the closed-form log-density set
   .modProp <- function() {
     ini({
       tka <- 0.45
@@ -48,7 +49,14 @@ nmTest({
       if (fast) .mod else .modProp,
       nlmixr2data::theo_sd,
       "laplace",
-      laplaceControl(fast = fast, maxOuterIterations = 0L, print = 0L, covMethod = "", calcTables = FALSE)
+      laplaceControl(
+        fast = fast,
+        propZero = if (fast) "focei" else "legacy",
+        maxOuterIterations = 0L,
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE
+      )
     ))
   }
   for (.fast in c(TRUE, FALSE)) {
