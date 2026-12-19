@@ -214,6 +214,9 @@ NULL
   rxode2::.rxJacobian(.s, c(.st, .eta, if (sweep) split$adjTheta))
   # the states, in the order of the inner Hessian model (its pool peers read this model's states by position)
   .s1 <- as.character(.nmRxSens(.s, .eta))
+  # (the first-order layout's fingerprint line is not the augmented model's: rxode2() would refuse the adjoint states
+  # and contracted states as "other d/dt()" and the fit would fall back to the forward route)
+  .s1 <- paste(grep("^rx__sensEvFp__", unlist(strsplit(.s1, "\n")), value = TRUE, invert = TRUE), collapse = "\n")
   if (.doseDir && length(.s$..sensZero)) {
     return(.foceiAnalyticNote("the sweep of a modeled dose quantity needs unpruned sensitivities"))
   }
@@ -350,6 +353,7 @@ NULL
     .dose,
     .pastLines,
     split,
+    as.character(.s$..mtime),
     outs = names(.outs)
   )
   if (is.character(.adj)) {
@@ -496,11 +500,11 @@ NULL
   .st <- rxode2::rxStateOde(s)
   .eta <- split$dirs
   .dirs <- c(.eta, split$adjTheta)
+  .dose <- grep("^\\s*(f|alag|lag|rate|dur)\\(", eLines, value = TRUE)
   if (doseDir) {
     # (the backward sweep refuses a lagged bolus and an infusion of an estimated fraction, in the FOCEi sweep as
     # well: declined here, with the reason)
-    .dl <- grep("^\\s*(f|alag|lag|rate|dur)\\(", eLines, value = TRUE)
-    .dl <- .dl[vapply(.dl, .foceiLapDoseReads, logical(1), dirs = .dirs)]
+    .dl <- .dose[vapply(.dose, .foceiLapDoseReads, logical(1), dirs = .dirs)]
     if (any(grepl("^\\s*(alag|lag)\\(", .dl))) {
       return(.foceiAnalyticNote("a lag time that reads an estimated direction is not covered"))
     }
@@ -508,11 +512,24 @@ NULL
       return(.foceiAnalyticNote("a bioavailability that reads an estimated direction on infusions is not covered"))
     }
   }
+  # what the engine's pair rows get wrong (an event time that moves with a parameter, a lag or a modeled rate or
+  # duration with additional or steady-state doses) is declined here as it is for the adjoint expansion
+  for (.row in c("mtime", "lagSs", "lagAddl", "rateDur")) {
+    .why <- .foceiAdjointTable$text[[.row]](
+      list(dose = .foceiUnbracket(.dose), facts = split$facts, mtime = as.character(s$..mtime))
+    )
+    if (!is.null(.why)) {
+      return(.foceiAnalyticNote(.why))
+    }
+  }
   .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
   .sg <- paste0("rx_sg_", .st)
   # tangents of x and S: the thetas' first-order states and the eta x direction second-order states
   .t1 <- if (length(split$adjTheta)) as.character(.nmRxSens(s, split$adjTheta)) else character(0)
   .t2 <- as.character(.nmRxSens(s, .dirs, .eta, symmetric = !doseDir))
+  # (their layouts' fingerprint lines are not this model's: see `.foceiLapAugBuild()`)
+  .t1 <- grep("^rx__sensEvFp__", unlist(strsplit(.t1, "\n")), value = TRUE, invert = TRUE)
+  .t2 <- grep("^rx__sensEvFp__", unlist(strsplit(.t2, "\n")), value = TRUE, invert = TRUE)
   .has <- sub(
     "^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$",
     "\\1",
