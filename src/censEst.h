@@ -516,7 +516,12 @@ struct CensJet4 {
   CensJet4() { for (int i = 0; i < 5; ++i) for (int j = 0; j < 5; ++j) c[i][j] = 0.0; }
 };
 static inline CensJet4 censJetConst(double v) { CensJet4 s; s.c[0][0] = v; return s; }
-static inline CensJet4 censJetVar(double v, int which) { CensJet4 s; s.c[0][0] = v; if (which == 0) s.c[1][0] = 1.0; else s.c[0][1] = 1.0; return s; }
+static inline CensJet4 censJetVar(double v, int which) {
+  CensJet4 s;
+  s.c[0][0] = v;
+  if (which == 0) s.c[1][0] = 1.0; else s.c[0][1] = 1.0;
+  return s;
+}
 static inline CensJet4 censJetAdd(const CensJet4 &a, const CensJet4 &b, double sb = 1.0) {
   CensJet4 s;
   for (int i = 0; i < 5; ++i) for (int j = 0; i + j < 5; ++j) s.c[i][j] = a.c[i][j] + sb * b.c[i][j];
