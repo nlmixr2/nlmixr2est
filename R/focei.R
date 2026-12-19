@@ -4894,7 +4894,24 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     function(.m) if (is.null(.m)) 0L else length(rxode2::rxModelVars(.m)$lhs),
     integer(1)
   ))
-  .sweepAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuterSweep(list(ui)), error = function(e) NULL)
+  .sweepAm <- if (.skipOuter) {
+    NULL
+  } else {
+    tryCatch(
+      rxUiGet.foceiOuterSweep(list(ui)),
+      error = function(e) {
+        # a build error is a visible decline, not a silent fall back to the stencil
+        if (isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE))) {
+          .foceiHessianSweepSay(
+            ui,
+            paste("the sweep model did not build:", .foceiAnalyticOneLine(conditionMessage(e))),
+            "the quasi-Newton approximation"
+          )
+        }
+        NULL
+      }
+    )
+  }
   nlmixr2global$foceiPoolNlhs <- NULL
   nlmixr2global$foceiPoolParams <- NULL
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
