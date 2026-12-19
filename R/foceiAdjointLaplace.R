@@ -188,6 +188,9 @@ NULL
   rxode2::.rxJacobian(.s, c(.st, .eta))
   # the states, in the order of the inner Hessian model (its pool peers read this model's states by position)
   .s1 <- as.character(.nmRxSens(.s, .eta))
+  # (the first-order layout's fingerprint line is not the augmented model's: rxode2() would refuse the adjoint states
+  # and contracted states as "other d/dt()" and the fit would fall back to the forward route)
+  .s1 <- paste(grep("^rx__sensEvFp__", unlist(strsplit(.s1, "\n")), value = TRUE, invert = TRUE), collapse = "\n")
   .toRx <- function(.l) {
     force(.l)
     rxode2::rxFromSE(.l)
