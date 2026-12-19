@@ -24,11 +24,16 @@ nmTest({
   }
   hess <- function(opt, data, tol = 1e-11, mod = one, meth = "focei", ctl = foceiControl, ...) {
     .h <- NULL
+    .err <- NA_character_
     .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       if (is.null(.h)) {
         fn(par)
         gr(par)
-        .h <<- control$hessian(par)
+        # (an engine refusal stops the probe's own call; a fit falls back to main's Hessian after it)
+        .h <<- tryCatch(control$hessian(par), error = function(e) {
+          .err <<- conditionMessage(e)
+          NULL
+        })
       }
       list(x = par, convergence = 0L, message = "probe")
     }
@@ -67,7 +72,7 @@ nmTest({
         }
       )
     })
-    list(h = .h, refused = any(grepl("outer Hessian sweep:", .msg, fixed = TRUE)))
+    list(h = .h, refused = any(grepl("outer Hessian sweep:", .msg, fixed = TRUE)), err = .err)
   }
   .both <- function(data, tol = 1e-11, mod = one, ...) {
     .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), data, tol, mod, ...)
@@ -306,6 +311,57 @@ nmTest({
     expect_lt(.both(.theo(), mod = one, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-9)
   })
 
+  test_that("a multiply record on a compartment whose lag reads no eta: the sweep Hessian equals main's, also when its F reads one", {
+    .skip()
+    oneF <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        f(depot) <- exp(0.2 * eta.cl)
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    # F reads an eta on the depot, the multiply hits the central compartment
+    expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 2), mod = oneF), 1e-7)
+    # the multiply hits the depot: its factor reads the eta (the costate of the depot gains the tangents' jump)
+    expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 1), mod = oneF), 1e-7)
+    # a second multiply at an early time, when the depot is large
+    expect_lt(.both(.rec(.rec(.theo(), 5.3, 6, 0.7, 1), 0.5, 6, 0.8, 1), mod = oneF), 1e-7)
+    # F reads two etas
+    twoF <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        f(depot) <- exp(0.2 * eta.cl + 0.3 * eta.ka)
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 1), mod = twoF), 1e-7)
+  })
   test_that("records the sweep does not cover keep main's Hessian with the message", {
     .skip()
     # ss = 2 is a fact of its own: not with a dosing modifier that reads a direction

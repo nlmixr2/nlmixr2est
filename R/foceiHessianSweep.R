@@ -202,11 +202,11 @@
   # a dosing modifier that reads a direction has second-order event terms.  The engine forms them for
   # boluses when only bioavailabilities read one (`depBolus`), and for boluses and infusions when no modifier
   # reads a state and the equations do not read time (`depMove`): then not at steady state, but for a bolus
-  # whose lag time reads no direction.  Never with multiply records (their factor is F amt) or ss = 2 doses.
+  # whose lag time reads no direction.  Multiply records are checked by the engine where they are reversed (formed when
+  # the compartment's lag time reads no direction, also if its bioavailability does).  Never with ss = 2 doses.
   .fl <- if (is.na(doses)) NULL else strsplit(doses, "", fixed = TRUE)[[1]]
   .bio <- isTRUE(.j$h2$depBolus) &&
     !is.na(doses) &&
-    !("m" %in% .fl) &&
     !("2" %in% .fl) &&
     if (isTRUE(.j$h2$depMove)) {
       !("s" %in% .fl) || (!("i" %in% .fl) && !isTRUE(.j$h2$depKinds[["lag"]]))
