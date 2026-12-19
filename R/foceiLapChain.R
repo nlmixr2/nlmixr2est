@@ -360,38 +360,61 @@
 }
 
 #' Partials of `G` in its arguments to order `order`, as rx text
+#'
+#' The partials of a log-density with a guarded error model repeat the same large factors; each one written out
+#' by `toRx()` is thousands of characters.  With `rxode2::.rxSeShare()` they are written once on one shared graph,
+#' the common sub-expressions as temporaries (`rx_expr_L<k>__`) that the caller puts before the lines
+#' (`attr(, "defs")`); without it every partial is written out on its own.
 #' @param sp result of [.foceiLapSplit()]
 #' @param order 2 or 3
 #' @param toRx symengine to text
 #' @return named character vector of lines, with the output names
 #'   (`rx_Lp1_i_`, `rx_Lp2_i_j_`, `rx_Lp3_i_j_k_`; the trailing `_` keeps a
-#'   constant an output column)
+#'   constant an output column), and `attr(, "defs")`, the shared temporaries' lines (empty without sharing)
 #' @noRd
 .foceiLapPartials <- function(sp, order, toRx) {
   .n <- length(sp$syms)
   .D <- function(.e, .i) symengine::D(.e, symengine::S(sp$syms[.i]))
-  .out <- character(0)
-  .add <- function(.o, .nm, .e) {
-    .t <- toRx(.e)
-    if (!identical(.t, "0")) {
-      .o[[.nm]] <- .t
-    }
-    .o
-  }
+  .ex <- list()
   for (.i in seq_len(.n)) {
     .d1 <- .D(sp$G, .i)
-    .out <- .add(.out, paste0("rx_Lp1_", .i, "_"), .d1)
+    .ex[[paste0("rx_Lp1_", .i, "_")]] <- .d1
     for (.j in .i:.n) {
       .d2 <- .D(.d1, .j)
-      .out <- .add(.out, paste0("rx_Lp2_", .i, "_", .j, "_"), .d2)
+      .ex[[paste0("rx_Lp2_", .i, "_", .j, "_")]] <- .d2
       if (order >= 3L) {
         for (.k in .j:.n) {
-          .out <- .add(.out, paste0("rx_Lp3_", .i, "_", .j, "_", .k, "_"), .D(.d2, .k))
+          .ex[[paste0("rx_Lp3_", .i, "_", .j, "_", .k, "_")]] <- .D(.d2, .k)
         }
       }
     }
   }
+  .out <- character(0)
+  .defs <- character(0)
+  if (.rxHasSeShare() && length(.ex)) {
+    .nz <- !vapply(.ex, .rxSEisZeroLap, logical(1))
+    .ex <- .ex[.nz]
+    if (length(.ex)) {
+      .sh <- get(".rxSeShare", envir = asNamespace("rxode2"))(unname(.ex), "rx_expr_L")
+      .out <- stats::setNames(.sh$text, names(.ex))
+      .defs <- .sh$defs
+    }
+  } else {
+    for (.nm in names(.ex)) {
+      .t <- toRx(.ex[[.nm]])
+      if (!identical(.t, "0")) {
+        .out[[.nm]] <- .t
+      }
+    }
+  }
+  attr(.out, "defs") <- .defs
   .out
+}
+
+#' Is a symengine expression the literal 0?
+#' @noRd
+.rxSEisZeroLap <- function(e) {
+  inherits(e, "Basic") && identical(symengine::get_type(e), "Integer") && identical(as.character(e), "0")
 }
 
 .foceiLapPerms3 <- list(c(1L, 2L, 3L), c(1L, 3L, 2L), c(2L, 1L, 3L), c(2L, 3L, 1L), c(3L, 1L, 2L), c(3L, 2L, 1L))
@@ -501,6 +524,7 @@
   .l2 <- paste0("rxh_u", seq_len(.na), "f2_")
   .lines <- c(
     paste0(.sp$syms, " ~ ", vapply(.sp$nodes, toRx, "")),
+    attr(.lp, "defs"),
     paste0(sub("^rx_", "rxh_", names(.lp)), " ~ ", .lp)
   )
   .d1 <- matrix("0", .na, .ne)

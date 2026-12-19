@@ -2753,7 +2753,8 @@
       # model directions first (they define the columns the covariate columns scale), covariate
       # directions after -- rxode2 evaluates assignments in order.
       # (an ll() chain-rule build without covariate directions writes them from the chain below)
-      .fL1 <- if (!is.null(.lapU) && !length(.covDirs)) {
+      # (an ll() chain-rule build writes them from the chain below)
+      .fL1 <- if (!is.null(.lapU)) {
         character(0)
       } else {
         c(
@@ -2931,12 +2932,13 @@
         .lp <- .foceiLapPartials(.lapU, if (is.null(.P3)) 2L else 3L, .toRx)
         .lapCols <- .foceiLapCols(.nA, dirs, .ne, .P2, .P3, sub("=.*$", "", .lapL), names(.lp), .triv)
         .lapCols$cens <- .lapU$syms[.lapU$cens]
-        .lapL <- c(.lapL, paste0(names(.lp), "=", .lp))
+        .lapL <- c(.lapL, attr(.lp, "defs"), paste0(names(.lp), "=", .lp))
         # the first derivative of the log-density is the same chain: sum_k G_k u_k,p (a covariate direction
-        # keeps its scaled line)
-        if (!length(.covDirs)) {
-          .have <- sub("=.*$", "", .lapL)
-          .fL1 <- vapply(
+        # keeps its scaled line, written after the lines of the model directions it reads)
+        .have <- sub("=.*$", "", .lapL)
+        .lapL <- c(
+          .lapL,
+          vapply(
             .mfDirs,
             function(.p) {
               .k <- which(
@@ -2952,10 +2954,9 @@
               )
             },
             character(1)
-          )
-          .lapL <- c(.lapL, .fL1)
-          .fL1 <- character(0)
-        }
+          ),
+          vapply(.covDirs, function(.cd) .emitScaled1("rx_f1_", "", .cd), character(1))
+        )
       }
       # Variance rx_r_ and its 1st/2nd direction sensitivities.  The `rx_..._` naming
       # matters: rxode2 keeps a constant assignment to an `rx_<name>_` variable as a
