@@ -223,6 +223,7 @@ nmTest({
   })
 
   test_that("finite-difference covMethod='r,s' covFull=TRUE installs the true full FD sandwich", {
+    withr::local_options(list(nlmixr2est.covExact = FALSE)) # the stencil route is the subject
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # the full theta+sigma+Omega covariance over the SAME parameter set as the analytic engine
@@ -268,6 +269,7 @@ nmTest({
   })
 
   test_that("finite-difference covMethod='s' covFull=TRUE installs solve(Sfull)", {
+    withr::local_options(list(nlmixr2est.covExact = FALSE)) # the stencil route is the subject
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     fit <- suppressMessages(nlmixr(
