@@ -829,6 +829,8 @@
       adjType = as.integer(.a$type),
       adjSrc = as.integer(.a$src),
       adjScale = rep(0L, length(.a$type)),
+      adjNbase = 0L,
+      adjMethod = 0L,
       adjNout = as.integer(2L + 2L * length(.a$dirs)),
       adjNp = as.integer(length(.a$dirs))
     ))
