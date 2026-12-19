@@ -311,7 +311,7 @@ nmTest({
     expect_lt(.both(.theo(), mod = one, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-9)
   })
 
-  test_that("a multiply record on a compartment whose F and lag read no eta: the sweep Hessian equals main's; on one whose F reads an eta it is refused", {
+  test_that("a multiply record on a compartment whose lag reads no eta: the sweep Hessian equals main's, also when its F reads one", {
     .skip()
     oneF <- function() {
       ini({
@@ -335,9 +335,32 @@ nmTest({
     }
     # F reads an eta on the depot, the multiply hits the central compartment
     expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 2), mod = oneF), 1e-7)
-    # the multiply hits the depot: its factor reads the eta, the sweep is refused and main's Hessian is used
-    .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .rec(.theo(), 5.3, 6, 0.7, 1), 1e-11, oneF)
-    expect_true(.s$refused || grepl("refused subject 1", .s$err, fixed = TRUE))
+    # the multiply hits the depot: its factor reads the eta (the costate of the depot gains the tangents' jump)
+    expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 1), mod = oneF), 1e-7)
+    # a second multiply at an early time, when the depot is large
+    expect_lt(.both(.rec(.rec(.theo(), 5.3, 6, 0.7, 1), 0.5, 6, 0.8, 1), mod = oneF), 1e-7)
+    # F reads two etas
+    twoF <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        f(depot) <- exp(0.2 * eta.cl + 0.3 * eta.ka)
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 1), mod = twoF), 1e-7)
   })
   test_that("records the sweep does not cover keep main's Hessian with the message", {
     .skip()
