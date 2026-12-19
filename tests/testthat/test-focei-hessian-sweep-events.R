@@ -259,7 +259,7 @@ nmTest({
     .d$SS <- as.integer(.d$EVID == 1)
     .d$II <- ifelse(.d$EVID == 1, 24, 0)
     .r <- .both(.d, mod = .fi)
-    expect_gt(.r, 0)   # not main's arithmetic: the sweep served it
+    expect_gt(.r, 0) # not main's arithmetic: the sweep served it
     expect_lt(.r, 1e-7)
   })
 
