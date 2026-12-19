@@ -2,6 +2,7 @@
 #define ARMA_WARN_LEVEL 1
 #define STRICT_R_HEADER
 #define iniRxodePtrs0 _nlmixr2est_iniRxodePtrs0
+#include <chrono>
 #include "armahead.h"
 #include "utilc.h"
 #include <lbfgsb3ptr.h>
@@ -20,6 +21,7 @@
 #include "nmProgress.h"
 #include <algorithm>
 #include <cfloat>
+#include <cstdio>
 #include <cstring>
 #include <cstdint>
 #include <cstdlib>
@@ -739,8 +741,14 @@ struct focei_options {
   // leg did not solve or only solved after loosening (gradDirectFdLegs).
   int nOuterFdFitTol = 0;
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
+  int nLapInfoSweep = 0;       // outer Hessians the Laplace sweep solved for (outerHessianSweep on an ll() fit)
+  // the most subjects the objective penalized (constants, no part in the matrix) at one of them
+  int nLapInfoPenal = 0;    
   int adjRefusedSite = 0;      // the adjoint solve's decline site (a subject rxode2 refused at run time, ...)
   int adjRefusedSubjects = 0;  // the subjects it refused in that call
+  int nLapHRecalc = 0;         // subjects whose inner Hessian the Laplace adjoint gradient had to compute itself
+  int lapKink = 0;             // the Laplace adjoint met an observation at a zero prediction under a
+                               // prediction-dependent variance
   // rxode2's reversal check over the fit (subjects of every adjoint solve): those that needed it, those it verified,
   // those that failed it and were re-solved at a tighter tolerance (and then verified), and those left to the
   // per-subject finite difference
@@ -4581,6 +4589,43 @@ static void calcEtaHessianFd(double *eta, int id, focei_ind *fInd,
   });
 }
 
+// The exact inner Hessian of the last objective evaluation, kept per subject for the Laplace adjoint gradient
+// (lapWeights): the model part Hn - Omega^-1 = -sum_obs d2L/deta2 as the second-order model gave it (before the
+// penalty curvature, the near-PD repair and the Cholesky rebuild), with the eta and the thetas it was computed
+// at.  Sized (serially) by the gradient; a subject writes only its own block.
+struct LapHStore {
+  int neta = 0, nth = 0;
+  std::vector<double> A, eta, th;
+  std::vector<char> ok;
+  void size(int nsub, int ne, int nt) {
+    if ((int)ok.size() == nsub && neta == ne && nth == nt) return;
+    neta = ne; nth = nt;
+    A.assign((size_t)nsub * ne * ne, 0.0); eta.assign((size_t)nsub * ne, 0.0); th.assign((size_t)nsub * nt, 0.0);
+    ok.assign((size_t)nsub, 0);
+  }
+  void clear() { ok.clear(); A.clear(); eta.clear(); th.clear(); neta = nth = 0; }
+  // Am = Hn - Omega^-1 at (e, thetas t)
+  void put(int id, const double *e, const double *t, const arma::mat &Am) {
+    if (id < 0 || (size_t)id >= ok.size() || (int)Am.n_rows != neta || nth != (int)op_focei.ntheta) return;
+    std::copy(Am.begin(), Am.end(), A.begin() + (size_t)id * neta * neta);
+    std::copy(e, e + neta, eta.begin() + (size_t)id * neta);
+    std::copy(t, t + nth, th.begin() + (size_t)id * nth);
+    ok[(size_t)id] = 1;
+  }
+  bool has(int id, const arma::rowvec &e, const std::vector<double> &thVals) const {
+    if (id < 0 || (size_t)id >= ok.size() || !ok[(size_t)id] || (int)e.n_elem != neta || (int)thVals.size() < nth)
+      return false;
+    for (int k = 0; k < neta; ++k) if (eta[(size_t)id * neta + k] != e[k]) return false;
+    for (int t = 0; t < nth; ++t) if (th[(size_t)id * nth + t] != thVals[(size_t)t]) return false;
+    return true;
+  }
+  arma::mat get(int id) const { return arma::mat(&A[(size_t)id * neta * neta], neta, neta); }
+};
+static LapHStore _lapH;
+// The observations that are constants of the Laplace objective (lapFlatObs), per subject, as the last adjoint
+// gradient found them
+static std::vector<std::vector<char> > _lapFlat;
+static std::vector<std::vector<char> > _lsFlat;   // the same for the sweep Hessian's model (lapInfoAll)
 // Final-objective check of the exact inner Hessian: per subject, lambda_min and
 // lambda_max of -H_i before any repair (NaN = not checked).  Each subject is
 // written by one thread only.
@@ -4682,6 +4727,19 @@ static void detHessFdSetup() {
   if (off) op_focei.conditionalHess2Offset = -1;
 }
 
+// The Laplace adjoint gradient keeps the inner Hessian of the exact model (the one it would otherwise compute itself).
+static void etaHessKeepLap(double *eta, int likId, int id, rx_solving_options_ind *ind, const mat &H,
+                           bool conditional, int modelHess, bool forOptimization) {
+  if (forOptimization || likId != 0 || _lapH.ok.empty()) return;
+  if (modelHess == 1 && !conditional && (int)curOmegaInv().n_rows == op_focei.neta) {
+    std::vector<double> th((size_t)op_focei.ntheta);
+    for (int t = 0; t < (int)op_focei.ntheta; ++t) th[(size_t)t] = getIndParPtr(ind, op_focei.thetaTrans[t]);
+    _lapH.put(id, eta, th.data(), H - curOmegaInv());
+  } else if ((size_t)id < _lapH.ok.size()) {
+    _lapH.ok[(size_t)id] = 0;
+  }
+}
+
 bool calcEtaHessian(double *eta, int likId, int id,
                     focei_ind *fInd,
                     rx_solving_options_ind *ind,
@@ -4692,6 +4750,7 @@ bool calcEtaHessian(double *eta, int likId, int id,
   bool conditional = etaHessConditional(forOptimization);
   if (conditional) ++op_focei.nConditionalInnerHessian;
   int modelHess = calcEtaHessianModel(eta, id, fInd, ind, H, conditional, evaluation);
+  etaHessKeepLap(eta, likId, id, ind, H, conditional, modelHess, forOptimization);
   if (modelHess < 0) return false;
   // modelHess > 0: H is already the exact model Hessian, and none of the branches
   // below may run -- the Gauss-Newton ones ASSIGN H and would replace it.
@@ -4910,6 +4969,12 @@ static void lagOff() {
   _lagMode = 0; _lagAuto = false;
   _lagU.clear(); _lagHave.clear(); _lagCorr.clear();
   _lagPi.clear(); _lagPiLast.clear();
+}
+
+// subject i takes the plain objective (no multiplier of an earlier call), e.g. a subject left to the finite difference
+static void lagDrop(int i) {
+  if ((size_t)i < _lagHave.size()) _lagHave[(size_t)i] = 0;
+  if ((size_t)i < _lagCorr.size()) _lagCorr[(size_t)i] = 0.0;
 }
 static void lagStore(int i, const arma::vec &u, double logDetH = NA_REAL) {
   if ((int)u.n_elem != (int)op_focei.neta || !u.is_finite() || (size_t)(i + 1) * u.n_elem > _lagU.size()) return;
@@ -8534,10 +8599,19 @@ static const char *covStageNames[covStN] = {"center", "gill", "r", "s", "fullCen
                                              "fullGill", "fullR", "fullS"};
 static int _covStage = -1;
 static int _covEvals[covStN] = {0};
+// the wall seconds spent in each stage (e$covSecs) and the exact-gradient kernel calls and sweep Hessian calls
+// of the step (e$covCalls), the rest of what the stage counts do not show
+static double _covSecs[covStN] = {0};
+static int _covKernel = 0, _covSweepCalls = 0;
 struct CovStageScope {
   int saved;
-  explicit CovStageScope(int s) : saved(_covStage) { _covStage = s; }
-  ~CovStageScope() { _covStage = saved; }
+  std::chrono::steady_clock::time_point t0;
+  explicit CovStageScope(int s) : saved(_covStage), t0(std::chrono::steady_clock::now()) { _covStage = s; }
+  ~CovStageScope() {
+    if (_covStage >= 0)
+      _covSecs[_covStage] += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    _covStage = saved;
+  }
 };
 
 static bool foceiOuterActive = false;
@@ -8587,6 +8661,8 @@ static inline void foceiBestEvalKeep(const double *theta, double ret) {
 // evaluation at the same theta, as the evaluation it replaces would have)
 static std::vector<double> _ofvLastX;
 static double _ofvLastRet = 0.0;
+// the plain objective (the Lagrangian correction removed) the control decisions saw
+static double _ofvLastPlain = 0.0;
 static inline void foceiOfvBook(double *theta, double ret, double retBest) {
   if (!op_focei.calcGrad){
     if (op_focei.derivMethodSwitch) {
@@ -8617,21 +8693,14 @@ static inline double foceiOfv0(double *theta){
   if (R_FINITE(r) && op_focei.npars > 0) { _ofvLastX.assign(theta, theta + op_focei.npars); _ofvLastRet = r; }
   return r;
 }
-// before an evaluation that follows an ODE recalculation: reset or keep the per-subject tolerances
-static inline void foceiOfvTolPrepare() {
-  if (op_focei.objfRecalN == 0 || op_focei.calcGrad) return;
+// Objective-only re-evaluation: count it and reset the tolerances (indTolRelax keeps them sticky).
+static inline void foceiOfvStickyTol() {
   op_focei.stickyRecalcN1++;
-  if (op_focei.indTolRelax) {
-    // Per-individual tolFactor is sticky: stiff subjects keep their loosened
-    // tolerance across optimizer calls; no tolerance reset.
-    if (op_focei.stickyRecalcN1 > op_focei.stickyRecalcN) op_focei.stickyTol=1;
-    return;
-  }
   if (op_focei.stickyRecalcN1 > op_focei.stickyRecalcN) {
     op_focei.stickyTol=1;
     return;
   }
-  // Reset all subjects' tolerances to prepare for the next evaluation.
+  if (op_focei.indTolRelax) return;
   double _resetFactor = pow(op_focei.odeRecalcFactor, -op_focei.objfRecalN);
   int _nsub = (int)getRxNsubAndMix(rx);
   for (int _i = 0; _i < _nsub; _i++) {
@@ -8639,19 +8708,19 @@ static inline void foceiOfvTolPrepare() {
     setIndTolFactor(_indI, getIndTolFactor(_indI) * _resetFactor);
   }
 }
-// loosen the tolerances after a non-finite objective
-static inline void foceiOfvTolLoosen(rx_solving_options *_op0) {
-  op_focei.reducedTol=1;
-  // indTolRelax: only loosen subjects whose ODE solve produced NaN/Inf; otherwise all subjects uniformly
+// Loosen the tolerances after a non-finite objective: with indTolRelax only the subjects whose solve
+// failed (stiff subjects accumulate loosening across calls), otherwise every subject.
+static inline void foceiOfvLoosenTol(rx_solving_options *_op0) {
   if (op_focei.indTolRelax && getOpNeq(_op0) <= 0) return;
   int _nsub = (int)getRxNsubAndMix(rx);
   for (int _i = 0; _i < _nsub; _i++) {
     rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
-    if (op_focei.indTolRelax && !odeSwapIndBadSolve(_op0, _indI)) continue;
-    setIndTolFactor(_indI, getIndTolFactor(_indI) * op_focei.odeRecalcFactor);
+    if (!op_focei.indTolRelax || odeSwapIndBadSolve(_op0, _indI)) {
+      setIndTolFactor(_indI, getIndTolFactor(_indI) * op_focei.odeRecalcFactor);
+    }
   }
 }
-// the first objective evaluation: record it, and stop when it carries no information
+// The first objective: record it for scaling, and stop when it carries no information.
 static inline void foceiOfvInitObj(double ret, rx_solving_options *_op0) {
   op_focei.initObj=1;
   op_focei.initObjective=std::fabs(ret);
@@ -8673,16 +8742,23 @@ static inline void foceiOfvInitObj(double ret, rx_solving_options *_op0) {
   }
   if (op_focei.scaleObjective == 1) op_focei.scaleObjective=2;
 }
+// twice the sum of the multiplier's corrections of the last evaluation (the objective is -2 lik)
+static double foceiLagCorrTotal() {
+  double s = 0.0;
+  for (size_t i = 0; i < _lagCorr.size(); ++i) s += _lagCorr[i];
+  return 2.0 * s;
+}
 static inline double foceiOfv0Impl(double *theta){
   if (_covStage >= 0) _covEvals[_covStage]++;
-  foceiOfvTolPrepare();
+  if (op_focei.objfRecalN != 0 && !op_focei.calcGrad) foceiOfvStickyTol();
   lagPiLastReserve((int)getRxNsub(rx));
   double ret = foceiObjFromLik0(theta);
   rx_solving_options *_op0 = getSolvingOptions(rx);
   while (!op_focei.calcGrad && op_focei.stickyRecalcN1 <= op_focei.stickyRecalcN &&
          (std::isnan(ret) || std::isinf(ret)) &&
          op_focei.objfRecalN < op_focei.maxOdeRecalc){
-    foceiOfvTolLoosen(_op0);
+    op_focei.reducedTol=1;
+    foceiOfvLoosenTol(_op0);
     ret = foceiObjFromLik0(theta);
     op_focei.objfRecalN++;
   }
@@ -8696,14 +8772,13 @@ static inline double foceiOfv0Impl(double *theta){
   // the control decisions that follow an evaluation (derivative switch, theta check, best point) see the plain
   // objective: the multiplier's correction (objective = -2 lik, so plain = corrected + 2 sum corr) moves the value,
   // never the path of the fit
-  double lagAdj = 0.0;
-  for (size_t i = 0; i < _lagCorr.size(); ++i) lagAdj += _lagCorr[i];
-  lagAdj *= 2.0;
+  double lagAdj = foceiLagCorrTotal();
   if (op_focei.scaleObjective == 2){
     ret = ret / op_focei.initObjective * op_focei.scaleObjectiveTo;
     lagAdj *= op_focei.scaleObjectiveTo / op_focei.initObjective;
   }
-  foceiOfvBook(theta, R_FINITE(ret) ? ret + lagAdj : ret, ret);
+  _ofvLastPlain = R_FINITE(ret) ? ret + lagAdj : ret;
+  foceiOfvBook(theta, _ofvLastPlain, ret);
   return ret;
 }
 
@@ -9473,6 +9548,11 @@ struct FoceiGradPooledSetup : OuterCols {
   t_dydt hsFn = nullptr;
   int hsN = 0, hsNz = 0, hsNeq = 0;
   bool hsMinimal = false;   // the outer model is the minimal second-order one
+  // an adjointGrad FOCE/FOCEI fit: the sweep runs on the forward minimal model in its own slot (odeSlotOuterCov), with
+  // its own columns and residual columns; foceiHessianView() is this setup with those in place of the gradient's
+  bool hsOwn = false;
+  OuterCols hsCols;
+  std::vector<int> hsSigCol;
   std::vector<int> hsRow, hsCol, hsVal, hsH2, hsDim, hsTan, hsDirSrc, hsDirOwn;
 
   // adjointGrad = TRUE: the outer model is an adjoint expansion over the base states (x, S_eta).  Per
@@ -9486,6 +9566,22 @@ struct FoceiGradPooledSetup : OuterCols {
   int adjNbase = 0, adjNout = 0, adjNp = 0, adjMethod = 0, adjJacN = 0;
   bool adjRefuseAll = false;   // a refused subject sends the fit to the forward gradient (no finite difference)
   t_dydt adjJacFn = nullptr;   // the Jacobian companion
+  // the Laplace adjoint (an ll() fit with adjointGrad = TRUE): the adjoint model is the contracted model (x, S, sigma)
+  // with the outputs (L, a_1 .. a_q, kappa); the weights W_kl (k <= l, l outer) are its last parameters (private to
+  // a subject's solve, odeSwap.h), lapKap is the lhs column of kappa
+  // lapCens (-1: none): the lhs column of the prediction f of a censored fit; the variance r, their eta derivatives
+  // and their contractions kappa_f, kappa_r follow it (outputs q + 2 .. 3 q + 5)
+  bool lapOn = false;
+  // the sweep Hessian of an ll() / est = "laplace" fit: its own model (odeSlotOuterCov; the hs* tables are that
+  // model's), its output columns (L, a_k; kappa), and the thetas' types, sources and scale columns
+  bool lsOn = false;
+  OuterCols lsCols;
+  int lsKap = -1;
+  // a censored fit (-1: none): lsCens the lhs column of f (the outputs q + 2 .. 3 q + 5, as lapCens), lsCt the
+  // column of those outputs' tangents (output major, direction minor)
+  int lsCens = -1, lsCt = -1;
+  std::vector<int> lsType, lsSrc, lsScale;
+  int lapKap = -1, lapCens = -1;
 
   // Sibling augmented model: the order-2 gradient model is `*this`, the order-1 AGQ node
   // model is colsNode.  (ll() differences through `innerHess2`, whose rx__d2pred_ block is
@@ -9496,6 +9592,11 @@ struct FoceiGradPooledSetup : OuterCols {
   void clear() { *this = FoceiGradPooledSetup(); }
 };
 static FoceiGradPooledSetup _gradPooled;
+static FoceiGradPooledSetup _gradPooledHs;   // the sweep Hessian's view of an hsOwn setup
+// the solve pool's slot and function table of the model the sweep Hessian solves
+static inline int hsSlotOf(const FoceiGradPooledSetup &g) { return g.hsOwn ? odeSlotOuterCov : odeSlotOuter; }
+static inline rxSolveF *hsFnsOf(const FoceiGradPooledSetup &g) { return g.hsOwn ? &rxOuterCov : &rxVaeOuter; }
+static inline const FoceiGradPooledSetup &foceiHessianView() { return _gradPooled.hsOwn ? _gradPooledHs : _gradPooled; }
 
 static std::vector<int> _ivFrom(SEXP x) {
   IntegerVector v(x);
@@ -9593,6 +9694,15 @@ static void colsFromList(List cols, OuterCols &C) {
   }
   if (C.hasT) C.tr = _ivFrom(cols["trans"]);
   if (cols.containsElementNamed("cs")) C.cs = _ivFrom(cols["cs"]);
+}
+
+// The sweep Hessian's view of an adjointGrad fit's setup: the forward sweep model's columns in place of the adjoint's
+static void gradPooledHsViewBuild(const FoceiGradPooledSetup &G) {
+  if (!G.hsOwn) return;
+  _gradPooledHs = G;
+  static_cast<OuterCols &>(_gradPooledHs) = G.hsCols;
+  _gradPooledHs.sigCol = G.hsSigCol;
+  _gradPooledHs.adjOn = false;
 }
 
 // The chain rule of an ll() outer model for ONE observation (`lhs` = its output row): with L = G(u),
@@ -9802,10 +9912,29 @@ static t_dydt companionDydt(const CharacterVector &tr) {
   af();
   return fn;
 }
+// A Laplace adjoint fit keeps the objective's inner Hessians from its first evaluation on
+static void lapHArm() {
+  rx_solve *r = getRxSolve_();
+  if (_gradPooled.ok && (_gradPooled.lapOn || _gradPooled.lsOn) && r != NULL)
+    _lapH.size((int)getRxNsub(r), _gradPooled.neta, (int)op_focei.ntheta);
+}
+// rxode2 has the adjoint engine entry points the sweep Hessian needs
+static bool nmAdjSweepEngineOk() {
+  return nmAdjJac2Set != NULL && nmAdjJacSet != NULL && nmAdjPairSet != NULL &&
+    nmAdjSeedKSet != NULL && nmAdjLayoutSwap != NULL;
+}
+// The ll() sweep Hessian's columns (lsCols)
+static void loadGradPooledSetupLs(List st, FoceiGradPooledSetup &G) {
+  colsFromList(as<List>(st["lsCols"]), G.lsCols);
+  G.lsKap = as<int>(st["lsKap"]);
+  G.lsType = _ivFrom(st["lsType"]); G.lsSrc = _ivFrom(st["lsSrc"]); G.lsScale = _ivFrom(st["lsScale"]);
+  if (st.containsElementNamed("lsCens")) { G.lsCens = as<int>(st["lsCens"]); G.lsCt = as<int>(st["lsCt"]); }
+  G.lsOn = G.lsKap >= 0 && (int)G.lsType.size() == G.nth && G.hsDim[3] == 0 &&
+    G.hsDim[2] == (G.lsCens >= 0 && G.lsCt >= 0 ? 3 * G.neta + 6 : G.neta + 2);
+}
 // The sweep Hessian's companion model (hsTrans), when rxode2 has the engine entry points
 static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
-  if (!st.containsElementNamed("hsTrans") || nmAdjJac2Set == NULL || nmAdjJacSet == NULL || nmAdjPairSet == NULL ||
-      nmAdjSeedKSet == NULL || nmAdjLayoutSwap == NULL) return;
+  if (!st.containsElementNamed("hsTrans") || !nmAdjSweepEngineOk()) return;
   G.hsFn = companionDydt(as<CharacterVector>(st["hsTrans"]));
   G.hsN = as<int>(st["hsN"]); G.hsNz = as<int>(st["hsNz"]); G.hsNeq = as<int>(st["hsNeq"]);
   G.hsRow = _ivFrom(st["hsRow"]); G.hsCol = _ivFrom(st["hsCol"]); G.hsVal = _ivFrom(st["hsVal"]);
@@ -9815,6 +9944,12 @@ static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
   // a dosing modifier reads a direction: main's route, but for a bioavailability (2) or lag time (3) on boluses
   // (rxode2 forms their terms)
   if (G.hsDim.size() != 4 || (G.hsDim[3] != 0 && G.hsDim[3] != 2 && G.hsDim[3] != 3)) G.hsFn = nullptr;
+  if (G.isLL && G.hsFn != nullptr && st.containsElementNamed("lsCols")) loadGradPooledSetupLs(st, G);
+  if (!G.isLL && G.hsFn != nullptr && st.containsElementNamed("hsCols")) {
+    colsFromList(as<List>(st["hsCols"]), G.hsCols);
+    G.hsSigCol = _ivFrom(st["hsSigCol"]);
+    G.hsOwn = true;
+  }
 }
 // The adjoint gradient's optional tangent check (adjChkTan/adjChkPar)
 static void loadGradPooledSetupAdjChk(List st, FoceiGradPooledSetup &G) {
@@ -9824,10 +9959,16 @@ static void loadGradPooledSetupAdjChk(List st, FoceiGradPooledSetup &G) {
     G.adjChkTan.clear(); G.adjChkPar.clear();
   }
 }
+// The Laplace objective's adjoint columns (lapKap/lapCens)
+static void loadGradPooledSetupAdjLap(List st, FoceiGradPooledSetup &G) {
+  if (!st.containsElementNamed("lapKap") || Rf_length(st["lapKap"]) != 1) return;
+  G.lapKap = as<int>(st["lapKap"]);
+  if (st.containsElementNamed("lapCens") && Rf_length(st["lapCens"]) == 1) G.lapCens = as<int>(st["lapCens"]);
+  G.lapOn = G.lapKap >= 0 && G.adjNout == (G.lapCens >= 0 ? 3 * G.neta + 6 : G.neta + 2);
+}
 // The adjoint gradient's layout (adjType), when rxode2 has the engine entry points
 static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
-  if (!st.containsElementNamed("adjType") || nmAdjLayout == NULL || nmAdjLayoutSwap == NULL || nmAdjJacSet == NULL ||
-      nmAdjJac2Set == NULL || nmAdjPairSet == NULL || nmAdjSeedKSet == NULL) return;
+  if (!st.containsElementNamed("adjType") || nmAdjLayout == NULL || !nmAdjSweepEngineOk()) return;
   G.adjType = _ivFrom(st["adjType"]); G.adjSrc = _ivFrom(st["adjSrc"]); G.adjScale = _ivFrom(st["adjScale"]);
   G.adjNbase = as<int>(st["adjNbase"]); G.adjNout = as<int>(st["adjNout"]); G.adjNp = as<int>(st["adjNp"]);
   G.adjMethod = as<int>(st["adjMethod"]);
@@ -9839,6 +9980,7 @@ static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
   G.adjH2 = _ivFrom(st["adjH2"]); G.adjH2Dim = _ivFrom(st["adjH2Dim"]);
   loadGradPooledSetupAdjChk(st, G);
   G.adjOn = G.adjJacFn != nullptr && !G.adjJacRow.empty() && !G.adjH2.empty() && G.adjH2Dim.size() == 3;
+  if (G.adjOn) loadGradPooledSetupAdjLap(st, G);
 }
 // The sweep Hessian's flag and companion, then the adjoint gradient's layout
 static void loadGradPooledSetupHsAdj(List st, FoceiGradPooledSetup &G) {
@@ -9891,6 +10033,7 @@ static void loadGradPooledSetupList(List st) {
   // (which emits colsNode = cols in that case), not something to paper over here.
   if (G.nAGQ > 1 && !G.hasNode) return;
   G.ok = true;
+  gradPooledHsViewBuild(G);
 }
 
 // Read the per-fit setup R stashed on the fit env.  Called once, from foceiFitCpp_
@@ -9902,6 +10045,7 @@ static void loadGradPooledSetup(Environment e) {
   if (e.exists(".foceiGradPooledSetup")) so = e[".foceiGradPooledSetup"];
   if (so.isNULL()) return;
   loadGradPooledSetupList(as<List>(so));
+  lapHArm();
 }
 
 //' Install the pooled analytic-gradient setup for a non-focei caller
@@ -9950,10 +10094,17 @@ static inline bool contribDeclineAnalyticGrad(void) {
 // The adjoint solve was refused (a subject rxode2 declined at run time, or no layout): the fit stops here
 // and R runs it again as adjointGrad = FALSE (.foceiAdjointRefused), never on finite differences
 static void adjRefusedStop() {
-  if (_gradPooled.ok && _gradPooled.adjOn && op_focei.adjRefusedSite != 0)
-    stop("adjointGrad: rxode2 declined %d subject(s) at run time (site #%d%s)", op_focei.adjRefusedSubjects,
-         op_focei.adjRefusedSite,
-         _gradPooled.adjRefuseAll ? ": modeled rate or duration at a steady state, not differenced" : "");
+  // a Laplace adjoint fit whose gradient call was refused for any other reason must not go on silently on finite
+  // differences either
+  if (_gradPooled.ok && _gradPooled.lapOn && op_focei.adjRefusedSite == 0)
+    stop("adjointGrad: the adjoint gradient was refused at run time (site #%d)", op_focei.lastDeclineSite);
+  if (!_gradPooled.ok || !_gradPooled.adjOn || op_focei.adjRefusedSite == 0) return;
+  if (op_focei.adjRefusedSite == 38)
+    stop("adjointGrad: the second-order sensitivities of the adjoint solve are inconsistent (an observation at a zero "
+         "prediction under an error variance that depends on the prediction, for one)");
+  stop("adjointGrad: rxode2 declined %d subject(s) at run time (site #%d%s)", op_focei.adjRefusedSubjects,
+       op_focei.adjRefusedSite,
+       _gradPooled.adjRefuseAll ? ": modeled rate or duration at a steady state, not differenced" : "");
 }
 
 // The gradient is asked at the point the outer search holds, which is the lowest evaluation so far whenever
@@ -10037,7 +10188,8 @@ static void analyticOuterGradWarnDecline() {
 // Returns whether the objective was reused.
 static bool analyticOuterGradObjective(double *theta) {
   // The setup identifies FOCE even when its runtime interaction flag is true.
-  // Every pooled gradient (FOCEi, FOCE, ll()) reuses the objective's evaluation at this theta.
+  // Every pooled gradient (FOCEi, FOCE, ll(), and the Laplace adjoint, which reads the objective's etas and inner
+  // Hessians) reuses the objective's evaluation at this theta.
   bool objReused = false;
   if (_gradPooled.ok && !op_focei.fo) {
     objReused = foceiLik0At(theta);
@@ -11618,6 +11770,21 @@ static void foceiEbeCheckSetup(List &foceiO) {
     static_cast<int>(as<bool>(foceiO["ebeRestart"])) : 0;
 }
 
+// the THETA[n] / ETA[n] parameter a pool model's THETA_n_ / ETA_n_ stands for ("" when it is neither)
+static std::string poolParamAlias(const std::string &pn) {
+  const char* pres[2] = {"THETA", "ETA"};
+  for (int pi = 0; pi < 2; ++pi) {
+    std::string p(pres[pi]);
+    if (pn.size() > p.size() + 2 && pn.compare(0, p.size(), p) == 0 &&
+        pn[p.size()] == '_' && pn[pn.size() - 1] == '_') {
+      std::string num = pn.substr(p.size() + 1, pn.size() - p.size() - 2);
+      if (!num.empty() && num.find_first_not_of("0123456789") == std::string::npos)
+        return p + "[" + num + "]";
+      break;
+    }
+  }
+  return std::string();
+}
 NumericVector foceiSetup_(const RObject &obj,
                           const RObject &data,
                           NumericVector theta,
@@ -12163,21 +12330,13 @@ NumericVector foceiSetup_(const RObject &obj,
     std::vector<std::string> have;
     for (int q = 0; q < paramsNames.size(); ++q) have.push_back(as<std::string>(paramsNames[q]));
     std::vector<std::string> addNm; std::vector<int> addFrom;
-    const char* pres[2] = {"THETA", "ETA"};
     for (int q = 0; q < poolPars.size(); ++q) {
       std::string pn = as<std::string>(poolPars[q]);
       if (std::find(have.begin(), have.end(), pn) != have.end()) continue;
-      std::string alias;
-      for (int pi = 0; pi < 2; ++pi) {
-        std::string p(pres[pi]);
-        if (pn.size() > p.size() + 2 && pn.compare(0, p.size(), p) == 0 &&
-            pn[p.size()] == '_' && pn[pn.size() - 1] == '_') {
-          std::string num = pn.substr(p.size() + 1, pn.size() - p.size() - 2);
-          if (!num.empty() && num.find_first_not_of("0123456789") == std::string::npos)
-            alias = p + "[" + num + "]";
-          break;
-        }
-      }
+      const std::string alias = poolParamAlias(pn);
+      // the weights of a contracted Laplace model that sizes the pool: its private trailing parameters (odeSwap.h),
+      // set per subject in the subject's own copy; here only their slots
+      if (pn.compare(0, 6, "rx_lw_") == 0) { addNm.push_back(pn); addFrom.push_back(-1); continue; }
       if (alias.empty()) continue;
       std::vector<std::string>::iterator it = std::find(have.begin(), have.end(), alias);
       if (it == have.end()) continue;
@@ -12190,7 +12349,7 @@ NumericVector foceiSetup_(const RObject &obj,
       CharacterVector n2(n0 + (int)addNm.size());
       for (int q = 0; q < n0; ++q) { p2[q] = params[q]; n2[q] = paramsNames[q]; }
       for (size_t q = 0; q < addNm.size(); ++q) {
-        p2[n0 + (int)q] = params[addFrom[q]];
+        p2[n0 + (int)q] = addFrom[q] < 0 ? RObject(NumericVector(expected_nsub)) : RObject(params[addFrom[q]]);
         n2[n0 + (int)q] = addNm[q];
       }
       params = p2; paramsNames = n2;
@@ -14024,8 +14183,16 @@ Environment foceiOuter(Environment e){
   op_focei.nOuterFdInd=0;
   op_focei.nOuterFdFitTol=0;
   op_focei.nAdjSeeded=0;
+  op_focei.nLapInfoSweep=0;
+  op_focei.nLapInfoPenal=0;
+  _lapH.clear();
+  _lapFlat.clear();
+  _lsFlat.clear();
+  lapHArm();
   op_focei.adjRefusedSite=0;
   op_focei.adjRefusedSubjects=0;
+  op_focei.lapKink=0;
+  op_focei.nLapHRecalc=0;
   op_focei.nAdjChkNeed=0; op_focei.nAdjChkVerified=0; op_focei.nAdjChkRetight=0; op_focei.nAdjChkFailed=0;
   op_focei.adjChkFailedIds.clear(); op_focei.outerFdFitTol=0;
   op_focei.nOuterSolveRelaxed=0;
@@ -14793,7 +14960,7 @@ struct EsShapeKeep {
 // options(nlmixr2est.outerHessianSweep = TRUE) and a fit with the sweep model: the full stage takes R from
 // the one sweep (finite-difference "r,s" sandwich shape), so the augmented solves are not run
 static bool covSweepTakesR(Environment e, std::string &rung) {
-  if (!op_focei.covFull || !foceiCovSweepAsked() || !foceiHessianSweepOn(_gradPooled)) return false;
+  if (!op_focei.covFull || !foceiCovSweepAsked() || !foceiHessianSweepOn(foceiHessianView())) return false;
   int slot = covAnalyticFallbackSlot(e, rung);
   if (slot == 0) return false;
   op_focei.covMethod = slot;
@@ -15283,7 +15450,8 @@ void setupAq0_(Environment e) {
 }
 
 
-static bool foceiFdFullMerge(Environment e);
+static bool foceiFdFullMerge(Environment e, bool early = false);
+static bool foceiFdFullSweepMergeable();
 // calcGrad as the covariance step found it (CovCalcGradGuard), for the full stage, which
 // runs with the fit's setting wherever it runs
 static int _covFitCalcGrad = 0;
@@ -15375,6 +15543,23 @@ static int foceiCovSelect(Environment e, int req, int rState, int sState,
   return as<int>(r["slot"]);
 }
 
+// options(nlmixr2est.outerHessianSweep = TRUE): the sweep runs ahead of the centre's solves when it can serve
+static bool covEarlySweepMerge(Environment e) {
+  if (!covReuseOn() || e.exists("cholR") || foceiCovTypeAnalytic(e) || !foceiFdFullSweepMergeable()) return false;
+  return foceiFdFullMerge(e, true);
+}
+// the centre value of the step search and the R stencil (kept in lastOfv); false: the objective is not evaluable there
+static bool covCentreF0(bool earlyMerged, double *theta, double &f0) {
+  if (earlyMerged) return true;
+  {
+    CovStageScope _st(covStCenter);
+    f0 = covEtaStartF0(theta);
+  }
+  // foceiOfv0() reports a failed evaluation as 5e100; as a stencil centre it would make every R diagonal about -1e100
+  if (!R_FINITE(f0) || f0 >= 5e100) return false;
+  op_focei.lastOfv = f0;
+  return true;
+}
 NumericMatrix foceiCalcCov(Environment e){
   std::string boundStr = "";
   std::vector<std::string> boundNames;
@@ -15541,20 +15726,17 @@ NumericMatrix foceiCalcCov(Environment e){
         // The centre value of the step search and the R stencil: the objective at the
         // estimates by the legs' own inner procedure and start (CovEtaStart), not the final
         // objective, whose ETAs were optimized by a different procedure.
-        double f0;
-        {
-          CovStageScope _st(covStCenter);
-          f0 = covEtaStartF0(theta.memptr());
-        }
-        // foceiOfv0() reports a failed evaluation as 5e100; as a stencil centre it
-        // would make every R diagonal about -1e100
-        if (!R_FINITE(f0) || f0 >= 5e100) {
+        double f0 = NA_REAL;
+        // options(nlmixr2est.outerHessianSweep = TRUE): the sweep (exact R and S at the estimates' own modes) needs
+        // no centre value of a step search, so it runs ahead of the centre's two solves; the step goes on from
+        // the centre when the sweep does not serve
+        const bool earlyMerged = covEarlySweepMerge(e);
+        if (!covCentreF0(earlyMerged, theta.memptr(), f0)) {
           warning(_("covariance failed: objective not evaluable at its tolerances"));
           e["covMethod"] = CharacterVector::create("failed");
           NumericMatrix ret;
           return ret;
         }
-        op_focei.lastOfv = f0;
         // The covariance-stage step search: run once, and only before something that uses
         // its steps (the finite-difference R, the S matrix); an analytic R needs none.
         bool gillDone = false;
@@ -15627,7 +15809,7 @@ NumericMatrix foceiCalcCov(Environment e){
         }
         // covFull: the full stage gives the theta-only R and S too (needs no theta-only
         // step search, stencil or S legs), also when a declined analytic R falls back
-        bool fullMerged = !analyticR && foceiFdFullMerge(e);
+        bool fullMerged = earlyMerged || (!analyticR && foceiFdFullMerge(e));
         if (!analyticR && !fullMerged && foceiThetaFromStore(e, theta)) gillDone = true;
         if ((!analyticR && !fullMerged) || !covReuseOn()) runGill();
 
@@ -16162,6 +16344,7 @@ static bool foceiFdFullKernelAt(const FdFullCtx &c, const std::vector<int> &row,
   OdeFitTolGuard::covKeep = true;
   const FoceiGradPooledSetup &G = _gradPooled;
   rx = getRxSolve_();
+  if (_covStage >= 0) _covKernel++;
   const int neta = op_focei.neta, nsub = (int)getRxNsub(rx), nKer = G.nth + G.nsg + G.nom;
   std::vector<double> thv(op_focei.fullTheta, op_focei.fullTheta + op_focei.ntheta);
   const arma::mat &Oi = op_focei.omegaInv;
@@ -16379,7 +16562,16 @@ static bool foceiFdFullTryGrad(Environment e, const FdFullCtx &c, const std::vec
 // or with covKnobs the covariance stage's), R = H/2 by the shared stencil (a coordinate
 // whose search fails takes the step-doubling diagonal and its step), and S from the
 // per-subject values at the stencil's own x +/- h points.  The live state is restored.
-static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullResult &res) {
+// the sweep first when it applies: 1 when it served, 2 when only the exact route may (`sweepOnly`: the merge of a fit
+// whose theta-only stage has settings of its own) and it did not, else 0
+static int foceiFdFullSweepFirst(Environment e, const FdFullCtx &c, const std::vector<double> &x0, bool needS,
+                                 FdFullResult &res, bool sweepOnly) {
+  const bool asked = sweepOnly || (foceiCovSweepAsked() && foceiFdFullFastOn() && foceiFdFullGradOk(c));
+  if (asked && foceiFdFullTrySweep(e, c, x0, needS, res)) return 1;
+  return sweepOnly ? 2 : 0;
+}
+static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullResult &res,
+                               bool sweepOnly = false) {
   if (op_focei.neta <= 0) return false;
   FdFullCtx &c = res.c;
   if (!foceiFdParams(e, c, res.nm)) return false;
@@ -16392,13 +16584,17 @@ static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullR
   for (int q = 0; q < c.nom; ++q) x0[c.nth + q] = c.Om0(c.omA[q]-1, c.omB[q]-1);
 
   FdFullStateGuard _restore;
+  // the sweep first when it applies: its exact gradient solves the inner problem at x0 itself, so no objective
+  // evaluation of its own is run ahead of it
+  const int swept = foceiFdFullSweepFirst(e, c, x0, needS, res, sweepOnly);
+  if (swept != 0) return swept == 1;
   double f0;
   {
     CovStageScope _st(covStFullCenter);
     f0 = foceiFdObjAt(c, x0.data());
   }
   bool ok = R_FINITE(f0);
-  if (ok && (foceiFdFullTrySweep(e, c, x0, needS, res) || foceiFdFullTryGrad(e, c, x0, needS, res))) return true;
+  if (ok && foceiFdFullTryGrad(e, c, x0, needS, res)) return true;
   // A hint R0 seeds each step search with its diagonal (the objective's Hessian is 2 R0).
   // With covShortcut, the full R it predicts from the measured diagonal D and its own
   // correlations, D^1/2 rho0 D^1/2, is checked along fixed directions after the
@@ -16573,6 +16769,15 @@ static bool foceiFdFullMergeable(Environment e) {
     (op_focei.covMethod >= 1 && op_focei.covMethod <= 3);
 }
 
+// Whether the sweep alone (exact R and S, no step search, no stencil) may stand in for the theta-only stage of a fit
+// that cannot take the finite-difference merge: an ll() / non-normal endpoint fit (its own step settings) or a fit
+// without a step search.  The theta-only stage runs as before when the sweep does not serve.
+static bool foceiFdFullSweepMergeable() {
+  return foceiCovSweepAsked() && foceiFdFullFastOn() && foceiHessianSweepOn(foceiHessianView()) &&
+    op_focei.covFull && op_focei.neta > 0 && op_focei.muModel == 0 && op_focei.mixIdxN == 0 &&
+    op_focei.covDerivMethod != 0 && (op_focei.covMethod >= 1 && op_focei.covMethod <= 3);
+}
+
 // The full stage's index of each of op_focei's thetas; false when one is not among them.
 static bool foceiFdFullThetaIdx(const FdFullResult &res, arma::uvec &idx) {
   int np = (int)op_focei.npars;
@@ -16608,8 +16813,10 @@ static void foceiFdFullInstallTheta(Environment e, const FdFullResult &res, cons
 // .fdFullCov/.fdFullS; false (nothing installed) when it does not apply.
 // An error in the full stage (it moves Omega, which the theta-only stage does not) leaves
 // the theta-only route to run, as when the stages were separate.
-static bool foceiFdFullMerge(Environment e) {
-  if (!covReuseOn() || !foceiFdFullMergeable(e)) return false;
+static bool foceiFdFullMerge(Environment e, bool early) {
+  if (!covReuseOn()) return false;
+  const bool fdMerge = !early && foceiFdFullMergeable(e);
+  if (!fdMerge && !foceiFdFullSweepMergeable()) return false;
   FdFullResult res;
   try {
     ScopedRestore<int> calcGrad(op_focei.calcGrad);
@@ -16619,7 +16826,7 @@ static bool foceiFdFullMerge(Environment e) {
     ScopedRestore<int> checkTheta(op_focei.checkTheta);
     op_focei.calcGrad = _covFitCalcGrad;
     bool needS = foceiFdFullNeedS(e);
-    if (!foceiFdFullFromStore(e, needS, res) && !foceiFdFullCompute(e, true, needS, res)) return false;
+    if (!foceiFdFullFromStore(e, needS, res) && !foceiFdFullCompute(e, true, needS, res, !fdMerge)) return false;
   } catch (Rcpp::internal::InterruptedException&) {
     throw;
   } catch (Rcpp::LongjumpException&) {
@@ -16706,6 +16913,18 @@ static void foceiFinalizeAdjCounts(Environment e) {
       std::to_string(op_focei.nAdjChkRetight) + " re-solved at a tighter tolerance (and then verified), " +
       std::to_string(op_focei.nAdjChkFailed) + " by the per-subject finite difference" + adjChkFailedNames()));
   }
+}
+// the sweep Hessian's counts of an ll() / est = "laplace" fit: its sweeps, and the subjects the objective penalizes
+static void foceiFinalizeLapInfoCounts(Environment e) {
+  if (op_focei.nLapInfoSweep > 0) e["nLapInfoSweep"] = IntegerVector::create(op_focei.nLapInfoSweep);
+  if (op_focei.nLapInfoPenal <= 0) return;
+  e["nLapInfoPenal"] = IntegerVector::create(op_focei.nLapInfoPenal);
+  // said once per fit: the matrix is the objective's own, in which these subjects are constants
+  Rcpp::message(Rcpp::CharacterVector::create(
+    "outer Hessian sweep: the objective penalizes " + std::to_string(op_focei.nLapInfoPenal) + " of " +
+    std::to_string((int)getRxNsub(rx)) + " subjects (no finite likelihood: a non-positive definite inner "
+    "Hessian or a failed solve) where the Hessian was taken; they are constants of the objective and have no part "
+    "in the matrix"));
 }
 void foceiFinalizeTables(Environment e){
   Function loadNamespace("loadNamespace", R_BaseNamespace);
@@ -17245,6 +17464,8 @@ void foceiFinalizeTables(Environment e){
         // Of those, the differences re-run at the fit's tolerance (a probe-tolerance leg
         // failed or needed loosening).
         e["nOuterFdFitTol"] = IntegerVector::create(op_focei.nOuterFdFitTol);
+        foceiFinalizeLapInfoCounts(e);
+        e["nLapHRecalc"] = IntegerVector::create(op_focei.nLapHRecalc);
         foceiFinalizeAdjCounts(e);
         e["nPenalSubjGrad"] = IntegerVector::create(op_focei.nPenalSubjGrad);
         e["nOuterSolveRelaxed"] = IntegerVector::create(op_focei.nOuterSolveRelaxed);
@@ -18612,6 +18833,15 @@ static void lagModeFromOption() {
   _lagU.clear(); _lagHave.clear(); _lagCorr.clear();
   _lagPi.clear(); _lagPiLast.clear();
 }
+// the sweep Hessian's model of an ll() / est = "laplace" fit (only with outerHessianSweep)
+static void outerSweepDeclare(const List &model) {
+  if (model.containsElementNamed("outerSweep")) odeSwapDeclare(odeSlotOuterCov, "outerSweep", model["outerSweep"]);
+}
+static void outerSweepRegister(const List &model) {
+  if (odeSwapLoaded(odeSlotOuterCov) && model.containsElementNamed("outerSweep")) {
+    odeSwapRegister(odeSlotOuterCov, "outerSweep", model["outerSweep"], &rxOuterCov);
+  }
+}
 
 //' Fit/Evaluate FOCEi
 //'
@@ -18720,6 +18950,7 @@ Environment foceiFitCpp_(Environment e){
         if (model.containsElementNamed("outerNode")) {
           odeSwapDeclare(odeSlotOuterNode, "outerNode", model["outerNode"]);
         }
+        outerSweepDeclare(model);
       }
       // A larger peer sizes the pool, so the inner solves run compacted to their
       // own state count via ind->neqOverride.  Set BEFORE foceiSetup_, as the two
@@ -18759,6 +18990,7 @@ Environment foceiFitCpp_(Environment e){
             model.containsElementNamed("outerNode")) {
           odeSwapRegister(odeSlotOuterNode, "outerNode", model["outerNode"], &rxOuterNode);
         }
+        outerSweepRegister(model);
       }
       if (model.containsElementNamed("predNoLhs")) {
         RObject noLhs;
@@ -19225,6 +19457,8 @@ Environment foceiFitCpp_(Environment e){
     // every leg below starts its inner problems from the fit's ETAs
     CovEtaStart _etaStart(e);
     std::fill_n(_covEvals, (int)covStN, 0);
+    std::fill_n(_covSecs, (int)covStN, 0.0);
+    _covKernel = _covSweepCalls = 0;
     _fdFullDone = false;
     _covThetaAxis.clear();
     foceiCalcCov(e);
@@ -19251,6 +19485,10 @@ Environment foceiFitCpp_(Environment e){
     IntegerVector covEvals(_covEvals, _covEvals + (int)covStN);
     covEvals.attr("names") = CharacterVector(covStageNames, covStageNames + (int)covStN);
     e["covEvals"] = covEvals;
+    NumericVector covSecs(_covSecs, _covSecs + (int)covStN);
+    covSecs.attr("names") = CharacterVector(covStageNames, covStageNames + (int)covStN);
+    e["covSecs"] = covSecs;
+    e["covCalls"] = IntegerVector::create(_["kernel"] = _covKernel, _["sweep"] = _covSweepCalls);
   }
   if (estPredSolve) {
     warning(_("numerical difficulties solving forward sensitivity inner problem, tried approximating with more inaccurate numeric differences"));
@@ -21688,7 +21926,7 @@ static bool outerRescueNonFinite(int slot, rxSolveF *fns, rx_solving_options *op
 static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double> &thVals,
                               const arma::mat &ebes, const OuterCols &C, rx_solving_options *op,
                               int neta, int id, VaeOuterE &E, const std::vector<char> *pre,
-                              const std::vector<int> &failIds);
+                              const std::vector<int> &failIds, const arma::mat *privPar);
 // Unpack the augmented model's lhs column map and solve every subject in the shared
 // pool, filling Es.  Split out of vaeOuterSolve_ so the gradient assembly can consume
 // these structures in C++ without a round trip through R (Phase 8E) -- the ndir^2
@@ -21708,7 +21946,8 @@ static void outerSolveFill(int slot, rxSolveF *fns,
                            int cores, rx_solving_options *op, int nsub, int neta,
                            std::vector<VaeOuterE> &Es, int subject = -1,
                            const std::vector<char> *pre = nullptr,
-                           const std::vector<char> *only = nullptr) {
+                           const std::vector<char> *only = nullptr,
+                           const arma::mat *privPar = nullptr) {
   // The column map comes from the per-fit POD, so no SEXP is touched here -- that is
   // what lets the outer gradient run without any R interaction per iteration.
   if (fns == NULL || fns->calc_lhs == NULL) return;   // Es stay ok=false
@@ -21735,9 +21974,8 @@ static void outerSolveFill(int slot, rxSolveF *fns,
     int id = subject >= 0 ? subject : (nmOrdId(rx, i, nsub) - 1);
     if (only != nullptr && subject < 0 && !(*only)[(size_t)id]) continue;   // the subjects of a re-solve only
     OuterSolveThreadId _tid(doParallel);
-    // one subject: a one-element Es holds it at 0, a full one (the sweep's, seeded by id) at its id
     outerSolveFillOne(slot, fns, thVals, ebes, C, op, neta, id, Es[(subject >= 0 && Es.size() == 1) ? 0 : (size_t)id],
-                      pre, _failIds);
+                      pre, _failIds, privPar);
   }
   if (doParallel) { _innerParallel.store(0, std::memory_order_release); sortIds(rx, 0); }
   // Counted HERE, at the pooled solve itself, not at the R-facing wrapper.  It used to
@@ -21747,11 +21985,16 @@ static void outerSolveFill(int slot, rxSolveF *fns,
   // solve really ran" were satisfied by exactly the thing they existed to rule out.
   odeSwapNotePooledSolve(doParallel ? cores : 1);
 }
+// The private trailing parameters of subject id (row id of privPar) into its own copy
+static void outerPrivSet(OdeSwapParScope &scope, const arma::mat *privPar, int id) {
+  if (privPar == nullptr || !scope.active()) return;
+  for (arma::uword k = 0; k < privPar->n_cols; ++k) scope.set((int)k, (*privPar)((arma::uword)id, k));
+}
 // One subject of outerSolveFill: install theta/eta, solve (relaxing on failure) and read back into E.
 static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double> &thVals,
                               const arma::mat &ebes, const OuterCols &C, rx_solving_options *op,
                               int neta, int id, VaeOuterE &E, const std::vector<char> *pre,
-                              const std::vector<int> &failIds) {
+                              const std::vector<int> &failIds, const arma::mat *privPar) {
     int _rxId = getRxId(id);
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, _rxId);
     // theta + eta into this subject's par_ptr (shared positional layout)
@@ -21759,6 +22002,9 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
       setIndParPtr(ind, op_focei.thetaTrans[t], thVals[(size_t)t]);
     for (int j = 0; j < neta; ++j)
       setIndParPtr(ind, op_focei.etaTrans[j], ebes(id, j));
+    // a model with private trailing parameters (odeSwap.h) reads them from this subject's own copy: row id of privPar
+    OdeSwapParScope _privScope(slot, rx, ind);
+    outerPrivSet(_privScope, privPar, id);
     // the pool is sized for THIS model; the inner MAP's neqOverride must not apply
     OdeSwapScope neqGuard(slot, ind, op);
     // Two things have to hold before this subject is solved, and BOTH are needed:
@@ -22149,18 +22395,30 @@ struct AdjSub {
   std::vector<double> out;   // the swept thetas' quadratures
   arma::vec lam;             // objective Lagrangian multiplier H^-1 u = mu - 2 H^-1 G (FOCEI)
   FoceiAdj K;
+  // the Laplace adjoint (adjLap, see lapCb0)
+  arma::mat Q, Hi;
+  arma::vec kap;
+  // censored fit: (f, r, df/deta, dr/deta, kappa_f, kappa_r) per observation; the censored density's partials
+  arma::mat cz, rho;
+  std::vector<char> isCens; // observations scored by the censored density
+  std::shared_ptr<OdeSwapCmtScope> cmtHold;
 };
 // What a seeded solve is for: eta-hat's gradient (q Hessian-row sets and the gradient set in one backward pass),
 // one Newton iteration of FOCE's frozen-variance mode (the same sets: C of the exact Hessian) or FOCE's eta = 0
 // solve (the seeds R0bar on the frozen R, in `S0`, swept alone).  FOCE keeps R at its eta = 0 value: from the
 // eta = 0 solve `E0` when R depends on f, else the solve's own.
-enum AdjKind { adjEta, adjPop };
+enum AdjKind { adjEta, adjPop, adjLap };
 struct AdjMode {
   AdjKind kind = adjEta;
   bool foce = false;
   const std::vector<VaeOuterE> *E0 = nullptr;
   const std::vector<AdjSub> *S0 = nullptr;
   bool live = false;   // foce+: R stays live in the score (no dR/deta term), the Jacobian of the score is not symmetric
+  // adjLap: which seed sets run (1: the q sets on a_l, 2: L, 4: kappa; L and kappa share one set), and the caller's
+  // own weights (nsub x q (q + 1) / 2, W_kl for k <= l, l outer; zeros for a solve away from the mode) in place of
+  // Hn^-1 / 2 from the objective's Hessian at these etas (the AGQ contraction and its node solves)
+  int lapSets = 7;
+  const arma::mat *lapW = nullptr;
 };
 struct AdjCtx {
   const FoceiGradPooledSetup *G;
@@ -22999,31 +23257,671 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
   return true;
 }
 
+// ---- Laplace adjoint gradient (adjointGrad = TRUE on an ll() fit) ----------------------------------------------
+// The FOCEI adjoint route (adjSolve) on the manuscript's contracted model: the base states are (x, S = dx/deta,
+// sigma = sum_kl W_kl d2x/deta_k deta_l), n (q + 2) of them, with the weights W = Hn^-1 / 2 as per-subject
+// parameters; Hn = Oi - sum_obs d2L/deta2 is the exact inner Hessian the objective evaluation left in _lapH.
+// The outputs are (L, a_1 .. a_q, kappa): L the log-density of an observation (the seeds are numbers: 1),
+// a_k = dL/deta_k, kappa = tr(W d2L/deta2).  One forward solve and one sweep of q + 1 seed sets per subject:
+// set l = 1 on a_l (its eta quadratures are row l of sum A, its swept ones row l of d(score)/d theta) and one set
+// = 1 on L and 1 on kappa (score and log-determinant together: their swept quadratures are only read as a sum,
+// and the eta quadratures of L alone are the forward sum a).  With S = Oi eta - sum a (the inner score) and
+// lambda = Hn^-1 (S - dpi/deta), the gradient of -2 log L is
+//   swept theta p:     -2 (Q[q, p] - sum_l lambda_l Q[l, p])
+//   mu theta of eta k: -2 (Oi (eta - lambda))_k            covariate coefficient: its covariate times the source's
+//   omega k:           eta' dOi_k eta - 2 tr28_k + tr(Hn^-1 dOi_k) - 2 lambda' dOi_k eta
+// AdjSub: C = Hn, Hi its inverse, Q the sets' quadratures (row q + 1: d pi / d eta), kap the kappa column.
+// Censored observations (M2 / M3 / M4 on a Gaussian endpoint): the objective scores them by the censored normal
+// density of (f, r) (doCensNormal1; uncensored when r is not a positive number) and takes a finite difference of
+// the censored score as its inner Hessian (the second-order model is disarmed for such data).  rho = minus that
+// density's log: its partials in (f, r) up to the third order per observation (the manuscript's c, c', c'' for a
+// two-component g = (f, r)), and the observation's score row in E.a.
+static void lapCensObs(const FoceiGradPooledSetup &G, rx_solving_options_ind *ind, int nobs, VaeOuterE &E, AdjSub &S) {
+  const int neta = G.neta;
+  S.rho.zeros(nobs, 9);
+  S.isCens.assign((size_t)nobs, 0);
+  int ko = 0;
+  for (int q = 0; q < getIndNallTimes(ind) && ko < nobs; ++q) {
+    const int kk = getIndIx(ind, q);
+    if (getIndEvid(ind, kk) != 0) continue;
+    const int cens = hasRxCens(rx) ? getIndCens(ind, kk) : 0;
+    double lim = hasRxLimit(rx) ? getIndLimit(ind, kk) : R_NegInf;
+    if (ISNA(lim)) lim = R_NegInf;
+    const double f = S.cz(ko, 0), r = S.cz(ko, 1);
+    if ((cens != 0 || R_FINITE(lim)) && R_FINITE(r) && r > 0.0) {
+      double cp[9] = {};
+      censNormalPartials(cens, getIndDv(ind, kk), lim, f, r, 3, cp);
+      for (int c = 0; c < 9; ++c) S.rho(ko, c) = cp[c];
+      S.isCens[(size_t)ko] = 1;
+      for (int l = 0; l < neta; ++l) E.a(ko, l) = -(cp[0] * S.cz(ko, 2 + l) + cp[1] * S.cz(ko, 2 + neta + l));
+    }
+    ko++;
+  }
+}
+static bool lapReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
+  const FoceiGradPooledSetup &G = *X.G;
+  (*X.pre)[(size_t)cSub] = 0;
+  rx_solving_options_ind *ind = getSolvingOptionsInd(rx, cSub);
+  VaeOuterE &E = (*X.Es)[(size_t)cSub];
+  outerAllocE(E, G, nobs, G.neta);
+  E.nobs = nobs;
+  S.csVal.zeros(G.adjScale.size());
+  S.kap.zeros(nobs);
+  if (G.lapCens >= 0) S.cz.zeros(nobs, 4 + 2 * G.neta);
+  std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(odeSlotOuter)));
+  std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
+    S.kap[ko] = l[G.lapKap];
+    for (arma::uword c = 0; c < S.cz.n_cols; ++c) S.cz(ko, c) = l[G.lapCens + (int)c];
+    if (ko == 0)
+      for (size_t p = 0; p < G.adjScale.size(); ++p) if (G.adjType[p] == 2) S.csVal[p] = l[G.adjScale[p]];
+  };
+  if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, G.neta, nobs, lhs.data(), E, &grab)) return false;
+  if (G.lapCens >= 0) lapCensObs(G, ind, nobs, E, S);
+  (*X.pre)[(size_t)cSub] = 1;
+  // the endpoint (CMT) basis of this model while the engine sweeps: a model that shares the pool with a larger
+  // one reads its endpoint switch (rxEq(CMT, n)) in its own numbering, which the companion's output gradients
+  // need too; the shift is undone when the sweep's quadratures are back
+  S.cmtHold.reset(new OdeSwapCmtScope(odeSlotOuter, X.op, ind));
+  return true;
+}
+// A subject whose likelihood the objective could not use (not finite: an inner Hessian that is not positive
+// definite, a failed solve) enters the objective as the constant -badSolveObjfAdj (foceiLik0): it does not move
+// with any parameter, so its gradient is zero.  (Theophylline with a non-zero observation at a zero prediction
+// under a proportional error is the case: the subject's density is -5e30 there.)
+static inline bool lapPenalized(int id) {
+  const double l = inds_focei[id].lik[0];
+  return ISNA(l) || std::isinf(l) || std::isnan(l);
+}
+// Is the adjoint model's log-density of every observation the one the objective evaluation kept (llikObs)?
+static bool lapLlikIsObjective(int cSub, int nobs, const VaeOuterE &E, const std::vector<char> &isCens) {
+  rx_solving_options_ind *ind = getSolvingOptionsInd(rx, cSub);
+  const double *llikObs = inds_focei[cSub].llikObs;
+  if (llikObs == NULL) return false;
+  double a0 = NA_REAL, r0 = NA_REAL;
+  rxGetSolveAtolRtol(&a0, &r0);
+  const double tol = std::max(1e-6, 1e3 * (R_FINITE(r0) ? r0 : 0.0));
+  int ko = 0;
+  for (int q = 0; q < getIndNallTimes(ind) && ko < nobs; ++q) {
+    const int kk = getIndIx(ind, q);
+    if (getIndEvid(ind, kk) != 0) continue;
+    // (a censored observation is scored by the censored density of (f, r), not by this output)
+    const bool cs = (size_t)ko < isCens.size() && isCens[(size_t)ko];
+    if (!cs && !(std::fabs(E.f[ko] - llikObs[kk]) <= tol * (1.0 + std::fabs(llikObs[kk])))) return false;
+    ko++;
+  }
+  return true;
+}
+// The observations of subject cSub that are constants of the objective (lapFlatObs): they get no seed
+static const std::vector<char> &lapFlatOf(int cSub) {
+  static const std::vector<char> none;
+  return (size_t)cSub < _lapFlat.size() ? _lapFlat[(size_t)cSub] : none;
+}
+static inline bool lapIsFlat(const std::vector<char> &flat, int o) {
+  return (size_t)o < flat.size() && flat[(size_t)o];
+}
+// Can every observation of the subject be seeded?  A refusal is a kink (lapKink): a constant of the objective whose
+// generated derivatives are not zero, or a log-density or derivative that is not finite or beyond 1e10.
+static bool lapObsSeedable(int cSub, int nobs, const VaeOuterE &E, const AdjSub &S, const std::vector<char> &flat,
+                           bool dbg) {
+  for (int o = 0; o < nobs; ++o) {
+    if (lapIsFlat(flat, o)) {
+      // a constant of the objective has no derivatives; where the generated ones are not zero under the protected
+      // arithmetic (a 0 / 0 a symbolic cancellation left in one term only), the objective as computed is not the
+      // density's and has no gradient to give
+      if (arma::abs(E.a.row(o)).max() == 0.0 && S.kap[o] == 0.0) continue;
+      op_focei.lapKink = 1;
+      if (dbg)
+        std::fprintf(stderr, "[lapAdj] subject %d: a constant observation with derivatives that are not zero\n",
+                     cSub);
+      return false;
+    }
+    if (!(std::max(std::max(std::fabs(E.f[o]), arma::abs(E.a.row(o)).max()), std::fabs(S.kap[o])) <= 1e10)) {
+      op_focei.lapKink = 1;
+      if (dbg)
+        std::fprintf(stderr, "[lapAdj] subject %d: the log-density or its derivatives are not finite or beyond 1e10\n",
+                     cSub);
+      return false;
+    }
+  }
+  return true;
+}
+// The log-determinant seeds of a censored observation: tr(W d2l/deta2) with l = -rho(f, r), differentiated in its
+// arguments
+static void lapSeedCensLogDet(const AdjSub &S, int o, int neta, double *sL) {
+  const double rff = S.rho(o, 2), rfr = S.rho(o, 3), rrr = S.rho(o, 4);
+  const arma::rowvec af = S.cz.row(o).cols(2, 1 + neta), ar = S.cz.row(o).cols(2 + neta, 1 + 2 * neta);
+  const arma::rowvec Waf = 0.5 * af * S.Hi, War = 0.5 * ar * S.Hi;
+  const double qff = arma::dot(Waf, af), qfr = arma::dot(Waf, ar), qrr = arma::dot(War, ar);
+  const double kf = S.cz(o, 2 + 2 * neta), kr = S.cz(o, 3 + 2 * neta);
+  const double rfff = S.rho(o, 5), rffr = S.rho(o, 6), rfrr = S.rho(o, 7), rrrr = S.rho(o, 8);
+  sL[neta + 2] -= rfff * qff + 2.0 * rffr * qfr + rfrr * qrr + rff * kf + rfr * kr;
+  sL[neta + 3] -= rffr * qff + 2.0 * rfrr * qfr + rrrr * qrr + rfr * kf + rrr * kr;
+  for (int l = 0; l < neta; ++l) {
+    sL[neta + 4 + l] = -2.0 * (rff * Waf[l] + rfr * War[l]);
+    sL[2 * neta + 4 + l] = -2.0 * (rfr * Waf[l] + rrr * War[l]);
+  }
+  sL[3 * neta + 4] = -S.rho(o, 0);
+  sL[3 * neta + 5] = -S.rho(o, 1);
+}
+// A censored observation: the score and its rows from the censored density of (f, r) (outputs neta + 2, neta + 3,
+// then df/deta_l and dr/deta_l, then kappa_f and kappa_r)
+static void lapSeedCens(const AdjSub &S, int o, int neta, int nRow, int sets, int nobs, int nOut, double *outSeed,
+                        double *sL) {
+  const double rf = S.rho(o, 0), rr = S.rho(o, 1), rff = S.rho(o, 2), rfr = S.rho(o, 3), rrr = S.rho(o, 4);
+  if (sets & 2) { sL[neta + 2] = -rf; sL[neta + 3] = -rr; }
+  if ((sets & 4) && (int)S.Hi.n_rows == neta) lapSeedCensLogDet(S, o, neta, sL);
+  for (int l = 0; l < nRow; ++l) {
+    double *sl = outSeed + ((size_t)l * nobs + o) * nOut;
+    const double af = S.cz(o, 2 + l), ar = S.cz(o, 2 + neta + l);
+    sl[neta + 2] = -(rff * af + rfr * ar);
+    sl[neta + 3] = -(rfr * af + rrr * ar);
+    sl[neta + 4 + l] = -rf;
+    sl[2 * neta + 4 + l] = -rr;
+  }
+}
+// The seeds of the neta + 1 output sets (the observations that are constants of the objective get none)
+static void lapSeedAll(const AdjSub &S, const std::vector<char> &flat, int neta, int nRow, int nSet, int sets,
+                       int nobs, int nOut, double *outSeed) {
+  std::fill(outSeed, outSeed + (size_t)nSet * nobs * nOut, 0.0);
+  for (int o = 0; o < nobs; ++o) {
+    if (lapIsFlat(flat, o)) continue;
+    const bool cs = (size_t)o < S.isCens.size() && S.isCens[(size_t)o];
+    double *sL = outSeed + ((size_t)nRow * nobs + o) * nOut;   // the L / kappa set
+    if (cs) { lapSeedCens(S, o, neta, nRow, sets, nobs, nOut, outSeed, sL); continue; }
+    for (int l = 0; l < nRow; ++l) outSeed[((size_t)l * nobs + o) * nOut + 1 + l] = 1.0;
+    if (sets & 2) sL[0] = 1.0;
+    if (sets & 4) sL[1 + neta] = 1.0;
+  }
+}
+// Pass 0 of lapCb0, first part: read the subject back and check that the adjoint model's log-density is the
+// objective's own at every observation (what the objective evaluation left in llikObs at this eta): where it is not --
+// an observation the objective scores by another rule, a zero prediction with a non-zero observation under a
+// proportional error for one -- the gradient would be that of another function
+static bool lapSeedRead(int cSub, int nobs, int nBase, int np, const AdjCtx &X, bool plain, bool dbg) {
+  const FoceiGradPooledSetup &G = *X.G;
+  AdjSub &S = (*X.S)[(size_t)cSub];
+  if (np != G.adjNp || nBase != G.adjNbase || (plain && (int)S.Hi.n_rows != G.neta) ||
+      !lapReadBack(cSub, nobs, X, S)) {
+    if (dbg)
+      std::fprintf(stderr, "[lapAdj] subject %d: no positive definite inner Hessian, or its read-back failed\n", cSub);
+    return false;
+  }
+  if (plain && !lapLlikIsObjective(cSub, nobs, (*X.Es)[(size_t)cSub], S.isCens)) {
+    op_focei.lapKink = 1;
+    if (dbg)
+      std::fprintf(stderr, "[lapAdj] subject %d: the log-density of an observation is not the objective's\n", cSub);
+    return false;
+  }
+  return true;
+}
+// Pass 0 of lapCb0: read the subject back, check that its observations can be seeded, and seed the output sets.
+// The number of sets, or -1 when the subject gets no gradient from the adjoint.
+static int lapCb0Seed(int cSub, int nobs, int nBase, int np, double *outSeed, const AdjCtx &X, bool plain, bool dbg) {
+  const FoceiGradPooledSetup &G = *X.G;
+  const int neta = G.neta, sets = X.mode.lapSets;
+  const int nRow = (sets & 1) ? neta : 0, nSet = nRow + ((sets & 6) ? 1 : 0);
+  AdjSub &S = (*X.S)[(size_t)cSub];
+  if (plain && lapPenalized(cSub)) return -1;   // no gradient to form: lapAdjGrad gives it zero
+  if (!lapSeedRead(cSub, nobs, nBase, np, X, plain, dbg)) return -1;
+  const VaeOuterE &E = (*X.Es)[(size_t)cSub];
+  const std::vector<char> &flat = lapFlatOf(cSub);
+  if (!lapObsSeedable(cSub, nobs, E, S, flat, dbg)) return -1;
+  lapSeedAll(S, flat, neta, nRow, nSet, sets, nobs, G.adjNout, outSeed);
+  return nSet;
+}
+// The sweep's rows of sum A (eta quadratures of the a_l sets) must be the objective's: they are not at an
+// observation at a zero prediction under a prediction-dependent variance (derivatives of log f), and not when
+// the reversal does not follow the solve
+static bool lapSweepMatches(int cSub, const AdjCtx &X, const AdjSub &S, int neta, int nAdj, bool dbg) {
+  const arma::mat Afwd = *X.Oi - S.C;
+  arma::mat Aq = S.Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
+  Aq = 0.5 * (Aq + Aq.t());
+  double a0 = NA_REAL, r0 = NA_REAL;
+  rxGetSolveAtolRtol(&a0, &r0);
+  const double tol = std::max(1e-6, 1e3 * (R_FINITE(r0) ? r0 : 0.0)) * (1.0 + arma::norm(Afwd, "inf"));
+  if (!(arma::norm(Aq - Afwd, "inf") <= tol) || arma::abs(S.Q).max() > 1e10) {
+    op_focei.lapKink = 1;
+    if (dbg)
+      std::fprintf(stderr, "[lapAdj] subject %d: sweep sum A differs from the objective's by %g (limit %g)\n", cSub,
+                   arma::norm(Aq - Afwd, "inf"), tol);
+    return false;
+  }
+  return true;
+}
+// The Laplace branch of adjCb0.  Pass 0: read the subject back and seed the neta + 1 output sets; pass 1: take
+// the quadratures
+static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, int nBase, int np,
+                  double *outSeed, const AdjCtx &X) {
+  const FoceiGradPooledSetup &G = *X.G;
+  const int neta = G.neta, nAdj = G.adjNp - neta, sets = X.mode.lapSets;
+  const int nSet = ((sets & 1) ? neta : 0) + ((sets & 6) ? 1 : 0);
+  const bool plain = X.mode.lapW == nullptr && sets == 7;   // the Laplace gradient itself
+  AdjSub &S = (*X.S)[(size_t)cSub];
+  int &ok = (*X.ok)[(size_t)cSub];
+  const bool dbg = getenv("NLMIXR2EST_GRAD_DECLINE") != NULL;
+  if (pass == 0) {
+    ok = 0;
+    return lapCb0Seed(cSub, nobs, nBase, np, outSeed, X, plain, dbg);
+  }
+  S.cmtHold.reset();
+  if (nPrev != nSet || grad == nullptr) return 0;
+  S.Q.zeros(nSet + 1, np);
+  for (int k = 0; k < nSet; ++k)
+    for (int p = 0; p < np; ++p) S.Q(k, p) = grad[(size_t)k * np + p];
+  if (!S.Q.is_finite()) return 0;
+  if (!plain) { ok = 1; return 0; }   // a caller's own selection or weights: the quadratures as they are
+  // the eta quadratures of the last set less the forward sum a are d pi / d eta
+  const VaeOuterE &E = (*X.Es)[(size_t)cSub];
+  for (int l = 0; l < neta; ++l) S.Q(neta + 1, nAdj + l) = S.Q(neta, nAdj + l) - arma::accu(E.a.col(l));
+  ok = lapSweepMatches(cSub, X, S, neta, nAdj, dbg) ? 1 : 0;
+  return 0;
+}
+// The observations whose log-density depends on rxode2's protected arithmetic (a division by zero, log(0), a negative
+// power of zero: an observation at a zero prediction under a variance that follows the prediction, however the
+// density is written).  The objective evaluates the density there with the protected value, which does not move
+// with the prediction: the observation is a CONSTANT of the objective as computed, so its seeds are zero (the
+// (f, R) kernel of FOCEI does the same with its floored variance).  Found by reading the outputs once more with the
+// protections off (serial: they are flags of the whole solve): flat[i][o] = 1 where L or its eta derivatives do
+// not come back finite and unchanged.
+static void lapFlatObs(const OuterCols &G, int neta, rx_solving_options *op, int nsub,
+                       const std::vector<VaeOuterE> &Es, const std::vector<AdjSub> *S,
+                       std::vector<std::vector<char> > &flat, int slot = odeSlotOuter, rxSolveF *fns = &rxVaeOuter) {
+  struct Off {
+    int z, l, p;
+    Off() : z(rx->safeZero), l(rx->safeLog), p(rx->safePow) { rx->safeZero = rx->safeLog = rx->safePow = 0; }
+    ~Off() { rx->safeZero = z; rx->safeLog = l; rx->safePow = p; }
+  } off;
+  flat.assign((size_t)nsub, std::vector<char>());
+  for (int i = 0; i < nsub; ++i) {
+    const VaeOuterE &E = Es[(size_t)i];
+    if (E.nobs <= 0 || (int)E.f.n_elem != E.nobs || (int)E.a.n_rows != E.nobs) continue;   // not read back
+    std::vector<char> &fl = flat[(size_t)i];
+    fl.assign((size_t)E.nobs, 0);
+    rx_solving_options_ind *ind = getSolvingOptionsInd(rx, i);
+    OdeSwapScope neqGuard(slot, ind, op);
+    OdeSwapParScope priv(slot, rx, ind);
+    VaeOuterE E2;
+    outerAllocE(E2, G, E.nobs, neta);
+    static const std::vector<char> none;
+    const std::vector<char> &cs = S != nullptr ? (*S)[(size_t)i].isCens : none;
+    std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
+      if ((size_t)ko < cs.size() && cs[(size_t)ko]) return;   // scored by the censored density of (f, r > 0)
+      bool same = R_FINITE(l[G.predf]) && l[G.predf] == E.f[ko];
+      for (int d = 0; same && d < (int)G.f1.size(); ++d)
+        same = R_FINITE(l[G.f1[d]]) && l[G.f1[d]] == E.a(ko, G.fDirIdx[d]);
+      fl[(size_t)ko] = !same;
+    };
+    outerReadE(slot, rx, op, ind, i, fns, G, neta, E.nobs, NULL, E2, &grab, &neqGuard);
+  }
+}
+// Does `flat` differ from the constant observations the seeds left out (`ref`)?
+static bool lapFlatMoved(const std::vector<std::vector<char> > &flat, const std::vector<std::vector<char> > &ref) {
+  for (size_t i = 0; i < flat.size(); ++i)
+    for (size_t o = 0; o < flat[i].size(); ++o)
+      if (flat[i][o] != (i < ref.size() && o < ref[i].size() ? ref[i][o] : 0)) return true;
+  return false;
+}
+// The tolerance ladder of a subject that failed rxode2's reversal check: up to adjChkRungs re-solves, each adjChkFactor
+// tighter
+static const int adjChkRungs = 5;
+static const double adjChkRtolFloor = 1e-13;   // never solve tighter than this
+static const double adjChkFactor = 10.0;
+// TEST HOOK (removable): NLMIXR2EST_ADJ_CHECK_FORCE="id:k,..." (0-based ids) makes subject id need the check and fail
+// it at its first k attempts (k = 0: verified at once; the tolerance ladder counts the attempts)
+static std::vector<std::pair<int, int> > adjChkForce() {
+  std::vector<std::pair<int, int> > force;
+  const char *e_ = getenv("NLMIXR2EST_ADJ_CHECK_FORCE");
+  if (e_ == NULL) return force;
+  for (const char *q = e_; *q != '\0'; ) {
+    char *endp = NULL;
+    const long id = strtol(q, &endp, 10);
+    if (endp == q) { q++; continue; }
+    long k = 0;
+    if (*endp == ':') { q = endp + 1; k = strtol(q, &endp, 10); }
+    force.push_back(std::make_pair((int)id, (int)k));
+    q = endp;
+    while (*q == ',' || *q == ' ') q++;
+  }
+  return force;
+}
+// rxode2's per-subject check status at this attempt (0 not needed, 1 verified, 2 failed), test hook applied
+static std::vector<int> adjChkReadStat(int nsub, const std::vector<std::pair<int, int> > &force, int attempt,
+                                       const std::vector<char> *only, std::vector<int> &ok) {
+  std::vector<int> cur((size_t)nsub, 0);
+  nmAdjCheckStat(nsub, cur.data());
+  for (size_t f = 0; f < force.size(); ++f) {
+    const int id = force[f].first;
+    if (id < 0 || id >= nsub || (only != nullptr && !(*only)[(size_t)id])) continue;
+    if (attempt < force[f].second) { cur[(size_t)id] = 2; ok[(size_t)id] = 0; }
+    else if (cur[(size_t)id] == 0) cur[(size_t)id] = 1;   // needs it and passes (a real failure stays one)
+  }
+  return cur;
+}
+// flag the subjects whose check failed (status 2) for a re-solve; their count
+static int adjChkMarkRedo(const std::vector<int> &st, std::vector<char> &redo) {
+  int k = 0;
+  for (size_t i = 0; i < st.size(); ++i) { redo[i] = st[i] == 2; k += redo[i]; }
+  return k;
+}
+// take a rung's statuses for the re-solved subjects, counting those it fixed
+static void adjChkUpdateStat(const std::vector<int> &cur, const std::vector<char> &redo,
+                             const std::vector<int> &ok, std::vector<int> &st) {
+  for (size_t i = 0; i < st.size(); ++i) if (redo[i]) {
+    // a re-solve that died (no seed callback ran, so the subject has no pieces: ok = 0) or whose pieces were refused is
+    // a failed subject whatever status the engine kept for it (a solve error leaves it 0): 3, which the ladder does not
+    // repeat
+    st[i] = (!ok[i] && cur[i] != 2) ? 3 : cur[i];
+    if (st[i] != 2 && st[i] != 3) op_focei.nAdjChkRetight++;
+  }
+}
+// the first check's status counts; a subject whose first recorded solve died has no pieces (ok = 0) and no check
+// status: a failed subject like the others (Laplace: not one the objective penalized, which has no pieces on purpose)
+static void adjChkCountFirst(int nsub, const std::vector<int> &ok, std::vector<int> &st, bool lap = false) {
+  for (int i = 0; i < nsub; ++i)
+    if (st[(size_t)i] == 0 && !ok[(size_t)i] && !(lap && lapPenalized(i))) st[(size_t)i] = 3;
+  for (int i = 0; i < nsub; ++i) {
+    if (st[(size_t)i] > 0) op_focei.nAdjChkNeed++;
+    if (st[(size_t)i] == 1) op_focei.nAdjChkVerified++;
+  }
+}
+// what still fails after the ladder is flagged (ok = 0) for the caller
+static void adjChkMarkFailed(int nsub, const std::vector<int> &st, std::vector<int> &ok) {
+  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 2 || st[(size_t)i] == 3) {
+    ok[(size_t)i] = 0; op_focei.nAdjChkFailed++; op_focei.adjChkFailedIds.push_back(i);
+  }
+}
+// A subject that failed the check is solved again at a tighter tolerance (the same solver: fewer unresolved steps, so a
+// reversal that verifies), up to adjChkRungs times by adjChkFactor; what still fails is left to the caller
+// (FOCEI: the per-subject finite difference; Laplace / AGQ: the whole-fit restart)
+template <typename Sub>
+static void adjChkReset(int nsub, const std::vector<char> &redo, std::vector<VaeOuterE> &Es, std::vector<Sub> &S,
+                        std::vector<char> &pre, std::vector<int> &ok, bool keepCHi) {
+  for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
+    ok[(size_t)i] = 0; pre[(size_t)i] = 0; Es[(size_t)i] = VaeOuterE();
+    Sub fresh;
+    if (keepCHi) { fresh.C = S[(size_t)i].C; fresh.Hi = S[(size_t)i].Hi; }   // Laplace: set before the solve
+    S[(size_t)i] = fresh;
+  }
+}
+template <typename Sub>
+static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
+                         int cores, rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
+                         std::vector<Sub> &S, std::vector<char> &pre, std::vector<int> &ok,
+                         const std::vector<std::pair<int, int> > &force, std::vector<int> &st,
+                         const arma::mat *priv) {
+  double a0 = NA_REAL, r0 = NA_REAL;
+  rxGetSolveAtolRtol(&a0, &r0);
+  std::vector<char> redo((size_t)nsub, 0);
+  double fac = 1.0;
+  for (int rung = 1; rung <= adjChkRungs && R_FINITE(a0) && R_FINITE(r0); ++rung) {
+    if (adjChkMarkRedo(st, redo) == 0 || r0 / (fac * adjChkFactor) < adjChkRtolFloor) break;
+    fac *= adjChkFactor;
+    adjChkReset(nsub, redo, Es, S, pre, ok, priv != nullptr);
+    {
+      // rxSetSolveAtolRtol puts every subject's tolerance factor back to 1: the sticky ones are kept
+      OdeFitTolGuard::KeepTolFactors keep;
+      rxSetSolveAtolRtol(a0 / fac, r0 / fac);
+      outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, &redo, priv);
+      rxSetSolveAtolRtol(a0, r0);
+    }
+    adjChkUpdateStat(adjChkReadStat(nsub, force, rung, &redo, ok), redo, ok, st);
+  }
+}
+// rxode2's reversal check of an adjoint solve, for every route that sweeps one (FOCEI / FOCE, Laplace, AGQ): armed
+// before the forward solves when the tangent map is there, then, after them, read per subject: the subjects that need
+// it are counted, the ones that failed are solved again on the tolerance ladder, and what still fails is left flagged
+// (ok = 0) for the caller.
+static bool adjChkArm(const FoceiGradPooledSetup &G) {
+  const bool on = nmAdjCheckSet != NULL && nmAdjCheckStat != NULL && !G.adjChkTan.empty();
+  if (on) nmAdjCheckSet(G.adjChkTan.data(), G.adjChkPar.data(), (int)G.adjChkPar.size(), G.adjNbase);
+  return on;
+}
+template <typename Sub>
+static void adjChkRun(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
+                      int cores, rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
+                      std::vector<Sub> &S, std::vector<char> &pre, std::vector<int> &ok,
+                      const arma::mat *priv = nullptr) {
+  const std::vector<std::pair<int, int> > force = adjChkForce();
+  std::vector<int> st = adjChkReadStat(nsub, force, 0, nullptr, ok);
+  adjChkCountFirst(nsub, ok, st, priv != nullptr);
+  adjChkLadder(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok, force, st, priv);
+  adjChkMarkFailed(nsub, st, ok);
+}
+// The weights of the contracted model, row i = W_kl (k <= l, l outer) of subject i, and its Hn (S.C) and Hn^-1, from
+// the Hessian kept in _lapH at (thVals, its eta) (lapAdjGrad sees to it that it is there).  A subject without one, or
+// whose Hn is not positive definite, keeps an empty Hi: its callback declines it.
+static bool lapWeights(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
+                       const arma::mat &Oi, int nsub, int neta, std::vector<AdjSub> &S, arma::mat &W,
+                       int slot = odeSlotOuter) {
+  if (odeSwapNPrivPars(slot) != neta * (neta + 1) / 2) return false;
+  W.zeros(nsub, neta * (neta + 1) / 2);
+  for (int i = 0; i < nsub; ++i) {
+    if (!_lapH.has(i, ebes.row(i), thVals)) continue;
+    AdjSub &Si = S[(size_t)i];
+    Si.C = arma::symmatu(Oi + _lapH.get(i));
+    arma::mat Lc;
+    if (!Si.C.is_finite() || !arma::chol(Lc, Si.C) || !arma::inv_sympd(Si.Hi, Si.C)) { Si.Hi.reset(); continue; }
+    int c = 0;
+    for (int l = 0; l < neta; ++l)
+      for (int k = 0; k <= l; ++k) W(i, c++) = 0.5 * Si.Hi(k, l);
+  }
+  return true;
+}
+// The inner Hessians the objective did not leave at (thVals, etas): no objective evaluation at these values, or one
+// that did not take the model Hessian (an endpoint without a second-order model: its log-determinant is a finite
+// difference of the same Hessian).  One extra sweep of the q row sets alone (no weights) gives them: the eta
+// quadratures of set l are row l of sum_obs d2L/deta2.  Counted in nLapHRecalc; never a stale Hessian.
+// `miss` comes back as the subjects it was done for; passed in again (the constant observations moved), it is done
+// for those once more.
+// the subjects whose stored inner Hessian is not at (thVals, ebes) (all of them under the test hook); their count
+static int lapMarkMissing(int nsub, int neta, const std::vector<double> &thVals, const arma::mat &ebes,
+                          std::vector<char> &miss) {
+  const bool force = getenv("NLMIXR2EST_LAP_H_RECALC") != NULL;   // TEST HOOK (removable): never the stored Hessian
+  _lapH.size(nsub, neta, (int)op_focei.ntheta);
+  const bool again = (int)miss.size() == nsub;
+  if (!again) miss.assign((size_t)nsub, 0);
+  int n = 0;
+  for (int i = 0; i < nsub; ++i) {
+    if (!again) miss[(size_t)i] = (force || !_lapH.has(i, ebes.row(i), thVals)) && !lapPenalized(i);
+    n += miss[(size_t)i];
+  }
+  if (!again) op_focei.nLapHRecalc += n;
+  return n;
+}
+// the inner Hessians of the subjects in `miss`, from row l = the eta quadratures of the row sets of the sweep
+static void lapStoreMissingH(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
+                             int nsub, int neta, const std::vector<char> &miss, const std::vector<VaeOuterE> &Es,
+                             const std::vector<AdjSub> &S) {
+  const int nAdj = G.adjNp - neta;
+  for (int i = 0; i < nsub; ++i) {
+    if (!miss[(size_t)i]) continue;
+    _lapH.ok[(size_t)i] = 0;
+    if (!Es[(size_t)i].ok || (int)S[(size_t)i].Q.n_rows < neta) continue;
+    arma::mat A = S[(size_t)i].Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
+    A = -0.5 * (A + A.t());
+    const arma::vec e = ebes.row(i).t();
+    if (A.is_finite()) _lapH.put(i, e.memptr(), thVals.data(), A);
+  }
+}
+static int lapMissingH(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
+                       const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
+                       std::vector<char> &miss) {
+  if (lapMarkMissing(nsub, neta, thVals, ebes, miss) == 0) return 0;
+  const arma::mat zero(nsub, neta * (neta + 1) / 2, arma::fill::zeros);
+  AdjMode rows;
+  rows.kind = adjLap; rows.lapSets = 1; rows.lapW = &zero;
+  std::vector<VaeOuterE> Es((size_t)nsub);
+  std::vector<AdjSub> S;
+  const int site = adjSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, Es, S, rows);
+  for (AdjSub &Si : S) Si.cmtHold.reset();
+  if (site != 0) return site;
+  lapStoreMissingH(G, thVals, ebes, nsub, neta, miss, Es, S);
+  return 0;
+}
+// The scaled thetas (adjType 2) of lapAdjSubject: a scale times a mu-referenced or swept theta's entry
+static void lapAdjScaled(const FoceiGradPooledSetup &G, const AdjSub &Si, const arma::vec &mu, arma::vec &gi,
+                         arma::mat &eP) {
+  const int neta = G.neta, nAdj = G.adjNp - neta;
+  for (int p = 0; p < G.nth; ++p)
+    if (G.adjType[(size_t)p] == 2) {
+      const int s = G.adjSrc[(size_t)p];
+      gi[p] = Si.csVal[(size_t)p] * (s > 0 ? mu[s - 1] : gi[-s - 1]);
+      if (gradWantEtaP)
+        eP.col(p) = Si.csVal[(size_t)p] *
+          (s > 0 ? arma::vec(Si.Hi * arma::vec(Si.Q.col(nAdj + s - 1).head(neta))) : arma::vec(eP.col(-s - 1)));
+    }
+}
+// One subject's Laplace adjoint gradient gi (and d eta-hat / d p in eP when gradWantEtaP)
+static void lapAdjSubject(const FoceiGradPooledSetup &G, const AdjSub &Si, const VaeOuterE &E, const arma::vec &eta,
+                          const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28,
+                          arma::vec &gi, arma::mat &eP, arma::vec *uOut = nullptr) {
+  const int neta = G.neta, nth = G.nth, nom = G.nom, nAdj = G.adjNp - neta;
+  arma::vec sc = Oi * eta;
+  if (gradInnerScore) { for (int l = 0; l < neta; ++l) sc[l] -= arma::accu(E.a.col(l)); }
+  else sc.zeros();
+  arma::vec dpi(neta);
+  for (int l = 0; l < neta; ++l) dpi[l] = Si.Q(neta + 1, nAdj + l);
+  const arma::vec lam = Si.Hi * (sc - dpi);
+  // objective-Lagrangian multiplier u = Hf^-1 (d log det H / d eta)^T: lam = Hf^-1 (G + u'/2) with G = sc
+  if (uOut != nullptr) *uOut = 2.0 * (lam - Si.Hi * sc);
+  const arma::vec mu = -2.0 * (Oi * (eta - lam));   // the mu-referenced thetas' scores
+  gi.zeros(nth + nom);
+  eP.zeros(neta, nth + nom);
+  int rank = 0;
+  for (int p = 0; p < nth; ++p) {
+    if (G.adjType[(size_t)p] == 0) {
+      const int k = G.adjSrc[(size_t)p] - 1;
+      gi[p] = mu[k];
+      if (gradWantEtaP) eP.col(p) = Si.Hi * arma::vec(Si.Q.col(nAdj + k).head(neta));
+    } else if (G.adjType[(size_t)p] == 1) {
+      double v = Si.Q(neta, rank);
+      for (int l = 0; l < neta; ++l) v -= lam[l] * Si.Q(l, rank);
+      gi[p] = -2.0 * v;
+      if (gradWantEtaP) eP.col(p) = Si.Hi * arma::vec(Si.Q.col(rank).head(neta));
+      rank++;
+    }
+  }
+  lapAdjScaled(G, Si, mu, gi, eP);
+  for (int k = 0; k < nom; ++k) {
+    const arma::mat &dOi = dOiEst.slice(k);
+    gi[nth + k] = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * tr28[k] + arma::accu(Si.Hi % dOi) -
+      2.0 * arma::dot(lam, dOi * eta);
+    if (gradWantEtaP) eP.col(nth + k) = Si.Hi * (-(dOi * eta));
+  }
+}
+// One round of the Laplace adjoint's solves: the inner Hessians the objective did not leave, then the sweep
+static int lapSolveRound(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
+                         const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
+                         std::vector<char> &miss, std::vector<VaeOuterE> &Es, std::vector<AdjSub> &S) {
+  AdjMode mode;
+  mode.kind = adjLap;
+  Es.assign((size_t)nsub, VaeOuterE());
+  op_focei.lapKink = 0;
+  int site = lapMissingH(G, thVals, ebes, Oi, cores, op, nsub, neta, miss);
+  if (site == 0) site = adjSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, Es, S, mode);
+  for (AdjSub &Si : S) Si.cmtHold.reset();
+  return site;
+}
+// The solves of the Laplace adjoint gradient: 0, or the decline site.  The constant observations must be the ones
+// the seeds left out; where they are not (the first gradient of a fit, or a prediction that reached zero since),
+// the solve is done again with the ones just found
+static int lapAdjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
+                       const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
+                       std::vector<VaeOuterE> &Es, std::vector<AdjSub> &S) {
+  std::vector<char> miss;
+  int site = lapSolveRound(G, thVals, ebes, Oi, cores, op, nsub, neta, miss, Es, S);
+  std::vector<std::vector<char> > flat;
+  if (site == 0) lapFlatObs(G, neta, op, nsub, Es, &S, flat);
+  if (site == 0 && lapFlatMoved(flat, _lapFlat)) {
+    _lapFlat = flat;
+    site = lapSolveRound(G, thVals, ebes, Oi, cores, op, nsub, neta, miss, Es, S);
+    if (site == 0) lapFlatObs(G, neta, op, nsub, Es, &S, flat);
+    if (site == 0 && lapFlatMoved(flat, _lapFlat)) site = 38;
+  }
+  if (site == 0 && op_focei.lapKink) site = 38;
+  return site;
+}
+// The subjects' gradient columns gInd (and d eta-hat / d p in etaPCov); false (declined) when one is not finite
+static bool lapAdjSubjects(const FoceiGradPooledSetup &G, const arma::mat &ebes, const arma::mat &Oi,
+                           const arma::cube &dOiEst, const arma::vec &tr28, int nsub,
+                           const std::vector<VaeOuterE> &Es, const std::vector<AdjSub> &S, arma::mat &gInd,
+                           arma::cube &etaPCov) {
+  const bool lagOn = lagStoreOn(true);
+  if (lagOn) lagReserve(nsub, G.neta);
+  for (int i = 0; i < nsub; ++i) {
+    if (!Es[(size_t)i].ok) {   // its column comes from the finite difference; no eta predictor
+      if (lagOn) lagDrop(i);   // its finite difference sees the plain objective in every leg
+      if (gradWantEtaP) etaPCov.slice(i).fill(arma::datum::nan);
+      continue;
+    }
+    arma::vec gi;
+    arma::mat eP;
+    arma::vec lagU;
+    lapAdjSubject(G, S[(size_t)i], Es[(size_t)i], ebes.row(i).t(), Oi, dOiEst, tr28, gi, eP, lagOn ? &lagU : nullptr);
+    if (lagOn) lagStore(i, lagU);
+    if (!gi.is_finite()) return declineHere(35);
+    gInd.col(i) = gi;
+    if (gradWantEtaP) etaPCov.slice(i) = eP;
+  }
+  return true;
+}
+static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
+                       const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28, int cores,
+                       rx_solving_options *op, int nsub, arma::vec &gOut, arma::cube &etaPOut) {
+  const int neta = G.neta, nth = G.nth, nom = G.nom;
+  if (!G.adjOn || (int)G.adjType.size() != nth) return declineHere(36);
+  OdeSwapEsBatch esBatch(odeSlotOuter);
+  OdeFitTolGuard tolGuard;
+  std::vector<VaeOuterE> Es;
+  std::vector<AdjSub> S;
+  const int site = lapAdjSolve(G, thVals, ebes, Oi, cores, op, nsub, neta, Es, S);
+  if (site != 0) {
+    op_focei.adjRefusedSite = site;
+    return declineHere(site);
+  }
+  // a subject the engine refused (after the check and its tolerance ladder) or whose solve failed takes the
+  // per-subject finite difference of the objective, as on the FOCEI route (folded in by analyticOuterGradDirect)
+  // (not a subject the objective penalized: a constant, zero gradient)
+  op_focei.outerFdIds.clear();
+  for (int i = 0; i < nsub; ++i) if (!Es[(size_t)i].ok && !lapPenalized(i)) op_focei.outerFdIds.push_back(i);
+  op_focei.nAdjSeeded++;
+  arma::mat gInd((unsigned int)(nth + nom), (unsigned int)nsub, arma::fill::zeros);
+  arma::cube etaPCov;
+  if (gradWantEtaP) etaPCov.zeros(neta, nth + nom, nsub);
+  if (!lapAdjSubjects(G, ebes, Oi, dOiEst, tr28, nsub, Es, S, gInd, etaPCov)) return false;
+  gOut = arma::sum(gInd, 1);
+  etaPOut = etaPCov;
+  _gradIndKer = gInd;
+  return gOut.is_finite() || declineHere(37);
+}
+
 // Whether the model and solve support the ll() gradient: no variance model or lambda, a
 // poolable outer model of the installed width.  Sets op.
+// (each refusal is a numbered site: an adjointGrad fit that does not get its gradient here says so and starts
+// again on the forward gradient, see adjRefusedStop)
 static bool llGradSetupOk(const FoceiGradPooledSetup &G, rx_solving_options *&op) {
-  if (G.nsg != 0) return false;                 // an ll() endpoint has no variance model
-  if (G.nLam != 0) return false;                // nor an estimated DV-transform lambda
-  if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return false;
-  if (op_focei.vaeOuterNlhs <= 0 || rxVaeOuter.calc_lhs == NULL) return false;
-  if ((int)G.thPos.size() != G.nth || (int)G.dirTh.size() != G.nth) return false;
+  if (G.nsg != 0) return declineHere(201);      // an ll() endpoint has no variance model
+  if (G.nLam != 0) return declineHere(202);     // nor an estimated DV-transform lambda
+  if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return declineHere(203);
+  if (op_focei.vaeOuterNlhs <= 0 || rxVaeOuter.calc_lhs == NULL) return declineHere(204);
+  if ((int)G.thPos.size() != G.nth || (int)G.dirTh.size() != G.nth) return declineHere(205);
   rx = getRxSolve_();
-  if (rx == NULL) return false;
+  if (rx == NULL) return declineHere(206);
   op = getSolvingOptions(rx);
-  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op)) return false;
+  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op, G.lapOn)) return declineHere(207);
   // ... and the installed column map must name columns that model actually has
-  return outerColsWithin(G, odeSwapNlhs(odeSlotOuter));
+  return outerColsWithin(G, odeSwapNlhs(odeSlotOuter)) || declineHere(208);
 }
 
 // Whether the subjects' etas match the solve.  Censored (M2/M3/M4) observations enter an
 // ll() objective as -logPhi: only an outer model that carries their prediction and variance
-// (lap.cens) can differentiate them.  Sets nsub and censData.
+// (lap.cens) or the Laplace adjoint's own model can differentiate them.  Sets nsub and censData.
 static bool llGradDataOk(const FoceiGradPooledSetup &G, const arma::mat &ebes, int &nsub,
                          bool &censData) {
   nsub = (int)getRxNsub(rx);
-  if ((int)ebes.n_rows != nsub || (int)ebes.n_cols != G.neta) return false;
+  if ((int)ebes.n_rows != nsub || (int)ebes.n_cols != G.neta) return declineHere(209);
   censData = hasRxCens(rx) || hasRxLimit(rx);
-  return !censData || G.lap.cens.size() == 2;
+  return !censData || (G.lapOn ? G.lapCens >= 0 : G.lap.cens.size() == 2) || declineHere(210);
 }
 
 // Whether the eta-only 2nd-order model can serve the perturbation solves; innerHess2
@@ -23292,6 +24190,8 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   // evaluated at these same etas
   _gradEtaHat = ebesIn;
   _gradIndKer.reset();
+  if (G.lapOn) return lapAdjGrad(G, thVals, ebesIn, Oi, dOiEst, tr28, cores, op, nsub, gOut, etaPOut);
+
   // Prefer the eta-only 2nd-order model for the 2*(nth+nom) perturbation solves; fall
   // back to the full augmented model when it is unavailable or cannot pool.
   const bool useHess2 = llGradUseHess2(op, censData);
@@ -23614,13 +24514,13 @@ static bool gradPooledAgqNodes(const FoceiGradPooledSetup &G,
 
 // Sensitivity probes never run innerOpt: preserve pool parameters and retry state.
 struct FoceiHessianProbes {
-  OdeSwapEsBatch batch{odeSlotOuter};
+  OdeSwapEsBatch batch;   // the event-sensitivity model of the slot the probes solve in
   OdeFitTolGuard fitTolerance;
   std::vector<std::unique_ptr<EtaRestoreGuard>> etas;
   std::vector<double> tolerance;
   std::vector<int> retries = op_focei.outerStickyRecalcN2Per;
   std::vector<double> outerTol = op_focei.outerTolFactorPer;
-  FoceiHessianProbes() {
+  explicit FoceiHessianProbes(int slot = odeSlotOuter) : batch(slot) {
     for (int id = 0; id < getRxNsub(rx); ++id) {
       etas.emplace_back(new EtaRestoreGuard(id));
       tolerance.push_back(getIndTolFactor(getSolvingOptionsInd(rx,getRxId(id))));
@@ -23774,7 +24674,7 @@ struct FoceiHessianModel {
   bool solve(const arma::mat &eta, std::vector<VaeOuterE> &e) {
     auto *op = getSolvingOptions(rx);
     probes.reset();
-    outerSolveFill(odeSlotOuter,&rxVaeOuter,theta,eta,g,cores,op,getRxNsub(rx),g.neta,e);
+    outerSolveFill(hsSlotOf(g),hsFnsOf(g),theta,eta,g,cores,op,getRxNsub(rx),g.neta,e);
     for (auto &one : e) if (!foceiHessianExpand(one,g,!frozen)) return false;
     return true;
   }
@@ -23928,6 +24828,7 @@ static int adjCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
                   double *outSeed, const AdjCtx &X) {
   const FoceiGradPooledSetup &G = *X.G;
   const AdjMode &M = X.mode;
+  if (M.kind == adjLap) return lapCb0(cSub, pass, nPrev, grad, nobs, nBase, np, outSeed, X);
   const int neta = G.neta, nAdj = G.adjNp - neta;
   const int nSet = M.kind == adjEta ? neta + 1 : 1;
   AdjSub &S = (*X.S)[(size_t)cSub];
@@ -23949,104 +24850,6 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
     return adjCb0(cSub, pass, nPrev, grad, nobs, nBase, np, outSeed, X);
   });
 }
-// The tolerance ladder of a subject that failed rxode2's reversal check: up to adjChkRungs re-solves, each
-// adjChkFactor tighter
-static const int adjChkRungs = 5;
-static const double adjChkRtolFloor = 1e-13;   // never solve tighter than this
-static const double adjChkFactor = 10.0;
-// TEST HOOK (removable): NLMIXR2EST_ADJ_CHECK_FORCE="id:k,..." (0-based ids) makes subject id need the check and fail
-// it at its first k attempts (k = 0: verified at once; the tolerance ladder counts the attempts)
-static std::vector<std::pair<int, int> > adjChkForce() {
-  std::vector<std::pair<int, int> > force;
-  const char *e_ = getenv("NLMIXR2EST_ADJ_CHECK_FORCE");
-  if (e_ == NULL) return force;
-  for (const char *q = e_; *q != '\0'; ) {
-    char *endp = NULL;
-    const long id = strtol(q, &endp, 10);
-    if (endp == q) { q++; continue; }
-    long k = 0;
-    if (*endp == ':') { q = endp + 1; k = strtol(q, &endp, 10); }
-    force.push_back(std::make_pair((int)id, (int)k));
-    q = endp;
-    while (*q == ',' || *q == ' ') q++;
-  }
-  return force;
-}
-// rxode2's per-subject check status at this attempt (0 not needed, 1 verified, 2 failed), test hook applied
-static std::vector<int> adjChkReadStat(int nsub, const std::vector<std::pair<int, int> > &force, int attempt,
-                                       const std::vector<char> *only, std::vector<int> &ok) {
-  std::vector<int> cur((size_t)nsub, 0);
-  nmAdjCheckStat(nsub, cur.data());
-  for (size_t f = 0; f < force.size(); ++f) {
-    const int id = force[f].first;
-    if (id < 0 || id >= nsub || (only != nullptr && !(*only)[(size_t)id])) continue;
-    if (attempt < force[f].second) { cur[(size_t)id] = 2; ok[(size_t)id] = 0; }
-    else if (cur[(size_t)id] == 0) cur[(size_t)id] = 1;   // needs it and passes (a real failure stays one)
-  }
-  return cur;
-}
-// flag the subjects whose check failed (status 2) for a re-solve; their count
-static int adjChkMarkRedo(const std::vector<int> &st, std::vector<char> &redo) {
-  int k = 0;
-  for (size_t i = 0; i < st.size(); ++i) { redo[i] = st[i] == 2; k += redo[i]; }
-  return k;
-}
-// take a rung's statuses for the re-solved subjects, counting those it fixed
-static void adjChkUpdateStat(const std::vector<int> &cur, const std::vector<char> &redo,
-                             const std::vector<int> &ok, std::vector<int> &st) {
-  for (size_t i = 0; i < st.size(); ++i) if (redo[i]) {
-    // a re-solve that died (no seed callback ran, so the subject has no pieces: ok = 0) or whose pieces were refused is
-    // a failed subject whatever status the engine kept for it (a solve error leaves it 0): 3, which the ladder does not
-    // repeat
-    st[i] = (!ok[i] && cur[i] != 2) ? 3 : cur[i];
-    if (st[i] != 2 && st[i] != 3) op_focei.nAdjChkRetight++;
-  }
-}
-// the first check's status counts; a subject whose first recorded solve died has no pieces (ok = 0) and no check
-// status: a failed subject like the others
-static void adjChkCountFirst(int nsub, const std::vector<int> &ok, std::vector<int> &st) {
-  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 0 && !ok[(size_t)i]) st[(size_t)i] = 3;
-  for (int i = 0; i < nsub; ++i) {
-    if (st[(size_t)i] > 0) op_focei.nAdjChkNeed++;
-    if (st[(size_t)i] == 1) op_focei.nAdjChkVerified++;
-  }
-}
-// what still fails after the ladder takes the per-subject finite difference
-static void adjChkMarkFailed(int nsub, const std::vector<int> &st, std::vector<int> &ok) {
-  for (int i = 0; i < nsub; ++i) if (st[(size_t)i] == 2 || st[(size_t)i] == 3) {
-    ok[(size_t)i] = 0; op_focei.nAdjChkFailed++; op_focei.adjChkFailedIds.push_back(i);
-  }
-}
-// a subject that failed the check is solved again at a tighter tolerance (the same solver: fewer unresolved steps, so a
-// reversal that verifies), up to adjChkRungs times by adjChkFactor; what still fails takes the per-subject finite
-// difference
-static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
-                         int cores, rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
-                         std::vector<AdjSub> &S, std::vector<char> &pre, std::vector<int> &ok) {
-  const std::vector<std::pair<int, int> > force = adjChkForce();
-  std::vector<int> st = adjChkReadStat(nsub, force, 0, nullptr, ok);
-  adjChkCountFirst(nsub, ok, st);
-  double a0 = NA_REAL, r0 = NA_REAL;
-  rxGetSolveAtolRtol(&a0, &r0);
-  std::vector<char> redo((size_t)nsub, 0);
-  double fac = 1.0;
-  for (int rung = 1; rung <= adjChkRungs && R_FINITE(a0) && R_FINITE(r0); ++rung) {
-    if (adjChkMarkRedo(st, redo) == 0 || r0 / (fac * adjChkFactor) < adjChkRtolFloor) break;
-    fac *= adjChkFactor;
-    for (int i = 0; i < nsub; ++i) if (redo[(size_t)i]) {
-      ok[(size_t)i] = 0; pre[(size_t)i] = 0; S[(size_t)i] = AdjSub(); Es[(size_t)i] = VaeOuterE();
-    }
-    {
-      // rxSetSolveAtolRtol puts every subject's tolerance factor back to 1: the sticky ones are kept
-      OdeFitTolGuard::KeepTolFactors keep;
-      rxSetSolveAtolRtol(a0 / fac, r0 / fac);
-      outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, &redo);
-      rxSetSolveAtolRtol(a0, r0);
-    }
-    adjChkUpdateStat(adjChkReadStat(nsub, force, rung, &redo, ok), redo, ok, st);
-  }
-  adjChkMarkFailed(nsub, st, ok);
-}
 // THE engine call of the adjoint route (the seeded sweep): the subjects' forward solves of the adjoint model at
 // (theta, ebes) with the user's solver, and between each forward solve and its backward sweep adjCb, which reads
 // the outputs, hands the engine its seed sets and takes the quadratures of every set.
@@ -24066,6 +24869,9 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
       if (nmAdjCheckSet != NULL) nmAdjCheckSet(NULL, NULL, 0, 0);
     }
   } reg;
+  arma::mat W;   // adjLap: the weights of the contracted model, private parameters of each subject's solve
+  if (mode.kind == adjLap && mode.lapW == nullptr && !lapWeights(G, thVals, ebes, Oi, nsub, neta, S, W)) return 40;
+  const arma::mat *priv = mode.kind != adjLap ? nullptr : (mode.lapW != nullptr ? mode.lapW : &W);
   nmAdjSeedKSet(adjCb, &X, neta + 1);
   nmAdjJacSet(G.adjJacFn, G.adjJacN, (int)G.adjJacRow.size(), G.adjJacRow.data(), G.adjJacCol.data());
   nmAdjJac2Set(G.adjJacVal.data(), (int)G.adjH2.size() / 4, G.adjH2.data(), G.adjH2Dim[0], G.adjH2Dim[1],
@@ -24075,10 +24881,9 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   if (!lay.on()) return 34;
   // rxode2's check of the reversal: with the tangent map a subject that needs it is verified (else it comes back
   // refused)
-  const bool chkOn = nmAdjCheckSet != NULL && nmAdjCheckStat != NULL && !G.adjChkTan.empty();
-  if (chkOn) nmAdjCheckSet(G.adjChkTan.data(), G.adjChkPar.data(), (int)G.adjChkPar.size(), G.adjNbase);
-  outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
-  if (chkOn) adjChkLadder(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok);
+  const bool chkOn = adjChkArm(G);
+  outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, nullptr, priv);
+  if (chkOn) adjChkRun(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok, priv);
   int n = 0;
   for (int i = 0; i < nsub; ++i) {
     if (ok[(size_t)i]) n++;
@@ -24465,7 +25270,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
     for (int i = 0; i < nsub; ++i)
       if (!foceiHessianExpand(Es[(size_t)i], G)) return declineHere(28);
     Ath.resize((size_t)nsub); AthR.resize((size_t)nsub);
-    FoceiHessianProbes probes;
+    FoceiHessianProbes probes(hsSlotOf(G));
     FoceiHessianModel model{probes, G, thVals, false, cores};
     auto solve = [&](const arma::mat &eta, std::vector<VaeOuterE> &e) { return model.solve(eta, e); };
     if (!foceiHessianThird(op_focei.outerThirdStep, ebesKer, G, Es, false, solve, Ath, AthR, 2)) {
@@ -32730,16 +33535,26 @@ struct FoceiHessianCall {
   int status = -4;
 };
 
+// why the last outer Hessian call was refused (named in the error foceiOuterH raises, so R's warning says it)
+static std::string foceiHessianWhy;
 static void foceiHessianPrepare(void *ptr) {
   auto &d = *static_cast<FoceiHessianCall*>(ptr);
   try {
     // only the sweep route reuses: the route without it keeps its own re-evaluation (its path must not change)
-    const bool sameX = foceiHessianSweepOn(_gradPooled) && (int)_ofvLastX.size() == (int)d.x.n_elem &&
+    const bool sameX = foceiHessianSweepOn(foceiHessianView()) && (int)_ofvLastX.size() == (int)d.x.n_elem &&
       std::equal(_ofvLastX.begin(), _ofvLastX.end(), d.x.begin());   // the objective was just evaluated here
-    if (sameX) foceiOfvBook(d.x.memptr(), _ofvLastRet, _ofvLastRet);   // the bookkeeping of the evaluation it replaces
-    else if (!std::isfinite(foceiOfv0(d.x.memptr()))) return;
-    for (int id = 0; id < getRxNsub(rx); ++id)
-      if (!R_FINITE(inds_focei[id].lik[0])) return;
+    // the bookkeeping of the evaluation it replaces
+    if (sameX) foceiOfvBook(d.x.memptr(), _ofvLastPlain, _ofvLastRet);
+    else if (!std::isfinite(foceiOfv0(d.x.memptr()))) {
+      foceiHessianWhy = "the objective is not finite at this point";
+      return;
+    }
+    // (an ll() / est = "laplace" fit: a subject the objective penalizes is a constant of it, see lapPenalized)
+    for (int id = 0; id < getRxNsub(rx) && !_gradPooled.isLL; ++id)
+      if (!R_FINITE(inds_focei[id].lik[0])) {
+        foceiHessianWhy = "the likelihood of subject " + std::to_string(id + 1) + " is not finite at this point";
+        return;
+      }
     if (gradDirectEbes(getRxNsub(rx),op_focei.neta,d.eta)) d.status = 0;
   } catch (...) { d.status = -3; }
 }
@@ -32781,7 +33596,7 @@ struct FoceiHessianSubjects {
         if (!foceiHessianSweepSubject(g,theta,at,id,1,nullptr,nullptr,nullptr,nullptr,node[0],out.T)) return false;
       } else {
         auto *op = getSolvingOptions(rx);
-        outerSolveFill(odeSlotOuter,&rxVaeOuter,theta,at,g,1,op,base.size(),g.neta,node,id);
+        outerSolveFill(hsSlotOf(g),hsFnsOf(g),theta,at,g,1,op,base.size(),g.neta,node,id);
         if (!foceiHessianExpand(node[0],g)) return false;
       }
       if (node[0].nobs != base[id].nobs) return false;
@@ -32842,8 +33657,6 @@ struct FoceiHessianSubjects {
 // solve of the outer model by liblsoda with its steps recorded and ONE seeded reverse sweep of those steps over
 // z = (x, dx/deta), with the pair quadratures of rxode2's engine (tangents: the model's own sensitivity states),
 // give those contractions for every pair of directions: Q(s, t) = sum_o gam d2f + del d2R + alpha . d2a + beta . d2aR.
-// why the last outer Hessian call was refused (named in the error foceiOuterH raises, so R's warning says it)
-static std::string foceiHessianWhy;
 struct HsCtx {
   const FoceiGradPooledSetup *G;
   rx_solving_options *op;
@@ -32943,8 +33756,8 @@ static int hsSeed(int cSub, int nobs, double *outSeed, int *pairSet, const HsCtx
   VaeOuterE &E = (*X.Es)[(size_t)cSub];
   outerAllocE(E, G, nobs, ne);
   E.nobs = nobs;
-  std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(odeSlotOuter)));
-  if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, ne, nobs, lhs.data(), E)) return -1;
+  std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(hsSlotOf(G))));
+  if (!outerReadE(hsSlotOf(G), rx, X.op, ind, cSub, hsFnsOf(G), G, ne, nobs, lhs.data(), E)) return -1;
   E.ok = true;
   if (X.agq != 0) return hsSeedAgq(cSub, nobs, nOut, outSeed, pairSet, X, E);
   if (X.popPass) return hsSeedPop(cSub, nobs, nOut, outSeed, pairSet, X);
@@ -32970,9 +33783,13 @@ static int hsCb(int cSub, int pass, int nPrev, const double *, const double *pai
   });
 }
 static bool foceiHessianSweepOn(const FoceiGradPooledSetup &g) {
+  // an ll() / est = "laplace" fit: the contracted model in its own slot (lapInfoAll)
+  if (g.isLL) {
+    return g.hsFn != nullptr && g.lsOn && g.nAGQ <= 1 && g.hsNz > 0 && odeSwapNeq(odeSlotOuterCov) == g.hsNeq;
+  }
   return g.hsFn != nullptr && (g.interaction != 0 || g.foceType == 0 || g.foceType == 1) &&
     (g.nAGQ <= 1 || g.interaction != 0) && g.hsNz > 0 &&
-    (int)g.hsDirSrc.size() == g.nd && odeSwapNeq(odeSlotOuter) == g.hsNeq;
+    (int)g.hsDirSrc.size() == g.nd && odeSwapNeq(hsSlotOf(g)) == g.hsNeq;
 }
 // direction s of the layout = scale x sweep direction: a covariate direction is its eta's times the covariate
 // (from df/d and dR/d together: an eta only in the variance has df/deta = 0)
@@ -33066,13 +33883,13 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
     nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], g.hsDim[3]);
     nmAdjPairSet(g.hsTan.data(), par.data(), NULL, nDir, nz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
     nmAdjLayoutSwap(op, reg.lay);   // liblsoda with its steps recorded; every state of the solve is a base state
-    outerSolveFill(odeSlotOuter, &rxVaeOuter, theta, eta, g, cores, op, ns, ne, base, -1, &pre);
+    outerSolveFill(hsSlotOf(g), hsFnsOf(g), theta, eta, g, cores, op, ns, ne, base, -1, &pre);
     if (pop != nullptr && std::find(ok.begin(), ok.end(), 0) == ok.end()) {
       // FOCE (R0 frozen at eta = 0): the second sweep, over the trajectory at eta = 0, seeded with the weight
       // of R0 that the first one formed
       pop2.assign((size_t)ns, VaeOuterE());
       nmAdjSeedKSet(hsCb, &X2, 1);
-      outerSolveFill(odeSlotOuter, &rxVaeOuter, theta, arma::mat(ns, ne, arma::fill::zeros), g, cores, op, ns, ne,
+      outerSolveFill(hsSlotOf(g), hsFnsOf(g), theta, arma::mat(ns, ne, arma::fill::zeros), g, cores, op, ns, ne,
                      pop2, -1, &pre2);
     }
   }
@@ -33125,7 +33942,7 @@ static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::v
     nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], g.hsDim[3]);
     nmAdjPairSet(g.hsTan.data(), par.data(), NULL, nDir, nz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
     nmAdjLayoutSwap(op, reg.lay);
-    outerSolveFill(odeSlotOuter, &rxVaeOuter, theta, eta, g, 1, op, ns, ne, Es, id, &pre);
+    outerSolveFill(hsSlotOf(g), hsFnsOf(g), theta, eta, g, 1, op, ns, ne, Es, id, &pre);
   }
   const VaeOuterE &e = Es[(size_t)id];
   if (!ok[(size_t)id] || !pre[(size_t)id] || !e.ok) {
@@ -33140,6 +33957,411 @@ static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::v
   return true;
 }
 
+// ---- the sweep Hessian of an ll() / est = "laplace" fit --------------------------------------------------------
+// The exact Hessian of the full Laplacian objective (manuscript eq. info) from ONE forward solve and ONE seeded
+// sweep per subject of the contracted model E = (x, S = dx/deta, sigma = sum_kl W_kl d2x/deta_k deta_l) of the
+// Laplace adjoint gradient (W = Hn^-1 / 2 from the exact inner Hessian the objective left in _lapH, per-subject
+// parameters), whose tangents along every direction (the etas and the thetas without a random effect) are states of
+// the same solve.  Outputs (L, a_k = dL/deta_k, kappa = tr(W d2L/deta2)); q + 2 seed sets of numbers, each with its
+// pair row over the directions (a, b):
+//   set l < q: 1 on a_l      T3_l(a, b) = sum_obs d2 a_l / da db   (d Hn / d direction, d pi / d eta, the lambda term)
+//   set q:     1 on L        T2(a, b)   = sum_obs d2 L / da db     (eta-eta block: the objective's Hn, checked)
+//   set q + 1: 1 on kappa    T4(a, b)   = sum_obs d2 kappa / da db at fixed W
+// With pi = -1/2 log det Hn, lambda = Hn^-1 (Oi eta - sum a - d pi/d eta) fixed, u_p the total direction of
+// parameter p (its model direction plus d eta-hat / d p), e_p = d eta-hat / d p and G_p = d Hn / d p:
+//   d2 (log-likelihood of the subject) / dp dr = u_p' (T2 + T4 - sum_l lambda_l T3_l) u_r
+//       + 1/2 tr(Hn^-1 G_p Hn^-1 G_r) - e_p' Oi e_r + (the explicit Omega terms)
+// (the trace term is where W is not held fixed).  The information is minus the sum over the subjects.
+struct LsCtx {
+  const FoceiGradPooledSetup *G;
+  rx_solving_options *op;
+  std::vector<VaeOuterE> *Es;
+  std::vector<char> *pre;
+  std::vector<int> *ok;
+  std::vector<arma::cube> *T;    // the sets' pair rows, nDir x nDir x (q + 2)
+  std::vector<AdjSub> *S;        // the weights (a censored observation's kappa seeds read Hn^-1); its isCens
+  std::vector<arma::vec> *cs;    // the covariate scales of the type-2 thetas
+  std::vector<std::shared_ptr<OdeSwapCmtScope> > *hold;
+};
+// A censored observation (the density of lapCensObs): L, a_l and kappa are functions Psi of the outputs
+// g = (f, r, f_l, r_l, kappa_f, kappa_r) with the censored density's partials D (orders 1 to 4) as coefficients.
+// Each set's seeds are Psi_g (the engine's pair row is then sum Psi_g d2g/da db), and C takes the rest of the
+// second derivative, gt' Psi_gg gt with gt the outputs' tangents (ng x nDir).  Hi empty: no kappa set.
+static void lsCensObs(int ne, const double *g, const arma::mat &gt, const double *D, const arma::mat &Hi,
+                      double *seed, size_t stride, arma::cube &C) {
+  const int ng = 2 * ne + 4, kf = 2 + 2 * ne, kr = kf + 1;
+  const arma::vec af(const_cast<double *>(g) + 2, ne, false, true);
+  const arma::vec ar(const_cast<double *>(g) + 2 + ne, ne, false, true);
+  arma::vec v(ng);
+  arma::mat H(ng, ng);
+  auto put = [&](int k) {
+    for (int j = 0; j < ng; ++j) seed[(size_t)k * stride + ne + 2 + j] = v[j];
+    C.slice(k) += gt.t() * arma::symmatu(H) * gt;
+  };
+  v.zeros(); H.zeros();
+  v[0] = -D[0]; v[1] = -D[1];
+  H(0, 0) = -D[2]; H(0, 1) = -D[3]; H(1, 1) = -D[4];
+  put(ne);
+  for (int l = 0; l < ne; ++l) {
+    v.zeros(); H.zeros();
+    v[0] = -(D[2] * af[l] + D[3] * ar[l]); v[1] = -(D[3] * af[l] + D[4] * ar[l]);
+    v[2 + l] = -D[0]; v[2 + ne + l] = -D[1];
+    H(0, 0) = -(D[5] * af[l] + D[6] * ar[l]); H(0, 1) = -(D[6] * af[l] + D[7] * ar[l]);
+    H(1, 1) = -(D[7] * af[l] + D[8] * ar[l]);
+    H(0, 2 + l) = -D[2]; H(0, 2 + ne + l) = -D[3]; H(1, 2 + l) = -D[3]; H(1, 2 + ne + l) = -D[4];
+    put(l);
+  }
+  if ((int)Hi.n_rows != ne) return;
+  const arma::vec Wf = 0.5 * Hi * af, Wr = 0.5 * Hi * ar;
+  const double qff = arma::dot(af, Wf), qfr = arma::dot(af, Wr), qrr = arma::dot(ar, Wr), kfv = g[kf], krv = g[kr];
+  v.zeros(); H.zeros();
+  v[0] = -(D[5] * qff + 2.0 * D[6] * qfr + D[7] * qrr + D[2] * kfv + D[3] * krv);
+  v[1] = -(D[6] * qff + 2.0 * D[7] * qfr + D[8] * qrr + D[3] * kfv + D[4] * krv);
+  v[kf] = -D[0]; v[kr] = -D[1];
+  H(0, 0) = -(D[9] * qff + 2.0 * D[10] * qfr + D[11] * qrr + D[5] * kfv + D[6] * krv);
+  H(0, 1) = -(D[10] * qff + 2.0 * D[11] * qfr + D[12] * qrr + D[6] * kfv + D[7] * krv);
+  H(1, 1) = -(D[11] * qff + 2.0 * D[12] * qfr + D[13] * qrr + D[7] * kfv + D[8] * krv);
+  H(0, kf) = -D[2]; H(0, kr) = -D[3]; H(1, kf) = -D[3]; H(1, kr) = -D[4];
+  for (int l = 0; l < ne; ++l) {
+    v[2 + l] = -2.0 * (D[2] * Wf[l] + D[3] * Wr[l]); v[2 + ne + l] = -2.0 * (D[3] * Wf[l] + D[4] * Wr[l]);
+    H(0, 2 + l) = -2.0 * (D[5] * Wf[l] + D[6] * Wr[l]); H(0, 2 + ne + l) = -2.0 * (D[6] * Wf[l] + D[7] * Wr[l]);
+    H(1, 2 + l) = -2.0 * (D[6] * Wf[l] + D[7] * Wr[l]); H(1, 2 + ne + l) = -2.0 * (D[7] * Wf[l] + D[8] * Wr[l]);
+    for (int k = 0; k < ne; ++k) {
+      H(2 + k, 2 + l) = -D[2] * Hi(k, l); H(2 + k, 2 + ne + l) = -D[3] * Hi(k, l);
+      H(2 + ne + k, 2 + ne + l) = -D[4] * Hi(k, l);
+    }
+  }
+  put(ne + 1);
+}
+// lsCb0's read-back of a subject: its outputs into E, kappa, the censored outputs and their tangents into cz
+static bool lsReadBack(int cSub, int nobs, int ng, int nDir, const LsCtx &X, arma::vec &kap, arma::mat &cz) {
+  const FoceiGradPooledSetup &G = *X.G;
+  const int ne = G.neta;
+  rx_solving_options_ind *ind = getSolvingOptionsInd(rx, cSub);
+  VaeOuterE &E = (*X.Es)[(size_t)cSub];
+  outerAllocE(E, G.lsCols, nobs, ne);
+  E.nobs = nobs;
+  arma::vec &cs = (*X.cs)[(size_t)cSub];
+  cs.zeros(G.lsScale.size());
+  std::vector<double> lhs((size_t)odeSwapNlhs(odeSlotOuterCov));
+  std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
+    kap[ko] = l[G.lsKap];
+    for (int c = 0; c < ng; ++c) cz(c, ko) = l[G.lsCens + c];
+    for (int c = 0; c < ng * nDir; ++c) cz(ng + c, ko) = l[G.lsCt + c];
+    if (ko == 0)
+      for (size_t p = 0; p < G.lsScale.size(); ++p) if (G.lsType[p] == 2) cs[p] = l[G.lsScale[p]];
+  };
+  if (!outerReadE(odeSlotOuterCov, rx, X.op, ind, cSub, &rxOuterCov, G.lsCols, ne, nobs, lhs.data(), E, &grab))
+    return false;
+  E.ok = true;
+  (*X.pre)[(size_t)cSub] = 1;
+  return true;
+}
+// A constant observation has no derivatives; any other has a log-density and derivatives within 1e10
+static bool lsObsUsable(int nobs, const VaeOuterE &E, const arma::vec &kap, const std::vector<char> &flat) {
+  for (int o = 0; o < nobs; ++o) {
+    const bool isFlat = (size_t)o < flat.size() && flat[(size_t)o];
+    if (isFlat ? !(arma::abs(E.a.row(o)).max() == 0.0 && kap[o] == 0.0) :
+        !(std::max(std::max(std::fabs(E.f[o]), arma::abs(E.a.row(o)).max()), std::fabs(kap[o])) <= 1e10)) return false;
+  }
+  return true;
+}
+// The censoring of the next observation record after q (as lapCensObs); false past the last record
+static bool lsNextObsCens(rx_solving_options_ind *ind, int &q, int &kk, int &cens, double &lim) {
+  do ++q; while (q < getIndNallTimes(ind) && getIndEvid(ind, getIndIx(ind, q)) != 0);
+  if (q >= getIndNallTimes(ind)) return false;
+  kk = getIndIx(ind, q);
+  cens = hasRxCens(rx) ? getIndCens(ind, kk) : 0;
+  if (hasRxLimit(rx) && !ISNA(getIndLimit(ind, kk))) lim = getIndLimit(ind, kk);
+  return true;
+}
+// The seeds of every observation of a subject (a censored one's output-space part goes to T); false: refused
+static bool lsSeedObs(int cSub, int nobs, int ng, int nDir, int nOut, const arma::mat &cz,
+                      const std::vector<char> &flat, const LsCtx &X, double *outSeed, arma::cube &T) {
+  const int ne = X.G->neta;
+  rx_solving_options_ind *ind = getSolvingOptionsInd(rx, cSub);
+  VaeOuterE &E = (*X.Es)[(size_t)cSub];
+  std::vector<char> &isCens = (*X.S)[(size_t)cSub].isCens;
+  isCens.assign((size_t)nobs, 0);
+  for (int oo = 0, q = -1; oo < nobs; ++oo) {
+    int kk = 0, cens = 0;
+    double lim = R_NegInf, D[14] = {};
+    if (ng > 0 && !lsNextObsCens(ind, q, kk, cens, lim)) return false;
+    if ((size_t)oo < flat.size() && flat[(size_t)oo]) continue;
+    if (ng > 0 && (cens != 0 || R_FINITE(lim)) && R_FINITE(cz(1, oo)) && cz(1, oo) > 0.0) {
+      censNormalPartials(cens, getIndDv(ind, kk), lim, cz(0, oo), cz(1, oo), 3, D);
+      censNormalPartials4(cens, getIndDv(ind, kk), lim, cz(0, oo), cz(1, oo), D + 9);
+      for (int l = 0; l < ne; ++l) E.a(oo, l) = -(D[0] * cz(2 + l, oo) + D[1] * cz(2 + ne + l, oo));
+      isCens[(size_t)oo] = 1;
+      // (gt: output major, direction minor in the lhs)
+      const arma::mat gt = arma::mat(const_cast<double *>(cz.colptr(oo)) + ng, nDir, ng, false, true).t();
+      lsCensObs(ne, cz.colptr(oo), gt, D, (*X.S)[(size_t)cSub].Hi, outSeed + (size_t)oo * nOut, (size_t)nobs * nOut, T);
+      continue;
+    }
+    for (int l = 0; l < ne; ++l) outSeed[((size_t)l * nobs + oo) * nOut + 1 + l] = 1.0;
+    outSeed[((size_t)ne * nobs + oo) * nOut] = 1.0;
+    outSeed[((size_t)(ne + 1) * nobs + oo) * nOut + 1 + ne] = 1.0;
+  }
+  return true;
+}
+// lsCb0's pass 0: read the subject back and seed its K sets
+static int lsCb0Seed(int cSub, int nobs, double *outSeed, int *pairSet, const LsCtx &X) {
+  const FoceiGradPooledSetup &G = *X.G;
+  const int ne = G.neta, K = ne + 2, nOut = G.hsDim[2], nDir = (int)G.hsTan.size() / G.hsNz;
+  (*X.ok)[(size_t)cSub] = 0; (*X.pre)[(size_t)cSub] = 0;
+  if (lapPenalized(cSub)) return -1;
+  arma::vec kap(nobs, arma::fill::zeros);
+  const int ng = G.lsCens >= 0 ? 2 * ne + 4 : 0;
+  arma::mat cz(ng * (1 + nDir), nobs, arma::fill::zeros);   // per observation: g, then its tangents
+  arma::cube &T = (*X.T)[(size_t)cSub];
+  T.zeros(nDir, nDir, K);
+  if (!lsReadBack(cSub, nobs, ng, nDir, X, kap, cz)) return -1;
+  // the observations that are constants of the objective (lapFlatObs) get no seed, as in the gradient (lapCb0)
+  static const std::vector<char> none;
+  const std::vector<char> &flat = (size_t)cSub < _lsFlat.size() ? _lsFlat[(size_t)cSub] : none;
+  if (!lsObsUsable(nobs, (*X.Es)[(size_t)cSub], kap, flat)) return -1;
+  // (the endpoint basis of this model while the engine sweeps, as lapReadBack)
+  (*X.hold)[(size_t)cSub].reset(new OdeSwapCmtScope(odeSlotOuterCov, X.op, getSolvingOptionsInd(rx, cSub)));
+  std::fill(outSeed, outSeed + (size_t)K * nobs * nOut, 0.0);
+  if (!lsSeedObs(cSub, nobs, ng, nDir, nOut, cz, flat, X, outSeed, T)) return -1;
+  if (!T.is_finite()) return -1;
+  *pairSet = -2;   // a pair row for every set
+  return K;
+}
+static int lsCb0(int cSub, int pass, int nPrev, const double *pair, int nobs, double *outSeed, int *pairSet,
+                 const LsCtx &X) {
+  const FoceiGradPooledSetup &G = *X.G;
+  const int ne = G.neta, K = ne + 2, nDir = (int)G.hsTan.size() / G.hsNz, npr = nDir * (nDir + 1) / 2;
+  int &ok = (*X.ok)[(size_t)cSub];
+  if (pass == 0) return lsCb0Seed(cSub, nobs, outSeed, pairSet, X);
+  (*X.hold)[(size_t)cSub].reset();
+  if (nPrev != K || pair == NULL) return 0;
+  arma::cube &T = (*X.T)[(size_t)cSub];   // (holds the censored observations' output-space part)
+  for (int k = 0; k < K; ++k)
+    for (int a = 0, i = 0; a < nDir; ++a) for (int b = a; b < nDir; ++b, ++i) {
+      T(a, b, k) += pair[(size_t)k * npr + i];
+      T(b, a, k) = T(a, b, k);
+    }
+  if (T.is_finite()) ok = 1;
+  return 0;
+}
+static int lsCb(int cSub, int pass, int nPrev, const double *, const double *pair, const double *, int nobs,
+                const double *, const double *, int neq, int, int, double *, double *outSeed, int *pairSet,
+                void *ctx) {
+  const LsCtx &X = *(const LsCtx *)ctx;
+  return adjSeedGuard(cSub, pass, neq, &(*X.ok)[(size_t)cSub], [&]() {
+    return lsCb0(cSub, pass, nPrev, pair, nobs, outSeed, pairSet, X);
+  });
+}
+// One subject's part of the information (np x np in the kernel's layout: thetas, omegas), from its pair rows T
+// The sweep's eta-eta block of sum d2L/deta2 must be the objective's (the reversal follows the solve)
+static bool lapInfoHnMatches(int id, int ne, const arma::mat &T2, const arma::mat &Afwd) {
+  double a0 = NA_REAL, r0 = NA_REAL;
+  rxGetSolveAtolRtol(&a0, &r0);
+  const double tol = std::max(1e-6, 1e3 * (R_FINITE(r0) ? r0 : 0.0)) * (1.0 + arma::norm(Afwd, "inf"));
+  const double dif = arma::norm(T2.submat(0, 0, ne - 1, ne - 1) - Afwd, "inf");
+  if (dif <= tol) return true;
+  foceiHessianWhy = "the sweep's inner Hessian of subject " + std::to_string(id + 1) +
+    " differs from the objective's by " + std::to_string(dif) +
+    " (an observation at a zero prediction under a variance that follows it, or a reversal that does not follow "
+    "the solve)";
+  return false;
+}
+// Every theta's model direction in the sweep's nDir directions
+static void lapInfoThetaDirs(const FoceiGradPooledSetup &g, const arma::vec &cs, arma::mat &U) {
+  const int ne = g.neta, nth = g.nth;
+  for (int p = 0, rank = 0; p < nth; ++p) {
+    if (g.lsType[(size_t)p] == 0) U(g.lsSrc[(size_t)p] - 1, p) = 1.0;
+    else if (g.lsType[(size_t)p] == 1) U(ne + rank++, p) = 1.0;
+  }
+  for (int p = 0; p < nth; ++p)
+    if (g.lsType[(size_t)p] == 2) {
+      const int s = g.lsSrc[(size_t)p];
+      if (s > 0) U(s - 1, p) = cs[p]; else U.col(p) = cs[p] * U.col(-s - 1);
+    }
+}
+// The explicit Omega terms of a subject's part of the information
+static void lapInfoOmegaTerms(int nth, int nom, const arma::vec &eta, const arma::vec &lam, const arma::mat &Ee,
+                              const arma::mat &Hi, const arma::cube &doi, const arma::cube &d2oi, const arma::mat &d2ld,
+                              arma::mat &h) {
+  const arma::vec el = eta - lam;
+  for (int k = 0; k < nom; ++k) {
+    const arma::rowvec v = (doi.slice(k) * el).t() * Ee;
+    h.row(nth + k) -= v;
+    h.col(nth + k) -= v.t();
+    for (int l = 0; l < nom; ++l) {
+      const arma::mat &d2 = d2oi.slice(k * nom + l);
+      h(nth + k, nth + l) += arma::as_scalar((lam - 0.5 * eta).t() * d2 * eta) - 0.5 * d2ld(k, l) -
+        0.5 * arma::accu(Hi % d2);
+    }
+  }
+}
+static bool lapInfoSubject(const FoceiGradPooledSetup &g, int id, const arma::cube &T, const AdjSub &Si,
+                           const VaeOuterE &E, const arma::vec &cs, const arma::vec &eta, const arma::mat &Oi,
+                           const arma::cube &doi, const arma::cube &d2oi, const arma::mat &d2ld,
+                           arma::mat &information) {
+  const int ne = g.neta, nth = g.nth, nom = g.nom, nDir = (int)T.n_rows, np = nth + nom;
+  const arma::mat &T2 = T.slice(ne), &T4 = T.slice(ne + 1), &Hi = Si.Hi;
+  if (!lapInfoHnMatches(id, ne, T2, Oi - Si.C)) return false;
+  arma::vec dpi(ne, arma::fill::zeros), sc(ne, arma::fill::zeros);
+  for (int k = 0; k < ne; ++k)
+    for (int l = 0; l < ne; ++l) dpi[k] += 0.5 * arma::dot(Hi.row(l), T.slice(l).col(k).head(ne));
+  if (gradInnerScore) { sc = Oi * eta; for (int l = 0; l < ne; ++l) sc[l] -= arma::accu(E.a.col(l)); }
+  const arma::vec lam = Hi * (sc - dpi);
+  arma::mat M = T2 + T4;
+  for (int l = 0; l < ne; ++l) M -= lam[l] * T.slice(l);
+  // every parameter's model direction, its derivative of the inner score, its mode derivative
+  arma::mat U(nDir, np, arma::fill::zeros), ds(ne, np, arma::fill::zeros);
+  lapInfoThetaDirs(g, cs, U);
+  ds.head_cols(nth) = T2.head_rows(ne) * U.head_cols(nth);
+  for (int k = 0; k < nom; ++k) ds.col(nth + k) = -(doi.slice(k) * eta);
+  const arma::mat Ee = Hi * ds;
+  U.head_rows(ne) += Ee;
+  std::vector<arma::mat> G((size_t)np);
+  for (int p = 0; p < np; ++p) {
+    arma::mat dH(ne, ne);
+    for (int l = 0; l < ne; ++l) dH.row(l) = -(T.slice(l).head_rows(ne) * U.col(p)).t();
+    if (p >= nth) dH += doi.slice(p - nth);
+    G[(size_t)p] = Hi * dH;
+  }
+  arma::mat h = U.t() * M * U - Ee.t() * Oi * Ee;
+  for (int p = 0; p < np; ++p) for (int r = 0; r < np; ++r) h(p, r) += 0.5 * arma::trace(G[(size_t)p] * G[(size_t)r]);
+  lapInfoOmegaTerms(nth, nom, eta, lam, Ee, Hi, doi, d2oi, d2ld, h);
+  if (!h.is_finite()) return false;
+  information -= 0.5 * (h + h.t());
+  return true;
+}
+// Every subject's solve, sweep and part of the information; false with the reason in foceiHessianWhy
+// The per-subject state of lapInfoAll's sweeps (LsCtx points into it)
+struct LapInfoWork {
+  std::vector<AdjSub> S;
+  arma::mat W;
+  std::vector<VaeOuterE> Es;
+  std::vector<char> pre;
+  std::vector<int> ok, par;
+  std::vector<arma::cube> T;
+  std::vector<arma::vec> cs;
+  std::vector<std::shared_ptr<OdeSwapCmtScope> > hold;
+  LapInfoWork(int ns, int nDir)
+    : S((size_t)ns), Es((size_t)ns), pre((size_t)ns, 0), ok((size_t)ns, 0), par((size_t)nDir), T((size_t)ns),
+      cs((size_t)ns), hold((size_t)ns) {
+    for (int d = 0; d < nDir; ++d) par[(size_t)d] = d;
+  }
+};
+// One solve of the sweep model with the engine armed for lsCb
+static void lapInfoSolveOnce(const FoceiGradPooledSetup &g, const std::vector<double> &theta, const arma::mat &eta,
+                             int cores, rx_solving_options *op, LapInfoWork &w, LsCtx &X) {
+  const int ns = (int)eta.n_rows, ne = g.neta, nz = g.hsNz, nDir = (int)g.hsTan.size() / nz;
+  struct Reg {
+    rx_solving_options *op; int lay[16];
+    ~Reg() {
+      nmAdjLayoutSwap(op, lay);
+      nmAdjSeedKSet(NULL, NULL, 0); nmAdjPairSet(NULL, NULL, NULL, 0, 0, 0, 0, 0, 0);
+      nmAdjJacSet(NULL, 0, 0, NULL, NULL);
+    }
+  } reg{op, {1, g.hsNeq, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, g.hsNeq, 202, -1}};
+  nmAdjSeedKSet(lsCb, &X, ne + 2);
+  nmAdjJacSet(g.hsFn, g.hsN, (int)g.hsRow.size(), g.hsRow.data(), g.hsCol.data());
+  nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], g.hsDim[3]);
+  nmAdjPairSet(g.hsTan.data(), w.par.data(), NULL, nDir, nz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
+  nmAdjLayoutSwap(op, reg.lay);   // liblsoda with its steps recorded; every state of the solve is a base state
+  w.Es.assign((size_t)ns, VaeOuterE());
+  outerSolveFill(odeSlotOuterCov, &rxOuterCov, theta, eta, g.lsCols, cores, op, ns, ne, w.Es, -1, &w.pre, nullptr,
+                 &w.W);
+}
+// The solve and sweep of every subject (a second solve only when the constant observations are not the ones the
+// seeds left out: the first call of a fit, or a prediction that reached zero since)
+static bool lapInfoSweep(const FoceiGradPooledSetup &g, const std::vector<double> &theta, const arma::mat &eta,
+                         int cores, rx_solving_options *op, LapInfoWork &w, LsCtx &X) {
+  const int slot = odeSlotOuterCov, ns = (int)eta.n_rows;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    OdeSwapEsBatch esBatch(slot);
+    OdeFitTolGuard tolGuard;
+    lapInfoSolveOnce(g, theta, eta, cores, op, w, X);
+    for (auto &h : w.hold) h.reset();
+    std::vector<std::vector<char> > flat;
+    lapFlatObs(g.lsCols, g.neta, op, ns, w.Es, &w.S, flat, slot, &rxOuterCov);
+    if (!lapFlatMoved(flat, _lsFlat)) break;
+    if (attempt == 1) {
+      foceiHessianWhy = "the observations at a zero prediction changed between two solves at the same point";
+      return false;
+    }
+    _lsFlat = flat;
+  }
+  for (auto &h : w.hold) h.reset();
+  return true;
+}
+// A censored fit: the objective takes a finite difference for its inner Hessian and leaves none.  One sweep
+// without weights first: the L set's eta-eta pair rows are sum d2L/deta2
+static bool lapInfoCensH(const FoceiGradPooledSetup &g, const std::vector<double> &theta, const arma::mat &eta,
+                         int cores, rx_solving_options *op, LapInfoWork &w, LsCtx &X) {
+  const int ns = (int)eta.n_rows, ne = g.neta;
+  w.W.zeros(ns, ne * (ne + 1) / 2);
+  if (!lapInfoSweep(g, theta, eta, cores, op, w, X)) return false;
+  _lapH.size(ns, ne, (int)op_focei.ntheta);
+  for (int id = 0; id < ns; ++id) {
+    if (lapPenalized(id) || !w.ok[(size_t)id]) continue;
+    const arma::mat A = -w.T[(size_t)id].slice(ne).submat(0, 0, ne - 1, ne - 1);
+    const arma::vec e = eta.row(id).t();
+    _lapH.ok[(size_t)id] = 0;
+    if (A.is_finite()) _lapH.put(id, e.memptr(), theta.data(), A);
+  }
+  return true;
+}
+// The weights of the contracted state, and every subject's exact inner Hessian
+static bool lapInfoWeightsReady(const FoceiGradPooledSetup &g, const std::vector<double> &theta, const arma::mat &eta,
+                                const arma::mat &Oi, LapInfoWork &w) {
+  const int ns = (int)eta.n_rows, ne = g.neta;
+  if (!lapWeights(g, theta, eta, Oi, ns, ne, w.S, w.W, odeSlotOuterCov)) {
+    foceiHessianWhy = "the sweep model does not carry the weights of the contracted state";
+    return false;
+  }
+  for (int id = 0; id < ns; ++id)
+    if (!lapPenalized(id) && (int)w.S[(size_t)id].Hi.n_rows != ne) {
+      foceiHessianWhy = "the objective left no positive definite exact inner Hessian for subject " +
+        std::to_string(id + 1) + " at this point";
+      return false;
+    }
+  return true;
+}
+// Every subject's part of the information from the sweep's pair rows
+static bool lapInfoCollect(const FoceiGradPooledSetup &g, const arma::mat &eta, const arma::mat &Oi,
+                           const arma::cube &doi, const arma::cube &d2oi, const arma::mat &d2ld, const LapInfoWork &w,
+                           arma::mat &information) {
+  int nPen = 0;
+  for (int id = 0; id < (int)eta.n_rows; ++id) if (lapPenalized(id)) nPen++;
+  if (nPen > op_focei.nLapInfoPenal) op_focei.nLapInfoPenal = nPen;
+  for (int id = 0; id < (int)eta.n_rows; ++id) {
+    if (lapPenalized(id)) continue;
+    if (!w.ok[(size_t)id] || !w.pre[(size_t)id] || !w.Es[(size_t)id].ok) {
+      foceiHessianWhy = "the engine refused subject " + std::to_string(id + 1) +
+        " in the backward sweep of the contracted model (the solve failed, an output or a quadrature was not finite)";
+      return false;
+    }
+    if (!lapInfoSubject(g, id, w.T[(size_t)id], w.S[(size_t)id], w.Es[(size_t)id], w.cs[(size_t)id], eta.row(id).t(),
+                        Oi, doi, d2oi, d2ld, information)) {
+      if (foceiHessianWhy.empty())
+        foceiHessianWhy = "the information of subject " + std::to_string(id + 1) + " was not finite";
+      return false;
+    }
+  }
+  return true;
+}
+static bool lapInfoAll(const FoceiGradPooledSetup &g, const std::vector<double> &theta, const arma::mat &eta,
+                       const arma::cube &doi, const arma::cube &d2oi, const arma::mat &d2ld, int cores,
+                       arma::mat &information) {
+  const int nDir = (int)g.hsTan.size() / g.hsNz;
+  rx_solving_options *op = getSolvingOptions(rx);
+  const arma::mat &Oi = op_focei.omegaInv;
+  LapInfoWork w((int)eta.n_rows, nDir);
+  LsCtx X{&g, op, &w.Es, &w.pre, &w.ok, &w.T, &w.S, &w.cs, &w.hold};
+  if (g.lsCens >= 0 && !lapInfoCensH(g, theta, eta, cores, op, w, X)) return false;
+  if (!lapInfoWeightsReady(g, theta, eta, Oi, w)) return false;
+  if (!lapInfoSweep(g, theta, eta, cores, op, w, X)) return false;
+  op_focei.nLapInfoSweep++;
+  return lapInfoCollect(g, eta, Oi, doi, d2oi, d2ld, w, information);
+}
+
 static void foceiHessianScale(FoceiHessianCall &d, const FoceiGradPooledSetup &g,
                                const arma::mat &information) {
   double scale = op_focei.scaleObjective == 2 ? op_focei.scaleObjectiveTo/op_focei.initObjective : 1;
@@ -33150,8 +34372,10 @@ static void foceiHessianScale(FoceiHessianCall &d, const FoceiGradPooledSetup &g
 }
 
 static bool foceiHessianLayoutValid(const FoceiGradPooledSetup &g) {
-  return odeSwapCheckLhsWidth(odeSlotOuter,&rxVaeOuter,rx,getSolvingOptions(rx)) &&
-    outerColsWithin(g,odeSwapNlhs(odeSlotOuter));
+  if (g.isLL) return odeSwapCheckLhsWidth(odeSlotOuterCov,&rxOuterCov,rx,getSolvingOptions(rx)) &&
+    outerColsWithin(g.lsCols,odeSwapNlhs(odeSlotOuterCov)) && g.lsKap < odeSwapNlhs(odeSlotOuterCov);
+  return odeSwapCheckLhsWidth(hsSlotOf(g),hsFnsOf(g),rx,getSolvingOptions(rx)) &&
+    outerColsWithin(g,odeSwapNlhs(hsSlotOf(g)));
 }
 
 // the minimal second-order model has no theta-theta rows: only the sweep route can use it
@@ -33225,7 +34449,7 @@ static void foceiHessianAssemble(void *ptr) {
   auto &d = *static_cast<FoceiHessianCall*>(ptr);
   d.status = -4;
   try {
-    const auto &g = _gradPooled;
+    const auto &g = foceiHessianView();
     int ns = getRxNsub(rx), np = g.nth+g.nsg+g.nom;
     bool foce = g.interaction == 0;
     bool frozen = foce && g.foceType == 0;
@@ -33234,11 +34458,30 @@ static void foceiHessianAssemble(void *ptr) {
     arma::mat d2ld;
     if (!(d.nat ? foceiHessianOmegaNat(*d.nat,doi,d2oi,d2ld) : foceiHessianOmega(doi,d2oi,d2ld))) return;
     arma::mat information(np,np,arma::fill::zeros);
-    if (!foceiHessianInformation(d,g,ns,foce,frozen,doi,d2oi,d2ld,information)) return;
+    if (g.isLL) {   // the full Laplacian objective: the same sweep over the contracted model
+      std::vector<double> theta(op_focei.fullTheta,op_focei.fullTheta+op_focei.ntheta);
+      if (!lapInfoAll(g,theta,d.eta,doi,d2oi,d2ld,getOpCores(getSolvingOptions(rx)),information)) return;
+    } else if (!foceiHessianInformation(d,g,ns,foce,frozen,doi,d2oi,d2ld,information)) return;
     foceiHessianFinish(d,g,information);
   } catch (...) { d.status = -3; }
 }
 
+// Why the sweep does not serve an ll() / est = "laplace" fit (NULL: it does).  It reads the objective's modes and
+// inner Hessians and solves its own model, so it does not depend on how the gradient is formed
+static const char *lapInfoScopeWhy(int n) {
+  const auto &g = _gradPooled;
+  if (!g.ok) return "the fit has no analytic kernel set-up";
+  if (!g.lsOn) {
+    return g.hsFn == nullptr ?
+      "the fit has no sweep model (options(nlmixr2est.outerHessianSweep = TRUE) at set-up, and a model it covers)" :
+      "the sweep model's tables do not fit the kernel's layout";
+  }
+  if (g.nAGQ > 1) return "adaptive quadrature is not covered";
+  if (odeSwapNeq(odeSlotOuterCov) != g.hsNeq) return "the sweep model is not the one loaded in the solve pool";
+  if (g.neta <= 0 || g.neta != op_focei.neta || (int)g.gMap.size() != n) return "the parameters are not the kernel's";
+  if (g.nLam || !g.gFold.empty() || g.nsg != 0) return "a transformation parameter or a variance model is not covered";
+  return NULL;
+}
 // main's route reads the theta-theta rows, which the minimal grid leaves out; the sweep carries its own
 // layout and reads none of them (foceiHessianMinimalRefused guards the sweep-less minimal model)
 static bool foceiHessianThetaRowsOk(const FoceiGradPooledSetup &g) {
@@ -33246,8 +34489,9 @@ static bool foceiHessianThetaRowsOk(const FoceiGradPooledSetup &g) {
     (g.f2.size() == g.f1.size() * (g.f1.size() + 1) / 2 && (int)g.rvar2.size() == g.nd * (g.nd + 1) / 2);
 }
 static bool foceiHessianSensitivitySupport(int n) {
-  const auto &g = _gradPooled;
-  return op_foceiUseAnalyticGrad && g.ok && !g.isLL && g.neta > 0 &&
+  const auto &g = foceiHessianView();
+  if (g.isLL) return lapInfoScopeWhy(n) == NULL;   // only the sweep serves an ll() / est = "laplace" fit
+  return op_foceiUseAnalyticGrad && g.ok && g.neta > 0 &&
     g.neta == op_focei.neta && (int)g.gMap.size() == n && !g.nLam && g.gFold.empty() && g.gScale.empty() &&
     g.hasR && !g.f2.empty() && !g.rvar2.empty() && foceiHessianThetaRowsOk(g);
 }
@@ -33257,7 +34501,7 @@ static bool foceiHessianObjectiveSupport(bool covStep = false) {
   return !op_focei.fo && !op_focei.conditionalDetRequested && !op_focei.mixIdxN && !op_focei.muGroupN && !op_focei.freezeOde &&
     (covStep || !op_focei.covFdDirect) && op_focei.priorSpec == NULL && op_focei.npResidScale == 1 &&
     nlmixrPenNPop() == 0 && nlmixrPenNSubject() == 0 &&
-    odeSwapCanPool(odeSlotOuter) == odeDenyNone;
+    odeSwapCanPool(_gradPooled.isLL ? odeSlotOuterCov : hsSlotOf(_gradPooled)) == odeDenyNone;
 }
 
 static bool foceiHessianObservationSupport() {
@@ -33275,15 +34519,42 @@ static bool foceiHessianInputValid(const double *theta, int n, double relStep, d
   return true;
 }
 
+// which of foceiHessianSensitivitySupport's conditions failed
+static std::string foceiFdFullSweepKernelWhy(const FoceiGradPooledSetup &G) {
+  return std::string("the fit has no sensitivity kernel at this point (") + (op_foceiUseAnalyticGrad ? "" : "gate ") +
+    (G.ok ? "" : "ok ") + (G.isLL ? "ll " : "") + (G.neta > 0 ? "" : "neta0 ") +
+    (G.neta == op_focei.neta ? "" : "netaDiff ") + (G.nLam ? "lam " : "") +
+    (G.gFold.empty() ? "" : "fold ") + (G.gScale.empty() ? "" : "covScale ") + (G.hasR ? "" : "noR ") +
+    (G.f2.empty() ? "f2empty " : "") + (G.rvar2.empty() ? "rvar2empty " : "") +
+    (foceiHessianThetaRowsOk(G) ? "" : "thetaRows") + ")";
+}
+// The reason a fit outside the analytic Hessian's scope is refused
+static std::string foceiHessianScopeWhy(int n) {
+  if (!_gradPooled.isLL) {
+    if (!foceiHessianSensitivitySupport(n)) return foceiFdFullSweepKernelWhy(foceiHessianView());
+    if (!foceiHessianObjectiveSupport()) return "the objective is outside the analytic Hessian's scope";
+    return "the observations are outside the analytic Hessian's scope";
+  }
+  const char *w = lapInfoScopeWhy(n);
+  if (w != NULL) return w;
+  if (!foceiHessianObjectiveSupport())
+    return "the objective is outside the sweep Hessian's scope (a prior, penalty, mixture, the FO objective, or a "
+      "sweep model the solve pool cannot hold)";
+  return "the observations are outside the sweep Hessian's scope (censoring)";
+}
+static int foceiOuterHessianRun(const double *theta, int n, double relStep, double *out);
 extern "C" int nlmixr2FoceiOuterHessian(const double *theta, int n, double relStep, double *out) {
   if (!foceiOuterActive || !inds_focei) return -1;
   if (!foceiHessianInputValid(theta,n,relStep,out)) return -2;
   foceiHessianWhy.clear();
   if (!foceiHessianSensitivitySupport(n) || !foceiHessianObjectiveSupport() ||
       !foceiHessianObservationSupport()) {
-    foceiHessianWhy = "the fit is outside the analytic Hessian's scope (see the outer Hessian conditions)";
+    foceiHessianWhy = foceiHessianScopeWhy(n);
     return -4;
   }
+  return foceiOuterHessianRun(theta, n, relStep, out);
+}
+static int foceiOuterHessianRun(const double *theta, int n, double relStep, double *out) {
   try {
     FoceiHessianCall d{arma::vec(theta,n),relStep};
     if (!R_ToplevelExec(foceiHessianPrepare,&d)) return -3;
@@ -33291,7 +34562,7 @@ extern "C" int nlmixr2FoceiOuterHessian(const double *theta, int n, double relSt
       if (foceiHessianWhy.empty()) foceiHessianWhy = "the inner problem of a subject was not solved at this point";
       return d.status;
     }
-    FoceiHessianProbes probes;
+    FoceiHessianProbes probes(hsSlotOf(foceiHessianView()));
     d.probes = &probes;
     if (!R_ToplevelExec(foceiHessianAssemble,&d)) return -3;
     if (d.status == 0) std::copy(d.hessian.begin(),d.hessian.end(),out);
@@ -33304,14 +34575,6 @@ extern "C" int nlmixr2FoceiOuterHessian(const double *theta, int n, double relSt
 // The covariance step's R from the sweep: the exact Hessian of the objective in the natural parameters
 // (thetas, Omega elements), 1/2 of it, at the modes the exact gradient polished; S from the same call's
 // per-subject scores.  False (with the reason in `why`) leaves the step to its other routes.
-// which of foceiHessianSensitivitySupport's conditions failed
-static std::string foceiFdFullSweepKernelWhy(const FoceiGradPooledSetup &G) {
-  return std::string("the fit has no sensitivity kernel at this point (") + (op_foceiUseAnalyticGrad ? "" : "gate ") +
-    (G.ok ? "" : "ok ") + (G.isLL ? "ll " : "") + (G.neta > 0 ? "" : "neta0 ") +
-    (G.neta == op_focei.neta ? "" : "netaDiff ") + (G.nLam ? "lam " : "") +
-    (G.gFold.empty() ? "" : "fold ") + (G.gScale.empty() ? "" : "covScale ") + (G.hasR ? "" : "noR ") +
-    (G.f2.empty() ? "f2empty " : "") + (G.rvar2.empty() ? "rvar2empty" : "") + ")";
-}
 // R = 1/2 the symmetrized kernel Hessian in the step's (theta, Omega) order
 static bool foceiFdFullSweepRFill(const FdFullCtx &c, const std::vector<int> &row, const arma::mat &h, arma::mat &R) {
   const int np = c.nth + c.nom;
@@ -33321,14 +34584,19 @@ static bool foceiFdFullSweepRFill(const FdFullCtx &c, const std::vector<int> &ro
                      h(foceiFdFullKerCol(c, row, k), foceiFdFullKerCol(c, row, j)));
   return R.is_finite();
 }
+// why the kernel set-up does not serve the sweep (an ll() fit: the objective's own scope)
+static std::string foceiFdFullSweepWhy(const FoceiGradPooledSetup &G) {
+  const char *w = G.isLL ? lapInfoScopeWhy((int)G.gMap.size()) : NULL;
+  return w != NULL ? std::string(w) : foceiFdFullSweepKernelWhy(G);
+}
 static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, const std::vector<double> &x0,
                               bool needS, arma::mat &R, arma::mat &S, std::string &why) {
-  const FoceiGradPooledSetup &G = _gradPooled;
+  const FoceiGradPooledSetup &G = foceiHessianView();
   if (!foceiHessianSweepOn(G)) { why = "the fit has no sweep model"; return false; }
   ScopedRestore<bool> _gate(op_foceiUseAnalyticGrad);
   op_foceiUseAnalyticGrad = true;   // the fit clears the analytic gate after the outer optimizer
   if (!foceiHessianSensitivitySupport((int)G.gMap.size())) {
-    why = foceiFdFullSweepKernelWhy(G);
+    why = foceiFdFullSweepWhy(G);
     return false;
   }
   if (!foceiHessianObjectiveSupport(true)) {
@@ -33347,8 +34615,9 @@ static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, c
   FoceiHessianCall d{arma::vec(), 0.0};
   d.eta = ebes;
   d.nat = &c;
+  if (_covStage >= 0) _covSweepCalls++;
   foceiHessianWhy.clear();
-  FoceiHessianProbes probes;
+  FoceiHessianProbes probes(hsSlotOf(foceiHessianView()));
   d.probes = &probes;
   if (!R_ToplevelExec(foceiHessianAssemble, &d) || d.status != 0) {
     why = foceiHessianWhy.empty() ? "the Hessian call was refused" : foceiHessianWhy;
