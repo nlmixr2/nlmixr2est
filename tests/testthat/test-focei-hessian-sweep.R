@@ -1187,12 +1187,25 @@ test_that("the cached model of an adjointGrad fit tells trust (sweep serves, no 
   .r <- fit(TRUE, .probeH)
   .hr <- .hess
   .hess <- NULL
-  .p <- withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), suppressMessages(suppressWarnings(nlmixr2(
-    mk(TRUE), nlmixr2data::theo_sd, "focei",
-    foceiControl(print = 0L, calcTables = FALSE, covMethod = "", fast = TRUE, adjointGrad = FALSE,
-      etaPolish = "none", outerOpt = .probeH, outerTrustHessian = "analytic",
-      rxControl = rxode2::rxControl(method = "liblsoda"))
-  ))))
+  .p <- withr::with_options(
+    list(nlmixr2est.outerHessianSweep = TRUE),
+    suppressMessages(suppressWarnings(nlmixr2(
+      mk(TRUE),
+      nlmixr2data::theo_sd,
+      "focei",
+      foceiControl(
+        print = 0L,
+        calcTables = FALSE,
+        covMethod = "",
+        fast = TRUE,
+        adjointGrad = FALSE,
+        etaPolish = "none",
+        outerOpt = .probeH,
+        outerTrustHessian = "analytic",
+        rxControl = rxode2::rxControl(method = "liblsoda")
+      )
+    )))
+  )
   expect_true(is.matrix(.hr))
   expect_identical(.hr, .hess)
   expect_identical(.r$objf, .p$objf)
