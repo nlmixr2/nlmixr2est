@@ -41,6 +41,9 @@ nmTest({
           resetEtaP = reset,
           etaNudge = 0,
           etaNudge2 = 0,
+          # the carried polish curvature makes an unconverged one-step solve depend on the
+          # previous evaluation of the subject; this test isolates the baseline
+          etaPolishCurvature = FALSE,
           print = 0,
           covMethod = '',
           calcTables = FALSE
