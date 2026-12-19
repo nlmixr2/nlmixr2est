@@ -9430,6 +9430,10 @@ struct OuterCols {
   std::vector<int> rvar1, rvar2, ii, jj, rsig, rsig2, sigA, sigB, tr;
   std::vector< std::vector<int> > rsig1;
   std::vector<int> cs;          // rx_cs_: per-subject covariate scales (closed-form rows)
+  // linCmt() costate sweep (lcSlots build): the used kernel slots' value, d/deta (slot-major, then eta), d2/deta2
+  // (slot-major, then the pairs i <= j in column order) and the A-level first-order lane value g
+  std::vector<int> lcSlot, lcD, lcD2, lcG, lcUsed;
+  int lcNEta = 0;
 };
 
 struct FoceiGradPooledSetup : OuterCols {
@@ -9549,7 +9553,8 @@ static bool outerColsWithin(const OuterCols &C, int nlhs) {
   if (C.hasR && C.rvarf < 0) return false;
   int mx = C.predf;
   if (C.hasR && C.rvarf > mx) mx = C.rvarf;
-  const std::vector<int> *vs[] = {&C.f1, &C.f2, &C.f3, &C.rvar1, &C.rvar2, &C.rsig, &C.rsig2, &C.tr, &C.cs};
+  const std::vector<int> *vs[] = {&C.f1, &C.f2, &C.f3, &C.rvar1, &C.rvar2, &C.rsig, &C.rsig2, &C.tr, &C.cs,
+                                  &C.lcSlot, &C.lcD, &C.lcD2, &C.lcG};
   for (size_t v = 0; v < sizeof(vs) / sizeof(vs[0]); ++v) {
     if (!outerColsScan(*vs[v], mx)) return false;
   }
@@ -9597,6 +9602,11 @@ static void colsFromList(List cols, OuterCols &C) {
   }
   if (C.hasT) C.tr = _ivFrom(cols["trans"]);
   if (cols.containsElementNamed("cs")) C.cs = _ivFrom(cols["cs"]);
+  if (cols.containsElementNamed("lc")) {
+    List l = as<List>(cols["lc"]);
+    C.lcSlot = _ivFrom(l["slot"]); C.lcD = _ivFrom(l["d"]); C.lcD2 = _ivFrom(l["d2"]); C.lcG = _ivFrom(l["g"]);
+    C.lcUsed = _ivFrom(l["used"]); C.lcNEta = as<int>(l["nEta"]);
+  }
 }
 
 // The chain rule of an ll() outer model for ONE observation (`lhs` = its output row): with L = G(u),
@@ -22150,6 +22160,9 @@ struct AdjSub {
   arma::vec rawR, y, lim, csVal;
   arma::ivec cens;
   arma::uvec floored;
+  // linCmt() slots (OuterCols::lc*): value [nSlot], d/deta [nSlot][nEta], d2 [nSlot][nEta(nEta+1)/2], all read at the
+  // subject's first observation (constant slots), and g [nobs][nSlot]; sized once per read-back
+  std::vector<double> lcSlot, lcD, lcD2, lcG;
   std::vector<double> out;   // the swept thetas' quadratures
   arma::vec lam;             // objective Lagrangian multiplier H^-1 u = mu - 2 H^-1 G (FOCEI)
   FoceiAdj K;
@@ -23820,10 +23833,23 @@ static bool adjReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   E.nobs = nobs;
   S.rawR.zeros(nobs); S.csVal.zeros(G.adjScale.size());
   std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(odeSlotOuter)));
+  const size_t nSl = G.lcUsed.size();
+  if (nSl) {
+    S.lcSlot.assign(G.lcSlot.size(), 0.0); S.lcD.assign(G.lcD.size(), 0.0); S.lcD2.assign(G.lcD2.size(), 0.0);
+    S.lcG.assign((size_t)nobs * nSl, 0.0);
+  }
   std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
     S.rawR[ko] = l[G.rvarf];
     if (ko == 0)
       for (size_t p = 0; p < G.adjScale.size(); ++p) if (G.adjType[p] == 2) S.csVal[p] = l[G.adjScale[p]];
+    if (nSl) {
+      if (ko == 0) {
+        for (size_t p = 0; p < G.lcSlot.size(); ++p) S.lcSlot[p] = l[G.lcSlot[p]];
+        for (size_t p = 0; p < G.lcD.size(); ++p) S.lcD[p] = l[G.lcD[p]];
+        for (size_t p = 0; p < G.lcD2.size(); ++p) S.lcD2[p] = l[G.lcD2[p]];
+      }
+      for (size_t p = 0; p < nSl; ++p) S.lcG[(size_t)ko * nSl + p] = l[G.lcG[p]];
+    }
   };
   if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, G.neta, nobs, lhs.data(), E, &grab)) return false;
   S.floored = arma::find(S.rawR < foceiRFloor);

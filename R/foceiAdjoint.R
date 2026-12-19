@@ -27,11 +27,26 @@
 #'
 #' rxode2's driver of rxode2lincmt's costate sweep (`rxode2LinCmtAdjSet()` / `rxode2LinCmtAdjGrad()`, pointer slots
 #' 149 and 150) with seed sets and the second-order slot terms (`nSet`, `aSeed`, `g`, `d2slot` of `rxLcAdjReq`).
-#' @return logical
+#' @param ui optional rxode2 ui: also asks whether this model's slots are served (a pure `linCmt()` model,
+#'   constant slots, every theta in them mu-referenced), see [.foceiLinCmtSlotLines()]
+#' @return logical; FALSE carries the reason in `attr(, "reason")`
 #' @noRd
-.foceiLinCmtAdjOk <- function() {
-  all(.rxode2Optional()[c("linCmtAdjSet", "linCmtAdjGrad")]) &&
+.foceiLinCmtAdjOk <- function(ui = NULL) {
+  .ok <- all(.rxode2Optional()[c("linCmtAdjSet", "linCmtAdjGrad")]) &&
     !is.null(.nmRxFun(".rxLinCmtAdjGrad"))
+  if (!.ok) {
+    return(structure(FALSE, reason = "the installed rxode2 has no linCmt() costate sweep"))
+  }
+  if (is.null(ui)) {
+    return(TRUE)
+  }
+  # the model: pure linCmt(), constant slots, every swept theta mu-referenced (cs = etas)
+  .eta <- paste0("ETA_", seq_len(max(0L, as.integer(ui$iniDf$neta1), na.rm = TRUE)), "_")
+  .r <- tryCatch(.foceiLinCmtSlotLines(ui, ui$loadPruneSens, .eta), error = function(e) conditionMessage(e))
+  if (is.character(.r)) {
+    return(structure(FALSE, reason = .r))
+  }
+  TRUE
 }
 
 #' What the installed rxode2's adjoint gets right at doses
