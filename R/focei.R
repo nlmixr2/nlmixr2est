@@ -5317,7 +5317,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 22: a modeled f()/alag()/rate()/dur() uses the minimal grid (symmetric dose jumps).
   ## Version 23: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
   ## Version 24: the key carries propZero (zero-variance guard) and the mu-model gate.
-  .cacheFormat <- 24L
+  ## Version 25: the adjoint and one-sweep Hessian set-ups carry the blocks of their base states.
+  .cacheFormat <- 25L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
