@@ -2,27 +2,40 @@ nmTest({
   # The analytic (fast = TRUE) outer gradient of a 1-cmt linCmt() model with a fixed lag,
   # and with a fixed lag and steady-state doses, against central differences of the
   # objective.  Needs rxode2lincmt second-order reads that follow a modeled lag.
-  .lagFit <- function(ss, estLag = FALSE, etaLag = FALSE, route = "oral") {
-    .txt <- sprintf(
+  .lagFit <- function(ss, estLag = FALSE, etaLag = FALSE, route = "oral", ncmt = 1L) {
+    .dep <- if (route == "iv") "central" else "depot"
+    .oral <- route != "iv"
+    .txt <- paste0(
       "function() {
       ini({
-        tcl <- 0.5; tv <- 2; tka <- 0; tlag <- fix(-1); add.sd <- 0.2
-        eta.cl ~ 0.1; eta.v ~ 0.1%s
+        tcl <- 0.5; tv <- 2; ",
+      if (.oral) "tka <- 0; " else "",
+      "tlag <- fix(-1); add.sd <- 0.2",
+      if (ncmt == 2L) "; tq <- 0.2; tvp <- 2.5" else "",
+      "
+        eta.cl ~ 0.1; eta.v ~ 0.1",
+      if (etaLag) "; eta.lag ~ 0.05" else "",
+      "
       })
       model({
-        cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); ka <- exp(tka)
-        alag(depot) <- exp(tlag%s)
+        cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)",
+      if (.oral) "; ka <- exp(tka)" else "",
+      if (ncmt == 2L) "; q <- exp(tq); vp <- exp(tvp)" else "",
+      "
+        alag(",
+      .dep,
+      ") <- exp(tlag",
+      if (etaLag) " + eta.lag" else "",
+      ")
         cp <- linCmt()
         cp ~ add(add.sd)
       })
-    }",
-      if (etaLag) "; eta.lag ~ 0.05" else "",
-      if (etaLag) " + eta.lag" else ""
+    }"
     )
     .mod <- eval(parse(text = .txt))
     # the data are simulated with the fixed lag; the fit may estimate it
     .fitMod <- if (estLag) rxode2::ini(.mod, tlag = unfix) else .mod
-    .ev <- rxode2::et(amt = 100, cmt = "depot", ii = if (ss) 24 else 0, ss = if (ss) 1L else 0L)
+    .ev <- rxode2::et(amt = 100, cmt = .dep, ii = if (ss) 24 else 0, ss = if (ss) 1L else 0L)
     # mixed route: an unlagged IV bolus / infusion into central in the same subject
     if (route == "bolus") {
       .ev <- .ev |> rxode2::et(amt = 60, cmt = "central", time = 0.5)
@@ -38,7 +51,7 @@ nmTest({
       time = .sim$time,
       amt = ifelse(is.na(.sim$amt), 0, .sim$amt),
       evid = .sim$evid,
-      cmt = ifelse(.sim$evid == 1, ifelse(.sim$amt == 100, "depot", "central"), "central"),
+      cmt = ifelse(.sim$evid == 1, ifelse(.sim$amt == 100, .dep, "central"), "central"),
       rate = ifelse(.sim$evid == 1 & .sim$amt == 60 & route == "inf", 30, 0),
       ii = ifelse(.sim$evid == 1 & .sim$amt == 100 & ss, 24, 0),
       ss = ifelse(.sim$evid == 1 & .sim$amt == 100 & ss, 1L, 0L),
@@ -195,6 +208,39 @@ nmTest({
     }
   }
 
+  for (.ncmt in 1:2) {
+    for (.route in c("oral", "iv")) {
+      if (.ncmt == 1L && .route == "oral") {
+        next
+      }
+      test_that(
+        paste0(
+          "linCmt() with an estimated lag driven by an eta, ",
+          .ncmt,
+          "-compartment, ",
+          if (.route == "iv") "IV bolus into the lagged central" else "oral",
+          ": analytic gradient matches central differences"
+        ),
+        {
+          skip_on_cran()
+          skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
+          skip_if_not(.foceiLinCmtHasLagChain(), "rxode2 without the linCmt() lag derivative")
+          .f <- .lagFit(FALSE, estLag = TRUE, etaLag = TRUE, route = .route, ncmt = .ncmt)
+          expect_true(isTRUE(.f$control$fast))
+          .th <- .f$theta
+          .om <- .f$omega
+          .r <- nlmixr2ObjGrad(.f, theta = .th, omega = .om, scale = "untransformed")
+          .fd <- .cd(.f, .th, .om)
+          expect_false(isTRUE(all.equal(unname(.r$gradient[["tlag"]]), 0)))
+          .rel <- function(a, b) abs(a - b) / pmax(abs(b), 1)
+          expect_lt(max(.rel(unname(.r$gradient[names(.th)]), unname(.fd$theta))), 1e-4)
+          .on <- paste0("eta.", c("cl", "v", "lag"))
+          expect_lt(max(.rel(unname(.r$gradient[.on]), unname(.fd$omega))), 1e-4)
+        }
+      )
+    }
+  }
+
   test_that("linCmt() with an estimated lag: the fast fit reaches the default fit's objective", {
     skip_on_cran()
     skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
@@ -264,5 +310,16 @@ nmTest({
     expect_true(.foceiLinCmtTimingTheta(.m(FALSE, TRUE)))
     expect_false(.foceiLinCmtTimingTheta(.m(TRUE, FALSE)))
     expect_false(.foceiLinCmtTimingTheta(.m(TRUE, TRUE)))
+  })
+
+  test_that("an estimated lag on the central compartment of an oral linCmt() model is out of the analytic scope", {
+    .m <- function(oral) {
+      rxode2::rxode2(eval(parse(text = sprintf("function() {
+        ini({ tcl <- 0.5; tv <- 2; %s tlag <- -1; add.sd <- 0.2; eta.cl ~ 0.1 })
+        model({ cl <- exp(tcl + eta.cl); v <- exp(tv); %s alag(central) <- exp(tlag); cp <- linCmt(); cp ~ add(add.sd) })
+      }", if (oral) "tka <- 0;" else "", if (oral) "ka <- exp(tka);" else ""))))
+    }
+    expect_true(.foceiLinCmtTimingTheta(.m(TRUE)))
+    expect_equal(.foceiLinCmtTimingTheta(.m(FALSE)), !.foceiLinCmtHasLagChain())
   })
 })
