@@ -184,3 +184,36 @@ test_that("adjointGrad declines visibly, without a crash, when rxode2lincmt lack
   expect_equal(.a$g, .gr(.m, .d, FALSE)$g, tolerance = 1e-12)
   expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L)
 })
+
+test_that("adjointGrad declines visibly when the rxode2 driver lacks seed sets and the second-order slot terms", {
+  skip_on_cran()
+  skip_if_not(
+    all(nlmixr2est:::.rxode2Optional()[c("linCmtAdjSet", "linCmtAdjGrad")]),
+    "rxode2 without the linCmt() costate driver"
+  )
+  # an older driver reports no `caps`; the report is replaced, so nothing is uninstalled
+  withr::local_options(nlmixr2est.lincmtDriverCaps = character(0))
+  .ok <- nlmixr2est:::.foceiLinCmtAdjOk()
+  expect_false(isTRUE(.ok))
+  expect_match(attr(.ok, "reason"), "lacks seed sets and the second-order slot terms", fixed = TRUE)
+  .m <- function() {
+    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+    model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
+  }
+  .d <- .dat(FALSE, FALSE)
+  .d$CMT <- 1
+  .msg <- character(0)
+  .a <- withCallingHandlers(
+    .gr(.m, .d, TRUE),
+    message = function(c) {
+      .msg <<- c(.msg, conditionMessage(c))
+      invokeRestart("muffleMessage")
+    }
+  )
+  expect_true(any(grepl("seed sets", .msg, fixed = TRUE)))
+  expect_equal(.a$g, .gr(.m, .d, FALSE)$g, tolerance = 1e-12)
+  expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L)
+  # and the real probe on the installed driver answers without error
+  withr::local_options(nlmixr2est.lincmtDriverCaps = NULL)
+  expect_true(is.logical(nlmixr2est:::.foceiLinCmtDriverOk()))
+})
