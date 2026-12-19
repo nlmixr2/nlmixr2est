@@ -2380,7 +2380,8 @@
   third = FALSE,
   llik = .foceiOuterLlik(ui),
   minimal = FALSE,
-  adj = NULL
+  adj = NULL,
+  lcSlots = FALSE
 ) {
   order <- as.integer(order)
   # the ll() route (third) has its own symmetric layout (.symL below): the minimal grid is for FOCEI / FOCE
@@ -2403,6 +2404,7 @@
       "|lcn",
       rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L),
       if (isTRUE(third) && order >= 2L) "|f3",
+      if (isTRUE(lcSlots)) "|lcs",
       if (isTRUE(llik)) "|llk",
       if (minimal) "|min",
       if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
@@ -3143,6 +3145,18 @@
       if (is.null(.pastLines)) {
         .pastLines <- character(0)
       }
+      # the linCmt() costate sweep's slot derivatives, as extra lhs columns
+      .lcs <- NULL
+      if (isTRUE(lcSlots)) {
+        .lcs <- if (is.null(.lcc)) {
+          .foceiLinCmtSlotLines(ui, .s, dirs[startsWith(dirs, "ETA_")])
+        } else {
+          "a time-varying linCmt() parameter"
+        }
+        if (is.character(.lcs)) {
+          return(.foceiAnalyticNote(.lcs))
+        }
+      }
       .modTxt <- paste(
         c(
           .baseOde,
@@ -3154,6 +3168,7 @@
           .pastLines,
           .lcc$lines,
           .foceiLinCmtCarryPad(ui, .s),
+          .lcs$lines,
           paste0("rx_predf_=", .toRx(.pred)),
           .fL1,
           .fL2,
@@ -3247,7 +3262,7 @@
       })
       # a layout rxode2's dose jumps refuse: use the full grid instead
       if (minimal && .dosed && !.foceiSymGuardOk(.augMod)) {
-        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj))
+        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj, lcSlots = lcSlots))
       }
       list(
         augMod = .augMod,
@@ -3272,7 +3287,8 @@
               list(i3 = match(.P3$i, dirs), j3 = match(.P3$j, dirs), k3 = match(.P3$k, dirs))
             )
           },
-          if (!is.null(.lapCols)) list(lap = .lapCols)
+          if (!is.null(.lapCols)) list(lap = .lapCols),
+          if (!is.null(.lcs)) list(lc = c(.lcs$cols, list(used = .lcs$used, nEta = .lcs$nEta, ncmt = .lcs$ncmt, oral = .lcs$oral)))
         ),
         cores = .cores,
         key = .key,
