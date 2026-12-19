@@ -1009,7 +1009,11 @@ rxUiGet.foceiOuter <- function(x, ...) {
     if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am))) {
       return(.am)
     }
-    .why <- if (is.null(.am)) .foceiAnalyticWhy$detail else "the adjoint companion did not build"
+    .why <- if (is.null(.am)) {
+      .foceiAnalyticWhy$detail
+    } else {
+      paste("the adjoint companion did not build:", .foceiAnalyticWhy$detail)
+    }
     if (is.null(.why)) .why <- "the adjoint model build declined"
   }
   # the gradient reads only S_eta,dir: build the minimal second-order grid unless a consumer reads
