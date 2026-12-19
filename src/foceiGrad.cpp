@@ -178,22 +178,22 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
     for (int m = 0; m < neta; m++) {
       double sh = 0.0, sht = 0.0;
       for (int o = 0; o < nobs; o++) {
-        sh += rff[o] * a(o, l) * a(o, m) + rfR[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-          rRR[o] * aR(o, l) * aR(o, m) + rf[o] * A(o, l, m) + rR[o] * AR(o, l, m);
-        sht += dff[o] * a(o, l) * a(o, m) + dfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-          drr[o] * aR(o, l) * aR(o, m);
+        sh += rff[o] * a.at(o, l) * a.at(o, m) + rfR[o] * (a.at(o, l) * aR.at(o, m) + aR.at(o, l) * a.at(o, m)) +
+          rRR[o] * aR.at(o, l) * aR.at(o, m) + rf[o] * A.at(o, l, m) + rR[o] * AR.at(o, l, m);
+        sht += dff[o] * a.at(o, l) * a.at(o, m) + dfr[o] * (a.at(o, l) * aR.at(o, m) + aR.at(o, l) * a.at(o, m)) +
+          drr[o] * aR.at(o, l) * aR.at(o, m);
       }
-      H(l, m) += sh; Ht(l, m) += sht;
+      H.at(l, m) += sh; Ht.at(l, m) += sht;
     }
     for (int d = 0; d < ndir; d++) {
       double s = 0.0;
       for (int o = 0; o < nobs; o++) {
-        double ad = hasDv ? a(o, d) - dvSens(o, d) : a(o, d);  // residual pred sensitivity
-        s += rff[o] * a(o, l) * ad + rfR[o] * (a(o, l) * aR(o, d) + aR(o, l) * ad) +
-          rRR[o] * aR(o, l) * aR(o, d) + rf[o] * A(o, l, d) + rR[o] * AR(o, l, d);
-        s += (lm.fL[o] * a(o, l) + lm.rL[o] * aR(o, l)) * lm.e(o, d);
+        double ad = hasDv ? a.at(o, d) - dvSens.at(o, d) : a.at(o, d);  // residual pred sensitivity
+        s += rff[o] * a.at(o, l) * ad + rfR[o] * (a.at(o, l) * aR.at(o, d) + aR.at(o, l) * ad) +
+          rRR[o] * aR.at(o, l) * aR.at(o, d) + rf[o] * A.at(o, l, d) + rR[o] * AR.at(o, l, d);
+        s += (lm.fL[o] * a.at(o, l) + lm.rL[o] * aR.at(o, l)) * lm.e(o, d);
       }
-      N(l, d) = s;
+      N.at(l, d) = s;
     }
   }
   mat HiM = inv(H), Hti = inv(Ht);
@@ -203,12 +203,12 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
     for (int k = 0; k < nsg; k++) {
       int c = sigCol[k] - 1; double s = 0.0;
       for (int o = 0; o < nobs; o++)
-        s += rfR[o] * a(o, l) * Rsig(o, c) + rRR[o] * aR(o, l) * Rsig(o, c) + rR[o] * RsigDir(o, l, c);
-      Nsg(l, k) = s;
+        s += rfR[o] * a.at(o, l) * Rsig.at(o, c) + rRR[o] * aR.at(o, l) * Rsig.at(o, c) + rR[o] * RsigDir.at(o, l, c);
+      Nsg.at(l, k) = s;
     }
   // dHt/d(direction s) (moving mode s=eta and explicit theta columns)
-  // d(dff)/ddir_s = pfff*a(s) + pffR*aR(s); d(dfr)/ddir_s = pfrf*a(s) + pfRR*aR(s);
-  // d(drr)/ddir_s = pfRR*a(s) + pRRR*aR(s)  (coeff (f,R) partials chained through dir s).
+  // d(dff)/ddir_s = pfff*a.at(s) + pffR*aR.at(s); d(dfr)/ddir_s = pfrf*a.at(s) + pfRR*aR.at(s);
+  // d(drr)/ddir_s = pfRR*a.at(s) + pRRR*aR.at(s)  (coeff (f,R) partials chained through dir s).
   // The f-partial of dfr is pfrf, not pffR -- they differ for the Gauss-Newton
   // determinant, where dfr is identically zero (see censGradCoefs).
   // These are indexed (o, s) only, so compute them once per s instead of inside the l/m
@@ -218,9 +218,9 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   vec ddff(nobs), ddfr(nobs), ddrr(nobs);
   for (int s = 0; s < ndir; s++) {
     for (int o = 0; o < nobs; o++) {
-      ddff[o] = pfff[o] * a(o, s) + pffR[o] * aR(o, s);
-      ddfr[o] = pfrf[o] * a(o, s) + pfRR[o] * aR(o, s);
-      ddrr[o] = pfRR[o] * a(o, s) + pRRR[o] * aR(o, s);
+      ddff[o] = pfff[o] * a.at(o, s) + pffR[o] * aR.at(o, s);
+      ddfr[o] = pfrf[o] * a.at(o, s) + pfRR[o] * aR.at(o, s);
+      ddrr[o] = pfRR[o] * a.at(o, s) + pRRR[o] * aR.at(o, s);
       ddff[o] += lm.ffL[o] * lm.e(o, s); ddfr[o] += lm.frL[o] * lm.e(o, s); ddrr[o] += lm.rrL[o] * lm.e(o, s);
     }
     mat D(neta, neta, fill::zeros);
@@ -228,12 +228,14 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
       for (int m = 0; m < neta; m++) {
         double v = 0.0;
         for (int o = 0; o < nobs; o++) {
-          v += ddff[o] * a(o, l) * a(o, m) + dff[o] * (A(o, l, s) * a(o, m) + a(o, l) * A(o, m, s)) +
-            ddfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-            dfr[o] * (A(o, l, s) * aR(o, m) + a(o, l) * AR(o, m, s) + AR(o, l, s) * a(o, m) + aR(o, l) * A(o, m, s)) +
-            ddrr[o] * aR(o, l) * aR(o, m) + drr[o] * (AR(o, l, s) * aR(o, m) + aR(o, l) * AR(o, m, s));
+          v += ddff[o] * a.at(o, l) * a.at(o, m) + dff[o] * (A.at(o, l, s) * a.at(o, m) + a.at(o, l) * A.at(o, m, s)) +
+            ddfr[o] * (a.at(o, l) * aR.at(o, m) + aR.at(o, l) * a.at(o, m)) +
+            dfr[o] * (A.at(o, l, s) * aR.at(o, m) + a.at(o, l) * AR.at(o, m, s) +
+                     AR.at(o, l, s) * a.at(o, m) + aR.at(o, l) * A.at(o, m, s)) +
+            ddrr[o] * aR.at(o, l) * aR.at(o, m) +
+              drr[o] * (AR.at(o, l, s) * aR.at(o, m) + aR.at(o, l) * AR.at(o, m, s));
         }
-        D(l, m) = v;
+        D.at(l, m) = v;
       }
     dHtD[s] = D;
   }
@@ -246,18 +248,19 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   for (int k = 0; k < nsg; k++) {
     int c = sigCol[k] - 1; mat D(neta, neta, fill::zeros);
     for (int o = 0; o < nobs; o++) {
-      sdff[o] = pffR[o] * Rsig(o, c); sdfr[o] = pfRR[o] * Rsig(o, c); sdrr[o] = pRRR[o] * Rsig(o, c);
+      sdff[o] = pffR[o] * Rsig.at(o, c); sdfr[o] = pfRR[o] * Rsig.at(o, c); sdrr[o] = pRRR[o] * Rsig.at(o, c);
     }
     for (int l = 0; l < neta; l++)
       for (int m = 0; m < neta; m++) {
         double v = 0.0;
         for (int o = 0; o < nobs; o++) {
-          v += sdff[o] * a(o, l) * a(o, m) +
-            sdfr[o] * (a(o, l) * aR(o, m) + aR(o, l) * a(o, m)) +
-            dfr[o] * (a(o, l) * RsigDir(o, m, c) + RsigDir(o, l, c) * a(o, m)) +
-            sdrr[o] * aR(o, l) * aR(o, m) + drr[o] * (RsigDir(o, l, c) * aR(o, m) + aR(o, l) * RsigDir(o, m, c));
+          v += sdff[o] * a.at(o, l) * a.at(o, m) +
+            sdfr[o] * (a.at(o, l) * aR.at(o, m) + aR.at(o, l) * a.at(o, m)) +
+            dfr[o] * (a.at(o, l) * RsigDir.at(o, m, c) + RsigDir.at(o, l, c) * a.at(o, m)) +
+            sdrr[o] * aR.at(o, l) * aR.at(o, m) +
+              drr[o] * (RsigDir.at(o, l, c) * aR.at(o, m) + aR.at(o, l) * RsigDir.at(o, m, c));
         }
-        D(l, m) = v;
+        D.at(l, m) = v;
       }
     dHtSg[k] = D;
   }
@@ -279,7 +282,7 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
     innerScore = Oi * ehat;
     for (int l = 0; l < neta; l++)
       for (int o = 0; o < nobs; o++)
-        innerScore[l] += rf[o] * a(o, l) + rR[o] * aR(o, l);
+        innerScore[l] += rf[o] * a.at(o, l) + rR[o] * aR.at(o, l);
   }
   vec g(np, fill::zeros);
   for (int pp = 0; pp < np; pp++) {
@@ -287,17 +290,17 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
     if (pp < nth) {
       int d = dirTh[pp] - 1; dHtStar = dHtD[d];
       double s = 0.0; for (int o = 0; o < nobs; o++)
-        s += rf[o] * (hasDv ? a(o, d) - dvSens(o, d) : a(o, d)) + rR[o] * aR(o, d) + lm.L[o] * lm.e(o, d);
+        s += rf[o] * (hasDv ? a.at(o, d) - dvSens.at(o, d) : a.at(o, d)) + rR[o] * aR.at(o, d) + lm.L[o] * lm.e(o, d);
       dPhi = s;
     } else if (pp < nth + nsg) {
       int c = sigCol[pp - nth] - 1; dHtStar = dHtSg[pp - nth];
-      double s = 0.0; for (int o = 0; o < nobs; o++) s += rR[o] * Rsig(o, c);
+      double s = 0.0; for (int o = 0; o < nobs; o++) s += rR[o] * Rsig.at(o, c);
       dPhi = s;
     } else {
       int k = pp - nth - nsg; dHtStar = dOiEst.slice(k);
       dPhi = 0.5 * as_scalar(ehat.t() * dOiEst.slice(k) * ehat) - tr28[k];
     }
-    for (int l = 0; l < neta; l++) dHtStar += etaP(l, pp) * dHtD[l];
+    for (int l = 0; l < neta; l++) dHtStar += etaP.at(l, pp) * dHtD[l];
     g[pp] = 2.0 * (dPhi + dot(innerScore, etaP.col(pp))) + trace(Hti * dHtStar);
   }
   g_out = g; etaP_out = etaP;
