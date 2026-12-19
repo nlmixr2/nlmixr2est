@@ -240,6 +240,29 @@ nmTest({
     expect_lt(.both(.di, mod = .both2), 1e-6)
   })
 
+  test_that("a bioavailability that reads an eta on a steady-state bolus: the sweep serves it and equals main's", {
+    .skip()
+    # second-order steady-state rows for a dose modifier that reads a direction (rxode2: the zero-dynamics tangents
+    # of the pruned grid stay out of the period's (I - M)^-1); this was refused (engine status -4)
+    .src <- c(
+      "function() {",
+      "ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; tf <- 0.4; add.sd <- 0.7; prop.sd <- 0.1",
+      "  eta.ka ~ 0.6; eta.cl ~ 0.3; eta.l ~ 0.1 })",
+      "model({ ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv)",
+      "  f(depot) <- 1 / (1 + exp(-(tf + eta.l)))",
+      "  d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center",
+      "  cp <- center / v; cp ~ add(add.sd) + prop(prop.sd) })",
+      "}"
+    )
+    .fi <- eval(parse(text = paste(.src, collapse = "\n")))
+    .d <- .theo()
+    .d$SS <- as.integer(.d$EVID == 1)
+    .d$II <- ifelse(.d$EVID == 1, 24, 0)
+    .r <- .both(.d, mod = .fi)
+    expect_gt(.r, 0)   # not main's arithmetic: the sweep served it
+    expect_lt(.r, 1e-7)
+  })
+
   test_that("FOCE and AGQ on steady-state data equal main's; a modeled lag time, rate, duration or bioavailability (with infusions) under AGQ equals main's too", {
     .skip()
     .d <- .theo()
