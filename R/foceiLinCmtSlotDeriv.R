@@ -30,10 +30,17 @@
   .const <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
   # (rxS(pkTime = TRUE) loads a PK-type `t` as rx_time_pk; the time and dose-time functions are calls)
   .tvSyms <- c(setdiff(ui$allCovs, .const), "t", "time", .rxFoceiCarryTimeSyms, "newind")
-  .tvFns <- c("tad", "tafd", "tlast", "tfirst", "dosenum", "podo", "dose", "tad0", "tad1", "mtime")
+  # the dose-history functions rxode2 itself treats as time-varying (tad(), tafd0(), tlast0(), dose0(), ...)
+  .tvFns <- c(
+    get0(".rxToSEDualVarFunction", envir = asNamespace("rxode2"), inherits = FALSE),
+    c("tad", "tafd", "tlast", "tfirst", "dosenum", "podo", "dose", "tad0", "tad1", "mtime")
+  )
   .vars <- lapply(9:15, function(k) all.names(str2lang(.txt[k])))
   if (any(vapply(.vars, function(.v) any(.v %in% c(.tvSyms, .tvFns)), logical(1)))) {
     return("a time-varying linCmt() parameter")
+  }
+  if (any(grepl("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = s, all.names = TRUE)))) {
+    return("a modeled dose with the linCmt() costate sweep")
   }
   # a time switch (`if (t >= g)`, mtime()) moves the slots at an event time
   if (
@@ -54,9 +61,6 @@
   # initial amounts of the linCmt() compartments (cmt(0)): their eta derivatives are not in the request
   if (any(grepl("^rx_.+_ini_0__$", ls(envir = s, all.names = TRUE)))) {
     return("an initial amount of a linCmt() compartment is not covered")
-  }
-  if (any(grepl("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = s, all.names = TRUE)))) {
-    return("a modeled dose with the linCmt() costate sweep")
   }
   .used <- which(!vapply(9:15, function(k) .rxFoceiCarryIsZero(.a[[k]]), logical(1)))
   if (length(.used) == 0L || length(eta) == 0L) {
