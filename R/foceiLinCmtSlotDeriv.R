@@ -94,6 +94,8 @@
   .lines <- c(
     .lines,
     if (.foceiEcStrideCapable()) paste0("rx_ecStr_~", .foceiEcCall(.txt, "-39", .E)),
+    # the model reads only -33 and the unit lanes, never a second-order carry value: first-order carry
+    if (.foceiEcStrideCapable()) paste0("rx_ecOrd_~", .foceiEcCall(.txt, "-29", 1L)),
     vapply(
       seq_along(.used),
       function(.l) {
