@@ -11,7 +11,9 @@ nmTest({
     adj = FALSE,
     tol = 1e-10,
     step = 1e-3,
-    ref = "gradient"
+    ref = "gradient",
+    ctl = list(),
+    contrib = NULL
   ) {
     .st <- new.env()
     .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
@@ -60,24 +62,34 @@ nmTest({
       list(x = par, convergence = 0L, message = "probe")
     }
     .msg <- character(0)
+    if (!is.null(contrib)) {
+      # a registered likelihood contributor that adds `contrib` to every subject's log-likelihood
+      .Call("_nlmixr2est_registerTestContrib", PACKAGE = "nlmixr2est")
+      on.exit(.Call("_nlmixr2est_removeTestContrib", PACKAGE = "nlmixr2est"), add = TRUE)
+      .Call("_nlmixr2est_setTestContribAddLLf", contrib, PACKAGE = "nlmixr2est")
+    }
+    .args <- utils::modifyList(
+      list(
+        print = 0L,
+        calcTables = FALSE,
+        covMethod = "",
+        sigdig = 10,
+        fast = TRUE,
+        adjointGrad = adj,
+        etaPolish = if (adj) "none" else "newton",
+        maxInnerIterations = 1000L,
+        outerOpt = .probe,
+        rxControl = rxode2::rxControl(method = "liblsoda", atol = tol, rtol = tol, atolSens = tol, rtolSens = tol)
+      ),
+      ctl
+    )
     .fit <- withr::with_options(opt, {
       withCallingHandlers(
         suppressWarnings(nlmixr2(
           mod,
           dat,
           "laplace",
-          laplaceControl(
-            print = 0L,
-            calcTables = FALSE,
-            covMethod = "",
-            sigdig = 10,
-            fast = TRUE,
-            adjointGrad = adj,
-            etaPolish = if (adj) "none" else "newton",
-            maxInnerIterations = 1000L,
-            outerOpt = .probe,
-            rxControl = rxode2::rxControl(method = "liblsoda", atol = tol, rtol = tol, atolSens = tol, rtolSens = tol)
-          )
+          do.call(laplaceControl, .args)
         )),
         message = function(m) {
           .msg <<- c(.msg, conditionMessage(m))
@@ -403,6 +415,105 @@ nmTest({
     .off <- .lapSweepProbe(one, .d, ref = "none")
     expect_null(.off$n)
     expect_false(is.matrix(.off$h))
+  })
+
+  .gaussOne <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+
+  test_that("Laplace sweep Hessian: fixed etas (maxInnerIterations = 0) are declined, not answered with the profiled curvature", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    # the sweep differentiates through the mode, which a fit that does not search for it does not have
+    .r <- .lapSweepProbe(.gaussOne, nlmixr2data::theo_sd, ref = "none", ctl = list(maxInnerIterations = 0L))
+    expect_true(is.character(.r$h))
+    expect_null(.r$n)
+    expect_match(.r$h, "fixed etas")
+  })
+
+  test_that("Laplace sweep Hessian: a likelihood contributor that moves the objective declines the matrix", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    .r <- .lapSweepProbe(.gaussOne, nlmixr2data::theo_sd, ref = "none", contrib = 0.5)
+    expect_true(is.character(.r$h))
+    expect_null(.r$n)
+    expect_match(.r$h, "likelihood contributor")
+  })
+
+  test_that("Laplace sweep Hessian: censored rows deep in the Gaussian tail (fourth derivatives in log space)", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.2
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    # the observations near the peak are below a limit far under the prediction: the tail probability is below
+    # 1e-77 (its fourth power underflows) for M3, and the M4 interval sits in the upper tail
+    .d <- nlmixr2data::theo_sd
+    .hi <- .d$EVID == 0 & .d$DV > 8
+    .d$CENS <- as.integer(.hi)
+    .d$DV[.hi] <- 0.05
+    .on <- .lapSweepProbe(one, .d, adj = TRUE)
+    expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+    expect_gte(.on$n, 1L)
+    expect_lt(.rel(.on$h, .on$fd), 2e-5)
+  })
+
+  test_that("Laplace sweep Hessian: an mtime() that moves with a parameter declines at set-up and says so", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tmt <- 0
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        mtime(t1) <- exp(tmt) + 1
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .r <- .lapSweepProbe(one, nlmixr2data::theo_sd, adj = TRUE, ref = "none")
+    expect_true(is.character(.r$h))
+    expect_null(.r$n)
+    expect_true(any(grepl("outer Hessian sweep: an mtime\\(\\) or time switch moving with a parameter", .r$msg)))
   })
 
   test_that("Laplace sweep Hessian: a model it does not cover declines at set-up and says so", {

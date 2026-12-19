@@ -24,7 +24,7 @@ nmTest({
       }
       list(x = par, convergence = 0L, message = "probe")
     }
-    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+    .fit <- withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
       suppressMessages(suppressWarnings(nlmixr2(
         model,
         nlmixr2data::theo_sd,
@@ -52,7 +52,8 @@ nmTest({
         )
       )))
     })
-    .out
+    # the Hessian the optimizer read came from the one-sweep route (fit$env$nHessSweep), not the full-grid one
+    c(.out, list(nSweep = .fit$env$nHessSweep))
   }
   .addFixed <- function() {
     ini({
@@ -106,6 +107,7 @@ nmTest({
         .skipSweep()
         one <- if (.f == "add") .addFixed else .propFixed
         .r <- .hessProbe(one, list(adjointGrad = TRUE, etaPolish = "none"))
+        expect_gt(.r$nSweep, 0L)
         expect_equal(dim(.r$H), c(6L, 6L))
         expect_lt(.relErr(.r), 1e-3)
       })
@@ -138,6 +140,7 @@ nmTest({
     }
     # (the separate sweep once solved under another model's event sensitivities: the tf entry was 39.7, not 261.2)
     .r <- .hessProbe(one, list(adjointGrad = TRUE, etaPolish = "none"))
+    expect_gt(.r$nSweep, 0L)
     expect_equal(dim(.r$H), c(8L, 8L))
     expect_lt(.relErr(.r), 1e-3)
   })
@@ -165,6 +168,7 @@ nmTest({
       })
     }
     .r <- .hessProbe(one, list(interaction = FALSE, foce = "nonmem", adjointGrad = TRUE, etaPolish = "none"))
+    expect_gt(.r$nSweep, 0L)
     expect_lt(.relErr(.r), 1e-3)
   })
 })
