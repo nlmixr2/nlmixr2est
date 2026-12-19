@@ -845,7 +845,11 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .g <- .grads(.cov, nlmixr2data::theo_sd)
+    # theo_sd's WT is constant within every subject: the weight drifts over the record here (up to +25% at 24 h)
+    .d <- nlmixr2data::theo_sd
+    .d$WT <- .d$WT * (1 + 0.25 * .d$TIME / 24)
+    expect_true(all(tapply(.d$WT, .d$ID, function(.w) length(unique(.w))) > 1L))
+    .g <- .grads(.cov, .d)
     expect_gt(.g$f1$env$nAdjSeeded, 0L)
     expect_true(all(c("wcl", "wv") %in% names(.g$adj$gradient)))
     expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
