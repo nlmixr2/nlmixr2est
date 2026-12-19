@@ -274,8 +274,10 @@ test_that("the linCmt() sweep declines the parameterizations and models it does 
     }),
     .tv
   )
-  # an initial amount of a linCmt() compartment
-  expect_match(
+  # an initial amount of a linCmt() compartment (eta-dependent or constant): the check on rx_<cmt>_ini_0__ fires, and
+  # it is the reason given
+  .ic <- "an initial amount of a linCmt() compartment is not covered"
+  expect_identical(
     .why(function() {
       ini({ tcl <- 1; tv <- 3.45; tc0 <- 0.5; eta.cl ~ 0.3; eta.v ~ 0.1; eta.c0 ~ 0.1; add.sd <- 0.7 })
       model({
@@ -284,7 +286,18 @@ test_that("the linCmt() sweep declines the parameterizations and models it does 
         cp <- linCmt(); cp ~ add(add.sd)
       })
     }),
-    "initial amount|time-varying|not mu-referenced|no eta|not a pure"
+    .ic
+  )
+  expect_identical(
+    .why(function() {
+      ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+      model({
+        cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        central(0) <- 5
+        cp <- linCmt(); cp ~ add(add.sd)
+      })
+    }),
+    .ic
   )
   # no eta at all: the reason is the missing eta (paste0() of a zero-length vector gave "ETA__")
   expect_match(
@@ -359,7 +372,11 @@ test_that("adjointGrad keeps the forward gradient, visibly, for reset records an
   }
 })
 
-test_that("back-to-back infusions give the forward gradient (rxode2 serves or declines them at run time)", {
+# the infusion start/stop records are told apart by the sign of the dose (rxode2EventTranslate.h: a fixed infusion is
+# +rate at the start and -rate at its stop; a stop sorts before a start at the same time; a modeled rate/duration stop
+# gets -amt/dur at run time). Every case equals the forward gradient; a back-to-back pair is one run of the rate to the
+# driver, which refuses it visibly (overlapping), so it is not served
+test_that("infusion starts and stops at the same time, and observations at a stop, give the forward gradient", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
   .m <- function() {
@@ -368,19 +385,92 @@ test_that("back-to-back infusions give the forward gradient (rxode2 serves or de
   }
   .d0 <- .dat(FALSE, TRUE)
   .d0$CMT <- 1
-  # the second infusion starts where the first one stops (t = 2)
-  .d <- do.call(
-    rbind,
-    lapply(split(.d0, .d0$ID), function(x) {
-      .y <- x[1, ]
-      .y$TIME <- 2
-      .z <- rbind(x[1, ], .y, x[-1, ])
-      .z[order(.z$TIME, -.z$EVID), ]
+  # a record at the given time for every subject (a dose, or an observation)
+  .at <- function(d, time, amt = 100, rate = 50, obs = FALSE) {
+    do.call(
+      rbind,
+      lapply(split(d, d$ID), function(x) {
+        .y <- x[1, ]
+        .y$TIME <- time
+        .y$AMT <- amt
+        .y$RATE <- rate
+        if (obs) {
+          .y$EVID <- 0
+          .y$AMT <- 0
+          .y$RATE <- 0
+          .y$DV <- 3.3
+        }
+        .z <- rbind(x, .y)
+        .z[order(.z$TIME, -.z$EVID), ]
+      })
+    )
+  }
+  .run <- function(d) {
+    .msg <- character(0)
+    .a <- withCallingHandlers(
+      .gr(.m, d, TRUE),
+      message = function(c) {
+        .msg <<- c(.msg, conditionMessage(c))
+        invokeRestart("muffleMessage")
+      }
+    )
+    .f <- .gr(.m, d, FALSE)
+    list(rel = max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), n = .a$env$nAdjSeeded, msg = .msg)
+  }
+  # served: a bolus at the stop of an infusion, an observation at the stop
+  for (.cs in list(
+    list("bolus at the stop", .at(.d0, 2, 100, 0)),
+    list("observation at the stop", .at(.d0, 2, obs = TRUE))
+  )) {
+    .r <- .run(.cs[[2]])
+    expect_lt(.r$rel, 1e-8, label = .cs[[1]])
+    expect_gt(.r$n, 0L, label = .cs[[1]])
+  }
+  # back-to-back (same or other rate or duration, the second starting where the first stops; with an observation there):
+  # the forward gradient, with the decline said
+  for (.cs in list(
+    list("back-to-back", .at(.d0, 2)),
+    list("back-to-back other rate", .at(.d0, 2, 100, 25)),
+    list("back-to-back shorter", .at(.d0, 2, 40, 80)),
+    list("back-to-back, observation at the switch", .at(.at(.d0, 2), 2, obs = TRUE))
+  )) {
+    .r <- .run(.cs[[2]])
+    expect_lt(.r$rel, 1e-8, label = .cs[[1]])
+    expect_true(is.null(.r$n) || .r$n == 0L, label = .cs[[1]])
+    expect_true(any(grepl("declined", .r$msg, fixed = TRUE)), label = .cs[[1]])
+  }
+  # a modeled rate (RATE = -1) or duration (RATE = -2): the model declines (modeled dose), the forward gradient is used
+  .mr <- function() {
+    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+    model({
+      cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+      rate(central) <- 50
+      cp <- linCmt(); cp ~ add(add.sd)
     })
-  )
-  .f <- .gr(.m, .d, FALSE)
-  .a <- .gr(.m, .d, TRUE)
-  expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8)
+  }
+  .md <- function() {
+    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+    model({
+      cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+      dur(central) <- 2
+      cp <- linCmt(); cp ~ add(add.sd)
+    })
+  }
+  for (.cs in list(list("modeled rate", .mr, -1), list("modeled duration", .md, -2))) {
+    .d <- .d0
+    .d$RATE <- .cs[[3]]
+    .msg <- character(0)
+    .a <- withCallingHandlers(
+      .gr(.cs[[2]], .d, TRUE),
+      message = function(c) {
+        .msg <<- c(.msg, conditionMessage(c))
+        invokeRestart("muffleMessage")
+      }
+    )
+    .f <- .gr(.cs[[2]], .d, FALSE)
+    expect_true(any(grepl("a modeled dose", .msg, fixed = TRUE)), label = .cs[[1]])
+    expect_equal(.a$g, .f$g, tolerance = 1e-8, label = .cs[[1]])
+  }
 })
 
 # review of #2225 (second round)
