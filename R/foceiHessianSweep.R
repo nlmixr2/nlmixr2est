@@ -275,6 +275,9 @@
       }
     )),
     z = .zn,
+    # the zero equations (the further states' eta tangents): the tangent of such a state along any direction is the
+    # state itself (it stays zero), so a modeled dose time that moves with a theta finds every tangent it reads
+    zdum = .zn %in% .dum,
     zx = .zx,
     ze = .ze,
     mfDirs = mfDirs,
@@ -319,7 +322,11 @@
         .m <- match(c(.sens(.x, .dn, .e), .sens(.x, .e, .dn)), .fst)
         .m[!is.na(.m)][1]
       }
-      if (!is.na(.t)) .tan[.d, .c] <- .t - 1L
+      if (!is.na(.t)) {
+        .tan[.d, .c] <- .t - 1L
+      } else if (isTRUE(.h$zdum[.c])) {
+        .tan[.d, .c] <- .c - 1L
+      }
     }
   }
   list(

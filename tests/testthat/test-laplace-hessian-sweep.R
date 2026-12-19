@@ -177,6 +177,22 @@ nmTest({
         expect_lt(max(abs(.r$h[.c[[4]], ] - .r$fd[.c[[4]], ])), 1e-6 * max(abs(.r$h)))
       }
     }
+    # an ACTIVE modeled rate (RATE = -1) / duration (RATE = -2) on a theta: the stop time of the infusion moves with
+    # the theta, so the sweep needs the theta-direction tangents of every state it reads (not only the eta ones);
+    # the Hessian is served (never status -4) and its dose row agrees with finite differences of the gradient
+    for (.c in list(
+      list("rate(depot) <- exp(tr)", "tr <- 3;", -1),
+      list("dur(depot) <- exp(tl)", "tl <- -1;", -2)
+    )) {
+      .d <- .dat(.c[[3]])
+      .d$EVID[.d$EVID > 0] <- 1L
+      .d <- .d[.d$ID %in% 1:2, ]
+      .r <- .lapSweepProbe(mk(.c[[1]], .c[[2]]), .d, adj = TRUE)
+      expect_true(is.matrix(.r$h), info = .c[[1]])
+      expect_gte(.r$n, 1L)
+      expect_lt(.rel(.r$h, .r$fd), 1e-6)
+      expect_gt(max(abs(.r$h[4L, ])), 1)
+    }
     # an eta in the dose modifier stays declined, never answered with a wrong matrix
     for (.adj in c(FALSE, TRUE)) {
       .r <- .lapSweepProbe(mk("f(depot) <- exp(tf + 0.2 * eta.cl)", "tf <- 0.1;"), nlmixr2data::theo_sd, adj = .adj)
