@@ -57,9 +57,15 @@
   list(g = .res$g, env = .fit$env)
 }
 
+# why the capability check says no: an rxode2 without the costate driver, or an rxode2lincmt without its entry points
+.lcSkip <- function() {
+  .r <- attr(nlmixr2est:::.foceiLinCmtAdjOk(), "reason")
+  if (is.null(.r)) "linCmt() costate sweep" else .r
+}
+
 test_that("adjointGrad serves linCmt() models: the gradient equals the forward one", {
   skip_on_cran()
-  skip_if_not(isTRUE(nlmixr2est:::.foceiLinCmtAdjOk()), "rxode2 without the linCmt() costate sweep")
+  skip_if_not(isTRUE(nlmixr2est:::.foceiLinCmtAdjOk()), .lcSkip())
   .mods <- list(
     oral1 = function() {
       ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
@@ -116,7 +122,7 @@ test_that("adjointGrad serves linCmt() models: the gradient equals the forward o
 
 test_that("adjointGrad declines visibly for an eta on F and a non-mu-referenced theta of a linCmt() model", {
   skip_on_cran()
-  skip_if_not(isTRUE(nlmixr2est:::.foceiLinCmtAdjOk()), "rxode2 without the linCmt() costate sweep")
+  skip_if_not(isTRUE(nlmixr2est:::.foceiLinCmtAdjOk()), .lcSkip())
   .fEta <- function() {
     ini({ tcl <- 1; tv <- 3.45; tf <- 0.4; eta.cl ~ 0.3; eta.f ~ 0.1; add.sd <- 0.7 })
     model({ cl <- exp(tcl + eta.cl); v <- exp(tv); cp <- linCmt(); f(central) <- expit(tf + eta.f); cp ~ add(add.sd) })
@@ -147,4 +153,34 @@ test_that("adjointGrad declines visibly for an eta on F and a non-mu-referenced 
     expect_equal(.a$g, .f$g, tolerance = 1e-12)
     expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L)
   }
+})
+
+test_that("adjointGrad declines visibly, without a crash, when rxode2lincmt lacks the costate entry points", {
+  skip_on_cran()
+  skip_if_not(
+    all(nlmixr2est:::.rxode2Optional()[c("linCmtAdjSet", "linCmtAdjGrad")]),
+    "rxode2 without the linCmt() costate driver"
+  )
+  # the probe's answer is replaced, so nothing is uninstalled
+  withr::local_options(nlmixr2est.lincmtEntries = FALSE)
+  .ok <- nlmixr2est:::.foceiLinCmtAdjOk()
+  expect_false(isTRUE(.ok))
+  expect_match(attr(.ok, "reason"), "rxode2lincmt has no linCmt() costate entry points", fixed = TRUE)
+  .m <- function() {
+    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+    model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
+  }
+  .d <- .dat(FALSE, FALSE)
+  .d$CMT <- 1
+  .msg <- character(0)
+  .a <- withCallingHandlers(
+    .gr(.m, .d, TRUE),
+    message = function(c) {
+      .msg <<- c(.msg, conditionMessage(c))
+      invokeRestart("muffleMessage")
+    }
+  )
+  expect_true(any(grepl("costate entry points", .msg, fixed = TRUE)))
+  expect_equal(.a$g, .gr(.m, .d, FALSE)$g, tolerance = 1e-12)
+  expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L)
 })

@@ -23,6 +23,36 @@
     "liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL))
 }
 
+#' Does the installed rxode2lincmt register the costate entry points rxode2's linCmt() driver calls?
+#'
+#' rxode2 resolves `linCmtAdjTape`, `linCmtAdjTapeRows` and `linCmtAdjSweep` from rxode2lincmt when the sweep
+#' runs; an older rxode2lincmt lacks them and the resolution is an error, so the capability check asks first.
+#' `options(nlmixr2est.lincmtEntries)` (a logical) overrides the answer, for tests.
+#' @return logical; FALSE carries the reason in `attr(, "reason")`
+#' @noRd
+.foceiLinCmtEntriesOk <- function() {
+  .o <- getOption("nlmixr2est.lincmtEntries")
+  if (is.logical(.o) && length(.o) == 1L && !is.na(.o)) {
+    .ok <- .o
+  } else {
+    .ok <- tryCatch(
+      {
+        loadNamespace("rxode2lincmt")
+        all(vapply(
+          c("linCmtAdjTape", "linCmtAdjTapeRows", "linCmtAdjSweep"),
+          function(.n) isTRUE(.Call(`_nlmixr2est_lincmtEntry`, .n, PACKAGE = "nlmixr2est")),
+          logical(1)
+        ))
+      },
+      error = function(e) FALSE
+    )
+  }
+  if (isTRUE(.ok)) {
+    return(TRUE)
+  }
+  structure(FALSE, reason = "the installed rxode2lincmt has no linCmt() costate entry points (it needs the costate sweep, rxode2lincmt PR 60)")
+}
+
 #' Does the installed rxode2 carry the linCmt() costate sweep (first step of serving linCmt() models)?
 #'
 #' rxode2's driver of rxode2lincmt's costate sweep (`rxode2LinCmtAdjSet()` / `rxode2LinCmtAdjGrad()`, pointer slots
@@ -36,6 +66,10 @@
     !is.null(.nmRxFun(".rxLinCmtAdjGrad"))
   if (!.ok) {
     return(structure(FALSE, reason = "the installed rxode2 has no linCmt() costate sweep"))
+  }
+  .e <- .foceiLinCmtEntriesOk()
+  if (!isTRUE(.e)) {
+    return(.e)
   }
   if (is.null(ui)) {
     return(TRUE)
