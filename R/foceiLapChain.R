@@ -378,9 +378,10 @@
 .foceiLapPartials <- function(sp, order, toRx, moving = NULL) {
   .n <- length(sp$syms)
   .D <- function(.e, .i) symengine::D(.e, symengine::S(sp$syms[.i]))
-  .ex <- list()
+  .acc <- new.env(parent = emptyenv())
+  .acc$ex <- list()
   .add <- function(.nm, .e) {
-    .ex[[.nm]] <<- .e
+    .acc$ex[[.nm]] <- .e
   }
   for (.i in seq_len(.n)) {
     .d1 <- .D(sp$G, .i)
@@ -399,6 +400,7 @@
       }
     }
   }
+  .ex <- .acc$ex
   .out <- character(0)
   .defs <- character(0)
   if (.rxHasSeShare() && length(.ex)) {
