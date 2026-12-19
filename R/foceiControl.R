@@ -55,6 +55,7 @@
   "outerOptGradient",
   "outerOptBounded",
   "skipCov",
+  "covExactSlot",
   "foceiMuRef",
   "foceiMuCovEta",
   "predNeq",
@@ -313,11 +314,14 @@
 #'     exact route instead: after the fit, the covariance is recomputed at the
 #'     converged estimates with the analytic gradient model (the same route
 #'     \code{fast = TRUE} uses: the exact one-sweep Hessian where it serves, else the
-#'     central difference of the exact gradient, see \code{covGrad}).  The stencil's
-#'     omega entries carry a bias of about 1 percent that the exact route does not.
+#'     central difference of the exact gradient, see \code{covGrad}).  The fit's own
+#'     stencil step is left out, so the stencil is not computed twice.  The stencil's
+#'     omega entries carry a bias of up to several percent that the exact route does not.
 #'     The recompute builds the analytic gradient model, a one-time compile.  A model
-#'     the exact route does not cover keeps the stencil covariance and says why in one
-#'     message.  \code{FALSE} keeps the stencil covariance of the fit itself.
+#'     the exact route does not cover (\code{covFull = FALSE}, a model the gradient
+#'     model declines, Laplace, which the Laplace sweep Hessian will serve) keeps the
+#'     stencil covariance and says why in one message.  \code{FALSE} keeps the stencil
+#'     covariance of the fit itself.
 #'     \code{fit$env$covExactNote} holds the reason when the exact route did not serve.
 #'
 #' @param covFull shape of \code{fit$cov}.  \code{TRUE} (default) installs the
