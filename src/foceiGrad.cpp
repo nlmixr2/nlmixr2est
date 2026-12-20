@@ -990,6 +990,7 @@ mat FoceiAgqHessianWork::modeCorrectionFrozen(const mat &W, const vec &lam, cons
   return D.t()*T*D+D0.t()*T0*D0;
 }
 
+static mat foceiSweepDirs(const mat &etaP, int ndir, int np, int neta, int ndirP, const ivec &dirP, bool total);
 // FOCE+-AGQ (R live): one trajectory at eta-hat, along the total directions.  Ht = Oi + sum a a'/R and the
 // truncated score read no d2(dR/deta) (beta = 0); its Jacobian Hf is not symmetric, so lam = Hf^-T c.
 mat FoceiAgqHessianWork::modeCorrectionFocePlus(const mat &W, const vec &c) const {
@@ -1002,11 +1003,7 @@ mat FoceiAgqHessianWork::modeCorrectionFocePlus(const mat &W, const vec &c) cons
   mat alpha = 2*(Wa.each_col()%iR)-rc.rf*lam.t(), beta(nobs,neta,fill::zeros);
   mat T;
   if (!quadrature->mode(gam,del,alpha,beta,T)) throw std::runtime_error("AGQ mode sweep failed");
-  mat D(ndir,np,fill::zeros);
-  for (int p = 0; p < np; ++p) {
-    if (isDir(p)) D(dOf(p),p) = 1.0;
-    D.submat(0,p,neta-1,p) += etaP.col(p);
-  }
+  mat D = foceiSweepDirs(etaP,ndir,np,neta,ndirP,dirP,true);
   return D.t()*T*D;
 }
 
