@@ -3969,7 +3969,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (is.na(.vol) || !grepl("^[A-Za-z.]", .vol)) {
     return(!is.na(.vol))
   }
-  .rhs <- list()
+  .rhs <- new.env(parent = emptyenv())
   .walk <- function(e) {
     if (!is.call(e)) {
       return(invisible())
@@ -3985,7 +3985,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         is.name(e[[2]])
     ) {
       .n <- as.character(e[[2]])
-      .rhs[[.n]] <<- c(.rhs[[.n]], list(e[[3]]))
+      .rhs[[.n]] <- c(.rhs[[.n]], list(e[[3]]))
     }
     invisible()
   }
