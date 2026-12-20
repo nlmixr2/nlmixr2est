@@ -150,7 +150,11 @@ nmTest({
     .skipAdj()
     .r <- .fitMsg(.modRate, .data(-1), TRUE)
     expect_length(.r$msg, 1L)
-    expect_match(.r$msg, "modeled rate", fixed = TRUE)
+    expect_match(
+      .r$msg,
+      "modeled rate of an infusion (second order: the stop term grows with the squared amount)",
+      fixed = TRUE
+    )
     expect_match(.r$msg, "fitting as with adjointGrad = FALSE", fixed = TRUE)
     expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
   })
