@@ -168,13 +168,13 @@ nmTest({
     expect_identical(.def$cov, .tru$cov)
     expect_identical(.def$objf, .fls$objf)
     # fast = FALSE: the default is FALSE and says nothing
-    expect_no_message(.a <- .covGradFit(.m, fast = FALSE), message = "covGrad")
-    .b <- .covGradFit(.m, fast = FALSE, covGrad = FALSE)
+    expect_no_message(.a <- .covGradFit(.m, fast = FALSE, covExact = FALSE), message = "covGrad")
+    .b <- .covGradFit(.m, fast = FALSE, covGrad = FALSE, covExact = FALSE)
     expect_identical(.a$cov, .b$cov)
     expect_identical(.a$covMethod, .b$covMethod)
     expect_identical(.a$objf, .b$objf)
     # an explicit TRUE without the analytic gradient: one message, then the usual covariance
-    expect_message(.on <- .covGradFit(.m, fast = FALSE, covGrad = TRUE), "covGrad: not used")
+    expect_message(.on <- .covGradFit(.m, fast = FALSE, covGrad = TRUE, covExact = FALSE), "covGrad: not used")
     expect_false(isTRUE(.on$env$covRGrad))
     expect_identical(.on$cov, .a$cov)
     expect_identical(.on$covMethod, .a$covMethod)
