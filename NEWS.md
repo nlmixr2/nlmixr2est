@@ -108,8 +108,9 @@
   does not apply it (FOCE, FOCEI, imp, ...); it used to be ignored (#1835).
 - AGQ without interaction and `foce = "foce+"` with an error that moves, such as
   `prop()`, `add() + prop()` or an additive sd that reads an eta, now gets the
-  analytic outer gradient and the exact outer Hessian of `outerOpt = "trust"`.
-  R stays live at the mode and at every node, as the objective has it (#2240).
+  analytic outer gradient, the exact outer Hessian of `outerOpt = "trust"` and
+  the one-sweep Hessian.  R stays live at the mode and at every node, as the
+  objective has it (#2240).
 
 ## Performance
 
@@ -774,7 +775,7 @@
   finite differences of the third-order sensitivities over extra solves of the full second-order model.
   Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
   once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
-  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction, `foce = "foce+"` and an error other than additive, another solver, a `linCmt()` model (by design: the sweep needs an ODE solve, and solving the model as ODEs instead was no faster for one- and two-compartment models), compartment-off or EVID 7 records, a dosing modifier thatw
+  covered (the conditional determinant `detHessian = "conditional"`, another solver, a `linCmt()` model (by design: the sweep needs an ODE solve, and solving the model as ODEs instead was no faster for one- and two-compartment models), compartment-off or EVID 7 records, a dosing modifier that
   reads an eta or a structural theta together with steady-state doses, multiply records or equations that read
   time, an rxode2 without the pair quadratures) says why once and keeps the full grid and the existing Hessian.
   With an rxode2 whose pair rows cross event records (nlmixr2/rxode2#2180) the sweep also serves data with

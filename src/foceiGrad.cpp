@@ -883,6 +883,7 @@ struct FoceiAgqHessianWork {
   mat modeCorrection(const std::vector<double> &logWeights, const std::vector<vec> &scores,
                      const std::vector<vec> &rhoR, double maxLogWeight, double totalWeight);
   mat modeCorrectionFrozen(const mat &W, const vec &lam, const vec &nodeR) const;
+  mat modeCorrectionFocePlus(const mat &W, const vec &c) const;
 };
 
 // The (f,R) density chain shared by the observed-information kernel and the
@@ -940,6 +941,7 @@ mat FoceiAgqHessianWork::modeCorrection(const std::vector<double> &logWeights, c
     mat W = 0.5*Hti-M_SQRT2*inverseChol*Q*inverseChol.t();
     vec c = b;
     for (int l = 0; l < neta; ++l) c[l] += accu(W%dHtD[l]);
+    if (quadrature->liveR) return modeCorrectionFocePlus(W,c);
     vec lam = (*HiMode)*c;
     if (frozenR != nullptr) return modeCorrectionFrozen(W,lam,nodeR);
     const int no = nobs;
@@ -986,6 +988,26 @@ mat FoceiAgqHessianWork::modeCorrectionFrozen(const mat &W, const vec &lam, cons
     D.submat(0,p,neta-1,p) += etaP.col(p);
   }
   return D.t()*T*D+D0.t()*T0*D0;
+}
+
+// FOCE+-AGQ (R live): one trajectory at eta-hat, along the total directions.  Ht = Oi + sum a a'/R and the
+// truncated score read no d2(dR/deta) (beta = 0); its Jacobian Hf is not symmetric, so lam = Hf^-T c.
+mat FoceiAgqHessianWork::modeCorrectionFocePlus(const mat &W, const vec &c) const {
+  mat ae = aMode->cols(0,neta-1);
+  FoceiRhoCoefs rc = foceiRhoCoefs(censv,limv,*fMode,yv,*RMode,nobs);
+  vec lam = HiMode->t()*c, iR = 1/(*RMode);
+  mat Wa = ae*W;
+  vec la = ae*lam;
+  vec gam = -la%rc.rff, del = -sum(Wa%ae,1)%square(iR)-la%rc.rfR;
+  mat alpha = 2*(Wa.each_col()%iR)-rc.rf*lam.t(), beta(nobs,neta,fill::zeros);
+  mat T;
+  if (!quadrature->mode(gam,del,alpha,beta,T)) throw std::runtime_error("AGQ mode sweep failed");
+  mat D(ndir,np,fill::zeros);
+  for (int p = 0; p < np; ++p) {
+    if (isDir(p)) D(dOf(p),p) = 1.0;
+    D.submat(0,p,neta-1,p) += etaP.col(p);
+  }
+  return D.t()*T*D;
 }
 
 // Column l of slice k of a cube, as a raw pointer to nobs contiguous doubles.

@@ -850,9 +850,13 @@ nmTest({
       })
     }
     # R frozen at eta = 0: the node, mode and eta = 0 trajectories each get their own sweep
-    for (.m in list(.prop, .sweepModel, .etaSd)) {
-      .on <- .sweepProbe(TRUE, "agq", agqControl, model = .m, nAGQ = 3L, interaction = FALSE)
-      .off <- .sweepProbe(FALSE, "agq", agqControl, model = .m, nAGQ = 3L, interaction = FALSE)
+    # foce+: R live at the mode and at every node, one node sweep each and the mode's (#2240)
+    .cases <- expand.grid(m = 1:3, foce = c("nonmem", "foce+"), stringsAsFactors = FALSE)
+    for (.i in seq_len(nrow(.cases))) {
+      .m <- list(.prop, .sweepModel, .etaSd)[[.cases$m[.i]]]
+      .foce <- .cases$foce[.i]
+      .on <- .sweepProbe(TRUE, "agq", agqControl, model = .m, nAGQ = 3L, interaction = FALSE, foce = .foce)
+      .off <- .sweepProbe(FALSE, "agq", agqControl, model = .m, nAGQ = 3L, interaction = FALSE, foce = .foce)
       expect_false(any(grepl("outer Hessian sweep", .on$msg, fixed = TRUE)))
       expect_true(any(.on$grid))
       expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
@@ -860,7 +864,7 @@ nmTest({
     }
   })
 
-  test_that("what stays uncovered says why once: the conditional determinant, AGQ without interaction", {
+  test_that("what stays uncovered says why once: the conditional determinant", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     .say <- function(est, ctl, ...) {
       .m <- character(0)
@@ -894,11 +898,9 @@ nmTest({
       sum(grepl("outer Hessian sweep: the conditional determinant Hessian is not covered", .m, fixed = TRUE)),
       1L
     )
+    # foce+ with an error that moves is covered (#2240)
     .m <- .say("agq", agqControl, nAGQ = 2L, interaction = FALSE, foce = "foce+")
-    expect_equal(
-      sum(grepl("outer Hessian sweep: AGQ without interaction and foce = \"foce+\" is covered only", .m, fixed = TRUE)),
-      1L
-    )
+    expect_false(any(grepl("outer Hessian sweep", .m, fixed = TRUE)))
   })
   test_that("a linCmt() model says that it is a linCmt() model, once, and keeps main's Hessian", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
