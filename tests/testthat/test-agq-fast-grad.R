@@ -471,33 +471,72 @@ nmTest({
     }
   })
 
-  test_that("AGQ without interaction and foce+ keeps finite differences when R moves with eta", {
+  # central differences of the objective at thetas and omegas off the optimum, where the gradient is not zero
+  .foceAgqFdOff <- function(fit, theta, omega) {
+    .obj <- function(th, om) nlmixr2ObjGrad(fit, theta = th, omega = om)$objective
+    .fdTh <- vapply(
+      names(theta),
+      function(nm) {
+        h <- 1e-4 * max(abs(theta[[nm]]), 1)
+        .p <- theta
+        .p[nm] <- .p[nm] + h
+        .m <- theta
+        .m[nm] <- .m[nm] - h
+        (.obj(.p, omega) - .obj(.m, omega)) / (2 * h)
+      },
+      numeric(1)
+    )
+    .fdOm <- vapply(
+      rownames(omega),
+      function(nm) {
+        h <- 1e-4 * omega[nm, nm]
+        .p <- omega
+        .p[nm, nm] <- .p[nm, nm] + h
+        .m <- omega
+        .m[nm, nm] <- .m[nm, nm] - h
+        (.obj(theta, .p) - .obj(theta, .m)) / (2 * h)
+      },
+      numeric(1)
+    )
+    c(.fdTh, .fdOm)
+  }
+
+  test_that("AGQ without interaction, foce+ and a variance that moves: R live at the nodes, analytic gradient", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
-    # foce+ keeps R live at every node: no kernel
-    .f <- suppressMessages(suppressWarnings(nlmixr2(
-      .foceAgqPropMod,
-      nlmixr2data::theo_sd,
-      "agq",
-      .ctl(nAGQ = 2L, fast = TRUE, interaction = FALSE, foce = "foce+")
-    )))
-    expect_null(.foceiGradDirect(.f))
-    # foce+ and an additive sd that reads an eta: set up as FOCEI-AGQ, refused at run time (dR/deta is not zero)
-    .f <- suppressMessages(suppressWarnings(nlmixr2(
-      .foceAgqEtaSdMod,
-      nlmixr2data::theo_sd,
-      "agq",
-      .ctl(nAGQ = 2L, fast = TRUE, interaction = FALSE, foce = "foce+")
-    )))
-    expect_null(.foceiGradDirect(.f))
-    # the FOCE-AGQ objective: the FOCEI eta polish does not move its modes
-    .n <- suppressMessages(suppressWarnings(nlmixr2(
-      .foceAgqEtaSdMod,
-      nlmixr2data::theo_sd,
-      "agq",
-      .ctl(nAGQ = 2L, fast = TRUE, interaction = FALSE, foce = "foce+", etaPolish = "none")
-    )))
-    expect_equal(.f$objf, .n$objf, tolerance = 1e-8)
+    for (.m in list(.foceAgqPropMod, .foceAgqCombMod, .foceAgqEtaSdMod)) {
+      .f <- .foceAgqFit(.m, foce = "foce+")
+      .th <- .f$theta * 1.05
+      .om <- .f$omega * 1.2
+      .g <- nlmixr2ObjGrad(.f, theta = .th, omega = .om)
+      expect_gt(attr(.g, "nAnalyticGradDirect"), 0)
+      .fd <- .foceAgqFdOff(.f, .th, .om)
+      expect_equal(unname(.g$gradient[names(.fd)]), unname(.fd), tolerance = 1e-5)
+      # neither FOCE-AGQ's frozen-R objective nor FOCEI-AGQ's
+      expect_gt(abs(.f$objf - .foceAgqFit(.m)$objf), 1e-3)
+      expect_gt(abs(.f$objf - .foceAgqFit(.m, interaction = TRUE)$objf), 1e-3)
+    }
+    # the foce+ objective: the FOCEI eta polish does not move its modes
+    .n <- .foceAgqFit(.foceAgqEtaSdMod, foce = "foce+", etaPolish = "none")
+    expect_equal(.n$objf, .foceAgqFit(.foceAgqEtaSdMod, foce = "foce+")$objf, tolerance = 1e-8)
+  })
+
+  test_that("AGQ without interaction, foce+, a variance that moves and M3 censoring: analytic gradient", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .d <- nlmixr2data::theo_sd
+    .d$CENS <- 0L
+    .bql <- .d$EVID == 0 & .d$DV < 3
+    .d$CENS[.bql] <- 1L
+    .d$DV[.bql] <- 3
+    for (.opt in c("gauss", "laplace")) {
+      .f <- .foceAgqFit(.foceAgqPropMod, data = .d, censOption = .opt, foce = "foce+")
+      .th <- .f$theta * 1.05
+      .g <- nlmixr2ObjGrad(.f, theta = .th)
+      expect_gt(attr(.g, "nAnalyticGradDirect"), 0)
+      .fd <- .foceAgqFdOff(.f, .th, .f$omega)
+      expect_equal(unname(.g$gradient[names(.fd)]), unname(.fd), tolerance = 1e-5)
+    }
   })
 
   test_that("fast=TRUE AGQ fit matches the finite-difference fit", {
