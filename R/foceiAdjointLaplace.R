@@ -67,9 +67,17 @@ NULL
   text = list(
     delay = function(x) if (length(x$pastLines)) "delay() is not covered",
     doseMod = function(x) {
-      # a dosing modifier that reads an eta moves the second-order state at the dose: not formed
-      if (any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", x$dose))) {
-        "an eta in a bioavailability, lag, rate or duration is not covered"
+      # an eta in a dosing modifier moves the second-order state at the dose: rxode2 forms that jump for a modeled
+      # duration (.foceiAdjointDoseJumps(), which declines what it does not form, a modeled rate among them)
+      .eta <- function(.fn) {
+        any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", x$dose[grepl(paste0("^\\s*(", .fn, ")\\("), x$dose)]))
+      }
+      if (.eta("f|alag|lag")) {
+        return("an eta in a bioavailability or lag is not covered")
+      }
+      # (the window copies of the second-order jump are not built for steady-state records)
+      if (.eta("rate|dur") && (isTRUE(x$facts$anySs) || isTRUE(x$facts$ss))) {
+        "an eta in a modeled rate or duration with steady-state doses is not covered"
       }
     },
     pkTime = function(x) {
@@ -184,7 +192,10 @@ NULL
   if (is.null(.pastLines)) {
     .pastLines <- character(0)
   }
-  .why <- .foceiLapAdjDeclines("text", list(lines = character(0), dose = .dose, pastLines = .pastLines))
+  .why <- .foceiLapAdjDeclines(
+    "text",
+    list(lines = character(0), dose = .dose, pastLines = .pastLines, facts = split$facts)
+  )
   if (!is.null(.why)) {
     return(.foceiAnalyticNote(.why))
   }
@@ -348,7 +359,8 @@ NULL
     .dose,
     .pastLines,
     split,
-    outs = names(.outs)
+    outs = names(.outs),
+    lap = list(weight = function(.k, .l) sprintf("rx_lw_%d_%d_", match(.k, .eta), match(.l, .eta)))
   )
   if (is.character(.adj)) {
     return(.foceiAnalyticNote(.adj))
