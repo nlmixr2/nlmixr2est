@@ -418,8 +418,16 @@ nmTest({
   test_that("AGQ without interaction and a variance that moves: the exact outer Hessian is the gradient's differences", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
-    # R frozen at eta = 0 ("nonmem") and live at every node (foce+)
-    .cases <- expand.grid(m = 1:3, foce = c("nonmem", "foce+"), stringsAsFactors = FALSE)
+    # R frozen at eta = 0 ("nonmem") and live at every node (foce+); the proportional model also M3-censored
+    .cases <- rbind(
+      expand.grid(m = 1:3, foce = c("nonmem", "foce+"), cens = FALSE, stringsAsFactors = FALSE),
+      data.frame(m = 1L, foce = c("nonmem", "foce+"), cens = TRUE)
+    )
+    .dCens <- nlmixr2data::theo_sd
+    .dCens$CENS <- 0L
+    .bql <- .dCens$EVID == 0 & .dCens$DV < 3
+    .dCens$CENS[.bql] <- 1L
+    .dCens$DV[.bql] <- 3
     for (.i in seq_len(nrow(.cases))) {
       .m <- list(.foceAgqPropMod, .foceAgqCombMod, .foceAgqEtaSdMod)[[.cases$m[.i]]]
       .h <- NULL
@@ -449,7 +457,7 @@ nmTest({
       }
       suppressMessages(suppressWarnings(nlmixr2(
         .m,
-        nlmixr2data::theo_sd,
+        if (.cases$cens[.i]) .dCens else nlmixr2data::theo_sd,
         "agq",
         agqControl(
           print = 0L,
