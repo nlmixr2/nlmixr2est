@@ -83,11 +83,10 @@ nmTest({
     list(fit = .f, msg = grep("adjointGrad:", .msg, value = TRUE, fixed = TRUE))
   }
 
-  test_that("an eta in a modeled duration: the Laplace adjoint gradient is the forward one", {
-    .skipAdj()
-    .d <- .data()
-    .f0 <- .fitMsg(.mod, .d, FALSE)$fit
-    .r <- .fitMsg(.mod, .d, TRUE)
+  # the adjoint fit stays on the adjoint and its gradient (with `par`'s entry moving) is the forward one
+  .expectAdj <- function(mod, dat, par) {
+    .f0 <- .fitMsg(mod, dat, FALSE)$fit
+    .r <- .fitMsg(mod, dat, TRUE)
     expect_length(.r$msg, 0L)
     .th <- .f0$theta * 1.02
     .om <- .f0$omega * 1.1
@@ -97,9 +96,54 @@ nmTest({
     expect_equal(attr(.fwd, "nAdjSeeded"), 0L)
     expect_gt(attr(.fwd, "nAnalyticGradDirect"), 0L)
     # the duration's own theta moves the gradient: a dropped jump would show here
-    expect_gt(abs(.adj$gradient[["tdur"]]), 1e-4)
+    expect_gt(abs(.adj$gradient[[par]]), 1e-4)
     expect_equal(.adj$gradient, .fwd$gradient[names(.adj$gradient)], tolerance = 1e-6)
     expect_equal(.adj$objective, .fwd$objective, tolerance = 1e-6)
+  }
+  # an infusion into the depot of an oral model, repeated (ADDL), with two etas in its duration
+  .oral <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      tdur <- 0.7
+      eta.cl ~ 0.3
+      eta.d ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      dur(depot) <- exp(tdur + eta.d + 0.5 * eta.cl)
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  .oralData <- function(ss = 0L) {
+    .d <- .data()
+    .dose <- .d$EVID == 1L
+    .d$CMT <- ifelse(.dose, 1L, 2L)
+    .d$II <- ifelse(.dose, 12, 0)
+    .d$ADDL <- ifelse(.dose & ss == 0L, 1L, 0L)
+    .d$SS <- ifelse(.dose, ss, 0L)
+    .d
+  }
+
+  test_that("an eta in a modeled duration: the Laplace adjoint gradient is the forward one", {
+    .skipAdj()
+    .expectAdj(.mod, .data(), "tdur")
+    .expectAdj(.oral, .oralData(), "tdur")
+  })
+
+  test_that("an eta in a modeled duration with steady-state doses keeps the forward gradient and says why", {
+    .skipAdj()
+    .r <- .fitMsg(.oral, .oralData(1L), TRUE)
+    expect_length(.r$msg, 1L)
+    expect_match(.r$msg, "modeled rate or duration with steady-state doses", fixed = TRUE)
+    expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
   })
 
   test_that("an eta in a modeled rate keeps the forward gradient and says why", {
