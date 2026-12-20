@@ -1886,6 +1886,27 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
   g_out = g; etaP_out = etaP; ok_out = true;
 }
 
+// The FOCE-AGQ gradient on a FOCE mode block: the nodes sit on the mode block's Ht, which moves along dHtStar
+static void foceAgqNodeGrad(const FoceModeBlock &M, const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                            const arma::mat& aN, const arma::mat& aRN, const arma::mat& RsigN,
+                            const arma::vec& fN, const arma::vec& RN, const arma::mat& qx, const arma::mat& qw,
+                            const arma::vec& ehat, const arma::mat& Oi, const arma::cube& dOiEst, const arma::vec& tr28,
+                            int neta, int nth, int nsg, int nom, const arma::ivec& dirTh, const arma::ivec& sigCol,
+                            const arma::ivec& censv, const arma::vec& limv, double aqLow, double aqHi, bool etaR,
+                            const arma::mat& dvSens, arma::vec& g_out, arma::mat& etaP_out, bool& ok_out) {
+  const int np = nth + nsg + nom;
+  std::vector<mat> dHtStarL(np);
+  for (int p = 0; p < np; p++) {
+    dHtStarL[p] = M.dHtP[p];
+    for (int l = 0; l < neta; l++) dHtStarL[p] += M.etaP(l, p) * M.dHtD[l];
+  }
+  const AgqNodeGradIn in{M.Ht, M.Hti, M.etaP, dHtStarL, fv, yv, Rv, aN, aRN, RsigN, fN, RN, qx, qw, ehat, Oi,
+                         dOiEst, tr28, neta, nth, nsg, nom, dirTh, sigCol, censv, limv, aqLow, aqHi, etaR, dvSens};
+  vec g;
+  if (!agqNodeGrad(in, g)) return;
+  g_out = g; etaP_out = M.etaP; ok_out = true;
+}
+
 // FOCE-AGQ (agqControl(interaction = FALSE), foceType "nonmem"): every node keeps R at its eta = 0 value R0
 // (the eta = 0 solve's), so a node reads R0 and its parameter sensitivities aRc / R0sig, and no dR/deta.
 // The mode is FOCE's frozen-variance mode (foceModeBlock); the nodes are those of foceiGradSubjectAgqFR_.
@@ -1903,20 +1924,35 @@ void foceiGradSubjectFoceAgqFR_(const arma::mat& a, const arma::cube& A,
                                 const arma::ivec& censv, const arma::vec& limv, int censOpt,
                                 double aqLow, double aqHi) {
   ok_out = false;
-  const int nobs = (int)a.n_rows, ndir = (int)a.n_cols, np = nth + nsg + nom, nn = (int)qx.n_rows;
+  const int nobs = (int)a.n_rows, ndir = (int)a.n_cols, nn = (int)qx.n_rows;
   const mat aRe(nobs, ndir, fill::zeros), none(0, 0);
   const FoceModeBlock M = foceModeBlock(a, A, aRe, aRc, R0sig, none, none, censv, limv, fv, yv, R0v,
                                         ehat, Oi, dOiEst, tr28, neta, nth, nsg, nom, dirTh, sigCol, 0, censOpt);
-  std::vector<mat> dHtStarL(np);
-  for (int p = 0; p < np; p++) {
-    dHtStarL[p] = M.dHtP[p];
-    for (int l = 0; l < neta; l++) dHtStarL[p] += M.etaP(l, p) * M.dHtD[l];
-  }
   const vec RN = repmat(R0v, nn, 1);
   const mat aRN = repmat(aRc, nn, 1), RsigN = repmat(R0sig, nn, 1);
-  const AgqNodeGradIn in{M.Ht, M.Hti, M.etaP, dHtStarL, fv, yv, R0v, aN, aRN, RsigN, fN, RN, qx, qw, ehat, Oi,
-                         dOiEst, tr28, neta, nth, nsg, nom, dirTh, sigCol, censv, limv, aqLow, aqHi, false, none};
-  vec g;
-  if (!agqNodeGrad(in, g)) return;
-  g_out = g; etaP_out = M.etaP; ok_out = true;
+  foceAgqNodeGrad(M, fv, yv, R0v, aN, aRN, RsigN, fN, RN, qx, qw, ehat, Oi, dOiEst, tr28, neta, nth, nsg, nom,
+                  dirTh, sigCol, censv, limv, aqLow, aqHi, false, none, g_out, etaP_out, ok_out);
+}
+
+// FOCE+-AGQ (foceType "foce+"): R is live at the mode and at every node.  The mode is FOCE+'s truncated-score
+// root with its Gauss-Newton Ht (foceModeBlock, fp = 1); every node reads its own R, dR/deta included.
+void foceiGradSubjectFocePlusAgqFR_(const arma::mat& a, const arma::cube& A,
+                                    const arma::mat& aR, const arma::mat& Rsig,
+                                    const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                                    const arma::mat& aN, const arma::mat& aRN, const arma::mat& RsigN,
+                                    const arma::vec& fN, const arma::vec& RN,
+                                    const arma::mat& qx, const arma::mat& qw,
+                                    const arma::vec& ehat, const arma::mat& Oi,
+                                    const arma::cube& dOiEst, const arma::vec& tr28,
+                                    int neta, int nth, int nsg, int nom,
+                                    const arma::ivec& dirTh, const arma::ivec& sigCol,
+                                    arma::vec& g_out, arma::mat& etaP_out, bool& ok_out,
+                                    const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                                    double aqLow, double aqHi) {
+  ok_out = false;
+  const mat none(0, 0);
+  const FoceModeBlock M = foceModeBlock(a, A, aR, aR, Rsig, none, none, censv, limv, fv, yv, Rv,
+                                        ehat, Oi, dOiEst, tr28, neta, nth, nsg, nom, dirTh, sigCol, 1, censOpt);
+  foceAgqNodeGrad(M, fv, yv, Rv, aN, aRN, RsigN, fN, RN, qx, qw, ehat, Oi, dOiEst, tr28, neta, nth, nsg, nom,
+                  dirTh, sigCol, censv, limv, aqLow, aqHi, true, none, g_out, etaP_out, ok_out);
 }

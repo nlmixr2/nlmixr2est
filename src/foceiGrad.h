@@ -175,5 +175,19 @@ void foceiGradSubjectFoceAgqFR_(const arma::mat& a, const arma::cube& A,
                                 arma::vec& g_out, arma::mat& etaP_out, bool& ok_out,
                                 const arma::ivec& censv, const arma::vec& limv, int censOpt,
                                 double aqLow, double aqHi);
+// Per-subject FOCE+-AGQ ("foce+") kernel: R live at the mode and at every node (aRN / RsigN / RN node-major).
+void foceiGradSubjectFocePlusAgqFR_(const arma::mat& a, const arma::cube& A,
+                                    const arma::mat& aR, const arma::mat& Rsig,
+                                    const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
+                                    const arma::mat& aN, const arma::mat& aRN, const arma::mat& RsigN,
+                                    const arma::vec& fN, const arma::vec& RN,
+                                    const arma::mat& qx, const arma::mat& qw,
+                                    const arma::vec& ehat, const arma::mat& Oi,
+                                    const arma::cube& dOiEst, const arma::vec& tr28,
+                                    int neta, int nth, int nsg, int nom,
+                                    const arma::ivec& dirTh, const arma::ivec& sigCol,
+                                    arma::vec& g_out, arma::mat& etaP_out, bool& ok_out,
+                                    const arma::ivec& censv, const arma::vec& limv, int censOpt,
+                                    double aqLow, double aqHi);
 #endif
 #endif
