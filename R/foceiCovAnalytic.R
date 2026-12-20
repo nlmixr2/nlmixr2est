@@ -3168,7 +3168,11 @@
       )
       # the sweep Hessian's companion of the minimal model
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
+      .hsWhy <- NULL
       .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
+        if (.foceiHessianSweepScaleCurv(.covMap, .fDirs)) {
+          .hsWhy <- "a theta-dependent extended mu-referenced scale is not covered by the sweep"
+        }
         tryCatch(
           .foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh, .foceiHessianSweepDoses(ui)),
           error = function(e) NULL
@@ -3278,7 +3282,8 @@
         key = .key,
         minimal = minimal,
         adj = .adj,
-        hs = .hs
+        hs = .hs,
+        hsWhy = .hsWhy
       )
     },
     error = function(e) .foceiAnalyticNote(conditionMessage(e))

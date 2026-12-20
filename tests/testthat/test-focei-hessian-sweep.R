@@ -756,6 +756,57 @@ nmTest({
     expect_false(any(grepl("a dosing modifier that reads a direction", .m, fixed = TRUE)))
   })
 
+  test_that("a theta-dependent extended mu-reference decline names that reason, not the dosing one", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    skip_on_cran()
+    .m <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 2.7
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- tcl * exp(eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .msg <- character(0)
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      withCallingHandlers(
+        suppressWarnings(nlmixr2(
+          .m,
+          nlmixr2data::theo_sd,
+          "focei",
+          foceiControl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            fast = TRUE,
+            outerOpt = "trust",
+            maxOuterIterations = 2L
+          )
+        )),
+        message = function(m) {
+          .msg <<- c(.msg, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+    })
+    expect_equal(
+      sum(grepl("outer Hessian sweep: a theta-dependent extended mu-referenced scale", .msg, fixed = TRUE)),
+      1L
+    )
+    expect_false(any(grepl("a dosing modifier that reads a direction", .msg, fixed = TRUE)))
+  })
+
   test_that("the persisted focei model key follows the data's dose kinds when the sweep is asked for", {
     .m <- function() {
       ini({

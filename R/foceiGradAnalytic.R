@@ -1026,10 +1026,14 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
   if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
-    .plan$why <- paste0(
-      "its model did not build (a dosing modifier that reads a direction together with steady-state doses, ",
-      "ss = 2 doses, multiply records or equations that read time; or the model's tangent states are not closed)"
-    )
+    .plan$why <- if (!is.null(.am$hsWhy)) {
+      .am$hsWhy
+    } else {
+      paste0(
+        "its model did not build (a dosing modifier that reads a direction together with steady-state doses, ",
+        "ss = 2 doses, multiply records or equations that read time; or the model's tangent states are not closed)"
+      )
+    }
     .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
   }
   if (.plan$ask && !is.null(.plan$why)) {

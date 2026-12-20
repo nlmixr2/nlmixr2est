@@ -146,6 +146,8 @@
 
 ## Bug fixes
 
+- The outer Hessian sweep's message for a theta-dependent extended mu-referenced scale now names that reason
+  instead of blaming dosing modifiers or unclosed tangent states (#2237).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
