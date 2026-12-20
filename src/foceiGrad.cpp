@@ -1540,11 +1540,12 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
   for (int p = 0; p < np; p++) { vec r(neta); for (int l = 0; l < neta; l++) r[l] = Cpe(p, l); CpeRow[p] = r; }
   if (quadrature != nullptr) {
     // FOCE-AGQ: the nodes replace the data term; every node holds R0 with its parameter sensitivities aRc/ARc
-    // the sweep route seeds the trajectories inside the AGQ work, not through sweep / sweep0
+    // ("nonmem") or its own live R (foce+).  The sweep route seeds the trajectories inside the AGQ work, not
+    // through sweep / sweep0
     if (sweep != nullptr || sweep0 != nullptr) throw std::runtime_error("FOCE-AGQ takes no Laplace sweep");
     FoceiAgqHessianWork work{neta,ndir,ndirP,nom,nobs,np,quadrature,Ht,etaP,Oi,d2LD,Cee,
       Cen,ehat,yv,censv,dirP,limv,dOi,d2Oi,dHtE,d2HtEE,CpeRow,dHtP,d2Ht_pp,d2HtEtaP,eta2,Cpp};
-    work.frozenR = &R0v; work.frozenAR = &aRc; work.frozenARR = &ARc;
+    if (!quadrature->liveR) { work.frozenR = &R0v; work.frozenAR = &aRc; work.frozenARR = &ARc; }
     foceiAgqModeSet(work, (bool)quadrature->mode, a, aRe, HfInv, fv, R0v);
     return work.calculate();
   }

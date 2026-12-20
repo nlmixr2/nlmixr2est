@@ -418,7 +418,10 @@ nmTest({
   test_that("AGQ without interaction and a variance that moves: the exact outer Hessian is the gradient's differences", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
-    for (.m in list(.foceAgqPropMod, .foceAgqCombMod, .foceAgqEtaSdMod)) {
+    # R frozen at eta = 0 ("nonmem") and live at every node (foce+)
+    .cases <- expand.grid(m = 1:3, foce = c("nonmem", "foce+"), stringsAsFactors = FALSE)
+    for (.i in seq_len(nrow(.cases))) {
+      .m <- list(.foceAgqPropMod, .foceAgqCombMod, .foceAgqEtaSdMod)[[.cases$m[.i]]]
       .h <- NULL
       .fd <- NULL
       # control$hessian errors when the exact Hessian is refused
@@ -456,6 +459,7 @@ nmTest({
           fast = TRUE,
           nAGQ = 3L,
           interaction = FALSE,
+          foce = .cases$foce[.i],
           outerOpt = .probe,
           rxControl = rxode2::rxControl(
             method = "liblsoda",

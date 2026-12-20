@@ -21,6 +21,8 @@ struct FoceiHessianQuadrature {
   double low = R_NegInf, hi = R_PosInf;
   // FOCE-AGQ sweep route: the contractions over the trajectory at eta = 0 with the weight del on d2R0 alone
   std::function<bool(const arma::vec&, arma::mat&)> population;
+  // FOCE+-AGQ: every node reads its own R (live), not R0
+  bool liveR = false;
 };
 
 arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::cube& Ath,
