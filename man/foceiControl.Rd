@@ -47,8 +47,7 @@ foceiControl(
   corWarn = 0.95,
   covFull = TRUE,
   fast = "auto",
-  dropZeroSens = .foceiDropZeroSensOption(),
-  sensPrune = NULL,
+  sensPrune = getOption("nlmixr2est.sensPrune", isTRUE(fast)),
   outerShare = TRUE,
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"),
   fdOutlierZ = 3.5,
@@ -524,32 +523,29 @@ model, a generalized log-likelihood, \code{gillKcov = 0} or
     \code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.
 
     The default, \code{"auto"}, chooses by model: a closed-form model (no
-    ODEs and no \code{linCmt()}) fit by \code{focei}, \code{foce} or
+    ODEs; a \code{linCmt()} model without a modeled \code{f()}, lag, rate,
+    duration or initial amount counts too) fit by \code{focei}, \code{foce} or
     \code{focep} (or their mu-referenced variants) that is in the analytic
     scope above uses \code{fast=TRUE} with its default outer optimizer
     (unless another gradient-based \code{outerOpt} is given); every other
     fit uses \code{fast=FALSE}.}
 
-\item{dropZeroSens}{When \code{TRUE}, the inner and outer
+\item{sensPrune}{When \code{TRUE}, the inner and outer
 sensitivity models leave out structurally zero sensitivity states (zero
 initial value, no direct parameter term and depending only on other zero
 states), for example the depot's sensitivity to clearance.  The default is
-\code{getOption("nlmixr2est.dropZeroSens", TRUE)} (the old option
-\code{nlmixr2est.sensPrune} is still read when it is unset).  It needs an rxode2 whose
+\code{getOption("nlmixr2est.sensPrune", fast)} (once \code{fast="auto"}
+resolves), so the fast gradient prunes.  It needs an rxode2 whose
 \code{.rxSens()} has \code{prune=}; otherwise it has no effect.
 \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
 data with replace/multiply events or a compartment turned off, and fits with a
 registered estimation interceptor, stay unpruned.}
 
-\item{sensPrune}{Deprecated alias of \code{dropZeroSens}: a supplied value is
-used as \code{dropZeroSens} and a message says so once per session.  Giving both
-with different values is an error.}
-
 \item{outerShare}{When \code{TRUE} (default), the outer model of the
 \code{fast=TRUE} gradient writes each repeated sub-expression once, which
 shortens the set-up of large models; the gradient is the same to round-off.
 It needs an rxode2 whose \code{.rxSens()} has \code{share=}, and has no
-effect with \code{adjointGrad=TRUE} or for a \code{linCmt()} model.}
+effect with \code{adjointGrad=TRUE}.}
 
 \item{priorMethod}{Which of the shared prior kernel's three omega
     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
@@ -1100,7 +1096,9 @@ of each solve.}
 For \code{"nlminb"}, \code{"auto"}, \code{"hybrid"} and \code{"bfgs"} leave
 curvature to its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
 For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}, which reached
-the exact-Hessian optimum in less time.  \code{"hybrid"} is the
+the exact-Hessian optimum in less time, except for a \code{linCmt()} model,
+where it is \code{"hybrid"} (BFGS alone needs several times the
+iterations there).  \code{"hybrid"} is the
 damped-BFGS update reseeded from the analytical outer Hessian on its first
 curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
 uses the analytical outer Hessian at every iteration.  Both require
@@ -1483,10 +1481,9 @@ sd, c = power exponent (1 in the proportional case).}
 prediction of exactly 0.  `"focei"` (default) uses the prediction as is:
 a residual variance of 0 is taken as 1 and a tiny one is floored, as the
 FOCEi likelihood always has, for every endpoint and estimation method.
-`"legacy"` keeps each method's earlier handling (for example the
-unguarded variance of an endpoint with `dnorm()` in the model, or
-rxode2ll's `llikNorm()` in the nlm family); FOCEi and Laplace fits of
-other Gaussian endpoints use the `"focei"` rule either way.}
+`"legacy"` keeps each method's earlier handling (for example a
+`dnorm()` endpoint's unguarded variance, or rxode2ll's `llikNorm()` in
+the nlm family).}
 
 \item{badSolveObjfAdj}{The objective function adjustment when the
 ODE system cannot be solved.  It is based on each individual bad
@@ -1739,9 +1736,8 @@ inverse of the inner Hessian the objective computed), and one solve and one
 sweep give the log-determinant derivative and the gradient of every
 structural parameter.  The per-subject reversal check, the tolerance ladder
 and the per-subject finite difference above are the same there.  Censored
-observations of a Gaussian, `t` or `cauchy` endpoint (transformed or not) are
-covered, and those of other `ll()` endpoints keep their own density, as in the
-objective.  Censored `t` endpoints with an estimated `nu`, an eta in a modeled bioavailability, lag, rate
+observations of a Gaussian endpoint are covered.  Censored `t` / `cauchy`
+or transformed endpoints, an eta in a modeled bioavailability, lag, rate
 or duration, steady-state doses the engine does not cross and `linCmt()`
 keep the forward gradient there.
 The objective is evaluated with the first-order mode correction (the
