@@ -2613,14 +2613,15 @@
       # collected as symengine expressions, each right-hand side stays a token until all are written at once
       # from one expression graph, every distinct sub-expression once.
       .shr <- .foceiOuterShare()
-      .shExpr <- list()
+      .shBox <- new.env(parent = emptyenv())
+      .shBox$expr <- list()
       .toRxS <- function(.l) {
         force(.l)
         if (!.shr) {
           return(rxode2::rxFromSE(.l))
         }
-        .shExpr[[length(.shExpr) + 1L]] <<- symengine::S(.l)
-        sprintf("rxShTok%dq", length(.shExpr))
+        .shBox$expr[[length(.shBox$expr) + 1L]] <- symengine::S(.l)
+        sprintf("rxShTok%dq", length(.shBox$expr))
       }
       # state-sensitivity chains only for model directions .mfDirs (a sigma or covariate-reuse
       # direction contributes no integrated state chain -- sigma has d(state)/dsigma=0, and a
@@ -3180,9 +3181,9 @@
       }
       .predfL <- paste0("rx_predf_=", .toRxS(.pred))
       .fDefs <- character(0)
-      if (.shr && length(.shExpr) > 0L) {
+      if (.shr && length(.shBox$expr) > 0L) {
         # write every collected right-hand side from one graph, then put the text in place of the tokens
-        .sh <- .foceiSeShare(.shExpr, prefix = "rx_expr_sf_")
+        .sh <- .foceiSeShare(.shBox$expr, prefix = "rx_expr_sf_")
         .fDefs <- .sh$defs
         .resTok <- function(.x) {
           .w <- grep("rxShTok", .x, fixed = TRUE)
