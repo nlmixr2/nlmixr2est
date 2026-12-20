@@ -52,7 +52,10 @@
   }
   structure(
     FALSE,
-    reason = "the installed rxode2lincmt has no linCmt() costate entry points (it needs the costate sweep, rxode2lincmt PR 60)"
+    reason = paste0(
+      "the installed rxode2lincmt has no linCmt() costate entry points ",
+      "(it needs the costate sweep, rxode2lincmt PR 60)"
+    )
   )
 }
 
@@ -80,14 +83,17 @@
   }
   structure(
     FALSE,
-    reason = "the installed rxode2lincmt lacks the first-order eta carry or the seeding of observations at dose times (it needs rxode2lincmt PR 60 at 516713e or later)"
+    reason = paste0(
+      "the installed rxode2lincmt lacks the first-order eta carry or the seeding of observations at dose times ",
+      "(it needs rxode2lincmt PR 60 at 516713e or later)"
+    )
   )
 }
 
 #' Does the installed rxode2's linCmt() driver serve seed sets and the second-order slot terms?
 #'
-#' An rxode2 with the driver slots 149/150 but without `nSet` / `aSeed` / `g` / `d2slot` in `rxLcAdjReq` would read
-#' the request struct with another layout and fall back to the forward gradient without a word.  The driver's
+#' An rxode2 with the driver slots 149/150 but without `nSet` / `aSeed` / `g` / `d2slot` in `rxLcAdjReq` would
+#' read the request struct with another layout and fall back to the forward gradient without a word.  The driver's
 #' test hook reports what its request struct serves (`caps` of the result); an rxode2 that does not report
 #' `nSet` and `d2slot` is declined here.
 #' `options(nlmixr2est.lincmtDriverCaps)` (a character vector) overrides the answer, for tests.
@@ -117,7 +123,10 @@
   }
   structure(
     FALSE,
-    reason = "the installed rxode2's linCmt() driver lacks seed sets and the second-order slot terms (it needs rxode2 PRs 2694 and 2695)"
+    reason = paste0(
+      "the installed rxode2's linCmt() driver lacks seed sets and the second-order slot terms ",
+      "(it needs rxode2 PRs 2694 and 2695)"
+    )
   )
 }
 

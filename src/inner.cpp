@@ -10209,8 +10209,11 @@ static bool adjEngineLoaded() {
     nmAdjJac2Set != NULL && nmAdjPairSet != NULL && nmAdjSeedKSet != NULL;
 }
 // The adjoint gradient's layout (adjType), when rxode2 has the engine entry points
+static bool loadGradPooledSetupAdjReady(List st) {
+  return st.containsElementNamed("adjType") && !st.containsElementNamed("adjLc") && adjEngineLoaded();
+}
 static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
-  if (!st.containsElementNamed("adjType") || st.containsElementNamed("adjLc") || !adjEngineLoaded()) return;
+  if (!loadGradPooledSetupAdjReady(st)) return;
   G.adjType = _ivFrom(st["adjType"]); G.adjSrc = _ivFrom(st["adjSrc"]); G.adjScale = _ivFrom(st["adjScale"]);
   G.adjNbase = as<int>(st["adjNbase"]); G.adjNout = as<int>(st["adjNout"]); G.adjNp = as<int>(st["adjNp"]);
   G.adjMethod = as<int>(st["adjMethod"]);
@@ -25073,6 +25076,26 @@ static arma::ivec foceiHessianDirs(const FoceiGradPooledSetup &g) {
 //           objective's and the log-determinant's seeds; its eta quadratures give 2 G + u - 2 Oi eta);
 //   pass 1: takes the quadratures of every set: H, mu = H^-1 (2 G + u), and the swept thetas' gradient.
 // The engine forms each set's covers and explicit terms from the output seeds (the companion's output gradients).
+// the linCmt() costate buffers of one subject, sized for nobs rows
+static void adjReadBackAllocLc(const FoceiGradPooledSetup &G, int nobs, AdjSub &S) {
+  S.lcSlot.assign(G.lcSlot.size(), 0.0); S.lcD.assign(G.lcD.size(), 0.0); S.lcD2.assign(G.lcD2.size(), 0.0);
+  S.lcG.assign((size_t)nobs * G.lcUsed.size(), 0.0);
+  S.lcRf.assign((size_t)nobs, 0.0); S.lcRff.assign((size_t)nobs, 0.0);
+  S.lcRows = 0;
+}
+// one read-back row ko of the linCmt() costate buffers
+static void adjReadBackLcRow(const FoceiGradPooledSetup &G, int ko, int nobs, const double *l, AdjSub &S) {
+  const size_t nSl = G.lcUsed.size();
+  S.lcRows++;
+  if (ko >= nobs) return;   // a row beyond the record walk: counted, caught below
+  if (ko == 0) {
+    for (size_t p = 0; p < G.lcSlot.size(); ++p) S.lcSlot[p] = l[G.lcSlot[p]];
+    for (size_t p = 0; p < G.lcD.size(); ++p) S.lcD[p] = l[G.lcD[p]];
+    for (size_t p = 0; p < G.lcD2.size(); ++p) S.lcD2[p] = l[G.lcD2[p]];
+  }
+  for (size_t p = 0; p < nSl; ++p) S.lcG[(size_t)ko * nSl + p] = l[G.lcG[p]];
+  if (!G.lcRf.empty()) { S.lcRf[(size_t)ko] = l[G.lcRf[0]]; S.lcRff[(size_t)ko] = l[G.lcRff[0]]; }
+}
 // A subject the engine refuses or fails keeps ok = 0.
 // The subject's read-back: E as outerSolveFill reads it, the covariate-scale columns, the raw R and the
 // DV / CENS / LIMIT in observation order.
@@ -25086,27 +25109,12 @@ static bool adjReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   S.rawR.zeros(nobs); S.csVal.zeros(G.adjScale.size());
   std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(odeSlotOuter)));
   const size_t nSl = G.lcUsed.size();
-  if (nSl) {
-    S.lcSlot.assign(G.lcSlot.size(), 0.0); S.lcD.assign(G.lcD.size(), 0.0); S.lcD2.assign(G.lcD2.size(), 0.0);
-    S.lcG.assign((size_t)nobs * nSl, 0.0);
-    S.lcRf.assign((size_t)nobs, 0.0); S.lcRff.assign((size_t)nobs, 0.0);
-    S.lcRows = 0;
-  }
+  if (nSl) adjReadBackAllocLc(G, nobs, S);
   std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
     S.rawR[ko] = l[G.rvarf];
     if (ko == 0)
       for (size_t p = 0; p < G.adjScale.size(); ++p) if (G.adjType[p] == 2) S.csVal[p] = l[G.adjScale[p]];
-    if (nSl) {
-      S.lcRows++;
-      if (ko >= nobs) return;   // a row beyond the record walk: counted, caught below
-      if (ko == 0) {
-        for (size_t p = 0; p < G.lcSlot.size(); ++p) S.lcSlot[p] = l[G.lcSlot[p]];
-        for (size_t p = 0; p < G.lcD.size(); ++p) S.lcD[p] = l[G.lcD[p]];
-        for (size_t p = 0; p < G.lcD2.size(); ++p) S.lcD2[p] = l[G.lcD2[p]];
-      }
-      for (size_t p = 0; p < nSl; ++p) S.lcG[(size_t)ko * nSl + p] = l[G.lcG[p]];
-      if (!G.lcRf.empty()) { S.lcRf[(size_t)ko] = l[G.lcRf[0]]; S.lcRff[(size_t)ko] = l[G.lcRff[0]]; }
-    }
+    if (nSl) adjReadBackLcRow(G, ko, nobs, l, S);
   };
   if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, G.neta, nobs, lhs.data(), E, &grab)) return false;
   if (nSl && S.lcRows != nobs) return false;   // the read-back and the record walk disagree on the observations
