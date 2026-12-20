@@ -427,7 +427,7 @@ test_that("infusion starts and stops at the same time, and observations at a sto
     expect_gt(.r$n, 0L, label = .cs[[1]])
   }
   # back-to-back (same or other rate or duration, the second starting where the first stops; with an observation there):
-  # the forward gradient, with the decline said
+  # served: the driver gives each infusion its own rate rows, so a stop and a start at one time are two infusions
   for (.cs in list(
     list("back-to-back", .at(.d0, 2)),
     list("back-to-back other rate", .at(.d0, 2, 100, 25)),
@@ -436,8 +436,8 @@ test_that("infusion starts and stops at the same time, and observations at a sto
   )) {
     .r <- .run(.cs[[2]])
     expect_lt(.r$rel, 1e-8, label = .cs[[1]])
-    expect_true(is.null(.r$n) || .r$n == 0L, label = .cs[[1]])
-    expect_true(any(grepl("declined", .r$msg, fixed = TRUE)), label = .cs[[1]])
+    expect_gt(.r$n, 0L, label = .cs[[1]])
+    expect_false(any(grepl("declined", .r$msg, fixed = TRUE)), label = .cs[[1]])
   }
   # a modeled rate (RATE = -1) or duration (RATE = -2): the model declines (modeled dose), the forward gradient is used
   .mr <- function() {
