@@ -590,7 +590,17 @@ nmTest({
     })
   }
   # est, the control function and its arguments; returns the Hessian at the start, the messages and which grids were built
-  .sweepProbe <- function(sweep, est, ctl, tol = 1e-11, sigdig = 8L, cores = 1L, model = .sweepModel, ...) {
+  .sweepProbe <- function(
+    sweep,
+    est,
+    ctl,
+    tol = 1e-11,
+    sigdig = 8L,
+    cores = 1L,
+    model = .sweepModel,
+    data = nlmixr2data::theo_sd,
+    ...
+  ) {
     .h <- NULL
     .m <- character(0)
     .grid <- logical(0)
@@ -611,7 +621,7 @@ nmTest({
       withCallingHandlers(
         suppressWarnings(nlmixr2(
           model,
-          nlmixr2data::theo_sd,
+          data,
           est,
           ctl(
             print = 0L,
@@ -858,6 +868,37 @@ nmTest({
       .on <- .sweepProbe(TRUE, "agq", agqControl, model = .m, nAGQ = 3L, interaction = FALSE, foce = .foce)
       .off <- .sweepProbe(FALSE, "agq", agqControl, model = .m, nAGQ = 3L, interaction = FALSE, foce = .foce)
       expect_false(any(grepl("outer Hessian sweep", .on$msg, fixed = TRUE)))
+      expect_true(any(.on$grid))
+      expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+      expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-7)
+    }
+    # M3-censored rows: the censored score coefficients in the node and mode seeds
+    .d <- nlmixr2data::theo_sd
+    .d$CENS <- 0L
+    .bql <- .d$EVID == 0 & .d$DV < 3
+    .d$CENS[.bql] <- 1L
+    .d$DV[.bql] <- 3
+    for (.foce in c("nonmem", "foce+")) {
+      .on <- .sweepProbe(
+        TRUE,
+        "agq",
+        agqControl,
+        model = .prop,
+        data = .d,
+        nAGQ = 3L,
+        interaction = FALSE,
+        foce = .foce
+      )
+      .off <- .sweepProbe(
+        FALSE,
+        "agq",
+        agqControl,
+        model = .prop,
+        data = .d,
+        nAGQ = 3L,
+        interaction = FALSE,
+        foce = .foce
+      )
       expect_true(any(.on$grid))
       expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
       expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-7)
