@@ -1265,6 +1265,30 @@
       logical(1)
     ))
 }
+#' The mixing-probability rows of a SAEM information matrix to report
+#'
+#' The kernel scores every free probability on the probability scale, in the
+#' last `nMixP` rows.  A fixed one, or one not at its score zero (penalized), is
+#' left out, and the fit's own block (`.mixCovAppendBlock()`) is used instead.
+#' @param env saem fit environment
+#' @param npCore the rows before the probabilities
+#' @param nMixP how many rows the probabilities take
+#' @return list(rows, names) of the rows to keep
+#' @noRd
+.saemFimMixProbRows <- function(env, npCore, nMixP) {
+  .none <- list(rows = integer(0), names = character(0))
+  .mp <- env$ui$mixProbs
+  if (nMixP == 0L || length(.mp) != nMixP) {
+    return(.none)
+  }
+  .saem <- env$saem
+  .a <- .saemLinFimMixProbFree(.saem, env$ui, .saemLinFimMixW(.saem, nrow(.saem$mixWeights)))
+  if (is.null(.a)) {
+    return(.none)
+  }
+  list(rows = npCore + match(rownames(.a), .mp), names = rownames(.a))
+}
+
 #' Row layout of the structural-theta block of a SAEM information matrix
 #'
 #' `src/saem.cpp` orders the leading block of `Ha`/`HaSa` `[phi1 mu][phi0 mu]`
@@ -1370,6 +1394,9 @@
     return("no finite information matrix")
   }
   .np <- nrow(.H) # original nb_param layout; every position below is keyed to this
+  # a mixture's free probabilities take the last rows (#2286)
+  .nMixP <- if (is.null(.saem$HaMixP)) 0L else as.integer(.saem$HaMixP)
+  .npCore <- .np - .nMixP
   .lay <- .saemFimThetaLayout(env)
   .nth <- length(.lay$tn)
   if (is.null(.lay) || .nth == 0L || .np < .nth) {
@@ -1412,7 +1439,17 @@
   .etaN <- tryCatch(.foceiEtaThetaMap(.ui)$etaNames, error = function(e) NULL)
   .nEta <- length(.etaN)
   .zeroRows <- which(apply(.H, 1L, function(.r) all(.r == 0)))
-  .drop <- Reduce(union, list(which(.fx), match(.phi0Nm, .tn), .zeroRows, .saemFimFixedResidSlots(.idf, .predDf, .np)))
+  .mixP <- .saemFimMixProbRows(env, .npCore, .nMixP)
+  .drop <- Reduce(
+    union,
+    list(
+      which(.fx),
+      match(.phi0Nm, .tn),
+      .zeroRows,
+      .saemFimFixedResidSlots(.idf, .predDf, .npCore),
+      setdiff(.npCore + seq_len(.nMixP), .mixP$rows)
+    )
+  )
   .keep <- if (length(.drop) > 0L) seq_len(.np)[-.drop] else seq_len(.np)
   if (length(.keep) == 0L) {
     return("no estimated parameter has information")
@@ -1452,8 +1489,8 @@
   # The base comes from .np, the same way .saemFimFixedResidSlots derives it, so
   # the row dropped and the row read are always the same one.
   .nEp <- length(.predDf$cond)
-  if (.nEp > 0L && .np > .nEp) {
-    .base <- .np - .nEp
+  if (.nEp > 0L && .npCore > .nEp) {
+    .base <- .npCore - .nEp
     for (.i in seq_len(.nEp)) {
       .sub <- .orig2sub[.base + .i]
       if (is.na(.sub)) {
@@ -1472,6 +1509,9 @@
       }
     }
   }
+  .idx <- c(.idx, .mixP$rows)
+  .nm <- c(.nm, .mixP$names)
+  .jac <- c(.jac, rep(1, length(.mixP$rows)))
   .sub <- .orig2sub[.idx]
   .have <- !is.na(.sub)
   .idx <- .sub[.have]
@@ -1795,6 +1835,7 @@
       .rn <- rownames(.cov)
       .keep <- !grepl("^om\\.|^cov\\.", .rn) & !(.rn %in% .ui$iniDf$name[!is.na(.ui$iniDf$err)])
       env$cov <- .cov[.rn[.keep], .rn[.keep], drop = FALSE]
+      .saemMixCovPreRotated(env)
       assign(".saemFullCov", .cov, envir = env)
       assign(".saemCovMethod", m, envir = env)
       env$covMethod <- m
@@ -1946,6 +1987,20 @@
   )
 }
 
+#' Mark a SAEM covariance's mixing-probability rows as on the reported scale
+#'
+#' saem estimates the probabilities themselves, not their log-odds, so the
+#' finalization must not rotate them.
+#' @param env saem fit environment, with `env$cov` installed
+#' @return nothing, called for side effects
+#' @noRd
+.saemMixCovPreRotated <- function(env) {
+  if (any(rownames(env$cov) %in% env$ui$mixProbs)) {
+    env$.mixCovPreRotated <- TRUE
+  }
+  invisible()
+}
+
 #' Install a theta-shaped SAEM covariance for the output finalization
 #'
 #' Installs the structural-theta block as `env$cov` under `r$label`; a linFim
@@ -1962,10 +2017,7 @@
   # a mixing probability is kept when the covariance estimated it jointly
   .ini <- .ini[.ini %in% rownames(r$cov)]
   env$cov <- r$cov[.ini, .ini, drop = FALSE] # structural-theta block
-  if (any(.ini %in% .ui$mixProbs)) {
-    # saem's probabilities are on the reported scale already
-    env$.mixCovPreRotated <- TRUE
-  }
+  .saemMixCovPreRotated(env)
   env$covMethod <- r$label
   # covFull: assemble the full theta + residual + Omega block-diagonal cov
   # (calc.COV attaches the variance block as "varCov").  The shared output
