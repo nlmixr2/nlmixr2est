@@ -207,8 +207,18 @@ nmTest({
   test_that("an ODE can read lag() of a variable", {
     .ui <- rxode2::rxode2(.lagMod3)
     .odeLagFd(rxode2::model(.ui, d/dt(eff) <- ke * (lag(c0) - eff)))
-    # the variable itself in the same ODE, and lag(v, 2)
-    .odeLagFd(rxode2::model(.ui, d/dt(eff) <- ke * (lag(c0) + c0 * lag(c0, 2) - eff)))
+    # the variable itself in the same ODE, and lag0()
+    .odeLagFd(rxode2::model(.ui, d/dt(eff) <- ke * (lag(c0) + c0 * lag0(c0) - eff)))
+    # rxode2 defines only the previous record of a calculated variable
+    expect_error(
+      rxode2::rxode2(rxode2::model(.ui, d/dt(eff) <- ke * (lag(c0, 2) - eff)))$foceiEnv,
+      "only lag\\(v\\)"
+    )
+    expect_error(
+      rxode2::rxode2(rxode2::model(.ui, d/dt(eff) <- ke * (lead(c0) - eff)))$foceiEnv,
+      "only lag\\(v\\)"
+    )
+    expect_false(.foceiLagOdeUi(.ui))
     # through a variable defined by a history call, itself lagged
     .viaMod <- function() {
       ini({
@@ -235,6 +245,7 @@ nmTest({
       })
     }
     .odeLagFd(.viaMod)
+    expect_true(.foceiLagOdeUi(rxode2::rxode2(.viaMod)))
     # lag() only in the ODE, with a modeled initial condition
     .odeOnly <- rxode2::model(.ui, d/dt(eff) <- ke * (lag(c0) - eff))
     .odeOnly <- rxode2::model(.odeOnly, cp <- eff)
@@ -432,6 +443,7 @@ nmTest({
     .fit <- nlmixr2(.lagMod, nlmixr2data::theo_sd, est = "focei", control = foceiControl(print = 0))
     expect_true(is.finite(.fit$objf))
     expect_true(sd(.fit$eta$eta.cl) > 0.01)
+    expect_false(any(grepl("inexact under lsoda", .fit$runInfo)))
     expect_message(
       .fast <- nlmixr2(.lagMod, nlmixr2data::theo_sd, est = "focei", control = foceiControl(print = 0, fast = TRUE)),
       "lag\\(\\) of a calculated variable"
@@ -457,6 +469,15 @@ nmTest({
     )
     expect_true(is.finite(.fit$objf))
     expect_true(sd(.fit$eta$eta.cl) > 0.01)
+    expect_false(any(grepl("inexact under lsoda", .fit$runInfo)))
+    # liblsoda's solve of it is not exact (rxode2#2792)
+    .fit <- nlmixr2(
+      .mod,
+      nlmixr2data::theo_sd,
+      est = "focei",
+      control = foceiControl(print = 0, maxOuterIterations = 0)
+    )
+    expect_true(any(grepl("inexact under lsoda", .fit$runInfo)))
   })
 
   test_that("rxode2's rx_lagv snapshot lines are taken with the lagged definitions", {

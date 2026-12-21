@@ -128,3 +128,48 @@
   )
   .foceiLagRefs(.txt, unique(sub("=.*$", "", .defs)))
 }
+
+#' Whether an ODE reads a history call of a calculated variable
+#'
+#' Directly, or through calculated variables defined from one.
+#' @param ui rxode2 UI
+#' @return logical
+#' @noRd
+.foceiLagOdeUi <- function(ui) {
+  .lhs <- tryCatch(rxode2::rxModelVars(ui)$lhs, error = function(e) character(0))
+  .lst <- tryCatch(ui$lstExpr, error = function(e) NULL)
+  if (length(.lhs) == 0L || length(.lst) == 0L) {
+    return(FALSE)
+  }
+  .names <- function(e) all.names(e)
+  .hist <- function(e) {
+    if (!is.call(e)) {
+      return(FALSE)
+    }
+    if (is.name(e[[1]]) && as.character(e[[1]]) %in% .foceiHistFn && length(e) >= 2L && is.name(e[[2]])) {
+      return(as.character(e[[2]]) %in% .lhs)
+    }
+    any(vapply(as.list(e)[-1], .hist, logical(1)))
+  }
+  .isAssign <- function(e) is.call(e) && is.name(e[[1]]) && as.character(e[[1]]) %in% c("<-", "=")
+  .isDdt <- function(e) is.call(e[[2]]) && identical(e[[2]][[1]], as.name("/"))
+  .from <- character(0) # variables defined from a history call
+  .walk <- function(e) {
+    if (!is.call(e)) {
+      return(FALSE)
+    }
+    if (.isAssign(e)) {
+      .r <- .hist(e[[3]]) || any(.names(e[[3]]) %in% .from)
+      if (.isDdt(e)) {
+        return(.r)
+      }
+      if (.r && is.name(e[[2]])) {
+        .from <<- unique(c(.from, as.character(e[[2]])))
+      }
+      return(FALSE)
+    }
+    # if/else blocks
+    any(vapply(as.list(e)[-1], .walk, logical(1)))
+  }
+  any(vapply(.lst, .walk, logical(1)))
+}

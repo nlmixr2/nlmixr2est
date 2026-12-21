@@ -245,6 +245,25 @@
   .lag
 }
 
+#' Refuse a history call rxode2 does not define in an ODE
+#'
+#' rxode2 takes only the previous record of a calculated variable: `lag(v)`,
+#' `lag0(v)`, `diff(v)` and `diff0(v)`, of order 1.
+#' @param e symengine ODE right-hand side
+#' @param vars lagged variable names
+#' @return nothing; an error for any other history call
+#' @noRd
+.foceiLagOdeCheck <- function(e, vars) {
+  for (.h in .foceiLagHistCalls(e, vars)) {
+    .a <- as.list(symengine::get_args(.h))
+    .fn <- sub("\\(.*$", "", as.character(.h))
+    if (!(.fn %in% c("lag", "lag0", "diff", "diff0")) || (length(.a) > 1L && as.character(.a[[2]]) != "1")) {
+      stop("only lag(v), lag0(v), diff(v) or diff0(v) can be used in an ODE", call. = FALSE)
+    }
+  }
+  invisible()
+}
+
 #' Add the history-call terms to the state sensitivity ODEs
 #'
 #' An ODE reading `lag(v)` holds the previous record's `v`, so its
@@ -262,11 +281,13 @@
   }
   .sens <- s$..sens
   .nm <- sub("=.*$", "", .sens)
+  .vars <- unique(sub("=.*$", "", .foceiLagDefs(s)))
   for (.st in stateVars) {
     .e <- get0(paste0("rx__d_dt_", .st, "__"), envir = s, inherits = FALSE)
     if (!inherits(.e, "Basic")) {
       next
     }
+    .foceiLagOdeCheck(.e, .vars)
     for (.p in pars) {
       .d <- lag$dfe(.e, .p, lagOnly = TRUE)
       if (identical(as.character(.d), "0")) {

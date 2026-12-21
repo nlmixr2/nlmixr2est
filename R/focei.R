@@ -7528,6 +7528,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .foceiLinCmtWarnOldLincmt(.ui)
     .control <- .foceiDowngradeFast(.control)
   }
+  # rxode2's lsoda solvers do not stop at the record where lag(v) jumps (rxode2#2792)
+  if (isTRUE(unname(.control$rxControl$method) %in% 1:2) && .foceiLagOdeUi(.ui)) {
+    warning("lag() in an ODE is inexact under lsoda; use method = \"dop853\"", call. = FALSE)
+  }
   if (isTRUE(.control$fast) && .foceiUsesLagVar(.ui)) {
     .minfo("lag() of a calculated variable: the analytic 'fast' gradient does not apply -- using fast = FALSE")
     .control <- .foceiDowngradeFast(.control)
