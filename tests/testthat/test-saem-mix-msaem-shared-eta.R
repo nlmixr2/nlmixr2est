@@ -254,7 +254,7 @@ nmTest({
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
     # with the weights standing in for the labels: parallel 0.151/0.149,
     # msaem 0.352/0.881
-    .ref <- list(parallel = c(0.230, 0.272), msaem = c(0.379, 0.958))
+    .ref <- list(parallel = c(0.232, 0.276), msaem = c(0.381, 0.962))
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -272,6 +272,104 @@ nmTest({
       expect_equal(.fit$covMethod, "linFim", label = .m)
       .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2"), "SE"])
       expect_equal(.se, .ref[[.m]], tolerance = 0.03, label = .m)
+    }
+  })
+  test_that("linFim estimates the mixing probability with the thetas (#2286)", {
+    # a linear shared-eta mixture, y = tcl_k + eta + eps, with p free: the
+    # corrected joint information is the exact marginal observed information
+    .n <- 7
+    .y <- rbind(
+      log(2) + c(-0.21, -0.02, 0.11, -0.3, 0.05, -0.12, 0.08),
+      log(2.8) + c(0.1, 0.28, -0.05, 0.2, 0.31, 0.02, 0.15),
+      log(2.4) + c(0.03, -0.1, 0.12, 0.0, -0.06, 0.09, 0.01),
+      log(2) + c(0.4, 0.3, 0.5, 0.35, 0.42, 0.28, 0.33),
+      log(2.8) + c(-0.3, -0.42, -0.25, -0.38, -0.31, -0.29, -0.4)
+    )
+    .V <- 0.01 + diag(0.04, .n)
+    .ldens <- function(y, m) {
+      -0.5 * (drop(crossprod(y - m, solve(.V, y - m))) + determinant(.V)$modulus + .n * log(2 * pi))
+    }
+    .lw <- function(th) {
+      t(apply(.y, 1, function(y) log(c(th[3], 1 - th[3])) + vapply(th[1:2], function(t) .ldens(y, t), double(1))))
+    }
+    .ll <- function(th) {
+      .l <- .lw(th)
+      sum(log(rowSums(exp(.l))))
+    }
+    .th <- optim(
+      c(log(c(2, 2.8)), 0.5),
+      function(x) -.ll(x),
+      method = "L-BFGS-B",
+      lower = c(-Inf, -Inf, 0.01),
+      upper = c(Inf, Inf, 0.99),
+      control = list(factr = 1e-2, pgtol = 0)
+    )$par
+    .h <- 1e-4
+    .H <- matrix(0, 3, 3)
+    for (.a in 1:3) {
+      for (.b in 1:3) {
+        .f <- function(da, db) {
+          .t <- .th
+          .t[.a] <- .t[.a] + da
+          .t[.b] <- .t[.b] + db
+          .ll(.t)
+        }
+        .H[.a, .b] <- -(.f(.h, .h) - .f(.h, -.h) - .f(-.h, .h) + .f(-.h, -.h)) / (4 * .h^2)
+      }
+    }
+    .e <- eigen(.V, symmetric = TRUE)
+    .iV5 <- diag(1 / sqrt(.e$values)) %*% t(.e$vectors)
+    .pk <- lapply(1:2, function(k) {
+      lapply(seq_len(nrow(.y)), function(i) {
+        .x <- matrix(0, .n, 2)
+        .x[, k] <- 1
+        .x <- .iV5 %*% .x
+        list(x = .x, s = drop(crossprod(.x, .iV5 %*% (.y[i, ] - .th[k]))))
+      })
+    })
+    .w <- exp(.lw(.th))
+    .w <- .w / rowSums(.w)
+    expect_gt(mean(.w[, 1] * .w[, 2]), 0.03)
+    .X <- do.call(
+      rbind,
+      lapply(1:2, function(k) {
+        do.call(rbind, lapply(seq_along(.pk[[k]]), function(i) sqrt(.w[i, k]) * .pk[[k]][[i]]$x))
+      })
+    )
+    .p <- c(.th[3], 1 - .th[3])
+    .pA <- .saemLinFimMixProbScore(.p, TRUE, .w)
+    expect_equal(.pA, matrix(c(1 / .p[1], -1 / .p[2]), 1))
+    .mixInfo <- .pA %*% (colSums(.w) * t(.pA))
+    .cov <- .saemLinFimLabelCov(.X, .saemLinFimLabelVar(.w, .pk, .pA), solve(crossprod(.X)), .mixInfo)
+    expect_equal(.cov, solve(.H), tolerance = 1e-4)
+    # a fixed probability has no score; a penalized one is not at its score zero
+    expect_null(.saemLinFimMixProbScore(.p, FALSE, .w))
+    expect_null(.saemLinFimMixProbScore(.p + c(0.1, -0.1), TRUE, .w))
+    skip_on_cran()
+    .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
+    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
+    # the independent probability block (NONMEM 7.51) gave p1 0.194/0.079
+    .ref <- list(parallel = c(0.232, 0.276, 0.201), msaem = c(0.381, 0.962, 0.0881))
+    for (.m in names(.ref)) {
+      .fit <- suppressMessages(suppressWarnings(nlmixr2(
+        .mod,
+        .d,
+        "saem",
+        control = saemControl(
+          print = 0,
+          seed = 1,
+          calcTables = FALSE,
+          covMethod = "linFim",
+          mixSampleMethod = .m,
+          mixProbMethod = "regularized"
+        )
+      )))
+      expect_equal(.fit$covMethod, "linFim", label = .m)
+      # estimated jointly: p1 correlates with the component thetas
+      expect_true(all(.fit$cov["p1", c("tcl1", "tcl2")] != 0), label = .m)
+      .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "p1"), "SE"])
+      expect_equal(.se, .ref[[.m]], tolerance = 0.03, label = .m)
+      expect_equal(.se[3], sqrt(.fit$cov["p1", "p1"]), label = .m)
     }
   })
 })
