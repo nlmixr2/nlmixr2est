@@ -403,8 +403,13 @@ nmTest({
     .d <- nlmixr2data::theo_sd
     .d$CENS <- as.integer(.d$EVID == 0 & .d$DV < 1.5)
     .d$DV[.d$CENS == 1L] <- 1.5
-    # (M4 for the subjects with an even number, M3 for the others)
-    .d$LIMIT <- ifelse(.d$CENS == 1L & as.integer(.d$ID) %% 2L == 0L, 0, NA_real_)
+    # (M4 for the subjects with an even number, M3 for the others; the uncensored observations of every third
+    # subject are M2, truncated below 0.5)
+    .d$LIMIT <- ifelse(
+      .d$CENS == 1L & as.integer(.d$ID) %% 2L == 0L,
+      0,
+      ifelse(.d$CENS == 0L & .d$EVID == 0 & as.integer(.d$ID) %% 3L == 0L, 0.5, NA_real_)
+    )
     # the censored density's second derivatives in (f, r) are part of the matrix; the reference is the adjoint
     # gradient, whose differences are good to 1e-6
     .on <- .lapSweepProbe(one, .d, adj = TRUE)
