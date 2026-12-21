@@ -446,7 +446,8 @@
   where what remains may not be positive definite (#2331).
 - SAEM runs of 300 iterations or fewer took the `covMethod = "fim"` (and `"r,s"`, `"r"`, `"s"`)
   information matrix from the last iteration alone.  It is now averaged from halfway through
-  the EM phase, or from iteration 301 if that comes first, as before (#2331).
+  the planned EM phase, or from iteration 301 if that comes first, as before; a run stopped
+  earlier than that still uses its last iteration (#2331).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
