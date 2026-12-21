@@ -419,6 +419,9 @@
 - The `est = "saem"` linearized FIM (`covMethod = "linFim"`) of a `mix()` model
   now estimates the mixing probabilities with the thetas.  The component-theta
   SEs had treated `p1` as known, and `p1` took its SE from a separate block (#2286).
+- The `est = "saem"` Fisher information (`covMethod = "fim"`) of a `mix()` model
+  now scores the mixing probabilities with the thetas, so `p1` is no longer
+  treated as known (#2286).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
