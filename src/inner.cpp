@@ -19835,6 +19835,7 @@ struct VaeOuterE {
   arma::uvec rFloored;          // [no] 1 where R was floored (outerReadRowRFloored)
   int nobs = 0;
   bool ok = false;
+  bool fNegInf = false;         // a complete, otherwise finite read whose only non-finite values are f = -Inf
 };
 
 // Defensive only: used when outerStickyRecalcN2Per was not sized for this id.
@@ -21533,6 +21534,22 @@ static bool outerEFinite(const OuterCols &C, const VaeOuterE &E) {
   return !C.hasT || E.trans.is_finite();
 }
 
+// For ll() f is the log-density: a record with likelihood 0 (f = -Inf) on an otherwise
+// finite read is a subject without a finite likelihood, not a failed solve.
+static bool outerEFNegInf(const OuterCols &C, const VaeOuterE &E) {
+  bool any = false;
+  for (arma::uword k = 0; k < E.f.n_elem; ++k) {
+    const double v = E.f[k];
+    if (std::isfinite(v)) continue;
+    if (!(std::isinf(v) && v < 0.0)) return false;
+    any = true;
+  }
+  if (!any) return false;
+  VaeOuterE e2 = E;
+  e2.f.zeros();
+  return outerEFinite(C, e2);
+}
+
 // A log/boxCox transform floors a non-positive UNtransformed prediction at
 // _eps (rxode2's TBS lowering: rxode2_model_shared.h::_safe_log_ /
 // rxode2.h::_powerD case 0/3), so a clamped row's E.f is finite but the
@@ -21606,6 +21623,7 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
   // memory.  The result would still be correct -- ok is false either way -- but the read
   // itself is undefined, and it is exactly what a sanitizer build is for.
   bool fin = (ko == nobs) && outerEFinite(C, E);
+  E.fNegInf = (ko == nobs) && !fin && outerEFNegInf(C, E);
   if (fin && C.hasT && outerETransClamped(E, nobs)) fin = false;
   return fin;
 }
@@ -22981,10 +22999,11 @@ static bool llHPd(const arma::mat &H) {
   return H.is_finite() && arma::eig_sym(ev, arma::symmatu(H)) && ev.min() > 0.0;
 }
 // At a caller-supplied point there is no objective value to read, so the penalty is decided
-// there: a solved subject whose inner Hessian is not positive definite has no finite Laplace
-// likelihood.  A failed solve (E.ok false, which covers a non-finite log-density) still declines.
+// there: a subject with a record of likelihood 0, or whose inner Hessian is not positive definite,
+// has no finite Laplace likelihood.  Any other failed solve still declines.
 static bool llSubjectPenalizedAt(const VaeOuterE &E, const arma::mat &Oi, int neta) {
-  return E.ok && !llHPd(llSubjectH(E, Oi, neta));
+  if (!E.ok) return E.fNegInf;
+  return !llHPd(llSubjectH(E, Oi, neta));
 }
 static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma::mat &ebes,
                              int i, int neta, arma::mat &hi, arma::mat &Sres) {
