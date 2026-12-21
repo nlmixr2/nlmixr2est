@@ -1116,6 +1116,31 @@ nmTest({
         cp ~ add(sd)
       })
     }
+    # cl <- tcl * exp(tk * (WT / 70) * eta.cl): a scale 70 / (tcl tk WT) whose curvature crosses two thetas
+    # (dc/dtk on the tcl direction) and differs between subjects
+    scaledCross <- function() {
+      ini({
+        tka <- 0.45
+        wka <- 0.3
+        tcl <- 2.7
+        tk <- 0.8
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.sd ~ 0.1
+      })
+      model({
+        ka <- exp(tka + wka * log(WT / 70) + eta.ka)
+        cl <- tcl * exp(tk * (WT / 70) * eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        sd <- add.sd * exp(eta.sd)
+        cp ~ add(sd)
+      })
+    }
     .cases <- list(
       list(scaled, list()),
       list(varOnly, list()),
@@ -1123,7 +1148,10 @@ nmTest({
       list(scaledSd, list()),
       list(scaledSd, list(interaction = FALSE, foce = "nonmem")),
       list(scaledSd, list(interaction = FALSE, foce = "foce+")),
-      list(scaledSd, list(nAGQ = 2L))
+      list(scaledSd, list(nAGQ = 2L)),
+      list(scaledCross, list()),
+      list(scaledCross, list(interaction = FALSE, foce = "nonmem")),
+      list(scaledCross, list(nAGQ = 2L))
     )
     for (.c in .cases) {
       .sweep <- do.call(hess, c(list(.c[[1]], list(nlmixr2est.outerHessianSweep = TRUE)), .c[[2]]))
