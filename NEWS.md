@@ -295,6 +295,9 @@
 - The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
+- `est = "saem"` with `mixSampleMethod = "msaem"` no longer stops with `Mat::elem(): index out of bounds` for a
+  `mix()` model with a combined, power or transform-estimating residual error (such as `add() + prop()`); each
+  component's predictions are now weighted by the subject's membership probability (#2341).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
