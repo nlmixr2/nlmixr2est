@@ -4681,7 +4681,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         .adjLhs,
         .s$..HdEta2,
         .s$..RdEta2,
-        .llFlat,
+        .llFlat[!startsWith(.llFlat, "rx_llflat_THETA_")], # its reader takes the eta guards only
         .s$..stateInfo["statef"],
         .s$..stateInfo["dvid"],
         ""
