@@ -6,7 +6,7 @@
 #' when the value does not move along `p` either: evaluated again at `p + h` (and the states at
 #' `s + h ds/dp`), it is unchanged.  The estimation then takes every derivative along `p` as zero.
 #' A row whose value still moves (another term, or a coefficient of the protected one) keeps its
-#' generated derivatives.
+#' generated derivatives.  A log-density with a `linCmt()` call gets no guards.
 #' @param pred symengine log-density
 #' @param value name of the model's output holding `pred` (`rx_pred_`, `rx_predf_`)
 #' @param dirs direction symbols (`ETA_1_`, `THETA_2_`, ...)
@@ -18,6 +18,10 @@
 #' @noRd
 .foceiLlFlatLines <- function(pred, value, dirs, states, sens, toRx = function(e) rxode2::rxFromSE(e)) {
   pred <- symengine::S(pred)
+  # a probe cannot call linCmt() again: its sensitivity carry reads the concentration once
+  if (grepl("linCmt", symengine::get_str(pred), fixed = TRUE)) {
+    return(character(0))
+  }
   .terms <- unique(.foceiLlFlatTerms(pred, character(0), states, toRx))
   if (!length(.terms) || !length(dirs)) {
     return(character(0))

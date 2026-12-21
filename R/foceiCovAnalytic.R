@@ -3254,21 +3254,9 @@
         .sigL <- .resTok(.sigL)
       }
       # a log-density row frozen by rxode2's protected arithmetic, per model direction (#2228)
-      .llFlat <- if (isTRUE(llik) || .foceiLlFlatOn(ui, FALSE)) {
-        .foceiLlFlatLines(
-          .pred,
-          "rx_predf_",
-          .mfDirs,
-          c(.st, if (!is.null(.lcc)) paste(.lcc$conc)),
-          function(.j, .d) {
-            if (is.null(.lcc) || .j != paste(.lcc$conc)) {
-              return(.sn1(.j, .d))
-            }
-            .c <- .lcc$c1[[.d]]
-            if (is.null(.c)) 0 else .c
-          },
-          .toRx
-        )
+      # (none with a linCmt() carry, like the inner model whose log-density keeps the linCmt() call)
+      .llFlat <- if (is.null(.lcc) && (isTRUE(llik) || .foceiLlFlatOn(ui, FALSE))) {
+        .foceiLlFlatLines(.pred, "rx_predf_", .mfDirs, .st, .sn1, .toRx)
       }
       .modTxt <- paste(
         c(
