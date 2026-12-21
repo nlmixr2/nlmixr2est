@@ -73,7 +73,7 @@ nmTest({
   })
 
   # the gradient and a central Richardson difference of the fit's own objective, at the start values
-  .gradFd <- function(...) {
+  .gradFd <- function(..., .dat = .d) {
     .st <- new.env()
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       .st$g <- gr(par)
@@ -98,8 +98,44 @@ nmTest({
       )
       list(x = par, convergence = 0L, message = "hook")
     }
-    .f <- suppressMessages(suppressWarnings(nlmixr2(.agqMod, .d, "agq", .ctl(TRUE, iter = 1L, outerOpt = .hook, ...))))
+    .f <- suppressMessages(suppressWarnings(nlmixr2(
+      .agqMod,
+      .dat,
+      "agq",
+      .ctl(TRUE, iter = 1L, outerOpt = .hook, ...)
+    )))
     list(fit = .f, g = .st$g, fd = .st$fd)
+  }
+  # the gradient of the fit's objective at the start values on the forward route, as .gradFd() runs it
+  .gradFwd <- function(.dat, ...) {
+    .st <- new.env()
+    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      .st$g <- gr(par)
+      list(x = par, convergence = 0L, message = "hook")
+    }
+    suppressMessages(suppressWarnings(nlmixr2(
+      .agqMod,
+      .dat,
+      "agq",
+      .ctl(FALSE, iter = 1L, outerOpt = .hook, etaPolish = "none", ...)
+    )))
+    .st$g
+  }
+  # theophylline below an LLOQ of 3: M3 (CENS), M4 (CENS and LIMIT = 0) and M2 (LIMIT alone)
+  .cens <- function(kind) {
+    .dc <- .d
+    .lo <- .dc$EVID == 0 & .dc$DV < 3
+    .dc$CENS <- 0L
+    if (kind == "M2") {
+      .dc$LIMIT <- 0.5
+      return(.dc)
+    }
+    .dc$CENS[.lo] <- 1L
+    .dc$DV[.lo] <- 3
+    if (kind == "M4") {
+      .dc$LIMIT <- 0
+    }
+    .dc
   }
 
   test_that("the AGQ adjoint covers agqCenter start / prior, a node clamp and cholSEOpt (gradient = difference of the objective)", {
@@ -109,6 +145,27 @@ nmTest({
       expect_gt(.r$fit$env$nAdjSeeded, 0L)
       expect_lt(max(abs(.r$g - .r$fd)) / max(abs(.r$g)), 1e-4)
     }
+  })
+
+  test_that("censored observations (M2 / M3 / M4) with nAGQ > 1: the censored density at every node", {
+    .skipAdj()
+    for (.k in c("M3", "M4", "M2")) {
+      .dc <- .cens(.k)
+      # a grid that follows the mode: the forward gradient (the objective's own difference also moves with the inner
+      # mode's tolerance)
+      .r <- .gradFd(.dat = .dc)
+      expect_gt(.r$fit$env$nAdjSeeded, 0L)
+      expect_equal(.r$g, .gradFwd(.dc), tolerance = 1e-6)
+      # a fixed grid: the difference of the objective
+      .r <- .gradFd(.dat = .dc, agqCenter = "start")
+      expect_gt(.r$fit$env$nAdjSeeded, 0L)
+      expect_lt(max(abs(.r$g - .r$fd)) / max(abs(.r$g)), 1e-4)
+    }
+    # the censored determinant (censOption = "laplace")
+    .dc <- .cens("M3")
+    .r <- .gradFd(.dat = .dc, censOption = "laplace")
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    expect_equal(.r$g, .gradFwd(.dc, censOption = "laplace"), tolerance = 1e-6)
   })
 
   # the plain node model carries no tangent states, so rxode2's reversal check cannot run on it: a subject-node that needs it
@@ -209,20 +266,6 @@ nmTest({
     .r <- .fitMsg(.agqMod, .ctl(TRUE, iter = 2L, method = "dop853"))
     expect_equal(sum(grepl("adjointGrad: the 'dop853' solver is not covered", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
-    # censored observations with nAGQ > 1
-    .dc <- .d
-    .dc$CENS <- 0L
-    .dc$CENS[.dc$EVID == 0 & .dc$TIME > 20 & .dc$ID == 1] <- 1L
-    .msg <- character(0)
-    .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(.agqMod, .dc, "agq", .ctl(TRUE, iter = 1L))),
-      message = function(m) {
-        .msg <<- c(.msg, conditionMessage(m))
-        invokeRestart("muffleMessage")
-      }
-    )
-    expect_equal(sum(grepl("adjointGrad: censored observations are not covered with nAGQ > 1", .msg)), 1L)
-    expect_equal(.f$env$nAdjSeeded, 0L)
     # an ll() endpoint with nAGQ > 1
     .llMod <- function() {
       ini({
