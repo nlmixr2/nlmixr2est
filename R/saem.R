@@ -1351,6 +1351,22 @@
 #' @return integer column of each eta, in eta order, or `NULL` when the map is
 #'   not one column per eta
 #' @noRd
+#' FIM rows of fix()ed eta variances
+#'
+#' @param .idf the model's `iniDf`
+#' @param .etaN eta names, in `.foceiEtaThetaMap()` order
+#' @param .col each eta's phi1 column (`.saemEtaPhi1Col()`), or `NULL`
+#' @param .nth number of structural-theta rows ahead of the log-variance rows
+#' @return the log-variance rows of the fixed etas (possibly empty)
+#' @noRd
+.saemFimFixedOmegaRows <- function(.idf, .etaN, .col, .nth) {
+  if (length(.col) == 0L || length(.col) != length(.etaN)) {
+    return(integer(0))
+  }
+  .om <- .idf[!is.na(.idf$neta1) & .idf$neta1 == .idf$neta2, , drop = FALSE]
+  .fix <- .etaN %in% .om$name[.om$fix]
+  .nth + .col[.fix]
+}
 .saemEtaPhi1Col <- function(ui, nphi1) {
   .t <- tryCatch(as.integer(ui$saemOmegaTrans), error = function(e) NULL)
   if (length(.t) == 0L || length(.t) != nphi1 || anyNA(.t) || !identical(sort(.t), seq_len(nphi1))) {
@@ -1429,6 +1445,9 @@
   #    value is estimated, so left in it both reported an SE (and a CI) for a
   #    fixed parameter and gave every other parameter the marginal instead of
   #    the conditional information.
+  #  - a fix()ed eta variance's log-variance row (#2328): the kernel fills one
+  #    for every phi1 eta, so left in it, like a fixed residual, gave the
+  #    other parameters the marginal information.
   #  - any all-zero row: src/saem.cpp gives a non-additive endpoint's
   #    residual slot (and a general-log-likelihood endpoint) an exactly-zero
   #    row/col in every entry, which would make the full matrix singular
@@ -1440,6 +1459,8 @@
   .nEta <- length(.etaN)
   .zeroRows <- which(apply(.H, 1L, function(.r) all(.r == 0)))
   .mixP <- .saemFimMixProbRows(env, .npCore, .nMixP)
+  .omVar <- tryCatch(diag(as.matrix(.saem$Gamma2_phi1)), error = function(e) NULL)
+  .col <- .saemEtaPhi1Col(.ui, length(.omVar))
   .drop <- Reduce(
     union,
     list(
@@ -1447,6 +1468,7 @@
       match(.phi0Nm, .tn),
       .zeroRows,
       .saemFimFixedResidSlots(.idf, .predDf, .npCore),
+      .saemFimFixedOmegaRows(.idf, .etaN, .col, .nth),
       setdiff(.npCore + seq_len(.nMixP), .mixP$rows)
     )
   )
@@ -1472,8 +1494,6 @@
   # diagonal Omega block: log-variance -> variance, d(var)/d(log var) = var.  The
   # log-variance rows follow the phi1 columns, not the order the etas were declared
   # in, so each eta takes the row of its own column.
-  .omVar <- tryCatch(diag(as.matrix(.saem$Gamma2_phi1)), error = function(e) NULL)
-  .col <- .saemEtaPhi1Col(.ui, length(.omVar))
   if (.nEta > 0L && length(.col) == .nEta && .np >= .nth + length(.omVar)) {
     .idx <- c(.idx, .nth + .col)
     .nm <- c(.nm, paste0("om.", .etaN))
