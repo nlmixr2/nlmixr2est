@@ -26,10 +26,12 @@ nmTest({
   .muFdFit <- function(fast, cycles = 200L, model = .muFdModel, est = "mfoce") {
     .res <- new.env()
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
-      fn(par)
+      .res$f0 <- fn(par)
       .res$g <- gr(par)
       # the second gradient takes the forward/central branch, not the first one's step search
       .res$g2 <- gr(par)
+      # the profile's legs leave the point (b, etas) as they found it
+      .res$f1 <- fn(par)
       list(x = par, convergence = 0L, message = "probe")
     }
     .res$fit <- suppressMessages(suppressWarnings(nlmixr2(
@@ -65,6 +67,7 @@ nmTest({
       expect_gt(.fd$fit$env$nFDGradFast, 0L)
       expect_gt(.fd$fit$env$nMuProfileFd, 0L)
       expect_equal(.fd$fit$env$nMuProfileFdOff, 0L)
+      expect_equal(.fd$f1, .fd$f0, tolerance = 1e-6, label = .est)
       expect_length(.fd$g, 5L)
       # the finite-difference gradient holding b (f_p) is ~2% off the analytic dF/dp for mfoce
       expect_lt(max(abs(.fd$g - .analytic$g) / pmax(abs(.analytic$g), 1)), 7.5e-3, label = .est)
