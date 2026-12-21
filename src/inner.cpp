@@ -25805,10 +25805,10 @@ static const char *foceiMuProfileDb(const FoceiGradPooledSetup &g, int ns, int n
 static bool gradMuProfileOn() { return op_focei.muModel != 0 && op_focei.muGroupN > 0; }
 // The mu families' objective is F(p) = f(p, b(p)), with b the M-step's fixed point, so its gradient is the
 // kernel's f_p plus (db/dp)' f_b; f_p alone is dF/dp only when M is the objective's own b-score (#2251).  The
-// per-subject columns get the same chain rule, and etaP becomes the total d(eta-hat)/dp the warm start predicts
-// with.  A subject on the finite-difference fallback, or replaced by the penalty constant, has no eta
+// per-subject columns get the same chain rule.  etaP stays the partial: the next objective's first inner pass
+// runs at the old b, before the M-step moves it.  A subject on the finite-difference fallback, or replaced by the penalty constant, has no eta
 // sensitivities while the M-step still regresses its eta, so the profile declines then.
-static bool gradDirectMuProfile(const FoceiGradPooledSetup &G, int nKer, arma::cube &etaP, arma::vec &gv) {
+static bool gradDirectMuProfile(const FoceiGradPooledSetup &G, int nKer, const arma::cube &etaP, arma::vec &gv) {
   if (!gradMuProfileOn()) return true;
   if (!op_focei.outerFdIds.empty() || op_focei.curPenalSubj > 0) return declineHere(121);
   if ((int)etaP.n_cols != nKer || (int)etaP.n_rows != G.neta) return declineHere(121);
@@ -25822,7 +25822,6 @@ static bool gradDirectMuProfile(const FoceiGradPooledSetup &G, int nKer, arma::c
   gv += db.t() * gv.elem(bi);
   if (!gv.is_finite()) return declineHere(121);
   if ((int)_gradIndKer.n_rows == nKer) _gradIndKer += db.t() * _gradIndKer.rows(bi);
-  for (arma::uword i = 0; i < etaP.n_slices; ++i) etaP.slice(i) += etaP.slice(i).cols(bi) * db;
   return true;
 }
 
