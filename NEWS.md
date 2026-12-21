@@ -83,7 +83,7 @@
   standard deviation is now taken piece by piece (`ifelse(c, da, db)`), not through symengine's
   substituted derivatives, which rxode2 translated with a slow R walker (theophylline add + prop
   set-up 29 to 6 s, warfarin PK/PD 157 to 57 s; the same objective and gradient) (#1906).
-- A term with more than 32 such pieces (many independent `ifelse()` conditions) is no longer
+- A term with more than 64 such pieces (many independent `ifelse()` conditions) is no longer
   left to that slow path: its `ifelse()` nodes are differentiated in place, so the model text
   grows polynomially, not with every condition (#2287).
 - `foceiControl(fast = TRUE)` with `outerOpt = "trust"`: `outerTrustHessian = "auto"`

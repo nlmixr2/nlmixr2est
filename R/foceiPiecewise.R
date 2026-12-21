@@ -76,8 +76,10 @@
 }
 
 # independent ifelse() in one term double the pieces and the text; the hoisted text
-# ([.foceiPwHoist()]) grows polynomially and is the shorter one from 64 pieces on
-.foceiPwMaxPieces <- 32L
+# ([.foceiPwHoist()]) grows polynomially and is measured shorter from about 64 pieces on.  The tree
+# stays the default below that: it differentiates each branch's value, so a branch at a singular
+# point of an outer function (sqrt(0)) gives 0, where the hoisted chain rule gives 0/0
+.foceiPwMaxPieces <- 64L
 
 #' A term with ifelse() nodes hoisted into opaque functions of their free symbols
 #'
@@ -153,7 +155,7 @@
     } else {
       paste0("ifelse(", .foceiPwHoistText(.d$cond, defs, toRx), ", ", .t, ", ", .f, ")")
     }
-    .txt <- gsub(.ph[.i], paste0("(", .r, ")"), .txt, fixed = TRUE)
+    .txt <- gsub(paste0("(?<![A-Za-z0-9_.])", .ph[.i], "(?![A-Za-z0-9_.])"), paste0("(", .r, ")"), .txt, perl = TRUE)
   }
   .txt
 }
@@ -169,7 +171,12 @@
   }
   .t <- if (symengine::get_type(e) == "Add") as.list(symengine::get_args(e)) else list(e)
   .if <- vapply(.t, function(.x) grepl("ifelse(", symengine::get_str(.x), fixed = TRUE), logical(1))
-  .r <- lapply(.t[.if], function(.x) tryCatch(.foceiPwTree(.x), error = function(e) .foceiPwHoist(.x)))
+  .r <- lapply(.t[.if], function(.x) {
+    tryCatch(.foceiPwTree(.x), error = function(e) {
+      # the hoisted names must not be the model's own
+      if (grepl("rx_pw[hp]", symengine::get_str(.x))) list(e = .x) else .foceiPwHoist(.x)
+    })
+  })
   if (any(!.if)) {
     .r <- c(list(list(e = Reduce(`+`, .t[!.if]))), .r)
   }
