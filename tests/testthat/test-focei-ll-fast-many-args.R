@@ -36,6 +36,27 @@ nmTest({
     expect_true(any(grepl("^rx_Lp2_", .lhs)))
     expect_false(any(grepl("^rx_f2_", .lhs)))
   })
+  test_that("the inner eta Hessian also splits more than five arguments", {
+    skip_on_cran()
+    .et <- c("ETA_1_", "ETA_2_")
+    .st <- paste0("s", 1:4)
+    .L <- symengine::S("-DV*exp(ETA_1_) - DV^2*exp(ETA_2_) - DV^3*s1 - DV^4*s2 - DV^5*s3 - DV^6*s4")
+    expect_gt(length(.foceiLapSplit(.L, c(.st, .et))$syms), 5L)
+    .D <- function(.e, .p) symengine::D(symengine::S(.e), symengine::S(.p))
+    .lines <- .foceiHdEta2Chain(
+      .L,
+      .st,
+      .et,
+      .D,
+      function(.e, .p, .q) .D(.D(.e, .q), .p),
+      function(.l) {
+        force(.l)
+        rxode2::rxFromSE(.l)
+      }
+    )
+    expect_false(is.null(.lines))
+    expect_true(any(grepl("^rx__d2pred_", .lines)))
+  })
   test_that("the split gives the same gradient as the plain build", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
