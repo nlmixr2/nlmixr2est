@@ -74,7 +74,8 @@ nmTest({
         .tp[.i] <- .tp[.i] + .h
         .tm[.i] <- .tm[.i] - .h
         (nlmixr2ObjGrad(.f, theta = .tp, omega = .om)$objective -
-          nlmixr2ObjGrad(.f, theta = .tm, omega = .om)$objective) / (2 * .h)
+          nlmixr2ObjGrad(.f, theta = .tm, omega = .om)$objective) /
+          (2 * .h)
       },
       numeric(1)
     )
