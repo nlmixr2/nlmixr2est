@@ -20,7 +20,8 @@ struct saemGainSet {
 //  - avg and mix count the iterations actually run, n = kiter - burnShift + 1:
 //    avg is 1 for n <= 300, then 1/(n - 300); mix is 1/n^mixExp (mixExp < 0: sa).
 //  - fim is avg, but starts averaging halfway through the EM phase when that comes
-//    first, so a run of 300 iterations or fewer still averages (#2331).
+//    first, so a short run still averages (#2331).  The midpoint is the planned one: a
+//    run stopped before it (autoStop, plateauStop, stop file) keeps its last draw.
 //  - saSplit stays 1 for the first 80% of the iterations run, then follows sa.
 // Every gain is 0 in the covariance phase (kiter >= niter), which freezes theta.
 static inline saemGainSet saemGains(unsigned int kiter, unsigned int nBurn,
