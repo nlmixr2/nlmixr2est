@@ -50,7 +50,10 @@ nmTest({
       expect_true(all(c("rx_llflat_THETA_1__", "rx_llflat_THETA_4__") %in% .lhs), info = .info)
       .f2 <- .fit(.d2)
       # and the M-step moves them
-      expect_false(isTRUE(all.equal(unname(.f2$theta[c("tka", "prop.sd")]), c(0.45, 0.2), tolerance = 1e-3)))
+      expect_false(
+        isTRUE(all.equal(unname(.f2$theta[c("tka", "prop.sd")]), c(0.45, 0.2), tolerance = 1e-3)),
+        info = .info
+      )
       expect_equal(.f$theta, .f2$theta, tolerance = 1e-3, info = .info)
     }
   })
