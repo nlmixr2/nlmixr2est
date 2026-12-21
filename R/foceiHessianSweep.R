@@ -478,9 +478,13 @@
 #' @return invisibly NULL
 #' @noRd
 .foceiHessianSweepPrepare <- function(ui, data) {
+  .serves <- FALSE
   if (.foceiHessianSweep() && .foceiHessianSweepOpt(ui)) {
     rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, data))
+    .serves <- .foceiHessianSweepServes(ui)
   }
+  # trust's "auto" reads the exact Hessian only on a fit the sweep serves (.trustOuterMethod())
+  rxode2::rxAssignControlValue(ui, "outerAutoExact", .serves)
   invisible(NULL)
 }
 

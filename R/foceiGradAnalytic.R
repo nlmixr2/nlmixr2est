@@ -984,6 +984,12 @@
       (.opt == "trust" && (.cur %in% c("analytic", "hybrid") || .auto)))
 }
 
+# Is the fit trust with outerTrustHessian = "auto" (BFGS whenever the sweep does not serve it)?
+.foceiOuterAutoTrust <- function(ui) {
+  .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
+  identical(rxode2::rxGetControl(ui, "outerOptTxt", ""), "trust") && (is.null(.cur) || identical(.cur, "auto"))
+}
+
 # Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +
 # `P2`) for a UI.  This is the persistent `..outer` sibling of the inner model:
 # it depends only on the model + direction set (NOT theta/eta/omega), so it is
@@ -1036,9 +1042,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
   # ("auto" keeps the minimal model without the sweep: the optimizer falls back to the BFGS update)
-  .autoTrust <- identical(rxode2::rxGetControl(.ui, "outerOptTxt", ""), "trust") &&
-    identical(rxode2::rxGetControl(.ui, "outerTrustHessian", "auto"), "auto")
-  if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs) && !.autoTrust) {
+  if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs) && !.foceiOuterAutoTrust(.ui)) {
     .plan$why <- paste0(
       "its model did not build (a dosing modifier that reads a direction together with steady-state doses, ",
       "ss = 2 doses, multiply records or equations that read time; or the model's tangent states are not closed)"

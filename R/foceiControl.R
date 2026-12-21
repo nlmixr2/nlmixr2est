@@ -117,6 +117,8 @@
   # what the data say the sweep Hessian needs (.foceiHessianSweepFacts()), and whether its decline was said
   "hessianSweepFacts",
   "hessianSweepSaid",
+  # whether trust's outerTrustHessian = "auto" reads the sweep's exact Hessian (.foceiHessianSweepPrepare())
+  "outerAutoExact",
   # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
   "adjointPassed",
   # TRUE when the data is censored: the ll() outer model then carries

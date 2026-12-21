@@ -899,4 +899,74 @@ nmTest({
       expect_lt(max(abs(.sweep - .main)) / max(abs(.main)), 1e-7)
     }
   })
+
+  test_that("by default a trust fit the sweep declines keeps BFGS: no exact Hessian, even on the full grid", {
+    skip_if_not(.foceiSweepEngine())
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .fit <- function(...) {
+      withr::with_options(list(nlmixr2est.outerHessianSweep = NULL), {
+        suppressMessages(suppressWarnings(nlmixr2(
+          one,
+          nlmixr2data::theo_sd,
+          "focei",
+          foceiControl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 3L,
+            fast = TRUE,
+            outerOpt = "trust",
+            maxOuterIterations = 3L,
+            rxControl = rxode2::rxControl(method = "dop853"),
+            ...
+          )
+        )))
+      })
+    }
+    # the minimal grid, and the full grid a conditional inner Hessian builds
+    for (.f in list(.fit(), .fit(innerHessian = "conditional"))) {
+      expect_false(isTRUE(.f$control$outerAutoExact))
+      expect_identical(.f$env$optReturn$hessianEvaluations, 0L)
+    }
+  })
+
+  test_that("the model key separates trust 'auto' from 'analytic' when the sweep is asked for", {
+    .ui <- function(h) {
+      .u <- rxode2::rxUiDecompress(rxode2::rxode2(function() {
+        ini({
+          tcl <- 1
+          eta.cl ~ 0.3
+          add.sd <- 0.7
+        })
+        model({
+          cl <- exp(tcl + eta.cl)
+          cl ~ add(add.sd)
+        })
+      }))
+      rxode2::rxAssignControlValue(.u, "outerOptTxt", "trust")
+      rxode2::rxAssignControlValue(.u, "outerTrustHessian", h)
+      .u
+    }
+    expect_true(.foceiOuterAutoTrust(.ui("auto")))
+    expect_true(.foceiOuterAutoTrust(.ui(NULL)))
+    expect_false(.foceiOuterAutoTrust(.ui("analytic")))
+  })
 })
