@@ -1426,6 +1426,17 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
   .a
 }
 
+#' Whether a SAEM fit's data has censored observations
+#'
+#' @param env fit environment
+#' @return `TRUE` when some row has a nonzero `CENS`
+#' @noRd
+.saemLinFimCensored <- function(env) {
+  .d <- env$origData
+  .n <- toupper(names(.d))
+  "CENS" %in% .n && any(.d[[which(.n == "CENS")[1]]] != 0, na.rm = TRUE)
+}
+
 #' Whether any subject is only softly classified
 #'
 #' @param w subject x component weights
@@ -1824,10 +1835,11 @@ calc.COV <- function(fit0) {
     .cross <- attr(.parts, "crossInfo")
     .varInfo <- NULL
     if (!is.null(.cross) && !is.null(.blocB)) {
-      if (.saemLinFimMixSoft(.mixW)) {
+      if (.saemLinFimMixSoft(.mixW) && !.saemLinFimCensored(.env)) {
         .varInfo <- list(C = .cross, B = attr(.parts, "varObsInfo"))
       } else {
-        # labels known: each subject is one Gaussian, the block-diagonal linFim
+        # labels known: each subject is one Gaussian, the block-diagonal linFim.
+        # A censored row has no Gaussian residual for the observed terms.
         .vi <- ncol(X) + seq_len(nrow(.blocB))
         .labelVar <- .labelVar[-.vi, -.vi, drop = FALSE]
       }
