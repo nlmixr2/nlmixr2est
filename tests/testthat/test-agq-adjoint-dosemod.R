@@ -142,6 +142,8 @@ nmTest({
     .r <- .grad(mod, dat, TRUE, fd = TRUE)
     expect_length(.r$msg, 0L)
     expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    # the nodes are swept on the plain node model, not on the full one
+    expect_true(isTRUE(.r$fit$env$foceiModel$outerNodeMeta$adj$plain))
     expect_lt(max(abs(.r$g - .r$fd)) / max(abs(.r$g)), 1e-5)
   }
   .expectGauss <- function(mod, dat) {
@@ -149,6 +151,7 @@ nmTest({
     .r0 <- .grad(mod, dat, FALSE)
     expect_length(.r$msg, 0L)
     expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    expect_true(isTRUE(.r$fit$env$foceiModel$outerNodeMeta$adj$plain))
     expect_equal(.r0$fit$env$nAdjSeeded, 0L)
     expect_equal(.r$g, .r0$g, tolerance = 1e-7)
   }
@@ -172,10 +175,11 @@ nmTest({
     .expectLl(.inf("rate", TRUE), .infData(-1))
   })
 
-  test_that("Gaussian AGQ adjoint: an eta in a modeled bioavailability, lag or duration is the forward gradient", {
+  test_that("Gaussian AGQ adjoint: an eta in a modeled bioavailability, lag, duration or rate is the forward gradient", {
     .skipAdj(ll = FALSE)
     .expectGauss(.oral(0, quote(eta.v), FALSE), .theo)
     .expectGauss(.oral(quote(eta.cl), quote(eta.v), FALSE), .theo)
     .expectGauss(.inf("dur", FALSE), .infData(-2))
+    .expectGauss(.inf("rate", FALSE), .infData(-1))
   })
 })
