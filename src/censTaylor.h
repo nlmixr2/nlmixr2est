@@ -220,9 +220,30 @@ struct CensKern {
   }
 };
 
+// log Phi(z) far in the lower tail, as a polynomial in z: -z^2/2 - log sqrt(2 pi) + log M(x), x = -z, with the
+// Mills ratio's asymptotic series M(x) = (1 - 1/x^2 + 3/x^4 - 15/x^6 ...)/x.  The ratio phi/Phi recurrence cancels
+// there (z + phi/Phi is tiny), and its higher derivatives lose every digit.
+static inline CensTay censTayLogPhiTail(const CensTay &z) {
+  CensTay x = censTayScale(z, -1.0);
+  const CensTay ix = censTayRecip(x), ix2 = censTayMul(ix, ix);
+  CensTay S(1.0), t(1.0);
+  const double x2 = x.c[0][0] * x.c[0][0];
+  // (asymptotic: summed to its smallest term, an error near exp(-x^2/2))
+  for (int k = 1; k < 64 && (2.0 * k - 1.0) < x2 && fabs(t.c[0][0]) > 1e-18; ++k) {
+    t = censTayScale(censTayMul(t, ix2), -(2.0 * k - 1.0));
+    S = censTayAdd(S, t);
+  }
+  CensTay ll = censTayAdd(censTayLog(S), censTayLog(x), -1.0);
+  ll = censTayAdd(ll, censTayMul(z, z), -0.5);
+  ll.c[0][0] -= M_LN_SQRT_2PI;
+  return ll;
+}
+
 // log cdf(z) as a polynomial
 static inline CensTay censTayLogCdf(const CensKern &K, const CensTay &z) {
-  const double z0 = z.c[0][0], lc = K.lcdf(z0);
+  const double z0 = z.c[0][0];
+  if (K.nu <= 0.0 && z0 < -7.0) return censTayLogPhiTail(z);
+  const double lc = K.lcdf(z0);
   if (!R_FINITE(lc)) return CensTay(log(DBL_MIN));   // finite_log_prob's clamp
   const double m = exp(K.lpdf(z0) - lc), qq = K.q(z0), q1 = K.dq(z0);
   const double m1 = m * (qq - m);
