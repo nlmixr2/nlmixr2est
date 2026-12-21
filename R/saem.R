@@ -1540,7 +1540,8 @@
 #' `[.cov + B S B', B S; S B', S]` with `S = .src[m, m]`: positive definite
 #' whenever `.cov` and `S` are, and its conditional block is `.cov` again.  A
 #' row `.src` reports as rank-deficient (`NA`) takes no part in `B` and is
-#' block-spliced as before.
+#' block-spliced as before.  A singular `S` (confounded `.miss` rows) uses its
+#' pseudo-inverse, with a note.
 #' @param .cov covariance conditional on `.miss`
 #' @param .src covariance carrying the `.miss` rows and their cross-terms
 #' @param .miss names to splice in (all present in `.src`)
@@ -1557,6 +1558,12 @@
     .s <- .src[.m, .m, drop = FALSE]
     .d <- sqrt(diag(.s))
     .sInv <- tryCatch(solve(.s / outer(.d, .d)) / outer(.d, .d), error = function(e) NULL)
+    if (is.null(.sInv) && all(is.finite(.s)) && all(.d > 0)) {
+      # confounded thetas without an eta: the pseudo-inverse keeps the joint
+      # covariance [B; I] S [B; I]' + .cov PSD, and the conditional block .cov
+      .sInv <- .saemPinvCor(.s, .d)
+      .covWarn("thetas without an eta are confounded (singular covariance block)")
+    }
   }
   if (is.null(.sInv) || !all(is.finite(.sInv))) {
     if (length(.m) > 0L && length(.r) > 0L) {
@@ -1579,6 +1586,20 @@
     .full <- .saemSpliceBlock(.full, .src, .rest)
   }
   .full
+}
+#' Pseudo-inverse of a covariance block, taken on the correlation scale
+#' @param .s symmetric covariance block
+#' @param .d its standard deviations (`sqrt(diag(.s))`)
+#' @return the Moore-Penrose inverse of `.s`
+#' @noRd
+.saemPinvCor <- function(.s, .d) {
+  .e <- eigen(.s / outer(.d, .d), symmetric = TRUE)
+  .keep <- .e$values > max(.e$values) * nrow(.s) * .Machine$double.eps
+  .v <- .e$vectors[, .keep, drop = FALSE]
+  .inv <- .v %*% (t(.v) / .e$values[.keep])
+  .inv <- .inv / outer(.d, .d)
+  dimnames(.inv) <- dimnames(.s)
+  .inv
 }
 #' Append parameters a SAEM covariance does not have as their own block
 #'
