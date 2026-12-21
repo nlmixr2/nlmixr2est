@@ -201,6 +201,9 @@ nmTest({
 
   test_that("a modeled lag time, and a bioavailability on an infusion: the sweep serves them and equals main's", {
     .skip()
+    # the engine fix (rxode2#2685, C++ only) sits on rxode2#2671, whose `model` formal is the marker
+    .sep <- .nmRxFun(".rxSensEventParams")
+    skip_if_not(!is.null(.sep) && "model" %in% names(formals(.sep)), "this rxode2 lacks rxode2#2685")
     # a modeled lag time on a bolus and on an infusion, a bioavailability that reads an eta on an infusion:
     # these were refused (engine status -4) and fell back to finite differences
     mk <- function(lines) {
