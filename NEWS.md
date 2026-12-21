@@ -146,6 +146,7 @@
 
 ## Bug fixes
 
+- `getSplitMuModel` no longer reuses a split model cached for a different `muRefCov` setting, so refitting one model with a changed control gets the matching covariate split (#2148).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)

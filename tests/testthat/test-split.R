@@ -194,4 +194,30 @@ nmTest({
 
     expect_true(identical(split$muRefDef[[2]], quote(rx__lcl <- lcl)))
   })
+
+  test_that("getSplitMuModel is not reused across a muRefCov change (#2148)", {
+    f <- function() {
+      ini({
+        tcl <- log(2)
+        tcl.wt <- 0.75
+        eta.cl ~ 0.1
+        add.sd <- 0.5
+      })
+      model({
+        cl <- exp(tcl + tcl.wt * WT + eta.cl)
+        ipre <- 10 * exp(-cl * t)
+        ipre ~ add(add.sd)
+      })
+    }
+    ui <- rxode2::rxUiDecompress(f())
+    ui$control <- list(muRefCov = TRUE)
+    .a <- ui$getSplitMuModel
+    ui$control <- list(muRefCov = FALSE)
+    .b <- ui$getSplitMuModel
+    ui$control <- list(muRefCov = TRUE)
+    .c <- ui$getSplitMuModel
+    expect_false(identical(.a$covKey, .b$covKey))
+    expect_identical(.a$covKey, .c$covKey)
+    expect_identical(.a$muRefDef, .c$muRefDef)
+  })
 })
