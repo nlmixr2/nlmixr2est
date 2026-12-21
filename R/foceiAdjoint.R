@@ -426,8 +426,6 @@
       .k <- as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 0L))
       if (identical(.k, 1L)) {
         "Laplace (nAGQ = 1) is not covered"
-      } else if (.k > 1L && isTRUE(x$facts$cens)) {
-        "censored observations are not covered with nAGQ > 1"
       } else if (.k > 1L && any(as.character(x$ui$predDfFocei$distribution) != "norm")) {
         "an ll() endpoint with nAGQ > 1 is not covered"
       }

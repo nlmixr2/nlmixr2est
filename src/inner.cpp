@@ -25449,10 +25449,10 @@ static void adjSeeds(const arma::mat &sd, int nOut, double *os) {
   for (arma::uword o = 0; o < sd.n_rows; ++o)
     for (int k = 0; k < nOut; ++k) os[(size_t)o * nOut + k] = sd(o, k);
 }
-// AGQ node: seeds (rho_f, rho_R) on (f, R)
+// AGQ node: seeds (rho_f, rho_R) on (f, R); a censored observation's rho is its censored density's
 static int adjCbSeedNode(const FoceiGradPooledSetup &G, const VaeOuterE &E, int nobs, double *outSeed, AdjSub &S) {
   if (E.R.min() <= foceiRFloor) return -1;
-  foceiAdjRho(E.f, S.y, E.R, S.K.rf, S.K.rR, S.rhoSum);
+  foceiAdjRho(E.f, S.y, E.R, S.K.rf, S.K.rR, S.rhoSum, S.cens, S.lim);
   arma::mat sd(nobs, G.adjNout, arma::fill::zeros);
   sd.col(0) = S.K.rf; sd.col(1) = S.K.rR;
   S.sigExpl.zeros(G.nsg);

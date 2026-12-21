@@ -443,12 +443,18 @@ bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
 // first-order sweep per node trajectory (seeds rho_f, rho_R); A : dHt is the log-determinant's seed set with A in
 // place of
 // Ht^-1.  See AGQ-ADJOINT.md.
+// A censored (M2/M3/M4) observation enters with the objective's censored density of (f, R) and its partials
 void foceiAdjRho(const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv, arma::vec& rf, arma::vec& rR,
-                 double& rho) {
+                 double& rho, const arma::ivec& censv, const arma::vec& limv) {
   arma::vec rff, rfR, rRR;
   foceiRhoPartials(fv, yv, Rv, rf, rR, rff, rfR, rRR);
-  rho = 0.0;
-  for (uword o = 0; o < fv.n_elem; o++) rho += 0.5 * (std::pow(yv[o] - fv[o], 2) / Rv[o] + std::log(Rv[o]));
+  const int n = (int)fv.n_elem;
+  arma::vec rho1 = 0.5 * (square(yv - fv) / Rv + log(Rv));
+  censObsPartials(censv, limv, fv, yv, Rv, n, rf, rR, rff, rfR, rRR, [&](int o, const double *cp) {
+    const double lim = limv.n_elem == (unsigned)n ? limv[o] : R_NegInf;
+    rho1[o] = -doCensNormal1((double)censv[o], yv[o], lim, -rho1[o], fv[o], Rv[o]);
+  });
+  rho = arma::accu(rho1);
 }
 // the log-determinant seed set of foceiAdjLd with A in place of Ht^-1 (Gauss-Newton determinant: no censoring)
 bool foceiAdjSeedsA(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::ivec& censv,

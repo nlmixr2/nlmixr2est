@@ -749,15 +749,16 @@
   objective.
 
 - `agqControl(adjointGrad = TRUE)` (or `foceiControl(nAGQ = k, adjointGrad = TRUE)`) forms the
-  gradient of the adaptive-quadrature objective (`nAGQ > 1`, Gaussian endpoints without
-  censoring, liblsoda) from rxode2's discrete adjoint, on top of the Laplace adjoint gradient.  Every
+  gradient of the adaptive-quadrature objective (`nAGQ > 1`, Gaussian endpoints, liblsoda) from rxode2's discrete adjoint, on top of the Laplace adjoint gradient.  Every
   quadrature node trajectory gets one backward sweep, the dependence of the node placement (the Cholesky
   factor of the determinant Hessian) on the parameters is one more seed set at the mode, and the mode
   enters through the same adjoint vector as in FOCEi.  The gradient equals the forward AGQ gradient up to
   the solver tolerance (2.5e-11 to 1.6e-8 at tolerance 1e-10).  It is exact but 1.1 to 3 times slower per
   gradient than the forward AGQ gradient on the models tried (the node solves carry the random-effect
   sensitivities too); it comes closer the more parameters have no random effect.  The route is opt-in and
-  the forward gradient stays the default.  `nAGQ = 1` is the Laplace route above; censored data, `agqCenter` other than
+  the forward gradient stays the default.  Censored observations (M2 / M3 / M4) enter every node with the censored
+  normal density of the prediction and variance, as in the objective (#1874).  `nAGQ = 1` is the Laplace route above;
+  `agqCenter` other than
   `"mode"`, a finite `agqLow` / `agqHi` and `cholSEOpt = TRUE` say why once and keep the forward gradient (finite
   differences for an `ll()` endpoint, which has no forward analytic gradient for `nAGQ > 1`).  A subject refused or not
   verified by the per-subject check in one of the solves makes the fit start again on the forward gradient, said once.
