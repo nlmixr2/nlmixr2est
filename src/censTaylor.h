@@ -285,6 +285,8 @@ static inline CensTay censTayLogCdfDiff(const CensKern &K, const CensTay &z1, co
   const double ld = logspace_sub(l1, l2);
   // indistinguishable cdfs: finite_log_prob clamps the term to a constant in likInner0
   if (!R_FINITE(ld)) return CensTay(log(DBL_MIN));
+  // both in the upper tail: |cdf(z1) - cdf(z2)| = |cdf(-z1) - cdf(-z2)|, whose cdfs are not near 1
+  if (z1.c[0][0] + z2.c[0][0] > 0.0) return censTayLogCdfDiff(K, censTayScale(z1, -1.0), censTayScale(z2, -1.0));
   CensTay tail;
   if (K.nu <= 0.0 && fmax(z1.c[0][0], z2.c[0][0]) < -7.0 && censTayLogPhiDiffTail(z1, z2, tail)) return tail;
   double g1[5], g2[5];
