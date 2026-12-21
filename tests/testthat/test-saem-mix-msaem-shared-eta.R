@@ -214,7 +214,7 @@ nmTest({
   .mixSsrData <- function(nEnd = 1L, cor = 0) {
     rxode2::rxWithSeed(42, {
       .n <- 40
-      .cl <- ifelse(rxode2::rxbinom(1, 0.5, n = .n) == 1, 2, 3.5) * exp(rxode2::rxnorm(0, 0.2, .n))
+      .cl <- ifelse(rxode2::rxbinom(1, 0.5, n = .n) == 1, 1.2, 6) * exp(rxode2::rxnorm(0, 0.2, .n))
       .tt <- .mixSsrTime
       .err <- function(sd) {
         .e <- numeric(length(.tt))
@@ -250,8 +250,8 @@ nmTest({
   .mixSsrMulti <- function() {
     ini({
       tka <- log(1.5)
-      tcl1 <- log(2)
-      tcl2 <- log(3.5)
+      tcl1 <- log(1.5)
+      tcl2 <- log(5)
       tv <- log(24)
       p1 <- 0.5
       eta.cl ~ 0.1
@@ -275,8 +275,8 @@ nmTest({
   .mixSsrAr <- function() {
     ini({
       tka <- log(1.5)
-      tcl1 <- log(2)
-      tcl2 <- log(3.5)
+      tcl1 <- log(1.5)
+      tcl2 <- log(5)
       tv <- log(24)
       p1 <- 0.5
       eta.cl ~ 0.1
@@ -299,12 +299,14 @@ nmTest({
     skip_on_cran()
     .d <- .mixSsrData(2L)
     .fim <- .mixSsrFit(.mixSsrMulti, .d, "fim")
+    # separated components, so each one's residual SSR differs
+    expect_gt(diff(sort(unname(.fim$theta[c("tcl1", "tcl2")]))), 0.8)
     .lin <- .mixSsrFit(.mixSsrMulti, .d, "linFim")
     expect_equal(.fim$covMethod, "fim")
     expect_equal(.lin$covMethod, "linFim")
     .se <- function(f) unname(f$parFixedDf[c("add.sd", "add.e"), "SE"])
     expect_true(all(is.finite(.se(.fim))))
-    # each endpoint's own residual score: 0.0123/0.0226 vs linFim 0.0123/0.0242
+    # each endpoint's own residual score
     expect_equal(.se(.fim), .se(.lin), tolerance = 0.15)
   })
 
@@ -312,6 +314,8 @@ nmTest({
     skip_on_cran()
     .d <- .mixSsrData(1L, cor = 0.6)
     .fim <- .mixSsrFit(.mixSsrAr, .d, "fim")
+    # separated components, so each one's residual SSR differs
+    expect_gt(diff(sort(unname(.fim$theta[c("tcl1", "tcl2")]))), 0.8)
     .lin <- .mixSsrFit(.mixSsrAr, .d, "linFim")
     expect_equal(.fim$covMethod, "fim")
     expect_equal(.lin$covMethod, "linFim")
