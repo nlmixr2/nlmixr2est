@@ -450,7 +450,7 @@ void foceiAdjRho(const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv, 
   foceiRhoPartials(fv, yv, Rv, rf, rR, rff, rfR, rRR);
   const int n = (int)fv.n_elem;
   arma::vec rho1 = 0.5 * (square(yv - fv) / Rv + log(Rv));
-  censObsPartials(censv, limv, fv, yv, Rv, n, rf, rR, rff, rfR, rRR, [&](int o, const double *cp) {
+  censObsPartials(censv, limv, fv, yv, Rv, n, rf, rR, rff, rfR, rRR, [&](int o, const double *) {
     const double lim = limv.n_elem == (unsigned)n ? limv[o] : R_NegInf;
     rho1[o] = -doCensNormal1((double)censv[o], yv[o], lim, -rho1[o], fv[o], Rv[o]);
   });
