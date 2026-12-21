@@ -670,14 +670,15 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
   }
   # a tte() endpoint's lag0()-carried variables need their definitions, which
   # the symengine prune drops (as for nlm, see .foceiLagDefs()); .lagDefs is
-  # computed above
+  # computed above.  They precede the ODEs, which may read an rxode2
+  # `rx_diffv<i>_` snapshot (#2284).
   .ret <- paste(
     c(
       #.s$..stateInfo["state"],
       #.lhs0,
       .preLhs,
-      .ddt,
       .lagDefs,
+      .ddt,
       ## DDE non-constant delay() pre-history: base past(state,tau)<-expr.  SAEM is
       ## gradient-free and builds .s without sensitivities, so re-inject the history
       ## (which the symengine interception dropped) from the stored rx__pastRhs_.
