@@ -116,6 +116,8 @@ nmTest({
       .res$g <- NULL
       .fit <- .muHessFit(.muHessModel, .est, outerOpt = .hook)
       expect_gt(.fit$env$nAnalyticGradDirect, 0L)
+      # the hook's gradient too: a declined profile falls back to finite differences
+      expect_equal(.fit$env$nFDGradFast, 0L)
       expect_length(.res$g, 5L)
       expect_lt(max(abs(.res$g - .res$f) / pmax(abs(.res$f), 1)), 5e-3, label = .est)
     }
@@ -144,6 +146,8 @@ nmTest({
     .res$g <- NULL
     .fit <- .muHessFit(.llModel, "mfocei", outerOpt = .hook)
     expect_gt(.fit$env$nAnalyticGradDirect, 0L)
+    # the hook's gradient too: a declined profile falls back to finite differences
+    expect_equal(.fit$env$nFDGradFast, 0L)
     expect_length(.res$g, 4L)
     expect_lt(max(abs(.res$g - .res$f) / pmax(abs(.res$f), 1)), 5e-3)
   })

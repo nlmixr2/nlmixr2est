@@ -25779,8 +25779,8 @@ static double foceiMuWeight(const FoceiMuCondition &c, int id) {
 }
 // The mu regression's fixed point M(p, b) = sum_i x_i w_i eta-hat_i = 0 in kernel space: bi, the kernel columns
 // of the regressed thetas b, and db = -M_b^-1 M (nb x np), whose columns at p are db/dp.  etaSens(id) is subject
-// id's d(eta-hat)/d(kernel parameter).  The irls weights are n1qn1's per-eta scales, not a function of the
-// parameters, so they are held.  nullptr on success (bi empty: nothing is regressed), else why not.
+// id's d(eta-hat)/d(kernel parameter).  The irls weights are n1qn1's per-eta scales, which follow the inner
+// search rather than the parameters smoothly, so they are held.  nullptr on success (bi empty: nothing is regressed), else why not.
 template <typename EtaSens>
 static const char *foceiMuProfileDb(const FoceiGradPooledSetup &g, int ns, int np, EtaSens etaSens,
                                     arma::uvec &bi, arma::mat &db) {
