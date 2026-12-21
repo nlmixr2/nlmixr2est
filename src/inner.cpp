@@ -25788,6 +25788,20 @@ static bool foceiMuKernelCols(const FoceiGradPooledSetup &g, const std::vector<F
   }
   return true;
 }
+// the bounds the M-step clamps condition c's theta to
+static void foceiMuBounds(const FoceiMuCondition &c, double &lo, double &hi) {
+  lo = R_NegInf;
+  hi = R_PosInf;
+  for (unsigned int g = 0; g < op_focei.muGroupN; ++g) {
+    if (c.col >= 0 || op_focei.muGroupTheta[g] != c.th || op_focei.muGroupThetaLower == NULL) continue;
+    lo = op_focei.muGroupThetaLower[g];
+    hi = op_focei.muGroupThetaUpper[g];
+  }
+  if (c.col >= 0 && op_focei.muGroupCovLower != NULL) {
+    lo = op_focei.muGroupCovLower[c.col];
+    hi = op_focei.muGroupCovUpper[c.col];
+  }
+}
 // condition k's weight on subject id's eta-hat: its covariate, over the eta's irls scale under muModel 2
 static double foceiMuWeight(const FoceiMuCondition &c, int id) {
   double w = c.col < 0 ? 1.0 : op_focei.muGroupCovData(getRxId(id), c.col);
@@ -25888,7 +25902,10 @@ static void numericGradMuProfile(double *theta, double *g) {
   for (int k = 0; k < nb && ok; ++k) {
     double &b = op_focei.fullTheta[cond[(size_t)k].th];
     const double cur = b, h = 1e-4 * (std::fabs(cur) + 1.0);
-    ok = muFdDiff(theta, cond, h, h, [&](double s) { b = cur + s; }, f0, M0, df, dM);
+    double lo, hi;
+    foceiMuBounds(cond[(size_t)k], lo, hi);
+    const double hp = hi - cur >= h ? h : 0.0, hm = cur - lo >= h ? h : 0.0;
+    ok = (hp > 0 || hm > 0) && muFdDiff(theta, cond, hp, hm, [&](double s) { b = cur + s; }, f0, M0, df, dM);
     if (!ok) break;
     fb[k] = df;
     Mb.col(k) = dM;
