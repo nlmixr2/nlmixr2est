@@ -212,6 +212,23 @@
   rxGt = function(a, b) as.numeric(a > b)
 )
 
+# the arguments of the step-function calls in `G` (a step must compare scale-invariant arguments)
+.foceiLapStepArgs <- function(G) {
+  .walk <- function(.e) {
+    .t <- symengine::get_type(.e)
+    if (.t %in% c("Symbol", "Integer", "RealDouble", "Rational", "Constant")) {
+      return(list())
+    }
+    .a <- unlist(lapply(symengine::get_args(.e), .walk), recursive = FALSE)
+    if (.t == "FunctionSymbol" && grepl("^rx(Leq|Lt|Geq|Gt)\\(", symengine::get_str(.e))) {
+      return(c(lapply(symengine::get_args(.e), identity), .a))
+    }
+    .a
+  }
+  .st <- .walk(G)
+  .st[!duplicated(vapply(.st, symengine::get_str, ""))]
+}
+
 #' Does `G` read the state `s` only through the product `s * prod(hid)`?
 #'
 #' The second level replaces `s` by `u / a`.  That is only safe when every `a` that `G` reads comes with `s`
@@ -238,6 +255,7 @@
     )
   }
   .eq <- .foceiLapIndicators(G)
+  .stepArgs <- .foceiLapStepArgs(G)
   .cm <- suppressWarnings(as.numeric(vapply(.eq, function(.e) symengine::get_str(symengine::get_args(.e)[[2L]]), "")))
   .rows <- if (length(.eq)) unique(.cm) else NA_real_
   .sy <- vapply(symengine::free_symbols(G), symengine::get_str, "")
@@ -251,6 +269,20 @@
       }
       .e0 <- .ev(.g, .v)
       for (.h in hid) {
+        for (.sa in .stepArgs) {
+          .a0 <- .ev(.sa, .v)
+          .a1 <- .ev(
+            symengine::subs(
+              symengine::subs(.sa, symengine::S(s), symengine::S(s) / symengine::S(1.7)),
+              symengine::S(.h),
+              symengine::S(.h) * symengine::S(1.7)
+            ),
+            .v
+          )
+          if (is.na(.a0) || is.na(.a1) || abs(.a1 - .a0) > 1e-8 * (1 + abs(.a0))) {
+            return(FALSE)
+          }
+        }
         .g1 <- symengine::subs(.g, symengine::S(s), symengine::S(s) / symengine::S(1.7))
         .g1 <- symengine::subs(.g1, symengine::S(.h), symengine::S(.h) * symengine::S(1.7))
         .e1 <- .ev(.g1, .v)
