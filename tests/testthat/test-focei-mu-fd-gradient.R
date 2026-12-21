@@ -54,7 +54,7 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     on.exit(Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID"), add = TRUE)
-    for (.est in c("mfoce", "mfocei")) {
+    for (.est in c("mfoce", "mfocei", "ifocei")) {
       .analytic <- .muFdFit(TRUE, est = .est)
       expect_gt(.analytic$fit$env$nMuProfileOn, 0L)
       expect_equal(.analytic$fit$env$nFDGradFast, 0L)
