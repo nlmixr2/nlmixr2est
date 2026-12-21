@@ -3339,6 +3339,15 @@ public:
     return ret;
   }
 
+  // each component's posterior mean phi; empty unless each component has its own
+  // chains (msaem has one eta per subject)
+  List get_mpostPhiMix() {
+    const bool own = mixSampleMethod != 1 && phiM_mix.n_elem == mpost_phi_mix.n_elem;
+    List ret(own ? mpost_phi_mix.n_elem : 0);
+    for (int j = 0; j < ret.size(); j++) ret[j] = wrap(mpost_phi_mix(j));
+    return ret;
+  }
+
   void inits(List x) {
     _saemItmax = as<int>(x["itmax"]);
     _saemTol = as<double>(x["tol"]);
@@ -8990,6 +8999,7 @@ SEXP saem_fit(SEXP xSEXP) {
     // per-subject informative-eta mask that get_eta() applies (1 = sampled)
     Named("etaUe") = saem.get_etaUe(),
     Named("etaMix") = saem.get_etaMix(),
+    Named("mpostPhiMix") = saem.get_mpostPhiMix(),
     Named("par_hist") = saem.get_par_hist(),
     Named("burnInfo") = saem.get_burnInfo(),
     Named("autoStop") = saem.get_autoStop(),

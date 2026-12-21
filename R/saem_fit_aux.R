@@ -1193,6 +1193,28 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
   .w
 }
 
+#' Each mixture component's posterior phi for the linearized FIM
+#'
+#' The parallel sampler keeps each component's etas; `mpost_phi` blends them by
+#' membership, which would linearize a softly classified subject away from
+#' either component's mode.  msaem has one eta per subject.
+#' @param fit saemFit fit
+#' @param hatPhi the fit's `mpost_phi`
+#' @param i1 phi1 (random-effect) columns
+#' @return list of one `hatPhi` per component
+#' @noRd
+.saemLinFimMixPhi <- function(fit, hatPhi, i1) {
+  .m <- fit$mpostPhiMix
+  .k <- ncol(fit$mixWeights)
+  if (length(.m) != .k) {
+    return(rep(list(hatPhi), .k))
+  }
+  lapply(.m, function(.p) {
+    hatPhi[, i1] <- .p[, i1]
+    hatPhi
+  })
+}
+
 #' Linearized-FIM parts of a mixture, each component weighted by membership
 #'
 #' The fit's assignment (`mixIcov`) is built after the covariance, so without
@@ -1200,14 +1222,16 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 #' subject contributes `w_ik` of its information under component `k`.
 #' @param w subject x component weights, `.saemLinFimMixW()`
 #' @param cfg saem configuration
-#' @param linParts function(cfg) giving the per-subject parts under `cfg$opt`
+#' @param linParts function(cfg, hat.phi) giving the per-subject parts under
+#'   `cfg$opt`, linearized at `hat.phi`
+#' @param phiK list of each component's `hat.phi`, `.saemLinFimMixPhi()`
 #' @return list of parts, as `linParts()` returns them
 #' @noRd
-.saemLinFimMixParts <- function(w, cfg, linParts) {
+.saemLinFimMixParts <- function(w, cfg, linParts, phiK) {
   unlist(
     lapply(seq_len(ncol(w)), function(k) {
       cfg$opt$mixest <- rep(k, nrow(w))
-      .p <- linParts(cfg)
+      .p <- linParts(cfg, phiK[[k]])
       lapply(seq_along(.p), function(i) {
         .b <- .p[[i]]$b
         list(x = sqrt(w[i, k]) * .p[[i]]$x, b = if (is.null(.b)) NULL else w[i, k] * .b)
@@ -1290,7 +1314,6 @@ calc.COV <- function(fit0) {
 
   saem.cfg$opt <- .saemDopredOpt(saem.cfg, .env)
 
-  dphi <- cutoff(abs(phi) * 1e-4, 1e-10)
   .propZero <- .saemPropZero(saem.cfg)
   # An ll() endpoint has no mean to linearize and no residual variance -- dopred()
   # returns the log-density itself -- so those rows contribute the observed
@@ -1365,8 +1388,10 @@ calc.COV <- function(fit0) {
   if (.anyLL && length(.resNames) > 0L) {
     .doVar <- FALSE
   }
-  # the per-subject information parts, linearized under cfg$opt
-  .linParts <- function(cfg) {
+  # the per-subject information parts, linearized at hat.phi under cfg$opt
+  .linParts <- function(cfg, hat.phi) {
+    phi <- hat.phi
+    dphi <- cutoff(abs(phi) * 1e-4, 1e-10)
     f1 <- sapply(1:nphi, function(j) {
       phi[, j] <- hat.phi[, j] + dphi[, j]
       ret <- .Call(
@@ -1434,7 +1459,11 @@ calc.COV <- function(fit0) {
       .saemGaussSubjectPart(i, ix, DF, g, omega, nphi, i1, saem.cfg$Mcovariables, cov.est.ix, .v)
     })
   }
-  .parts <- if (is.null(.mixW)) .linParts(saem.cfg) else .saemLinFimMixParts(.mixW, saem.cfg, .linParts)
+  .parts <- if (is.null(.mixW)) {
+    .linParts(saem.cfg, hat.phi)
+  } else {
+    .saemLinFimMixParts(.mixW, saem.cfg, .linParts, .saemLinFimMixPhi(fit, hat.phi, i1))
+  }
   X <- do.call("rbind", lapply(.parts, `[[`, "x"))
   ret <- .nlmixr2RobustCov(X)
   if (.doVar) {

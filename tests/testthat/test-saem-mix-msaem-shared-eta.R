@@ -123,6 +123,8 @@ nmTest({
         )
       )))
       expect_equal(.fit$covMethod, "linFim", label = .m)
+      # each component is linearized at its own posterior; msaem has one eta
+      expect_length(.fit$env$saem$mpostPhiMix, if (.m == "parallel") 2L else 0L)
       # each subject linearized under its own component: close to the FIM SEs
       expect_equal(unname(.fit$parFixedDf[c("tcl1", "tcl2"), "SE"]), c(0.057, 0.049), tolerance = 0.1, label = .m)
     }
