@@ -290,6 +290,10 @@ nmTest({
     .fd <- .lagFd(.diffMod, .s$..inner, "ETA", seq_len(.s$..maxEta))
     expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
     expect_true(all(.fd$fd[.fd$v == "rx_pred_"] > 0))
+    # so does the optimized inner model a fit compiles
+    .opt <- suppressMessages(rxode2::rxOptExpr(.s$..inner, "inner"))
+    .fd <- .lagFd(.diffMod, .opt, "ETA", seq_len(.s$..maxEta))
+    expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
     # the pred/table model defines the snapshot before rx_pred_ reads it
     .pred <- strsplit(.s$..pred, "\n")[[1]]
     expect_lt(grep("^rx_diff0v1_c0=", .pred), grep("^rx_pred_=", .pred))
@@ -589,6 +593,16 @@ nmTest({
     )
     expect_gt(max(abs(.orig$eff)), 0.1)
     expect_equal(.tab$eff, .orig$eff, tolerance = 1e-8)
+    # and so does the fit's model
+    .fitM <- rxode2::rxSolve(
+      .ui$saemModel,
+      c(tlh = -2 + 0.1, tke = -1),
+      .d,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    expect_equal(.fitM$eff, .orig$eff, tolerance = 1e-8)
     expect_equal(.tab$haz, .orig$haz, tolerance = 1e-8)
   })
 
