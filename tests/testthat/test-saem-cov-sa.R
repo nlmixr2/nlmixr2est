@@ -1133,6 +1133,15 @@ nmTest({
       expect_equal(.full["om.a", "om.a"], 0.5)
       expect_true(all(is.na(.full[c("a", "t1", "t2"), ])))
     }
+    # a theta without an eta that the design does not move has no SE, and leaves
+    # the others marginal over the tie
+    .x0 <- cbind(.x, t0 = 0)
+    .src <- .nlmixr2RobustCov(.x0)
+    dimnames(.src) <- list(colnames(.x0), colnames(.x0))
+    attr(.src, "linR") <- .saemLinR(.x0)
+    expect_warning(.full <- .saemSpliceConditional(.cond, .src, c("t1", "t2", "t0")), "a, t1, t2")
+    expect_equal(.full["k", "k"], .truth, tolerance = 1e-8)
+    expect_true(all(is.na(.full["t0", ])))
   })
 
   test_that(".covJacobian() keeps an NA row to itself (#2326)", {

@@ -1110,6 +1110,10 @@
   # .free indexes the FULL mixture set; the appended block is only the estimated
   # subset, so place it by its own position
   .out[.n + seq_along(.mp), .n + seq_along(.mp)] <- .blk
+  # an unidentified (NA) row stays a whole NA row (.covGuardPartial())
+  .bad <- is.na(diag(.out))
+  .out[.bad, ] <- NA_real_
+  .out[, .bad] <- NA_real_
   .nm <- c(rownames(.cov), .mp)
   dimnames(.out) <- list(.nm, .nm)
   assign("cov", .out, envir = env)
