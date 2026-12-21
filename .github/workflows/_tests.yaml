@@ -72,6 +72,8 @@ jobs:
       # in-process (see the thread policy in tests/testthat.R).
       - name: Run tests
         shell: Rscript {0}
+        env:
+          NLMIXR2EST_FIXTURE_DIR: tests/testthat/fixtures
         run: |
           .filter <- Sys.getenv("SHARD_FILTER")
           if (identical(.filter, "^$")) {

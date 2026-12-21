@@ -205,9 +205,9 @@ Fit results are `nlmixr2FitData` objects (a data frame subclass). Post-fit acces
 
 ### Test fixtures
 
-`tests/testthat/helper-zzz-fits.R` pre-fits models and caches them so individual test files can reference fitted objects without re-running estimation. Fixture `.rds` files live in `tests/testthat/fixtures/`.
+`tests/testthat/helper-zzz-fits.R` pre-fits models and caches them so individual test files can reference fitted objects without re-running estimation. Fixture `.rds` files live in `tools::R_user_dir("nlmixr2est", "cache")/test-fits` (override with `NLMIXR2EST_FIXTURE_DIR`; CI sets it to `tests/testthat/fixtures/`).
 
-The cache key hashes all of `R/` + `src/`, so ANY source edit invalidates every fixture.
+The cache key hashes all of `R/` + `src/` plus the installed nlmixr2est/rxode2 builds, so ANY source edit invalidates every fixture.
 There is no locking around it -- `file.exists()` -> load, else compute and write -- so
 running the suite with parallel workers against a COLD cache makes every worker compute
 the same fits and race on the same `.rds` writes. Warm the cache with one serial run

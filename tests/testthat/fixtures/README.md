@@ -49,7 +49,11 @@ Static, checked-in reference data that must survive cache clearing belongs in
 
 To clear the cache and force recomputation:
 ```bash
-rm -rf tests/testthat/fixtures/*.rds
+rm -rf tests/testthat/fixtures/*.rds ~/.cache/R/nlmixr2est/test-fits
 ```
+
+By default the fit cache lives in `tools::R_user_dir("nlmixr2est", "cache")/test-fits`
+(a session temp dir under `R CMD check`); set `NLMIXR2EST_FIXTURE_DIR` to put it elsewhere
+(CI points it at `tests/testthat/fixtures` so its cache step finds the files).
 
 Caches will be automatically recreated on the next test run.
