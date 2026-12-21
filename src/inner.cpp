@@ -1061,6 +1061,7 @@ struct focei_options {
   int nMuProfileOff = 0;    // # analytic gradients left unprofiled: a single M-step cycle
   int nMuProfileOn = 0;     // # analytic gradients profiled through the M-step
   int nMuProfileHess2 = 0;  // # outer Hessians with the profile's (d2b/dp2)' g_b term
+  int nMuProfileHess2Off = 0; // # outer Hessians that left it out (no g_b or eta2 at that point)
   int nMuProfileFd = 0;     // # finite-difference gradients profiled through the M-step
   int nMuProfileFdOff = 0;  // # finite-difference gradients the profile could not difference
   int warnedAnalyticFallback = 0; // one-time FD-fallback warning latch
@@ -14343,6 +14344,7 @@ Environment foceiOuter(Environment e){
   op_focei.nMuProfileOff=0;
   op_focei.nMuProfileOn=0;
   op_focei.nMuProfileHess2=0;
+  op_focei.nMuProfileHess2Off=0;
   op_focei.nMuProfileFd=0;
   op_focei.nMuProfileFdOff=0;
   op_focei.warnedAnalyticFallback=0;
@@ -17616,6 +17618,7 @@ void foceiFinalizeTables(Environment e){
       // fast or not: the finite-difference gradient is profiled too
       e["nMuProfileFd"] = IntegerVector::create(op_focei.nMuProfileFd);
       e["nMuProfileHess2"] = IntegerVector::create(op_focei.nMuProfileHess2);
+      e["nMuProfileHess2Off"] = IntegerVector::create(op_focei.nMuProfileHess2Off);
       e["nMuProfileFdOff"] = IntegerVector::create(op_focei.nMuProfileFdOff);
       // Inner restarts ranked on the marginal objective, and how often that
       // ordered them differently from the inner objective.  Not gated on mceta:
@@ -34590,6 +34593,8 @@ static bool foceiHessianMuProfile(const FoceiGradPooledSetup &g, const std::vect
   if (!gb.is_empty() && foceiHessianMuSecond(modeSens2, Mb, gb, (int)information.n_cols, D)) {
     information -= D;
     op_focei.nMuProfileHess2++;
+  } else {
+    op_focei.nMuProfileHess2Off++;
   }
   arma::mat ip = information + information.cols(bi) * db;
   arma::mat jac = ip + db.t() * ip.rows(bi);
