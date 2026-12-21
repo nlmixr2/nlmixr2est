@@ -54,10 +54,6 @@ NULL
     censoring = function(x) {
       # censored observations of a Gaussian endpoint are scored by the censored normal density of (f, r)
       if (isTRUE(x$facts$cens)) {
-        # the plain AGQ node model carries no censoring outputs
-        if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 1L)) > 1L) {
-          return("censored observations are not covered with nAGQ > 1")
-        }
         .pd <- x$ui$predDfFocei
         if (!all(.pd$distribution %in% c("norm", "dnorm")) || !all(.pd$transform == "untransformed")) {
           "censored observations (CENS / LIMIT) of a non-Gaussian or transformed endpoint are not covered"
@@ -343,8 +339,12 @@ NULL
     )
   }
   .adj <- if (plain) {
-    # the states-only node model of an AGQ gradient: the base states, no tangents, no sigma, the output L alone
+    # the states-only node model of an AGQ gradient: the base states, no tangents, no sigma, the output L alone (and
+    # the censored density's arguments f and r)
     .outsP <- c(rx_predf_ = .toRx(.pred))
+    if (isTRUE(split$facts$cens)) {
+      .outsP <- c(.outsP, .outs[c("rx_cf_", "rx_cr_")])
+    }
     .foceiAdjointBody(
       paste(
         c(.baseOde, .dose, .s1, .icL[!grepl("rx__sens_|rx_sg_", .icL)], paste0(names(.outsP), "=", .outsP)),
@@ -406,6 +406,13 @@ NULL
   .lhs <- rxode2::rxModelVars(.augMod)$lhs
   if (!plain) {
     .adj$lap <- list(kap = match("rx_lkap_", .lhs) - 1L)
+  }
+  if (plain && isTRUE(split$facts$cens)) {
+    .ic <- match(c("rx_cf_", "rx_cr_"), .lhs)
+    if (anyNA(.ic) || .ic[2L] != .ic[1L] + 1L) {
+      return(.foceiAnalyticNote("the censoring outputs of the adjoint model are not in order"))
+    }
+    .adj$nodeCens <- .ic[1L] - 1L
   }
   if (!plain && isTRUE(split$facts$cens)) {
     .ic <- match(names(.outs)[-seq_len(.q + 2L)], .lhs)

@@ -789,6 +789,7 @@ struct focei_options {
   std::vector<double> adjTolTight[3];
   // AGQ adjoint: subject-node solves that needed rxode2's reversal check and were re-solved on the checked model
   int nAgqZNode = 0;
+  int nAgqPlainNode = 0;   // AGQ adjoint: node rounds solved on the plain (states-only) node model
   std::vector<int> adjChkFailedIds;   // the subjects counted in nAdjChkFailed (0-based), named in the one message
   int warnedAdjCheck = 0;      // the per-fit message was given
   // Subjects whose augmented solve produced a non-finite read and was RESCUED by the
@@ -9730,6 +9731,8 @@ struct FoceiGradPooledSetup : OuterCols {
   // and their contractions kappa_f, kappa_r follow it (outputs q + 2 .. 3 q + 5)
   bool lapOn = false;
   int lapKap = -1, lapCens = -1;
+  // the censored columns read from lapCens on (the AGQ plain node model: f and r alone) and the adjoint output of f
+  int lapCensW = 0, lapCensOut = -1;
 
   // Sibling augmented model: the order-2 gradient model is `*this`, the order-1 AGQ node
   // model is colsNode.  (ll() differences through `innerHess2`, whose rx__d2pred_ block is
@@ -10136,20 +10139,26 @@ static void loadGradPooledSetupAdjLap(List st, FoceiGradPooledSetup &G) {
   G.lapKap = as<int>(st["lapKap"]);
   if (st.containsElementNamed("lapCens") && Rf_length(st["lapCens"]) == 1) G.lapCens = as<int>(st["lapCens"]);
   G.lapOn = G.lapKap >= 0 && G.adjNout == (G.lapCens >= 0 ? 3 * G.neta + 6 : G.neta + 2);
+  if (G.lapCens >= 0) { G.lapCensW = 4 + 2 * G.neta; G.lapCensOut = G.neta + 2; }
 }
 // the plain node model of an AGQ adjoint gradient: a copy of this setup with its own companion and columns
 static void loadGradPooledNodeAdj(const List &st, FoceiGradPooledSetup &G) {
   if (!G.adjOn || !G.hasNode || !st.containsElementNamed("nodeAdj") || Rf_isNull(st["nodeAdj"])) return;
-  // the plain node model carries no censoring outputs (a censored fit declines in R)
-  if (G.lapCens >= 0) return;
+  const List na = as<List>(st["nodeAdj"]);
+  // a censored fit: the plain node model carries f and r (outputs 1 and 2, after L)
+  const int nodeCens = na.containsElementNamed("lapCens") && Rf_length(na["lapCens"]) == 1 ? as<int>(na["lapCens"]) : -1;
+  if (G.lapCens >= 0 && nodeCens < 0) return;
   auto N = std::make_shared<FoceiGradPooledSetup>(G);
   N->nodeG.reset();
   N->lapKap = -1;   // nor kappa: the outer model's column would read another output of the node model
+  N->lapCens = G.lapCens >= 0 ? nodeCens : -1;
+  N->lapCensW = G.lapCens >= 0 ? 2 : 0;
+  N->lapCensOut = G.lapCens >= 0 ? 1 : -1;
   static_cast<OuterCols &>(*N) = G.colsNode;
   N->adjOn = false;
   N->adjBlk.clear();
-  loadAdjFields(as<List>(st["nodeAdj"]), *N);
-  if (N->adjOn && N->adjNp == G.adjNp) G.nodeG = N;
+  loadAdjFields(na, *N);
+  if (N->adjOn && N->adjNp == G.adjNp && (N->lapCens < 0 || N->adjNout == 3)) G.nodeG = N;
 }
 static bool adjEngineLoaded() {
   return nmAdjLayout != NULL && nmAdjLayoutSwap != NULL && nmAdjJacSet != NULL &&
@@ -14405,7 +14414,7 @@ Environment foceiOuter(Environment e){
   op_focei.nAdjChkSticky=0;
   for (std::vector<double> &tight : op_focei.adjTolTight) tight.clear();
   op_focei.nAdjChkSolve=0; op_focei.nAdjChkResolve=0;
-  op_focei.nAgqZNode=0;
+  op_focei.nAgqZNode=0; op_focei.nAgqPlainNode=0;
   op_focei.adjChkFailedIds.clear(); op_focei.outerFdFitTol=0;
   op_focei.nOuterSolveRelaxed=0;
   solveCountsReset();
@@ -17099,6 +17108,7 @@ static void foceiFinalizeAdjCounts(Environment e) {
   }
   adjChkWarnCost();
   e["nAgqZNode"] = IntegerVector::create(op_focei.nAgqZNode);
+  e["nAgqPlainNode"] = IntegerVector::create(op_focei.nAgqPlainNode);
   if (op_focei.nAgqZNode > 0) {
     Rcpp::message(Rcpp::CharacterVector::create(
       "adjointGrad: " + std::to_string(op_focei.nAgqZNode) +
@@ -22617,6 +22627,7 @@ struct AdjSub {
   // censored fit: (f, r, df/deta, dr/deta, kappa_f, kappa_r) per observation; the censored density's partials
   arma::mat cz, rho;
   std::vector<char> isCens; // observations scored by the censored density
+  arma::vec censLl;         // their censored log-density (an AGQ node's value)
   std::shared_ptr<OdeSwapCmtScope> cmtHold;
 };
 // What a seeded solve is for: eta-hat's gradient (q Hessian-row sets and the gradient set in one backward pass),
@@ -23526,7 +23537,9 @@ static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma
 // two-component g = (f, r)), and the observation's score row in E.a.
 static void lapCensObs(const FoceiGradPooledSetup &G, rx_solving_options_ind *ind, int nobs, VaeOuterE &E, AdjSub &S) {
   const int neta = G.neta;
+  const bool rows = (int)S.cz.n_cols >= 4 + 2 * neta;   // the eta derivatives of f and r (not on an AGQ node)
   S.rho.zeros(nobs, 9);
+  S.censLl.zeros(nobs);
   S.isCens.assign((size_t)nobs, 0);
   int ko = 0;
   for (int q = 0; q < getIndNallTimes(ind) && ko < nobs; ++q) {
@@ -23541,7 +23554,9 @@ static void lapCensObs(const FoceiGradPooledSetup &G, rx_solving_options_ind *in
       censNormalPartials(cens, getIndDv(ind, kk), lim, f, r, 3, cp);
       for (int c = 0; c < 9; ++c) S.rho(ko, c) = cp[c];
       S.isCens[(size_t)ko] = 1;
-      for (int l = 0; l < neta; ++l) E.a(ko, l) = -(cp[0] * S.cz(ko, 2 + l) + cp[1] * S.cz(ko, 2 + neta + l));
+      S.censLl[ko] = doCensNormal1((double)cens, getIndDv(ind, kk), lim, E.f[ko], f, r);
+      if (rows)
+        for (int l = 0; l < neta; ++l) E.a(ko, l) = -(cp[0] * S.cz(ko, 2 + l) + cp[1] * S.cz(ko, 2 + neta + l));
     }
     ko++;
   }
@@ -23555,7 +23570,7 @@ static bool lapReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   E.nobs = nobs;
   S.csVal.zeros(G.adjScale.size());
   S.kap.zeros(nobs);
-  if (G.lapCens >= 0) S.cz.zeros(nobs, 4 + 2 * G.neta);
+  if (G.lapCens >= 0) S.cz.zeros(nobs, G.lapCensW);
   std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(X.slot)));
   std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
     if (G.lapKap >= 0) S.kap[ko] = l[G.lapKap];
@@ -23653,49 +23668,64 @@ static bool lapObsSeedable(int cSub, int nobs, const VaeOuterE &E, const AdjSub 
   }
   return true;
 }
+// The weights W of the contracted model in this solve: the caller's (an AGQ mode: -A), or Hn^-1 / 2 (the Laplace
+// gradient itself); empty when the subject has none
+static arma::mat lapWOf(const AdjMode &M, int cSub, const AdjSub &S, int neta) {
+  arma::mat Wm;
+  if (M.lapW != nullptr) {
+    if ((int)M.lapW->n_rows <= cSub || (int)M.lapW->n_cols != neta * (neta + 1) / 2) return Wm;
+    Wm.set_size(neta, neta);
+    int c = 0;
+    for (int l = 0; l < neta; ++l)
+      for (int k = 0; k <= l; ++k) Wm(k, l) = Wm(l, k) = (*M.lapW)(cSub, c++);
+  } else if ((int)S.Hi.n_rows == neta) {
+    Wm = 0.5 * S.Hi;
+  }
+  return Wm;
+}
 // The log-determinant seeds of a censored observation: tr(W d2l/deta2) with l = -rho(f, r), differentiated in its
-// arguments
-static void lapSeedCensLogDet(const AdjSub &S, int o, int neta, double *sL) {
+// arguments; the outputs of f, r, df/deta, dr/deta, kappa_f, kappa_r start at c
+static void lapSeedCensLogDet(const AdjSub &S, const arma::mat &Wm, int o, int neta, int c, double *sL) {
   const double rff = S.rho(o, 2), rfr = S.rho(o, 3), rrr = S.rho(o, 4);
   const arma::rowvec af = S.cz.row(o).cols(2, 1 + neta), ar = S.cz.row(o).cols(2 + neta, 1 + 2 * neta);
-  const arma::rowvec Waf = 0.5 * af * S.Hi, War = 0.5 * ar * S.Hi;
+  const arma::rowvec Waf = af * Wm, War = ar * Wm;
   const double qff = arma::dot(Waf, af), qfr = arma::dot(Waf, ar), qrr = arma::dot(War, ar);
   const double kf = S.cz(o, 2 + 2 * neta), kr = S.cz(o, 3 + 2 * neta);
   const double rfff = S.rho(o, 5), rffr = S.rho(o, 6), rfrr = S.rho(o, 7), rrrr = S.rho(o, 8);
-  sL[neta + 2] -= rfff * qff + 2.0 * rffr * qfr + rfrr * qrr + rff * kf + rfr * kr;
-  sL[neta + 3] -= rffr * qff + 2.0 * rfrr * qfr + rrrr * qrr + rfr * kf + rrr * kr;
+  sL[c] -= rfff * qff + 2.0 * rffr * qfr + rfrr * qrr + rff * kf + rfr * kr;
+  sL[c + 1] -= rffr * qff + 2.0 * rfrr * qfr + rrrr * qrr + rfr * kf + rrr * kr;
   for (int l = 0; l < neta; ++l) {
-    sL[neta + 4 + l] = -2.0 * (rff * Waf[l] + rfr * War[l]);
-    sL[2 * neta + 4 + l] = -2.0 * (rfr * Waf[l] + rrr * War[l]);
+    sL[c + 2 + l] = -2.0 * (rff * Waf[l] + rfr * War[l]);
+    sL[c + 2 + neta + l] = -2.0 * (rfr * Waf[l] + rrr * War[l]);
   }
-  sL[3 * neta + 4] = -S.rho(o, 0);
-  sL[3 * neta + 5] = -S.rho(o, 1);
+  sL[c + 2 + 2 * neta] = -S.rho(o, 0);
+  sL[c + 3 + 2 * neta] = -S.rho(o, 1);
 }
-// A censored observation: the score and its rows from the censored density of (f, r) (outputs neta + 2, neta + 3,
-// then df/deta_l and dr/deta_l, then kappa_f and kappa_r)
-static void lapSeedCens(const AdjSub &S, int o, int neta, int nRow, int sets, int nobs, int nOut, double *outSeed,
-                        double *sL) {
+// A censored observation: the score and its rows from the censored density of (f, r) (outputs c, c + 1, then
+// df/deta_l and dr/deta_l, then kappa_f and kappa_r; an AGQ node model has f and r alone)
+static void lapSeedCens(const AdjSub &S, const arma::mat &Wm, int o, int neta, int c, int nRow, int sets, int nobs,
+                        int nOut, double *outSeed, double *sL) {
   const double rf = S.rho(o, 0), rr = S.rho(o, 1), rff = S.rho(o, 2), rfr = S.rho(o, 3), rrr = S.rho(o, 4);
-  if (sets & 2) { sL[neta + 2] = -rf; sL[neta + 3] = -rr; }
-  if ((sets & 4) && (int)S.Hi.n_rows == neta) lapSeedCensLogDet(S, o, neta, sL);
+  if (sets & 2) { sL[c] = -rf; sL[c + 1] = -rr; }
+  if ((sets & 4) && (int)Wm.n_rows == neta) lapSeedCensLogDet(S, Wm, o, neta, c, sL);
   for (int l = 0; l < nRow; ++l) {
     double *sl = outSeed + ((size_t)l * nobs + o) * nOut;
     const double af = S.cz(o, 2 + l), ar = S.cz(o, 2 + neta + l);
-    sl[neta + 2] = -(rff * af + rfr * ar);
-    sl[neta + 3] = -(rfr * af + rrr * ar);
-    sl[neta + 4 + l] = -rf;
-    sl[2 * neta + 4 + l] = -rr;
+    sl[c] = -(rff * af + rfr * ar);
+    sl[c + 1] = -(rfr * af + rrr * ar);
+    sl[c + 2 + l] = -rf;
+    sl[c + 2 + neta + l] = -rr;
   }
 }
 // The seeds of the neta + 1 output sets (the observations that are constants of the objective get none)
-static void lapSeedAll(const AdjSub &S, const std::vector<char> &flat, int neta, int nRow, int nSet, int sets,
-                       int nobs, int nOut, double *outSeed) {
+static void lapSeedAll(const AdjSub &S, const arma::mat &Wm, int cOut, const std::vector<char> &flat, int neta,
+                       int nRow, int nSet, int sets, int nobs, int nOut, double *outSeed) {
   std::fill(outSeed, outSeed + (size_t)nSet * nobs * nOut, 0.0);
   for (int o = 0; o < nobs; ++o) {
     if (lapIsFlat(flat, o)) continue;
     const bool cs = (size_t)o < S.isCens.size() && S.isCens[(size_t)o];
     double *sL = outSeed + ((size_t)nRow * nobs + o) * nOut;   // the L / kappa set
-    if (cs) { lapSeedCens(S, o, neta, nRow, sets, nobs, nOut, outSeed, sL); continue; }
+    if (cs) { lapSeedCens(S, Wm, o, neta, cOut, nRow, sets, nobs, nOut, outSeed, sL); continue; }
     for (int l = 0; l < nRow; ++l) outSeed[((size_t)l * nobs + o) * nOut + 1 + l] = 1.0;
     if (sets & 2) sL[0] = 1.0;
     if (sets & 4) sL[1 + neta] = 1.0;
@@ -23734,7 +23764,7 @@ static int lapCb0Seed(int cSub, int nobs, int nBase, int np, double *outSeed, co
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
   const std::vector<char> &flat = lapFlatOf(cSub);
   if (!lapObsSeedable(cSub, nobs, E, S, flat, dbg)) return -1;
-  lapSeedAll(S, flat, neta, nRow, nSet, sets, nobs, G.adjNout, outSeed);
+  lapSeedAll(S, lapWOf(X.mode, cSub, S, neta), G.lapCensOut, flat, neta, nRow, nSet, sets, nobs, G.adjNout, outSeed);
   // the Laplace gradient itself: the weights of the model are Hn^-1 / 2, so the Hessian-row adjoints on the model
   // states are the combination Hn of the log-determinant adjoints the last set carries on the tangent blocks
   // (w_k = sum_l Hn_kl rho_l): the engine does not sweep them (nlmixr2est.adjointLaplaceRho = FALSE: it does)
@@ -24211,13 +24241,15 @@ static void agqNodeSelect(const FoceiGradPooledSetup &G, rx_solving_options *op,
   N.Gn = &G;
   if (G.nodeG != nullptr && odeSwapCanPool(odeSlotOuterNode) == odeDenyNone && rxOuterNode.calc_lhs != NULL &&
       odeSwapCheckLhsWidth(odeSlotOuterNode, &rxOuterNode, rx, op) &&
-      outerColsWithin(*G.nodeG, odeSwapNlhs(odeSlotOuterNode)) && getenv("NLMIXR2EST_AGQ_ZNODES") == NULL) {
+      outerColsWithin(*G.nodeG, odeSwapNlhs(odeSlotOuterNode)) &&
+      G.nodeG->lapCens + G.nodeG->lapCensW <= odeSwapNlhs(odeSlotOuterNode) && getenv("NLMIXR2EST_AGQ_ZNODES") == NULL) {
     N.Gn = G.nodeG.get();
     N.slot = odeSlotOuterNode;
     N.fns = &rxOuterNode;
     N.batch.reset(new OdeSwapEsBatch(odeSlotOuterNode));
   }
   N.plain = N.slot == odeSlotOuterNode;
+  if (N.plain) op_focei.nAgqPlainNode++;
 }
 // working state of lapAdjAgqGrad: its inputs, the grid of nodes of every subject, the nodes' and the mode's sweeps
 struct LapAgqW {
@@ -24343,6 +24375,13 @@ static bool lapAgqNodeResolve(LapAgqW &W, AgqNodeSel &N, const arma::mat &etaK, 
   N.batch.reset(new OdeSwapEsBatch(odeSlotOuterNode));
   return true;
 }
+// the log-density of a node trajectory: L, or a censored observation's censored density
+static double lapNodeLl(const VaeOuterE &E, const AdjSub &S) {
+  double l = 0.0;
+  for (arma::uword o = 0; o < E.f.n_elem; ++o)
+    l += (o < S.isCens.size() && S.isCens[o]) ? S.censLl[o] : E.f[o];
+  return l;
+}
 // node k's Phi, its score (the prior's Oi eta less the eta quadratures of L = sum a) and its swept quadratures
 static void lapAgqNodeStore(LapAgqW &W, int k, const arma::mat &etaK, const std::vector<VaeOuterE> &Ek,
                             const std::vector<AdjSub> &Sk) {
@@ -24351,7 +24390,7 @@ static void lapAgqNodeStore(LapAgqW &W, int k, const arma::mat &etaK, const std:
     const AdjSub &Si = Sk[s];
     const arma::vec e = etaK.row(i).t();
     W.etaN[s].row(k) = e.t();
-    W.phi[s][k] = -arma::accu(Ek[s].f) + 0.5 * arma::dot(e, *W.Oi * e);
+    W.phi[s][k] = -lapNodeLl(Ek[s], Si) + 0.5 * arma::dot(e, *W.Oi * e);
     arma::vec g = *W.Oi * e;
     for (int l = 0; l < W.neta; ++l) g[l] -= Si.Q(0, W.nAdj + l);
     W.gam[s].row(k) = g.t();
