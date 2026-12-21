@@ -1635,7 +1635,8 @@
   tolerance, from a theta with no eta, and notes it.  The tied mu-referenced theta used to keep a standard error that
   was too small, and a tied theta without an eta that the linearized FIM left
   out made the whole covariance unusable (#2326).  Simulating from a fit with
-  such a theta draws no uncertainty for it instead of stopping.
+  such a theta now skips the parameter uncertainty with a note instead of
+  stopping.
 - `est = "saem"` with `covMethod = "sa"` no longer gives standard errors that
   are too small with few chains.  The covariance phase took Louis' `E[S]E[S]'`
   term from each iteration's chain-mean score, which carries an extra

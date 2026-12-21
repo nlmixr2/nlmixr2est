@@ -1266,10 +1266,11 @@ nmTest({
     expect_true(all(is.na(.f$cov["a", ])) && all(is.na(.f$cov[, "a"])))
     expect_true(is.finite(.f$parFixedDf["add.sd", "SE"]))
     expect_false(any(grepl("is not finite", .f$runInfo)))
-    # a simulation draws no uncertainty for the unidentified thetas
-    expect_warning(.si <- .simInfo(.f), "no uncertainty simulated for thetas without an SE: a")
-    expect_false("a" %in% rownames(.si$thetaMat))
-    expect_true(all(is.finite(.si$thetaMat)))
+    # a simulation draws no parameter uncertainty from a covariance with NA rows
+    expect_warning(expect_null(.simThetaMat(.f$cov)), "no parameter uncertainty simulated")
+    expect_identical(.simThetaMat(.f$cov["tk", "tk", drop = FALSE]), .f$cov["tk", "tk", drop = FALSE])
+    expect_warning(.s <- rxode2::rxSolve(.f, nStud = 2), "no parameter uncertainty simulated")
+    expect_true(nrow(.s) > 0)
     # and setCov() installs the sa covariance with its NA rows
     suppressWarnings(setCov(.f, "sa"))
     expect_equal(.f$covMethod, "sa")

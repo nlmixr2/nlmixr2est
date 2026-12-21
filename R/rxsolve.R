@@ -37,9 +37,11 @@
   ## it is a promise, and forcing it re-derives the model from the fit
   ## (nlmixr2/rxode2#1289)
   if (!.isPred && !is.null(nlmixr2global$nlmixr2SimInfo)) {
-    .thetaMat <- nlmixr2global$nlmixr2SimInfo$thetaMat
     if (is.null(.rxControl$thetaMat) && !.isPred) {
-      .minfo("using population uncertainty from fitted model (`thetaMat`)")
+      .thetaMat <- .simThetaMat(nlmixr2global$nlmixr2SimInfo$thetaMat)
+      if (!is.null(.thetaMat)) {
+        .minfo("using population uncertainty from fitted model (`thetaMat`)")
+      }
       .rxControl$thetaMat <- .thetaMat
     }
     if (.rxControl$dfObs == 0L && !.isPred) {
