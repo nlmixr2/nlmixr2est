@@ -37,7 +37,7 @@ rxParams.nlmixr2FitData <- function(obj, ...) {
 #' @noRd
 .simThetaMat <- function(thetaMat) {
   if (is.matrix(thetaMat) && anyNA(diag(thetaMat))) {
-    warning("no parameter uncertainty simulated: some thetas have no SE", call. = FALSE)
+    warning("no theta uncertainty simulated: some thetas have no SE", call. = FALSE)
     return(NULL)
   }
   thetaMat
