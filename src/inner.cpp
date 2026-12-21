@@ -34397,7 +34397,7 @@ static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup
 }
 // The mu-referenced families profile the regressed thetas b out of the outer problem through the M-step's
 // fixed point M(p, b) = 0: the outer gradient is P' g with P = [I; db/dp], db/dp = -M_b^-1 M_p (#2251), so its
-// Jacobian is P' I P, plus (d2b/dp2)' g_b.
+// Jacobian is P' I P, plus (d2b/dp2)' g_b (not formed: #2265).
 static bool foceiHessianMuProfile(const FoceiGradPooledSetup &g, const std::vector<arma::mat> &modeSens,
                                   arma::mat &information) {
   arma::uvec bi;
