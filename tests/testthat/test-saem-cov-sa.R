@@ -1038,13 +1038,14 @@ nmTest({
     expect_equal(.full[.r, .r], .cond2 + .b %*% .src[.m, .m] %*% t(.b), tolerance = 1e-8)
     expect_equal(.full[.r, .m], .src[.r, .m], tolerance = 1e-8)
     expect_false(isTRUE(all.equal(.full[.r, .r], .src[.r, .r])))
-    # an NA (rank-deficient) source row is block-spliced; the rest keep their cross-terms
+    # an NA (rank-deficient) source row is a whole NA row (#2326); the rest keep
+    # their cross-terms
     .na <- .src
     .na["p2", ] <- .na[, "p2"] <- NA_real_
     .full <- .saemSpliceConditional(.cond, .na, .m)
     expect_true(all(is.finite(.full[c(.r, "p1"), c(.r, "p1")])))
     expect_equal(.full[c(.r, "p1"), "p1"], .src[c(.r, "p1"), "p1"])
-    expect_equal(unname(.full["a", "p2"]), 0)
+    expect_true(all(is.na(.full["p2", ])) && all(is.na(.full[, "p2"])))
     .na <- .src
     .na["a", ] <- .na[, "a"] <- NA_real_
     .full <- .saemSpliceConditional(.cond, .na, .m)
@@ -1083,6 +1084,77 @@ nmTest({
       expect_true(any(grepl("condition number is large", .f$runInfo)))
       expect_true(any(grepl("highly correlated estimates: lvm/lkm", .f$runInfo)))
       expect_equal(unname(.f$parFixedDf["lvm", "SE"]), sqrt(.f$cov["lvm", "lvm"]))
+    }
+  })
+
+  test_that(".saemCrossTied() finds thetas tied across the phi0 split (#2326)", {
+    .x <- rxode2::rxWithSeed(1, matrix(rxode2::rxnorm(0, 1, n = 200), 50))
+    colnames(.x) <- c("a", "p", "k", "b")
+    .x[, "p"] <- 2 * .x[, "a"]
+    .r <- .saemLinR(.x)
+    expect_setequal(.saemCrossTied(.r, c("a", "k"), c("p", "b")), c("a", "p"))
+    # a tie within one group is linFim's own (it NAs one of them), not a cross tie
+    expect_identical(.saemCrossTied(.r, c("a", "p", "k"), "b"), character(0))
+    .ok <- .x
+    .ok[, "p"] <- .x[, "a"] + .x[, "b"]
+    .r <- .saemLinR(.ok)
+    # p = a + b: a mu-referenced and a phi0 theta, so a, p and b are all tied
+    expect_setequal(.saemCrossTied(.r, c("a", "k"), c("p", "b")), c("a", "p", "b"))
+    expect_identical(.saemCrossTied(NULL, "a", "p"), character(0))
+  })
+
+  test_that(".saemSpliceConditional() gives tied thetas whole NA rows (#2326)", {
+    .nm <- c("a", "p", "k")
+    .src <- matrix(c(2, 0, 0.1, 0, 3, 0.2, 0.1, 0.2, 1), 3, dimnames = list(.nm, .nm))
+    .cond <- .src[c("a", "k"), c("a", "k")]
+    .x <- rxode2::rxWithSeed(2, matrix(rxode2::rxnorm(0, 1, n = 60), 20))
+    .x[, 2] <- .x[, 1]
+    colnames(.x) <- .nm
+    attr(.src, "linR") <- .saemLinR(.x)
+    expect_warning(
+      .full <- .saemSpliceConditional(.cond, .src, "p"),
+      "no SE for thetas tied to one without an eta: a, p"
+    )
+    expect_true(all(is.na(.full[c("a", "p"), ])))
+    expect_true(all(is.na(.full[, c("a", "p")])))
+    expect_equal(.full["k", "k"], 1)
+    # a linFim NA row without a tie is block-spliced as a whole NA row
+    .na <- .src
+    attr(.na, "linR") <- NULL
+    .na["p", ] <- .na[, "p"] <- NA_real_
+    .full <- .saemSpliceConditional(.cond, .na, "p")
+    expect_true(all(is.na(.full["p", ])))
+    expect_true(all(is.na(.full[, "p"])))
+    expect_equal(.full[c("a", "k"), c("a", "k")], .cond)
+  })
+
+  test_that("covMethod='sa'/'fim' give no SE to a theta tied with a phi0 theta (#2326)", {
+    rxode2::rxWithSeed(42, {
+      d <- data.frame(ID = rep(1:40, each = 6), TIME = rep(c(.5, 1, 2, 4, 8, 12), 40))
+      d$XX <- d$TIME
+      eta <- rep(rxode2::rxnorm(0, 1, n = 40), each = 6)
+      d$DV <- 10 + 2 * d$TIME + eta + rxode2::rxnorm(0, 0.5, n = 240)
+    })
+    # linear in phi, so the finite-difference columns of a and tsh tie to rounding
+    # and linFim pivots one of them out; the ini() order picks which
+    m1 <- function() {
+      ini({ a <- 3; tsh <- 4; tk <- 1; eta.a ~ 1; add.sd <- 0.5 })
+      model({ ap <- a + eta.a; y <- ap + tsh + tk * XX; y ~ add(add.sd) })
+    }
+    m2 <- function() {
+      ini({ tsh <- 4; a <- 3; tk <- 1; eta.a ~ 1; add.sd <- 0.5 })
+      model({ ap <- a + eta.a; y <- tsh + ap + tk * XX; y ~ add(add.sd) })
+    }
+    for (.mod in list(m1, m2)) {
+      for (.m in c("sa", "fim")) {
+        .f <- .nlmixr(.mod, d, est = "saem", control = saemControl(print = 0, seed = 1L, covMethod = .m))
+        expect_equal(.f$covMethod, .m)
+        expect_true(is.matrix(.f$cov))
+        expect_true(all(is.na(.f$cov[c("a", "tsh"), ])))
+        expect_true(all(is.na(.f$parFixedDf[c("a", "tsh"), "SE"])))
+        expect_equal(unname(.f$parFixedDf["tk", "SE"]), sqrt(.f$cov["tk", "tk"]))
+        expect_true(any(grepl("no SE for thetas tied to one without an eta: a, tsh", .f$runInfo, fixed = TRUE)))
+      }
     }
   })
 })
