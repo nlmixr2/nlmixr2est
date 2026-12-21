@@ -154,12 +154,14 @@
   .isAssign <- function(e) is.call(e) && is.name(e[[1]]) && as.character(e[[1]]) %in% c("<-", "=")
   .isDdt <- function(e) is.call(e[[2]]) && identical(e[[2]][[1]], as.name("/"))
   .from <- character(0) # variables defined from a history call
-  .walk <- function(e) {
+  .uses <- function(e) .hist(e) || any(.names(e) %in% .from)
+  # `taint`: inside an if/else whose condition reads a history call
+  .walk <- function(e, taint = FALSE) {
     if (!is.call(e)) {
       return(FALSE)
     }
     if (.isAssign(e)) {
-      .r <- .hist(e[[3]]) || any(.names(e[[3]]) %in% .from)
+      .r <- taint || .uses(e[[3]])
       if (.isDdt(e)) {
         return(.r)
       }
@@ -168,8 +170,11 @@
       }
       return(FALSE)
     }
-    # if/else blocks
-    any(vapply(as.list(e)[-1], .walk, logical(1)))
+    if (identical(e[[1]], as.name("if"))) {
+      taint <- taint || .uses(e[[2]])
+      return(any(vapply(as.list(e)[-(1:2)], .walk, logical(1), taint = taint)))
+    }
+    any(vapply(as.list(e)[-1], .walk, logical(1), taint = taint))
   }
   any(vapply(.lst, .walk, logical(1)))
 }

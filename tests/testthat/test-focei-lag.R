@@ -246,6 +246,37 @@ nmTest({
     }
     .odeLagFd(.viaMod)
     expect_true(.foceiLagOdeUi(rxode2::rxode2(.viaMod)))
+    # a history call in an if/else condition taints what the branches assign
+    .ifMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tke <- -1
+        eta.cl ~ 0.1
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        ke <- exp(tke)
+        c0 <- central / v
+        if (lag0(c0) > 5) {
+          ke2 <- ke
+        } else {
+          ke2 <- 2 * ke
+        }
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        d/dt(eff) <- ke2 * (c0 - eff)
+        cp <- eff + lag(c0)
+        cp ~ add(add.sd)
+      })
+    }
+    expect_true(.foceiLagOdeUi(rxode2::rxode2(.ifMod)))
+    .odeLagFd(.ifMod)
     # lag() only in the ODE, with a modeled initial condition
     .odeOnly <- rxode2::model(.ui, d/dt(eff) <- ke * (lag(c0) - eff))
     .odeOnly <- rxode2::model(.odeOnly, cp <- eff)
