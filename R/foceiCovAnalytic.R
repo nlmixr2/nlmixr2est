@@ -2892,13 +2892,26 @@
             next
           }
           .p2 <- paste0("rx_u", .i, "f2_")
+          .ndPw <- .foceiPw(.nd)
           .lapL <- c(
             .lapL,
-            vapply(.mfDirs, function(.p) paste0(.p1, .p, "=", .toRx(.g1(.nd, .p))), character(1)),
+            vapply(
+              .mfDirs,
+              function(.p) paste0(.p1, .p, "=", .foceiPwApply(.ndPw, function(.e) .g1(.e, .p), .toRx)),
+              character(1)
+            ),
             vapply(.covDirs, function(.cd) .emitScaled1(.p1, "", .cd), character(1)),
             vapply(
               which(.p2m),
-              function(.r) .emitPair(.p2, .P2$i[.r], .P2$j[.r], function(.a, .b) .toRx(.g2(.nd, .a, .b)), .fDirs),
+              function(.r) {
+                .emitPair(
+                  .p2,
+                  .P2$i[.r],
+                  .P2$j[.r],
+                  function(.a, .b) .foceiPwApply(.ndPw, function(.e) .g2(.e, .a, .b), .toRx),
+                  .fDirs
+                )
+              },
               character(1)
             ),
             vapply(which(!.p2m), function(.r) .emitPair(.p2, .P2$i[.r], .P2$j[.r], NULL, .fDirs), character(1))
@@ -2915,7 +2928,7 @@
                     .P3$i[.r],
                     .P3$j[.r],
                     .P3$k[.r],
-                    .toRx(.g3(.nd, .P3$i[.r], .P3$j[.r], .P3$k[.r]))
+                    .foceiPwApply(.ndPw, function(.e) .g3(.e, .P3$i[.r], .P3$j[.r], .P3$k[.r]), .toRx)
                   )
                 },
                 character(1)
