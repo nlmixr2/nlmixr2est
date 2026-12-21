@@ -3254,8 +3254,8 @@
         .sigL <- .resTok(.sigL)
       }
       # a log-density row frozen by rxode2's protected arithmetic, per model direction (#2228)
-      # (none with a linCmt() carry, like the inner model whose log-density keeps the linCmt() call)
-      .llFlat <- if (is.null(.lcc) && (isTRUE(llik) || .foceiLlFlatOn(ui, FALSE))) {
+      # (none with a linCmt() carry or a lag()ged value, like the inner model)
+      .llFlat <- if (is.null(.lcc) && !.foceiUsesLagVar(ui) && (isTRUE(llik) || .foceiLlFlatOn(ui, FALSE))) {
         .foceiLlFlatLines(.pred, "rx_predf_", .mfDirs, .st, .sn1, .toRx)
       }
       # a covariate-reuse direction's columns are its eta's, scaled: so is its guard

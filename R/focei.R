@@ -4567,7 +4567,7 @@ rxUiGet.foceiEnv <- function(x, ...) {
   .sumProd <- rxode2::rxGetControl(x[[1]], "sumProd", FALSE)
   .optExpression <- rxode2::rxGetControl(x[[1]], "optExpression", TRUE)
   .cores <- .optExprCores(x[[1]])
-  .s$..llFlatOn <- .foceiLlFlatOn(x[[1]])
+  .s$..llFlatOn <- .foceiLlFlatOn(x[[1]]) && !.foceiUsesLagVar(x[[1]])
   .rxFinalizeInner(.s, .sumProd, .optExpression, .cores)
   .rxFinalizePred(.s, .sumProd, .optExpression, .cores)
   .s$..outer <- NULL
@@ -4600,7 +4600,7 @@ rxUiGet.foceEnv <- function(x, ...) {
   .sumProd <- rxode2::rxGetControl(x[[1]], "sumProd", FALSE)
   .optExpression <- rxode2::rxGetControl(x[[1]], "optExpression", TRUE)
   .cores <- .optExprCores(x[[1]])
-  .s$..llFlatOn <- .foceiLlFlatOn(x[[1]])
+  .s$..llFlatOn <- .foceiLlFlatOn(x[[1]]) && !.foceiUsesLagVar(x[[1]])
   .rxFinalizeInner(.s, .sumProd, .optExpression, .cores)
   .rxFinalizePred(.s, .sumProd, .optExpression, .cores)
   .s$..outer <- NULL
