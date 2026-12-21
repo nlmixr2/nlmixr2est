@@ -25809,16 +25809,20 @@ static const char *foceiMuProfileDb(const FoceiGradPooledSetup &g, int ns, int n
   return nullptr;
 }
 static bool gradMuProfileOn() { return op_focei.muModel != 0 && op_focei.muGroupN > 0; }
+// b is near the M-step's fixed point: its last cycle moved it less than sqrt(muModelTol), floored at 1e-3 so
+// a tolerance below the M-step's own noise does not switch the profile off.  A cycle-capped M-step farther
+// off leaves the objective f(p, b), whose slope is f_p.
+static bool muProfileAtFixedPoint() {
+  return op_focei.muGroupDelta <= std::max(sqrt(op_focei.muGroupTol), 1e-3);
+}
 // The mu families' objective is F(p) = f(p, b(p)), with b the M-step's fixed point, so its gradient is the
 // kernel's f_p plus (db/dp)' f_b; f_p alone is dF/dp only when M is the objective's own b-score (#2251).  The
 // per-subject columns get the same chain rule.  etaP stays the partial: the next objective's first inner pass
 // runs at the old b, before the M-step moves it.  A subject on the finite-difference fallback, or replaced by the penalty constant, has no eta
-// sensitivities while the M-step still regresses its eta, so the profile declines then.  An M-step stopped by
-// muModelMaxCycles with b still moving more than sqrt(muModelTol) is off its fixed point: the objective is then
-// f(p, b), and f_p is its slope.
+// sensitivities while the M-step still regresses its eta, so the profile declines then.
 static bool gradDirectMuProfile(const FoceiGradPooledSetup &G, int nKer, const arma::cube &etaP, arma::vec &gv) {
   if (!gradMuProfileOn()) return true;
-  if (!(op_focei.muGroupDelta <= sqrt(op_focei.muGroupTol))) { op_focei.nMuProfileOff++; return true; }
+  if (!muProfileAtFixedPoint()) { op_focei.nMuProfileOff++; return true; }
   if (!op_focei.outerFdIds.empty() || op_focei.curPenalSubj > 0) return declineHere(121);
   if ((int)etaP.n_cols != nKer || (int)etaP.n_rows != G.neta) return declineHere(121);
   arma::uvec bi;
@@ -34460,7 +34464,8 @@ static void foceiHessianAssemble(void *ptr) {
     if (!(d.nat ? foceiHessianOmegaNat(*d.nat,doi,d2oi,d2ld) : foceiHessianOmega(doi,d2oi,d2ld))) return;
     arma::mat information(np,np,arma::fill::zeros);
     std::vector<arma::mat> modeSens;
-    const bool mu = d.nat == nullptr && op_focei.muModel != 0 && op_focei.muGroupN > 0;
+    // the gradient's profile and gate
+    const bool mu = d.nat == nullptr && gradMuProfileOn() && muProfileAtFixedPoint();
     if (!foceiHessianInformation(d,g,ns,foce,frozen,doi,d2oi,d2ld,information,mu ? &modeSens : nullptr)) return;
     if (mu && !foceiHessianMuProfile(g,modeSens,information)) return;
     foceiHessianFinish(d,g,information);
