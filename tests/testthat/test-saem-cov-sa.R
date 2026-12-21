@@ -1133,6 +1133,16 @@ nmTest({
       expect_equal(.full["om.a", "om.a"], 0.5)
       expect_true(all(is.na(.full[c("a", "t1", "t2"), ])))
     }
+    # a variance row the design does not carry keeps its analytic value: the
+    # redundant theta without an eta is held fixed, not the tied theta
+    .info <- rbind(cbind(crossprod(.x[, c("a", "k")]), c(3, 0)), c(3, 0, 20))
+    .condOm <- solve(.info)
+    dimnames(.condOm) <- dimnames(.cond)
+    .src <- .nlmixr2RobustCov(.x)
+    dimnames(.src) <- list(colnames(.x), colnames(.x))
+    attr(.src, "linR") <- .saemLinR(.x)
+    expect_warning(.full <- .saemSpliceConditional(.condOm, .src, c("t1", "t2")), "a, t1, t2")
+    expect_equal(.full["om.a", "om.a"], .condOm["om.a", "om.a"])
     # a theta without an eta that the design does not move has no SE, and leaves
     # the others marginal over the tie
     .x0 <- cbind(.x, t0 = 0)
@@ -1256,6 +1266,10 @@ nmTest({
     expect_true(all(is.na(.f$cov["a", ])) && all(is.na(.f$cov[, "a"])))
     expect_true(is.finite(.f$parFixedDf["add.sd", "SE"]))
     expect_false(any(grepl("is not finite", .f$runInfo)))
+    # a simulation draws no uncertainty for the unidentified thetas
+    expect_warning(.si <- .simInfo(.f), "no uncertainty simulated for thetas without an SE: a")
+    expect_false("a" %in% rownames(.si$thetaMat))
+    expect_true(all(is.finite(.si$thetaMat)))
     # and setCov() installs the sa covariance with its NA rows
     suppressWarnings(setCov(.f, "sa"))
     expect_equal(.f$covMethod, "sa")

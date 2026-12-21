@@ -1577,34 +1577,23 @@
 }
 #' `.saemSpliceConditional()` when thetas are tied across the phi0 split
 #'
-#' The tied mu-referenced thetas join the thetas `.cov` is conditioned on, and
-#' that set is cut down to a basis the linearized design identifies alongside
-#' the remaining rows; the rest of it is an exact combination of the basis, so
-#' conditioning on the basis is the same.  The basis is then spliced in with the
-#' linearized inverse of the design on those columns, which is exact for every
-#' identified theta.
+#' The thetas without an eta are cut down to a basis the linearized design
+#' identifies alongside the rows of `.cov`; the rest are exact combinations of
+#' it, so holding them fixed changes nothing and `.cov` is already conditional
+#' on the basis alone.  The basis is spliced in with the linearized inverse of
+#' the design on those columns.
 #' @inheritParams .saemSpliceConditional
 #' @param .tie the tied thetas (`.saemCrossTied()`)
 #' @return `.cov` extended by the `.miss` rows, the tied and redundant ones
 #'   still to be marked `NA`, or `NULL` when it cannot be computed
 #' @noRd
 .saemSpliceTied <- function(.cov, .linR, .miss, .tie) {
-  .rn <- rownames(.cov)
-  .t <- intersect(.tie, .rn)
-  .k <- setdiff(.rn, .t)
-  .c <- .cov[.k, .k, drop = FALSE]
-  if (length(.t) > 0L) {
-    .inv <- .saemCorSolve(.cov[.t, .t, drop = FALSE])
-    if (is.null(.inv)) {
-      return(NULL)
-    }
-    .c <- .c - .cov[.k, .t, drop = FALSE] %*% .inv %*% .cov[.t, .k, drop = FALSE]
-  }
   # a theta the design does not move is unidentified on its own: no SE
   .lin <- colnames(.linR)[colSums(.linR^2) > 0]
-  .th <- intersect(.k, .lin)
-  .cand <- intersect(c(.t, .miss), .lin)
-  .all <- c(.th, .cand)
+  .rn <- rownames(.cov)
+  .t <- intersect(.tie, .rn)
+  # the tied mu-referenced thetas go first, so the basis drops a phi0 theta
+  .all <- c(intersect(setdiff(.rn, .t), .lin), intersect(c(.t, .miss), .lin))
   .x <- .linR[, .all, drop = FALSE]
   .n <- sqrt(colSums(.x^2))
   .x <- sweep(.x, 2L, .n, "/")
@@ -1616,9 +1605,9 @@
   }
   .src <- .inv / outer(.n[.id], .n[.id])
   dimnames(.src) <- list(.id, .id)
-  .full <- .saemSpliceConditional0(.c, .src, intersect(.cand, .id), character(0))
-  # the rest of the conditioning set has no SE of its own
-  .rest <- setdiff(c(.t, .miss), rownames(.full))
+  .full <- .saemSpliceConditional0(.cov, .src, intersect(.miss, .id), character(0))
+  # the redundant thetas without an eta have no SE of their own
+  .rest <- setdiff(.miss, rownames(.full))
   .fn <- c(rownames(.full), .rest)
   .ret <- matrix(NA_real_, length(.fn), length(.fn), dimnames = list(.fn, .fn))
   .ret[rownames(.full), rownames(.full)] <- .full
