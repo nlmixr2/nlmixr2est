@@ -25802,12 +25802,13 @@ static const char *foceiMuProfileDb(const FoceiGradPooledSetup &g, int ns, int n
   bi = cols;
   return nullptr;
 }
+static bool gradMuProfileOn() { return op_focei.muModel != 0 && op_focei.muGroupN > 0; }
 // The mu families' objective is F(p) = f(p, b(p)), with b the M-step's fixed point, so its gradient is the
 // kernel's f_p plus (db/dp)' f_b; f_p alone is dF/dp only when M is the objective's own b-score (#2251).  The
-// per-subject columns get the same chain rule.  A subject on the finite-difference fallback has no eta
-// sensitivities, so the profile declines then.
-static bool gradDirectMuProfile(const FoceiGradPooledSetup &G, const arma::cube &etaP, int nKer, arma::vec &gv) {
-  if (op_focei.muModel == 0 || op_focei.muGroupN == 0) return true;
+// per-subject columns get the same chain rule, and etaP becomes the total d(eta-hat)/dp the warm start predicts
+// with.  A subject on the finite-difference fallback has no eta sensitivities, so the profile declines then.
+static bool gradDirectMuProfile(const FoceiGradPooledSetup &G, int nKer, arma::cube &etaP, arma::vec &gv) {
+  if (!gradMuProfileOn()) return true;
   if (!op_focei.outerFdIds.empty()) return declineHere(121);
   if ((int)etaP.n_cols != nKer || (int)etaP.n_rows != G.neta) return declineHere(121);
   arma::uvec bi;
@@ -25818,8 +25819,10 @@ static bool gradDirectMuProfile(const FoceiGradPooledSetup &G, const arma::cube 
   if (why != nullptr) return declineHere(121);
   if (bi.is_empty()) return true;
   gv += db.t() * gv.elem(bi);
+  if (!gv.is_finite()) return declineHere(121);
   if ((int)_gradIndKer.n_rows == nKer) _gradIndKer += db.t() * _gradIndKer.rows(bi);
-  return gv.is_finite() || declineHere(121);
+  for (arma::uword i = 0; i < etaP.n_slices; ++i) etaP.slice(i) += etaP.slice(i).cols(bi) * db;
+  return true;
 }
 
 // gradPooledCore plus the transform Jacobian term.  gv comes back in KERNEL space
@@ -26110,8 +26113,13 @@ static bool analyticOuterGradDirect(double *theta, double *g) {
   const int cores = getOpCores(getSolvingOptions(rx));
   arma::vec gv; arma::cube etaP;
   _gradEtaHat.reset();
-  if (!gradDirectKernel(G, thv, ebes, Oi, dOiEst, tr28, cores, nKer, gv, etaP)) return false;
-  if (!gradDirectMuProfile(G, etaP, nKer, gv)) return false;
+  {
+    ScopedRestore<bool> _want(gradWantEtaP);   // ll() forms etaP only when asked: the mu profile needs it
+    gradWantEtaP = gradWantEtaP || gradMuProfileOn();
+    if (!gradDirectKernel(G, thv, ebes, Oi, dOiEst, tr28, cores, nKer, gv, etaP)) return false;
+  }
+  if (!gradDirectMuProfile(G, nKer, etaP, gv)) return false;
+  if (G.isLL) etaP.reset();   // ll() has no Eq-48 warm start
   arma::vec gp;
   if (!gradDirectGather(G, gv, nKer, npars, gp)) return false;
   arma::mat gInd = gradDirectGatherInd(G, nKer, npars, nsub);

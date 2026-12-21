@@ -110,13 +110,40 @@ nmTest({
       list(x = par, convergence = 0L, message = "probe")
     }
     # without the mu thetas' score carried through the M-step, mfoce is ~1.3% off here
-    for (.est in c("mfoce", "mfocei")) {
+    for (.est in c("mfoce", "mfocei", "ifoce")) {
       .res$g <- NULL
       .fit <- .muHessFit(.muHessModel, .est, outerOpt = .hook)
       expect_gt(.fit$env$nAnalyticGradDirect, 0L)
       expect_length(.res$g, 5L)
       expect_lt(max(abs(.res$g - .res$f)) / max(abs(.res$f)), 4e-3, label = .est)
     }
+    # ll(): the general-likelihood kernel forms the eta sensitivities the profile needs
+    .llModel <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        wt.cl <- 0.1
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + wt.cl * log(WT / 70) + eta.cl)
+        v <- exp(tv + eta.v)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        ll(err) ~ -log(add.sd) - 0.5 * log(2 * pi) - 0.5 * ((DV - cp) / add.sd)^2
+      })
+    }
+    .res$g <- NULL
+    .fit <- .muHessFit(.llModel, "mfocei", outerOpt = .hook)
+    expect_gt(.fit$env$nAnalyticGradDirect, 0L)
+    expect_length(.res$g, 4L)
+    expect_lt(max(abs(.res$g - .res$f)) / max(abs(.res$f)), 4e-3)
   })
 
   test_that("mfoce: trust and nlminb reach the same objective (#2251)", {
