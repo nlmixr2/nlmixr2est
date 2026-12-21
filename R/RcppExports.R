@@ -696,6 +696,10 @@ nmPoolLayoutProblem <- function(mine, reads, pool) {
     .Call(`_nlmixr2est_nmPoolLayoutProblem`, mine, reads, pool)
 }
 
+odeSwapPeerForceDeny_ <- function(mask) {
+    .Call(`_nlmixr2est_odeSwapPeerForceDeny_`, mask)
+}
+
 odeSwapRetryTest_ <- function(nFail, maxOdeRecalc, stickyRecalcN, odeRecalcFactor, relaxMode, sticky0, restoreTolOnSuccess) {
     .Call(`_nlmixr2est_odeSwapRetryTest_`, nFail, maxOdeRecalc, stickyRecalcN, odeRecalcFactor, relaxMode, sticky0, restoreTolOnSuccess)
 }

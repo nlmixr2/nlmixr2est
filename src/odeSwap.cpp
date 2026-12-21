@@ -1132,6 +1132,15 @@ static bool odeSwapLhsFits(rx_solving_options *op, int nlhs) {
 static std::atomic<long> _odePeerAskedN(0), _odePeerRefusedN(0);
 long odeSwapPeerAskedN() { return _odePeerAskedN.load(std::memory_order_relaxed); }
 long odeSwapPeerRefusedN() { return _odePeerRefusedN.load(std::memory_order_relaxed); }
+// slots odeSwapPeerOk() refuses regardless of rxode2 (tests reach refusal branches with it)
+static unsigned _odePeerForceDeny = 0;
+
+//[[Rcpp::export]]
+int odeSwapPeerForceDeny_(int mask) {
+  int old = (int)_odePeerForceDeny;
+  _odePeerForceDeny = (unsigned)mask;
+  return old;
+}
 
 // rxode2's rxPeerSolvable() on the live solve: a peer solved through ind_solve()
 // uses the installed model's linCmt() storage, so a different linCmt() layout
@@ -1146,6 +1155,10 @@ bool odeSwapPeerOk(int slot) {
   rx_solve *rx = getRxSolve_();
   if (rx == NULL || rx->op == NULL) return false;
   OdeModelReg &m = _odeReg[slot];
+  if ((_odePeerForceDeny >> slot) & 1u) {
+    _odePeerRefusedN.fetch_add(1, std::memory_order_relaxed);
+    return false;
+  }
   int neq = getOpNeq(rx->op);
   if (m.peerAns == 1 && m.peerNeq == neq && m.peerMod == rx->op->modNamePtr) return true;
   _odePeerAskedN.fetch_add(1, std::memory_order_relaxed);
