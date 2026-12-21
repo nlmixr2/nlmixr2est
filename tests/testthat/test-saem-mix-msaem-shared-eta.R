@@ -21,23 +21,23 @@ nmTest({
     })
   }
 
-  .msaemSharedEtaData <- function(cl1, cl2) {
+  .msaemSharedEtaData <- function(cl1, cl2, tt = c(0.5, 1, 2, 4, 8, 12, 24), sd = 0.1) {
     rxode2::rxWithSeed(42, {
       .n <- 40
       .cl <- ifelse(rxode2::rxbinom(1, 0.5, n = .n) == 1, cl1, cl2) * exp(rxode2::rxnorm(0, 0.2, .n))
-      .t <- c(0.5, 1, 2, 4, 8, 12, 24)
+      .t <- tt
       .ret <- do.call(
         rbind,
         lapply(seq_len(.n), function(i) {
           .k <- .cl[i] / 24
-          .cp <- 100 * 1.5 / (24 * (1.5 - .k)) * (exp(-.k * .t) - exp(-1.5 * .t)) + rxode2::rxnorm(0, 0.1, length(.t))
+          .cp <- 100 * 1.5 / (24 * (1.5 - .k)) * (exp(-.k * .t) - exp(-1.5 * .t)) + rxode2::rxnorm(0, sd, length(.t))
           data.frame(
             ID = i,
             TIME = c(0, .t),
-            AMT = c(100, rep(0, 7)),
-            EVID = c(1, rep(0, 7)),
+            AMT = c(100, rep(0, length(.t))),
+            EVID = c(1, rep(0, length(.t))),
             DV = c(0, .cp),
-            CMT = c(1, rep(2, 7))
+            CMT = c(1, rep(2, length(.t)))
           )
         })
       )
@@ -76,24 +76,34 @@ nmTest({
     expect_true(all(abs(.m) < 0.05))
   })
 
-  test_that("msaem shared-eta thetas stay bounded on overlapping components (#1977)", {
+  test_that("msaem shared-eta thetas stay apart on overlapping components (#1977)", {
     skip_on_cran()
-    # under the fixed (regress) assignment a subject's eta can serve the other
-    # component; recentering on the assignment drove tcl2 to ~40
-    .d <- .msaemSharedEtaData(2.0, 3.0)
-    .fit <- suppressMessages(suppressWarnings(nlmixr2(
-      .msaemSharedEtaMod,
-      .d,
-      "saem",
-      control = saemControl(
-        print = 0,
-        seed = 1,
-        calcTables = FALSE,
-        covMethod = "",
-        mixSampleMethod = "msaem"
-      )
-    )))
-    .tcl <- sort(unname(.fit$theta[c("tcl1", "tcl2")]))
-    expect_equal(.tcl, log(c(2, 3)), tolerance = 0.3)
+    # dense data under the fixed (regress) assignment: recentering on the
+    # assignment instead of msaem's posterior drove tcl2 to ~40.  Sparse, noisy
+    # data under soft EM: a cross-component eta offset merged them (0.98/0.98).
+    .cases <- list(
+      list(cl = c(2, 3), tt = c(0.5, 1, 2, 4, 8, 12, 24), sd = 0.1, method = "regress"),
+      list(cl = c(2, 3.5), tt = c(4, 24), sd = 0.3, method = "regularized")
+    )
+    for (.c in .cases) {
+      .d <- .msaemSharedEtaData(.c$cl[1], .c$cl[2], .c$tt, .c$sd)
+      .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = .c$sd)
+      .fit <- suppressMessages(suppressWarnings(nlmixr2(
+        .mod,
+        .d,
+        "saem",
+        control = saemControl(
+          print = 0,
+          seed = 1,
+          calcTables = FALSE,
+          covMethod = "",
+          mixSampleMethod = "msaem",
+          mixProbMethod = .c$method
+        )
+      )))
+      .tcl <- sort(unname(.fit$theta[c("tcl1", "tcl2")]))
+      expect_lt(max(abs(.tcl - log(.c$cl))), 0.3, label = .c$method)
+      expect_gt(diff(.tcl), 0.2, label = .c$method)
+    }
   })
 })

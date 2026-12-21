@@ -4037,34 +4037,14 @@ public:
     }
   }
 
-  // msaem (#1977): one eta per subject serves every component, so component
-  // o's eta for subject i is its individual value sum_l w_il theta_l + eta_i
-  // less theta_o.  Without that offset an all-but-empty component never sees
-  // its eta move and its theta runs away.
-  // msaem reads its posterior, the weights its eta draw actually follows
+  // msaem reads its own posterior, the weights its eta draw follows (#1977)
   double mixShiftW(int i, unsigned int j) {
     return mixSampleMethod == 1 ? mixPostW(i, j) : mixWeights(i, j);
   }
 
-  double mixShiftOffset(int i, unsigned int o) {
-    if (mixSampleMethod != 1) return 0.0;
-    double off = 0.0, th = phiM(0, i0(mixOwn0(o)));
-    for (unsigned int o2 = 0; o2 < mixOwn0.n_elem; o2++) {
-      if (o2 == o || mixOwnEta1(o2) != mixOwnEta1(o)) continue;
-      off += mixShiftW(i, mixOwnComp(o2)) * (phiM(0, i0(mixOwn0(o2))) - th);
-    }
-    return off;
-  }
-
-  // phi1 deviation of chain row `row` from its prior, as component o reads it
-  rowvec mixShiftDev(const mat &p1, int row, unsigned int o) {
-    rowvec d = p1.row(row) - mprior_phi1.row(row % N);
-    d(mixOwnEta1(o)) += mixShiftOffset(row % N, o);
-    return d;
-  }
-
-  // The eta shift keeps every subject's individual value; it is exact for a
-  // subject classified with certainty.  All shifts come from the same state.
+  // msaem: one eta per subject serves every component, so subject i gives back
+  // w_ij of component j's shift; predictions are unchanged for a subject
+  // classified with certainty.  All shifts come from the same state.
   void mixShiftRecenterMsaem(double gain) {
     vec m(mixOwn0.n_elem, fill::zeros);
     const mat p1 = phiM.cols(i1);
@@ -4076,7 +4056,7 @@ public:
         double w = mixShiftW(row % N, j);
         if (w <= 0.0) continue;
         sw += w;
-        dbar += w * mixShiftDev(p1, row, o);
+        dbar += w * (p1.row(row) - mprior_phi1.row(row % N));
       }
       if (sw > 0.0 && IGamma2_phi1(e, e) > 0.0) {
         m(o) = gain * dot(IGamma2_phi1.row(e), dbar / sw) / IGamma2_phi1(e, e);
@@ -4107,7 +4087,7 @@ public:
       for (int i = 0; i < N; i++) {
         double w = mixShiftW(i, j);
         if (w <= 0.0) continue;
-        rowvec d = mixShiftDev(p1, i + k * N, o);
+        rowvec d = p1.row(i + k * N) - mprior_phi1.row(i);
         sc += w * dot(IGamma2_phi1.row(e), d);
         de += w * d(e);
       }
@@ -4450,9 +4430,6 @@ public:
           do_mcmc_msaem(3, nu3, mx, mphi0, phiM, U_y, U_phi, (int)kiter);
         }
         if (DEBUG > 0) Rcout << "mcmc successful (msaem)\n";
-        // on the last weights, before the hypothesis solves, so the E-step and
-        // the residual statistics see the recentered state
-        if (mixOwn0.n_elem > 0) mixShiftRecenter(gainSa);
         if (kiter < (unsigned int)niter) savePhiM(kiter, phiM);
 
         // E-step: posterior responsibility gamma_{i,m} (softmax, see mixWeights below) from
@@ -4584,6 +4561,10 @@ public:
             }
           }
         }
+
+        // on this iteration's weights, so each eta is credited to the component
+        // it now serves
+        if (mixOwn0.n_elem > 0) mixShiftRecenter(gainSa);
 
         // AE-step: unweighted accumulation (phi doesn't vary by hypothesis, so
         // sum_m(gamma_{i,m}*phi_i) collapses to phi_i); only the residual term needs gamma weighting.
