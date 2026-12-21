@@ -5,23 +5,25 @@ nmTest({
   # inner Hessian (est = "laplace", fast = TRUE) was off and the Laplace
   # objective was wrong (134.98 against 412.49 for the ODE twin).
   .prodData <- function() {
-    set.seed(1781)
-    do.call(
-      rbind,
-      lapply(1:4, function(i) {
-        d <- data.frame(
-          ID = i,
-          TIME = c(0, 0.5, 1, 2, 4, 8, 12, 24),
-          EVID = c(1, rep(0, 7)),
-          AMT = c(100, rep(0, 7)),
-          CMT = c(1, rep(2, 7))
-        )
-        k <- 0.2 * exp(rnorm(1, 0, 0.3)) / (10 * exp(rnorm(1, 0, 0.2)))
-        v <- 10 * exp(rnorm(1, 0, 0.2))
-        cp <- 100 / v * 1.5 / (1.5 - k) * (exp(-k * d$TIME) - exp(-1.5 * d$TIME))
-        d$DV <- ifelse(d$EVID == 0, cp * (1 + 0.1 * rnorm(8)), NA)
-        d
-      })
+    rxode2::rxWithSeed(
+      1781,
+      do.call(
+        rbind,
+        lapply(1:4, function(i) {
+          d <- data.frame(
+            ID = i,
+            TIME = c(0, 0.5, 1, 2, 4, 8, 12, 24),
+            EVID = c(1, rep(0, 7)),
+            AMT = c(100, rep(0, 7)),
+            CMT = c(1, rep(2, 7))
+          )
+          k <- 0.2 * exp(rxode2::rxnorm(0, 0.3)) / (10 * exp(rxode2::rxnorm(0, 0.2)))
+          v <- 10 * exp(rxode2::rxnorm(0, 0.2))
+          cp <- 100 / v * 1.5 / (1.5 - k) * (exp(-k * d$TIME) - exp(-1.5 * d$TIME))
+          d$DV <- ifelse(d$EVID == 0, cp * (1 + 0.1 * rxode2::rxnorm(0, 1, 8)), NA)
+          d
+        })
+      )
     )
   }
 
@@ -90,12 +92,14 @@ nmTest({
         outerOpt = .hook,
         rxControl = rxode2::rxControl(cores = 1L)
       )
-      suppressMessages(suppressWarnings(nlmixr2(m, d, "laplace", ctl)))
-      .g
+      .f <- suppressMessages(suppressWarnings(nlmixr2(m, d, "laplace", ctl)))
+      list(g = .g, nAnalytic = .f$env$nAnalyticGradDirect)
     }
     gL <- .grad(.prodLin)
     gO <- .grad(.prodOde)
-    expect_false(is.null(gL))
-    expect_equal(gL, gO, tolerance = 1e-3)
+    expect_false(is.null(gL$g))
+    # the linCmt() gradient is the analytic one, not a finite-difference fallback
+    expect_gt(gL$nAnalytic, 0L)
+    expect_equal(gL$g, gO$g, tolerance = 1e-3)
   })
 })
