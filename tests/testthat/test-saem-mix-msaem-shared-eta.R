@@ -132,8 +132,18 @@ nmTest({
         )
       )))
       expect_equal(.fit$covMethod, "linFim", label = .m)
-      # each component is linearized at its own posterior; msaem has one eta
-      expect_length(.fit$env$saem$mpostPhiMix, if (.m == "parallel") 2L else 0L)
+      # each component is linearized at its own posterior
+      .mp <- .fit$env$saem$mpostPhiMix
+      expect_length(.mp, 2L)
+      if (.m == "msaem") {
+        # msaem weights its one trajectory's draws by their responsibilities
+        # (#2286): the components' means average back to the posterior mean
+        .w <- attr(.mp, "w")
+        .i1 <- attr(.fit$env$saem, "saem.cfg")$i1 + 1L
+        .avg <- .mp[[1]][, .i1] * .w[, 1] + .mp[[2]][, .i1] * .w[, 2]
+        expect_equal(.avg, .fit$env$saem$mpost_phi[, .i1], tolerance = 1e-8)
+        expect_equal(rowSums(.w), rep(1, nrow(.w)), tolerance = 1e-8)
+      }
       # each subject linearized under its own component: close to the FIM SEs
       expect_equal(unname(.fit$parFixedDf[c("tcl1", "tcl2"), "SE"]), c(0.057, 0.049), tolerance = 0.1, label = .m)
       # the regress assignment fixes the labels: p1 is estimated with the
