@@ -80,6 +80,12 @@ nmTest({
     .muHessFit(.start, "mfocei", outerOpt = .hook, literalFix = FALSE)
     expect_equal(.err$n, 5L)
     expect_lt(.err$rel, 5e-3)
+    # a mu theta the regression pins at its bound is held too
+    .clamped <- .muHessModel |> ini(tv = c(0, 3.3, 3.3))
+    .err$rel <- NULL
+    .muHessFit(.clamped, "mfocei", outerOpt = .hook)
+    expect_equal(.err$n, 5L)
+    expect_lt(.err$rel, 5e-3)
   })
 
   test_that("trust reads the mu-profiled analytic Hessian and reaches the nlminb objective", {
