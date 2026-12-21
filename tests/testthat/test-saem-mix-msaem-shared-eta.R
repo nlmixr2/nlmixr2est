@@ -24,7 +24,8 @@ nmTest({
   .msaemSharedEtaData <- function(cl1, cl2, tt = c(0.5, 1, 2, 4, 8, 12, 24), sd = 0.1) {
     rxode2::rxWithSeed(42, {
       .n <- 40
-      .cl <- ifelse(rxode2::rxbinom(1, 0.5, n = .n) == 1, cl1, cl2) * exp(rxode2::rxnorm(0, 0.2, .n))
+      .z <- rxode2::rxbinom(1, 0.5, n = .n) == 1
+      .cl <- ifelse(.z, cl1, cl2) * exp(rxode2::rxnorm(0, 0.2, .n))
       .t <- tt
       .ret <- do.call(
         rbind,
@@ -42,6 +43,7 @@ nmTest({
         })
       )
       attr(.ret, "cl") <- .cl
+      attr(.ret, "z") <- .z
       .ret
     })
   }
@@ -99,7 +101,7 @@ nmTest({
           covMethod = "",
           mixSampleMethod = "msaem",
           mixProbMethod = .c$method,
-          # per-chain recentering weights need more than one chain
+          # keep several chains: with one, per-chain and pooled weights coincide
           nmc = 3
         )
       )))
@@ -107,8 +109,10 @@ nmTest({
       expect_lt(max(abs(.tcl - log(.c$cl))), 0.3, label = .c$method)
       expect_gt(diff(.tcl), 0.2, label = .c$method)
       # recentering on the pooled posterior throughout overstated the
-      # separation by ~0.18 in both cases (#2289)
-      expect_lt(abs(diff(.tcl) - diff(log(.c$cl))), 0.1, label = .c$method)
+      # simulated groups' separation by ~0.23 in both cases (#2289)
+      .lcl <- log(attr(.d, "cl"))
+      .sep <- mean(.lcl[!attr(.d, "z")]) - mean(.lcl[attr(.d, "z")])
+      expect_lt(abs(diff(.tcl) - .sep), 0.15, label = .c$method)
     }
   })
 })
