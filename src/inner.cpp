@@ -9655,7 +9655,8 @@ struct FoceiGradPooledSetup : OuterCols {
   int hsN = 0, hsNz = 0, hsNeq = 0;
   bool hsMinimal = false;   // the outer model is the minimal second-order one
   std::vector<int> hsRow, hsCol, hsVal, hsH2, hsDim, hsTan, hsDirSrc, hsDirOwn;
-  Rcpp::RObject hsCurv;   // theta -> matrix dc_s/dtheta_t of the covariate directions' scales (R function), or NULL
+  // (s, t, slot): a theta-dependent covariate scale c_s, whose dc_s/dtheta_t is the per-subject scale `slot` (E.cs)
+  std::vector<int> hsCurv;
 
   // adjointGrad = TRUE: the outer model is an adjoint expansion over the base states (x, S_eta).  Per
   // structural theta its kind adjType (0 mu-referenced, 1 swept, 2 covariate coefficient), the source adjSrc
@@ -10007,7 +10008,7 @@ static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
   G.hsH2 = _ivFrom(st["hsH2"]); G.hsDim = _ivFrom(st["hsDim"]); G.hsTan = _ivFrom(st["hsTan"]);
   G.hsDirSrc = _ivFrom(st["hsDirSrc"]);
   G.hsDirOwn = st.containsElementNamed("hsDirOwn") ? _ivFrom(st["hsDirOwn"]) : std::vector<int>();
-  if (st.containsElementNamed("hsCurv")) G.hsCurv = st["hsCurv"];
+  G.hsCurv = st.containsElementNamed("hsCurv") ? _ivFrom(st["hsCurv"]) : std::vector<int>();
   // a dosing modifier reads a direction: main's route, but for a bioavailability (2) or lag time (3) on boluses
   // (rxode2 forms their terms)
   if (G.hsDim.size() != 4 || (G.hsDim[3] != 0 && G.hsDim[3] != 2 && G.hsDim[3] != 3)) G.hsFn = nullptr;
@@ -33897,8 +33898,7 @@ struct HsCtx {
   int agq = 0;
   const arma::vec *sg = nullptr, *sd = nullptr;
   const arma::mat *sa = nullptr, *sb = nullptr;
-  // the kernel's weights alpha, beta per subject (the scale curvature weights the third-order terms with them)
-  std::vector<arma::mat> *alv = nullptr, *bev = nullptr;
+  std::vector<arma::mat> *al = nullptr, *be = nullptr;   // the eta seeds (alpha, beta) kept per subject
 };
 // the eta = 0 trajectory's seed: the weight on R0 alone
 static int hsSeedPop(int cSub, int nobs, int nOut, double *outSeed, int *pairSet, const HsCtx &X) {
@@ -33941,7 +33941,7 @@ static int hsSeedEta(int cSub, int nobs, int nOut, double *outSeed, int *pairSet
   if (!foceiHessianStackObs(G, E, cSub, nobs, obs)) return -1;
   arma::mat al, be;
   hsSeedEtaKernel(cSub, nobs, X, E, obs, al, be);
-  if (X.alv != nullptr) { (*X.alv)[(size_t)cSub] = al; (*X.bev)[(size_t)cSub] = be; }
+  if (X.al != nullptr) { (*X.al)[(size_t)cSub] = al; (*X.be)[(size_t)cSub] = be; }
   const arma::vec &gm = (*X.gam)[(size_t)cSub], &dl = (*X.del)[(size_t)cSub];
   for (int o = 0; o < nobs; ++o) {
     double *sd = outSeed + (size_t)o * nOut;
@@ -33965,7 +33965,6 @@ static int hsSeedAgq(int cSub, int nobs, int nOut, double *outSeed, int *pairSet
   } else {
     gm = *X.sg; dl = *X.sd;
     if ((int)gm.n_elem != nobs || (int)dl.n_elem != nobs) return -1;
-    if (X.alv != nullptr) { (*X.alv)[(size_t)cSub] = *X.sa; (*X.bev)[(size_t)cSub] = *X.sb; }
   }
   for (int o = 0; o < nobs; ++o) {
     double *sd = outSeed + (size_t)o * nOut;
@@ -34018,39 +34017,7 @@ static bool foceiHessianSweepOn(const FoceiGradPooledSetup &g) {
 }
 // direction s of the layout = scale x sweep direction: a covariate direction is its eta's times the covariate
 // (from df/d and dR/d together: an eta only in the variance has df/deta = 0)
-static arma::vec hsDirScale(const FoceiGradPooledSetup &g, const arma::mat &a, const arma::mat &aR, int ndir) {
-  arma::vec sc(ndir, arma::fill::ones);
-  const bool useR = aR.n_rows == a.n_rows && aR.n_cols == a.n_cols;
-  const bool own = (int)g.hsDirOwn.size() == g.nd;
-  for (int s = 0; s < g.nd; ++s) {
-    // the source's own direction (without the flags: the first of its source)
-    int m = -1, first = -1;
-    for (int k = 0; k < g.nd && m < 0; ++k) {
-      if (g.hsDirSrc[(size_t)k] != g.hsDirSrc[(size_t)s]) continue;
-      if (first < 0) first = k;
-      if (own && g.hsDirOwn[(size_t)k]) m = k;
-    }
-    if (m < 0) m = first;
-    if (m == s) continue;
-    double den = arma::dot(a.col(m), a.col(m)), num = arma::dot(a.col(s), a.col(m));
-    if (useR) { den += arma::dot(aR.col(m), aR.col(m)); num += arma::dot(aR.col(s), aR.col(m)); }
-    sc[s] = den > 0.0 ? num / den : 0.0;
-  }
-  return sc;
-}
-// theta -> dc_s/dtheta_t of the covariate directions' scales (nd x nd, padded to the layout); empty when none moves
-static arma::mat hsCurvMat(const FoceiGradPooledSetup &g, const std::vector<double> &theta, int ndir) {
-  arma::mat M;
-  if (Rf_isNull(g.hsCurv) || !Rf_isFunction(g.hsCurv)) return M;
-  Rcpp::Function f(g.hsCurv);
-  Rcpp::NumericVector th = Rcpp::wrap(theta);
-  arma::mat R = as<arma::mat>(f(th));
-  if ((int)R.n_rows != g.nd || (int)R.n_cols != g.nd) return M;
-  M.zeros(ndir, ndir);
-  M.submat(0, 0, g.nd - 1, g.nd - 1) = R;
-  return M;
-}
-// the source's own direction of direction s (the first of its source when none carries the own flag)
+// the layout direction that is the sweep source of direction s itself (without the flags: the first of its source)
 static int hsOwnDir(const FoceiGradPooledSetup &g, int s) {
   const bool own = (int)g.hsDirOwn.size() == g.nd;
   int m = -1, first = -1;
@@ -34061,34 +34028,22 @@ static int hsOwnDir(const FoceiGradPooledSetup &g, int s) {
   }
   return m < 0 ? first : m;
 }
-// the third-order terms of the weight: sum_l alpha_l f_lm + beta_l R_lm (the inner-mode response and the Laplace
-// log-determinant carry them)
-static double hsCurvThird(const FoceiGradPooledSetup &g, const VaeOuterE &e, const arma::mat *al,
-                          const arma::mat *be, int m) {
-  double w = 0.0;
-  if (al != nullptr && al->n_elem > 0) w += arma::accu(*al % e.A.slice(m).cols(0, g.neta - 1));
-  if (be != nullptr && be->n_elem > 0 && e.AR.n_slices > 0) w += arma::accu(*be % e.AR.slice(m).cols(0, g.neta - 1));
-  return w;
-}
-// The weight of dc_s/dtheta of direction s: the explicit eta-derivative, in the source's own column m, of everything
-// the Hessian is linear in: sum_o gam f_m + del R_m + sum_l alpha_l f_lm + beta_l R_lm.
-static arma::vec hsCurvWeight(const FoceiGradPooledSetup &g, const VaeOuterE &e, const arma::vec *gam,
-                              const arma::vec *del, const arma::mat *al, const arma::mat *be, int ndir) {
-  arma::vec w(ndir, arma::fill::zeros);
-  const bool useR = del != nullptr && e.aR.n_rows == e.a.n_rows && e.aR.n_cols == e.a.n_cols;
+static arma::vec hsDirScale(const FoceiGradPooledSetup &g, const arma::mat &a, const arma::mat &aR, int ndir) {
+  arma::vec sc(ndir, arma::fill::ones);
+  const bool useR = aR.n_rows == a.n_rows && aR.n_cols == a.n_cols;
   for (int s = 0; s < g.nd; ++s) {
     const int m = hsOwnDir(g, s);
-    if (gam != nullptr) w[s] += arma::dot(*gam, e.a.col(m));
-    if (useR) w[s] += arma::dot(*del, e.aR.col(m));
-    w[s] += hsCurvThird(g, e, al, be, m);
+    if (m == s) continue;
+    double den = arma::dot(a.col(m), a.col(m)), num = arma::dot(a.col(s), a.col(m));
+    if (useR) { den += arma::dot(aR.col(m), aR.col(m)); num += arma::dot(aR.col(s), aR.col(m)); }
+    sc[s] = den > 0.0 ? num / den : 0.0;
   }
-  return w;
+  return sc;
 }
-// Q in the layout's directions, less the second-order terms the arrays already hold, plus the curvature
-// (dc_s/dtheta_t) df/deta of a theta-dependent scale (either ordering of the pair, as the forward model's)
+// Q in the layout's directions, less the second-order terms the arrays already hold
 static void hsCorrection(arma::mat &T, const arma::vec &sc, const arma::mat &Q, const std::vector<int> &src,
                          int nobs, const arma::vec *gam, const arma::cube *A, const arma::vec *del,
-                         const arma::cube *AR, const arma::mat *curv = nullptr, const arma::vec *cw = nullptr) {
+                         const arma::cube *AR) {
   const int ndir = (int)src.size();
   T.set_size(ndir, ndir);
   const double *g0 = gam != nullptr ? gam->memptr() : nullptr, *d0 = del != nullptr ? del->memptr() : nullptr;
@@ -34099,10 +34054,34 @@ static void hsCorrection(arma::mat &T, const arma::vec &sc, const arma::mat &Q, 
     const double *ARs = del != nullptr ? AR->slice_memptr(t) + (size_t)s * AR->n_rows : nullptr;
     for (int o = 0; o < nobs; ++o)
       v -= (g0 != nullptr ? g0[o] * As[o] : 0.0) + (d0 != nullptr ? d0[o] * ARs[o] : 0.0);
-    if (curv != nullptr && !curv->is_empty())
-      v += (*curv)(s, t) != 0.0 ? (*curv)(s, t) * (*cw)[s] : (*curv)(t, s) * (*cw)[t];
     T(s, t) = v;
   }
+}
+// A theta-dependent covariate scale: d2/ds dt of the seeded sum gains (dc_s/dtheta_t) dG/de, G the seeded sum and e
+// the eta that s scales, which the sweep's scaled directions lack.  dG/de reads the solve's arrays (the seeds that
+// are absent are zero).
+static bool hsCurvAdd(arma::mat &T, const FoceiGradPooledSetup &g, const VaeOuterE &e, const arma::vec *gam,
+                      const arma::vec *del, const arma::mat *al, const arma::mat *be) {
+  const int nobs = e.nobs, ne = g.neta;
+  const bool useR = e.aR.n_rows == e.a.n_rows && e.aR.n_cols == e.a.n_cols && e.AR.n_slices == e.A.n_slices;
+  for (size_t q = 0; q + 2 < g.hsCurv.size(); q += 3) {
+    const int s = g.hsCurv[q], t = g.hsCurv[q + 1], k = g.hsCurv[q + 2];
+    if (k < 0 || k >= (int)e.cs.n_elem || s >= (int)T.n_rows || t >= (int)T.n_rows) return false;
+    const int m = hsOwnDir(g, s);
+    double dg = 0.0;
+    for (int o = 0; o < nobs; ++o) {
+      if (gam != nullptr) dg += (*gam)[o] * e.a(o, m);
+      if (del != nullptr && useR) dg += (*del)[o] * e.aR(o, m);
+      for (int l = 0; l < ne; ++l) {
+        if (al != nullptr && al->n_rows == (unsigned)nobs) dg += (*al)(o, l) * e.A(o, l, m);
+        if (be != nullptr && be->n_rows == (unsigned)nobs && useR) dg += (*be)(o, l) * e.AR(o, l, m);
+      }
+    }
+    const double v = e.cs[k] * dg;
+    T(s, t) += v;
+    if (s != t) T(t, s) += v;
+  }
+  return T.is_finite();
 }
 // the sweep direction each of the layout's nd + nsg directions reads
 static std::vector<int> hsSrc(const FoceiGradPooledSetup &g, int nmf, int ndir) {
@@ -34114,16 +34093,17 @@ static std::vector<int> hsSrc(const FoceiGradPooledSetup &g, int nmf, int ndir) 
 // the trajectory at eta = 0: only R0's second derivatives, with its own covariate scales
 static bool hsCorrectionPop(const FoceiGradPooledSetup &g, int id, const std::vector<int> &ok2,
                             const std::vector<char> &pre2, const VaeOuterE &p0, const arma::mat &Q0,
-                            const std::vector<int> &src, const arma::vec &del, const arma::mat &curv,
-                            arma::mat &corr0) {
+                            const std::vector<int> &src, const arma::vec &del, arma::mat &corr0) {
   if (!ok2[(size_t)id] || !pre2[(size_t)id]) {
     foceiHessianWhy = "the engine refused subject " + std::to_string(id + 1) +
       " in the backward sweep at eta = 0 (the solve failed or a quadrature was not finite)";
     return false;
   }
-  const arma::vec cw = hsCurvWeight(g, p0, nullptr, &del, nullptr, nullptr, (int)src.size());
-  hsCorrection(corr0, hsDirScale(g, p0.a, p0.aR, (int)src.size()), Q0, src, p0.nobs, nullptr, nullptr, &del, &p0.AR,
-               &curv, &cw);
+  hsCorrection(corr0, hsDirScale(g, p0.a, p0.aR, (int)src.size()), Q0, src, p0.nobs, nullptr, nullptr, &del, &p0.AR);
+  if (!hsCurvAdd(corr0, g, p0, nullptr, &del, nullptr, nullptr)) {
+    foceiHessianWhy = "the covariate scale curvature of subject " + std::to_string(id + 1) + " at eta = 0 was not usable";
+    return false;
+  }
   return true;
 }
 // The solve and the sweep: base (expanded, as FoceiHessianModel::solve leaves it) and per subject the correction
@@ -34138,10 +34118,10 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
   std::vector<char> pre((size_t)ns, 0);
   std::vector<int> ok((size_t)ns, 0), par((size_t)nDir);
   std::vector<arma::vec> gam((size_t)ns), del((size_t)ns);
-  std::vector<arma::mat> Q((size_t)ns), alv((size_t)ns), bev((size_t)ns);
+  std::vector<arma::mat> Q((size_t)ns), al((size_t)ns), be((size_t)ns);
   for (int d = 0; d < nDir; ++d) par[(size_t)d] = d;
   HsCtx X{&g, op, &base, &pre, &ok, &gam, &del, &Q, pop, false};
-  X.alv = &alv; X.bev = &bev;
+  X.al = &al; X.be = &be;
   std::vector<VaeOuterE> pop2;
   std::vector<char> pre2((size_t)ns, 0);
   std::vector<int> ok2((size_t)ns, 0);
@@ -34174,7 +34154,6 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
   corr.assign((size_t)ns, arma::mat());
   corr0.assign((size_t)ns, arma::mat());
   const std::vector<int> src = hsSrc(g, nmf, ndir);
-  const arma::mat curv = hsCurvMat(g, theta, ndir);
   for (int id = 0; id < ns; ++id) {
     const VaeOuterE &e = base[(size_t)id];
     if (!ok[(size_t)id] || !pre[(size_t)id] || !e.ok) {
@@ -34183,11 +34162,14 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
       return false;
     }
     const arma::vec *dl = pop != nullptr ? nullptr : &del[(size_t)id];
-    const arma::vec cw = hsCurvWeight(g, e, &gam[(size_t)id], dl, &alv[(size_t)id], &bev[(size_t)id], ndir);
     hsCorrection(corr[(size_t)id], hsDirScale(g, e.a, e.aR, ndir), Q[(size_t)id], src, e.nobs, &gam[(size_t)id], &e.A,
-                 dl, &e.AR, &curv, &cw);
+                 dl, &e.AR);
+    if (!hsCurvAdd(corr[(size_t)id], g, e, &gam[(size_t)id], dl, &al[(size_t)id], &be[(size_t)id])) {
+      foceiHessianWhy = "the covariate scale curvature of subject " + std::to_string(id + 1) + " was not usable";
+      return false;
+    }
     if (pop != nullptr && !hsCorrectionPop(g, id, ok2, pre2, (*pop)[(size_t)id], Q0[(size_t)id], src, del[(size_t)id],
-                                           curv, corr0[(size_t)id])) return false;
+                                           corr0[(size_t)id])) return false;
   }
   return true;
 }
@@ -34204,12 +34186,11 @@ static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::v
   std::vector<char> pre((size_t)ns, 0);
   std::vector<int> ok((size_t)ns, 0), par((size_t)nDir);
   std::vector<arma::vec> gam((size_t)ns), del((size_t)ns);
-  std::vector<arma::mat> Q((size_t)ns), alv((size_t)ns), bev((size_t)ns);
+  std::vector<arma::mat> Q((size_t)ns);
   std::vector<VaeOuterE> Es((size_t)ns);
   for (int d = 0; d < nDir; ++d) par[(size_t)d] = d;
   HsCtx X{&g, op, &Es, &pre, &ok, &gam, &del, &Q, nullptr, false};
   X.agq = kind; X.sg = sg; X.sd = sd; X.sa = sa; X.sb = sb;
-  X.alv = &alv; X.bev = &bev;
   {
     struct Reg {
       rx_solving_options *op; int lay[16];
@@ -34233,10 +34214,12 @@ static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::v
       " (the solve failed or a quadrature was not finite)";
     return false;
   }
-  const arma::mat curv = hsCurvMat(g, theta, ndir);
-  const arma::vec cw = hsCurvWeight(g, e, &gam[(size_t)id], &del[(size_t)id], &alv[(size_t)id], &bev[(size_t)id], ndir);
   hsCorrection(T, hsDirScale(g, e.a, e.aR, ndir), Q[(size_t)id], hsSrc(g, nmf, ndir), e.nobs, &gam[(size_t)id], &e.A,
-               &del[(size_t)id], &e.AR, &curv, &cw);
+               &del[(size_t)id], &e.AR);
+  if (!hsCurvAdd(T, g, e, &gam[(size_t)id], &del[(size_t)id], kind == 2 ? sa : nullptr, kind == 2 ? sb : nullptr)) {
+    foceiHessianWhy = "the covariate scale curvature of subject " + std::to_string(id + 1) + " was not usable";
+    return false;
+  }
   Eout = e;
   return true;
 }

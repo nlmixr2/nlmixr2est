@@ -3279,16 +3279,18 @@
       )
       # the sweep Hessian's companion of the minimal model
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
-      .hsWhy <- NULL
       .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
-        if (identical(.foceiHessianSweepCurv(.covMap, .fDirs), NA)) {
-          .hsWhy <- "an extended mu-referenced scale that reads a theta and a covariate is not covered by the sweep"
-        }
         tryCatch(
           .foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh, .foceiHessianSweepDoses(ui)),
           error = function(e) NULL
         )
       }
+      # the curvature of a theta-dependent covariate scale, per subject (read after the rx_cs_ scales)
+      .hsCurvL <- if (is.null(adj)) .foceiHessianSweepCurvLines(.hs) else character(0)
+      if (!is.null(adj) && NROW(.hs$curv)) {
+        .hs <- NULL
+      }
+      .modTxt <- paste(c(.modTxt, .hsCurvL), collapse = "\n")
       # adjointGrad: the first-order model becomes its adjoint expansion
       .adj <- NULL
       if (!is.null(adj)) {
@@ -3376,7 +3378,10 @@
         cols = c(
           within(
             .foceiAnalyticCols(dirs, .fDirs, .P2, .P2r, .sigTh, .csTh),
-            if (!is.null(.lapCols)) f2 <- character(0)
+            {
+              if (!is.null(.lapCols)) f2 <- character(0)
+              cs <- c(cs, sub("=.*$", "", .hsCurvL))
+            }
           ),
           if (!is.null(.P3)) {
             c(
@@ -3390,8 +3395,7 @@
         key = .key,
         minimal = minimal,
         adj = .adj,
-        hs = .hs,
-        hsWhy = .hsWhy
+        hs = .hs
       )
     },
     error = function(e) .foceiAnalyticNote(conditionMessage(e))

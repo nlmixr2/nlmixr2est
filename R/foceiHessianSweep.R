@@ -112,52 +112,40 @@
   )
 }
 
-#' The theta-curvature of the covariate directions' scales, as a function of the thetas
+#' The curvature of theta-dependent covariate scales
 #'
-#' A covariate direction i reads its eta's column times a scale c_i(theta) (a multiplicative mu-referenced
-#' typical value: c_i = 1 / theta_i).  The pair (i, j) of two thetas then holds the extra term
-#' (dc_i / dtheta_j) df/deta, which the scaled sweep directions do not carry: the C++ sweep adds it
-#' (`hsCorrection`) from the matrix this function returns.
+#' A covariate direction `s` with a scale `c(theta)` adds `(dc_s/dtheta_t) dG/de_s` to the sweep's
+#' contraction of each pair `(s, t)` with a theta `t` (the term `.foceiMuRefExtCurvTerm()` adds to the
+#' pair columns); either ordering gives the same term, so the first nonzero one is used.
 #' @param covMap covariate directions (`.foceiAnalyticCovDirMap()` with the extended mu-referenced ones)
 #' @param fDirs every prediction direction
-#' @return `NULL` when no scale moves with a theta; `NA` when one reads more than the thetas (a covariate:
-#'   not covered); else `function(theta)`, the matrix `M[s, t] = dc_s / dtheta_t` over `fDirs`
+#' @return data frame: `s` (the scaled direction), `t` (0-based positions in `fDirs`) and `expr`, the
+#'   rxode2 text of `dc_s/dtheta_t`
 #' @noRd
-.foceiHessianSweepCurv <- function(covMap, fDirs) {
-  .th <- grep("^THETA_[0-9]+_$", fDirs, value = TRUE)
-  .ex <- list()
-  for (.i in names(covMap)) {
-    .s <- match(.i, fDirs)
-    .sc <- covMap[[.i]]$scaleSE
-    if (is.na(.s) || is.null(.sc)) {
-      next
+.foceiHessianSweepScaleCurv <- function(covMap, fDirs) {
+  .one <- function(.a, .b) {
+    .m <- covMap[[.a]]
+    if (is.null(.m) || is.null(.m$scaleSE) || !grepl("^THETA_[0-9]+_$", .b)) {
+      return(NULL)
     }
-    for (.j in .th) {
-      .d <- symengine::D(.sc, symengine::S(.j))
-      if (.rxFoceiCarryIsZero(.d)) {
-        next
+    .d <- symengine::D(.m$scaleSE, symengine::S(.b))
+    if (.rxFoceiCarryIsZero(.d)) NULL else .foceiUnbracket(rxode2::rxFromSE(.d))
+  }
+  .out <- data.frame(s = integer(0), t = integer(0), expr = character(0))
+  for (.x in seq_along(fDirs)) {
+    for (.y in .x:length(fDirs)) {
+      .st <- c(.x, .y)
+      .e <- .one(fDirs[.x], fDirs[.y])
+      if (is.null(.e)) {
+        .st <- c(.y, .x)
+        .e <- .one(fDirs[.y], fDirs[.x])
       }
-      if (!all(grepl("^THETA_[0-9]+_$", vapply(symengine::free_symbols(.d), as.character, "")))) {
-        return(NA)
+      if (!is.null(.e)) {
+        .out <- rbind(.out, data.frame(s = .st[1] - 1L, t = .st[2] - 1L, expr = .e))
       }
-      .ex[[length(.ex) + 1L]] <- list(s = .s, t = match(.j, fDirs), e = parse(text = rxode2::rxFromSE(.d))[[1]])
     }
   }
-  if (length(.ex) == 0L) {
-    return(NULL)
-  }
-  .n <- length(fDirs)
-  .env <- new.env(parent = baseenv())
-  .env$Rx_pow_di <- function(a, b) a^b
-  .env$Rx_pow <- function(a, b) a^b
-  function(theta) {
-    .env$THETA <- theta
-    .m <- matrix(0, .n, .n)
-    for (.e in .ex) {
-      .m[.e$s, .e$t] <- eval(.e$e, .env)
-    }
-    .m
-  }
+  .out
 }
 
 #' The z part of the model (the states and their eta sensitivities, the leading states of the
@@ -173,15 +161,11 @@
 #'   modifier that reads a direction is covered (rxode2's modifier rows of the companion): letters `m`
 #'   (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), then `;` and the
 #'   multiplied states, or `NA` (not known)
-#' @return list, or NULL when the sweep does not apply
+#' @return list, or NULL when the sweep does not apply.  `curv` holds the curvature of theta-dependent
+#'   covariate scales (`.foceiHessianSweepScaleCurv()`), which the outer model writes as `rx_hsc_<k>_`.
 #' @noRd
 .foceiHessianSweepBody <- function(modTxt, st, mfDirs, fDirs, covMap, sigTh, doses = NA_character_) {
-  # a theta-dependent extended mu-referenced scale adds (dc/dtheta) df/deta to the theta-theta block,
-  # which the scaled sweep directions do not carry: the C++ sweep adds it from `curv`
-  .curv <- .foceiHessianSweepCurv(covMap, fDirs)
-  if (identical(.curv, NA)) {
-    return(NULL)
-  }
+  .curv <- .foceiHessianSweepScaleCurv(covMap, fDirs)
   .lines <- strsplit(.foceiUnbracket(modTxt), "\n", fixed = TRUE)[[1]]
   .eta <- mfDirs[startsWith(mfDirs, "ETA_")]
   .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
@@ -286,6 +270,17 @@
   )
 }
 
+#' The outer model's lines of the scale curvature (`rx_hsc_<k>_`), in `curv` order
+#' @param hs the sweep body (`.foceiHessianSweepBody()`)
+#' @return character
+#' @noRd
+.foceiHessianSweepCurvLines <- function(hs) {
+  if (is.null(hs) || !NROW(hs$curv)) {
+    return(character(0))
+  }
+  sprintf("rx_hsc_%d_=%s", seq_len(nrow(hs$curv)), hs$curv$expr)
+}
+
 #' The sweep's part of the pooled gradient setup: the compiled companion and the tangent map
 #'
 #' `tan[d, c]`: the solve's state holding the tangent of z state `c` along direction `d` (the first-
@@ -336,7 +331,12 @@
     hsNeq = length(.fst),
     hsDirSrc = .h$dirSrc,
     hsDirOwn = .h$dirOwn,
-    hsCurv = .h$curv
+    # (s, t, slot of dc_s/dtheta_t in the per-subject scales, after the covariate scales rx_cs_)
+    hsCurv = if (NROW(.h$curv)) {
+      as.integer(rbind(.h$curv$s, .h$curv$t, length(am$csTh) + seq_len(nrow(.h$curv)) - 1L))
+    } else {
+      integer(0)
+    }
   )
 }
 
