@@ -3942,9 +3942,9 @@ public:
     setVecRes();
   }
 
-  // Resolve the shared-eta component thetas (#1296) to local indices.  Only the
-  // per-component ("parallel") sampler with an intercept-only phi0 column whose
-  // partner is a phi1 column qualifies; everything else keeps the phi0 search.
+  // Resolve the shared-eta component thetas (#1296) to local indices.  Only an
+  // intercept-only phi0 column whose partner is a phi1 column qualifies;
+  // everything else keeps the phi0 search.
   // Whether phi0 column c0 is owned by a mixture component's shift; if so,
   // fills its 0-based component, phi1 eta column and theta (LCOV0 row).
   bool mixShiftOwns(int c0, unsigned int &j0, unsigned int &e1Out, unsigned int &l0Out) {
@@ -3963,7 +3963,7 @@ public:
 
   void mixShiftResolve() {
     std::vector<unsigned int> own0, comp, eta1, free0, lam0;
-    bool use = nMix > 1 && mixSampleMethod == 0 && (int)mixShiftComp.n_elem == nphi &&
+    bool use = nMix > 1 && (int)mixShiftComp.n_elem == nphi &&
       (int)mixShiftEta.n_elem == nphi;
     for (int c0 = 0; c0 < nphi0; c0++) {
       unsigned int cj = 0, ej = 0, lj = 0;
@@ -3997,6 +3997,10 @@ public:
   // The theta column moves in every chain (only component j reads it), and the
   // M-step takes the theta from mixOwnTheta, so state and estimate agree.
   void mixShiftRecenter(double gain) {
+    if (mixSampleMethod == 1) {
+      mixShiftRecenterMsaem(gain);
+      return;
+    }
     for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
       unsigned int j = mixOwnComp(o);
       unsigned int col0 = i0(mixOwn0(o)), colE = i1(mixOwnEta1(o));
@@ -4029,6 +4033,61 @@ public:
         cj.col(col0) += m;
       }
       mixOwnTheta(o) = mprior_phi0(0, mixOwn0(o)) + m;
+    }
+  }
+
+  // msaem (#1977): one eta per subject serves every component, so subject i
+  // gives back w_ij of component j's shift; predictions are unchanged for a
+  // subject classified with certainty.  All shifts come from the same state.
+  void mixShiftRecenterMsaem(double gain) {
+    vec m(mixOwn0.n_elem, fill::zeros);
+    for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
+      unsigned int j = mixOwnComp(o), e = mixOwnEta1(o);
+      double sw = 0.0;
+      rowvec dbar(nphi1, fill::zeros);
+      for (int row = 0; row < N * nmc; row++) {
+        double w = mixWeights(row % N, j);
+        if (w <= 0.0) continue;
+        sw += w;
+        uvec r1(1); r1(0) = (uword)row;
+        dbar += w * (phiM.submat(r1, i1) - mprior_phi1.row(row % N));
+      }
+      if (sw > 0.0 && IGamma2_phi1(e, e) > 0.0) {
+        m(o) = gain * dot(IGamma2_phi1.row(e), dbar / sw) / IGamma2_phi1(e, e);
+      }
+      if (!std::isfinite(m(o))) m(o) = 0.0;
+    }
+    for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
+      unsigned int j = mixOwnComp(o);
+      unsigned int col0 = i0(mixOwn0(o)), colE = i1(mixOwnEta1(o));
+      for (int row = 0; row < N * nmc; row++) {
+        phiM(row, colE) -= mixWeights(row % N, j) * m(o);
+      }
+      phiM.col(col0) += m(o);
+      mixOwnTheta(o) = mprior_phi0(0, mixOwn0(o)) + m(o);
+    }
+  }
+
+  // A shared-eta component theta is the mean of its eta over the component's
+  // subjects, so its score is the weighted eta score.  phi1Of(j) gives chain k's
+  // phi1 rows that component j reads.
+  template <typename F>
+  void mixShiftScore(int k, F phi1Of, vec &d1logk, mat &d2logk) {
+    for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
+      unsigned int j = mixOwnComp(o), e = mixOwnEta1(o);
+      unsigned int l0 = nlambda1 + mixOwnLam0(o);
+      const mat &p1 = phi1Of(j);
+      double sc = 0.0, de = 0.0;
+      for (int i = 0; i < N; i++) {
+        double w = mixWeights(i, j);
+        if (w <= 0.0) continue;
+        rowvec d = p1.row(i + k * N) - mprior_phi1.row(i);
+        sc += w * dot(IGamma2_phi1.row(e), d);
+        de += w * d(e);
+      }
+      d1logk(l0) = sc;
+      d2logk(l0, nlambda + e) = -de / gamma2_phi1(e);
+      d2logk(nlambda + e, l0) = -de / gamma2_phi1(e);
     }
   }
 
@@ -4502,6 +4561,8 @@ public:
           }
         }
 
+        if (mixOwn0.n_elem > 0) mixShiftRecenter(gainSa);
+
         // AE-step: unweighted accumulation (phi doesn't vary by hypothesis, so
         // sum_m(gamma_{i,m}*phi_i) collapses to phi_i); only the residual term needs gamma weighting.
         for (int k = 0; k < nmc; k++) {
@@ -4554,6 +4615,8 @@ public:
           vec d1_logsigma2(nResidEp);
           fillResidLogSigma2(k, resy, d1_logsigma2, d2logk);
           vec d1logk = join_cols(d1_mu_phi1, join_cols(d1_mu_phi0, join_cols(d1_loggamma2_phi1, d1_logsigma2)));
+          // msaem: every component reads the one trajectory (rows of chain k only)
+          mixShiftScore(0, [&](unsigned int) -> const mat & { return phi1k; }, d1logk, d2logk);
           D1 = D1 + d1logk;
           D11 = D11 + d1logk * d1logk.t();
 
@@ -4887,23 +4950,8 @@ public:
           vec d1_logsigma2(nResidEp);
           fillResidLogSigma2(k, resy, d1_logsigma2, d2logk);
           vec d1logk = join_cols(d1_mu_phi1, join_cols(d1_mu_phi0, join_cols(d1_loggamma2_phi1, d1_logsigma2)));
-          // a shared-eta component theta is the mean of its eta over the
-          // component's subjects, so its score is the weighted eta score
-          for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
-            unsigned int j = mixOwnComp(o), e = mixOwnEta1(o);
-            unsigned int l0 = nlambda1 + mixOwnLam0(o);
-            double sc = 0.0, de = 0.0;
-            for (int i = 0; i < N; i++) {
-              double w = mixWeights(i, j);
-              if (w <= 0.0) continue;
-              rowvec d = phi1_mix(j).row(i + k * N) - mprior_phi1.row(i);
-              sc += w * dot(IGamma2_phi1.row(e), d);
-              de += w * d(e);
-            }
-            d1logk(l0) = sc;
-            d2logk(l0, nlambda + e) = -de / gamma2_phi1(e);
-            d2logk(nlambda + e, l0) = -de / gamma2_phi1(e);
-          }
+          mixShiftScore(k, [&](unsigned int j) -> const mat & { return phi1_mix(j); },
+                        d1logk, d2logk);
           D1 = D1 + d1logk;
           D11 = D11 + d1logk * d1logk.t();
 
