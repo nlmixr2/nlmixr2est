@@ -3819,6 +3819,7 @@ public:
 
     L  = zeros<vec>(nb_param);
     Ha = zeros<mat>(nb_param,nb_param);
+    HaG = Ha;
     Hb = zeros<mat>(nb_param,nb_param);
     mpost_phi = zeros<mat>(N, nphi);
     cpost_phi = zeros<mat>(N, nphi);
@@ -6460,8 +6461,13 @@ public:
           }
         }
       }
-      L=L+gainAvg*(D1/nmc-L);
-      Ha=Ha+gainAvg*(DDa- Ha);
+      // Louis' E[S]E[S]' from the averaged score L, not each iteration's chain mean:
+      // that adds back Var(S)/nmc of the missing information (#2331)
+      const vec d1m = D1 / nmc;
+      const mat DDg = DDa - d1m * d1m.t();
+      L=L+gainAvg*(d1m-L);
+      HaG=HaG+gainAvg*(DDg-HaG);
+      Ha=HaG+L*L.t();
       Hb=Hb+gainAvg*(DDb- Hb);
       // SA covariance phase (covMethod="sa"): theta is frozen (gainSa == gainAvg == 0), so the
       // now-corrected DDa is a Monte-Carlo draw of the observed information at theta_hat.
@@ -6471,11 +6477,9 @@ public:
         unsigned int cc = kiter - (unsigned int)niter;
         if (cc >= (unsigned int)(0.1 * nSaCov)) {
           covCount++;
-          // Louis' E[S]E[S]' from the score averaged over iterations, not one
-          // iteration's chain mean (biased by Var(S)/nmc; Kuhn & Lavielle 2005)
-          vec d1m = D1 / nmc;
+          // the same averaged-score form (Kuhn & Lavielle 2005), over this phase
           covD1 += (d1m - covD1) / (double)covCount;
-          HaSaG += ((DDa - d1m * d1m.t()) - HaSaG) / (double)covCount;
+          HaSaG += (DDg - HaSaG) / (double)covCount;
           HaSa = HaSaG + covD1 * covD1.t();
           // the same stop window on the running FIM diagonal ends the phase early
           if (saCovStopOn && kiter + 1 < (unsigned int)(niter + nSaCov) &&
@@ -6837,6 +6841,7 @@ private:
 
   vec L;
   mat Ha, Hb, DDa, DDb;
+  mat HaG;                       // average of DDa without its score outer product
   mat mpost_phi, cpost_phi;
   field<mat> mpost_phi_mix;
   // msaem: each component's posterior mean as a ratio of averages,
