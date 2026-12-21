@@ -702,4 +702,28 @@ nmTest({
     expect_equal(.se$linFim, .se$fim, tolerance = 0.15)
     expect_equal(.se$fim, c(0.0739, 0.0667, 0.1146), tolerance = 0.05)
   })
+  test_that("msaem weights each draw's residuals by its own responsibilities (#2321)", {
+    skip_on_cran()
+    # dense, overlapping components: the chain-averaged weights put a draw's
+    # residuals on a component it did not fit, and add.sd came out 0.18
+    .d <- .msaemSharedEtaData(2, 3)
+    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.1))
+    .fit <- suppressMessages(suppressWarnings(nlmixr2(
+      .mod,
+      .d,
+      "saem",
+      control = saemControl(
+        print = 0,
+        seed = 1,
+        calcTables = FALSE,
+        covMethod = "",
+        mixSampleMethod = "msaem",
+        mixProbMethod = "regularized"
+      )
+    )))
+    expect_equal(unname(.fit$theta["add.sd"]), 0.1, tolerance = 0.1)
+    expect_equal(.fit$omega["eta.cl", "eta.cl"], 0.04, tolerance = 0.2)
+    .tcl <- sort(unname(.fit$theta[c("tcl1", "tcl2")]))
+    expect_gt(diff(.tcl), 0.2)
+  })
 })
