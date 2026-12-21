@@ -34534,6 +34534,8 @@ static void lsCensObs(int ne, const double *g, const arma::mat &gt, const double
   }
   put(ne + 1);
 }
+// the rows of a censored observation's endpoint code in lsCb0Seed's cz (0: none)
+static inline int lsAuxRows(const FoceiGradPooledSetup &G, int ng) { return ng > 0 && G.lsAux >= 0 ? 5 : 0; }
 // lsCb0's read-back of a subject: its outputs into E, kappa, the censored outputs and their tangents into cz
 static bool lsReadBack(int cSub, int nobs, int ng, int nDir, const LsCtx &X, arma::vec &kap, arma::mat &cz) {
   const FoceiGradPooledSetup &G = *X.G;
@@ -34549,8 +34551,7 @@ static bool lsReadBack(int cSub, int nobs, int ng, int nDir, const LsCtx &X, arm
     kap[ko] = l[G.lsKap];
     for (int c = 0; c < ng; ++c) cz(c, ko) = l[G.lsCens + c];
     for (int c = 0; c < ng * nDir; ++c) cz(ng + c, ko) = l[G.lsCt + c];
-    if (ng > 0 && G.lsAux >= 0)
-      for (int c = 0; c < 5; ++c) cz(ng * (1 + nDir) + c, ko) = l[G.lsAux + c];
+    for (int c = 0; c < lsAuxRows(G, ng); ++c) cz(ng * (1 + nDir) + c, ko) = l[G.lsAux + c];
     if (ko == 0)
       for (size_t p = 0; p < G.lsScale.size(); ++p) if (G.lsType[p] == 2) cs[p] = l[G.lsScale[p]];
   };
@@ -34583,6 +34584,7 @@ static bool lsNextObsCens(rx_solving_options_ind *ind, int &q, int &kk, int &cen
 // lapCensFill).  False: the row is scored uncensored (an endpoint with no censored form, as likInner0 does).
 static bool lsCensPartials(const FoceiGradPooledSetup &G, const double *aux, double cens, double dv, double lim,
                            double f, double r, double *D) {
+  if (!(R_FINITE(r) && r > 0.0)) return false;   // a non-positive variance is scored uncensored, as likInner0 does
   if (G.lsAux >= 0) return censAuxPartials(aux, cens, dv, lim, f, r, 4, D);
   censNormalPartials(cens, dv, lim, f, r, 3, D);
   censNormalPartials4(cens, dv, lim, f, r, D + 9);
@@ -34601,7 +34603,7 @@ static bool lsSeedObs(int cSub, int nobs, int ng, int nDir, int nOut, const arma
     double lim = R_NegInf, D[14] = {};
     if (ng > 0 && !lsNextObsCens(ind, q, kk, cens, lim)) return false;
     if ((size_t)oo < flat.size() && flat[(size_t)oo]) continue;
-    if (ng > 0 && (cens != 0 || R_FINITE(lim)) && R_FINITE(cz(1, oo)) && cz(1, oo) > 0.0 &&
+    if (ng > 0 && (cens != 0 || R_FINITE(lim)) &&
         lsCensPartials(*X.G, cz.colptr(oo) + (size_t)ng * (1 + nDir), cens, getIndDv(ind, kk), lim, cz(0, oo),
                        cz(1, oo), D)) {
       for (int l = 0; l < ne; ++l) E.a(oo, l) = -(D[0] * cz(2 + l, oo) + D[1] * cz(2 + ne + l, oo));
@@ -34626,7 +34628,7 @@ static int lsCb0Seed(int cSub, int nobs, double *outSeed, int *pairSet, const Ls
   arma::vec kap(nobs, arma::fill::zeros);
   const int ng = G.lsCens >= 0 ? 2 * ne + 4 : 0;
   // per observation: g, then its tangents, then the endpoint code of a transformed or t fit
-  arma::mat cz(ng * (1 + nDir) + (ng > 0 && G.lsAux >= 0 ? 5 : 0), nobs, arma::fill::zeros);
+  arma::mat cz(ng * (1 + nDir) + lsAuxRows(G, ng), nobs, arma::fill::zeros);
   arma::cube &T = (*X.T)[(size_t)cSub];
   T.zeros(nDir, nDir, K);
   if (!lsReadBack(cSub, nobs, ng, nDir, X, kap, cz)) return -1;
