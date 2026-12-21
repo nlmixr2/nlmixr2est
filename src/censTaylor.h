@@ -1,5 +1,5 @@
-// Order-3 partials of a censored (M2/M3/M4) log-density in the RAW prediction f and the variance r,
-// for a Gaussian or Student-t endpoint under any rxode2 transform (#1911).  The value follows
+// Order-3 and order-4 partials of a censored (M2/M3/M4) log-density in the RAW prediction f and the
+// variance r, for a Gaussian or Student-t endpoint under any rxode2 transform (#1911, #1871).  The value follows
 // doCensNormal1()/doCensT1() on the transformed scale; the derivatives are carried by truncated
 // Taylor polynomials in (f, r), so the transform and the tail probabilities compose exactly.
 #ifndef __CENSTAYLOR_H__
@@ -7,160 +7,196 @@
 
 #include "censEst.h"
 
-// Taylor coefficients c[i][j] of (df)^i (dr)^j, i + j <= 3
+// Taylor coefficients c[i][j] of (df)^i (dr)^j, i + j <= 4
+#define CENS_TAY_N 5
 struct CensTay {
-  double c[4][4];
-  CensTay() { for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) c[i][j] = 0.0; }
+  double c[CENS_TAY_N][CENS_TAY_N];
+  CensTay() { for (int i = 0; i < CENS_TAY_N; ++i) for (int j = 0; j < CENS_TAY_N; ++j) c[i][j] = 0.0; }
   explicit CensTay(double v) : CensTay() { c[0][0] = v; }
 };
 
 static inline CensTay censTayAdd(const CensTay &a, const CensTay &b, double sb = 1.0) {
   CensTay r;
-  for (int i = 0; i < 4; ++i) for (int j = 0; i + j < 4; ++j) r.c[i][j] = a.c[i][j] + sb * b.c[i][j];
+  for (int i = 0; i < CENS_TAY_N; ++i) for (int j = 0; i + j < CENS_TAY_N; ++j) r.c[i][j] = a.c[i][j] + sb * b.c[i][j];
   return r;
 }
 
 static inline CensTay censTayScale(const CensTay &a, double s) {
   CensTay r;
-  for (int i = 0; i < 4; ++i) for (int j = 0; i + j < 4; ++j) r.c[i][j] = s * a.c[i][j];
+  for (int i = 0; i < CENS_TAY_N; ++i) for (int j = 0; i + j < CENS_TAY_N; ++j) r.c[i][j] = s * a.c[i][j];
   return r;
 }
 
 static inline CensTay censTayMul(const CensTay &a, const CensTay &b) {
   CensTay r;
-  for (int i1 = 0; i1 < 4; ++i1)
-    for (int j1 = 0; i1 + j1 < 4; ++j1) {
+  for (int i1 = 0; i1 < CENS_TAY_N; ++i1)
+    for (int j1 = 0; i1 + j1 < CENS_TAY_N; ++j1) {
       if (a.c[i1][j1] == 0.0) continue;
-      for (int i2 = 0; i1 + j1 + i2 < 4; ++i2)
-        for (int j2 = 0; i1 + j1 + i2 + j2 < 4; ++j2) r.c[i1 + i2][j1 + j2] += a.c[i1][j1] * b.c[i2][j2];
+      for (int i2 = 0; i1 + j1 + i2 < CENS_TAY_N; ++i2)
+        for (int j2 = 0; i1 + j1 + i2 + j2 < CENS_TAY_N; ++j2) r.c[i1 + i2][j1 + j2] += a.c[i1][j1] * b.c[i2][j2];
     }
   return r;
 }
 
-// g(x) for a univariate g with derivatives g[0..3] at x's value
+// g(x) for a univariate g with derivatives g[0..4] at x's value
 static inline CensTay censTayCompose(const double *g, const CensTay &x) {
   CensTay d = x;
   d.c[0][0] = 0.0;
   CensTay r(g[0]);
   CensTay p = d;
-  r = censTayAdd(r, p, g[1]);
-  p = censTayMul(p, d);
-  r = censTayAdd(r, p, 0.5 * g[2]);
-  p = censTayMul(p, d);
-  return censTayAdd(r, p, g[3] / 6.0);
+  double fact = 1.0;
+  for (int k = 1; k < CENS_TAY_N; ++k) {
+    fact *= k;
+    r = censTayAdd(r, p, g[k] / fact);
+    if (k + 1 < CENS_TAY_N) p = censTayMul(p, d);
+  }
+  return r;
 }
 
 static inline CensTay censTayLog(const CensTay &x) {
-  const double v = x.c[0][0];
-  const double g[4] = {log(v), 1.0 / v, -1.0 / (v * v), 2.0 / (v * v * v)};
+  const double v = x.c[0][0], v2 = v * v;
+  const double g[5] = {log(v), 1.0 / v, -1.0 / v2, 2.0 / (v2 * v), -6.0 / (v2 * v2)};
   return censTayCompose(g, x);
 }
 
 static inline CensTay censTayRecip(const CensTay &x) {
-  const double v = x.c[0][0];
-  const double g[4] = {1.0 / v, -1.0 / (v * v), 2.0 / (v * v * v), -6.0 / (v * v * v * v)};
+  const double v = x.c[0][0], v2 = v * v;
+  const double g[5] = {1.0 / v, -1.0 / v2, 2.0 / (v2 * v), -6.0 / (v2 * v2), 24.0 / (v2 * v2 * v)};
   return censTayCompose(g, x);
 }
 
 static inline CensTay censTaySqrt(const CensTay &x) {
-  const double s = sqrt(x.c[0][0]);
-  const double g[4] = {s, 0.5 / s, -0.25 / (s * s * s), 0.375 / (s * s * s * s * s)};
+  const double s = sqrt(x.c[0][0]), s2 = s * s;
+  const double g[5] = {s, 0.5 / s, -0.25 / (s * s2), 0.375 / (s * s2 * s2), -0.9375 / (s * s2 * s2 * s2)};
   return censTayCompose(g, x);
 }
 
-// h = g o f from the derivative tuples of g (at f's value) and f
-static inline void censChain3(const double *g, const double *f, double *h) {
+// h = g o f from the derivative tuples of g (at f's value) and f, orders 0..4
+static inline void censChain4(const double *g, const double *f, double *h) {
+  const double f1 = f[1], f2 = f[2];
   h[0] = g[0];
-  h[1] = g[1] * f[1];
-  h[2] = g[2] * f[1] * f[1] + g[1] * f[2];
-  h[3] = g[3] * f[1] * f[1] * f[1] + 3.0 * g[2] * f[1] * f[2] + g[1] * f[3];
+  h[1] = g[1] * f1;
+  h[2] = g[2] * f1 * f1 + g[1] * f2;
+  h[3] = g[3] * f1 * f1 * f1 + 3.0 * g[2] * f1 * f2 + g[1] * f[3];
+  h[4] = g[4] * f1 * f1 * f1 * f1 + 6.0 * g[3] * f1 * f1 * f2 + g[2] * (3.0 * f2 * f2 + 4.0 * f1 * f[3]) +
+    g[1] * f[4];
 }
 
 // Box-Cox type power y^lambda: ((y^l - 1)/l) and its derivatives in y (l = 0 is log)
-static inline void censPow3(double y, double l, double *d) {
+static inline void censPow4(double y, double l, double *d) {
   if (l == 0.0) {
-    d[0] = log(y); d[1] = 1.0 / y; d[2] = -1.0 / (y * y); d[3] = 2.0 / (y * y * y);
+    const double y2 = y * y;
+    d[0] = log(y); d[1] = 1.0 / y; d[2] = -1.0 / y2; d[3] = 2.0 / (y2 * y); d[4] = -6.0 / (y2 * y2);
     return;
   }
   d[0] = (pow(y, l) - 1.0) / l;
   d[1] = pow(y, l - 1.0);
   d[2] = (l - 1.0) * pow(y, l - 2.0);
   d[3] = (l - 1.0) * (l - 2.0) * pow(y, l - 3.0);
+  d[4] = (l - 1.0) * (l - 2.0) * (l - 3.0) * pow(y, l - 4.0);
+}
+
+// the identity shifted by `a`, as a derivative tuple
+static inline void censLin4(double x, double a, double *d) {
+  d[0] = x + a; d[1] = 1.0; d[2] = d[3] = d[4] = 0.0;
 }
 
 // Yeo-Johnson and its derivatives (rxode2 _powerD case 1)
-static inline void censYj3(double x, double l, double *d) {
+static inline void censYj4(double x, double l, double *d) {
   if (l == 1.0) {
-    d[0] = x; d[1] = 1.0; d[2] = 0.0; d[3] = 0.0;
+    censLin4(x, 0.0, d);
     return;
   }
   if (x >= 0.0) {
-    censPow3(x + 1.0, l, d);
+    censPow4(x + 1.0, l, d);
     return;
   }
   // -((1 - x)^(2 - l) - 1)/(2 - l): the power of 1 - x, reflected
-  censPow3(1.0 - x, 2.0 - l, d);
+  censPow4(1.0 - x, 2.0 - l, d);
   d[0] = -d[0];
   d[2] = -d[2];
+  d[4] = -d[4];
 }
 
-// The transform of an rxode2 endpoint (rxode2 _powerD, `trans` its split code) with its first three
+// a power floored at _eps, as _powerD floors it (flat below)
+static inline void censPowFloor4(double x, double l, double *d) {
+  censPow4(x <= _eps ? _eps : x, l, d);
+  if (x <= _eps) d[1] = d[2] = d[3] = d[4] = 0.0;
+}
+
+// logit (4, 5) or probit (6, 7) of x on (low, high) and its derivatives; false outside the interval
+static inline bool censUnit4(double x, int trans, double low, double high, double *t) {
+  if (trans == 4 || trans == 5) {
+    if (!(x > low && x < high)) return false;
+    const double a = x - low, b = high - x, a2 = a * a, b2 = b * b;
+    t[0] = log(a) - log(b);
+    t[1] = 1.0 / a + 1.0 / b;
+    t[2] = -1.0 / a2 + 1.0 / b2;
+    t[3] = 2.0 / (a2 * a) + 2.0 / (b2 * b);
+    t[4] = -6.0 / (a2 * a2) + 6.0 / (b2 * b2);
+    return true;
+  }
+  const double p = (x - low) / (high - low);
+  if (!(p > 0.0 && p < 1.0)) return false;
+  t[0] = Rf_qnorm5(p, 0.0, 1.0, 1, 0);
+  const double z = t[0], z2 = z * z;
+  t[1] = 1.0 / ((high - low) * Rf_dnorm4(z, 0.0, 1.0, 0));
+  const double t12 = t[1] * t[1];
+  t[2] = z * t12;
+  t[3] = t12 * t[1] * (1.0 + 2.0 * z2);
+  t[4] = t12 * t12 * z * (7.0 + 6.0 * z2);
+  return true;
+}
+
+// The transform of an rxode2 endpoint (rxode2 _powerD, `trans` its split code) with its first four
 // derivatives.  False when the prediction is outside the transform's domain.
-static inline bool censTbs3(double x, double lambda, int trans, double low, double high, double *d) {
-  double t[4], u[4];
+static inline bool censTbs4(double x, double lambda, int trans, double low, double high, double *d) {
+  double t[5], u[5];
   switch (trans) {
   case 2: // untransformed
-    d[0] = x; d[1] = 1.0; d[2] = 0.0; d[3] = 0.0;
+    censLin4(x, 0.0, d);
     return true;
   case 3: // log, flat below _eps as _powerD floors it
-    censPow3(x <= _eps ? _eps : x, 0.0, d);
-    if (x <= _eps) d[1] = d[2] = d[3] = 0.0;
+    censPowFloor4(x, 0.0, d);
     return true;
   case 0: // Box-Cox
     if (lambda == 1.0) {
-      d[0] = x - 1.0; d[1] = 1.0; d[2] = 0.0; d[3] = 0.0;
-      return true;
+      censLin4(x, -1.0, d);
+    } else {
+      censPowFloor4(x, lambda, d);
     }
-    censPow3(x <= _eps ? _eps : x, lambda, d);
-    if (x <= _eps) d[1] = d[2] = d[3] = 0.0;
     return true;
   case 1: // Yeo-Johnson
-    censYj3(x, lambda, d);
+    censYj4(x, lambda, d);
     return true;
   case 4: // logit
-  case 5: { // logit, then Yeo-Johnson
-    if (!(x > low && x < high)) return false;
-    const double a = x - low, b = high - x;
-    t[0] = log(a) - log(b);
-    t[1] = 1.0 / a + 1.0 / b;
-    t[2] = -1.0 / (a * a) + 1.0 / (b * b);
-    t[3] = 2.0 / (a * a * a) + 2.0 / (b * b * b);
-    break;
-  }
+  case 5: // logit, then Yeo-Johnson
   case 6: // probit
-  case 7: { // probit, then Yeo-Johnson
-    const double p = (x - low) / (high - low);
-    if (!(p > 0.0 && p < 1.0)) return false;
-    t[0] = Rf_qnorm5(p, 0.0, 1.0, 1, 0);
-    t[1] = 1.0 / ((high - low) * Rf_dnorm4(t[0], 0.0, 1.0, 0));
-    t[2] = t[0] * t[1] * t[1];
-    t[3] = t[1] * t[1] * t[1] * (1.0 + 2.0 * t[0] * t[0]);
+  case 7: // probit, then Yeo-Johnson
+    if (!censUnit4(x, trans, low, high, t)) return false;
     break;
-  }
   default:
     return false;
   }
   if (trans == 4 || trans == 6) {
-    for (int i = 0; i < 4; ++i) d[i] = t[i];
+    for (int i = 0; i < 5; ++i) d[i] = t[i];
     return true;
   }
-  censYj3(t[0], lambda, u);
-  censChain3(u, t, d);
+  censYj4(t[0], lambda, u);
+  censChain4(u, t, d);
+  return true;
+}
+
+// the order-3 tuple of censTbs4 (#1911's callers)
+static inline bool censTbs3(double x, double lambda, int trans, double low, double high, double *d) {
+  double d4[5];
+  if (!censTbs4(x, lambda, trans, low, high, d4)) return false;
+  for (int i = 0; i < 4; ++i) d[i] = d4[i];
   return true;
 }
 
 // Standardized kernel: normal (nu <= 0) or Student-t with nu degrees of freedom.  log pdf, log cdf,
-// and q = d log pdf / dz with its derivative.
+// and q = d log pdf / dz with its first two derivatives.
 struct CensKern {
   double nu;
   double lpdf(double z) const { return nu > 0.0 ? Rf_dt(z, nu, 1) : Rf_dnorm4(z, 0.0, 1.0, 1); }
@@ -171,10 +207,16 @@ struct CensKern {
     const double w = nu + z * z;
     return -(nu + 1.0) * (nu - z * z) / (w * w);
   }
-  // derivatives of the pdf scaled by exp(-ls): {., pdf, pdf', pdf''} * exp(-ls)
+  double d2q(double z) const {
+    if (nu <= 0.0) return 0.0;
+    const double w = nu + z * z;
+    return 2.0 * (nu + 1.0) * z * (3.0 * nu - z * z) / (w * w * w);
+  }
+  // derivatives of the pdf scaled by exp(-ls): {., pdf, pdf', pdf'', pdf'''} * exp(-ls)
   void pdfScaled(double z, double ls, double *g) const {
-    const double p = exp(lpdf(z) - ls), qq = q(z);
-    g[0] = 0.0; g[1] = p; g[2] = p * qq; g[3] = p * (dq(z) + qq * qq);
+    const double p = exp(lpdf(z) - ls), qq = q(z), q1 = dq(z);
+    g[0] = 0.0; g[1] = p; g[2] = p * qq; g[3] = p * (q1 + qq * qq);
+    g[4] = p * (d2q(z) + 3.0 * qq * q1 + qq * qq * qq);
   }
 };
 
@@ -182,9 +224,10 @@ struct CensKern {
 static inline CensTay censTayLogCdf(const CensKern &K, const CensTay &z) {
   const double z0 = z.c[0][0], lc = K.lcdf(z0);
   if (!R_FINITE(lc)) return CensTay(log(DBL_MIN));   // finite_log_prob's clamp
-  const double m = exp(K.lpdf(z0) - lc), qq = K.q(z0);
+  const double m = exp(K.lpdf(z0) - lc), qq = K.q(z0), q1 = K.dq(z0);
   const double m1 = m * (qq - m);
-  const double g[4] = {lc, m, m1, m1 * (qq - m) + m * (K.dq(z0) - m1)};
+  const double m2 = m1 * (qq - m) + m * (q1 - m1);
+  const double g[5] = {lc, m, m1, m2, m2 * (qq - m) + 2.0 * m1 * (q1 - m1) + m * (K.d2q(z0) - m2)};
   return censTayCompose(g, z);
 }
 
@@ -194,7 +237,7 @@ static inline CensTay censTayLogCdfDiff(const CensKern &K, const CensTay &z1, co
   const double ld = logspace_sub(l1, l2);
   // indistinguishable cdfs: finite_log_prob clamps the term to a constant in likInner0
   if (!R_FINITE(ld)) return CensTay(log(DBL_MIN));
-  double g1[4], g2[4];
+  double g1[5], g2[5];
   K.pdfScaled(z1.c[0][0], ld, g1);
   K.pdfScaled(z2.c[0][0], ld, g2);
   // |cdf(z1) - cdf(z2)| / exp(ld) = 1 + increments
@@ -206,19 +249,22 @@ static inline CensTay censTayLogCdfDiff(const CensKern &K, const CensTay &z1, co
   return l;
 }
 
-// Partials of rho = -logLik of a censored row (doCensNormal1/doCensT1 orientation) in the RAW
-// prediction f and the variance r: out[0..8] = rho_f, rho_r, rho_ff, rho_fr, rho_rr, rho_fff, rho_ffr,
-// rho_frr, rho_rrr.  `tb` is the transform with its derivatives at f; dv and lim are transformed; nu
-// <= 0 is the normal kernel.  False when the row is not censored.
-static inline bool censTaylorPartials(double cens, double dv, double lim, const double *tb, double r,
-                                      double nu, double *out) {
+// The log-likelihood of a censored row (doCensNormal1/doCensT1 orientation) as a polynomial in the
+// RAW prediction f and the variance r.  `tb` is the transform with its four derivatives at f; dv and
+// lim are transformed; nu <= 0 is the normal kernel.  False when the row is not censored.
+static inline bool censTaylorLl(double cens, double dv, double lim, const double *tb, double r, double nu,
+                                CensTay &ll) {
   // censEst.h's isM2/isM3orM4/hasFiniteLimit/m2Sign (undefined at its end)
   const bool finLim = R_FINITE(lim) && !ISNA(lim);
   const bool m2 = cens == 0.0 && finLim;
   if (!m2 && cens != 1.0 && cens != -1.0) return false;
   const CensKern K{nu};
   CensTay F;
-  for (int i = 0; i < 4; ++i) F.c[i][0] = tb[i] / (i == 3 ? 6.0 : (i == 2 ? 2.0 : 1.0));
+  double fact = 1.0;
+  for (int i = 0; i < CENS_TAY_N; ++i) {
+    if (i > 1) fact *= i;
+    F.c[i][0] = tb[i] / fact;
+  }
   CensTay R(r);
   R.c[0][1] = 1.0;
   const CensTay isd = censTayRecip(censTaySqrt(R));
@@ -226,7 +272,6 @@ static inline bool censTaylorPartials(double cens, double dv, double lim, const 
   auto zOf = [&](double x, double s) {
     return censTayScale(censTayMul(censTayAdd(CensTay(x), F, -1.0), isd), s);
   };
-  CensTay ll;
   if (m2) {
     // the observation's own log-density, less the log of the tail beyond the limit
     const CensTay e = zOf(dv, 1.0);
@@ -244,6 +289,17 @@ static inline bool censTaylorPartials(double cens, double dv, double lim, const 
   } else {
     ll = censTayLogCdf(K, zOf(dv, cens));
   }
+  return true;
+}
+
+// Partials of rho = -logLik of a censored row in the RAW prediction f and the variance r: out[0..8] =
+// rho_f, rho_r, rho_ff, rho_fr, rho_rr, rho_fff, rho_ffr, rho_frr, rho_rrr.  `tb` is the transform with its
+// first three derivatives at f.  False when the row is not censored.
+static inline bool censTaylorPartials(double cens, double dv, double lim, const double *tb, double r,
+                                      double nu, double *out) {
+  const double tb4[5] = {tb[0], tb[1], tb[2], tb[3], 0.0};   // (the fourth order is not read)
+  CensTay ll;
+  if (!censTaylorLl(cens, dv, lim, tb4, r, nu, ll)) return false;
   out[0] = -ll.c[1][0];
   out[1] = -ll.c[0][1];
   out[2] = -2.0 * ll.c[2][0];
@@ -253,6 +309,20 @@ static inline bool censTaylorPartials(double cens, double dv, double lim, const 
   out[6] = -2.0 * ll.c[2][1];
   out[7] = -2.0 * ll.c[1][2];
   out[8] = -6.0 * ll.c[0][3];
+  return true;
+}
+
+// censTaylorPartials to the fourth order: out[0..8] as it, then out[9..13] = rho_ffff, rho_fffr, rho_ffrr,
+// rho_frrr, rho_rrrr (censNormalPartials4's order).  `tb` carries four derivatives.
+static inline bool censTaylorPartials4(double cens, double dv, double lim, const double *tb, double r,
+                                       double nu, double *out) {
+  CensTay ll;
+  if (!censTaylorLl(cens, dv, lim, tb, r, nu, ll)) return false;
+  // k! l! / (-1) for each coefficient c[k][l]
+  static const int ord[14][2] = {{1, 0}, {0, 1}, {2, 0}, {1, 1}, {0, 2}, {3, 0}, {2, 1},
+                                 {1, 2}, {0, 3}, {4, 0}, {3, 1}, {2, 2}, {1, 3}, {0, 4}};
+  static const double fct[5] = {1.0, 1.0, 2.0, 6.0, 24.0};
+  for (int k = 0; k < 14; ++k) out[k] = -fct[ord[k][0]] * fct[ord[k][1]] * ll.c[ord[k][0]][ord[k][1]];
   return true;
 }
 
