@@ -216,8 +216,11 @@ nmTest({
     .b <- ui$getSplitMuModel
     ui$control <- list(muRefCov = TRUE)
     .c <- ui$getSplitMuModel
-    expect_false(identical(.a$covKey, .b$covKey))
-    expect_identical(.a$covKey, .c$covKey)
+    expect_length(.a$taintMuRef, 0)
+    expect_true("tcl.wt" %in% names(.b$taintMuRef))
+    expect_false(identical(.a$modelWithDrop, .b$modelWithDrop))
     expect_identical(.a$muRefDef, .c$muRefDef)
+    # unchanged control hits the cache
+    expect_identical(ui$getSplitMuModel, .c)
   })
 })
