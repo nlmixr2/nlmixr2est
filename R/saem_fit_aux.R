@@ -1539,7 +1539,9 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
     )
     .lv <- if (length(.drop) == 0L) labelVar else labelVar[-.drop, -.drop, drop = FALSE]
     .ret <- .saemLinFimLabelCov0(
-      X, .lv, cov,
+      X,
+      .lv,
+      cov,
       if (.try[2]) mixInfo,
       if (.try[1]) varInfo
     )
