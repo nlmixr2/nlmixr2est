@@ -361,6 +361,32 @@ nmTest({
       })
     }
     expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 1), mod = twoF), 1e-7)
+    # a lag time that reads an eta: the guard keeps main's Hessian, with the message
+    lagF <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tlag <- -1
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        f(depot) <- exp(0.2 * eta.cl)
+        alag(depot) <- exp(tlag + 0.3 * eta.cl)
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .rec(.theo(), 5.3, 6, 0.7, 1), 1e-11, lagF)
+    expect_true(.s$refused)
+    expect_true(is.matrix(.s$h) && all(is.finite(.s$h)))
   })
   test_that("records the sweep does not cover keep main's Hessian with the message", {
     .skip()
