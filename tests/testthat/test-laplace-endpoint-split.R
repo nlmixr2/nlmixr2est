@@ -173,9 +173,15 @@ nmTest({
     # the guard as symengine writes it: rxode2 comparisons inside ifelse()
     .sd <- function(x) sprintf("ifelse(rxLeq(1e+30*%s, 0.0), 1.0, %s)", x, x)
     Lg <- S(paste0(
-      "ifelse(rxEq(CMT, 5.0), -0.5*((DV - s2)/", .sd("sqrt(s2^2*pr^2 + sb^2)"), ")^2 - log(",
-      .sd("sqrt(s2^2*pr^2 + sb^2)"), "), ifelse(rxEq(CMT, 4.0), -0.5*((DV - exp(-ETA_1_)*s1)/",
-      .sd("sa"), ")^2 - log(", .sd("sa"), "), 0.0))"
+      "ifelse(rxEq(CMT, 5.0), -0.5*((DV - s2)/",
+      .sd("sqrt(s2^2*pr^2 + sb^2)"),
+      ")^2 - log(",
+      .sd("sqrt(s2^2*pr^2 + sb^2)"),
+      "), ifelse(rxEq(CMT, 4.0), -0.5*((DV - exp(-ETA_1_)*s1)/",
+      .sd("sa"),
+      ")^2 - log(",
+      .sd("sa"),
+      "), 0.0))"
     ))
     pg <- list(S("exp(-ETA_1_)*s1"), S("s2"))
     expect_true(.foceiLapScaleInv(
