@@ -1871,6 +1871,7 @@ static std::vector<arma::mat> _hSeedKept;
 // LikInner2() at that very eta takes it instead of computing the same matrices again
 struct HessEvalSlot {
   bool ok = false;
+  unsigned long tolGen = 0;
   std::vector<double> eta;
   arma::mat H, H0;
 };
@@ -1879,6 +1880,8 @@ struct HessEvalCache {
   int next = 0;
 };
 static std::vector<HessEvalCache> _hEvalCache;
+// bumped by each inner-solve retry: its global loosening outlives the retry, so older kept Hessians are stale
+static std::atomic<unsigned long> _hEvalTolGen(0);
 // the thetas that Hessian was computed at
 static std::vector<std::vector<double> > _hSeedTheta;
 
@@ -2694,6 +2697,7 @@ static inline bool indHasBadSolve(rx_solving_options *op,
 // "the budget was exhausted so the loosening is permanent".
 struct FoceiRetryHooks {
   void onRetry() {
+    _hEvalTolGen.fetch_add(1, std::memory_order_relaxed);
     op_focei.reducedTol.store(1, std::memory_order_relaxed);
     op_focei.reducedTol2.store(1, std::memory_order_relaxed);
   }
@@ -5067,6 +5071,7 @@ static void hEvalKeep(const double *eta, int id, const mat &H, const mat &H0) {
   HessEvalSlot &t = c.slot[c.next];
   c.next = 1 - c.next;
   t.eta.assign(eta, eta + op_focei.neta);
+  t.tolGen = _hEvalTolGen.load(std::memory_order_relaxed);
   t.H = H;
   t.H0 = H0;
   t.ok = true;
@@ -5077,7 +5082,8 @@ static bool hEvalFind(const double *eta, int id, mat &H, mat &H0) {
   if (id < 0 || (size_t)id >= _hEvalCache.size() || !hEvalReusable()) return false;
   HessEvalCache &c = _hEvalCache[id];
   for (HessEvalSlot &t : c.slot) {
-    if (!t.ok || t.eta.size() != (size_t)op_focei.neta ||
+    if (!t.ok || t.tolGen != _hEvalTolGen.load(std::memory_order_relaxed) ||
+        t.eta.size() != (size_t)op_focei.neta ||
         std::memcmp(t.eta.data(), eta, sizeof(double) * op_focei.neta) != 0) continue;
     H = t.H;
     H0 = t.H0;
@@ -6857,6 +6863,7 @@ static inline int innerOpt1(int id, int likId) {
         if (fInd->etahf != NULL) std::fill_n(&fInd->etahf[0], fop->neta, 0.0);
         if (fInd->etahr != NULL) std::fill_n(&fInd->etahr[0], fop->neta, 0.0);
         if (fInd->etahh != NULL) std::fill_n(&fInd->etahh[0], fop->neta, 0.0);
+        hEvalClear(id); // the kept H holds the steps just zeroed
         ScopedRestore<bool> _rank(_aqRanking);
         _aqRanking = true;
         double m = LikInner2(&candEta[k][0], likId, id);
@@ -6929,6 +6936,7 @@ static inline int innerOpt1(int id, int likId) {
     if (fInd->etahf != NULL) std::fill_n(&fInd->etahf[0], op_focei.neta, 0.0);
     if (fInd->etahr != NULL) std::fill_n(&fInd->etahr[0], op_focei.neta, 0.0);
     if (fInd->etahh != NULL) std::fill_n(&fInd->etahh[0], op_focei.neta, 0.0);
+    hEvalClear(id); // the kept H holds the steps just zeroed
   }
   if (ISNA(LikInner2(fInd->eta, likId, id))) {
     if (!_finalObfCalc) return 0;
