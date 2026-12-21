@@ -48,6 +48,11 @@ nmTest({
     })
   }
 
+  # sampling only at 4 and 24 h leaves ka unidentified (#2328), so it is fixed
+  .msaemSparseMod <- function() {
+    rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3), tka = fix(log(1.5)))
+  }
+
   test_that("msaem keeps shared-eta mixture components apart (#1977)", {
     skip_on_cran()
     .d <- .msaemSharedEtaData(1.2, 6.0)
@@ -159,12 +164,10 @@ nmTest({
     # only softly classified, so the label adds score variance (to the
     # residual score too, as add.sd is estimated)
     .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
-    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
-    # with the weights standing in for the labels: parallel 0.071/0.070/0.0273,
-    # msaem 0.0192/0.0291/0.0288
-    .ref <- list(parallel = c(0.125, 0.121, 0.0315), msaem = c(0.0204, 0.0339, 0.0327))
-    # p1, estimated with the thetas; the independent block gave 0.194/0.079
-    .ref1 <- list(parallel = 0.196, msaem = 0.0821)
+    .mod <- .msaemSparseMod()
+    .ref <- list(parallel = c(0.0565, 0.0880, 0.0331), msaem = c(0.0175, 0.0293, 0.0320))
+    # p1, estimated with the thetas
+    .ref1 <- list(parallel = 0.133, msaem = 0.0806)
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -307,10 +310,8 @@ nmTest({
     expect_equal(.cov, solve(.H), tolerance = 1e-4)
     skip_on_cran()
     .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
-    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
-    # with the weights standing in for the labels: parallel 0.151/0.149.
-    # msaem leaves tka unidentified on this data (#2308 checks it densely)
-    .ref <- list(parallel = c(0.232, 0.276))
+    .mod <- .msaemSparseMod()
+    .ref <- list(parallel = c(0.119, 0.406), msaem = c(0.0788, 0.188))
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -328,6 +329,9 @@ nmTest({
       expect_equal(.fit$covMethod, "linFim", label = .m)
       .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2"), "SE"])
       expect_equal(.se, .ref[[.m]], tolerance = 0.03, label = .m)
+      # identified: free tka gave condition numbers of 2e6 (parallel) and 5e7 (msaem)
+      .ev <- eigen(.fit$cov, symmetric = TRUE, only.values = TRUE)$values
+      expect_lt(max(.ev) / min(.ev), 1e5, label = .m)
     }
   })
   test_that("linFim estimates the mixing probability with the thetas (#2286)", {
@@ -413,12 +417,9 @@ nmTest({
     expect_equal(drop(.a3 %*% (colSums(.w3) * t(.a3))) - .lv3[2, 2], sum(.si^2))
     skip_on_cran()
     .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
-    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
-    # the independent probability block (NONMEM 7.51) gave p1 0.194; msaem
-    # leaves tka unidentified on this data, so only its shape is checked here
-    # (its dense check is below)
-    .ref <- list(parallel = c(0.232, 0.276, 0.201))
-    for (.m in c("parallel", "msaem")) {
+    .mod <- .msaemSparseMod()
+    .ref <- list(parallel = c(0.119, 0.406, 0.391), msaem = c(0.0788, 0.188, 0.129))
+    for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
         .d,
@@ -436,10 +437,7 @@ nmTest({
       # estimated jointly: p1 correlates with the component thetas
       expect_true(all(.fit$cov["p1", c("tcl1", "tcl2")] != 0), label = .m)
       .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "p1"), "SE"])
-      expect_true(all(is.finite(.se)), label = .m)
-      if (.m == "parallel") {
-        expect_equal(.se, .ref[[.m]], tolerance = 0.03, label = .m)
-      }
+      expect_equal(.se, .ref[[.m]], tolerance = 0.03, label = .m)
       expect_equal(.se[3], sqrt(.fit$cov["p1", "p1"]), label = .m)
     }
   })
