@@ -217,6 +217,13 @@
   rxOr = function(a, b) as.numeric(a != 0 || b != 0),
   rxNot = function(a) as.numeric(a == 0)
 )
+# the scale check's ifelse() also carries the untaken branch (weighted), so neither branch escapes it
+.foceiLapProbeEnv <- c(
+  .foceiLapEvalEnv,
+  list(ifelse = function(test, yes, no) {
+    if (test != 0) yes + 1e-3 * no else no + 1e-3 * yes
+  })
+)
 
 #' Are `G`'s comparisons and steps (other than the `rxEq(CMT, c)` indicators) unchanged by `s -> s/t`, `hid -> hid*t`?
 #'
@@ -282,7 +289,7 @@
       gsub(" [+-] *[0-9.e+-]+\\*im", "", symengine::get_str(symengine::expand(.e)))
     })
     tryCatch(
-      suppressWarnings(as.numeric(eval(parse(text = .t), .foceiLapEvalEnv, baseenv()))),
+      suppressWarnings(as.numeric(eval(parse(text = .t), .foceiLapProbeEnv, baseenv()))),
       error = function(.x) NA_real_
     )
   }

@@ -209,6 +209,9 @@ nmTest({
       .l <- S(paste0("rxEq(CMT, 4.0)*(-0.5*((DV - rx_hid1_1_*s1)/sa)^2 + ", .x, ")"))
       expect_false(.foceiLapScaleInv(.l, "s1", "rx_hid1_1_"), label = .x)
     }
+    # a branch the probe never takes still reads the bare state
+    Lb <- S("rxEq(CMT, 4.0)*(-0.5*((DV - rx_hid1_1_*s1)/ifelse(rxLt(sa, 0.1), s1, sa))^2)")
+    expect_false(.foceiLapScaleInv(Lb, "s1", "rx_hid1_1_"))
     # the guard's second branch (a floor on a tiny SD) reads the state with its factor too
     .sq <- "sqrt((rx_hid1_1_*s1)^2.0*pr^2.0)"
     Lf <- S(paste0(
