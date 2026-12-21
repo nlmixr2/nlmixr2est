@@ -3,8 +3,8 @@
 #' rxode2 evaluates `log(0)`, `x/0` and `0^-n` with a protected constant, so on a row that hits one
 #' the value can stop moving with the parameters while its generated derivatives do not (symengine
 #' cancels factors that the protection freezes).  The guard of direction `p` is nonzero on such a row
-#' when the value does not move along `p` either: evaluated again at `p + h` (and the states at
-#' `s + h ds/dp`), it is unchanged.  The estimation then takes every derivative along `p` as zero.
+#' when the value does not move along `p` either: evaluated again at `p + h`, `h = 1e-4 (1 + |p|)` (and the
+#' states at `s + h ds/dp`), it is unchanged.  The estimation then takes every derivative along `p` as zero.
 #' A row whose value still moves (another term, or a coefficient of the protected one) keeps its
 #' generated derivatives.  A log-density with a `linCmt()` call gets no guards.
 #' @param pred symengine log-density
@@ -26,10 +26,11 @@
   if (!length(.terms) || !length(dirs)) {
     return(character(0))
   }
-  .h <- symengine::S(.foceiLlFlatStep)
   .flag <- vapply(
     dirs,
     function(.d) {
+      # relative to the direction's value: a theta on a large natural scale still moves the row
+      .h <- symengine::S(.foceiLlFlatStep) * (1 + abs(symengine::S(.d)))
       .p <- symengine::subs(pred, symengine::S(.d), symengine::S(.d) + .h)
       for (.st in states) {
         .p <- symengine::subs(.p, symengine::S(.st), symengine::S(.st) + .h * symengine::S(sens(.st, .d)))
@@ -60,11 +61,12 @@
 #' Is the inner `rx_pred_` a log-density, so it gets the `rx_llflat_` guards?
 #' @param ui model UI
 #' @param build also take the llik-forced build (all endpoints written as log-densities)
+#' @param gauss the Gaussian spellings, whose prediction is not a log-density unless `build`
 #' @return logical
 #' @noRd
-.foceiLlFlatOn <- function(ui, build = TRUE) {
+.foceiLlFlatOn <- function(ui, build = TRUE, gauss = "norm") {
   (build && isTRUE(.getRxPredLlikOption())) ||
-    isTRUE(tryCatch(any(as.character(ui$predDfFocei$distribution) != "norm"), error = function(e) FALSE))
+    isTRUE(tryCatch(any(!(as.character(ui$predDfFocei$distribution) %in% gauss)), error = function(e) FALSE))
 }
 
 #' The inner (and 2nd-order) model's guard lines: one per eta
