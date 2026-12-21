@@ -17696,7 +17696,8 @@ static void aqStartGridSave(Environment e) {
   NumericVector sc(_aqStartScale.begin(), _aqStartScale.end());
   sc.attr("dim") = IntegerVector::create(ne, ne, n);
   NumericVector ld(_aqStartLogDet.begin(), _aqStartLogDet.end());
-  e["aqStartGrid"] = List::create(_["center"] = c, _["scale"] = sc, _["logDet"] = ld);
+  e["aqStartGrid"] = List::create(_["center"] = c, _["scale"] = sc, _["logDet"] = ld,
+                                  _["eta"] = e["qeta"]);   // the estimated model's, which an IOV fit restores from
 }
 
 static std::string agqRuleDetail(Environment e) {

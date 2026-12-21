@@ -177,16 +177,14 @@ nlmixr2ObjGrad <- function(
 
 #' The frozen agqCenter="start" grid of a fit, marked for `foceiControl()` to keep
 #' @param env the fit's environment
-#' @param eta eta names of the fit's model, in order
 #' @return the grid as `.agqStartGridFor()` reads it, or `NULL`
 #' @noRd
-.agqStartGridSaved <- function(env, eta) {
+.agqStartGridSaved <- function(env) {
   .grid <- env$aqStartGrid
   if (is.null(.grid)) {
     .grid <- env$stieltjesControl$agqStartGrid
   } else {
     .grid$id <- env$idLvl
-    .grid$eta <- eta
   }
   if (!is.null(.grid)) {
     .grid$keep <- TRUE
@@ -223,7 +221,7 @@ nlmixr2ObjGrad <- function(
       .control <- .covNoneControl(.control)
       .control$skipCov <- fit$skipCov
       # agqCenter = "start": the grid belongs to the fit's objective, so it is not placed anew
-      .control$agqStartGrid <- .agqStartGridSaved(.env, .uiEtaNames(ui))
+      .control$agqStartGrid <- .agqStartGridSaved(.env)
       # est = "stieltjes" would run its first stage again; its objective is est = "agq"'s
       if (identical(.est, "stieltjes")) {
         .est <- "agq"

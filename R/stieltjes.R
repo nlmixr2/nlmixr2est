@@ -216,13 +216,12 @@ rxUiDeparse.stieltjesControl <- function(object, var) {
 #' @param eta eta names of the fitted model, in order
 #' @return nothing; `env$stieltjesControl` is updated
 #' @noRd
-.stieltjesSaveGrid <- function(env, eta) {
+.stieltjesSaveGrid <- function(env) {
   .grid <- env$aqStartGrid
   if (is.null(.grid) || is.null(env$stieltjesControl)) {
     return(invisible(NULL))
   }
   .grid$id <- env$idLvl
-  .grid$eta <- eta
   .ctl <- env$stieltjesControl
   .ctl$agqStartGrid <- .grid
   env$stieltjesControl <- .ctl
@@ -263,7 +262,7 @@ nlmixr2Est.stieltjes <- function(env, ...) {
   .ui <- env$ui
   .ret <- .foceiFamilyReturn(env, .ui, ..., est = "stieltjes")
   if (inherits(.ret, "nlmixr2FitCore")) {
-    .stieltjesSaveGrid(.ret$env, .uiEtaNames(.ui))
+    .stieltjesSaveGrid(.ret$env)
     assign(
       "stieltjesStage1",
       list(

@@ -22,7 +22,7 @@ nmTest({
       cp ~ add(add.sd) + prop(prop.sd)
     })
   }
-  .fixGridFit <- function(..., est = "agq", ctl = agqControl) {
+  .fixGridFit <- function(..., est = "agq", ctl = agqControl, mod = .fixGridMod, data = nlmixr2data::theo_sd) {
     .args <- utils::modifyList(
       list(
         nAGQ = 3L,
@@ -38,11 +38,17 @@ nmTest({
       list(...)
     )
     suppressMessages(suppressWarnings(nlmixr2(
-      .fixGridMod,
-      nlmixr2data::theo_sd,
+      mod,
+      data,
       est,
       do.call(ctl, .args)
     )))
+  }
+  # the refit ran at the fit's point, without the analytic gradient
+  .fixGridExpectDecline <- function(f) {
+    .r <- .foceiObjGradRefit(f, f$ui, forceFast = TRUE)
+    expect_equal(.r$objective, f$objf, tolerance = 1e-7)
+    expect_equal(.r$nAnalyticGradDirect, 0L)
   }
   .fixGridExpectGrad <- function(f, tolerance = 1e-5) {
     .g <- nlmixr2ObjGrad(f)
@@ -95,7 +101,43 @@ nmTest({
 
   test_that("one node away from the EBE keeps the finite-difference gradient", {
     for (.c in c("prior", "start")) {
-      expect_null(.foceiGradDirect(.fixGridFit(nAGQ = 1L, agqCenter = .c)))
+      .fixGridExpectDecline(.fixGridFit(nAGQ = 1L, agqCenter = .c))
     }
+  })
+
+  test_that("an estimated lambda keeps the finite-difference gradient", {
+    .dat <- nlmixr2data::theo_sd
+    .dat <- .dat[.dat$EVID != 0 | .dat$DV > 0, ]
+    .mod <- suppressMessages(
+      .fixGridMod |> model(cp ~ add(add.sd) + boxCox(lam)) |> ini(lam = 0.7)
+    )
+    .fixGridExpectDecline(.fixGridFit(agqCenter = "prior", mod = .mod, data = .dat))
+  })
+
+  test_that("the start grid of an IOV fit is reused", {
+    .dat <- nlmixr2data::theo_sd
+    .dat$occ <- ifelse(.dat$TIME < 6, 1, 2)
+    .mod <- function() {
+      ini({
+        tka <- log(1.5)
+        tcl <- log(2.7)
+        tv <- log(31.5)
+        eta.ka ~ 0.6
+        iov.cl ~ 0.05 | occ
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + iov.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .f <- .fixGridFit(nAGQ = 2L, agqCenter = "start", maxOuterIterations = 3L, mod = .mod, data = .dat)
+    .r <- .foceiObjGradRefit(.f, .f$ui)
+    expect_equal(.r$objective, .f$objf, tolerance = 1e-7)
   })
 })
