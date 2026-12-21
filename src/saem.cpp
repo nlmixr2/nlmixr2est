@@ -4157,9 +4157,9 @@ public:
     }
     return r;
   }
-  // msaem's probabilities at the responsibilities averaged so far, held fixed
-  // across the iterations (frozen in the "sa" phase) so the score keeps its
-  // variance over the draws; this iteration's draws before averaging starts
+  // msaem's probabilities at the responsibilities averaged over the earlier
+  // iterations, held fixed across the chains (frozen in the "sa" phase) so the
+  // score keeps its variance over the draws; the first iteration uses its own
   vec mixDrawAvgProb() {
     mat w = mpostMsaemDen;
     const vec sw = sum(w, 1);
@@ -4284,7 +4284,6 @@ public:
     if (mixFimDraws()) {
       n = sum(mixPostWRow.rows(k * N, (k + 1) * N - 1), 0);
       mixProbW = mixDrawAvgProb();
-      if (k == 0) _mixFimDrawsN++;
     } else {
       mixProbW = (n / std::max(accu(n), 1e-300)).t();
     }
@@ -4848,6 +4847,7 @@ public:
           D1 = D1 + d1logk;
           D11 = D11 + d1logk * d1logk.t();
           // one trajectory: only shared-eta theta and residual scores vary by label
+          if (k == 0 && mixFimDraws()) _mixFimDrawsN++;
           mixLabelScoreVar(0, k, [&](unsigned int) -> const mat & { return phi1k; },
                            [&](unsigned int) -> const mat & { return phi0k; }, D11);
 
