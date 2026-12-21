@@ -257,7 +257,10 @@
   for (.h in .foceiLagHistCalls(e, vars)) {
     .a <- as.list(symengine::get_args(.h))
     .fn <- sub("\\(.*$", "", as.character(.h))
-    if (!(.fn %in% c("lag", "lag0", "diff", "diff0")) || (length(.a) > 1L && as.character(.a[[2]]) != "1")) {
+    if (
+      !(.fn %in% c("lag", "lag0", "diff", "diff0")) ||
+        (length(.a) > 1L && !identical(suppressWarnings(as.numeric(as.character(.a[[2]]))), 1))
+    ) {
       stop("only lag(v), lag0(v), diff(v) or diff0(v) can be used in an ODE", call. = FALSE)
     }
   }

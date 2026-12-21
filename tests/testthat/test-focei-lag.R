@@ -219,6 +219,8 @@ nmTest({
       "only lag\\(v\\)"
     )
     expect_false(.foceiLagOdeUi(.ui))
+    expect_true(isTRUE(rxode2::rxode2(rxode2::model(.ui, d/dt(eff) <- ke * (lag(c0, 1) - eff)))$foceiEnv$..lagOde))
+    expect_true(isTRUE(rxode2::rxode2(rxode2::model(.ui, d/dt(eff) <- ke * (diff(c0, 1) - eff)))$foceiEnv$..lagOde))
     # through a variable defined by a history call, itself lagged
     .viaMod <- function() {
       ini({
@@ -501,6 +503,13 @@ nmTest({
     expect_true(is.finite(.fit$objf))
     expect_true(sd(.fit$eta$eta.cl) > 0.01)
     expect_false(any(grepl("inexact under lsoda", .fit$runInfo)))
+    .lap <- nlmixr2(
+      .mod,
+      nlmixr2data::theo_sd,
+      est = "laplace",
+      control = laplaceControl(print = 0, maxOuterIterations = 0, rxControl = rxode2::rxControl(method = "dop853"))
+    )
+    expect_true(is.finite(.lap$objf))
     # liblsoda's solve of it is not exact (rxode2#2792)
     .fit <- nlmixr2(
       .mod,
