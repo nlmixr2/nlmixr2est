@@ -64,38 +64,44 @@ nmTest({
       .r$msg
     )))
     # said once, not at every gradient call
-    expect_lte(sum(grepl("the gradient setup failed", .r$msg)), 2L)
+    expect_equal(sum(grepl("the gradient setup failed", .r$msg)), 1L)
   })
 
-  test_that("adjointGrad: an adjoint model without its companion says so and declines the analytic gradient", {
+  test_that("adjointGrad: a setup that loses the adjoint layout runs again as adjointGrad = FALSE", {
     .skipDisc()
-    testthat::local_mocked_bindings(.foceiAdjointSetup = function(am, ui = NULL) NULL)
+    .real <- .foceiAdjointSetup
+    # only the gradient setup's call (it passes the ui) loses the layout; the model build keeps it
+    testthat::local_mocked_bindings(
+      .foceiAdjointSetup = function(am, ui = NULL) if (is.null(ui)) .real(am) else NULL
+    )
     .r <- .fit()
     expect_true(any(grepl(
-      "adjointGrad: the gradient setup failed \\(the adjoint companion did not build\\)",
+      "adjointGrad: the adjoint gradient was refused \\(its layout did not load\\), the fit starts again",
       .r$msg
     )))
-    # the pool holds the adjoint's model: no forward analytic gradient on it
-    expect_equal(.r$fit$env$nAnalyticGradDirect, 0L)
+    # the forward analytic gradient of the plain fit, not finite differences on the adjoint's model
+    expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
   })
 
-  test_that("adjointGrad: a layout the engine cannot take says so and declines the analytic gradient", {
+  test_that("adjointGrad: a layout the engine cannot take runs again as adjointGrad = FALSE", {
     .skipDisc()
     .real <- .foceiAdjointSetup
     testthat::local_mocked_bindings(
       .foceiAdjointSetup = function(am, ui = NULL) {
         .s <- .real(am, ui)
-        .s$adjJacRow <- integer(0)
+        if (!is.null(ui)) {
+          .s$adjJacRow <- integer(0)
+        }
         .s
       }
     )
     .r <- .fit()
     expect_true(any(grepl(
-      "adjointGrad: the adjoint engine could not load its layout; the gradient runs without the adjoint",
+      "adjointGrad: the adjoint gradient was refused \\(its layout did not load\\), the fit starts again",
       .r$msg
     )))
-    expect_equal(.r$fit$env$nAnalyticGradDirect, 0L)
+    expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
   })
 

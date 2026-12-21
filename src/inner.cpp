@@ -9840,6 +9840,10 @@ static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
   loadGradPooledSetupAdjChk(st, G);
   G.adjOn = G.adjJacFn != nullptr && !G.adjJacRow.empty() && !G.adjH2.empty() && G.adjH2Dim.size() == 3;
 }
+// The setup asked for the adjoint (R lost its layout: adjLost; or the engine could not take it)
+static bool adjLayoutLost(List st, const FoceiGradPooledSetup &G) {
+  return st.containsElementNamed("adjLost") || (st.containsElementNamed("adjType") && !G.adjOn);
+}
 // The sweep Hessian's flag and companion, then the adjoint gradient's layout
 static void loadGradPooledSetupHsAdj(List st, FoceiGradPooledSetup &G) {
   if (st.containsElementNamed("hsMinimal")) G.hsMinimal = as<bool>(st["hsMinimal"]);
@@ -9884,7 +9888,7 @@ static void loadGradPooledSetupList(List st) {
   loadGradPooledSetupHsAdj(st, G);
   // an adjoint layout the engine cannot take: the augmented model is the adjoint's (no covariate scaling for the
   // forward kernel), so the analytic gradient is declined rather than run forward on it
-  if (st.containsElementNamed("adjType") && !G.adjOn) return;
+  if (adjLayoutLost(st, G)) return;
   // The (f,R) kernels contract a variance model; an ll() endpoint has none, because its
   // rx_pred_ IS the per-observation log density.  So hasR is required for every shape
   // EXCEPT ll(), where demanding it is what used to reject those fits outright.
@@ -9906,8 +9910,8 @@ static void loadGradPooledSetup(Environment e) {
   if (so.isNULL()) return;
   List st = as<List>(so);
   loadGradPooledSetupList(st);
-  // an adjoint layout the engine could not take (an entry point or the companion missing): R says so after the fit
-  if (st.containsElementNamed("adjType") && !_gradPooled.adjOn) e["adjSetupOff"] = true;
+  // the fit runs again as adjointGrad = FALSE (.foceiAdjointRefused), never on finite differences
+  if (adjLayoutLost(st, _gradPooled)) stop("adjointGrad: the adjoint gradient was refused (its layout did not load)");
 }
 
 //' Install the pooled analytic-gradient setup for a non-focei caller

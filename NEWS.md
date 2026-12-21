@@ -151,11 +151,12 @@
 
 ## Bug fixes
 
-- With `adjointGrad = TRUE`, an adjoint model whose companion did not build (or whose layout the engine
+- With `adjointGrad = TRUE`, a gradient setup that lost the adjoint layout (or whose layout the engine
   could not load) no longer runs the forward analytic gradient on the adjoint's model, which gave a
-  covariate coefficient the gradient of its theta; the analytic gradient is declined instead.
-- With `adjointGrad = TRUE` and FOCE, the covariance step's predicted modes now start from the FOCE
-  mode the gradient was taken at, not the inner EBEs.
+  covariate coefficient the gradient of its theta; the fit now runs again as `adjointGrad = FALSE`.
+- FOCE fits whose gradient is taken at the FOCE mode rather than the inner EBEs (`adjointGrad = TRUE`,
+  `etaPolish = "none"`, or `foce+`) now start the covariance step's (`covGrad`) predicted modes from that
+  mode.
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)

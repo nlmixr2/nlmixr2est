@@ -7039,13 +7039,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## place, so this cannot break a fit.
   if (isTRUE(tryCatch(.ret$control$fast, error = function(e) FALSE))) {
     .gpSetup <- tryCatch(.foceiGradPooledSetup(.ret$ui, .ret), error = function(e) NULL)
-    if (!is.null(.gpSetup)) {
-      assign(".foceiGradPooledSetup", .gpSetup, envir = .ret)
-    }
-    on.exit(
-      if (isTRUE(.ret$adjSetupOff)) .foceiAdjointSetupNote(.ret$ui, .gpSetup, off = TRUE),
-      add = TRUE
-    )
+    if (!is.null(.gpSetup)) assign(".foceiGradPooledSetup", .gpSetup, envir = .ret)
   }
   # only the fit that opened the scope closes it; a nested fit leaves it open
   if (isTRUE(.ret$compileAsyncOwn)) {

@@ -96,9 +96,9 @@
       }
       .adjList <- if (!is.null(am$adj)) .foceiAdjointSetup(am, ui)
       if (!is.null(am$adj) && is.null(.adjList)) {
-        # the solve pool holds the adjoint's model, which has no covariate scaling for the forward kernel
-        onError("the adjoint companion did not build")
-        return(NULL)
+        # the solve pool holds the adjoint's model, which has no covariate scaling for the forward kernel: C++
+        # refuses the fit and it runs again as adjointGrad = FALSE
+        .adjList <- list(adjLost = TRUE)
       }
       .cols <- tryCatch(.vaeOuterCols(am), error = function(.) NULL)
       if (is.null(.cols)) {
