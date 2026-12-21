@@ -6,23 +6,42 @@
 #' when the value does not move along `p` either: evaluated again at `p + h`, `h = 1e-4 (1 + |p|)` (and the
 #' states at `s + h ds/dp`), it is unchanged.  The estimation then takes every derivative along `p` as zero.
 #' A row whose value still moves (another term, or a coefficient of the protected one) keeps its
-#' generated derivatives.  A log-density with a `linCmt()` call gets no guards.
+#' generated derivatives.  A log-density with a `linCmt()` call gets no guards.  A lagged value
+#' (`lag()`, a `tte()` endpoint's carried hazard) steps along its `rx_lsens_` sensitivity.
 #' @param pred symengine log-density
 #' @param value name of the model's output holding `pred` (`rx_pred_`, `rx_predf_`)
 #' @param dirs direction symbols (`ETA_1_`, `THETA_2_`, ...)
 #' @param states names of the model's states
 #' @param sens function(state, dir) giving the symengine sensitivity of the state along the direction
 #' @param toRx converts a symengine expression to rxode2 text
+#' @param lag the model's `.foceiLagSens()` list, or `NULL` when no value is lagged
 #' @return the guard lines (a suppressed `rx_llhit_` then one `rx_llflat_<dir>_` per direction), or
 #'   `character(0)` when no operand can hit the protection
 #' @noRd
-.foceiLlFlatLines <- function(pred, value, dirs, states, sens, toRx = function(e) rxode2::rxFromSE(e)) {
+.foceiLlFlatLines <- function(
+  pred,
+  value,
+  dirs,
+  states,
+  sens,
+  toRx = function(e) rxode2::rxFromSE(e),
+  lag = NULL
+) {
   pred <- symengine::S(pred)
   # a probe cannot call linCmt() again: its sensitivity carry reads the concentration once
   if (grepl("linCmt", symengine::get_str(pred), fixed = TRUE)) {
     return(character(0))
   }
-  .terms <- unique(.foceiLlFlatTerms(pred, character(0), states, toRx))
+  .moving <- states
+  .txt <- function(e, d) toRx(e)
+  if (!is.null(lag)) {
+    # a history call is a symbol here, so stepping its variable leaves the call alone
+    pred <- lag$hist(pred)
+    .hist <- paste0("rx_hist_", seq_len(lag$nHist), "_")
+    .moving <- c(states, lag$vars, .hist)
+    .txt <- lag$txt
+  }
+  .terms <- unique(.foceiLlFlatTerms(pred, character(0), .moving, function(e) .txt(e, "")))
   if (!length(.terms) || !length(dirs)) {
     return(character(0))
   }
@@ -35,11 +54,21 @@
       for (.st in states) {
         .p <- symengine::subs(.p, symengine::S(.st), symengine::S(.st) + .h * symengine::S(sens(.st, .d)))
       }
+      if (!is.null(lag)) {
+        for (.i in seq_along(lag$vars)) {
+          .v <- symengine::S(lag$vars[.i])
+          .p <- symengine::subs(.p, .v, .v + .h * symengine::S(paste0("rx_lsens_", .i, "_", .d)))
+        }
+        for (.j in seq_along(.hist)) {
+          .v <- symengine::S(.hist[.j])
+          .p <- symengine::subs(.p, .v, .v + .h * symengine::S(paste0("rx_hsens_", .j, "_")))
+        }
+      }
       paste0(
         "rx_llflat_",
         .d,
         "_=(rx_llhit_>0)*(abs(",
-        toRx(.p),
+        .txt(.p, .d),
         "-",
         value,
         ")<=",
@@ -74,8 +103,11 @@
 #' @return character vector of lines
 #' @noRd
 .foceiLlFlatInner <- function(s) {
-  # the probe cannot step a lag()ged value, so a model with one gets no guards
-  if (!isTRUE(s$..llFlatOn) || is.null(s$..maxEta) || s$..maxEta < 1L || length(s$..laggedVars) > 0L) {
+  if (!isTRUE(s$..llFlatOn) || is.null(s$..maxEta) || s$..maxEta < 1L) {
+    return(character(0))
+  }
+  # a lagged value steps along its eta sensitivity; an ar() residual's has none
+  if (any(startsWith(as.character(s$..laggedVars), "rx_ar"))) {
     return(character(0))
   }
   .foceiLlFlatLines(
@@ -83,7 +115,8 @@
     "rx_pred_",
     paste0("ETA_", seq_len(s$..maxEta), "_"),
     .rxode2stateOdeNoOutput(s),
-    function(.st, .d) .nmSensSym(s, paste0("rx__sens_", .st, "_BY_", .d, "__"))
+    function(.st, .d) .nmSensSym(s, paste0("rx__sens_", .st, "_BY_", .d, "__")),
+    lag = s$..lagEta
   )
 }
 
