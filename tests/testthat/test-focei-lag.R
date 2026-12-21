@@ -96,8 +96,9 @@ nmTest({
   .lagDat <- nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID == 1, ]
 
   # max |analytic - central difference| of rx__sens_<v>_BY_<par>___ per
-  # parameter, from a solve of the model text `txt`
-  .lagFd <- function(mod, txt, par, idx, at = 0.2, dat = .lagDat, naRm = FALSE) {
+  # parameter, from a solve of the model text `txt`; `skipFirst` drops the
+  # first record (where diff() is NA)
+  .lagFd <- function(mod, txt, par, idx, at = 0.2, dat = .lagDat, skipFirst = FALSE, vars = c("rx_pred_", "rx_r_")) {
     .ui <- rxode2::rxode2(mod)
     .m <- rxode2::rxode2(txt)
     .th <- .ui$iniDf$est[!is.na(.ui$iniDf$ntheta)]
@@ -120,13 +121,15 @@ nmTest({
       .pm[.nm] <- .p[.nm] - .h
       .sp <- .sol(.pp)
       .sm <- .sol(.pm)
-      for (v in c("rx_pred_", "rx_r_")) {
+      for (v in vars) {
         .fd <- (.sp[[v]] - .sm[[v]]) / (2 * .h)
         .an <- .s0[[paste0("rx__sens_", v, "_BY_", par, "_", k, "___")]]
-        .ret <- rbind(
-          .ret,
-          data.frame(k = k, v = v, err = max(abs(.fd - .an), na.rm = naRm), fd = max(abs(.fd), na.rm = naRm))
-        )
+        stopifnot(!is.null(.an))
+        if (skipFirst) {
+          .fd <- .fd[-1L]
+          .an <- .an[-1L]
+        }
+        .ret <- rbind(.ret, data.frame(k = k, v = v, err = max(abs(.fd - .an)), fd = max(abs(.fd))))
       }
     }
     .ret
@@ -331,10 +334,104 @@ nmTest({
         strsplit(.s$..inner, "\n")[[1]]
       )))
       # diff() is NA on the first record
-      .fd <- .lagFd(.diffMod, .s$..inner, "ETA", seq_len(.s$..maxEta), naRm = TRUE)
+      .fd <- .lagFd(.diffMod, .s$..inner, "ETA", seq_len(.s$..maxEta), skipFirst = .fn == "diff")
       expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
       expect_true(all(.fd$fd[.fd$v == "rx_pred_"] > 0))
       .lagSimCheck(.ui, .s)
+    }
+  })
+
+  test_that("an nlm ODE reading a diff() snapshot follows the original model (#2284)", {
+    .diffMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tke <- -1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl)
+        v <- exp(tv)
+        ke <- exp(tke)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        c0 <- central / v
+        d/dt(eff) <- ke * (diff0(c0) - eff)
+        c0 <- c0 * 2
+        cp <- eff + lag0(c0)
+        cp ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2::rxode2(.diffMod)
+    .pred <- .ui$nlmRxModel$predOnly
+    .txt <- strsplit(suppressMessages(rxode2::rxNorm(.pred)), "\n")[[1]]
+    skip_if_not(any(grepl("^rx_diff0v1_c0=", .txt)))
+    expect_lt(grep("^rx_diff0v1_c0=", .txt), grep("^d/dt\\(eff\\)=", .txt))
+    .th <- .ui$iniDf
+    .nlm <- rxode2::rxSolve(
+      .pred,
+      setNames(.th$est, paste0("THETA[", seq_along(.th$est), "]")),
+      .lagDat,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    .orig <- rxode2::rxSolve(
+      .ui$simulationModel,
+      setNames(.th$est, .th$name),
+      .lagDat,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    # a history call inside an ODE depends on the solver's path, so only roughly
+    expect_equal(.nlm$rx_pred_f_, .orig$cp, tolerance = 0.01)
+  })
+
+  test_that("a lagged variable reassigned through its own diff() builds a solvable model (#2284)", {
+    .on <- c(1, 1, 0, 0, 0, 1)
+    .d <- data.frame(id = 1, time = 1:6, evid = 0, DV = 1, ON = .on)
+    for (.fn in c("diff", "diff0")) {
+      .diffMod <- eval(str2lang(sprintf(
+        "function() {
+          ini({
+            tl <- 0.5
+            eta.l ~ 0.2
+          })
+          model({
+            mu <- exp(tl + eta.l) * ON
+            v <- log(mu + 1)
+            v <- v + %s(v)
+            ll(err) ~ DV * lag0(v, 1) - 0.5 * ON
+          })
+        }",
+        .fn
+      )))
+      .ui <- rxode2::.copyUi(rxode2::rxode2(.diffMod))
+      assign("control", laplaceControl(fast = TRUE), envir = .ui)
+      .s <- rxUiGet.foceEnv(list(.ui))
+      skip_if_not(any(grepl(paste0("^rx_", .fn, "v1_v="), .s$..lhs)))
+      expect_true(grepl(paste0("rx_", .fn, "v1_v=", .fn, "(v)"), .s$..inner, fixed = TRUE))
+      .sol <- as.data.frame(rxode2::rxSolve(
+        rxode2::rxode2(.s$..inner),
+        .d,
+        params = c("THETA[1]" = 0.5, "ETA[1]" = 0.2)
+      ))
+      if (.fn == "diff") {
+        # diff() is NA on the first record, and v carries it forward
+        expect_true(all(is.na(.sol$v)))
+        next
+      }
+      # v_i = 2 v1_i - v_(i-1), v_0 = 0
+      .v1 <- log1p(exp(0.7) * .on)
+      .v <- Reduce(function(prev, x) 2 * x - prev, .v1, accumulate = TRUE, 0)[-1]
+      expect_equal(.sol$v, .v, tolerance = 1e-10)
+      expect_equal(.sol$rx_pred_, c(0, .v[-6]) - 0.5 * .on, tolerance = 1e-10)
+      .fd <- .lagFd(.diffMod, .s$..inner, "ETA", 1L, dat = .d, vars = "rx_pred_")
+      expect_true(.fd$fd > 0.1)
+      expect_true(.fd$err < 1e-6 * max(1, .fd$fd))
     }
   })
 
