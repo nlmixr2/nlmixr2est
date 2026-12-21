@@ -152,7 +152,9 @@ nmTest({
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
     # with the weights standing in for the labels: parallel 0.071/0.070/0.0273,
     # msaem 0.0192/0.0291/0.0288
-    .ref <- list(parallel = c(0.124, 0.121, 0.0315), msaem = c(0.0208, 0.0355, 0.0332))
+    .ref <- list(parallel = c(0.125, 0.121, 0.0315), msaem = c(0.0208, 0.0355, 0.0332))
+    # p1, estimated with the thetas; the independent block gave 0.194/0.079
+    .ref1 <- list(parallel = 0.196, msaem = 0.0887)
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -172,6 +174,19 @@ nmTest({
       expect_gt(mean(.w[, 1] * (1 - .w[, 1])), 0.01, label = .m)
       .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "add.sd"), "SE"])
       expect_equal(.se, .ref[[.m]], tolerance = 0.05, label = .m)
+      # p1 has the kernel's last information row (#2286): its complete-data
+      # information less the label variance is the exact observed information
+      # (msaem's final weights are one iteration's draw, so only parallel's
+      # match the averaged information)
+      .s <- .fit$env$saem
+      expect_equal(.s$HaMixP, 1L, label = .m)
+      .p <- .s$mixProb[1]
+      .H <- .s$Ha
+      if (.m == "parallel") {
+        expect_equal(.H[nrow(.H), nrow(.H)], sum(((.w[, 1] - .p) / (.p * (1 - .p)))^2), tolerance = 0.05)
+      }
+      expect_true(all(.fit$cov["p1", c("tcl1", "tcl2")] != 0), label = .m)
+      expect_equal(unname(.fit$parFixedDf["p1", "SE"]), .ref1[[.m]], tolerance = 0.05, label = .m)
     }
   })
   test_that("linFim takes the label variance out of a mixture's information (#2280)", {
