@@ -154,4 +154,39 @@ nmTest({
     )
     expect_equal(unname(.g$gradient[names(.th)]), .fd, tolerance = 1e-3)
   })
+
+  # Every term frozen, and the generated eta score is spurious: lam = exp(tl + eta.l) * ON is 0 once the
+  # exposure is off, so DV * log(lam) takes log(0), while symengine's d/d eta.l of it is DV.  The inner
+  # mode, its Hessian and the gradient are those without the rows.
+  .pois <- function() {
+    ini({
+      tl <- 0.5
+      eta.l ~ 0.2
+    })
+    model({
+      lam <- exp(tl + eta.l) * ON
+      ll(err) ~ DV * log(lam) - lam - lgamma(DV + 1)
+    })
+  }
+
+  test_that("an ll() row frozen along an eta has no eta score or Hessian (Poisson, exposure off)", {
+    skip_on_cran()
+    .n <- 20L
+    .t <- 1:8
+    .d <- data.frame(ID = rep(seq_len(.n), each = length(.t)), TIME = rep(.t, .n), EVID = 0L)
+    .d$ON <- as.integer(.d$TIME <= 4)
+    .d$DV <- rxode2::rxWithSeed(7, rxode2::rxpois(2, n = nrow(.d)))
+    .d$DV[.d$ON == 0] <- 1
+    .d2 <- .d[.d$ON == 1, ]
+    .fit <- function(dat) suppressMessages(suppressWarnings(nlmixr2(.pois, dat, "laplace", .ctl())))
+    .f <- .fit(.d)
+    .f2 <- .fit(.d2)
+    .th <- .f2$theta * 1.02
+    .om <- .f2$omega * 1.1
+    .g <- nlmixr2ObjGrad(.f, theta = .th, omega = .om)
+    .g2 <- nlmixr2ObjGrad(.f2, theta = .th, omega = .om)
+    expect_gt(attr(.g, "nAnalyticGradDirect"), 0L)
+    expect_equal(.g$gradient, .g2$gradient, tolerance = 1e-6)
+    expect_equal(.f$eta$eta.l, .f2$eta$eta.l, tolerance = 1e-6)
+  })
 })
