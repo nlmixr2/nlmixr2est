@@ -40,8 +40,9 @@
   longer declines to the forward gradient (#1880).
 - The Laplace `adjointGrad = TRUE` gradient covers an eta in a modeled `dur()`
   (without steady-state doses): the contracted second-order states get
-  rxode2's second-order dose jump.  An eta in a modeled `rate()` still keeps
-  the forward gradient; its stop term grows with the squared dose (#1844).
+  rxode2's second-order dose jump (#1844).  With an rxode2 whose dose copies
+  carry a stop term quadratic in the dose, an eta in a modeled `rate()` is
+  covered the same way (#2258).
 - `est="saem"` accepts `ini({})` priors (#1988).  The prior is a population
   likelihood penalty (`-2 log p`), so the mu-referenced, non-mu and
   residual-error M-steps and the objective all honor it, giving a MAP
