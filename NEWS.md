@@ -1630,9 +1630,9 @@
   thetas instead of as its own block.  A theta confounded with it got a
   standard error that was far too small, and the condition-number and
   correlation notes did not fire (#2307).  When those thetas are confounded
-  with each other (a singular block), the splice now uses the block's
-  pseudo-inverse and notes it in `$runInfo`, instead of dropping the
-  cross-terms (#2327).
+  with each other (a singular block), the block's correlation eigenvalues
+  are now floored so the joint splice still runs, with a note in `$runInfo`,
+  instead of dropping the cross-terms (#2327).
 - `est = "saem"` with `covMethod = "sa"` no longer gives standard errors that
   are too small with few chains.  The covariance phase took Louis' `E[S]E[S]'`
   term from each iteration's chain-mean score, which carries an extra

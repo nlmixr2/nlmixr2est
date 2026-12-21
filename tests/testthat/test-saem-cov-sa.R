@@ -1061,29 +1061,32 @@ nmTest({
     expect_equal(unname(.full["a", .m]), c(0, 0))
   })
 
-  test_that(".saemSpliceConditional() splices a singular block by pseudo-inverse (#2327)", {
+  test_that(".saemSpliceConditional() splices a singular block with a floored S (#2327)", {
     .nm <- c("a", "b", "p1", "p2")
-    # p2 = 2 * p1: the block of thetas without an eta is singular
-    .l <- matrix(c(1, 0, 0, 0.5, 1, 0, 0.8, 0.3, 1, 1.6, 0.6, 2), 4, byrow = TRUE)
-    .src <- .l %*% t(.l)
-    dimnames(.src) <- list(.nm, .nm)
-    .m <- c("p1", "p2")
     .r <- c("a", "b")
-    expect_error(solve(.src[.m, .m]))
+    .m <- c("p1", "p2")
     .cond <- matrix(c(0.3, 0.05, 0.05, 0.4), 2, dimnames = list(.r, .r))
-    expect_warning(
-      .full <- .saemSpliceConditional(.cond, .src, .m),
-      "confounded \\(singular covariance block\\)"
-    )
-    # cross-terms are kept, not zeroed as in the block splice
-    expect_equal(.full[.r, .m], .src[.r, .m], tolerance = 1e-10)
-    expect_equal(.full[.m, .m], .src[.m, .m])
-    expect_true(all(eigen(.full, only.values = TRUE)$values > -1e-10))
-    # the generalized Schur complement gives back the conditional block
-    .back <- .full[.r, .r] - .full[.r, .m] %*% .saemPinvCor(.full[.m, .m], sqrt(diag(.full[.m, .m]))) %*% .full[.m, .r]
-    expect_equal(.back, .cond, tolerance = 1e-10)
-    # the condition-number note fires on the spliced covariance
-    expect_match(.covCondMsg(.covCondCor(.full), 1000), "condition number is large")
+    for (.k in c(1e-4, 1 / 3, 2, 7, 1e4)) {
+      # p2 = k * p1: the block of thetas without an eta is singular
+      .l <- matrix(c(1, 0, 0, 0.5, 1, 0, 0.8, 0.3, 1, 0.8 * .k, 0.3 * .k, .k), 4, byrow = TRUE)
+      .src <- .l %*% t(.l)
+      dimnames(.src) <- list(.nm, .nm)
+      expect_error(solve(.src[.m, .m]))
+      expect_warning(
+        .full <- .saemSpliceConditional(.cond, .src, .m),
+        "confounded \\(singular covariance block\\)"
+      )
+      # cross-terms are kept (not zeroed as in the block splice) and the result
+      # passes the covariance guard a fit applies
+      expect_equal(.full[.r, .m], .src[.r, .m], tolerance = 1e-6)
+      expect_equal(.full[.m, .m], .src[.m, .m], tolerance = 1e-6)
+      expect_true(.covGuard(.full)$ok)
+      # conditioning on the spliced rows gives back the conditional block
+      .back <- .full[.r, .r] - .full[.r, .m] %*% solve(.full[.m, .m], .full[.m, .r])
+      expect_equal(.back, .cond, tolerance = 1e-6)
+      # the condition-number note fires on the spliced covariance
+      expect_match(.covCondMsg(.covCondCor(.full), 1000), "condition number is large")
+    }
   })
 
   test_that("a singular phi0 linFim block is noted in the printed fit (#2327)", {
