@@ -1554,7 +1554,7 @@
 #'   covered, and those of other `ll()` endpoints keep their own density, as in the
 #'   objective.  Censored `t` endpoints with an estimated `nu`,
 #'   an eta in a dosing modifier with steady-state
-#'   doses (without them an eta in a modeled duration, bioavailability or lag
+#'   doses or with `eventSens = "fd"` (otherwise an eta in a modeled duration, bioavailability or lag
 #'   is covered, as is a modeled rate when rxode2 forms its second-order jump),
 #'   steady-state doses the engine does not cross and `linCmt()` keep the
 #'   forward gradient there.

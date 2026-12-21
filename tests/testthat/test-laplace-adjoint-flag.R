@@ -35,7 +35,7 @@ nmTest({
     body(.m) <- eval(substitute(substitute(b, list(LAG = lag, FETA = f)), list(b = body(.m))))
     .m
   }
-  .ctl <- function(adj) {
+  .ctl <- function(adj, eventSens = "jump") {
     laplaceControl(
       print = 0L,
       covMethod = "",
@@ -46,13 +46,14 @@ nmTest({
       sigdig = 8,
       maxOuterIterations = 0L,
       maxInnerIterations = 300L,
+      eventSens = eventSens,
       rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-10, rtol = 1e-10)
     )
   }
-  .fitMsg <- function(mod, dat, adj) {
+  .fitMsg <- function(mod, dat, adj, eventSens = "jump") {
     .msg <- character(0)
     .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(mod, dat, "laplace", .ctl(adj))),
+      suppressWarnings(nlmixr2(mod, dat, "laplace", .ctl(adj, eventSens))),
       message = function(m) {
         .msg <<- c(.msg, conditionMessage(m))
         invokeRestart("muffleMessage")
@@ -116,6 +117,15 @@ nmTest({
     .r <- .fitMsg(.mod(0, quote(eta.v)), .ss, TRUE)
     expect_length(.r$msg, 1L)
     expect_match(.r$msg, "an eta in a dosing modifier with steady-state doses", fixed = TRUE)
+    expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
+  })
+
+  # the inner models ignore the copies' records only with the jump event sensitivities
+  test_that("an eta in f() with eventSens = \"fd\" keeps the forward gradient and says why", {
+    .skipAdj()
+    .r <- .fitMsg(.mod(0, quote(eta.v)), .d, TRUE, "fd")
+    expect_length(.r$msg, 1L)
+    expect_match(.r$msg, "an eta in a dosing modifier with eventSens = \"fd\"", fixed = TRUE)
     expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
   })
 
