@@ -72,6 +72,14 @@ NULL
       .eta <- function(.fn) {
         any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", x$dose[grepl(paste0("^\\s*(", .fn, ")\\("), x$dose)]))
       }
+      # the inner models must ignore the copies' records: they do with the jump event sensitivities only
+      if (
+        .eta("f|alag|lag|rate|dur") &&
+          !is.null(x$ui) &&
+          identical(as.character(rxode2::rxGetControl(x$ui, "eventSens", "jump")), "fd")
+      ) {
+        return("an eta in a dosing modifier with eventSens = \"fd\" is not covered")
+      }
       # (the copies of the second-order jump are not built for steady-state records)
       if (.eta("f|alag|lag|rate|dur") && (isTRUE(x$facts$anySs) || isTRUE(x$facts$ss))) {
         return("an eta in a dosing modifier with steady-state doses is not covered")
@@ -196,7 +204,7 @@ NULL
   }
   .why <- .foceiLapAdjDeclines(
     "text",
-    list(lines = character(0), dose = .dose, pastLines = .pastLines, facts = split$facts)
+    list(lines = character(0), dose = .dose, pastLines = .pastLines, facts = split$facts, ui = ui)
   )
   if (!is.null(.why)) {
     return(.foceiAnalyticNote(.why))

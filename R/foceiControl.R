@@ -1528,7 +1528,7 @@
 #'   and the per-subject finite difference above are the same there.  Censored
 #'   observations of a Gaussian endpoint are covered.  Censored `t` / `cauchy`
 #'   or transformed endpoints, an eta in a dosing modifier with steady-state
-#'   doses (without them an eta in a modeled duration, bioavailability or lag
+#'   doses or with `eventSens = "fd"` (otherwise an eta in a modeled duration, bioavailability or lag
 #'   is covered, as is a modeled rate when rxode2 forms its second-order jump),
 #'   steady-state doses the engine does not cross and `linCmt()` keep the
 #'   forward gradient there.
