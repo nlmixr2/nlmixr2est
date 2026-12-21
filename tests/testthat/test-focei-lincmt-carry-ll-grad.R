@@ -4,14 +4,14 @@
 # log-density goes through the chain rule with the concentration as one of its arguments.
 # Shared fixtures in helper-lincmt-carry.R / helper-lincmt-carry-ll.R.
 
-.carryLlGradFit <- function(mod, dv) {
+.carryLlGradFit <- function(mod, dv, est = "focei") {
   dat <- .carryFitDat()
   dat$dv <- 0
   dat$dv[dat$evid == 0] <- dv
   suppressMessages(suppressWarnings(nlmixr2est::nlmixr2(
     mod,
     dat,
-    "focei",
+    est,
     nlmixr2est::foceiControl(
       print = 0L,
       covMethod = "",
@@ -79,4 +79,12 @@ test_that("a carried ll() fast gradient matches central differences", {
   dv <- rep(c(3, 2.5, 2, 1.5), 6) + rep(c(0.2, -0.1, 0.3, 0, -0.2, 0.1), each = 4)
   .carryLlGradCheck(.carryLlGradFit(.carryModLlNorm, dv), 1e-4)
   .carryLlGradCheck(.carryLlGradFit(.carryModLlPois, rep(c(4, 3, 2, 1), 6)), 1e-4)
+})
+
+test_that("a carried Gaussian Laplace fast gradient matches central differences", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  skip_if_not(.foceiLinCmtHasSecondOrder())
+  dv <- rep(c(3, 2.5, 2, 1.5), 6) + rep(c(0.2, -0.1, 0.3, 0, -0.2, 0.1), each = 4)
+  .carryLlGradCheck(.carryLlGradFit(.carryModCov, dv, "laplace"), 1e-4)
 })
