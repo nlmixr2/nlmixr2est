@@ -226,4 +226,70 @@ nmTest({
     expect_equal(sum(grepl("adjointGrad: etaPolish is not covered", .msg)), 1L)
     expect_equal(.f$env$nAdjSeeded, 0L)
   })
+
+  test_that("a censored dnorm() endpoint with nAGQ > 1 declines: the plain node model has no censoring outputs", {
+    .skipAdj()
+    .cMod <- function() {
+      ini({
+        tka <- log(1.5)
+        tcl <- log(2.7)
+        tv <- log(31.5)
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd) + dnorm()
+      })
+    }
+    .t <- c(0.5, 1, 2, 4, 8, 12, 24)
+    .dc <- do.call(
+      rbind,
+      lapply(1:8, function(i) {
+        .cl <- 2.7 * exp(0.3 * sin(i))
+        .cp <- 320 * 1.5 / (31.5 * (1.5 - .cl / 31.5)) * (exp(-.cl / 31.5 * .t) - exp(-1.5 * .t))
+        rbind(
+          data.frame(ID = i, TIME = 0, AMT = 320, EVID = 1, CMT = "depot", DV = NA_real_, CENS = 0L),
+          data.frame(
+            ID = i,
+            TIME = .t,
+            AMT = 0,
+            EVID = 0,
+            CMT = "center",
+            DV = ifelse(.t >= 24, 1, .cp + 0.5 * cos(i * .t)),
+            CENS = as.integer(.t >= 24)
+          )
+        )
+      })
+    )
+    .msg <- character(0)
+    .f <- withCallingHandlers(
+      suppressWarnings(nlmixr2(
+        .cMod,
+        .dc,
+        "agq",
+        agqControl(
+          nAGQ = 3L,
+          adjointGrad = TRUE,
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          maxOuterIterations = 1L,
+          rxControl = rxode2::rxControl(method = "liblsoda", cores = 1L)
+        )
+      )),
+      message = function(m) {
+        .msg <<- c(.msg, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    expect_equal(sum(grepl("adjointGrad: censored observations are not covered with nAGQ > 1", .msg)), 1L)
+    expect_equal(.f$env$nAdjSeeded, 0L)
+  })
 })

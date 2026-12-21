@@ -1015,13 +1015,6 @@
       (.opt == "trust" && (.cur %in% c("analytic", "hybrid") || (.cur == "auto" && .foceiOuterAutoExact()))))
 }
 
-# Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +
-# `P2`) for a UI.  This is the persistent `..outer` sibling of the inner model:
-# it depends only on the model + direction set (NOT theta/eta/omega), so it is
-# built once during model setup (via `rxUiGet.foceiModel`/`foceModel`, which
-# disk-cache the whole model list) and reused across every outer-gradient call.
-# Callable independently as `ui$foceiOuter`.  `NULL` when out of analytic scope
-# (the gradient then falls back to finite differences).
 #' The columns the plain adjoint node model carries: f, R and the explicit sigma terms of R (no eta derivatives)
 #' @param am the plain node model (`augMod`, `dirs`, `sigTh`, `adj`)
 #' @return list for `colsFromList` in inner.cpp, or NULL when a column is missing
@@ -1083,6 +1076,13 @@
   )
 }
 
+# Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +
+# `P2`) for a UI.  This is the persistent `..outer` sibling of the inner model:
+# it depends only on the model + direction set (NOT theta/eta/omega), so it is
+# built once during model setup (via `rxUiGet.foceiModel`/`foceModel`, which
+# disk-cache the whole model list) and reused across every outer-gradient call.
+# Callable independently as `ui$foceiOuter`.  `NULL` when out of analytic scope
+# (the gradient then falls back to finite differences).
 #' @export
 rxUiGet.foceiOuter <- function(x, ...) {
   .ui <- x[[1]]
