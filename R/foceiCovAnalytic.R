@@ -3460,7 +3460,9 @@
           within(
             .foceiAnalyticCols(dirs, .fDirs, .P2, .P2r, .sigTh, .csTh),
             {
-              if (!is.null(.lapCols)) f2 <- character(0)
+              if (!is.null(.lapCols)) {
+                f2 <- character(0)
+              }
               cs <- c(cs, sub("=.*$", "", .hsCurvL))
             }
           ),
