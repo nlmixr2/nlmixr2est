@@ -427,6 +427,9 @@
   residual) blocks together, from their observed information with the label
   variance taken out, so their SEs are no longer conditional on each other
   (#2286).
+- Under `saemControl(mixSampleMethod = "msaem")`, the linearized FIM of a `mix()`
+  model now linearizes each component at its own posterior, not at the blended
+  posterior mean of a subject that switches between components (#2286).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
