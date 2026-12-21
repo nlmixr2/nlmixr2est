@@ -9523,7 +9523,9 @@ static inline int gradSlotOf(const FoceiGradPooledSetup &G) {
 static inline rxSolveF *gradFnsOf(const FoceiGradPooledSetup &G) {
   return &G == &_gradPooledHs ? &rxOuterCov : &rxVaeOuter;
 }
-static inline const FoceiGradPooledSetup &foceiHessianView() { return _gradPooled.hsOwn ? _gradPooledHs : _gradPooled; }
+static inline const FoceiGradPooledSetup &foceiHessianView() {
+  return _gradPooled.ok && _gradPooled.hsOwn ? _gradPooledHs : _gradPooled;
+}
 
 static std::vector<int> _ivFrom(SEXP x) {
   IntegerVector v(x);
@@ -9938,11 +9940,11 @@ static void loadGradPooledSetupList(List st) {
   // The (f,R) kernels contract a variance model; an ll() endpoint has none, because its
   // rx_pred_ IS the per-observation log density.  So hasR is required for every shape
   // EXCEPT ll(), where demanding it is what used to reject those fits outright.
-  if (!G.isLL && !G.hasR) { G.hsOwn = false; return; }
+  if (!G.isLL && !G.hasR) return;
   // AGQ nodes solve a 1st-order sibling model; without its map there is nothing to read
   // them through, and falling back to the order-2 model is a decision for the R setup
   // (which emits colsNode = cols in that case), not something to paper over here.
-  if (G.nAGQ > 1 && !G.hasNode) { G.hsOwn = false; return; }
+  if (G.nAGQ > 1 && !G.hasNode) return;
   G.ok = true;
   gradPooledHsViewBuild(G);
 }
