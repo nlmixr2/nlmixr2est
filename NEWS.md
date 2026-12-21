@@ -61,6 +61,10 @@
 
 ## Performance
 
+- The forward outer model of a `fast = TRUE` fit (FOCEi, Laplace, AGQ and `ll()`) is now
+  compiled at `-O1`, as its adjoint variant already was: about half the gcc time
+  (warfarin PK/PD Laplace outer model 8.3 to 4.1 s) with the same solve speed and
+  results.  A session `options(rxode2.compile.O=)` still takes precedence (#1872).
 - `foceiControl(fast = TRUE)` with `outerOpt = "trust"`: `outerTrustHessian = "auto"`
   now uses the damped-BFGS update instead of the analytic outer Hessian at every
   iteration (warfarin PK/PD 139 to 39 s, a 5-state model from more than 30 min to
