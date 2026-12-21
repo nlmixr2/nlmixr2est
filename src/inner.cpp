@@ -10214,6 +10214,7 @@ static bool declineIsTransient(int site) {
   case 109: case 112: case 114: case 115: case 116:   // a throw; non-finite or missing FD column
   case 129: case 132: case 133: case 135: case 136:   // ll(): subject Hessian / FD leg / non-finite
   case 138:                                           // ll(): a subject's 2nd-order solve failed
+  case 140:                                           // mu profile: a subject or fixed point at this theta
     return true;
   default:
     return false;                                     // unknown (0) is treated as structural
@@ -25820,19 +25821,20 @@ static bool muProfileAtFixedPoint() { return op_focei.muGroupMaxCycles > 1; }
 static bool gradDirectMuProfile(const FoceiGradPooledSetup &G, int nKer, const arma::cube &etaP, arma::vec &gv) {
   if (!gradMuProfileOn()) return true;
   if (!muProfileAtFixedPoint()) { op_focei.nMuProfileOff++; return true; }
-  op_focei.nMuProfileOn++;
-  if (!op_focei.outerFdIds.empty() || op_focei.curPenalSubj > 0) return declineHere(121);
-  if ((int)etaP.n_cols != nKer || (int)etaP.n_rows != G.neta) return declineHere(121);
+  // 140: this theta's subjects or fixed point (transient); 139: the kernel formed no eta sensitivities
+  if (!op_focei.outerFdIds.empty() || op_focei.curPenalSubj > 0) return declineHere(140);
+  if ((int)etaP.n_cols != nKer || (int)etaP.n_rows != G.neta) return declineHere(139);
   arma::uvec bi;
   arma::mat db, slice;
   const char *why = foceiMuProfileDb(G, (int)etaP.n_slices, nKer,
                                      [&](int id) -> const arma::mat & { slice = etaP.slice(id); return slice; },
                                      bi, db);
-  if (why != nullptr) return declineHere(121);
+  if (why != nullptr) return declineHere(140);
   if (bi.is_empty()) return true;
   gv += db.t() * gv.elem(bi);
-  if (!gv.is_finite()) return declineHere(121);
+  if (!gv.is_finite()) return declineHere(140);
   if ((int)_gradIndKer.n_rows == nKer) _gradIndKer += db.t() * _gradIndKer.rows(bi);
+  op_focei.nMuProfileOn++;
   return true;
 }
 
@@ -26126,7 +26128,7 @@ static bool analyticOuterGradDirect(double *theta, double *g) {
   _gradEtaHat.reset();
   {
     ScopedRestore<bool> _want(gradWantEtaP);   // ll() forms etaP only when asked: the mu profile needs it
-    gradWantEtaP = gradWantEtaP || gradMuProfileOn();
+    gradWantEtaP = gradWantEtaP || (gradMuProfileOn() && muProfileAtFixedPoint());
     if (!gradDirectKernel(G, thv, ebes, Oi, dOiEst, tr28, cores, nKer, gv, etaP)) return false;
   }
   if (!gradDirectMuProfile(G, nKer, etaP, gv)) return false;
