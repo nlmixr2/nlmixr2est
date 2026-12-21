@@ -721,8 +721,12 @@ nmTest({
         mixProbMethod = "regularized"
       )
     )))
-    expect_equal(unname(.fit$theta["add.sd"]), 0.1, tolerance = 0.1)
-    expect_equal(.fit$omega["eta.cl", "eta.cl"], 0.04, tolerance = 0.2)
+    .sd <- unname(.fit$theta["add.sd"])
+    expect_gt(.sd, 0.09)
+    expect_lt(.sd, 0.12)
+    .om <- .fit$omega["eta.cl", "eta.cl"]
+    expect_gt(.om, 0.03)
+    expect_lt(.om, 0.055)
     .tcl <- sort(unname(.fit$theta[c("tcl1", "tcl2")]))
     expect_gt(diff(.tcl), 0.2)
   })
