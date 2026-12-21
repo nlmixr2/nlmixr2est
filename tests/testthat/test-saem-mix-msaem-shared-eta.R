@@ -199,6 +199,26 @@ nmTest({
       expect_equal(unname(.fit$parFixedDf["p1", "SE"]), .ref1[[.m]], tolerance = 0.05, label = .m)
     }
   })
+  test_that("FIM reports only the free, stationary probability rows (#2286)", {
+    # three components, p2 fixed: only p1's row follows the core rows
+    .w <- rbind(c(0.7, 0.2, 0.1), c(0.1, 0.3, 0.6), c(0.4, 0.4, 0.2), c(0.2, 0.3, 0.5))
+    .p <- colMeans(.w)
+    .env <- new.env()
+    .env$ui <- list(
+      mixProbs = c("p1", "p2"),
+      iniDf = data.frame(name = c("tcl", "p1", "p2"), fix = c(FALSE, FALSE, TRUE))
+    )
+    .env$saem <- list(mixWeights = .w, mixProb = .p)
+    expect_equal(.saemFimMixProbRows(.env, 5L, 2L), list(rows = 6L, names = "p1"))
+    # p2 free too: both rows, in order
+    .env$ui$iniDf$fix[3] <- FALSE
+    expect_equal(.saemFimMixProbRows(.env, 5L, 2L), list(rows = 6:7, names = c("p1", "p2")))
+    # away from the score zero (a penalized estimate): the fit's own block
+    .env$saem$mixProb <- c(0.5, 0.3, 0.2)
+    expect_equal(.saemFimMixProbRows(.env, 5L, 2L)$rows, integer(0))
+    # a kernel without the probability slots
+    expect_equal(.saemFimMixProbRows(.env, 5L, 0L)$rows, integer(0))
+  })
   test_that("linFim takes the label variance out of a mixture's information (#2280)", {
     # two subjects: one torn evenly between components, one certain
     .w <- rbind(c(0.5, 0.5), c(1, 0))
