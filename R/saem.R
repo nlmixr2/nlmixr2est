@@ -1351,6 +1351,13 @@
 #' @return integer column of each eta, in eta order, or `NULL` when the map is
 #'   not one column per eta
 #' @noRd
+.saemEtaPhi1Col <- function(ui, nphi1) {
+  .t <- tryCatch(as.integer(ui$saemOmegaTrans), error = function(e) NULL)
+  if (length(.t) == 0L || length(.t) != nphi1 || anyNA(.t) || !identical(sort(.t), seq_len(nphi1))) {
+    return(NULL)
+  }
+  .t
+}
 #' FIM rows of fix()ed eta variances
 #'
 #' @param .idf the model's `iniDf`
@@ -1366,13 +1373,6 @@
   .om <- .idf[!is.na(.idf$neta1) & .idf$neta1 == .idf$neta2, , drop = FALSE]
   .fix <- .etaN %in% .om$name[.om$fix]
   .nth + .col[.fix]
-}
-.saemEtaPhi1Col <- function(ui, nphi1) {
-  .t <- tryCatch(as.integer(ui$saemOmegaTrans), error = function(e) NULL)
-  if (length(.t) == 0L || length(.t) != nphi1 || anyNA(.t) || !identical(sort(.t), seq_len(nphi1))) {
-    return(NULL)
-  }
-  .t
 }
 #' Invert a SAEM Fisher Information Matrix into a reported-scale covariance
 #'
