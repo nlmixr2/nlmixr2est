@@ -460,6 +460,8 @@ nmTest({
     .r <- .fitMsg(mod, dat, .ctl(adj, iter = 1L, cores = cores, outerOpt = .hook))
     expect_gt(length(.st$g), 0L)
     expect_length(.st$fd, length(.st$g))
+    expect_true(is.finite(.st$f))
+    expect_true(all(is.finite(c(.st$g, .st$fd))))
     c(.r, list(f = .st$f, g = .st$g, fd = .st$fd))
   }
   .expectSs <- function(mod, dat, ss2) {
@@ -481,6 +483,8 @@ nmTest({
     expect_length(.m, 0L)
     expect_gt(.p1$fit$env$nAdjSeeded, 0L)
     expect_equal(as.integer(.p1$fit$env$nAdjCheck[["failed"]]), 0L)
+    # every subject took the adjoint, none its per-subject finite difference
+    expect_equal(as.integer(.p1$fit$env$nOuterFdInd), 0L)
     expect_equal(as.integer(.p0$fit$env$nAdjSeeded), 0L)
     expect_gt(.p0$fit$env$nAnalyticGradDirect, 0L)
     expect_equal(.p1$g, .p0$g, tolerance = 1e-6)
