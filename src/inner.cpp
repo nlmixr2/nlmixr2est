@@ -34010,7 +34010,9 @@ static bool foceiHessianMuSecondOrder(const FoceiHessianCall &d) {
 }
 // f_b at x: the analytic gradient there leaves it in _muProfGb; halved, as the information is half the Hessian
 static void foceiHessianMuGb(FoceiHessianCall &d) {
-  ScopedRestore<int> calcGrad(op_focei.calcGrad), on(op_focei.nMuProfileOn), off(op_focei.nMuProfileOff);
+  // the fit's gradient diagnostics stay the outer search's
+  ScopedRestore<int> calcGrad(op_focei.calcGrad), on(op_focei.nMuProfileOn), off(op_focei.nMuProfileOff),
+    last(op_focei.lastDeclineSite), first(op_focei.firstDeclineSite);
   op_focei.calcGrad = 1;
   op_focei.outerFdIds.clear();
   op_focei.adjRefusedSite = 0;
@@ -34030,7 +34032,6 @@ static void foceiHessianPrepare(void *ptr) {
     else if (!std::isfinite(foceiOfv0(d.x.memptr()))) return;
     for (int id = 0; id < getRxNsub(rx); ++id)
       if (!R_FINITE(inds_focei[id].lik[0])) return;
-    // before the modes are read: the gradient polishes them
     if (foceiHessianMuSecondOrder(d)) foceiHessianMuGb(d);
     if (gradDirectEbes(getRxNsub(rx),op_focei.neta,d.eta)) d.status = 0;
   } catch (...) { d.status = -3; }
