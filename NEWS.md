@@ -118,6 +118,10 @@
   model's C file drop.  A `linCmt()` carry, or a log-density that does not split, keeps the former
   lines.
 
+- The forward `ll()` / Laplace gradient (`fast = TRUE`) and the inner eta Hessian also split a
+  log-density with more than five arguments `u` into the C++ chain rule; before, such a model
+  kept the expanded second- and third-order lines (#1905).
+
 - FOCEi-family fits register the Jacobian band of each model in the shared solve
   pool with `rxode2::rxSetModelBand()`, so `rxControl(band=)` reaches the pool's
   stiff solves during estimation, not only `rxSolve()`.  The inner model's eta
