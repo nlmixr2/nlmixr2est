@@ -542,7 +542,8 @@
     },
     linCmtEvents = function(x) {
       if (.foceiUsesLinCmt(x$ui) && isTRUE(x$facts$evLc)) {
-        "a linCmt() model with reset (EVID 3/4), replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records is not covered"
+        paste0("a linCmt() model with reset (EVID 3/4), replace, multiply, compartment-off, EVID = 2, ",
+               "missing-DV or MDV = 1 records is not covered")
       }
     },
     # the costate sweep puts every dose that is not into the depot into the central compartment, and its tape has

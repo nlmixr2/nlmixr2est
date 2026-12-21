@@ -24015,6 +24015,70 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
   });
 }
 
+// observation rows and dose records (fixed doses: zero parameter derivatives); an infusion is its start record
+static void adjCbLinRecs(rx_solving_options_ind *ind, std::vector<int> &obsRow, std::vector<int> &doseRec,
+                         std::vector<int> &doseInf) {
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    const int raw = ind->ix[i], ev = raw >= 0 ? ind->evid[raw] : ind->extraDoseEvid[-1 - raw];
+    if (ev == 0) {
+      obsRow.push_back(i);
+    } else if (ev >= 10000) {
+      // an infusion has a start record (dose > 0) and a stop record (dose < 0); the sign says which, so overlapping
+      // or simultaneous infusions are not mistaken for one another
+      const double d = raw >= 0 ? ind->dose[raw] : ind->extraDoseDose[-1 - raw];
+      if (d > 0.0) { doseRec.push_back(i); doseInf.push_back(1); }
+    } else if (ev >= 100) { doseRec.push_back(i); doseInf.push_back(0); }
+  }
+}
+// a bolus at the last time of the subject, with an observation behind it: no tape row follows the bolus, so the
+// amount it adds (and its volume derivative) is not in the tape
+static bool adjCbLinTailBolus(rx_solving_options_ind *ind, const std::vector<int> &obsRow,
+                              const std::vector<int> &doseRec, const std::vector<int> &doseInf) {
+  const int nAll = ind->n_all_times;
+  const double tLast = nAll > 0 ? getTime(ind->ix[nAll - 1], ind) : 0.0;
+  for (size_t j = 0; j < doseRec.size(); ++j) {
+    if (doseInf[j] != 0 || getTime(ind->ix[doseRec[j]], ind) != tLast) continue;
+    for (size_t o = 0; o < obsRow.size(); ++o) if (obsRow[o] > doseRec[j]) return true;
+  }
+  return false;
+}
+// the per-(set, observation) rows of the linCmt() costate sweep: the wPred, wLane and aSeed weights and the eta
+// correction corr (the formula is in the header comment of adjCbLinRun)
+static void adjCbLinSeedRows(const std::vector<double> &seeds, const VaeOuterE &E, const AdjSub &S, int vp, double v,
+                             int neta, int nOut, int nSl, int nobs, int nSet, std::vector<double> &wPred,
+                             std::vector<double> &wLane, std::vector<double> &aSeed, std::vector<double> &corr) {
+  const int nPair = neta * (neta + 1) / 2;
+  auto D = [&](int p, int l) { return S.lcD[(size_t)p * neta + l]; };
+  auto D2 = [&](int p, int l, int m) {
+    const int i = std::min(l, m), j = std::max(l, m);
+    return S.lcD2[(size_t)p * nPair + (size_t)j * (j + 1) / 2 + i];
+  };
+  for (int k = 0; k < nSet; ++k) {
+    for (int o = 0; o < nobs; ++o) {
+      const double *sd = &seeds[((size_t)k * nobs + o) * nOut];
+      const double rf = S.lcRf[(size_t)o], rff = S.lcRff[(size_t)o];
+      double wC = sd[0] + sd[1] * rf, bDv = 0.0;
+      std::vector<double> b((size_t)neta);
+      for (int l = 0; l < neta; ++l) {
+        b[(size_t)l] = sd[2 + l] + sd[2 + neta + l] * rf;
+        wC += sd[2 + neta + l] * rff * E.a(o, l);
+        bDv += b[(size_t)l] * D(vp, l);
+        aSeed[((size_t)k * nobs + o) * neta + l] = b[(size_t)l] / v;
+      }
+      wPred[(size_t)k * nobs + o] = wC - bDv / v;
+      for (int p = 0; p < nSl; ++p) {
+        double w = 0.0;
+        for (int l = 0; l < neta; ++l) w += b[(size_t)l] * D(p, l);
+        wLane[((size_t)k * nobs + o) * nSl + p] = w / v;
+      }
+      for (int m = 0; m < neta; ++m) {
+        double c = 0.0;
+        for (int l = 0; l < neta; ++l) c += b[(size_t)l] * (E.a(o, l) * D(vp, m) + E.f[o] * D2(vp, l, m));
+        corr[(size_t)k * neta + m] -= c / v;
+      }
+    }
+  }
+}
 // ---- linCmt() costate sweep (rxode2LinCmtAdjGrad): the callback of a pure linCmt() subject --------------------------
 // The forward outer model (order 1, eta directions, lcSlots) gives f = C, R(f), a_l, aR_l = rf a_l and the slot columns.
 // The seeds of pass 0 (the q Hessian-row sets and A') are seeds on (f, R, a_l, aR_l); with R a function of f only
@@ -24029,32 +24093,11 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   AdjSub &S = (*X.S)[(size_t)cSub];
   int &ok = (*X.ok)[(size_t)cSub];
   ok = 0;
-  std::vector<int> obsRow;
-  // dose records (fixed doses: zero parameter derivatives); an infusion is its start record. An observation at the time
-  // of the record before it has no tape row of its own: the driver seeds it on the row before
-  std::vector<int> doseRec, doseInf;
-  for (int i = 0; i < ind->n_all_times; ++i) {
-    const int raw = ind->ix[i], ev = raw >= 0 ? ind->evid[raw] : ind->extraDoseEvid[-1 - raw];
-    if (ev == 0) {
-      obsRow.push_back(i);
-    } else if (ev >= 10000) {
-      // an infusion has a start record (dose > 0) and a stop record (dose < 0); the sign says which, so overlapping
-      // or simultaneous infusions are not mistaken for one another
-      const double d = raw >= 0 ? ind->dose[raw] : ind->extraDoseDose[-1 - raw];
-      if (d > 0.0) { doseRec.push_back(i); doseInf.push_back(1); }
-    } else if (ev >= 100) { doseRec.push_back(i); doseInf.push_back(0); }
-  }
+  std::vector<int> obsRow, doseRec, doseInf;
+  adjCbLinRecs(ind, obsRow, doseRec, doseInf);
   const int nobs = (int)obsRow.size();
-  // a bolus at the last time of the subject, with an observation behind it: no tape row follows the bolus, so the
-  // amount it adds (and its volume derivative) is not in the tape. Refused (the forward gradient serves the subject)
-  {
-    const int nAll = ind->n_all_times;
-    const double tLast = nAll > 0 ? getTime(ind->ix[nAll - 1], ind) : 0.0;
-    for (size_t j = 0; j < doseRec.size(); ++j) {
-      if (doseInf[j] != 0 || getTime(ind->ix[doseRec[j]], ind) != tLast) continue;
-      for (int o = 0; o < nobs; ++o) if (obsRow[(size_t)o] > doseRec[j]) return 0;
-    }
-  }
+  // refused: the forward gradient serves the subject
+  if (adjCbLinTailBolus(ind, obsRow, doseRec, doseInf)) return 0;
   std::vector<double> seeds((size_t)nSet * nobs * nOut, 0.0);
   if (nobs == 0 || nSl == 0 || adjCbSeed(cSub, nobs, G.adjNbase, G.adjNp, seeds.data(), X, S, ok) != nSet) return 0;
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
@@ -24082,31 +24125,7 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
     }
     for (int o = 0; o < nobs; ++o) g[(size_t)o * nSlot + ix] = S.lcG[(size_t)o * nSl + p];
   }
-  for (int k = 0; k < nSet; ++k) {
-    for (int o = 0; o < nobs; ++o) {
-      const double *sd = &seeds[((size_t)k * nobs + o) * nOut];
-      const double rf = S.lcRf[(size_t)o], rff = S.lcRff[(size_t)o];
-      double wC = sd[0] + sd[1] * rf, bDv = 0.0;
-      std::vector<double> b((size_t)neta);
-      for (int l = 0; l < neta; ++l) {
-        b[(size_t)l] = sd[2 + l] + sd[2 + neta + l] * rf;
-        wC += sd[2 + neta + l] * rff * E.a(o, l);
-        bDv += b[(size_t)l] * D(vp, l);
-        aSeed[((size_t)k * nobs + o) * neta + l] = b[(size_t)l] / v;
-      }
-      wPred[(size_t)k * nobs + o] = wC - bDv / v;
-      for (int p = 0; p < nSl; ++p) {
-        double w = 0.0;
-        for (int l = 0; l < neta; ++l) w += b[(size_t)l] * D(p, l);
-        wLane[((size_t)k * nobs + o) * nSl + p] = w / v;
-      }
-      for (int m = 0; m < neta; ++m) {
-        double c = 0.0;
-        for (int l = 0; l < neta; ++l) c += b[(size_t)l] * (E.a(o, l) * D(vp, m) + E.f[o] * D2(vp, l, m));
-        corr[(size_t)k * neta + m] -= c / v;
-      }
-    }
-  }
+  adjCbLinSeedRows(seeds, E, S, vp, v, neta, nOut, nSl, nobs, nSet, wPred, wLane, aSeed, corr);
   nmLcAdjReq q = nmLcAdjReq();
   q.ncmt = G.lcNcmt; q.oral = G.lcOral; q.trans = 1; q.th = th.data(); q.slotsTv = 0; q.nSet = nSet;
   q.nObs = nobs; q.obsRow = obsRow.data(); q.wPred = wPred.data(); q.nLane = nSl; q.lane = lane.data();
