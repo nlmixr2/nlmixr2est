@@ -129,7 +129,9 @@
 #' @return logical(1)
 #' @noRd
 .foceiHessianSweepServes <- function(ui) {
-  .p <- .foceiHessianSweepPlan(ui)
+  # an ll() endpoint's outer model carries the third-order eta block and no companion (rxUiGet.foceiOuter)
+  .c <- .analyticGradCaller(ui)
+  .p <- .foceiHessianSweepPlan(ui, .c, if (isTRUE(.foceiLLGradInScope(ui, .c))) TRUE)
   .p$ask && is.null(.p$why)
 }
 

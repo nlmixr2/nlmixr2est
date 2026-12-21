@@ -972,12 +972,7 @@
   .auto <- .opt == "trust" &&
     .cur == "auto" &&
     .foceiOuterAutoExact() &&
-    (if (is.null(auto)) {
-      .p <- .foceiHessianSweepPlan(ui)
-      .p$ask && is.null(.p$why)
-    } else {
-      auto
-    })
+    (if (is.null(auto)) .foceiHessianSweepServes(ui) else auto)
   isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
     (.opt == "custom" ||
       (.opt == "nlminb" && .cur == "analytic") ||

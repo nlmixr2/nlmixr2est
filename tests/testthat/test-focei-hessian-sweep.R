@@ -921,10 +921,10 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .fit <- function(...) {
-      withr::with_options(list(nlmixr2est.outerHessianSweep = NULL), {
+    .fit <- function(..., model = one, sweep = NULL) {
+      withr::with_options(list(nlmixr2est.outerHessianSweep = sweep), {
         suppressMessages(suppressWarnings(nlmixr2(
-          one,
+          model,
           nlmixr2data::theo_sd,
           "focei",
           foceiControl(
@@ -935,17 +935,26 @@ nmTest({
             fast = TRUE,
             outerOpt = "trust",
             maxOuterIterations = 3L,
-            rxControl = rxode2::rxControl(method = "dop853"),
             ...
           )
         )))
       })
     }
+    .dop <- rxode2::rxControl(method = "dop853")
     # the minimal grid, and the full grid a conditional inner Hessian builds
-    for (.f in list(.fit(), .fit(innerHessian = "conditional"))) {
-      expect_false(isTRUE(.f$control$outerAutoExact))
+    for (.f in list(.fit(rxControl = .dop), .fit(innerHessian = "conditional", rxControl = .dop))) {
       expect_identical(.f$env$optReturn$hessianEvaluations, 0L)
     }
+    # declines the plan's data facts do not see: an ll() endpoint, and a companion that does not build
+    .ll <- rxode2::model(one, cp ~ add(add.sd) + dnorm())
+    .time <- rxode2::model(one, cl <- exp(tcl + eta.cl) * (1 + 0.01 * t))
+    for (.m in list(.ll, .time)) {
+      .f <- .fit(model = .m)
+      expect_identical(.f$env$optReturn$hessianEvaluations, 0L)
+      expect_equal(.f$objf, .fit(model = .m, sweep = FALSE)$objf)
+    }
+    # a fit the sweep serves reads its exact Hessian
+    expect_gt(.fit()$env$optReturn$hessianEvaluations, 0L)
   })
 
   test_that("the model key separates trust 'auto' from 'analytic' when the sweep is asked for", {
