@@ -406,15 +406,17 @@ nmTest({
     # (M4 for the subjects with an even number, M3 for the others)
     .d$LIMIT <- ifelse(.d$CENS == 1L & as.integer(.d$ID) %% 2L == 0L, 0, NA_real_)
     # the censored density's second derivatives in (f, r) are part of the matrix; the reference is the adjoint
-    # gradient (a censored ll() fit has its analytic kernel only with it), whose differences are good to 1e-6
+    # gradient, whose differences are good to 1e-6
     .on <- .lapSweepProbe(one, .d, adj = TRUE)
     expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
     expect_gte(.on$n, 1L)
     expect_lt(.rel(.on$h, .on$fd), 2e-5)
-    # without the adjoint gradient the sweep does not serve it (an ll() endpoint says so at set-up, see focei.R)
-    .off <- .lapSweepProbe(one, .d, ref = "none")
-    expect_null(.off$n)
-    expect_false(is.matrix(.off$h))
+    # the forward gradient's censored kernel (#1907) serves it too, without adjointGrad (#1871): the same matrix
+    .fwd <- .lapSweepProbe(one, .d)
+    expect_true(is.matrix(.fwd$h) && all(is.finite(.fwd$h)))
+    expect_gte(.fwd$n, 1L)
+    expect_lt(.rel(.fwd$h, .fwd$fd), 2e-5)
+    expect_lt(.rel(.fwd$h, .on$h), 1e-6)
   })
 
   .gaussOne <- function() {
