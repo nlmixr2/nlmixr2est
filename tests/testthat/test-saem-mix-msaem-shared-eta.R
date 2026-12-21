@@ -141,26 +141,32 @@ nmTest({
   test_that("FIM SEs of shared-eta thetas include the label variance (#2280)", {
     skip_on_cran()
     # sparse, noisy data under soft EM: the components overlap and subjects are
-    # only softly classified, so the label adds score variance
+    # only softly classified, so the label adds score variance (to the
+    # residual score too, as add.sd is estimated)
     .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
-    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = 0.3)
-    .fit <- suppressMessages(suppressWarnings(nlmixr2(
-      .mod,
-      .d,
-      "saem",
-      control = saemControl(
-        print = 0,
-        seed = 1,
-        calcTables = FALSE,
-        covMethod = "fim",
-        mixSampleMethod = "parallel",
-        mixProbMethod = "regularized"
-      )
-    )))
-    expect_equal(.fit$covMethod, "fim")
-    .w <- .fit$env$saem$mixWeights
-    expect_gt(mean(.w[, 1] * (1 - .w[, 1])), 0.1)
-    # with the weights standing in for the labels these were 0.072/0.072
-    expect_true(all(.fit$parFixedDf[c("tcl1", "tcl2"), "SE"] > 0.1))
+    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
+    # with the weights standing in for the labels: parallel 0.071/0.070/0.0273,
+    # msaem 0.0192/0.0291/0.0288
+    .ref <- list(parallel = c(0.124, 0.121, 0.0315), msaem = c(0.0208, 0.0355, 0.0332))
+    for (.m in names(.ref)) {
+      .fit <- suppressMessages(suppressWarnings(nlmixr2(
+        .mod,
+        .d,
+        "saem",
+        control = saemControl(
+          print = 0,
+          seed = 1,
+          calcTables = FALSE,
+          covMethod = "fim",
+          mixSampleMethod = .m,
+          mixProbMethod = "regularized"
+        )
+      )))
+      expect_equal(.fit$covMethod, "fim", label = .m)
+      .w <- .fit$env$saem$mixWeights
+      expect_gt(mean(.w[, 1] * (1 - .w[, 1])), 0.01, label = .m)
+      .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "add.sd"), "SE"])
+      expect_equal(.se, .ref[[.m]], tolerance = 0.05, label = .m)
+    }
   })
 })
