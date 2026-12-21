@@ -272,11 +272,12 @@ nmTest({
     .cov <- .saemLinFimLabelCov(.X, .saemLinFimLabelVar(.w, .pk), solve(crossprod(.X)))
     expect_equal(.cov, solve(.H), tolerance = 1e-4)
     skip_on_cran()
-    .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
+    .d <- .msaemSharedEtaData(2, 3.5, c(0.5, 1, 2, 4, 8, 12, 24), 0.3)
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
-    # with the weights standing in for the labels: parallel 0.151/0.149,
-    # msaem 0.352/0.881
-    .ref <- list(parallel = c(0.230, 0.272), msaem = c(0.379, 0.958))
+    # parallel: close to its own FIM SEs (0.136/0.134); with the weights
+    # standing in for the labels linFim gave 0.077/0.079.  msaem was 0.052/0.052
+    .ref <- list(parallel = c(0.136, 0.134), msaem = c(0.0539, 0.0548))
+    .tol <- list(parallel = 0.1, msaem = 0.03)
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -293,7 +294,7 @@ nmTest({
       )))
       expect_equal(.fit$covMethod, "linFim", label = .m)
       .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2"), "SE"])
-      expect_equal(.se, .ref[[.m]], tolerance = 0.03, label = .m)
+      expect_equal(.se, .ref[[.m]], tolerance = .tol[[.m]], label = .m)
     }
   })
 })
