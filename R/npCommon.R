@@ -206,6 +206,31 @@
   .npFamilyFit(env, .ui, ...)
 }
 
+#' Each endpoint's CMT as the inner model's solve reports it
+#'
+#' An endpoint is found by its name among the inner model's compartments.  With
+#' only `linCmt()` compartments its number collides with a peripheral's, and the
+#' solve reports that number (#2343).
+#'
+#' @param predDf the ui's `predDf`
+#' @param inner model variables of the inner model
+#' @return integer vector in `predDf` order
+#' @noRd
+.npEndpointCmt <- function(predDf, inner) {
+  if (.onlyLinCmtStates(inner$state)) {
+    return(.endpointSolveCmt(predDf, inner$state))
+  }
+  .basis <- c(inner$state, inner$stateExtra)
+  .cmt <- match(as.character(predDf$cond), .basis)
+  if (anyNA(.cmt)) {
+    .cmt <- match(as.character(predDf$var), .basis)
+  }
+  if (anyNA(.cmt)) {
+    stop("endpoint not found in the inner model's compartments")
+  }
+  as.integer(.cmt)
+}
+
 # 0-based endpoint (predDf row order) of each residual parameter, from the `condition`
 # of its ini row; `endVar` is predDf$cond.  A condition naming no endpoint -- including
 # the case where predDf was unavailable, so endVar is empty -- becomes -1, the "not a
@@ -351,25 +376,12 @@
   # per-endpoint compartment (predDf order) so the C++ side can map each observation's
   # cmt (rxode2 getIndCmt, the CMT time-varying covariate) to its endpoint index for the
   # per-endpoint moment warm start.  The covariate is numbered in the INNER model's
-  # basis -- its states (the user's plus the eta sensitivities) followed by the
-  # endpoint pseudo-compartments -- not in the ui's `predDf$cmt` basis, which counts
-  # only the user's states; matched against the ui numbers every observation of a
-  # multi-endpoint model read as "no endpoint" (issue 1118).  The endpoint names are
-  # the inner model's stateExtra, in predDf order.  The compiled inner model is
-  # cached on disk (rxUiGet.foceiModel), so this does not build it twice.
+  # basis, not in the ui's `predDf$cmt` basis, which counts only the user's states;
+  # matched against the ui numbers every observation of a multi-endpoint model read as
+  # "no endpoint" (issue 1118).  The compiled inner model is cached on disk
+  # (rxUiGet.foceiModel), so this does not build it twice.
   .control$npEndpointCmt <- tryCatch(
-    {
-      .inner <- rxode2::rxModelVars(ui$foceiModel$inner)
-      .basis <- c(.inner$state, .inner$stateExtra)
-      .cmt <- match(as.character(ui$predDf$cond), .basis)
-      if (anyNA(.cmt)) {
-        .cmt <- match(as.character(ui$predDf$var), .basis)
-      }
-      if (anyNA(.cmt)) {
-        stop("endpoint not found in the inner model's compartments")
-      }
-      as.integer(.cmt)
-    },
+    .npEndpointCmt(ui$predDf, rxode2::rxModelVars(ui$foceiModel$inner)),
     error = function(e) integer(0)
   )
   # ini-block bounds of the residual-opt params (for the bounded bobyqa step),
