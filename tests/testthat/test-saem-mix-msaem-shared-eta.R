@@ -191,4 +191,43 @@ nmTest({
     .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "add.sd"), "SE"])
     expect_equal(.se, c(0.054, 0.055, 0.0167), tolerance = 0.1)
   })
+  test_that("linFim takes the label variance out of a mixture's information (#2280)", {
+    # two subjects: one torn evenly between components, one certain
+    .w <- rbind(c(0.5, 0.5), c(1, 0))
+    .pk <- list(
+      list(list(s = c(1, 0)), list(s = c(2, 3))),
+      list(list(s = c(0, 1)), list(s = c(9, 9)))
+    )
+    expect_equal(.saemLinFimLabelVar(.w, .pk), 0.25 * rbind(c(1, -1), c(-1, 1)))
+    # a subject without a linearized score (an ll() row) is left out; the
+    # certain one has no label variance
+    .pk[[1]][[1]]$s <- NULL
+    expect_equal(.saemLinFimLabelVar(.w, .pk), matrix(0, 2, 2))
+    .X <- diag(2)
+    expect_equal(.saemLinFimLabelCov(.X, diag(c(0.5, 0.5)), diag(2)), diag(c(2, 2)))
+    expect_warning(
+      .r <- .saemLinFimLabelCov(.X, diag(2), diag(2)),
+      "label variance left out"
+    )
+    expect_equal(.r, diag(2))
+    skip_on_cran()
+    .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
+    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
+    .fit <- suppressMessages(suppressWarnings(nlmixr2(
+      .mod,
+      .d,
+      "saem",
+      control = saemControl(
+        print = 0,
+        seed = 1,
+        calcTables = FALSE,
+        covMethod = "linFim",
+        mixSampleMethod = "msaem",
+        mixProbMethod = "regularized"
+      )
+    )))
+    expect_equal(.fit$covMethod, "linFim")
+    # with the weights standing in for the labels these were 0.352/0.881
+    expect_equal(unname(.fit$parFixedDf[c("tcl1", "tcl2"), "SE"]), c(0.379, 0.958), tolerance = 0.03)
+  })
 })
