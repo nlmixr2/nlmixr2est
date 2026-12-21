@@ -110,6 +110,11 @@
   standard deviation is now taken piece by piece (`ifelse(c, da, db)`), not through symengine's
   substituted derivatives, which rxode2 translated with a slow R walker (theophylline add + prop
   set-up 29 to 6 s, warfarin PK/PD 157 to 57 s; the same objective and gradient) (#1906).
+
+- The one-sweep outer Hessian (`options(nlmixr2est.outerHessianSweep = TRUE)`) now
+  serves an extended mu-reference whose scale depends on a theta, such as
+  `cl <- tcl * exp(eta.cl)` or `sd <- add.sd * exp(eta.sd)`, for FOCEI, both FOCE
+  variants and AGQ.  These models used to fall back to the slower exact Hessian (#2236).
 - `foceiControl(fast = TRUE)` with `outerOpt = "trust"`: `outerTrustHessian = "auto"`
   now uses the damped-BFGS update instead of the analytic outer Hessian at every
   iteration (warfarin PK/PD 139 to 39 s, a 5-state model from more than 30 min to
