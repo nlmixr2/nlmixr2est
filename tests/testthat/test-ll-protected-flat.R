@@ -341,7 +341,7 @@ nmTest({
   })
 
   # the inner model's guard of eta.l on rows switched on, on, off, off, off, on
-  .lagFlags <- function(model) {
+  .lagFlags <- function(model, params = c("THETA[1]" = 0.5, "ETA[1]" = 0.1)) {
     .ui <- rxode2::.copyUi(rxode2::rxode2(model))
     assign("control", laplaceControl(fast = TRUE), envir = .ui)
     .s <- suppressMessages(rxUiGet.foceEnv(list(.ui)))
@@ -349,7 +349,7 @@ nmTest({
     rxode2::rxSolve(
       rxode2::rxode2(.s$..inner),
       .d,
-      params = c("THETA[1]" = 0.5, "ETA[1]" = 0.1),
+      params = params,
       returnType = "data.frame"
     )$rx_llflat_ETA_1__
   }
@@ -386,6 +386,45 @@ nmTest({
       })
     }
     expect_equal(.lagFlags(.m), c(0, 0, 0, 1, 1, 1))
+  })
+
+  test_that("a lag()ged variable that reads its own history gets guards that compile", {
+    skip_on_cran()
+    # a running sum dividing by a theta: its hit reads only the history of its own hit
+    .m <- function() {
+      ini({
+        tl <- 0.5
+        cl <- 1
+        eta.l ~ 0.2
+      })
+      model({
+        cumx <- lag0(cumx, 1) + ON / (cl * exp(eta.l))
+        mu <- exp(tl + 0.1 * cumx) * ON
+        ll(err) ~ DV * log(mu) - mu - lgamma(DV + 1)
+      })
+    }
+    expect_equal(
+      suppressWarnings(.lagFlags(.m, c("THETA[1]" = 0.5, "THETA[2]" = 1, "ETA[1]" = 0.1))),
+      c(0, 0, 1, 1, 1, 0)
+    )
+  })
+
+  test_that("a protected lag()ged variable defined twice gives no guards", {
+    .lag <- list(
+      vars = "v",
+      nHist = 0L,
+      hist = function(e) e,
+      txt = function(e, p) rxode2::rxFromSE(e),
+      defVar = c(1L, 1L),
+      rhs = list(symengine::S("log(ETA_1_)"), symengine::S("v + 1")),
+      histVar = integer(0)
+    )
+    .p <- symengine::S("DV * log(v)")
+    .sens <- function(...) 0
+    expect_identical(.foceiLlFlatLines(.p, "rx_pred_", "ETA_1_", character(0), .sens, lag = .lag), character(0))
+    .lag$defVar <- 1L
+    .lag$rhs <- .lag$rhs[1]
+    expect_match(.foceiLlFlatLines(.p, "rx_pred_", "ETA_1_", character(0), .sens, lag = .lag)[1], "^rx_llhitv_1_=")
   })
 
   # the same count rows beside a tte() endpoint sharing the eta

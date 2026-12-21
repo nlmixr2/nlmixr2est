@@ -98,14 +98,26 @@
   .sy <- function(e) vapply(symengine::free_symbols(e), symengine::get_str, "")
   .env <- new.env(parent = emptyenv())
   .env$hit <- rep(FALSE, .n)
-  .refs <- function(e) {
+  # the hit of a history call: the history of the hit (a diff()'s lagged part) and, for a variable
+  # already defined at `k` (a definition can read its own or a later variable's history), the current hit
+  .histHit <- function(m, k) {
+    .j <- lag$histVar[m]
+    .e <- str2lang(lag$histOf(m, .hitName(.j)))
+    .f <- as.character(.e[[1]])
+    if (.f %in% c("diff", "diff0")) {
+      .e[[1]] <- as.name(sub("diff", "lag", .f, fixed = TRUE))
+    }
+    .r <- paste0(deparse1(.e), "^2")
+    if (is.null(k) || match(.j, lag$defVar) < k) {
+      .r <- paste0(.hitName(.j), "+", .r)
+    }
+    .r
+  }
+  .refs <- function(e, k = NULL) {
     .s <- .sy(e)
     .v <- which(lag$vars %in% .s & .env$hit)
     .m <- which(.hist %in% .s & .env$hit[lag$histVar])
-    c(
-      .hitName(.v),
-      vapply(.m, function(m) paste0(.hitName(lag$histVar[m]), "+", lag$histOf(m, .hitName(lag$histVar[m])), "^2"), "")
-    )
+    c(.hitName(.v), vapply(.m, .histHit, "", k = k))
   }
   .step <- function(i, d) {
     if (.env$hit[i]) paste0("rx_llstepv_", i, "_", d, "_") else paste0("rx_lsens_", i, "_", d)
@@ -123,7 +135,7 @@
     .t
   }
   .terms <- function(k) {
-    c(.foceiLlFlatTerms(lag$rhs[[k]], character(0), .moving, function(e) .text(e, "")), .refs(lag$rhs[[k]]))
+    c(.foceiLlFlatTerms(lag$rhs[[k]], character(0), .moving, function(e) .text(e, "")), .refs(lag$rhs[[k]], k))
   }
   # which variables can hit, through their own operands or a lagged value they read
   repeat {
