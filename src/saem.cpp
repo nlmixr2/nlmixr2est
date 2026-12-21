@@ -4162,9 +4162,8 @@ public:
       unsigned int e = mixOwnEta1(o);
       sc(nlambda1 + mixOwnLam0(o)) = (mixOwnComp(o) == j) ? dot(IGamma2_phi1.row(e), d1) : 0.0;
     }
-    // additive log-sigma2 score (fillResidLogSigma2) from this chain's SSR; the
-    // regress assignment fixes the residual's labels, so it has no label variance
-    if (!mixProbRegress && _mixSsr.n_elem > 0) {
+    // additive log-sigma2 score (fillResidLogSigma2) from this chain's SSR
+    if (_mixSsr.n_elem > 0) {
       for (int b = 0; b < nendpnt; b++) {
         int idx = residEpIdx[b];
         if (idx < 0 || res_mod(b) != rmAdd) continue;
@@ -4180,6 +4179,8 @@ public:
   // give the rows component j reads.
   template <typename F1, typename F0>
   void mixLabelScoreVar(int k, F1 phi1Of, F0 phi0Of, mat &D11) {
+    // the regress assignment fixes the labels: no label variance
+    if (mixProbRegress) return;
     const int nb = D11.n_rows;
     mat s(nb, nMix);
     vec w(nMix);
