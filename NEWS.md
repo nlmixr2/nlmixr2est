@@ -295,6 +295,10 @@
 - The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
+- The mu-referenced FOCE family without interaction (`mfoce`, `ifoce`, ...) now has an outer
+  gradient that is the gradient of the objective it reports: the mu thetas' score is carried
+  through the regression M-step that sets them (#2251).  `mfoce` estimates change, and
+  `nlminb` and `outerOpt = "trust"` now reach the same objective.
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)

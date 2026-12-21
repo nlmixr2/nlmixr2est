@@ -25735,6 +25735,87 @@ static bool gradDirectOmega(const FoceiGradPooledSetup &G, int neta, arma::mat &
   return true;
 }
 
+// One fixed-point condition of the mu regression M-step: sum_i x_i w_i eta-hat_i(eta) = 0 moves theta `th`
+struct FoceiMuCondition { int th, eta, col; };   // col: -1 the intercept, else muGroupCovData's column
+// The conditions the M-step solves at this estimate: a user-fixed or clamped column is held, not regressed
+static std::vector<FoceiMuCondition> foceiMuConditions() {
+  std::vector<FoceiMuCondition> out;
+  auto free = [](int th, const double *lo, const double *hi, unsigned int k) {
+    const double v = op_focei.fullTheta[th];
+    return lo == NULL || (v != lo[k] && v != hi[k]);
+  };
+  for (unsigned int g = 0; g < op_focei.muGroupN; ++g) {
+    const int eta = op_focei.muGroupEta[g], th = op_focei.muGroupTheta[g];
+    if (free(th, op_focei.muGroupThetaLower, op_focei.muGroupThetaUpper, g)) out.push_back({th, eta, -1});
+    const unsigned int c0 = (unsigned int)op_focei.muGroupCovStart[g];
+    for (unsigned int c = c0; c < c0 + (unsigned int)op_focei.muGroupCovCount[g]; ++c) {
+      if (op_focei.muGroupCovUserFixed != NULL && op_focei.muGroupCovUserFixed[c] != 0) continue;
+      const int cth = op_focei.muGroupCovTheta[c];
+      if (free(cth, op_focei.muGroupCovLower, op_focei.muGroupCovUpper, c)) out.push_back({cth, eta, (int)c});
+    }
+  }
+  return out;
+}
+// The mu regression's fixed point M(p, b) = sum_i x_i w_i eta-hat_i = 0 in kernel space: bi, the kernel columns
+// of the regressed thetas b, and db = -M_b^-1 M (nb x np), whose columns at p are db/dp.  etaSens(id) is subject
+// id's d(eta-hat)/d(kernel parameter).  The irls weights are n1qn1's per-eta scales, not a function of the
+// parameters, so they are held.  nullptr on success (bi empty: nothing is regressed), else why not.
+template <typename EtaSens>
+static const char *foceiMuProfileDb(const FoceiGradPooledSetup &g, int ns, int np, EtaSens etaSens,
+                                    arma::uvec &bi, arma::mat &db) {
+  bi.reset(); db.reset();
+  const std::vector<FoceiMuCondition> cond = foceiMuConditions();
+  if (cond.empty()) return nullptr;
+  const int nb = (int)cond.size();
+  std::vector<arma::uword> b(nb);
+  const auto thEnd = g.thPos.begin() + std::min(g.nth, (int)g.thPos.size());
+  for (int k = 0; k < nb; ++k) {
+    auto at = std::find(g.thPos.begin(), thEnd, cond[k].th + 1);   // thPos is 1-based
+    if (at == thEnd) return "a mu-referenced theta has no direction in the outer model";
+    b[k] = (arma::uword)(at - g.thPos.begin());
+  }
+  arma::mat M(nb, np, arma::fill::zeros);
+  for (int id = 0; id < ns; ++id) {
+    const arma::mat &e = etaSens(id);
+    if ((int)e.n_cols != np) return "a subject's eta sensitivities were not formed";
+    const int rid = getRxId(id);
+    for (int k = 0; k < nb; ++k) {
+      double w = cond[k].col < 0 ? 1.0 : op_focei.muGroupCovData(rid, cond[k].col);
+      if (op_focei.muModel == 2) {
+        const double v = inds_focei[id].var[cond[k].eta];
+        if (v > 0 && R_FINITE(v)) w /= v;
+      }
+      M.row(k) += w * e.row(cond[k].eta);
+    }
+  }
+  const arma::uvec bv(b);
+  if (!M.is_finite() || !arma::solve(db, M.cols(bv), -M, arma::solve_opts::no_approx) || !db.is_finite()) {
+    db.reset();
+    return "the mu regression's fixed point is singular in its thetas";
+  }
+  bi = bv;
+  return nullptr;
+}
+// The mu families' objective is F(p) = f(p, b(p)), with b the M-step's fixed point, so its gradient is the
+// kernel's f_p plus (db/dp)' f_b; f_p alone is dF/dp only when M is the objective's own b-score (#2251).  The
+// per-subject columns get the same chain rule.  A subject on the finite-difference fallback has no eta
+// sensitivities, so the profile declines then.
+static bool gradDirectMuProfile(const FoceiGradPooledSetup &G, const arma::cube &etaP, int nKer, arma::vec &gv) {
+  if (op_focei.muModel == 0 || op_focei.muGroupN == 0) return true;
+  if (!op_focei.outerFdIds.empty()) return declineHere(121);
+  if ((int)etaP.n_cols != nKer || (int)etaP.n_rows != G.neta) return declineHere(121);
+  arma::uvec bi;
+  arma::mat db, slice;
+  const char *why = foceiMuProfileDb(G, (int)etaP.n_slices, nKer,
+                                     [&](int id) -> const arma::mat & { slice = etaP.slice(id); return slice; },
+                                     bi, db);
+  if (why != nullptr) return declineHere(121);
+  if (bi.is_empty()) return true;
+  gv += db.t() * gv.elem(bi);
+  if ((int)_gradIndKer.n_rows == nKer) _gradIndKer += db.t() * _gradIndKer.rows(bi);
+  return gv.is_finite() || declineHere(121);
+}
+
 // gradPooledCore plus the transform Jacobian term.  gv comes back in KERNEL space
 // (nth + nsg + nom), which is not npars -- see G.gMap -- so the Jacobian term goes on
 // the lambda's theta (lamThetaPos), before the gather.
@@ -26024,6 +26105,7 @@ static bool analyticOuterGradDirect(double *theta, double *g) {
   arma::vec gv; arma::cube etaP;
   _gradEtaHat.reset();
   if (!gradDirectKernel(G, thv, ebes, Oi, dOiEst, tr28, cores, nKer, gv, etaP)) return false;
+  if (!gradDirectMuProfile(G, etaP, nKer, gv)) return false;
   arma::vec gp;
   if (!gradDirectGather(G, gv, nKer, npars, gp)) return false;
   arma::mat gInd = gradDirectGatherInd(G, nKer, npars, nsub);
@@ -34298,67 +34380,19 @@ static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup
   if (frozen && !sweep && !model.population(population)) return false;
   return sweepOn || foceiHessianThird(d.step,d.eta,g,base,foce,solve,third,thirdR);
 }
-// One fixed-point condition of the mu regression M-step: sum_i x_i w_i eta-hat_i(eta) = 0 moves theta `th`
-struct FoceiMuCondition { int th, eta, col; };   // col: -1 the intercept, else muGroupCovData's column
-// The conditions the M-step solves at this estimate: a user-fixed or clamped column is held, not regressed
-static std::vector<FoceiMuCondition> foceiHessianMuConditions() {
-  std::vector<FoceiMuCondition> out;
-  auto free = [](int th, const double *lo, const double *hi, unsigned int k) {
-    const double v = op_focei.fullTheta[th];
-    return lo == NULL || (v != lo[k] && v != hi[k]);
-  };
-  for (unsigned int g = 0; g < op_focei.muGroupN; ++g) {
-    const int eta = op_focei.muGroupEta[g], th = op_focei.muGroupTheta[g];
-    if (free(th, op_focei.muGroupThetaLower, op_focei.muGroupThetaUpper, g)) out.push_back({th, eta, -1});
-    const unsigned int c0 = (unsigned int)op_focei.muGroupCovStart[g];
-    for (unsigned int c = c0; c < c0 + (unsigned int)op_focei.muGroupCovCount[g]; ++c) {
-      if (op_focei.muGroupCovUserFixed != NULL && op_focei.muGroupCovUserFixed[c] != 0) continue;
-      const int cth = op_focei.muGroupCovTheta[c];
-      if (free(cth, op_focei.muGroupCovLower, op_focei.muGroupCovUpper, c)) out.push_back({cth, eta, (int)c});
-    }
-  }
-  return out;
-}
 // The mu-referenced families profile the regressed thetas b out of the outer problem through the M-step's
-// fixed point M(p, b) = 0, so the outer gradient's Jacobian is I_pp + I_pb db/dp with db/dp = -M_b^-1 M_p.  It
-// is the Schur complement when M is the objective's own b-score.  The irls weights are n1qn1's per-eta scales,
-// not a function of the parameters, so they are held.
+// fixed point M(p, b) = 0: the outer gradient is P' g with P = [I; db/dp], db/dp = -M_b^-1 M_p (#2251), so its
+// Jacobian is P' I P, plus (d2b/dp2)' g_b.
 static bool foceiHessianMuProfile(const FoceiGradPooledSetup &g, const std::vector<arma::mat> &modeSens,
                                   arma::mat &information) {
-  const std::vector<FoceiMuCondition> cond = foceiHessianMuConditions();
-  if (cond.empty()) return true;
-  const int ns = (int)modeSens.size(), np = (int)information.n_cols, nb = (int)cond.size();
-  std::vector<arma::uword> b(nb);
-  const auto thEnd = g.thPos.begin() + std::min(g.nth, (int)g.thPos.size());
-  for (int k = 0; k < nb; ++k) {
-    auto at = std::find(g.thPos.begin(), thEnd, cond[k].th + 1);   // thPos is 1-based
-    if (at == thEnd) {
-      foceiHessianWhy = "a mu-referenced theta has no direction in the outer model";
-      return false;
-    }
-    b[k] = (arma::uword)(at - g.thPos.begin());
-  }
-  arma::mat M(nb, np, arma::fill::zeros);
-  for (int id = 0; id < ns; ++id) {
-    const arma::mat &e = modeSens[id];
-    if ((int)e.n_cols != np) { foceiHessianWhy = "a subject's eta sensitivities were not formed"; return false; }
-    const int rid = getRxId(id);
-    for (int k = 0; k < nb; ++k) {
-      double w = cond[k].col < 0 ? 1.0 : op_focei.muGroupCovData(rid, cond[k].col);
-      if (op_focei.muModel == 2) {
-        const double v = inds_focei[id].var[cond[k].eta];
-        if (v > 0 && R_FINITE(v)) w /= v;
-      }
-      M.row(k) += w * e.row(cond[k].eta);
-    }
-  }
-  const arma::uvec bi(b);
+  arma::uvec bi;
   arma::mat db;
-  if (!M.is_finite() || !arma::solve(db, M.cols(bi), -M, arma::solve_opts::no_approx) || !db.is_finite()) {
-    foceiHessianWhy = "the mu regression's fixed point is singular in its thetas";
-    return false;
-  }
-  arma::mat jac = information + information.cols(bi) * db;
+  const char *why = foceiMuProfileDb(g, (int)modeSens.size(), (int)information.n_cols,
+                                     [&](int id) -> const arma::mat & { return modeSens[id]; }, bi, db);
+  if (why != nullptr) { foceiHessianWhy = why; return false; }
+  if (bi.is_empty()) return true;
+  arma::mat ip = information + information.cols(bi) * db;
+  arma::mat jac = ip + db.t() * ip.rows(bi);
   information = 0.5 * (jac + jac.t());
   return true;
 }
