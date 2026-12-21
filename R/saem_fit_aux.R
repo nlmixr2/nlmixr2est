@@ -1133,20 +1133,9 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 #' @return list of matrices, residual parameters then Omega elements
 #' @noRd
 .saemLinFimVarA <- function(ix, DFi.i1, invVi, v) {
-  .eix <- v$endpnt[ix]
   # A_k = Vi^{-1} dVi/d(param_k) for each variance parameter
   .A <- lapply(seq_along(v$resNames), function(r) {
-    .dv <- .saemResidVarDeriv(
-      v$resType[r],
-      v$g[ix],
-      v$fac0[ix],
-      v$ares[ix],
-      v$bres[ix],
-      v$resW[ix],
-      v$addProp[ix],
-      v$logBase0[ix]
-    )
-    .dv[.eix != v$resEndpnt[r] | v$gZero[ix]] <- 0 # owning endpoint only (#904); a replaced SD is constant
+    .dv <- .saemLinFimResDeriv(.saemResidVarDeriv, ix, v, r, v$resType[r])
     sweep(invVi, 2L, .dv, "*") # Vi^{-1} diag(.dv)
   })
   for (pp in seq_len(v$nom)) {
@@ -1232,6 +1221,23 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
   .ret
 }
 
+#' A residual variance derivative on one subject's rows
+#'
+#' Zero off the parameter's own endpoint (#904) and where the SD was replaced
+#' (constant).
+#' @param fn `.saemResidVarDeriv()` or `.saemResidVarDeriv2()`
+#' @param ix the subject's rows
+#' @param v the variance-block config, `.saemLinFimVarPart()`'s
+#' @param r the residual parameter whose endpoint applies
+#' @param ... the parameter type(s) `fn` takes first
+#' @return per-row derivative
+#' @noRd
+.saemLinFimResDeriv <- function(fn, ix, v, r, ...) {
+  .d <- fn(..., v$g[ix], v$fac0[ix], v$ares[ix], v$bres[ix], v$resW[ix], v$addProp[ix], v$logBase0[ix])
+  .d[v$endpnt[ix] != v$resEndpnt[r] | v$gZero[ix]] <- 0
+  .d
+}
+
 #' Each residual-parameter pair's second derivative of one subject's variance
 #'
 #' @inheritParams .saemLinFimVarPart
@@ -1239,7 +1245,6 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 #' @noRd
 .saemLinFimVarD2 <- function(ix, v) {
   .nr <- length(v$resNames)
-  .eix <- v$endpnt[ix]
   .d2 <- vector("list", .nr * .nr)
   dim(.d2) <- c(.nr, .nr)
   for (a in seq_len(.nr)) {
@@ -1247,18 +1252,7 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
       if (v$resEndpnt[a] != v$resEndpnt[b]) {
         next
       }
-      .d <- .saemResidVarDeriv2(
-        v$resType[a],
-        v$resType[b],
-        v$g[ix],
-        v$fac0[ix],
-        v$ares[ix],
-        v$bres[ix],
-        v$resW[ix],
-        v$addProp[ix],
-        v$logBase0[ix]
-      )
-      .d[.eix != v$resEndpnt[a] | v$gZero[ix]] <- 0
+      .d <- .saemLinFimResDeriv(.saemResidVarDeriv2, ix, v, a, v$resType[a], v$resType[b])
       .d2[[a, b]] <- .d2[[b, a]] <- .d
     }
   }
