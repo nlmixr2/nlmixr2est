@@ -42,6 +42,59 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
 }
 
 
+#' Compartments of a `linCmt()` model without ODEs
+#'
+#' @noRd
+.linCmtStates <- c("depot", "central", "peripheral1", "peripheral2")
+
+#' The CMT number a solve reports for each endpoint
+#'
+#' rxode2 shifts a CMT past the model's own compartments over its sensitivity
+#' states; one at or below them is reported as it is in the data.
+#'
+#' @param predDf the ui's `predDf`
+#' @param state states of the solved model
+#' @return integer vector in `predDf` order
+#' @noRd
+.endpointSolveCmt <- function(predDf, state) {
+  .nSens <- sum(startsWith(state, "rx__sens_") | startsWith(state, "rx__carry_"))
+  .cmt <- as.integer(predDf$cmt)
+  ifelse(.cmt > length(state) - .nSens, .cmt + .nSens, .cmt)
+}
+
+#' Renumber the observations' CMT to their endpoint's place in the model
+#'
+#' `predDf$cmt` of a pure `linCmt()` model numbers the endpoints after
+#' depot/central, but the solved model also has the peripheral compartments, so
+#' an endpoint's CMT would be labeled with a peripheral or another endpoint
+#' (#2343).
+#'
+#' @param df solved table frame
+#' @param predDf the ui's `predDf`
+#' @param model model `df` was solved with
+#' @return `df` with CMT indexing `c(model$state, model$stateExtra)`
+#' @noRd
+.residEndpointCmt <- function(df, predDf, model) {
+  .w <- which(tolower(names(df)) == "cmt")
+  .state <- model$state
+  .base <- .state[!startsWith(.state, "rx__")]
+  if (length(.w) == 0L || is.null(predDf) || !all(.base %in% .linCmtStates)) {
+    return(df)
+  }
+  .from <- .endpointSolveCmt(predDf, .state)
+  .to <- match(as.character(predDf$cond), c(.state, model$stateExtra))
+  if (anyNA(.to) || identical(.from, .to)) {
+    return(df)
+  }
+  .obs <- if (is.null(df$evid)) rep(TRUE, nrow(df)) else df$evid %in% c(0L, 2L)
+  for (.i in .w) {
+    .new <- .to[match(as.integer(df[[.i]]), .from)]
+    .fix <- .obs & !is.na(.new)
+    df[[.i]][.fix] <- .new[.fix]
+  }
+  df
+}
+
 #' Solve making sure that ID is dropped
 #'
 #' This also suppresses the warning for id sorting
@@ -613,6 +666,7 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
     list(.ret1, .ret2)
   } else {
     if (predOnly) {
+      .prdLst$ipred <- .residEndpointCmt(.prdLst$ipred, fit$ui$predDf, fit$predOnlyModel)
       .state <- c(fit$predOnlyModel$state, fit$predOnlyModel$stateExtra)
       .lhs <- setdiff(unique(.getRelevantLhs(fit, keep, .prdLst$ipred)), .state)
       .params <- setdiff(intersect(names(fit$dataSav), fit$predOnlyModel$params), c("CMT", "cmt", "Cmt", .state, .lhs))
@@ -632,6 +686,7 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
         table
       )
     } else {
+      .prdLst$predOnly <- .residEndpointCmt(.prdLst$predOnly, fit$ui$predDf, fit$predOnlyModel)
       .state <- c(fit$predOnlyModel$state, fit$predOnlyModel$stateExtra)
       .lhs <- setdiff(unique(.getRelevantLhs(fit, keep, .prdLst$predOnly)), .state)
       .params <- setdiff(intersect(names(fit$dataSav), fit$predOnlyModel$params), c("CMT", "cmt", "Cmt", .state, .lhs))
@@ -782,6 +837,7 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
   } else {
     table$doSim <- FALSE
   }
+  .ipred <- .residEndpointCmt(.ipred, fit$ui$predDf, fit$ipredModel)
   .state <- c(fit$ipredModel$state, fit$ipredModel$stateExtra)
   .lhs <- setdiff(unique(.getRelevantLhs(fit, keep, .ipred)), .state)
   .params <- setdiff(intersect(names(fit$dataSav), fit$ipredModel$params), c("CMT", "cmt", "Cmt", .state, .lhs))
