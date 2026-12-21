@@ -139,6 +139,14 @@
   .env <- object$env
   if (exists("cov", .env)) {
     .thetaMat <- nlme::getVarCov(object)
+    # an unidentified theta (whole NA row) is simulated at its estimate
+    .na <- is.matrix(.thetaMat) && anyNA(diag(.thetaMat))
+    if (.na) {
+      .bad <- is.na(diag(.thetaMat))
+      .pre <- "no uncertainty simulated for thetas without an SE: "
+      warning(paste0(.pre, .vaeTruncList(rownames(.thetaMat)[.bad], prefix = .pre)), call. = FALSE)
+      .thetaMat <- if (all(.bad)) NULL else .thetaMat[!.bad, !.bad, drop = FALSE]
+    }
   } else {
     .thetaMat <- NULL
   }

@@ -218,6 +218,14 @@ nmTest({
     expect_equal(rownames(.e$cov), c("tcl", "add.sd", "p2"))
     expect_false("p1" %in% rownames(.e$cov))
     expect_equal(unname(sqrt(diag(.e$cov))[3]), sqrt(0.35 * 0.65 / .n), tolerance = 1e-6)
+    ## an unidentified (whole NA) row stays a whole NA row (#2326)
+    .e$cov <- diag(c(NA, 9))
+    dimnames(.e$cov) <- list(.nm, .nm)
+    .e$cov["tcl", ] <- .e$cov[, "tcl"] <- NA_real_
+    .mixCovAppendBlock(.e)
+    expect_true(all(is.na(.e$cov["tcl", ])) && all(is.na(.e$cov[, "tcl"])))
+    expect_equal(unname(.e$cov["add.sd", c("add.sd", "p2")]), c(9, 0))
+    expect_true(.covGuardPartial(.e$cov)$ok)
   })
 
   test_that("a mixture proportion's CI stays inside (0, 1)", {
