@@ -67,21 +67,48 @@ nmTest({
     expect_lte(sum(grepl("the gradient setup failed", .r$msg)), 2L)
   })
 
-  test_that("adjointGrad: a setup without the adjoint layout says so", {
+  test_that("adjointGrad: an adjoint model without its companion says so and declines the analytic gradient", {
     .skipDisc()
-    .real <- .foceiGradPooledSetupBuild
+    testthat::local_mocked_bindings(.foceiAdjointSetup = function(am, ui = NULL) NULL)
+    .r <- .fit()
+    expect_true(any(grepl(
+      "adjointGrad: the gradient setup failed \\(the adjoint companion did not build\\)",
+      .r$msg
+    )))
+    # the pool holds the adjoint's model: no forward analytic gradient on it
+    expect_equal(.r$fit$env$nAnalyticGradDirect, 0L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+  })
+
+  test_that("adjointGrad: a layout the engine cannot take says so and declines the analytic gradient", {
+    .skipDisc()
+    .real <- .foceiAdjointSetup
     testthat::local_mocked_bindings(
-      .foceiGradPooledSetupBuild = function(ui, e, onError) {
-        .s <- .real(ui, e, onError)
-        .s$adjType <- NULL
+      .foceiAdjointSetup = function(am, ui = NULL) {
+        .s <- .real(am, ui)
+        .s$adjJacRow <- integer(0)
         .s
       }
     )
     .r <- .fit()
     expect_true(any(grepl(
-      "adjointGrad: the adjoint companion did not build; the gradient runs without the adjoint",
+      "adjointGrad: the adjoint engine could not load its layout; the gradient runs without the adjoint",
       .r$msg
     )))
+    expect_equal(.r$fit$env$nAnalyticGradDirect, 0L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+  })
+
+  test_that("adjointGrad: a setup without the adjoint layout says so", {
+    .skipDisc()
+    .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.ode))
+    rxode2::rxAssignControlValue(.ui, "adjointGrad", TRUE)
+    .foceiAdjointWhy$noted <- NULL
+    expect_message(
+      .foceiAdjointSetupNote(.ui, list(cols = 1L)),
+      "adjointGrad: the adjoint companion did not build; the gradient runs without the adjoint"
+    )
+    .foceiAdjointWhy$noted <- NULL
   })
 
   test_that("adjointGrad: the note is silent for a fit without the flag and for a complete setup", {

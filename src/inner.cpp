@@ -9882,6 +9882,9 @@ static void loadGradPooledSetupList(List st) {
     G.hasNode = true;
   }
   loadGradPooledSetupHsAdj(st, G);
+  // an adjoint layout the engine cannot take: the augmented model is the adjoint's (no covariate scaling for the
+  // forward kernel), so the analytic gradient is declined rather than run forward on it
+  if (st.containsElementNamed("adjType") && !G.adjOn) return;
   // The (f,R) kernels contract a variance model; an ll() endpoint has none, because its
   // rx_pred_ IS the per-observation log density.  So hasR is required for every shape
   // EXCEPT ll(), where demanding it is what used to reject those fits outright.
@@ -9901,7 +9904,10 @@ static void loadGradPooledSetup(Environment e) {
   RObject so;
   if (e.exists(".foceiGradPooledSetup")) so = e[".foceiGradPooledSetup"];
   if (so.isNULL()) return;
-  loadGradPooledSetupList(as<List>(so));
+  List st = as<List>(so);
+  loadGradPooledSetupList(st);
+  // an adjoint layout the engine could not take (an entry point or the companion missing): R says so after the fit
+  if (st.containsElementNamed("adjType") && !_gradPooled.adjOn) e["adjSetupOff"] = true;
 }
 
 //' Install the pooled analytic-gradient setup for a non-focei caller
@@ -16110,7 +16116,7 @@ static bool gradAtPredicted = false;
 static bool gradWantEtaP = false;
 static bool gradDirectEbes(int nsub, int neta, arma::mat &ebes);
 static const arma::mat &gradIndKerRef();
-static const arma::mat &gradEtaHatRef();
+static const arma::mat &gradEtaKerRef();
 static bool gradDirectKernel(const FoceiGradPooledSetup &G, const std::vector<double> &thv,
                              const arma::mat &ebes, const arma::mat &Oi,
                              const arma::cube &dOiEst, const arma::vec &tr28,
@@ -16204,7 +16210,7 @@ static bool foceiFdFullGradAt(const FdFullCtx &c, const std::vector<int> &row,
   ScopedRestore<bool> _want(gradWantEtaP);
   gradWantEtaP = etaPOut != NULL;
   if (!foceiFdFullKernelAt(c, row, ebes, g, sub, etaPOut)) return false;
-  if (ebesOut != NULL) *ebesOut = gradEtaHatRef().n_elem == ebes.n_elem ? gradEtaHatRef() : ebes;
+  if (ebesOut != NULL) *ebesOut = gradEtaKerRef().n_elem == ebes.n_elem ? gradEtaKerRef() : ebes;
   return true;
 }
 
@@ -22515,6 +22521,9 @@ static bool gradInnerScore = true;
 // (or the incoming EBEs where a subject could not be polished).  The Eq-48 warm start
 // extrapolates from these, not from the inner optimizer's stopping point.
 static arma::mat _gradEtaHat;
+// The etas the last kernel's d eta/d theta belong to (FOCE: its frozen-variance mode, even when _gradEtaHat keeps
+// the inner EBEs): the covariance step's predicted modes start here.
+static arma::mat _gradEtaKer;
 
 // ll() inner score / exact eta Hessian contribution: S -= sum a, H -= sum A
 static bool etaPolishScoreLL(const VaeOuterE &E, int neta, arma::vec &S, arma::mat &H) {
@@ -22693,6 +22702,7 @@ static void etaPolishReset() {
   _etaPolish = 0;
   _innerPolish = InnerPolishState();
   _gradEtaHat.reset();
+  _gradEtaKer.reset();
 }
 static bool innerPolishMatches(const std::vector<double> &thVals, const arma::mat &Oi,
                                const arma::mat &ebes) {
@@ -22966,7 +22976,7 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
 // Jacobian included; read by analyticOuterGradDirect for the per-subject split.
 static arma::mat _gradIndKer;
 static const arma::mat &gradIndKerRef() { return _gradIndKer; }
-static const arma::mat &gradEtaHatRef() { return _gradEtaHat; }
+static const arma::mat &gradEtaKerRef() { return _gradEtaKer; }
 
 // Subject i's inverse inner Hessian and (unless gradInnerScore is off, when the caller
 // etas are not modes) its inner score s_i into Sres.col(i).  FALSE declines the gradient.
@@ -23291,6 +23301,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   // the Laplace mode: polished inside the inner (innerEtaPolish), so the objective was
   // evaluated at these same etas
   _gradEtaHat = ebesIn;
+  _gradEtaKer = ebesIn;
   _gradIndKer.reset();
   // Prefer the eta-only 2nd-order model for the 2*(nth+nom) perturbation solves; fall
   // back to the full augmented model when it is unavailable or cannot pool.
@@ -24412,6 +24423,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // the kernels take the polished etas; "none" keeps the incoming ones, as before
   const arma::mat &ebesKer = (_etaPolish != 0 && !(isFoce && G.foceType == 1)) ? ebesUse : ebes;
   _gradEtaHat = ebesKer;
+  _gradEtaKer = ebesUse;
 
   std::vector<VaeOuterE> Es((size_t)nsub);
   std::vector<AdjSub> adjS, popS;
@@ -24994,6 +25006,7 @@ static bool analyticOuterGradDirect(double *theta, double *g) {
   const int cores = getOpCores(getSolvingOptions(rx));
   arma::vec gv; arma::cube etaP;
   _gradEtaHat.reset();
+  _gradEtaKer.reset();
   if (!gradDirectKernel(G, thv, ebes, Oi, dOiEst, tr28, cores, nKer, gv, etaP)) return false;
   arma::vec gp;
   if (!gradDirectGather(G, gv, nKer, npars, gp)) return false;

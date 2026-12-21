@@ -94,6 +94,12 @@
         .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy)
         .foceiAdjointUndo(ui)
       }
+      .adjList <- if (!is.null(am$adj)) .foceiAdjointSetup(am, ui)
+      if (!is.null(am$adj) && is.null(.adjList)) {
+        # the solve pool holds the adjoint's model, which has no covariate scaling for the forward kernel
+        onError("the adjoint companion did not build")
+        return(NULL)
+      }
       .cols <- tryCatch(.vaeOuterCols(am), error = function(.) NULL)
       if (is.null(.cols)) {
         return(NULL)
@@ -177,7 +183,6 @@
         integer(0)
       })
       # adjointGrad: the engine's columns and companion
-      .adjList <- if (!is.null(am$adj)) .foceiAdjointSetup(am, ui)
       c(
         list(
           cols = .cols,

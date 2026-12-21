@@ -4,7 +4,7 @@
 
 - With `adjointGrad = TRUE`, a gradient setup that fails with an error, is out of scope, or has no adjoint
   companion now says so once ("adjointGrad: ...; the gradient runs without the adjoint"). Before, the fit
-  ran without the adjoint and gave no message. Results are unchanged.
+  ran without the adjoint and gave no message.
 - With `adjointGrad = TRUE`, the covariance step (`covGrad`) now takes its predicted-mode gradient from the adjoint
   instead of re-solving the inner problem at every step (warfarin FOCEI covariance step 2.94 s to 0.91 s).
 - A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
@@ -151,6 +151,11 @@
 
 ## Bug fixes
 
+- With `adjointGrad = TRUE`, an adjoint model whose companion did not build (or whose layout the engine
+  could not load) no longer runs the forward analytic gradient on the adjoint's model, which gave a
+  covariate coefficient the gradient of its theta; the analytic gradient is declined instead.
+- With `adjointGrad = TRUE` and FOCE, the covariance step's predicted modes now start from the FOCE
+  mode the gradient was taken at, not the inner EBEs.
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)

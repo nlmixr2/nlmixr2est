@@ -868,14 +868,17 @@
 #' @param ui model UI holding the fit's control
 #' @param setup the setup list (or `NULL`)
 #' @param err message of the error that stopped the build, or `NULL`
+#' @param off `TRUE` when C++ could not take the adjoint layout (`adjSetupOff` on the fit env)
 #' @return invisibly the message, or `NULL`
 #' @noRd
-.foceiAdjointSetupNote <- function(ui, setup, err = NULL) {
+.foceiAdjointSetupNote <- function(ui, setup, err = NULL, off = FALSE) {
   if (!isTRUE(tryCatch(rxode2::rxGetControl(ui, "adjointGrad", FALSE), error = function(e) FALSE))) {
     return(invisible(NULL))
   }
   .why <- if (!is.null(err)) {
-    paste0("the gradient setup failed (", .foceiAnalyticOneLine(err), ")")
+    paste0("the gradient setup failed (", .foceiAnalyticClip(.foceiAnalyticOneLine(err)), ")")
+  } else if (isTRUE(off)) {
+    "the adjoint engine could not load its layout"
   } else if (is.null(setup)) {
     "the analytic gradient setup is out of scope for this model"
   } else if (is.null(setup$adjType)) {
