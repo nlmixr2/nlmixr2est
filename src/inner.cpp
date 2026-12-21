@@ -7804,7 +7804,7 @@ void innerOpt() {
     std::fill_n(&op_focei.goldEta[0], op_focei.gEtaGTransN, INNER_ETA_RESET_TO);
     for (int id = 0; id < getRxNsubAndMix(rx); id++){
       focei_ind *indF = &(inds_focei[id]);
-      indF->doChol = 1;
+      const int doChol0 = indF->doChol; // the factor cholSEOpt / cholSECov asks for
       if (!innerEval(id)) {
         indF->doChol = 0; // Use generalized cholesky decomposition
         if (innerEval(id)) {
@@ -7814,7 +7814,7 @@ void innerOpt() {
           // failed solve: lik[0] was not written, so take the bad-solve penalty
           indF->lik[0] = NA_REAL;
         }
-        indF->doChol = 1; // Cholesky again.
+        indF->doChol = doChol0;
       }
     }
   } else {
@@ -11890,6 +11890,7 @@ NumericVector foceiSetup_(const RObject &obj,
     stop("ODE options must be specified.");
   }
   List foceiO = as<List>(control);
+  op_focei.cholSEOpt=as<double>(foceiO["cholSEOpt"]);   // the subject set-up below reads it
   List rxControl = as<List>(foceiO["rxControl"]);
   // This fills in op_focei.neta
   List mvi;
@@ -12954,7 +12955,6 @@ NumericVector foceiSetup_(const RObject &obj,
     stop(_("hessianMethod= requires innerOpt=\"trust\"; \"auto\" picked \"n1qn1\" here"));
   }
 
-  op_focei.cholSEOpt=as<double>(foceiO["cholSEOpt"]);
   op_focei.cholSECov=as<double>(foceiO["cholSECov"]);
   op_focei.fo=as<int>(foceiO["fo"]);
   if (op_focei.neta == 0) op_focei.fo = 0;
