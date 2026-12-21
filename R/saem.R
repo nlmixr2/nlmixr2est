@@ -1600,14 +1600,13 @@
     }
     .c <- .c - .cov[.k, .t, drop = FALSE] %*% .inv %*% .cov[.t, .k, drop = FALSE]
   }
-  .th <- intersect(.k, colnames(.linR))
-  .cand <- intersect(c(.t, .miss), colnames(.linR))
+  # a theta the design does not move is unidentified on its own: no SE
+  .lin <- colnames(.linR)[colSums(.linR^2) > 0]
+  .th <- intersect(.k, .lin)
+  .cand <- intersect(c(.t, .miss), .lin)
   .all <- c(.th, .cand)
   .x <- .linR[, .all, drop = FALSE]
   .n <- sqrt(colSums(.x^2))
-  if (any(.n == 0)) {
-    return(NULL)
-  }
   .x <- sweep(.x, 2L, .n, "/")
   .q <- qr(.x, tol = 1e-7)
   .id <- .all[sort(.q$pivot[seq_len(.q$rank)])]
