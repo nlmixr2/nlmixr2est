@@ -154,9 +154,9 @@ nmTest({
   })
 
   # the non-conditional AGQ kernel (foceiGradSubjectAgqFR_) reads the same eta x direction rows
-  .mgOuter <- function(.m, nAGQ, outerOpt = "lbfgsb3c", outerTrustHessian = "auto") {
+  .mgOuter <- function(.m, nAGQ, outerOpt = "lbfgsb3c", outerTrustHessian = "auto", ...) {
     .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.m))
-    .ctl <- agqControl(fast = TRUE, nAGQ = nAGQ, outerOpt = outerOpt, outerTrustHessian = outerTrustHessian)
+    .ctl <- agqControl(fast = TRUE, nAGQ = nAGQ, outerOpt = outerOpt, outerTrustHessian = outerTrustHessian, ...)
     assign("control", .ctl, envir = .ui)
     suppressMessages(suppressWarnings(rxUiGet.foceiOuter(list(.ui))))
   }
@@ -187,8 +187,9 @@ nmTest({
     skip_if_no_sens_subset()
     skip_if_not(.foceiSymDoseOk(), "rxode2 without symmetric dose sensitivities")
     skip_on_cran()
+    # .mgBuild() builds unpruned; fast = TRUE prunes the structurally zero depot x eta.cl/eta.v rows
     expect_equal(
-      length(rxode2::rxState(.mgOuter(.mgDosed, 3L)$augMod)),
+      length(rxode2::rxState(.mgOuter(.mgDosed, 3L, sensPrune = FALSE)$augMod)),
       length(rxode2::rxState(.mgBuild(.mgDosed, TRUE)$augMod))
     )
   })
