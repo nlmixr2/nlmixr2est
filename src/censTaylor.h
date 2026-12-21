@@ -223,20 +223,15 @@ struct CensKern {
 // log Phi(z) far in the lower tail, as a polynomial in z: -z^2/2 - log sqrt(2 pi) + log M(x), x = -z, with the
 // Mills ratio's asymptotic series M(x) = (1 - 1/x^2 + 3/x^4 - 15/x^6 ...)/x.  The ratio phi/Phi recurrence cancels
 // there (z + phi/Phi is tiny), and its higher derivatives lose every digit.
-// The series' terms for x (asymptotic: summed to its smallest term, an error near exp(-x^2/2))
-static inline int censTayTailTerms(double x) {
-  const double x2 = x * x;
-  double t = 1.0;
-  int k = 1;
-  for (; k < 64 && (2.0 * k - 1.0) < x2 && fabs(t) > 1e-18; ++k) t *= (2.0 * k - 1.0) / x2;
-  return k - 1;
-}
-static inline CensTay censTayLogPhiTail(const CensTay &z, int nk = -1) {
+// The series' terms, the same for every x past the switch (x > 7, x^2 > 2 * 24 - 1, so every term is smaller than
+// the one before; its error is at most about exp(-24.5)): a count that moved with x would make the derivatives jump
+#define CENS_TAY_TAIL_Z (-7.0)
+#define CENS_TAY_TAIL_K 24
+static inline CensTay censTayLogPhiTail(const CensTay &z) {
   CensTay x = censTayScale(z, -1.0);
   const CensTay ix = censTayRecip(x), ix2 = censTayMul(ix, ix);
   CensTay S(1.0), t(1.0);
-  if (nk < 0) nk = censTayTailTerms(x.c[0][0]);
-  for (int k = 1; k <= nk; ++k) {
+  for (int k = 1; k <= CENS_TAY_TAIL_K; ++k) {
     t = censTayScale(censTayMul(t, ix2), -(2.0 * k - 1.0));
     S = censTayAdd(S, t);
   }
@@ -250,7 +245,7 @@ static inline CensTay censTayLogPhiTail(const CensTay &z, int nk = -1) {
 static inline CensTay censTayLogCdf(const CensKern &K, const CensTay &z) {
   const double z0 = z.c[0][0], lc = K.lcdf(z0);
   if (!R_FINITE(lc)) return CensTay(log(DBL_MIN));   // finite_log_prob's clamp
-  if (K.nu <= 0.0 && z0 < -7.0) return censTayLogPhiTail(z);
+  if (K.nu <= 0.0 && z0 < CENS_TAY_TAIL_Z) return censTayLogPhiTail(z);
   const double m = exp(K.lpdf(z0) - lc), qq = K.q(z0), q1 = K.dq(z0);
   const double m1 = m * (qq - m);
   const double m2 = m1 * (qq - m) + m * (q1 - m1);
@@ -267,13 +262,11 @@ static inline CensTay censTayLog1mExp(const CensTay &u) {
 }
 
 // log|Phi(z1) - Phi(z2)| with both arguments far in the lower tail: log Phi(hi) + log(1 - Phi(lo) / Phi(hi)) from the
-// tail series, both truncated at the same term so that their difference keeps its sign (the scaled-density
-// increments cancel there).  False: the difference is not negative (the bounds too close for the series)
+// tail series (the scaled-density increments cancel there).  False: the difference is not negative (the bounds
+// too close for the series)
 static inline bool censTayLogPhiDiffTail(const CensTay &z1, const CensTay &z2, CensTay &out) {
   const bool first = z1.c[0][0] > z2.c[0][0];
-  const CensTay &zh = first ? z1 : z2, &zl = first ? z2 : z1;
-  const int nk = censTayTailTerms(-zh.c[0][0]);
-  const CensTay hi = censTayLogPhiTail(zh, nk), u = censTayAdd(censTayLogPhiTail(zl, nk), hi, -1.0);
+  const CensTay hi = censTayLogPhiTail(first ? z1 : z2), u = censTayAdd(censTayLogPhiTail(first ? z2 : z1), hi, -1.0);
   if (!(u.c[0][0] < 0.0)) return false;
   out = censTayAdd(hi, censTayLog1mExp(u));
   return true;
@@ -288,7 +281,7 @@ static inline CensTay censTayLogCdfDiff(const CensKern &K, const CensTay &z1, co
   // both in the upper tail: |cdf(z1) - cdf(z2)| = |cdf(-z1) - cdf(-z2)|, whose cdfs are not near 1
   if (z1.c[0][0] + z2.c[0][0] > 0.0) return censTayLogCdfDiff(K, censTayScale(z1, -1.0), censTayScale(z2, -1.0));
   CensTay tail;
-  if (K.nu <= 0.0 && fmax(z1.c[0][0], z2.c[0][0]) < -7.0 && censTayLogPhiDiffTail(z1, z2, tail)) return tail;
+  if (K.nu <= 0.0 && fmax(z1.c[0][0], z2.c[0][0]) < CENS_TAY_TAIL_Z && censTayLogPhiDiffTail(z1, z2, tail)) return tail;
   double g1[5], g2[5];
   K.pdfScaled(z1.c[0][0], ld, g1);
   K.pdfScaled(z2.c[0][0], ld, g2);
