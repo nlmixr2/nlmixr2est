@@ -3285,7 +3285,8 @@
           error = function(e) NULL
         )
       }
-      # the curvature of a theta-dependent covariate scale, per subject (read after the rx_cs_ scales)
+      # the curvature of a theta-dependent covariate scale, per subject (the sweep asks for the Hessian, so
+      # .foceiMuRefCovScale() left .csMap empty: these are the only per-subject scales)
       .hsCurvL <- if (is.null(adj)) .foceiHessianSweepCurvLines(.hs) else character(0)
       if (!is.null(adj) && NROW(.hs$curv)) {
         .hs <- NULL

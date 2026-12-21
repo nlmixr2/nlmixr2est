@@ -1164,4 +1164,52 @@ nmTest({
       expect_lt(max(abs(.sweep - .main)) / max(abs(.main)), 1e-7)
     }
   })
+
+  test_that("a fit that asks for the sweep has no closed-form covariate scale ahead of rx_hsc_ (#2262)", {
+    # wka is a closed-form covariate coefficient candidate; the tcl/tk scale of eta.cl has a curvature
+    mod <- function() {
+      ini({
+        tka <- 0.45
+        wka <- 0.3
+        tcl <- 2.7
+        tk <- 0.8
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + wka * log(WT / 70) + eta.ka)
+        cl <- tcl * exp(tk * (WT / 70) * eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .ui0 <- suppressMessages(suppressWarnings(nlmixr2(mod)))
+    .w <- function(ctl) {
+      .ui <- rxode2::rxUiDecompress(.ui0)
+      ctl$foceiConstCovs <- "WT"
+      assign("control", ctl, envir = .ui)
+      withr::with_options(
+        list(nlmixr2est.outerHessianSweep = TRUE),
+        list(ask = .foceiHessianSweepPlan(.ui, "focei")$ask, cs = names(.foceiMuRefCovScale(.ui)))
+      )
+    }
+    # the sweep is asked for only with the analytic Hessian, which keeps the coefficient's own direction
+    .sw <- .w(foceiControl(fast = TRUE, outerOpt = "trust"))
+    expect_true(.sw$ask)
+    expect_length(.sw$cs, 0L)
+    # a gradient-only fit takes the coefficient in closed form, and builds no sweep
+    for (.ctl in list(
+      foceiControl(fast = TRUE, outerOpt = "nlminb"),
+      foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs")
+    )) {
+      .g <- .w(.ctl)
+      expect_false(.g$ask)
+      expect_equal(.g$cs, "THETA_2_")
+    }
+  })
 })

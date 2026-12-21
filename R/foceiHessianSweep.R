@@ -331,9 +331,10 @@
     hsNeq = length(.fst),
     hsDirSrc = .h$dirSrc,
     hsDirOwn = .h$dirOwn,
-    # (s, t, slot of dc_s/dtheta_t in the per-subject scales, after the covariate scales rx_cs_)
+    # (s, t, slot of dc_s/dtheta_t in the per-subject scales); no rx_cs_ precedes them: a fit that asks for
+    # the sweep wants the Hessian, which gives every covariate coefficient its own direction
     hsCurv = if (NROW(.h$curv)) {
-      as.integer(rbind(.h$curv$s, .h$curv$t, length(am$csTh) + seq_len(nrow(.h$curv)) - 1L))
+      as.integer(rbind(.h$curv$s, .h$curv$t, seq_len(nrow(.h$curv)) - 1L))
     } else {
       integer(0)
     }
