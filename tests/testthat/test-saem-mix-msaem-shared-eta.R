@@ -295,7 +295,7 @@ nmTest({
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
     # with the weights standing in for the labels: parallel 0.151/0.149,
     # msaem 0.352/0.881
-    .ref <- list(parallel = c(0.232, 0.276), msaem = c(0.420, 1.056))
+    .ref <- list(parallel = c(0.232, 0.276), msaem = c(0.381, 0.962))
     for (.m in names(.ref)) {
       .d <- .msaemSharedEtaData(2, .cl2[[.m]], c(0.5, 1, 2, 4, 8, 12, 24), 0.3)
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
@@ -402,7 +402,7 @@ nmTest({
     .cl2 <- c(parallel = 6, msaem = 3.5)
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
     # the independent probability block (NONMEM 7.51) gave p1 0.194/0.079
-    .ref <- list(parallel = c(0.232, 0.276, 0.201), msaem = c(0.420, 1.056, 0.0885))
+    .ref <- list(parallel = c(0.232, 0.276, 0.201), msaem = c(0.381, 0.962, 0.0881))
     for (.m in names(.ref)) {
       .d <- .msaemSharedEtaData(2, .cl2[[.m]], c(0.5, 1, 2, 4, 8, 12, 24), 0.3)
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
@@ -426,10 +426,32 @@ nmTest({
       expect_equal(.se[3], sqrt(.fit$cov["p1", "p1"]), label = .m)
     }
   })
+  test_that("the residual variance's second derivative matches its first (#2286)", {
+    .f <- c(0.5, 2, 7)
+    .w <- c(1, 1.3, 0.8)
+    for (.ap in 1:2) {
+      # the first derivative at parameters (a, b, c)
+      .d1 <- function(type, th) {
+        .fac <- .f^th[3]
+        .g <- .w * if (.ap == 1) th[1] + th[2] * .fac else sqrt(th[1]^2 + th[2]^2 * .fac^2)
+        .saemResidVarDeriv(type, .g, .fac, th[1], th[2], .w, .ap, log(.f))
+      }
+      .th <- c(0.3, 0.2, 0.7)
+      .fac <- .f^.th[3]
+      .g <- .w * if (.ap == 1) .th[1] + .th[2] * .fac else sqrt(.th[1]^2 + .th[2]^2 * .fac^2)
+      for (.x in 1:3) {
+        for (.y in 1:3) {
+          .h <- replace(numeric(3), .y, 1e-6)
+          .fd <- (.d1(.x, .th + .h) - .d1(.x, .th - .h)) / 2e-6
+          .an <- .saemResidVarDeriv2(.x, .y, .g, .fac, .th[1], .th[2], .w, .ap, log(.f))
+          expect_equal(.an, .fd, tolerance = 1e-6, label = paste(.ap, .x, .y))
+        }
+      }
+    }
+  })
   test_that("linFim inverts a mixture's theta and variance blocks jointly (#2286)", {
-    # y = tcl_k + eta + eps with Omega estimated: Louis' identity makes the
-    # theta-theta and theta-Omega information exact; Omega-Omega keeps the
-    # expected information
+    # y = tcl_k + eta + eps with Omega estimated: by Louis' identity the
+    # corrected observed information is the exact marginal one
     .n <- 7
     .y <- rbind(
       log(2) + c(-0.21, -0.02, 0.11, -0.3, 0.05, -0.12, 0.08),
@@ -482,7 +504,12 @@ nmTest({
         .r <- .y[i, ] - .th[k]
         .vr <- .iV %*% .r
         c(
-          list(x = .iV5 %*% .d, b = .saemLinFimVarInfo(.A), s = drop(crossprod(.d, .vr))),
+          list(
+            x = .iV5 %*% .d,
+            b = .saemLinFimVarInfo(.A),
+            s = drop(crossprod(.d, .vr)),
+            bo = .saemLinFimVarObs(.A, .vr, .V, diag(.iV), matrix(list(), 0, 0))
+          ),
           .saemLinFimVarScore(.A, .r, .vr, .d)
         )
       })
@@ -501,10 +528,16 @@ nmTest({
       C = .sum(function(k, i) .w[i, k] * .pk[[k]][[i]]$cr),
       B = .sum(function(k, i) .w[i, k] * .pk[[k]][[i]]$b)
     )
-    .cov <- .saemLinFimLabelCov(.X, .saemLinFimLabelVar(.w, .pk), solve(crossprod(.X)), varInfo = .vi)
+    .bo <- .sum(function(k, i) .w[i, k] * .pk[[k]][[i]]$bo)
+    .cov <- .saemLinFimLabelCov(
+      .X,
+      .saemLinFimLabelVar(.w, .pk),
+      solve(crossprod(.X)),
+      varInfo = list(C = .vi$C, B = .bo)
+    )
     .cr <- attr(.cov, "crossCov")
     .info <- solve(rbind(cbind(.cov, .cr), cbind(t(.cr), attr(.cov, "varCov"))))
-    expect_equal(.info[1:2, ], .H[1:2, ], tolerance = 1e-4)
+    expect_equal(.info, .H, tolerance = 1e-4)
     # an indefinite joint block keeps the thetas' correction apart from it
     .vi$B <- .vi$B / 1e4
     expect_warning(
@@ -514,9 +547,10 @@ nmTest({
     expect_null(attr(.c2, "varCov"))
     expect_equal(solve(.c2), .H[1:2, 1:2], tolerance = 1e-4)
     skip_on_cran()
-    .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
-    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
-    .fit <- suppressMessages(suppressWarnings(nlmixr2(
+    # dense sampling, overlapping components: identified, softly classified
+    .d <- .msaemSharedEtaData(2, 3, c(0.5, 1, 2, 4, 8, 12, 24), 0.1)
+    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.1))
+    .fit <- suppressMessages(nlmixr2(
       .mod,
       .d,
       "saem",
@@ -525,13 +559,16 @@ nmTest({
         seed = 1,
         calcTables = FALSE,
         covMethod = "linFim",
-        mixSampleMethod = "msaem",
+        mixSampleMethod = "parallel",
         mixProbMethod = "regularized"
       )
-    )))
+    ))
     expect_equal(.fit$covMethod, "linFim")
+    .w <- .fit$env$saem$mixWeights
+    expect_gt(mean(.w[, 1] * .w[, 2]), 0.1)
+    expect_false(any(grepl("not joint|left out", .fit$runInfo)))
     expect_true(all(.fit$cov[c("tcl1", "tcl2"), c("add.sd", "om.eta.cl")] != 0))
-    # the theta block alone gave add.sd 0.0479
-    expect_equal(unname(.fit$parFixedDf["add.sd", "SE"]), 0.0533, tolerance = 0.03)
+    .se <- sqrt(diag(.fit$cov))[c("tcl1", "tcl2", "add.sd", "om.eta.cl")]
+    expect_equal(unname(.se), c(0.115, 0.112, 0.00481, 0.0190), tolerance = 0.03)
   })
 })
