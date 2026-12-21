@@ -3982,6 +3982,7 @@ public:
     mixFree0 = conv_to<uvec>::from(free0);
     mixOwnLam0 = conv_to<uvec>::from(lam0);
     mixOwnTheta.set_size(mixOwn0.n_elem);
+    mixPostW.zeros(N, std::max(nMix, 1));
     // the initial phiM draws carry the phi0 search variance; an owned column is
     // never resampled, so start it at the population value
     for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
@@ -4036,21 +4037,46 @@ public:
     }
   }
 
-  // msaem (#1977): one eta per subject serves every component, so subject i
-  // gives back w_ij of component j's shift; predictions are unchanged for a
+  // msaem (#1977): one eta per subject serves every component, so component
+  // o's eta for subject i is its individual value sum_l w_il theta_l + eta_i
+  // less theta_o.  Without that offset an all-but-empty component never sees
+  // its eta move and its theta runs away.
+  // msaem reads its posterior, the weights its eta draw actually follows
+  double mixShiftW(int i, unsigned int j) {
+    return mixSampleMethod == 1 ? mixPostW(i, j) : mixWeights(i, j);
+  }
+
+  double mixShiftOffset(int i, unsigned int o) {
+    if (mixSampleMethod != 1) return 0.0;
+    double off = 0.0, th = phiM(0, i0(mixOwn0(o)));
+    for (unsigned int o2 = 0; o2 < mixOwn0.n_elem; o2++) {
+      if (o2 == o || mixOwnEta1(o2) != mixOwnEta1(o)) continue;
+      off += mixShiftW(i, mixOwnComp(o2)) * (phiM(0, i0(mixOwn0(o2))) - th);
+    }
+    return off;
+  }
+
+  // phi1 deviation of chain row `row` from its prior, as component o reads it
+  rowvec mixShiftDev(const mat &p1, int row, unsigned int o) {
+    rowvec d = p1.row(row) - mprior_phi1.row(row % N);
+    d(mixOwnEta1(o)) += mixShiftOffset(row % N, o);
+    return d;
+  }
+
+  // The eta shift keeps every subject's individual value; it is exact for a
   // subject classified with certainty.  All shifts come from the same state.
   void mixShiftRecenterMsaem(double gain) {
     vec m(mixOwn0.n_elem, fill::zeros);
+    const mat p1 = phiM.cols(i1);
     for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
       unsigned int j = mixOwnComp(o), e = mixOwnEta1(o);
       double sw = 0.0;
       rowvec dbar(nphi1, fill::zeros);
       for (int row = 0; row < N * nmc; row++) {
-        double w = mixWeights(row % N, j);
+        double w = mixShiftW(row % N, j);
         if (w <= 0.0) continue;
         sw += w;
-        uvec r1(1); r1(0) = (uword)row;
-        dbar += w * (phiM.submat(r1, i1) - mprior_phi1.row(row % N));
+        dbar += w * mixShiftDev(p1, row, o);
       }
       if (sw > 0.0 && IGamma2_phi1(e, e) > 0.0) {
         m(o) = gain * dot(IGamma2_phi1.row(e), dbar / sw) / IGamma2_phi1(e, e);
@@ -4061,7 +4087,7 @@ public:
       unsigned int j = mixOwnComp(o);
       unsigned int col0 = i0(mixOwn0(o)), colE = i1(mixOwnEta1(o));
       for (int row = 0; row < N * nmc; row++) {
-        phiM(row, colE) -= mixWeights(row % N, j) * m(o);
+        phiM(row, colE) -= mixShiftW(row % N, j) * m(o);
       }
       phiM.col(col0) += m(o);
       mixOwnTheta(o) = mprior_phi0(0, mixOwn0(o)) + m(o);
@@ -4079,9 +4105,9 @@ public:
       const mat &p1 = phi1Of(j);
       double sc = 0.0, de = 0.0;
       for (int i = 0; i < N; i++) {
-        double w = mixWeights(i, j);
+        double w = mixShiftW(i, j);
         if (w <= 0.0) continue;
-        rowvec d = p1.row(i + k * N) - mprior_phi1.row(i);
+        rowvec d = mixShiftDev(p1, i + k * N, o);
         sc += w * dot(IGamma2_phi1.row(e), d);
         de += w * d(e);
       }
@@ -4424,6 +4450,9 @@ public:
           do_mcmc_msaem(3, nu3, mx, mphi0, phiM, U_y, U_phi, (int)kiter);
         }
         if (DEBUG > 0) Rcout << "mcmc successful (msaem)\n";
+        // on the last weights, before the hypothesis solves, so the E-step and
+        // the residual statistics see the recentered state
+        if (mixOwn0.n_elem > 0) mixShiftRecenter(gainSa);
         if (kiter < (unsigned int)niter) savePhiM(kiter, phiM);
 
         // E-step: posterior responsibility gamma_{i,m} (softmax, see mixWeights below) from
@@ -4509,13 +4538,8 @@ public:
             w_i(j) = mixProb(j) * exp(minL - Ly(i, j));
             sumW += w_i(j);
           }
-          if (!mixProbRegress) {
-            if (sumW > 0.0) {
-              mixWeights.row(i) = w_i / sumW;
-            } else {
-              mixWeights.row(i) = mixProb.t();
-            }
-          }
+          mixPostW.row(i) = sumW > 0.0 ? rowvec(w_i / sumW) : rowvec(mixProb.t());
+          if (!mixProbRegress) mixWeights.row(i) = mixPostW.row(i);
         }
 
         // Leaspy-style prior-only responsibility (cf. mixWeights' joint obs+prior NLL): weights
@@ -4560,8 +4584,6 @@ public:
             }
           }
         }
-
-        if (mixOwn0.n_elem > 0) mixShiftRecenter(gainSa);
 
         // AE-step: unweighted accumulation (phi doesn't vary by hypothesis, so
         // sum_m(gamma_{i,m}*phi_i) collapses to phi_i); only the residual term needs gamma weighting.
@@ -6201,7 +6223,8 @@ public:
         // component's (weighted) subjects, not the phi0 search variance's
         for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
           unsigned int l0 = nl1 + mixOwnLam0(o), e = mixOwnEta1(o);
-          const vec w = mixWeights.col(mixOwnComp(o));
+          vec w(N);
+          for (int i = 0; i < N; i++) w(i) = mixShiftW(i, mixOwnComp(o));
           DDa(l0, l0) += accu(w) * IGamma2_phi1(e, e) - CGamma20(mixOwnLam0(o), mixOwnLam0(o));
           // cross-information with the mu-referenced thetas, through Omega's
           // correlations with the shared eta
@@ -6723,6 +6746,9 @@ private:
   // columns the MCMC still samples (also excluding fix()ed holdIx0)
   uvec mixOwn0, mixOwnComp, mixOwnEta1, mixFree0, mixOwnLam0;
   vec mixOwnTheta;
+  // msaem's last per-subject posterior; its single eta follows it even when
+  // mixProbMethod="regress" holds mixWeights fixed (#1977)
+  mat mixPostW;
   // Two-level (IOV) models: phi1 columns sharing a non-zero group id are one
   // occasion parameter observed at different levels, so they estimate ONE
   // variance (Psi).  0 means the column has its own.  See R/saemIov.R.
