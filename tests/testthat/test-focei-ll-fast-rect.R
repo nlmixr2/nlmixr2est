@@ -43,27 +43,35 @@ nmTest({
     strsplit(sub("^rx__sens_[^_]+_BY_", "", sub("__$", "", .s)), "_BY_")
   }
 
-  test_that("a modeled f() integrates no (theta, theta) pair and no (eta, theta) order", {
-    skip_on_cran()
-    .ui <- suppressWarnings(rxode2::rxUiDecompress(rxode2::rxode2(.m())))
+  .layout <- function(m) {
+    .ui <- suppressWarnings(rxode2::rxUiDecompress(rxode2::rxode2(m)))
     .am <- .foceiAnalyticAugModelDirs(.ui, .foceiOuterDirsLL(.ui)$dirs, third = TRUE)
     expect_false(is.null(.am))
     .sets <- .sensSets(rxode2::rxState(.am$augMod))
     .hi <- Filter(function(.x) length(.x) > 1L, .sets)
-    expect_true(length(.hi) > 0L)
+    expect_gt(length(.hi), 0L)
     # every higher-order index after the first is an eta
     expect_true(all(vapply(.hi, function(.x) all(startsWith(.x[-1L], "ETA_")), logical(1))))
-    # third-order states are there (theta-only f() has zero 3rd-order jumps)
+    # third-order states are there (a theta-only f() or mtime() has zero 3rd-order jumps)
     expect_true(any(lengths(.sets) == 3L))
+  }
+  test_that("a modeled f() integrates no (theta, theta) pair and no (eta, theta) order", {
+    skip_on_cran()
+    .layout(.m())
+  })
+  test_that("an mtime() model takes the same ordered layout", {
+    skip_on_cran()
+    # layout only: the gradient of an mtime() parameter is #2290
+    .layout(.m("mtime(t1) <- exp(tf)\nsw <- 1 + 0.1 * (t >= t1)\nd/dt(eff) <- sw - eff"))
   })
 
   .cases <- list(
-    `f()` = list(m = .m(), d = .dat()),
-    `f() with an eta` = list(m = .m("f(depot) <- exp(tf + eta.f)", etaF = TRUE), d = .dat()),
-    `alag()` = list(m = .m("alag(depot) <- exp(tf)"), d = .dat()),
-    `dur()` = list(m = .m("dur(depot) <- exp(tf)"), d = .dat(-2)),
-    `rate()` = list(m = .m("rate(depot) <- 100 * exp(tf)"), d = .dat(-1)),
-    `linCmt() with an ODE` = list(m = .m("f(depot) <- exp(tf)", linCmt = TRUE), d = .dat())
+    `f()` = list(m = .m(), rate = 0),
+    `f() with an eta` = list(m = .m("f(depot) <- exp(tf + eta.f)", etaF = TRUE), rate = 0),
+    `alag()` = list(m = .m("alag(depot) <- exp(tf)"), rate = 0),
+    `dur()` = list(m = .m("dur(depot) <- exp(tf)"), rate = -2),
+    `rate()` = list(m = .m("rate(depot) <- 100 * exp(tf)"), rate = -1),
+    `linCmt() with an ODE` = list(m = .m("f(depot) <- exp(tf)", linCmt = TRUE), rate = 0)
   )
   for (.n in names(.cases)) {
     test_that(paste("the ordered layout gives the central-difference gradient:", .n), {
@@ -75,7 +83,7 @@ nmTest({
       .c <- .cases[[.n]]
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .c$m,
-        .c$d,
+        .dat(.c$rate),
         "laplace",
         laplaceControl(
           print = 0L,
