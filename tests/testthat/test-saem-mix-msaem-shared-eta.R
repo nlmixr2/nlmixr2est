@@ -98,7 +98,9 @@ nmTest({
           calcTables = FALSE,
           covMethod = "",
           mixSampleMethod = "msaem",
-          mixProbMethod = .c$method
+          mixProbMethod = .c$method,
+          # per-chain recentering weights need more than one chain
+          nmc = 3
         )
       )))
       .tcl <- sort(unname(.fit$theta[c("tcl1", "tcl2")]))
