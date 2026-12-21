@@ -298,7 +298,8 @@
 - An `ll()` observation whose log-density hits rxode2's protected arithmetic (`log(0)`, a division by
   zero; e.g. an sd that follows the prediction, at a zero prediction) is now a constant of the FOCEi/Laplace
   objective: it no longer adds eta score or Hessian terms, so the forward analytic gradient matches the
-  objective (#2228).
+  objective (#2228).  The same rows no longer move the theta M-step of `est = "impmap"` (and the other
+  methods that read the theta-sensitivity columns).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
