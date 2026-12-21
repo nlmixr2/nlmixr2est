@@ -1102,6 +1102,15 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 #' @return the subject's variance-parameter information matrix
 #' @noRd
 .saemLinFimVarPart <- function(ix, DFi.i1, invVi, v) {
+  .saemLinFimVarInfo(.saemLinFimVarA(ix, DFi.i1, invVi, v))
+}
+
+#' `Vi^-1 dVi/d(param)` for each variance parameter of one subject
+#'
+#' @inheritParams .saemLinFimVarPart
+#' @return list of matrices, residual parameters then Omega elements
+#' @noRd
+.saemLinFimVarA <- function(ix, DFi.i1, invVi, v) {
   .eix <- v$endpnt[ix]
   # A_k = Vi^{-1} dVi/d(param_k) for each variance parameter
   .A <- lapply(seq_along(v$resNames), function(r) {
@@ -1127,6 +1136,15 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
     }
     .A[[length(.A) + 1L]] <- invVi %*% .DV
   }
+  .A
+}
+
+#' The expected variance-parameter information from `.saemLinFimVarA()`
+#'
+#' @param .A `.saemLinFimVarA()`
+#' @return the information matrix
+#' @noRd
+.saemLinFimVarInfo <- function(.A) {
   # blocB[ii,ij] = tr(A_ii A_ij)/2 = sum(A_ii * t(A_ij))/2
   .nvar <- length(.A)
   .b <- matrix(0, .nvar, .nvar)
@@ -1176,11 +1194,42 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
   Ai <- kronecker(diag(nphi), mcov[i, ])
   # drop = FALSE avoids a vector collapse (and wrong transpose) when only one covariate parameter is estimated
   DFAi <- DFi %*% t(Ai[covEstIx, , drop = FALSE])
-  .b <- if (!is.null(v)) .saemLinFimVarPart(ix, DFi.i1, crossprod(invVi.5), v)
+  .A <- if (!is.null(v)) .saemLinFimVarA(ix, DFi.i1, crossprod(invVi.5), v)
+  .b <- if (!is.null(v)) .saemLinFimVarInfo(.A)
   .x <- invVi.5 %*% DFAi
-  .s <- if (!is.null(res)) drop(crossprod(.x, invVi.5 %*% res[ix]))
+  .ret <- list(x = .x, b = .b)
+  if (!is.null(res)) {
+    .vr <- crossprod(invVi.5) %*% res[ix] # Vi^-1 r
+    .ret$s <- drop(crossprod(DFAi, .vr))
+    if (!is.null(.A)) {
+      .ret <- c(.ret, .saemLinFimVarScore(.A, res[ix], .vr, DFAi))
+    }
+  }
   rxode2::rxTick()
-  list(x = .x, b = .b, s = .s)
+  .ret
+}
+
+#' Variance scores and theta-variance cross information of one subject
+#'
+#' For the linearized model `r ~ N(0, Vi)`, the score of variance parameter `a`
+#' is `-tr(A_a)/2 + r' A_a Vi^-1 r / 2` and the observed theta-variance
+#' information is `DFA' A_a Vi^-1 r`, with `A_a = Vi^-1 dVi/da`.  Its
+#' expectation is zero, so a single Gaussian leaves it out; a mixture does not
+#' (#2286).
+#' @param .A `.saemLinFimVarA()`
+#' @param r the subject's residual
+#' @param vr `Vi^-1 r`
+#' @param DFAi the subject's theta columns of the linearization
+#' @return list(sv = variance scores, cr = theta x variance cross information)
+#' @noRd
+.saemLinFimVarScore <- function(.A, r, vr, DFAi) {
+  # A_a Vi^-1 r = Vi^-1 dVi/da Vi^-1 r
+  .av <- vapply(.A, function(.a) drop(.a %*% vr), numeric(length(vr)))
+  dim(.av) <- c(length(vr), length(.A))
+  list(
+    sv = vapply(.A, function(.a) -sum(diag(.a)) / 2, numeric(1)) + drop(crossprod(.av, r)) / 2,
+    cr = crossprod(DFAi, .av)
+  )
 }
 
 #' SAEM component weights for the linearized FIM of a mixture
@@ -1243,12 +1292,21 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
     lapply(seq_along(.pk), function(k) {
       lapply(seq_along(.pk[[k]]), function(i) {
         .p <- .pk[[k]][[i]]
-        list(x = sqrt(w[i, k]) * .p$x, b = if (is.null(.p$b)) NULL else w[i, k] * .p$b)
+        list(
+          x = sqrt(w[i, k]) * .p$x,
+          b = if (is.null(.p$b)) NULL else w[i, k] * .p$b,
+          cr = if (is.null(.p$cr)) NULL else w[i, k] * .p$cr
+        )
       })
     }),
     recursive = FALSE
   )
   attr(.parts, "labelVar") <- .saemLinFimLabelVar(w, .pk, pA)
+  .cr <- lapply(.parts, `[[`, "cr")
+  if (length(.cr) > 0L && !any(vapply(.cr, is.null, logical(1)))) {
+    # the observed theta-variance information, membership weighted
+    attr(.parts, "crossInfo") <- Reduce(`+`, .cr)
+  }
   if (!is.null(pA)) {
     # complete-data information of the free probabilities, sum_i A diag(w_i) A'
     attr(.parts, "mixInfo") <- pA %*% (colSums(w / rowSums(w)) * t(pA))
@@ -1322,9 +1380,10 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
   .M <- NULL
   .skip <- FALSE
   # the theta-score length, for subjects that have none
-  .nth <- max(0L, vapply(pk[[1]], function(.p) length(.p$s), integer(1)))
+  .nth <- max(0L, vapply(pk[[1]], function(.p) length(.p$s) + length(.p$sv), integer(1)))
   for (i in seq_len(nrow(w))) {
-    .s <- lapply(pk, function(.p) .p[[i]]$s)
+    # the theta scores, then the variance scores when the block is joint
+    .s <- lapply(pk, function(.p) if (is.null(.p[[i]]$s)) NULL else c(.p[[i]]$s, .p[[i]]$sv))
     .wi <- w[i, ]
     if (sum(.wi) <= 0) {
       next
@@ -1351,40 +1410,80 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 #' Take a mixture's label variance out of the linearized information
 #'
 #' @param X stacked square-root information blocks
-#' @param labelVar `.saemLinFimLabelVar()`
+#' @param labelVar `.saemLinFimLabelVar()`, over the thetas, then the variance
+#'   parameters when `varInfo` is given, then the free probabilities
 #' @param cov `.nlmixr2RobustCov(X)`, whose `NA` rows mark unidentified thetas
 #' @param mixInfo the free probabilities' complete-data information, when
 #'   `labelVar` carries their scores; `NULL` treats them as known
+#' @param varInfo list(C = theta x variance observed cross information, B =
+#'   variance information), when `labelVar` carries the variance scores;
+#'   `NULL` leaves the variance block out
 #' @return the covariance of the identified thetas from `X'X - labelVar`, or
 #'   `cov` when that is not positive definite.  With `mixInfo`, the covariance
-#'   has the probabilities' rows appended.
+#'   has the probabilities' rows appended.  With `varInfo`, the variance block
+#'   is the `varCov` attribute and its covariance with the rows is `crossCov`.
 #' @noRd
-.saemLinFimLabelCov <- function(X, labelVar, cov, mixInfo = NULL) {
-  .keep <- which(!is.na(diag(cov)))
-  if (length(.keep) == 0L) {
+.saemLinFimLabelCov <- function(X, labelVar, cov, mixInfo = NULL, varInfo = NULL) {
+  if (length(which(!is.na(diag(cov)))) == 0L) {
     return(cov)
   }
+  .ret <- .saemLinFimLabelCov0(X, labelVar, cov, mixInfo, varInfo)
+  if (is.null(.ret) && !is.null(varInfo)) {
+    # keep the thetas' correction, with the variance block apart
+    .nv <- nrow(varInfo$B)
+    .lv <- labelVar[-(ncol(X) + seq_len(.nv)), -(ncol(X) + seq_len(.nv)), drop = FALSE]
+    .ret <- .saemLinFimLabelCov0(X, .lv, cov, mixInfo)
+    if (!is.null(.ret)) {
+      .covWarn("linFim variance block not joint: information not positive definite")
+    }
+  }
+  if (is.null(.ret)) {
+    .covWarn("linFim label variance left out: information not positive definite")
+    return(cov)
+  }
+  .ret
+}
+
+#' `.saemLinFimLabelCov()`, `NULL` when the information is not positive definite
+#' @inheritParams .saemLinFimLabelCov
+#' @noRd
+.saemLinFimLabelCov0 <- function(X, labelVar, cov, mixInfo = NULL, varInfo = NULL) {
+  .keep <- which(!is.na(diag(cov)))
   .nth <- ncol(X)
+  .nv <- if (is.null(varInfo)) 0L else nrow(varInfo$B)
   .np <- if (is.null(mixInfo)) 0L else nrow(mixInfo)
-  .kp <- c(.keep, .nth + seq_len(.np))
+  .vi <- length(.keep) + seq_len(.nv)
+  .pi <- length(.keep) + .nv + seq_len(.np)
+  .kp <- c(.keep, .nth + seq_len(.nv + .np))
   .info <- matrix(0, length(.kp), length(.kp))
   .info[seq_along(.keep), seq_along(.keep)] <- crossprod(X[, .keep, drop = FALSE])
+  if (.nv > 0L) {
+    .info[.vi, .vi] <- varInfo$B
+    .info[seq_along(.keep), .vi] <- varInfo$C[.keep, , drop = FALSE]
+    .info[.vi, seq_along(.keep)] <- t(varInfo$C[.keep, , drop = FALSE])
+  }
   if (.np > 0L) {
-    .info[length(.keep) + seq_len(.np), length(.keep) + seq_len(.np)] <- mixInfo
+    .info[.pi, .pi] <- mixInfo
   }
   .info <- .info - labelVar[.kp, .kp, drop = FALSE]
   .ch <- tryCatch(chol(.info), error = function(e) NULL)
   if (is.null(.ch) || !all(is.finite(.ch))) {
-    .covWarn("linFim label variance left out: information not positive definite")
-    return(cov)
+    return(NULL)
   }
-  if (.np > 0L) {
-    .cov <- matrix(NA_real_, .nth + .np, .nth + .np)
-    .cov[seq_len(.nth), seq_len(.nth)] <- cov
-    cov <- .cov
+  .inv <- chol2inv(.ch)
+  # the rows reported: the thetas, then the probabilities
+  .ri <- c(seq_along(.keep), .pi)
+  .rows <- c(.keep, .nth + seq_len(.np))
+  .cov <- matrix(NA_real_, .nth + .np, .nth + .np)
+  .cov[seq_len(.nth), seq_len(.nth)] <- cov
+  .cov[.rows, .rows] <- .inv[.ri, .ri]
+  if (.nv > 0L) {
+    attr(.cov, "varCov") <- .inv[.vi, .vi, drop = FALSE]
+    .cross <- matrix(NA_real_, .nth + .np, .nv)
+    .cross[.rows, ] <- .inv[.ri, .vi, drop = FALSE]
+    attr(.cov, "crossCov") <- .cross
   }
-  cov[.kp, .kp] <- chol2inv(.ch)
-  cov
+  .cov
 }
 
 ##' Covariance matrix by Fisher Information Matrix via linearization
@@ -1623,20 +1722,30 @@ calc.COV <- function(fit0) {
   X <- do.call("rbind", lapply(.parts, `[[`, "x"))
   ret <- .nlmixr2RobustCov(X)
   .labelVar <- attr(.parts, "labelVar")
+  .blocB <- if (.doVar) Reduce(`+`, lapply(.parts, `[[`, "b"))
+  .vn <- c(.resNames, .omNames)
   if (!is.null(.labelVar)) {
-    ret <- .saemLinFimLabelCov(X, .labelVar, ret, attr(.parts, "mixInfo"))
+    # a mixture's variance block is joint with the thetas (#2286)
+    .cross <- attr(.parts, "crossInfo")
+    .varInfo <- if (!is.null(.cross) && !is.null(.blocB)) list(C = .cross, B = .blocB)
+    ret <- .saemLinFimLabelCov(X, .labelVar, ret, attr(.parts, "mixInfo"), .varInfo)
     if (nrow(ret) > ncol(X)) {
       # the free probabilities' rows, appended after the thetas
       attr(ret, "mixProbNames") <- rownames(.pA)
+    }
+    if (!is.null(attr(ret, "crossCov"))) {
+      colnames(attr(ret, "crossCov")) <- .vn
     }
   }
   if (.doVar) {
     # the variance block is an optional add-on to the (existing) theta cov; keep it
     # silent so a near-singular block at degenerate settings never pollutes $runInfo
-    .blocB <- Reduce(`+`, lapply(.parts, `[[`, "b"))
-    .varCov <- suppressWarnings(tryCatch(solve(.blocB), error = function(e) NULL))
+    .varCov <- attr(ret, "varCov")
+    if (is.null(.varCov)) {
+      .varCov <- suppressWarnings(tryCatch(solve(.blocB), error = function(e) NULL))
+    }
+    attr(ret, "varCov") <- NULL
     if (!is.null(.varCov) && all(is.finite(.varCov))) {
-      .vn <- c(.resNames, .omNames)
       dimnames(.varCov) <- list(.vn, .vn)
       attr(ret, "varCov") <- .varCov
       attr(ret, "varNames") <- .vn
