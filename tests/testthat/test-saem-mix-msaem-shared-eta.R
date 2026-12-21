@@ -106,4 +106,25 @@ nmTest({
       expect_gt(diff(.tcl), 0.2, label = .c$method)
     }
   })
+  test_that("linFim gives shared-eta component thetas an SE under both samplers (#2280)", {
+    skip_on_cran()
+    .d <- .msaemSharedEtaData(1.2, 6.0)
+    for (.m in c("parallel", "msaem")) {
+      .fit <- suppressMessages(suppressWarnings(nlmixr2(
+        .msaemSharedEtaMod,
+        .d,
+        "saem",
+        control = saemControl(
+          print = 0,
+          seed = 99,
+          calcTables = FALSE,
+          covMethod = "linFim",
+          mixSampleMethod = .m
+        )
+      )))
+      expect_equal(.fit$covMethod, "linFim", label = .m)
+      # each subject linearized under its own component: close to the FIM SEs
+      expect_equal(unname(.fit$parFixedDf[c("tcl1", "tcl2"), "SE"]), c(0.057, 0.049), tolerance = 0.1, label = .m)
+    }
+  })
 })

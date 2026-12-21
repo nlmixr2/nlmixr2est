@@ -209,6 +209,10 @@
   components (e.g. `tcl1`/`tcl2` ended at 0.90/1.24 instead of 0.24/1.78): the
   component thetas now follow the eta's membership-weighted recentering, as
   they already did under `"parallel"` (#1977).
+- The default `est = "saem"` linearized-FIM covariance (`covMethod = "linFim"`) of a
+  `mix()` model now linearizes each subject under each component, weighted by its
+  membership.  It had linearized every subject with no component selected, so
+  component thetas (e.g. shared-eta `tcl1`/`tcl2`) had no SE (#2280).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
