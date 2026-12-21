@@ -1066,7 +1066,7 @@ nmTest({
     .r <- c("a", "b")
     .m <- c("p1", "p2")
     .cond <- matrix(c(0.3, 0.05, 0.05, 0.4), 2, dimnames = list(.r, .r))
-    for (.k in c(1e-4, 1 / 3, 2, 7, 1e4)) {
+    for (.k in c(1e-6, 1e-4, 1 / 3, 2, 7, 1e4, 1e6)) {
       # p2 = k * p1: the block of thetas without an eta is singular
       .l <- matrix(c(1, 0, 0, 0.5, 1, 0, 0.8, 0.3, 1, 0.8 * .k, 0.3 * .k, .k), 4, byrow = TRUE)
       .src <- .l %*% t(.l)
@@ -1082,7 +1082,9 @@ nmTest({
       expect_equal(.full[.m, .m], .src[.m, .m], tolerance = 1e-6)
       expect_true(.covGuard(.full)$ok)
       # conditioning on the spliced rows gives back the conditional block
-      .back <- .full[.r, .r] - .full[.r, .m] %*% solve(.full[.m, .m], .full[.m, .r])
+      .dm <- sqrt(diag(.full[.m, .m]))
+      .x <- .full[.r, .m] / rep(.dm, each = 2)
+      .back <- .full[.r, .r] - .x %*% solve(.full[.m, .m] / outer(.dm, .dm), t(.x))
       expect_equal(.back, .cond, tolerance = 1e-6)
       # the condition-number note fires on the spliced covariance
       expect_match(.covCondMsg(.covCondCor(.full), 1000), "condition number is large")
