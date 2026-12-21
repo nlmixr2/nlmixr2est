@@ -7845,7 +7845,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   invisible()
 }
 
-.foceiFamilyReturn <- function(env, ui, ..., method = NULL, est = "none", addFoceiObjf = NA) {
+.foceiFamilyReturn <- function(env, ui, ..., method = NULL, est = "none", addFoceiObjf = NA, restart = FALSE) {
   .control <- ui$control
   .control$est <- est
   ui$control <- .control
@@ -7882,8 +7882,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   })
   # censored rows get their own arguments in the ll() outer model, built before the data is processed
   rxode2::rxAssignControlValue(ui, "foceiOuterCens", .nlmixrDataHasCens(env$data))
-  # every fit says its declines once: a ui from an earlier fit (a refit) starts again
-  rxode2::rxAssignControlValue(ui, "declines", list())
+  # every fit says its declines once: a ui from an earlier fit (a refit) starts again; a restart of this
+  # fit without adjointGrad keeps that reason and does not repeat the ones already said
+  .foceiDeclinesReset(ui, restart)
   # the adjoint first: a declined adjointGrad gives back the outer optimizer the sweep reads
   .foceiAdjointPrepare(ui, env$data)
   .foceiHessianSweepPrepare(ui, env$data)
@@ -8040,7 +8041,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       ui
     )
     .foceiAdjointUndo(ui)
-    return(.foceiFamilyReturn(env, ui, ..., method = method, est = est))
+    return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
   }
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
   .ret0 <- rxode2::rxWithSeed(.foceiSeed, rxseed = .foceiSeed, {
@@ -8064,7 +8065,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # rxode2 declined a subject of the adjoint solve at run time: the whole fit runs on the forward gradient
     .foceiAdjointSay(paste0(sub("^adjointGrad: ", "", attr(.ret0, "condition")$message), ", the fit starts again"), ui)
     .foceiAdjointUndo(ui)
-    return(.foceiFamilyReturn(env, ui, ..., method = method, est = est))
+    return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
   }
   if (inherits(.ret0, "try-error")) {
     stop("Could not fit data\n  ", attr(.ret0, "condition")$message, call. = FALSE)

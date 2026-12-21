@@ -25,12 +25,35 @@
       return(invisible(FALSE))
     }
     .d[[route]] <- why
-    if (.ui) rxode2::rxAssignControlValue(where, "declines", .d) else assign("declines", .d, envir = where)
+    if (.ui) {
+      rxode2::rxAssignControlValue(where, "declines", .d)
+    } else {
+      assign("declines", .d, envir = where)
+    }
+    # (a restart of the fit records the reason again but does not repeat it)
+    if (.ui && identical(rxode2::rxGetControl(where, "declinesSaid", list())[[route]], why)) {
+      say <- FALSE
+    }
   }
   if (say) {
     fun(msg)
   }
   invisible(TRUE)
+}
+
+#' Start the declines of a fit
+#'
+#' A new fit (or a refit from an earlier fit's ui) starts with none.  A restart of the same fit without
+#' `adjointGrad` keeps the adjointGrad reason, and remembers the others so they are not said again.
+#' @param ui the fit's ui
+#' @param restart `TRUE` for the restart after a declined adjoint
+#' @return invisibly NULL
+#' @noRd
+.foceiDeclinesReset <- function(ui, restart = FALSE) {
+  .d <- if (restart) rxode2::rxGetControl(ui, "declines", list()) else list()
+  rxode2::rxAssignControlValue(ui, "declinesSaid", .d)
+  rxode2::rxAssignControlValue(ui, "declines", .d["adjointGrad"[!is.null(.d$adjointGrad)]])
+  invisible(NULL)
 }
 
 #' The declines of a finished fit, for `fit$env$declines`

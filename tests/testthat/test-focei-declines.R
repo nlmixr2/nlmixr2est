@@ -168,4 +168,33 @@ nmTest({
     expect_identical(.count(.o$msg, "covType=\"analytic\""), 0L)
     expect_null(.o$declines$covMethod)
   })
+  test_that("a restart without adjointGrad keeps its reason and does not repeat the others", {
+    .m <- .decModels()
+    .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.m$ode))
+    rxode2::rxAssignControlValue(.ui, "declines", list())
+    .say <- function(route, why) {
+      .msg <- character(0)
+      withCallingHandlers(
+        .foceiDecline(.ui, route, why),
+        message = function(m) {
+          .msg <<- c(.msg, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+      .msg
+    }
+    expect_length(.say("adjointGrad", "the adjoint model did not build"), 1L)
+    expect_length(.say("sensPrune", "a linCmt() model"), 1L)
+    .foceiDeclinesReset(.ui, restart = TRUE)
+    .d <- rxode2::rxGetControl(.ui, "declines", list())
+    expect_identical(names(.d), "adjointGrad")
+    # the same reason again is recorded but not said; a new one is said
+    expect_length(.say("sensPrune", "a linCmt() model"), 0L)
+    expect_identical(rxode2::rxGetControl(.ui, "declines", list())$sensPrune, "a linCmt() model")
+    expect_length(.say("covGrad", "not analytic"), 1L)
+    # a new fit starts with none
+    .foceiDeclinesReset(.ui)
+    expect_length(rxode2::rxGetControl(.ui, "declines", list()), 0L)
+    expect_length(.say("sensPrune", "a linCmt() model"), 1L)
+  })
 })
