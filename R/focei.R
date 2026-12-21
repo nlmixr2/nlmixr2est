@@ -5369,7 +5369,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 23: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
   ## Version 24: the key carries propZero (zero-variance guard) and the mu-model gate.
   ## Version 25: a log-density with more than five arguments goes through the chain rule too.
-  .cacheFormat <- 25L
+  ## Version 26: the ll() outer model of a model with f()/alag()/rate()/dur(), mtime() or linCmt() integrates the
+  ## ordered (direction, eta) and (direction, eta, eta) sensitivities only.
+  .cacheFormat <- 26L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.

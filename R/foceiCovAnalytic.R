@@ -2323,6 +2323,15 @@
   .mv <- tryCatch(rxode2::rxModelVars(s), error = function(e) NULL)
   is.null(.mv) || (is.list(.mv$indLin) && length(.mv$indLin) == 4L)
 }
+# Can the ll() outer model take the ordered (direction, eta) rectangle in place of the full grid?  rxode2's dose
+# jumps address it as a full grid; matExp()/indLin() keep their own layout and delay() has no outer model here.
+.foceiRectOk <- function(s) {
+  if (length(s$..delayedStates)) {
+    return(FALSE)
+  }
+  .mv <- tryCatch(rxode2::rxModelVars(s), error = function(e) NULL)
+  !is.null(.mv) && !(is.list(.mv$indLin) && length(.mv$indLin) == 4L)
+}
 # The directions among `dirs` that move a state: those some right-hand side, initial value or dosing
 # modifier reads.  The others (a residual-error parameter) have no state sensitivity at all.  All of `dirs`
 # when that cannot be told (linCmt(), a delay() and the like) or when no direction moves a state.
@@ -2583,15 +2592,18 @@
       # Name of a sensitivity state.  A direction that moves no state has none (zero).  In the symmetric
       # layout (.symL) each unordered set of directions is one state: a direction that is not an eta first,
       # then the etas in order (a theta-theta pair has no state and is never asked for).
+      # The rectangular layout (.rectL) keeps the etas in the order asked: x_ab and x_ba are both states.
       .symL <- FALSE
+      .rectL <- FALSE
       .sS <- function(.j, ...) {
         .d <- c(...)
-        if (.symL && length(.d) > 1L) {
+        if ((.symL || .rectL) && length(.d) > 1L) {
           .ie <- .d %in% .e3t
           if (sum(!.ie) > 1L) {
             stop("no symmetric sensitivity state for two non-eta directions", call. = FALSE)
           }
-          .d <- c(.d[!.ie], .d[.ie][order(match(.d[.ie], .e3t))])
+          .e <- .d[.ie]
+          .d <- c(.d[!.ie], if (.symL) .e[order(match(.e, .e3t))] else .e)
         } else {
           .d <- .pair2(.d)
         }
@@ -2721,9 +2733,9 @@
       }
       # Symmetric layout of the ll() chain-rule route: the gradient reads x, x_a for every state direction,
       # x_ab for (eta, any direction) and x_abc for (eta, eta, any direction), each unordered index once.  Taken
-      # when the build has none of the following, which keep the full ordered layout: a modeled dosing
-      # parameter (f/alag/rate/dur: their jump sensitivities address the ordered layout), a linCmt()
-      # carry, a delay(), mtime() or event-time variable, matExp()/indLin(), and a log-density that does not split.
+      # when the build has none of the following, which keep an ordered layout (.rectL below): a modeled dosing
+      # parameter (f/alag/rate/dur: their jump sensitivities address the ordered layout), linCmt(), a delay(),
+      # mtime() or event-time variable, matExp()/indLin(), and a log-density that does not split.
       .symL <- !is.null(.lapU) &&
         order >= 2L &&
         length(.e3t) > 0L &&
@@ -2732,8 +2744,17 @@
         !.foceiUsesLinCmt(ui) &&
         !length(.foceiAnalyticDoseVars(.s)) &&
         !.foceiSensExotic(.s)
+      # Otherwise (a modeled f/alag/rate/dur, mtime(), ...) the ordered rectangle (any direction, eta) and
+      # (any direction, eta, eta): no (theta, theta) pair, and rxode2's dose jumps address it as a full grid.
+      .rectL <- !.symL &&
+        !is.null(.lapU) &&
+        order >= 2L &&
+        length(.e3t) > 0L &&
+        length(.st) > 0L &&
+        is.null(.lcc) &&
+        .foceiRectOk(.s)
       # the ll() route reads no variance chain (rx_pred_ is the log-density), so it is not built
-      if (.symL) {
+      if (.symL || .rectL) {
         .rvar <- NULL
       }
       # 2nd order (model f-directions only): the expensive expansion.  order = 1 skips it
@@ -2742,6 +2763,8 @@
         character(0)
       } else if (.symL) {
         .nmRxSens(.s, .tDirs, .e3t, symmetric = TRUE)
+      } else if (.rectL) {
+        .nmRxSens(.s, .tDirs, .e3t)
       } else if (minimal) {
         # minimal grid: the gradient kernel reads only S_eta,dir, so integrate the eta x dir pairs
         # (eta-eta once, theta-eta once) instead of the full ordered d x d grid
@@ -2763,7 +2786,7 @@
       }
       # symmetric layout: only the pairs with an eta (a covariate direction counts as its eta) are needed;
       # a (theta, theta) pair has no state and no consumer
-      if (.symL) {
+      if (.symL || .rectL) {
         .effD <- function(.d) {
           vapply(.d, function(.x) if (is.null(.covMap[[.x]])) .x else .covMap[[.x]]$etaDir, "")
         }
@@ -2818,6 +2841,8 @@
           character(0)
         } else if (.symL) {
           .nmRxSens(.s, .tDirs, .e3t, .e3t, symmetric = TRUE)
+        } else if (.rectL) {
+          .nmRxSens(.s, .tDirs, .e3t, .e3t)
         } else {
           .nmRxSens(.s, .e3t, .e3t, c(.e3t, setdiff(.tDirs, .e3t)))
         }
