@@ -147,7 +147,7 @@ nmTest({
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
     # with the weights standing in for the labels: parallel 0.071/0.070/0.0273,
     # msaem 0.0192/0.0291/0.0288
-    .ref <- list(parallel = c(0.124, 0.121, 0.0315), msaem = c(0.0208, 0.0355, 0.0332))
+    .ref <- list(parallel = c(0.124, 0.121, 0.0315), msaem = c(0.0204, 0.0344, 0.0317))
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -168,5 +168,28 @@ nmTest({
       .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "add.sd"), "SE"])
       expect_equal(.se, .ref[[.m]], tolerance = 0.05, label = .m)
     }
+  })
+
+  test_that("msaem's label variance keeps its FIM positive definite (#2280)", {
+    skip_on_cran()
+    # the pooled posterior's label variance counted the chains' spread between
+    # modes twice; the information turned indefinite and fim fell back to linFim
+    .d <- .msaemSharedEtaData(2, 3.5, c(0.5, 1, 2, 4, 8, 12, 24), 0.3)
+    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
+    .fit <- suppressMessages(suppressWarnings(nlmixr2(
+      .mod,
+      .d,
+      "saem",
+      control = saemControl(
+        print = 0,
+        seed = 1,
+        calcTables = FALSE,
+        covMethod = "fim",
+        mixSampleMethod = "msaem",
+        mixProbMethod = "regularized"
+      )
+    )))
+    expect_equal(.fit$covMethod, "fim")
+    expect_true(all(is.finite(.fit$parFixedDf[c("tcl1", "tcl2", "add.sd"), "SE"])))
   })
 })
