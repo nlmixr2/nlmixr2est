@@ -1018,6 +1018,34 @@ nmTest({
     expect_true(all(eigen(.full, only.values = TRUE)$values > 0))
   })
 
+  test_that(".saemSpliceConditional() handles several rows, scales and NA rows (#2307)", {
+    .nm <- c("p1", "a", "b", "p2")
+    .sd <- c(1e5, 1, 2, 1e-4)
+    .cor <- matrix(c(1, 0.9, 0.2, 0.1, 0.9, 1, 0.3, 0.2, 0.2, 0.3, 1, 0.4, 0.1, 0.2, 0.4, 1), 4)
+    .src <- .cor * outer(.sd, .sd)
+    dimnames(.src) <- list(.nm, .nm)
+    .m <- c("p1", "p2")
+    .r <- c("b", "a")
+    .d <- sqrt(diag(.src[.m, .m]))
+    .cond <- .src[.r, .r] -
+      (.src[.r, .m] / rep(.d, each = 2)) %*% solve(.cor[c(1, 4), c(1, 4)], t(.src[.r, .m] / rep(.d, each = 2)))
+    .full <- .saemSpliceConditional(.cond, .src, .m)
+    expect_equal(.full[.nm, .nm], .src, tolerance = 1e-8)
+    # an NA (rank-deficient) source row is block-spliced; the rest keep their cross-terms
+    .na <- .src
+    .na["p2", ] <- .na[, "p2"] <- NA_real_
+    .full <- .saemSpliceConditional(.cond, .na, .m)
+    expect_true(all(is.finite(.full[c(.r, "p1"), c(.r, "p1")])))
+    expect_equal(.full[c(.r, "p1"), "p1"], .src[c(.r, "p1"), "p1"])
+    expect_equal(unname(.full["a", "p2"]), 0)
+    .na <- .src
+    .na["a", ] <- .na[, "a"] <- NA_real_
+    .full <- .saemSpliceConditional(.cond, .na, .m)
+    expect_equal(.full["a", "a"], .cond["a", "a"])
+    expect_equal(unname(.full["a", .m]), c(0, 0))
+    expect_equal(.full["b", .m], .src["b", .m])
+  })
+
   test_that("covMethod='sa'/'fim' keep a confounded phi0 theta's correlation (#2307)", {
     rxode2::rxWithSeed(42, {
       d <- data.frame(ID = rep(1:40, each = 6), TIME = rep(c(.5, 1, 2, 4, 8, 12), 40))
@@ -1037,6 +1065,8 @@ nmTest({
       # the mu-referenced theta's SE is marginal over lkm, not conditional on it
       expect_gt(sqrt(.f$cov["lvm", "lvm"]), 0.5 * sqrt(.f$cov["lkm", "lkm"]))
       expect_true(any(grepl("condition number is large", .f$runInfo)))
+      expect_true(any(grepl("highly correlated estimates: lvm/lkm", .f$runInfo)))
+      expect_equal(unname(.f$parFixedDf["lvm", "SE"]), sqrt(.f$cov["lvm", "lvm"]))
     }
   })
 })

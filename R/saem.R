@@ -1538,30 +1538,44 @@
 #' those rows on `.miss` from `.src` (`B = .src[r, m] .src[m, m]^-1`, zero for a
 #' row `.src` does not carry), the joint covariance is
 #' `[.cov + B S B', B S; S B', S]` with `S = .src[m, m]`: positive definite
-#' whenever `.cov` and `S` are, and its conditional block is `.cov` again.
+#' whenever `.cov` and `S` are, and its conditional block is `.cov` again.  A
+#' row `.src` reports as rank-deficient (`NA`) takes no part in `B` and is
+#' block-spliced as before.
 #' @param .cov covariance conditional on `.miss`
 #' @param .src covariance carrying the `.miss` rows and their cross-terms
 #' @param .miss names to splice in (all present in `.src`)
 #' @return `.cov` extended by the `.miss` rows, marginal over them
 #' @noRd
 .saemSpliceConditional <- function(.cov, .src, .miss) {
+  # a rank-deficient source row is all NA (.nlmixr2RobustCov()): block-splice it
+  .fin <- function(.n) .n[is.finite(diag(.src)[.n])]
+  .m <- .fin(.miss)
   .rn <- rownames(.cov)
-  .s <- .src[.miss, .miss, drop = FALSE]
-  .sInv <- tryCatch(solve(.s), error = function(e) NULL)
-  .r <- .rn[.rn %in% rownames(.src)]
-  if (is.null(.sInv) || !all(is.finite(.sInv)) || length(.r) == 0L) {
+  .r <- .fin(.rn[.rn %in% rownames(.src)])
+  .sInv <- NULL
+  if (length(.m) > 0L && length(.r) > 0L && all(is.finite(.src[.r, .m]))) {
+    .s <- .src[.m, .m, drop = FALSE]
+    .d <- sqrt(diag(.s))
+    .sInv <- tryCatch(solve(.s / outer(.d, .d)) / outer(.d, .d), error = function(e) NULL)
+  }
+  if (is.null(.sInv) || !all(is.finite(.sInv))) {
     return(.saemSpliceBlock(.cov, .src, .miss))
   }
-  .b <- matrix(0, length(.rn), length(.miss), dimnames = list(.rn, .miss))
-  .b[.r, ] <- .src[.r, .miss, drop = FALSE] %*% .sInv
+  .b <- matrix(0, length(.rn), length(.m), dimnames = list(.rn, .m))
+  .b[.r, ] <- .src[.r, .m, drop = FALSE] %*% .sInv
   .bs <- .b %*% .s
-  .fn <- c(.rn, .miss)
+  .fn <- c(.rn, .m)
   .full <- matrix(0, length(.fn), length(.fn), dimnames = list(.fn, .fn))
   .full[.rn, .rn] <- .cov + .bs %*% t(.b)
-  .full[.rn, .miss] <- .bs
-  .full[.miss, .rn] <- t(.bs)
-  .full[.miss, .miss] <- .s
-  (.full + t(.full)) / 2
+  .full[.rn, .m] <- .bs
+  .full[.m, .rn] <- t(.bs)
+  .full[.m, .m] <- .s
+  .full <- (.full + t(.full)) / 2
+  .rest <- setdiff(.miss, .m)
+  if (length(.rest) > 0L) {
+    .full <- .saemSpliceBlock(.full, .src, .rest)
+  }
+  .full
 }
 #' Append parameters a SAEM covariance does not have as their own block
 #'
