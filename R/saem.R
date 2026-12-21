@@ -1619,8 +1619,8 @@
   .full <- matrix(0, length(.fn), length(.fn), dimnames = list(.fn, .fn))
   .full[.rn, .rn] <- .cov
   .full[.miss, .miss] <- .src[.miss, .miss, drop = FALSE]
-  # an NA source row stays a whole NA row (.foceiDropMalformedCov())
-  .saemCovNaRows(.full, .miss[!is.finite(diag(.src)[.miss])])
+  # an NA row stays a whole NA row (.foceiDropMalformedCov())
+  .saemCovNaRows(.full, .fn[!is.finite(diag(.full))])
 }
 #' Mark covariance rows as unidentified
 #' @param .cov covariance
@@ -1635,17 +1635,19 @@
 }
 #' Thetas the linearized FIM ties across the mu-referenced/phi0 split
 #'
-#' A theta that is identified within its own group (the mu-referenced thetas
-#' `.p`, or the thetas without an eta `.m`) but not once the other group is
-#' added has no SE: the analytic covariance of `.p` is conditional on `.m`, so
-#' it would report the SE as if the theta it is tied with were known.
-#' Identified means the column of the linearized design keeps more than
-#' `.tol` of its norm after projecting out the others, as in `qr()`.
+#' The null space of the linearized design (unit columns, singular values at
+#' most `.tol`, the scale of `qr()`'s rank tolerance) less its directions within
+#' one group (the mu-referenced thetas `.p`, or the thetas without an eta `.m`)
+#' leaves the ties that cross the split.  A theta loading on one has no SE: the
+#' analytic covariance of `.p` is conditional on `.m`, so it would report the SE
+#' as if the theta it is tied with were known.  A tie within one group stays
+#' linFim's own (it marks one of the thetas `NA`).
 #' @param .linR R factor of the linearized design (same column cross-products),
 #'   columns named by theta, or `NULL`
 #' @param .p mu-referenced theta names
 #' @param .m theta names without an eta
-#' @param .tol relative residual norm below which a column is unidentified
+#' @param .tol singular value of the unit-column design at or below which a
+#'   direction is unidentified
 #' @return names of the tied thetas
 #' @noRd
 .saemCrossTied <- function(.linR, .p, .m, .tol = 1e-7) {
@@ -1657,23 +1659,30 @@
   if (length(.p) == 0L || length(.m) == 0L) {
     return(character(0))
   }
-  .res <- function(.d, .s) {
-    .x <- .linR[, .d]
-    .nx <- sqrt(sum(.x^2))
-    if (length(.s) == 0L || .nx == 0) {
-      return(if (.nx == 0) 0 else 1)
+  .nm <- c(.p, .m)
+  .x <- .linR[, .nm, drop = FALSE]
+  .n <- sqrt(colSums(.x^2))
+  .x <- sweep(.x, 2L, ifelse(.n > 0, .n, 1), "/")
+  .null <- function(.cols) {
+    .v <- matrix(0, length(.nm), 0L)
+    .sv <- svd(.x[, .cols, drop = FALSE], nu = 0L, nv = length(.cols))
+    .d <- c(.sv$d, rep(0, length(.cols) - length(.sv$d)))
+    .z <- .sv$v[, .d <= .tol, drop = FALSE]
+    if (ncol(.z) > 0L) {
+      .v <- matrix(0, length(.nm), ncol(.z))
+      .v[match(.cols, .nm), ] <- .z
     }
-    .q <- qr(.linR[, .s, drop = FALSE], tol = .tol)
-    sqrt(sum(qr.resid(.q, .x)^2)) / .nx
+    .v
   }
-  .tied <- function(.d, .own, .other) {
-    .own <- setdiff(.own, .d)
-    .res(.d, .own) > .tol && .res(.d, c(.own, .other)) <= .tol
+  .all <- .null(.nm)
+  if (ncol(.all) == 0L) {
+    return(character(0))
   }
-  c(
-    .p[vapply(.p, .tied, logical(1), .own = .p, .other = .m)],
-    .m[vapply(.m, .tied, logical(1), .own = .m, .other = .p)]
-  )
+  .w <- cbind(.null(.p), .null(.m)) # orthonormal: the two groups do not overlap
+  .c <- .all - .w %*% crossprod(.w, .all)
+  .cs <- svd(.c)
+  .u <- .cs$u[, .cs$d > 1e-4, drop = FALSE]
+  .nm[rowSums(.u^2) > 1e-8]
 }
 #' The linearized FIM's variance block (blocB), or `NULL`
 #'
@@ -1795,7 +1804,7 @@
     .full[.th, .th] <- .cov[.th, .th, drop = FALSE]
   }
   .full[.vn, .vn] <- .vc
-  .full
+  .saemCovNaRows(.full, .fn[!is.finite(diag(.full))])
 }
 
 #' Calculate the covariance term
@@ -2101,6 +2110,7 @@
     .full <- matrix(0, length(.fn), length(.fn), dimnames = list(.fn, .fn))
     .full[.ini, .ini] <- env$cov
     .full[.vn, .vn] <- .vc
+    .full <- .saemCovNaRows(.full, .fn[!is.finite(diag(.full))])
     # two-level IOV: the K per-occasion columns are ONE variance, so they
     # appear K times here under their internal `om.rx.<iov>.<k>` names.
     # Contract them (no-op when the fit did not take that path).
@@ -2370,7 +2380,8 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
     .m,
     what = .covFullName(.m),
     stash = FALSE,
-    refresh = "missing"
+    refresh = "missing",
+    partial = TRUE
   )
   invisible()
 }

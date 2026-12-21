@@ -1101,6 +1101,31 @@ nmTest({
     # p = a + b: a mu-referenced and a phi0 theta, so a, p and b are all tied
     expect_setequal(.saemCrossTied(.r, c("a", "k"), c("p", "b")), c("a", "p", "b"))
     expect_identical(.saemCrossTied(NULL, "a", "p"), character(0))
+    # a cross tie is found when a group also ties within itself: t1 = t2 = a
+    .x3 <- .x
+    colnames(.x3) <- c("t1", "t2", "a", "k")
+    .x3[, "t2"] <- .x3[, "t1"]
+    .x3[, "a"] <- .x3[, "t1"]
+    expect_setequal(.saemCrossTied(.saemLinR(.x3), c("a", "k"), c("t1", "t2")), c("t1", "t2", "a"))
+    # ... and not when the within-group tie is all there is
+    .x3[, "a"] <- .x[, "k"] + 0.5 * .x[, "b"]
+    expect_identical(.saemCrossTied(.saemLinR(.x3), c("a", "k"), c("t1", "t2")), character(0))
+  })
+
+  test_that("splices and installs keep unidentified rows whole NA rows (#2326)", {
+    .nm <- c("a", "k")
+    .cov <- matrix(c(NA, NA, NA, 1), 2, dimnames = list(.nm, .nm))
+    .src <- matrix(2, 1, 1, dimnames = list("s", "s"))
+    .full <- .saemSpliceBlock(.cov, .src, "s")
+    expect_true(all(is.na(.full["a", ])) && all(is.na(.full[, "a"])))
+    expect_equal(.full[c("k", "s"), c("k", "s")], diag(c(1, 2)), ignore_attr = TRUE)
+    .g <- .covGuardPartial(.full)
+    expect_true(.g$ok)
+    expect_true(all(is.na(.g$cov["a", ])))
+    expect_false(.covGuard(.full)$ok)
+    .bad <- .full
+    .bad["a", "k"] <- .bad["k", "a"] <- 0
+    expect_false(.covGuardPartial(.bad)$ok)
   })
 
   test_that(".saemSpliceConditional() gives tied thetas whole NA rows (#2326)", {
@@ -1145,16 +1170,44 @@ nmTest({
       ini({ tsh <- 4; a <- 3; tk <- 1; eta.a ~ 1; add.sd <- 0.5 })
       model({ ap <- a + eta.a; y <- tsh + ap + tk * XX; y ~ add(add.sd) })
     }
+    # a tie within the thetas without an eta as well, and a combined residual
+    # (spliced from linFim's variance block)
+    m3 <- function() {
+      ini({ t1 <- 2; t2 <- 2; a <- 3; tk <- 1; eta.a ~ 1; add.sd <- 0.5; prop.sd <- 0.01 })
+      model({ ap <- a + eta.a; y <- ap + t1 + t2 + tk * XX; y ~ add(add.sd) + prop(prop.sd) })
+    }
+    # a correlated Omega (the whole variance block from linFim)
+    m4 <- function() {
+      ini({ tsh <- 4; a <- 3; tk <- 1; eta.a + eta.k ~ c(1, 0.01, 0.1); add.sd <- 0.5 })
+      model({ ap <- a + eta.a; k <- tk + eta.k; y <- tsh + ap + k * XX; y ~ add(add.sd) })
+    }
+    .chk <- function(.mod, .m, .tied, .res) {
+      .f <- .nlmixr(.mod, d, est = "saem", control = saemControl(print = 0, seed = 1L, covMethod = .m))
+      expect_equal(.f$covMethod, .m)
+      expect_true(is.matrix(.f$cov))
+      expect_true(all(is.na(.f$cov[.tied, ])) && all(is.na(.f$cov[, .tied])))
+      expect_true(all(is.na(.f$parFixedDf[.tied, "SE"])))
+      expect_equal(unname(.f$parFixedDf["tk", "SE"]), sqrt(.f$cov["tk", "tk"]))
+      # the full covariance is installed, with its variance rows
+      expect_true(all(c("om.eta.a", .res) %in% rownames(.f$cov)))
+      expect_true(all(is.finite(.f$parFixedDf[.res, "SE"])))
+      expect_false(any(grepl("is not finite", .f$runInfo)))
+      .note <- paste0("no SE for thetas tied to one without an eta: ", paste(sort(.tied), collapse = ", "))
+      expect_true(any(grepl(.note, .f$runInfo, fixed = TRUE)))
+    }
     for (.mod in list(m1, m2)) {
       for (.m in c("sa", "fim")) {
-        .f <- .nlmixr(.mod, d, est = "saem", control = saemControl(print = 0, seed = 1L, covMethod = .m))
-        expect_equal(.f$covMethod, .m)
-        expect_true(is.matrix(.f$cov))
-        expect_true(all(is.na(.f$cov[c("a", "tsh"), ])))
-        expect_true(all(is.na(.f$parFixedDf[c("a", "tsh"), "SE"])))
-        expect_equal(unname(.f$parFixedDf["tk", "SE"]), sqrt(.f$cov["tk", "tk"]))
-        expect_true(any(grepl("no SE for thetas tied to one without an eta: a, tsh", .f$runInfo, fixed = TRUE)))
+        .chk(.mod, .m, c("a", "tsh"), "add.sd")
       }
     }
+    .chk(m3, "sa", c("a", "t1", "t2"), c("add.sd", "prop.sd"))
+    .chk(m4, "sa", c("a", "tsh"), "add.sd")
+    # linFim's own full covariance keeps the row it pivoted out a whole NA row
+    .f <- .nlmixr(m2, d, est = "saem", control = saemControl(print = 0, seed = 1L, covMethod = "linFim"))
+    expect_equal(.f$covMethod, "linFim")
+    expect_true("add.sd" %in% rownames(.f$cov))
+    expect_true(all(is.na(.f$cov["a", ])) && all(is.na(.f$cov[, "a"])))
+    expect_true(is.finite(.f$parFixedDf["add.sd", "SE"]))
+    expect_false(any(grepl("is not finite", .f$runInfo)))
   })
 })

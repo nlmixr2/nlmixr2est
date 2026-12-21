@@ -1631,8 +1631,8 @@
   standard error that was far too small, and the condition-number and
   correlation notes did not fire (#2307).
 - `est = "saem"` with `covMethod = "sa"` or `"fim"` now gives no standard
-  error to a theta the linearized FIM ties with a theta that has no eta, and
-  notes it.  The tied mu-referenced theta used to keep a standard error that
+  error to a theta that the linearized FIM cannot separate, to its rank
+  tolerance, from a theta with no eta, and notes it.  The tied mu-referenced theta used to keep a standard error that
   was too small, and a tied theta without an eta that the linearized FIM left
   out made the whole covariance unusable (#2326).
 - `est = "saem"` with `covMethod = "sa"` no longer gives standard errors that

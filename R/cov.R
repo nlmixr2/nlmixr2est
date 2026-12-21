@@ -325,6 +325,33 @@
   .ret
 }
 
+#' `.covGuard()` for a covariance that may mark unidentified parameters
+#'
+#' A whole `NA` row and column (`.nlmixr2RobustCov()`) is kept; the identified
+#' block must pass `.covGuard()`.
+#' @inheritParams .covGuard
+#' @return as `.covGuard()`, with `cov` keeping its `NA` rows
+#' @noRd
+.covGuardPartial <- function(cov, tol = 1e-6) {
+  if (!is.matrix(cov) || !is.numeric(cov) || nrow(cov) != ncol(cov)) {
+    return(.covGuard(cov, tol))
+  }
+  .bad <- which(is.na(diag(cov)))
+  if (length(.bad) == 0L) {
+    return(.covGuard(cov, tol))
+  }
+  .good <- setdiff(seq_len(nrow(cov)), .bad)
+  if (length(.good) == 0L || !all(is.na(cov[.bad, ])) || !all(is.na(cov[, .bad]))) {
+    return(list(ok = FALSE, cov = NULL, ev = NULL, reason = "is not finite"))
+  }
+  .g <- .covGuard(cov[.good, .good, drop = FALSE], tol)
+  if (.g$ok) {
+    cov[.good, .good] <- .g$cov
+    .g$cov <- cov
+  }
+  .g
+}
+
 # Relative floors below which an eigenvalue of the unit-free matrix, or a
 # diagonal entry of the matrix as given (whose scale spans the parameters' own),
 # counts as zero
@@ -477,6 +504,8 @@
 #'   one) or "none"
 #' @param mixAppend append the mixture-proportion block (`.mixCovAppendBlock()`)
 #'   before the SEs are refreshed
+#' @param partial accept whole `NA` rows for unidentified parameters
+#'   (`.covGuardPartial()`)
 #' @return invisibly `TRUE` when installed, else `FALSE` with a "reason" attribute
 #' @noRd
 .covInstall <- function(
@@ -488,9 +517,10 @@
   stash = TRUE,
   extras = NULL,
   refresh = "all",
-  mixAppend = FALSE
+  mixAppend = FALSE,
+  partial = FALSE
 ) {
-  .g <- .covGuard(cov)
+  .g <- if (partial) .covGuardPartial(cov) else .covGuard(cov)
   if (!.g$ok) {
     if (warn) {
       .covRejectWarn(env, what, .g$reason)
