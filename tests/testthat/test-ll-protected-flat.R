@@ -295,4 +295,87 @@ nmTest({
     expect_equal(.g$gradient, .g2$gradient, tolerance = 1e-6)
     expect_equal(.c$fit$eta$eta.l, .f2$eta$eta.l, tolerance = 1e-6)
   })
+
+  # A lag()ged value or a tte() endpoint (#2256): the probe steps a lagged value along its eta
+  # sensitivity.  The analytic outer gradient declines these models, so the guard keeps the inner mode
+  # and the objective those without the frozen rows.
+  .countData <- function(n, seed) {
+    .t <- 1:8
+    .d <- data.frame(ID = rep(seq_len(n), each = length(.t)), TIME = rep(.t, n), EVID = 0L)
+    .d$ON <- as.integer(.d$TIME <= 4)
+    .d$DV <- rxode2::rxWithSeed(seed, rxode2::rxpois(2, n = nrow(.d)))
+    .d$DV[.d$ON == 0] <- 1
+    .d
+  }
+  # the objective at tl, without and with the frozen rows
+  .objPair <- function(model, d, d2, tl) {
+    .o <- function(dat) {
+      suppressMessages(suppressWarnings(nlmixr2(rxode2::ini(model, tl = tl), dat, "laplace", .ctl())))$objective
+    }
+    .o(d) - .o(d2)
+  }
+
+  # DV * log(mu) is frozen once the exposure is off, while symengine's d/d eta.l of it is DV; the
+  # lagged term is off there too
+  .poisLag <- function() {
+    ini({
+      tl <- 0.5
+      eta.l ~ 0.2
+    })
+    model({
+      mu <- exp(tl + eta.l) * ON
+      lam <- mu
+      ll(err) ~ DV * log(mu) - mu - lgamma(DV + 1) - 0.1 * ON * lag0(lam, 1)
+    })
+  }
+
+  test_that("an ll() row frozen along an eta is a constant beside a lag()ged value", {
+    skip_on_cran()
+    .d <- .countData(20L, 7)
+    .d2 <- .d[.d$ON == 1, ]
+    .c <- .capFit(.poisLag, .d)
+    expect_equal(.guarded(.c$lhs, "rx_llflat_ETA_1__"), "inner")
+    .f2 <- suppressMessages(suppressWarnings(nlmixr2(.poisLag, .d2, "laplace", .ctl())))
+    expect_equal(.c$fit$eta$eta.l, .f2$eta$eta.l, tolerance = 1e-6)
+    expect_equal(.objPair(.poisLag, .d, .d2, 0.4), .objPair(.poisLag, .d, .d2, 0.6), tolerance = 1e-6)
+  })
+
+  # the same count rows beside a tte() endpoint sharing the eta
+  .poisTte <- function() {
+    ini({
+      tl <- 0.5
+      th <- -1.5
+      eta.l ~ 0.2
+    })
+    model({
+      lam <- exp(tl + eta.l) * ON
+      haz <- exp(th + eta.l)
+      ll(cnt) ~ DV * log(lam) - lam - lgamma(DV + 1)
+      ev ~ tte(haz)
+    })
+  }
+
+  test_that("an ll() row frozen along an eta is a constant beside a tte() endpoint", {
+    skip_on_cran()
+    skip_if_not(.nlmixr2estRxode2HasTte(), "rxode2 without tte() endpoints")
+    .n <- 30L
+    .c <- .countData(.n, 7)
+    .c$EVID <- NULL
+    .c$DVID <- 1L
+    .e <- do.call(
+      rbind,
+      lapply(seq_len(.n), function(.i) {
+        .te <- rxode2::rxWithSeed(100 + .i, rxode2::rxexp(0.2, n = 1))
+        data.frame(ID = .i, TIME = c(0, min(.te, 8)), DVID = 2L, ON = 1L, DV = c(0, as.numeric(.te < 8)))
+      })
+    )
+    .d <- rbind(.c[, names(.e)], .e)
+    .d <- .d[order(.d$ID, .d$TIME, .d$DVID), ]
+    .d2 <- .d[!(.d$DVID == 1L & .d$ON == 0L), ]
+    .cf <- .capFit(.poisTte, .d)
+    expect_equal(.guarded(.cf$lhs, "rx_llflat_ETA_1__"), "inner")
+    .f2 <- suppressMessages(suppressWarnings(nlmixr2(.poisTte, .d2, "laplace", .ctl())))
+    expect_equal(.cf$fit$eta$eta.l, .f2$eta$eta.l, tolerance = 1e-6)
+    expect_equal(.objPair(.poisTte, .d, .d2, 0.4), .objPair(.poisTte, .d, .d2, 0.6), tolerance = 1e-6)
+  })
 })
