@@ -68,6 +68,21 @@ nmTest({
     )
   }
 
+  # fit, with the output columns of every model it compiles (the bundle cache dropped so all are built)
+  .capFit <- function(model, dat) {
+    .ui <- rxode2::.copyUi(rxode2::rxode2(model))
+    assign("control", .ctl(), envir = .ui)
+    unlink(.ui$foceiModelCache)
+    .lhs <- character(0)
+    .orig <- .nlmixr2estRxode2
+    local_mocked_bindings(.nlmixr2estRxode2 = function(model, ...) {
+      .m <- .orig(model, ...)
+      .lhs <<- c(.lhs, rxode2::rxModelVars(.m)$lhs)
+      .m
+    })
+    list(fit = suppressMessages(suppressWarnings(nlmixr2(model, dat, "laplace", .ctl()))), lhs = .lhs)
+  }
+
   test_that("an ll() row at a zero prediction is a constant of the Laplace objective", {
     skip_on_cran()
     .d <- nlmixr2data::theo_sd
@@ -134,7 +149,10 @@ nmTest({
     .o <- .d$EVID == 0
     .d$DV[.o] <- 0
     .d$DV[.o & .d$TIME > 0.5 & .d$TIME < 4 & .d$ID %% 2 == 0] <- 1
-    .f <- suppressMessages(suppressWarnings(nlmixr2(.tte, .d, "laplace", .ctl())))
+    .c <- .capFit(.tte, .d)
+    .f <- .c$fit
+    # the guards are there (inner, 2nd-order and outer models), and stay off the rows that move
+    expect_true(all(c("rx_llflat_ETA_1__", "rx_llflat_ETA_2__", "rx_llflat_THETA_1__") %in% .c$lhs))
     .th <- .f$theta * 1.02
     .om <- .f$omega * 1.1
     .g <- nlmixr2ObjGrad(.f, theta = .th, omega = .om)
@@ -188,5 +206,40 @@ nmTest({
     expect_gt(attr(.g, "nAnalyticGradDirect"), 0L)
     expect_equal(.g$gradient, .g2$gradient, tolerance = 1e-6)
     expect_equal(.f$eta$eta.l, .f2$eta$eta.l, tolerance = 1e-6)
+  })
+
+  # The same with a spurious curvature: d/d eta.l of DV * log((1 + exp(tl + eta.l)) * ON) is
+  # DV * e / (1 + e) once symengine cancels ON, so the 2nd- and 3rd-order guards are needed as well.
+  .poisCurv <- function() {
+    ini({
+      tl <- 0.5
+      eta.l ~ 0.2
+    })
+    model({
+      l <- tl + eta.l
+      lam <- (1 + exp(l)) * ON
+      ll(err) ~ DV * log(lam) - lam - lgamma(DV + 1)
+    })
+  }
+
+  test_that("an ll() row frozen along an eta has no eta curvature either", {
+    skip_on_cran()
+    .n <- 20L
+    .t <- 1:8
+    .d <- data.frame(ID = rep(seq_len(.n), each = length(.t)), TIME = rep(.t, .n), EVID = 0L)
+    .d$ON <- as.integer(.d$TIME <= 4)
+    .d$DV <- rxode2::rxWithSeed(11, rxode2::rxpois(3, n = nrow(.d)))
+    .d$DV[.d$ON == 0] <- 2
+    .d2 <- .d[.d$ON == 1, ]
+    .c <- .capFit(.poisCurv, .d)
+    expect_true("rx_llflat_ETA_1__" %in% .c$lhs)
+    .f2 <- suppressMessages(suppressWarnings(nlmixr2(.poisCurv, .d2, "laplace", .ctl())))
+    .th <- .f2$theta * 1.02
+    .om <- .f2$omega * 1.1
+    .g <- nlmixr2ObjGrad(.c$fit, theta = .th, omega = .om)
+    .g2 <- nlmixr2ObjGrad(.f2, theta = .th, omega = .om)
+    expect_gt(attr(.g, "nAnalyticGradDirect"), 0L)
+    expect_equal(.g$gradient, .g2$gradient, tolerance = 1e-6)
+    expect_equal(.c$fit$eta$eta.l, .f2$eta$eta.l, tolerance = 1e-6)
   })
 })

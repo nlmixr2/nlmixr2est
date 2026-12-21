@@ -72,7 +72,8 @@
 #' @return character vector of lines
 #' @noRd
 .foceiLlFlatInner <- function(s) {
-  if (!isTRUE(s$..llFlatOn) || is.null(s$..maxEta) || s$..maxEta < 1L) {
+  # the probe cannot step a lag()ged value, so a model with one gets no guards
+  if (!isTRUE(s$..llFlatOn) || is.null(s$..maxEta) || s$..maxEta < 1L || length(s$..laggedVars) > 0L) {
     return(character(0))
   }
   .foceiLlFlatLines(
