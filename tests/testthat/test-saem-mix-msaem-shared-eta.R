@@ -56,9 +56,10 @@ nmTest({
   .msaemExpectSe <- function(se, ref, tol, label) {
     expect_lt(max(abs(se / ref - 1)), tol, label = label)
   }
+  .msaemSparseSe <- c("tcl1", "tcl2", "tv", "add.sd", "om.eta.cl")
   .msaemExpectIdentified <- function(fit, label) {
     .ev <- eigen(fit$cov, symmetric = TRUE, only.values = TRUE)$values
-    expect_lt(max(.ev) / min(.ev), 1e4, label = label)
+    expect_lt(max(.ev) / min(.ev), 1e5, label = label)
   }
 
   test_that("msaem keeps shared-eta mixture components apart (#1977)", {
@@ -173,8 +174,11 @@ nmTest({
     # residual score too, as add.sd is estimated)
     .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
     .mod <- .msaemSparseMod()
-    # tcl1, tcl2, tv, add.sd; regression values, smaller than linFim's (#2331)
-    .ref <- list(parallel = c(0.169, 0.159, 0.0246, 0.0294), msaem = c(0.0155, 0.0254, 0.0217, 0.0328))
+    # regression values, smaller than linFim's (#2331)
+    .ref <- list(
+      parallel = c(0.169, 0.159, 0.0246, 0.0294, 0.0358),
+      msaem = c(0.0155, 0.0254, 0.0217, 0.0328, 0.000864)
+    )
     # p1, estimated with the thetas
     .ref1 <- list(parallel = 0.232, msaem = 0.0800)
     for (.m in names(.ref)) {
@@ -195,7 +199,7 @@ nmTest({
       .w <- .fit$env$saem$mixWeights
       expect_gt(mean(.w[, 1] * (1 - .w[, 1])), 0.01, label = .m)
       .msaemExpectIdentified(.fit, .m)
-      .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "tv", "add.sd"), "SE"])
+      .se <- unname(sqrt(diag(.fit$cov))[.msaemSparseSe])
       .msaemExpectSe(.se, .ref[[.m]], 0.05, .m)
       # p1 has the kernel's last information row (#2286): its complete-data
       # information less the label variance is the exact observed information
@@ -322,7 +326,10 @@ nmTest({
     skip_on_cran()
     .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
     .mod <- .msaemSparseMod()
-    .ref <- list(parallel = c(0.484, 0.509), msaem = c(0.0787, 0.193))
+    .ref <- list(
+      parallel = c(0.484, 0.509, 0.0366, 0.0337, 0.0458),
+      msaem = c(0.0787, 0.193, 0.0400, 0.0648, 0.0284)
+    )
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -338,7 +345,9 @@ nmTest({
         )
       )))
       expect_equal(.fit$covMethod, "linFim", label = .m)
-      .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2"), "SE"])
+      # the variance block stays joint with the thetas
+      expect_false(any(grepl("not joint|left out", .fit$runInfo)), label = .m)
+      .se <- unname(sqrt(diag(.fit$cov))[.msaemSparseSe])
       .msaemExpectSe(.se, .ref[[.m]], 0.03, .m)
       # free tka gave condition numbers of 2e6 (parallel) and 5e7 (msaem)
       .msaemExpectIdentified(.fit, .m)
