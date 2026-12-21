@@ -1262,10 +1262,15 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 #' @noRd
 .saemLinFimLabelVar <- function(w, pk) {
   .M <- NULL
+  .skip <- FALSE
   for (i in seq_len(nrow(w))) {
     .s <- lapply(pk, function(.p) .p[[i]]$s)
     .wi <- w[i, ]
-    if (any(vapply(.s, is.null, logical(1))) || sum(.wi) <= 0) {
+    if (sum(.wi) <= 0) {
+      next
+    }
+    if (any(vapply(.s, is.null, logical(1)))) {
+      .skip <- .skip || max(.wi) < sum(.wi)
       next
     }
     .wi <- .wi / sum(.wi)
@@ -1273,6 +1278,9 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
     .d <- .s - drop(.s %*% .wi)
     .Mi <- .d %*% (.wi * t(.d))
     .M <- if (is.null(.M)) .Mi else .M + .Mi
+  }
+  if (.skip) {
+    .covWarn("linFim label variance left out for subjects with ll() rows")
   }
   .M
 }
@@ -1283,7 +1291,7 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 #' @param labelVar `.saemLinFimLabelVar()`
 #' @param cov `.nlmixr2RobustCov(X)`, whose `NA` rows mark unidentified thetas
 #' @return the covariance of the identified thetas from `X'X - labelVar`, or
-#'   `cov` when that cannot be inverted
+#'   `cov` when that is not positive definite
 #' @noRd
 .saemLinFimLabelCov <- function(X, labelVar, cov) {
   .keep <- which(!is.na(diag(cov)))
@@ -1291,12 +1299,12 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
     return(cov)
   }
   .info <- crossprod(X[, .keep, drop = FALSE]) - labelVar[.keep, .keep, drop = FALSE]
-  .inv <- tryCatch(solve(.info), error = function(e) NULL)
-  if (is.null(.inv) || !all(is.finite(.inv))) {
-    .covWarn("linFim label variance left out: information not invertible")
+  .ch <- tryCatch(chol(.info), error = function(e) NULL)
+  if (is.null(.ch) || !all(is.finite(.ch))) {
+    .covWarn("linFim label variance left out: information not positive definite")
     return(cov)
   }
-  cov[.keep, .keep] <- .inv
+  cov[.keep, .keep] <- chol2inv(.ch)
   cov
 }
 
@@ -1380,6 +1388,7 @@ calc.COV <- function(fit0) {
   .anyLL <- any(.isLL)
   .iOmega <- if (.anyLL) solve(omega) else NULL
   # a mixture's label variance needs each subject's linearized score
+  .muPhi <- fit$mprior_phi
   .yT <- if (!is.null(.mixW)) {
     .Call(`_nlmixr2est_powerD`, saem.cfg$y, lambda, as.integer(yj), as.double(low), as.double(hi))
   }
@@ -1473,7 +1482,10 @@ calc.COV <- function(fit0) {
     DF <- (f1 - f0) / dphi[id, ]
     g <- .saemResidSd(f0s, ares, bres, cfg$resW, f0, cres, addProp, propT, .propZero)
     .d2LL <- if (.anyLL) .saemLlObsHess(dopred, cfg, hat.phi, id, nphi) else NULL
-    .res <- if (!is.null(.yT)) .yT - f0
+    # the linearized model's residual at eta = 0, f0 - DF (hat.phi - mu)
+    .res <- if (!is.null(.yT)) {
+      .yT - f0 + rowSums(DF[, i1, drop = FALSE] * (hat.phi - .muPhi)[id, i1, drop = FALSE])
+    }
     .base0 <- .saemPropFactor(ifelse(rep_len(propT, length(f0s)) == 1, f0, f0s), .propZero)
     .fac0 <- .base0^cres
     .logBase0 <- ifelse(.base0 > 0, log(.base0), 0) # base^c*log(base) -> 0 at a zero prediction
