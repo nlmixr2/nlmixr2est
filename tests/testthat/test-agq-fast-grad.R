@@ -352,22 +352,21 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
+    # rxode2 must group a Subs() replacement (B/v with v = a*b) (rxode2 e5ba467cd, not yet on main)
+    skip_if(
+      !identical(rxode2::rxFromSE("Subs(x/v, v, a*b)"), "x/(a*b)"),
+      "installed rxode2 lacks the Subs() grouping fix"
+    )
     for (.n in c(1L, 3L)) {
-      .gl <- .foceiGradDirect(suppressMessages(nlmixr2(
-        .lin,
-        nlmixr2data::theo_sd,
-        "agq",
-        .ctl(nAGQ = .n, fast = TRUE, sigdig = 7)
-      )))
-      .go <- .foceiGradDirect(suppressMessages(nlmixr2(
-        .ode,
-        nlmixr2data::theo_sd,
-        "agq",
-        .ctl(nAGQ = .n, fast = TRUE, sigdig = 7)
-      )))
-      expect_false(is.null(.gl))
-      expect_false(is.null(.go))
-      expect_equal(unname(.gl), unname(.go), tolerance = 1e-4)
+      .fl <- suppressMessages(nlmixr2(.lin, nlmixr2data::theo_sd, "agq", .ctl(nAGQ = .n, fast = TRUE, sigdig = 7)))
+      .fo <- suppressMessages(nlmixr2(.ode, nlmixr2data::theo_sd, "agq", .ctl(nAGQ = .n, fast = TRUE, sigdig = 7)))
+      .gl <- nlmixr2ObjGrad(.fl)
+      .go <- nlmixr2ObjGrad(.fo)
+      expect_gt(attr(.gl, "nAnalyticGradDirect"), 0)
+      expect_gt(attr(.go, "nAnalyticGradDirect"), 0)
+      expect_equal(names(.gl$gradient), names(.go$gradient))
+      # per element: expect_equal's mean relative difference would hide one wrong component
+      expect_true(all(abs(.gl$gradient - .go$gradient) <= 1e-4 * pmax(abs(.go$gradient), 1)))
     }
   })
 })
