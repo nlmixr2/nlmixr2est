@@ -160,4 +160,11 @@ nmTest({
     .inner <- rxode2::rxModelVars("rx_pred_=1;rx_pred_f_=1;rx_r_=1")
     expect_null(.foceiUnifyAliases(.inner, "param(a);rx_predf_=1;rx_rvarf_=1", character(0)))
   })
+  test_that("the unified model serves the inner solves only with the inner outputs in one run, in order", {
+    .inner <- rxode2::rxModelVars("param(a);rx_pred_=a;rx_r_=a")
+    expect_true(.foceiUnifyLhsOk("param(a);rx_predf_=a;rx_pred_=a;rx_r_=a", .inner))
+    expect_false(.foceiUnifyLhsOk("param(a);rx_r_=a;rx_pred_=a", .inner))
+    expect_false(.foceiUnifyLhsOk("param(a);rx_pred_=a;rx_predf_=a;rx_r_=a", .inner))
+    expect_false(.foceiUnifyLhsOk("param(a);rx_pred_=a", .inner))
+  })
 })

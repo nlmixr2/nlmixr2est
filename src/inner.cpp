@@ -9900,6 +9900,7 @@ static void loadGradPooledSetupHsAdj(List st, FoceiGradPooledSetup &G) {
 }
 static void loadGradPooledSetupList(List st) {
   _gradPooled.clear();
+  _gradPooledHs.clear();   // the sweep view is rebuilt below only for a setup that loads
   if (!st.containsElementNamed("cols")) return;
   List cols = as<List>(st["cols"]);
   FoceiGradPooledSetup &G = _gradPooled;
@@ -9937,11 +9938,11 @@ static void loadGradPooledSetupList(List st) {
   // The (f,R) kernels contract a variance model; an ll() endpoint has none, because its
   // rx_pred_ IS the per-observation log density.  So hasR is required for every shape
   // EXCEPT ll(), where demanding it is what used to reject those fits outright.
-  if (!G.isLL && !G.hasR) return;
+  if (!G.isLL && !G.hasR) { G.hsOwn = false; return; }
   // AGQ nodes solve a 1st-order sibling model; without its map there is nothing to read
   // them through, and falling back to the order-2 model is a decision for the R setup
   // (which emits colsNode = cols in that case), not something to paper over here.
-  if (G.nAGQ > 1 && !G.hasNode) return;
+  if (G.nAGQ > 1 && !G.hasNode) { G.hsOwn = false; return; }
   G.ok = true;
   gradPooledHsViewBuild(G);
 }
@@ -25179,8 +25180,13 @@ static bool gradDirectKernelShared(const FoceiGradPooledSetup &G, const std::vec
                                    const arma::mat &ebes, const arma::mat &Oi, const arma::cube &dOiEst,
                                    const arma::vec &tr28, int cores, int nKer, arma::vec &gv, arma::cube &etaP) {
   const FoceiGradPooledSetup &Gk = gradShareView();
+  const int site0 = op_focei.adjRefusedSite, first0 = op_focei.firstDeclineSite;
   if (gradDirectKernel(Gk, thv, ebes, Oi, dOiEst, tr28, cores, nKer, gv, etaP)) return true;
-  return &Gk != &G && gradDirectKernel(G, thv, ebes, Oi, dOiEst, tr28, cores, nKer, gv, etaP);
+  if (&Gk == &G) return false;
+  // the shared view's refusal is not the adjoint's: the retry reports its own
+  op_focei.adjRefusedSite = site0;
+  op_focei.firstDeclineSite = first0;
+  return gradDirectKernel(G, thv, ebes, Oi, dOiEst, tr28, cores, nKer, gv, etaP);
 }
 
 static bool analyticOuterGradDirect(double *theta, double *g) {

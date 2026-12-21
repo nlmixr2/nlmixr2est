@@ -4495,6 +4495,19 @@ attr(rxUiGet.getEBEEnv, "rstudio") <- emptyenv()
     isTRUE(rxode2::rxGetControl(ui, "fast", FALSE))
 }
 
+#' Does the unified model keep the inner model's output layout?
+#'
+#' The inner solves read the eta derivatives of `rx_pred_` and `rx_r_` at fixed offsets, so the inner outputs must
+#' be one run in the inner model's order.
+#' @param unified the compiled unified model
+#' @param innerMv `rxModelVars()` of the inner model
+#' @return logical(1)
+#' @noRd
+.foceiUnifyLhsOk <- function(unified, innerMv) {
+  .w <- match(innerMv$lhs, rxode2::rxModelVars(unified)$lhs)
+  !anyNA(.w) && all(diff(.w) == 1L)
+}
+
 .toRx <- function(x, msg, eventSens = "fd", role = NULL, ui = NULL) {
   if (is.null(x)) {
     return(NULL)
@@ -4907,13 +4920,16 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # it; the direction metadata travels separately in `outerMeta`.
   .undoOuter <- if (!is.null(plainOuter)) plainOuter()
   .skipOuter <- "outer" %in% skip
-  if (.unifyInner) {
-    nlmixr2global$foceiUnifyInner <- rxode2::rxModelVars(inner)
-  }
+  .innerMv <- if (.unifyInner) rxode2::rxModelVars(inner)
+  nlmixr2global$foceiUnifyInner <- .innerMv
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
   nlmixr2global$foceiUnifyInner <- NULL
   if (.unifyInner) {
-    inner <- if (isTRUE(.outerAm$innerUnified)) .outerAm$augMod else .compileInner()
+    inner <- if (isTRUE(.outerAm$innerUnified) && .foceiUnifyLhsOk(.outerAm$augMod, .innerMv)) {
+      .outerAm$augMod
+    } else {
+      .compileInner()
+    }
   }
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
