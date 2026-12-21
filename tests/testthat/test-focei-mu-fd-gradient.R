@@ -23,7 +23,7 @@ nmTest({
       cp ~ add(add.sd) + prop(prop.sd)
     })
   }
-  .muFdFit <- function(fast, cycles = 200L, model = .muFdModel) {
+  .muFdFit <- function(fast, cycles = 200L, model = .muFdModel, est = "mfoce") {
     .res <- new.env()
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       fn(par)
@@ -35,7 +35,7 @@ nmTest({
     .res$fit <- suppressMessages(suppressWarnings(nlmixr2(
       model,
       nlmixr2data::theo_sd,
-      "mfoce",
+      est,
       foceiControl(
         fast = fast,
         print = 0L,
@@ -53,21 +53,23 @@ nmTest({
   test_that("a declined analytic profile's finite-difference gradient is profiled too (#2265)", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
-    .analytic <- .muFdFit(TRUE)
-    expect_gt(.analytic$fit$env$nMuProfileOn, 0L)
-    expect_equal(.analytic$fit$env$nFDGradFast, 0L)
-    # a failed augmented solve declines the profile, so the gradient is finite-differenced
     on.exit(Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID"), add = TRUE)
-    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "2")
-    .fd <- .muFdFit(TRUE)
-    Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
-    expect_gt(.fd$fit$env$nFDGradFast, 0L)
-    expect_gt(.fd$fit$env$nMuProfileFd, 0L)
-    expect_equal(.fd$fit$env$nMuProfileFdOff, 0L)
-    expect_length(.fd$g, 5L)
-    # the finite-difference gradient holding b (f_p) is ~2% off the analytic dF/dp here
-    expect_lt(max(abs(.fd$g - .analytic$g) / pmax(abs(.analytic$g), 1)), 7.5e-3)
-    expect_lt(max(abs(.fd$g2 - .analytic$g) / pmax(abs(.analytic$g), 1)), 7.5e-3)
+    for (.est in c("mfoce", "mfocei")) {
+      .analytic <- .muFdFit(TRUE, est = .est)
+      expect_gt(.analytic$fit$env$nMuProfileOn, 0L)
+      expect_equal(.analytic$fit$env$nFDGradFast, 0L)
+      # a failed augmented solve declines the profile, so the gradient is finite-differenced
+      Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "2")
+      .fd <- .muFdFit(TRUE, est = .est)
+      Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
+      expect_gt(.fd$fit$env$nFDGradFast, 0L)
+      expect_gt(.fd$fit$env$nMuProfileFd, 0L)
+      expect_equal(.fd$fit$env$nMuProfileFdOff, 0L)
+      expect_length(.fd$g, 5L)
+      # the finite-difference gradient holding b (f_p) is ~2% off the analytic dF/dp for mfoce
+      expect_lt(max(abs(.fd$g - .analytic$g) / pmax(abs(.analytic$g), 1)), 7.5e-3, label = .est)
+      expect_lt(max(abs(.fd$g2 - .analytic$g) / pmax(abs(.analytic$g), 1)), 7.5e-3, label = .est)
+    }
   })
 
   test_that("fast = FALSE: the finite-difference gradient is profiled", {
