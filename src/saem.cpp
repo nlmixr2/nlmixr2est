@@ -3349,24 +3349,32 @@ public:
   // each component's posterior mean phi; msaem's comes from its one trajectory,
   // each draw weighted by its responsibilities
   List get_mpostPhiMix() {
-    if (mixSampleMethod == 1) {
-      const bool have = mpostMsaemNum.n_elem > 0 && accu(mpostMsaemDen) > 0.0;
-      List ret(have ? mpostMsaemNum.n_elem : 0);
-      for (int j = 0; j < ret.size(); j++) {
-        mat m = mpost_phi;
-        for (int i = 0; i < N; i++) {
-          if (mpostMsaemDen(i, j) > 0.0) m.row(i) = mpostMsaemNum(j).row(i) / mpostMsaemDen(i, j);
-        }
-        m.cols(i0) = mpost_phi.cols(i0);
-        ret[j] = wrap(m);
-      }
-      // the averaged responsibilities each mean is divided by
-      if (have) ret.attr("w") = wrap(mpostMsaemDen);
-      return ret;
-    }
+    if (mixSampleMethod == 1) return mpostMsaemMeans();
     const bool own = phiM_mix.n_elem == mpost_phi_mix.n_elem;
     List ret(own ? mpost_phi_mix.n_elem : 0);
     for (int j = 0; j < ret.size(); j++) ret[j] = wrap(mpost_phi_mix(j));
+    return ret;
+  }
+
+  // msaem: component j's mean, E[gamma_j phi] / E[gamma_j]; a subject with no
+  // weight on j keeps its blended mean
+  mat mpostMsaemMean(int j) {
+    mat m = mpost_phi;
+    const vec den = mpostMsaemDen.col(j);
+    const uvec ok = find(den > 0.0);
+    mat num = mpostMsaemNum(j).rows(ok);
+    num.each_col() /= den.elem(ok);
+    m.rows(ok) = num;
+    m.cols(i0) = mpost_phi.cols(i0);
+    return m;
+  }
+
+  // msaem's component means, with the averaged responsibilities as "w"
+  List mpostMsaemMeans() {
+    const bool have = mpostMsaemNum.n_elem > 0 && accu(mpostMsaemDen) > 0.0;
+    List ret(have ? mpostMsaemNum.n_elem : 0);
+    for (int j = 0; j < ret.size(); j++) ret[j] = wrap(mpostMsaemMean(j));
+    if (have) ret.attr("w") = wrap(mpostMsaemDen);
     return ret;
   }
 
