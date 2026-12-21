@@ -33222,7 +33222,8 @@ static std::vector<FoceiMuCondition> foceiHessianMuConditions() {
 }
 // The mu-referenced families profile the regressed thetas b out of the outer problem through the M-step's
 // fixed point M(p, b) = 0, so the outer gradient's Jacobian is I_pp + I_pb db/dp with db/dp = -M_b^-1 M_p.  It
-// is the Schur complement when M is the objective's own b-score; the irls weights are held.
+// is the Schur complement when M is the objective's own b-score.  The irls weights are n1qn1's per-eta scales,
+// not a function of the parameters, so they are held.
 static bool foceiHessianMuProfile(const FoceiGradPooledSetup &g, const std::vector<arma::mat> &modeSens,
                                   arma::mat &information) {
   const std::vector<FoceiMuCondition> cond = foceiHessianMuConditions();

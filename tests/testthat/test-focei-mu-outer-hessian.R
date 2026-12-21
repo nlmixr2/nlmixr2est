@@ -61,12 +61,15 @@ nmTest({
         .f[, .i] <- (.g1 - .g2) / (2 * .s)
       }
       .err$rel <- max(abs(.h - (.f + t(.f)) / 2)) / max(abs(.h))
+      .err$n <- .n
       list(x = par, convergence = 0L, message = "probe")
     }
     for (.est in c("mfoce", "mfocei", "ifocei")) {
       .start <- .muHessFit(.muHessModel, .est, outerOpt = "nlminb")$finalUi
       .err$rel <- NULL
       .muHessFit(.start, .est, outerOpt = .hook)
+      # tka, tcl, tv and wt.cl are regressed; the outer problem keeps 2 residual + 3 omega parameters
+      expect_equal(.err$n, 5L, label = .est)
       expect_lt(.err$rel, 5e-3, label = .est)
     }
   })
