@@ -2743,6 +2743,8 @@ public:
     return Gamma2_phi1;
   }
 
+  int get_HaMixP() { return nMixP; }
+
   mat get_Ha() {
     return Ha;
   }
@@ -3620,7 +3622,9 @@ public:
     nResidEp = (distribution == 4) ? 0 : nendpnt;
     for (int b = 0; b < MAXENDPNT; ++b) residEpIdx[b] = -1;
     for (int b = 0; b < nResidEp; ++b) residEpIdx[b] = b;
-    nb_param = nphi1 + nlambda + nResidEp;
+    // a mixture's free probabilities take the last nMixP slots (#2286)
+    nMixP = nMix > 1 ? nMix - 1 : 0;
+    nb_param = nphi1 + nlambda + nResidEp + nMixP;
     ix_sorting=as<uvec>(x["ix_sorting"]);
     ys = y(ix_sorting);    //ys: obs sorted by endpnt
     y_offset=as<uvec>(x["y_offset"]);
@@ -4170,7 +4174,36 @@ public:
         sc(nlambda + nphi1 + idx) = 0.5 * _mixSsr(i, j, b) / sigma2[b];
       }
     }
+    for (int l = 0; l < nMixP; l++) sc(nb - nMixP + l) = mixProbScoreJ(l, j);
     return sc;
+  }
+
+  // Complete-data score of free probability l for a subject in component j
+  double mixProbScoreJ(int l, int j) {
+    const int K = nMix - 1;
+    double s = 0.0;
+    if (j == l && mixProb(l) > 0.0) s += 1.0 / mixProb(l);
+    if (j == K && mixProb(K) > 0.0) s -= 1.0 / mixProb(K);
+    return s;
+  }
+
+  // The free probabilities' score and complete-data Hessian, each label
+  // replaced by its weight; mixLabelScoreVar() adds the label variance.
+  void mixProbScore(vec &d1logk, mat &d2logk) {
+    if (nMixP == 0) return;
+    const int base = nb_param - nMixP, K = nMix - 1;
+    const rowvec n = sum(mixWeights, 0);
+    const double hK = mixProb(K) > 0.0 ? n(K) / (mixProb(K) * mixProb(K)) : 0.0;
+    for (int l = 0; l < nMixP; l++) {
+      double s = 0.0;
+      for (int j = 0; j <= K; j++) s += n(j) * mixProbScoreJ(l, j);
+      d1logk(base + l) = s;
+      for (int m = 0; m < nMixP; m++) {
+        double h = hK;
+        if (m == l && mixProb(l) > 0.0) h += n(l) / (mixProb(l) * mixProb(l));
+        d2logk(base + l, base + m) = -h;
+      }
+    }
   }
 
   // The chain-k score replaces each subject's label with its weight, which
@@ -4711,7 +4744,9 @@ public:
           vec d1_loggamma2_phi1 = 0.5 * sdg1 - 0.5 * N;
           vec d1_logsigma2(nResidEp);
           fillResidLogSigma2(k, resy, d1_logsigma2, d2logk);
-          vec d1logk = join_cols(d1_mu_phi1, join_cols(d1_mu_phi0, join_cols(d1_loggamma2_phi1, d1_logsigma2)));
+          vec d1logk = join_cols(join_cols(d1_mu_phi1, d1_mu_phi0),
+                                 join_cols(d1_loggamma2_phi1, d1_logsigma2, vec(nMixP, fill::zeros)));
+          mixProbScore(d1logk, d2logk);
           // msaem: every component reads the one trajectory (rows of chain k only)
           mixShiftScore(0, [&](unsigned int) -> const mat & { return phi1k; }, d1logk, d2logk);
           D1 = D1 + d1logk;
@@ -5050,7 +5085,9 @@ public:
           vec d1_loggamma2_phi1 = 0.5 * sdg1 - 0.5 * N;
           vec d1_logsigma2(nResidEp);
           fillResidLogSigma2(k, resy, d1_logsigma2, d2logk);
-          vec d1logk = join_cols(d1_mu_phi1, join_cols(d1_mu_phi0, join_cols(d1_loggamma2_phi1, d1_logsigma2)));
+          vec d1logk = join_cols(join_cols(d1_mu_phi1, d1_mu_phi0),
+                                 join_cols(d1_loggamma2_phi1, d1_logsigma2, vec(nMixP, fill::zeros)));
+          mixProbScore(d1logk, d2logk);
           mixShiftScore(k, [&](unsigned int j) -> const mat & { return phi1_mix(j); },
                         d1logk, d2logk);
           D1 = D1 + d1logk;
@@ -6667,7 +6704,7 @@ private:
   std::vector<int> _penResMap;
   const mcmcphi *_penMphi1 = NULL;
 
-  int nlambda1, nlambda0, nlambda, nb_param;
+  int nlambda1, nlambda0, nlambda, nb_param, nMixP = 0;
   uvec ilambda1, ilambda0;
   // one FIM residual slot per endpoint (see the nb_param comment in inits());
   // residEpIdx[b] is that endpoint's compacted slot, or -1 when the whole
@@ -9059,6 +9096,7 @@ SEXP saem_fit(SEXP xSEXP) {
     Named("Gamma2_phi1Report") = saem.get_Gamma2_phi1Report(),
     Named("Plambda") = saem.get_Plambda(),
     Named("Ha") = saem.get_Ha(),
+    Named("HaMixP") = saem.get_HaMixP(),
     Named("sig2") = saem.get_sig2(),
     Named("eta") = saem.get_eta(),
     // per-subject informative-eta mask that get_eta() applies (1 = sampled)
