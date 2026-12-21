@@ -25756,6 +25756,27 @@ static std::vector<FoceiMuCondition> foceiMuConditions() {
   }
   return out;
 }
+// the kernel column of each regressed theta; false when one has no direction in the outer model
+static bool foceiMuKernelCols(const FoceiGradPooledSetup &g, const std::vector<FoceiMuCondition> &cond,
+                              arma::uvec &bi) {
+  bi.set_size(cond.size());
+  const auto thEnd = g.thPos.begin() + std::min(g.nth, (int)g.thPos.size());
+  for (size_t k = 0; k < cond.size(); ++k) {
+    auto at = std::find(g.thPos.begin(), thEnd, cond[k].th + 1);   // thPos is 1-based
+    if (at == thEnd) return false;
+    bi[k] = (arma::uword)(at - g.thPos.begin());
+  }
+  return true;
+}
+// condition k's weight on subject id's eta-hat: its covariate, over the eta's irls scale under muModel 2
+static double foceiMuWeight(const FoceiMuCondition &c, int id) {
+  double w = c.col < 0 ? 1.0 : op_focei.muGroupCovData(getRxId(id), c.col);
+  if (op_focei.muModel == 2) {
+    const double v = inds_focei[id].var[c.eta];
+    if (v > 0 && R_FINITE(v)) w /= v;
+  }
+  return w;
+}
 // The mu regression's fixed point M(p, b) = sum_i x_i w_i eta-hat_i = 0 in kernel space: bi, the kernel columns
 // of the regressed thetas b, and db = -M_b^-1 M (nb x np), whose columns at p are db/dp.  etaSens(id) is subject
 // id's d(eta-hat)/d(kernel parameter).  The irls weights are n1qn1's per-eta scales, not a function of the
@@ -25766,34 +25787,19 @@ static const char *foceiMuProfileDb(const FoceiGradPooledSetup &g, int ns, int n
   bi.reset(); db.reset();
   const std::vector<FoceiMuCondition> cond = foceiMuConditions();
   if (cond.empty()) return nullptr;
-  const int nb = (int)cond.size();
-  std::vector<arma::uword> b(nb);
-  const auto thEnd = g.thPos.begin() + std::min(g.nth, (int)g.thPos.size());
-  for (int k = 0; k < nb; ++k) {
-    auto at = std::find(g.thPos.begin(), thEnd, cond[k].th + 1);   // thPos is 1-based
-    if (at == thEnd) return "a mu-referenced theta has no direction in the outer model";
-    b[k] = (arma::uword)(at - g.thPos.begin());
-  }
-  arma::mat M(nb, np, arma::fill::zeros);
+  arma::uvec cols;
+  if (!foceiMuKernelCols(g, cond, cols)) return "a mu-referenced theta has no direction in the outer model";
+  arma::mat M(cond.size(), np, arma::fill::zeros);
   for (int id = 0; id < ns; ++id) {
     const arma::mat &e = etaSens(id);
     if ((int)e.n_cols != np) return "a subject's eta sensitivities were not formed";
-    const int rid = getRxId(id);
-    for (int k = 0; k < nb; ++k) {
-      double w = cond[k].col < 0 ? 1.0 : op_focei.muGroupCovData(rid, cond[k].col);
-      if (op_focei.muModel == 2) {
-        const double v = inds_focei[id].var[cond[k].eta];
-        if (v > 0 && R_FINITE(v)) w /= v;
-      }
-      M.row(k) += w * e.row(cond[k].eta);
-    }
+    for (size_t k = 0; k < cond.size(); ++k) M.row(k) += foceiMuWeight(cond[k], id) * e.row(cond[k].eta);
   }
-  const arma::uvec bv(b);
-  if (!M.is_finite() || !arma::solve(db, M.cols(bv), -M, arma::solve_opts::no_approx) || !db.is_finite()) {
+  if (!M.is_finite() || !arma::solve(db, M.cols(cols), -M, arma::solve_opts::no_approx) || !db.is_finite()) {
     db.reset();
     return "the mu regression's fixed point is singular in its thetas";
   }
-  bi = bv;
+  bi = cols;
   return nullptr;
 }
 // The mu families' objective is F(p) = f(p, b(p)), with b the M-step's fixed point, so its gradient is the
