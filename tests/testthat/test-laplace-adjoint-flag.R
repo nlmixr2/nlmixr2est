@@ -93,6 +93,32 @@ nmTest({
     .expectAdj(.mod(quote(eta.cl), quote(eta.v)), .d, "tf")
   })
 
+  # the theophylline doses as fixed-rate infusions (2 hours) into the depot
+  .dInf <- local({
+    .x <- nlmixr2data::theo_sd
+    .x$RATE <- ifelse(.x$EVID != 0, .x$AMT / 2, 0)
+    .x
+  })
+
+  test_that("an eta in the lag of a fixed-rate infusion with a modeled F keeps the forward gradient and says why", {
+    .skipAdj()
+    .r <- .fitMsg(.mod(quote(eta.cl), 0), .dInf, TRUE)
+    expect_length(.r$msg, 1L)
+    expect_match(.r$msg, "lag of an infusion together with a modeled F", fixed = TRUE)
+    expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
+  })
+
+  test_that("an eta in f() with steady-state doses keeps the forward gradient and says why", {
+    .skipAdj()
+    .ss <- nlmixr2data::theo_sd
+    .ss$II <- ifelse(.ss$EVID != 0, 24, 0)
+    .ss$SS <- ifelse(.ss$EVID != 0, 1L, 0L)
+    .r <- .fitMsg(.mod(0, quote(eta.v)), .ss, TRUE)
+    expect_length(.r$msg, 1L)
+    expect_match(.r$msg, "an eta in a dosing modifier with steady-state doses", fixed = TRUE)
+    expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
+  })
+
   test_that("without rxode2's sens2DoseCopy an eta in f() keeps the forward gradient and says why", {
     .skipAdj()
     .r <- withr::with_options(
