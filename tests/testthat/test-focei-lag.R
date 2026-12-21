@@ -97,7 +97,7 @@ nmTest({
 
   # max |analytic - central difference| of rx__sens_<v>_BY_<par>___ per
   # parameter, from a solve of the model text `txt`
-  .lagFd <- function(mod, txt, par, idx, at = 0.2, dat = .lagDat) {
+  .lagFd <- function(mod, txt, par, idx, at = 0.2, dat = .lagDat, naRm = FALSE) {
     .ui <- rxode2::rxode2(mod)
     .m <- rxode2::rxode2(txt)
     .th <- .ui$iniDf$est[!is.na(.ui$iniDf$ntheta)]
@@ -123,10 +123,39 @@ nmTest({
       for (v in c("rx_pred_", "rx_r_")) {
         .fd <- (.sp[[v]] - .sm[[v]]) / (2 * .h)
         .an <- .s0[[paste0("rx__sens_", v, "_BY_", par, "_", k, "___")]]
-        .ret <- rbind(.ret, data.frame(k = k, v = v, err = max(abs(.fd - .an)), fd = max(abs(.fd))))
+        .ret <- rbind(
+          .ret,
+          data.frame(k = k, v = v, err = max(abs(.fd - .an), na.rm = naRm), fd = max(abs(.fd), na.rm = naRm))
+        )
       }
     }
     .ret
+  }
+
+  # the inner model's rx_pred_ against rxSolve() of the original model
+  .lagSimCheck <- function(ui, s, at = 0.2) {
+    .th <- ui$iniDf[!is.na(ui$iniDf$ntheta), ]
+    .eta <- ui$iniDf$name[!is.na(ui$iniDf$neta1) & ui$iniDf$neta1 == ui$iniDf$neta2]
+    .inner <- rxode2::rxSolve(
+      rxode2::rxode2(s$..inner),
+      c(
+        setNames(.th$est, paste0("THETA[", seq_along(.th$est), "]")),
+        setNames(rep(at, length(.eta)), paste0("ETA[", seq_along(.eta), "]"))
+      ),
+      .lagDat,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    .orig <- rxode2::rxSolve(
+      ui$simulationModel,
+      c(setNames(.th$est, .th$name), setNames(rep(at, length(.eta)), .eta)),
+      .lagDat,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    expect_equal(.inner$rx_pred_, .orig$cp, tolerance = 1e-8)
   }
 
   test_that("only lag() of a calculated variable needs the chain", {
@@ -248,9 +277,11 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .s <- rxode2::rxode2(.diffMod)$foceiEnv
+    .ui <- rxode2::rxode2(.diffMod)
+    .s <- .ui$foceiEnv
     # rxode2 builds before rxode2#1435 have no diff() snapshot
     skip_if_not(any(grepl("^rx_diff0v1_c0=", .s$..lhs)))
+    .lagSimCheck(.ui, .s)
     expect_true(grepl("rx_diff0v1_c0=diff0(c0)", .s$..inner, fixed = TRUE))
     expect_true(any(grepl("^rx_lsens_[0-9]+_ETA_1_=diff0\\(rx_lsens_", strsplit(.s$..inner, "\n")[[1]])))
     .fd <- .lagFd(.diffMod, .s$..inner, "ETA", seq_len(.s$..maxEta))
@@ -260,12 +291,12 @@ nmTest({
     .pred <- strsplit(.s$..pred, "\n")[[1]]
     expect_lt(grep("^rx_diff0v1_c0=", .pred), grep("^rx_pred_=", .pred))
     # so do the nlm-family models
-    .nlm <- suppressMessages(rxode2::rxNorm(rxode2::rxode2(.diffMod)$nlmRxModel$predOnly))
-    expect_true(grepl("rx_diff0v1_c0=diff0(c0)", .nlm, fixed = TRUE))
+    .nlm <- strsplit(suppressMessages(rxode2::rxNorm(.ui$nlmRxModel$predOnly)), "\n")[[1]]
+    expect_lt(grep("^rx_diff0v1_c0=diff0\\(c0\\)", .nlm), grep("^rx_pred_=", .nlm))
   })
 
   test_that("a diff() snapshot read before the reassignment carries its sensitivity (#2284)", {
-    .diffMod <- function() {
+    .diff0Mod <- function() {
       ini({
         tka <- 0.45
         tcl <- 1
@@ -287,11 +318,73 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .s <- rxode2::rxode2(.diffMod)$foceiEnv
-    skip_if_not(any(grepl("^rx_diff0v1_c0=", .s$..lhs)))
-    .fd <- .lagFd(.diffMod, .s$..inner, "ETA", seq_len(.s$..maxEta))
-    expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
-    expect_true(all(.fd$fd[.fd$v == "rx_pred_"] > 0))
+    for (.fn in c("diff0", "diff")) {
+      .diffMod <- rxode2::rxode2(.diff0Mod)
+      if (.fn == "diff") {
+        .diffMod <- rxode2::model(.diffMod, y <- 2 * diff(c0))
+      }
+      .ui <- rxode2::rxode2(.diffMod)
+      .s <- .ui$foceiEnv
+      skip_if_not(any(grepl(paste0("^rx_", .fn, "v1_c0="), .s$..lhs)))
+      expect_true(any(grepl(
+        paste0("^rx_lsens_[0-9]+_ETA_1_=", .fn, "\\(rx_lsens_"),
+        strsplit(.s$..inner, "\n")[[1]]
+      )))
+      # diff() is NA on the first record
+      .fd <- .lagFd(.diffMod, .s$..inner, "ETA", seq_len(.s$..maxEta), naRm = TRUE)
+      expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
+      expect_true(all(.fd$fd[.fd$v == "rx_pred_"] > 0))
+      .lagSimCheck(.ui, .s)
+    }
+  })
+
+  test_that("an nlm ODE reading a diff() snapshot follows the original model (#2284)", {
+    .diffMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tke <- -1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl)
+        v <- exp(tv)
+        ke <- exp(tke)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        c0 <- central / v
+        d/dt(eff) <- ke * (diff0(c0) - eff)
+        c0 <- c0 * 2
+        cp <- eff + lag0(c0)
+        cp ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2::rxode2(.diffMod)
+    .pred <- .ui$nlmRxModel$predOnly
+    .txt <- strsplit(suppressMessages(rxode2::rxNorm(.pred)), "\n")[[1]]
+    skip_if_not(any(grepl("^rx_diff0v1_c0=", .txt)))
+    expect_lt(grep("^rx_diff0v1_c0=", .txt), grep("^d/dt\\(eff\\)=", .txt))
+    .th <- .ui$iniDf
+    .nlm <- rxode2::rxSolve(
+      .pred,
+      setNames(.th$est, paste0("THETA[", seq_along(.th$est), "]")),
+      .lagDat,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    .orig <- rxode2::rxSolve(
+      .ui$simulationModel,
+      setNames(.th$est, .th$name),
+      .lagDat,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    # a history call inside an ODE depends on the solver's path, so only roughly
+    expect_equal(.nlm$rx_pred_f_, .orig$cp, tolerance = 0.01)
   })
 
   test_that("a lagged variable reassigned through its own diff() builds a solvable model (#2284)", {
