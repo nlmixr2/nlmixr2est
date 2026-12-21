@@ -96,13 +96,17 @@ nmTest({
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       fn(par)
       .res$g <- gr(par)
-      .res$f <- vapply(seq_along(par), function(.i) {
-        .s <- 1e-4 * max(abs(par[.i]), 1)
-        .p1 <- .p2 <- par
-        .p1[.i] <- .p1[.i] + .s
-        .p2[.i] <- .p2[.i] - .s
-        (fn(.p1) - fn(.p2)) / (2 * .s)
-      }, numeric(1))
+      .res$f <- vapply(
+        seq_along(par),
+        function(.i) {
+          .s <- 1e-4 * max(abs(par[.i]), 1)
+          .p1 <- .p2 <- par
+          .p1[.i] <- .p1[.i] + .s
+          .p2[.i] <- .p2[.i] - .s
+          (fn(.p1) - fn(.p2)) / (2 * .s)
+        },
+        numeric(1)
+      )
       list(x = par, convergence = 0L, message = "probe")
     }
     # without the mu thetas' score carried through the M-step, mfoce is ~1.3% off here
