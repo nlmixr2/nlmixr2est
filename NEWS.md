@@ -295,6 +295,10 @@
 - The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
+- Quadrature fits (`est = "agq"`, `"stieltjes"` and their variants with `nAGQ > 1`) of a model with correlated
+  etas counted each omega covariance as an extra eta.  The grid had `nAGQ` times too many nodes per covariance
+  and the Gauss-Hermite objective was too low by `2 * nsub * log(nAGQ)` for each.  A Stieltjes fit's frozen grid
+  is now also reused by `est = "posthoc"` for such a model (#1842).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)

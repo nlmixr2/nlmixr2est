@@ -8173,13 +8173,14 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   .foceiDropMalformedCov(.env)
   if (.control$nAGQ > 0) {
-    .ag <- .agqRuleGrid(length(ui$eta), .control)
+    .etaNames <- .uiEtaNames(ui)
+    .ag <- .agqRuleGrid(length(.etaNames), .control)
     .env$agqLabel <- .agqRuleLabel(.control)
     .env$aqn <- as.integer(.ag$n)
     .env$qx <- .ag$x
     .env$qw <- .ag$w
     .env$qcenter <- match(.control$agqCenter, c("mode", "start", "prior"), 1L) - 1L
-    .env$qstart <- .agqStartGridFor(.control$agqStartGrid, .env$qcenter, .env$idLvl, ui$eta)
+    .env$qstart <- .agqStartGridFor(.control$agqStartGrid, .env$qcenter, .env$idLvl, .etaNames)
     # the cached first node is the current mode, which only a "mode" grid holds
     .env$qfirst <- .ag$first && .env$qcenter == 0L
     .env$nAGQ <- .control$nAGQ
