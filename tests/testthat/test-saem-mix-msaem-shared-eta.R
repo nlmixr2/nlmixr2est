@@ -162,9 +162,9 @@ nmTest({
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
     # with the weights standing in for the labels: parallel 0.071/0.070/0.0273,
     # msaem 0.0192/0.0291/0.0288
-    .ref <- list(parallel = c(0.125, 0.121, 0.0315), msaem = c(0.0208, 0.0355, 0.0332))
+    .ref <- list(parallel = c(0.125, 0.121, 0.0315), msaem = c(0.0204, 0.0339, 0.0327))
     # p1, estimated with the thetas; the independent block gave 0.194/0.079
-    .ref1 <- list(parallel = 0.196, msaem = 0.0800)
+    .ref1 <- list(parallel = 0.196, msaem = 0.0821)
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -186,8 +186,8 @@ nmTest({
       expect_equal(.se, .ref[[.m]], tolerance = 0.05, label = .m)
       # p1 has the kernel's last information row (#2286): its complete-data
       # information less the label variance is the exact observed information
-      # (msaem's final weights are one iteration's draw, so only parallel's
-      # match the averaged information)
+      # (msaem scores each draw at its own responsibilities, #2308, so its
+      # information also carries their variance over the draws)
       .s <- .fit$env$saem
       expect_equal(.s$HaMixP, 1L, label = .m)
       .p <- .s$mixProb[1]
@@ -302,9 +302,9 @@ nmTest({
     skip_on_cran()
     .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
-    # with the weights standing in for the labels: parallel 0.151/0.149,
-    # msaem 0.352/0.881
-    .ref <- list(parallel = c(0.232, 0.276), msaem = c(0.381, 0.962))
+    # with the weights standing in for the labels: parallel 0.151/0.149.
+    # msaem leaves tka unidentified on this data (#2308 checks it densely)
+    .ref <- list(parallel = c(0.232, 0.276))
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -408,8 +408,9 @@ nmTest({
     skip_on_cran()
     .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
-    # the independent probability block (NONMEM 7.51) gave p1 0.194/0.079
-    .ref <- list(parallel = c(0.232, 0.276, 0.201), msaem = c(0.381, 0.962, 0.0881))
+    # the independent probability block (NONMEM 7.51) gave p1 0.194; msaem
+    # leaves tka unidentified on this data (its dense check is below)
+    .ref <- list(parallel = c(0.232, 0.276, 0.201))
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -612,5 +613,54 @@ nmTest({
     expect_true(all(.fit$cov[c("tcl1", "tcl2"), c("add.sd", "om.eta.cl")] != 0))
     .se <- sqrt(diag(.fit$cov))[c("tcl1", "tcl2", "add.sd", "om.eta.cl")]
     expect_equal(unname(.se), c(0.115, 0.112, 0.00481, 0.0190), tolerance = 0.03)
+  })
+  test_that("linFim keeps the thetas' label variance with the probabilities apart (#2308)", {
+    .X <- diag(sqrt(10), 2)
+    # the theta-probability label covariance leaves the joint block indefinite
+    .lv <- matrix(c(1, 0, 4.9, 0, 1, 0, 4.9, 0, 4), 3)
+    expect_warning(
+      .cov <- .saemLinFimLabelCov(.X, .lv, solve(crossprod(.X)), matrix(5)),
+      "probabilities not joint"
+    )
+    expect_equal(.cov, diag(1 / 9, 2))
+    # positive definite: the probability rows are appended
+    .lv[c(3, 7)] <- 1
+    expect_equal(dim(.saemLinFimLabelCov(.X, .lv, solve(crossprod(.X)), matrix(5))), c(3L, 3L))
+  })
+  test_that("msaem scores the probabilities at draw-averaged responsibilities (#2308)", {
+    skip_on_cran()
+    .d <- .msaemSharedEtaData(2, 3.5)
+    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
+    .se <- lapply(c(fim = "fim", linFim = "linFim"), function(.cm) {
+      .fit <- suppressMessages(suppressWarnings(nlmixr2(
+        .mod,
+        .d,
+        "saem",
+        control = saemControl(
+          print = 0,
+          seed = 1,
+          calcTables = FALSE,
+          covMethod = .cm,
+          mixSampleMethod = "msaem",
+          mixProbMethod = "regularized"
+        )
+      )))
+      expect_equal(.fit$covMethod, .cm)
+      # the reported weights are averaged over the draws, and p1 is their mean
+      .s <- .fit$env$saem
+      .w <- attr(.s$mpostPhiMix, "w")
+      expect_equal(.s$mixWeights, .w / rowSums(.w), tolerance = 1e-10)
+      expect_equal(.s$mixProb[1], mean(.s$mixWeights[, 1]), tolerance = 1e-10)
+      # one draw's weights were nearly 0/1; the overlap shows over the draws
+      expect_gt(mean(.w[, 1] * (1 - .w[, 1])), 0.05)
+      if (.cm == "fim") {
+        expect_equal(.s$HaMixP, 1L)
+        expect_true(all(.fit$cov["p1", c("tcl1", "tcl2")] != 0))
+      }
+      unname(.fit$parFixedDf[c("tcl1", "tcl2", "p1"), "SE"])
+    })
+    # the two information matrices agree once both use the same weights
+    expect_equal(.se$linFim, .se$fim, tolerance = 0.15)
+    expect_equal(.se$fim, c(0.0788, 0.0664, 0.1055), tolerance = 0.05)
   })
 })
