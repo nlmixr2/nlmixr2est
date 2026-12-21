@@ -21524,9 +21524,10 @@ static void outerReadRow(const OuterCols &C, int neta, int ko, const double *lhs
   if (C.hasT) for (int c = 0; c < 4; ++c) E.trans(ko, c) = lhs[C.tr[c]];
 }
 
-// Every block of E that outerReadE filled is finite.
-static bool outerEFinite(const OuterCols &C, const VaeOuterE &E) {
-  if (!(E.f.is_finite() && E.a.is_finite() && E.A.is_finite())) return false;
+// Every block of E that outerReadE filled is finite (E.f only when checkF).
+static bool outerEFinite(const OuterCols &C, const VaeOuterE &E, bool checkF = true) {
+  if (checkF && !E.f.is_finite()) return false;
+  if (!(E.a.is_finite() && E.A.is_finite())) return false;
   if (C.hasR) {
     if (!(E.R.is_finite() && E.aR.is_finite() && E.AR.is_finite())) return false;
     if (C.nsig > 0 && !(E.Rsig.is_finite() && E.RsigDir.is_finite() && E.Rsig2.is_finite())) return false;
@@ -21544,10 +21545,7 @@ static bool outerEFNegInf(const OuterCols &C, const VaeOuterE &E) {
     if (!(std::isinf(v) && v < 0.0)) return false;
     any = true;
   }
-  if (!any) return false;
-  VaeOuterE e2 = E;
-  e2.f.zeros();
-  return outerEFinite(C, e2);
+  return any && outerEFinite(C, E, false);
 }
 
 // A log/boxCox transform floors a non-positive UNtransformed prediction at
@@ -21854,7 +21852,8 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     // iniSubjectE/calc_lhs, which perturbs which subjects are retried on solves that are
     // fine today and measurably degraded the analytic gradient.  This form cannot touch a
     // subject that already reads finite.
-    if (!fin) fin = outerRescueNonFinite(slot, fns, op, ind, id, _rxId, fillFromSolve);
+    // a record with likelihood 0 is the data, not the solve: re-solving cannot help
+    if (!fin && !E.fNegInf) fin = outerRescueNonFinite(slot, fns, op, ind, id, _rxId, fillFromSolve);
     E.ok = fin;
     // Test hook: force this subject's augmented solve to count as failed, so the
     // per-subject fallback can be exercised deterministically.  It needs a hook because
