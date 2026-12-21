@@ -41,6 +41,19 @@ nmTest({
       expect_equal(.x[10:14], .num4(a), tolerance = 1e-6, info = .info)
     }
   })
+  test_that("order-4 censored partials far in a normal tail: the Mills ratio series, continuous where it starts", {
+    # z = (dv - f) / sqrt(r) = -128: the fourth derivative of -log Phi is -6/x^4 + 120/x^6 - 2100/x^8 (x = -z),
+    # times 1/r^2
+    .a <- .o4(.case(160, dv = 1, f = 2, r = 2^-14))
+    expect_equal(.a[10], (-6 / 128^4 + 120 / 128^6 - 2100 / 128^8) * 2^28, tolerance = 1e-8)
+    expect_true(all(is.finite(.a)))
+    # (the series takes over from the phi/Phi recurrence at z = -7, where the recurrence's fourth order is good to
+    # about 1e-4)
+    .lo <- .o4(.case(162, dv = -7 - 1e-9, f = 0, r = 1))
+    .hi <- .o4(.case(162, dv = -7 + 1e-9, f = 0, r = 1))
+    expect_equal(.lo[1:5], .hi[1:5], tolerance = 1e-8)
+    expect_equal(.lo, .hi, tolerance = 1e-3)
+  })
   test_that("order-4 censored partials: a row with no censored form gives NA", {
     expect_true(all(is.na(.o4(.case(12)))))
     expect_true(all(is.na(.o4(.case(162, cens = 0)))))
