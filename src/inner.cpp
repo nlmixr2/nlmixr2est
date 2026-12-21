@@ -25883,12 +25883,13 @@ static void numericGradMuProfile(double *theta, double *g) {
     const double cur = theta[c], h = 1e-4 * (std::fabs(cur) + 1.0);
     const double hp = op_focei.upper[c] - cur >= h ? h : 0.0, hm = cur - op_focei.lower[c] >= h ? h : 0.0;
     ok = (hp > 0 || hm > 0) && muFdDiff(theta, cond, hp, hm, [&](double s) { theta[c] = cur + s; }, f0, M0, df, dM);
-    Mp.col(c) = dM;
+    if (ok) Mp.col(c) = dM;
   }
   for (int k = 0; k < nb && ok; ++k) {
     double &b = op_focei.fullTheta[cond[(size_t)k].th];
     const double cur = b, h = 1e-4 * (std::fabs(cur) + 1.0);
     ok = muFdDiff(theta, cond, h, h, [&](double s) { b = cur + s; }, f0, M0, df, dM);
+    if (!ok) break;
     fb[k] = df;
     Mb.col(k) = dM;
   }
