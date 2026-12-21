@@ -4430,7 +4430,6 @@ public:
           do_mcmc_msaem(3, nu3, mx, mphi0, phiM, U_y, U_phi, (int)kiter);
         }
         if (DEBUG > 0) Rcout << "mcmc successful (msaem)\n";
-        if (kiter < (unsigned int)niter) savePhiM(kiter, phiM);
 
         // E-step: posterior responsibility gamma_{i,m} (softmax, see mixWeights below) from
         // the one simulated phi, plus per-hypothesis predictions for the residual term below.
@@ -4563,8 +4562,9 @@ public:
         }
 
         // on this iteration's weights, so each eta is credited to the component
-        // it now serves
+        // it now serves.  Per-chain weights merged overlapping components.
         if (mixOwn0.n_elem > 0) mixShiftRecenter(gainSa);
+        if (kiter < (unsigned int)niter) savePhiM(kiter, phiM);
 
         // AE-step: unweighted accumulation (phi doesn't vary by hypothesis, so
         // sum_m(gamma_{i,m}*phi_i) collapses to phi_i); only the residual term needs gamma weighting.
