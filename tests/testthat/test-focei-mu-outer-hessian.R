@@ -118,6 +118,7 @@ nmTest({
       expect_gt(.fit$env$nAnalyticGradDirect, 0L)
       # the hook's gradient too: a declined profile falls back to finite differences
       expect_equal(.fit$env$nFDGradFast, 0L)
+      expect_equal(.fit$env$nMuProfileOff, 0L)
       expect_length(.res$g, 5L)
       expect_lt(max(abs(.res$g - .res$f) / pmax(abs(.res$f), 1)), 5e-3, label = .est)
     }
@@ -157,8 +158,33 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     .nlminb <- .muHessFit(.muHessModel, "mfoce", outerOpt = "nlminb")
     .trust <- .muHessFit(.muHessModel, "mfoce", outerOpt = "trust", outerTrustHessian = "hybrid")
-    expect_gt(.trust$env$nAnalyticGradDirect, 0L)
+    for (.f in list(.nlminb, .trust)) {
+      expect_gt(.f$env$nAnalyticGradDirect, 0L)
+      expect_equal(.f$env$nFDGradFast, 0L)
+      expect_equal(.f$env$nMuProfileOff, 0L)
+    }
     expect_lt(abs(.trust$objf - .nlminb$objf), 2e-3)
+  })
+
+  test_that("an M-step stopped by its cycle cap leaves the gradient unprofiled (#2251)", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # one cycle: b stays off its fixed point, so the objective is f(p, b) and f_p is its slope
+    .fit <- suppressMessages(suppressWarnings(nlmixr2(
+      .muHessModel,
+      nlmixr2data::theo_sd,
+      "mfoce",
+      foceiControl(
+        fast = TRUE,
+        print = 0L,
+        calcTables = FALSE,
+        covMethod = "",
+        outerOpt = "nlminb",
+        muModelMaxCycles = 1L
+      )
+    )))
+    expect_gt(.fit$env$nAnalyticGradDirect, 0L)
+    expect_gt(.fit$env$nMuProfileOff, 0L)
   })
 
   test_that("trust reads the mu-profiled analytic Hessian and reaches the nlminb objective", {
