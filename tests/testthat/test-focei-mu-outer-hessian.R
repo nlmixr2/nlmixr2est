@@ -109,13 +109,13 @@ nmTest({
       )
       list(x = par, convergence = 0L, message = "probe")
     }
-    # without the mu thetas' score carried through the M-step, mfoce is ~1.3% off here
+    # each component; without the mu thetas' score carried through the M-step, mfoce is ~3% off here
     for (.est in c("mfoce", "mfocei", "ifoce")) {
       .res$g <- NULL
       .fit <- .muHessFit(.muHessModel, .est, outerOpt = .hook)
       expect_gt(.fit$env$nAnalyticGradDirect, 0L)
       expect_length(.res$g, 5L)
-      expect_lt(max(abs(.res$g - .res$f)) / max(abs(.res$f)), 4e-3, label = .est)
+      expect_lt(max(abs(.res$g - .res$f) / pmax(abs(.res$f), 1)), 5e-3, label = .est)
     }
     # ll(): the general-likelihood kernel forms the eta sensitivities the profile needs
     .llModel <- function() {
@@ -143,7 +143,7 @@ nmTest({
     .fit <- .muHessFit(.llModel, "mfocei", outerOpt = .hook)
     expect_gt(.fit$env$nAnalyticGradDirect, 0L)
     expect_length(.res$g, 4L)
-    expect_lt(max(abs(.res$g - .res$f)) / max(abs(.res$f)), 4e-3)
+    expect_lt(max(abs(.res$g - .res$f) / pmax(abs(.res$f), 1)), 5e-3)
   })
 
   test_that("mfoce: trust and nlminb reach the same objective (#2251)", {

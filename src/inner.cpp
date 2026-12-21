@@ -25806,10 +25806,11 @@ static bool gradMuProfileOn() { return op_focei.muModel != 0 && op_focei.muGroup
 // The mu families' objective is F(p) = f(p, b(p)), with b the M-step's fixed point, so its gradient is the
 // kernel's f_p plus (db/dp)' f_b; f_p alone is dF/dp only when M is the objective's own b-score (#2251).  The
 // per-subject columns get the same chain rule, and etaP becomes the total d(eta-hat)/dp the warm start predicts
-// with.  A subject on the finite-difference fallback has no eta sensitivities, so the profile declines then.
+// with.  A subject on the finite-difference fallback, or replaced by the penalty constant, has no eta
+// sensitivities while the M-step still regresses its eta, so the profile declines then.
 static bool gradDirectMuProfile(const FoceiGradPooledSetup &G, int nKer, arma::cube &etaP, arma::vec &gv) {
   if (!gradMuProfileOn()) return true;
-  if (!op_focei.outerFdIds.empty()) return declineHere(121);
+  if (!op_focei.outerFdIds.empty() || op_focei.curPenalSubj > 0) return declineHere(121);
   if ((int)etaP.n_cols != nKer || (int)etaP.n_rows != G.neta) return declineHere(121);
   arma::uvec bi;
   arma::mat db, slice;
