@@ -112,4 +112,18 @@ nmTest({
     expect_equal(length(.w), 1L)
     expect_equal(.fit$saem$Gamma2_phi1Report[.w, .w], .fit$saem$Gamma2_phi1[.w, .w])
   })
+
+  test_that("the FIM covariance leaves out a fix()ed eta variance (#2328)", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .fit <- suppressWarnings(suppressMessages(nlmixr2(
+      .fixMuMod,
+      nlmixr2data::theo_sd,
+      "saem",
+      saemControl(nBurn = 20, nEm = 20, print = 0, seed = 42, calcTables = FALSE, covMethod = "fim")
+    )))
+    expect_equal(.fit$covMethod, "fim")
+    expect_false("om.eta.ka" %in% rownames(.fit$cov))
+    expect_true("om.eta.cl" %in% rownames(.fit$cov))
+  })
 })
