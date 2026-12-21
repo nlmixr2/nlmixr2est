@@ -707,7 +707,8 @@ nmTest({
     # dense, overlapping components: the chain-averaged weights put a draw's
     # residuals on a component it did not fit, and add.sd came out 0.18
     .d <- .msaemSharedEtaData(2, 3)
-    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.1))
+    # started away from the true 0.1, so add.sd has to move
+    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
     .fit <- suppressMessages(suppressWarnings(nlmixr2(
       .mod,
       .d,
