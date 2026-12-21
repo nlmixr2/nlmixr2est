@@ -54,6 +54,10 @@ NULL
     censoring = function(x) {
       # censored observations of a Gaussian endpoint are scored by the censored normal density of (f, r)
       if (isTRUE(x$facts$cens)) {
+        # the plain AGQ node model carries no censoring outputs
+        if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 1L)) > 1L) {
+          return("censored observations are not covered with nAGQ > 1")
+        }
         .pd <- x$ui$predDfFocei
         if (!all(.pd$distribution %in% c("norm", "dnorm")) || !all(.pd$transform == "untransformed")) {
           "censored observations (CENS / LIMIT) of a non-Gaussian or transformed endpoint are not covered"
