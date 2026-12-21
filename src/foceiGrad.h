@@ -10,6 +10,10 @@ struct FoceiHessianNode {
   arma::mat T;   // sweep route: the node's second-order contractions the arrays lack (ndir x ndir), else empty
 };
 
+// The generalized Cholesky factor of M.  Unless it had to correct M (`corrected`) it is chol(M), so
+// the analytic gradients, which differentiate chol(M), hold.
+arma::mat foceiCholSE(const arma::mat &M, double cholSEtol, int &corrected);
+
 struct FoceiHessianQuadrature {
   arma::mat points, weights;
   std::function<bool(const arma::vec&, FoceiHessianNode&)> evaluate;
