@@ -614,6 +614,10 @@ struct focei_options {
   // end for a censored llik-forced endpoint (#992), and R does move with eta
   // for a prop()/pow() error.
   int predREtaOffset = -1;
+  // rx_llflat_ (#2228): nonzero on a log-density row that hit rxode2's protected arithmetic,
+  // whose value is then a constant; in the inner and the 2nd-order model, -1 when absent
+  int llFlatOffset = -1;
+  int llFlatHess2Offset = -1;
   // fast=TRUE log-likelihood/generalized endpoint: a SEPARATE compiled model (rxHess2)
   // carries the exact second-order eta expansion rx__d2pred_i_j__ = d2(logLik)/deta_i deta_j
   // (upper triangle i<=j, j-outer/i-inner order).  This offset is the lhs index of its first
@@ -3966,6 +3970,9 @@ double likInner0(double *eta, int id) {
           // there would return another model's values.  Such a subject scores
           // its censored rows uncensored, exactly as it did before #992.
           bool censLhsOk = !predSolve && op_focei.predFOffset >= 0;
+          // a log-density row that hit rxode2's protected arithmetic: a constant, no eta score (#2228)
+          const bool llFlat = dist != rxDistributionNorm && !predSolve && op_focei.llFlatOffset >= 0 &&
+            lhs[op_focei.llFlatOffset] != 0.0;
           double fCensT = 0.0, fCensJac = 1.0;
           if (censLhsOk) {
             double _fRaw = lhs[op_focei.predFOffset];
@@ -4083,7 +4090,7 @@ double likInner0(double *eta, int id) {
                     rp = etaGradR(k, i);
                   }
                 } else {
-                  fpm = a(k, i) = lhs[op_focei.predOffset + i + 1]; // Almquist uses different a (see eq #15)
+                  fpm = a(k, i) = llFlat ? 0.0 : lhs[op_focei.predOffset + i + 1]; // Almquist uses different a (see eq #15)
                   rp  = (dist == rxDistributionNorm)*lhs[op_focei.predOffset + i + op_focei.neta + 2];
                 }
                 if (fFloor) {   // a floored f is flat in eta (an R reading f is too)
@@ -4117,7 +4124,7 @@ double likInner0(double *eta, int id) {
                   // chain the censoring correction through, so this eta keeps
                   // the uncensored d(logLik)/d(eta) (#992).
                   lp(i, 0) += fpm;
-                } else {
+                } else if (!llFlat) {
                   lp(i, 0) += focei_tCensDll(censLhsOk, dist, cens, dv, limit, fpm,
                                              fCensT, fCensJac, lhs, i);
                 }
@@ -4146,7 +4153,7 @@ double likInner0(double *eta, int id) {
                 if (predSolve || op_focei.etaFD[i]==1) {
                   a(k, i) = fpm = etaGradF(k, i);
                 } else {
-                  a(k, i) = fpm = lhs[op_focei.predOffset + i + 1];
+                  a(k, i) = fpm = llFlat ? 0.0 : lhs[op_focei.predOffset + i + 1];
                 }
                 if (fFloor) a(k, i) = fpm = 0.0;
                 if (dist == rxDistributionNorm) {
@@ -4154,7 +4161,7 @@ double likInner0(double *eta, int id) {
                   lp(i, 0) += dCensNormal1((double)cens, dv, limit, lpCur, f, r, fpm, rp);
                 } else if (predSolve || op_focei.etaFD[i] == 1) {
                   lp(i, 0) += fpm;
-                } else {
+                } else if (!llFlat) {
                   lp(i, 0) += focei_tCensDll(censLhsOk, dist, cens, dv, limit, fpm,
                                              fCensT, fCensJac, lhs, i);
                 }
@@ -4373,6 +4380,8 @@ static void conditionalInnerScore(FoceiInnerResult &result, double value,
 static inline bool hess2ObsAdd(rx_solving_options_ind *ind, int kk2, int ne, double *lhs,
                                mat &H, bool conditional, FoceiInnerResult &result) {
   double cp[9] = {};
+  if (!conditional && op_focei.llFlatHess2Offset >= 0 && lhs[op_focei.llFlatHess2Offset] != 0.0)
+    return true;   // a constant of the objective (#2228)
   if (conditional) {
     double value;
     if (!conditionalInnerPartials(ind, kk2, ne, lhs, cp, value)) return false;
@@ -9602,6 +9611,7 @@ struct OuterCols {
   int nd = 0;
   bool hasR = false, hasT = false;
   int predf = -1, rvarf = -1, nsig = 0;
+  int llflat = -1;              // rx_llflat_: a log-density row that is a constant (#2228)
   std::vector<int> f1, f2, iiF, jjF, fDirIdx;
   std::vector<int> f3, i3, j3, k3;   // 3rd-order eta block d3 ll/(deta deta ddir), when built
   std::vector<int> rvar1, rvar2, ii, jj, rsig, rsig2, sigA, sigB, tr;
@@ -9734,6 +9744,7 @@ static bool outerColsWithin(const OuterCols &C, int nlhs) {
   if (C.hasR && C.rvarf < 0) return false;
   int mx = C.predf;
   if (C.hasR && C.rvarf > mx) mx = C.rvarf;
+  if (C.llflat > mx) mx = C.llflat;
   const std::vector<int> *vs[] = {&C.f1, &C.f2, &C.f3, &C.rvar1, &C.rvar2, &C.rsig, &C.rsig2, &C.tr, &C.cs};
   for (size_t v = 0; v < sizeof(vs) / sizeof(vs[0]); ++v) {
     if (!outerColsScan(*vs[v], mx)) return false;
@@ -9782,6 +9793,7 @@ static void colsFromList(List cols, OuterCols &C) {
   }
   if (C.hasT) C.tr = _ivFrom(cols["trans"]);
   if (cols.containsElementNamed("cs")) C.cs = _ivFrom(cols["cs"]);
+  if (cols.containsElementNamed("llflat")) C.llflat = as<int>(cols["llflat"]);
 }
 
 // The chain rule of an ll() outer model for ONE observation (`lhs` = its output row): with L = G(u),
@@ -10849,6 +10861,7 @@ static inline void foceiSetupTheta_(List mvi,
     // censoring inputs were emitted (.fixCensRNuLine, R/focei.R); -1 otherwise,
     // which leaves focei_tCensLl() inert (#992).
     op_focei.predNuOffset = odeSwapLhsIndex(odeSlotInner, "rx_nu_");
+    op_focei.llFlatOffset = odeSwapLhsIndex(odeSlotInner, "rx_llflat_");
     // d(rx_pred_f_)/d(eta) block for the censored eta-gradient.  Arm it only
     // when the whole block is where contiguity says it is; the columns are
     // appended after the FOCEi eta block by .rxFinalizeInner() in eta order,
@@ -19152,6 +19165,7 @@ Environment foceiFitCpp_(Environment e){
       op_focei.predHess2Offset = -1;
       op_focei.conditionalHess2Offset = -1;
       op_focei.varianceHess2Offset = -1;
+      op_focei.llFlatHess2Offset = -1;
       op_focei.hess2AllRows = false;
       op_focei.hess2LinCmt = false;
       op_focei.hess2Neq = 0;
@@ -19164,6 +19178,7 @@ Environment foceiFitCpp_(Environment e){
           op_focei.hess2Nlhs = odeSwapNlhs(odeSlotHess2);
           op_focei.predHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2pred_1_1__");
           op_focei.varianceHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2r_1_1__");
+          op_focei.llFlatHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx_llflat_");
           op_focei.hess2AllRows = odeSwapLhsIndex(odeSlotHess2, "rx_ecAdv_") >= 0;
           op_focei.hess2LinCmt = odeSwapSlotNdiffHess(odeSlotHess2);
           if (op_focei.varianceHess2Offset >= 0) {
@@ -21881,6 +21896,14 @@ static bool outerETransClamped(const VaeOuterE &E, int nobs) {
   return false;
 }
 
+// A log-density row that hit rxode2's protected arithmetic is a constant of the objective (#2228):
+// its value stays, every parameter derivative is zero.
+static void outerZeroRow(int ko, VaeOuterE &E) {
+  E.a.row(ko).zeros();
+  for (arma::uword d = 0; d < E.A.n_slices; ++d) E.A.slice(d).row(ko).zeros();
+  if (E.A3.n_rows > (arma::uword)ko) E.A3.row(ko).zeros();
+}
+
 // Read a solved subject's observation rows into E (sized by outerAllocE) and judge the
 // values read; `extra`, when given, also sees each observation's lhs row.  Shared by
 // outerSolveFill and the adjoint seed callback.
@@ -21914,6 +21937,7 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
       if (cens != 0 || R_FINITE(lim))
         lapCensFill(lhs, C, ko, (double)cens, getIndDv(ind, kk), lim, E.a, E.A, E.A3);
     }
+    if (C.llflat >= 0 && lhs[C.llflat] != 0.0) outerZeroRow(ko, E);
     if (extra) (*extra)(ko, lhs);
     ko++;
   }
@@ -23304,6 +23328,7 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
       lhsWalkRecord(ind, q, lhsWalk);
       odeLhs(rxHess2, _rxId, curT, getOpIndSolve(op, ind, q), lhs);
       if (getIndEvid(ind, kk) != 0) continue;            // dose rows: solve advanced only
+      if (op_focei.llFlatHess2Offset >= 0 && lhs[op_focei.llFlatHess2Offset] != 0.0) continue;   // #2228
       int r = 0;                                         // rx__d2pred_ order: j outer, i<=j
       for (int jc = 0; jc < neta; ++jc)
         for (int ic = 0; ic <= jc; ++ic) { H(ic, jc) += -lhs[poff + r]; ++r; }

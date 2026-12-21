@@ -3270,6 +3270,9 @@
           .fL2,
           .f3L,
           .lapL,
+          if (isTRUE(llik) || .foceiLlFlatOn(ui, FALSE)) {
+            .foceiLlFlatLine(.pred, c(.st, if (!is.null(.lcc)) paste(.lcc$conc)), .toRx)
+          },
           .rvarL,
           .sigL,
           .tvarL,
