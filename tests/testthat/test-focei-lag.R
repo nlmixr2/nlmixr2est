@@ -428,6 +428,31 @@ nmTest({
       })
     }
     expect_error(rxode2::rxode2(.diffMod)$foceiEnv, "lag\\(\\) of a variable")
+    # and one reading the diff() snapshot before the reassignment
+    .snapMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tke <- -1
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        ke <- exp(tke)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        c0 <- central / v
+        d/dt(eff) <- ke * (diff0(c0) - eff)
+        c0 <- c0 * 2
+        cp <- eff + lag0(c0)
+        cp ~ add(add.sd)
+      })
+    }
+    expect_error(rxode2::rxode2(.snapMod)$foceiEnv, "lag\\(\\) of a variable")
   })
 
   test_that("the saem tte() model defines a diff() snapshot before the ODE reading it (#2284)", {
@@ -447,9 +472,12 @@ nmTest({
         ev ~ tte(haz)
       })
     }
-    .txt <- strsplit(rxode2::rxode2(.tteMod)$saemModel, "\n")[[1]]
-    skip_if_not(any(grepl("^rx_diff0v1_c0=", .txt)))
+    .ui <- rxode2::rxode2(.tteMod)
+    skip_if_not(any(grepl("^rx_diff0v1_c0=", rxode2::rxS("c0=eff+t\nd/dt(eff)=diff0(c0)\nc0=2*c0\ncp=lag0(c0)")$..lhs)))
+    .txt <- strsplit(.ui$saemModel, "\n")[[1]]
     expect_lt(grep("^rx_diff0v1_c0=", .txt), grep("^d/dt\\(eff\\)=", .txt))
+    # rx_diff0v1_c0 is defined, not a parameter
+    expect_false("rx_diff0v1_c0" %in% rxode2::rxModelVars(.ui$saemModel)$params)
   })
 
   test_that("a lagged variable reassigned through its own diff() builds a solvable model (#2284)", {
@@ -638,6 +666,38 @@ nmTest({
     .s <- .ui$foceiEnv
     expect_true(length(.s$..combThetaIdx) > 0L)
     .fd <- .lagFd(.lagMod2, .s$..inner, "THETA", .s$..combThetaIdx)
+    expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
+  })
+
+  test_that("impmap combined theta sensitivities chain through a diff() snapshot (#2284)", {
+    .diffMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        c0 <- central / v
+        y <- 2 * diff0(c0)
+        c0 <- c0 * exp(tv)
+        cp <- y + lag0(c0)
+        cp ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.diffMod))
+    assign("control", impmapControl(combSens = TRUE), envir = .ui)
+    .s <- .ui$foceiEnv
+    skip_if_not(any(grepl("^rx_diff0v1_c0=", .s$..lhs)))
+    expect_true(length(.s$..combThetaIdx) > 0L)
+    .fd <- .lagFd(.diffMod, .s$..inner, "THETA", .s$..combThetaIdx, vars = "rx_pred_")
+    expect_true(any(.fd$fd > 0.1))
     expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
   })
 
