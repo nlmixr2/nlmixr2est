@@ -165,8 +165,8 @@ nmTest({
     .L <- symengine::get_str(L2)
     .str <- function(.sp) vapply(c(.sp$nodes, .sp$G), symengine::get_str, "")
     expect_identical(
-      .str(nlmixr2est:::.foceiLapSplit(.L, act2, preds = list(S("s1 + 1")), states = c("s1", "s2"), cmts = 4)),
-      .str(nlmixr2est:::.foceiLapSplit(.L, act2))
+      .str(.foceiLapSplit(.L, act2, preds = list(S("s1 + 1")), states = c("s1", "s2"), cmts = 4)),
+      .str(.foceiLapSplit(.L, act2))
     )
   })
 
