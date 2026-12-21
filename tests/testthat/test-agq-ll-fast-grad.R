@@ -281,6 +281,26 @@ nmTest({
     expect_false(.fast(.dn, .d))
   })
 
+  test_that("ll() AGQ: the S matrix from the analytic per-subject gradients matches fast = FALSE", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .f0 <- suppressMessages(suppressWarnings(nlmixr2(
+      .agqLlOneCmt,
+      nlmixr2data::theo_sd,
+      "agq",
+      agqControl(nAGQ = 2L, fast = TRUE, calcTables = FALSE, print = 0L, covMethod = "")
+    )))
+    .at <- function(fast) {
+      .c <- agqControl(nAGQ = 2L, fast = fast, calcTables = FALSE, print = 0L, maxOuterIterations = 0L, covMethod = "s")
+      .eta <- .f0$eta
+      .c$etaMat <- as.matrix(.eta[, setdiff(names(.eta), "ID"), drop = FALSE])
+      suppressMessages(suppressWarnings(nlmixr2(.f0$finalUi, nlmixr2data::theo_sd, "agq", .c)))
+    }
+    .a <- .at(TRUE)
+    .b <- .at(FALSE)
+    expect_equal(sqrt(diag(.a$cov)), sqrt(diag(.b$cov)), tolerance = 1e-3)
+  })
+
   test_that("ll() AGQ: fast=TRUE and fast=FALSE give the same objective at the same point", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
