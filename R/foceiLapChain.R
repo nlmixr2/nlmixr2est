@@ -203,6 +203,21 @@
   .eq[!duplicated(vapply(.eq, symengine::get_str, ""))]
 }
 
+# rxode2's comparisons as symengine writes them (e.g. the residual zero guard, #1625), for
+# evaluating a log-density at numbers
+.foceiLapEvalEnv <- list(
+  pi = pi,
+  rxEq = function(a, b) as.numeric(a == b),
+  rxNeq = function(a, b) as.numeric(a != b),
+  rxLt = function(a, b) as.numeric(a < b),
+  rxLeq = function(a, b) as.numeric(a <= b),
+  rxGt = function(a, b) as.numeric(a > b),
+  rxGeq = function(a, b) as.numeric(a >= b),
+  rxAnd = function(a, b) as.numeric(a != 0 && b != 0),
+  rxOr = function(a, b) as.numeric(a != 0 || b != 0),
+  rxNot = function(a) as.numeric(a == 0)
+)
+
 #' Does `G` read the state `s` only through the product `s * prod(hid)`?
 #'
 #' The second level replaces `s` by `u / a`.  That is only safe when every `a` that `G` reads comes with `s`
@@ -224,7 +239,7 @@
       gsub(" [+-] *[0-9.e+-]+\\*im", "", symengine::get_str(symengine::expand(.e)))
     })
     tryCatch(
-      suppressWarnings(as.numeric(eval(parse(text = .t), list(pi = pi), baseenv()))),
+      suppressWarnings(as.numeric(eval(parse(text = .t), .foceiLapEvalEnv, baseenv()))),
       error = function(.x) NA_real_
     )
   }

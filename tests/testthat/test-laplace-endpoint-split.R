@@ -169,6 +169,45 @@ nmTest({
     )
   })
 
+  test_that("the residual zero guard (#1625) does not stop the endpoint split (#2257)", {
+    # the guard as symengine writes it: rxode2 comparisons inside ifelse()
+    .sd <- function(x) sprintf("ifelse(rxLeq(1e+30*%s, 0.0), 1.0, %s)", x, x)
+    Lg <- S(paste0(
+      "ifelse(rxEq(CMT, 5.0), -0.5*((DV - s2)/", .sd("sqrt(s2^2*pr^2 + sb^2)"), ")^2 - log(",
+      .sd("sqrt(s2^2*pr^2 + sb^2)"), "), ifelse(rxEq(CMT, 4.0), -0.5*((DV - exp(-ETA_1_)*s1)/",
+      .sd("sa"), ")^2 - log(", .sd("sa"), "), 0.0))"
+    ))
+    pg <- list(S("exp(-ETA_1_)*s1"), S("s2"))
+    expect_true(.foceiLapScaleInv(
+      symengine::subs(Lg, S("exp(-ETA_1_)"), S("rx_hid1_1_")),
+      "s1",
+      "rx_hid1_1_"
+    ))
+    sg <- .foceiLapSplit(
+      symengine::get_str(Lg),
+      c("s1", "s2", "ETA_1_", "sa", "sb", "pr"),
+      preds = pg,
+      states = c("s1", "s2"),
+      cmts = c(4, 5)
+    )
+    expect_equal(sg$syms[1:2], c("rx_u1_", "rx_u2_"))
+    numg <- function(e, v) {
+      for (.n in names(v)) {
+        e <- symengine::subs(e, S(.n), S(v[[.n]]))
+      }
+      eval(parse(text = symengine::get_str(e)), .foceiLapEvalEnv, baseenv())
+    }
+    vg <- list(DV = 1.3, s1 = 0.7, s2 = 2.1, ETA_1_ = 0.2, sa = 0.5, sb = 0.8, pr = 0.3)
+    ug <- setNames(lapply(sg$nodes, num, v = vg), sg$syms)
+    for (.c in c(4, 5)) {
+      expect_equal(
+        numg(sg$G, c(vg, ug, CMT = .c)),
+        numg(Lg, c(vg, CMT = .c)),
+        tolerance = 1e-12
+      )
+    }
+  })
+
   test_that("a two-endpoint fit gives the same objective and gradient with the split and with the plain lines", {
     skip_on_cran()
     dat <- nlmixr2data::theo_sd
