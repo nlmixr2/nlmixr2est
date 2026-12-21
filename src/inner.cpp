@@ -24079,6 +24079,27 @@ static void adjCbLinSeedRows(const std::vector<double> &seeds, const VaeOuterE &
     }
   }
 }
+// the linCmt() tape's slot values th, slot derivatives dslot and d2slot, and the observation columns g of a subject
+static void adjCbLinTape(const AdjSub &S, const FoceiGradPooledSetup &G, int nobs, int nSl, int neta, int nSlot,
+                         std::vector<double> &th, std::vector<double> &dslot, std::vector<double> &d2slot,
+                         std::vector<double> &g, std::vector<int> &lane) {
+  const int nPair = neta * (neta + 1) / 2;
+  auto D = [&](int p, int l) { return S.lcD[(size_t)p * neta + l]; };
+  auto D2 = [&](int p, int l, int m) {
+    const int i = std::min(l, m), j = std::max(l, m);
+    return S.lcD2[(size_t)p * nPair + (size_t)j * (j + 1) / 2 + i];
+  };
+  for (int p = 0; p < nSl; ++p) {
+    const int k = G.lcUsed[(size_t)p];
+    const int ix = k <= 2 * G.lcNcmt ? k - 1 : 2 * G.lcNcmt;
+    lane[(size_t)p] = ix; th[(size_t)ix] = S.lcSlot[(size_t)p];
+    for (int l = 0; l < neta; ++l) {
+      dslot[(size_t)ix * neta + l] = D(p, l);
+      for (int m = 0; m < neta; ++m) d2slot[((size_t)ix * neta + l) * neta + m] = D2(p, l, m);
+    }
+    for (int o = 0; o < nobs; ++o) g[(size_t)o * nSlot + ix] = S.lcG[(size_t)o * nSl + p];
+  }
+}
 // ---- linCmt() costate sweep (rxode2LinCmtAdjGrad): the callback of a pure linCmt() subject --------------------------
 // The forward outer model (order 1, eta directions, lcSlots) gives f = C, R(f), a_l, aR_l = rf a_l and the slot columns.
 // The seeds of pass 0 (the q Hessian-row sets and A') are seeds on (f, R, a_l, aR_l); with R a function of f only
@@ -24101,30 +24122,15 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   std::vector<double> seeds((size_t)nSet * nobs * nOut, 0.0);
   if (nobs == 0 || nSl == 0 || adjCbSeed(cSub, nobs, G.adjNbase, G.adjNp, seeds.data(), X, S, ok) != nSet) return 0;
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
-  const int nPair = neta * (neta + 1) / 2;
-  auto slotIx = [&](int p) { const int k = G.lcUsed[(size_t)p]; return k <= 2 * G.lcNcmt ? k - 1 : 2 * G.lcNcmt; };
   int vp = -1;
   for (int p = 0; p < nSl; ++p) if (G.lcUsed[(size_t)p] == 2) vp = p;
   if (vp < 0 || S.lcRows != nobs) return 0;
   const double v = S.lcSlot[(size_t)vp];
-  auto D = [&](int p, int l) { return S.lcD[(size_t)p * neta + l]; };
-  auto D2 = [&](int p, int l, int m) {
-    const int i = std::min(l, m), j = std::max(l, m);
-    return S.lcD2[(size_t)p * nPair + (size_t)j * (j + 1) / 2 + i];
-  };
   std::vector<double> th((size_t)nSlot, 0.0), dslot((size_t)nSlot * neta, 0.0), d2slot((size_t)nSlot * neta * neta, 0.0),
     g((size_t)nobs * nSlot, 0.0), wPred((size_t)nSet * nobs), wLane((size_t)nSet * nobs * nSl),
     aSeed((size_t)nSet * nobs * neta), grad((size_t)nSet * neta, 0.0), corr((size_t)nSet * neta, 0.0);
   std::vector<int> lane((size_t)nSl);
-  for (int p = 0; p < nSl; ++p) {
-    const int ix = slotIx(p);
-    lane[(size_t)p] = ix; th[(size_t)ix] = S.lcSlot[(size_t)p];
-    for (int l = 0; l < neta; ++l) {
-      dslot[(size_t)ix * neta + l] = D(p, l);
-      for (int m = 0; m < neta; ++m) d2slot[((size_t)ix * neta + l) * neta + m] = D2(p, l, m);
-    }
-    for (int o = 0; o < nobs; ++o) g[(size_t)o * nSlot + ix] = S.lcG[(size_t)o * nSl + p];
-  }
+  adjCbLinTape(S, G, nobs, nSl, neta, nSlot, th, dslot, d2slot, g, lane);
   adjCbLinSeedRows(seeds, E, S, vp, v, neta, nOut, nSl, nobs, nSet, wPred, wLane, aSeed, corr);
   nmLcAdjReq q = nmLcAdjReq();
   q.ncmt = G.lcNcmt; q.oral = G.lcOral; q.trans = 1; q.th = th.data(); q.slotsTv = 0; q.nSet = nSet;
