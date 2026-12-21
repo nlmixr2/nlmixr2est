@@ -340,6 +340,20 @@ nmTest({
     expect_equal(.objPair(.poisLag, .d, .d2, 0.4), .objPair(.poisLag, .d, .d2, 0.6), tolerance = 1e-6)
   })
 
+  # the inner model's guard of eta.l on rows switched on, on, off, off, off, on
+  .lagFlags <- function(model) {
+    .ui <- rxode2::.copyUi(rxode2::rxode2(model))
+    assign("control", laplaceControl(fast = TRUE), envir = .ui)
+    .s <- suppressMessages(rxUiGet.foceEnv(list(.ui)))
+    .d <- data.frame(id = 1, time = 1:6, evid = 0, DV = 1, ON = c(1, 1, 0, 0, 0, 1))
+    rxode2::rxSolve(
+      rxode2::rxode2(.s$..inner),
+      .d,
+      params = c("THETA[1]" = 0.5, "ETA[1]" = 0.1),
+      returnType = "data.frame"
+    )$rx_llflat_ETA_1__
+  }
+
   test_that("a protected row whose lag()ged value still moves keeps its derivatives", {
     skip_on_cran()
     # the lagged term is not switched off: on the first row off it still reads the last exposure
@@ -354,17 +368,24 @@ nmTest({
         ll(err) ~ DV * log(mu) - mu - lgamma(DV + 1) - 0.1 * lag0(lam, 1)
       })
     }
-    .ui <- rxode2::.copyUi(rxode2::rxode2(.m))
-    assign("control", laplaceControl(fast = TRUE), envir = .ui)
-    .s <- suppressMessages(rxUiGet.foceEnv(list(.ui)))
-    .d <- data.frame(id = 1, time = 1:6, evid = 0, DV = 1, ON = c(1, 1, 0, 0, 0, 1))
-    .r <- rxode2::rxSolve(
-      rxode2::rxode2(.s$..inner),
-      .d,
-      params = c("THETA[1]" = 0.5, "ETA[1]" = 0.1),
-      returnType = "data.frame"
-    )
-    expect_equal(.r$rx_llflat_ETA_1__, c(0, 0, 0, 1, 1, 0))
+    expect_equal(.lagFlags(.m), c(0, 0, 0, 1, 1, 0))
+  })
+
+  test_that("a lag()ged value frozen by the protection in its own definition does not step", {
+    skip_on_cran()
+    # v is log(0) once the exposure is off, but its generated eta sensitivity is 1
+    .m <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        v <- log(mu)
+        ll(err) ~ DV * lag0(v, 1) - 0.5 * ON
+      })
+    }
+    expect_equal(.lagFlags(.m), c(0, 0, 0, 1, 1, 1))
   })
 
   # the same count rows beside a tte() endpoint sharing the eta
