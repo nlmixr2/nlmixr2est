@@ -554,6 +554,11 @@ mat foceiCholSE(const mat &M, double cholSEtol, int &corrected) {
   return Use;
 }
 
+bool foceiCholSESame(const mat &M, const mat &U, double cholSEtol) {
+  const mat Use = cholSE__(M, cholSEtol);
+  return Use.is_finite() && abs(Use - U).max() <= 1e-10 * abs(U).max();
+}
+
 // (f,R) FOCEI per-subject observed-information R.
 // Analytic 1st/2nd-order sensitivities a/A (prediction) + aR/AR (variance); the 3rd-order
 // tensors Ath/AthR come from Shi-FD and are passed reshaped to cubes (nobs, ndir, ndir*ndir):
@@ -591,6 +596,8 @@ struct FoceiAgqHessianWork {
   void prepare() {
     if (!chol(cholHt,Ht) || rcond(Ht) < 1e-10 || !inv(inverseChol,trimatu(cholHt)))
       throw std::runtime_error("AGQ node covariance is singular");
+    if (quadrature->cholSEtol >= 0 && !foceiCholSESame(Ht,cholHt,quadrature->cholSEtol))
+      throw std::runtime_error("AGQ node covariance was corrected by cholSE");
     auto upperHalf = [](const mat &x) { mat out = trimatu(x); out.diag() *= 0.5; return out; };
     totalH.resize(np); u.resize(np); inverseFirst.resize(np); inverseSecond.resize(np*np);
     modeSecond.resize(np*np);
