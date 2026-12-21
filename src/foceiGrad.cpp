@@ -146,26 +146,36 @@ static void foceiLagrangeLam(arma::vec* lamOut, const mat& HiM, const mat& Hti, 
 }
 // True when every block foceiGradSubjectFR_ reads matches a's nobs x ndir layout and
 // every direction/sigma index is in range.
-static bool foceiGradFRShapeOk(const mat& a, const cube& A, const mat& aR, const cube& AR,
-                               const mat& Rsig, const cube& RsigDir,
-                               const vec& fv, const vec& yv, const vec& Rv, const mat& Oi,
-                               int neta, int nth, int nsg,
-                               const arma::ivec& dirTh, const arma::ivec& sigCol) {
+static bool foceiGradFRMatShapeOk(const mat& a, const cube& A, const mat& aR, const cube& AR,
+                                  const vec& fv, const vec& yv, const vec& Rv) {
   const uword no = a.n_rows, nd = a.n_cols;
-  if (neta > (int)nd || Oi.n_rows != (uword)neta || Oi.n_cols != (uword)neta) return false;
-  if (nth > (int)dirTh.n_elem || nsg > (int)sigCol.n_elem) return false;
   if (fv.n_elem != no || yv.n_elem != no || Rv.n_elem != no) return false;
   if (aR.n_rows != no || aR.n_cols != nd) return false;
   if (A.n_rows != no || A.n_cols != nd || A.n_slices != nd) return false;
-  if (AR.n_rows != no || AR.n_cols != nd || AR.n_slices != nd) return false;
-  for (int p = 0; p < nth; p++) if (dirTh[p] < 1 || dirTh[p] > (int)nd) return false;
+  return AR.n_rows == no && AR.n_cols == nd && AR.n_slices == nd;
+}
+static bool foceiGradFRSigOk(const mat& a, const mat& Rsig, const cube& RsigDir,
+                             const arma::ivec& sigCol, int nsg) {
   if (nsg == 0) return true;
+  const uword no = a.n_rows, nd = a.n_cols;
   if (Rsig.n_rows != no || RsigDir.n_rows != no || RsigDir.n_cols < nd) return false;
   for (int k = 0; k < nsg; k++) {
     const int c = sigCol[k];
     if (c < 1 || c > (int)Rsig.n_cols || c > (int)RsigDir.n_slices) return false;
   }
   return true;
+}
+static bool foceiGradFRShapeOk(const mat& a, const cube& A, const mat& aR, const cube& AR,
+                               const mat& Rsig, const cube& RsigDir,
+                               const vec& fv, const vec& yv, const vec& Rv, const mat& Oi,
+                               int neta, int nth, int nsg,
+                               const arma::ivec& dirTh, const arma::ivec& sigCol) {
+  const int nd = (int)a.n_cols;
+  if (neta > nd || Oi.n_rows != (uword)neta || Oi.n_cols != (uword)neta) return false;
+  if (nth > (int)dirTh.n_elem || nsg > (int)sigCol.n_elem) return false;
+  if (!foceiGradFRMatShapeOk(a, A, aR, AR, fv, yv, Rv)) return false;
+  for (int p = 0; p < nth; p++) if (dirTh[p] < 1 || dirTh[p] > nd) return false;
+  return foceiGradFRSigOk(a, Rsig, RsigDir, sigCol, nsg);
 }
 void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          const arma::mat& aR, const arma::cube& AR,
