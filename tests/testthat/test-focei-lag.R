@@ -256,6 +256,67 @@ nmTest({
     .fd <- .lagFd(.diffMod, .s$..inner, "ETA", seq_len(.s$..maxEta))
     expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
     expect_true(all(.fd$fd[.fd$v == "rx_pred_"] > 0))
+    # the pred/table model defines the snapshot before rx_pred_ reads it
+    .pred <- strsplit(.s$..pred, "\n")[[1]]
+    expect_lt(grep("^rx_diff0v1_c0=", .pred), grep("^rx_pred_=", .pred))
+    # so do the nlm-family models
+    .nlm <- suppressMessages(rxode2::rxNorm(rxode2::rxode2(.diffMod)$nlmRxModel$predOnly))
+    expect_true(grepl("rx_diff0v1_c0=diff0(c0)", .nlm, fixed = TRUE))
+  })
+
+  test_that("a diff() snapshot read before the reassignment carries its sensitivity (#2284)", {
+    .diffMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        c0 <- central / v
+        y <- 2 * diff0(c0)
+        c0 <- c0 * exp(eta.cl)
+        cp <- y + lag0(c0)
+        cp ~ add(add.sd)
+      })
+    }
+    .s <- rxode2::rxode2(.diffMod)$foceiEnv
+    skip_if_not(any(grepl("^rx_diff0v1_c0=", .s$..lhs)))
+    .fd <- .lagFd(.diffMod, .s$..inner, "ETA", seq_len(.s$..maxEta))
+    expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
+    expect_true(all(.fd$fd[.fd$v == "rx_pred_"] > 0))
+  })
+
+  test_that("a lagged variable reassigned through its own diff() builds a solvable model (#2284)", {
+    .diffMod <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        v <- log(mu + 1)
+        v <- v + diff(v)
+        ll(err) ~ DV * lag0(v, 1) - 0.5 * ON
+      })
+    }
+    .ui <- rxode2::.copyUi(rxode2::rxode2(.diffMod))
+    assign("control", laplaceControl(fast = TRUE), envir = .ui)
+    .s <- rxUiGet.foceEnv(list(.ui))
+    skip_if_not(any(grepl("^rx_diffv1_v=", .s$..lhs)))
+    expect_true(grepl("rx_diffv1_v=diff(v)", .s$..inner, fixed = TRUE))
+    .d <- data.frame(id = 1, time = 1:6, evid = 0, DV = 1, ON = c(1, 1, 0, 0, 0, 1))
+    expect_error(
+      rxode2::rxSolve(rxode2::rxode2(.s$..inner), .d, params = c("THETA[1]" = 0.5, "ETA[1]" = 0.1)),
+      NA
+    )
   })
 
   test_that("an ODE between two assignments of a lagged variable reads the snapshot", {
