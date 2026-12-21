@@ -2592,6 +2592,7 @@ public:
         if (contrib > xmax) contrib = xmax;
         else if (contrib < double_xmin) contrib = double_xmin;
         resk += w * contrib;
+        if (weightCol >= 0 && _mixSsr.n_elem > 0) _mixSsr(i_subj, weightCol, b) += contrib;
       }
     } else {
       for (int i = 0; i < (int)y_cur.size(); i++) {
@@ -2615,6 +2616,7 @@ public:
         else if (r_ji_sq < double_xmin) r_ji_sq = double_xmin;
         double w = (weightCol < 0) ? 1.0 : mixWeights(i_subj, weightCol);
         resk += w * r_ji_sq;
+        if (weightCol >= 0 && _mixSsr.n_elem > 0) _mixSsr(i_subj, weightCol, b) += r_ji_sq;
       }
     }
     return resk;
@@ -3996,6 +3998,8 @@ public:
     mixOwnLam0 = conv_to<uvec>::from(lam0);
     mixOwnTheta.set_size(mixOwn0.n_elem);
     mixPostW.zeros(N, std::max(nMix, 1));
+    if (nMix > 1) _mixSsr.zeros(N, nMix, nendpnt);
+    else _mixSsr.reset();
     // the initial phiM draws carry the phi0 search variance; an owned column is
     // never resampled, so start it at the population value
     for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
@@ -4140,8 +4144,8 @@ public:
     }
   }
 
-  // Subject i's complete-data score of the phi-based parameters if it belonged
-  // to component j (residual entries left at 0); d1/d0 are its phi deviations.
+  // Subject i's complete-data score if it belonged to component j, less terms
+  // that do not depend on j; d1/d0 are its phi deviations.
   vec mixSubjScore(int i, unsigned int j, const rowvec &d1, const rowvec &d0, int nb) {
     vec sc(nb, fill::zeros);
     const rowvec mc = Mcovariables.row(i);
@@ -4157,6 +4161,15 @@ public:
     for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
       unsigned int e = mixOwnEta1(o);
       sc(nlambda1 + mixOwnLam0(o)) = (mixOwnComp(o) == j) ? dot(IGamma2_phi1.row(e), d1) : 0.0;
+    }
+    // additive log-sigma2 score (fillResidLogSigma2) from this chain's SSR; the
+    // regress assignment fixes the residual's labels, so it has no label variance
+    if (!mixProbRegress && _mixSsr.n_elem > 0) {
+      for (int b = 0; b < nendpnt; b++) {
+        int idx = residEpIdx[b];
+        if (idx < 0 || res_mod(b) != rmAdd) continue;
+        sc(nlambda + nphi1 + idx) = 0.5 * _mixSsr(i, j, b) / sigma2[b];
+      }
     }
     return sc;
   }
@@ -4658,6 +4671,7 @@ public:
           Statphi12 = Statphi12 + phi1k.t() * phi1k;
           Statphi02 = Statphi02 + phi0k.t() * phi0k;
 
+          if (_mixSsr.n_elem > 0) _mixSsr.zeros();
           for (int b = 0; b < nendpnt; b++) {
             double resk = 0.0;
             for (int mHyp = 0; mHyp < nMix; mHyp++) {
@@ -4701,11 +4715,9 @@ public:
           mixShiftScore(0, [&](unsigned int) -> const mat & { return phi1k; }, d1logk, d2logk);
           D1 = D1 + d1logk;
           D11 = D11 + d1logk * d1logk.t();
-          if (mixOwn0.n_elem > 0) {
-            // only the shared-eta thetas' scores depend on the label here
-            mixLabelScoreVar(0, [&](unsigned int) -> const mat & { return phi1k; },
-                             [&](unsigned int) -> const mat & { return phi0k; }, D11);
-          }
+          // one trajectory: only shared-eta theta and residual scores vary by label
+          mixLabelScoreVar(0, [&](unsigned int) -> const mat & { return phi1k; },
+                           [&](unsigned int) -> const mat & { return phi0k; }, D11);
 
           vec w2phi = -0.5 * sdg1;
           for (int j = 0, l = 0; j < nphi1; j++) {
@@ -5000,6 +5012,7 @@ public:
             Statphi01.row(i) += phi0_w;
           }
 
+          if (_mixSsr.n_elem > 0) _mixSsr.zeros();
           for (int b = 0; b < nendpnt; b++) {
             double resk = 0.0;
             for (int jMix = 0; jMix < nMix; jMix++) {
@@ -6818,6 +6831,8 @@ private:
   mat mixPostW;
   // msaem's per-row (subject x chain) posterior, the SA-phase recentering weights
   mat mixPostWRow;
+  // a mixture chain's unweighted residual SSR per subject, component, endpoint
+  cube _mixSsr;
   // Two-level (IOV) models: phi1 columns sharing a non-zero group id are one
   // occasion parameter observed at different levels, so they estimate ONE
   // variance (Psi).  0 means the column has its own.  See R/saemIov.R.
