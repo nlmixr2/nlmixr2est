@@ -119,6 +119,7 @@ nmTest({
       # the hook's gradient too: a declined profile falls back to finite differences
       expect_equal(.fit$env$nFDGradFast, 0L)
       expect_equal(.fit$env$nMuProfileOff, 0L)
+      expect_gt(.fit$env$nMuProfileOn, 0L)
       expect_length(.res$g, 5L)
       expect_lt(max(abs(.res$g - .res$f) / pmax(abs(.res$f), 1)), 5e-3, label = .est)
     }
@@ -150,6 +151,7 @@ nmTest({
     # the hook's gradient too: a declined profile falls back to finite differences
     expect_equal(.fit$env$nFDGradFast, 0L)
     expect_equal(.fit$env$nMuProfileOff, 0L)
+    expect_gt(.fit$env$nMuProfileOn, 0L)
     expect_length(.res$g, 4L)
     expect_lt(max(abs(.res$g - .res$f) / pmax(abs(.res$f), 1)), 5e-3)
   })
@@ -163,6 +165,7 @@ nmTest({
       expect_gt(.f$env$nAnalyticGradDirect, 0L)
       expect_equal(.f$env$nFDGradFast, 0L)
       expect_equal(.f$env$nMuProfileOff, 0L)
+      expect_gt(.f$env$nMuProfileOn, 0L)
     }
     expect_lt(abs(.trust$objf - .nlminb$objf), 2e-3)
   })
@@ -170,7 +173,7 @@ nmTest({
   test_that("an M-step stopped by its cycle cap leaves the gradient unprofiled (#2251)", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
-    # one cycle: b stays off its fixed point, so the objective is f(p, b) and f_p is its slope
+    # one cycle: the objective is f(p, b) at the b carried over, and f_p is its slope
     .fit <- suppressMessages(suppressWarnings(nlmixr2(
       .muHessModel,
       nlmixr2data::theo_sd,
@@ -186,6 +189,7 @@ nmTest({
     )))
     expect_gt(.fit$env$nAnalyticGradDirect, 0L)
     expect_gt(.fit$env$nMuProfileOff, 0L)
+    expect_equal(.fit$env$nMuProfileOn, 0L)
   })
 
   test_that("trust reads the mu-profiled analytic Hessian and reaches the nlminb objective", {

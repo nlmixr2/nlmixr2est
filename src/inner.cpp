@@ -1058,7 +1058,8 @@ struct focei_options {
   int firstDirectGradIndN = 0;
   int firstDirectGradSet = 0;
   int nFDGradFast = 0;      // # FD fallbacks while fast was requested
-  int nMuProfileOff = 0;    // # analytic gradients left unprofiled: the M-step stopped on its cycle cap
+  int nMuProfileOff = 0;    // # analytic gradients left unprofiled: a single M-step cycle
+  int nMuProfileOn = 0;     // # analytic gradients profiled through the M-step
   int warnedAnalyticFallback = 0; // one-time FD-fallback warning latch
   int warnedAdjRefused = 0;       // one-time latch: subjects rxode2 refused in the adjoint solve are finite-differenced
   int warnedResetNoProgress = 0; // one-time "reset back to its bound" warning latch
@@ -1169,7 +1170,6 @@ struct focei_options {
   // up to muGroupMaxCycles times (or until movement < muGroupTol).
   double muGroupTol = 1e-3;
   int muGroupMaxCycles = 10;
-  double muGroupDelta = R_PosInf;  // the last M-step cycle's largest move of b
   int resetHessianAndEta;
   std::atomic<int> didHessianReset{0};
   int cholSEOpt=0;
@@ -7896,7 +7896,6 @@ void innerOpt() {
     // the derivative being computed.
     if (!op_focei.calcGrad) {
       double muDelta = updateMuGroups();
-      op_focei.muGroupDelta = muDelta;
       if (muDelta <= op_focei.muGroupTol) break;
     } else {
       break;
@@ -14332,7 +14331,7 @@ Environment foceiOuter(Environment e){
   op_focei.firstDirectGradSet=0;
   op_focei.nFDGradFast=0;
   op_focei.nMuProfileOff=0;
-  op_focei.muGroupDelta=R_PosInf;
+  op_focei.nMuProfileOn=0;
   op_focei.warnedAnalyticFallback=0;
   op_focei.warnedAdjRefused=0;
   op_focei.warnedResetNoProgress=0;
@@ -17592,6 +17591,7 @@ void foceiFinalizeTables(Environment e){
         }
         e["nFDGradFast"] = IntegerVector::create(op_focei.nFDGradFast);
         e["nMuProfileOff"] = IntegerVector::create(op_focei.nMuProfileOff);
+        e["nMuProfileOn"] = IntegerVector::create(op_focei.nMuProfileOn);
         if (op_focei.nAnalyticGrad > 0 && op_focei.nFDGradFast == 0) {
           _details += "; grad: analytic";
         } else if (op_focei.nAnalyticGrad > 0) {
@@ -25809,12 +25809,9 @@ static const char *foceiMuProfileDb(const FoceiGradPooledSetup &g, int ns, int n
   return nullptr;
 }
 static bool gradMuProfileOn() { return op_focei.muModel != 0 && op_focei.muGroupN > 0; }
-// b is near the M-step's fixed point: its last cycle moved it less than sqrt(muModelTol), floored at 1e-3 so
-// a tolerance below the M-step's own noise does not switch the profile off.  A cycle-capped M-step farther
-// off leaves the objective f(p, b), whose slope is f_p.
-static bool muProfileAtFixedPoint() {
-  return op_focei.muGroupDelta <= std::max(sqrt(op_focei.muGroupTol), 1e-3);
-}
+// A single M-step cycle (muModelMaxCycles = 1) evaluates the objective at the b carried over from the last
+// call, f(p, b), whose slope is f_p; with more cycles b follows p and the profile applies.
+static bool muProfileAtFixedPoint() { return op_focei.muGroupMaxCycles > 1; }
 // The mu families' objective is F(p) = f(p, b(p)), with b the M-step's fixed point, so its gradient is the
 // kernel's f_p plus (db/dp)' f_b; f_p alone is dF/dp only when M is the objective's own b-score (#2251).  The
 // per-subject columns get the same chain rule.  etaP stays the partial: the next objective's first inner pass
@@ -25823,6 +25820,7 @@ static bool muProfileAtFixedPoint() {
 static bool gradDirectMuProfile(const FoceiGradPooledSetup &G, int nKer, const arma::cube &etaP, arma::vec &gv) {
   if (!gradMuProfileOn()) return true;
   if (!muProfileAtFixedPoint()) { op_focei.nMuProfileOff++; return true; }
+  op_focei.nMuProfileOn++;
   if (!op_focei.outerFdIds.empty() || op_focei.curPenalSubj > 0) return declineHere(121);
   if ((int)etaP.n_cols != nKer || (int)etaP.n_rows != G.neta) return declineHere(121);
   arma::uvec bi;
