@@ -4156,6 +4156,17 @@ public:
     }
     return r;
   }
+  // msaem's probabilities at the responsibilities averaged so far, held fixed
+  // across the iterations (frozen in the "sa" phase) so the score keeps its
+  // variance over the draws; this iteration's draws before averaging starts
+  vec mixDrawAvgProb() {
+    mat w = mpostMsaemDen;
+    const vec sw = sum(w, 1);
+    if (w.n_rows != (uword)N || !all(sw > 0.0)) w = mixPostWRow;
+    else w.each_col() /= sw;
+    const rowvec n = sum(w, 0);
+    return (n / std::max(accu(n), 1e-300)).t();
+  }
   // msaem reports its responsibilities averaged over the draws, not the last
   // draw's: the marginal ones its FIM and linFim score
   void mixReportDrawAvg() {
@@ -4271,8 +4282,7 @@ public:
     rowvec n = sum(mixWeights, 0);
     if (mixFimDraws()) {
       n = sum(mixPostWRow.rows(k * N, (k + 1) * N - 1), 0);
-      const rowvec nAll = sum(mixPostWRow, 0);
-      mixProbW = (nAll / std::max(accu(nAll), 1e-300)).t();
+      mixProbW = mixDrawAvgProb();
     } else {
       mixProbW = (n / std::max(accu(n), 1e-300)).t();
     }
