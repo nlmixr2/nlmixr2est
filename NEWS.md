@@ -149,8 +149,8 @@
 - A FOCEi/Laplace model whose lagged variable is reassigned through its own
   `diff()` (`v <- v + diff(v)`) now builds a solvable inner model: rxode2's
   `rx_diffv<i>_` snapshot is defined, and its sensitivity carries the `diff()`
-  term.  The nlm-family prediction model and saem's `tte()` model now define
-  it before an ODE that reads it (#2284).
+  term.  The nlm-family prediction model and saem's `tte()` fit and table
+  models now define it before an ODE that reads it (#2284).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)

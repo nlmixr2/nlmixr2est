@@ -386,8 +386,12 @@ nmTest({
       rtol = 1e-12,
       addDosing = FALSE
     )
-    # a history call inside an ODE depends on the solver's path, so only roughly
+    # a history call inside an ODE depends on the solver's path, so only roughly;
+    # eff alone is the ODE that reads the snapshot
     expect_equal(.nlm$rx_pred_f_, .orig$cp, tolerance = 0.01)
+    .eff <- .orig$cp - c(0, 2 * .orig$central[-nrow(.orig)] / exp(3.45))
+    expect_equal(.nlm$rx_pred_f_ - (.orig$cp - .eff), .eff, tolerance = 0.01)
+    expect_gt(max(abs(.eff)), 0.1)
     # the nls/nlm gradient and pred-only models
     .n <- 0L
     for (.e in list(suppressMessages(.ui$nlsEnv), suppressMessages(.ui$nlmEnv))) {
@@ -474,10 +478,13 @@ nmTest({
     }
     .ui <- rxode2::rxode2(.tteMod)
     skip_if_not(any(grepl("^rx_diff0v1_c0=", rxode2::rxS("c0=eff+t\nd/dt(eff)=diff0(c0)\nc0=2*c0\ncp=lag0(c0)")$..lhs)))
-    .txt <- strsplit(.ui$saemModel, "\n")[[1]]
-    expect_lt(grep("^rx_diff0v1_c0=", .txt), grep("^d/dt\\(eff\\)=", .txt))
-    # rx_diff0v1_c0 is defined, not a parameter
-    expect_false("rx_diff0v1_c0" %in% rxode2::rxModelVars(.ui$saemModel)$params)
+    # the fit's model and its table model
+    for (.m in list(.ui$saemModel, .ui$saemModelPred$predOnly)) {
+      .txt <- strsplit(suppressMessages(rxode2::rxNorm(.m)), "\n")[[1]]
+      expect_lt(grep("^rx_diff0v1_c0=", .txt), grep("^d/dt\\(eff\\)=", .txt))
+      # rx_diff0v1_c0 is defined, not a parameter
+      expect_false("rx_diff0v1_c0" %in% rxode2::rxModelVars(.m)$params)
+    }
   })
 
   test_that("a lagged variable reassigned through its own diff() builds a solvable model (#2284)", {
