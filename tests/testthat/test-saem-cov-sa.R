@@ -1031,6 +1031,13 @@ nmTest({
       (.src[.r, .m] / rep(.d, each = 2)) %*% solve(.cor[c(1, 4), c(1, 4)], t(.src[.r, .m] / rep(.d, each = 2)))
     .full <- .saemSpliceConditional(.cond, .src, .m)
     expect_equal(.full[.nm, .nm], .src, tolerance = 1e-8)
+    # the analytic (conditional) block is kept, not replaced by the source's
+    .cond2 <- .cond * 2
+    .full <- .saemSpliceConditional(.cond2, .src, .m)
+    .b <- .src[.r, .m] %*% (solve(.src[.m, .m] / outer(.d, .d)) / outer(.d, .d))
+    expect_equal(.full[.r, .r], .cond2 + .b %*% .src[.m, .m] %*% t(.b), tolerance = 1e-8)
+    expect_equal(.full[.r, .m], .src[.r, .m], tolerance = 1e-8)
+    expect_false(isTRUE(all.equal(.full[.r, .r], .src[.r, .r])))
     # an NA (rank-deficient) source row is block-spliced; the rest keep their cross-terms
     .na <- .src
     .na["p2", ] <- .na[, "p2"] <- NA_real_
