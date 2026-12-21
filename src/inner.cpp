@@ -13701,7 +13701,7 @@ void foceiLbfgsb(Environment e){
   foceiStopMessage(e);
 }
 
-static bool foceiHessianSweepOn(const FoceiGradPooledSetup &g);
+static bool foceiOuterAutoExactOk();
 void foceiCustomFun(Environment e, RObject optFun = R_NilValue){
   NumericVector x(op_focei.npars);
   NumericVector lower(op_focei.npars);
@@ -13716,7 +13716,7 @@ void foceiCustomFun(Environment e, RObject optFun = R_NilValue){
   List ctl = clone(as<List>(e["control"]));
   ctl["hessian"] = nlmixr2["foceiOuterH"];
   // trust's "auto" reads the exact Hessian only when the loaded outer model carries the sweep
-  if (ctl.containsElementNamed("outerAutoExact") && !foceiHessianSweepOn(_gradPooled)) ctl["outerAutoExact"] = false;
+  if (ctl.containsElementNamed("outerAutoExact") && !foceiOuterAutoExactOk()) ctl["outerAutoExact"] = false;
   ctl["outerRecord"] = nlmixr2[".foceiOuterRecord"];
   ctl["outerHold"] = nlmixr2[".foceiOuterHold"];
   Function opt = as<Function>(optFun.isNULL() ? RObject(ctl["outerOptFun"]) : optFun);
@@ -33270,6 +33270,12 @@ static bool foceiHessianObservationSupport() {
   if (g.nAGQ > 1 && (g.interaction == 0 || std::isfinite(op_focei.aqLow) || std::isfinite(op_focei.aqHi))) return false;
   for (int k : g.gMap) if (k < 0 || k >= g.nth+g.nsg+g.nom) return false;
   return true;
+}
+
+// trust's "auto": the loaded outer model carries the sweep and the Hessian entry would not refuse the fit
+static bool foceiOuterAutoExactOk() {
+  return foceiHessianSweepOn(_gradPooled) && foceiHessianSensitivitySupport((int)op_focei.npars) &&
+    foceiHessianObjectiveSupport() && foceiHessianObservationSupport();
 }
 
 static bool foceiHessianInputValid(const double *theta, int n, double relStep, double *out) {

@@ -954,7 +954,9 @@ nmTest({
       expect_equal(.f$objf, .fit(model = .m, sweep = FALSE)$objf)
     }
     # a fit the sweep serves reads its exact Hessian
-    expect_gt(.fit()$env$optReturn$hessianEvaluations, 0L)
+    .served <- .fit()
+    expect_gt(.served$env$optReturn$hessianEvaluations, 0L)
+    expect_false(isTRUE(.served$env$optReturn$hessianFallback))
   })
 
   test_that("the model key separates trust 'auto' from 'analytic' when the sweep is asked for", {
