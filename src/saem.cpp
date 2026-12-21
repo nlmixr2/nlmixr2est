@@ -4140,6 +4140,57 @@ public:
     }
   }
 
+  // Subject i's complete-data score of the phi-based parameters if it belonged
+  // to component j (residual entries left at 0); d1/d0 are its phi deviations.
+  vec mixSubjScore(int i, unsigned int j, const rowvec &d1, const rowvec &d0, int nb) {
+    vec sc(nb, fill::zeros);
+    const rowvec mc = Mcovariables.row(i);
+    if (nlambda1 > 0) {
+      mat Md1 = (IGamma2_phi1 * (d1.t() * mc)).t();
+      sc.subvec(0, nlambda1 - 1) = Md1(ind_cov1);
+    }
+    if (nlambda0 > 0) {
+      mat Md0 = (IGamma2_phi0 * (d0.t() * mc)).t();
+      sc.subvec(nlambda1, nlambda - 1) = Md0(ind_cov0);
+    }
+    if (nphi1 > 0) sc.subvec(nlambda, nlambda + nphi1 - 1) = 0.5 * (d1 % d1).t() / gamma2_phi1;
+    for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
+      unsigned int e = mixOwnEta1(o);
+      sc(nlambda1 + mixOwnLam0(o)) = (mixOwnComp(o) == j) ? dot(IGamma2_phi1.row(e), d1) : 0.0;
+    }
+    return sc;
+  }
+
+  // The chain-k score replaces each subject's label with its weight, which
+  // keeps the mean but drops the label variance Louis' identity needs in
+  // E[d1 d1'] (#2280).  Adds sum_i Cov_z(s_i) to D11.  phi1Of(j)/phi0Of(j)
+  // give the rows component j reads.
+  template <typename F1, typename F0>
+  void mixLabelScoreVar(int k, F1 phi1Of, F0 phi0Of, mat &D11) {
+    const int nb = D11.n_rows;
+    mat s(nb, nMix);
+    vec w(nMix);
+    for (int i = 0; i < N; i++) {
+      vec m(nb, fill::zeros);
+      for (int j = 0; j < nMix; j++) {
+        w(j) = mixShiftW(i, j);
+        if (w(j) <= 0.0) continue;
+        const rowvec d1 = phi1Of(j).row(i + k * N) - mprior_phi1.row(i);
+        const rowvec d0 = phi0Of(j).row(i + k * N) - mprior_phi0.row(i);
+        s.col(j) = mixSubjScore(i, j, d1, d0, nb);
+        m += w(j) * s.col(j);
+      }
+      const double sw = sum(w.elem(find(w > 0.0)));
+      if (sw <= 0.0) continue;
+      m /= sw;
+      for (int j = 0; j < nMix; j++) {
+        if (w(j) <= 0.0) continue;
+        const vec dv = s.col(j) - m;
+        D11 += (w(j) / sw) * dv * dv.t();
+      }
+    }
+  }
+
   // Burn-in solves at a looser ODE tolerance; EM and SA-cov at the full one
   // (#1608).  niter, not just nPhase1: a stop inside the burn-in shortens niter.
   void burnTolSwitch(unsigned int kiter) {
@@ -4650,6 +4701,11 @@ public:
           mixShiftScore(0, [&](unsigned int) -> const mat & { return phi1k; }, d1logk, d2logk);
           D1 = D1 + d1logk;
           D11 = D11 + d1logk * d1logk.t();
+          if (mixOwn0.n_elem > 0) {
+            // only the shared-eta thetas' scores depend on the label here
+            mixLabelScoreVar(0, [&](unsigned int) -> const mat & { return phi1k; },
+                             [&](unsigned int) -> const mat & { return phi0k; }, D11);
+          }
 
           vec w2phi = -0.5 * sdg1;
           for (int j = 0, l = 0; j < nphi1; j++) {
@@ -4985,6 +5041,8 @@ public:
                         d1logk, d2logk);
           D1 = D1 + d1logk;
           D11 = D11 + d1logk * d1logk.t();
+          mixLabelScoreVar(k, [&](unsigned int j) -> const mat & { return phi1_mix(j); },
+                           [&](unsigned int j) -> const mat & { return phi0_mix(j); }, D11);
 
           vec w2phi = -0.5 * sdg1;
           for (int j = 0, l = 0; j < nphi1; j++) {
